@@ -200,14 +200,15 @@ describe('COMPILE lazy infinite collections', () => {
       expect(r?.success).toBe(false);
     });
 
-    it('DropWhile over an infinite source (inert in the interpreter) does not compile', () => {
-      const r = compile(
-        ce.parse(
-          String.raw`\mathrm{Take}(\mathrm{DropWhile}(1..\infty, \_ \mapsto \_ < 4), 3)`
-        )
-      );
-      expect(r?.success).toBe(false);
-    });
+  });
+
+  it('DropWhile over an infinite source', () => {
+    const e = ce.parse(
+      String.raw`\mathrm{Take}(\mathrm{DropWhile}(1..\infty, \_ \mapsto \_ < 4), 3)`
+    );
+    const r = compile(e, { fallback: false });
+    expect(r.run!({})).toEqual([4, 5, 6]);
+    expect(e.evaluate().toString()).toBe('[4,5,6]');
   });
 });
 

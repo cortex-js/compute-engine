@@ -155,6 +155,9 @@ describe('IR slice: GLSL text', () => {
       'rbitrotateleft', 'rbitrotateright',
       // `Mod` and `Remainder` with a check of an integer dividend (CE-3234).
       'safemod', 'safemod.int', 'saferemainder', 'saferemainder.int',
+      // The throw of a final `If` arm that is a `RuntimeError` of a literal
+      // string, which only the default JavaScript mode lowers.
+      'terminal.error',
       // The string lane (CE-1530), and `ColorToString` (CE-1548).
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('text.') || op.startsWith('colortostring.')),
       ...Object.keys(REAL_FUNCTIONS).filter((f) => !['fract', 'atan2', 'root', 'coth', 'gcd', 'fresnelc', 'fresnels', 'sinc', 'chop',

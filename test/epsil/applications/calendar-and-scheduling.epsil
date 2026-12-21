@@ -390,11 +390,7 @@ pad2(n: integer) = padStart("{n}", 2, "0")
 
 // ISO 8601 with a 4-digit year; a year before 1 has a sign (ISO 8601
 // expanded representation, as `-0044-03-15`).
-// workaround (CE-3864): the natural code is `integerString(y, 10, 4)`, but with
-// a length it drops the sign: `integerString(-44, 10, 4)` is `"0044"`.
-function formatYear(y: integer) -> string {
-  if y < 0 { "-{integerString(-y, 10, 4)}" } else { integerString(y, 10, 4) }
-}
+formatYear(y: integer) = integerString(y, 10, 4)
 
 formatIso(dt: Date) = "{formatYear(dt.y)}-{pad2(dt.m)}-{pad2(dt.d)}"
 

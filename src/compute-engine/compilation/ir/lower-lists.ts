@@ -9,6 +9,7 @@
 import { hasListingEffect } from '../../boxed-expression/listed-element.js';
 import {
   isAbsentSymbol,
+  isDictionary,
   isFunction,
   isNumber,
   isString,
@@ -314,6 +315,19 @@ const PAIRED_STATISTICS = new Map([
 
 /** The heads that keep a slice of a list as a list. */
 const SLICES = new Set(['Drop', 'Take', 'Rest', 'Most', 'Reverse']);
+
+/** The operators that read every element of their first operand, in the
+ *  interpreter too: `Reduce`, and the others with one operand. */
+const WHOLE_READERS = new Set([
+  'Sum',
+  'Product',
+  'Reduce',
+  'Length',
+  'ListFrom',
+  'Last',
+  'Max',
+  'Min',
+]);
 
 /** The decline of a read of the rows of `Chunk` or `Partition`, which
  *  have no element lane, as a list. */
@@ -4184,9 +4198,12 @@ export function listLowering(
 
   /** An endless list: a `Range` whose end is `+oo` and whose step is a
    *  constant integer of at least 1, under any number of `Map` and `Filter`
-   *  of a function of one parameter and of `Comprehension` of one clause
+   *  of a function of one parameter, of `Comprehension` of one clause
    *  `Element(k, S)` or `Element(k, S, condition)` (a `Filter` by the
-   *  condition, then a `Map` of the body). It has no length and is never a
+   *  condition, then a `Map` of the body), and of `Drop` and `DropWhile`
+   *  (the same list over the range from a later index, which a search
+   *  finds once, where the list is lowered); or a local that holds one
+   *  (`bindEndless()`). It has no length and is never a
    *  list of the code: `endlessRead()` reads it with a loop that stops.
    *  `base(j)` is the element of the range at the index `j`, from 0; the
    *  `stages` are the functions over it, from the range out. JavaScript,
@@ -4195,18 +4212,37 @@ export function listLowering(
     base: (j: V) => V;
     stages: {
       filter: boolean;
+      /** A `Filter` that keeps the elements where the predicate fails. */
+      negate?: boolean;
       names: string[];
       body: Expression;
       site: Expression;
     }[];
   };
 
+  /** The `TakeWhile` operands of the operators of `WHOLE_READERS`
+   *  (`readsWhole()`). */
+  const readWhole = new WeakSet<Expression>();
+
+  /** The endless lists that locals hold (`bindEndless()`), by the binding
+   *  of the local, each with the names that its functions mention and what
+   *  each was bound to at the declaration. */
+  const endlessLocals = new WeakMap<
+    Binding,
+    { s: Endless; captures: [string, Binding | undefined, V | undefined][] }
+  >();
+
   /** `x` is an endless list (`Endless`), by its form alone. */
   const isEndless = (x: Expression): boolean => {
     if (!cx.runtimeLengths || cx.interval) return false;
+    if (isSymbol(x)) {
+      const binding = bindingOf(x.symbol);
+      return binding !== undefined && endlessLocals.has(binding);
+    }
     if (!isFunction(x) || !cx.isLibrary(x)) return false;
     if (x.operator === 'Map') return x.nops === 2 && isEndless(x.ops[1]);
-    if (x.operator === 'Filter') return x.nops === 2 && isEndless(x.ops[0]);
+    if (['Filter', 'Drop', 'DropWhile'].includes(x.operator))
+      return x.nops === 2 && isEndless(x.ops[0]);
     if (x.operator === 'Comprehension') {
       const c = x.ops[1];
       return (
@@ -4234,8 +4270,30 @@ export function listLowering(
   };
 
   /** The endless list `x` (`isEndless()`); the start of its range is
-   *  lowered here. */
-  const endless = (x: Fn): Endless => {
+   *  lowered here, and so is the search of a `Drop` or a `DropWhile`. */
+  const endless = (x: Expression): Endless => {
+    if (isSymbol(x)) {
+      const local = endlessLocals.get(bindingOf(x.symbol)!)!;
+      for (const [name, binding, v] of local.captures) {
+        const now = bindingOf(name);
+        if (now !== binding || now?.v !== v)
+          decline(
+            x,
+            `the endless list \`${x.symbol}\` read where \`${name}\`, which its functions read, is another value`
+          );
+      }
+      return local.s;
+    }
+    if (!isFunction(x)) decline(x, 'not an endless list');
+    if (x.operator === 'Drop') {
+      const s = endless(x.ops[0]);
+      const n = unboundedCount(x, count(x.ops[1]));
+      return endlessFrom(x, s, endlessSkip(x, s, n));
+    }
+    if (x.operator === 'DropWhile') {
+      const s = endless(x.ops[0]);
+      return endlessFrom(x, s, endlessIndex(x, failing(x, s), integer(0)));
+    }
     if (x.operator === 'Range') {
       const start = cx.scalar(x.ops[0]);
       if (!real(start) || (cx.bigint && type(start).lane !== 'integer'))
@@ -4255,7 +4313,7 @@ export function listLowering(
     }
     if (x.operator === 'Comprehension') {
       const c = x.ops[1] as Fn;
-      const s = endless(c.ops[1] as Fn);
+      const s = endless(c.ops[1]);
       const k = c.ops[0];
       if (!isSymbol(k)) decline(x, 'a comprehension over other than a name');
       const names = [k.symbol];
@@ -4271,9 +4329,25 @@ export function listLowering(
       };
     }
     const filter = x.operator === 'Filter';
-    const s = endless(x.ops[filter ? 0 : 1] as Fn);
+    const s = endless(x.ops[filter ? 0 : 1]);
     const { names, body, site } = literalOf(x, x.ops[filter ? 1 : 0], 1);
     return { ...s, stages: [...s.stages, { filter, names, body, site }] };
+  };
+
+  /** The endless list `s` over its range from the index `from`. */
+  const endlessFrom = (e: Fn, s: Endless, from: V): Endless =>
+    cx.constant(from) === 0
+      ? s
+      : { ...s, base: (j) => s.base(int(e, 'Add', j, from)) };
+
+  /** The endless list `s` under a `Filter` that keeps the elements where
+   *  the predicate of `e` (its second operand) fails: the first element of
+   *  it is the first that a `TakeWhile` or a `DropWhile` does not take or
+   *  drop. */
+  const failing = (e: Fn, s: Endless): Endless => {
+    const { names, body, site } = literalOf(e, e.ops[1], 1);
+    const fails = { filter: true, negate: true, names, body, site };
+    return { ...s, stages: [...s.stages, fails] };
   };
 
   /** The element of the endless list `s` that the index `j` of its range
@@ -4290,24 +4364,19 @@ export function listLowering(
     return x;
   };
 
-  /** The first index, from `from`, of the range of the endless list `s`
-   *  whose element every `Filter` of `s` keeps: a loop with an exit over
-   *  the 2^53 passes of a `Loop` with no count, which runs the functions in
-   *  the order of the interpreter, each only where the `Filter` before it
-   *  keeps the element, up to the element that decides. */
-  const endlessIndex = (e: Fn, s: Endless, from: V): V => {
-    const [k, done, at] = [
-      b.newValue(scalarType('integer')),
-      b.newValue(scalarType('boolean')),
-      b.newValue(scalarType('integer')),
-    ];
+  /** Whether every `Filter` of the endless list `s` keeps the element that
+   *  the index `j` of its range gives. The functions run in the order of
+   *  the interpreter, each only where the `Filter` before it keeps the
+   *  element, up to the one that decides. */
+  const endlessKeeps = (e: Fn, s: Endless, j: V): V => {
     const kept = (i: number, x: V): V => {
       if (i === s.stages.length) return b.constant(true, 'boolean');
-      const { filter, names, body, site } = s.stages[i];
-      const y = applied(names, [x], body);
-      if (!filter) return kept(i + 1, y);
-      if (type(y).lane !== 'boolean' || type(y).shape.length > 0)
+      const { filter, negate, names, body, site } = s.stages[i];
+      const p = applied(names, [x], body);
+      if (!filter) return kept(i + 1, p);
+      if (type(p).lane !== 'boolean' || type(p).shape.length > 0)
         decline(site, 'a predicate that is not a boolean');
+      const y = negate ? cx.apply(e, 'Not', [p]) : p;
       if (s.stages.slice(i + 1).every((t) => !t.filter)) return y;
       return cx.branch(
         e,
@@ -4317,7 +4386,19 @@ export function listLowering(
         true
       )!;
     };
-    const body = b.region([k, done, at], () => [kept(0, s.base(k)), k]);
+    return kept(0, s.base(j));
+  };
+
+  /** The first index, from `from`, of the range of the endless list `s`
+   *  whose element every `Filter` of `s` keeps (`endlessKeeps()`): a loop
+   *  with an exit over the 2^53 passes of a `Loop` with no count. */
+  const endlessIndex = (e: Fn, s: Endless, from: V): V => {
+    const [k, done, at] = [
+      b.newValue(scalarType('integer')),
+      b.newValue(scalarType('boolean')),
+      b.newValue(scalarType('integer')),
+    ];
+    const body = b.region([k, done, at], () => [endlessKeeps(e, s, k), k]);
     const outs = [
       b.newValue(scalarType('boolean')),
       b.newValue(scalarType('integer')),
@@ -4334,14 +4415,12 @@ export function listLowering(
     return outs[1];
   };
 
-  /** The first `m` elements of the endless list `s`. With no `Filter`, the
-   *  elements at the indices below `m`; with one, the list of the indices
-   *  of the elements kept, each found from the index after the one before
-   *  (`scanned()`, `endlessIndex()`), then their elements. A negative
-   *  constant `m` declines, and a negative `m` at run time throws (the
-   *  interpreter leaves both unevaluated). */
-  const endlessTake = (e: Fn, s: Endless, m: V): V => {
-    const n = unboundedCount(e, m);
+  /** The first `n` elements of the endless list `s`, of a count `n` that
+   *  is not negative. With no `Filter`, the elements at the indices below
+   *  `n`; with one, the list of the indices of the elements kept, each
+   *  found from the index after the one before (`scanned()`,
+   *  `endlessIndex()`), then their elements. */
+  const endlessFirst = (e: Fn, s: Endless, n: V): V => {
     if (!s.stages.some((t) => t.filter))
       return built(e, n, (k) => endlessElement(e, s, k));
     const found = listSource(
@@ -4352,11 +4431,99 @@ export function listLowering(
     return built(e, n, (k) => endlessElement(e, s, found.at(k)));
   };
 
-  /** The element of the endless list `s` at the integer index `i`, from 1.
-   *  With no `Filter`, the element at the index `i - 1` of the range; with
-   *  one, a loop of `i` passes that carries the index of the element kept
-   *  last, each found from the index after the one before, and the element
-   *  at the index of the last pass. An index below 1
+  /** The index, in the range of the endless list `s`, of the element at
+   *  the position `n` of `s`, from 1, and -1 for an `n` of 0 (the caller
+   *  excludes a negative one). With no `Filter`, `n - 1`; with one, a loop
+   *  of `n` passes that carries the index of the element kept last, each
+   *  found from the index after the one before. A constant `n` of 1 is one
+   *  search, with no loop around it. */
+  const lastKept = (e: Fn, s: Endless, n: V): V => {
+    if (!s.stages.some((t) => t.filter))
+      return int(e, 'Subtract', n, integer(1));
+    const c = cx.constant(n);
+    if (c === 0) return integer(-1);
+    if (c === 1) return endlessIndex(e, s, integer(0));
+    const [k, at, found] = [0, 1, 2].map(() =>
+      b.newValue(scalarType('integer'))
+    );
+    const body = b.region([k, at], () => [
+      endlessIndex(e, s, int(e, 'Add', at, integer(1))),
+    ]);
+    b.emit({
+      k: 'loop',
+      outs: [found],
+      lo: integer(1),
+      hi: n,
+      init: [integer(-1)],
+      body,
+    });
+    return found;
+  };
+
+  /** The index of the range of the endless list `s` after its first `n`
+   *  elements, of a count `n` that is not negative. */
+  const endlessSkip = (e: Fn, s: Endless, n: V): V =>
+    s.stages.some((t) => t.filter)
+      ? int(e, 'Add', lastKept(e, s, n), integer(1))
+      : n;
+
+  /** `TakeWhile(S, p)` of the endless list `s`: its elements before the
+   *  first that `p` fails for, a list of a length known at run time. The
+   *  index of that element in the range is found first (`failing()`).
+   *  With no `Filter`, the elements at the indices below it; with one,
+   *  the indices below it of the elements kept, then their elements. */
+  const endlessWhile = (e: Fn, s: Endless): V => {
+    const end = endlessIndex(e, failing(e, s), integer(0));
+    if (!s.stages.some((t) => t.filter))
+      return built(e, end, (k) => endlessElement(e, s, k));
+    const kept = listSource(
+      over(
+        e,
+        { length: end, at: (k) => k },
+        '',
+        (_x, k) => endlessKeeps(e, s, k),
+        true,
+        e
+      )
+    );
+    return built(e, kept.length, (k) => endlessElement(e, s, kept.at(k)));
+  };
+
+  /** `S[lo..hi]` of the endless list `s`, of integer bounds: the elements
+   *  at the positions `lo` to `hi`, none when `hi < lo`. A constant `lo`
+   *  below 1 declines, and one at run time throws (`unboundedCount()`; the
+   *  interpreter gives NaN for the position 0 and leaves a negative one
+   *  unevaluated). */
+  const endlessSpan = (e: Fn, s: Endless, span: Fn): V => {
+    const [lo, hi] = span.ops.slice(0, 2).map((x) => cx.scalar(x));
+    if (type(lo).lane !== 'integer' || type(hi).lane !== 'integer')
+      decline(e, 'a span of an endless list whose bounds are not integers');
+    if ((cx.constant(lo) ?? 1) < 1)
+      decline(e, 'an index below 1 of an endless list');
+    const before = unboundedCount(e, int(e, 'Subtract', lo, integer(1)));
+    const n = int(e, 'Max', int(e, 'Subtract', hi, before), integer(0));
+    // No element is read from a span that is empty, so no search runs
+    // before it: the list may hold fewer than `lo - 1` elements.
+    const c = cx.constant(n);
+    const skip = () => endlessSkip(e, s, before);
+    const from =
+      c === 0
+        ? integer(0)
+        : c !== undefined || !s.stages.some((t) => t.filter)
+          ? skip()
+          : cx.branch(
+              e,
+              cx.apply(e, 'Less', [integer(0), n]),
+              skip,
+              () => integer(0),
+              true
+            )!;
+    return endlessFirst(e, endlessFrom(e, s, from), n);
+  };
+
+  /** The element of the endless list `s` at the integer index `i`, from 1:
+   *  the element at the index of the range that `lastKept()` gives. An
+   *  index below 1
    *  is the absent value (NaN; the interpreter gives NaN at 0 and leaves a
    *  negative index unevaluated); a constant one declines. */
   const endlessAt = (e: Fn, s: Endless, i: V): V => {
@@ -4365,26 +4532,7 @@ export function listLowering(
     const c = cx.constant(i);
     if (c !== undefined && c < 1)
       decline(e, 'an index below 1 of an endless list');
-    const element = () => {
-      if (!s.stages.some((t) => t.filter))
-        return endlessElement(e, s, int(e, 'Subtract', i, integer(1)));
-      if (c === 1) return endlessElement(e, s, endlessIndex(e, s, integer(0)));
-      const [k, at, found] = [0, 1, 2].map(() =>
-        b.newValue(scalarType('integer'))
-      );
-      const body = b.region([k, at], () => [
-        endlessIndex(e, s, int(e, 'Add', at, integer(1))),
-      ]);
-      b.emit({
-        k: 'loop',
-        outs: [found],
-        lo: integer(1),
-        hi: i,
-        init: [integer(-1)],
-        body,
-      });
-      return endlessElement(e, s, found);
-    };
+    const element = () => endlessElement(e, s, lastKept(e, s, i));
     if (c !== undefined) return element();
     return cx.branch(
       e,
@@ -4396,20 +4544,51 @@ export function listLowering(
     )!;
   };
 
+  /** Record the `TakeWhile` that `e` reads, also under a `Map` or a
+   *  `Filter`, when `e` reads every element of its operand, in the
+   *  interpreter too. The list of a `TakeWhile` of an endless list is built
+   *  whole, by a search of its end that may not end; the interpreter
+   *  applies the predicate to the elements read, so under any other reader
+   *  (`Find`, `First`, a local) it can give a value where that search does
+   *  not end. */
+  const readsWhole = (e: Fn): void => {
+    if (
+      !WHOLE_READERS.has(e.operator) ||
+      !(e.nops === 1 || (e.operator === 'Reduce' && e.nops > 1)) ||
+      !cx.isLibrary(e)
+    )
+      return;
+    let x = e.ops[0];
+    while (
+      isFunction(x) &&
+      x.nops === 2 &&
+      (x.operator === 'Map' || x.operator === 'Filter') &&
+      cx.isLibrary(x)
+    )
+      x = x.ops[x.operator === 'Map' ? 1 : 0];
+    if (isFunction(x, 'TakeWhile')) readWhole.add(x);
+  };
+
   /** The value of `e` when it reads an endless list (`Endless`) up to an
    *  element that it can name; `undefined` when `e` does not. `Find(S, p)`
    *  is the first element that the predicate holds for; `First(S)`,
    *  `Second(S)`, `Third(S)` and `At(S, i)` are the element at an index;
-   *  `Take(S, m)` and `S[..m]` are the list of the first `m` elements. The
+   *  `Take(S, m)` and `S[..m]` are the list of the first `m` elements
+   *  (a negative constant `m` declines, and a negative `m` at run time
+   *  throws: the interpreter leaves both unevaluated), `S[lo..hi]` the
+   *  list of the elements at those positions, and `TakeWhile(S, p)` the
+   *  list of the elements before the first that `p` fails for, where an
+   *  operator that reads every element reads it (`readsWhole()`). The
    *  loop ends only at an element that decides, as the interpreter's. Every
-   *  other read of an endless list declines where its `Range` is lowered.
+   *  other read of an endless list declines where its `Range` is lowered,
+   *  or where its local is read (`nameValue()` of `lower.ts`).
    *  The interpreter computes the elements lazily, so a function with an
    *  effect declines. */
   const endlessRead = (e: Fn): V | undefined => {
     if (!cx.isLibrary(e) || e.nops < 1 || !isEndless(e.ops[0]))
       return undefined;
     const h = e.operator;
-    const list = e.ops[0] as Fn;
+    const list = e.ops[0];
     const span = e.ops[1];
     const nothing = (x: Expression) => isSymbol(x) && x.symbol === 'Nothing';
     const prefix =
@@ -4430,14 +4609,30 @@ export function listLowering(
       e.nops === 2 &&
       !isFunction(span, '_IndexSpan') &&
       span.type.matches('number');
+    // `S[lo..hi]`: a `Range` of a stated step of 1. With no step, a
+    // `Range` counts down where its end is below its start.
+    const range =
+      h === 'At' &&
+      e.nops === 2 &&
+      isFunction(span, 'Range') &&
+      cx.isLibrary(span) &&
+      span.nops === 3 &&
+      isNumber(span.ops[2]) &&
+      span.ops[2].re === 1 &&
+      span.ops[2].im === 0;
     if (
-      !(h === 'Find' && e.nops === 2) &&
-      !(h === 'Take' && e.nops === 2) &&
+      !(['Find', 'Take', 'TakeWhile'].includes(h) && e.nops === 2) &&
       position === undefined &&
       !element &&
+      !range &&
       !prefix
     )
       return undefined;
+    if (h === 'TakeWhile' && !readWhole.has(e))
+      decline(
+        e,
+        `a \`TakeWhile\` of an endless list that is not the operand of ${[...WHOLE_READERS].map((x) => `\`${x}\``).join(', ')} (the interpreter applies its predicate to the elements read)`
+      );
     const effects = b.changes();
     const s = endless(list);
     let v: V;
@@ -4447,7 +4642,12 @@ export function listLowering(
       v = endlessElement(e, s, endlessIndex(e, { ...s, stages }, integer(0)));
     } else if (position !== undefined) v = endlessAt(e, s, integer(position));
     else if (element) v = endlessAt(e, s, cx.scalar(span));
-    else v = endlessTake(e, s, count(prefix ? (span as Fn).ops[1] : span));
+    else if (range) v = endlessSpan(e, s, span as Fn);
+    else if (h === 'TakeWhile') v = endlessWhile(e, s);
+    else {
+      const m = count(prefix ? (span as Fn).ops[1] : span);
+      v = endlessFirst(e, s, unboundedCount(e, m));
+    }
     if (b.changes() > effects)
       decline(
         e,
@@ -4455,6 +4655,129 @@ export function listLowering(
       );
     return v;
   };
+
+  /** Bind the local `name` of `frame` to the endless list `value`
+   *  (`isEndless()`), which the block writes once, by this declaration.
+   *  The list is lowered here (the start of its range, the search of a
+   *  `Drop` or a `DropWhile`), and its functions at each read
+   *  (`endlessRead()`), so a read declines where a name that they mention
+   *  is bound to another value than here. A name that the function binds
+   *  itself (its parameter, the index of a sum inside it) is not one of
+   *  them. A free name with no binding yet
+   *  (an input that the code has not read) is read here, so that it has
+   *  one. Such a name is a scalar: a list
+   *  can change in place. A function that calls a local function declines,
+   *  since that one reads its own names at each call. */
+  const bindEndless = (frame: Frame, name: string, value: Expression): void => {
+    const effects = b.changes();
+    const s = endless(value);
+    if (b.changes() > effects)
+      decline(
+        value,
+        'an endless list with an effect (the interpreter computes its elements lazily)'
+      );
+    const captures = new Map<string, [Binding | undefined, V | undefined]>();
+    let free = new Set<string>();
+    // The names that the function binds where the walk is: its parameter,
+    // and the parameters, indices and locals of the forms inside it. Each
+    // is bound again at every read.
+    const bound: string[] = [];
+    const scoped = (names: (string | undefined)[], f: () => void) => {
+      const n = bound.length;
+      bound.push(...names.filter((x) => x !== undefined));
+      f();
+      bound.length = n;
+    };
+    const record = (x: Expression & { symbol: string }): void => {
+      let binding = bindingOf(x.symbol);
+      if (binding === undefined && free.has(x.symbol)) {
+        cx.value(x);
+        binding = bindingOf(x.symbol);
+      }
+      if (
+        binding !== undefined &&
+        (type(binding.v).shape.length > 0 ||
+          !['integer', 'real', 'complex', 'boolean', 'string'].includes(
+            type(binding.v).lane
+          ))
+      )
+        decline(
+          value,
+          `an endless list of a function that reads \`${x.symbol}\`, which is not a number, a boolean or a string`
+        );
+      captures.set(x.symbol, [binding, binding?.v]);
+    };
+    const visit = (x: Expression): void => {
+      if (isSymbol(x)) return bound.includes(x.symbol) ? undefined : record(x);
+      if (isDictionary(x)) return x.values.forEach(visit);
+      if (!isFunction(x)) return;
+      if (!bound.includes(x.operator) && bindingOf(x.operator) !== undefined)
+        decline(value, 'an endless list of a function that calls a local');
+      if (x.operator === 'Function') {
+        // The default of an optional parameter is not in the scope of the
+        // parameters.
+        const parameters = x.ops.slice(1);
+        for (const p of parameters)
+          if (isFunction(p, 'Optional')) p.ops.slice(1).forEach(visit);
+        return scoped(parameters.map(parameterName), () => visit(x.ops[0]));
+      }
+      if (x.operator === 'Block') {
+        // A local of the block is bound after its declaration.
+        const n = bound.length;
+        for (const statement of x.ops) {
+          const local = isFunction(statement, 'Declare') && statement.ops[0];
+          if (local && isSymbol(local)) {
+            (statement as Fn).ops.slice(1).forEach(visit);
+            bound.push(local.symbol);
+          } else visit(statement);
+        }
+        bound.length = n;
+        return;
+      }
+      // The index of a `Limits` clause, and of an `Element` clause of a
+      // comprehension, a loop, a sum or a product: bound in the body, and
+      // in the condition of its clause and of the clauses after it, not in
+      // its bounds. An `Element` anywhere else is a test.
+      const index = (c: Expression): string | undefined =>
+        (isFunction(c, 'Limits') ||
+          (isFunction(c, 'Element') &&
+            ['Comprehension', 'Loop', 'Sum', 'Product'].includes(
+              x.operator
+            ))) &&
+        isSymbol(c.ops[0])
+          ? c.ops[0].symbol
+          : undefined;
+      const clauses = x.ops.slice(1);
+      const indices = clauses.map(index);
+      if (indices.every((k) => k === undefined)) return x.ops.forEach(visit);
+      scoped(indices, () => visit(x.ops[0]));
+      clauses.forEach((c, j) => {
+        if (indices[j] === undefined) return visit(c);
+        const element = isFunction(c, 'Element');
+        const [, ...rest] = (c as Fn).ops;
+        rest.slice(0, element ? 1 : rest.length).forEach(visit);
+        if (element)
+          scoped(indices.slice(0, j + 1), () => rest.slice(1).forEach(visit));
+      });
+    };
+    for (const stage of s.stages) {
+      free = new Set(stage.body.unknowns);
+      scoped(stage.names, () => visit(stage.body));
+    }
+    const binding: Binding = {
+      v: b.op('nothing', [], { lane: 'nothing', shape: [] }),
+      role: 'constant',
+    };
+    endlessLocals.set(binding, {
+      s,
+      captures: [...captures].map(([n, [bd, v]]) => [n, bd, v]),
+    });
+    frame.names.set(name, binding);
+  };
+
+  /** `binding` is the binding of a local that holds an endless list. */
+  const isEndlessLocal = (binding: Binding): boolean =>
+    endlessLocals.has(binding);
 
   /** The operands of `Mean` and of a variance, read the same way: the
    *  elements of each list and each scalar, their sum from 0 in order, and
@@ -6475,6 +6798,10 @@ export function listLowering(
   return {
     collection,
     endlessRead,
+    readsWhole,
+    isEndless,
+    bindEndless,
+    isEndlessLocal,
     setFrom,
     stringSet,
     roundedConstants,

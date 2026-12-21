@@ -2,6 +2,19 @@
 
 ### New Features
 
+- **Compiled JavaScript reads more of a range with no end.** `drop` and
+  `dropWhile` of a range that ends at `oo` compile, and so do a span
+  (`S[lo..hi]`) and a local that holds the list, in the default mode and in
+  the `bigint` mode: `first(drop(filter(1..oo, isPrime), 3))` gives 7,
+  `filter(1..oo, isPrime)[3..6]` gives `[5, 7, 11, 13]`, and after
+  `let primes = filter(1..oo, isPrime)`, `primes[10]` gives 29. A `takeWhile`
+  of such a range compiles under an operator that reads every element (`sum`,
+  `product`, `reduce`, `length`, `listFrom`, `last`, `max`, `min`), also
+  through a `map` or a `filter`:
+  `sum(takeWhile(filter(1..oo, isPrime), p => p < 100))` gives 1060. Under
+  any other read a `takeWhile` of a range with no end declines, and so do a
+  span with no end (`S[3..]`) and a local that is assigned twice.
+
 - Default JavaScript compilation accepts the Soundex example. A
   character can supply a dictionary key or change case, and a loop
   can append strings to a list that starts with a string.
@@ -38,7 +51,22 @@
   `any` or `expression`. An equation or a comparison of it is still `boolean`,
   and its value is still `0`.
 
+- **`IntegerString` with a length keeps the sign of a negative integer**
+  (CE-3864), as its reference says. The digits of |n| are padded or cut to
+  the length, and the minus sign comes before them; the length does not count
+  the sign. `IntegerString(-5, 10, 2)` was `"05"` and is now `"-05"`, and
+  `IntegerString(-42, 10, 5)` was `"00042"` and is now `"-00042"`. Compiled
+  code and the Epsil runtime give the same text. For the digits with no sign,
+  write `IntegerString(Abs(n), base, length)`.
+
 ### Performance
+
+- **In `mode: 'bigint'`, a test of a remainder against 0 calls no helper.**
+  `Mod(n, 3) == 0` and `Mod(n, 3) != 0`, with a constant divisor other than 0,
+  compile to the `%` of JavaScript (`(n % 3n) === 0n`), and so does the `Mod`
+  of a dividend that the code knows to be `>= 0` by a constant divisor `> 0`.
+  A compiled sum of 1,000,000 such tests took 16 ms to 17.5 ms and now takes
+  about 13 ms.
 
 - Compiled JavaScript can update a private matrix in place in loops
   such as the Cholesky factorization. The input and earlier values

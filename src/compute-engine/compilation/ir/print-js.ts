@@ -1201,6 +1201,9 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'mul.int': '($0 * $1)',
     'abs.int': '_SYS.babs($0)',
     'mod.int': '_SYS.bfloorMod($0, $1)',
+    // Where it equals the floor remainder or is 0 with it (`truncates()` of
+    // `print.ts`).
+    'mod.int.trunc': '($0 % $1)',
     'floordiv.int': '_SYS.bfloorDiv($0, $1)',
     'exactdiv.int': '_SYS.bexactDiv($0, $1)',
     'absent.int': '_SYS.babsent()',

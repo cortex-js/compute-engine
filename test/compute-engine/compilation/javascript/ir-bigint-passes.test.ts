@@ -922,6 +922,88 @@ describe('IR bigint: sums and short lists written out', () => {
   });
 });
 
+describe('IR bigint: a floor remainder printed as the truncated one', () => {
+  // `truncates()` of `print.ts`: the two remainders are 0 together, and
+  // equal where the dividend is >= 0 and the divisor > 0.
+  const points = [-7n, -6n, -1n, 0n, 1n, 6n, 7n, 2n ** 70n + 1n].map((n) => ({
+    n,
+  }));
+  test('a test against 0 of a constant divisor calls no helper', () => {
+    for (const [test, op] of [
+      ['Equal', '==='],
+      ['NotEqual', '!=='],
+    ] as const) {
+      for (const c of [3, -3, 1, 2]) {
+        const code = agrees([test, ['Mod', 'n', c], 0], points);
+        expect(code).not.toContain('bfloorMod');
+        const divisor = c < 0 ? `(${c}n)` : `${c}n`;
+        expect(code).toContain(`% ${divisor}) ${op} 0n`);
+      }
+    }
+    // In a loop: the trial division of `n` by 3.
+    const loop = agrees(
+      [
+        'Sum',
+        ['If', ['Equal', ['Mod', 'k', 3], 0], 1, 0],
+        ['Limits', 'k', 1, 'n'],
+      ],
+      [{ n: 10n }, { n: 0n }]
+    );
+    expect(loop).toMatch(/% 3n\) === 0n/);
+    expect(loop).not.toContain('bfloorMod');
+  });
+  test('a divisor of run time keeps the helper and its pole', () => {
+    const json = ['Equal', ['Mod', 'n', 'm'], 0];
+    const r = compiled(json);
+    expect(r.code).toContain('bfloorMod');
+    expect(r.run!({ n: 6n, m: -3n } as never)).toBe(true);
+    expect(r.run!({ n: 5n, m: 0n } as never)).toBeNaN();
+  });
+  test('a remainder also read as a value keeps the helper', () => {
+    const code = agrees(
+      ['Add', ['Mod', 'n', 3], ['If', ['Equal', ['Mod', 'n', 3], 0], 10, 0]],
+      points
+    );
+    expect(code).toContain('bfloorMod');
+    // Read by the arm of a conditional, and by the sum of a loop.
+    const arm = agrees(
+      ['If', ['Equal', ['Mod', 'n', 3], 0], -1, ['Mod', 'n', 3]],
+      points
+    );
+    expect(arm).toContain('bfloorMod');
+    const carried = agrees(
+      [
+        'Sum',
+        ['If', ['NotEqual', ['Mod', 'k', -3], 0], ['Mod', 'k', -3], 5],
+        ['Limits', 'k', 1, 'n'],
+      ],
+      [{ n: 10n }, { n: 0n }]
+    );
+    expect(carried).toContain('bfloorMod');
+  });
+  test('a divisor that is a constant above 2^53', () => {
+    const code = agrees(
+      ['Equal', ['Mod', 'n', { num: '1180591620717411303424' }], 0],
+      [0n, 2n ** 70n, -(2n ** 71n), 2n ** 70n + 1n, 7n].map((n) => ({ n }))
+    );
+    expect(code).not.toContain('bfloorMod');
+    expect(code).toContain('% 1180591620717411303424n) === 0n');
+  });
+  test('a dividend >= 0 and a divisor > 0: the value itself', () => {
+    const code = agrees(
+      ['If', ['GreaterEqual', 'n', 0], ['Mod', 'n', 3], -1],
+      points
+    );
+    expect(code).not.toContain('bfloorMod');
+    // A divisor < 0 keeps the helper: the two remainders differ.
+    const negative = agrees(
+      ['If', ['GreaterEqual', 'n', 0], ['Mod', 'n', -3], -1],
+      points
+    );
+    expect(negative).toContain('bfloorMod');
+  });
+});
+
 function mulberry32(seed: number): () => number {
   return () => {
     seed = (seed + 0x6d2b79f5) | 0;

@@ -33,7 +33,11 @@ const exact: [any, any][] = [
   [['FromDigits', L(1, 2, 3, 4)], 1234],
   [['FromDigits', L(1, 0, 1), 2], 5],
   [['IntegerString', 5, 2, 8], s('00000101')],
-  [['IntegerString', -5, 2, 8], s('00000101')],
+  // Unlike Wolfram, which drops the sign, a negative `n` keeps it before
+  // the padded digits (CE-3864).
+  [['IntegerString', -5, 2, 8], s('-00000101')],
+  [['IntegerString', -255, 16, 1], s('-f')],
+  [['IntegerString', -5, 2, 0], s('-')],
   [['IntegerString', 5, 2, 2], s('01')],
   [['IntegerString', 255, 16, 1], s('f')],
   [['IntegerString', 5, 2, 0], s('')],
