@@ -60,5 +60,29 @@ describe('Structured execution against the interpreter', () => {
     'characters("abc") == characters("abc")',
     'stringJoin(["one","two"],"-")',
     '[1,2][8] ?? 5',
+    'isError(NaN)',
+    'isError([1][2])',
+    'isError(numberFrom("bad"))',
+    'function f(x) { let a=x\n a+=1 }\nf(3)',
+    'let xs=[1,2]\nxs[1]+=3',
+    'let x=2\nx=4',
+    'function f() {let a=2}\nisMissing(f())',
+    'function f(x) { if x {3} }\nf(false) ?? 7',
+    'function f() {1}\nf()\nfunction g() {3}',
+    '1\ntype alias Amount = real',
+    'function f() {1}',
   ])('%s', compare);
+});
+
+describe('Unsupported semantics decline before entry', () => {
+  test.each([
+    'function f(x: integer) {1}\nfunction f(x: string) {2}\nf(1)',
+    'function f(x) {x}\nfunction f(x,y) {x+y}\nf(1)',
+    'RuntimeError("bad")',
+    'RuntimeError("bad")\nprint("after")',
+    ...['<', '<=', '>', '>='].map((op) => '1 ' + op + ' 2 ' + op + ' 1'),
+  ])('%s', (source) => {
+    const result = compileEpsil('print("before")\n' + source, { structured: true });
+    expect(result.kind).toBe('declined');
+  });
 });

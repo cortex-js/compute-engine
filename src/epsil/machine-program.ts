@@ -419,6 +419,10 @@ export function lowerMachineProgram(
         logs = true;
         return '(_log(R.line(' + args.map(read).join(',') + ')),null)';
     }
+    // A comparison chain can stop before evaluating a later argument.
+    if (['Less', 'LessEqual', 'Greater', 'GreaterEqual'].includes(head) &&
+        (args.length !== 2 || args.some((x) => operator(x) === 'Spread')))
+      return fail(node, 'Cannot lower a comparison chain.');
     const callee = resolve(node, head, env);
     if (args.some((x) => operator(x) === 'NamedArgument')) {
       const layout = layouts.get(head);
@@ -454,12 +458,8 @@ export function lowerMachineProgram(
     const [a, b, c] = args;
     const read = (n: Node) => expr(n, env);
     const prefix = tail ? 'return ' : '';
+    const done = tail ? 'return null;' : '';
     switch (operator(node)) {
-      case 'DeclareType':
-      case 'DeclareSumType':
-        return '';
-      case 'DefineFunction':
-        return fn(b, env, env.get(id(a)));
       case 'Declare': {
         const meta = args.at(-1)!;
         const attrs = operator(meta) === 'Dictionary' ? operands(meta) : [];
@@ -479,7 +479,7 @@ export function lowerMachineProgram(
           scope.set(name, outer.get(name)!);
         const value = init ? '=' + expr(operands(init)[1], scope) : '';
         return (
-          (constant ? 'const ' : 'let ') + pattern(a, env, false) + value + ';'
+          (constant ? 'const ' : 'let ') + pattern(a, env, false) + value + ';' + done
         );
       }
       case 'Block':
@@ -494,7 +494,7 @@ export function lowerMachineProgram(
           (args.length > 2 ? 'else{' + statement(c, env, tail) + '}' : '')
         );
       case 'Loop':
-        return iterate(node, env, false);
+        return iterate(node, env, false) + done;
       case 'Match':
         if (!tail) return match(node, env, true);
         return 'return ' + read(node) + ';';
@@ -524,11 +524,11 @@ export function lowerMachineProgram(
               ']);';
             return symbol(root) ? pattern(root, env, false) + '=' + call : call;
           });
-          return '{const ' + rhs + '=' + read(b) + ';' + writes.join('') + '}';
+          return '{const ' + rhs + '=' + read(b) + ';' + writes.join('') + '}' + done;
         }
         if (operator(a) === 'At')
           return (
-            'R.store(' + operands(a).map(read).join(',') + ',' + read(b) + ');'
+            'R.store(' + operands(a).map(read).join(',') + ',' + read(b) + ');' + done
           );
         const rhs =
           operator(b) === 'ReplaceAt' &&
@@ -536,13 +536,13 @@ export function lowerMachineProgram(
           symbol(a) === symbol(operands(b)[0])
             ? 'R.store(' + operands(b).map(read).join(',') + ')'
             : read(b);
-        return '(' + pattern(a, env, false) + '=' + rhs + ');';
+        return '(' + pattern(a, env, false) + '=' + rhs + ');' + done;
       }
       case 'AddTo': {
         if (operator(a) === 'At') {
           const [root, ...indices] = operands(a);
           return (
-            pattern(root, env, false) +
+            prefix + pattern(root, env, false) +
             '=R.increment(' +
             read(root) +
             ',[' +
@@ -553,7 +553,7 @@ export function lowerMachineProgram(
           );
         }
         const name = pattern(a, env, false);
-        return name + '=R.Add(' + name + ',' + read(b) + ');';
+        return prefix + name + '=R.Add(' + name + ',' + read(b) + ');';
       }
       default:
         return prefix + read(node) + ';';
@@ -562,12 +562,37 @@ export function lowerMachineProgram(
 
   function block(nodes: readonly Node[], env: Scope, result: boolean): string {
     const outer = new Map(env);
-    for (const node of nodes)
-      if (operator(node) === 'Declare' || operator(node) === 'DefineFunction')
-        pattern(operands(node)[0], env, true);
-    return nodes
-      .map((n, i) => statement(n, env, result && i === nodes.length - 1, outer))
-      .join('\n');
+    const functions = new Map<string, Node>();
+    const values: Node[] = [];
+    for (const node of nodes) {
+      const head = operator(node);
+      if (head === 'DeclareType' || head === 'DeclareSumType') {
+        if (nodes !== statements) fail(node);
+        continue;
+      }
+      if (head === 'DefineFunction') {
+        const [name, definition] = operands(node);
+        const key = id(name);
+        // Erasure cannot select a clause by argument type or arity.
+        if (functions.has(key)) fail(node, 'Cannot select an overload of `' + key + '`.');
+        functions.set(key, definition);
+        pattern(name, env, true);
+      } else {
+        if (head === 'Declare') pattern(operands(node)[0], env, true);
+        values.push(node);
+      }
+    }
+    const code: string[] = [];
+    for (const [name, definition] of functions)
+      code.push(fn(definition, env, env.get(name)));
+    for (const [i, node] of values.entries()) {
+      const tail = result && i === values.length - 1;
+      if (operator(node) === 'RuntimeError' && (!tail || nodes === statements))
+        fail(node, 'Cannot report an unhandled error.');
+      code.push(statement(node, env, tail, outer));
+    }
+    if (result && !values.length) code.push('return null;');
+    return code.join('\n');
   }
 
   const code = prelude.join('\n') + '\n' + block(statements, globals, true);

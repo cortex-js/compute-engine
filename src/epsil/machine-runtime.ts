@@ -228,7 +228,7 @@ export function machineRuntime() {
           return value instanceof Quantity ? value.valueOf() : value;
         })
       ),
-    IsError: (x: unknown) => x instanceof Error || Number.isNaN(x),
+    IsError: (x: unknown) => x instanceof Error,
     residue: (x: number, y: number, z: number, m: number) =>
       [x, y, z].every(Number.isSafeInteger)
         ? ((Math.imul(x, y) + (z | 0)) >>> 0) % m
