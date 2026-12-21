@@ -6,6 +6,7 @@
 import { ComputeEngine } from '../compute-engine.js';
 import {
   isFunction,
+  isString,
   isSymbol,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { isMintedConstructor } from '../compute-engine/type-constructors.js';
@@ -485,9 +486,12 @@ export function compileTree(
       let block = result;
       if (operator(result) === 'Typed') {
         const type = stringValue(operand(result, 2));
-        if (!type || resolveTypeAlias(ce.type(type).type) !== 'real')
+        const lane = type && resolveTypeAlias(ce.type(type).type);
+        if (lane !== 'real' && (cell || lane !== 'integer'))
           return decline(
-            'Only a real result annotation can be erased.',
+            cell
+              ? 'Only a real result annotation can be erased.'
+              : 'Expected a real or integer result annotation.',
             result
           );
         // A block-local function with a return marker cannot be lowered.
@@ -500,12 +504,17 @@ export function compileTree(
           return decline('Expected a nonempty function body.', d);
         const value = steps[steps.length - 1];
         if (['Declare', 'Assign'].includes(operator(value)))
-          return decline('A real function needs a final expression.', value);
+          return decline(
+            lane === 'integer'
+              ? 'An integer function needs a final expression.'
+              : 'A real function needs a final expression.',
+            value
+          );
         block = [
           'Block',
           ...steps.slice(0, -1),
           {
-            fn: ['Declare', temporary, { str: 'real' }, value],
+            fn: ['Declare', temporary, { str: lane }, value],
             sourceOffsets: rangeOf(value, source),
           },
           temporary,
@@ -640,10 +649,17 @@ export function compileTree(
       const result =
         temporary !== undefined &&
         isFunction(e.expr, 'Declare') &&
-        isSymbol(e.expr.op1, temporary);
+        isSymbol(e.expr.op1, temporary) &&
+        isString(e.expr.op2)
+          ? e.expr.op2.string
+          : undefined;
       return {
         kind: 'declined',
-        message: result ? 'Cannot prove that this result is real.' : e.message,
+        message: !result
+          ? e.message
+          : result === 'integer'
+            ? 'Cannot prove that this result is an integer.'
+            : 'Cannot prove that this result is real.',
         range: e.expr?.sourceOffsets ?? [0, source.length],
       };
     }
@@ -662,6 +678,7 @@ const NUMERICAL = new Set([
   'Power',
   'Sqrt',
   'Sign',
+  'Floor',
   'N',
   'Abs',
   'Sin',
@@ -676,8 +693,15 @@ const NUMERICAL = new Set([
   'Max',
   'Dot',
   'Transpose',
+  'Det',
+  'Determinant',
+  'IdentityMatrix',
+  'Sort',
+  'Count',
   'At',
+  'Equal',
   'Greater',
+  'GreaterEqual',
   'Less',
   'Not',
   'And',

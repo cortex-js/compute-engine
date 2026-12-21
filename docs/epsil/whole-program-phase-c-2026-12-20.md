@@ -425,3 +425,59 @@ support for two. Neither compiles a complete application.
 The core and focused run passed all 45 suites (6,390 tests passed,
 12 skipped, 1,357 snapshots unchanged). Both Tycho trials and the
 numerical controls passed.
+
+## Determinants, identity matrices and sorting
+
+The standalone compiler passes both `det` and `determinant`, identity
+matrix construction and sorting to the existing IR. It also admits
+`floor`, equality and greater-than-or-equal comparisons used by the
+statistics helpers. A local function with an integer return annotation
+now transfers that contract to its final local, just as a real result
+does. The IR must prove that the result is an integer even when the
+caller discards it. The generated code needs no new runtime check.
+
+[The numerical tests](../../test/epsil/program-numeric.test.ts) compare
+the original `inCircle`, `percentile` and `medianOf` definitions with
+interpretation. They exercise points inside and outside a circle,
+interpolation and the last percentile, and medians of odd and even
+lengths. A separate test uses the initialization from `luFactor` with
+two different dimensions on successive calls. It checks both the
+diagonal and an off-diagonal element. This does not exercise the full
+factorization. Sorting leaves the input available in its original order.
+
+The numerical entry still requires a scalar result. An anonymous sort
+comparator and a statically nonsquare determinant decline. The notebook
+adapter retains its previous admission rules.
+
+The same change admits `Count` using the shared numeric search support
+from `5271d9694`. The original compression `frequencies` definition
+runs inside a numerical wrapper that reduces the table to a scalar
+before calling a procedure. For `[2,1,2]` the largest count is 2.
+This still requires the group of declared functions. A block-local
+helper with a list return annotation alone still declines. The IR
+also declines `count([offset,2],2)` for a real input because rounding
+can change the count.
+
+### Paired census and validation
+
+I compared `4ddc1ae15` with that checkout plus the standalone changes
+to isolate them from concurrent compiler and application edits. Four
+of the 35 applications reached a new first diagnostic.
+
+| Application | Before | After |
+| --- | --- | --- |
+| Computational geometry | `Det` | `LessEqual` in `a[2] <= q[2]` |
+| Linear algebra | `IdentityMatrix` | `NotEqual` in `p != k` |
+| Statistics | `Sort` | `gammaP` reads the enclosing constant `eps` |
+| Compression codecs | `Count` | `Log2` |
+
+The other 31 standalone diagnostics and all 35 notebook diagnostics
+retained their messages and ranges. Neither route compiled a complete
+application. Each declined 33 files and reported missing LaTeX support
+for two.
+
+The core and focused run passed 46 suites (6,475 tests passed, 12
+skipped, 1,357 snapshots unchanged). The numerical controls and both
+Tycho trials passed with Tycho using engine 0.230.3. All 78 focused
+numerical tests also passed on the shared tree at `d90a8d34c` with the
+standalone changes.
