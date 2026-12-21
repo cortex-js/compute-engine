@@ -3932,15 +3932,18 @@ function lowerOnce(
     // the kind, before a closed node is evaluated.
     if (interval && isEnclosureCollection(e.type.type)) decline(e, COLLECTION);
     if (interval && isEnclosureNode(e)) return enclosures(e);
-    // The element type of a recursive Map may be unknown until the
-    // callback has been lowered. Require a flat list of text then.
+    // A recursive Map or a local built by prepending characters can
+    // have an unknown element type. Require a flat list of text then.
     if (
       javascript &&
       e.operator === 'StringJoin' &&
       (e.nops === 1 || e.nops === 2) &&
-      isFunction(e.op1, 'Map') &&
-      isLibrary(e.op1) &&
-      !isSubtype(e.op1.type.type, 'list<string | character>')
+      ((isFunction(e.op1, 'Map') &&
+        isLibrary(e.op1) &&
+        !isSubtype(e.op1.type.type, 'list<string | character>')) ||
+        (e.nops === 1 &&
+          isSymbol(e.op1) &&
+          lookup(e.op1.symbol)?.binding.fragments))
     ) {
       const args = e.ops.map((x) => value(x)!);
       const list = type(args[0]);
@@ -3950,6 +3953,10 @@ function lowerOnce(
         tuples.has(args[0])
       )
         decline(e, '`StringJoin` of an operand that is not a list of strings');
+      // The loop may have carried an absent character. A guarded
+      // join must stay inside its branch even after optimization.
+      if (isSymbol(e.op1))
+        return b.op('text.joinl.read', args, scalarType('string'));
       return apply(e, rowOfHead(rows, 'StringJoin', e.nops)!, args);
     }
     checkTextDomains(e);
@@ -11362,7 +11369,7 @@ function lowerOnce(
               frame.names.set(name.symbol, owned);
               return void (result = owned.v);
             }
-            if (kind === 'strings') {
+            if (kind === 'strings' || kind === 'fragments') {
               const owned = wholeLocal(
                 s,
                 emptyList(value, 'string'),
@@ -11371,6 +11378,7 @@ function lowerOnce(
                 false,
                 true
               );
+              owned.fragments = kind === 'fragments';
               frame.names.set(name.symbol, owned);
               return void (result = owned.v);
             }

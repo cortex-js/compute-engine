@@ -666,7 +666,6 @@ export function arrayLowering(
     if (
       !isFunction(body, 'ArrayFrom') ||
       !isString(body.ops[1]) ||
-      body.ops[1].string !== 'number' ||
       !isFunction(clause, 'Element') ||
       clause.nops !== 2 ||
       !isSymbol(clause.ops[0]) ||
@@ -677,6 +676,16 @@ export function arrayLowering(
       !e.isValid ||
       e.type.type === 'error' ||
       !hasListingEffect(e)
+    )
+      return undefined;
+    const cells = arrayCells(body.type.type);
+    if (
+      body.ops[1].string !== 'number' &&
+      (!cells ||
+        typeof cells === 'string' ||
+        cells.lane !== 'integer' ||
+        typeof cells.type !== 'object' ||
+        cells.type.kind !== 'numeric')
     )
       return undefined;
     const before = b.effects;
@@ -698,7 +707,7 @@ export function arrayLowering(
     if (
       b.effects !== before + 1 ||
       (row?.op !== 'arr.from.list' && row?.op !== 'arr.from.fill') ||
-      type(v).array?.type !== 'number'
+      (type(v).array?.type !== 'number' && type(v).array?.lane !== 'integer')
     )
       decline(e, 'a comprehension of arrays with another effect');
     tables.add(v);

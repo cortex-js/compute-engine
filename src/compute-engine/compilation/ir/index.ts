@@ -591,6 +591,47 @@ function stringListRefusal(p: Program): Refusal | undefined {
   // Follow only scalar branches feeding a build whose sole consumer
   // either joins the list or reads it with another absence-aware At.
   const collected = new Set<Region>();
+  // A list containing a possibly absent character can pass through
+  // concatenations and loop carries to StringJoin. Track all uses,
+  // including back edges. Any other consumer invalidates its sources.
+  let unsafe: Set<V> | undefined;
+  const joinedOnly = (list: V): boolean => {
+    if (unsafe) return !unsafe.has(list);
+    const bad = new Set<V>();
+    const sources = new Map<V, V[]>();
+    const link = (v: V, out: V) => {
+      if (!sources.has(out)) sources.set(out, []);
+      sources.get(out)!.push(v);
+    };
+    const visit = (r: Region, parent?: Instr): void => {
+      r.yields.forEach((v, k) => {
+        if (parent?.k === 'loop') {
+          link(v, parent.body.params[k + 1]);
+          link(v, parent.outs[k]);
+        } else if (
+          parent?.k === 'if' ||
+          (parent?.k === 'region' && parent.op === 'build')
+        )
+          link(v, parent.outs[k]);
+        else bad.add(v);
+      });
+      for (const i of r.body) {
+        if (i.k === 'loop') {
+          i.init.forEach((v, k) => {
+            link(v, i.body.params[k + 1]);
+            link(v, i.outs[k]);
+          });
+        } else if (i.k === 'op' && i.op === 'text.elem') link(i.args[0], i.out);
+        else if (i.k !== 'op' || i.op !== 'text.joinl.read')
+          for (const v of argsOf(i)) bad.add(v);
+        for (const child of regionsOf(i)) visit(child, i);
+      }
+    };
+    for (const f of p.functions) visit(f.body);
+    for (const v of bad) for (const x of sources.get(v) ?? []) bad.add(x);
+    unsafe = bad;
+    return !bad.has(list);
+  };
   const { uses, def } = reads.size
     ? useIndex(p)
     : { uses: new Map<V, number>(), def: new Map<V, Instr>() };
@@ -714,6 +755,13 @@ function stringListRefusal(p: Program): Refusal | undefined {
             !searchNeedle(i, k) &&
             !(i.k === 'call' && comparesOnly(i.fn, k, characters.has(v))) &&
             !(i.k === 'list' && resultOnly.has(i.out)) &&
+            !(
+              i.k === 'list' &&
+              i.args.length === 1 &&
+              characters.has(v) &&
+              listOf(i.out) &&
+              joinedOnly(i.out)
+            ) &&
             !(i.k === 'op' && i.op === 'text.isundef') &&
             !(i.k === 'op' && i.op === 'lookup.nested' && k > 0) &&
             !(i.k === 'op' && i.op === 'text.present' && k === 1)

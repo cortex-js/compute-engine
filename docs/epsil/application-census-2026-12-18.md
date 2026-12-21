@@ -2738,3 +2738,30 @@ invocations the counts are 185, 126, 110 and 231. Of 192 diagnostic
 suffixes, 34 span programs. `kde` lacks a stated vector parameter,
 `counted` writes a counter, `multiplicative` captures another function
 and `orthogonal` stores a callback inside a record.
+
+## Alignment tables and text, December 21
+
+A comprehension can allocate a fresh bounded integer array for each
+row. A local can collect characters and strings by prepending one at
+a time, provided the only reader joins the list. The compiler checks
+uses through branches and loop iterations. The join throws if it needs
+a missing character. A second reader that could observe the list still
+prevents this lowering.
+
+On the same 26 sources at `0527eb2c7` plus the vector function change,
+adding these two rules reduced closed declines from 357 to 355 of 735.
+Both calls of `lcs` agreed in closed and typed execution. All three
+calls of `needlemanWunsch` agreed in closed execution. Its `scoring`
+parameter still declines. These checks used both folding settings,
+no fallback and no free symbols. Typed compilation rose from 152 to
+153. Since `fc425286f` that is 29 fewer declines (17 from this series)
+and 13 more typed compilations.
+
+The paired runs had identical logs, selections and edges, with 680
+matching pins. Of the 791 rows only the call count of `channel` varied
+(1,817 and 1,824). Each mode passed 1,595 checks. There were 302
+matches, 71 uncompared calls, the same four throws and three differences
+and 26 default whole-program declines. Selected and all-call edge
+counts stayed at 160 and 185, with 233 and 229 leaves respectively.
+Of 193 diagnostic suffixes, 34 span programs. The table in `matrixChain`
+now compiles up to the recursive local function that reads it.

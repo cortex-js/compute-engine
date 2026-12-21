@@ -230,7 +230,9 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         (t.lane === 'array') !== (t.array !== undefined) ||
         (t.lane === 'array' &&
           t.shape.length > 0 &&
-          (t.shape.length !== 1 || t.array?.type !== 'number'))
+          (t.shape.length !== 1 ||
+            (t.array?.type !== 'number' &&
+              (t.array?.lane !== 'integer' || t.array.tuple || t.array.color))))
       )
         fail(`v${v}: an array of no cells, or an unsupported list of arrays`);
       for (const n of t.shape as readonly FieldLength[])

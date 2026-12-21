@@ -1238,6 +1238,14 @@ guarding branch. The conditional case is conservative: even when both arms
 return present strings, the join can lose loop hoisting. The ordinary pure rows
 do not accept possibly absent reads after the passes.
 
+An empty local built only by prepending one character or string at a
+time can mix the two when every read joins the list. Lowering checks
+the uses of the name and emits `text.joinl.read`. After optimization,
+`joinedOnly()` works backwards from other consumers to the lists they
+read through element reads, branches, builds and loop carries. A
+singleton list of a possibly absent character can feed the join only
+if this walk finds no other consumer.
+
 After the passes, `stringListRefusal()` also recognizes the true arm of
 `1 <= i <= n` for a fixed upper bound and the same integer value `i`. A read
 there of a literal list of at least `n` constant strings can feed any consumer,
@@ -6710,7 +6718,8 @@ Infinities are valid. Symbolic values and nonzero imaginary parts throw.
 effectful. Keeping the cell type `number` distinct from `real` preserves the
 storage layout and prevents swaps with machine arrays.
 
-For a list of fresh number arrays, `rowList()` re-enters `value()` to bind the
+For a list of fresh arrays of numbers or bounded machine integers,
+`rowList()` re-enters `value()` to bind the
 comprehension index in its own scope. Only that build can allocate a row. Check
 its yield and effect count before recording the table. The verifier accepts one
 outer axis. Neither a table nor a row alias is a general list operand. A row can

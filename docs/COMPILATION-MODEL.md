@@ -114,8 +114,13 @@ when it compiles. A difference that this list does not name is a defect.
   An indexed string can also reach interpolation or `StringCompare`.
   A comprehension or map can collect indexed text, including through
   conditional arms, if the only use of its list is `StringJoin` or
-  another indexed read. The latter preserves absence. Comparing or
-  joining an absent string can throw, so guard the operation. In the
+  another indexed read. The latter preserves absence. An initially
+  empty list can also collect single characters and strings at the
+  front, as in `out = [s[i], ...out]`, when the only reader is
+  `stringJoin(out)`. The compiler follows all branches and loop
+  iterations to rule out another use of a possibly absent character.
+  Comparing or joining an absent string can throw, so guard the
+  operation. In the
   true arm of `1 <= i <= n`, an integer index into a literal list of
   constant strings is in range if the constant upper bound fits the
   list. Other uses of a possibly absent string decline after the passes
@@ -7340,7 +7345,8 @@ engine's checks and version tracking. A complex value or a list as a
 single cell declines, as do captures and parameters of type `array<number>`.
 
 A local comprehension over a single finite range can allocate a fresh
-`array<number>` per row. The outer list stays fixed. A local row alias
+`array<number>` or a fresh array of machine integers with a declared
+range per row. The outer list stays fixed. A local row alias
 refers to the same cells as the table, so a write through either name
 is visible through the other. Reading or returning a row as an independent
 value declines. To return the contents, map `ListFrom` over the table.

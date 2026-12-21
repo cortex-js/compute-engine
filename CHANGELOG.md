@@ -6,6 +6,10 @@
   factory such as `standardScaler` or `minMaxScaler` can return a native
   function from `run()`. Each call keeps its own numeric values. These
   functions run locally and cannot be loaded from stored code.
+- JavaScript can build text by prepending characters and strings to an
+  empty list and joining it. A local table can allocate a fresh array
+  of bounded integers for each row. The longest common subsequence and
+  sequence alignment examples use these forms.
 
 ### Behavior Changes
 

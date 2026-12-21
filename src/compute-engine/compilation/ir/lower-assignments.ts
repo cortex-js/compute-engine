@@ -53,6 +53,7 @@ import type { listLowering } from './lower-lists.js';
 type EmptyListKind =
   | 'known'
   | 'strings'
+  | 'fragments'
   | { width: number }
   | { names?: readonly string[]; lanes: ('integer' | 'real' | 'list')[] };
 
@@ -362,6 +363,8 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       return x;
     }
     if (binding.whole !== undefined) {
+      if (want && binding.fragments)
+        decline(e, 'the value of a character list assignment');
       // A list local written whole (`wholeLocal()`).
       const r = e.ops[1];
       // A heterogeneous list can have the same positional record as a
@@ -388,7 +391,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
           r.ops.every(
             (part) =>
               isSymbol(part, name.symbol) ||
-              isSubtype(part.type.type, 'list<string>')
+              isSubtype(
+                part.type.type,
+                binding.fragments ? 'list<string | character>' : 'list<string>'
+              )
           )
         )
       )
@@ -1406,6 +1412,40 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     init: Expression
   ): EmptyListKind | undefined => {
     if (!options.javascript || bigint || !isEmptyList(init)) return;
+    // A character and a string are distinct for comparisons and sorting.
+    // Keep only their text when every use is a prepend or a final join.
+    let prepends = false;
+    let joined = false;
+    const fragments = (x: Expression): boolean => {
+      if (isSymbol(x)) return x.symbol !== name;
+      if (isDictionary(x)) return x.values.every(fragments);
+      if (!isFunction(x)) return true;
+      if (x.operator === 'Function') return !mentions(x, name);
+      if (
+        x.operator === 'StringJoin' &&
+        x.nops === 1 &&
+        isSymbol(x.op1, name)
+      ) {
+        joined = true;
+        return cx.isLibrary(x);
+      }
+      if (x.operator === 'Assign' && isSymbol(x.op1, name)) {
+        const r = x.op2;
+        prepends = true;
+        return (
+          isFunction(r, 'ListJoin') &&
+          cx.isLibrary(r) &&
+          r.nops === 2 &&
+          isSymbol(r.op2, name) &&
+          isFunction(r.op1, 'List') &&
+          r.op1.nops === 1 &&
+          isSubtype(r.op1.type.type, 'list<string | character>') &&
+          !mentions(r.op1, name)
+        );
+      }
+      return x.ops.every(fragments);
+    };
+    if (scope.every(fragments) && prepends && joined) return 'fragments';
     const unheld = (t: Type): boolean =>
       isSubtype(t, 'string') ||
       isSubtype(t, 'dictionary') ||

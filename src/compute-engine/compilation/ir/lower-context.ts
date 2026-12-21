@@ -627,6 +627,8 @@ export type Binding = {
   /** An inferred integer local to lower again as real on a real write. */
   integerDeclaration?: Expression;
   role: 'input' | 'local' | 'constant' | 'index' | 'list';
+  /** A local that only prepends text for StringJoin. */
+  fragments?: boolean;
   whole?: {
     /** Record or variant layout shared by the loop parameter and all writes. */
     readonly element?: IRType;
