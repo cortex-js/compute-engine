@@ -40,6 +40,16 @@
   `incompatible-type` error. The other values are still checked:
   `f({y: NaN, z: "a"})` is an error (CE-3641).
 
+- **An assignment to a local of a generic nominal type is checked before the
+  program runs, at the assignment.** With `type opt<T> = T | boolean`, the
+  local `let found = opt(false)` has the type `opt<never>`, and
+  `found = opt(x)` with an integer `x` is an `assignment-type-mismatch` error
+  at that line. Before, the error came only when the program ran: inside a
+  function, at the call of the function, with a note about `If`. Declare the
+  type to accept the value: `let found: opt<integer> = opt(false)` (CE-3724).
+  An error of a value whose type is known only when the program runs, inside
+  a function, is still reported at the call (CE-3861).
+
 ## 0.230.2 _2026-12-20_
 
 ### New Features

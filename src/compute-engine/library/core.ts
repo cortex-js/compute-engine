@@ -6519,7 +6519,10 @@ function rawDeclaredValue(
  * symbol), and a value that is absent or has no value (`never`, `nothing`,
  * `missing`, `error`), is accepted. A union is accepted when one of its
  * members is accepted. A local whose own type is `missing` or `nothing`
- * refuses every value whose type is settled.
+ * refuses every value whose type is settled. A local whose type holds one of
+ * these types is not checked. One exception: a `never` argument of the
+ * nominal application that is the type of the local (`opt<never>`) is
+ * settled, so the local is checked.
  */
 function localAssignmentMismatch(
   ce: ComputeEngine,
@@ -6552,7 +6555,15 @@ function localAssignmentMismatch(
       ce.type(named ? t : widenLocalType(ce, t)).toString(),
     ]);
   }
-  if (open(local.type)) return undefined;
+  // A `never` argument of a nominal application is settled: `opt<never>`
+  // (`opt(false)` of `type opt<T> = T | boolean`) has values, and the
+  // run-time check refuses `opt<integer>` there (CE-3724).
+  const own = local.type.type;
+  const openLocal =
+    typeof own === 'object' && own.kind === 'reference' && own.args
+      ? own.args.some((a) => a !== 'never' && open(ce.type(a)))
+      : open(local.type);
+  if (openLocal) return undefined;
   const declared =
     isDeclaredLocal(local) || local._fixedInitializationType === true;
   const target = declared

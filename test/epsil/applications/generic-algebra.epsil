@@ -1057,7 +1057,7 @@ function inverseMod(a: ℤ, m: ℤ) -> opt<ℤ> {
 function firstAbove(xs: list<T>, bound: T) -> opt<T> where T is Ordered {
   // workaround: `T` is not visible in the body, so `let found: opt<T>` is
   // `Unknown type`; and `let found = opt(false)` has the type `opt<never>`,
-  // which cannot hold `opt(x)` later (CE-3724 for the diagnostic).
+  // which cannot hold `opt(x)` later (an `assignment-type-mismatch`).
   let hits = filter(xs, x => Ordered.compare(x, bound) > 0)
   if length(hits) > 0 { opt(hits[1]) } else { opt(false) }
 }
