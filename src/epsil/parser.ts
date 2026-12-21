@@ -617,6 +617,20 @@ export class Parser {
    * type name would fail at parse time with `Unknown type`. */
   private readonly knownTypeNames: Set<string>;
 
+  /** The type parameters of each generic type that a `type` statement of
+   * this program declares, by type name. A conformance with no `where`
+   * clause (`type box<T> is Sized`) gives its members the same bounds. */
+  private readonly declaredTypeParams = new Map<
+    string,
+    readonly TypeParamDecl[]
+  >();
+
+  /** The type parameters of a generic type that the host declared (the
+   * `typeParameters` option), read when the program does not declare it. */
+  private readonly hostTypeParams?: (
+    name: string
+  ) => readonly TypeParamDecl[] | undefined;
+
   /** The protocol names this program may refer to — the engine's registry,
    * seeded by `executeEpsil`, plus every name a `protocol` statement parsed so
    * far declares.
@@ -860,6 +874,8 @@ export class Parser {
       typeNames?: readonly string[];
       protocolNames?: readonly string[];
       sumVariants?: Readonly<Record<string, string>>;
+      /** See `parseEpsil`. */
+      typeParameters?: (name: string) => readonly TypeParamDecl[] | undefined;
       deadline?: DeadlineFrame;
       isLibraryFunction?: (name: string) => boolean;
       /** The names that `function` statements of the enclosing parser defined
@@ -894,6 +910,7 @@ export class Parser {
     this.expressionNesting = options?.nestingDepth ?? 0;
     this.namespaceNames = new Set(options?.namespaceNames);
     this.knownTypeNames = new Set(options?.typeNames ?? []);
+    this.hostTypeParams = options?.typeParameters;
     this.protocolNames = new Set(options?.protocolNames ?? []);
     this.sumVariants = { ...options?.sumVariants };
     const names = this.knownTypeNames;
@@ -2983,6 +3000,10 @@ export class Parser {
       clauseText = text;
     }
 
+    // Set also with no parameters: the declaration hides a generic type of
+    // the host with the same name.
+    this.declaredTypeParams.set(name, clauseDecls);
+
     // The clause's names are in scope for the BODY (and only for it): `tuple<T,
     // T>` must read `T` as a type parameter, not report an unknown type. Only
     // the names this clause ADDED are removed afterwards, so a parameter
@@ -3626,6 +3647,65 @@ export class Parser {
       };
       end = consumed.end;
       parts.push(this.wrap({ str: clause.text }, clause.start, clause.end));
+    } else {
+      // No clause, and a head that names a generic type, bare (`Bag`, also
+      // in the combined form) or applied to names (`Bag<T>`): the engine
+      // reads the names as the declared parameters of `Bag`, and every
+      // `Bag<…>` conforms. The members may then name the parameters
+      // (`self: Bag<T>`), with the signatures they have under a clause with
+      // no requirement. When the head names the declared parameters (of a
+      // `type` statement of this program, or else of the host), they shadow
+      // a type of the same name, as in the engine, and the clause keeps
+      // their bounds (`where T: number` for `type box<T: number>`).
+      // Otherwise only names that are not a type are read as parameters, so
+      // that `box<Foo>`, with an imported `Foo`, stays a head with no
+      // variable. The clause is not lowered: the engine builds it from the
+      // declaration, and refuses a head whose names are not the declared
+      // ones, with a message that names the `where` spelling.
+      const head = /^\s*([^\s<>]+)\s*(?:<([^<>]*)>)?\s*$/.exec(
+        stringValue(targetNode) ?? ''
+      );
+      const typeName = head?.[1];
+      const decls =
+        typeName === undefined
+          ? undefined
+          : this.declaredTypeParams.has(typeName)
+            ? this.declaredTypeParams.get(typeName)
+            : this.hostTypeParams?.(typeName);
+      const declared = decls !== undefined && decls.length > 0 ? decls : [];
+      const headNames =
+        head?.[2] !== undefined
+          ? head[2].split(',').map((s) => s.trim())
+          : declared.map((d) => d.name);
+      const sameNames =
+        declared.length > 0 &&
+        declared.map((d) => d.name).join(',') === headNames.join(',');
+      const seeds =
+        headNames.length > 0 &&
+        headNames.every((n) => PLAIN_IDENTIFIER.test(n)) &&
+        (sameNames ||
+          (!this.importsAll && headNames.every((n) => !this.namesAType(n))));
+      if (seeds) {
+        const added = headNames.filter((n) => !this.knownTypeNames.has(n));
+        const outerTypeParamNames = this.typeParamNames;
+        for (const n of headNames) this.knownTypeNames.add(n);
+        this.typeParamNames = new Set(headNames);
+        unseedClause = (): void => {
+          for (const n of added) this.knownTypeNames.delete(n);
+          this.typeParamNames = outerTypeParamNames;
+        };
+        const params = sameNames
+          ? declared.map((d) =>
+              d.bound !== null ? `${d.name}: ${d.bound}` : d.name
+            )
+          : headNames;
+        clause = {
+          text: `where ${params.join(', ')}`,
+          start: this.localStart(targetNode) ?? start,
+          end: this.localEnd(targetNode) ?? end,
+          names: new Set(headNames),
+        };
+      }
     }
 
     try {

@@ -39,6 +39,16 @@
 
 ### Resolved Issues
 
+- **A type variable that appears only as the argument of a declared generic
+  type is a use of the variable.** With `type box<T> = tuple<items: list<T>>`,
+  `function first(b: box<T>) -> T where T { b.items[1] }` is accepted, and
+  `first(box([3]))` gives `3`; it gave the error `unsolvable-type-variable`
+  ("The type variable `T` occurs only in the result of its signature"). The
+  members of a conformance can also write `self: box<T>`, with a `where`
+  clause (`type box<T> is Sized where T is Sized`) or without one
+  (`type box<T> is Sized`), where they gave the same error or
+  ``Unknown type `T` ``.
+
 - **A `hold` function with a `bind` parameter and the `scope` effect, and the
   partial application of a function with an effect, give their value.** With
   `let count = 0` and

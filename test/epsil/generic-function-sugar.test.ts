@@ -459,9 +459,7 @@ describe('M2 SUGARED GENERICS — G2 multi-clause rejection (§2.6)', () => {
       'function f<T>(x: T) -> T { x }\nfunction f(x: string) -> string { x }\nf(2)'
     );
     expect(r.diagnostics.map((d) => d[0])).toEqual(['runtime-error']);
-    expect(String(r.diagnostics[0][1])).toContain(
-      'generic clause unsupported'
-    );
+    expect(String(r.diagnostics[0][1])).toContain('generic clause unsupported');
     // The first (generic) definition survives.
     expect(r.value).toBe('2');
   });
@@ -498,6 +496,17 @@ describe('M2 SUGARED GENERICS — serialization (§3.3)', () => {
     const r = roundTrip(source);
     expect(r.text).toBe(
       'type Tx = integer\nfunction f<T>(x: T, y: Tx) -> T {x}'
+    );
+    expect(r.stable).toBe(true);
+    expect(r.sameAst).toBe(true);
+  });
+
+  test('a user-declared generic type applied to the variable (CE-3722)', () => {
+    const r = roundTrip(
+      'type box<T> = tuple<items: list<T>>\nfunction first(b: box<T>) -> T where T { b.items[1] }'
+    );
+    expect(r.text).toBe(
+      'type box<T> = tuple<items: list<T>>\nfunction first<T>(b: box<T>) -> T {b.items[1]}'
     );
     expect(r.stable).toBe(true);
     expect(r.sameAst).toBe(true);
@@ -685,6 +694,47 @@ describe('WHERE-CLAUSE BINDER — binding, bounds and generic behavior', () => {
       value: '("a", 1)',
       type: 'tuple<string, integer>',
     });
+  });
+
+  // CE-3722: a variable that is only the argument of a declared generic type
+  // is a use of the variable.
+  test('a variable used only as the argument of a declared generic type', () => {
+    expect(
+      run(
+        [
+          'type box<T> = tuple<items: list<T>>',
+          'function count(b: box<T>) -> integer where T { length(b.items) }',
+          'function first(b: box<T>) -> T where T { b.items[1] }',
+          'function count2<T>(b: box<T>) -> integer { length(b.items) }',
+          '(count(box([1, 2])), first(box([3])), count2(box([1])))',
+        ].join('\n')
+      )
+    ).toMatchObject({ diagnostics: [], value: '(2, 3, 1)' });
+    // A value parameter (`permutation<N>`) and two type parameters.
+    expect(
+      run(
+        [
+          'type pair<A, B> = tuple<first: A, second: B>',
+          'function swap(p: pair<A, B>) -> pair<B, A> where A, B {',
+          '  pair(p.second, p.first)',
+          '}',
+          'type permutation<N> = list<integer^N>',
+          'function deg(p: permutation<N>) -> integer where N { 1 }',
+          '(swap(pair(1, "a")), deg(permutation([2, 1])))',
+        ].join('\n')
+      )
+    ).toMatchObject({ diagnostics: [], value: '(pair("a", 1), 1)' });
+    // A variable that the arguments do not use is still refused.
+    expect(
+      parseDiagnostics(
+        'type pair<A, B> = tuple<first: A, second: B>\nfunction f(p: pair<A, integer>) -> integer where A, B { 1 }'
+      )
+    ).toEqual([
+      [
+        'type-annotation-error',
+        'unsolvable-type-variable: The type variable `B` is quantified but never used',
+      ],
+    ]);
   });
 
   test('a bound is enforced at the call', () => {

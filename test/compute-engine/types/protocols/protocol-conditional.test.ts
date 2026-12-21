@@ -701,6 +701,91 @@ describe('a declared generic type conforms with no `where` clause (CE-3138)', ()
     );
   });
 
+  // CE-3722: the members can name the parameters of the head, with or
+  // without a `where` clause.
+  test('a member names the type with its parameters (`self: box<T>`)', () => {
+    const ce = engineFor(
+      [
+        'protocol Sized { function size(self: Self) -> integer }',
+        'type integer is Sized { function size(self) -> integer { 1 } }',
+        'type box<T> = tuple<items: list<T>>',
+        'type box<T> is Sized where T is Sized {',
+        '  function size(self: box<T>) -> integer { length(self.items) }',
+        '}',
+      ].join('\n')
+    );
+    expect(value(ce, 'size(box([1, 2]))')).toBe('2');
+
+    const implicit = engineFor(
+      `${SIZED}
+type box<T> = tuple<items: list<T>>
+type box<T> is Sized {
+  function size(self: box<T>) -> integer { length(self.items) }
+}`
+    );
+    expect(value(implicit, 'size(box(["a", "b", "c"]))')).toBe('3');
+    // A declared bound is kept in the signature of the member.
+    const bounded = engineFor(
+      `${SIZED}
+type nbox<T: number> = tuple<items: list<T>>
+type nbox<T> is Sized {
+  function size(self: nbox<T>) -> integer { length(self.items) }
+}`
+    );
+    expect(value(bounded, 'size(nbox([1, 2]))')).toBe('2');
+    // A declared parameter shadows a type of the same name in the members.
+    const shadowed = engineFor(
+      `${SIZED}
+type T = tuple<n: integer>
+type Bag<T> = tuple<items: list<T>>
+type Bag<T> is Sized {
+  function size(self: Bag<T>) -> integer { length(self.items) }
+}`
+    );
+    expect(value(shadowed, 'size(Bag([1, 2]))')).toBe('2');
+    // A head of the bare name, alone and in the combined form.
+    const bare = engineFor(
+      `${SIZED}
+type Bag<T: number> = tuple<items: list<T>>
+type Bag is Sized {
+  function size(self: Bag<T>) -> integer { length(self.items) }
+}
+type pack<T> = tuple<items: list<T>> is Sized {
+  function size(self: pack<T>) -> integer { length(self.items) }
+}`
+    );
+    expect(value(bare, '(size(Bag([1])), size(pack([1, 2, 3])))')).toBe(
+      '(1, 3)'
+    );
+  });
+
+  test('a member names the parameters of a type that an earlier program declared (CE-3722)', () => {
+    const bounded = engineFor(
+      `${SIZED}\ntype nbox<T: number> = tuple<items: list<T>>`,
+      'type nbox<T> is Sized {\n  function size(self: nbox<T>) -> integer { length(self.items) }\n}'
+    );
+    expect(value(bounded, 'size(nbox([1, 2]))')).toBe('2');
+    const shadowed = engineFor(
+      `${SIZED}\ntype T = tuple<n: integer>\ntype Bag<T> = tuple<items: list<T>>`,
+      'type Bag<T> is Sized {\n  function size(self: Bag<T>) -> integer { length(self.items) }\n}'
+    );
+    expect(value(shadowed, 'size(Bag([1, 2]))')).toBe('2');
+    // A head that names a protocol is the engine's diagnostic: the parse
+    // does not throw.
+    expect(value(shadowed, 'type Sized is Sized')).toContain(
+      'protocol-target-unknown'
+    );
+    // A head whose names are not the declared parameters is refused by the
+    // engine, not by the parse of the members, also in the program that
+    // declares the type.
+    expect(
+      value(
+        new ComputeEngine(),
+        `${SIZED}\ntype box<T> = tuple<items: list<T>>\ntype box<U> is Sized {\n  function size(self: box<U>) -> integer { 0 }\n}`
+      )
+    ).toContain('`type box<U> is … where U`');
+  });
+
   test('a declared parameter name is a variable, also when a type of that name exists', () => {
     const ce = engineFor(
       `${SIZED}\ntype T = tuple<n: integer>\ntype Bag<inout T> = object{items: list<T>}`,

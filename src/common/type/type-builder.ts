@@ -667,6 +667,21 @@ export class TypeBuilder implements ASTVisitor<Type> {
       if (applied !== undefined) return applied;
     }
 
+    // A resolver that gives a bare name, not a record (the syntactic
+    // resolvers of the Epsil parser and serializer), for an applied name
+    // (`box<T>`): the arguments are kept, so the validation of a `where`
+    // clause sees each variable that they use, and `typeToString` writes
+    // them back. A bare name is outside the declared result of `resolve`,
+    // hence the read as `unknown`; the tests of CE-3722 hold this branch.
+    if (node.args !== undefined && typeof (resolved as unknown) === 'string')
+      return {
+        kind: 'reference',
+        name: node.name,
+        alias: false,
+        def: undefined,
+        args: node.args.map((a) => this.buildType(a)),
+      };
+
     if (resolved) {
       return resolved;
     }

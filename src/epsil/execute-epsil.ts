@@ -105,6 +105,7 @@ import type {
   ParallelLoopReport,
 } from '../compute-engine/compilation/types.js';
 import {
+  declaredTypeParameters,
   programTreeSites,
   sumVariantNames,
   type EpsilProgramSites,
@@ -1161,6 +1162,9 @@ function* executeEpsilSteps(
       // …and which of those names are sum VARIANTS, so re-running a
       // sugar-declared sum still reads as the sugar (see `parseEpsil`).
       sumVariants: sumVariantNames(ce),
+      // The parameters of a generic type that an earlier program declared,
+      // for a conformance with no `where` clause (`type box<T> is Sized`).
+      typeParameters: (name) => declaredTypeParameters(ce, name),
       // Parsing and lexing consume the same host budget as execution.
       deadline: ce._deadlineFrame,
       // A definition `Sin(x) := 5` would replace the library function `Sin`

@@ -5,7 +5,7 @@ import { isTimeoutCancellation } from '../common/interruptible.js';
 import { FatalParsingError, type ParsingDiagnostic } from './diagnostics.js';
 import type { ExecuteEpsilOptions } from './execute-epsil.js';
 import { nextEpsilBatchId } from './execute-epsil.js';
-import { sumVariantNames } from './program-sites.js';
+import { declaredTypeParameters, sumVariantNames } from './program-sites.js';
 import { visibleNames } from '../compute-engine/scoped-registry.js';
 import { parseEpsil } from './parse-epsil.js';
 import { islandParser } from './latex-islands.js';
@@ -112,6 +112,7 @@ function checkProgram(
       typeNames: ce._typeResolver.names,
       protocolNames: visibleNames(ce._protocolRegistry),
       sumVariants: sumVariantNames(ce),
+      typeParameters: (name) => declaredTypeParameters(ce, name),
       deadline: ce._deadlineFrame,
       isLibraryFunction: (name) => ce._isLibraryFunction(name),
     });

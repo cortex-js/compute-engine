@@ -77,6 +77,11 @@ export function analyzeErrors(
  * type), and the second time only because `red` and `green` are recognized as
  * X's own variants rather than as two unrelated known types.
  *
+ * `options.typeParameters` gives the type parameters, with the text of each
+ * bound, of a generic type that the host already declared. A conformance
+ * with no `where` clause (`type box<T> is Sized`) gives its members the same
+ * names and bounds. A `type` statement of the program takes precedence.
+ *
  * `options.isLibraryFunction` says whether a name is a function of a library
  * of the engine. A definition in math style with such a name (`Sin(x) := 5`)
  * is then the error `assignment-to-library-function`, because it would
@@ -93,6 +98,9 @@ export function parseEpsil(
     typeNames?: readonly string[];
     protocolNames?: readonly string[];
     sumVariants?: Readonly<Record<string, string>>;
+    typeParameters?: (
+      name: string
+    ) => readonly { name: string; bound: string | null }[] | undefined;
     deadline?: DeadlineFrame;
     isLibraryFunction?: (name: string) => boolean;
   }
@@ -104,6 +112,7 @@ export function parseEpsil(
     typeNames: options?.typeNames,
     protocolNames: options?.protocolNames,
     sumVariants: options?.sumVariants,
+    typeParameters: options?.typeParameters,
     deadline: options?.deadline,
     isLibraryFunction: options?.isLibraryFunction,
   });

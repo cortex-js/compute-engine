@@ -1,6 +1,11 @@
 import type { ComputeEngine } from '../compute-engine.js';
-import { keyName, visibleNames } from '../compute-engine/scoped-registry.js';
+import {
+  keyName,
+  lookupRecord,
+  visibleNames,
+} from '../compute-engine/scoped-registry.js';
 import type { MathJsonExpression } from '../math-json/types.js';
+import { typeToString } from '../common/type/serialize.js';
 import { operand, operands, operator, symbol } from '../math-json/utils.js';
 import { FatalParsingError } from './diagnostics.js';
 import { isTimeoutCancellation } from '../common/interruptible.js';
@@ -134,6 +139,26 @@ export function sumVariantNames(ce: ComputeEngine): Record<string, string> {
     if (sum !== undefined) variants[name] = keyName(sum);
   }
   return variants;
+}
+
+/** The type parameters of the generic type `name` of `ce`, each with the
+ * text of its bound, or `undefined` when `name` is not a generic type. The
+ * parser reads them for a conformance with no `where` clause
+ * (`type box<T> is Sized`) of a type that an earlier program declared.
+ *
+ * A read of the registry, as `implicitConditionalTarget` does, not a call of
+ * the resolver: the resolver throws for a protocol name, and the parse must
+ * not throw. */
+export function declaredTypeParameters(
+  ce: ComputeEngine,
+  name: string
+): { name: string; bound: string | null }[] | undefined {
+  const params = lookupRecord(ce._typeRegistry, name, ce)?.typeParams;
+  if (params === undefined || params.length === 0) return undefined;
+  return params.map((p) => ({
+    name: p.name,
+    bound: p.bound !== undefined ? typeToString(p.bound) : null,
+  }));
 }
 
 function spanOf(node: MathJsonExpression | null): [number, number] | undefined {
@@ -311,6 +336,7 @@ export function epsilProgramSites(
         ...(options?.protocolNames ?? []),
       ],
       sumVariants: sumVariantNames(ce),
+      typeParameters: (name) => declaredTypeParameters(ce, name),
       deadline: ce._deadlineFrame,
       isLibraryFunction: (name) => ce._isLibraryFunction(name),
     });

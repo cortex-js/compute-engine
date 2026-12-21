@@ -591,19 +591,12 @@ function padded(cs: list<T>, n: ℕ, z: T) -> list<T> where T {
   [...cs, ...[z for k in 1..(n - length(cs))]]
 }
 
-// workaround (CE-3722): `function degree(p: poly<T>) -> integer where T is Ring`
-// is `unsolvable-type-variable` ("`T` is quantified but never used"): a
-// declared generic type applied to `T` does not count as a use of `T`. The
-// functions over `poly<T>` and `mat2<T>` take an untyped parameter.
-function degree(p) -> integer {
+function degree(p: poly<T>) -> integer where T is Ring {
   if length(p.c) == 1 and isZero(p.c[1]) { -1 } else { length(p.c) - 1 }
 }
 
-// workaround (CE-3722): the members write `Self` for `poly<T>`: spelled
-// `poly<T>` in a parameter or the result, the conformance is
-// `unsolvable-type-variable` ("`T` is quantified but never used").
 type poly<T> is Ring where T is Ring {
-  function add(self, other: Self) -> Self {
+  function add(self, other: poly<T>) -> poly<T> {
     let n = max(length(self.c), length(other.c))
     let z = zero(self.c[1])
     poly(
@@ -680,7 +673,7 @@ type poly<T> is Show where T is Ring & Show {
 }
 
 /// The monic associate, for a gcd over a field.
-function monic(p) {
+function monic(p: poly<T>) -> poly<T> where T is Field {
   let li = inv(p.c[length(p.c)])
   poly(map(c => mul(c, li), p.c))
 }
@@ -801,9 +794,11 @@ type mat2<T> is Ring where T is Ring {
   get characteristic(self) -> integer { self.a.characteristic }
 }
 
-function det2(m) { sub(mul(m.a, m.d), mul(m.b, m.c)) }
+function det2(m: mat2<T>) -> T where T is Ring {
+  sub(mul(m.a, m.d), mul(m.b, m.c))
+}
 
-function trace2(m) { add(m.a, m.d) }
+function trace2(m: mat2<T>) -> T where T is Ring { add(m.a, m.d) }
 
 /// The characteristic polynomial det(x I - m), computed in the ring Z[x].
 function charpoly2(m: mat2<ℤ>) -> poly<ℤ> {

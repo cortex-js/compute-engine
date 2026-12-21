@@ -29,7 +29,11 @@ import {
 } from './characters.js';
 import { isLiteralParamName } from '../math-json/symbols.js';
 import { parseType } from '../common/type/parse.js';
-import type { Type, TypeResolver } from '../common/type/types.js';
+import type {
+  Type,
+  TypeReference,
+  TypeResolver,
+} from '../common/type/types.js';
 import { typeToString } from '../common/type/serialize.js';
 import {
   isGroupedTypeText,
@@ -87,8 +91,10 @@ export const NUMBER_FORMATTING_OPTIONS: NumberSerializationFormat = {
 };
 
 /**
- * A PERMISSIVE type resolver: every identifier resolves, as a bare nominal
- * reference to itself.
+ * A PERMISSIVE type resolver: every identifier resolves, as its bare name.
+ * The bare name, not a record, is what makes the type builder keep the
+ * arguments of an applied name (`box<T>`) with no declaration to check them
+ * against.
  *
  * The serializer re-parses a `Typed` marker's type text only to DECOMPOSE it
  * (does it carry effects or a `where` clause? what are its argument types?)
@@ -104,12 +110,7 @@ const PERMISSIVE_TYPE_RESOLVER: TypeResolver = {
     return [];
   },
   forward: () => undefined,
-  resolve: (name: string) => ({
-    kind: 'reference',
-    name,
-    alias: false,
-    def: undefined,
-  }),
+  resolve: (name: string) => name as unknown as TypeReference,
   // Serialization is a purely syntactic reading: a marker signature carrying
   // the `is` slot of a `where` clause (a conditional conformance's member) must
   // DECOMPOSE here, and the type grammar refuses the slot outright when no

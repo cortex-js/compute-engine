@@ -1580,6 +1580,31 @@ describe('EPSIL CONDITIONAL CONFORMANCE (phase 5)', () => {
     expect(serializeEpsil(ast)).toBe(source);
   });
 
+  test('a member over a user-declared generic type round-trips (CE-3722)', () => {
+    // With a clause, and with none: the names of the head are in scope for
+    // the members in both.
+    for (const clause of [' where T is Sized', '']) {
+      const source = `type box<T> is Sized${clause} {\n  function size(self: box<T>) -> integer {1}\n}`;
+      const [ast, diagnostics] = parseEpsil(source, undefined, {
+        typeNames: ['box'],
+      });
+      expect(diagnostics).toEqual([]);
+      expect(serializeEpsil(ast)).toBe(source);
+    }
+  });
+
+  test('a type name in a head with no clause is not a variable of the members (CE-3722)', () => {
+    // `Foo` is imported: `box<Foo>` is a head with no variable, and the
+    // member keeps the type `Foo`.
+    const [ast, diagnostics] = parseEpsil(
+      'from "m" import Foo\ntype box<Foo> is Sized {\n  function size(self: box<Foo>, x: Foo) -> integer {1}\n}',
+      undefined,
+      { typeNames: ['box'] }
+    );
+    expect(diagnostics).toEqual([]);
+    expect(JSON.stringify(ast)).not.toContain('where Foo');
+  });
+
   test('the whole Appendix A example runs and dispatches', () => {
     const ce = new ComputeEngine();
     const program = [
