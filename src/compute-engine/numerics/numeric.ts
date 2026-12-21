@@ -1389,12 +1389,38 @@ function approachesGradually(
   return false;
 }
 
+/**
+ * The number of rungs of the ladder of `extrapolate()` (`reliableLimitSamples()`
+ * probes as many). `limitFromStart()` moves its start toward the target by at
+ * most this number of rungs.
+ */
+const LADDER_RUNGS = 60;
+
+/**
+ * The estimate of the limit of `f` at `x` by an extrapolation from the
+ * samples at the distances `1/scale`, `1/(8·scale)`, … of `x` (`scale`,
+ * `8·scale`, … for an infinite `x`).
+ *
+ * Each sample has a rounding error of about `ε·|f(t)|`, which the error
+ * estimate of `extrapolate()` does not count: it measures only the change
+ * between two estimates. When the samples are large next to the limit, the
+ * rounding can remove the limit from them, and the rounded samples can be an
+ * exact power series with another limit: `1 + 2^60/x` is exactly `2^60/x` at
+ * x = 1, 8, 64, …, and the extrapolation gives `0` with an error of `0`. So
+ * an estimate is accepted only when `4ε·max|f|` on the samples of the
+ * extrapolation is at most `1e-6·max(1, |value|)`, the tolerance of the
+ * estimate. Otherwise the start moves to the rung after the last sample that
+ * is too large, and the extrapolation runs again from there, `moved` rungs
+ * from the first start in total. At more than `LADDER_RUNGS` rungs, there is
+ * no estimate.
+ */
 function limitFromStart(
   f: (x: number) => number,
   x: number,
   dir: number,
   scale: number,
-  deadline?: number | DeadlineFrame
+  deadline?: number | DeadlineFrame,
+  moved = 0
 ): { value: number; horizon: boolean; noValueNearStart?: boolean } {
   // `extrapolate()` inverts the step for an infinite target, so a larger step
   // moves the start closer to ∞ and a smaller step closer to a finite target.
@@ -1407,6 +1433,52 @@ function limitFromStart(
   const horizon = Number.isFinite(clean);
   // An extrapolation needs at least two trustworthy samples.
   if (clean < 2) return { value: NaN, horizon, noValueNearStart: noValue };
+
+  // The magnitude of each sample of an extrapolation, in the order of its
+  // rungs: `extrapolate()` evaluates `f` once at each rung, from the start.
+  let magnitudes: number[] = [];
+  const tracked = (t: number): number => {
+    const y = f(t);
+    magnitudes.push(Number.isFinite(y) ? Math.abs(y) : 0);
+    return y;
+  };
+  const value = extrapolateFrom(tracked, x, step, clean, deadline, () => {
+    magnitudes = [];
+  });
+  if (!Number.isFinite(value)) return { value, horizon };
+
+  const noise = (4 * Number.EPSILON) / (1e-6 * Math.max(1, Math.abs(value)));
+  let last = -1;
+  for (let i = 0; i < magnitudes.length; i++)
+    if (noise * magnitudes[i] > 1) last = i;
+  if (last < 0) return { value, horizon };
+  // Rounding can hide the limit: extrapolate again, from the rung after the
+  // last sample that is too large.
+  if (moved + last + 1 > LADDER_RUNGS) return { value: NaN, horizon };
+  return limitFromStart(
+    f,
+    x,
+    dir,
+    scale * 8 ** (last + 1),
+    deadline,
+    moved + last + 1
+  );
+}
+
+/**
+ * The estimate of `limitFromStart()` from the samples at `step`, `step/8`, …
+ * of `x` (`step`, `8·step`, … for an infinite `x`), of which the first `clean`
+ * are trustworthy. `restart` runs before the second extrapolation, when there
+ * is one: its samples replace those of the first.
+ */
+function extrapolateFrom(
+  f: (x: number) => number,
+  x: number,
+  step: number,
+  clean: number,
+  deadline: number | DeadlineFrame | undefined,
+  restart: () => void
+): number {
   const [val, err] = extrapolate(f, x, {
     step,
     deadline,
@@ -1417,7 +1489,7 @@ function limitFromStart(
   // meaningless value with an error estimate of the same order. Converged
   // limits report err ≲ 1e-10 relative; require 1e-6.
   if (Number.isFinite(val) && err > 1e-6 * Math.max(1, Math.abs(val)))
-    return { value: NaN, horizon };
+    return NaN;
   // An accepted estimate whose magnitude is below its own error estimate may
   // be rounding noise around 0 (`7t/(t²+9)` at ∞ gives -2e-22 with an error
   // of 7e-17), or a small limit that the extrapolation did not refine,
@@ -1430,17 +1502,17 @@ function limitFromStart(
   // has no significant digit: return 0, which is within the error bar of the
   // true limit. Otherwise return the refined estimate (CE-184).
   if (Math.abs(val) < err) {
+    restart();
     const [refined, refinedErr] = extrapolate(f, x, {
       step,
       deadline,
       atol: Math.max(Math.abs(val) * 1e-3, Number.MIN_VALUE),
       ...(Number.isFinite(clean) ? { maxeval: clean } : {}),
     });
-    if (!Number.isFinite(refined) || Math.abs(refined) < refinedErr)
-      return { value: 0, horizon };
-    return { value: refined, horizon };
+    if (!Number.isFinite(refined) || Math.abs(refined) < refinedErr) return 0;
+    return refined;
   }
-  return { value: val, horizon };
+  return val;
 }
 
 /**

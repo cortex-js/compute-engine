@@ -1,6 +1,7 @@
 import { engine } from '../../../utils.js';
 import { ComputeEngine } from '../../../../src/compute-engine.js';
 import { limit } from '../../../../src/compute-engine/numerics/numeric.js';
+import { limit as numericsLimit } from '../../../../src/numerics.js';
 
 describe('LIMIT', () => {
   expect(
@@ -695,7 +696,10 @@ describe('CE-3445 a numeric limit is confirmed by samples at other distances', (
     expect(limit((x) => f(-x), -Infinity, -1)).toBeCloseTo(1, 6);
     // A late increase to a constant jump still has no limit.
     expect(
-      limit((x) => 1 + 1e-5 * parity(x) * (x / (1e11 + x)) + x ** -0.25, Infinity)
+      limit(
+        (x) => 1 + 1e-5 * parity(x) * (x / (1e11 + x)) + x ** -0.25,
+        Infinity
+      )
     ).toBeNaN();
   });
 
@@ -749,5 +753,35 @@ describe('CE-3445 a numeric limit is confirmed by samples at other distances', (
     };
     expect(limit(oscillation, Infinity)).toBeNaN();
     expect(samplesWithNoValue).toBeLessThan(10);
+  });
+});
+
+describe('CE-3577 a numeric limit that is small next to the rounding of the samples', () => {
+  // The witness, through the `numerics` entry point.
+  test('the samples lose the limit to rounding at the first rungs', () => {
+    expect(numericsLimit((x) => 1 + 2 ** 60 / x, Infinity)).toBe(1);
+    expect(numericsLimit((x) => 1 + (2 ** 60 / x) ** 4, Infinity)).toBe(1);
+    expect(numericsLimit((x) => 1 + 1e30 / x ** 2, Infinity)).toBe(1);
+  });
+
+  test('the same defect at a finite target and with another limit', () => {
+    expect(limit((x) => 0.5 + 2 ** 60 / x, Infinity)).toBe(0.5);
+    expect(limit((x) => 1e20 * x + 1, 0)).toBe(1);
+    expect(limit((x) => 2 ** 200 * x + 1, 0)).toBe(1);
+    expect(limit((x) => -1e20 * x + 1, 0, -1)).toBe(1);
+    expect(limit((x) => 1 + 2 ** 60 / x, -Infinity, -1)).toBe(1);
+  });
+
+  test('a limit that the rounding of the samples does not hide keeps its value', () => {
+    expect(limit((x) => 3 + 2 ** 60 / x, Infinity)).toBe(3);
+    expect(limit((x) => 1e20 + 1 / x, Infinity)).toBe(1e20);
+  });
+
+  test('no estimate when the rounding is too large over the whole ladder', () => {
+    expect(limit((x) => 1 + 2 ** 1000 * x, 0)).toBeNaN();
+    // The same samples within a rounding error, so the limit 0 is not
+    // given either.
+    expect(limit((x) => 2 ** 1000 * x, 0)).toBeNaN();
+    expect(limit((x) => 1e300 / x, Infinity)).toBeNaN();
   });
 });

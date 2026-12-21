@@ -39,6 +39,14 @@
 
 ### Behavior Changes
 
+- **A numeric limit `0` of a function that is very large near the start of
+  the extrapolation now has no value** (CE-3577). `limit((x) => 1e300 / x,
+  Infinity)` and `limit((x) => 2 ** 1000 * x, 0)` from
+  `@cortex-js/compute-engine/numerics` gave `0`; they now give `NaN`. Within
+  the 60 steps of the extrapolation, the rounding error of each sample is
+  larger than the tolerance of the estimate, so the samples cannot tell `0`
+  from `1` (`1 + 2 ** 1000 * x` gave `0` too).
+
 - **A function mapped over several collections at once refuses a dictionary or
   a set, as `zip` does** (CE-3697). `map(f, xs, ys)` pairs the elements by
   position, and a dictionary or a set has no positions. With
@@ -77,6 +85,16 @@
   time budget to stop such a program.
 
 ### Resolved Issues
+
+- **A numeric limit that is small next to the first samples is no longer
+  `0`** (CE-3577). `limit((x) => 1 + 2 ** 60 / x, Infinity)` from
+  `@cortex-js/compute-engine/numerics` gave `0`: at x = 1, 8, 64, … the
+  rounding removes the `1` from the samples. It now gives `1`, and
+  `limit((x) => 1e20 * x + 1, 0)` gives `1`. The extrapolation now counts
+  the rounding error of its samples, and starts closer to the target when
+  that error is larger than the tolerance of the estimate. When no start
+  within the 60 steps of the extrapolation is close enough
+  (`limit((x) => 1 + 2 ** 1000 * x, 0)`), the limit has no value (`NaN`).
 
 - **Epsil: `print` of the first elements of a filtered infinite range prints
   the elements again** (CE-3853). In 0.230.3,
