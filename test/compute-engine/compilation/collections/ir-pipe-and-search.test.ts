@@ -276,6 +276,10 @@ describe('IR: Any, All, Contains and IndexOf', () => {
     ['All over integers (`x % 2 == 0`)', ['All', 'I', lambda(['Equal', ['Mod', 'a', 2], 0], 'a')]],
     ['Any over a Range', ['Any', ['Range', 1, 'n'], lambda(['Equal', 'a', 'm'], 'a')]],
     ['Any over a list of a stated length', ['Any', 'L3', positive]],
+    ['Count of a real', ['Count', 'L', 'x']],
+    ['Count of a repeated value', ['Count', 'L', 2]],
+    ['Count in an integer range', ['Count', ['Range', 1, 'n'], 'm']],
+    ['Count by a named predicate', ['Count', 'I', 'IsOdd']],
     ['Contains of a real', ['Contains', 'L', 'x']],
     ['Contains of a constant', ['Contains', 'L', 2]],
     ['Contains of a real in integers', ['Contains', 'I', 'x']],
@@ -286,6 +290,39 @@ describe('IR: Any, All, Contains and IndexOf', () => {
     ['IndexOf in a literal list', ['IndexOf', ['List', 1, 2, 'x', 2], 2]],
   ])('%s', (_, json) => {
     check(json);
+  });
+
+  test('compression frequencies count each distinct integer in the original list', () => {
+    const engine = new ComputeEngine({ precision: 'machine' });
+    engine.jit = 'off';
+    const source = readFileSync(
+      'test/epsil/applications/compression-codecs.epsil',
+      'utf8'
+    ).match(/^function frequencies\([^]*?^}/m)![0];
+    expect(executeEpsil(engine, source).diagnostics).toEqual([]);
+    engine.declare('data', 'list<integer>');
+    const call = engine.box(['frequencies', 'data']);
+    const result = compile(call, { ...IR, constantFold: false });
+    for (const data of [[], [2, 1, 2], [0, -1, 0, 0, -1, 3]]) {
+      const expected = engine.box(['frequencies', ['List', ...data]]).evaluate();
+      expect(result.run!({ data })).toEqual(read(expected));
+    }
+
+    // A second call with reals cannot reuse the integer ordering proof.
+    engine.declare('samples', 'list<real>');
+    const mixed = engine.box(['List', call, ['frequencies', 'samples']]);
+    expect(() => compile(mixed, IR)).toThrow(/real set/);
+  });
+
+  test('Count compares NaN structurally and treats signed zeros alike', () => {
+    const list = ['List', 'NaN', 0, 'NaN', 'x'];
+    for (const value of ['NaN', 0])
+      check(['Count', list, value], [{ x: -0 }], { constantFold: false });
+  });
+
+  test('Count declines an exact third and a nested list of numbers', () => {
+    expect(failure(() => js(['Count', 'L', ['Rational', 1, 3]]))).toMatch(/exactly/);
+    expect(failure(() => js(['Count', 'XS', 1]))).toBeDefined();
   });
 
   test('IndexOf in a mutable integer alphabet returns zero for a miss', () => {

@@ -261,7 +261,15 @@ export function matchLowering(
       typeof t === 'object' &&
       t.kind === 'union' &&
       t.types.some((arm) => isSubtype(arm, 'number'));
-    if (!list && !dictionary && !isUntyped(t) && !numericUnion)
+    // IdentityMatrix(n) has type matrix<number> when n is dynamic.
+    // Its lowered value can still prove both axes and the element lane.
+    const matrix =
+      javascript &&
+      typeof t === 'object' &&
+      t.kind === 'list' &&
+      t.dimensions?.length === 2 &&
+      t.elements === 'number';
+    if (!list && !dictionary && !isUntyped(t) && !numericUnion && !matrix)
       decline(
         e,
         `\`N\` of a value of type \`${typeToString(t)}\` (only a number, a string, a boolean, or a list or a tuple of real numbers or of such lists and tuples)`
@@ -274,15 +282,19 @@ export function matchLowering(
     if (cx.bigint) decline(e, '`N` in the bigint mode');
     const v = cx.value(x, true)!;
     const vt = cx.type(v);
-    // For a numeric union the IR must settle both shape and numeric lane.
+    if (matrix && (vt.shape.length !== 2 || cx.tuples.has(v)))
+      decline(e, '`N` of a matrix without a proven rank-two list');
+    // The IR must settle both shape and numeric lane.
     // A mixed record or an opaque field cannot supply that proof.
     if (
-      numericUnion &&
+      (numericUnion || matrix) &&
       (vt.opaque !== undefined || vt.mayMiss || !isSubLane(vt.lane, 'real'))
     )
       decline(
         e,
-        '`N` of a union without a proven real number or array of reals'
+        matrix
+          ? '`N` of a matrix without proven real elements'
+          : '`N` of a union without a proven real number or array of reals'
       );
     // A value whose `N` is the value itself: a scalar string, boolean,
     // `Nothing` or number, a list or a tuple of numbers of any depth (a

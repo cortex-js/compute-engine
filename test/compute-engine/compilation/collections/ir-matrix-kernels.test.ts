@@ -97,6 +97,9 @@ const BELOW_ONE: Vars[] = [
 describe('the constructors of a constant matrix', () => {
   test.each([
     [['IdentityMatrix', 'n']],
+    [['N', ['IdentityMatrix', 'n']]],
+    [['N', ['OnesMatrix', 'n', 'm'], 15]],
+    [['N', ['ZeroMatrix', 'n']]],
     [['ZeroMatrix', 'n']],
     [['ZeroMatrix', 'n', 'm']],
     [['OnesMatrix', 'n']],
@@ -137,6 +140,10 @@ describe('the constructors of a constant matrix', () => {
     check(['MatrixMultiply', I, 'M'], points);
     check(['Determinant', ['Subtract', 'M', ['Multiply', 'x', I]]], points);
     check(['Trace', I], points);
+    // The initial lower triangle of luFactor in linear-algebra.epsil.
+    check(['Multiply', ['N', I], 0], points);
+    expect(() => js(['N', I, 5])).toThrow(/precision/);
+    expect(() => js(['N', I], { mode: 'bigint' })).toThrow(/`N` of a value of type `matrix`/);
   });
 
   test('the value of `Fill` is evaluated once', () => {

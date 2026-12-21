@@ -3293,6 +3293,11 @@ interpreter's value for every length, also 0:
   of range on JavaScript, where the interpreter gives `Missing` for an empty
   list; a point of NaN of a list of points). `Count(L)` is the length,
   `Count(L, f)` the count of a `filter`, `IsEmpty(L)` the test of a length 0.
+  For a numeric value instead of a function, default JavaScript takes
+  the length of the index filter shared with `IndexOf` and `Contains`
+  (`matchingIndices()`). It evaluates the value once and counts every
+  match. A comprehension variable can supply the integer lane even when
+  its source type leaves the element unspecified.
 - `Rest`, `Most`, `Reverse`, `Take(L, m)`, `Drop(L, m)`, `RotateLeft(L, m)` and
   `RotateRight(L, m)` (`m` 1 by default) are a build of the elements of `L` at
   the indices they keep (`Take(L, -2)` the last two, `Take(L, 7)` of three
@@ -5262,7 +5267,9 @@ program whose last statement is a definition is `Nothing` and declines.
   non-opaque integer or real scalar or array. For example, `h * f(h)` can
   broadcast, but a known callback and scalar argument can settle the product to
   one number (CE-3375). The same value passes through the usual shape check and
-  becomes the result of `N`. On JavaScript, `N` of a list or a tuple of real
+  becomes the result of `N`. A matrix with a generic numeric element type
+  can likewise prove a rank-two list of real or integer cells in the IR
+  (`N(IdentityMatrix(n))`). On JavaScript, `N` of a list or a tuple of real
   numbers, or of lists and tuples of them (a list of points, a pair of points,
   `N(((-2, -2), (t, 2)), 15)`; CE-2088), is `x` too, and so is `N` of a
   dictionary literal of such values (below, "Records"). Another precision,

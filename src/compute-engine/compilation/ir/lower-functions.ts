@@ -1876,7 +1876,7 @@ export function functionLowering(
     if (
       h !== undefined ||
       !javascript ||
-      !sig.untypedAt[i] ||
+      (!sig.untypedAt[i] && !untypedElements(sig.declaredTypes[i])) ||
       !('point' in p) ||
       p.point === undefined ||
       v === undefined ||
@@ -1895,11 +1895,15 @@ export function functionLowering(
       source === v &&
       !cx.tuples.has(v) &&
       proof.kind === 'list' &&
-      isSubtype(proof, 'list<number>') &&
+      // At a bare list parameter keep a proven integer lane for SetFrom
+      // and searches such as Count(xs, s).
+      (sig.untypedAt[i]
+        ? isSubtype(proof, 'list<number>')
+        : t.lane === 'integer' && isSubtype(proof, 'list<integer>')) &&
       !sig.mapsAt(i, false, listPositions(ops))
     )
       return { ...t, proven: proof };
-    if (t.lane !== 'integer') return undefined;
+    if (!sig.untypedAt[i] || t.lane !== 'integer') return undefined;
     if (cx.tuples.has(source))
       return cx.tuples.get(source) === 0 &&
         proof.kind === 'tuple' &&

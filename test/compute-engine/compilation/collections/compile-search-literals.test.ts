@@ -58,7 +58,7 @@ test('a shared search checks its arguments at every call', () => {
   expect(() => compile(recursive, opts)).toThrow(/exactly|literal double/);
 });
 
-test.each(['IndexOf', 'Contains', 'Element'])('%s refuses colliding literals', (op) => {
+test.each(['IndexOf', 'Count', 'Contains', 'Element'])('%s refuses colliding literals', (op) => {
   for (const [x, y] of [
     [close, 0.54],
     [{ num: '9007199254740993' }, { num: '9007199254740992' }],
@@ -66,7 +66,7 @@ test.each(['IndexOf', 'Contains', 'Element'])('%s refuses colliding literals', (
     const list = ce.expr(['List', x]);
     const needle = ce.expr(y);
     const call = ce.function(op, op === 'Element' ? [needle, list] : [list, needle]);
-    expect(call.evaluate().json).toEqual(op === 'IndexOf' ? 0 : 'False');
+    expect(call.evaluate().json).toEqual(op === 'IndexOf' || op === 'Count' ? 0 : 'False');
     expect(() => compile(call, opts)).toThrow(/exactly/);
   }
 });

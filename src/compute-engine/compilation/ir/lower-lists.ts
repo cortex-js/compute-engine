@@ -3561,6 +3561,12 @@ export function listLowering(
       const index = b.op('text.indexOf', [xs, v], scalarType('integer'));
       return membership ? cx.apply(e, 'Less', [integer(0), index]) : index;
     }
+    return found(e, matchingIndices(e, l, needle));
+  };
+
+  // Count reads the length of this filter. Lower the searched value once,
+  // outside the loop, and use the same structural comparison as IndexOf.
+  const matchingIndices = (e: Fn, l: Expression, needle: Expression): V => {
     checkSearchLiterals(e, [l, needle]);
     // A local list can be typed `list<number>` even when every element
     // is an integer. Check the compiled list and needle in that case.
@@ -3569,8 +3575,9 @@ export function listLowering(
     const integerList =
       l.type.matches('list<integer>') ||
       (local !== undefined &&
-        distinct.has(local) &&
+        (distinct.has(local) || (checks && cx.heldParams.has(local))) &&
         type(local).lane === 'integer');
+    const bound = isSymbol(needle) ? cx.bound(needle.symbol) : undefined;
     const needsProof =
       !(integerList && needle.type.matches('integer')) &&
       !(doubles(l) && doubles(needle)) &&
@@ -3578,7 +3585,8 @@ export function listLowering(
     if (
       needsProof &&
       ((!integerList && !(checks && l.type.matches('list<number>'))) ||
-        !needle.type.matches('number'))
+        (!needle.type.matches('number') &&
+          !(checks && bound !== undefined && type(bound).lane === 'integer')))
     )
       decline(
         e,
@@ -3613,9 +3621,11 @@ export function listLowering(
     if (b.changes() > effects)
       decline(
         e,
-        `\`${e.operator}\` of a list with an effect (the interpreter stops at the first match)`
+        e.operator === 'Count'
+          ? 'a numeric count with an effect'
+          : `\`${e.operator}\` of a list with an effect (the interpreter stops at the first match)`
       );
-    return found(e, kept);
+    return kept;
   };
 
   const orderings = new WeakMap<Binding, Fn>();
@@ -5951,8 +5961,12 @@ export function listLowering(
       return mean(e);
     }
     if (VARIANCES.includes(h)) return variance(e);
-    if (h === 'Count' && e.nops === 2)
-      return listSource(build(e, e.ops[0], e.ops[1], true)).length;
+    if (h === 'Count' && e.nops === 2) {
+      const [xs, what] = e.ops;
+      if (checks && what.isFunction !== true && !isFunction(what, 'Function'))
+        return listSource(matchingIndices(e, xs, what)).length;
+      return listSource(build(e, xs, what, true)).length;
+    }
     if (h === 'Take' && isIterate(e.ops[0])) return iterateTake(e);
     const other = more(e);
     if (other !== undefined) return other;

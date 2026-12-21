@@ -1,3 +1,14 @@
+## [Unreleased]
+
+### Improvements
+
+- **JavaScript can count occurrences of a number in a list.**
+  `Count(votes, 4)` gives 2 for `votes = [1, 4, 4]`. A function as the
+  second argument still counts the elements that satisfy it.
+- **JavaScript can compile numerical approximations of matrices with
+  dimensions supplied at run time.** For example, `N(IdentityMatrix(n))`
+  gives `[[1, 0], [0, 1]]` at `n = 2`.
+
 ## 0.230.2 _2026-12-20_
 
 ### New Features

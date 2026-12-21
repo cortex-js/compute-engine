@@ -5879,6 +5879,11 @@ argument and callback at the call site to prove a real scalar or a list
 or tuple of reals. The proof uses the same value the code returns, so
 the product runs once. A union that still has an unknown layout declines.
 
+For a matrix of type `matrix<number>`, JavaScript accepts `N` when
+the lowered operand proves a rank-two list of real or integer cells.
+For example, `N(IdentityMatrix(n))` keeps the dimensions and the check
+that the integer extent is positive.
+
 **Precision arguments.** On JavaScript, `N(x, d)` can use an integer
 parameter when every call to that specialization supplies a literal integer
 of at least 15 for `d`. The code keeps the actual argument for other uses
@@ -5969,6 +5974,15 @@ The result is its one-based position or zero. An empty list literal
 also gives zero. Effectful searches, nested string lists and a string
 needle from a possibly out-of-range read of a general string list without
 a discharge decline.
+
+In default JavaScript, `Count(xs, v)` of a numeric list and a numeric
+value counts every structural match, including matches of NaN. It uses the
+numeric search proofs below. A predicate still selects elements as in
+`Filter`. The value form declines effects and unsupported element types.
+A parameter declared `list` can keep the integer lane of a whole argument
+proved to be a flat list of integers. This lets `frequencies` in the
+compression application enumerate the set and count each integer in the
+original list. Calls with real elements cannot reuse that proof.
 
 For `IndexOf`, `Contains` and `Element`, JavaScript can establish that
 a local numeric list has integer elements from the compiled list.
