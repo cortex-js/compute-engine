@@ -2245,7 +2245,24 @@ function lowerOnce(
         elementsOf.set(out, at);
         return out;
       }
-      const out = b.op(signature[2], operands, t);
+      // A possibly absent read can make comparison or joining throw.
+      // Only the guarded rows admit these reads after the passes.
+      let op = signature[2];
+      if (op === 'text.compare') {
+        if (operands.some((v) => b.defs.get(v)?.op === 'text.at'))
+          op = 'text.compare.read';
+      } else if (op === 'text.joinl' || op === 'text.joinl.sep') {
+        const source = b.producers.get(operands[0]);
+        if (source?.k === 'region' && source.op === 'build') {
+          const element = source.regions[0].yields[0];
+          if (
+            b.defs.get(element)?.op === 'text.at' ||
+            b.producers.get(element)?.k === 'if'
+          )
+            op += '.read';
+        }
+      }
+      const out = b.op(op, operands, t);
       if (
         javascript &&
         (r.head === 'Mod' || r.head === 'Remainder') &&

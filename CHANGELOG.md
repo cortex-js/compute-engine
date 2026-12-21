@@ -63,6 +63,12 @@
   strings in the safe integer range can supply integer symbols through
   `numberFrom`.
 
+- **JavaScript compiles more indexed string reads.** A maze can read
+  a row of a literal grid after checking both bounds. A comprehension
+  can collect indexed text for a single join or a second indexed read.
+  Compiled code keeps `StringCompare` and `StringJoin` inside the branch
+  guarding their inputs.
+
 ### Performance
 
 - **Compiled JavaScript makes one list for a comprehension with a condition, and

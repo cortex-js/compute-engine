@@ -1017,6 +1017,8 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('StartsWith',   2,          [[[S, S], B, 'text.startswith']], list),
   row('EndsWith',     2,          [[[S, S], B, 'text.endswith']], list),
   row('StringCompare', 2,         [[[S, S], I, 'text.compare']], list),
+  // Indexed operands can be absent. Keep the operation inside its guard.
+  row(undefined,      2,          [[[S, S], I, 'text.compare.read']], { ...list, effect: 'may-fail' }),
   // `IntegerString(n, base, length)` and `NumberFrom(s, base)` (CE-233,
   // CE-3398): an operand for which the interpreter gives an error value or
   // leaves the call unevaluated throws (`text-runtime.ts`). `NumberFrom`
@@ -1041,7 +1043,10 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // conditioned, joined. The element of a list of strings is a string.
   row(undefined,      2,          [[['list', 'list'], S, 'text.joinl.at']], { ...list, effect: 'may-fail' }),
   row('StringJoin',   1,          [[['list'], 'element', 'text.joinl']], list),
+  // Indexed operands can be absent. Keep the operation inside its guard.
+  row(undefined,      1,          [[['list'], 'element', 'text.joinl.read']], { ...list, effect: 'may-fail' }),
   row('StringJoin',   2,          [[['list', S], 'element', 'text.joinl.sep']], list),
+  row(undefined,      2,          [[['list', S], 'element', 'text.joinl.sep.read']], { ...list, effect: 'may-fail' }),
   // `ColorToString(c, f)` of the three channels and the alpha of a colour
   // of `space`, read from the operation that makes it (`lower.ts`), for
   // each format: the interpreter's string, which throws where its value is

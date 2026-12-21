@@ -2434,3 +2434,63 @@ There are four list locals across three programs and no first refusal
 for a list of declared records. Both closed `simpleGraph` examples
 again matched all 78 and 15 ordered unit edges with folding off and on
 and no fallback. The typed `pairs: list` still lacks an element type.
+
+## Indexed text in comparisons, joins and grids, December 20
+
+Four calls in three programs shared the string-read refusal. All four
+now match closed. All three with declared string inputs also match
+typed. We replayed every recorded invocation against the interpreter
+with fallback disabled, constant folding off and on and no free symbols.
+
+| Original function | Invocations | Distinct arguments | Typed replay |
+| --- | ---: | ---: | --- |
+| Search and puzzles `mazeMoves` | 63 | 32 | Parameter `p` has no point type |
+| Search and puzzles `winner` | 140 | 82 | 140 |
+| Compression codecs `bwt` | 15 | 6 | 15 |
+| Circuits and control `literal` | 6 | 6 | 6 |
+
+The maze checks both bounds of the same row index before reading
+a grid of constant strings. The board selects the first element of a
+filtered list. A second indexed read must preserve an absent element.
+The compression transform compares indexed rotations and joins the last
+column. The circuit expression joins the two arms of a conditional.
+The separate bioinformatics `bwt` needs a string operation in its suffix
+array and still declines.
+
+Comparing or joining absent text can throw. Making every comparison and
+join potentially throwing kept three independent operations inside a
+loop in an emission probe. After restricting that treatment to indexed
+comparisons and joins of builds yielding reads or conditionals, the
+generated code for ordinary `StringCompare` and both arities of
+`StringJoin` in those loops matched the baseline byte for byte.
+
+### Paired census
+
+We used the original 26 paths from `2f2c40193` at `abac42536` on both
+sides, Node 26.13.0 at default precision, three children under the box
+lock and no timing or warmup. Starting loads on 18 cores were
+11.81/11.13/14.97 and 43.19/36.81/25.53. All 791 selections agreed
+on ordinals, argument hashes, signatures and both sets of direct callees.
+Only the count for chemistry's `channel` varied (1,927 to 1,807).
+Excluding 56 check helpers left 735 calls, 680 matching historical pins.
+Logs matched. Interpreted and automatic execution both passed all
+1,595 checks on each side. The CLI still declined all 26 whole programs.
+The same three differences and four throws remained.
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 380 | 376 |
+| Ordinary matches | 279 | 283 |
+| Uncompared by harness (live) | 69 (51) | 69 (51) |
+| Typed compilations before replay | 140 | 143 |
+| Selected edges / callers / callees / leaves | 175 / 132 / 110 / 248 | 173 / 131 / 108 / 245 |
+| All edges / callers / callees / leaves | 200 / 135 / 122 / 245 | 198 / 135 / 120 / 241 |
+| Diagnostic suffixes / shared | 200 / 36 | 199 / 35 |
+
+The starting point `fc425286f` had 384 closed declines. Four of the
+eight fewer declines preceded this patch. The typed `minimalCover`
+still declines on a possibly absent string. Both closed `simpleGraph`
+examples matched 78 and 15 ordered unit edges in both folding modes.
+The typed list still lacks a pair type. The three boxed character and
+six function-value leaves, four list locals and five dictionary refusals
+remain. No first refusal names a list of declared records.

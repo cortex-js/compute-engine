@@ -110,8 +110,16 @@ when it compiles. A difference that this list does not name is a defect.
   character read from a string or its grapheme clusters. A compiled
   helper can take that read when it uses the parameter only for direct
   text equality or inequality, including inside a loop. The result of
-  a comparison involving an absent character is unspecified. Other
-  uses of a possibly absent string decline after the passes (CE-1556). A point (a
+  a comparison involving an absent character is unspecified.
+  An indexed string can also reach interpolation or `StringCompare`.
+  A comprehension or map can collect indexed text, including through
+  conditional arms, if the only use of its list is `StringJoin` or
+  another indexed read. The latter preserves absence. Comparing or
+  joining an absent string can throw, so guard the operation. In the
+  true arm of `1 <= i <= n`, an integer index into a literal list of
+  constant strings is in range if the constant upper bound fits the
+  list. Other uses of a possibly absent string decline after the passes
+  (CE-1556). A point (a
   tuple of numbers, `tuple<real,
   real>` included) is tested at a discharge with the point
   test, which also reads the point of `NaN` coordinates as absent: no point
@@ -868,8 +876,9 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - `javascript` (plausible), `L: list<string>`, `i: integer`, `n: integer`:
   a read of a list of strings that can be out of range (`At`, `First`,
   `Last` of an index that is not a constant in range of a constant length)
-  can supply the result, a discharge or a text search needle. Other
-  uses still decline, including `ToUpperCase(At(L, i))`, `At(L, i) == "a"`,
+  can supply the result, a discharge, a text search needle, interpolation,
+  `StringCompare` or a map consumed as described above. Other uses
+  still decline, including `ToUpperCase(At(L, i))`, `At(L, i) == "a"`,
   `Length(First(L))`, `StringJoin([At(L, 1), "x"])`, `[First(L), Last(L)]`,
   `Map(k -> At(L, k), Range(1, n))`, and a user function that is not
   inlined whose value is such a read. The remedy is the discharge:

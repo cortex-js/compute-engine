@@ -4,8 +4,8 @@
  * lane"), and `ColorToString`. A list of strings is made by a literal,
  * `Characters(s)`, a list operation or an input; it is read by `StringJoin`,
  * by an element read, or as the result. A read that can be out of range
- * (`At`, `First`, `Last`) is used only by a discharge (`IsMissing`,
- * `Coalesce`, `AssertPresent`), as a search needle or as the result.
+ * (`At`, `First`, `Last`) needs a consumer that handles absence or
+ * guards the read, or can supply the result.
  * Each program is compiled and compared with `evaluate()`, with the passes
  * on, with `passes: false` and with `constantFold: false`.
  */
@@ -565,13 +565,6 @@ describe('a read that can be absent declines, with the Coalesce remedy', () => {
   const guarded = (x: Json) => ['Coalesce', x, str('')];
   const witnesses = (read: (x: Json) => Json): [string, Json][] => [
     [
-      'IsMissing(At(Map(k -> At(L, k), Range(1, n)), 2))',
-      [
-        'IsMissing',
-        ['At', ['Map', fn(read(['At', 'L', 'k']), 'k'), ['Range', 1, 'n']], 2],
-      ],
-    ],
-    [
       'And(i <= Length(L), StartsWith(At(L, i), "a"))',
       [
         'And',
@@ -613,23 +606,6 @@ describe('a read that can be absent declines, with the Coalesce remedy', () => {
       ],
     ],
     [
-      'Block(B := Map(k -> At(L, k), Range(1, n)), And(n <= Length(L), StartsWith(StringJoin(B), "a")))',
-      [
-        'Block',
-        [
-          'Declare',
-          'B',
-          "'unknown'",
-          ['Map', fn(read(['At', 'L', 'k']), 'k'), ['Range', 1, 'n']],
-        ],
-        [
-          'And',
-          ['LessEqual', 'n', ['Length', 'L']],
-          ['StartsWith', ['StringJoin', 'B'], str('a')],
-        ],
-      ],
-    ],
-    [
       'with f(t, k) := At(Characters(t), k), Block(c := f(s, i), And(i <= Length(s), Length(Characters(c)) > 1))',
       withF(
         read === bare
@@ -639,6 +615,49 @@ describe('a read that can be absent declines, with the Coalesce remedy', () => {
       ),
     ],
   ];
+
+  test.each([bare, guarded])('a mapped read preserves positions %#', (read) => {
+    const list = ['Map', fn(read(['At', 'L', 'k']), 'k'), ['Range', 1, 'n']];
+    const json = ['IsMissing', ['At', list, 2]];
+    for (const options of PASSES) {
+      expect(at(json, { L: ['a'], n: 2 }, options)).toBe(read === bare);
+      expect(at(json, { L: ['a', ''], n: 2 }, options)).toBe(false);
+    }
+  });
+
+  test.each([bare, guarded])('a join stays in its selected arm %#', (read) => {
+    const json = [
+      'Block',
+      [
+        'Declare',
+        'B',
+        "'unknown'",
+        ['Map', fn(read(['At', 'L', 'k']), 'k'), ['Range', 1, 'n']],
+      ],
+      [
+        'And',
+        ['LessEqual', 'n', ['Length', 'L']],
+        ['StartsWith', ['StringJoin', 'B'], str('a')],
+      ],
+    ];
+    for (const options of PASSES) {
+      expect(at(json, { L: ['a'], n: 2 }, options)).toBe(false);
+      expect(at(json, { L: ['a', 'b'], n: 2 }, options)).toBe(true);
+    }
+  });
+
+  test('a guarded comparison never dereferences the absent operand', () => {
+    const json = [
+      'If',
+      ['LessEqual', 1, ['Length', 'L']],
+      ['StringCompare', ['First', 'L'], str('z')],
+      0,
+    ];
+    for (const options of PASSES) {
+      expect(at(json, { L: [] }, options)).toBe(0);
+      expect(at(json, { L: ['a'] }, options)).toBe(-1);
+    }
+  });
 
   test('Coalesce at a call that is not inlined declines: the callee yields the read', () => {
     const json = withF(

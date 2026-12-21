@@ -62,6 +62,8 @@ export const searchNeedle = (i: Instr, k: number): boolean =>
 export const TEXT_LIST_READS: readonly string[] = Object.freeze([
   'text.joinl',
   'text.joinl.sep',
+  'text.joinl.read',
+  'text.joinl.sep.read',
   'text.joinl.at',
   'text.elem',
   'text.at',

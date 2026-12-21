@@ -1217,10 +1217,26 @@ and `text.render` directly. The latter renders an absent character as
 receive a read when each use of the corresponding parameter is a search needle
 or, for a character, a `text.eq` or `text.ne`. The check includes nested regions
 and rejects any yield of that parameter, even from a single branch. It does not
-follow forwarded arguments. Any other use refuses ("a string read of a list that
-can be out of range"; the remedy is `Coalesce(At(L, i), "")`). This is a check
-of the program after the passes, not of the passes: no pass makes `text.elem` or
-`text.at`, and a pass that speculates an operation computes on a present string.
+follow forwarded arguments. A string read can also feed `text.render`
+or `text.compare.read`. A `build` used once by `text.at`, `text.joinl.read`
+or `text.joinl.sep.read` can yield such a read. The check walks back through
+single-use scalar branches to their arms. It checks all other uses
+independently. The second `text.at` preserves absence. Comparison by
+`StringCompare` and joining can throw on absent text. Lowering chooses
+a `may-fail` row for a comparison with a direct `text.at` operand or a
+join of a build yielding a direct read or a conditional. A pass must
+leave these inside a guarding branch. The conditional case is conservative:
+even when both arms return present strings, the join can lose loop
+hoisting. The ordinary pure rows do not
+accept possibly absent reads after the passes.
+
+After the passes, `stringListRefusal()` also recognizes the true arm of
+`1 <= i <= n` for a fixed upper bound and the same integer value `i`.
+A read there of a literal list of at least `n` constant strings can
+feed any consumer, including `text.chars` for a second index. The
+length alone cannot prove that an element such as a dictionary lookup
+is present. Other uses of a possibly absent read refuse. Supply a
+fallback with `Coalesce(At(L, i), "")` when appropriate.
 `scalarize` writes an element-wise operation of a short static list
 (`Equal(["a", s], "a")`) with `elem` reads, which `fold` replaces with the
 elements; with `constantFold: false` they remain and refuse. `ListJoin` of a
