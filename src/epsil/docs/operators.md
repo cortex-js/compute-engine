@@ -722,7 +722,8 @@ max(...t)        // variadic built-ins accept spreads
 
 In a call, a **tuple** or a finite **list** spreads, so a rest parameter,
 which holds a list, forwards its arguments: `(...args) => g(...args)`.
-Another value (a number, a string) is an `incompatible-type` error. A
+Another value (a number, a string, a set, a dictionary) is an
+`incompatible-type` error: spread a set with `...listFrom(s)`. A
 literal tuple splices immediately; a symbolic argument is spliced when the call evaluates,
 and until then the call stays symbolic (the spread never binds positionally
 to a single parameter).

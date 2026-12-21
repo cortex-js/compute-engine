@@ -9977,7 +9977,12 @@ export class BoxedFunction
         const err = errorValue(v, { operator: this._operator, index: i + 1 });
         if (err !== undefined) return err;
         return this;
-      } else return this;
+      } else if (isDefiniteNonSequence(v))
+        // A value with no free variable whose type cannot hold a tuple or a
+        // list (a set, a dictionary, a boolean, `Pi`) never splices, also
+        // after a later assignment: an error, as for a number.
+        return this.engine.typeError(parseType('tuple | list'), v.type, x.op1);
+      else return this;
     }
     return spliced;
   }
@@ -30232,6 +30237,38 @@ async function evaluateAsyncOverListedFlatMaps(
   return answer ?? sliceFailure;
 }
 
+/** True when the evaluated spread argument `v` is a value that can never
+ * splice into a call: valid, of a type that holds no tuple and no list (a
+ * set, a dictionary, a boolean, a number), and either a `Set`, a
+ * `Dictionary` or a `Function` literal, whose operator fixes its kind, or
+ * free of free variables (`isConstant`). An expression with a free variable
+ * (`x + 1`) can still become a list when `x` gets a value, so it is not
+ * definite. `Nothing` and `Missing` (type `nothing`) are left out: they are
+ * absences, not values of another kind. */
+function isDefiniteNonSequence(v: Expression): boolean {
+  if (!v.isValid) return false;
+  const op = v.operator;
+  if (op !== 'Set' && op !== 'Dictionary' && op !== 'Function' && !v.isConstant)
+    return false;
+  const t = v.type;
+  if (t.isUnknown || t.matches('nothing')) return false;
+  return t.isDisjointFrom('tuple | list');
+}
+
+/** The target of the assignment that `op` is the error of, when `op` is the
+ * error `assignment-to-undeclared-variable`, else `undefined`. */
+function undeclaredAssignmentName(op: Expression): string | undefined {
+  if (!isFunction(op, 'Error')) return undefined;
+  const code = op.op1;
+  if (
+    !isFunction(code, 'ErrorCode') ||
+    !isString(code.op1) ||
+    code.op1.string !== 'assignment-to-undeclared-variable'
+  )
+    return undefined;
+  return isString(code.op2) ? code.op2.string : undefined;
+}
+
 /**
  * `ops`, the operands of an expression whose operator binds to the
  * definition `def`, where each operand that is an `Assign`, an `AddTo` (the
@@ -30248,20 +30285,6 @@ async function evaluateAsyncOverListedFlatMaps(
  * operator), where an assignment is an error. The same array when no
  * operand is replaced.
  */
-/** The target of the assignment that `op` is the error of, when `op` is the
- * error `assignment-to-undeclared-variable`, else `undefined`. */
-function undeclaredAssignmentName(op: Expression): string | undefined {
-  if (!isFunction(op, 'Error')) return undefined;
-  const code = op.op1;
-  if (
-    !isFunction(code, 'ErrorCode') ||
-    !isString(code.op1) ||
-    code.op1.string !== 'assignment-to-undeclared-variable'
-  )
-    return undefined;
-  return isString(code.op2) ? code.op2.string : undefined;
-}
-
 function withoutStatementOperands(
   ce: ComputeEngine,
   def: BoxedDefinition | undefined | null,

@@ -62,6 +62,12 @@
 
 ### Resolved Issues
 
+- **A spread of a set in a call is an `incompatible-type` error** (CE-3832).
+  In Epsil, `union(...set(set(1, 2), set(3)))` stayed `Union(Spread(…))`
+  with no diagnostic. A call spreads only a tuple or a list, so a set, a
+  dictionary, a boolean or a constant such as `pi` is now the error, as a
+  number already was. Write `union(...listFrom(s))` to spread a set.
+
 - **The name of an operator equals itself** (CE-3818). In Epsil,
   `head(Hold(2 + 3 * 4)) == Hold` is now `true`; it was `false`, although
   `===` gave `true`. `Equal` asked the equality handler of the operator also
