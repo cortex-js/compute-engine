@@ -16,6 +16,7 @@ import {
   mapArgs,
   matchesNumber,
   matchesString,
+  isOffsetReadingJson,
 } from '../math-json/utils.js';
 import { splitGraphemes } from '../common/grapheme-splitter.js';
 import { checkDeadline, type DeadlineFrame } from '../common/interruptible.js';
@@ -1397,6 +1398,10 @@ export function serializeEpsil(
       const arg = operand(expr, 1);
       if (isNumberLiteral(arg))
         return fmt.text(negateNumberString(serializeNumber(arg, numberFormat)));
+      // The negation of a temperature reading on a scale with an offset is
+      // not the reading below zero `-5 degC`: it keeps its parentheses.
+      if (isOffsetReadingJson(arg))
+        return fmt.line('-(', serializeExpression(arg), ')');
       return serializeOperator(expr) ?? serializeGenericFunction(expr);
     },
 

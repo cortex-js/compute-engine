@@ -1607,13 +1607,14 @@ export function listLowering(
 
   /** A build (with `filter`, a filter) over `s` of `body`, which reads the
    *  element as `name`, or of `body(x, k)` for the element `x` at the index
-   *  `k`. */
+   *  `k`. The filter `'prefix'` stops at the first element that it does not
+   *  keep (`filter.prefix`, `TakeWhile`). */
   const over = (
     e: Fn,
     s: Source,
     name: string,
     body: Expression | ((x: V, k: V) => V),
-    filter: boolean,
+    filter: boolean | 'prefix',
     site: Expression
   ): V => {
     const element = (x: V, k: V) =>
@@ -1673,9 +1674,11 @@ export function listLowering(
     const outs = cx.region(
       () =>
         rows === undefined
-          ? filter
-            ? 'filter'
-            : 'build'
+          ? filter === 'prefix'
+            ? 'filter.prefix'
+            : filter
+              ? 'filter'
+              : 'build'
           : filter
             ? 'rows.filter'
             : 'rows.build',
@@ -5679,6 +5682,35 @@ export function listLowering(
         zero
       );
       return windows(e, s, rows, c, step);
+    }
+    if (h === 'TakeWhile' && cx.runtimeLengths && !cx.interval) {
+      // The elements up to the first one where the predicate fails: a
+      // filter that stops there (`filter.prefix`), of numbers or booleans.
+      // A `Map` before it and a reducer after it are then one loop
+      // (`forward` and `filters` of `passes.ts`).
+      const x = elementOf(s);
+      if (
+        type(x).shape.length === 0 &&
+        !cx.tuples.has(x) &&
+        (isSubLane(type(x).lane, 'real') || type(x).lane === 'boolean')
+      ) {
+        const { names, body, site } = literalOf(e, e.ops[1], 1);
+        const before = b.changes();
+        const taken = over(
+          e,
+          s,
+          '',
+          (x) => applied(names, [x], body),
+          'prefix',
+          site
+        );
+        if (b.changes() > before)
+          decline(
+            e,
+            `\`${h}\` with an effect (the interpreter stops at the first element that decides)`
+          );
+        return taken;
+      }
     }
     if (h === 'TakeWhile' || h === 'DropWhile') {
       // The first index where the predicate fails, or the length.

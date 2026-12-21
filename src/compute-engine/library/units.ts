@@ -1,4 +1,6 @@
 import { isForcedOperand } from '../boxed-expression/operand-evaluation.js';
+import { isOffsetReadingJson } from '../../math-json/utils.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 import { INTERVAL_ALIASES } from '../numerics/unit-aliases.js';
 import type {
   SymbolDefinitions,
@@ -778,6 +780,30 @@ function convertQuantity(
   targetUnitExpr: Expression | undefined,
   numericApproximation: boolean | undefined
 ): Expression | undefined {
+  // The negation of a temperature reading on a scale with an offset,
+  // `Negate(5 degC)` (the `negate` hook of `Quantity`), is the negated
+  // temperature in kelvin, `-278.15 K`, converted to the target.
+  if (
+    isFunction(quantity, 'Negate') &&
+    isLibraryOperator(quantity) &&
+    isOffsetReadingJson(quantity.op1.json)
+  ) {
+    const kelvin = convertQuantity(
+      ce,
+      quantity.op1,
+      ce.symbol('K', { autoDeclare: false }),
+      numericApproximation
+    );
+    if (!isFunction(kelvin, 'Quantity')) return undefined;
+    const magnitude = kelvin.op1.neg().evaluate({ numericApproximation });
+    const negated = ce._fn('Quantity', [magnitude, kelvin.op2]);
+    return convertQuantity(
+      ce,
+      negated,
+      targetUnitExpr ?? kelvin.op2,
+      numericApproximation
+    );
+  }
   if (!quantity || !isFunction(quantity) || quantity.operator !== 'Quantity')
     return undefined;
 
@@ -1050,6 +1076,19 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
       if (!dim) return arg;
       // A named unit is not logarithmic: `dB/s` is not `Hz`
       if (logarithmicExponent(ue) !== 0) return arg;
+
+      // A compound temperature difference (`deltaK⋅kW⋅s/J`) is converted to
+      // `deltaK` as `UnitConvert` does, with its exact scale (`deltaF` is
+      // 5/9 `deltaK`).
+      if (typeof ue !== 'string' && isTemperatureInterval(ue))
+        return (
+          convertQuantity(
+            ce,
+            arg,
+            ce.symbol('deltaK', { autoDeclare: false }),
+            false
+          ) ?? arg
+        );
 
       // Search named derived units for a matching dimension with scale=1
       const match = findNamedUnit(dim);

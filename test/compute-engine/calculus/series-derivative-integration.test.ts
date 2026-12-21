@@ -179,7 +179,7 @@ describe('Series — agrees with the derivative loop', () => {
   test('Arctan at -0.5, order 3', () => {
     const r = ce.box(['Series', ['Arctan', 'x'], 'x', -0.5, 3]).evaluate();
     expect(r.latex).toBe(
-      '-0.463\\,647\\,609\\,000\\,806\\,116\\,214+0.8(x+0.5)+\\frac{0.64}{2}(x+0.5)^2-\\frac{0.128}{3}(x+0.5)^3+\\mathcal{O}\\left((x+0.5)^4\\right)'
+      '-0.463\\,647\\,609\\,000\\,806\\,116\\,214+0.8(x+0.5)+0.32(x+0.5)^2-0.042\\,666\\,666\\,666\\,666\\,666\\,666\\,7(x+0.5)^3+\\mathcal{O}\\left((x+0.5)^4\\right)'
     );
   });
 

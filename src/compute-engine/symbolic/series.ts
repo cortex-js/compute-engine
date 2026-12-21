@@ -1137,6 +1137,44 @@ function isPolynomialInVar(expr: Expression, x: string): boolean {
 }
 
 /**
+ * The coefficient `c` of a retained term, evaluated, so that the products
+ * and sums that the coefficient arithmetic builds are folded: `π·π·π·(−1/π²)`
+ * is `−π`. A coefficient that does not pass the test of `isKnownZero()` (a
+ * host call or an impure call) stays as it is: its evaluation would run host
+ * code or draw a value that the expression does not ask for. The caller runs
+ * in the value shield of the `Series` handler, so a symbol of the formula
+ * keeps its name.
+ */
+function foldRetainedCoeff(c: Expression): Expression {
+  if (isNumber(c) || isSymbol(c)) return c;
+  if (!c.isPure || !callsOnlyPureLibraryOperators(c, new Set())) return c;
+  return c.evaluate();
+}
+
+/**
+ * The term `c·pw` of a result, for a coefficient `c` and a basis power `pw`.
+ * A negative power with a coefficient other than 1 is written as a quotient,
+ * `c/t^k`, so that a pole term reads as the same expression parsed from
+ * `−π²/(3z)`, not as the product `−1/3 · 1/z · π²`. With the coefficient 1,
+ * the term is the power `pw` itself (`x^(-3)`).
+ */
+function retainedTerm(
+  ce: ComputeEngine,
+  c: Expression,
+  pw: Expression
+): Expression {
+  if (c.isSame(1)) return pw;
+  if (isFunction(pw, 'Divide') && pw.op1.isSame(1))
+    return ce.function('Divide', [c, pw.op2]);
+  if (isFunction(pw, 'Power') && isNumber(pw.op2) && pw.op2.isNegative)
+    return ce.function('Divide', [
+      c,
+      ce.function('Power', [pw.op1, pw.op2.neg()]),
+    ]);
+  return ce.function('Multiply', [c, pw]);
+}
+
+/**
  * Build the result expression from the coefficient array. `power(k)` produces
  * the k-th basis expression (`(x − x0)^k`, or `x^{−k}` at ∞). `exact` is true
  * when the expansion is known to terminate (a polynomial), in which case no
@@ -1152,13 +1190,12 @@ function assemble(
 ): Expression {
   const terms: Expression[] = [];
   for (let k = 0; k <= n && k < coeffs.length; k++) {
-    const c = coeffs[k];
+    const c = foldRetainedCoeff(coeffs[k]);
     if (isKnownZero(c)) continue;
     if (k === 0) {
       terms.push(c);
     } else {
-      const p = power(k);
-      terms.push(c.isSame(1) ? p : ce.function('Multiply', [c, p]));
+      terms.push(retainedTerm(ce, c, power(k)));
     }
   }
 
@@ -1167,7 +1204,7 @@ function assemble(
     // within the lookahead window, fall back to the conservative O(t^{n+1}).
     let m = n + 1;
     for (let k = n + 1; k <= W && k < coeffs.length; k++) {
-      if (!isKnownZero(coeffs[k])) {
+      if (!isKnownZero(foldRetainedCoeff(coeffs[k]))) {
         m = k;
         break;
       }
@@ -2449,13 +2486,12 @@ function assembleLaurent(
   const top = Math.min(n * d, L.hi);
   const terms: Expression[] = [];
   for (let p = L.v; p <= top; p++) {
-    const c = coeffAt(ce, L, p);
+    const c = foldRetainedCoeff(coeffAt(ce, L, p));
     if (isKnownZero(c)) continue;
     if (p === 0) {
       terms.push(c);
     } else {
-      const pw = power(p, d);
-      terms.push(c.isSame(1) ? pw : ce.function('Multiply', [c, pw]));
+      terms.push(retainedTerm(ce, c, power(p, d)));
     }
   }
 
@@ -2466,10 +2502,22 @@ function assembleLaurent(
   // internals) and, if proven, drop the `BigO` remainder. The cheap gates run
   // first so genuinely-truncated series (`1/sin x`, `Γ(x)`, `ζ` at 1) never pay
   // for the `simplify`.
+  // A coefficient past the cut is folded as a retained one, so that a
+  // symbolic 0 (`a·a·(−1/a²) + 1`) does not read as a nonzero term. Each one
+  // is folded once: both loops below read it.
+  const zeroPastCut = new Map<number, boolean>();
+  const isZeroPastCut = (p: number): boolean => {
+    let zero = zeroPastCut.get(p);
+    if (zero === undefined) {
+      zero = isKnownZero(foldRetainedCoeff(coeffAt(ce, L, p)));
+      zeroPastCut.set(p, zero);
+    }
+    return zero;
+  };
   if (L.hi >= n * d && terms.length >= 1) {
     let tailZero = true;
     for (let p = top + 1; p <= L.hi; p++)
-      if (!isKnownZero(coeffAt(ce, L, p))) {
+      if (!isZeroPastCut(p)) {
         tailZero = false;
         break;
       }
@@ -2497,7 +2545,7 @@ function assembleLaurent(
 
   let m = L.hi + 1;
   for (let p = top + 1; p <= L.hi; p++) {
-    if (!isKnownZero(coeffAt(ce, L, p))) {
+    if (!isZeroPastCut(p)) {
       m = p;
       break;
     }

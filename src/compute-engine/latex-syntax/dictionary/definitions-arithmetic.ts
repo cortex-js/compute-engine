@@ -13,6 +13,7 @@ import {
   isNumberExpression,
   MISSING,
   getSequence,
+  isOffsetReadingJson,
 } from '../../../math-json/utils.js';
 import { reducedRationalFromDecimal } from '../../numerics/rationals.js';
 import { isFloatSpelling } from '../../numerics/expression.js';
@@ -1124,6 +1125,15 @@ function wrapAddTerm(
     complexPartShape(operand(term, 1))?.isZero
   )
     return serializer.serialize(term);
+  // A temperature reading below zero keeps its sign in parentheses:
+  // `20\,\mathrm{degC}-5\,\mathrm{degC}` is a difference of readings, and
+  // `20\,\mathrm{degC}+(-5\,\mathrm{degC})` the sum with the reading.
+  if (isOffsetReadingJson(term)) {
+    const reading = serializer.serialize(term);
+    return reading.startsWith('-')
+      ? serializer.wrapString(reading, 'normal')
+      : reading;
+  }
   return serializer.wrap(term, prec);
 }
 
@@ -4815,6 +4825,11 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
           ? '-' + serializer.wrapString(fraction, 'normal')
           : '-' + fraction;
       }
+      // The negation of a temperature reading on a scale with an offset is
+      // not the reading below zero: `-5\,\mathrm{degC}` parses as the
+      // reading, so the negation keeps its parentheses.
+      if (isOffsetReadingJson(rhs))
+        return '-' + serializer.wrapString(serializer.serialize(rhs), 'normal');
       return '-' + serializer.wrap(rhs, EXPONENTIATION_PRECEDENCE + 1);
     },
   },

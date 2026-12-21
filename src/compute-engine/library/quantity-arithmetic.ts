@@ -239,7 +239,14 @@ export function quantityAdd(
   }
   if (quantities.length === 0) return undefined;
 
+  // A sum of differences with a compound one (`deltaK⋅kW⋅s/J`) has no
+  // reading and no offset: it takes the ordinary path, which keeps the
+  // compound unit and accepts a scale with no exact value.
+  const compoundDifferences =
+    unitExprs.every(isTemperatureInterval) &&
+    unitExprs.some((ue) => typeof ue !== 'string');
   if (
+    !compoundDifferences &&
     unitExprs.some(
       (ue) => isTemperatureInterval(ue) || isTemperatureReading(ue)
     )

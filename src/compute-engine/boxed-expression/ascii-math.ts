@@ -6,7 +6,7 @@ import type {
 } from '../global-types.js';
 import type { BigDecimal } from '../../big-decimal/index.js';
 
-import { machineValue } from '../../math-json/utils.js';
+import { isOffsetReadingJson, machineValue } from '../../math-json/utils.js';
 import { isRational } from '../numerics/rationals.js';
 import { CHAINABLE_COMPARISONS } from '../latex-syntax/comparison-chain.js';
 import {
@@ -372,12 +372,24 @@ const OPERATORS: Record<
             // parentheses: `1 - (1 - t)`, not `1 - 1 - t`, which reads as
             // `-t`. A product (12) is not wrapped: `a - b * c`.
             const rhs = serialize(x.op1, 12);
+            // The negation of a temperature reading on a scale with an
+            // offset is not the reading below zero: `-(5 degC)`, and
+            // `20 degC - (-5 degC)`
+            if (isOffsetReadingJson(x.op1.json)) {
+              if (acc === '') return `-(${rhs})`;
+              if (rhs.startsWith('-')) return `${acc} - (${rhs})`;
+            }
             if (acc === '') return `-${rhs}`;
             if (rhs.startsWith('+')) return `${acc} - ${rhs.substring(1)}`;
             if (rhs.startsWith('-')) return `${acc} + ${rhs.substring(1)}`;
             return `${acc} - ${rhs}`;
           }
-          return joinAdd(acc, serialize(x, 10));
+          // A reading below zero after the first term keeps its sign:
+          // `20 degC + (-5 degC)`, as `20 degC - 5 degC` is a difference
+          const term = serialize(x, 10);
+          if (acc !== '' && term.startsWith('-') && isOffsetReadingJson(x.json))
+            return `${acc} + (${term})`;
+          return joinAdd(acc, term);
         }, '') ?? ''
       );
     },
@@ -391,6 +403,10 @@ const OPERATORS: Record<
       // i.e. -3^2 -> -(3^2)
       const op = expr.op1?.operator;
       if (op === 'Power' || op === 'Square') return `-(${base})`;
+      // The negation of a temperature reading on a scale with an offset is
+      // not the reading below zero `-5 degC`: `-(5 degC)`.
+      if (op === 'Quantity' && isOffsetReadingJson(expr.op1.json))
+        return `-(${base})`;
       return `-${base}`;
     },
     14,

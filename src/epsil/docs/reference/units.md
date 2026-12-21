@@ -100,6 +100,17 @@ unitConvert(10 deltaC, deltaF)
 // ➔ 18 deltaF
 ```
 
+A compound unit with the dimension of a temperature is a difference when
+it holds `deltaK` or `deltaF`, and a reading in kelvin otherwise. A
+heat capacity in `J/(kg*deltaK)` makes a temperature change computed from
+a formula a difference. `unitSimplify` gives such a change in `deltaK`.
+
+```epsil
+let cp = 4200 J/(kg*deltaK)
+150 degC - 352.8 kW / (1 kg/s * cp)
+// ➔ 66 degC
+```
+
 Adding readings on offset scales still gives a sum in kelvin.
 For conversion, `K` can describe a reading or a difference. Use
 `deltaK` to keep a difference explicit. Converting it directly to
@@ -121,12 +132,15 @@ N(1 - (20 degC) / (300 degC))
 ```
 
 The literal `-5 degC` is a reading below zero. A reading with a minus sign
-in front of it is the negated temperature.
+in front of it is the negated temperature. Its value is the negation,
+`Negate(5 degC)`, so a variable that holds it is the negated temperature
+too.
 
 ```epsil
 let t = 5 degC
-[(-5 degC) * 2 J/K, -t * 2 J/K]
-// ➔ [5363/10 J, -5563/10 J]
+let u = -t
+[(-5 degC) * 2 J/K, -t * 2 J/K, u * 2 J/K]
+// ➔ [5363/10 J, -5563/10 J, -5563/10 J]
 ```
 
 A reading multiplied or divided by a plain number keeps its scale: the

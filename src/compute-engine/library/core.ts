@@ -9311,7 +9311,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       canonical: (args, { engine: ce }) => {
         if (args.length !== 1) return null;
         const op1 = args[0];
-        if (isFunction(op1)) return ce._fn('Sequence', op1.ops);
+        if (isFunction(op1)) {
+          // The operand is as written, so a sum of three terms parsed as a
+          // chain of binary calls (the Epsil `a + b + c` is
+          // `Add(Add(a, b), c)`) has two operands. An associative operator
+          // has the operands of the nested calls of itself, as in the
+          // canonical form, and the terms keep the order as written.
+          const def = ce.lookupDefinition(op1.operator);
+          const ops =
+            isOperatorDef(def) && def.operator.associative
+              ? flatten(op1.ops, op1.operator, false)
+              : op1.ops;
+          return ce._fn('Sequence', ops);
+        }
         return ce._fn('Tail', canonical(ce, args));
       },
       // **IMPORTANT** Tail should work on non-canonical expressions

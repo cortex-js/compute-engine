@@ -219,7 +219,7 @@ describe('CE-659: the zero tests of one Series call', () => {
       3,
     ];
     expect(run(new ComputeEngine(), expr)).toBe(
-      'sin(1) + x * (sin(1) + cos(1)) + (-1/2 * sin(1) + 1/2 * sin(1) + cos(1)) * x^2 + (-1/2 * sin(1) - 1/6 * cos(1) + 1/6 * sin(1) + 1/2 * cos(1)) * x^3 + BigO(x^4)'
+      'sin(1) + x * (sin(1) + cos(1)) + cos(1) * x^2 + (-1/3 * sin(1) + 1/3 * cos(1)) * x^3 + BigO(x^4)'
     );
   });
 

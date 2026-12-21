@@ -86,6 +86,17 @@
 
 ### Behavior Changes
 
+- **A negated temperature reading keeps its meaning in a variable** (CE-3834).
+  With `t = 5 degC`, the value of `-t` is now `Negate(5 degC)`, the negated
+  temperature, and not the reading `-5 degC`. So `let u = -t` gives the same
+  results as `-t`: `20 degC + u` is `15 deltaK` (it was `561.3 K`), and
+  `u * 2 J/K` is `-556.3 J` (it was `536.3 J`). A number still scales the number
+  of degrees: `-2 * t` is the reading `-10 degC`, as `x * 1 degC` is `x degC`.
+  The literal `-5 degC` is still a reading below zero; the negation is written
+  `-(5 degC)` in text, Epsil and LaTeX, so that it parses back to the negation.
+  `convert(u, K)` is `-278.15 K`. A reading in `K` is not changed. As with
+  `-t + 3 deltaK`, `u + 3 deltaK` is now an `incompatible-type` error.
+
 - **Taking characters from a reversed string keeps combining marks.**
   `Take(Reverse("\u0301ab"), 2)` gives `"ba\u0301"` again. Counting the
   characters before the accent joined the `a` gave `"ba"` after CE-3790.
@@ -123,6 +134,73 @@
 
 ### Resolved Issues
 
+- **The coefficients of a `Series` result are simplified** (CE-3772).
+  `series(π * cot(π * z) / z^2, z, 0, 2)` now gives
+  `z^(-3) - π^2/(3z) - π^4 z/45 + BigO(z^3)`; it gave products such as
+  `π * π * π * (-1/π^2)` as written. `series(sin(π * x), x, 0, 5)` gives
+  `π x - π^3 x^3/6 + …`, not `π x - 1/6 π π π x^3 + …`. A coefficient
+  that calls a function defined by the host stays as it is.
+
+- **A temperature change computed from a formula is a difference** (CE-3708).
+  With `cp = 4200 J/(kg*deltaK)`, `q = 352.8 kW` and `m = 1 kg/s`, the change
+  `q / (m * cp)` is in `deltaK⋅kW⋅s/J`. `150 degC - q / (m * cp)` now gives
+  `66 degC`; it gave `339.15 deltaK`, because the compound unit was read as a
+  reading in kelvin. A compound unit with the dimension of a temperature that
+  holds `deltaK` or `deltaF` is a difference, and `unitSimplify` gives it in
+  `deltaK` (`84 deltaK`). A compound unit with no `deltaK` or `deltaF`, such as
+  `K⋅kW⋅s/J`, is still a reading in kelvin.
+
+- **A spread of a set in a call is an `incompatible-type` error** (CE-3832). In
+  Epsil, `union(...set(set(1, 2), set(3)))` stayed `Union(Spread(…))` with no
+  diagnostic. A call spreads only a tuple or a list, so a set, a dictionary, a
+  boolean or a constant such as `pi` is now the error, as a number already was.
+  Write `union(...listFrom(s))` to spread a set.
+
+- **The name of an operator equals itself** (CE-3818). In Epsil,
+  `head(Hold(2 + 3 * 4)) == Hold` is now `true`; it was `false`, although `===`
+  gave `true`. `Equal` asked the equality handler of the operator also for its
+  name, and that handler compares calls only. The same defect made
+  `["Equal", "List", "List"]`, and the same with `Set`, `Tuple` and `Interval`,
+  give `False`, and `["Equal", "Measurement", "Measurement"]` overflowed the
+  stack.
+
+- **`NIntegrate`, `NLimit` and `ND` read the formula that `Evaluate` gives**
+  (CE-3806). With `F = exp(-t)` assigned after the call was written (as in an
+  Epsil program), `nIntegrate(evaluate(F), 0, 1)` now gives 0.6321205588285578,
+  the integral of `exp(-t)`; it gave 0.5, because `F` was taken as the variable
+  of integration. The variable is now chosen from the value of the request:
+  `nIntegrate(evaluate(F * t), 0, 1)` gives 0.2642411176571154, where it gave
+  `NaN`, and `nLimit(evaluate(F), 0)` gives 1, where it gave 0. `ReleaseHold`
+  works in the same way. The type of an `ND` whose function holds such a request
+  is `number | tuple | list<number>`, because the formula can be a list.
+  Compiled code declines such a call.
+
+- **`Map` over the operands of an expression gives one element for each
+  operand** (CE-3804). With `u = x^2 + sin(y) + 3`, the Epsil
+  `map(w => w * 2, [tail(u)])` now gives `[2x^2, 2sin(y), 6]`, where it gave
+  `[6sin(y)x^2]`. `filter`, `sum` and the other operations that read a list
+  without evaluating it read the operands of `[tail(u)]` too. `tail` of an Epsil
+  chain such as `x^2 + sin(y) + 3` now gives its three terms, where it gave
+  `x^2 + sin(y)` and `3`.
+
+- **Epsil: the value of a filter of an infinite collection prints** (CE-3796).
+  The value of `filter(positiveIntegers, x => x < 5)`,
+  `filter(1..oo, x => x < 5)` or `[p for p in 1..oo if p < 5]` now prints as
+  written (`Filter(positiveIntegers, (x) => x < 5)`); before, the printing did
+  not end. An Epsil program removes the iteration limit of its engine, and the
+  display preview looked for a fifth element that does not exist. A preview
+  (`toString()`, or `evaluate()` with a number or a `[head, tail]` pair as
+  `materialization`) of a collection that is not known to be finite, or that
+  reads one, now stops, when the engine has no iteration limit, after 1024
+  elements in a row that a `Filter` or a comprehension guard rejects, or that a
+  walk that removes duplicates (a `Dedup`, a set made with `Join`, `Append` or
+  `Map`) drops, when that view is not known to be finite. It then shows the
+  collection as written. The walk of a finite collection, a loop, and the
+  default maximum of `FixedPoint` keep the absence of a limit. A filter that
+  keeps enough elements shows its first elements, as before
+  (`Set(1, 2, 3, 4, 5, ...)`). A filter of an infinite collection whose first
+  kept element comes after more than 1024 rejected ones now shows as written
+  too: `filter(1..oo, x => x > 2000)` printed `[2001,2002,...]`.
 - **Epsil: a unit after a pipe is not checked as a function or a quotient.** A
   program with `heat / capacity |> K` in a function and `total |> K/W` in
   another statement gave the static error
@@ -311,6 +389,35 @@
   that decides, the code now gives the interpreter's value:
   `find(1..10, a => 10 % (5 - a) == 0)` is `3n` in the `bigint` mode, where it
   was `NaN`.
+
+- **Compiled JavaScript searches a `map` or a `filter` without making its
+  list.** `find(map(f, xs), p)` and `find(filter(xs, q), p)` are one loop that
+  stops at the element found: `find(map(a => a * a, 1..1000000), x => x > 100)`
+  went from 1.5 ms to 0.002 ms, and from 44 ms to 0.002 ms in the `bigint`
+  compile mode. A search or a reducer of a `map` whose callback calls a
+  recursive function no longer makes the list first, so a search calls the
+  function up to the element that decides only, as the interpreter does: with a
+  recursive `fib`, `find(map(fib, 1..27), x => x > 100)` went from 6.1 ms to
+  0.005 ms. The element of a position of a `filter`, `filter(xs, p)[k]` with a
+  constant or an integer `k`, is a loop that stops at the `k`-th element kept,
+  from the end for a negative `k`: `filter(1..1000000, c => c % 3 == 0)[5]` went
+  from 3.1 ms to 0.001 ms. In the `bigint` mode, `last` of a `filter` whose
+  predicate has a remainder or a quotient scans from the end too, and gives the
+  interpreter's value where the predicate has no value at an earlier element:
+  `last(filter(-3..3, a => 12 % a == 0))` is `3n`, where it was `NaN`.
+
+- **Compiled JavaScript stops a `takeWhile` at the first element that fails its
+  predicate.** `takeWhile` of numbers reads its list once, so a `map` that it
+  reads is not made, and `sum`, `product`, `length` or `reduce` of it is one
+  loop that stops there and makes no list:
+  `sum(takeWhile(map(a => a * a, 1..1000000), x => x < 100))` went from 1.5 ms
+  to 0.001 ms, and from 40 ms to 0.002 ms in the `bigint` compile mode. With a
+  recursive `fib`, `sum(takeWhile(map(fib, 1..27), x => x < 100))` went from 5.6
+  ms to 0.006 ms: `fib` is called up to the first element that fails only, as
+  the interpreter does. A `filter` is also joined with a reducer whose predicate
+  is a library function that can fail (`isEven`), so the Project Euler 2 program
+  `takeWhile(map(fibonacci, 1..100), f => f <= 4000000) |> isEven |> sum` is one
+  loop.
 
 ## 0.230.1 _2026-12-20_
 

@@ -183,6 +183,20 @@ export function symbol(
   return null;
 }
 
+/**
+ * True when `expr` is a temperature reading on a scale with an offset,
+ * `["Quantity", 5, "degC"]` or `["Quantity", 41, "degF"]`. Its negation is
+ * not the reading below zero (`-5 degC`), so a serializer writes the
+ * negation with parentheses, `-(5 degC)`, which parses back to it.
+ */
+export function isOffsetReadingJson(
+  expr: MathJsonExpression | null | undefined
+): boolean {
+  if (expr === undefined || operator(expr) !== 'Quantity') return false;
+  const unit = symbol(operand(expr, 2));
+  return unit === 'degC' || unit === 'degF';
+}
+
 function keyValuePair(
   expr: MathJsonExpression | null | undefined
 ): null | [key: string, value: MathJsonExpression] {

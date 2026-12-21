@@ -1422,6 +1422,9 @@ export type OperatorDefinition = Partial<BaseDefinition> &
     /**
      * Custom equality handler.
      *
+     * `a` is a call of this operator. The handler is not called for the
+     * symbol that names the operator (`Hold` in `Hold = Hold`).
+     *
      * `prover` indicates the tier of the caller: `false` for the cheap
      * arithmetic tier (`eq()` / `.isEqual()`), `true` for the prover tier
      * (`eqIdentical()` / `.isIdenticallyEqual()`), and `undefined` when the
@@ -2330,6 +2333,10 @@ export interface KindFold {
  * - A hook that throws propagates the error, as an `evaluate` handler does.
  * - A fold that names an operand index out of range or twice is an error in
  *   the definition of the kind and throws.
+ * - An operand `Negate(v)`, where `v` is a value of this kind, counts as a
+ *   value of this kind: a `negate` hook can keep the negation as its result
+ *   (the negation of a temperature reading stays `Negate(5 degC)`), and the
+ *   other hooks then receive it as an operand.
  *
  * @category Definitions
  */

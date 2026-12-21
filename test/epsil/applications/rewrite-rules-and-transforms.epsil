@@ -141,12 +141,8 @@ check("=== after evaluation", x + 1 === 1 + x, true)
 
 // Map a function over the operands and rebuild the expression with the same
 // operator.
-// workaround (CE-3804): `map(f, [tail(e)])` written in one call with a variable
-// `e` passes the operands as one product to `f`; read the operands into a
-// local first.
 function mapOperands(f, e) {
-  let ops = [tail(e)]
-  apply(head(e), ...map(f, ops))
+  apply(head(e), ...map(f, [tail(e)]))
 }
 check(
   "map over a sum",
@@ -532,18 +528,15 @@ check("constants are factored out", laplace(a * b * sin(t)), a * b / (s^2 + 1))
 
 // The definition, integral from 0 to infinity of f(t) e^(-s t), at s = 5
 // (mpmath quad in reference.py gives the same values as the closed forms).
-// workaround (CE-3806): `nIntegrate(evaluate(f * exp(-5t)), 0, Infinity)` gives
-// a wrong value (NaN or +oo); the integrand is stored in a local first.
 for (f, _) in [
   laplaceCases[4],
   laplaceCases[6],
   laplaceCases[8],
   laplaceCases[9],
 ] {
-  let integrand = f * exp(-5t)
   checkNear(
     "definition at s = 5 for {f}",
-    nIntegrate(integrand, 0, Infinity),
+    nIntegrate(evaluate(f * exp(-5t)), 0, Infinity),
     at(laplace(f), s, 5),
     1e-7,
   )

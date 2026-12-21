@@ -223,14 +223,16 @@ describe('TEMPERATURES WITH AN OFFSET (A16)', () => {
   });
 
   test('the negation of a temperature with an offset', () => {
-    // `Negate(20 degC)` evaluates to `-20 degC`. A sum of temperatures still
-    // reads the sign of each term as written (`.neg()`, which
-    // canonicalization calls for `a - b`, keeps `Negate(b)`).
+    // `Negate(20 degC)` is the negated temperature, not the reading
+    // `-20 degC`: it stays `Negate(20 degC)` as a value (CE-3834).
     const x: Json = ['Negate', Q(20, 'degC')];
     expect(box(x).json).toEqual(['Negate', ['Quantity', 20, 'degC']]);
-    expect(value(x).json).toEqual(['Quantity', -20, 'degC']);
-    expect(value(['Multiply', 2, x]).json).toEqual(['Quantity', -40, 'degC']);
-    expect(str(box(['Multiply', 2, x]).N())).toBe('-40 degC');
+    expect(value(x).json).toEqual(['Negate', ['Quantity', 20, 'degC']]);
+    expect(value(['Multiply', 2, x]).json).toEqual([
+      'Negate',
+      ['Quantity', 40, 'degC'],
+    ]);
+    expect(str(box(['Multiply', 2, x]).N())).toBe('-(40 degC)');
     expect(evalStr(['Add', ['Negate', Q(20, 'degC')], Q(30, 'degC')])).toBe(
       '10 deltaK'
     );

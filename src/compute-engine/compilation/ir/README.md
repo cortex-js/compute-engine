@@ -1619,8 +1619,8 @@ can fail with an equal visible one, which failed if it would. `filters` counts
 the elements of a filter whose body can fail in a loop at its place
 (`CountIf(2..n, d → Mod(n, d − m) = 0)` builds no list), and fuses such a filter
 with the loop of a reduction where only pure instructions are between them and
-in that loop. A search stops at the element that decides, as in the other modes
-("Lists"): `All(2..IntegerSqrt(n), d → Mod(n, d) ≠ 0)` stops at the first
+in that loop, as in the other modes ("Lists"). A search stops at the element
+that decides: `All(2..IntegerSqrt(n), d → Mod(n, d) ≠ 0)` stops at the first
 divisor, and `Find(1..n, a → Mod(c, k − a) = 0)` gives the first match where the
 divisor is 0 at a later element, which the code with no pass computes (the
 pole). `fold` computes exactly (`bigintFold()`: the spelling with the helpers of
@@ -1644,23 +1644,24 @@ that of the list (`inRange()`: `atMost()`, also through the check of two
 lengths), as an `elem` there cannot fail: `Sum(L·M)` of two lists of run-time
 lengths builds no list. `forward` also reads at its place a build whose body can
 fail but has no effect (`Sum(Map(k → k^k, 1..n))` builds no list: `bpow` is in
-the loop of the sum), where its one read is an `elem` at the index of the one
-loop, build or filter between them (conditionals aside) that counts from 0 to at
-most the length of the build (`reads()`), and no instruction from the build to
-the read has an effect (`inStep()`). The body then runs at a subset of the
-indices of the build, at each at most once and in order, after the instructions
-of the reader before it. So the code can only lose a failure, at an index that
-the reader does not reach (an exit, a shorter count, a condition that is false:
-the interpreter makes the list and does not read that element, and the value is
-its value), or report another failure first (the reader's: both give no value).
-One read that runs once for each run of the build (`First`, `Last`, `At` at any
-index) computes the body at that index in every mode ("Lists"); out of range,
-where no body runs, `At` of integers is the pole of an absent integer
-(`absent.int`, `_SYS.babsent()`), put where the read was. Every other read keeps
-the list: an `elem` at another index of a loop, a view read twice, and a read
-after an effect (a write of a list local, which would then run before the
-failure). A list local written in place is never read in the body of a build:
-its reads and writes are effects, and a function literal that reads it declines.
+the loop of the sum), in every mode ("Lists"), where its one read is an `elem`
+at the index of the one loop, build or filter between them (conditionals aside)
+that counts from 0 to at most the length of the build (`reads()`), and no
+instruction from the build to the read has an effect (`inStep()`). The body then
+runs at a subset of the indices of the build, at each at most once and in order,
+after the instructions of the reader before it. So the code can only lose a
+failure, at an index that the reader does not reach (an exit, a shorter count, a
+condition that is false: the interpreter makes the list and does not read that
+element, and the value is its value), or report another failure first (the
+reader's: both give no value). One read that runs once for each run of the build
+(`First`, `Last`, `At` at any index) computes the body at that index in every
+mode ("Lists"); out of range, where no body runs, `At` of integers is the pole
+of an absent integer (`absent.int`, `_SYS.babsent()`), put where the read was.
+Every other read keeps the list: an `elem` at another index of a loop, a view
+read twice, and a read after an effect (a write of a list local, which would
+then run before the failure). A list local written in place is never read in the
+body of a build: its reads and writes are effects, and a function literal that
+reads it declines.
 
 The string lane is the one of JavaScript ("The string lane"), with the same
 rows, regions and helpers, and the lowering of a user function reads a text
@@ -2403,14 +2404,15 @@ the test that must hold to take that step. A strict upper bound on the old value
 bounds the new value inclusively. A read of the successor needs room for one
 more row. Each matrix must have enough rows independently.
 
-`build` and `filter` are region rows. A `Length`, a reduction, a `Map` or a
-`Filter` of a `Range` reads its count and the arithmetic of its elements, so
-`Length(Range(1, n))` makes no list. On GLSL, which has no build, a `Map` (and a
-one-clause `Comprehension`) over a source of a constant length of 1 to 64
-(`SCALARIZE_LIMIT`) is the list of its elements, the body lowered once per
-element in order: a `vecN` or a `float[n]` (`Map(f, L)` of `L: list<real^3>`,
-`Map(f, List(a, b, c))`). A `Range` of integer constant operands is a source of
-a constant length, its exact count
+`build`, `filter` and `filter.prefix` (a filter that stops at the first element
+that it does not keep, JavaScript only) are region rows. A `Length`, a
+reduction, a `Map` or a `Filter` of a `Range` reads its count and the arithmetic
+of its elements, so `Length(Range(1, n))` makes no list. On GLSL, which has no
+build, a `Map` (and a one-clause `Comprehension`) over a source of a constant
+length of 1 to 64 (`SCALARIZE_LIMIT`) is the list of its elements, the body
+lowered once per element in order: a `vecN` or a `float[n]` (`Map(f, L)` of
+`L: list<real^3>`, `Map(f, List(a, b, c))`). A `Range` of integer constant
+operands is a source of a constant length, its exact count
 (`Min(Comprehension((x - k)², Element(k, Range(1, 16))))` is a `float[16]`); not
 with `constantFold: false`. The elements of such builds in one program are at
 most 4,096; past that, a `Filter`, a `Range` of a run-time length, of a real
@@ -2577,22 +2579,39 @@ of a recursive function, `AssertPresent`), where no instruction from the build
 to the read has an effect: the body runs at the one index read, as the
 interpreter reads one element of a lazy list, so the code can only drop the
 failure of an element that it does not read (`map(f, 1..n)[k]` calls `f` once).
-Its second half, `filters`, takes a filter of such a body: when no instruction
-reads its list, a loop that counts the elements kept (`Length`), or, where the
-count is read only as equal to the length of the source (`All`), a loop that
-stops at the first element that is not kept; when one instruction reads the
-first element (`First`, `Find`) or none does (`Any`), and only `0 < count` reads
-the count, a loop that stops at the first element kept; when one instruction
-reads the last element (`Last`), that loop from the last index down, of a body
-that cannot fail apart from a read of an element of a list of the length of the
-source at its index (the body runs in another order); a loop that stops also
-takes a body that can fail and has no effect, which it runs in the same order up
-to the element that decides, where the interpreter stops
-(`find(1..100, n => fib(n) > 1000)` of a recursive `fib` runs the predicate at
-17 elements); when one loop of the same region reduces the list (`Sum`,
-`Product`, `Mean`, `Max`, `Min`, `Reduce`), that loop over the source, its body
-in the arm where an element is kept, counting them where the count is read after
-it; when one build of the same count reads the list at its index (`Map` of a
+So does the one loop, build or filter that reads such a build at its index, from
+0 to at most its length, where no instruction from the build to it has an effect
+(`inStep()`): `sum(map(fib, 1..n))` makes no list, and a search of a `Map` calls
+its callback up to the element that decides only, as the interpreter does
+(`any(map(fib, 1..100), x => x > 1000)`). Its second half, `filters`, takes a
+filter of a body that cannot fail, or that can fail and has no effect: when no
+instruction reads its list, a loop that counts the elements kept (`Length`), or,
+where the count is read only as equal to the length of the source (`All`), a
+loop that stops at the first element that is not kept; when one instruction
+reads the first element (`First`, `Find`) or none does (`Any`), and only
+`0 < count` reads the count, a loop that stops at the first element kept;
+`Find`, whose filter keeps an index and reads the element of the list at the
+index found, carries that element in the loop (`elementsFound()`), so that the
+list is read once, in the loop, and a `Map` or a `Filter` that makes it is read
+at its place (`find(map(f, L), p)` makes no list); when one instruction reads
+the last element (`Last`), that loop from the last index down (the body runs in
+another order, and not before the element read: the interpreter does not keep an
+element at which the predicate has no value); when one instruction reads the
+element of another integer position, a constant or an integer known at run time
+(`filter(L, p)[k]`), that loop with a count of the elements kept, which stops at
+the one of that rank, from the last index down for a negative position (no
+instruction reads the count, as the loop does not tell whether an element is
+kept; a position computed after the filter, `filter(L, p)[k + 1]`, puts the loop
+where the read is, when no instruction between them has an effect); a loop that
+stops runs a body that can fail in the same order up to the element that
+decides, where the interpreter stops (`find(1..100, n => fib(n) > 1000)` of a
+recursive `fib` runs the predicate at 17 elements); when one loop of the same
+region reduces the list (`Sum`, `Product`, `Mean`, `Max`, `Min`, `Reduce`), that
+loop over the source, its body in the arm where an element is kept, counting
+them where the count is read after it (the body of that loop has no effect; off
+a shader it can fail, as a library predicate or a call does: it runs at the
+elements kept, in their order, so `sum(filter(filter(L, p), isEven))` is one
+loop); when one build of the same count reads the list at its index (`Map` of a
 `Filter`, a comprehension with a condition), one filter that stores the element
 of the build (CE-3498). That element is computed in an arm under the condition
 of the filter, which the printer joins with the store (`kept` of a
@@ -2602,7 +2621,12 @@ no loop, conditional or call. An instruction between the two that the build
 reads goes before the filter, so it must be pure and read neither the list nor
 the count: `map(x => x / length(v), v)` keeps the list `v`. On GLSL the static
 pass also handles a count alone when the source has a known, bounded length. It
-leaves searches with an early exit alone. `first(map(x => x * 2, L))` is
+leaves searches with an early exit alone. A `filter.prefix` (`TakeWhile`) is
+taken by the rules of `All`, of the count, of the reducing loop and of the
+build: its loop carries one more value, a flag that the first element not kept
+sets, which is its exit (`stopping()`). A loop has one exit, so a search in the
+list of a `TakeWhile` and a read of one element of it keep the list, which is
+made up to the first element not kept only. `first(map(x => x * 2, L))` is
 `2 * L[0]` where `L` has an element, `first(filter(L, x => x > 2))` is a loop
 that stops at the first element above 2,
 `any(filter(L, x => x > 2), x => x > 4)` is one loop over `L` that stops (the
@@ -3455,17 +3479,16 @@ interpreter's value for every length, also 0:
   preserves NaN for the empty case). Other operands decline. The interpreter
   stops at the first element that decides, so a list or a predicate with an
   effect declines; on JavaScript the compiled code stops there too (`filters`,
-  "Lists"), also where the predicate can fail (a `Map` whose callback fails
-  after the deciding element is made first: a known limitation). GLSL can count
-  matches on a fixed-length list for `Any`, `All`, `Contains` and `Element`.
-  `IndexOf` needs the first matching index and still declines. The interval mode
-  declines these searches. On default JavaScript, `IndexOf` can use the literal
-  arguments of two parameters. `searchProof()` checks the binding and each
-  number's round trip through a double. A later call to the same specialization
-  rechecks that proof before mapping arguments. An earlier recursive call with
-  different arguments invalidates the pending proof. The checks on direct
-  literals and mapped elements also cover integer searches, where two distinct
-  large values can round to the same number.
+  "Lists"), also where the predicate can fail, or the callback of a `Map` that
+  it searches. GLSL can count matches on a fixed-length list for `Any`, `All`,
+  `Contains` and `Element`. `IndexOf` needs the first matching index and still
+  declines. The interval mode declines these searches. On default JavaScript,
+  `IndexOf` can use the literal arguments of two parameters. `searchProof()`
+  checks the binding and each number's round trip through a double. A later call
+  to the same specialization rechecks that proof before mapping arguments. An
+  earlier recursive call with different arguments invalidates the pending proof.
+  The checks on direct literals and mapped elements also cover integer searches,
+  where two distinct large values can round to the same number.
 
 - `Contains(L, v)`, `IndexOf(L, v)` and `Element(v, L)` of a list of lists of
   real numbers and a list `v`, and `Unique(L)` of a list of lists (CE-646), are
@@ -3550,15 +3573,22 @@ built the same way, with the interpreter's value for every length, also 0:
   run-time length"). On GLSL a consumer compiles only when every row has a
   constant length of at least 1 (`Map(r ↦ Sum(r), Partition(L6, 4))` of
   `L6: list<real^6>`).
-- `TakeWhile(L, p)` and `DropWhile(L, p)` split `L` at the first index of a
-  `filter` of the indices where `p` fails, or at the length. `CountIf(L, p)` is
-  the count of the `filter` of the indices where `p` holds, `IndexWhere` its
-  first index plus 1 or 0, `Position` the indices plus 1. On a numeric list
-  `Find` reads the matching element or gives NaN. On a list of sums it applies
-  `At` to the original list (`Source.list`) at the index computed for
-  `IndexWhere`. Index zero gives `undefined` and the result type carries
-  `mayMiss`. The first-match optimization can stop the search early. A predicate
-  or a list with an effect declines.
+- `TakeWhile(L, p)` of numbers or booleans is, on JavaScript outside the
+  interval mode, the region `filter.prefix`: a filter that stops at the first
+  element that it does not keep. It reads `L` once, at its index, so `forward`
+  reads a `Map` that makes `L` at its place, and `filters` makes a reducer of it
+  one loop that stops ("Passes"): `sum(takeWhile(map(f, L), p))` makes no list
+  and calls `f` up to the first element that fails `p`. `DropWhile(L, p)`, and
+  `TakeWhile` of other elements (points, strings, lists) or in the interval
+  mode, split `L` at the first index of a `filter` of the indices where `p`
+  fails, or at the length. `CountIf(L, p)` is the count of the `filter` of the
+  indices where `p` holds, `IndexWhere` its first index plus 1 or 0, `Position`
+  the indices plus 1. On a numeric list `Find` reads the matching element or
+  gives NaN. On a list of sums it applies `At` to the original list
+  (`Source.list`) at the index computed for `IndexWhere`. Index zero gives
+  `undefined` and the result type carries `mayMiss`. The first-match
+  optimization can stop the search early. A predicate or a list with an effect
+  declines.
 - `ArgMax(L)`, `ArgMin(L)` and, by a key `f` of one parameter, `ArgMax(L, f)`,
   `ArgMin(L, f)`, `MaxBy(L, f)` and `MinBy(L, f)` (`extremum()`): the keys (the
   elements, or the build of `f` over `L`, each key computed once, in order),
@@ -4263,7 +4293,11 @@ the key costs one walk of the instruction per run of the pass for itself and one
 for each instruction with regions around it (a chain of 40 nested `Sum`s
 compiles about 1.5 times slower). The regions are compared as the pass finds
 them, before it rewrites their insides: two that become equal by a merge inside
-them are merged in the next round.
+them are merged in the next round. Two that become equal when `invariants` moves
+an instruction out of each are merged in the same round: where `invariants`
+changed the program, `cse` runs again before `forward`, which would read each of
+the two builds at its place and run its body twice (`Sum(M) + Max(M)` of a `Map`
+of a sum builds `M` once).
 
 The pass `invariants` computes once, before the loop, an instruction at the top
 level of the body of a `loop`, a `build` or a `filter` that reads no parameter

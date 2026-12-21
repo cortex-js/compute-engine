@@ -31,7 +31,7 @@ import type {
 import { isExpression, isFunction, isNumber, isString } from './type-guards.js';
 import { holdsKindValue } from './residue-class.js';
 import {
-  kindOfValue,
+  kindOfOperand,
   kindOperand,
   kindOperands,
   kindsAmong,
@@ -126,7 +126,7 @@ function foldKindOperands(
   for (const kind of kindsAmong(evaluated)) {
     const fn = kind.arithmetic[hook];
     if (fn === undefined) continue;
-    if (!values.some((x) => kindOfValue(x) === kind.arithmetic)) continue;
+    if (!values.some((x) => kindOfOperand(x) === kind.arithmetic)) continue;
 
     const frozenValues = values;
     const frozenWritten = writ;

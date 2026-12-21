@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil';
 
 // A sum of quantities where at least one operand is a temperature with an
 // offset (`degC`, `degF`) converts each operand to kelvin, with its offset,
@@ -257,5 +258,82 @@ describe('Temperature intervals', () => {
     }
     expect(evaluate(['UnitConvert', ['Quantity', 10, 'K'], 'deltaF'])).toBe('18 deltaF');
     expect(evaluate(['UnitConvert', ['Quantity', 10, 'K'], 'degF'])).toBe('-441.67 degF');
+  });
+});
+
+describe('A COMPOUND UNIT THAT HOLDS deltaK OR deltaF IS A DIFFERENCE', () => {
+  // The witness of CE-3708: Q/(ṁ·c_p) with c_p in J/(kg⋅deltaK) is in
+  // `deltaK⋅kW⋅s/J`, a temperature difference.
+  test('Q/(ṁ·c_p) subtracted from a reading in degC keeps degC', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      `let cp = 4200 J/(kg*deltaK)
+let q = 352.8 kW
+let m = 1 kg/s
+[
+  q / (m * cp),
+  unitSimplify(q / (m * cp)),
+  150 degC - q / (m * cp),
+  150 degC - (q / (m * cp) |> deltaK),
+  150 degC - 84 deltaK,
+]`
+    );
+    expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual(
+      []
+    );
+    expect(result.value?.ops?.map((x) => x.toString())).toEqual([
+      '0.084 deltaK⋅kW⋅s/J',
+      '84 deltaK',
+      '66 degC',
+      '66 degC',
+      '66 degC',
+    ]);
+  });
+
+  // 84000 deltaK⋅ms/s is 84 deltaK
+  const dT = (unit: string) => [
+    'Quantity',
+    84000,
+    ['Divide', ['Multiply', unit, 'ms'], 's'],
+  ];
+
+  test.each([
+    [['Subtract', ['Quantity', 150, 'degC'], dT('deltaK')], '66 degC'],
+    [['Subtract', ['Quantity', 150, 'degF'], dT('deltaF')], '66 degF'],
+    [['Add', ['Quantity', 150, 'degC'], dT('deltaK')], '234 degC'],
+    [['Subtract', ['Quantity', 300, 'K'], dT('deltaK')], '216 K'],
+    // A sum of differences only is an ordinary sum, in the unit of the
+    // largest scale
+    [['Add', dT('deltaK'), dT('deltaK')], '168000 deltaK⋅ms/s'],
+    [['Add', dT('deltaF'), dT('deltaF')], '168000 deltaF⋅ms/s'],
+    [['Subtract', dT('deltaK'), ['Quantity', 84, 'deltaK']], '0 deltaK'],
+    // The scale of deltaF is exact: 84 deltaF is 140/3 deltaK
+    [['UnitSimplify', dT('deltaK')], '84 deltaK'],
+    [['UnitSimplify', dT('deltaF')], '140/3 deltaK'],
+  ])('%j is %s', (expr, expected) => {
+    expect(evaluate(expr)).toBe(expected);
+  });
+
+  test('a sum of compound differences with an inexact scale evaluates', () => {
+    const q = ['Quantity', 1, ['Divide', ['Multiply', 'deltaK', 'deg'], 'rad']];
+    expect(evaluate(['Add', q, q])).toBe('2 deg⋅deltaK/rad');
+  });
+
+  test('a compound temperature unit with no deltaK is a reading in kelvin', () => {
+    const reading = [
+      'Quantity',
+      84000,
+      ['Divide', ['Multiply', 'K', 'ms'], 's'],
+    ];
+    expect(evaluate(['Subtract', ['Quantity', 150, 'degC'], reading])).toBe(
+      '6783/20 deltaK'
+    );
+    expect(evaluate(['UnitSimplify', reading])).toBe('84000 K⋅ms/s');
+  });
+
+  test('a compound difference does not convert to a reading', () => {
+    expect(evaluate(['UnitConvert', dT('deltaK'), 'degC'])).toContain(
+      'incompatible-type'
+    );
   });
 });

@@ -1150,6 +1150,18 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
         ? [{ lane: I, shape: [] }, listOf(ys[1], { v: count })]
         : undefined,
   },
+  // A filter that stops at the first element that it does not keep
+  // (`TakeWhile`): the count and the list of the elements before it.
+  {
+    op: 'filter.prefix',
+    effect: 'may-fail',
+    args: [I],
+    params: [I],
+    results: (_, ys, [count]) =>
+      ys.length === 2 && ys[0].lane === B && ys[0].shape.length === 0
+        ? [{ lane: I, shape: [] }, listOf(ys[1], { v: count })]
+        : undefined,
+  },
   {
     op: 'seeded',
     effect: 'may-fail',

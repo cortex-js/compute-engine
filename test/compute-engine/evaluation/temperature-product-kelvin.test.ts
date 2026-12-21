@@ -163,7 +163,7 @@ describe('A PRODUCT BY A PLAIN NUMBER KEEPS THE SCALE', () => {
   test('the number of degrees is scaled', () => {
     expect(evaluate(['Multiply', 2, degC(100)])).toBe('200 degC');
     expect(evaluate(['Divide', degC(100), 2])).toBe('50 degC');
-    expect(evaluate(['Negate', degC(5)])).toBe('-5 degC');
+    expect(evaluate(['Negate', degC(5)])).toBe('-(5 degC)');
   });
 
   test('a number times one degree is a reading', () => {
@@ -337,8 +337,8 @@ describe('THE SIGN OF A READING', () => {
   // the same when the exponent is given before or after the evaluation.
   test('a negated reading with a symbolic exponent', () => {
     const P = T + 'let p = (-t)^n\n';
-    expect(run(P + 'p')).toBe('(-5 degC)^n');
-    expect(run(P + 'replaceAll(evaluate(p), Rule(n, 1))')).toBe('-5 degC');
+    expect(run(P + 'p')).toBe('(-(5 degC))^n');
+    expect(run(P + 'replaceAll(evaluate(p), Rule(n, 1))')).toBe('-(5 degC)');
     expect(run(P + 'replaceAll(evaluate(p), Rule(n, 2))')).toBe(
       '30946969/400 K^2'
     );
@@ -362,6 +362,171 @@ describe('THE SIGN OF A READING', () => {
     expect(run('function Add(x, y) { x * y }\n2 J/K * 100 degC')).toBe(
       '7463/10 J'
     );
+  });
+});
+
+// CE-3834: the negation of a reading on a scale with an offset stays
+// `Negate(5 degC)` as a value, so that a variable that holds `-t` gives the
+// same value as `-t` written in the expression.
+describe('THE NEGATION OF A READING IN A VARIABLE', () => {
+  function printed(source: string): string[] {
+    const lines: string[] = [];
+    const engine = new ComputeEngine();
+    engine.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    executeEpsil(engine, source);
+    return lines;
+  }
+
+  const T = 'let t = 5 degC\nlet u = -t\n';
+
+  test('the witness', () => {
+    expect(
+      printed(`let t = 5 degC
+let u = -t
+print(20 degC - t, 20 degC + u)
+print(-t * 2 J/K, u * 2 J/K)`)
+    ).toEqual(['15 deltaK 15 deltaK', '-5563/10 J -5563/10 J']);
+  });
+
+  test('the value is the negation', () => {
+    // It is written with parentheses: `-5 degC` is the reading below zero
+    expect(evaluate(['Negate', degC(5)])).toBe('-(5 degC)');
+    expect(ce.box(['Negate', degC(5)]).evaluate().latex).toBe(
+      '-(5\\,\\mathrm{degC})'
+    );
+    expect(ce.parse(ce.box(['Negate', degC(5)]).evaluate().latex).json).toEqual(
+      ['Negate', ['Quantity', 5, 'degC']]
+    );
+    expect(run(T + '[u, -5 degC]')).toBe('[-(5 degC),-5 degC]');
+    expect(ce.box(['Negate', degC(5)]).evaluate().json).toEqual([
+      'Negate',
+      ['Quantity', 5, 'degC'],
+    ]);
+    expect(ce.box(['Negate', degF(41)]).evaluate().json).toEqual([
+      'Negate',
+      ['Quantity', 41, 'degF'],
+    ]);
+    // A scale with no offset negates the magnitude
+    expect(ce.box(['Negate', ['Quantity', 5, 'K']]).evaluate().json).toEqual([
+      'Quantity',
+      -5,
+      'K',
+    ]);
+    // The negation of the negation is the reading
+    expect(run(T + '-u')).toBe('5 degC');
+    expect(run(T + '-u + 1 deltaK')).toBe('6 degC');
+  });
+
+  test('a power, a quotient and a product of the variable', () => {
+    // 278.15², −278.15/2, −(278.15 · 2)
+    expect(run(T + 'u^2')).toBe('30946969/400 K^2');
+    expect(run(T + 'u / (2 s)')).toBe('-5563/40 K/s');
+    expect(run(T + '2 J/K * u')).toBe('-5563/10 J');
+    expect(run(T + 'u^1 * 2 J/K')).toBe('-5563/10 J');
+  });
+
+  // A product by a number scales the number of degrees, also by a negative
+  // number: `x * 1 degC` is the reading `x degC`. Only a negation negates
+  // the temperature.
+  test('a negative number scales the number of degrees', () => {
+    expect(run('function f(x) { x * 1 degC }\nf(-3)')).toBe('-3 degC');
+    expect(run('let x = -3\nx * 1 degC')).toBe('-3 degC');
+    expect(run(T + '-2 * t')).toBe('-10 degC');
+    // −2 · (−t) is the negation of −10 °C
+    expect(run(T + '-2 * u')).toBe('-(-10 degC)');
+    // In a sum, a negative coefficient as written is a subtraction
+    expect(run(T + '20 degC - 2 * t')).toBe('10 deltaK');
+    expect(run(T + '20 degC - t / 2')).toBe('35/2 deltaK');
+    expect(run(T + '20 degC + t / -2')).toBe('35/2 deltaK');
+    // The negation in the value of `-u` is not a subtraction: 5 °C + 1 K
+    expect(run(T + '-u + 1 deltaK')).toBe('6 degC');
+    // The literal is a reading below zero: 2 · (−5 °C) is −10 °C, 263.15 K
+    expect(run('let c = 2 * (-5 degC)\nc * 1 J/K')).toBe('5263/20 J');
+  });
+
+  test('a comparison and an absolute value', () => {
+    // −278.15 K < 268.15 K
+    expect(run(T + 'u < -5 degC')).toBe('"True"');
+    expect(run(T + 'u == -5 degC')).toBe('"False"');
+    expect(run(T + 'u == -t')).toBe('"True"');
+    expect(run(T + 'u == 1 m')).toBe('"False"');
+    expect(run(T + 'u == quantity(-5563/20, K)')).toBe('"True"');
+    expect(run(T + 'abs(u)')).toBe('5 degC');
+    // Two negations: −278.15 K > −283.15 K
+    const N10 = ['Negate', degC(10)];
+    expect(evaluate(['Greater', ['Negate', degC(5)], N10])).toBe('"True"');
+    expect(evaluate(['Equal', ['Negate', degC(5)], N10])).toBe('"False"');
+    // Under `.N()`, the exact magnitude is compared: −(274.15 + 10⁻³⁰) K is
+    // less than −274.15 K
+    const tiny = ['Add', 1, ['Power', 10, -30]];
+    const less = [
+      'Less',
+      ['Negate', degC(tiny as never)],
+      ['Quantity', ['Rational', -5483, 20], 'K'],
+    ];
+    expect(ce.box(less).N().toString()).toBe('"True"');
+  });
+
+  test('a sum with a reading below zero is written with parentheses', () => {
+    const roundTrip = (json: unknown): unknown =>
+      ce.parse(ce.box(json as never).latex).json;
+    const below = ['Add', degC(20), degC(-5)];
+    expect(ce.box(below).toString()).toBe('20 degC + (-5 degC)');
+    expect(roundTrip(below)).toEqual(ce.box(below).json);
+    const negation = ['Add', 'x', ['Negate', degC(-5)]];
+    expect(roundTrip(negation)).toEqual(ce.box(negation).json);
+    const difference = ['Add', 'x', ['Negate', degC(5)]];
+    expect(roundTrip(difference)).toEqual(ce.box(difference).json);
+  });
+
+  test('a negated reading with no value is equal to nothing', () => {
+    const n = ce.box(['Negate', degC(NaN)]).evaluate();
+    expect(ce.box(['Equal', n, n]).evaluate().toString()).toBe('"False"');
+    expect(ce.box(['Less', n, n]).evaluate().toString()).toBe('"False"');
+  });
+
+  test('an unevaluated term of an arithmetic method', () => {
+    // `.add()` does not evaluate its operands: the term −2 · (5 °C) is a
+    // subtraction, as in an evaluated sum
+    const t20 = ce.box(degC(20));
+    expect(t20.add(ce.box(['Multiply', -2, degC(5)])).toString()).toBe(
+      '10 deltaK'
+    );
+    expect(t20.add(ce.box(['Divide', degC(5), -2])).toString()).toBe(
+      '35/2 deltaK'
+    );
+  });
+
+  test('a conversion', () => {
+    expect(evaluate(['UnitConvert', ['Negate', degC(5)], 'K'])).toBe(
+      '-278.15 K'
+    );
+    expect(evaluate(['UnitConvert', ['Negate', degF(41)], 'K'])).toBe(
+      '-278.15 K'
+    );
+    const measured = ['Quantity', ['Measurement', 5, 0.1], 'degC'];
+    expect(
+      ce.box(['UnitConvert', ['Negate', measured], 'K']).evaluate().json
+    ).toEqual(['Quantity', ['Measurement', -278.15, 0.1], 'K']);
+  });
+
+  test('a numeric value', () => {
+    expect(run(T + 'N(u * 2 J/K)')).toBe('-556.3 J');
+    expect(run(T + 'N(20 degC + u)')).toBe('15 deltaK');
+  });
+
+  // A negative exact coefficient is a subtraction under `evaluate()` and
+  // `.N()`
+  test('a negative exact factor', () => {
+    const x = ['Add', degC(20), ['Multiply', ['Negate', 'Pi'], degC(5)]];
+    expect(evaluate(x)).toBe('(20 - 5pi) deltaK');
+    expect(ce.box(x).N().toString()).toMatch(/ deltaK$/);
+    expect(numeric(['QuantityMagnitude', x])).toBeCloseTo(20 - 5 * Math.PI, 10);
   });
 });
 
