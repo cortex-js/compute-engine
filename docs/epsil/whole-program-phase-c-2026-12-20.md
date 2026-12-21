@@ -533,3 +533,41 @@ Fourier transform can run.
 The core and focused run passed 48 suites (6,541 tests passed, 12
 skipped, 1,357 snapshots unchanged). The numerical controls and both
 Tycho trials passed with Tycho using engine 0.230.3.
+
+## Indexed writes and literal callbacks
+
+Standalone programs can now use the shared JavaScript lowering for
+`ReplaceAt` and `AddTo`. The original `forwardSub` and `backSub` functions
+from linear algebra run together with no host services. The caller declares
+the intermediate result as `list<number>`. Without that annotation the
+second function sees an indexed collection and cannot prove it can write
+a local copy. The regression reads both inputs after the calls.
+
+A literal function is admitted as the second argument of `Sort` or `Count`.
+Its body still goes through the operation checks. The geometry test uses
+the hull's original comparison of two coordinate pairs. Standalone programs
+can also use `Round`, `Log`, `Log2` and `Erfc`. Cell admission is unchanged.
+
+### Paired census against fc6bb8e43
+
+Five of the 35 standalone programs reached a later diagnostic.
+
+| Application | Before | After |
+| --- | --- | --- |
+| Compression codecs | `Log2` | `Spread` of runs |
+| Computational geometry | `Function` | Nested definition of `chain` |
+| Linear algebra | `ReplaceAt` | `Filter` in `luSolve` |
+| Signal processing | `Round` | `Spread` of the transform halves |
+| Statistics | `Erfc` | `Binomial` |
+
+The front end checks the entire program before lowering. Reaching
+`Filter` leaves the matrix cell writes and row exchanges in `luFactor`
+unproven. A standalone probe of `L[2,1] = offset` on a zero matrix
+still declines in the shared IR.
+
+Neither route compiled a complete file. Each declined 33 files and
+reported missing LaTeX support for two. All cell diagnostics and the
+other 30 standalone diagnostics kept their messages and ranges.
+The core and focused run passed 50 suites with 6,604 tests passed,
+12 skipped and 1,357 snapshots unchanged. The numerical controls and
+both Tycho trials passed with Tycho using engine 0.230.4.

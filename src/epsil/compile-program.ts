@@ -408,23 +408,27 @@ export function compileTree(
     }
     temporary = fresh('epsilResult');
 
-    const unsupported = (node: Node): Node | undefined => {
+    const unsupported = (node: Node, callback = false): Node | undefined => {
       const head = operator(node);
       if (!head) return nominals.has(symbol(node) ?? '') ? node : undefined;
       if (
         !nominals.has(head) &&
         !functions.has(head) &&
-        !STRAIGHT_LINE.has(head)
+        !STRAIGHT_LINE.has(head) &&
+        !(callback && head === 'Function')
       ) {
         if (cell || !NUMERICAL.has(head)) return node;
         if (head === 'N' && operands(node).length !== 1) return node;
       }
-      for (const child of operands(node)) {
+      // Allow literals only in callback positions. Check their bodies
+      // normally and leave arity and effects to the shared lowerer.
+      for (const [index, child] of operands(node).entries()) {
         // The engine puts named object arguments in declaration order.
         const problem = unsupported(
           objects.has(head) && operator(child) === 'NamedArgument'
             ? operands(child)[1]
-            : child
+            : child,
+          !cell && index === 1 && (head === 'Sort' || head === 'Count')
         );
         if (problem !== undefined) return problem;
       }
@@ -685,6 +689,10 @@ const NUMERICAL = new Set([
   'Sqrt',
   'Sign',
   'Floor',
+  'Round',
+  'Log2',
+  'Log',
+  'Erfc',
   'N',
   'Abs',
   'Sin',
@@ -708,6 +716,8 @@ const NUMERICAL = new Set([
   'Sort',
   'Count',
   'At',
+  'ReplaceAt',
+  'AddTo',
   'Equal',
   'NotEqual',
   'LessEqual',
