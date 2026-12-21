@@ -25,6 +25,7 @@ import {
   collectionElementType,
   narrowingPreservesEffects,
   overlapsForDeferredValidation,
+  provablyDisjointByTag,
   resolveTypeAlias,
   signatureArms,
   typeContainsMissing,
@@ -1647,6 +1648,12 @@ export function armAdmission(
     const param = paramAt(arm, i);
     if (param === undefined) return 'refute';
     let a = admissionOf(ops[i], param);
+    // `admissionOf()` reads a nominal type through its definition, so it
+    // leaves `box(1, 2)` undecidable at a parameter typed `node` when both
+    // types are defined as `tuple<real, real>`. The tag of the value refutes
+    // the arm.
+    if (a === 'undecidable' && provablyDisjointByTag(ops[i].type.type, param))
+      a = 'refute';
     if (
       relaxUnheldError &&
       a === 'refute' &&

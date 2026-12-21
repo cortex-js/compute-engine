@@ -1526,6 +1526,107 @@ export function isNominalType(t: Readonly<Type>): t is TypeReference {
 }
 
 /**
+ * Whether no value is of both types `a` and `b`, when the tag of a value of
+ * a nominal type is read: `box(1, 2)` is a value of `box` only, not of
+ * another nominal type and not of the definition of `box`.
+ *
+ * `provablyDisjoint()` reads a nominal type through its definition, so it
+ * answers "may overlap" for `type box = tuple<real, real>` beside another
+ * nominal type with the same definition, or beside `tuple<real, real>`. The
+ * choice of a clause and the check of a store need the stricter answer here.
+ *
+ * A nominal type shares values with:
+ * - itself, also when the two are applications of one generic type with
+ *   different arguments: `cell(Missing)` is accepted at `cell<integer>` and at
+ *   `cell<string>`;
+ * - a type that is not nominal when it is a subtype of that type, or when that
+ *   type admits every value (`value`).
+ *
+ * The members of a union, and the slots of two tuple types of the same length
+ * (one level), are compared. The elements of a collection are not: `list<box>`
+ * and `list<node>` share the empty list.
+ */
+export function provablyDisjointByTag(a: Type, b: Type): boolean {
+  return disjointByTag(a, b, true);
+}
+
+/** The most `broadcastable` and intersection types that `disjointByTag()`
+ * reads one inside the other. A generic alias makes a new node at each unfold,
+ * so its cycle is not found by identity; past this depth, the answer is
+ * "may overlap". */
+const MAX_TAG_PATH = 8;
+
+/** `path` holds the `broadcastable` and intersection types being read for the
+ * same value (see `nominalDisjointFrom()`). */
+function disjointByTag(
+  a: Type,
+  b: Type,
+  readSlots: boolean,
+  path: ReadonlyArray<Type> = []
+): boolean {
+  const membersA = unionMembers(a).map((t) => resolveTypeAlias(t));
+  const membersB = unionMembers(b).map((t) => resolveTypeAlias(t));
+  // An alias defined as itself has no members, and nothing is known of it.
+  if (membersA.length === 0 || membersB.length === 0) return false;
+  return membersA.every((x) =>
+    membersB.every((y) => {
+      if (isNominalType(x)) return nominalDisjointFrom(x, y, path);
+      if (isNominalType(y)) return nominalDisjointFrom(y, x, path);
+      if (
+        readSlots &&
+        typeof x === 'object' &&
+        x.kind === 'tuple' &&
+        typeof y === 'object' &&
+        y.kind === 'tuple' &&
+        x.elements.length === y.elements.length &&
+        x.elements.some((e, i) =>
+          disjointByTag(e.type, y.elements[i].type, false)
+        )
+      )
+        return true;
+      return provablyDisjoint(x, y);
+    })
+  );
+}
+
+/** `provablyDisjointByTag()` for a nominal type and a type that is neither a
+ * union nor an alias.
+ *
+ * A recursive alias can reach itself through a `broadcastable` or an
+ * intersection (`type alias tree = real | broadcastable<tree>`). Neither one
+ * makes the value smaller, so a type met again on `path` adds no value, and
+ * the other members decide. */
+function nominalDisjointFrom(
+  nominal: TypeReference,
+  other: Type,
+  path: ReadonlyArray<Type>
+): boolean {
+  if (typeof other === 'object') {
+    if (path.includes(other)) return true;
+    if (path.length >= MAX_TAG_PATH) return false;
+    const inner = [...path, other];
+    switch (other.kind) {
+      case 'reference': {
+        // A reference with no definition yet can be an alias of any type.
+        if (!isNominalType(other)) return false;
+        return referenceKey(nominal) !== referenceKey(other);
+      }
+      case 'intersection':
+        return other.types.some((t) => disjointByTag(nominal, t, false, inner));
+      case 'negation':
+        return isSubtype(nominal, other.type);
+      case 'broadcastable':
+        // The other arm is a list, which holds no value of a nominal type.
+        return disjointByTag(nominal, other.elements, false, inner);
+      case 'expression':
+      case 'symbol':
+        return provablyDisjoint(nominal, other);
+    }
+  }
+  return !isSubtype(nominal, other) && !isSubtype('value', other);
+}
+
+/**
  * The top type (`unknown`, `any` or `value`) of a union whose other branches
  * are only the absence markers `missing` and `nothing` or collections, or
  * `undefined` for any other type. A transparent alias is unfolded, the union

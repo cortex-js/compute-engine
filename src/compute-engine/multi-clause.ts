@@ -33,7 +33,8 @@ import {
   sameEffectSet,
   unionEffectSets,
 } from '../common/type/effects.js';
-import { isSubtype, provablyDisjoint } from '../common/type/subtype.js';
+import { isSubtype } from '../common/type/subtype.js';
+import { provablyDisjointByTag } from '../common/type/utils.js';
 import { isPolymorphicType } from '../common/type/instantiate.js';
 
 import type {
@@ -2075,7 +2076,7 @@ function tieOverlaps(a: FunctionSignature, b: FunctionSignature): boolean {
   // Comparable domains are ranked by specificity, not declaration order.
   if (isMoreSpecific(a, b, n) || isMoreSpecific(b, a, n)) return false;
   for (let i = 0; i < n; i++)
-    if (provablyDisjoint(a.args![i].type, b.args![i].type)) return false;
+    if (provablyDisjointByTag(a.args![i].type, b.args![i].type)) return false;
   return true;
 }
 

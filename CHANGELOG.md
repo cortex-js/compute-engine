@@ -89,6 +89,15 @@
 
 ### Resolved Issues
 
+- **A call selects its clause between two types declared with `type` that
+  have the same definition** (CE-3892). With
+  `type box = tuple<a: real, b: real>`, `type node = tuple<id: integer, val: real>`
+  and a clause of `kind` for each, `(kind(box(1, 2)), kind(node(1, 2)))` gives
+  `("box", "node")`; before, both calls stayed unevaluated. The same holds for
+  a clause on a type and a clause on its definition (`box` and
+  `tuple<a: real, b: real>`). `about(kind)` no longer reports that such clauses
+  overlap.
+
 - **A list of free symbols is accepted at a parameter declared
   `list<symbol>`** (CE-3926). With `function dims(xs: list<symbol>)`,
   `dims([r, theta])` gives 2; before, the static check reported "Expected
