@@ -29115,11 +29115,13 @@ type LiteralSetIndex = {
   inexactNumbers: Expression[];
   /** The literal lists (`isLiteralList`), grouped by their length. */
   lists: Map<number, Expression[]>;
+  /** The literal tuples (`isLiteralTuple`), grouped by their length. */
+  tuples: Map<number, Expression[]>;
   /** The elements that are not number literals, strings, characters,
-   * boolean constants or literal lists. Whether one is numeric with no
-   * unknowns (`isClosedNumeric`) depends on the values of its symbols,
-   * which can change after the index is built, so it is decided at each
-   * query. */
+   * boolean constants, literal lists or literal tuples. Whether one is
+   * numeric with no unknowns (`isClosedNumeric`) depends on the values of
+   * its symbols, which can change after the index is built, so it is
+   * decided at each query. */
   others: Expression[];
   /** True when an element is not a string. */
   hasNonString: boolean;
@@ -29150,10 +29152,11 @@ const LITERAL_SET_INDEX_MIN_SIZE = 32;
  * number literals and the elements that are not literals. Two exact number
  * literals are compared exactly, without a tolerance, so they are equal
  * only when they are `isSame`, which the hash lookup has already tested. A
- * number target is not compared with a string, a boolean constant or a
- * list, and a list target is compared only with the lists of its length
- * and with the elements whose domain is not known (`concreteDomain`), so a
- * set of `n` lists of one length is still read element by element.
+ * number target is not compared with a string, a boolean constant, a list
+ * or a tuple, and a list (or tuple) target is compared only with the lists
+ * (or tuples) of its length and with the elements whose domain is not known
+ * (`concreteDomain`), so a set of `n` lists of one length is still read
+ * element by element.
  */
 function indexedLiteralSetContains(
   expr: Expression,
@@ -29169,6 +29172,7 @@ function indexedLiteralSetContains(
       numbers: [],
       inexactNumbers: [],
       lists: new Map(),
+      tuples: new Map(),
       others: [],
       hasNonString: false,
     };
@@ -29183,6 +29187,10 @@ function indexedLiteralSetContains(
         const lists = index.lists.get(op.nops);
         if (lists === undefined) index.lists.set(op.nops, [op]);
         else lists.push(op);
+      } else if (isLiteralTuple(op)) {
+        const tuples = index.tuples.get(op.nops);
+        if (tuples === undefined) index.tuples.set(op.nops, [op]);
+        else tuples.push(op);
       } else if (
         !isString(op) &&
         !isCharacter(op) &&
@@ -29207,8 +29215,8 @@ function indexedLiteralSetContains(
       if (eq === true) return true;
       if (eq !== false) indeterminate = true;
     }
-    // A string, a boolean constant or a list is not a number: only the
-    // `others` can be equal to the target.
+    // A string, a boolean constant, a list or a tuple is not a number: only
+    // the `others` can be equal to the target.
     for (const op of index.others) {
       if (!isClosedNumeric(op)) {
         indeterminate = true;
@@ -29221,12 +29229,14 @@ function indexedLiteralSetContains(
     return indeterminate ? undefined : false;
   }
 
-  if (isLiteralList(target)) {
-    // A number, a string or a boolean constant is not a list, and two lists
-    // of two lengths differ: only the lists of the length of the target and
-    // the `others` that are not closed numbers can be equal to the target.
+  if (isLiteralList(target) || isLiteralTuple(target)) {
+    // A number, a string, a boolean constant or a tuple is not a list, and
+    // two lists of two lengths differ: only the lists of the length of the
+    // target and the `others` that are not closed numbers can be equal to
+    // the target. The same holds for a tuple target, with the tuples.
+    const candidates = isLiteralList(target) ? index.lists : index.tuples;
     let indeterminate = false;
-    for (const op of index.lists.get(target.nops) ?? []) {
+    for (const op of candidates.get(target.nops) ?? []) {
       const eq = literalValuesEqual(target, op);
       if (eq === true) return true;
       if (eq === undefined) indeterminate = true;
@@ -29385,21 +29395,31 @@ function isLiteralList(
   return isFunction(expr, 'List') && isLibraryOperator(expr, 'List');
 }
 
+/** True when `expr` is a call of the library `Tuple` (`isLibraryOperator`),
+ * not of a user function named `Tuple`. */
+function isLiteralTuple(
+  expr: Expression
+): expr is Expression & FunctionInterface {
+  return isFunction(expr, 'Tuple') && isLibraryOperator(expr, 'Tuple');
+}
+
 /**
  * The domain of a concrete value, which `literalValuesEqual` decides by
  * structure: a numeric expression with no unknowns (`isClosedNumeric`), a
- * string or a character, one of the boolean constants, or a literal `List`.
- * A `List` is a list whatever its elements are, so it is a concrete list
- * even when an element has an unknown. `undefined` for any other expression
- * (a symbol with no value, a tuple, a lazy list such as `Range`): its value
- * is not read.
+ * string or a character, one of the boolean constants, a literal `List` or
+ * a literal `Tuple`. A `List` is a list whatever its elements are, so it is
+ * a concrete list even when an element has an unknown; the same holds for a
+ * `Tuple`. A tuple is a value, not a list (`(1, 2)` is not `[1, 2]`).
+ * `undefined` for any other expression (a symbol with no value, a lazy list
+ * such as `Range`): its value is not read.
  */
 function concreteDomain(
   expr: Expression
-): 'number' | 'string' | 'boolean' | 'list' | undefined {
+): 'number' | 'string' | 'boolean' | 'list' | 'tuple' | undefined {
   if (isString(expr) || isCharacter(expr)) return 'string';
   if (isSymbol(expr, 'True') || isSymbol(expr, 'False')) return 'boolean';
   if (isLiteralList(expr)) return 'list';
+  if (isLiteralTuple(expr)) return 'tuple';
   if (isClosedNumeric(expr)) return 'number';
   return undefined;
 }
@@ -29408,11 +29428,12 @@ function concreteDomain(
  * The equality that a literal set uses for its membership: `true` when `a`
  * and `b` are the same value (`isSameValue()`), or two concrete values that
  * are equal (two numbers that `isEqual` says are equal, two strings of the
- * same text, two lists of the same length whose elements are equal in
- * order); `false` when they are concrete values of two domains
+ * same text, two lists, or two tuples, of the same length whose elements
+ * are equal in order); `false` when they are concrete values of two domains
  * (`concreteDomain`: `"b"` is not `1`, `[3, 4]` is not `3`) or two
- * concrete values of one domain that differ (two lists of two lengths, or
- * with a pair of elements that differ); `undefined` otherwise (`x` and `1`).
+ * concrete values of one domain that differ (two lists, or two tuples, of
+ * two lengths, or with a pair of elements that differ: `(2, 1)` is not
+ * `(1, 2)`); `undefined` otherwise (`x` and `1`).
  */
 function literalValuesEqual(a: Expression, b: Expression): boolean | undefined {
   if (a.isSame(b)) {
@@ -29438,7 +29459,9 @@ function literalValuesEqual(a: Expression, b: Expression): boolean | undefined {
     );
   // The two distinct boolean constants: `isSame` has tested the same one.
   if (domain === 'boolean') return false;
-  if (!isLiteralList(a) || !isLiteralList(b)) return undefined;
+  // Two lists, or two tuples: `concreteDomain` has checked that both are of
+  // one of these kinds.
+  if (!isFunction(a) || !isFunction(b)) return undefined;
   if (a.nops !== b.nops) return false;
   let result: boolean | undefined = true;
   for (let i = 0; i < a.nops; i++) {

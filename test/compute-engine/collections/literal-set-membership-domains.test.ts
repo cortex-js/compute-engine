@@ -52,10 +52,54 @@ describe('the membership in a small literal set', () => {
     expect(
       ce.box(['Set', 'x', 1]).contains(ce.box(['List', 1]))
     ).toBeUndefined();
-    // A tuple is not in a domain that the comparison decides
+    // A tuple is a value, not a list (`Equal([1, 2], (1, 2))` is `False`)
     expect(
       ce.box(['Set', ['Tuple', 1, 2]]).contains(ce.box(['List', 1, 2]))
-    ).toBeUndefined();
+    ).toBe(false);
+  });
+});
+
+describe('the witness of CE-3828', () => {
+  // A relation is a set of pairs: the membership of a pair that is not in it
+  // is false.
+  test('the program as written', () => {
+    const lines: string[] = [];
+    const engine = new ComputeEngine();
+    engine.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const source = [
+      'let R = set((1, 2), (2, 3))',
+      'print((2, 1) in R)',
+      'print((1, 2) in R, (2, 1) in [(1, 2), (2, 3)], 3 in set(1, 2))',
+      'print(forAll(x in set(1, 2), (x, 1) in set((1, 1), (2, 2))))',
+    ].join('\n');
+    executeEpsil(engine, source);
+    expect(lines).toEqual(['false', 'true false false', 'false']);
+  });
+
+  test.each([
+    ['(2, 1) not in set((1, 2), (2, 3))', '"True"'],
+    ['contains(set((1, 2), (2, 3)), (2, 1))', '"False"'],
+    ['(1, 2) in set((1, 2, 3), (1.5, 2))', '"False"'],
+    ['(1/2, 1) in set((0.5, 1))', '"True"'],
+    ['(1, (2, 3)) in set((1, (2, 4)))', '"False"'],
+    ['3 in set((1, 2), 4)', '"False"'],
+    ['[1, 2] in set((1, 2))', '"False"'],
+    ['(1, 2) in set([1, 2])', '"False"'],
+  ])('%s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('a tuple with an unknown', () => {
+    const s = ce.box(['Set', ['Tuple', 1, 2], ['Tuple', 2, 3]]);
+    // `x` can be `1`
+    expect(s.contains(ce.box(['Tuple', 'x', 2]))).toBeUndefined();
+    // The second elements differ, whatever `x` is
+    expect(s.contains(ce.box(['Tuple', 'x', 5]))).toBe(false);
   });
 });
 
@@ -99,6 +143,25 @@ describe('the membership in a large literal set', () => {
     expect(s.contains(ce.symbol('True'))).toBe(false);
     expect(
       large([...numbers, ...strings, ce.symbol('x')]).contains(ce.number(5))
+    ).toBeUndefined();
+  });
+
+  test('a tuple target', () => {
+    const tuples: Expression[] = Array.from({ length: 20 }, (_, i) =>
+      ce.box(['Tuple', i, i + 1])
+    );
+    const s = large([...tuples, ...lists, ...numbers]);
+    expect(s.contains(ce.box(['Tuple', 3, 4]))).toBe(true);
+    expect(s.contains(ce.box(['Tuple', 4, 3]))).toBe(false);
+    expect(s.contains(ce.box(['Tuple', 3]))).toBe(false);
+    expect(s.contains(ce.box(['Tuple', 0.5, 1.5]))).toBe(false);
+    // A list is not a tuple, and a number is not a tuple
+    expect(s.contains(ce.box(['List', 30, 31]))).toBe(false);
+    expect(s.contains(ce.number(5))).toBe(false);
+    expect(s.contains(ce.box(['Tuple', 'x', 4]))).toBeUndefined();
+    expect(s.contains(ce.box(['Tuple', 'x', 40]))).toBe(false);
+    expect(
+      large([...tuples, ce.symbol('x')]).contains(ce.box(['Tuple', 3, 5]))
     ).toBeUndefined();
   });
 });

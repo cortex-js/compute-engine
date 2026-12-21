@@ -54,6 +54,16 @@
 
 ### Resolved Issues
 
+- **The membership of a tuple in a set of tuples is `false` when the tuple is
+  not in the set.** With `R = set((1, 2), (2, 3))`, `(2, 1) in R` stayed
+  `Element((2, 1), Set((1, 2), (2, 3)))`, and `not in` and `contains` stayed
+  unevaluated too. Two tuples are now compared element by element, as two
+  lists are: `(2, 1) in R` is `false`, and
+  `forAll(x in set(1, 2), (x, 1) in set((1, 1), (2, 2)))` is `false`. A tuple
+  is not equal to a list or to a number: `(1, 2) in set([1, 2])` is `false`.
+  The membership of a tuple that holds a name with no value, `(x, 2) in R`,
+  still stays unevaluated.
+
 - **`x is P` and `conforms(x, "P")` answer when `x` holds the value of `map`,
   of `filter` or of a comprehension.** With `type list<T> is Plus where T is
   Plus` and `type integer is Plus`, `let a = map(x => x + 1, [1, 2])` gave

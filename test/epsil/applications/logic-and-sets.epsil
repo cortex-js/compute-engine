@@ -750,25 +750,16 @@ check(
 // 5. Relations and quantifiers over finite domains
 // ---------------------------------------------------------------------------
 
-// workaround (CE-3828): `(x, y) in rel` stays unevaluated, not False, when the
-// pair is not in the set (a pair that is in it gives True); `isTrue` makes the
-// undecided test false.
 function isReflexive(rel: set, dom: set) -> boolean {
-  forAll(x in dom, isTrue((x, x) in rel))
+  forAll(x in dom, (x, x) in rel)
 }
 function isSymmetric(rel: set, dom: set) -> boolean {
-  forAll(
-    x in dom,
-    forAll(y in dom, implies(isTrue((x, y) in rel), isTrue((y, x) in rel))),
-  )
+  forAll(x in dom, forAll(y in dom, implies((x, y) in rel, (y, x) in rel)))
 }
 function isAntisymmetric(rel: set, dom: set) -> boolean {
   forAll(
     x in dom,
-    forAll(
-      y in dom,
-      implies(isTrue((x, y) in rel) and isTrue((y, x) in rel), x == y),
-    ),
+    forAll(y in dom, implies((x, y) in rel and (y, x) in rel, x == y)),
   )
 }
 function isTransitive(rel: set, dom: set) -> boolean {
@@ -777,8 +768,8 @@ function isTransitive(rel: set, dom: set) -> boolean {
     forAll(
       y in dom,
       implies(
-        isTrue((x, y) in rel),
-        forAll(z in dom, implies(isTrue((y, z) in rel), isTrue((x, z) in rel))),
+        (x, y) in rel,
+        forAll(z in dom, implies((y, z) in rel, (x, z) in rel)),
       ),
     ),
   )
@@ -794,7 +785,7 @@ check(
   [true, true, true],
 )
 let classes =
-  setFrom([setFrom([y for y in nine if isTrue((x, y) in mod3)]) for x in nine])
+  setFrom([setFrom([y for y in nine if (x, y) in mod3]) for x in nine])
 check(
   "equivalence classes",
   classes,
@@ -829,7 +820,7 @@ check("partial orders on a 3-set", partialOrders, 19)
 
 /// Warshall's algorithm on the adjacency matrix of a relation on 1..n.
 function warshall(rel: set, n: integer) -> set {
-  let m = [[isTrue((i, j) in rel) for j in 1..n] for i in 1..n]
+  let m = [[(i, j) in rel for j in 1..n] for i in 1..n]
   for k in 1..n {
     m = [[m[i][j] or (m[i][k] and m[k][j]) for j in 1..n] for i in 1..n]
   }

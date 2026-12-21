@@ -26,12 +26,13 @@ function ints(n: number, f: (i: number) => number): Expression[] {
 }
 
 /** The domain of a concrete value: a number with no unknowns, a string, a
- * boolean constant or a literal list. `undefined` for any other
- * expression. */
+ * boolean constant, a literal list or a literal tuple. `undefined` for any
+ * other expression. */
 function referenceDomain(x: Expression): string | undefined {
   if (isString(x)) return 'string';
   if (x.symbol === 'True' || x.symbol === 'False') return 'boolean';
   if (isFunction(x, 'List')) return 'list';
+  if (isFunction(x, 'Tuple')) return 'tuple';
   if (isNumber(x) || (x.unknowns.length === 0 && x.type.matches('number')))
     return 'number';
   return undefined;
@@ -45,7 +46,7 @@ function referenceEqual(a: Expression, b: Expression): boolean | undefined {
   if (da === undefined || db === undefined) return undefined;
   if (da !== db) return false;
   if (da === 'number') return a.isEqual(b);
-  if (da !== 'list') return false;
+  if (da !== 'list' && da !== 'tuple') return false;
   if (!isFunction(a) || !isFunction(b) || a.nops !== b.nops) return false;
   let result: boolean | undefined = true;
   for (let i = 0; i < a.nops; i++) {
@@ -296,6 +297,10 @@ describe('the membership in a large literal set gives the same answers', () => {
     ce.box(['List', ['List', 2], "'a'"]),
     ce.box(['List', 3]),
     ce.box(['List']),
+    ce.tuple(2, 1),
+    ce.tuple(1, 2, 3),
+    ce.box(['Tuple', 1, 'y']),
+    ce.box(['Tuple', 'y', 5]),
   ];
 
   for (const [name, xs] of [
