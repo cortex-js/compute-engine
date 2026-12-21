@@ -43,6 +43,12 @@ import { FatalParsingError } from './diagnostics.js';
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
 import { programTreeSites, type EpsilProgramSites } from './program-sites.js';
 import type { SymbolicServices, SymbolicValue } from './program-runtime.js';
+import {
+  hostPlan,
+  hostArtifact,
+  type HostOptions,
+  type HostCompilation,
+} from './machine-host.js';
 import { linkMachineLog, verifyMachinePlan } from './machine-plan.js';
 import { lowerMachineProgram, UnsupportedProgram } from './machine-program.js';
 import { installConstants } from './program-constants.js';
@@ -182,6 +188,28 @@ export function compileTree(
   return compileUnit(source, inputs, checkpoints, cell, false);
 }
 
+export function compileHostProgram(
+  source: string,
+  options: HostOptions = {}
+): HostCompilation {
+  return compileUnit(
+    source,
+    options.inputs ?? {},
+    false,
+    undefined,
+    true,
+    options
+  );
+}
+
+function compileUnit(
+  source: string,
+  inputs: Record<string, 'real'>,
+  checkpoints: false,
+  cell: undefined,
+  structured: true,
+  host: HostOptions
+): HostCompilation;
 function compileUnit(
   source: string,
   inputs: Record<string, 'real'>,
@@ -201,13 +229,31 @@ function compileUnit(
   inputs: Record<string, 'real'>,
   checkpoints: boolean,
   cell: Cell | undefined,
-  structured: boolean
-): Compilation<unknown> {
+  structured: boolean,
+  host?: HostOptions
+): Compilation<unknown> | HostCompilation {
   // Program canonicalization installs definitions even if lowering later
   // declines. Never box in the host's engine.
   const ce = new ComputeEngine({ precision: 'machine' });
   const names = Object.keys(inputs);
-  for (const name of names) ce.declare(name, 'real');
+  for (const name of names) {
+    if (host && ce.lookupDefinition(name))
+      return {
+        kind: 'declined',
+        message: 'An input shadows a library name.',
+        range: [0, source.length],
+      };
+    try {
+      ce.declare(name, 'real');
+    } catch (cause) {
+      if (!host) throw cause;
+      return {
+        kind: 'declined',
+        message: 'Invalid input name.',
+        range: [0, source.length],
+      };
+    }
+  }
   let temporary: string | undefined;
   try {
     const [parsed, diagnostics] = parseEpsil(source, undefined, {
@@ -249,6 +295,7 @@ function compileUnit(
               .some((p) => operator(p) === 'Optional')
         ));
     const effects: EffectSummary[] | undefined = installGroup ? [] : undefined;
+    let observation: ReturnType<typeof hostPlan> | undefined;
     let machine: ReturnType<typeof lowerMachineProgram> | undefined;
     if (!diagnostics.some((d) => d.severity === 'error'))
       staticDiagnostics(ce, ast, source, diagnostics, {
@@ -256,10 +303,15 @@ function compileUnit(
         onProgram:
           structured && !cell && !checkpoints
             ? (program, order) => {
-                machine = lowerMachineProgram(
-                  names,
-                  verifyMachinePlan(sites, ast, program, order)
+                const plan = verifyMachinePlan(
+                  sites,
+                  ast,
+                  program,
+                  order,
+                  !!host
                 );
+                if (host) observation = hostPlan(plan, host);
+                machine = lowerMachineProgram(names, plan, observation);
               }
             : undefined,
       });
@@ -284,15 +336,22 @@ function compileUnit(
       const run = twoStageRunner(
         createSysRuntime(),
         '',
-        ['_', '_log', 'R'],
+        observation ? ['_', 'H', 'R'] : ['_', '_log', 'R'],
         '"use strict";\n' + code
       );
+      if (observation)
+        return {
+          kind: 'compiled',
+          program: hostArtifact(observation, names, code, (values, h) =>
+            run(values, h, runtime())
+          ),
+        };
       return {
         kind: 'compiled',
         program: {
           code,
           services: logs.length ? ['log'] : [],
-          link({ log, check } = {}) {
+          link({ log, check }: Runtime = {}) {
             if (check)
               throw new TypeError(
                 'Compile with checkpoints to use this service.'
@@ -731,6 +790,12 @@ function compileUnit(
       })
     );
   } catch (e) {
+    if (host && e instanceof EvalError)
+      return {
+        kind: 'declined',
+        message: 'Dynamic compilation is unavailable.',
+        range: [0, source.length],
+      };
     if (
       e instanceof UnsupportedProgram ||
       e instanceof UnsupportedSymbolic ||

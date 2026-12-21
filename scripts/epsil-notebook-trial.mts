@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { compileHostProgram } from '../src/epsil/compile-program.js';
 import { compileCell } from '../src/epsil/compile-cell.js';
 import { ProgramFrame } from '../src/epsil/program-frame.js';
 
@@ -70,6 +71,7 @@ function prepare(source: string) {
 
 const evaluator = createCeNotebookEvaluator(() => new installed.ComputeEngine());
 const document = createNotebookComputeDocument(evaluator);
+const programs = new Map<string, ReturnType<typeof compileHostProgram>>();
 const cells = new Map<string, ReturnType<typeof prepare>>();
 try {
   for (const numericPrecision of ['machine', 50, 'machine'] as const) {
@@ -83,10 +85,39 @@ try {
       n: numericPrecision === 'machine' ? '0.30000000000000004' : '0.3',
     });
     const compiled: string[] = [];
+    let structured = 0;
     const refused: string[] = [];
     if (numericPrecision === 'machine') {
       for (const { id, source } of items) {
         const host = epsilRuns.get(id);
+        const unit =
+          programs.get(id) ??
+          compileHostProgram(source, {
+            limits: { iterations: 1_000_000, recursion: 256 },
+          });
+        programs.set(id, unit);
+        if (id === 'invalid') assert.equal(unit.kind, 'invalid');
+        else if (id === 'isolated') assert.equal(unit.kind, 'declined');
+        else {
+          assert(unit.kind === 'compiled', id);
+          structured++;
+          const lines: string[] = [];
+          const linked = unit.program.link({
+            log: (_, line) => void lines.push(line),
+          });
+          assert(linked.kind === 'linked');
+          const outcome = linked.run();
+          assert(outcome.kind === 'completed');
+          assert.deepEqual(lines, host.prints ?? []);
+          assert.equal(outcome.snapshot, undefined);
+          if (id === 'final') assert.deepEqual(outcome.value, Error('bad'));
+          else if (id === 'third') assert.equal(outcome.value, 1 / 3);
+          else assert.equal(outcome.value, host.output.json);
+          assert.deepEqual(
+            outcome.diagnostics.map((d) => d.site.range),
+            id === 'continued' ? [host.sourceDiagnostics[0].range] : []
+          );
+        }
         const cell = cells.get(id) ?? prepare(source);
         cells.set(id, cell);
         if (id === 'third') {
@@ -129,7 +160,14 @@ try {
       }
     }
     process.stdout.write(
-      JSON.stringify({ tychoCE: installed.version, numericPrecision, decimal, compiled, refused }) + '\n'
+      JSON.stringify({
+        tychoCE: installed.version,
+        numericPrecision,
+        decimal,
+        compiled,
+        refused,
+        structured,
+      }) + '\n'
     );
   }
 } finally {

@@ -7,6 +7,7 @@ import {
   operator,
   symbol,
 } from '../math-json/utils.js';
+import type { HostPlan } from './machine-host.js';
 import type { verifyMachinePlan } from './machine-plan.js';
 import { scalarCode } from './machine-math.js';
 
@@ -21,10 +22,16 @@ export function numericalSlice(
   engine: () => ComputeEngine,
   plan: Plan,
   root: Node,
-  env: ReadonlyMap<string | number, string>
+  env: ReadonlyMap<string | number, string>,
+  host?: HostPlan
 ): string | undefined {
   const head = operator(root);
   if (head !== 'Block' && !unary.has(head) && !binary.has(head)) return;
+  // An observed write must stay at the assignment. A pure slice with
+  // fixed trip counts can charge each loop once, in statement order.
+  if (head === 'Block' && host?.writes) return;
+  let charges = '';
+  let passes = 0;
   const inputs = new Map<string, string>();
   const locals = new Set<number>();
   let operations = 0;
@@ -105,6 +112,7 @@ export function numericalSlice(
     }
     if (operator(n) !== 'Loop') return update(n);
     if (!b) {
+      if (host?.loops) refuse();
       // The parser spells while as an initial guarded break.
       const [guard, body, ...tail] = operands(a);
       if (
@@ -143,6 +151,14 @@ export function numericalSlice(
       bounds[1] - bounds[0] >= 2 ** 32 - 1
     )
       refuse();
+    if (host?.loops) {
+      const count = bounds[1] - bounds[0] + 1;
+      passes += count;
+      // Bound the work between cooperative polls. Larger or dynamic
+      // loops keep their per-pass checks in the structured emitter.
+      if (passes > 16384 || bounds[1] === Number.MAX_SAFE_INTEGER) refuse();
+      charges += 'H.charge(' + host.id(n, 'loop') + ',' + count + '),';
+    }
     const index = binding(variable);
     if (locals.has(index) || plan.bindings[index].mutable) refuse();
     locals.add(index);
@@ -162,6 +178,7 @@ export function numericalSlice(
             value(nodes.at(-1) ?? refuse()),
           ]
         : value(root);
+    if (passes * operations > 65536) return;
     if (operations < 2 || (!inputs.size && !locals.size)) return;
     const ce = engine();
     function box(n: Node): Expression {
@@ -174,7 +191,8 @@ export function numericalSlice(
     try {
       for (const key of inputs.keys()) ce.declare(key, 'real');
       const printed = scalarCode(box(tree), Object.fromEntries(inputs));
-      if (printed && !printed.preambleOnce) return '(' + printed.code + ')';
+      if (printed && !printed.preambleOnce)
+        return '(' + charges + printed.code + ')';
     } finally {
       ce.popScope();
     }

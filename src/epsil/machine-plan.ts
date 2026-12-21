@@ -332,7 +332,8 @@ export function verifyMachinePlan(
   resolution: EpsilProgramSites,
   tree: Node,
   program: Expression,
-  order: readonly number[]
+  order: readonly number[],
+  reportDirectErrors = false
 ) {
   const raw = operands(tree);
   if (
@@ -906,9 +907,10 @@ export function verifyMachinePlan(
         listValues.add(index);
     } else if (isFunction(node, 'Assign')) value = node.op2;
     if (
-      value.type.type === 'never' ||
-      isLibraryOperator(value, 'NumberFrom') ||
-      mayReturnError(statements[i])
+      !(reportDirectErrors && operator(statements[i]) === 'RuntimeError') &&
+      (value.type.type === 'never' ||
+        isLibraryOperator(value, 'NumberFrom') ||
+        mayReturnError(statements[i]))
     )
       throw new UnsupportedProgram(
         statements[i],
@@ -1181,6 +1183,7 @@ export function verifyMachinePlan(
     symbolic,
     rationals,
     statements,
+    sourceStatements: raw,
     methods,
     derivatives,
     conformanceTests,

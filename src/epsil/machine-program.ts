@@ -14,6 +14,7 @@ import {
 } from '../math-json/utils.js';
 import { machineMath, mathHeads } from './machine-math.js';
 import type { Slice } from './machine-formulas.js';
+import type { HostPlan } from './machine-host.js';
 import { numericalSlice } from './machine-slices.js';
 import { machineRandom } from './machine-random.js';
 import { machineRuntime } from './machine-runtime.js';
@@ -43,7 +44,8 @@ const constants = new Map(
 
 export function lowerMachineProgram(
   names: string[],
-  plan: ReturnType<typeof verifyMachinePlan>
+  plan: ReturnType<typeof verifyMachinePlan>,
+  host?: HostPlan
 ) {
   const {
     statements,
@@ -231,13 +233,21 @@ export function lowerMachineProgram(
     }
     const value = operator(body) === 'Typed' ? operands(body)[0] : body;
     const slice =
-      operator(value) === 'Block' && numericalSlice(engine, plan, value, local);
+      operator(value) === 'Block' &&
+      numericalSlice(engine, plan, value, local, host);
     const code = slice
       ? 'return ' + slice + ';'
       : operator(value) === 'Block'
         ? block(operands(value), local, true)
         : 'return ' + expr(value, local) + ';';
-    return 'function ' + name + '(' + args.join(',') + '){' + code + '}';
+    const bodyCode = host?.calls
+      ? 'H.enter(' +
+        host.id(node, 'call') +
+        ');try{' +
+        code +
+        '}finally{H.leave();}'
+      : code;
+    return 'function ' + name + '(' + args.join(',') + '){' + bodyCode + '}';
   }
 
   function condition(node: Node, env: Scope) {
@@ -263,17 +273,36 @@ export function lowerMachineProgram(
     const [body, ...clauses] = operands(node);
     const local = new Map(env);
     const out = fresh();
+    const tick = host?.loops ? 'H.tick(' + host.id(node, 'loop') + ');' : '';
     let code = build ? 'const ' + out + '=[];' : '';
     for (const c of clauses) {
       if (operator(c) !== 'Element') return fail(c);
       const [binding, collection, ...conditions] = operands(c);
-      const source = expr(collection, local);
-      code +=
-        'for(const ' +
-        pattern(binding, local, true) +
-        ' of R.items(' +
-        source +
-        ')){';
+      if (host) {
+        // Evaluate bounds once. A large range must not allocate a list
+        // before the first budget check.
+        const bounds = operands(collection).map((x) => expr(x, local));
+        const start = fresh(),
+          end = fresh(),
+          step = fresh(),
+          count = fresh(),
+          i = fresh();
+        const site = host.id(node, 'loop');
+        const variable = pattern(binding, local, true);
+        code +=
+          `const ${start}=${bounds[0]},${end}=${bounds[1]},${step}=${bounds[2]},` +
+          `${count}=H.count(${site},${start},${end},${step});` +
+          `for(let ${i}=0;${i}<${count};${i}++){${tick}` +
+          `const ${variable}=${start}+${i}*${step};`;
+      } else {
+        const source = expr(collection, local);
+        code +=
+          'for(const ' +
+          pattern(binding, local, true) +
+          ' of R.items(' +
+          source +
+          ')){';
+      }
       for (const guard of conditions)
         code += 'if(!(' + condition(guard, local) + '))continue;';
     }
@@ -283,7 +312,28 @@ export function lowerMachineProgram(
         out + '.push(' + expr(body, local) + ');' + '}'.repeat(clauses.length);
       return '(()=>{' + code + 'return ' + out + ';})()';
     }
-    if (!clauses.length) code += 'while(true){';
+    if (!clauses.length) {
+      // The initial guarded break of a while loop is a test, not a pass.
+      if (tick) {
+        const [guard, step, ...rest] = operands(body);
+        if (
+          operator(body) !== 'Block' ||
+          operator(guard) !== 'If' ||
+          operator(operands(guard)[1]) !== 'Break' ||
+          !step ||
+          rest.length
+        )
+          return fail(node);
+        return (
+          'while(true){' +
+          statement(guard, local, false) +
+          tick +
+          statement(step, local, false) +
+          '}'
+        );
+      }
+      code += 'while(true){';
+    }
     return (
       code + statement(body, local, false) + '}'.repeat(clauses.length || 1)
     );
@@ -351,7 +401,7 @@ export function lowerMachineProgram(
       if (n !== null) return String(n);
       return resolve(node, id(node), env);
     }
-    const slice = numericalSlice(engine, plan, node, env);
+    const slice = numericalSlice(engine, plan, node, env, host);
     if (slice) return slice;
     const args = operands(node);
     const [a, b, c] = args;
@@ -768,8 +818,10 @@ export function lowerMachineProgram(
         return 'R.seed(' + read(a) + ',()=>' + read(b) + ')';
       case 'Print':
         return (
-          '(_log(' +
-          (plan.logSites.get(node) ?? fail(node)) +
+          (host ? '(H.log(' : '(_log(') +
+          (host
+            ? host.id(node, 'print')
+            : (plan.logSites.get(node) ?? fail(node))) +
           ',R.line(' +
           args.map(read).join(',') +
           ')),null)'
@@ -856,6 +908,10 @@ export function lowerMachineProgram(
     const read = (n: Node) => expr(n, env);
     const prefix = tail ? 'return ' : '';
     const done = tail ? 'return null;' : '';
+    const written = (value: string) =>
+      host?.writes
+        ? 'H.write(' + host.id(node, 'write') + ',' + value + ')'
+        : value;
     switch (operator(node)) {
       case 'Declare': {
         const meta = args.at(-1)!;
@@ -874,7 +930,7 @@ export function lowerMachineProgram(
           operator(initializer) !== 'Function'
         )
           scope.set(name, outer.get(name)!);
-        const value = init ? '=' + expr(operands(init)[1], scope) : '';
+        const value = init ? '=' + written(expr(operands(init)[1], scope)) : '';
         return (
           (constant && !plan.bindings[plan.references.get(a) ?? -1]?.mutable
             ? 'const '
@@ -946,7 +1002,9 @@ export function lowerMachineProgram(
           symbol(a) === symbol(operands(b)[0])
             ? 'R.store(' + operands(b).map(read).join(',') + ')'
             : read(b);
-        return '(' + pattern(a, env, false) + '=' + rhs + ');' + done;
+        return (
+          written('(' + pattern(a, env, false) + '=' + rhs + ')') + ';' + done
+        );
       }
       case 'AddTo': {
         required.add('Add');
@@ -965,7 +1023,9 @@ export function lowerMachineProgram(
           );
         }
         const name = pattern(a, env, false);
-        return prefix + name + '=R.Add(' + name + ',' + read(b) + ');';
+        return (
+          prefix + written(name + '=R.Add(' + name + ',' + read(b) + ')') + ';'
+        );
       }
       default:
         return prefix + read(node) + ';';
@@ -1052,6 +1112,56 @@ export function lowerMachineProgram(
             ');}'
         );
       } else code.push(fn(definition, env, local));
+    }
+    if (host && nodes === statements) {
+      const last = fresh();
+      code.push('let ' + last + '=null;');
+      for (const node of statements) {
+        const site = host.id(node, 'statement');
+        const head = operator(node);
+        code.push('H.begin(' + site + ');');
+        if (host.oversized.has(node)) code.push('H.oversized();');
+        let value = 'null';
+        if (head !== 'DefineFunction' && head !== 'DeclareType') {
+          if (['Declare', 'Assign', 'Loop', 'AddTo'].includes(head)) {
+            code.push(statement(node, env, false, outer));
+            if (head === 'AddTo')
+              value = pattern(operands(node)[0], env, false);
+          } else if (head === 'RuntimeError') {
+            value =
+              'H.error(' +
+              host.id(node, 'diagnostic') +
+              ',' +
+              expr(node, env) +
+              ',' +
+              (node === values.at(-1)) +
+              ')';
+          } else value = expr(node, env);
+          code.push(last + '=' + value + ';');
+          // The statement observer sees the assigned value even when
+          // the language result of the assignment is Nothing.
+          value =
+            host.statements && (head === 'Declare' || head === 'Assign')
+              ? '(' + pattern(operands(node)[0], env, false) + '??null)'
+              : last;
+        }
+        if (host.statements) code.push('H.end(' + site + ',' + value + ');');
+      }
+      if (host.prelude) {
+        for (const node of values) {
+          if (operator(node) !== 'Declare') continue;
+          const target = operands(node)[0];
+          code.push(
+            'H.save(' +
+              quote(id(target)) +
+              ',' +
+              pattern(target, env, false) +
+              ');'
+          );
+        }
+      }
+      code.push('return ' + last + ';');
+      return code.join('\n');
     }
     for (const [i, node] of values.entries()) {
       const tail = result && i === values.length - 1;

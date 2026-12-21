@@ -83,9 +83,10 @@ when a different statement calls them. Use the enclosing range for
 synthetic nodes. Tycho maps transformed plot source back to the original.
 
 Report top-level statement completions, explicit writes, logs, diagnostics
-and program completion only as requested. A declaration has no ordinary
-result. Pass machine values directly. Do not box all intermediate values
-for reporting (the plot runner measured 1.4 s versus 0.5 s for 160,000
+and program completion only as requested. A declaration or assignment
+reports the assigned value to the statement observer even though its
+ordinary result is Nothing. Pass machine values directly. Avoid boxing
+intermediates for reporting (the plot runner measured 1.4 s versus 0.5 s for 160,000
 points). Emit effects at the actual operation. Do not recover their meaning
 from callback position. Decline unsupported write targets or error flows.
 Keep the normal standalone path free of host calls and counters.
@@ -171,3 +172,5 @@ Tycho fixtures. Measure preparation, link, first execution and replay
 separately with observations and protections toggled. Subsequent gates are
 a private worker trial, plot prelude trial, default plot adoption and then
 default machine notebook adoption. None changes a public default here.
+
+See the [private implementation and measurements](../epsil/host-execution-2026-12-21.md).

@@ -9,6 +9,8 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { operand, symbol } from '../src/math-json/utils.js';
+import { compileHostProgram } from '../src/epsil/compile-program.js';
 import { compileCell } from '../src/epsil/compile-cell.js';
 import { ProgramFrame } from '../src/epsil/program-frame.js';
 
@@ -63,6 +65,32 @@ for (const fixture of [
   const replay = replayPreludeResult(document, host);
   assert.equal(replay.functions.length, host.functions.length);
   assert.equal(replay.values.length, host.values.length);
+
+  // Use Tycho's checked metadata with the structured initialization result.
+  const unit = compileHostProgram(fixture.source, { policy: 'prelude' });
+  assert(unit.kind === 'compiled');
+  const entry = unit.program.link({});
+  assert(entry.kind === 'linked');
+  const execution = entry.run();
+  assert(execution.kind === 'completed' && execution.snapshot);
+  const snapshot = execution.snapshot;
+  const isolated = createEngineForProfile('document');
+  const installedNames = replayPreludeResult(isolated, {
+    values: host.values.map((v: { name: string; json: unknown }) => {
+      assert.equal(snapshot.values[v.name], v.json);
+      return { ...v, json: snapshot.values[v.name] };
+    }),
+    functions: host.functions.map((fn: { name: string }) => {
+      const clauses = snapshot.functions.filter(
+        (node) => symbol(operand(node, 1)) === fn.name
+      );
+      assert.equal(clauses.length, 1);
+      return { ...fn, definitionJson: clauses[0] };
+    }),
+  });
+  assert.equal(installedNames.functions.length, host.functions.length);
+  for (const [name, expected] of Object.entries(fixture.calls))
+    assert.equal(isolated.box([name, 7]).evaluate().re, expected);
 
   const frame = new ProgramFrame();
   const cell = compileCell(fixture.source, frame);
@@ -120,6 +148,23 @@ for (const [code, source, options] of [
   const diagnostic = host.diagnostics[0];
   assert.equal(diagnostic.severity, 'error');
   assert.equal(diagnostic.code, code);
+  const unit = compileHostProgram(source, {
+    policy: 'prelude',
+    limits: { iterations: 1000, elements: 5 },
+  });
+  if (code === 'free-name') assert.equal(unit.kind, 'declined');
+  else {
+    assert(unit.kind === 'compiled');
+    const entry = unit.program.link({});
+    assert(entry.kind === 'linked');
+    const outcome = entry.run();
+    assert(outcome.kind === 'exhausted');
+    assert.equal(
+      outcome.limit,
+      code === 'element-cap' ? 'elements' : 'iterations'
+    );
+    assert.deepEqual(outcome.site.range, diagnostic.range);
+  }
   const frame = new ProgramFrame();
   const cell = compileCell(source, frame);
   assert(cell.kind === 'declined');
