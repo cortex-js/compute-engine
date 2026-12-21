@@ -2507,9 +2507,16 @@ remain retained-not-validated for now.
   `declare`-then-assign routes (`assignValueAsOperatorDef` hands the
   declared set to the operator-definition constructor instead of
   stripping the arrow, which sets `effectsDeclared` and runs the check).
-- **The marker's argument list is a cosmetic mirror.** The literal's
-  parameter operands remain the parameters-of-record; nothing reads
-  parameter types out of the marker signature. The Epsil lowering
+- **The marker's argument names are cosmetic; its shape is a contract.**
+  The literal's parameter operands remain the parameters-of-record and
+  keep their names. The marker must have one argument per fixed
+  parameter, an optional argument only for a parameter with the same
+  default, and a variadic tail exactly when the literal has a rest
+  parameter; otherwise the literal is an error
+  (`eraseGenericParameters()`, `function-utils.ts`). A generic marker
+  supplies the type of each parameter by position: a parameter whose
+  marker argument mentions a type variable loses its own annotation.
+  The Epsil lowering
   spells them named (`(n: unknown) random -> integer`), falling back to
   positional spelling when a parameter name is not a plain identifier.
 - **Math-style definitions require the arrow** — `f(x) random ->

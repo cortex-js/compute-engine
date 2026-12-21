@@ -19,7 +19,7 @@ All source files use Prettier, but no commit hook and no CI job formats or
 checks them. Commits between releases can hold unformatted code. The release
 checks (`scripts/release-checks.sh`) run `scripts/release-format.sh` first: it
 runs `npm run format` and commits the files that changed as a commit of its own,
-"Format the source with Prettier". When `src/` or `vscode-epsil/` has an
+"chore format". When `src/` or `vscode-epsil/` has an
 uncommitted change, it only checks the formatting and stops the release when a
 file is not formatted. Agents do not run Prettier on the files they edit, so
 that their diffs hold only their changes.

@@ -10,10 +10,11 @@ import { isImplicitVariableCandidate } from './implicit-variable-rule.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
 
 // The variable of an integration limit that names no variable
-// (`Limits(Nothing, a, b)`). The interpreter (`Integrate` in
-// `library/calculus.ts`) and the compile targets (`integrandLambda` in
-// `compilation/compile-integrals.ts`) use the same rule, so that they
-// integrate with respect to the same variable.
+// (`Limits(Nothing, a, b)`), used by the interpreter (`Integrate` in
+// `library/calculus.ts`). The compile targets (`integral()` in
+// `compilation/ir/lower-calculus.ts`) take the parameter of a function
+// literal of one parameter, the variable this rule gives it, and decline
+// the other cases, so they never integrate with respect to another variable.
 
 /**
  * The integration variable of the limit at index `i` of

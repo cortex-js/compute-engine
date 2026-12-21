@@ -18,7 +18,7 @@
  *
  * The classification must exactly mirror the cross-head special cases in
  * `match.ts`, otherwise the index could skip a rule that would have fired.
- * Each special case is annotated below with the `match.ts` location it
+ * Each special case is annotated below with the `match.ts` function it
  * mirrors. Anything unclassifiable is conservatively `alwaysTry`.
  *
  * This module is a LEAF module: it imports only types from `global-types`
@@ -48,19 +48,19 @@ export interface RuleIndex {
 }
 
 /**
- * Pattern heads that `matchVariations()` (match.ts:333-440) can match across
+ * Pattern heads that `matchVariations()` (match.ts) can match across
  * heads — e.g. expression `x` matches pattern `Add(0, x)`. A rule with one of
  * these pattern heads and effective `useVariations` may match an expression
  * of *any* operator, so it must be `alwaysTry` in that case.
  *
- * - 'Negate'   — match.ts:353 (0 → -x)
- * - 'Add'      — match.ts:359 (x → 0+x; a-b → a+(-b))
- * - 'Subtract' — match.ts:372 (a → a-0; -a → 0-a)
- * - 'Multiply' — match.ts:385 (x → 1·x; -x → -1·x; x/a → (1/a)·x)
- * - 'Divide'   — match.ts:403 (x → x/1)
- * - 'Square'   — match.ts:409 (Power(x,2) → Square(x))
- * - 'Exp'      — match.ts:415 (Power(E,x) → Exp(x))
- * - 'Power'    — match.ts:421 (Square(x), Exp(x), x → Power(x,1))
+ * - 'Negate'   (0 → -x)
+ * - 'Add'      (x → 0+x; a-b → a+(-b))
+ * - 'Subtract' (a → a-0; -a → 0-a)
+ * - 'Multiply' (x → 1·x; -x → -1·x; x/a → (1/a)·x)
+ * - 'Divide'   (x → x/1)
+ * - 'Square'   (Power(x,2) → Square(x))
+ * - 'Exp'      (Power(E,x) → Exp(x))
+ * - 'Power'    (Square(x), Exp(x), x → Power(x,1))
  *
  * All other pattern heads return `null` from `matchVariations()`, i.e.
  * non-arithmetic heads are safely indexable even under variations.
@@ -81,11 +81,11 @@ export const VARIANT_CAPABLE: ReadonlySet<string> = new Set([
  * (independent of `useVariations`): maps a subject expression's operator to
  * the additional pattern-head buckets that must be consulted.
  *
- * - expr `Multiply` → pattern `Divide` — match.ts:158-197
+ * - expr `Multiply` → pattern `Divide` — `matchOnce()`
  *   (`Multiply(Rational(1,n), x)` matches `Divide` patterns)
- * - expr `Divide`   → pattern `Power`  — match.ts:199-218
+ * - expr `Divide`   → pattern `Power`  — `matchOnce()`
  *   (`Divide(1, x)` matches `Power` patterns, i.e. x^-1)
- * - expr `Root`     → pattern `Power`  — match.ts:220-236
+ * - expr `Root`     → pattern `Power`  — `matchOnce()`
  *   (`Root(x, n)` matches `Power` patterns, i.e. x^(1/n))
  * - expr `Add`      → pattern `Subtract` — `matchSignedSum()`
  *   (`Add(x, Negate(y))` matches `Subtract` patterns, i.e. x - y)
@@ -94,12 +94,12 @@ export const VARIANT_CAPABLE: ReadonlySet<string> = new Set([
  *   patterns, i.e. -2y)
  *
  * Plus, handled directly in `candidateRules()`: a number literal must
- * consult the `Divide` bucket — match.ts:142-156 (rational literals like
+ * consult the `Divide` bucket — `matchOnce()` (rational literals like
  * `3/2` match `Divide` patterns) — and the `Negate` bucket (`-3` matches
  * `Negate` patterns).
  *
  * Also mirrored in classification (not here): a pattern head starting with
- * `_` (wildcard operator) matches any function — match.ts:238-244 — so such
+ * `_` (wildcard operator) matches any function in `matchOnce()` — so such
  * rules are `alwaysTry`.
  */
 export const HEAD_COMPAT: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
@@ -184,7 +184,7 @@ function buildIndex(
 
     // 3. Non-function-expression pattern (symbol/number/string literal):
     //    symbol and number patterns also reach matchVariations()
-    //    (match.ts:99-108, 119-128), so they are not head-indexable.
+    //    (from `matchOnce()`), so they are not head-indexable.
     if (!isFunction(match)) {
       alwaysTry.push(entry);
       continue;
@@ -193,14 +193,14 @@ function buildIndex(
     const head = match.operator;
 
     // 4. Wildcard-headed pattern (`_f(...)`) matches any function
-    //    (match.ts:238-244).
+    //    (`matchOnce()`).
     if (head.startsWith('_')) {
       alwaysTry.push(entry);
       continue;
     }
 
     // 5. Effective-variations rule with a variant-capable arithmetic head:
-    //    matchVariations() can match these across heads (match.ts:333-440).
+    //    matchVariations() can match these across heads.
     //    Effective useVariations mirrors applyRule():
     //    `rule.useVariations ?? options.useVariations ?? false`.
     const effectiveVariations = rule.useVariations ?? variations;
@@ -268,7 +268,7 @@ export function* candidateRules(
   }
 
   // Number literals (rationals like 3/2) match 'Divide' patterns
-  // (match.ts:142-156), and negative ones match 'Negate' patterns
+  // (`matchOnce()`), and negative ones match 'Negate' patterns
   // (`hasNegativeCoefficient()`). Conservatively consult the buckets for
   // every number literal: over-inclusion is sound (the match itself
   // filters).

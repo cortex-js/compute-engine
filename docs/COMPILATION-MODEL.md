@@ -901,7 +901,7 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `ToUpperCase(Coalesce(At(L, i), ""))`, inside the function for a call.
   CE-1556.
 - `javascript` (plausible), `s: string`, `L: list<string>`: `Max(L)`
-  declines; so do `Contains(L, "x")` and `Find` of a
+  declines; so does `Find` of a
   list of strings, and `Reduce` or `Fold` of `String` over `Characters(s)`
   (the reductions read real numbers only). `Sort(L)`, `Unique(L)` and
   `Less(s, "b")` compile (CE-1574); an order of a character and a string

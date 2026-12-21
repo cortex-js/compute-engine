@@ -1569,7 +1569,7 @@ function canonicalizationDiagnostics(
     // contract that the body breaks, and the diagnostic made from each, with
     // the range of its statement. A refusal that only a write to a reported
     // constant causes is removed at the end, when every constant is
-    // registered (`refusedOnlyForConstants()`).
+    // registered (`refusedOnlyForConstantWrites()`).
     const effectRefusals = new Map<
       MathJsonExpression,
       { statement: ReturnType<ComputeEngine['box']>; contract: EffectContract }

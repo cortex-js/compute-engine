@@ -1259,17 +1259,17 @@ function* executeEpsilSteps(
   // program then evaluates exactly as it otherwise would: the same mistake
   // may surface a second time as a `runtime-error` diagnostic or as an error
   // value, and that duplication is accepted (a static diagnostic never
-  // suppresses evaluation). One exception: a top-level `let` that re-declares
-  // a name of this program is reported once, by the pass, since the loop
-  // below refuses the statement itself (`declaredAtTopLevel`) and knows the
-  // report exists. A program whose parse has an error never gets here (the
-  // gate above).
+  // suppresses evaluation), except where the loop below can tell that the
+  // pass, or the parser, already reported the error value of a statement:
+  // the conditions of `reportedStatically` list those cases (a refused
+  // declaration, an assignment to a `const` or to an import, a stray
+  // `break`, and others), and such a value is not reported again. A
+  // program whose parse has an error never gets here (the gate above).
   //
-  // Cost: the pass boxes each statement, and the loop below boxes it again.
-  // The two boxings are deliberately not shared — the loop boxes a statement
-  // only after the previous ones have *evaluated*, so its canonical form can
-  // depend on declarations this pass cannot see. Programs are small and
-  // canonicalization is cheap next to evaluation.
+  // Cost: the pass boxes each statement, and the code below boxes the
+  // whole program again, once, before the loop evaluates its statements.
+  // The two boxings are not shared. Programs are small and canonicalization
+  // is cheap next to evaluation.
   // Set when the host's time budget expired DURING the static pass. The
   // evaluation loop's first act is the same deadline check, so it records the
   // cancellation as the program's value; the flag only spares the advisory

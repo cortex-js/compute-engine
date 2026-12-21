@@ -1,5 +1,9 @@
 # Epsil proposal — pipes, selectors and stable ordering
 
+Status: implemented. One rule differs from this plan: a string after the
+pipe is a unit stage (`90 s |> "min"` gives `1.5 min`); see
+`src/epsil/docs/pipelines.md`, which states the rules in force.
+
 Draft · 18 December 2026 · Language design for discussion
 
 Epsil is the public target. Examples below specify proposed behavior unless

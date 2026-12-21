@@ -2866,6 +2866,11 @@ export class ComputeEngine implements IComputeEngine {
    * the expression in its lazy form. Consumers can detect oversize
    * collections via the symbolic form's `count`.
    *
+   * A join, an append or a list literal with a spread counts only the
+   * elements that it adds to its longest `List` operand, which already
+   * exists: such an operation makes a list of up to this size plus the
+   * length of that operand.
+   *
    * Set to `Infinity` (or `0` / a negative number) to disable the cap.
    *
    * @experimental
