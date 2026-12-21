@@ -1520,6 +1520,8 @@ function main(argv) {
       if (a === '--dir') opts.dir = path.resolve(v);
       else TODAY = v;
     } else if (a === '--json') opts.json = true;
+    // A help flag runs no command: `new --help` must not take a number.
+    else if (a === '--help' || a === '-h') usage();
     else positional.push(a);
   }
   if (!DATE_RE.test(TODAY)) usage(`--today must be yyyy-mm-dd, not ${TODAY}`);
@@ -1565,9 +1567,11 @@ function run(command, args) {
       break;
     }
     case 'new':
+      if (args.length !== 0) usage('new takes no argument');
       newIssue();
       break;
     case 'id':
+      if (args.length !== 0) usage('id takes no argument');
       newIssue(true);
       break;
     case 'merge-check':

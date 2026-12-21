@@ -58,6 +58,12 @@ report it.
 Put every Jest option before `--` (`npx jest -w 2 -t 'name' -- <path>`),
 because Jest treats arguments after it as file patterns and can select
 the entire suite.
+Give `run-summarized.mjs` a command with many test files as separate
+arguments after `--`, never as one quoted string, because on Windows the
+quoted form is cut at about 8,000 characters with no error, and the files
+after the cut do not run.
+A defect that you find and do not fix is an issue file, also when you did not
+find its cause, because a line in the report is not a record.
 
 The main tree is `{{REPO}}`.{{MACHINE}}
 
