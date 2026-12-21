@@ -141,3 +141,154 @@ node --import tsx benchmarks/epsil-machine-reference.mts > /tmp/epsil-reference.
 node --import tsx scripts/epsil-structured.mts --json
 node --import tsx benchmarks/epsil-structured.mts --reference /tmp/epsil-reference.jsonl
 ```
+
+## Phase G at 19ae84604
+
+| Metric out of 44 | Before | After |
+| --- | ---: | ---: |
+| Whole programs compiled | 12 | 15 |
+| Correct on the tested inputs within machine semantics | 12 | 15 |
+| All original checks passing unchanged | 10 | 10 |
+
+The second row includes the independent calculations below for both
+revisions. Eleven final artifacts agree with their JIT-off references
+including output. Four differ where the reference retains exact
+intermediates. Each of the fifteen was linked once and run twice, with
+identical summaries and lines on replay and no engine boxing during
+link or execution. The ten still pass all 627 checks. Across the fifteen,
+911 of 942 checks pass. The other 31 are still reported as failures.
+The 25 declines include both directory entries. Four parser errors remain.
+
+| Program | Interpreter | Artifact | Failed checks shared with reference |
+| --- | ---: | ---: | ---: |
+| sparse-matrices | 59/60 | 59/60 | 1 |
+| discrete-event-simulation | 85/86 | 80/86 | 1 |
+| compression-codecs | 47/47 | 44/47 | 0 |
+| machine-learning | 50/53 | 47/53 | 3 |
+| signal-processing | 69/69 | 54/69 | 0 |
+
+### Independent checks of the differences
+
+Recomputed with JavaScript numbers, the source data and the formulas
+below, outside the generated artifacts. The [application tests](../../test/epsil/machine-applications.test.ts)
+pin the actual values and labels in order. They derive the check total
+from each unchanged source. No approximate comparison enters these tests.
+
+- **Sparse matrices.** At (1,1), evaluating the five-point numerator
+  then dividing by 0.2² gives 6.598300562505254. Multiplying by the
+  scaled row first gives 34.54915028125262 minus two contributions
+  of 13.975424859373684, or 6.598300562505255 after compensation.
+- **Discrete events.** For ρ = 4/5, dividing ρ and ρ² by 1−ρ gives
+  4.000000000000001 and 3.2000000000000015. Subtracting 4 and 4ρ
+  leaves nonzero residuals in Little's law. With t = (0.5²/2)×2/1.5,
+  t/(1.5+t) gives 0.09999999999999999 on both routes. Starting at
+  w₀ = 1 and multiplying the previous weight by (5−k), then by 0.1,
+  then dividing by min(k,2)×(1/3), changes all five normalized repair
+  probabilities. Their first moment is 0.9784369340122341. Capping k
+  at two and dividing the moment by two gives 0.45323445989816497.
+- **Compression.** Accumulate frequencies 5,2,1,1,2 each divided by 11
+  in sorted symbol order. Recover each low bound by subtracting its
+  probability from its high bound. Successive affine substitutions for
+  abracadabra give 0.2787886510028143 and 0.27878882624976403, each
+  below the rounded exact endpoint. Subtraction gives
+  1.7524694972959054e−7 versus 1.7524694974069623e−7 by the product.
+- **Machine learning.** The two column means and the min-max transform
+  agree with the reference on their computed values. The reference
+  prints some targets as fractions. Recomputing population variances
+  with the two-pass correction, standardizing all 30 rows, centering
+  and taking squared column norms over 29 gives diagonal entries
+  1.0344827586206895, 1.0344827586206897, 1.03448275862069 and
+  1.0344827586206902. Summing their deviations from one then adding
+  four reproduces the compensated trace 4.13793103448276. Sequential
+  mean of [1,2/3,1,1,1] gives 0.9333333333333332. For class three,
+  2×0.8/(1+0.8) gives 0.888888888888889.
+- **Signal processing.** Separate cosine and sine dot products with
+  angle −2πjk/n reproduce all three direct transform failures, including
+  1.224646799147353e−16i in the four-sample transform and a real
+  residual of −8.881784197001252e−16 in bin one of eight. The twelve
+  sample exact check also uses the direct transform. cos(π/2) and
+  cos(3π/2) explain both Hann tests. The compensated Blackman sum
+  agrees with 0.42−(0.08+0.5cos(π/2)). Substituting K = tan(π/8)
+  and a = 2sin(π/4)K into (1−a+K²)/(1+a+K²) gives 0.3333333333333334.
+  Three pairwise Haar stages multiply each input by 1/√2 before adding
+  or subtracting. All four coefficient groups differ and their squared
+  norm is 445.9999999999999. Dividing [1+√3,3+√3,3−√3,1−√3] by 4√2
+  gives filter sum 1.414213562373095, squared norm 0.9999999999999997
+  and lag-two dot product 5.551115123125783e−17.
+
+### Implementation and limits
+
+A binding inventory and trial lowerings found fewer missing services
+in compression and learning than in rendering (36 candidate names).
+Signal processing needed eight and reused several of the same kernels.
+Service counts alone miss ordering, shape and generic dispatch barriers.
+
+The verified plan still owns lexical identities and required services.
+The scalar IR supplies Log2. Population variance and numeric vector
+ArgMax use the existing compiled collection path on demand. A unary
+broadcastable real function can erase its annotation when its expression
+uses its parameter and already threads through pointwise operations.
+Products and powers stay excluded because of matrix dispatch. Record
+calls resolve an own procedure field once before evaluating arguments.
+The private runtime uses complex.js arithmetic and the existing Bessel
+and sinc functions. Complex comparison checks components exactly and
+printing retains small components. Simplify accepts only already concrete
+numbers and lists of them. There is no symbolic evaluation at runtime.
+
+Review also exposed differences outside the fifteen observed paths.
+The compiler now declines a detected operand permutation across a
+subtraction, unsupported Round arity and direct calls returning possible
+unhandled errors in statement position. This last analysis follows
+direct named calls through conditional results. It does not prove general
+diagnostic propagation through assignments or indirect calls. Rejecting
+every potentially failing initializer also rejected the calendar program's
+valid date parser. Mutable instances compare by identity. A set no longer
+matches a list pattern. List interpolation and tuple output have differential
+tests. Character versus string type tests still need representation work
+([CE-4012](../../issues/CE-4012.md)). None of these changes enables
+automatic selection, notebook execution or a new public API.
+
+### Toward twenty
+
+The next five are not established. Investigate generic conformance and
+receiver resolution together for generic algebra, automatic differentiation
+and geometry. The latter two also need determinant or symbolic services.
+Quantum computing now reaches Trace but requires complex tensor operations.
+ODE solvers now stops at a reordered subtraction and also needs a symbolic
+Jacobian and substitution. Interpolation reaches LegendreP and still
+requires polynomial and symbolic operations. Module linking would reach
+two entries with independent reference failures. Search and puzzles
+distinguishes a computed rational from a decimal after mutable updates.
+A double alone cannot answer that test. Keep declining until analysis
+can prove it. Twenty unchanged passes is a separate, harder target.
+
+### Timings after expansion
+
+Same harness and interpreter samples as above. Totals of application
+medians changed from 2273.91 to 2277.18 ms compile, 185.31 to 186.92 ms
+first run and 172.92 to 177.10 ms replay. Bodies stayed at 119 and grew
+from 320574 to 320673 bytes. The small replay increase is concentrated
+in graph algorithms and logic and sets. One pair of runs cannot establish
+a regression. All ten still break even in one run.
+
+| Program | Compile ms | Link µs | First ms | Replay ms | Bytes | I/R |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| graph-algorithms | 256.69 | 3.58 | 26.21 | 24.97 | 32964 | 165.0× |
+| bioinformatics | 156.69 | 1.29 | 33.08 | 32.95 | 23156 | 47.8× |
+| calendar-and-scheduling | 200.66 | 1.50 | 5.57 | 5.47 | 28753 | 882.0× |
+| monkey-interpreter | 342.18 | 1.58 | 12.14 | 10.65 | 44475 | 2060.4× |
+| text-and-data | 218.06 | 1.50 | 4.89 | 4.83 | 32798 | 410.1× |
+| orbital-mechanics | 207.93 | 1.71 | 6.77 | 5.67 | 29573 | 287.0× |
+| error-correcting-codes | 239.36 | 1.79 | 32.18 | 28.69 | 36960 | 273.9× |
+| hashes-and-ciphers | 161.69 | 1.63 | 7.15 | 6.56 | 19333 | 306.4× |
+| data-structures | 280.10 | 1.75 | 6.63 | 6.12 | 33748 | 1458.2× |
+| logic-and-sets | 213.83 | 1.67 | 52.29 | 51.18 | 38913 | 299.7× |
+
+### Validation
+
+Type checks, dependency cycle check, lint, structural scans and issue
+lint passed. The 21 focused suites passed 989 tests and 155 snapshots.
+The clean core run at 19ae84604 passed 5,782 tests with 12 skipped and
+1,357 snapshots unchanged. The two edited test files add 26 differential
+and decline cases plus five full-program cases. The complete nightly
+suite was green at the baseline and was not rerun for this private target.
