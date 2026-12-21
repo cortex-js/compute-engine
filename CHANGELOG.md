@@ -49,6 +49,16 @@
   type is known only when the program runs, inside a function, is still reported
   at the call (CE-3861).
 
+- **The Epsil pragmas `#date` and `#time` give a string** (CE-3830).
+  `print(#time)` now prints the time, for example `11:53:04`; it gave the error
+  "Invalid symbol `invalid-first-char`". `#url` and `#filename` also give a
+  string; they gave a symbol.
+
+- **`epsil fix` writes a power with a negative exponent tight** (CE-3778).
+  `2^-4` stays `2^-4`, and `x ^ -k` becomes `x^-k`; the formatter wrote
+  `2 ^ -4`. The same applies to `**` and `..` (`0..-1`) and to a prefix `!`. `^`
+  keeps its spaces after a postfix operator (`n! ^ 2`).
+
 ## 0.230.4 _2026-12-20_
 
 ### New Features
@@ -92,48 +102,6 @@
   supplied at run time.** For example, `N(IdentityMatrix(n))` gives
   `[[1, 0], [0, 1]]` at `n = 2`.
 
-## 0.230.2 _2026-12-20_
-
-### New Features
-
-- **`epsil fix` writes a unit conversion as a pipe.** `unitConvert(d, km)`
-  becomes `d |> km`, and `unitConvert(v, "m/s")` becomes `v |> m/s`. The call
-  stays where the pipe would not read the same unit: a unit with the name of a
-  library function (`min`, `N`) or of a name that the program defines around the
-  call, a computed unit, a string with a number in it (`"1/s"`), and a program
-  that imports every name of a module. It also stays where the pipe would need
-  parentheses, and where its operand is known to be a plain number, for which
-  the pipe is the error `unitless-pipe`. `epsilIdioms()` lists the rewrite for
-  the editor.
-
-- **`epsil format` keeps a compound unit written tight after a pipe**, as in a
-  quantity: `36 km/h |> m/s` stays, where it became `36 km/h |> m / s`.
-
-- **JavaScript can pass a character to a comparison helper.** An Epsil pattern
-  matcher can pass an indexed character to a recursive helper that uses it only
-  for text equality or inequality.
-
-- **The Monkey lexer now compiles to JavaScript.** Text searches accept captured
-  character lists. A lexer can join an indexed range of text and use a character
-  from the input in a search or interpolation.
-
-- **JavaScript can return Epsil object fields in a named tuple.** Monkey can
-  compile a parsed tree and return its instructions, constants and errors
-  together. Each list captures the contents at the field read.
-
-- **JavaScript can test membership in strings and flat text lists.** Epsil's
-  `in` compares a whole grapheme cluster in a string or a whole element in a
-  list. `IndexOf` also searches lists of characters.
-
-- **JavaScript can grow declared lists of Epsil sum values and named tuples.**
-  An empty list can collect different constructors of one non-generic sum in a
-  loop. Named tuples can have string and integer fields with at least one
-  string.
-
-- **JavaScript can construct nested Epsil objects.** A new parent can hold a
-  fresh child or share one with another object. Constructors can also initialize
-  a `list<string>` field with `[]`.
-
 ### Behavior Changes
 
 - **A negated temperature reading keeps its meaning in a variable** (CE-3834).
@@ -147,52 +115,7 @@
   `convert(u, K)` is `-278.15 K`. A reading in `K` is not changed. As with
   `-t + 3 deltaK`, `u + 3 deltaK` is now an `incompatible-type` error.
 
-- **Taking characters from a reversed string keeps combining marks.**
-  `Take(Reverse("\u0301ab"), 2)` gives `"ba\u0301"` again. Counting the
-  characters before the accent joined the `a` gave `"ba"` after CE-3790.
-
-- **Compiled derivatives with large closed forms.** A compiled derivative can
-  now have up to 100,000 nodes; it was limited to 10,000. For example, a curve
-  made of 29 Bézier pieces has a derivative of about 22,600 nodes. It now
-  compiles to its exact derivative instead of being declined. The same limit
-  applies to the closed forms of `PDF`, `CDF` and `Limit`, and to the constants
-  folded at compile time.
-- **Computed symbols read a numeric definition once** (CE-3837). When `n`
-  computes a number, `Symbol(n)` used to run its definition twice and return the
-  second result. It now gives the first result, as `n` does.
-- **A computed name stays symbolic throughout a formula's `evaluate` request**
-  (CE-3839). With `x = 5` and `nm = "x"`, `D(evaluate(symbol(nm)^2), x)` now
-  gives `2x` where it gave `0`. An ordinary `evaluate(x^2)` still gives 25.
-
-- **Epsil: a formula operator stays unevaluated while its formula keeps a
-  `Symbol` call that computes its name** (CE-3671), also where the value was
-  right. Such a call stays in the formula when it is in a sum or a product whose
-  bounds are not integer literals, a table, a block, a function that the formula
-  calls, or an operator other than arithmetic, lists, comparisons and logic.
-  Compute the formula first with `evaluate(…)`.
-- **Epsil: a symbol whose name the program computes gives its value** (CE-3669),
-  as the name written out does. After `let x = 5` and `let nm = "x"`,
-  `symbol(nm) + 1` is `6`, where it was `x + 1`, and after `let x1 = 3`,
-  `[symbol("x{k}") + 1 for k in 1..2]` is `[4, x2 + 1]`. The MathJSON
-  `["Symbol", "n"]` evaluates to the value of `n` when that value is not a
-  string, where it was `n`. In the formula of `D`, `integrate`, `limit`,
-  `solve`, `series` or `jacobianMatrix`, the symbol stays a symbol, also as a
-  coefficient and in an `evaluate(…)` of the formula: with `x = 5`,
-  `D(symbol(nm)^2, x)` is `2x`, and so is `D(evaluate(symbol(nm))^2, x)`. A
-  spread list of variables (`solve(eqs, ...[symbol("x{k}") for k in 1..2])`)
-  holds the symbols.
-
 ### Resolved Issues
-
-- **The Epsil pragmas `#date` and `#time` give a string** (CE-3830).
-  `print(#time)` now prints the time, for example `11:53:04`; it gave the error
-  "Invalid symbol `invalid-first-char`". `#url` and `#filename` also give a
-  string; they gave a symbol.
-
-- **`epsil fix` writes a power with a negative exponent tight** (CE-3778).
-  `2^-4` stays `2^-4`, and `x ^ -k` becomes `x^-k`; the formatter wrote
-  `2 ^ -4`. The same applies to `**` and `..` (`0..-1`) and to a prefix `!`. `^`
-  keeps its spaces after a postfix operator (`n! ^ 2`).
 
 - **The coefficients of a `Series` result are simplified** (CE-3772).
   `series(π * cot(π * z) / z^2, z, 0, 2)` now gives
@@ -243,6 +166,118 @@
   chain such as `x^2 + sin(y) + 3` now gives its three terms, where it gave
   `x^2 + sin(y)` and `3`.
 
+### Performance
+
+- **Compiled JavaScript searches a `map` or a `filter` without making its
+  list.** `find(map(f, xs), p)` and `find(filter(xs, q), p)` are one loop that
+  stops at the element found: `find(map(a => a * a, 1..1000000), x => x > 100)`
+  went from 1.5 ms to 0.002 ms, and from 44 ms to 0.002 ms in the `bigint`
+  compile mode. A search or a reducer of a `map` whose callback calls a
+  recursive function no longer makes the list first, so a search calls the
+  function up to the element that decides only, as the interpreter does: with a
+  recursive `fib`, `find(map(fib, 1..27), x => x > 100)` went from 6.1 ms to
+  0.005 ms. The element of a position of a `filter`, `filter(xs, p)[k]` with a
+  constant or an integer `k`, is a loop that stops at the `k`-th element kept,
+  from the end for a negative `k`: `filter(1..1000000, c => c % 3 == 0)[5]` went
+  from 3.1 ms to 0.001 ms. In the `bigint` mode, `last` of a `filter` whose
+  predicate has a remainder or a quotient scans from the end too, and gives the
+  interpreter's value where the predicate has no value at an earlier element:
+  `last(filter(-3..3, a => 12 % a == 0))` is `3n`, where it was `NaN`.
+
+- **Compiled JavaScript stops a `takeWhile` at the first element that fails its
+  predicate.** `takeWhile` of numbers reads its list once, so a `map` that it
+  reads is not made, and `sum`, `product`, `length` or `reduce` of it is one
+  loop that stops there and makes no list:
+  `sum(takeWhile(map(a => a * a, 1..1000000), x => x < 100))` went from 1.5 ms
+  to 0.001 ms, and from 40 ms to 0.002 ms in the `bigint` compile mode. With a
+  recursive `fib`, `sum(takeWhile(map(fib, 1..27), x => x < 100))` went from 5.6
+  ms to 0.006 ms: `fib` is called up to the first element that fails only, as
+  the interpreter does. A `filter` is also joined with a reducer whose predicate
+  is a library function that can fail (`isEven`), so the Project Euler 2 program
+  `takeWhile(map(fibonacci, 1..100), f => f <= 4000000) |> isEven |> sum` is one
+  loop.
+
+## 0.230.3 _2026-12-20_
+
+### New Features
+
+- **`epsil fix` writes a unit conversion as a pipe.** `unitConvert(d, km)`
+  becomes `d |> km`, and `unitConvert(v, "m/s")` becomes `v |> m/s`. The call
+  stays where the pipe would not read the same unit: a unit with the name of a
+  library function (`min`, `N`) or of a name that the program defines around the
+  call, a computed unit, a string with a number in it (`"1/s"`), and a program
+  that imports every name of a module. It also stays where the pipe would need
+  parentheses, and where its operand is known to be a plain number, for which
+  the pipe is the error `unitless-pipe`. `epsilIdioms()` lists the rewrite for
+  the editor.
+
+- **`epsil format` keeps a compound unit written tight after a pipe**, as in a
+  quantity: `36 km/h |> m/s` stays, where it became `36 km/h |> m / s`.
+
+- **JavaScript can pass a character to a comparison helper.** An Epsil pattern
+  matcher can pass an indexed character to a recursive helper that uses it only
+  for text equality or inequality.
+
+- **The Monkey lexer now compiles to JavaScript.** Text searches accept captured
+  character lists. A lexer can join an indexed range of text and use a character
+  from the input in a search or interpolation.
+
+- **JavaScript can return Epsil object fields in a named tuple.** Monkey can
+  compile a parsed tree and return its instructions, constants and errors
+  together. Each list captures the contents at the field read.
+
+- **JavaScript can test membership in strings and flat text lists.** Epsil's
+  `in` compares a whole grapheme cluster in a string or a whole element in a
+  list. `IndexOf` also searches lists of characters.
+
+- **JavaScript can grow declared lists of Epsil sum values and named tuples.**
+  An empty list can collect different constructors of one non-generic sum in a
+  loop. Named tuples can have string and integer fields with at least one
+  string.
+
+- **JavaScript can construct nested Epsil objects.** A new parent can hold a
+  fresh child or share one with another object. Constructors can also initialize
+  a `list<string>` field with `[]`.
+
+### Behavior Changes
+
+- **Taking characters from a reversed string keeps combining marks.**
+  `Take(Reverse("\u0301ab"), 2)` gives `"ba\u0301"` again. Counting the
+  characters before the accent joined the `a` gave `"ba"` after CE-3790.
+
+- **Compiled derivatives with large closed forms.** A compiled derivative can
+  now have up to 100,000 nodes; it was limited to 10,000. For example, a curve
+  made of 29 Bézier pieces has a derivative of about 22,600 nodes. It now
+  compiles to its exact derivative instead of being declined. The same limit
+  applies to the closed forms of `PDF`, `CDF` and `Limit`, and to the constants
+  folded at compile time.
+- **Computed symbols read a numeric definition once** (CE-3837). When `n`
+  computes a number, `Symbol(n)` used to run its definition twice and return the
+  second result. It now gives the first result, as `n` does.
+- **A computed name stays symbolic throughout a formula's `evaluate` request**
+  (CE-3839). With `x = 5` and `nm = "x"`, `D(evaluate(symbol(nm)^2), x)` now
+  gives `2x` where it gave `0`. An ordinary `evaluate(x^2)` still gives 25.
+
+- **Epsil: a formula operator stays unevaluated while its formula keeps a
+  `Symbol` call that computes its name** (CE-3671), also where the value was
+  right. Such a call stays in the formula when it is in a sum or a product whose
+  bounds are not integer literals, a table, a block, a function that the formula
+  calls, or an operator other than arithmetic, lists, comparisons and logic.
+  Compute the formula first with `evaluate(…)`.
+- **Epsil: a symbol whose name the program computes gives its value** (CE-3669),
+  as the name written out does. After `let x = 5` and `let nm = "x"`,
+  `symbol(nm) + 1` is `6`, where it was `x + 1`, and after `let x1 = 3`,
+  `[symbol("x{k}") + 1 for k in 1..2]` is `[4, x2 + 1]`. The MathJSON
+  `["Symbol", "n"]` evaluates to the value of `n` when that value is not a
+  string, where it was `n`. In the formula of `D`, `integrate`, `limit`,
+  `solve`, `series` or `jacobianMatrix`, the symbol stays a symbol, also as a
+  coefficient and in an `evaluate(…)` of the formula: with `x = 5`,
+  `D(symbol(nm)^2, x)` is `2x`, and so is `D(evaluate(symbol(nm))^2, x)`. A
+  spread list of variables (`solve(eqs, ...[symbol("x{k}") for k in 1..2])`)
+  holds the symbols.
+
+### Resolved Issues
+
 - **Epsil: the value of a filter of an infinite collection prints** (CE-3796).
   The value of `filter(positiveIntegers, x => x < 5)`,
   `filter(1..oo, x => x < 5)` or `[p for p in 1..oo if p < 5]` now prints as
@@ -275,24 +310,6 @@
   `list<any>`, so the body settles it: a list of points, equal to the
   interpreter's value.
 
-- **Epsil: the value of a filter of an infinite collection prints** (CE-3796).
-  The value of `filter(positiveIntegers, x => x < 5)`,
-  `filter(1..oo, x => x < 5)` or `[p for p in 1..oo if p < 5]` now prints as
-  written (`Filter(positiveIntegers, (x) => x < 5)`); before, the printing did
-  not end. An Epsil program removes the iteration limit of its engine, and the
-  display preview looked for a fifth element that does not exist. A preview
-  (`toString()`, or `evaluate()` with a number or a `[head, tail]` pair as
-  `materialization`) of a collection that is not known to be finite, or that
-  reads one, now stops, when the engine has no iteration limit, after 1024
-  elements in a row that a `Filter` or a comprehension guard rejects, or that a
-  walk that removes duplicates (a `Dedup`, a set made with `Join`, `Append` or
-  `Map`) drops, when that view is not known to be finite. It then shows the
-  collection as written. The walk of a finite collection, a loop, and the
-  default maximum of `FixedPoint` keep the absence of a limit. A filter that
-  keeps enough elements shows its first elements, as before
-  (`Set(1, 2, 3, 4, 5, ...)`). A filter of an infinite collection whose first
-  kept element comes after more than 1024 rejected ones now shows as written
-  too: `filter(1..oo, x => x > 2000)` printed `[2001,2002,...]`.
 - **The first elements of a filtered infinite collection have a count**
   (CE-3790). In Epsil, after
   `let t = take([p for p in 1..oo if isPrime(p)], 3)`, `t == [2, 3, 5]` is
@@ -449,35 +466,6 @@
   that decides, the code now gives the interpreter's value:
   `find(1..10, a => 10 % (5 - a) == 0)` is `3n` in the `bigint` mode, where it
   was `NaN`.
-
-- **Compiled JavaScript searches a `map` or a `filter` without making its
-  list.** `find(map(f, xs), p)` and `find(filter(xs, q), p)` are one loop that
-  stops at the element found: `find(map(a => a * a, 1..1000000), x => x > 100)`
-  went from 1.5 ms to 0.002 ms, and from 44 ms to 0.002 ms in the `bigint`
-  compile mode. A search or a reducer of a `map` whose callback calls a
-  recursive function no longer makes the list first, so a search calls the
-  function up to the element that decides only, as the interpreter does: with a
-  recursive `fib`, `find(map(fib, 1..27), x => x > 100)` went from 6.1 ms to
-  0.005 ms. The element of a position of a `filter`, `filter(xs, p)[k]` with a
-  constant or an integer `k`, is a loop that stops at the `k`-th element kept,
-  from the end for a negative `k`: `filter(1..1000000, c => c % 3 == 0)[5]` went
-  from 3.1 ms to 0.001 ms. In the `bigint` mode, `last` of a `filter` whose
-  predicate has a remainder or a quotient scans from the end too, and gives the
-  interpreter's value where the predicate has no value at an earlier element:
-  `last(filter(-3..3, a => 12 % a == 0))` is `3n`, where it was `NaN`.
-
-- **Compiled JavaScript stops a `takeWhile` at the first element that fails its
-  predicate.** `takeWhile` of numbers reads its list once, so a `map` that it
-  reads is not made, and `sum`, `product`, `length` or `reduce` of it is one
-  loop that stops there and makes no list:
-  `sum(takeWhile(map(a => a * a, 1..1000000), x => x < 100))` went from 1.5 ms
-  to 0.001 ms, and from 40 ms to 0.002 ms in the `bigint` compile mode. With a
-  recursive `fib`, `sum(takeWhile(map(fib, 1..27), x => x < 100))` went from 5.6
-  ms to 0.006 ms: `fib` is called up to the first element that fails only, as
-  the interpreter does. A `filter` is also joined with a reducer whose predicate
-  is a library function that can fail (`isEven`), so the Project Euler 2 program
-  `takeWhile(map(fibonacci, 1..100), f => f <= 4000000) |> isEven |> sum` is one
-  loop.
 
 ## 0.230.1 _2026-12-20_
 
@@ -1325,6 +1313,31 @@
   finishes still works. With `function f(x) { if x == 1 { v } else { x } }`,
   `v[1][2]` gives `2`.
 
+- **A tuple with a `filter` whose test is undecided holds the values of its
+  collections** (CE-3519). In Epsil,
+  `(map(x => x + 1, [1, 6]), filter([1, 2, 3], x => x > q))` with `q` that has
+  no value gave the calls `(Map(…), Filter(…))`, and is now `([2,7], [])` with
+  the `undecided-predicate` warning, as the list literal of the same elements
+  gives.
+
+- **A host assignment of a lazy collection that reads the name it assigns ends**
+  (CE-3509). After
+  `ce.box(['Assign', 'v', ['Map', ['Function', ['Add', 'x', 'v'], 'x'], ['Range', 1, 'PositiveInfinity']]]).evaluate()`
+  with `v` not declared, `ce.box(['At', 'v', 1]).evaluate()` did not finish, and
+  with the source `1..3` it was the error "Maximum call stack size exceeded":
+  the collection was stored as it was, and its callback read `v`, the collection
+  itself. The read of `v` is now a symbol with no value, as in a list literal:
+  the first element is `v + 1`.
+
+- **An integral whose bound is a matrix gives one integral for each number of
+  the matrix** (CE-3499). `\int_0^{[[1,2],[3,4]]} t\,dt` evaluated to
+  `[[7/2,5],[15/2,11]]`, the matrix power in the antiderivative `t²/2`, and is
+  now `[[1/2,2],[9/2,8]]`, as `N()` already gave. A matrix that is not square
+  gave no value under `evaluate()`. The rows of the bound are paired with the
+  elements of the other list bounds, as list bounds are paired. A tuple
+  integrand gives one tuple for each number, and the type of such an integral is
+  now a list of lists.
+
 ## 0.229.0 _2026-12-19_
 
 ### New Features
@@ -1479,32 +1492,12 @@
   accepted, and `t.x` then gave the error `unknown-field`. The declaration is
   now an error, as it is for `tuple<x: real, y: real>`.
 
+- **Epsil brackets accept predicates and sets.** `[3, 4, 3][set(3, 5)]` keeps
+  both threes. In `xs |> _[_ > 2]` the inner `_` denotes one element. To read
+  the last element, change `xs |> _[length(_)]` to `xs |> x => x[length(x)]`. A
+  lone slot in `2 |> xs[_]` still takes the piped index.
+
 ### Resolved Issues
-
-- **A tuple with a `filter` whose test is undecided holds the values of its
-  collections** (CE-3519). In Epsil,
-  `(map(x => x + 1, [1, 6]), filter([1, 2, 3], x => x > q))` with `q` that has
-  no value gave the calls `(Map(…), Filter(…))`, and is now `([2,7], [])` with
-  the `undecided-predicate` warning, as the list literal of the same elements
-  gives.
-
-- **A host assignment of a lazy collection that reads the name it assigns ends**
-  (CE-3509). After
-  `ce.box(['Assign', 'v', ['Map', ['Function', ['Add', 'x', 'v'], 'x'], ['Range', 1, 'PositiveInfinity']]]).evaluate()`
-  with `v` not declared, `ce.box(['At', 'v', 1]).evaluate()` did not finish, and
-  with the source `1..3` it was the error "Maximum call stack size exceeded":
-  the collection was stored as it was, and its callback read `v`, the collection
-  itself. The read of `v` is now a symbol with no value, as in a list literal:
-  the first element is `v + 1`.
-
-- **An integral whose bound is a matrix gives one integral for each number of
-  the matrix** (CE-3499). `\int_0^{[[1,2],[3,4]]} t\,dt` evaluated to
-  `[[7/2,5],[15/2,11]]`, the matrix power in the antiderivative `t²/2`, and is
-  now `[[1/2,2],[9/2,8]]`, as `N()` already gave. A matrix that is not square
-  gave no value under `evaluate()`. The rows of the bound are paired with the
-  elements of the other list bounds, as list bounds are paired. A tuple
-  integrand gives one tuple for each number, and the type of such an integral is
-  now a list of lists.
 
 - **A pipe can convert a computed quantity even when the calculation appears
   numeric.** With `function freq(fs) { fs / 20 }`, the expression
@@ -1907,6 +1900,10 @@
   `replaceAll(x^n, Rule(x, 2))` and `polynomialQuotient(x^n, x, x)`, and to a
   `const` or a parameter that holds the `map`.
 
+- **Compiled JavaScript can write an array scan directly into its result list.**
+  A forward or backward scan that fills every cell of a private real array and
+  ends in `listFrom` can skip the copy. Each call still returns a fresh list.
+
 ## 0.228.0 _2026-12-18_
 
 ### New Features
@@ -1971,10 +1968,6 @@
 
 ### Performance
 
-- **Compiled JavaScript can write an array scan directly into its result list.**
-  A forward or backward scan that fills every cell of a private real array and
-  ends in `listFrom` can skip the copy. Each call still returns a fresh list.
-
 - **Compiled JavaScript builds fewer temporary lists** (CE-3498).
   `[x * x for x in xs if x > 0]` fills one list in one loop, and
   `trace(dot(A, B))` computes only the diagonal of the product.
@@ -1982,12 +1975,21 @@
   `drop(xs, 1) - take(xs, n - 1)` builds one list instead of three.
   `max(xs) - min(xs)` runs one loop instead of two.
 
-### Behavior Changes
+- **Compiled JavaScript can reuse the previous value in an array scan.** Forward
+  and backward loops over private real arrays can keep the last store in a local
+  variable. Arrays visible to a host callback still read the current cell.
 
-- **Epsil brackets accept predicates and sets.** `[3, 4, 3][set(3, 5)]` keeps
-  both threes. In `xs |> _[_ > 2]` the inner `_` denotes one element. To read
-  the last element, change `xs |> _[length(_)]` to `xs |> x => x[length(x)]`. A
-  lone slot in `2 |> xs[_]` still takes the piped index.
+- **Compiled JavaScript can read neighboring list elements in one loop.** A heat
+  solver that pads a list and drops two entries from opposite ends can now
+  compute both neighbors without constructing three temporary lists per step.
+  Length checks and the final output list are preserved.
+
+- **Compiled JavaScript creates temporary real arrays faster.** A solver that
+  uses `arrayFrom(repeat(0.0, n), "real")` for local scratch space can allocate
+  zeroed storage directly. Each call still gets fresh storage, and allocation
+  and creation hooks still run when installed.
+
+### Behavior Changes
 
 - **Epsil pipes accept replacement rules.** `x^2 + 2x + 1 |> x -> 1` now gives
   `4`. Earlier versions reported a wrong-arrow error. Write `=>` for a function
@@ -2221,6 +2223,17 @@
   `x` in `r` was `59`, and is now `17`. With the same list, "there is an `r`
   that has an element equal to 3" was `True`, and is now `False`.
 
+- **A copy with one field changed of a variable with no declared type is
+  accepted where a record is expected** (CE-3358). After
+  `type alias bond = record{face: number, coupon: number}`,
+  `price(b: bond) = b.face * b.coupon` and `let b5 = {face: 100, coupon: 0.05}`,
+  `price(b5)` gave `5`, but `price({...b5, coupon: 2})` gave
+  ``error: Expected `bond`, got `dictionary<number>` ``. It now gives `200`. The
+  fields of the copy are checked when the call runs, as they are for `b5`. A
+  written field that the record does not have (`{...b5, z: 2}`) is still refused
+  before the program runs. The same holds for a copy of a parameter with no
+  declared type, `bump(b) = price({...b, coupon: 2})`.
+
 ## 0.227.0 _2026-12-18_
 
 ### New Features
@@ -2327,17 +2340,6 @@
   `sinh(c * (-2a - 3b))` is now `-sinh(c * (2a + 3b))`, and `sin(x / (-k - 1))`
   is `-sin(x / (k + 1))`. One case is not fixed: a difference, as in
   `erf(a - b) + erf(b - a)`, is still unchanged (CE-3463).
-
-- **A copy with one field changed of a variable with no declared type is
-  accepted where a record is expected** (CE-3358). After
-  `type alias bond = record{face: number, coupon: number}`,
-  `price(b: bond) = b.face * b.coupon` and `let b5 = {face: 100, coupon: 0.05}`,
-  `price(b5)` gave `5`, but `price({...b5, coupon: 2})` gave
-  ``error: Expected `bond`, got `dictionary<number>` ``. It now gives `200`. The
-  fields of the copy are checked when the call runs, as they are for `b5`. A
-  written field that the record does not have (`{...b5, z: 2}`) is still refused
-  before the program runs. The same holds for a copy of a parameter with no
-  declared type, `bump(b) = price({...b, coupon: 2})`.
 
 ## 0.226.0 _2026-12-18_
 
@@ -3124,20 +3126,6 @@
 
 ### Performance
 
-- **Compiled JavaScript can reuse the previous value in an array scan.** Forward
-  and backward loops over private real arrays can keep the last store in a local
-  variable. Arrays visible to a host callback still read the current cell.
-
-- **Compiled JavaScript can read neighboring list elements in one loop.** A heat
-  solver that pads a list and drops two entries from opposite ends can now
-  compute both neighbors without constructing three temporary lists per step.
-  Length checks and the final output list are preserved.
-
-- **Compiled JavaScript creates temporary real arrays faster.** A solver that
-  uses `arrayFrom(repeat(0.0, n), "real")` for local scratch space can allocate
-  zeroed storage directly. Each call still gets fresh storage, and allocation
-  and creation hooks still run when installed.
-
 - **Reuse calculations across JavaScript samples.** With
   `compile(expr, { frameInputs: ['t'] })`, synchronous `broadcast()` can compute
   terms such as `sin(t)` once per batch and `sin(k t)` once per index of a
@@ -3908,6 +3896,29 @@
 
 ## 0.224.0 _2026-12-15_
 
+### Improvements
+
+- **The `interval-js` target compiles a seeded random list whose count is an
+  input, and an `If` or a `Which` of a list condition** (CE-3042). With
+  `N: integer`, `WithRandomSeed(7, RandomChoice(Interval(0, 1), N))` declined
+  ("a list whose length is not one number"); it now gives the interpreter's
+  draws as point intervals, drawn again when `N` changes.
+  `Which(0.5 < R, 1, True, -1)` of a list `R` declined ("a selection at each
+  position in the interval mode"); each element is now the arm that its
+  condition selects, and `[-1, 1]` where the condition is true at a part of the
+  box only. `Zip`, `Map`, `Rest` and `Take` of lists whose lengths are inputs
+  compile too. On `glsl` a seeded list still declines.
+
+- **JavaScript compiles an integral whose list integrand calls a function with a
+  `broadcastable<T>` parameter** (CE-3038). With
+  `g: (t: broadcastable<number>, e: broadcastable<number>) -> number`,
+  `g(t, e) := t + e^2` and `E: list<real>`, `\int_0^1 g(y, yE)\,dy` declined ("a
+  list integrand that is not element by element"). It now runs one quadrature
+  per element of `E`, as the interpreter maps `g` over the list: `[0.83, 1.83]`
+  for `E = [1, 2]`. A parameter that takes the list whole still declines. The
+  interpreter's value of `\int_0^1 y\,g(y, E)\,dy` is now the list of the
+  integrals of the elements, `[0.83, 2.33]`; it stayed unevaluated.
+
 ### Behavior Changes
 
 - **A prime or a Lagrange order after `\ln`, `\log`, `\lg` or `\lb` is a
@@ -4278,27 +4289,6 @@
 
 ### Improvements
 
-- **The `interval-js` target compiles a seeded random list whose count is an
-  input, and an `If` or a `Which` of a list condition** (CE-3042). With
-  `N: integer`, `WithRandomSeed(7, RandomChoice(Interval(0, 1), N))` declined
-  ("a list whose length is not one number"); it now gives the interpreter's
-  draws as point intervals, drawn again when `N` changes.
-  `Which(0.5 < R, 1, True, -1)` of a list `R` declined ("a selection at each
-  position in the interval mode"); each element is now the arm that its
-  condition selects, and `[-1, 1]` where the condition is true at a part of the
-  box only. `Zip`, `Map`, `Rest` and `Take` of lists whose lengths are inputs
-  compile too. On `glsl` a seeded list still declines.
-
-- **JavaScript compiles an integral whose list integrand calls a function with a
-  `broadcastable<T>` parameter** (CE-3038). With
-  `g: (t: broadcastable<number>, e: broadcastable<number>) -> number`,
-  `g(t, e) := t + e^2` and `E: list<real>`, `\int_0^1 g(y, yE)\,dy` declined ("a
-  list integrand that is not element by element"). It now runs one quadrature
-  per element of `E`, as the interpreter maps `g` over the list: `[0.83, 1.83]`
-  for `E = [1, 2]`. A parameter that takes the list whole still declines. The
-  interpreter's value of `\int_0^1 y\,g(y, E)\,dy` is now the list of the
-  integrals of the elements, `[0.83, 2.33]`; it stayed unevaluated.
-
 - **JavaScript can compile a helper that maps over a generic collection**
   (CE-3026). With `N: list<real>`, a helper `q(v) = Map(Sin, v)` can take
   `collection<unknown>` and infer its list result from the body.
@@ -4411,6 +4401,20 @@
   members differ, for example `(x, y)` and `(y, x)`, the call is still that
   error: use positional arguments.
 
+- **An indefinite integral in an undecided branch keeps the argument of the
+  call** (CE-3013). In Epsil, with `u` free, let
+  `g = (t) => if u > 0 { integrate(t^2, t) } else { 0 }`. When `u` later takes
+  the value `1`, the result of `g(2)` now evaluates to `8/3`. An argument named
+  like the integration variable also stays free in the integrand of a definite
+  or indefinite integral.
+
+- **Mapping a filtered list or using it as a comprehension domain runs the
+  predicate once per element read** with `materialization: true` in `evaluate()`
+  and `evaluateAsync()`. With `xs = Filter(Range(1, 3), keep)` and `keep`
+  accepting every element, `Map(f, xs)` now calls `keep` 3 times instead of 13,
+  and `Comprehension(f(x), Element(x, xs))` 3 times instead of 21.
+  `Take(Map(f, xs), 2)` stops after 2 calls instead of 16 (CE-3011).
+
 ## 0.222.0 _2026-12-14_
 
 ### Breaking Changes
@@ -4490,12 +4494,6 @@
 
 ### Resolved Issues
 
-- **An indefinite integral in an undecided branch keeps the argument of the
-  call** (CE-3013). In Epsil, with `u` free, let
-  `g = (t) => if u > 0 { integrate(t^2, t) } else { 0 }`. When `u` later takes
-  the value `1`, the result of `g(2)` now evaluates to `8/3`. An argument named
-  like the integration variable also stays free in the integrand of a definite
-  or indefinite integral.
 - **Replacing a function keeps a boxed argument error when the same parameter
   still requires the same type** (CE-2950). If `g` requires an integer and `m`
   holds `1.5`, changing the body of `g` keeps the type of the boxed `g(m)` at
@@ -4548,13 +4546,6 @@
   `evaluateAsync({ materialization: true })`. With `keep` counting its calls,
   `Take(Filter(Range(1, 5), keep), 3)` now calls `keep` 3 times, not 21, and
   `Slice(Filter(Range(1, 5), keep), 2, 3)` 3 times, not 33 (CE-2964).
-
-- **Mapping a filtered list or using it as a comprehension domain runs the
-  predicate once per element read** with `materialization: true` in `evaluate()`
-  and `evaluateAsync()`. With `xs = Filter(Range(1, 3), keep)` and `keep`
-  accepting every element, `Map(f, xs)` now calls `keep` 3 times instead of 13,
-  and `Comprehension(f(x), Element(x, xs))` 3 times instead of 21.
-  `Take(Map(f, xs), 2)` stops after 2 calls instead of 16 (CE-3011).
 
 - **A view of a filtered list is correct where a program defines its own
   function `List`.** With `keep` a predicate with side effects and a user
@@ -4795,6 +4786,21 @@
   (with `ln(x + sqrt(x^2 - 1))`, valid for `x < -1`, `-1 < x < 1` and `x > 1`).
   The integral of `LegendreP(3, 1, x)` is now complete (CE-2948).
 
+### Bug Fixes
+
+- **The string heads of one string and the number-field heads map over a list.**
+  `Characters(["ab", "cd"])` was an `incompatible-type` error and is
+  `[["a", "b"], ["c", "d"]]`; `ToUpperCase(["ab", "cd"])` is `["AB", "CD"]` and
+  `ToLowerCase(["AB"])` is `["ab"]`. `CaseFold`, `GraphemeClusters`, `Utf8`,
+  `Utf16` and `UnicodeScalars` map the same way, and so do `Trim`, `TrimStart`
+  and `TrimEnd`, whose characters to remove stay one set:
+  `Trim(["-a+", "+b-"], ["-", "+"])` is `["a", "b"]`. `AlgebraicNumberNorm`,
+  `AlgebraicNumberTrace`, `NumberFieldDiscriminant`, `NumberFieldIntegralBasis`
+  and `NumberFieldSignature` of `[√2, √3]` were errors and are `[−2, −3]`,
+  `[0, 0]`, `[8, 12]`, `[[1, √2], [1, √3]]` and `[[2, 0], [2, 0]]`, as
+  `NthPrime` and `IsPrime` already map. A scalar is unchanged (#711, contributed
+  by [enumeratio](https://github.com/enumeratio)).
+
 ### Performance
 
 - **Faster contour integrals of `h(z)/(a·zⁿ + b)` when `h` has a degree near
@@ -4868,6 +4874,14 @@
   type error. Thanks to @enumeratio for reporting both issues in
   [#708](https://github.com/cortex-js/compute-engine/issues/708).
 
+- **A call of a function whose return type does not exist is an error**
+  (CE-2898). After `import "./shapes.epsil" as g`, with
+  `function f(p) -> g::Nope { p }`, `f(1)` now gives the
+  `invalid-type-annotation` error ``Unknown type `g::Nope` ``. Previously the
+  return type was ignored, and `f(1)` gave `1`. The same applies after
+  `import all`, and in MathJSON to
+  `["Apply", ["Function", ["Typed", "p", "'nosuchtype'"], "p"], 1]`.
+
 ### Performance
 
 - **Faster cumulative sums in compiled JavaScript.** In a comprehension that
@@ -4939,19 +4953,6 @@
   polynomial; `Series` has no compiled form, as before (#709, contributed by
   [enumeratio](https://github.com/enumeratio)).
 
-- **The string heads of one string and the number-field heads map over a list.**
-  `Characters(["ab", "cd"])` was an `incompatible-type` error and is
-  `[["a", "b"], ["c", "d"]]`; `ToUpperCase(["ab", "cd"])` is `["AB", "CD"]` and
-  `ToLowerCase(["AB"])` is `["ab"]`. `CaseFold`, `GraphemeClusters`, `Utf8`,
-  `Utf16` and `UnicodeScalars` map the same way, and so do `Trim`, `TrimStart`
-  and `TrimEnd`, whose characters to remove stay one set:
-  `Trim(["-a+", "+b-"], ["-", "+"])` is `["a", "b"]`. `AlgebraicNumberNorm`,
-  `AlgebraicNumberTrace`, `NumberFieldDiscriminant`, `NumberFieldIntegralBasis`
-  and `NumberFieldSignature` of `[√2, √3]` were errors and are `[−2, −3]`,
-  `[0, 0]`, `[8, 12]`, `[[1, √2], [1, √3]]` and `[[2, 0], [2, 0]]`, as
-  `NthPrime` and `IsPrime` already map. A scalar is unchanged (#711, contributed
-  by [enumeratio](https://github.com/enumeratio)).
-
 - **A numeric integral of an integral no longer accepts inner integrals that
   missed their tolerance.** In `NIntegrate`, or in `.N()` of an `Integrate`
   whose integrand holds another integral, the inner integrals that met their
@@ -4959,6 +4960,12 @@
   outer quadrature then took its result as final, with an error far above its
   tolerance, and tried no other method. Now each inner integral must meet its
   own tolerance. (CE-1059)
+
+- **A predicate with side effects runs once per element under `Take`, `Drop`,
+  `Rest`, `Reverse`, `Most`, the rotations, `Insert`, `DeleteAt` and
+  `ReplaceAt`** when the view is assigned (CE-2896). With `keep` counting its
+  calls, `let v = take(filter(1..3, keep), 5)` now calls `keep` 3 times, not 15,
+  and `let v = reverse(filter(1..3, keep))` 3 times, not 54.
 
 ## 0.219.0 _2026-12-12_
 
@@ -5043,14 +5050,6 @@
   error ``Unknown type `g::Nope` ``. Previously the parameter had no type, and
   `f(1)` gave `1`. The same applies after `import all`, and in MathJSON to
   `["Apply", ["Function", "p", ["Typed", "p", "'nosuchtype'"]], 1]`.
-
-- **A call of a function whose return type does not exist is an error**
-  (CE-2898). After `import "./shapes.epsil" as g`, with
-  `function f(p) -> g::Nope { p }`, `f(1)` now gives the
-  `invalid-type-annotation` error ``Unknown type `g::Nope` ``. Previously the
-  return type was ignored, and `f(1)` gave `1`. The same applies after
-  `import all`, and in MathJSON to
-  `["Apply", ["Function", ["Typed", "p", "'nosuchtype'"], "p"], 1]`.
 
 ### Bug Fixes
 
@@ -5204,12 +5203,6 @@
   walked by a loop (CE-1128). With `keep` counting its calls,
   `let v = [i for i in filter(1..3, keep)]` now calls `keep` 3 times. Previously
   it called it 6 times, or 9 when no element passed.
-
-- **A predicate with side effects runs once per element under `Take`, `Drop`,
-  `Rest`, `Reverse`, `Most`, the rotations, `Insert`, `DeleteAt` and
-  `ReplaceAt`** when the view is assigned (CE-2896). With `keep` counting its
-  calls, `let v = take(filter(1..3, keep), 5)` now calls `keep` 3 times, not 15,
-  and `let v = reverse(filter(1..3, keep))` 3 times, not 54.
 
 - **An Epsil program that nests a list or a dictionary in itself many times no
   longer runs out of memory** (CE-2852). After `let t: list = [sinn(0), 0]` and
@@ -5807,6 +5800,12 @@
   pipe that the types do not decide, such as `xs |> f` with `xs` of no stated
   type, is not reported: it is decided when the program runs.
 
+- **Epsil: in the highlight.js mode, `\$` is the only escape in a LaTeX
+  formula.** The first letter of each LaTeX command, such as the `\f` of
+  `$\frac{1}{2}$`, was colored as an escape, and `$a \\$ + 1` ended at the `$`
+  after `\\`. The command now has the color of the formula, and the formula ends
+  where the Epsil parser ends it, as in VS Code.
+
 ## 0.217.1 _2026-12-11_
 
 ### New Features
@@ -5905,12 +5904,6 @@
   first line, so the next lines were colored as code and the closing `$` opened
   a new formula. The formula now ends at its closing `$`, as in the Epsil
   parser.
-
-- **Epsil: in the highlight.js mode, `\$` is the only escape in a LaTeX
-  formula.** The first letter of each LaTeX command, such as the `\f` of
-  `$\frac{1}{2}$`, was colored as an escape, and `$a \\$ + 1` ended at the `$`
-  after `\\`. The command now has the color of the formula, and the formula ends
-  where the Epsil parser ends it, as in VS Code.
 
 - **An oscillating integral to infinity whose first zero is close to the lower
   bound gets an accurate value.** `\int_1^\infty \frac{\sin(t-1.5)}{t}dt` was a
@@ -7094,6 +7087,23 @@
   extends no library definition. Without the option nothing changes (#678,
   contributed by [enumeratio](https://github.com/enumeratio)).
 
+- **`ce.withDerivativeBudget({ nodes, label }, fn)` limits the search for the
+  closed form of a derivative** (CE-1287). The search takes time in proportion
+  to the nodes it builds (measured on one machine: 0.1 s for 2,000 nodes, 0.4 s
+  for 8,500), and a closed form repays it only when it is evaluated often
+  enough. Inside the span, a differentiation that needs more nodes than the
+  budget has left declines: `D(…)` stays unevaluated, and a compilation to
+  JavaScript uses a numeric derivative. Nothing is thrown.
+  `ce.derivativeBudgetSpent` tells this decline from "no closed form", and
+  `ce.derivativeNodesLeft` gives what remains, so that
+  `nodes - ce.derivativeNodesLeft` in a span with a large budget is the budget
+  that a derivative needs. The budget is one total for the span, spans nest, and
+  the count is the same on every machine. A budget does not raise the engine's
+  own limit of 25,000 nodes for one differentiation. A decline that a budget
+  caused is not kept in a memo: the same derivative closes outside the span.
+  With a budget of 1,000 nodes, the derivative of `√(x + √(x + …))` of depth 12
+  (1,921 nodes) declines; with 2,000 it closes.
+
 ### Behavior Changes
 
 - **A function declared with a bounded type variable takes an argument whose
@@ -7288,23 +7298,6 @@
 ## 0.214.0 _2026-12-07_
 
 ### New Features
-
-- **`ce.withDerivativeBudget({ nodes, label }, fn)` limits the search for the
-  closed form of a derivative** (CE-1287). The search takes time in proportion
-  to the nodes it builds (measured on one machine: 0.1 s for 2,000 nodes, 0.4 s
-  for 8,500), and a closed form repays it only when it is evaluated often
-  enough. Inside the span, a differentiation that needs more nodes than the
-  budget has left declines: `D(…)` stays unevaluated, and a compilation to
-  JavaScript uses a numeric derivative. Nothing is thrown.
-  `ce.derivativeBudgetSpent` tells this decline from "no closed form", and
-  `ce.derivativeNodesLeft` gives what remains, so that
-  `nodes - ce.derivativeNodesLeft` in a span with a large budget is the budget
-  that a derivative needs. The budget is one total for the span, spans nest, and
-  the count is the same on every machine. A budget does not raise the engine's
-  own limit of 25,000 nodes for one differentiation. A decline that a budget
-  caused is not kept in a memo: the same derivative closes outside the span.
-  With a budget of 1,000 nodes, the derivative of `√(x + √(x + …))` of depth 12
-  (1,921 nodes) declines; with 2,000 it closes.
 
 - **`IsSame` compares the value of an operand wrapped in `Evaluate` or
   `ReleaseHold`** (CE-2438). `IsSame` compares its operands as written; an
@@ -7724,6 +7717,18 @@
   a `while`, or in a list literal, so the run does not report it a second time.
   Such a function is not defined, as before.
 
+- **In Epsil, a call of a hold function whose argument reads a variable of the
+  calling function in the operand of `Expand`, `Simplify`, `N` or another
+  operator that holds its operands is the new error
+  `held-argument-reads-caller-local`** (CE-2521). The result kept the name of
+  the variable. With `hold id(e) = e`,
+  `function f(p) { id(Expand(p*(x+1)^2)) }; f(2)` gave `p·x^2 + 2·p·x + p`; it
+  now gives this error, which names `p`. `function f(p) { id(Head(p + x)) }`
+  gives `Add` as before, but `id(id(Head(p + x)))` is the error too. Evaluate
+  the expression into a local first (`let e = Expand(p*(x+1)^2); id(e)`), or
+  give the variable as an argument of the hold function. A variable in the
+  operand of `Hold` is not this error.
+
 ## 0.213.0 _2026-12-06_
 
 ### Breaking Changes
@@ -8055,18 +8060,6 @@ host that compares the text must read the code instead.
   still `-2b`.
 
 ### Resolved Issues
-
-- **In Epsil, a call of a hold function whose argument reads a variable of the
-  calling function in the operand of `Expand`, `Simplify`, `N` or another
-  operator that holds its operands is the new error
-  `held-argument-reads-caller-local`** (CE-2521). The result kept the name of
-  the variable. With `hold id(e) = e`,
-  `function f(p) { id(Expand(p*(x+1)^2)) }; f(2)` gave `p·x^2 + 2·p·x + p`; it
-  now gives this error, which names `p`. `function f(p) { id(Head(p + x)) }`
-  gives `Add` as before, but `id(id(Head(p + x)))` is the error too. Evaluate
-  the expression into a local first (`let e = Expand(p*(x+1)^2); id(e)`), or
-  give the variable as an argument of the hold function. A variable in the
-  operand of `Hold` is not this error.
 
 - **Epsil: a missing closing bracket inside a block is one error, not two.** In
   `function f(x) { let y = (1 + x }` the unclosed `(` took the `}` of the block,
@@ -8511,6 +8504,26 @@ host that compares the text must read the code instead.
   as over an argument of type `unknown`; over an abstract collection of elements
   `E`, it is a list of the results for `E` or a tuple.
 
+- **In a function, a `let`, an assignment, a dictionary, a `Limit`, and a `D`,
+  `Series` or `Integrate` whose variable is not written, inside the held operand
+  of a nested call of a hold function, read the function's locals** (CE-2399).
+  The call stayed unevaluated:
+
+  ```
+  hold id(e) = e
+  function f(p) { id(id(do { let q = p; q * 3 })) }
+  f(2)  // was the call id(id(…)), now 6
+  ```
+
+  `function f(p) { id(id(Limit(p * x, x, 1))) }; f(2)` now gives `2`, and
+  `function f(p) { id(id(D(p * x^3))) }; f(2)` gives `6x²`. A variable that is
+  not written is the one that the same node chooses outside a nested call:
+  `function f(p) { id(id(Integrate(p * 3, Limits(Nothing, 0, 2)))) }; f(2)`
+  integrates in `p` and gives `6`; it gave `12`. The target of an assignment,
+  the key of a dictionary entry and the variable of a `Limit` stay names. An
+  `Integrate` with no limit, and a `Limit` with a `To` operand, still keep the
+  locals as names.
+
 ### Performance
 
 - **Code compiled with `to: 'interval-js'` runs faster when it is mostly
@@ -8765,6 +8778,12 @@ host that compares the text must read the code instead.
   `Limit(Function(y_1·y, y_1), 1)`, whose value is `y`, as in the canonical
   form.
 
+- BigDecimal powers with other fractional exponents round correctly near a
+  decimal midpoint (CE-2376). The logarithm and exponential are evaluated again
+  with more guard digits until the rounding is certain, and a power that is
+  exactly a midpoint rounds to even. For a 101-digit `x` whose power `x^0.3` is
+  1.245 + 2.7·10⁻⁴⁶, `x.pow(0.3, 3)` was `1.24`; it is now `1.25`.
+
 ### Performance
 
 - **A compiled definite integral of a user function, or of an integrand with
@@ -8961,26 +8980,6 @@ host that compares the text must read the code instead.
   `hold id(e) = e; function f(p) { id(id(D(p * x^2, x))) }; f(5)` gave
   `id(id(D(5x², x)))` and now gives `10x`. A name that a statement of the block
   declares or assigns, and the variable of the `D`, stay names.
-
-- **In a function, a `let`, an assignment, a dictionary, a `Limit`, and a `D`,
-  `Series` or `Integrate` whose variable is not written, inside the held operand
-  of a nested call of a hold function, read the function's locals** (CE-2399).
-  The call stayed unevaluated:
-
-  ```
-  hold id(e) = e
-  function f(p) { id(id(do { let q = p; q * 3 })) }
-  f(2)  // was the call id(id(…)), now 6
-  ```
-
-  `function f(p) { id(id(Limit(p * x, x, 1))) }; f(2)` now gives `2`, and
-  `function f(p) { id(id(D(p * x^3))) }; f(2)` gives `6x²`. A variable that is
-  not written is the one that the same node chooses outside a nested call:
-  `function f(p) { id(id(Integrate(p * 3, Limits(Nothing, 0, 2)))) }; f(2)`
-  integrates in `p` and gives `6`; it gave `12`. The target of an assignment,
-  the key of a dictionary entry and the variable of a `Limit` stay names. An
-  `Integrate` with no limit, and a `Limit` with a `To` operand, still keep the
-  locals as names.
 
 - **`subs()` no longer changes the variable of a non-canonical limit, numeric
   derivative or integral that writes no variable** (CE-2274). The raw
@@ -9260,12 +9259,6 @@ host that compares the text must read the code instead.
 
 - BigDecimal powers with a bounded half-integer exponent and coefficient now use
   an integer square root and round decimal midpoints to even.
-
-- BigDecimal powers with other fractional exponents round correctly near a
-  decimal midpoint (CE-2376). The logarithm and exponential are evaluated again
-  with more guard digits until the rounding is certain, and a power that is
-  exactly a midpoint rounds to even. For a 101-digit `x` whose power `x^0.3` is
-  1.245 + 2.7·10⁻⁴⁶, `x.pow(0.3, 3)` was `1.24`; it is now `1.25`.
 
 - High-precision Hurwitz zeta retains correction terms when the distance from
   the order to an integer is too small for a JavaScript number. At 350 digits,
