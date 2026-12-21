@@ -2636,8 +2636,7 @@ function enclosureMembership(
     const pure = expression.ops.every((op) => isTransitivelyPure(op));
     const [v, s] = expression.ops;
     if (pure || readsNoVariable(v)) value = exactValue(value, v, true);
-    const exact =
-      pure || readsNoVariable(s) ? exactValue(set, s, true) : set;
+    const exact = pure || readsNoVariable(s) ? exactValue(set, s, true) : set;
     if (isEnclosure(exact)) set = exact;
   }
   return enclosureContains(value, set);

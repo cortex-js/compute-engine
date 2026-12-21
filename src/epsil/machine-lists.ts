@@ -210,7 +210,12 @@ function sort(xs: Sequence, order?: Callback): Sequence {
 }
 
 export function list(value: unknown): value is unknown[] {
-  return Array.isArray(value) && !('_tuple' in value) && !('_array' in value) && !('_set' in value);
+  return (
+    Array.isArray(value) &&
+    !('_tuple' in value) &&
+    !('_array' in value) &&
+    !('_set' in value)
+  );
 }
 
 /** Lift one axis at a time. The operation decides whether a pair of
@@ -310,8 +315,14 @@ export const machineLists = {
       _cellType: { value: type },
     }),
   Swap(a: unknown[], b: unknown[]) {
-    if (!('_array' in a && '_array' in b && '_cellType' in a && '_cellType' in b &&
-        a._cellType === b._cellType)) throw new TypeError('Expected matching arrays.');
+    if (!(
+      '_array' in a &&
+      '_array' in b &&
+      '_cellType' in a &&
+      '_cellType' in b &&
+      a._cellType === b._cellType
+    ))
+      throw new TypeError('Expected matching arrays.');
     // Keep references to both array objects live, including through fields.
     const n = a.length;
     const m = b.length;
@@ -341,7 +352,11 @@ export const machineLists = {
     if (!isOrdering(order)) throw new TypeError('Expected an ordering.');
     const values = elements(xs);
     if (!values.length) return [];
-    return sortBy(range(1, values.length), (i) => order.key(values[Number(i) - 1]), order.descending);
+    return sortBy(
+      range(1, values.length),
+      (i) => order.key(values[Number(i) - 1]),
+      order.descending
+    );
   },
   Sort: sort,
   Map: (fn: Callback, ...xs: Sequence[]) =>
@@ -365,7 +380,8 @@ export const machineLists = {
       elements(xs).filter((x) => fn(x) === true)
     ),
   iterate(fn: Callback, initial: unknown, count: number) {
-    if (!Number.isSafeInteger(count) || count < 0) throw new RangeError('Expected a finite count.');
+    if (!Number.isSafeInteger(count) || count < 0)
+      throw new RangeError('Expected a finite count.');
     let acc = initial;
     return Array.from({ length: count }, (_, i) => {
       acc = fn.length === 1 ? fn(acc) : fn(i + 1, acc);

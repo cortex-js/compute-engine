@@ -1196,7 +1196,10 @@ function getCoveredMinterms(term: QMTerm): number[] {
  * a smaller one. The search has a budget of nodes; past it, the best cover
  * found so far stays, which is never larger than the greedy one.
  */
-export function findMinimalCover(primes: QMTerm[], termsTocover: number[]): QMTerm[] {
+export function findMinimalCover(
+  primes: QMTerm[],
+  termsTocover: number[]
+): QMTerm[] {
   const uncovered = new Set(termsTocover);
   const cover: QMTerm[] = [];
 

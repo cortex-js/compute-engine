@@ -940,7 +940,9 @@ export function matchLowering(
             // constructVariant checks. Verify after lowering that the
             // host could not supply a variant of its own.
             numberField ??= q;
-            field = variantLayout(e.engine, type.variant!, tag, true)?.operands[k];
+            field = variantLayout(e.engine, type.variant!, tag, true)?.operands[
+              k
+            ];
           }
           if (!field) decline(q, 'a pattern field without a settled type');
           visit(q, field, () => {

@@ -253,11 +253,16 @@ function compileUnit(
     if (!diagnostics.some((d) => d.severity === 'error'))
       staticDiagnostics(ce, ast, source, diagnostics, {
         effects,
-        onProgram: structured && !cell && !checkpoints
-          ? (program, order) => {
-              machine = lowerMachineProgram(ce, names, verifyMachinePlan(sites, ast, program, order));
-            }
-          : undefined,
+        onProgram:
+          structured && !cell && !checkpoints
+            ? (program, order) => {
+                machine = lowerMachineProgram(
+                  ce,
+                  names,
+                  verifyMachinePlan(sites, ast, program, order)
+                );
+              }
+            : undefined,
       });
     const error = diagnostics.find((d) => d.severity === 'error');
     if (error)

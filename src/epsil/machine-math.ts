@@ -115,15 +115,31 @@ export const mathHeads = new Set([...UNARY, ...BINARY]);
 /** Both structured slices and broadcast kernels must be closed over
  * their scalar inputs. No callbacks or hidden host dependencies. */
 export function scalarCode(expr: Expression, vars: Record<string, string>) {
-  const options: SliceOptions = { target: 'javascript', constantFold: false, vars };
+  const options: SliceOptions = {
+    target: 'javascript',
+    constantFold: false,
+    vars,
+  };
   const ir = sliceProgram(expr, options);
   const entry = entryOf(ir);
   const [output] = entry.results;
-  if (entry.results.length !== 1 || output.shape.length ||
-      !['real', 'integer'].includes(output.lane) || ir.hosts?.length)
+  if (
+    entry.results.length !== 1 ||
+    output.shape.length ||
+    !['real', 'integer'].includes(output.lane) ||
+    ir.hosts?.length
+  )
     return undefined;
   const { rows, syntax } = tables(options, ir);
-  return printJavaScript(ir, rows, undefined, syntax, undefined, undefined, true);
+  return printJavaScript(
+    ir,
+    rows,
+    undefined,
+    syntax,
+    undefined,
+    undefined,
+    true
+  );
 }
 
 /** Prepare scalar kernels on a fresh machine engine before user declarations.
@@ -146,9 +162,15 @@ export function machineMath(
       const params = names.slice(0, arity);
       const vars = Object.fromEntries(params.map((name) => [name, name]));
       for (const head of heads) {
-        if (required && !required.has(head) && !required.has(head + '/' + arity)) continue;
+        if (
+          required &&
+          !required.has(head) &&
+          !required.has(head + '/' + arity)
+        )
+          continue;
         const printed = scalarCode(ce.box([head, ...params]), vars);
-        if (!printed) throw new TypeError(`Expected a scalar kernel for ${head}.`);
+        if (!printed)
+          throw new TypeError(`Expected a scalar kernel for ${head}.`);
         const { code, preambleOnce } = printed;
         const scalar = twoStageRunner(
           sys,

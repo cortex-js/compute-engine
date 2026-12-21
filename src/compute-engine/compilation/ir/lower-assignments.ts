@@ -243,7 +243,11 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     binding.v = x;
   };
 
-  const checkRowLane = (e: Fn, rows: NonNullable<Binding['rows']>, elements: Lane) => {
+  const checkRowLane = (
+    e: Fn,
+    rows: NonNullable<Binding['rows']>,
+    elements: Lane
+  ) => {
     if (rows.lane === 'integer' && elements === 'real') {
       if (rows.declared)
         decline(e, 'a real row written to a declared table of integers');
@@ -269,7 +273,11 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   };
 
   const storeCell = (
-    e: Fn, binding: Binding, row: Expression, column: Expression, rhs: Expression
+    e: Fn,
+    binding: Binding,
+    row: Expression,
+    column: Expression,
+    rhs: Expression
   ) => {
     const l = binding.v;
     const i = rowIndex(e, l, row);
@@ -1345,7 +1353,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   const inPlace = (x: Expression, name: string, matrix = false): Misuse => {
     if (isSymbol(x)) return undefined;
     const all = (ys: readonly Expression[]) =>
-      ys.reduce<Misuse>((m, y) => worse(m, inPlace(y, name, matrix)), undefined);
+      ys.reduce<Misuse>(
+        (m, y) => worse(m, inPlace(y, name, matrix)),
+        undefined
+      );
     if (isDictionary(x)) return all(x.values);
     if (!isFunction(x)) return undefined;
     const own = (y: Expression | undefined) => isSymbol(y, name);
@@ -1355,7 +1366,9 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         // it in the index is not seen by the read.
         if (matrix && own(x.op1)) {
           const indices = x.ops.slice(1);
-          return indices.some((i) => writesList(i, name)) ? 'write' : all(indices);
+          return indices.some((i) => writesList(i, name))
+            ? 'write'
+            : all(indices);
         }
         if (x.nops === 2 && own(x.ops[0]))
           return writesList(x.ops[1], name) ? 'write' : inPlace(x.ops[1], name);
@@ -1366,7 +1379,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         if (isFunction(t, 'At') && own(t.ops[0])) {
           // Both read the list before the value. Reject a write to it
           // there or in the index, as for ReplaceAt below.
-          if (t.nops !== (matrix ? 3 : 2) || (matrix && x.operator !== 'Assign'))
+          if (
+            t.nops !== (matrix ? 3 : 2) ||
+            (matrix && x.operator !== 'Assign')
+          )
             return 'write';
           const ys = [...t.ops.slice(1), ...x.ops.slice(1)];
           return ys.some((y) => writesList(y, name)) ? 'write' : all(ys);
@@ -1383,7 +1399,8 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
           return r.ops.slice(1).some((y) => writesList(y, name))
             ? 'write'
             : all(r.ops.slice(1));
-        if (matrix && isFunction(t, 'Tuple') && mentions(t, name)) return 'write';
+        if (matrix && isFunction(t, 'Tuple') && mentions(t, name))
+          return 'write';
         if (own(t) || (isFunction(t, 'Tuple') && t.ops.some(own)))
           return 'write';
         break;

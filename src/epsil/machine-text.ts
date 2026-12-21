@@ -58,7 +58,8 @@ type Match = ReturnType<ReturnType<typeof records>>;
 // Condition inputs at this boundary just as the JavaScript string lane does.
 export const machineText = {
   Utf8: (s: string) => Array.from(new TextEncoder().encode(text.ct(s))),
-  UnicodeScalars: (s: string) => Array.from(text.ct(s), (c) => c.codePointAt(0)),
+  UnicodeScalars: (s: string) =>
+    Array.from(text.ct(s), (c) => c.codePointAt(0)),
   DigitsFrom: (s: string, base = 10) => text.tnumfromb(text.ct(s), base),
   Characters: (s: string) => text.tchars(text.ct(s)),
   ToUpperCase: (s: string) => text.tupper(text.ct(s)),

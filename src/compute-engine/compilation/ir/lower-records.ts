@@ -297,15 +297,19 @@ export function recordLowering(
       );
     // A positional result can carry a matrix as numeric rows, just as a
     // dictionary does. No length of the callee appears in the field type.
-    const tuple = javascript && isFunction(e, 'Tuple') && !nominal && !fields.length;
+    const tuple =
+      javascript && isFunction(e, 'Tuple') && !nominal && !fields.length;
     if (tuple)
-      values = values.map((v) => cx.freeMatrix(v) ? cx.rowsOfMatrix(v) : v);
+      values = values.map((v) => (cx.freeMatrix(v) ? cx.rowsOfMatrix(v) : v));
     const types = values.map((v, k): FieldType => {
       const place = `${nominal?.nominal === undefined ? 'record' : keyName(nominal.nominal)}.${k}`;
       const t = fields[k] ?? type(v);
       if (
         t.lane === 'rows' &&
-        !((tuple || (javascript && head === 'Dictionary')) && cx.rowsElements.has(v))
+        !(
+          (tuple || (javascript && head === 'Dictionary')) &&
+          cx.rowsElements.has(v)
+        )
       )
         decline(e, 'a record with a field of lists of rows of two lengths');
       const shape: FieldLength[] = t.shape.map((n) =>
@@ -348,7 +352,10 @@ export function recordLowering(
     });
     parts.set(v, values);
     if (tuple && values.some((x) => cx.rowWidths.has(x)))
-      uniformFields.set(v, values.map((x) => cx.rowWidths.has(x)));
+      uniformFields.set(
+        v,
+        values.map((x) => cx.rowWidths.has(x))
+      );
     cx.listed.set(
       v,
       values.map((x) => listedOf(cx, x))

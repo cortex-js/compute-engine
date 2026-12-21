@@ -1,7 +1,12 @@
 import type { ComputeEngine, Expression } from '../compute-engine.js';
 import { Decline } from '../compute-engine/compilation/ir/index.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
-import { machineValue, operands, operator, symbol } from '../math-json/utils.js';
+import {
+  machineValue,
+  operands,
+  operator,
+  symbol,
+} from '../math-json/utils.js';
 import type { verifyMachinePlan } from './machine-plan.js';
 import { scalarCode } from './machine-math.js';
 
@@ -24,7 +29,9 @@ export function numericalSlice(
   const locals = new Set<number>();
   let operations = 0;
   const skip = Symbol();
-  const refuse = (): never => { throw skip; };
+  const refuse = (): never => {
+    throw skip;
+  };
   const binding = (n: Node) => plan.references.get(n) ?? refuse();
   const name = (index: number) => 'epsilSlot' + index;
   const local = (n: Node) => {
@@ -48,8 +55,13 @@ export function numericalSlice(
       return name(i);
     }
     const args = operands(n);
-    if (env.has(plan.key(n, op)) ||
-        !(unary.has(op) && args.length === 1 || binary.has(op) && args.length === 2))
+    if (
+      env.has(plan.key(n, op)) ||
+      !(
+        (unary.has(op) && args.length === 1) ||
+        (binary.has(op) && args.length === 2)
+      )
+    )
       refuse();
     if (op === 'N') return value(args[0]);
     operations++;
@@ -61,7 +73,10 @@ export function numericalSlice(
     const args = operands(n);
     if (env.has(plan.key(n, op))) refuse();
     if (op === 'And' && args.length === 2) return [op, ...args.map(condition)];
-    if (args.length !== 2 || !['Less', 'Greater', 'LessEqual', 'GreaterEqual'].includes(op))
+    if (
+      args.length !== 2 ||
+      !['Less', 'Greater', 'LessEqual', 'GreaterEqual'].includes(op)
+    )
       refuse();
     return [op, ...args.map(value)];
   }
@@ -80,7 +95,8 @@ export function numericalSlice(
     if (operator(n) === 'Declare') {
       if (rest.length || !symbol(a) || operator(b) !== 'Dictionary') refuse();
       const attrs = operands(b);
-      if (attrs.length !== 1 || symbol(operands(attrs[0])[0]) !== 'value') refuse();
+      if (attrs.length !== 1 || symbol(operands(attrs[0])[0]) !== 'value')
+        refuse();
       const rhs = value(operands(attrs[0])[1]);
       const index = binding(a);
       if (locals.has(index)) refuse();
@@ -91,20 +107,41 @@ export function numericalSlice(
     if (!b) {
       // The parser spells while as an initial guarded break.
       const [guard, body, ...tail] = operands(a);
-      if (operator(a) !== 'Block' || tail.length || !guard || !body ||
-          operator(guard) !== 'If' || operands(guard).length !== 2) refuse();
+      if (
+        operator(a) !== 'Block' ||
+        tail.length ||
+        !guard ||
+        !body ||
+        operator(guard) !== 'If' ||
+        operands(guard).length !== 2
+      )
+        refuse();
       const [test, stop] = operands(guard);
-      if (operator(test) !== 'Not' || operands(test).length !== 1 ||
-          operator(stop) !== 'Break' || operands(stop).length) refuse();
+      if (
+        operator(test) !== 'Not' ||
+        operands(test).length !== 1 ||
+        operator(stop) !== 'Break' ||
+        operands(stop).length
+      )
+        refuse();
       const check = condition(operands(test)[0]);
-      return ['Loop', ['Block', ['If', ['Not', check], ['Break']], update(body)]];
+      return [
+        'Loop',
+        ['Block', ['If', ['Not', check], ['Break']], update(body)],
+      ];
     }
     if (rest.length || operator(b) !== 'Element') refuse();
     const [variable, domain, ...guards] = operands(b);
-    if (guards.length || operator(domain) !== 'Range' || !symbol(variable)) refuse();
+    if (guards.length || operator(domain) !== 'Range' || !symbol(variable))
+      refuse();
     const bounds = operands(domain).map((x) => machineValue(x) ?? refuse());
-    if (bounds.length !== 3 || !bounds.every(Number.isSafeInteger) ||
-        bounds[2] !== 1 || bounds[0] > bounds[1] || bounds[1] - bounds[0] >= 2 ** 32 - 1)
+    if (
+      bounds.length !== 3 ||
+      !bounds.every(Number.isSafeInteger) ||
+      bounds[2] !== 1 ||
+      bounds[0] > bounds[1] ||
+      bounds[1] - bounds[0] >= 2 ** 32 - 1
+    )
       refuse();
     const index = binding(variable);
     if (locals.has(index) || plan.bindings[index].mutable) refuse();
@@ -117,14 +154,21 @@ export function numericalSlice(
 
   try {
     const nodes = operands(root);
-    const tree: Node = head === 'Block'
-      ? ['Block', ...nodes.slice(0, -1).map(step), value(nodes.at(-1) ?? refuse())]
-      : value(root);
-    if (operations < 2 || !inputs.size && !locals.size) return;
+    const tree: Node =
+      head === 'Block'
+        ? [
+            'Block',
+            ...nodes.slice(0, -1).map(step),
+            value(nodes.at(-1) ?? refuse()),
+          ]
+        : value(root);
+    if (operations < 2 || (!inputs.size && !locals.size)) return;
     const ce = engine();
     function box(n: Node): Expression {
       const op = operator(n);
-      return op ? ce.function(op, operands(n).map(box), { form: 'raw' }) : ce.box(n);
+      return op
+        ? ce.function(op, operands(n).map(box), { form: 'raw' })
+        : ce.box(n);
     }
     ce.pushScope();
     try {

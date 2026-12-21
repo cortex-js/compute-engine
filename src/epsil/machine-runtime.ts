@@ -2,20 +2,27 @@ import { Proposition } from '../compute-engine/symbolic/logic-utils.js';
 import { machineLogic } from './machine-logic.js';
 import { machineSets } from './machine-sets.js';
 import { rowOperations } from './machine-tensors.js';
-import { REAL_FUNCTIONS, SYS_HELPERS } from '../compute-engine/compilation/javascript-runtime.js';
+import {
+  REAL_FUNCTIONS,
+  SYS_HELPERS,
+} from '../compute-engine/compilation/javascript-runtime.js';
 import { mean } from '../compute-engine/numerics/statistics.js';
 import { ComputeEngine } from '../compute-engine.js';
 import { chiSquareCumulative } from '../compute-engine/numerics/densities.js';
 import { machineText } from './machine-text.js';
 import {
-  type UnitExpression, cancelUnitFactors, flattenUnitFactors, unitExpressionFromFactors,
+  type UnitExpression,
+  cancelUnitFactors,
+  flattenUnitFactors,
+  unitExpressionFromFactors,
   convertCompoundUnit,
   getExpressionScale,
   parseUnitDSL,
 } from '../compute-engine/numerics/unit-data.js';
 import { machineMath } from './machine-math.js';
 import {
-  assignAt, elements,
+  assignAt,
+  elements,
   list,
   thread,
   machineGrouping,
@@ -51,8 +58,12 @@ function equal(a: unknown, b: unknown): boolean {
   )
     return false;
   if (Array.isArray(a) && Array.isArray(b) && ('_set' in a || '_set' in b))
-    return '_set' in a && '_set' in b && a.length === b.length &&
-      a.every(x=>b.some(y=>equal(x,y)));
+    return (
+      '_set' in a &&
+      '_set' in b &&
+      a.length === b.length &&
+      a.every((x) => b.some((y) => equal(x, y)))
+    );
   const keys = Object.keys(a);
   return (
     keys.length === Object.keys(b).length &&
@@ -64,10 +75,17 @@ function equal(a: unknown, b: unknown): boolean {
 
 // Pattern pins, captures and grouping always compare whole values.
 // Language equality maps only a list paired with a scalar.
-function comparison(test: (a: unknown, b: unknown) => boolean, equality = false) {
+function comparison(
+  test: (a: unknown, b: unknown) => boolean,
+  equality = false
+) {
   function apply(a: unknown, b: unknown): unknown {
-    const whole = equality && typeof a === 'object' && a !== null &&
-      typeof b === 'object' && b !== null &&
+    const whole =
+      equality &&
+      typeof a === 'object' &&
+      a !== null &&
+      typeof b === 'object' &&
+      b !== null &&
       !(a instanceof Quantity || b instanceof Quantity);
     if (!whole && (list(a) || list(b))) return thread(apply, a, b);
     return test(a, b);
@@ -89,7 +107,7 @@ function condition(value: unknown) {
 }
 
 function negate(value: unknown): unknown {
-  if (value instanceof Proposition) return new Proposition('Not',[value]);
+  if (value instanceof Proposition) return new Proposition('Not', [value]);
   return list(value) ? value.map(negate) : !condition(value);
 }
 
@@ -263,16 +281,29 @@ export function machineRuntime(
     ...machineText,
     ...machineGrouping(equal),
     ...rowOperations,
-    ZeroMatrix: (m: number, n = m) => Array.from({ length: m }, () => Array(n).fill(0)),
+    ZeroMatrix: (m: number, n = m) =>
+      Array.from({ length: m }, () => Array(n).fill(0)),
     GraphemeClusters: machineText.Characters,
     Partition(xs: string | unknown[], size: number, step?: number) {
       const items = elements(xs);
       if (!Number.isSafeInteger(size) || !Number.isSafeInteger(step ?? 1))
         throw new TypeError('Expected integer window parameters.');
       const n = SYS_HELPERS.partitionSize(size);
-      const rows = step === undefined ? SYS_HELPERS.partition(items, n) :
-        Array.from({ length: Math.max(0, 1 + Math.floor((items.length - n) /
-          SYS_HELPERS.partitionSize(step))) }, (_, i) => items.slice(i * step, i * step + n));
+      const rows =
+        step === undefined
+          ? SYS_HELPERS.partition(items, n)
+          : Array.from(
+              {
+                length: Math.max(
+                  0,
+                  1 +
+                    Math.floor(
+                      (items.length - n) / SYS_HELPERS.partitionSize(step)
+                    )
+                ),
+              },
+              (_, i) => items.slice(i * step, i * step + n)
+            );
       return typeof xs === 'string' ? rows.map((row) => row.join('')) : rows;
     },
     BitXor: bitFold(REAL_FUNCTIONS.bitxor),
@@ -286,7 +317,10 @@ export function machineRuntime(
     BitRotateLeft: (x: unknown, k: unknown, width: number) =>
       binary((n, shift) => REAL_FUNCTIONS.bitrotateleft(n, shift, width))(x, k),
     BitRotateRight: (x: unknown, k: unknown, width: number) =>
-      binary((n, shift) => REAL_FUNCTIONS.bitrotateright(n, shift, width))(x, k),
+      binary((n, shift) => REAL_FUNCTIONS.bitrotateright(n, shift, width))(
+        x,
+        k
+      ),
     NthPrime: unary(REAL_FUNCTIONS.nthprime),
     ModularInverse: binary(REAL_FUNCTIONS.modularinverse),
     FromDigits: (digits: number[], base = 10) =>
@@ -303,7 +337,8 @@ export function machineRuntime(
     BinCounts(data: number[], bins: number | number[]) {
       if (typeof bins === 'number' && !Number.isSafeInteger(bins))
         throw new RangeError('Expected an integer bin count.');
-      const edges = typeof bins === 'number' ? SYS_HELPERS.binEdges(data, bins)[0] : bins;
+      const edges =
+        typeof bins === 'number' ? SYS_HELPERS.binEdges(data, bins)[0] : bins;
       return SYS_HELPERS.binCounts(data, edges)[0];
     },
     ChiSquareDistribution: (df: number) => (x: number) =>
@@ -312,7 +347,10 @@ export function machineRuntime(
     _ScalarIndex: (x: number) => x,
     StringMatch: (...args: Parameters<typeof machineText.StringMatch>) =>
       machineText.StringMatch(...args) ?? null,
-    DeleteAt(xs: string | unknown[] | Record<string, unknown>, key: number | string) {
+    DeleteAt(
+      xs: string | unknown[] | Record<string, unknown>,
+      key: number | string
+    ) {
       if (typeof xs === 'string' || Array.isArray(xs)) {
         if (typeof key !== 'number') throw new TypeError('Expected an index.');
         return machineLists.DeleteAt(xs, key);
@@ -364,7 +402,9 @@ export function machineRuntime(
       ),
     IsError: (x: unknown) => x instanceof Error,
     residue: (x: number, y: number, z: number, m: number) =>
-      m >= 1 && m <= 2 ** 32 && Number.isInteger(Math.log2(m)) &&
+      m >= 1 &&
+      m <= 2 ** 32 &&
+      Number.isInteger(Math.log2(m)) &&
       [x, y, z].every(Number.isSafeInteger)
         ? ((Math.imul(x, y) + (z | 0)) >>> 0) % m
         : math.Mod(math.Add(math.Multiply(x, y), z), m),
@@ -427,31 +467,61 @@ export function machineRuntime(
     Multiply(...args: unknown[]) {
       return args.reduce((x, y) => {
         if (x instanceof Quantity && y instanceof Quantity)
-          return measured(x.value * y.value, ['Multiply', unitOf(x.unit), unitOf(y.unit)]);
-        if (x instanceof Quantity && typeof y === 'number') return new Quantity(x.value * y, x.unit);
-        if (y instanceof Quantity && typeof x === 'number') return new Quantity(x * y.value, y.unit);
+          return measured(x.value * y.value, [
+            'Multiply',
+            unitOf(x.unit),
+            unitOf(y.unit),
+          ]);
+        if (x instanceof Quantity && typeof y === 'number')
+          return new Quantity(x.value * y, x.unit);
+        if (y instanceof Quantity && typeof x === 'number')
+          return new Quantity(x * y.value, y.unit);
         return math.Multiply(x, y);
       });
     },
-    Power: (x: unknown, y: number) => x instanceof Quantity
-      ? measured(x.value ** y, ['Power', unitOf(x.unit), y]) : math.Power(x, y),
-    Sqrt: (x: unknown) => x instanceof Quantity
-      ? measured(Math.sqrt(x.value), ['Power', unitOf(x.unit), 0.5]) : math.Sqrt(x),
+    Power: (x: unknown, y: number) =>
+      x instanceof Quantity
+        ? measured(x.value ** y, ['Power', unitOf(x.unit), y])
+        : math.Power(x, y),
+    Sqrt: (x: unknown) =>
+      x instanceof Quantity
+        ? measured(Math.sqrt(x.value), ['Power', unitOf(x.unit), 0.5])
+        : math.Sqrt(x),
     Divide: (x: unknown, y: unknown) =>
       x instanceof Quantity && y instanceof Quantity
-        ? measured(x.value / y.value, ['Divide', unitOf(x.unit), unitOf(y.unit)])
+        ? measured(x.value / y.value, [
+            'Divide',
+            unitOf(x.unit),
+            unitOf(y.unit),
+          ])
         : math.Divide(x, y),
     Element: (x: unknown, xs: unknown[] | string) =>
       typeof xs === 'string'
         ? machineText.Characters(xs).includes(String(x))
         : xs.some(matches(x)),
-    record(name: string, fields: string[], args: unknown[], make: (...a: unknown[])=>unknown) {
-      const whole = args.length === 1 && typeof args[0]==='object' && args[0] &&
-        fields.every(k=>Object.hasOwn(args[0] as object,k));
-      const obj=whole ? args[0] : make(...args);
-      if (!obj || typeof obj!=='object' || !fields.every(k=>Object.hasOwn(obj,k)))
-        throw new TypeError('Invalid record '+name);
-      return construct('record',name,fields)(...fields.map(k=>Reflect.get(obj,k)));
+    record(
+      name: string,
+      fields: string[],
+      args: unknown[],
+      make: (...a: unknown[]) => unknown
+    ) {
+      const whole =
+        args.length === 1 &&
+        typeof args[0] === 'object' &&
+        args[0] &&
+        fields.every((k) => Object.hasOwn(args[0] as object, k));
+      const obj = whole ? args[0] : make(...args);
+      if (
+        !obj ||
+        typeof obj !== 'object' ||
+        !fields.every((k) => Object.hasOwn(obj, k))
+      )
+        throw new TypeError('Invalid record ' + name);
+      return construct(
+        'record',
+        name,
+        fields
+      )(...fields.map((k) => Reflect.get(obj, k)));
     },
     construct,
     named,

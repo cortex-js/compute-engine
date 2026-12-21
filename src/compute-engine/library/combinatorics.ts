@@ -1851,7 +1851,10 @@ function* permutationsIterator(
 }
 
 /** Finite arrangements in source order. The caller validates 0 < k <= n. */
-export function* permutationRows<T>(all: readonly T[], k: number): Generator<T[]> {
+export function* permutationRows<T>(
+  all: readonly T[],
+  k: number
+): Generator<T[]> {
   const n = all.length;
   const used: boolean[] = new Array(n).fill(false);
   // `idx[p]` is the index of the element at position `p`, or -1 when no
@@ -1871,8 +1874,7 @@ export function* permutationRows<T>(all: readonly T[], k: number): Generator<T[]
     }
     idx[p] = j;
     used[j] = true;
-    if (p === k - 1)
-      yield idx.map((i) => all[i]);
+    if (p === k - 1) yield idx.map((i) => all[i]);
     else p += 1;
   }
 }
@@ -1918,7 +1920,10 @@ function* combinationsIterator(
 }
 
 /** Finite arrangements in source order. The caller validates 0 < k <= n. */
-export function* combinationRows<T>(all: readonly T[], k: number): Generator<T[]> {
+export function* combinationRows<T>(
+  all: readonly T[],
+  k: number
+): Generator<T[]> {
   const n = all.length;
   const idx = Array.from({ length: k }, (_, i) => i);
   while (true) {

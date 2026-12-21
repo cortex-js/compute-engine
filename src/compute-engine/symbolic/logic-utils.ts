@@ -977,13 +977,13 @@ function formulaTable(
     if (typeof e === 'boolean') return e ? allTrue : allFalse;
     if (e instanceof Proposition) {
       if (e.name !== undefined) return columns.get(e.name);
-      if (!CONNECTIVES.some(c => c === e.operator)) return undefined;
+      if (!CONNECTIVES.some((c) => c === e.operator)) return undefined;
     } else {
       const name = sym(e);
       if (name === 'True') return allTrue;
       if (name === 'False') return allFalse;
       if (isSymbol(e)) return columns.get(e.symbol);
-      if (!isFunction(e) || !CONNECTIVES.some(c => isLibraryOperator(e,c)))
+      if (!isFunction(e) || !CONNECTIVES.some((c) => isLibraryOperator(e, c)))
         return undefined;
       checkDeadlineEvery(e.engine._deadlineFrame, 0xff);
     }
