@@ -521,7 +521,8 @@ describe('EPSIL EFFECTS — end to end through the engine', () => {
         'g(3)',
       ].join('\n')
     );
-    expect(diagnostics.map((d) => d.message[0])).toEqual(['runtime-error']);
+    // The static check reports the refused definition (CE-3782).
+    expect(diagnostics.map((d) => d.message[0])).toEqual(['static-type-error']);
     expect(String(diagnostics[0].message[1])).toBe(
       '`g` changes a variable outside it or makes an assumption: declare the `scope` effect, `function g(…) scope { … }`'
     );
@@ -540,9 +541,9 @@ describe('EPSIL EFFECTS — end to end through the engine', () => {
     expect(value.toString()).toBe('[f(1),f(2)]');
     expect(diagnostics.map((d) => d.message.map(String))).toEqual([
       [
-        'runtime-error',
+        'static-type-error',
         '`f` changes a variable outside it or makes an assumption: declare the `scope` effect, `function f(…) scope { … }`',
-        '',
+        'function f(x) {a := 2; x}',
         'scope-not-declared',
       ],
     ]);
@@ -587,13 +588,13 @@ describe('EPSIL EFFECTS — end to end through the engine', () => {
     expect(ce.box(['g', 1]).evaluate().toString()).toBe('100');
   });
 
-  test('a violated contract in a non-final statement is a `runtime-error` diagnostic', () => {
+  test('a violated contract in a non-final statement is a static diagnostic', () => {
     const ce = new ComputeEngine();
     const { diagnostics } = executeEpsil(
       ce,
       'function bad() pure -> integer {Random(Range(1, 6))}\n1 + 1'
     );
-    expect(diagnostics.map((d) => d.message[0])).toEqual(['runtime-error']);
+    expect(diagnostics.map((d) => d.message[0])).toEqual(['static-type-error']);
     expect(String(diagnostics[0].message[1])).toContain('expected `');
   });
 });

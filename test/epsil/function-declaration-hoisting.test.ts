@@ -198,7 +198,7 @@ describe('THE BINDINGS OF EARLIER STATEMENTS ARE KEPT', () => {
       'let t = 0\nfunction g(k) { t = k + 1; t }\n[g(1), t]'
     );
     expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]).toContain('runtime-error');
+    expect(diagnostics[0]).toContain('static-type-error');
     expect(diagnostics[0]).toContain(SCOPE_ERROR);
   });
 
@@ -554,8 +554,7 @@ describe('PROGRAM CANONICAL ORDER AND VALUE DECLARATIONS', () => {
       'let v = {I: 1}\nlet a = String(g(3))\nfunction g(k) { v["I"] + k }\na';
     expect(epsil(probed)).toEqual({ value: '4', diagnostics: [] });
     expect(blockErrors(probed)).toContain('read-before-declaration');
-    const src =
-      'let v = {I: 1}\nlet a = g(3)\nfunction g(k) { v["I"] + k }\na';
+    const src = 'let v = {I: 1}\nlet a = g(3)\nfunction g(k) { v["I"] + k }\na';
     expect(epsil(src)).toEqual({ value: 4, diagnostics: [] });
     expect(blockErrors(src)).toContain('read-before-declaration');
   });

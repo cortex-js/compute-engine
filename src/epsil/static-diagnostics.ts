@@ -148,6 +148,7 @@ import {
   bodyReadBeforeInstall,
   canonInstallSkipped,
   clauseSignatureOf,
+  effectContractRefusal,
   sameParameterDomain,
 } from '../compute-engine/clause-identity.js';
 import { signatureNotes, swappedArgument } from './signature-notes.js';
@@ -306,6 +307,14 @@ const CANONICALIZATION_ERROR_CODES = new Set([
   // the canonical handler of `Module` (`bindNamespace()`, `import-views.ts`).
   'namespace-as-value',
   'import-not-exported',
+  // A `function` statement whose body writes outside the function, with no
+  // `scope` effect declared, and a clause of a function whose effects break
+  // the effects of the function. The canonical route of `DefineFunction`
+  // refuses the clause before anything runs (`effectContractRefusal()`); a
+  // contract that the author wrote and the body breaks is an
+  // `incompatible-type`.
+  'scope-not-declared',
+  'incompatible-clause-effects',
   'incompatible-type',
   'incompatible-dimensions',
   'invalid-axis',
@@ -1855,6 +1864,15 @@ function canonicalizationDiagnostics(
 
       const errors: MathJsonExpression[] = [];
       collectErrors(canonical, errors);
+      // A `function` statement whose body breaks the effects that the
+      // definition allows (`function f(g) pure -> real { uniform(g) }` with a
+      // `state` callee): the canonical route refused the clause and recorded
+      // the error value that the run gives. The canonical statement does not
+      // hold it, so the error is located at the whole statement, as at run
+      // time.
+      const refusal = effectContractRefusal(boxed) as
+        ReturnType<ComputeEngine['box']> | undefined;
+      if (refusal !== undefined) errors.push(refusal.json);
       // The errors that only the second read of a function that calls itself,
       // or a function defined later, finds (`secondReadOfBody()`), and the
       // canonical literal that holds them. An error that the statement

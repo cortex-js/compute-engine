@@ -194,7 +194,7 @@ describe('a member’s declared effects are checked against its body', () => {
     const topLevel = run(`function h() pure -> number { Random() }
 1`);
     expect(topLevel.diagnostics).toEqual([
-      `runtime-error|${PURE_VS_RANDOM}||incompatible-type`,
+      `static-type-error|${PURE_VS_RANDOM}|function h() pure -> number {random()}|incompatible-type`,
     ]);
 
     const inBlock = run(`${SIZED}
@@ -202,15 +202,13 @@ type Box = object{n: integer} is Sized {
   function size(self: Self) pure -> number { Random() }
 }
 1`);
-    // The CHANNELS differ, and deliberately so. `incompatible-type` is a
-    // canonicalization code (`CANONICALIZATION_ERROR_CODES` in
-    // `src/epsil/static-diagnostics.ts`), and a conformance registers from the
-    // canonical handler, so the static pre-pass sees this refusal and reports
-    // it with a source snippet. The evaluation pass finds the same refusal at
-    // the same place and does not report it a second time. The top-level case
-    // is reported by the run alone: its contract is checked when the
-    // definition is INSTALLED, at evaluation, so canonicalization has nothing
-    // to report.
+    // Both are reported by the static pre-pass, with a source snippet:
+    // `incompatible-type` is a canonicalization code
+    // (`CANONICALIZATION_ERROR_CODES` in `src/epsil/static-diagnostics.ts`). A
+    // conformance registers from the canonical handler, and the canonical
+    // handler of a top-level `function` installs its clause and records the
+    // refusal (CE-3782). The evaluation pass finds the same refusal at the
+    // same place and does not report it a second time.
     expect(inBlock.diagnostics).toEqual([
       expect.stringContaining(`static-type-error|${PURE_VS_RANDOM}`),
     ]);

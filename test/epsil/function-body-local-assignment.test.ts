@@ -51,7 +51,8 @@ function staticCodes(source: string): string[] {
 function expectScopeError(source: string): void {
   const { diagnostics } = run(source);
   expect(diagnostics).toHaveLength(1);
-  expect(diagnostics[0]).toContain('runtime-error');
+  // The static check reports the refused definition (CE-3782).
+  expect(diagnostics[0]).toContain('static-type-error');
   expect(diagnostics[0]).toContain(SCOPE_ERROR);
 }
 

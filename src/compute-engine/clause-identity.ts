@@ -198,6 +198,33 @@ export function bodyReadBeforeInstall(
 }
 
 /**
+ * The error value of each canonical `function` statement whose clause the
+ * canonical route refused because the body breaks the effects that the
+ * definition allows: an effect contract that the author wrote
+ * (`incompatible-type`), or a write outside the function with no `scope`
+ * effect declared (`scope-not-declared`). The evaluate route refuses the same
+ * clause and returns the same error value, but the Epsil static checker runs
+ * no statement, so it reads the refusal here. Weakly keyed on the canonical
+ * statement.
+ */
+const EFFECT_CONTRACT_REFUSAL = new WeakMap<object, object>();
+
+export function noteEffectContractRefusal(
+  statement: object,
+  error: object
+): void {
+  EFFECT_CONTRACT_REFUSAL.set(statement, error);
+}
+
+export function effectContractRefusal(
+  statement: object | undefined
+): object | undefined {
+  return statement === undefined
+    ? undefined
+    : EFFECT_CONTRACT_REFUSAL.get(statement);
+}
+
+/**
  * CLAUSE PROVENANCE — the two side-channels that describe a LONE clause, which
  * `multi-clause.ts` §4.2 keeps in the plain single-function representation
  * rather than in clause storage, so neither has anywhere else to live:

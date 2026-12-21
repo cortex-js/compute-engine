@@ -193,8 +193,7 @@ describe('a whole-source import', () => {
     expect(
       located(
         source,
-        checkEpsil(ce, source, { resolveImport: logoResolver([]) })
-          .diagnostics
+        checkEpsil(ce, source, { resolveImport: logoResolver([]) }).diagnostics
       )
     ).toEqual([
       {
@@ -507,12 +506,15 @@ describe('the rules at the level of the source', () => {
 
   test('a host can bind a protocol member under a new name (CE-2702)', () => {
     const shapes = cell();
-    runIn(shapes, [
-      'protocol Shape { function area(self) -> real }',
-      'type Sq = tuple<s: real>',
-      'type Sq is Shape { function area(self: Sq) -> real { self.s } }',
-      'function mk() { Sq(4) }',
-    ].join('\n'));
+    runIn(
+      shapes,
+      [
+        'protocol Shape { function area(self) -> real }',
+        'type Sq = tuple<s: real>',
+        'type Sq is Shape { function area(self: Sq) -> real { self.s } }',
+        'function mk() { Sq(4) }',
+      ].join('\n')
+    );
     const target = cell();
     ce.bindImport('measure', { scope: shapes, name: 'area' }, target);
     ce.bindImport('mk', { scope: shapes }, target);
@@ -767,14 +769,12 @@ describe('the static diagnostic read-only-import', () => {
     ['import threshold\nthreshold := 1', 'threshold := 1'],
     ['import threshold\nthreshold += 1', 'threshold += 1'],
     [
-      'import threshold\nfunction f() { threshold = 2 }',
+      // With no `scope` effect, the definition is also `scope-not-declared`.
+      'import threshold\nfunction f() scope { threshold = 2 }',
       'threshold = 2',
     ],
     ['import threshold\nif true { threshold += 1 }', 'threshold += 1'],
-    [
-      'import scale\nfunction scale(x) { x }',
-      'function scale(x) { x }',
-    ],
+    ['import scale\nfunction scale(x) { x }', 'function scale(x) { x }'],
   ])('%j', (source, at) => {
     expect(writes(source)).toEqual([
       {
@@ -803,23 +803,24 @@ describe('the static diagnostic read-only-import', () => {
     expect(
       writes('import threshold\nfor threshold in 1..2 { threshold = 3 }')
     ).toEqual([]);
-    expect(writes('import threshold\ndo { let threshold = 1; threshold = 2 }')).toEqual(
-      []
-    );
+    expect(
+      writes('import threshold\ndo { let threshold = 1; threshold = 2 }')
+    ).toEqual([]);
   });
 
   test('a write before a local of the same name in a block writes the local', () => {
     // As for a constant: the write is `read-before-declaration` of the
     // local, not a write of the import.
-    const source = 'import threshold\ndo { threshold = 5; let threshold = 2; threshold }';
+    const source =
+      'import threshold\ndo { threshold = 5; let threshold = 2; threshold }';
     expect(writes(source).map((d) => [d.code, d.at])).toEqual([
       ['read-before-declaration', 'threshold'],
     ]);
     // The initializer of the local reads, and writes, the outer name.
     expect(
-      writes('import threshold\ndo { let threshold = do { threshold = 3; 1 }; threshold }').map(
-        (d) => [d.code, d.at]
-      )
+      writes(
+        'import threshold\ndo { let threshold = do { threshold = 3; 1 }; threshold }'
+      ).map((d) => [d.code, d.at])
     ).toEqual([['read-only-import', 'threshold = 3']]);
   });
 
@@ -837,9 +838,7 @@ describe('the static diagnostic read-only-import', () => {
     const result = runIn(cell(), source, {
       resolveImport: resolverOf(CELL_A, cellA),
     });
-    expect(result.diagnostics.map((d) => d.code)).toEqual([
-      'read-only-import',
-    ]);
+    expect(result.diagnostics.map((d) => d.code)).toEqual(['read-only-import']);
     expect(result.value.json).toEqual([
       'Error',
       ['ErrorCode', "'import-conflict'", "'scale'"],
@@ -848,7 +847,8 @@ describe('the static diagnostic read-only-import', () => {
 });
 
 describe('the editor functions', () => {
-  const SOURCE = 'import scale, threshold as t\nscale(t) + t\nexport t as limit';
+  const SOURCE =
+    'import scale, threshold as t\nscale(t) + t\nexport t as limit';
   const offsetOf = (text: string, n = 0) => {
     let at = -1;
     for (let i = 0; i <= n; i++) at = SOURCE.indexOf(text, at + 1);
@@ -945,7 +945,10 @@ describe('the editor functions', () => {
         (i) => i.label === 'scale'
       );
     expect(items({ resolveImport: resolverOf(CELL_A, cellA) })).toEqual([
-      expect.objectContaining({ kind: 'function', detail: '(x: real) -> real' }),
+      expect.objectContaining({
+        kind: 'function',
+        detail: '(x: real) -> real',
+      }),
     ]);
     expect(items()).toEqual([
       expect.not.objectContaining({ detail: expect.anything() }),
@@ -1012,7 +1015,10 @@ describe('messages and explanations', () => {
     });
     expect(result.value.json).toEqual(1);
     expect(located(source, result.diagnostics)).toEqual([
-      expect.objectContaining({ code: 'read-only-import', at: 'threshold = 2' }),
+      expect.objectContaining({
+        code: 'read-only-import',
+        at: 'threshold = 2',
+      }),
       {
         code: 'runtime-error',
         at: 'f()',

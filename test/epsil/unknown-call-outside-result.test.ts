@@ -25,34 +25,43 @@ describe('unknown call that does not reach the result', () => {
   test.each([
     ['synchronous', executeEpsil],
     ['asynchronous', executeEpsilAsync],
-  ] as const)('%s diagnostics skip stored array cells', async (_name, execute) => {
-    const ce = new ComputeEngine();
-    const setup = executeEpsil(ce, `
+  ] as const)(
+    '%s diagnostics skip stored array cells',
+    async (_name, execute) => {
+      const ce = new ComputeEngine();
+      const setup = executeEpsil(
+        ce,
+        `
 type alias Byte = integer<0..255>
 type Pixel = tuple<r: Byte, g: Byte, b: Byte, a: Byte>
 type Frame = tuple<pixels: array<Pixel>, id: integer>
-`);
-    expect(setup.diagnostics).toEqual([]);
-    const pixels = ce.array(new Uint8Array(4 * 128), 'Pixel');
-    if (!isMutableArray(pixels)) throw new Error('Expected an array');
-    const readCell = jest.spyOn(pixels, '_peek');
-    ce.declare('hostArray', {
-      signature: '() -> array<Pixel>',
-      pure: false,
-      evaluate: () => pixels,
-    });
-    const result = await execute(ce, `
+`
+      );
+      expect(setup.diagnostics).toEqual([]);
+      const pixels = ce.array(new Uint8Array(4 * 128), 'Pixel');
+      if (!isMutableArray(pixels)) throw new Error('Expected an array');
+      const readCell = jest.spyOn(pixels, '_peek');
+      ce.declare('hostArray', {
+        signature: '() -> array<Pixel>',
+        pure: false,
+        evaluate: () => pixels,
+      });
+      const result = await execute(
+        ce,
+        `
 let direct = hostArray()
 let nested = Frame(hostArray(), 4)
 function unresolved() { rnage(1) }
 1
-`);
-    expect(result.value.json).toBe(1);
-    expect(result.diagnostics.map((d) => d.message)).toEqual([
-      ['unknown-function', 'rnage', 'Range'],
-    ]);
-    expect(readCell).not.toHaveBeenCalled();
-  });
+`
+      );
+      expect(result.value.json).toBe(1);
+      expect(result.diagnostics.map((d) => d.message)).toEqual([
+        ['unknown-function', 'rnage', 'Range'],
+      ]);
+      expect(readCell).not.toHaveBeenCalled();
+    }
+  );
 
   test('the source of a for loop', () => {
     expect(run('for i in range(1, 3) { i }')).toEqual({
@@ -122,7 +131,9 @@ function unresolved() { rnage(1) }
       run(prelude + 'let redraw = () => 1; let f = () => redraw(); f()')
     ).toEqual({ value: 1, diagnostics: [] });
     expect(
-      run(prelude + 'let redraw = () => 1; let f = (e) => do { redraw() }; f(1)')
+      run(
+        prelude + 'let redraw = () => 1; let f = (e) => do { redraw() }; f(1)'
+      )
     ).toEqual({ value: 1, diagnostics: [] });
     // Bound by a later statement.
     expect(
@@ -165,9 +176,7 @@ f(2)`).diagnostics
   });
 
   test('an unbound function called in the body of a lambda value', () => {
-    expect(
-      run('function draw(x) { x }; let f = () => redraw(); 1')
-    ).toEqual({
+    expect(run('function draw(x) { x }; let f = () => redraw(); 1')).toEqual({
       value: 1,
       diagnostics: [['unknown-function', 'redraw', 'draw']],
     });
@@ -217,7 +226,8 @@ f(2)`).diagnostics
         d.message[0],
         d.message[3],
       ]);
-    const refused = [['error', 'runtime-error', 'scope-not-declared']];
+    // The static check reports the refused definition (CE-3782).
+    const refused = [['error', 'static-type-error', 'scope-not-declared']];
 
     test('the program of the issue', () => {
       const source = `let n = 0

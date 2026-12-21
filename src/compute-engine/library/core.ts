@@ -423,6 +423,7 @@ import {
   canonInstallSkippedName,
   noteBodyReadBeforeInstall,
   noteCanonInstallSkippedName,
+  noteEffectContractRefusal,
   noteSkippedGenericClause,
 } from '../clause-identity.js';
 import {
@@ -10822,6 +10823,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // evaluated; closing that needs the two routes to agree on which one
           // owns the install, which is a larger change than this one.
           let clauseInstalled = false;
+          let contractRefusal: Expression | undefined;
           if (
             !isCtorTarget &&
             !isAliasTarget &&
@@ -10904,6 +10906,20 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
                 // `clauseRedefinitionDiagnostic`).
                 if (!(e instanceof RedefinitionError))
                   noteCanonInstallSkipped(target);
+                // A body that breaks the effects the definition allows: the
+                // evaluate route returns this error value, and the Epsil
+                // static check reads it from the statement
+                // (`effectContractRefusal()`).
+                if (isEffectContractError(e))
+                  contractRefusal = effectContractErrorValue(ce, e);
+                else if (
+                  e instanceof ClauseDefinitionError &&
+                  e.code === 'incompatible-clause-effects'
+                )
+                  contractRefusal = ce._fn('Error', [
+                    ce.string(e.code),
+                    ce.string(e.message),
+                  ]);
               }
             }
           }
@@ -10912,6 +10928,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             canonFn,
             ...attrs,
           ]);
+          if (contractRefusal !== undefined)
+            noteEffectContractRefusal(statement, contractRefusal);
           // Under the knot, a call of the function in the body was typed
           // `unknown`, and with or without the knot, so was a call of a
           // function that a later statement defines. The body can then hold

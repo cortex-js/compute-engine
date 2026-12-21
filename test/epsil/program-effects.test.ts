@@ -12,11 +12,17 @@ check("unknown", x, 4)
 check("last", 5, 5)`;
 
 function fixture(file: string) {
-  const text = readFileSync(join(__dirname, 'applications', file + '.epsil'), 'utf8');
+  const text = readFileSync(
+    join(__dirname, 'applications', file + '.epsil'),
+    'utf8'
+  );
   const start = text.indexOf('let passed = 0');
   const end = text.indexOf('function checkNear(');
-  const summary = text.match(/^"\{passed\} passed, \{length\(failures\)\} failed"$/m)?.[0];
-  if (start < 0 || end <= start || !summary) throw Error('Expected check helpers');
+  const summary = text.match(
+    /^"\{passed\} passed, \{length\(failures\)\} failed"$/m
+  )?.[0];
+  if (start < 0 || end <= start || !summary)
+    throw Error('Expected check helpers');
   return { prefix: text.slice(start, end), summary };
 }
 
@@ -26,85 +32,106 @@ function prepare(source: string, options?: Parameters<typeof compileEpsil>[1]) {
   return result.program;
 }
 
-describe.each(['statistics', 'quantitative-finance'])('%s procedures', (file) => {
-  const { prefix, summary } = fixture(file);
-  const source = [prefix, calls, summary].join('\n');
+describe.each(['statistics', 'quantitative-finance'])(
+  '%s procedures',
+  (file) => {
+    const { prefix, summary } = fixture(file);
+    const source = [prefix, calls, summary].join('\n');
 
-  test('the same captures survive skipped and repeated effects, then reset', () => {
-    const ce = new ComputeEngine({ precision: 'machine' });
-    ce.jit = 'off';
-    const logs: string[] = [];
-    ce.effects = { console: { log: (s) => logs.push(s), readLine: () => undefined } };
-    const reference = executeEpsil(ce, source, { mode: 'interpret' });
-    expect(reference.diagnostics).toEqual([]);
-    if (!isString(reference.value)) throw Error('Expected an interpreted summary');
-    expect(reference.value.string).toBe('2 passed, 2 failed');
-    expect(logs).toEqual(['FAIL wrong: 2 expected 3', 'FAIL unknown: x expected 4']);
+    test('the same captures survive skipped and repeated effects, then reset', () => {
+      const ce = new ComputeEngine({ precision: 'machine' });
+      ce.jit = 'off';
+      const logs: string[] = [];
+      ce.effects = {
+        console: { log: (s) => logs.push(s), readLine: () => undefined },
+      };
+      const reference = executeEpsil(ce, source, { mode: 'interpret' });
+      expect(reference.diagnostics).toEqual([]);
+      if (!isString(reference.value))
+        throw Error('Expected an interpreted summary');
+      expect(reference.value.string).toBe('2 passed, 2 failed');
+      expect(logs).toEqual([
+        'FAIL wrong: 2 expected 3',
+        'FAIL unknown: x expected 4',
+      ]);
 
-    const log = jest.fn();
-    const symbolic = createProgramRuntime(new ComputeEngine());
-    const program = prepare(source);
-    expect(program.services).toEqual(['log', 'requireFree']);
-    expect(program.code).not.toMatch(/evaluate|console|Declare|check\(/);
-    const linked = program.link({ log, symbolic });
-    for (let i = 0; i < 2; i++) {
-      log.mockClear();
-      expect(linked.run()).toBe(reference.value.string);
-      expect(log.mock.calls).toEqual(logs.map((s) => [s]));
-    }
-    for (const name of ['passed', 'failures']) {
-      const actual = prepare([prefix, calls, name].join('\n')).link({ log, symbolic }).run();
-      expect(ce.box(name).evaluate().json).toEqual(
-        Array.isArray(actual) ? ['List', ...actual.map((s) => "'" + s + "'")] : actual
-      );
-    }
-  });
-
-  test('validate before entry and never retry after a host failure', () => {
-    const program = prepare(source);
-    const ce = new ComputeEngine();
-    const symbolic = createProgramRuntime(ce);
-    const log = jest.fn(() => { throw Error('disconnected'); });
-    expect(() => program.link({ symbolic })).toThrow(/log/);
-    expect(() => program.link({ log })).toThrow(/requireFree/);
-    const linked = program.link({ log, symbolic });
-    expect(() => linked.run()).toThrow('disconnected');
-    expect(log).toHaveBeenCalledTimes(1);
-    ce.assign('x', 4);
-    expect(() => linked.run()).toThrow(/already defined/);
-    expect(log).toHaveBeenCalledTimes(1);
-  });
-
-  test('numeric calls share one body per procedure and one invocation owns its locals', () => {
-    const src = prefix + 'check("outer", offset, 1)\ncheck("inner", 2, 2)\n' + summary;
-    const program = prepare(src, { inputs: { offset: 'real' }, checkpoints: true });
-    expect(program.code.match(/function epsilLocal/g)).toHaveLength(
-      file === 'statistics' ? 1 : 2
-    );
-    const lines: string[] = [];
-    const checks: string[] = [];
-    const linked = program.link({
-      check: (start, end) => checks.push(src.slice(start, end)),
-      log(line) {
-        lines.push(line);
-        expect(linked.run({ offset: 1 })).toBe('2 passed, 0 failed');
-      },
+      const log = jest.fn();
+      const symbolic = createProgramRuntime(new ComputeEngine());
+      const program = prepare(source);
+      expect(program.services).toEqual(['log', 'requireFree']);
+      expect(program.code).not.toMatch(/evaluate|console|Declare|check\(/);
+      const linked = program.link({ log, symbolic });
+      for (let i = 0; i < 2; i++) {
+        log.mockClear();
+        expect(linked.run()).toBe(reference.value.string);
+        expect(log.mock.calls).toEqual(logs.map((s) => [s]));
+      }
+      for (const name of ['passed', 'failures']) {
+        const actual = prepare([prefix, calls, name].join('\n'))
+          .link({ log, symbolic })
+          .run();
+        expect(ce.box(name).evaluate().json).toEqual(
+          Array.isArray(actual)
+            ? ['List', ...actual.map((s) => "'" + s + "'")]
+            : actual
+        );
+      }
     });
-    expect(linked.run({ offset: 3 })).toBe('1 passed, 1 failed');
-    expect(lines).toEqual(['FAIL outer: 3 expected 1']);
-    expect(checks.filter((s) => s === summary)).toHaveLength(2);
-    expect(checks.filter((s) => s === '')).toHaveLength(2);
-  });
 
-  test.each([
-    'check("bad", 1, [1])',
-    'check("bad", x, y)',
-    'check("bad", 1, sin(3))',
-    'check("bad", 1, 2)\nfailures = [3]',
-  ])('unsupported crossing declines before execution: %s', (call) => {
-    expect(compileEpsil([prefix, call, summary].join('\n')).kind).not.toBe('compiled');
-  });
-});
+    test('validate before entry and never retry after a host failure', () => {
+      const program = prepare(source);
+      const ce = new ComputeEngine();
+      const symbolic = createProgramRuntime(ce);
+      const log = jest.fn(() => {
+        throw Error('disconnected');
+      });
+      expect(() => program.link({ symbolic })).toThrow(/log/);
+      expect(() => program.link({ log })).toThrow(/requireFree/);
+      const linked = program.link({ log, symbolic });
+      expect(() => linked.run()).toThrow('disconnected');
+      expect(log).toHaveBeenCalledTimes(1);
+      ce.assign('x', 4);
+      expect(() => linked.run()).toThrow(/already defined/);
+      expect(log).toHaveBeenCalledTimes(1);
+    });
+
+    test('numeric calls share one body per procedure and one invocation owns its locals', () => {
+      const src =
+        prefix + 'check("outer", offset, 1)\ncheck("inner", 2, 2)\n' + summary;
+      const program = prepare(src, {
+        inputs: { offset: 'real' },
+        checkpoints: true,
+      });
+      expect(program.code.match(/function epsilLocal/g)).toHaveLength(
+        file === 'statistics' ? 1 : 2
+      );
+      const lines: string[] = [];
+      const checks: string[] = [];
+      const linked = program.link({
+        check: (start, end) => checks.push(src.slice(start, end)),
+        log(line) {
+          lines.push(line);
+          expect(linked.run({ offset: 1 })).toBe('2 passed, 0 failed');
+        },
+      });
+      expect(linked.run({ offset: 3 })).toBe('1 passed, 1 failed');
+      expect(lines).toEqual(['FAIL outer: 3 expected 1']);
+      expect(checks.filter((s) => s === summary)).toHaveLength(2);
+      expect(checks.filter((s) => s === '')).toHaveLength(2);
+    });
+
+    test.each([
+      'check("bad", 1, [1])',
+      'check("bad", x, y)',
+      'check("bad", 1, sin(3))',
+      'check("bad", 1, 2)\nfailures = [3]',
+    ])('unsupported crossing declines before execution: %s', (call) => {
+      expect(compileEpsil([prefix, call, summary].join('\n')).kind).not.toBe(
+        'compiled'
+      );
+    });
+  }
+);
 
 test('procedure behavior is independent of application names and literal contents', () => {
   const source = `let count = 1
@@ -131,16 +158,21 @@ count`;
   expect(program.link().run()).toBe(2);
   const prints = source.replace('1 }', '1\nprint(count) }');
   expect(compileEpsil(prints).kind).not.toBe('compiled');
-  const delegated = source.replace(
-    'function increment',
-    'function show() scope console { print(count) }\nfunction increment'
-  ).replace('1 }', '1\nshow() }');
+  const delegated = source
+    .replace(
+      'function increment',
+      'function show() scope console { print(count) }\nfunction increment'
+    )
+    .replace('1 }', '1\nshow() }');
   expect(compileEpsil(delegated).kind).not.toBe('compiled');
 });
 
 test('an erased alias, a numerical loop and captured writes share one artifact', () => {
   const { prefix, summary } = fixture('statistics');
-  const file = readFileSync(join(__dirname, 'applications/orbital-mechanics.epsil'), 'utf8');
+  const file = readFileSync(
+    join(__dirname, 'applications/orbital-mechanics.epsil'),
+    'utf8'
+  );
   const definition = file.match(/^function keplerE\([^]*?^}/m)?.[0];
   if (!definition) throw Error('Expected the keplerE definition');
   const source = [
@@ -158,7 +190,9 @@ test('an erased alias, a numerical loop and captured writes share one artifact',
   const linked = program.link({ log });
   expect(linked.run({ angle: 1, ecc: 0 })).toBe('2 passed, 0 failed');
   expect(linked.run({ angle: 1, ecc: 0.5 })).toBe('1 passed, 1 failed');
-  expect(log.mock.calls).toEqual([['FAIL second: 1.4987011335178484 expected 1']]);
+  expect(log.mock.calls).toEqual([
+    ['FAIL second: 1.4987011335178484 expected 1'],
+  ]);
 });
 
 test('a numerical helper cannot silently lose a captured value', () => {
@@ -306,8 +340,14 @@ ${summary}`;
     if (!isString(reference.value)) throw Error('Expected the check summary');
     expect(reference.value.string).toBe('2 passed, 0 failed');
     expect(entry.run({ offset: 5 })).toBe(reference.value.string);
+    // `verify` calls `control`, which has the `state` effect: the definition
+    // of `verify` is an error, which the static check reports (CE-3782).
     const missingState = source.replace('scope console state', 'scope console');
-    expect(compileEpsil(missingState, { inputs }).kind).toBe('declined');
+    expect(compileEpsil(missingState, { inputs })).toMatchObject({
+      kind: 'invalid',
+      message:
+        'Expected `console scope effects`, got `console scope state effects`',
+    });
     expect(log).not.toHaveBeenCalled();
   });
 
@@ -320,7 +360,10 @@ function sample(x: real) state -> real { x }
 verify(offset)
 ${summary}`;
     expect(compileEpsil(source, { inputs }).kind).toBe('declined');
-    const allowed = source.replace('verify(x: real) scope', 'verify(x: real) state scope');
+    const allowed = source.replace(
+      'verify(x: real) scope',
+      'verify(x: real) state scope'
+    );
     const entry = prepare(allowed, { inputs }).link({ log: jest.fn() });
     expect(entry.run({ offset: 2 })).toBe('1 passed, 0 failed');
   });
@@ -340,13 +383,28 @@ ${summary}`;
     expect(log).not.toHaveBeenCalled();
   });
 
+  test('refuses a call back into a procedure before running the first check', () => {
+    // `check` changes the counters of the program: a function with no `scope`
+    // effect that calls it is an error, which the static check reports
+    // (CE-3782).
+    const source = [
+      prefix,
+      section,
+      step,
+      response.replace('stepSection(s,d,0)', 'check("inner", 1, 1)\n  x'),
+      'check("early", 0, 1)',
+      'check("result", response(offset), 1)',
+      summary,
+    ].join('\n');
+    expect(compileEpsil(source, { inputs })).toMatchObject({
+      kind: 'invalid',
+      message: expect.stringContaining('declare the `scope` effect'),
+    });
+  });
+
   test.each([
     ['a captured counter', response.replace('stepSection(s,d,0)', 'passed')],
     ['an implicit input', response.replace('stepSection(s,d,0)', 'offset')],
-    [
-      'a call back into a procedure',
-      response.replace('stepSection(s,d,0)', 'check("inner", 1, 1)\n  x'),
-    ],
     [
       'an escaping reference',
       response.replace(' -> real', '').replace('stepSection(s,d,0)', 'd'),
@@ -385,7 +443,9 @@ total`,
 });
 
 test('a doc comment does not erase hold semantics', () => {
-  expect(compileEpsil('/// Deferred.\nhold delay(x) = x\ndelay(3)')).toMatchObject({
+  expect(
+    compileEpsil('/// Deferred.\nhold delay(x) = x\ndelay(3)')
+  ).toMatchObject({
     kind: 'declined',
     message: 'Expected a simple function definition.',
   });

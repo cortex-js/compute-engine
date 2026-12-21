@@ -26,6 +26,19 @@
 
 ### Resolved Issues
 
+- **`epsil check` reports a `function` whose body has an effect that the
+  function does not allow.** With `function uniform(g: Stream) state -> real`,
+  `function bad(g: Stream) pure -> real { uniform(g) }` passed the check, and
+  only the run gave the error "expected `pure effects`, got `state effects`".
+  The check now gives this error at the definition, and so do the editor and
+  `checkEpsil()`. The same holds for a function with no effect specifier that
+  changes a variable outside it (`scope-not-declared`), and for a clause whose
+  effects exceed the effects of the function (`incompatible-clause-effects`).
+  This covers a `function` statement at the top level of the program.
+  `executeEpsil()` reports these errors as `static-type-error` diagnostics, in
+  place of `runtime-error`, and `compileEpsil()` gives the result `invalid`, in
+  place of `declined`, for such a program.
+
 - **An Epsil function literal that calls a generic function is accepted where
   a function type is expected.** With `function sq(x: T) -> T where T is Ring`,
   `apply(d => sq(d), 3)` against `apply(f: (d2) -> d2, …)` gave the error
