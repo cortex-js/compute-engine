@@ -6,9 +6,11 @@
 
 import { BigDecimal } from '../../big-decimal/index.js';
 import { fromRaw } from '../../big-decimal/big-decimal.js';
+import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 import { MachineNumericValue } from '../numeric-value/machine-numeric-value.js';
 import type { NumericValue } from '../numeric-value/types.js';
 import { MACHINE_PRECISION } from '../numerics/numeric.js';
+import { bigRatioToFloat, isBigRational } from '../numerics/rationals.js';
 import type { Expression } from '../global-types.js';
 import { isDictionary, isFunction, isNumber } from './type-guards.js';
 
@@ -29,6 +31,12 @@ const DIGITS_OF_A_DOUBLE = 17;
  * exact number are rounded to the working precision, which is the precision
  * of their values. `undefined` for a part that is not finite.
  *
+ * At machine precision, every value is read as a double (`asDouble()`), since
+ * its 15 digits are fewer than the 17 of a double: rounded to 15 digits,
+ * `14/15` is `0.933333333333333`, which is below the largest double that is
+ * less than `14/15`. The rounding to the nearest double keeps the order, so a
+ * double that is at most a number is also at most the value read for it.
+ *
  * `precision` is the working precision of `v`, or the one of its pair
  * (`precisionOfPair()`).
  */
@@ -47,22 +55,52 @@ export function valueAtWorkingPrecision(
   const big = part === 're' ? nv.bignumReAt(prec) : nv.bignumImAt(prec);
   if (big === undefined)
     return decimalOfDouble(part === 're' ? nv.re : nv.im, prec);
-  return big.isFinite() ? big.toPrecision(Math.floor(prec)) : undefined;
+  if (!big.isFinite()) return undefined;
+  if (prec <= MACHINE_PRECISION)
+    return asDouble(big, bigRationalPart(nv, part));
+  return big.toPrecision(Math.floor(prec));
+}
+
+/** The real or imaginary part of `nv` when it is an exact rational made of
+ *  bigints. */
+function bigRationalPart(
+  nv: NumericValue,
+  part: 're' | 'im'
+): [bigint, bigint] | undefined {
+  if (!(nv instanceof ExactNumericValue)) return undefined;
+  if ((part === 're' ? nv.radical : nv.imRadical) !== 1) return undefined;
+  const r = part === 're' ? nv.rational : nv.imRational;
+  return isBigRational(r) ? r : undefined;
+}
+
+/** The double nearest to the finite number `x`, as the decimal of its shortest
+ *  digits (`decimalOfDouble()`). A number outside the range of the doubles
+ *  (`10^400`, `10^-400`) keeps its value, so that it is not infinite or 0.
+ *  `x` is itself rounded, so a rational `r` halfway between two doubles, whose
+ *  value is `x`, is converted from its bigints. */
+function asDouble(x: BigDecimal, r?: [bigint, bigint]): BigDecimal {
+  const d = r !== undefined ? bigRatioToFloat(r[0], r[1]) : x.toNumber();
+  if (!Number.isFinite(d) || (d === 0 && !x.isZero()))
+    return x.toPrecision(DIGITS_OF_A_DOUBLE);
+  return new BigDecimal(d);
 }
 
 /**
  * The precision at which both `x` and `y` are read when one of them is a
  * double: the higher of the precisions of their engines, since one double
- * read at two precisions gives two decimals. `undefined` for any other pair:
- * each number is read at the precision of its own engine.
+ * read at two precisions gives two decimals. Below `DIGITS_OF_A_DOUBLE`, it
+ * is the machine precision, at which both are read as doubles: a number
+ * rounded to 16 digits can be on the other side of a double. `undefined` for
+ * any other pair: each number is read at the precision of its own engine.
  */
 export function precisionOfPair(
   x: Expression,
   y: Expression
 ): number | undefined {
-  if (x.engine === y.engine || !isNumber(x) || !isNumber(y)) return undefined;
+  if (!isNumber(x) || !isNumber(y)) return undefined;
   if (!isDouble(x.numericValue) && !isDouble(y.numericValue)) return undefined;
-  return Math.max(x.engine.precision, y.engine.precision);
+  const precision = Math.max(x.engine.precision, y.engine.precision);
+  return precision < DIGITS_OF_A_DOUBLE ? MACHINE_PRECISION : precision;
 }
 
 /** True when the numbers `x` and `y` have equal values at the working

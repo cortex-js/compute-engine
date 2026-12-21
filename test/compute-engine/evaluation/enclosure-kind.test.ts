@@ -1191,6 +1191,180 @@ match Y { Enclosure(lo, hi) => hi - lo == 2^(-56); _ => NaN }`);
     expect(double(0.1, engine).isEqual(rational(1, 10, engine))).toBe(true);
   });
 
+  test('at machine precision, the lower endpoint is not above the enclosed number (CE-3973)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    const e = ce.box(['N', ['Enclosure', ['Rational', 14, 15]]]).evaluate();
+    if (!isFunction(e, 'Enclosure')) throw new Error('not an enclosure');
+    expect(e.json).toEqual([
+      'Enclosure',
+      0.9333333333333332,
+      0.9333333333333333,
+    ]);
+    expect(e.op1.isLessEqual(ce.number([14n, 15n]))).toBe(true);
+    expect(e.op1.isLess(ce.number([14n, 15n]))).toBe(true);
+    expect(e.op2.isGreaterEqual(ce.number([14n, 15n]))).toBe(true);
+  });
+
+  // Below 17 digits, a double and a number are compared as two doubles
+  // (CE-3973): the nearest double of a number is never on the other side of an
+  // endpoint. Rounded to 15 or 16 digits, the number could be.
+  test.each(['machine', 16] as const)(
+    'both endpoints of many enclosures, at precision %s',
+    (precision) => {
+      const engine = new ComputeEngine();
+      engine.precision = precision;
+      const xs = [engine.parse('\\sqrt{2}'), engine.parse('\\sqrt{3}/7')];
+      for (let q = 3; q < 60; q++)
+        xs.push(
+          rational(1, q, engine),
+          rational(-2 * q - 1, q, engine),
+          rational(123456789, 1000 + q, engine)
+        );
+      for (const x of xs) {
+        const e = engine.box(['N', ['Enclosure', x]]).evaluate();
+        if (!isFunction(e, 'Enclosure')) throw new Error('not an enclosure');
+        const answers = [
+          e.op1.isLessEqual(x),
+          x.isGreaterEqual(e.op1),
+          e.op2.isGreaterEqual(x),
+          x.isLessEqual(e.op2),
+        ];
+        expect([x.toString(), ...answers]).toEqual([
+          x.toString(),
+          true,
+          true,
+          true,
+          true,
+        ]);
+      }
+    }
+  );
+
+  test.each(['machine', 16] as const)(
+    'a number and a double have one order, at precision %s',
+    (precision) => {
+      const engine = new ComputeEngine();
+      engine.precision = precision;
+      const order = (x: Expression, y: Expression) => [
+        x.isLess(y),
+        x.isEqual(y),
+        x.isGreater(y),
+      ];
+      const third = rational(1, 3, engine);
+      expect(order(third, double(1 / 3, engine))).toEqual([false, true, false]);
+      expect(order(third, double(0.333333333333333, engine))).toEqual([
+        false,
+        false,
+        true,
+      ]);
+      const threeTenths = rational(3, 10, engine);
+      expect(order(threeTenths, double(0.1 + 0.2, engine))).toEqual([
+        true,
+        false,
+        false,
+      ]);
+      // Outside the range of the doubles, a number keeps its value
+      const huge = engine.number(10n ** 400n);
+      expect(huge.isGreater(double(1e308, engine))).toBe(true);
+      const tiny = engine.number([1n, 10n ** 400n]);
+      expect(tiny.isGreater(0)).toBe(true);
+      expect(tiny.isLess(double(5e-324, engine))).toBe(true);
+    }
+  );
+
+  // `isEqual()` and `isLess()` read one value for each operand. At 16 digits,
+  // the nearest double of `1/7` is 0.14285714285714285, and the one of `1/7`
+  // rounded to 16 digits is 0.1428571428571429.
+  test.each(['machine', 16, 17, 21] as const)(
+    'exactly one of less, equal and greater holds, at precision %s',
+    (precision) => {
+      const engine = new ComputeEngine();
+      engine.precision = precision;
+      const other = new ComputeEngine();
+      const wrong: string[] = [];
+      for (let q = 3; q < 40; q++) {
+        const x = rational(1, q, engine);
+        engine.assign('x', x);
+        const root = engine.parse(`\\sqrt{3}/${q}`);
+        for (let k = -3; k <= 3; k++) {
+          const d = (1 / q) * (1 + k * 2 ** -53);
+          const e = (Math.sqrt(3) / q) * (1 + k * 2 ** -53);
+          const pairs: [string, Expression, number | Expression][] = [
+            ['rational', x, double(d, engine)],
+            ['reversed', double(d, engine), x],
+            ['symbol', engine.symbol('x'), double(d, engine)],
+            ['JavaScript number', x, d],
+            ['function', engine.function('Abs', [double(d, engine)]), x],
+            [
+              'function, reversed',
+              x,
+              engine.function('Abs', [double(d, engine)]),
+            ],
+            ['two engines', x, double(d, other)],
+            ['two engines, reversed', double(d, other), x],
+            ['radical', root, double(e, engine)],
+            ['radical, JavaScript number', root, e],
+          ];
+          for (const [name, a, b] of pairs) {
+            const relations = [a.isLess(b), a.isEqual(b), a.isGreater(b)];
+            if (relations.filter((r) => r === true).length !== 1)
+              wrong.push(`${name} ${q} ${k}: ${relations}`);
+          }
+        }
+      }
+      expect(wrong).toEqual([]);
+    }
+  );
+
+  test('a symbol keeps the value it had before the other operand assigned it', () => {
+    const engine = new ComputeEngine();
+    engine.declare('x', 'number');
+    engine.assign('x', 1.1);
+    engine.declare('assignX', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        engine.assign('x', 1.2);
+        return engine.number(1.2);
+      },
+    });
+    expect(engine.symbol('x').isEqual(engine.box(['assignX']))).toBe(false);
+    expect(engine.symbol('x').isEqual(1.2)).toBe(true);
+  });
+
+  test('a JavaScript `NaN` has no order', () => {
+    const x = rational(1, 5);
+    expect(x.isLess(NaN)).toBeUndefined();
+    expect(x.isGreaterEqual(NaN)).toBeUndefined();
+    expect(x.isEqual(NaN)).toBe(false);
+  });
+
+  test.each(['machine', 16] as const)(
+    '1/7 is equal to its nearest double only, at precision %s',
+    (precision) => {
+      const engine = new ComputeEngine();
+      engine.precision = precision;
+      const x = rational(1, 7, engine);
+      const y = double(0.14285714285714285, engine);
+      const z = double(0.1428571428571429, engine);
+      expect([x.isEqual(y), x.isLess(y), x.isGreater(y)]).toEqual([
+        true,
+        false,
+        false,
+      ]);
+      expect([x.isEqual(z), x.isLess(z), x.isGreater(z)]).toEqual([
+        false,
+        true,
+        false,
+      ]);
+      // 1 + 3·2^-53, halfway between two doubles: the even one is the nearest
+      const middle = engine.number([2n ** 53n + 3n, 2n ** 53n]);
+      expect(middle.isEqual(double(1.0000000000000004, engine))).toBe(true);
+      expect(middle.isGreater(double(1.0000000000000002, engine))).toBe(true);
+    }
+  );
+
   test('a tuple, a list and a point enclosure answer as their numbers do', () => {
     for (const head of ['Tuple', 'List']) {
       const a = ce.box([head, double(0.1), 1]);

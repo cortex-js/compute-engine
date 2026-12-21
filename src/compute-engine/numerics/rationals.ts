@@ -106,7 +106,7 @@ export function rationalAsFloat(x: Rational): number {
  * exact. When `k` is `2^52` or more, the value is normal and takes the
  * path above.
  */
-function bigRatioToFloat(n: bigint, d: bigint): number {
+export function bigRatioToFloat(n: bigint, d: bigint): number {
   if (d === 0n) return n === 0n ? NaN : n > 0n ? Infinity : -Infinity;
   if (n === 0n) return 0;
   const negative = n < 0n !== d < 0n;

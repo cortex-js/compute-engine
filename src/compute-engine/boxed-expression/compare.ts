@@ -1828,7 +1828,8 @@ export function cmp(
     // above do not order: its exact value or its estimate is compared.
     const x = withoutQuadrature(a);
     const y = typeof b === 'number' ? b : withoutQuadrature(b);
-    return x === a && y === b ? undefined : cmp(x, y, tolerance);
+    // `Object.is()`: a JavaScript `NaN` is not `===` to itself
+    return x === a && Object.is(y, b) ? undefined : cmp(x, y, tolerance);
   }
   // Two exact numbers are compared exactly, with no tolerance: `1/3` is
   // greater than `3333333333333/10¹³`, as the operator `Greater` says.
@@ -3296,7 +3297,7 @@ function orderByValue(
   // compared, as in `eq()`, so that exactly one of `<`, `=` and `>` holds.
   if (!strict) {
     if (tolerance === 0) {
-      const order = orderOfNumbers(aN, bN);
+      const order = orderOfNumbers(numberBeforeN(a, aN), numberBeforeN(b, bN));
       if (order === undefined) return undefined;
       return order < 0 ? '<' : order > 0 ? '>' : '=';
     }
@@ -4368,7 +4369,10 @@ function orderOfDoubles(
  *   order them, and it then examines the tie again (`exactValuesDiffer()`).
  * - Otherwise, with no tolerance: two numbers are equal when their values
  *   at the working precision are (`valueAtWorkingPrecision()`), part by
- *   part, and any other pair when its difference is 0.
+ *   part, and any other pair when its difference is 0. A number literal is
+ *   read as it is, as `orderOfValues()` reads it, not after `.N()`: at 16
+ *   digits, `.N()` of `1/7` is rounded to 16 digits, and its nearest double is
+ *   not the one of `1/7`.
  */
 function equalValues(
   x: Expression,
@@ -4386,7 +4390,10 @@ function equalValues(
     // The exact big-decimal tolerance: see `cmpWithTolerance`.
     return n.isZeroWithTolerance(ce._bignumTolerance);
   }
-  const equal = equalAtWorkingPrecision(x, y);
+  const equal = equalAtWorkingPrecision(
+    numberBeforeN(a, x),
+    numberBeforeN(b, y)
+  );
   if (equal !== undefined) return equal;
   const diff = x.sub(y).N();
   if (!isNumber(diff)) return false;
@@ -4734,25 +4741,21 @@ function isLiteralValue(x: number | Expression): boolean {
  * equal to the float `3.14159265358979323846` at 21 digits, and `1e-12` is
  * greater than `0`. `undefined` when the two operands are exact
  * (`isExactOperand()`), which `cmp()` orders by their exact values, and
- * when a value is not a finite real number.
+ * when a value is not a finite real number. A JavaScript number is read as
+ * the literal that the engine makes of it, as `eq()` reads it.
  */
 function orderOfValues(
-  a: number | Expression,
+  a: Expression,
   b: number | Expression
 ): '<' | '=' | '>' | undefined {
   if (isExactOperand(a) && isExactOperand(b)) return undefined;
   const x = realNumberOfOperand(a);
   if (x === undefined) return undefined;
-  const y = realNumberOfOperand(b);
+  const y = realNumberOfOperand(typeof b === 'number' ? a.engine.number(b) : b);
   if (y === undefined) return undefined;
-  const precision =
-    x instanceof BigDecimal || y instanceof BigDecimal
-      ? undefined
-      : precisionOfPair(x, y);
-  const u =
-    x instanceof BigDecimal ? x : valueAtWorkingPrecision(x, 're', precision);
-  const v =
-    y instanceof BigDecimal ? y : valueAtWorkingPrecision(y, 're', precision);
+  const precision = precisionOfPair(x, y);
+  const u = valueAtWorkingPrecision(x, 're', precision);
+  const v = valueAtWorkingPrecision(y, 're', precision);
   if (u === undefined || v === undefined) return undefined;
   const c = u.cmp(v);
   return c < 0 ? '<' : c > 0 ? '>' : '=';
@@ -4781,18 +4784,29 @@ export function orderOfNumbers(
   return c < 0 ? -1 : c > 0 ? 1 : 0;
 }
 
-/** The operand `x` of `orderOfValues()` as a finite real number: a big
- *  decimal for a JavaScript number, else a number literal. `undefined` when
- *  it is not one. */
-function realNumberOfOperand(
-  x: number | Expression
-): BigDecimal | Expression | undefined {
-  if (typeof x === 'number')
-    return Number.isFinite(x) ? new BigDecimal(x) : undefined;
+/** The operand `x` as a number literal: `x` itself, or the value of a symbol.
+ *  `undefined` when it is not one. */
+function numberOfOperand(x: Expression): Expression | undefined {
   if (isObjectOrArray(x)) return undefined;
   let v: Expression | undefined = x;
   if (isSymbol(x)) v = x.isConstant === true ? x.N() : x.value;
+  return v !== undefined && isNumber(v) ? v : undefined;
+}
+
+/** The number literal that the operand `x` gives before `.N()`, or `value`,
+ *  the value of `x` after `.N()`, when `x` gives none. The evaluation of the
+ *  other operand can assign the symbol `x`: its number is used only when it
+ *  still has the value `value`. */
+function numberBeforeN(x: Expression, value: Expression): Expression {
+  const v = numberOfOperand(x);
+  if (v === undefined) return value;
+  return v === x || v.N().isSame(value) ? v : value;
+}
+
+/** The operand `x` of `orderOfValues()` as a finite real number literal, or
+ *  `undefined` when it is not one. */
+function realNumberOfOperand(x: Expression): Expression | undefined {
+  const v = numberOfOperand(x);
   if (v === undefined || !isNumber(v)) return undefined;
-  if (v.isComplex || v.isFinite !== true) return undefined;
-  return v;
+  return v.isComplex || v.isFinite !== true ? undefined : v;
 }

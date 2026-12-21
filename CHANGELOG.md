@@ -97,6 +97,18 @@
   containment test `lo <= v and v <= hi` holds for the number the enclosure
   was built from.
 
+- **At machine precision, an endpoint of a numeric enclosure compares
+  correctly with an exact number** (CE-3973). The lower endpoint
+  `0.9333333333333332` of `N(enclosure(14/15))` was greater than `14/15` and
+  is now less. At machine precision and at 16 digits, a machine float and
+  another number are compared as two machine floats. So the exact number `1/3`
+  is equal to the float nearest to it, and is no longer also less than it. At
+  machine precision, `1/3 > 0.333333333333333` (15 digits) was `false` and is
+  now `true`.
+
+- **`isLess(NaN)` and the other order methods given the JavaScript `NaN` return
+  `undefined`.** They threw `Maximum call stack size exceeded`.
+
 - **The derivative of a library function stays unevaluated when a user function
   of the same name is defined** (CE-3881). With a `Zeta(x)` made before the
   program defines `Zeta := t ↦ t²`, `D(Zeta(x), x)` evaluated to the derivative
