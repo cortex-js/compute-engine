@@ -18,10 +18,10 @@ describe.each(['sync', 'async'])('Series quotation (%s)', (mode) => {
     return result.value?.json;
   }
 
-  test('a stored formula needs an explicit request', async () => {
+  test('a stored formula supplies the series', async () => {
     const run = (body: string) => epsil('let p=x^2\n' + body);
-    expect(await run('series(p)')).toBe('p');
-    expect(await run('series(p,x,0,1)')).toBe('p');
+    expect(await run('series(p)')).toEqual(['Power', 'x', 2]);
+    expect(await run('series(p,x,0,1)')).toEqual(['BigO', ['Power', 'x', 2]]);
     expect(await run('series(evaluate(p))')).toEqual(['Power', 'x', 2]);
     expect(await run('series(evaluate(p),x,0,1)')).toEqual([
       'BigO',
@@ -70,10 +70,10 @@ describe.each(['sync', 'async'])('Series quotation (%s)', (mode) => {
     ]);
   });
 
-  test('a coefficient supplied by a parameter is explicit', async () => {
+  test('a coefficient supplied by a parameter is inserted', async () => {
     const run = (body: string) =>
       epsil('function f(t) { Hold(evaluate(series(' + body + ',x))) }\nf(3)');
-    expect(await run('t*x')).toEqual(['Hold', ['Multiply', 't', 'x']]);
+    expect(await run('t*x')).toEqual(['Hold', ['Multiply', 3, 'x']]);
     expect(await run('evaluate(t)*x')).toEqual(['Hold', ['Multiply', 3, 'x']]);
   });
 

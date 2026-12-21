@@ -172,7 +172,7 @@ describe('Desmos gap fixes', () => {
       test('\\frac{dy}{dx}', () => {
         expect(parse('\\frac{dy}{dx}')).toEqual([
           'D',
-          ['Function', ['Block', 'y'], 'x'],
+          'y',
           'x',
         ]);
       });
@@ -180,7 +180,7 @@ describe('Desmos gap fixes', () => {
       test('\\frac{d^2}{dx^2} (upright \\mathrm{d} too)', () => {
         expect(parse('\\frac{d^2y}{dx^2}')).toEqual([
           'D',
-          ['D', ['Function', ['Block', 'y'], 'x'], 'x'],
+          ['D', 'y', 'x'],
           'x',
         ]);
         expect(parse('\\frac{\\mathrm{d}}{\\mathrm{d}x}\\sin x')).toEqual([

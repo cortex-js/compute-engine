@@ -2,7 +2,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
-// Symbolic calculus requests stored formulas explicitly. Numerical
+// A bare name supplies a stored formula. Numerical
 // callbacks retain their own value rules.
 
 function engineWithG(): ComputeEngine {
@@ -12,9 +12,9 @@ function engineWithG(): ComputeEngine {
 }
 
 describe('A symbol that holds a formula in the variable', () => {
-  test('D reads a stored formula only on request', () => {
+  test('D reads a stored formula at the formula root', () => {
     const ce = engineWithG();
-    expect(ce.box(['D', 'G', 'x']).evaluate().json).toBe(0);
+    expect(ce.box(['D', 'G', 'x']).evaluate().json).toEqual(['Cos', 'x']);
     expect(ce.box(['D', ['Evaluate', 'G'], 'x']).evaluate().toString()).toBe('cos(x)');
     expect(
       ce
@@ -36,9 +36,9 @@ describe('A symbol that holds a formula in the variable', () => {
     expect(ce.box(['D', ['Evaluate', 'H'], 'y']).evaluate().toString()).toBe('sin(x)');
   });
 
-  test('Integrate reads the value only on request', () => {
+  test('Integrate reads the value at the formula root', () => {
     const ce = engineWithG();
-    expect(ce.box(['Integrate', 'G', 'x']).evaluate().toString()).toBe('G * x');
+    expect(ce.box(['Integrate', 'G', 'x']).evaluate().toString()).toBe('-cos(x)');
     expect(ce.box(['Integrate', ['Evaluate', 'G'], 'x']).evaluate().toString()).toBe(
       '-cos(x)'
     );
@@ -53,9 +53,16 @@ describe('A symbol that holds a formula in the variable', () => {
     ).toBeCloseTo(1 - Math.cos(1), 12);
   });
 
-  test('LaTeX Limit keeps a bare symbol literal', () => {
+  test('LaTeX Limit distinguishes a stored formula from a literal body', () => {
     const ce = engineWithG();
-    expect(ce.parse('\\lim_{x\\to 0} G').evaluate().toString()).toBe('G');
+    for (const input of ['\\lim_{x\\to 0} G', '\\lim_{x\\to 0^+} G']) {
+      const limit = ce.parse(input);
+      expect(limit.evaluate().json).toBe(0);
+      expect(ce.parse(limit.latex).isSame(limit)).toBe(true);
+    }
+    const literal = ce.box(['Limit', ['Function', 'G', 'x'], 0]);
+    expect(ce.parse(literal.latex).isSame(literal)).toBe(true);
+    expect(literal.evaluate().json).toBe('G');
   });
 
   // CE-1433: `Limit(f, x, a)` names its variable also when `f` does not
@@ -96,11 +103,10 @@ describe('A symbol that holds a formula in the variable', () => {
     expect(ce.box(['Limit', 'u', 'x', 0]).evaluate().toString()).toBe('u');
     // A symbol of type `any` can be a number: `x` is its variable.
     ce.declare('h', 'any');
-    expect(ce.box(['Limit', 'h', 'x', 0]).json).toEqual([
-      'Limit',
-      ['Function', ['Block', 'h'], 'x'],
-      0,
-    ]);
+    const limit = ce.box(['Limit', 'h', 'x', 0]);
+    expect(limit.evaluate().json).toBe('h');
+    ce.assign('h', ce.box(['Square', 'x']));
+    expect(limit.evaluate().json).toBe(0);
     // A constant is never the variable: `Pi` is the point.
     expect(
       ce
@@ -126,7 +132,7 @@ describe('A symbol that holds a formula in the variable', () => {
 
   test('Series reads a stored formula on request', () => {
     const ce = engineWithG();
-    expect(ce.box(['Series', 'G', 'x', 0, 3]).evaluate().json).toBe('G');
+    expect(ce.box(['Series', 'G', 'x', 0, 3]).evaluate().toString()).toBe('x - 1/6 * x^3 + BigO(x^5)');
     expect(ce.box(['Series', ['Evaluate', 'G'], 'x', 0, 3]).evaluate().toString()).toBe(
       'x - 1/6 * x^3 + BigO(x^5)'
     );
@@ -155,19 +161,19 @@ describe('A symbol that holds a formula in the variable', () => {
     ).toBeCloseTo(2 - Math.cos(1), 12);
   });
 
-  test('only numerical callbacks follow a reassigned formula implicitly', () => {
+  test('symbolic and numerical derivatives follow reassignment', () => {
     const ce = engineWithG();
     const symbolic = ce.box(['D', 'G', 'x']);
     const implicit = ce.box(['ND', 'G', 1]);
     const explicit = ce.box(['ND', ['Function', 'G', 'x'], 1]);
-    const check = (expected: number) => {
-      expect(symbolic.evaluate().json).toBe(0);
+    const check = (expected: number, formula: string) => {
+      expect(symbolic.evaluate().toString()).toBe(formula);
       expect(implicit.N().re).toBeCloseTo(expected, 8);
       expect(explicit.N().re).toBeCloseTo(expected, 8);
     };
-    check(Math.cos(1));
+    check(Math.cos(1), 'cos(x)');
     ce.assign('G', ce.box(['Power', 'x', 2]));
-    check(2);
+    check(2, '2x');
   });
 
   test('ND and NIntegrate do not read an assigned value of the variable', () => {
@@ -215,15 +221,15 @@ describe('A symbol that holds a formula in the variable', () => {
     expect(d.evaluate().toString()).toBe('2x');
   });
 
-  test('a value that reaches its own symbol again is not read', () => {
+  test('a cyclic assignment supplies the stored formula once', () => {
     const ce = new ComputeEngine();
     ce.assign('P', ce.box(['Add', 'Q', 'x']));
     ce.assign('Q', ce.box('P'));
-    expect(ce.box(['Integrate', 'P', 'x']).evaluate().toString()).toBe('P * x');
-    expect(ce.box(['D', 'P', 'x']).evaluate().toString()).toBe('0');
-    // A literal name is independent of cycles inside its stored value.
+    expect(ce.box(['Integrate', 'P', 'x']).evaluate().toString()).toBe('1/2 * x^2 + Q * x');
+    expect(ce.box(['D', 'P', 'x']).evaluate().toString()).toBe('1');
+    // The inserted formula keeps its coefficient literal.
     ce.assign('K', ce.box(['Add', ['Sin', 'x'], 'P']));
-    expect(ce.box(['D', 'K', 'x']).evaluate().json).toBe(0);
+    expect(ce.box(['D', 'K', 'x']).evaluate().json).toEqual(['Cos', 'x']);
   });
 
   test('Limit and Series read a parameter of the running call', () => {

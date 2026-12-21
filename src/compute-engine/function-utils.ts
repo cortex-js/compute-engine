@@ -3,11 +3,14 @@ import {
   isConstructedQuotation,
   deferFormula,
   formulaBinder,
+  parameterFormula,
+  formulaVariableNames,
   captureFormulaRequest,
   formulaSpecs,
   isFormulaHead,
   isQuotationPosition,
   isSolverHead,
+  readsFormulaName,
   quotationRequests,
   solverDomain,
   solverVariables,
@@ -7488,7 +7491,8 @@ function captureAvoidingBinderVisitor(
           !isIdentity(sub, name)
       );
       return (
-        capturing.length > 0 && substitutesIn(node, capturing, shadowed, binds)
+        capturing.length > 0 &&
+        substitutesIn(node, capturing, shadowed, binds, name)
       );
     };
     for (const name of maybeBound ?? [])
@@ -7530,7 +7534,8 @@ function substitutesIn(
   node: Expression,
   subs: ReadonlyArray<ParameterSub>,
   shadowed: ReadonlySet<string> | undefined,
-  binds: (node: Expression, names: readonly string[]) => readonly string[]
+  binds: (node: Expression, names: readonly string[]) => readonly string[],
+  capture?: string
 ): boolean {
   const { symbolValue, applicationValue } = parameterSubVisitors(subs);
   try {
@@ -7547,7 +7552,20 @@ function substitutesIn(
         if (applicationValue(app, sh) !== undefined) throw SUBSTITUTES;
         return undefined;
       },
-      undefined,
+      (inner, sh) => {
+        // A nested formula splices the parameter under its own
+        // mathematical binder. An outer binder cannot capture it.
+        if (!capture || inner === node || !parameterFormula(inner))
+          return undefined;
+        const result = closeFormula(
+          inner,
+          sh,
+          (sym) => symbolValue(sym, sh),
+          (app) => applicationValue(app, sh),
+          new Set()
+        );
+        return result === 'captured' ? undefined : result;
+      },
       binds
     );
   } catch (e) {
@@ -8002,6 +8020,28 @@ function closeFormula(
         : formulaNameSymbol(node, sym.symbol);
     return bound && valueAt(bound);
   };
+  // The canonical form can keep scalar coefficients for list pairing.
+  // A symbolic argument that contributes the mathematical variable must
+  // be spliced before the ordinary capture-avoiding substitution runs.
+  const template = parameterFormula(node);
+  if (template) {
+    const variables = formulaVariableNames(head, template.raw);
+    for (const name of variables) {
+      const point = formulaNameSymbol(node, name);
+      if (point && valueAt(point) !== undefined) return undefined;
+    }
+    let changed = false;
+    const body = quotationRequests(template.raw[0], 'construct', (request) => {
+      const param = quotationArgument(request);
+      if (!isSymbol(param) || shadowed?.has(param.symbol)) return request;
+      const value = valueOf(param);
+      if (!value || ![...variables].some((name) => value.has(name)))
+        return request;
+      changed = true;
+      return value;
+    }).next().value;
+    if (changed) return template.bind([body, ...template.raw.slice(1)]);
+  }
   // The variable that a request supplies is known when its operand is a name
   // whose value is a symbol, as in `D(a·x^5, evaluate(v))` with `v` replaced
   // by `x`.
@@ -8052,8 +8092,8 @@ function closeFormula(
     return keep(request);
   };
   let formula = node.op1;
-  if (bind && isSolverHead(head) && isSymbol(formula)) {
-    // The name supplies the equation, as a request does.
+  if (bind && readsFormulaName(head, node.ops)) {
+    // The name supplies the formula, as a request does.
     formula = keepRequest(formula);
   } else if (bind) {
     formula = quotationRequests(formula, 'construct', keepRequest).next()

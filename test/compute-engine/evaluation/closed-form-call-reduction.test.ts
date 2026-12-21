@@ -159,7 +159,7 @@ describe('The Epsil programs of the notebook', () => {
   });
 
   test('the control: the determinant bound to a name', () => {
-    expect(epsil('let p = det(m)\nD(p, x)')).toBe('0');
+    expect(epsil('let p = det(m)\nD(p, x)')).toBe('2x - 4');
     expect(epsil('let p = det(m)\nD(evaluate(p), x)')).toBe(
       epsil('D(det(evaluate(m)), x)')
     );

@@ -120,6 +120,9 @@ describe('fixEpsil: a unit conversion as a pipe', () => {
     ['isSame(unitConvert(3 m, cm), 3 m |> cm)'],
     ['D(unitConvert(x * 1 m, cm), x)'],
     ['std::isSame(unitConvert(3 m, cm), 300 cm)'],
+    // `head` gives the operator as written.
+    ['head(unitConvert(3 m, cm))'],
+    ['tail(unitConvert(3 m, cm))'],
     ['hold function f(x) { x }\nf(unitConvert(d, km))'],
     // A name of the program is not a unit after a pipe.
     ['let s = 4\nunitConvert(2 min, s)'],
@@ -199,6 +202,131 @@ describe('fixEpsil: a unit conversion as a pipe', () => {
         end: 24,
         text: 'unitConvert(d, km)',
         replacement: 'd |> km',
+      },
+    ]);
+  });
+});
+
+describe('fixEpsil: a quantity call as a literal', () => {
+  test.each([
+    ['quantity(2, m)', '2 m'],
+    ['Quantity(2, m)', '2 m'],
+    ['quantity(0.25, "L/(mol*s)")', '0.25 L/(mol*s)'],
+    ['quantity(2, "kg*m/s^2")', '2 kg*m/s^2'],
+    ['quantity(2, kg * m / s^2)', '2 kg*m/s^2'],
+    // The number keeps its spelling.
+    ['quantity(12e-6, K)', '12e-6 K'],
+    ['quantity(1_000, m)', '1_000 m'],
+    ['quantity(0x10, m)', '0x10 m'],
+    ['quantity(-10, degC)', '-10 degC'],
+    // The name of a unit in a literal is never a name of the library.
+    ['quantity(3, N)', '3 N'],
+    ['quantity(5, "min")', '5 min'],
+    // A string that a literal cannot spell is written from its factors.
+    ['quantity(12e-6, "1/K")', '12e-6 K^-1'],
+    ['quantity(2, "1/(m*s)")', '2 m^-1*s^-1'],
+    // In a string, everything after `/` is the denominator.
+    ['quantity(2, "J/mol*K")', '2 J/(mol*K)'],
+    ['quantity(2, J / mol * K)', '2 J*K/mol'],
+    // The literal alone would take what follows it into its unit.
+    ['quantity(2, m)^2', '(2 m)^2'],
+    ['-quantity(10, degC)', '-(10 degC)'],
+    ['quantity(2, m).magnitude', '(2 m).magnitude'],
+    ['[quantity(1, m), quantity(2, m)]', '[1 m, 2 m]'],
+    ['quantity(1.5, km) / (1 + 1 / 2)', '1.5 km / (1 + 1 / 2)'],
+    // The other rules see the literal.
+    ['unitConvert(quantity(2, km), m)', '2 km |> m'],
+  ])('%s', (source, expected) => {
+    expect(fix(source)).toBe(`${expected}\n`);
+  });
+
+  test.each([
+    // A computed magnitude: a literal has one number.
+    ['quantity(k, min)'],
+    ['quantity(205 / 9, degC)'],
+    ['quantity(2 * 3, m)'],
+    // A computed unit.
+    ['quantity(2, evaluate(u))'],
+    ['quantity(2, "furlongs per fortnight")'],
+    ['quantity(2, "kg m")'],
+    // An unknown unit is an error in a literal.
+    ['quantity(2, foo)'],
+    ['quantity(2)'],
+    ['quantity(2, unit: m)'],
+    // The call reads this operand as written.
+    ['Hold(quantity(2, m))'],
+    ['isSame(quantity(2, m), 2 m)'],
+    // `head` and `tail` give the operator and the operands as written.
+    ['head(quantity(2, m))'],
+    ['tail(quantity(2, m))'],
+    ['hold function f(x) { x }\nf(quantity(2, m))'],
+    ['std::quantity(2, m)'],
+    // A module can export a function named `quantity`.
+    ['from "./units.epsil" import all\nquantity(2, m)'],
+    // The literal would lose the comment.
+    ['quantity(2, m /* distance */ / s)'],
+    ['quantity(2, m / // distance\n  s)'],
+    ['// epsil-format: off\nquantity(2, m)'],
+  ])('%s stays', (source) => {
+    const result = fixEpsil(source, { ce });
+    expect(result.ok && result.fixes).toBe(0);
+  });
+
+  test('a function of the program named quantity is not the library', () => {
+    const source = 'function quantity(n, u) { n }\nquantity(2, m)';
+    expect(fix(source)).toBe(`${source}\n`);
+  });
+
+  test('a variable with the name of the unit does not change the unit', () => {
+    expect(fix('let m = 3\nquantity(2, m)')).toBe('let m = 3\n2 m\n');
+  });
+
+  test('a host engine that defines Quantity keeps the call', () => {
+    const host = new ComputeEngine();
+    host.declare('Quantity', 'function');
+    const result = fixEpsil('quantity(2, m)', { ce: host });
+    expect(result.ok && result.fixes).toBe(0);
+  });
+
+  test('checking a rewrite declares no name in the engine', () => {
+    const host = new ComputeEngine();
+    expect(fixEpsil('quantity(2, parsec)', { ce: host }).ok).toBe(true);
+    expect(host.lookupDefinition('parsec')).toBeUndefined();
+  });
+
+  test('without an engine, the call stays', () => {
+    const result = fixEpsil('quantity(2, m)');
+    expect(result.ok && result.fixes).toBe(0);
+  });
+
+  test.each([
+    ['quantity(0.25, "L/(mol*s)")'],
+    ['quantity(12e-6, "1/K") * 25 m'],
+    ['quantity(2, "J/mol*K")'],
+    ['quantity(2, J / mol * K)'],
+    ['quantity(2, "km/h/s")'],
+    ['quantity(2, m)^2'],
+    ['-quantity(10, degC)'],
+    ['quantity(-10, degC) + 5 deltaK'],
+    ['let m = 3\nquantity(2, m)'],
+    ['unitConvert(quantity(90, min), h)'],
+  ])('%s has the same value', (source) => {
+    const value = (text: string) => {
+      const result = executeEpsil(new ComputeEngine(), text);
+      return JSON.stringify(result.value?.json ?? result.diagnostics);
+    };
+    const fixed = fix(source);
+    expect(fixed).not.toBe(`${source}\n`);
+    expect(value(fixed)).toBe(value(source));
+  });
+
+  test('the editor offers the rewrite', () => {
+    expect(epsilIdioms('print(quantity(2, "1/s"))', { ce })).toEqual([
+      {
+        start: 6,
+        end: 24,
+        text: 'quantity(2, "1/s")',
+        replacement: '2 s^-1',
       },
     ]);
   });

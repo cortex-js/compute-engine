@@ -52,12 +52,12 @@ describe('CE-3474: an unsolved equation takes the values of its scope', () => {
     [
       'an argument with the name of the unknown',
       'function f(a) { solve(h(x) == a, x) }\nf(x + 1)',
-      'Solve(h("x_1") == x + 1, "x_1")',
+      'Solve(h(x) == x + 1, x)',
     ],
     [
       'an argument with the names of two unknowns',
       'function f(a) { solve([h(x) + y == a, x - y == 1], [x, y]) }\nf(x*y)',
-      'Solve(["y_1" + h("x_1") == x * y,"x_1" - "y_1" == 1], "x_1", "y_1")',
+      'Solve([y + h(x) == x * y,x - y == 1], x, y)',
     ],
     // The `a` of `g` is the global.
     [
@@ -78,7 +78,7 @@ describe('CE-3474: an unsolved equation takes the values of its scope', () => {
     [
       'a Jacobian',
       `function f(a) { ${branch('JacobianMatrix([a*x, y], [x, y])')} }\nf(2)`,
-      'If(0 < u, {JacobianMatrix([2x,y], [x,y])}, {0})',
+      'If(0 < u, {JacobianMatrix([Evaluate(2) * x,y], [x,y])}, {0})',
     ],
   ])('%s', (_, source, expected) => {
     expect(printed(source)).toBe(expected);
@@ -111,14 +111,14 @@ describe('CE-3474: an unsolved equation takes the values of its scope', () => {
       '[2]',
     ],
     [
-      'a renamed unknown in a domain condition',
+      'an inserted unknown restricted to positive roots',
       `function f(a) { ${branch('Solve(x^2 == a, Element(x, RealNumbers, x > 0))')} }\nf(x)`,
-      'Solve("x_1"^2 == x, Element("x_1", "RealNumbers", 0 < "x_1"))',
+      '[1]',
     ],
     [
       'a nested derivative in the unknown',
       `function f(a) { ${branch('solve(D(x^3, x) == a, x)')} }\nf(3*x^2)`,
-      '[|x|,-|x|]',
+      '[ArbitraryConstant(1)]',
     ],
     [
       'a domain condition next to a name that supplies the equation',
@@ -159,7 +159,7 @@ describe('CE-3482: a formula with a pending request takes the values', () => {
   test.each([
     ['a symbolic order', `function f(a, n) { ${branch('D(a*x^5, [x, n])')} }\nf(2, 3)`, 120],
     ['the variable is a parameter', `function f(x, n) { ${branch('D(x^5, [x, n])')} }\nf(2, 3)`, 240],
-    ['the argument holds the variable', `function f(a, n) { ${branch('D(a*x^5, [x, n])')} }\nf(x, 3)`, 60],
+    ['the argument holds the variable', `function f(a, n) { ${branch('D(a*x^5, [x, n])')} }\nf(x, 3)`, 120],
     ['an inner derivative', `function f(a, n) { ${branch('D(D(a*x^5, x), [x, n])')} }\nf(2, 2)`, 120],
     ['a variable that a request supplies', `function f(a, v) { ${branch('D(a*x^5, evaluate(v))')} }\nf(2, x)`, 10],
     ['an integral', `function f(a, b) { ${branch('integrate(max(a, evaluate(b)*sin(x)), (x, 0, 1))')} }\nf(4, 3)`, 4],
@@ -179,20 +179,20 @@ describe('CE-3482: a formula with a pending request takes the values', () => {
   // cannot be renamed apart from the first argument.
   test('a request that supplies a part of the formula', () => {
     const source = `function f(a, b, n) { ${branch('D(a*evaluate(b), [x, n])')} }\nf(x, x^3, 1)`;
-    expect(later(source, { x: 2 }).re).toBeCloseTo(24, 8);
+    expect(later(source, { x: 2 }).re).toBeCloseTo(32, 8);
   });
 
   test('a bound that holds the variable', () => {
     const source = `function f(a, b) { ${branch('integrate(a*evaluate(b)*x, (x, 0, x))')} }\nf(x, 2)`;
-    expect(later(source, { x: 2 }).re).toBeCloseTo(8, 8);
+    expect(later(source, { x: 2 }).re).toBeCloseTo(16 / 3, 8);
   });
 
   test.each([
-    ['D(a*D(x^5, x), [x, n])', 320],
-    ['D(a*D(x^5, [x, 2]), [x, n])', 480],
-    ['D(a*integrate(x^2, x), [x, n])', 8],
-    ['D(a*integrate(x^2, (x, 0, x)), [x, n])', 8],
-  ])('a renamed variable in the nested formula of %s', (formula, expected) => {
+    ['D(a*D(x^5, x), [x, n])', 400],
+    ['D(a*D(x^5, [x, 2]), [x, n])', 640],
+    ['D(a*integrate(x^2, x), [x, n])', 32 / 3],
+    ['D(a*integrate(x^2, (x, 0, x)), [x, n])', 32 / 3],
+  ])('an inserted variable in the nested formula of %s', (formula, expected) => {
     const source = `function f(a, n) { ${branch(formula)} }\nf(x, 1)`;
     expect(later(source, { x: 2 }).re).toBeCloseTo(expected, 8);
   });
@@ -219,18 +219,18 @@ describe('CE-3482: a formula with a pending request takes the values', () => {
 
 describe('CE-3484: a formula that is one local', () => {
   test.each([
-    ['integrate(p, (x, 0, 1))'],
-    ['limit(p, x, 3)'],
-    ['series(p, x, 0, 2)'],
-    ['D(p, [x, 0])'],
-  ])('%s is the value of the local', (formula) => {
-    expect(printed(`do { let p = x^2; ${formula} }`)).toBe('x^2');
+    ['integrate(p, (x, 0, 1))', '1/3'],
+    ['limit(p, x, 3)', '9'],
+    ['series(p, x, 0, 2)', 'x^2'],
+    ['D(p, [x, 0])', 'x^2'],
+  ])('%s uses the stored local', (formula, expected) => {
+    expect(printed(`do { let p = x^2; ${formula} }`)).toBe(expected);
   });
 
   test('in a branch that is not decided', () => {
     const source = `function f(a) { let p = max(x, sin(x*w)); ${branch('integrate(p, (x, 0, 1))')} }\nf(2)`;
     expect(run(source).value.has('p')).toBe(false);
-    expect(later(source, { x: 5, w: 1 }).re).toBeCloseTo(5, 8);
+    expect(later(source, { x: 5, w: 1 }).re).toBeCloseTo(0.5, 8);
   });
 
   test('a name that HoldValues keeps stays a name', () => {
@@ -274,11 +274,11 @@ describe('CE-3486: a function passed as an argument keeps its x', () => {
   });
 });
 
-describe('CE-3488: a renamed variable gets its name back', () => {
+describe('CE-3488: the variable binds a spliced argument in a delayed branch', () => {
   test.each([
-    ['D(a*sin(x), x)', 5 * Math.cos(5)],
-    ['D(D(a*x^3, x), x)', 150],
-    ['integrate(a*x, x)', 62.5],
+    ['D(a*sin(x), x)', Math.sin(5) + 5 * Math.cos(5)],
+    ['D(D(a*x^3, x), x)', 300],
+    ['integrate(a*x, x)', 125 / 3],
   ])('%s', (formula, expected) => {
     const source = `function f(a) { ${branch(formula)} }\nf(x)`;
     expect(later(source, { x: 5 }).re).toBeCloseTo(expected, 8);
@@ -293,6 +293,6 @@ describe('CE-3488: a renamed variable gets its name back', () => {
 
   test('under a function literal that is renamed too', () => {
     const source = `function f(a) { ${branch('(x => D(a*x^3, x))(2)')} }\nf(x)`;
-    expect(later(source, { x: 5 }).re).toBeCloseTo(60, 8);
+    expect(later(source, { x: 5 }).re).toBeCloseTo(32, 8);
   });
 });

@@ -615,11 +615,18 @@ zero-based offsets to the usual slice operations and one-based reads to
 `spanWalk`. A direct `Sum` of such a span passes its source to `reduceItems`
 without building the intermediate array.
 
-For a list of named tuples, `records.append` takes a boxed prefix, a present
-record and its scoped key. The verifier checks the prefix and record against the
-same layout. Lists and dictionaries share `collectionRecords` so both box the
-value with the pinned constructor. The append uses the interpreter’s snapshot
-join before `obj.store.boxedList`.
+For a list of named tuples, `records.box` converts a flat record vector into an
+engine list for `obj.new`. It checks the scoped tuple type during lowering and
+uses the pinned constructor at runtime. An absent element (`NaN` or `undefined`)
+keeps its position as `Missing`. A one-based `records.at` read can miss, so a
+direct append of its result needs a presence assertion. Both it and the
+zero-based loop read use `recordAt`.
+
+`records.append` takes a boxed prefix, a present record and its scoped key. The
+verifier checks the prefix and record against the same layout. Lists and
+dictionaries share `collectionRecords` so both box the value with the pinned
+constructor. The append uses the interpreter’s snapshot join before
+`obj.store.boxedList`.
 
 A read-only local can keep the boxed list of named tuples across a field
 replacement. `recordSource` supplies a counted loop with the captured length and
@@ -1200,31 +1207,36 @@ an index that is not a constant in range of a constant length: from 1, from the
 end when negative, `undefined` when the index is 0, not an integer or out of
 range. So an input list is passed as the host gave it, with no walk and no copy
 at the entry; a string for it throws (`plan.lists`). A value of `text.at` is
-used only by `text.isundef`, as the operand 1 of `text.present`, as the yield of
-the `else` arm of an `if` whose condition is `text.isundef` of it (`Coalesce`),
-or as a result of the entry. For `At(s, i)` on a string, the source of `text.at`
-is the list from `text.chars`, as for `At(Characters(s), i)`. These character
-reads can also feed `text.eq`, `text.ne`, the needle of `text.indexOf` and
-`text.render` directly. The latter renders an absent character as `"missing"`
-before the rest of a `String` call. A compiled helper can also receive a
-character read when each use of the corresponding parameter is a `text.eq` or
-`text.ne`. The check includes nested regions and rejects any yield of that
-parameter, even from a single branch. It does not follow forwarded arguments.
-Any other use refuses ("a string read of a list that can be out of range"; the
-remedy is `Coalesce(At(L, i), "")`). This is a check of the program after the
-passes, not of the passes: no pass makes `text.elem` or `text.at`, and a pass
-that speculates an operation computes on a present string. `scalarize` writes an
-element-wise operation of a short static list (`Equal(["a", s], "a")`) with
-`elem` reads, which `fold` replaces with the elements; with
-`constantFold: false` they remain and refuse. `ListJoin` of a string declines:
-the interpreter spreads its characters, where `source(x, true)` makes one
-element. `Sort(L)` of a list of strings is the build of the elements at the
-indices of `text.ordering` (`_SYS.tord`: the indices from 0 of the conditioned
-elements, sorted stably by `cmpu`), and of characters (`Characters(s)`) of
-`text.ordering.cp` (by `cmpc`); a list that holds both declines. `Unique(L)` is
-the `filter` that `Unique` of numbers is ("Lists"), with `text.eq` as its test
-(CE-1574). The elements of a list result are JavaScript strings. `IndexOf(L, s)`
-lowers to `text.indexOf` for a flat list of text and a text needle.
+used as the needle of `text.indexOf`, by `text.isundef`, as the operand 1 of
+`text.present`, as the yield of the `else` arm of an `if` whose condition is
+`text.isundef` of it (`Coalesce`), or as a result of the entry. For `At(s, i)`
+on a string, the source of `text.at` is the list from `text.chars`, as for
+`At(Characters(s), i)`. These character reads can also feed `text.eq`, `text.ne`
+and `text.render` directly. The latter renders an absent character as
+`"missing"` before the rest of a `String` call. A compiled helper can also
+receive a read when each use of the corresponding parameter is a search needle
+or, for a character, a `text.eq` or `text.ne`. The check includes nested regions
+and rejects any yield of that parameter, even from a single branch. It does not
+follow forwarded arguments. Any other use refuses ("a string read of a list that
+can be out of range"; the remedy is `Coalesce(At(L, i), "")`). This is a check
+of the program after the passes, not of the passes: no pass makes `text.elem` or
+`text.at`, and a pass that speculates an operation computes on a present string.
+`scalarize` writes an element-wise operation of a short static list
+(`Equal(["a", s], "a")`) with `elem` reads, which `fold` replaces with the
+elements; with `constantFold: false` they remain and refuse. `ListJoin` of a
+string declines: the interpreter spreads its characters, where `source(x, true)`
+makes one element. `Sort(L)` of a list of strings is the build of the elements
+at the indices of `text.ordering` (`_SYS.tord`: the indices from 0 of the
+conditioned elements, sorted stably by `cmpu`), and of characters
+(`Characters(s)`) of `text.ordering.cp` (by `cmpc`); a list that holds both
+declines. `Unique(L)` is the `filter` that `Unique` of numbers is ("Lists"),
+with `text.eq` as its test (CE-1574). The elements of a list result are
+JavaScript strings. `IndexOf(L, s)` lowers to `text.indexOf` for a flat list of
+text and a text needle. Before the passes, `checkCharacterLists` checks each
+call that lowered a boxed character list to a list of strings. A permitted
+parameter is indexed with `text.at` or `text.elem` and its elements serve only
+as search needles, directly or through one helper. This keeps the list and its
+elements away from host calls and results. The length already has its own value.
 `_SYS.tindex` conditions each element as it reads it, stops at the first match
 and returns the one-based position or zero. Bigint mode converts that position
 to a bigint. A search can lower literal characters to their text, also in a
@@ -3371,6 +3383,11 @@ interpreter's value for every length, also 0:
   of range on JavaScript, where the interpreter gives `Missing` for an empty
   list; a point of NaN of a list of points). `Count(L)` is the length,
   `Count(L, f)` the count of a `filter`, `IsEmpty(L)` the test of a length 0.
+  For a numeric value instead of a function, default JavaScript takes the length
+  of the index filter shared with `IndexOf` and `Contains`
+  (`matchingIndices()`). It evaluates the value once and counts every match. A
+  comprehension variable can supply the integer lane even when its source type
+  leaves the element unspecified.
 - `Rest`, `Most`, `Reverse`, `Take(L, m)`, `Drop(L, m)`, `RotateLeft(L, m)` and
   `RotateRight(L, m)` (`m` 1 by default) are a build of the elements of `L` at
   the indices they keep (`Take(L, -2)` the last two, `Take(L, 7)` of three
@@ -3448,10 +3465,12 @@ interpreter's value for every length, also 0:
   before conversion. A pure numeric `Repeat` or a one-dimensional `Zeros` or
   `Ones` builds a list of length clamped to 0 or 1. For an integer input, or
   when numeric `Sort` consumes the list, sort a copy once and filter adjacent
-  equal values. `checkSets()` follows element reads and builds through every
-  call after lowering, back to inputs, draws or literals that survive
-  conversion. A computed value can round into or out of an equal run and change
-  the length, so it declines.
+  equal values. After lowering, `checkMachineValues()` checks numeric sets and
+  searches that need a proof of equality. It follows sorts, element reads,
+  builds and both arms of a selection through every call back to host inputs,
+  draws or literals that survive conversion. An entry parameter read from an
+  assigned variable or a reference can hold an exact value. A computed value can
+  round into or out of an equal run and change the length, so it declines.
 - `Variance(L1, …)`, `PopulationVariance`, `StandardDeviation` and
   `PopulationStandardDeviation` read the elements and the scalars of `Mean` in
   two passes: the mean, as `Mean`, then, of the deviations `d` from it, the
@@ -5352,7 +5371,9 @@ program whose last statement is a definition is `Nothing` and declines.
   non-opaque integer or real scalar or array. For example, `h * f(h)` can
   broadcast, but a known callback and scalar argument can settle the product to
   one number (CE-3375). The same value passes through the usual shape check and
-  becomes the result of `N`. On JavaScript, `N` of a list or a tuple of real
+  becomes the result of `N`. A matrix with a generic numeric element type can
+  likewise prove a rank-two list of real or integer cells in the IR
+  (`N(IdentityMatrix(n))`). On JavaScript, `N` of a list or a tuple of real
   numbers, or of lists and tuples of them (a list of points, a pair of points,
   `N(((-2, -2), (t, 2)), 15)`; CE-2088), is `x` too, and so is `N` of a
   dictionary literal of such values (below, "Records"). Another precision,

@@ -381,3 +381,103 @@ The 43 core and focused suites passed (6,280 tests passed, 12 skipped,
 1,357 snapshots unchanged). The numerical controls, Kepler checks and
 both Tycho trials passed. The focused numerical suite also passed in
 the shared checkout after the intervening IR changes.
+
+## Trailing defaults
+
+At `637da5bce`, standalone compilation accepts positional calls that
+leave out trailing parameters with defaults. When any function has a
+default, the compiler installs the numerical definitions together in
+the scratch engine. That lets the engine complete calls, including calls
+between helpers. The static effects check covers forward calls in this
+group even in programs without captured writes.
+
+The procedure compiler prepares a numerical entry for each argument
+count it encounters, once during compilation. Only supplied arguments
+cross the real-valued boundary. An omitted integer default therefore
+keeps its integer type inside the numerical calculation. An explicit
+argument from a procedure still has to work as a real input.
+
+Procedures themselves accept trailing literals that the procedure
+compiler can represent. Their calls receive the defaults before
+specialization. The same scalar IR used for addition and equality
+handles subtraction, absolute value, numerical approximation and
+less-than-or-equal comparisons of machine reals.
+
+[The tests](../../test/epsil/program-defaults.test.ts) compare the
+statistics application's `var` with interpretation at `ddof = 1`
+(omitted) and `ddof = 0` (explicit). They also compare the original
+`checkNear` with interpretation, including the default tolerance, an
+override, output after a failed check and fresh counters on replay.
+
+Named overrides still decline. Numerical helpers in this group must
+receive outer data explicitly. For example, `let bias = offset` followed
+by `f(x,k=2) = x*k+bias` still declines. A symbol used as the omitted
+default of a procedure also declines. Notebook admission is unchanged.
+
+### Paired census and validation
+
+I compared `3b934a1c5` and `637da5bce` on the same 35 application files.
+Statistics moved from `Optional` to `Sort`. The other 34 standalone
+diagnostics and all 35 notebook diagnostics retained their messages and
+ranges. Both routes still decline 33 files and report missing LaTeX
+support for two. Neither compiles a complete application.
+
+The core and focused run passed all 45 suites (6,390 tests passed,
+12 skipped, 1,357 snapshots unchanged). Both Tycho trials and the
+numerical controls passed.
+
+## Determinants, identity matrices and sorting
+
+The standalone compiler passes both `det` and `determinant`, identity
+matrix construction and sorting to the existing IR. It also admits
+`floor`, equality and greater-than-or-equal comparisons used by the
+statistics helpers. A local function with an integer return annotation
+now transfers that contract to its final local, just as a real result
+does. The IR must prove that the result is an integer even when the
+caller discards it. The generated code needs no new runtime check.
+
+[The numerical tests](../../test/epsil/program-numeric.test.ts) compare
+the original `inCircle`, `percentile` and `medianOf` definitions with
+interpretation. They exercise points inside and outside a circle,
+interpolation and the last percentile, and medians of odd and even
+lengths. A separate test uses the initialization from `luFactor` with
+two different dimensions on successive calls. It checks both the
+diagonal and an off-diagonal element. This does not exercise the full
+factorization. Sorting leaves the input available in its original order.
+
+The numerical entry still requires a scalar result. An anonymous sort
+comparator and a statically nonsquare determinant decline. The notebook
+adapter retains its previous admission rules.
+
+The same change admits `Count` using the shared numeric search support
+from `5271d9694`. The original compression `frequencies` definition
+runs inside a numerical wrapper that reduces the table to a scalar
+before calling a procedure. For `[2,1,2]` the largest count is 2.
+This still requires the group of declared functions. A block-local
+helper with a list return annotation alone still declines. The IR
+also declines `count([offset,2],2)` for a real input because rounding
+can change the count.
+
+### Paired census and validation
+
+I compared `4ddc1ae15` with that checkout plus the standalone changes
+to isolate them from concurrent compiler and application edits. Four
+of the 35 applications reached a new first diagnostic.
+
+| Application | Before | After |
+| --- | --- | --- |
+| Computational geometry | `Det` | `LessEqual` in `a[2] <= q[2]` |
+| Linear algebra | `IdentityMatrix` | `NotEqual` in `p != k` |
+| Statistics | `Sort` | `gammaP` reads the enclosing constant `eps` |
+| Compression codecs | `Count` | `Log2` |
+
+The other 31 standalone diagnostics and all 35 notebook diagnostics
+retained their messages and ranges. Neither route compiled a complete
+application. Each declined 33 files and reported missing LaTeX support
+for two.
+
+The core and focused run passed 46 suites (6,475 tests passed, 12
+skipped, 1,357 snapshots unchanged). The numerical controls and both
+Tycho trials passed with Tycho using engine 0.230.3. All 78 focused
+numerical tests also passed on the shared tree at `d90a8d34c` with the
+standalone changes.

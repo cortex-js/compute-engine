@@ -180,8 +180,9 @@ quotation constructs the inner one and calls `tick` once.
   (CE-3337).
 - **Mathematical variables (CE-3188).** Symbolic `D`, `Integrate`, `Limit`,
   `Series` and `JacobianMatrix` prepare escapes in the literal formula and requested names in the
-  caller, then bind once. A bare name has the same meaning inside a
-  product, alone and as a function parameter. Orders, bounds, points and
+  caller, then bind once. A bare formula name supplies its stored
+  value. Ordinary parameters also supply their values in compound formulas.
+  A mathematical variable shadows either source (CE-3850). Orders, bounds, points and
   directions are values. Order zero returns the prepared formula. Keep the `D` node
   until evaluation so `D(random(), [x, 0])` returns a call without a draw.
   An integral, limit, series or derivative that stays symbolic does not
@@ -219,8 +220,8 @@ as `[...vs, z]` already requests a collection. A computed result is
 validated once and never treated as a new request.
 
 The Jacobian prepares the formula once for the whole matrix, then
-prepares the columns in order. A bare data name denotes a scalar even
-when assigned a list. Use `evaluate(fs)` for a stored system. A named
+prepares the columns in order. A stored list supplies a system,
+and a scalar supplies a gradient. A named
 function supplies its body and its declared parameter order.
 
 The Jacobian and both equation solvers share the same preparation
@@ -232,11 +233,11 @@ names before shielding them during equation reduction.
 
 ### Solver inputs
 
-`Solve` and `NSolve` read a bare first name once in the caller. The
-supplied value determines whether the input is an equation or a system.
-This also works for a parameter with unknown type. No second lookup is
-needed to discover the shape. A written list and other compound inputs
-are literal. Prepare explicit requests in the equation before requests
+`Solve` and `NSolve` read a bare first name once in the caller unless
+it names an explicit unknown. The supplied value determines whether the
+input is an equation or a system. Ordinary function parameters supply
+their values even inside written lists and equations. Other coefficients
+stay symbolic. Prepare explicit requests in the equation before requests
 for unknowns. Infer omitted unknowns from the prepared equation.
 `NSolve` approximates solutions while literal coefficients remain symbolic.
 

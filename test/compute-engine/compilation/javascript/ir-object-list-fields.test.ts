@@ -937,6 +937,110 @@ test.each([false, true])('compile nested Monkey closures, folding %s', (constant
   expect(['List', ...fresh.run!({})]).toEqual(bytes);
 });
 
+test.each([false, true])('initialize the Monkey parser from tokens, folding %s', (constantFold) => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const app = readFileSync('test/epsil/applications/monkey-interpreter.epsil', 'utf8');
+  const { diagnostics } = executeEpsil(ce,
+    app.slice(app.indexOf('type token'), app.indexOf('function fail(p:')) + `
+      function scan(src: string, i: integer) {
+        let p = Parser(toks: tokenize(src), pos: i, errors: [])
+        (curKind(p), peekKind(p), p.toks[-1].kind, length(p.toks))
+      }
+      function selectToken(src: string, i: integer) {
+        let p = Parser(toks: tokenize(src), pos: 1, errors: [])
+        let saved = p.toks
+        p.toks = [...p.toks, token("end", "!")]
+        let t = saved[i] ?? token("absent", "?")
+        (t.text, p.toks[-1].text, isMissing(saved[i]))
+      }
+      function fromPosition(src: string, i: integer) {
+        let ts = tokenize(src)
+        let p = Parser(toks: [ts[i], token("end", "!")], pos: 1, errors: [])
+        let firstToken = p.toks[1] ?? token("absent", "?")
+        (isMissing(p.toks[1]), firstToken.text, p.toks[2].text)
+      }
+      function unsafeCopy(src: string, i: integer) {
+        let p = Parser(toks: tokenize(src), pos: 1, errors: [])
+        p.toks = [...p.toks, p.toks[i]]
+        length(p.toks)
+      }
+    `
+  );
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  ce.declare('source', 'string');
+  ce.declare('pos', 'integer');
+  const build = (name: string) => compile(
+    ce.function(name, [ce.symbol('source'), ce.symbol('pos')]),
+    { fallback: false, constantFold }
+  );
+  const scan = build('scan');
+  const select = build('selectToken');
+  const fromPosition = build('fromPosition');
+  expect(() => build('unsafeCopy')).toThrow(/declared tuple type/);
+  for (const source of ['', 'let x', 'x != "👩‍🔬"']) {
+    for (const pos of [1, 2, 0, -1, -2, 8]) {
+      const args = [ce.string(source), ce.number(pos)];
+      const reference = (name: string) => ce.function(name, args).evaluate().json;
+      if (pos === 1 || (pos === 2 && source !== '')) {
+        const [current, next, last, size] = scan.run!({ source, pos });
+        expect(['Tuple', ...[current, next, last].map((s) => ce.string(s).json), size])
+          .toEqual(reference('scan'));
+      }
+      const [text, end, missing] = select.run!({ source, pos });
+      expect(['Tuple', ce.string(text).json, ce.string(end).json, missing ? 'True' : 'False'])
+        .toEqual(reference('selectToken'));
+      const [absent, first, marker] = fromPosition.run!({ source, pos });
+      expect([
+        'Tuple',
+        absent ? 'True' : 'False',
+        ce.string(first).json,
+        ce.string(marker).json,
+      ]).toEqual(reference('fromPosition'));
+    }
+  }
+});
+
+test('a computed tuple list keeps its scoped constructor, including when empty', () => {
+  const ce = new ComputeEngine();
+  ce.jit = 'off';
+  const { diagnostics } = executeEpsil(ce, `
+    type entry = tuple<name: string, id: integer>
+    type batch = object{items: list<entry>}
+    function make(n: integer) -> list<entry> {
+      let xs: list<entry> = []
+      for i in 1..n { xs = [...xs, entry("ok", i)] }
+      xs
+    }
+    function lastId(n: integer) {
+      let b = batch(items: make(n))
+      let x = b.items[-1] ?? entry("empty", -1)
+      x.id
+    }
+    function duplicate(n: integer) {
+      let b = batch(items: make(n))
+      b.items = [...b.items, b.items[n]?!]
+      b.items[-1].id
+    }
+  `);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  ce.declare('sizeN', 'integer');
+  const build = (name: string) =>
+    compile(ce.function(name, [ce.symbol('sizeN')]), { fallback: false });
+  const last = build('lastId');
+  const duplicate = build('duplicate');
+  ce.pushScope();
+  try {
+    executeEpsil(ce, 'type entry = tuple<id: string, name: string>');
+    expect(last.run!({ sizeN: 3 })).toBe(3);
+    expect(last.run!({ sizeN: 0 })).toBe(-1);
+    expect(duplicate.run!({ sizeN: 2 })).toBe(2);
+    expect(() => duplicate.run!({ sizeN: 0 })).toThrow(/expected-present/);
+  } finally {
+    ce.popScope();
+  }
+});
+
 test('iterate captured tuples after replacing the field and during an append', () => {
   const { ce } = monkey();
   const { diagnostics } = executeEpsil(ce, `

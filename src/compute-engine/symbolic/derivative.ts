@@ -1,3 +1,4 @@
+import { bindNestedIntegral } from '../boxed-expression/prepare-quotation.js';
 import { apply, isApplicableDef } from '../function-utils.js';
 import {
   checkDeadlineEvery,
@@ -4028,8 +4029,32 @@ function differentiateNode(
   // An integral: through its closed form, or under the integral sign; an
   // indefinite integral in its own variable gives its integrand. See
   // `differentiateIntegral()`.
-  if (expr.operator === 'Integrate')
-    return differentiateIntegral(expr, v, depth, trace);
+  if (expr.operator === 'Integrate') {
+    const integral = inFormulaCaller(() =>
+      withValueShield(expr.engine, [v], () => bindNestedIntegral(expr))
+    );
+    // The prepared integral may no longer mention the stored name.
+    if (integral !== expr) noteStateReads(symbolDependencies(expr, integral));
+    // A prepared scalar name can remain a symbol. In that case use
+    // the integral's closed form, as for a literal body below.
+    if (
+      integral !== expr &&
+      isFunction(integral, 'Integrate') &&
+      isSymbol(integral.op1)
+    ) {
+      const closed = integral.evaluate();
+      noteStateReads(symbolDependencies(expr, closed));
+      if (
+        closed.isValid &&
+        !containsOperator(closed, 'Integrate') &&
+        !hasNonFiniteNumber(closed)
+      )
+        return differentiate(closed, v, depth + 1, trace);
+    }
+    return isFunction(integral, 'Integrate')
+      ? differentiateIntegral(integral, v, depth, trace)
+      : undefined;
+  }
 
   // D - evaluate the derivative first, then differentiate the result
   if (expr.operator === 'D') {

@@ -13,13 +13,13 @@ describe('CE-3410: a symbolic formula takes the values of the scope it leaves', 
     ['an index', `[${I('m')} for m in [x + 1]][1]`, 6],
     ['a local', `do { let p = x^2; ${I('p')} }`, 25],
     ['a stored local', `do { let k = x; let r = ${I('k')}; k = 7; r }`, 5],
-    ['a parameter', `function f(a) { ${I('a')} }\nf(x)`, 5],
+    ['a parameter', `function f(a) { ${I('a')} }\nf(x)`, 0.5],
     [
       'a held argument',
       `hold function id(e) { e }\nfunction f(a) { id(${I('a')}) }\nf(x)`,
-      5,
+      0.5,
     ],
-  ])('%s: the variable does not capture the x of the value', (_, src, n) => {
+  ])('%s: only ordinary arguments supply x before the integral binds it', (_, src, n) => {
     const { ce, value } = run(src);
     expect(value.has(['a', 'k', 'm', 'p'])).toBe(false);
     ce.assign('x', 5);
@@ -32,7 +32,7 @@ describe('CE-3410: a symbolic formula takes the values of the scope it leaves', 
     [
       'a local',
       'function f(a) { let p = x^2; if u > 0 { D(p, x) } else {0} }\nf(1)',
-      0,
+      10,
     ],
     [
       'a stored local',
@@ -119,11 +119,11 @@ describe('CE-3410: a symbolic formula takes the values of the scope it leaves', 
     expect(value.re).toBe(7);
   });
 
-  test('a formula in a hold argument keeps the literal rule', () => {
+  test('a formula in a hold argument reads the ordinary parameter when forced', () => {
     const { value } = run(
       'hold function id(e) { e }\nfunction f(p) { id(D(p, x)) }\nf(x^2)'
     );
-    expect(value.re).toBe(0);
+    expect(value.json).toEqual(['Multiply', 2, 'x']);
   });
 });
 

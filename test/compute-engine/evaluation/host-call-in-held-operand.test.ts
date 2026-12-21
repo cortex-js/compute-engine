@@ -328,7 +328,7 @@ describe('a call of a host operator that stays as it is for another reason', () 
   test('a symbol whose value calls an operator that is not pure', () => {
     const { ce, calls } = engine({ pure: false });
     ce.assign('G', ce.box(['Multiply', 'x', ['Out', 2]]));
-    expect(ce.box(['D', 'G', 'x']).evaluate().json).toBe(0);
+    expect(ce.box(['D', 'G', 'x']).evaluate().operator).toBe('D');
     expect(ce.box(['Integrate', ['Multiply', 'G', 'x'], 'x']).evaluate().json)
       .toEqual(['Multiply', ['Rational', 1, 2], 'G', ['Power', 'x', 2]]);
     const solve = ce.box(['Solve', ['Add', 'G', -4], 'x']);

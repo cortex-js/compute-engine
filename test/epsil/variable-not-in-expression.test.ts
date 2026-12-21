@@ -10,7 +10,7 @@ describe('mathematical variables (CE-3188)', () => {
     ['let v = x; D(x^3, Evaluate(v))', '3x^2'],
     ['function g(f, v) { D(Evaluate(f), Evaluate(v)) }; g(x^3, x)', '3x^2'],
     ['function g(f, v) { D(Evaluate(f), Evaluate(v)) }; g(v^3, v)', '3v^2'],
-    ['function g(f, v) { D(f, v) }; g(v^3, v)', '0'],
+    ['function g(f, v) { D(f, v) }; g(v^3, v)', '3v^2'],
     ['let v = x; D(x^3, [Evaluate(v), 2])', '6x'],
     ['let v = x; integrate(x^2, (Evaluate(v), 0, 3))', '9'],
     ['let v = x; limit(x^2, Evaluate(v), 2)', '4'],

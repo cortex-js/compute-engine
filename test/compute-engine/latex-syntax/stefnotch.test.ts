@@ -184,7 +184,7 @@ describe('STEFNOTCH #13', () => {
         "a",
         [
           "Annotated",
-          ["Limit", ["Function", "a_n", "n"], "PositiveInfinity"],
+          ["Limit", "a_n", "n", "PositiveInfinity"],
           {dict: {mathStyle: "normal"}}
         ]
       ]
@@ -213,11 +213,7 @@ describe('STEFNOTCH #13', () => {
       [
         "Implies",
         ["ForAll", "n", ["LessEqual", "a_n", "c_n", "b_n"]],
-        [
-          "Equal",
-          ["Limit", ["Function", "c_n", "n"], "PositiveInfinity"],
-          "a"
-        ]
+        ["Equal", ["Limit", "c_n", "n", "PositiveInfinity"], "a"]
       ]
     `);
   });

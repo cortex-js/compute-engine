@@ -14,6 +14,7 @@ import {
   isFormulaClause,
   isFormulaHead,
   isSolverHead,
+  readsFormulaName,
   solverDomain,
   variableItems,
   pendingFormula,
@@ -149,8 +150,13 @@ export function* formulaReads(
 ): Iterable<Expression> {
   const body = ops[start];
   if (pending && body) yield* activeReads([body], 0);
+  if (
+    pending &&
+    isSymbol(body) &&
+    readsFormulaName(head, start ? ops.slice(start) : ops)
+  )
+    yield body;
   if (head === 'JacobianMatrix' || isSolverHead(head)) {
-    if (pending && isSolverHead(head) && isSymbol(body)) yield body;
     for (let i = start + 1; i < ops.length; i++) {
       for (const item of variableItems(head, ops[i])) {
         const domain = isSolverHead(head) ? solverDomain(item) : undefined;

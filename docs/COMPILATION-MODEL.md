@@ -103,7 +103,10 @@ when it compiles. A difference that this list does not name is a defect.
   of range refuses after the passes, so `IsMissing` of a colour declines,
   while `Coalesce` and `AssertPresent` keep the colour as their value. A
   string read out of range is `undefined` on `javascript`. A discharge
-  or the result can read it. Equality and inequality can also use a
+  or the result can read it. A text search can use it as the needle,
+  directly or through a helper that only searches for it. As with other
+  absent operands, the search result in that case is unspecified.
+  Equality and inequality can also use a
   character read from a string or its grapheme clusters. A compiled
   helper can take that read when it uses the parameter only for direct
   text equality or inequality, including inside a loop. The result of
@@ -865,8 +868,8 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - `javascript` (plausible), `L: list<string>`, `i: integer`, `n: integer`:
   a read of a list of strings that can be out of range (`At`, `First`,
   `Last` of an index that is not a constant in range of a constant length)
-  declines everywhere except as the result and in `IsMissing`, `Coalesce`
-  and `AssertPresent`: `ToUpperCase(At(L, i))`, `At(L, i) == "a"`,
+  can supply the result, a discharge or a text search needle. Other
+  uses still decline, including `ToUpperCase(At(L, i))`, `At(L, i) == "a"`,
   `Length(First(L))`, `StringJoin([At(L, 1), "x"])`, `[First(L), Last(L)]`,
   `Map(k -> At(L, k), Range(1, n))`, and a user function that is not
   inlined whose value is such a read. The remedy is the discharge:
@@ -2366,8 +2369,10 @@ list growing from the same width can therefore cause a decline.
 
 ## Fail closed
 
-Lowering declines `D`, `Integrate`, `Limit` and `Series` with pending formula requests,
-including those inside another closed form. Evaluating the request while
+Lowering declines symbolic calculus and equation solving with pending
+formula requests, including those inside another closed form. A stored
+formula (`D(a, x)`) and a parameter in a formula (`p ↦ D(2p, x)`) need
+the value from the caller. Evaluating the request while
 lowering could run user code too early. A quoted body with known effects
 also declines because a numerical kernel could run a call that symbolic
 evaluation preserves.
@@ -5918,6 +5923,11 @@ argument and callback at the call site to prove a real scalar or a list
 or tuple of reals. The proof uses the same value the code returns, so
 the product runs once. A union that still has an unknown layout declines.
 
+For a matrix of type `matrix<number>`, JavaScript accepts `N` when
+the lowered operand proves a rank-two list of real or integer cells.
+For example, `N(IdentityMatrix(n))` keeps the dimensions and the check
+that the integer extent is positive.
+
 **Precision arguments.** On JavaScript, `N(x, d)` can use an integer
 parameter when every call to that specialization supplies a literal integer
 of at least 15 for `d`. The code keeps the actual argument for other uses
@@ -6005,9 +6015,28 @@ list of strings or characters and a text needle. It reads the list in
 order, normalizes each element as the interpreter does and stops at
 the first match.
 The result is its one-based position or zero. An empty list literal
-also gives zero. Effectful searches, nested string lists and a string
-needle from a possibly out-of-range read of a general string list without
-a discharge decline.
+also gives zero. Effectful searches and nested string lists decline.
+The needle can be an indexed text element, including one passed to a
+helper whose only use of the parameter is as a search needle. Check
+the index first if absence matters.
+
+In default JavaScript, a literal list of boxed characters can supply a
+`list<character>` parameter when the function reads the length or
+indexes the list and uses the elements only as search needles. Chemistry's
+`readCount` checks a digit through `isDigit` and finds its position
+with `indexOf`. Each character keeps its position, even when joining
+two adjacent characters would form a single grapheme cluster. The
+compiler declines a return of the list or its elements and a call that
+would expose them to a host function.
+
+In default JavaScript, `Count(xs, v)` of a numeric list and a numeric
+value counts every structural match, including matches of NaN. It uses the
+numeric search proofs below. A predicate still selects elements as in
+`Filter`. The value form declines effects and unsupported element types.
+A parameter declared `list` can keep the integer lane of a whole argument
+proved to be a flat list of integers. This lets `frequencies` in the
+compression application enumerate the set and count each integer in the
+original list. Calls with real elements cannot reuse that proof.
 
 For `IndexOf`, `Contains` and `Element`, JavaScript can establish that
 a local numeric list has integer elements from the compiled list.
@@ -6016,7 +6045,15 @@ For example, `indexOf(votes, max(votes))` finds the first class tied
 for the most votes. A search that would equate an exact fraction with
 its rounded approximation still declines.
 
-In default JavaScript, `IndexOf(xs, t)` can also search through two
+In default JavaScript, `IndexOf`, `Count`, `Contains` and `Element` can
+also search numeric values traced through helper calls to host numbers
+or literals that survive conversion. Sorting a copy, reading an element
+in a map and joining two such lists preserve this property. For example,
+the statistics application searches a sorted copy for each observation
+to compute its average rank among ties. Every call must preserve equality.
+Arithmetic on the inputs can change equality and prevent compilation.
+
+`IndexOf(xs, t)` can also search through two
 function parameters supplied as a literal numeric list and a literal
 number. Each number must compare equal to its conversion to a JavaScript
 number. Each call that shares the function body must supply such literals.
@@ -6919,14 +6956,21 @@ An object constructor accepts these same object lists. It also accepts
 `[]` for unsized lists of integers, strings, supported named tuples or declared
 sums and `{}` for dictionaries of integers or supported named tuples.
 
-For an unsized list of named tuples, JavaScript accepts length and a
-single append in statement position, as in `t.free = [...t.free, original]`.
+For an unsized list of named tuples, a JavaScript object constructor
+can take a flat list of the declared tuple type. Monkey uses
+`Parser(toks: tokenize(src), pos: 1, errors: [])`. A scalar integer
+index reads one tuple from the field or a saved local. Negative positions
+count from the end. Zero, out-of-range positions and stored absence markers
+give `undefined`, so `isMissing` and `??` work on the read.
+
+JavaScript also accepts length and a single append in statement position,
+as in `t.free = [...t.free, original]`.
 The source and destination must declare the same non-generic tuple with
 named string and integer fields, including at least one string. The new
 value must prove that tuple type and be present. A possibly missing lookup
 needs a discharge such as `?!`. The append reads the prefix before the
-element and preserves earlier references to the list. Indexing the tuple
-list and returning it to the host still decline.
+element and preserves earlier references to the list. Returning the whole
+boxed tuple list to the host still declines.
 
 A local of inferred type that is never reassigned can save a named
 tuple list field. A `for` loop can read the saved list or the field

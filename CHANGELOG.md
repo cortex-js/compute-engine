@@ -3,17 +3,17 @@
 ### New Features
 
 - **The `bigint` compile mode compiles lists of lists of integers whose rows
-  have a length known at run time.** A comprehension or a `Map` whose element
-  is a list of a run-time length, an input of type `list<list<integer>>` or
+  have a length known at run time.** A comprehension or a `Map` whose element is
+  a list of a run-time length, an input of type `list<list<integer>>` or
   `matrix<integer>`, `IdentityMatrix(n)`, `ZeroMatrix(n)`, `Chunk(L, k)` and
   `Partition(L, n)` compile where they declined, with every element, length,
   count and index a `bigint`. With `m: integer`, Pascal's triangle
   `[[binomial(n, k) for k in 0..n] for n in 0..m]` at `m = 4` gives
-  `[[1n], [1n, 1n], [1n, 2n, 1n], [1n, 3n, 3n, 1n], [1n, 4n, 6n, 4n, 1n]]`,
-  and its row sums at `m = 70` are exact up to `2^70`. Of a `matrix<integer>`
-  input, `Transpose`, `MatrixMultiply`, `Trace`, `Determinant`, `MatrixPower`
-  and the operations on the elements compile; two lengths that must agree are
-  compared at run time and throw a `RangeError`. A row of reals, `Inverse`,
+  `[[1n], [1n, 1n], [1n, 2n, 1n], [1n, 3n, 3n, 1n], [1n, 4n, 6n, 4n, 1n]]`, and
+  its row sums at `m = 70` are exact up to `2^70`. Of a `matrix<integer>` input,
+  `Transpose`, `MatrixMultiply`, `Trace`, `Determinant`, `MatrixPower` and the
+  operations on the elements compile; two lengths that must agree are compared
+  at run time and throw a `RangeError`. A row of reals, `Inverse`,
   `LinearSolve`, `Norm` and the numeric kernels still decline.
 
 ### Performance
@@ -35,20 +35,62 @@
 
 - **A parameter `dictionary<real>` accepts a dictionary with a `NaN` or an
   absent value, as a parameter `record{y: real}` does.** With
-  `f(d: dictionary<real>) = 1` and `let L = [1]`, `f({y: L[5]})`,
-  `f({y: NaN})` and `f({y: missing})` give `1`; they gave an
-  `incompatible-type` error. The other values are still checked:
-  `f({y: NaN, z: "a"})` is an error (CE-3641).
+  `f(d: dictionary<real>) = 1` and `let L = [1]`, `f({y: L[5]})`, `f({y: NaN})`
+  and `f({y: missing})` give `1`; they gave an `incompatible-type` error. The
+  other values are still checked: `f({y: NaN, z: "a"})` is an error (CE-3641).
 
 - **An assignment to a local of a generic nominal type is checked before the
-  program runs, at the assignment.** With `type opt<T> = T | boolean`, the
-  local `let found = opt(false)` has the type `opt<never>`, and
-  `found = opt(x)` with an integer `x` is an `assignment-type-mismatch` error
-  at that line. Before, the error came only when the program ran: inside a
-  function, at the call of the function, with a note about `If`. Declare the
-  type to accept the value: `let found: opt<integer> = opt(false)` (CE-3724).
-  An error of a value whose type is known only when the program runs, inside
-  a function, is still reported at the call (CE-3861).
+  program runs, at the assignment.** With `type opt<T> = T | boolean`, the local
+  `let found = opt(false)` has the type `opt<never>`, and `found = opt(x)` with
+  an integer `x` is an `assignment-type-mismatch` error at that line. Before,
+  the error came only when the program ran: inside a function, at the call of
+  the function, with a note about `If`. Declare the type to accept the value:
+  `let found: opt<integer> = opt(false)` (CE-3724). An error of a value whose
+  type is known only when the program runs, inside a function, is still reported
+  at the call (CE-3861).
+
+## 0.230.4 _2026-12-20_
+
+### New Features
+
+- **`epsil fix` writes a `quantity` call with a number as a quantity literal.**
+  `quantity(0.25, "L/(mol*s)")` becomes `0.25 L/(mol*s)`, and
+  `quantity(12e-6, "1/K")` becomes `12e-6 K^-1`. The literal is in parentheses
+  where it would take what follows into its unit: `quantity(2, m)^2` becomes
+  `(2 m)^2`. The call stays when its magnitude or its unit is computed
+  (`quantity(k, min)`). `epsilIdioms()` lists the rewrite for the editor.
+
+- **`epsil fix` keeps a `unitConvert` call that is the operand of `head` or
+  `tail`.** `head(unitConvert(3 m, cm))` stays, where it became
+  `head(3 m |> cm)`, which is `Pipe` and no longer `UnitConvert`.
+
+- **JavaScript can search for an indexed text element.** `IndexOf` can look up a
+  value read by `At`, `First` or `Last`, directly or in a helper. A function
+  taking a list of characters can also search for its elements in an alphabet
+  without joining the list.
+
+- **JavaScript can initialize and index Epsil object fields containing lists of
+  named tuples.** Monkey's parser can now start with the tokens returned by its
+  lexer and read the current and next token.
+
+### Improvements
+
+- **Symbolic calculus and equation solving read stored formulas.** A single name
+  supplies its value. Ordinary function arguments also supply their values
+  inside compound formulas. With `p = x²`, `D(p, x)` gives `2x` and `D(2p, x)`
+  keeps `p` symbolic and gives `0`. With `f(p) = D(p, x)`, `f((x, x²))` gives
+  `(1, 2x)`. A bound variable keeps its name even when assigned, including in
+  `Solve(x, x)` (CE-3850).
+
+- **JavaScript can count occurrences of a number in a list.** `Count(votes, 4)`
+  gives 2 for `votes = [1, 4, 4]`. A function as the second argument still
+  counts the elements that satisfy it.
+- **JavaScript can search a sorted copy of a numeric input.** The statistics
+  application's `ranks` function now gives tied observations their average rank,
+  for example `[2.5, 1, 2.5]` for `[2, 1, 2]`.
+- **JavaScript can compile numerical approximations of matrices with dimensions
+  supplied at run time.** For example, `N(IdentityMatrix(n))` gives
+  `[[1, 0], [0, 1]]` at `n = 2`.
 
 ## 0.230.2 _2026-12-20_
 
@@ -143,21 +185,21 @@
 ### Resolved Issues
 
 - **The Epsil pragmas `#date` and `#time` give a string** (CE-3830).
-  `print(#time)` now prints the time, for example `11:53:04`; it gave the
-  error "Invalid symbol `invalid-first-char`". `#url` and `#filename` also
-  give a string; they gave a symbol.
+  `print(#time)` now prints the time, for example `11:53:04`; it gave the error
+  "Invalid symbol `invalid-first-char`". `#url` and `#filename` also give a
+  string; they gave a symbol.
 
 - **`epsil fix` writes a power with a negative exponent tight** (CE-3778).
   `2^-4` stays `2^-4`, and `x ^ -k` becomes `x^-k`; the formatter wrote
-  `2 ^ -4`. The same applies to `**` and `..` (`0..-1`) and to a prefix `!`.
-  `^` keeps its spaces after a postfix operator (`n! ^ 2`).
+  `2 ^ -4`. The same applies to `**` and `..` (`0..-1`) and to a prefix `!`. `^`
+  keeps its spaces after a postfix operator (`n! ^ 2`).
 
 - **The coefficients of a `Series` result are simplified** (CE-3772).
   `series(π * cot(π * z) / z^2, z, 0, 2)` now gives
   `z^(-3) - π^2/(3z) - π^4 z/45 + BigO(z^3)`; it gave products such as
   `π * π * π * (-1/π^2)` as written. `series(sin(π * x), x, 0, 5)` gives
-  `π x - π^3 x^3/6 + …`, not `π x - 1/6 π π π x^3 + …`. A coefficient
-  that calls a function defined by the host stays as it is.
+  `π x - π^3 x^3/6 + …`, not `π x - 1/6 π π π x^3 + …`. A coefficient that calls
+  a function defined by the host stays as it is.
 
 - **A temperature change computed from a formula is a difference** (CE-3708).
   With `cp = 4200 J/(kg*deltaK)`, `q = 352.8 kW` and `m = 1 kg/s`, the change

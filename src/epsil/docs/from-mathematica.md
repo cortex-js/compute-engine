@@ -175,9 +175,9 @@ let squares = table(k^2, k in 1..5)
 ```
 
 `D(expr, x, x)` takes a second derivative (Wolfram's `D[expr, {x, 2}]`).
-`D`, `integrate`, `limit` and `series` take the formula as written. If `expr` is a
-variable containing a formula, write `D(evaluate(expr), x, x)` or
-`integrate(evaluate(expr), x)`. For a formula stored with `Hold`, use
+A single name supplies its stored formula. Function parameters supply
+their values even inside compound formulas. Use `evaluate` to insert
+a stored coefficient. For a formula stored with `Hold`, use
 `ReleaseHold(expr)` in the same position.
 
 ```epsil

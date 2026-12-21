@@ -2245,3 +2245,72 @@ helpers that produce a closure and `counted`, which also mutates a
 counter. Four list locals remain in three programs, three leaves.
 No first diagnostic names a list of declared records. `simpleGraph`
 still compiles closed and its bare `pairs: list` still declines typed.
+
+## Indexed text searches, December 20
+
+On `3b934a1c5`, chemistry's `readCount` stopped twice. Its closed
+argument was a list of boxed characters. Its typed argument allowed
+indexing, but a possibly absent element then reached a search. The
+loop tests the element with `isDigit` and uses `indexOf` to obtain its
+value. JavaScript now admits both searches. Before optimization the
+compiler checks that a converted list supplies only positions for
+these searches or its length. A return or an argument to a host
+function can expose the difference between characters and strings
+and still declines. Adjacent characters keep separate positions.
+An empty list takes its element type from the parameter.
+
+All 196 original calls agreed in both closed and typed JavaScript,
+with constant folding off and on, fallback disabled and no free
+symbols. We compared both the count and the next position. The
+lists had 1 to 11 characters. Sixty-six calls advanced the position.
+The selected call (98) returned `(2, 8)`. This proves **one typed
+gain**. The count below includes the unverified `matchStar` wrapper
+on both sides, as in the preceding comparison.
+
+### Paired census
+
+Both trees used the same revision, original 26 programs, Node 26.13.0,
+default precision and three children under the box lock, with no
+timing or warmup. The candidate started at 7.74/8.11/8.14 on 18 cores.
+The baseline starting load was not retained. All 791 selections agreed
+by ordinal, argument hash, signature and both sets of direct callees.
+Only the number of calls to chemistry's `channel` changed (1,893 to
+1,896). Excluding 56 check helpers left 735 calls, 680 matching
+historical pins. Logs matched and both execution modes passed all
+1,595 checks. The same three differences and four throws remained.
+All 26 whole sources still declined at the CLI.
+
+| 735 application calls | Before | After |
+| --- | ---: | ---: |
+| Closed declines | 392 | 391 |
+| Ordinary matches | 268 | 269 |
+| Uncompared by harness (live) | 68 (50) | 68 (50) |
+| Typed compilations before replay | 136 | 137 |
+| Selected edges / callers / callees / leaves | 186 / 136 / 115 / 256 | 184 / 136 / 114 / 255 |
+| All edges / callers / callees / leaves | 213 / 139 / 127 / 253 | 211 / 139 / 126 / 252 |
+| Diagnostic suffixes / shared | 204 / 38 | 204 / 38 |
+
+`readItems` now reaches the parallel assignment from `readCount`,
+also seen in `parseFormula` and `parseReaction`. Three boxed character
+declines remain in three programs, all leaves. `eliminate` carries
+pairs, `rleEncode` builds records and `argMaxBy` invokes a callback.
+There are still four list locals in three programs and no direct
+diagnostic for a list of declared records. `simpleGraph` compiles
+closed. Its `pairs: list` still lacks a typed element.
+
+### What the six function values require
+
+All six are leaves across five programs. For three of them we also
+tried a different question. Once the interpreter creates the closure,
+can JavaScript compile that value as the root function? For
+`standardScaler` (32) and `minMaxScaler` (1), the first row of each
+selected training input gave all four coordinates within the census
+tolerance, with folding off and on and no free symbols. For `kde` (1),
+the unannotated `t` still admits a collection and does not settle
+a scalar input. None of these probes compiles the factory call.
+
+`multiplicative` captures the supplied rule. The closure from
+`counted` writes the caller's counter and forwards a variable number
+of arguments. `orthogonal` takes a record whose `step` field holds the
+recurrence function. Its result is a polynomial. Treating every one
+of these declines as a returned closure would miss that case.

@@ -13,6 +13,10 @@ describe('Standalone numerical Epsil programs', () => {
   test.each([
     ['offset * 2', 6, -12],
     ['offset / 3', 1, -2],
+    ['det([[offset,2],[1,4]])', 10, -26],
+    ['count(sort([3,2,3,floor(offset)]),3)', 3, 2],
+    ['determinant([[offset,2],[offset,2]])', 0, 0],
+    ['let xs = [offset,10,2]\nlet ys = sort(xs)\nxs[1] + ys[2]', 6, -4],
     ['offset^(-2)', 1 / 9, 1 / 36],
     ['2^offset', 8, 1 / 64],
     ['(offset^2)^(1/2)', 3, 6],
@@ -73,6 +77,12 @@ describe('Standalone numerical Epsil programs', () => {
 
   test.each([
     'if false { tan(offset) } else { 1 }',
+    'det([[offset,2],[1,4],[1,3]])',
+    'identityMatrix(3)',
+    'sort([offset,2])',
+    'count([offset,2],2)',
+    'sort([offset,2], (a,b) => a > b)[1]',
+    'function Det(x) { 42 }\nDet([[offset,1],[1,1]])',
     'f(x) = tan(x)\n1',
     'sum([tan(i) for i in 1..3])',
     'function Power(x,y) { x + y }\noffset^2',
@@ -103,6 +113,10 @@ describe('Standalone numerical Epsil programs', () => {
     'max(1, 2)',
     'sum([1,2])',
     '2^3',
+    'det([[1,2],[3,4]])',
+    'identityMatrix(2)[1][1]',
+    'sort([2,1])[1]',
+    'function one(x) -> integer { 1 }\none(2)',
     'sum([i for i in 1..3])',
     'f(x) = x + 1\nf(2)',
   ])(
@@ -144,20 +158,32 @@ test('loop polls belong to the current statement even after a nested run throws'
 });
 
 describe('Expression definitions from the application corpus', () => {
-  function lines(file: string, ...starts: string[]) {
+  function definitions(file: string, ...starts: string[]) {
     const source = readFileSync(
       join(__dirname, 'applications', file + '.epsil'),
       'utf8'
     ).split('\n');
     return starts.map((prefix) => {
-      const line = source.find((s) => s.startsWith(prefix));
-      if (!line) throw Error('Missing definition ' + prefix);
-      return line;
+      const start = source.findIndex((s) => s.startsWith(prefix));
+      if (start < 0) throw Error('Missing definition ' + prefix);
+      if (!prefix.startsWith('function ')) return source[start];
+      const end = source.indexOf('}', start);
+      if (end < 0) throw Error('Unterminated definition ' + prefix);
+      return source.slice(start, end + 1).join('\n');
     }).join('\n');
   }
 
   test.each([
     ['statistics', ['avg('], 'avg([offset,2])'],
+    ['statistics', ['function percentile('], 'percentile([offset,2,4,7],25)'],
+    ['statistics', ['function percentile('], 'percentile([offset,2,4,7],100)'],
+    ['statistics', ['function medianOf('], 'medianOf([offset,1,4])'],
+    ['statistics', ['function medianOf('], 'medianOf([offset,1,4,7])'],
+    [
+      'computational-geometry',
+      ['type alias P =', 'cross2(', 'dist2(', 'orient(', 'function inCircle('],
+      'inCircle((0,0),(2,0),(0,2),(offset,1))',
+    ],
     ['linear-algebra', ['column('], 'sum(column([[offset,2],[3,4]],1))'],
     ['linear-algebra', ['outer('], 'sum(flatten(outer([offset,1],[2,3])))'],
     ['linear-algebra', ['frobenius('], 'frobenius([[offset,0],[0,0]])'],
@@ -170,7 +196,7 @@ describe('Expression definitions from the application corpus', () => {
     ['linear-algebra', ['maxDiff('], 'maxDiff([[offset,1]],[[1,3]])'],
     ['computational-geometry', ['type alias P =', 'dist2('], 'dist2((offset,1),(1,3))'],
   ] as const)('%s runs without a host', (file, starts, call) => {
-    const source = lines(file, ...starts) + '\n' + call;
+    const source = definitions(file, ...starts) + '\n' + call;
     const result = compileEpsil(source, { inputs });
     if (result.kind !== 'compiled') throw Error(result.message);
     expect(result.program.services).toEqual([]);
@@ -186,8 +212,20 @@ describe('Expression definitions from the application corpus', () => {
     }
   });
 
+  test('a procedure consumes a scalar reduction of the frequency table', () => {
+    const source = `let total = 0
+function collect(t) scope { total = total + t }
+${definitions('compression-codecs', 'function frequencies(')}
+function maxCount() { max([pair[2] for pair in frequencies([2,1,2])]) }
+collect(maxCount())
+total`;
+    const result = compileEpsil(source);
+    if (result.kind !== 'compiled') throw Error(result.message);
+    expect(result.program.link().run()).toBe(2);
+  });
+
   test('a central moment raises each centered sample to the given power', () => {
-    const source = lines('statistics', 'avg(', 'moment(') +
+    const source = definitions('statistics', 'avg(', 'moment(') +
       '\nmoment([1,offset,4],3)';
     const result = compileEpsil(source, { inputs });
     if (result.kind !== 'compiled') throw Error(result.message);
@@ -197,12 +235,7 @@ describe('Expression definitions from the application corpus', () => {
   });
 
   test('nested comprehensions bind the rows of both matrix operands', () => {
-    const file = readFileSync(
-      join(__dirname, 'applications/linear-algebra.epsil'),
-      'utf8'
-    );
-    const definition = file.match(/^function matmul\([^]*?^}/m)?.[0];
-    if (!definition) throw Error('Expected the matmul definition');
+    const definition = definitions('linear-algebra', 'function matmul(');
     const source = definition + '\nmatmul([[offset,2],[3,4]],[[1,2],[3,4]])[1][2]';
     const result = compileEpsil(source, { inputs });
     if (result.kind !== 'compiled') throw Error(result.message);
@@ -214,7 +247,7 @@ describe('Expression definitions from the application corpus', () => {
   test('a procedure calls a numerical wrapper over the sample mean', () => {
     const source = `let total = 0
 function collect(x) scope { total = total + x }
-${lines('statistics', 'avg(')}
+${definitions('statistics', 'avg(')}
 function sample(x: real) -> real { avg([x,2]) }
 collect(sample(offset))
 total`;
@@ -226,8 +259,28 @@ total`;
   });
 
   test('N still requires a known element type for a list', () => {
-    const source = lines('signal-processing', 'maxDiff(') +
+    const source = definitions('signal-processing', 'maxDiff(') +
       '\nmaxDiff([offset,1],[1,3])';
     expect(compileEpsil(source, { inputs }).kind).toBe('declined');
   });
+});
+
+test('the LU initializer follows the input dimension on each invocation', () => {
+  const source = `let n = length([x for x in [offset,1,2] if x > 0])
+let L = N(identityMatrix(n)) * 0
+let I = L + identityMatrix(n)
+sum(flatten(I)) + I[n][n] - I[1][n]`;
+  const result = compileEpsil(source, { inputs });
+  if (result.kind !== 'compiled') throw Error(result.message);
+  const entry = result.program.link();
+  expect(entry.run({ offset: 3 })).toBe(4);
+  expect(entry.run({ offset: -6 })).toBe(3);
+});
+
+test('a discarded integer return still requires an integer result', () => {
+  const source = 'function f(x) -> integer { x }\nf(offset)\n1';
+  const result = compileEpsil(source, { inputs });
+  if (result.kind !== 'declined') throw Error('Expected a decline');
+  expect(source.slice(...result.range)).toBe('x');
+  expect(result.message).toContain('integer');
 });

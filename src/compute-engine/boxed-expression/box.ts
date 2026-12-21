@@ -1,6 +1,9 @@
 import { activationOnLinks } from './ambient-chain.js';
 import {
   deferFormula,
+  formulaOrder,
+  MAX_DERIVATIVE_ORDER,
+  canonicalParameterFormula,
   hasFormulaRequests,
   isFormulaHead,
   isConstructedQuotation,
@@ -8,6 +11,7 @@ import {
   markConstructedRule,
   preserveConstruction,
   requestComputedNames,
+  readsFormulaName,
 } from './quotation.js';
 import { Complex } from 'complex.js';
 import { isSealedImportValue } from './prepared-import-binding.js';
@@ -197,6 +201,7 @@ import {
   resolvedValueDefinition,
 } from './type-guards.js';
 import {
+  isFunctionLiteralParameter,
   functionLiteralParameterType,
   requiredParameterCount,
 } from './function-literal.js';
@@ -204,6 +209,7 @@ import { isInferredTypedParameter } from './inferred-annotations.js';
 import {
   declaredBinderNamesOf,
   ownIndexClause,
+  isScalarBinderDefinition,
   recordScalarBinderNames,
   siteVisibleFrom,
   symbolAtSite,
@@ -5053,16 +5059,60 @@ function makeCanonicalFunctionCore(
   // (`requestComputedNames()`).
   const raw =
     opDef.lazy && isFormulaHead(name)
-      ? requestComputedNames(name, boxRawOperands(ce, ops))
+      ? requestComputedNames(name, boxRawOperands(ce, ops), (op) => {
+          // A delayed operand (e.g. inside Hold(Evaluate(...))) can be
+          // boxed after the parameter declaration frame has gone away.
+          const binding = ce.lookupDefinition(op.symbol);
+          const local = isValueDef(binding) ? binding.value : undefined;
+          if (
+            isScalarBinderDefinition(op.valueDefinition) ||
+            isScalarBinderDefinition(local)
+          )
+            return false;
+          if (ce._isShadowedParameter(op.symbol))
+            return (
+              ce._isFunctionLiteralParameter(op.symbol) &&
+              !ce._isLiftedBodyParameter(op.symbol)
+            );
+          return isFunctionLiteralParameter(op.valueDefinition ?? local);
+        })
       : undefined;
   if (raw && hasFormulaRequests(name, raw)) {
     const caller = scope?.parent ?? ce.context.lexicalScope;
+    // Bind a held name in its lexical scope for the result type, without
+    // reading the value that the caller will supply at evaluation.
+    if (
+      isSymbol(raw[0]) &&
+      readsFormulaName(name, raw) &&
+      (ce._isShadowedParameter(raw[0].symbol) ||
+        ce.lookupDefinition(raw[0].symbol))
+    )
+      raw[0] = raw[0].canonical;
+    // Keep the canonical spelling of a positive literal order even when
+    // the formula itself has to wait for evaluation. A computed order or
+    // variable must still run exactly once.
+    if (name === 'D') {
+      for (let i = raw.length - 1; i > 0; i--) {
+        const spec = raw[i];
+        const order = formulaOrder(spec);
+        if (
+          order &&
+          isNumber(order) &&
+          order.isInteger &&
+          order.isPositive &&
+          order.re <= MAX_DERIVATIVE_ORDER &&
+          isFunction(spec) &&
+          isSymbol(spec.op1)
+        )
+          raw.splice(i, 1, ...Array(order.re).fill(spec.op1));
+      }
+    }
     const call = ce._fn(name, raw, {
       metadata,
       scope: scope ?? { parent: caller, bindings: new Map() },
     });
-    if (isLibraryOperator(call))
-      return deferFormula(call, (args) => {
+    if (isLibraryOperator(call)) {
+      const bind = (args: readonly Expression[]) => {
         const parent = activationOnLinks(ce.context.lexicalScope, caller);
         if (!sites)
           return ce._inScope(parent, () =>
@@ -5077,7 +5127,13 @@ function makeCanonicalFunctionCore(
           opDef,
           sites
         );
-      });
+      };
+      return (
+        canonicalParameterFormula(name, raw, bind, () =>
+          bind(boxRawOperands(ce, ops))
+        ) ?? deferFormula(call, bind)
+      );
+    }
   }
   if (sites !== undefined && scope !== undefined)
     return canonicalizeBinder(

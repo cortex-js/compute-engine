@@ -28,14 +28,15 @@ integrate(2*x, (x, 1, 3))
 // ➔ 8
 ```
 
-`D`, `integrate`, `limit` and `series` use the formula as written.
-If `p` holds a formula, use `evaluate(p)` to supply it. The bare name
-`p` is constant with respect to `x`.
+A single name supplies its stored formula. Function parameters also supply
+their arguments inside compound formulas. Other coefficients stay symbolic
+unless you insert their values with `evaluate`. The mathematical variable
+keeps its name.
 
 ```epsil
 let p = x^2
 (D(p, x), D(evaluate(p), x), integrate(p, x), integrate(evaluate(p), x))
-// ➔ (0, 2x, p * x, 1/3 * x^3)
+// ➔ (2x, 2x, 1/3 * x^3, 1/3 * x^3)
 ```
 
 The point a limit approaches, the center of a series and its order are
@@ -47,16 +48,16 @@ let a = 3
 let n = 2
 (limit(p, x, a), limit(evaluate(p), x, a),
  series(p, x, 0, n), series(evaluate(p), x, 0, n))
-// ➔ (p, 9, p, x^2)
+// ➔ (9, 9, x^2, x^2)
 ```
 
 When you omit the variable, `D` infers it from the formula after processing
-explicit requests. In the first call below the only variable is `p`.
+the stored formula. Both calls below differentiate with respect to `x`.
 
 ```epsil
 let p = x^2
 (D(p), D(evaluate(p)))
-// ➔ (1, 2x)
+// ➔ (2x, 2x)
 ```
 
 Use `ReleaseHold` to insert a quoted formula without evaluating it. Here

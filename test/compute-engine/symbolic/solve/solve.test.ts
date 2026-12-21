@@ -2496,7 +2496,7 @@ describe('SOLVE OPERATOR (B9)', () => {
 
       test('a splice supplies a literal name even at the root', () => {
         const ce = engineWithP();
-        expect(ce.expr(['Solve', 'p', 'p']).evaluate().operator).toBe('Solve');
+        expect(ce.expr(['Solve', 'p', 'p']).evaluate().json).toEqual(['List', 0]);
         expect(ce.expr(['Solve', ['ReleaseHold', ['Hold', 'p']], 'p']).evaluate().json).toEqual([
           'List',
           0,
@@ -3874,11 +3874,11 @@ describe('issue 486: the Solve handler has one no-answer shape', () => {
 });
 
 describe.each(['Solve', 'NSolve'])('%s prepares equations in the caller', (head) => {
-  test('only a name at the written root reads its assignment', async () => {
+  test('the unknown stays symbolic unless explicitly evaluated', async () => {
     const ce = new ComputeEngine();
     ce.assign('x', 5);
     for (const [body, latex, expected] of [
-      ['x', 'x', '[]'],
+      ['x', 'x', '[0]'],
       [['Add', 'x', 0], 'x+0', '[0]'],
       [['ReleaseHold', ['Hold', 'x']], '\\operatorname{ReleaseHold}(\\operatorname{Hold}(x))', '[0]'],
       [['Evaluate', 'x'], '\\operatorname{Evaluate}(x)', '[]'],

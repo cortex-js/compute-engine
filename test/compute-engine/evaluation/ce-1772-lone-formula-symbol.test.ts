@@ -5,8 +5,7 @@ import { executeEpsil } from '../../../src/epsil/execute-epsil';
 // `Limit`, `NLimit`, `ND` or `NIntegrate` (no variable written),
 // is read as its value, and the variable is chosen from the symbols of the
 // value (`loneSymbolFormula()`, `docs/SCOPING-MODEL.md`, "The variable of a
-// formula"). Integrate uses the written name unless the caller supplies
-// the formula explicitly.
+// formula"). Integrate also reads the stored formula.
 
 const ONE_MINUS_COS_1 = 1 - Math.cos(1);
 
@@ -19,7 +18,7 @@ function engineWithG(): ComputeEngine {
 describe('A lone symbol that holds a formula', () => {
   test('definite integral with no variable written', () => {
     const ce = engineWithG();
-    expect(ce.parse('\\int_0^1 G').N().re).toBeCloseTo(0.5, 12);
+    expect(ce.parse('\\int_0^1 G').N().re).toBeCloseTo(ONE_MINUS_COS_1, 12);
     expect(
       ce.box(['Integrate', ['Evaluate', 'G'], ['Limits', 'Nothing', 0, 1]]).N()
         .re
@@ -28,7 +27,7 @@ describe('A lone symbol that holds a formula', () => {
 
   test('indefinite integral with no variable written', () => {
     const ce = engineWithG();
-    expect(ce.parse('\\int G').evaluate().toString()).toBe('1/2 * G^2');
+    expect(ce.parse('\\int G').evaluate().toString()).toBe('-cos(x)');
     expect(
       ce.parse('\\int \\operatorname{Evaluate}(G)').evaluate().toString()
     ).toBe('-cos(x)');
@@ -82,10 +81,10 @@ describe('A lone symbol that holds a formula', () => {
     ).toBeCloseTo(1, 12);
   });
 
-  test('the written name is bound and a requested name is free for subs()', () => {
+  test('the written name and a requested name are free for subs()', () => {
     const ce = engineWithG();
     const integral = ce.parse('\\int_0^1 G');
-    expect(integral.subs({ G: 2 }).N().re).toBeCloseTo(0.5, 12);
+    expect(integral.subs({ G: 2 }).N().re).toBeCloseTo(2, 12);
     const supplied = ce.parse('\\int_0^1 \\operatorname{Evaluate}(G)');
     expect(supplied.subs({ G: 2 }).N().re).toBeCloseTo(2, 12);
   });
@@ -94,7 +93,7 @@ describe('A lone symbol that holds a formula', () => {
     const ce = engineWithG();
     // ∫₀¹ G dG names G as the variable.
     expect(ce.parse('\\int_0^1 G\\,dG').N().re).toBeCloseTo(0.5, 12);
-    expect(ce.parse('\\int_0^1 G\\,dx').evaluate().json).toBe('G');
+    expect(ce.parse('\\int_0^1 G\\,dx').evaluate().toString()).toBe('1 - cos(1)');
     expect(
       ce.parse('\\int_0^1 \\operatorname{Evaluate}(G)\\,dx').N().re
     ).toBeCloseTo(ONE_MINUS_COS_1, 12);
@@ -116,9 +115,9 @@ describe('A lone symbol that holds a formula', () => {
     // No value: the symbol is its own variable, ∫₀¹ u du.
     expect(ce.parse('\\int_0^1 u').N().re).toBeCloseTo(0.5, 12);
     expect(ce.parse('\\int u').evaluate().toString()).toBe('1/2 * u^2');
-    // A numeric assignment does not remove the written candidate.
+    // A numeric assignment supplies a constant.
     ce.assign('c', 5);
-    expect(ce.box(['Limit', 'c', 0]).N().re).toBe(0);
+    expect(ce.box(['Limit', 'c', 0]).N().re).toBe(5);
     expect(ce.box(['Limit', ['Evaluate', 'c'], 0]).N().re).toBe(5);
   });
 
@@ -179,11 +178,10 @@ describe('A lone symbol that holds a formula', () => {
     }
   });
 
-  test('a parameter is not read through the argument of a call', () => {
+  test('the argument supplies the integrand before variable inference', () => {
     const ce = new ComputeEngine();
-    // At definition, `t` is the variable: f is the constant ∫₀¹ t dt.
     ce.parse('f(t) := \\int_0^1 t').evaluate();
-    expect(ce.parse('f(\\sin(x))').N().re).toBeCloseTo(0.5, 12);
+    expect(ce.parse('f(\\sin(x))').N().re).toBeCloseTo(ONE_MINUS_COS_1, 12);
     expect(ce.parse('f(y)').N().re).toBeCloseTo(0.5, 12);
   });
 

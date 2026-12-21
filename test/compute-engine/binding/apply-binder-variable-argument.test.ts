@@ -287,7 +287,7 @@ describe('EVALUATEAT OF A BINDER OF A PARAMETER', () => {
 
   // A point that contains the name of a parameter is applied as `Apply`
   // applies it, also when the `D` is in the selected branch of an `If`.
-  // `D(x·y, x)` is `y`, and `y` is the `x` of the caller.
+  // The argument of y supplies x, so the derivative is 2x at the point.
   test('a point that contains a parameter name, in a branch', () => {
     const dxy: Json = ['D', ['Multiply', 'x', 'y'], 'x'];
     expect(
@@ -296,14 +296,14 @@ describe('EVALUATEAT OF A BINDER OF A PARAMETER', () => {
         ['Function', ['If', 'True', dxy, 0], 'x', 'y'],
         [3, 'x']
       )
-    ).toEqual(['x', 'x']);
+    ).toEqual(['6', '6']);
     expect(
       evaluateAtAndApply(
         ce,
         ['Function', ['If', ['Greater', 'x', 0], dxy, 0], 'x', 'y'],
         [2, 'x']
       )
-    ).toEqual(['x', 'x']);
+    ).toEqual(['4', '4']);
   });
 
   // The literal keeps the bindings of the scope where it was made: a `k`
@@ -355,7 +355,7 @@ describe('EVALUATEAT OF A BINDER OF A PARAMETER', () => {
         ],
         [3, 'x']
       )
-    ).toEqual(['x', 'x']);
+    ).toEqual(['6', '6']);
     const destructuring: Json = ['Function', dxy, ['Tuple', 'x', 'y']];
     expect(
       ce
@@ -381,12 +381,12 @@ describe('EVALUATEAT OF A BINDER OF A PARAMETER', () => {
     ];
     const engine = new ComputeEngine();
     engine.assign('z', engine.symbol('x'));
-    expect(evaluateAtAndApply(engine, literal, [3, 'z'])).toEqual(['x', 'x']);
+    expect(evaluateAtAndApply(engine, literal, [3, 'z'])).toEqual(['6', '6']);
     const other = new ComputeEngine();
     other.parse('g(t) := x').evaluate();
     expect(evaluateAtAndApply(other, literal, [3, ['g', 1]])).toEqual([
-      'x',
-      'x',
+      '6',
+      '6',
     ]);
   });
 
@@ -613,7 +613,7 @@ describe('EVALUATEAT OF A BINDER OF A PARAMETER', () => {
 
   // The variable of an `Integrate` (bound by the integral and by its
   // integrand) and a point that contains it: as `Apply`. `∫ a·x dx` is
-  // `a·x²/2`, at `x = x + 1` and `a = x`.
+  // `x³/3` at the point `x + 1`.
   test('a point that contains the variable of an Integrate', () => {
     expect(
       evaluateAtAndApply(
@@ -621,7 +621,7 @@ describe('EVALUATEAT OF A BINDER OF A PARAMETER', () => {
         ['Function', ['Integrate', ['Multiply', 'a', 'x'], 'x'], 'x', 'a'],
         [['Add', 'x', 1], 'x']
       )
-    ).toEqual(['1/2 * x * (x + 1)^2', '1/2 * x * (x + 1)^2']);
+    ).toEqual(['1/3 * (x + 1)^3', '1/3 * (x + 1)^3']);
   });
 
   // A lazy operator defined by a literal receives the written point, as a
@@ -1041,13 +1041,8 @@ describe('AN INTEGRAL IN A BOUND', () => {
   });
 });
 
-// A literal whose variable of `D` or of `Integrate` is a parameter too:
-// the parameters are independent variables. The binder is worked out with
-// the other parameters as symbols, then the call puts the arguments in. The
-// argument `x` of `y` is the `x` of the caller, not the parameter `x`.
-// Before, the value of `y` was put in before the differentiation:
-// `D(x·y, x)` at `(3, x)` gave `x + 3`, and `∫ a·x dx` at `(x + 1, x)` gave
-// `x³/2`.
+// The argument supplies the coefficient before differentiation. The
+// variable supplies the point only after the derivative is formed.
 describe('A PARAMETER WHOSE ARGUMENT HAS THE NAME OF THE VARIABLE OF THE BINDER', () => {
   const dxy: Json = ['Function', ['D', ['Multiply', 'x', 'y'], 'x'], 'x', 'y'];
   const integral: Json = [
@@ -1057,11 +1052,11 @@ describe('A PARAMETER WHOSE ARGUMENT HAS THE NAME OF THE VARIABLE OF THE BINDER'
     'a',
   ];
 
-  test('D(x·y, x) at (3, x) is x', () => {
-    expect(evaluateAtAndApply(ce, dxy, [3, 'x'])).toEqual(['x', 'x']);
+  test('D(x·y, x) at (3, x) is 6', () => {
+    expect(evaluateAtAndApply(ce, dxy, [3, 'x'])).toEqual(['6', '6']);
     expect(evaluateAtAndApply(ce, dxy, [['Add', 'x', 1], 'x'])).toEqual([
-      'x',
-      'x',
+      '2(x + 1)',
+      '2(x + 1)',
     ]);
     expect(
       evaluateAtAndApply(
@@ -1074,23 +1069,23 @@ describe('A PARAMETER WHOSE ARGUMENT HAS THE NAME OF THE VARIABLE OF THE BINDER'
         ],
         [3, 'x']
       )
-    ).toEqual(['6x', '6x']);
+    ).toEqual(['27', '27']);
   });
 
   test('a parameter with no symbol of the variable in its value', () =>
     expect(evaluateAtAndApply(ce, dxy, [3, 'z'])).toEqual(['z', 'z']));
 
-  test('∫ a·x dx at (x + 1, x) is x(x + 1)²/2', () => {
+  test('∫ a·x dx at (x + 1, x) is (x + 1)³/3', () => {
     const [at, applied] = evaluateAtAndApply(ce, integral, [
       ['Add', 'x', 1],
       'x',
     ]);
     expect(at).toBe(applied);
-    // `a·x²/2` at `x = x + 1, a = x`, compared at sample points.
+    // `x³/3` at `x = x + 1`, compared at sample points.
     const value = ce.box(['Apply', integral, ['Add', 'x', 1], 'x']).evaluate();
     for (const x of [0.7, -1.3, 2.4]) {
       const point = { x: ce.number(x) };
-      expect(value.subs(point).N().re).toBeCloseTo((x * (x + 1) ** 2) / 2, 9);
+      expect(value.subs(point).N().re).toBeCloseTo((x + 1) ** 3 / 3, 9);
     }
     expect(
       ce
@@ -1116,7 +1111,7 @@ describe('A PARAMETER WHOSE ARGUMENT HAS THE NAME OF THE VARIABLE OF THE BINDER'
         ])
         .evaluate()
         .toString()
-    ).toBe('1/2 * x'));
+    ).toBe('1/3'));
 
   // The variable of the binder is not a parameter: the value of the
   // parameter is an expression in that variable (`g(f) = D(Evaluate(f), x)`).

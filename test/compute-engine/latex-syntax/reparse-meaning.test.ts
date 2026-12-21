@@ -235,14 +235,13 @@ describe('row 391: the derivative of a function literal', () => {
     expect(ce.parse(e.latex).json).toEqual(e.json);
   });
 
-  // The body of `x ↦ f` is in parentheses only when `f` is a function
-  // symbol. Each spelling reads back with the same value, 0.
+  // Parentheses keep the name literal inside the function. Each spelling reads back with the same value, 0.
   test('the spelling of the derivative of a constant function', () => {
     const local = new ComputeEngine();
     local.declare('f', 'function');
     for (const [name, latex] of [
       ['f', '\\frac{\\mathrm{d}\\left(f\\right)}{\\mathrm{d}x}'],
-      ['y', '\\frac{\\mathrm{d}y}{\\mathrm{d}x}'],
+      ['y', '\\frac{\\mathrm{d}\\left(y\\right)}{\\mathrm{d}x}'],
     ]) {
       const e = local.box(['D', ['Function', ['Block', name], 'x'], 'x']);
       expect(e.latex).toBe(latex);

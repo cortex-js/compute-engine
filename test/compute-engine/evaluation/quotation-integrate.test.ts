@@ -19,16 +19,16 @@ describe.each(['sync', 'async'])('Symbolic integration (%s)', (mode) => {
     return result.value?.json;
   }
 
-  test('a bare integrand and a coefficient both stay literal', async () => {
+  test('a bare integrand supplies its value and a coefficient stays literal', async () => {
     const run = (body: string) => epsil('let p=x^2\n' + body);
-    expect(await run('integrate(p,x)')).toEqual(['Multiply', 'p', 'x']);
+    expect(await run('integrate(p,x)')).toEqual(await run('integrate(x^2,x)'));
     expect(await run('integrate(2*p,x)')).toEqual(['Multiply', 2, 'p', 'x']);
     expect(await run('integrate(evaluate(p),x)')).toEqual([
       'Multiply',
       ['Rational', 1, 3],
       ['Power', 'x', 3],
     ]);
-    expect(await run('integrate(p,(0,1))')).toEqual(['Rational', 1, 2]);
+    expect(await run('integrate(p,(0,1))')).toEqual(['Rational', 1, 3]);
   });
 
   test('a splice binds the variable without reading its assignment', async () => {
@@ -94,12 +94,12 @@ describe.each(['sync', 'async'])('Symbolic integration (%s)', (mode) => {
     ).toEqual(['Hold', 16]);
   });
 
-  test('a parameter used as a coefficient needs an explicit request', async () => {
+  test('a parameter supplies its coefficient', async () => {
     expect(
       await epsil('function f(a) { Hold(evaluate(integrate(a*x,x))) }\nf(4)')
     ).toEqual([
       'Hold',
-      ['Multiply', ['Rational', 1, 2], 'a', ['Power', 'x', 2]],
+      ['Multiply', 2, ['Power', 'x', 2]],
     ]);
     expect(
       await epsil(
@@ -139,13 +139,17 @@ describe.each(['sync', 'async'])('Symbolic integration (%s)', (mode) => {
       [
         'an undecided branch',
         `function f(a) { if u > 0 { ${formula('a')} } else { 0 } }\nf(2)`,
-        ['If', ['Less', 0, 'u'], ['Block', integral(2)], ['Block', 0]],
+        [
+          'If', ['Less', 0, 'u'],
+          ['Block', integral(2)],
+          ['Block', 0],
+        ],
       ],
-      // The variable is renamed, so that it does not capture the argument.
+      // The argument enters the formula before the variable is bound.
       [
         'an argument with the name of the variable',
         `function f(a) { ${formula('a')} }\nf(x)`,
-        integral('x', 'x_1'),
+        integral('x'),
       ],
       [
         'a limit',

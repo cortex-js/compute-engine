@@ -339,27 +339,27 @@ describe('a local named by the result of a call or a block', () => {
     expect(run(src)).toBe(expected);
   });
 
-  // CE-2958: explicit coefficients leave the parameter as the variable.
+  // An implicit variable is chosen after parameter substitution.
   test.each([
     [
       'a closure over a local',
       'let y = 3; let g = (t) => D(evaluate(y) * t^2); g(2)',
-      '12',
+      'D(() => 12)',
     ],
     [
       'a definition before the local',
       'g(t) = D(evaluate(y) * t^2); let y = 3; g(2)',
-      '12',
+      'D(() => 12)',
     ],
     [
       'a closure made by a call',
       'function f() { let y = 3; (t) => D(evaluate(y) * t^2) }\nf()(2)',
-      '12',
+      'D(() => 12)',
     ],
     [
       'a closure over a parameter',
       'function f(y) { let g = (t) => D(evaluate(y) * t^2); g(2) }\nf(3)',
-      '12',
+      'D(() => 12)',
     ],
     [
       'the variable written',
@@ -377,32 +377,30 @@ describe('a local named by the result of a call or a block', () => {
     [
       'in a list',
       'let y = 3; let g = (t) => [D(evaluate(y) * t^2), D(evaluate(y) * t^3)]; g(2)',
-      '[12,36]',
+      '[D(() => 12),D(() => 24)]',
     ],
     ['a candidate x', 'let g = (t) => D(x * evaluate(t)^2); g(2)', '4'],
     [
       'a series',
       'let y = 3; let g = (t) => Series(evaluate(y) * Sin(t)); g(2)',
-      '14/5 + BigO(128)',
+      'Series(3sin(2))',
     ],
     [
       'a series with the variable written',
       'let y = 3; let g = (t) => Series(evaluate(y) * Sin(t), t); g(2)',
       '14/5 + BigO(128)',
     ],
-    // A branch that was not evaluated keeps the derivative in the
-    // parameter, at the argument, as with the variable written (CE-2985).
+    // A delayed branch records the argument for insertion.
     [
       'an undecided branch',
       'let y = 3; let g = (t) => if u > 0 { D(evaluate(y) * t^2) } else { 0 }; g(2)',
-      'If(0 < u, {((t) => D(Evaluate(y) * t^2))|_(2)}, {0})',
+      'If(0 < u, {D(Evaluate(y) * Evaluate(2)^2)}, {0})',
     ],
   ])('a derivative with no variable in a function: %s', (_, src, expected) => {
     expect(run(src)).toBe(expected);
   });
 
-  // CE-2989: an assignment never removes a candidate. The same literal
-  // formula stays ambiguous in a delayed branch and after scope exit.
+  // A local stays literal in a compound. Parameters supply their values.
   test.each([
     [
       'a local',
@@ -412,15 +410,15 @@ describe('a local named by the result of a call or a block', () => {
     [
       'two parameters',
       'let y = 3; let g = (t, s) => D(y * t^2 * s); g(2, 5)',
-      'D(s * y * t^2)',
+      '20',
     ],
     [
       'one parameter',
       'let y = 3; let g = (t) => D(y * t^2); g(2)',
-      'D(y * t^2)',
+      '4',
     ],
   ])(
-    'a derivative with no variable stays ambiguous: %s',
+    'a derivative infers the variable after substitution: %s',
     (_, src, expected) => {
       expect(run(src)).toBe(expected);
     }
@@ -538,14 +536,12 @@ describe('a local named by the result of a call or a block', () => {
     ]);
   });
 
-  // The parameter `y` of a closure in the value is the variable that the
-  // program chose, also when a symbol `y` outside holds a value.
-  test('the parameter of a closure in the value stays the variable', () => {
+  test('the parameter of a returned closure supplies its argument', () => {
     expect(
       run(
         'let y = 3; let g = (t, s) => (y) => D(y * evaluate(t)^2 * evaluate(s)); g(2, 5)(7)'
       )
-    ).toBe('20');
+    ).toBe('D(() => 140)');
   });
 
   // The variable `k` of the set-builder shadows the parameter `k`: it holds

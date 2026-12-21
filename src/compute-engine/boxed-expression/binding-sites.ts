@@ -1656,6 +1656,9 @@ function implicitIntegralNames(
       .map((p) => functionLiteralParameterName(p))
       .filter((name) => name !== '' && !named.has(name));
   else if (isSymbol(f) && !named.has(f.symbol)) {
+    // A single name supplies the formula. The variable is chosen only
+    // after that read, so subs() can replace the name up to that point.
+    if (pendingFormula(expr) || !expr.isCanonical) return undefined;
     // The same rule as `implicitVariableCandidates()`: an operator name, a
     // constant (`Pi`), a library symbol and a symbol that cannot hold a
     // number are not variables.

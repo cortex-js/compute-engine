@@ -19,7 +19,12 @@ import {
   solveArm,
 } from '../../boxed-expression/generic-instantiation.js';
 import { declaredHolds, listProves } from './declared-type.js';
-import { exactScale, isText } from './lower-strings.js';
+import {
+  exactScale,
+  isText,
+  readsOnly,
+  searchNeedle,
+} from './lower-strings.js';
 import { variantType } from './lower-variants.js';
 import {
   isBoxedDictionaryField,
@@ -69,6 +74,7 @@ import {
   typeToString,
   type FieldType,
   type IRFunction,
+  type Instr,
   type IRType,
   withShape,
   type Lane,
@@ -124,7 +130,11 @@ import {
   pointwiseUntypedParameters,
 } from './pointwise-parameters.js';
 import { machinePrecision } from './lower-match.js';
-import { parameterName, type listLowering } from './lower-lists.js';
+import {
+  literalList,
+  parameterName,
+  type listLowering,
+} from './lower-lists.js';
 
 /**
  * The IR type of an input of the engine type `t`: a real, an integer, a
@@ -1876,7 +1886,7 @@ export function functionLowering(
     if (
       h !== undefined ||
       !javascript ||
-      !sig.untypedAt[i] ||
+      (!sig.untypedAt[i] && !untypedElements(sig.declaredTypes[i])) ||
       !('point' in p) ||
       p.point === undefined ||
       v === undefined ||
@@ -1895,11 +1905,15 @@ export function functionLowering(
       source === v &&
       !cx.tuples.has(v) &&
       proof.kind === 'list' &&
-      isSubtype(proof, 'list<number>') &&
+      // At a bare list parameter keep a proven integer lane for SetFrom
+      // and searches such as Count(xs, s).
+      (sig.untypedAt[i]
+        ? isSubtype(proof, 'list<number>')
+        : t.lane === 'integer' && isSubtype(proof, 'list<integer>')) &&
       !sig.mapsAt(i, false, listPositions(ops))
     )
       return { ...t, proven: proof };
-    if (t.lane !== 'integer') return undefined;
+    if (!sig.untypedAt[i] || t.lane !== 'integer') return undefined;
     if (cx.tuples.has(source))
       return cx.tuples.get(source) === 0 &&
         proof.kind === 'tuple' &&
@@ -3976,6 +3990,8 @@ export function functionLowering(
   const matchesParameter = (v: V, p: ParameterShape, declared: IRType) =>
     cx.tuples.get(v) === p.tuple && isSubType(type(v), declared, cx.constant);
 
+  const characterLists = new Set<V>();
+
   /** The argument `op` of a call, for a parameter of the lane `lane`: at a
    *  parameter of the lane `rows`, a read that may take a value of that
    *  lane whole (`Lowering.wholeRows()`). */
@@ -4004,7 +4020,20 @@ export function functionLowering(
     const empty = declared === undefined ? undefined : emptyAt(op, declared);
     if (empty !== undefined) return empty;
     const effects = b.changes();
-    let v = cx.value(holds ? cx.moved(op) : op)!;
+    // Keep each character in its own position. The check on the complete
+    // program below proves that no host can observe a list of strings.
+    const characters =
+      javascript &&
+      typeof declared === 'object' &&
+      declared.kind === 'list' &&
+      declared.elements === 'character' &&
+      literalList(cx, op) &&
+      op.nops > 0 &&
+      op.ops.every(isCharacter);
+    let v = characters
+      ? cx.searchText(op)
+      : cx.value(holds ? cx.moved(op) : op)!;
+    if (characters) characterLists.add(v);
     // At a bare list parameter keep the rows of integer pairs together,
     // even when equal widths let the literal form a rank-three list.
     if (
@@ -4070,7 +4099,7 @@ export function functionLowering(
       return undefined;
     const x = present(d.elements);
     const lane: Lane | undefined =
-      x === 'string' && strings
+      (x === 'string' || x === 'character') && strings
         ? 'string'
         : x === 'boolean'
           ? 'boolean'
@@ -5328,6 +5357,41 @@ export function functionLowering(
             `a call of the function \`${name}\` while it is lowered, taken as changing no state, where the function has an effect`
           );
         }
+    },
+    // Before inlining or folding, a converted list can go only to a
+    // parameter read by indexing. Its elements can be searched directly
+    // or by one helper such as isDigit. Length is a separate IR value.
+    checkCharacterLists: (
+      root: Expression,
+      functions: readonly IRFunction[]
+    ) => {
+      if (!characterLists.size) return;
+      const bodies = new Map(functions.map((f) => [f.name, f.body]));
+      const safe = (i: Instr, k: number): boolean => {
+        if (i.k !== 'call') return false;
+        const body = bodies.get(i.fn)!;
+        const elements = new Set<V>();
+        const list = new Set([body.params[k]]);
+        const indexed = readsOnly(body, list, (read, n) => {
+          if (
+            read.k !== 'op' ||
+            n !== 0 ||
+            (read.op !== 'text.at' && read.op !== 'text.elem')
+          )
+            return false;
+          elements.add(read.out);
+          return true;
+        });
+        if (!indexed) return false;
+        return readsOnly(body, elements, (use, n) => {
+          if (use.k !== 'call') return searchNeedle(use, n);
+          const helper = bodies.get(use.fn)!;
+          return readsOnly(helper, new Set([helper.params[n]]), searchNeedle);
+        });
+      };
+      for (const f of functions)
+        if (!readsOnly(f.body, characterLists, safe))
+          decline(root, 'a boxed character list used outside a text search');
     },
     /** The count of the lowerings of a function begun. */
     begun: () => begun,

@@ -3,7 +3,11 @@ import {
   isLibraryOperator,
   shadowsLibraryNameInOperand,
 } from '../library-shadowing.js';
-import { declaredBinders, flatLimitsSpan } from './binding-sites.js';
+import {
+  declaredBinders,
+  flatLimitsSpan,
+  parenthesizedTupleOperands,
+} from './binding-sites.js';
 import { isOperatorDef } from './definition-guards.js';
 import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 import {
@@ -15,6 +19,18 @@ import {
 
 // A host-supplied quotation is data, even when its contents resemble source.
 const constructed = new WeakSet<Expression>();
+
+// A request inserted for a parameter belongs to the enclosing call even
+// below an unknown callee. Track just the paths to those requests, so the
+// callee still owns any explicit escapes in its other arguments.
+const parameterPaths = new WeakSet<Expression>();
+// Keep the written symbol in the tree. Serializing an implicit read as
+// Evaluate would let it override a computed mathematical variable.
+const parameterReads = new WeakMap<Expression, Call>();
+
+export function isParameterRequest(node: Expression): boolean {
+  return parameterPaths.has(node) && node.operator === 'Evaluate';
+}
 
 export function markConstructedQuotation(value: Expression): Expression {
   constructed.add(value);
@@ -165,6 +181,12 @@ function childPositions(call: Call): Visit | undefined {
   return undefined;
 }
 
+function parameterPositions(call: Call): Visit | undefined {
+  return parameterPaths.has(call)
+    ? (i) => parameterPaths.has(call.ops[i])
+    : undefined;
+}
+
 type Frame = {
   call: Call;
   visit?: Visit;
@@ -199,7 +221,17 @@ export function* quotationRequests(
   let active = true;
   for (;;) {
     const copy = (active ? copies : inert)?.get(node);
-    if (copy) node = copy;
+    const implicit = active && isSymbol(node) && parameterReads.get(node);
+    if (implicit) {
+      requests++;
+      const value = rewrite ? rewrite(implicit) : yield implicit;
+      if (value !== undefined && value !== implicit) {
+        node = value;
+        // A scope exit can turn this read into a captured splice.
+        if (rewrite && isFunction(value) && quotationOperator(value))
+          parameterPaths.add(value);
+      }
+    } else if (copy) node = copy;
     else if (
       storing &&
       isSymbol(node) &&
@@ -229,7 +261,9 @@ export function* quotationRequests(
         }
       } else if (node.nops > 0) {
         const visit =
-          active && op !== 'Hold' ? childPositions(node) : undefined;
+          active && op !== 'Hold'
+            ? (childPositions(node) ?? parameterPositions(node))
+            : undefined;
         if (visit || (storing && !node.isCanonical))
           stack.push({ call: node, visit, active, next: 0, requests });
       }
@@ -270,6 +304,7 @@ export function* quotationRequests(
       node = frame.changed
         ? call.engine.function(call.operator, frame.changed, { form: 'raw' })
         : call;
+      if (frame.changed && parameterPaths.has(call)) parameterPaths.add(node);
       if (reusable) (active ? copies : inert)?.set(call, node);
     }
   }
@@ -398,9 +433,10 @@ export function rewriteQuotedOperand(
         ? undefined
         : operand;
     if (
-      isSolverHead(head) &&
       index === (qualified ? 1 : 0) &&
-      isSymbol(operand)
+      isSymbol(operand) &&
+      isFunction(expr) &&
+      readsFormulaName(head, qualified ? expr.ops.slice(1) : expr.ops)
     )
       return rewriteValue(operand);
     if (index > (qualified ? 1 : 0)) {
@@ -570,6 +606,9 @@ export function formulaNameRequest(
     : undefined;
 }
 
+/** Cap the work of expanding a derivative order into repeated variables. */
+export const MAX_DERIVATIVE_ORDER = 1000;
+
 /** A higher derivative uses a value for the order, in the caller's scope. */
 export function formulaOrder(spec: Expression): Expression | undefined {
   return isFunction(spec) &&
@@ -612,13 +651,115 @@ export function* formulaSpecs(head: string, ops: readonly Expression[]) {
   }
 }
 
+/** The names of the variables in the prepared operands `args` of the formula
+ * operator `head`: the operator binds them, and their assigned values do not
+ * apply. */
+export function formulaVariableNames(
+  head: string,
+  args: readonly Expression[]
+): Set<string> {
+  const names = new Set<string>();
+  const add = (x: Expression | undefined) => {
+    if (head === 'Integrate') {
+      x = parenthesizedTupleOperands(x)?.[0] ?? x;
+      if (isFunction(x, 'Hold')) x = x.op1;
+    }
+    if (x !== undefined && isSymbol(x)) names.add(x.symbol);
+  };
+  if (head === 'JacobianMatrix' || isSolverHead(head)) {
+    for (const spec of args.slice(1))
+      for (const item of variableItems(head, spec))
+        add(isSolverHead(head) ? (solverDomain(item)?.op1 ?? item) : item);
+  } else {
+    for (const i of formulaSpecs(head, args)) {
+      const spec = args[i];
+      add(isFormulaClause(head, spec) ? spec.op1 : spec);
+    }
+  }
+  return names;
+}
+
+/** A named formula reads its value in the caller. A written variable
+ * belongs to the operator, and a named function uses its own call path. */
+export function readsFormulaName(
+  head: string,
+  ops: readonly Expression[]
+): boolean {
+  const body = ops[0];
+  if (!isSymbol(body)) return false;
+  const name = body.symbol;
+  if (formulaVariableNames(head, ops).has(name)) return false;
+  // Leave an invalid variable to the canonical handler's diagnostics.
+  if (
+    head === 'Series' &&
+    ops[1] &&
+    !isSymbol(ops[1]) &&
+    !isForcedOperand(ops[1])
+  )
+    return false;
+  const ce = body.engine;
+  if (ce._isShadowedParameter(name)) return !ce._isLiftedBodyParameter(name);
+  const def = ce.lookupDefinition(name);
+  return !def || (!isOperatorDef(def) && !def.value.type.matches('function'));
+}
+
+// A plain coefficient can stay bound to its parameter in the canonical
+// formula. This keeps numeric lowering and paired list evaluation on the
+// same path as a written scalar. Keep the original operands alongside it
+// for an argument that contributes syntax or changes the result shape.
+const parameterFormulas = new WeakMap<
+  Expression,
+  {
+    raw: readonly Expression[];
+    bind: (args: readonly Expression[]) => Expression;
+    symbols: readonly Expression[];
+  }
+>();
+
+export function parameterFormula(call: Expression) {
+  return parameterFormulas.get(call);
+}
+
+export function canonicalParameterFormula(
+  head: string,
+  raw: readonly Expression[],
+  bind: (args: readonly Expression[]) => Expression,
+  canonical: () => Expression
+): Expression | undefined {
+  if (
+    !parameterPaths.has(raw[0]) ||
+    isSolverHead(head) ||
+    head === 'JacobianMatrix' ||
+    hasVariableRequests(head, raw) ||
+    ![...formulaVariableNames(head, raw)].some((v) => raw[0].has(v))
+  )
+    return undefined;
+  const symbols: Expression[] = [];
+  for (const request of quotationRequests(raw[0], 'scan')) {
+    if (!isParameterRequest(request)) return undefined;
+    symbols.push(quotationArgument(request));
+  }
+  if (!symbols.length) return undefined;
+  const result = canonical();
+  if (isFunction(result, head))
+    parameterFormulas.set(result, { raw, bind, symbols });
+  return result;
+}
+
 export function hasFormulaRequests(
   head: string,
   ops: readonly Expression[]
 ): boolean {
   if (!ops.length) return false;
-  if (isSolverHead(head) && isSymbol(ops[0])) return true;
+  if (readsFormulaName(head, ops)) return true;
   if (hasQuotationRequests(ops[0])) return true;
+  return hasVariableRequests(head, ops);
+}
+
+function hasVariableRequests(
+  head: string,
+  ops: readonly Expression[]
+): boolean {
   if (head === 'JacobianMatrix' || isSolverHead(head))
     return ops
       .slice(1)
@@ -655,6 +796,12 @@ const BINDS_NO_NAME: ReadonlySet<string> = new Set([
   'Matrix',
   'Delimiter',
   'InvisibleOperator',
+  'Simplify',
+  'Expand',
+  'Factor',
+  'Together',
+  'N',
+  'Coalesce',
   'Sequence',
   'If',
   'Which',
@@ -914,7 +1061,8 @@ function expandedFiniteSum(
  */
 export function requestComputedNames(
   head: FormulaHead,
-  ops: Expression[]
+  ops: Expression[],
+  isParameter: (symbol: Expression & { symbol: string }) => boolean
 ): Expression[] {
   const formula = ops[0];
   if (!formula) return ops;
@@ -988,7 +1136,28 @@ export function requestComputedNames(
     node: Expression,
     bound: ReadonlySet<string>
   ): Expression | { bound: ReadonlySet<string> } => {
+    if (
+      node !== formula &&
+      isSymbol(node) &&
+      !bound.has(node.symbol) &&
+      isParameter(node)
+    ) {
+      // Interned symbols can occur in unrelated formulas.
+      const symbol = (
+        (head === 'D' ? node.canonical : node) as unknown as {
+          _unshared(): Expression;
+        }
+      )._unshared();
+      const read = ce.function('Evaluate', [symbol], { form: 'raw' });
+      parameterReads.set(symbol, read as Call);
+      parameterPaths.add(symbol);
+      parameterPaths.add(read);
+      return symbol;
+    }
     if (!isFunction(node) || constructed.has(node)) return node;
+    // A function literal has its own lexical environment and is applied
+    // by the operator. Its free variables keep their original bindings.
+    if (node.operator === 'Function') return node;
     const wrapped = request(node);
     if (wrapped) return reads(node, bound) ? node : wrapped;
     // A request already runs in the caller, and the operand of a quotation
@@ -1070,7 +1239,10 @@ export function requestComputedNames(
     }
     while (
       frame.next < frame.node.nops &&
-      isQuotedOperand(frame.node.operator, frame.next)
+      (isQuotedOperand(frame.node.operator, frame.next) ||
+        (frame.node.operator === 'Apply' &&
+          frame.next === 0 &&
+          isSymbol(frame.node.op1)))
     )
       frame.next++;
     if (frame.next < frame.node.nops) {
@@ -1081,6 +1253,8 @@ export function requestComputedNames(
     result = frame.changed
       ? ce.function(frame.node.operator, frame.changed, { form: 'raw' })
       : frame.node;
+    if (frame.changed?.some((child) => parameterPaths.has(child)))
+      parameterPaths.add(result);
   }
   if (result !== undefined) args[0] = result;
   return args.every((x, i) => x === ops[i]) ? ops : args;

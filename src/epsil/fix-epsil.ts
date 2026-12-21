@@ -139,7 +139,10 @@ export function fixEpsil(
     const candidates = [
       ...findCandidates(text, ast, tokens),
       ...(options?.ce
-        ? findUnitConversions(text, ast, tokens, options.ce)
+        ? [
+            ...findUnitConversions(text, ast, tokens, options.ce),
+            ...findQuantityLiterals(text, ast, tokens, options.ce),
+          ]
         : []),
       ...(options?.pipes && options.ce
         ? [
@@ -254,6 +257,7 @@ export function epsilIdioms(
   for (const candidate of [
     ...findCandidates(source, parsed.ast, tokens),
     ...(ce ? findUnitConversions(source, parsed.ast, tokens, ce) : []),
+    ...(ce ? findQuantityLiterals(source, parsed.ast, tokens, ce) : []),
     ...(ce ? findSelections(source, parsed.ast, tokens, ce) : []),
     ...(ce ? findLoops(source, parsed.ast, tokens, ce) : []),
   ]) {
@@ -308,6 +312,8 @@ type Candidate = {
   loop?: LoopRewrite;
   /** A `unitConvert` call rewritten as a pipe to its unit. */
   unit?: UnitRewrite;
+  /** A `quantity` call of a number rewritten as a quantity literal. */
+  quantity?: QuantityRewrite;
 };
 
 /** The innermost candidates first; on the same range, a call written in its
@@ -576,26 +582,7 @@ function findUnitConversions(
   let bindings: BindingGroup[] | undefined;
   const result: Candidate[] = [];
 
-  const visit = (
-    x: unknown,
-    path: (string | number)[],
-    held: boolean
-  ): void => {
-    if (Array.isArray(x)) {
-      x.forEach((y, i) => visit(y, [...path, i], held));
-      return;
-    }
-    if (x === null || typeof x !== 'object') return;
-    const node = x as Node;
-    const quoted = quotedOperands(node);
-    for (const [k, v] of Object.entries(node)) {
-      if (k === 'sourceOffsets') continue;
-      if (k === 'fn' && Array.isArray(v))
-        v.forEach((y, i) => visit(y, [...path, k, i], held || quoted(i)));
-      else visit(v, [...path, k], held);
-    }
-    if (held) return;
-
+  evaluatedNodes(ast, (node, path) => {
     const shape = callShape(text, node, tokenAt, closing);
     if (shape?.name !== 'UnitConvert' || shape.operands.length !== 2) return;
     const { start, end } = shape;
@@ -646,16 +633,45 @@ function findUnitConversions(
         bound,
       },
     });
-  };
-  visit(ast, [], false);
+  });
   return result;
 }
 
 /**
+ * Call `visit` with each node of `ast` that is evaluated, the inner nodes
+ * first, with the keys from the root to the node. A node in an operand that
+ * its call reads as written ({@link quotedOperands}) is not visited.
+ */
+function evaluatedNodes(
+  ast: MathJsonExpression,
+  visit: (node: Node, path: (string | number)[]) => void
+): void {
+  const walk = (x: unknown, path: (string | number)[], held: boolean): void => {
+    if (Array.isArray(x)) {
+      x.forEach((y, i) => walk(y, [...path, i], held));
+      return;
+    }
+    if (x === null || typeof x !== 'object') return;
+    const node = x as Node;
+    const quoted = quotedOperands(node);
+    for (const [k, v] of Object.entries(node)) {
+      if (k === 'sourceOffsets') continue;
+      if (k === 'fn' && Array.isArray(v))
+        v.forEach((y, i) => walk(y, [...path, k, i], held || quoted(i)));
+      else walk(v, [...path, k], held);
+    }
+    if (!held) visit(node, path);
+  };
+  walk(ast, [], false);
+}
+
+/**
  * For the call `node`, a function that tells whether the element `i` of its
- * `fn` array is an operand that the call reads as written (`Hold(e)`,
- * `IsSame(a, b)`, the formula of `D` or of `ReplaceAll`), as the engine
- * says (`isQuotedOperand`). Under it, a pipe is not the call it replaces.
+ * `fn` array is an operand that the call reads as written: a quotation
+ * (`Hold(e)`, `IsSame(a, b)`, the formula of `D` or of `ReplaceAll`), as the
+ * engine says (`isQuotedOperand`), or the operand of `Head` or `Tail`, which
+ * give its operator and its operands. Under it, a pipe or a literal is not
+ * the call it replaces.
  */
 function quotedOperands(node: Node): (i: number) => boolean {
   const fn = node.fn;
@@ -669,7 +685,9 @@ function quotedOperands(node: Node): (i: number) => boolean {
     first = 2;
   }
   return (i) =>
-    typeof head === 'string' && i >= first && isQuotedOperand(head, i - first);
+    typeof head === 'string' &&
+    i >= first &&
+    (head === 'Head' || head === 'Tail' || isQuotedOperand(head, i - first));
 }
 
 /** `from "m" import all`, in the MathJSON of a program without offsets. */
@@ -807,15 +825,23 @@ function tryUnitRewrite(
   // where the call is left unevaluated: the call stays.
   // The errors are counted: the same error of another statement
   // (`2 |> cm`) does not stand for the one of this pipe.
-  const errors = staticErrors(ce, next);
-  if (errors.length > 0) {
-    const before = staticErrors(ce, text);
-    const count = (list: string[], m: string) =>
-      list.filter((x) => x === m).length;
-    if (errors.some((m) => count(errors, m) > count(before, m)))
-      return undefined;
-  }
+  if (addsStaticError(ce, text, next)) return undefined;
   return { text: next, ast: parsed.ast, replacement };
+}
+
+/** `true` when the static check reports an error for `next` that it does
+ * not report for `text`. */
+function addsStaticError(
+  ce: ComputeEngine,
+  text: string,
+  next: string
+): boolean {
+  const errors = staticErrors(ce, next);
+  if (errors.length === 0) return false;
+  const before = staticErrors(ce, text);
+  const count = (list: string[], m: string) =>
+    list.filter((x) => x === m).length;
+  return errors.some((m) => count(errors, m) > count(before, m));
 }
 
 /** `true` when the engine reads `q |> stage` as the conversion of `q` to
@@ -846,6 +872,257 @@ function sameConversion(
     const call = boxed('UnitConvert', unit);
     const pipe = boxed('Pipe', stage);
     return call.operator === 'UnitConvert' && call.isValid && pipe.isSame(call);
+  } catch {
+    return false;
+  } finally {
+    ce.popScope();
+  }
+}
+
+//
+// ─── Quantity literals ───────────────────────────────────────────────────────
+//
+
+/**
+ * A call `quantity(number, unit)` written as the literal `number unit`.
+ *
+ * The call parses to `Quantity` and the literal to the library's `Quantity`
+ * by its qualified name, with the unit as a string, so the guard of the
+ * other rules cannot check the rewrite. {@link tryQuantityRewrite} checks
+ * instead that the literal has the number of the call and that the engine
+ * reads its unit as the unit operand of the call. The two forms then have
+ * the same value. A library call that stays unevaluated or is an error
+ * shows its operand as written (`apart(quantity(2, m), x)`): there the
+ * result shows the literal in place of the call.
+ */
+type QuantityRewrite = {
+  /** The number operand of the call, without offsets. */
+  magnitude: unknown;
+  /** The unit operand of the call, with the library names resolved. */
+  unit: unknown;
+  /** The literals to try, the unit as the source spells it first. */
+  literals: string[];
+};
+
+/**
+ * The calls of the library `quantity` with a number literal and a unit, as
+ * quantity literals: `quantity(0.25, "L/(mol*s)")` is `0.25 L/(mol*s)` and
+ * `quantity(12e-6, "1/K")` is `12e-6 K^-1`. The number keeps its spelling.
+ *
+ * Not in an operand that its call reads as written, nor in a program that
+ * declares a `hold function`: there the literal is not the call. Not in a
+ * program that imports every name of a module (`from "m" import all`): such
+ * a name could be `quantity`, and the literal would not call it. The call
+ * with a computed magnitude (`quantity(k, min)`, `quantity(205 / 9, degC)`)
+ * or a computed unit stays as written, and so does a unit written as an
+ * expression with a comment in it, which the literal would lose.
+ */
+function findQuantityLiterals(
+  text: string,
+  ast: MathJsonExpression,
+  tokens: Token[],
+  ce: ComputeEngine
+): Candidate[] {
+  if (!/[Qq]uantity/.test(text)) return [];
+  if (declaresHold(ast) || shadowsLibraryName(ce, 'Quantity')) return [];
+  if (JSON.stringify(withoutOffsets(ast)).includes(IMPORT_ALL)) return [];
+  const closing = matchingBrackets(tokens);
+  const tokenAt = new Map(tokens.map((t) => [t.start, t] as const));
+  const off = offRegions(text);
+  let bindings: BindingGroup[] | undefined;
+  const result: Candidate[] = [];
+
+  evaluatedNodes(ast, (node, path) => {
+    const shape = callShape(text, node, tokenAt, closing);
+    if (shape?.name !== 'Quantity' || shape.operands.length !== 2) return;
+    const { start, end } = shape;
+    if (off.some(([s, e]) => start < e && end > s)) return;
+    const [magnitude, unit] = (node.fn as Node[]).slice(1);
+    if (typeof magnitude?.num !== 'string') return;
+    const [number, written] = shape.operands.map(([s, e]) => text.slice(s, e));
+    const units = unitLiterals(unit, written);
+    if (units.length === 0) return;
+    bindings ??= programBindings(text, ast, ce);
+    if (bindings.some((g) => g.name === 'Quantity')) return;
+    result.push({
+      start,
+      end,
+      path,
+      name: shape.name,
+      operands: shape.operands,
+      quantity: {
+        magnitude: withoutOffsets(magnitude),
+        unit: withoutOffsets(unit),
+        literals: units.map((u) => `${number} ${u}`),
+      },
+    });
+  });
+  return result;
+}
+
+/**
+ * The spellings to try for the unit of a quantity literal, for the unit
+ * operand `unit` of a call, written `written` in the source: the content of
+ * a string as it is (`"L/(mol*s)"`), then the unit printed from its factors
+ * (`"1/K"` is `K^-1`, `kg * m / s^2` is `kg*m/s^2`). Empty for an operand
+ * that is not a unit written with names and integer powers.
+ */
+function unitLiterals(unit: Node | undefined, written: string): string[] {
+  let structure: unknown;
+  const result: string[] = [];
+  if (typeof unit?.str === 'string') {
+    const content = /^"([\p{L}\p{N}_ */^()+-]+)"$/u.exec(written)?.[1];
+    if (content === undefined) return [];
+    if (!/\s/.test(content)) result.push(content);
+    try {
+      structure = parseUnitDSL(content);
+    } catch {
+      return result;
+    }
+  } else if (written.includes('//') || written.includes('/*')) return [];
+  else structure = unitStructure(unit);
+  const printed = unitAsLiteral(structure);
+  if (printed !== undefined && !result.includes(printed)) result.push(printed);
+  return result;
+}
+
+/** A unit expression of the parse (`m / s^2`) in the form that
+ * `parseUnitDSL` gives for a unit string: a name, or an array for a
+ * product, a quotient or an integer power. `undefined` for another node. */
+function unitStructure(x: unknown): unknown {
+  if (x === null || typeof x !== 'object' || Array.isArray(x)) return undefined;
+  const node = x as Node;
+  if (typeof node.sym === 'string') return node.sym;
+  if (typeof node.num === 'string') return Number(node.num);
+  const fn = node.fn;
+  if (!Array.isArray(fn) || typeof fn[0] !== 'string') return undefined;
+  const parts = fn.slice(1).map(unitStructure);
+  return parts.includes(undefined) ? undefined : [fn[0], ...parts];
+}
+
+/**
+ * The unit `u` (a name, or an array for a product, a quotient or an integer
+ * power, as `parseUnitDSL` gives) in the syntax of a quantity literal: the
+ * factors of the numerator joined with `*`, then the denominator after one
+ * `/`, in parentheses when it has several factors (`J/(mol*K)`). A unit
+ * with no numerator is written with negative powers (`m^-1*s^-1`).
+ * `undefined` when `u` is not such a unit.
+ */
+function unitAsLiteral(u: unknown): string | undefined {
+  const factors: [name: string, power: number][] = [];
+  const collect = (x: unknown, power: number): boolean => {
+    if (x === 1) return true;
+    if (typeof x === 'string') {
+      if (!unitName(x)) return false;
+      factors.push([x, power]);
+      return true;
+    }
+    if (!Array.isArray(x)) return false;
+    const [head, ...parts] = x as unknown[];
+    if (head === 'Multiply' && parts.length >= 2)
+      return parts.every((part) => collect(part, power));
+    if (head === 'Divide' && parts.length === 2)
+      return collect(parts[0], power) && collect(parts[1], -power);
+    const exponent = parts[1];
+    if (
+      head === 'Power' &&
+      parts.length === 2 &&
+      typeof exponent === 'number' &&
+      Number.isInteger(exponent) &&
+      exponent !== 0
+    )
+      return collect(parts[0], power * exponent);
+    return false;
+  };
+  if (!collect(u, 1) || factors.length === 0) return undefined;
+  const factor = ([name, power]: [string, number]) =>
+    power === 1 ? name : `${name}^${power}`;
+  const over = factors.filter(([, power]) => power > 0);
+  const under = factors.filter(([, power]) => power < 0);
+  if (over.length === 0) return under.map(factor).join('*');
+  const top = over.map(factor).join('*');
+  if (under.length === 0) return top;
+  const bottom = under.map(([name, power]) => factor([name, -power]));
+  return `${top}/${bottom.length === 1 ? bottom[0] : `(${bottom.join('*')})`}`;
+}
+
+/**
+ * Write the call of the candidate `c` as a quantity literal, in
+ * parentheses when the literal alone reads otherwise: `quantity(2, m)^2` is
+ * `(2 m)^2`, since `2 m^2` is two square metres. The rewrite is kept when,
+ * in the program parsed again:
+ *
+ * - the call is a quantity literal with the same number, and nothing else
+ *   changed;
+ * - the engine reads the unit of the literal as the unit operand of the
+ *   call;
+ * - the static check reports no error that the source did not have.
+ */
+function tryQuantityRewrite(
+  text: string,
+  ast: MathJsonExpression,
+  c: Candidate,
+  rewrite: QuantityRewrite,
+  parse: Parser,
+  ce: ComputeEngine
+): { text: string; ast: MathJsonExpression; replacement: string } | undefined {
+  const hole = { sym: 'fixQuantityLiteral' };
+  const json = (x: unknown) => JSON.stringify(x);
+  const expected = json(replaceAt(withoutOffsets(ast), c.path, hole));
+  for (const parentheses of [false, true])
+    for (const literal of rewrite.literals) {
+      const replacement = parentheses ? `(${literal})` : literal;
+      const next = text.slice(0, c.start) + replacement + text.slice(c.end);
+      const parsed = parse(next);
+      if (!parsed.ok) continue;
+      const after = withoutOffsets(parsed.ast);
+      const unit = literalUnit(valueAt(after, c.path), rewrite.magnitude);
+      if (
+        unit === undefined ||
+        json(replaceAt(after, c.path, hole)) !== expected ||
+        !sameUnit(ce, rewrite.unit, unit) ||
+        addsStaticError(ce, text, next)
+      )
+        continue;
+      return { text: next, ast: parsed.ast, replacement };
+    }
+  return undefined;
+}
+
+/** The unit of the quantity literal `x` of the parse, when its number is
+ * `magnitude`; `undefined` when `x` is not such a literal. A literal is the
+ * call of the library `Quantity` by its qualified name, with a number and
+ * the unit as a string. */
+function literalUnit(x: unknown, magnitude: unknown): string | undefined {
+  const fn = (x as Node | undefined)?.fn;
+  if (!Array.isArray(fn) || fn.length !== 4 || fn[0] !== 'Apply')
+    return undefined;
+  const [callee, number, unit] = fn.slice(1) as Node[];
+  const name = callee?.fn;
+  return Array.isArray(name) &&
+    name.length === 2 &&
+    name[0] === 'Module' &&
+    (name[1] as Node | undefined)?.sym === 'Quantity' &&
+    JSON.stringify(number) === JSON.stringify(magnitude) &&
+    typeof unit?.str === 'string'
+    ? unit.str
+    : undefined;
+}
+
+/** `true` when the engine reads a quantity with the unit `literal`, the
+ * unit of a quantity literal, as the same quantity with the unit operand
+ * `unit` of a call. */
+function sameUnit(ce: ComputeEngine, unit: unknown, literal: string): boolean {
+  // A scope of its own: boxing must not declare a name in the engine of
+  // the host.
+  ce.pushScope();
+  try {
+    const call = ce.box(['Quantity', 1, unit as MathJsonExpression]);
+    return (
+      call.operator === 'Quantity' &&
+      call.isValid &&
+      ce.box(['Quantity', 1, { str: literal }]).isSame(call)
+    );
   } catch {
     return false;
   } finally {
@@ -1908,6 +2185,10 @@ function tryRewrite(
     return ce === undefined
       ? undefined
       : tryUnitRewrite(text, ast, c, c.unit, parse, ce);
+  if (c.quantity !== undefined)
+    return ce === undefined
+      ? undefined
+      : tryQuantityRewrite(text, ast, c, c.quantity, parse, ce);
   const expected = JSON.stringify(
     expandPipes(
       c.expected === undefined

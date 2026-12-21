@@ -330,9 +330,19 @@ let r = Rule(x, x + 1)
 // ➔ (Rule(x, 7 + 1), 64)
 ```
 
-`D`, `integrate`, `limit`, `series` and `jacobianMatrix` take the **formula as written**.
-A name in the formula stands for that symbol, even if it has a value.
-Use `evaluate` on just the part whose value you want.
+`D`, `integrate`, `limit`, `series`, `jacobianMatrix`, `solve` and `nSolve`
+use the same rules for formulas.
+
+- The mathematical variable keeps its name even if it has a value.
+- A function parameter supplies its argument anywhere in the formula.
+- A single name supplying the whole formula gives its stored value.
+- Inside a larger formula, other names stay symbolic. Use `evaluate`
+  to insert a value.
+
+With `let p = x^2`, `D(p, x)` gives `2x` and `D(2*p, x)` gives `0`.
+In `function f(v) { D(2*v, x) }`, the call `f(x^2)` gives `4x` when
+`x` is unassigned. If `x` is 5, the function receives 25 and gives 0.
+
 Here the first derivative keeps both symbols,
 the second uses the value of the coefficient, and the third differentiates
 the number `75`.
@@ -361,9 +371,7 @@ such as `polynomialDegree` is a name. With `let v = x`, `D(x^3, v)` gives
 variable is bound and must yield a symbol. In an order specification,
 write `D(x^3, [Evaluate(v), 2])` for `6x`.
 
-With `let g = [x*y, x+y]`, the gradient `jacobianMatrix(g, [x,y])`
-is `[0,0]` because neither variable occurs in the name `g`.
-Use `jacobianMatrix(evaluate(g), [x,y])` for the matrix
+With `let g = [x*y, x+y]`, `jacobianMatrix(g, [x,y])` gives
 `[[y,x],[1,1]]`. The pipe `g |> jacobianMatrix` also supplies the value.
 A named function supplies its body and its declared parameter order.
 
@@ -371,7 +379,7 @@ In `solve` and `nSolve`, a bare first name supplies its value. With
 `let eqs = [x+y == 3, x-y == 1]`, both `solve(eqs, [x,y])` and
 `solve(evaluate(eqs), [x,y])` give `[(2, 1)]`.
 
-Inside a written equation or list, names are literal. With `let a = 5`,
+Inside a written equation or list, ordinary coefficients stay symbolic. With `let a = 5`,
 `solve(x-a, x)` gives `[a]` and `solve(x-evaluate(a), x)` gives `[5]`.
 After `let a: real`, with no value, `solve(x-a, x)` is the error
 `read-before-initialization`.

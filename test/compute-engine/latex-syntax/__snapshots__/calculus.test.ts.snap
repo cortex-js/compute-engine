@@ -80,8 +80,8 @@ D(D(f(x), x), x)
 
 exports[`EULER DERIVATIVE NOTATION D_t x - different variable 1`] = `
 \\frac{\\mathrm{d}x}{\\mathrm{d}t}
-D((t) => x, t)
-["D", ["Function", "x", "t"], "t"]
+D(x, t)
+["D", "x", "t"]
 `;
 
 exports[`EULER DERIVATIVE NOTATION D_x (x^2 + 1) - derivative of expression 1`] = `
@@ -555,36 +555,32 @@ int_(1)^(2)(int_(0)^(1)(int_(3)^(4)(x^2 + y^2 + z^2 dx) dy) dz)
 
 exports[`NEWTON DOT NOTATION Dot notation with expression 1`] = `
 \\frac{\\mathrm{d}^{2}x}{\\mathrm{d}t^{2}}+\\frac{\\mathrm{d}x}{\\mathrm{d}t}
-D(D((t) => x, t), t) + D((t) => x, t)
-[
-  "Add",
-  ["D", ["D", ["Function", "x", "t"], "t"], "t"],
-  ["D", ["Function", "x", "t"], "t"]
-]
+D(D(x, t), t) + D(x, t)
+["Add", ["D", ["D", "x", "t"], "t"], ["D", "x", "t"]]
 `;
 
 exports[`NEWTON DOT NOTATION First derivative \\dot{x} 1`] = `
 \\frac{\\mathrm{d}x}{\\mathrm{d}t}
-D((t) => x, t)
-["D", ["Function", "x", "t"], "t"]
+D(x, t)
+["D", "x", "t"]
 `;
 
 exports[`NEWTON DOT NOTATION Fourth derivative \\ddddot{z} 1`] = `
 \\frac{\\mathrm{d}^{4}z}{\\mathrm{d}t^{4}}
-D(D(D(D((t) => z, t), t), t), t)
-["D", ["D", ["D", ["D", ["Function", "z", "t"], "t"], "t"], "t"], "t"]
+D(D(D(D(z, t), t), t), t)
+["D", ["D", ["D", ["D", "z", "t"], "t"], "t"], "t"]
 `;
 
 exports[`NEWTON DOT NOTATION Second derivative \\ddot{x} 1`] = `
 \\frac{\\mathrm{d}^{2}x}{\\mathrm{d}t^{2}}
-D(D((t) => x, t), t)
-["D", ["D", ["Function", "x", "t"], "t"], "t"]
+D(D(x, t), t)
+["D", ["D", "x", "t"], "t"]
 `;
 
 exports[`NEWTON DOT NOTATION Third derivative \\dddot{y} 1`] = `
 \\frac{\\mathrm{d}^{3}y}{\\mathrm{d}t^{3}}
-D(D(D((t) => y, t), t), t)
-["D", ["D", ["D", ["Function", "y", "t"], "t"], "t"], "t"]
+D(D(D(y, t), t), t)
+["D", ["D", ["D", "y", "t"], "t"], "t"]
 `;
 
 exports[`REAL WORLD INTEGRALS Integral with non standard typesetting 1`] = `

@@ -41,7 +41,7 @@ describe('CE-3106 A LIST OF VARIABLES IN A VARIABLE', () => {
         'function g(e, vs) { jacobianMatrix([e], Evaluate(vs)) }\n' +
           'g(u^2 * v, [u, v])'
       )
-    ).toBe('[[0,0]]');
+    ).toBe('[[2u * v,u^2]]');
     expect(
       run(
         'function g(e, vs) { jacobianMatrix([Evaluate(e)], Evaluate(vs)) }\n' +

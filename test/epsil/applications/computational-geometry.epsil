@@ -779,13 +779,13 @@ checkNear("enclosing radius", sqrt(sec[2]), 11.335784048754634, 1e-12)
 // in square metres, converted to hectares.
 
 let plot = [(0 m, 0 m), (120 m, 0 m), (150 m, 80 m), (20 m, 100 m)]
-let plotArea = abs(
-  sum([
-    plot[i][1] * plot[i % 4 + 1][2] - plot[i % 4 + 1][1] * plot[i][2]
-    for i in 1..4
-  ])
-)
-  / 2
+let plotArea = [
+  plot[i][1] * plot[i % 4 + 1][2] - plot[i % 4 + 1][1] * plot[i][2]
+  for i in 1..4
+]
+  |> sum
+  |> abs
+  |> _ / 2
 // By hand: (0 + 120*80 + 150*100 - 20*80 - 0) / 2 = (9600 + 15000 - 1600) / 2
 // = 11500 m^2 = 1.15 ha.
 check("plot area", plotArea, 11500 m^2)

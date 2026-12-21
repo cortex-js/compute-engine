@@ -433,10 +433,10 @@ describe('A function defined as a definite integral or a limit pairs its lists (
     );
   });
 
-  test('a symbol in a list is not captured', () => {
+  test('a symbol in a list supplies the integration variable', () => {
     // `t` is also the integration variable, and `x` and `p` the parameters.
     expect(value(integral(PT), [X, ['List', 't', 1]]).toString()).toBe(
-      '[1/2 * t,2]'
+      '[1/3,2]'
     );
     expect(value(integral(PT), [X, ['List', 'x', 'p']]).toString()).toBe(
       '[1/2 * x,2p]'

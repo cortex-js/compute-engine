@@ -4727,20 +4727,14 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       // and leaves symbols, numbers, function applications (`\sin(x)`) and
       // already delimited bodies untouched.
       //
-      // A function literal whose body is a function symbol (`x ↦ f`, with `f`
-      // declared a function) has its body in parentheses:
-      // `\frac{\mathrm{d}\left(f\right)}{\mathrm{d}x}`. The literal is the
-      // constant function `x ↦ f`, whose derivative is 0, and the spelling
-      // without parentheses reads back as the derivative of `f(x)`. A body
-      // that is any other symbol keeps `\frac{\mathrm{d}y}{\mathrm{d}x}`,
-      // which reads back as `x ↦ y`. When the serializer cannot tell
-      // (`readsAsFunctionSymbol` is not supplied, or answers `undefined`),
-      // it uses the parentheses, which read back as `x ↦ f` in both cases.
+      // A single name in a literal body is a coefficient. Parentheses
+      // distinguish it from the stored formula read by a bare name.
       const bodySymbol =
         operator(innerFn) === 'Function' ? symbol(bodyToSerialize) : null;
       const symbolBody =
         bodySymbol !== null &&
-        (serializer.options.readsAsFunctionSymbol?.(bodySymbol) ?? true);
+        (bodySymbol !== symbol(dVariable) ||
+          serializer.options.readsAsFunctionSymbol?.(bodySymbol) === true);
       const fnLatex = symbolBody
         ? `\\left(${serializer.serialize(bodyToSerialize)}\\right)`
         : serializer.wrapShort(bodyToSerialize);
