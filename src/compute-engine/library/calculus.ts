@@ -4199,19 +4199,21 @@ function integrateRealPart(
   // for non-oscillatory or divergent integrands.
   const aInf = !isFinite(lower);
   const bInf = !isFinite(upper);
-  if (aInf !== bInf) {
-    // Reversed bounds (`∫_{+∞}^0`) integrate over the ordered interval and
-    // negate. Without this, `∫_{+∞}^0 sin x/x dx` gave `+π/2`: the infinite
-    // LOWER bound was read as `−∞`.
-    const sign = lower > upper ? -1 : 1;
-    const lo = Math.min(lower, upper);
-    const hi = Math.max(lower, upper);
-    // An integrand that did not compile is slower to evaluate, so the
-    // adaptive quadrature that the routine tries last over the whole
-    // interval gets the smaller panel budget `INTERPRETED_QUADRATURE_PANELS`.
-    const oscOptions = options.compiled
-      ? undefined
-      : { maxIntervals: INTERPRETED_QUADRATURE_PANELS };
+  // An integrand that did not compile is slower to evaluate, so the
+  // adaptive quadrature that the routine tries last over the whole
+  // interval gets the smaller panel budget `INTERPRETED_QUADRATURE_PANELS`.
+  const oscOptions = options.compiled
+    ? undefined
+    : { maxIntervals: INTERPRETED_QUADRATURE_PANELS };
+  // The integral of an oscillatory integrand over `[lo, hi]`, a
+  // semi-infinite interval with `lo < hi`, by its lobes, and by its
+  // frequencies when the lobes give no value: `null` when the integrand
+  // does not oscillate, `NaN` when its lobes have a value that was not
+  // found.
+  const oscillatory = (
+    lo: number,
+    hi: number
+  ): { estimate: number; error: number } | null => {
     const osc = !isFinite(hi)
       ? integrateSemiInfiniteOscillatory(jsf, lo, ce._deadlineFrame, oscOptions)
       : integrateSemiInfiniteOscillatory(
@@ -4249,8 +4251,16 @@ function integrateRealPart(
                 ce._deadlineFrame,
                 oscOptions
               );
-      if (r !== null) return { estimate: sign * r.estimate, error: r.error };
+      if (r !== null) return r;
     }
+    return osc;
+  };
+  if (aInf !== bInf) {
+    // Reversed bounds (`∫_{+∞}^0`) integrate over the ordered interval and
+    // negate. Without this, `∫_{+∞}^0 sin x/x dx` gave `+π/2`: the infinite
+    // LOWER bound was read as `−∞`.
+    const sign = lower > upper ? -1 : 1;
+    const osc = oscillatory(Math.min(lower, upper), Math.max(lower, upper));
     if (osc) return { estimate: sign * osc.estimate, error: osc.error };
   }
 
@@ -4293,6 +4303,45 @@ function integrateRealPart(
       : { maxIntervals: INTERPRETED_QUADRATURE_PANELS }),
   });
   if (gk.innerQuadrature === true) options.nested.holdsIntegral = true;
+  // `(−∞, ∞)`, when the quadrature did not converge: an integrand that
+  // oscillates on both tails is integrated on `(−∞, 0]` and `[0, ∞)` by its
+  // lobes, as on a semi-infinite interval. The value of the quadrature
+  // (`∫ cos x/(x² + 1) dx = π/e` was `1.1557239`, 3.4e-6 from the integral)
+  // or of Monte Carlo (`∫ sin x/x dx = π` was `21`) was used. Not before the
+  // quadrature: a scan for the lobes of an integrand that does not oscillate
+  // costs up to 200 000 evaluations for each half, as does a scan after a
+  // divergence that the quadrature diagnosed. A half whose lobes have no
+  // value (`NaN`) makes the integral have no value: the integrand must not
+  // be sampled.
+  if (
+    aInf &&
+    bInf &&
+    !(gk.converged || gk.extrapolated === true) &&
+    !(gk.divergent && gk.undecided !== true)
+  ) {
+    const right = oscillatory(0, Number.POSITIVE_INFINITY);
+    if (right !== null && Number.isNaN(right.estimate))
+      return { estimate: NaN, error: NaN };
+    const left =
+      right !== null && Number.isFinite(right.estimate)
+        ? oscillatory(Number.NEGATIVE_INFINITY, 0)
+        : null;
+    if (left !== null && Number.isNaN(left.estimate))
+      return { estimate: NaN, error: NaN };
+    if (
+      right !== null &&
+      left !== null &&
+      Number.isFinite(left.estimate) &&
+      Number.isFinite(right.error) &&
+      Number.isFinite(left.error)
+    ) {
+      const sign = lower > upper ? -1 : 1;
+      return {
+        estimate: sign * (left.estimate + right.estimate),
+        error: left.error + right.error,
+      };
+    }
+  }
   // The result of the halves of the interval (`integrateEndpointHalves`) for
   // a singular corner that the quadrature could not resolve
   // (`singularCorner`), on a finite interval, or `undefined`. An integrand

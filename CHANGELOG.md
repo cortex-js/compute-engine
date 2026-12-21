@@ -230,6 +230,18 @@
 
 ### Resolved Issues
 
+- **A numeric integral from `-oo` to `oo` of an integrand that oscillates on
+  both tails is accurate** (CE-3776). `NIntegrate`, `Integrate(…).N()` and
+  compiled code integrate such an integrand on each half of the real line as
+  they do on a half line. `NIntegrate(x => cos(x)/(x^2 + 1), -oo, oo)` gave
+  `1.1557239`; it now gives `1.1557273497909213` (`π/e`).
+  `NIntegrate(x => sin(x)/x, -oo, oo)` gave `21` and now gives
+  `3.141592653589792`, and `NIntegrate(x => cos(x^2), -oo, oo)` gave
+  `-14213387` and now gives `1.2533141373155015`. An integrand that oscillates
+  but does not change sign is not fixed:
+  `NIntegrate(t => 2 * BesselJ(1, t)^2 / t, 0, oo)` still gives `1.0000006`
+  (CE-3919).
+
 - **`RSolve` solves a recurrence with a subtraction** (CE-3784).
   `rSolve([a(n+2) == 4*a(n+1) - 4*a(n), a(0) == 1, a(1) == 4], a, n)` gave
   the error "Not canonical"; it now gives `[a(n) == n * 2^n + 2^n]`. A value

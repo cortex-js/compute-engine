@@ -978,9 +978,12 @@ export const SYS_HELPERS = {
       // `∫₀^∞ sin x/x^1.5 dx = √(2π) = 2.5066`. The routine returns `null` for
       // an integrand that is not oscillatory or does not converge.
       // Reversed bounds integrate over the ordered interval and negate.
-      if (Number.isFinite(a) !== Number.isFinite(b)) {
-        const lo = Math.min(a, b);
-        const hi = Math.max(a, b);
+      // `oscillatory(lo, hi)` is the integral over a semi-infinite interval
+      // with `lo < hi`, or `null` when the integrand does not oscillate.
+      const oscillatory = (
+        lo: number,
+        hi: number
+      ): { estimate: number; error: number } | null => {
         let osc = Number.isFinite(lo)
           ? integrateSemiInfiniteOscillatory(f, lo)
           : integrateSemiInfiniteOscillatory((t) => f(-t), -hi);
@@ -1002,6 +1005,10 @@ export const SYS_HELPERS = {
               );
           if (r !== null) osc = r;
         }
+        return osc;
+      };
+      if (Number.isFinite(a) !== Number.isFinite(b)) {
+        const osc = oscillatory(Math.min(a, b), Math.max(a, b));
         // An exhausted nested budget: see the same test below.
         if (osc !== null)
           return nestedEvalsLeft < 0
@@ -1017,6 +1024,37 @@ export const SYS_HELPERS = {
         initialPanels,
         singularEndpoints: true,
       });
+      // `(−∞, ∞)`, when the quadrature did not converge: an integrand that
+      // oscillates on both tails is integrated on `(−∞, 0]` and `[0, ∞)` by
+      // its lobes, as in the interpreter (`integrateRealPart`,
+      // library/calculus.ts). Not after a divergence that the quadrature
+      // diagnosed. A half whose lobes have no value (`NaN`) gives `NaN`: the
+      // integrand must not be sampled.
+      if (
+        !Number.isFinite(a) &&
+        !Number.isFinite(b) &&
+        !(r.converged || r.extrapolated === true) &&
+        !(r.divergent && r.undecided !== true)
+      ) {
+        const right = oscillatory(0, Infinity);
+        if (right !== null && Number.isNaN(right.estimate)) return NaN;
+        const left =
+          right !== null && Number.isFinite(right.estimate)
+            ? oscillatory(-Infinity, 0)
+            : null;
+        if (left !== null && Number.isNaN(left.estimate)) return NaN;
+        if (
+          right !== null &&
+          left !== null &&
+          Number.isFinite(left.estimate) &&
+          Number.isFinite(right.error) &&
+          Number.isFinite(left.error)
+        ) {
+          if (nestedEvalsLeft < 0) return NaN;
+          const sum = left.estimate + right.estimate;
+          return a > b ? -sum : sum;
+        }
+      }
       // A diagnosed divergence has no finite value, and sampling it would only
       // launder the divergence into a plausible-looking number. On an
       // infinite tail with an integrand of one sign, the divergence has a
