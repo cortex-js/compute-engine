@@ -687,7 +687,9 @@ function compileIr(
       if (!checks) return;
       to.lists.push(key);
       to.strings.set(key, label);
-      if (bigint && t.lane === 'integer') to.bigintLists.push(key);
+      // The bigint mode holds rows of integers only (`rowsElementLane()`).
+      if (bigint && (t.lane === 'integer' || t.lane === 'rows'))
+        to.bigintLists.push(key);
     } else if (t.lane === 'complex') to.complex.push(key);
     // A string is checked by its read (`text.in`).
     else if (t.lane === 'string') strings = true;

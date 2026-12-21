@@ -2284,9 +2284,8 @@ ordinary list size limit applies. These decline: an extent that is known only
 to be real, three axes or more unless each extent is a constant, two axes of
 a run-time length whose elements are booleans, points or lists, the interval
 mode, and the shaders. The `bigint` mode compiles them with `bigint`
-elements, except where the rows have a run-time length (`IdentityMatrix(n)`,
-`Zeros(2, n)`), a list of lists of run-time length, which the mode declines
-("The `bigint` mode", "Matrices").
+elements, also where the rows have a run-time length (`IdentityMatrix(n)`,
+`Zeros(2, n)`; "The `bigint` mode", "Lists of lists of run-time length").
 
 ### Bounded row indices
 
@@ -2972,9 +2971,11 @@ a result as `+∞` tests the real part, not the imaginary part.
 ### Lists of two run-time lengths
 
 The rows of an input of type `list<list<real>>` or `list<list<integer>>` can
-have different lengths. On `javascript` (not in the bigint and interval modes)
-such an input, a positional parameter of a root function literal or a
-parameter of a user function of that type is the host's array of arrays. So
+have different lengths. On `javascript` (not in the interval mode; in the
+bigint mode, of integers, other than as a part of a tuple input: "The
+`bigint` mode", "Lists of lists of run-time length") such an input, a
+positional parameter of a root function literal or a parameter of a user
+function of that type is the host's array of arrays. So
 is such a list read by a user function as a free input, a part of a tuple
 input (`G: tuple<integer, list<list<integer>>>`, `At(G, 2)`) and a typed
 parameter of `Apply` (`Apply((m: list<list<integer>>) ↦ Length(m), L)`), whose
@@ -3068,7 +3069,7 @@ declines. Numeric matrix operations do not acquire a pair cell type.
 
 A list of lists of real or integer numbers that the program makes, whose
 rows have a run-time length, is such a value too, on `javascript` outside the
-bigint and interval modes (CE-1736, #638): a `Map` or a `Comprehension` whose
+interval mode (CE-1736, #638; of integers in the bigint mode): a `Map` or a `Comprehension` whose
 value is a list of a run-time length, a `Filter` that keeps rows, a user
 function whose body is one, an `If` or a `Coalesce` of two such values, and a
 local that holds one. With `g: list<list<integer>>` at `g = [[1, 2, 3], [4]]`,
@@ -3150,7 +3151,8 @@ literal and a build of a constant row length. With
 `tr([[1, 2], [3, 4]])` gives `[[1, 3], [2, 4]]`. The element type
 `number` is a real outside the mode `complex`; a matrix of one stated
 dimension (`matrix<real^2x?>`), of complex numbers or of booleans, GLSL and
-the interval and the bigint modes decline such an input. With
+the interval mode decline such an input, and the bigint mode one of reals
+(it compiles `matrix<integer>`). With
 `M: matrix<real>` at `M = [[1, 2, 3], [4, 5, 6]]`, `Transpose(M)` gives
 `[[1, 4], [2, 5], [3, 6]]`, `MatrixMultiply(M, Transpose(M))` gives
 `[[14, 32], [32, 77]]`, `Map(r ↦ Sum(r), M)` gives `[6, 15]` and
@@ -4482,11 +4484,46 @@ exponent past 1,000,000, where the interpreter keeps the power, is the pole
 the power computes throws a `RangeError` (the size limit, below). These
 decline: `Inverse` and `LinearSolve`, `Norm`, the numeric kernels
 (`RowReduce`, `MatrixRank`, `AdjugateMatrix`, the decompositions),
-`HadamardProduct` of two matrices, a matrix that is not square under
-`Determinant` and `MatrixPower`, a real entry, and a matrix whose rows have a
-length known at run time only (`IdentityMatrix(n)`, an input of type
-`matrix<integer>`), as every list of lists of run-time length does in the
-mode.
+`HadamardProduct` of two matrices, a matrix of a stated size that is not
+square under `Determinant` and `MatrixPower`, and a real entry.
+
+**Lists of lists of run-time length.** A list of lists of integers whose
+rows have a length known at run time only is an array of arrays of `bigint`,
+as in the default JavaScript mode ("Shapes are settled at compile time"), and
+each length, count and index read from it is a `bigint`. What the default
+mode compiles of such a list compiles in the mode where its elements are
+integers:
+
+- A list that the program makes: a comprehension or a `Map` whose element
+  is a list of a run-time length, also with a condition on the rows, a
+  `Join` of such lists, `IdentityMatrix(n)`, `ZeroMatrix(n)`, `Chunk(L, k)`
+  and `Partition(L, n)` of a list of integers. With `m: integer`, Pascal's
+  triangle `[[binomial(n, k) for k in 0..n] for n in 0..m]` at `m = 4` gives
+  `[[1n], [1n, 1n], [1n, 2n, 1n], [1n, 3n, 3n, 1n], [1n, 4n, 6n, 4n, 1n]]`,
+  and its row sums `t |> map(r => sum(r))` at `m = 70` end with
+  `1180591620717411303424n`, `2^70`.
+- An input of type `list<list<integer>>` (rows of any lengths) or
+  `matrix<integer>` (rows of one length, of no stated dimensions), whose
+  cells the host gives as `bigint` values or safe-integer numbers, and a
+  parameter of a user function or of `Apply` of such a type.
+- The readers: `Length`, `Count`, the element `g[i][j]` and `g[i, j]`, the
+  row `g[i]` under `Sum`, `Length`, `First` and `Last`, `Map`, `Filter`,
+  `Fold`, `Flatten` and an `If` beside a literal list of lists; of a matrix,
+  `Transpose`, `MatrixMultiply`, `Trace`, the operations on the elements
+  (`M + N`, `2M - N`, two sizes throw a `RangeError`), `Determinant`
+  (`_SYS.bdet`) and `MatrixPower` (`_SYS.bmatrixPower`). An element out of
+  range, and the `Length` of a row out of range, is the pole `NaN`, where the
+  interpreter gives `NaN` or `Missing`; another reader of a row out of range
+  (`Sum`, `Map`, `Fold`) reads the empty row, as in the default mode
+  (`sum(t[i])` is `0n`); two lengths that must agree (`MatrixMultiply`, `Trace`,
+  `Determinant` of a matrix that is not square) are compared at run time and
+  throw a `RangeError`, the interpreter's error.
+
+A list of lists of reals (an input of type `list<list<real>>`, a row that
+holds a real) declines, as a real does, and so do `Inverse`, `LinearSolve`,
+`Norm`, the numeric kernels, such a list as a part of a tuple input
+(`G: tuple<integer, list<list<integer>>>`), and each case that the default
+JavaScript mode declines.
 
 **What declines.** A real or a complex node declines with the code
 `'bigint-lane'`; an operator that the mode does not spell declines with

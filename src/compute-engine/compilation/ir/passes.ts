@@ -303,7 +303,10 @@ export function runPasses(
       )
     )
       changed = run('conditional list reads', conditionalReads) || changed;
-    if (rowsBuilt) changed = run('matrix rows', matrixRows) || changed;
+    if (rowsBuilt)
+      changed =
+        run('matrix rows', (q) => matrixRows(q, options.bigint === true)) ||
+        changed;
     if (options.forward)
       changed =
         run('forward', (q, r) =>
@@ -3433,7 +3436,7 @@ const ROW_READS = new Set([
  * `forward` can then compute the elements read where they are read, so that
  * `Trace(Dot(A, B))` makes no matrix.
  */
-const matrixRows: Pass = (p) => {
+const matrixRows = (p: Program, pole: boolean): ReturnType<Pass> => {
   const { constants, def, sites, only } = siteIndex(p);
   const replaced = new Map<Instr, () => Instr[]>();
   // The value that replaces each read that needs no instruction.
@@ -3495,18 +3498,20 @@ const matrixRows: Pass = (p) => {
             { k: 'op', out: i.out, op: 'elem', args: [r, i.args[2]] },
           ];
         }
-        const choose = (cond: V, yes: V, other: Literal) => {
+        // `other`: the value out of range, and with none the absent
+        // integer (NaN; in the bigint mode its pole).
+        const choose = (cond: V, yes: V, other?: number) => {
           const no = fresh(p, scalarType('integer'));
+          const absent: Instr =
+            other === undefined
+              ? absentNumber('integer', no, pole)
+              : { k: 'const', out: no, value: { lane: 'integer', value: other } };
           code.push({
             k: 'if',
             outs: [i.out],
             cond,
             then: { params: [], body: [], yields: [yes] },
-            else: {
-              params: [],
-              body: [{ k: 'const', out: no, value: other }],
-              yields: [no],
-            },
+            else: { params: [], body: [absent], yields: [no] },
           });
           return code;
         };
@@ -3514,7 +3519,7 @@ const matrixRows: Pass = (p) => {
         if (i.op === 'rows.row') {
           const read = indexIn(p, n, i.args[1], constants.get(i.args[1]), code);
           if (read !== undefined)
-            return choose(read.ok, read.j, { lane: 'integer', value: -1 });
+            return choose(read.ok, read.j, -1);
           alias.set(i.out, integer(p, -1, code));
           return code;
         }
@@ -3526,10 +3531,7 @@ const matrixRows: Pass = (p) => {
           op: 'le',
           args: [integer(p, 0, code), i.args[1]],
         });
-        return choose(within, m, {
-          lane: 'integer',
-          value: i.op === 'rows.rowlen' ? 0 : NaN,
-        });
+        return choose(within, m, i.op === 'rows.rowlen' ? 0 : undefined);
       });
   }
   if (replaced.size === 0) return { changed: false, resolve: (v) => v };

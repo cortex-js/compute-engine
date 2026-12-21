@@ -207,11 +207,16 @@ describe('CE-1607: every other read declines', () => {
   test.each([
     ['interval-js', { to: 'interval-js' }],
     ['glsl', { to: 'glsl' }],
-    ['the bigint mode', { mode: 'bigint' }],
   ])('%s', (_, options) => {
     expect(
       declined(epsil('(g: list<list<integer>>) => g[1][1]'), options)
     ).toContain('the input `g` of type `list<list<integer>>`');
+  });
+
+  test('the bigint mode reads it, and declines rows of reals (`ir-bigint-rows.test.ts`)', () => {
+    expect(
+      declined(epsil('(g: list<list<real>>) => g[1][1]'), { mode: 'bigint' })
+    ).toContain('the input `g` of type `list<list<real>>`');
   });
 });
 

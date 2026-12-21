@@ -5174,7 +5174,7 @@ export function functionLowering(
     // call passes, declines it on a target or in a mode without the lane).
     const ir =
       given ??
-      (!cx.interval && !cx.bigint && cx.rowsElementLane(read) !== undefined
+      (!cx.interval && cx.rowsElementLane(read) !== undefined
         ? { lane: 'rows' as const, shape: [] }
         : // A colour input: the sRGB colour that the entry reads (CE-1952).
           !cx.interval && !cx.bigint && read === 'color'

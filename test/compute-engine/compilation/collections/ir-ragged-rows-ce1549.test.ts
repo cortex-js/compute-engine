@@ -284,10 +284,10 @@ describe('CE-1549: declines', () => {
     ]);
   });
 
-  test('in the bigint mode', () => {
-    expect(failure(() => js(['Chunk', 'J', 2], { mode: 'bigint' }))).toContain(
-      '`rows.chunk` (the operation `rows.chunk`) on javascript in the bigint mode'
-    );
+  test('in the bigint mode, rows of `bigint` values (`ir-bigint-rows.test.ts`)', () => {
+    expect(
+      js(['Chunk', 'J', 2], { mode: 'bigint' }).run!({ J: [1, 2, 3] } as never)
+    ).toEqual([[1n, 2n], [3n]]);
   });
 });
 

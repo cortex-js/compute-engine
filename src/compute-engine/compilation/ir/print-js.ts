@@ -339,14 +339,16 @@ const OTHER_LANES = {
  *  `rows.flat.int`): the elements of its rows (the host's arrays or typed
  *  arrays, or the arrays that the program built), in order, and their
  *  count. */
-const flatRows: RegionSpelling = ({ outs: [c, out], args: [g] }) => ({
-  open: [
-    `const ${out} = [];`,
-    `for (const _row of ${g}) for (const _x of _row) ${out}.push(_x);`,
-    `const ${c} = ${out}.length;`,
-  ],
-  close: () => [],
-});
+const flatRows =
+  (count: Wrap): RegionSpelling =>
+  ({ outs: [c, out], args: [g] }) => ({
+    open: [
+      `const ${out} = [];`,
+      `for (const _row of ${g}) for (const _x of _row) ${out}.push(_x);`,
+      `const ${c} = ${count(`${out}.length`)};`,
+    ],
+    close: () => [],
+  });
 
 /** A value of the lane `rows` whose rows have one length, read as a list
  *  of rank 2 (`rows.matrix`, `rows.matrix.int`): the same array of
@@ -844,8 +846,8 @@ export const JS: Syntax = deepFreeze({
     }),
     // `Flatten` of an input or a parameter of the lane `rows`: the elements
     // of the host's rows (arrays or typed arrays), in order.
-    'rows.flat': flatRows,
-    'rows.flat.int': flatRows,
+    'rows.flat': flatRows(NUMBERS.toNumber),
+    'rows.flat.int': flatRows(NUMBERS.toNumber),
     // A value of the lane `rows` read as a list of rank 2: the same array.
     'rows.matrix': matrixOfRows,
     'rows.matrix.int': matrixOfRows,
@@ -936,6 +938,9 @@ export const JS: Syntax = deepFreeze({
     _rowr:
       'const _rowr = (g, i) => { const k = i > 0 ? i - 1 : g.length + i; return Number.isInteger(i) && i !== 0 && k >= 0 && k < g.length ? k : -1; };',
     _lenr: 'const _lenr = (g, k, absent) => (k < 0 ? absent : g[k].length);',
+    // `_rowr` of the bigint mode, of a `bigint` index and position.
+    _browr:
+      'const _browr = (g, i) => { const n = BigInt(g.length), k = i > 0n ? i - 1n : n + i; return i !== 0n && k >= 0n && k < n ? k : -1n; };',
     _spanCount:
       'const _spanCount = (n, step, limit) => { if (!step || !(n <= limit)) throw new RangeError("A span requires a nonzero step and at most " + limit + " positions"); return n; };',
     // Two lengths that an operation reads at each index (an element-wise
@@ -1171,7 +1176,11 @@ export const JS_BIGINT: Syntax = deepFreeze({
     ],
     value: (i: string, lo?: string) =>
       lo === undefined ? `BigInt(${i})` : `${lo} + BigInt(${i})`,
-    ops: { elem: '$0[$1]' },
+    ops: {
+      'elem': '$0[$1]',
+      'rows.get.int': '$0[$1][$2]',
+      'rows.len': 'BigInt($0[$1].length)',
+    },
   },
   ops: {
     'add.int': '($0 + $1)',
@@ -1250,11 +1259,35 @@ export const JS_BIGINT: Syntax = deepFreeze({
     'wixs': { text: '_bwixs($0, $1)', helpers: ['_bwixs'] },
     'rows.agree': { text: '_bagree($0, $1)', helpers: ['_bagree'] },
     'rows.square': { text: '_bsquare($0, $1)', helpers: ['_bsquare'] },
+    // A list of lists of integers of run-time length (README, "The rows
+    // lane"): the arrays of JavaScript, whose elements are `bigint` values;
+    // a count, a length and an index are `bigint` values, converted where
+    // JavaScript reads or gives a number. An element out of range is the
+    // pole `NaN` (`_SYS.bat`), the interpreter's `NaN`.
+    'rows.chunk': '_SYS.chunk($0, Number($1))',
+    'rows.partition': '_SYS.partition($0, Number($1))',
+    'rows.pair': JS.ops['rows.pair'],
+    'rows.chunks': 'BigInt(_SYS.chunkCount(Number($0)))',
+    'rows.size': 'BigInt(_SYS.partitionSize(Number($0)))',
+    'rows.at.int': '_SYS.bat(_SYS.bat($0, $1), $2)',
+    'rows.count': 'BigInt($0.length)',
+    'rows.len': 'BigInt($0[Number($1)].length)',
+    'rows.width': 'BigInt($0.length === 0 ? 0 : $0[0].length)',
+    'rows.of': JS.ops['rows.of'],
+    'rows.get.int': '$0[Number($1)][Number($2)]',
+    'rows.row': { text: '_browr($0, $1)', helpers: ['_browr'] },
+    'rows.rowlen': '($1 < 0n ? 0n : BigInt($0[Number($1)].length))',
+    'rows.rowlen.nan':
+      '($1 < 0n ? _SYS.babsent() : BigInt($0[Number($1)].length))',
+    'rows.join': JS.ops['rows.join'],
+    'rows.order': JS.ops['rows.order'],
     // The matrices of integers (README, "Matrices"): the exact kernels of
     // the mode, and the extent of `IdentityMatrix`, whose comparison reads
     // a `bigint` as it is.
     'matdet.int': '_SYS.bdet($0, $1)',
     'matpow.int': '_SYS.bmatrixPower($0, $1)',
+    // Of a matrix of a size known at run time, of the order `rows.order`.
+    'rows.power': '_SYS.bmatrixPower($0, $1)',
     'rows.extent': JS.ops['rows.extent'],
     // A list local written in place: the index of `get` and `set` is the
     // position from 0 of `wix`, a `bigint`.
@@ -1286,6 +1319,8 @@ export const JS_BIGINT: Syntax = deepFreeze({
   regions: {
     ...builds((out) => `BigInt(${out}.length)`, true),
     ...TEXT_REGIONS_BIGINT,
+    'rows.flat.int': flatRows(bigint),
+    'rows.matrix.int': JS.regions['rows.matrix.int'],
     'int.digits': helperList('blist.digits', bigint),
     'int.digits.width': helperList('blist.digits', bigint),
     'int.divisors': helperList('blist.divisors', bigint),
@@ -1309,6 +1344,7 @@ export const JS_BIGINT: Syntax = deepFreeze({
         ? `(${BigInt(l.value)}n)`
         : `${BigInt(l.value)}n`,
   length: (list) => `BigInt(${list}.length)`,
+  width: (list) => `BigInt(${list}.length === 0 ? 0 : ${list}[0].length)`,
   read: (text, t) =>
     t.lane === 'integer' && t.shape.length === 0 ? `BigInt(${text})` : text,
   map: (lengths, body) =>

@@ -20,8 +20,9 @@
  * - The constructors (`IdentityMatrix`, `OnesMatrix`, `ZeroMatrix`, `Ones`,
  *   `Zeros`, `Fill`, `Diagonal`) and `Flatten`, `Shape`, `Rank`.
  * - The declines that remain: `Inverse`, a negative literal exponent, a
- *   matrix that is not square, a real entry, a matrix of a size known at
- *   run time only.
+ *   matrix that is not square, a real entry. A matrix of a size known at
+ *   run time is a list of lists of run-time length
+ *   (`ir-bigint-rows.test.ts`).
  *
  * Each program gives the interpreter's value, with the passes and with
  * none.
@@ -552,11 +553,6 @@ describe('bigint mode: the matrix operations that decline', () => {
     ],
     ['`Norm`', 'f(n) = norm([[n, 1], [1, 1]])\nf(2)', /`Norm` of a matrix/],
     [
-      'a matrix of a size known at run time only',
-      'f(n) = det(identityMatrix(n))\nf(2)',
-      /run-time length/,
-    ],
-    [
       'the inverse of a corpus program: rosetta/matrix-arithmetic',
       readFileSync(join(CORPUS, 'rosetta/matrix-arithmetic.epsil'), 'utf8'),
       /`Inverse` of a matrix/,
@@ -565,12 +561,14 @@ describe('bigint mode: the matrix operations that decline', () => {
     expect(declines(source)).toMatch(message);
   });
 
-  test('a matrix input of no stated size declines', () => {
-    expect(() =>
-      compile(expression(['Determinant', 'M'], { M: 'matrix<integer>' }).expr, {
-        mode: 'bigint',
-        fallback: false,
-      } as never)
-    ).toThrow(/matrix<integer>/);
+});
+
+describe('bigint mode: a matrix of a size known at run time', () => {
+  // A list of lists of run-time length (`ir-bigint-rows.test.ts`).
+  test('`Determinant` of a matrix of a run-time order, and of a matrix input', () => {
+    agrees('f(n) = det(identityMatrix(n))\nf(2)');
+    agreesAt(['Determinant', 'M'], { M: 'matrix<integer>' }, [
+      { M: [[1n, 2n ** 60n], [3n, 4n]] },
+    ]);
   });
 });

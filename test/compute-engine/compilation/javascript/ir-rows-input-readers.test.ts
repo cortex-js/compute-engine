@@ -386,11 +386,17 @@ describe('a function that reads a free input of the lane', () => {
       ])
     );
     const c = compile(local.box(['size', 1]), { fallback: false }) as any;
-    for (const o of [{ to: 'glsl' }, { to: 'interval-js' }, { mode: 'bigint' }])
+    for (const o of [{ to: 'glsl' }, { to: 'interval-js' }])
       expect(() =>
         compile(local.box(['size', 1]), { fallback: false, ...o } as any)
       ).toThrow(/input `A` of type `list<list<integer>>`/);
+    // The bigint mode reads it too (`ir-bigint-rows.test.ts`).
+    const b = compile(local.box(['size', 1]), {
+      fallback: false,
+      mode: 'bigint',
+    } as any) as any;
     const A = [[2, 3], [4], [], []];
+    expect(b.run({ A })).toBe(4n);
     local.assign('A', local.box(['List', ...A.map((r) => ['List', ...r])]));
     expect(local.box(['size', 1]).evaluate().re).toBe(4);
     expect(c.run({ A })).toBe(4);
@@ -441,7 +447,7 @@ describe('a tuple input and a typed parameter of the lane', () => {
     }
   );
 
-  it.each([{ to: 'glsl' }, { to: 'interval-js' }, { mode: 'bigint' }])(
+  it.each([{ to: 'glsl' }, { to: 'interval-js' }])(
     'declines on %o',
     (options) => {
       for (const expr of [
@@ -453,6 +459,15 @@ describe('a tuple input and a typed parameter of the lane', () => {
         ).toThrow();
     }
   );
+
+  it('the bigint mode reads a typed parameter of Apply, not a part of a tuple input', () => {
+    const bigint = { fallback: false, mode: 'bigint' } as any;
+    expect(() =>
+      compile(local.box(['Length', ['At', 'G', 2]]), bigint)
+    ).toThrow(/Could not compile: G: the input `G` of type/);
+    const c = compile(local.box(typedApply(['Length', 'm'])), bigint) as any;
+    expect(c.run(inputs)).toBe(BigInt(GRAPHS[0].length));
+  });
 });
 
 describe('Flatten of the rows (CE-1734)', () => {
@@ -544,7 +559,7 @@ describe('Flatten of the rows (CE-1734)', () => {
       .toThrow(/not a constant non-negative integer/);
   });
 
-  it.each([{ to: 'glsl' }, { to: 'interval-js' }, { mode: 'bigint' }])(
+  it.each([{ to: 'glsl' }, { to: 'interval-js' }])(
     'declines on %o',
     (options) =>
       expect(() =>
@@ -554,6 +569,14 @@ describe('Flatten of the rows (CE-1734)', () => {
         } as any)
       ).toThrow()
   );
+
+  it('the bigint mode gives a `bigint` length (`ir-bigint-rows.test.ts`)', () => {
+    const c = compile(local.box(['Length', flat]), {
+      fallback: false,
+      mode: 'bigint',
+    } as any) as any;
+    expect(c.run({ L: [[4, 5], [], [6]] })).toBe(3n);
+  });
 });
 
 // A list of lists of run-time length that the program makes, or a local
@@ -612,7 +635,7 @@ describe('what still declines', () => {
     expect(() => compile(ce.box(expr), { fallback: false })).toThrow();
   });
 
-  it.each([{ to: 'glsl' }, { to: 'interval-js' }, { mode: 'bigint' }])(
+  it.each([{ to: 'glsl' }, { to: 'interval-js' }])(
     'on %o',
     (options) =>
       expect(() =>

@@ -209,6 +209,11 @@ export function matrixLowering(
    *  mode compares as a `bigint` (`rows.extent`). */
   const constructors = checks || cx.bigint;
 
+  /** JavaScript, the bigint mode included: a matrix whose rows have a
+   *  run-time length (the lane `rows`, README, "The rows lane"), and the
+   *  check of two lengths (`agree()`). */
+  const runTimeRows = checks || cx.bigint;
+
   /** The initial value 0 of the sums of an operator that reads two
    *  lengths `x` and `y` that must be equal: the inner lengths of
    *  `MatrixMultiply` (`check` is `rows.agree`), the numbers of rows and of
@@ -249,7 +254,7 @@ export function matrixLowering(
   ): { value: V; at: (i: V, j: V) => V } | undefined => {
     const matrices = given.filter((v) => type(v).shape.length > 0);
     if (
-      !lists.checks ||
+      !lists.agreements ||
       matrices.length < 2 ||
       !matrices.every((v) => type(v).shape.length === 2 && !cx.tuples.has(v))
     )
@@ -505,14 +510,16 @@ export function matrixLowering(
    *  the order, so that the check runs before it, and the value of
    *  `Inverse` and of `MatrixPower`, of the lane `rows`, has that order as
    *  its count and its row length, so that a reader of the result that
-   *  reads no element runs the check too. */
+   *  reads no element runs the check too. In the bigint mode, the exact
+   *  kernels of a matrix of integers (`matdet.int`, and `rows.power`,
+   *  `_SYS.bmatrixPower`); the caller declines `Inverse` there. */
   const kernel = (e: Fn, m: V): V => {
     const order = squareOrder(e, m);
     // The kernel reads the rows (the same array) and the order; the value
     // of the determinant at the order 1 is the element.
     const rows = cx.rowsOfMatrix(m);
     if (e.operator === 'Determinant')
-      return cx.apply(e, op('mdet'), [
+      return cx.apply(e, op(cx.bigint ? 'matdet.int' : 'mdet'), [
         rowsFlat(e, rows, cx.rowsElements.get(rows)!),
         order,
       ]);
@@ -521,7 +528,7 @@ export function matrixLowering(
         ? b.op('rows.inverse', [rows, order], scalarType('rows'))
         : b.op('rows.power', [rows, exponent(e), order], scalarType('rows'));
     cx.rowsParams.add(out);
-    cx.rowsElements.set(out, 'real');
+    cx.rowsElements.set(out, cx.bigint ? 'integer' : 'real');
     cx.rowCounts.set(out, order);
     cx.rowWidths.set(out, order);
     return out;
@@ -895,8 +902,8 @@ export function matrixLowering(
     }
     if (h === 'Transpose' || h === 'ConjugateTranspose') {
       // The rows of the result have the number of rows of `m` as their
-      // length: a run-time length on JavaScript only.
-      if (rank === 2 && typeof shape[0] !== 'number' && !checks)
+      // length: a run-time length on JavaScript only (the lane `rows`).
+      if (rank === 2 && typeof shape[0] !== 'number' && !runTimeRows)
         decline(e, RUN_TIME_SIZE(h));
       return rank < 2 ? m : transpose(e, m);
     }
@@ -910,7 +917,7 @@ export function matrixLowering(
       const [cn, cw] = [cx.constant(n), cx.constant(w)];
       if (cn !== undefined && cw !== undefined && cn !== cw)
         decline(e, '`Trace` of a matrix that is not square');
-      if (sized && !checks && !same(n, w))
+      if (sized && !runTimeRows && !same(n, w))
         decline(
           e,
           '`Trace` of a matrix whose number of rows is known at run time only'
@@ -960,13 +967,25 @@ export function matrixLowering(
       const args = [cx.rowsOfMatrix(m), tolerance];
       return kernelMatrix(e, 'rows.rowreduce', args, rows, columns);
     }
-    // A square matrix of a size known at run time: its order is checked
-    // at run time (`kernel()`), on JavaScript.
-    if (sized && checks) return kernel(e, m);
-    const n = order(e, m);
     // The bigint mode: the exact kernels of a matrix of integers
     // (`bigint-runtime.ts`). The inverse of such a matrix has rational
     // entries unless its determinant is `±1`, so `Inverse` declines there.
+    if (h === 'Inverse' && cx.bigint)
+      decline(
+        e,
+        '`Inverse` of a matrix, whose entries are rationals unless its determinant is ±1'
+      );
+    // A square matrix of a size known at run time: its order is checked
+    // at run time (`kernel()`), on JavaScript; in the bigint mode, where a
+    // length that is a constant is not a size known at run time
+    // (`stated()`).
+    if (
+      sized &&
+      (checks ||
+        (cx.bigint && shape.map(stated).some((d) => typeof d !== 'number')))
+    )
+      return kernel(e, m);
+    const n = order(e, m);
     if (h === 'Determinant')
       return n === 1
         ? at(at(m, integer(0)), integer(0))
@@ -974,14 +993,7 @@ export function matrixLowering(
             flatten(e, m),
             integer(n),
           ]);
-    if (h === 'Inverse') {
-      if (cx.bigint)
-        decline(
-          e,
-          '`Inverse` of a matrix, whose entries are rationals unless its determinant is ±1'
-        );
-      return cx.apply(e, op('minverse'), [m]);
-    }
+    if (h === 'Inverse') return cx.apply(e, op('minverse'), [m]);
     return cx.apply(e, op(cx.bigint ? 'matpow.int' : 'mpower'), [
       m,
       exponent(e),

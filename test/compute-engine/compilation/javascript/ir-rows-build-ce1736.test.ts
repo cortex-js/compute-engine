@@ -345,11 +345,14 @@ describe('CE-1736: what declines', () => {
   test.each([
     ['GLSL', { to: 'glsl' }],
     ['the interval mode', { to: 'interval-js' }],
-    ['the bigint mode', { mode: 'bigint' }],
   ])('%s', (_, options) => {
     expect(declines(tri, options)).toMatch(
-      /a list of lists of run-time length \(JavaScript only, outside the interval and the bigint modes\)/
+      /a list of lists of run-time length \(JavaScript only, outside the interval mode\)/
     );
+  });
+
+  test('the bigint mode compiles it (`ir-bigint-rows.test.ts`)', () => {
+    expect(declines(tri, { mode: 'bigint' })).toBe('');
   });
 });
 

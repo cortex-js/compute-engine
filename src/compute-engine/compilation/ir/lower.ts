@@ -2856,8 +2856,10 @@ function lowerOnce(
    *  any two integer indices, of the interpreter's value, also where `i`
    *  is not proved in range: the row read is `at` (`_SYS.bat`), whose
    *  index out of range is the pole `NaN`, and the element read reads the
-   *  row, so `dce` keeps the row read (README, "Matrices"). `undefined`
-   *  for other operands, which the caller declines. */
+   *  row, so `dce` keeps the row read (README, "Matrices"). Of a list of
+   *  rows of integers (the lane `rows`, a matrix of a run-time size
+   *  included), the element read of the lane (`rows.at.int`), of the same
+   *  value. `undefined` for other operands, which the caller declines. */
   const matrixElement = (
     e: Fn,
     mx: Expression,
@@ -2865,14 +2867,16 @@ function lowerOnce(
     jx: Expression
   ): V | undefined => {
     if ([ix, jx].some((x) => isFunction(x, '_IndexSpan'))) return undefined;
-    const m = value(mx)!;
+    const m = wholeRows(mx);
     const { shape, lane } = type(m);
-    if (shape.length !== 2 || lane !== 'integer' || tuples.has(m))
+    const rows = lane === 'rows' && rowsElements.get(m) === 'integer';
+    if (!rows && (shape.length !== 2 || lane !== 'integer' || tuples.has(m)))
       return undefined;
     const [i, j] = [value(ix)!, value(jx)!];
     const index = (v: V) =>
       type(v).shape.length === 0 && type(v).lane === 'integer';
     if (!index(i) || !index(j)) return undefined;
+    if (rows) return cellAt(m, 'integer', i, j);
     return at(e, apply(e, 'At', [m, i]), j);
   };
 
@@ -5562,8 +5566,8 @@ function lowerOnce(
         if (index(i) && index(j)) return cellAt(g, lane, i, j);
       }
     }
-    // The bigint mode, which holds no value of the lane `rows`: the element
-    // `At(m, i, j)` of a matrix of integers.
+    // The bigint mode: the element `At(m, i, j)` of a matrix of integers or
+    // of a list of rows of integers (`matrixElement()`).
     if (bigint && e.nops === 3) {
       const v = matrixElement(e, e.ops[0], e.ops[1], e.ops[2]);
       if (v !== undefined) return v;
@@ -5977,7 +5981,9 @@ function lowerOnce(
     };
     const parameterIR = (t: Type) =>
       tupleOrInputType(t, cx.wide) ??
-      (javascript ? rowsParameter(t, cx.wide) : undefined);
+      (javascript || (bigint && cx.rowsElementLane(t) !== undefined)
+        ? rowsParameter(t, cx.wide)
+        : undefined);
     const settledUnion = (t: Type | undefined): t is Type =>
       t !== undefined &&
       javascript &&
@@ -8052,14 +8058,14 @@ function lowerOnce(
 
   /** A list of lists of two lengths not stated, on JavaScript: the host's
    *  array of arrays, read on the lane `rows` (`rowsElementLane()`). The
-   *  bigint and the interval modes decline it. Only an input has it: a name
-   *  with a value has the type of its value. An input of the entry of a
-   *  matrix type is a list of rank 2 that the readers of the lane read as
-   *  its rows (`input()`). */
+   *  interval mode declines it, and the bigint mode one of reals. Only an
+   *  input has it: a name with a value has the type of its value. An input
+   *  of the entry of a matrix type is a list of rank 2 that the readers of
+   *  the lane read as its rows (`input()`). */
   const rowsInput = (
     t: Type
   ): { lane: Lane; shape: (number | 'run-time')[] } | undefined =>
-    options.javascript && !bigint && !interval && rowsElementLane(t, cx.wide)
+    options.javascript && !interval && cx.rowsElementLane(t) !== undefined
       ? { lane: 'rows', shape: [] }
       : undefined;
 
@@ -8562,7 +8568,7 @@ function lowerOnce(
       // An empty list and a list of lists of reals or integers (an input, a
       // literal, a build; CE-2569): both of the lane `rows`, the empty list
       // as a value of no row, on a target with run-time lengths.
-      if (t === undefined && options.runtimeLengths && !interval && !bigint) {
+      if (t === undefined && options.runtimeLengths && !interval) {
         // A literal of lists (`List(List(), List())`) is a record of its
         // lists; as an arm beside rows, its lists are the rows
         // (`literalRows()`).
@@ -12193,8 +12199,14 @@ function lowerOnce(
     holdKnown: (v, value, place) => knownStrings.set(v, { value, place }),
     readKnown,
     rowLengths,
-    rowsElementLane: (t) =>
-      rowsElementLane(t, options.mode === 'complex' ? 'complex' : 'real'),
+    rowsElementLane: (t) => {
+      const lane = rowsElementLane(
+        t,
+        options.mode === 'complex' ? 'complex' : 'real'
+      );
+      // The bigint mode computes no real: rows of integers only.
+      return bigint && lane === 'real' ? undefined : lane;
+    },
     rowsElements,
     rowWidths,
     rowCounts,

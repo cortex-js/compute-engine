@@ -1,5 +1,21 @@
 ## [Unreleased]
 
+### New Features
+
+- **The `bigint` compile mode compiles lists of lists of integers whose rows
+  have a length known at run time.** A comprehension or a `Map` whose element
+  is a list of a run-time length, an input of type `list<list<integer>>` or
+  `matrix<integer>`, `IdentityMatrix(n)`, `ZeroMatrix(n)`, `Chunk(L, k)` and
+  `Partition(L, n)` compile where they declined, with every element, length,
+  count and index a `bigint`. With `m: integer`, Pascal's triangle
+  `[[binomial(n, k) for k in 0..n] for n in 0..m]` at `m = 4` gives
+  `[[1n], [1n, 1n], [1n, 2n, 1n], [1n, 3n, 3n, 1n], [1n, 4n, 6n, 4n, 1n]]`,
+  and its row sums at `m = 70` are exact up to `2^70`. Of a `matrix<integer>`
+  input, `Transpose`, `MatrixMultiply`, `Trace`, `Determinant`, `MatrixPower`
+  and the operations on the elements compile; two lengths that must agree are
+  compared at run time and throw a `RangeError`. A row of reals, `Inverse`,
+  `LinearSolve`, `Norm` and the numeric kernels still decline.
+
 ### Performance
 
 - **Compiled JavaScript makes one list for a comprehension with a condition, and

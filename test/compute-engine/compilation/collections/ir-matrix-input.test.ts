@@ -596,11 +596,21 @@ describe('a matrix input: operations on its elements', () => {
   test.each([
     ['GLSL', { to: 'glsl' }],
     ['the interval mode', { to: 'interval-js' }],
-    ['the bigint mode', { mode: 'bigint' }],
   ])('%s declines the input', (_, options) => {
     expect(declines(['Add', 'I', 1], options)).toMatch(
       /the input `I` of type `matrix<integer>`/
     );
+  });
+
+  test('the bigint mode reads it, of `bigint` elements (`ir-bigint-rows.test.ts`)', () => {
+    const c = compile(box(['Add', 'I', 1]), {
+      fallback: false,
+      mode: 'bigint',
+    } as never);
+    expect(c.run!({ I: [[1, 2], [3, 4]] } as never)).toEqual([
+      [2n, 3n],
+      [4n, 5n],
+    ]);
   });
 });
 

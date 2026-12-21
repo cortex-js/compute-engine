@@ -1349,8 +1349,9 @@ of the name declines (`symbol()` of `lower.ts`, which admits only the occurrence
 that `wholeRows()` lowers): arithmetic, an argument of a parameter of another
 type, and a list that the program makes at such a parameter (`sq(sq(g))`). A
 value whose rows have one length is read as a matrix there instead (below,
-`asMatrix()`). A list of lists of booleans, the bigint and the interval modes
-and GLSL decline the input. The entry checks it as a list (a string or a typed
+`asMatrix()`). A list of lists of booleans, the interval mode and GLSL decline
+the input, and the bigint mode one of reals (`rowsElementLane` of the lowering
+context gives no lane for it there; "The `bigint` mode"). The entry checks it as a list (a string or a typed
 array is refused), and a batch shares it between its cells.
 
 A value of a matrix type of no stated dimensions (`matrix`, `matrix<real>`,
@@ -1419,13 +1420,13 @@ when its body has one. The caller uses `rows.width` on the returned value, since
 the body's width expression can refer to local values. A result annotation alone
 supplies no proof. The element `number` is a real outside the mode `complex`; a
 matrix of one stated dimension (`matrix<real^2x?>`), of complex numbers or of
-booleans, GLSL and the interval and the bigint modes decline the input, with its
-type in the cause. A matrix type of stated dimensions (`matrix<real^2x3>`) is a
+booleans, GLSL and the interval mode decline the input, with its type in the
+cause, and so does the bigint mode one of reals. A matrix type of stated dimensions (`matrix<real^2x3>`) is a
 list of rank 2, as before.
 
 A list of lists of real or integer numbers that the program makes, whose rows
 have a run-time length, is of the lane too, on JavaScript outside the interval
-and the bigint modes (CE-1736, #638). A `Map` (also of several lists, and a
+mode (CE-1736, #638; of integers in the bigint mode). A `Map` (also of several lists, and a
 `Comprehension`: `over()` of `lower-lists.ts`) whose value is a flat list of a
 length that is not a constant (`runTimeRow()`) builds it in the region
 `rows.build`, an array of the rows; a `Filter` (or a `Comprehension` with a
@@ -1486,7 +1487,7 @@ another value, `Scan` of one, a `List` literal of a row and a scalar (a record),
 a `Join` of such a list and a flat list, an `Append` of a scalar, a parallel
 `Assign` of a local that holds one, the matrix operators of one without the fact
 (`Transpose(v)`: "its rows can have different lengths"), GLSL and the interval
-and the bigint modes.
+mode.
 
 A user function whose result type is such a list (declared, or inferred from a
 body `Map(i ↦ Map(j ↦ …, Range(1, n)), Range(1, n))`) has the type of its body,
@@ -1506,8 +1507,8 @@ Code whose result is of the lane has `rows: true` and `shippable: false`:
 `broadcast()`, `broadcastAsync()` and the batch loaders of the runtime
 (`loadBroadcast()`, `loadBroadcastSlice()`, `loadBroadcastAsync()`) throw a
 `TypeError` (a batch writes numbers); `run()`, `runtime.load()` and `runAsync()`
-return the arrays. Declined: the lane on GLSL, in the interval mode and in the
-bigint mode; a list of points, of complex numbers or of colours (`Chunk(P, 2)`).
+return the arrays. Declined: the lane on GLSL and in the interval mode; a list of
+points, of complex numbers or of colours (`Chunk(P, 2)`).
 A literal list of rows of two lengths, `List(List(x, y), List(z))`, is a record
 of two lists ("Records"), an array of arrays on JavaScript.
 
@@ -1558,8 +1559,9 @@ a list, `Find`, `Loop`, a list local that its block writes in place or whole
 ("Lists"), user functions with integer parameters (declared, as
 `(integer) -> integer`, or of no declared type), and a root function literal
 with integer parameters, the operators of the string lane (below), records and
-dictionaries (below), and the matrices of integers of a stated size ("Matrices":
-`matdet.int`, `_SYS.bdet`, and `matpow.int`, `_SYS.bmatrixPower`). A closed node
+dictionaries (below), the matrices of integers ("Matrices": `matdet.int`,
+`_SYS.bdet`, and `matpow.int`, `_SYS.bmatrixPower`), and the lists of lists of
+integers of run-time length (the lane `rows`, below). A closed node
 is the exact value of `evaluate()` (`N()` of `2^70 + 1` is rounded); a closed
 node whose value is not an integer (`Mod(5, 0)`, `(−1)!`) is lowered as written,
 so its helper throws the pole where it is evaluated.
@@ -1695,6 +1697,36 @@ comparison `Array.prototype.sort` reads with `Number()`; a comparator of `Sort`
 is the same region, with no test of NaN. A membership stage and a dictionary
 stage of `Pipe`, a dictionary of pipe branches, `Keys`, `DictionaryFrom` and a
 loop over the keys of a dictionary compile as on JavaScript.
+
+The lane `rows` is the one of JavaScript ("The rows lane", "Matrices"), of
+integers only: `rowsElementLane` of the lowering context gives no lane for a
+list of lists of reals, so an input or a parameter of such a type declines as
+another real does, and a row that the program makes of reals has a real
+element, which `admits()` refuses. A row is the array of its `bigint`
+elements; the count, a length and an index are `bigint` values. The spellings
+of `JS_BIGINT` convert at each boundary with JavaScript: `rows.count` and
+`rows.len` are `BigInt($0.length)` and `BigInt($0[Number($1)].length)`, the
+length parameter of the rows of a matrix input is `BigInt` of the length of its
+first row (`width` of the syntax), and `rows.get.int` is
+`$0[Number($1)][Number($2)]`; at the counts of a build or a loop (`counters`),
+`rows.get.int` and `rows.len` read the numbers. `rows.at.int` is
+`_SYS.bat(_SYS.bat(g, i), j)`, the pole `NaN` out of range of the list or of
+its row, where the interpreter gives `NaN` or `Missing` (`matrixElement()` of
+`lower.ts` reads `At(g, i, j)` of a value of the lane with it); `rows.row` is
+`_browr`, the position from 0 as a `bigint`, `-1n` out of range;
+`rows.rowlen.nan` throws the pole `NaN` (`_SYS.babsent()`) for an absent row,
+the interpreter's `Missing`; `rows.chunk`, `rows.partition`, `rows.chunks`
+and `rows.size` call the helpers of JavaScript with `Number()` of the count;
+`rows.flat.int` gives its count as a `bigint`; `rows.power` is
+`_SYS.bmatrixPower`. The entry converts the `number` cells of an input of the
+lane in a copy (`bigintLists`), as for a list of integers. The spellings that
+hold an element read or a helper can throw (`bigintFailure()`), so their
+operations are `may-fail` in the mode. Declined: rows of reals, `rows.product`
+(a kernel of doubles, which the mode does not spell: a product of a stated
+size is written as builds and sums), the kernels of doubles (`Inverse`,
+`LinearSolve`, `Norm`, `RowReduce`, `MatrixRank`, the decompositions), a part
+of a tuple input of the lane (`tupleParts()`) and each case that JavaScript
+declines.
 
 The exact functions of integers are the functions of
 `numerics/integer-functions.ts`, which the interpreter calls too: `IntegerSqrt`,
@@ -2338,8 +2370,8 @@ that are all `List()` do: it has no element to read, and a join with a list of
 another lane widens it or declines. An empty list (a value that `emptyList()`
 made, `emptyLists`) that `branch()` joins with a list of lists of reals or
 integers (a value of the lane `rows`, or a list of rank 2 that is not a list of
-points) makes both values of the lane `rows`, on JavaScript outside the bigint
-and interval modes: the empty list is the list of no row (`rowsList()`), and the
+points) makes both values of the lane `rows`, on JavaScript outside the interval
+mode: the empty list is the list of no row (`rowsList()`), and the
 list of rank 2 is its rows (`asRows()`; CE-2569,
 `If(n < 0, List(), [[1], [2]])`). A literal of rows of different constant
 lengths (`[[1, 2], [3]]`) is a record of lists, not a list of rank 2, and still
@@ -2707,7 +2739,9 @@ product of two matrices) and only reads of a row, of a length or of an element
 read it, the pass `matrixRows` makes it a build of rank 2 first: the index of a
 row is then arithmetic on the number of rows, by the rule of `At`, and
 `Trace(Dot(A, B))`, `Diagonal(Dot(A, B))` and `Dot(A, B)[i][j]` compute only the
-elements they read. The checks of the dimensions stay. A full reverse traversal
+elements they read. The checks of the dimensions stay. The length of a row out
+of range is NaN, and in the bigint mode the pole of an absent integer
+(`absentNumber()`), as `rows.rowlen.nan` gives. A full reverse traversal
 of a bounded build can forward its element computation while preserving the
 reduction's reverse order.
 
@@ -3900,8 +3934,9 @@ same matrices reads the same check; a reader of one length only
 (`Length(A + B)`) runs the comparison of that length only (a known limitation of
 `docs/COMPILATION-MODEL.md`). Two lengths that are two constants
 (`knownLength()`), a matrix with a list (`A + v`, whose value in the interpreter
-adds `v[i]` to the row `i`), a tuple operand, a target where `lists.checks` is
-false (GLSL, the interval and the bigint modes) and a row that does not thread
+adds `v[i]` to the row `i`), a tuple operand, a target where
+`lists.agreements` is false (GLSL, the interval mode; the bigint mode compares
+the lengths with `_bagree`) and a row that does not thread
 decline as before ("lists of different lengths or ranks"). The result is a list
 of rank 2 of run-time lengths, which the matrix operators read as any matrix;
 `Reshape` of it declines. Where a value of the lane `rows` is read whole
@@ -3967,10 +4002,11 @@ statement whose value is dropped do not (a known limitation). A matrix of which
 one length only is known at run time (a build of a constant row length,
 `P: list<list<real^2>>`) is read the same way, so its order is checked the same
 way (`kernel()`), and its transpose has rows of a run-time length. In the bigint
-mode, which has no value of the lane `rows`, `Trace`, the transpose and the
-kernels of a matrix of a size known at run time decline, and so does a list of
-lists of run-time length (`IdentityMatrix(n)`). A matrix of a stated size there
-is an array of arrays of `bigint`, and the lowering is the one above, with four
+mode, a matrix of a size known at run time is read as there ("The `bigint`
+mode", the lane `rows`): `Trace` and the transpose as above, `Determinant` the
+`matdet.int` of `rowsFlat()` and of the order `rows.order`, and `MatrixPower`
+`rows.power` (`_SYS.bmatrixPower`), whose rows are integers; `Inverse` declines
+first. A matrix of a stated size there is an array of arrays of `bigint`, and the lowering is the one above, with four
 differences. A length of a build that is a constant (the rows of
 `IdentityMatrix(4)` and of an operation on its elements) is read as that
 constant (`stated()` of `lower-matrices.ts`), so the matrix has a stated order.
@@ -4032,8 +4068,8 @@ decline. On JavaScript:
   stated inner length beside a run-time one keeps its sum written out, from the
   0 of the check (`MatrixMultiply(K, v)` of `K: matrix<real^2x3>` and
   `v: list<real>`). GLSL has no list of rank 2 and no list of a run-time length;
-  the bigint mode declines a list of lists of run-time length, and compares the
-  lengths of the two lists of `Dot` and of `MatrixMultiply` (`_bagree`). On
+  the bigint mode compares the lengths of the two lists of `Dot` and of
+  `MatrixMultiply` (`_bagree`). On
   JavaScript outside interval and bigint modes, a matrix product with all
   dimensions stated, inner length above 16 and at least eight output columns
   uses `rows.product`. Its helper reads the original rows, updates eight sums

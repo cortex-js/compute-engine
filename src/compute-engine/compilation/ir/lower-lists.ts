@@ -1771,16 +1771,17 @@ export function listLowering(
 
   /** The lane of the elements of the row `v` of a list of lists of the
    *  lane `rows` that `e` makes, or a decline: on JavaScript only, outside
-   *  the interval and the bigint modes, of reals or integers (not of
-   *  points, booleans, complex numbers or strings). A row at an index known
-   *  at run time (`rowLengths`) that is absent is the empty row there, where
-   *  the interpreter keeps `Missing`: no compiled list is absent (a caveat,
-   *  user decision of 2026-11-28, #638). */
+   *  the interval mode, of reals or integers (not of points, booleans,
+   *  complex numbers or strings; in the bigint mode, which computes no
+   *  real, of integers). A row at an index known at run time (`rowLengths`)
+   *  that is absent is the empty row there, where the interpreter keeps
+   *  `Missing`: no compiled list is absent (a caveat, user decision of
+   *  2026-11-28, #638). */
   const rowLane = (e: Fn, v: V): 'integer' | 'real' => {
-    if (!cx.runtimeLengths || cx.interval || cx.bigint)
+    if (!cx.runtimeLengths || cx.interval)
       decline(
         e,
-        'a list of lists of run-time length (JavaScript only, outside the interval and the bigint modes)'
+        'a list of lists of run-time length (JavaScript only, outside the interval mode)'
       );
     const t = type(v);
     if (cx.tuples.has(v))
@@ -1948,8 +1949,7 @@ export function listLowering(
    *  operands whole. Discard the attempt if they need the ordinary
    *  flat join so that each operand is evaluated only once. */
   const rowsJoin = (e: Fn): V | undefined => {
-    if (!cx.runtimeLengths || cx.interval || cx.bigint || e.nops === 0)
-      return undefined;
+    if (!cx.runtimeLengths || cx.interval || e.nops === 0) return undefined;
     // A callback result can leave the engine's element type unknown.
     // A loop-carried table already proves the rows representation.
     const table = (x: Expression) => {
