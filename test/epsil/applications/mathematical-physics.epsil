@@ -585,8 +585,7 @@ check("zeta(4) as a sum", $\sum_{n=1}^{\infty} \frac{1}{n^4}$, π^4 / 90)
 let primes = [p for p in 2..100 if isPrime(p)]
 checkNear(
   "Euler product for zeta(4)",
-  // `epsil fix` writes `p^-4` as `p ^ -4` (CE-3778).
-  product(1 / (1 - p ^ -4), p in primes),
+  product(1 / (1 - p^-4), p in primes),
   zeta(4),
   1e-7,
 )

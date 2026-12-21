@@ -63,8 +63,24 @@ describe('formatEpsil: the style', () => {
     expect(format('let x: list<real> = [1]')).toBe('let x: list<real> = [1]\n');
   });
 
-  test('`^` against an operator keeps its spaces: `^-` would be one token', () => {
-    expect(format('[[1, 2], [3, 4]] ^ -1')).toBe('[[1, 2], [3, 4]] ^ -1\n');
+  test('`^` touches a prefix `-` that the lexer splits off', () => {
+    expect(format('[[1, 2], [3, 4]] ^ -1')).toBe('[[1, 2], [3, 4]]^-1\n');
+  });
+
+  test('`^` against an operator that would join it keeps its spaces', () => {
+    expect(format('x! ^ -2')).toBe('x! ^ -2\n');
+    expect(format('a ^ +b')).toBe('a ^ +b\n');
+    expect(format('2 ^ !-b')).toBe('2 ^ !-b\n');
+    expect(format('x ^ -!b')).toBe('x ^ -!b\n');
+  });
+
+  test('`epsil fix` writes a power with a negative exponent tight (CE-3778)', () => {
+    expect(format('let f = 2^-4\nlet g = x^-k')).toBe(
+      'let f = 2^-4\nlet g = x^-k\n'
+    );
+    expect(format('let f = 2 ^ -4\nlet g = x ^ -k')).toBe(
+      'let f = 2^-4\nlet g = x^-k\n'
+    );
   });
 
   test('a list of literals fills its lines; a list of calls has one per line', () => {

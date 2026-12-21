@@ -90,6 +90,11 @@
 
 ### Resolved Issues
 
+- **`epsil fix` writes a power with a negative exponent tight** (CE-3778).
+  `2^-4` stays `2^-4`, and `x ^ -k` becomes `x^-k`; the formatter wrote
+  `2 ^ -4`. The same applies to `**` and `..` (`0..-1`) and to a prefix `!`.
+  `^` keeps its spaces after a postfix operator (`n! ^ 2`).
+
 - **The coefficients of a `Series` result are simplified** (CE-3772).
   `series(π * cot(π * z) / z^2, z, 0, 2)` now gives
   `z^(-3) - π^2/(3z) - π^4 z/45 + BigO(z^3)`; it gave products such as

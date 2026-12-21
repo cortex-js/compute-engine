@@ -121,7 +121,7 @@ const OPERATOR_CHARS = new Set(
  * that is an operator keeps its meaning (`->`, `=>`), and `--` stays one token
  * for the `i--` diagnostic.
  */
-function isInfixThenPrefix(run: string): boolean {
+export function isInfixThenPrefix(run: string): boolean {
   if (run.length < 2 || run === '--') return false;
   if (!run.endsWith('-') && !run.endsWith('!')) return false;
   if (

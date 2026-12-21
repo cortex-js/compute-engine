@@ -36,7 +36,7 @@ import {
 } from '../compute-engine/numerics/unit-data.js';
 
 import type { ParsingDiagnostic } from './diagnostics.js';
-import { tokenize } from './lexer.js';
+import { isInfixThenPrefix, tokenize } from './lexer.js';
 import {
   infixOperatorForSymbol,
   postfixOperatorForSymbol,
@@ -1982,6 +1982,15 @@ type Split = {
 
 /** Operators written without spaces: `x^2`, `1..10`. */
 const TIGHT = new Set(['^', '**', '..']);
+
+/** Whether the tight operator `op` can touch `elems[j]`, its right operand:
+ * a prefix `-` or `!` only when the lexer reads the run as two tokens, and
+ * no other operator follows it (`x^-!b` would lex `^-!` as one token). */
+function touchesRight(op: string, elems: Elem[], j: number): boolean {
+  const first = firstTok([elems[j]]);
+  if (!isOperator(first)) return true;
+  return isInfixThenPrefix(op + first!.text) && !isOperator(elems[j + 1]);
+}
 /** Operators after which the right side is laid out as for `=`. */
 const RHS = new Set([...ASSIGNMENT_OPERATORS, '=>', '->']);
 
@@ -2025,10 +2034,11 @@ function findSplit(
       else if (
         TIGHT.has(e.text) &&
         !isOperator(lastTok([elems[i - 1]])) &&
-        !isOperator(firstTok([elems[i + 1]]))
+        touchesRight(e.text, elems, i + 1)
       )
         // Written against an operator, `^` would join it into one token
-        // (`x ^ -1` is not `x^-1`): the spaces stay.
+        // (`x! ^ 2` is not `x!^2`): the spaces stay. A prefix `-` or `!`
+        // that the lexer splits off may touch it (`x^-1`).
         kind = 'tight';
     } else if (e.tok.type === 'SYMBOL') {
       if (e.text === 'and' || e.text === 'or') {

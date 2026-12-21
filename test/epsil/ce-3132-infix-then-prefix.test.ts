@@ -76,7 +76,9 @@ describe('an infix operator glued to a prefix `-` or `!`', () => {
 
   test('`10^-3` is a power with a negative exponent and no diagnostic', () => {
     expect(parse('10^-3')).toEqual({
-      value: { fn: ['Program', { fn: ['Power', { num: '10' }, { num: '-3' }] }] },
+      value: {
+        fn: ['Program', { fn: ['Power', { num: '10' }, { num: '-3' }] }],
+      },
       codes: [],
     });
   });
@@ -117,10 +119,7 @@ describe('runs that are not split', () => {
 
   test('`--` keeps its diagnostic', () => {
     expect(parse('i--').codes).toEqual([['other-language-syntax', '--']]);
-    expect(parse('a--1').codes).toContainEqual([
-      'other-language-syntax',
-      '--',
-    ]);
+    expect(parse('a--1').codes).toContainEqual(['other-language-syntax', '--']);
   });
 
   test.each([
@@ -137,14 +136,18 @@ describe('runs that are not split', () => {
   });
 });
 
-describe('the formatter writes the spaced form', () => {
+describe('the formatter writes `^`, `**` and `..` tight, and spaces every other operator', () => {
   test.each([
-    ['10^-3', '10 ^ -3\n'],
+    ['10 ^ -3', '10^-3\n'],
+    ['2 ** -1', '2**-1\n'],
+    ['x ^ !b', 'x^!b\n'],
     ['x=-1', 'x = -1\n'],
     ['a==-1', 'a == -1\n'],
     ['2*-3', '2 * -3\n'],
-    ['for i in 0..-1 { i }', 'for i in 0 .. -1 { i }\n'],
-    ['2^-x^2', '2 ^ -x^2\n'],
+    ['for i in 0 .. -1 { i }', 'for i in 0..-1 { i }\n'],
+    ['2 ^ -x^2', '2^-x^2\n'],
+    ['10 ^ -3*2', '10^-3 * 2\n'],
+    ['2 ^ -(-4)', '2^-(-4)\n'],
     ['p&&!q', 'p && !q\n'],
     ['x!=-1', 'x != -1\n'],
     ['f = x=>-x', 'f = x => -x\n'],

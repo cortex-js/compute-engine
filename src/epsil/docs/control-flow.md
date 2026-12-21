@@ -1135,7 +1135,7 @@ still an ordinary structural pattern.
 A negative upper bound may touch the `..`: `-5..-1` is `-5 .. -1`, because a
 run of operator characters that is an infix operator followed by a prefix `-`
 reads as these two tokens (see [the whitespace
-rule](/epsil/operators/#the-whitespace-rule)). The formatter writes `-5 .. -1`.
+rule](/epsil/operators/#the-whitespace-rule)). The formatter writes `-5..-1`.
 
 ```epsil-live
 match -3 {

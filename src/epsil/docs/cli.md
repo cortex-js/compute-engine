@@ -326,9 +326,11 @@ style has no options:
 - An indent is two spaces. A line breaks only where it does not fit in 80
   columns; a line longer than that remains only when nothing in it can break
   (a long string, a comment).
-- `^` and `..` are written tight (`x^2`, `1..10`); every other infix operator
-  has a space on each side (`1 / k`, `2 * x`). A compound unit written tight
-  after a pipe stays tight, as in a quantity (`36 km/h |> m/s`). A type keeps
+- `^` and `..` are written tight (`x^2`, `1..10`), also before a prefix `-`
+  or `!` (`x^-1`, `0..-1`), but not after a postfix operator (`n! ^ 2`);
+  every other infix operator has a space on each side (`1 / k`, `2 * x`). A
+  compound unit written tight after a pipe stays tight, as in a quantity
+  (`36 km/h |> m/s`). A type keeps
   its spelling
   (`list<real>`). A type written on several lines is put on one line. A type
   declaration that does not fit has each field of its record type on a line,
