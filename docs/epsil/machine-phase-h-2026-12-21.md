@@ -130,3 +130,110 @@ calculations on the source rows gave the following results.
   The compensated reduction passes those three checks. The weekend total
   869.4300000000001 also passes because the right-hand side adds 1001/2,
   1999/20 and 13449/50 as doubles in that order, giving the same value.
+
+## Automatic differentiation
+
+Use checked conformance edges for conditional implementations on a list
+or homogeneous single-parameter nominal tuple. A method must have a
+unique receiver head. Inherited getters and ordinary fields share a
+single receiver evaluation. For an explicit conformance query, use the
+engine's protocol key and conformance oracle after the last declaration
+on a settled literal or its immutable binding. A mixed pair of an integer
+and a string can satisfy a conditional conformance even when the string
+alone cannot. Decline mixed and unsettled queries before entry.
+
+Group clauses by checked binding. Accept equal arities and pairwise
+disjoint numeric or nominal signatures only. Treat real and number as
+overlapping, and reject selection by erased generic arguments. Emit
+ordinary lexical functions. Qualified standard arithmetic calls link to
+the existing machine services even under local operator shadowing.
+For numerical differentiation use the engine's result shape and shared
+stencil. A shape probe on a known scalar sampled a stateful function 13
+times instead of 12 during development. The differential test pins 12.
+Point-valued derivatives decline until their tuple shape can be preserved.
+
+The interpreter passed 66/67 and the artifact 61/67. Separate binary64
+calculations reproduce each failure.
+
+- The Newton step is shared. The inverse of the normal matrix
+  [[10,20],[20,60]] times [50,141] gives
+  [0.3×50 − 0.1×141, 0.05×141 − 0.1×50] =
+  [0.8999999999999986,2.0500000000000007].
+- With t = Math.PI/6, the two polar rows are [cos(t), −2 sin(t)] and
+  [sin(t), 2 cos(t)]. The cosine is 0.8660254037844387 and the sine is
+  0.49999999999999994.
+- With x = −6/5 and r = 1 − x², (1 − x)² + 100r² is
+  24.199999999999996. Put h = 200r and g = 2(x − 1) − 2xh.
+  Both the gradient and the tape give [g,h] =
+  [−215.59999999999997,−87.99999999999999]. The directional derivative
+  g + 2h is −391.59999999999997.
+
+## Coverage and next steps
+
+| Survey of 44 | Baseline | Final |
+| --- | ---: | ---: |
+| Complete compilation | 15 | 20 |
+| Machine-correct on assessed inputs | 15 | 20 |
+| All original checks pass | 10 | 10 |
+| Original checks passing across compiled applications | 911/942 | 1216/1306 |
+
+The JSON survey matched all 15 prior rows exactly. Each of the 20
+artifacts reproduced its value and output twice from one link. Tests
+retain all 90 strict failures and check the ten complete successes
+(627 checks) without engine boxing at execution. The five new independent
+references ran with JIT off. The Phase G reference assessment still
+applies to the unchanged rows.
+
+Four entries need a LaTeX front end. Twenty declined. The next common
+barrier is proving evaluation order for interpolation, PDEs and
+probability. Extend the checked operand mapping for these before relaxing
+any gate. Search, verified numerics and symbolic calculus need distinctions
+lost at erasure. Further limits include generic unions, matrix powers,
+dynamic products, symbolic rules and missing statistics services. Geodesy
+and robot kinematics require an explicit module linker. This phase keeps
+the standalone closed entry, injected services and opt-in switch intact.
+The parallel Tycho session owns any later host hooks.
+
+## Timing
+
+Run the Phase G structured benchmark at ecaf666cf and again after Phase H.
+Use one warmup and medians over five preparations with ten replays each.
+For the ten applications with strict differences, use the same harness
+with the surveyed summary and collect logs, checking all eleven copies
+after timing. Discard overlapping runs. Bytes include generated helpers.
+I is the JIT-off interpreter time from the final Phase G comparison for
+the original ten and the independent Phase H runs for the new five.
+Ratios compare total interpreter time to replay, including cases with
+different strict check outcomes. A dash means no comparable sample.
+
+| Program | I ms | Compile ms before → after | Link µs | First ms | Replay ms before → after | Bytes | I/replay | Break-even runs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| graph-algorithms | 3896.15 | 290.75 → 252.30 | 2.38 | 27.50 → 27.66 | 24.25 → 23.68 | 32964 | 164.5× | 1 |
+| bioinformatics | 1776.28 | 169.39 → 157.26 | 1.33 | 33.47 → 33.19 | 34.72 → 33.63 | 23151 | 52.8× | 1 |
+| calendar-and-scheduling | 4452.73 | 241.32 → 202.18 | 1.33 | 6.37 → 6.05 | 5.85 → 5.53 | 28590 | 805.0× | 1 |
+| monkey-interpreter | 19844.48 | 392.10 → 331.23 | 1.42 | 13.66 → 12.37 | 12.24 → 11.23 | 44328 | 1767.5× | 1 |
+| text-and-data | 1833.78 | 271.92 → 220.83 | 1.54 | 5.07 → 4.92 | 5.32 → 4.99 | 32759 | 367.8× | 1 |
+| orbital-mechanics | 1835.74 | 236.21 → 206.38 | 1.54 | 8.00 → 6.75 | 7.20 → 6.66 | 29573 | 275.8× | 1 |
+| error-correcting-codes | 7207.90 | 258.83 → 241.21 | 1.54 | 31.08 → 30.31 | 29.69 → 29.28 | 36704 | 246.2× | 1 |
+| hashes-and-ciphers | 2001.46 | 158.93 → 150.82 | 1.42 | 7.90 → 7.50 | 6.72 → 6.98 | 19333 | 286.8× | 1 |
+| data-structures | 9006.62 | 269.88 → 282.09 | 1.50 | 7.02 → 6.41 | 6.31 → 6.48 | 33647 | 1389.8× | 1 |
+| logic-and-sets | 13545.98 | 209.85 → 209.93 | 1.50 | 54.83 → 56.88 | 54.41 → 56.56 | 38913 | 239.5× | 1 |
+| automatic-differentiation | 3028.05 | 321.92 | 3.79 | 3.00 | 2.54 | 32588 | 1194.1× | 1 |
+| compression-codecs | — | 168.65 | 3.29 | 17.69 | 16.34 | 20634 | — | — |
+| computational-geometry | 2493.10 | 302.36 | 1.46 | 6.63 | 4.98 | 34600 | 500.3× | 1 |
+| data-wrangling | 2523.76 | 162.46 | 1.54 | 5.60 | 5.59 | 31815 | 451.8× | 1 |
+| discrete-event-simulation | — | 164.30 | 1.71 | 22.86 | 21.49 | 27039 | — | — |
+| machine-learning | — | 201.01 | 1.54 | 25.33 | 23.43 | 30312 | — | — |
+| ode-solvers | 12695.23 | 253.81 | 1.37 | 43.99 | 41.79 | 31466 | 303.8× | 1 |
+| quantum-computing | 2502.30 | 214.18 | 1.63 | 8.44 | 7.27 | 30249 | 344.4× | 1 |
+| signal-processing | — | 225.20 | 1.71 | 8.85 | 8.09 | 29299 | — | — |
+| sparse-matrices | — | 218.92 | 1.54 | 16.11 | 15.03 | 30723 | — | — |
+
+Across the ten strict successes, the sum of medians for preparation
+went from 2499.18 to 2254.23 ms, first runs from 194.92 to 192.04 ms
+and replay from 186.72 to 185.00 ms. All ten retained identical code
+sizes (119 bodies, 319962 bytes total). The largest replay increases
+were 3.9% for hashes and logic. Orbital replay fell 7.6%. The final
+preparation total is close to the Phase G sample of 2256.52 ms, so
+the larger change against this baseline may reflect host variability.
+No timing threshold gates correctness.

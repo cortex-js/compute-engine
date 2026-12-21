@@ -723,6 +723,11 @@ export function machineRuntime(
     },
 
     N: (x: unknown) => x,
+    ND: (f: (x: number) => unknown, x: number, shape?: 'scalar' | 'vector') =>
+      SYS_HELPERS.nd(f, 1, shape)(x),
+    property: (x: object, k: string, get: (x: object) => unknown) =>
+      Object.hasOwn(x, k) ? Reflect.get(x, k) : get(x),
+    isReal: (x: unknown) => typeof x === 'number',
     isList: list,
     isTuple: (x: unknown) => isTuple(x) && kind(x) === undefined,
     isInteger: Number.isInteger,

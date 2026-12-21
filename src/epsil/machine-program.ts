@@ -539,8 +539,22 @@ export function lowerMachineProgram(
           method + '(' + [a, ...args.slice(2)].map(argument).join(',') + ')'
         );
       }
-      case 'Field':
+      case 'Field': {
+        const getter = plan.getters.get(node);
+        if (getter)
+          return (
+            'R.property(' +
+            read(a) +
+            ',' +
+            read(b) +
+            ',' +
+            dispatch.get(getter) +
+            ')'
+          );
         return field(node, env);
+      }
+      case 'Conforms':
+        return '(' + read(a) + ',' + plan.conformanceTests.get(node) + ')';
       case 'Dictionary':
         return (
           '({__proto__:null,' +
@@ -638,6 +652,19 @@ export function lowerMachineProgram(
           ')'
         );
       }
+      case 'ND': {
+        const shape = plan.derivatives.get(node);
+        return (
+          'R.ops[' +
+          plan.service(node, head) +
+          '](' +
+          read(a) +
+          ',' +
+          read(b) +
+          (shape ? ',' + quote(shape) : '') +
+          ')'
+        );
+      }
       case 'Timing':
         return 'R.Timing(()=>' + read(a) + ')';
       case 'Module':
@@ -661,6 +688,14 @@ export function lowerMachineProgram(
         );
       }
       case 'Apply':
+        if (plan.standard.has(node))
+          return (
+            'R.ops[' +
+            plan.standard.get(node) +
+            '](' +
+            args.slice(1).map(read).join(',') +
+            ')'
+          );
         return '(' + read(a) + ')(' + args.slice(1).map(read).join(',') + ')';
       case 'Pipe': {
         const route = sites.pipeRoutes.get(node);
@@ -962,7 +997,9 @@ export function lowerMachineProgram(
         )
           fail(attributes, 'Cannot preserve these function attributes.');
         const key = id(name);
-        // Erasure cannot select a clause by argument type or arity.
+        const first = functions.get(key);
+        if (first && plan.overloads.get(first[1])?.includes(definition))
+          continue;
         if (functions.has(key))
           fail(node, 'Cannot select an overload of `' + key + '`.');
         functions.set(key, [name, definition]);
@@ -976,7 +1013,31 @@ export function lowerMachineProgram(
     for (const [name, [binder, definition]] of functions) {
       const local = env.get(key(binder, name))!;
       const layout = nodes === statements && layouts.get(name);
-      if (layout && layout.kind === 'record') {
+      const clauses = plan.overloads.get(definition);
+      if (clauses) {
+        const arms = clauses.map((clause) => {
+          const target = fresh();
+          code.push(fn(clause, env, target));
+          const params = operands(clause).slice(1);
+          const tests = params.map((p, i) => predicate(p, 'a[' + i + ']'));
+          return (
+            'if(a.length===' +
+            params.length +
+            '&&' +
+            tests.join('&&') +
+            ')return ' +
+            target +
+            '(...a);'
+          );
+        });
+        code.push(
+          'function ' +
+            local +
+            '(...a){' +
+            arms.join('') +
+            'throw TypeError("No matching clause");}'
+        );
+      } else if (layout && layout.kind === 'record') {
         const body = fresh();
         code.push(fn(definition, env, body));
         code.push(

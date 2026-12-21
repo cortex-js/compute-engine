@@ -37,6 +37,14 @@ describe('Standalone machine applications', () => {
 // Independent binary64 witnesses in the Phase G and H reports. These are failures
 // of the original checks. Keep each label and value observable on both runs.
 const differences = {
+  'automatic-differentiation': [
+    'polar Jacobian: [[0.8660254037844387,-0.9999999999999999],[0.49999999999999994,1.7320508075688774]]',
+    'gradient of the Rosenbrock function: [-215.59999999999997,-87.99999999999999]',
+    'one Newton step solves the least-squares problem: [0.8999999999999986,2.0500000000000007]',
+    'Rosenbrock on numbers: 24.199999999999996',
+    'Rosenbrock on dual numbers: a directional derivative: -391.59999999999997',
+    'Rosenbrock on tape nodes: [-215.59999999999997,-87.99999999999999]',
+  ],
   'data-wrangling': [
     'pivot north: [3137,12.75,0,149.5,199.89999999999998]',
     'daily revenue: [209.47,500.5,99.94999999999999,405.25,378.5]',

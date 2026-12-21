@@ -1,3 +1,10 @@
+import { functionResult, isPointElementType } from '../common/type/utils.js';
+import { derivativeValueShape } from '../compute-engine/library/calculus.js';
+import { typeToString } from '../common/type/serialize.js';
+import { applyTypeReference } from '../common/type/reference.js';
+import type { Type } from '../common/type/types.js';
+import { protocolEdges } from '../compute-engine/conformance-store.js';
+import { lookupRecord } from '../compute-engine/scoped-registry.js';
 import { planFormulas } from './machine-formulas.js';
 import { mathHeads, scalarArities } from './machine-math.js';
 import { tensors } from './machine-tensors.js';
@@ -67,7 +74,7 @@ accepts(
 accepts(
   2,
   2,
-  `Swap Take Drop DeleteAt Repeat IndexWhere Find MinBy
+  `ND Swap Take Drop DeleteAt Repeat IndexWhere Find MinBy
   DropWhile StartsWith StringCompare IsMatch StringMatch StringMatchAll
   StringRepeat DecimalString RowReduce Kernel BitShiftLeft BitShiftRight
   BitGet ModularInverse NotElement BinCounts CDF GroupBy CountIf Contains
@@ -385,12 +392,64 @@ export function verifyMachinePlan(
   }
   // Each method keeps the original function node. Its captures and
   // argument identities are checked by the same walk as named functions.
+  const resolver = program.engine._typeResolver;
+  function homogeneousTuple(name: string, site: Node) {
+    const type = resolver.resolve(name);
+    const def = type?.def;
+    if (
+      !type ||
+      type.alias ||
+      type.typeParams?.length !== 1 ||
+      !def ||
+      typeof def === 'string' ||
+      def.kind !== 'tuple' ||
+      !def.elements.length ||
+      !def.elements.every(
+        (e) =>
+          typeof e.type === 'object' &&
+          e.type.kind === 'variable' &&
+          e.type.name === type.typeParams![0].name
+      )
+    )
+      throw new UnsupportedProgram(site);
+    return { type, arity: def.elements.length };
+  }
+  // A checked conditional implementation has a unique receiver head.
+  // Its bound is not a second dispatch axis. Reject competing bodies below.
   const methods = new Map<string, Map<string, Node>>();
   for (const statement of statements) {
     if (operator(statement) !== 'DeclareConformance') continue;
-    const [target, , members, ...rest] = operands(statement);
-    const receiver = stringValue(target);
-    if (!receiver || rest.length || operator(members) !== 'Dictionary')
+    const [target, protocols, ...tail] = operands(statement);
+    const members = tail.at(-1)!;
+    const rawTarget = stringValue(target) || fail(target);
+    const receiver = rawTarget.split('<')[0];
+    if (tail.length === 2) {
+      const protocol = symbol(operands(protocols)[0]) || fail(statement);
+      if (operands(protocols).length !== 1) fail(statement);
+      const record =
+        lookupRecord(
+          program.engine._protocolRegistry,
+          protocol,
+          program.engine
+        ) ?? fail(statement);
+      const edge = protocolEdges(record, program.engine).find(
+        (e) =>
+          typeof e.target === 'object' &&
+          (e.target.kind === 'reference' ? e.target.name : e.target.kind) ===
+            receiver &&
+          e.where
+      );
+      if (!edge || rawTarget !== receiver + '<' + edge.where?.[0].name + '>')
+        throw new UnsupportedProgram(statement);
+      if (
+        edge.where?.length !== 1 ||
+        edge.where[0].bound ||
+        edge.where[0].protocols?.length !== 1
+      )
+        throw new UnsupportedProgram(statement);
+      if (receiver !== 'list') homogeneousTuple(receiver, statement);
+    } else if (rawTarget !== receiver) fail(statement);
+    if (!receiver || tail.length > 2 || operator(members) !== 'Dictionary')
       throw new UnsupportedProgram(statement);
     for (const pair of operands(members)) {
       const [key, fn] = operands(pair);
@@ -400,6 +459,7 @@ export function verifyMachinePlan(
       const cases = methods.get(name) ?? new Map<string, Node>();
       if (cases.has(receiver)) throw new UnsupportedProgram(pair);
       cases.set(receiver, fn);
+
       methods.set(name, cases);
     }
   }
@@ -479,6 +539,13 @@ export function verifyMachinePlan(
     { name: string; negate: boolean; tag?: string; tags?: string[] }
   >();
   function selectPredicate(site: Node, type: string) {
+    if (type === 'real' || type === 'list') {
+      predicates.set(site, {
+        name: type === 'real' ? 'isReal' : 'isList',
+        negate: false,
+      });
+      return;
+    }
     if (variants.has(type)) {
       predicates.set(site, {
         name: 'tag',
@@ -494,8 +561,11 @@ export function verifyMachinePlan(
         : predicate(type, site)
     );
   }
+  const conformanceTests = new Map<Node, boolean>();
+  const getters = new Map<Node, string>();
+  const standard = new Map<Node, number>();
   for (const cases of methods.values()) {
-    if (cases.has('number') && cases.has('integer'))
+    if (['number', 'real', 'integer'].filter((t) => cases.has(t)).length > 1)
       fail(tree, 'Ambiguous numeric receivers.');
     for (const [type, body] of cases) selectPredicate(body, type);
   }
@@ -537,6 +607,24 @@ export function verifyMachinePlan(
           }
         }
       }
+    }
+    if (head === 'Conforms' && key(n, head) === head) {
+      if (owner !== tree) fail(n);
+      conformanceTests.set(n, false);
+    }
+    if (head === 'Field') {
+      const getter = '__get__' + stringValue(operands(n)[1]);
+      if (methods.has(getter)) getters.set(n, getter);
+    }
+    if (head === 'Apply' && operator(operands(n)[0]) === 'Module') {
+      const [module, ...args] = operands(n);
+      const name = symbol(operands(module)[0]) || fail(module);
+      if (
+        mathHeads.has(name) &&
+        operands(module).length === 1 &&
+        !args.some((a) => operator(a) === 'Spread')
+      )
+        standard.set(n, service(n, name, args.length));
     }
     if (head === 'ReplaceAll') replacements.push(n);
     if (head === 'MatchesType') {
@@ -728,12 +816,16 @@ export function verifyMachinePlan(
   // Follow result positions through direct calls before erasure. A
   // handled error (for example under IsError) is an ordinary operand.
   const bodies = new Map<number, Node>();
+  const groups = new Map<number, Node[]>();
   const parameters = new Map<number, Node[]>();
   for (const statement of statements) {
     if (operator(statement) !== 'DefineFunction') continue;
     const [name, fn] = operands(statement);
     const index = references.get(name);
     if (index !== undefined) {
+      const group = groups.get(index) ?? [];
+      group.push(fn);
+      groups.set(index, group);
       bodies.set(index, operands(fn)[0]);
       parameters.set(index, operands(fn).slice(1));
     }
@@ -756,6 +848,45 @@ export function verifyMachinePlan(
     if (!head || index === undefined || seen.has(index)) return false;
     const body = bodies.get(index);
     return !!body && mayReturnError(body, seen.add(index));
+  }
+  // Overload order is irrelevant only for pairwise disjoint signatures.
+  // Real and number overlap, and generic arguments must be wildcards.
+  const overloads = new Map<Node, Node[]>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const seen: string[][] = [];
+    for (const fn of group) {
+      if (mayReturnError(operands(fn)[0])) fail(fn);
+      const signature = operands(fn)
+        .slice(1)
+        .map((p) => {
+          if (operator(p) !== 'Typed' || !symbol(operands(p)[0])) fail(p);
+          const raw = stringValue(operands(p)[1]) || fail(p);
+          const type = raw.replace(/<any>$/, '');
+          const numeric = type === 'real' || type === 'number';
+          if (
+            numeric
+              ? raw !== type
+              : !layouts.has(type) ||
+                (raw !== type &&
+                  resolver.resolve(type)?.typeParams?.length !== 1)
+          )
+            fail(p);
+          selectPredicate(p, type);
+          return numeric ? 'number' : type;
+        });
+      if (
+        !signature.length ||
+        seen.some(
+          (prev) =>
+            prev.length !== signature.length ||
+            prev.every((t, i) => t === signature[i])
+        )
+      )
+        fail(fn);
+      seen.push(signature);
+    }
+    overloads.set(group[0], group);
   }
   const listValues = new Set<number>();
   for (const [i, node] of program.ops.entries()) {
@@ -784,6 +915,82 @@ export function verifyMachinePlan(
         'Cannot report an unhandled error.'
       );
     checkOperation(node, statements[i], sites);
+  }
+  // The shared stencil probes an unknown shape once. Preserve that
+  // decision for named functions too, since samples can have effects.
+  const derivatives = new Map<Node, 'scalar' | 'vector' | undefined>();
+  for (const [n, c] of sites.checked) {
+    if (operator(n) !== 'ND' || key(n, 'ND') !== 'ND' || !isFunction(c, 'ND'))
+      continue;
+    const f = operands(n)[0];
+    let result = functionResult(c.op1.type.type);
+    if (symbol(f)) {
+      const index = references.get(f) ?? fail(n);
+      if (groups.get(index)?.length !== 1) fail(n);
+      const i = statements.findIndex(
+        (s) =>
+          operator(s) === 'DefineFunction' &&
+          references.get(operands(s)[0]) === index
+      );
+      const decl = program.ops[i];
+      if (!isFunction(decl, 'DefineFunction')) throw new UnsupportedProgram(n);
+      result = functionResult(decl.op2.type.type);
+    } else if (operator(f) !== 'Function') fail(n);
+    if (isPointElementType(result)) fail(n);
+    derivatives.set(n, derivativeValueShape(result));
+  }
+  // Ask the engine once for a settled, homogeneous literal. Testing each
+  // field at run time is unsound for mixed generic arguments. Never use
+  // the final registry for a test preceding a conformance declaration.
+  if (conformanceTests.size) {
+    function exact(n: Node): Type {
+      if (stringValue(n) !== null) return 'string';
+      if (machineValue(n) !== null && Number.isSafeInteger(machineValue(n)))
+        return 'integer';
+      const { type, arity } = homogeneousTuple(operator(n), n);
+      const args = operands(n);
+      if (arity !== args.length) fail(n);
+      const children = args.map(exact);
+      if (
+        children.some(
+          (t) =>
+            t !== children[0] && typeToString(t) !== typeToString(children[0])
+        )
+      )
+        fail(n);
+      return applyTypeReference(type, [children[0]]);
+    }
+    const last = statements
+      .map((s) => operator(s))
+      .lastIndexOf('DeclareConformance');
+    for (const n of conformanceTests.keys()) {
+      let root = n;
+      while (parents.has(root) && parents.get(root) !== tree)
+        root = parents.get(root)!;
+      if (statements.indexOf(root) <= last || operands(n).length !== 2) fail(n);
+      const [subject, protocol] = operands(n);
+      const key =
+        resolver.protocolKey?.(stringValue(protocol) || fail(n)) ?? fail(n);
+      let literal = subject;
+      if (symbol(subject)) {
+        const id = references.get(subject) ?? fail(n);
+        if (bindings[id].mutable) fail(n);
+        const declaration =
+          statements.find(
+            (s) =>
+              operator(s) === 'Declare' && references.get(operands(s)[0]) === id
+          ) ?? fail(n);
+        const pair =
+          operands(operands(declaration).at(-1)!).find(
+            (p) => symbol(operands(p)[0]) === 'value'
+          ) ?? fail(n);
+        literal = operands(pair)[1];
+      }
+      conformanceTests.set(
+        n,
+        resolver.conformsTo?.(exact(literal), key) ?? fail(n)
+      );
+    }
   }
   // Membership in exact number sets cannot be recovered from a double.
   // Retain checked literal lists only while their binding is immutable.
@@ -893,13 +1100,13 @@ export function verifyMachinePlan(
   // (including an Error for RuntimeError or NumberFrom). The checker
   // has validated source calls. First-class references retain their
   // callable signature. A throw propagates out of the invocation.
-  function service(node: Node, name: string) {
+  function service(node: Node, name: string, arity = callArity(node)) {
+    if (name === 'ND' && !derivatives.has(node)) fail(node);
     let slot = services.get(name);
     if (!slot) {
       slot = { index: services.size, first: node };
       services.set(name, slot);
     }
-    const arity = callArity(node);
     verifySignature(node, name, arity);
     if (mathHeads.has(name))
       required.add(
@@ -975,6 +1182,11 @@ export function verifyMachinePlan(
     rationals,
     statements,
     methods,
+    derivatives,
+    conformanceTests,
+    getters,
+    standard,
+    overloads,
     sites,
     key,
     references,
