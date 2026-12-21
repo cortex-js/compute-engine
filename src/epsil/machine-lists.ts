@@ -479,7 +479,8 @@ function collections(elements: (value: unknown) => unknown[]) {
       return rebuild(xs, i < 0 ? items : items.slice(0, i));
     },
     MinBy: (xs: Sequence, key: Callback) => extremeBy(xs, key, false),
-    ArgMin: (xs: Sequence, key: Callback = identity) => extremeBy(xs, key, true),
+    ArgMin: (xs: Sequence, key: Callback = identity) =>
+      extremeBy(xs, key, true),
     Filter(xs: Sequence | Callback, fn?: Callback) {
       const filter = (source: Sequence, test: Callback) =>
         rebuild(

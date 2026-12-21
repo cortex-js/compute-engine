@@ -3402,7 +3402,11 @@ function pipeRoute(
   // The piped value has the type of one member of a union, so a route that
   // every member selects is the route: the digits of an `m` of unknown type
   // (`list<integer> | list<list<any>>`) are mapped by `_^2` either way.
-  if (!byValue && typeof topic.type === 'object' && topic.type.kind === 'union') {
+  if (
+    !byValue &&
+    typeof topic.type === 'object' &&
+    topic.type.kind === 'union'
+  ) {
     const routes = new Set(
       topic.type.types.map((type) =>
         pipeRoute(

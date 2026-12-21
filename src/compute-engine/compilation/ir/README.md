@@ -1101,13 +1101,13 @@ scalar `mod.int(floor(div(m, pow(2, k))), 2)` for integer operands. It reuses
 their values in a right shift by `max(k, -1)` before taking the remainder).
 
 A completed call keeps the static type of its record result for a later
-structural argument check, even when the local holding it has a wider type.
-For a variant pattern, `checkFields()` permits the constructor layout of
-`number` and `list<number>` fields when no entry parameter or host call
-can introduce a variant. For formatting it requires a closed program and
-checks every constructor site at the end of lowering. Only integer literals at
-that position support `text.num`. An integer field or a mapped element of a
-declared integer list needs no such restriction.
+structural argument check, even when the local holding it has a wider type. For
+a variant pattern, `checkFields()` permits the constructor layout of `number`
+and `list<number>` fields when no entry parameter or host call can introduce a
+variant. For formatting it requires a closed program and checks every
+constructor site at the end of lowering. Only integer literals at that position
+support `text.num`. An integer field or a mapped element of a declared integer
+list needs no such restriction.
 
 `scaledPart()` follows the argument of `text.num` back through
 `floor(div.q(n, k))` or `mod.int(n, k)` to `n = round(abs(x) * k)`. The scale is
@@ -1238,21 +1238,20 @@ guarding branch. The conditional case is conservative: even when both arms
 return present strings, the join can lose loop hoisting. The ordinary pure rows
 do not accept possibly absent reads after the passes.
 
-For a direct character read, default JavaScript uses `text.upper.read`
-and `text.lower.read` to keep case conversion inside its guard. An
-integer dictionary lookup accepts that read as a key. The helper
-checks for `undefined` before testing ownership, so a missing character
-cannot select the string key `"undefined"`. For `String`, an integer
-lookup tested for NaN and replaced by a constant safe integer on
-absence counts as an integer even if the local has a wider type.
+For a direct character read, default JavaScript uses `text.upper.read` and
+`text.lower.read` to keep case conversion inside its guard. An integer
+dictionary lookup accepts that read as a key. The helper checks for `undefined`
+before testing ownership, so a missing character cannot select the string key
+`"undefined"`. For `String`, an integer lookup tested for NaN and replaced by a
+constant safe integer on absence counts as an integer even if the local has a
+wider type.
 
-An empty local built only by prepending one character or string at a
-time can mix the two when every read joins the list. Lowering checks
-the uses of the name and emits `text.joinl.read`. After optimization,
-`joinedOnly()` works backwards from other consumers to the lists they
-read through element reads, branches, builds and loop carries. A
-singleton list of a possibly absent character can feed the join only
-if this walk finds no other consumer.
+An empty local built only by prepending one character or string at a time can
+mix the two when every read joins the list. Lowering checks the uses of the name
+and emits `text.joinl.read`. After optimization, `joinedOnly()` works backwards
+from other consumers to the lists they read through element reads, branches,
+builds and loop carries. A singleton list of a possibly absent character can
+feed the join only if this walk finds no other consumer.
 
 After the passes, `stringListRefusal()` also recognizes the true arm of
 `1 <= i <= n` for a fixed upper bound and the same integer value `i`. A read
@@ -1358,21 +1357,21 @@ lane of the elements of that argument; such a name has no type of rows, so the
 readers below take the lane of its elements from the parameter it binds
 (`rowsLaneOf()`, `rowsElements`), including a parameter that can hold a record.
 Open row bindings specialize by proven matrix width as well as element lane
-outside recursive cycles. The key distinguishes a uniform width from a
-uniform width with a proven first row. In a loop the lowering tries the
-initial uniformity, reads the current width from the loop parameter and
-checks the back edge. A failed proof restarts lowering without that trial.
-A tuple result carries uniformity per field, so the caller can read each
-width from its own field. A completed call can also forward a proof from
-`provenInteger()`, including the count of rows. The body can return a local table or a comprehension
-as rows when it has no result constraint. In that case the lowered rows
-establish the element lane. For flat lists, `listValues` tracks the container
-made by a numeric gather or held by a list local written in place. A completed
-call forwards that fact. At a nonrecursive untyped parameter it supplies
-`list<unknown>` to `heldArgument()` when the argument type is open. A rank-one
-value alone can be a range. With a declared type the existing result checks
-apply, and a result of type `list<list<any>>` that such a body gives is a list
-of rank 2 of reals or integers (`grid` of `signatureTypes()`) (CE-1721). A
+outside recursive cycles. The key distinguishes a uniform width from a uniform
+width with a proven first row. In a loop the lowering tries the initial
+uniformity, reads the current width from the loop parameter and checks the back
+edge. A failed proof restarts lowering without that trial. A tuple result
+carries uniformity per field, so the caller can read each width from its own
+field. A completed call can also forward a proof from `provenInteger()`,
+including the count of rows. The body can return a local table or a
+comprehension as rows when it has no result constraint. In that case the lowered
+rows establish the element lane. For flat lists, `listValues` tracks the
+container made by a numeric gather or held by a list local written in place. A
+completed call forwards that fact. At a nonrecursive untyped parameter it
+supplies `list<unknown>` to `heldArgument()` when the argument type is open. A
+rank-one value alone can be a range. With a declared type the existing result
+checks apply, and a result of type `list<list<any>>` that such a body gives is a
+list of rank 2 of reals or integers (`grid` of `signatureTypes()`) (CE-1721). A
 variable of the engine of that type that a root function literal assigns is a
 positional parameter of the lane (`assignedNames()`, `Program.assigns`). It is
 the host's array of arrays, whose rows can have different lengths, and it is
@@ -1609,34 +1608,34 @@ is exact on `bigint` values, with the helpers of `bigint-runtime.ts` (members of
 where `c` is an integer constant other than 0 and either every read of the value
 compares it with 0, as in `Mod(n, 3) = 0`, or `a` is `nonnegative()` and
 `c > 0`: `truncates()` of `print.ts`), `Divide` (`bexactDiv`, below), `Max`,
-`Min` (`bmax`, `bmin`),
-`Sign` (`bsign`), `Power` (`bpow`), `Factorial` (`bfactorial`), `Binomial`,
-`Choose`, `GCD`, `LCM` (`bbinomial`, `bgcd`, `blcm`, rows of the integer lane
-only), `BitAnd`, `BitOr`, `BitXor`, `BitNot` (the `bigint` operators),
-`BitShiftLeft`, `BitShiftRight`, `BitGet`, `BitLength`, `BitCount`,
-`BitRotateLeft`, `BitRotateRight` (`bshiftLeft`, `bshiftRight`, `bbitGet`,
-`bbitLength`, `bbitCount`, `brotateLeft`, `brotateRight`), the tests of integers
-`IsPrime`, `IsComposite`, `IsSquare`, `IsTriangular`, `Divides`, `Congruent`
-(`bisPrime`, `bisComposite`, `bisSquare`, `bisTriangular`, `bdivides`,
-`bcongruent`), `IsCenteredSquare`, `IsOctahedral`, `IsHappy`, `IsPerfect`,
-`IsAbundant`, `IsPerfectPower`, `IsSquareFree` (`INTEGER_TESTS`, `_SYS.btest`,
-which the default mode calls too, on a `bigint` of its double), `IsOdd` and `IsEven`, the exact functions of integers (below),
-`FromDigits` (`bfromDigits`), the comparisons, `And`, `Or`, `Not` (and the
-connectives made of them), `If`, `Which`, `Block`, `Sum` and `Product` with
-integer bounds, `List`, `Range`, `Length`, `At` (`bat`), `Sort` (`bsort`),
-`Map`, `Filter`, `Reduce`, `ReplaceAt` (`bwix`), `Unique`, `Contains`,
-`IndexOf`, `Element`, `StartsWith`, `EndsWith` and `ContainsSequence` (their
-equality has no test of a NaN element: no value of the mode is NaN, and `isnan`
-has no spelling there), `Max`, `Min` and `Mean` of a list, `Find`, `Loop`, a
-list local that its block writes in place or whole ("Lists"), user functions
-with integer parameters (declared, as `(integer) -> integer`, or of no declared
-type), and a root function literal with integer parameters, the operators of the
-string lane (below), records and dictionaries (below), the matrices of integers
-("Matrices": `matdet.int`, `_SYS.bdet`, and `matpow.int`, `_SYS.bmatrixPower`),
-and the lists of lists of integers of run-time length (the lane `rows`, below).
-A closed node is the exact value of `evaluate()` (`N()` of `2^70 + 1` is
-rounded); a closed node whose value is not an integer (`Mod(5, 0)`, `(−1)!`) is
-lowered as written, so its helper throws the pole where it is evaluated.
+`Min` (`bmax`, `bmin`), `Sign` (`bsign`), `Power` (`bpow`), `Factorial`
+(`bfactorial`), `Binomial`, `Choose`, `GCD`, `LCM` (`bbinomial`, `bgcd`, `blcm`,
+rows of the integer lane only), `BitAnd`, `BitOr`, `BitXor`, `BitNot` (the
+`bigint` operators), `BitShiftLeft`, `BitShiftRight`, `BitGet`, `BitLength`,
+`BitCount`, `BitRotateLeft`, `BitRotateRight` (`bshiftLeft`, `bshiftRight`,
+`bbitGet`, `bbitLength`, `bbitCount`, `brotateLeft`, `brotateRight`), the tests
+of integers `IsPrime`, `IsComposite`, `IsSquare`, `IsTriangular`, `Divides`,
+`Congruent` (`bisPrime`, `bisComposite`, `bisSquare`, `bisTriangular`,
+`bdivides`, `bcongruent`), `IsCenteredSquare`, `IsOctahedral`, `IsHappy`,
+`IsPerfect`, `IsAbundant`, `IsPerfectPower`, `IsSquareFree` (`INTEGER_TESTS`,
+`_SYS.btest`, which the default mode calls too, on a `bigint` of its double),
+`IsOdd` and `IsEven`, the exact functions of integers (below), `FromDigits`
+(`bfromDigits`), the comparisons, `And`, `Or`, `Not` (and the connectives made
+of them), `If`, `Which`, `Block`, `Sum` and `Product` with integer bounds,
+`List`, `Range`, `Length`, `At` (`bat`), `Sort` (`bsort`), `Map`, `Filter`,
+`Reduce`, `ReplaceAt` (`bwix`), `Unique`, `Contains`, `IndexOf`, `Element`,
+`StartsWith`, `EndsWith` and `ContainsSequence` (their equality has no test of a
+NaN element: no value of the mode is NaN, and `isnan` has no spelling there),
+`Max`, `Min` and `Mean` of a list, `Find`, `Loop`, a list local that its block
+writes in place or whole ("Lists"), user functions with integer parameters
+(declared, as `(integer) -> integer`, or of no declared type), and a root
+function literal with integer parameters, the operators of the string lane
+(below), records and dictionaries (below), the matrices of integers ("Matrices":
+`matdet.int`, `_SYS.bdet`, and `matpow.int`, `_SYS.bmatrixPower`), and the lists
+of lists of integers of run-time length (the lane `rows`, below). A closed node
+is the exact value of `evaluate()` (`N()` of `2^70 + 1` is rounded); a closed
+node whose value is not an integer (`Mod(5, 0)`, `(−1)!`) is lowered as written,
+so its helper throws the pole where it is evaluated.
 
 Every number is an integer, also a loop index, a list index and a length, and
 the code converts with `Number()` where JavaScript reads a number (an element at
@@ -3028,15 +3027,14 @@ for a cell write. The indices and replacement are evaluated before the copy
 loop. A local write uses the rows binding, including its integer widening and
 loop state. A list of tuples has a different element representation.
 
-For inferred numeric rows, `inPlace()` can prove that all writes are
-single cell assignments and that no function literal captures the local.
-`copy.rows` copies the input and each row independently. `getat.cell` and
-`set.cell` are ordered with that copy and with one another. A cell read
-does not change state in a comprehension. Stores use the two checked slots,
-with the second length taken from the selected row. The local is outside the
-loop's carried values. A whole read copies it unless it ends its block.
-If ordering these operations prevents a lazy consumer from compiling,
-lowering retries with the functional updates.
+For inferred numeric rows, `inPlace()` can prove that all writes are single cell
+assignments and that no function literal captures the local. `copy.rows` copies
+the input and each row independently. `getat.cell` and `set.cell` are ordered
+with that copy and with one another. A cell read does not change state in a
+comprehension. Stores use the two checked slots, with the second length taken
+from the selected row. The local is outside the loop's carried values. A whole
+read copies it unless it ends its block. If ordering these operations prevents a
+lazy consumer from compiling, lowering retries with the functional updates.
 
 `parallelAssign()` evaluates the targets and then the values. For two adjacent
 row writes to the same local, `withRows()` builds a single copy. It tests the
@@ -3308,58 +3306,59 @@ found with `p` as a last `Filter` (`endlessWhere()`). `Any(S, p)` is the flag of
 that search, and `All(S, p)` the opposite of the flag of the search with `p`
 negated: the value reads the loop, so no pass removes a search that does not
 end. `IndexWhere(S, p)` is that index plus 1, or with a `Filter` the number of
-passes of a loop over the elements kept, each found from the index after the
-one before, that stops where `p` holds (`endlessPosition()`). `lastKept()` is the index of the range of the element at a position
-`n` of the list: `n − 1`, or with a `Filter` the index that a loop of `n` passes
-carries, each pass finding the next index kept (no list is made, and a constant
-`n` of 1 is one search with no loop around it). `At(S, i)` of an integer `i`,
-and `First`, `Second` and `Third` (the indices 1, 2 and 3), are the element at
-that index (`endlessAt()`). A constant index below 1 declines, and one at run
-time is the absent value (NaN, in the bigint mode the pole of an absent
-integer), where the interpreter gives NaN at 0 and leaves a negative index
-unevaluated. `Take(S, m)` and `At(S, _IndexSpan(Nothing, m, Nothing))` are a
-build of `m` elements (`endlessFirst()`): with a `Filter`, the region `iterate`
-(`scanned()`) first makes the list of the indices kept, each found from the
-index after the one before, and the build reads the elements at these indices.
-A `Map` therefore runs once more at each element read; it has no effect (an
-effect declines, as the interpreter computes the elements lazily). The count `m`
-is `unboundedCount()`, as for an `Iterate`. `Drop(S, n)` and `DropWhile(S, p)`
-are the same list over the range from a later index (`endlessFrom()`): the
-index after the one that `lastKept()` gives for `n`, and the first index whose
-element the `Filter`s keep and `p` fails for (`failing()`: `p` as a last
-`Filter` that keeps where it fails). That search is emitted where the list is
-lowered (`endless()`). `At(S, Range(lo, hi, 1))`, the form of `S[lo..hi]`, is
-the first `max(hi − lo + 1, 0)` elements of the list after its first `lo − 1`
+passes of a loop over the elements kept, each found from the index after the one
+before, that stops where `p` holds (`endlessPosition()`). `lastKept()` is the
+index of the range of the element at a position `n` of the list: `n − 1`, or
+with a `Filter` the index that a loop of `n` passes carries, each pass finding
+the next index kept (no list is made, and a constant `n` of 1 is one search with
+no loop around it). `At(S, i)` of an integer `i`, and `First`, `Second` and
+`Third` (the indices 1, 2 and 3), are the element at that index (`endlessAt()`).
+A constant index below 1 declines, and one at run time is the absent value (NaN,
+in the bigint mode the pole of an absent integer), where the interpreter gives
+NaN at 0 and leaves a negative index unevaluated. `Take(S, m)` and
+`At(S, _IndexSpan(Nothing, m, Nothing))` are a build of `m` elements
+(`endlessFirst()`): with a `Filter`, the region `iterate` (`scanned()`) first
+makes the list of the indices kept, each found from the index after the one
+before, and the build reads the elements at these indices. A `Map` therefore
+runs once more at each element read; it has no effect (an effect declines, as
+the interpreter computes the elements lazily). The count `m` is
+`unboundedCount()`, as for an `Iterate`. `Drop(S, n)` and `DropWhile(S, p)` are
+the same list over the range from a later index (`endlessFrom()`): the index
+after the one that `lastKept()` gives for `n`, and the first index whose element
+the `Filter`s keep and `p` fails for (`failing()`: `p` as a last `Filter` that
+keeps where it fails). That search is emitted where the list is lowered
+(`endless()`). `At(S, Range(lo, hi, 1))`, the form of `S[lo..hi]`, is the first
+`max(hi − lo + 1, 0)` elements of the list after its first `lo − 1`
 (`endlessSpan()`); a constant `lo` below 1 declines, and one at run time throws
-(`unboundedCount()`). A span whose count is 0 makes no search (a constant
-count, or a conditional at run time over a list with a `Filter`). The list of
-a `TakeWhile` of an endless list is built whole, by a search that may not end,
-so it is lowered only for an operator of `WHOLE_READERS`, which reads every
-element in the interpreter too: `node()` of `lower.ts` records the `TakeWhile`
-under such an operator, also through a `Map` or a `Filter` (`readsWhole()`),
-and `endlessRead()` declines one that is not recorded. A `Range` with no stated step counts down where
-`hi < lo`, and declines. `TakeWhile(S, p)` finds the index of the first element
-that `p` fails for, then builds the elements at the indices below it, or with a
-`Filter` at the indices below it that the `Filter`s keep (a filter build of the
-indices, `over()`; `endlessWhile()`). The bound of each search is not below
-2^32, so its loop is not `counted` (`totality()`) and no pass moves it to a
-place where the program would not run it. Elements that are not real numbers
-decline. A local that its block writes once and whose value `isEndless()` holds
-the list (`bindEndless()`, from the `Declare` of `block()` in `lower.ts`): the
-list is lowered at the declaration, and its `Endless` is kept by the binding of
-the name, whose value is a `nothing`. Its functions are lowered at each read, in
-the frames of the read, so the declaration records the binding and the value of
-each name that they mention and do not bind themselves (their parameter, the
-parameter of a function inside, the index of a `Limits` clause or of an
-`Element` clause of a comprehension, a loop, a sum or a product, a local of a
-block), and `endless()` declines a
-read where one differs (the interpreter reads these names at the declaration).
-A free name with no binding yet, an input that the code has not read, is read
-at the declaration so that it has one. Such a name holds a number, a boolean or
-a string; a function that calls a name of a frame (a local function) declines.
-`nameValue()` declines every read of the local that `endlessRead()` does not
-lower. The writes counted are those of the statements lowered
-(`writtenOnce()`), so the block can be a `Program`, which has no scope.
+(`unboundedCount()`). A span whose count is 0 makes no search (a constant count,
+or a conditional at run time over a list with a `Filter`). The list of a
+`TakeWhile` of an endless list is built whole, by a search that may not end, so
+it is lowered only for an operator of `WHOLE_READERS`, which reads every element
+in the interpreter too: `node()` of `lower.ts` records the `TakeWhile` under
+such an operator, also through a `Map` or a `Filter` (`readsWhole()`), and
+`endlessRead()` declines one that is not recorded. A `Range` with no stated step
+counts down where `hi < lo`, and declines. `TakeWhile(S, p)` finds the index of
+the first element that `p` fails for, then builds the elements at the indices
+below it, or with a `Filter` at the indices below it that the `Filter`s keep (a
+filter build of the indices, `over()`; `endlessWhile()`). The bound of each
+search is not below 2^32, so its loop is not `counted` (`totality()`) and no
+pass moves it to a place where the program would not run it. Elements that are
+not real numbers decline. A local that its block writes once and whose value
+`isEndless()` holds the list (`bindEndless()`, from the `Declare` of `block()`
+in `lower.ts`): the list is lowered at the declaration, and its `Endless` is
+kept by the binding of the name, whose value is a `nothing`. Its functions are
+lowered at each read, in the frames of the read, so the declaration records the
+binding and the value of each name that they mention and do not bind themselves
+(their parameter, the parameter of a function inside, the index of a `Limits`
+clause or of an `Element` clause of a comprehension, a loop, a sum or a product,
+a local of a block), and `endless()` declines a read where one differs (the
+interpreter reads these names at the declaration). A free name with no binding
+yet, an input that the code has not read, is read at the declaration so that it
+has one. Such a name holds a number, a boolean or a string; a function that
+calls a name of a frame (a local function) declines. `nameValue()` declines
+every read of the local that `endlessRead()` does not lower. The writes counted
+are those of the statements lowered (`writtenOnce()`), so the block can be a
+`Program`, which has no scope.
 
 `Map(f, L1, …, Ln)` of two lists or more is the interpreter's list as long as
 the shortest list (`Map((a, b) ↦ a + b, [1, 2, 3], [10, 20])` is `[11, 22]`): a
@@ -3648,26 +3647,26 @@ interpreter's value for every length, also 0:
   length. A safe sum gives an exact integer or half-integer. After removing
   duplicates, `keyOrder()` groups the sorted values stably by fractional part
   unless an outer numeric sort consumes the set.
-- A set of integers on JavaScript, the `bigint` mode included (`integerSet()`
-  of `lower.ts`): `Set(a, b, …)` whose operands lower to the integer lane,
-  `Union` of such sets, and a local marked `Binding.integerSet`. The value is
-  the list that `lists.integerSet()` makes: a `sort.int` copy filtered of
-  adjacent equal elements, ascending as the interpreter's `Set`; `Union` joins
-  its operands and does the same, and `Set()` is the empty integer list. Only
-  `Element` and `NotElement` of a needle on the integer lane (a search for an
-  equal element, `lists.integerElement()`), `Length`, `ListFrom` and `Union`
-  read it. `ListFrom` is the only read of the order, and compiles only where
-  the interpreter lists the set in ascending order (`listedAscending()`): a
-  `Set`, or a `Union` of `Set`s of at most 100 operands in all. The
-  interpreter holds a larger `Union` as written and lists its elements in the
-  order of its operands (CE-3975), and a local that a loop writes can be one.
-  A declaration of no stated type whose value is a `Set` or a `Union` makes
-  such a local when `integerSetUses()` finds every later read of the name
-  in one of those places and every write an `Assign` of another set; a written
-  local is a list local written whole (`wholeLocal()`), which a loop carries,
-  and `assign()` writes it with `integerSet()` of the new value. `nameValue()`
-  declines every other read of the local. A real needle declines: the
-  interpreter can hold it exactly where the double equals an integer.
+- A set of integers on JavaScript, the `bigint` mode included (`integerSet()` of
+  `lower.ts`): `Set(a, b, …)` whose operands lower to the integer lane, `Union`
+  of such sets, and a local marked `Binding.integerSet`. The value is the list
+  that `lists.integerSet()` makes: a `sort.int` copy filtered of adjacent equal
+  elements, ascending as the interpreter's `Set`; `Union` joins its operands and
+  does the same, and `Set()` is the empty integer list. Only `Element` and
+  `NotElement` of a needle on the integer lane (a search for an equal element,
+  `lists.integerElement()`), `Length`, `ListFrom` and `Union` read it.
+  `ListFrom` is the only read of the order, and compiles only where the
+  interpreter lists the set in ascending order (`listedAscending()`): a `Set`,
+  or a `Union` of `Set`s of at most 100 operands in all. The interpreter holds a
+  larger `Union` as written and lists its elements in the order of its operands
+  (CE-3975), and a local that a loop writes can be one. A declaration of no
+  stated type whose value is a `Set` or a `Union` makes such a local when
+  `integerSetUses()` finds every later read of the name in one of those places
+  and every write an `Assign` of another set; a written local is a list local
+  written whole (`wholeLocal()`), which a loop carries, and `assign()` writes it
+  with `integerSet()` of the new value. `nameValue()` declines every other read
+  of the local. A real needle declines: the interpreter can hold it exactly
+  where the double equals an integer.
 - `Variance(L1, …)`, `PopulationVariance`, `StandardDeviation` and
   `PopulationStandardDeviation` read the elements and the scalars of `Mean` in
   two passes: the mean, as `Mean`, then, of the deviations `d` from it, the
@@ -4477,14 +4476,13 @@ when the host reuses the same inputs object.
 
 ## Effects
 
-Default JavaScript lowers a literal string `RuntimeError` in an
-`If` arm to `terminal.error`. Its result type is `never` in Epsil.
-The IR uses the integer lane for the join because the operation
-always throws. It is `may-fail`, so it stays inside the branch.
-Before optimization, lowering checks that only final conditionals
-forward this value and that every call of a function that can return
-it is itself a final result of the entry. A loop, a second helper
-or any computation that could read the error prevents this lowering.
+Default JavaScript lowers a literal string `RuntimeError` in an `If` arm to
+`terminal.error`. Its result type is `never` in Epsil. The IR uses the integer
+lane for the join because the operation always throws. It is `may-fail`, so it
+stays inside the branch. Before optimization, lowering checks that only final
+conditionals forward this value and that every call of a function that can
+return it is itself a final result of the entry. A loop, a second helper or any
+computation that could read the error prevents this lowering.
 
 A call of a function of the host (a definition with an `evaluate` function that
 is not of the library, `isHostDefinition()` of `lower.ts`) is the effectful
@@ -5332,50 +5330,50 @@ For a single function, `Pipe(x, f)` is the call that the interpreter evaluates
 function literal of one parameter (also Epsil's shorthand `x |> _ + 1`) or of a
 name (`x |> Sin`, a user function), the call that the static types select
 (`pipeFunctionCall()`; of a union, the call that every member selects):
-`Filter(x, f)` or `Map(f, x)` when `x` is a list and `f`
-takes one of its elements (`L |> _ > 2`, `L |> _ + 1`), and otherwise
-`Apply(f, x)` or `f(x)`, which maps over a list as above; it declines when the
-static types do not select one (a piped value typed `list<any>`); of a call that
-takes the topic as an implicit argument (`L |> Take(2)`, `L |> Map(g)`) the
-completed call of `pipeStageAsCall()`. A chain `Pipe(Pipe(x, f), g)` lowers the
-inner pipe as the topic. JavaScript also completes `Map(f, _)` for a unary
-literal without another placeholder (CE-3256). Other free slots decline. A list
-argument of a call of a function at a parameter where the call is lowered as a
-map (`listMapsAt()`, above) is mapped (`mapOver()`): the arguments are lowered
-once, in order, then a build over the length of the lists (on GLSL the list of
-its elements, as `Map`) calls the function with the element of each list at the
-index and with each scalar argument, so a draw in an argument runs once and a
-draw in the body once per element, in order: `h(x, List(2, 4, 8, 16))`,
-`Sum(f(L))`. The function is defined with its scalar parameters, so a call with
-a list and a call with a scalar, in either order, and calls with lists of two
-lengths call one function. The lists must be flat and have one length: equal
-stated lengths, or one run-time length value (`h(D, D)`); lists of two stated
-lengths (the interpreter gives `incompatible-dimensions`) decline. On
-JavaScript, outside the bigint and interval modes, lengths that are not proved
-equal (`h(D, G)`, `h(V, D)` of `V: list<real^3>`) are compared once before the
-build (`agreedLength()`, "Lists"), a `RangeError` where they differ; elsewhere
-they decline. So do a nested list (the interpreter maps to the leaves), a list
-of points at a scalar parameter, a function whose result is not a scalar or a
-point (a list of lists), and a list argument of a recursive call. An argument of
-such a call whose static type at the call settles no shape (`unknown`), beside a
-flat list that the call maps over, declines with `unsettled-shape`: the
-interpreter zips it with the list when it is a list and binds it whole
-otherwise. An occurrence that the engine narrows at the call (`t` at a `real`
-slot) is read by its narrowed type: a list passed to an untyped parameter of a
-function literal is a value outside the type that the body implies, and the
-result is unspecified (`docs/COMPILATION-MODEL.md`, "Fail closed"). A result
-that is a point makes the call a list of points: with
-`f := (p: tuple<number, number>) ↦ (p[1] + 1, p[2])` declared
-`(tuple<number, number>) -> tuple<number, number>`, `f(P)` is `[(2, 2), (4, 4)]`
-at `P = [(1, 2), (3, 4)]`, and so is a flat list mapped at a scalar parameter
-(`f((1, 2), L)` of `f := (p: tuple<real, real>, t: real) ↦ (p[1] + t, p[2])`).
-On GLSL a list of points of a constant length is written out (a `PointList` or a
-literal `List` of points, "Tuples"): `f` of it compiles when the result of `f`
-is a scalar, and a list of points as the result declines. A tuple argument for a
-scalar parameter declines (a tuple is atomic). A declared result `complex` of a
-real body is the body converted to the complex lane. A declared result `color`
-takes a body on the colour lane of any space, and a parameter `color` holds the
-colour of its argument, one function per space ("The colour lane").
+`Filter(x, f)` or `Map(f, x)` when `x` is a list and `f` takes one of its
+elements (`L |> _ > 2`, `L |> _ + 1`), and otherwise `Apply(f, x)` or `f(x)`,
+which maps over a list as above; it declines when the static types do not select
+one (a piped value typed `list<any>`); of a call that takes the topic as an
+implicit argument (`L |> Take(2)`, `L |> Map(g)`) the completed call of
+`pipeStageAsCall()`. A chain `Pipe(Pipe(x, f), g)` lowers the inner pipe as the
+topic. JavaScript also completes `Map(f, _)` for a unary literal without another
+placeholder (CE-3256). Other free slots decline. A list argument of a call of a
+function at a parameter where the call is lowered as a map (`listMapsAt()`,
+above) is mapped (`mapOver()`): the arguments are lowered once, in order, then a
+build over the length of the lists (on GLSL the list of its elements, as `Map`)
+calls the function with the element of each list at the index and with each
+scalar argument, so a draw in an argument runs once and a draw in the body once
+per element, in order: `h(x, List(2, 4, 8, 16))`, `Sum(f(L))`. The function is
+defined with its scalar parameters, so a call with a list and a call with a
+scalar, in either order, and calls with lists of two lengths call one function.
+The lists must be flat and have one length: equal stated lengths, or one
+run-time length value (`h(D, D)`); lists of two stated lengths (the interpreter
+gives `incompatible-dimensions`) decline. On JavaScript, outside the bigint and
+interval modes, lengths that are not proved equal (`h(D, G)`, `h(V, D)` of
+`V: list<real^3>`) are compared once before the build (`agreedLength()`,
+"Lists"), a `RangeError` where they differ; elsewhere they decline. So do a
+nested list (the interpreter maps to the leaves), a list of points at a scalar
+parameter, a function whose result is not a scalar or a point (a list of lists),
+and a list argument of a recursive call. An argument of such a call whose static
+type at the call settles no shape (`unknown`), beside a flat list that the call
+maps over, declines with `unsettled-shape`: the interpreter zips it with the
+list when it is a list and binds it whole otherwise. An occurrence that the
+engine narrows at the call (`t` at a `real` slot) is read by its narrowed type:
+a list passed to an untyped parameter of a function literal is a value outside
+the type that the body implies, and the result is unspecified
+(`docs/COMPILATION-MODEL.md`, "Fail closed"). A result that is a point makes the
+call a list of points: with `f := (p: tuple<number, number>) ↦ (p[1] + 1, p[2])`
+declared `(tuple<number, number>) -> tuple<number, number>`, `f(P)` is
+`[(2, 2), (4, 4)]` at `P = [(1, 2), (3, 4)]`, and so is a flat list mapped at a
+scalar parameter (`f((1, 2), L)` of
+`f := (p: tuple<real, real>, t: real) ↦ (p[1] + t, p[2])`). On GLSL a list of
+points of a constant length is written out (a `PointList` or a literal `List` of
+points, "Tuples"): `f` of it compiles when the result of `f` is a scalar, and a
+list of points as the result declines. A tuple argument for a scalar parameter
+declines (a tuple is atomic). A declared result `complex` of a real body is the
+body converted to the complex lane. A declared result `color` takes a body on
+the colour lane of any space, and a parameter `color` holds the colour of its
+argument, one function per space ("The colour lane").
 
 A parameter declared a list of reals or integers
 (`(list<integer>, integer) -> integer`) is a list: of a stated length, which the
@@ -6417,13 +6415,12 @@ a tuple, the discharges of `absent()`.
   can be a value of its element) is `construct()` (`recordConstructor()`). Both
   compile on JavaScript only.
 - **Returning a vector function.** Only the direct factory call at the
-  JavaScript entry can yield the `callable` lane. Its region binds the
-  vector length and vector to one JavaScript argument. The factory
-  copies flat vector captures before entering the region. Emission
-  builds an arrow function over those copies and local scalar values.
-  The optimizer treats the region as a callback that might never run.
-  The adapter omits asynchronous and batch methods and marks the
-  entry plan so a stored copy cannot load.
+  JavaScript entry can yield the `callable` lane. Its region binds the vector
+  length and vector to one JavaScript argument. The factory copies flat vector
+  captures before entering the region. Emission builds an arrow function over
+  those copies and local scalar values. The optimizer treats the region as a
+  callback that might never run. The adapter omits asynchronous and batch
+  methods and marks the entry plan so a stored copy cannot load.
 - **Function values given to the host** (CE-1911). On JavaScript, an argument of
   a call of a function of the host that is a function value is passed as an
   expression of the engine, which the call evaluates as the interpreter
@@ -6804,13 +6801,12 @@ Infinities are valid. Symbolic values and nonzero imaginary parts throw.
 effectful. Keeping the cell type `number` distinct from `real` preserves the
 storage layout and prevents swaps with machine arrays.
 
-For a list of fresh arrays of numbers or bounded machine integers,
-`rowList()` re-enters `value()` to bind the
-comprehension index in its own scope. Only that build can allocate a row. Check
-its yield and effect count before recording the table. The verifier accepts one
-outer axis. Neither a table nor a row alias is a general list operand. A row can
-be absent, so only a cell access can consume the alias. To copy the table, map
-`ListFrom` over it.
+For a list of fresh arrays of numbers or bounded machine integers, `rowList()`
+re-enters `value()` to bind the comprehension index in its own scope. Only that
+build can allocate a row. Check its yield and effect count before recording the
+table. The verifier accepts one outer axis. Neither a table nor a row alias is a
+general list operand. A row can be absent, so only a cell access can consume the
+alias. To copy the table, map `ListFrom` over it.
 
 `loopTest()` inlines a local nullary function at its single use as the test of
 the next while loop. The test reads the bindings of the defining block in an

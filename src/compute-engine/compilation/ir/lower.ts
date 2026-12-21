@@ -5363,7 +5363,10 @@ function lowerOnce(
     const x = scalar(e.op1);
     const s = integerSet(e.op2);
     if (type(x).lane !== 'integer' || tuples.has(x))
-      decline(e, `\`${e.operator}\` of other than an integer in a set of integers`);
+      decline(
+        e,
+        `\`${e.operator}\` of other than an integer in a set of integers`
+      );
     const v = lists.integerElement(e, s, x);
     return e.operator === 'NotElement' ? apply(e, 'Not', [v]) : v;
   };
@@ -5383,8 +5386,7 @@ function lowerOnce(
           (y.operator === 'Union' && y.ops.every(set))));
     // The operand of a read: such a set, or a value that does not read
     // the local.
-    const read = (y: Expression): boolean =>
-      set(y) || integerSetUses(y, name);
+    const read = (y: Expression): boolean => set(y) || integerSetUses(y, name);
     if (isSymbol(x)) return x.symbol !== name;
     if (isDictionary(x)) return x.values.every((v) => integerSetUses(v, name));
     if (!isFunction(x)) return true;

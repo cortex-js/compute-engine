@@ -709,11 +709,7 @@ function iroot(n: bigint, b: number): bigint {
  * exponent up to `log2(m)` is sufficient (and the redundant composite
  * exponents are cheap).
  */
-function isPowerOf(
-  m: bigint,
-  oddOnly: boolean,
-  deadline: Deadline
-): boolean {
+function isPowerOf(m: bigint, oddOnly: boolean, deadline: Deadline): boolean {
   const bits = bitLength(m);
   for (let b = oddOnly ? 3 : 2; b <= bits; b++) {
     if (oddOnly && b % 2 === 0) continue;

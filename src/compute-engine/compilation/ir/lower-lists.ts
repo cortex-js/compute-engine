@@ -4736,11 +4736,7 @@ export function listLowering(
     const s = endless(list);
     let v: V;
     if (h === 'Find')
-      v = endlessElement(
-        e,
-        s,
-        endlessIndex(e, endlessWhere(e, s), integer(0))
-      );
+      v = endlessElement(e, s, endlessIndex(e, endlessWhere(e, s), integer(0)));
     else if (h === 'IndexWhere') v = endlessPosition(e, s);
     else if (h === 'Any')
       v = endlessSearch(e, endlessWhere(e, s), integer(0))[0];
