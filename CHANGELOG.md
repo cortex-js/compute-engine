@@ -26,6 +26,8 @@
   returns either the solution vector or the singular column.
   `Diagonal` can read numeric table fields, so the determinant helper
   can use the upper triangular factor.
+  The same helpers can take fixed-size matrices. For a fixed row
+  count, a loop can read rows up to a helper’s constant result.
 
 - **JavaScript can compile sets of average ranks.** The statistics application's
   Mann-Whitney test can count tied ranks and gives U = 6.5 for its two samples.

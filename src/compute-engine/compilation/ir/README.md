@@ -2453,7 +2453,10 @@ For a numeric matrix with a fixed row count, JavaScript can use `elem` when a
 loop proves the index. `bindIndex()` records a positive integral end of a unit
 range starting at 1, the index value and the zero-based offset in the active
 frame. A read of that value can reuse the offset when the end fits the matrix. A
-range ending at 0 can descend and gives no such proof.
+range ending at 0 can descend and gives no such proof. For a bound
+such as `rows(A)`, `returned()` looks through one completed call with a
+single result. The proof uses a literal result of the specialized helper
+and leaves the call in place.
 
 After a loop, `scanInRange()` checks a counter starting at 1. The back edge must
 keep the old counter on a skip and otherwise add one. `testOnPass()` recovers

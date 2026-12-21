@@ -7,15 +7,15 @@
  * The value is the host's array of arrays, whose rows can have different
  * lengths. It is read by the element `At(At(g, i), j)`, NaN where an
  * index is out of range, and row by row by the readers of a list (#638); a
- * call passes it whole to a parameter of such a type. Every other read
+ * call passes it whole to a typed or untyped parameter. Every other read
  * declines. A user function whose result type is
  * such a list compiles when its body is a list of rank 2 of lengths that
  * the body settles (`Map` of a `Map` over `Range(1, n)` of a constant `n`).
  */
 
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { executeEpsil } from '../../../../src/epsil';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil.js';
 import type { Expression } from '../../../../src/compute-engine/global-types';
 
 type Grid = number[][];
@@ -162,8 +162,14 @@ describe('CE-1607: the element of a list of rows of different lengths', () => {
 
 describe('CE-1607: every other read declines', () => {
   const READ = 'other than in an element read';
-  test.each([['g + 1'], ['untyped(g)']])('%s', (body) => {
-    expect(declined(epsil(`(g: list<list<integer>>) => ${body}`))).toContain(
+  test('a bare parameter binds the table whole', () => {
+    const run = compiled(epsil('(g: list<list<integer>>) => untyped(g)'));
+    expect(run([[1], [2, 3]])).toBe(1);
+    expect(run([])).toBe(1);
+  });
+
+  test('g + 1', () => {
+    expect(declined(epsil('(g: list<list<integer>>) => g + 1'))).toContain(
       READ
     );
   });

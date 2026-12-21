@@ -484,6 +484,48 @@ function resize(A: matrix<real>, n: integer) {
     }
   });
 
+  test('a constant from a collection helper bounds only rows that fit', () => {
+    const ce = engine('matrix<real^2x3>');
+    ce.jit = 'off';
+    ce.declare('S', 'matrix<integer^3x2>');
+    const code = `
+function width(A: collection) { length(A[1]) }
+function count(A: collection) { length(A) }
+function spans(A, B) { [length(A[i]) for i in 1..count(B)] }`;
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    const inputs = { R: [[1, 2, 3], [4, 5, 6]], S: [[1, 2], [3, 4], [5, 6]] };
+    const widths = ce.box(['List', ['width', 'S'], ['width', 'R']]);
+    expect(compile(widths, options).run!(inputs)).toEqual([2, 3]);
+    expect(compile(ce.box(['spans', 'S', 'R']), options).run!(inputs)).toEqual([2, 2]);
+    expect(() => compile(ce.box(['spans', 'R', 'S']), options)).toThrow(
+      /an index that can be out of range/
+    );
+  });
+
+  test('fixed matrix arguments supply dimensions through the application helpers', () => {
+    const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
+    const code = app.match(
+      /^(?:rows|cols)\(A\) = .*|^type alias (?:LU|RREF) = record\{[^}]*\}|^function (?:luFactor|rref|cholesky|gaussJordanInverse)\([^]*?^}/gm
+    )!.join('\n');
+    const ce = engine('matrix<real^2x2>');
+    ce.jit = 'off';
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    for (const constantFold of [false, true]) {
+      const run = (name: string) =>
+        compile(ce.box([name, 'R']), { ...options, constantFold }).run!({
+          R: [[4, 2], [2, 5]],
+        });
+      expect(run('cholesky')).toEqual([[2, 0], [1, 2]]);
+      expect(run('rref')).toEqual({ R: [[1, 0], [0, 1]], pivots: [1, 2] });
+      expect(run('gaussJordanInverse')).toEqual([
+        [0.3125, -0.125], [-0.125, 0.25],
+      ]);
+      expect(run('luFactor')).toEqual({
+        L: [[1, 0], [0.5, 1]], U: [[4, 2], [0, 4]], perm: [1, 2], sign: 1,
+      });
+    }
+  });
+
   test('an open parameter distinguishes matrices from unequal rows in either order', () => {
     const ce = engine('matrix<real>');
     ce.jit = 'off';

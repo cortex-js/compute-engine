@@ -1888,7 +1888,9 @@ export function functionLowering(
       // A fixed matrix binds whole. Its lane and both dimensions enter
       // the function key, so a later call can have a different size.
       if (
-        (sig.untypedAt[i] || sig.declaredTypes[i] === 'any') &&
+        (sig.untypedAt[i] ||
+          sig.declaredTypes[i] === 'any' ||
+          sig.declaredTypes[i] === 'collection') &&
         t.shape.length === 2 &&
         (t.lane === 'integer' || t.lane === 'real') &&
         t.shape.every((n) => typeof n === 'number') &&

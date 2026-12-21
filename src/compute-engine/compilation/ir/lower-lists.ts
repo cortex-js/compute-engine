@@ -344,13 +344,22 @@ export function listLowering(
   // The bodies written out in the program: the elements of the builds on
   // GLSL (`over()`) and the terms of the sums (`writtenOut()`).
   let unrolled = 0;
+  /** Look through one completed single-result call for a fact about
+   *  its result. The call stays in place, including all its effects. */
+  const returned = (v: V): V => {
+    const call = b.producers.get(v);
+    if (call?.k !== 'call' || call.outs.at(-1) !== v) return v;
+    const f = b.functions.find((f) => f.name === call.fn);
+    return f?.results.length === 1 ? f.body.yields[0] : v;
+  };
+
   /** Bind the actual range value alongside the zero-based offset of
    *  this pass. A range ending at zero can descend, so its first value
    *  alone does not establish a positive index. */
   const bindIndex = (frame: Frame, name: string, s: Source, k: V, x: V) => {
     frame.names.set(name, { v: x, role: 'index' });
     if (s.unitEnd === undefined) return;
-    const last = cx.constant(s.unitEnd);
+    const last = cx.constant(returned(s.unitEnd));
     if (last !== undefined && Number.isSafeInteger(last) && last > 0)
       frame.range = { index: x, offset: k, last };
   };
@@ -2785,13 +2794,7 @@ export function listLowering(
   // integer sums before halving them so that even a half step survives.
   const halves = new Set<V>();
   const halfList = (l: V): boolean => {
-    const call = b.producers.get(l);
-    if (call?.k === 'call' && call.outs.at(-1) === l) {
-      const f = b.functions.find((f) => f.name === call.fn);
-      if (!f || f.results.length !== 1) return false;
-      l = f.body.yields[0];
-    }
-    const build = b.producers.get(l);
+    const build = b.producers.get(returned(l));
     if (build?.k !== 'region' || build.op !== 'build') return false;
     const x = build.regions[0].yields[0];
     const product = b.defs.get(x);
