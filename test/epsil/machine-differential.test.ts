@@ -1,0 +1,64 @@
+import { ComputeEngine, isFunction, isNumber, isString, isSymbol, type Expression } from '../../src/compute-engine.js';
+import { compileEpsil } from '../../src/epsil/compile-program.js';
+import { executeEpsil } from '../../src/epsil/execute-epsil.js';
+
+// Only project values for which the machine representation is known.
+// Preserve tuple identity even though Jest ignores non-enumerable markers.
+function reference(x: Expression): unknown {
+  if (isFunction(x) && (x.operator === 'List' || x.operator === 'Tuple'))
+    return [x.operator, ...x.ops.map(reference)];
+  if (isString(x)) return x.string;
+  if (isSymbol(x)) {
+    if (x.symbol === 'True' || x.symbol === 'False') return x.symbol === 'True';
+    if (x.symbol === 'Nothing') return null;
+  }
+  if (isNumber(x) && x.im === 0) return x.re;
+  throw Error('Unsupported reference value ' + x.toString());
+}
+
+function machine(x: unknown): unknown {
+  if (!Array.isArray(x)) return x;
+  const shape = '_tuple' in x ? 'Tuple' : '_array' in x ? 'Array' : 'List';
+  return [shape, ...x.map(machine)];
+}
+
+function compare(source: string) {
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const lines: string[] = [];
+  ce.effects = {
+    console: { log: (line) => void lines.push(line), readLine: () => undefined },
+  };
+  const result = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const expected = reference(result.value!);
+  const compiled = compileEpsil(source, { structured: true });
+  if (compiled.kind !== 'compiled') throw Error(compiled.message);
+  const actual: string[] = [];
+  const entry = compiled.program.link({ log: (line) => actual.push(line) });
+  for (let i = 0; i < 2; i++) {
+    actual.length = 0;
+    expect(machine(entry.run())).toStrictEqual(expected);
+    expect(actual).toEqual(lines);
+  }
+}
+
+describe('Structured execution against the interpreter', () => {
+  // Compare only final quotients with exact intermediates. Rounding before
+  // a branch is observable and has separate binary64 expectations.
+  test.each([
+    ...['+', '-', '*', '/'].map((op) =>
+      'let xs = [-4, 0, 7]\n[x ' + op + ' 3 for x in xs]'
+    ),
+    ...['1', '-1', '[3,1]', '1..2'].map((index) => '[3,5,7][' + index + ']'),
+    'type alias Distance = real\nfunction twice(n: Distance) -> Distance {2*n}\ntwice(4)',
+    'function f(x) { x+1 }\nmap(f,[1,2])',
+    'let xs=[1,2]\nlet ys=xs\nxs[1]=4\n[ys,xs]',
+    'let n=0\nfor x in [3,2,1] { n+=x\nprint(n) }\nn',
+    'match (1,2) { (x,y) => (y,x) }',
+    'withRandomSeed(7, randomChoice([1,2,3],4))',
+    'characters("abc") == characters("abc")',
+    'stringJoin(["one","two"],"-")',
+    '[1,2][8] ?? 5',
+  ])('%s', compare);
+});
