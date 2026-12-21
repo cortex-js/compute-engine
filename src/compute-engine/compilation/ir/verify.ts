@@ -185,6 +185,7 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
           'characterList',
           'boxedDictionary',
           'held',
+          'callable',
           'variant',
           'sum',
         ].includes(t.lane)
@@ -1135,7 +1136,15 @@ export function verify(p: Program, rows: readonly OperatorRow[]): void {
         const [r] = i.regions;
         if (r.params.length !== row.params.length)
           fail(`${i.op}: the parameters of its region`);
-        r.params.forEach((v, k) => sub(v, scalarType(row.params[k]), i.op));
+        r.params.forEach((v, k) =>
+          sub(
+            v,
+            i.op === 'callable' && k === 1
+              ? { lane: 'real', shape: [{ v: r.params[0] }] }
+              : scalarType(row.params[k]),
+            i.op
+          )
+        );
         const expected =
           row.results(i.args, r.yields.map(type), i.outs, r.yields) ??
           fail(`${i.op}: its yields`);

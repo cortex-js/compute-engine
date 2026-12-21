@@ -3,7 +3,7 @@ import { compile } from '../../../../src/compile.js';
 import { ComputeEngine } from '../../../../src/compute-engine.js';
 import { executeEpsil } from '../../../../src/epsil.js';
 
-describe.each([{}, { constantFold: false }, { passes: false }])(
+describe.each([{}, { constantFold: false }, { cse: false }])(
   'numeric approximation of a real vector %j',
   (passes) => {
     const ce = new ComputeEngine();

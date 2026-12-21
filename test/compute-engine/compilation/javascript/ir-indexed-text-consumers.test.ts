@@ -17,7 +17,7 @@ const source = [
   fragment('compression-codecs', 'function bwt(s:', '/// Inverse BWT'),
 ].join('\n');
 
-describe.each([{}, { constantFold: false }, { passes: false }])(
+describe.each([{}, { constantFold: false }, { cse: false }])(
   'indexed strings %j',
   (passes) => {
     const ce = new ComputeEngine();

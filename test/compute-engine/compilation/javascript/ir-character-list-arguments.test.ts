@@ -13,7 +13,7 @@ const chemistry = [
   ),
 ].join('\n');
 
-describe.each([{}, { constantFold: false }, { passes: false }])(
+describe.each([{}, { constantFold: false }, { cse: false }])(
   'character list searches %j',
   (passes) => {
     const ce = new ComputeEngine();

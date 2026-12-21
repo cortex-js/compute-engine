@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### New Features
+
+- **JavaScript can return a fitted vector function.** A direct call to a
+  factory such as `standardScaler` or `minMaxScaler` can return a native
+  function from `run()`. Each call keeps its own numeric values. These
+  functions run locally and cannot be loaded from stored code.
+
 ### Behavior Changes
 
 - Default JavaScript compilation now accepts the Householder QR and

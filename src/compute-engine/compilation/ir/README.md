@@ -6308,6 +6308,14 @@ a tuple, the discharges of `absent()`.
   arm (`V2(x, y)`, `rawPayloadCall()`: one operand per element, each of which
   can be a value of its element) is `construct()` (`recordConstructor()`). Both
   compile on JavaScript only.
+- **Returning a vector function.** Only the direct factory call at the
+  JavaScript entry can yield the `callable` lane. Its region binds the
+  vector length and vector to one JavaScript argument. The factory
+  copies flat vector captures before entering the region. Emission
+  builds an arrow function over those copies and local scalar values.
+  The optimizer treats the region as a callback that might never run.
+  The adapter omits asynchronous and batch methods and marks the
+  entry plan so a stored copy cannot load.
 - **Function values given to the host** (CE-1911). On JavaScript, an argument of
   a call of a function of the host that is a function value is passed as an
   expression of the engine, which the call evaluates as the interpreter

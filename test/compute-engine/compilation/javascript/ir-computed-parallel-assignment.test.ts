@@ -28,7 +28,7 @@ const scan = chemistry + `
   }
 `;
 
-describe.each([{}, { constantFold: false }, { passes: false }])(
+describe.each([{}, { constantFold: false }, { cse: false }])(
   'computed tuple assignments %j',
   (passes) => {
     let ce: ComputeEngine;

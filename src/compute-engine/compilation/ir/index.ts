@@ -164,6 +164,7 @@ export const TARGETS: Readonly<Record<Target, Profile>> = deepFreeze({
       'boxedDictionary',
       'sum',
       'held',
+      'callable',
       'variant',
     ],
     rank: Infinity,

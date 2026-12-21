@@ -1845,7 +1845,8 @@ const invariants = (
 /** The regions whose body the runtime calls as a function, any number of
  *  times and possibly never: the integrand of `integrate` and of
  *  `integrate.trig`, the stencil of `derivative`, the comparison of
- *  `sortby`. Only a pure instruction moves out of them (`invariants`): it
+ *  `sortby`, the body of a returned `callable`. Only a pure instruction
+ *  moves out of them (`invariants`): it
  *  is computed once, also where the body runs no time, which a pure
  *  instruction allows. */
 const CALLBACK_REGIONS = new Set([
@@ -1853,6 +1854,7 @@ const CALLBACK_REGIONS = new Set([
   'integrate.trig',
   'derivative',
   'sortby',
+  'callable',
 ]);
 
 /** One backward pass per region: an instruction is kept when one of its
@@ -3189,6 +3191,8 @@ const forward = (
     const readers = only(i.outs[0]) ?? [];
     const [read] = readers;
     // A view read several times: each read is one read of the other list.
+    // A returned function can run after the caller has mutated that
+    // other list. Its capture must keep the original snapshot.
     if (
       !fails &&
       !staticOnly &&
@@ -3203,7 +3207,8 @@ const forward = (
           !between(s, site).some(
             (x) =>
               (x.k === 'loop' && x.parallel) ||
-              (x.k === 'region' && x.op === 'parallel.build')
+              (x.k === 'region' &&
+                (x.op === 'parallel.build' || x.op === 'callable'))
           )
       )
     ) {

@@ -3705,6 +3705,9 @@ function lowerOnce(
     });
   };
 
+  // Only the final literal of a factory called directly at the entry
+  // can leave the program as a JavaScript function.
+  let returnedVector: Fn | undefined;
   // The call of a local function that `loopTest()` runs in place, as the test
   // of its loop.
   const localCalls = new WeakMap<
@@ -3807,6 +3810,21 @@ function lowerOnce(
     }
     if (user !== undefined || fns.recursive(e)) {
       if (user !== undefined) reachBody(user.literal.ops[0]);
+      if (
+        user &&
+        javascript &&
+        wholeProgram(e) &&
+        (options.mode ?? 'strict') === 'strict'
+      ) {
+        const body = user.literal.ops[0];
+        if (
+          isFunction(body, 'Block') &&
+          body.ops.slice(0, -1).every((s) => isFunction(s, 'Declare'))
+        ) {
+          const last = body.ops.at(-1);
+          if (isFunction(last, 'Function')) returnedVector = last;
+        }
+      }
       // A direct JavaScript call on a live object can run for its
       // effects. As for a root function literal, define() checks the
       // procedure body and returns NaN for Nothing. No enclosing
@@ -3834,6 +3852,8 @@ function lowerOnce(
         !want,
         entryResult
       );
+      if (type(v).lane === 'callable' && !wholeProgram(e))
+        decline(e, 'a returned function used inside the program');
       return nothing && !want ? undefined : v;
     }
     // A host's handler (of a library head, or of a host operator): its
@@ -5061,6 +5081,7 @@ function lowerOnce(
       case 'Declare':
         decline(e, '`Declare` outside a block');
       case 'Function':
+        if (e === returnedVector) return vectorFunction(e);
         decline(
           e,
           'a function value that is not the program or the literal of a `Map`, a `Filter` or an `Apply`'
@@ -8907,6 +8928,81 @@ function lowerOnce(
       rowWidths.set(v, b.op('rows.width', [v], scalarType('integer')));
     changed.forEach((x, j) => (x.v = joined[j]));
     return result;
+  };
+
+  /** Return a unary vector function only at the JavaScript boundary.
+   * The body can read its parameter and immutable numeric values computed
+   * in this invocation. No engine lookup or write can escape the call. */
+  const vectorFunction = (e: Fn): V => {
+    const [body, p] = e.ops;
+    const name = p && parameterName(p);
+    if (
+      e.nops !== 2 ||
+      !name ||
+      !isFunction(p, 'Typed') ||
+      !isString(p.op2) ||
+      p.op2.string !== 'list<real>'
+    )
+      decline(e, 'a returned function without a single real vector parameter');
+    const expr = isFunction(body, 'Block') && body.nops === 1 ? body.op1 : body;
+    const captured = new Map<string, V>();
+    const arithmetic = (x: Expression): boolean => {
+      if (isNumber(x)) return true;
+      if (isSymbol(x)) {
+        if (x.symbol === name) return true;
+        const local = frames.at(-1)!.names.get(x.symbol);
+        if (!local) return false;
+        captured.set(x.symbol, local.v);
+        const t = type(local.v);
+        return (
+          isSubLane(t.lane, 'real') &&
+          t.shape.length <= 1 &&
+          !t.mayMiss &&
+          !t.opaque &&
+          !tuples.has(local.v)
+        );
+      }
+      return (
+        isFunction(x) &&
+        isLibrary(x) &&
+        ['Add', 'Negate', 'Multiply', 'Divide'].includes(x.operator) &&
+        x.ops.every(arithmetic)
+      );
+    };
+    if (!isFunction(expr) || !arithmetic(expr))
+      decline(e, 'a returned function outside local vector arithmetic');
+    // A list local can alias an array supplied by the caller. Snapshot
+    // its elements once, before the caller can mutate the input.
+    for (const [key, v] of captured) {
+      if (type(v).shape.length === 0) continue;
+      const xs = lists.listSource(v);
+      captured.set(key, lists.built(e, xs.length, xs.at));
+    }
+    const n = b.newValue(scalarType('integer'));
+    const row = b.newValue({ lane: 'real', shape: [{ v: n }] });
+    return region(
+      'callable',
+      [],
+      [n, row],
+      () =>
+        withFrame(true, (frame) => {
+          for (const [key, v] of captured)
+            frame.names.set(key, { v, role: 'constant' });
+          frame.names.set(name, { v: row, role: 'index' });
+          const y = value(expr)!;
+          const t = type(y);
+          if (
+            !isSubLane(t.lane, 'real') ||
+            t.shape.length !== 1 ||
+            t.mayMiss ||
+            t.opaque ||
+            tuples.has(y)
+          )
+            decline(e, 'a returned function without a real vector result');
+          return [y];
+        }),
+      e
+    )[0];
   };
 
   /** The region instruction of the row `op`, of the operands `args` and the

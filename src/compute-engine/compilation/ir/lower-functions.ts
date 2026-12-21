@@ -3665,6 +3665,13 @@ export function functionLowering(
               literal,
               'a body outside its declared list of alternatives'
             );
+        } else if (t.lane === 'callable') {
+          if (
+            !sig.inferredResult ||
+            typeof r !== 'object' ||
+            r.kind !== 'signature'
+          )
+            decline(literal, 'a returned function with a stated result type');
         } else if (javascript && record && r && objectReference(r)) {
           if (t.object?.key !== recordKey(r))
             decline(literal, 'an object result of a different type');

@@ -12,7 +12,7 @@ const decoder = source.slice(
   source.indexOf('// RFC 1951, 3.2.2: lengths')
 );
 
-describe.each([{}, { constantFold: false }, { passes: false }])(
+describe.each([{}, { constantFold: false }, { cse: false }])(
   'dictionary comprehensions over keys %j',
   (passes) => {
     const options = { fallback: false, ...passes };

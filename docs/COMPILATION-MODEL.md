@@ -5107,6 +5107,18 @@ reason names the option `references` for a local of the lane `real`,
 `integer`, `boolean` or `color`, a point, or a list of numbers or of
 points, and the type otherwise.
 
+A direct factory call in default JavaScript mode can return a native
+function from `run()`. The factory has an inferred result and a block of
+declarations ending in a literal with one `list<real>` parameter. The
+literal computes a real vector using addition, negation, multiplication
+and division of the parameter, numbers and local numeric scalars or
+vectors. Captured vectors are copied when the factory runs. Each call
+to the returned function accepts a JavaScript array. Combining vectors
+of unequal lengths throws an incompatible-dimensions error. The caller treats
+its result as read-only. Writes and reads of live engine variables in
+the literal decline. This result is local to a synchronous call. It
+has no batch or worker interface and a stored copy cannot be loaded.
+
 Every other function value declines, with a reason that names the form:
 
 - a partial application or a curried call: `Apply(Apply(f, 1), u)`;

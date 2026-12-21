@@ -9,7 +9,7 @@ function definition(file: string, name: string) {
   return s.slice(start, s.indexOf('\n}', start) + 2);
 }
 
-describe.each([{}, { constantFold: false }, { passes: false }])(
+describe.each([{}, { constantFold: false }, { cse: false }])(
   'optional entry results %j',
   (passes) => {
     const ce = new ComputeEngine();

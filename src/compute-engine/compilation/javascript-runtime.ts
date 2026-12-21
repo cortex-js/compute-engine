@@ -3295,6 +3295,8 @@ function restoreEntryPlan(stored: StoredEntryPlan): EntryPlan {
   // The arrays of the engine that the code reads or writes are given by the
   // `run()` that compiled it, with the store epoch and the state event of
   // its stores.
+  if (stored.callable)
+    throw new Error('A returned function requires local execution with run().');
   if (stored.arrays === true)
     throw new Error(
       'The stored code reads or writes a mutable array of the engine (`array<T>`): it cannot be loaded. Run it with the `run()` of the compilation result.'

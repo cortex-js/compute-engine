@@ -1346,6 +1346,18 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
         ? [{ lane: R, shape: [] }]
         : undefined,
   },
+  // A local JavaScript callable. Its two parameters are the length
+  // and the vector supplied together by the caller.
+  {
+    op: 'callable',
+    effect: 'may-fail',
+    args: [],
+    params: [I, R],
+    results: (_, ys) =>
+      ys.length === 1 && ys[0].shape.length === 1 && widensTo(ys[0].lane, R)
+        ? [{ lane: 'callable', shape: [] }]
+        : undefined,
+  },
   // The indices from 0 to `n - 1` sorted by the comparison that the region
   // yields (-1, 0 or 1) for the indices of its two parameters: the
   // interpreter's `Array.prototype.sort` of `Sort(L, (a, b) ↦ …)`.

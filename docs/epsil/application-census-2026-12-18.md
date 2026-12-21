@@ -2699,3 +2699,42 @@ totals measure calls. They do not include opt-in whole-program results.
   `secant`. For `golden`, the interpreter gave 2.249999999976744 and the
   trial gave 2.250000020007639. That exceeds the census tolerance.
   The trial was discarded and neither result is counted.
+
+## Native JavaScript vector functions, December 21
+
+A direct factory call can now return a local function of one real
+vector. The factory copies captured vectors once. Forwarding a build
+through the returned function had undone that copy when the function
+read a capture twice. In a regression test, changing the caller's
+second element from 4 to 100 left the second result at 32 after the
+fix. The prototype had given 800. Mutable captures and stored or worker
+execution remain outside this calling convention.
+
+At `0527eb2c7` and with this change, three children under the box lock
+ran the same 26 program sources as the December 20 pair. The 791
+selections agreed on ordinals, hashes, signatures and edges. Only
+chemistry's `channel` count varied (1,894 and 1,817). Logs matched.
+Each side passed 1,595 checks in each of automatic and interpreted
+execution. All 26 default whole programs still declined.
+
+Closed declines fell from 359 to 357 of 735 calls and typed compilation
+rose from 150 to 152. The general comparison has no representation of
+a closure, so its uncompared count rose to 71, including 51 live calls.
+Ordinary matches stayed at 300. The same four throws and three
+differences remained. We separately applied the returned functions
+to every training row, with no fallback or free symbols.
+
+| Factory | Calls | Distinct inputs | Rows per execution mode |
+| --- | ---: | ---: | ---: |
+| `standardScaler` | 36 | 6 | 1,044 |
+| `minMaxScaler` | 1 | 1 | 24 |
+
+All 1,068 rows agreed with interpreter application in closed and typed
+execution, with folding on and off. These are two gains in each count.
+Since `fc425286f`, closed declines fell by 27, including 15 from these
+eight changes, and typed compilations rose by 12. The selected graph
+has 160 edges, 122 callers, 98 callees and 235 leaves. Across all
+invocations the counts are 185, 126, 110 and 231. Of 192 diagnostic
+suffixes, 34 span programs. `kde` lacks a stated vector parameter,
+`counted` writes a counter, `multiplicative` captures another function
+and `orthogonal` stores a callback inside a record.

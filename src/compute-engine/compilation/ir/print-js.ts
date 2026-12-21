@@ -801,6 +801,10 @@ export const JS: Syntax = deepFreeze({
         `}, ${JSON.stringify(trig)}, [${values.join(', ')}], ${a}, ${b});`,
       ],
     }),
+    'callable': ({ outs: [out], params: [n, row] }) => ({
+      open: [`const ${out} = (${row}) => {`, `  const ${n} = ${row}.length;`],
+      close: ([y]) => [`  return ${y};`, '};'],
+    }),
     // The indices sorted by a comparison, as the interpreter sorts them.
     'sortby': ({ outs: [out], args: [n], params: [i, j] }) => ({
       open: [
