@@ -81,6 +81,7 @@ import {
   buildCaseClosure,
   getMatchPlan,
 } from '../compute-engine/boxed-expression/match-dispatch.js';
+import { collectCaptures } from '../compute-engine/boxed-expression/pattern-utils.js';
 import {
   matchCaseNarrowing,
   withNarrowing,
@@ -2006,11 +2007,13 @@ function canonicalizationDiagnostics(
           }
         }
       }
-      // An `if` whose condition calls a function that nothing defines.
+      // An `if`, a guard of a `match` case or a predicate of a `Rule` whose
+      // condition calls a function that nothing defines.
       diagnostics.push(
         ...undecidedConditionDiagnostics(
           ce,
           [...caseRoots, ...caseClosures.map(({ closure }) => closure)],
+          byCase,
           new Set(defSites.keys()),
           statementRange(statement, source)
         )
@@ -5938,8 +5941,10 @@ function matchCaseClosures(
 /**
  * The `undecided-condition` warnings of the boxed trees `roots`: the
  * condition of an `If` (an `if` statement, `a if c else b`, or the `If`
- * that a `while` loop lowers to), or an operand of `&&`, `||` or `!` in it,
- * is a call of a name that has no definition. Such a call stays an inert
+ * that a `while` loop lowers to), the guard of a `match` case (its closure in
+ * `caseClosures`), or the value of a predicate of a `Rule` written as a
+ * function literal, or an operand of `&&`, `||` or `!` in it, is a call of a
+ * name that has no definition. Such a call stays an inert
  * application, so when it is read the condition is neither true nor false
  * and stays unevaluated: `isInteger(x)`, where the library has no
  * `isInteger`. An `&&` with a literal `false` operand, or an `||` with a
@@ -5954,6 +5959,7 @@ function matchCaseClosures(
 function undecidedConditionDiagnostics(
   ce: ComputeEngine,
   roots: readonly ReturnType<ComputeEngine['box']>[],
+  caseClosures: CaseClosures,
   programNames: ReadonlySet<string>,
   fallback: [number, number]
 ): ParsingDiagnostic[] {
@@ -5961,7 +5967,12 @@ function undecidedConditionDiagnostics(
   const result: ParsingDiagnostic[] = [];
   const reported = new Set<string>();
   const visited = new Set<Boxed>();
-  const check = (cond: Boxed): void => {
+  type Scope = Parameters<ComputeEngine['_inScope']>[0];
+  const check = (
+    cond: Boxed,
+    scope: Scope,
+    bound: ReadonlySet<string> = new Set()
+  ): void => {
     if (!isFunction(cond)) return;
     const name = cond.operator;
     if (name === 'And' || name === 'Or' || name === 'Not') {
@@ -5970,14 +5981,15 @@ function undecidedConditionDiagnostics(
       const decisive = name === 'And' ? 'False' : 'True';
       if (name !== 'Not' && cond.ops.some((op) => isSymbol(op, decisive)))
         return;
-      for (const op of cond.ops) check(op);
+      for (const op of cond.ops) check(op, scope, bound);
       return;
     }
     if (
       cond.operatorDefinition !== undefined ||
       cond.valueDefinition !== undefined ||
       programNames.has(name) ||
-      ce.lookupDefinition(name) !== undefined ||
+      bound.has(name) ||
+      ce._inScope(scope, () => ce.lookupDefinition(name)) !== undefined ||
       ce.operatorInfo(name) !== undefined ||
       ce._typeResolver.resolve(name) !== undefined
     )
@@ -5995,17 +6007,146 @@ function undecidedConditionDiagnostics(
       range: [range[0], range[1], range[0]],
     });
   };
-  const visit = (node: Boxed): void => {
-    if (visited.has(node) || !node.isCanonical) return;
-    visited.add(node);
-    const ops = (node as { ops?: readonly Boxed[] }).ops;
-    if (node.operator === 'If' && ops !== undefined && ops.length > 0)
-      check(ops[0]);
-    const values = (node as { values?: readonly Boxed[] }).values;
-    if (Array.isArray(values)) for (const value of values) visit(value);
-    if (ops !== undefined) for (const op of ops) visit(op);
+  // The value of the body of a function literal: the last statement of a
+  // `Block`.
+  const valueOf = (body: Boxed): Boxed => {
+    while (isFunction(body, 'Block') && body.ops.length > 0)
+      body = body.ops[body.ops.length - 1];
+    return body;
   };
-  for (const root of roots) visit(root);
+  const guardClosures = new Set<Boxed>();
+  for (const { guard } of caseClosures.values())
+    if (guard !== undefined) guardClosures.add(guard);
+  // The predicate of a `Rule`, written as a function literal: `Rule` holds
+  // its operands, and so do `ReplaceAll` and other operators that take a
+  // rule, so a rule and its predicate are raw. The walk goes through the raw
+  // nodes to find them (`visitRaw`), and checks the value of each predicate
+  // and the `if`s of its body. A raw name has no binding, so a name is
+  // looked up in `scope`, the lexical scope of the nearest canonical node,
+  // and `bound` holds the parameters of the raw function literals around
+  // the node.
+  // The names that `node` binds in its operands, added to `bound`: the
+  // parameters of a function literal, or the captures of a `match` case.
+  const withParams = (
+    node: Boxed,
+    bound: ReadonlySet<string>
+  ): ReadonlySet<string> => {
+    let params: string[];
+    if (isFunction(node, 'MatchCase') && node.ops.length > 0) {
+      params = collectCaptures(node.ops[0]).map((c) => c.name);
+    } else if (isFunction(node, 'Function')) {
+      // The names of a parameter: `x`, `x: type` (`Typed`), `x = 1`
+      // (`Optional`), or a destructuring pattern `(p, q)`.
+      const namesOf = (param: Boxed): string[] => {
+        if (isSymbol(param)) return [param.symbol];
+        if (!isFunction(param)) return [];
+        if (param.operator === 'Typed' || param.operator === 'Optional')
+          return param.ops.length > 0 ? namesOf(param.ops[0]) : [];
+        return param.ops.flatMap(namesOf);
+      };
+      params = node.ops.slice(1).flatMap(namesOf);
+    } else return bound;
+    return params.every((p) => bound.has(p))
+      ? bound
+      : new Set([...bound, ...params]);
+  };
+  // The operands of a raw rule: `Rule(…)`, or `std::Rule(…)`, which stays
+  // `Apply(Module(Rule), …)` in a raw operand.
+  const ruleOperands = (node: Boxed): readonly Boxed[] | undefined => {
+    if (isFunction(node, 'Rule')) return node.ops;
+    if (
+      isFunction(node, 'Apply') &&
+      node.ops.length > 0 &&
+      isFunction(node.ops[0], 'Module') &&
+      node.ops[0].ops.length === 1 &&
+      isSymbol(node.ops[0].ops[0], 'Rule')
+    )
+      return node.ops.slice(1);
+    return undefined;
+  };
+  const checkRule = (
+    rule: Boxed,
+    scope: Scope,
+    bound: ReadonlySet<string>
+  ): void => {
+    const ops = ruleOperands(rule);
+    if (ops === undefined || ops.length < 3) return;
+    const predicate = ops[2];
+    if (!isFunction(predicate, 'Function') || predicate.ops.length === 0)
+      return;
+    const inner = withParams(predicate, bound);
+    check(valueOf(predicate.ops[0]), scope, inner);
+    checkConditions(predicate.ops[0], scope, inner);
+  };
+  // The conditions of the `if`s and the guards of the `match` cases of the
+  // raw body of a predicate. A nested rule is left to `visitRaw`: its
+  // pattern is not evaluated.
+  const checkConditions = (
+    node: Boxed,
+    scope: Scope,
+    bound: ReadonlySet<string>
+  ): void => {
+    if (!isFunction(node) || node.operator === 'Hold') return;
+    if (ruleOperands(node) !== undefined) return;
+    const inner = withParams(node, bound);
+    if (node.operator === 'MatchCase') {
+      // `MatchCase(pattern, guard, body)` or `MatchCase(pattern, body)`.
+      if (node.ops.length > 2) check(valueOf(node.ops[1]), scope, inner);
+      for (const op of node.ops.slice(1)) checkConditions(op, scope, inner);
+      return;
+    }
+    if (node.operator === 'If' && node.ops.length > 0)
+      check(node.ops[0], scope, bound);
+    for (const op of node.ops) checkConditions(op, scope, inner);
+  };
+  // A held expression is not evaluated where it is written.
+  const visitRaw = (
+    node: Boxed,
+    scope: Scope,
+    bound: ReadonlySet<string>
+  ): void => {
+    if (!isFunction(node) || node.operator === 'Hold') return;
+    checkRule(node, scope, bound);
+    const inner = withParams(node, bound);
+    for (const op of node.ops) visitRaw(op, scope, inner);
+  };
+  // `bound` holds the parameters of the canonical function literals around
+  // `node`: a capture of a `match` case is a parameter of its closure, and
+  // the scope of a raw node below the closure does not always define it.
+  const visit = (
+    node: Boxed,
+    scope: Scope,
+    bound: ReadonlySet<string>
+  ): void => {
+    if (visited.has(node)) return;
+    visited.add(node);
+    if (!node.isCanonical) {
+      visitRaw(node, scope, bound);
+      return;
+    }
+    // The raw cases of a `match` are read through their closures
+    // (`caseClosures`), which bind the captures.
+    if (node.operator === 'Hold' || node.operator === 'MatchCase') return;
+    const ops = (node as { ops?: readonly Boxed[] }).ops;
+    const inner = node.localScope ?? scope;
+    bound = withParams(node, bound);
+    if (node.operator === 'If' && ops !== undefined && ops.length > 0)
+      check(ops[0], scope);
+    // The closure of the guard of a `match` case: its body is the guard.
+    if (
+      guardClosures.has(node) &&
+      node.operator === 'Function' &&
+      ops !== undefined &&
+      ops.length > 0
+    )
+      check(valueOf(ops[0]), inner);
+    checkRule(node, scope, bound);
+    const values = (node as { values?: readonly Boxed[] }).values;
+    if (Array.isArray(values))
+      for (const value of values) visit(value, inner, bound);
+    if (ops !== undefined) for (const op of ops) visit(op, inner, bound);
+  };
+  for (const root of roots) visit(root, undefined, new Set());
   return result;
 }
 

@@ -1314,9 +1314,8 @@ function* executeEpsilSteps(
   // Names already surfaced as `unknown-function` — one diagnostic per unknown
   // name per program run, not per occurrence.
   const reportedUnknowns = new Set<string>();
-  // A name that the static pass reported in the condition of an `if` or a
-  // `while` (`undecided-condition`, with its suggestion) is not reported
-  // again.
+  // A name that the static pass reported in a condition
+  // (`undecided-condition`, with its suggestion) is not reported again.
   for (const d of diagnostics)
     if (d.message[0] === 'undecided-condition')
       reportedUnknowns.add(String(d.message[1]));

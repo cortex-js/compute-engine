@@ -298,6 +298,8 @@ Remove the first value (`let s = n * n`), or read the name where it was meant. T
 
 The condition of an `if` or a `while` calls a function that the library, the host and the program do not define: `g(x) = "{x}" if isInteger(x) else "{N(x)}"`, where the library has no `isInteger`. A call of an unknown function is not an error: it stays as written, as a symbolic value. So the condition is neither `true` nor `false` and stays unevaluated: `g(2)` gives `If(isInteger(2), …)`.
 
+The same holds for the guard of a `match` case (`a^q if isInteger(q) => …`) and for the predicate of a rule (`Rule(_x^_n, _x, (x, n) => isInteger(n))`): a case or a rule applies only when its test is `true`, so this case is never selected and this rule never replaces anything.
+
 Call a function that exists (`epsil doc <keyword>` searches the library), or define the function in the program. To test the type of a value, write `x is integer`. It is a warning: the program still runs.
 
 ## `undecided-predicate`

@@ -26,6 +26,14 @@
 
 ### Resolved Issues
 
+- **Epsil warns when the guard of a `match` case, or the predicate of a
+  `Rule`, calls a function that does not exist.** In
+  `a^q if isInteger(q) => …` and in `Rule(_x^_n, _x, (x, n) => isInteger(n))`
+  the library has no `isInteger`, so the test is never `true`: the case is
+  never selected and the rule never replaces anything. `epsil check` and the
+  run now give the warning `undecided-condition` there, as for the condition
+  of an `if`, with the close library name when there is one.
+
 - **A parameter or a variable declared `value` accepts a value of a nominal
   type.** After `type meters = real`, `function g(x: value) { x }` gives
   `meters(3)` for `g(meters(3))`, and `let x: value = meters(3)` stores it; they
