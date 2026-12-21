@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.231.2 _2026-12-21_
+
 ### New Features
 
 - **JavaScript compiles more readers of a range with no end.**
