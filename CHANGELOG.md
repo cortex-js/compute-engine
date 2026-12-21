@@ -230,6 +230,17 @@
 
 ### Resolved Issues
 
+- **A sum whose float terms cancel no longer ends with `+ 0`** (CE-3738). The
+  determinant of `[[-0.4 sin(a) - 0.3 sin(a + b), -0.3 sin(a + b)],
+  [0.4 cos(a) + 0.3 cos(a + b), 0.3 cos(a + b)]]` was
+  `0.12 sin(a + b) cos(a) - 0.12 sin(a) cos(a + b) + 0`, also after
+  `simplify`; the `+ 0` is now left out. The float `0` of like terms that
+  cancel is left out when another term of the sum has a float coefficient.
+  Beside exact terms only it stays (`0.5x - 0.5x + y` is `y + 0.0`), and
+  beside a number or a constant it is added to it: `0.5x - 0.5x + 1` is `1.0`
+  and `0.5x - 0.5x + 2π` is `6.283…`, where `evaluate()` gave the sums
+  `0.0 + 1` and `0.0 + 2π`.
+
 - **A function that a bound of an integral calls reads a global variable with
   the name of an integration variable** (CE-3657). With `x := 5` and
   `g := t ↦ x`,

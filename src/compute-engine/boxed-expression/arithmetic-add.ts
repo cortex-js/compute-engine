@@ -1585,6 +1585,10 @@ export class Terms {
 
     const rest: Expression[] = [];
     const numericValues: NumericValue[] = [];
+    // The float `0` of like terms that cancel, and whether a term kept in
+    // the sum has a float coefficient: see `asExpression()`.
+    let cancelledFloat: NumericValue | undefined;
+    let floatTermKept = false;
 
     // Gather all the numericValues and the rest
     for (const { coef, term } of terms) {
@@ -1605,16 +1609,18 @@ export class Terms {
         if (sum.isZero) {
           const list = zeroTimesList(ce, sum, term);
           if (list !== undefined) rest.push(list);
-          else if (!exactCoef) numericValues.push(sum);
+          else if (!exactCoef) cancelledFloat ??= sum;
           continue;
         }
 
+        if (!exactCoef) floatTermKept = true;
         const termN = termsAreNumeric ? term : term.N();
         if (sum.eq(1, ce.precision) && exactCoef) rest.push(termN);
         else if (sum.eq(-1, ce.precision) && exactCoef) rest.push(termN.neg());
         else rest.push(termN.mul(ce.expr(sum)));
       }
     }
+    if (cancelledFloat && !floatTermKept) numericValues.push(cancelledFloat);
 
     const sum = nvSumN(ce, numericValues);
     if (!sum.isZero || numericValues.some((x) => !x.isExact)) {
@@ -1631,65 +1637,97 @@ export class Terms {
 
     if (terms.length === 0) return ce.Zero;
 
-    return canonicalAdd(
-      ce,
-      terms.map(({ coef, term, original }) => {
-        // Add the coefficients
-        if (coef.length === 0) return term;
+    // Like terms whose float coefficients cancel (`0.5x - 0.5x`) give the
+    // float `0`, which keeps a sum of exact terms numeric: `0.5x - 0.5x + y`
+    // is `y + 0.0`. When another term of the sum has a float coefficient,
+    // the sum is numeric without it, and the float `0` is left out:
+    // `0.5x - 0.5x + 0.3y` is `0.3y`, not `0.3y + 0.0`.
+    const cancelledFloats = new Set<Expression>();
+    let floatTermKept = false;
 
-        const coefs = nvSum(ce, coef);
-        if (coefs.length === 0) return term;
-        if (coefs.length > 1) {
-          const coefSum = canonicalAdd(
-            ce,
-            coefs.map((x) => ce.expr(x))
-          );
-          if (term.isSame(1)) return coefSum;
-          // Two numbers are ordered by the canonical product, by their
-          // radicals: `2√1009·√1013`
-          if (isNumber(term))
-            return libraryFunction(ce, 'Multiply', [coefSum, term]);
-          return libraryFn(ce, 'Multiply', [coefSum, term].sort(order));
-        }
-        const sum = coefs[0];
-        if (sum.isNaN) return ce.NaN;
-        // A float sum of coefficients stays a float coefficient: `0.5x + 0.5x`
-        // is `1.0·x`, and `0.5x - 0.5x` is the float `0`
-        if (sum.isZero)
-          return (
-            zeroTimesList(ce, sum, term) ??
-            (sum.isExact ? ce.Zero : ce.expr(sum))
-          );
-        if (sum.eq(1, ce.precision) && sum.isExact) return term;
-        if (sum.eq(-1, ce.precision) && sum.isExact) return term.neg();
-        if (term.isSame(1)) return ce.expr(sum);
+    const ops = terms.map(({ coef, term, original }) => {
+      // Add the coefficients
+      if (coef.length === 0) return term;
 
-        // The product of two exact numbers that has no exact value stays a
-        // product: `term.mul()` would compute it as a float.
-        if (isNumber(term) && sum instanceof ExactNumericValue)
-          return libraryFunction(ce, 'Multiply', [ce.number(sum), term]);
+      const coefs = nvSum(ce, coef);
+      if (coefs.length === 0) return term;
+      if (coefs.length > 1) {
+        if (coefs.some((x) => !x.isExact)) floatTermKept = true;
+        const coefSum = canonicalAdd(
+          ce,
+          coefs.map((x) => ce.expr(x))
+        );
+        if (term.isSame(1)) return coefSum;
+        // Two numbers are ordered by the canonical product, by their
+        // radicals: `2√1009·√1013`
+        if (isNumber(term))
+          return libraryFunction(ce, 'Multiply', [coefSum, term]);
+        return libraryFn(ce, 'Multiply', [coefSum, term].sort(order));
+      }
+      const sum = coefs[0];
+      if (sum.isNaN) return ce.NaN;
+      // A float sum of coefficients stays a float coefficient: `0.5x + 0.5x`
+      // is `1.0·x`, and `0.5x - 0.5x` is the float `0`
+      if (sum.isZero) {
+        const list = zeroTimesList(ce, sum, term);
+        if (list !== undefined) return list;
+        if (sum.isExact) return ce.Zero;
+        // A new boxed number: the filter below tells it apart from a
+        // float `0` operand of the sum by its identity.
+        const zero = ce.number(sum);
+        cancelledFloats.add(zero);
+        return zero;
+      }
+      if (!sum.isExact) floatTermKept = true;
+      if (sum.eq(1, ce.precision) && sum.isExact) return term;
+      if (sum.eq(-1, ce.precision) && sum.isExact) return term.neg();
+      if (term.isSame(1)) return ce.expr(sum);
 
-        // The original canonical product has this same exact coefficient
-        // and remainder, so keep it and its cached type. A collection still
-        // goes through multiplication, which broadcasts over its elements.
-        if (
-          coef.length === 1 &&
-          isFunction(original, 'Multiply') &&
-          original.isCanonical &&
-          original.isValid &&
-          original.ops.length === 2 &&
-          original.op2 === term &&
-          isNumber(original.op1) &&
-          original.op1.isExact &&
-          isSubtype(sum.type, 'rational') &&
-          original.op1.isSame(ce.number(sum)) &&
-          term.type.matches('number')
-        )
-          return original;
+      // The product of two exact numbers that has no exact value stays a
+      // product: `term.mul()` would compute it as a float.
+      if (isNumber(term) && sum instanceof ExactNumericValue)
+        return libraryFunction(ce, 'Multiply', [ce.number(sum), term]);
 
-        return term.mul(ce.expr(sum));
-      })
-    );
+      // The original canonical product has this same exact coefficient
+      // and remainder, so keep it and its cached type. A collection still
+      // goes through multiplication, which broadcasts over its elements.
+      if (
+        coef.length === 1 &&
+        isFunction(original, 'Multiply') &&
+        original.isCanonical &&
+        original.isValid &&
+        original.ops.length === 2 &&
+        original.op2 === term &&
+        isNumber(original.op1) &&
+        original.op1.isExact &&
+        isSubtype(sum.type, 'rational') &&
+        original.op1.isSame(ce.number(sum)) &&
+        term.type.matches('number')
+      )
+        return original;
+
+      return term.mul(ce.expr(sum));
+    });
+
+    if (cancelledFloats.size === 0) return canonicalAdd(ce, ops);
+    const others = ops.filter((x) => !cancelledFloats.has(x));
+    if (floatTermKept) return canonicalAdd(ce, others);
+
+    // The float `0` is added to the terms that are numbers or constants with
+    // a numeric value, as `N()` does: `0.5x - 0.5x + 1` is `1.0` and
+    // `0.5x - 0.5x + 2π` is `6.283…`, not the sums `0.0 + 1` and `0.0 + 2π`,
+    // which a second evaluation turned into a float.
+    const values: NumericValue[] = [];
+    const rest: Expression[] = [];
+    for (const x of [...cancelledFloats, ...others]) {
+      const n = isNumber(x) || !x.isConstant ? x : x.N();
+      if (isNumber(n) && n.isFinite === true) {
+        const nv = n.numericValue;
+        values.push(typeof nv === 'number' ? ce._numericValue(nv) : nv);
+      } else rest.push(x);
+    }
+    if (values.length === cancelledFloats.size) return canonicalAdd(ce, ops);
+    return canonicalAdd(ce, [...rest, ce.number(nvSumN(ce, values))]);
   }
 }
 
