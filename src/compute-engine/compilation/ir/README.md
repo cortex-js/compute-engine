@@ -3253,33 +3253,69 @@ a number (`counters` of `JS_BIGINT`), its elements are integers, and a negative
 count at run time is the pole of an absent integer (`unboundedCount()`).
 
 **Endless lists.** `Range(a, +oo)` and `Range(a, +oo, d)` of a constant integer
-`d >= 1`, under any number of `Map` and `Filter` of a function of one parameter
-and of `Comprehension` of one clause `Element(k, S)` or `Element(k, S, c)` (a
-`Filter` by `c`, then a `Map` of the body; `isEndless()` of `lower-lists.ts`),
-have no length, so they are no source: `source()` declines them. `endlessRead()`
-lowers the reads that stop, before their operand is lowered, on JavaScript
-outside the interval mode. The element at the index `j` of the range, from 0, is
-`a + j·d` through the `Map` functions (`endlessElement()`). `endlessIndex()` is
-a `loop` with an `exit`, from a given index to 2^53 − 1 (the count of a `Loop`
-with no clause): its body runs the functions in the order of the interpreter,
-each `Filter` in a conditional of the one before, and carries the flag of the
-exit and the index. `Find(S, p)` is the element at the index found with `p` as a
-last `Filter`. `Take(S, m)` and `At(S, _IndexSpan(Nothing, m, Nothing))` are a
-build of `m` elements: with a `Filter`, the region `iterate` (`scanned()`) first
-makes the list of the indices kept, each found from the index after the one
-before, and the build reads the elements at these indices. A `Map` therefore
-runs once more at each element read; it has no effect (an effect declines, as
-the interpreter computes the elements lazily). `At(S, i)` of an integer `i`, and
-`First`, `Second` and `Third` (the indices 1, 2 and 3), are the element at the
-index `i − 1` of the range, or with a `Filter` at the index that a loop of `i`
-passes carries: each pass finds the next index kept (`endlessAt()`; no list is
-made, and the index 1 is one search). A constant index below 1 declines, and one
-at run time is the absent value (NaN, in the bigint mode the pole of an absent
+`d >= 1`, under any number of `Map` and `Filter` of a function of one parameter,
+of `Comprehension` of one clause `Element(k, S)` or `Element(k, S, c)` (a
+`Filter` by `c`, then a `Map` of the body), and of `Drop` and `DropWhile`
+(`isEndless()` of `lower-lists.ts`), have no length, so they are no source:
+`source()` declines them. `endlessRead()` lowers the reads that stop, before
+their operand is lowered, on JavaScript outside the interval mode. The element
+at the index `j` of the range, from 0, is `a + j·d` through the `Map` functions
+(`endlessElement()`). `endlessKeeps()` is the test that every `Filter` keeps the
+element at an index: it runs the functions in the order of the interpreter, each
+`Filter` in a conditional of the one before. `endlessIndex()` is a `loop` with
+an `exit`, from a given index to 2^53 − 1 (the count of a `Loop` with no
+clause), whose body is that test and which carries the flag of the exit and the
+index. `Find(S, p)` is the element at the index found with `p` as a last
+`Filter`. `lastKept()` is the index of the range of the element at a position
+`n` of the list: `n − 1`, or with a `Filter` the index that a loop of `n` passes
+carries, each pass finding the next index kept (no list is made, and a constant
+`n` of 1 is one search with no loop around it). `At(S, i)` of an integer `i`,
+and `First`, `Second` and `Third` (the indices 1, 2 and 3), are the element at
+that index (`endlessAt()`). A constant index below 1 declines, and one at run
+time is the absent value (NaN, in the bigint mode the pole of an absent
 integer), where the interpreter gives NaN at 0 and leaves a negative index
-unevaluated. The bound of the loop is not below 2^32, so the loop is not
-`counted` (`totality()`) and no pass moves it to a place where the program would
-not run it. The count `m` is `unboundedCount()`, as for an `Iterate`. Elements
-that are not real numbers decline.
+unevaluated. `Take(S, m)` and `At(S, _IndexSpan(Nothing, m, Nothing))` are a
+build of `m` elements (`endlessFirst()`): with a `Filter`, the region `iterate`
+(`scanned()`) first makes the list of the indices kept, each found from the
+index after the one before, and the build reads the elements at these indices.
+A `Map` therefore runs once more at each element read; it has no effect (an
+effect declines, as the interpreter computes the elements lazily). The count `m`
+is `unboundedCount()`, as for an `Iterate`. `Drop(S, n)` and `DropWhile(S, p)`
+are the same list over the range from a later index (`endlessFrom()`): the
+index after the one that `lastKept()` gives for `n`, and the first index whose
+element the `Filter`s keep and `p` fails for (`failing()`: `p` as a last
+`Filter` that keeps where it fails). That search is emitted where the list is
+lowered (`endless()`). `At(S, Range(lo, hi, 1))`, the form of `S[lo..hi]`, is
+the first `max(hi − lo + 1, 0)` elements of the list after its first `lo − 1`
+(`endlessSpan()`); a constant `lo` below 1 declines, and one at run time throws
+(`unboundedCount()`). A span whose count is 0 makes no search (a constant
+count, or a conditional at run time over a list with a `Filter`). The list of
+a `TakeWhile` of an endless list is built whole, by a search that may not end,
+so it is lowered only for an operator of `WHOLE_READERS`, which reads every
+element in the interpreter too: `node()` of `lower.ts` records the `TakeWhile`
+under such an operator, also through a `Map` or a `Filter` (`readsWhole()`),
+and `endlessRead()` declines one that is not recorded. A `Range` with no stated step counts down where
+`hi < lo`, and declines. `TakeWhile(S, p)` finds the index of the first element
+that `p` fails for, then builds the elements at the indices below it, or with a
+`Filter` at the indices below it that the `Filter`s keep (a filter build of the
+indices, `over()`; `endlessWhile()`). The bound of each search is not below
+2^32, so its loop is not `counted` (`totality()`) and no pass moves it to a
+place where the program would not run it. Elements that are not real numbers
+decline. A local that its block writes once and whose value `isEndless()` holds
+the list (`bindEndless()`, from the `Declare` of `block()` in `lower.ts`): the
+list is lowered at the declaration, and its `Endless` is kept by the binding of
+the name, whose value is a `nothing`. Its functions are lowered at each read, in
+the frames of the read, so the declaration records the binding and the value of
+each name that they mention and do not bind themselves (their parameter, the
+parameter of a function inside, the index of a `Limits` clause or of an
+`Element` clause of a comprehension, a loop, a sum or a product, a local of a
+block), and `endless()` declines a
+read where one differs (the interpreter reads these names at the declaration).
+A free name with no binding yet, an input that the code has not read, is read
+at the declaration so that it has one. Such a name holds a number, a boolean or
+a string; a function that calls a name of a frame (a local function) declines.
+`nameValue()` declines every read of the local that `endlessRead()` does not
+lower.
 
 `Map(f, L1, …, Ln)` of two lists or more is the interpreter's list as long as
 the shortest list (`Map((a, b) ↦ a + b, [1, 2, 3], [10, 20])` is `[11, 22]`): a

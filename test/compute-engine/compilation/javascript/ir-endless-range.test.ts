@@ -2,12 +2,15 @@
  * Reads of an endless list on JavaScript, in the default mode and in
  * `mode: 'bigint'` (`docs/COMPILATION-MODEL.md`, "Endless lists";
  * `compilation/ir/README.md`, "Endless lists"): a `Range` whose end is
- * `+oo`, under any number of `Map`, `Filter` and `Comprehension` of one
- * clause.
+ * `+oo`, under any number of `Map`, `Filter`, `Drop`, `DropWhile` and
+ * `Comprehension` of one clause, or a local that holds one.
  *
  * - `Find(S, p)` and `First(S)` are a loop that stops at the element found.
  * - `S[i]`, `Second(S)` and `Third(S)` are the element at an index.
- * - `Take(S, m)` and `S[..m]` are the list of the first `m` elements.
+ * - `Take(S, m)` and `S[..m]` are the list of the first `m` elements, and
+ *   `S[lo..hi]` the list of the elements at those positions.
+ * - `TakeWhile(S, p)` is the list of the elements before the first that
+ *   `p` fails for.
  * - Every other read declines, and so does a function with an effect, a
  *   range that goes down, a step that is not an integer, the interval mode
  *   and GLSL.
@@ -143,6 +146,20 @@ function declines(
   return message;
 }
 
+/** `source` compiles in each mode and its value at `input`, with the
+ *  passes and with none, is `want`: for a form that the interpreter leaves
+ *  unevaluated. */
+function gives(
+  source: string,
+  want: Tree,
+  types: Types = {},
+  input: Inputs = {}
+) {
+  for (const mode of ['default', 'bigint'] as const)
+    for (const run of both(source, types, mode).runs)
+      expect(tree(run(input))).toEqual(want);
+}
+
 const K = { k: 'integer' };
 const KM = { k: 'integer', m: 'integer' };
 
@@ -246,6 +263,23 @@ describe('the element of an endless list at an index', () => {
     agrees('[k * k for k in 1..oo if isPrime(k)][i]', I, [{ i: 5 }]);
   });
 
+  test('with a Filter under a Map, two Filters, a step and a real start', () => {
+    const at = [{ i: 1 }, { i: 2 }, { i: 7 }];
+    agrees('filter(map(n => n + 1, 1..oo), isPrime)[i]', I, at);
+    agrees('map(n => n * n, filter(1..oo, isPrime))[i]', I, at);
+    agrees('filter(filter(1..oo, isPrime), n => n % 4 == 1)[i]', I, at);
+    agrees('filter(Range(2, oo, 3), n => n % 2 == 0)[i]', I, at);
+    agrees(
+      'filter(k..oo, n => n > 3)[i]',
+      { k: 'real', ...I },
+      [
+        { k: 1.5, i: 1 },
+        { k: 2.25, i: 4 },
+      ],
+      ['default']
+    );
+  });
+
   test('an index below 1 at run time is NaN', () => {
     // The interpreter gives NaN at 0, and leaves a negative index.
     for (const source of ['filter(1..oo, isPrime)[i]', '(1..oo)[i]'])
@@ -332,6 +366,310 @@ describe('the first elements of an endless list', () => {
   });
 });
 
+describe('Drop and DropWhile of an endless list', () => {
+  const M = { m: 'integer' };
+
+  test('with no Filter, the range from a later index', () => {
+    agrees('first(drop(1..oo, 3))');
+    agrees('find(drop(1..oo, 10), isPrime)');
+    agrees('listFrom(take(drop(map(n => n * n, 1..oo), 2), 4))');
+    agrees('drop(k..oo, m)[2]', KM, [
+      { k: 5, m: 0 },
+      { k: -3, m: 4 },
+    ]);
+  });
+
+  test('with a Filter, the elements kept are counted', () => {
+    agrees('first(drop(filter(1..oo, isPrime), 3))');
+    agrees('listFrom(take(drop(filter(1..oo, isPrime), 3), 4))');
+    agrees('first(drop(filter(1..oo, isPrime), m))', M, [
+      { m: 0 },
+      { m: 1 },
+      { m: 4 },
+    ]);
+    // A Filter over a Drop sees the elements after those dropped only.
+    agrees('first(filter(drop(filter(1..oo, isPrime), 3), p => p % 4 == 1))');
+    agrees('drop(drop(filter(1..oo, isPrime), 2), 3)[2]');
+  });
+
+  test('DropWhile starts at the first element that the predicate fails for', () => {
+    agrees('first(dropWhile(1..oo, n => n * n < 1000))');
+    agrees('listFrom(take(dropWhile(filter(1..oo, isPrime), p => p < 50), 3))');
+    agrees('first(dropWhile(drop(filter(1..oo, isPrime), 2), p => p < 20))');
+    agrees('dropWhile(map(n => n * n, k..oo), s => s < m)[2]', KM, [
+      { k: 1, m: 50 },
+      { k: 9, m: 0 },
+    ]);
+  });
+
+  test('a negative count gives no value, where the interpreter leaves the form', () => {
+    const source = 'first(drop(filter(1..oo, isPrime), m))';
+    const { ce, expr } = expression(source, M);
+    expect(isNumber(expr.subs({ m: ce.number(-1) }).evaluate())).toBe(false);
+    for (const run of both(source, M, 'default').runs)
+      expect(() => run({ m: -1 })).toThrow();
+    for (const run of both(source, M, 'bigint').runs)
+      expect(run({ m: -1 })).toBeNaN();
+    expect(declines('first(drop(1..oo, -2))')).toMatch(
+      /a negative count of the elements of an unbounded list/
+    );
+  });
+});
+
+// The interpreter leaves a `TakeWhile` of an endless list unevaluated
+// (CE-3792): each value is stated.
+describe('TakeWhile of an endless list', () => {
+  test('with no Filter, the elements below the index found', () => {
+    gives('listFrom(takeWhile(1..oo, n => n * n < 50))', [
+      ...'1234567',
+    ]);
+    gives('listFrom(takeWhile(1..oo, n => n < 1))', []);
+    // Every operator that reads the whole list, also under a `Map` or a
+    // `Filter`.
+    gives('product(takeWhile(k..oo, n => n < 6))', '120', K, { k: 1 });
+    gives('last(takeWhile(k..oo, n => n < 9))', '8', K, { k: 1 });
+    gives(
+      'max(takeWhile(map(n => n * (10 - n), k..oo), n => n > 0))',
+      '25',
+      K,
+      { k: 1 }
+    );
+    gives(
+      'min(takeWhile(map(n => n * (10 - n), k..oo), n => n > 0))',
+      '9',
+      K,
+      { k: 1 }
+    );
+    gives('sum(map(n => n * n, takeWhile(k..oo, n => n < 5)))', '30', K, {
+      k: 1,
+    });
+    gives('length(filter(takeWhile(k..oo, n => n < 50), isPrime))', '15', K, {
+      k: 1,
+    });
+    gives(
+      'reduce(takeWhile(k..oo, n => n < 6), (a, x) => a + 2 * x, 0)',
+      '30',
+      K,
+      { k: 1 }
+    );
+    gives('length(takeWhile(map(n => n * n, 1..oo), s => s < 1000))', '31');
+    gives('sum(takeWhile(map(n => n * n, k..oo), s => s < 50))', '135', K, {
+      k: 3,
+    });
+  });
+
+  test('with a Filter, the elements kept below the index found', () => {
+    gives(
+      'listFrom(takeWhile(filter(1..oo, isPrime), p => p < 30))',
+      [2, 3, 5, 7, 11, 13, 17, 19, 23, 29].map(String)
+    );
+    gives('sum(takeWhile(filter(1..oo, isPrime), p => p < 100))', '1060');
+    gives('sum(takeWhile(filter(1..oo, isPrime), p => p < k))', '1060', K, {
+      k: 100,
+    });
+    gives(
+      'listFrom(takeWhile(map(n => n * n, filter(1..oo, isPrime)), s => s < 200))',
+      [4, 9, 25, 49, 121, 169].map(String)
+    );
+    gives(
+      'sum(takeWhile([k * k for k in 1..oo if k % 2 == 1], s => s < 200))',
+      '455'
+    );
+    gives('listFrom(takeWhile(filter(1..oo, isPrime), p => p < 2))', []);
+  });
+});
+
+describe('a span of an endless list', () => {
+  test('the elements at the positions of the span', () => {
+    agrees('listFrom((1..oo)[2..5])');
+    agrees('listFrom((1..oo)[n => n % 3 == 0][1..5])');
+    agrees('listFrom(filter(1..oo, isPrime)[3..6])');
+    agrees('sum(map(n => n * n, 1..oo)[3..5])');
+    agrees('listFrom(filter(1..oo, isPrime)[k..m])', KM, [
+      { k: 3, m: 6 },
+      { k: 1, m: 1 },
+      { k: 6, m: 3 },
+    ]);
+    agrees('listFrom((k..oo)[2..m])', KM, [
+      { k: 10, m: 4 },
+      { k: 10, m: 1 },
+    ]);
+  });
+
+  test('a span from below 1 gives no list', () => {
+    // The interpreter gives NaN for the position 0, and leaves a negative
+    // one unevaluated.
+    for (const source of [
+      'listFrom(filter(1..oo, isPrime)[k..m])',
+      'listFrom((1..oo)[k..m])',
+    ]) {
+      for (const run of both(source, KM, 'default').runs)
+        for (const k of [0, -2]) expect(() => run({ k, m: 3 })).toThrow();
+      for (const run of both(source, KM, 'bigint').runs)
+        for (const k of [0, -2]) expect(run({ k, m: 3 })).toBeNaN();
+    }
+    for (const mode of [{}, { mode: 'bigint' }])
+      expect(declines('listFrom((1..oo)[0..2])', {}, mode)).toMatch(
+        /an index below 1 of an endless list/
+      );
+    expect(declines('listFrom((1..oo)[x..5])', { x: 'real' })).toMatch(
+      /a span of an endless list whose bounds are not integers/
+    );
+  });
+});
+
+describe('a local that holds an endless list', () => {
+  const block = (...lines: string[]) => `do {\n${lines.join('\n')}\n}`;
+  const PRIMES = 'let primes = filter(1..oo, isPrime)';
+
+  test('each read of the local is a read of the list', () => {
+    agrees(block('let t = [k^2 for k in 1..oo]', 't[5]'));
+    agrees(block(PRIMES, 'primes[10]'));
+    agrees(block(PRIMES, 'primes[3] + primes[4]'));
+    agrees(block(PRIMES, 'listFrom(take(primes, 5))'));
+    agrees(block(PRIMES, 'find(primes, p => p > 100)'));
+    agrees(block(PRIMES, 'listFrom(primes[2..4])'));
+    gives(block(PRIMES, 'sum(takeWhile(primes, p => p < 30))'), '129');
+    agrees(block('let t = drop(filter(1..oo, isPrime), 3)', 'listFrom(take(t, 3))'));
+  });
+
+  test('a local of a local, and of an input', () => {
+    agrees(block(PRIMES, 'let big = filter(primes, p => p > 100)', 'first(big)'));
+    agrees(block(PRIMES, 'let other = primes', 'second(other)'));
+    agrees(block('let t = filter(k..oo, isPrime)', 'first(t)'), K, [
+      { k: 20 },
+      { k: 90 },
+    ]);
+    agrees(`f(n) = ${block('let t = filter(n..oo, isPrime)', 't[2]')}\nf(10) + f(50)`);
+  });
+
+  test('read in a loop and in a comprehension', () => {
+    agrees(
+      block(PRIMES, 'let s = 0', 'for i in 1..5 {', '  s = s + primes[i]', '}', 's')
+    );
+    agrees(block(PRIMES, 'sum([primes[i] for i in 1..5])'));
+    // The index of the loop has the name of the parameter of the function.
+    agrees(
+      block(
+        'let t = filter(1..oo, n => n % 3 == 0)',
+        'let r = 0',
+        'for n in 1..3 {',
+        '  r = r + t[n]',
+        '}',
+        'r'
+      )
+    );
+  });
+
+  test('the start and the names of the functions are those of the declaration', () => {
+    // The interpreter reads `a` where the list is declared.
+    agrees(block('let a = 5', 'let t = a..oo', 'a = 7', 'first(t)'));
+    agrees(block('let a = 3', 'let t = filter(1..oo, n => n % a == 0)', 't[4]'));
+    // An input that only a function of the list reads, read twice.
+    agrees(block('let t = filter(1..oo, n => n % k == 0)', 't[3] + t[4]'), K, [
+      { k: 3 },
+    ]);
+    agrees(
+      block('let t = map(n => sum([j * k for j in 1..n]), 1..oo)', 't[2] + t[3]'),
+      K,
+      [{ k: 2 }]
+    );
+    for (const mode of [{}, { mode: 'bigint' }]) {
+      expect(
+        declines(
+          block('let a = 3', 'let t = filter(1..oo, n => n % a == 0)', 'a = 5', 't[4]'),
+          {},
+          mode
+        )
+      ).toMatch(/the endless list `t` read where `a`, which its functions read, is another value/);
+      expect(
+        declines(
+          block(
+            'let a = 2',
+            'let t = filter(1..oo, n => n % a == 0)',
+            'let r = 0',
+            'for i in 1..3 {',
+            '  a = a + 1',
+            '  r = r + t[1]',
+            '}',
+            'r'
+          ),
+          {},
+          mode
+        )
+      ).toMatch(/is another value/);
+    }
+  });
+
+  test('every other read of the local declines, and so does a local written twice', () => {
+    for (const mode of [{}, { mode: 'bigint' }]) {
+      for (const read of ['listFrom(primes)', 'length(primes)', 'sum(primes)'])
+        expect(declines(block(PRIMES, read), {}, mode)).toMatch(
+          /the endless list `primes` read other than up to an element/
+        );
+      expect(
+        declines(block('let t = 1..oo', 't = 5..oo', 'first(t)'), {}, mode)
+      ).toMatch(
+        /a `Range` of an operand that is a constant infinity|a number that is not an integer/
+      );
+      expect(
+        declines(block(PRIMES, 'let g = i => primes[i]', 'g(3)'), {}, mode)
+      ).toMatch(
+        /a local function that reads `primes`|a function value that is not the program/
+      );
+    }
+    // The search of a `Drop` or a `DropWhile` runs where the local is
+    // declared, or where the list is read: a draw in it is an effect.
+    expect(
+      declines(block('let t = dropWhile(1..oo, n => n + random() < 3)', 'first(t)'))
+    ).toMatch(/an endless list with an effect/);
+    expect(
+      declines(
+        block('let t = drop(filter(1..oo, n => n + random() > 3), 2)', 'first(t)')
+      )
+    ).toMatch(/an endless list with an effect/);
+    expect(declines('first(dropWhile(1..oo, n => n + random() < 3))')).toMatch(
+      /`First` of an endless list with an effect/
+    );
+  });
+
+  test('a name that a function binds itself is not a name of the block', () => {
+    // The index of the sum inside the function, and the index of the
+    // comprehension that reads the list.
+    agrees(
+      block(
+        'let t = map(n => sum([j * j for j in 1..n]), 1..oo)',
+        'sum([t[j] for j in 1..4])'
+      )
+    );
+    agrees(
+      block('let squares = [k^2 for k in 1..oo]', 'sum([squares[k] for k in 1..5])')
+    );
+    agrees(
+      block(
+        'let t = filter(1..oo, n => all(2..(n - 1), d => n % d != 0))',
+        'let r = 0',
+        'for d in 2..5 {',
+        '  r = r + t[d]',
+        '}',
+        'r'
+      )
+    );
+  });
+
+  test('an empty span makes no search', () => {
+    // No element is kept: a search would not end.
+    agrees(block('let t = filter(1..oo, n => n < 0)', 'listFrom(t[5..2])'));
+    // Bounds known at run time, and fewer than `lo - 1` elements kept.
+    const types = { k: 'integer', lo: 'integer', hi: 'integer' };
+    agrees('listFrom(filter(1..oo, n => n < k)[lo..hi])', types, [
+      { k: 10, lo: 20, hi: 2 },
+      { k: 10, lo: 3, hi: 5 },
+      { k: 10, lo: 4, hi: 4 },
+    ]);
+  });
+});
+
 describe('Take of an Iterate in the bigint mode', () => {
   test('an element, the first one, and a function of the index', () => {
     const only: Mode[] = ['bigint'];
@@ -362,15 +700,37 @@ describe('Take of an Iterate in the bigint mode', () => {
 });
 
 describe('the reads of an endless list that decline', () => {
+  // The interpreter applies the predicate to the elements read; the list of
+  // a `TakeWhile` is built whole, and the search of its end may not end. So
+  // it compiles only under an operator that reads every element.
+  test.each([
+    ['first(takeWhile(k..oo, n => n > 0))'],
+    ['take(takeWhile(k..oo, n => n < 9), 2)'],
+    ['takeWhile(k..oo, n => n < 9)[2]'],
+    ['find(takeWhile(k..oo, n => n > 0), n => n > 3)'],
+    ['any(takeWhile(k..oo, n => n > 0), n => n > 3)'],
+    ['takeWhile(k..oo, n => n < 9)'],
+    ['do {\n  let t = takeWhile(k..oo, n => n > 0)\n  first(t)\n}'],
+    ['do {\n  let t = takeWhile(k..oo, n => n < 9)\n  sum(t)\n}'],
+  ])('%s', (source) => {
+    for (const mode of [{}, { mode: 'bigint' }])
+      expect(declines(source, { k: 'integer' }, mode)).toMatch(
+        /a `TakeWhile` of an endless list that is not the operand of `Sum`/
+      );
+  });
+
   test.each([
     ['sum(1..oo)'],
     ['length(1..oo)'],
     ['last(filter(1..oo, n => n % 3 == 0))'],
-    ['(1..oo)[n => n % 3 == 0][2..4]'],
-    ['listFrom((1..oo)[n => n % 3 == 0][1..5])'],
+    ['first((1..oo)[3..])'],
+    ['listFrom((1..oo)[Range(1, 9, 2)])'],
+    // With no step, a `Range` counts down where its end is below its start.
+    ['listFrom((1..oo)[Range(5, 3)])'],
+    ['listFrom((1..oo)[Range(2, 5)])'],
     ['reverse(map(n => n * n, 1..oo))'],
     ['count(filter(1..oo, n => n % 3 == 0))'],
-    ['listFrom(takeWhile(1..oo, n => n^2 < 50))'],
+    ['indexWhere(1..oo, n => n > 5)'],
     ['any(1..oo, n => n > 5)'],
     ['map(n => n * n, 1..oo)'],
   ])('%s', (source) => {

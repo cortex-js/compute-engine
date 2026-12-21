@@ -3720,6 +3720,7 @@ function lowerOnce(
       );
     if (isSymbol(e)) return symbol(e, want);
     if (isString(e)) return b.constant(e.string, 'string');
+    if (isFunction(e)) lists.readsWhole(e);
     if (isDictionary(e)) return records.dictionary(e);
     // An array that a value of a name holds: a reference of the program.
     if (isMutableArray(e)) return arrays.ref(e);
@@ -7745,6 +7746,11 @@ function lowerOnce(
       return undefined;
     }
     const known = lookup(name);
+    if (known !== undefined && lists.isEndlessLocal(known.binding))
+      decline(
+        e,
+        `the endless list \`${name}\` read other than up to an element that the read names`
+      );
     // The option `references` (CE-1988, `referencesInForce()`): a free name
     // of a reference is read by its definition, as an input of the type of
     // the reference (at the entry, or passed by each call of the function
@@ -10900,6 +10906,17 @@ function lowerOnce(
             bindHelper(e, frame, s)
           )
             return void (result = undefined);
+          // A local that holds an endless list, which the block writes
+          // once: its reads are loops that stop (`endlessRead()`).
+          if (
+            !declared &&
+            e.localScope !== undefined &&
+            blockLocalWrittenOnce(name.symbol, e.localScope) &&
+            lists.isEndless(value)
+          ) {
+            lists.bindEndless(frame, name.symbol, value);
+            return void (result = undefined);
+          }
           if (!declared) {
             const rows = arrays.localRows(value);
             if (rows !== undefined) {

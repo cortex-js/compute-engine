@@ -225,6 +225,8 @@ interpreter's value. A line is removed when the case declines or is fixed.
 
 - `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
 - `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
+- `javascript` (crafted): `do { let t = dropWhile(1..oo, n => n % 7 < 9); if k > 0 { first(t) } else { 5 } }` at `k = 0` does not end (a time limit stops it): the search of a `Drop` or a `DropWhile` of an endless list runs at the declaration. The interpreter gives 5.
+- `javascript`: `listFrom(takeWhile(1..oo, n => n^2 < 50))` gives `[1, 2, 3, 4, 5, 6, 7]`, and so does every operator that reads the whole of a `TakeWhile` of an endless list (`Sum`, `Length`, `Last`) give its value; the interpreter leaves the form unevaluated (CE-3792).
 - `javascript`, `bigint` mode (crafted): an integer past the engine's BigInt
   size limit (V8: about 2^30 bits). Every operation there throws a
   `RangeError`, also `+`, `*` and `Lcm`, which the passes treat as unable to
@@ -6243,24 +6245,50 @@ lane").
 **Endless lists.** A collection with no end is never a list of the code. On
 JavaScript outside the interval mode, also in the `bigint` mode, the code reads
 a `Range` whose end is `+oo` and whose step is a constant integer of at least 1,
-under any number of `Map`, `Filter` and comprehensions of one clause
-(`[f(k) for k in 1..oo if p(k)]`), in the reads that stop: `Find(S, p)` and
-`First(S)` are a loop that ends at the element found, `S[i]`, `Second(S)` and
-`Third(S)` are the element at an index, and `Take(S, m)` and `S[..m]` are the
-list of the first `m` elements
+under any number of `Map`, `Filter`, `Drop`, `DropWhile` and comprehensions of
+one clause (`[f(k) for k in 1..oo if p(k)]`), in the reads that stop: `Find(S,
+p)` and `First(S)` are a loop that ends at the element found, `S[i]`,
+`Second(S)` and `Third(S)` are the element at an index, `Take(S, m)` and
+`S[..m]` are the list of the first `m` elements, `S[lo..hi]` is the list of the
+elements at those positions, and `TakeWhile(S, p)` is the list of the elements
+before the first that `p` fails for
 (`find(map(triangle, 1..oo), t => sigma0(t) > 100)`,
-`(1..oo)[isHarshad][..20]`, `filter(1..oo, isPrime)[10]`). As in the
-interpreter, a search that finds no element does not end: a time limit stops
-it. A function with an effect declines (the interpreter computes the elements
+`(1..oo)[isHarshad][..20]`, `filter(1..oo, isPrime)[10]`,
+`sum(takeWhile(filter(1..oo, isPrime), p => p < 100))`). A local that a block
+writes once, by its declaration, can hold such a list
+(`let primes = filter(1..oo, isPrime)`), and is read in the same ways. Its
+start is the value at the declaration, as in the interpreter. A function of
+the list may read a name of the block that holds a number, a boolean or a
+string; a read of the list declines where that name has since been assigned
+or is another name there (the interpreter reads the value at the
+declaration), and so does a function that calls a local function. A name
+that the function binds itself (its parameter, the index of a sum in it) is
+not such a name. As in the interpreter, a search that finds no
+element does not end: a time limit stops it. The search of a `Drop` or a
+`DropWhile` runs where the list is lowered, also when no element is read after
+it. The list of a `TakeWhile` is built whole, by a search of its end, so a
+`TakeWhile` of an endless list compiles only as the operand of an operator that
+reads every element (`Sum`, `Product`, `Reduce`, `Length`, `ListFrom`, `Last`,
+`Max`, `Min`), also under a `Map` or a `Filter`:
+`sum(map(n => n^2, takeWhile(filter(1..oo, isPrime), p => p < 100)))`. Under
+any other reader it declines (`find(takeWhile(k..oo, n => n > 0), n => n > 3)`,
+a local that holds it, a `for` loop over it): the interpreter applies the
+predicate to the elements read, and gives 4 there. A span that is empty makes
+no search. A function with an effect declines (the interpreter computes the elements
 lazily), and so do a negative constant count and a constant index below 1. A
 negative count at run time throws (in the `bigint` mode the result is the
 number `NaN`), where the interpreter leaves the form unevaluated; an index
 below 1 at run time is `NaN`, where the interpreter gives `NaN` at 0 and leaves
-a negative index unevaluated. Every other read of such a range declines ("a
-Range of an operand that is a constant infinity or NaN"): `Sum`, `Length`,
-`Last`, every span other than `S[..m]` (`S[1..m]`, `S[2..4]`), `Any`,
-`IndexWhere`, `TakeWhile`, `Drop`, a local that holds the list
-(`let t = [k^2 for k in 1..oo]`), a range that goes down, whose start is not
+a negative index unevaluated; a span `S[lo..hi]` whose `lo` is below 1 at run
+time throws (`NaN` in the `bigint` mode), where the interpreter gives a list
+with `NaN` at the position 0 and leaves a negative `lo` unevaluated. The
+interpreter leaves a `TakeWhile` of an endless list unevaluated (CE-3792). Every
+other read of such a range declines ("a Range of an operand that is a constant
+infinity or NaN"; for a local, "the endless list read other than up to an
+element"): `Sum`, `Length`, `Last`, a span with no end or with a step
+(`S[3..]`, which is an error in the interpreter), an index `Range(lo, hi)`
+with no stated step (it counts down where `hi < lo`), `Any`, `IndexWhere`, a
+local that the block writes twice, a range that goes down, whose start is not
 finite or whose step is not an integer, and every read on GLSL and in the
 interval mode. An `Iterate` is read through `Take`, `At` and `First`
 (`compilation/ir/README.md`, "Lists", lists the list operators that compile).
