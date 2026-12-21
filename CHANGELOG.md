@@ -10,9 +10,18 @@
   and a local update such as `G[i, j] = x` keep the other cells intact. Negative
   indices count from the end of each axis.
 
+- **JavaScript can compile numeric approximation of more vectors.**
+  The heat equation example can use `N(sin(pi * x))` when the compiler
+  proves the grid produces a flat list of real numbers.
+
 - **JavaScript can replace and swap numeric matrix rows.** A swap such as
   `(M[i], M[j]) := (M[j], M[i])` reads both rows before writing either.
   The linear algebra application's Bareiss determinant now compiles.
+
+- **JavaScript can discard either member of a numeric pair in a comprehension.**
+  An indexed clause can bind a pair from `[xs[i]]` when the preceding
+  clause visits `1..length(xs)`. The compression example uses both forms
+  to build symbol intervals.
 
 - **JavaScript compiles the full LU factorization example.** Cell writes and
   row swaps preserve a matrix's common width through loops. A result record

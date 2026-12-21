@@ -2319,6 +2319,12 @@ array cells collected by a comprehension. `SetFrom` enumerates the cells
 before a later store. A lazy comprehension on its own has no such
 guarantee.
 
+In default JavaScript mode an unfiltered comprehension over numeric
+pairs can ignore either coordinate with `_` when the body does not
+read it. The last clause of a two-clause comprehension can bind one
+integer pair from `[xs[i]]` after `i in 1..length(xs)`. The same list
+must supply the length and the item.
+
 The interpreter can evaluate the bounds of a range repeatedly when
 enumerating a comprehension. A clause source with writes or without a
 purity proof declines, including a call to a helper that builds a local
@@ -5997,6 +6003,12 @@ numbers, lists and tuples. For `N(h * f(h), d)`, JavaScript can use the
 argument and callback at the call site to prove a real scalar or a list
 or tuple of reals. The proof uses the same value the code returns, so
 the product runs once. A union that still has an unknown layout declines.
+
+A broadcast such as `sin(pi * x)` over a grid can have type
+`list<number>`. In JavaScript machine mode `N` accepts it when the
+lowered value proves one list dimension and real or integer elements.
+Tuples, opaque elements and potentially absent values cannot supply
+that proof.
 
 For a matrix of type `matrix<number>`, JavaScript accepts `N` when
 the lowered operand proves a rank-two list of real or integer cells.

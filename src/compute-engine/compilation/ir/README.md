@@ -3165,8 +3165,11 @@ depends on an earlier index, only the independent prefix uses fixed strides. The
 `build.flat` region evaluates the final clause inside each outer binding and
 appends the elements of its result in order. It yields the total length and the
 concatenated list. The tuple axis and record layout of the inner list stay
-unchanged. This covers a dependent `Range` and the row `A[i]` after
-`i in 1..length(A)`. Other dependent sources decline. A rectangular product
+unchanged. This covers a dependent `Range` and either the row `A[i]` or
+the singleton `[A[i]]` after `i in 1..length(A)`. The singleton preserves
+a pair as one item for destructuring. A single unguarded clause over
+numeric pairs can discard either coordinate when its body does not
+read `_`. Other dependent sources decline. A rectangular product
 could visit indices outside the range or skip elements of a longer row.
 
 On JavaScript, `prefixSum()` of `lower-lists.ts` turns a build of consecutive
@@ -5452,7 +5455,9 @@ program whose last statement is a definition is `Nothing` and declines.
   non-opaque integer or real scalar or array. For example, `h * f(h)` can
   broadcast, but a known callback and scalar argument can settle the product to
   one number (CE-3375). The same value passes through the usual shape check and
-  becomes the result of `N`. A matrix with a generic numeric element type can
+  becomes the result of `N`. For `list<number>` the IR must prove a
+  single list dimension, no tuple mark and present, non-opaque real
+  or integer elements. A matrix with a generic numeric element type can
   likewise prove a rank-two list of real or integer cells in the IR
   (`N(IdentityMatrix(n))`). On JavaScript, `N` of a list or a tuple of real
   numbers, or of lists and tuples of them (a list of points, a pair of points,
