@@ -651,6 +651,8 @@ export type Binding = {
     lane: 'integer' | 'real';
     declaration: Expression;
     declared?: boolean;
+    /** A private copy with only scalar indexed writes. */
+    owned?: boolean;
   };
   /** A local of the lane `record` that statements write whole (CE-1919):
    *  the type that a loop carries, of which each value written is a

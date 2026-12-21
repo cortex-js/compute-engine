@@ -3002,6 +3002,16 @@ for a cell write. The indices and replacement are evaluated before the copy
 loop. A local write uses the rows binding, including its integer widening and
 loop state. A list of tuples has a different element representation.
 
+For inferred numeric rows, `inPlace()` can prove that all writes are
+single cell assignments and that no function literal captures the local.
+`copy.rows` copies the input and each row independently. `getat.cell` and
+`set.cell` are ordered with that copy and with one another. A cell read
+does not change state in a comprehension. Stores use the two checked slots,
+with the second length taken from the selected row. The local is outside the
+loop's carried values. A whole read copies it unless it ends its block.
+If ordering these operations prevents a lazy consumer from compiling,
+lowering retries with the functional updates.
+
 `parallelAssign()` evaluates the targets and then the values. For two adjacent
 row writes to the same local, `withRows()` builds a single copy. It tests the
 last position first to preserve write order, and copies the old row only when

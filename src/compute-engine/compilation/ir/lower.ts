@@ -731,6 +731,7 @@ function lowerWide(
   let track = false;
   let hostFunctions = false;
   let trialWidths = true;
+  const ownership = { enabled: true, used: false };
   const assumption: EffectAssumption = {
     optimistic: true,
     assumed: false,
@@ -754,7 +755,8 @@ function lowerWide(
         assumption,
         lengths,
         hostFunctions,
-        trialWidths
+        trialWidths,
+        ownership
       );
     } catch (error) {
       if (error instanceof UnprovedWidth && trialWidths) {
@@ -785,6 +787,14 @@ function lowerWide(
         // The second lowering widens only the declarations that it needs.
         wide.clear();
         marked.clear();
+        continue;
+      }
+      // A private store orders the call that contains it. A lazy reader
+      // can require the original, purely functional update instead.
+      if (ownership.enabled && ownership.used && error instanceof Decline &&
+          !(error instanceof WidenList)) {
+        ownership.enabled = false;
+        first = undefined;
         continue;
       }
       if (error instanceof Decline && !(error instanceof WidenList) && first)
@@ -868,7 +878,8 @@ function lowerOnce(
   assumption?: EffectAssumption,
   lengths?: ResultLengths,
   hostFunctions = false,
-  trialWidths = true
+  trialWidths = true,
+  ownership = { enabled: true, used: false }
 ): Program {
   const ce = root.engine;
   const bigint = options.mode === 'bigint';
@@ -883,7 +894,9 @@ function lowerOnce(
   const b = new Builder(
     (op) => rowOfOp(rows, op)?.row.effect === 'pure',
     effect,
-    (i) => i.k === 'op' && isHostVarOp(i.op)
+    // A checked private read must stay ordered with stores. Like a host
+    // variable read it changes no state in a lazy list element.
+    (i) => i.k === 'op' && (isHostVarOp(i.op) || i.op.startsWith('getat.cell'))
   );
   const frames: Frame[] = [{ names: new Map(), loop: false }];
   // The local scopes of the engine around the node being lowered
@@ -5229,6 +5242,10 @@ function lowerOnce(
       return b.constant(tuple.binding.parts.length, 'integer');
     // The length of a list local written in place: no write changes it.
     const owned = isSymbol(e.ops[0]) ? lookup(e.ops[0].symbol) : undefined;
+    if (e.nops === 1 && owned?.binding.rows?.owned) {
+      const v = owned.binding.v;
+      return rowCounts.get(v) ?? b.op('rows.count', [v], scalarType('integer'));
+    }
     if (e.nops === 1 && owned?.binding.role === 'list') {
       const n = type(owned.binding.v).shape[0];
       return typeof n === 'number' ? b.constant(n, 'integer') : n.v;
@@ -5632,6 +5649,19 @@ function lowerOnce(
     // Two scalar indices read a cell even when the rows differ in
     // length. A collection index selects several elements instead.
     if (javascript && e.nops === 3) {
+      const local = isSymbol(e.op1) ? lookup(e.op1.symbol)?.binding : undefined;
+      if (local?.rows?.owned && !isFunction(e.op2, 'Range')) {
+        const i = scalar(e.op2);
+        const j = scalar(e.ops[2]);
+        if (!isSubLane(type(i).lane, 'real') || !isSubLane(type(j).lane, 'real'))
+          decline(e, 'a nonnumeric matrix index');
+        const lane = local.rows.lane;
+        return b.op(
+          lane === 'integer' ? 'getat.cell.int' : 'getat.cell',
+          [local.v, i, j],
+          scalarType(lane)
+        );
+      }
       const m = wholeRows(e.ops[0]);
       const t = type(m);
       const g =
@@ -7868,6 +7898,8 @@ function lowerOnce(
     // copy of its array at the read, so no later write changes the value
     // read (the interpreter's lists are values), except as the value of
     // its block, after its last write.
+    if (known?.binding.rows?.owned && known.binding !== whole)
+      return copyRows(known.binding.v, known.binding.rows.lane);
     if (known?.binding.role === 'list' && known.binding !== whole)
       return listCopy(known.binding.v, known.binding.lane!);
     if (known?.binding.parts) {
@@ -10935,6 +10967,13 @@ function lowerOnce(
         // input (not one of `Chunk` or `Partition`): its elements are of the
         // real lane where a write of reals widens it (`WidenList`, CE-1736).
         const elements = lane === 'rows' ? rowsElements.get(v) : undefined;
+        const owned =
+          javascript && ownership.enabled && elements !== undefined &&
+          !isSymbol(constant, 'True') && ownsRows(scope, n);
+        if (owned) {
+          ownership.used = true;
+          result = copyRows(v, wide.has(s) ? 'real' : elements);
+        }
         frame.names.set(n, {
           v: result,
           lane,
@@ -10953,6 +10992,7 @@ function lowerOnce(
           ...(elements !== undefined
             ? {
                 rows: {
+                  owned,
                   lane: wide.has(s) ? 'real' : elements,
                   declaration: s,
                 },
@@ -11591,7 +11631,7 @@ function lowerOnce(
               ? frame.names.get(read.symbol)
               : undefined;
           const before = whole;
-          if (own?.role === 'list') whole = own;
+          if (own?.role === 'list' || own?.rows?.owned) whole = own;
           // The value of the last statement is the value of the block: a
           // sum where the block is admitted (`passed()`).
           const last = want && i === e.nops - 1;
@@ -11715,7 +11755,7 @@ function lowerOnce(
       if (!writes.has(n) && lookup(n)?.binding.rows) names.push(n);
     const carried = names.flatMap((n) => {
       const x = lookup(n);
-      if (x === undefined || x.outer) return [];
+      if (x === undefined || x.outer || x.binding.rows?.owned) return [];
       const state =
         cx.inFunction !== undefined &&
         x.binding.role === 'input' &&
@@ -12713,6 +12753,8 @@ function lowerOnce(
     addTo,
     replaceAt,
     listCopy,
+    copyRows,
+    ownsRows,
     listLocal,
     emptyListKind,
     rebuiltOnly,

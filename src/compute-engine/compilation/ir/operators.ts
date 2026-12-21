@@ -545,6 +545,11 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      2,          [[['list', I], 'element', 'get']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['list', I, R], 'element', 'set'], [['list', I, B], 'element', 'set.bool']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['list', R], 'element', 'getat'], [['list', R], 'element', 'getatu']], { ...list, effect: 'effectful' }),
+  // Private numeric rows use the same ordering as a private list. Both
+  // write indices are checked slots. Reads retain At's missing semantics.
+  row(undefined,      1,          [[['rows'], 'rows', 'copy.rows']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['rows', R, R], R, 'getat.cell'], [['rows', R, R], I, 'getat.cell.int']], { ...list, effect: 'effectful' }),
+  row(undefined,      4,          [[['rows', I, I, R], R, 'set.cell']], { ...list, effect: 'effectful' }),
   // A mutable array of machine cells (`lower-arrays.ts`, `README.md`,
   // "Arrays"): the read of a cell at an index from 1 or from the end, NaN
   // where it names no cell (`arr.get`); the store there, whose value is the

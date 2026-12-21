@@ -238,6 +238,11 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         e,
         `a value of type \`${typeToString(type(x), tuples.get(x) ?? -1)}\` written to a local that holds a list of lists of run-time length`
       );
+    checkRowLane(e, rows, elements);
+    binding.v = x;
+  };
+
+  const checkRowLane = (e: Fn, rows: NonNullable<Binding['rows']>, elements: Lane) => {
     if (rows.lane === 'integer' && elements === 'real') {
       if (rows.declared)
         decline(e, 'a real row written to a declared table of integers');
@@ -250,7 +255,34 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         throw new WidenList(d as Decline, rows.declaration);
       }
     }
-    binding.v = x;
+  };
+
+  /** A private copy, including one independent numeric array per row.
+   *  The input can contain the same row twice, or typed array views. */
+  const copyRows = (v: V, lane: 'integer' | 'real'): V => {
+    const out = b.op('copy.rows', [v], scalarType('rows'));
+    cx.rowsParams.add(out);
+    rowsElements.set(out, lane);
+    cx.preserveRows(v, out);
+    return out;
+  };
+
+  const storeCell = (
+    e: Fn, binding: Binding, row: Expression, column: Expression, rhs: Expression
+  ) => {
+    const l = binding.v;
+    const i = rowIndex(e, l, row);
+    const n = b.op('rows.len', [l, i], scalarType('integer'));
+    const j = scalar(column);
+    const c = constant(j);
+    if (c !== undefined && (c === 0 || !Number.isInteger(c)))
+      decline(e, 'an invalid column of a matrix write');
+    const k = slot(e, { v: n }, column, j);
+    const x = scalar(rhs);
+    if (!isSubLane(type(x).lane, 'real'))
+      decline(rhs, 'a nonnumeric replacement for a matrix cell');
+    checkRowLane(e, binding.rows!, type(x).lane);
+    b.op('set.cell', [l, i, k, x], scalarType('real'));
   };
 
   const assign = (e: Fn, want: boolean): V | undefined => {
@@ -272,6 +304,8 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         ) {
           if (want) decline(e, 'the value of a matrix write');
           const binding = writable(e, name.op1);
+          if (binding.rows?.owned)
+            return void storeCell(e, binding, name.op2, name.ops[2], e.op2);
           const x = replaceRow(e, binding.v, name.op2, name.ops[2], e.op2);
           writeRows(e, binding, x);
           return undefined;
@@ -367,6 +401,13 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       // the value is another such list. A list of reals written to one of
       // integers widens it, as the interpreter does: the lowering again
       // puts the local on the real lane from its declaration (`WidenList`).
+      const r = e.op2;
+      if (binding.rows.owned) {
+        if (!isFunction(r, 'ReplaceAt') || r.nops !== 4)
+          decline(e, 'a whole replacement of a private matrix');
+        storeCell(e, binding, r.op2, r.ops[2], r.ops[3]);
+        return want ? copyRows(binding.v, binding.rows.lane) : undefined;
+      }
       const x = wholeRows(e.ops[1]);
       writeRows(e, binding, x);
       // The value of the write is read whole only where it is admitted
@@ -1291,11 +1332,13 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
    *  A `read` is a read in a function
    *  literal (a capture), which can run after a later write; a `write` any
    *  other write. Any other read is a copy of the array (`symbol()`), or
-   *  `At(name, i)` and `Length(name)`, in order with the writes. */
-  const inPlace = (x: Expression, name: string): Misuse => {
+   *  `At(name, i)` and `Length(name)`, in order with the writes. For a
+   *  matrix only two-index stores qualify. A row replacement, a parallel
+   *  assignment or a capture keeps the copying path. */
+  const inPlace = (x: Expression, name: string, matrix = false): Misuse => {
     if (isSymbol(x)) return undefined;
     const all = (ys: readonly Expression[]) =>
-      ys.reduce<Misuse>((m, y) => worse(m, inPlace(y, name)), undefined);
+      ys.reduce<Misuse>((m, y) => worse(m, inPlace(y, name, matrix)), undefined);
     if (isDictionary(x)) return all(x.values);
     if (!isFunction(x)) return undefined;
     const own = (y: Expression | undefined) => isSymbol(y, name);
@@ -1303,6 +1346,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       case 'At':
         // The interpreter reads the list before the index, so a write to
         // it in the index is not seen by the read.
+        if (matrix && own(x.op1)) {
+          const indices = x.ops.slice(1);
+          return indices.some((i) => writesList(i, name)) ? 'write' : all(indices);
+        }
         if (x.nops === 2 && own(x.ops[0]))
           return writesList(x.ops[1], name) ? 'write' : inPlace(x.ops[1], name);
         break;
@@ -1312,15 +1359,16 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         if (isFunction(t, 'At') && own(t.ops[0])) {
           // Both read the list before the value. Reject a write to it
           // there or in the index, as for ReplaceAt below.
-          if (t.nops !== 2) return 'write';
-          const ys = [t.ops[1], ...x.ops.slice(1)];
+          if (t.nops !== (matrix ? 3 : 2) || (matrix && x.operator !== 'Assign'))
+            return 'write';
+          const ys = [...t.ops.slice(1), ...x.ops.slice(1)];
           return ys.some((y) => writesList(y, name)) ? 'write' : all(ys);
         }
         if (x.operator === 'AddTo') return own(t) ? 'write' : all(x.ops);
         if (
           own(t) &&
           isFunction(r, 'ReplaceAt') &&
-          r.nops === 3 &&
+          r.nops === (matrix ? 4 : 3) &&
           own(r.ops[0])
         )
           // The interpreter reads the list before the index and the value:
@@ -1328,6 +1376,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
           return r.ops.slice(1).some((y) => writesList(y, name))
             ? 'write'
             : all(r.ops.slice(1));
+        if (matrix && isFunction(t, 'Tuple') && mentions(t, name)) return 'write';
         if (own(t) || (isFunction(t, 'Tuple') && t.ops.some(own)))
           return 'write';
         break;
@@ -1609,6 +1658,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     addTo,
     replaceAt,
     listCopy,
+    copyRows,
+    ownsRows: (scope: readonly Expression[], name: string) =>
+      scope.some((x) => writesList(x, name)) &&
+      scope.every((x) => inPlace(x, name, true) === undefined),
     listLocal,
     emptyListKind,
     rebuiltOnly,

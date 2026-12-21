@@ -294,6 +294,44 @@ describe('JavaScript matrix cell replacement', () => {
     expect(compile(call, options).run!()).toBe(321.5);
   });
 
+  test('a private matrix separates repeated rows and takes one copy before a loop', () => {
+    const ce = engine('matrix<integer>');
+    ce.jit = 'off';
+    expect(executeEpsil(ce, `
+function sweep(A: matrix<integer>, n: integer) {
+  let G = A
+  for i in 1..n {
+    if i > 1 { G[i,-1] = G[i-1,-1] + 0.5 }
+    G[i,-1] = G[i,-1] + length(G) - 1
+  }
+  G
+}
+function snapshot(A: matrix<integer>) {
+  let G = A
+  G[1,1] = 8
+  let previous = G
+  let before = G[1,1]
+  G[1,1] = 2 * before
+  [previous[1,1], before, G[1,1]]
+}`).diagnostics).toEqual([]);
+    const row = Object.freeze([1, 2]);
+    const R = [row, row];
+    for (const constantFold of [false, true]) {
+      const opts = { ...options, constantFold };
+      const sweep = compile<'javascript', number[][]>(ce.box(['sweep', 'R', 'n']), opts);
+      const source = sweep.preamble!;
+      expect(source.match(/r => Array.from\(r\)/g)).toHaveLength(1);
+      expect(source.indexOf('r => Array.from(r)')).toBeLessThan(source.indexOf('for ('));
+      expect(sweep.run!({ R, n: 0 })).toEqual([[1, 2], [1, 2]]);
+      expect(sweep.run!({ R, n: 2 })).toEqual([[1, 3], [1, 4.5]]);
+      expect(() => sweep.run!({ R, n: 3 })).toThrow(/out-of-range/);
+      expect(() => sweep.run!({ R: [[]], n: 1 })).toThrow(/out-of-range/);
+      const snapshot = compile(ce.box(['snapshot', 'R']), opts);
+      expect(snapshot.run!({ R })).toEqual([8, 8, 16]);
+      expect(R).toEqual([[1, 2], [1, 2]]);
+    }
+  });
+
   test('an indexed write through an open list parameter carries rows across iterations', () => {
     const ce = engine('matrix<real>');
     ce.jit = 'off';

@@ -96,6 +96,7 @@ describe('IR slice: GLSL text', () => {
       'rows.chunk', 'rows.partition', 'rows.pair', 'rows.chunks', 'rows.size',
       // The element of an input or a parameter of the rows lane (CE-1607).
       'rows.at', 'rows.at.int',
+      'copy.rows', 'getat.cell', 'getat.cell.int', 'set.cell',
       // The same input read row by row (#638).
       'rows.count', 'rows.len', 'rows.get', 'rows.get.int', 'rows.get.pair',
       // The length of the rows of a matrix input, and the run-time checks

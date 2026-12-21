@@ -6569,11 +6569,11 @@ Default JavaScript also compiles `ReplaceAt(A, i, j, x)` on numeric
 matrices and numeric lists of rows. Each scalar index follows the same
 rules as for a flat list. The column counts from the selected row's end
 when negative. A cell write to a matrix local such as `G[i, j] = x`
-replaces the local with a copy and can widen inferred integers to reals.
-Each write copies the matrix, including inside a loop. A helper that
-takes a matrix can need an explicit parameter type. For example, the
-linear algebra application's Cholesky and Jacobi rotation bodies compile
-with `A: matrix<real>` where the inferred collection type is too general.
+can widen inferred integers to reals. For a local of run-time size
+with only scalar cell writes and no captures, the compiler can copy
+the matrix once and update that copy in place. The copy separates
+repeated rows and typed array views. A read of the whole value takes a
+snapshot before subsequent writes. Other updates keep the copying path.
 
 `ReplaceAt(A, i, row)` replaces one row with a flat numeric list. Its
 length can differ from the old row's length. When the result has no

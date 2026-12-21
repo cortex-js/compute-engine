@@ -14,6 +14,12 @@
   range indices, as in `R[1..n, 1..n]`, select a submatrix. An absent
   row in this result becomes an empty row, as in a map of row reads.
 
+### Performance
+
+- Compiled JavaScript can update a private matrix in place in loops
+  such as the Cholesky factorization. The input and earlier values
+  saved by the program stay unchanged.
+
 ## 0.231.0 _2026-12-21_
 
 ### New Features

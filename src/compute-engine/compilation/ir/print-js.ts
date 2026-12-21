@@ -647,6 +647,10 @@ export const JS: Syntax = deepFreeze({
     'rows.chunks': '_SYS.chunkCount($0)',
     'rows.size': '_SYS.partitionSize($0)',
     // An element of an input or a parameter of the lane `rows`.
+    'copy.rows': 'Array.from($0, r => Array.from(r))',
+    'set.cell': '($0[$1][$2] = $3)',
+    'getat.cell': { text: '_atr($0, $1, $2)', helpers: ['_atr'] },
+    'getat.cell.int': { text: '_atr($0, $1, $2)', helpers: ['_atr'] },
     'rows.at': { text: '_atr($0, $1, $2)', helpers: ['_atr'] },
     'rows.at.int': { text: '_atr($0, $1, $2)', helpers: ['_atr'] },
     // The same value read row by row, at indices in range.
