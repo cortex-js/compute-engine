@@ -1338,7 +1338,13 @@ lane of the elements of that argument; such a name has no type of rows, so the
 readers below take the lane of its elements from the parameter it binds
 (`rowsLaneOf()`, `rowsElements`), including a parameter that can hold a record.
 Open row bindings specialize by proven matrix width as well as element lane
-outside recursive cycles. The body can return a local table or a comprehension
+outside recursive cycles. The key distinguishes a uniform width from a
+uniform width with a proven first row. In a loop the lowering tries the
+initial uniformity, reads the current width from the loop parameter and
+checks the back edge. A failed proof restarts lowering without that trial.
+A tuple result carries uniformity per field, so the caller can read each
+width from its own field. A completed call can also forward a proof from
+`provenInteger()`, including the count of rows. The body can return a local table or a comprehension
 as rows when it has no result constraint. In that case the lowered rows
 establish the element lane. For flat lists, `listValues` tracks the container
 made by a numeric gather or held by a list local written in place. A completed

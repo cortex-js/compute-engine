@@ -267,7 +267,7 @@ export function matchLowering(
     const bound = javascript && isSymbol(x) ? cx.bound(x.symbol) : undefined;
     const matrix =
       (bound !== undefined &&
-        (cx.matrixValues.has(bound) ||
+        (cx.rowWidths.has(bound) ||
           (cx.heldParams.has(bound) &&
             cx.type(bound).shape.length === 2 &&
             !cx.tuples.has(bound) &&

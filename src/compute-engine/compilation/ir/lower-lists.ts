@@ -6444,6 +6444,7 @@ export function listLowering(
       const slice = reindexed(e, s, length, (k) =>
         start === zero ? k : int(e, 'Add', start, k)
       );
+      if (checks && !text) cx.listValues.add(slice);
       return sliced(slice);
     }
     if (h === 'RotateLeft' || h === 'RotateRight') {

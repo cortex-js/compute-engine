@@ -239,6 +239,7 @@ export function recordLowering(
   /** The values of the fields of each record made in this lowering: a
    *  read of a field of one is that value (a constant stays a constant). */
   const parts = new Map<V, V[]>();
+  const uniformFields = new Map<V, readonly boolean[]>();
 
   // A positional list of flat numeric lists and a table of variable
   // row lengths are both arrays of arrays in JavaScript (CE-3248).
@@ -294,12 +295,17 @@ export function recordLowering(
           ? 'a dictionary with the key __proto__'
           : `a value of the type \`${keyName(nominal.nominal)}\`, a record with the field __proto__`
       );
+    // A positional result can carry a matrix as numeric rows, just as a
+    // dictionary does. No length of the callee appears in the field type.
+    const tuple = javascript && isFunction(e, 'Tuple') && !nominal && !fields.length;
+    if (tuple)
+      values = values.map((v) => cx.freeMatrix(v) ? cx.rowsOfMatrix(v) : v);
     const types = values.map((v, k): FieldType => {
       const place = `${nominal?.nominal === undefined ? 'record' : keyName(nominal.nominal)}.${k}`;
       const t = fields[k] ?? type(v);
       if (
         t.lane === 'rows' &&
-        !(javascript && head === 'Dictionary' && cx.rowsElements.has(v))
+        !((tuple || (javascript && head === 'Dictionary')) && cx.rowsElements.has(v))
       )
         decline(e, 'a record with a field of lists of rows of two lengths');
       const shape: FieldLength[] = t.shape.map((n) =>
@@ -341,6 +347,8 @@ export function recordLowering(
       ...(head === undefined ? {} : { head }),
     });
     parts.set(v, values);
+    if (tuple && values.some((x) => cx.rowWidths.has(x)))
+      uniformFields.set(v, values.map((x) => cx.rowWidths.has(x)));
     cx.listed.set(
       v,
       values.map((x) => listedOf(cx, x))
@@ -977,6 +985,8 @@ export function recordLowering(
     if (f.lane === 'rows') {
       cx.rowsParams.add(v);
       cx.rowsElements.set(v, 'real');
+      if (uniformFields.get(r)?.[k])
+        cx.rowWidths.set(v, b.op('rows.width', [v], scalarType('integer')));
     }
     const listed = listedOf(cx, r);
     if (Array.isArray(listed)) cx.listed.set(v, listed[k] ?? false);
@@ -1091,5 +1101,9 @@ export function recordLowering(
     listRecord: (e: Expression, values: V[]) =>
       make(e, values, undefined, [], 'List'),
     tableLane,
+    forwardWidths(from: V, to: V) {
+      const widths = uniformFields.get(from);
+      if (widths) uniformFields.set(to, widths);
+    },
   };
 }

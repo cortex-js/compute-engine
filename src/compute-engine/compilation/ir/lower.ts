@@ -697,6 +697,8 @@ export function lower(
   }
 }
 
+class UnprovedWidth extends Error {}
+
 /** `lowerOnce()`, again with one more local on the real lane at each
  *  `WidenList`, with the `Listed` of the values tracked after a
  *  `NeedsListed`, with the literals given to user functions also given to
@@ -728,6 +730,7 @@ function lowerWide(
   let settled = 0;
   let track = false;
   let hostFunctions = false;
+  let trialWidths = true;
   const assumption: EffectAssumption = {
     optimistic: true,
     assumed: false,
@@ -750,9 +753,14 @@ function lowerWide(
         track,
         assumption,
         lengths,
-        hostFunctions
+        hostFunctions,
+        trialWidths
       );
     } catch (error) {
+      if (error instanceof UnprovedWidth && trialWidths) {
+        trialWidths = false;
+        continue;
+      }
       if (error instanceof NeedsListed && !track) {
         track = true;
         continue;
@@ -859,7 +867,8 @@ function lowerOnce(
   trackListed = false,
   assumption?: EffectAssumption,
   lengths?: ResultLengths,
-  hostFunctions = false
+  hostFunctions = false,
+  trialWidths = true
 ): Program {
   const ce = root.engine;
   const bigint = options.mode === 'bigint';
@@ -1446,6 +1455,7 @@ function lowerOnce(
   const rowOrigins = new Map<V, V>();
   const preserveRows = (from: V, to: V) => {
     rowOrigins.set(to, rowOrigins.get(from) ?? from);
+    if (matrixValues.has(from)) matrixValues.add(to);
     const width = rowWidths.get(from);
     if (width !== undefined) rowWidths.set(to, width);
   };
@@ -5609,6 +5619,25 @@ function lowerOnce(
           : m;
       const lane = rowsElements.get(g);
       if (type(g).lane === 'rows' && lane !== undefined) {
+        // Two ranges select the Cartesian product. Evaluate their bounds
+        // once, in order. As in a Map of row reads, an absent row gives
+        // an empty list (#638), while an absent cell gives NaN.
+        const [, rows, columns] = e.ops;
+        if (
+          isFunction(rows, 'Range') && isLibrary(rows) &&
+          isFunction(columns, 'Range') && isLibrary(columns)
+        ) {
+          const r = lists.source(rows);
+          const c = lists.source(columns);
+          return lists.over(e, r, '', (i) => {
+            const k = b.op('rows.row', [g, i], scalarType('integer'));
+            const zero = b.constant(0, 'integer');
+            const length = branch(
+              e, apply(e, 'Less', [k, zero]), () => zero, () => c.length, true
+            )!;
+            return lists.built(e, length, (j) => cellAt(g, lane, i, c.at(j)));
+          }, false, e);
+        }
         const i = value(e.ops[1])!;
         const j = value(e.ops[2])!;
         const index = (v: V) =>
@@ -8466,6 +8495,7 @@ function lowerOnce(
     // program moves, returns or tests).
     makeSum = false
   ): V | undefined => {
+    const uniform: V[] = [];
     const a = arm(then);
     const c = arm(otherwise, a.bindings);
     const { bindings, before } = a;
@@ -8802,6 +8832,8 @@ function lowerOnce(
         const [count, width] = [one(rowCounts), one(rowWidths)];
         if (count !== undefined) rowCounts.set(out, count);
         if (width !== undefined) rowWidths.set(out, width);
+        else if (rowWidths.has(x) && rowWidths.has(y)) uniform.push(out);
+        if (matrixValues.has(x) && matrixValues.has(y)) matrixValues.add(out);
       }
       return out;
     };
@@ -8870,6 +8902,9 @@ function lowerOnce(
       );
     }
     b.emit({ k: 'if', outs, cond, then: a.region, else: c.region });
+    // Both arms are rectangular, but their widths can differ or be local.
+    for (const v of uniform)
+      rowWidths.set(v, b.op('rows.width', [v], scalarType('integer')));
     changed.forEach((x, j) => (x.v = joined[j]));
     return result;
   };
@@ -11697,6 +11732,13 @@ function lowerOnce(
       });
       const body = b.region([k, ...params], () => {
         carried.forEach((x, i) => (x.v = params[slot[i]]));
+        // Read the width of this iteration, never the initial width.
+        // Retry without the assumption if the back edge can be ragged.
+        if (javascript && trialWidths)
+          params.forEach((p, i) => {
+            if (rowsParams.has(p) && rowWidths.has(init[i]))
+              rowWidths.set(p, b.op('rows.width', [p], scalarType('integer')));
+          });
         pass(k);
         return carried.flatMap(carry);
       });
@@ -11742,6 +11784,7 @@ function lowerOnce(
           // The body can permute rows and write cells. Recover the input
           // width only when every path preserves it, including zero trips.
           const end = body.yields[i];
+          if (rowWidths.has(v) && !rowWidths.has(end)) throw new UnprovedWidth();
           if ((rowOrigins.get(end) ?? end) === v)
             preserveRows(init[i], outs[i]);
         }
@@ -11756,6 +11799,9 @@ function lowerOnce(
         ...exit,
         ...(mark ? { parallel: true } : {}),
       });
+      for (const [i, out] of outs.entries())
+        if (rowWidths.has(params[i]) && !rowWidths.has(out))
+          rowWidths.set(out, b.op('rows.width', [out], scalarType('integer')));
       carried.forEach((x, i) => (x.v = outs[slot[i]]));
     };
     const clause = (j: number): void => {
@@ -12385,6 +12431,7 @@ function lowerOnce(
     rowsParams,
     root,
     heldParams: new Set<V>(),
+    integerResults: new Set<V>(),
     listValues: new Set<V>(),
     realLane,
     leastValues: new Map<V, number>(),

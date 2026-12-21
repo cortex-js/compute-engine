@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- Default JavaScript compilation now accepts the Householder QR and
+  least squares examples with a matrix input of run-time size. Two
+  range indices, as in `R[1..n, 1..n]`, select a submatrix. An absent
+  row in this result becomes an empty row, as in a map of row reads.
+
 ## 0.231.0 _2026-12-21_
 
 ### New Features

@@ -3083,7 +3083,9 @@ reassigned as a list, as in the state vector of an ODE step.
 An untyped parameter can bind a matrix of run-time size whole, even
 when the same parameter can accept a record. For nonrecursive calls
 the proof of a nonempty rectangular layout selects a separate version
-from a general list of rows. This lets the Cholesky example use
+from a general list of rows. A uniform width without proof of a first
+row also has its own version. It supplies a row length to readers while
+leaving the outer count open. This lets the Cholesky example use
 `N(A)` as a numeric matrix. A fixed numeric matrix also keeps
 both dimensions at a bare `collection` parameter. For a loop over
 `1..rows(A)`, the compiler can prove the bound from the constant
@@ -3186,6 +3188,13 @@ A nonrecursive JavaScript call preserves a uniform width proved by its
 body, even for a result declared `list<list<integer>>`. For example,
 `map(i => 1..n, 1..n)` has this proof and `map(i => 1..i, 1..n)` lacks it.
 The caller reads the first row's length, or zero for an empty table.
+This also works for matrices in a tuple returned by the function. A loop
+can carry a rectangular value of changing dimensions if both the initial
+value and the value after every pass have uniform rows. A branch can
+join two rectangular values of different widths. Each reader uses the
+dimensions of the selected value. Two range indices select a submatrix
+in row order and then column order, with the same absent-row convention
+as a map of row reads (#638).
 A result annotation alone does not establish uniformity.
 Such a parameter also takes a list whose rows have one
 stated length, as its rows: a matrix of stated size (`matrix<real^2x3>`), a

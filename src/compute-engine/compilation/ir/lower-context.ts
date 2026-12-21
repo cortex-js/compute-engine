@@ -771,7 +771,7 @@ export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
   const t = cx.b.types[v];
   if (t?.lane !== 'integer' || t.shape.length > 0 || cx.tuples.has(v))
     return false;
-  if (cx.heldParams.has(v)) return true;
+  if (cx.heldParams.has(v) || cx.integerResults.has(v)) return true;
   const c = cx.b.constants.get(v);
   if (c !== undefined)
     return (
@@ -779,6 +779,7 @@ export function provenInteger(cx: Lowering, v: V, depth = 0): boolean {
     );
   const def = cx.b.defs.get(v);
   if (def === undefined || depth >= 32) return false;
+  if (def.op === 'rows.count' || def.op === 'rows.width') return true;
   // The constructor proved the declared integer field before storing it.
   if (
     def.op === 'variant.field' ||
@@ -873,6 +874,8 @@ export type Lowering = {
    *  for that type, `x is T` of it is decided by that IR type (CE-1652,
    *  step 4b). */
   readonly heldParams: Set<V>;
+  /** Calls whose completed body proves an integer, beyond its lane. */
+  readonly integerResults: Set<V>;
   /** A list in the interpreter, even where its static type is open.
    *  A rank-one value alone could instead be a range. */
   readonly listValues: Set<V>;
