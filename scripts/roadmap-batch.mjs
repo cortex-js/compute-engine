@@ -81,6 +81,15 @@
  * After a stop on request the suite still runs for the items that committed;
  * after a usage limit it does not.
  *
+ * The first suite checks the commits after the HEAD at the start of the
+ * batch. With `--suite-base <commit>`, it checks the commits after that
+ * commit, and it runs before the first item when that commit is not HEAD.
+ * Give the commit of the last full suite that passed when an earlier runner
+ * ended before the suite of its last commits (a stop by the system, a usage
+ * limit): the session of the suite treats a failure that a commit after the
+ * base causes as a failure of the batch and fixes it, and treats an older
+ * failure as not its own.
+ *
  * A stop on request: `roadmap-batch.mjs --stop` (or
  * `npm run roadmap-batch -- --stop`) writes a file `stop` in the output
  * directory of each batch that runs. The batch then starts no other session;
@@ -137,6 +146,9 @@
  *   --dry-run             Print the briefs and the launch order; start nothing.
  *   --suite-every <n>     Run the full suite after each n items that committed
  *                         and after the last item (default 5). 0: never.
+ *   --suite-base <commit> The commit of the last full suite that passed
+ *                         (default: HEAD at the start). When it is not HEAD,
+ *                         the suite runs first, on the commits after it.
  *   --model <name>        The model of each session, item or suite (default
  *                         `opus`), so that the sessions do not take the
  *                         default model of the user's settings, which the
@@ -170,7 +182,7 @@ const sessionsDir = join(homedir(), '.claude', 'sessions');
 
 const usage =
   'Usage: npm run roadmap-batch -- <n | CE-1,CE-2> [--one-at-a-time] [--dry-run]\n' +
-  '   or: roadmap-batch.mjs [--queue <file>] [--out <dir>] [--count <n> | --items CE-1,CE-2] [--concurrency 3 | --one-at-a-time] [--[no-]secondary] [--model opus] [--dry-run]\n' +
+  '   or: roadmap-batch.mjs [--queue <file>] [--out <dir>] [--count <n> | --items CE-1,CE-2] [--concurrency 3 | --one-at-a-time] [--suite-every 5] [--suite-base <commit>] [--[no-]secondary] [--model opus] [--dry-run]\n' +
   '   or: roadmap-batch.mjs --stop';
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -186,6 +198,7 @@ const { values, positionals } = parseArgs({
     'one-at-a-time': { type: 'boolean', default: false },
     'stop': { type: 'boolean', default: false },
     'suite-every': { type: 'string', default: '5' },
+    'suite-base': { type: 'string' },
     'model': { type: 'string', default: 'opus' },
     // On Windows the tree is univac's copy, the only Windows machine with one.
     'secondary': { type: 'boolean', default: process.platform === 'win32' },
@@ -510,6 +523,42 @@ function headOf() {
   }).trim();
 }
 
+/**
+ * The commit that the first run of the full suite takes as its base: the
+ * HEAD at the start, or the commit of `--suite-base` (see the header). That
+ * commit must be HEAD or an ancestor of HEAD, because the suite checks the
+ * commits between it and HEAD.
+ */
+function firstSuiteBase() {
+  const head = headOf();
+  const given = values['suite-base'];
+  if (given === undefined) return head;
+  const git = (args) =>
+    execFileSync('git', args, {
+      cwd: repo,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  let base;
+  try {
+    base = git(['rev-parse', '--verify', '--quiet', `${given}^{commit}`]);
+    if (base !== head) git(['merge-base', '--is-ancestor', base, head]);
+  } catch {
+    console.error(
+      `--suite-base ${given}: not a commit that HEAD (${head}) contains.`
+    );
+    process.exit(2);
+  }
+  if (base !== head && Number(values['suite-every']) <= 0) {
+    console.error(
+      '--suite-base needs the full suite: do not give --suite-every 0.'
+    );
+    process.exit(2);
+  }
+  return base;
+}
+const startSuiteBase = firstSuiteBase();
+
 /** The brief of a session that runs the full suite on the commits after
  *  `base` (see the header). */
 const suiteBriefOf = (name, base) =>
@@ -540,7 +589,7 @@ if (values['dry-run']) {
   console.log('\n--- brief of the first item ---\n');
   console.log(briefOf(items[0]));
   console.log('\n--- brief of a run of the full suite ---\n');
-  console.log(suiteBriefOf(`cebatch-suite-${process.pid}-1`, headOf()));
+  console.log(suiteBriefOf(`cebatch-suite-${process.pid}-1`, startSuiteBase));
   process.exit(0);
 }
 
@@ -700,7 +749,11 @@ let stopRequested = false;
 // `Result:` line of a run that did not pass.
 const suiteEvery = Number(values['suite-every']);
 const sinceSuite = [];
-let suiteBase = headOf();
+let suiteBase = startSuiteBase;
+// True until the first suite starts, when `--suite-base` names a commit that
+// is not the HEAD at the start: the commits after it have had no full suite,
+// so the suite runs before the first item.
+let suiteOwed = suiteBase !== headOf();
 let suiteCount = 0;
 let suiteRunning = false;
 let suiteFailed;
@@ -843,6 +896,8 @@ function launchSuite() {
   const id = `suite-${suiteCount}`;
   const name = `cebatch-suite-${process.pid}-${suiteCount}`;
   const covered = sinceSuite.splice(0);
+  if (suiteOwed) covered.unshift(`the commits after ${suiteBase.slice(0, 12)}`);
+  suiteOwed = false;
   const title = `The full test suite, after ${covered.join(', ')}`;
   itemStatus.set(id, {
     id,
@@ -955,16 +1010,17 @@ function schedule() {
           : 'stopped on request';
     writeStatus();
   }
-  // The full suite runs alone: after each `suiteEvery` commits, and after the
-  // last item. It does not run after a usage limit (its session would end on
-  // the same limit) or after a suite that did not pass.
+  // The full suite runs alone: after each `suiteEvery` commits, after the
+  // last item, and before the first item when `--suite-base` leaves commits
+  // with no suite. It does not run after a usage limit (its session would end
+  // on the same limit) or after a suite that did not pass.
   if (suiteRunning) return;
   if (
     suiteEvery > 0 &&
-    sinceSuite.length > 0 &&
+    (sinceSuite.length > 0 || (suiteOwed && !stopRequested)) &&
     limitReached === undefined &&
     suiteFailed === undefined &&
-    (sinceSuite.length >= suiteEvery || pending.length === 0)
+    (suiteOwed || sinceSuite.length >= suiteEvery || pending.length === 0)
   ) {
     if (running.size === 0) {
       if (heldForNightly()) return;
