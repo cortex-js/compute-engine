@@ -14,7 +14,8 @@ import {
 } from '../compute-engine/compilation/javascript-runtime.js';
 
 type Operation = (...args: unknown[]) => unknown;
-type VectorOrMatrix = number[] | number[][];
+type Scalar = number | Complex;
+type VectorOrMatrix = Scalar[] | Scalar[][];
 type MatrixProduct = (a: VectorOrMatrix, b: VectorOrMatrix) => unknown;
 
 const UNARY = [
@@ -62,8 +63,12 @@ function number(x: unknown): x is number {
   return typeof x === 'number';
 }
 
-function matrix(x: unknown[]): x is number[][] {
-  return list(x[0]) && x.every((row) => list(row) && row.every(number));
+function numeric(x: unknown): x is Scalar {
+  return number(x) || x instanceof Complex;
+}
+
+function matrix(x: unknown[]): x is Scalar[][] {
+  return list(x[0]) && x.every((row) => list(row) && row.every(numeric));
 }
 
 /** A point is one element. A list of points threads over its elements. */
@@ -78,8 +83,8 @@ function broadcast(head: string, scalar: Operation, product?: MatrixProduct) {
       if (head === 'Multiply' && (matrix(a) || matrix(b))) {
         if (
           !product ||
-          !(matrix(a) || a.every(number)) ||
-          !(matrix(b) || b.every(number))
+          !(matrix(a) || a.every(numeric)) ||
+          !(matrix(b) || b.every(numeric))
         )
           throw new TypeError('Expected a matrix product.');
         return product(a, b);

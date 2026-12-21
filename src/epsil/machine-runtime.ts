@@ -639,6 +639,7 @@ export function machineRuntime(
     Simplify: concrete,
     imaginary: Complex.I,
     Conjugate: (x: unknown) => project(x, true),
+    Re: (x: unknown) => project(x, false),
     Real: (x: unknown) => project(x, false),
     Sinc: unary(sinc),
     BesselI: binary(besselI),

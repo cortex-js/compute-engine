@@ -58,7 +58,7 @@ accepts(
   ToUpperCase ToLowerCase Tally IdentityMatrix Eigenvalues GraphemeClusters
   BitCount BitLength NthPrime ChiSquareDistribution _ScalarIndex DictionaryFrom
   Keys Values AssertPresent RuntimeError IsError Timing QuantityMagnitude
-  Simplify Conjugate Real Sinc Zeros N IsTrue IsMissing Not Counts SetFrom
+  Shape Trace Det Determinant Inverse ConjugateTranspose Re Simplify Conjugate Real Sinc Zeros N IsTrue IsMissing Not Counts SetFrom
   PowerSet BellNumber Subfactorial Boole IsSatisfiable IsTautology TruthTable
   Tail PrimeImplicants PrimeImplicates MinimalDNF MinimalCNF ToCNF ToDNF Sum
   Product Transpose Norm PopulationVariance ArgMax RandomShuffle`
