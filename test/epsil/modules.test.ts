@@ -5,7 +5,7 @@
  */
 import { posix } from 'node:path';
 import { ComputeEngine } from '../../src/compute-engine';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 import { checkEpsil } from '../../src/epsil/check-epsil';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { epsilCompletions, epsilHover } from '../../src/epsil';
@@ -2577,4 +2577,75 @@ describe('NAMESPACE IMPORTS', () => {
       detail: '(side: real) -> Square',
     });
   });
+
+  test('`V::Add(…)` calls the function `Add` of the module (CE-3958)', () => {
+    // The module's `Add` shadows the library operator: the qualified call is
+    // a call of that function, with its clauses, not of the library `Add`.
+    const vec = {
+      '/vec.epsil': [
+        'export type vec = tuple<x: real, y: real>',
+        'function Add(a: vec, b: vec) -> vec { vec(a.x + b.x, a.y + b.y) }',
+        'function Add(a: number, b: number) { std::Add(a, b) }',
+        'function plus(a: vec, b: vec) -> vec { a + b }',
+        'function Multiply(a: vec, b: vec) -> vec { vec(a.x, b.y) }',
+        'export Add, plus, Multiply',
+      ].join('\n'),
+    };
+    const result = runProgram(
+      vec,
+      'import "./vec.epsil" as V\nlet u = V::vec(1, 2)\n' +
+        '[V::plus(u, u), V::Add(u, u), V::Add(1, 2)]'
+    );
+    expect(result.problems).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value).toBe('[vec(2, 4),vec(2, 4),3]');
+    // The operands keep their order: the module's `Multiply` does not
+    // commute, and the library ordering of a product does not apply.
+    const ordered = runProgram(
+      vec,
+      'import "./vec.epsil" as V\nlet u = V::vec(1, 2)\nlet w = V::vec(3, 4)\n' +
+        '[V::Multiply(w, u), V::Multiply(u, w)]'
+    );
+    expect(ordered.problems).toEqual([]);
+    expect(ordered.value).toBe('[vec(3, 2),vec(1, 4)]');
+  });
+
+  test.each([false, true])(
+    'a qualified call of a module function with a spread argument (async: %s)',
+    async (asynchronous) => {
+      // The call `V::Add(...xs)` is an `Apply` of the qualified callee: when
+      // the spread is spliced, the callee is boxed again as the module call,
+      // with the module's clauses, in the order written. The importing
+      // program has no `f`.
+      const vec = {
+        '/vec.epsil': [
+          'export type vec = tuple<x: real, y: real>',
+          'function Add(a: vec, b: vec) -> vec { vec(a.x + b.x, a.y + b.y) }',
+          'function Add(a, b) { std::Add(a, b) }',
+          'function Multiply(a: vec, b: vec) -> vec { vec(a.x, b.y) }',
+          'function Multiply(a, b) { std::Multiply(a, b) }',
+          'function f(a: vec, b: vec) -> vec { vec(a.x, b.y) }',
+          'export Add, Multiply, f',
+        ].join('\n'),
+      };
+      const main = [
+        'import "./vec.epsil" as V',
+        'let xs = (V::vec(1, 2), V::vec(3, 4))',
+        'let ys = (V::vec(3, 4), V::vec(1, 2))',
+        'function g(...zs) { [V::Add(...zs), V::Multiply(...zs), V::f(...zs)] }',
+        '[V::Add(...xs), V::Multiply(...ys), V::f(...ys), g(...ys)]',
+      ].join('\n');
+      const session = createEpsilModuleSession(ce, memoryHost(vec).host);
+      const prep = session.prepare(main, { url: '/main.epsil' });
+      expect(prep.diagnostics).toEqual([]);
+      const options = { url: '/main.epsil', resolveImport: prep.resolveImport };
+      const result = asynchronous
+        ? await executeEpsilAsync(ce, main, options)
+        : executeEpsil(ce, main, options);
+      expect(result.diagnostics).toEqual([]);
+      expect(result.value.toString()).toBe(
+        '[vec(4, 6),vec(3, 2),vec(3, 2),[vec(4, 6),vec(3, 2),vec(3, 2)]]'
+      );
+    }
+  );
 });

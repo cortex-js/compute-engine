@@ -43,6 +43,20 @@
 
 ### Resolved Issues
 
+- **A call qualified with a module name reaches the module's function when
+  the function has the name of a library operator** (CE-3958). With a module
+  `V` that exports its own `Add` for a `vec` type, `V::Add(u, u)` called the
+  library `Add` and was a type error, while `V::plus(u, u)`, whose body is
+  `a + b`, gave `vec(2, 4)`. Both now give `vec(2, 4)`.
+
+- **`std::Name(...xs)` with a spread argument calls the library function inside
+  a program function of the same name** (CE-3960). With
+  `function Sin(...xs) { std::Sin(...xs) }`, `sin(1.0)` was the error
+  "Recursion limit exceeded": after the spread was expanded, the call was
+  bound again by name and found the program's `Sin`. It now gives
+  `0.841470984807896…`. The same holds for `Add` and for named parameters
+  before the rest, as in `function Add(a, b, ...xs) { std::Add(a, b, ...xs) }`.
+
 - **The derivative of a library function stays unevaluated when a user function
   of the same name is defined** (CE-3881). With a `Zeta(x)` made before the
   program defines `Zeta := t ↦ t²`, `D(Zeta(x), x)` evaluated to the derivative

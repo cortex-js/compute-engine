@@ -6755,7 +6755,11 @@ function makeNumericFunction(
  */
 function keepsNumericCanonicalForm(ce: ComputeEngine, name: string): boolean {
   if (ce._isShadowedParameter(name)) return false;
-  const def = ce.lookupDefinition(name);
+  // A call bound to another definition of the name (`ce._qualifiedHead`, set
+  // by `boxModuleCall()` for `V::Add(…)`, or `ce._callBoundTo()`) reads that
+  // definition.
+  const head = ce._qualifiedHead;
+  const def = head?.name === name ? head.definition : ce.lookupDefinition(name);
   return (
     def !== undefined &&
     isOperatorDef(def) &&

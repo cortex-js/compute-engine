@@ -9912,6 +9912,20 @@ export class BoxedFunction
     );
   }
 
+  /** This call with the operands `ops`, the operands that
+   * `_spliceSpreadOps()` gave. A qualified call `std::Sin(...xs)` made by
+   * `ce._libraryCall()` (`isLibraryCall()`) stays a call of the library
+   * operator: a rebuild by name would bind it to the definition of the
+   * program that shadows the name, here the function that makes the call. */
+  private _withSplicedOps(ops: ReadonlyArray<Expression>): Expression {
+    const ce = this.engine;
+    if (isLibraryCall(this)) {
+      const call = ce._libraryCall(this._operator, ops);
+      if (call !== undefined) return call;
+    }
+    return ce.function(this.operator, ops);
+  }
+
   /** Splice `Spread` operands (`f(...p)`) into the operand list.
    *
    * Returns `null` when no operand is a `Spread` (the common case, one cheap
@@ -10838,9 +10852,7 @@ export class BoxedFunction
       const spliced = this._spliceSpreadOps();
       if (spliced !== null) {
         if (!Array.isArray(spliced)) return spliced as Expression;
-        return this.engine
-          .function(this.operator, spliced as Expression[])
-          .evaluate(options);
+        return this._withSplicedOps(spliced as Expression[]).evaluate(options);
       }
 
       const numericApproximation = options?.numericApproximation ?? false;
@@ -12293,9 +12305,9 @@ export class BoxedFunction
       const spliced = this._spliceSpreadOps();
       if (spliced !== null) {
         if (!Array.isArray(spliced)) return spliced as Expression;
-        return this.engine
-          .function(this.operator, spliced as Expression[])
-          .evaluateAsync(options);
+        return this._withSplicedOps(spliced as Expression[]).evaluateAsync(
+          options
+        );
       }
 
       const numericApproximation = options?.numericApproximation ?? false;

@@ -74,7 +74,8 @@ export function shadowsLibraryName(
       };
     }>;
     readonly _customLibraryOperators: ReadonlySet<string>;
-    readonly _qualifiedHead?: { readonly name: string } | undefined;
+    readonly _qualifiedHead?:
+      { readonly name: string; readonly definition: unknown } | undefined;
     _isShadowedParameter(name: string): boolean;
   },
   name: string,
@@ -88,8 +89,15 @@ export function shadowsLibraryName(
     return true;
   // While `ce._libraryCall()` boxes a call of `name`, the call is bound to
   // the library definition, so the tests of that boxing see no shadow
-  // (`ce._qualifiedHead`). The boxing of an operand clears the field.
-  if (ce._qualifiedHead?.name === name) return false;
+  // (`ce._qualifiedHead`). The boxing of an operand clears the field. A call
+  // bound to another definition of the name (`boxModuleCall()` for
+  // `V::Add(…)`, or `ce._callBoundTo()`) is a call of that definition: the
+  // tests see a shadow when it is one.
+  const head = ce._qualifiedHead;
+  if (head?.name === name)
+    return isShadowOf(head.definition, library, {
+      calculus: options?.calculus,
+    });
   if (ce._isShadowedParameter(name)) return true;
   const current = ce.lookupDefinition(name);
   if (current === undefined) return false;
