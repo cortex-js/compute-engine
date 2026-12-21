@@ -11465,17 +11465,17 @@ function lowerOnce(
                 : ce.type(typeName).type
             );
           proveStated(v);
-          // A whole replacement can change both dimensions. Do not
-          // carry the initial width into the next iteration (CE-3244).
+          // A computed matrix can bind the same rows local as a literal.
+          // Each whole replacement supplies its own dimensions. The loop
+          // reads the current width only while all paths stay rectangular.
           if (
             javascript &&
             rebuilt &&
             typeName === 'unknown' &&
-            isFunction(value, 'List') &&
             type(v).shape.length === 2 &&
             !tuples.has(v)
           ) {
-            const rows = lists.asRows(s, v);
+            const rows = lists.matrixRows(s, v);
             if (rows !== undefined) {
               if (isSymbol(constant, 'True'))
                 decline(s, 'a write to a constant list local');

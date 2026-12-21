@@ -716,6 +716,25 @@ function turns(A, n: integer) {
     expect(run({ R, n: 2 })).toEqual([[1, 4], [2, 5], [3, 6]]);
   });
 
+  test('computed fixed matrices bind and replace rows with their own dimensions', () => {
+    const ce = engine('matrix<real^2x3>');
+    ce.jit = 'off';
+    expect(executeEpsil(ce, `
+function alternate(A, n: integer) {
+  let M = N(A)
+  for i in 1..n {
+    if i == 2 { M = N(A) / 2 } else { M = transpose(M) }
+  }
+  transpose(M)
+}`).diagnostics).toEqual([]);
+    const R = [[2, 4, 6], [8, 10, 12]];
+    const run = compile(ce.box(['alternate', 'R', 'n']), options).run!;
+    expect(run({ R, n: 0 })).toEqual([[2, 8], [4, 10], [6, 12]]);
+    expect(run({ R, n: 1 })).toEqual(R);
+    expect(run({ R, n: 2 })).toEqual([[1, 4], [2, 5], [3, 6]]);
+    expect(run({ R, n: 3 })).toEqual([[1, 2, 3], [4, 5, 6]]);
+  });
+
   test('Householder selects a reflector or an identity of run-time size', () => {
     const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
     const code = app.match(

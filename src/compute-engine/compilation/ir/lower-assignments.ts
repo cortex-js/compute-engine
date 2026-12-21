@@ -408,7 +408,8 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         storeCell(e, binding, r.op2, r.ops[2], r.ops[3]);
         return want ? copyRows(binding.v, binding.rows.lane) : undefined;
       }
-      const x = wholeRows(e.ops[1]);
+      const raw = wholeRows(e.ops[1]);
+      const x = lists.matrixRows(e, raw) ?? raw;
       writeRows(e, binding, x);
       // The value of the write is read whole only where it is admitted
       // (`wholeOnly()`): a statement gives none.

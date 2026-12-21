@@ -6587,6 +6587,9 @@ if both positions select the same row. For a swap with names or literal
 indices, each source is a checked target. Through branches and loops
 that only exchange such rows or write cells, the result retains the
 original matrix width. A general row replacement can lose that proof.
+A whole assignment can replace a computed matrix with another one of
+different dimensions, including a fixed-size result. For example,
+after `M = transpose(M)` the next pass uses the new width.
 
 On `javascript` a block local whose value is a list can also be written
 whole, `L = value`, when every write of it in its scope is of that form
