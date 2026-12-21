@@ -992,13 +992,73 @@ const hoist: Pass = (p, rows) => {
   });
 };
 
-const strength: Pass = (p) =>
-  rewrite(p, (i, { subst, constants }) => {
+const strength: Pass = (p) => {
+  // Made at the first use: most programs have no operation of one value
+  // twice and no build that copies a list.
+  let lengths: Set<V> | undefined;
+  let defined: ReadonlyMap<V, Instr> | undefined;
+  return rewrite(p, (i, { subst, constants }) => {
+    const resolve = (v: V): V => {
+      while (subst.has(v)) v = subst.get(v)!;
+      return v;
+    };
     if (i.k === 'op' && IDENTITY_OPS.has(i.op)) {
       const x = identityOperand(p, i, constants);
       if (x === undefined) return undefined;
       subst.set(i.out, x);
       return [];
+    }
+    if (i.k === 'op' && i.args.length === 2 && i.args[0] === i.args[1]) {
+      const [x] = i.args;
+      const scalar = p.types[x].shape.length === 0;
+      // `Min(x, x)` and `Max(x, x)` are `x`, also for a NaN.
+      if (SELECTIONS.has(i.op) && scalar && sameLane(p, x, i.out)) {
+        subst.set(i.out, x);
+        return [];
+      }
+      // A comparison of the length of an array with itself (the two
+      // lengths that the equality of a list and its `Reverse` compares):
+      // it is a number, where `x = x` is false for a NaN.
+      const same = SELF_COMPARISONS.get(i.op);
+      if (
+        same !== undefined &&
+        scalar &&
+        p.types[x].lane === 'integer' &&
+        (lengths ??= arrayLengths(p)).has(x)
+      )
+        return [
+          { k: 'const', out: i.out, value: { lane: 'boolean', value: same } },
+        ];
+    }
+    // `And(True, x)` and `Or(False, x)` are `x`.
+    if (
+      i.k === 'op' &&
+      (i.op === 'and' || i.op === 'or') &&
+      i.args.length === 2
+    ) {
+      const unit = i.op === 'and';
+      const x = i.args.find((a) => constants.get(a) !== unit);
+      if (
+        x !== undefined &&
+        i.args.some((a) => constants.get(a) === unit) &&
+        p.types[x].shape.length === 0 &&
+        p.types[i.out].shape.length === 0 &&
+        sameLane(p, x, i.out)
+      ) {
+        subst.set(i.out, x);
+        return [];
+      }
+    }
+    if (i.k === 'region') {
+      const copied = copiedList(p, i, resolve);
+      const maker =
+        copied === undefined
+          ? undefined
+          : (defined ??= useIndex(p).def).get(copied);
+      if (maker?.k === 'region' && LIST_MAKERS.has(maker.op)) {
+        subst.set(i.outs[0], copied!);
+        return [];
+      }
     }
     if (i.k !== 'op' || i.op !== 'pow') return undefined;
     const [base, exponent] = i.args;
@@ -1025,6 +1085,90 @@ const strength: Pass = (p) =>
     }
     return undefined;
   });
+};
+
+/** `Min` and `Max` of two values. */
+const SELECTIONS = new Set(
+  ['min', 'max', 'emin', 'emax'].flatMap((op) => [op, `${op}.int`])
+);
+
+/** The value of each comparison of a number with itself. */
+const SELF_COMPARISONS: ReadonlyMap<string, boolean> = new Map([
+  ['eq', true],
+  ['le', true],
+  ['ge', true],
+  ['ne', false],
+  ['lt', false],
+  ['gt', false],
+]);
+
+/** The values of `p` that are the length of an array that exists, which is
+ *  never a NaN: a length parameter, the count of a filter and a length read
+ *  from a list of rows. A count that the program computes is not one (that
+ *  of `Take(L, k)` is a NaN where `k` is). After `inline`, the length
+ *  parameter of a user function can be such a count: the guard of the loop
+ *  or of the build that runs over a NaN count throws. */
+function arrayLengths(p: Program): Set<V> {
+  const lengths = new Set<V>();
+  const walk = (r: Region): void => {
+    for (const i of r.body) {
+      if (i.k === 'region' && (i.op === 'filter' || i.op === 'filter.prefix'))
+        lengths.add(i.outs[0]);
+      if (i.k === 'op' && ARRAY_LENGTHS.has(i.op)) lengths.add(i.out);
+      regionsOf(i).forEach(walk);
+    }
+  };
+  for (const f of p.functions) {
+    f.lengthOf.forEach((l, k) => l && lengths.add(f.body.params[k]));
+    walk(f.body);
+  }
+  return lengths;
+}
+
+/** The regions whose list `strength` takes for a copy of it: each makes a
+ *  new array, as the build that copies it does. Not an input or a row of
+ *  one, which the host can give as another kind of array and which is not
+ *  a result of the program. */
+const LIST_MAKERS = new Set(['build', 'filter', 'filter.prefix']);
+
+/** The list that the build `i` copies: its one instruction reads the
+ *  element of that list at its index, and the two lists have one type (a
+ *  list of numbers or of booleans, of one length). The build is then that
+ *  list where a region made it (`LIST_MAKERS`): no instruction writes a
+ *  list that it did not copy (`copy` of `lower-assignments.ts`). */
+function copiedList(
+  p: Program,
+  i: Instr & { k: 'region' },
+  resolve: (v: V) => V
+): V | undefined {
+  const [body] = i.regions;
+  if (
+    i.op !== 'build' ||
+    i.outs.length !== 1 ||
+    i.regions.length !== 1 ||
+    body.params.length !== 1 ||
+    body.body.length !== 1 ||
+    body.yields.length !== 1
+  )
+    return undefined;
+  const [read] = body.body;
+  if (
+    read.k !== 'op' ||
+    read.op !== 'elem' ||
+    read.out !== body.yields[0] ||
+    read.args[1] !== body.params[0]
+  )
+    return undefined;
+  const list = resolve(read.args[0]);
+  const [t, u] = [p.types[i.outs[0]], p.types[list]].map((x) =>
+    mapLengths(x, resolve)
+  );
+  return ['integer', 'real', 'boolean'].includes(t.lane) &&
+    t.shape.length === 1 &&
+    JSON.stringify(t) === JSON.stringify(u)
+    ? list
+    : undefined;
+}
 
 /** The operations of `identityOperand()`. */
 const IDENTITY_OPS = new Set(['mul', 'mul.int', 'div']);

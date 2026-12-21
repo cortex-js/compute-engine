@@ -1,3 +1,13 @@
+## [Unreleased]
+
+### Performance
+
+- **Compiled JavaScript makes one list for a comprehension with a condition, and
+  compares a list with its reverse in one loop.**
+  `[k for k in 1..n if isOdd(k)]` no longer copies the list of the elements it
+  kept, and `ds == reverse(ds)` no longer computes the smaller of the length and
+  itself before its loop. Both hold in the default mode and in `mode: 'bigint'`.
+
 ## 0.230.2 _2026-12-20_
 
 ### New Features

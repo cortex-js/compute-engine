@@ -2537,6 +2537,26 @@ interpreter. The operands of a `Range` are reals or integers: its elements are
 `[-2.5, -1.5, …, 2.5]`), integers when the first element and the step are. GLSL
 has no spelling of a run-time count.
 
+A value that is one of its operands. The pass `strength` of `passes.ts` (off in
+the interval mode) replaces these values by an operand, with no code: `x·1` and
+`x/1` of a real or an integer (`identityOperand()`), `Min(x, x)` and `Max(x, x)`
+of a scalar, `And(True, x)` and `Or(False, x)`. A comparison of the length of
+an array with itself is a constant (`arrayLengths()`: a length parameter, the
+count of a filter, a length read from a list of rows; `x = x` of another value
+stays, since it is false for a NaN, which a count that the program computes can
+be, as that of `Take(L, k)`). The equality of a list and
+its `Reverse` compares the two lengths, which are one value, so its code is the
+loop over the elements alone. A build whose body is the element of a list at its
+index, and whose type is the type of that list (the lane and the length), is
+that list where a build or a filter made it (`copiedList()`, `LIST_MAKERS`): a
+comprehension with a condition, `[k for k in 1..n if p(k)]`, is a `Map` of a
+`Filter` and makes one list. A copy of an input, or of a row of one, stays: the
+host can give another kind of array, and the result of a program is not an array
+of the host. A list local that the program writes is the `copy` of its value
+(`lower-assignments.ts`), an operation that stays, so a write never reaches the
+list that the build would have copied. Two results of a program can then be one
+array (`(ys, map(x => x, ys))`), as two reads of one local are (`(ys, ys)`).
+
 Where a view is a list (CE-1806). A `Map` or a `Filter` is an array in the code
 only where the program needs the list: the result of the program, an argument of
 a function of the host (`hostCall()` of `lower.ts`), an element of a list or a
