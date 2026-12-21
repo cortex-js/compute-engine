@@ -761,17 +761,20 @@ export function bintstr(n: bigint, base: bigint): string {
 }
 
 /** `IntegerString(n, base, length)`: the digits of `|n|`, padded on the left
- *  with zeros or cut to the last `length`. A length that is not from 0 to
- *  1,000,000, for which the interpreter leaves the call unevaluated,
- *  throws. */
+ *  with zeros or cut to the last `length`, after the sign of a negative `n`.
+ *  A length that is not from 0 to 1,000,000, for which the interpreter
+ *  leaves the call unevaluated, throws. */
 export function bintstrw(n: bigint, base: bigint, length: bigint): string {
   if (length < 0n || length > 1_000_000n)
     throw new RangeError('`IntegerString`: a length from 0 to 1,000,000');
   const digits = bintstr(abs(n), base);
   const k = Number(length);
-  return digits.length >= k
-    ? digits.slice(digits.length - k)
-    : digits.padStart(k, '0');
+  return (
+    (n < 0n ? '-' : '') +
+    (digits.length >= k
+      ? digits.slice(digits.length - k)
+      : digits.padStart(k, '0'))
+  );
 }
 
 /**

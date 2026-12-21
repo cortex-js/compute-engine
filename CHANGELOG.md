@@ -17,6 +17,14 @@
   `any` or `expression`. An equation or a comparison of it is still `boolean`,
   and its value is still `0`.
 
+- **`IntegerString` with a length keeps the sign of a negative integer**
+  (CE-3864), as its reference says. The digits of |n| are padded or cut to
+  the length, and the minus sign comes before them; the length does not count
+  the sign. `IntegerString(-5, 10, 2)` was `"05"` and is now `"-05"`, and
+  `IntegerString(-42, 10, 5)` was `"00042"` and is now `"-00042"`. Compiled
+  code and the Epsil runtime give the same text. For the digits with no sign,
+  write `IntegerString(Abs(n), base, length)`.
+
 ### Resolved Issues
 
 - **The derivative of an undeclared name is a valid argument at a point

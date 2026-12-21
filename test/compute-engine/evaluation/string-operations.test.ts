@@ -1182,6 +1182,13 @@ describe('IntegerString preserves the sign', () => {
     expect(intString(ce, -42, 16)).toBe('-2a');
   });
 
+  test('with a length, a negative integer keeps its sign (CE-3864)', () => {
+    expect(intString(ce, -5, 10, 2)).toBe('-05');
+    expect(intString(ce, -42, 10, 5)).toBe('-00042');
+    expect(intString(ce, -12345, 10, 2)).toBe('-45');
+    expect(intString(ce, 0, 10, 2)).toBe('00');
+  });
+
   test('DigitsFrom(IntegerString(n)) round-trips a negative integer', () => {
     const roundTrip = ce.box(['DigitsFrom', ['IntegerString', -42]]).evaluate();
     expect(roundTrip.re).toBe(-42);

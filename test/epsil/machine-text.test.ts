@@ -35,6 +35,7 @@ describe('Epsil machine text', () => {
 describe('Epsil text conversion and patterns', () => {
   test('format dates and bytecode operands', () => {
     expect(text.IntegerString(44, 10, 4)).toBe('0044');
+    expect(text.IntegerString(-44, 10, 4)).toBe('-0044');
     expect(text.IntegerDigits(513, 256, 3)).toEqual([0, 2, 1]);
     expect(text.PadStart('7', 2, '0')).toBe('07');
     expect(text.PadEnd('日', 2)).toBe('日 ');

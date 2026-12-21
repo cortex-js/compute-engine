@@ -3552,7 +3552,8 @@ width from 0 through 1,000,000 (CE-3258). The result contains the
 least significant digits of the absolute value, padded on the left
 with zeros. An invalid literal width declines and an invalid computed
 width throws. The third operand of `IntegerString` follows the same rules
-(CE-3398): `IntegerString(-5, 2, 4)` is `"0101"`. `PowerMod` and
+(CE-3398), and a negative integer keeps its sign before the digits
+(CE-3864): `IntegerString(-5, 2, 4)` is `"-0101"`. `PowerMod` and
 `ModularInverse` compute on `bigint` values.
 Only the operands must be safe integers. `ModularInverse` accepts a
 coefficient on the real lane and checks its value. The residue follows

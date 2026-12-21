@@ -268,16 +268,19 @@ export const TEXT_HELPERS = {
     return n.toString(base);
   },
   /** `IntegerString(n, base, length)`: the digits of `|n|`, padded on the
-   *  left with zeros or cut to the last `length`. A length that is not an
-   *  integer from 0 to 1,000,000, for which the interpreter leaves the call
-   *  unevaluated, throws. */
+   *  left with zeros or cut to the last `length`, after the sign of a
+   *  negative `n`. A length that is not an integer from 0 to 1,000,000, for
+   *  which the interpreter leaves the call unevaluated, throws. */
   tintstrw: (n: number, base: number, length: number): string => {
     if (!Number.isInteger(length) || length < 0 || length > 1_000_000)
       throw new RangeError('`IntegerString`: a length from 0 to 1,000,000');
     const digits = TEXT_HELPERS.tintstr(Math.abs(n), base);
-    return digits.length >= length
-      ? digits.slice(digits.length - length)
-      : digits.padStart(length, '0');
+    return (
+      (n < 0 ? '-' : '') +
+      (digits.length >= length
+        ? digits.slice(digits.length - length)
+        : digits.padStart(length, '0'))
+    );
   },
   /** `NumberFrom(s)`: the double of the decimal numeral `s`, or of one of
    *  `oo`, `+oo`, `-oo`, `NaN`, `Indeterminate`, with Unicode White_Space

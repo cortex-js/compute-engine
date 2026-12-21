@@ -15996,7 +15996,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       description: `\`IntegerString(n, base=10, length)\` \
       return a string representation of the integer \`n\` in base \`base\`. \
       With \`length\`, the digits of |n| are padded on the left with zeros, \
-      or cut to the last \`length\` digits.`,
+      or cut to the last \`length\` digits, and a negative \`n\` keeps its \
+      sign before them.`,
       // @todo could accept `0xcafe`, `0b01010` or `(deadbeef)_16` as string formats
       // @todo could accept "roman"... as base
       signature:
@@ -16012,7 +16013,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         },
         length: {
           description:
-            'The number of digits: fewer digits are padded on the left with zeros, more are cut to the last ones.',
+            'The number of digits, not counting the sign: fewer digits are padded on the left with zeros, more are cut to the last ones.',
           sample: '8',
         },
       },
@@ -16020,6 +16021,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'IntegerString(255, 16)',
         'IntegerString(10, 2)',
         'IntegerString(5, 2, 8)  // "00000101"',
+        'IntegerString(-5, 10, 2)  // "-05"',
       ],
       evaluate: (ops, { engine }) => {
         const ce = engine;
@@ -16058,17 +16060,19 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
 
         if (lengthOp === undefined) return ce.string(val.toString(base));
 
-        // With a length the sign is dropped and the digits are padded or
-        // cut to it, as `IntegerDigits(n, base, length)` does. A negative
-        // length, or one past the cap, stays unevaluated.
+        // With a length the digits of |n| are padded or cut to it, as
+        // `IntegerDigits(n, base, length)` does, and a negative `n` keeps
+        // its sign before them (`IntegerString(-5, 10, 2)` is `"-05"`). A
+        // negative length, or one past the cap, stays unevaluated.
         const length = asSmallInteger(lengthOp);
         if (length === null || length < 0 || length > MAX_INTEGER_STRING_LENGTH)
           return undefined;
         const digits = (val < 0n ? -val : val).toString(base);
         return ce.string(
-          digits.length >= length
-            ? digits.slice(digits.length - length)
-            : digits.padStart(length, '0')
+          (val < 0n ? '-' : '') +
+            (digits.length >= length
+              ? digits.slice(digits.length - length)
+              : digits.padStart(length, '0'))
         );
       },
     },

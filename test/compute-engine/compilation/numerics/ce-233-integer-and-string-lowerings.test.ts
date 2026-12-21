@@ -61,9 +61,11 @@ const VALUES: [json: unknown, point: Point, expected: unknown][] = [
   [['PowerMod', 'n', 'b', 'm'], { n: 2, b: 7830457, m: 1e10 }, 9700303872],
   [['IntegerString', 'n'], { n: -42 }, '-42'],
   [['IntegerString', 'n', 'b'], { n: -5, b: 2 }, '-101'],
-  // With a width, the sign is dropped and the last digits are kept (CE-3398).
+  // With a width, the last digits are kept (CE-3398), after the sign of a
+  // negative integer (CE-3864).
   [['IntegerString', 'n', 'b', 'm'], { n: 5, b: 2, m: 4 }, '0101'],
-  [['IntegerString', 'n', 2, 4], { n: -21 }, '0101'],
+  [['IntegerString', 'n', 2, 4], { n: -21 }, '-0101'],
+  [['IntegerString', 'n', 10, 2], { n: -5 }, '-05'],
   [['IntegerString', 'n', 16, 8], { n: 0xdeadbeef }, 'deadbeef'],
   [['IntegerString', 'n', 2, 3], { n: 0 }, '000'],
   [['IntegerString', 'n', 2, 'm'], { n: 5, m: 0 }, ''],

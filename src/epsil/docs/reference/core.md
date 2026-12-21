@@ -1024,9 +1024,9 @@ MathJSON `IntegerString` · `(n: broadcastable<integer>, base: integer?, length:
 
 - `n` — The integer; a negative one keeps its sign. Sample: `255`.
 - `base` — The base, from 2 to 36, 10 by default. Sample: `16`.
-- `length` — The number of digits: fewer digits are padded on the left with zeros, more are cut to the last ones. Sample: `8`.
+- `length` — The number of digits, not counting the sign: fewer digits are padded on the left with zeros, more are cut to the last ones. Sample: `8`.
 
-`integerString(n, base=10, length)`       return a string representation of the integer `n` in base `base`.       With `length`, the digits of |n| are padded on the left with zeros,       or cut to the last `length` digits.
+`integerString(n, base=10, length)`       return a string representation of the integer `n` in base `base`.       With `length`, the digits of |n| are padded on the left with zeros,       or cut to the last `length` digits, and a negative `n` keeps its       sign before them.
 
 ```epsil
 integerString(255, 16)
@@ -1041,6 +1041,11 @@ integerString(10, 2)
 ```epsil
 integerString(5, 2, 8)
 // ➔ "00000101"
+```
+
+```epsil
+integerString(-5, 10, 2)
+// ➔ "-05"
 ```
 
 ### InvisibleOperator
