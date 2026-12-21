@@ -1341,11 +1341,23 @@ function signatureTypes(
   // settles their lane too: a real or an integer (CE-1721). An element of
   // no stated type (`unknown`, a body over an untyped parameter) is not
   // such a list: its shape is not settled.
+  // Division in a comprehension can infer real | infinity | nan. All
+  // three share a machine lane. The lowered body must still prove the
+  // numeric layout, and a declared type keeps its own requirements.
+  const cell = r === undefined ? undefined : rowsElement(r);
+  const machineReal =
+    javascript &&
+    !bigint &&
+    inferredResult &&
+    typeof cell === 'object' &&
+    cell.kind === 'union' &&
+    isSubtype('real', cell) &&
+    isSubtype(cell, 'real | infinity | nan');
   const grid =
     r === undefined
       ? undefined
       : (rowsElementLane(r, wide) ??
-        (rowsElement(r) === 'any' ? 'real' : undefined));
+        (cell === 'any' || machineReal ? 'real' : undefined));
   // Where the interpreter maps a call over a list argument: the signature
   // of the binding, or of the literal for a name declared `function`.
   const sig = signature ?? literal.type.type;
@@ -4527,13 +4539,24 @@ export function functionLowering(
           }
           const holds =
             javascript && p !== undefined && 'record' in p && p.record === true;
-          if (!holds)
-            return argument(
+          if (!holds) {
+            const v = argument(
               op,
               rowsAt(sig, i, op) ? 'rows' : p?.lane,
               sig.declaredTypes[i],
               listed
             );
+            // A computed matrix can have a more precise shape than the
+            // expression's static type. At a whole collection parameter,
+            // bind its rows as wholeRows() does, keeping the width.
+            return p &&
+              'point' in p &&
+              p.point === 'collection' &&
+              openRows(sig, i) &&
+              cx.freeMatrix(v)
+              ? cx.rowsOfMatrix(v)
+              : v;
+          }
           // A function value at such a parameter: the value of the engine
           // that the function passes on to a function of the host, one
           // function per value (`held()`; CE-1911).

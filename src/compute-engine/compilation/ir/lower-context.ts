@@ -1048,6 +1048,8 @@ export type Lowering = {
    *  (`rowWidths`) and its elements are reals or integers; `undefined` for
    *  another value. `site` is the node of the region that it makes. */
   asMatrix(site: Expression, v: V): V | undefined;
+  /** A numeric matrix whose inner dimension is known only at run time. */
+  freeMatrix(v: V): boolean;
   /** The list of rank 2 `v` of reals or integers as a value of the lane
    *  `rows` whose count and row length are its two lengths (`rows.of`, the
    *  same array of arrays). */

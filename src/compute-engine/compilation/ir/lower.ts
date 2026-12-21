@@ -12324,6 +12324,7 @@ function lowerOnce(
     searchText,
     wholeRows,
     asMatrix,
+    freeMatrix,
     rowsOfMatrix,
     withMaterializedMatrices,
     rowsParams,

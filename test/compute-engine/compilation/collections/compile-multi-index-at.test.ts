@@ -598,6 +598,41 @@ function spans(A, B) { [length(A[i]) for i in 1..count(B)] }`;
     expect(compile(matrix.box(['Diagonal', 'R']), options).code).not.toContain('_agree');
   });
 
+  test('computed matrices in the Jacobi singular value and condition number examples', () => {
+    const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
+    const code = app.match(
+      /^(?:rows|hilbert)\(.*\) = .*|^function (?:singularValuesJacobi|cond2)\([^]*?^}/gm
+    )!.join('\n');
+    const ce = engine('matrix<real>');
+    ce.jit = 'off';
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    for (const constantFold of [false, true]) {
+      const opts = { ...options, constantFold };
+      const hilbert = compile<'javascript', number[][]>(ce.box(['hilbert', 'n']), opts).run!;
+      const H = hilbert({ n: 4 });
+      expect(H).toEqual(Array.from({ length: 4 }, (_, i) =>
+        Array.from({ length: 4 }, (_, j) => 1 / (i + j + 1))
+      ));
+      const cond = compile(ce.box(['cond2', 'R']), opts).run!;
+      expect(cond({ R: H })).toBeCloseTo(15513.73873893128, 6);
+      const expr = ce.box(['singularValuesJacobi', 'R', 1e-14]);
+      const sv = compile<'javascript', number[]>(expr, opts).run!;
+      const R = [[1, 2], [3, 4], [5, 6]];
+      const sizes = ce.box([
+        'List',
+        ['rows', ['Transpose', 'R']],
+        ['rows', ['List', 1, 2, 3]],
+        ['rows', 'R'],
+      ]);
+      expect(compile(sizes, opts).run!({ R })).toEqual([2, 3, 3]);
+      const values = sv({ R });
+      expect(values).toHaveLength(2);
+      expect(values[0]).toBeCloseTo(9.52551809156511, 12);
+      expect(values[1]).toBeCloseTo(0.5143005806586446, 12);
+      expect(R).toEqual([[1, 2], [3, 4], [5, 6]]);
+    }
+  });
+
   test('Bareiss and complete LU factorization in the linear algebra application', () => {
     const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
     const code = app.match(
