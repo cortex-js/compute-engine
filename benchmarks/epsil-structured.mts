@@ -54,22 +54,49 @@ function measure(source: string, expected: number | string) {
   if (result.kind !== 'compiled') throw Error(result.message);
   const entryBytes = Buffer.byteLength(result.program.code);
   assert(bytes >= entryBytes && bodies >= 1);
+  const link = performance.now();
   const entry = result.program.link({ log: (line) => assert.fail(line) });
-  assert.equal(entry.run(), expected);
+  const first = performance.now();
+  const value = entry.run();
+  const firstMs = performance.now() - first;
+  const linkMs = first - link;
+  assert.equal(value, expected);
   const replay = performance.now();
   for (let i = 0; i < 10; i++) assert.equal(entry.run(), expected);
   const runMs = (performance.now() - replay) / 10;
-  return { compileMs, runMs, bodies, bytes, entryBytes };
+  return { compileMs, linkMs, firstMs, runMs, bodies, bytes, entryBytes };
 }
 
 const smoke = process.argv.includes('--smoke');
-const selected = process.argv.slice(2).filter((arg) => arg !== '--smoke');
+const args = process.argv.slice(2).filter((arg) => arg !== '--smoke');
+const reference = args.indexOf('--reference');
+const timings = new Map<string, number>();
+if (reference >= 0) {
+  const [, path] = args.splice(reference, 2);
+  for (const line of readFileSync(path, 'utf8').trim().split('\n')) {
+    const row = JSON.parse(line);
+    const count = cases.find(([name]) => name === row.name)?.[1];
+    if (
+      row.pass &&
+      count &&
+      row.value === JSON.stringify(count + ' passed, 0 failed') &&
+      row.interpreterMs > 0
+    )
+      timings.set(row.name, row.interpreterMs);
+  }
+}
+const selected = args;
 for (const arg of selected)
-  assert(cases.some(([name]) => name === arg), 'Unknown case ' + arg);
+  assert(
+    cases.some(([name]) => name === arg),
+    'Unknown case ' + arg
+  );
 for (const [name, count] of cases) {
   if (selected.length && !selected.includes(name)) continue;
-  const source = name === 'loop' ? control :
-    readFileSync('test/epsil/applications/' + name + '.epsil', 'utf8');
+  const source =
+    name === 'loop'
+      ? control
+      : readFileSync('test/epsil/applications/' + name + '.epsil', 'utf8');
   const expected = name === 'loop' ? count : count + ' passed, 0 failed';
   const { bodies, bytes, entryBytes } = measure(source, expected);
   if (smoke) {
@@ -77,9 +104,38 @@ for (const [name, count] of cases) {
     break;
   }
   const samples = Array.from({ length: 5 }, () => measure(source, expected));
-  const median = (key: 'compileMs' | 'runMs') =>
+  const median = (key: 'compileMs' | 'linkMs' | 'firstMs' | 'runMs') =>
     samples.map((s) => s[key]).sort((a, b) => a - b)[2];
-  console.log(JSON.stringify({
-    name, bodies, bytes, entryBytes, compileMs: median('compileMs'), runMs: median('runMs'),
-  }));
+  const compileMs = median('compileMs'),
+    linkMs = median('linkMs'),
+    firstMs = median('firstMs'),
+    runMs = median('runMs');
+  const interpreterMs = timings.get(name);
+  if (reference >= 0 && name !== 'loop')
+    assert(interpreterMs, 'No passing reference for ' + name);
+  // C + L + F + (n - 1)R <= nI. No finite crossing if replay
+  // cannot recover the first invocation's deficit.
+  const initial = compileMs + linkMs + firstMs;
+  const breakEven = !interpreterMs
+    ? undefined
+    : initial <= interpreterMs
+      ? 1
+      : interpreterMs > runMs
+        ? Math.ceil((initial - runMs) / (interpreterMs - runMs))
+        : null;
+  console.log(
+    JSON.stringify({
+      name,
+      bodies,
+      bytes,
+      entryBytes,
+      compileMs,
+      linkMs,
+      firstMs,
+      runMs,
+      interpreterMs,
+      speedup: interpreterMs === undefined ? undefined : interpreterMs / runMs,
+      breakEven,
+    })
+  );
 }
