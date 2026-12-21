@@ -3073,6 +3073,12 @@ from a general list of rows. This lets the Cholesky example use
 can return a local table or a comprehension of numeric rows, including
 rows of unequal lengths.
 
+An index list selects a list, even when the element type is open.
+A function that returns a list local updated in place also returns a
+list. Either can supply a list for a local update in a nonrecursive
+helper, as in `backSub(f.U, forwardSub(f.L, c[f.perm]))`. This proof
+does not establish a numeric type for a missing element.
+
 In default JavaScript mode, a `List` literal supplied to a parameter
 declared `list` can also provide rows of integer pairs. At least one
 row must establish the pair layout. Other rows can be empty. The

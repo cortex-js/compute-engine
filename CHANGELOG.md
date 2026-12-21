@@ -22,6 +22,8 @@
   The linear algebra examples for triangular substitution, Cholesky,
   row reduction and Gauss-Jordan inversion compile as written with
   a matrix input.
+  The LU solver also compiles with a permuted right-hand side and
+  returns either the solution vector or the singular column.
 
 - **JavaScript can compile sets of average ranks.** The statistics application's
   Mann-Whitney test can count tied ranks and gives U = 6.5 for its two samples.

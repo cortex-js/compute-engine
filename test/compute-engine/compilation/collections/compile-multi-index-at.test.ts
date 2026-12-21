@@ -504,6 +504,38 @@ function resize(A: matrix<real>, n: integer) {
     }
   });
 
+  test('the LU solve binds a permuted vector and the forward result as lists', () => {
+    const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
+    const code = app.match(
+      /^rows\(A\) = .*|^type alias LU = record\{[^}]*\}|^type Solution = .*|^function (?:luFactor|forwardSub|backSub|luSolve)\([^]*?^}/gm
+    )!.join('\n');
+    const ce = engine('matrix<real>');
+    ce.jit = 'off';
+    ce.declare('rhs', 'list<real>');
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    const expr = ce.box(['luSolve', ['luFactor', 'R'], 'rhs']);
+    for (const head of ['Range', 'Tuple']) {
+      const other = ce.box(['forwardSub', 'R', [head, 1, 2]]);
+      expect(() => compile(other, options)).toThrow(/list local written in place/);
+    }
+    const R = JSON.parse(app.match(/^const B = (\[.*\])/m)![1]);
+    const rhs = [1, 2, 3, 4];
+    for (const constantFold of [false, true]) {
+      type Answer = { _tag: 'solved'; x: number[] } | { _tag: 'singular'; column: number };
+      const run = compile<'javascript', Answer>(expr, { ...options, constantFold }).run!;
+      const result = run({ R, rhs });
+      expect(result._tag).toBe('solved');
+      if (result._tag === 'solved') {
+        expect(result.x).toHaveLength(4);
+        [1, 0.5, -1.5, 1].forEach((x, i) => expect(result.x[i]).toBeCloseTo(x, 12));
+      }
+      expect(rhs).toEqual([1, 2, 3, 4]);
+      expect(run({ R: [[1, 2], [2, 4]], rhs: [1, 2] })).toEqual({
+        _tag: 'singular', column: 2,
+      });
+    }
+  });
+
   test('Bareiss and complete LU factorization in the linear algebra application', () => {
     const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
     const code = app.match(

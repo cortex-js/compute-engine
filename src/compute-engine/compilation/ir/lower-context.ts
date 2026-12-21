@@ -873,6 +873,9 @@ export type Lowering = {
    *  for that type, `x is T` of it is decided by that IR type (CE-1652,
    *  step 4b). */
   readonly heldParams: Set<V>;
+  /** A list in the interpreter, even where its static type is open.
+   *  A rank-one value alone could instead be a range. */
+  readonly listValues: Set<V>;
   /** What tells an integer on the lane `real` from a real (`dividends.ts`). */
   readonly realLane: RealLaneFacts;
   /** The lower bound that the declared type of an integer parameter states

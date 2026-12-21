@@ -5803,8 +5803,8 @@ function lowerOnce(
       (flat(l) || points) &&
       isSubLane(t.lane, 'real') &&
       isSubLane(type(i).lane, 'real')
-    )
-      return lists.over(
+    ) {
+      const gathered = lists.over(
         e,
         lists.listSource(i),
         '',
@@ -5812,6 +5812,11 @@ function lowerOnce(
         false,
         e
       );
+      // A collection index always constructs a List, even when the
+      // element type is open or a position can be missing.
+      if (javascript && !points) cx.listValues.add(gathered);
+      return gathered;
+    }
     if (type(i).shape.length > 0)
       decline(e.ops[1], 'a list where a scalar is required');
     if (constant(i) === undefined && isSubLane(type(i).lane, 'real')) {
@@ -11327,6 +11332,7 @@ function lowerOnce(
               typeName,
               listType,
             ]);
+            if (javascript) cx.listValues.add(owned.v);
             frame.names.set(name.symbol, owned);
             return void (result = owned.v);
           }
@@ -12306,6 +12312,7 @@ function lowerOnce(
     rowsParams,
     root,
     heldParams: new Set<V>(),
+    listValues: new Set<V>(),
     realLane,
     leastValues: new Map<V, number>(),
     pointResults: new WeakSet(),

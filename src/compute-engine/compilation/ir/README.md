@@ -1321,7 +1321,12 @@ readers below take the lane of its elements from the parameter it binds
 record. Open row bindings specialize by proven matrix width as well as
 element lane outside recursive cycles. The body can return a local table
 or a comprehension as rows when it has no result constraint. In that
-case the lowered rows establish the element lane. With a declared type
+case the lowered rows establish the element lane.
+For flat lists, `listValues` tracks the container made by a numeric
+gather or held by a list local written in place. A completed call
+forwards that fact. At a nonrecursive untyped parameter it supplies
+`list<unknown>` to `heldArgument()` when the argument type is open.
+A rank-one value alone can be a range. With a declared type
 the existing result checks apply, and a result of type `list<list<any>>` that
 such a body gives is a list of rank 2 of reals or integers (`grid` of
 `signatureTypes()`) (CE-1721). A variable of the engine of that type that a root

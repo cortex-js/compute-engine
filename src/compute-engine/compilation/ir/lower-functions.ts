@@ -1056,9 +1056,9 @@ function signatureTypes(
   // `(L, n: integer) |-> Mean(L) + n`) is not stated: it types the body
   // only (P1).
   const statedAt = names.map((_, i) => annotated(i) !== undefined);
-  let recursiveRows: boolean | undefined;
-  const specializeWidth = () =>
-    !(recursiveRows ??= callsBack(literal.ops[0], e.operator));
+  let recursiveBody: boolean | undefined;
+  const acyclic = () =>
+    !(recursiveBody ??= callsBack(literal.ops[0], e.operator));
   const params = names
     .map((p, i) => {
       const d = declaredTypes[i];
@@ -1095,7 +1095,7 @@ function signatureTypes(
       const structural = layout(t);
       const rows = rowsParameter(t, wide);
       if (rows) {
-        const specializeRows = javascript && !rows.width && specializeWidth();
+        const specializeRows = javascript && !rows.width && acyclic();
         return { ...rows, specializeRows };
       }
       // An array type: the parameter takes an array of those cells
@@ -1406,7 +1406,7 @@ function signatureTypes(
     shaped,
     grid,
     mapsAt,
-    specializeWidth,
+    acyclic,
     pointsAt,
     bodyDecidesResult,
     inferredResult,
@@ -1822,7 +1822,7 @@ export function functionLowering(
     return typeof n === 'number' ? n > 0 : cx.positive(n.v);
   };
   const openMatrixAt = (sig: ReturnType<typeof signatureTypes>, v: V) =>
-    provesMatrix(v) && sig.specializeWidth();
+    provesMatrix(v) && sig.acyclic();
   const matrixAt = (
     p: ReturnType<typeof signatureTypes>['params'][number],
     v: V | undefined
@@ -1912,6 +1912,18 @@ export function functionLowering(
     const t = type(source);
     if (t.shape.length !== 1) return undefined;
     const proof = cx.heldParams.has(source) ? t.proven : op?.type.type;
+    // A gather or a returned list local proves only the container.
+    // Do not infer the type of a cell from its machine representation.
+    if (
+      isUntyped(proof ?? 'unknown') &&
+      source === v &&
+      sig.untypedAt[i] &&
+      cx.listValues.has(v) &&
+      sig.acyclic() &&
+      !cx.tuples.has(v) &&
+      !sig.mapsAt(i, false, listPositions(ops))
+    )
+      return { ...t, proven: { kind: 'list', elements: 'unknown' } };
     if (typeof proof !== 'object') return undefined;
     // A whole numeric list keeps its lane and its actual static proof.
     // For example, a remainder modulo 2 on the integer lane can have
@@ -5096,6 +5108,7 @@ export function functionLowering(
       !fn.guess &&
       !fn.assumed;
     if (completed && fn.value !== undefined) {
+      if (cx.listValues.has(fn.value)) cx.listValues.add(out);
       const proof = cx.tupleProofs.get(fn.value);
       if (proof !== undefined) cx.tupleProofs.set(out, proof);
     }
