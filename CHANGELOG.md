@@ -26,6 +26,16 @@
 
 ### Resolved Issues
 
+- **An Epsil function literal that calls a generic function is accepted where
+  a function type is expected.** With `function sq(x: T) -> T where T is Ring`,
+  `apply(d => sq(d), 3)` against `apply(f: (d2) -> d2, …)` gave the error
+  "expected `(d2) -> d2`, got `(d: d2) any -> unknown`" before the program
+  ran, although the program computed the value. The check now reads the
+  effects of the call from the body of `sq`, as it does for a function that is
+  not generic. A literal that calls a generic function with an effect is still
+  refused where a pure function is expected, and the error now names that
+  effect (CE-3728).
+
 - **Epsil warns when the guard of a `match` case, or the predicate of a
   `Rule`, calls a function that does not exist.** In
   `a^q if isInteger(q) => …` and in `Rule(_x^_n, _x, (x, n) => isInteger(n))`
