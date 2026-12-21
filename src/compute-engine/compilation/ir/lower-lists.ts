@@ -2775,6 +2775,48 @@ export function listLowering(
   // Check after lowering so that every call of a helper is accounted for.
   const sets = new Map<V, Fn>();
   const searches = new Map<V, Fn>();
+  const roundedConstants = new Set<V>();
+  const positions = new Set<V>();
+  const searchPosition = (v: V): V => {
+    positions.add(v);
+    return v;
+  };
+  // A position or count fits the length of a JavaScript array. Bound
+  // integer sums before halving them so that even a half step survives.
+  const halves = new Set<V>();
+  const halfList = (l: V): boolean => {
+    const call = b.producers.get(l);
+    if (call?.k === 'call' && call.outs.at(-1) === l) {
+      const f = b.functions.find((f) => f.name === call.fn);
+      if (!f || f.results.length !== 1) return false;
+      l = f.body.yields[0];
+    }
+    const build = b.producers.get(l);
+    if (build?.k !== 'region' || build.op !== 'build') return false;
+    const x = build.regions[0].yields[0];
+    const product = b.defs.get(x);
+    if (product?.op !== 'mul') return false;
+    const [factor, sum] = product.args;
+    if (
+      cx.constant(factor) !== 0.5 ||
+      roundedConstants.has(factor) ||
+      cx.constant(sum) !== undefined
+    )
+      return false;
+    const bounds = new Map<V, number>();
+    const bound = (v: V): number => {
+      if (positions.has(v)) return 2 ** 32 - 1;
+      const n = cx.constant(v);
+      if (n !== undefined && Number.isSafeInteger(n) && !roundedConstants.has(v))
+        return Math.abs(n);
+      const d = b.defs.get(v);
+      if (d?.op !== 'add.int') return Infinity;
+      if (!bounds.has(v))
+        bounds.set(v, bound(d.args[0]) + bound(d.args[1]));
+      return bounds.get(v)!;
+    };
+    return Number.isSafeInteger(bound(sum));
+  };
   function declineSearch(e: Fn): never {
     return decline(
       e,
@@ -2809,6 +2851,7 @@ export function listLowering(
       return result;
     };
     const proven = (v: V): boolean => {
+      if (halves.has(v)) return true;
       if (functions.get(p.entry)!.body.params.includes(v))
         return !exactSources.has(v);
       const args = inputs.get(v);
@@ -2874,8 +2917,8 @@ export function listLowering(
     };
   };
 
-  /** One collection. Only Sort can discard the engine's order
-   * (integers before fractions before machine reals). */
+  /** A set groups integers before fractions before machine reals.
+   *  An enclosing numeric Sort makes that grouping unnecessary. */
   const setFrom = (e: Fn, sorted = false): V => {
     if (e.nops !== 1 || !e.isValid || e.type.type === 'error')
       decline(e, 'SetFrom needs one valid collection');
@@ -2932,8 +2975,9 @@ export function listLowering(
       decline(xs, 'a set source other than a list of strings');
     const l = strings ? source : reals(e, source);
     const integers = type(l).lane === 'integer';
-    if (!strings && !integers && !sorted)
-      decline(e, 'a real set without a numeric Sort');
+    const group = !strings && !integers && !sorted;
+    if (!strings && !integers && checks && halfList(l)) halves.add(l);
+    else if (group) decline(e, 'a real set without a numeric Sort');
     if (!strings) sets.set(l, e);
     // Sort a copy once. Keep the first element in each equal run, including
     // the run of NaNs at the end, as Unique does.
@@ -2965,6 +3009,19 @@ export function listLowering(
       true,
       e
     );
+    if (group) {
+      // Stable ordering by fractional part keeps numeric order within
+      // each group of the already sorted, distinct values.
+      const values = listSource(result);
+      const keys = built(e, values.length, (k) => {
+        const x = values.at(k);
+        return cx.apply(e, 'Subtract', [x, cx.apply(e, 'Floor', [x])]);
+      });
+      const ordered = keyOrder(e, values, keys);
+      halves.add(ordered);
+      distinct.add(ordered);
+      return ordered;
+    }
     if (!sorted) distinct.add(result);
     return result;
   };
@@ -3576,7 +3633,8 @@ export function listLowering(
       const index = b.op('text.indexOf', [xs, v], scalarType('integer'));
       return membership ? cx.apply(e, 'Less', [integer(0), index]) : index;
     }
-    return found(e, matchingIndices(e, l, needle));
+    const result = found(e, matchingIndices(e, l, needle));
+    return e.operator === 'IndexOf' ? searchPosition(result) : result;
   };
 
   // Count reads the length of this filter. Lower the searched value once,
@@ -6001,7 +6059,7 @@ export function listLowering(
     if (h === 'Count' && e.nops === 2) {
       const [xs, what] = e.ops;
       if (checks && what.isFunction !== true && !isFunction(what, 'Function'))
-        return listSource(matchingIndices(e, xs, what)).length;
+        return searchPosition(listSource(matchingIndices(e, xs, what)).length);
       return listSource(build(e, xs, what, true)).length;
     }
     if (h === 'Take' && isIterate(e.ops[0])) return iterateTake(e);
@@ -6103,6 +6161,7 @@ export function listLowering(
     collection,
     setFrom,
     stringSet,
+    roundedConstants,
     checkMachineValues,
     checkGuards,
     assignedComprehension,

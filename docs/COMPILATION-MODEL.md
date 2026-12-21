@@ -2332,7 +2332,13 @@ same number, both positions survive if the engine considers them distinct.
 A pure real `Repeat(v, n)`, `Zeros(n)` or `Ones(n)` with an integer count
 builds zero or one element. A repeated draw still runs once per copy.
 
-An integer list input compiles in canonical order. For a real list input
+An integer list input compiles in canonical order. Default JavaScript also
+handles the average ranks used by the statistics application's Mann-Whitney
+test. A rank is half a sum of positions, counts and integer offsets. When
+the sum fits a safe integer and the literals survive conversion, the set
+lists whole ranks first and half ranks second, each in ascending order.
+
+For a real list input
 use `Sort(ListFrom(SetFrom(xs)))`. A numeric sort puts the values in a
 single order, whereas a set groups them by kind. A column read from a
 list of real lists also works. The compiler follows reads through function

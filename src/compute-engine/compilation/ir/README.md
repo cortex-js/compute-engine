@@ -3471,6 +3471,11 @@ interpreter's value for every length, also 0:
   draws or literals that survive conversion. An entry parameter read from an
   assigned variable or a reference can hold an exact value. A computed value can
   round into or out of an equal run and change the length, so it declines.
+  For a list built by halving a sum of numeric search results and integer
+  offsets, `halfList()` bounds the absolute sum using the maximum JavaScript
+  array length. A safe sum gives an exact integer or half-integer. After
+  removing duplicates, `keyOrder()` groups the sorted values stably by
+  fractional part unless an outer numeric sort consumes the set.
 - `Variance(L1, …)`, `PopulationVariance`, `StandardDeviation` and
   `PopulationStandardDeviation` read the elements and the scalars of `Mean` in
   two passes: the mean, as `Mean`, then, of the deviations `d` from it, the

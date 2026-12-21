@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript can compile sets of average ranks.** The statistics
+  application's Mann-Whitney test can count tied ranks and gives U = 6.5
+  for its two samples.
+
 - **The `bigint` compile mode compiles lists of lists of integers whose rows
   have a length known at run time.** A comprehension or a `Map` whose element is
   a list of a run-time length, an input of type `list<list<integer>>` or

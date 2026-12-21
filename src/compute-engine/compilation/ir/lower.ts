@@ -7230,8 +7230,17 @@ function lowerOnce(
         ? exactDoubleValue(nv)
         : undefined) ?? e.re;
     if (e.im === 0) {
-      if (Number.isSafeInteger(re)) return b.constant(re, 'integer');
-      const v = b.constant(re, 'real');
+      const integer = Number.isSafeInteger(re);
+      const v = b.constant(re, integer ? 'integer' : 'real');
+      // Equal IR constants can stand for different engine literals.
+      if (
+        javascript &&
+        (integer || re === 0.5) &&
+        (!isNumber(e) || typeof e.numericValue !== 'number') &&
+        !e.isSame(re)
+      )
+        lists.roundedConstants.add(v);
+      if (integer) return v;
       if (isExactInteger(e)) realLane.exactIntegers.add(v);
       return v;
     }
