@@ -13,6 +13,8 @@
   least squares examples with a matrix input of run-time size. Two
   range indices, as in `R[1..n, 1..n]`, select a submatrix. An absent
   row in this result becomes an empty row, as in a map of row reads.
+- JavaScript can compile inverse iteration when a local holds the LU
+  factors and a pattern extracts the solution vector from a tagged sum.
 
 ### Performance
 

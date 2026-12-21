@@ -7061,10 +7061,13 @@ of two arbitrary values of the sum.
 
 A real value can initialize a `number` field, but projecting an arbitrary
 `number` field as a real declines because the host could supply a complex
-number. A pattern in a program with
-no entry parameters and no host calls can read a scalar `number` field
-as real. Each constructor in that program already checks that its
-operand fits the real lane. Generic applications require
+number. A pattern can read a `number` or `list<number>` field as a real
+or a list of reals if the entry has only numeric inputs on the integer
+or real lane (including numeric rows) and there are no host calls.
+Then only the program's constructors can supply the variant, and each
+constructor checks the operand against the real lane. Formatting a
+`number` field still requires a closed program and an integer literal at
+every constructor site. Generic applications require
 supported concrete scalar arguments. A result combining a declared sum
 with complex values that require normalization declines.
 

@@ -1100,7 +1100,11 @@ for the infinities. Besides a static integer type, `binaryDigit()` accepts the
 scalar `mod.int(floor(div(m, pow(2, k))), 2)` for integer operands. It reuses
 their values in a right shift by `max(k, -1)` before taking the remainder).
 
-For a captured `number` field, `checkFields()` requires a closed program and
+A completed call keeps the static type of its record result for a later
+structural argument check, even when the local holding it has a wider type.
+For a variant pattern, `checkFields()` permits the constructor layout of
+`number` and `list<number>` fields when no entry parameter or host call
+can introduce a variant. For formatting it requires a closed program and
 checks every constructor site at the end of lowering. Only integer literals at
 that position support `text.num`. An integer field or a mapped element of a
 declared integer list needs no such restriction.

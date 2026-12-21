@@ -534,6 +534,35 @@ describe('number fields of closed constructor patterns', () => {
   });
 });
 
+describe('number lists constructed inside the program', () => {
+  const ce = engine(`
+    type answer = found(xs: list<number>) | absent
+    function unpack(a: answer) {
+      match a { found(xs) => xs; absent() => [0] }
+    }
+    function solve(xs: list<real>) {
+      unpack(if length(xs) > 0 { found(xs) } else { absent() })
+    }
+  `);
+  ce.declare('vectorInput', 'list<real>');
+
+  test('a numeric input cannot supply a variant', () => {
+    const call = ce.box(['solve', 'vectorInput']);
+    const run = compile(call, { fallback: false }).run!;
+    expect(run({ vectorInput: [1, 2.5] })).toEqual([1, 2.5]);
+    expect(run({ vectorInput: [] })).toEqual([0]);
+  });
+
+  test('a host variant could carry complex values', () => {
+    const literal = ce.box([
+      'Function', ['unpack', 'arg'], ['Typed', 'arg', "'answer'"],
+    ]);
+    expect(() => compile(literal, { fallback: false })).toThrow(
+      /pattern field without a settled type/
+    );
+  });
+});
+
 describe('optional numeric points in JavaScript', () => {
   const ce = engine(`
     function hit(x: real) {

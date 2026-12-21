@@ -12810,7 +12810,11 @@ function lowerOnce(
   const program = (f: () => V | V[]): Program => {
     const p = b.program(f);
     const closed = entryOf(p).body.params.length === 0 && !hosts.length;
-    matches.checkFields(closed);
+    // Numeric inputs cannot introduce a host variant, even as a field.
+    const numericInputs = entryOf(p).body.params.every(
+      (v) => isSubLane(type(v).lane, 'real') || rowsElements.has(v)
+    );
+    matches.checkFields(closed, !hosts.length && numericInputs);
     checkDividends(p, remainders, realLane);
     fns.checkAssumed(root, p.functions);
     fns.checkCharacterLists(root, p.functions);

@@ -1804,6 +1804,8 @@ export function functionLowering(
   // A call still produces its own length value. Only result checking
   // follows these equalities, keyed by fresh values of this lowering.
   const forwardedLengths = new Map<V, V>();
+  // A local can have a wider inferred type than the call that supplied it.
+  const recordResults = new Map<V, Type>();
   const lengthSource = (v: V) => forwardedLengths.get(v) ?? v;
   let count = 0;
   /** A parameter of no stated type, or of type `number`, that takes the
@@ -2191,7 +2193,10 @@ export function functionLowering(
         target.kind === 'tuple'
           ? t.names === undefined && t.head !== 'List'
           : t.head === 'Dictionary';
-      return layout && t.nominal === undefined && op && staticProves(op, target)
+      const result = recordResults.get(v);
+      return layout && t.nominal === undefined &&
+        ((op && staticProves(op, target)) ||
+          (result !== undefined && isSubtype(result, target)))
         ? t
         : undefined;
     }
@@ -5196,6 +5201,8 @@ export function functionLowering(
       !fn.guess &&
       !fn.assumed;
     if (completed && fn.value !== undefined) {
+      if (isRecord(type(out)) && !isUntyped(e.type.type))
+        recordResults.set(out, e.type.type);
       if (provenInteger(cx, fn.value)) cx.integerResults.add(out);
       if (cx.listValues.has(fn.value)) cx.listValues.add(out);
       const proof = cx.tupleProofs.get(fn.value);

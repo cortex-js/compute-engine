@@ -685,6 +685,25 @@ function spans(A, B) { [length(A[i]) for i in 1..count(B)] }`;
     }
   });
 
+  test('LU records and solved vectors keep their proofs through inverse iteration', () => {
+    const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
+    const code = app.match(
+      /^(?:rows|matvec)\(.*|^type alias LU = record\{[^}]*\}|^type Solution .*|^function (?:luFactor|forwardSub|backSub|luSolve|inverseIteration)\([^]*?^}/gm
+    )!.join('\n');
+    const ce = engine('matrix<real>');
+    ce.jit = 'off';
+    ce.declare('shift', 'real');
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    const R = [[4, -2, 1], [-2, 4, -2], [1, -2, 4]];
+    for (const constantFold of [false, true]) {
+      const expr = ce.box(['inverseIteration', 'R', 'shift', 'n']);
+      const run = compile(expr, { ...options, constantFold }).run!;
+      expect(run({ R, shift: 1.5, n: 30 })).toBeCloseTo((9 - Math.sqrt(33)) / 2, 10);
+      expect(run({ R, shift: 2.8, n: 30 })).toBeCloseTo(3, 10);
+      expect(run({ R: [[2]], shift: 2, n: 1 })).toBe(2);
+    }
+  });
+
   test('range pairs select rows then columns, including absent positions', () => {
     const ce = engine('list<list<real>>');
     const x = ce.box(['At', 'R', ['Range', 1, 'n', 1], ['Range', -1, -2, -1]]);

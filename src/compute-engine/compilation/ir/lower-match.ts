@@ -935,11 +935,12 @@ export function matchLowering(
         p.ops.forEach((q, k) => {
           if (isSymbol(q, '_')) return;
           let field = layout.operands[k];
-          if (!field && layout.fields[k].type === 'number') {
-            // constructVariant accepts only real scalar operands here.
-            // Check after lowering that no value came from the host.
+          if (!field) {
+            // For number and list<number>, use the representation that
+            // constructVariant checks. Verify after lowering that the
+            // host could not supply a variant of its own.
             numberField ??= q;
-            field = scalarType('real');
+            field = variantLayout(e.engine, type.variant!, tag, true)?.operands[k];
           }
           if (!field) decline(q, 'a pattern field without a settled type');
           visit(q, field, () => {
@@ -1218,8 +1219,8 @@ export function matchLowering(
     return chain(0);
   };
 
-  const checkFields = (closed: boolean) => {
-    if (numberField && !closed)
+  const checkFields = (closed: boolean, numeric: boolean) => {
+    if (numberField && !closed && (!numeric || printed.size > 0))
       decline(numberField, 'a pattern field without a settled type');
     for (const [v, use] of printed) {
       const [tag, k] = numbers.get(v)!;
