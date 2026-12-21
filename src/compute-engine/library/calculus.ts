@@ -335,6 +335,7 @@ import {
 } from '../boxed-expression/integration-variables.js';
 import { holdsKindValue } from '../boxed-expression/residue-class.js';
 import {
+  hidesLibraryBindingInContext,
   isLibraryOperator,
   libraryNamesShadowedIn,
   libraryRuleBlocked,
@@ -507,7 +508,11 @@ function apartFromCallees(
 /** `formulaEvaluation()` for an operator that binds the variable of its
  * formula (`apartFromCallees()`). The symbolic code runs with the library
  * definitions of the names that the program shadows
- * (`withLibraryBindings()`): it builds its results by name. */
+ * (`withLibraryBindings()`): it builds its results by name.
+ *
+ * A result that holds a `Derivative` of a library operator whose name the
+ * current scope binds to a user function is not returned, and the call stays
+ * as written (`hidesLibraryDerivative()`). */
 function calculusEvaluation(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
   ...rest: [
@@ -517,10 +522,45 @@ function calculusEvaluation(
 ) {
   const separate = apartFromCallees(evaluate);
   return formulaEvaluation(
-    (ops, options) =>
-      withLibraryBindings(options.engine, ops, () => separate(ops, options)),
+    (ops, options) => {
+      const result = withLibraryBindings(options.engine, ops, () =>
+        separate(ops, options)
+      );
+      return result !== undefined && hidesLibraryDerivative(result)
+        ? undefined
+        : result;
+    },
     ...rest
   );
+}
+
+/** True when `expr` holds a `Derivative` whose function is a symbol bound to
+ * a library operator, and the current scope binds the name of that operator
+ * to another function. The inert partial of a function with no closed form
+ * (`Apply(Derivative(Zeta, 1), x)`) is built while the library definitions
+ * are bound again (`withLibraryBindings()`), but `Derivative` is evaluated
+ * later, by name in the current scope: with a user function `Zeta`, it
+ * would give the derivative of that function. The test runs after
+ * `withLibraryBindings()` returns, so a binding that an outer calculus call
+ * installed still counts as the library one. */
+function hidesLibraryDerivative(expr: Expression): boolean {
+  if (!isFunction(expr)) return false;
+  if (expr.operator === 'Derivative' && isSymbol(expr.op1)) {
+    const fn = expr.op1;
+    if (
+      hidesLibraryBindingInContext(
+        expr.engine as unknown as Parameters<
+          typeof hidesLibraryBindingInContext
+        >[0],
+        fn.symbol,
+        fn.baseDefinition,
+        isApplicableDef,
+        true
+      )
+    )
+      return true;
+  }
+  return expr.ops.some(hidesLibraryDerivative);
 }
 
 /** The calculus node `expression` on the operands `ops` with its variable

@@ -484,6 +484,10 @@
   and is now `3x² + 1`. A call of the user `Add` that the operand holds,
   also in the body of a function that it calls, still calls the user
   function; the integral of such a function can still give a wrong value.
+  The derivative of a library function that has no closed form, made before
+  a user function of the same name, stays unevaluated: with a user
+  `Zeta := t ↦ t²`, `D(ζ(x), x)` of a `ζ(x)` made before it is not the
+  derivative `2x` of the user function (CE-3881).
 
 - **A call of the library `D`, `Series` or `Integrate` with respect to the
   parameter of a function gives its value at the argument when a user

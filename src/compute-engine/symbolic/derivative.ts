@@ -3560,7 +3560,10 @@ function differentiateNode(
   // unevaluated `D` keeps the library call, which is differentiated when it
   // is evaluated where its name reads the library. A call whose operands do
   // not depend on `v` has the derivative 0 for any definition, so it is not
-  // left unevaluated.
+  // left unevaluated. While `withLibraryBindings()` binds the name to the
+  // library again, this test does not block the rules, and the evaluate
+  // handler of `D` does not return a result that holds such a partial
+  // (`hidesLibraryDerivative()`, `calculus.ts`).
   if (libraryRuleBlocked(expr, isApplicableDef, { calculus: true }))
     return dependsOnVariable(expr, v) ? undefined : ce.Zero;
 

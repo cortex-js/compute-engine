@@ -1318,10 +1318,15 @@ enforce it.
   again when they call an operator that the program defines with an
   `evaluate` handler:
   the rules read the user function for it, and the derivative of a call
-  whose own name is shadowed stays unevaluated (`libraryRuleBlocked()`),
-  because some rules rebuild the operator of that call by name (the inert
-  partial `Apply(Derivative(Zeta, 1), x)`, the recurrence of the Bessel
-  functions). The rules of `D` also build their results with
+  of the library operator whose name is shadowed stays unevaluated
+  (`libraryRuleBlocked()`), because some rules rebuild the operator of that
+  call by name (the inert partial `Apply(Derivative(Zeta, 1), x)`, the
+  recurrence of the Bessel functions). When the name is bound again, the
+  rules differentiate such a call, but a result that holds a `Derivative` of
+  the library operator is not returned, because `Derivative` reads its
+  function by name in the current scope: with a user `Zeta` and `ζ(x)` made
+  before it, `D(ζ(x), x)` stays as written (`hidesLibraryDerivative()`,
+  `calculus.ts`; CE-3881). The rules of `D` also build their results with
   `libraryFunction()`, `libraryFn()` and `libraryExpr()`, as does the
   `derivative` handler of `Arctan2`, for a derivative taken outside the
   `evaluate` handler of `D`. A constant (`Pi`, `EulerGamma`) that the
