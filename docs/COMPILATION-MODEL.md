@@ -41,6 +41,11 @@ when it compiles. A difference that this list does not name is a defect.
   the compiled code can give `NaN`, `0`, `±Infinity`, `undefined` or
   `null`, can throw, or can decline. With `q` holding `Missing`, `Sqrt(q)`
   can give `0` on `javascript` where the interpreter gives `Missing`.
+  In default JavaScript a final `If` can select `RuntimeError("code")`
+  as one arm. That arm throws a JavaScript `Error` with the given
+  message. The conditional or the direct call that contains it must
+  return its result to the host. A caller that could use the error
+  as a value still declines. A written `Error` remains invalid.
 - **Everything computed from an absent value, except at a discharge.** An
   absent value is specified at three kinds of places only. Its producers: a
   read past the end (`At`, `First`, `Last`), a cell of an element-wise
@@ -111,11 +116,22 @@ when it compiles. A difference that this list does not name is a defect.
   helper can take that read when it uses the parameter only for direct
   text equality or inequality, including inside a loop. The result of
   a comparison involving an absent character is unspecified.
+  In default JavaScript, a direct character read can also supply
+  `ToUpperCase`, `ToLowerCase` or an integer dictionary lookup.
+  Case conversion can throw on absence. Lookup treats an absent
+  character as a missing key. After an integer literal supplies the
+  default, `String` can format the result. A local initialized with a
+  nonempty list of strings can grow by concatenating string lists.
   An indexed string can also reach interpolation or `StringCompare`.
   A comprehension or map can collect indexed text, including through
   conditional arms, if the only use of its list is `StringJoin` or
-  another indexed read. The latter preserves absence. Comparing or
-  joining an absent string can throw, so guard the operation. In the
+  another indexed read. The latter preserves absence. An initially
+  empty list can also collect single characters and strings at the
+  front, as in `out = [s[i], ...out]`, when the only reader is
+  `stringJoin(out)`. The compiler follows all branches and loop
+  iterations to rule out another use of a possibly absent character.
+  Comparing or joining an absent string can throw, so guard the
+  operation. In the
   true arm of `1 <= i <= n`, an integer index into a literal list of
   constant strings is in range if the constant upper bound fits the
   list. Other uses of a possibly absent string decline after the passes
@@ -3085,7 +3101,9 @@ reassigned as a list, as in the state vector of an ODE step.
 An untyped parameter can bind a matrix of run-time size whole, even
 when the same parameter can accept a record. For nonrecursive calls
 the proof of a nonempty rectangular layout selects a separate version
-from a general list of rows. This lets the Cholesky example use
+from a general list of rows. A uniform width without proof of a first
+row also has its own version. It supplies a row length to readers while
+leaving the outer count open. This lets the Cholesky example use
 `N(A)` as a numeric matrix. A fixed numeric matrix also keeps
 both dimensions at a bare `collection` parameter. For a loop over
 `1..rows(A)`, the compiler can prove the bound from the constant
@@ -3188,6 +3206,13 @@ A nonrecursive JavaScript call preserves a uniform width proved by its
 body, even for a result declared `list<list<integer>>`. For example,
 `map(i => 1..n, 1..n)` has this proof and `map(i => 1..i, 1..n)` lacks it.
 The caller reads the first row's length, or zero for an empty table.
+This also works for matrices in a tuple returned by the function. A loop
+can carry a rectangular value of changing dimensions if both the initial
+value and the value after every pass have uniform rows. A branch can
+join two rectangular values of different widths. Each reader uses the
+dimensions of the selected value. Two range indices select a submatrix
+in row order and then column order, with the same absent-row convention
+as a map of row reads (#638).
 A result annotation alone does not establish uniformity.
 Such a parameter also takes a list whose rows have one
 stated length, as its rows: a matrix of stated size (`matrix<real^2x3>`), a
@@ -5101,6 +5126,18 @@ reason names the option `references` for a local of the lane `real`,
 `integer`, `boolean` or `color`, a point, or a list of numbers or of
 points, and the type otherwise.
 
+A direct factory call in default JavaScript mode can return a native
+function from `run()`. The factory has an inferred result and a block of
+declarations ending in a literal with one `list<real>` parameter. The
+literal computes a real vector using addition, negation, multiplication
+and division of the parameter, numbers and local numeric scalars or
+vectors. Captured vectors are copied when the factory runs. Each call
+to the returned function accepts a JavaScript array. Combining vectors
+of unequal lengths throws an incompatible-dimensions error. The caller treats
+its result as read-only. Writes and reads of live engine variables in
+the literal decline. This result is local to a synchronous call. It
+has no batch or worker interface and a stored copy cannot be loaded.
+
 Every other function value declines, with a reason that names the form:
 
 - a partial application or a curried call: `Apply(Apply(f, 1), u)`;
@@ -6577,11 +6614,11 @@ Default JavaScript also compiles `ReplaceAt(A, i, j, x)` on numeric
 matrices and numeric lists of rows. Each scalar index follows the same
 rules as for a flat list. The column counts from the selected row's end
 when negative. A cell write to a matrix local such as `G[i, j] = x`
-replaces the local with a copy and can widen inferred integers to reals.
-Each write copies the matrix, including inside a loop. A helper that
-takes a matrix can need an explicit parameter type. For example, the
-linear algebra application's Cholesky and Jacobi rotation bodies compile
-with `A: matrix<real>` where the inferred collection type is too general.
+can widen inferred integers to reals. For a local of run-time size
+with only scalar cell writes and no captures, the compiler can copy
+the matrix once and update that copy in place. The copy separates
+repeated rows and typed array views. A read of the whole value takes a
+snapshot before subsequent writes. Other updates keep the copying path.
 
 `ReplaceAt(A, i, row)` replaces one row with a flat numeric list. Its
 length can differ from the old row's length. When the result has no
@@ -6595,6 +6632,9 @@ if both positions select the same row. For a swap with names or literal
 indices, each source is a checked target. Through branches and loops
 that only exchange such rows or write cells, the result retains the
 original matrix width. A general row replacement can lose that proof.
+A whole assignment can replace a computed matrix with another one of
+different dimensions, including a fixed-size result. For example,
+after `M = transpose(M)` the next pass uses the new width.
 
 On `javascript` a block local whose value is a list can also be written
 whole, `L = value`, when every write of it in its scope is of that form
@@ -7066,10 +7106,13 @@ of two arbitrary values of the sum.
 
 A real value can initialize a `number` field, but projecting an arbitrary
 `number` field as a real declines because the host could supply a complex
-number. A pattern in a program with
-no entry parameters and no host calls can read a scalar `number` field
-as real. Each constructor in that program already checks that its
-operand fits the real lane. Generic applications require
+number. A pattern can read a `number` or `list<number>` field as a real
+or a list of reals if the entry has only numeric inputs on the integer
+or real lane (including numeric rows) and there are no host calls.
+Then only the program's constructors can supply the variant, and each
+constructor checks the operand against the real lane. Formatting a
+`number` field still requires a closed program and an integer literal at
+every constructor site. Generic applications require
 supported concrete scalar arguments. A result combining a declared sum
 with complex values that require normalization declines.
 
@@ -7342,7 +7385,8 @@ engine's checks and version tracking. A complex value or a list as a
 single cell declines, as do captures and parameters of type `array<number>`.
 
 A local comprehension over a single finite range can allocate a fresh
-`array<number>` per row. The outer list stays fixed. A local row alias
+`array<number>` or a fresh array of machine integers with a declared
+range per row. The outer list stays fixed. A local row alias
 refers to the same cells as the table, so a write through either name
 is visible through the other. Reading or returning a row as an independent
 value declines. To return the contents, map `ListFrom` over the table.

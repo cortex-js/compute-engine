@@ -303,6 +303,20 @@ export function stringOf(
     )
       return cx.apply('text.num', [v]);
     if (lane === 'integer') {
+      // An integer dictionary lookup can be absent. Only format the
+      // result after its own NaN test selects an integer fallback.
+      const choice = cx.b.producers.get(v);
+      if (choice?.k === 'if' && choice.outs.length === 1) {
+        const test = cx.b.defs.get(choice.cond);
+        const found = choice.else.yields[0];
+        if (
+          test?.op === 'isnan' &&
+          test.args[0] === found &&
+          cx.b.defs.get(found)?.op === 'lookup.integer' &&
+          Number.isSafeInteger(cx.b.constants.get(choice.then.yields[0]))
+        )
+          return cx.apply('text.num', [v]);
+      }
       // An offset computed by integer addition keeps the integer lane
       // even when the boxed expression has type number.
       const op = cx.b.defs.get(v);

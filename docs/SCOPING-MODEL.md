@@ -1315,24 +1315,25 @@ enforce it.
   `D(x^3 + x, x)` of a sum made before the definition is `3x² + 1`. A name
   that the operands of the call use with the user's binding, also in the
   body of a user function that they call, is left out, and no name is bound
-  again when they call an operator that the program defines with an
-  `evaluate` handler:
-  the rules read the user function for it, and the derivative of a call
-  of the library operator whose name is shadowed stays unevaluated
+  again when they call an operator that the program defines with an `evaluate`
+  handler: the rules read the user function for it, and the derivative of a
+  call whose own name is shadowed, and left out, stays unevaluated
   (`libraryRuleBlocked()`), because some rules rebuild the operator of that
   call by name (the inert partial `Apply(Derivative(Zeta, 1), x)`, the
-  recurrence of the Bessel functions). When the name is bound again, the
-  rules differentiate such a call, but a result that holds a `Derivative` of
-  the library operator is not returned, because `Derivative` reads its
-  function by name in the current scope: with a user `Zeta` and `ζ(x)` made
-  before it, `D(ζ(x), x)` stays as written (`hidesLibraryDerivative()`,
-  `calculus.ts`; CE-3881). The rules of `D` also build their results with
-  `libraryFunction()`, `libraryFn()` and `libraryExpr()`, as does the
-  `derivative` handler of `Arctan2`, for a derivative taken outside the
-  `evaluate` handler of `D`. A constant (`Pi`, `EulerGamma`) that the
-  program defines again is not bound again. With a user `Add` and
-  `g := t ↦ Add(t², t)`, `∫ g(x) dx` still holds calls of the user `Add`
-  (CE-3879).
+  recurrence of the Bessel functions). A `D` or a `Limit` whose value holds a
+  `Derivative` of a library operator whose name the program shadows also stays
+  unevaluated (CE-3881): `Derivative` reads its operator by name when it is
+  evaluated, after the handler returns. `Integrate` and `Series` run the same
+  test, in the wrapper that the four handlers share (`calculusEvaluation()`,
+  `calculus.ts`). With a user `Zeta` and `Gamma`, the derivative of a
+  `Zeta(x)` made before the definitions stays unevaluated, and that of a
+  `Gamma(x)` made before them is `Gamma(x)·Digamma(x)`, with the library
+  `Gamma`. The rules of `D` also build their results with `libraryFunction()`,
+  `libraryFn()` and `libraryExpr()`, as does the `derivative` handler of
+  `Arctan2`, for a derivative taken outside the `evaluate` handler of `D`. A
+  constant (`Pi`, `EulerGamma`) that the program defines again is not bound
+  again. With a user `Add` and `g := t ↦ Add(t², t)`, `∫ g(x) dx` still holds
+  calls of the user `Add` (CE-3879).
 - (crafted, CE-1148) The result of an `evaluateAsync` handler, and of a host
   `evaluate` handler, is bound by name in the scope current when it is built,
   not to the binding of the call ("Callable resolution" above holds for the

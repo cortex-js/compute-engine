@@ -897,6 +897,8 @@ export type StoredEntryPlan = {
    * which only the `run()` of the compilation result gives it: a runtime
    * refuses to load a plan that has the flag. */
   arrays?: true;
+  /** A function returned to the local JavaScript caller. */
+  callable?: true;
   /** A declared sum crosses the JavaScript boundary. Its representation
    *  is already final, even for a variant with fields named re and im. */
   variants?: 'input' | 'result';

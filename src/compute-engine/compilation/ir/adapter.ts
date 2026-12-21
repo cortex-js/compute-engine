@@ -632,7 +632,19 @@ function compileIr(
     throw decline(
       'a result containing both a declared sum and a complex value'
     );
-  const finish = variantResult ? (x: unknown) => x : normalizeRunResult;
+  const callable = entry.results.some((t) => t.lane === 'callable');
+  let finish = variantResult ? (x: unknown) => x : normalizeRunResult;
+  if (callable && checks) {
+    // The returned function has its own list argument. Check it on
+    // invocation, using the same convention as a top-level lambda.
+    const vector = newPlan('args');
+    vector.lists.push(0);
+    vector.strings.set(0, 'argument 1');
+    finish = (f: unknown) => (row: unknown) =>
+      (f as (xs: unknown) => unknown)(
+        checkEntry(vector as EntryPlan, [row])[0]
+      );
+  }
   let variants = variantResult;
   let records = entry.results.some((t) => t.lane === 'record');
   entry.paramNames.forEach((name, k) => {
@@ -779,6 +791,7 @@ function compileIr(
   const hostCalls = [...new Set((p.hosts ?? []).map((h) => h.name))];
   records ||= variants;
   const shippable =
+    !callable &&
     assigns.length === 0 &&
     hostCalls.length === 0 &&
     arrays === undefined &&
@@ -817,6 +830,7 @@ function compileIr(
     // loaders refuse it (`restoreEntryPlan()`).
     entryPlan: {
       ...storeEntryPlan(entryPlan),
+      ...(callable ? { callable: true as const } : {}),
       ...(variants
         ? { variants: variantResult ? ('result' as const) : ('input' as const) }
         : {}),
@@ -860,7 +874,7 @@ function compileIr(
       ? {}
       : { parallelLoopFallbacks: slice.parallelLoopFallbacks }),
   };
-  if (literal) return result;
+  if (literal || callable) return result;
 
   // The batch and asynchronous members of an expression (README, "Batches
   // and `runAsync()`"), over the raw call `f`: the batch applies the entry

@@ -12,7 +12,7 @@ export function tuple(...values: unknown[]) {
   return Object.defineProperty(values, '_tuple', { value: true });
 }
 
-function elements(value: Sequence): unknown[] {
+export function elements(value: unknown): unknown[] {
   if (typeof value === 'string') return splitGraphemeClusters(value);
   if (!Array.isArray(value)) throw new TypeError('Expected a collection.');
   return value;
@@ -61,7 +61,7 @@ function indexes(items: unknown[], selector: Exclude<Selector, number>) {
 function at(value: Sequence, ...selectors: Selector[]): unknown {
   function read(current: unknown, axis: number): unknown {
     if (axis === selectors.length) return current;
-    const items = elements(current as Sequence);
+    const items = elements(current);
     const selector = selectors[axis];
     const get = (index: number) =>
       Number.isInteger(index) && index >= 0 && index < items.length
@@ -209,8 +209,24 @@ function sort(xs: Sequence, order?: Callback): Sequence {
   );
 }
 
-function list(value: unknown): value is unknown[] {
+export function list(value: unknown): value is unknown[] {
   return Array.isArray(value) && !('_tuple' in value) && !('_array' in value);
+}
+
+/** Lift one axis at a time. The operation decides whether a pair of
+ * collections has a whole-value meaning before descending another axis. */
+export function thread(
+  apply: (a: unknown, b: unknown) => unknown,
+  a: unknown,
+  b: unknown
+): unknown[] {
+  if (list(a) && list(b)) {
+    if (a.length !== b.length) throw new RangeError('Incompatible dimensions.');
+    return a.map((x, i) => apply(x, b[i]));
+  }
+  if (list(a)) return a.map((x) => apply(x, b));
+  if (list(b)) return b.map((x) => apply(a, x));
+  throw new TypeError('Expected a list.');
 }
 
 function flatten(xs: unknown[], depth = Infinity): unknown[] {

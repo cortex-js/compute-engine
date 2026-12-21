@@ -15,9 +15,9 @@
  * operand of `Transpose`, `MatrixMultiply` and `Trace` (step 4).
  */
 
-import { compile } from '../../../../src/compile';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { executeEpsil } from '../../../../src/epsil';
+import { compile } from '../../../../src/compile.js';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil.js';
 import type { Expression } from '../../../../src/compute-engine/global-types';
 
 type Json = unknown;
@@ -445,6 +445,8 @@ describe('CE-1736: the matrix operators of a table whose rows have one length', 
     ['Trace of a call', (w) => ['Trace', w(['square', 'n'])], false],
     ['ConjugateTranspose of an n × m table', (w) => ['ConjugateTranspose', w(nm)], true],
     ['Transpose of a local', (w) => ['Block', ['Declare', 't', "'unknown'", w(nm)], ['Transpose', 't']], true],
+    ['Transpose after an If', (w) => ['Transpose', ['If', ['Greater', 'n', 'm'], w(nm), w(twice(nm))]], true],
+    ['Transpose after a Loop', (w) => rebound(w(step('t')), w(nm), ['Transpose', 't']), true],
     ['Transpose of a Transpose', (w) => ['Transpose', ['Transpose', w(nm)]], true],
     ['Transpose of a Map of each element', (w) => ['Transpose', w(twice(nm))], true],
     ['Transpose of a Filter', (w) => ['Transpose', w(['Filter', nm, F(['Greater', ['Mod', ['At', 'r', 1], 2], 0], 'r')])], true],
@@ -485,8 +487,6 @@ describe('CE-1736: the matrix operators of a table whose rows have one length', 
     ['a product of ragged tables', ['MatrixMultiply', tri, tri], /`MatrixMultiply` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['an input', ['Transpose', 'g'], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['a product of an input', ['MatrixMultiply', 'h', nm], /`MatrixMultiply` of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['a value after an If', ['Transpose', ['If', 'c', nm, nm]], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
-    ['a value after a Loop', ['Block', ['Declare', 't', "'unknown'", nm], ['Loop', ['Assign', 't', step('t')], ['Element', 'j', count]], ['Transpose', 't']], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['a ragged call result', ['Transpose', ['tri', 'n']], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['a Join', ['Transpose', ['Join', nm, nm]], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
   ])('%s declines', (_, json, cause) => {

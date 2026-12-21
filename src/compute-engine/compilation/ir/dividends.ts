@@ -142,9 +142,10 @@ function integerValues(p: Program, facts: RealLaneFacts): (v: V) => boolean {
             (Number.isInteger(exponent) && exponent! >= 0)
           )
             sources.set(i.out, [i.args[0]]);
-          else if (i.op === 'set') {
-            writes.push([i.args[0], i.args[2]]);
-            sources.set(i.out, [i.args[2]]);
+          else if (i.op === 'set' || i.op === 'set.cell') {
+            const element = i.args.at(-1)!;
+            writes.push([i.args[0], element]);
+            sources.set(i.out, [element]);
           }
           break;
         }
@@ -622,7 +623,8 @@ export function checkStoredRemainders(p: Program): void {
         case 'op':
           from(i.out, i.args);
           // An element written in place is an element of its list.
-          if (i.op === 'set') from(i.args[0], [i.args[2]]);
+          if (i.op === 'set' || i.op === 'set.cell')
+            from(i.args[0], [i.args.at(-1)!]);
           break;
         case 'if':
           i.outs.forEach((o, k) =>

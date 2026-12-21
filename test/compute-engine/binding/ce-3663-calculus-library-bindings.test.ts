@@ -338,3 +338,104 @@ describe('CE-3879: an integrand that reaches a user Add through a user function'
     }
   });
 });
+
+//
+// A `Derivative` of a library operator in the value of `D`, `Integrate`,
+// `Limit` or `Series` reads its operator by name when it is evaluated,
+// after the library bindings are gone: with a user function of that name,
+// the node stays unevaluated (CE-3881).
+//
+
+describe('CE-3881: a Derivative of a shadowed library operator', () => {
+  test('the witness: the derivative of a library Zeta made before a user Zeta', () => {
+    const ce = new ComputeEngine();
+    const l = ce.box(['Zeta', 'x']);
+    ce.assign('Zeta', ce.parse('(t) \\mapsto t^2'));
+    const d = ce.box(['D', l, 'x']).evaluate();
+    // Before the fix: Apply(Derivative(Zeta, 1), x), 4 at x = 2, the
+    // derivative 2t of the user function
+    // The D stays as written, on the library call
+    expect(d.json).toEqual(['D', ['Apply', ['Module', 'Zeta'], 'x'], 'x']);
+  });
+
+  test('a product rule that holds the partial of a library Zeta', () => {
+    const ce = new ComputeEngine();
+    const l = ce.box(['Multiply', 'x', ['Zeta', 'x']]);
+    ce.assign('Zeta', ce.parse('(t) \\mapsto t^2'));
+    // Before the fix: x·Derivative(Zeta, 1)(x) + Zeta(x), 9.64 at x = 2
+    expect(ce.box(['D', l, 'x']).evaluate().operator).toBe('D');
+  });
+
+  test('a partial of a library operator with two arguments', () => {
+    const ce = new ComputeEngine();
+    const l = ce.box(['HurwitzZeta', 'x', 2]);
+    ce.assign('HurwitzZeta', ce.parse('(t, u) \\mapsto t^2'));
+    expect(ce.box(['D', l, 'x']).evaluate().operator).toBe('D');
+  });
+
+  test('a limit whose value is the partial of a library Zeta', () => {
+    const ce = new ComputeEngine();
+    const f = ce.box([
+      'Limit',
+      [
+        'Function',
+        [
+          'Divide',
+          ['Subtract', ['Zeta', 'x'], ['Zeta', 2]],
+          ['Subtract', 'x', 2],
+        ],
+        'x',
+      ],
+      2,
+    ]);
+    ce.assign('Zeta', ce.parse('(t) \\mapsto t^2'));
+    // Before the fix: Apply(Derivative(Zeta, 1), 2), 4
+    const value = f.evaluate();
+    expect(value.operator).toBe('Limit');
+    // No value, or ζ'(2): never the 4 of the user function
+    const n = value.N().re;
+    expect(Number.isNaN(n) || Math.abs(n + 0.9375482543) < 1e-8).toBe(true);
+  });
+
+  test('a rule that builds a call of the library operator', () => {
+    const ce = new ComputeEngine();
+    const gamma = ce.box(['Gamma', 'x']);
+    const bessel = ce.box(['BesselJ', 1, 'x']);
+    ce.assign('Zeta', ce.parse('(t) \\mapsto t^2'));
+    ce.assign('Gamma', ce.parse('(t) \\mapsto t^2'));
+    ce.assign('BesselJ', ce.parse('(n, t) \\mapsto t^2'));
+    // Γ'(2) = Γ(2)·ψ(2) = 1 − γ
+    const dGamma = ce.box(['D', gamma, 'x']).evaluate();
+    expect(dGamma.operator).not.toBe('D');
+    expect(dGamma.subs({ x: 2 }).N().re).toBeCloseTo(0.4227843351, 8);
+    // J₁'(2) = (J₀(2) − J₂(2))/2
+    const dBessel = ce.box(['D', bessel, 'x']).evaluate();
+    expect(dBessel.operator).not.toBe('D');
+    expect(dBessel.subs({ x: 2 }).N().re).toBeCloseTo(-0.0644716247, 8);
+  });
+
+  test('the derivative of a call of the user Zeta', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Zeta', ce.parse('(t) \\mapsto t^2'));
+    const d = ce.box(['D', ['Zeta', 'x'], 'x']).evaluate();
+    expect(d.subs({ x: 2 }).N().re).toBeCloseTo(4, 10);
+  });
+
+  test('a parameter named Zeta of a function literal', () => {
+    const ce = new ComputeEngine();
+    const l = ce.box(['Zeta', 'x']);
+    // The body is boxed in the scope of the literal: its Zeta is the
+    // parameter, and the derivative is that of the argument t ↦ t²
+    const f = ce.box(['Function', ['D', l, 'x'], 'Zeta']);
+    const d = ce
+      .box(['Apply', f, ['Function', ['Power', 't', 2], 't']])
+      .evaluate();
+    expect(d.json).toEqual(['Multiply', 2, 'x']);
+  });
+
+  test('the partial of Zeta with no user Zeta', () => {
+    const ce = new ComputeEngine();
+    const d = ce.box(['D', ['Zeta', 'x'], 'x']).evaluate();
+    expect(d.json).toEqual(['Apply', ['Derivative', 'Zeta', 1], 'x']);
+  });
+});

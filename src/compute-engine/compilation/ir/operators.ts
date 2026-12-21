@@ -545,6 +545,11 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row(undefined,      2,          [[['list', I], 'element', 'get']], { ...list, effect: 'effectful' }),
   row(undefined,      3,          [[['list', I, R], 'element', 'set'], [['list', I, B], 'element', 'set.bool']], { ...list, effect: 'effectful' }),
   row(undefined,      2,          [[['list', R], 'element', 'getat'], [['list', R], 'element', 'getatu']], { ...list, effect: 'effectful' }),
+  // Private numeric rows use the same ordering as a private list. Both
+  // write indices are checked slots. Reads retain At's missing semantics.
+  row(undefined,      1,          [[['rows'], 'rows', 'copy.rows']], { ...list, effect: 'effectful' }),
+  row(undefined,      3,          [[['rows', R, R], R, 'getat.cell'], [['rows', R, R], I, 'getat.cell.int']], { ...list, effect: 'effectful' }),
+  row(undefined,      4,          [[['rows', I, I, R], R, 'set.cell']], { ...list, effect: 'effectful' }),
   // A mutable array of machine cells (`lower-arrays.ts`, `README.md`,
   // "Arrays"): the read of a cell at an index from 1 or from the end, NaN
   // where it names no cell (`arr.get`); the store there, whose value is the
@@ -995,8 +1000,11 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   // string input, which throws on another value, and the text operators.
   // A row that throws where the interpreter gives an error value (a count
   // out of range, an empty pad or target) may fail.
+  row(undefined,      1,          [[[S], I, 'terminal.error']], { ...list, effect: 'may-fail' }),
   row(undefined,      1,          [[[S], S, 'text.in']],         { ...list, effect: 'may-fail' }),
   row(undefined,      1,          [[[S], I, 'text.length']],     list),
+  row(undefined,      1,          [[[S], S, 'text.upper.read']], { ...list, effect: 'may-fail' }),
+  row(undefined,      1,          [[[S], S, 'text.lower.read']], { ...list, effect: 'may-fail' }),
   row('ToUpperCase',  1,          [[[S], S, 'text.upper']],      list),
   row('ToLowerCase',  1,          [[[S], S, 'text.lower']],      list),
   row('CaseFold',     1,          [[[S], S, 'text.fold']],       list),
@@ -1344,6 +1352,18 @@ export const REGION_ROWS: readonly RegionRow[] = deepFreeze([
       ys.length === 2 &&
       ys.every((y) => y.shape.length === 0 && widensTo(y.lane, R))
         ? [{ lane: R, shape: [] }]
+        : undefined,
+  },
+  // A local JavaScript callable. Its two parameters are the length
+  // and the vector supplied together by the caller.
+  {
+    op: 'callable',
+    effect: 'may-fail',
+    args: [],
+    params: [I, R],
+    results: (_, ys) =>
+      ys.length === 1 && ys[0].shape.length === 1 && widensTo(ys[0].lane, R)
+        ? [{ lane: 'callable', shape: [] }]
         : undefined,
   },
   // The indices from 0 to `n - 1` sorted by the comparison that the region

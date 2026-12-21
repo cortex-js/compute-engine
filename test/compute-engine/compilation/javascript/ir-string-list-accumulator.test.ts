@@ -12,7 +12,7 @@ const disassembler = source.slice(
   source.indexOf('\n}', source.indexOf('function disassemble(')) + 2
 );
 
-describe.each([{}, { constantFold: false }, { passes: false }])(
+describe.each([{}, { constantFold: false }, { cse: false }])(
   'declared string accumulators %j',
   (passes) => {
     const ce = new ComputeEngine();

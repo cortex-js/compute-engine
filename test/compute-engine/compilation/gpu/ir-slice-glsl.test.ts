@@ -96,6 +96,7 @@ describe('IR slice: GLSL text', () => {
       'rows.chunk', 'rows.partition', 'rows.pair', 'rows.chunks', 'rows.size',
       // The element of an input or a parameter of the rows lane (CE-1607).
       'rows.at', 'rows.at.int',
+      'copy.rows', 'getat.cell', 'getat.cell.int', 'set.cell',
       // The same input read row by row (#638).
       'rows.count', 'rows.len', 'rows.get', 'rows.get.int', 'rows.get.pair',
       // The length of the rows of a matrix input, and the run-time checks
@@ -153,6 +154,9 @@ describe('IR slice: GLSL text', () => {
       'rbitrotateleft', 'rbitrotateright',
       // `Mod` and `Remainder` with a check of an integer dividend (CE-3234).
       'safemod', 'safemod.int', 'saferemainder', 'saferemainder.int',
+      // The throw of a final `If` arm that is a `RuntimeError` of a literal
+      // string, which only the default JavaScript mode lowers.
+      'terminal.error',
       // The string lane (CE-1530), and `ColorToString` (CE-1548).
       ...OPERATORS.flatMap((r) => r.signatures.map(([, , op]) => op)).filter((op) => op.startsWith('text.') || op.startsWith('colortostring.')),
       ...Object.keys(REAL_FUNCTIONS).filter((f) => !['fract', 'atan2', 'root', 'coth', 'gcd', 'fresnelc', 'fresnels', 'sinc', 'chop',

@@ -517,6 +517,7 @@ describe('a matrix input: operations on its elements', () => {
     // Read where a list of rows is read whole (the result, a local, an
     // element read), a result is its rows (step 4 of the plan).
     ['arms of two sizes, as the result', ['If', ['Greater', 'n', 2], ['Multiply', 2, 'M'], ['Multiply', 2, 'A']]],
+    ['a matrix operator of arms of two sizes', ['Transpose', ['If', ['Greater', 'n', 2], ['Multiply', 2, 'M'], ['Multiply', 2, 'A']]]],
     ['an arm that is the input, as the result', ['If', ['Greater', 'n', 2], ['Add', 'M', 1], 'A']],
     // Arms of one size are a matrix of that size.
     ['a matrix operator of arms of one size', ['Transpose', ['If', ['Greater', 'n', 2], ['Multiply', 2, 'M'], ['Add', 'M', 1]]]],
@@ -562,7 +563,6 @@ describe('a matrix input: operations on its elements', () => {
     ['a matrix and a list of lists', ['Add', 'M', 'g'], /`g` of type `list<list<real>>` other than in an element read/],
     ['Equal of two matrices', ['Equal', 'M', 'A'], /`Equal` of a list/],
     ['a row of the result as the value', ['At', ['Add', 'M', 'A'], 1], /a row at an index known at run time as the result/],
-    ['a matrix operator of arms of two sizes', ['Transpose', ['If', ['Greater', 'n', 2], ['Multiply', 2, 'M'], ['Multiply', 2, 'A']]], /`Transpose` of a list of lists of run-time length \(its rows can have different lengths\)/],
     ['a join', ['Add', ['Join', 'M', 'A'], 1], /a list of lists of run-time length read whole/],
   ])('declines: %s', (_, json, message) => {
     expect(declines(json)).toMatch(message);

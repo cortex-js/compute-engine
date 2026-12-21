@@ -1683,8 +1683,8 @@ type UserFunction = {
     /** Of the lane `rows`: the lane of the elements. */
     element?: 'integer' | 'real';
     /** Uniform width from a matrix declaration (true) or from an argument
-     *  that also proves the table has a row ('proved'). */
-    width?: boolean | 'proved';
+     *  with ('proved') or without ('uniform') a proof of a first row. */
+    width?: boolean | 'proved' | 'uniform';
     /** The type held by the parameter, including the fields of a
      *  record or the alias of a recursive tree. */
     type?: IRType;
@@ -1776,6 +1776,7 @@ export function functionLowering(
   records: {
     declared(e: Expression, payload: Expression, v: V, d: DeclaredRecord): V;
     listRecord(e: Expression, values: V[]): V;
+    forwardWidths(from: V, to: V): void;
     copying<T>(op: Expression, f: () => T): T;
   },
   objectList: (x: Expression, d: Type) => V,
@@ -1803,6 +1804,8 @@ export function functionLowering(
   // A call still produces its own length value. Only result checking
   // follows these equalities, keyed by fresh values of this lowering.
   const forwardedLengths = new Map<V, V>();
+  // A local can have a wider inferred type than the call that supplied it.
+  const recordResults = new Map<V, Type>();
   const lengthSource = (v: V) => forwardedLengths.get(v) ?? v;
   let count = 0;
   /** A parameter of no stated type, or of type `number`, that takes the
@@ -1849,8 +1852,11 @@ export function functionLowering(
     const n = t.shape[0];
     return typeof n === 'number' ? n > 0 : cx.positive(n.v);
   };
-  const openMatrixAt = (sig: ReturnType<typeof signatureTypes>, v: V) =>
-    provesMatrix(v) && sig.acyclic();
+  const openMatrixAt = (sig: ReturnType<typeof signatureTypes>, v: V) => {
+    if (!sig.acyclic()) return undefined;
+    if (provesMatrix(v)) return 'proved' as const;
+    return cx.rowWidths.has(v) ? 'uniform' as const : undefined;
+  };
   const matrixAt = (
     p: ReturnType<typeof signatureTypes>['params'][number],
     v: V | undefined
@@ -1945,7 +1951,9 @@ export function functionLowering(
     // A gather or a returned list local proves only the container.
     // Do not infer the type of a cell from its machine representation.
     if (
-      isUntyped(proof ?? 'unknown') &&
+      (isUntyped(proof ?? 'unknown') ||
+        (typeof proof === 'object' && proof.kind === 'list' &&
+          !isSubtype(proof, 'list<number>'))) &&
       source === v &&
       sig.untypedAt[i] &&
       cx.listValues.has(v) &&
@@ -2032,7 +2040,7 @@ export function functionLowering(
           v === undefined || !openRows(sig, i)
             ? ''
             : s?.lane === 'rows'
-              ? `:${cx.rowsElements.get(v)}${openMatrixAt(sig, v) ? ':matrix' : ''}`
+              ? `:${cx.rowsElements.get(v)}${openMatrixAt(sig, v) ?? ''}`
               : s?.shape.length === 2 &&
                   (s.lane === 'integer' || s.lane === 'real') &&
                   !cx.tuples.has(v)
@@ -2185,7 +2193,10 @@ export function functionLowering(
         target.kind === 'tuple'
           ? t.names === undefined && t.head !== 'List'
           : t.head === 'Dictionary';
-      return layout && t.nominal === undefined && op && staticProves(op, target)
+      const result = recordResults.get(v);
+      return layout && t.nominal === undefined &&
+        ((op && staticProves(op, target)) ||
+          (result !== undefined && isSubtype(result, target)))
         ? t
         : undefined;
     }
@@ -3039,10 +3050,7 @@ export function functionLowering(
             element,
             // Match laneKey. Cycles keep general rows, and checkRows
             // checks the proof on each call to a specialized function.
-            width:
-              openRows(sig, i) && openMatrixAt(sig, v!)
-                ? ('proved' as const)
-                : undefined,
+            width: openRows(sig, i) ? openMatrixAt(sig, v!) : undefined,
           };
       }
       if (
@@ -3425,7 +3433,7 @@ export function functionLowering(
         // start of the body so that every region of it reads one value.
         params.forEach((t, i) => {
           if ('width' in t && t.width) {
-            cx.matrixValues.add(values[i]);
+            if (t.width !== 'uniform') cx.matrixValues.add(values[i]);
             cx.rowWidths.set(
               values[i],
               b.op('rows.width', [values[i]], scalarType('integer'))
@@ -3524,9 +3532,10 @@ export function functionLowering(
         const inferred =
           javascript &&
           sig.inferredResult &&
-          r === undefined &&
+          (r === undefined || r === 'unknown') &&
           last !== undefined &&
           (isSymbol(last) ||
+            isFunction(last, 'Transpose') ||
             isFunction(last, 'Comprehension') ||
             (isFunction(last, 'If') &&
               last.nops === 3 &&
@@ -3661,6 +3670,13 @@ export function functionLowering(
               literal,
               'a body outside its declared list of alternatives'
             );
+        } else if (t.lane === 'callable') {
+          if (
+            !sig.inferredResult ||
+            typeof r !== 'object' ||
+            r.kind !== 'signature'
+          )
+            decline(literal, 'a returned function with a stated result type');
         } else if (javascript && record && r && objectReference(r)) {
           if (t.object?.key !== recordKey(r))
             decline(literal, 'an object result of a different type');
@@ -4225,6 +4241,7 @@ export function functionLowering(
       javascript &&
       (sig.untypedAt[i] ||
         d === 'list' ||
+        (d === 'collection' && !sig.statedAt[i]) ||
         (typeof d === 'object' &&
           d.kind === 'collection' &&
           d.elements === 'unknown')) &&
@@ -4248,7 +4265,9 @@ export function functionLowering(
     const t = op.type.type;
     return (
       !sig.mapsAt(i, false) &&
-      cx.rowsLaneOf(op) !== undefined &&
+      (cx.rowsLaneOf(op) !== undefined ||
+        (openRows(sig, i) && isFunction(op, 'At') && op.nops === 3 &&
+          isFunction(op.op2, 'Range') && isFunction(op.ops[2], 'Range'))) &&
       (p.point === 'unknown' || isSubtype(t, p.point))
     );
   };
@@ -4572,7 +4591,10 @@ export function functionLowering(
           if (!holds) {
             const v = argument(
               op,
-              rowsAt(sig, i, op) ? 'rows' : p?.lane,
+              rowsAt(sig, i, op) ||
+              (openRows(sig, i) && sig.declaredTypes[i] === 'collection')
+                ? 'rows'
+                : p?.lane,
               sig.declaredTypes[i],
               listed
             );
@@ -4609,7 +4631,7 @@ export function functionLowering(
                 op,
                 `an argument of \`${e.operator}\` of type \`${typeToString(type(v), -1)}\`, known only when the code runs, for a parameter that does not hold it`
               );
-            return v;
+            return openRows(sig, i) && cx.freeMatrix(v) ? cx.rowsOfMatrix(v) : v;
           };
           return binding.declared !== undefined &&
             'union' in p &&
@@ -5179,9 +5201,13 @@ export function functionLowering(
       !fn.guess &&
       !fn.assumed;
     if (completed && fn.value !== undefined) {
+      if (isRecord(type(out)) && !isUntyped(e.type.type))
+        recordResults.set(out, e.type.type);
+      if (provenInteger(cx, fn.value)) cx.integerResults.add(out);
       if (cx.listValues.has(fn.value)) cx.listValues.add(out);
       const proof = cx.tupleProofs.get(fn.value);
       if (proof !== undefined) cx.tupleProofs.set(out, proof);
+      if (proof === 'record') records.forwardWidths(fn.value, out);
     }
     if (completed && typeof n === 'object') {
       const source = lengthSource(n.v);
@@ -5204,6 +5230,8 @@ export function functionLowering(
       // the callee, so read it from the returned rows in this scope.
       if (completed && fn.value !== undefined && cx.rowWidths.has(fn.value))
         cx.rowWidths.set(out, b.op('rows.width', [out], scalarType('integer')));
+      if (completed && fn.value !== undefined && provesMatrix(fn.value))
+        cx.matrixValues.add(out);
     }
     const axis =
       fn.ir.body.yields.length > 0

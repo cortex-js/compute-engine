@@ -7,7 +7,7 @@
  * (`At`, `First`, `Last`) needs a consumer that handles absence or
  * guards the read, or can supply the result.
  * Each program is compiled and compared with `evaluate()`, with the passes
- * on, with `passes: false` and with `constantFold: false`.
+ * on, with `cse: false` and with `constantFold: false`.
  */
 
 import { compile } from '../../../../src/compile.js';
@@ -208,7 +208,7 @@ describe('a literal list whose reads the passes fold', () => {
     ['Map', ['Map', 'ToUpperCase', lit]],
     ['the result', lit],
   ])('%s', (_, json) => {
-    for (const options of [{}, { passes: false }, { constantFold: false }])
+    for (const options of [{}, { cse: false }, { constantFold: false }])
       expect(compiled(json, { s: 'xé' }, options)).toEqual(
         interpreted(json, { s: 'xé' })
       );
@@ -427,7 +427,7 @@ describe('ColorToString', () => {
 
 const str = (x: string) => ({ str: x });
 const fn = (body: Json, ...params: string[]) => ['Function', body, ...params];
-const PASSES = [{}, { passes: false }, { constantFold: false }];
+const PASSES = [{}, { cse: false }, { constantFold: false }];
 
 /** `json` compiled in each of `PASSES` gives the interpreter's value at
  *  each of `points`. */

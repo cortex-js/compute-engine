@@ -1,11 +1,5 @@
-import { splitGraphemeClusters } from '../common/grapheme-splitter.js';
+import { elements } from './machine-lists.js';
 import { createSysRuntime } from '../compute-engine/compilation/javascript-runtime.js';
-
-function elements(domain: unknown): unknown[] {
-  if (typeof domain === 'string') return splitGraphemeClusters(domain);
-  if (Array.isArray(domain)) return domain;
-  throw new TypeError('Expected a finite collection.');
-}
 
 /** One dynamic seed stack per invocation. The JavaScript target owns the
  * draw order, count limits and restoration of the previous frame on exit. */

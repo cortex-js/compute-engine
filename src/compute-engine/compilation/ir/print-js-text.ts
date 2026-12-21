@@ -11,9 +11,12 @@ import {
 import type { RegionSpelling } from './print.js';
 
 export const TEXT = {
+  'terminal.error': '(() => { throw new Error($0); })()',
   'text.in': '_SYS.ct($0)',
   'text.length': '_SYS.tlength($0)',
   'text.isundef': '($0 === undefined)',
+  'text.upper.read': '_SYS.tupper($0)',
+  'text.lower.read': '_SYS.tlower($0)',
   'text.upper': '_SYS.tupper($0)',
   'text.lower': '_SYS.tlower($0)',
   'text.fold': '_SYS.cfold($0)',

@@ -1325,6 +1325,11 @@ export type EffectSummary = {
   declared: boolean;
 };
 
+type ProgramInspector = (
+  program: ReturnType<ComputeEngine['box']>,
+  order: readonly number[]
+) => void;
+
 export function staticDiagnostics(
   ce: ComputeEngine,
   ast: MathJsonExpression,
@@ -1333,6 +1338,9 @@ export function staticDiagnostics(
   options?: {
     effects?: EffectSummary[];
     declarationTypes?: Map<number, Type>;
+    /** Inspect the valid program in canonical order before its temporary
+     * bindings and type declarations are rolled back. */
+    onProgram?: ProgramInspector;
     /** Called with the scope of the pass when the pass ends without an
      * error: it holds the top-level definitions of the program, with their
      * types and no values. The interface of an Epsil file module in an
@@ -1425,7 +1433,8 @@ export function staticDiagnostics(
         source,
         into,
         options?.effects,
-        options?.declarationTypes
+        options?.declarationTypes,
+        options?.onProgram
       )
     );
     options?.onScope?.(checkScope);
@@ -1501,7 +1510,8 @@ function canonicalizationDiagnostics(
   source: string,
   diagnostics: ParsingDiagnostic[],
   effects?: EffectSummary[],
-  declarationTypes?: Map<number, Type>
+  declarationTypes?: Map<number, Type>,
+  onProgram?: ProgramInspector
 ): ParsingDiagnostic[] {
   // The parser wraps a multi-statement program in `Block` (see
   // `executeEpsil()`); a single statement is not wrapped.
@@ -2797,6 +2807,8 @@ function canonicalizationDiagnostics(
 
     effects?.sort((a, b) => a.range[0] - b.range[0]);
     if (preparationFailure !== undefined) throw preparationFailure;
+    if (onProgram && !diagnostics.some((d) => d.severity === 'error'))
+      onProgram(program, order);
     return diagnostics;
   } finally {
     ce._deadlineFrame = savedFrame;

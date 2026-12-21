@@ -2699,3 +2699,185 @@ totals measure calls. They do not include opt-in whole-program results.
   `secant`. For `golden`, the interpreter gave 2.249999999976744 and the
   trial gave 2.250000020007639. That exceeds the census tolerance.
   The trial was discarded and neither result is counted.
+
+## Native JavaScript vector functions, December 21
+
+A direct factory call can now return a local function of one real
+vector. The factory copies captured vectors once. Forwarding a build
+through the returned function had undone that copy when the function
+read a capture twice. In a regression test, changing the caller's
+second element from 4 to 100 left the second result at 32 after the
+fix. The prototype had given 800. Mutable captures and stored or worker
+execution remain outside this calling convention.
+
+At `0527eb2c7` and with this change, three children under the box lock
+ran the same 26 program sources as the December 20 pair. The 791
+selections agreed on ordinals, hashes, signatures and edges. Only
+chemistry's `channel` count varied (1,894 and 1,817). Logs matched.
+Each side passed 1,595 checks in each of automatic and interpreted
+execution. All 26 default whole programs still declined.
+
+Closed declines fell from 359 to 357 of 735 calls and typed compilation
+rose from 150 to 152. The general comparison has no representation of
+a closure, so its uncompared count rose to 71, including 51 live calls.
+Ordinary matches stayed at 300. The same four throws and three
+differences remained. We separately applied the returned functions
+to every training row, with no fallback or free symbols.
+
+| Factory | Calls | Distinct inputs | Rows per execution mode |
+| --- | ---: | ---: | ---: |
+| `standardScaler` | 36 | 6 | 1,044 |
+| `minMaxScaler` | 1 | 1 | 24 |
+
+All 1,068 rows agreed with interpreter application in closed and typed
+execution, with folding on and off. These are two gains in each count.
+Since `fc425286f`, closed declines fell by 27, including 15 from these
+eight changes, and typed compilations rose by 12. The selected graph
+has 160 edges, 122 callers, 98 callees and 235 leaves. Across all
+invocations the counts are 185, 126, 110 and 231. Of 192 diagnostic
+suffixes, 34 span programs. `kde` lacks a stated vector parameter,
+`counted` writes a counter, `multiplicative` captures another function
+and `orthogonal` stores a callback inside a record.
+
+## Alignment tables and text, December 21
+
+A comprehension can allocate a fresh bounded integer array for each
+row. A local can collect characters and strings by prepending one at
+a time, provided the only reader joins the list. The compiler checks
+uses through branches and loop iterations. The join throws if it needs
+a missing character. A second reader that could observe the list still
+prevents this lowering.
+
+On the same 26 sources at `0527eb2c7` plus the vector function change,
+adding these two rules reduced closed declines from 357 to 355 of 735.
+Both calls of `lcs` agreed in closed and typed execution. All three
+calls of `needlemanWunsch` agreed in closed execution. Its `scoring`
+parameter still declines. These checks used both folding settings,
+no fallback and no free symbols. Typed compilation rose from 152 to
+153. Since `fc425286f` that is 29 fewer declines (17 from this series)
+and 13 more typed compilations.
+
+The paired runs had identical logs, selections and edges, with 680
+matching pins. Of the 791 rows only the call count of `channel` varied
+(1,817 and 1,824). Each mode passed 1,595 checks. There were 302
+matches, 71 uncompared calls, the same four throws and three differences
+and 26 default whole-program declines. Selected and all-call edge
+counts stayed at 160 and 185, with 233 and 229 leaves respectively.
+Of 193 diagnostic suffixes, 34 span programs. The table in `matrixChain`
+now compiles up to the recursive local function that reads it.
+
+## Soundex and indexed characters, December 21
+
+A direct character read can now change case inside its guard or
+supply a key to a dictionary of integers. A missing key can select
+an integer default before formatting. The initial string in a list
+such as `[toUpperCase(cs[1])]` also establishes that it can grow by
+appending strings. A missing first letter makes the conversion throw.
+A general list of strings still needs a discharge before conversion.
+
+All seven original `soundex` calls agreed in closed and typed execution
+without fallback or free symbols, with folding off and on. On
+`4c92f44e0` with the alignment and character changes, the same 26
+sources had 354 closed declines, 154 typed compilations, 303 matches,
+71 uncompared calls and the same four throws and three differences.
+Both modes passed 1,595 checks. No whole program compiled by default.
+Compared with the alignment run, the selections, logs and edges
+matched. The `channel` count went from 1,824 to 1,857. Concurrent
+matrix work moved the first refusal of `inverseIteration` to
+`luSolve`. Only `soundex` changed compilation status.
+
+The selected graph has 232 leaves and the all-call graph 228. Of 192
+diagnostic suffixes, 34 span programs. The cumulative change since
+`fc425286f` is 30 fewer declines, 18 from this series, and 14 additional
+typed compilations.
+
+## Returning a runtime error, December 21
+
+Default JavaScript can throw for a literal `RuntimeError` selected by
+a final `If`. The interpreter constructs a value that the caller could
+inspect. Before any inlining or removal of unused results, the compiler
+checks that the error can only reach the host as the whole result.
+A condition decided by the type of an input uses the same rule for
+either arm. An error in a list or inside another computation still
+declines. This leaves two callers of `inverseMod` outside the rule.
+
+On `4c92f44e0` with the preceding changes, enabling this rule reduced
+closed declines from 354 to 353 and raised typed compilations from 154
+to 155. All 62 original `inverseMod` calls (58 distinct) agreed with
+the interpreter in both forms, with folding off and on, no fallback
+and no free symbols. Across the 26 original programs the 791 selections,
+680 matching application pins, logs and call edges stayed the same.
+Only the `channel` invocation count varied (1,857 and 1,869). Automatic
+and interpreted runs each passed 1,595 checks. All 26 default whole
+programs still declined.
+
+| Of 735 application calls | At this step |
+| --- | ---: |
+| Closed declines | 353 |
+| Ordinary matches | 304 |
+| Uncompared, including the two separately checked vector factories | 71 |
+| Throws | 4 |
+| Differences | 3 |
+
+The exceptions and differences are unchanged. Since `fc425286f` there
+are 31 fewer declines, 19 from this series and 12 from concurrent
+changes. Typed compilations rose by 15. Selected dependencies have
+158 edges, 120 callers, 97 callees and 233 leaves. Across invocations
+there are 183 edges, 124 callers, 109 callees and 229 leaves. Of 193
+diagnostic suffixes, 33 span programs.
+
+### Remaining joint opportunities
+
+- Seven leaves in graph algorithms and data structures return mutable
+  objects. In a discarded experiment each of `minHeap`, `disjointSets`,
+  `binaryHeap`, `heapify`, `deque`, `segmentTree` and `lruCache` produced
+  distinct objects on two runs. The type names and stored field values
+  matched on sample inputs. Returning a live engine reference would
+  change the host contract. None is counted.
+- No first diagnostic names a list of declared records. The constructor
+  `reaction` still takes lists of species whose nested atom dictionaries
+  have different keys. A computed dictionary of lists in `dominoRows`
+  and a growing dictionary in `lzwEncode` also need more than a fixed
+  set of fields.
+- Three boxed character leaves still carry pairs, build records or pass
+  an element to a callback. Four function-value leaves need a mutable
+  capture, another callback or a wider argument contract. The remaining
+  three effectful comprehensions span three programs. Allocating fresh
+  numeric rows does not settle their evaluation order.
+
+## Integrated comparison through bd1e87fd2, December 21
+
+A final pair under the box lock used `26e98079b` on both sides. The
+second side applied only the character and runtime error changes.
+Its source tree matched `bd1e87fd2`. All 26 original sources, the
+791 selected rows, their ordinals, signatures, hashes and edges, and
+the output logs agreed. There were 680 matching application pins.
+Only the invocation count of `channel` varied (1,919 and 1,852).
+Both sides passed 1,595 checks each in automatic and interpreter modes.
+All 26 whole programs still declined on the default route.
+
+| Application calls | Integrated baseline | With both changes |
+| --- | ---: | ---: |
+| Closed declines | 347 | 345 |
+| Closed compilations | 388 | 390 |
+| Typed compilations | 153 | 155 |
+| Ordinary matches | 309 | 311 |
+| Uncompared | 72 | 72 |
+| Throws / differences | 4 / 3 | 4 / 3 |
+| Selected edges / callers / callees / leaves | 154 / 117 / 96 / 230 | 152 / 115 / 95 / 230 |
+| All edges / callers / callees / leaves | 179 / 121 / 108 / 226 | 177 / 119 / 107 / 226 |
+| Diagnostic suffixes / shared | 189 / 33 | 190 / 32 |
+
+Only `soundex` and `inverseMod` changed status in this pair. Comparing
+the earlier alignment run with this integrated baseline isolates eight
+other changes. Six linear algebra calls and `stepResponse` matched.
+The eighth, `generalSolution`, reads `C1`, `t` and `C2`, so the harness
+could not compare its value. None added a typed compilation.
+
+Relative to `fc425286f`, declines fell from 384 to 345, with 19 from
+this series and 20 from concurrent changes. Typed compilations rose
+from 140 to 155. The seven object factories remain the largest shared
+group with a concrete representation available in the runtime.
+`luInverse` now reaches an effectful comprehension, bringing that group
+to four selected leaves. Seven leaves across four programs need symbolic
+construction and five across four need `ReplaceAll`.

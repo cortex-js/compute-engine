@@ -294,6 +294,44 @@ describe('JavaScript matrix cell replacement', () => {
     expect(compile(call, options).run!()).toBe(321.5);
   });
 
+  test('a private matrix separates repeated rows and takes one copy before a loop', () => {
+    const ce = engine('matrix<integer>');
+    ce.jit = 'off';
+    expect(executeEpsil(ce, `
+function sweep(A: matrix<integer>, n: integer) {
+  let G = A
+  for i in 1..n {
+    if i > 1 { G[i,-1] = G[i-1,-1] + 0.5 }
+    G[i,-1] = G[i,-1] + length(G) - 1
+  }
+  G
+}
+function snapshot(A: matrix<integer>) {
+  let G = A
+  G[1,1] = 8
+  let previous = G
+  let before = G[1,1]
+  G[1,1] = 2 * before
+  [previous[1,1], before, G[1,1]]
+}`).diagnostics).toEqual([]);
+    const row = Object.freeze([1, 2]);
+    const R = [row, row];
+    for (const constantFold of [false, true]) {
+      const opts = { ...options, constantFold };
+      const sweep = compile<'javascript', number[][]>(ce.box(['sweep', 'R', 'n']), opts);
+      const source = sweep.preamble!;
+      expect(source.match(/r => Array.from\(r\)/g)).toHaveLength(1);
+      expect(source.indexOf('r => Array.from(r)')).toBeLessThan(source.indexOf('for ('));
+      expect(sweep.run!({ R, n: 0 })).toEqual([[1, 2], [1, 2]]);
+      expect(sweep.run!({ R, n: 2 })).toEqual([[1, 3], [1, 4.5]]);
+      expect(() => sweep.run!({ R, n: 3 })).toThrow(/out-of-range/);
+      expect(() => sweep.run!({ R: [[]], n: 1 })).toThrow(/out-of-range/);
+      const snapshot = compile(ce.box(['snapshot', 'R']), opts);
+      expect(snapshot.run!({ R })).toEqual([8, 8, 16]);
+      expect(R).toEqual([[1, 2], [1, 2]]);
+    }
+  });
+
   test('an indexed write through an open list parameter carries rows across iterations', () => {
     const ce = engine('matrix<real>');
     ce.jit = 'off';
@@ -596,6 +634,124 @@ function spans(A, B) { [length(A[i]) for i in 1..count(B)] }`;
     expect(() => choose({ R, n: 1 })).toThrow(/incompatible-dimensions/);
     const matrix = engine(`matrix<${lane}>`);
     expect(compile(matrix.box(['Diagonal', 'R']), options).code).not.toContain('_agree');
+  });
+
+  test('QR, least squares and iteration preserve computed matrix shapes', () => {
+    const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
+    const code = app.match(
+      /^(?:rows|cols|matvec|normInf)\(.*|^reflector\([^]*?^\]|^offNorm\(A\) =\n.*|^type alias Eigen = record\{[^}]*\}|^function (?:matmul|backSub|householder|householderQR|leastSquares|qrAlgorithm|jacobiRotation|jacobiEigen|expm)\([^]*?^}/gm
+    )!.join('\n');
+    const ce = engine('matrix<real>');
+    ce.jit = 'off';
+    ce.declare('rhs', 'list<real>');
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    const R = Array.from({ length: 6 }, (_, i) => [1, i, i * i]);
+    const rhs = [1.1, 1.9, 3.2, 3.8, 5.1, 6.2];
+    const A = [[4, -2, 1], [-2, 4, -2], [1, -2, 4]];
+    for (const constantFold of [false, true]) {
+      const run = <T>(name: string, ...args: (string | number)[]) =>
+        compile<'javascript', T>(ce.box([name, 'R', ...args]), {
+          ...options, constantFold,
+        }).run!;
+      const qr = run<[number[][], number[][]]>('householderQR');
+      expect(qr({ R: [[3, 4]] })).toEqual([[[1]], [[3, 4]]]);
+      const [Q, U] = qr({ R });
+      expect(Q).toHaveLength(6);
+      expect(U).toHaveLength(6);
+      Q.forEach((row, i) => {
+        expect(row).toHaveLength(6);
+        expect(U[i]).toHaveLength(3);
+        Q.forEach((other, j) =>
+          expect(row.reduce((s, x, k) => s + x * other[k], 0)).toBeCloseTo(+(i === j), 11)
+        );
+        R[i].forEach((cell, j) => {
+          expect(row.reduce((s, x, k) => s + x * U[k][j], 0)).toBeCloseTo(cell, 11);
+          if (i > j) expect(U[i][j]).toBeCloseTo(0, 11);
+        });
+      });
+      const fit = run<number[]>('leastSquares', 'rhs')({ R, rhs });
+      expect(fit).toHaveLength(3);
+      [1.08928571428572, 0.88607142857143, 0.026785714285714].forEach(
+        (x, i) => expect(fit[i]).toBeCloseTo(x, 11)
+      );
+      const T = run<number[][]>('qrAlgorithm', 30)({ R: A });
+      const { values } = run<{ values: number[] }>('jacobiEigen', 1e-12)({ R: A });
+      values.sort((a, b) => b - a);
+      [(9 + Math.sqrt(33)) / 2, 3, (9 - Math.sqrt(33)) / 2].forEach((x, i) => {
+        expect(values[i]).toBeCloseTo(x, 10);
+        expect(T[i][i]).toBeCloseTo(x, 10);
+      });
+      expect(run('expm', 16)({ R: [[0, 1], [0, 0]] })).toEqual([[1, 1], [0, 1]]);
+    }
+  });
+
+  test('LU records and solved vectors keep their proofs through inverse iteration', () => {
+    const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
+    const code = app.match(
+      /^(?:rows|matvec)\(.*|^type alias LU = record\{[^}]*\}|^type Solution .*|^function (?:luFactor|forwardSub|backSub|luSolve|inverseIteration)\([^]*?^}/gm
+    )!.join('\n');
+    const ce = engine('matrix<real>');
+    ce.jit = 'off';
+    ce.declare('shift', 'real');
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    const R = [[4, -2, 1], [-2, 4, -2], [1, -2, 4]];
+    for (const constantFold of [false, true]) {
+      const expr = ce.box(['inverseIteration', 'R', 'shift', 'n']);
+      const run = compile(expr, { ...options, constantFold }).run!;
+      expect(run({ R, shift: 1.5, n: 30 })).toBeCloseTo((9 - Math.sqrt(33)) / 2, 10);
+      expect(run({ R, shift: 2.8, n: 30 })).toBeCloseTo(3, 10);
+      expect(run({ R: [[2]], shift: 2, n: 1 })).toBe(2);
+    }
+  });
+
+  test('range pairs select rows then columns, including absent positions', () => {
+    const ce = engine('list<list<real>>');
+    const x = ce.box(['At', 'R', ['Range', 1, 'n', 1], ['Range', -1, -2, -1]]);
+    const run = compile(x, options).run!;
+    const R = [[1, 2, 3], [4]];
+    expect(run({ R, n: 0 })).toEqual([]);
+    // #638 represents an absent row inside a computed table as [].
+    const read = ce.box(['At', ['List', ['List', 1, 2, 3], ['List', 4]],
+      ['Range', 1, 3, 1], ['Range', -1, -2, -1]]);
+    expect(read.evaluate().json).toEqual([
+      'List', ['List', 3, 2], ['List', 4, 'NaN'], 'Missing',
+    ]);
+    expect(run({ R, n: 3 })).toEqual([[3, 2], [4, NaN], []]);
+  });
+
+  test('recompute the current width on every loop pass', () => {
+    const ce = engine('matrix<real>');
+    ce.jit = 'off';
+    expect(executeEpsil(ce, `
+function turns(A, n: integer) {
+  let M = A
+  for i in 1..n { M = transpose(M) }
+  transpose(M)
+}`).diagnostics).toEqual([]);
+    const run = compile(ce.box(['turns', 'R', 'n']), options).run!;
+    const R = [[1, 2, 3], [4, 5, 6]];
+    expect(run({ R, n: 0 })).toEqual([[1, 4], [2, 5], [3, 6]]);
+    expect(run({ R, n: 1 })).toEqual(R);
+    expect(run({ R, n: 2 })).toEqual([[1, 4], [2, 5], [3, 6]]);
+  });
+
+  test('computed fixed matrices bind and replace rows with their own dimensions', () => {
+    const ce = engine('matrix<real^2x3>');
+    ce.jit = 'off';
+    expect(executeEpsil(ce, `
+function alternate(A, n: integer) {
+  let M = N(A)
+  for i in 1..n {
+    if i == 2 { M = N(A) / 2 } else { M = transpose(M) }
+  }
+  transpose(M)
+}`).diagnostics).toEqual([]);
+    const R = [[2, 4, 6], [8, 10, 12]];
+    const run = compile(ce.box(['alternate', 'R', 'n']), options).run!;
+    expect(run({ R, n: 0 })).toEqual([[2, 8], [4, 10], [6, 12]]);
+    expect(run({ R, n: 1 })).toEqual(R);
+    expect(run({ R, n: 2 })).toEqual([[1, 4], [2, 5], [3, 6]]);
+    expect(run({ R, n: 3 })).toEqual([[1, 2, 3], [4, 5, 6]]);
   });
 
   test('Householder selects a reflector or an identity of run-time size', () => {

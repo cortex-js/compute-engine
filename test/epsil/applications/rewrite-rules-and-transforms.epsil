@@ -151,9 +151,7 @@ check("map over a product", mapOperands(w => w^2, x * sin(y)), x^2 * sin(y)^2)
 
 // A quotation keeps the expression as written until it is released.
 let quoted = Hold(2 + 3 * 4)
-// workaround (CE-3818): `head(quoted) == Hold` is false; `===` compares the
-// symbols.
-check("quotation operator", head(quoted) === Hold, true)
+check("quotation operator", head(quoted) == Hold, true)
 check("release evaluates", ReleaseHold(quoted), 14)
 
 // ---------------------------------------------------------------------------
@@ -161,96 +159,106 @@ check("release evaluates", ReleaseHold(quoted), 14)
 // ---------------------------------------------------------------------------
 
 // The rules of differentiation as the cases of a `match` on a held
-// expression. Each step gives the derivative and the names of the rules it
-// used, in the order of a walk of the expression.
-// A step: the derivative `d` of one rule, named `name`, after the steps of
-// the operands it used.
-function step(d, name: string, ...inner) {
-  (d, [name, ...flatten(map(st => st[2], inner))])
-}
+// expression. Each case notes the name of its rule in `applied` before it
+// differentiates its operands, so the list holds the rules in the order of a
+// walk of the expression.
+let applied: list<string> = []
+function note(name: string) scope { applied = [...applied, name] }
 // The function is a binder, as `D` is: the variable is a `bind` parameter.
-// workaround (CE-3871): the natural code keeps the trace in a global list
-// (`applied = [...applied, "sum"]` in each case, with the `scope` effect);
-// a recursive `hold` function with the `scope` effect gives the error
-// "Incompatible clause effects", so each step returns the trace.
 // workaround (CE-3798): the natural cases bind the parts, as in
 // `w^n if freeOf(n, v) => n * w^(n - 1) * deriv(w, v)`; a case entered again
 // inside itself (the power case for (x^2 + 1)^5) then stays an unevaluated
 // `Apply`. The cases below bind nothing, and read the operands with `tail`.
-hold function deriv(u, bind v) {
+hold function deriv(u, bind v) scope {
   let e = u
   let ops = [tail(e)]
   match e {
-    = v => (1, ["identity"])
-    _ if freeOf(e, v) => (0, ["constant"])
+    = v => {
+      note("identity")
+      1
+    }
+    _ if freeOf(e, v) => {
+      note("constant")
+      0
+    }
     _ + ..._ => {
+      note("sum")
       let p = deriv(first(ops), v)
       let r = deriv(apply(Add, ...rest(ops)), v)
-      step(p[1] + r[1], "sum", p, r)
+      p + r
     }
     -_ => {
-      let w = deriv(ops[1], v)
-      step(-w[1], "negation", w)
+      note("negation")
+      -deriv(ops[1], v)
     }
     _ * ..._ if freeOf(first(ops), v) => {
-      let w = deriv(apply(Multiply, ...rest(ops)), v)
-      step(first(ops) * w[1], "constant multiple", w)
+      note("constant multiple")
+      first(ops) * deriv(apply(Multiply, ...rest(ops)), v)
     }
     _ * ..._ => {
+      note("product")
       let (f, g) = (first(ops), apply(Multiply, ...rest(ops)))
-      let (df, dg) = (deriv(f, v), deriv(g, v))
-      step(df[1] * g + f * dg[1], "product", df, dg)
+      let df = deriv(f, v)
+      let dg = deriv(g, v)
+      df * g + f * dg
     }
     _ / _ => {
+      note("quotient")
       let (f, g) = (ops[1], ops[2])
-      let (df, dg) = (deriv(f, v), deriv(g, v))
-      step((df[1] * g - f * dg[1]) / g^2, "quotient", df, dg)
+      let df = deriv(f, v)
+      let dg = deriv(g, v)
+      (df * g - f * dg) / g^2
     }
     (= exponentialE)^_ => {
-      let w = deriv(ops[2], v)
-      step(e * w[1], "exp", w)
+      note("exp")
+      e * deriv(ops[2], v)
     }
     sqrt(_) => {
-      let w = deriv(ops[1], v)
-      step(w[1] / (2 * sqrt(ops[1])), "sqrt", w)
+      note("sqrt")
+      deriv(ops[1], v) / (2 * sqrt(ops[1]))
     }
     _^_ if freeOf(ops[2], v) => {
+      note("power")
       let (b, n) = (ops[1], ops[2])
-      let w = deriv(b, v)
-      step(n * b^(n - 1) * w[1], "power", w)
+      n * b^(n - 1) * deriv(b, v)
     }
     _^_ if freeOf(ops[1], v) => {
-      let w = deriv(ops[2], v)
-      step(ln(ops[1]) * e * w[1], "exponential", w)
+      note("exponential")
+      ln(ops[1]) * e * deriv(ops[2], v)
     }
     // f^g = e^(g ln f), so (f^g)' = f^g (g' ln f + g f' / f).
     _^_ => {
+      note("general power")
       let (f, g) = (ops[1], ops[2])
-      let (df, dg) = (deriv(f, v), deriv(g, v))
-      step(e * (dg[1] * ln(f) + g * df[1] / f), "general power", df, dg)
+      let df = deriv(f, v)
+      let dg = deriv(g, v)
+      e * (dg * ln(f) + g * df / f)
     }
     // The chain rule for the elementary functions.
     sin(_) => {
-      let w = deriv(ops[1], v)
-      step(cos(ops[1]) * w[1], "sin", w)
+      note("sin")
+      cos(ops[1]) * deriv(ops[1], v)
     }
     cos(_) => {
-      let w = deriv(ops[1], v)
-      step(-sin(ops[1]) * w[1], "cos", w)
+      note("cos")
+      -sin(ops[1]) * deriv(ops[1], v)
     }
     tan(_) => {
-      let w = deriv(ops[1], v)
-      step(sec(ops[1])^2 * w[1], "tan", w)
+      note("tan")
+      sec(ops[1])^2 * deriv(ops[1], v)
     }
     ln(_) => {
-      let w = deriv(ops[1], v)
-      step(w[1] / ops[1], "ln", w)
+      note("ln")
+      deriv(ops[1], v) / ops[1]
     }
     arctan(_) => {
-      let w = deriv(ops[1], v)
-      step(w[1] / (1 + ops[1]^2), "arctan", w)
+      note("arctan")
+      deriv(ops[1], v) / (1 + ops[1]^2)
     }
-    _ => (RuntimeError("no-rule"), ["none"])
+    _ => {
+      note("none")
+      RuntimeError("no-rule")
+    }
   }
 }
 
@@ -273,9 +281,10 @@ let derivCases = [
 // workaround (CE-3812): the `x` in the value of a hold function with a `bind`
 // parameter prints as `x` but is not the caller's `x` (`deriv(x^3, x)[1] -
 // 3x^2` stays `-3x^2 + 3x^2`); a rule `x -> x` puts back the caller's `x`.
-function dx(f) {
-  let (d, rules) = deriv(f, x)
-  (replaceAll(evaluate(d), Rule(x, x)), rules)
+function dx(f) scope {
+  applied = []
+  let d = deriv(f, x)
+  (replaceAll(evaluate(d), Rule(x, x)), applied)
 }
 let derivIndex = 0
 for (f, expected) in derivCases {
@@ -333,7 +342,7 @@ check("trace of e^(-x^2)", dx(exp(-x^2))[2], [
 ])
 // The variable is bound by the call: another name works the same way (with
 // the rule of CE-3812 for `w`).
-let (dw, _) = deriv(w^3 + w, w)
+let dw = deriv(w^3 + w, w)
 check("bind another variable", replaceAll(evaluate(dw), Rule(w, w)), 3w^2 + 1)
 check("a constant in another variable", dx(y^2 * sin(x))[1], y^2 * cos(x))
 

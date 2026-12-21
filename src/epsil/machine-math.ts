@@ -1,3 +1,4 @@
+import { list, thread, tuple } from './machine-lists.js';
 import type { ComputeEngine } from '../compute-engine.js';
 import {
   sliceProgram,
@@ -59,10 +60,6 @@ function point(x: unknown): x is Point {
   return Array.isArray(x) && '_tuple' in x && x._tuple === true;
 }
 
-function list(x: unknown): x is unknown[] {
-  return Array.isArray(x) && !point(x);
-}
-
 function number(x: unknown): x is number {
   return typeof x === 'number';
 }
@@ -89,35 +86,27 @@ function broadcast(head: string, scalar: Operation, product?: MatrixProduct) {
           throw new TypeError('Expected a matrix product.');
         return product(a, b);
       }
-      if (a.length !== b.length)
-        throw new RangeError('Incompatible dimensions.');
-      return a.map((x, i) => apply(x, b[i]));
     }
-    if (list(a)) return a.map((x) => apply(x, b));
-    if (list(b)) return b.map((x) => apply(a, x));
+    if (list(a) || list(b)) return thread(apply, a, b);
     if (point(a) && a.every(number)) {
       if (head === 'Abs') return Math.hypot(...a);
       if (
         head === 'Negate' ||
         ((head === 'Multiply' || head === 'Divide') && number(b))
       )
-        return tuple(a.map((x) => scalar(x, b)));
+        return tuple(...a.map((x) => scalar(x, b)));
       if (
         (head === 'Add' || head === 'Subtract') &&
         point(b) &&
         b.every(number) &&
         a.length === b.length
       )
-        return tuple(a.map((x, i) => scalar(x, b[i])));
+        return tuple(...a.map((x, i) => scalar(x, b[i])));
     }
     if (head === 'Multiply' && number(a) && point(b)) return apply(b, a);
     throw new TypeError(`Unsupported operands for ${head}.`);
   }
   return apply;
-}
-
-function tuple(values: unknown[]) {
-  return Object.defineProperty(values, '_tuple', { value: true });
 }
 
 /** Prepare scalar kernels on a fresh machine engine before user declarations.

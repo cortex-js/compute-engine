@@ -415,9 +415,9 @@ function counterflowEffectiveness(ntu: number, cr: number) -> number {
 function logMeanDifference(d1: quantity, d2: quantity) -> quantity {
   (d1 - d2) / ln(d1 / d2)
 }
-let hot = {flow: 2 kg/s, cp: 2100 J/(kg*K), inlet: 150 degC}
-let cold = {flow: 1.5 kg/s, cp: 4180 J/(kg*K), inlet: 20 degC}
-let hxUA = 300 W/(m^2*K) * 20 m^2
+let hot = {flow: 2 kg/s, cp: 2100 J/(kg*deltaK), inlet: 150 degC}
+let cold = {flow: 1.5 kg/s, cp: 4180 J/(kg*deltaK), inlet: 20 degC}
+let hxUA = 300 W/(m^2*deltaK) * 20 m^2
 let capacities = [hot.flow * hot.cp, cold.flow * cold.cp]
 let cMin = min(capacities)
 let cMax = max(capacities)
@@ -428,17 +428,11 @@ let effectiveness = counterflowEffectiveness(ntu, cMin / cMax)
 checkRel("effectiveness", effectiveness, 0.646054953126913, 1e-12) // ref.py
 let duty = effectiveness * cMin * (hot.inlet - cold.inlet) |> kW
 checkRel("duty", duty, 352.74600440729444 kW, 1e-12) // ref.py
-// The temperature change of a stream, Q / (ṁ c_p).
-// workaround (CE-3708): `hot.inlet - duty / (hot.flow * hot.cp)` gives a
-// deltaK: the quotient is in kelvin and is read as a reading. With c_p in
-// J/(kg·deltaK) the quotient keeps the unit `deltaK⋅kW⋅s/J`, and the
-// subtraction gives 339.15 deltaK for 150 degC - 84 deltaK. The change is
-// made an explicit `deltaK`.
-function temperatureChange(heat: quantity, capacity: quantity) -> quantity {
-  quantity(quantityMagnitude(heat / capacity |> K), deltaK)
-}
-let hotOut = hot.inlet - temperatureChange(duty, hot.flow * hot.cp)
-let coldOut = cold.inlet + temperatureChange(duty, cold.flow * cold.cp)
+// The temperature change of a stream, Q / (ṁ c_p). The heat capacities and
+// the conductance are written per `deltaK`, so the quotient is a temperature
+// difference and not a reading in kelvin.
+let hotOut = hot.inlet - duty / (hot.flow * hot.cp)
+let coldOut = cold.inlet + duty / (cold.flow * cold.cp)
 checkTemp("hot outlet", hotOut, 66.01285609350133 degC)   // ref.py
 checkTemp("cold outlet", coldOut, 76.25933084645845 degC) // ref.py
 let lmtd = logMeanDifference(hot.inlet - coldOut, hotOut - cold.inlet)

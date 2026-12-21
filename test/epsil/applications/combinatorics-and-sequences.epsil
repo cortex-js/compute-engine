@@ -1016,11 +1016,8 @@ check(
 // The first ten primes of the form 4k + 1 (Fermat: sums of two squares),
 // from a comprehension over an infinite range with a filter.
 // Python [p for p in primerange(2, 200) if p % 4 == 1][:10].
-// workaround (CE-3790): `take` of a comprehension with a filter over `1..oo`
-// prints as the expected list, but `==` with that list is not true; the
-// prefix is listed first.
 let pythagoreanPrimes =
-  listFrom(take([p for p in 1..oo if p % 4 == 1 and isPrime(p)], 10))
+  take([p for p in 1..oo if p % 4 == 1 and isPrime(p)], 10)
 check("primes 4k+1", pythagoreanPrimes, [5, 13, 17, 29, 37, 41, 53, 61, 73, 89])
 check(
   "each is a sum of two squares",

@@ -335,8 +335,8 @@ import {
 } from '../boxed-expression/integration-variables.js';
 import { holdsKindValue } from '../boxed-expression/residue-class.js';
 import {
-  hidesLibraryBindingInContext,
   isLibraryOperator,
+  libraryNameHiddenInContext,
   libraryNamesShadowedIn,
   libraryRuleBlocked,
   shadowsLibraryOperator,
@@ -510,9 +510,9 @@ function apartFromCallees(
  * definitions of the names that the program shadows
  * (`withLibraryBindings()`): it builds its results by name.
  *
- * A result that holds a `Derivative` of a library operator whose name the
- * current scope binds to a user function is not returned, and the call stays
- * as written (`hidesLibraryDerivative()`). */
+ * The node stays unevaluated when its value holds a `Derivative` of a
+ * library operator whose name the current scope hides
+ * ({@link holdsHiddenLibraryDerivative}). */
 function calculusEvaluation(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
   ...rest: [
@@ -523,44 +523,51 @@ function calculusEvaluation(
   const separate = apartFromCallees(evaluate);
   return formulaEvaluation(
     (ops, options) => {
-      const result = withLibraryBindings(options.engine, ops, () =>
+      const value = withLibraryBindings(options.engine, ops, () =>
         separate(ops, options)
       );
-      return result !== undefined && hidesLibraryDerivative(result)
+      return value !== undefined && holdsHiddenLibraryDerivative(value)
         ? undefined
-        : result;
+        : value;
     },
     ...rest
   );
 }
 
-/** True when `expr` holds a `Derivative` whose function is a symbol bound to
- * a library operator, and the current scope binds the name of that operator
- * to another function. The inert partial of a function with no closed form
- * (`Apply(Derivative(Zeta, 1), x)`) is built while the library definitions
- * are bound again (`withLibraryBindings()`), but `Derivative` is evaluated
- * later, by name in the current scope: with a user function `Zeta`, it
- * would give the derivative of that function. The test runs after
- * `withLibraryBindings()` returns, so a binding that an outer calculus call
- * installed still counts as the library one. */
-function hidesLibraryDerivative(expr: Expression): boolean {
+/**
+ * True when `expr` holds a `Derivative` of a symbol that is bound to the
+ * library definition of its name, and a call of that name built in the
+ * current scope reads another definition (`libraryNameHiddenInContext()`).
+ * The symbolic code builds such a node while `withLibraryBindings()` runs
+ * (the inert partial `Apply(Derivative(Zeta, 1), x)` of a function with no
+ * closed form), but `Derivative` reads the operator by its name when it is
+ * evaluated, after the override is gone: with a user function `Zeta`, it
+ * would give the derivative of the user function. The calculus node is then
+ * left as written, as it was before the symbolic code ran with the library
+ * definitions. Inside an outer `withLibraryBindings()` that holds the name,
+ * the name still reads the library, and the outer node does the test.
+ */
+function holdsHiddenLibraryDerivative(expr: Expression): boolean {
   if (!isFunction(expr)) return false;
   if (expr.operator === 'Derivative' && isSymbol(expr.op1)) {
-    const fn = expr.op1;
+    const name = expr.op1.symbol;
+    const ce = expr.engine;
+    const library = ce._evalContextStack[0]?.lexicalScope.bindings.get(name) as
+      { operator?: object } | undefined;
     if (
-      hidesLibraryBindingInContext(
-        expr.engine as unknown as Parameters<
-          typeof hidesLibraryBindingInContext
-        >[0],
-        fn.symbol,
-        fn.baseDefinition,
+      library?.operator !== undefined &&
+      expr.op1.operatorDefinition === library.operator &&
+      libraryNameHiddenInContext(
+        ce,
+        name,
+        library.operator,
         isApplicableDef,
         true
       )
     )
       return true;
   }
-  return expr.ops.some(hidesLibraryDerivative);
+  return expr.ops.some(holdsHiddenLibraryDerivative);
 }
 
 /** The calculus node `expression` on the operands `ops` with its variable

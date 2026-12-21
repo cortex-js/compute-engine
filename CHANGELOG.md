@@ -1,14 +1,5 @@
 ## [Unreleased]
 
-### Performance
-
-- **In `mode: 'bigint'`, a test of a remainder against 0 calls no helper.**
-  `Mod(n, 3) == 0` and `Mod(n, 3) != 0`, with a constant divisor other than 0,
-  compile to the `%` of JavaScript (`(n % 3n) === 0n`), and so does the `Mod`
-  of a dividend that the code knows to be `>= 0` by a constant divisor `> 0`.
-  A compiled sum of 1,000,000 such tests took 16 ms to 17.5 ms and now takes
-  about 13 ms.
-
 ### New Features
 
 - **Compiled JavaScript reads more of a range with no end.** `drop` and
@@ -24,7 +15,32 @@
   any other read a `takeWhile` of a range with no end declines, and so do a
   span with no end (`S[3..]`) and a local that is assigned twice.
 
+- Default JavaScript compilation accepts the Soundex example. A
+  character can supply a dictionary key or change case, and a loop
+  can append strings to a list that starts with a string.
+
+- **JavaScript can return a fitted vector function.** A direct call to a
+  factory such as `standardScaler` or `minMaxScaler` can return a native
+  function from `run()`. Each call keeps its own numeric values. These
+  functions run locally and cannot be loaded from stored code.
+- JavaScript can build text by prepending characters and strings to an
+  empty list and joining it. A local table can allocate a fresh array
+  of bounded integers for each row. The longest common subsequence and
+  sequence alignment examples use these forms.
+
 ### Behavior Changes
+
+- Default JavaScript compilation accepts a final `if` whose failure
+  arm returns `RuntimeError` with a literal string. Selecting that
+  arm throws with the given message. A caller that needs the error
+  as a value still declines.
+
+- Default JavaScript compilation now accepts the Householder QR and
+  least squares examples with a matrix input of run-time size. Two
+  range indices, as in `R[1..n, 1..n]`, select a submatrix. An absent
+  row in this result becomes an empty row, as in a map of row reads.
+- JavaScript can compile inverse iteration when a local holds the LU
+  factors and a pattern extracts the solution vector from a tagged sum.
 
 - **The derivative of a name with no value and no declared shape has the type
   `number | tuple`** (CE-3862). `D(x, t)` for an undeclared `x`, also
@@ -40,7 +56,30 @@
   code and the Epsil runtime give the same text. For the digits with no sign,
   write `IntegerString(Abs(n), base, length)`.
 
+### Performance
+
+- **In `mode: 'bigint'`, a test of a remainder against 0 calls no helper.**
+  `Mod(n, 3) == 0` and `Mod(n, 3) != 0`, with a constant divisor other than 0,
+  compile to the `%` of JavaScript (`(n % 3n) === 0n`), and so does the `Mod`
+  of a dividend that the code knows to be `>= 0` by a constant divisor `> 0`.
+  A compiled sum of 1,000,000 such tests took 16 ms to 17.5 ms and now takes
+  about 13 ms.
+
+- Compiled JavaScript can update a private matrix in place in loops
+  such as the Cholesky factorization. The input and earlier values
+  saved by the program stay unchanged.
+
 ### Resolved Issues
+
+- **The derivative of a library function stays unevaluated when a user function
+  of the same name is defined** (CE-3881). With a `Zeta(x)` made before the
+  program defines `Zeta := t ↦ t²`, `D(Zeta(x), x)` evaluated to the derivative
+  of the user function: `4` at `x = 2`. The engine has no closed form for the
+  derivative of `Zeta`, `Factorial`, `HurwitzZeta` and about a hundred other
+  library functions, so the `D` now stays as written, and so does a `Limit`
+  whose value would hold such a derivative. Derivatives that the library
+  computes with other functions (`Gamma`, `BesselJ`, `Erf`) still use the
+  library definitions.
 
 - **The derivative of an undeclared name is a valid argument at a point
   parameter** (CE-3862). With `f` and `s` declared on
@@ -516,10 +555,6 @@
   and is now `3x² + 1`. A call of the user `Add` that the operand holds,
   also in the body of a function that it calls, still calls the user
   function; the integral of such a function can still give a wrong value.
-  The derivative of a library function that has no closed form, made before
-  a user function of the same name, stays unevaluated: with a user
-  `Zeta := t ↦ t²`, `D(ζ(x), x)` of a `ζ(x)` made before it is not the
-  derivative `2x` of the user function (CE-3881).
 
 - **A call of the library `D`, `Series` or `Integrate` with respect to the
   parameter of a function gives its value at the argument when a user

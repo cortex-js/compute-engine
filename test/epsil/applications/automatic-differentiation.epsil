@@ -112,17 +112,18 @@ type dual<T> = tuple<v: T, d: T>
 
 // The conformance is conditional: a `dual<T>` is a `Scalar` when `T` is one,
 // so `dual<dual<real>>` is one because `dual<real>` is.
-// workaround (CE-3722): the members write `Self` for `dual<T>`.
 type dual<T> is Scalar where T is Scalar {
-  get primal(self: Self) -> real { self.v.primal }
-  function constant(self: Self, c: real) -> Self {
+  get primal(self: dual<T>) -> real { self.v.primal }
+  function constant(self: dual<T>, c: real) -> dual<T> {
     dual(constant(self.v, c), constant(self.v, 0))
   }
-  get order(self: Self) -> integer { self.v.order + 1 }
+  get order(self: dual<T>) -> integer { self.v.order + 1 }
 }
 
 type dual<T> is Show where T is Show {
-  function show(self: Self) -> string { "({show(self.v)} + {show(self.d)}ε)" }
+  function show(self: dual<T>) -> string {
+    "({show(self.v)} + {show(self.d)}ε)"
+  }
 }
 
 // A list shows when its elements do: a gradient of dual numbers, a Jacobian.
@@ -140,8 +141,9 @@ function describe(y: T) -> string where T is Scalar & Show {
 // The operators. `+` is `Add`, so a function `Add` of the program is what `+`
 // calls (`src/epsil/docs/naming.md`, "User names and shadowing"). Its clauses
 // are chosen by the types of the arguments.
-// workaround (CE-3722): the clauses take `dual<any>`, where the natural
-// spelling is `x: dual<T>` with `where T`.
+// The clauses for dual numbers take `dual<any>`: a generic function
+// (`x: dual<T>` with `where T`) has one clause, so it cannot be one of the
+// clauses of `Add`.
 
 // The clauses for two numbers call the library. They come first: a call in
 // a function body is checked against the clauses declared above it.
