@@ -2204,6 +2204,19 @@ function hasUnindexedOperand(expr: Expression): boolean {
 }
 
 /**
+ * Whether `x` is a collection without positions by its type: a set, a
+ * dictionary or a record. A string, a range or a collection of an abstract
+ * type (`collection<integer>`, which a list matches) is not.
+ */
+function hasNoPositionsByType(x: Expression): boolean {
+  const t = x.type.type;
+  return (
+    isSubtype(t, COLLECTION_SHAPE_TYPE) &&
+    provablyDisjoint(t, INDEXED_COLLECTION_SHAPE_TYPE)
+  );
+}
+
+/**
  * The `collection` handlers `handlers` of an operator that reads its source
  * by position or in order (`DeleteAt`, `Reverse`, `TakeWhile`, ...), each
  * guarded by `hasSource` (by default, `hasUnindexedSource`).
@@ -17517,6 +17530,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       'multiple collections, combines them element-wise (like',
       '`zipWith`): `Map(f, xs, ys) = [f(x1, y1), f(x2, y2), …]`, with the',
       'length of the shortest input.',
+      'With multiple collections, a set, a dictionary or a record has no positions to pair, and it is an `incompatible-type` error, as for `Zip`. Over a single set or dictionary, `Map` gives a collection of the results.',
       'The mapping function is the first argument, because `Map` takes any number of collections after it. Most other operations that take a function, such as `Filter`, `FlatMap` and `Reduce`, take one collection and put it first: `Filter(xs, p)`. `Map(xs, f)` is an `incompatible-type` error.',
     ],
     complexity: 8200,
@@ -17870,6 +17884,22 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return null;
       }
 
+      // With several sources, `Map` pairs the elements by position
+      // (`Map(f, xs, ys) = [f(x1, y1), f(x2, y2), …]`), so a source without
+      // positions by its type (a set, a dictionary) is refused, as `Zip`
+      // refuses it. Admitted, the `Map` was typed `indexed_collection` and a
+      // read by position of it found no element: `Take(Map(f, d, d), 1)` was
+      // `[]` (CE-3697). The refusal comes after the check of the callback,
+      // which reads the element type of each source.
+      if (sourceCount >= 2)
+        return engine._fn('Map', [
+          fn,
+          ...collections.map((c) =>
+            hasNoPositionsByType(c)
+              ? engine.typeError('indexed_collection', c.type, c)
+              : c
+          ),
+        ]);
       return engine._fn('Map', [fn, ...collections]);
     },
     collection: {

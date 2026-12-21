@@ -37,6 +37,21 @@
   kept, and `ds == reverse(ds)` no longer computes the smaller of the length and
   itself before its loop. Both hold in the default mode and in `mode: 'bigint'`.
 
+### Behavior Changes
+
+- **A function mapped over several collections at once refuses a dictionary or
+  a set, as `zip` does** (CE-3697). `map(f, xs, ys)` pairs the elements by
+  position, and a dictionary or a set has no positions. With
+  `let d = {a: 1, b: 6, e: 8}`, `take(map((k, v) => v, d, d), 1)` gave `[]`,
+  with no error. Now `map` with two or more collections gives the
+  `incompatible-type` error that `zip(d, [1, 2, 3])` gives ("Expected
+  `indexed_collection`, got `dictionary<number>`") when one of them is a
+  dictionary, a record or a set. Before, `map((k, v) => v, d, d)` gave the list of the
+  entries, and `map((a, b) => a, set(1, 2, 3), [1, 2, 3])` gave the elements
+  of the set in the order that it stores them. List such a collection first
+  with `listFrom(…)`. A `map` over one dictionary or one set is not changed.
+  A set held by a variable of type `collection` is not refused yet (CE-3895).
+
 ### Resolved Issues
 
 - **A `Map` over a dictionary no longer prints with fewer elements than it

@@ -1,4 +1,4 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
 
 const scopedEngine = new ComputeEngine();
 
@@ -164,14 +164,17 @@ describe('the type of Map', () => {
     expect(zipRows.evaluate().type.matches(zipRows.type)).toBe(true);
   });
 
-  test('a zip Map with a set source is an indexed collection', () => {
+  test('a zip Map with a set source is an error', () => {
+    // A set has no positions to pair with those of `L`, so the `Map` refuses
+    // it, as `Zip` does (CE-3697).
     const m = ce.box([
       'Map',
       ['Function', ['Add', 'a', 'b'], 'a', 'b'],
       'L',
       ['Set', 1, 2],
     ]);
-    expect(m.type.toString()).toBe('indexed_collection<rational>');
+    expect(m.isValid).toBe(false);
+    expect(m.type.toString()).toBe('error');
   });
 });
 

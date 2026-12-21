@@ -1514,6 +1514,8 @@ Return the collection where each element has been transformed by the mapping fun
 
 With a single collection, equivalent to `[f(x) for x in xs]`. With multiple collections, combines them element-wise (like `zipWith`): `Map(f, xs, ys) = [f(x1, y1), f(x2, y2), …]`, with the length of the shortest input.
 
+With multiple collections, a set, a dictionary or a record has no positions to pair, and it is an `incompatible-type` error, as for `zip`. Over a single set or dictionary, `map` gives a collection of the results.
+
 The mapping function is the first argument, because `map` takes any number of collections after it. Most other operations that take a function, such as `filter`, `flatMap` and `reduce`, take one collection and put it first: `filter(xs, p)`. `map(xs, f)` is an `incompatible-type` error.
 
 ```epsil
