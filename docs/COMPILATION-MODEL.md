@@ -3271,9 +3271,16 @@ The real vector or matrix on the right determines the rank of the result.
 The inverse checks squareness and the product checks the inner lengths
 when the dimensions are unknown. A singular pivot gives NaN entries.
 
-A `list<list<…>>` input, a value after
-an `If` or a `Coalesce`, a value that a loop carries, a call with no proof of uniform width, a
-join and a literal decline, since their rows can have different lengths:
+Default JavaScript can extract `Diagonal` from numeric rows without
+a static proof of equal lengths. It checks each row length against
+the first, throwing `RangeError` for unequal lengths. For a matrix
+whose width is proved it skips that pass. This lets the LU determinant
+read the diagonal of a field returned by the factorization.
+
+Other operators requiring a common width can decline a
+`list<list<…>>` input, a value after an `If` or a `Coalesce`, a value
+that a loop carries, a call with no proof of uniform width, a join
+or a literal, since their rows can have different lengths:
 with `g: list<list<integer>>`, `Transpose(g)` and
 `Transpose(Map(i ↦ Range(1, i), Range(1, n)))` decline with
 `outside-profile`, so the interpreter evaluates them.

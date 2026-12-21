@@ -536,10 +536,30 @@ function resize(A: matrix<real>, n: integer) {
     }
   });
 
+  test.each(['integer', 'real'])('a diagonal checks every row of a %s table', (lane) => {
+    const ce = engine(`list<list<${lane}>>`);
+    const expr = ce.box(['Diagonal', 'R']);
+    for (const constantFold of [false, true]) {
+      const run = compile(expr, { ...options, constantFold }).run!;
+      expect(run({ R: [[1, 2, 3], [4, 5, 6]] })).toEqual([1, 5]);
+      expect(run({ R: [[1], [2], [3]] })).toEqual([1]);
+      expect(run({ R: [] })).toEqual([]);
+      expect(() => run({ R: [[1], [2], [3, 4]] })).toThrow(/incompatible-dimensions/);
+      expect(() => run({ R: [[1, 2], [3]] })).toThrow(/incompatible-dimensions/);
+    }
+    const conditional = ce.box(['If', ['Greater', 'n', 0], ['Diagonal', 'R'], ['List', 0]]);
+    const choose = compile(conditional, options).run!;
+    const R = [[1, 2], [3]];
+    expect(choose({ R, n: 0 })).toEqual([0]);
+    expect(() => choose({ R, n: 1 })).toThrow(/incompatible-dimensions/);
+    const matrix = engine(`matrix<${lane}>`);
+    expect(compile(matrix.box(['Diagonal', 'R']), options).code).not.toContain('_agree');
+  });
+
   test('Bareiss and complete LU factorization in the linear algebra application', () => {
     const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
     const code = app.match(
-      /^rows\(A\) = .*|^type alias LU = record\{[^}]*\}|^function (?:bareiss|luFactor)\([^]*?^}/gm
+      /^rows\(A\) = .*|^luDet\(f: LU\) = .*|^type alias LU = record\{[^}]*\}|^function (?:bareiss|luFactor)\([^]*?^}/gm
     )!.join('\n');
     const ce = engine('matrix<real>');
     ce.jit = 'off';
@@ -570,6 +590,8 @@ function resize(A: matrix<real>, n: integer) {
           expect(cell).toBeCloseTo(R[perm[i] - 1][j], 12);
         }
       }
+      const det = ce.box(['luDet', ['luFactor', 'R']]);
+      expect(compile(det, { ...options, constantFold }).run!({ R })).toBeCloseTo(8, 12);
       expect(R).toEqual(matrix('B'));
       expect(lu({ R: [[0, 1], [1, 0]] })).toEqual({
         L: [[1, 0], [0, 1]], U: [[1, 0], [0, 1]], perm: [2, 1], sign: -1,

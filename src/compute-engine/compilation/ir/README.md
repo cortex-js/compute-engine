@@ -3942,6 +3942,12 @@ entry) and the value of the lane `rows` (`rows.of`), which `rowsOfMatrix()` of
 reader of the rows, a local, an arm, the result, a parameter of that lane, the
 kernels below).
 
+Default JavaScript can also read `Diagonal` of numeric rows without
+a width proof. A reduction starts with the first row length and adds
+the zero from each successful `rows.agree`. Only the local `rows.matrix`
+view uses the checked length. Recording it on the source could let a
+check in one arm supply the width in another.
+
 An input of the entry of a matrix type of no stated dimensions (a name read at
 the entry, a positional parameter of a root function literal: `input()` of
 `lower.ts`) is a list of rank 2 of the lane `real` or `integer` whose two

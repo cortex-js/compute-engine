@@ -111,13 +111,34 @@ export function matrixLowering(
     // whose rows have one length (`rowWidths`: an input or a parameter of a
     // matrix type, a build) is a matrix, read as a list of rank 2 of its
     // two lengths (`asMatrix()`). `Flatten` reads another one (`matrix()`),
-    // whose rows can have different lengths; the other operators decline
-    // it. A name is read whole too (a local that holds such a value).
+    // whose rows can have different lengths. Diagonal can check numeric
+    // rows here. A name is read whole too (a local holding such a value).
     const v = cx.wholeRows(x);
     if (type(v).lane === 'rows' && cx.rowsParams.has(v)) {
       const m = cx.asMatrix(e, v);
       if (m !== undefined) return m;
-      if (e.operator === 'Flatten' && cx.rowsElements.has(v)) return v;
+      const lane = cx.rowsElements.get(v);
+      if (e.operator === 'Flatten' && lane !== undefined) return v;
+      if (checks && e.operator === 'Diagonal' && lane !== undefined) {
+        // A table field can lose its common width across a call. Each
+        // agreement adds zero or throws. Only this matrix view can use
+        // the checked width, which may belong to a conditional arm.
+        const n = b.op('rows.count', [v], scalarType('integer'));
+        const first = b.op('rows.width', [v], scalarType('integer'));
+        const width = sum(
+          e,
+          n,
+          (k) => agree(first, b.op('rows.len', [v, k], scalarType('integer'))),
+          first
+        );
+        return cx.region(
+          lane === 'integer' ? 'rows.matrix.int' : 'rows.matrix',
+          [v, n, width],
+          [],
+          () => [],
+          e
+        )[0];
+      }
       decline(
         e,
         `\`${e.operator}\` of a list of lists of run-time length (its rows can have different lengths)`
@@ -214,7 +235,8 @@ export function matrixLowering(
    *  check of two lengths (`agree()`). */
   const runTimeRows = checks || cx.bigint;
 
-  /** The initial value 0 of the sums of an operator that reads two
+  /** Each comparison contributes zero or throws. Diagonal compares once
+   *  per row when necessary. The initial value 0 of the sums of an operator that reads two
    *  lengths `x` and `y` that must be equal: the inner lengths of
    *  `MatrixMultiply` (`check` is `rows.agree`), the numbers of rows and of
    *  columns of `Trace` (`rows.square`). Where `same()` does not prove them

@@ -24,6 +24,8 @@
   a matrix input.
   The LU solver also compiles with a permuted right-hand side and
   returns either the solution vector or the singular column.
+  `Diagonal` can read numeric table fields, so the determinant helper
+  can use the upper triangular factor.
 
 - **JavaScript can compile sets of average ranks.** The statistics application's
   Mann-Whitney test can count tied ranks and gives U = 6.5 for its two samples.
