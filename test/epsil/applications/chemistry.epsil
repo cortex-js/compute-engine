@@ -571,11 +571,7 @@ checkNear("ndSolve B(3)", last(sol)[2][2], 0.5428024599093277, 1e-6)
 
 // Second-order half-life and the Arrhenius activation energy from two rates.
 halfLife2(k, A0) = 1 / (k * A0)
-check(
-  "second-order half-life",
-  halfLife2(quantity(0.25, "L/(mol*s)"), 2 mol/L),
-  2 s,
-)
+check("second-order half-life", halfLife2(0.25 L/(mol*s), 2 mol/L), 2 s)
 activation(kA, TA, kB, TB) = gasConstant * ln(kB / kA) / (1 / TA - 1 / TB)
 // Python: R ln 10 / (1/300 - 1/320) = 91894.83686622261 J/mol
 checkNear(
@@ -746,7 +742,7 @@ check("unpaired", map(unpaired, ["N", "O", "Cr", "Mn", "Fe", "Cu", "Zn"]), [
 
 // CODATA 2018: R_inf = 10973731.568160 /m, m_p/m_e = 1836.15267343. The
 // reduced-mass correction gives the Rydberg constant of hydrogen.
-const rydbergH = quantity(10973731.568160, "1/m") / (1 + 1 / 1836.15267343)
+const rydbergH = 10973731.568160 m^-1 / (1 + 1 / 1836.15267343)
 wavelength(lo: integer, hi: integer) =
   1 / (rydbergH * (1 / lo^2 - 1 / hi^2)) |> nm
 

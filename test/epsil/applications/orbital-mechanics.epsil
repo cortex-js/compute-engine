@@ -468,14 +468,13 @@ checkNear(
 )
 
 /// Delta-v of a stack of stages (first stage first) with a payload.
-function stackDv(stages: list, payload: real) -> real {
-  let total = 0
+function stackDv(stages: list, payload: real) -> quantity {
+  let total = 0 m/s
   let above = payload + sum(map(st => st.dry + st.prop, stages))
   for st in stages {
     let m0 = above
     let mf = above - st.prop
-    total =
-      total + quantityMagnitude(rocketDv(quantity(st.isp, s), m0, mf) |> m/s)
+    total = total + rocketDv(quantity(st.isp, s), m0, mf)
     above = above - st.dry - st.prop
   }
   total
@@ -484,7 +483,12 @@ function stackDv(stages: list, payload: real) -> real {
 let stack: list<stage> =
   [{dry: 20000, prop: 180000, isp: 280}, {dry: 3000, prop: 27000, isp: 350}]
 // numpy: 4147.87738392511 + 7028.352457835758 = 11176.229841760869 m/s
-checkNear("two-stage delta-v", stackDv(stack, 1000), 11176.229841760869, 1e-8)
+checkNear(
+  "two-stage delta-v",
+  inUnit(stackDv(stack, 1000), "m/s"),
+  11176.229841760869,
+  1e-8,
+)
 // The same propellant in one stage with the better engine does worse (Tsiolkovsky).
 let single: list<stage> = [{dry: 23000, prop: 207000, isp: 350}]
 check("staging helps", stackDv(stack, 1000) > stackDv(single, 1000), true)

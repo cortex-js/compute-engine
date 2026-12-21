@@ -598,7 +598,7 @@ checkRel(
 
 // A steel rail, 25 m long, laid at -10 °C and heated to 40 °C:
 // ΔL = α L ΔT, and the stress if the ends are held, σ = E α ΔT.
-let alpha = quantity(12e-6, "1/K")
+let alpha = 12e-6 K^-1
 let railDT = 40 degC - -10 degC
 check("rail temperature swing", railDT, 50 deltaK)
 checkRel("rail expansion", alpha * 25 m * railDT |> mm, 15 mm, 1e-12) // 12e-6 · 25 · 50
