@@ -1,4 +1,4 @@
-import { ComputeEngine, isFunction, isNumber, isString, isSymbol, type Expression } from '../../src/compute-engine.js';
+import { ComputeEngine, isCharacter, isFunction, isNumber, isString, isSymbol, type Expression } from '../../src/compute-engine.js';
 import { compileEpsil } from '../../src/epsil/compile-program.js';
 import { executeEpsil } from '../../src/epsil/execute-epsil.js';
 
@@ -7,7 +7,7 @@ import { executeEpsil } from '../../src/epsil/execute-epsil.js';
 function reference(x: Expression): unknown {
   if (isFunction(x) && (x.operator === 'List' || x.operator === 'Tuple'))
     return [x.operator, ...x.ops.map(reference)];
-  if (isString(x)) return x.string;
+  if (isString(x) || isCharacter(x)) return x.string;
   if (isSymbol(x)) {
     if (x.symbol === 'True' || x.symbol === 'False') return x.symbol === 'True';
     if (x.symbol === 'Nothing') return null;
@@ -47,11 +47,118 @@ describe('Structured execution against the interpreter', () => {
   // Compare only final quotients with exact intermediates. Rounding before
   // a branch is observable and has separate binary64 expectations.
   test.each([
+    'function classify(x){if x is string {1} else {2}}\n[classify("a"),classify("ab"[1])]',
+    'function classify(x){if x is string {print("string")} else {print("character")}}\nclassify("a")\nclassify("ab"[1])\n42',
+    'let c="👩‍🔬x"[1]\n[c is character,c is string,c=="👩‍🔬", "x" is character]',
+    'let cs=characters("aβ")\nprint(cs)\n[cs[1] is string,cs[2] is character,stringJoin(cs)]',
+    '[first("abc") is string,last("abc") is character, listFrom("abc")[1] is character,graphemeClusters("abc")[2] is character]',
+    '[x is string for x in "abc"]',
+    '[{x:1} is record,numberFrom("bad") is record,1 m is record,i is number]',
+    'type Box=object{n:integer}\nlet a=Box(n:1)\n[a is record,a is Box,a==a,a==Box(n:1)]',
+    'let a=arrayFrom([1,2],"integer")\nlet b=arrayFrom([1,2],"integer")\n[a==b,[a]==[b],a==a,length(unique([a,b,a]))]',
+    'print((1,2))\n42',
+    '[first([],7),last([],9),first([2],7),last([1,3],9)]',
+    'let n=0\nfunction tick() scope {n+=1\nn}\nlet a=first([2],tick())\n[n,a]',
+    'map(floor,[1.5,2.5])',
+    'protocol Code {function code(self: Self) -> integer}\ntype string is Code {function code(self) -> integer {1}}\ntype character is Code {function code(self) -> integer {2}}\n[code("a"),code("ab"[1])]',
+    'let xs=["a","a"[1]]\n[xs[1] is string,xs[2] is character,length(unique(xs))]',
+    'let a=arrayFrom([1,2],"integer")\nmatch a { [x,y]=>1\n_=>0 }',
+    'let n=0\nfunction tick(x) scope {n=n*10+x\nx}\nlet z=(tick(2)+tick(1))*tick(3)\n[n,z]',
+    'print([true,nothing],(1,false),["a","b"],{a:1},missing)\n42',
+    'let xs=[1,2]\nprint("xs = {xs}")\n"x{xs}y"',
+    'print(1.5,[2.5,3])\nlet t=(1,2)\nprint(t)\nt',
+    'type Box=object{n:integer}\nlet b=Box(n:1)\n[b==b,b==Box(n:1)]',
+    'let a=arrayFrom([1,2],"integer")\n[a==a,a==arrayFrom([1,2],"integer")]',
+    'match set(1,2) { [x,y]=>x+y\n_=>0 }',
+    'let c={op:x=>2*x}\nc.op(3)',
+    'function f(x: broadcastable<real>){1/(1+exp(-x))}\nf([0,0])',
+    'populationVariance([1,3,5,7])',
+    'simplify(log2([1,2,4,8]))',
+    'argMax([2,9,9,1])',
+    'zeros(4)',
+    'let z=1e-18*i\nprint(z)\n[z==0,abs(z)]',
+    'let i=4\ni+2',
+    'quantityMagnitude((8000 Hz / 20) |> kHz)',
+    '[sinc(0),besselI(0,0)]',
+    'let m=[[1,i],[-i,1]]\n[shape(m),trace(m),conjugateTranspose(m)==m,re(matrixMultiply(m,m))]',
+    'let m=[[i,2],[1,3i]]\n[trace(m)==4i,transpose(m)[1][2]==1,matrixMultiply(m,[1,i])==[3i,-2]]',
+    'let m=[[2,i],[-i,2]]\nsort(eigenvalues(m))',
+    'let m=[[1,2],[1,3]]\n[det(m),determinant(m),inverse(m)]',
+    'real(conjugate([1+2i,3-4i]))',
+    'print([1+3i,2i])\n[abs(3+4i),real((2+3i)*(1-i)),real(exp(0i))]',
+    'real([(2+4i)/2,-(1+i),sum([i,-i])])',
     ...['+', '-', '*', '/'].map((op) =>
       'let xs = [-4, 0, 7]\n[x ' + op + ' 3 for x in xs]'
     ),
     ...['1', '-1', '[3,1]', '1..2'].map((index) => '[3,5,7][' + index + ']'),
     'type alias Distance = real\nfunction twice(n: Distance) -> Distance {2*n}\ntwice(4)',
+    'let t=3\nif true { let t=t*2\n let f=x=>x+t\n f(1) } else {0}',
+    'match [1,2,3] { [...before,x] => [before] }',
+    '[mean([1,3]),mean(2,4),mean([])]',
+    '[binCounts([-1,0,1,2,4],[0,1,2]),binCounts([1,2,2,3],3)]',
+    'partition([1,2,3,4,5],2)',
+    'partition([1,2,3,4],3,1)',
+    'partition("👩‍🚀ab",2)',
+    'graphemeClusters("Zoe\u0308👩‍🚀")',
+    'let xs=[1,2]\nxs |> [..._,3]',
+    'let xs=[2,3,4]\n[scan(xs,(a,b)=>a+b),scan(xs,(a,b)=>a+b,1)]',
+    'rotateLeft([1,2,3],-1)',
+    'dropWhile([0,0,1,0],x=>x==0)',
+    'function step(x){x+1}\niterate(step,5) |> take(_,3)',
+    'iterate((i,x)=>i+x,1) |> take(_,4)',
+    'const a=arrayFrom([1,2],"integer")\nlet b=arrayFrom([3],"integer")\nlet c=a\na[1]=7\nswap(a,b)\n[listFrom(c),listFrom(b)]',
+    'function f() -> integer {3}\nf()',
+    'function bad(x){if x {RuntimeError(ErrorCode("bad","detail"))} else {1}}\n[bad(true) is error,bad(false) is error]',
+    '3 not in [1,2]',
+    '[bitCount(15),bitLength(8),bitShiftLeft(3,5),bitShiftRight(16,2),bitGet(12,2)]',
+    '[bitXor(4294967295,1,2),bitAnd(12,5),bitOr(12,5)]',
+    'bitXor([2,3],[1,2])',
+    'let x=4294967295\nlet m=2^32\n[(x*x)%m,(x*x+1)%m,bitRotateLeft(x*x,1,32),bitRotateRight(x*x,1,32)]',
+    '[nthPrime(1..3),modularInverse(7,11)]',
+    '[digitsFrom("ff",16),fromDigits([10,1],16)]',
+    'let s="あ😊"\n[utf8(s),unicodeScalars(s),stringFrom(utf8(s),"utf-8")]',
+    'let a=[[1,1],[1,-1]]\n[matrixRank(a),matrixRank(a,{modulus:2}),kernel(a,{modulus:2}),rowReduce(a,{modulus:2})]',
+    'zeroMatrix(2,3)',
+    'let a=[[1,2],[3,4]]\nlet b=[1,2]\n[matrixMultiply(a,b),matrixMultiply(b,a),matrixMultiply(a,a),transpose(a)]',
+    '[dot([1,2],[3,4]),norm([3,4]),cross([1,2,3],[2,4,5])]',
+    'linearSolve([[2,0],[0,4]],[4,12])',
+    'arsinh(0)',
+    'function magnitude(x,u){quantityMagnitude(unitConvert(x,evaluate(u)))}\nmagnitude(sqrt((3 km)^2),"m")',
+    'quantityMagnitude(unitConvert(2 s * standardGravity,"m/s"))',
+    'bitRotateRight([4,8],1,8)',
+    'keys(deleteAt({a:1,b:2},"a"))',
+    'protocol Readable {function readValue(self: Self) -> integer}\ntype Boxed = record{n: integer} is Readable {function readValue(self: Boxed) -> integer {self.n}}\nfunction Boxed(n: integer) {{n:n+1}}\n[Boxed(1).readValue(),readValue(Boxed({n:4}))]',
+    'let xs=[-2,0,1/2,sqrt(2),pi]\nisTrue([x ∈ rationalNumbers for x in xs]==[true,true,true,false,false])',
+    'let aa=set(2,1,1)\nlet bb=setFrom([2,3])\n[union(aa,bb)==set(3,2,1),intersection(aa,bb)==set(2),setMinus(aa,bb)==set(1),complement(bb,aa)==set(3),symmetricDifference(aa,bb)==set(1,3),subset(aa,aa),subsetEqual(aa,aa),emptySet ∈ powerSet(aa),emptySet ∈ setFrom(listFrom(powerSet(aa)))]',
+    'let s=set(1,2,3)\n[count(cartesianProduct(s,s)),count(powerSet(s)),count(setFrom([set(1,2),set(2,1)]))]',
+    '[sum([p[1] for p in permutations(3)]),sum([c[2] for c in combinations([1,2,3],2)]),bellNumber(4),subfactorial(5),choose(5,2),kroneckerDelta(3,4)]',
+    'function pred(xs){forAll(x in xs, exists(y in xs, y==x))}\n[pred([2,3]),notForAll(x in 1..3,x<2),notExists(x in 1..3,x==4),existsUnique(x in 1..3,x==2)]',
+    '[boole([true,false]),boole(implies(true,false)),boole(equivalent(true,true)),boole(xor(false,true)),boole(nand(true,true)),boole(nor(false,false))]',
+    'truthTable(implies(symbol("x",1),symbol("y")))',
+    '[isSatisfiable(p and not p),isTautology(q or not q),isTrue(p),isTautology(equivalent(xor(p,q),nand(p,q) and (p or q)))]',
+    'let x1=toCNF((p and q) or r)\nlet x2=toDNF((p or q) and r)\n[length([tail(x1)]),length([tail(x2)]),boole(isTautology(equivalent(x1,(p and q) or r)))]',
+    'let z=xor(p,q)\n[length(primeImplicants(z)),length(primeImplicates(z)),boole(isTautology(equivalent(z,minimalDNF(z)))),boole(isTautology(equivalent(z,minimalCNF(z))))]',
+    'let xs=[-2,0,1/2,sqrt(2)]\n[x ∈ rationalNumbers for x in xs]',
+    '[1 ∈ integers,0 ∈ positiveIntegers,0 ∈ nonNegativeIntegers,pi ∈ realNumbers,7 ∈ primes]',
+    'let n=0\nfunction tick(x) scope {n+=1\nx}\nlet v=false and tick(true)\n[n,isTautology(p or not p),v]',
+    'protocol Sized {function size(self: Self) -> integer}\ntype Bag = object{n: integer} is Sized {function size(self: Bag) -> integer {self.n}}\nlet a=Bag(n:2)\na.n=4\n[size(a),a.size()]',
+    'protocol Code {function code(self: Self) -> integer}\ntype string is Code {function code(self) -> integer {length(self)}}\ntype number is Code {function code(self) -> integer {floor(self)}}\n[code("abc"),code(5)]',
+    'type tree<T> = leaf | branch(x: T, next: tree<T>)\nmatch branch(3,leaf()) { branch(n,_)=>n\n _=>0 }',
+    'function f(x){0<=x+1<=3}\n[f(-2),f(2),f(3)]',
+    'let a=[[1,2],[3,4]]\na*[1,2]',
+    'identityMatrix(2)',
+    'ordering([4,2,3],reverse(by(_)))',
+    'sort(eigenvalues([[1,0],[0,3]]))',
+    'function poly(x: real) { x*x+3*x-1 }\n[poly(2),poly(-4)]',
+    'function add(x: real) { y => x*x+2*x+y }\nlet f=add(3)\nf(2)',
+    'function total(x: real) { let t=0\nfor i in 1..10 {t+=x*i+1}\nt }\n[total(2),total(-3)]',
+    'function f(x: real) {let y=x+2\ny=y*2\ny-1}\nf(3)',
+    'function f(x: real) {let y=x\nwhile y>0 and y<10 {y=y-2}\ny}\n[f(5),f(0),f(12)]',
+    'function f(x: real) {let y=0\nfor i in 1..3 {y+=x*i\nprint(y)}\ny}\nf(3)',
+    'let n=0\nfunction f(x: real) scope {n+=x*x+1\nn}\n[f(2),f(3)]',
+    'function f(x: real) { floor(abs(x)+1)+ceil(x/2) }\nf(-3)',
+    '[product([2,3,4]),log(100),log(8,2)]',
+    'function make(x) { y => x+y }\nlet a=make(2)\nlet b=make(7)\n[a(3),b(3)]',
     'function f(x) { x+1 }\nmap(f,[1,2])',
     'let xs=[1,2]\nlet ys=xs\nxs[1]=4\n[ys,xs]',
     'let n=0\nfor x in [3,2,1] { n+=x\nprint(n) }\nn',
@@ -96,15 +203,54 @@ describe('Structured execution against the interpreter', () => {
 });
 
 describe('Unsupported semantics decline before entry', () => {
+  // Verify the interpreter's observable behavior independently, even when
+  // the compiler must refuse to produce a callable artifact.
+  test.each([
+    ['print("before")\nround(17,5)', 15, ['before'], false],
+    ['let n=0\nfunction tick(x) scope {n=n*10+x\nx}\nlet v=tick(3)-tick(1)+tick(2)\n[n,v]', ['List', 123, 4], [], false],
+    ['function parse(s){numberFrom(s)}\nprint("before")\nparse("bad")\nprint("after")\n42', 42, ['before','after'], true],
+  ] as const)('observable reference for %s', (source, value, logs, error) => {
+    const ce = new ComputeEngine({ precision: 'machine' });
+    ce.jit = 'off';
+    const lines: string[] = [];
+    ce.effects = {
+      console: { log: (line) => void lines.push(line), readLine: () => undefined },
+    };
+    const result = executeEpsil(ce, source, { mode: 'interpret' });
+    expect(reference(result.value!)).toStrictEqual(value);
+    expect(lines).toEqual(logs);
+    const errors = result.diagnostics.filter(d => d.severity === 'error');
+    expect(errors).toHaveLength(error ? 1 : 0);
+    if (error) expect(errors[0].message).toContain('invalid-number');
+    expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+  });
+
   test.each([
     'function f(x: integer) {1}\nfunction f(x: string) {2}\nf(1)',
     'function f(x) {x}\nfunction f(x,y) {x+y}\nf(1)',
     'RuntimeError("bad")',
+    'function parse(s){numberFrom(s)}\nparse("bad")\nprint("after")\n42',
+    'function f(x: real){if x>0 {RuntimeError("bad")} else {2}}\nf(1)\n1',
+    'function f(x){numberFrom(x)}\nfunction g(x){f(x)}\ng("bad")\n1',
+    'let n=0\nfunction tick(x) scope {n=n*10+x\nx}\nlet v=tick(3)-tick(1)+tick(2)\n[n,v]',
+    'round(17,5)',
+    'floor(17,5)',
+    'function run(f){f(17,5)}\nrun(floor)',
+    'function classify(x){if x is rational {1} else {0}}\nclassify(1/2)',
+    'ceil(17,5)',
+    'let f=round\nf(17,5)',
+    'let xs=[17,5]\nround(...xs)',
+    'let n=0\nfunction tick(x) scope {n=n*10+x\nx}\nlet v=tick(3)-tick(1)+1\n[n,v]',
+    'function f(x: broadcastable<real>){1}\nf([0,1])',
+    'argMax([1,2],x=>-x)',
     'let y=RuntimeError("bad")\nprint("after")',
     'function bad(){RuntimeError("oops")}\nlet x=bad()\n1',
     'let x=numberFrom("bad")\n3',
+    'let xs=[1,2]\nxs=[3,4]\n[x ∈ rationalNumbers for x in xs]',
+    'let z=isTautology(p or not p)\nunknownValue',
     '1 != 2 != 2',
     'let n=0\nfunction tick(x) scope {n+=x\nx}\ntick(3)+tick(1)+tick(2)',
+    'let n=0\nfunction tick(x) scope {n+=x\nx}\n(tick(3)+0)+tick(1)',
     'function bad() {RuntimeError("bad")}\nbad()\n1',
     'let n=0\nfunction tick() scope {n+=1\nn}\nhold ignore(x)=42\nignore(tick())\nn',
     '[[1,2],[3,4]]*[1,2]',

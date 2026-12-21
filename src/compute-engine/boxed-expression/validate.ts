@@ -6218,8 +6218,10 @@ function admitsProvisionalCollectionOperands(
  * An argument typed `missing` (the literal `Missing`) is accepted too: the
  * call of a user function with an absent argument at a numeric parameter is
  * `Missing`, whatever the body (`apply()`, `function-utils.ts`), as an
- * operator over `Missing` is `Missing`. A parameter with a default value
- * receives its default in place of the absent argument.
+ * operator over `Missing` is `Missing`. A parameter default does not
+ * replace an absent argument: it fills only an argument that the call
+ * leaves out, so with `g = (k: real = 2) ↦ k + 1`, `g(First([]))`
+ * is `Missing`.
  */
 function acceptsNaNArgument(
   op: Expression,

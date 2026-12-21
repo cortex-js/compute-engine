@@ -1309,9 +1309,17 @@ let vs = [vec(1, 2), vec(3, 5), vec(0, 1)]
 // ➔ (vec(4, 8), vec(4, 8), 2)
 ```
 
-Do not write the fallback as `function Add(...xs) { std::Add(...xs) }`:
-today a spread argument in the call of `std::Add` calls the `Add` of the
-program again, and the call never ends.
+A fallback can also take any number of operands and pass them all to the
+library with a spread argument:
+
+```epsil-live
+type vec = tuple<x: real, y: real>
+function Add(a: vec, b: vec) -> vec { vec(a.x + b.x, a.y + b.y) }
+function Add(...xs) { std::Add(...xs) }
+
+(vec(1, 2) + vec(3, 5), 1 + 2, mean([1, 2, 3]))
+// ➔ (vec(4, 7), 3, 2)
+```
 
 **Symbolic computation goes through your function too.** While a program
 `Add` with an untyped fallback clause is in scope, `x + 1` with an

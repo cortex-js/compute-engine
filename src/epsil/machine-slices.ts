@@ -1,0 +1,185 @@
+import type { ComputeEngine, Expression } from '../compute-engine.js';
+import { Decline } from '../compute-engine/compilation/ir/index.js';
+import type { MathJsonExpression as Node } from '../math-json/types.js';
+import {
+  machineValue,
+  operands,
+  operator,
+  symbol,
+} from '../math-json/utils.js';
+import type { verifyMachinePlan } from './machine-plan.js';
+import { scalarCode } from './machine-math.js';
+
+type Plan = ReturnType<typeof verifyMachinePlan>;
+const unary = new Set(['Negate', 'Abs', 'Sin', 'Cos', 'Floor', 'Ceil', 'N']);
+const binary = new Set(['Add', 'Multiply', 'Subtract', 'Divide']);
+
+/** Try the enclosing computation first. Only scalar reads cross its
+ * boundary. Every write must target a local declared inside this slice.
+ * A refusal leaves the structured walk free to try smaller children. */
+export function numericalSlice(
+  engine: () => ComputeEngine,
+  plan: Plan,
+  root: Node,
+  env: ReadonlyMap<string | number, string>
+): string | undefined {
+  const head = operator(root);
+  if (head !== 'Block' && !unary.has(head) && !binary.has(head)) return;
+  const inputs = new Map<string, string>();
+  const locals = new Set<number>();
+  let operations = 0;
+  const skip = Symbol();
+  const refuse = (): never => {
+    throw skip;
+  };
+  const binding = (n: Node) => plan.references.get(n) ?? refuse();
+  const name = (index: number) => 'epsilSlot' + index;
+  const local = (n: Node) => {
+    const index = binding(n);
+    if (!symbol(n) || !locals.has(index)) refuse();
+    return name(index);
+  };
+
+  // Keep the tree raw until IR lowering. Canonicalizing the arithmetic
+  // here can cancel a quotient before either operand has been rounded.
+  function value(n: Node): Node {
+    const op = operator(n);
+    if (!op) {
+      const literal = machineValue(n);
+      if (literal !== null && Number.isFinite(literal)) return literal;
+      const i = binding(n);
+      if (locals.has(i)) return local(n);
+      const b = plan.bindings[i];
+      if (b.storage !== 'real' || b.mutable) refuse();
+      inputs.set(name(i), env.get(plan.key(n, b.name)) ?? refuse());
+      return name(i);
+    }
+    const args = operands(n);
+    if (
+      env.has(plan.key(n, op)) ||
+      !(
+        (unary.has(op) && args.length === 1) ||
+        (binary.has(op) && args.length === 2)
+      )
+    )
+      refuse();
+    if (op === 'N') return value(args[0]);
+    operations++;
+    return [op, ...args.map(value)];
+  }
+
+  function condition(n: Node): Node {
+    const op = operator(n);
+    const args = operands(n);
+    if (env.has(plan.key(n, op))) refuse();
+    if (op === 'And' && args.length === 2) return [op, ...args.map(condition)];
+    if (
+      args.length !== 2 ||
+      !['Less', 'Greater', 'LessEqual', 'GreaterEqual'].includes(op)
+    )
+      refuse();
+    return [op, ...args.map(value)];
+  }
+
+  function update(n: Node): Node {
+    const op = operator(n);
+    const args = operands(n);
+    if (op === 'Block') return ['Block', ...args.map(update)];
+    if ((op !== 'Assign' && op !== 'AddTo') || args.length !== 2) refuse();
+    operations++;
+    return [op, local(args[0]), value(args[1])];
+  }
+
+  function step(n: Node): Node {
+    const [a, b, ...rest] = operands(n);
+    if (operator(n) === 'Declare') {
+      if (rest.length || !symbol(a) || operator(b) !== 'Dictionary') refuse();
+      const attrs = operands(b);
+      if (attrs.length !== 1 || symbol(operands(attrs[0])[0]) !== 'value')
+        refuse();
+      const rhs = value(operands(attrs[0])[1]);
+      const index = binding(a);
+      if (locals.has(index)) refuse();
+      locals.add(index);
+      return ['Declare', name(index), { str: 'real' }, rhs];
+    }
+    if (operator(n) !== 'Loop') return update(n);
+    if (!b) {
+      // The parser spells while as an initial guarded break.
+      const [guard, body, ...tail] = operands(a);
+      if (
+        operator(a) !== 'Block' ||
+        tail.length ||
+        !guard ||
+        !body ||
+        operator(guard) !== 'If' ||
+        operands(guard).length !== 2
+      )
+        refuse();
+      const [test, stop] = operands(guard);
+      if (
+        operator(test) !== 'Not' ||
+        operands(test).length !== 1 ||
+        operator(stop) !== 'Break' ||
+        operands(stop).length
+      )
+        refuse();
+      const check = condition(operands(test)[0]);
+      return [
+        'Loop',
+        ['Block', ['If', ['Not', check], ['Break']], update(body)],
+      ];
+    }
+    if (rest.length || operator(b) !== 'Element') refuse();
+    const [variable, domain, ...guards] = operands(b);
+    if (guards.length || operator(domain) !== 'Range' || !symbol(variable))
+      refuse();
+    const bounds = operands(domain).map((x) => machineValue(x) ?? refuse());
+    if (
+      bounds.length !== 3 ||
+      !bounds.every(Number.isSafeInteger) ||
+      bounds[2] !== 1 ||
+      bounds[0] > bounds[1] ||
+      bounds[1] - bounds[0] >= 2 ** 32 - 1
+    )
+      refuse();
+    const index = binding(variable);
+    if (locals.has(index) || plan.bindings[index].mutable) refuse();
+    locals.add(index);
+    const body = update(a);
+    locals.delete(index);
+    operations++;
+    return ['Loop', body, ['Element', name(index), ['Range', ...bounds]]];
+  }
+
+  try {
+    const nodes = operands(root);
+    const tree: Node =
+      head === 'Block'
+        ? [
+            'Block',
+            ...nodes.slice(0, -1).map(step),
+            value(nodes.at(-1) ?? refuse()),
+          ]
+        : value(root);
+    if (operations < 2 || (!inputs.size && !locals.size)) return;
+    const ce = engine();
+    function box(n: Node): Expression {
+      const op = operator(n);
+      return op
+        ? ce.function(op, operands(n).map(box), { form: 'raw' })
+        : ce.box(n);
+    }
+    ce.pushScope();
+    try {
+      for (const key of inputs.keys()) ce.declare(key, 'real');
+      const printed = scalarCode(box(tree), Object.fromEntries(inputs));
+      if (printed && !printed.preambleOnce) return '(' + printed.code + ')';
+    } finally {
+      ce.popScope();
+    }
+  } catch (error) {
+    if (error !== skip && !(error instanceof Decline)) throw error;
+  }
+  return undefined;
+}

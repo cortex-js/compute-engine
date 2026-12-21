@@ -1,7 +1,22 @@
+import { Complex } from 'complex.js';
+import { besselI, sinc } from '../compute-engine/numerics/special-functions.js';
+import { Proposition } from '../compute-engine/symbolic/logic-utils.js';
+import { machineLogic } from './machine-logic.js';
+import { machineSets } from './machine-sets.js';
+import { rowOperations } from './machine-tensors.js';
+import {
+  REAL_FUNCTIONS,
+  SYS_HELPERS,
+} from '../compute-engine/compilation/javascript-runtime.js';
+import { mean } from '../compute-engine/numerics/statistics.js';
 import { ComputeEngine } from '../compute-engine.js';
 import { chiSquareCumulative } from '../compute-engine/numerics/densities.js';
 import { machineText } from './machine-text.js';
 import {
+  type UnitExpression,
+  cancelUnitFactors,
+  flattenUnitFactors,
+  unitExpressionFromFactors,
   convertCompoundUnit,
   getExpressionScale,
   parseUnitDSL,
@@ -9,25 +24,48 @@ import {
 import { machineMath } from './machine-math.js';
 import {
   assignAt,
+  isMutableArray,
+  isTuple,
+  isSet,
+  elements as ordinaryElements,
+  characterElements,
+  MachineCharacter,
+  plain,
   list,
   thread,
-  machineGrouping,
-  machineLists,
+  ordinaryCollections,
+  characterCollections,
   tuple,
 } from './machine-lists.js';
 
 const tag = Symbol('constructor');
+const mutable = Symbol('mutable');
 function kind(x: unknown) {
   return typeof x === 'object' && x !== null && tag in x ? x[tag] : undefined;
 }
 function equal(a: unknown, b: unknown): boolean {
   if (a === b) return true;
+  // Unequal primitive values cannot alias. The only mixed representation
+  // with value equality is a character and its grapheme string.
+  if (typeof a !== 'object' || typeof b !== 'object')
+    return typeof a !== typeof b && plain(a) === plain(b);
+  if (a instanceof MachineCharacter || b instanceof MachineCharacter)
+    return plain(a) === plain(b);
+  if (a instanceof Complex || b instanceof Complex)
+    return (
+      a instanceof Complex &&
+      b instanceof Complex &&
+      a.re === b.re &&
+      a.im === b.im
+    );
   if (
-    typeof a !== 'object' ||
-    typeof b !== 'object' ||
     !a ||
     !b ||
     Array.isArray(a) !== Array.isArray(b) ||
+    mutable in a ||
+    mutable in b ||
+    isMutableArray(a) ||
+    isMutableArray(b) ||
     kind(a) !== kind(b)
   )
     return false;
@@ -37,12 +75,14 @@ function equal(a: unknown, b: unknown): boolean {
       b instanceof Quantity &&
       a.value === b.as(a.unit).value
     );
-  if (
-    Array.isArray(a) &&
-    Array.isArray(b) &&
-    ('_tuple' in a !== '_tuple' in b || '_array' in a !== '_array' in b)
-  )
-    return false;
+  if (isTuple(a) !== isTuple(b)) return false;
+  if (isSet(a) || isSet(b))
+    return (
+      isSet(a) &&
+      isSet(b) &&
+      a.length === b.length &&
+      a.every((x) => b.some((y) => equal(x, y)))
+    );
   const keys = Object.keys(a);
   return (
     keys.length === Object.keys(b).length &&
@@ -54,18 +94,33 @@ function equal(a: unknown, b: unknown): boolean {
 
 // Pattern pins, captures and grouping always compare whole values.
 // Language equality maps only a list paired with a scalar.
-function comparison(test: (a: unknown, b: unknown) => boolean, equality = false) {
+function comparison(
+  test: (a: unknown, b: unknown) => boolean,
+  equality = false
+) {
   function apply(a: unknown, b: unknown): unknown {
-    const whole = equality && typeof a === 'object' && a !== null &&
-      typeof b === 'object' && b !== null &&
-      !(a instanceof Quantity || b instanceof Quantity);
-    if (!whole && (list(a) || list(b))) return thread(apply, a, b);
-    return test(a, b);
+    if (!list(a) && !list(b)) return test(a, b);
+    const whole =
+      equality &&
+      typeof a === 'object' &&
+      a !== null &&
+      typeof b === 'object' &&
+      b !== null &&
+      !(
+        a instanceof MachineCharacter ||
+        b instanceof MachineCharacter ||
+        a instanceof Quantity ||
+        b instanceof Quantity ||
+        a instanceof Complex ||
+        b instanceof Complex
+      );
+    return whole ? test(a, b) : thread(apply, a, b);
   }
   return apply;
 }
 
 function ordered(value: unknown) {
+  value = plain(value);
   if (typeof value === 'number' || typeof value === 'string') return value;
   if (value instanceof Quantity) return value.valueOf();
   if (value === undefined) return NaN;
@@ -79,6 +134,7 @@ function condition(value: unknown) {
 }
 
 function negate(value: unknown): unknown {
+  if (value instanceof Proposition) return new Proposition('Not', [value]);
   return list(value) ? value.map(negate) : !condition(value);
 }
 
@@ -90,6 +146,8 @@ function construct(shape: string, name: string, fields: string[]) {
       shape === 'tuple' || shape === 'variant'
         ? tuple(...args)
         : Object.create(null);
+    if (shape === 'object')
+      Object.defineProperty(value, mutable, { value: true });
     Object.defineProperty(value, tag, { value: name });
     for (const [i, key] of fields.entries())
       Object.defineProperty(value, key, {
@@ -113,19 +171,68 @@ function named(
   return fn(...args);
 }
 
+function concrete(x: unknown): unknown {
+  if (list(x)) return x.map(concrete);
+  if (typeof x !== 'number' && !(x instanceof Complex))
+    throw new TypeError('Expected a number.');
+  return x;
+}
+
+function project(x: unknown, conjugate: boolean): unknown {
+  if (list(x)) return x.map((v) => project(v, conjugate));
+  if (typeof x === 'number') return x;
+  if (!(x instanceof Complex)) throw new TypeError('Expected a number.');
+  return conjugate ? x.conjugate() : x.re;
+}
+
 function text(x: unknown): string {
+  if (x instanceof MachineCharacter) return x.value;
+  if (x instanceof Complex) {
+    // Complex.toString drops small components. Keep every binary64 digit.
+    const magnitude = Math.abs(x.im);
+    const imag = (magnitude === 1 ? '' : String(magnitude)) + 'i';
+    return x.re === 0
+      ? (x.im < 0 ? '-' : '') + imag
+      : '(' + x.re + (x.im < 0 ? ' - ' : ' + ') + imag + ')';
+  }
   if (Array.isArray(x) && kind(x))
     return String(kind(x)) + '(' + x.map(text).join(', ') + ')';
-  if (Array.isArray(x)) return '[' + x.map(text).join(', ') + ']';
+  if (Array.isArray(x)) {
+    const values = x.map(nestedText);
+    if (isSet(x)) return 'Set(' + values.join(', ') + ')';
+    return isTuple(x)
+      ? '(' + values.join(', ') + ')'
+      : '[' + values.join(',') + ']';
+  }
+  if (x === null) return 'nothing';
+  if (x === undefined) return 'missing';
+  if (typeof x === 'object' && Object.getPrototypeOf(x) === null)
+    return (
+      '{' +
+      Object.entries(x)
+        .map(([k, v]) => JSON.stringify(k) + ' -> ' + nestedText(v))
+        .join(', ') +
+      '}'
+    );
   if (typeof x === 'object' && x) return JSON.stringify(x);
   return String(x);
+}
+
+function nestedText(x: unknown) {
+  x = plain(x);
+  return typeof x === 'string' ? JSON.stringify(x) : text(x);
+}
+
+function concatenate(x: unknown, y: unknown): unknown {
+  if (list(x) || list(y)) return thread(concatenate, x, y);
+  return text(x) + text(y);
 }
 
 function missing(x: unknown): boolean {
   return (
     x === undefined ||
     Number.isNaN(x) ||
-    (Array.isArray(x) && '_tuple' in x && x.length > 0 && x.every(Number.isNaN))
+    (isTuple(x) && x.length > 0 && x.every(Number.isNaN))
   );
 }
 
@@ -137,21 +244,36 @@ function matches(predicate: unknown) {
         (Number.isNaN(predicate) && Number.isNaN(value));
 }
 
+function unitOf(unit: UnitExpression) {
+  const expr = typeof unit === 'string' ? parseUnitDSL(unit) : unit;
+  if (!expr) throw new TypeError('Unknown unit.');
+  return expr;
+}
+
+function measured(value: number, expr: UnitExpression) {
+  const factors = flattenUnitFactors(expr);
+  const reduced = factors && cancelUnitFactors(factors);
+  if (!reduced) throw new TypeError('Unsupported unit product.');
+  const unit = unitExpressionFromFactors(reduced.factors);
+  const magnitude = value * reduced.magnitudeScale;
+  return unit ? new Quantity(magnitude, unit) : magnitude;
+}
+
 class Quantity {
   constructor(
     readonly value: number,
-    readonly unit: string
+    readonly unit: UnitExpression
   ) {}
   valueOf() {
-    const unit = parseUnitDSL(this.unit);
+    const unit = unitOf(this.unit);
     const scale = unit && getExpressionScale(unit);
     if (!scale) throw new TypeError('Unknown unit.');
     return this.value * scale;
   }
-  as(unit: string) {
+  as(unit: UnitExpression) {
     if (unit === this.unit) return this;
-    const from = parseUnitDSL(this.unit);
-    const to = parseUnitDSL(unit);
+    const from = unitOf(this.unit);
+    const to = unitOf(unit);
     const converted =
       from && to ? convertCompoundUnit(this.value, from, to) : null;
     if (converted == null) throw new TypeError('Incompatible units.');
@@ -195,8 +317,40 @@ function groupBy(xs: unknown[], key: (x: unknown) => string) {
   return groups;
 }
 
-export function machineRuntime() {
-  const math = machineMath(new ComputeEngine({ precision: 'machine' }));
+function unary(fn: (x: number) => number) {
+  function apply(x: unknown): unknown {
+    if (list(x)) return x.map(apply);
+    if (typeof x !== 'number') throw new TypeError('Expected a number.');
+    return fn(x);
+  }
+  return apply;
+}
+
+function binary(fn: (x: number, y: number) => number) {
+  function apply(x: unknown, y: unknown): unknown {
+    if (typeof x === 'number' && typeof y === 'number') return fn(x, y);
+    return thread(apply, x, y);
+  }
+  return apply;
+}
+
+function bitFold(fn: (x: number, y: number) => number) {
+  const apply = binary(fn);
+  return (...args: unknown[]) => args.reduce(apply);
+}
+
+export function machineRuntime(
+  math = machineMath(new ComputeEngine({ precision: 'machine' })),
+  distinguishCharacters = false
+) {
+  const { machineLists, machineGrouping } = distinguishCharacters
+    ? characterCollections
+    : ordinaryCollections;
+  const elements = distinguishCharacters ? characterElements : ordinaryElements;
+  const characters = distinguishCharacters
+    ? (s: string) =>
+        machineText.Characters(s).map((c) => new MachineCharacter(c))
+    : machineText.Characters;
   const add = (x: unknown, y: unknown) =>
     x instanceof Quantity && y instanceof Quantity
       ? new Quantity(x.value + y.as(x.unit).value, x.unit)
@@ -213,12 +367,97 @@ export function machineRuntime() {
     ...machineLists,
     ...machineText,
     ...machineGrouping(equal),
+    ...rowOperations,
+    member(receiver: object, name: string) {
+      if (
+        receiver &&
+        Object.getPrototypeOf(receiver) === null &&
+        Object.hasOwn(receiver, name)
+      ) {
+        const fn = Reflect.get(receiver, name);
+        if (typeof fn === 'function') return fn;
+      }
+      throw new TypeError('Expected a procedure field.');
+    },
+    ZeroMatrix: (m: number, n = m) =>
+      Array.from({ length: m }, () => Array(n).fill(0)),
+    Characters: characters,
+    GraphemeClusters: characters,
+    Partition(xs: string | unknown[], size: number, step?: number) {
+      const items = elements(xs);
+      if (!Number.isSafeInteger(size) || !Number.isSafeInteger(step ?? 1))
+        throw new TypeError('Expected integer window parameters.');
+      const n = SYS_HELPERS.partitionSize(size);
+      const rows =
+        step === undefined
+          ? SYS_HELPERS.partition(items, n)
+          : Array.from(
+              {
+                length: Math.max(
+                  0,
+                  1 +
+                    Math.floor(
+                      (items.length - n) / SYS_HELPERS.partitionSize(step)
+                    )
+                ),
+              },
+              (_, i) => items.slice(i * step, i * step + n)
+            );
+      return typeof xs === 'string' ? rows.map((row) => row.join('')) : rows;
+    },
+    BitXor: bitFold(REAL_FUNCTIONS.bitxor),
+    BitOr: bitFold(REAL_FUNCTIONS.bitor),
+    BitAnd: bitFold(REAL_FUNCTIONS.bitand),
+    BitCount: unary(REAL_FUNCTIONS.bitcount),
+    BitLength: unary(REAL_FUNCTIONS.bitlength),
+    BitShiftLeft: binary(REAL_FUNCTIONS.bitshiftleft),
+    BitShiftRight: binary(REAL_FUNCTIONS.bitshiftright),
+    BitGet: binary(REAL_FUNCTIONS.bitget),
+    BitRotateLeft: (x: unknown, k: unknown, width: number) =>
+      binary((n, shift) => REAL_FUNCTIONS.bitrotateleft(n, shift, width))(x, k),
+    BitRotateRight: (x: unknown, k: unknown, width: number) =>
+      binary((n, shift) => REAL_FUNCTIONS.bitrotateright(n, shift, width))(
+        x,
+        k
+      ),
+    NthPrime: unary(REAL_FUNCTIONS.nthprime),
+    ModularInverse: binary(REAL_FUNCTIONS.modularinverse),
+    FromDigits: (digits: number[], base = 10) =>
+      digits.reduce((a, b) => a * base + b, 0),
+    NotElement: (x: unknown, xs: unknown[] | string) =>
+      !elements(xs).some(matches(x)),
+    ErrorCode: (code: string, ...args: unknown[]) => ({ code, args }),
+    Mean(...args: (number | number[])[]) {
+      const data = args.flat();
+      if (!data.every((x) => typeof x === 'number'))
+        throw new TypeError('Expected a real sample.');
+      return mean(data);
+    },
+    BinCounts(data: number[], bins: number | number[]) {
+      if (typeof bins === 'number' && !Number.isSafeInteger(bins))
+        throw new RangeError('Expected an integer bin count.');
+      const edges =
+        typeof bins === 'number' ? SYS_HELPERS.binEdges(data, bins)[0] : bins;
+      return SYS_HELPERS.binCounts(data, edges)[0];
+    },
     ChiSquareDistribution: (df: number) => (x: number) =>
       chiSquareCumulative(x, df),
     CDF: (distribution: (x: number) => number, x: number) => distribution(x),
     _ScalarIndex: (x: number) => x,
     StringMatch: (...args: Parameters<typeof machineText.StringMatch>) =>
       machineText.StringMatch(...args) ?? null,
+    DeleteAt(
+      xs: string | unknown[] | Record<string, unknown>,
+      key: number | string
+    ) {
+      if (typeof xs === 'string' || Array.isArray(xs)) {
+        if (typeof key !== 'number') throw new TypeError('Expected an index.');
+        return machineLists.DeleteAt(xs, key);
+      }
+      const copy = Object.assign(Object.create(null), xs);
+      delete copy[key];
+      return copy;
+    },
     DictionaryFrom: (entries: [string, unknown][]) =>
       Object.assign(Object.create(null), Object.fromEntries(entries)),
     Keys: Object.keys,
@@ -262,6 +501,9 @@ export function machineRuntime() {
       ),
     IsError: (x: unknown) => x instanceof Error,
     residue: (x: number, y: number, z: number, m: number) =>
+      m >= 1 &&
+      m <= 2 ** 32 &&
+      Number.isInteger(Math.log2(m)) &&
       [x, y, z].every(Number.isSafeInteger)
         ? ((Math.imul(x, y) + (z | 0)) >>> 0) % m
         : math.Mod(math.Add(math.Multiply(x, y), z), m),
@@ -269,7 +511,7 @@ export function machineRuntime() {
       Array.isArray(x)
         ? x
         : typeof x === 'string'
-          ? machineText.Characters(x)
+          ? characters(x)
           : Object.entries(x).map(([k, v]) => tuple(k, v)),
     ReplaceAt: (xs: unknown[], ...args: unknown[]) =>
       Array.isArray(xs)
@@ -280,7 +522,7 @@ export function machineRuntime() {
         ? machineLists.Length(x)
         : Object.keys(x).length,
     At(root: unknown[], ...ix: number[]) {
-      const key: unknown = ix[0];
+      const key = plain(ix[0]);
       if (typeof key === 'function' && 'descending' in key) return key(root);
       if (Array.isArray(root) && typeof key === 'string')
         return root.map((x) =>
@@ -321,14 +563,67 @@ export function machineRuntime() {
         ? new Quantity(x.value - y.as(x.unit).value, x.unit)
         : math.Subtract(x, y),
     UnitConvert: (x: Quantity, u: string) => x.as(u),
+    Multiply(...args: unknown[]) {
+      return args.reduce((x, y) => {
+        if (x instanceof Quantity && y instanceof Quantity)
+          return measured(x.value * y.value, [
+            'Multiply',
+            unitOf(x.unit),
+            unitOf(y.unit),
+          ]);
+        if (x instanceof Quantity && typeof y === 'number')
+          return new Quantity(x.value * y, x.unit);
+        if (y instanceof Quantity && typeof x === 'number')
+          return new Quantity(x * y.value, y.unit);
+        return math.Multiply(x, y);
+      });
+    },
+    Power: (x: unknown, y: number) =>
+      x instanceof Quantity
+        ? measured(x.value ** y, ['Power', unitOf(x.unit), y])
+        : math.Power(x, y),
+    Sqrt: (x: unknown) =>
+      x instanceof Quantity
+        ? measured(Math.sqrt(x.value), ['Power', unitOf(x.unit), 0.5])
+        : math.Sqrt(x),
     Divide: (x: unknown, y: unknown) =>
       x instanceof Quantity && y instanceof Quantity
-        ? x.as(y.unit).value / y.value
-        : math.Divide(x, y),
+        ? measured(x.value / y.value, [
+            'Divide',
+            unitOf(x.unit),
+            unitOf(y.unit),
+          ])
+        : x instanceof Quantity && typeof y === 'number'
+          ? new Quantity(x.value / y, x.unit)
+          : math.Divide(x, y),
     Element: (x: unknown, xs: unknown[] | string) =>
       typeof xs === 'string'
         ? machineText.Characters(xs).includes(String(x))
         : xs.some(matches(x)),
+    record(
+      name: string,
+      fields: string[],
+      args: unknown[],
+      make: (...a: unknown[]) => unknown
+    ) {
+      const whole =
+        args.length === 1 &&
+        typeof args[0] === 'object' &&
+        args[0] &&
+        fields.every((k) => Object.hasOwn(args[0] as object, k));
+      const obj = whole ? args[0] : make(...args);
+      if (
+        !obj ||
+        typeof obj !== 'object' ||
+        !fields.every((k) => Object.hasOwn(obj, k))
+      )
+        throw new TypeError('Invalid record ' + name);
+      return construct(
+        'record',
+        name,
+        fields
+      )(...fields.map((k) => Reflect.get(obj, k)));
+    },
     construct,
     named,
     tag: kind,
@@ -338,10 +633,35 @@ export function machineRuntime() {
       return assignAt(xs, ...indices, math.Add(old, rhs()));
     },
     line: (...args: unknown[]) => args.map(text).join(' '),
-    String: (...args: unknown[]) => args.map(text).join(''),
+    String: (...args: unknown[]) => args.reduce(concatenate, ''),
+    // Only concrete machine numbers can reach this operation. There
+    // is no residual algebraic expression to simplify at run time.
+    Simplify: concrete,
+    imaginary: Complex.I,
+    Conjugate: (x: unknown) => project(x, true),
+    Re: (x: unknown) => project(x, false),
+    Real: (x: unknown) => project(x, false),
+    Sinc: unary(sinc),
+    BesselI: binary(besselI),
+    Zeros(n: number) {
+      if (!Number.isSafeInteger(n) || n < 0)
+        throw new RangeError('Expected a length.');
+      return Array(n).fill(0);
+    },
+
     N: (x: unknown) => x,
+    isList: list,
+    isTuple: (x: unknown) => isTuple(x) && kind(x) === undefined,
+    isInteger: Number.isInteger,
+    isCharacter: (x: unknown) => x instanceof MachineCharacter,
+    isString: (x: unknown) => typeof x === 'string',
+    isNumber: (x: unknown) => typeof x === 'number' || x instanceof Complex,
     isRecord: (x: unknown) =>
-      typeof x === 'object' && x !== null && !Array.isArray(x),
+      typeof x === 'object' &&
+      x !== null &&
+      !(mutable in x) &&
+      (Object.getPrototypeOf(x) === null ||
+        Object.getPrototypeOf(x) === Object.prototype),
     IsTrue: (x: unknown) => x === true,
     IsMissing: missing,
     condition,
@@ -365,16 +685,12 @@ export function machineRuntime() {
       return counts;
     },
     Count(xs: unknown[] | string, ...test: unknown[]) {
-      const items = typeof xs === 'string' ? machineText.Characters(xs) : xs;
+      const items = typeof xs === 'string' ? characters(xs) : xs;
       return test.length ? items.filter(matches(test[0])).length : items.length;
     },
     IndexOf: (xs: unknown[], x: unknown) => xs.findIndex(matches(x)) + 1,
-    SetFrom: (xs: unknown[]) => {
-      const values = xs.filter((x, i) => xs.findIndex(matches(x)) === i);
-      if (values.every((v) => typeof v === 'number'))
-        values.sort((a, b) => a - b);
-      return values;
-    },
+    ...machineSets(equal),
+    ...machineLogic,
     Sum: (xs: unknown[]) =>
       xs.every((x) => typeof x === 'number') ? sum(xs) : xs.reduce(add),
     Product: (xs: unknown[]) => product(xs, 0, xs.length),

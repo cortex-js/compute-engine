@@ -9537,6 +9537,12 @@ function solveCubic(
   }
 }
 
+// The input is a private square buffer. Reduction overwrites its entries.
+export function realSpectrum(matrix: number[][]) {
+  reduceToHessenberg(matrix, matrix.length);
+  return hessenbergEigenvalues(matrix, matrix.length);
+}
+
 /**
  * Compute eigenvalues using QR algorithm (numeric)
  */
@@ -9559,8 +9565,7 @@ function computeEigenvaluesQR(
   // converges on matrices where the naive unshifted QR stalls (e.g. the 8×8
   // Rosser matrix) and correctly resolves clustered/repeated eigenvalues. It
   // also handles real matrices with complex-conjugate eigenvalue pairs.
-  reduceToHessenberg(A, n);
-  const spectrum = hessenbergEigenvalues(A, n);
+  const spectrum = realSpectrum(A);
   if (spectrum === undefined) return undefined;
 
   // An eigenvalue computed in doubles: a complex one is a float, even when
@@ -10944,7 +10949,11 @@ function modularRref(
     out.push(modRow);
   }
 
-  // Gauss–Jordan elimination, as `exactRationalRref()`, in the field.
+  return reduceResidues(out, p);
+}
+
+/** Reduce a private rectangular buffer of residues modulo a prime in place. */
+export function reduceResidues(out: bigint[][], p: bigint) {
   const rowCount = out.length;
   const colCount = out[0]?.length ?? 0;
   const pivotCols: number[] = [];
@@ -10988,7 +10997,7 @@ function modularRref(
  * with 1 at the free column, 0 at the other free columns, and at each pivot
  * column the negated entry of the reduced form, in `0 … p−1`.
  */
-function modularNullSpaceBasis(
+export function modularNullSpaceBasis(
   reduced: bigint[][],
   pivotCols: number[],
   p: bigint

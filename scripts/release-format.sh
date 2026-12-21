@@ -3,7 +3,7 @@
 # Usage: bash scripts/release-format.sh
 #
 # Formats the source with Prettier (`npm run format`) and commits the files
-# that Prettier changed, as one commit "Format the source with Prettier".
+# that Prettier changed, as one commit "chore format".
 # The release checks (scripts/release-checks.sh) run this script first, so
 # that a release does not stop because a file is not formatted. No commit
 # hook formats the source, so commits between releases can hold unformatted

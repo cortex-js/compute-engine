@@ -679,10 +679,15 @@ export function sortOperands(
   // patterns are boxed), the orderings apply. The scope lookup is done only
   // in an engine where a non-commutative definition of `Add` or `Multiply`
   // was made (`mayHaveOrderedArithmetic()`), because this function runs on
-  // every canonical sum and product.
+  // every canonical sum and product. A call bound to another definition of
+  // the name (`ce._qualifiedHead`, set by `boxModuleCall()` for `V::Add(…)`,
+  // or `ce._callBoundTo()`) reads that definition, not the one of the name in
+  // the current scope.
+  const head = ce._qualifiedHead;
+  const bound = head?.name === operator ? head.definition : undefined;
   if (operator === 'Add' || operator === 'Multiply') {
-    if (mayHaveOrderedArithmetic(ce)) {
-      const def = ce.lookupDefinition(operator);
+    if (bound !== undefined || mayHaveOrderedArithmetic(ce)) {
+      const def = bound ?? ce.lookupDefinition(operator);
       if (def && isOperatorDef(def) && !def.operator.commutative) return xs;
     }
     if (operator === 'Add') return sortAddTerms(xs);
@@ -691,7 +696,7 @@ export function sortOperands(
     return sortProductOperands(xs);
   }
 
-  const def = ce.lookupDefinition(operator);
+  const def = bound ?? ce.lookupDefinition(operator);
   if (!def || !isOperatorDef(def)) return xs;
 
   const isCommutative = def.operator.commutative;

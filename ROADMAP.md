@@ -1142,8 +1142,10 @@ functions of the Epsil application programs, 0.2% of the interpreter time
 `ef76bd3f54ee880008ec11e2fc9712f9c02bdbe4`).
 
 These decline on every target: a range or a list that reads an earlier index
-(`[i * j for i in 1..n, j in i + 1..n]`; `sparse-matrices/toCOO` and `kron`,
-`number-theory/reducedForms`), a condition after a generator that is not the
+(`sparse-matrices/toCOO` and `kron`, `number-theory/reducedForms`), except a
+range of the final generator, or its row `A[i]` in
+`i in 1..length(A), (v, _) in A[i]`, on JavaScript outside the interval mode
+(`[i * j for i in 1..n, j in i + 1..n]` compiles there), a condition after a generator that is not the
 last one, and a pattern in one of several generators
 (`for (v, d) in pairs, i in 1..n`; `sparse-matrices/diags`).
 

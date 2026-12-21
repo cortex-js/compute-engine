@@ -1,9 +1,13 @@
-import { elements } from './machine-lists.js';
+import {
+  elements as ordinaryElements,
+  characterElements,
+} from './machine-lists.js';
 import { createSysRuntime } from '../compute-engine/compilation/javascript-runtime.js';
 
 /** One dynamic seed stack per invocation. The JavaScript target owns the
  * draw order, count limits and restoration of the previous frame on exit. */
-export function machineRandom() {
+export function machineRandom(distinguishCharacters = false) {
+  const elements = distinguishCharacters ? characterElements : ordinaryElements;
   const sys = createSysRuntime();
 
   function domain(value: unknown) {

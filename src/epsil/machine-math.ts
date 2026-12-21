@@ -1,5 +1,6 @@
-import { list, thread, tuple } from './machine-lists.js';
-import type { ComputeEngine } from '../compute-engine.js';
+import { Complex } from 'complex.js';
+import { isTuple, list, thread, tuple } from './machine-lists.js';
+import type { ComputeEngine, Expression } from '../compute-engine.js';
 import {
   sliceProgram,
   tables,
@@ -13,9 +14,9 @@ import {
 } from '../compute-engine/compilation/javascript-runtime.js';
 
 type Operation = (...args: unknown[]) => unknown;
-type VectorOrMatrix = number[] | number[][];
+type Scalar = number | Complex;
+type VectorOrMatrix = Scalar[] | Scalar[][];
 type MatrixProduct = (a: VectorOrMatrix, b: VectorOrMatrix) => unknown;
-type Point = number[] & { _tuple: true };
 
 const UNARY = [
   'Negate',
@@ -31,12 +32,14 @@ const UNARY = [
   'Tan',
   'Arccos',
   'Arcsin',
+  'Arsinh',
   'Arctan',
   'Sinh',
   'Cosh',
   'Tanh',
   'Exp',
   'Ln',
+  'Log2',
   'Log',
   'GammaLn',
   'Erfc',
@@ -56,16 +59,16 @@ const BINARY = [
   'Arctan2',
 ];
 
-function point(x: unknown): x is Point {
-  return Array.isArray(x) && '_tuple' in x && x._tuple === true;
-}
-
 function number(x: unknown): x is number {
   return typeof x === 'number';
 }
 
-function matrix(x: unknown[]): x is number[][] {
-  return list(x[0]) && x.every((row) => list(row) && row.every(number));
+function numeric(x: unknown): x is Scalar {
+  return number(x) || x instanceof Complex;
+}
+
+function matrix(x: unknown[]): x is Scalar[][] {
+  return list(x[0]) && x.every((row) => list(row) && row.every(numeric));
 }
 
 /** A point is one element. A list of points threads over its elements. */
@@ -80,15 +83,47 @@ function broadcast(head: string, scalar: Operation, product?: MatrixProduct) {
       if (head === 'Multiply' && (matrix(a) || matrix(b))) {
         if (
           !product ||
-          !(matrix(a) || a.every(number)) ||
-          !(matrix(b) || b.every(number))
+          !(matrix(a) || a.every(numeric)) ||
+          !(matrix(b) || b.every(numeric))
         )
           throw new TypeError('Expected a matrix product.');
         return product(a, b);
       }
     }
     if (list(a) || list(b)) return thread(apply, a, b);
-    if (point(a) && a.every(number)) {
+    if (
+      (a instanceof Complex || number(a)) &&
+      (b instanceof Complex || number(b) || b === undefined)
+    ) {
+      const z = new Complex(a);
+      let value: Complex;
+      switch (head) {
+        case 'Abs':
+          return z.abs();
+        case 'Negate':
+          value = z.neg();
+          break;
+        case 'Exp':
+          value = z.exp();
+          break;
+        case 'Add':
+          value = z.add(b!);
+          break;
+        case 'Subtract':
+          value = z.sub(b!);
+          break;
+        case 'Multiply':
+          value = z.mul(b!);
+          break;
+        case 'Divide':
+          value = z.div(b!);
+          break;
+        default:
+          throw new TypeError('Unsupported complex operation ' + head);
+      }
+      return value.im === 0 ? value.re : value;
+    }
+    if (isTuple(a) && a.every(number)) {
       if (head === 'Abs') return Math.hypot(...a);
       if (
         head === 'Negate' ||
@@ -97,23 +132,61 @@ function broadcast(head: string, scalar: Operation, product?: MatrixProduct) {
         return tuple(...a.map((x) => scalar(x, b)));
       if (
         (head === 'Add' || head === 'Subtract') &&
-        point(b) &&
+        isTuple(b) &&
         b.every(number) &&
         a.length === b.length
       )
         return tuple(...a.map((x, i) => scalar(x, b[i])));
     }
-    if (head === 'Multiply' && number(a) && point(b)) return apply(b, a);
+    if (head === 'Multiply' && number(a) && isTuple(b)) return apply(b, a);
     throw new TypeError(`Unsupported operands for ${head}.`);
   }
   return apply;
+}
+
+export function scalarArities(head: string): readonly number[] {
+  if (head === 'Log') return [1, 2];
+  return UNARY.includes(head) ? [1] : [2];
+}
+
+export const mathHeads = new Set([...UNARY, ...BINARY]);
+
+/** Both structured slices and broadcast kernels must be closed over
+ * their scalar inputs. No callbacks or hidden host dependencies. */
+export function scalarCode(expr: Expression, vars: Record<string, string>) {
+  const options: SliceOptions = {
+    target: 'javascript',
+    constantFold: false,
+    vars,
+  };
+  const ir = sliceProgram(expr, options);
+  const entry = entryOf(ir);
+  const [output] = entry.results;
+  if (
+    entry.results.length !== 1 ||
+    output.shape.length ||
+    !['real', 'integer'].includes(output.lane) ||
+    ir.hosts?.length
+  )
+    return undefined;
+  const { rows, syntax } = tables(options, ir);
+  return printJavaScript(
+    ir,
+    rows,
+    undefined,
+    syntax,
+    undefined,
+    undefined,
+    true
+  );
 }
 
 /** Prepare scalar kernels on a fresh machine engine before user declarations.
  * Only the generated functions and numerical runtime survive preparation. */
 export function machineMath(
   ce: ComputeEngine,
-  matrixProduct?: MatrixProduct
+  matrixProduct?: MatrixProduct,
+  required?: ReadonlySet<string>
 ): Record<string, Operation> {
   const sys = createSysRuntime();
   const result: Record<string, Operation> = Object.create(null);
@@ -126,32 +199,18 @@ export function machineMath(
       [2, BINARY],
     ] as const) {
       const params = names.slice(0, arity);
-      const options: SliceOptions = {
-        target: 'javascript',
-        constantFold: false,
-        vars: Object.fromEntries(params.map((name) => [name, name])),
-      };
+      const vars = Object.fromEntries(params.map((name) => [name, name]));
       for (const head of heads) {
-        const ir = sliceProgram(ce.box([head, ...params]), options);
-        const entry = entryOf(ir);
-        const [output] = entry.results;
         if (
-          entry.results.length !== 1 ||
-          output.shape.length ||
-          !['real', 'integer'].includes(output.lane) ||
-          ir.hosts?.length
+          required &&
+          !required.has(head) &&
+          !required.has(head + '/' + arity)
         )
+          continue;
+        const printed = scalarCode(ce.box([head, ...params]), vars);
+        if (!printed)
           throw new TypeError(`Expected a scalar kernel for ${head}.`);
-        const { rows, syntax } = tables(options, ir);
-        const { code, preambleOnce } = printJavaScript(
-          ir,
-          rows,
-          undefined,
-          syntax,
-          undefined,
-          undefined,
-          true
-        );
+        const { code, preambleOnce } = printed;
         const scalar = twoStageRunner(
           sys,
           preambleOnce,

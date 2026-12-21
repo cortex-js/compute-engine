@@ -794,8 +794,12 @@ function lowerWide(
       }
       // A private store orders the call that contains it. A lazy reader
       // can require the original, purely functional update instead.
-      if (ownership.enabled && ownership.used && error instanceof Decline &&
-          !(error instanceof WidenList)) {
+      if (
+        ownership.enabled &&
+        ownership.used &&
+        error instanceof Decline &&
+        !(error instanceof WidenList)
+      ) {
         ownership.enabled = false;
         first = undefined;
         continue;
@@ -5781,7 +5785,10 @@ function lowerOnce(
       if (local?.rows?.owned && !isFunction(e.op2, 'Range')) {
         const i = scalar(e.op2);
         const j = scalar(e.ops[2]);
-        if (!isSubLane(type(i).lane, 'real') || !isSubLane(type(j).lane, 'real'))
+        if (
+          !isSubLane(type(i).lane, 'real') ||
+          !isSubLane(type(j).lane, 'real')
+        )
           decline(e, 'a nonnumeric matrix index');
         const lane = local.rows.lane;
         return b.op(
@@ -5803,19 +5810,32 @@ function lowerOnce(
         // an empty list (#638), while an absent cell gives NaN.
         const [, rows, columns] = e.ops;
         if (
-          isFunction(rows, 'Range') && isLibrary(rows) &&
-          isFunction(columns, 'Range') && isLibrary(columns)
+          isFunction(rows, 'Range') &&
+          isLibrary(rows) &&
+          isFunction(columns, 'Range') &&
+          isLibrary(columns)
         ) {
           const r = lists.source(rows);
           const c = lists.source(columns);
-          return lists.over(e, r, '', (i) => {
-            const k = b.op('rows.row', [g, i], scalarType('integer'));
-            const zero = b.constant(0, 'integer');
-            const length = branch(
-              e, apply(e, 'Less', [k, zero]), () => zero, () => c.length, true
-            )!;
-            return lists.built(e, length, (j) => cellAt(g, lane, i, c.at(j)));
-          }, false, e);
+          return lists.over(
+            e,
+            r,
+            '',
+            (i) => {
+              const k = b.op('rows.row', [g, i], scalarType('integer'));
+              const zero = b.constant(0, 'integer');
+              const length = branch(
+                e,
+                apply(e, 'Less', [k, zero]),
+                () => zero,
+                () => c.length,
+                true
+              )!;
+              return lists.built(e, length, (j) => cellAt(g, lane, i, c.at(j)));
+            },
+            false,
+            e
+          );
         }
         const i = value(e.ops[1])!;
         const j = value(e.ops[2])!;
@@ -11131,8 +11151,11 @@ function lowerOnce(
         // real lane where a write of reals widens it (`WidenList`, CE-1736).
         const elements = lane === 'rows' ? rowsElements.get(v) : undefined;
         const owned =
-          javascript && ownership.enabled && elements !== undefined &&
-          !isSymbol(constant, 'True') && ownsRows(scope, n);
+          javascript &&
+          ownership.enabled &&
+          elements !== undefined &&
+          !isSymbol(constant, 'True') &&
+          ownsRows(scope, n);
         if (owned) {
           ownership.used = true;
           result = copyRows(v, wide.has(s) ? 'real' : elements);
@@ -12122,7 +12145,8 @@ function lowerOnce(
           // The body can permute rows and write cells. Recover the input
           // width only when every path preserves it, including zero trips.
           const end = body.yields[i];
-          if (rowWidths.has(v) && !rowWidths.has(end)) throw new UnprovedWidth();
+          if (rowWidths.has(v) && !rowWidths.has(end))
+            throw new UnprovedWidth();
           if ((rowOrigins.get(end) ?? end) === v)
             preserveRows(init[i], outs[i]);
         }

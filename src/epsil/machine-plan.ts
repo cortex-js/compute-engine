@@ -1,0 +1,808 @@
+import { mathHeads, scalarArities } from './machine-math.js';
+import { tensors } from './machine-tensors.js';
+import type { Expression } from '../compute-engine.js';
+import {
+  isDictionary,
+  isFunction,
+  isNumber,
+  isSymbol,
+} from '../compute-engine/boxed-expression/type-guards.js';
+import { isMatrixTyped } from '../compute-engine/boxed-expression/arithmetic-power.js';
+import { isCollectionShaped } from '../compute-engine/collection-utils.js';
+import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
+import type { MathJsonExpression as Node } from '../math-json/types.js';
+import {
+  machineValue,
+  operands,
+  operator,
+  stringValue,
+  symbol,
+} from '../math-json/utils.js';
+import type { EpsilProgramSites } from './program-sites.js';
+import { UnsupportedProgram } from './machine-patterns.js';
+
+// Type tests and protocol dispatch share a closed set of machine predicates.
+const tests = new Map(
+  Object.entries({
+    'integer': 'isInteger',
+    'number': 'isNumber',
+    'record': 'isRecord',
+    'string': 'isString',
+    'character': 'isCharacter',
+    'error': 'IsError',
+    '!error': 'IsError',
+    '!missing': 'IsMissing',
+  })
+);
+function predicate(type: string, site: Node) {
+  const name = tests.get(type);
+  if (!name)
+    throw new UnsupportedProgram(
+      site,
+      'Cannot distinguish this type at machine precision.'
+    );
+  return { name, negate: type.startsWith('!') };
+}
+
+// Epsil accepts overloads that the standalone runtime cannot implement.
+// Describe the target here, including defaults and variadic families.
+const signatures = new Map<string, readonly [number, number]>();
+function accepts(min: number, max: number, names: string) {
+  for (const name of names.trim().split(/\s+/))
+    signatures.set(name, [min, max]);
+}
+accepts(
+  1,
+  1,
+  `ListFrom Length Rest Most Reverse Utf8 UnicodeScalars Characters
+  ToUpperCase ToLowerCase Tally IdentityMatrix Eigenvalues GraphemeClusters
+  BitCount BitLength NthPrime ChiSquareDistribution _ScalarIndex DictionaryFrom
+  Keys Values AssertPresent RuntimeError IsError Timing QuantityMagnitude
+  Shape Trace Det Determinant Inverse ConjugateTranspose Re Simplify Conjugate Real Sinc Zeros N IsTrue IsMissing Not Counts SetFrom
+  PowerSet BellNumber Subfactorial Boole IsSatisfiable IsTautology TruthTable
+  Tail PrimeImplicants PrimeImplicates MinimalDNF MinimalCNF ToCNF ToDNF Sum
+  Product Transpose Norm PopulationVariance ArgMax RandomShuffle`
+);
+accepts(
+  2,
+  2,
+  `Swap Take Drop DeleteAt Repeat IndexWhere Find MinBy Filter
+  DropWhile StartsWith StringCompare IsMatch StringMatch StringMatchAll
+  StringRepeat DecimalString RowReduce Kernel BitShiftLeft BitShiftRight
+  BitGet ModularInverse NotElement BinCounts CDF GroupBy CountIf Contains
+  ContainsSequence UnitConvert Element BesselI Equal NotEqual Less Greater
+  LessEqual GreaterEqual IndexOf Intersection SetMinus Complement
+  SymmetricDifference SubsetEqual Subset Combinations KroneckerDelta Implies
+  Equivalent MatrixMultiply Dot Cross LinearSolve RandomChoice`
+);
+accepts(3, 3, '_IndexSpan Fold BitRotateLeft BitRotateRight');
+accepts(0, 1, 'Random');
+accepts(
+  1,
+  2,
+  `ArrayFrom First Last Ordering All Any ArgMin RotateLeft Sort
+  StringSplit Trim NumberFrom Unique MatrixRank Permutations Flatten DigitsFrom
+  StringJoin RegExp StringFrom ZeroMatrix FromDigits Count`
+);
+accepts(1, 3, 'IntegerString IntegerDigits Range');
+accepts(2, 3, 'Slice Partition PadStart PadEnd Reduce Scan');
+accepts(3, 4, 'StringReplace');
+accepts(0, Infinity, 'Tuple Join String Set Union Xor Nand Nor Max Min');
+accepts(
+  1,
+  Infinity,
+  'By Map Zip BitXor BitOr BitAnd Mean CartesianProduct ErrorCode Symbol'
+);
+accepts(2, Infinity, 'At');
+accepts(3, Infinity, 'ReplaceAt');
+
+function verifySignature(node: Node, name: string, arity: number | 'dynamic') {
+  if (mathHeads.has(name)) {
+    if (arity !== 'dynamic' && scalarArities(name).includes(arity)) return;
+  } else {
+    const bounds = signatures.get(name);
+    if (
+      bounds &&
+      (arity === 'dynamic'
+        ? bounds[0] === 0 && bounds[1] === Infinity
+        : arity >= bounds[0] && arity <= bounds[1])
+    )
+      return;
+  }
+  throw new UnsupportedProgram(
+    node,
+    'Unsupported machine signature for ' + name + '.'
+  );
+}
+
+export const relations = new Map([
+  ['Less', '<'],
+  ['LessEqual', '<='],
+  ['Greater', '>'],
+  ['GreaterEqual', '>='],
+  ['Equal', '==='],
+  ['NotEqual', '!=='],
+]);
+
+type Sites = {
+  stableReads: Set<Node>;
+  checked: Map<Node, Expression>;
+  scalar: Set<Node>;
+  evaluation: Map<Node, 'forward' | 'reverse'>;
+  products: Set<Node>;
+  origins: Map<readonly number[], Node>;
+};
+
+// Inspect types before erasure. A scalar short circuit would lose the
+// shape of an operand that it skips, and can skip effects of a vector If.
+function checkOperation(node: Expression, statement: Node, sites: Sites): void {
+  if (isDictionary(node)) {
+    for (const value of node.values) checkOperation(value, statement, sites);
+    return;
+  }
+  if (!isFunction(node)) return;
+  if (node.isCanonical) {
+    const raw = node.sourceOffsets && sites.origins.get(node.sourceOffsets);
+    if (raw && operator(raw) === node.operator) sites.checked.set(raw, node);
+    const relation = relations.has(node.operator);
+    if (
+      (relation || node.operator === 'Add' || node.operator === 'Multiply') &&
+      isLibraryOperator(node)
+    ) {
+      // Boxing forwards the metadata object of a surviving occurrence.
+      // Equal coordinates on two synthetic nodes do not imply identity.
+      if (
+        raw &&
+        relation &&
+        node.nops === 2 &&
+        node.ops.every((x) => x.type.matches('real'))
+      )
+        sites.scalar.add(raw);
+      if (!node.isPure && !raw) {
+        // Canonicalization can synthesize a product inside a quotient.
+        // Its order is immaterial only when at most one operand remains
+        // after excluding constants and immutable scalar reads.
+        const evaluations = node.ops.filter((x) => {
+          if (isNumber(x)) return false;
+          const source = x.sourceOffsets && sites.origins.get(x.sourceOffsets);
+          return !source || !isSymbol(x) || !sites.stableReads.has(source);
+        });
+        if (evaluations.length > 1)
+          throw new UnsupportedProgram(statement, 'Missing operand origins.');
+      }
+      if (!node.isPure && raw) {
+        const args = operands(raw);
+        const ordered = node.ops.map(
+          (x) => x.sourceOffsets && sites.origins.get(x.sourceOffsets)
+        );
+        if (
+          args.length === 2 &&
+          ordered.length === 2 &&
+          ordered[0] === args[1] &&
+          ordered[1] === args[0]
+        ) {
+          sites.evaluation.set(raw, 'reverse');
+        } else {
+          const leaves: Node[] = [];
+          function flatten(n: Node) {
+            if (
+              operator(n) === node.operator ||
+              (node.operator === 'Add' && operator(n) === 'Subtract')
+            )
+              operands(n).forEach(flatten);
+            else leaves.push(n);
+          }
+          args.forEach(flatten);
+          // A literal may lose its origin during boxing. Never drop an
+          // unknown computation from either side of the correspondence.
+          const original = leaves.filter((n) => operator(n) || symbol(n));
+          const checked = ordered.filter(
+            (n, i) =>
+              !isNumber(node.ops[i]) &&
+              (n === undefined || operator(n) || symbol(n))
+          );
+          if (
+            original.length !== checked.length ||
+            original.some((n, i) => checked[i] !== n)
+          )
+            throw new UnsupportedProgram(
+              raw,
+              'Cannot prove operand evaluation order.'
+            );
+          sites.evaluation.set(raw, 'forward');
+        }
+      }
+    }
+    switch (node.operator) {
+      case 'If':
+      case 'And':
+      case 'Or': {
+        const conditions = node.operator === 'If' ? [node.op1] : node.ops;
+        if (!isLibraryOperator(node)) break;
+        for (const test of conditions) {
+          if (isCollectionShaped(test))
+            throw new UnsupportedProgram(
+              statement,
+              'Cannot select branches with a list condition.'
+            );
+        }
+        break;
+      }
+      case 'MatrixPower':
+      case 'Multiply':
+        if (!isLibraryOperator(node)) break;
+        if (node.operator === 'MatrixPower')
+          throw new UnsupportedProgram(
+            statement,
+            'Cannot lower matrix powers.'
+          );
+        if (
+          node.ops.filter(isCollectionShaped).length > 1 &&
+          node.ops.some((x) => isMatrixTyped(x) || x.type.matches('list<list>'))
+        ) {
+          // Only dynamic products with a surviving source operation can
+          // use the rank-dispatched kernels. Leave literal folding alone.
+          if (
+            !raw ||
+            operator(raw) !== 'Multiply' ||
+            operands(raw).length !== 2 ||
+            operands(raw).every((n) => operator(n) === 'List')
+          )
+            throw new UnsupportedProgram(
+              statement,
+              'Cannot identify a dynamic matrix product.'
+            );
+          sites.products.add(raw);
+        }
+        break;
+    }
+  }
+  for (const child of node.ops) checkOperation(child, statement, sites);
+}
+
+export function verifyMachinePlan(
+  resolution: EpsilProgramSites,
+  tree: Node,
+  program: Expression,
+  order: readonly number[]
+) {
+  const raw = operands(tree);
+  if (
+    !isFunction(program, 'Program') ||
+    !program.isValid ||
+    order.length !== raw.length
+  )
+    throw new UnsupportedProgram(tree);
+  if (
+    program.nops !== raw.length ||
+    new Set(order).size !== raw.length ||
+    order.some((i) => !Number.isInteger(i) || i < 0 || i >= raw.length)
+  )
+    throw new UnsupportedProgram(tree, 'Invalid statement order.');
+  const statements = order.map((i) => raw[i]);
+  const fail = (node: Node, reason?: string): never => {
+    throw new UnsupportedProgram(node, reason);
+  };
+  const types = statements.filter((s) =>
+    ['DeclareType', 'DeclareSumType'].includes(operator(s))
+  );
+
+  const layouts = new Map<string, { fields: string[]; kind: string }>();
+  for (const t of types) {
+    const [name, ...metadata] = operands(t);
+    const cases = metadata.filter((c) => operator(c) !== 'Dictionary');
+    const variant = operator(t) === 'DeclareSumType';
+    const tags = variant
+      ? cases.map((c) => stringValue(operands(c)[0]) || fail(c))
+      : [symbol(name) || fail(name)];
+    for (const tag of tags) {
+      const type = program.engine._typeResolver.resolve(tag);
+      if (type?.alias && !variant) continue;
+      const def = type?.def;
+      let fields: string[] = [];
+      if (typeof def === 'object' && def.kind === 'tuple')
+        fields = def.elements.map((e) => e.name || fail(t));
+      else if (
+        typeof def === 'object' &&
+        (def.kind === 'record' || def.kind === 'object')
+      )
+        fields = Object.keys(def.elements);
+      else if (
+        !variant ||
+        stringValue(operands(cases[tags.indexOf(tag)])[1]) !== 'nothing'
+      )
+        fail(t, 'Cannot resolve layout of ' + tag);
+      const kind = variant
+        ? 'variant'
+        : typeof def === 'object'
+          ? def.kind
+          : fail(t);
+      layouts.set(tag, { fields, kind });
+    }
+  }
+  // Each method keeps the original function node. Its captures and
+  // argument identities are checked by the same walk as named functions.
+  const methods = new Map<string, Map<string, Node>>();
+  for (const statement of statements) {
+    if (operator(statement) !== 'DeclareConformance') continue;
+    const [target, , members, ...rest] = operands(statement);
+    const receiver = stringValue(target);
+    if (!receiver || rest.length || operator(members) !== 'Dictionary')
+      throw new UnsupportedProgram(statement);
+    for (const pair of operands(members)) {
+      const [key, fn] = operands(pair);
+      const name = symbol(key);
+      if (!name || operator(fn) !== 'Function' || operands(fn).length < 2)
+        throw new UnsupportedProgram(pair);
+      const cases = methods.get(name) ?? new Map<string, Node>();
+      if (cases.has(receiver)) throw new UnsupportedProgram(pair);
+      cases.set(receiver, fn);
+      methods.set(name, cases);
+    }
+  }
+  const sites: Sites = {
+    stableReads: new Set(),
+    checked: new Map(),
+    scalar: new Set(),
+    evaluation: new Map(),
+    products: new Set(),
+    origins: new Map(),
+  };
+  const occurrences = new Map(resolution.sites.map((s) => [s.start, s]));
+  const bindings = resolution.bindings.map((binding, index) => ({
+    ...binding,
+    index,
+    owner: tree,
+    mutable: false,
+    storage:
+      binding.kind === 'external'
+        ? 'real'
+        : binding.form === 'function'
+          ? 'procedure'
+          : 'value',
+  }));
+  const parents = new Map<Node, Node>();
+  const references = new Map<Node, number>();
+  const captures = new Map<Node, Set<number>>();
+  const required = new Set<string>();
+  const tensorOps = new Set<string>();
+  const services = new Map<string, { index: number; first: Node }>();
+  const calls = new Map<
+    Node,
+    {
+      name: string;
+      signature:
+        NonNullable<Expression['operatorDefinition']>['signature'] | undefined;
+      arity: number | 'dynamic';
+      failure: 'value-or-throw' | 'throw';
+    }
+  >();
+  const logs: [number, number][] = [];
+  const logSites = new Map<Node, number>();
+  const uses: [Node, number][] = [];
+  const propositions = new Set<number>();
+  const analyzers = new Set([
+    'IsTautology',
+    'IsSatisfiable',
+    'TruthTable',
+    'ToCNF',
+    'ToDNF',
+    'MinimalDNF',
+    'MinimalCNF',
+    'PrimeImplicants',
+    'PrimeImplicates',
+  ]);
+  const connectives = new Set([
+    'And',
+    'Or',
+    'Not',
+    'Implies',
+    'Equivalent',
+    'Xor',
+    'Nand',
+    'Nor',
+    ...analyzers,
+  ]);
+  let symbolic = false;
+  const predicates = new Map<
+    Node,
+    { name: string; negate: boolean; tag?: string }
+  >();
+  function selectPredicate(site: Node, type: string) {
+    predicates.set(
+      site,
+      layouts.has(type)
+        ? { name: 'tag', tag: type, negate: false }
+        : predicate(type, site)
+    );
+  }
+  for (const cases of methods.values()) {
+    if (cases.has('number') && cases.has('integer'))
+      fail(tree, 'Ambiguous numeric receivers.');
+    for (const [type, body] of cases) selectPredicate(body, type);
+  }
+  let distinguishCharacters =
+    methods.size > 0 &&
+    [...methods.values()].some(
+      (cases) => cases.has('string') || cases.has('character')
+    );
+  function visit(n: Node, owner: Node) {
+    const range =
+      typeof n === 'object' && 'sourceOffsets' in n && n.sourceOffsets;
+    const head = operator(n);
+    if (range) {
+      if (head) sites.origins.set(range, n);
+      else if (!sites.origins.has(range)) sites.origins.set(range, n);
+      const spelling = symbol(n);
+      // A sequence pattern includes the ellipsis in the node but the
+      // resolver records the occurrence of the identifier alone.
+      const site =
+        occurrences.get(range[0]) ??
+        (spelling?.startsWith('___')
+          ? occurrences.get(range[1] - spelling.length + 3)
+          : undefined);
+      if (site && site.role !== 'reference') {
+        const binding = bindings[site.binding];
+        const name = head || symbol(n);
+        if (
+          binding &&
+          (name === binding.name ||
+            (binding.form === 'pattern' &&
+              name?.replace(/^_+/, '') === binding.name))
+        ) {
+          references.set(n, binding.index);
+          if (site.role === 'definition') binding.owner = owner;
+          else {
+            if (site.role === 'write' || site.role === 'read-write')
+              binding.mutable = true;
+            uses.push([owner, binding.index]);
+          }
+        }
+      }
+    }
+    if (head === 'MatchesType') {
+      const type = operands(n)[1];
+      const name =
+        operator(type) === 'TypeFrom' && stringValue(operands(type)[0]);
+      if (!name) throw new UnsupportedProgram(n);
+      if (name === 'string' || name === 'character')
+        distinguishCharacters = true;
+      selectPredicate(n, name);
+    }
+    if (head === 'Print' && key(n, head) === head) registerLog(n);
+    if (head === 'Function') {
+      owner = n;
+      captures.set(owner, new Set());
+    }
+    for (const child of operands(n)) {
+      parents.set(child, n);
+      visit(child, owner);
+    }
+    if (connectives.has(head)) {
+      for (const child of operands(n)) {
+        const index = references.get(child);
+        if (
+          index !== undefined &&
+          symbol(child) &&
+          bindings[index].kind === 'unresolved'
+        )
+          propositions.add(index);
+      }
+    }
+    if (head === 'Symbol' || analyzers.has(head)) symbolic = true;
+    if (
+      ['ForAll', 'Exists', 'ExistsUnique', 'NotForAll', 'NotExists'].includes(
+        head
+      )
+    ) {
+      // The resolver groups a finite quantifier parameter with its reads,
+      // including the occurrence introducing it in the domain clause.
+      const clause = operands(n)[0];
+      if (operator(clause) === 'Element') {
+        const index = references.get(operands(clause)[0]);
+        if (index !== undefined && bindings[index].form === 'parameter')
+          bindings[index].owner = owner;
+      }
+    }
+  }
+  visit(tree, tree);
+  const erased = new Map<Node, Node>();
+  for (const fn of captures.keys()) {
+    // A composition of unary/scalar pointwise operations already
+    // threads through lists. Exclude effects, reductions and products
+    // where two list operands might select matrix multiplication.
+    let usesArgument = false;
+    function pointwise(x: Node, param: Node): boolean {
+      if (!operator(x)) {
+        if (machineValue(x) !== null) return true;
+        if (
+          !references.has(param) ||
+          references.get(param) !== references.get(x)
+        )
+          return false;
+        usesArgument = true;
+        return true;
+      }
+      const op = operator(x);
+      if (op === 'Block' && operands(x).length === 1)
+        return pointwise(operands(x)[0], param);
+      return (
+        mathHeads.has(op) &&
+        key(x, op) === op &&
+        op !== 'Multiply' &&
+        op !== 'Power' &&
+        operands(x).every((child) => pointwise(child, param))
+      );
+    }
+    const [body, ...parameters] = operands(fn);
+    for (const param of parameters) {
+      if (operator(param) !== 'Typed') continue;
+      const [target, type] = operands(param);
+      const annotation = stringValue(type);
+      if (annotation?.includes('broadcastable')) {
+        if (
+          parameters.length !== 1 ||
+          annotation !== 'broadcastable<real>' ||
+          !pointwise(body, target) ||
+          !usesArgument
+        )
+          fail(param, 'Cannot erase this broadcast annotation.');
+        erased.set(param, target);
+      }
+      const index = references.get(target);
+      if (
+        index !== undefined &&
+        bindings[index].form === 'parameter' &&
+        (annotation === 'real' || annotation === 'integer')
+      )
+        bindings[index].storage = 'real';
+    }
+  }
+  for (const [owner, index] of uses) {
+    const b = bindings[index];
+    if (owner !== b.owner && b.kind !== 'library' && b.kind !== 'unresolved')
+      captures.get(owner)?.add(index);
+  }
+  for (const [read, index] of references) {
+    const b = bindings[index];
+    if (symbol(read) && b.storage === 'real' && !b.mutable)
+      sites.stableReads.add(read);
+  }
+  // Follow result positions through direct calls before erasure. A
+  // handled error (for example under IsError) is an ordinary operand.
+  const bodies = new Map<number, Node>();
+  const parameters = new Map<number, Node[]>();
+  for (const statement of statements) {
+    if (operator(statement) !== 'DefineFunction') continue;
+    const [name, fn] = operands(statement);
+    const index = references.get(name);
+    if (index !== undefined) {
+      bodies.set(index, operands(fn)[0]);
+      parameters.set(index, operands(fn).slice(1));
+    }
+  }
+  function mayReturnError(n: Node, seen = new Set<number>()): boolean {
+    const head = operator(n);
+    const args = operands(n);
+    switch (head) {
+      case 'RuntimeError':
+      case 'NumberFrom':
+        return true;
+      case 'Block':
+        return !!args.length && mayReturnError(args.at(-1)!, seen);
+      case 'Typed':
+        return mayReturnError(args[0], seen);
+      case 'If':
+        return args.slice(1).some((x) => mayReturnError(x, seen));
+    }
+    const index = references.get(n);
+    if (!head || index === undefined || seen.has(index)) return false;
+    const body = bodies.get(index);
+    return !!body && mayReturnError(body, seen.add(index));
+  }
+  for (const [i, node] of program.ops.entries()) {
+    // A top-level write reports an error in its value even though the
+    // statement itself returns Nothing. NumberFrom can fail dynamically.
+    let value = node;
+    if (isFunction(node, 'Declare')) {
+      const attrs = node.ops.at(-1);
+      if (isDictionary(attrs)) value = attrs.get('value') ?? node;
+    } else if (isFunction(node, 'Assign')) value = node.op2;
+    if (
+      value.type.type === 'never' ||
+      isLibraryOperator(value, 'NumberFrom') ||
+      mayReturnError(statements[i])
+    )
+      throw new UnsupportedProgram(
+        statements[i],
+        'Cannot report an unhandled error.'
+      );
+    checkOperation(node, statements[i], sites);
+  }
+  // Membership in exact number sets cannot be recovered from a double.
+  // Retain checked literal lists only while their binding is immutable.
+  const rationals = new Map<number, boolean[]>();
+  for (const [i, raw] of statements.entries()) {
+    if (operator(raw) !== 'Declare') continue;
+    const index = references.get(operands(raw)[0]);
+    const stmt = program.ops[i];
+    if (
+      index === undefined ||
+      bindings[index].mutable ||
+      !isFunction(stmt, 'Declare')
+    )
+      continue;
+    const attrs = stmt.ops.at(-1);
+    const init = isDictionary(attrs) ? attrs.get('value') : undefined;
+    if (!init || !isFunction(init, 'List')) continue;
+    const flags = init.ops.map((x) =>
+      isNumber(x)
+        ? x.isRational
+        : isSymbol(x, 'Pi') || isSymbol(x, 'ExponentialE')
+          ? false
+          : undefined
+    );
+    if (flags.every((x) => x !== undefined)) rationals.set(index, flags);
+  }
+  // Only source binders have an ordinal. Implicit pipe arguments and
+  // parser-generated names remain lexical to their introducing construct.
+  function key(n: Node, name: string): number | string {
+    const index = references.get(n);
+    if (index === undefined) return name;
+    const b = bindings[index];
+    return b.name === name &&
+      (b.kind === 'program' || b.kind === 'local' || b.kind === 'external') &&
+      b.form !== 'type'
+      ? index
+      : name;
+  }
+  // A service passed as a value needs a known invocation shape. Follow
+  // a direct parameter only when every use is a call of the same arity.
+  function callbackArity(node: Node): number | 'dynamic' {
+    const parent = parents.get(node);
+    if (!parent) return 'dynamic';
+    const args = operands(parent);
+    const position = args.indexOf(node);
+    const op = operator(parent);
+    if (op === 'Pipe' && position === 1) return 1;
+    if (op === 'Tuple') {
+      const pipe = parents.get(parent);
+      if (pipe && operator(pipe) === 'Pipe' && operands(pipe)[1] === parent)
+        return 1;
+    }
+    if (typeof key(parent, op) === 'string') {
+      if (op === 'By') return 1;
+      if (
+        op === 'Map' &&
+        position === 0 &&
+        !args.some((x) => operator(x) === 'Spread')
+      )
+        return Math.max(1, args.length - 1);
+      return 'dynamic';
+    }
+    if (args.some((x) => operator(x) === 'Spread')) return 'dynamic';
+    const param = parameters.get(references.get(parent)!)?.[position];
+    if (!param || !symbol(param)) return 'dynamic';
+    const index = references.get(param);
+    if (index === undefined || bindings[index].mutable) return 'dynamic';
+    const counts = new Set<number>();
+    for (const [use, i] of references) {
+      if (i !== index || use === param) continue;
+      if (!operator(use) || operands(use).some((x) => operator(x) === 'Spread'))
+        return 'dynamic';
+      counts.add(operands(use).length);
+    }
+    return counts.size === 1 ? [...counts][0] : 'dynamic';
+  }
+
+  function callArity(node: Node): number | 'dynamic' {
+    if (!operator(node)) return callbackArity(node);
+    const args = operands(node);
+    return args.some((x) => operator(x) === 'Spread') ? 'dynamic' : args.length;
+  }
+
+  // Static services take machine values and return a machine value
+  // (including an Error for RuntimeError or NumberFrom). The checker
+  // has validated source calls. First-class references retain their
+  // callable signature. A throw propagates out of the invocation.
+  function service(node: Node, name: string) {
+    let slot = services.get(name);
+    if (!slot) {
+      slot = { index: services.size, first: node };
+      services.set(name, slot);
+    }
+    const arity = callArity(node);
+    verifySignature(node, name, arity);
+    if (mathHeads.has(name))
+      required.add(
+        name === 'Log' && arity !== 'dynamic' ? name + '/' + arity : name
+      );
+    if (tensors.has(name)) tensorOps.add(name);
+    if (name === 'Sum') required.add('Add');
+    if (name === 'Product') required.add('Multiply');
+    calls.set(node, {
+      name,
+      signature: sites.checked.get(node)?.operatorDefinition?.signature,
+      arity,
+      failure:
+        name === 'RuntimeError' || name === 'NumberFrom'
+          ? 'value-or-throw'
+          : 'throw',
+    });
+    return slot.index;
+  }
+
+  function link(implementations: object) {
+    return Array.from(services, ([name, { first }]) => {
+      const operation: unknown = Reflect.get(implementations, name);
+      if (
+        !Object.hasOwn(implementations, name) ||
+        typeof operation !== 'function'
+      )
+        throw new UnsupportedProgram(
+          first,
+          'Missing machine service `' + name + '`.'
+        );
+      return operation;
+    });
+  }
+
+  function registerLog(n: Node) {
+    let id = logSites.get(n);
+    if (id === undefined) {
+      const range =
+        typeof n === 'object' && 'sourceOffsets' in n && n.sourceOffsets;
+      if (!range) throw new UnsupportedProgram(n, 'Missing print location.');
+      id = logs.push(range) - 1;
+      logSites.set(n, id);
+    }
+    return id;
+  }
+  if (sites.products.size) tensorOps.add('MatrixMultiply');
+  return {
+    required,
+    tensorOps,
+    layouts,
+    erased,
+    verifyRandom: (node: Node, name: string) =>
+      verifySignature(node, name, callArity(node)),
+    predicates,
+    distinguishCharacters,
+    logSites,
+    propositions,
+    symbolic,
+    rationals,
+    statements,
+    methods,
+    sites,
+    key,
+    references,
+    bindings,
+    captures,
+    logs,
+    calls,
+    service,
+    link,
+  };
+}
+
+/** The only host service of a structured entry. Formatting runs before
+ * the call. A failure stops the invocation at the executing site. */
+export function linkMachineLog(
+  sites: readonly [number, number][],
+  log?: (line: string) => void
+) {
+  if (!sites.length) return undefined;
+  if (typeof log !== 'function') throw new TypeError('Expected a log service.');
+  return (site: number, line: string): void => {
+    try {
+      log(line);
+    } catch (cause) {
+      const message =
+        cause instanceof Error ? cause.message : 'Log service failed.';
+      throw Object.assign(new Error(message, { cause }), {
+        range: [...sites[site]],
+      });
+    }
+  };
+}

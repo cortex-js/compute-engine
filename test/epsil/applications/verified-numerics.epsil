@@ -555,9 +555,7 @@ checkEncloses("H30 enclosure", H30box, H30, 1e-13)
 // 0.1 is 3602879701896397/2^55, above 1/10).
 let tenth = N(enclosure(1 / 10))
 checkEncloses("1/10 enclosed", tenth, 1 / 10, 2e-17)
-// workaround (CE-3904): the natural `enclosureWidth(tenth) == 2^(-56)` is
-// false, though the difference of the two doubles is 2^-56 exactly.
-checkNear("one ulp", enclosureWidth(tenth), 2^(-56), 1e-30)
+check("one ulp", enclosureWidth(tenth), 2^(-56))
 checkEncloses("14/15 enclosed", N(enclosure(14 / 15)), 14 / 15, 2e-16)
 checkEncloses(
   "0.1 + 0.2 in doubles",

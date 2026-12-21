@@ -121,16 +121,18 @@ x[1] + y[1] + c[2]`,
     expect(entry.run({ offset: -1 })).toBeCloseTo(0.841344746068543, 12);
   });
 
-  test('Newton iteration and call compile together without host services', () => {
+  test.each([false, true])('Newton iteration and call compile together (structured %s)', (structured) => {
     const file = readFileSync(
       join(__dirname, 'applications/orbital-mechanics.epsil'),
       'utf8'
     );
     const definition = file.match(/^function keplerE\([^]*?^}/m)?.[0];
     if (!definition) throw Error('Expected the keplerE definition');
-    const result = compileEpsil(definition + '\nkeplerE(angle,ecc)', {
-      inputs: { angle: 'real', ecc: 'real' },
-    });
+    const source = definition + '\nkeplerE(angle,ecc)';
+    const inputs = { angle: 'real', ecc: 'real' } as const;
+    const result = structured
+      ? compileEpsil(source, { inputs, structured: true })
+      : compileEpsil(source, { inputs });
     if (result.kind !== 'compiled') throw Error(result.message);
     expect(result.program.services).toEqual([]);
     expect(result.program.code).toContain('Math.sin(');

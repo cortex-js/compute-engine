@@ -102,7 +102,10 @@ import {
 } from '../compute-engine/engine-protocols.js';
 import { isBinderVariable } from '../compute-engine/boxed-expression/binders.js';
 import { tuplePatternPlaces } from '../compute-engine/boxed-expression/tuple-pattern.js';
-import { functionLiteralBody } from '../compute-engine/boxed-expression/function-literal.js';
+import {
+  freeAnonymousSlots,
+  functionLiteralBody,
+} from '../compute-engine/boxed-expression/function-literal.js';
 import { userFunctionLiteral } from '../compute-engine/boxed-expression/utils.js';
 import {
   hasInferredType,
@@ -1566,7 +1569,7 @@ function canonicalizationDiagnostics(
     // contract that the body breaks, and the diagnostic made from each, with
     // the range of its statement. A refusal that only a write to a reported
     // constant causes is removed at the end, when every constant is
-    // registered (`refusedOnlyForConstants()`).
+    // registered (`refusedOnlyForConstantWrites()`).
     const effectRefusals = new Map<
       MathJsonExpression,
       { statement: ReturnType<ComputeEngine['box']>; contract: EffectContract }
@@ -1686,7 +1689,7 @@ function canonicalizationDiagnostics(
     diagnostics.push(...equationBodyDiagnostics(ast, source, bindings));
     diagnostics.push(...sameOfVariableDiagnostics(ce, ast, source, bindings));
     diagnostics.push(...pipedExpressionDiagnostics(ce, ast, source, bindings));
-    diagnostics.push(...interpolatedUnitStageDiagnostics(ast, source));
+    diagnostics.push(...interpolatedUnitStageDiagnostics(ce, ast, source));
     diagnostics.push(
       ...unusedBindingDiagnostics(ast, source, bindings, shadowed)
     );
@@ -3708,9 +3711,14 @@ function pipedExpressionDiagnostics(
  * `String`, whose value is a string and never a function. The stage is told
  * from a written call (`String(_)`, a `String` that the program binds) by
  * its source text: it starts with a double quote. The engine has no such
- * check: there the stage is a `String` call like any other.
+ * check: there the stage is a `String` call like any other. An
+ * interpolation that holds a free topic placeholder is a stage of the topic
+ * (`42 |> "value: {_}"` is `"value: 42"`), not a unit: it is not reported.
+ * The free placeholders are those of `freeAnonymousSlots()`, the rule of
+ * the `Pipe` stage, read on the stage boxed raw (no canonicalization).
  */
 function interpolatedUnitStageDiagnostics(
+  ce: ComputeEngine,
   ast: MathJsonExpression,
   source: string
 ): ParsingDiagnostic[] {
@@ -3722,7 +3730,8 @@ function interpolatedUnitStageDiagnostics(
       if (
         operator(args[1]) === 'String' &&
         range !== undefined &&
-        source[range[0]] === '"'
+        source[range[0]] === '"' &&
+        freeAnonymousSlots(ce.box(args[1], { form: 'raw' })).size === 0
       )
         found.push({
           severity: 'error',
@@ -6084,12 +6093,22 @@ function indexBoxedErrors(
 }
 
 /**
+ * The library functions named like a unit whose call on a quantity is
+ * meant: `q |> N` is the numeric approximation of `q`, not its conversion
+ * to newtons. The other such names (`min`, `second`, `lb`, `arcsec`,
+ * `degree`, `degrees`) have no meaning on a quantity, and keep the warning.
+ */
+const QUANTITY_FUNCTIONS_NAMED_LIKE_UNITS = new Set(['N']);
+
+/**
  * A pipe of a quantity into a name that is a unit and the name of a library
- * function (`q |> min`, `f |> N`): the pipe calls the function, as for any
- * name that the program or the library defines, and a string stage
- * (`q |> "min"`) converts. Reported when the topic is a quantity literal
- * (`90 s |> min`) or a canonical expression of type `quantity` (a variable,
- * a typed parameter, a chained pipe). A held topic that is not a literal
+ * function (`q |> min`): the pipe calls the function, as for any name that
+ * the program or the library defines, and a string stage (`q |> "min"`)
+ * converts. A function whose call on a quantity is meant
+ * (`QUANTITY_FUNCTIONS_NAMED_LIKE_UNITS`, `q |> N`) is not reported.
+ * Reported when the topic is a quantity literal (`90 s |> min`) or a
+ * canonical expression of type `quantity` (a variable, a typed parameter, a
+ * chained pipe). A held topic that is not a literal
  * (`a * b |> min`) is not reported: its type needs canonicalization, which
  * can declare its names.
  */
@@ -6104,6 +6123,7 @@ function functionNamedUnit(
   // program as written.
   const ce = node.engine;
   const library = stage.symbol;
+  if (QUANTITY_FUNCTIONS_NAMED_LIKE_UNITS.has(library)) return undefined;
   const name = [epsilNameOf(library), library].find(
     (spelling) => spelling !== undefined && isUnitName(spelling)
   );

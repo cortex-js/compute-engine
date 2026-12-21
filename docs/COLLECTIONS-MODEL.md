@@ -175,15 +175,18 @@ The implementation is `boxed-expression/walk-invariant-values.ts`.
 A read of a view can evaluate its callback again: no rule says that a
 position is evaluated once. A callback with an effect is legal, and the
 effect happens at each read that evaluates the position. With a function
-`t1()` that adds 1 to `n` and returns 1, and
-`let s = map(x => x + t1(), [1, 2, 3])`, two reads of `s[2]` add 2 to `n`,
-and two reads of `sum(s)` add 6. The element memo (below) and the draw sets
-of `docs/RANDOMNESS-MODEL.md` can keep a value between two reads; a program
+`t1()` that adds 1 to `n` and returns 1, two statements that each read
+`sum(map(x => x + t1(), [1, 2, 3]))`, a view that is not assigned, add 6
+to `n`. The element memo (below) and the draw sets of
+`docs/RANDOMNESS-MODEL.md` can keep a value between two reads; a program
 does not rely on them to prevent an effect. `ListFrom(view)` gives a list,
 and a later read of the list evaluates no callback. An assignment lists a
-finite view that reads a variable (`docs/SCOPING-MODEL.md`, "Callable
-resolution"), so the callbacks of `let s = map(x => x + t1(), xs)` run at the
-assignment and not again. Decision of the user, 2026-11-25.
+finite view whose callback has an effect (`docs/RANDOMNESS-MODEL.md`, §6),
+and a finite view that reads a variable (`docs/SCOPING-MODEL.md`, "Callable
+resolution"), so the callbacks of `let s = map(x => x + t1(), [1, 2, 3])`
+run at the assignment, and two reads of `s[2]` or of `sum(s)` add nothing
+to `n`. Decision of the user, 2026-11-25, for the reads of a view that is
+not assigned.
 
 The argument of a function of the host is another place where a finite view
 becomes a list: a function declared with `ce.declare()` and an `evaluate`

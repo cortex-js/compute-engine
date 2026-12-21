@@ -25,7 +25,9 @@ import {
  * import engine-free leaves at runtime, since the engine itself is injected
  * there, so the shared test cannot live in `multi-clause.ts`.
  *
- * This module is therefore a LEAF: it imports nothing but the type layer.
+ * This module is therefore a LEAF: it imports the type layer and
+ * `boxed-expression/definition-restore-point.ts`, whose own imports are
+ * types and two modules with no imports.
  */
 
 /**

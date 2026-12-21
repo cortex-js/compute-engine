@@ -96,3 +96,55 @@ test('machine dictionary keys and decimal rounding', () => {
   expect(runtime.DecimalString(1.005, 2)).toBe('1.01');
   expect(runtime.DecimalString(-0.0004, 3)).toBe('0.000');
 });
+
+test('a failing log identifies the active site after a skipped print', () => {
+  const source = 'if false {print(0)}\nprint(1)\nprint(2)';
+  const cause = Error('stop');
+  const log = jest.fn(() => { throw cause; });
+  const entry = prepare(source).link({ log });
+  expect(() => entry.run({ offset: 1 })).toThrow(
+    expect.objectContaining({ cause, range: [source.indexOf('print(1)'), source.lastIndexOf('\n')] })
+  );
+  expect(log.mock.calls).toEqual([['1']]);
+});
+
+test('a numerical slice preserves a machine pole and reads fresh inputs', () => {
+  const program = prepare('[(offset-offset)/(offset-offset),offset*offset+1]');
+  expect(program.code).not.toContain('R.ops');
+  const entry = program.link();
+  expect(entry.run({ offset: 2 })).toEqual([NaN, 5]);
+  expect(entry.run({ offset: -3 })).toEqual([NaN, 10]);
+});
+
+test('one shared numerical body includes the loop and its local writes', () => {
+  const program = prepare(`function total(x: real) {
+    let t=0
+    for i in 1..1000 { t+=x*i+1 }
+    t
+  }
+  [total(offset),total(0)]`);
+  expect(program.code.match(/_SYS\.tick/g)).toHaveLength(1);
+  expect(program.code).not.toContain('R.');
+  expect(program.link().run({ offset: 2 })).toEqual([1002000, 1000]);
+});
+
+test.each([
+  ['offset*offset+1', 1],
+  ['[offset+2,offset+3]', 2],
+  ['log(100)', 2],
+  ['[log(100),log(8,2)]', 3],
+] as const)('generate one entry and only referenced kernels for %s', (source, count) => {
+  const javascriptRuntime = jest.requireActual<
+    typeof import('../../src/compute-engine/compilation/javascript-runtime.js')
+  >('../../src/compute-engine/compilation/javascript-runtime.js');
+  const generate = jest.spyOn(javascriptRuntime, 'twoStageRunner');
+  try {
+    const entry = prepare(source).link();
+    expect(generate).toHaveBeenCalledTimes(count);
+    entry.run({ offset: 3 });
+    entry.run({ offset: -1 });
+    expect(generate).toHaveBeenCalledTimes(count);
+  } finally {
+    generate.mockRestore();
+  }
+});

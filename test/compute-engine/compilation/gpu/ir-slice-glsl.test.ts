@@ -79,6 +79,7 @@ describe('IR slice: GLSL text', () => {
       'obj.store.array', 'obj.list', 'obj.store.list',
       'obj.stringList', 'strings.append', 'obj.store.stringList',
       'obj.characterList', 'chars.length', 'chars.at', 'chars.join',
+      'terminal.error',
       'record.missing', 'record.absent', 'dict.record', 'dict.put',
       'obj.boxedDictionary', 'dict.integer',
       'dict.replace', 'dict.delete', 'obj.store.boxedDictionary',

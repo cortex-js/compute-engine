@@ -2,6 +2,7 @@ import { cacheOff } from '../../common/cache-switches.js';
 import { CancellationError } from '../../common/interruptible.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { NumericValue } from '../numeric-value/types.js';
+import { MachineNumericValue } from '../numeric-value/machine-numeric-value.js';
 import { MACHINE_PRECISION } from '../numerics/numeric.js';
 import {
   equalAtWorkingPrecision,
@@ -1788,6 +1789,15 @@ export function cmp(
     if (kindOrder !== undefined) return orderAnswer(kindOrder, 'order');
   }
 
+  // The exact order of `Max`, `Min` and `Sort` (`exactOrder()`): a machine
+  // double beside an exact value is ordered by its binary value, with no
+  // rounding of the exact value. An operand that is a double only once
+  // computed (`EnclosureUpper(X)`) is read in `orderByValue()`.
+  if (strict) {
+    const order = orderOfMachineDoubleAndExact(a, b);
+    if (order !== undefined) return order < 0 ? '<' : order > 0 ? '>' : '=';
+  }
+
   // Two exact values, one of them an exact constant expression that is not
   // a number (`π`,`√(10⁶⁰ + 10⁴⁰) − 10³⁰`), are ordered by enclosures at a
   // raised precision (`exactConstantOrder()`), not by their values at the
@@ -3260,6 +3270,18 @@ function orderByValue(
   const bN = b.N();
   if (!isNumber(aN) || !isNumber(bN)) return undefined;
   if (aN.isNaN === true || bN.isNaN === true) return undefined;
+  // An operand whose computed value is a machine double, beside an exact
+  // operand (`EnclosureUpper(X)` and `14/15`): the exact operand is read as
+  // written, not after `.N()`.
+  if (strict) {
+    const order =
+      machineDouble(aN) !== undefined
+        ? orderOfMachineDoubleAndExact(aN, b)
+        : machineDouble(bN) !== undefined
+          ? orderOfMachineDoubleAndExact(a, bN)
+          : undefined;
+    if (order !== undefined) return order < 0 ? '<' : order > 0 ? '>' : '=';
+  }
   // Two values that rounding can separate, or make equal, are ordered by
   // their exact values, as in `eq()`. Only `cmp()` with no tolerance argument
   // gives a `tolerance` of 0 without `strict`.
@@ -4782,6 +4804,55 @@ export function orderOfNumbers(
   if (u === undefined || v === undefined) return undefined;
   const c = u.cmp(v);
   return c < 0 ? -1 : c > 0 ? 1 : 0;
+}
+
+/**
+ * The exact order of `a` and `b` when one is a machine double
+ * (`machineDouble()`) and the other is exact (`isExactOperand()`: an integer,
+ * a rational, `√2`, `π`), above machine precision: the double is read as its
+ * binary value, an exact rational, and neither operand is rounded. The double
+ * below `3π` prints as `9.42477796076938`, which is above `3π`. `undefined`
+ * for any other pair, and when the exact order is not decided.
+ */
+function orderOfMachineDoubleAndExact(
+  a: number | Expression,
+  b: number | Expression
+): -1 | 0 | 1 | undefined {
+  const da = machineDouble(a);
+  const double = da ?? machineDouble(b);
+  if (double === undefined) return undefined;
+  const ce = double.engine;
+  if (ce.precision <= MACHINE_PRECISION) return undefined;
+  const other = da !== undefined ? b : a;
+  // An expression over symbols with exact values is read through its exact
+  // value (`2w` with `w := 1/20`)
+  const x =
+    typeof other === 'number'
+      ? ce.number(other)
+      : isExactOperand(other)
+        ? other
+        : exactValueOfExpression(other);
+  if (x === undefined || !isExactOperand(x)) return undefined;
+  const q = exactNumber(ce, double.re);
+  return da !== undefined ? exactValueOrder(q, x) : exactValueOrder(x, q);
+}
+
+/** `x`, or the value of the symbol `x`, when it is a finite real machine
+ *  double (`MachineNumericValue`), else `undefined`. A constant held until
+ *  `N` (`π`) is not read: its value is not a machine double. */
+function machineDouble(x: number | Expression): Expression | undefined {
+  if (typeof x === 'number') return undefined;
+  if (
+    isSymbol(x) &&
+    !(x.isConstant === true && x.valueDefinition?.holdUntil === 'N')
+  ) {
+    const v = x.value;
+    if (v !== undefined) x = v;
+  }
+  if (!isNumber(x)) return undefined;
+  const nv = x.numericValue;
+  if (!(nv instanceof MachineNumericValue) || nv.im !== 0) return undefined;
+  return Number.isFinite(nv.re) ? x : undefined;
 }
 
 /** The operand `x` as a number literal: `x` itself, or the value of a symbol.

@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
+import { registerModuleScope } from '../../../../src/compute-engine/module-registry';
 
 //
 // `["Module", name]` names the definition of `name` in the system scope (the
@@ -370,6 +371,22 @@ describe('a qualified call in a scope that shadows the name', () => {
     }
   });
 
+  test('a spread argument is spliced into the library call (CE-3960)', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    try {
+      ce.assign('Floor', ce.box(['Function', 100, 'y']));
+      ce.declare('u', 'tuple<real>');
+      ce.assign('u', ce.box(['Tuple', 2.5]));
+      const e = ce.box(['Apply', ['Module', 'Floor'], ['Spread', 'u']]);
+      expect(e.json).toEqual(['Apply', ['Module', 'Floor'], ['Spread', 'u']]);
+      // The user `Floor` gives 100.
+      expect(e.evaluate().re).toBe(2);
+    } finally {
+      ce.popScope();
+    }
+  });
+
   test('a parameter with the name of a library-bound callee of Apply', () => {
     const ce = new ComputeEngine();
     ce.pushScope();
@@ -389,6 +406,41 @@ describe('a qualified call in a scope that shadows the name', () => {
     } finally {
       ce.popScope();
     }
+  });
+});
+
+describe('a qualified call of a module function with a library name', () => {
+  // CE-3958: the call `["Apply", ["Module", "Add", id], …]` is bound to the
+  // `Add` of the module. It is canonicalized as a call of that definition:
+  // the argument checks and the operand order of the library `Add` do not
+  // apply.
+  test('the call is a call of the module definition', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('Add', {
+      signature: '(string, string) -> string',
+      evaluate: ([a, b], { engine }) =>
+        engine.string((a.string ?? '') + (b.string ?? '')),
+    });
+    const scope = ce.context.lexicalScope;
+    ce.popScope();
+    registerModuleScope(ce, 'strings', scope, () => false);
+    const call = ce.box([
+      'Apply',
+      ['Module', 'Add', "'strings'"],
+      "'b'",
+      "'a'",
+    ]);
+    expect(call.isValid).toBe(true);
+    expect(call.json).toEqual([
+      'Apply',
+      ['Module', 'Add', "'strings'"],
+      "'b'",
+      "'a'",
+    ]);
+    expect(call.evaluate().json).toBe("'ba'");
+    // The library `Add` is unchanged outside the module.
+    expect(ce.box(['Add', 'x', 1]).json).toEqual(['Add', 'x', 1]);
   });
 });
 

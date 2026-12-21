@@ -23,15 +23,16 @@ export class UnsupportedProgram extends Error {
 export function lowerPattern(
   p: Node,
   v: string,
-  local: Map<string, string>,
+  local: Map<string | number, string>,
   sequences: Set<string>,
   layouts: ReadonlyMap<string, unknown>,
-  read: (node: Node) => string
+  read: (node: Node) => string,
+  key: (node: Node, name: string) => string | number
 ): string[] {
   const conditions: string[] = [];
   const captures = new Map<string, string>();
 
-  function bind(name: string, value: string) {
+  function bind(node: Node, name: string, value: string) {
     if (!name) return;
     const prior = captures.get(name);
     if (prior !== undefined)
@@ -39,6 +40,7 @@ export function lowerPattern(
     else {
       captures.set(name, value);
       local.set(name, value);
+      local.set(key(node, name), value);
     }
   }
 
@@ -48,7 +50,7 @@ export function lowerPattern(
     const name = symbol(node);
     if (name?.startsWith('_')) {
       if (name.startsWith('___')) throw new UnsupportedProgram(node);
-      bind(name.slice(1), value);
+      bind(node, name.slice(1), value);
     } else if (head === 'Pin') {
       conditions.push('R.same(' + value + ',' + read(items[0]) + ')');
     } else if (head === 'Range' && items.length === 2) {
@@ -59,10 +61,7 @@ export function lowerPattern(
       );
     } else if (head === 'Tuple' || head === 'List') {
       conditions.push(
-        'Array.isArray(' + value + ')',
-        head === 'Tuple'
-          ? value + '._tuple===true&&R.tag(' + value + ')===undefined'
-          : '!' + value + '._tuple&&!' + value + '._array'
+        (head === 'Tuple' ? 'R.isTuple(' : 'R.isList(') + value + ')'
       );
       const rest = items.findIndex((x) => symbol(x)?.startsWith('___'));
       const fixed = items.length - (rest < 0 ? 0 : 1);
@@ -72,7 +71,7 @@ export function lowerPattern(
           const suffix = items.length - i - 1;
           const slice =
             value + '.slice(' + i + (suffix ? ',-' + suffix : '') + ')';
-          bind(symbol(part)!.slice(3), slice);
+          bind(part, symbol(part)!.slice(3), slice);
           sequences.add(slice);
         } else if (rest >= 0 && i > rest) {
           test(part, value + '.at(-' + (items.length - i) + ')');

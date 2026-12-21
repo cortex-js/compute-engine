@@ -1855,7 +1855,7 @@ export function functionLowering(
   const openMatrixAt = (sig: ReturnType<typeof signatureTypes>, v: V) => {
     if (!sig.acyclic()) return undefined;
     if (provesMatrix(v)) return 'proved' as const;
-    return cx.rowWidths.has(v) ? 'uniform' as const : undefined;
+    return cx.rowWidths.has(v) ? ('uniform' as const) : undefined;
   };
   const matrixAt = (
     p: ReturnType<typeof signatureTypes>['params'][number],
@@ -1952,7 +1952,8 @@ export function functionLowering(
     // Do not infer the type of a cell from its machine representation.
     if (
       (isUntyped(proof ?? 'unknown') ||
-        (typeof proof === 'object' && proof.kind === 'list' &&
+        (typeof proof === 'object' &&
+          proof.kind === 'list' &&
           !isSubtype(proof, 'list<number>'))) &&
       source === v &&
       sig.untypedAt[i] &&
@@ -2194,7 +2195,8 @@ export function functionLowering(
           ? t.names === undefined && t.head !== 'List'
           : t.head === 'Dictionary';
       const result = recordResults.get(v);
-      return layout && t.nominal === undefined &&
+      return layout &&
+        t.nominal === undefined &&
         ((op && staticProves(op, target)) ||
           (result !== undefined && isSubtype(result, target)))
         ? t
@@ -4266,8 +4268,11 @@ export function functionLowering(
     return (
       !sig.mapsAt(i, false) &&
       (cx.rowsLaneOf(op) !== undefined ||
-        (openRows(sig, i) && isFunction(op, 'At') && op.nops === 3 &&
-          isFunction(op.op2, 'Range') && isFunction(op.ops[2], 'Range'))) &&
+        (openRows(sig, i) &&
+          isFunction(op, 'At') &&
+          op.nops === 3 &&
+          isFunction(op.op2, 'Range') &&
+          isFunction(op.ops[2], 'Range'))) &&
       (p.point === 'unknown' || isSubtype(t, p.point))
     );
   };
@@ -4592,7 +4597,7 @@ export function functionLowering(
             const v = argument(
               op,
               rowsAt(sig, i, op) ||
-              (openRows(sig, i) && sig.declaredTypes[i] === 'collection')
+                (openRows(sig, i) && sig.declaredTypes[i] === 'collection')
                 ? 'rows'
                 : p?.lane,
               sig.declaredTypes[i],
@@ -4631,7 +4636,9 @@ export function functionLowering(
                 op,
                 `an argument of \`${e.operator}\` of type \`${typeToString(type(v), -1)}\`, known only when the code runs, for a parameter that does not hold it`
               );
-            return openRows(sig, i) && cx.freeMatrix(v) ? cx.rowsOfMatrix(v) : v;
+            return openRows(sig, i) && cx.freeMatrix(v)
+              ? cx.rowsOfMatrix(v)
+              : v;
           };
           return binding.declared !== undefined &&
             'union' in p &&

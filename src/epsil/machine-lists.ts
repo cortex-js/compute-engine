@@ -58,22 +58,6 @@ function indexes(items: unknown[], selector: Exclude<Selector, number>) {
   );
 }
 
-function at(value: Sequence, ...selectors: Selector[]): unknown {
-  function read(current: unknown, axis: number): unknown {
-    if (axis === selectors.length) return current;
-    const items = elements(current);
-    const selector = selectors[axis];
-    const get = (index: number) =>
-      Number.isInteger(index) && index >= 0 && index < items.length
-        ? read(items[index], axis + 1)
-        : NaN;
-    if (typeof selector === 'number')
-      return get(position(selector, items.length));
-    return indexes(items, selector).map(get);
-  }
-  return read(value, 0);
-}
-
 function replace(root: unknown[], args: unknown[], assignment: boolean) {
   const replacement = args.pop();
   if (!args.length) throw new TypeError('Expected a position.');
@@ -84,7 +68,7 @@ function replace(root: unknown[], args: unknown[], assignment: boolean) {
     if (axis === args.length) return value;
     if (!Array.isArray(current))
       throw new TypeError('Expected a list or array.');
-    const mutable = '_array' in current;
+    const mutable = isMutableArray(current);
     if (mutable && !assignment)
       throw new TypeError('ReplaceAt requires a list.');
     const selector = args[axis] as Selector;
@@ -118,99 +102,25 @@ export function assignAt(root: unknown[], ...args: unknown[]) {
   return replace(root, args, true);
 }
 
-function portion(xs: Sequence, count: number, take: boolean) {
-  const items = elements(xs);
-  const before = take === count >= 0;
-  return rebuild(xs, before ? items.slice(0, count) : items.slice(count));
+export function isTuple(value: unknown): value is unknown[] & { _tuple: true } {
+  return Array.isArray(value) && '_tuple' in value && value._tuple === true;
 }
-
-function combine(fn: Callback, ...sources: Sequence[]) {
-  if (!sources.length) throw new TypeError('Expected at least one collection.');
-  const lists = sources.map(elements);
-  const length = Math.min(...lists.map((xs) => xs.length));
-  return Array.from({ length }, (_, i) => fn(...lists.map((xs) => xs[i])));
+export function isSet(value: unknown): value is unknown[] & { _set: true } {
+  return Array.isArray(value) && '_set' in value;
 }
-
-function reduce(xs: Sequence, fn: Callback, ...seed: unknown[]) {
-  const items = elements(xs);
-  let result = seed.length ? seed[0] : items[0];
-  for (let i = seed.length ? 0 : 1; i < items.length; i++)
-    result = fn(result, items[i]);
-  return result;
-}
-
-function compare(a: unknown, b: unknown): number {
-  if (Array.isArray(a) && Array.isArray(b)) {
-    for (let i = 0; i < Math.min(a.length, b.length); i++) {
-      const order = compare(a[i], b[i]);
-      if (order !== 0) return order;
-    }
-    return a.length - b.length;
-  }
-  if (typeof a === 'number' && typeof b === 'number') {
-    if (Number.isNaN(a) || Number.isNaN(b))
-      return Number(Number.isNaN(a)) - Number(Number.isNaN(b));
-    return a === b ? 0 : a - b;
-  }
-  if (typeof a === 'string' && typeof b === 'string')
-    return a === b ? 0 : a < b ? -1 : 1;
-  throw new TypeError('Expected comparable keys.');
-}
-
-// A By ordering is itself a pipe stage. Reverse changes the comparison
-// direction, preserving the original order of records with equal keys.
-function by(key: Callback, descending = false) {
-  return Object.assign(
-    (xs: unknown): Sequence => {
-      if (!Array.isArray(xs) && typeof xs !== 'string')
-        throw new TypeError('Expected a collection.');
-      return sortBy(xs, key, descending);
-    },
-    { key, descending }
-  );
-}
-
-type Ordering = ReturnType<typeof by>;
-
-function reverse(xs: Ordering): Ordering;
-function reverse(xs: Sequence): Sequence;
-function reverse(xs: Sequence | Ordering) {
-  if (typeof xs === 'function') return by(xs.key, !xs.descending);
-  return rebuild(xs, elements(xs).slice().reverse());
-}
-
-function sortBy(xs: Sequence, key: Callback, descending: boolean) {
-  const keyed = elements(xs).map((value) => ({ value, key: key(value) }));
-  keyed.sort((a, b) =>
-    descending ? compare(b.key, a.key) : compare(a.key, b.key)
-  );
-  return rebuild(
-    xs,
-    keyed.map((pair) => pair.value)
-  );
-}
-
-function isOrdering(fn: Callback): fn is Ordering {
-  return 'key' in fn && 'descending' in fn;
-}
-
-function sort(xs: Sequence, order?: Callback): Sequence {
-  if (order && isOrdering(order)) return order(xs);
-  if (order?.length === 1) return sortBy(xs, order, false);
-  const items = elements(xs);
-  return rebuild(
-    xs,
-    items.slice().sort((a, b) => {
-      if (!order) return compare(a, b);
-      const result = order(a, b);
-      if (typeof result === 'number') return result;
-      return result === true ? -1 : order(b, a) === true ? 1 : 0;
-    })
-  );
+export function isMutableArray(
+  value: unknown
+): value is unknown[] & { _array: true } {
+  return Array.isArray(value) && '_array' in value;
 }
 
 export function list(value: unknown): value is unknown[] {
-  return Array.isArray(value) && !('_tuple' in value) && !('_array' in value);
+  return (
+    Array.isArray(value) &&
+    !('_tuple' in value) &&
+    !('_array' in value) &&
+    !('_set' in value)
+  );
 }
 
 /** Lift one axis at a time. The operation decides whether a pair of
@@ -239,115 +149,316 @@ function identity(x: unknown) {
   return x;
 }
 
-function minimum(xs: Sequence, key: Callback, index: boolean) {
-  const items = elements(xs);
-  if (!items.length) throw new RangeError('Expected a nonempty collection.');
-  let best = 0;
-  let lowest = key(items[0]);
-  for (let i = 1; i < items.length; i++) {
-    const next = key(items[i]);
-    if (compare(next, lowest) < 0) {
-      best = i;
-      lowest = next;
-    }
+// Character and string compare by text, but differ under type tests.
+// Retain the distinction only for plans that can observe it.
+export class MachineCharacter {
+  constructor(readonly value: string) {}
+  toString() {
+    return this.value;
   }
-  return index ? best + 1 : items[best];
 }
 
-function deleteAt(xs: Sequence, i: number) {
-  const items = elements(xs).slice();
-  const index = position(i, items.length);
-  if (!Number.isInteger(index) || index < 0 || index >= items.length)
-    throw new RangeError('out-of-range');
-  items.splice(index, 1);
-  return rebuild(xs, items);
+export function plain(x: unknown) {
+  return typeof x === 'object' && x instanceof MachineCharacter ? x.value : x;
 }
 
-/** Share the runtime's structural equality for compound keys. Primitive
- * keys, such as the strings in a k-mer histogram, use a single pass. */
-export function machineGrouping(equal: (a: unknown, b: unknown) => boolean) {
-  function tally(xs: Sequence, test?: Callback) {
-    const values: unknown[] = [];
-    const counts: number[] = [];
-    const seen = new Map<unknown, number>();
-    for (const item of elements(xs)) {
-      const index =
-        test || typeof item === 'object'
-          ? values.findIndex((x) => (test ?? equal)(x, item) === true)
-          : (seen.get(item) ?? -1);
-      if (index >= 0) counts[index]++;
-      else {
-        seen.set(item, values.length);
-        values.push(item);
-        counts.push(1);
+export function characterElements(x: unknown) {
+  const items = elements(x);
+  return typeof x === 'string'
+    ? items.map((c) => new MachineCharacter(c as string))
+    : items;
+}
+
+function collections(elements: (value: unknown) => unknown[]) {
+  function at(value: Sequence, ...selectors: Selector[]): unknown {
+    function read(current: unknown, axis: number): unknown {
+      if (axis === selectors.length) return current;
+      const items = elements(current);
+      const selector = selectors[axis];
+      const get = (index: number) =>
+        Number.isInteger(index) && index >= 0 && index < items.length
+          ? read(items[index], axis + 1)
+          : NaN;
+      if (typeof selector === 'number')
+        return get(position(selector, items.length));
+      return indexes(items, selector).map(get);
+    }
+    return read(value, 0);
+  }
+
+  function portion(xs: Sequence, count: number, take: boolean) {
+    const items = elements(xs);
+    const before = take === count >= 0;
+    return rebuild(xs, before ? items.slice(0, count) : items.slice(count));
+  }
+
+  function combine(fn: Callback, ...sources: Sequence[]) {
+    if (!sources.length)
+      throw new TypeError('Expected at least one collection.');
+    const lists = sources.map(elements);
+    const length = Math.min(...lists.map((xs) => xs.length));
+    return Array.from({ length }, (_, i) => fn(...lists.map((xs) => xs[i])));
+  }
+
+  function reduce(xs: Sequence, fn: Callback, ...seed: unknown[]) {
+    const items = elements(xs);
+    let result = seed.length ? seed[0] : items[0];
+    for (let i = seed.length ? 0 : 1; i < items.length; i++)
+      result = fn(result, items[i]);
+    return result;
+  }
+
+  function compare(a: unknown, b: unknown): number {
+    a = plain(a);
+    b = plain(b);
+    if (Array.isArray(a) && Array.isArray(b)) {
+      for (let i = 0; i < Math.min(a.length, b.length); i++) {
+        const order = compare(a[i], b[i]);
+        if (order !== 0) return order;
+      }
+      return a.length - b.length;
+    }
+    if (typeof a === 'number' && typeof b === 'number') {
+      if (Number.isNaN(a) || Number.isNaN(b))
+        return Number(Number.isNaN(a)) - Number(Number.isNaN(b));
+      return a === b ? 0 : a - b;
+    }
+    if (typeof a === 'string' && typeof b === 'string')
+      return a === b ? 0 : a < b ? -1 : 1;
+    throw new TypeError('Expected comparable keys.');
+  }
+
+  // A By ordering is itself a pipe stage. Reverse changes the comparison
+  // direction, preserving the original order of records with equal keys.
+  function by(key: Callback, descending = false) {
+    return Object.assign(
+      (xs: unknown): Sequence => {
+        if (!Array.isArray(xs) && typeof xs !== 'string')
+          throw new TypeError('Expected a collection.');
+        return sortBy(xs, key, descending);
+      },
+      { key, descending }
+    );
+  }
+
+  type Ordering = ReturnType<typeof by>;
+
+  function reverse(xs: Ordering): Ordering;
+  function reverse(xs: Sequence): Sequence;
+  function reverse(xs: Sequence | Ordering) {
+    if (typeof xs === 'function') return by(xs.key, !xs.descending);
+    return rebuild(xs, elements(xs).slice().reverse());
+  }
+
+  function sortBy(xs: Sequence, key: Callback, descending: boolean) {
+    const keyed = elements(xs).map((value) => ({ value, key: key(value) }));
+    keyed.sort((a, b) =>
+      descending ? compare(b.key, a.key) : compare(a.key, b.key)
+    );
+    return rebuild(
+      xs,
+      keyed.map((pair) => pair.value)
+    );
+  }
+
+  function isOrdering(fn: Callback): fn is Ordering {
+    return 'key' in fn && 'descending' in fn;
+  }
+
+  function sort(xs: Sequence, order?: Callback): Sequence {
+    if (order && isOrdering(order)) return order(xs);
+    if (order?.length === 1) return sortBy(xs, order, false);
+    const items = elements(xs);
+    return rebuild(
+      xs,
+      items.slice().sort((a, b) => {
+        if (!order) return compare(a, b);
+        const result = order(a, b);
+        if (typeof result === 'number') return result;
+        return result === true ? -1 : order(b, a) === true ? 1 : 0;
+      })
+    );
+  }
+
+  function minimum(xs: Sequence, key: Callback, index: boolean) {
+    const items = elements(xs);
+    if (!items.length) throw new RangeError('Expected a nonempty collection.');
+    let best = 0;
+    let lowest = key(items[0]);
+    for (let i = 1; i < items.length; i++) {
+      const next = key(items[i]);
+      if (compare(next, lowest) < 0) {
+        best = i;
+        lowest = next;
       }
     }
-    return { values, counts };
+    return index ? best + 1 : items[best];
   }
-  return {
-    Unique: (xs: Sequence, test?: Callback) =>
-      rebuild(xs, tally(xs, test).values),
-    Tally: (xs: Sequence) => {
-      const { values, counts } = tally(xs);
-      return tuple(values, counts);
+
+  function deleteAt(xs: Sequence, i: number) {
+    const items = elements(xs).slice();
+    const index = position(i, items.length);
+    if (!Number.isInteger(index) || index < 0 || index >= items.length)
+      throw new RangeError('out-of-range');
+    items.splice(index, 1);
+    return rebuild(xs, items);
+  }
+
+  /** Share the runtime's structural equality for compound keys. Primitive
+   * keys, such as the strings in a k-mer histogram, use a single pass. */
+  function machineGrouping(equal: (a: unknown, b: unknown) => boolean) {
+    function tally(xs: Sequence, test?: Callback) {
+      const values: unknown[] = [];
+      const counts: number[] = [];
+      const seen = new Map<unknown, number>();
+      for (const item of elements(xs)) {
+        const index =
+          test ||
+          (typeof item === 'object' && !(item instanceof MachineCharacter))
+            ? values.findIndex((x) => (test ?? equal)(x, item) === true)
+            : (seen.get(plain(item)) ?? -1);
+        if (index >= 0) counts[index]++;
+        else {
+          seen.set(plain(item), values.length);
+          values.push(item);
+          counts.push(1);
+        }
+      }
+      return { values, counts };
+    }
+    return {
+      Unique: (xs: Sequence, test?: Callback) =>
+        rebuild(xs, tally(xs, test).values),
+      Tally: (xs: Sequence) => {
+        const { values, counts } = tally(xs);
+        return tuple(values, counts);
+      },
+    };
+  }
+
+  const machineLists = {
+    Tuple: tuple,
+    Range: range,
+    _IndexSpan: (start?: number, end?: number, step?: number) => ({
+      start,
+      end,
+      step,
+    }),
+    At: at,
+    ReplaceAt: (xs: unknown[], ...args: unknown[]) => replace(xs, args, false),
+    ArrayFrom: (xs: Sequence, type?: string) =>
+      Object.defineProperties(elements(xs).slice(), {
+        _array: { value: true },
+        _cellType: { value: type },
+      }),
+    Swap(a: unknown[], b: unknown[]) {
+      if (!(
+        isMutableArray(a) &&
+        isMutableArray(b) &&
+        '_cellType' in a &&
+        '_cellType' in b &&
+        a._cellType === b._cellType
+      ))
+        throw new TypeError('Expected matching arrays.');
+      // Keep references to both array objects live, including through fields.
+      const n = a.length;
+      const m = b.length;
+      for (let i = 0; i < Math.max(n, m); i++) [a[i], b[i]] = [b[i], a[i]];
+      a.length = m;
+      b.length = n;
+      return null;
     },
+    ListFrom: (xs: Sequence) => elements(xs).slice(),
+    Length: (xs: Sequence) => elements(xs).length,
+    First(xs: Sequence, fallback?: unknown) {
+      const items = elements(xs);
+      return items.length ? items[0] : fallback;
+    },
+    Last(xs: Sequence, fallback?: unknown) {
+      const items = elements(xs);
+      return items.length ? items.at(-1) : fallback;
+    },
+    Rest: (xs: Sequence) => portion(xs, 1, false),
+    Take: (xs: Sequence, n: number) => portion(xs, n, true),
+    Drop: (xs: Sequence, n: number) => portion(xs, n, false),
+    Most: (xs: Sequence) => portion(xs, -1, false),
+    DeleteAt: deleteAt,
+    Reverse: reverse,
+    By: by,
+    Join: (...xs: unknown[]) =>
+      xs.every((x) => typeof x === 'string')
+        ? xs.join('')
+        : xs.flatMap((x) => (list(x) ? x : [x])),
+    Flatten: flatten,
+    Repeat: (value: unknown, count: number) =>
+      Array<unknown>(count).fill(value),
+    Ordering(xs: Sequence, order: Ordering = by(identity)) {
+      if (!isOrdering(order)) throw new TypeError('Expected an ordering.');
+      const values = elements(xs);
+      if (!values.length) return [];
+      return sortBy(
+        range(1, values.length),
+        (i) => order.key(values[Number(i) - 1]),
+        order.descending
+      );
+    },
+    Sort: sort,
+    Map: (fn: Callback, ...xs: Sequence[]) =>
+      xs.length
+        ? combine(fn, ...xs)
+        : (source: Sequence) => combine(fn, source),
+    All: (xs: Sequence, fn: Callback = identity) =>
+      elements(xs).every((x) => fn(x) === true),
+    Any: (xs: Sequence, fn: Callback = identity) =>
+      elements(xs).some((x) => fn(x) === true),
+    IndexWhere: (xs: Sequence, fn: Callback) =>
+      elements(xs).findIndex((x) => fn(x) === true) + 1,
+    Find: (xs: Sequence, fn: Callback) => {
+      const items = elements(xs);
+      const i = items.findIndex((x) => fn(x) === true);
+      return i === -1 ? NaN : items[i];
+    },
+    MinBy: (xs: Sequence, key: Callback) => minimum(xs, key, false),
+    ArgMin: (xs: Sequence, key: Callback = identity) => minimum(xs, key, true),
+    Filter: (xs: Sequence, fn: Callback) =>
+      rebuild(
+        xs,
+        elements(xs).filter((x) => fn(x) === true)
+      ),
+    iterate(fn: Callback, initial: unknown, count: number) {
+      if (!Number.isSafeInteger(count) || count < 0)
+        throw new RangeError('Expected a finite count.');
+      let acc = initial;
+      return Array.from({ length: count }, (_, i) => {
+        acc = fn.length === 1 ? fn(acc) : fn(i + 1, acc);
+        return acc;
+      });
+    },
+    Scan(xs: Sequence, fn: Callback, ...seed: unknown[]) {
+      let acc = seed[0];
+      return elements(xs).map((x, i) => {
+        acc = i || seed.length ? fn(acc, x) : x;
+        return acc;
+      });
+    },
+    DropWhile(xs: Sequence, fn: Callback) {
+      const items = elements(xs);
+      const i = items.findIndex((x) => fn(x) !== true);
+      return rebuild(xs, i < 0 ? [] : items.slice(i));
+    },
+    RotateLeft(xs: Sequence, count = 1) {
+      const items = elements(xs);
+      const start = count % items.length;
+      return rebuild(xs, items.slice(start).concat(items.slice(0, start)));
+    },
+    Reduce: reduce,
+    Fold: (fn: Callback, seed: unknown, xs: Sequence) => reduce(xs, fn, seed),
+    Zip: (...xs: Sequence[]) => combine(tuple, ...xs),
   };
+
+  return { machineLists, machineGrouping };
 }
 
-export const machineLists = {
-  Tuple: tuple,
-  Range: range,
-  _IndexSpan: (start?: number, end?: number, step?: number) => ({
-    start,
-    end,
-    step,
-  }),
-  At: at,
-  ReplaceAt: (xs: unknown[], ...args: unknown[]) => replace(xs, args, false),
-  ArrayFrom: (xs: Sequence, type?: string) =>
-    Object.defineProperties(elements(xs).slice(), {
-      _array: { value: true },
-      _cellType: { value: type },
-    }),
-  ListFrom: (xs: Sequence) => elements(xs).slice(),
-  Length: (xs: Sequence) => elements(xs).length,
-  First: (xs: Sequence) => elements(xs)[0],
-  Last: (xs: Sequence) => elements(xs).at(-1),
-  Rest: (xs: Sequence) => portion(xs, 1, false),
-  Take: (xs: Sequence, n: number) => portion(xs, n, true),
-  Drop: (xs: Sequence, n: number) => portion(xs, n, false),
-  Most: (xs: Sequence) => portion(xs, -1, false),
-  DeleteAt: deleteAt,
-  Reverse: reverse,
-  By: by,
-  Join: (...xs: unknown[]) =>
-    xs.every((x) => typeof x === 'string')
-      ? xs.join('')
-      : xs.flatMap((x) => (list(x) ? x : [x])),
-  Flatten: flatten,
-  Repeat: (value: unknown, count: number) => Array<unknown>(count).fill(value),
-  Sort: sort,
-  Map: (fn: Callback, ...xs: Sequence[]) =>
-    xs.length ? combine(fn, ...xs) : (source: Sequence) => combine(fn, source),
-  All: (xs: Sequence, fn: Callback = identity) =>
-    elements(xs).every((x) => fn(x) === true),
-  Any: (xs: Sequence, fn: Callback = identity) =>
-    elements(xs).some((x) => fn(x) === true),
-  IndexWhere: (xs: Sequence, fn: Callback) =>
-    elements(xs).findIndex((x) => fn(x) === true) + 1,
-  Find: (xs: Sequence, fn: Callback) => {
-    const items = elements(xs);
-    const i = items.findIndex((x) => fn(x) === true);
-    return i === -1 ? NaN : items[i];
-  },
-  MinBy: (xs: Sequence, key: Callback) => minimum(xs, key, false),
-  ArgMin: (xs: Sequence, key: Callback = identity) => minimum(xs, key, true),
-  Filter: (xs: Sequence, fn: Callback) =>
-    rebuild(
-      xs,
-      elements(xs).filter((x) => fn(x) === true)
-    ),
-  Reduce: reduce,
-  Fold: (fn: Callback, seed: unknown, xs: Sequence) => reduce(xs, fn, seed),
-  Zip: (...xs: Sequence[]) => combine(tuple, ...xs),
-};
+export const ordinaryCollections = collections(elements);
+export const characterCollections = collections(characterElements);
+export const { machineLists, machineGrouping } = ordinaryCollections;

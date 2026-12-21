@@ -87,12 +87,14 @@ export function isMatrixTyped(x: Expression): boolean {
  * scope it is `ce.function('Divide', [1, x])`, which canonicalizes. While
  * `ce._libraryCall()` boxes a library `Divide`, `ce._fn()` builds it: it
  * binds the call to the library definition (`ce._qualifiedHead`), but
- * `ce.function()` boxes a nested call, which binds the call by its name. */
+ * `ce.function()` boxes a nested call, which binds the call by its name. A
+ * call bound to a definition that shadows the library `Divide` (a module
+ * `Divide`) is not such a boxing: the reciprocal is a library call. */
 function libraryReciprocal(
   ce: Expression['engine'],
   x: Expression
 ): Expression {
-  if (ce._qualifiedHead?.name === 'Divide')
+  if (ce._qualifiedHead?.name === 'Divide' && !shadowsLibraryName(ce, 'Divide'))
     return ce._fn('Divide', [ce.One, x]);
   return (
     (shadowsLibraryName(ce, 'Divide')

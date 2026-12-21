@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { ComputeEngine, createEpsilModuleChecker } from '../epsil.js';
 import { fixEpsil } from '../epsil/fix-epsil.js';
 import { formatEpsil } from '../epsil/format-epsil.js';
+import type { ImportResolver } from '../compute-engine/global-types.js';
 
 import { CliUsageError, parseFormatArguments } from './arguments.js';
 import { formatDiagnostics } from './format.js';
@@ -74,6 +75,15 @@ export async function runFormat(
             parseLatex,
           })
         : undefined;
+    // A module check that throws leaves `resolveImport` undefined, the
+    // fallback of `fixEpsil()`: the names of an import are then not known.
+    let resolveImport: ImportResolver | undefined;
+    if (modules !== undefined)
+      try {
+        resolveImport = modules.check(source, { url }).resolveImport;
+      } catch {
+        resolveImport = undefined;
+      }
     const result =
       command === 'fix'
         ? fixEpsil(source, {
@@ -86,7 +96,7 @@ export async function runFormat(
               : {
                   moduleExports: (specifier: string) =>
                     modules.exportsOf(specifier, { url }),
-                  resolveImport: modules.check(source, { url }).resolveImport,
+                  resolveImport,
                 }),
           })
         : formatEpsil(source, { parseLatex });

@@ -1,7 +1,7 @@
 import { operand, operands } from '../../src/math-json/utils';
 import { ComputeEngine } from '../../src/compute-engine';
 import { checkEpsil } from '../../src/epsil/check-epsil';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { resolveLibraryNames } from '../../src/epsil/resolve-library-names';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil';
@@ -336,6 +336,34 @@ describe('a qualified call where the program binds the capitalized name', () => 
       expect(run(source)).toEqual([value, []]);
     }
   );
+});
+
+describe('a qualified call with a spread argument (CE-3960)', () => {
+  // The spread is spliced when the call is evaluated: the call that
+  // receives the elements is still the call of the library function, not of
+  // the function of the program that makes it.
+  test.each([
+    [
+      'function Sin(...xs) { std::Sin(...xs) }\nsin(1.0)',
+      '0.841470984807896506653',
+    ],
+    [
+      'function Add(a, b, ...xs) { std::Add(a, b, ...xs) }\n[Add(1, 2), Add(1, 2, 3, 4)]',
+      '[3,10]',
+    ],
+    ['function f(...xs) { std::Add(...xs) }\nf(1, 2)', '3'],
+  ])('%j', (source, value) => {
+    expect(run(source)).toEqual([value, []]);
+  });
+
+  test('also when the program runs asynchronously', async () => {
+    const r = await executeEpsilAsync(
+      new ComputeEngine(),
+      'function Max(...xs) { std::Max(...xs) }\nMax(1, 5, 2)'
+    );
+    expect(r.value.toString()).toBe('5');
+    expect(r.diagnostics).toEqual([]);
+  });
 });
 
 describe('a parameter with the name of a library function', () => {

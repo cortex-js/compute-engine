@@ -2,19 +2,8 @@
 
 ### New Features
 
-- **Compiled JavaScript reads more of a range with no end.** `drop` and
-  `dropWhile` of a range that ends at `oo` compile, and so do a span
-  (`S[lo..hi]`) and a local that holds the list, in the default mode and in
-  the `bigint` mode: `first(drop(filter(1..oo, isPrime), 3))` gives 7,
-  `filter(1..oo, isPrime)[3..6]` gives `[5, 7, 11, 13]`, and after
-  `let primes = filter(1..oo, isPrime)`, `primes[10]` gives 29. A `takeWhile`
-  of such a range compiles under an operator that reads every element (`sum`,
-  `product`, `reduce`, `length`, `listFrom`, `last`, `max`, `min`), also
-  through a `map` or a `filter`:
-  `sum(takeWhile(filter(1..oo, isPrime), p => p < 100))` gives 1060. Under
-  any other read a `takeWhile` of a range with no end declines, and so do a
-  span with no end (`S[3..]`) and a local that is assigned twice.
-  `any`, `all` and `indexWhere` with a predicate compile too, as a loop that
+- **JavaScript compiles more readers of a range with no end.**
+  `any`, `all` and `indexWhere` with a predicate compile, as a loop that
   stops at the element that decides:
   `indexWhere(filter(1..oo, isPrime), p => p > 20)` gives 9.
 
@@ -39,19 +28,6 @@
   integer, a tested value whose type is not `integer` (state the type of a
   parameter: `n: integer`), and the other set operations.
 
-- Default JavaScript compilation accepts the Soundex example. A
-  character can supply a dictionary key or change case, and a loop
-  can append strings to a list that starts with a string.
-
-- **JavaScript can return a fitted vector function.** A direct call to a
-  factory such as `standardScaler` or `minMaxScaler` can return a native
-  function from `run()`. Each call keeps its own numeric values. These
-  functions run locally and cannot be loaded from stored code.
-- JavaScript can build text by prepending characters and strings to an
-  empty list and joining it. A local table can allocate a fresh array
-  of bounded integers for each row. The longest common subsequence and
-  sequence alignment examples use these forms.
-
 ### Behavior Changes
 
 - **A pipe of a value whose type is a union has the type of the `Map`, the
@@ -63,54 +39,17 @@
   `True`; the search of the root did not end, and a time limit did not stop
   it.
 
-- Default JavaScript compilation accepts a final `if` whose failure
-  arm returns `RuntimeError` with a literal string. Selecting that
-  arm throws with the given message. A caller that needs the error
-  as a value still declines.
+- **Above machine precision, a machine float is always compared by its binary
+  value** (CE-3904). In 0.231.1 this held only beside an exact number: beside
+  a float, a machine float was read as its printed digits. The machine float
+  `0.1`, such as an endpoint of `N(enclosure(…))`, was equal to the literal
+  `0.1` and is now greater, as it is greater than `1/10`; this also holds in a
+  tuple, a list or an enclosure. With `h` the upper endpoint of
+  `N(enclosure(14/15))`, `14/15 in enclosure(h, 1)` is `false`. A decimal
+  literal and a JavaScript number given to the engine are still read as
+  written: `0.1` is equal to `1/10`.
 
-- Default JavaScript compilation now accepts the Householder QR and
-  least squares examples with a matrix input of run-time size. Two
-  range indices, as in `R[1..n, 1..n]`, select a submatrix. An absent
-  row in this result becomes an empty row, as in a map of row reads.
-- JavaScript can compile inverse iteration when a local holds the LU
-  factors and a pattern extracts the solution vector from a tagged sum.
-
-- **The derivative of a name with no value and no declared shape has the type
-  `number | tuple`** (CE-3862). `D(x, t)` for an undeclared `x`, also
-  `\dot{x}` and `\frac{d}{dt}x`, had the type `number`; so did a name declared
-  `any` or `expression`. An equation or a comparison of it is still `boolean`,
-  and its value is still `0`.
-
-- **`IntegerString` with a length keeps the sign of a negative integer**
-  (CE-3864), as its reference says. The digits of |n| are padded or cut to
-  the length, and the minus sign comes before them; the length does not count
-  the sign. `IntegerString(-5, 10, 2)` was `"05"` and is now `"-05"`, and
-  `IntegerString(-42, 10, 5)` was `"00042"` and is now `"-00042"`. Compiled
-  code and the Epsil runtime give the same text. For the digits with no sign,
-  write `IntegerString(Abs(n), base, length)`.
-
-- **Above machine precision, a machine float is not equal to the exact number
-  it is nearest to** (CE-3904). A machine float, such as an endpoint of
-  `N(enclosure(…))`, is compared by its binary value: the float `0.1` was
-  equal to `1/10` and is now greater, also in a tuple or a list. With `h` the
-  upper endpoint of `N(enclosure(14/15))`, `14/15 in enclosure(h, 1)` was
-  `true` and is now `false`. A decimal literal and a JavaScript number given
-  to the engine are still read as written: `0.1` is equal to `1/10`.
-
-### Performance
-
-- **In `mode: 'bigint'`, a test of a remainder against 0 calls no helper.**
-  `Mod(n, 3) == 0` and `Mod(n, 3) != 0`, with a constant divisor other than 0,
-  compile to the `%` of JavaScript (`(n % 3n) === 0n`), and so does the `Mod`
-  of a dividend that the code knows to be `>= 0` by a constant divisor `> 0`.
-  A compiled sum of 1,000,000 such tests took 16 ms to 17.5 ms and now takes
-  about 13 ms.
-
-- Compiled JavaScript can update a private matrix in place in loops
-  such as the Cholesky factorization. The input and earlier values
-  saved by the program stay unchanged.
-
-### Resolved Issues
+### Bug Fixes
 
 - **A function accepts an enclosure or a measurement that may be `NaN`**
   (CE-3906). In a program that also defines
@@ -153,14 +92,6 @@
   is typed `number` and is still refused at `symbol` and in a list at
   `list<symbol>` (CE-3985).
 
-- **An endpoint of a numeric enclosure compares with an exact number by its
-  value** (CE-3904). Above machine precision, a machine float is compared by
-  its binary value at the working precision, not by its shortest digits. The
-  upper endpoint `0.9333333333333333` of `N(enclosure(14/15))` is the float
-  `0.93333333333333334813…`: `h >= 14/15` was `false` and is now `true`, so a
-  containment test `lo <= v and v <= hi` holds for the number the enclosure
-  was built from.
-
 - **At machine precision, an endpoint of a numeric enclosure compares
   correctly with an exact number** (CE-3973). The lower endpoint
   `0.9333333333333332` of `N(enclosure(14/15))` was greater than `14/15` and
@@ -172,6 +103,154 @@
 
 - **`isLess(NaN)` and the other order methods given the JavaScript `NaN` return
   `undefined`.** They threw `Maximum call stack size exceeded`.
+
+- The opt-in standalone Epsil compiler distinguishes characters from
+  strings in type tests and protocol dispatch, honors defaults for empty
+  collections in `first` and `last`, and declines unsupported call
+  signatures and uncertain operand order before execution (CE-4012).
+- The opt-in standalone Epsil compiler preserves tuple and list output,
+  broadcasts string interpolation over lists, and declines discarded
+  calls that can return an unreported error through a direct call chain
+  (CE-3988, CE-3990).
+
+## 0.231.1 _2026-12-21_
+
+### New Features
+
+- **Compiled JavaScript reads more of a range with no end.** `drop` and
+  `dropWhile` of a range that ends at `oo` compile, and so do a span
+  (`S[lo..hi]`) and a local that holds the list, in the default mode and in
+  the `bigint` mode: `first(drop(filter(1..oo, isPrime), 3))` gives 7,
+  `filter(1..oo, isPrime)[3..6]` gives `[5, 7, 11, 13]`, and after
+  `let primes = filter(1..oo, isPrime)`, `primes[10]` gives 29. A `takeWhile`
+  of such a range compiles under an operator that reads every element (`sum`,
+  `product`, `reduce`, `length`, `listFrom`, `last`, `max`, `min`), also
+  through a `map` or a `filter`:
+  `sum(takeWhile(filter(1..oo, isPrime), p => p < 100))` gives 1060. Under
+  any other read a `takeWhile` of a range with no end declines, and so do a
+  span with no end (`S[3..]`) and a local that is assigned twice.
+
+- Default JavaScript compilation accepts the Soundex example. A
+  character can supply a dictionary key or change case, and a loop
+  can append strings to a list that starts with a string.
+
+- **JavaScript can return a fitted vector function.** A direct call to a
+  factory such as `standardScaler` or `minMaxScaler` can return a native
+  function from `run()`. Each call keeps its own numeric values. These
+  functions run locally and cannot be loaded from stored code.
+- JavaScript can build text by prepending characters and strings to an
+  empty list and joining it. A local table can allocate a fresh array
+  of bounded integers for each row. The longest common subsequence and
+  sequence alignment examples use these forms.
+
+### Behavior Changes
+
+- `Element(EmptySet, PowerSet(Set(1, 2)))` now returns `True`, consistent
+  with the empty subset already included when enumerating a power set.
+
+- Default JavaScript compilation accepts a final `if` whose failure
+  arm returns `RuntimeError` with a literal string. Selecting that
+  arm throws with the given message. A caller that needs the error
+  as a value still declines.
+
+- Default JavaScript compilation now accepts the Householder QR and
+  least squares examples with a matrix input of run-time size. Two
+  range indices, as in `R[1..n, 1..n]`, select a submatrix. An absent
+  row in this result becomes an empty row, as in a map of row reads.
+- JavaScript can compile inverse iteration when a local holds the LU
+  factors and a pattern extracts the solution vector from a tagged sum.
+
+- **The derivative of a name with no value and no declared shape has the type
+  `number | tuple`** (CE-3862). `D(x, t)` for an undeclared `x`, also
+  `\dot{x}` and `\frac{d}{dt}x`, had the type `number`; so did a name declared
+  `any` or `expression`. An equation or a comparison of it is still `boolean`,
+  and its value is still `0`.
+
+- **`IntegerString` with a length keeps the sign of a negative integer**
+  (CE-3864), as its reference says. The digits of |n| are padded or cut to
+  the length, and the minus sign comes before them; the length does not count
+  the sign. `IntegerString(-5, 10, 2)` was `"05"` and is now `"-05"`, and
+  `IntegerString(-42, 10, 5)` was `"00042"` and is now `"-00042"`. Compiled
+  code and the Epsil runtime give the same text. For the digits with no sign,
+  write `IntegerString(Abs(n), base, length)`.
+
+### Performance
+
+- **In `mode: 'bigint'`, a test of a remainder against 0 calls no helper.**
+  `Mod(n, 3) == 0` and `Mod(n, 3) != 0`, with a constant divisor other than 0,
+  compile to the `%` of JavaScript (`(n % 3n) === 0n`), and so does the `Mod`
+  of a dividend that the code knows to be `>= 0` by a constant divisor `> 0`.
+  A compiled sum of 1,000,000 such tests took 16 ms to 17.5 ms and now takes
+  about 13 ms.
+
+- Compiled JavaScript can update a private matrix in place in loops
+  such as the Cholesky factorization. The input and earlier values
+  saved by the program stay unchanged.
+
+### Resolved Issues
+
+- **Epsil: a string stage of a pipe that interpolates the topic is not reported
+  as a unit stage.** `42 |> "value: {_}"` printed `value: 42` and also got the
+  error `invalid-pipe-unit`. The check now uses the rule of the pipe itself
+  for a free `_`, so `42 |> "{(x => _)(0)}"` is accepted too, and
+  `q |> "{u}"`, which interpolates a name and not the topic, is still the
+  error.
+
+- **Epsil: `q |> N` does not warn.** The warning `function-named-unit` said
+  that `|> N` calls the function `N` and suggested the unit `"N"`. Numeric
+  evaluation is what `|> N` is written for, so `N` no longer gets the warning;
+  `|> min` and the other functions named like a unit still do.
+
+- **Under `N`, `Element`, `NotElement` and `DecimalString` do not evaluate an
+  operand a second time beside an effect.** To decide exactly, these operators
+  read an exact operand again after the approximation. With `x` set to `0`,
+  `Element(x, Block(Assign(x, 2), Enclosure(0, 1))).N()` was `False`: the
+  second reading of `x` saw `2`. It is now `True`. With `x` set to `1/3`,
+  `DecimalString(x, Block(Assign(x, 2), 2)).N()` was `"2.00"` and is now
+  `"0.33"`. An operand is read again only when no operand has an effect, or
+  when it reads no variable (a number, `Pi`, a library function of those).
+
+- **An enclosure whose exact endpoints are in the other order than their
+  doubles is read in the order of the exact values.** `Math.PI` is below π, so
+  `Enclosure(3.141592653589793, Pi)` is a valid enclosure. `EnclosureLower` of
+  it gave `3.1415926535897927` and is now `3.141592653589793`, and
+  `Element(100, Enclosure(3.141592653589793, Pi))` stayed unevaluated and is
+  now `False`.
+
+- **`EnclosureLower`, `EnclosureUpper`, `EnclosureMidpoint` and
+  `EnclosureWidth` give a type error for an operand that is neither a number
+  nor an enclosure.** `EnclosureWidth(s)` with `s` holding the string `"ab"`
+  stayed unevaluated. An operand with no value or of unknown type still stays
+  unevaluated.
+
+- **Above machine precision, a machine double is compared with an exact number
+  by its binary value** (CE-3904). This holds in `=`, `<`, `>`, in the methods
+  `isEqual`, `isLess` and `isGreater`, and in `Max`, `Min` and `Sort`; it also
+  holds when the double is the value of a symbol or of an expression such as
+  `EnclosureUpper(X)`. The upper endpoint of `N(Enclosure(14/15))`, taken out
+  by `match` or `EnclosureUpper`, is the double above 14/15, and `hi >= 14/15`
+  is now `True`. It was `False`: the endpoint was read as its shortest decimal
+  `0.9333333333333333`, which is below 14/15. The lower endpoint of
+  `N(Enclosure(3π))` is now less than `3π`, though it prints as
+  `9.42477796076938`, and the endpoints of `N(Enclosure(1/10))` now differ by
+  exactly `2^-56` under `==`. Against a float, a machine double is still read
+  as its printed digits, so it equals the literal of those digits. At machine
+  precision, a float literal is still the decimal it spells: `0.1 = 1/10` is
+  `True`.
+
+- **A call qualified with a module name reaches the module's function when
+  the function has the name of a library operator** (CE-3958). With a module
+  `V` that exports its own `Add` for a `vec` type, `V::Add(u, u)` called the
+  library `Add` and was a type error, while `V::plus(u, u)`, whose body is
+  `a + b`, gave `vec(2, 4)`. Both now give `vec(2, 4)`.
+
+- **`std::Name(...xs)` with a spread argument calls the library function inside
+  a program function of the same name** (CE-3960). With
+  `function Sin(...xs) { std::Sin(...xs) }`, `sin(1.0)` was the error
+  "Recursion limit exceeded": after the spread was expanded, the call was
+  bound again by name and found the program's `Sin`. It now gives
+  `0.841470984807896…`. The same holds for `Add` and for named parameters
+  before the rest, as in `function Add(a, b, ...xs) { std::Add(a, b, ...xs) }`.
 
 - **The derivative of a library function stays unevaluated when a user function
   of the same name is defined** (CE-3881). With a `Zeta(x)` made before the

@@ -111,6 +111,7 @@ import { symbolOfNameCall } from '../boxed-expression/computed-name.js';
 import { stackReadsNames } from '../boxed-expression/evaluation-epoch.js';
 import { canonicalArbitrary } from '../boxed-expression/arbitrary-constants.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import { readsNoVariable } from '../boxed-expression/kind-compare.js';
 import {
   asBigint,
   asSmallInteger,
@@ -16131,9 +16132,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // Under `.N()`, the rounding jumps: an exact operand is rounded from
         // its exact value, not from its approximation, as `Round` does
         // (`exactRealValueOf()`). A constant such as `Pi` has no exact
-        // value and is rounded from its approximation.
+        // value and is rounded from its approximation. The operand is read
+        // again only when it reads no variable (`readsNoVariable()`: a
+        // literal, `Pi`), or when every operand is pure: an effect in the
+        // count of digits (`Assign(x, 2)`) would change the value that the
+        // second evaluation of `x` reads. So a variable beside an operand
+        // with an effect is rounded from its approximation.
         const exactOperand =
-          numericApproximation && !x.isExact && isFunction(expression)
+          numericApproximation &&
+          !x.isExact &&
+          isFunction(expression) &&
+          (readsNoVariable(expression.ops[0]) ||
+            expression.ops.every((op) => isTransitivelyPure(op)))
             ? exactRealValueOf(expression.ops[0])
             : undefined;
         const value =

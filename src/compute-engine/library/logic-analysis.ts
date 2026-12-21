@@ -938,7 +938,7 @@ export function findPrimeImplicates(
  * Core Quine-McCluskey algorithm.
  * Takes a list of minterms (as integers) and returns prime implicants as QM terms.
  */
-function quineMcCluskey(
+export function quineMcCluskey(
   minterms: number[],
   numVars: number,
   deadline: DeadlineFrame | undefined
@@ -1196,7 +1196,10 @@ function getCoveredMinterms(term: QMTerm): number[] {
  * a smaller one. The search has a budget of nodes; past it, the best cover
  * found so far stays, which is never larger than the greedy one.
  */
-function findMinimalCover(primes: QMTerm[], termsTocover: number[]): QMTerm[] {
+export function findMinimalCover(
+  primes: QMTerm[],
+  termsTocover: number[]
+): QMTerm[] {
   const uncovered = new Set(termsTocover);
   const cover: QMTerm[] = [];
 

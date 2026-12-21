@@ -162,4 +162,32 @@ describe('RuntimeError — the boxed application', () => {
     expect(r?.error).toMatch(/RuntimeError/);
     expect(r?.error).toMatch(/Could not compile/);
   });
+
+  test('JavaScript needs a typed input and throws only on a selected error', () => {
+    ce.declare('g', {
+      value: ce.box([
+        'Function',
+        ['If', ['Greater', 'x', 0], 'x', ['RuntimeError', "'neg'"]],
+        'x',
+      ]),
+    });
+    const r = compile(ce.box(['g', 'y']), { constantFold: false });
+    expect(r?.success).toBe(false);
+    expect(r?.error).toMatch(/input `y` has no type/);
+    expect(r?.error).toMatch(/Could not compile/);
+
+    ce.declare('y', 'real');
+    const f = compile(ce.box(['g', 'y']), { constantFold: false });
+    expect(f?.success).toBe(true);
+    expect(f?.run!({ y: 2 })).toBe(2);
+    expect(() => f?.run!({ y: -1 })).toThrow('neg');
+  });
+
+  test('JavaScript still declines a standalone error, naming the operator', () => {
+    const r = compile(ce.box(['RuntimeError', "'neg'"]), {
+      constantFold: false,
+    });
+    expect(r?.success).toBe(false);
+    expect(r?.error).toMatch(/RuntimeError/);
+  });
 });

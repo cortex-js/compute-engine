@@ -26,6 +26,7 @@ import {
   isFunction,
   isNumber,
   isString,
+  isSymbol,
   kindValueIsNaN,
 } from './type-guards.js';
 import {
@@ -124,6 +125,29 @@ export function exactValue(
 ): Expression {
   if (!numericApproximation || written === undefined) return value;
   return isTransitivelyPure(written) ? written.evaluate() : value;
+}
+
+/**
+ * `true` when evaluating `expr` again runs no user code and reads no
+ * variable, so that an effect of another operand
+ * (`Block(Assign(x, 2), …)`) cannot change its value: a number literal, a
+ * constant symbol (`Pi`, a constant the user declared), or a pure call of a
+ * library operator whose operands all pass this test (`Enclosure(1/3, 1)`).
+ * A call of a user function or of an operator of a custom library is
+ * refused even when it is pure: its body can read a variable (`f() = x`).
+ * A caller that reads the exact value of an operand under `.N()` reads such
+ * an operand again beside an operand with an effect.
+ */
+export function readsNoVariable(expr: Expression): boolean {
+  if (isNumber(expr)) return true;
+  if (isSymbol(expr)) return expr.isConstant;
+  if (!isFunction(expr)) return false;
+  return (
+    expr.operatorDefinition !== undefined &&
+    expr.isPure === true &&
+    isLibraryOperator(expr) &&
+    expr.ops.every(readsNoVariable)
+  );
 }
 
 /** One operand of a `negate`, `divide` or `power` hook. `exact()` is
