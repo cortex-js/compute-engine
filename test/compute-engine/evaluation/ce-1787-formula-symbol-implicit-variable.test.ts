@@ -94,7 +94,7 @@ describe('A formula that reads a symbol that holds a formula', () => {
   test('a lone symbol whose formula reads a symbol that holds a formula', () => {
     const ce = engineWithG();
     ce.assign('H', ce.parse('G + x'));
-    expect(ce.parse('\\int_0^1 H').evaluate().toString()).toBe('1/2');
+    expect(ce.parse('\\int_0^1 H').evaluate().toString()).toBe('x + 1/2');
     expect(ce.parse('\\int_0^1 \\operatorname{Evaluate}(H)').evaluate().toString()).toBe('3/2 - cos(1)');
     expect(ce.parse('\\int_0^1 2\\operatorname{Evaluate}(H)').N().re).toBeCloseTo(
       3 - 2 * Math.cos(1),
@@ -216,8 +216,7 @@ describe('The candidates of the implicit variable', () => {
     ]);
   });
 
-  test('a bare symbol with a limit that names a variable is the variable', () => {
-    // G is the variable of the first limit.
+  test('a stored formula with an additional explicit limit', () => {
     const ce = engineWithG();
     const integral = ce.expr([
       'Integrate',
@@ -225,7 +224,7 @@ describe('The candidates of the implicit variable', () => {
       ['Limits', 'Nothing', 0, 1],
       ['Limits', 'y', 0, 1],
     ]);
-    expect(integral.evaluate().toString()).toBe('1/2');
+    expect(integral.evaluate().toString()).toBe('sin(x)');
   });
 });
 

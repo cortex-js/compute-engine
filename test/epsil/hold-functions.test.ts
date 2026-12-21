@@ -1211,10 +1211,10 @@ describe('hold: a caller local in a nested held call', () => {
     expect(
       value('hold id(e) = e; function f(x) { id(id(Integrate(x, x))) }; f(5)')
     ).toEqual(['Multiply', ['Rational', 1, 2], ['Power', 'x', 2]]);
-    // Also when the variable is not written.
+    // Without a written variable, insert the argument before inference.
     expect(
       value('hold id(e) = e; function f(x) { id(id(D(x^3))) }; f(5)')
-    ).toEqual(['Multiply', 3, ['Power', 'x', 2]]);
+    ).toEqual(value('D(125)'));
     // The parameters of an integral with no limit are those of its canonical
     // form in the caller, where the caller local `x` has a value and is not
     // a parameter, as in `id(Integrate(x^2))` (CE-2479, CE-2497).
@@ -1389,7 +1389,7 @@ describe('hold: a caller local in a nested held call', () => {
       value(
         'hold id(e) = e; function f(p) { id(id(do { function g(x) { D(p * x^2) }; g(3) })) }; f(2)'
       )
-    ).toBe(12);
+    ).toEqual(value('D(18)'));
     expect(
       value(
         'hold id(e) = e; function f(p) { id(id(do { g(x) = p * x; g(3) })) }; f(2)'
@@ -1479,13 +1479,12 @@ describe('hold: a caller local in a nested held call', () => {
     ).toEqual(
       value('hold id(e) = e; function f(p) { id(Series(p * Exp(x))) }; f(2)')
     );
-    // The variable of the integral is the caller local `p`, the only
-    // candidate: the integral of 3p over [0, 2] is 6, not that of 6.
+    // The parameter supplies 2. The integrand is the constant 6.
     expect(
       value(
         'hold id(e) = e; function f(p) { id(id(Integrate(p * 3, Limits(Nothing, 0, 2)))) }; f(2)'
       )
-    ).toBe(6);
+    ).toBe(12);
     expect(
       value(
         'hold id(e) = e; function f(z) { id(id(Integrate(a * z, Limits(Nothing, 0, 2)))) }; f(3)'
@@ -1547,7 +1546,7 @@ describe('hold: a caller local in a nested held call', () => {
         H +
           'function f(p) { id(id(do { let g = (x) => D(p * x^2); g(3) })) }; f(2)'
       )
-    ).toBe(12);
+    ).toEqual(value('D(18)'));
     expect(
       value(
         H + 'function f(p) { id(id(do { let x = 3; Integrate(x => evaluate(p) * x) })) }; f(2)'
@@ -1986,10 +1985,10 @@ describe('hold: a held argument that calls a hold function', () => {
     // A held argument forwarded to another hold function.
     ['hold p1(e) = e; hold p3(x) = p1(x); p3(p3(y + 1))', ['Add', 'y', 1]],
     ['hold twice(e) = e + e; twice(twice(x))', ['Multiply', 4, 'x']],
-    ['hold id(e) = e; function f(p) { id(id(Limit(p * x, 1))) }; f(2)', 'x'],
+    ['hold id(e) = e; function f(p) { id(id(Limit(p * x, 1))) }; f(2)', 2],
     [
       'hold id(e) = e; function f(p) { id(id(Integrate(p * x^2, Limits(Nothing, 0, 1)))) }; f(3)',
-      ['Multiply', ['Rational', 1, 2], ['Power', 'x', 2]],
+      1,
     ],
   ];
 

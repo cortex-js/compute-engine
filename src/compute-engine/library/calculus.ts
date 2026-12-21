@@ -1,13 +1,15 @@
+import { isActivatedDefinition } from '../boxed-expression/ambient-chain.js';
 import { formulaEvaluation } from '../boxed-expression/prepare-quotation.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import {
+  MAX_DERIVATIVE_ORDER,
   hasQuotationRequests,
   pendingFormula,
 } from '../boxed-expression/quotation.js';
 import { describeType } from '../boxed-expression/operand-descriptor.js';
 import { integrateBooleRegion } from './boole-integrate.js';
 import { appliedLiteralResultType } from '../boxed-expression/call-result-type.js';
-import { bindHeldNames, heldDenotedType } from './held-operand-type.js';
+import { bindHeldNames, heldDenotedType, heldOperandType } from './held-operand-type.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import type {
   BoxedDefinition,
@@ -340,14 +342,6 @@ const EMPTY_LIST_TYPE = parseType('list<never>');
 const DERIVATIVE_ORDER = parseType('integer<0..>');
 
 /**
- * The highest order the `D(f, {x, n})` spelling expands into `n` repeated
- * variables. Each order is one differentiation pass, so the work scales
- * with the VALUE of `n`; a larger order stays inert. A dedicated per-file
- * constant, as for the other value-scaled caps.
- */
-const MAX_DERIVATIVE_ORDER = 1000;
-
-/**
  * The highest total order for which the multi-index `Derivative` of an
  * operator (`Derivative(Power, k₁, k₂)`) builds its nested `D` expression,
  * one `D` for each unit of order. The evaluation of that expression recurses
@@ -408,7 +402,8 @@ function rebindEscapingBinderResult(
   result: Expression,
   variables: readonly string[],
   numericApproximation: boolean | undefined,
-  expression: Expression | undefined
+  expression: Expression | undefined,
+  coordinate?: Expression
 ): Expression {
   const rebound =
     expression?.localScope === undefined
@@ -432,7 +427,9 @@ function rebindEscapingBinderResult(
   const inlined = rewriteWithBinders(rebound, (s, shadowed) => {
     if (shadowed?.has(s.symbol) || (!point && !variables.includes(s.symbol)))
       return s;
-    const value = parameterActivationValue(ce, s);
+    const value = coordinate && variables.includes(s.symbol)
+      ? coordinate
+      : parameterActivationValue(ce, s);
     if (value === undefined) return s;
     if (
       value.freeVariables.some(
@@ -607,7 +604,8 @@ function withSymbolicIntegrand(
   const limits = ops.slice(1);
   const run = (
     prepared: readonly Expression[],
-    hidden?: Iterable<string>
+    hidden?: Iterable<string>,
+    coordinate?: Expression
   ): Expression | undefined => {
     // The re-binding builds the nodes of the result again, which reads the
     // value of a constant. It is done while the values are hidden, so that a
@@ -626,7 +624,7 @@ function withSymbolicIntegrand(
           'formula'
         )
       : integrate(prepared);
-    return value && rebindIntegralResult(ce, value, expression, numeric);
+    return value && rebindIntegralResult(ce, value, expression, numeric, coordinate);
   };
   if (
     numeric &&
@@ -664,6 +662,32 @@ function withSymbolicIntegrand(
     })
   );
   if (names.size === 0) return run(ops);
+  // Pair list arguments before finding an antiderivative. In x^p the
+  // element p = -1 requires the logarithm even if other elements do not.
+  if (
+    expression &&
+    limits.length === 1 &&
+    isFunction(limits[0], 'Limits') &&
+    sym(limits[0].op2) === 'Nothing' &&
+    sym(limits[0].op3) === 'Nothing' &&
+    isSymbol(limits[0].op1)
+  ) {
+    const variable = limits[0].op1.symbol;
+    const def = binderBindingOf(ce, variable, expression.localScope?.parent);
+    const points = isFunctionLiteralParameter(def) && listElements(def?.value);
+    if (points && readsParameterList(ce, body)) {
+      let index = 0;
+      const paired = withParameterLists(ce, body, points.length, {
+        scope: expression.localScope,
+        compute: (element) => {
+          const args = [element, ...limits];
+          return run(args, names, points[index++]) ?? ce.function('Integrate', args);
+        },
+      });
+      if (paired && (isFunction(paired, 'Error') || index === points.length))
+        return paired;
+    }
+  }
   // The coefficients that hold a list are put in a definite integral here:
   // each element of a list bound takes one element of each of them.
   const readsLists =
@@ -750,14 +774,16 @@ function rebindIntegralResult(
   ce: ComputeEngine,
   value: Expression,
   expression: Expression | undefined,
-  numericApproximation: boolean | undefined
+  numericApproximation: boolean | undefined,
+  coordinate?: Expression
 ): Expression {
   return rebindEscapingBinderResult(
     ce,
     value,
     [...((expression && indefiniteIntegralVariables(expression)) ?? [])],
     numericApproximation,
-    expression
+    expression,
+    coordinate
   );
 }
 
@@ -4599,7 +4625,7 @@ function integrateListIntegrand(
         const [lo, hi] = b.map((x) => (isFunction(x, 'List') ? x.ops[i] : x));
         return ce.function('Limits', [l.op1, lo, hi]);
       });
-      const integral = ce.function('Integrate', [element, ...elementLimits]);
+      const integral = componentIntegral(ce, element, elementLimits);
       return numericApproximation ? integral.N() : integral.evaluate();
     });
     return ce.function('List', results);
@@ -5352,6 +5378,22 @@ function distributedElements(
   };
 }
 
+// Each coordinate already belongs to a prepared formula. A name in it
+// remains a literal coefficient when the coordinates are integrated.
+function componentIntegral(
+  ce: ComputeEngine,
+  body: Expression,
+  limits: readonly Expression[]
+): Expression {
+  if (isSymbol(body) && limits.every((l) =>
+    isFunction(l, 'Limits') && isSymbol(l.op1) && l.op1.symbol !== 'Nothing'
+  )) {
+    const vars = limits.map((l) => (l as Expression & { op1: Expression }).op1);
+    body = canonicalFunctionLiteralArguments(ce, [body, ...vars]) ?? body;
+  }
+  return ce.function('Integrate', [body, ...limits]);
+}
+
 /**
  * The integral of a tuple, `value`, which is the evaluated integrand of
  * `integrateListIntegrand`. The caller has shielded the integration
@@ -5370,7 +5412,7 @@ function integrateTupleIntegrand(
   numericApproximation: boolean
 ): Expression {
   const integrate = (limits: ReadonlyArray<Expression>) => (x: Expression) => {
-    const integral = ce.function('Integrate', [x, ...limits]);
+    const integral = componentIntegral(ce, x, limits);
     return numericApproximation ? integral.N() : integral.evaluate();
   };
 
@@ -8693,8 +8735,12 @@ volumes
     // This is equivalent to `["Apply", ["Derivative", "Sin"], "x"]`
 
     D: {
-      description:
-        'Differentiate the written formula with respect to one or more variables. Use Evaluate to insert a value or ReleaseHold to splice a formula.',
+      description: [
+        'Differentiate a formula with respect to one or more variables.',
+        'A single name supplies its value. Inside a compound formula,',
+        'function arguments supply values and other coefficients stay symbolic.',
+        'Use Evaluate to insert a coefficient or ReleaseHold to splice a formula.',
+      ],
       keywords: [
         'differentiate',
         'differentiation',
@@ -8710,19 +8756,34 @@ volumes
       operands: operandRolesFrom([RAW_ROLE], BOUND_ROLE),
       lazy: true,
       signature: '(expression, variables:symbol*) -> expression',
-      type: ([body], { engine }) => {
+      type: ([body], context) => {
         if (!body) return undefined;
-        // The canonical form makes a symbol body a function literal of the
-        // variables (`D(q, u)` is `D(Function(Block(q), u), u)`). The type of
-        // the derivative of such a symbol follows the zero that its
-        // evaluation builds (`constantSymbolDerivativeType()`): a point for a
-        // point, `number` for a list of numbers, whose zero is the scalar `0`.
-        // Any other function literal is differentiated through its body, and
-        // the derivative has the shape of its result. Without this, the
-        // fallback below gave a point `q` the type `number`, while its value
-        // is `(0, 0, 0)` (CE-3848).
+        const { engine } = context;
+        // A stored formula stays in the caller until evaluation. Its
+        // parameter can supply a number or a point on successive calls.
+        // Only the free, undeclared names of a differential equation
+        // should take the scalar fallback below (CE-3850).
         const literal = body.structureOf?.();
         let bodyType = body.type;
+        // A value-less symbol has a symbolic zero. A stored list or a
+        // list argument is differentiated component by component.
+        if (literal?.kind === 'symbol' && !literal.parameter && !literal.local &&
+            !literal.settledLocal) {
+          // The type walk shields assignments. Inspect only the presence
+          // of a stored value, without invoking a lazy value provider.
+          const def = literal.lookupByName === false
+            ? undefined
+            : engine.lookupDefinition(literal.name)?.value;
+          if (!hasStoredFormula(def) || literal.scalarBinder)
+            bodyType = constantSymbolDerivativeType(bodyType);
+        }
+        if (body.type === 'unknown' && literal?.kind === 'application')
+          bodyType = heldOperandType(context, body);
+        if (hasUnresolvedParameter(body))
+          return BoxedType.forResult('unknown', engine._typeResolver);
+        // A prepared symbol may already have been lifted to a function
+        // of the variables. Its result follows the zero built by the
+        // differentiator (CE-3848).
         if (literal?.kind === 'function-literal') {
           const result = functionResult(body.type) ?? body.type;
           bodyType = isSymbolBody(literal.body)
@@ -9078,7 +9139,11 @@ volumes
           // The memo's purity check must see the same values as the formula.
           const result =
             recorded ??
-            withValueShield(ce, [...diffVars, ...names], calculate, 'formula');
+            // A nested formula can read a coefficient in its caller. All
+            // variables of this derivative stay bound across that read.
+            withValueShield(ce, diffVars, () =>
+              withValueShield(ce, names, calculate, 'formula')
+            );
           // The memo recorded the decline: the node is its value.
           if (result === expression) return result;
 
@@ -9205,8 +9270,8 @@ volumes
         'gradient case: the result is the flat vector [∂f/∂x₁, …, ∂f/∂xₙ].',
         '`variables` is a list of symbols and may be omitted, in which case the',
         'free variables of `fs` are used, in lexicographic order.',
-        'Formulas and variable names are literal. Use `Evaluate(fs)` for a',
-        'stored system or `ReleaseHold(h)` to splice a held formula.',
+        'A single name supplies its stored system. Use `ReleaseHold(h)`',
+        'to splice a held formula. Variable names stay literal.',
         'Use `Evaluate(vs)` for a stored list of columns or `[x, Evaluate(v)]`',
         'for a computed column.',
       ],
@@ -9240,10 +9305,9 @@ volumes
       // available before evaluation; the element type is left to the value.
       //
       // A list literal or a list-returning call supplies rows. A named
-      // function supplies its body. A data name is a scalar formula even
-      // when its stored value is a list. Keep both shapes possible until
-      // an unknown function or an explicit request is resolved.
-      type: ([fs], context) => {
+      // function supplies its body. A stored list supplies its rows.
+      // Keep both shapes possible until a request is resolved.
+      type: ([fs, vars], context) => {
         if (!fs) return undefined;
         const structure = fs.structureOf?.();
         if (
@@ -9262,6 +9326,23 @@ volumes
             'matrix | vector',
             context.engine._typeResolver
           );
+        if (structure?.kind === 'symbol') {
+          const spec = vars?.structureOf?.();
+          const names = spec?.kind === 'list-literal'
+            ? spec.elements.map((e) => e.structureOf?.())
+            : [spec];
+          if (names.some((n) => n?.kind === 'symbol' && n.name === structure.name))
+            return BoxedType.forResult('vector', context.engine._typeResolver);
+          if (names.some((n) => n?.kind === 'application'))
+            return BoxedType.forResult('matrix | vector', context.engine._typeResolver);
+          if (!structure.parameter && !structure.local && !structure.settledLocal &&
+              structure.lookupByName !== false) {
+            const def = context.engine.lookupDefinition(structure.name);
+            if (def?.value && !def.operator && !hasStoredFormula(def.value) &&
+                isSubtype(fs.type, JACOBIAN_LIST_SHAPE_TYPE))
+              return BoxedType.forResult('vector', context.engine._typeResolver);
+          }
+        }
         const denoted = heldDenotedType(context, fs);
         if (isSubtype(denoted, JACOBIAN_LIST_SHAPE_TYPE))
           return BoxedType.forResult('matrix', context.engine._typeResolver);
@@ -9319,7 +9400,7 @@ volumes
         }
 
         // Inline a call that returns a system before choosing the row
-        // orientation. A literal data name never supplies a stored list.
+        // orientation. A stored system has already supplied its rows.
         if (isFunction(target) && target.operator !== 'List') {
           const reduced = resolveToList(target);
           if (isFunction(reduced, 'List')) target = reduced;
@@ -9388,7 +9469,15 @@ volumes
 
         // D owns the symbolic value shield for each prepared row.
         const row = (f: Expression): Expression[] =>
-          names.map((n) => ce.function('D', [f, ce.symbol(n)]).evaluate());
+          names.map((n) => {
+            const v = ce.symbol(n);
+            // A component of a system is already a formula, even if it
+            // simplified to a single name. Do not read that name again.
+            const body = isSymbol(f)
+              ? canonicalFunctionLiteralArguments(ce, [f, v]) ?? f
+              : f;
+            return ce.function('D', [body, v]).evaluate();
+          });
 
         if (!isSystem) return ce.function('List', row(fs[0]));
         return ce.function(
@@ -9603,7 +9692,9 @@ volumes
 
     Integrate: {
       description: [
-        'Integrate the written formula with respect to the named variable.',
+        'Integrate a formula with respect to the named variable.',
+        'A single name supplies the integrand. Function arguments also',
+        'supply values inside a compound integrand.',
         'Use Evaluate to insert a value or ReleaseHold to splice a formula.',
         'The optional bounds supply values in their enclosing scopes.',
       ],
@@ -12235,7 +12326,7 @@ volumes
         'name, a function, or a symbol bound inside f such as the index of a',
         'Sum. A symbol with an assigned value is a candidate too, so an',
         'assignment does not change the variable. A function name such as',
-        'Sin still denotes its function. Other names in the formula are literal.',
+        'Sin still denotes its function. A single name supplies its value.',
         'Use Evaluate to insert a value or ReleaseHold to splice a held formula.',
         'When the limit has no closed form in these names, and each of them',
         'that has a value has a number as its value, the limit is computed',
@@ -13093,6 +13184,39 @@ function readsNamesOfTwoBindings(
     return s;
   });
   return mixed;
+}
+
+// The type walk shields assignments. Never invoke a lazy value provider.
+function hasStoredFormula(def: object | undefined): boolean {
+  if (def && isActivatedDefinition(def)) return true;
+  return (def as { _presentValue?: unknown } | undefined)?._presentValue !== undefined;
+}
+
+function hasUnresolvedParameter(body: OperandDescriptor): boolean {
+  const stack = [body];
+  const seen = new Set<OperandDescriptor>();
+  while (stack.length) {
+    const op = stack.pop()!;
+    if (seen.has(op)) continue;
+    seen.add(op);
+    const s = op.structureOf?.();
+    if (
+      s?.kind === 'symbol' &&
+      s.parameter &&
+      !s.scalarBinder &&
+      (op.type === 'unknown' || op.type === 'any' ||
+        (s.inferred && op.type === 'number'))
+    )
+      return true;
+    // A factor inferred numeric from its use can still receive a point.
+    if (
+      s?.kind === 'application' &&
+      (op.type === 'unknown' ||
+        (op.type === 'number' && (s.head === 'Multiply' || s.head === 'Negate')))
+    )
+      stack.push(...s.children);
+  }
+  return false;
 }
 
 /** Whether the body of a function literal, as a type handler sees it, is a

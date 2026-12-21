@@ -30,8 +30,8 @@ describe('a derivative in a parameter, at the argument of the call', () => {
     [
       'no variable written',
       'let y = 3; let g = (t) => if u > 0 { D(evaluate(y) * t^2) } else { 0 }; g(2)',
-      'If(0 < u, {((t) => D(Evaluate(y) * t^2))|_(2)}, {0})',
-      '12',
+      'If(0 < u, {D(Evaluate(y) * Evaluate(2)^2)}, {0})',
+      'D(() => 12)',
     ],
     [
       'a coefficient that is another parameter takes its value (CE-3410)',
@@ -103,8 +103,8 @@ describe('a derivative in a parameter, at the argument of the call', () => {
     [
       'a series with no variable written',
       'let y = 3; let g = (t) => if u > 0 { Series(evaluate(y) * Sin(t)) } else { 0 }; g(2)',
-      'If(0 < u, {((t) => Series(Evaluate(y) * sin(t)))|_(2)}, {0})',
-      '14/5 + BigO(128)',
+      'If(0 < u, {Series(Evaluate(y) * sin(Evaluate(2)))}, {0})',
+      'Series(3sin(2))',
     ],
     [
       'a local of the call in the formula',

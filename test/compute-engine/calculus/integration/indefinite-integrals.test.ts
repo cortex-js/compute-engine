@@ -1653,10 +1653,20 @@ describe('INTEGRATE: an antiderivative called with two lists pairs the elements 
     expect(call(['Integrate', x2p, 'x'], args)).toBe(error);
   });
 
-  test('the closed form is the general one, then the exponent is put in', () => {
+  test('a scalar coefficient preserves pairing of the other arguments', () => {
+    const ce = new ComputeEngine();
+    const f = ce.box([
+      'Function',
+      ['Integrate', ['Multiply', 'x', 'p', 'q'], 'x'],
+      'x', 'p', 'q',
+    ]);
+    expect(ce.box(['Apply', f, X, P, 2]).evaluate().json).toEqual(['List', 10, 400]);
+  });
+
+  test('each supplied exponent selects its own antiderivative', () => {
     const body = ['Integrate', ['Power', 'x', 'p'], 'x'];
-    expect(call(body, [1, -1])).toBe('~oo');
-    expect(call(body, [X, ['List', -1, 1]])).toBe('[~oo,2]');
+    expect(call(body, [1, -1])).toBe('0');
+    expect(call(body, [X, ['List', -1, 1]])).toBe('[0,2]');
   });
 
   test('a global coefficient is literal in the integral, and read at a point', () => {

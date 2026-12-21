@@ -557,23 +557,19 @@ describe('INTEGRATE: a limit that names no variable', () => {
     ).toEqual(['+oo', Infinity]);
   });
 
-  // A bare symbol with a value is the variable of the first limit, as a
-  // symbol with no value is. The second limit has no symbol left: the
-  // integrand is constant in that dimension, and the variable of that
-  // dimension does not capture a symbol of the integrand, whatever its name.
-  test('a bare symbol with a value is the variable, whatever its name', () => {
+  test('a bare name supplies the constant across all implicit limits', () => {
     for (const name of ['NIntegrateVariable', 'IntegrationVariable', 't']) {
       const ce = new ComputeEngine();
       ce.assign(name, 4);
-      expect(both(ce, ['Integrate', name, ['Limits', 0, 1]])[0]).toBe('1/2');
+      expect(both(ce, ['Integrate', name, ['Limits', 0, 1]])[0]).toBe('4');
       const [exact, numeric] = both(ce, [
         'Integrate',
         name,
         ['Limits', 0, 1],
         ['Limits', 0, 2],
       ]);
-      expect(exact).toBe('1');
-      expect(numeric).toBeCloseTo(1, 12);
+      expect(exact).toBe('8');
+      expect(numeric).toBeCloseTo(8, 12);
     }
     // Two symbols for two limits: `t` and `x` are the variables.
     const ce = new ComputeEngine();

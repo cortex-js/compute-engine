@@ -105,8 +105,12 @@ describe('a call at a broadcastable<unknown> parameter of a scalar-binder variab
     ce.declare('E', {
       value: ['Function', ['D', ['Multiply', 't', ['K', 'x']], 'x'], 't'],
     });
-    expect(ce.box('E').type.toString()).toBe('(t: unknown) -> number');
-    expect(ce.box(['E', 2]).type.toString()).toBe('number');
+    // K(x) stays scalar. The other factor can supply a point (CE-3850).
+    expect(ce.box('E').type.toString()).toBe('(t: unknown) -> unknown');
+    expect(ce.box(['E', 2]).evaluate().toString()).toBe('-2sin(x)');
+    expect(ce.box(['E', ['Tuple', 2, 3]]).evaluate().toString()).toBe(
+      '(-2sin(x), -3sin(x))'
+    );
   });
 
   test('the variable of a limit, in both forms', () => {

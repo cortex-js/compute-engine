@@ -646,8 +646,8 @@ describe('A SYMBOL HOLDING AN ERROR AT A PARAMETER THAT IS NOT A CALLBACK OF A C
     expect(ce.box(['Integrate', 'w', 'w']).evaluate().isValid).toBe(true);
   });
 
-  test('`Limit(w, 0)` is not the error', () => {
-    expect(ce.box(['Limit', 'w', 0]).evaluate().operator).toBe('Limit');
+  test('`Limit(w, 0)` reads the stored error', () => {
+    expect(ce.box(['Limit', 'w', 0]).evaluate().operator).toBe('Error');
   });
 
   test('`Pipe(3, w)` applies `w`, so it is the error of `w` (CE-108.1)', () => {

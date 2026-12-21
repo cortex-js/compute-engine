@@ -1,5 +1,6 @@
+import { parameterActivationValue } from './binders.js';
 import { activationOnLinks } from './ambient-chain.js';
-import { inFormulaCaller } from './hidden-values.js';
+import { inFormulaCaller, isEnclosingCoefficient } from './hidden-values.js';
 import { nameReadingStack } from './evaluation-epoch.js';
 import type { Expression } from '../global-types.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
@@ -15,12 +16,15 @@ import {
 } from './computed-name.js';
 import {
   formulaBinder,
+  parameterFormula,
   isComputedNameCall,
   formulaNameRequest,
   formulaOrder,
   formulaSpecs,
-  isFormulaClause,
+  isParameterRequest,
   isSolverHead,
+  readsFormulaName,
+  formulaVariableNames,
   solverDomain,
   variableItems,
   quotationArgument,
@@ -126,11 +130,19 @@ function requestOperand(call: Expression, raw: Expression): Expression {
 function* syntaxRequests(
   body: Expression,
   mode: 'construct' | 'store',
-  call?: Expression
+  call?: Expression,
+  parameters?: Map<Expression, Expression>
 ): Requests<Expression> {
   const walk = quotationRequests(body, mode);
   let step = walk.next();
   while (!step.done) {
+    if (parameters && isParameterRequest(step.value)) {
+      // Resolve mathematical names first. They shadow implicit parameter
+      // reads, including when an Evaluate request supplies the name.
+      parameters.set(step.value, quotationArgument(step.value));
+      step = walk.next();
+      continue;
+    }
     const raw = quotationArgument(step.value);
     const operand = call ? requestOperand(call, raw) : raw.canonical;
     const parts =
@@ -244,6 +256,19 @@ export async function prepareSolverAsync(
   );
 }
 
+// Splice the value already supplied by the caller. Evaluating it again
+// would replace variables inside it with later assignments and could
+// repeat effects. An uninitialized name still needs its normal read.
+function* storedFormula(call: Expression, raw: Expression): Requests<Expression> {
+  const name = requestOperand(call, raw);
+  if (isSymbol(name) && name.valueDefinition?.holdUntil !== 'N') {
+    const stored = name.value;
+    if (stored !== undefined && !isFunction(stored, 'Unevaluated'))
+      return stored;
+  }
+  return yield name;
+}
+
 /** Prepare the body before the names. Bind once, after all requests have
  * succeeded. A spliced symbol supplies a name without reading its assignment.
  * On the bound call, only the integral's bounds can still require work. */
@@ -252,16 +277,76 @@ function* formulaParts(
   call: Expression | undefined,
   bounds?: PrepareBounds
 ): Parts {
-  const bind = call && formulaBinder(call);
+  const template = call && parameterFormula(call);
+  const bind = call && (template?.bind ?? formulaBinder(call));
   if (!call || !bind) return bounds ? yield* bounds(ops) : ops;
+  const paired = new Set<Expression>();
+  if (template) {
+    const variables = formulaVariableNames(call.operator, template.raw);
+    let insert = false;
+    for (const symbol of template.symbols) {
+      const arg = requestOperand(call, symbol);
+      const value = arg.value;
+      if (!value || isFunction(value, 'Function')) continue;
+      // Insert even scalar coefficients before a surrounding Hold can
+      // capture the result. A list independent of the variable stays
+      // paired with the point by the canonical evaluation path.
+      if (
+        (isFunction(value, 'List') ||
+          (arg.valueDefinition && isEnclosingCoefficient(arg.valueDefinition))) &&
+        ![...variables].some((v) => value.has(v))
+      ) paired.add(symbol);
+      else insert = true;
+    }
+    if (!insert) return bounds ? yield* bounds(ops) : ops;
+    ops = template.raw;
+  }
   const args = [...ops];
-  // A solver reads a name only at the written root. An inserted name
+  // A formula reads a name only at the written root. An inserted name
   // and a compound that simplifies to a name are already formulas.
   const solver = isSolverHead(call.operator);
-  args[0] =
-    solver && isSymbol(ops[0])
-      ? yield requestOperand(call, ops[0])
-      : yield* syntaxRequests(ops[0], 'construct', call);
+  const named = readsFormulaName(call.operator, ops);
+  const parameters = new Map<Expression, Expression>();
+  if (!named)
+    args[0] = yield* syntaxRequests(ops[0], 'construct', call, parameters);
+  const finish = function* (): Requests<Expression> {
+    const names = formulaVariableNames(call.operator, args);
+    if (named && isSymbol(ops[0]) && !names.has(ops[0].symbol)) {
+      const value = yield* storedFormula(call, ops[0]);
+      // A list coefficient is paired with list arguments at the point
+      // of an antiderivative. Keep its binding for that pairing.
+      if (!(call.operator === 'Integrate' && names.size &&
+          isFunction(value, 'List') && ![...names].some((n) => value.has(n)) &&
+          parameterActivationValue(call.engine, ops[0]) === value))
+        args[0] = value;
+    }
+    if (parameters.size) {
+      for (const [request, symbol] of parameters) {
+        if (paired.has(symbol)) parameters.set(request, requestOperand(call, symbol));
+        else if (isSymbol(symbol) && names.has(symbol.symbol))
+          parameters.set(request, symbol.engine.symbol(symbol.symbol, { canonical: false }));
+        else parameters.set(request, yield* storedFormula(call, symbol));
+      }
+      args[0] = quotationRequests(args[0], 'construct',
+        (request) => parameters.get(request) ?? request).next().value as Expression;
+    }
+    // The variable was explicit before insertion. A stored list or
+    // tuple need not mention it, so the positional Limit overload could
+    // otherwise reinterpret the variable as the point.
+    if (
+      named &&
+      call.operator === 'Limit' &&
+      isSymbol(args[1]) &&
+      names.has(args[1].symbol) &&
+      !isFunction(args[0], 'Function')
+    ) {
+      const fn = call.engine.function('Function', [args[0], args[1]], {
+        form: 'raw',
+      });
+      return bind([fn, ...args.slice(2)]);
+    }
+    return bind(args);
+  };
   if (solver || call.operator === 'JacobianMatrix') {
     let expanded = false;
     for (let i = 1; i < ops.length; i++) {
@@ -313,7 +398,7 @@ function* formulaParts(
       args.slice(1).every((spec) => !variableItems(call.operator, spec).length)
     )
       return call.engine.error('missing');
-    return bind(args);
+    return yield* finish();
   }
   // A function supplied by an escape already binds its parameter.
   // In Limit(function, point, direction) the point is then a value.
@@ -341,31 +426,20 @@ function* formulaParts(
       );
     }
   }
-  return bind(args);
+  return yield* finish();
 }
 
-/** The names of the variables in the prepared operands `args` of the formula
- * operator `head`: the operator binds them, and their assigned values do not
- * apply. */
-function formulaVariableNames(
-  head: string,
-  args: readonly Expression[]
-): Set<string> {
-  const names = new Set<string>();
-  const add = (x: Expression | undefined) => {
-    if (x !== undefined && isSymbol(x)) names.add(x.symbol);
-  };
-  if (head === 'JacobianMatrix' || isSolverHead(head)) {
-    for (const spec of args.slice(1))
-      for (const item of variableItems(head, spec))
-        add(isSolverHead(head) ? (solverDomain(item)?.op1 ?? item) : item);
-  } else {
-    for (const i of formulaSpecs(head, args)) {
-      const spec = args[i];
-      add(isFormulaClause(head, spec) ? spec.op1 : spec);
-    }
-  }
-  return names;
+/** Bind a pending integral for the Leibniz rule, without evaluating it
+ * or dropping the enclosing derivative's variable shield. */
+export function bindNestedIntegral(call: Expression & { ops: readonly Expression[] }): Expression {
+  if (!formulaBinder(call) && !parameterFormula(call)) return call;
+  const engine = call.engine;
+  const result = prepare(formulaParts(call.ops, call), {
+    engine,
+    effects: engine._evaluationEffects ?? engine.effects,
+  });
+  if ('error' in result) return result.error;
+  return 'engine' in result.value ? result.value : call;
 }
 
 /**
@@ -413,7 +487,14 @@ export function formulaEvaluation(
         const result = prepare(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
-        if ('engine' in args) return args.evaluate(options);
+        if ('engine' in args) {
+          // A template already has a binder. Evaluate the prepared call
+          // outside that binder so its point reads the caller's argument.
+          if (options.expression && parameterFormula(options.expression))
+            return options.engine._inScope(args.localScope?.parent ?? undefined,
+              () => args.evaluate(options));
+          return args.evaluate(options);
+        }
         const opaque = opaqueFormula(args, ops, options.expression);
         return opaque !== null ? opaque : evaluate(args, options);
       }),
@@ -428,8 +509,14 @@ export function formulaEvaluation(
         const result = await prepareAsync(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
-        if ('engine' in args)
-          return args.evaluateAsync(awaitedOperandOptions(options));
+        if ('engine' in args) {
+          const input = awaitedOperandOptions(options);
+          if (options.expression && parameterFormula(options.expression))
+            input._contextStack = context(() =>
+              options.engine._inScope(args.localScope?.parent ?? undefined,
+                () => [...options.engine._evalContextStack]));
+          return args.evaluateAsync(input);
+        }
         return context(() => {
           const opaque = opaqueFormula(args, ops, options.expression);
           return opaque !== null ? opaque : evaluate(args, options);

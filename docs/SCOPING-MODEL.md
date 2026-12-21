@@ -481,13 +481,21 @@ the evaluation in progress: two big operators that use the same index name
 can be evaluated at once (the asynchronous lane suspends one mid-loop), and
 each reads its own iteration.
 
-Symbolic `D`, `Integrate`, `Limit`, `Series` and `JacobianMatrix` take the formula as written. With
-`G := sin(x)`, `D(G, x)` gives `0` and `Integrate(G, x)` gives `G·x`.
-To work on the stored value, write `D(Evaluate(G), x)` or
-`Integrate(Evaluate(G), x)`. The same rule applies to a coefficient,
-a function parameter and a symbol inside a larger formula. The operator
-can use types, assumptions and the definitions of functions called in
-the formula. It does not chase assignments to find more variables.
+Symbolic `D`, `Integrate`, `Limit`, `Series`, `JacobianMatrix`, `Solve` and
+`NSolve` prepare formulas in the caller (CE-3850). An ordinary function
+parameter supplies its argument anywhere in the formula. A single data
+name supplying the whole formula reads its value once. With `G := sin(x)`,
+`D(G, x)` gives `cos(x)` and `Integrate(G, x)` gives `-cos(x)`. Inside
+a compound formula other names stay literal. Both `D(2G, x)` and
+`D(G + 0, x)` give `0`. The distinction is made before canonicalization.
+An inserted symbol is already a formula. If `G` stores the symbol `H`
+and `H` later gets the value `x²`, `D(G, x)` differentiates `H` and gives
+`0`. Use `D(Evaluate(G), x)` to follow the assignments and get `2x`.
+A variable bound by the operation itself takes precedence. With
+`f(p) = D(2p, x)`, calling `f(x²)` with unassigned `x` gives `4x`.
+With `x = 5` the argument has already evaluated to 25 and the result is 0.
+A parameter in the variable slot names a variable. Use `Evaluate` there
+to compute the name.
 
 The caller supplies the values of explicit requests, in source order,
 before the operator binds the prepared formula. `ReleaseHold` splices
@@ -503,18 +511,19 @@ A formula that stays symbolic takes the values of the parameters, the
 locals and the index of the scope it leaves (`bindsWrittenVariable()`,
 `boxed-expression/quotation.ts`): these names have no meaning outside it.
 The replacement renames the variable of the formula when a value holds
-its name. With `f(a) = integrate(max(a, sin(x*w)), (x, 0, 1))`, `f(x)` is
-the integral of `max(x, sin(x_1*w))` over `x_1`. An assignment stores the
-values in the same way: after `k = 3; r = integrate(max(k, sin(x*w)), (x, 0,
+its name. This applies to values still local at scope exit. An ordinary
+argument already inserted into the formula participates in binding.
+An assignment stores the values in the same way. After `k = 3; r = integrate(max(k, sin(x*w)), (x, 0,
 1)); k = 5`, `r` holds 3. An assignment in a loop stores the value of the loop
 variable.
 
 The unknowns of `Solve` and `NSolve`, the variables of `JacobianMatrix` and the
 variable of a formula that still has a request to run have no scope that binds
 them. `closeFormula()` (`function-utils.ts`) applies the same rule to these
-formulas: the variables shadow the replacement, and one that is a name of a
-value is renamed. With `f(a) = solve(cos(x) == a*x, x)`, `f(x)` is
-`Solve(cos(x_1) = x*x_1, x_1)`. Such a formula is held as written, so the node
+formulas. The variables shadow the replacement. An argument inserted into
+the formula uses those variables. For example, `f(a) = Solve(h(x) == a, x)`
+at `x + 1` gives `Solve(h(x) == x + 1, x)`. Only a value that must keep its
+own binding can require renaming. Such a formula is held as written, so the node
 keeps an empty scope whose parent is the scope where it was written
 (`withWrittenScope()`), and its names are resolved there: an `a` that denotes a
 global is not replaced by the parameter `a` of a caller. The names stay when the
@@ -525,8 +534,8 @@ that can supply a part of the formula in that variable). In a domain
 `Element(x, S, x > a)`, the condition is a part of the formula and the
 collection `S` is a value in the caller.
 
-With `G := sin(x)`, `Limit(G, x, 0)` and `Series(G, x, 0, 3)` both
-give `G`. `Limit(Evaluate(G), x, 0)` gives `0`. The limit point,
+With `G := sin(x)`, `Limit(G, x, 0)` gives `0` and
+`Series(G, x, 0, 3)` gives the series of the sine. The limit point,
 direction, series point and order read the enclosing scope even when
 they have the same name as the variable. A symbolic result can be
 evaluated again outside the operation. While assignments are hidden,
@@ -539,7 +548,7 @@ same `G`, `ND(x ↦ G, 1)` gives `cos(1)`. In [calculus.ts](../src/compute-engin
 the parameter from its stored formula. For a unary callback,
 `withFormulaValues()` follows formulas that depend on that parameter.
 It stops at a cycle. In symbolic calculus a function parameter used as a
-callee can supply a closure, while a symbol in the formula stays literal.
+callee can supply a closure.
 A free name of that closure is the one of the caller: with
 `f(g) = D(g(x)*x, x)`, the `x` of `t => t + x` in `f(t => t + x)` is not the
 variable, and the derivative is `x + 2x` (`apartFromCallees()`).
@@ -549,11 +558,11 @@ Iteration keeps the lexical reading, so `Σ_{x=1}^{3} G` gives
 `3sin(x)`.
 
 For `Solve` and `NSolve`, a bare first name supplies its value once in
-the caller. This applies equally to a parameter, a local and a global.
-A compound input is a literal equation or system. Only explicit requests
-read names inside it. With `x := 5`, `Solve(x, x)` solves the constant
-equation and gives `[]`. Both `Solve(x + 0, x)` and
-`Solve(ReleaseHold(Hold(x)), x)` give `[0]`. The written root determines
+the caller unless the name is an explicit unknown. Parameters also
+supply their values inside equations and systems. With `x := 5`,
+`Solve(Evaluate(x), x)` solves the constant equation and gives `[]`.
+Each of `Solve(x, x)`, `Solve(x + 0, x)` and
+`Solve(ReleaseHold(Hold(x)), x)` gives `[0]`. The written root determines
 the rule before simplification. A name inserted by a splice stays literal.
 
 When the unknown is omitted, choose the single candidate of the prepared
@@ -729,13 +738,15 @@ The governing value rule is:
 
 > A bound variable is a pure symbol. Its type and in-scope assumptions apply,
 > but an assigned value of the same name does not. Free symbols resolve their
-> values in value positions. In a quoted formula they remain literal.
+> values in value positions. A formula reads ordinary parameters and a
+> single name supplying the formula. Its other free names remain literal.
 
 Some forms do not write their variable: `Limit(expr, point)`,
 `NLimit(expr, point)`, `NIntegrate(expr, a, b)`, `ND(expr, point)`,
 `Integrate(expr, Limits(Nothing, a, b))` (from `\int_a^b expr` with no `dx`),
-`D(expr)` and `Series(expr)`. The variable is found from the symbols written in
-`expr`, assigned or not: a constant (`Pi`), a library symbol, a function name,
+`D(expr)` and `Series(expr)`. For symbolic formulas, first insert the
+arguments and read a name that supplies the whole formula. Find the variable
+among the remaining symbols, assigned or unassigned. A constant (`Pi`), a library symbol, a function name,
 a symbol bound inside `expr`, and a symbol whose declared type, or the type of
 whose value, cannot hold a number (a list, a string, a boolean, a function) are
 not candidates. The variable is a bound variable that hides the assigned
@@ -819,8 +830,9 @@ and the point and the bounds read the enclosing symbol of that name
 (`implicitFormulaVariables()` in `binding-sites.ts`): `Limit(sin(y)/y, 0)`
 with `y` replaced by 3 stays the limit `1`. A formula that is a function
 literal or a formula with an anonymous slot (`_`) binds no
-symbol here. A bare nonconstant scalar name in `Limit` can itself be
-the variable. Numerical callbacks can read its stored formula instead. As for `Integrate`, the candidates are read from the formula as
+symbol here. An unassigned scalar name in `Limit` can itself be
+the variable. A stored formula supplies candidates after insertion.
+For compound input the candidates are read from the formula as
 written, and the canonical form reads them from the canonical formula: the two
 differ when canonicalization removes a candidate (`0·x + y`).
 

@@ -155,10 +155,10 @@ describe('JacobianMatrix: system detection is semantic', () => {
     expect(result.value?.toString()).toBe('(2, [[x,y],[1,1]])');
   });
 
-  test('a parameter is literal even when given a system', () => {
+  test('a parameter supplies a system', () => {
     const result = executeEpsil(new ComputeEngine(),
       'function f(g) { jacobianMatrix(g, [x,y]) }; f([x*y,x+y])');
-    expect(result.value?.toString()).toBe('[0,0]');
+    expect(result.value?.toString()).toBe('[[y,x],[1,1]]');
   });
 
   test('a pipe supplies the system value with or without a slot', () => {
@@ -191,10 +191,33 @@ describe('JacobianMatrix: system detection is semantic', () => {
     ).toBe(expected);
   });
 
-  test('only an explicit request reads a stored system', () => {
+  test('a prepared row cannot read a stored formula again', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', ce.box(['Square', 'x']));
+    const xs = S(ce, 'x');
+    expect(J(ce, ce.symbol('a'), xs).toString()).toBe('[2x]');
+    expect(J(ce, ce.box(['List', 'a', 'x']), xs).toString()).toBe('[[0],[1]]');
+    expect(ce.box(['JacobianMatrix', ['Add', 'a', 0], xs]).evaluate().json)
+      .toEqual(['List', 0]);
+  });
+
+  test('a stored list supplies rows only when read as a value', () => {
+    const ce = new ComputeEngine();
+    ce.declare('q', 'list<real>');
+    const jac = (name: string) => ce.box(['JacobianMatrix', 'q', ['List', name]]);
+    expect(jac('x').type.toString()).toBe('vector');
+    expect(jac('x').evaluate().toString()).toBe('[0]');
+    ce.assign('q', ce.box(['List', 1, 2]));
+    expect(jac('x').type.toString()).toBe('matrix');
+    expect(jac('x').evaluate().toString()).toBe('[[0],[0]]');
+    expect(jac('q').type.toString()).toBe('vector');
+    expect(jac('q').evaluate().toString()).toBe('[1]');
+  });
+
+  test('a bare name reads a stored system', () => {
     const ce = new ComputeEngine();
     ce.assign('g', L(ce, 'x^2 y', 'x + y'));
-    expect(J(ce, ce.symbol('g'), S(ce, 'x', 'y')).toString()).toBe('[0,0]');
+    expect(J(ce, ce.symbol('g'), S(ce, 'x', 'y')).toString()).toBe(expected);
     expect(J(ce, ce.box(['Evaluate', 'g']), S(ce, 'x', 'y')).toString()).toBe(expected);
   });
 

@@ -506,12 +506,12 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
         ],
         '1',
       ],
-      // A bare symbol is the variable too.
+      // A single name supplies its stored value before inference.
       [
         'Integrate(x, Limits(0, 1))',
         ['Integrate', 'x', ['Limits', 0, 1]],
-        ['Integrate', 'x', ['Limits', 'x', 0, 1]],
-        '1/2',
+        ['Integrate', 4, ['Limits', 'x', 0, 1]],
+        '4',
       ],
       // A constant is not a candidate.
       [
@@ -684,7 +684,7 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
       expect(
         ce.box(['Integrate', xy, ['Limits', 0, 1], ['Limits', 0, 1]]).unknowns
       ).toEqual([]);
-      expect(ce.box(['Integrate', 'x', ['Limits', 0, 1]]).unknowns).toEqual([]);
+      expect(ce.box(['Integrate', 'x', ['Limits', 0, 1]]).unknowns).toEqual(['x']);
       // The variable of an indefinite integral is not bound.
       expect(ce.box(['Integrate', xy, 'Nothing']).unknowns).toEqual(['x', 'y']);
       expect(ce.box(['NIntegrate', xy, 0, 1]).unknowns).toEqual(['y']);
@@ -930,9 +930,10 @@ describe('Limit: all three canonical paths bind the variable uniformly', () => {
           ce.box(['Integrate', xy, limit]).subs({ y: 3 }).evaluate().toString()
         ).toBe('3/2');
       }
+      // A single name supplies the formula before variable inference.
       expect(
         ce.box(['Integrate', 'x', ['Limits', 0, 1]]).subs({ x: 3 }).evaluate().toString()
-      ).toBe('1/2');
+      ).toBe('3');
       expect(
         ce
           .box(['Integrate', xy, ['Limits', 0, 'x']])

@@ -66,8 +66,8 @@ describe('BINDING UNITS: THE FREE NAME OF THE BODY OF A FUNCTION LITERAL', () =>
   });
 });
 
-describe('BINDING UNITS: A FREE NAME IN THE ARGUMENT OF A CALL IS NOT A PARAMETER', () => {
-  test('D(x·y, x) at (3, x) is x', () => {
+describe('BINDING UNITS: A PARAMETER SUPPLIES ITS FORMULA', () => {
+  test('D(x·y, x) at (3, x) is 6', () => {
     const ce = engine();
     const literal = [
       'Function',
@@ -75,15 +75,14 @@ describe('BINDING UNITS: A FREE NAME IN THE ARGUMENT OF A CALL IS NOT A PARAMETE
       'x',
       'y',
     ] as const;
-    // `y` holds the `x` of the caller, a free name: it does not vary with
-    // the variable `x` of the `D`.
-    expect(ce.box(['Apply', literal, 3, 'x']).evaluate().toString()).toBe('x');
+    // y supplies x, so differentiate x² and evaluate 2x at 3.
+    expect(ce.box(['Apply', literal, 3, 'x']).evaluate().toString()).toBe('6');
     expect(
       ce
         .box(['EvaluateAt', literal, ['Tuple', 3, 'x']])
         .evaluate()
         .toString()
-    ).toBe('x');
+    ).toBe('6');
   });
 });
 

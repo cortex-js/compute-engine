@@ -25,6 +25,13 @@
 
 ### Improvements
 
+- **Symbolic calculus and equation solving read stored formulas.** A
+  single name supplies its value. Ordinary function arguments also supply
+  their values inside compound formulas. With `p = x²`, `D(p, x)` gives
+  `2x` and `D(2p, x)` keeps `p` symbolic and gives `0`. With
+  `f(p) = D(p, x)`, `f((x, x²))` gives `(1, 2x)`. A bound variable
+  keeps its name even when assigned, including in `Solve(x, x)` (CE-3850).
+
 - **JavaScript can count occurrences of a number in a list.**
   `Count(votes, 4)` gives 2 for `votes = [1, 4, 4]`. A function as the
   second argument still counts the elements that satisfy it.

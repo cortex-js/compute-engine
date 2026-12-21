@@ -42,14 +42,15 @@ integrate(2*x, (x, 1, 3))
 // ➔ 8
 ```
 
-`D`, `integrate`, `limit` and `series` use the formula as written.
-If `p` holds a formula, use `evaluate(p)` to supply it. The bare name
-`p` is constant with respect to `x`.
+A single name supplies its stored formula. Function parameters also supply
+their arguments inside compound formulas. Other coefficients stay symbolic
+unless you insert their values with `evaluate`. The mathematical variable
+keeps its name.
 
 ```epsil
 let p = x^2
 (D(p, x), D(evaluate(p), x), integrate(p, x), integrate(evaluate(p), x))
-// ➔ (0, 2x, p * x, 1/3 * x^3)
+// ➔ (2x, 2x, 1/3 * x^3, 1/3 * x^3)
 ```
 
 The point a limit approaches, the center of a series and its order are
@@ -61,16 +62,16 @@ let a = 3
 let n = 2
 (limit(p, x, a), limit(evaluate(p), x, a),
  series(p, x, 0, n), series(evaluate(p), x, 0, n))
-// ➔ (p, 9, p, x^2)
+// ➔ (9, 9, x^2, x^2)
 ```
 
 When you omit the variable, `D` infers it from the formula after processing
-explicit requests. In the first call below the only variable is `p`.
+the stored formula. Both calls below differentiate with respect to `x`.
 
 ```epsil
 let p = x^2
 (D(p), D(evaluate(p)))
-// ➔ (1, 2x)
+// ➔ (2x, 2x)
 ```
 
 Use `ReleaseHold` to insert a quoted formula without evaluating it. Here
@@ -174,7 +175,11 @@ contourIntegrate(1/(x^2 + 1), x, realLineContour())
 
 `(expression, variables: symbol*) -> expression`
 
-Differentiate the written formula with respect to one or more variables. Use Evaluate to insert a value or ReleaseHold to splice a formula.
+Differentiate a formula with respect to one or more variables.
+
+A single name supplies its value. Inside a compound formula, function arguments supply values and other coefficients stay symbolic.
+
+Use Evaluate to insert a coefficient or ReleaseHold to splice a formula.
 
 ### dSolve
 
@@ -220,7 +225,9 @@ MathJSON `Integrate` · `(function, limits+) -> list<tuple> | number | tensor | 
 - argument 1 — The integrand. Sample: `x => x^2`.
 - arguments 2, … — The variable of integration, alone for an antiderivative or with its bounds as `(x, a, b)`; several limits give a multiple integral.
 
-Integrate the written formula with respect to the named variable.
+Integrate a formula with respect to the named variable.
+
+A single name supplies the integrand. Function arguments also supply values inside a compound integrand.
 
 Use Evaluate to insert a value or ReleaseHold to splice a formula.
 
@@ -263,7 +270,7 @@ JacobianMatrix(fs, variables): the matrix of partial derivatives ∂fᵢ/∂xⱼ
 
 `variables` is a list of symbols and may be omitted, in which case the free variables of `fs` are used, in lexicographic order.
 
-Formulas and variable names are literal. Use `evaluate(fs)` for a stored system or `ReleaseHold(h)` to splice a held formula.
+A single name supplies its stored system. Use `ReleaseHold(h)` to splice a held formula. Variable names stay literal.
 
 Use `evaluate(vs)` for a stored list of columns or `[x, evaluate(v)]` for a computed column.
 
@@ -289,7 +296,7 @@ Limit of a function.
 
 Limit(f, x, a) is the limit of f as x approaches a.
 
-Limit(f, a) does not write the variable: it is the first, in sorted order (an uppercase letter before a lowercase one), of the symbols that the expression f reads from outside: not a constant, a library name, a function, or a symbol bound inside f such as the index of a Sum. A symbol with an assigned value is a candidate too, so an assignment does not change the variable. A function name such as Sin still denotes its function. Other names in the formula are literal.
+Limit(f, a) does not write the variable: it is the first, in sorted order (an uppercase letter before a lowercase one), of the symbols that the expression f reads from outside: not a constant, a library name, a function, or a symbol bound inside f such as the index of a Sum. A symbol with an assigned value is a candidate too, so an assignment does not change the variable. A function name such as Sin still denotes its function. A single name supplies its value.
 
 Use Evaluate to insert a value or ReleaseHold to splice a held formula.
 

@@ -113,8 +113,8 @@ describe('Named points', () => {
       );
     });
 
-    test('a named list of numbers keeps the scalar zero', () => {
-      expect(d(['D', 'V', 'u'])).toEqual(0);
+    test('a stored list gives a zero list and a literal factor stays symbolic', () => {
+      expect(d(['D', 'V', 'u'])).toEqual(['List', 0, 0, 0]);
       expect(d(['D', ['Multiply', 'u', 'V'], 'u'])).toBe('V');
       expect(d(['D', ['Multiply', 'u', ['Evaluate', 'V']], 'u'])).toEqual([
         'List',
@@ -660,15 +660,13 @@ describe('A variable passed to a broadcastable parameter (CE-3526)', () => {
 
 describe('The derivative of a point-typed symbol (CE-3848)', () => {
   /**
-   * The canonical form makes a symbol body a function literal
-   * (`D(q, u)` is `D(Function(Block(q), u), u)`), and the type of the
-   * derivative is the result type of that literal: a point for a point. The
+   * The derivative of a point symbol has the same shape as the point. The
    * type was `number`, so a function `p ↦ D(p, u)` with a point parameter
    * had the result type `number`, which contradicted its value.
    *
    * A symbol declared `broadcastable<tuple<…>>` is a point or an array of
-   * points, and a formula does not read its value: the scalar `0` is a zero
-   * for neither, so the derivative stays unevaluated.
+   * points. Without a value to settle the shape, the derivative stays
+   * unevaluated.
    *
    * Corpus: `b_umpLayer` of the Desmos document `art/ks9ty4ijnv` (Tycho)
    * passes `\frac{d}{du}p` for a parameter `p` stated

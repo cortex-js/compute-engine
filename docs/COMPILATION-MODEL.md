@@ -2368,8 +2368,10 @@ list growing from the same width can therefore cause a decline.
 
 ## Fail closed
 
-Lowering declines `D`, `Integrate`, `Limit` and `Series` with pending formula requests,
-including those inside another closed form. Evaluating the request while
+Lowering declines symbolic calculus and equation solving with pending
+formula requests, including those inside another closed form. A stored
+formula (`D(a, x)`) and a parameter in a formula (`p ↦ D(2p, x)`) need
+the value from the caller. Evaluating the request while
 lowering could run user code too early. A quoted body with known effects
 also declines because a numerical kernel could run a call that symbolic
 evaluation preserves.

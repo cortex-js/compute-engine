@@ -635,10 +635,10 @@ describe('RAW IMPLICIT LIMIT: THE VARIABLE CHOSEN FROM THE FORMULA IS BOUND', ()
     }
   });
 
-  test('an implicit limit binds a lone scalar name', () => {
+  test('an implicit limit reads a lone name before binding', () => {
     for (const form of forms) {
       const e = new ComputeEngine().expr(['Limit', 'y', 0], { form });
-      expect(e.freeVariables).toEqual([]);
+      expect(e.freeVariables).toEqual(['y']);
     }
   });
 

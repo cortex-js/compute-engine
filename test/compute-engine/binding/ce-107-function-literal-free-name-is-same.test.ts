@@ -11,7 +11,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
  * declared.
  */
 const BOXED = ['D', ['Function', ['Block', 'f'], 'x'], 'x'];
-const LATEX = '\\frac{\\mathrm{d}f}{\\mathrm{d}x}';
+const LATEX = '\\frac{\\mathrm{d}\\left(f\\right)}{\\mathrm{d}x}';
 
 describe('the free name of a function literal', () => {
   // The parse declares no `f`, so the `f` of each literal is a free name
