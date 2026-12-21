@@ -133,12 +133,18 @@ let u = -t
 ```
 
 A reading multiplied or divided by a plain number keeps its scale: the
-number of degrees is scaled. Convert the reading to `K` first to scale the
-absolute temperature.
+number of degrees is scaled. A quantity with a dimensionless unit, such as
+`percent` or `rad`, is a plain number here. Convert the reading to `K` first
+to scale the absolute temperature.
 
 ```epsil
 2 * 100 degC
 // ➔ 200 degC
+```
+
+```epsil
+100 degC * 50 percent
+// ➔ 50 degC
 ```
 
 ```epsil

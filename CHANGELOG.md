@@ -86,6 +86,14 @@
 
 ### Resolved Issues
 
+- **A temperature reading in `degC` or `degF` multiplied or divided by a
+  quantity with a dimensionless unit stays a reading** (CE-3836). The
+  dimensionless quantity is a plain number: `100 degC * 50 percent` is
+  `50 degC` (was `5000 degC⋅percent`), and `100 degC / (50 percent)` is
+  `200 degC`. With `t = 100 degC * 50 percent`, `t * 2 J/K` is `646.3 J`, the
+  value for the reading 323.15 K (was `10000 J⋅percent`, which is `100 J`). A
+  level such as `dB` is not a plain number and is unchanged.
+
 - **`LinearRegression`, `PolynomialFit`, `Covariance`, `PopulationCovariance`
   and `Correlation` take data that holds an exact constant** (CE-3780).
   `linearRegression([1, 2, 3], [ln(2), ln(3), ln(5)])` gave the error

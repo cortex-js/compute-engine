@@ -180,12 +180,66 @@ describe('A PRODUCT BY A PLAIN NUMBER KEEPS THE SCALE', () => {
     expect(run('let x = 20\nquantity(x, degC) * 2 J/K')).toBe('5863/10 J');
   });
 
-  // The product keeps the unit `degC⋅percent`, which is a compound unit: a
-  // later product reads it as a difference. Convert it to `degC` first.
+  // CE-3836: a quantity with a dimensionless unit is a plain number, and the
+  // product is a reading. With the unit `degC⋅percent`, a later product read
+  // the result as a difference: `t * 2 J/K` was `10000 J⋅percent` (100 J).
   test('a dimensionless quantity scales the number of degrees', () => {
-    expect(run('100 degC * 50 percent')).toBe('5000 degC⋅percent');
+    expect(run('100 degC * 50 percent')).toBe('50 degC');
+    expect(run('50 percent * 100 degC')).toBe('50 degC');
+    expect(run('100 degF * 50 percent')).toBe('50 degF');
     expect(run('unitConvert(100 degC * 50 percent, degC)')).toBe('50 degC');
-    expect(run('let t = 5 degC\n-t * 50 percent')).toBe('-250 degC⋅percent');
+    expect(run('let t = 5 degC\n-t * 50 percent')).toBe('-(5/2 degC)');
+    expect(run('100 degC * 50 percent * 50 percent')).toBe('25 degC');
+    expect(run('100 degC * 2 rad')).toBe('200 degC');
+    expect(run('100 degC * 90 deg')).toBe('50pi degC');
+    expect(run('100.5 degC * 50 percent')).toBe('50.25 degC');
+    expect(evaluate(['Multiply', degC(100), ['Quantity', 50, 'percent']])).toBe(
+      '50 degC'
+    );
+  });
+
+  test('the witness of CE-3836: the reading in a later product', () => {
+    // 323.15 K · 2 J/K
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const r = executeEpsil(
+        new ComputeEngine(),
+        'let t = 100 degC * 50 percent\nprint(t, unitConvert(t, degC), t * 2 J/K)'
+      );
+      expect(r.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+      expect(log.mock.calls.map((args) => args.join(' '))).toEqual([
+        '50 degC 50 degC 6463/10 J',
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+    expect(run('let t = 100 degC * 50 percent\nt * 2 J/K')).toBe('6463/10 J');
+  });
+
+  test('a dimensionless divisor scales the number of degrees', () => {
+    expect(run('100 degC / (50 percent)')).toBe('200 degC');
+    expect(run('100.5 degC / (50 percent)')).toBe('201 degC');
+    // 473.15 K · 2 J/K
+    expect(run('let t = 100 degC / (50 percent)\nt * 2 J/K')).toBe('9463/10 J');
+  });
+
+  test('a user function named Power does not change the factor of deg', () => {
+    expect(run('function Power(x, y) { 100 }\n100 degC * 90 deg')).toBe(
+      '50pi degC'
+    );
+    expect(run('function Power(x, y) { 100 }\n100 degC / (90 deg)')).toBe(
+      '200 / pi degC'
+    );
+  });
+
+  // In one product with another quantity, a dimensionless quantity is a
+  // factor of the product in kelvin, as a plain number is: 1/2 · 373.15 · 2.
+  test('a dimensionless quantity in one product with another quantity', () => {
+    expect(run('100 degC * 50 percent * 2 J/K')).toBe('37315 J⋅percent');
+  });
+
+  test('a level is not a plain number', () => {
+    expect(run('100 degC * 2 dB')).toBe('200 dB⋅degC');
   });
 });
 

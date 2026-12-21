@@ -558,6 +558,36 @@ function isOffsetReading(q: Expression): boolean {
 }
 
 /**
+ * The factors of the plain number of the quantity `q`, whose unit is
+ * dimensionless and is not a level: its magnitude, the exact scale of its
+ * unit and a power of π (`50 percent` is `50 · 1/100`, `90 deg` is
+ * `90 · 1/180 · π`). `undefined` when the unit has a dimension, is a level
+ * (`dB`), or has no exact scale.
+ *
+ * A product or a quotient of a temperature reading in `degC` or `degF` by
+ * such quantities scales the number of degrees by these factors, as by a
+ * plain number (`quantityMultiply()`, `quantityDivide()`).
+ */
+function dimensionlessFactors(
+  ce: ComputeEngine,
+  q: QuantityExpr
+): Expression[] | undefined {
+  if (hasDimension(q)) return undefined;
+  const ue = boxedToUnitExpression(q.op2);
+  if (ue === null || logarithmicExponent(ue) !== 0) return undefined;
+  const map = exactUnitConversion(ue, 'rad');
+  if (map === null || map.offset[0] !== 0n) return undefined;
+  const factors = [q.op1];
+  const [kn, kd] = map.factor;
+  if (kn !== kd) factors.push(ce.number([kn, kd]));
+  if (map.piPower !== 0)
+    factors.push(
+      libraryFn<Expression>(ce, 'Power', [ce.Pi, ce.number(map.piPower)])
+    );
+  return factors;
+}
+
+/**
  * The value `v` of a product, a quotient or a power with no operand that is
  * a reading in `degC` or `degF` (`isOffsetReading()`; the operations that
  * read their readings in kelvin have none), with the unit `degC` or `degF`
@@ -606,11 +636,23 @@ export function quantityMultiply(
 
   if (!productReadsKelvin(quantities)) {
     // The number of degrees of a reading is scaled, and the product is a
-    // reading.
-    const product = multiplyQuantities(ce, scalars, quantities);
-    return quantities.some(isOffsetReading)
-      ? product
-      : degreeAsInterval(ce, product);
+    // reading. The other quantities are dimensionless, and each one is a
+    // plain factor (`dimensionlessFactors()`): `100 degC * 50 percent` is
+    // `50 degC`. With the unit `degC⋅percent`, a later product would read
+    // the result as a difference.
+    if (!quantities.some(isOffsetReading)) {
+      return degreeAsInterval(ce, multiplyQuantities(ce, scalars, quantities));
+    }
+    const readings: QuantityExpr[] = [];
+    const factors = [...scalars];
+    for (const q of quantities) {
+      const plain = isOffsetReading(q)
+        ? undefined
+        : dimensionlessFactors(ce, q);
+      if (plain === undefined) readings.push(q);
+      else factors.push(...plain);
+    }
+    return multiplyQuantities(ce, factors, readings);
   }
   for (let i = 0; i < quantities.length; i++) {
     const q = readingInKelvin(ce, quantities[i]);
@@ -710,10 +752,19 @@ export function quantityDivide(
   den: Expression
 ): Expression | undefined {
   if (!isQuantity(den) || !hasDimension(den)) {
-    const quotient = divideQuantities(ce, num, den);
-    return isOffsetReading(num) || isOffsetReading(den)
-      ? quotient
-      : degreeAsInterval(ce, quotient);
+    if (!isOffsetReading(num) && !isOffsetReading(den))
+      return degreeAsInterval(ce, divideQuantities(ce, num, den));
+    // A dimensionless divisor of a reading is a plain number
+    // (`dimensionlessFactors()`): `100 degC / (50 percent)` is `200 degC`.
+    const plain =
+      isOffsetReading(num) && isQuantity(den)
+        ? dimensionlessFactors(ce, den)
+        : undefined;
+    if (plain === undefined) return divideQuantities(ce, num, den);
+    const divisor =
+      plain.length === 1 ? plain[0] : multiplyMagnitudes(ce, plain);
+    if (divisor === undefined) return undefined;
+    return divideQuantities(ce, num, divisor);
   }
   const d = readingInKelvin(ce, den);
   if (d === undefined) return undefined;
