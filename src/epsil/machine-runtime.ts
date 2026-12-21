@@ -9,6 +9,8 @@ import {
 import { machineMath } from './machine-math.js';
 import {
   assignAt,
+  list,
+  thread,
   machineGrouping,
   machineLists,
   tuple,
@@ -48,6 +50,36 @@ function equal(a: unknown, b: unknown): boolean {
       (k) => Object.hasOwn(b, k) && equal(Reflect.get(a, k), Reflect.get(b, k))
     )
   );
+}
+
+// Pattern pins, captures and grouping always compare whole values.
+// Language equality maps only a list paired with a scalar.
+function comparison(test: (a: unknown, b: unknown) => boolean, equality = false) {
+  function apply(a: unknown, b: unknown): unknown {
+    const whole = equality && typeof a === 'object' && a !== null &&
+      typeof b === 'object' && b !== null &&
+      !(a instanceof Quantity || b instanceof Quantity);
+    if (!whole && (list(a) || list(b))) return thread(apply, a, b);
+    return test(a, b);
+  }
+  return apply;
+}
+
+function ordered(value: unknown) {
+  if (typeof value === 'number' || typeof value === 'string') return value;
+  if (value instanceof Quantity) return value.valueOf();
+  if (value === undefined) return NaN;
+  throw new TypeError('Expected an ordered value.');
+}
+
+function condition(value: unknown) {
+  if (typeof value === 'boolean') return value;
+  if (missing(value)) return false;
+  throw new TypeError('Expected a scalar condition.');
+}
+
+function negate(value: unknown): unknown {
+  return list(value) ? value.map(negate) : !condition(value);
 }
 
 function construct(shape: string, name: string, fields: string[]) {
@@ -312,12 +344,15 @@ export function machineRuntime() {
       typeof x === 'object' && x !== null && !Array.isArray(x),
     IsTrue: (x: unknown) => x === true,
     IsMissing: missing,
-    Equal: equal,
-    NotEqual: (x: unknown, y: unknown) => !equal(x, y),
-    Less: (x: number, y: number) => x < y,
-    Greater: (x: number, y: number) => x > y,
-    LessEqual: (x: number, y: number) => x <= y,
-    GreaterEqual: (x: number, y: number) => x >= y,
+    condition,
+    Not: negate,
+    same: equal,
+    Equal: comparison(equal, true),
+    NotEqual: comparison((x, y) => !equal(x, y), true),
+    Less: comparison((x, y) => ordered(x) < ordered(y)),
+    Greater: comparison((x, y) => ordered(x) > ordered(y)),
+    LessEqual: comparison((x, y) => ordered(x) <= ordered(y)),
+    GreaterEqual: comparison((x, y) => ordered(x) >= ordered(y)),
 
     Counts(xs: unknown[] | string) {
       const counts: Record<string, number> = Object.create(null);

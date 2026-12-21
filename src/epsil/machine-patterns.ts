@@ -35,7 +35,7 @@ export function lowerPattern(
     if (!name) return;
     const prior = captures.get(name);
     if (prior !== undefined)
-      conditions.push('R.Equal(' + prior + ',' + value + ')');
+      conditions.push('R.same(' + prior + ',' + value + ')');
     else {
       captures.set(name, value);
       local.set(name, value);
@@ -50,7 +50,7 @@ export function lowerPattern(
       if (name.startsWith('___')) throw new UnsupportedProgram(node);
       bind(name.slice(1), value);
     } else if (head === 'Pin') {
-      conditions.push('R.Equal(' + value + ',' + read(items[0]) + ')');
+      conditions.push('R.same(' + value + ',' + read(items[0]) + ')');
     } else if (head === 'Range' && items.length === 2) {
       conditions.push(
         'typeof ' + value + '==="number"',
@@ -97,7 +97,7 @@ export function lowerPattern(
       conditions.push(
         name === 'NaN'
           ? 'Number.isNaN(' + value + ')'
-          : 'R.Equal(' + value + ',' + read(node) + ')'
+          : 'R.same(' + value + ',' + read(node) + ')'
       );
     } else throw new UnsupportedProgram(node);
   }

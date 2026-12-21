@@ -248,8 +248,16 @@ function compileUnit(
               .some((p) => operator(p) === 'Optional')
         ));
     const effects: EffectSummary[] | undefined = installGroup ? [] : undefined;
+    let machine: ReturnType<typeof lowerMachineProgram> | undefined;
     if (!diagnostics.some((d) => d.severity === 'error'))
-      staticDiagnostics(ce, ast, source, diagnostics, { effects });
+      staticDiagnostics(ce, ast, source, diagnostics, {
+        effects,
+        onProgram: structured && !cell && !checkpoints
+          ? (program, order) => {
+              machine = lowerMachineProgram(ce, ast, names, program, order);
+            }
+          : undefined,
+      });
     const error = diagnostics.find((d) => d.severity === 'error');
     if (error)
       return {
@@ -266,7 +274,8 @@ function compileUnit(
     if (structured && !cell) {
       if (checkpoints)
         return decline('Structured programs do not support checkpoints.');
-      const { code, logs, runtime } = lowerMachineProgram(ce, ast, names);
+      if (!machine) return decline('Cannot prepare the program.');
+      const { code, logs, runtime } = machine;
       const run = twoStageRunner(
         createSysRuntime(),
         '',

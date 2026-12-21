@@ -1,7 +1,11 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
-import type { ComputeEngine } from '../compute-engine.js';
+import type { ComputeEngine, Expression } from '../compute-engine.js';
+import { isDictionary, isFunction } from '../compute-engine/boxed-expression/type-guards.js';
+import { isMatrixTyped } from '../compute-engine/boxed-expression/arithmetic-power.js';
+import { isCollectionShaped } from '../compute-engine/collection-utils.js';
+import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
   machineValue,
@@ -33,17 +37,93 @@ const constants = new Map(
   })
 );
 
+const relations = new Map([
+  ['Less', '<'], ['LessEqual', '<='], ['Greater', '>'], ['GreaterEqual', '>='],
+  ['Equal', '==='], ['NotEqual', '!=='],
+]);
+
+type Sites = {
+  scalar: Set<string>;
+  reversed: Map<string, string[]>;
+};
+
+// Inspect types before erasure. A scalar short circuit would lose the
+// shape of an operand that it skips, and can skip effects of a vector If.
+function checkOperation(node: Expression, statement: Node, sites: Sites): void {
+  if (isDictionary(node)) {
+    for (const value of node.values) checkOperation(value, statement, sites);
+    return;
+  }
+  if (!isFunction(node)) return;
+  if (node.isCanonical) {
+    const relation = relations.has(node.operator);
+    if ((relation || node.operator === 'Add' || node.operator === 'Multiply') &&
+        isLibraryOperator(node)) {
+      const key = node.sourceOffsets?.join(':');
+      if (key && relation && node.nops === 2 &&
+          node.ops.every((x) => x.type.matches('real')))
+        sites.scalar.add(key);
+      // The engine can reorder a sum or product, or turn a > b into b < a.
+      // Match moved operands by their original ranges before emitting them.
+      const ranges = node.ops.flatMap((x) => x.sourceOffsets ? [x.sourceOffsets] : []);
+      if (ranges.some(([start], i) => i && start < ranges[i - 1][0]) && !node.isPure) {
+        if (!key || node.nops !== 2)
+          throw new UnsupportedProgram(statement, 'Cannot reorder effectful operands.');
+        sites.reversed.set(key, ranges.map((r) => r.join(':')));
+      }
+    }
+    switch (node.operator) {
+      case 'If':
+      case 'And':
+      case 'Or': {
+        const conditions = node.operator === 'If' ? [node.op1] : node.ops;
+        if (!isLibraryOperator(node)) break;
+        for (const test of conditions) {
+          if (isCollectionShaped(test))
+            throw new UnsupportedProgram(statement, 'Cannot select branches with a list condition.');
+        }
+        break;
+      }
+      case 'MatrixPower':
+      case 'Multiply':
+        if (isLibraryOperator(node) && (node.operator === 'MatrixPower' ||
+            (node.ops.some(isMatrixTyped) && node.ops.filter(isCollectionShaped).length > 1)))
+          throw new UnsupportedProgram(statement, 'Matrix products require a matrix service.');
+        break;
+    }
+  }
+  for (const child of node.ops) checkOperation(child, statement, sites);
+}
+
 export function lowerMachineProgram(
   ce: ComputeEngine,
   tree: Node,
-  names: string[]
+  names: string[],
+  program: Expression,
+  order: readonly number[]
 ) {
-  const statements = operands(tree);
+  const raw = operands(tree);
+  if (!isFunction(program, 'Program') || !program.isValid || order.length !== raw.length)
+    throw new UnsupportedProgram(tree);
+  const statements = order.map((i) => raw[i]);
+  const sites: Sites = { scalar: new Set(), reversed: new Map() };
+  const site = (node: Node) =>
+    typeof node === 'object' && 'sourceOffsets' in node ? node.sourceOffsets?.join(':') ?? '' : '';
+  for (const [i, node] of program.ops.entries()) {
+    // A top-level write reports an error in its value even though the
+    // statement itself returns Nothing. NumberFrom can fail dynamically.
+    let value = node;
+    if (isFunction(node, 'Declare')) {
+      const attrs = node.ops.at(-1);
+      if (isDictionary(attrs)) value = attrs.get('value') ?? node;
+    } else if (isFunction(node, 'Assign')) value = node.op2;
+    if (value.type.type === 'never' || isLibraryOperator(value, 'NumberFrom'))
+      throw new UnsupportedProgram(statements[i], 'Cannot report an unhandled error.');
+    checkOperation(node, statements[i], sites);
+  }
   const types = statements.filter((s) =>
     ['DeclareType', 'DeclareSumType'].includes(operator(s))
   );
-  if (!ce.box(['Program', ...types]).isValid)
-    throw new UnsupportedProgram(tree, 'Cannot install type declarations.');
 
   const runtime = machineRuntime();
   const random = machineRandom();
@@ -178,6 +258,18 @@ export function lowerMachineProgram(
     return 'function ' + name + '(' + args.join(',') + '){' + code + '}';
   }
 
+  function condition(node: Node, env: Scope) {
+    const code = expr(node, env);
+    // An untyped parameter can receive a list even if the body alone
+    // infers boolean for a comparison. Only omit the check for a known
+    // scalar operation or a condition already lowered here.
+    const head = operator(node);
+    if (!env.has(head) && (head === 'And' || head === 'Or' ||
+        head === 'IsTrue' || head === 'IsMissing' || head === 'IsError' ||
+        (relations.has(head) && sites.scalar.has(site(node))))) return code;
+    return 'R.condition(' + code + ')';
+  }
+
   function iterate(node: Node, env: Scope, build: boolean): string {
     const [body, ...clauses] = operands(node);
     const local = new Map(env);
@@ -193,8 +285,8 @@ export function lowerMachineProgram(
         ' of R.items(' +
         source +
         ')){';
-      for (const condition of conditions)
-        code += 'if(!(' + expr(condition, local) + '))continue;';
+      for (const guard of conditions)
+        code += 'if(!(' + condition(guard, local) + '))continue;';
     }
     if (build) {
       if (!clauses.length) return fail(node);
@@ -268,7 +360,7 @@ export function lowerMachineProgram(
       case 'If':
         return (
           '(' +
-          read(a) +
+          condition(a, env) +
           '?' +
           read(b) +
           ':' +
@@ -277,9 +369,7 @@ export function lowerMachineProgram(
         );
       case 'And':
       case 'Or':
-        return '(' + args.map(read).join(head === 'And' ? '&&' : '||') + ')';
-      case 'Not':
-        return '(!' + read(a) + ')';
+        return '(' + args.map((x) => condition(x, env)).join(head === 'And' ? '&&' : '||') + ')';
       case 'Match':
         return match(node, env);
       case 'List':
@@ -321,6 +411,8 @@ export function lowerMachineProgram(
           m <= 2 ** 32 &&
           Number.isInteger(Math.log2(m)) &&
           operator(a) === 'Add' &&
+          !sites.reversed.has(site(a)) &&
+          !sites.reversed.has(site(product)) &&
           operands(a).length === 2 &&
           operator(product) === 'Multiply' &&
           operands(product).length === 2
@@ -420,10 +512,22 @@ export function lowerMachineProgram(
         return '(_log(R.line(' + args.map(read).join(',') + ')),null)';
     }
     // A comparison chain can stop before evaluating a later argument.
-    if (['Less', 'LessEqual', 'Greater', 'GreaterEqual'].includes(head) &&
-        (args.length !== 2 || args.some((x) => operator(x) === 'Spread')))
-      return fail(node, 'Cannot lower a comparison chain.');
+    const relation = relations.get(head);
+    if (relation) {
+      if (args.length !== 2 || args.some((x) => operator(x) === 'Spread'))
+        return fail(node, 'Cannot lower a comparison chain.');
+    }
     const callee = resolve(node, head, env);
+    const reverse = sites.reversed.get(site(node));
+    if (reverse) {
+      if (args.length !== 2 || site(a) !== reverse[1] || site(b) !== reverse[0])
+        return fail(node, 'Cannot match reordered operands.');
+      // Evaluate right first but preserve argument positions for subtraction
+      // and ordered comparisons. Each operand is evaluated exactly once.
+      return '((r,l)=>' + callee + '(l,r))(' + read(b) + ',' + read(a) + ')';
+    }
+    if (relation && sites.scalar.has(site(node)))
+      return '(' + read(a) + relation + read(b) + ')';
     if (args.some((x) => operator(x) === 'NamedArgument')) {
       const layout = layouts.get(head);
       if (!layout) return fail(node);
@@ -487,7 +591,7 @@ export function lowerMachineProgram(
       case 'If':
         return (
           'if(' +
-          read(a) +
+          condition(a, env) +
           '){' +
           statement(b, env, tail) +
           '}' +
@@ -571,7 +675,10 @@ export function lowerMachineProgram(
         continue;
       }
       if (head === 'DefineFunction') {
-        const [name, definition] = operands(node);
+        const [name, definition, attributes] = operands(node);
+        if (attributes && operands(attributes).some(
+          (pair) => symbol(operands(pair)[0]) !== 'description'
+        )) fail(attributes, 'Cannot preserve these function attributes.');
         const key = id(name);
         // Erasure cannot select a clause by argument type or arity.
         if (functions.has(key)) fail(node, 'Cannot select an overload of `' + key + '`.');

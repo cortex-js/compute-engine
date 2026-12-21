@@ -71,6 +71,27 @@ describe('Structured execution against the interpreter', () => {
     'function f() {1}\nf()\nfunction g() {3}',
     '1\ntype alias Amount = real',
     'function f() {1}',
+    '/// Increase by one\nfunction inc(x) {x+1}\ninc(2)',
+    'function bad() {RuntimeError("bad")}\nisError(bad())',
+    '[[1,2],[3,4]]*2',
+    ...['<', '<=', '>', '>=', '==', '!='].flatMap((op) =>
+      ['xs @ 2', '2 @ xs', 'xs @ [2,2,1]'].map((s) =>
+        'let xs=[1,2,3]\n' + s.replace('@', op)
+      )
+    ),
+    '[[1,2],[3,4]] == 2',
+    '[1 m,2 m] == 100 cm',
+    '[1 m,2 m] != 1 m',
+    '[1 m,2 m] < 2 m',
+    'f(3)\nfunction f(x) { x+1 }',
+    ...['+', '-', '*', '/', '<', '>', '<=', '>=', '==', '!='].map((op) =>
+      'let n=0\nfunction tick(x) scope { n=n*10+x\nx }\nlet ok=tick(3)' +
+      op + 'tick(2)\n[n,ok]'
+    ),
+    'if [1,2] == [1,2] {1} else {0}',
+    'not [true,false]',
+    'let a=[1,2]\nmatch (a,1) {(x,x)=>1\n_=>0}',
+    'let n=0\nfunction tick(x) scope {n+=1\nx}\nlet b=false and tick(true)\n[n,b]',
   ])('%s', compare);
 });
 
@@ -79,6 +100,20 @@ describe('Unsupported semantics decline before entry', () => {
     'function f(x: integer) {1}\nfunction f(x: string) {2}\nf(1)',
     'function f(x) {x}\nfunction f(x,y) {x+y}\nf(1)',
     'RuntimeError("bad")',
+    'let y=RuntimeError("bad")\nprint("after")',
+    'function bad(){RuntimeError("oops")}\nlet x=bad()\n1',
+    'let x=numberFrom("bad")\n3',
+    '1 != 2 != 2',
+    'let n=0\nfunction tick(x) scope {n+=x\nx}\ntick(3)+tick(1)+tick(2)',
+    'function bad() {RuntimeError("bad")}\nbad()\n1',
+    'let n=0\nfunction tick() scope {n+=1\nn}\nhold ignore(x)=42\nignore(tick())\nn',
+    '[[1,2],[3,4]]*[1,2]',
+    '[[1,2],[3,4]]^2',
+    'if [true,false] {1} else {2}',
+    'let xs=[1,2]\nif xs<2 {1} else {0}',
+    'function f(x: list<boolean>) {if x {1} else {2}}\nf([true,false])',
+    'let flag=false and [true,false]\nflag',
+    'let flags=[true,false]\ntrue or flags',
     'RuntimeError("bad")\nprint("after")',
     ...['<', '<=', '>', '>='].map((op) => '1 ' + op + ' 2 ' + op + ' 1'),
   ])('%s', (source) => {
