@@ -1,6 +1,7 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
+import { machineTensors, tensors } from './machine-tensors.js';
 import { ComputeEngine } from '../compute-engine.js';
 import { relations, type verifyMachinePlan } from './machine-plan.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
@@ -27,6 +28,7 @@ const constants = new Map(
     True: 'true',
     False: 'false',
     Pi: 'Math.PI',
+    StandardGravity: 'R.quantity(9.80665,"m/s^2")',
     ExponentialE: 'Math.E',
     Nothing: 'null',
     NaN: 'NaN',
@@ -122,7 +124,7 @@ export function lowerMachineProgram(
     if (local) return local;
     if (
       /^[A-Z_]/.test(name) &&
-      (mathHeads.has(name) || Object.hasOwn(random, name) || Object.hasOwn(runtime, name))
+      (tensors.has(name) || mathHeads.has(name) || Object.hasOwn(random, name) || Object.hasOwn(runtime, name))
     ) {
       // Draws close over the invocation's seed stack.
       return Object.hasOwn(random, name) ? 'R.' + name : plan.service(node, name);
@@ -175,6 +177,8 @@ export function lowerMachineProgram(
   function fn(node: Node, env: Scope, name = ''): string {
     if (operator(node) !== 'Function') return fail(node);
     const [body, ...params] = operands(node);
+    // An explicitly empty parameter list has a synthetic signature.
+    if (params.length === 1 && stringValue(params[0]) === '() -> unknown') params.pop();
     for (const index of plan.captures.get(node) ?? []) {
       const binding = plan.bindings[index];
       if (!env.has(index) && !(binding.form === 'type' && env.has(binding.name)))
@@ -343,14 +347,30 @@ export function lowerMachineProgram(
             .join(',') +
           '})'
         );
+      case 'BitRotateLeft':
+      case 'BitRotateRight': {
+        const width = machineValue(c);
+        if (width && width > 0 && width <= 32 && Number.isInteger(width) &&
+            operator(a) === 'Multiply' && operands(a).length === 2 &&
+            !sites.reversed.has(a) && !env.has(key(a, 'Multiply'))) {
+          required.add('Multiply').add('Add').add('Mod');
+          return resolve(node, head, env) + '(R.residue(' +
+            operands(a).map(read).join(',') + ',0,' + 2 ** width + '),' + read(b) + ',' + width + ')';
+        }
+        break;
+      }
       case 'Mod': {
-        const m = machineValue(b);
+        // A word product can overflow the significand before the low
+        // bits are read. Keep the reduction at the consuming operation.
         const [product, offset] = operands(a);
+        if (operator(a) === 'Multiply' && operands(a).length === 2 &&
+            !sites.reversed.has(a) && !env.has(key(a, 'Multiply'))) {
+          required.add('Multiply').add('Add').add('Mod');
+          return 'R.residue(' + operands(a).map(read).join(',') + ',0,' + read(b) + ')';
+        }
         if (
-          m &&
-          m <= 2 ** 32 &&
-          Number.isInteger(Math.log2(m)) &&
           operator(a) === 'Add' &&
+          !env.has(key(a, 'Add')) && !env.has(key(product, 'Multiply')) &&
           !sites.reversed.has(a) &&
           !sites.reversed.has(product) &&
           operands(a).length === 2 &&
@@ -403,6 +423,8 @@ export function lowerMachineProgram(
             return 'R.isRecord(' + value + ')';
           case '!missing':
             return '(!R.IsMissing(' + value + '))';
+          case 'error':
+            return 'R.IsError(' + value + ')';
           case '!error':
             return '(!R.IsError(' + value + '))';
           default:
@@ -416,13 +438,18 @@ export function lowerMachineProgram(
           (head === 'Quantity' ? 'R.quantity(' : 'R.UnitConvert(') +
           read(a) +
           ',' +
-          (unit && !env.has(unit) ? quote(unit) : read(b)) +
+          (unit && !env.has(unit) ? quote(unit) :
+            operator(b) === 'Evaluate' && symbol(operands(b)[0]) ? read(operands(b)[0]) : read(b)) +
           ')'
         );
       }
       case 'Apply':
         return '(' + read(a) + ')(' + args.slice(1).map(read).join(',') + ')';
       case 'Pipe': {
+        if (operator(a) === 'Iterate' && operator(b) === 'Take' &&
+            operands(a).length === 2 && symbol(operands(b)[0]) === '_' &&
+            operands(b).length === 2 && !env.has(key(a, 'Iterate')) && !env.has(key(b, 'Take')))
+          return 'R.iterate(' + [...operands(a), operands(b)[1]].map(read).join(',') + ')';
         const local = new Map(env);
         const literal = stringValue(b);
         const unit = literal ?? symbol(b);
@@ -442,7 +469,8 @@ export function lowerMachineProgram(
             read(a) +
             ')'
           );
-        const stage = operands(b).some((x) => symbol(x) === '_')
+        const stage = operands(b).some((x) => symbol(x) === '_' ||
+          (operator(x) === 'Spread' && symbol(operands(x)[0]) === '_'))
           ? expr(b, local)
           : '(' + read(b) + ')(' + input + ')';
         return '((' + input + ')=>' + stage + ')(' + read(a) + ')';
@@ -521,7 +549,8 @@ export function lowerMachineProgram(
           scope.set(name, outer.get(name)!);
         const value = init ? '=' + expr(operands(init)[1], scope) : '';
         return (
-          (constant ? 'const ' : 'let ') + pattern(a, env, false) + value + ';' + done
+          (constant && !plan.bindings[plan.references.get(a) ?? -1]?.mutable
+            ? 'const ' : 'let ') + pattern(a, env, false) + value + ';' + done
         );
       }
       case 'Block':
@@ -642,7 +671,11 @@ export function lowerMachineProgram(
   }
 
   const code = prelude.join('\n') + '\n' + block(statements, globals, true);
-  for (const { name, arity } of plan.calls.values()) {
+  for (const [site, { name, arity }] of plan.calls) {
+    if ((name === 'Kernel' || name === 'RowReduce') && arity !== 2)
+      fail(site, 'Expected a modular matrix operation.');
+    if (tensors.has(name) && arity !== (name === 'Transpose' || name === 'Norm' ? 1 : 2))
+      fail(site, 'Unsupported tensor signature.');
     // A first-class Log or a spread needs both numerical signatures.
     if (mathHeads.has(name))
       required.add(name === 'Log' && arity !== 'dynamic' ? name + '/' + arity : name);
@@ -650,6 +683,8 @@ export function lowerMachineProgram(
     if (name === 'Product') required.add('Multiply');
   }
   if (required.size) Object.assign(math, machineMath(engine(), undefined, required));
-  const ops = plan.link({ ...math, ...runtime });
+  const tensorOps = new Set([...plan.calls.values()].map((x) => x.name).filter((name) => tensors.has(name)));
+  const kernels = tensorOps.size ? machineTensors(engine(), tensorOps) : {};
+  const ops = plan.link({ ...math, ...runtime, ...kernels });
   return { code, logs: plan.logs, runtime: () => ({ ...runtime, ops, ...machineRandom() }) };
 }

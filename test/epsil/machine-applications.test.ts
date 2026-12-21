@@ -10,6 +10,9 @@ describe('Standalone machine applications', () => {
     ['calendar-and-scheduling', 89],
     ['monkey-interpreter', 30],
     ['text-and-data', 47],
+    ['orbital-mechanics', 56],
+    ['hashes-and-ciphers', 40],
+    ['error-correcting-codes', 83],
   ] as const)('%s runs twice without boxing or logging failures', (name, count) => {
     const source = readFileSync(join(__dirname, 'applications', name + '.epsil'), 'utf8');
     const result = compileEpsil(source, { structured: true });

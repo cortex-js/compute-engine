@@ -57,6 +57,9 @@ type Match = ReturnType<ReturnType<typeof records>>;
 // The structured target stores a character as its single grapheme string.
 // Condition inputs at this boundary just as the JavaScript string lane does.
 export const machineText = {
+  Utf8: (s: string) => Array.from(new TextEncoder().encode(text.ct(s))),
+  UnicodeScalars: (s: string) => Array.from(text.ct(s), (c) => c.codePointAt(0)),
+  DigitsFrom: (s: string, base = 10) => text.tnumfromb(text.ct(s), base),
   Characters: (s: string) => text.tchars(text.ct(s)),
   ToUpperCase: (s: string) => text.tupper(text.ct(s)),
   StartsWith: (s: string, prefix: string) =>
@@ -146,6 +149,8 @@ export const machineText = {
     return typeof value === 'string' ? text.ct(items.join('')) : items;
   },
   StringFrom(value: number | number[], format = 'unicode-scalars') {
+    if (format === 'utf-8' && Array.isArray(value))
+      return text.ct(new TextDecoder().decode(new Uint8Array(value)));
     if (format !== 'unicode-scalars')
       throw new TypeError('Expected Unicode scalar values.');
     const codes = Array.isArray(value) ? value : [value];

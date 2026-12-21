@@ -31,6 +31,7 @@ const UNARY = [
   'Tan',
   'Arccos',
   'Arcsin',
+  'Arsinh',
   'Arctan',
   'Sinh',
   'Cosh',

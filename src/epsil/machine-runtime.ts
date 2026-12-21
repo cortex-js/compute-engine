@@ -1,14 +1,18 @@
+import { rowOperations } from './machine-tensors.js';
+import { REAL_FUNCTIONS, SYS_HELPERS } from '../compute-engine/compilation/javascript-runtime.js';
+import { mean } from '../compute-engine/numerics/statistics.js';
 import { ComputeEngine } from '../compute-engine.js';
 import { chiSquareCumulative } from '../compute-engine/numerics/densities.js';
 import { machineText } from './machine-text.js';
 import {
+  type UnitExpression, cancelUnitFactors, flattenUnitFactors, unitExpressionFromFactors,
   convertCompoundUnit,
   getExpressionScale,
   parseUnitDSL,
 } from '../compute-engine/numerics/unit-data.js';
 import { machineMath } from './machine-math.js';
 import {
-  assignAt,
+  assignAt, elements,
   list,
   thread,
   machineGrouping,
@@ -137,21 +141,36 @@ function matches(predicate: unknown) {
         (Number.isNaN(predicate) && Number.isNaN(value));
 }
 
+function unitOf(unit: UnitExpression) {
+  const expr = typeof unit === 'string' ? parseUnitDSL(unit) : unit;
+  if (!expr) throw new TypeError('Unknown unit.');
+  return expr;
+}
+
+function measured(value: number, expr: UnitExpression) {
+  const factors = flattenUnitFactors(expr);
+  const reduced = factors && cancelUnitFactors(factors);
+  if (!reduced) throw new TypeError('Unsupported unit product.');
+  const unit = unitExpressionFromFactors(reduced.factors);
+  const magnitude = value * reduced.magnitudeScale;
+  return unit ? new Quantity(magnitude, unit) : magnitude;
+}
+
 class Quantity {
   constructor(
     readonly value: number,
-    readonly unit: string
+    readonly unit: UnitExpression
   ) {}
   valueOf() {
-    const unit = parseUnitDSL(this.unit);
+    const unit = unitOf(this.unit);
     const scale = unit && getExpressionScale(unit);
     if (!scale) throw new TypeError('Unknown unit.');
     return this.value * scale;
   }
-  as(unit: string) {
+  as(unit: UnitExpression) {
     if (unit === this.unit) return this;
-    const from = parseUnitDSL(this.unit);
-    const to = parseUnitDSL(unit);
+    const from = unitOf(this.unit);
+    const to = unitOf(unit);
     const converted =
       from && to ? convertCompoundUnit(this.value, from, to) : null;
     if (converted == null) throw new TypeError('Incompatible units.');
@@ -195,6 +214,28 @@ function groupBy(xs: unknown[], key: (x: unknown) => string) {
   return groups;
 }
 
+function unary(fn: (x: number) => number) {
+  function apply(x: unknown): unknown {
+    if (list(x)) return x.map(apply);
+    if (typeof x !== 'number') throw new TypeError('Expected a number.');
+    return fn(x);
+  }
+  return apply;
+}
+
+function binary(fn: (x: number, y: number) => number) {
+  function apply(x: unknown, y: unknown): unknown {
+    if (typeof x === 'number' && typeof y === 'number') return fn(x, y);
+    return thread(apply, x, y);
+  }
+  return apply;
+}
+
+function bitFold(fn: (x: number, y: number) => number) {
+  const apply = binary(fn);
+  return (...args: unknown[]) => args.reduce(apply);
+}
+
 export function machineRuntime(
   math = machineMath(new ComputeEngine({ precision: 'machine' }))
 ) {
@@ -214,6 +255,50 @@ export function machineRuntime(
     ...machineLists,
     ...machineText,
     ...machineGrouping(equal),
+    ...rowOperations,
+    ZeroMatrix: (m: number, n = m) => Array.from({ length: m }, () => Array(n).fill(0)),
+    GraphemeClusters: machineText.Characters,
+    Partition(xs: string | unknown[], size: number, step?: number) {
+      const items = elements(xs);
+      if (!Number.isSafeInteger(size) || !Number.isSafeInteger(step ?? 1))
+        throw new TypeError('Expected integer window parameters.');
+      const n = SYS_HELPERS.partitionSize(size);
+      const rows = step === undefined ? SYS_HELPERS.partition(items, n) :
+        Array.from({ length: Math.max(0, 1 + Math.floor((items.length - n) /
+          SYS_HELPERS.partitionSize(step))) }, (_, i) => items.slice(i * step, i * step + n));
+      return typeof xs === 'string' ? rows.map((row) => row.join('')) : rows;
+    },
+    BitXor: bitFold(REAL_FUNCTIONS.bitxor),
+    BitOr: bitFold(REAL_FUNCTIONS.bitor),
+    BitAnd: bitFold(REAL_FUNCTIONS.bitand),
+    BitCount: unary(REAL_FUNCTIONS.bitcount),
+    BitLength: unary(REAL_FUNCTIONS.bitlength),
+    BitShiftLeft: binary(REAL_FUNCTIONS.bitshiftleft),
+    BitShiftRight: binary(REAL_FUNCTIONS.bitshiftright),
+    BitGet: binary(REAL_FUNCTIONS.bitget),
+    BitRotateLeft: (x: unknown, k: unknown, width: number) =>
+      binary((n, shift) => REAL_FUNCTIONS.bitrotateleft(n, shift, width))(x, k),
+    BitRotateRight: (x: unknown, k: unknown, width: number) =>
+      binary((n, shift) => REAL_FUNCTIONS.bitrotateright(n, shift, width))(x, k),
+    NthPrime: unary(REAL_FUNCTIONS.nthprime),
+    ModularInverse: binary(REAL_FUNCTIONS.modularinverse),
+    FromDigits: (digits: number[], base = 10) =>
+      digits.reduce((a, b) => a * base + b, 0),
+    NotElement: (x: unknown, xs: unknown[] | string) =>
+      !elements(xs).some(matches(x)),
+    ErrorCode: (code: string, ...args: unknown[]) => ({ code, args }),
+    Mean(...args: (number | number[])[]) {
+      const data = args.flat();
+      if (!data.every((x) => typeof x === 'number'))
+        throw new TypeError('Expected a real sample.');
+      return mean(data);
+    },
+    BinCounts(data: number[], bins: number | number[]) {
+      if (typeof bins === 'number' && !Number.isSafeInteger(bins))
+        throw new RangeError('Expected an integer bin count.');
+      const edges = typeof bins === 'number' ? SYS_HELPERS.binEdges(data, bins)[0] : bins;
+      return SYS_HELPERS.binCounts(data, edges)[0];
+    },
     ChiSquareDistribution: (df: number) => (x: number) =>
       chiSquareCumulative(x, df),
     CDF: (distribution: (x: number) => number, x: number) => distribution(x),
@@ -263,6 +348,7 @@ export function machineRuntime(
       ),
     IsError: (x: unknown) => x instanceof Error,
     residue: (x: number, y: number, z: number, m: number) =>
+      m >= 1 && m <= 2 ** 32 && Number.isInteger(Math.log2(m)) &&
       [x, y, z].every(Number.isSafeInteger)
         ? ((Math.imul(x, y) + (z | 0)) >>> 0) % m
         : math.Mod(math.Add(math.Multiply(x, y), z), m),
@@ -322,9 +408,22 @@ export function machineRuntime(
         ? new Quantity(x.value - y.as(x.unit).value, x.unit)
         : math.Subtract(x, y),
     UnitConvert: (x: Quantity, u: string) => x.as(u),
+    Multiply(...args: unknown[]) {
+      return args.reduce((x, y) => {
+        if (x instanceof Quantity && y instanceof Quantity)
+          return measured(x.value * y.value, ['Multiply', unitOf(x.unit), unitOf(y.unit)]);
+        if (x instanceof Quantity && typeof y === 'number') return new Quantity(x.value * y, x.unit);
+        if (y instanceof Quantity && typeof x === 'number') return new Quantity(x * y.value, y.unit);
+        return math.Multiply(x, y);
+      });
+    },
+    Power: (x: unknown, y: number) => x instanceof Quantity
+      ? measured(x.value ** y, ['Power', unitOf(x.unit), y]) : math.Power(x, y),
+    Sqrt: (x: unknown) => x instanceof Quantity
+      ? measured(Math.sqrt(x.value), ['Power', unitOf(x.unit), 0.5]) : math.Sqrt(x),
     Divide: (x: unknown, y: unknown) =>
       x instanceof Quantity && y instanceof Quantity
-        ? x.as(y.unit).value / y.value
+        ? measured(x.value / y.value, ['Divide', unitOf(x.unit), unitOf(y.unit)])
         : math.Divide(x, y),
     Element: (x: unknown, xs: unknown[] | string) =>
       typeof xs === 'string'

@@ -1,4 +1,4 @@
-import { ComputeEngine, isFunction, isNumber, isString, isSymbol, type Expression } from '../../src/compute-engine.js';
+import { ComputeEngine, isCharacter, isFunction, isNumber, isString, isSymbol, type Expression } from '../../src/compute-engine.js';
 import { compileEpsil } from '../../src/epsil/compile-program.js';
 import { executeEpsil } from '../../src/epsil/execute-epsil.js';
 
@@ -7,7 +7,7 @@ import { executeEpsil } from '../../src/epsil/execute-epsil.js';
 function reference(x: Expression): unknown {
   if (isFunction(x) && (x.operator === 'List' || x.operator === 'Tuple'))
     return [x.operator, ...x.ops.map(reference)];
-  if (isString(x)) return x.string;
+  if (isString(x) || isCharacter(x)) return x.string;
   if (isSymbol(x)) {
     if (x.symbol === 'True' || x.symbol === 'False') return x.symbol === 'True';
     if (x.symbol === 'Nothing') return null;
@@ -54,6 +54,38 @@ describe('Structured execution against the interpreter', () => {
     'type alias Distance = real\nfunction twice(n: Distance) -> Distance {2*n}\ntwice(4)',
     'let t=3\nif true { let t=t*2\n let f=x=>x+t\n f(1) } else {0}',
     'match [1,2,3] { [...before,x] => [before] }',
+    '[mean([1,3]),mean(2,4),mean([])]',
+    '[binCounts([-1,0,1,2,4],[0,1,2]),binCounts([1,2,2,3],3)]',
+    'partition([1,2,3,4,5],2)',
+    'partition([1,2,3,4],3,1)',
+    'partition("👩‍🚀ab",2)',
+    'graphemeClusters("Zoe\u0308👩‍🚀")',
+    'let xs=[1,2]\nxs |> [..._,3]',
+    'let xs=[2,3,4]\n[scan(xs,(a,b)=>a+b),scan(xs,(a,b)=>a+b,1)]',
+    'rotateLeft([1,2,3],-1)',
+    'dropWhile([0,0,1,0],x=>x==0)',
+    'function step(x){x+1}\niterate(step,5) |> take(_,3)',
+    'iterate((i,x)=>i+x,1) |> take(_,4)',
+    'const a=arrayFrom([1,2],"integer")\nlet b=arrayFrom([3],"integer")\nlet c=a\na[1]=7\nswap(a,b)\n[listFrom(c),listFrom(b)]',
+    'function f() -> integer {3}\nf()',
+    'function bad(x){if x {RuntimeError(ErrorCode("bad","detail"))} else {1}}\n[bad(true) is error,bad(false) is error]',
+    '3 not in [1,2]',
+    '[bitCount(15),bitLength(8),bitShiftLeft(3,5),bitShiftRight(16,2),bitGet(12,2)]',
+    '[bitXor(4294967295,1,2),bitAnd(12,5),bitOr(12,5)]',
+    'bitXor([2,3],[1,2])',
+    'let x=4294967295\nlet m=2^32\n[(x*x)%m,(x*x+1)%m,bitRotateLeft(x*x,1,32),bitRotateRight(x*x,1,32)]',
+    '[nthPrime(1..3),modularInverse(7,11)]',
+    '[digitsFrom("ff",16),fromDigits([10,1],16)]',
+    'let s="あ😊"\n[utf8(s),unicodeScalars(s),stringFrom(utf8(s),"utf-8")]',
+    'let a=[[1,1],[1,-1]]\n[matrixRank(a),matrixRank(a,{modulus:2}),kernel(a,{modulus:2}),rowReduce(a,{modulus:2})]',
+    'zeroMatrix(2,3)',
+    'let a=[[1,2],[3,4]]\nlet b=[1,2]\n[matrixMultiply(a,b),matrixMultiply(b,a),matrixMultiply(a,a),transpose(a)]',
+    '[dot([1,2],[3,4]),norm([3,4]),cross([1,2,3],[2,4,5])]',
+    'linearSolve([[2,0],[0,4]],[4,12])',
+    'arsinh(0)',
+    'function magnitude(x,u){quantityMagnitude(unitConvert(x,evaluate(u)))}\nmagnitude(sqrt((3 km)^2),"m")',
+    'quantityMagnitude(unitConvert(2 s * standardGravity,"m/s"))',
+    'bitRotateRight([4,8],1,8)',
     'function poly(x: real) { x*x+3*x-1 }\n[poly(2),poly(-4)]',
     'function add(x: real) { y => x*x+2*x+y }\nlet f=add(3)\nf(2)',
     'function total(x: real) { let t=0\nfor i in 1..10 {t+=x*i+1}\nt }\n[total(2),total(-3)]',

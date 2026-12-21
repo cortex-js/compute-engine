@@ -309,6 +309,17 @@ export const machineLists = {
       _array: { value: true },
       _cellType: { value: type },
     }),
+  Swap(a: unknown[], b: unknown[]) {
+    if (!('_array' in a && '_array' in b && '_cellType' in a && '_cellType' in b &&
+        a._cellType === b._cellType)) throw new TypeError('Expected matching arrays.');
+    // Keep references to both array objects live, including through fields.
+    const n = a.length;
+    const m = b.length;
+    for (let i = 0; i < Math.max(n, m); i++) [a[i], b[i]] = [b[i], a[i]];
+    a.length = m;
+    b.length = n;
+    return null;
+  },
   ListFrom: (xs: Sequence) => elements(xs).slice(),
   Length: (xs: Sequence) => elements(xs).length,
   First: (xs: Sequence) => elements(xs)[0],
@@ -347,6 +358,31 @@ export const machineLists = {
       xs,
       elements(xs).filter((x) => fn(x) === true)
     ),
+  iterate(fn: Callback, initial: unknown, count: number) {
+    if (!Number.isSafeInteger(count) || count < 0) throw new RangeError('Expected a finite count.');
+    let acc = initial;
+    return Array.from({ length: count }, (_, i) => {
+      acc = fn.length === 1 ? fn(acc) : fn(i + 1, acc);
+      return acc;
+    });
+  },
+  Scan(xs: Sequence, fn: Callback, ...seed: unknown[]) {
+    let acc = seed[0];
+    return elements(xs).map((x, i) => {
+      acc = i || seed.length ? fn(acc, x) : x;
+      return acc;
+    });
+  },
+  DropWhile(xs: Sequence, fn: Callback) {
+    const items = elements(xs);
+    const i = items.findIndex((x) => fn(x) !== true);
+    return rebuild(xs, i < 0 ? [] : items.slice(i));
+  },
+  RotateLeft(xs: Sequence, count = 1) {
+    const items = elements(xs);
+    const start = count % items.length;
+    return rebuild(xs, items.slice(start).concat(items.slice(0, start)));
+  },
   Reduce: reduce,
   Fold: (fn: Callback, seed: unknown, xs: Sequence) => reduce(xs, fn, seed),
   Zip: (...xs: Sequence[]) => combine(tuple, ...xs),
