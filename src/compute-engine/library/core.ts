@@ -425,6 +425,7 @@ import {
   noteCanonInstallSkippedName,
   noteEffectContractRefusal,
   noteSkippedGenericClause,
+  type EffectContract,
 } from '../clause-identity.js';
 import {
   ascribeDeclaredParameterTypes,
@@ -10824,6 +10825,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // owns the install, which is a larger change than this one.
           let clauseInstalled = false;
           let contractRefusal: Expression | undefined;
+          let refusedContract: EffectContract | undefined;
           if (
             !isCtorTarget &&
             !isAliasTarget &&
@@ -10910,9 +10912,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
                 // evaluate route returns this error value, and the Epsil
                 // static check reads it from the statement
                 // (`effectContractRefusal()`).
-                if (isEffectContractError(e))
+                if (isEffectContractError(e)) {
                   contractRefusal = effectContractErrorValue(ce, e);
-                else if (
+                  refusedContract = {
+                    declared: e.declared,
+                    scopeDefault: e.scopeDefault === true,
+                  };
+                } else if (
                   e instanceof ClauseDefinitionError &&
                   e.code === 'incompatible-clause-effects'
                 )
@@ -10929,7 +10935,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             ...attrs,
           ]);
           if (contractRefusal !== undefined)
-            noteEffectContractRefusal(statement, contractRefusal);
+            noteEffectContractRefusal(
+              statement,
+              contractRefusal,
+              refusedContract
+            );
           // Under the knot, a call of the function in the body was typed
           // `unknown`, and with or without the knot, so was a call of a
           // function that a later statement defines. The body can then hold

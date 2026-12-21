@@ -8,7 +8,11 @@ import {
   isFormulaHead,
   isQuotedOperand,
 } from '../compute-engine/boxed-expression/quotation.js';
-import { storeAdmission } from '../compute-engine/boxed-expression/effects-inference.js';
+import {
+  inferFunctionLiteralEffects,
+  storeAdmission,
+} from '../compute-engine/boxed-expression/effects-inference.js';
+import { isEffectSubset } from '../common/type/effects.js';
 import { widenValueTypes } from '../common/type/widen-value.js';
 import {
   isDictionaryObject,
@@ -149,7 +153,9 @@ import {
   canonInstallSkipped,
   clauseSignatureOf,
   effectContractRefusal,
+  effectContractRefusalContract,
   sameParameterDomain,
+  type EffectContract,
 } from '../compute-engine/clause-identity.js';
 import { signatureNotes, swappedArgument } from './signature-notes.js';
 import {
@@ -1539,6 +1545,22 @@ function canonicalizationDiagnostics(
     // defined before the `const` writes the constant when it is called after
     // it).
     let constantWrites: ConstantWrites | undefined = undefined;
+    // The error values of the effect refusals of the `function` statements
+    // (`effectContractRefusal()`), each with its canonical statement and the
+    // contract that the body breaks, and the diagnostic made from each, with
+    // the range of its statement. A refusal that only a write to a reported
+    // constant causes is removed at the end, when every constant is
+    // registered (`refusedOnlyForConstants()`).
+    const effectRefusals = new Map<
+      MathJsonExpression,
+      { statement: ReturnType<ComputeEngine['box']>; contract: EffectContract }
+    >();
+    const refusalDiagnostics: {
+      diagnostic: ParsingDiagnostic;
+      range: [number, number];
+      statement: ReturnType<ComputeEngine['box']>;
+      contract: EffectContract;
+    }[] = [];
     const topLevel = new Set(statements);
     const constDeclarations = constantDeclarations(ast);
     const localConstants = constDeclarations.filter(
@@ -1872,7 +1894,13 @@ function canonicalizationDiagnostics(
       // time.
       const refusal = effectContractRefusal(boxed) as
         ReturnType<ComputeEngine['box']> | undefined;
-      if (refusal !== undefined) errors.push(refusal.json);
+      if (refusal !== undefined) {
+        const json = refusal.json;
+        const contract = effectContractRefusalContract(boxed);
+        if (contract !== undefined)
+          effectRefusals.set(json, { statement: boxed, contract });
+        errors.push(json);
+      }
       // The errors that only the second read of a function that calls itself,
       // or a function defined later, finds (`secondReadOfBody()`), and the
       // canonical literal that holds them. An error that the statement
@@ -2686,10 +2714,46 @@ function canonicalizationDiagnostics(
             }
           }
         }
+        const refused = effectRefusals.get(error);
+        if (refused !== undefined)
+          refusalDiagnostics.push({
+            diagnostic,
+            range: [scopeStart, scopeEnd],
+            ...refused,
+          });
         diagnostics.push(diagnostic);
       }
     }
     narrowedStatement = false;
+
+    // A function whose body writes a constant (`function f() { c[1] = 5; 0 }`
+    // with `const c = 1..3`) gives `constant-assignment`. The effects read
+    // from that write (`scope` for the name, `state` when the type of `c` is
+    // not known yet) do not describe a write that the run time refuses. When
+    // the body breaks its contract only through such writes, the refusal is
+    // not reported: the user reads one error. A body that breaks it also in
+    // another way keeps both errors.
+    for (const {
+      diagnostic,
+      range,
+      statement,
+      contract,
+    } of refusalDiagnostics) {
+      const sites = new Set<string>();
+      for (const other of diagnostics)
+        if (
+          other.code === 'constant-assignment' &&
+          other.range !== undefined &&
+          range[0] <= other.range[0] &&
+          other.range[1] <= range[1]
+        )
+          sites.add(`${other.range[0]}:${other.range[1]}`);
+      if (sites.size === 0) continue;
+      if (!refusedOnlyForConstantWrites(ce, statement, contract, sites))
+        continue;
+      const index = diagnostics.indexOf(diagnostic);
+      if (index >= 0) diagnostics.splice(index, 1);
+    }
 
     effects?.sort((a, b) => a.range[0] - b.range[0]);
     if (preparationFailure !== undefined) throw preparationFailure;
@@ -2697,6 +2761,80 @@ function canonicalizationDiagnostics(
   } finally {
     ce._deadlineFrame = savedFrame;
   }
+}
+
+/**
+ * Whether the canonical `function` statement `statement`, whose body breaks
+ * the effect contract `contract`, keeps the contract when the writes to a
+ * constant that the check reported are left out. `sites` holds the source
+ * range (`start:end`) of each reported `Assign` or `AddTo`. Each such node of
+ * the canonical literal is replaced by a `Tuple` of the positions of its
+ * target and of its value, which are still evaluated; every other write,
+ * also one to a binding of the same name or a store in an array that a
+ * constant holds, stays. The effects of the literal are inferred again
+ * (`inferFunctionLiteralEffects()`), with the rule of the refusal: a write
+ * outside the function for a definition with no effect specifier
+ * (`scopeDefault`), effects that the declared ones do not cover otherwise.
+ *
+ * The result is false when no node is replaced (a node with no source range),
+ * and for a destructuring target, which can also write another name.
+ */
+function refusedOnlyForConstantWrites(
+  ce: ComputeEngine,
+  statement: ReturnType<ComputeEngine['box']>,
+  contract: EffectContract,
+  sites: ReadonlySet<string>
+): boolean {
+  if (!isFunction(statement, 'DefineFunction')) return false;
+  const target = statement.ops[0];
+  const literal = statement.ops[1];
+  if (!isSymbol(target) || !isFunction(literal, 'Function')) return false;
+  const name = target.symbol;
+  // The positions that the target of a write evaluates, `undefined` for a
+  // target that is not a name, a cell or a field of a name.
+  const positions = (
+    target: ReturnType<ComputeEngine['box']>
+  ): MathJsonExpression[] | undefined => {
+    const result: MathJsonExpression[] = [];
+    let node = target;
+    while (isFunction(node, 'At') || isFunction(node, 'Field')) {
+      if (node.nops === 0) return undefined;
+      if (node.operator === 'At')
+        result.unshift(...node.ops.slice(1).map(strip));
+      node = node.ops[0];
+    }
+    return isSymbol(node) ? result : undefined;
+  };
+  let replaced = false;
+  const strip = (
+    node: ReturnType<ComputeEngine['box']>
+  ): MathJsonExpression => {
+    if (!isFunction(node)) return node.json;
+    const offsets = sourceOffsetsOfBoxed(node);
+    if (
+      (node.operator === 'Assign' || node.operator === 'AddTo') &&
+      node.nops === 2 &&
+      offsets !== undefined &&
+      sites.has(`${offsets[0]}:${offsets[1]}`)
+    ) {
+      const evaluated = positions(node.ops[0]);
+      if (evaluated !== undefined) {
+        replaced = true;
+        return ['Tuple', ...evaluated, strip(node.ops[1])];
+      }
+    }
+    return [node.operator, ...node.ops.map(strip)] as MathJsonExpression;
+  };
+  const stripped = strip(literal);
+  if (!replaced) return false;
+  const inferred = inferFunctionLiteralEffects(
+    ce,
+    ce.box(stripped, { form: 'raw' }),
+    { selfName: name }
+  );
+  return contract.scopeDefault
+    ? !inferred.escapingWrite
+    : isEffectSubset(inferred.effects, contract.declared);
 }
 
 /**

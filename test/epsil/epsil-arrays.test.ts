@@ -239,6 +239,67 @@ f()`)
     ).toEqual(['constant-assignment']);
   });
 
+  // CE-3873: the effects read from a write to a constant do not describe a
+  // write that the run time refuses, so the check of the effects that the
+  // function declares does not give a second error.
+  test('a function that declares scope and writes a constant range gives one error', () => {
+    expect(
+      codes(`function f() scope { c[1] = 5; 0 }
+const c = 1..3
+f()`)
+    ).toEqual(['constant-assignment']);
+    expect(
+      codes(`const c = 3
+function f() { c = 5; 0 }
+f()`)
+    ).toEqual(['constant-assignment']);
+    // A body that writes a `let` keeps the error of its effects.
+    expect(
+      codes(`function f() { c[1] = 5; 0 }
+let c = [1, 2, 3]
+f()`)
+    ).toEqual(['scope-not-declared']);
+    // A body that breaks its effects also in another way keeps both errors.
+    expect(
+      codes(`const c = 3
+let d = 1
+function f() { c = 5; d = 2; 0 }
+f()`)
+    ).toEqual(['scope-not-declared', 'constant-assignment']);
+    expect(
+      codes(`function f() pure { c[1] = 5; random() }
+const c = 1..3
+f()`)
+    ).toEqual(['incompatible-type', 'constant-assignment']);
+    expect(
+      codes(`let d = 1
+function f() { const a = 1; a = 2; d = 2; 0 }
+f()`)
+    ).toEqual(['unused-variable', 'constant-assignment', 'scope-not-declared']);
+    // A local constant with the name of an outer `let`: the write to the
+    // `let` keeps its error.
+    expect(
+      codes(`let c = 0
+function f() { c = 1; do { const c = 2; c = 3 }; 0 }
+f()`)
+    ).toEqual(['unused-variable', 'constant-assignment', 'scope-not-declared']);
+    // The index of a write to a constant is evaluated: its effects count.
+    expect(
+      codes(`let k = 0
+function idx() scope -> integer { k = k + 1; 1 }
+function f() pure { c[idx()] = 5; 0 }
+const c = 1..3
+f()`)
+    ).toEqual(['incompatible-type', 'constant-assignment']);
+    // A store in the array that a constant holds is not a write to the
+    // constant: its `state` effect keeps the error of a `pure` function.
+    expect(
+      codes(`const a = arrayFrom([1, 2])
+function f() pure { a[1] = 5; a = a; 0 }
+f()`)
+    ).toEqual(['incompatible-type', 'constant-assignment']);
+  });
+
   test('a function statement before the constant stores in its array', () => {
     const source = `function f() { c[1] = 2; 0 }
 const c = arrayFrom([1, 2])

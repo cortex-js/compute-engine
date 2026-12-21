@@ -1,5 +1,6 @@
 import type {
   DeclarationOrigin,
+  EffectSet,
   FunctionSignature,
   Type,
 } from '../common/type/types.js';
@@ -206,14 +207,30 @@ export function bodyReadBeforeInstall(
  * clause and returns the same error value, but the Epsil static checker runs
  * no statement, so it reads the refusal here. Weakly keyed on the canonical
  * statement.
+ *
+ * The contract that the body breaks is recorded with the error when the
+ * refusal is an effect contract (not `incompatible-clause-effects`): the
+ * effects that the definition declares, or `scopeDefault` for a definition
+ * with no effect specifier, which refuses a write outside the function. The
+ * Epsil static check reads it to tell whether the refusal remains when it
+ * leaves out the writes to a constant (`effectContractRefusalContract()`).
  */
-const EFFECT_CONTRACT_REFUSAL = new WeakMap<object, object>();
+export type EffectContract = {
+  declared: EffectSet | undefined;
+  scopeDefault: boolean;
+};
+
+const EFFECT_CONTRACT_REFUSAL = new WeakMap<
+  object,
+  { error: object; contract: EffectContract | undefined }
+>();
 
 export function noteEffectContractRefusal(
   statement: object,
-  error: object
+  error: object,
+  contract?: EffectContract
 ): void {
-  EFFECT_CONTRACT_REFUSAL.set(statement, error);
+  EFFECT_CONTRACT_REFUSAL.set(statement, { error, contract });
 }
 
 export function effectContractRefusal(
@@ -221,7 +238,15 @@ export function effectContractRefusal(
 ): object | undefined {
   return statement === undefined
     ? undefined
-    : EFFECT_CONTRACT_REFUSAL.get(statement);
+    : EFFECT_CONTRACT_REFUSAL.get(statement)?.error;
+}
+
+export function effectContractRefusalContract(
+  statement: object | undefined
+): EffectContract | undefined {
+  return statement === undefined
+    ? undefined
+    : EFFECT_CONTRACT_REFUSAL.get(statement)?.contract;
 }
 
 /**

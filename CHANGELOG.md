@@ -85,10 +85,14 @@
   `checkEpsil()`. The same holds for a function with no effect specifier that
   changes a variable outside it (`scope-not-declared`), and for a clause whose
   effects exceed the effects of the function (`incompatible-clause-effects`).
-  This covers a `function` statement at the top level of the program.
-  `executeEpsil()` reports these errors as `static-type-error` diagnostics, in
-  place of `runtime-error`, and `compileEpsil()` gives the result `invalid`, in
-  place of `declined`, for such a program.
+  This covers a `function` statement at the top level of the program. A body
+  that writes a constant (`function f() scope { c[1] = 5; 0 }` with
+  `const c = 1..3`) gives only the error `constant-assignment`, not a second
+  error about its effects, when the body keeps its effects without that
+  write. `executeEpsil()` reports these errors as
+  `static-type-error` diagnostics, in place of `runtime-error`, and
+  `compileEpsil()` gives the result `invalid`, in place of `declined`, for
+  such a program.
 
 - **An Epsil function literal that calls a generic function is accepted where
   a function type is expected.** With `function sq(x: T) -> T where T is Ring`,
