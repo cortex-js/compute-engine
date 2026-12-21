@@ -454,7 +454,7 @@ describe('IR profile, batch G13: an integral whose fallback meets a value that i
 });
 
 describe('IR profile, batch G13: the declines of D4 and D6', () => {
-  test('At over a Map of an infinite Range declines (D4)', () => {
+  test('At over a Map of an infinite Range is read on JavaScript, and declines on GLSL (D4)', () => {
     const json = [
       'At',
       [
@@ -465,7 +465,8 @@ describe('IR profile, batch G13: the declines of D4 and D6', () => {
       3,
     ];
     expect(interpreted(json, { y: 5 })).toBe(15);
-    expect(failure(() => js(json))?.message).toMatch(
+    expect(js(json).run!({ y: 5 } as never)).toBe(15);
+    expect(failure(() => glsl(json))?.message).toMatch(
       /a `Range` of an operand that is a constant infinity or NaN/
     );
   });

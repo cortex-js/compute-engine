@@ -405,13 +405,23 @@ describe('IR profile, batch G12: real bounds, real Ranges and Apply', () => {
     ['a Range from NaN', ['Sum', ['Range', 'NaN', 5]], /a `Range` of an operand that is a constant infinity or NaN/],
     ['a Range of a NaN step', ['Sum', ['Range', 1, 5, 'NaN']], /a `Range` of an operand that is a constant infinity or NaN/],
     ['a Range of an infinite step', ['Multiply', 'x', ['Range', 0, 1, 'PositiveInfinity']], /a `Range` of an operand that is a constant infinity or NaN/],
-    ['an element of an infinite Range', ['At', ['Range', 0.5, 'PositiveInfinity'], 3], /a `Range` of an operand that is a constant infinity or NaN/],
   ])('%s declines, with the cause', (_, json, cause) => {
     for (const run of [js, glsl]) {
       const d = failure(() => run(json));
       expect(d?.code).toBe('outside-profile');
       expect(d?.message).toMatch(cause);
     }
+  });
+
+  test('an element of an infinite Range is read on JavaScript, and declines on GLSL', () => {
+    const json = ['At', ['Range', 0.5, 'PositiveInfinity'], 3];
+    expect(interpreted(json, {})).toBe(2.5);
+    expect((js(json).run as unknown as () => number)()).toBe(2.5);
+    const d = failure(() => glsl(json));
+    expect(d?.code).toBe('outside-profile');
+    expect(d?.message).toMatch(
+      /a `Range` of an operand that is a constant infinity or NaN/
+    );
   });
 
   test('Apply of a tuple declines: the tuple binds whole, and the body is an error', () => {

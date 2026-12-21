@@ -286,7 +286,7 @@ describe('compiled JavaScript matches the interpreter', () => {
     // A constant count fails at compile time.
     expect(() =>
       compile(ce.box(['Take', inf, -2]), { fallback: false })
-    ).toThrow(/a `Range` of an operand that is a constant infinity or NaN/);
+    ).toThrow(/a negative count of the elements of an unbounded list/);
     // A constant negative drop count keeps the pipeline off the lazy-stream
     // lowering, so the infinite source fails closed.
     expect(() =>

@@ -3187,7 +3187,39 @@ throws (`_present`), where the interpreter leaves `Take(Iterate(…), −2)`
 unevaluated. Declined: an effect in `f` or `x0` (the interpreter's list is lazy
 and memoized), a list or a tuple accumulator, a complex or a boolean element,
 `Last` and every other consumer (`Drop`, `Length`, `Sum` of the unbounded list),
-GLSL and the bigint mode (no spelling of the region) and the interval mode.
+GLSL and the interval mode. In the bigint mode the region counts its passes with
+a number (`counters` of `JS_BIGINT`), its elements are integers, and a negative
+count at run time is the pole of an absent integer (`unboundedCount()`).
+
+**Endless lists.** `Range(a, +oo)` and `Range(a, +oo, d)` of a constant integer
+`d >= 1`, under any number of `Map` and `Filter` of a function of one parameter
+and of `Comprehension` of one clause `Element(k, S)` or `Element(k, S, c)` (a
+`Filter` by `c`, then a `Map` of the body; `isEndless()` of `lower-lists.ts`),
+have no length, so they are no source:
+`source()` declines them. `endlessRead()` lowers the reads that stop, before
+their operand is lowered, on JavaScript outside the interval mode. The element
+at the index `j` of the range, from 0, is `a + j·d` through the `Map` functions
+(`endlessElement()`). `endlessIndex()` is a `loop` with an `exit`, from a given
+index to 2^53 − 1 (the count of a `Loop` with no clause): its body runs the
+functions in the order of the interpreter, each `Filter` in a conditional of the
+one before, and carries the flag of the exit and the index. `Find(S, p)` is the
+element at the index found with `p` as a last `Filter`. `Take(S, m)` and
+`At(S, _IndexSpan(Nothing, m, Nothing))` are a build of `m` elements: with a
+`Filter`, the region `iterate` (`scanned()`) first makes the list of the indices
+kept, each found from the index after the one before, and the build reads the
+elements at these indices. A `Map` therefore runs once more at each element
+read; it has no effect (an effect declines, as the interpreter computes the
+elements lazily). `At(S, i)` of an integer `i`, and `First`, `Second` and
+`Third` (the indices 1, 2 and 3), are the element at the index `i − 1` of the
+range, or with a `Filter` at the index that a loop of `i` passes carries: each
+pass finds the next index kept (`endlessAt()`; no list is made, and the index 1
+is one search). A constant index
+below 1 declines, and one at run time is the absent value (NaN, in the bigint
+mode the pole of an absent integer), where the interpreter gives NaN at 0 and
+leaves a negative index unevaluated. The bound of the loop is not below 2^32, so the loop is not
+`counted` (`totality()`) and no pass moves it to a place where the program would
+not run it. The count `m` is `unboundedCount()`, as for an `Iterate`. Elements
+that are not real numbers decline.
 
 `Map(f, L1, …, Ln)` of two lists or more is the interpreter's list as long as
 the shortest list (`Map((a, b) ↦ a + b, [1, 2, 3], [10, 20])` is `[11, 22]`): a

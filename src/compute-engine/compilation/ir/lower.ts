@@ -4106,6 +4106,8 @@ function lowerOnce(
       case 'Last': {
         if (e.nops !== 1) break;
         const k = { First: 1, Second: 2, Third: 3, Last: -1 }[e.operator]!;
+        const read = lists.endlessRead(e);
+        if (read !== undefined) return read;
         const p = part(e, e.ops[0], k);
         if (p !== undefined) return p;
         if (k === 1 && isFunction(e.op1, 'Sort') && isLibrary(e.op1)) {
@@ -5543,10 +5545,17 @@ function lowerOnce(
       span.nops === 3 &&
       isLibrary(span)
     ) {
+      const read = lists.endlessRead(e);
+      if (read !== undefined) return read;
       const source = integerSpan(e, span);
       return source
         ? lists.over(e, source, '', (x) => x, false, e)
         : spanRead(e, span);
+    }
+    // An element of an endless list, before any read of the operand.
+    if (e.nops === 2) {
+      const read = lists.endlessRead(e);
+      if (read !== undefined) return read;
     }
     // Two scalar indices read a cell even when the rows differ in
     // length. A collection index selects several elements instead.

@@ -2,6 +2,19 @@
 
 ### New Features
 
+- **Compiled JavaScript searches a range with no end.** `find`, `first`, the
+  element at an index (`[i]`) and the first elements (`take`, `[..m]`) of a
+  range that ends at `oo`, also under `map`, `filter` and a comprehension,
+  compile in the default mode and in the `bigint` mode.
+  `find(map(triangle, 1..oo), t => sigma0(t) > 100)`,
+  `(1..oo)[isHarshad][..20]` and `filter(1..oo, isPrime)[10]` declined; they
+  now run as loops that stop at the element found. A search that finds no
+  element does not end, as in the interpreter, and a time limit stops it. Every
+  other read of such a range (`sum`, `length`, `last`, `takeWhile`) still
+  declines. In the `bigint` mode `Take`, `At` and `First` of an `Iterate`
+  compile too: `take(iterate(x => 2 * x, 1), 70)` gives the 70 powers of 2,
+  exactly.
+
 - **The `bigint` compile mode compiles lists of lists of integers whose rows
   have a length known at run time.** A comprehension or a `Map` whose element is
   a list of a run-time length, an input of type `list<list<integer>>` or

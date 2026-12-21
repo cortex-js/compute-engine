@@ -1175,6 +1175,7 @@ export const JS_BIGINT: Syntax = deepFreeze({
       'filter.prefix',
       'rows.build',
       'rows.filter',
+      'iterate',
     ],
     value: (i: string, lo?: string) =>
       lo === undefined ? `BigInt(${i})` : `${lo} + BigInt(${i})`,
@@ -1336,6 +1337,19 @@ export const JS_BIGINT: Syntax = deepFreeze({
         `const ${out} = Array.from({ length: Number(${n}) }, (_, k) => BigInt(k)).sort((${i}, ${j}) => {`,
       ],
       close: ([y]) => [`  return Number(${y});`, '});'],
+    }),
+    // The elements of an `Iterate`, as the region of JavaScript: the count
+    // is a `bigint`, which the guard reads before it is converted, and the
+    // passes count with a number (`counters`).
+    'iterate': ({ outs: [out], args: [n, x0], params: [k, acc] }) => ({
+      open: [
+        `const ${out}_n = ${n};`,
+        ...(isSmallCount(n) ? [] : [guard(`${out}_n`, 'a list')]),
+        `const ${out}_c = Number(${out}_n), ${out} = new Array(${out}_c);`,
+        `let ${acc} = ${x0};`,
+        blocks(NUMBERS, k, `${out}_c`),
+      ],
+      close: ([y]) => [`  ${acc} = ${out}[${k}] = ${y};`, '}'],
     }),
   },
   loopOpen: bigintLoopOpen,

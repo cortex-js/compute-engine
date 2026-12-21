@@ -6152,10 +6152,30 @@ value declines, and so does
 unevaluated past `maxCollectionSize` (`compilation/ir/README.md`, "The rows
 lane").
 
-An infinite collection declines: a `Range` with an infinite end ("a Range of
-an operand that is a constant infinity or NaN") and an `Iterate`, also under
-`Take` or `TakeWhile` (`compilation/ir/README.md`, "Lists", lists the list
-operators that compile).
+**Endless lists.** A collection with no end is never a list of the code. On
+JavaScript outside the interval mode, also in the `bigint` mode, the code reads
+a `Range` whose end is `+oo` and whose step is a constant integer of at least 1,
+under any number of `Map`, `Filter` and comprehensions of one clause
+(`[f(k) for k in 1..oo if p(k)]`), in the reads that stop: `Find(S, p)` and
+`First(S)` are a loop that ends at the element found, `S[i]`, `Second(S)` and
+`Third(S)` are the element at an index, and `Take(S, m)` and `S[..m]` are the
+list of the first `m` elements
+(`find(map(triangle, 1..oo), t => sigma0(t) > 100)`,
+`(1..oo)[isHarshad][..20]`, `filter(1..oo, isPrime)[10]`). As in the
+interpreter, a search that finds no element does not end: a time limit stops
+it. A function with an effect declines (the interpreter computes the elements
+lazily), and so do a negative constant count and a constant index below 1. A
+negative count at run time throws (in the `bigint` mode the result is the
+number `NaN`), where the interpreter leaves the form unevaluated; an index
+below 1 at run time is `NaN`, where the interpreter gives `NaN` at 0 and leaves
+a negative index unevaluated. Every other read of such a range declines ("a
+Range of an operand that is a constant infinity or NaN"): `Sum`, `Length`,
+`Last`, every span other than `S[..m]` (`S[1..m]`, `S[2..4]`), `Any`,
+`IndexWhere`, `TakeWhile`, `Drop`, a local that holds the list
+(`let t = [k^2 for k in 1..oo]`), a range that goes down, whose start is not
+finite or whose step is not an integer, and every read on GLSL and in the
+interval mode. An `Iterate` is read through `Take`, `At` and `First`
+(`compilation/ir/README.md`, "Lists", lists the list operators that compile).
 
 On JavaScript a comprehension can bind the two coordinates of a
 numeric point of known length two (CE-3250). With a filter the compiler
