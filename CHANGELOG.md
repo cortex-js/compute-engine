@@ -86,6 +86,14 @@
 
 ### Resolved Issues
 
+- **A bound of an integral reads the global value of a symbol with the name of
+  the variable of its limit** (CE-3655). The bounds of a limit are outside the
+  scope of its variable. With `x := 5`,
+  `Integrate(Function(1, x), Limits(Nothing, 0, x))` gave `x` with
+  `evaluate()`, and
+  `Integrate(Function(1, x, y), Limits(x, 0, x), Limits(y, 0, 1))` stayed
+  unevaluated with `N()`. Both now give `5`.
+
 - **A multiple integral of a list of constants whose outer limit names no
   variable gives numbers** (CE-3653).
   `Integrate(Function([1, 2], x, y), Limits(Nothing, 0, 1), Limits(y, 0, x))`

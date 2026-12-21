@@ -155,7 +155,6 @@ describe('Integral whose outer limit names no variable', () => {
     expect(numeric(e)).toBe('["List",2,4]');
   });
 
-  // `N()` of this integral stays unevaluated (CE-3655).
   test('a bound of the first limit reads the global value of its name', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 5);
@@ -166,5 +165,98 @@ describe('Integral whose outer limit names no variable', () => {
       ['Limits', 'y', 0, 1],
     ]);
     expect(e.evaluate().toString()).toBe('5');
+    expect(numeric(e)).toBe('5');
+  });
+});
+
+// CE-3655. The bounds of a limit are outside the scope of its variable: a
+// bound with the name of an integration variable that no other limit binds
+// reads the global value of that name.
+describe('Bound with the name of the variable of its own limit', () => {
+  test('the witness of CE-3655, as written', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const a = ce.box([
+      'Integrate',
+      ['Function', 1, 'x'],
+      ['Limits', 'Nothing', 0, 'x'],
+    ]);
+    expect(a.evaluate().toString()).toBe('5');
+    expect(numeric(a)).toBe('5');
+    const b = ce.box([
+      'Integrate',
+      ['Function', 1, 'x', 'y'],
+      ['Limits', 'x', 0, 'x'],
+      ['Limits', 'y', 0, 1],
+    ]);
+    expect(b.evaluate().toString()).toBe('5');
+    expect(numeric(b)).toBe('5');
+  });
+
+  test('an integrand that reads the variable', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const e = ce.box([
+      'Integrate',
+      ['Function', 'x', 'x'],
+      ['Limits', 'Nothing', 0, ['Multiply', 2, 'x']],
+    ]);
+    expect(e.evaluate().toString()).toBe('50');
+    expect(numeric(e)).toBe('50');
+  });
+
+  test('a later bound reads the variable of the first limit', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const e = ce.box([
+      'Integrate',
+      ['Function', 'y', 'x', 'y'],
+      ['Limits', 'x', 0, 'x'],
+      ['Limits', 'y', 0, 'x'],
+    ]);
+    expect(e.evaluate().toString()).toBe('125/6');
+    expect(Number(numeric(e))).toBeCloseTo(125 / 6, 12);
+  });
+
+  test('no limit names a variable', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const e = ce.box([
+      'Integrate',
+      ['Function', 1, 'x', 'y'],
+      ['Limits', 'Nothing', 0, 'x'],
+      ['Limits', 'Nothing', 0, 1],
+    ]);
+    expect(e.evaluate().toString()).toBe('5');
+    expect(numeric(e)).toBe('5');
+  });
+
+  // The orientation of the limit of `x` decides the sign of the divergence
+  // in `y`.
+  test('a divergent integral', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x', 5);
+    const pole = ['Power', ['Subtract', 'y', 0.5], -2];
+    const integral = (lower: number | string, upper: number | string) =>
+      ce.box([
+        'Integrate',
+        ['Function', pole, 'x', 'y'],
+        ['Limits', 'x', lower, upper],
+        ['Limits', 'y', 0, 1],
+      ]);
+    expect(integral(0, 'x').evaluate().toString()).toBe('+oo');
+    expect(integral(0, 'x').N().toString()).toBe('+oo');
+    expect(integral('x', 0).evaluate().toString()).toBe('-oo');
+    expect(integral('x', 0).N().toString()).toBe('-oo');
+  });
+
+  test('with no global value, the bound stays a symbol', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box([
+      'Integrate',
+      ['Function', 1, 'x'],
+      ['Limits', 'Nothing', 0, 'x'],
+    ]);
+    expect(e.evaluate().toString()).toBe('x');
   });
 });

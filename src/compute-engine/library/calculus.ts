@@ -5544,9 +5544,13 @@ function integrateTupleIntegrand(
  * integrating wrongly.
  *
  * `evaluatedBounds`, when given, holds for each limit the values of its lower
- * and upper bounds that the caller already computed with `.N()`. A bound that
- * does not reference an integration variable uses that value, and is not
- * evaluated again. This is necessary when a bound has side effects: a bound
+ * and upper bounds that the caller already computed with `.N()`. A bound
+ * whose value is a real number, or that does not reference an integration
+ * variable, uses that value, and is not evaluated again. The caller evaluates
+ * a bound where no integration variable has a value, so a symbol of a bound
+ * with a real value that has the name of a variable has the binding of an
+ * enclosing scope. Reusing the value is necessary when a bound has side
+ * effects: a bound
  * `Random()` must use the same draw that the caller saw, and must not
  * consume a second one.
  */
@@ -6093,11 +6097,27 @@ function nIntegrateMultiple(
   // `Function` of the outer variables — the literal's parameter binding also
   // shields a same-named global assignment, as for the integrand itself.
   type BoundFn = (outer: ReadonlyArray<number>) => number;
+  // The bound functions that read no integration variable.
+  const constantBounds = new Set<BoundFn>();
+  const constant = (c: number): BoundFn => {
+    const fn: BoundFn = () => c;
+    constantBounds.add(fn);
+    return fn;
+  };
   const mkBound = (
     b: Expression,
     d: number,
     value: Expression | undefined
   ): BoundFn | undefined => {
+    // A bound whose value the caller computed as a real number reads no
+    // integration variable: the scope of `Integrate` gives a variable no
+    // value. Its symbols can still have the name of a variable, with the
+    // binding of an enclosing scope (the upper bound `x` of `Limits(x, 0, x)`
+    // after `x := 5`), and the tests by name below would refuse them.
+    if (value !== undefined && isNumber(value) && value.im === 0) {
+      const c = value.re;
+      if (!isNaN(c)) return constant(c);
+    }
     const syms = b.symbols;
     if (syms.some((s) => vars.indexOf(s) >= d)) return undefined;
     if (syms.some((s) => vars.includes(s))) {
@@ -6112,7 +6132,7 @@ function nIntegrateMultiple(
     }
     const c = (value ?? b.N()).re;
     if (isNaN(c)) return undefined;
-    return () => c;
+    return constant(c);
   };
 
   const boundFns: [BoundFn, BoundFn][] = [];
@@ -6178,14 +6198,15 @@ function nIntegrateMultiple(
   // bounds only. Each other dimension with reversed bounds negates the
   // integral again: `∫₂⁰ ∫₀² (y − 1)⁻² dy dx` is `−∞`. A dimension whose
   // bounds depend on another integration variable has no single
-  // orientation, so the direction of the divergence is then unknown.
-  const dependsOnVars = (e: Expression) =>
-    e.symbols.some((name) => vars.includes(name));
-  const orientations = limits.map((l, d): number | undefined => {
-    if (!isFunction(l) || dependsOnVars(l.op2) || dependsOnVars(l.op3))
-      return undefined;
-    return Math.sign(boundFns[d][1]([]) - boundFns[d][0]([]));
-  });
+  // orientation, so the direction of the divergence is then unknown. The
+  // test is on the bound functions, not on the names of the symbols of a
+  // bound: a symbol with the name of a variable can have the binding of an
+  // enclosing scope (see `mkBound`).
+  const orientations = boundFns.map(([lower, upper]): number | undefined =>
+    constantBounds.has(lower) && constantBounds.has(upper)
+      ? Math.sign(upper([]) - lower([]))
+      : undefined
+  );
   // The value of the integral from the verdicts of `check` for each
   // dimension, or `undefined` when no dimension has a verdict.
   // `interiorPoleVerdict` is checked before the quadrature;
@@ -6200,7 +6221,9 @@ function nIntegrateMultiple(
       const l = limits[d];
       if (!isFunction(l)) continue;
       if (orientations[d] === undefined) continue;
-      let v = check(body, vars[d], l.op2, l.op3, ce);
+      // The values of the bounds, which are constant here: a bound symbol
+      // with the name of `vars[d]` is not that variable.
+      let v = check(body, vars[d], boundFns[d][0]([]), boundFns[d][1]([]), ce);
       if (v === undefined) continue;
       if (v.sign === 'positive' || v.sign === 'negative') {
         let flip = 1;
@@ -11188,8 +11211,12 @@ volumes
                     return s;
                   return ce.Nothing;
                 }) !== b;
+              // A scope that binds no name (a single limit that names no
+              // variable) has no `ownBindings`: every symbol of a bound with
+              // the name of a variable then has the binding of an enclosing
+              // scope.
               const limitsSequence = ops.slice(1).map((l, k) => {
-                if (!isFunction(l, 'Limits') || ownBindings === undefined)
+                if (!isFunction(l, 'Limits') || expression === undefined)
                   return l;
                 const bounds = l.ops.slice(1).map((b) => {
                   const implicitOuter = implicitVariablesRead(
