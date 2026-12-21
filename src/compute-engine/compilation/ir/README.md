@@ -3043,6 +3043,13 @@ string ordering). The ordinary rules of `stringListRefusal()` still apply at
 branches and loop boundaries. A loop over dictionary keys can still use elements
 known at emission.
 
+An explicit `list<string>` on an empty JavaScript local selects the same
+whole list without inspecting the loop. It excludes fixed dimensions
+and character lists. For `String`, an integer local plus a constant
+can supply an offset even when the expression has type `number`. A mapped
+integer element of a whole list with a fixed lane uses `present` before
+formatting because an indexed read can have stored an absent operand.
+
 For a counted loop that appends a numeric dictionary or a pair of an integer and
 a numeric list, `emptyListKind()` proposes field lanes from the literal. The
 empty build has a record for its element. `looseRecord()` makes the first length

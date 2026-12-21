@@ -11041,9 +11041,22 @@ function lowerOnce(
             written && stated !== undefined && !rebuilt
               ? inputType(stated)
               : undefined;
+          // A declared string accumulator starts empty. Every subsequent
+          // write must join string lists, just as for an inferred one.
+          // Characters share its lane but have a different sort order.
+          const stringList =
+            javascript &&
+            rebuilt &&
+            typeof layout === 'object' &&
+            layout.kind === 'list' &&
+            layout.elements === 'string' &&
+            layout.dimensions === undefined &&
+            isEmptyList(value);
           const wholeType =
             rebuilt && layout !== undefined
-              ? tupleOrInputType(layout)
+              ? stringList
+                ? inputType(layout, cx.wide, true)
+                : tupleOrInputType(layout)
               : undefined;
           const assignedList = () =>
             javascript && !written
@@ -11218,7 +11231,14 @@ function lowerOnce(
             decline(s, 'a write to a constant list local');
           // An empty list of a stated type has the type of the local.
           if (rebuilt && wholeType !== undefined && isEmptyList(value)) {
-            const owned = wholeLocal(s, undefined, wholeType, typeName, points);
+            const owned = wholeLocal(
+              s,
+              undefined,
+              wholeType,
+              typeName,
+              points,
+              stringList
+            );
             frame.names.set(name.symbol, owned);
             return void (result = owned.v);
           }

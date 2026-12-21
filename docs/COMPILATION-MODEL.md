@@ -5796,6 +5796,11 @@ one of each compile. These rules make that work:
   the interpreter refuses it there. A test of the type of such a parameter
   (`if c is string`) is decided in each function by the type that the
   parameter holds there, where its static type does not decide it (CE-2544).
+- In JavaScript a local declared `list<string>` can start at `[]` and
+  accumulate strings with list joins. A replacement by a different
+  operation still declines. `String` can format an integer local plus a
+  constant integer and elements mapped from a declared integer list
+  built in a loop. An absent numeric element throws during formatting.
 - `[]` given to a parameter of a flat list type (`list<string>`,
   `list<real>`) is the empty list of that lane, and a list of strings can be
   an argument of a user function.

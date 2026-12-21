@@ -65,6 +65,10 @@
   strings in the safe integer range can supply integer symbols through
   `numberFrom`.
 
+- **JavaScript can build a declared list of strings in a loop.** Start
+  with `let lines: list<string> = []` and append strings with a spread.
+  The Monkey disassembler can format integer offsets and operands this way.
+
 - **JavaScript compiles more indexed string reads.** A maze can read
   a row of a literal grid after checking both bounds. A comprehension
   can collect indexed text for a single join or a second indexed read.

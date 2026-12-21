@@ -2494,3 +2494,34 @@ examples matched 78 and 15 ordered unit edges in both folding modes.
 The typed list still lacks a pair type. The three boxed character and
 six function-value leaves, four list locals and five dictionary refusals
 remain. No first refusal names a list of declared records.
+
+## Declared string accumulators, December 20
+
+Monkey's original `disassemble` now compiles. The local `lines` starts
+at an empty `list<string>` and grows only by string joins. An integer
+counter with a constant offset can supply the address. A mapped integer
+from an accumulator of fixed element type is checked for absence before
+formatting. A prototype printed NaN for a truncated operand. For
+`[20]`, `[0]` and `[26, 0, 1]` the interpreter reports an incompatible
+element and compiled execution now throws. A list of exact fractions
+still declines. Both closed and typed calls matched all eight distinct
+observations with folding off and on, no fallback and no free symbols.
+
+The baseline at `4905e2460` includes two more closed matches from
+concurrent matrix work (`luSolve` and `jacobiRotation`). Against that
+revision, the paired run of the original 26 programs under the box
+lock changed one of 735 application calls. Closed declines went from
+374 to 373, matches from 285 to 286 and typed compilations from 143 to
+144. Of the 11 fewer declines since `fc425286f`, five come from the
+indexed reads and string accumulator changes here.
+
+Selected edges, callers and callees stayed at 170, 131 and 106 with
+242 leaves. All references gave 195, 135 and 118 with 238 leaves.
+Of 196 diagnostic suffixes, 34 span programs. Three list declarations,
+three boxed characters and six function values still stop compilation.
+The selected signatures, body hashes, call ordinals and edges matched.
+Chemistry's `channel` invocation count varied, with the same selected
+call. Each side passed 1,595 checks in each interpreter mode. No default
+whole program compiled. The three differences, four throws and 69
+uncompared calls were unchanged. Both `simpleGraph` probes still gave
+78 and 15 ordered unit edges.
