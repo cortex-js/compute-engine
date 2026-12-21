@@ -920,6 +920,13 @@ function provablyDisjointRules(a: Type, b: Type): boolean {
   if (kindA !== undefined && kindB !== undefined) return kindA !== kindB;
   if (kindA !== undefined) return valueKindDisjointFrom(a, b);
   if (kindB !== undefined) return valueKindDisjointFrom(b, a);
+  // A nominal value (`isNominalValue()`) overlaps every supertype of
+  // `value`. Its definition does not always say so: a constructor with no
+  // argument (`yes` in `type tri = yes | no`), and a nominal type defined as
+  // one (`type wrapped = yes`), resolve to `nothing`, but their values are
+  // tagged values (`yes()`).
+  if (isSubtype('value', b) && isNominalValue(a)) return false;
+  if (isSubtype('value', a) && isNominalValue(b)) return false;
   if (typeof a === 'object' && a.kind === 'reference') {
     const def = resolveTypeReference(a);
     if (def === undefined) return false;
@@ -4515,6 +4522,9 @@ function fitsBroadcastOrIndexed(
  * only through `isObjectType`, which does NOT relate two object types to each
  * other — the single common bound stays bare `object`
  * (`docs/TYPE_SYSTEM_ROADMAP.md` Appendix B, ruling B6).
+ *
+ * A nominal type whose definition is a value type is a value too
+ * (`isNominalValue()`).
  */
 function isValue(type: Type): boolean {
   return (
@@ -4524,8 +4534,77 @@ function isValue(type: Type): boolean {
     (typeof type !== 'string' && type.kind === 'tuple') ||
     isObjectType(type) ||
     isArrayType(type) ||
-    valueKindDeclaration(type) !== undefined
+    valueKindDeclaration(type) !== undefined ||
+    isNominalValue(type)
   );
+}
+
+/** The keys (`typeToDedupKey()`) of the nominal references that
+ * `isNominalValue()` reads, so that a definition that reaches the same
+ * reference again is assumed to be a value (see `isNominalValue()`). The key
+ * holds the type arguments: `wrap<wrap<real>>` reads `wrap<real>`, another
+ * reference. */
+const nominalValueInProgress = new Set<string>();
+
+/** The most nominal references that `isNominalValue()` reads one inside the
+ * other. A definition that applies its own type to larger arguments
+ * (`grow<T> = grow<list<T>>`) makes a new reference at each step; past this
+ * depth the answer is `false`. */
+const MAX_NOMINAL_VALUE_DEPTH = 32;
+
+/** Whether `type` is a reference to a constructor of a sum type with no
+ * argument (`yes` in `type tri = yes | no`). Its definition is `nothing`,
+ * but its value is the tagged value `yes()`, not `Nothing`. */
+function isNullaryConstructor(type: Type): boolean {
+  if (typeof type === 'string' || type.kind !== 'reference') return false;
+  if (type.alias === true) return false;
+  const decl = declarationOf(type);
+  return decl._sumOf !== undefined && decl.def === 'nothing';
+}
+
+/**
+ * Whether `type` is a reference to a NOMINAL type whose definition, with the
+ * type arguments of the reference, is a subtype of `value`
+ * (`type meters = real`, `type XS = tuple<x: real, s: string>`, each arm of
+ * `type shape = circle(real) | square(real)`), or a constructor of a sum
+ * type with no argument (`yes` in `type tri = yes | no`, whose definition is
+ * `nothing`). A value of such a type is a value, so a parameter or a variable
+ * declared `value` admits it. This does not make the nominal type a subtype
+ * of its definition: `meters` is still not a `real`.
+ *
+ * A nominal type defined as `expression`, `symbol` or a function signature,
+ * or as an unbound type parameter (`wrap<T> = T` with no argument), is not a
+ * value by this rule.
+ *
+ * The rule is coinductive: a reference that its own definition reaches again
+ * (`succ` in `type nat = zero | succ(nat)`) is assumed to be a value. This is
+ * sound because every value of a nominal type is a constructor applied to a
+ * finite value of its definition, so a value with a part that is not a value
+ * fails on an arm that does not repeat (`type t = a(t) | b(expression)`
+ * gives `false` for `t` and for `a`). Each answer from this guard depends on
+ * the stack, so it is recorded as an assumption (`noteSubtypeAssumption`).
+ */
+function isNominalValue(type: Type): boolean {
+  if (typeof type === 'string' || type.kind !== 'reference') return false;
+  if (type.alias === true) return false;
+  if (isNullaryConstructor(type)) return true;
+  const key = typeToDedupKey(type);
+  if (nominalValueInProgress.has(key)) {
+    noteSubtypeAssumption();
+    return true;
+  }
+  if (nominalValueInProgress.size >= MAX_NOMINAL_VALUE_DEPTH) {
+    noteSubtypeAssumption();
+    return false;
+  }
+  const def = aliasDefinitionAt(type);
+  if (def === undefined) return false;
+  nominalValueInProgress.add(key);
+  try {
+    return isSubtype(def, 'value');
+  } finally {
+    nominalValueInProgress.delete(key);
+  }
 }
 
 /**

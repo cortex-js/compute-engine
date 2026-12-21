@@ -1301,7 +1301,9 @@ Subtyping and disjointness:
   reads the definition (`valueKindDeclaration()` in `subtype.ts`, used by
   `isValue()`), in the same way as an object type is a subtype of `object`
   (`isObjectType()`). Any other nominal type is opaque: not a subtype of its
-  definition.
+  definition. It is a subtype of `value` when its definition is a value type
+  (`type meters = real`; `isNominalValue()` in `subtype.ts`), but it is not
+  disjoint from the other types as a kind type is.
 - A kind type is disjoint from every type except `value`, `expression`,
   `any`, `unknown` and itself; two kind types are disjoint from each other.
   For a nominal type this is a rule of `provablyDisjointRules()`, which

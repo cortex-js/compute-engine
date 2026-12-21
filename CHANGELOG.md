@@ -24,6 +24,15 @@
   kept, and `ds == reverse(ds)` no longer computes the smaller of the length and
   itself before its loop. Both hold in the default mode and in `mode: 'bigint'`.
 
+### Resolved Issues
+
+- **A parameter or a variable declared `value` accepts a value of a nominal
+  type.** After `type meters = real`, `function g(x: value) { x }` gives
+  `meters(3)` for `g(meters(3))`, and `let x: value = meters(3)` stores it; they
+  gave an `incompatible-type` error. A nominal type whose definition is a value
+  type is now a subtype of `value` and `expression`. It is still not a subtype
+  of its definition: `meters` is not a `real` (CE-3637).
+
 ## 0.230.2 _2026-12-20_
 
 ### New Features
