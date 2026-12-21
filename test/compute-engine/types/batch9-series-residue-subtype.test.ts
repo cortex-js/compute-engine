@@ -142,7 +142,7 @@ describe('LAURENT KERNEL AT A POINT THAT IS A SUM', () => {
     );
     // tan(π/2 + t) = −1/t + t/3 + t³/45 + …
     expect(series(['Divide', ['Tan', 'x'], T], P, 2).toString()).toBe(
-      '-(x - 1/2 * pi)^(-2) + 1/3 + 1/45 * (x - 1/2 * pi)^2 + BigO((x - 1/2 * pi)^4)'
+      '-1 / (x - 1/2 * pi)^2 + 1/3 + 1/45 * (x - 1/2 * pi)^2 + BigO((x - 1/2 * pi)^4)'
     );
     expect(residue(['Divide', ['Tan', 'x'], T], P).toString()).toBe('0');
     expect(

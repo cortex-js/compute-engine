@@ -90,6 +90,13 @@
 
 ### Resolved Issues
 
+- **The coefficients of a `Series` result are simplified** (CE-3772).
+  `series(π * cot(π * z) / z^2, z, 0, 2)` now gives
+  `z^(-3) - π^2/(3z) - π^4 z/45 + BigO(z^3)`; it gave products such as
+  `π * π * π * (-1/π^2)` as written. `series(sin(π * x), x, 0, 5)` gives
+  `π x - π^3 x^3/6 + …`, not `π x - 1/6 π π π x^3 + …`. A coefficient
+  that calls a function defined by the host stays as it is.
+
 - **A temperature change computed from a formula is a difference** (CE-3708).
   With `cp = 4200 J/(kg*deltaK)`, `q = 352.8 kW` and `m = 1 kg/s`, the change
   `q / (m * cp)` is in `deltaK⋅kW⋅s/J`. `150 degC - q / (m * cp)` now gives

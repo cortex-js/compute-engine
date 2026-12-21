@@ -459,7 +459,7 @@ describe('series display order', () => {
 
   test('AsciiMath uses descending degree for an expansion at infinity', () => {
     expect(toAsciiMath(series('\\arctan x', '+\\infty'))).toBe(
-      '1/2 * pi - 1 / x + 1/3 * x^(-3) - 1/5 * x^(-5) + BigO(x^(-7))'
+      '1/2 * pi - 1 / x + 1 / (3x^3) - 1 / (5x^5) + BigO(x^(-7))'
     );
   });
 });
@@ -993,7 +993,7 @@ describe('Series — exact expansions drop the BigO remainder', () => {
 
   test('x/(x−2)² at 2 = 2(x−2)⁻² + (x−2)⁻¹ exactly', () => {
     expect(series('\\frac{x}{(x-2)^2}', '2').latex).toBe(
-      '\\frac{2}{(x-2)^2}+\\frac{1}{x-2}'
+      '\\frac{1}{x-2}+\\frac{2}{(x-2)^2}'
     );
   });
 
