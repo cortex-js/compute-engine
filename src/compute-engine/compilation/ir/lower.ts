@@ -8678,7 +8678,7 @@ function lowerOnce(
       const lane =
         whole?.element ??
         ((tx.lane === 'held' && ty.lane === 'held') ||
-          (type(x).variant && type(y).variant)
+        (type(x).variant && type(y).variant)
           ? joinType(elementType(type(x)), elementType(type(y)))
           : joinType(scalarType(type(x).lane), scalarType(type(y).lane)));
       const stated = (l: Length) => (typeof l === 'number' ? l : constant(l.v));
@@ -11040,8 +11040,8 @@ function lowerOnce(
           const list = stated !== undefined && isSubtype(stated, 'list');
           const sum =
             sums && stated !== undefined && !record && !list
-              ? (written ? variantType(ce, stated) : undefined) ??
-                declaredSum(stated, 'scalar')
+              ? ((written ? variantType(ce, stated) : undefined) ??
+                declaredSum(stated, 'scalar'))
               : undefined;
           if (
             stated !== undefined &&
@@ -12191,8 +12191,7 @@ function lowerOnce(
         return value(pair)!;
       })
     );
-    if (b.changes() !== before)
-      decline(l, 'a `Comprehension` with an effect');
+    if (b.changes() !== before) decline(l, 'a `Comprehension` with an effect');
     return pairs;
   };
 

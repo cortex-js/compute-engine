@@ -26,7 +26,8 @@ function range(start: number, end?: number, step?: number) {
   if (end === undefined) [start, end] = [1, start];
   const stride = step ?? (start > end ? -1 : 1);
   const size = rangeCount(start, end, stride);
-  if (!Number.isSafeInteger(size)) throw new RangeError('Expected a finite range.');
+  if (!Number.isSafeInteger(size))
+    throw new RangeError('Expected a finite range.');
   return Array.from({ length: size }, (_, i) => start + i * stride);
 }
 
@@ -39,18 +40,22 @@ function position(i: number, length: number) {
 function indexes(items: unknown[], selector: Exclude<Selector, number>) {
   if (Array.isArray(selector)) {
     if (selector.every((x) => typeof x === 'boolean'))
-      return items.flatMap((_, i) => selector[i] ? [i] : []);
+      return items.flatMap((_, i) => (selector[i] ? [i] : []));
     return selector.map((i) => {
       if (typeof i !== 'number') throw new TypeError('Expected an index.');
       return position(i, items.length);
     });
   }
   if (typeof selector === 'function')
-    return items.flatMap((v, i) => selector(v) === true ? [i] : []);
+    return items.flatMap((v, i) => (selector(v) === true ? [i] : []));
   const step = selector.step ?? 1;
   const start = selector.start ?? (step > 0 ? 1 : items.length);
   const end = selector.end ?? (step > 0 ? items.length : 1);
-  return range(position(start, items.length), position(end, items.length), step);
+  return range(
+    position(start, items.length),
+    position(end, items.length),
+    step
+  );
 }
 
 function at(value: Sequence, ...selectors: Selector[]): unknown {
@@ -62,7 +67,8 @@ function at(value: Sequence, ...selectors: Selector[]): unknown {
       Number.isInteger(index) && index >= 0 && index < items.length
         ? read(items[index], axis + 1)
         : NaN;
-    if (typeof selector === 'number') return get(position(selector, items.length));
+    if (typeof selector === 'number')
+      return get(position(selector, items.length));
     return indexes(items, selector).map(get);
   }
   return read(value, 0);
@@ -76,9 +82,11 @@ function replace(root: unknown[], args: unknown[], assignment: boolean) {
     assignment && args.some((x) => typeof x !== 'number') ? [] : undefined;
   function write(current: unknown, axis: number, value: unknown): unknown {
     if (axis === args.length) return value;
-    if (!Array.isArray(current)) throw new TypeError('Expected a list or array.');
+    if (!Array.isArray(current))
+      throw new TypeError('Expected a list or array.');
     const mutable = '_array' in current;
-    if (mutable && !assignment) throw new TypeError('ReplaceAt requires a list.');
+    if (mutable && !assignment)
+      throw new TypeError('ReplaceAt requires a list.');
     const selector = args[axis] as Selector;
     const many = typeof selector !== 'number';
     const selected = many
@@ -112,7 +120,7 @@ export function assignAt(root: unknown[], ...args: unknown[]) {
 
 function portion(xs: Sequence, count: number, take: boolean) {
   const items = elements(xs);
-  const before = take === (count >= 0);
+  const before = take === count >= 0;
   return rebuild(xs, before ? items.slice(0, count) : items.slice(count));
 }
 
@@ -176,7 +184,10 @@ function sortBy(xs: Sequence, key: Callback, descending: boolean) {
   keyed.sort((a, b) =>
     descending ? compare(b.key, a.key) : compare(a.key, b.key)
   );
-  return rebuild(xs, keyed.map((pair) => pair.value));
+  return rebuild(
+    xs,
+    keyed.map((pair) => pair.value)
+  );
 }
 
 function isOrdering(fn: Callback): fn is Ordering {
@@ -187,12 +198,15 @@ function sort(xs: Sequence, order?: Callback): Sequence {
   if (order && isOrdering(order)) return order(xs);
   if (order?.length === 1) return sortBy(xs, order, false);
   const items = elements(xs);
-  return rebuild(xs, items.slice().sort((a, b) => {
-    if (!order) return compare(a, b);
-    const result = order(a, b);
-    if (typeof result === 'number') return result;
-    return result === true ? -1 : order(b, a) === true ? 1 : 0;
-  }));
+  return rebuild(
+    xs,
+    items.slice().sort((a, b) => {
+      if (!order) return compare(a, b);
+      const result = order(a, b);
+      if (typeof result === 'number') return result;
+      return result === true ? -1 : order(b, a) === true ? 1 : 0;
+    })
+  );
 }
 
 function list(value: unknown): value is unknown[] {
@@ -200,7 +214,9 @@ function list(value: unknown): value is unknown[] {
 }
 
 function flatten(xs: unknown[], depth = Infinity): unknown[] {
-  return depth <= 0 ? xs : xs.flatMap((x) => list(x) ? flatten(x, depth - 1) : [x]);
+  return depth <= 0
+    ? xs
+    : xs.flatMap((x) => (list(x) ? flatten(x, depth - 1) : [x]));
 }
 
 function identity(x: unknown) {
@@ -239,9 +255,10 @@ export function machineGrouping(equal: (a: unknown, b: unknown) => boolean) {
     const counts: number[] = [];
     const seen = new Map<unknown, number>();
     for (const item of elements(xs)) {
-      const index = test || typeof item === 'object'
-        ? values.findIndex((x) => (test ?? equal)(x, item) === true)
-        : seen.get(item) ?? -1;
+      const index =
+        test || typeof item === 'object'
+          ? values.findIndex((x) => (test ?? equal)(x, item) === true)
+          : (seen.get(item) ?? -1);
       if (index >= 0) counts[index]++;
       else {
         seen.set(item, values.length);
@@ -252,7 +269,8 @@ export function machineGrouping(equal: (a: unknown, b: unknown) => boolean) {
     return { values, counts };
   }
   return {
-    Unique: (xs: Sequence, test?: Callback) => rebuild(xs, tally(xs, test).values),
+    Unique: (xs: Sequence, test?: Callback) =>
+      rebuild(xs, tally(xs, test).values),
     Tally: (xs: Sequence) => {
       const { values, counts } = tally(xs);
       return tuple(values, counts);
@@ -263,7 +281,11 @@ export function machineGrouping(equal: (a: unknown, b: unknown) => boolean) {
 export const machineLists = {
   Tuple: tuple,
   Range: range,
-  _IndexSpan: (start?: number, end?: number, step?: number) => ({ start, end, step }),
+  _IndexSpan: (start?: number, end?: number, step?: number) => ({
+    start,
+    end,
+    step,
+  }),
   At: at,
   ReplaceAt: (xs: unknown[], ...args: unknown[]) => replace(xs, args, false),
   ArrayFrom: (xs: Sequence, type?: string) =>
@@ -282,9 +304,10 @@ export const machineLists = {
   DeleteAt: deleteAt,
   Reverse: reverse,
   By: by,
-  Join: (...xs: unknown[]) => xs.every((x) => typeof x === 'string')
-    ? xs.join('')
-    : xs.flatMap((x) => list(x) ? x : [x]),
+  Join: (...xs: unknown[]) =>
+    xs.every((x) => typeof x === 'string')
+      ? xs.join('')
+      : xs.flatMap((x) => (list(x) ? x : [x])),
   Flatten: flatten,
   Repeat: (value: unknown, count: number) => Array<unknown>(count).fill(value),
   Sort: sort,
@@ -304,7 +327,10 @@ export const machineLists = {
   MinBy: (xs: Sequence, key: Callback) => minimum(xs, key, false),
   ArgMin: (xs: Sequence, key: Callback = identity) => minimum(xs, key, true),
   Filter: (xs: Sequence, fn: Callback) =>
-    rebuild(xs, elements(xs).filter((x) => fn(x) === true)),
+    rebuild(
+      xs,
+      elements(xs).filter((x) => fn(x) === true)
+    ),
   Reduce: reduce,
   Fold: (fn: Callback, seed: unknown, xs: Sequence) => reduce(xs, fn, seed),
   Zip: (...xs: Sequence[]) => combine(tuple, ...xs),

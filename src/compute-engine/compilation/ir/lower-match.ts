@@ -1181,7 +1181,9 @@ export function matchLowering(
         // Share the subject and the case body across all comparisons.
         // Bigint constants still need Equal against the lowered numeral.
         for (const literal of a.literals) {
-          if (isString(literal) ? t.lane !== 'string' : !isSubLane(t.lane, 'real'))
+          if (
+            isString(literal) ? t.lane !== 'string' : !isSubLane(t.lane, 'real')
+          )
             continue;
           if (known !== undefined && typeof known !== 'bigint') {
             if (known !== (isString(literal) ? literal.string : literal.re))

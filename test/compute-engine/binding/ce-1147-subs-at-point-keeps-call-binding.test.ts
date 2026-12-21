@@ -14,13 +14,25 @@ describe('CE-1147: a substitution at a point keeps the binding of a call', () =>
     try {
       ce.declare('Sin', 'function');
       ce.assign('Sin', ce.expr(['Function', ['Add', 't', 100], 't']));
-      const d = ce.expr(['D', s, 'x']).evaluate();
+      const d = ce.expr(['D', s, 'x']);
+      // The body of the literal holds the library `Sin`, not the function of
+      // the scope. The value was 1, the derivative of the user function.
       const p = d.subs({ x: 1 });
-      // The body holds the library `Sin`, so the derivative is the one of
-      // the library function, also in a scope that hides its name (CE-3663).
-      // It is not 1, the derivative of the user function.
-      expect(p.json).toEqual(['Cos', 1]);
+      expect(p.json).toEqual([
+        'EvaluateAt',
+        [
+          'Function',
+          ['Block', ['D', ['Apply', ['Module', 'Sin'], 'x'], 'x']],
+          'x',
+        ],
+        1,
+      ]);
       expect(p.N().re).toBeCloseTo(Math.cos(1), 12);
+      // `D` is evaluated with the library rule of the `Sin` that its operand
+      // holds, also in this scope (CE-3663).
+      const q = d.evaluate().subs({ x: 1 });
+      expect(q.json).toEqual(['Cos', 1]);
+      expect(q.N().re).toBeCloseTo(Math.cos(1), 12);
     } finally {
       ce.popScope();
     }

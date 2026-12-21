@@ -6,9 +6,15 @@ import { SMALL_INTEGER } from '../compute-engine/numerics/numeric.js';
 // each walk its own cursor, including callbacks that reuse the same pattern.
 class Pattern {
   readonly flags: string;
-  constructor(readonly source: string, flags: string) {
+  constructor(
+    readonly source: string,
+    flags: string
+  ) {
     if (/[^dimsuv]/.test(flags)) throw new RangeError('Invalid RegExp flags.');
-    this.flags = new RegExp(source, /[uv]/.test(flags) ? flags : flags + 'u').flags;
+    this.flags = new RegExp(
+      source,
+      /[uv]/.test(flags) ? flags : flags + 'u'
+    ).flags;
   }
 
   matches(subject: string) {
@@ -31,9 +37,10 @@ function records(subject: string) {
   return (m: RegExpExecArray) => {
     const start = boundaries.get(m.index);
     const end = boundaries.get(m.index + m[0].length);
-    const span = start && end && end > start
-      ? { range: Array.from({ length: end - start }, (_, i) => start + i) }
-      : {};
+    const span =
+      start && end && end > start
+        ? { range: Array.from({ length: end - start }, (_, i) => start + i) }
+        : {};
     return {
       match: text.ct(m[0]),
       ...span,
@@ -58,7 +65,8 @@ export const machineText = {
   StringSplit(s: string, separator?: string | Pattern) {
     s = text.ct(s);
     if (separator === undefined) return text.tsplit(s);
-    if (!(separator instanceof Pattern)) return text.tsplitsep(s, text.ct(separator));
+    if (!(separator instanceof Pattern))
+      return text.tsplitsep(s, text.ct(separator));
     const parts: string[] = [];
     let from = 0;
     for (const m of separator.matches(s)) {
@@ -71,7 +79,9 @@ export const machineText = {
   },
   StringJoin(items: string[], separator = '') {
     if (!Array.isArray(items) || '_tuple' in items)
-      throw new TypeError('StringJoin expects a list of strings or characters.');
+      throw new TypeError(
+        'StringJoin expects a list of strings or characters.'
+      );
     return text.tjoinl(items, text.ct(separator));
   },
   RegExp: (s: string, flags = '') => new Pattern(text.ct(s), text.ct(flags)),
@@ -95,15 +105,20 @@ export const machineText = {
     s = text.ct(s);
     if (!(target instanceof Pattern))
       return text.srep(s, text.ct(target), text.ct(by), count);
-    if (count !== undefined &&
-      (!Number.isInteger(count) || count < 1 || count > SMALL_INTEGER))
+    if (
+      count !== undefined &&
+      (!Number.isInteger(count) || count < 1 || count > SMALL_INTEGER)
+    )
       throw new RangeError('Expected a positive replacement count.');
     const record = records(s);
     const out: string[] = [];
     let from = 0;
     let done = 0;
     for (const m of target.matches(s)) {
-      out.push(s.slice(from, m.index), text.ct(typeof by === 'string' ? by : by(record(m))));
+      out.push(
+        s.slice(from, m.index),
+        text.ct(typeof by === 'string' ? by : by(record(m)))
+      );
       from = m.index + m[0].length;
       if (++done === count) break;
     }
@@ -117,7 +132,11 @@ export const machineText = {
       end = start[start.length - 1];
       start = start[0];
     }
-    if (!Number.isSafeInteger(start) || end === undefined || !Number.isSafeInteger(end))
+    if (
+      !Number.isSafeInteger(start) ||
+      end === undefined ||
+      !Number.isSafeInteger(end)
+    )
       throw new RangeError('Expected integer indices.');
     const xs = typeof value === 'string' ? text.tchars(text.ct(value)) : value;
     const items = xs.slice(
@@ -130,10 +149,15 @@ export const machineText = {
     if (format !== 'unicode-scalars')
       throw new TypeError('Expected Unicode scalar values.');
     const codes = Array.isArray(value) ? value : [value];
-    return text.ct(codes.map((n) => {
-      if (!Number.isFinite(n)) throw new TypeError('Expected a code point.');
-      return String.fromCodePoint(Math.round(n));
-    }).join(''));
+    return text.ct(
+      codes
+        .map((n) => {
+          if (!Number.isFinite(n))
+            throw new TypeError('Expected a code point.');
+          return String.fromCodePoint(Math.round(n));
+        })
+        .join('')
+    );
   },
   StringRepeat: (s: string, n: number) => text.trepeat(text.ct(s), n),
   ToLowerCase: (s: string) => text.tlower(text.ct(s)),
@@ -163,12 +187,21 @@ export const machineText = {
   IntegerDigits(n: number, base = 10, width?: number) {
     if (![n, base, width ?? 0].every(Number.isSafeInteger))
       throw new RangeError('Expected safe integers.');
-    const digits = digitsOf(BigInt(n), BigInt(base), width === undefined ? undefined : BigInt(width));
+    const digits = digitsOf(
+      BigInt(n),
+      BigInt(base),
+      width === undefined ? undefined : BigInt(width)
+    );
     if (!digits) throw new RangeError('Invalid base or digit count.');
     return digits.map(Number);
   },
   Trim: (s: string, chars?: string) =>
-    text.trimText(text.ct(s), chars === undefined ? undefined : text.ct(chars), true, true),
+    text.trimText(
+      text.ct(s),
+      chars === undefined ? undefined : text.ct(chars),
+      true,
+      true
+    ),
   NumberFrom(s: string, base?: string | number) {
     const value = text.ct(s);
     if (base === undefined) return text.tnumfrom(value);

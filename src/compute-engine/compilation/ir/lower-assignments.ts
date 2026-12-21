@@ -265,7 +265,11 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
           return listWrite(e, list, name.op2, e.op2, false, want);
         // A rows binding can have unequal widths. Handle it before
         // arrays.store() tries to read its base as a rectangular matrix.
-        if (sums && list?.binding.rows && (name.nops === 2 || name.nops === 3)) {
+        if (
+          sums &&
+          list?.binding.rows &&
+          (name.nops === 2 || name.nops === 3)
+        ) {
           if (want) decline(e, 'the value of a matrix write');
           const binding = writable(e, name.op1);
           const x = replaceRow(e, binding.v, name.op2, name.ops[2], e.op2);
@@ -581,8 +585,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
   /** A target of a parallel assignment, whose place is evaluated: the
    *  lowering of the value written to it, and the write of that value. */
   type Place = { read: (x: Expression) => V } & (
-    | { write: (v: V) => void }
-    | { binding: Binding; index: V }
+    { write: (v: V) => void } | { binding: Binding; index: V }
   );
 
   /** The target `x` of the parallel assignment `e`, a local. */
@@ -636,8 +639,15 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         const binding = writable(e, x.op1);
         const name = x.op1.symbol;
         if (writesList(values, name) || writesList(e.op1, name))
-          decline(e, 'a parallel row replacement whose operands write its target');
-        return { binding, index: rowIndex(e, binding.v, x.op2), read: numericRow };
+          decline(
+            e,
+            'a parallel row replacement whose operands write its target'
+          );
+        return {
+          binding,
+          index: rowIndex(e, binding.v, x.op2),
+          read: numericRow,
+        };
       }
       if (owned?.binding.role === 'list') {
         const name = x.op1.symbol;
@@ -762,11 +772,8 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         (type(l).shape.length === 2 && !tuples.has(l)))
     )
       return replaceRow(e, l, e.op2, undefined, e.ops[2]);
-    return replaced(
-      e,
-      l,
-      e.ops[1],
-      () => (sums ? value(moved(e.ops[2]))! : scalar(e.ops[2]))
+    return replaced(e, l, e.ops[1], () =>
+      sums ? value(moved(e.ops[2]))! : scalar(e.ops[2])
     );
   };
 
@@ -787,14 +794,15 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     )
       decline(e, 'a cell write outside a numeric matrix');
     const i = rowIndex(e, l, row);
-    const updated = column === undefined
-      ? numericRow(rhs)
-      : replaced(e, lists.listSource(l).at(i), column, () => {
-          const x = scalar(rhs);
-          if (!isSubLane(type(x).lane, 'real'))
-            decline(rhs, 'a nonnumeric replacement for a matrix cell');
-          return x;
-        });
+    const updated =
+      column === undefined
+        ? numericRow(rhs)
+        : replaced(e, lists.listSource(l).at(i), column, () => {
+            const x = scalar(rhs);
+            if (!isSubLane(type(x).lane, 'real'))
+              decline(rhs, 'a nonnumeric replacement for a matrix cell');
+            return x;
+          });
     return withRows(e, l, [{ index: i, row: updated }], column !== undefined);
   };
 
@@ -817,7 +825,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
     const index = scalar(row);
     const c = constant(index);
     if (c !== undefined && (c === 0 || !Number.isInteger(c)))
-      decline(e, `the index ${c} of a matrix row (the interpreter gives no list)`);
+      decline(
+        e,
+        `the index ${c} of a matrix row (the interpreter gives no list)`
+      );
     const n = t.shape[0] ?? { v: lists.listSource(l).length };
     return slot(e, n, row, index);
   };
@@ -856,9 +867,10 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       e
     );
     // Unrolling can turn a rows build into a fixed-size matrix.
-    const out = t.lane === 'rows' && type(result).shape.length === 2
-      ? cx.rowsOfMatrix(result)
-      : result;
+    const out =
+      t.lane === 'rows' && type(result).shape.length === 2
+        ? cx.rowsOfMatrix(result)
+        : result;
     if (preserves && t.lane === 'rows') cx.preserveRows(l, out);
     return out;
   };

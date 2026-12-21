@@ -143,27 +143,33 @@ export function compileEpsil(
   source: string,
   options: ProgramOptions & { structured: true }
 ): Compilation<unknown>;
-export function compileEpsil(source: string, options?: ProgramOptions): Compilation;
 export function compileEpsil(
   source: string,
-  { inputs = {}, checkpoints = false, structured = false }:
-    ProgramOptions & { structured?: boolean } = {}
+  options?: ProgramOptions
+): Compilation;
+export function compileEpsil(
+  source: string,
+  {
+    inputs = {},
+    checkpoints = false,
+    structured = false,
+  }: ProgramOptions & { structured?: boolean } = {}
 ): Compilation<unknown> {
   return compileUnit(source, inputs, checkpoints, undefined, structured);
 }
 
 type Cell = {
-    types: string[];
-    prepare(
-      ast: Node,
-      sites: EpsilProgramSites,
-      ce: ComputeEngine
-    ): {
-      tree: Node;
-      slots: string[];
-      reserved: Set<string>;
-    };
+  types: string[];
+  prepare(
+    ast: Node,
+    sites: EpsilProgramSites,
+    ce: ComputeEngine
+  ): {
+    tree: Node;
+    slots: string[];
+    reserved: Set<string>;
   };
+};
 
 /** The cell front end resolves surrounding bindings before static analysis. */
 export function compileTree(
@@ -258,10 +264,14 @@ function compileUnit(
       range: rangeOf(node, source),
     });
     if (structured && !cell) {
-      if (checkpoints) return decline('Structured programs do not support checkpoints.');
+      if (checkpoints)
+        return decline('Structured programs do not support checkpoints.');
       const { code, logs, runtime } = lowerMachineProgram(ce, ast, names);
       const run = twoStageRunner(
-        createSysRuntime(), '', ['_', '_log', 'R'], '"use strict";\n' + code
+        createSysRuntime(),
+        '',
+        ['_', '_log', 'R'],
+        '"use strict";\n' + code
       );
       return {
         kind: 'compiled',
@@ -270,7 +280,9 @@ function compileUnit(
           services: logs ? ['log'] : [],
           link({ log, check } = {}) {
             if (check)
-              throw new TypeError('Compile with checkpoints to use this service.');
+              throw new TypeError(
+                'Compile with checkpoints to use this service.'
+              );
             if (logs && typeof log !== 'function')
               throw new TypeError('Expected a log service.');
             return {
@@ -706,7 +718,11 @@ function compileUnit(
       })
     );
   } catch (e) {
-    if (e instanceof UnsupportedProgram || e instanceof UnsupportedSymbolic || e instanceof UnsupportedEffect)
+    if (
+      e instanceof UnsupportedProgram ||
+      e instanceof UnsupportedSymbolic ||
+      e instanceof UnsupportedEffect
+    )
       return {
         kind: 'declined',
         message: e.message,
