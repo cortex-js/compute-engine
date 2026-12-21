@@ -210,7 +210,7 @@ function sort(xs: Sequence, order?: Callback): Sequence {
 }
 
 export function list(value: unknown): value is unknown[] {
-  return Array.isArray(value) && !('_tuple' in value) && !('_array' in value);
+  return Array.isArray(value) && !('_tuple' in value) && !('_array' in value) && !('_set' in value);
 }
 
 /** Lift one axis at a time. The operation decides whether a pair of
@@ -337,6 +337,12 @@ export const machineLists = {
       : xs.flatMap((x) => (list(x) ? x : [x])),
   Flatten: flatten,
   Repeat: (value: unknown, count: number) => Array<unknown>(count).fill(value),
+  Ordering(xs: Sequence, order: Ordering = by(identity)) {
+    if (!isOrdering(order)) throw new TypeError('Expected an ordering.');
+    const values = elements(xs);
+    if (!values.length) return [];
+    return sortBy(range(1, values.length), (i) => order.key(values[Number(i) - 1]), order.descending);
+  },
   Sort: sort,
   Map: (fn: Callback, ...xs: Sequence[]) =>
     xs.length ? combine(fn, ...xs) : (source: Sequence) => combine(fn, source),

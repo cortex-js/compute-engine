@@ -1,3 +1,6 @@
+import { Proposition } from '../compute-engine/symbolic/logic-utils.js';
+import { machineLogic } from './machine-logic.js';
+import { machineSets } from './machine-sets.js';
 import { rowOperations } from './machine-tensors.js';
 import { REAL_FUNCTIONS, SYS_HELPERS } from '../compute-engine/compilation/javascript-runtime.js';
 import { mean } from '../compute-engine/numerics/statistics.js';
@@ -47,6 +50,9 @@ function equal(a: unknown, b: unknown): boolean {
     ('_tuple' in a !== '_tuple' in b || '_array' in a !== '_array' in b)
   )
     return false;
+  if (Array.isArray(a) && Array.isArray(b) && ('_set' in a || '_set' in b))
+    return '_set' in a && '_set' in b && a.length === b.length &&
+      a.every(x=>b.some(y=>equal(x,y)));
   const keys = Object.keys(a);
   return (
     keys.length === Object.keys(b).length &&
@@ -83,6 +89,7 @@ function condition(value: unknown) {
 }
 
 function negate(value: unknown): unknown {
+  if (value instanceof Proposition) return new Proposition('Not',[value]);
   return list(value) ? value.map(negate) : !condition(value);
 }
 
@@ -305,6 +312,15 @@ export function machineRuntime(
     _ScalarIndex: (x: number) => x,
     StringMatch: (...args: Parameters<typeof machineText.StringMatch>) =>
       machineText.StringMatch(...args) ?? null,
+    DeleteAt(xs: string | unknown[] | Record<string, unknown>, key: number | string) {
+      if (typeof xs === 'string' || Array.isArray(xs)) {
+        if (typeof key !== 'number') throw new TypeError('Expected an index.');
+        return machineLists.DeleteAt(xs, key);
+      }
+      const copy = Object.assign(Object.create(null), xs);
+      delete copy[key];
+      return copy;
+    },
     DictionaryFrom: (entries: [string, unknown][]) =>
       Object.assign(Object.create(null), Object.fromEntries(entries)),
     Keys: Object.keys,
@@ -429,6 +445,14 @@ export function machineRuntime(
       typeof xs === 'string'
         ? machineText.Characters(xs).includes(String(x))
         : xs.some(matches(x)),
+    record(name: string, fields: string[], args: unknown[], make: (...a: unknown[])=>unknown) {
+      const whole = args.length === 1 && typeof args[0]==='object' && args[0] &&
+        fields.every(k=>Object.hasOwn(args[0] as object,k));
+      const obj=whole ? args[0] : make(...args);
+      if (!obj || typeof obj!=='object' || !fields.every(k=>Object.hasOwn(obj,k)))
+        throw new TypeError('Invalid record '+name);
+      return construct('record',name,fields)(...fields.map(k=>Reflect.get(obj,k)));
+    },
     construct,
     named,
     tag: kind,
@@ -469,12 +493,8 @@ export function machineRuntime(
       return test.length ? items.filter(matches(test[0])).length : items.length;
     },
     IndexOf: (xs: unknown[], x: unknown) => xs.findIndex(matches(x)) + 1,
-    SetFrom: (xs: unknown[]) => {
-      const values = xs.filter((x, i) => xs.findIndex(matches(x)) === i);
-      if (values.every((v) => typeof v === 'number'))
-        values.sort((a, b) => a - b);
-      return values;
-    },
+    ...machineSets(equal),
+    ...machineLogic,
     Sum: (xs: unknown[]) =>
       xs.every((x) => typeof x === 'number') ? sum(xs) : xs.reduce(add),
     Product: (xs: unknown[]) => product(xs, 0, xs.length),

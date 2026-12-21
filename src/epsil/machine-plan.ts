@@ -1,5 +1,5 @@
 import type { Expression } from '../compute-engine.js';
-import { isDictionary, isFunction } from '../compute-engine/boxed-expression/type-guards.js';
+import { isDictionary, isFunction, isNumber, isSymbol } from '../compute-engine/boxed-expression/type-guards.js';
 import { isMatrixTyped } from '../compute-engine/boxed-expression/arithmetic-power.js';
 import { isCollectionShaped } from '../compute-engine/collection-utils.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
@@ -17,6 +17,7 @@ type Sites = {
   checked: Map<Node, Expression>;
   scalar: Set<Node>;
   reversed: Set<Node>;
+  products: Set<Node>;
   origins: Map<readonly number[], Node>;
 };
 
@@ -75,9 +76,18 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
       }
       case 'MatrixPower':
       case 'Multiply':
-        if (isLibraryOperator(node) && (node.operator === 'MatrixPower' ||
-            (node.ops.some(isMatrixTyped) && node.ops.filter(isCollectionShaped).length > 1)))
-          throw new UnsupportedProgram(statement, 'Matrix products require a matrix service.');
+        if (!isLibraryOperator(node)) break;
+        if (node.operator === 'MatrixPower')
+          throw new UnsupportedProgram(statement, 'Cannot lower matrix powers.');
+        if (node.ops.filter(isCollectionShaped).length > 1 &&
+            node.ops.some((x) => isMatrixTyped(x) || x.type.matches('list<list>'))) {
+          // Only dynamic products with a surviving source operation can
+          // use the rank-dispatched kernels. Leave literal folding alone.
+          if (!raw || operator(raw) !== 'Multiply' || operands(raw).length !== 2 ||
+              operands(raw).every((n) => operator(n) === 'List'))
+            throw new UnsupportedProgram(statement, 'Cannot identify a dynamic matrix product.');
+          sites.products.add(raw);
+        }
         break;
     }
   }
@@ -97,7 +107,27 @@ export function verifyMachinePlan(
       order.some((i) => !Number.isInteger(i) || i < 0 || i >= raw.length))
     throw new UnsupportedProgram(tree, 'Invalid statement order.');
   const statements = order.map((i) => raw[i]);
-  const sites: Sites = { checked: new Map(), scalar: new Set(), reversed: new Set(), origins: new Map() };
+  // Each method keeps the original function node. Its captures and
+  // argument identities are checked by the same walk as named functions.
+  const methods = new Map<string, Map<string, Node>>();
+  for (const statement of statements) {
+    if (operator(statement) !== 'DeclareConformance') continue;
+    const [target, , members, ...rest] = operands(statement);
+    const receiver = stringValue(target);
+    if (!receiver || rest.length || operator(members) !== 'Dictionary')
+      throw new UnsupportedProgram(statement);
+    for (const pair of operands(members)) {
+      const [key, fn] = operands(pair);
+      const name = symbol(key);
+      if (!name || operator(fn) !== 'Function' || operands(fn).length < 2)
+        throw new UnsupportedProgram(pair);
+      const cases = methods.get(name) ?? new Map<string, Node>();
+      if (cases.has(receiver)) throw new UnsupportedProgram(pair);
+      cases.set(receiver, fn);
+      methods.set(name, cases);
+    }
+  }
+  const sites: Sites = { checked: new Map(), scalar: new Set(), reversed: new Set(), products: new Set(), origins: new Map() };
   const occurrences = new Map(resolution.sites.map((s) => [s.start, s]));
   const bindings = resolution.bindings.map((binding, index) => ({
     ...binding, index, owner: tree, mutable: false,
@@ -116,6 +146,11 @@ export function verifyMachinePlan(
   const logs: [number, number][] = [];
   const logSites = new Map<Node, number>();
   const uses: [Node, number][] = [];
+  const propositions = new Set<number>();
+  const analyzers = new Set([
+    'IsTautology','IsSatisfiable','TruthTable','ToCNF','ToDNF','MinimalDNF','MinimalCNF','PrimeImplicants','PrimeImplicates']);
+  const connectives = new Set(['And','Or','Not','Implies','Equivalent','Xor','Nand','Nor',...analyzers]);
+  let symbolic = false;
   function visit(n: Node, owner: Node) {
     const range = typeof n === 'object' && 'sourceOffsets' in n && n.sourceOffsets;
     const head = operator(n);
@@ -146,6 +181,23 @@ export function verifyMachinePlan(
       captures.set(owner, new Set());
     }
     for (const child of operands(n)) visit(child, owner);
+    if (connectives.has(head)) {
+      for (const child of operands(n)) {
+        const index=references.get(child);
+        if (index!==undefined && symbol(child) && bindings[index].kind==='unresolved')
+          propositions.add(index);
+      }
+    }
+    if (head==='Symbol' || analyzers.has(head)) symbolic=true;
+    if (['ForAll','Exists','ExistsUnique','NotForAll','NotExists'].includes(head)) {
+      // The resolver groups a finite quantifier parameter with its reads,
+      // including the occurrence introducing it in the domain clause.
+      const clause=operands(n)[0];
+      if(operator(clause)==='Element'){
+        const index=references.get(operands(clause)[0]);
+        if(index!==undefined && bindings[index].form==='parameter') bindings[index].owner=owner;
+      }
+    }
   }
   visit(tree, tree);
   for (const fn of captures.keys()) {
@@ -175,6 +227,22 @@ export function verifyMachinePlan(
     if (value.type.type === 'never' || isLibraryOperator(value, 'NumberFrom'))
       throw new UnsupportedProgram(statements[i], 'Cannot report an unhandled error.');
     checkOperation(node, statements[i], sites);
+  }
+  // Membership in exact number sets cannot be recovered from a double.
+  // Retain checked literal lists only while their binding is immutable.
+  const rationals=new Map<number,boolean[]>();
+  for(const [i,raw] of statements.entries()){
+    if(operator(raw)!=='Declare') continue;
+    const index=references.get(operands(raw)[0]);
+    const stmt=program.ops[i];
+    if(index===undefined || bindings[index].mutable || !isFunction(stmt,'Declare')) continue;
+    const attrs=stmt.ops.at(-1);
+    const init=isDictionary(attrs)?attrs.get('value'):undefined;
+    if(!init || !isFunction(init,'List')) continue;
+    const flags=init.ops.map(x=>isNumber(x) ? x.isRational :
+      isSymbol(x,'Pi') || isSymbol(x,'ExponentialE') ? false : undefined);
+    if(flags.every(x=>x!==undefined)) rationals.set(index,flags);
+
   }
   // Only source binders have an ordinal. Implicit pipe arguments and
   // parser-generated names remain lexical to their introducing construct.
@@ -225,7 +293,7 @@ export function verifyMachinePlan(
     }
     return id;
   }
-  return { statements, sites, key, references, bindings, captures, logs, registerLog, calls, service, link };
+  return { propositions, symbolic, rationals, statements, methods, sites, key, references, bindings, captures, logs, registerLog, calls, service, link };
 }
 
 /** The only host service of a structured entry. Formatting runs before

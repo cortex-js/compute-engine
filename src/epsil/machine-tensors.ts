@@ -1,4 +1,4 @@
-import { reduceResidues, modularNullSpaceBasis } from '../compute-engine/library/linear-algebra.js';
+import { realSpectrum, reduceResidues, modularNullSpaceBasis } from '../compute-engine/library/linear-algebra.js';
 import { isPrimeBigint } from '../compute-engine/numerics/primes.js';
 import { SYS_HELPERS } from '../compute-engine/compilation/javascript-runtime.js';
 import { compile, type ComputeEngine } from '../compute-engine.js';
@@ -74,6 +74,17 @@ function rows(matrix: number[][], options: { modulus: number }) {
 }
 
 export const rowOperations = {
+  IdentityMatrix(n: number) {
+    if (!Number.isSafeInteger(n) || n < 1) throw new RangeError('Invalid order.');
+    return Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => Number(i === j)));
+  },
+  Eigenvalues(matrix: number[][]) {
+    if (rank(matrix) !== 2 || matrix.length !== matrix[0].length ||
+        matrix.some((row) => !row.every(Number.isFinite))) throw new TypeError('Expected a finite square matrix.');
+    const values = realSpectrum(matrix.map((row) => row.slice()));
+    if (!values || values.some(Array.isArray)) throw new RangeError('Expected real eigenvalues.');
+    return values;
+  },
   MatrixRank: (matrix: number[][], options?: { modulus: number }) =>
     options === undefined ? SYS_HELPERS.matrixRank(matrix) : rows(matrix, options).pivotCols.length,
   RowReduce: (matrix: number[][], options: { modulus: number }) =>

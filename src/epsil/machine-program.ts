@@ -35,6 +35,7 @@ const constants = new Map(
     PositiveInfinity: 'Infinity',
     NegativeInfinity: '-Infinity',
     Missing: 'undefined',
+    EmptySet: 'R.Set()',
   })
 );
 
@@ -54,6 +55,7 @@ export function lowerMachineProgram(
   const math: ReturnType<typeof machineMath> = Object.create(null);
   const runtime = machineRuntime(math);
   const random = machineRandom();
+  const { symbolic } = plan;
   const globals: Scope = new Map();
   const layouts = new Map<string, { fields: string[]; kind: string }>();
   let next = 0;
@@ -73,7 +75,8 @@ export function lowerMachineProgram(
     prelude.push('const ' + local + ' = _[' + quote(name) + '];');
   }
   for (const t of types) {
-    const [name, ...cases] = operands(t);
+    const [name, ...metadata] = operands(t);
+    const cases = metadata.filter((c) => operator(c) !== 'Dictionary');
     const variant = operator(t) === 'DeclareSumType';
     const tags = variant
       ? cases.map((c) => stringValue(operands(c)[0]) || fail(c))
@@ -117,10 +120,35 @@ export function lowerMachineProgram(
     }
   }
 
+  const dispatch = new Map<string, string>();
+  for (const name of plan.methods.keys()) dispatch.set(name, fresh());
+
+  function methodBodies(env: Scope) {
+    const code: string[] = [];
+    for (const [name, cases] of plan.methods) {
+      const arms: string[] = [];
+      if (cases.has('number') && cases.has('integer')) fail(statements[0]);
+      for (const [receiver, body] of cases) {
+        const layout = layouts.get(receiver);
+        let test = 'R.tag(x)===' + quote(receiver);
+        if (receiver === 'integer') test = 'Number.isInteger(x)';
+        else if (receiver === 'number' || receiver === 'string')
+          test = 'typeof x===' + quote(receiver);
+        else if (!layout) fail(body, 'Unknown protocol receiver.');
+        const method = fresh();
+        code.push(fn(body, env, method));
+        arms.push('if(' + test + ')return ' + method + '(x,...args);');
+      }
+      code.push('function ' + dispatch.get(name) + '(x,...args){' +
+        arms.join('') + 'throw TypeError("No matching receiver");}');
+    }
+    return code;
+  }
+
   function resolve(node: Node, name: string, env: Scope): string {
     const binding = key(node, name);
     if (typeof binding === 'number') return env.get(binding) ?? fail(node);
-    const local = env.get(binding) ?? constants.get(name);
+    const local = env.get(binding) ?? dispatch.get(name) ?? constants.get(name);
     if (local) return local;
     if (
       /^[A-Z_]/.test(name) &&
@@ -129,6 +157,8 @@ export function lowerMachineProgram(
       // Draws close over the invocation's seed stack.
       return Object.hasOwn(random, name) ? 'R.' + name : plan.service(node, name);
     }
+    if(symbolic && !operator(node) && plan.propositions.has(plan.references.get(node)??-1))
+      return 'R.Symbol('+quote(name)+')';
     return fail(node, 'Unresolved machine binding `' + name + '`.');
   }
 
@@ -313,10 +343,42 @@ export function lowerMachineProgram(
         );
       case 'And':
       case 'Or':
+        if (symbolic && args.length>1 && args.some(x=>operator(x)==='Spread')) return fail(node);
+        if (symbolic) return 'R.logical('+(head==='And')+','+args.map(x=>operator(x)==='Spread'?
+          '...('+read(operands(x)[0])+').map(v=>()=>v)':'()=>('+read(x)+')').join(',')+')';
         return '(' + args.map((x) => condition(x, env)).join(head === 'And' ? '&&' : '||') + ')';
       case 'Match':
         return match(node, env);
+      case 'Choose': return plan.service(node,'Binomial')+'('+args.map(read).join(',')+')';
+      case 'ForAll':
+      case 'Exists':
+      case 'NotForAll':
+      case 'NotExists':
+      case 'ExistsUnique': {
+        if (operator(a)!=='Element'||operands(a).length!==2||args.length!==2) return fail(node);
+        const [binding,collection]=operands(a);
+        const local=new Map(env);
+        const param=pattern(binding,local,true);
+        if (head==='ExistsUnique')
+          return 'R.uniqueWitness(R.items('+read(collection)+'),('+param+')=>'+condition(b,local)+')';
+        const op=head.endsWith('Exists')?'some':'every';
+        return '('+(head.startsWith('Not')?'!':'')+'R.items('+read(collection)+').'+op+
+          '(('+param+')=>'+condition(b,local)+'))';
+      }
+      case 'Element': {
+        const set=symbol(b);
+        if(!set||env.has(key(b,set))) break;
+        switch(set){
+          case 'Integers': return 'Number.isInteger('+read(a)+')';
+          case 'PositiveIntegers': return '((v)=>Number.isInteger(v)&&v>0)('+read(a)+')';
+          case 'NonNegativeIntegers': return '((v)=>Number.isInteger(v)&&v>=0)('+read(a)+')';
+          case 'RealNumbers': return 'Number.isFinite('+read(a)+')';
+          case 'Primes': return 'R.prime('+read(a)+')';
+        }
+        break;
+      }
       case 'List':
+        if(args.length===1 && operator(a)==='Tail') return read(a);
         return (
           '[' +
           args
@@ -329,8 +391,22 @@ export function lowerMachineProgram(
             .join(',') +
           ']'
         );
-      case 'Comprehension':
+      case 'Comprehension': {
+        const [item,set]=operands(a);
+        if(operator(a)==='Element' && symbol(set)==='RationalNumbers' && args.length===2 && operator(b)==='Element'){
+          const [binder,source,...guards]=operands(b);
+          const index=plan.references.get(source);
+          const flags=index===undefined?undefined:plan.rationals.get(index);
+          if(!flags||guards.length||!plan.references.has(item)||plan.references.get(item)!==plan.references.get(binder))
+            return fail(node,'Cannot prove rational membership.');
+          return '('+read(source)+').map((_,i)=>'+JSON.stringify(flags)+'[i])';
+        }
         return iterate(node, env, true);
+      }
+      case 'MemberCall': {
+        const method = dispatch.get(stringValue(b) ?? '') ?? fail(node);
+        return method + '(' + [a, ...args.slice(2)].map(argument).join(',') + ')';
+      }
       case 'Field':
         return field(node, env);
       case 'Dictionary':
@@ -483,6 +559,14 @@ export function lowerMachineProgram(
     // A comparison chain can stop before evaluating a later argument.
     const relation = relations.get(head);
     if (relation) {
+      if (head === 'LessEqual' && args.length === 3 && (operator(b) || symbol(b)) &&
+          !args.some((x) => operator(x) === 'Spread')) {
+        const middle = fresh();
+        const left = fresh();
+        return '((' + left + ',' + middle + ')=>R.condition(R.LessEqual(' +
+          left + ',' + middle + '))&&R.condition(R.LessEqual(' + middle + ',' + read(c) +
+          ')))(' + read(a) + ',' + read(b) + ')';
+      }
       if (args.length !== 2 || args.some((x) => operator(x) === 'Spread'))
         return fail(node, 'Cannot lower a comparison chain.');
     }
@@ -638,7 +722,8 @@ export function lowerMachineProgram(
     const values: Node[] = [];
     for (const node of nodes) {
       const head = operator(node);
-      if (head === 'DeclareType' || head === 'DeclareSumType') {
+      if (head === 'DeclareType' || head === 'DeclareSumType' ||
+          head === 'DeclareProtocol' || head === 'DeclareConformance') {
         if (nodes !== statements) fail(node);
         continue;
       }
@@ -657,9 +742,17 @@ export function lowerMachineProgram(
         values.push(node);
       }
     }
-    const code: string[] = [];
-    for (const [name, [binder, definition]] of functions)
-      code.push(fn(definition, env, env.get(key(binder, name))));
+    const code: string[] = nodes === statements ? methodBodies(env) : [];
+    for (const [name, [binder, definition]] of functions) {
+      const local = env.get(key(binder,name))!;
+      const layout = nodes===statements && layouts.get(name);
+      if (layout && layout.kind==='record') {
+        const body=fresh();
+        code.push(fn(definition,env,body));
+        code.push('function '+local+'(...xs){return R.record('+quote(name)+','+
+          JSON.stringify(layout.fields)+',xs,'+body+');}');
+      } else code.push(fn(definition, env, local));
+    }
     for (const [i, node] of values.entries()) {
       const tail = result && i === values.length - 1;
       if (operator(node) === 'RuntimeError' && (!tail || nodes === statements))
@@ -672,6 +765,8 @@ export function lowerMachineProgram(
 
   const code = prelude.join('\n') + '\n' + block(statements, globals, true);
   for (const [site, { name, arity }] of plan.calls) {
+    if (['Subset','SubsetEqual','Intersection','Complement','SetMinus','SymmetricDifference','Combinations','KroneckerDelta','Implies','Equivalent'].includes(name) && arity!==2)
+      fail(site,'Expected two operands for '+name+'.');
     if ((name === 'Kernel' || name === 'RowReduce') && arity !== 2)
       fail(site, 'Expected a modular matrix operation.');
     if (tensors.has(name) && arity !== (name === 'Transpose' || name === 'Norm' ? 1 : 2))
@@ -682,9 +777,12 @@ export function lowerMachineProgram(
     if (name === 'Sum') required.add('Add');
     if (name === 'Product') required.add('Multiply');
   }
-  if (required.size) Object.assign(math, machineMath(engine(), undefined, required));
+
   const tensorOps = new Set([...plan.calls.values()].map((x) => x.name).filter((name) => tensors.has(name)));
-  const kernels = tensorOps.size ? machineTensors(engine(), tensorOps) : {};
+  if (sites.products.size) tensorOps.add('MatrixMultiply');
+  const kernels: ReturnType<typeof machineTensors> = tensorOps.size
+    ? machineTensors(engine(), tensorOps) : {};
+  if (required.size) Object.assign(math, machineMath(engine(), kernels.MatrixMultiply, required));
   const ops = plan.link({ ...math, ...runtime, ...kernels });
   return { code, logs: plan.logs, runtime: () => ({ ...runtime, ops, ...machineRandom() }) };
 }

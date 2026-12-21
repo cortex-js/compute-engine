@@ -1135,6 +1135,7 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
         contains: (expr, x) => {
           if (!isFunction(expr)) return false;
           const base = expr.ops[0];
+          if (isSymbol(x, 'EmptySet')) return true;
           if (!x.isCollection || !isFunction(x)) return false;
           // Three-valued: a candidate element the base set cannot judge leaves
           // the subset relation — and so the membership — undecided.
@@ -1608,9 +1609,13 @@ function* powerSetIterator(
 ): Generator<Expression, undefined, any> {
   if (!isFunction(expr)) return;
   const elements = powerSetBase(expr.ops[0]);
-  const n = elements.length;
   const ce = expr.engine;
+  for (const subset of powerSetRows(elements))
+    yield subset.length === 0 ? ce.symbol('EmptySet') : ce._fn('Set', subset);
+}
 
+export function* powerSetRows<T>(elements: readonly T[]): Generator<T[]> {
+  const n = elements.length;
   // The 2ⁿ subsets are listed in the order of a binary counter whose bit `i`
   // tells whether element `i` is in the subset. The counter is an array of
   // bits, not a number: the bit operators of JavaScript use 32 bits, so
@@ -1618,9 +1623,9 @@ function* powerSetIterator(
   // the walk ended after the first subsets.
   const bits: boolean[] = new Array(n).fill(false);
   while (true) {
-    const subset: Expression[] = [];
+    const subset: T[] = [];
     for (let i = 0; i < n; i++) if (bits[i]) subset.push(elements[i]);
-    yield subset.length === 0 ? ce.symbol('EmptySet') : ce._fn('Set', subset);
+    yield subset;
     // Add one to the counter. A carry past the last bit ends the walk.
     let i = 0;
     while (i < n && bits[i]) {
@@ -1842,6 +1847,11 @@ function* permutationsIterator(
     yield innerRun(ce, xs, []);
     return;
   }
+  for (const row of permutationRows(all, k)) yield innerRun(ce, xs, row);
+}
+
+/** Finite arrangements in source order. The caller validates 0 < k <= n. */
+export function* permutationRows<T>(all: readonly T[], k: number): Generator<T[]> {
   const n = all.length;
   const used: boolean[] = new Array(n).fill(false);
   // `idx[p]` is the index of the element at position `p`, or -1 when no
@@ -1862,11 +1872,7 @@ function* permutationsIterator(
     idx[p] = j;
     used[j] = true;
     if (p === k - 1)
-      yield innerRun(
-        ce,
-        xs,
-        idx.map((i) => all[i])
-      );
+      yield idx.map((i) => all[i]);
     else p += 1;
   }
 }
@@ -1908,14 +1914,15 @@ function* combinationsIterator(
   // over `idx`, the increasing indices of the combination, and not a
   // recursion: a recursion of depth `k` exceeded the call stack for a long
   // combination (`First(Combinations(Range(1, 5000), 5000))`).
+  for (const row of combinationRows(all, k)) yield innerRun(ce, xs, row);
+}
+
+/** Finite arrangements in source order. The caller validates 0 < k <= n. */
+export function* combinationRows<T>(all: readonly T[], k: number): Generator<T[]> {
   const n = all.length;
   const idx = Array.from({ length: k }, (_, i) => i);
   while (true) {
-    yield innerRun(
-      ce,
-      xs,
-      idx.map((i) => all[i])
-    );
+    yield idx.map((i) => all[i]);
     // The last position whose index can still increase: the index at
     // position `i` is at most `n - k + i`.
     let i = k - 1;

@@ -17,6 +17,9 @@
 
 ### Behavior Changes
 
+- `Element(EmptySet, PowerSet(Set(1, 2)))` now returns `True`, consistent
+  with the empty subset already included when enumerating a power set.
+
 - Default JavaScript compilation accepts a final `if` whose failure
   arm returns `RuntimeError` with a literal string. Selecting that
   arm throws with the given message. A caller that needs the error

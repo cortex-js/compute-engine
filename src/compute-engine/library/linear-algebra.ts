@@ -9537,6 +9537,12 @@ function solveCubic(
   }
 }
 
+// The input is a private square buffer. Reduction overwrites its entries.
+export function realSpectrum(matrix: number[][]) {
+  reduceToHessenberg(matrix, matrix.length);
+  return hessenbergEigenvalues(matrix, matrix.length);
+}
+
 /**
  * Compute eigenvalues using QR algorithm (numeric)
  */
@@ -9559,8 +9565,7 @@ function computeEigenvaluesQR(
   // converges on matrices where the naive unshifted QR stalls (e.g. the 8×8
   // Rosser matrix) and correctly resolves clustered/repeated eigenvalues. It
   // also handles real matrices with complex-conjugate eigenvalue pairs.
-  reduceToHessenberg(A, n);
-  const spectrum = hessenbergEigenvalues(A, n);
+  const spectrum = realSpectrum(A);
   if (spectrum === undefined) return undefined;
 
   // An eigenvalue computed in doubles: a complex one is a float, even when

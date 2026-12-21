@@ -10,6 +10,8 @@ describe('Standalone machine applications', () => {
     ['calendar-and-scheduling', 89],
     ['monkey-interpreter', 30],
     ['text-and-data', 47],
+    ['data-structures', 56],
+    ['logic-and-sets', 120],
     ['orbital-mechanics', 56],
     ['hashes-and-ciphers', 40],
     ['error-correcting-codes', 83],
