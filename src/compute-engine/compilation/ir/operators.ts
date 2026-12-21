@@ -1027,7 +1027,7 @@ export const OPERATORS: readonly OperatorRow[] = Object.freeze([
   row('IntegerString', 2,         [[[R, R], S, 'text.intstr']],  { ...list, effect: 'may-fail' }),
   row('IntegerString', 3,         [[[R, R, R], S, 'text.intstr.width']], { ...list, effect: 'may-fail' }),
   row('NumberFrom',   1,          [[[S], R, 'text.numfrom'], [[S], I, 'text.numfrom.int']], { ...list, effect: 'may-fail' }),
-  row('NumberFrom',   2,          [[[S, R], R, 'text.numfromb'], [[S, R], I, 'text.numfromb.int']], { ...list, effect: 'may-fail' }),
+  row('NumberFrom',   2,          [[[S, R], I, 'text.numfromb']], { ...list, effect: 'may-fail' }),
   // `String` of strings: their texts joined (of two or more: a left fold;
   // `rowOfHead()` takes this row for a count with no row of its own).
   // The text of a number operand of `String` (CE-2080, `stringOf()` of

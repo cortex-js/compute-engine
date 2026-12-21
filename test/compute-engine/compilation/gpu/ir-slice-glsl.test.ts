@@ -177,7 +177,6 @@ describe('IR slice: GLSL text', () => {
       'exactdiv.int',
       'absent.int',
       'text.numfrom.int',
-      'text.numfromb.int',
       'matdet.int',
       'matpow.int',
     ]);

@@ -6,6 +6,11 @@
   application's Mann-Whitney test can count tied ranks and gives U = 6.5
   for its two samples.
 
+- **JavaScript compiles literal alternatives in Epsil `match` cases.**
+  A case such as `"!" | "-"` shares one body. An explicit base in
+  `numberFrom(text, 10)` also lets the compiler prove that a parsed
+  numeral fits an integer field, as in Monkey's syntax tree.
+
 - **The `bigint` compile mode compiles lists of lists of integers whose rows
   have a length known at run time.** A comprehension or a `Map` whose element is
   a list of a run-time length, an input of type `list<list<integer>>` or

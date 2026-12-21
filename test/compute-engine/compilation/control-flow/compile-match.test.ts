@@ -665,3 +665,57 @@ describe('Element(x, S) of a number set: a constant from the static type of x (C
     );
   });
 });
+
+test.each([false, true])('literal alternatives in source order, folding %s', (constantFold) => {
+  const ce = engine(`
+    function prefix(t: string) { match t {
+      "!" | "-" => 1
+      "-" | "+" => 2
+      _ => 0
+    } }
+    function small(k: integer) { match k { 1 | 2 | 3 => 7; _ => 0 } }
+    function fixed(k: integer) { match "-" { "!" | "-" => k; _ => [k] } }
+  `);
+  ce.jit = 'off';
+  const options = { fallback: false, constantFold };
+  const prefix = compile(ce.box(['prefix', 's']), options);
+  for (const s of ['!', '-', '+', 'other'])
+    expect(prefix.run({ s })).toBe(interpreted(ce, ['prefix', 's'], { s }));
+  expect(compileTo(ce, ['small', 'n'], 'glsl').ok).toBe(false);
+  const small = compile(ce.box(['small', 'n']), options);
+  for (const n of [0, 1, 2, 3, 4])
+    expect(small.run({ n })).toBe(interpreted(ce, ['small', 'n'], { n }));
+  expect(compile(ce.box(['fixed', 'n']), options).run({ n: 8 })).toBe(8);
+  expect(compileTo(ce, ['Match', 's',
+    ['MatchCase', ['Alternatives', "'!'", '_v'], 1],
+    ['MatchCase', '_', 0],
+  ], 'javascript').ok).toBe(false);
+});
+
+test.each([false, true])('Monkey integer token, folding %s', (constantFold) => {
+  const ce = engine(`
+    type token = tuple<kind: string, text: string>
+    type node = intLit(v: integer) | badNode(msg: string)
+    function readToken(t: token) -> node { match t.kind {
+      "INT" => intLit(numberFrom(t.text, 10))
+      _ => badNode(t.text)
+    } }
+    function readInt(t: string) -> node { intLit(numberFrom(t)) }
+  `);
+  ce.jit = 'off';
+  const options = { fallback: false, constantFold };
+  const read = compile(ce.box(['readToken', ['token', "'INT'", 's']]), options);
+  for (const s of ['0', '0042', '9007199254740991'])
+    expect(read.run({ s })).toEqual({ _tag: 'intLit', v: Number(s) });
+  expect(() => read.run({ s: '1.5' })).toThrow(RangeError);
+  expect(() => compile(ce.box(['readInt', 's']), options)).toThrow(
+    /outside the declared type of intLit/
+  );
+  const s = '9007199254740993';
+  expect(read.run({ s })).toEqual({ _tag: 'intLit', v: 9007199254740992 });
+  const exact = compile(ce.box(['NumberFrom', 's', 10]), {
+    ...options,
+    mode: 'bigint',
+  });
+  expect(exact.run({ s })).toBe(9007199254740993n);
+});

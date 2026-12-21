@@ -240,7 +240,7 @@ function parsePrefix(p: Parser) -> node {
   let t = p.toks[p.pos]
   match t.kind {
     "IDENT" => ident(t.text)
-    "INT" => intLit(numberFrom(t.text))
+    "INT" => intLit(numberFrom(t.text, 10))
     "STRING" => strLit(t.text)
     "TRUE" => boolLit(true)
     "FALSE" => boolLit(false)

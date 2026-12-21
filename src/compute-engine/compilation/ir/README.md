@@ -1679,8 +1679,10 @@ integer lane, which is exact) is `_SYS.bstr`, the text of `numberToString()` of
 `numerics/strings.ts` of the integer as the engine holds it (a machine number in
 the safe range, else a `bigint`, which it writes with an exponent past five
 trailing zeros: `1e+30`). `IntegerString` is `_SYS.bintstr` and `_SYS.bintstrw`,
-every digit of the `bigint`. `NumberFrom` has a second signature of an integer
-result (`text.numfrom.int`, `text.numfromb.int`), which only the mode takes
+every digit of the `bigint`. With a base, `NumberFrom` always returns an
+integer (`text.numfromb`). Only the JavaScript representation changes.
+Without a base, it has a second signature for an integer result
+(`text.numfrom.int`), which only the mode takes
 (`signatureOf()` refuses a real result there): `_SYS.bnumfrom` reads an integer
 numeral exactly (also with an exponent from 0: `"12e3"`), throws a `RangeError`
 for a numeral with a decimal point or a negative exponent (the interpreter's
@@ -5408,7 +5410,10 @@ program whose last statement is a definition is `Nothing` and declines.
   is not an integer with a tolerance, a known limitation of
   `docs/COMPILATION-MODEL.md`); it is decided at compile time when the subject
   is a constant (a `bigint` constant is compared by `Equal`), and not taken when
-  the subject has another kind (a number against a string). `_` takes every
+  the subject has another kind (a number against a string). Ordinary JavaScript
+  combines the comparisons of an unguarded `Alternatives` of strings or exact
+  safe integers with `Or`. All alternatives share the same case body.
+  `_` takes every
   value. A `Tuple` pattern of distinct names is taken when the subject is a
   tuple of its length, and binds each name to the element at its position; it is
   not taken by a scalar or a tuple of another length, and declines on a list.

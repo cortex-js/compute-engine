@@ -6167,6 +6167,19 @@ On JavaScript a comprehension can bind the two coordinates of a
 numeric point of known length two (CE-3250). With a filter the compiler
 requires integer coordinates. In particular the guarded comprehension
 over real residuals in `algebraicOrder` still declines (CE-3252).
+In ordinary JavaScript mode, an unguarded `Match` case can join string
+literals or exact safe integers with `|`. The subject is evaluated once
+and the first matching case wins. Fractional alternatives decline because
+the interpreter can use a tolerance when comparing numbers. Patterns
+that bind names inside alternatives also decline.
+
+With an explicit base, `numberFrom(text, 10)` accepts only integer
+numerals. This lets JavaScript pass the result to an integer field.
+The usual target precision applies even to an integer result. For example,
+`"9007199254740993"` gives `9007199254740992` as a double and
+`9007199254740993n` in `bigint` mode. The one-argument form can also
+parse fractions and exponents.
+
 A `Match` can bind a number or unpack a tuple before testing a pure
 boolean guard (CE-3260). A failed guard continues to the next case.
 A later guard runs only if the earlier cases fail. A case that covers

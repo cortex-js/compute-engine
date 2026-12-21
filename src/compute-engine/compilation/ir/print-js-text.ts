@@ -102,7 +102,7 @@ export const TEXT_BIGINT = {
   'text.intstr': '_SYS.bintstr($0, $1)',
   'text.intstr.width': '_SYS.bintstrw($0, $1, $2)',
   'text.numfrom.int': '_SYS.bnumfrom($0)',
-  'text.numfromb.int': '_SYS.bnumfromb($0, $1)',
+  'text.numfromb': '_SYS.bnumfromb($0, $1)',
   'text.elem': '_SYS.tel($0, Number($1))',
   'text.at': '_SYS.tat($0, Number($1))',
   'text.cmpu': 'BigInt(_SYS.cmpu($0, $1))',

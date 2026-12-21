@@ -160,13 +160,12 @@ export function machinePrecision(p: Expression): boolean {
   );
 }
 
-/** A case of a `Match` that the compiler reads: a constant (a string or a
- *  real number), `_`, or a `Tuple` of names (`undefined` for `_`). */
+/** A case of a `Match` that the compiler reads: one or more literals,
+ *  a binding, `_`, or a `Tuple` of names (`undefined` for `_`). */
 type Arm =
   | {
       kind: 'constant';
-      value: string | number;
-      literal: Expression;
+      literals: readonly Expression[];
       body: Expression;
     }
   | { kind: 'default'; body: Expression }
@@ -693,10 +692,25 @@ export function matchLowering(
     if (guard && (!javascript || !isFunction(p, 'Tuple')))
       decline(c, 'a case of a `Match` with a guard');
     if (isSymbol(p, '_')) return { kind: 'default', body };
-    if (isString(p))
-      return { kind: 'constant', value: p.string, literal: p, body };
-    if (isNumber(p) && p.im === 0 && Number.isFinite(p.re))
-      return { kind: 'constant', value: p.re, literal: p, body };
+    const alternatives = javascript && isFunction(p, 'Alternatives');
+    const literals = alternatives ? p.ops : [p];
+    // Match the interpreter's integerKey test for alternatives. Other
+    // numbers can require a tolerance that Equal does not implement.
+    if (
+      literals.length > 0 &&
+      literals.every(
+        (x) =>
+          isString(x) ||
+          (isNumber(x) &&
+            x.im === 0 &&
+            (alternatives
+              ? x.isExact && x.isInteger === true && Number.isSafeInteger(x.re)
+              : Number.isFinite(x.re)))
+      )
+    )
+      return { kind: 'constant', literals, body };
+    if (alternatives)
+      decline(c, 'a `Match` alternative other than a string or a safe integer');
     if (isFunction(p, 'Tuple')) {
       const names = p.ops.map((q) =>
         isSymbol(q) && /^_[^_]/.test(q.symbol)
@@ -1133,20 +1147,24 @@ export function matchLowering(
         break;
       }
       if (a.kind === 'constant') {
-        const text = typeof a.value === 'string';
         if (t.shape.length > 0) continue;
-        if (text ? t.lane !== 'string' : !isSubLane(t.lane, 'real')) {
-          if (t.lane === 'complex')
-            decline(e, 'a number pattern of a `Match` on a complex value');
-          continue;
+        if (t.lane === 'complex')
+          decline(e, 'a number pattern of a `Match` on a complex value');
+        // Share the subject and the case body across all comparisons.
+        // Bigint constants still need Equal against the lowered numeral.
+        for (const literal of a.literals) {
+          if (isString(literal) ? t.lane !== 'string' : !isSubLane(t.lane, 'real'))
+            continue;
+          if (known !== undefined && typeof known !== 'bigint') {
+            if (known !== (isString(literal) ? literal.string : literal.re))
+              continue;
+            test = b.constant(true, 'boolean');
+            break;
+          }
+          const eq = cx.apply(e, 'Equal', [s, cx.value(literal)!]);
+          test = test === undefined ? eq : cx.apply(e, 'Or', [test, eq]);
         }
-        // A constant subject is decided here; a `bigint` constant (the
-        // `bigint` mode) is compared by `Equal`, as a number pattern is not
-        // one.
-        test =
-          known !== undefined && typeof known !== 'bigint'
-            ? b.constant(known === a.value, 'boolean')
-            : cx.apply(e, 'Equal', [s, cx.value(a.literal)!]);
+        if (test === undefined) continue;
         const decided = b.constants.get(test);
         if (decided === false) continue;
         if (decided === true) test = undefined;
