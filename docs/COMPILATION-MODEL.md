@@ -6442,6 +6442,16 @@ throws `out-of-range` there, on JavaScript only. GLSL and the interval mode
 compile a constant index (GLSL: of a list of a constant length), and decline
 an index known at run time.
 
+Default JavaScript also compiles `ReplaceAt(A, i, j, x)` on numeric
+matrices and numeric lists of rows. Each scalar index follows the same
+rules as for a flat list. The column counts from the selected row's end
+when negative. A cell write to a matrix local such as `G[i, j] = x`
+replaces the local with a copy and can widen inferred integers to reals.
+Each write copies the matrix, including inside a loop. A helper that
+takes a matrix can need an explicit parameter type. For example, the
+linear algebra application's Cholesky and Jacobi rotation bodies compile
+with `A: matrix<real>` where the inferred collection type is too general.
+
 On `javascript` a block local whose value is a list can also be written
 whole, `L = value`, when every write of it in its scope is of that form
 (CE-1481): a list of reals, integers or booleans of rank 1, or a list of

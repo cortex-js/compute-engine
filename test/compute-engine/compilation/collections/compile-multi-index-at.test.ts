@@ -6,6 +6,7 @@
  * next indices read each selected element (CE-3118). JavaScript reads a
  * numeric matrix cell with two scalar indices.
  */
+import { readFileSync } from 'node:fs';
 import { ComputeEngine } from '../../../../src/compute-engine.js';
 import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
 import { executeEpsil } from '../../../../src/epsil.js';
@@ -238,5 +239,117 @@ describe('JavaScript At with two scalar matrix indices', () => {
       expect(() =>
         compile(ce.box(['At', 'R', 1, 1]), { ...options, ...target })
       ).toThrow();
+  });
+});
+
+describe('JavaScript matrix cell replacement', () => {
+  const options = { fallback: false, constantFold: false } as const;
+
+  test.each(['matrix<real>', 'matrix<integer^2x2>'])(
+    '%s copies the matrix and widens a cell to real',
+    (type) => {
+      const ce = engine(type);
+      ce.declare('j', 'real');
+      const expr = ce.box(['ReplaceAt', 'R', 'n', 'j', 2.5]);
+      const update = compile<'javascript', number[][]>(expr, options).run!;
+      const det = compile(ce.function('Determinant', [expr]), options).run!;
+      const R = [[1, 2], [3, 4]];
+      R.forEach(Object.freeze);
+      Object.freeze(R);
+      const args = { R, n: -1, j: -2 };
+      const result = update(args);
+      expect(result).toEqual([[1, 2], [2.5, 4]]);
+      expect(result[0]).not.toBe(R[0]);
+      expect(det(args)).toBeCloseTo(-1);
+      for (const [n, j] of [[0, 1], [-3, 1], [1, 0], [1, 3], [1, 1.5]])
+        expect(() => update({ R, n, j })).toThrow(/out-of-range/);
+    }
+  );
+
+  test('a negative column is relative to the selected row', () => {
+    const ce = engine('list<list<integer>>');
+    const run = compile(ce.box(['ReplaceAt', 'R', 'n', -1, 8]), options).run!;
+    const R = [[1, 2], [], [3]];
+    expect(run({ R, n: 1 })).toEqual([[1, 8], [], [3]]);
+    expect(run({ R, n: -1 })).toEqual([[1, 2], [], [8]]);
+    expect(() => run({ R, n: 2 })).toThrow(/out-of-range/);
+    expect(() => run({ R: [], n: 1 })).toThrow(/out-of-range/);
+  });
+
+  test('a local copy keeps earlier values and evaluates each operand once', () => {
+    const ce = new ComputeEngine();
+    ce.jit = 'off';
+    const code = `function edit(n: integer) {
+      let G = [[1,2],[3,4]]
+      let before = G
+      let x = 0
+      G[(if n > 0 { x = x + 1; x } else { 1 }),
+        (if n > 0 { x = x + 1; x } else { 1 })] =
+        (if n > 0 { x = x + 1; x / 2 } else { 0 })
+      G[1,2] + 10 * before[1,2] + 100 * x
+    }`;
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    const call = ce.box(['edit', 1]);
+    expect(call.evaluate().re).toBe(321.5);
+    expect(compile(call, options).run!()).toBe(321.5);
+  });
+
+  test('an indexed write through an open list parameter carries rows across iterations', () => {
+    const ce = engine('matrix<real>');
+    ce.jit = 'off';
+    const code = `function sweep(A: list, n: integer) {
+      let G = A
+      for i in 1..n { G[i,1] = G[i,1] + 0.5 }
+      G[1,1] + G[2,1]
+    }`;
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    const run = compile(ce.box(['sweep', 'R', 'n']), options).run!;
+    const R = [[1, 2], [3, 4]];
+    expect(run({ R, n: 0 })).toBe(4);
+    expect(run({ R, n: 2 })).toBe(5);
+    expect(R).toEqual([[1, 2], [3, 4]]);
+  });
+
+  test('the linear algebra application bodies with a declared matrix input', () => {
+    const app = readFileSync('test/epsil/applications/linear-algebra.epsil', 'utf8');
+    const definitions = app.match(
+      /^rows\(A\) = .*|^function (?:cholesky|jacobiRotation)\([^]*?^}/gm
+    )!.join('\n');
+    const ce = new ComputeEngine();
+    ce.jit = 'off';
+    // Keep the bodies intact. The untyped signatures infer only collection.
+    const code = definitions.replace(/\bfunction (\w+)\(A/g, 'function $1(A: matrix<real>');
+    expect(executeEpsil(ce, code).diagnostics).toEqual([]);
+    ce.declare('A', 'matrix<real>');
+    const A = [[4, -2, 1], [-2, 4, -2], [1, -2, 4]];
+    const s = Math.sqrt(3);
+    const c = Math.SQRT1_2;
+    for (const [call, expected] of [
+      [ce.box(['cholesky', 'A']), [[2, 0, 0], [-1, s, 0], [0.5, -s / 2, s]]],
+      [ce.box(['jacobiRotation', 'A', 1, 2]), [[c, c, 0], [-c, c, 0], [0, 0, 1]]],
+    ] as const) {
+      const result = compile<'javascript', number[][]>(call, options).run!({ A });
+      expect(result).toHaveLength(3);
+      expected.forEach((row, i) => {
+        expect(result[i]).toHaveLength(3);
+        row.forEach((x, j) => expect(result[i][j]).toBeCloseTo(x, 13));
+      });
+    }
+  });
+
+  test('invalid fixed indices, collections, points and other targets decline', () => {
+    const ce = engine('matrix<integer^2x2>');
+    for (const expr of [
+      ['ReplaceAt', 'R', 0, 1, 5],
+      ['ReplaceAt', 'R', 1, 3, 5],
+      ['ReplaceAt', 'R', ['List', 1, 2], 1, 5],
+      ['ReplaceAt', 'R', 1, 2, 'True'],
+      ['ReplaceAt', ['List', ['Tuple', 1, 2]], 1, 1, 5],
+    ])
+      expect(() => compile(ce.box(expr), options)).toThrow();
+    for (const target of [{ mode: 'bigint' }, { to: 'interval-js' }, { to: 'glsl' }] as const)
+      expect(() => compile(ce.box(['ReplaceAt', 'R', 1, 2, 3]), {
+        ...options, ...target,
+      })).toThrow();
   });
 });

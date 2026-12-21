@@ -2958,8 +2958,15 @@ not an integer, where the interpreter gives an unevaluated form or an error), on
 JavaScript only (`bwix` in the `bigint` mode): GLSL and the interval mode
 decline it. On GLSL, which builds no list, a constant index of a list of a
 constant length is the list of its elements. A boolean value in a list of
-numbers, or the reverse, and a complex value decline; so do several indexes
-(`ReplaceAt(M, i, j, v)`).
+numbers, or the reverse, and a complex value decline.
+
+In default JavaScript, `replaceCell()` lowers `ReplaceAt(M, i, j, v)` on
+numeric matrices or lists of numeric rows. It checks the row with `slot()`
+and builds the selected row with `replaced()` before copying the other rows.
+This keeps the two index evaluations and the replacement outside the copy
+loop. A local cell write uses the same copy and the rows binding, including
+its integer widening and loop state. A list of tuples has a different
+element representation and declines.
 
 A numeric tuple list on JavaScript outside bigint and interval modes uses the
 same copying build for `ReplaceAt`. The source has tuple axis 1 and the

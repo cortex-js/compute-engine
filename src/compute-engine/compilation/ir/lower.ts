@@ -11205,6 +11205,24 @@ function lowerOnce(
               return;
             }
           }
+          // A matrix cell write replaces the rows as one value. The
+          // rows binding already carries the element lane through loops.
+          if (
+            javascript &&
+            written &&
+            !rebuilt &&
+            typeName === 'unknown' &&
+            type(v).shape.length === 2 &&
+            isSubLane(type(v).lane, 'real') &&
+            !tuples.has(v) &&
+            rebuiltOnly(e.ops.slice(i + 1), name.symbol, true)
+          ) {
+            if (isSymbol(constant, 'True'))
+              decline(s, 'a write to a constant list local');
+            const rows = rowsOfMatrix(v);
+            bindLocal(s, i, name.symbol, rows, value, 'unknown', constant);
+            return;
+          }
           // For an inferred local, the initializer now proves the tuple
           // axis. Only a list of tuples can use copying indexed writes.
           const rebuildPoints =
@@ -11449,7 +11467,14 @@ function lowerOnce(
     const done = heads & 1 || bare ? flag() : undefined;
     // A local, and in the body of a user function a variable of the engine
     // that the function captured (`stateWrite()`, CE-1776).
-    const carried = [...facts(e).writes].flatMap((n) => {
+    // A cell store into an array updates it in place. A cell write
+    // into a rows local replaces the value, even when the open type
+    // left the target as At instead of rewriting it to ReplaceAt.
+    const { writes, indexedWrites } = facts(e);
+    const names = [...writes];
+    for (const n of indexedWrites ?? [])
+      if (!writes.has(n) && lookup(n)?.binding.rows) names.push(n);
+    const carried = names.flatMap((n) => {
       const x = lookup(n);
       if (x === undefined || x.outer) return [];
       const state =

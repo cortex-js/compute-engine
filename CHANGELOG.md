@@ -2,6 +2,10 @@
 
 ### New Features
 
+- **JavaScript can replace a numeric matrix cell.** Both
+  `ReplaceAt(A, i, j, x)` and a local update such as `G[i, j] = x` keep
+  the other cells intact. Negative indices count from the end of each axis.
+
 - **JavaScript can compile sets of average ranks.** The statistics
   application's Mann-Whitney test can count tied ranks and gives U = 6.5
   for its two samples.

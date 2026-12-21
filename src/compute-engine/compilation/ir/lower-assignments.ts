@@ -27,6 +27,7 @@ import {
   type FieldType,
   type IRType,
   type Lane,
+  type Length,
   type V,
 } from './ir.js';
 import {
@@ -250,7 +251,11 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         decline(e, 'a write to a list local other than `ReplaceAt`');
       return listWrite(e, owned, r.ops[1], r.ops[2], false, want);
     }
-    const binding = writable(e, name);
+    const cell =
+      sums && isFunction(name, 'At') && name.nops === 3 ? name : undefined;
+    const binding = writable(e, cell ? cell.op1 : name);
+    if (cell && (!binding.rows || want))
+      decline(e, 'a cell write outside a local matrix statement');
     if (binding.grid !== undefined) {
       // A list of lists of a variable of the engine (CE-1721), written by a
       // statement of the body (`assignedNames()`): a list of rank 2 of
@@ -328,7 +333,9 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       // the value is another such list. A list of reals written to one of
       // integers widens it, as the interpreter does: the lowering again
       // puts the local on the real lane from its declaration (`WidenList`).
-      const x = wholeRows(e.ops[1]);
+      const x = cell
+        ? replaceCell(e, binding.v, cell.op2, cell.ops[2], e.op2)
+        : wholeRows(e.ops[1]);
       const elements = rowsElements.get(x);
       if (type(x).lane !== 'rows' || elements === undefined)
         decline(
@@ -590,7 +597,7 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
         if (i === undefined || type(i).shape.length > 0)
           decline(e, 'a parallel write to a selection of a list local');
         const l = owned.binding.v;
-        const k = slot(e, l, index, i);
+        const k = slot(e, type(l).shape[0], index, i);
         return {
           read: (r) => scalar(r),
           write: (v) => store(e, l, k, () => v, false),
@@ -685,6 +692,8 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
    *  integer: a constant index declines, one known at run time throws
    *  (`wix`, JavaScript only). */
   const replaceAt = (e: Fn): V => {
+    if (sums && e.nops === 4)
+      return replaceCell(e, wholeRows(e.op1), e.ops[1], e.ops[2], e.ops[3]);
     if (e.nops !== 3) decline(e, '`ReplaceAt` with an index for each level');
     return replaced(
       e,
@@ -692,6 +701,61 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       e.ops[1],
       () => (sums ? value(moved(e.ops[2]))! : scalar(e.ops[2]))
     );
+  };
+
+  /** Replace one cell, checking each index against the length it selects.
+   *  Build the replacement row once, outside the walk over the other rows.
+   *  A rows source already builds fresh rows. A fixed matrix reads a view. */
+  const replaceCell = (
+    e: Fn,
+    l: V,
+    row: Expression,
+    column: Expression,
+    rhs: Expression
+  ): V => {
+    const t = type(l);
+    if (
+      t.lane === 'rows'
+        ? !rowsElements.has(l)
+        : t.shape.length !== 2 || tuples.has(l) || !isSubLane(t.lane, 'real')
+    )
+      decline(e, 'a cell write outside a numeric matrix');
+    const source = lists.listSource(l);
+    const index = scalar(row);
+    const c = constant(index);
+    if (c !== undefined && (c === 0 || !Number.isInteger(c)))
+      decline(e, `the index ${c} of a matrix row (the interpreter gives no list)`);
+    const n = t.shape[0] ?? { v: source.length };
+    const i = slot(e, n, row, index);
+    const updated = replaced(e, source.at(i), column, () => {
+      const x = scalar(rhs);
+      if (!isSubLane(type(x).lane, 'real'))
+        decline(rhs, 'a nonnumeric replacement for a matrix cell');
+      return x;
+    });
+    const result = lists.over(
+      e,
+      source,
+      '',
+      (x, k) =>
+        branch(
+          e,
+          apply(e, 'Equal', [k, i]),
+          () => updated,
+          () => {
+            if (t.lane === 'rows') return x;
+            const cells = lists.listSource(x);
+            return lists.built(e, cells.length, cells.at);
+          },
+          true
+        )!,
+      false,
+      e
+    );
+    // Unrolling can turn a rows build into a fixed-size matrix.
+    return t.lane === 'rows' && type(result).shape.length === 2
+      ? cx.rowsOfMatrix(result)
+      : result;
   };
 
   /** Whether `x` is a list of no element, whatever builds it: the array
@@ -978,18 +1042,18 @@ export function assignmentLowering(cx: Lowering, context: AssignmentContext) {
       });
       return undefined;
     }
-    store(e, l, slot(e, l, index, i), () => scalar(rhs), add);
+    store(e, l, slot(e, type(l).shape[0], index, i), () => scalar(rhs), add);
     return undefined;
   };
 
-  /** The position (from 0) in the list local `l` of the scalar index `i`,
+  /** The position (from 0) in a list of length `n` of the scalar index `i`,
    *  the value of `index`, for the write `e`: a constant index of a list of
    *  a stated length is checked when the code is emitted, another one when
    *  it runs (`wix`). */
-  const slot = (e: Fn, l: V, index: Expression, i: V): V => {
+  const slot = (e: Fn, n: Length, index: Expression, i: V): V => {
     if (!isSubLane(type(i).lane, 'real'))
       decline(index, 'an index that is not a number');
-    const [n, c] = [type(l).shape[0], constant(i)];
+    const c = constant(i);
     if (c !== undefined && typeof n === 'number') {
       const at = elementIndex(n, c);
       if (at === undefined)
