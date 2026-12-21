@@ -481,3 +481,55 @@ skipped, 1,357 snapshots unchanged). The numerical controls and both
 Tycho trials passed with Tycho using engine 0.230.3. All 78 focused
 numerical tests also passed on the shared tree at `d90a8d34c` with the
 standalone changes.
+
+## Immutable captures and comparisons
+
+At `7e37777fa` a separately installed numerical helper can read a
+top-level `const` initialized by a finite numeric literal. The compiler
+registers the literal in its private engine. A procedure can also read
+the literal once the entry reaches its declaration. A checkpoint still
+observes the declaration in source order.
+
+[The analysis](../../src/epsil/program-constants.ts) uses program binding
+identities. It scans executable statements in order, following each
+function's reads at the earliest statement that might invoke it. It
+visits each binding once. A definition above a constant can use it when
+the first possible call follows the declaration. Calling the function
+before the declaration, even through another function, prevents the
+compiler from installing the constant. This check is conservative for
+unreachable calls and defaults that the engine could supply earlier.
+
+For example, `const gain = 3` can supply the default in
+`f(x,k=gain) = x*k`. The same analysis leaves `const gain = offset+1`,
+a collection, or a mutable binding out of the scratch engine. A
+block-local helper can still use its own lexical captures.
+
+The numerical path and procedure conditions now support all six
+comparisons of real operands. The numerical path also passes `Exp`,
+`Ln` and `GammaLn` to the shared IR.
+[The tests](../../test/epsil/program-constants.test.ts) run the
+statistics application's original `gammaP`, `gammaQcf` and `checkNear`
+with `eps` and `tiny`. The series and continued fraction both agree
+with the reference values within the application's tolerance.
+
+### Paired census and validation
+
+Comparing `a49f3db8e` and `7e37777fa`, four applications reached a
+later standalone diagnostic.
+
+| Application | Before | After |
+| --- | --- | --- |
+| Statistics | Enclosing constant in `gammaP` | `Erfc` |
+| Computational geometry | `LessEqual` | `Function` in a sort comparator |
+| Linear algebra | `NotEqual` | `ReplaceAt` in `L[i, k] = m` |
+| Signal processing | `Exp` | `Round` in `round(log(n, 2))` |
+
+The other 31 standalone diagnostics and all 35 notebook diagnostics
+kept their messages and ranges. Neither route compiled a complete file.
+Each declined 33 files and reported missing LaTeX support for two.
+Reaching `Round` does not establish that the complex exponential in the
+Fourier transform can run.
+
+The core and focused run passed 48 suites (6,541 tests passed, 12
+skipped, 1,357 snapshots unchanged). The numerical controls and both
+Tycho trials passed with Tycho using engine 0.230.3.
