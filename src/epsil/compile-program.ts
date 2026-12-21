@@ -43,6 +43,7 @@ import { FatalParsingError } from './diagnostics.js';
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
 import { programTreeSites, type EpsilProgramSites } from './program-sites.js';
 import type { SymbolicServices, SymbolicValue } from './program-runtime.js';
+import { linkMachineLog, verifyMachinePlan } from './machine-plan.js';
 import { lowerMachineProgram, UnsupportedProgram } from './machine-program.js';
 import { installConstants } from './program-constants.js';
 import { lowerEffects, UnsupportedEffect } from './program-effects.js';
@@ -254,7 +255,7 @@ function compileUnit(
         effects,
         onProgram: structured && !cell && !checkpoints
           ? (program, order) => {
-              machine = lowerMachineProgram(ce, ast, names, program, order);
+              machine = lowerMachineProgram(ce, names, verifyMachinePlan(sites, ast, program, order));
             }
           : undefined,
       });
@@ -286,17 +287,16 @@ function compileUnit(
         kind: 'compiled',
         program: {
           code,
-          services: logs ? ['log'] : [],
+          services: logs.length ? ['log'] : [],
           link({ log, check } = {}) {
             if (check)
               throw new TypeError(
                 'Compile with checkpoints to use this service.'
               );
-            if (logs && typeof log !== 'function')
-              throw new TypeError('Expected a log service.');
+            const write = linkMachineLog(logs, log);
             return {
               run(values = {}) {
-                return run(inputSlots(names, values), log, runtime());
+                return run(inputSlots(names, values), write, runtime());
               },
             };
           },

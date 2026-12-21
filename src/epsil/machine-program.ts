@@ -1,11 +1,8 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
-import type { ComputeEngine, Expression } from '../compute-engine.js';
-import { isDictionary, isFunction } from '../compute-engine/boxed-expression/type-guards.js';
-import { isMatrixTyped } from '../compute-engine/boxed-expression/arithmetic-power.js';
-import { isCollectionShaped } from '../compute-engine/collection-utils.js';
-import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
+import type { ComputeEngine } from '../compute-engine.js';
+import { relations, type verifyMachinePlan } from './machine-plan.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
   machineValue,
@@ -21,7 +18,7 @@ import { lowerPattern, UnsupportedProgram } from './machine-patterns.js';
 import { getUnitScale } from '../compute-engine/numerics/unit-data.js';
 export { UnsupportedProgram };
 
-type Scope = Map<string, string>;
+type Scope = Map<string | number, string>;
 const quote = (s: string) => JSON.stringify(s);
 const constants = new Map(
   Object.entries({
@@ -37,90 +34,12 @@ const constants = new Map(
   })
 );
 
-const relations = new Map([
-  ['Less', '<'], ['LessEqual', '<='], ['Greater', '>'], ['GreaterEqual', '>='],
-  ['Equal', '==='], ['NotEqual', '!=='],
-]);
-
-type Sites = {
-  scalar: Set<string>;
-  reversed: Map<string, string[]>;
-};
-
-// Inspect types before erasure. A scalar short circuit would lose the
-// shape of an operand that it skips, and can skip effects of a vector If.
-function checkOperation(node: Expression, statement: Node, sites: Sites): void {
-  if (isDictionary(node)) {
-    for (const value of node.values) checkOperation(value, statement, sites);
-    return;
-  }
-  if (!isFunction(node)) return;
-  if (node.isCanonical) {
-    const relation = relations.has(node.operator);
-    if ((relation || node.operator === 'Add' || node.operator === 'Multiply') &&
-        isLibraryOperator(node)) {
-      const key = node.sourceOffsets?.join(':');
-      if (key && relation && node.nops === 2 &&
-          node.ops.every((x) => x.type.matches('real')))
-        sites.scalar.add(key);
-      // The engine can reorder a sum or product, or turn a > b into b < a.
-      // Match moved operands by their original ranges before emitting them.
-      const ranges = node.ops.flatMap((x) => x.sourceOffsets ? [x.sourceOffsets] : []);
-      if (ranges.some(([start], i) => i && start < ranges[i - 1][0]) && !node.isPure) {
-        if (!key || node.nops !== 2)
-          throw new UnsupportedProgram(statement, 'Cannot reorder effectful operands.');
-        sites.reversed.set(key, ranges.map((r) => r.join(':')));
-      }
-    }
-    switch (node.operator) {
-      case 'If':
-      case 'And':
-      case 'Or': {
-        const conditions = node.operator === 'If' ? [node.op1] : node.ops;
-        if (!isLibraryOperator(node)) break;
-        for (const test of conditions) {
-          if (isCollectionShaped(test))
-            throw new UnsupportedProgram(statement, 'Cannot select branches with a list condition.');
-        }
-        break;
-      }
-      case 'MatrixPower':
-      case 'Multiply':
-        if (isLibraryOperator(node) && (node.operator === 'MatrixPower' ||
-            (node.ops.some(isMatrixTyped) && node.ops.filter(isCollectionShaped).length > 1)))
-          throw new UnsupportedProgram(statement, 'Matrix products require a matrix service.');
-        break;
-    }
-  }
-  for (const child of node.ops) checkOperation(child, statement, sites);
-}
-
 export function lowerMachineProgram(
   ce: ComputeEngine,
-  tree: Node,
   names: string[],
-  program: Expression,
-  order: readonly number[]
+  plan: ReturnType<typeof verifyMachinePlan>
 ) {
-  const raw = operands(tree);
-  if (!isFunction(program, 'Program') || !program.isValid || order.length !== raw.length)
-    throw new UnsupportedProgram(tree);
-  const statements = order.map((i) => raw[i]);
-  const sites: Sites = { scalar: new Set(), reversed: new Map() };
-  const site = (node: Node) =>
-    typeof node === 'object' && 'sourceOffsets' in node ? node.sourceOffsets?.join(':') ?? '' : '';
-  for (const [i, node] of program.ops.entries()) {
-    // A top-level write reports an error in its value even though the
-    // statement itself returns Nothing. NumberFrom can fail dynamically.
-    let value = node;
-    if (isFunction(node, 'Declare')) {
-      const attrs = node.ops.at(-1);
-      if (isDictionary(attrs)) value = attrs.get('value') ?? node;
-    } else if (isFunction(node, 'Assign')) value = node.op2;
-    if (value.type.type === 'never' || isLibraryOperator(value, 'NumberFrom'))
-      throw new UnsupportedProgram(statements[i], 'Cannot report an unhandled error.');
-    checkOperation(node, statements[i], sites);
-  }
+  const { statements, sites, key } = plan;
   const types = statements.filter((s) =>
     ['DeclareType', 'DeclareSumType'].includes(operator(s))
   );
@@ -130,7 +49,6 @@ export function lowerMachineProgram(
   const globals: Scope = new Map();
   const layouts = new Map<string, { fields: string[]; kind: string }>();
   let next = 0;
-  let logs = false;
   const sequences = new Set<string>();
   const fresh = () => 'v' + next++;
   const fail = (node: Node, reason?: string): never => {
@@ -189,7 +107,7 @@ export function lowerMachineProgram(
   }
 
   function resolve(node: Node, name: string, env: Scope): string {
-    const local = env.get(name) ?? constants.get(name);
+    const local = env.get(key(node, name)) ?? constants.get(name);
     if (local) return local;
     if (
       /^[A-Z_]/.test(name) &&
@@ -218,9 +136,10 @@ export function lowerMachineProgram(
         if (!bind) return field(node, env);
     }
     const name = id(node);
-    if (!bind) return env.get(name) ?? fail(node);
+    if (!bind) return env.get(key(node, name)) ?? fail(node);
     const local = fresh();
     env.set(name, local);
+    env.set(key(node, name), local);
     return local;
   }
 
@@ -243,6 +162,11 @@ export function lowerMachineProgram(
   function fn(node: Node, env: Scope, name = ''): string {
     if (operator(node) !== 'Function') return fail(node);
     const [body, ...params] = operands(node);
+    for (const index of plan.captures.get(node) ?? []) {
+      const binding = plan.bindings[index];
+      if (!env.has(index) && !env.has(binding.name))
+        fail(node, 'Missing capture of `' + binding.name + '`.');
+    }
     const local = new Map(env);
     const args = params.map((p) => pattern(p, local, true));
     if (!params.length && hasPlaceholder(body)) {
@@ -264,9 +188,9 @@ export function lowerMachineProgram(
     // infers boolean for a comparison. Only omit the check for a known
     // scalar operation or a condition already lowered here.
     const head = operator(node);
-    if (!env.has(head) && (head === 'And' || head === 'Or' ||
+    if (!env.has(key(node, head)) && (head === 'And' || head === 'Or' ||
         head === 'IsTrue' || head === 'IsMissing' || head === 'IsError' ||
-        (relations.has(head) && sites.scalar.has(site(node))))) return code;
+        (relations.has(head) && sites.scalar.has(node)))) return code;
     return 'R.condition(' + code + ')';
   }
 
@@ -317,7 +241,7 @@ export function lowerMachineProgram(
       for (const p of arms) {
         const local = new Map(env);
         const conditions = lowerPattern(p, v, local, sequences, layouts, (n) =>
-          expr(n, env)
+          expr(n, env), key
         );
         if (parts.length === 2)
           conditions.push('(' + expr(parts[0], local) + ')===true');
@@ -348,8 +272,8 @@ export function lowerMachineProgram(
     const read = (n: Node) => expr(n, env);
     const argument = (x: Node) =>
       operator(x) === 'Spread' ? '...' + read(operands(x)[0]) : read(x);
-    if (env.has(head) && !layouts.has(head) && head !== 'Function')
-      return env.get(head) + '(' + args.map(argument).join(',') + ')';
+    if (env.has(key(node, head)) && !layouts.has(head) && head !== 'Function')
+      return env.get(key(node, head)) + '(' + args.map(argument).join(',') + ')';
     switch (head) {
       case 'Typed':
         return read(a);
@@ -379,7 +303,7 @@ export function lowerMachineProgram(
             .map((x) =>
               operator(x) === 'Spread'
                 ? '...' + read(operands(x)[0])
-                : (sequences.has(env.get(symbol(x) ?? '') ?? '') ? '...' : '') +
+                : (sequences.has(env.get(key(x, symbol(x) ?? '')) ?? '') ? '...' : '') +
                   read(x)
             )
             .join(',') +
@@ -411,8 +335,8 @@ export function lowerMachineProgram(
           m <= 2 ** 32 &&
           Number.isInteger(Math.log2(m)) &&
           operator(a) === 'Add' &&
-          !sites.reversed.has(site(a)) &&
-          !sites.reversed.has(site(product)) &&
+          !sites.reversed.has(a) &&
+          !sites.reversed.has(product) &&
           operands(a).length === 2 &&
           operator(product) === 'Multiply' &&
           operands(product).length === 2
@@ -508,8 +432,7 @@ export function lowerMachineProgram(
       case 'WithRandomSeed':
         return 'R.seed(' + read(a) + ',()=>' + read(b) + ')';
       case 'Print':
-        logs = true;
-        return '(_log(R.line(' + args.map(read).join(',') + ')),null)';
+        return '(_log(' + plan.registerLog(node) + ',R.line(' + args.map(read).join(',') + ')),null)';
     }
     // A comparison chain can stop before evaluating a later argument.
     const relation = relations.get(head);
@@ -518,15 +441,12 @@ export function lowerMachineProgram(
         return fail(node, 'Cannot lower a comparison chain.');
     }
     const callee = resolve(node, head, env);
-    const reverse = sites.reversed.get(site(node));
-    if (reverse) {
-      if (args.length !== 2 || site(a) !== reverse[1] || site(b) !== reverse[0])
-        return fail(node, 'Cannot match reordered operands.');
+    if (sites.reversed.has(node)) {
       // Evaluate right first but preserve argument positions for subtraction
       // and ordered comparisons. Each operand is evaluated exactly once.
       return '((r,l)=>' + callee + '(l,r))(' + read(b) + ',' + read(a) + ')';
     }
-    if (relation && sites.scalar.has(site(node)))
+    if (relation && sites.scalar.has(node))
       return '(' + read(a) + relation + read(b) + ')';
     if (args.some((x) => operator(x) === 'NamedArgument')) {
       const layout = layouts.get(head);
@@ -666,7 +586,7 @@ export function lowerMachineProgram(
 
   function block(nodes: readonly Node[], env: Scope, result: boolean): string {
     const outer = new Map(env);
-    const functions = new Map<string, Node>();
+    const functions = new Map<string, [Node, Node]>();
     const values: Node[] = [];
     for (const node of nodes) {
       const head = operator(node);
@@ -682,7 +602,7 @@ export function lowerMachineProgram(
         const key = id(name);
         // Erasure cannot select a clause by argument type or arity.
         if (functions.has(key)) fail(node, 'Cannot select an overload of `' + key + '`.');
-        functions.set(key, definition);
+        functions.set(key, [name, definition]);
         pattern(name, env, true);
       } else {
         if (head === 'Declare') pattern(operands(node)[0], env, true);
@@ -690,8 +610,8 @@ export function lowerMachineProgram(
       }
     }
     const code: string[] = [];
-    for (const [name, definition] of functions)
-      code.push(fn(definition, env, env.get(name)));
+    for (const [name, [binder, definition]] of functions)
+      code.push(fn(definition, env, env.get(key(binder, name))));
     for (const [i, node] of values.entries()) {
       const tail = result && i === values.length - 1;
       if (operator(node) === 'RuntimeError' && (!tail || nodes === statements))
@@ -703,5 +623,5 @@ export function lowerMachineProgram(
   }
 
   const code = prelude.join('\n') + '\n' + block(statements, globals, true);
-  return { code, logs, runtime: () => ({ ...runtime, ...machineRandom() }) };
+  return { code, logs: plan.logs, runtime: () => ({ ...runtime, ...machineRandom() }) };
 }

@@ -96,3 +96,14 @@ test('machine dictionary keys and decimal rounding', () => {
   expect(runtime.DecimalString(1.005, 2)).toBe('1.01');
   expect(runtime.DecimalString(-0.0004, 3)).toBe('0.000');
 });
+
+test('a failing log identifies the active site after a skipped print', () => {
+  const source = 'if false {print(0)}\nprint(1)\nprint(2)';
+  const cause = Error('stop');
+  const log = jest.fn(() => { throw cause; });
+  const entry = prepare(source).link({ log });
+  expect(() => entry.run({ offset: 1 })).toThrow(
+    expect.objectContaining({ cause, range: [source.indexOf('print(1)'), source.lastIndexOf('\n')] })
+  );
+  expect(log.mock.calls).toEqual([['1']]);
+});
