@@ -2844,3 +2844,40 @@ diagnostic suffixes, 33 span programs.
   capture, another callback or a wider argument contract. The remaining
   three effectful comprehensions span three programs. Allocating fresh
   numeric rows does not settle their evaluation order.
+
+## Integrated comparison through bd1e87fd2, December 21
+
+A final pair under the box lock used `26e98079b` on both sides. The
+second side applied only the character and runtime error changes.
+Its source tree matched `bd1e87fd2`. All 26 original sources, the
+791 selected rows, their ordinals, signatures, hashes and edges, and
+the output logs agreed. There were 680 matching application pins.
+Only the invocation count of `channel` varied (1,919 and 1,852).
+Both sides passed 1,595 checks each in automatic and interpreter modes.
+All 26 whole programs still declined on the default route.
+
+| Application calls | Integrated baseline | With both changes |
+| --- | ---: | ---: |
+| Closed declines | 347 | 345 |
+| Closed compilations | 388 | 390 |
+| Typed compilations | 153 | 155 |
+| Ordinary matches | 309 | 311 |
+| Uncompared | 72 | 72 |
+| Throws / differences | 4 / 3 | 4 / 3 |
+| Selected edges / callers / callees / leaves | 154 / 117 / 96 / 230 | 152 / 115 / 95 / 230 |
+| All edges / callers / callees / leaves | 179 / 121 / 108 / 226 | 177 / 119 / 107 / 226 |
+| Diagnostic suffixes / shared | 189 / 33 | 190 / 32 |
+
+Only `soundex` and `inverseMod` changed status in this pair. Comparing
+the earlier alignment run with this integrated baseline isolates eight
+other changes. Six linear algebra calls and `stepResponse` matched.
+The eighth, `generalSolution`, reads `C1`, `t` and `C2`, so the harness
+could not compare its value. None added a typed compilation.
+
+Relative to `fc425286f`, declines fell from 384 to 345, with 19 from
+this series and 20 from concurrent changes. Typed compilations rose
+from 140 to 155. The seven object factories remain the largest shared
+group with a concrete representation available in the runtime.
+`luInverse` now reaches an effectful comprehension, bringing that group
+to four selected leaves. Seven leaves across four programs need symbolic
+construction and five across four need `ReplaceAll`.
