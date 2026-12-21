@@ -1,3 +1,5 @@
+import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import { engine } from '../../utils';
 
 function rsolve(equation: unknown, dependent = 'a', index = 'n') {
@@ -69,7 +71,9 @@ describe('RSolve', () => {
     ];
     const solution = rsolve(recurrence);
 
-    expect(solution.toString()).toMatchInlineSnapshot(`[a(n) == ArbitraryConstant(1) * 2^n]`);
+    expect(solution.toString()).toMatchInlineSnapshot(
+      `[a(n) == ArbitraryConstant(1) * 2^n]`
+    );
     expect(verifyRecurrence(recurrence, solution, { c_1: 3, n: 5 })).toBe(true);
   });
 
@@ -223,5 +227,131 @@ describe('RSOLVE OF AN EQUALITY CHAIN', () => {
       ['Equal', ['a', 0], 1, 2],
     ]);
     expect(r.operator).toBe('RSolve');
+  });
+});
+
+// `RSolve` holds its equation as written: a subtraction on the right side is
+// a `Subtract` that is not canonical, and reading its terms threw "Not
+// canonical" (CE-3784).
+describe('RSOLVE OF A RECURRENCE WITH A SUBTRACTION', () => {
+  const epsil = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+
+  test.each([
+    [
+      'rSolve([a(n+2) == 4*a(n+1) - 4*a(n), a(0) == 1, a(1) == 4], a, n)',
+      '[a(n) == n * 2^n + 2^n]',
+    ],
+    [
+      'rSolve([a(n+2) == 3*a(n+1) - 2*a(n), a(0) == 0, a(1) == 1], a, n)',
+      '[a(n) == 2^n - 1]',
+    ],
+    [
+      'rSolve([a(n+2) + 2*a(n) == 3*a(n+1), a(0) == 0, a(1) == 1], a, n)',
+      '[a(n) == 2^n - 1]',
+    ],
+    [
+      'rSolve([a(n) == 5*a(n-1) - 6*a(n-2), a(0) == 1, a(1) == 2 - 1], a, n)',
+      '[a(n) == 2 * 2^n - 3^n]',
+    ],
+  ])('%s', (source, expected) => expect(epsil(source)).toBe(expected));
+
+  test('a subtraction in MathJSON and in LaTeX', () => {
+    const recurrence = [
+      'Equal',
+      ['a', ['Add', 'n', 2]],
+      [
+        'Subtract',
+        ['Multiply', 3, ['a', ['Add', 'n', 1]]],
+        ['Multiply', 2, ['a', 'n']],
+      ],
+    ];
+    expect(
+      rsolve([
+        'List',
+        recurrence,
+        ['Equal', ['a', 0], 0],
+        ['Equal', ['a', 1], 1],
+      ]).toString()
+    ).toBe('[a(n) == 2^n - 1]');
+    const ce = new ComputeEngine();
+    expect(
+      ce
+        .parse(
+          '\\operatorname{RSolve}([a(n+2)=3a(n+1)-2a(n), a(0)=0, a(1)=1], a, n)'
+        )
+        .evaluate()
+        .toString()
+    ).toBe('[a(n) == 2^n - 1]');
+  });
+
+  // The index is a variable of `RSolve`: a value of `n` in the program is
+  // not read (it gave `[a(n) == 3]`).
+  test('a variable with the name of the index is not read', () => {
+    expect(
+      epsil('let n = 3\nrSolve([a(n+1) == 2*a(n), a(0) == 3], a, n)')
+    ).toBe('[a(n) == 3 * 2^n]');
+    expect(
+      epsil(
+        'let n = 3\nrSolve([a(n+2) == 3*a(n+1) - 2*a(n), a(0) == 0, a(1) == 1], a, n)'
+      )
+    ).toBe('[a(n) == 2^n - 1]');
+  });
+
+  test('the values of the first witness are those of the recurrence', () => {
+    const ce = new ComputeEngine();
+    const solution = executeEpsil(
+      ce,
+      'rSolve([a(n+2) == 4*a(n+1) - 4*a(n), a(0) == 1, a(1) == 4], a, n)'
+    ).value;
+    const rhs = solution.op1.op2;
+    // a(n) = 4 a(n-1) - 4 a(n-2), a(0) = 1, a(1) = 4.
+    const expected = [1, 4, 12, 32, 80, 192, 448];
+    for (let k = 0; k < expected.length; k++)
+      expect(rhs.subs({ n: k }).evaluate().re).toBe(expected[k]);
+  });
+
+  // The equation is read in a scope that declares the unknown as a
+  // function: a value of `a` in the program is not read. The call `a(n)` of
+  // the answer is made in the program's scope (CE-3969), so only the right
+  // side is checked.
+  test('a variable with the name of the unknown is not read', () => {
+    const rhs = (source: string) =>
+      executeEpsil(new ComputeEngine(), source).value.op1.op2.toString();
+    expect(
+      rhs(
+        'let a = 5\nrSolve([a(n + 2) == a(n + 1) + 2 * a(n), a(0) == 0, a(1) == 1], a, n)'
+      )
+    ).toBe('-1/3 * (-1)^n + 1/3 * 2^n');
+    expect(
+      rhs(
+        'let a = 5\nrSolve([a(n+2) == 3*a(n+1) - 2*a(n), a(0) == 0, a(1) == 1], a, n)'
+      )
+    ).toBe('2^n - 1');
+  });
+
+  // The answer `a(n)` is the program's `a(n)`: an equality with an answer
+  // that the program writes is true, as in the `check` function of
+  // `test/epsil/applications/combinatorics-and-sequences.epsil`.
+  test('the answer compares equal to the same equation written', () => {
+    const same = 'function same(x, y) { isTrue(x == y) }\n';
+    expect(
+      epsil(
+        same +
+          'same(rSolve([a(n+2) == 3*a(n+1) - 2*a(n), a(0) == 0, a(1) == 1], a, n), [a(n) == 2^n - 1])'
+      )
+    ).toBe('"True"');
+    expect(
+      epsil(
+        same +
+          'same(rSolve([a(n+2) == 3*a(n+1) - 2*a(n), a(0) == 0, a(1) == 1], a, n), [a(n) == 2^n + 1])'
+      )
+    ).toBe('"False"');
+  });
+
+  test('a recurrence with a constant term stays unevaluated', () => {
+    expect(epsil('rSolve([a(n+1) == 2*a(n) - 1, a(0) == 2], a, n)')).toMatch(
+      /^RSolve\(/
+    );
   });
 });

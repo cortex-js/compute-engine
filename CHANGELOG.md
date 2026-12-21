@@ -230,6 +230,13 @@
 
 ### Resolved Issues
 
+- **`RSolve` solves a recurrence with a subtraction** (CE-3784).
+  `rSolve([a(n+2) == 4*a(n+1) - 4*a(n), a(0) == 1, a(1) == 4], a, n)` gave
+  the error "Not canonical"; it now gives `[a(n) == n * 2^n + 2^n]`. A value
+  of the index in the program is no longer read: after `let n = 3`,
+  `rSolve([a(n+1) == 2*a(n), a(0) == 3], a, n)` gave `[a(n) == 3]`; it now
+  gives `[a(n) == 3 * 2^n]`.
+
 - **`simplify` moves a square root to the denominator when its radicand is a
   factor of the denominator** (CE-3768). `√(a·t)/(a·t²)` is now
   `1/(t·√(a·t))`, and `√(a·t)/(a·t)` is `1/√(a·t)`. A term of a sum gets the

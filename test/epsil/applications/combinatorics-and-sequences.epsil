@@ -898,11 +898,8 @@ check(
 
 // A recurrence with a negative coefficient, a(n+2) = 3 a(n+1) - 2 a(n):
 // sympy rsolve gives 2^n - 1 (the Mersenne numbers).
-// workaround (CE-3784): rSolve of `a(n + 2) == 3a(n + 1) - 2a(n)` (any
-// subtraction on the right) is the error "Not canonical"; the same recurrence
-// written with the negative term on the left is solved.
 let mersenne =
-  rSolve([a(n + 2) + 2 * a(n) == 3 * a(n + 1), a(0) == 0, a(1) == 1], a, n)
+  rSolve([a(n + 2) == 3 * a(n + 1) - 2 * a(n), a(0) == 0, a(1) == 1], a, n)
 let mersenneEq = mersenne[1]
 let mersenneRhs = [tail(mersenneEq)][2]
 check(

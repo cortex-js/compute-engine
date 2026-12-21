@@ -1,9 +1,10 @@
-import type { Expression } from '../global-types.js';
+import type { Expression, Scope } from '../global-types.js';
 import { isFunction, isSymbol, sym } from '../boxed-expression/type-guards.js';
 import {
   integrationConstantNames,
   withIntegrationConstants,
 } from '../boxed-expression/arbitrary-constants.js';
+import { withValueShield } from '../boxed-expression/utils.js';
 import {
   appendDistinctRoot,
   characteristicPolynomial,
@@ -292,22 +293,59 @@ export function rSolve(
   dependent: Expression,
   index: Expression
 ): Expression | undefined {
-  return withIntegrationConstants(
-    equation.engine,
-    [equation, dependent, index],
-    () => rSolveWithConstants(equation, dependent, index)
-  );
-}
-
-function rSolveWithConstants(
-  equation: Expression,
-  dependent: Expression,
-  index: Expression
-): Expression | undefined {
   const dependentName = sym(dependent) ?? functionName(dependent);
   const indexName = sym(index);
   if (!dependentName || !indexName) return undefined;
 
+  // `RSolve` holds its equation as written, and the term reader negates and
+  // adds operands, which needs a canonical form: on the written
+  // `a(n + 2) == 4 * a(n + 1) - 4 * a(n)`, the negation of the operand of
+  // `Subtract` throws "Not canonical" (CE-3784). The equation is made
+  // canonical, and solved, in a scope that declares the unknown as a function
+  // with no definition, as `DSolve` does (`inlineCallsReadingVariables()`):
+  // the unknown stays an unknown when its name has a value in the scope of
+  // the caller. The solve runs in the same scope, because a call bound in
+  // the scope and simplified after it ends is not canonical. The index is a
+  // variable that `RSolve` owns: a value of `n` in the scope of the caller is
+  // hidden (`withValueShield()`), as in `DSolve`.
+  const ce = equation.engine;
+  return withValueShield(ce, [indexName], () => {
+    const scope: Scope = {
+      parent: ce.context.lexicalScope,
+      bindings: new Map(),
+      noAutoDeclare: true,
+    };
+    const solution = ce._inScope(scope, () => {
+      ce.declare(dependentName, 'function');
+      const canonical = equation.canonical;
+      return withIntegrationConstants(ce, [canonical, dependent, index], () =>
+        rSolveWithConstants(canonical, dependentName, indexName)
+      );
+    });
+    // The solution is `[a(n) == …]`. Its call `a(n)` is made again in the
+    // scope of the caller, so that it is the `a(n)` of the caller's
+    // expressions: `rSolve(…) == [a(n) == 3 * 2^n]` compares the calls of
+    // one function.
+    if (!isFunction(solution, 'List') || !isFunction(solution.op1, 'Equal'))
+      return undefined;
+    return ce.function('List', [
+      ce.function('Equal', [
+        ce.function(dependentName, [ce.symbol(indexName)]),
+        solution.op1.op2,
+      ]),
+    ]);
+  });
+}
+
+/**
+ * The solution `[a(n) == …]` of the recurrence `equation`, a canonical
+ * expression, or `undefined` when the solver does not apply.
+ */
+function rSolveWithConstants(
+  equation: Expression,
+  dependentName: string,
+  indexName: string
+): Expression | undefined {
   // A chain `a(n) = b = c` is two equations. The code below reads only the
   // first two operands of an `Equal`, so it would drop the later links.
   // Decline a chain, as the recurrence or as an initial condition.
