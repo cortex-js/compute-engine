@@ -20,6 +20,7 @@ import {
 import { isKindType } from './value-kinds.js';
 import { withOperandsWrittenBefore } from './kind-dispatch.js';
 import { isApplySiteCall } from './apply-site.js';
+import { matchRadicandInDenominator } from './radicand-in-denominator.js';
 import {
   hasAssignedVariable,
   assignedVariableNames,
@@ -1321,9 +1322,16 @@ function simplifyOperands(
       // (`√(x³)` is `|x|·√x`) would keep them apart. The simplified term is
       // kept only when it costs no more than the term as written: `√(x⁵)`
       // alone gives `√x·|x|²`, and a sum keeps `√(x⁵)`.
+      // A quotient with a root factor whose radicand divides the denominator
+      // is simplified in the same way, so that `√(a·t)/(a·t²)` becomes
+      // `1/(t·√(a·t))` and cancels with a term `−1/(t·√(a·t))`
+      // (`matchRadicandInDenominator()`).
       else if (
         expr.operator === 'Add' &&
-        (isRadical(x) || (isFunction(x, 'Negate') && isRadical(x.op1)))
+        (isRadical(x) ||
+          (isFunction(x, 'Negate') && isRadical(x.op1)) ||
+          matchRadicandInDenominator(isFunction(x, 'Negate') ? x.op1 : x) !==
+            undefined)
       ) {
         const chain = simplify(x, options);
         const term = chain.at(-1)!.value;

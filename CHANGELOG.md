@@ -230,6 +230,12 @@
 
 ### Resolved Issues
 
+- **`simplify` moves a square root to the denominator when its radicand is a
+  factor of the denominator** (CE-3768). `√(a·t)/(a·t²)` is now
+  `1/(t·√(a·t))`, and `√(a·t)/(a·t)` is `1/√(a·t)`. A term of a sum gets the
+  same rewrite, so `simplify(sqrt(a*t)/(a*t^2) - 1/(t*sqrt(a*t)))` and
+  `simplify(sqrt(x)/x - 1/sqrt(x))` are now `0`; they stayed as written.
+
 - **A sum whose float terms cancel no longer ends with `+ 0`** (CE-3738). The
   determinant of `[[-0.4 sin(a) - 0.3 sin(a + b), -0.3 sin(a + b)],
   [0.4 cos(a) + 0.3 cos(a + b), 0.3 cos(a + b)]]` was
