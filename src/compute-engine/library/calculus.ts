@@ -336,6 +336,7 @@ import {
 import { holdsKindValue } from '../boxed-expression/residue-class.js';
 import {
   isLibraryOperator,
+  libraryNameHiddenInContext,
   libraryNamesShadowedIn,
   libraryRuleBlocked,
   shadowsLibraryOperator,
@@ -505,7 +506,11 @@ function apartFromCallees(
 /** `formulaEvaluation()` for an operator that binds the variable of its
  * formula (`apartFromCallees()`). The symbolic code runs with the library
  * definitions of the names that the program shadows
- * (`withLibraryBindings()`): it builds its results by name. */
+ * (`withLibraryBindings()`): it builds its results by name.
+ *
+ * The node stays unevaluated when its value holds a `Derivative` of a
+ * library operator whose name the current scope hides
+ * ({@link holdsHiddenLibraryDerivative}). */
 function calculusEvaluation(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
   ...rest: [
@@ -515,10 +520,52 @@ function calculusEvaluation(
 ) {
   const separate = apartFromCallees(evaluate);
   return formulaEvaluation(
-    (ops, options) =>
-      withLibraryBindings(options.engine, ops, () => separate(ops, options)),
+    (ops, options) => {
+      const value = withLibraryBindings(options.engine, ops, () =>
+        separate(ops, options)
+      );
+      return value !== undefined && holdsHiddenLibraryDerivative(value)
+        ? undefined
+        : value;
+    },
     ...rest
   );
+}
+
+/**
+ * True when `expr` holds a `Derivative` of a symbol that is bound to the
+ * library definition of its name, and a call of that name built in the
+ * current scope reads another definition (`libraryNameHiddenInContext()`).
+ * The symbolic code builds such a node while `withLibraryBindings()` runs
+ * (the inert partial `Apply(Derivative(Zeta, 1), x)` of a function with no
+ * closed form), but `Derivative` reads the operator by its name when it is
+ * evaluated, after the override is gone: with a user function `Zeta`, it
+ * would give the derivative of the user function. The calculus node is then
+ * left as written, as it was before the symbolic code ran with the library
+ * definitions. Inside an outer `withLibraryBindings()` that holds the name,
+ * the name still reads the library, and the outer node does the test.
+ */
+function holdsHiddenLibraryDerivative(expr: Expression): boolean {
+  if (!isFunction(expr)) return false;
+  if (expr.operator === 'Derivative' && isSymbol(expr.op1)) {
+    const name = expr.op1.symbol;
+    const ce = expr.engine;
+    const library = ce._evalContextStack[0]?.lexicalScope.bindings.get(name) as
+      { operator?: object } | undefined;
+    if (
+      library?.operator !== undefined &&
+      expr.op1.operatorDefinition === library.operator &&
+      libraryNameHiddenInContext(
+        ce,
+        name,
+        library.operator,
+        isApplicableDef,
+        true
+      )
+    )
+      return true;
+  }
+  return expr.ops.some(holdsHiddenLibraryDerivative);
 }
 
 /** The calculus node `expression` on the operands `ops` with its variable

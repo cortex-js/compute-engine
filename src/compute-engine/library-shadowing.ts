@@ -512,13 +512,38 @@ export function libraryRuleBlocked(
     node.operator
   ) as { operator?: object } | undefined;
   if (library?.operator === undefined) return false;
-  if (ce._isShadowedParameter(node.operator)) return true;
-  return hidesLibraryBindingInContext(
-    ce as unknown as Parameters<typeof hidesLibraryBindingInContext>[0],
+  return libraryNameHiddenInContext(
+    ce,
     node.operator,
     library.operator,
     isApplicable,
     options?.calculus
+  );
+}
+
+/**
+ * True when a call of the name `name`, built in the current scope, would
+ * not read `library`, the definition of the operator `name` in the system
+ * scope: the name is a parameter of a function body being canonicalized
+ * (`_isShadowedParameter`), or a scope of the current chain binds it
+ * ({@link hidesLibraryBindingInContext}). This is the test of
+ * {@link libraryRuleBlocked} by name, for code that holds a name and not a
+ * call.
+ */
+export function libraryNameHiddenInContext(
+  ce: Parameters<typeof isLibraryOperator>[0]['engine'],
+  name: string,
+  library: object,
+  isApplicable: (def: never) => boolean,
+  calculus?: boolean
+): boolean {
+  if (ce._isShadowedParameter(name)) return true;
+  return hidesLibraryBindingInContext(
+    ce as unknown as Parameters<typeof hidesLibraryBindingInContext>[0],
+    name,
+    library,
+    isApplicable,
+    calculus
   );
 }
 

@@ -20,6 +20,18 @@
   such as the Cholesky factorization. The input and earlier values
   saved by the program stay unchanged.
 
+### Resolved Issues
+
+- **The derivative of a library function stays unevaluated when a user function
+  of the same name is defined** (CE-3881). With a `Zeta(x)` made before the
+  program defines `Zeta := t ↦ t²`, `D(Zeta(x), x)` evaluated to the derivative
+  of the user function: `4` at `x = 2`. The engine has no closed form for the
+  derivative of `Zeta`, `Factorial`, `HurwitzZeta` and about a hundred other
+  library functions, so the `D` now stays as written, and so does a `Limit`
+  whose value would hold such a derivative. Derivatives that the library
+  computes with other functions (`Gamma`, `BesselJ`, `Erf`) still use the
+  library definitions.
+
 ## 0.231.0 _2026-12-21_
 
 ### New Features
