@@ -26860,7 +26860,11 @@ function materializeLazyResultAsync(
  * element is `6`). The same holds for such a view that is an element of a
  * container literal result (`Tuple(Map(AsyncOnly, [1, 2]), 3)` is
  * `([6, 7], 3)`), and for such a view that is an element of the list made
- * here (a row of a `Tabulate` of rank 2).
+ * here (a row of a `Tabulate` of rank 2). A view without positions that is
+ * not a set and gives an element more than once is not materialized either
+ * (`materializationSteps()`), so the view `Map(e ↦ AsyncOnly(1), d)` over a
+ * dictionary `d` of three entries is the result, and a synchronous read of
+ * it shows `AsyncOnly(1)`.
  *
  * This applies to the final result only, not to an operand: the operand of
  * `Take(Map(f, Range(1, 100)), 1)` is not materialized, and `f` is applied
@@ -29333,7 +29337,18 @@ function* materializationLoop(
   // is `[1, Nothing]`.
   if (isIndexed) return expr.engine._fn('List', xs);
 
-  return expr.engine.function('Set', [...xs]);
+  // A `Set` keeps one copy of each element. A view whose value is a set
+  // (`producesSet()`: `Map(x ↦ Mod(x, 2), PositiveIntegers)`) is that set,
+  // also when its walk gives an element more than once. Another view without
+  // positions can give one element more than once (`Map(e ↦ 1, d)` over a
+  // dictionary of three entries has three elements, each `1`), and its `Set`
+  // would hold fewer elements than its count and its walk read. The engine
+  // has no collection without positions that keeps repeated elements, so
+  // such a view keeps its lazy form.
+  const set = expr.engine.function('Set', [...xs]);
+  if (isFunction(set, 'Set') && set.nops < xs.length && !producesSet(expr))
+    return expr;
+  return set;
 }
 
 /**

@@ -156,6 +156,12 @@ export type EvaluateOptions = {
    * `ContinuationPlaceholder`, since the remaining elements could not be
    * enumerated.
    *
+   * A collection with positions is materialized as a `List`, a collection
+   * of entries as a `Dictionary`, and another collection as a `Set`. A
+   * collection without positions that is not a set and gives an element
+   * more than once (`Map(e ↦ 1, d)` over a dictionary `d` of three entries)
+   * remains lazy, because a `Set` keeps one copy of each element.
+   *
    * Each element is evaluated with the same options, so an element that is
    * itself a finite lazy collection is also fully materialized. A collection
    * of `n` such elements, each with up to `m` elements, can therefore cost up

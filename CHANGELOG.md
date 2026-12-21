@@ -39,6 +39,14 @@
 
 ### Resolved Issues
 
+- **A `Map` over a dictionary no longer prints with fewer elements than it
+  has.** With `d = {a: 1, b: 6, e: 8}`, `map((e) => 1, d)` printed as
+  `Set(1)`, although its length is 3 and its list is `[1,1,1]`. A collection
+  without positions that is not a set, and that gives an element more than
+  once, now keeps its lazy form when it is printed or materialized
+  (`evaluate({ materialization: true })`): `Map((e) => 1, d)`. A `Map` over a
+  set is still a set: `Map(x ↦ 1, Set(1, 2, 3))` is `Set(1)`.
+
 - **The integral of a function that calls a user function named like a
   library operator is correct.** With
   `ce.assign("Add", ce.parse("(a, b) \\mapsto a b"))` and

@@ -309,8 +309,9 @@ export interface ExecuteEpsilResult {
    * `ce.maxCollectionSize` elements, a collection whose function applies an
    * operator that has only an asynchronous handler, a collection whose
    * function has an effect when no bound on the number of its elements is
-   * known before they are computed, and a collection whose elements cannot
-   * be computed. */
+   * known before they are computed, a collection whose elements cannot be
+   * computed, and a collection that has no positions and is neither a set
+   * nor a dictionary (`map((e) => 1, {a: 1, b: 6})`). */
   value: Expression;
   /** Parse-time (and a few execution-time) problems: unparseable syntax, gated
    * host pragmas, a `#error` directive — plus a `static-type-error` diagnostic
