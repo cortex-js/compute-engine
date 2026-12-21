@@ -43,6 +43,7 @@ import { FatalParsingError } from './diagnostics.js';
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
 import { programTreeSites, type EpsilProgramSites } from './program-sites.js';
 import type { SymbolicServices, SymbolicValue } from './program-runtime.js';
+import { installConstants } from './program-constants.js';
 import { lowerEffects, UnsupportedEffect } from './program-effects.js';
 import {
   linkSymbolic,
@@ -308,6 +309,10 @@ export function compileTree(
     // Check the original reads too. Folding an unbound x - x must not
     // silently turn a symbolic program into a closed numerical one.
     const free = new Map<number, string>();
+    const constants =
+      !cell && (installGroup || nominals.size > 0)
+        ? installConstants(ce, statements, sites)
+        : undefined;
     const usesNominal = new Set<Node>();
     const captures = new Set<Node>();
     for (const site of cell ? [] : sites.sites) {
@@ -330,6 +335,7 @@ export function compileTree(
         site.deferred &&
         site.role !== 'reference' &&
         (binding.kind === 'program' || binding.kind === 'external') &&
+        !(site.role === 'read' && constants?.has(site.binding)) &&
         !(installGroup && binding.form === 'function' && site.role === 'read')
       )
         captures.add(statements[site.statement]);
@@ -683,6 +689,9 @@ const NUMERICAL = new Set([
   'Abs',
   'Sin',
   'Cos',
+  'Exp',
+  'Ln',
+  'GammaLn',
   'List',
   'Tuple',
   'ListFrom',
@@ -700,6 +709,8 @@ const NUMERICAL = new Set([
   'Count',
   'At',
   'Equal',
+  'NotEqual',
+  'LessEqual',
   'Greater',
   'GreaterEqual',
   'Less',
