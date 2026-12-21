@@ -272,6 +272,20 @@
   interpreter's value where the predicate has no value at an earlier element:
   `last(filter(-3..3, a => 12 % a == 0))` is `3n`, where it was `NaN`.
 
+- **Compiled JavaScript stops a `takeWhile` at the first element that fails
+  its predicate.** `takeWhile` of numbers reads its list once, so a `map` that
+  it reads is not made, and `sum`, `product`, `length` or `reduce` of it is one
+  loop that stops there and makes no list:
+  `sum(takeWhile(map(a => a * a, 1..1000000), x => x < 100))` went from 1.5 ms
+  to 0.001 ms, and from 40 ms to 0.002 ms in the `bigint` compile mode. With a
+  recursive `fib`, `sum(takeWhile(map(fib, 1..27), x => x < 100))` went from
+  5.6 ms to 0.006 ms: `fib` is called up to the first element that fails only,
+  as the interpreter does. A `filter` is also joined with a reducer whose
+  predicate is a library function that can fail (`isEven`), so the Project
+  Euler 2 program
+  `takeWhile(map(fibonacci, 1..100), f => f <= 4000000) |> isEven |> sum` is one
+  loop.
+
 ## 0.230.1 _2026-12-20_
 
 ### New Features

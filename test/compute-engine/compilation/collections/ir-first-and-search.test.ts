@@ -16,6 +16,9 @@
  * - `All` stops at the first element that fails, as `Any` and `Find` stop
  *   at the first that holds. `Find` carries the element found, so the list
  *   that it searches (a `Map`, a `Filter`) is not made.
+ * - `TakeWhile` is a filter that stops at the first element that it does
+ *   not keep: it reads its list once, so a `Map` that it reads is not
+ *   made, and a reducer of it is one loop that stops there.
  * - A predicate or a body that can fail and has no effect (a call of a
  *   recursive function, `AssertPresent`; in the bigint mode a remainder by
  *   a divisor that can be 0, a quotient that may not be an integer) does
@@ -44,9 +47,10 @@ type Types = Record<string, string>;
 type Inputs = Record<string, number | number[]>;
 type Mode = 'default' | 'bigint';
 
-/** A scalar value of compiled code or of the interpreter as text: an
- *  integer as its digits, `NaN`, `True` or `False`. */
+/** A value of compiled code or of the interpreter as text: an integer as
+ *  its digits, `NaN`, `True` or `False`, and a list of those. */
 function text(x: unknown): string {
+  if (Array.isArray(x)) return `[${x.map(text).join(', ')}]`;
   if (typeof x === 'bigint') return String(x);
   if (typeof x === 'boolean') return x ? 'True' : 'False';
   if (typeof x === 'number' && (Number.isInteger(x) || Number.isNaN(x)))
@@ -59,6 +63,9 @@ function text(x: unknown): string {
  *  compiled code (`docs/COMPILATION-MODEL.md`, "Caveats of compiled
  *  code"). */
 function engineText(e: Expression): string {
+  // A list, also one that the interpreter has not made (a `TakeWhile`).
+  if (e.isCollection && e.isFiniteCollection === true)
+    return `[${[...e.each()].map(engineText).join(', ')}]`;
   if (isSymbol(e, 'Missing')) return 'NaN';
   if (isNumber(e) && e.isNaN === true) return 'NaN';
   if (isNumber(e) && e.isInteger === true) return String(toBigint(e));
@@ -326,12 +333,11 @@ describe('a search in the list of a filter', () => {
   });
 
   test('a reader that is not one loop from the first element keeps the list', () => {
-    // `Last` reads the list from the end, `IndexWhere` counts its
-    // elements, and `TakeWhile` reads it in its search and in its sum.
+    // `Last` reads the list from the end, and `IndexWhere` counts its
+    // elements.
     for (const source of [
       'last(filter(filter(xs, c => c > 2), c => c % 2 == 0))',
       'indexWhere(filter(xs, c => c > 2), c => c % 2 == 0)',
-      'sum(takeWhile(filter(xs, c => c > 2), c => c < 7))',
     ])
       for (const code of Object.values(agrees(source, XS, lists)))
         expect(code).toMatch(LIST);
@@ -443,6 +449,104 @@ describe('the element of a position of a filter', () => {
   });
 });
 
+describe('TakeWhile is a filter that stops', () => {
+  const fib = 'fib(n) = n if n < 2 else fib(n - 1) + fib(n - 2)';
+  // The first element not kept is in the middle, the first one, none.
+  const lists = [
+    { xs: [1, 3, 5, 2, 8] },
+    { xs: [9, 3] },
+    { xs: [1, 2] },
+    { xs: [] },
+  ];
+  /** The lists that the code makes. */
+  const made = (code: string) => (code.match(/= \[\]/g) ?? []).length;
+
+  test('the list of the elements before the first one not kept', () => {
+    agrees('takeWhile(xs, x => x < 5)', XS, lists);
+    agrees('takeWhile(takeWhile(xs, x => x < 5), x => x != 3)', XS, lists);
+    // A `Map` before it is not made, and a `Map` after it stores its
+    // values in the one list.
+    for (const source of [
+      'takeWhile(map(a => a * a, xs), x => x < 30)',
+      'map(a => a * 2, takeWhile(xs, x => x < 5))',
+      `${fib}\ntakeWhile(map(fib, 1..22), x => x < 100)`,
+    ])
+      for (const code of Object.values(agrees(source, XS, lists)))
+        expect(made(code)).toBe(1);
+  });
+
+  test('a reducer of it is one loop that stops, with no list', () => {
+    for (const source of [
+      'sum(takeWhile(xs, x => x < 5))',
+      'product(takeWhile(xs, x => x < 5))',
+      'length(takeWhile(xs, x => x < 5))',
+      'length(takeWhile(xs, x => x < 5)) > 0',
+      'length(takeWhile(xs, x => x < 5)) == length(xs)',
+      'sum(map(a => a * 2, takeWhile(xs, x => x < 5)))',
+      'sum(filter(takeWhile(xs, x => x < 5), x => x % 2 == 1))',
+      'sum(takeWhile(filter(xs, c => c > 2), c => c < 7))',
+      'sum(takeWhile(map(a => a * a, xs), x => x < 30))',
+    ])
+      stops(agrees(source, XS, lists));
+    // Of booleans.
+    stops(agrees('length(takeWhile(map(a => a < 4, xs), b => b))', XS, lists));
+  });
+
+  test('a reducer that reads the count after its loop', () => {
+    // `Mean` divides by the count, and `Max` and `Min` of no element are
+    // NaN: the loop counts the elements kept, and stops.
+    const means = [{ xs: [1, 3, 5, 2, 8] }, { xs: [9, 3] }, { xs: [2, 4] }, { xs: [] }];
+    stops(agrees('mean(takeWhile(xs, x => x < 5))', XS, means));
+    // In the bigint mode `Max` and `Min` start from the first element of
+    // the list, which they read twice: the list is kept there, as that of a
+    // `Filter` is.
+    for (const source of [
+      'max(takeWhile(xs, x => x < 5))',
+      'min(takeWhile(xs, x => x < 5))',
+      'max(takeWhile(xs, x => x < 5)) - min(takeWhile(xs, x => x < 5))',
+    ]) {
+      const code = agrees(source, XS, lists).default;
+      expect(code).not.toMatch(LIST);
+      expect(code).toMatch(EXIT);
+    }
+  });
+
+  test('of a map: the function is called up to the first element not kept', () => {
+    // `fib(12)` is 144.
+    stops(agrees(`${fib}\nsum(takeWhile(map(fib, 1..22), x => x < 100))`));
+    stops(agrees(`${fib}\nlength(takeWhile(map(fib, 1..22), x => x < 100))`));
+    stops(
+      agrees(
+        `${fib}\nsum(filter(takeWhile(map(fib, 1..22), x => x < 100), x => x % 2 == 0))`
+      )
+    );
+    // Project Euler 2: the filter by a library predicate that can fail.
+    stops(
+      agrees(
+        'takeWhile(map(fibonacci, 1..100), f => f <= 4000000) |> isEven |> sum'
+      )
+    );
+  });
+
+  test('a search in it, or one element of it, keeps its list', () => {
+    // The list is made up to the first element not kept only.
+    for (const source of [
+      'any(takeWhile(xs, x => x < 5), x => x == 3)',
+      'find(takeWhile(xs, x => x < 5), x => x > 1)',
+      'first(takeWhile(xs, x => x < 5))',
+      'last(takeWhile(xs, x => x < 5))',
+      'takeWhile(xs, x => x < 5)[2]',
+    ])
+      for (const code of Object.values(agrees(source, XS, lists)))
+        expect(made(code)).toBe(1);
+  });
+
+  test('what dropWhile leaves is not a filter that stops', () => {
+    agrees('sum(dropWhile(xs, x => x < 5))', XS, lists);
+    agrees('dropWhile(xs, x => x < 5)', XS, lists);
+  });
+});
+
 describe('a predicate or a body that calls a recursive function', () => {
   const fib = 'fib(n) = n if n < 2 else fib(n - 1) + fib(n - 2)';
 
@@ -512,6 +616,14 @@ describe('a predicate or a body that calls a recursive function', () => {
     expect(run(['Any', mapped, positive], { L: [1, 5], M: [1] })).toBe(true);
     expect(run(['Find', mapped, positive], { L: [1, 5], M: [1] })).toBe(1);
     expect(() => run(['Any', mapped, positive], { L: [5, 1], M: [1] })).toThrow(
+      'expected-present'
+    );
+    // Nor is one that a `TakeWhile` reads: the element 5 is not read.
+    const small = ['Function', ['Less', 'b', 1], 'b'];
+    const taken = ['TakeWhile', mapped, small];
+    expect(run(taken, { L: [1, 2, 5], M: [0, 3] })).toEqual([0]);
+    expect(run(['Sum', taken], { L: [1, 2, 5], M: [0, 3] })).toBe(0);
+    expect(() => run(taken, { L: [5, 1], M: [0, 3] })).toThrow(
       'expected-present'
     );
   });

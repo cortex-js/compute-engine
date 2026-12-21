@@ -420,7 +420,10 @@ function rangeAnalysis(p: Program): {
       }
       if (
         i.k === 'region' &&
-        (i.op === 'build' || i.op === 'parallel.build' || i.op === 'filter')
+        (i.op === 'build' ||
+          i.op === 'parallel.build' ||
+          i.op === 'filter' ||
+          i.op === 'filter.prefix')
       ) {
         params.set(i.regions[0].params[0], () => [0, MAX_COUNT]);
         finiteParams.set(i.regions[0].params[0], () => true);

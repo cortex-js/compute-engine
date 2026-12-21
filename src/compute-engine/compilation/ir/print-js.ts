@@ -282,6 +282,25 @@ const builds = (count: Wrap, bigint = false): Syntax['regions'] => {
         close: ['}', `const ${c} = ${count(out)};`],
       },
     }),
+    // A filter that stops at the first element that it does not keep: the
+    // loop of a loop with an exit (`blocks()`), on the flag `${out}_done`.
+    'filter.prefix': ({ outs: [c, out], args: [n], params: [k] }) => {
+      const m = bigint ? `${out}_c` : `${out}_n`;
+      return {
+        open: [
+          `const ${out}_n = ${n};`,
+          ...(isSmallCount(n) ? [] : [guard(`${out}_n`, 'a list')]),
+          `const ${bigint ? `${m} = Number(${out}_n), ` : ''}${out} = [];`,
+          `let ${out}_done = false;`,
+          blocks(NUMBERS, k, m, `${out}_done`),
+        ],
+        close: ([keep, y]) => [
+          `  if (${keep}) ${out}.push(${y}); else ${out}_done = true;`,
+          '}',
+          `const ${c} = ${count(out)};`,
+        ],
+      };
+    },
     // A list of lists of run-time length (the lane `rows`): an array whose
     // element `k` is the array of the row `k`.
     'rows.build': ({ outs: [out], args: [n], params: [k] }) => ({
@@ -1146,6 +1165,7 @@ export const JS_BIGINT: Syntax = deepFreeze({
       'parallel.build',
       'build.flat',
       'filter',
+      'filter.prefix',
       'rows.build',
       'rows.filter',
     ],

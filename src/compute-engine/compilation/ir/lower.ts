@@ -1375,6 +1375,7 @@ function lowerOnce(
     return p?.k === 'region'
       ? p.op === 'build' ||
           p.op === 'filter' ||
+          p.op === 'filter.prefix' ||
           (type(v).lane === 'string' && TEXT_LIST_MAKERS.includes(p.op))
       : p?.k === 'list' && knownElements.has(v);
   };
@@ -3009,7 +3010,7 @@ function lowerOnce(
       const ys = i.regions[0].yields;
       if (
         ((i.op === 'build' && ys.length === 1) ||
-          (i.op === 'filter' &&
+          ((i.op === 'filter' || i.op === 'filter.prefix') &&
             ys.length === 2 &&
             type(ys[0]).lane === 'boolean')) &&
         type(ys.at(-1)!).shape.length === 0
@@ -8807,7 +8808,7 @@ function lowerOnce(
     // A list of arrays only comes from a fresh allocation per pass.
     // rowList() checks the effect and the binding of the comprehension.
     if (
-      (op === 'build' || op === 'filter') &&
+      (op === 'build' || op === 'filter' || op === 'filter.prefix') &&
       body.yields.some((y) => type(y).lane === 'array') &&
       !(
         isFunction(site, 'Comprehension') &&
@@ -8820,7 +8821,7 @@ function lowerOnce(
     const recordRank =
       op === 'build.flat'
         ? 1
-        : op === 'build' || op === 'filter'
+        : op === 'build' || op === 'filter' || op === 'filter.prefix'
           ? 0
           : undefined;
     for (const y of body.yields) {

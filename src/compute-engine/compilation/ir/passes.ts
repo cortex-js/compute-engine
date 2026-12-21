@@ -1197,6 +1197,7 @@ const repeated = (i: Instr): Region | undefined =>
     : i.k === 'region' &&
         (i.op === 'build' ||
           i.op === 'filter' ||
+          i.op === 'filter.prefix' ||
           i.op === 'build.flat' ||
           i.op === 'rows.build' ||
           i.op === 'rows.filter')
@@ -1380,7 +1381,10 @@ const loopReads: Pass = (p) => {
         if (lo !== undefined && end !== undefined)
           ranges.set(i.body.params[0], { lo, hi: end });
       }
-      if (i.k === 'region' && (i.op === 'build' || i.op === 'filter'))
+      if (
+        i.k === 'region' &&
+        (i.op === 'build' || i.op === 'filter' || i.op === 'filter.prefix')
+      )
         ranges.set(i.regions[0].params[0], { lo: 0, hi: last(i.args[0]) });
       regionsOf(i).forEach(walk);
     });
@@ -1808,7 +1812,8 @@ function boundedLengths(p: Program): Set<V> {
         i.value.value < 2 ** 32
       )
         bounded.add(i.out);
-      if (i.k === 'region' && i.op === 'filter') bounded.add(i.outs[0]);
+      if (i.k === 'region' && (i.op === 'filter' || i.op === 'filter.prefix'))
+        bounded.add(i.outs[0]);
       if (i.k === 'op' && (i.op === 'listlen' || ARRAY_LENGTHS.has(i.op)))
         bounded.add(i.out);
       // A call with a list result: its length, then the list.
@@ -1899,7 +1904,7 @@ function totality(
     ((i.k === 'if' ||
       (i.k === 'loop' && counted(i)) ||
       (i.k === 'region' &&
-        (i.op === 'build' || i.op === 'filter') &&
+        (i.op === 'build' || i.op === 'filter' || i.op === 'filter.prefix') &&
         bounded.has(i.args[0]))) &&
       regionsOf(i).every((r) => r.body.every(total)));
   return total;
@@ -1915,7 +1920,10 @@ const forwardable = (
   if (i.k !== 'region' || i.op !== 'build' || i.outs.length !== 1) return false;
   const [r] = i.regions;
   const copied = (x: Instr): boolean =>
-    (x.k !== 'region' || x.op === 'build' || x.op === 'filter') &&
+    (x.k !== 'region' ||
+      x.op === 'build' ||
+      x.op === 'filter' ||
+      x.op === 'filter.prefix') &&
     regionsOf(x).every((y) => y.body.every(copied));
   return (
     i.regions.length === 1 &&
@@ -3443,16 +3451,25 @@ function absentConstant(t: IRType): Literal | undefined {
  *   count: the loop does not tell whether an element is kept;
  * - a list that one loop after it in its region reduces (from 0 to the
  *   count less 1, reading the element at its index and nothing else at
- *   that index, of a pure body that does not read the count: `Sum`, `Mean`,
- *   `Max`) is that loop over the source, whose body runs where an element
- *   is kept, and which counts them; nothing between the two reads the list
- *   or the count. A loop that stops (a search in the list of the filter,
+ *   that index, of a body with no effect that does not read the count:
+ *   `Sum`, `Mean`, `Max`) is that loop over the source, whose body runs
+ *   where an element is kept, and which counts them; nothing between the
+ *   two reads the list or the count. The body of that loop can fail (a
+ *   library predicate, a call): it runs at the elements kept, in their
+ *   order. A loop that stops (a search in the list of the filter,
  *   made by the rules above: `Any` of a `Filter`) is taken too, where the
  *   count is read only as its last index: it does not count;
  * - a list that one build of the same count after it in its region reads,
  *   at its index and nothing else at that index (`Map` of a `Filter`), is
  *   the list of that build: the filter stores the element of the build
  *   where an element is kept (`imageFilter()`).
+ * A `filter.prefix` (`TakeWhile`), which stops at the first element that
+ * it does not keep, is taken where its count is read (the first two
+ * rules), where one loop reduces its list and where one build reads it
+ * (the last two): its loop carries one more value, a flag that the first
+ * element not kept sets, and that flag is its exit (`stopping()`). A loop
+ * has one exit, so a search in its list keeps the list, and so does a read
+ * of one element: the list is made up to the first element not kept only.
  * Each of these loops runs a body that can fail, with no effect, too. A
  * loop that stops runs it in the same order up to the element that decides,
  * where the interpreter stops, so it can only drop a failure after that
@@ -3601,9 +3618,35 @@ const filters = (
     ]);
     renamed.set(read, value);
   };
+  /** The loop `loop` over the source of a filter that stops, whose body
+   *  ends with the body of the filter: it carries one more value, the
+   *  flag that the first element not kept (`keep` is false) sets, and no
+   *  pass runs after it. The constant of its start goes in `out`. */
+  const stopping = (loop: Instr & { k: 'loop' }, keep: V, out: Instr[]) => {
+    const flag = () => fresh(p, scalarType('boolean'));
+    const [no, stopped, done, stop] = [flag(), flag(), flag(), flag()];
+    out.push({ k: 'const', out: no, value: { lane: 'boolean', value: false } });
+    loop.exit = loop.outs.length;
+    loop.outs.push(stopped);
+    loop.init.push(no);
+    loop.body.params.push(done);
+    loop.body.body.push({ k: 'op', out: stop, op: 'not', args: [keep] });
+    // A new array: the yields of a reduction are the results of its `if`.
+    loop.body.yields = [...loop.body.yields, stop];
+  };
   for (const [x, site] of sites) {
     const { region } = site;
-    if (x.k !== 'region' || x.op !== 'filter' || x.outs.length !== 2) continue;
+    if (
+      x.k !== 'region' ||
+      (x.op !== 'filter' && x.op !== 'filter.prefix') ||
+      x.outs.length !== 2
+    )
+      continue;
+    // A filter that stops at the first element that it does not keep
+    // (`TakeWhile`): its loop has an exit, a carried flag that the element
+    // not kept sets.
+    const prefix = x.op === 'filter.prefix';
+    if (prefix && staticOnly) continue;
     const [body] = x.regions;
     // A body that can fail and has no effect: a search runs it at its
     // place, in the same order, up to the element that decides, where the
@@ -3802,6 +3845,7 @@ const filters = (
     }
     if (
       !staticOnly &&
+      !prefix &&
       (first || back) &&
       !yielded &&
       counts.every(positive) &&
@@ -4070,7 +4114,7 @@ const filters = (
         fresh(p, scalarType('integer')),
         fresh(p, scalarType('integer')),
       ];
-      out.push({
+      const loop: Instr & { k: 'loop' } = {
         k: 'loop',
         outs: [count],
         lo: zero,
@@ -4094,7 +4138,9 @@ const filters = (
           ],
           yields: [next],
         },
-      });
+      };
+      if (prefix) stopping(loop, keep, out);
+      out.push(loop);
       replaced.set(x, out);
       continue;
     }
@@ -4128,9 +4174,14 @@ const filters = (
       uses.get(read.i.args[1]) !== 1 ||
       constants.get(l.lo) !== 0 ||
       uses.get(l.hi) !== 1 ||
-      // The read of the list, which the element replaces (in the bigint
-      // mode an `elem` can fail, `bigintRows()`).
-      !l.body.body.every((y) => (failing && y === read.i) || total(y)) ||
+      // The body of the loop has no effect. It can fail: it runs at the
+      // elements kept, in the same order, so the first failure of the two
+      // bodies is the one that the loop reports, where the list made first
+      // reports a failure of the body of the filter first. On a shader it
+      // cannot fail.
+      !l.body.body.every((y) =>
+        staticOnly ? total(y) : fx.of(y) !== 'effectful'
+      ) ||
       l.body.body.some((y) => mentions(y, count)) ||
       // The loop gives the count: its initial values, its yields and its
       // operands other than its last index do not read it.
@@ -4152,6 +4203,9 @@ const filters = (
     // count the elements kept: the count is read only as its last index.
     if (l.exit !== undefined && (yielded || counts.some((s) => s.i !== last)))
       continue;
+    // A loop has one exit: a search in the list of a filter that stops
+    // keeps the list.
+    if (prefix && l.exit !== undefined) continue;
     const [from, to] = [region.body.indexOf(x), region.body.indexOf(l)];
     if (
       !whole &&
@@ -4221,6 +4275,7 @@ const filters = (
       then.yields.push(more);
       otherwise.yields.push(c);
     }
+    if (prefix) stopping(loop, keep, out);
     out.push(loop);
     if (empty) out.push({ ...empty });
     replaced.set(x, head);

@@ -2389,7 +2389,9 @@ the test that must hold to take that step. A strict upper bound on the old value
 bounds the new value inclusively. A read of the successor needs room for one
 more row. Each matrix must have enough rows independently.
 
-`build` and `filter` are region rows. A `Length`, a reduction, a `Map` or a
+`build`, `filter` and `filter.prefix` (a filter that stops at the first element
+that it does not keep, JavaScript only) are region rows. A `Length`, a
+reduction, a `Map` or a
 `Filter` of a `Range` reads its count and the arithmetic of its elements, so
 `Length(Range(1, n))` makes no list. On GLSL, which has no build, a `Map` (and a
 one-clause `Comprehension`) over a source of a constant length of 1 to 64
@@ -2596,7 +2598,9 @@ order up to the element that decides, where the interpreter stops
 when one loop of the same region reduces the list (`Sum`,
 `Product`, `Mean`, `Max`, `Min`, `Reduce`), that loop over the source, its body
 in the arm where an element is kept, counting them where the count is read after
-it; when one build of the same count reads the list at its index (`Map` of a
+it (the body of that loop has no effect; off a shader it can fail, as a library
+predicate or a call does: it runs at the elements kept, in their order, so
+`sum(filter(filter(L, p), isEven))` is one loop); when one build of the same count reads the list at its index (`Map` of a
 `Filter`, a comprehension with a condition), one filter that stores the element
 of the build (CE-3498). That element is computed in an arm under the condition
 of the filter, which the printer joins with the store (`kept` of a
@@ -2606,7 +2610,13 @@ no loop, conditional or call. An instruction between the two that the build
 reads goes before the filter, so it must be pure and read neither the list nor
 the count: `map(x => x / length(v), v)` keeps the list `v`. On GLSL the static
 pass also handles a count alone when the source has a known, bounded length. It
-leaves searches with an early exit alone. `first(map(x => x * 2, L))` is
+leaves searches with an early exit alone. A `filter.prefix` (`TakeWhile`) is
+taken by the rules of `All`, of the count, of the reducing loop and of the
+build: its loop
+carries one more value, a flag that the first element not kept sets, which is
+its exit (`stopping()`). A loop has one exit, so a search in the list of a
+`TakeWhile` and a read of one element of it keep the list, which is made up to
+the first element not kept only. `first(map(x => x * 2, L))` is
 `2 * L[0]` where `L` has an element, `first(filter(L, x => x > 2))` is a loop
 that stops at the first element above 2, `any(filter(L, x => x > 2), x => x > 4)`
 is one loop over `L` that stops (the loop of a search reduces the list of the
@@ -3547,7 +3557,14 @@ built the same way, with the interpreter's value for every length, also 0:
   run-time length"). On GLSL a consumer compiles only when every row has a
   constant length of at least 1 (`Map(r ↦ Sum(r), Partition(L6, 4))` of
   `L6: list<real^6>`).
-- `TakeWhile(L, p)` and `DropWhile(L, p)` split `L` at the first index of a
+- `TakeWhile(L, p)` of numbers or booleans is, on JavaScript outside the
+  interval mode, the region `filter.prefix`: a filter that stops at the first
+  element that it does not keep. It reads `L` once, at its index, so `forward`
+  reads a `Map` that makes `L` at its place, and `filters` makes a reducer of it
+  one loop that stops ("Passes"): `sum(takeWhile(map(f, L), p))` makes no list
+  and calls `f` up to the first element that fails `p`. `DropWhile(L, p)`, and
+  `TakeWhile` of other elements (points, strings, lists) or in the interval
+  mode, split `L` at the first index of a
   `filter` of the indices where `p` fails, or at the length. `CountIf(L, p)` is
   the count of the `filter` of the indices where `p` holds, `IndexWhere` its
   first index plus 1 or 0, `Position` the indices plus 1. On a numeric list

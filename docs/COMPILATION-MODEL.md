@@ -811,13 +811,14 @@ interpreter's value. A line is removed when the case declines or is fixed.
   precision: `Beta(-0.5, 35.2)` is `-Infinity` and `Beta(-0.5, 40)` is
   `NaN`, where the interpreter gives `-20.8068` and `-22.2090`.
 - `javascript` (crafted: an element of a list read twice that fails after
-  the element that decides), `L`, `M: list<real>`: `Any`, `All` and `Find`
-  stop at the element that decides, as the interpreter does, also where the
-  predicate or the callback of a `Map` that they search can fail, but a
-  `Map` that two instructions read is made first:
-  `TakeWhile(Map(a ↦ AssertPresent(At(M, a)), L), b ↦ b < 1)` at
-  `L = [1, 2, 5]`, `M = [0, 3]` throws `expected-present`; the interpreter
-  gives `[0]`. A predicate or a list with an effect declines.
+  the element that decides), `L`, `M: list<real>`: `TakeWhile` of numbers
+  or booleans reads its list once and stops at the first element that fails
+  its predicate, as the interpreter does, but `TakeWhile` of other elements
+  (points, strings, lists) reads its list twice, so a `Map` whose callback
+  can fail is made first:
+  `TakeWhile(Map(a ↦ Tuple(AssertPresent(At(M, a)), 1), L), b ↦ First(b) < 1)`
+  at `L = [1, 2, 5]`, `M = [0, 3]` throws `expected-present`; the
+  interpreter gives `[(0, 1)]`.
 - `javascript` (crafted: compiled code run inside a random frame of the
   interpreter): a compiled `parallel for` (whose program has no draw)
   consumes no draw index of the frame, where the interpreted loop consumes
@@ -6222,9 +6223,13 @@ the same way, in the same order up to the element that decides:
 `find(map(fib, 1..100), x => x > 1000)` calls `fib` at 17 elements, as the
 interpreter does. A read of
 one element (`First`, `Last`, `At`) of a `Map` whose callback can fail runs the
-callback at that element: `map(fib, 1..n)[k]` calls `fib` once. A `Map` with
-such a callback that two instructions read is made first
-(`takeWhile(map(fib, 1..100), x => x < 1000)`). A view whose length is a count known only at run time
+callback at that element: `map(fib, 1..n)[k]` calls `fib` once. `TakeWhile` of
+numbers or booleans
+reads its list once and stops at the first element that fails its predicate, so
+a `Map` that it reads is not made, and `Length` or a reducer of it is, as of a
+`Filter`, one loop, which stops there:
+`sum(takeWhile(map(fib, 1..100), x => x < 1000))` calls `fib` at 17 elements
+and makes no list. A view whose length is a count known only at run time
 (`Map(f, Range(1, n))`, `Tabulate(f, n)`, `Repeat(x, n)`, a `Filter` of
 `Range(1, n)`) is read the same way, and where the code reads the count, it
 refuses a count of 2^32 or more where the list was, with the `RangeError` of
