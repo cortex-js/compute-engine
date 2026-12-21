@@ -6004,7 +6004,15 @@ For example, `indexOf(votes, max(votes))` finds the first class tied
 for the most votes. A search that would equate an exact fraction with
 its rounded approximation still declines.
 
-In default JavaScript, `IndexOf(xs, t)` can also search through two
+In default JavaScript, `IndexOf`, `Count`, `Contains` and `Element` can
+also search numeric values traced through helper calls to host numbers
+or literals that survive conversion. Sorting a copy, reading an element
+in a map and joining two such lists preserve this property. For example,
+the statistics application searches a sorted copy for each observation
+to compute its average rank among ties. Every call must preserve equality.
+Arithmetic on the inputs can change equality and prevent compilation.
+
+`IndexOf(xs, t)` can also search through two
 function parameters supplied as a literal numeric list and a literal
 number. Each number must compare equal to its conversion to a JavaScript
 number. Each call that shares the function body must supply such literals.

@@ -3390,9 +3390,11 @@ interpreter's value for every length, also 0:
   before conversion. A pure numeric `Repeat` or a one-dimensional `Zeros` or
   `Ones` builds a list of length clamped to 0 or 1. For an integer input, or
   when numeric `Sort` consumes the list, sort a copy once and filter adjacent
-  equal values. `checkSets()` follows element reads and builds through every
-  call after lowering, back to inputs, draws or literals that survive
-  conversion. A computed value can round into or out of an equal run and change
+  equal values. After lowering, `checkMachineValues()` checks numeric sets
+  and searches that need a proof of equality. It follows sorts, element
+  reads, builds and both arms of a selection through every call back to
+  host inputs, draws or literals that survive conversion. An entry parameter
+  read from an assigned variable or a reference can hold an exact value. A computed value can round into or out of an equal run and change
   the length, so it declines.
 - `Variance(L1, …)`, `PopulationVariance`, `StandardDeviation` and
   `PopulationStandardDeviation` read the elements and the scalars of `Mean` in

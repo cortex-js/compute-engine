@@ -12397,7 +12397,7 @@ function lowerOnce(
     checkDividends(p, remainders, realLane);
     fns.checkAssumed(root, p.functions);
     fns.checkCharacterLists(root, p.functions);
-    lists.checkSets(p);
+    lists.checkMachineValues(p, exactSources);
     lists.checkGuards(p, (i) => effect(i) === 'effectful');
     const parallelKind =
       parallel?.operator === 'ParallelLoop'

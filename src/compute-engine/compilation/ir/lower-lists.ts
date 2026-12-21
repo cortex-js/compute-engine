@@ -2767,17 +2767,24 @@ export function listLowering(
     return l;
   };
 
-  // Rounding before comparing can change the number of elements. Follow
+  // Rounding can change a search result or the size of a set. Follow
   // reads back to host data or literals representable as host numbers.
   // Check after lowering so that every call of a helper is accounted for.
   const sets = new Map<V, Fn>();
+  const searches = new Map<V, Fn>();
+  function declineSearch(e: Fn): never {
+    return decline(
+      e,
+      `\`${e.operator}\` of a value that the interpreter may hold exactly`
+    );
+  }
   // Only these materialized lists have both the order and the distinct
   // elements of a set. A string set never contains character values.
   const distinct = new Set<V>();
   const stringSet = (v: V) => distinct.has(v) && type(v).lane === 'string';
   const literals = new Map<V, Fn>();
-  const checkSets = (p: Program): void => {
-    if (sets.size === 0) return;
+  const checkMachineValues = (p: Program, exactSources: ReadonlySet<V>): void => {
+    if (sets.size === 0 && searches.size === 0) return;
     const inputs = new Map<V, V[]>();
     const functions = new Map(p.functions.map((f) => [f.name, f]));
     for (const i of new Set(b.producers.values())) {
@@ -2796,7 +2803,8 @@ export function listLowering(
       return result;
     };
     const proven = (v: V): boolean => {
-      if (functions.get(p.entry)!.body.params.includes(v)) return true;
+      if (functions.get(p.entry)!.body.params.includes(v))
+        return !exactSources.has(v);
       const args = inputs.get(v);
       if (args) return args.every(machine);
       const d = b.defs.get(v);
@@ -2804,7 +2812,8 @@ export function listLowering(
         return (
           d.op === 'draw' ||
           d.op === 'arr.get.int' ||
-          (['at', 'elem', 'rows.get'].includes(d.op) && machine(d.args[0]))
+          (['at', 'elem', 'rows.get', 'sort', 'sort.int'].includes(d.op) &&
+            machine(d.args[0]))
         );
       const literal = literals.get(v);
       if (
@@ -2816,6 +2825,9 @@ export function listLowering(
         return true;
       const i = b.producers.get(v);
       if (i?.k === 'list') return i.args.every(machine);
+      // A concatenation builds each element from one of the two inputs.
+      if (i?.k === 'if' && i.outs.length === 1)
+        return machine(i.then.yields[0]) && machine(i.else.yields[0]);
       if (i?.k === 'region' && (i.op === 'build' || i.op === 'rows.build'))
         return machine(i.regions[0].yields[0]);
       if (i?.k === 'call') {
@@ -2828,6 +2840,8 @@ export function listLowering(
       }
       return false;
     };
+    for (const [v, e] of searches)
+      if (!machine(v)) declineSearch(e);
     for (const [v, e] of sets)
       if (!machine(v)) decline(e, 'rounding could change the size of the set');
   };
@@ -3384,10 +3398,7 @@ export function listLowering(
       l.type.matches('list<list<integer>>') &&
       (needle === undefined || needle.type.matches('list<integer>'));
     if (!integers && !xs.every(exactDoubles))
-      decline(
-        e,
-        `\`${e.operator}\` of a value that the interpreter may hold exactly`
-      );
+      declineSearch(e);
   };
 
   /** `Contains(L, v)`, `IndexOf(L, v)` and `Element(v, L)` of a list of
@@ -3588,10 +3599,7 @@ export function listLowering(
         (!needle.type.matches('number') &&
           !(checks && bound !== undefined && type(bound).lane === 'integer')))
     )
-      decline(
-        e,
-        `\`${e.operator}\` of a value that the interpreter may hold exactly`
-      );
+      declineSearch(e);
     const effects = b.changes();
     const s = source(l);
     const v = cx.scalar(needle);
@@ -3599,11 +3607,11 @@ export function listLowering(
       integerList || (s.list !== undefined && type(s.list).lane === 'integer');
     const integerNeedle =
       type(v).lane === 'integer' || (checks && cx.integerExtrema.has(v));
-    if (needsProof && !(integerElements && integerNeedle))
-      decline(
-        e,
-        `\`${e.operator}\` of a value that the interpreter may hold exactly`
-      );
+    if (needsProof && !(integerElements && integerNeedle)) {
+      if (!checks || s.list === undefined) declineSearch(e);
+      if (!doubles(l)) searches.set(s.list, e);
+      if (!doubles(needle)) searches.set(v, e);
+    }
     if (!real(v)) decline(e, `\`${e.operator}\` of other than real numbers`);
     const kept = over(
       e,
@@ -5323,10 +5331,7 @@ export function listLowering(
     const integers =
       l.type.matches('list<integer>') && p.type.matches('list<integer>');
     if (!integers && !(doubles(l) && doubles(p)))
-      decline(
-        e,
-        `\`${e.operator}\` of a value that the interpreter may hold exactly`
-      );
+      declineSearch(e);
     const effects = b.changes();
     const [s, t] = [numbers(e, l), numbers(e, p)];
     if (b.changes() > effects)
@@ -6066,7 +6071,7 @@ export function listLowering(
     collection,
     setFrom,
     stringSet,
-    checkSets,
+    checkMachineValues,
     checkGuards,
     assignedComprehension,
     snapshot: (e: Fn, table: V, read: (row: V) => V): V => {

@@ -116,3 +116,67 @@ test('the search checks numeric literals before a Map binds a row or cell', () =
     }
   }
 });
+
+describe('numeric searches through a sorted copy', () => {
+  const engine = new ComputeEngine();
+  engine.jit = 'off';
+  const stats = readFileSync('test/epsil/applications/statistics.epsil', 'utf8');
+  const definitions = stats.match(
+    /^(?:avg\(|spearman\(|type alias testResult ).*$|^function (?:pearson|ranks|mannWhitney)\([^]*?^}/gm
+  )!;
+  const result = executeEpsil(engine, definitions.join('\n') + `
+function pooled(xs: list<real>, ys: list<real>) { ranks([...xs, ...ys]) }
+`);
+  engine.declare('data', 'list<real>');
+  engine.declare('other', 'list<real>');
+  engine.declare('target', 'real');
+
+  test('statistics ranks tied samples and correlates their ranks', () => {
+    expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const ranks = compile(engine.box(['ranks', 'data']), opts).run!;
+    expect(ranks({ data: [] })).toEqual([]);
+    expect(ranks({ data: [2, 1, 2] })).toEqual([2.5, 1, 2.5]);
+    expect(ranks({ data: [-0.5, 3, 0, -0.5] })).toEqual([1.5, 4, 3, 1.5]);
+    const args = { data: [2, 1, 2], other: [2, 1, 3] };
+    const spearman = compile(engine.box(['spearman', 'data', 'other']), opts);
+    expect(spearman.run!(args)).toBeCloseTo(Math.sqrt(3) / 2, 14);
+    const pooled = compile(engine.box(['pooled', 'data', 'other']), opts);
+    expect(pooled.run!(args)).toEqual([4, 1.5, 4, 4, 1.5, 6]);
+    // The tie correction also needs the canonical order of a real set.
+    expect(() => compile(engine.box(['mannWhitney', 'data', 'other']), opts))
+      .toThrow(/real set without a numeric Sort/);
+  });
+
+  test.each(['IndexOf', 'Count', 'Contains', 'Element'])('%s follows Sort', (op) => {
+    const xs = engine.box(['Sort', 'data']);
+    const t = engine.symbol('target');
+    const call = engine.function(op, op === 'Element' ? [t, xs] : [xs, t]);
+    const run = compile(call, opts).run!;
+    const data = [4, 1, 4, 2];
+    expect(run({ data, target: 4 })).toBe(
+      op === 'IndexOf' ? 3 : op === 'Count' ? 2 : true
+    );
+    expect(run({ data, target: 3 })).toBe(
+      op === 'IndexOf' || op === 'Count' ? 0 : false
+    );
+  });
+
+  test('every source of a mapped or pooled sample must preserve equality', () => {
+    const safe = engine.box(['ranks', ['List', 0.54, 0.54]]);
+    expect(compile(safe, opts).run!()).toEqual([1.5, 1.5]);
+    for (const xs of [
+      engine.box(['List', 0.54, close]),
+      engine.box(['List', ['Rational', 1, 3], 1 / 3]),
+    ]) {
+      const unsafe = engine.function('ranks', [xs]);
+      const data = engine.symbol('data');
+      for (const call of [
+        engine.function('List', [safe, unsafe]),
+        engine.function('List', [unsafe, safe]),
+        engine.function('pooled', [data, xs]),
+        engine.function('pooled', [xs, data]),
+      ])
+        expect(() => compile(call, opts)).toThrow(/exactly/);
+    }
+  });
+});
