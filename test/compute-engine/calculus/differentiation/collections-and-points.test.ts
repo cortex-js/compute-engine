@@ -657,3 +657,153 @@ describe('A variable passed to a broadcastable parameter (CE-3526)', () => {
     ).toEqual(['Add', ['Multiply', 2, 'u'], ['D', ['Mod', 'u', 2, 1], 'u']]);
   });
 });
+
+describe('The derivative of a point-typed symbol (CE-3848)', () => {
+  /**
+   * The canonical form makes a symbol body a function literal
+   * (`D(q, u)` is `D(Function(Block(q), u), u)`), and the type of the
+   * derivative is the result type of that literal: a point for a point. The
+   * type was `number`, so a function `p ↦ D(p, u)` with a point parameter
+   * had the result type `number`, which contradicted its value.
+   *
+   * A symbol declared `broadcastable<tuple<…>>` is a point or an array of
+   * points, and a formula does not read its value: the scalar `0` is a zero
+   * for neither, so the derivative stays unevaluated.
+   *
+   * Corpus: `b_umpLayer` of the Desmos document `art/ks9ty4ijnv` (Tycho)
+   * passes `\frac{d}{du}p` for a parameter `p` stated
+   * `broadcastable<tuple<number, number, number>>`.
+   */
+  const point = 'tuple<number, number, number>';
+  const broadcastPoint = `broadcastable<${point}>`;
+
+  test('a point symbol: the type and the value are a point', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    ce.declare('q', point);
+    const d = ce.box(['D', 'q', 'u']);
+    expect(d.type.toString()).toBe(point);
+    expect(d.evaluate().toString()).toBe('(0, 0, 0)');
+  });
+
+  test('a function of a point parameter has a point result', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    for (const decl of [point, broadcastPoint]) {
+      const f = ce.box([
+        'Function',
+        ['D', 'p', 'u'],
+        ['Typed', 'p', `'${decl}'`],
+      ] as never);
+      expect(f.type.toString()).toBe(`(p: ${decl}) -> ${point}`);
+      expect(
+        ce
+          .box(['Apply', f, ['Tuple', 1, 2, 3]])
+          .evaluate()
+          .toString()
+      ).toBe('(0, 0, 0)');
+    }
+    const g = ce.box([
+      'Function',
+      ['D', 'p', 'u'],
+      ['Typed', 'p', `'${broadcastPoint}'`],
+    ] as never);
+    expect(
+      ce
+        .box(['Apply', g, ['List', ['Tuple', 1, 2, 3], ['Tuple', 4, 5, 6]]])
+        .evaluate()
+        .toString()
+    ).toBe('[(0, 0, 0),(0, 0, 0)]');
+  });
+
+  test('a point alias: the type has no range, and keeps a name without one', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    ce.declareType('P', 'tuple<real<1..>, real<1..>>', { alias: true });
+    ce.declareType('V', 'tuple<real, real>', { alias: true });
+    ce.declare('q', 'P');
+    ce.declare('w', 'V');
+    const dq = ce.box(['D', 'q', 'u']);
+    expect(dq.type.toString()).toBe('tuple<real, real>');
+    expect(dq.evaluate().toString()).toBe('(0, 0)');
+    expect(ce.box(['D', 'w', 'u']).type.toString()).toBe('V');
+  });
+
+  test('an excluded value through an alias is removed from the type', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    ce.declareType('Scalar', 'real', { alias: true });
+    ce.declare('q', 'tuple<Scalar & !0, Scalar & !0>');
+    const d = ce.box(['D', 'q', 'u']);
+    expect(d.type.toString()).toBe('tuple<real, real>');
+    expect(d.evaluate().toString()).toBe('(0, 0)');
+  });
+
+  test('a broadcastable point symbol: the derivative declines', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    ce.declare('q', broadcastPoint);
+    const d = ce.box(['D', 'q', 'u']);
+    expect(d.type.toString()).toBe(broadcastPoint);
+    expect(d.evaluate().operator).toBe('D');
+  });
+
+  test('a function literal with an unknown result keeps the type number', () => {
+    // `\dot{x}` is `D((t) ↦ x, t)` with an undeclared `x`.
+    const ce = new ComputeEngine();
+    expect(ce.box(['D', 'x', 't']).type.toString()).toBe('number');
+  });
+});
+
+describe('The derivative of a symbol of numbers (CE-3848)', () => {
+  /**
+   * The derivative of a symbol whose type cannot hold a point is the scalar
+   * `0`, also for a list or a matrix of numbers, so its type is `number`.
+   * A symbol that can be a number or a point has no zero of one shape, and
+   * its derivative stays unevaluated.
+   */
+  test.each(['list<real>', 'vector<real^3>', 'matrix<real^(2x2)>'])(
+    '%s: the type and the value are a number',
+    (decl) => {
+      const ce = new ComputeEngine();
+      ce.declare('u', 'real');
+      ce.declare('q', decl);
+      const d = ce.box(['D', 'q', 'u']);
+      expect(d.type.toString()).toBe('number');
+      expect(d.evaluate().toString()).toBe('0');
+    }
+  );
+
+  test.each(['list', 'list<any>'])(
+    '%s: the type admits the scalar 0 that the derivative gives',
+    (decl) => {
+      const ce = new ComputeEngine();
+      ce.declare('u', 'real');
+      ce.declare('q', decl);
+      const d = ce.box(['D', 'q', 'u']);
+      expect(d.type.toString()).toBe(`${decl} | number`);
+      expect(d.evaluate().toString()).toBe('0');
+    }
+  );
+
+  test('a function literal of another variable has the shape of its body', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    const d = ce.box([
+      'D',
+      ['Function', ['List', 't', ['Square', 't']], 't'],
+      'u',
+    ]);
+    expect(d.type.toString()).toBe('vector<2>');
+    expect(d.evaluate().toString()).toBe('[0,0]');
+  });
+
+  test('a number or a point: the derivative declines', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'real');
+    ce.declare('q', 'real | tuple<real, real>');
+    const d = ce.box(['D', 'q', 'u']);
+    expect(d.type.toString()).toBe('real | tuple<real, real>');
+    expect(d.evaluate().operator).toBe('D');
+  });
+});

@@ -3802,7 +3802,8 @@ const filters = (
       s.i.args.some(
         (v) =>
           v !== count &&
-          (v === n || (typeof length === 'number' && constants.get(v) === length))
+          (v === n ||
+            (typeof length === 'number' && constants.get(v) === length))
       );
     if (
       !staticOnly &&

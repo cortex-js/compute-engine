@@ -7,6 +7,7 @@ import {
   type DocumentSyntax,
   type PreparedDocumentRevision,
 } from './prepare-document.js';
+import { reuseOf, type DocumentReuse } from './document-reuse.js';
 
 export type DocumentTypeEvidence = Pick<
   PreparedDocumentRevision,
@@ -89,10 +90,14 @@ export function prepareWithTypePolicy(
   rows: readonly DocumentSourceRow[],
   syntax: DocumentSyntax,
   writableNames: ReadonlySet<string> | undefined,
-  policy: DocumentTypePolicy
+  policy: DocumentTypePolicy,
+  previous?: DocumentReuse
 ): PreparedDocumentRevision {
+  // Each draft reuses the rows of the one before it that its contracts do
+  // not change.
   function prepare(
-    contracts: ReadonlyMap<string, DocumentRowTypeContract>
+    contracts: ReadonlyMap<string, DocumentRowTypeContract>,
+    before: DocumentReuse | undefined
   ): Draft {
     const validFormulaRows = new Set<string>();
     const typedRows = rows.map((row) => {
@@ -115,14 +120,15 @@ export function prepareWithTypePolicy(
         typedRows,
         syntax,
         writableNames,
-        validFormulaRows
+        validFormulaRows,
+        before
       ),
       validFormulaRows,
     };
   }
 
   let accepted = new Map<string, DocumentRowTypeContract>();
-  let current = prepare(accepted);
+  let current = prepare(accepted, previous);
   const attempted = new Map<string, DocumentRowTypeContract>();
 
   function tryProposals(proposals: readonly Proposal[]): void {
@@ -130,7 +136,7 @@ export function prepareWithTypePolicy(
     const contracts = new Map(accepted);
     for (const [id, proposed] of proposals)
       contracts.set(id, mergeContracts(accepted.get(id), proposed));
-    const trial = prepare(contracts);
+    const trial = prepare(contracts, reuseOf(current.revision));
     if (keepsValidRows(current, trial, proposals)) {
       const previous = current;
       current = trial;

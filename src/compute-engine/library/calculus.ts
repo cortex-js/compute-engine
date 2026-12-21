@@ -17,6 +17,7 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
   OperandDescriptor,
+  OperandStructure,
   PureEngineView,
   Scope,
   SymbolDefinitions,
@@ -28,7 +29,6 @@ import {
   functionResult,
   isPointElementType,
   stripMissingFromType,
-  stripNumericRanges,
 } from '../../common/type/utils.js';
 import {
   cannotHoldAList,
@@ -201,6 +201,8 @@ import {
   memoizedDerivativeResult,
   memoizedPartialDerivative,
   substituteParameters,
+  constantSymbolDerivativeType,
+  stripNumericRangesThroughAliases,
 } from '../symbolic/derivative.js';
 import {
   MAX_SIZE_EAGER_COLLECTION,
@@ -8803,11 +8805,30 @@ volumes
       signature: '(expression, variables:symbol*) -> expression',
       type: ([body], { engine }) => {
         if (!body) return undefined;
+        // The canonical form makes a symbol body a function literal of the
+        // variables (`D(q, u)` is `D(Function(Block(q), u), u)`). The type of
+        // the derivative of such a symbol follows the zero that its
+        // evaluation builds (`constantSymbolDerivativeType()`): a point for a
+        // point, `number` for a list of numbers, whose zero is the scalar `0`.
+        // Any other function literal is differentiated through its body, and
+        // the derivative has the shape of its result. Without this, the
+        // fallback below gave a point `q` the type `number`, while its value
+        // is `(0, 0, 0)` (CE-3848).
+        const literal = body.structureOf?.();
+        let bodyType = body.type;
+        if (literal?.kind === 'function-literal') {
+          const result = functionResult(body.type) ?? body.type;
+          bodyType = isSymbolBody(literal.body)
+            ? constantSymbolDerivativeType(result)
+            : result;
+        }
         // The derivative of a numeric expression is numeric — preserve the
         // numeric tier (e.g. `number` for `D(Sin(x),x)`), without the range
         // of the body: `Abs(x)` is `real<0..>`, and its derivative is `-1`
-        // for a negative `x`.
-        const t = stripNumericRanges(body.type);
+        // for a negative `x`. The ranges inside an alias are removed too: a
+        // point of an alias type `tuple<real<1..>, real<1..>>` has the
+        // derivative `(0, 0)`.
+        const t = stripNumericRangesThroughAliases(bodyType);
         if (isSubtype(t, 'number'))
           return BoxedType.forResult(t, engine._typeResolver);
         // A numeric TUPLE or COLLECTION body differentiates component-wise and
@@ -13175,4 +13196,19 @@ function readsNamesOfTwoBindings(
     return s;
   });
   return mixed;
+}
+
+/** Whether the body of a function literal, as a type handler sees it, is a
+ * symbol, alone or as the one statement of a `Block`: the form that the
+ * canonical handler of `D` gives a symbol (`D(q, u)` is
+ * `D(Function(Block(q), u), u)`). */
+function isSymbolBody(body: OperandStructure): boolean {
+  if (body.kind === 'symbol') return true;
+  if (
+    body.kind !== 'application' ||
+    body.head !== 'Block' ||
+    body.children.length !== 1
+  )
+    return false;
+  return body.children[0].structureOf?.()?.kind === 'symbol';
 }

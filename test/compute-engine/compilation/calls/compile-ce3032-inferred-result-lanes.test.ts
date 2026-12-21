@@ -356,18 +356,12 @@ describe('CE-3032: a union result of shapes at a list of points', () => {
       ['Typed', 'P', "'collection<any> | tuple'"],
     ])
   );
-  ce.assign(
-    'm',
-    ce.box([
-      'Function',
-      [
-        'Add',
-        'P',
-        ['Multiply', ['PointList', 1, ['Multiply', 0.3, 'n']], ['s', 'P']],
-      ],
-      'P',
-    ])
-  );
+  const step: Json = [
+    'Add',
+    'P',
+    ['Multiply', ['PointList', 1, ['Multiply', 0.3, 'n']], ['s', 'P']],
+  ];
+  ce.assign('m', ce.box(['Function', step, 'P']));
   ce.assign(
     'ps',
     ce.box(['Function', ['s', ['PointList', -6, ['Multiply', 'y', 'n']]], 'y'])
@@ -387,6 +381,28 @@ describe('CE-3032: a union result of shapes at a list of points', () => {
   test('a function that calls it, at a list of points', () => {
     const { compiled, expected } = compare(ce, 'pm', 'real', 2);
     expect(compiled).toEqual(expected);
+  });
+
+  test('the same function declared with the result the engine infers', () => {
+    // Tycho declares `m` again with its printed type. The element type of
+    // that result keeps the shaped arms beside `any`, so it states no shape
+    // and the body settles a list of points.
+    ce.declare(
+      'mt',
+      '(P: collection<any> | tuple) -> list<any | list<any | list<any> | tuple> | tuple>'
+    );
+    ce.assign('mt', ce.box(['Function', step, 'P']));
+    ce.assign(
+      'pmt',
+      ce.box([
+        'Function',
+        ['mt', ['PointList', -6, ['Multiply', 'y', 'n']]],
+        'y',
+      ])
+    );
+    const { compiled, expected } = compare(ce, 'pmt', 'real', 2);
+    expect(compiled).toEqual(expected);
+    expect(compiled).toEqual(compare(ce, 'pm', 'real', 2).compiled);
   });
 });
 

@@ -74,12 +74,17 @@ import {
   isPointElementType,
   resolveTypeAlias,
   stripMissingFromType,
+  stripNumericRanges,
   typeContainsMissing,
   unfoldAliasOnDescent,
 } from '../../common/type/utils.js';
 import { parseType } from '../../common/type/parse.js';
 import { isValidType } from '../../common/type/primitive.js';
-import { cannotHoldAList, isSubtype } from '../../common/type/subtype.js';
+import {
+  cannotHoldAList,
+  isSubtype,
+  widen,
+} from '../../common/type/subtype.js';
 import {
   boundVariableBindings,
   boundVariableNamesInOperand,
@@ -2877,8 +2882,13 @@ function withZeroOfShape(op: Expression, d: Expression, v: string): Expression {
  * A symbol whose type cannot hold a point (`typeMayHoldPoint()`: a number,
  * a list of numbers, a string) is not evaluated, and no zero is built for
  * it: `vector<real^30000>` gives the scalar `0`.
+ *
+ * `undefined`, and the derivative declines, when the type names a point
+ * but gives no zero of one shape (`typeNamesPoint()`):
+ * `broadcastable<tuple<real, real>>` is a point or an array of points, and
+ * the scalar `0` is a zero for neither.
  */
-function zeroOfConstantSymbol(expr: Expression): Expression {
+function zeroOfConstantSymbol(expr: Expression): Expression | undefined {
   const ce = expr.engine;
   if (!typeMayHoldPoint(expr.type.type)) return ce.Zero;
   // A symbol is always pure, but its stored value need not be (a `Block`
@@ -2888,7 +2898,98 @@ function zeroOfConstantSymbol(expr: Expression): Expression {
   const zero =
     (value?.isPure ? zeroOfConstantContainerValue(value) : undefined) ??
     zeroOfConstantValue(expr, true);
-  return zero !== undefined && containsTuple(zero) ? zero : ce.Zero;
+  if (zero !== undefined && containsTuple(zero)) return zero;
+  return typeNamesPoint(expr.type.type) ? undefined : ce.Zero;
+}
+
+/**
+ * The type `t` without the ranges of its numbers, also inside a transparent
+ * alias (`stripNumericRanges()` keeps a reference as it is): the derivative
+ * of a point of type `tuple<real<1..>, real<1..>>`, or of an alias of it, is
+ * `(0, 0)`, outside those ranges. An alias whose definition has no range is
+ * kept, so the type still prints its name. An alias met again inside itself
+ * gives `unknown`.
+ */
+export function stripNumericRangesThroughAliases(
+  t: Type,
+  seen: AliasDescent = undefined
+): Type {
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return 'unknown';
+  const r = unfolded.type;
+  const inner = (x: Type) => stripNumericRangesThroughAliases(x, unfolded.seen);
+  let stripped: Type;
+  if (typeof r === 'string') stripped = r;
+  else if (r.kind === 'union') {
+    const types = r.types.map(inner);
+    stripped = types.every((x, i) => x === r.types[i])
+      ? r
+      : stripNumericRanges({ ...r, types });
+  } else if (
+    r.kind === 'list' ||
+    r.kind === 'set' ||
+    r.kind === 'collection' ||
+    r.kind === 'indexed_collection' ||
+    r.kind === 'broadcastable'
+  ) {
+    const elements = inner(r.elements);
+    stripped = elements === r.elements ? r : { ...r, elements };
+  } else if (r.kind === 'tuple') {
+    const elements = r.elements.map((el) => {
+      const type = inner(el.type);
+      return type === el.type ? el : { ...el, type };
+    });
+    stripped = elements.every((el, i) => el === r.elements[i])
+      ? r
+      : { ...r, elements };
+  } else if (r.kind === 'intersection') {
+    // `stripNumericRanges()` keeps the first member that is a numeric tier,
+    // so a member that is an alias is unfolded first, also an alias without
+    // a range (`Scalar & !0` with `Scalar = real` gives `real`).
+    const types = r.types.map((m) => inner(resolveTypeAlias(m)));
+    stripped = stripNumericRanges(
+      types.every((x, i) => x === r.types[i]) ? r : { ...r, types }
+    );
+  } else stripped = stripNumericRanges(r);
+  return stripped === r ? t : stripped;
+}
+
+/**
+ * The type of the derivative of a symbol of type `t` that is not the
+ * variable, as `zeroOfConstantSymbol()` builds it: `number` for a type
+ * that cannot hold a point (the scalar `0`, also for a list of numbers),
+ * `t` for a type that names a point (its zero point, or an unevaluated
+ * derivative), and `number | t` for a type that can hold a point without
+ * naming one (`list<any>`: the scalar `0`, or a zero built from a value).
+ */
+export function constantSymbolDerivativeType(t: Type): Type {
+  if (!typeMayHoldPoint(t)) return 'number';
+  if (typeNamesPoint(t)) return t;
+  return widen('number', t);
+}
+
+/**
+ * Whether the type `t` names a point at some level: a tuple, or a union, a
+ * `broadcastable<T>` or a collection with a part that names one. `false`
+ * for `unknown` and `any`, which name no shape.
+ */
+function typeNamesPoint(t: Type, seen: AliasDescent = undefined): boolean {
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return false;
+  const r = unfolded.type;
+  if (typeof r === 'string') return r === 'tuple';
+  if (r.kind === 'tuple') return true;
+  if (r.kind === 'union')
+    return r.types.some((arm) => typeNamesPoint(arm, unfolded.seen));
+  if (
+    r.kind === 'broadcastable' ||
+    r.kind === 'list' ||
+    r.kind === 'set' ||
+    r.kind === 'collection' ||
+    r.kind === 'indexed_collection'
+  )
+    return typeNamesPoint(r.elements, unfolded.seen);
+  return false;
 }
 
 /**

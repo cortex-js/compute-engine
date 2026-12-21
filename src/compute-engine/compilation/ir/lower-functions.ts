@@ -19,7 +19,7 @@ import {
   solveArm,
 } from '../../boxed-expression/generic-instantiation.js';
 import { declaredHolds, listProves } from './declared-type.js';
-import { exactScale } from './lower-strings.js';
+import { exactScale, isText } from './lower-strings.js';
 import { variantType } from './lower-variants.js';
 import {
   isBoxedDictionaryField,
@@ -693,8 +693,15 @@ function openList(
   const point = pointLength(x);
   const d = t.dimensions ?? [-1];
   // A union (`number | list<number^2>`) declines: a declaration settles it.
-  if ((point === undefined && x !== 'any' && x !== 'unknown') || d.length !== 1)
-    return undefined;
+  // A union with an `any` arm states no more than `any`: the broadcast
+  // typing keeps the other arms beside it to record the structure of a
+  // ragged cell (`list<any | list<any> | tuple>`, the sum of a
+  // `collection<any>` and a list; CE-3032).
+  const open =
+    x === 'any' ||
+    x === 'unknown' ||
+    (typeof x === 'object' && x.kind === 'union' && x.types.includes('any'));
+  if ((point === undefined && !open) || d.length !== 1) return undefined;
   return { length: d[0] > 0 ? d[0] : undefined, point };
 }
 
@@ -4135,7 +4142,7 @@ export function functionLowering(
   };
 
   // A host call or a return can distinguish a character from a string.
-  // Only interpolation and keys of boxed dictionaries use just its text.
+  // Interpolation, text equality and boxed dictionary keys use just its text.
   const readsCharacterAsText = (body: Expression, name: string): boolean => {
     let read = false;
     const seen = new Set<Expression>();
@@ -4150,6 +4157,12 @@ export function functionLowering(
         read = true;
         if (!cx.isLibrary(x)) return false;
         if (x.operator === 'String') return true;
+        if (
+          (x.operator === 'Equal' || x.operator === 'NotEqual') &&
+          x.nops === 2 &&
+          isText(x.ops[1 - i])
+        )
+          return true;
         return (
           x.operator === 'At' &&
           i === 1 &&

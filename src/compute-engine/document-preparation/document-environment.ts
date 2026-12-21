@@ -9,6 +9,7 @@ import {
   type DocumentSyntax,
   type PreparedDocumentRevision,
 } from './prepare-document.js';
+import { reuseOf } from './document-reuse.js';
 import {
   prepareWithTypePolicy,
   type DocumentTypePolicy,
@@ -26,15 +27,31 @@ export interface DocumentEnvironment {
 }
 
 export interface DocumentImports {
-  /** Prepare an independent revision using these imports. If supplied, the
-   * type policy proposes additional row contracts from this preparation's
-   * evidence. The revision reports the accepted proposals in
-   * `promotedContracts`. */
+  /** Prepare a revision using these imports. If supplied, the type policy
+   * proposes additional row contracts from this preparation's evidence. The
+   * revision reports the accepted proposals in `promotedContracts`.
+   *
+   * With `previous`, an open revision prepared by these imports, a
+   * definition row is not checked again when its source (its LaTeX and its
+   * stated types) and its parse are unchanged and every row and name that it
+   * reads has the binding that it read in `previous`: it keeps its canonical
+   * body and its contract, and the two revisions share its binding. A row
+   * that reads a row checked again is checked again too. Nothing is reused
+   * when the data of `syntax` changed, and a writable row is never reused.
+   * Every row is still parsed, so the syntax callbacks can answer a row
+   * otherwise than they did for `previous`. With the engine configuration
+   * unchanged, the new revision gives the same results as one prepared
+   * without `previous`.
+   * `previous` must be open. Once the new revision is prepared, either
+   * revision can be disposed first. */
   prepare(
     rows: readonly DocumentSourceRow[],
     syntax: DocumentSyntax,
     writableNames?: ReadonlySet<string>,
-    options?: { readonly typePolicy?: DocumentTypePolicy }
+    options?: {
+      readonly typePolicy?: DocumentTypePolicy;
+      readonly previous?: PreparedDocumentRevision;
+    }
   ): PreparedDocumentRevision;
   /** Close this factory. Existing revisions retain their imports until disposed. */
   dispose(): void;
@@ -168,16 +185,31 @@ export function createDocumentEnvironment(
           const releaseImports = imports.retain();
           try {
             const policy = options?.typePolicy;
+            const previous =
+              options?.previous === undefined
+                ? undefined
+                : reuseOf(options.previous);
+            if (options?.previous !== undefined && previous === undefined)
+              throw new Error('Expected a prepared Document revision');
             const revision =
               policy === undefined
-                ? prepareDocument(ce, parent, rows, syntax, writableNames)
+                ? prepareDocument(
+                    ce,
+                    parent,
+                    rows,
+                    syntax,
+                    writableNames,
+                    undefined,
+                    previous
+                  )
                 : prepareWithTypePolicy(
                     ce,
                     parent,
                     rows,
                     syntax,
                     writableNames,
-                    policy
+                    policy,
+                    previous
                   );
             return {
               ...revision,

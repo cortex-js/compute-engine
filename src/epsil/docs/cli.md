@@ -327,7 +327,9 @@ style has no options:
   columns; a line longer than that remains only when nothing in it can break
   (a long string, a comment).
 - `^` and `..` are written tight (`x^2`, `1..10`); every other infix operator
-  has a space on each side (`1 / k`, `2 * x`). A type keeps its spelling
+  has a space on each side (`1 / k`, `2 * x`). A compound unit written tight
+  after a pipe stays tight, as in a quantity (`36 km/h |> m/s`). A type keeps
+  its spelling
   (`list<real>`). A type written on several lines is put on one line. A type
   declaration that does not fit has each field of its record type on a line,
   with no comma after the last field, or each variant of its sum type on a
@@ -447,6 +449,20 @@ type; `Range(a, b)` becomes `a..b` only when `a` and `b` are integers with
 `a ≤ b`, because with no step `Range(5, 1)` counts down and `5..1` is empty;
 `Length(xs)` stays when the program defines `length`. Each operand keeps its
 text, its comments and its LaTeX islands.
+
+A conversion to a unit that the call writes out becomes a pipe:
+`unitConvert(d, km)` becomes `d |> km`, and `unitConvert(v, "m/s")` becomes
+`v |> m/s`. The call stays when the pipe would not read the same unit: when a
+name of the unit is also a name of the library (`unitConvert(t, min)`,
+`unitConvert(f, N)`) or a name that the program defines around the call, when
+the unit is computed or has a number in it (`"1/s"`), and in a program that
+imports every name of a module. It also stays where the pipe would need
+parentheses (`unitConvert(d, km) + 1 km`). For a quantity the two forms give
+the same value. For a plain number the call stays unevaluated, and the pipe
+is the error `unitless-pipe`: the call stays when `epsil check` would report
+that error (`unitConvert(2, cm)`, a variable declared `real`). A value whose
+type the program does not declare, such as an untyped parameter, is taken to
+be a quantity.
 
 The MathJSON spelling is valid Epsil: `epsil fix` changes the style of a
 program, and `epsil check` does not report it. In VS Code, the light bulb on

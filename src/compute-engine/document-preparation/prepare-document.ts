@@ -9,6 +9,7 @@ import {
   unionEffectSets,
 } from '../../common/type/effects.js';
 import type {
+  BoxedDefinition,
   BoxedValueDefinition,
   Expression,
   FunctionInterface,
@@ -51,6 +52,21 @@ import {
 import { isLibraryOperator } from '../library-shadowing.js';
 import { signatureStringError } from '../function-utils.js';
 import { declaredBinderNamesOf } from '../boxed-expression/binding-sites.js';
+import { noteBorrowedBinding } from '../engine-inspectable-scope.js';
+import {
+  copySourceRow,
+  documentReuse,
+  headKey,
+  mentionedNames,
+  sameContext,
+  sameSourceRow,
+  scopeContext,
+  syntaxData,
+  type CallSiteEvidence,
+  type DocumentReuse,
+  type MentionedNames,
+  type ReusedDefinition,
+} from './document-reuse.js';
 
 type Head = { name: string; params: readonly string[] };
 type Role = 'function' | 'value';
@@ -79,8 +95,10 @@ export interface PreparedDocumentDefinition {
   /** The generated callable of a field row, with arguments in
    * `fieldParameters` order. CE gives each generated field binding a
    * distinct name within an engine. The callable belongs to the revision
-   * that prepared it. Treat its name as opaque and resolve it in that
-   * revision's scope while the revision is open. */
+   * that prepared it, and to each revision that reuses the row
+   * (`DocumentImports.prepare()` with `previous`). Treat its name as opaque
+   * and resolve it in the scope of a revision that holds it while that
+   * revision is open. */
   readonly fieldHelper?: string;
   /**
    * Advisory argument types of a function row, one entry per parameter: the
@@ -651,10 +669,6 @@ function hasOpenPart(t: Type): boolean {
   }
 }
 
-/** The argument types of the calls of each function, by position. `null`
- * marks a position, or a whole function, with no usable evidence. */
-type CallSiteEvidence = Map<string, (Type[] | null)[] | null>;
-
 function emptyCallSiteEvidence(
   arities: ReadonlyMap<string, number>
 ): CallSiteEvidence {
@@ -783,9 +797,20 @@ function readCallSites(
       if (params.some((name) => arities.has(name)))
         inner = new Set([...shadowed, ...params]);
     }
-    const slots = shadowed.has(expr.operator)
+    let slots = shadowed.has(expr.operator)
       ? undefined
       : evidence.get(expr.operator);
+    // `evidence` can start empty: the entry of a function is made at its
+    // first call.
+    const arity = arities.get(expr.operator);
+    if (
+      slots === undefined &&
+      arity !== undefined &&
+      !shadowed.has(expr.operator)
+    ) {
+      slots = Array.from({ length: arity }, () => []);
+      evidence.set(expr.operator, slots);
+    }
     if (slots === null) {
       // The function already has a call with no usable argument list.
     } else if (slots !== undefined) {
@@ -851,13 +876,22 @@ function nextFieldHelper(
   return name;
 }
 
+/**
+ * Prepare the rows `input` in a new scope under `parent`. With `previous`,
+ * the record of an earlier revision under the same `parent`
+ * (`document-reuse.ts`), every row is walked again, and a component whose
+ * rows, parses, references and scope bindings are those that it settled
+ * with in `previous` is not settled again: it keeps the canonical bodies and
+ * the bindings of `previous`, which the new scope then shares.
+ */
 export function prepareDocument(
   ce: IComputeEngine,
   parent: Scope,
   input: readonly DocumentSourceRow[],
   syntax: DocumentSyntax,
   writableNames?: ReadonlySet<string>,
-  validFormulaRows?: Set<string>
+  validFormulaRows?: Set<string>,
+  previous?: DocumentReuse
 ): PreparedDocumentRevision {
   const ids = new Set<string>();
   const rows: DraftRow[] = input.map((row) => {
@@ -1103,6 +1137,32 @@ export function prepareDocument(
           cursors.delete(row.id);
           rejectRow(row, typeError);
         }
+      }
+
+      // The rows of `previous` that this revision can reuse: the same row,
+      // head and source, not writable. Each is reused only if its component
+      // settles in the same context (`reuseComponent()`).
+      const reuseData = syntaxData(syntax);
+      const candidates = new Map<string, ReusedDefinition>();
+      if (previous !== undefined) {
+        if (previous.disposed)
+          throw new Error('The previous Document revision is disposed');
+        if (previous.parent !== parent)
+          throw new Error(
+            'The previous Document revision was prepared with other imports'
+          );
+        if (previous.syntaxData === reuseData)
+          for (const [name, { row, head }] of declarations) {
+            const kept = previous.definitions.get(name);
+            if (
+              kept !== undefined &&
+              kept.row.id === row.id &&
+              kept.head === headKey(row.role, head.params) &&
+              sameSourceRow(kept.row, row) &&
+              !writableSlots?.has(name)
+            )
+              candidates.set(name, kept);
+          }
       }
 
       function readRow(row: DraftRow, params: readonly string[] = []) {
@@ -1495,6 +1555,153 @@ export function prepareDocument(
         const bases = indexedBases.get(row.id);
         return bases === undefined ? refs : [...new Set([...refs, ...bases])];
       }
+      /** The names that the settle of the component `group` can read
+       * (`ReusedDefinition`): the names of the parses and the references of
+       * its rows. */
+      function componentNames(group: readonly string[]): MentionedNames {
+        const mentioned = {
+          names: new Set<string>(),
+          bases: new Set<string>(),
+        };
+        for (const name of group) {
+          const { row } = declarations.get(name)!;
+          mentionedNames(parsed.get(row.id), mentioned);
+          for (const ref of references.get(name)!) mentioned.names.add(ref);
+        }
+        return mentioned;
+      }
+      // What each component settled to and read, by row name, for the
+      // record of this revision.
+      const settled = new Map<
+        string,
+        Pick<ReusedDefinition, 'group' | 'context' | 'created'>
+      >();
+      // The rows whose component this revision reused.
+      const reusedRows = new Set<string>();
+      // The slots that the walk of each row put in the scope for its own
+      // subscripts.
+      const walkSlots = new Map<string, Map<string, BoxedDefinition>>();
+      /** Settle the component `group` with what `previous` settled it to,
+       * when each row is a candidate of the same component, with the same
+       * parse and references, and the scope holds the bindings that the
+       * component read then. A function row whose result was inferred reads
+       * the phase of this revision (`preparedCalls`), as a row that this
+       * revision prepares does. */
+      function reuseComponent(
+        group: readonly string[],
+        names: MentionedNames
+      ): ReusedDefinition | undefined {
+        const sorted = [...group].sort();
+        let first: ReusedDefinition | undefined;
+        for (const name of group) {
+          const kept = candidates.get(name);
+          if (kept === undefined) return undefined;
+          first ??= kept;
+          const { row } = declarations.get(name)!;
+          if (
+            kept.group.length !== sorted.length ||
+            kept.group.some((member, i) => member !== sorted[i]) ||
+            kept.parsed !== JSON.stringify(parsed.get(row.id)) ||
+            kept.references !== JSON.stringify(references.get(name))
+          )
+            return undefined;
+        }
+        if (
+          first === undefined ||
+          !sameContext(scope, first.context, names, group) ||
+          [...first.created.keys()].some((bound) => scope.bindings.has(bound))
+        )
+          return undefined;
+        for (const [bound, binding] of first.created) {
+          scope.bindings.set(bound, binding);
+          noteBorrowedBinding(scope, bound, true);
+          if ('value' in binding && preparedCalls.get(binding.value))
+            preparedCalls.set(binding.value, callPhase);
+        }
+        for (const name of group) {
+          const kept = candidates.get(name)!;
+          const { row } = declarations.get(name)!;
+          bodies.set(name, kept.body);
+          if (kept.error !== undefined) rowErrors.set(row.id, kept.error);
+          if (kept.field !== undefined) fields.set(name, kept.field);
+          if (kept.fieldBody !== undefined)
+            fieldBodies.set(name, kept.fieldBody);
+          reusedRows.add(name);
+        }
+        return first;
+      }
+      /** Run `f` and return the names of the bindings of the revision scope
+       * that it set or deleted, and whether one of them was bound before. The
+       * writes are logged on the binding map of the scope, which a settle
+       * writes through (`ce.declare()`, `ce.assign()`, `bindings.delete()`),
+       * so that no copy of the scope is made for each component. A settle
+       * changes no binding that it found in place: boxing writes no
+       * requirement on a definition that it did not make, and a free name of
+       * a row is not bound in the revision scope. */
+      function scopeWrites(f: () => void): {
+        written: Set<string>;
+        replaced: boolean;
+      } {
+        const bindings = scope.bindings as Map<string, BoxedDefinition>;
+        const written = new Set<string>();
+        let replaced = false;
+        const note = (name: string) => {
+          if (!written.has(name) && bindings.has(name)) replaced = true;
+          written.add(name);
+        };
+        const own = (key: 'set' | 'delete') =>
+          Object.prototype.hasOwnProperty.call(bindings, key);
+        const ownSet = own('set');
+        const ownDelete = own('delete');
+        const set = bindings.set;
+        const remove = bindings.delete;
+        bindings.set = (name, binding) => {
+          note(name);
+          return set.call(bindings, name, binding);
+        };
+        bindings.delete = (name) => {
+          note(name);
+          return remove.call(bindings, name);
+        };
+        try {
+          f();
+        } finally {
+          if (ownSet) bindings.set = set;
+          else delete (bindings as { set?: unknown }).set;
+          if (ownDelete) bindings.delete = remove;
+          else delete (bindings as { delete?: unknown }).delete;
+        }
+        return { written, replaced };
+      }
+      /** `settle`, which records what each component settled to and read,
+       * and first tries to reuse it (`reuseComponent()`). */
+      function withReuse(
+        settle: (group: readonly string[], cyclic: boolean) => void
+      ) {
+        return (group: readonly string[], cyclic: boolean) => {
+          const names = componentNames(group);
+          const kept = reuseComponent(group, names);
+          if (kept !== undefined) {
+            const entry = { ...kept, group: [...group].sort() };
+            for (const name of group) settled.set(name, entry);
+            return;
+          }
+          const context = scopeContext(scope, names);
+          const { written, replaced } = scopeWrites(() =>
+            settle(group, cyclic)
+          );
+          // A settle that changed a binding that it found is not reused: the
+          // reuse only adds bindings.
+          if (replaced) return;
+          const created = new Map<string, BoxedDefinition>();
+          for (const name of written) {
+            const binding = scope.bindings.get(name);
+            if (binding !== undefined) created.set(name, binding);
+          }
+          const entry = { group: [...group].sort(), context, created };
+          for (const name of group) settled.set(name, entry);
+        };
+      }
       const undecidedCalls = new Map<string, readonly string[]>();
       const graph = demandComponents(
         (name) => {
@@ -1542,14 +1749,26 @@ export function prepareDocument(
                 ce.lookupDefinition(reference) !== undefined
               )
                 continue;
-              installClosedType(reference, syntax.ownValueSubscripts, false);
+              // A candidate for reuse keeps the slot of `previous`: the
+              // settle of a row that reads it can then be reused.
+              const kept = candidates.get(name)?.slots.get(reference);
+              if (kept !== undefined) {
+                scope.bindings.set(reference, kept);
+                noteBorrowedBinding(scope, reference, true);
+              }
+              const slot =
+                kept ??
+                installClosedType(reference, syntax.ownValueSubscripts, false);
+              let slots = walkSlots.get(name);
+              if (slots === undefined) walkSlots.set(name, (slots = new Map()));
+              slots.set(reference, slot);
             }
           }
           const all = withIndexedBases(row, refs);
           references.set(name, all);
           return all.filter((ref) => declarations.has(ref));
         },
-        function settle(
+        withReuse(function settle(
           group: readonly string[],
           cyclic: boolean,
           guesses?: ReadonlyMap<string, Type>,
@@ -2142,7 +2361,7 @@ export function prepareDocument(
               preparedCalls.set(binding.value, callPhase);
             bodies.set(name, body);
           }
-        }
+        })
       );
       for (const name of declarations.keys()) graph.prepare(name);
       for (const row of rows) {
@@ -2178,16 +2397,22 @@ export function prepareDocument(
           .map(([name, { head }]) => [name, head.params.length])
       );
       const evidence = emptyCallSiteEvidence(arities);
-      readCallSites(
-        ce,
-        [...declarations]
-          .filter(
-            ([name, { row }]) => !rowErrors.has(row.id) && !fields.has(name)
-          )
-          .map(([name]) => bodies.get(name)!),
-        arities,
-        evidence
-      );
+      // The evidence of each body is read alone, so that a later revision
+      // that reuses the row reuses it too. It holds the functions that the
+      // body calls.
+      const bodyEvidence = new Map<string, CallSiteEvidence>();
+      for (const [name, { row }] of declarations) {
+        if (rowErrors.has(row.id) || fields.has(name)) continue;
+        let read = reusedRows.has(name)
+          ? candidates.get(name)!.evidence
+          : undefined;
+        if (read === undefined) {
+          read = new Map();
+          readCallSites(ce, [bodies.get(name)!], arities, read);
+        }
+        bodyEvidence.set(name, read);
+        mergeCallSiteEvidence(evidence, read);
+      }
       // A formula row that calls a function of the document is boxed only
       // to read the types of its arguments, in a scope of its own: a free
       // name, or a name that the row declares, is declared there, not in the
@@ -2250,7 +2475,7 @@ export function prepareDocument(
       // that reads an axis or a field value is open, and the others are read.
       for (const [name, body] of fieldBodies) {
         if (rowErrors.has(declarations.get(name)!.row.id)) continue;
-        const read = emptyCallSiteEvidence(arities);
+        const read: CallSiteEvidence = new Map();
         readCallSites(ce, [body], arities, read, isOpenArgument);
         mergeCallSiteEvidence(evidence, read);
       }
@@ -2274,7 +2499,7 @@ export function prepareDocument(
               validFormulaRows.add(row.id);
             if (!readsCallable) return;
             // A row adds its evidence only when its walk finishes.
-            const read = emptyCallSiteEvidence(arities);
+            const read: CallSiteEvidence = new Map();
             readCallSites(ce, [expr], arities, read, isOpenArgument);
             mergeCallSiteEvidence(evidence, read);
           });
@@ -2315,8 +2540,36 @@ export function prepareDocument(
       }
       checkDeadline(ce._deadlineFrame);
       sealPreparedNamespace(scope, isWritableRow);
+      // What a later revision can reuse: each row that is not writable.
+      const reusable = new Map<string, ReusedDefinition>();
+      for (const [name, { row, head }] of declarations) {
+        const entry = settled.get(name);
+        // A row writable here is settled as a slot, not as a field, and its
+        // binding takes writes: it is not reused, also when it has an error.
+        if (entry === undefined || writableSlots?.has(name)) continue;
+        reusable.set(name, {
+          ...entry,
+          row: copySourceRow(row),
+          head: headKey(row.role, head.params),
+          parsed: JSON.stringify(parsed.get(row.id)),
+          references: JSON.stringify(references.get(name)),
+          slots: walkSlots.get(name) ?? new Map(),
+          body: bodies.get(name)!,
+          error: rowErrors.get(row.id),
+          field: fields.get(name),
+          fieldBody: fieldBodies.get(name),
+          evidence: bodyEvidence.get(name),
+        });
+      }
+      const record: DocumentReuse = {
+        parent,
+        syntaxData: reuseData,
+        definitions: reusable,
+        disposed: false,
+      };
       let disposed = false;
       return {
+        [documentReuse]: record,
         scope,
         rawRows,
         rowReferences,
@@ -2386,6 +2639,8 @@ export function prepareDocument(
         dispose() {
           if (disposed) return;
           disposed = true;
+          record.disposed = true;
+          record.definitions.clear();
           rawRows.clear();
           rowReferences.clear();
           rowErrors.clear();

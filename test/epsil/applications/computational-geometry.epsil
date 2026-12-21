@@ -789,7 +789,7 @@ let plotArea = abs(
 // By hand: (0 + 120*80 + 150*100 - 20*80 - 0) / 2 = (9600 + 15000 - 1600) / 2
 // = 11500 m^2 = 1.15 ha.
 check("plot area", plotArea, 11500 m^2)
-check("plot hectares", unitConvert(plotArea, "ha"), 1.15 ha)
+check("plot hectares", plotArea |> ha, 1.15 ha)
 
 "{passed} passed, {length(failures)} failed"
 // ➔ "63 passed, 0 failed"

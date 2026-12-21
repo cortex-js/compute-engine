@@ -29,8 +29,12 @@ export function unitEnd(
     !unitName(first.text)
   )
     return i;
+  return unitFactorsEnd(tokens, i + 1);
+}
 
-  i++;
+/** The last token of the unit whose first name is `tokens[i]`: its integer
+ * power and the factors written tight after it (`m/s^2`, `J/(mol*K)`). */
+export function unitFactorsEnd(tokens: readonly Token[], i: number): number {
   for (;;) {
     i = integerPowerEnd(tokens, i);
     const op = tokens[i + 1];

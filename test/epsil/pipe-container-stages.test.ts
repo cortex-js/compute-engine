@@ -165,6 +165,20 @@ describe('Projections and typed stages', () => {
     expect(r.value.toString()).toContain('2 inches');
   });
 
+  test('the static check reads a unit stage as a unit, not as a function or a quotient', () => {
+    // The check typed `K` as a function in `|> K` and as a number in
+    // `|> K/W`, and reported the program.
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `let rs = [1 K/W, 1 K/W]
+let r = sum(rs) |> K/W
+function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
+[r, rise(10 J, 2 J/K)]`
+    );
+    expect(r.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+    expect(r.value.toString()).toBe('[2 K/W,5 K]');
+  });
+
   test('editor describes and completes units', () => {
     const ce = new ComputeEngine();
     const source = '2 feet |> inch';
