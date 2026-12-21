@@ -1,0 +1,144 @@
+// Angles and coordinate text
+//
+// A geographic position as a surveyor writes it: degrees, minutes and seconds
+// with a hemisphere letter (`48°51'24"N 2°21'07"E`), or decimal degrees.
+// This module reads and writes that text, brings a longitude and a bearing
+// into their usual intervals, and converts between degrees and radians.
+//
+// Positions are in decimal degrees: north and east are positive.
+
+/// A point on the Earth, in decimal degrees.
+export type GeoPoint = tuple<lat: real, lon: real>
+
+/// The radians of an angle in degrees, as a plain number: the trigonometric
+/// formulas of the other modules take radians.
+export function toRadians(d: real) -> real { N(d * Pi / 180) }
+
+/// The degrees of an angle in radians.
+export function toDegrees(r: real) -> real { N(r * 180 / Pi) }
+
+/// The angle of a quantity (`12 deg`, `30 arcmin`, `0.2 rad`) in degrees,
+/// as a plain number.
+export function angleDegrees(q) -> real { quantityMagnitude(q |> deg) }
+
+/// A longitude brought into (-180, 180].
+export function wrapLongitude(lon: real) -> real {
+  let w = lon - 360 * floor((lon + 180) / 360)
+  if w <= -180 { w + 360 } else { w }
+}
+
+/// A bearing brought into [0, 360).
+export function wrapBearing(b: real) -> real { b - 360 * floor(b / 360) }
+
+// ---------------------------------------------------------------------------
+// Reading a coordinate
+// ---------------------------------------------------------------------------
+
+// Degrees, then optional minutes and seconds, then an optional hemisphere.
+// The primes may be typed as ASCII quotes or as the Unicode primes.
+const dmsPattern = regExp(
+  #"^\s*(\d+(?:\.\d+)?)\s*°\s*(?:(\d+(?:\.\d+)?)\s*['′]\s*)?(?:(\d+(?:\.\d+)?)\s*["″]\s*)?([NSEW])?\s*$"#,
+)
+
+/// The value of a group of a match, or 0 when the group did not take part.
+function groupValue(g) -> real {
+  if isMissing(g) or g == "" { 0 } else { numberFrom(g) }
+}
+
+/// The decimal degrees of one coordinate written in degrees, minutes and
+/// seconds. South and west are negative. A text that is not a coordinate,
+/// minutes or seconds of 60 or more, or a latitude past a pole is an error
+/// value.
+export function parseDms(text: string) {
+  let m = stringMatch(text, dmsPattern)
+  // workaround (CE-3918): `is nothing`, not `m == nothing`: a match whose
+  // optional group did not take part holds `missing`, and its comparison
+  // with `nothing` stays undecided, so the `if` stays unevaluated.
+  if m is nothing {
+    RuntimeError("not-a-coordinate")
+  } else {
+    let g = m.groups
+    let (d, mi, s) = (numberFrom(g[1]), groupValue(g[2]), groupValue(g[3]))
+    let hemi = g[4]
+    let value = d + mi / 60 + s / 3600
+    if mi >= 60 or s >= 60 {
+      RuntimeError("minutes-or-seconds-out-of-range")
+    } else if (hemi == "N" or hemi == "S") and value > 90 {
+      RuntimeError("latitude-out-of-range")
+    } else if hemi == "S" or hemi == "W" {
+      -value
+    } else {
+      value
+    }
+  }
+}
+
+/// A position written as a latitude and a longitude, separated by a comma or
+/// by spaces: `48°51'24"N, 2°21'07"E`.
+export function parsePosition(text: string) {
+  let parts = stringSplit(text, regExp(#"\s*,\s*|\s+(?=\d)"#))
+  if length(parts) != 2 {
+    RuntimeError("not-a-position")
+  } else {
+    let lat = parseDms(parts[1])
+    let lon = parseDms(parts[2])
+    if lat is error {
+      lat
+    } else if lon is error {
+      lon
+    } else {
+      GeoPoint(lat, lon)
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Writing a coordinate
+// ---------------------------------------------------------------------------
+
+/// x written with exactly `decimals` digits after the point, as `%.nf`
+/// writes it in C and Python.
+export function fixed(x: real, decimals: integer) -> string {
+  let scale = 10^decimals
+  let units = round(abs(x) * scale)
+  let whole = integerString(floor(units / scale))
+  let sign = if x < 0 { "-" } else { "" }
+  if decimals == 0 {
+    "{sign}{whole}"
+  } else {
+    "{sign}{whole}.{integerString(units % scale, 10, decimals)}"
+  }
+}
+
+/// An angle in degrees, minutes and seconds, with `decimals` digits for the
+/// seconds. `hemispheres` holds the letter of the positive and the negative
+/// side ("NS" for a latitude, "EW" for a longitude): `48°51'24.00"N`. With
+/// no letters, a negative angle takes a minus sign.
+/// The seconds are rounded first, so 59.999... seconds carry into the
+/// minutes.
+export function formatDms(
+  value: real,
+  hemispheres: string = "",
+  decimals: integer = 2,
+) -> string {
+  let side = if hemispheres == "" {
+    if value < 0 { "-" } else { "" }
+  } else {
+    hemispheres[if value < 0 { 2 } else { 1 }]
+  }
+  let scale = 10^decimals
+  // The whole angle in units of the last digit of the seconds.
+  let units = round(abs(value) * 3600 * scale)
+  let d = floor(units / (3600 * scale))
+  let mi = floor((units - d * 3600 * scale) / (60 * scale))
+  let s = (units - (d * 3600 + mi * 60) * scale) / scale
+  let width = if decimals == 0 { 2 } else { 3 + decimals }
+  let secText = padStart(fixed(s, decimals), width, "0")
+  let text = "{d}°{integerString(mi, 10, 2)}'{secText}\""
+  if hemispheres == "" { "{side}{text}" } else { "{text}{side}" }
+}
+
+/// A position in degrees, minutes and seconds: `48°51'24"N 2°21'07"E`.
+export function formatPosition(p: GeoPoint, decimals: integer = 0) -> string {
+  "{formatDms(p.lat, "NS", decimals)} {formatDms(p.lon, "EW", decimals)}"
+}

@@ -1,0 +1,1224 @@
+// Error-Detecting and Error-Correcting Codes
+//
+// The coding library of a link layer or a storage format, and its self-test:
+// check digits (Luhn, ISBN-10, ISBN-13) and the errors they catch; a parity
+// bit and three CRCs (CRC-8, CRC-16/CCITT-FALSE, CRC-32), bit by bit and with
+// a table of 256 entries; linear block codes over GF(2) (repetition, single
+// parity check, Hamming(7,4) and the extended Hamming(8,4) code) with
+// generator and parity-check matrices, syndrome decoding and the minimum
+// distance, and a Gaussian elimination over GF(2) on rows packed in integers;
+// the field GF(2^8) with the polynomial 0x11D, its log and antilog tables and
+// polynomials over it; a Reed-Solomon code with 4 parity symbols (systematic
+// encoding, syndromes, Berlekamp-Massey, the Chien search and Forney's
+// formula); and a rate-1/2 convolutional code (generators 7 and 5 octal) with
+// a Viterbi decoder.
+//
+// Inspiration: the `reedsolo` Python package and the Wikiversity article
+// "Reed-Solomon codes for coders", the Rocksoft catalogue of CRC parameters,
+// MacWilliams and Sloane, "The Theory of Error-Correcting Codes", and Lin and
+// Costello, "Error Control Coding". Expected values come from Python 3
+// (`zlib.crc32`, `binascii.crc_hqx`, `numpy`, the `galois` and `reedsolo`
+// packages, and a small reference Viterbi decoder), from the published check
+// values of the CRCs, or from an exact identity (the syndrome of a codeword is
+// zero; every single error is corrected).
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helper makes it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Words, bits and bytes
+// ---------------------------------------------------------------------------
+
+// A byte string is a list of integers in 0..255; a bit vector is a list of 0
+// and 1, the most significant bit first.
+
+hexOfBytes(bs: list<integer>) =
+  stringJoin(map(b => integerString(b, 16, 2), bs))
+bytesOfHex(s: string) =
+  partition(characters(s), 2) |> map(p => numberFrom(stringJoin(p), 16), _)
+bitsOfBytes(bs: list<integer>) = flatten(map(b => integerDigits(b, 2, 8), bs))
+/// The number of 1 bits of a non-negative integer (its Hamming weight).
+weight(n: integer) = digitCount(n, 2, 1)
+
+check("hex of bytes", hexOfBytes(utf8("Hi!")), "486921")
+check("bytes of hex", stringFrom(bytesOfHex("436f646573"), "utf-8"), "Codes")
+check("bits of a byte", bitsOfBytes([0xa5]), [1, 0, 1, 0, 0, 1, 0, 1])
+check("weights", map(weight, [0, 1, 0b1011, 0xff, 0x8000_0001]), [
+  0, 1, 3, 8, 2,
+])
+
+// ---------------------------------------------------------------------------
+// 2. Check digits
+// ---------------------------------------------------------------------------
+
+/// The value of each character of a numeral; `X` is 10 (the ISBN-10 check).
+digitsOf(s: string) =
+  map(c => 10 if c == "X" else digitsFrom(c, 10), characters(s))
+
+/// The Luhn sum: from the right, every second digit is doubled, and 9 is
+/// taken from a double that has two digits.
+function luhnSum(ds: list<integer>) -> integer {
+  let n = length(ds)
+  let total = 0
+  for k in 1..n {
+    let d = ds[n + 1 - k]
+    if k % 2 == 0 { d = 2d - 9 if d > 4 else 2d }
+    total += d
+  }
+  total
+}
+luhnValid(s: string) = luhnSum(digitsOf(s)) % 10 == 0
+luhnCheckDigit(s: string) = (10 - luhnSum([...digitsOf(s), 0]) % 10) % 10
+
+/// ISBN-10: the digits weighted 10, 9, ..., 1 sum to a multiple of 11.
+isbn10Sum(ds: list<integer>) = sum([(11 - k) * ds[k] for k in 1..length(ds)])
+isbn10Valid(s: string) = length(s) == 10 and isbn10Sum(digitsOf(s)) % 11 == 0
+function isbn10CheckDigit(s: string) -> string {
+  let c = (11 - isbn10Sum(digitsOf(s)) % 11) % 11
+  "X" if c == 10 else integerString(c)
+}
+
+/// ISBN-13 (EAN-13): the digits weighted 1, 3, 1, 3, ... sum to a multiple
+/// of 10.
+isbn13Sum(ds: list<integer>) =
+  sum([ds[k] * (1 if k % 2 == 1 else 3) for k in 1..length(ds)])
+isbn13Valid(s: string) = isbn13Sum(digitsOf(s)) % 10 == 0
+isbn13CheckDigit(s: string) = (10 - isbn13Sum(digitsOf(s)) % 10) % 10
+
+// Luhn: the worked example of ISO/IEC 7812 (Wikipedia) and a test card number
+check("Luhn check digit", luhnCheckDigit("7992739871"), 3)
+check(
+  "Luhn validity",
+  map(luhnValid, ["79927398713", "79927398710", "4539148803436467"]),
+  [true, false, true],
+)
+// ISBN: "The C Programming Language" 0-306-40615-2 (Wikipedia, ISBN), and a
+// number whose check digit is X; Python reference for the others
+check(
+  "ISBN-10 check digits",
+  (isbn10CheckDigit("030640615"), isbn10CheckDigit("080442957")),
+  ("2", "X"),
+)
+check("ISBN-10 validity", map(isbn10Valid, ["0306406152", "080442957X"]), [
+  true, true,
+])
+check(
+  "ISBN-13 check digits",
+  (isbn13CheckDigit("978030640615"), isbn13CheckDigit("978186197271")),
+  (7, 2),
+)
+
+/// The words at Hamming distance 1 from `s` (one character replaced by
+/// another of `alphabet`), and the words with two adjacent characters
+/// exchanged.
+function singleErrors(s: string, alphabet: list<character>) -> list<string> {
+  let cs = characters(s)
+  let words = []
+  for i in 1..length(cs) {
+    for a in alphabet {
+      // X is a check symbol: it is valid in the last position only
+      if a != cs[i] and (a != "X" or i == length(cs)) {
+        words = [...words, stringJoin(replaceAt(cs, i, a))]
+      }
+    }
+  }
+  words
+}
+function transpositions(s: string) -> list<string> {
+  let cs = characters(s)
+  let words = []
+  for i in 1..(length(cs) - 1) {
+    if cs[i] != cs[i + 1] and (cs[i + 1] != "X" or i + 1 < length(cs)) {
+      let swapped = replaceAt(replaceAt(cs, i, cs[i + 1]), i + 1, cs[i])
+      words = [...words, stringJoin(swapped)]
+    }
+  }
+  words
+}
+const decimal = characters("0123456789")
+undetected(valid, words) = countIf(words, valid)
+
+// Python reference: the counts of corrupted words and how many still pass.
+// Each code catches every single error; ISBN-10 and Luhn catch every
+// transposition of these numbers, ISBN-13 misses one (5 and 0 in "...0615...").
+check(
+  "Luhn catches single errors and transpositions",
+  (
+    length(singleErrors("79927398713", decimal)),
+    undetected(luhnValid, singleErrors("79927398713", decimal)),
+    undetected(luhnValid, transpositions("79927398713")),
+  ),
+  (99, 0, 0),
+)
+check(
+  "ISBN-10 catches single errors and transpositions",
+  (
+    length(singleErrors("0306406152", characters("0123456789X"))),
+    undetected(
+      isbn10Valid,
+      singleErrors("0306406152", characters("0123456789X")),
+    ),
+    undetected(isbn10Valid, transpositions("0306406152")),
+  ),
+  (91, 0, 0),
+)
+check(
+  "ISBN-13 misses a transposition",
+  (
+    undetected(isbn13Valid, singleErrors("9780306406157", decimal)),
+    length(transpositions("9780306406157")),
+    undetected(isbn13Valid, transpositions("9780306406157")),
+  ),
+  (0, 12, 1),
+)
+// Luhn misses only the transposition of 09 and 90 (Python, all digit pairs)
+function luhnBlindPairs() -> list<tuple<integer, integer>> {
+  let pairs = []
+  for a in 0..9 {
+    for b in 0..9 {
+      let body = "{a}{b}0"
+      let word = "{body}{luhnCheckDigit(body)}"
+      if a != b
+          and luhnValid("{b}{a}0{luhnCheckDigit(body)}")
+          and luhnValid(word) {
+        pairs = [...pairs, (a, b)]
+      }
+    }
+  }
+  pairs
+}
+check("Luhn blind pairs", luhnBlindPairs(), [(0, 9), (9, 0)])
+
+// ---------------------------------------------------------------------------
+// 3. Parity and CRCs
+// ---------------------------------------------------------------------------
+
+/// Even parity: the bit that makes the number of 1 bits even.
+parityBit(n: integer) = weight(n) % 2
+
+// A parity bit detects an odd number of flipped bits and misses an even one
+const asciiK = 0x4b
+check(
+  "parity bit",
+  (
+    parityBit(asciiK),
+    parityBit(bitXor(asciiK, 0b100)),
+    parityBit(bitXor(asciiK, 0b1100)),
+  ),
+  (0, 1, 0),
+)
+
+/// A CRC that takes the bits of each byte from the most significant one
+/// (CRC-8 and CRC-16/CCITT-FALSE): the byte enters the top 8 bits of the
+/// register, then the register shifts 8 times and takes the polynomial each
+/// time a 1 bit leaves it.
+function crcMsb(
+  bytes: list<integer>,
+  width: integer,
+  poly: integer,
+  init: integer,
+) -> integer {
+  let top = bitShiftLeft(1, width - 1)
+  let mask = bitShiftLeft(1, width) - 1
+  let crc = init
+  for byte in bytes {
+    crc = bitXor(crc, bitShiftLeft(byte, width - 8))
+    for i in 1..8 {
+      let shifted = bitAnd(bitShiftLeft(crc, 1), mask)
+      crc = bitXor(shifted, poly) if bitAnd(crc, top) != 0 else shifted
+    }
+  }
+  crc
+}
+
+/// CRC-32 (IEEE 802.3) takes the bits from the least significant one, with
+/// the reflected polynomial 0xEDB88320, the initial value 0xFFFFFFFF and a
+/// final complement.
+function crc32Bitwise(bytes: list<integer>) -> integer {
+  let crc = 0xffff_ffff
+  for byte in bytes {
+    crc = bitXor(crc, byte)
+    for i in 1..8 {
+      crc = bitXor(bitShiftRight(crc, 1), 0xedb8_8320) if bitGet(crc, 0) == 1
+        else bitShiftRight(crc, 1)
+    }
+  }
+  bitXor(crc, 0xffff_ffff)
+}
+
+// The tables: entry n + 1 is the register after the 8 shifts of the byte n.
+const crc8Table = arrayFrom(repeat(0, 256), "integer<0..255>")
+const crc16Table = arrayFrom(repeat(0, 256), "integer<0..65535>")
+const crc32Table = arrayFrom(repeat(0, 256), "integer<0..4294967295>")
+for n in 0..255 {
+  crc8Table[n + 1] = crcMsb([n], 8, 0x07, 0)
+  crc16Table[n + 1] = crcMsb([n], 16, 0x1021, 0)
+  let c = n
+  for i in 1..8 {
+    c = bitXor(bitShiftRight(c, 1), 0xedb8_8320) if bitAnd(c, 1) == 1
+      else bitShiftRight(c, 1)
+  }
+  crc32Table[n + 1] = c
+}
+
+/// The same CRCs a byte at a time, with the tables.
+function crc8(bytes: list<integer>) -> integer {
+  let crc = 0
+  for byte in bytes { crc = crc8Table[bitXor(crc, byte) + 1] }
+  crc
+}
+function crc16(bytes: list<integer>) -> integer {
+  let crc = 0xffff
+  for byte in bytes {
+    let index = bitXor(bitShiftRight(crc, 8), byte)
+    crc = bitXor(bitAnd(bitShiftLeft(crc, 8), 0xffff), crc16Table[index + 1])
+  }
+  crc
+}
+function crc32(bytes: list<integer>) -> integer {
+  let crc = 0xffff_ffff
+  for byte in bytes {
+    let index = bitAnd(bitXor(crc, byte), 0xff)
+    crc = bitXor(bitShiftRight(crc, 8), crc32Table[index + 1])
+  }
+  bitXor(crc, 0xffff_ffff)
+}
+
+const checkString = utf8("123456789")
+const fox = utf8("The quick brown fox jumps over the lazy dog")
+
+// Rocksoft catalogue check values (CRC-8 0xF4, CRC-16/CCITT-FALSE 0x29B1,
+// CRC-32 0xCBF43926)
+check(
+  "CRC check values, bit by bit",
+  (
+    crcMsb(checkString, 8, 0x07, 0),
+    crcMsb(checkString, 16, 0x1021, 0xffff),
+    crc32Bitwise(checkString),
+  ),
+  (0xf4, 0x29b1, 0xcbf4_3926),
+)
+check(
+  "CRC check values, with tables",
+  (crc8(checkString), crc16(checkString), crc32(checkString)),
+  (0xf4, 0x29b1, 0xcbf4_3926),
+)
+// Python: the table entries 1, 128 and 255 of zlib's CRC-32 table, and the
+// CRC-16 and CRC-8 tables computed by the same shifts
+check(
+  "CRC tables",
+  (
+    crc32Table[2],
+    crc32Table[129],
+    crc32Table[256],
+    crc16Table[2],
+    crc16Table[256],
+    crc8Table[256],
+  ),
+  (0x7707_3096, 0xedb8_8320, 0x2d02_ef8d, 0x1021, 0x1ef0, 0xf3),
+)
+// Python: zlib.crc32, binascii.crc_hqx(s, 0xFFFF) and the reference CRC-8
+check(
+  "CRCs of the pangram, as hexadecimal text",
+  [
+    integerString(crc8(fox), 16, 2),
+    integerString(crc16(fox), 16, 4),
+    integerString(crc32(fox), 16, 8),
+  ],
+  ["c1", "8fdd", "414fa339"],
+)
+check(
+  "CRCs of binary bytes",
+  (
+    crc8([0x00, 0xff, 0x55, 0xaa]),
+    crc16([0x00, 0xff, 0x55, 0xaa]),
+    crc32([0x00, 0xff, 0x55, 0xaa]),
+  ),
+  (0x39, 0xae49, numberFrom("6e130816", 16)),
+)
+check(
+  "CRCs of the empty string",
+  (crc8([]), crc16([]), crc32([])),
+  (0, 0xffff, 0),
+)
+// Python: one flipped bit in "123456789" (0x35 becomes 0x25)
+let flipped = replaceAt(checkString, 5, bitXor(checkString[5], 0x10))
+check(
+  "CRC-32 of a corrupted message",
+  integerString(crc32(flipped), 16, 8),
+  "ab14aea4",
+)
+// Python: the CRC-32 of a message followed by its own CRC (little-endian) is
+// the constant residue 0x2144DF1C, whatever the message
+check(
+  "CRC-32 residue",
+  [
+    crc32([...m, ...reverse(integerDigits(crc32(m), 256, 4))])
+    for m in [checkString, fox]
+  ],
+  [0x2144_df1c, 0x2144_df1c],
+)
+// Exact identity: the bitwise and the table CRCs agree on every single byte
+check(
+  "bitwise and table CRCs agree",
+  all([
+    crc32Bitwise([b]) == crc32([b])
+      and crcMsb([b], 16, 0x1021, 0xffff) == crc16([b])
+    for b in 0..255
+  ]),
+  true,
+)
+
+// ---------------------------------------------------------------------------
+// 4. Linear algebra over GF(2)
+// ---------------------------------------------------------------------------
+
+// The library's matrix product is over the integers: a product taken modulo 2
+// is a product over GF(2). `matrixRank` and `kernel` work over the rationals,
+// so the rank and the null space over GF(2) are computed here, by a Gaussian
+// elimination on rows packed in integers (column 1 is the highest bit) where
+// adding two rows is one `bitXor`.
+
+/// The reduced row echelon form over GF(2), and the pivot columns.
+function gf2RowReduce(
+  a: list<list<integer>>,
+) -> tuple<list<list<integer>>, list<integer>> {
+  let (m, n) = (length(a), length(a[1]))
+  let rows = arrayFrom(map(row => fromDigits(row, 2), a), "integer")
+  let pivots = []
+  let top = 1
+  for j in 1..n {
+    let bit = n - j
+    let p = 0
+    if top <= m {
+      for i in top..m { if p == 0 and bitGet(rows[i], bit) == 1 { p = i } }
+    }
+    if p != 0 {
+      let t = rows[p]
+      rows[p] = rows[top]
+      rows[top] = t
+      for i in 1..m {
+        if i != top and bitGet(rows[i], bit) == 1 {
+          rows[i] = bitXor(rows[i], rows[top])
+        }
+      }
+      pivots = [...pivots, j]
+      top += 1
+    }
+  }
+  ([integerDigits(rows[i], 2, n) for i in 1..m], pivots)
+}
+gf2Rank(a: list<list<integer>>) = length(gf2RowReduce(a)[2])
+
+/// A basis of the null space over GF(2): one vector for each free column.
+function gf2NullSpace(a: list<list<integer>>) -> list<list<integer>> {
+  let (r, pivots) = gf2RowReduce(a)
+  let n = length(a[1])
+  let basis = []
+  for f in 1..n {
+    if f not in pivots {
+      let v = arrayFrom(repeat(0, n), "integer<0..1>")
+      v[f] = 1
+      for k in 1..length(pivots) { v[pivots[k]] = r[k][f] }
+      basis = [...basis, listFrom(v)]
+    }
+  }
+  basis
+}
+
+// galois (GF(2) matrix rank) and numpy: rank 2 over GF(2), 3 over the
+// rationals, because the rows add up to 2 (0, 0, 0) = 0 modulo 2
+const cyclic3 = [[1, 1, 0], [0, 1, 1], [1, 0, 1]]
+check(
+  "rank over GF(2) and over Q",
+  (gf2Rank(cyclic3), matrixRank(cyclic3)),
+  (2, 3),
+)
+check("GF(2) null space of the cycle", gf2NullSpace(cyclic3), [[1, 1, 1]])
+
+// ---------------------------------------------------------------------------
+// 5. Block codes: repetition, parity check, Hamming
+// ---------------------------------------------------------------------------
+
+/// The result of a decoder: the data of a word with no error, the data of a
+/// word that was corrected (with the number and the positions of the
+/// errors), or a word with errors that the code detects but cannot correct.
+// workaround (CE-3902): the natural layout starts each variant with `|` on
+// its own line; a `|` before the first variant is "Expected a type".
+type decoded = intact(data: list<integer>)
+  | corrected(data: list<integer>, count: integer, positions: list<integer>)
+  | failed(reason: string)
+
+function summary(d: decoded) -> string {
+  match d {
+    intact(_) => "intact"
+    corrected(_, n, ps) =>
+      "corrected {n} at {stringJoin(map(p => "{p}", ps), ",")}"
+    failed(reason) => "failed: {reason}"
+  }
+}
+function dataOf(d: decoded) -> list<integer> {
+  match d {
+    intact(x) => x
+    corrected(x, _, _) => x
+    failed(reason) => RuntimeError(ErrorCode("uncorrectable", reason))
+  }
+}
+
+/// The repetition code: each bit sent 3 times, decoded by majority.
+repetitionEncode(bits: list<integer>) = flatten(map(b => [b, b, b], bits))
+function repetitionDecode(word: list<integer>) -> decoded {
+  let groups = partition(word, 3)
+  let data = map(g => 1 if sum(g) >= 2 else 0, groups)
+  let fixedAt =
+    [k for k in 1..length(groups) if sum(groups[k]) == 1 or sum(groups[k]) == 2]
+  intact(data) if fixedAt == [] else corrected(data, length(fixedAt), fixedAt)
+}
+
+/// The single parity check code (n, n - 1): it detects one error.
+parityEncode(bits: list<integer>) = [...bits, sum(bits) % 2]
+function parityDecode(word: list<integer>) -> decoded {
+  if sum(word) % 2 == 0 {
+    intact(take(word, length(word) - 1))
+  } else {
+    failed("parity")
+  }
+}
+
+check("repetition encode", repetitionEncode([1, 0]), [1, 1, 1, 0, 0, 0])
+check(
+  "repetition decode",
+  map(summary, [
+    repetitionDecode([1, 1, 1, 0, 0, 0]),
+    repetitionDecode([1, 0, 1, 0, 1, 0]),
+  ]),
+  ["intact", "corrected 2 at 1,2"],
+)
+check("repetition data", dataOf(repetitionDecode([0, 1, 0, 1, 1, 0])), [0, 1])
+check(
+  "parity check code",
+  (
+    parityEncode([1, 0, 1, 1]),
+    summary(parityDecode([1, 0, 1, 1, 1])),
+    summary(parityDecode([1, 0, 1, 1, 0])),
+  ),
+  ([1, 0, 1, 1, 1], "intact", "failed: parity"),
+)
+
+// The Hamming(7,4) code in systematic form: G = [I | P], H = [P^T | I].
+const G74 = [
+  [1, 0, 0, 0, 1, 1, 0], [0, 1, 0, 0, 1, 0, 1], [0, 0, 1, 0, 0, 1, 1],
+  [0, 0, 0, 1, 1, 1, 1],
+]
+const H74 =
+  [[1, 1, 0, 1, 1, 0, 0], [1, 0, 1, 1, 0, 1, 0], [0, 1, 1, 1, 0, 0, 1]]
+
+encode(m: list<integer>, g: list<list<integer>>) = matrixMultiply(m, g) % 2
+syndrome(word: list<integer>, h: list<list<integer>>) =
+  matrixMultiply(h, word) % 2
+
+/// Syndrome decoding of a code that corrects one error: a zero syndrome is a
+/// codeword, a syndrome equal to column j of H is an error in bit j.
+function hammingDecode(
+  word: list<integer>,
+  h: list<list<integer>>,
+  k: integer,
+) -> decoded {
+  let s = syndrome(word, h)
+  if all(map(x => x == 0, s)) {
+    intact(take(word, k))
+  } else {
+    let j = indexOf(transpose(h), s)
+    if j == 0 or isMissing(j) {
+      failed("syndrome {fromDigits(s, 2)} is not a column of H")
+    } else {
+      let fixedWord = replaceAt(word, j, 1 - word[j])
+      corrected(take(fixedWord, k), 1, [j])
+    }
+  }
+}
+
+const messages4 = map(n => integerDigits(n, 2, 4), 0..15)
+const code74 = map(m => encode(m, G74), messages4)
+
+// numpy: G H^T = 0 modulo 2, and the codeword of 1011
+check(
+  "G H^T = 0 over GF(2)",
+  matrixMultiply(G74, transpose(H74)) % 2,
+  zeroMatrix(4, 3),
+)
+check("Hamming(7,4) encode", encode([1, 0, 1, 1], G74), [1, 0, 1, 1, 0, 1, 0])
+// galois: rank 4 and 3 over GF(2); the null space of G spans the rows of H
+check("ranks of G and H", (gf2Rank(G74), gf2Rank(H74)), (4, 3))
+check(
+  "null space of G is the row space of H",
+  (length(gf2NullSpace(G74)), gf2Rank([...H74, ...gf2NullSpace(G74)])),
+  (3, 3),
+)
+// Exact identity: the syndrome of every codeword is zero
+check(
+  "syndromes of codewords",
+  all([syndrome(c, H74) == [0, 0, 0] for c in code74]),
+  true,
+)
+
+/// The number of single-bit errors, over all the codewords, that the decoder
+/// corrects to the right data and position.
+// workaround (CE-3912): the natural case is
+// `corrected(data, 1, [p]) => if data == take(c, k) and p == j { fixedOk += 1 }`,
+// but `data == take(c, k)` on a list bound by the variant pattern is the
+// error "Expected `boolean`, got `list<boolean>`"; a guard on the case works.
+function singleErrorsCorrected(
+  codewords: list<list<integer>>,
+  h: list<list<integer>>,
+  k: integer,
+) -> integer {
+  let fixedOk = 0
+  for c in codewords {
+    for j in 1..length(c) {
+      let r = replaceAt(c, j, 1 - c[j])
+      match hammingDecode(r, h, k) {
+        corrected(data, 1, [p]) if data == take(c, k) and p == j => fixedOk += 1
+        _ => nothing
+      }
+    }
+  }
+  fixedOk
+}
+// Exact identity: every single-bit error in every codeword is corrected
+check(
+  "Hamming(7,4) corrects every single error",
+  singleErrorsCorrected(code74, H74, 4),
+  16 * 7,
+)
+
+/// The minimum distance: the least Hamming distance between two codewords,
+/// each packed in an integer so that the distance is the weight of an XOR.
+function minimumDistance(codewords: list<list<integer>>) -> integer {
+  let packed = map(c => fromDigits(c, 2), codewords)
+  let best = length(codewords[1])
+  for i in 1..length(packed) {
+    for j in (i + 1)..length(packed) {
+      best = min(best, weight(bitXor(packed[i], packed[j])))
+    }
+  }
+  best
+}
+/// The weight distribution: the number of codewords of each weight 0..n.
+weightDistribution(codewords: list<list<integer>>) =
+  map(w => countIf(codewords, c => sum(c) == w), 0..length(codewords[1]))
+
+// numpy: d = 3, weights 1, 7, 7, 1 at 0, 3, 4, 7; for a linear code the
+// minimum distance is the least weight of a codeword that is not zero
+check("Hamming(7,4) minimum distance", minimumDistance(code74), 3)
+check("Hamming(7,4) weight distribution", weightDistribution(code74), [
+  1, 0, 0, 7, 7, 0, 0, 1,
+])
+check(
+  "repetition and parity codes: distances 3 and 2",
+  (
+    minimumDistance(map(repetitionEncode, [[0], [1]])),
+    minimumDistance(map(n => parityEncode(integerDigits(n, 2, 3)), 0..7)),
+  ),
+  (3, 2),
+)
+
+// A two-bit error goes to the wrong codeword in Hamming(7,4): bits 1 and 2
+// give the syndrome of bit 3, a miscorrection the decoder cannot see
+let twoErrors =
+  replaceAt(replaceAt(code74[12], 1, 1 - code74[12][1]), 2, 1 - code74[12][2])
+check(
+  "Hamming(7,4) miscorrects a double error",
+  summary(hammingDecode(twoErrors, H74, 4)),
+  "corrected 1 at 3",
+)
+
+// The extended Hamming(8,4) code adds an overall parity bit: d = 4, so it
+// corrects one error and detects two.
+const G84 = map(row => [...row, sum(row) % 2], G74)
+const H84 = [[...row, 0] for row in H74] |> [..._, repeat(1, 8)]
+
+function extendedDecode(word: list<integer>) -> decoded {
+  let s = syndrome(word, H84)
+  let inner = take(s, 3)
+  let overall = s[4]
+  if s == [0, 0, 0, 0] {
+    intact(take(word, 4))
+  } else if overall == 1 {
+    // an odd number of errors: one, in the bit whose column is the syndrome
+    let j = indexOf(transpose(H84), s)
+    corrected(take(replaceAt(word, j, 1 - word[j]), 4), 1, [j])
+  } else {
+    failed("double error, syndrome {fromDigits(inner, 2)}")
+  }
+}
+
+const code84 = map(m => encode(m, G84), messages4)
+// numpy: the extended codeword of 1011, d = 4 and the weights 1, 14, 1
+check("Hamming(8,4) encode", encode([1, 0, 1, 1], G84), [
+  1, 0, 1, 1, 0, 1, 0, 0,
+])
+check(
+  "Hamming(8,4) distance and weights",
+  (minimumDistance(code84), weightDistribution(code84)),
+  (4, [1, 0, 0, 0, 14, 0, 0, 0, 1]),
+)
+check(
+  "Hamming(8,4) G H^T = 0",
+  matrixMultiply(G84, transpose(H84)) % 2,
+  zeroMatrix(4, 4),
+)
+
+/// Every single error is corrected and every double error is detected.
+function extendedSelfTest() -> tuple<integer, integer, integer> {
+  let (fixedOk, detected, wrong) = (0, 0, 0)
+  for c in code84 {
+    for i in 1..8 {
+      let r1 = replaceAt(c, i, 1 - c[i])
+      match extendedDecode(r1) {
+        corrected(data, 1, [p]) if data == take(c, 4) and p == i => fixedOk += 1
+        _ => wrong += 1
+      }
+      for j in (i + 1)..8 {
+        let r2 = replaceAt(r1, j, 1 - r1[j])
+        match extendedDecode(r2) {
+          failed(_) => detected += 1
+          _ => wrong += 1
+        }
+      }
+    }
+  }
+  (fixedOk, detected, wrong)
+}
+// Exact identity: 16 x 8 single errors, 16 x 28 double errors
+check(
+  "Hamming(8,4) corrects 1 and detects 2",
+  extendedSelfTest(),
+  (128, 448, 0),
+)
+
+// A decoder failure reaches the caller as an error value
+let doubleHit =
+  replaceAt(replaceAt(code84[6], 2, 1 - code84[6][2]), 7, 1 - code84[6][7])
+check(
+  "double error is an error value",
+  dataOf(extendedDecode(doubleHit)) is error,
+  true,
+)
+check(
+  "the caller handles it with if let",
+  if let d: !error = dataOf(extendedDecode(doubleHit)) {
+    d
+  } else {
+    "retransmit"
+  },
+  "retransmit",
+)
+
+// ---------------------------------------------------------------------------
+// 6. The field GF(2^8)
+// ---------------------------------------------------------------------------
+
+// GF(2^8) = GF(2)[x] / (x^8 + x^4 + x^3 + x^2 + 1), the field of QR codes and
+// of most Reed-Solomon codecs; 2 (the class of x) generates its
+// multiplicative group. Addition is `bitXor`. The antilog table has 510
+// entries, so that a sum of two logarithms needs no reduction modulo 255.
+
+const gfPoly = 0x11d
+const gfExp = arrayFrom(repeat(0, 510), "integer<0..255>")
+const gfLog = arrayFrom(repeat(0, 256), "integer<0..255>")
+let x = 1
+for i in 0..254 {
+  gfExp[i + 1] = x
+  gfExp[i + 256] = x
+  gfLog[x + 1] = i
+  x = bitShiftLeft(x, 1)
+  if x > 255 { x = bitXor(x, gfPoly) }
+}
+
+gfMul(a: integer, b: integer) =
+  0 if a == 0 or b == 0 else gfExp[gfLog[a + 1] + gfLog[b + 1] + 1]
+function gfDiv(a: integer, b: integer) -> integer {
+  if b == 0 {
+    RuntimeError("division-by-zero-in-GF(256)")
+  } else if a == 0 {
+    0
+  } else {
+    gfExp[gfLog[a + 1] + 255 - gfLog[b + 1] + 1]
+  }
+}
+gfInv(a: integer) = gfDiv(1, a)
+gfPow(a: integer, k: integer) =
+  (1 if k == 0 else 0) if a == 0 else gfExp[(gfLog[a + 1] * k) % 255 + 1]
+
+/// Carry-less multiplication reduced by the field polynomial, bit by bit:
+/// the definition that the tables shortcut.
+function gfMulSlow(a: integer, b: integer) -> integer {
+  let (p, u, v) = (0, a, b)
+  while v > 0 {
+    if bitAnd(v, 1) == 1 { p = bitXor(p, u) }
+    u = bitShiftLeft(u, 1)
+    if bitAnd(u, 0x100) != 0 { u = bitXor(u, gfPoly) }
+    v = bitShiftRight(v, 1)
+  }
+  p
+}
+
+// galois.GF(2**8, irreducible_poly=0x11D)
+check(
+  "GF(256) products",
+  [gfMul(0x53, 0xca), gfMul(2, 0x80), gfMul(0x57, 0x83), gfMul(0xff, 0xff)],
+  [0x8f, 0x1d, 0x31, 0xe2],
+)
+check("GF(256) inverses", map(gfInv, [1, 2, 0x53, 0x80, 0xff]), [
+  1, 0x8e, 0x8c, 0x1b, 0xfd,
+])
+check(
+  "GF(256) powers and logarithms",
+  (
+    gfPow(2, 8),
+    gfPow(2, 100),
+    gfPow(0x1d, 7),
+    gfLog[0x80 + 1],
+    gfLog[0xff + 1],
+  ),
+  (0x1d, 0x11, 0x5d, 7, 175),
+)
+// Exact identities: a a^-1 = 1, a^255 = 1, and the tables agree with the
+// bit-by-bit product
+check(
+  "a times its inverse",
+  all([gfMul(a, gfInv(a)) == 1 for a in 1..255]),
+  true,
+)
+check("a^255 = 1", all([gfPow(a, 255) == 1 for a in 1..255]), true)
+check(
+  "tables agree with carry-less products",
+  all([
+    gfMul(a, b) == gfMulSlow(a, b)
+    for a in [3, 0x1d, 0x80, 0xc4, 0xff], b in 0..255
+  ]),
+  true,
+)
+check(
+  "the antilog table is a permutation",
+  sort(listFrom(gfExp[1..255])) == 1..255,
+  true,
+)
+check(
+  "division by zero is an error value",
+  (gfDiv(7, 0) is error, gfDiv(gfMul(7, 9), 9)),
+  (true, 7),
+)
+
+// Polynomials over GF(2^8): lists of coefficients, the highest degree first
+// (the convention of reedsolo).
+
+polyScale(p: list<integer>, c: integer) = map(a => gfMul(a, c), p)
+function polyAdd(p: list<integer>, q: list<integer>) -> list<integer> {
+  let n = max(length(p), length(q))
+  bitXor(
+    [...repeat(0, n - length(p)), ...p],
+    [...repeat(0, n - length(q)), ...q],
+  )
+}
+function polyMul(p: list<integer>, q: list<integer>) -> list<integer> {
+  let r = arrayFrom(repeat(0, length(p) + length(q) - 1), "integer<0..255>")
+  for i in 1..length(p) {
+    for j in 1..length(q) {
+      r[i + j - 1] = bitXor(r[i + j - 1], gfMul(p[i], q[j]))
+    }
+  }
+  listFrom(r)
+}
+/// Horner's rule.
+polyEval(p: list<integer>, x: integer) =
+  fold((acc, c) => bitXor(gfMul(acc, x), c), 0, p)
+
+/// The quotient and the remainder of a polynomial division (synthetic
+/// division: the quotient replaces the leading coefficients in place).
+function polyDivmod(
+  dividend: list<integer>,
+  divisor: list<integer>,
+) -> tuple<list<integer>, list<integer>> {
+  let out = arrayFrom(dividend, "integer<0..255>")
+  let nq = length(dividend) - length(divisor) + 1
+  for i in 1..nq {
+    let coef = gfDiv(out[i], divisor[1])
+    out[i] = coef
+    if coef != 0 {
+      for j in 2..length(divisor) {
+        out[i + j - 1] = bitXor(out[i + j - 1], gfMul(divisor[j], coef))
+      }
+    }
+  }
+  (out[1..nq], out[(nq + 1)..length(dividend)])
+}
+
+// galois.Poly over GF(2^8)
+check("polynomial product", polyMul([1, 2, 3], [1, 0x10]), [1, 18, 35, 48])
+check("polynomial value", polyEval([1, 2, 3], 5), 24)
+check(
+  "polynomial division",
+  polyDivmod([0x12, 0x34, 0x56, 0x78, 0x9a], [1, 7, 0x22]),
+  ([18, 74, 227], [202, 112]),
+)
+// Exact identity: dividend = quotient * divisor + remainder
+let (q, r) = polyDivmod([0x12, 0x34, 0x56, 0x78, 0x9a], [5, 7, 0x22])
+check("division identity", polyAdd(polyMul(q, [5, 7, 0x22]), r), [
+  0x12, 0x34, 0x56, 0x78, 0x9a,
+])
+
+// ---------------------------------------------------------------------------
+// 7. Reed-Solomon
+// ---------------------------------------------------------------------------
+
+// A Reed-Solomon code over GF(2^8) with nsym parity symbols has the roots
+// 2^0, 2^1, ..., 2^(nsym - 1) (first consecutive root 0, as in reedsolo). A
+// codeword of n symbols has its symbol p (from 1) at the power x^(n - p). It
+// corrects t = nsym / 2 symbol errors; with nsym = 4, a word of 11 data bytes
+// becomes a shortened RS(15, 11) codeword.
+
+/// g(x) = (x - 1)(x - 2)(x - 2^2) ... (x - 2^(nsym - 1)).
+rsGenerator(nsym: integer) =
+  fold((g, i) => polyMul(g, [1, gfPow(2, i)]), [1], 0..(nsym - 1))
+
+/// Systematic encoding: the data, then the remainder of data x^nsym by g.
+function rsEncode(data: list<integer>, nsym: integer) -> list<integer> {
+  let (_, parity) = polyDivmod([...data, ...repeat(0, nsym)], rsGenerator(nsym))
+  [...data, ...parity]
+}
+
+/// The syndromes S_j = r(2^j), j = 0 .. nsym - 1.
+rsSyndromes(word: list<integer>, nsym: integer) =
+  map(j => polyEval(word, gfPow(2, j)), 0..(nsym - 1))
+
+/// Berlekamp-Massey: the shortest error locator Lambda(x) = prod (1 - X_k x)
+/// whose coefficients generate the syndromes (highest degree first).
+function berlekampMassey(synd: list<integer>) -> list<integer> {
+  let loc = [1]
+  let old = [1]
+  for i in 1..length(synd) {
+    // the discrepancy between S_(i-1) and the value the locator predicts
+    let delta = synd[i]
+    for j in 1..(length(loc) - 1) {
+      delta = bitXor(delta, gfMul(loc[length(loc) - j], synd[i - j]))
+    }
+    old = [...old, 0]
+    if delta != 0 {
+      if length(old) > length(loc) {
+        let next = polyScale(old, delta)
+        old = polyScale(loc, gfInv(delta))
+        loc = next
+      }
+      loc = polyAdd(loc, polyScale(old, delta))
+    }
+  }
+  dropWhile(loc, c => c == 0)
+}
+
+/// The Chien search: the positions p whose locator value X = 2^(n - p) makes
+/// Lambda(X^-1) zero.
+chienSearch(loc: list<integer>, n: integer) =
+  [p for p in 1..n if polyEval(loc, gfPow(2, 255 - (n - p))) == 0]
+
+/// Forney's formula with first root 0: the error value at the locator X is
+/// X Omega(X^-1) / Lambda'(X^-1), with Omega(x) = S(x) Lambda(x) mod x^nsym.
+function forney(
+  synd: list<integer>,
+  loc: list<integer>,
+  positions: list<integer>,
+  n: integer,
+) -> list<integer> {
+  let nsym = length(synd)
+  let product = polyMul(reverse(synd), loc)
+  let omega = drop(product, length(product) - nsym)
+  // the formal derivative: in characteristic 2 only the odd powers remain
+  let deg = length(loc) - 1
+  let dLoc = reverse([(loc[deg + 1 - i] if i % 2 == 1 else 0) for i in 1..deg])
+  map(
+    p => {
+      let X = gfPow(2, n - p)
+      let xInv = gfInv(X)
+      gfMul(X, gfDiv(polyEval(omega, xInv), polyEval(dLoc, xInv)))
+    },
+    positions,
+  )
+}
+
+function rsDecode(word: list<integer>, nsym: integer) -> decoded {
+  let k = length(word) - nsym
+  let synd = rsSyndromes(word, nsym)
+  if all(map(s => s == 0, synd)) {
+    intact(take(word, k))
+  } else {
+    let loc = berlekampMassey(synd)
+    let errs = length(loc) - 1
+    let positions = chienSearch(loc, length(word))
+    if 2 * errs > nsym {
+      failed("the locator has degree {errs}")
+    } else if length(positions) != errs {
+      failed("the locator has {length(positions)} roots for {errs} errors")
+    } else {
+      let magnitudes = forney(synd, loc, positions, length(word))
+      let fixedWord = arrayFrom(word, "integer<0..255>")
+      for e in 1..errs {
+        fixedWord[positions[e]] = bitXor(fixedWord[positions[e]], magnitudes[e])
+      }
+      let result = listFrom(fixedWord)
+      if all(map(s => s == 0, rsSyndromes(result, nsym))) {
+        corrected(take(result, k), errs, positions)
+      } else {
+        failed("the corrected word is not a codeword")
+      }
+    }
+  }
+}
+
+/// The data of a received word, or an error value when it is uncorrectable.
+rsData(word: list<integer>, nsym: integer) = dataOf(rsDecode(word, nsym))
+
+const hello = utf8("hello world")
+const rsWord = rsEncode(hello, 4)
+
+// reedsolo: rs_generator_poly(4) and RSCodec(4).encode(b"hello world")
+check("RS generator polynomial", rsGenerator(4), [1, 15, 54, 120, 64])
+check("RS codeword", hexOfBytes(rsWord), "68656c6c6f20776f726c64453c174e")
+check("RS syndromes of a codeword", rsSyndromes(rsWord, 4), [0, 0, 0, 0])
+check("RS intact word", summary(rsDecode(rsWord, 4)), "intact")
+
+// reedsolo: two errors (0x55 in byte 1, 0x0F in byte 14) give these syndromes
+// and the locator 38 x^2 + 17 x + 1
+let twoBad = replaceAt(
+  replaceAt(rsWord, 1, bitXor(rsWord[1], 0x55)),
+  14,
+  bitXor(rsWord[14], 0x0f),
+)
+check("RS syndromes of a corrupted word", rsSyndromes(twoBad, 4), [
+  90, 216, 151, 250,
+])
+check("Berlekamp-Massey locator", berlekampMassey(rsSyndromes(twoBad, 4)), [
+  38, 17, 1,
+])
+check("Chien search", chienSearch([38, 17, 1], 15), [1, 14])
+check(
+  "Forney error values",
+  forney(rsSyndromes(twoBad, 4), [38, 17, 1], [1, 14], 15),
+  [0x55, 0x0f],
+)
+check(
+  "RS corrects two errors",
+  summary(rsDecode(twoBad, 4)),
+  "corrected 2 at 1,14",
+)
+check("RS decoded text", stringFrom(rsData(twoBad, 4), "utf-8"), "hello world")
+// reedsolo: one erased byte (6 set to 0)
+check(
+  "RS corrects one error",
+  summary(rsDecode(replaceAt(rsWord, 6, 0), 4)),
+  "corrected 1 at 6",
+)
+
+// Exact identity: every single symbol error, at every position, is corrected
+// workaround (CE-3912): a guard on the case, as in `singleErrorsCorrected`.
+function rsSingleErrors(word: list<integer>, nsym: integer) -> integer {
+  let fixedOk = 0
+  for p in 1..length(word) {
+    let r = replaceAt(word, p, bitXor(word[p], 0xa7))
+    match rsDecode(r, nsym) {
+      corrected(data, 1, [q]) if data == take(word, length(word) - nsym) and q == p => fixedOk +=
+        1
+      _ => nothing
+    }
+  }
+  fixedOk
+}
+check("RS corrects every single symbol error", rsSingleErrors(rsWord, 4), 15)
+// Exact identity: a sample of the pairs of positions, with error values 1 and
+// 0xFF
+check(
+  "RS corrects pairs of symbol errors",
+  all([
+    rsData(
+      replaceAt(
+        replaceAt(rsWord, p, bitXor(rsWord[p], 1)),
+        p + d,
+        bitXor(rsWord[p + d], 0xff),
+      ),
+      4,
+    )
+      == hello
+    for p in 1..12, d in [1, 3]
+  ]),
+  true,
+)
+
+// reedsolo: three errors are beyond t = 2, and both decoders refuse them (the
+// first word has a locator of degree 2 with no root in the word, the second a
+// locator of degree 3)
+let threeBad = replaceAt(
+  replaceAt(
+    replaceAt(rsWord, 2, bitXor(rsWord[2], 1)),
+    7,
+    bitXor(rsWord[7], 2),
+  ),
+  11,
+  bitXor(rsWord[11], 3),
+)
+let threeBurst = replaceAt(
+  replaceAt(
+    replaceAt(rsWord, 3, bitXor(rsWord[3], 0xff)),
+    4,
+    bitXor(rsWord[4], 0xff),
+  ),
+  5,
+  bitXor(rsWord[5], 0xff),
+)
+check("RS three errors", rsDecode(threeBad, 4) is failed, true)
+check(
+  "RS three-byte burst",
+  summary(rsDecode(threeBurst, 4)),
+  "failed: the locator has degree 3",
+)
+
+/// A storage layer: each block is decoded, and an uncorrectable block is
+/// reported by number while the others are still read.
+function readBlocks(
+  blocks: list<list<integer>>
+) -> tuple<string, list<integer>> {
+  let pieces = []
+  let lost = []
+  for b in 1..length(blocks) {
+    if let data: !error = rsData(blocks[b], 4) {
+      pieces = [...pieces, stringFrom(data, "utf-8")]
+    } else {
+      pieces = [...pieces, "?"]
+      lost = [...lost, b]
+    }
+  }
+  (stringJoin(pieces), lost)
+}
+const blocks = map(s => rsEncode(utf8(s), 4), ["Reed", "-", "Solomon"])
+const damaged = [replaceAt(blocks[1], 2, 0), blocks[2], threeBurst, blocks[3]]
+check("blocks with one lost", readBlocks(damaged), ("Reed-?Solomon", [3]))
+
+// ---------------------------------------------------------------------------
+// 8. A convolutional code and the Viterbi decoder
+// ---------------------------------------------------------------------------
+
+// Rate 1/2, constraint length 3, generators 7 = 111 and 5 = 101 (octal). The
+// shift register holds the input bit and the two before it; the state is the
+// two previous bits, 0..3. Two zero bits flush the register at the end.
+
+const gens = [0b111, 0b101]
+
+/// The output bits for the input `b` in the state `s`, and the next state.
+function convStep(s: integer, b: integer) -> tuple<list<integer>, integer> {
+  let reg = bitOr(bitShiftLeft(b, 2), s)
+  (map(g => parityBit(bitAnd(reg, g)), gens), bitShiftRight(reg, 1))
+}
+
+function convEncode(bits: list<integer>) -> list<integer> {
+  let s = 0
+  let out = []
+  for b in [...bits, 0, 0] {
+    let (o, next) = convStep(s, b)
+    out = [...out, ...o]
+    s = next
+  }
+  out
+}
+
+/// Hard-decision Viterbi decoding: the path metrics are an array of 4 cells,
+/// and the trellis keeps, for each step and each state, the state it came
+/// from.
+function viterbi(received: list<integer>) -> tuple<list<integer>, integer> {
+  const far = 1_000_000
+  let steps = length(received) / 2
+  let metric = arrayFrom([0, far, far, far], "integer<0..1000000>")
+  let next = arrayFrom(repeat(far, 4), "integer<0..1000000>")
+  let from = [arrayFrom(repeat(0, 4), "integer<0..3>") for t in 1..steps]
+  for t in 1..steps {
+    let y = received[(2t - 1)..(2t)]
+    for st in 1..4 { next[st] = far }
+    for s in 0..3 {
+      if metric[s + 1] < far {
+        for b in 0..1 {
+          let (o, ns) = convStep(s, b)
+          let m = metric[s + 1] + weight(fromDigits(bitXor(o, y), 2))
+          if m < next[ns + 1] {
+            next[ns + 1] = m
+            from[t][ns + 1] = s
+          }
+        }
+      }
+    }
+    swap(metric, next)
+  }
+  // trace back from the zero state, where the flush bits end
+  let s = 0
+  let bits = []
+  for t in Range(steps, 1, -1) {
+    bits = [bitShiftRight(s, 1), ...bits]
+    s = from[t][s + 1]
+  }
+  (take(bits, steps - 2), metric[1])
+}
+
+const convMessage = [1, 0, 1, 1, 0, 0, 1, 0, 1, 1, 1, 0]
+const convWord = convEncode(convMessage)
+
+// Python reference encoder; d_free = 5, the weight of the response to one 1
+check("convolutional encoding", convWord, [
+  1, 1, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1,
+  0, 0,
+])
+check("free distance", sum(convEncode([1])), 5)
+check("Viterbi on a clean word", viterbi(convWord), (convMessage, 0))
+// Python reference Viterbi: one and two bit errors are corrected, with the
+// path metric equal to the number of errors
+let oneFlip = replaceAt(convWord, 4, 1 - convWord[4])
+let twoFlips = replaceAt(oneFlip, 18, 1 - oneFlip[18])
+check("Viterbi corrects one error", viterbi(oneFlip), (convMessage, 1))
+check("Viterbi corrects two errors", viterbi(twoFlips), (convMessage, 2))
+// Python: three errors in the first three bits give another message
+let threeFlips = bitXor(convWord, [1, 1, 1, ...repeat(0, 25)])
+check(
+  "Viterbi with three errors",
+  viterbi(threeFlips),
+  ([0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 1, 0], 2),
+)
+
+// A text message through the channel: "Hi" as 16 bits, two errors
+const hiBits = bitsOfBytes(utf8("Hi"))
+const hiWord = convEncode(hiBits)
+check(
+  "encoded Hi",
+  stringJoin(map(b => "{b}", hiWord)),
+  "001110111110110000110101001011111011",
+)
+let hiReceived =
+  replaceAt(replaceAt(hiWord, 6, 1 - hiWord[6]), 21, 1 - hiWord[21])
+let (hiBack, hiErrors) = viterbi(hiReceived)
+check(
+  "Viterbi recovers the text",
+  (
+    stringFrom(map(byte => fromDigits(byte, 2), partition(hiBack, 8)), "utf-8"),
+    hiErrors,
+  ),
+  ("Hi", 2),
+)
+
+if length(failures) > 0 { print("failures:", failures) }
+"{passed} passed, {length(failures)} failed"
+// ➔ "81 passed, 0 failed"

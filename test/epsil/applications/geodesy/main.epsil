@@ -1,0 +1,630 @@
+// Geodesy and map projections
+//
+// A small geodesy library, as the author of a mapping tool or a surveyor
+// would write it, in five files:
+//
+// - `angles.epsil`: degrees, minutes and seconds, read from and written to
+//   text; longitudes and bearings brought into their intervals;
+// - `ellipsoid.epsil`: WGS84, GRS80 and Clarke 1866, the radii of
+//   curvature, the meridian arc, geodetic and ECEF coordinates;
+// - `geodesic.epsil`: great circles and rhumb lines on a sphere, and
+//   Vincenty's direct and inverse formulas on the ellipsoid;
+// - `projections.epsil`: Mercator, Web Mercator and its tiles, transverse
+//   Mercator and UTM, Lambert conformal conic, polar stereographic (UPS);
+// - this file: the checks.
+//
+// Expected values come from a separate Python script: pyproj 3 (PROJ) for
+// the ECEF coordinates and the projections, geographiclib (Karney's
+// geodesics, exact to a few nanometers) for the ellipsoidal distances, the
+// meridian arc and the authalic radius, and plain formulas in numpy for the
+// sphere. Others are exact identities (a round trip returns the point) or
+// published values: the Flinders Peak to Buninyong line of Geoscience
+// Australia, used to test Vincenty's formulas since 1975.
+//
+// The interpreter computes with decimal numbers of 21 digits: Vincenty's
+// distances agree with Karney's to 20 micrometers, and a UTM round trip
+// returns the point to a few nanometers.
+
+from "./angles.epsil" import (
+  parseDms, parsePosition, formatDms, formatPosition, fixed, wrapLongitude,
+  wrapBearing, angleDegrees, toRadians,
+)
+from "./ellipsoid.epsil" import (
+  Ellipsoid, Ecef, wgs84, grs80, clarke1866, earthRadius, semiMinorAxis,
+  eccentricity2, secondEccentricity2, thirdFlattening, meridianRadius,
+  primeVerticalRadius, meridianArc, rectifyingRadius, authalicRadius, toEcef,
+  fromEcef, bowringLatitude,
+)
+// `GeoPoint` comes through `geodesic.epsil`, which exports it again.
+// workaround (CE-3914): each name is listed; `import all` does not hide the
+// library function `haversine` (a static error: "`Haversine` has signature
+// `(real) -> number`").
+from "./geodesic.epsil" import (
+  GeoPoint, haversine, initialBearing, finalBearing, destination, midpoint,
+  crossTrack, rhumbLine,
+)
+// Vincenty's `inverse` and `direct` are read through the namespace: the
+// bare `inverse` is the one of the projections.
+import "./geodesic.epsil" as geo
+from "./projections.epsil" import (
+  Projection, Projected, forward, inverse, scaleFactor, roundTrip, sphere,
+  Mercator, webMercator, tileOf, utmZone, utmProjection, toUtm, fromUtm,
+  formatUtm, parseUtm, LambertConic, ups,
+)
+
+let passed = 0
+let failures = []
+// `isTrue`: an undecided comparison is an error as the condition of an `if`,
+// so the helpers make it false.
+function check(name: string, actual, expected) scope console {
+  if isTrue(actual == expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
+  let err = max(...flatten([abs(N(actual) - N(expected))]))
+  if isTrue(err <= tol) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected, "error", err)
+  }
+}
+
+/// The magnitude of a length in meters.
+function meters(q) -> real { quantityMagnitude(q |> m) }
+
+/// The latitude and the longitude of a point, for `checkNear`.
+function coords(p: GeoPoint) -> list<real> { [p.lat, p.lon] }
+
+/// The distance on the ground between two points that are close together,
+/// in meters: how far a round trip moved a point.
+function drift(p: GeoPoint, q: GeoPoint) -> real { meters(haversine(p, q)) }
+
+let paris = parsePosition(#"48°51'24"N, 2°21'07"E"#)
+let london = parsePosition(#"51°30'26"N 0°07'39"W"#)
+let jfk = parsePosition(#"40°38'23"N 73°46'44"W"#)
+let lax = parsePosition(#"33°56'33"N 118°24'29"W"#)
+let sydney = parsePosition(#"33°52'04"S 151°12'36"E"#)
+
+// ---------------------------------------------------------------------------
+// 1. Angles and coordinate text
+// ---------------------------------------------------------------------------
+
+// Exact: 48 + 51/60 + 24/3600 = 14657/300.
+check("parse a latitude", parseDms(#"48°51'24"N"#), 14657 / 300)
+check("west is negative", parseDms(#"0°07'39"W"#), -51 / 400)
+check("a position", coords(paris), [14657 / 300, 8467 / 3600])
+check("Unicode primes", parseDms("2°21′07″E"), 8467 / 3600)
+check("decimal degrees", parseDms("12.5°S"), -12.5)
+checkNear(
+  "decimal seconds",
+  parseDms(#"37°57'03.72030"S"#),
+  -37.951033416666667,
+  1e-15,
+)
+check("past the pole", parseDms(#"91°00'00"N"#) is error, true)
+check("not a coordinate", parsePosition("Paris") is error, true)
+check("60 minutes", parseDms(#"10°60'00"E"#) is error, true)
+
+check("format a latitude", formatDms(paris.lat, "NS"), #"48°51'24.00"N"#)
+check("seconds carry", formatDms(10.999999999, "EW"), #"11°00'00.00"E"#)
+check(
+  "a position back to text",
+  formatPosition(paris),
+  #"48°51'24"N 2°21'07"E"#,
+)
+check("a west longitude", formatPosition(london), #"51°30'26"N 0°07'39"W"#)
+// The published coordinate of Flinders Peak, written back with its 5
+// decimals: the text is unchanged.
+let flindersLat = #"37°57'03.72030"S"#
+check("five decimals", formatDms(parseDms(flindersLat), "NS", 5), flindersLat)
+// Python: f"{x:.3f}"
+check(
+  "fixed decimals",
+  [
+    fixed(3.14159, 3),
+    fixed(-12.3456, 3),
+    fixed(1234567.891, 3),
+    fixed(2.5, 3),
+    fixed(-0.0004, 3),
+  ],
+  ["3.142", "-12.346", "1234567.891", "2.500", "-0.000"],
+)
+
+check(
+  "wrap longitudes",
+  [wrapLongitude(190), wrapLongitude(-180), wrapLongitude(540)],
+  [-170, 180, 180],
+)
+check(
+  "wrap bearings",
+  [wrapBearing(-30), wrapBearing(720), wrapBearing(359.5)],
+  [330, 0, 359.5],
+)
+
+// Angle quantities: the units of the library.
+checkNear(
+  "a sum of angle quantities",
+  angleDegrees(48 deg + 51 arcmin + 24 arcsec),
+  paris.lat,
+  1e-15,
+)
+check("the sine of an angle quantity", sin(30 deg), 1 / 2)
+checkNear(
+  "the cosine of a latitude",
+  cos(quantity(paris.lat, deg)),
+  cos(toRadians(paris.lat)),
+  1e-18,
+)
+checkNear(
+  "an arcsecond in radians",
+  quantityMagnitude(1 arcsec |> rad),
+  Pi / 648000,
+  1e-20,
+)
+check("a nautical mile", 1 nmi |> m, 1852 m)
+check("a thousand feet", 1000 ft |> m, 304.8 m)
+// A minute of arc of a great circle of the mean Earth is about one
+// nautical mile. numpy: 6371008.8 * pi / 10800
+checkNear(
+  "a minute of arc on the ground",
+  meters(earthRadius * quantityMagnitude(1 arcmin |> rad)),
+  1853.2513372255485,
+  1e-9,
+)
+
+// ---------------------------------------------------------------------------
+// 2. Ellipsoids
+// ---------------------------------------------------------------------------
+
+// Python: a (1 - f), f (2 - f), e² / (1 - e²), f / (2 - f) for WGS84
+checkNear("WGS84 b", semiMinorAxis(wgs84), 6356752.314245179, 1e-8)
+checkNear(
+  "WGS84 eccentricities and n",
+  [eccentricity2(wgs84), secondEccentricity2(wgs84), thirdFlattening(wgs84)],
+  [0.0066943799901413165, 0.006739496742276434, 0.0016792203863837047],
+  1e-17,
+)
+// Exact: 6378206.4 / 21622.6. Python's division of the doubles gives
+// 294.9786982138982, 11 digits: the difference of the axes cancels.
+checkNear(
+  "Clarke 1866 inverse flattening",
+  1 / clarke1866.f,
+  31891032 / 108113,
+  1e-15,
+)
+// WGS84 and GRS80 differ by a tenth of a millimeter in b.
+checkNear(
+  "WGS84 and GRS80",
+  semiMinorAxis(wgs84) - semiMinorAxis(grs80),
+  6356752.314245179 - 6356752.314140356,
+  1e-9,
+)
+// Python: a (1 - e²) / W³ and a / W at 45°
+checkNear(
+  "radii of curvature at 45°",
+  [meridianRadius(wgs84, 45), primeVerticalRadius(wgs84, 45)],
+  [6367381.81561955, 6388838.290121148],
+  1e-7,
+)
+// geographiclib: Geodesic.WGS84.Inverse(0, 0, lat, 0)["s12"]
+checkNear(
+  "meridian arc to 45°",
+  meridianArc(wgs84, 45),
+  4984944.377977744,
+  1e-6,
+)
+checkNear(
+  "meridian arc to Paris",
+  meridianArc(wgs84, paris.lat),
+  5413687.768869486,
+  1e-6,
+)
+checkNear("quarter meridian", meridianArc(wgs84, 90), 10001965.729312724, 1e-6)
+check(
+  "the rectifying radius gives the meridian",
+  isTrue(abs(rectifyingRadius(wgs84) * Pi / 2 - meridianArc(wgs84, 90)) < 1e-9),
+  true,
+)
+// geographiclib: sqrt(c2), the radius of the sphere of the same area
+checkNear("authalic radius", authalicRadius(wgs84), 6371007.180918474, 1e-6)
+
+// pyproj: Transformer EPSG:4979 -> EPSG:4978
+let parisEcef = toEcef(wgs84, paris, 35)
+checkNear(
+  "Paris in ECEF",
+  [parisEcef.x, parisEcef.y, parisEcef.z],
+  [4200932.995576279, 172541.75492979574, 4780112.577151273],
+  1e-6,
+)
+let sydneyEcef = toEcef(wgs84, sydney, -10)
+checkNear(
+  "Sydney in ECEF",
+  [sydneyEcef.x, sydneyEcef.y, sydneyEcef.z],
+  [-4646130.565301535, 2553176.012227765, -3534272.6692860746],
+  1e-6,
+)
+let back = fromEcef(wgs84, parisEcef)
+checkNear("ECEF back to Paris", coords(back.point), coords(paris), 1e-13)
+checkNear("ECEF back to the height", back.height, 35, 1e-9)
+check("the iteration is short", back.steps <= 5, true)
+checkNear(
+  "Bowring's latitude",
+  bowringLatitude(wgs84, sydneyEcef),
+  sydney.lat,
+  1e-12,
+)
+// At the pole, x = y = 0 and z = b + h.
+let pole = fromEcef(wgs84, Ecef(0, 0, semiMinorAxis(wgs84) + 100))
+checkNear("the north pole", [pole.point.lat, pole.height], [90, 100], 1e-12)
+
+// ---------------------------------------------------------------------------
+// 3. On the sphere
+// ---------------------------------------------------------------------------
+
+// numpy: the haversine formula with R = 6371008.8 m
+checkNear(
+  "Paris to London",
+  meters(haversine(paris, london)),
+  343513.01951908483,
+  1e-6,
+)
+checkNear(
+  "JFK to LAX in km",
+  quantityMagnitude(haversine(jfk, lax) |> km),
+  3974.2087057474763,
+  1e-9,
+)
+checkNear(
+  "JFK to LAX in nmi",
+  quantityMagnitude(haversine(jfk, lax) |> nmi),
+  2145.9010290213155,
+  1e-9,
+)
+checkNear(
+  "Paris to London in miles",
+  quantityMagnitude(haversine(paris, london) |> mi),
+  213.4490944876203,
+  1e-9,
+)
+checkNear(
+  "bearings Paris to London",
+  [initialBearing(paris, london), finalBearing(paris, london)],
+  [330.0241813730478, 328.11913393029033],
+  1e-10,
+)
+let there = destination(paris, 45, 100 km)
+checkNear(
+  "100 km north-east of Paris",
+  coords(there),
+  [49.48847789548678, 3.330884444614071],
+  1e-12,
+)
+checkNear("and back", meters(haversine(paris, there)), 100000, 1e-6)
+checkNear(
+  "the bearing of the way there",
+  initialBearing(paris, there),
+  45,
+  1e-10,
+)
+checkNear(
+  "midpoint of JFK and LAX",
+  coords(midpoint(jfk, lax)),
+  [39.45642229654146, -97.1411945577327],
+  1e-12,
+)
+// numpy: asin(n . v) R, with n the pole of the great circle Paris-JFK
+checkNear(
+  "London off the Paris-JFK track",
+  meters(crossTrack(london, paris, jfk)),
+  213465.6630870318,
+  1e-6,
+)
+let rhumb = rhumbLine(jfk, lax)
+checkNear(
+  "rhumb line JFK to LAX",
+  [meters(rhumb.distance), rhumb.bearing],
+  [4012883.3435245543, 259.30523541861385],
+  1e-6,
+)
+check("the rhumb line is longer", rhumb.distance > haversine(jfk, lax), true)
+checkNear(
+  "rhumb line along the equator",
+  meters(rhumbLine(GeoPoint(0, 0), GeoPoint(0, 1)).distance),
+  meters(earthRadius) * Pi / 180,
+  1e-6,
+)
+
+// ---------------------------------------------------------------------------
+// 4. On the ellipsoid: Vincenty
+// ---------------------------------------------------------------------------
+
+// Flinders Peak to Buninyong on GRS80, Geoscience Australia's test line;
+// it publishes 54972.271 m and 306°52'05.37". geographiclib gives the
+// digits below.
+let flinders = GeoPoint(parseDms(flindersLat), parseDms(#"144°25'29.52440"E"#))
+let buninyong = parsePosition(#"37°39'10.15610"S 143°55'35.38390"E"#)
+let line = geo::inverse(grs80, flinders, buninyong)
+checkNear("Flinders to Buninyong", line.distance, 54972.2711391281, 1e-4)
+check("published distance", fixed(line.distance, 3), "54972.271")
+check("published azimuth", formatDms(line.azimuth1), #"306°52'05.37""#)
+checkNear(
+  "azimuths at both ends",
+  [line.azimuth1, line.azimuth2],
+  [306.8681592023125, 307.1736306284541],
+  1e-9,
+)
+let ahead = geo::direct(grs80, flinders, line.azimuth1, line.distance)
+check(
+  "the direct problem undoes the inverse",
+  drift(ahead.point, buninyong) < 1e-4,
+  true,
+)
+// geographiclib: Direct with the published azimuth and distance
+let published = geo::direct(
+  grs80,
+  flinders,
+  angleDegrees(306 deg + 52 arcmin + 5.37 arcsec),
+  54972.271,
+)
+checkNear(
+  "direct with the published values",
+  [...coords(published.point), published.azimuth2],
+  [-37.65282114563173, 143.9264955233253, 307.1736297622271],
+  1e-10,
+)
+let atlantic = geo::inverse(wgs84, paris, jfk)
+checkNear("Paris to JFK on WGS84", atlantic.distance, 5842233.175504635, 1e-4)
+checkNear(
+  "its azimuths",
+  [atlantic.azimuth1, atlantic.azimuth2],
+  [291.6233167793894, 233.74879149901778],
+  1e-9,
+)
+// On the equator the geodesic is the equator: a quarter of it is pi a / 2.
+checkNear(
+  "a quarter of the equator",
+  geo::inverse(wgs84, GeoPoint(0, 0), GeoPoint(0, 90)).distance,
+  wgs84.a * Pi / 2,
+  1e-4,
+)
+check("one point", geo::inverse(wgs84, paris, paris).distance, 0)
+// Nearly antipodal points: the iteration does not converge (Karney's
+// method gives 19944127.42 m). The caller falls back on the sphere.
+let far = GeoPoint(0.5, 179.7)
+check("near antipodes", geo::inverse(wgs84, GeoPoint(0, 0), far) is error, true)
+let fallback = if let r: !error = geo::inverse(wgs84, GeoPoint(0, 0), far) {
+  r.distance
+} else { meters(haversine(GeoPoint(0, 0), far)) }
+checkNear(
+  "falls back on the sphere",
+  fallback,
+  meters(haversine(GeoPoint(0, 0), far)),
+  1e-9,
+)
+
+// A table of distances from Paris, as a report prints it.
+// geographiclib, formatted by Python: f"{name:<10}{s/1000:>12.3f} km{azi:>8.1f}°"
+let rows = [
+  do {
+    let r = geo::inverse(wgs84, paris, p)
+    "{padEnd(name, 10)}{padStart(fixed(r.distance / 1000, 3), 12)} km{padStart(fixed(r.azimuth1, 1), 8)}°"
+  }
+  for (name, p) in [("London", london), ("New York", jfk), ("Sydney", sydney)]
+]
+check("a table of distances", rows, [
+  "London         343.880 km   330.0°", "New York      5842.233 km   291.6°",
+  "Sydney       16957.513 km    68.2°",
+])
+
+// ---------------------------------------------------------------------------
+// 5. Projections
+// ---------------------------------------------------------------------------
+
+// pyproj: EPSG:3395 (Mercator on WGS84) and +proj=merc +R=6371008.8
+let mercator = Mercator(wgs84, 0)
+let xy = forward(mercator, paris)
+checkNear(
+  "Mercator",
+  [xy.x, xy.y],
+  [261817.25792962426, 6218380.680165576],
+  1e-6,
+)
+checkNear("Mercator back", coords(inverse(mercator, xy)), coords(paris), 1e-12)
+// pyproj get_factors, a numerical derivative: its last digits are noise.
+checkNear(
+  "Mercator scale",
+  scaleFactor(mercator, paris),
+  1.5169960993373104,
+  1e-9,
+)
+let onSphere = forward(Mercator(sphere(meters(earthRadius)), 0), paris)
+checkNear(
+  "spherical Mercator",
+  [onSphere.x, onSphere.y],
+  [261524.65120481196, 6243589.99151914],
+  1e-6,
+)
+
+// pyproj: EPSG:3857; the tiles from the slippy-map formula of OpenStreetMap
+let web = forward(webMercator, paris)
+checkNear(
+  "Web Mercator",
+  [web.x, web.y],
+  [261817.25792962426, 6250575.629049188],
+  1e-6,
+)
+check(
+  "tiles at zoom 10 and 15",
+  [tileOf(web, 10), tileOf(web, 15)],
+  [(518, 352), (16598, 11273)],
+)
+
+// pyproj: EPSG:326zz and EPSG:327zz
+let parisUtm = toUtm(paris)
+check("Paris is in 31U", (parisUtm.zone, parisUtm.band), (31, "U"))
+checkNear(
+  "Paris in UTM",
+  [parisUtm.easting, parisUtm.northing],
+  [452463.8504067778, 5411724.747280808],
+  1e-6,
+)
+check("UTM as text", formatUtm(parisUtm), "31U 452464 5411725")
+// A round trip of UTM to a millimeter; it gives a few nanometers.
+check("UTM back to Paris", drift(fromUtm(parisUtm), paris) < 1e-3, true)
+let read = parseUtm("31U 452464 5411725")
+check("UTM read from text", drift(fromUtm(read), paris) < 1, true)
+check("not UTM", parseUtm("31I 452464 5411725") is error, true)
+let sydneyUtm = toUtm(sydney)
+check("Sydney is in 56H", formatUtm(sydneyUtm), "56H 334431 6251063")
+checkNear(
+  "Sydney in UTM",
+  [sydneyUtm.easting, sydneyUtm.northing],
+  [334431.41411596036, 6251062.83406695],
+  1e-6,
+)
+check("Sydney back", drift(fromUtm(sydneyUtm), sydney) < 1e-3, true)
+// Bergen is in zone 31 by its longitude, and in the widened zone 32V.
+check(
+  "Bergen is in 32V",
+  formatUtm(toUtm(GeoPoint(60.39, 5.32))),
+  "32V 297230 6700510",
+)
+check(
+  "Svalbard",
+  [
+    utmZone(GeoPoint(78, 8)),
+    utmZone(GeoPoint(78, 10)),
+    utmZone(GeoPoint(78, 22)),
+  ],
+  [31, 33, 35],
+)
+
+// Far from the central meridian the Krüger series still holds a
+// millimeter. pyproj: EPSG:32631 at (10°N, 12°E), 9° off the meridian
+let tm31 = utmProjection(31, true)
+let east = forward(tm31, GeoPoint(10.0, 12.0))
+checkNear(
+  "9° off the central meridian",
+  [east.x, east.y],
+  [1490218.3195619427, 1119000.9499618595],
+  1e-6,
+)
+checkNear(
+  "scale factor there",
+  scaleFactor(tm31, GeoPoint(10.0, 12.0)),
+  1.0117578529443905,
+  1e-9,
+)
+checkNear(
+  "scale factor in Paris",
+  scaleFactor(tm31, paris),
+  0.9996277599703907,
+  1e-9,
+)
+// On the central meridian the scale is k0, to the 1e-13 of the series to
+// n⁴ (the same Python code gives 0.9996000000001369).
+checkNear(
+  "scale on the central meridian",
+  scaleFactor(tm31, GeoPoint(45, 3)),
+  0.9996,
+  1e-12,
+)
+
+// pyproj: +proj=lcc +lat_1=33 +lat_2=45 +lat_0=23 +lon_0=-96 +ellps=GRS80
+let conus = LambertConic(grs80, 23, -96, 33, 45)
+let ny = forward(conus, jfk)
+checkNear(
+  "Lambert conic",
+  [ny.x, ny.y],
+  [1851564.3689383415, 2195295.8529552543],
+  1e-6,
+)
+checkNear(
+  "Lambert conic scale",
+  scaleFactor(conus, jfk),
+  0.9949063646500598,
+  1e-9,
+)
+checkNear(
+  "true scale on both standard parallels",
+  [
+    scaleFactor(conus, GeoPoint(33, -80)),
+    scaleFactor(conus, GeoPoint(45, -110)),
+  ],
+  [1, 1],
+  1e-15,
+)
+
+// pyproj: EPSG:32661 (UPS North) and EPSG:32761 (UPS South)
+let north = forward(ups(true), GeoPoint(85, 30))
+checkNear(
+  "UPS north",
+  [north.x, north.y],
+  [2277728.6956913387, 1518959.7883427655],
+  1e-6,
+)
+let south = forward(ups(false), GeoPoint(-80, -60))
+checkNear(
+  "UPS south",
+  [south.x, south.y],
+  [1036156.0422262781, 2556475.5684774527],
+  1e-6,
+)
+checkNear(
+  "UPS scale",
+  scaleFactor(ups(true), GeoPoint(85, 30)),
+  0.9958947916302301,
+  1e-9,
+)
+check("UPS scale at the pole", scaleFactor(ups(true), GeoPoint(90, 0)), 0.994)
+
+// Every projection, through its protocol: a round trip moves no point by
+// a millimeter.
+let trips = [
+  drift(roundTrip(mercator, sydney), sydney),
+  drift(roundTrip(tm31, paris), paris),
+  drift(roundTrip(conus, lax), lax),
+  drift(roundTrip(ups(true), GeoPoint(85, 30)), GeoPoint(85, 30)),
+  drift(roundTrip(ups(false), GeoPoint(-80, -60)), GeoPoint(-80, -60)),
+]
+check("round trips", max(...trips) < 1e-3, true)
+
+// A local grid fitted to UTM with a two-dimensional Helmert transform
+// (scale, rotation, shift): x' = a x - b y + tx, y' = b x + a y + ty, from
+// two control points. `inverse` is the one of the projections here, so the
+// matrix inverse of the library is `std::inverse`.
+function helmert(params: list<real>, p: Projected) -> Projected {
+  let (a, b, tx, ty) = (params[1], params[2], params[3], params[4])
+  Projected(a * p.x - b * p.y + tx, b * p.x + a * p.y + ty)
+}
+function fitHelmert(
+  local: list<Projected>,
+  grid: list<Projected>,
+) -> list<real> {
+  let rows = [
+    [local[1].x, -local[1].y, 1, 0],
+    [local[1].y, local[1].x, 0, 1],
+    [local[2].x, -local[2].y, 1, 0],
+    [local[2].y, local[2].x, 0, 1],
+  ]
+  matrixMultiply(std::inverse(rows), [
+    grid[1].x,
+    grid[1].y,
+    grid[2].x,
+    grid[2].y,
+  ])
+}
+// Identity: the fit of two points moved by known parameters gives them back.
+let truth =
+  [1.0002 * cos(toRadians(0.5)), 1.0002 * sin(toRadians(0.5)), 452000, 5411000]
+let controls = [Projected(0, 0), Projected(800, 600)]
+let fitted = fitHelmert(controls, [helmert(truth, c) for c in controls])
+checkNear("Helmert fit", fitted, truth, 1e-9)
+
+"{passed} passed, {length(failures)} failed"
+// ➔ "97 passed, 0 failed"

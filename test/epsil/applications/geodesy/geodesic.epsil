@@ -1,0 +1,290 @@
+// Geodesics: distances and bearings
+//
+// On a sphere of radius `earthRadius`: the great-circle distance (the
+// haversine formula), the initial and final bearings, the destination point,
+// the midpoint, the cross-track distance, and the rhumb line (loxodrome).
+//
+// On an ellipsoid: Vincenty's formulas (1975) for the direct problem (from
+// a point, an azimuth and a distance, the end point) and the inverse problem
+// (from two points, the distance and the azimuths). Both iterate; the
+// inverse one does not converge for some nearly antipodal points, and gives
+// an error value there.
+//
+// The spherical distances are length quantities; Vincenty's distances are
+// plain meters, whose last digits a surveyor reads.
+
+from "./angles.epsil" import (
+  GeoPoint, toRadians, toDegrees, wrapLongitude, wrapBearing,
+)
+from "./ellipsoid.epsil" import Ellipsoid, earthRadius, semiMinorAxis
+
+// A user of this module needs no other import to build a point.
+export GeoPoint
+
+/// The radius of the sphere in meters, a plain number for the formulas.
+const radius = quantityMagnitude(earthRadius |> m)
+
+// Vincenty's iterations stop when a step changes the angle by less than
+// 1e-12 rad (6 micrometers on the ground), or after `maxIterations` steps.
+const tolerance = 1e-12
+const maxIterations = 200
+
+function sq(x: real) -> real { x * x }
+
+// ---------------------------------------------------------------------------
+// On the sphere
+// ---------------------------------------------------------------------------
+
+/// The great-circle distance between two points (the haversine formula,
+/// accurate also for points close together).
+export function haversine(p: GeoPoint, q: GeoPoint) {
+  let (phi1, phi2) = (toRadians(p.lat), toRadians(q.lat))
+  let dLambda = toRadians(q.lon - p.lon)
+  let h =
+    sq(sin((phi2 - phi1) / 2)) + cos(phi1) * cos(phi2) * sq(sin(dLambda / 2))
+  quantity(2 * radius * arcsin(sqrt(h)), m)
+}
+
+/// The bearing, clockwise from north in degrees, at which the great circle
+/// from p to q leaves p.
+export function initialBearing(p: GeoPoint, q: GeoPoint) -> real {
+  let (phi1, phi2) = (toRadians(p.lat), toRadians(q.lat))
+  let dLambda = toRadians(q.lon - p.lon)
+  let y = sin(dLambda) * cos(phi2)
+  let x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLambda)
+  wrapBearing(toDegrees(arctan2(y, x)))
+}
+
+/// The bearing at which the great circle from p arrives at q.
+export function finalBearing(p: GeoPoint, q: GeoPoint) -> real {
+  wrapBearing(initialBearing(q, p) + 180)
+}
+
+/// The point at a distance (a length quantity) from p on the bearing.
+export function destination(p: GeoPoint, bearing: real, distance) -> GeoPoint {
+  let delta = quantityMagnitude(distance |> m) / radius
+  let (phi1, theta) = (toRadians(p.lat), toRadians(bearing))
+  let phi2 =
+    arcsin(sin(phi1) * cos(delta) + cos(phi1) * sin(delta) * cos(theta))
+  let dLambda = arctan2(
+    sin(theta) * sin(delta) * cos(phi1),
+    cos(delta) - sin(phi1) * sin(phi2),
+  )
+  GeoPoint(toDegrees(phi2), wrapLongitude(p.lon + toDegrees(dLambda)))
+}
+
+/// The point halfway along the great circle from p to q.
+export function midpoint(p: GeoPoint, q: GeoPoint) -> GeoPoint {
+  let (phi1, phi2) = (toRadians(p.lat), toRadians(q.lat))
+  let dLambda = toRadians(q.lon - p.lon)
+  let bx = cos(phi2) * cos(dLambda)
+  let by = cos(phi2) * sin(dLambda)
+  let phi3 = arctan2(sin(phi1) + sin(phi2), sqrt(sq(cos(phi1) + bx) + sq(by)))
+  GeoPoint(
+    toDegrees(phi3),
+    wrapLongitude(p.lon + toDegrees(arctan2(by, cos(phi1) + bx))),
+  )
+}
+
+/// The distance of the point x from the great circle through p and q:
+/// positive when x is on the right of the path from p to q.
+export function crossTrack(x: GeoPoint, p: GeoPoint, q: GeoPoint) {
+  let d13 = quantityMagnitude(haversine(p, x) |> m) / radius
+  let theta13 = toRadians(initialBearing(p, x))
+  let theta12 = toRadians(initialBearing(p, q))
+  quantity(arcsin(sin(d13) * sin(theta13 - theta12)) * radius, m)
+}
+
+/// The length and the constant bearing of the rhumb line from p to q, the
+/// line that a ship on a fixed compass course follows. It crosses the
+/// antimeridian when that is shorter.
+export function rhumbLine(p: GeoPoint, q: GeoPoint) {
+  let (phi1, phi2) = (toRadians(p.lat), toRadians(q.lat))
+  // The difference of the isometric latitudes.
+  let dPsi = ln(tan(Pi / 4 + phi2 / 2) / tan(Pi / 4 + phi1 / 2))
+  let dLambda = toRadians(wrapLongitude(q.lon - p.lon))
+  // On an east-west line dPsi is 0, and the ratio dPhi / dPsi tends to
+  // cos(phi).
+  let ratio = if abs(dPsi) > 1e-12 { (phi2 - phi1) / dPsi } else { cos(phi1) }
+  {
+    distance: quantity(sqrt(sq(phi2 - phi1) + sq(ratio * dLambda)) * radius, m),
+    bearing: wrapBearing(toDegrees(arctan2(dLambda, dPsi))),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// On the ellipsoid: Vincenty
+// ---------------------------------------------------------------------------
+
+/// The reduced latitude of a geodetic latitude in degrees, in radians.
+function reducedLatitude(el: Ellipsoid, lat: real) -> real {
+  arctan((1 - el.f) * tan(toRadians(lat)))
+}
+
+/// The coefficients A and B of Vincenty's series, for u² = cos²α e'².
+function seriesAB(el: Ellipsoid, cos2Alpha: real) {
+  let b = semiMinorAxis(el)
+  let u2 = cos2Alpha * (sq(el.a) - sq(b)) / sq(b)
+  (
+    1 + u2 / 16384 * (4096 + u2 * (-768 + u2 * (320 - 175 * u2))),
+    u2 / 1024 * (256 + u2 * (-128 + u2 * (74 - 47 * u2))),
+  )
+}
+
+function deltaSigma(
+  B: real,
+  sinSigma: real,
+  cosSigma: real,
+  cos2SigmaM: real,
+) -> real {
+  B
+    * sinSigma
+    * (
+      cos2SigmaM
+        + B
+          / 4
+          * (
+            cosSigma * (-1 + 2 * sq(cos2SigmaM))
+              - B
+                / 6
+                * cos2SigmaM
+                * (-3 + 4 * sq(sinSigma))
+                * (-3 + 4 * sq(cos2SigmaM))
+          )
+    )
+}
+
+/// The inverse problem: the distance in meters from p to q on the
+/// ellipsoid, the azimuth at p and the azimuth at q, in degrees, and the
+/// number of steps of the iteration on the longitude on the auxiliary
+/// sphere. Two points that are nearly antipodal can keep the iteration
+/// from converging: the result is then the error `vincenty-no-convergence`.
+export function inverse(el: Ellipsoid, p: GeoPoint, q: GeoPoint) {
+  let L = toRadians(q.lon - p.lon)
+  let (U1, U2) = (reducedLatitude(el, p.lat), reducedLatitude(el, q.lat))
+  let (sinU1, cosU1, sinU2, cosU2) = (sin(U1), cos(U1), sin(U2), cos(U2))
+  let lambda = L
+  let (sinSigma, cosSigma, sigma, sinAlpha, cos2Alpha, cos2SigmaM) =
+    (0, 1, 0, 0, 1, 1)
+  let steps = 0
+  let converged = false
+  while steps < maxIterations {
+    steps = steps + 1
+    let (sinLambda, cosLambda) = (sin(lambda), cos(lambda))
+    sinSigma = sqrt(
+      sq(cosU2 * sinLambda) + sq(cosU1 * sinU2 - sinU1 * cosU2 * cosLambda)
+    )
+    if sinSigma == 0 {
+      // The two points are the same point.
+      converged = true
+      break
+    }
+    cosSigma = sinU1 * sinU2 + cosU1 * cosU2 * cosLambda
+    sigma = arctan2(sinSigma, cosSigma)
+    sinAlpha = cosU1 * cosU2 * sinLambda / sinSigma
+    cos2Alpha = 1 - sq(sinAlpha)
+    // On the equator cos²α is 0, and so is the term it divides.
+    cos2SigmaM =
+      if cos2Alpha == 0 { 0 } else { cosSigma - 2 * sinU1 * sinU2 / cos2Alpha }
+    let C = el.f / 16 * cos2Alpha * (4 + el.f * (4 - 3 * cos2Alpha))
+    let previous = lambda
+    lambda = L
+      + (1 - C)
+        * el.f
+        * sinAlpha
+        * (
+          sigma
+            + C
+              * sinSigma
+              * (cos2SigmaM + C * cosSigma * (-1 + 2 * sq(cos2SigmaM)))
+        )
+    if abs(lambda - previous) < tolerance {
+      converged = true
+      break
+    }
+  }
+  if not converged {
+    RuntimeError("vincenty-no-convergence")
+  } else if sinSigma == 0 {
+    {distance: 0, azimuth1: 0, azimuth2: 0, steps}
+  } else {
+    let (A, B) = seriesAB(el, cos2Alpha)
+    let s = semiMinorAxis(el)
+      * A
+      * (sigma - deltaSigma(B, sinSigma, cosSigma, cos2SigmaM))
+    let (sinLambda, cosLambda) = (sin(lambda), cos(lambda))
+    {
+      distance: s,
+      azimuth1: wrapBearing(
+        toDegrees(
+          arctan2(cosU2 * sinLambda, cosU1 * sinU2 - sinU1 * cosU2 * cosLambda)
+        )
+      ),
+      azimuth2: wrapBearing(
+        toDegrees(
+          arctan2(cosU1 * sinLambda, -sinU1 * cosU2 + cosU1 * sinU2 * cosLambda)
+        )
+      ),
+      steps,
+    }
+  }
+}
+
+/// The direct problem: the point at the distance s, in meters, from p on
+/// the azimuth `azimuth1`, and the azimuth of the geodesic there.
+export function direct(el: Ellipsoid, p: GeoPoint, azimuth1: real, s: real) {
+  let b = semiMinorAxis(el)
+  let U1 = reducedLatitude(el, p.lat)
+  let (sinU1, cosU1) = (sin(U1), cos(U1))
+  let alpha1 = toRadians(azimuth1)
+  let (sinAlpha1, cosAlpha1) = (sin(alpha1), cos(alpha1))
+  let sigma1 = arctan2(tan(U1), cosAlpha1)
+  let sinAlpha = cosU1 * sinAlpha1
+  let cos2Alpha = 1 - sq(sinAlpha)
+  let (A, B) = seriesAB(el, cos2Alpha)
+  let sigma = s / (b * A)
+  let cos2SigmaM = cos(2 * sigma1 + sigma)
+  let steps = 0
+  let converged = false
+  while steps < maxIterations {
+    steps = steps + 1
+    cos2SigmaM = cos(2 * sigma1 + sigma)
+    let next = s / (b * A) + deltaSigma(B, sin(sigma), cos(sigma), cos2SigmaM)
+    let change = abs(next - sigma)
+    sigma = next
+    if change < tolerance {
+      converged = true
+      break
+    }
+  }
+  if not converged {
+    RuntimeError("vincenty-no-convergence")
+  } else {
+    cos2SigmaM = cos(2 * sigma1 + sigma)
+    let (sinSigma, cosSigma) = (sin(sigma), cos(sigma))
+    let t = sinU1 * sinSigma - cosU1 * cosSigma * cosAlpha1
+    let phi2 = arctan2(
+      sinU1 * cosSigma + cosU1 * sinSigma * cosAlpha1,
+      (1 - el.f) * sqrt(sq(sinAlpha) + sq(t)),
+    )
+    let lambda = arctan2(
+      sinSigma * sinAlpha1,
+      cosU1 * cosSigma - sinU1 * sinSigma * cosAlpha1,
+    )
+    let C = el.f / 16 * cos2Alpha * (4 + el.f * (4 - 3 * cos2Alpha))
+    let L = lambda
+      - (1 - C)
+        * el.f
+        * sinAlpha
+        * (
+          sigma
+            + C
+              * sinSigma
+              * (cos2SigmaM + C * cosSigma * (-1 + 2 * sq(cos2SigmaM)))
+        )
+    {
+      point: GeoPoint(toDegrees(phi2), wrapLongitude(p.lon + toDegrees(L))),
+      azimuth2: wrapBearing(toDegrees(arctan2(sinAlpha, -t))),
+    }
+  }
+}
