@@ -316,12 +316,32 @@ export function innerCollectionCannotBeWalked(mapped: Expression): boolean {
  * (`Permutations(Permutations(Range(1, 10000)), 10000)`): such a collection
  * has many more than `maxCollectionSize` elements, so a walk cannot give an
  * answer, and only its cost is certain.
+ *
+ * The walk is synchronous. A `FlatMap` whose source applies an operator that
+ * has only an `evaluateAsync` handler is not walked, as in
+ * {@link listedFlatMapView}: the walk would read the unevaluated calls of the
+ * source, on both routes, and a `Map` over a set does not merge two such
+ * calls that give one value. `FlatMap(Map(slowF, Set(1, 2)), x ↦ 1..2)` has
+ * `2` elements when `slowF(1) = slowF(2)`, not `4`.
  */
 function walkCanAnswerCount(xs: Expression): boolean {
   return (
     xs.isFiniteCollection === true &&
     xs.isEnumerableCollection === true &&
-    countWaitsForCallback(xs)
+    countWaitsForCallback(xs) &&
+    !readsFlatMapOverAsyncOnlySource(xs)
+  );
+}
+
+/** Whether the collection `xs` is, or reads from, a `FlatMap` whose source
+ * applies an operator that has only an `evaluateAsync` handler
+ * (`appliesAsyncOnlyOperator()`). Only the operands that are collections are
+ * read, as in `countWaitsForCallback()`. */
+function readsFlatMapOverAsyncOnlySource(xs: Expression): boolean {
+  if (!xs.engine._hasAsyncOnlyOperator || !isFunction(xs)) return false;
+  if (xs.operator === 'FlatMap') return appliesAsyncOnlyOperator(xs.op1);
+  return xs.ops.some(
+    (op) => op.isCollection && readsFlatMapOverAsyncOnlySource(op)
   );
 }
 

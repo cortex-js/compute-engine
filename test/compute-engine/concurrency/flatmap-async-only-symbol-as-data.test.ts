@@ -143,6 +143,33 @@ test('a source that applies an asynchronous-only symbol is not listed', async ()
   expect((await ce.box(json).evaluateAsync()).operator).toBe('Count');
 });
 
+// A `FlatMap` that is known to be finite (its callback gives a range, a
+// tuple or a scalar) is counted by a synchronous walk, which does not walk a
+// view whose source applies an asynchronous-only symbol either: the walk
+// would read the unevaluated calls. The value of the range case is
+// `2`, since `slowF` gives `0` for both elements of the set.
+describe('a finite view over a source that applies an asynchronous-only symbol', () => {
+  const ce = new ComputeEngine();
+  ce.declare('slowF', {
+    signature: '(integer) -> integer',
+    evaluateAsync: async (_ops, { engine: e }) => e.Zero,
+  });
+  const source: Json = ['Map', 'slowF', ['Set', 1, 2]];
+  test.each([
+    ['a range', ['Range', 1, 2]],
+    ['a tuple', ['Tuple', 'x', 'x']],
+    ['a scalar', ['Add', 'x', 1]],
+  ] as [string, Json][])('%s as the callback result', async (_, body) => {
+    const view: Json = ['FlatMap', source, ['Function', body, 'x']];
+    expect(ce.box(view).isFiniteCollection).toBe(true);
+    for (const op of ['Count', 'Reverse', 'IsEmpty']) {
+      const json: Json = [op, view];
+      expect(ce.box(json).evaluate().operator).toBe(op);
+      expect((await ce.box(json).evaluateAsync()).operator).toBe(op);
+    }
+  });
+});
+
 // A symbol counts as data only at a position known to hold data (an operand
 // of `List`, `Tuple` or `Set` at a data position, ...). At any other operand
 // position an operator can apply it, also when it is not a lazy operator or
