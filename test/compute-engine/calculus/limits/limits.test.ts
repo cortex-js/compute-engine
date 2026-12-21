@@ -664,6 +664,54 @@ describe('CE-3445 a numeric limit is confirmed by samples at other distances', (
       ).toBeNaN();
   });
 
+  // The steps x + 1/2, …, x + 4 near 2^48 can fall inside one half period.
+  test('CE-3649 a small oscillation of a longer period gives NaN', () => {
+    const j = (x: number) => (Math.floor(x / 16) % 2 === 0 ? 1 : -1);
+    expect(limit((x) => 1 + 1e-5 * j(x) + x ** -0.25, Infinity)).toBeNaN();
+    const jumps = (x: number, period: number, offset: number) =>
+      Math.floor(x / period + offset) % 2 === 0 ? 1 : -1;
+    for (const period of [12, 16, 32, 100, 1000, 2 ** 20, 2 ** 30])
+      for (let k = 0; k < 8; k++)
+        expect(
+          limit(
+            (x) => 1 + 1e-5 * jumps(x, period, k / 8) + x ** -0.25,
+            Infinity
+          )
+        ).toBeNaN();
+    expect(
+      limit((x) => 1 + 1e-5 * jumps(-x, 1000, 0) + (-x) ** -0.25, -Infinity, -1)
+    ).toBeNaN();
+    // A large slow term does not hide a jump at the longer steps.
+    const parity = (x: number) => (Math.floor(x) % 2 === 0 ? 1 : -1);
+    expect(
+      limit((x) => 1 + 1e-5 * parity(x) + 1e6 * x ** -0.25, Infinity)
+    ).toBeNaN();
+    expect(
+      limit((x) => 1 + 1e-5 * j(x) + 1e6 * x ** -0.25, Infinity)
+    ).toBeNaN();
+    expect(limit((x) => 1 + 1e6 * x ** -0.25, Infinity)).toBeCloseTo(1, 9);
+    // A damped oscillation of a longer period keeps its limit.
+    expect(limit((x) => 1 + (2 + j(x)) * x ** -0.1, Infinity)).toBeCloseTo(
+      1,
+      9
+    );
+  });
+
+  // An infinite sample near 2^48 made the noise infinite, so every size
+  // passed as rounding.
+  test('CE-3649 a pole at a sample of the oscillation test gives NaN', () => {
+    const parity = (x: number) => (Math.floor(x) % 2 === 0 ? 1 : -1);
+    const x52 = 1.9 ** 52;
+    for (const offset of [4, 8, 4096])
+      expect(
+        limit(
+          (x) =>
+            x === x52 + offset ? Infinity : 1 + 1e-5 * parity(x) + x ** -0.25,
+          Infinity
+        )
+      ).toBeNaN();
+  });
+
   // Twice a sample near the largest double has no value.
   test('CE-3575 a limit near the largest double keeps its value', () => {
     const value = limit((x) => 1e308 + 1e306 * x ** -0.1, Infinity);

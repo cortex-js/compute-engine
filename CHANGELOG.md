@@ -86,6 +86,18 @@
 
 ### Resolved Issues
 
+- **A numeric limit at infinity no longer hides a small oscillation of a
+  longer period** (CE-3649). With `j = (x) => (Math.floor(x / 16) % 2 === 0
+  ? 1 : -1)`, `limit((x) => 1 + 1e-5 * j(x) + x ** -0.25, Infinity)` from
+  `@cortex-js/compute-engine/numerics` gave `1.00001`, but the function
+  oscillates and has no limit. It now gives `NaN`. The test of the
+  oscillation, at about 2^18.5, 2^32 and 2^48, now also compares the values
+  at x, x + s/2, x + s and x + 2s for the steps s = 4, 8, 16, … up to
+  |x|/4096. It sees a jump of a period that is a power of 2 up to 2^36, and
+  most jumps of other periods. An oscillation of a longer period can still be
+  hidden. A sample of this test with no finite value no longer lets an
+  oscillation pass it.
+
 - **A numeric limit that is small next to the first samples is no longer
   `0`** (CE-3577). `limit((x) => 1 + 2 ** 60 / x, Infinity)` from
   `@cortex-js/compute-engine/numerics` gave `0`: at x = 1, 8, 64, … the

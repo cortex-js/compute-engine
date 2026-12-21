@@ -1202,15 +1202,30 @@ function settlesBelowIntegerHorizon(
  * …, x + 3, and the largest size is kept. A jump of `f` between t and t + 1
  * gives a second difference of the size of the jump, so a jump of ⌊x⌋, of
  * ⌊x/4⌋ or of the fractional part of x is seen: the samples above 2^53 do
- * not show them. A jump of period more than 4 (`(-1)^⌊x/16⌋`) can fall
- * between these arguments. The second difference of a smooth function is
- * about `f''(t)/4`, so the slow term of `1 + 10⁻⁸·(-1)^⌊x⌋ + x^(-1/5)` does
- * not hide its jumps, as a first difference would. The oscillation of a
- * function with a limit goes to 0. `1 + 10⁻⁵·(-1)^⌊x⌋ + x^(-1/4)` has an
+ * not show them. The second difference of a smooth function is about
+ * `f''(t)/4`, so the slow term of `1 + 10⁻⁸·(-1)^⌊x⌋ + x^(-1/5)` does not
+ * hide its jumps, as a first difference would.
+ *
+ * For a longer period, a second size is the largest of the differences
+ * `D(s) − 4·D(s/2)`, with `D(s) = f(x) − 2f(x + s) + f(x + 2s)` and the
+ * steps s = 4, 8, 16, … up to |x|/4096. Each step is one more sample. Each
+ * of the two sizes must pass the tests below on its own. The term
+ * `f''(x)·s²` of a smooth function cancels, and the rest is about
+ * `f'''(x)·s³/2`: a second difference would let the slow term of
+ * `1 + 10⁻⁵·(-1)^⌊x/16⌋ + 10⁶·x^(-1/4)` at the longest steps near 2^18.5
+ * hide the jumps. When `f` takes only two
+ * values a and b at the four samples, the size is 0 or at least |a − b|.
+ * For a jump of period P (`(-1)^⌊x/16⌋`), it is not 0 at the step P when P
+ * is a power of 2. The longest step is 2^6 to 2^8 at the first group of
+ * samples, 2^20 to 2^22 at the second and 2^34 to 2^36 at the last, so a
+ * period longer than 2^37 can be missed.
+ *
+ * The oscillation of a function with a limit goes to 0.
+ * `1 + 10⁻⁵·(-1)^⌊x⌋ + x^(-1/4)` has an
  * oscillation of 2·10⁻⁵ at each x, and no limit. A damped oscillation
  * (`1 + (2 + (-1)^⌊x⌋)·x^(-1/10)`) decreases by a factor of about 7 over
  * this range, and `(-1)^⌊x⌋/ln(ln x)` to about 0.74 of its value. Near 2^48
- * the doubles are 1/16 apart, so x + 1/2, …, x + 4 are exact.
+ * the doubles are 1/16 apart, so x + 1/2, …, x + 4 and x + 2s are exact.
  */
 function oscillationDecreases(
   f: (x: number) => number,
@@ -1219,38 +1234,82 @@ function oscillationDecreases(
   deadline?: number | DeadlineFrame
 ): boolean {
   // 1.9^20 is about 2^18.5, 1.9^35 about 2^32.4 and 1.9^52 about 2^48.2.
-  const oscillation = (k: number) => {
-    const sizes: number[] = [];
+  // The sizes at the step 1/2 (`short`) and at the longer steps (`long`) of
+  // each of the three samples of a group.
+  type Group = { short: number[]; long: number[]; noise: number };
+  // A sample with no finite value is NaN, so that each size and the noise
+  // computed from it are NaN, and each test fails: an infinite noise would
+  // pass `size <= noise`.
+  const sample = (t: number): number => {
+    const y = f(t);
+    return Number.isFinite(y) ? y : NaN;
+  };
+  const oscillation = (k: number): Group => {
+    const short: number[] = [];
+    const long: number[] = [];
     let noise = Math.max(1e-12 * Math.abs(value), Number.MIN_VALUE);
     for (let j = k; j < k + 3; j++) {
-      let size = 0;
       const x = side * Math.pow(CONFIRMATION_FACTOR, j);
       const y: number[] = [];
       for (let m = 0; m <= 8; m++) {
         checkDeadline(deadline);
-        y.push(f(x + m / 2));
+        y.push(sample(x + m / 2));
         noise = Math.max(noise, 1e-12 * Math.abs(y[m]));
       }
+      let size = 0;
       for (let m = 0; m + 2 <= 8; m++) {
         // Two first differences, so that 2·f(t + 1/2) does not overflow.
         const d = y[m] - y[m + 1] - (y[m + 1] - y[m + 2]);
         // A sample with no value gives a NaN size, which fails the test.
         size = Math.max(size, Math.abs(d));
       }
-      sizes.push(size);
-      if (Number.isNaN(size)) break;
+      short.push(size);
+      // The longer steps s = 4, 8, 16, … up to |x|/4096:
+      // −3f(x) + 8f(x + s/2) − 6f(x + s) + f(x + 2s). Each step needs one
+      // more sample, f(x + 2s). Written with first differences, so that
+      // 8·f(x + s/2) does not overflow.
+      let longSize = 0;
+      let half = y[4];
+      let near = y[8];
+      for (let step = 4; step <= Math.abs(x) / 4096; step *= 2) {
+        checkDeadline(deadline);
+        const far = sample(x + 2 * step);
+        noise = Math.max(noise, 1e-12 * Math.abs(far));
+        const d = far - near - 5 * (near - half) + 3 * (half - y[0]);
+        longSize = Math.max(longSize, Math.abs(d));
+        half = near;
+        near = far;
+      }
+      long.push(longSize);
+      if (Number.isNaN(size) || Number.isNaN(longSize)) break;
     }
-    return { size: Math.max(...sizes), noise, sizes };
+    return { short, long, noise };
   };
-  const high = oscillation(50);
-  if (high.size <= high.noise) return true;
-  if (high.size < 0.9 * oscillation(20).size) return true;
-  if (high.size < 0.9 * oscillation(35).size) return true;
-  // The amplitude x^0.9/(10¹¹ + x) peaks at 9·10¹¹, past both earlier
-  // groups. Require a drop at both steps of the last group and the same
-  // 10% drop overall. A missed jump or rounding noise is not evidence.
-  const [a, b, c] = high.sizes;
-  return c > high.noise && c < b && b < a && c < 0.9 * a;
+  const groups = new Map<number, Group>();
+  const group = (k: number): Group => {
+    let g = groups.get(k);
+    if (g === undefined) {
+      g = oscillation(k);
+      groups.set(k, g);
+    }
+    return g;
+  };
+  // Each of the two sizes must decrease on its own: a smooth term that
+  // decreases at the longer steps (`10¹⁸/(10¹⁰ + x)`) does not hide a
+  // constant jump at the step 1/2.
+  const decreases = (sizes: (g: Group) => number[]): boolean => {
+    const high = group(50);
+    const size = Math.max(...sizes(high));
+    if (size <= high.noise) return true;
+    if (size < 0.9 * Math.max(...sizes(group(20)))) return true;
+    if (size < 0.9 * Math.max(...sizes(group(35)))) return true;
+    // The amplitude x^0.9/(10¹¹ + x) peaks at 9·10¹¹, past both earlier
+    // groups. Require a drop at both steps of the last group and the same
+    // 10% drop overall. A missed jump or rounding noise is not evidence.
+    const [a, b, c] = sizes(high);
+    return c > high.noise && c < b && b < a && c < 0.9 * a;
+  };
+  return decreases((g) => g.short) && decreases((g) => g.long);
 }
 
 /**
