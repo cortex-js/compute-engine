@@ -66,6 +66,7 @@ import {
   admitsThroughCarrier,
   armAdmitsKindsByType,
   carrierKindTypeNames,
+  carrierParamAt,
   groupOneHookOf,
   handlesKindsByHooks,
   hasCarrierKindArm,
@@ -301,7 +302,9 @@ function signatureRefusesOperandType(
         engine,
         t,
         param,
-        def._mapsEveryOperand === true && typeCouldBeUnkeyedCollection(t)
+        def._mapsEveryOperand === true && typeCouldBeUnkeyedCollection(t),
+        false,
+        true
       )
     )
       return false;
@@ -1470,6 +1473,9 @@ function overloadResultType(
       if (options.lazy || t === 'unknown' || t === 'any') continue;
       if (isThreadableAt(options.threadable, i) && actuals[i].liftable === true)
         continue;
+      // A number beside the kind value that is outside the parameter
+      // (`enclosure | nan` at `real`) leaves the arm open, as an overlap does.
+      if (admitsThroughCarrier(engine, t, param, false, false, true)) continue;
       if (provablyDisjoint(t, param)) takes = false;
     }
     if (!takes) continue;
@@ -1684,19 +1690,23 @@ function kindCallResultType(
   // `measurement | number` after.
   const types = operands.map((d) => d.type);
   if (types.some((t) => hasCarrierKindArm(engine, t))) {
+    const retype = (i: number, t: Type): OperandDescriptor => ({
+      ...describeType(t, operands[i].facts.closed),
+      structureOf: operands[i].structureOf,
+    });
     const arm = applySiteArmOverTypes(engine, def, types);
-    if (arm !== undefined)
-      return kindApplySiteResultType(
-        engine,
-        operator,
-        arm,
-        operands,
-        kindCarrierOperands(engine, def, arm, types),
-        (i, t) => ({
-          ...describeType(t, operands[i].facts.closed),
-          structureOf: operands[i].structureOf,
-        })
-      );
+    const result =
+      arm !== undefined
+        ? kindApplySiteResultType(
+            engine,
+            operator,
+            arm,
+            operands,
+            kindCarrierOperands(engine, def, arm, types),
+            retype
+          )
+        : undecidedSiteResultType(engine, operator, def, operands, retype);
+    if (result !== undefined) return result;
   }
   return namedKindResultTypeOverTypes(
     engine,
@@ -1715,6 +1725,8 @@ function kindCallResultType(
  * parameter, or is admitted through its carrier), an arm that admits each
  * kind operand by type is preferred, and the call is then not an apply
  * site; otherwise the most specific arm is taken.
+ * When no arm of the set holds every value of the operands, the answer is
+ * `undefined`: see {@link undecidedSiteResultType}.
  */
 function applySiteArmOverTypes(
   engine: ComputeEngine,
@@ -1750,6 +1762,66 @@ function applySiteArmOverTypes(
 }
 
 /**
+ * The static result type of a call of the overloaded operator `def` when no
+ * arm holds every value of the operands and one has a kind arm beside
+ * numbers (`enclosure | nan` at `((real) -> real) & ((string) -> boolean)`).
+ * The values select the arm at evaluation, so the type is the union of the
+ * results of every arm that can take the operands: the result of an apply
+ * site ({@link kindApplySiteResultType}) at an arm that admits a kind operand
+ * through its carrier, else the declared result. A type variable is read as
+ * its bound. `undefined`, and the ordinary typing applies, when `def` is not
+ * overloaded, when an arm holds every value by type, or when no arm is an
+ * apply site. The expression route (`applySiteResultType()`, `apply-site.ts`)
+ * and the route from types both call this function.
+ */
+export function undecidedSiteResultType(
+  engine: ComputeEngine,
+  operator: string,
+  def: BoxedOperatorDefinition,
+  operands: ReadonlyArray<OperandDescriptor>,
+  retype: (i: number, t: Type) => OperandDescriptor
+): Type | undefined {
+  const arms = overloadArms(def.signature.type);
+  if (arms === undefined) return undefined;
+  const n = operands.length;
+  const types = operands.map((d) => d.type);
+  const results: Type[] = [];
+  let hasSite = false;
+  for (const declared of arms) {
+    const { min, max } = arityBounds(declared);
+    if (n < min || n > max) continue;
+    const arm = readTypeVariablesAsBounds(declared) as FunctionSignature;
+    const params = types.map((_, i) => paramAt(arm, i) ?? 'never');
+    if (types.every((t, i) => isSubtype(t, params[i]))) return undefined;
+    const possible = types.every((t, i) => {
+      const threadable =
+        def._mapsEveryOperand === true && typeCouldBeUnkeyedCollection(t);
+      return (
+        !provablyDisjoint(t, params[i]) ||
+        admitsThroughCarrier(engine, t, params[i], threadable, false, true)
+      );
+    });
+    if (!possible) continue;
+    if (isApplySite(engine, def, arm, types)) {
+      hasSite = true;
+      results.push(
+        kindApplySiteResultType(
+          engine,
+          operator,
+          arm,
+          operands,
+          kindCarrierOperands(engine, def, arm, types),
+          retype
+        )
+      );
+    } else results.push(functionResult(arm) ?? 'unknown');
+  }
+  if (!hasSite) return undefined;
+  // `widen()` drops `unknown`.
+  return results.includes('unknown') ? 'unknown' : widen(...results);
+}
+
+/**
  * The static result type of a call of the operator `operator` that is an
  * APPLY SITE of a value kind (`docs/plans/2026-10-26-value-kinds.md`,
  * section 4.5), resolved to the signature arm `arm`, over the operands
@@ -1775,7 +1847,7 @@ function applySiteArmOverTypes(
  *   gives the shape (`Sin([U1, U2])` is a list of `umeasurement`,
  *   `Mean([U, U])` is `umeasurement`); and when an operand may also be a
  *   value with no kind (`real | umeasurement`), the ordinary result is
- *   joined in.
+ *   joined in; when it may be `NaN` (`umeasurement | nan`), `nan` is.
  */
 export function kindApplySiteResultType(
   engine: ComputeEngine,
@@ -1797,9 +1869,12 @@ export function kindApplySiteResultType(
   const kinds = carrierKindTypeNames(engine);
   const substituted = operands.map((d, i) => {
     if (!siteOperands.includes(i)) return d;
+    // A parameter that is a type variable (`T` of `Conjugate`) is read as its
+    // bound. Read as the variable, it admits no carrier, and the operand
+    // would keep its kind type and be derived here again without end.
     const param =
       typeof arm === 'object' && arm.kind === 'signature'
-        ? paramAt(arm, i)
+        ? carrierParamAt(arm, i)
         : undefined;
     const carrier =
       param === undefined ? undefined : withKindCarriers(engine, d.type, param);
@@ -1820,7 +1895,15 @@ export function kindApplySiteResultType(
   const certain = siteOperands.every((i) =>
     isUninhabitedWithoutKinds(stripMissingFromType(operands[i].type), kinds)
   );
-  return withCells(ordinary, cell, !certain);
+  // `isUninhabitedWithoutKinds()` reads `enclosure | nan` as a kind value for
+  // certain, so the ordinary result does not bring the `NaN` that such an
+  // operand gives (`Sin(x)` with `x: enclosure | nan` and the value `NaN`).
+  const mayBeNaN =
+    certain &&
+    siteOperands.some((i) =>
+      isSubtype('nan', typeWithoutShape(operands[i].type))
+    );
+  return withCells(ordinary, mayBeNaN ? widen(cell, 'nan') : cell, !certain);
 }
 
 /**

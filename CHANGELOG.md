@@ -1,6 +1,108 @@
 ## [Unreleased]
 
+### New Features
+
+- **JavaScript compiles more readers of a range with no end.**
+  `any`, `all` and `indexWhere` with a predicate compile, as a loop that
+  stops at the element that decides:
+  `indexWhere(filter(1..oo, isPrime), p => p > 20)` gives 9.
+
+- **JavaScript compiles `IsHappy`, `IsPerfect`, `IsAbundant`,
+  `IsPerfectPower`, `IsSquareFree`, `IsOctahedral` and `IsCenteredSquare`**, in
+  the default mode and in the `bigint` mode, where they are exact at any size.
+  In the default mode an operand beyond the safe integer range throws a
+  `RangeError`, as for `IsSquare`.
+
+- **A pipe of a value whose type is a union of lists compiles** when its stage
+  is used in the same way for each: after `let m = n` with an `n` of no stated
+  type, `integerDigits(m) |> _^2 |> sum` compiles. With this and `isHappy`,
+  `rosetta/happy-numbers` of the Epsil corpus compiles in the `bigint` mode.
+
+- **JavaScript compiles a set of integers held in a local**, in the default
+  mode and in the `bigint` mode. `set(…)` of integers (also `set()`), `union`
+  of such sets, `in` and `not in` for an integer, and `length` compile, and a
+  loop can rewrite the local: `seen = union(seen, set(m))` under
+  `while m not in seen`. `exercism/sieve` of the Epsil corpus now compiles in
+  both modes. `listFrom(set(3, 1, 2))` gives `[1, 2, 3]`; `listFrom` of a local
+  set declines (CE-3975), and so do a set with an element that is not an
+  integer, a tested value whose type is not `integer` (state the type of a
+  parameter: `n: integer`), and the other set operations.
+
+### Behavior Changes
+
+- **A pipe of a value whose type is a union has the type of the `Map`, the
+  `Filter` or the call that every member of the union selects.** With `W`
+  declared `list<integer> | list<list<any>>`, `W |> _^2` has a list type; it
+  had the type `unknown`. Its value is the same.
+
+- **`IsPerfectPower` of a large integer ends.** `IsPerfectPower(2^1024)` is
+  `True`; the search of the root did not end, and a time limit did not stop
+  it.
+
+- **Above machine precision, a machine float is always compared by its binary
+  value** (CE-3904). In 0.231.1 this held only beside an exact number: beside
+  a float, a machine float was read as its printed digits. The machine float
+  `0.1`, such as an endpoint of `N(enclosure(…))`, was equal to the literal
+  `0.1` and is now greater, as it is greater than `1/10`; this also holds in a
+  tuple, a list or an enclosure. With `h` the upper endpoint of
+  `N(enclosure(14/15))`, `14/15 in enclosure(h, 1)` is `false`. A decimal
+  literal and a JavaScript number given to the engine are still read as
+  written: `0.1` is equal to `1/10`.
+
 ### Bug Fixes
+
+- **A function accepts an enclosure or a measurement that may be `NaN`**
+  (CE-3906). In a program that also defines
+  `function point(a) { enclosure(a, a) }`, `sin(enclosure(1, 2) / 2)` was
+  refused with "Expected `complex | quantity`, got `enclosure | nan`"; it now
+  gives `Enclosure(sin(1/2), sin(1))`. The same holds for the other numeric
+  functions (`cos`, `abs`, `gamma`, `floor`, …), as it did for a number that
+  may be `NaN`. The type of `Sin(x)` with `x` declared `enclosure | nan` is
+  `enclosure | nan`.
+
+- **`Conjugate`, `BaseForm` and `Remainder` of a symbol declared `enclosure`
+  have a type.** Reading the type threw `Maximum call stack size exceeded`.
+
+- **A protocol property read in a function body has its declared type**
+  (CE-3890). With `protocol P { readonly primal: real }` and a type `node`
+  that conforms to it in the same program, the static check of
+  `function f(y: node) { g((1, y.primal)) }` reported "expected
+  `tuple<integer, real>`, got `tuple<integer, error>`", and on a record type
+  "`primal` is not a field"; both are now accepted. A property of the wrong
+  type is now reported with its type: "expected `string`, got `real`". A call
+  of a protocol function in a function body is no longer refused with
+  `protocol-implementation-missing` when another type conforms to the
+  protocol in an earlier program.
+
+- **A call selects its clause between two types declared with `type` that
+  have the same definition** (CE-3892). With
+  `type box = tuple<a: real, b: real>`, `type node = tuple<id: integer, val: real>`
+  and a clause of `kind` for each, `(kind(box(1, 2)), kind(node(1, 2)))` gives
+  `("box", "node")`; before, both calls stayed unevaluated. The same holds for
+  a clause on a type and a clause on its definition (`box` and
+  `tuple<a: real, b: real>`). `about(kind)` no longer reports that such clauses
+  overlap.
+
+- **A list of free symbols is accepted at a parameter declared
+  `list<symbol>`** (CE-3926). With `function dims(xs: list<symbol>)`,
+  `dims([r, theta])` gives 2; before, the static check reported "Expected
+  `list<symbol>`, got `vector<2>`". A list of another length than a
+  `vector<symbol^2>` parameter, or with an element that is not a symbol, is
+  still refused. A symbol that the program uses in arithmetic first (`r^2`)
+  is typed `number` and is still refused at `symbol` and in a list at
+  `list<symbol>` (CE-3985).
+
+- **At machine precision, an endpoint of a numeric enclosure compares
+  correctly with an exact number** (CE-3973). The lower endpoint
+  `0.9333333333333332` of `N(enclosure(14/15))` was greater than `14/15` and
+  is now less. At machine precision and at 16 digits, a machine float and
+  another number are compared as two machine floats. So the exact number `1/3`
+  is equal to the float nearest to it, and is no longer also less than it. At
+  machine precision, `1/3 > 0.333333333333333` (15 digits) was `false` and is
+  now `true`.
+
+- **`isLess(NaN)` and the other order methods given the JavaScript `NaN` return
+  `undefined`.** They threw `Maximum call stack size exceeded`.
 
 - The opt-in standalone Epsil compiler distinguishes characters from
   strings in type tests and protocol dispatch, honors defaults for empty

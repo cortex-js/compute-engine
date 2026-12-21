@@ -4,6 +4,12 @@ import { BigDecimal } from '../../big-decimal/index.js';
 import { NumericValue } from '../numeric-value/types.js';
 import { MachineNumericValue } from '../numeric-value/machine-numeric-value.js';
 import { MACHINE_PRECISION } from '../numerics/numeric.js';
+import {
+  equalAtWorkingPrecision,
+  pairsUnequalNumbers,
+  precisionOfPair,
+  valueAtWorkingPrecision,
+} from './number-values.js';
 import type {
   BoxedBaseDefinition,
   BoxedValueDefinition,
@@ -1328,10 +1334,18 @@ function eqImpl(
     // decides first, since `NaN` is unequal to every value, a draw included.
     //
     // Two type values of one text can name other records
-    // (`type-value-bindings.ts`): such trees are compared by their parts.
+    // (`type-value-bindings.ts`): such trees are compared by their parts. So
+    // are two tuples or two collections that pair a double with an exact
+    // number of another value (`pairsUnequalNumbers()`).
     const tupleA = tupleComponents(a);
     const tupleB = tupleComponents(b);
-    if (a.isSame(b) && sameBoundTypeTexts(a, b)) {
+    if (
+      a.isSame(b) &&
+      sameBoundTypeTexts(a, b) &&
+      (withinTolerance ||
+        !(tupleA !== undefined || a.isCollection) ||
+        !pairsUnequalNumbers(a, b))
+    ) {
       if (
         ((a.isCollection && b.isCollection) || tupleA !== undefined) &&
         containsNaNLeaf(a)
@@ -1588,9 +1602,14 @@ function eqImpl(
   // equality of their values
   //
   if (!same(a, b)) return false;
-  if (sameBoundTypeTexts(a, b)) return true;
+  if (
+    sameBoundTypeTexts(a, b) &&
+    (withinTolerance || !pairsUnequalNumbers(a, b))
+  )
+    return true;
   // Two dictionaries whose type values of one text name other records
-  // (`type-value-bindings.ts`): compare the values.
+  // (`type-value-bindings.ts`), or that pair a double with an exact number of
+  // another value: compare the values.
   if (isDictionary(a) && isDictionary(b)) {
     for (const key of a.keys) {
       const verdict = eqImpl(a.get(key)!, b.get(key)!, prover, withinTolerance);
@@ -1769,16 +1788,14 @@ export function cmp(
     // is then `true` and `isLess()` is `undefined` (`orderAnswer()`).
     if (kindOrder !== undefined) return orderAnswer(kindOrder, 'order');
   }
-  // A machine double beside an exact value, above machine precision: the
-  // binary value of the double, ordered exactly
-  // (`orderOfMachineDoubleAndExact()`), before the steps below round either
-  // operand: the operators, the methods, and `Max`, `Min` and `Sort`
-  // (`exactOrder()`, with a `tolerance` of 0). An operand that is a machine
-  // double only once computed (`EnclosureUpper(X)`) is read in
-  // `orderByValue()`, after its value is computed.
-  if (tolerance === undefined || strict) {
-    const exact = orderOfMachineDoubleAndExact(a, b);
-    if (exact !== undefined) return exact < 0 ? '<' : exact > 0 ? '>' : '=';
+
+  // The exact order of `Max`, `Min` and `Sort` (`exactOrder()`): a machine
+  // double beside an exact value is ordered by its binary value, with no
+  // rounding of the exact value. An operand that is a double only once
+  // computed (`EnclosureUpper(X)`) is read in `orderByValue()`.
+  if (strict) {
+    const order = orderOfMachineDoubleAndExact(a, b);
+    if (order !== undefined) return order < 0 ? '<' : order > 0 ? '>' : '=';
   }
 
   // Two exact values, one of them an exact constant expression that is not
@@ -1821,7 +1838,8 @@ export function cmp(
     // above do not order: its exact value or its estimate is compared.
     const x = withoutQuadrature(a);
     const y = typeof b === 'number' ? b : withoutQuadrature(b);
-    return x === a && y === b ? undefined : cmp(x, y, tolerance);
+    // `Object.is()`: a JavaScript `NaN` is not `===` to itself
+    return x === a && Object.is(y, b) ? undefined : cmp(x, y, tolerance);
   }
   // Two exact numbers are compared exactly, with no tolerance: `1/3` is
   // greater than `3333333333333/10¹³`, as the operator `Greater` says.
@@ -3253,17 +3271,16 @@ function orderByValue(
   if (!isNumber(aN) || !isNumber(bN)) return undefined;
   if (aN.isNaN === true || bN.isNaN === true) return undefined;
   // An operand whose computed value is a machine double, beside an exact
-  // operand (`EnclosureUpper(X)` and `14/15`): the binary value of the
-  // double against the exact operand as written, not its approximation
-  // (`orderOfMachineDoubleAndExact()`)
-  if (tolerance === 0) {
-    const exact =
+  // operand (`EnclosureUpper(X)` and `14/15`): the exact operand is read as
+  // written, not after `.N()`.
+  if (strict) {
+    const order =
       machineDouble(aN) !== undefined
         ? orderOfMachineDoubleAndExact(aN, b)
         : machineDouble(bN) !== undefined
           ? orderOfMachineDoubleAndExact(a, bN)
           : undefined;
-    if (exact !== undefined) return exact < 0 ? '<' : exact > 0 ? '>' : '=';
+    if (order !== undefined) return order < 0 ? '<' : order > 0 ? '>' : '=';
   }
   // Two values that rounding can separate, or make equal, are ordered by
   // their exact values, as in `eq()`. Only `cmp()` with no tolerance argument
@@ -3302,7 +3319,7 @@ function orderByValue(
   // compared, as in `eq()`, so that exactly one of `<`, `=` and `>` holds.
   if (!strict) {
     if (tolerance === 0) {
-      const order = orderOfNumbers(aN, bN);
+      const order = orderOfNumbers(numberBeforeN(a, aN), numberBeforeN(b, bN));
       if (order === undefined) return undefined;
       return order < 0 ? '<' : order > 0 ? '>' : '=';
     }
@@ -4372,12 +4389,12 @@ function orderOfDoubles(
  *   within the engine tolerance. `eq()` reaches this test for two exact
  *   operands only when the enclosures of `exactConstantOrder()` do not
  *   order them, and it then examines the tie again (`exactValuesDiffer()`).
- * - Otherwise, with no tolerance: a machine double and an exact operand
- *   above machine precision are equal when the binary value of the double
- *   is the exact value (`orderOfMachineDoubleAndExact()`, which reads `a`
- *   and `b`); two other numbers are equal when their values at the working
- *   precision are (`valueAtWorkingPrecision()`), part by part, and any other
- *   pair when its difference is 0.
+ * - Otherwise, with no tolerance: two numbers are equal when their values
+ *   at the working precision are (`valueAtWorkingPrecision()`), part by
+ *   part, and any other pair when its difference is 0. A number literal is
+ *   read as it is, as `orderOfValues()` reads it, not after `.N()`: at 16
+ *   digits, `.N()` of `1/7` is rounded to 16 digits, and its nearest double is
+ *   not the one of `1/7`.
  */
 function equalValues(
   x: Expression,
@@ -4395,28 +4412,11 @@ function equalValues(
     // The exact big-decimal tolerance: see `cmpWithTolerance`.
     return n.isZeroWithTolerance(ce._bignumTolerance);
   }
-  if (isNumber(x) && isNumber(y)) {
-    // A machine double beside an exact operand: `x` and `y` are the values,
-    // `a` and `b` the operands before `.N()`, which hold the exact value that
-    // `.N()` rounded (`2^-56`) or the expression whose value is the double
-    // (`EnclosureWidth(X)`)
-    const exact =
-      machineDouble(x) !== undefined
-        ? orderOfMachineDoubleAndExact(x, b)
-        : machineDouble(y) !== undefined
-          ? orderOfMachineDoubleAndExact(a, y)
-          : undefined;
-    if (exact !== undefined) return exact === 0;
-    const parts = (v: Expression): [BigDecimal, BigDecimal] | undefined => {
-      const re = valueAtWorkingPrecision(v, 're');
-      const im = valueAtWorkingPrecision(v, 'im');
-      return re === undefined || im === undefined ? undefined : [re, im];
-    };
-    const p = parts(x);
-    const q = parts(y);
-    if (p !== undefined && q !== undefined)
-      return p[0].eq(q[0]) && p[1].eq(q[1]);
-  }
+  const equal = equalAtWorkingPrecision(
+    numberBeforeN(a, x),
+    numberBeforeN(b, y)
+  );
+  if (equal !== undefined) return equal;
   const diff = x.sub(y).N();
   if (!isNumber(diff)) return false;
   const n = diff.numericValue;
@@ -4763,30 +4763,32 @@ function isLiteralValue(x: number | Expression): boolean {
  * equal to the float `3.14159265358979323846` at 21 digits, and `1e-12` is
  * greater than `0`. `undefined` when the two operands are exact
  * (`isExactOperand()`), which `cmp()` orders by their exact values, and
- * when a value is not a finite real number. `cmp()` orders a machine double
- * beside an exact operand before this step, by the binary value of the
- * double (`orderOfMachineDoubleAndExact()`).
+ * when a value is not a finite real number. A JavaScript number is read as
+ * the literal that the engine makes of it, as `eq()` reads it.
  */
 function orderOfValues(
-  a: number | Expression,
+  a: Expression,
   b: number | Expression
 ): '<' | '=' | '>' | undefined {
   if (isExactOperand(a) && isExactOperand(b)) return undefined;
-  const x = valueOfOperand(a);
+  const x = realNumberOfOperand(a);
   if (x === undefined) return undefined;
-  const y = valueOfOperand(b);
+  const y = realNumberOfOperand(typeof b === 'number' ? a.engine.number(b) : b);
   if (y === undefined) return undefined;
-  const c = x.cmp(y);
+  const precision = precisionOfPair(x, y);
+  const u = valueAtWorkingPrecision(x, 're', precision);
+  const v = valueAtWorkingPrecision(y, 're', precision);
+  if (u === undefined || v === undefined) return undefined;
+  const c = u.cmp(v);
   return c < 0 ? '<' : c > 0 ? '>' : '=';
 }
 
 /**
  * The order of the real number literals `x` and `y` with no tolerance: two
- * exact numbers by their exact values (`exactCompareNumbers()`), a machine
- * double and an exact number above machine precision by the binary value of
- * the double (`orderOfMachineDoubleAndExact()`), any other pair by their
- * values at the working precision (`valueAtWorkingPrecision()`), as `cmp()`
- * orders them. `undefined` when a value is not a finite real number.
+ * exact numbers by their exact values (`exactCompareNumbers()`), any other
+ * pair by their values at the working precision
+ * (`valueAtWorkingPrecision()`), as `cmp()` orders them. `undefined` when a
+ * value is not a finite real number.
  */
 export function orderOfNumbers(
   x: Expression,
@@ -4796,28 +4798,21 @@ export function orderOfNumbers(
   if (x.isComplex || y.isComplex) return undefined;
   if (x.isFinite !== true || y.isFinite !== true) return undefined;
   if (x.isExact && y.isExact) return exactCompareNumbers(x, y);
-  const exact = orderOfMachineDoubleAndExact(x, y);
-  if (exact !== undefined) return exact;
-  const u = valueAtWorkingPrecision(x, 're');
-  const v = valueAtWorkingPrecision(y, 're');
+  const precision = precisionOfPair(x, y);
+  const u = valueAtWorkingPrecision(x, 're', precision);
+  const v = valueAtWorkingPrecision(y, 're', precision);
   if (u === undefined || v === undefined) return undefined;
   const c = u.cmp(v);
   return c < 0 ? -1 : c > 0 ? 1 : 0;
 }
 
 /**
- * The order of `a` and `b` when one is a machine double (or a symbol that is
- * not a constant and whose value is one) and the other is exact (`isExactOperand()`: an integer, a rational, `√2`, `π`), above
- * machine precision: the double is read as its binary value, an exact
- * rational, and the two are ordered exactly (`exactValueOrder()`), with no
- * rounding of either. So the upper endpoint of `N(Enclosure(14/15))`, the
- * double above 14/15, is greater than 14/15, though its shortest decimal
- * `0.9333333333333333` is below it. Against an inexact operand, a machine
- * double keeps its shortest-decimal reading (`valueAtWorkingPrecision()`),
- * so that it equals the literal of its printed digits. At machine precision
- * a float literal is a machine double too, and it is the decimal it spells
- * (`0.1` is `1/10`): this function does not apply. `undefined` when the
- * pair is not such a pair, or when the exact order is not decided.
+ * The exact order of `a` and `b` when one is a machine double
+ * (`machineDouble()`) and the other is exact (`isExactOperand()`: an integer,
+ * a rational, `√2`, `π`), above machine precision: the double is read as its
+ * binary value, an exact rational, and neither operand is rounded. The double
+ * below `3π` prints as `9.42477796076938`, which is above `3π`. `undefined`
+ * for any other pair, and when the exact order is not decided.
  */
 function orderOfMachineDoubleAndExact(
   a: number | Expression,
@@ -4830,7 +4825,7 @@ function orderOfMachineDoubleAndExact(
   if (ce.precision <= MACHINE_PRECISION) return undefined;
   const other = da !== undefined ? b : a;
   // An expression over symbols with exact values is read through its exact
-  // value (`2w` with `w := 1/20`), as `cmp()` reads it with no tolerance
+  // value (`2w` with `w := 1/20`)
   const x =
     typeof other === 'number'
       ? ce.number(other)
@@ -4838,15 +4833,13 @@ function orderOfMachineDoubleAndExact(
         ? other
         : exactValueOfExpression(other);
   if (x === undefined || !isExactOperand(x)) return undefined;
-  // The binary value of the double, `n / 2^k`
   const q = exactNumber(ce, double.re);
   return da !== undefined ? exactValueOrder(q, x) : exactValueOrder(x, q);
 }
 
 /** `x`, or the value of the symbol `x`, when it is a finite real machine
  *  double (`MachineNumericValue`), else `undefined`. A constant held until
- *  `N` (`π`, as `isExactSymbol()` reads it) is not read: its value is not a
- *  machine double. */
+ *  `N` (`π`) is not read: its value is not a machine double. */
 function machineDouble(x: number | Expression): Expression | undefined {
   if (typeof x === 'number') return undefined;
   if (
@@ -4862,47 +4855,29 @@ function machineDouble(x: number | Expression): Expression | undefined {
   return Number.isFinite(nv.re) ? x : undefined;
 }
 
-/** The real value of the operand `x` of `orderOfValues()` at the working
- *  precision, or `undefined` when it is not a finite real number. */
-function valueOfOperand(x: number | Expression): BigDecimal | undefined {
-  if (typeof x === 'number')
-    return Number.isFinite(x) ? new BigDecimal(x) : undefined;
+/** The operand `x` as a number literal: `x` itself, or the value of a symbol.
+ *  `undefined` when it is not one. */
+function numberOfOperand(x: Expression): Expression | undefined {
   if (isObjectOrArray(x)) return undefined;
   let v: Expression | undefined = x;
   if (isSymbol(x)) v = x.isConstant === true ? x.N() : x.value;
-  if (v === undefined || !isNumber(v)) return undefined;
-  if (v.isComplex || v.isFinite !== true) return undefined;
-  return valueAtWorkingPrecision(v, 're');
+  return v !== undefined && isNumber(v) ? v : undefined;
 }
 
-/**
- * The real or imaginary part of the number `v`, as a big decimal: a double
- * as it is, any other value rounded to the working precision. A double is
- * the value of a machine computation, and it is compared as it is: at
- * 21 digits, `0.1 + 0.2` in doubles is `0.30000000000000004`, which is not
- * `0.3`. Its value here is its shortest decimal, so that it equals the
- * literal of its printed digits; above machine precision, a machine double
- * beside an exact operand is compared exactly instead, by its binary value
- * (`orderOfMachineDoubleAndExact()`). A big decimal (`.N()` of `π` holds a
- * few guard digits) and an exact number are rounded to the working
- * precision, which is the precision of their values. `undefined` for a part
- * that is not finite.
- */
-function valueAtWorkingPrecision(
-  v: Expression,
-  part: 're' | 'im'
-): BigDecimal | undefined {
-  if (!isNumber(v)) return undefined;
-  const nv = v.numericValue;
-  if (typeof nv === 'number') {
-    if (part === 'im') return BigDecimal.ZERO;
-    return Number.isFinite(nv) ? new BigDecimal(nv) : undefined;
-  }
-  const prec = Math.max(v.engine.precision, MACHINE_PRECISION);
-  const big = part === 're' ? nv.bignumReAt(prec) : nv.bignumImAt(prec);
-  if (big === undefined) {
-    const d = part === 're' ? nv.re : nv.im;
-    return Number.isFinite(d) ? new BigDecimal(d) : undefined;
-  }
-  return big.isFinite() ? big.toPrecision(Math.floor(prec)) : undefined;
+/** The number literal that the operand `x` gives before `.N()`, or `value`,
+ *  the value of `x` after `.N()`, when `x` gives none. The evaluation of the
+ *  other operand can assign the symbol `x`: its number is used only when it
+ *  still has the value `value`. */
+function numberBeforeN(x: Expression, value: Expression): Expression {
+  const v = numberOfOperand(x);
+  if (v === undefined) return value;
+  return v === x || v.N().isSame(value) ? v : value;
+}
+
+/** The operand `x` of `orderOfValues()` as a finite real number literal, or
+ *  `undefined` when it is not one. */
+function realNumberOfOperand(x: Expression): Expression | undefined {
+  const v = numberOfOperand(x);
+  if (v === undefined || !isNumber(v)) return undefined;
+  return v.isComplex || v.isFinite !== true ? undefined : v;
 }

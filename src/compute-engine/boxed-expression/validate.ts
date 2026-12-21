@@ -174,6 +174,7 @@ import {
   isMappedNumberFreeName,
   resolvedValueDefinition,
 } from './type-guards.js';
+import { isFreeSymbol } from './canonical-utils.js';
 import { narrowStringLiteralToCharacter } from './boxed-character.js';
 import { smallCount } from './collection-count.js';
 import {
@@ -3673,6 +3674,62 @@ export function listElementsAdmitted(op: Expression, param: Type): boolean {
 }
 
 /**
+ * Whether `op` is a `List` of rank 1 with a free symbol of type `unknown` as
+ * an element, that an arm of the parameter type `param` can hold when each
+ * such symbol is read as a symbol: the element type of the arm overlaps
+ * `symbol` (`list<symbol>`, `list<expression>`). The type of the list reads
+ * a free symbol as a number cell (`classifyCellD()`,
+ * `library/collections.ts`), but the symbol itself stays `unknown`, and a
+ * symbol of type `unknown` alone is admitted at `symbol`
+ * (`overlapAdmission()`). So `[r, theta]` was typed `vector<2>`, which does
+ * not overlap `list<symbol>`, and was refused there, while `r` alone was
+ * admitted. A free symbol with no value evaluates to itself, so the body
+ * receives symbols. An arm whose element type a symbol cannot have
+ * (`list<string>`, `list<boolean>`) does not admit the list: the body would
+ * run on values of the wrong type.
+ *
+ * Each other element must have a type that overlaps the element type of the
+ * arm, and the arm must not refuse it (`listElementRefused()`). The length of
+ * the list must overlap the shape of the arm: `[r, theta]` is refused at
+ * `vector<symbol^3>`. A list with a list element is left to its type.
+ */
+export function freeSymbolCellsAdmitted(op: Expression, param: Type): boolean {
+  if (!isFunction(op, 'List') || op.nops === 0) return false;
+  // `listElementRefused()` requires a ground type.
+  if (freeTypeVariables(param).size > 0) return false;
+  const isFreeCell = (el: Expression) =>
+    isSymbol(el) && el.type.isUnknown && isFreeSymbol(el);
+  if (!op.ops.some(isFreeCell)) return false;
+  if (op.ops.some((el) => !el.isValid || isFunction(el, 'List'))) return false;
+  const shape: Type = {
+    kind: 'list',
+    elements: 'any',
+    dimensions: [op.nops],
+  };
+  return paramArms(param).some((arm) => {
+    if (
+      typeof arm === 'string' ||
+      (arm.kind !== 'list' &&
+        arm.kind !== 'collection' &&
+        arm.kind !== 'indexed_collection')
+    )
+      return false;
+    const element = collectionElementType(arm);
+    return (
+      element !== undefined &&
+      typesOverlap('symbol', element) &&
+      op.ops.every(
+        (el) =>
+          isFreeCell(el) ||
+          (typesOverlap(el.type.type, element) &&
+            !listElementRefused(el, element))
+      ) &&
+      typesOverlap(shape, shapeOf(arm))
+    );
+  });
+}
+
+/**
  * How the type `t` refuses the `List` value `list`: `'element'` when no arm
  * of `t` can hold the list and an arm with an element type refuses one of
  * its elements, `'type'` when no arm states an element type and no arm
@@ -4977,7 +5034,11 @@ export function checkOperandType(
 ): Expression {
   if (arg !== undefined && arg !== null) {
     const x = arg.canonical;
-    if (x.isValid && admitsThroughCarrier(ce, x.type.type, type)) return x;
+    if (
+      x.isValid &&
+      admitsThroughCarrier(ce, x.type.type, type, false, false, true)
+    )
+      return x;
   }
   return checkType(ce, arg, type);
 }
@@ -6261,7 +6322,10 @@ function isProvisionalCollectionOperand(op: Expression, param: Type): boolean {
  * - at any other parameter, a value of a kind declared with
  *   `admittedAs: 'real'` or `'number'` whose type, with each kind arm
  *   replaced by the narrowest carrier the parameter admits, is admitted by
- *   the parameter (the carrier rule, `admitsThroughCarrier()`).
+ *   the parameter (the carrier rule, `admitsThroughCarrier()`). A number
+ *   beside the kind value is admitted on overlap (`enclosure | nan` at
+ *   `complex`), except in the first pass of overload resolution, as at
+ *   `overlapAdmission()`.
  *
  * A user function (a function with a body) admits a kind value only by
  * type (decision B): neither rule applies to it.
@@ -6314,7 +6378,8 @@ function kindOperandAdmitted(
     t,
     param,
     isThreadableAt(threadable, idx),
-    stripMissing?.(idx) === true
+    stripMissing?.(idx) === true,
+    !internals?.trial || internals.overlapTrial === true
   );
 }
 
@@ -7363,9 +7428,11 @@ export function validateArguments(
       // first-pass TRIAL (arm viability keeps the strict reading — see the
       // scoping notes on `overlapAdmission`); active again in the
       // second-pass `overlapTrial`.
+      // A list of free symbols is admitted in the same way, with the same
+      // gate — see `freeSymbolCellsAdmitted`.
       if (
         (!internals?.trial || internals?.overlapTrial) &&
-        overlapAdmission(op, param)
+        (overlapAdmission(op, param) || freeSymbolCellsAdmitted(op, param))
       ) {
         result.push(op);
         deferredIdx.add(result.length - 1);
@@ -7682,11 +7749,11 @@ export function validateArguments(
         i += 1;
         continue;
       }
-      // R1 overlap admission — never in a first-pass trial (see the
-      // required-param gate).
+      // R1 overlap admission and the list of free symbols — never in a
+      // first-pass trial (see the required-param gate).
       if (
         (!internals?.trial || internals?.overlapTrial) &&
-        overlapAdmission(op, param)
+        (overlapAdmission(op, param) || freeSymbolCellsAdmitted(op, param))
       ) {
         result.push(op);
         deferredIdx.add(result.length - 1);
@@ -7964,11 +8031,12 @@ export function validateArguments(
           result.push(op);
           continue;
         }
-        // R1 overlap admission — never in a first-pass trial (see the
-        // required-param gate).
+        // R1 overlap admission and the list of free symbols — never in a
+        // first-pass trial (see the required-param gate).
         if (
           (!internals?.trial || internals?.overlapTrial) &&
-          overlapAdmission(op, varParam)
+          (overlapAdmission(op, varParam) ||
+            freeSymbolCellsAdmitted(op, varParam))
         ) {
           result.push(op);
           deferredIdx.add(result.length - 1);
@@ -8056,6 +8124,24 @@ export function validateArguments(
       const idx = f.index ?? 0;
       if (idx >= result.length) continue;
       if (!result[idx].isValid) continue;
+      // The operand `j` is admitted at the violated bound by the `NaN` policy
+      // of the operator or through the carrier of its value kind (both are
+      // described below). Such an admission holds for one operand: a failure
+      // is waived only when every operand whose own type violates the bound is
+      // admitted. With `(T, T) -> T where T: real`, the string of
+      // `f(enclosure(1, 2), "a")` is refused.
+      const admittedAtBound = (j: number): boolean =>
+        ops[j] !== undefined &&
+        (nanPolicyAdmitsParam(ops[j], j, internals?.nanPolicyAt) ||
+          (!internals?.userFunction &&
+            admitsThroughCarrier(
+              ce,
+              ops[j].type.type,
+              f.expected,
+              isThreadableAt(threadable, j),
+              stripMissing?.(j) === true,
+              !internals?.trial || internals.overlapTrial === true
+            )));
       // Contract B NaN admission on the polytype route — the twin of the
       // per-position carve-in (`nanPolicyAdmitsParam`): a proven-`NaN`
       // operand at a `propagate` or `handle` slot is admitted although its
@@ -8069,11 +8155,23 @@ export function validateArguments(
       // (it demands no contravariant instantiation). Deferred like the
       // sibling admissions, so the final inference pass does not narrow a
       // `nan`-typed symbol to the bound.
+      //
+      // A value of a value kind declared with `admittedAs: 'real'` or
+      // `'number'` at a type variable whose declared bound admits its carrier
+      // (`(T) -> T where T: number` at `Conjugate`, `Chop`, `Remainder`,
+      // `BaseForm`): the carrier is checked against the bound, as at a
+      // ground parameter (`admitsThroughCarrier()`), and the call is typed
+      // by the rules of the kinds, not by `T`
+      // (`docs/plans/2026-10-26-value-kinds.md`, section 4.2 and A14 of
+      // section 13). A function with a body admits a kind value only by type
+      // (decision B).
       if (
         f.kind === 'bound' &&
-        nanPolicyAdmitsParam(ops[idx], idx, internals?.nanPolicyAt)
+        admittedAtBound(idx) &&
+        (f.violators ?? []).every((v) => admittedAtBound(v.index))
       ) {
         deferredIdx.add(idx);
+        for (const v of f.violators ?? []) deferredIdx.add(v.index);
         continue;
       }
       // A tuple, or a collection of tuples, whose type was inferred from a
@@ -8088,30 +8186,6 @@ export function validateArguments(
         holdsInferredType(ops[idx]) &&
         (isTupleOrTupleUnionShapedType(ops[idx].type.type) ||
           collectionCellsAreTuples(ops[idx].type.type))
-      ) {
-        deferredIdx.add(idx);
-        continue;
-      }
-      // A value of a value kind declared with `admittedAs: 'real'` or
-      // `'number'` at a type variable whose declared bound admits its carrier
-      // (`(T) -> T where T: number` at `Conjugate`, `Chop`, `Remainder`,
-      // `BaseForm`): the carrier is checked against the bound, as at a
-      // ground parameter (`admitsThroughCarrier()`), and the call is typed
-      // by the rules of the kinds, not by `T`
-      // (`docs/plans/2026-10-26-value-kinds.md`, section 4.2 and A14 of
-      // section 13). A function with a body admits a kind value only by type
-      // (decision B).
-      if (
-        f.kind === 'bound' &&
-        !internals?.userFunction &&
-        ops[idx] !== undefined &&
-        admitsThroughCarrier(
-          ce,
-          ops[idx].type.type,
-          f.expected,
-          isThreadableAt(threadable, idx),
-          stripMissing?.(idx) === true
-        )
       ) {
         deferredIdx.add(idx);
         continue;
@@ -8144,6 +8218,7 @@ export function validateArguments(
           const op = ops[j];
           if (op === undefined || j >= result.length || !result[j].isValid)
             return true;
+          if (admittedAtBound(j)) return false;
           if (
             paramArms(type).some(
               (a) => isCollectionKindArm(a) && !typesOverlap(a, f.expected)

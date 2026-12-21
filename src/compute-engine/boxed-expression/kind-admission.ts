@@ -368,6 +368,12 @@ function cellTypeOf(t: Type): Type | undefined {
  * absent operand at this parameter, and the absence arms of the
  * substituted type are removed first.
  *
+ * With `overlap`, the numbers beside the kind value are admitted as a plain
+ * number operand is, on overlap ({@link carrierOverlapsParameter}):
+ * `enclosure | nan` at the parameter `complex` of `Sin`, as `real | nan`.
+ * A first-pass trial of an overload arm does not set it, so that an arm that
+ * holds every value of the operand is preferred to one that holds some.
+ *
  * Never true at a parameter that admits the kind by type: that admission
  * is not the carrier's ({@link isCarrierExemptParameter}).
  */
@@ -376,7 +382,8 @@ export function admitsThroughCarrier(
   t: Type,
   param: Type,
   threadable = false,
-  stripMissing = false
+  stripMissing = false,
+  overlap = false
 ): boolean {
   let sub = withKindCarriers(ce, t, param);
   if (sub === undefined) return false;
@@ -386,13 +393,70 @@ export function admitsThroughCarrier(
     const cell = cellTypeOf(sub);
     if (cell !== undefined && isSubtype(cell, param)) return true;
   }
-  return false;
+  if (!overlap) return false;
+  const present = stripMissing ? stripMissingFromType(t) : t;
+  if (carrierOverlapsParameter(ce, present, param)) return true;
+  // A parameter written `broadcastable<T>` maps over a list or an indexed
+  // collection: its cells are read against `T`. It refuses a set and a tuple of
+  // numbers, so a set and a tuple that hold a kind value are left to the
+  // ordinary check.
+  if (typeof param === 'object' && param.kind === 'broadcastable') {
+    const r = resolveTypeAlias(present);
+    if (
+      typeof r !== 'object' ||
+      (r.kind !== 'list' && r.kind !== 'indexed_collection')
+    )
+      return false;
+    const cell = cellTypeOf(r);
+    return (
+      cell !== undefined && carrierOverlapsParameter(ce, cell, param.elements)
+    );
+  }
+  if (!threadable) return false;
+  const cell = cellTypeOf(present);
+  return cell !== undefined && carrierOverlapsParameter(ce, cell, param);
+}
+
+/**
+ * True when the scalar type `t` is a union of kind types admitted at `param`
+ * through their carrier and of number types, whether or not `param` holds
+ * every value of these number types: `enclosure | nan` and
+ * `enclosure | signed_infinity` at `complex`. The parameter then holds every
+ * real number, so the operand can be a value that the operator accepts, and
+ * the evaluation decides for a value outside the parameter, as it does for
+ * an operand typed `real | nan`. An arm that is not a number (`string`) is
+ * refused. False when `param` admits each kind type of `t` by type: that
+ * admission is not the carrier's.
+ */
+function carrierOverlapsParameter(
+  ce: ComputeEngine,
+  t: Type,
+  param: Type
+): boolean {
+  const kinds = carrierKindTypeNames(ce);
+  let throughCarrier = false;
+  const admitted = (x: Type, depth: number): boolean => {
+    const r = resolveTypeAlias(x);
+    if (isKindArm(r, kinds)) {
+      if (isSubtype(r, param)) return true;
+      const carrier = withKindCarriers(ce, r, param);
+      if (carrier === undefined || !isSubtype(carrier, param)) return false;
+      throughCarrier = true;
+      return true;
+    }
+    if (typeof r === 'object' && r.kind === 'union' && depth < 16)
+      return r.types.every((y) => admitted(y, depth + 1));
+    return isSubtype(r, 'number') || isSubtype(r, param);
+  };
+  return admitted(t, 0) && throughCarrier;
 }
 
 /**
  * True when an operand of type `t` at the parameter `param` is admitted
  * ONLY through the carrier rule: the type, or with `threadable` its cells,
- * is not a subtype of the parameter, and the substituted type is.
+ * is not a subtype of the parameter, and the carrier rule admits it, also
+ * when a number beside the kind value is outside the parameter
+ * (`enclosure | nan` at `complex`).
  */
 export function admittedOnlyThroughCarrier(
   ce: ComputeEngine,
@@ -405,7 +469,7 @@ export function admittedOnlyThroughCarrier(
     const cell = cellTypeOf(t);
     if (cell !== undefined && isSubtype(cell, param)) return false;
   }
-  return admitsThroughCarrier(ce, t, param, threadable, true);
+  return admitsThroughCarrier(ce, t, param, threadable, true, true);
 }
 
 //
@@ -461,7 +525,10 @@ export function handlesKindsByHooks(
  * since the call-site check admits a kind value there when the bound admits
  * its carrier (`docs/plans/2026-10-26-value-kinds.md`, A14 of section 13).
  */
-function carrierParamAt(arm: FunctionSignature, i: number): Type | undefined {
+export function carrierParamAt(
+  arm: FunctionSignature,
+  i: number
+): Type | undefined {
   const param = paramAt(arm, i);
   if (param === undefined || typeof param !== 'object') return param;
   if (param.kind !== 'variable') return param;

@@ -18,7 +18,8 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
-import type { Type } from '../../common/type/types.js';
+import type { FunctionSignature, Type } from '../../common/type/types.js';
+import { isSubtype } from '../../common/type/subtype.js';
 import { couldBeUnkeyedCollectionOperand } from '../collection-utils.js';
 import {
   overloadArms,
@@ -26,6 +27,8 @@ import {
   type OverloadResolution,
 } from './overload.js';
 import {
+  admitsThroughCarrier,
+  carrierParamAt,
   hasCarrierKindArm,
   isApplySite,
   kindCarrierOperands,
@@ -41,6 +44,7 @@ import { describe } from './operand-descriptor.js';
 import {
   kindApplySiteResultType,
   namedKindResultTypeOverTypes,
+  undecidedSiteResultType,
 } from './derive-application-type.js';
 
 type ApplySiteMemo = {
@@ -49,6 +53,10 @@ type ApplySiteMemo = {
   operands: ReadonlyArray<number>;
   /** The signature arm the call was resolved to, when it is an apply site. */
   arm: Type | undefined;
+  /** The operand types do not decide the arm of an overload set: the resolved
+   * arm does not hold every value of the operands. `operands` and `arm` are
+   * those of the resolved arm. */
+  undecided?: boolean;
 };
 
 const MEMO = new WeakMap<object, ApplySiteMemo>();
@@ -103,6 +111,26 @@ function applySite(expr: Expression): ApplySiteMemo | undefined {
   return result;
 }
 
+/** True when the parameters of `arm` hold every value of the operands, of
+ * types `types`: by type, or through the carrier with no number outside the
+ * parameter. */
+function armHoldsOperands(
+  ce: ComputeEngine,
+  arm: FunctionSignature,
+  types: ReadonlyArray<Type>,
+  def: NonNullable<Expression['operatorDefinition']>
+): boolean {
+  const threadable = def._mapsEveryOperand === true;
+  return types.every((t, i) => {
+    const param = carrierParamAt(arm, i);
+    return (
+      param === undefined ||
+      isSubtype(t, param) ||
+      admitsThroughCarrier(ce, t, param, threadable, true)
+    );
+  });
+}
+
 /**
  * The operands that make a call of the operator `def` with the operands
  * `ops`, of types `types`, an apply site, and the signature arm the call
@@ -115,11 +143,12 @@ function siteOfOperands(
   ops: ReadonlyArray<Expression>,
   types: ReadonlyArray<Type>,
   recorded: OverloadResolution | undefined
-): { operands: ReadonlyArray<number>; arm: Type | undefined } {
+): Pick<ApplySiteMemo, 'operands' | 'arm' | 'undecided'> {
   if (!types.some((t) => hasCarrierKindArm(ce, t)))
     return { operands: NONE, arm: undefined };
   const sig = def.signature.type;
   let arm: Type | undefined = sig;
+  let undecided = false;
   const arms = overloadArms(sig);
   if (arms !== undefined) {
     arm = (
@@ -130,16 +159,29 @@ function siteOfOperands(
         couldBeUnkeyedCollection: couldBeUnkeyedCollectionOperand,
       })
     ).selected;
+    // An arm that holds only some of the values of an operand (`enclosure |
+    // nan` or `value` at `real`) does not decide the call: the values do
+    // (`applySiteOperandsAtEvaluation()`), and the call is typed by
+    // `undecidedSiteResultType()`.
+    undecided =
+      arm === undefined ||
+      !armHoldsOperands(ce, arm as FunctionSignature, types, def);
   }
   if (arm === undefined || !isApplySite(ce, def, arm, types))
-    return { operands: NONE, arm: undefined };
-  return { operands: kindCarrierOperands(ce, def, arm, types), arm };
+    return { operands: NONE, arm: undefined, undecided };
+  return { operands: kindCarrierOperands(ce, def, arm, types), arm, undecided };
 }
 
 /**
  * The indices of the operands that make the call `expr` an apply site when
- * its operands have the values `values`, for a call that is not an apply
- * site by the types of its operands as written (`applySiteOperands()`).
+ * its operands have the values `values`: those of the types of the operands
+ * as written (`applySiteOperands()`) when these types decide the call, else
+ * those of the values.
+ *
+ * The types do not decide a call of an overload set when the resolved arm
+ * holds only some of the values of an operand: with
+ * `((real) -> string) & ((enclosure) -> boolean)`, a value of the kind selects
+ * the second arm, which is not an apply site.
  *
  * An operand typed as a number can have a value of a kind when it is
  * evaluated: a definite integral is typed `number`, and its numeric
@@ -147,22 +189,27 @@ function siteOfOperands(
  * a measurement only then. The kind of that value decides the call as for
  * an operand written with it (`docs/plans/2026-10-26-value-kinds.md`,
  * section 4.3), so that the `apply` hook, and not the operator's handler,
- * computes the value. Empty when no value is, or holds, a value of a kind
- * admitted through its carrier. The answer is not memoized: the values
- * change with each evaluation.
+ * computes the value. When no value is, or holds, a value of a kind, the
+ * answer is that of the types. The answer is not memoized: the values change
+ * with each evaluation.
  */
-export function applySiteOperandsOfValues(
+export function applySiteOperandsAtEvaluation(
   expr: Expression,
   values: ReadonlyArray<Expression>
 ): ReadonlyArray<number> {
-  if (!isFunction(expr) || values.length === 0) return NONE;
+  if (!isFunction(expr)) return NONE;
+  const site = applySite(expr);
+  const byTypes = site?.operands ?? NONE;
+  if (byTypes.length > 0 && site?.undecided !== true) return byTypes;
+  if (values.length === 0) return byTypes;
   const def = expr.operatorDefinition;
   if (def === undefined || def.lazy || def.evaluate === undefined) return NONE;
   const ce = expr.engine as ComputeEngine;
-  if (!someKindAdmittedByCarrier(ce) || !engineHasKindValues(ce)) return NONE;
+  if (!someKindAdmittedByCarrier(ce) || !engineHasKindValues(ce))
+    return byTypes;
   // Only a value of a kind, or a collection, can hold a value of a kind.
   if (!values.some((x) => isKindValue(x) || x.isCollection === true))
-    return NONE;
+    return byTypes;
   const types = values.map((x) => x.type.type);
   return siteOfOperands(ce, def, values, types, undefined).operands;
 }
@@ -186,8 +233,19 @@ export function isApplySiteCall(expr: Expression): boolean {
 export function applySiteResultType(expr: Expression): Type | undefined {
   if (!isFunction(expr)) return undefined;
   const site = applySite(expr);
+  const def = expr.operatorDefinition;
+  if (site?.undecided && def !== undefined) {
+    const ops = expr.ops;
+    const t = undecidedSiteResultType(
+      expr.engine as ComputeEngine,
+      expr.operator,
+      def,
+      ops.map((op) => describe(op)),
+      (i, t) => describe(ops[i], t)
+    );
+    if (t !== undefined) return t;
+  }
   if (site === undefined || site.operands.length === 0) {
-    const def = expr.operatorDefinition;
     if (def === undefined) return undefined;
     return namedKindResultTypeOverTypes(
       expr.engine as ComputeEngine,

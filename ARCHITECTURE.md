@@ -1129,13 +1129,13 @@ for two different tolerances:
    `.isGreaterEqual()` compare two numbers exactly. Two EXACT numbers
    (integers, rationals, rational multiples of a square root, exact constant
    expressions) are compared by their exact values. A number beside a float
-   is compared at the working precision: a double by its shortest decimal, a
-   big decimal or an exact number rounded to the working precision
-   (`valueAtWorkingPrecision()` in `boxed-expression/compare.ts`). Above
-   machine precision, a machine double beside an exact number is compared by
-   its binary value, exactly (`orderOfMachineDoubleAndExact()`): the upper
-   endpoint of `N(Enclosure(14/15))` is greater than `14/15`, and equal to the
-   literal `0.9333333333333333` of its printed digits. So `1/10 = 0.1` and
+   is compared at the working precision: a double above machine precision by
+   its binary value, a big decimal or an exact number rounded to the working
+   precision (`valueAtWorkingPrecision()` in
+   `boxed-expression/number-values.ts`): the upper endpoint of
+   `N(Enclosure(14/15))` is greater than `14/15`, and than the literal
+   `0.9333333333333333` of its printed digits. Below 17 digits, a double and
+   another number are compared as two doubles (`precisionOfPair()`). So `1/10 = 0.1` and
    `π = 3.14159265358979323846` (21 digits) are `True`, `π > 3.141592653589793`
    (the double) is `True`, and `1e-12 > 0` is `True`. A pure expression over
    symbols with exact values is compared by its exact value when it has one

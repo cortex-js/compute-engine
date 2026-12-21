@@ -3398,6 +3398,25 @@ function pipeRoute(
 
   if (topic.mappable === false) return 'whole';
   const unsettled: PipeRoute = byValue ? 'whole' : 'undecided';
+
+  // The piped value has the type of one member of a union, so a route that
+  // every member selects is the route: the digits of an `m` of unknown type
+  // (`list<integer> | list<list<any>>`) are mapped by `_^2` either way.
+  if (!byValue && typeof topic.type === 'object' && topic.type.kind === 'union') {
+    const routes = new Set(
+      topic.type.types.map((type) =>
+        pipeRoute(
+          { type, mappable: isPipeMappableType(type) },
+          stage,
+          resultAt,
+          false
+        )
+      )
+    );
+    const [route] = routes;
+    if (routes.size === 1) return route;
+  }
+
   if (topic.mappable === undefined) return unsettled;
 
   // Rule 1: the parameter takes the collection as one value. "Broadcast

@@ -16,6 +16,7 @@ import {
   checkDeadline,
   type DeadlineFrame,
 } from '../../common/interruptible.js';
+import { bitLength } from '../../big-decimal/utils.js';
 import { extGcd } from './numeric-bigint.js';
 import { bigPrimeFactors, isPrimeBigint, modPow } from './primes.js';
 import { estimatedFactorialDigits } from './special-functions.js';
@@ -687,4 +688,79 @@ export function eulerianNumber(
     (r, j, above, left) => BigInt(j + 1) * above + BigInt(r - j) * left,
     deadline
   );
+}
+
+/** Floor of the integer `b`-th root of `n ≥ 0`, `b ≥ 2`: Newton's iteration
+ *  from a power of 2 above the root, which decreases to it. */
+function iroot(n: bigint, b: number): bigint {
+  if (n < 2n) return n;
+  const k = BigInt(b);
+  let x = 1n << BigInt(Math.ceil(bitLength(n) / b));
+  for (;;) {
+    const y = ((k - 1n) * x + n / x ** (k - 1n)) / k;
+    if (y >= x) return x;
+    x = y;
+  }
+}
+
+/**
+ * Is `m ≥ 4` a perfect power `a^b` with `b ≥ 2`? When `oddOnly` is set (the
+ * argument was negative) only odd exponents are admissible. Testing every
+ * exponent up to `log2(m)` is sufficient (and the redundant composite
+ * exponents are cheap).
+ */
+function isPowerOf(
+  m: bigint,
+  oddOnly: boolean,
+  deadline: Deadline
+): boolean {
+  const bits = bitLength(m);
+  for (let b = oddOnly ? 3 : 2; b <= bits; b++) {
+    if (oddOnly && b % 2 === 0) continue;
+    checkDeadline(deadline);
+    const r = iroot(m, b);
+    if (r >= 2n && r ** BigInt(b) === m) return true;
+  }
+  return false;
+}
+
+/** `n` is a perfect power `a^b` of integers `a` and `b ≥ 2`. The powers 0,
+ *  1 and -1 do not count, and a negative `n` needs an odd `b`. */
+export function isPerfectPower(n: bigint, deadline?: Deadline): boolean {
+  const m = abs(n);
+  return m >= 4n && isPowerOf(m, n < 0n, deadline);
+}
+
+/** No square above 1 divides `n`, whose sign is ignored. Every square
+ *  divides 0. */
+export function isSquareFree(n: bigint, deadline?: Deadline): boolean {
+  if (n === 0n) return false;
+  for (const e of bigPrimeFactors(abs(n), deadline).values())
+    if (e > 1) return false;
+  return true;
+}
+
+/** `n ≥ 1` is the sum of its proper divisors: σ₁(n) = 2n. */
+export function isPerfect(n: bigint, deadline?: Deadline): boolean {
+  return n >= 1n && sigma1(n, deadline) === 2n * n;
+}
+
+/** `n ≥ 1` is less than the sum of its proper divisors: σ₁(n) > 2n. */
+export function isAbundant(n: bigint, deadline?: Deadline): boolean {
+  return n >= 1n && sigma1(n, deadline) > 2n * n;
+}
+
+/** `n ≥ 1` reaches 1 when it is replaced again and again by the sum of the
+ *  squares of its decimal digits. Every other `n ≥ 1` reaches the cycle
+ *  that holds 4. */
+export function isHappy(n: bigint): boolean {
+  if (n < 1n) return false;
+  let k = 0;
+  for (const d of n.toString()) k += Number(d) ** 2;
+  while (k !== 1 && k !== 4) {
+    let sum = 0;
+    for (; k > 0; k = Math.floor(k / 10)) sum += (k % 10) ** 2;
+    k = sum;
+  }
+  return k === 1;
 }

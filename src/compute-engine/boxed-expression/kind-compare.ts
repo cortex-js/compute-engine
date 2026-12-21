@@ -35,6 +35,7 @@ import {
   kindTypeHasHook,
   kindTypesOfHead,
 } from './value-kinds.js';
+import { isSameValueTree } from './number-values.js';
 import { isTransitivelyPure } from './transitive-purity.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { provablyDisjoint } from '../../common/type/subtype.js';
@@ -242,7 +243,7 @@ export function isComparableKindValue(expr: Expression): boolean {
  * and the caller compares the pair as it does without kinds. Else the order
  * is decided here, and the caller does not use another rule:
  *
- * - two identical values (`isSame`) are a tie, `0`, for every kind; under
+ * - two identical values (`isSameValueTree()`) are a tie, `0`, for every kind; under
  *   `.N()`, only when their exact values are identical too;
  * - the kinds of `a` and `b` that declare `compare` are asked in order of
  *   first occurrence, and the first answer (`-1`, `0`, `1`, `'<='`, `'>='`,
@@ -280,7 +281,7 @@ export function kindCompare(
   const numericApproximation = options?.numericApproximation ?? false;
   const x = kindOperand(a, options?.written?.[0], numericApproximation);
   const y = kindOperand(b, options?.written?.[1], numericApproximation);
-  if (a.isSame(b)) {
+  if (isSameValueTree(a, b, options?.tolerance)) {
     // Under `.N()`, two written operands with different exact values can
     // have identical approximate values: `UserMeasurement(1/3, 0.1)` and
     // `UserMeasurement(1/3 + 10⁻³⁰, 0.1)`. They are a tie only when their
@@ -289,7 +290,7 @@ export function kindCompare(
     // written operands, `exact()` is the value, and the pair is a tie.
     const u = x.exact();
     const v = y.exact();
-    if (u.isSame(v)) return 0;
+    if (isSameValueTree(u, v, options?.tolerance)) return 0;
     return (
       kindCompare(u, v, { tolerance: options?.tolerance }) ?? 'incomparable'
     );
@@ -489,14 +490,14 @@ export function kindEqual(
   // A value that stands for no value (`ArithmeticDefinition.isNaN`) is
   // equal to nothing, itself included, as the number `NaN` is.
   if (isNaNKindOperand(a) || isNaNKindOperand(b)) return false;
-  if (a.isSame(b)) {
+  if (isSameValueTree(a, b, options?.tolerance)) {
     // Two identical approximate values are equal only when their exact
     // values are identical too: see the tie in `kindCompare()`. Else the
     // exact values are compared, as `evaluate()` compares them.
     const numericApproximation = options?.numericApproximation ?? false;
     const u = exactValue(a, options?.written?.[0], numericApproximation);
     const v = exactValue(b, options?.written?.[1], numericApproximation);
-    if (u.isSame(v)) return true;
+    if (isSameValueTree(u, v, options?.tolerance)) return true;
     const exact = kindEqual(u, v, {
       prover: options?.prover,
       tolerance: options?.tolerance,

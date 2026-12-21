@@ -1,7 +1,7 @@
-import { ComputeEngine } from '../../../src/compute-engine.js';
-import { compile } from '../../../src/compute-engine/compilation/compile-expression.js';
-import { isFunction } from '../../../src/compute-engine/boxed-expression/type-guards.js';
-import { expectTypeBetween } from '../../utils.js';
+import { ComputeEngine } from '../../../src/compute-engine';
+import { compile } from '../../../src/compute-engine/compilation/compile-expression';
+import { isFunction } from '../../../src/compute-engine/boxed-expression/type-guards';
+import { expectTypeBetween } from '../../utils';
 
 //
 // `RuntimeError(code)` — the runtime counterpart of a written `Error(…)`
@@ -138,6 +138,29 @@ describe('RuntimeError — the boxed application', () => {
     const e = ce.box(['RuntimeError', "'neg'"]);
     expect(e.latex).toBe('\\operatorname{RuntimeError}(\\text{neg})');
     expect(ce.parse(e.latex).json).toEqual(['RuntimeError', "'neg'"]);
+  });
+
+  test('the javascript target throws for it as the final result, and fails closed on it elsewhere, naming the operator', () => {
+    ce.declare('g', {
+      value: ce.box([
+        'Function',
+        ['If', ['Greater', 'x', 0], 'x', ['RuntimeError', "'neg'"]],
+        'x',
+      ]),
+    });
+    ce.declare('y', 'real');
+    const final = compile(ce.box(['g', 'y']), {
+      constantFold: false,
+      fallback: false,
+    });
+    expect(final.run!({ y: 2 })).toBe(2);
+    expect(() => final.run!({ y: -1 })).toThrow('neg');
+
+    // The sum could read the error as a value.
+    const r = compile(ce.box(['Add', ['g', 'y'], 1]), { constantFold: false });
+    expect(r?.success).toBe(false);
+    expect(r?.error).toMatch(/RuntimeError/);
+    expect(r?.error).toMatch(/Could not compile/);
   });
 
   test('JavaScript needs a typed input and throws only on a selected error', () => {

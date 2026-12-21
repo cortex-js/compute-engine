@@ -1,0 +1,211 @@
+/**
+ * The values of number literals that `eq()` and `cmp()` compare, with no
+ * tolerance. `compare.ts` and `kind-compare.ts` use this module, and
+ * `compare.ts` imports `kind-compare.ts`, so it imports neither.
+ */
+
+import { BigDecimal } from '../../big-decimal/index.js';
+import { fromRaw } from '../../big-decimal/big-decimal.js';
+import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
+import { MachineNumericValue } from '../numeric-value/machine-numeric-value.js';
+import type { NumericValue } from '../numeric-value/types.js';
+import { MACHINE_PRECISION } from '../numerics/numeric.js';
+import { bigRatioToFloat, isBigRational } from '../numerics/rationals.js';
+import type { Expression } from '../global-types.js';
+import { isDictionary, isFunction, isNumber } from './type-guards.js';
+
+/** The number of significant digits that tell any two doubles apart. From
+ *  this precision up, a double is compared by its binary value
+ *  (`decimalOfDouble()`). */
+const DIGITS_OF_A_DOUBLE = 17;
+
+/**
+ * The real or imaginary part of the number `v`, as a big decimal: a double
+ * by its value (`decimalOfDouble()`), any other value rounded to the working
+ * precision. A double is the value of a machine computation, and it is
+ * compared as it is: at 21 digits, `0.1 + 0.2` in doubles is
+ * `0.3000000000000000444…`, which is not `0.3`. A JavaScript number given to
+ * the engine is not a double here: it is boxed as the decimal of its shortest
+ * digits, so a double `0.1` is greater than `ce.number(0.1)` above machine
+ * precision. A big decimal (`.N()` of `π` holds a few guard digits) and an
+ * exact number are rounded to the working precision, which is the precision
+ * of their values. `undefined` for a part that is not finite.
+ *
+ * At machine precision, every value is read as a double (`asDouble()`), since
+ * its 15 digits are fewer than the 17 of a double: rounded to 15 digits,
+ * `14/15` is `0.933333333333333`, which is below the largest double that is
+ * less than `14/15`. The rounding to the nearest double keeps the order, so a
+ * double that is at most a number is also at most the value read for it.
+ *
+ * `precision` is the working precision of `v`, or the one of its pair
+ * (`precisionOfPair()`).
+ */
+export function valueAtWorkingPrecision(
+  v: Expression,
+  part: 're' | 'im',
+  precision: number = v.engine.precision
+): BigDecimal | undefined {
+  if (!isNumber(v)) return undefined;
+  const nv = v.numericValue;
+  const prec = Math.max(precision, MACHINE_PRECISION);
+  if (typeof nv === 'number') {
+    if (part === 'im') return BigDecimal.ZERO;
+    return decimalOfDouble(nv, prec);
+  }
+  const big = part === 're' ? nv.bignumReAt(prec) : nv.bignumImAt(prec);
+  if (big === undefined)
+    return decimalOfDouble(part === 're' ? nv.re : nv.im, prec);
+  if (!big.isFinite()) return undefined;
+  if (prec <= MACHINE_PRECISION)
+    return asDouble(big, bigRationalPart(nv, part));
+  return big.toPrecision(Math.floor(prec));
+}
+
+/** The real or imaginary part of `nv` when it is an exact rational made of
+ *  bigints. */
+function bigRationalPart(
+  nv: NumericValue,
+  part: 're' | 'im'
+): [bigint, bigint] | undefined {
+  if (!(nv instanceof ExactNumericValue)) return undefined;
+  if ((part === 're' ? nv.radical : nv.imRadical) !== 1) return undefined;
+  const r = part === 're' ? nv.rational : nv.imRational;
+  return isBigRational(r) ? r : undefined;
+}
+
+/** The double nearest to the finite number `x`, as the decimal of its shortest
+ *  digits (`decimalOfDouble()`). A number outside the range of the doubles
+ *  (`10^400`, `10^-400`) keeps its value, so that it is not infinite or 0.
+ *  `x` is itself rounded, so a rational `r` halfway between two doubles, whose
+ *  value is `x`, is converted from its bigints. */
+function asDouble(x: BigDecimal, r?: [bigint, bigint]): BigDecimal {
+  const d = r !== undefined ? bigRatioToFloat(r[0], r[1]) : x.toNumber();
+  if (!Number.isFinite(d) || (d === 0 && !x.isZero()))
+    return x.toPrecision(DIGITS_OF_A_DOUBLE);
+  return new BigDecimal(d);
+}
+
+/**
+ * The precision at which both `x` and `y` are read when one of them is a
+ * double: the higher of the precisions of their engines, since one double
+ * read at two precisions gives two decimals. Below `DIGITS_OF_A_DOUBLE`, it
+ * is the machine precision, at which both are read as doubles: a number
+ * rounded to 16 digits can be on the other side of a double. `undefined` for
+ * any other pair: each number is read at the precision of its own engine.
+ */
+export function precisionOfPair(
+  x: Expression,
+  y: Expression
+): number | undefined {
+  if (!isNumber(x) || !isNumber(y)) return undefined;
+  if (!isDouble(x.numericValue) && !isDouble(y.numericValue)) return undefined;
+  const precision = Math.max(x.engine.precision, y.engine.precision);
+  return precision < DIGITS_OF_A_DOUBLE ? MACHINE_PRECISION : precision;
+}
+
+/** True when the numbers `x` and `y` have equal values at the working
+ *  precision (`valueAtWorkingPrecision()`), part by part. `undefined` when
+ *  an operand is not a number, or has a part that is not finite. */
+export function equalAtWorkingPrecision(
+  x: Expression,
+  y: Expression
+): boolean | undefined {
+  if (!isNumber(x) || !isNumber(y)) return undefined;
+  const precision = precisionOfPair(x, y);
+  for (const part of ['re', 'im'] as const) {
+    const u = valueAtWorkingPrecision(x, part, precision);
+    const v = valueAtWorkingPrecision(y, part, precision);
+    if (u === undefined || v === undefined) return undefined;
+    if (!u.eq(v)) return false;
+  }
+  return true;
+}
+
+/**
+ * True when `a` and `b`, two trees that `same()` matches, have a double at
+ * the position of another number with a different value, at a precision where
+ * a double is read by its binary value. `same()` compares a double with an
+ * exact number as two doubles, whatever the precision, so that it is an
+ * equivalence relation: it matches `1/10` and the double `0.1`. `eq()`
+ * compares their values, and these two are not equal. The elements of a set
+ * literal can be in another order in `b`: the answer can then be `true` for
+ * two sets with equal elements, and the caller compares the elements.
+ */
+export function pairsUnequalNumbers(a: Expression, b: Expression): boolean {
+  if (a === b) return false;
+  if (Math.max(a.engine.precision, b.engine.precision) < DIGITS_OF_A_DOUBLE)
+    return false;
+  if (isNumber(a) && isNumber(b))
+    return (
+      isDouble(a.numericValue) !== isDouble(b.numericValue) &&
+      equalAtWorkingPrecision(a, b) === false
+    );
+  if (isFunction(a) && isFunction(b))
+    return a.ops.some((x, i) => i < b.nops && pairsUnequalNumbers(x, b.ops[i]));
+  if (isDictionary(a) && isDictionary(b))
+    return a.keys.some((key) => {
+      const [x, y] = [a.get(key), b.get(key)];
+      return x !== undefined && y !== undefined && pairsUnequalNumbers(x, y);
+    });
+  return false;
+}
+
+/**
+ * True when `a` and `b` are the same tree (`isSame()`) and, with no
+ * `tolerance`, no double in one of them is at the position of a number with
+ * another value in the other (`pairsUnequalNumbers()`).
+ */
+export function isSameValueTree(
+  a: Expression,
+  b: Expression,
+  tolerance?: number
+): boolean {
+  if (!a.isSame(b)) return false;
+  if (tolerance !== undefined && tolerance > 0) return true;
+  return !pairsUnequalNumbers(a, b);
+}
+
+/**
+ * The value of the double `d` at the precision `prec`, as a big decimal, or
+ * `undefined` when `d` is not finite. At a precision of `DIGITS_OF_A_DOUBLE`
+ * or more, it is the binary value of `d` rounded to `prec` digits: the upper
+ * endpoint `0.9333333333333333` of `N(enclosure(14/15))` is the double
+ * `0.93333333333333334813…`, which is above `14/15`, although its shortest
+ * digits are below. At a lower precision, it is the shortest digits of `d`
+ * that give `d` again (`0.1`): fewer digits of the binary value would make
+ * two adjacent doubles equal.
+ */
+function decimalOfDouble(d: number, prec: number): BigDecimal | undefined {
+  if (!Number.isFinite(d)) return undefined;
+  if (prec < DIGITS_OF_A_DOUBLE || Number.isSafeInteger(d))
+    return new BigDecimal(d);
+  return binaryValueOfDouble(d).toPrecision(Math.floor(prec));
+}
+
+/** True when the numeric value `v` is a double, or a pair of doubles, that
+ *  is not made of safe integers: a machine value, or a JavaScript number. */
+function isDouble(v: number | NumericValue): boolean {
+  if (typeof v === 'number') return !Number.isSafeInteger(v);
+  return (
+    v instanceof MachineNumericValue &&
+    !(Number.isSafeInteger(v.re) && Number.isSafeInteger(v.im))
+  );
+}
+
+/** The exact value of the finite double `d`, `m·2^e`, as a big decimal: for
+ *  `e < 0` it is `m·5^(−e)·10^e`. */
+function binaryValueOfDouble(d: number): BigDecimal {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, d);
+  const bits = view.getBigUint64(0);
+  const biased = Number((bits >> 52n) & 0x7ffn);
+  let mantissa = bits & 0xfffffffffffffn;
+  let exponent = -1074;
+  if (biased !== 0) {
+    mantissa |= 1n << 52n;
+    exponent = biased - 1075;
+  }
+  if (bits >> 63n === 1n) mantissa = -mantissa;
+  if (exponent >= 0) return fromRaw(mantissa << BigInt(exponent), 0);
+  return fromRaw(mantissa * 5n ** BigInt(-exponent), exponent);
+}

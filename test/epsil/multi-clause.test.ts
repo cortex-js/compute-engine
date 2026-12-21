@@ -361,21 +361,43 @@ fact(5)`);
   });
 
   test('a paired signature is a contract and a value declaration is a separate declaration', () => {
-    const paired = 'let h: (x: integer) -> integer\nfunction h(u: string) { 1 }\nh(u: "a")';
+    const paired =
+      'let h: (x: integer) -> integer\nfunction h(u: string) { 1 }\nh(u: "a")';
     const refused = executeEpsil(new ComputeEngine(), paired);
-    expect(refused.diagnostics.filter((d) => d.message[0] === 'runtime-error').map((d) => d.message.at(-1))).toEqual(['invalid-clause-definition']);
-    expect(JSON.stringify(refused.value.json)).toContain('argument-name-unknown');
-    expect(checkSource(paired).diagnostics.map((d) => d.message.at(-1))).toEqual(['argument-name-unknown']);
+    expect(
+      refused.diagnostics
+        .filter((d) => d.message[0] === 'runtime-error')
+        .map((d) => d.message.at(-1))
+    ).toEqual(['invalid-clause-definition']);
+    expect(JSON.stringify(refused.value.json)).toContain(
+      'argument-name-unknown'
+    );
+    expect(
+      checkSource(paired).diagnostics.map((d) => d.message.at(-1))
+    ).toEqual(['argument-name-unknown']);
 
-    const value = 'let h: (x: integer) -> integer = (x: integer) => x\nfunction h(u: string) { 1 }\nh(u: "a")';
+    const value =
+      'let h: (x: integer) -> integer = (x: integer) => x\nfunction h(u: string) { 1 }\nh(u: "a")';
     const conflict = executeEpsil(new ComputeEngine(), value);
-    expect(conflict.diagnostics.map((d) => d.message.at(-1))).toEqual(['variable-redeclaration', 'argument-name-unknown']);
-    expect(JSON.stringify(conflict.value.json)).toContain('argument-name-unknown');
-    const first = executeEpsil(new ComputeEngine(), value.replace('h(u: "a")', 'h(x: 3)'));
-    expect(first.diagnostics.map((d) => d.message.at(-1))).toEqual(['variable-redeclaration']);
+    expect(conflict.diagnostics.map((d) => d.message.at(-1))).toEqual([
+      'variable-redeclaration',
+      'argument-name-unknown',
+    ]);
+    expect(JSON.stringify(conflict.value.json)).toContain(
+      'argument-name-unknown'
+    );
+    const first = executeEpsil(
+      new ComputeEngine(),
+      value.replace('h(u: "a")', 'h(x: 3)')
+    );
+    expect(first.diagnostics.map((d) => d.message.at(-1))).toEqual([
+      'variable-redeclaration',
+    ]);
     expect(first.value.json).toBe(3);
 
-    const accepted = run('let h: (x: integer) -> integer\nfunction h(x: integer) { x + 1 }\nh(x: 3)');
+    const accepted = run(
+      'let h: (x: integer) -> integer\nfunction h(x: integer) { x + 1 }\nh(x: 3)'
+    );
     expect(accepted.diagnostics).toEqual([]);
     expect(accepted.text).toBe('4');
   });
@@ -686,5 +708,170 @@ function h(r: record{n: string, m: integer}) { 2 }
     expect(text).toBe(
       '(h({"n" -> 1, "m" -> "Missing"}), h({"n" -> "Missing", "m" -> 1}))'
     );
+  });
+});
+
+// A value of a `type` is not a value of another `type`, nor of the definition
+// of its own type, so it refutes the clauses of both.
+describe('CLAUSES ON NOMINAL TYPES (CE-3892)', () => {
+  test('two tuple types with the same number of fields', () => {
+    const { text, diagnostics } = run(`type box = tuple<a: real, b: real>
+type node = tuple<id: integer, val: real>
+function kind(x: box) { "box" }
+function kind(x: node) { "node" }
+(kind(box(1, 2)), kind(node(1, 2)))`);
+    expect(diagnostics).toEqual([]);
+    expect(text).toBe('("box", "node")');
+  });
+
+  // Each case: the types, the two parameter types, the arguments, and the
+  // clause that each argument selects.
+  test.each([
+    ['numbers', 'type p = real\ntype q = real', 'p', 'q', 'p(1); q(1)', 'AB'],
+    [
+      'lists',
+      'type p = list<real>\ntype q = list<real>',
+      'p',
+      'q',
+      'p([1]); q([1])',
+      'AB',
+    ],
+    [
+      'records',
+      `type p = record{x: real}
+function p(x: real) { {x: x} }
+type q = record{x: real}
+function q(x: real) { {x: x} }`,
+      'p',
+      'q',
+      'p(1); q(1)',
+      'AB',
+    ],
+    [
+      'objects',
+      'type p = object{x: real}\ntype q = object{x: real}',
+      'p',
+      'q',
+      'p(x: 1); q(x: 1)',
+      'AB',
+    ],
+    [
+      'a type defined as another nominal type',
+      'type p = tuple<x: real>\ntype q = p',
+      'p',
+      'q',
+      'p(1); q(p(1))',
+      'AB',
+    ],
+    [
+      'two generic types',
+      'type p<T> = tuple<x: T>\ntype q<T> = tuple<x: T>',
+      'p<integer>',
+      'q<integer>',
+      'p(1); q(1)',
+      'AB',
+    ],
+    [
+      'the constructors of a sum',
+      'type s = p(real) | q(real)',
+      'p',
+      'q',
+      'p(1); q(1)',
+      'AB',
+    ],
+    [
+      'a constructor and its sum',
+      'type s = p(real) | q(real)',
+      'p',
+      's',
+      'p(1); q(1)',
+      'AB',
+    ],
+    [
+      'a union',
+      'type p = tuple<x: real>\ntype q = tuple<x: real>\ntype r = tuple<x: real>',
+      'p | q',
+      'r',
+      'p(1); q(1); r(1)',
+      'AAB',
+    ],
+    [
+      'a slot of a tuple',
+      'type p = tuple<x: real>\ntype q = tuple<x: real>',
+      'tuple<p, real>',
+      'tuple<q, real>',
+      '(p(1), 1); (q(1), 1)',
+      'AB',
+    ],
+    [
+      'the type and its definition',
+      'type p = tuple<x: real, y: real>',
+      'p',
+      'tuple<x: real, y: real>',
+      'p(1, 2); (1, 2)',
+      'AB',
+    ],
+    [
+      'an argument with a free symbol',
+      'type p = tuple<x: real, y: real>\ntype q = tuple<x: real, y: real>',
+      'p',
+      'q',
+      'p(u, 2); q(u, 2)',
+      'AB',
+    ],
+    [
+      'the type and `value`',
+      'type p = tuple<x: real>\ntype q = tuple<x: real>',
+      'p',
+      'value',
+      'p(1); q(1); 3',
+      'ABB',
+    ],
+  ])('%s', (_, types, a, b, args, expected) => {
+    const definitions = `${types}
+function kind(x: ${a}) { "A" }
+function kind(x: ${b}) { "B" }
+`;
+    const selected = args
+      .split('; ')
+      .map((arg) => run(`${definitions}kind(${arg})`).text);
+    expect(selected).toEqual([...expected].map((clause) => `"${clause}"`));
+  });
+
+  test('a value of a third nominal type matches no clause', () => {
+    const { text } = run(`type p = tuple<x: real>
+type q = tuple<x: real>
+type r = tuple<x: real>
+function kind(x: p) { "A" }
+function kind(x: q) { "B" }
+kind(r(1))`);
+    expect(text).toBe(
+      'Error(ErrorCode("incompatible-type", "p | q", "r"), r(1))'
+    );
+  });
+
+  test('an alias that reaches itself through `broadcastable`', () => {
+    const types = `type alias tree = real | broadcastable<tree>
+type p = tuple<x: real>
+`;
+    expect(
+      run(`${types}function kind(x: tree) { "A" }
+function kind(x: p) { "B" }
+(kind(p(1)), kind(2))`).text
+    ).toBe('("B", "A")');
+    expect(
+      run(`${types}let z: tree = p(1)
+z`).diagnostics
+    ).not.toEqual([]);
+  });
+
+  test('`about` reports no overlap of two nominal types', () => {
+    const { text } = run(`type p = tuple<x: real>
+type q = tuple<x: real>
+function kind(x: p) { "A" }
+function kind(x: q) { "B" }
+about(kind)`);
+    expect(text).toContain('clause 2: (x: q) -> string');
+    expect(text).not.toContain('overlaps');
   });
 });

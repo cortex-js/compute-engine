@@ -89,7 +89,10 @@ import {
   isActivatedDefinition,
   scopeActivationTemplate,
 } from '../../boxed-expression/ambient-chain.js';
-import { blockLocalWrittenOnce } from '../../boxed-expression/effects-inference.js';
+import {
+  blockLocalWrittenOnce,
+  writtenOnce,
+} from '../../boxed-expression/effects-inference.js';
 import { hasDefinedEffect } from '../../boxed-expression/effects-of.js';
 import {
   hasFormulaRequests,
@@ -4578,6 +4581,8 @@ function lowerOnce(
         // Of a number set, decided from the static type of the value
         // (`lower-match.ts`); otherwise a search of a list.
         if (e.operator === 'Element') {
+          const member = integerElement(e);
+          if (member !== undefined) return member;
           const decided = matches.element(e);
           if (decided !== undefined) return decided;
         }
@@ -4597,7 +4602,10 @@ function lowerOnce(
         return lists.collection(e);
       case 'NotElement': {
         // Of a number set, decided from the static type of the value
-        // (`lower-match.ts`); otherwise not compiled.
+        // (`lower-match.ts`); of a set of integers, a search; otherwise not
+        // compiled.
+        const member = integerElement(e);
+        if (member !== undefined) return member;
         const decided = matches.element(e);
         if (decided !== undefined) return decided;
         break;
@@ -5241,6 +5249,9 @@ function lowerOnce(
   // level of a nested expression. So a case with many locals is a function of
   // its own (`compile-deep-nesting.test.ts`).
   const lengthCall = (e: Fn): V => {
+    // Of a set of integers: the number of its distinct elements.
+    if (e.nops === 1 && isIntegerSet(e.op1))
+      return lists.listSource(integerSet(e.op1)).length;
     const list = e.nops === 1 ? objects.boxedList(e.op1) : undefined;
     if (list !== undefined)
       return b.op('obj.length', [list], scalarType('integer'));
@@ -5311,8 +5322,110 @@ function lowerOnce(
     decline(e.ops[0], 'a scalar where a list is required');
   };
 
+  /** `x` is a set that `integerSet()` lowers: a `Set` or a `Union` of the
+   *  library, or a local that holds a set of integers. */
+  const isIntegerSet = (x: Expression): boolean =>
+    (javascript || bigint) &&
+    ((isFunction(x) &&
+      (x.operator === 'Set' || x.operator === 'Union') &&
+      isLibrary(x)) ||
+      (isSymbol(x) && lookup(x.symbol)?.binding.integerSet === true));
+
+  /** A set of integers on JavaScript, the `bigint` mode included: the
+   *  ascending list of its distinct elements (`lists.integerSet()`).
+   *  `Set(a, b, …)` of integers, `Union` of such sets, and a local that
+   *  holds one. Only `Union`, `Element`, `NotElement`, `Length`, `ListFrom`
+   *  and a write of a local (`integerSetUses()`) read it: an operator that
+   *  reads a list would read a set as one. Only `ListFrom` reads the order,
+   *  and only of a set that the interpreter lists in that order
+   *  (`listedAscending()`). Another set declines. */
+  const integerSet = (x: Expression): V => {
+    if (isSymbol(x)) {
+      const k = lookup(x.symbol);
+      if (k?.binding.integerSet === true) return k.binding.v;
+    } else if (isFunction(x, 'Set') && isLibrary(x)) {
+      if (x.nops === 0) return emptyList(x, 'integer');
+      return lists.integerSet(x, list(x, x.ops.map(scalar)));
+    } else if (isFunction(x, 'Union') && isLibrary(x) && x.nops > 0)
+      return lists.integerUnion(x, x.ops.map(integerSet));
+    return decline(
+      x,
+      'a set other than a `Set` of integers, a `Union` of such sets or a local that holds one'
+    );
+  };
+
+  /** `Element(x, S)` and `NotElement(x, S)` of a set of integers `S`
+   *  (`integerSet()`); `undefined` for another `S`. `x` is evaluated
+   *  first, and is an integer: the interpreter's set holds `2` and `2.0`
+   *  as one value, but a real `x` declines. */
+  const integerElement = (e: Fn): V | undefined => {
+    if (e.nops !== 2 || !isIntegerSet(e.op2)) return undefined;
+    const x = scalar(e.op1);
+    const s = integerSet(e.op2);
+    if (type(x).lane !== 'integer' || tuples.has(x))
+      decline(e, `\`${e.operator}\` of other than an integer in a set of integers`);
+    const v = lists.integerElement(e, s, x);
+    return e.operator === 'NotElement' ? apply(e, 'Not', [v]) : v;
+  };
+
+  /** Whether `x`, a later statement of the block that declares the local
+   *  `name` that holds a set of integers, reads `name` only where
+   *  `integerSet()` lowers it, and writes it only with such a set. */
+  const integerSetUses = (x: Expression, name: string): boolean => {
+    // A set that `integerSet()` lowers: the local, a `Set`, or a `Union`
+    // of such sets.
+    const set = (y: Expression): boolean =>
+      isSymbol(y, name) ||
+      (isFunction(y) &&
+        isLibrary(y) &&
+        ((y.operator === 'Set' &&
+          y.ops.every((v) => integerSetUses(v, name))) ||
+          (y.operator === 'Union' && y.ops.every(set))));
+    // The operand of a read: such a set, or a value that does not read
+    // the local.
+    const read = (y: Expression): boolean =>
+      set(y) || integerSetUses(y, name);
+    if (isSymbol(x)) return x.symbol !== name;
+    if (isDictionary(x)) return x.values.every((v) => integerSetUses(v, name));
+    if (!isFunction(x)) return true;
+    if (isLibrary(x)) {
+      if (x.operator === 'Assign' && x.nops === 2 && isSymbol(x.op1, name))
+        return set(x.op2);
+      if (
+        (x.operator === 'Element' || x.operator === 'NotElement') &&
+        x.nops === 2
+      )
+        return integerSetUses(x.op1, name) && read(x.op2);
+      if (
+        (x.operator === 'Length' || x.operator === 'ListFrom') &&
+        x.nops === 1
+      )
+        return read(x.op1);
+    }
+    return x.operator !== name && x.ops.every((v) => integerSetUses(v, name));
+  };
+
+  /** The interpreter lists the set of integers `x` in ascending order: a
+   *  `Set`, or a `Union` of `Set`s of at most 100 operands in all, which
+   *  the interpreter evaluates to a `Set`. It holds a larger `Union` as
+   *  written and lists its elements in the order of its operands, and a
+   *  local that a loop writes can be one. */
+  const listedAscending = (x: Expression): boolean =>
+    isFunction(x, 'Set') ||
+    (isFunction(x, 'Union') &&
+      x.ops.every((y) => isFunction(y, 'Set') && isLibrary(y)) &&
+      x.ops.reduce((n, y) => n + (isFunction(y) ? y.nops : 0), 0) <= 100);
+
   const listFromCall = (e: Fn): V | undefined => {
     const xs = e.ops[0];
+    if (e.nops === 1 && isIntegerSet(xs)) {
+      if (!listedAscending(xs))
+        decline(
+          e,
+          '`ListFrom` of a set that is not a `Set` or a `Union` of `Set`s of at most 100 elements in all (the interpreter lists a larger `Union` in the order of its operands)'
+        );
+      return integerSet(xs);
+    }
     if (
       javascript &&
       e.nops === 1 &&
@@ -7864,6 +7977,11 @@ function lowerOnce(
       decline(
         e,
         `the endless list \`${name}\` read other than up to an element that the read names`
+      );
+    if (known?.binding.integerSet === true)
+      decline(
+        e,
+        `the set \`${name}\` read other than by \`Union\`, \`Element\`, \`NotElement\`, \`Length\` or \`ListFrom\``
       );
     // The option `references` (CE-1988, `referencesInForce()`): a free name
     // of a reference is read by its definition, as an input of the type of
@@ -11140,12 +11258,13 @@ function lowerOnce(
           )
             return void (result = undefined);
           // A local that holds an endless list, which the block writes
-          // once: its reads are loops that stop (`endlessRead()`).
+          // once: its reads are loops that stop (`endlessRead()`). The
+          // writes are those of the statements compiled: a `Program` has no
+          // scope of its own, and a copy of the block (`subs()`) shares it.
           if (
             !declared &&
-            e.localScope !== undefined &&
-            blockLocalWrittenOnce(name.symbol, e.localScope) &&
-            lists.isEndless(value)
+            lists.isEndless(value) &&
+            writtenOnce(name.symbol, e.ops)
           ) {
             lists.bindEndless(frame, name.symbol, value);
             return void (result = undefined);
@@ -11196,6 +11315,28 @@ function lowerOnce(
               v: lists.setFrom(value),
               role: 'constant',
             });
+            return void (result = undefined);
+          }
+          // A local of no stated type that holds a set of integers
+          // (`integerSet()`), which the later statements read and write
+          // only where `integerSetUses()` admits: a list local written whole
+          // (`wholeLocal()`), marked `integerSet`.
+          if (
+            !declared &&
+            isFunction(value) &&
+            (value.operator === 'Set' || value.operator === 'Union') &&
+            isIntegerSet(value) &&
+            e.ops.slice(i + 1).every((x) => integerSetUses(x, name.symbol))
+          ) {
+            if (written && isSymbol(constant, 'True'))
+              decline(s, 'a write to a constant set local');
+            const v = integerSet(value);
+            const owned = written
+              ? wholeLocal(s, v, undefined, typeName)
+              : { v, role: 'constant' as const };
+            if (type(owned.v).lane !== 'integer')
+              decline(s, 'a set local that a write makes a set of reals');
+            frame.names.set(name.symbol, { ...owned, integerSet: true });
             return void (result = undefined);
           }
           // A stated type that no branch below lowers as such (`number`,
@@ -12873,6 +13014,7 @@ function lowerOnce(
     isEmptyList,
     emptyKnown,
     emptyList,
+    integerSet: (x) => integerSet(x),
     tuple,
     tupleValues: (e, targets, v) =>
       destructure(e, targets, v).map(([, part]) => part),

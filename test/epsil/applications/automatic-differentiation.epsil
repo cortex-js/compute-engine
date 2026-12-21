@@ -242,11 +242,6 @@ type node is Scalar {
   get order(self) -> integer { 1 }
 }
 
-// The clauses read the field `value`.
-// workaround (CE-3890): the protocol property `y.primal` in a tuple, as in
-// `[(x.id, y.primal)]`, has the static type `error`, and the call of `record`
-// is refused: "Expected `list<tuple<integer, real>>`, got
-// `list<tuple<integer, error>^1>`".
 function Add(x: node, y: node) -> node {
   record(x.tape, x.value + y.value, [(x.id, 1), (y.id, 1)])
 }
@@ -270,7 +265,7 @@ function Subtract(x: node, y: real) -> node {
 function Negate(x: node) -> node { record(x.tape, -x.value, [(x.id, -1)]) }
 
 function Multiply(x: node, y: node) -> node {
-  record(x.tape, x.value * y.value, [(x.id, y.value), (y.id, x.value)])
+  record(x.tape, x.primal * y.primal, [(x.id, y.primal), (y.id, x.primal)])
 }
 function Multiply(x: real, y: node) -> node {
   record(y.tape, x * y.value, [(y.id, x)])

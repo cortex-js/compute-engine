@@ -645,6 +645,10 @@ export type Binding = {
   grid?: 'integer' | 'real';
   /** The carried accumulator of a `Reduce` by a function literal. */
   accumulator?: boolean;
+  /** A local that holds a set of integers (`integerSet()` of `lower.ts`):
+   *  the sorted list of its distinct elements, read only by `Union`,
+   *  `Element`, `NotElement`, `Length` and `ListFrom`. */
+  integerSet?: boolean;
   /** A local of the lane `rows` (CE-1736): the lane of the elements of
    *  the value that a loop carries (`rowsElements` of its parameter), and
    *  the declaration that `WidenList` puts on the real lane where a write

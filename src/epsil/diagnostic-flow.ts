@@ -6,10 +6,10 @@ import type {
   BoxedValueDefinition,
 } from '../compute-engine/types-definitions.js';
 import type { Type } from '../common/type/types.js';
-import { referenceKey } from '../common/type/reference.js';
-import { isSubtype, provablyDisjoint } from '../common/type/subtype.js';
+import { provablyDisjoint } from '../common/type/subtype.js';
 import {
   isNominalType,
+  provablyDisjointByTag,
   resolveTypeAlias,
   unionMembers,
 } from '../common/type/utils.js';
@@ -53,20 +53,9 @@ type FlowError = { error: Expression; frame: ErrorFrameRef };
  * and collections such as two list types that share the empty list still
  * need the overlap test. */
 export function disjointForAssignment(actual: Type, expected: Type): boolean {
-  const actualMembers = unionMembers(actual).map((a) => resolveTypeAlias(a));
-  if (!actualMembers.some(isNominalType))
-    return provablyDisjoint(actual, expected);
-  const expectedMembers = unionMembers(expected).map((e) =>
-    resolveTypeAlias(e)
-  );
-  return actualMembers.every((a) =>
-    expectedMembers.every((e) => {
-      if (!isNominalType(a)) return provablyDisjoint(a, e);
-      if (isNominalType(e))
-        return referenceKey(a) !== referenceKey(e) || provablyDisjoint(a, e);
-      return !isSubtype(a, e) && !isSubtype('value', e);
-    })
-  );
+  return unionMembers(actual).some((a) => isNominalType(resolveTypeAlias(a)))
+    ? provablyDisjointByTag(actual, expected)
+    : provablyDisjoint(actual, expected);
 }
 
 /** Whether `type` has no value of the type that the `incompatible-type`

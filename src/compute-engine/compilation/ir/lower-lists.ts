@@ -3055,6 +3055,52 @@ export function listLowering(
     return result;
   };
 
+  /** A set of integers (`integerSet()` of `lower.ts`) of the elements of
+   *  the list of integers `l`: the ascending list of its distinct elements,
+   *  the order of the interpreter's `Set`. */
+  const integerSet = (e: Fn, l: V): V => {
+    const t = type(l);
+    if (t.lane !== 'integer' || t.shape.length !== 1 || cx.tuples.has(l))
+      decline(e, 'a set of other than integers');
+    const s = listSource(cx.apply(e, op('sort.int'), [l]));
+    const result = over(
+      e,
+      s,
+      '',
+      (x, k) =>
+        cx.branch(
+          e,
+          cx.apply(e, 'Equal', [k, integer(0)]),
+          () => b.constant(true, 'boolean'),
+          () =>
+            cx.apply(e, 'NotEqual', [
+              x,
+              s.at(int(e, 'Subtract', k, integer(1))),
+            ]),
+          true
+        )!,
+      true,
+      e
+    );
+    distinct.add(result);
+    return result;
+  };
+
+  /** `Element(x, S)` of an integer `x` and a set of integers `S`
+   *  (`integerSet()`): an element of `S` equals `x`. */
+  const integerElement = (e: Fn, set: V, x: V): V => {
+    const s = listSource(set);
+    const kept = over(
+      e,
+      { length: s.length, at: (k) => k },
+      '',
+      (_x, k) => cx.apply(e, 'Equal', [s.at(k), x]),
+      true,
+      e
+    );
+    return cx.apply(e, 'Less', [integer(0), listSource(kept).length]);
+  };
+
   /** The sum from `zero` (the integer 0, or the value 0 of a check of
    *  `agree()`) of `f` at each index of the length `n`. */
   const sumOf = (e: Fn, n: V, f: (k: V) => V, zero = integer(0)): V =>
@@ -4344,11 +4390,7 @@ export function listLowering(
    *  the predicate of `e` (its second operand) fails: the first element of
    *  it is the first that a `TakeWhile` or a `DropWhile` does not take or
    *  drop. */
-  const failing = (e: Fn, s: Endless): Endless => {
-    const { names, body, site } = literalOf(e, e.ops[1], 1);
-    const fails = { filter: true, negate: true, names, body, site };
-    return { ...s, stages: [...s.stages, fails] };
-  };
+  const failing = (e: Fn, s: Endless): Endless => endlessWhere(e, s, true);
 
   /** The element of the endless list `s` that the index `j` of its range
    *  gives: the value of its `Map` functions, with no `Filter` applied. */
@@ -4389,10 +4431,12 @@ export function listLowering(
     return kept(0, s.base(j));
   };
 
-  /** The first index, from `from`, of the range of the endless list `s`
-   *  whose element every `Filter` of `s` keeps (`endlessKeeps()`): a loop
-   *  with an exit over the 2^53 passes of a `Loop` with no count. */
-  const endlessIndex = (e: Fn, s: Endless, from: V): V => {
+  /** The search, from the index `from`, of the first index of the range of
+   *  the endless list `s` whose element every `Filter` of `s` keeps
+   *  (`endlessKeeps()`): a loop with an exit over the 2^53 passes of a
+   *  `Loop` with no count. Its values: such an element was found, and its
+   *  index. */
+  const endlessSearch = (e: Fn, s: Endless, from: V): [V, V] => {
     const [k, done, at] = [
       b.newValue(scalarType('integer')),
       b.newValue(scalarType('boolean')),
@@ -4412,7 +4456,57 @@ export function listLowering(
       body,
       exit: 0,
     });
-    return outs[1];
+    return [outs[0], outs[1]];
+  };
+
+  /** The index that `endlessSearch()` finds. */
+  const endlessIndex = (e: Fn, s: Endless, from: V): V =>
+    endlessSearch(e, s, from)[1];
+
+  /** The endless list `s` under a `Filter` by the predicate of `e` (its
+   *  second operand), or by the opposite of it. */
+  const endlessWhere = (e: Fn, s: Endless, negate = false): Endless => {
+    const { names, body, site } = literalOf(e, e.ops[1], 1);
+    const stage = { filter: true, negate, names, body, site };
+    return { ...s, stages: [...s.stages, stage] };
+  };
+
+  /** `IndexWhere(S, p)` of the endless list `s`: the position, from 1, of
+   *  the first element that `p` holds for. With no `Filter`, its index in
+   *  the range plus 1; with one, a loop over the elements kept, each found
+   *  from the index after the one before, that stops at that element. */
+  const endlessPosition = (e: Fn, s: Endless): V => {
+    if (!s.stages.some((t) => t.filter))
+      return int(
+        e,
+        'Add',
+        endlessIndex(e, endlessWhere(e, s), integer(0)),
+        integer(1)
+      );
+    const { names, body, site } = literalOf(e, e.ops[1], 1);
+    const [k, done, last, n] = ['integer', 'boolean', 'integer', 'integer'].map(
+      (lane) => b.newValue(scalarType(lane as 'integer' | 'boolean'))
+    );
+    const pass = b.region([k, done, last, n], () => {
+      const at = endlessIndex(e, s, int(e, 'Add', last, integer(1)));
+      const holds = applied(names, [endlessElement(e, s, at)], body);
+      if (type(holds).lane !== 'boolean' || type(holds).shape.length > 0)
+        decline(site, 'a predicate that is not a boolean');
+      return [holds, at, k];
+    });
+    const outs = ['boolean', 'integer', 'integer'].map((lane) =>
+      b.newValue(scalarType(lane as 'integer' | 'boolean'))
+    );
+    b.emit({
+      k: 'loop',
+      outs,
+      lo: integer(1),
+      hi: integer(2 ** 53 - 1),
+      init: [b.constant(false, 'boolean'), integer(-1), integer(0)],
+      body: pass,
+      exit: 0,
+    });
+    return outs[2];
   };
 
   /** The first `n` elements of the endless list `s`, of a count `n` that
@@ -4571,7 +4665,9 @@ export function listLowering(
 
   /** The value of `e` when it reads an endless list (`Endless`) up to an
    *  element that it can name; `undefined` when `e` does not. `Find(S, p)`
-   *  is the first element that the predicate holds for; `First(S)`,
+   *  is the first element that the predicate holds for, `IndexWhere(S, p)`
+   *  its position, and `Any(S, p)` and `All(S, p)` are whether a search of
+   *  an element that decides found one; `First(S)`,
    *  `Second(S)`, `Third(S)` and `At(S, i)` are the element at an index;
    *  `Take(S, m)` and `S[..m]` are the list of the first `m` elements
    *  (a negative constant `m` declines, and a negative `m` at run time
@@ -4621,7 +4717,10 @@ export function listLowering(
       span.ops[2].re === 1 &&
       span.ops[2].im === 0;
     if (
-      !(['Find', 'Take', 'TakeWhile'].includes(h) && e.nops === 2) &&
+      !(
+        ['Find', 'IndexWhere', 'Any', 'All', 'Take', 'TakeWhile'].includes(h) &&
+        e.nops === 2
+      ) &&
       position === undefined &&
       !element &&
       !range &&
@@ -4636,11 +4735,18 @@ export function listLowering(
     const effects = b.changes();
     const s = endless(list);
     let v: V;
-    if (h === 'Find') {
-      const { names, body, site } = literalOf(e, e.ops[1], 1);
-      const stages = [...s.stages, { filter: true, names, body, site }];
-      v = endlessElement(e, s, endlessIndex(e, { ...s, stages }, integer(0)));
-    } else if (position !== undefined) v = endlessAt(e, s, integer(position));
+    if (h === 'Find')
+      v = endlessElement(
+        e,
+        s,
+        endlessIndex(e, endlessWhere(e, s), integer(0))
+      );
+    else if (h === 'IndexWhere') v = endlessPosition(e, s);
+    else if (h === 'Any')
+      v = endlessSearch(e, endlessWhere(e, s), integer(0))[0];
+    else if (h === 'All')
+      v = cx.apply(e, 'Not', [endlessSearch(e, failing(e, s), integer(0))[0]]);
+    else if (position !== undefined) v = endlessAt(e, s, integer(position));
     else if (element) v = endlessAt(e, s, cx.scalar(span));
     else if (range) v = endlessSpan(e, s, span as Fn);
     else if (h === 'TakeWhile') v = endlessWhile(e, s);
@@ -6803,6 +6909,10 @@ export function listLowering(
     bindEndless,
     isEndlessLocal,
     setFrom,
+    integerSet,
+    integerUnion: (e: Fn, sets: V[]): V =>
+      integerSet(e, joined(e, sets.map(listSource))),
+    integerElement,
     stringSet,
     roundedConstants,
     checkMachineValues,

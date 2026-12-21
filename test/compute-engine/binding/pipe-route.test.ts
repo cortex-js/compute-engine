@@ -486,6 +486,19 @@ describe('compiled code takes the route of the interpreter', () => {
     ).toThrow(/the static types do not decide/);
   });
 
+  test('a union of list types: the route that each member selects', () => {
+    // The type of the digits of an integer of unknown type.
+    ce.declare('W', 'list<integer> | list<list<any>>');
+    const type = (body: unknown) =>
+      ce
+        .box(['Pipe', 'W', ['Function', body, 'k']] as never)
+        .type.toString();
+    // A map of the integers and of the lists.
+    expect(type(['Power', 'k', 2])).toMatch(/^list</);
+    // A filter of the integers, and a map of the lists.
+    expect(type(['Greater', 'k', 2])).toBe('unknown');
+  });
+
   test('elements that can fit the parameter are filtered', () => {
     ce.declare('R', 'list<real>');
     const pipe = [

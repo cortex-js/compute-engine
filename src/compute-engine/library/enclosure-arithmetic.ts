@@ -68,6 +68,7 @@ import {
 } from '../boxed-expression/compare.js';
 import { exactCompareNumbers } from '../boxed-expression/constraint-subject.js';
 import { isKindValue } from '../boxed-expression/kind-compare.js';
+import { isSameValueTree } from '../boxed-expression/number-values.js';
 import { asRational } from '../boxed-expression/numerics.js';
 import { halfTurnAngle } from '../boxed-expression/trigonometry.js';
 import {
@@ -353,7 +354,7 @@ function doublesOf(r: Range): Interval {
  * outward doubles.
  */
 function endpointOrder(x: Expression, y: Expression): -1 | 0 | 1 | undefined {
-  if (x === y || x.isSame(y)) return 0;
+  if (x === y || isSameValueTree(x, y)) return 0;
   const xi = infinitySign(x);
   const yi = infinitySign(y);
   if (xi !== 0 || yi !== 0) return xi === yi ? 0 : xi < yi ? -1 : 1;
@@ -2052,7 +2053,7 @@ function enclosureApply(
  * values, within `tolerance` when one of them is a float (0 unless the
  * caller compares within a tolerance, as `.is()` does). */
 function samePoint(x: Expression, y: Expression, tolerance: number): boolean {
-  if (x.isSame(y)) return true;
+  if (isSameValueTree(x, y, tolerance)) return true;
   if (isExactEndpoint(x) && isExactEndpoint(y))
     return endpointOrder(x, y) === 0;
   if (infinitySign(x) !== 0 || infinitySign(y) !== 0)

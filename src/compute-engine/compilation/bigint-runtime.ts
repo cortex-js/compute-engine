@@ -36,6 +36,8 @@ import {
   shiftBits,
 } from '../numerics/bigint.js';
 import {
+  isCenteredSquareBigint,
+  isOctahedralBigint,
   isSquareBigint,
   isTriangularBigint,
 } from '../numerics/figurate-numbers.js';
@@ -48,6 +50,11 @@ import {
   eulerianNumber,
   eulerPhi,
   factorization,
+  isAbundant,
+  isHappy,
+  isPerfect,
+  isPerfectPower,
+  isSquareFree,
   lucasNumber,
   moebius,
   partitionCount,
@@ -710,6 +717,19 @@ export const INTEGER_FUNCTIONS = {
 
 const nextPrime = defined((n: bigint, k: bigint) => primeAfter(n, k));
 
+/** The tests of an integer of any size, by the name of their operation; an
+ *  integer out of the domain (0 for `ishappy`) is `false`. Both modes call
+ *  them, as they do `INTEGER_FUNCTIONS`. */
+export const INTEGER_TESTS = {
+  iscenteredsquare: (n: bigint): boolean => isCenteredSquareBigint(n),
+  isoctahedral: (n: bigint): boolean => isOctahedralBigint(n),
+  ishappy: (n: bigint): boolean => isHappy(n),
+  isperfect: (n: bigint): boolean => isPerfect(n),
+  isabundant: (n: bigint): boolean => isAbundant(n),
+  isperfectpower: (n: bigint): boolean => isPerfectPower(n),
+  issquarefree: (n: bigint): boolean => isSquareFree(n),
+};
+
 /** The lists of integers: the digits of `|n|`, its divisors, its prime
  *  factors, and the pairs of a prime factor and its exponent. */
 export const INTEGER_LISTS = {
@@ -853,6 +873,7 @@ export const BIGINT_HELPERS = {
   bdivides,
   bcongruent,
   bint: INTEGER_FUNCTIONS,
+  btest: INTEGER_TESTS,
   blist: INTEGER_LISTS,
   bfromDigits,
   bstr,
@@ -879,8 +900,8 @@ export const BIGINT_HELPERS = {
  * - a number `k`: only where its operand `k` (from 0) is `0n`, the pole of a
  *   division by zero;
  * - `true`: at a pole, past the size limit, for a value that is not an
- *   integer, or for an index out of range; and the functions of `bint` and
- *   `blist`, which can also run for a very long time (a factorization).
+ *   integer, or for an index out of range; and the functions of `bint`,
+ *   `btest` and `blist`, which can also run for a very long time (a factorization).
  */
 export const HELPER_FAILURES: Readonly<
   Record<
@@ -917,6 +938,7 @@ export const HELPER_FAILURES: Readonly<
   bdivides: false,
   bcongruent: 2,
   bint: true,
+  btest: true,
   blist: true,
   bfromDigits: false,
   bstr: false,

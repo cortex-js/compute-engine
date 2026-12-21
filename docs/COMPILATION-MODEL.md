@@ -241,6 +241,7 @@ interpreter's value. A line is removed when the case declines or is fixed.
 
 - `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
 - `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
+- `javascript`, `bigint` mode (crafted): `listFrom(set(k, k + 2, k + 1))` at `k = 2^60` gives `[k, k + 1, k + 2]`, and so does `ListFrom` of a `Union` of such `Set`s. The interpreter gives `[k + 2, k, k + 1]`: its `Set` does not put integers that are one machine number in ascending order (CE-3977).
 - `javascript` (crafted): `do { let t = dropWhile(1..oo, n => n % 7 < 9); if k > 0 { first(t) } else { 5 } }` at `k = 0` does not end (a time limit stops it): the search of a `Drop` or a `DropWhile` of an endless list runs at the declaration. The interpreter gives 5.
 - `javascript`: `listFrom(takeWhile(1..oo, n => n^2 < 50))` gives `[1, 2, 3, 4, 5, 6, 7]`, and so does every operator that reads the whole of a `TakeWhile` of an endless list (`Sum`, `Length`, `Last`) give its value; the interpreter leaves the form unevaluated (CE-3792).
 - `javascript`, `bigint` mode (crafted): an integer past the engine's BigInt
@@ -2329,13 +2330,47 @@ Replacing `and` with `or` loses that proof.
 
 ### Distinct numbers and strings
 
-Default JavaScript can bind a local set once if every use lists its
-elements with `ListFrom` or performs a supported membership test.
-Reassigning the set, indexing it or passing it to another function
+Default JavaScript can bind a local `SetFrom(…)` once if every use lists
+its elements with `ListFrom` or performs a supported membership test.
+Reassigning that set, indexing it or passing it to another function
 declines. An integer membership test can use a set of bounded integer
 array cells collected by a comprehension. `SetFrom` enumerates the cells
 before a later store. A lazy comprehension on its own has no such
 guarantee.
+
+A set of integers compiles on JavaScript, the `bigint` mode included:
+`Set(a, b, …)` of integers (`set()` too), `Union` of such sets, and a
+local of no stated type whose value is one. The code holds the ascending
+list of the distinct elements. Only `Element(x, S)` and `NotElement(x, S)`
+of an integer `x`, `Length(S)`, `ListFrom(S)` and `Union` read it, and a
+write of the local replaces it with another such set, also in a loop:
+
+```epsil
+f(n: integer) = do {
+  let seen = set()
+  let m = n
+  while m != 1 and m not in seen {
+    seen = union(seen, set(m))
+    m = integerDigits(m) |> _^2 |> sum
+  }
+  m == 1
+}
+```
+
+`ListFrom(S)` compiles for a `Set`, and for a `Union` of `Set`s of at most
+100 operands in all: the interpreter evaluates those to a `Set`, which
+lists its elements in ascending order. It holds a larger `Union` as
+written and lists its elements in the order of its operands (CE-3975), and
+a local that a loop writes can be one, so `ListFrom` of a local and of any
+other `Union` declines.
+
+Every other read of such a local declines (`sum(s)`, `for x in s`, the
+set as the value of the program), and so does a set with an element that
+is not an integer, a tested value that is not an integer (`1.5 in s`;
+also `n in s` for a parameter `n` of no stated type that reads an element
+of `1..oo` in the default mode, where that element is a real number), a
+local declared `set<integer>`, and `Intersection`, `SetMinus` and the
+other set operators.
 
 In default JavaScript mode an unfiltered comprehension over numeric
 pairs can ignore either coordinate with `_` when the body does not
@@ -3569,7 +3604,9 @@ above it; a `width` that is not positive, an error of the interpreter, gives
 
 `IsPrime`, `IsComposite`, `MoebiusMu`, `PrimeNu`, `PrimeOmega`, `Totient`,
 `Sigma0`, `Divisors` and `PrimeFactors` read the factors of their operand, and
-`IsOdd`, `IsEven`, `IsSquare`, `IsTriangular`, `Divides`, `Congruent`,
+`IsOdd`, `IsEven`, `IsSquare`, `IsTriangular`, `IsCenteredSquare`,
+`IsOctahedral`, `IsHappy`, `IsPerfect`, `IsAbundant`, `IsPerfectPower`,
+`IsSquareFree`, `Divides`, `Congruent`,
 `DigitSum`, `IntegerDigits`, `IntegerString` and
 `PowerMod` read its digits, so they throw a `RangeError` for an operand
 beyond that range instead of answering for the double: compiled
@@ -4407,7 +4444,8 @@ exponent, `Factorial`, `Binomial`, `Choose`, `GCD`, `LCM`, `Fibonacci`,
 `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `BitShiftLeft`, `BitShiftRight`,
 `BitGet`, `BitLength`, `BitCount`, `BitRotateLeft`, `BitRotateRight`),
 `IsPrime`, `IsComposite`, `IsOdd`, `IsEven`, `IsSquare`, `IsTriangular`,
-`Divides`, `Congruent`, `IntegerSqrt`, `Totient`, `MoebiusMu`, `PrimeNu`,
+`IsCenteredSquare`, `IsOctahedral`, `IsHappy`, `IsPerfect`, `IsAbundant`,
+`IsPerfectPower`, `IsSquareFree`, `Divides`, `Congruent`, `IntegerSqrt`, `Totient`, `MoebiusMu`, `PrimeNu`,
 `PrimeOmega`, `Sigma0`, `Sigma1`, `NextPrime`, `FactorInteger`,
 `PrimeFactors`, `Divisors`, `LucasL`, `CatalanNumber`, `Subfactorial`,
 `BellNumber`, `NPartition`, `Stirling`, `Eulerian`, `JacobiSymbol`,
@@ -6284,7 +6322,9 @@ JavaScript outside the interval mode, also in the `bigint` mode, the code reads
 a `Range` whose end is `+oo` and whose step is a constant integer of at least 1,
 under any number of `Map`, `Filter`, `Drop`, `DropWhile` and comprehensions of
 one clause (`[f(k) for k in 1..oo if p(k)]`), in the reads that stop: `Find(S,
-p)` and `First(S)` are a loop that ends at the element found, `S[i]`,
+p)` and `First(S)` are a loop that ends at the element found, `Any(S, p)`,
+`All(S, p)` and `IndexWhere(S, p)` one that ends at the element that decides,
+`S[i]`,
 `Second(S)` and `Third(S)` are the element at an index, `Take(S, m)` and
 `S[..m]` are the list of the first `m` elements, `S[lo..hi]` is the list of the
 elements at those positions, and `TakeWhile(S, p)` is the list of the elements
@@ -6293,7 +6333,8 @@ before the first that `p` fails for
 `(1..oo)[isHarshad][..20]`, `filter(1..oo, isPrime)[10]`,
 `sum(takeWhile(filter(1..oo, isPrime), p => p < 100))`). A local that a block
 writes once, by its declaration, can hold such a list
-(`let primes = filter(1..oo, isPrime)`), and is read in the same ways. Its
+(`let primes = filter(1..oo, isPrime)`), and so can a local of the program
+itself; it is read in the same ways. Its
 start is the value at the declaration, as in the interpreter. A function of
 the list may read a name of the block that holds a number, a boolean or a
 string; a read of the list declines where that name has since been assigned
@@ -6324,7 +6365,8 @@ other read of such a range declines ("a Range of an operand that is a constant
 infinity or NaN"; for a local, "the endless list read other than up to an
 element"): `Sum`, `Length`, `Last`, a span with no end or with a step
 (`S[3..]`, which is an error in the interpreter), an index `Range(lo, hi)`
-with no stated step (it counts down where `hi < lo`), `Any`, `IndexWhere`, a
+with no stated step (it counts down where `hi < lo`), `Contains`, `Any` of a
+list of booleans with no predicate, a
 local that the block writes twice, a range that goes down, whose start is not
 finite or whose step is not an integer, and every read on GLSL and in the
 interval mode. An `Iterate` is read through `Take`, `At` and `First`
@@ -6371,7 +6413,10 @@ does not test the shape of a value at run time, so that compilation declines:
 `Pipe(L, k ↦ k > 2)` with `L` declared `list<any>`, whose elements can be
 numbers (the stage filters) or lists (`k > 2` is then a list, and the stage
 maps). The host declares the type of the elements (`list<real>`), or the
-program writes `Filter(L, f)`.
+program writes `Filter(L, f)`. Of an operand whose type is a union, the types
+select the call that each member selects, when it is the same: the digits
+`IntegerDigits(m)` of an `m` of no known type are a `list<integer>` or a
+`list<list<any>>`, and `Pipe(IntegerDigits(m), k ↦ k^2)` is a `Map` of both.
 
 A literal tuple of branches such as `xs |> (sum, max)` can compile on
 all three targets where the corresponding tuple of calls compiles.

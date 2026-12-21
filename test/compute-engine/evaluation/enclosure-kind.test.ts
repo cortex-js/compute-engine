@@ -13,7 +13,12 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../src/math-json/types';
-import { isInexactOperand } from '../../../src/compute-engine/boxed-expression/type-guards';
+import {
+  isFunction,
+  isInexactOperand,
+} from '../../../src/compute-engine/boxed-expression/type-guards';
+import { MachineNumericValue } from '../../../src/compute-engine/numeric-value/machine-numeric-value';
+import { executeEpsil } from '../../../src/epsil';
 import {
   orderAnswer,
   type KindCompareAnswer,
@@ -414,6 +419,104 @@ describe('THE TYPES', () => {
   test('the image of `Sin`, `Abs` is an enclosure', () => {
     expect(typeOf(['Sin', 'x'])).toBe('enclosure');
     expect(typeOf(['Abs', 'x'])).toBe('enclosure');
+  });
+
+  // The exact type: a type without `nan` would not hold the value `NaN`.
+  test('an operand that may be `NaN` is admitted, and its image may be `NaN` (CE-3906)', () => {
+    const engine = new ComputeEngine();
+    engine.declare('u', 'enclosure | nan');
+    for (const f of ['Sin', 'Abs', 'Gamma', 'Floor', 'Sign', 'Ln']) {
+      const call = engine.box([f, 'u']);
+      expect([f, call.isValid, call.type.toString()]).toEqual([
+        f,
+        true,
+        'enclosure | nan',
+      ]);
+    }
+    expect(engine.box(['Cos', ['Sin', ['Divide', 'u', 2]]]).isValid).toBe(true);
+    engine.assign('u', engine.box(E(1, 2)));
+    expect(engine.box(['Sin', 'u']).evaluate().toString()).toBe(
+      'Enclosure(sin(1), 1)'
+    );
+    engine.assign('u', engine.box('NaN'));
+    expect(engine.box(['Sin', 'u']).evaluate().toString()).toBe('NaN');
+  });
+
+  test('`Sin` of an enclosure divided by a number, beside a function that calls `enclosure` (CE-3906)', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      `function point(a) { enclosure(a, a) }
+let tiny = N(enclosure(1 / 10^8))
+sin(tiny / 2)`
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.toString()).toBe(
+      'Enclosure(4.9999999999999985e-9, 5.000000000000001e-9)'
+    );
+  });
+
+  test('a list with a cell that may be `NaN` keeps the enclosure in its type', () => {
+    const engine = new ComputeEngine();
+    engine.declare('L', 'list<enclosure | nan>');
+    engine.declare('C', 'indexed_collection<enclosure | nan>');
+    for (const call of [
+      ['Sin', 'L'],
+      ['Floor', 'L'],
+      ['Floor', 'C'],
+      ['Mod', 'L', 2],
+    ])
+      expect(engine.box(call as Json).type.toString()).toBe(
+        'list<enclosure | nan>'
+      );
+  });
+
+  // The handler reads numbers: it must not receive an enclosure at `real`.
+  test('an overload set does not call its handler with an enclosure at a `real` parameter (CE-3906)', () => {
+    const engine = new ComputeEngine();
+    const evaluate = jest.fn(() => engine.number(-7));
+    engine.declare('F', {
+      signature: '((real, real) -> real) & ((string) -> boolean)',
+      evaluate,
+    });
+    engine.declare('B', {
+      signature: '((broadcastable<real>) -> real) & ((string) -> boolean)',
+      evaluate,
+    });
+    engine.declare('r', 'real');
+    engine.declare('n', 'number');
+    engine.declare('v', 'value');
+    // The second operand has no value, and its type does not decide the arm.
+    for (const call of [
+      ['F', E(1, 2), 'n'],
+      ['F', E(1, 2), 'v'],
+      ['F', E(1, 2), ['Sqrt', 'r']],
+      ['B', ['List', E(1, 2), 'NaN']],
+    ]) {
+      const expr = engine.box(call as Json);
+      expect(expr.isValid).toBe(true);
+      expect(expr.evaluate().operator).toBe(call[0]);
+      expect(expr.N().operator).toBe(call[0]);
+    }
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
+  test('a value that an arm takes by its type goes to the handler', () => {
+    const engine = new ComputeEngine();
+    const evaluate = jest.fn(() => engine.True);
+    engine.declare('F', {
+      signature: '((real) -> string) & ((enclosure) -> boolean)',
+      evaluate,
+    });
+    engine.declare('u', 'enclosure | nan');
+    engine.assign('u', engine.box(E(1, 2)));
+    expect(engine.box(['F', 'u']).evaluate().toString()).toBe('"True"');
+    expect(evaluate).toHaveBeenCalledTimes(1);
+  });
+
+  test('a parameter that is a type variable gives the call a type', () => {
+    expect(typeOf(['Conjugate', 'x'])).toBe('enclosure | nan');
+    expect(typeOf(['BaseForm', 'x'])).toBe('enclosure | nan');
+    expect(typeOf(['Remainder', 'x', 2])).toBe('enclosure | nan');
   });
 
   test('the extrema: `enclosure`, or with the arms of an infinite operand', () => {
@@ -1019,15 +1122,19 @@ describe('`Element` WITH AN ENCLOSURE', () => {
     }
   });
 
-  test('a machine double equals the literal of its printed digits (CE-3904)', () => {
-    // Against an inexact operand, the double keeps its shortest decimal, so
-    // that it round-trips through its MathJSON and its LaTeX.
+  test('a machine double is above the literal of its printed digits (CE-3904)', () => {
+    // The literal is the decimal it spells, which is below 14/15; the double
+    // is read by its binary value, which is above 14/15.
     const h = ce.box(['N', E(['Rational', 14, 15])]).evaluate().ops![1];
     expect(h.json).toBe(0.9333333333333333);
-    for (const literal of [ce.box(h.json), ce.parse('0.9333333333333333')])
+    for (const literal of [ce.box(h.json), ce.parse('0.9333333333333333')]) {
       expect(ce.function('Equal', [h, literal]).evaluate().toString()).toBe(
+        '"False"'
+      );
+      expect(ce.function('Greater', [h, literal]).evaluate().toString()).toBe(
         '"True"'
       );
+    }
   });
 
   test('a machine double and a rational are compared exactly at any precision above machine (CE-3904)', () => {
@@ -1309,5 +1416,325 @@ describe('`Element` WITH AN ENCLOSURE UNDER `N` READS THE EXACT OPERANDS', () =>
     expect(ce2.box(['Element', ['f'], set]).N().json).toBe('True');
     ce2.assign('x', 0);
     expect(ce2.box(['NotElement', ['f'], set]).N().json).toBe('False');
+  });
+});
+
+// Above machine precision, `eq()` and `cmp()` read a double by its binary
+// value: the upper endpoint `0.9333333333333333` of `N(enclosure(14/15))` is
+// the double `0.93333333333333334813…`, which is above `14/15`.
+describe('AN ENDPOINT COMPARES BY ITS VALUE, NOT BY ITS DIGITS (CE-3904)', () => {
+  const run = (source: string): string => {
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.diagnostics).toEqual([]);
+    return result.value.toString();
+  };
+  const double = (x: number, engine = ce): Expression =>
+    engine.number(new MachineNumericValue(x));
+  const rational = (p: number, q: number, engine = ce): Expression =>
+    engine.number([BigInt(p), BigInt(q)]);
+
+  test('the upper endpoint is not below the enclosed number', () => {
+    const value = run(`let X = N(enclosure(14/15))
+let h = match X { Enclosure(lo, hi) => hi; _ => NaN }
+[X, h, h >= 14/15, h < 14/15, h - 14/15, 0.9333333333333333 - 14/15]`);
+    expect(value).toBe(
+      '[Enclosure(0.9333333333333332, 0.9333333333333333),0.9333333333333333,"True","False",0,-3.3333e-17]'
+    );
+  });
+
+  test('the width of the enclosure of 1/10 is 2^-56', () => {
+    const value = run(`let Y = N(enclosure(1/10))
+match Y { Enclosure(lo, hi) => hi - lo == 2^(-56); _ => NaN }`);
+    expect(value).toBe('"True"');
+  });
+
+  test.each([16, 17, 21, 50])('both endpoints, at %d digits', (precision) => {
+    const engine = new ComputeEngine();
+    engine.precision = precision;
+    for (const [p, q] of [
+      [14, 15],
+      [1, 10],
+      [-2, 3],
+      [1, 3],
+      [2, 7],
+    ]) {
+      const x = rational(p, q, engine);
+      const e = engine.box(['N', ['Enclosure', x]]).evaluate();
+      if (!isFunction(e, 'Enclosure')) throw new Error('not an enclosure');
+      expect(e.op1.isLessEqual(x)).toBe(true);
+      expect(e.op2.isGreaterEqual(x)).toBe(true);
+    }
+  });
+
+  test('a double and the exact number it is nearest to', () => {
+    expect(double(0.1).isGreater(rational(1, 10))).toBe(true);
+    expect(double(0.1).isEqual(rational(1, 10))).toBe(false);
+    expect(double(-0.1).isLess(rational(-1, 10))).toBe(true);
+    expect(double(2.5).isEqual(rational(5, 2))).toBe(true);
+    expect(double(2 ** -56).isEqual(ce.parse('2^{-56}'))).toBe(true);
+    expect(double(5e-324).isGreater(0)).toBe(true);
+    expect(double(2 ** 60).isEqual(ce.number(2n ** 60n))).toBe(true);
+  });
+
+  test('a decimal literal and a JavaScript number are read as written', () => {
+    expect(ce.number(0.1).isEqual(rational(1, 10))).toBe(true);
+    expect(ce.parse('0.1').isEqual(rational(1, 10))).toBe(true);
+    expect(double(0.1).isGreater(0.1)).toBe(true);
+  });
+
+  test('at 16 digits, two doubles stay apart and a dyadic number is equal', () => {
+    const engine = new ComputeEngine();
+    engine.precision = 16;
+    const x = double(0.1, engine);
+    expect(x.isLess(double(0.10000000000000002, engine))).toBe(true);
+    // The shortest digits of 2^-54 are its 16 digits rounded
+    const y = engine.number([1n, 2n ** 54n]);
+    expect(double(2 ** -54, engine).isEqual(y)).toBe(true);
+  });
+
+  test('at machine precision, a double is read by its shortest digits', () => {
+    const engine = new ComputeEngine();
+    engine.precision = 'machine';
+    expect(double(0.1, engine).isEqual(rational(1, 10, engine))).toBe(true);
+  });
+
+  test('at machine precision, the lower endpoint is not above the enclosed number (CE-3973)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    const e = ce.box(['N', ['Enclosure', ['Rational', 14, 15]]]).evaluate();
+    if (!isFunction(e, 'Enclosure')) throw new Error('not an enclosure');
+    expect(e.json).toEqual([
+      'Enclosure',
+      0.9333333333333332,
+      0.9333333333333333,
+    ]);
+    expect(e.op1.isLessEqual(ce.number([14n, 15n]))).toBe(true);
+    expect(e.op1.isLess(ce.number([14n, 15n]))).toBe(true);
+    expect(e.op2.isGreaterEqual(ce.number([14n, 15n]))).toBe(true);
+  });
+
+  // Below 17 digits, a double and a number are compared as two doubles
+  // (CE-3973): the nearest double of a number is never on the other side of an
+  // endpoint. Rounded to 15 or 16 digits, the number could be.
+  test.each(['machine', 16] as const)(
+    'both endpoints of many enclosures, at precision %s',
+    (precision) => {
+      const engine = new ComputeEngine();
+      engine.precision = precision;
+      const xs = [engine.parse('\\sqrt{2}'), engine.parse('\\sqrt{3}/7')];
+      for (let q = 3; q < 60; q++)
+        xs.push(
+          rational(1, q, engine),
+          rational(-2 * q - 1, q, engine),
+          rational(123456789, 1000 + q, engine)
+        );
+      for (const x of xs) {
+        const e = engine.box(['N', ['Enclosure', x]]).evaluate();
+        if (!isFunction(e, 'Enclosure')) throw new Error('not an enclosure');
+        const answers = [
+          e.op1.isLessEqual(x),
+          x.isGreaterEqual(e.op1),
+          e.op2.isGreaterEqual(x),
+          x.isLessEqual(e.op2),
+        ];
+        expect([x.toString(), ...answers]).toEqual([
+          x.toString(),
+          true,
+          true,
+          true,
+          true,
+        ]);
+      }
+    }
+  );
+
+  test.each(['machine', 16] as const)(
+    'a number and a double have one order, at precision %s',
+    (precision) => {
+      const engine = new ComputeEngine();
+      engine.precision = precision;
+      const order = (x: Expression, y: Expression) => [
+        x.isLess(y),
+        x.isEqual(y),
+        x.isGreater(y),
+      ];
+      const third = rational(1, 3, engine);
+      expect(order(third, double(1 / 3, engine))).toEqual([false, true, false]);
+      expect(order(third, double(0.333333333333333, engine))).toEqual([
+        false,
+        false,
+        true,
+      ]);
+      const threeTenths = rational(3, 10, engine);
+      expect(order(threeTenths, double(0.1 + 0.2, engine))).toEqual([
+        true,
+        false,
+        false,
+      ]);
+      // Outside the range of the doubles, a number keeps its value
+      const huge = engine.number(10n ** 400n);
+      expect(huge.isGreater(double(1e308, engine))).toBe(true);
+      const tiny = engine.number([1n, 10n ** 400n]);
+      expect(tiny.isGreater(0)).toBe(true);
+      expect(tiny.isLess(double(5e-324, engine))).toBe(true);
+    }
+  );
+
+  // `isEqual()` and `isLess()` read one value for each operand. At 16 digits,
+  // the nearest double of `1/7` is 0.14285714285714285, and the one of `1/7`
+  // rounded to 16 digits is 0.1428571428571429.
+  test.each(['machine', 16, 17, 21] as const)(
+    'exactly one of less, equal and greater holds, at precision %s',
+    (precision) => {
+      const engine = new ComputeEngine();
+      engine.precision = precision;
+      const other = new ComputeEngine();
+      const wrong: string[] = [];
+      for (let q = 3; q < 40; q++) {
+        const x = rational(1, q, engine);
+        engine.assign('x', x);
+        const root = engine.parse(`\\sqrt{3}/${q}`);
+        for (let k = -3; k <= 3; k++) {
+          const d = (1 / q) * (1 + k * 2 ** -53);
+          const e = (Math.sqrt(3) / q) * (1 + k * 2 ** -53);
+          const pairs: [string, Expression, number | Expression][] = [
+            ['rational', x, double(d, engine)],
+            ['reversed', double(d, engine), x],
+            ['symbol', engine.symbol('x'), double(d, engine)],
+            ['JavaScript number', x, d],
+            ['function', engine.function('Abs', [double(d, engine)]), x],
+            [
+              'function, reversed',
+              x,
+              engine.function('Abs', [double(d, engine)]),
+            ],
+            ['two engines', x, double(d, other)],
+            ['two engines, reversed', double(d, other), x],
+            ['radical', root, double(e, engine)],
+            ['radical, JavaScript number', root, e],
+          ];
+          for (const [name, a, b] of pairs) {
+            const relations = [a.isLess(b), a.isEqual(b), a.isGreater(b)];
+            if (relations.filter((r) => r === true).length !== 1)
+              wrong.push(`${name} ${q} ${k}: ${relations}`);
+          }
+        }
+      }
+      expect(wrong).toEqual([]);
+    }
+  );
+
+  test('a symbol keeps the value it had before the other operand assigned it', () => {
+    const engine = new ComputeEngine();
+    engine.declare('x', 'number');
+    engine.assign('x', 1.1);
+    engine.declare('assignX', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        engine.assign('x', 1.2);
+        return engine.number(1.2);
+      },
+    });
+    expect(engine.symbol('x').isEqual(engine.box(['assignX']))).toBe(false);
+    expect(engine.symbol('x').isEqual(1.2)).toBe(true);
+  });
+
+  test('a JavaScript `NaN` has no order', () => {
+    const x = rational(1, 5);
+    expect(x.isLess(NaN)).toBeUndefined();
+    expect(x.isGreaterEqual(NaN)).toBeUndefined();
+    expect(x.isEqual(NaN)).toBe(false);
+  });
+
+  test.each(['machine', 16] as const)(
+    '1/7 is equal to its nearest double only, at precision %s',
+    (precision) => {
+      const engine = new ComputeEngine();
+      engine.precision = precision;
+      const x = rational(1, 7, engine);
+      const y = double(0.14285714285714285, engine);
+      const z = double(0.1428571428571429, engine);
+      expect([x.isEqual(y), x.isLess(y), x.isGreater(y)]).toEqual([
+        true,
+        false,
+        false,
+      ]);
+      expect([x.isEqual(z), x.isLess(z), x.isGreater(z)]).toEqual([
+        false,
+        true,
+        false,
+      ]);
+      // 1 + 3·2^-53, halfway between two doubles: the even one is the nearest
+      const middle = engine.number([2n ** 53n + 3n, 2n ** 53n]);
+      expect(middle.isEqual(double(1.0000000000000004, engine))).toBe(true);
+      expect(middle.isGreater(double(1.0000000000000002, engine))).toBe(true);
+    }
+  );
+
+  test('a tuple, a list and a point enclosure answer as their numbers do', () => {
+    for (const head of ['Tuple', 'List']) {
+      const a = ce.box([head, double(0.1), 1]);
+      expect(a.isEqual(ce.box([head, rational(1, 10), 1]))).toBe(false);
+      expect(a.isEqual(ce.box([head, double(0.1), 1]))).toBe(true);
+      expect(
+        ce
+          .box([head, double(0.5), 1])
+          .isEqual(ce.box([head, rational(1, 2), 1]))
+      ).toBe(true);
+    }
+    const point = ce.box(['Enclosure', double(0.1), double(0.1)]);
+    expect(point.isEqual(rational(1, 10))).toBe(false);
+    expect(point.isEqual(double(0.1))).toBe(true);
+    // 1/10 is below the double 0.1
+    const member = (lo: Expression, hi: Expression) =>
+      ce.box(['Element', rational(1, 10), ['Enclosure', lo, hi]]).evaluate()
+        .json;
+    expect(member(double(0.1), ce.One)).toBe('False');
+    expect(member(ce.Zero, double(0.1))).toBe('True');
+  });
+
+  test('two enclosures whose endpoints have different values', () => {
+    const E2 = (lo: Expression, hi: Expression) =>
+      ce.box(['Enclosure', lo, hi]);
+    const [d, r] = [double(0.1), rational(1, 10)];
+    expect(E2(d, d).isEqual(E2(r, r))).toBe(false);
+    expect(E2(d, d).isGreater(E2(r, r))).toBe(true);
+    // They overlap: the two enclosed numbers can be equal
+    expect(E2(d, ce.One).isEqual(E2(r, ce.One))).toBeUndefined();
+    expect(E2(d, ce.One).isEqual(E2(double(0.1), ce.One))).toBe(true);
+    expect(E2(d, ce.One).is(E2(r, ce.One))).toBe(true);
+  });
+
+  test('at machine precision, a literal endpoint is read as written', () => {
+    const engine = new ComputeEngine();
+    engine.precision = 'machine';
+    const value = (x: Json) => engine.box(x).evaluate().json;
+    const r: Json = ['Rational', 1, 10];
+    expect(value(['Element', r, ['Enclosure', 0.1, 1]])).toBe('True');
+    expect(value(['Element', 0.1, ['Enclosure', 0, r]])).toBe('True');
+    expect(value(['Equal', ['Enclosure', 0.1, r], r])).toBe('True');
+    expect(value(['Equal', ['Tuple', 0.1, 1], ['Tuple', r, 1]])).toBe('True');
+  });
+
+  test('one double in engines of two precisions is one value', () => {
+    const engine = new ComputeEngine();
+    for (const precision of [15, 17, 30]) {
+      engine.precision = precision;
+      const [x, y] = [double(0.1, engine), double(0.1)];
+      expect(x.isEqual(y)).toBe(true);
+      expect(y.isEqual(x)).toBe(true);
+      expect(x.isLess(y)).toBe(false);
+      expect(x.isGreaterEqual(y)).toBe(true);
+    }
+  });
+
+  test('`isSame()` stays transitive between engines of two precisions', () => {
+    const machine = new ComputeEngine();
+    machine.precision = 'machine';
+    const a = double(0.1);
+    const b = double(0.1, machine);
+    const c = rational(1, 10, machine);
+    expect([a.isSame(b), b.isSame(c), a.isSame(c)]).toEqual([true, true, true]);
   });
 });

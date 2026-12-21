@@ -1,3 +1,4 @@
+import { provablyDisjointByTag } from '../../../src/common/type/utils';
 import { ComputeEngine } from '../../../src/compute-engine';
 
 /**
@@ -59,5 +60,63 @@ describe('a NOMINAL reference answers disjointness from its definition', () => {
     nom.declareType('Node', 'object{kids: list<Node>}');
     expect(nom.type('Node').isDisjointFrom('string')).toBe(true);
     expect(nom.type('Node').isDisjointFrom('Node')).toBe(false);
+  });
+});
+
+describe('`provablyDisjointByTag` reads the tag of a nominal value', () => {
+  const ce = new ComputeEngine();
+  ce.declareType('Meters', 'number');
+  ce.declareType('Feet', 'number');
+  ce.declareType('Length', 'Meters | Feet', { alias: true });
+  ce.declareType('Body', 'object{x: real}');
+  // A finite value of `Chain` holds a finite number of `Meters`.
+  ce.declareType('Chain', 'nothing | tuple<Meters, Chain>', { alias: true });
+  ce.declareType('Cell', 'tuple<x: T>', { typeParams: 'T' });
+  // Aliases that reach themselves with no smaller value.
+  ce.declareType('Tree', 'number | broadcastable<Tree>', { alias: true });
+  ce.declareType('TreeM', 'Meters | broadcastable<TreeM>', { alias: true });
+  ce.declareType('Meet', 'number | (Meet & list<any>)', { alias: true });
+  const disjoint = (a: string, b: string): boolean => {
+    const answer = provablyDisjointByTag(ce.type(a).type, ce.type(b).type);
+    // The relation is symmetric.
+    expect(provablyDisjointByTag(ce.type(b).type, ce.type(a).type)).toBe(
+      answer
+    );
+    return answer;
+  };
+
+  it.each([
+    ['Meters', 'Feet'],
+    ['Meters', 'number'],
+    ['Meters', 'Feet | string'],
+    ['Meters', '!Meters'],
+    ['Meters', 'broadcastable<Feet>'],
+    ['tuple<Meters, string>', 'tuple<Feet, string>'],
+    ['Meters', 'Tree'],
+    ['tuple<Meters>', 'tuple<Tree>'],
+    ['Meters', 'Meet'],
+  ])('%s and %s share no value', (a, b) => {
+    expect(disjoint(a, b)).toBe(true);
+  });
+
+  it.each([
+    ['Meters', 'Meters'],
+    ['Meters', 'Length'],
+    ['Length', 'Length'],
+    ['Meters', 'Meters | string'],
+    ['Meters', '!Feet'],
+    ['Meters', '!number'],
+    ['Meters', 'broadcastable<Meters>'],
+    ['Meters', 'value'],
+    ['Meters', 'any'],
+    ['Meters', 'unknown'],
+    ['Body', 'object'],
+    ['list<Meters>', 'list<Feet>'],
+    ['tuple<Meters, string>', 'tuple<Length, string>'],
+    ['Chain', 'Chain'],
+    ['Meters', 'TreeM'],
+    ['Cell<integer>', 'Cell<string>'],
+  ])('%s and %s can share a value', (a, b) => {
+    expect(disjoint(a, b)).toBe(false);
   });
 });
