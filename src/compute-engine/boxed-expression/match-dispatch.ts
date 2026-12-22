@@ -3,6 +3,7 @@ import type {
   Expression,
   EvaluateOptions,
   IComputeEngine as ComputeEngine,
+  Scope,
 } from '../global-types.js';
 
 import {
@@ -29,6 +30,8 @@ import {
   wildcardType,
 } from './pattern-utils.js';
 import { firstAccepted, type InternalMatchOptions } from './match.js';
+import { scopeChainDeclarationCount } from '../scope-declaration-count.js';
+import { staticScopeOf } from './ambient-chain.js';
 import { isInertTagConstructor } from './definition-guards.js';
 import { errorOpsWithoutTrace, withErrorFrames } from './error-value.js';
 import { matchCaseNarrowing, withNarrowing } from './type-test-narrowing.js';
@@ -161,13 +164,11 @@ export interface CompiledCase {
   captureKeys: string[]; // wildcard keys, in capture order
   captureNames: string[]; // bare parameter names, parallel to `captureKeys`
   hasGuard: boolean;
-  // Raw (held) case operands. Both the interpreter and the compiler build
-  // their guard/body closures from these — PER USE, never cached on the plan
-  // (see `buildCaseClosure`): under the frame-is-scope model a closure
-  // canonicalized inside a live invocation frame captures that frame's
-  // bindings, so a plan-cached closure would replay the first caller's frame
-  // on every later evaluation (silent stale results, unbounded recursion —
-  // fixed 2026-08-01).
+  // Raw (held) case operands. Both the interpreter (`caseClosure()`) and the
+  // compiler (`buildCaseClosure()`) build their guard/body closures from
+  // these. The plan holds no closure: the boxing of one depends on the scope
+  // and on the definitions that it reads, which can change while the plan
+  // does not.
   guard: Expression | undefined; // raw guard operand (undefined if no guard)
   body: Expression; // raw body operand
   // The position of the `MatchCase` among the operands of `Match` (the
@@ -214,12 +215,12 @@ export interface MatchPlan {
  *
  * **Mutable-object disposition** (ruling B3's cache inventory). Nothing here
  * needs object-version dependencies. The payload is a classification PLAN —
- * per-arm shape and literal-kind tags, deliberately holding no closures and no
- * evaluated values (see the "never cache the result across evaluations" notes
- * below) — so it can neither retain an object nor go stale when one's fields
- * change; the plan describes the pattern's syntax, which a store cannot
- * touch. Matching itself still runs per evaluation, and an object matches
- * only itself by reference (`BoxedObject.match`).
+ * per-arm shape and literal-kind tags, deliberately holding no closures (see
+ * `caseClosure()`) and no evaluated values — so it can neither retain an
+ * object nor go stale when one's fields change; the plan describes the
+ * pattern's syntax, which a store cannot touch. Matching itself still runs
+ * per evaluation, and an object matches only itself by reference
+ * (`BoxedObject.match`).
  */
 const planCache = new WeakMap<ReadonlyArray<Expression>, MatchPlan>();
 
@@ -449,11 +450,13 @@ export function evaluateMatchReference(
     const captures = collectCaptures(vc.pattern);
     const names = captures.map((c) => c.name);
     const keys = captures.map((c) => c.key);
+    const guard = vc.guard;
     const sub =
-      vc.guard === undefined
+      guard === undefined
         ? matchPattern(ce, subject, vc.pattern)
-        : firstAccepted(guardTest(ce, vc.guard, names, keys), (accept) =>
-            matchPattern(ce, subject, vc.pattern, accept)
+        : firstAccepted(
+            guardTest(ce, () => buildCaseClosure(ce, guard, names), keys),
+            (accept) => matchPattern(ce, subject, vc.pattern, accept)
           );
     if (sub === null) continue;
     const args = keys.map((key) => sub[key] ?? ce.Nothing);
@@ -482,15 +485,11 @@ export function evaluateMatchReference(
 /** Build the closure for a case's guard or body: a canonical function literal
  * over the case's capture names, canonicalized in the CURRENT scope.
  *
- * Never cache the result across evaluations. Under the frame-is-scope model,
- * canonicalizing inside a live invocation frame captures that frame's
- * bindings — a cached closure replays the first caller's frame on every later
- * call (silent stale results for `match` bodies referencing an enclosing
- * parameter; unbounded recursion when the first call only hit the base case —
- * regression fixed 2026-08-01). The reference path (`evaluateMatchReference`)
- * has always built per evaluation; this helper mirrors it, and the compiler
- * uses it at emission time (only the value-safe canonical STRUCTURE, `.op1`,
- * is consumed there). */
+ * A closure built in a call frame keeps that frame, so it must not be used in
+ * another call: a body that names an enclosing parameter would read the value
+ * of the first call. `caseClosure()` says how the interpreter keeps a closure.
+ * The compiler calls this function when it emits code, and reads only the
+ * canonical body, `.op1`. */
 export function buildCaseClosure(
   ce: ComputeEngine,
   operand: Expression,
@@ -506,19 +505,107 @@ export function buildCaseClosure(
   );
 }
 
+/** A closure that `caseClosure()` keeps, and what its boxing depended on. */
+interface KeptClosure {
+  closure: Expression | undefined;
+  /** The static scope that it was boxed in. */
+  scope: Scope;
+  /** `boxingVersion()`, `ce._worldVersion` and the declarations made in the
+   * scopes from `scope` up, after the boxing. */
+  boxingVersion: number;
+  worldVersion: number;
+  declarations: number;
+}
+
+const KEPT_CLOSURES = {
+  guard: new WeakMap<CompiledCase, KeptClosure>(),
+  body: new WeakMap<CompiledCase, KeptClosure>(),
+};
+
+/** The advances of `ce._boxingVersion` that the boxings of case closures
+ * made. */
+const OWN_ADVANCES = new WeakMap<ComputeEngine, number>();
+
+/** `ce._boxingVersion` without the advances that the boxings of case
+ * closures made: they give a type to the locals of the case. If they counted,
+ * two cases used in turn would each make the closure of the other outdated,
+ * and every use would box again. */
+function boxingVersion(ce: ComputeEngine): number {
+  return ce._boxingVersion - (OWN_ADVANCES.get(ce) ?? 0);
+}
+
+/**
+ * The closure of the guard or the body of the case `cc` of the `Match`
+ * operands `ops`, boxed once and used again.
+ *
+ * The closure is boxed in the static scope of the current activation, not in
+ * the activation: a closure boxed in a call frame reads the values of that
+ * call at every later use. Boxed in the static scope, it reads the parameters
+ * and the locals around the `Match` in the activation of the evaluation in
+ * progress, as a function literal written there does
+ * (`docs/SCOPING-MODEL.md`, "Activations").
+ *
+ * It is boxed again when a definition, a declaration or an assumption that
+ * the boxing can read changed. Where the current scope has no static scope
+ * that stands for it (`staticScopeOf()`), or a function literal is being
+ * boxed, the closure is boxed in the current scope and not kept.
+ */
+function caseClosure(
+  ce: ComputeEngine,
+  cc: CompiledCase,
+  ops: ReadonlyArray<Expression>,
+  part: 'guard' | 'body'
+): Expression | undefined {
+  const operand = cc[part];
+  if (operand === undefined) return undefined;
+  const build = () =>
+    withNarrowing(
+      part === 'body'
+        ? matchCaseNarrowing(ce, ops, cc.operandIndex)
+        : undefined,
+      () => buildCaseClosure(ce, operand, cc.captureNames)
+    );
+
+  const scope =
+    ce._hasShadowedParameterFrame() || ce._factSuppressionDepth > 0
+      ? undefined
+      : staticScopeOf(ce.context.lexicalScope);
+  if (scope === undefined) return build();
+
+  const kept = KEPT_CLOSURES[part].get(cc);
+  if (
+    kept !== undefined &&
+    kept.scope === scope &&
+    kept.boxingVersion === boxingVersion(ce) &&
+    kept.worldVersion === ce._worldVersion &&
+    kept.declarations === scopeChainDeclarationCount(scope)
+  )
+    return kept.closure;
+
+  const versionBefore = boxingVersion(ce);
+  const closure = ce._inScope(scope, build);
+  OWN_ADVANCES.set(ce, ce._boxingVersion - versionBefore);
+  KEPT_CLOSURES[part].set(cc, {
+    closure,
+    scope,
+    boxingVersion: versionBefore,
+    worldVersion: ce._worldVersion,
+    declarations: scopeChainDeclarationCount(scope),
+  });
+  return closure;
+}
+
 /** The test of a match by the guard of its case: `true` when the guard gives
- * `True` for the captures. The closure is built at the first match (see
- * `buildCaseClosure`), so a case whose pattern does not match pays nothing. */
+ * `True` for the captures. The closure is built by `build` at the first match,
+ * so a case whose pattern does not match pays nothing. */
 function guardTest(
   ce: ComputeEngine,
-  guard: Expression | undefined,
-  names: ReadonlyArray<string>,
+  build: () => Expression | undefined,
   keys: ReadonlyArray<string>
 ): (sub: Substitution) => boolean {
   let closure: Expression | undefined;
   return (sub) => {
-    if (guard === undefined) return false;
-    closure ??= buildCaseClosure(ce, guard, names);
+    closure ??= build();
     if (closure === undefined) return false;
     const args = keys.map((k) => sub[k] ?? ce.Nothing);
     return sym(apply(closure, args, undefined, 'bind')) === 'True';
@@ -537,7 +624,7 @@ function runCase(
 ): Expression | undefined {
   const sub = cc.hasGuard
     ? firstAccepted(
-        guardTest(ce, cc.guard, cc.captureNames, cc.captureKeys),
+        guardTest(ce, () => caseClosure(ce, cc, ops, 'guard'), cc.captureKeys),
         (accept) => matchCompiled(ce, cc, subject, options, accept)
       )
     : matchCompiled(ce, cc, subject, options);
@@ -545,10 +632,7 @@ function runCase(
 
   const args = cc.captureKeys.map((k) => sub[k] ?? ce.Nothing);
 
-  const bodyClosure = withNarrowing(
-    matchCaseNarrowing(ce, ops, cc.operandIndex),
-    () => buildCaseClosure(ce, cc.body, cc.captureNames)
-  );
+  const bodyClosure = caseClosure(ce, cc, ops, 'body');
   if (bodyClosure === undefined) return ce.Nothing;
   const result = apply(bodyClosure, args, options, 'bind');
   if (!isFunction(result, 'Error')) return result;
@@ -899,8 +983,8 @@ function buildMatchPlan(
     const captureKeys = captures.map((c) => c.key);
 
     // NOTE: no closures are built here. The plan is cached for the lifetime
-    // of the Match expression, but closure canonicalization is scope-sensitive
-    // (frame-is-scope) — closures are built per use by `buildCaseClosure`.
+    // of the Match expression, but the boxing of a closure depends on the
+    // scope and the definitions that it reads: `caseClosure()` keeps them.
     const base: Omit<CompiledCase, 'tier'> = {
       captureKeys,
       captureNames: names,

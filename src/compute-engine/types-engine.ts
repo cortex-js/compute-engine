@@ -1530,6 +1530,11 @@ export interface IComputeEngine {
    * `EngineConfigurationLifecycle.definitionVersion`. @internal */
   readonly _definitionVersion: number;
 
+  /** Advanced when an expression that was boxed can box differently now, a
+   * new declaration apart; see `EngineConfigurationLifecycle.boxingVersion`.
+   * @internal */
+  readonly _boxingVersion: number;
+
   /** Advanced by every state event that can change the value a node
    * evaluates to in an evaluation frame that is still on the stack; see
    * `EngineConfigurationLifecycle.evaluationVersion`. @internal */

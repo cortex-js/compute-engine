@@ -1066,3 +1066,209 @@ describe('Epsil pattern constraints', () => {
     expect(validEpsil(printed)).toEqual(validEpsil(source));
   });
 });
+
+// The guard and the body of a case are boxed once, in the static scope of the
+// `match`, and used again by the later calls and iterations.
+describe('EPSIL MATCH: a case is boxed once (CE-3898)', () => {
+  const WITNESS = `type Ev = tick(k: integer) | tock
+type Box = object{a: integer, b: integer, c: integer}
+function handle(x: Box, k: integer) {
+  x.a = x.a + k
+  x.b = x.b + 1
+  x.c = x.c + 2
+}
+function blockBody(x: Box, n: integer) {
+  for k in 1..n {
+    match tick(k) {
+      tick(j) => {
+        x.a = x.a + j
+        x.b = x.b + 1
+        x.c = x.c + 2
+      }
+      _ => nothing
+    }
+  }
+}
+function callBody(x: Box, n: integer) {
+  for k in 1..n {
+    match tick(k) {
+      tick(j) => handle(x, j)
+      _ => nothing
+    }
+  }
+}
+let x = Box(a: 0, b: 0, c: 0)
+let (t1, _) = timing(blockBody(x, 300))
+let (t2, _) = timing(callBody(x, 300))
+(t1 / 300, t2 / 300)`;
+
+  test('the witness: a block body does not cost twice the call', () => {
+    const ce = new ComputeEngine();
+    const result = executeEpsil(ce, WITNESS);
+    expect(result.diagnostics).toEqual([]);
+    const value = result.value;
+    const [block, call] = [1, 2].map((i) => value.at(i)!.re);
+    expect(block).toBeGreaterThan(0);
+    expect(call).toBeGreaterThan(0);
+    // The two loops did the same work: 2 × (1 + … + 300), 600 and 1200.
+    expect(executeEpsil(ce, '(x.a, x.b, x.c)').value.toString()).toBe(
+      '(90300, 600, 1200)'
+    );
+    // Machine-dependent: only under `CE_PERF=1`. The ratio was 1.85.
+    if (process.env.CE_PERF === '1') expect(block / call).toBeLessThan(1.6);
+  });
+
+  /** The number of times the call `probe(…)` is boxed when `source` runs. */
+  function boxings(source: string): number {
+    const ce = new ComputeEngine();
+    let count = 0;
+    ce.declare('probe', {
+      signature: '(number) -> number',
+      canonical: (ops, { engine }) => {
+        count += 1;
+        return engine._fn(
+          'probe',
+          ops.map((x) => x.canonical)
+        );
+      },
+      evaluate: ([x]) => x,
+    });
+    const result = executeEpsil(ce, source);
+    expect(result.diagnostics).toEqual([]);
+    return count;
+  }
+
+  test.each([
+    [
+      'a block body with a local',
+      (n: number) => `function f(n) {
+  let s = 0
+  for k in 1..n { match k { j => { let d = probe(j); s = s + d } } }
+  s
+}
+f(${n})`,
+    ],
+    [
+      'a guard',
+      (n: number) => `function f(n) {
+  let s = 0
+  for k in 1..n { match k { j if probe(j) > 3 => { s = s + 1 }; _ => nothing } }
+  s
+}
+f(${n})`,
+    ],
+    [
+      // The boxing of one case must not make the other one outdated.
+      'two cases used in turn, each with a local',
+      (n: number) => `function f(n) {
+  let s = 0
+  for k in 1..n {
+    match k { j => { let d = probe(j); s = s + d } }
+    match k { j => { let e = [probe(j), 1]; s = s + e[1] } }
+  }
+  s
+}
+f(${n})`,
+    ],
+    [
+      'a case in a function that is called at each iteration',
+      (
+        n: number
+      ) => `function g(k) { match k { j => { let d = probe(j); d + k } } }
+function f(n) { let s = 0; for k in 1..n { s = s + g(k) }; s }
+f(${n})`,
+    ],
+  ])('the number of boxings does not grow: %s', (_name, program) => {
+    expect(boxings(program(40))).toBe(boxings(program(10)));
+  });
+
+  test.each([
+    [
+      'a recursive function reads its own parameter',
+      'function f(n) { match n { 0 => 1; m => m * f(m - 1) + n } }\n(f(3), f(1), f(3))',
+      '(21, 2, 21)',
+    ],
+    [
+      'the parameter around the match has the value of each call',
+      'function f(n, a) { match n { 0 => a; m => f(m - 1, a + n) } }\n(f(5, 0), f(3, 10), f(0, 7))',
+      '(15, 16, 7)',
+    ],
+    [
+      'a number, then a list',
+      'function f(n) { match 1 { _ => n * 2 } }\n(f(3), f([1, 2]), f(4))',
+      '(6, [2,4], 8)',
+    ],
+    [
+      'a function made in a case keeps the values of its call',
+      'function g(n) { match n { m => x => x + m + n } }\nlet a = g(1)\nlet b = g(10)\n(a(1), b(1), a(2))',
+      '(3, 21, 4)',
+    ],
+    [
+      'a function made in a case keeps the values of its iteration',
+      'let hs = []\nfor k in 1..3 { match k { j => { hs = [...hs, x => x + j * 10] } } }\n(hs[1](1), hs[2](1), hs[3](1))',
+      '(11, 21, 31)',
+    ],
+    [
+      'a local assigned in a case has one value for each closure',
+      'function mk() { let c = 0; () => { match 1 { _ => { c = c + 1; c } } } }\nlet a = mk()\nlet b = mk()\n(a(), a(), b(), a(), b())',
+      '(1, 2, 1, 3, 2)',
+    ],
+    [
+      'a variable that changes type between two uses',
+      'let v: any = 1\nfunction f(k) { match k { _ => v * 2 } }\nlet a = f(1)\nv = [1, 2, 3]\nlet b = f(1)\n(a, b)',
+      '(2, [2,4,6])',
+    ],
+    [
+      'a function passed as an argument differs at each call',
+      'function f(n, h) { match n { m => h(m) } }\n(f(2, x => x + 1), f(3, x => x * 5))',
+      '(3, 15)',
+    ],
+  ])('%s', (_name, source, expected) => {
+    expect(run(source).value.toString()).toBe(expected);
+  });
+
+  test('a definition made after the first use is read by the next one', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'function f(n) { match n { m => q(m) } }');
+    expect(executeEpsil(ce, 'f(5)').value.toString()).toBe('q(5)');
+    executeEpsil(ce, 'function q(x) { x + 1 }');
+    expect(executeEpsil(ce, 'f(5)').value.toString()).toBe('6');
+    executeEpsil(ce, 'function q(x) { x + 100 }');
+    expect(executeEpsil(ce, 'f(5)').value.toString()).toBe('105');
+  });
+
+  // The choice between a product and a call, or between an element and a
+  // subscripted name, does not depend on the value of the parameter.
+  test.each([
+    ['InvisibleOperator', ['InvisibleOperator', 'a', ['Delimiter', 3]]],
+    ['Subscript', ['Subscript', 'a', 2]],
+    ['Multiply', ['Multiply', 'a', 3]],
+    ['At', ['At', 'a', 2]],
+  ] as [string, MathJsonExpression][])(
+    'a case reads %s of a parameter as a plain function does',
+    (_name, body) => {
+      const ce = new ComputeEngine();
+      const value = (b: MathJsonExpression, arg: MathJsonExpression) =>
+        ce
+          .box(['Apply', ['Function', b, 'a'], arg])
+          .evaluate()
+          .toString();
+      for (const arg of [5, ['List', 1, 2]] as MathJsonExpression[])
+        expect(value(['Match', 1, ['MatchCase', '_', body]], arg)).toBe(
+          value(body, arg)
+        );
+    }
+  );
+
+  test('a scope that a host pushes gives its own value to a free name', () => {
+    const ce = new ComputeEngine();
+    ce.assign('w', 4);
+    const m = ce.box(['Match', 3, ['MatchCase', '_m', ['Add', 'm', 'w']]]);
+    expect(m.evaluate().toString()).toBe('7');
+    ce.pushScope();
+    ce.declare('w', { type: 'integer', value: 100 });
+    expect(m.evaluate().toString()).toBe('103');
+    ce.popScope();
+    expect(m.evaluate().toString()).toBe('7');
+  });
+});

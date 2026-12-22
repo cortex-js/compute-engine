@@ -1327,6 +1327,16 @@ export class ComputeEngine implements IComputeEngine {
   }
 
   /**
+   * Advanced when an expression that was boxed can box differently now, a
+   * new declaration apart; see `EngineConfigurationLifecycle.boxingVersion`.
+   * READ-ONLY.
+   * @internal
+   */
+  get _boxingVersion(): number {
+    return this._configurationLifecycle.boxingVersion;
+  }
+
+  /**
    * Advanced by every state event that can change the value a node
    * evaluates to in an evaluation frame that is still on the stack. Keys the
    * memo of the evaluations of shared nodes (`shared-evaluation-memo.ts`);

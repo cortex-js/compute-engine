@@ -260,6 +260,15 @@
   (CE-3900). For `y = for k in 1..3 { k }`, the code is `loop-in-expression`; it
   was `reserved-word`. The same holds for a `while` loop.
 
+- **In MathJSON, a case of a `Match` in a function reads `InvisibleOperator` and
+  `Subscript` of a parameter as the rest of the function does** (CE-3898). The
+  value of the parameter no longer decides between a product and a call, or
+  between an element and a name with a subscript. In a function of `a` applied
+  to `5`, the case body `["InvisibleOperator", "a", ["Delimiter", 3]]` is a call
+  of `a`, so it is the error `incompatible-type`; it was 15. Applied to
+  `[1, 2]`, the case body `["Subscript", "a", 2]` is the symbol `a_2`; it was 2.
+  Write `Multiply` for the product and `At` for the element.
+
 ### Bug Fixes
 
 - **`takeWhile` on an infinite source gives its finite prefix** (CE-3792).
@@ -342,6 +351,16 @@
 
 - **`rest` of a `rest`, and other views of a view, of a list with an error
   element give a list**, not a set, so repeated elements and the order are kept.
+
+### Performance
+
+- **A case of a `match` that runs many times is faster** (CE-3898). The guard
+  and the body of a case were prepared again at each use; they are now prepared
+  once and used again until a definition that they read changes. In a loop that
+  updates three fields of an object in the block of a case, an iteration takes
+  about 0.22 ms; it took about 0.51 ms. When the case calls a function that does
+  the same work, an iteration takes about 0.17 ms; it took about 0.27 ms. The
+  same holds for `Match` in MathJSON.
 
 ## 0.232.1 _2026-12-21_
 

@@ -1192,6 +1192,17 @@ A function value keeps the activation it was made in. With
 a hold function with a `bind` parameter substitutes each held argument, as
 the caller boxed it, into the body: `mySum(k^2, k, 3)` is `14`.
 
+The guard and the body of a case of a `Match` are raw until the case is
+selected. They are then boxed as function literals in the static scope of the
+activation in progress (`staticScopeOf()`), not in the activation, so the
+literal is used again in later calls and iterations: it reads the parameters
+and the locals around the `Match` in the activation of each use
+(`caseClosure()`, `boxed-expression/match-dispatch.ts`). It is boxed again
+when a definition, a declaration or an assumption that the boxing can read
+changed. When an activation holds other bindings than its static scope, or
+its parents are not the activations of the static parents, the case is boxed
+in the activation, for that use only.
+
 ### Quotation storage
 
 Assignment and scope exit leave constructed syntax alone. With a parameter
