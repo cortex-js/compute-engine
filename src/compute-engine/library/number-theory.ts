@@ -11,6 +11,7 @@ import { popCount, rotateBits, shiftBits } from '../numerics/bigint.js';
 import { bigintSqrt, bitLength } from '../../big-decimal/utils.js';
 import { asRational, toBigint } from '../boxed-expression/numerics.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
+import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { dividesByForm } from '../boxed-expression/operand-facts.js';
 import type { Type } from '../../common/type/types.js';
 import { nonNegativeSign } from '../boxed-expression/sgn.js';
@@ -1441,10 +1442,17 @@ export const NUMBER_THEORY_LIBRARY: SymbolDefinitions[] = [
         if (maxTerms !== undefined && maxTerms < 1) return undefined;
 
         // An exact operand is expanded as written: `.N()` has made it a
-        // float by here, and a float has no terms past its precision.
+        // float by here, and a float has no terms past its precision. An
+        // operand that is not pure (`Random()`, a host function) is not
+        // evaluated again, because it could give another number: the float
+        // is expanded.
         let xOp = operand;
         if (options.numericApproximation && isFunction(expression)) {
-          const written = expression.ops[0]?.evaluate();
+          const source = expression.ops[0];
+          const written =
+            source !== undefined && isTransitivelyPure(source)
+              ? source.evaluate()
+              : undefined;
           if (written !== undefined && !hasFloatOperand([written]))
             xOp = written;
         }

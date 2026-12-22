@@ -6291,6 +6291,31 @@ export class BoxedFunction
   }
 
   /**
+   * Whether the matrix of this `MatrixPower` is evaluated exactly, once,
+   * and its value then approximated (`exactThenNumericOperand()`).
+   *
+   * Under `.N()`, the handler computes a square root from the exact value of
+   * the matrix, and reads it from `EvaluateHandlerOptions.expression`. It
+   * can evaluate a pure operand again for this. The evaluation of an impure
+   * operand (`Random()`, a host function) cannot be repeated, so the handler
+   * gets a node that holds the exact value of the only evaluation. An
+   * integer exponent needs no root, and a literal exponent that is not a
+   * multiple of 1/2 has none.
+   */
+  private _evaluatesRootedMatrixExactly(
+    options: Partial<EvaluateOptions> | undefined
+  ): boolean {
+    if (options?.numericApproximation !== true) return false;
+    if (this._operator !== 'MatrixPower' || this.nops !== 2) return false;
+    const exponent = this.ops[1];
+    if (isSubtype(exponent.type.type, 'integer')) return false;
+    if (isNumber(exponent) && !Number.isInteger(2 * exponent.re)) return false;
+    return (
+      this._isBoundToLibraryDefinition() && !isTransitivelyPure(this.ops[0])
+    );
+  }
+
+  /**
    * This application over `ops`, bound to the same definition as this node,
    * with no lookup of the operator in the current scope. `ops` must be
    * canonical. When `ops` are the operands of this node, the node itself.
@@ -11390,7 +11415,16 @@ export class BoxedFunction
         numericApproximation && isLibraryOperator(this, 'Tuple')
           ? []
           : undefined;
+      const exactMatrix = this._evaluatesRootedMatrixExactly(options);
+      // The node that the handler gets as `EvaluateHandlerOptions.expression`,
+      // when it is not this node
+      let handlerExpression: Expression | undefined;
       let tail = holdMap(this, (x, index) => {
+        if (exactMatrix && index === 0) {
+          const { exact, value } = exactThenNumericOperand(x, options);
+          handlerExpression = this._withSameBinding([exact, this.ops[1]]);
+          return value;
+        }
         divisionSources?.capture(x, index);
         const exact = tupleSources && tupleCoordinateSource(x);
         // A value that the finiteness read of this evaluation computed
@@ -12023,8 +12057,10 @@ export class BoxedFunction
             materialization: materialization,
             // The node itself, so a handler can reach its RAW (pre-numericized)
             // operands — `tail` has already been evaluated. See
-            // `EvaluateHandlerOptions.expression`.
-            expression: this,
+            // `EvaluateHandlerOptions.expression`. For a root of an impure
+            // matrix, a node that holds the exact value of the matrix
+            // (`_evaluatesRootedMatrixExactly()`).
+            expression: handlerExpression ?? this,
             // The digits requested by an enclosing `N(x, p)`, else the
             // precision of the engine. Only for a numeric approximation: an
             // exact evaluation has no precision.
@@ -12879,9 +12915,20 @@ export class BoxedFunction
         numericApproximation && isLibraryOperator(this, 'Tuple')
           ? []
           : undefined;
+      // The exact value of an impure matrix, as on the sync route's step 4.
+      const exactMatrix = this._evaluatesRootedMatrixExactly(options);
+      let handlerExpression: Expression | undefined;
       let tail = await holdMapAsync(
         this,
         async (x, index) => {
+          if (exactMatrix && index === 0) {
+            const { exact, value } = await exactThenNumericOperandAsync(
+              x,
+              options
+            );
+            handlerExpression = this._withSameBinding([exact, this.ops[1]]);
+            return value;
+          }
           if (divisionSources !== undefined)
             this.engine.withEvaluationContext(options, () =>
               divisionSources.capture(x, index)
@@ -13536,7 +13583,7 @@ export class BoxedFunction
           materialization: options?.materialization,
           // See the matching comment (and `EvaluateHandlerOptions.expression`)
           // on the sync path.
-          expression: this,
+          expression: handlerExpression ?? this,
           // See the matching comment on the sync path. The options are built
           // after the operands were awaited, outside any slice of this
           // evaluation, so the digits come from the precision window the
@@ -27028,6 +27075,44 @@ async function exactIntegerOperandAsync(
     numericApproximation: true,
     _effects: nested._effects,
   });
+}
+
+/**
+ * The exact value of the operand `x`, and the numeric approximation of that
+ * value. The approximation is computed from the exact value, not from the
+ * written operand, so that a call with an effect that gives a value runs
+ * once. A call that the exact evaluation leaves unevaluated is tried again
+ * by the approximation, as in `exactIntegerOperand()`.
+ */
+function exactThenNumericOperand(
+  x: Expression,
+  options: Partial<EvaluateOptions> | undefined
+): { exact: Expression; value: Expression } {
+  const nested = operandOptions(options) ?? {};
+  const exact = x.evaluate({ ...nested, numericApproximation: false });
+  const value = exact.evaluate({ ...nested, numericApproximation: true });
+  return { exact, value };
+}
+
+/** The asynchronous twin of `exactThenNumericOperand()`. */
+async function exactThenNumericOperandAsync(
+  x: Expression,
+  options: Partial<EvaluateOptions> | undefined
+): Promise<{ exact: Expression; value: Expression }> {
+  // `_effects` is named again for the source-text audit, as in
+  // `exactIntegerOperandAsync()`.
+  const nested = operandOptions(options) ?? {};
+  const exact = await x.evaluateAsync({
+    ...nested,
+    numericApproximation: false,
+    _effects: nested._effects,
+  });
+  const value = await exact.evaluateAsync({
+    ...nested,
+    numericApproximation: true,
+    _effects: nested._effects,
+  });
+  return { exact, value };
 }
 
 /** True when `x`, the exact value of an operand at an `integer`-typed

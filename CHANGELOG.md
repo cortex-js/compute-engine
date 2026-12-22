@@ -2,6 +2,16 @@
 
 ### Resolved Issues
 
+- **The decimal value of a square root of a 2×2 matrix evaluates a host function
+  or `Random()` in the matrix once** (CE-4002). With a host function `tick` that
+  returns 1/9 at its first call,
+  `MatrixPower([[tick(), 1/3], [1/3, 1]], 1/2).N()` called `tick` twice, and had
+  no value when the second call returned another number. It now calls `tick` once
+  and gives `[[0.105…, 0.316…], [0.316…, 0.948…]]`, the decimal value of the
+  result of `evaluate()`. The same holds for the exponents 3/2 and -1/2.
+  `ContinuedFraction(tick()).N()` also called `tick` twice, and expanded the
+  second number; it now calls `tick` once.
+
 - **Two ranges, or two intervals, are equal only when their bounds are the same
   numbers** (CE-3999). The bounds were rounded to machine numbers before the
   comparison: `Range(2^60, 2^60 + 3) == Range(2^60, 2^60 + 4)` was `True` and is

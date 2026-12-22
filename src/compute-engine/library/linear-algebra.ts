@@ -5996,14 +5996,20 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           // `Matrix(…)` node into the plain `List` of lists this needs. The
           // operand count is checked first because `expression.ops[i]` is
           // the provenance of `ops[i]` only when nothing reindexed the
-          // operands.
+          // operands. Only a pure operand is evaluated again
+          // (`isTransitivelyPure()`): a second evaluation of `Random()` or
+          // of a host function could give another matrix. For a written
+          // operand that is not pure, `expression` already holds its exact
+          // value. That value is pure, except when a call in it stayed
+          // unevaluated: there is then no root.
           let root = matrixSqrt2x2Exact(A, ce);
           if (
             root === undefined &&
             numericApproximation &&
             expression !== undefined &&
             isFunction(expression) &&
-            expression.nops === 2
+            expression.nops === 2 &&
+            isTransitivelyPure(expression.op1)
           )
             root = matrixSqrt2x2Exact(expression.op1.evaluate(), ce);
           if (root === undefined) return undefined;
