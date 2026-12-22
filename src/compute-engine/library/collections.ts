@@ -562,7 +562,7 @@ export const DEFAULT_LINSPACE_COUNT = 50;
  * kept for every other input (a float grid, a span past the safe
  * integers), so that its samples are unchanged to the last digit.
  */
-function linspaceSample(
+export function linspaceSample(
   lower: number,
   upper: number,
   k: number,

@@ -34,8 +34,10 @@ const constants = new Map(
     i: 'R.imaginary()',
     StandardGravity: 'R.quantity(9.80665,"m/s^2")',
     ExponentialE: 'Math.E',
+    e: 'Math.E',
     Nothing: 'null',
     NaN: 'NaN',
+    infinity: 'Infinity',
     PositiveInfinity: 'Infinity',
     NegativeInfinity: '-Infinity',
     Missing: 'undefined',
@@ -414,6 +416,7 @@ export function lowerMachineProgram(
         '(' + param + ')=>' + expr(node, new Map(env).set('_', param), true)
       );
     }
+    if (plan.typeTests.has(node)) return String(plan.typeTests.get(node));
     const table = formulas.integrals.kernels.get(node);
     if (table) return '[' + table.join(',') + ']';
     const site = formulas.integrals.sites.get(node);
@@ -639,6 +642,8 @@ export function lowerMachineProgram(
             .join(',') +
           ']'
         );
+      // A serial traversal in clause order is a legal parallel schedule.
+      case 'ParallelComprehension':
       case 'Comprehension': {
         const [item, set] = operands(a);
         if (
@@ -1055,6 +1060,7 @@ export function lowerMachineProgram(
           '}' +
           (args.length > 2 ? 'else{' + statement(c, env, tail) + '}' : '')
         );
+      case 'ParallelLoop':
       case 'Loop':
         return iterate(node, env, false) + done;
       case 'Match':

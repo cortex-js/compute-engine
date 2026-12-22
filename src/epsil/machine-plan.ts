@@ -64,11 +64,11 @@ function accepts(min: number, max: number, names: string) {
 accepts(
   1,
   1,
-  `ListFrom Length Rest Most Reverse Utf8 UnicodeScalars Characters
+  `ListFrom Length IsEmpty Rest Most Reverse Utf8 UnicodeScalars Characters
   ToUpperCase ToLowerCase Tally IdentityMatrix Eigenvalues GraphemeClusters
   BitCount BitLength NthPrime ChiSquareDistribution _ScalarIndex DictionaryFrom
   Keys Values AssertPresent RuntimeError IsError Timing QuantityMagnitude
-  Shape Trace Det Determinant Inverse ConjugateTranspose Re Simplify Conjugate Real Sinc Zeros N IsTrue IsMissing Not Counts SetFrom
+  Shape Trace Det Determinant Inverse ConjugateTranspose Re Simplify Conjugate Real Sinc Zeros IsTrue IsMissing Not Counts SetFrom
   PowerSet BellNumber Subfactorial Boole IsSatisfiable IsTautology TruthTable
   Tail PrimeImplicants PrimeImplicates MinimalDNF MinimalCNF ToCNF ToDNF Sum
   Product Transpose Norm PopulationVariance ArgMax RandomShuffle`
@@ -96,9 +96,27 @@ accepts(
   'Append Chunk ChunkBy EndsWith FlatMap Histogram MaxBy TakeWhile'
 );
 accepts(1, 2, 'TrimStart TrimEnd Correlation');
+accepts(1, 2, 'N Covariance');
+accepts(1, Infinity, 'Variance StandardDeviation Mode');
+accepts(2, 2, 'LinearRegression LegendreP');
+accepts(3, 3, 'PolynomialFit NIntegrate Insert');
 accepts(2, 3, 'SlidingWindow Tabulate');
 accepts(3, 3, '_IndexSpan Fold BitRotateLeft BitRotateRight');
 accepts(0, 1, 'Random');
+accepts(
+  1,
+  1,
+  `ErfInv StudentTDistribution ExponentialDistribution
+  GeometricDistribution PoissonDistribution`
+);
+accepts(
+  2,
+  2,
+  `PDF Quantile RandomSample GammaRegularized NormalDistribution
+  UniformDistribution BetaDistribution GammaDistribution FRatioDistribution
+  BinomialDistribution NegativeBinomialDistribution`
+);
+accepts(3, 3, 'HypergeometricDistribution BetaRegularized');
 accepts(
   1,
   2,
@@ -115,7 +133,18 @@ accepts(
   Infinity,
   'By Map Zip BitXor BitOr BitAnd Mean CartesianProduct ErrorCode Symbol'
 );
-accepts(2, Infinity, 'At');
+accepts(1, 1, 'Fract Color AsHsl AsHsv AsRgb AsOklch AsOklab GamutMap');
+accepts(1, 2, 'ColorToString');
+accepts(1, 3, 'ContrastingColor');
+accepts(
+  2,
+  2,
+  'Distance Hypot Reshape Mandelbrot ColorFromColorspace ColorToColorspace ColorUpdate ColorDelta ColorContrast Colormap'
+);
+accepts(2, 3, 'ColorMix');
+accepts(3, 3, 'Smoothstep Clamp Linspace Julia ColorMatches');
+accepts(3, 4, 'Rgb Rgb255 Hsv Hsl Oklch Oklab');
+accepts(2, Infinity, 'At Fill');
 accepts(3, Infinity, 'ReplaceAt');
 
 function verifySignature(node: Node, name: string, arity: number | 'dynamic') {
@@ -186,7 +215,9 @@ function stableArithmetic(x: Expression, sites: Sites): boolean {
   if (isNumber(x)) return true;
   if (isSymbol(x)) {
     const source = origin(x, sites);
-    return !!source && sites.stableReads.has(source) && x.type.matches('number');
+    return (
+      !!source && sites.stableReads.has(source) && x.type.matches('number')
+    );
   }
   return (
     isFunction(x) &&
@@ -318,8 +349,7 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
             const x = node.ops[i];
             if (isNumber(x)) return false;
             if (!n || sites.constantReads.has(n)) return !signedConstant(x);
-            if (operator(n) && stableOperand(n, x, sites))
-              stable.add(n);
+            if (operator(n) && stableOperand(n, x, sites)) stable.add(n);
             return operator(n) || symbol(n);
           });
           // An indirect call cannot rebind a local it does not capture.
@@ -334,9 +364,11 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
           const movable = noWrites(raw);
           const retain = (n: Node | undefined) =>
             !n ||
-            !(stable.has(n) ||
+            !(
+              stable.has(n) ||
               sites.stableReads.has(n) ||
-              (movable && sites.frameReads.has(n)));
+              (movable && sites.frameReads.has(n))
+            );
           const sequence = checked.filter(retain);
           const before = original.filter(retain);
           if (
@@ -658,10 +690,15 @@ export function verifyMachinePlan(
     [...methods.values()].some(
       (cases) => cases.has('string') || cases.has('character')
     );
+  let parallel: Node | undefined;
+  let seeded = false;
   function visit(n: Node, owner: Node) {
     const range =
       typeof n === 'object' && 'sourceOffsets' in n && n.sourceOffsets;
     const head = operator(n);
+    if (head === 'ParallelLoop' || head === 'ParallelComprehension')
+      parallel = n;
+    if (head === 'WithRandomSeed') seeded = true;
     if (range) {
       if (head) sites.origins.set(range, n);
       else if (!sites.origins.has(range)) sites.origins.set(range, n);
@@ -824,6 +861,11 @@ export function verifyMachinePlan(
     }
   }
   visit(tree, tree);
+  // Each parallel pass needs an independent child of the active random
+  // frame. A seed can reach it dynamically through a call, even when the
+  // parallel expression is outside the lexical scope of WithRandomSeed.
+  if (parallel && seeded)
+    fail(parallel, 'Parallel random frames are unavailable.');
   const erased = new Map<Node, Node>();
   for (const fn of captures.keys()) {
     // A composition of unary/scalar pointwise operations already
@@ -1058,6 +1100,26 @@ export function verifyMachinePlan(
       );
     checkOperation(node, statements[i], sites);
   }
+  // Function declarations have a fixed checked signature. Resolve the
+  // type comparison before erasure. A local's inferred type, by contrast,
+  // can depend on the current value of its binding.
+  const typeTests = new Map<Node, boolean>();
+  for (const [n, c] of sites.checked) {
+    if (!isFunction(c, 'Subtype') || !isLibraryOperator(c)) continue;
+    const [query, target] = operands(n);
+    if (
+      !isFunction(c.op1, 'Type') ||
+      !isLibraryOperator(c.op1) ||
+      stringValue(target) === null ||
+      operator(query) !== 'Type'
+    )
+      continue;
+    const name = operands(query)[0];
+    if (!symbol(name) || !groups.has(references.get(name) ?? -1)) continue;
+    const result = c.evaluate();
+    if (isSymbol(result, 'True') || isSymbol(result, 'False'))
+      typeTests.set(n, isSymbol(result, 'True'));
+  }
   // The shared stencil probes an unknown shape once. Preserve that
   // decision for named functions too, since samples can have effects.
   const derivatives = new Map<Node, 'scalar' | 'vector' | undefined>();
@@ -1244,6 +1306,50 @@ export function verifyMachinePlan(
   // callable signature. A throw propagates out of the invocation.
   function service(node: Node, name: string, arity = callArity(node)) {
     if (name === 'ND' && !derivatives.has(node)) fail(node);
+    if (name === 'NIntegrate') {
+      // Adaptive sampling may revisit any point. Only accept closed
+      // arithmetic and distribution services, with no user calls or writes.
+      const fn = operands(node)[0];
+      if (!fn || operator(fn) !== 'Function' || operands(fn).length !== 2)
+        fail(node, 'Expected a literal integrand.');
+      const [body, param] = operands(fn);
+      const binder = references.get(param);
+      const real = (x: Node): boolean => {
+        const op = operator(x);
+        if (!op)
+          return (
+            machineValue(x) !== null ||
+            (binder !== undefined && references.get(x) === binder)
+          );
+        if (key(x, op) !== op) return false;
+        const args = operands(x);
+        if (op === 'PDF' || op === 'CDF') {
+          const [law, point] = args;
+          const head = operator(law);
+          return (
+            args.length === 2 &&
+            real(point) &&
+            (!!symbol(law) ||
+              (head.endsWith('Distribution') &&
+                key(law, head) === head &&
+                operands(law).every(real)))
+          );
+        }
+        return (
+          [
+            'Add',
+            'Subtract',
+            'Multiply',
+            'Negate',
+            'Divide',
+            'Exp',
+            'Sin',
+            'Cos',
+          ].includes(op) && args.every(real)
+        );
+      };
+      if (!real(body)) fail(node, 'Expected a pure real integrand.');
+    }
     let slot = services.get(name);
     if (!slot) {
       slot = { index: services.size, first: node };
@@ -1299,6 +1405,7 @@ export function verifyMachinePlan(
   if (sites.products.size) tensorOps.add('MatrixMultiply');
   return {
     fanout,
+    typeTests,
     selectors,
     cycles,
     formulas: planFormulas(

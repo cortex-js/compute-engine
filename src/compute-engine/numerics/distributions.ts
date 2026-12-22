@@ -610,27 +610,15 @@ export function hypergeometricSupport(
   return [Math.max(0, n + K - N), Math.min(n, K)];
 }
 
-/**
- * Quantile of Hypergeometric(n, K, N) at probability `prob`.
- *
- * The masses are built as weights relative to the mass at the mode,
- * `⌊(n + 1)(K + 1)/(N + 2)⌋`, which is set to 1, outward in both directions
- * by the ratio `P(i+1)/P(i) = (K − i)(n − i) / ((i + 1)(N − K − n + i + 1))`,
- * until a weight underflows to 0. The masses themselves can be far below
- * the double range (`P(0) = 1/C(4000, 2000)` for (2000, 2000, 4000)); their
- * ratios to the largest one are not, except in tails that hold no
- * representable probability.
- */
-export function hypergeometricQuantile(
+/** Floating masses relative to the mode. The first entry is at
+ * `first`; omitted tails have underflowed relative to the mode. */
+export function hypergeometricWeights(
   n: number,
   K: number,
   N: number,
-  prob: number,
   deadline?: number
-): number {
+) {
   const [lo, hi] = hypergeometricSupport(n, K, N);
-  if (prob <= 0 || lo === hi) return lo;
-  if (prob >= 1) return hi;
   const ratio = (i: number): number =>
     ((K - i) * (n - i)) / ((i + 1) * (N - K - n + i + 1));
   const mode = Math.min(
@@ -661,6 +649,31 @@ export function hypergeometricQuantile(
   let total = 0;
   for (let j = 0; j < below.length; j++) total += weights[j];
   for (let j = weights.length - 1; j >= below.length; j--) total += weights[j];
+  return { first, weights, total, mode };
+}
+
+/**
+ * Quantile of Hypergeometric(n, K, N) at probability `prob`.
+ *
+ * The masses are built as weights relative to the mass at the mode,
+ * `⌊(n + 1)(K + 1)/(N + 2)⌋`, which is set to 1, outward in both directions
+ * by the ratio `P(i+1)/P(i) = (K − i)(n − i) / ((i + 1)(N − K − n + i + 1))`,
+ * until a weight underflows to 0. The masses themselves can be far below
+ * the double range (`P(0) = 1/C(4000, 2000)` for (2000, 2000, 4000)); their
+ * ratios to the largest one are not, except in tails that hold no
+ * representable probability.
+ */
+export function hypergeometricQuantile(
+  n: number,
+  K: number,
+  N: number,
+  prob: number,
+  deadline?: number
+): number {
+  const [lo, hi] = hypergeometricSupport(n, K, N);
+  if (prob <= 0 || lo === hi) return lo;
+  if (prob >= 1) return hi;
+  const { first, weights, total, mode } = hypergeometricWeights(n, K, N, deadline);
   // A weight `d` steps from the mode is a product of `d` ratios, each with
   // about 4 roundings: the tolerance grows with `d`.
   const tolerance = (i: number): number =>

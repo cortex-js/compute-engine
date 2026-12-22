@@ -98,3 +98,19 @@ describe('machine program patterns', () => {
       }`)).toBe(1);
   });
 });
+
+test('nominal tuples and sum constructors quote nested strings', () => {
+  const result = compileEpsil(
+    `type msg = tuple<s: string, id: integer>
+     type reply = answer(s: string) | absent
+     print(msg("hello", 2))
+     print(answer("yes"))
+     print("done")
+     42`,
+    { structured: true }
+  );
+  if (result.kind !== 'compiled') throw new Error(result.message);
+  const lines: string[] = [];
+  expect(result.program.link({ log: (s) => lines.push(s) }).run({})).toBe(42);
+  expect(lines).toEqual(['msg("hello", 2)', 'answer("yes")', 'done']);
+});
