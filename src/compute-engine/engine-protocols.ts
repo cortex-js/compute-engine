@@ -2287,7 +2287,9 @@ function registerConformance(
   // no longer true. Such a statement is BLOCKED, not merely flagged — the same
   // polarity as an `Assign` that violates a declared type — but the contracts
   // can only be re-derived against the live registry, so the registration
-  // happens first and is undone if a contract no longer holds.
+  // happens first and is undone if it falsifies a contract. A contract that is
+  // already false before the registration is not its fault.
+  const falseBefore = conformanceWideningViolations(ce);
   const restore = ce._protocolRegistryRollbackPoint();
   /** The block-less edges this registration derived for an ancestor while
    * the conformance carries a block: each must be settled at once. */
@@ -2376,7 +2378,7 @@ function registerConformance(
     };
   }
 
-  const violations = conformanceWideningViolations(ce);
+  const violations = newWideningViolations(ce, falseBefore);
   if (violations.length > 0) {
     // The rollback thunk emits its own `config` state event and bumps the
     // conformance version when it restores anything, so the unions derived
@@ -2815,6 +2817,34 @@ export function conformanceWideningViolations(
     scope = scope.parent;
   }
   return violations;
+}
+
+/**
+ * The declared contracts that a change has falsified: those that are false now
+ * by an effect that `falseBefore`, the result of
+ * {@link conformanceWideningViolations} before the change, does not already
+ * report for the same name. `exceeding` holds only the effects that the change
+ * added.
+ *
+ * A contract can be false before the change: a function that states `pure` and
+ * calls a function defined later is accepted, and is false when the later
+ * definition draws. That is not the fault of an unrelated change.
+ */
+export function newWideningViolations(
+  ce: IComputeEngine,
+  falseBefore: readonly WideningViolation[],
+  options?: { skipTrusted?: boolean }
+): WideningViolation[] {
+  const before = new Map(falseBefore.map((v) => [v.name, v.exceeding]));
+  return conformanceWideningViolations(ce, options).flatMap((v) => {
+    const known = before.get(v.name);
+    if (known === undefined) return [v];
+    if (known === 'any' || isEffectSubset(v.exceeding, known)) return [];
+    // An unknown effect set (`'any'`) has no labels to take away.
+    if (v.exceeding === 'any') return [v];
+    const added = v.exceeding.filter((label) => !known.includes(label));
+    return [{ ...v, exceeding: added }];
+  });
 }
 
 /** Is `def` a declared-effect contract the current registry has falsified?
@@ -3383,11 +3413,12 @@ function seenWherever(
  * An AUTHORED edge that this settles from pending to fulfilled adds its
  * implementations to the effect unions of the dispatchers, which can falsify
  * a declared effect contract (`pure`) that was accepted while the edge was
- * pending. When any declared contract is falsified after the settlement, every
- * such edge is put back to pending: a conformance is left unsatisfied rather
- * than a contract falsified. A block-less edge carries no implementation of
- * its own (its field-backed accessors are host callbacks with no effects), so
- * it cannot widen anything.
+ * pending. When the settlement falsifies a declared contract, every such edge
+ * is put back to pending: a conformance is left unsatisfied rather than a
+ * contract falsified. A contract that was already false before the settlement
+ * does not count (`newWideningViolations()`). A block-less edge carries no
+ * implementation of its own (its field-backed accessors are host callbacks
+ * with no effects), so it cannot widen anything.
  *
  * A `config` state event and a conformance-version bump are emitted only when
  * some edge moved.
@@ -3417,6 +3448,13 @@ export function settleConformancesAfterFill(ce: IComputeEngine): void {
         records.push(r);
       }
   try {
+    // Only an authored edge that is pending now can falsify a contract below.
+    const mayReactivate = records.some((record) =>
+      protocolEdges(record, ce).some(
+        (edge) => edge.pending && edge._authored !== undefined
+      )
+    );
+    const falseBefore = mayReactivate ? conformanceWideningViolations(ce) : [];
     for (const record of records) {
       for (const edge of protocolEdges(record, ce)) {
         if (!typeHolderVisible(ce, edge)) continue;
@@ -3443,7 +3481,7 @@ export function settleConformancesAfterFill(ce: IComputeEngine): void {
       // The widening walk reads the effect unions through memos keyed on the
       // conformance version, so the version moves before it.
       ce._noteConformanceRegistryChange();
-      if (conformanceWideningViolations(ce).length > 0) {
+      if (newWideningViolations(ce, falseBefore).length > 0) {
         for (const s of reactivated) {
           s.edge.pending = true;
           if (s.impl === undefined) delete s.edge.impl;

@@ -2,6 +2,17 @@
 
 ### Resolved Issues
 
+- **A conformance is accepted when an unrelated function has more effects than
+  it declares** (CE-3896). With `function h(x) pure -> unknown { later(x) }`
+  followed by `function later(x) random { random() }`, the function `h` breaks
+  its declaration. A later `type real is Show { … }` was then refused with
+  `conformance-widens-declared-contract`, also when its functions have no
+  effect, and `show(2)` was an error. The conformance is now registered, and
+  only `h` is reported. A conformance that adds an effect to a function that
+  does not declare it is still refused, unless the function already had that
+  effect, or unknown effects (`any`), without declaring it. The message names
+  only the effects that the conformance adds.
+
 - **A recursive function can make more nested calls before it stops with
   "Recursion limit exceeded"** (CE-3786). With
   `cnt(n: integer) = if n == 0 { 0 } else { 1 + cnt(n - 1) }`, `print(cnt(100))`
