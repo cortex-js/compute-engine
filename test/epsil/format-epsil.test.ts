@@ -1100,6 +1100,45 @@ describe('formatEpsil: a protocol member whose result type ends with `>`', () =>
   });
 });
 
+describe('formatEpsil: `export` before a declaration keeps its layout (CE-3742)', () => {
+  test.each([
+    'function f(v: list<real>) -> list<real> { [-v[2], v[1]] }',
+    'function f(v: list<real>) -> list<real> {\n  // c\n  v\n}',
+    'function f(v: list<real>) -> list<real>\n{ v }',
+    'function f(v: list<real>) -> list<real>? { v }',
+    'function f(x){ x }',
+    'function f(x){\n  // c\n  x\n}',
+    'function f<T>(v: list<T>) -> list<T> { v }',
+    'hold function f(x: real) -> list<real> { [x] }',
+    'hold function f(x){ x }',
+    'protocol P { function g(self: Self) -> list<real> }',
+    'const k: list<real> = [1, 2]',
+    'f(x) = do { x }',
+  ])('%s', (declaration) => {
+    const exported = format(`export ${declaration}`);
+    expect(exported).toBe(`export ${format(declaration)}`);
+    expect(format(exported)).toBe(exported);
+  });
+
+  test('the parameters of a long header have a line each, with a trailing comma', () => {
+    expect(
+      format(
+        'export function rotate(vectorToRotate: list<real>, angleInRadians: real) -> list<real> { vectorToRotate }'
+      )
+    ).toBe(
+      [
+        'export function rotate(',
+        '  vectorToRotate: list<real>,',
+        '  angleInRadians: real,',
+        ') -> list<real> {',
+        '  vectorToRotate',
+        '}',
+        '',
+      ].join('\n')
+    );
+  });
+});
+
 describe('formatEpsil: the type names of the host', () => {
   const source = 'let t: Timer | nothing = nothing\nt';
 

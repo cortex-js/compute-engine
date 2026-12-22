@@ -1782,10 +1782,24 @@ function trailingComment(c: Comment): Doc {
   return [{ k: 'suffix', text: ` ${TRAILING_MARK}${c.text}` }, breakParent];
 }
 
+/** The statement `elems` without an `export` before its declaration. The
+ * whole statement is laid out as the declaration alone, so a test of the
+ * first word of a statement reads it here. */
+function withoutExport(elems: Elem[]): Elem[] {
+  return isWord(elems[0], 'export') ? elems.slice(1) : elems;
+}
+
+/** The first word of the declaration or construct `elems`, after `export`
+ * and `hold`. */
+function headWord(elems: Elem[]): Elem | undefined {
+  const [first, second] = withoutExport(elems);
+  return isWord(first, 'hold') ? second : first;
+}
+
 /** Whether `elems` is a type declaration: `type point = …`, or
  * `export type point = …`. */
 function isTypeDeclaration(elems: Elem[]): boolean {
-  const [first, name] = isWord(elems[0], 'export') ? elems.slice(1) : elems;
+  const [first, name] = withoutExport(elems);
   return (
     isWord(first, 'type') && name?.kind === 'tok' && name.tok.type === 'SYMBOL'
   );
@@ -1857,11 +1871,12 @@ function closingAngles(text: string): number {
  * or `->` or `is`, or in a `type` or `function` statement; elsewhere `a<b` is a
  * comparison. */
 function typeArgumentDepth(elems: Elem[]): number {
+  const [first] = withoutExport(elems);
   let inType =
-    isWord(elems[0], 'type') ||
-    isWord(elems[0], 'function') ||
-    isWord(elems[0], 'hold') ||
-    isWord(elems[0], 'protocol');
+    isWord(first, 'type') ||
+    isWord(first, 'function') ||
+    isWord(first, 'hold') ||
+    isWord(first, 'protocol');
   let depth = 0;
   for (const e of elems) {
     if (isWord(e, 'is')) inType = true;
@@ -1896,7 +1911,7 @@ function opensBodyWithoutSpace(elems: Elem[]): boolean {
   if (isWord(last, 'else') || isWord(last, 'do')) return true;
   if (last?.kind !== 'group' || last.open.tok.type !== 'OPEN_PAREN')
     return false;
-  const head = isWord(elems[0], 'hold') ? elems[1] : elems[0];
+  const head = headWord(elems);
   return (
     head?.kind === 'tok' &&
     head.tok.type === 'SYMBOL' &&
@@ -1908,7 +1923,7 @@ function opensBodyWithoutSpace(elems: Elem[]): boolean {
  * ends with a type that ends with `>` or `?` (`-> list<T>`): the brace
  * after it opens the body. */
 function endsTypeOfHeader(elems: Elem[]): boolean {
-  const head = isWord(elems[0], 'hold') ? elems[1] : elems[0];
+  const head = headWord(elems);
   if (!isWord(head, 'function') && !isWord(head, 'protocol')) return false;
   const last = elems[elems.length - 1];
   return (

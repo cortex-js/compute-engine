@@ -136,6 +136,12 @@
   A name that cannot be computed is an error, and a name that reads the index of
   a sum leaves the call unevaluated.
 
+- **`epsil format` and `epsil fix` lay out an `export function` as the same
+  function without `export`** (CE-3742).
+  `export function perp(v: list<real>) -> list<real> { [-v[2], v[1]] }` stays as
+  written; its body became `{[-v[2], v[1]]}`. When the body started with a
+  comment, `epsil fix --check` still listed the file after `epsil fix --write`.
+
 - **`DropWhile` stops at the iteration limit when it drops every element of an
   endless range** (CE-3994). `First(DropWhile(Range(1, +oo), x => x > 0))` did
   not end; it now stays unevaluated, as the same read of a `Filter` does. An
