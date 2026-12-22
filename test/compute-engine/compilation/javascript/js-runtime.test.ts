@@ -1,13 +1,16 @@
-import * as esbuild from 'esbuild';
-import { ComputeEngine } from '../../../../src/compute-engine';
-import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
-import { withRandomSeedFrame } from '../../../../src/compute-engine/boxed-expression/utils';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+// oxlint-disable-next-line no-restricted-imports -- Consumer bundling test only.
+import { build, type BuildOptions, type Metafile } from 'esbuild';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { compile } from '../../../../src/compute-engine/compilation/compile-expression.js';
+import { withRandomSeedFrame } from '../../../../src/compute-engine/boxed-expression/utils.js';
 import {
   createJavaScriptRuntime,
   runtimeVersion,
   sysHelpers,
-} from '../../../../src/runtime';
-import { createSysRuntime } from '../../../../src/compute-engine/compilation/javascript-runtime';
+} from '../../../../src/runtime.js';
+import { createSysRuntime } from '../../../../src/compute-engine/compilation/javascript-runtime.js';
 
 /**
  * The runtime for compiled JavaScript with no engine behind it
@@ -233,10 +236,10 @@ describe('stored code', () => {
 describe('the entry point has no engine in it', () => {
   // Bundle `src/runtime.ts` as a consumer's bundler would, then check which
   // modules went in and that the output runs on its own.
-  let metafile: esbuild.Metafile;
+  let metafile: Metafile;
   let code: string;
   beforeAll(async () => {
-    const out = await esbuild.build({
+    const options = {
       entryPoints: ['./src/runtime.ts'],
       bundle: true,
       write: false,
@@ -246,6 +249,29 @@ describe('the entry point has no engine in it', () => {
       resolveExtensions: ['.ts', '.js'],
       metafile: true,
       logLevel: 'silent',
+    } satisfies BuildOptions;
+    const out = await build(options).catch((error) => {
+      // esbuild lists ancestor directories to resolve the entry point.
+      // Some Windows test accounts can read the checkout but cannot list
+      // its ancestors. Resolve paths directly and still bundle every input.
+      if (process.platform !== 'win32' ||
+          !/Cannot read directory "(?:\.\.\/?)+": Access is denied/.test(error.message))
+        throw error;
+      return build({
+        ...options,
+        plugins: [{
+          name: 'resolve-without-directory-listing',
+          setup(build) {
+            build.onResolve({ filter: /.*/ }, ({ path, resolveDir }) => {
+              if (!path.startsWith('.'))
+                return { path: require.resolve(path, { paths: [resolveDir] }) };
+              const file = resolve(resolveDir, path);
+              if (existsSync(file)) return { path: file };
+              return { path: file.replace(/(?:\.js)?$/, '.ts') };
+            });
+          },
+        }],
+      });
     });
     metafile = out.metafile;
     code = out.outputFiles[0].text;
