@@ -1,3 +1,5 @@
+import { COLLECTION_SHAPE_TYPE } from '../common/type/primitive.js';
+import { kernelFacts, type KernelShape } from './machine-kernels.js';
 import { initializer, machineFacts } from './machine-facts.js';
 import { functionResult, isPointElementType } from '../common/type/utils.js';
 import { derivativeValueShape } from '../compute-engine/library/calculus.js';
@@ -568,6 +570,7 @@ export function verifyMachinePlan(
     );
   let parallel: Node | undefined;
   let seeded = false;
+  let hasSolver = false;
   function visit(n: Node, owner: Node) {
     const range =
       typeof n === 'object' && 'sourceOffsets' in n && n.sourceOffsets;
@@ -575,6 +578,7 @@ export function verifyMachinePlan(
     if (head === 'ParallelLoop' || head === 'ParallelComprehension')
       parallel = n;
     if (head === 'WithRandomSeed') seeded = true;
+    if (head === 'FindRoot' || head === 'FindFit') hasSolver = true;
     if (range) {
       if (head) sites.origins.set(range, n);
       else if (!sites.origins.has(range)) sites.origins.set(range, n);
@@ -742,6 +746,17 @@ export function verifyMachinePlan(
   // parallel expression is outside the lexical scope of WithRandomSeed.
   if (parallel && seeded)
     fail(parallel, 'Parallel random frames are unavailable.');
+  const needsShapes = hasSolver || replacements.length > 0;
+  const declarations = new Map<number, KernelShape>();
+  function collectionAnnotation(annotation: string) {
+    // A method's Self or a local type parameter may only resolve inside
+    // its declaring scope. Such annotations give no independent evidence.
+    try {
+      return program.engine.type(annotation).matches(COLLECTION_SHAPE_TYPE);
+    } catch {
+      return false;
+    }
+  }
   const erased = new Map<Node, Node>();
   for (const fn of captures.keys()) {
     // A composition of unary/scalar pointwise operations already
@@ -786,12 +801,11 @@ export function verifyMachinePlan(
         erased.set(param, target);
       }
       const index = references.get(target);
-      if (
-        index !== undefined &&
-        bindings[index].form === 'parameter' &&
-        (annotation === 'real' || annotation === 'integer')
-      )
+      if (index === undefined || bindings[index].form !== 'parameter') continue;
+      if (annotation === 'real' || annotation === 'integer')
         bindings[index].storage = 'real';
+      else if (needsShapes && annotation && collectionAnnotation(annotation))
+        declarations.set(index, 'collection');
     }
   }
   for (const [owner, index] of uses) {
@@ -945,8 +959,6 @@ export function verifyMachinePlan(
     }
     overloads.set(group[0], group);
   }
-  const listValues = new Set<number>();
-  const realValues = new Set<number>();
   for (const [i, node] of program.ops.entries()) {
     // A top-level write reports an error in its value even though the
     // statement itself returns Nothing. NumberFrom can fail dynamically.
@@ -955,13 +967,11 @@ export function verifyMachinePlan(
       const attrs = node.ops.at(-1);
       if (isDictionary(attrs)) value = attrs.get('value') ?? node;
       const index = references.get(operands(statements[i])[0]);
-      if (
-        index !== undefined &&
-        !bindings[index].mutable &&
-        replacements.length
-      ) {
-        if (value.type.matches('list')) listValues.add(index);
-        if (value.type.matches('real')) realValues.add(index);
+      if (index !== undefined && !bindings[index].mutable && needsShapes) {
+        if (value.type.matches('list')) declarations.set(index, 'list');
+        else if (value.type.matches('real')) declarations.set(index, 'real');
+        else if (isCollectionShaped(value))
+          declarations.set(index, 'collection');
       }
     } else if (isFunction(node, 'Assign')) value = node.op2;
     if (
@@ -1184,6 +1194,7 @@ export function verifyMachinePlan(
     return id;
   }
   const facts = machineFacts(resolution, parents, references);
+  const kernels = kernelFacts(facts, bindings, key, declarations);
   const calls = planServices([tree, ...parents.keys()], {
     evaluation: sites.evaluation,
     checked: sites.checked,
@@ -1198,16 +1209,8 @@ export function verifyMachinePlan(
     typeTests,
     selectors,
     cycles,
-    formulas: planFormulas(
-      replacements,
-      statements,
-      parents,
-      references,
-      bindings,
-      key,
-      listValues,
-      realValues
-    ),
+    kernels,
+    formulas: planFormulas(replacements, statements, kernels),
     layouts,
     erased,
     predicates,

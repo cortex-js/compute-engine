@@ -14,9 +14,13 @@ import {
   operands,
   symbol,
 } from '../math-json/utils.js';
-import type { EpsilSiteBinding } from './program-sites.js';
+import {
+  simpleInitializer,
+  type KernelFacts,
+  finiteLiteral,
+} from './machine-kernels.js';
 import { planIntegrals } from './machine-integrals.js';
-import { scalarCode } from './machine-math.js';
+import { closedScalarCode } from './machine-math.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
 // A closed polynomial is a tree of scalar IR functions. The symbols are
@@ -27,21 +31,15 @@ export type Slice = number | { kernel: number } | Slice[];
 export function planFormulas(
   candidates: Node[],
   statements: Node[],
-  parents: Map<Node, Node>,
-  refs: Map<Node, number>,
-  bindings: (EpsilSiteBinding & { mutable: boolean })[],
-  key: (n: Node, name: string) => number | string,
-  listValues: Set<number>,
-  realValues: Set<number>
+  facts: KernelFacts
 ) {
   const slices = new Map<Node, Slice>();
   const replacements = new Map<Node, Node[]>();
   const kernels: string[] = [];
   const specialized = new Set<Node>();
-  const integrals = planIntegrals(parents, refs, bindings, key);
+  const integrals = planIntegrals(facts);
   const result = { slices, replacements, kernels, specialized, integrals };
-  const id = (n: Node) => refs.get(n) ?? -1;
-  const op = (n: Node) => key(n, operator(n));
+  const { parents, references: refs, bindings, id, op, immutable } = facts;
   // A program can contain independent symbolic models. The binding IDs
   // name the union of their variables. Each use has its own rule order.
   const variables: number[] = [];
@@ -118,8 +116,7 @@ export function planFormulas(
       const body = operands(fn)[0];
       if (op(body) !== 'Block' || !replacements.has(operands(body).at(-1)!))
         continue;
-      if (!bindings[id(name)] || bindings[id(name)].mutable)
-        throw new UnsupportedProgram(name);
+      if (!immutable(name)) throw new UnsupportedProgram(name);
       modelFunctions.add(id(name));
       specialized.add(fn);
       partialSubstitutions.add(operands(body).at(-1)!);
@@ -179,8 +176,8 @@ export function planFormulas(
     const [a, b] = args;
     const read = (x: Node) => lower(x, env, depth + 1);
     if (!operator(n)) {
-      const x = machineValue(n);
-      if (x !== null && Number.isFinite(x)) return ce.number(x);
+      const x = finiteLiteral(n);
+      if (x !== undefined) return ce.number(x);
       const value = env.get(id(n));
       if (value !== undefined) return value;
       return ce.symbol(variable(n));
@@ -306,7 +303,7 @@ export function planFormulas(
     }
     // A value binding and an operator can share a spelling. A checked
     // list in value position cannot supply the calculus operator.
-    if (head === 'D' || (operator(n) === 'D' && listValues.has(id(n)))) {
+    if (head === 'D' || (operator(n) === 'D' && facts.shape(n) === 'list')) {
       // D binds formal parameters. Outer rules use the same spellings
       // in the enclosing scope, including repeated derivatives.
       const [body, ...formals] = args;
@@ -407,9 +404,9 @@ export function planFormulas(
         return reject(n);
       const local = new Map(values);
       params.forEach((p, i) => {
-        const index = id(op(p) === 'Typed' ? operands(p)[0] : p);
-        if (index < 0 || bindings[index].mutable) reject(p);
-        local.set(index, read(args[i]));
+        const target = op(p) === 'Typed' ? operands(p)[0] : p;
+        if (!immutable(target)) reject(p);
+        local.set(id(target), read(args[i]));
       });
       if (modelFunctions.has(id(n))) {
         if (op(parents.get(n)!) === 'Pipe') return reject(n);
@@ -417,13 +414,10 @@ export function planFormulas(
         const steps = operands(body);
         for (const step of steps.slice(0, -1)) {
           if (op(step) !== 'Declare') return reject(step);
-          const [name, options] = operands(step);
-          if (!symbol(name) || id(name) < 0 || bindings[id(name)].mutable)
-            return reject(step);
-          const pairs = operands(options);
-          if (pairs.length !== 1 || symbol(operands(pairs[0])[0]) !== 'value')
-            return reject(step);
-          local.set(id(name), lower(operands(pairs[0])[1], local, depth + 1));
+          const [name] = operands(step);
+          if (!symbol(name) || !immutable(name)) return reject(step);
+          const init = simpleInitializer(step) ?? reject(step);
+          local.set(id(name), lower(init, local, depth + 1));
         }
         return lower(steps.at(-1)!, local, depth + 1);
       }
@@ -471,8 +465,7 @@ export function planFormulas(
     // substitutions permute the same variables. A missing rule would
     // leave a symbolic answer, which cannot cross this boundary.
     const parameters = slots.map((i) => names[variables.indexOf(i)]);
-    if (x.freeVariables.some((v) => !parameters.includes(v))) return reject(n);
-    const code = scalarCode(x, vars);
+    const code = closedScalarCode(x, vars, parameters);
     if (!code || code.preambleOnce) return reject(n);
     const inputs = parameters.map((v) => vars[v]);
     const body = '(' + inputs.join(',') + ')=>(' + code.code + ')';
@@ -512,8 +505,7 @@ export function planFormulas(
   }
   for (const n of statements) {
     const [name] = operands(n);
-    if (operator(n) !== 'Declare' || id(name) < 0 || bindings[id(name)].mutable)
-      continue;
+    if (operator(n) !== 'Declare' || !immutable(name)) continue;
     const init = initializer(n);
     if (init === undefined) continue;
     if (numericData(init)) {
@@ -544,30 +536,8 @@ export function planFormulas(
   const consumed = new Set<Node>();
   for (const [n, [target]] of replacements) {
     if (partialSubstitutions.has(n)) continue;
-    // Rules are lazy. Eagerly sampling their right sides is sound only
-    // for passive reads. A parameter projection is checked once at the
-    // kernel boundary because the parameter can be untyped.
-    for (const rhs of replacements.get(n)!.slice(1)) {
-      if (machineValue(rhs) !== null) continue;
-      const [base, index] = operands(rhs);
-      const value =
-        op(rhs) === 'At' &&
-        operands(rhs).length === 2 &&
-        Number.isSafeInteger(machineValue(index))
-          ? base
-          : rhs;
-      const binding = bindings[id(value)];
-      if (binding?.kind === 'program' && !realValues.has(id(value)))
-        reject(rhs);
-      if (
-        !symbol(value) ||
-        !binding ||
-        binding.kind === 'library' ||
-        binding.kind === 'unresolved' ||
-        binding.mutable
-      )
-        reject(rhs);
-    }
+    for (const rhs of replacements.get(n)!.slice(1))
+      if (!facts.passiveRule(rhs)) reject(rhs);
     consumed.add(target);
     const slots = signatures.get(n)!;
     // Dynamic indexing selects a scalar or subtable at run time.
@@ -603,10 +573,10 @@ export function planFormulas(
         if (k < 0) continue;
         owner = fn;
         position = k;
-        for (const [use, binding] of refs) {
+        for (const use of facts.matched(i)) {
           if (
-            binding !== i ||
-            (operator(parents.get(use)!) === 'DefineFunction' && !operator(use))
+            operator(parents.get(use)!) === 'DefineFunction' &&
+            !operator(use)
           )
             continue;
           const arg = operands(use)[position];
@@ -621,11 +591,9 @@ export function planFormulas(
           consumed.add(arg);
         }
       }
-      if (!owner || position < 0 || bindings[id(target)].mutable)
-        reject(target);
-      for (const [use, i] of refs)
-        if (i === id(target) && use !== target && parents.get(use) !== owner)
-          reject(use);
+      if (!owner || position < 0 || !immutable(target)) reject(target);
+      for (const use of facts.matched(id(target)))
+        if (use !== target && parents.get(use) !== owner) reject(use);
     }
   }
   // Keep symbolic handles private. Besides substitutions, allow closed

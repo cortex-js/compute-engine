@@ -20,7 +20,10 @@ import type { HostPlan } from './machine-host.js';
 import { numericalSlice } from './machine-slices.js';
 import { serviceSelection } from './machine-services.js';
 import { machineRandom } from './machine-random.js';
-import { prepareMachineSolver } from './machine-solver.js';
+import {
+  prepareSolverCall,
+  type prepareMachineSolver,
+} from './machine-solver.js';
 import { machineRuntime } from './machine-runtime.js';
 
 import { lowerPattern, UnsupportedProgram } from './machine-patterns.js';
@@ -452,53 +455,12 @@ export function lowerMachineProgram(
     switch (head) {
       case 'FindRoot':
       case 'FindFit': {
-        if (host || key(node, head) !== head) return fail(node);
-        const fit = head === 'FindFit';
-        if (args.length !== (fit ? 4 : 2)) return fail(node);
-        const model = fit ? b : a;
-        const specs = fit ? c : b;
-        if (operator(specs) !== 'List' || (fit && operator(args[3]) !== 'List'))
-          return fail(node);
-        const variables = fit ? operands(args[3]).map(id) : [];
-        const starts: number[] = [];
-        const parameters = operands(specs).map((spec) => {
-          if (symbol(spec)) {
-            starts.push(1);
-            return id(spec);
-          }
-          const [name, start] = operands(spec);
-          if (operator(spec) !== 'Tuple' || operands(spec).length !== 2)
-            return fail(spec);
-          const x = machineValue(start);
-          if (x === null || !Number.isFinite(x)) return fail(start);
-          starts.push(x);
-          return id(name);
-        });
-        if (!parameters.length) return fail(specs);
-        const models =
-          !fit && operator(model) === 'List' ? operands(model) : [model];
-        if (!models.length) return fail(model);
-        // A free scalar is sampled once at the call. The residual and its
-        // Jacobian see the same inputs on every solver iteration.
-        const captures = new Map<string, Node>();
-        function collect(n: Node) {
-          const name = symbol(n);
-          if (name && !variables.includes(name) && !parameters.includes(name)) {
-            if (typeof key(n, name) !== 'number') fail(n);
-            captures.set(name, n);
-          }
-          const op = operator(n);
-          if (op && key(n, op) !== op) fail(n);
-          operands(n).forEach(collect);
-        }
-        models.forEach(collect);
-        const solver = prepareMachineSolver(
+        if (host) return fail(node);
+        const { solver, starts, captures } = prepareSolverCall(
           engine(),
-          models,
-          parameters,
-          variables,
+          node,
           head,
-          [...captures.keys()]
+          plan.kernels
         );
         const index = solvers.push(solver) - 1;
         return (
@@ -507,9 +469,9 @@ export function lowerMachineProgram(
           '](' +
           JSON.stringify(starts) +
           ',' +
-          (fit ? read(a) : 'undefined') +
+          (head === 'FindFit' ? read(a) : 'undefined') +
           ',[' +
-          [...captures.values()].map(read).join(',') +
+          captures.map(read).join(',') +
           '])'
         );
       }

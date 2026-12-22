@@ -12,11 +12,73 @@ import {
   operands,
   symbol,
 } from '../math-json/utils.js';
-import { scalarCode } from './machine-math.js';
+import { finiteLiteral, type KernelFacts } from './machine-kernels.js';
+import { closedScalarCode } from './machine-math.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
 const unary = new Set(['Negate', 'Exp', 'Log', 'Sqrt', 'Sin', 'Cos']);
 const binary = new Set(['Subtract', 'Divide', 'Power']);
+
+// Resolve only selected calls. Data and captures are evaluated in the
+// enclosing scope, outside the model that the solver samples repeatedly.
+export function prepareSolverCall(
+  ce: ComputeEngine,
+  node: Node,
+  head: 'FindRoot' | 'FindFit',
+  facts: KernelFacts
+) {
+  const fail = (n: Node): never => {
+    throw new UnsupportedProgram(n);
+  };
+  const id = (n: Node) => symbol(n) || fail(n);
+  const args = operands(node);
+  const [a, b, c] = args;
+  if (facts.op(node) !== head) return fail(node);
+  const fit = head === 'FindFit';
+  if (args.length !== (fit ? 4 : 2)) return fail(node);
+  const model = fit ? b : a;
+  const specs = fit ? c : b;
+  if (operator(specs) !== 'List' || (fit && operator(args[3]) !== 'List'))
+    return fail(node);
+  const variables = fit ? operands(args[3]).map(id) : [];
+  const starts: number[] = [];
+  const parameters = operands(specs).map((spec) => {
+    if (symbol(spec)) {
+      starts.push(1);
+      return id(spec);
+    }
+    const [name, start] = operands(spec);
+    if (operator(spec) !== 'Tuple' || operands(spec).length !== 2)
+      return fail(spec);
+    const x = finiteLiteral(start) ?? fail(start);
+    starts.push(x);
+    return id(name);
+  });
+  if (!parameters.length) return fail(specs);
+  const models = !fit && operator(model) === 'List' ? operands(model) : [model];
+  if (!models.length) return fail(model);
+  // A free scalar is sampled once at the call. The residual and its
+  // Jacobian see the same inputs on every solver iteration.
+  const captures = new Map<string, Node>();
+  function collect(n: Node) {
+    const name = symbol(n);
+    if (name && !variables.includes(name) && !parameters.includes(name)) {
+      if (typeof facts.key(n, name) !== 'number') fail(n);
+      if (facts.collection(n))
+        throw new UnsupportedProgram(n, 'Expected a scalar solver capture.');
+      captures.set(name, n);
+    }
+    const op = operator(n);
+    if (op && facts.op(n) !== op) fail(n);
+    operands(n).forEach(collect);
+  }
+  models.forEach(collect);
+
+  const solver = prepareMachineSolver(ce, models, parameters, variables, head, [
+    ...captures.keys(),
+  ]);
+  return { solver, starts, captures: [...captures.values()] };
+}
 
 /** A solver owns its parameter and variable bindings. Compile the residual
  * and each analytic Jacobian column once. Only generated slot names enter
@@ -51,9 +113,8 @@ export function prepareMachineSolver(
     const head = operator(n);
     const args = operands(n);
     if (!head) {
-      const literal = machineValue(n);
-      if (literal !== null && Number.isFinite(literal))
-        return ce.number(literal);
+      const literal = finiteLiteral(n);
+      if (literal !== undefined) return ce.number(literal);
       const slot = slots[names.indexOf(symbol(n) ?? '')];
       return slot ? ce.symbol(slot) : reject(n);
     }
@@ -73,9 +134,7 @@ export function prepareMachineSolver(
   }
 
   function kernel(expr: Expression, n: Node) {
-    if (!expr.isValid || expr.freeVariables.some((v) => !slots.includes(v)))
-      return reject(n);
-    const printed = scalarCode(expr, vars) ?? reject(n);
+    const printed = closedScalarCode(expr, vars) ?? reject(n);
     return twoStageRunner(
       sys,
       printed.preambleOnce,
