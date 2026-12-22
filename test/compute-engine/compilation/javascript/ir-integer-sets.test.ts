@@ -8,9 +8,8 @@
  * - `Element(x, S)` and `NotElement(x, S)` of an integer `x`, `Length(S)`,
  *   `ListFrom(S)` and `Union` read such a set; a write of a local replaces
  *   it with another.
- * - `ListFrom(S)` compiles only where the interpreter lists the set in
- *   ascending order: a `Set`, and a `Union` of `Set`s of at most 100
- *   operands in all (CE-3975).
+ * - `ListFrom(S)` gives the elements in ascending order, as the
+ *   interpreter does.
  * - Every other read of a set local declines, and so does a set of other
  *   than integers, a needle that is not an integer, a declared set type and
  *   every other set operator.
@@ -238,14 +237,12 @@ while m > 0 {
       } as never) as CompilationResult<'javascript'>;
       expect(tree(r.run!({ k } as never))).toEqual(want);
     }
-    // The compiled list is ascending. The interpreter's is not (CE-3977):
-    // with its fix this case compares the two, as the others do.
-    const listed = compile(
-      expression('listFrom(set(k, k + 2, k + 1))', K).expr,
-      { mode: 'bigint', fallback: false } as never
-    ) as CompilationResult<'javascript'>;
-    expect(tree(listed.run!({ k } as never))).toEqual(
-      [k, k + 1n, k + 2n].map(String)
+    agrees('listFrom(set(k, k + 2, k + 1))', K, [{ k }], ['bigint']);
+    agrees(
+      'let s = set(k + 2)\ns = union(s, set(k + 1, k))\nlistFrom(s)',
+      K,
+      [{ k }],
+      ['bigint']
     );
   });
 });
@@ -265,6 +262,24 @@ describe('Set, Union, Element, NotElement, Length and ListFrom', () => {
     agrees('k in set(1, 4, 9)', K, [{ k: 4 }, { k: 5 }]);
     agrees('k not in union(set(1), set(4, 9))', K, [{ k: 4 }, { k: 5 }]);
     agrees('k in set()', K, [{ k: 0 }]);
+  });
+
+  test('ListFrom of a local, and of a union of more than 100 elements', () => {
+    agrees('let s = set(3, 1)\nlistFrom(s)');
+    agrees('let s = set(3, 1)\ns = union(s, set(k))\nlistFrom(s)', K, [
+      { k: 2 },
+      { k: 3 },
+    ]);
+    const many = (from: number) =>
+      Array.from({ length: 51 }, (_, i) => from + i).join(', ');
+    agrees(`listFrom(union(set(${many(60)}), set(${many(1)})))`);
+    agrees(`do {
+  let s = set()
+  for m in 1..120 {
+    s = union(s, set(121 - m))
+  }
+  listFrom(s)
+}`);
   });
 });
 
@@ -291,20 +306,6 @@ describe('what declines', () => {
     expect(declines('let s = set(1, 2)\ns')).toMatch(
       /the operator `Set` is not supported by the compiler/
     );
-  });
-
-  test('ListFrom of a set that the interpreter may hold as a Union', () => {
-    const message =
-      /`ListFrom` of a set that is not a `Set` or a `Union` of `Set`s of at most 100 elements in all/;
-    expect(
-      declines('let s = set(3, 1)\ns = union(s, set(k))\nlistFrom(s)', K)
-    ).toMatch(message);
-    expect(declines('let s = set(3, 1)\nlistFrom(s)')).toMatch(message);
-    const many = (from: number) =>
-      Array.from({ length: 51 }, (_, i) => from + i).join(', ');
-    expect(
-      declines(`listFrom(union(set(${many(60)}), set(${many(1)})))`)
-    ).toMatch(message);
   });
 
   test('a declared set type and the other set operators', () => {

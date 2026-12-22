@@ -5336,9 +5336,9 @@ function lowerOnce(
    *  `Set(a, b, …)` of integers, `Union` of such sets, and a local that
    *  holds one. Only `Union`, `Element`, `NotElement`, `Length`, `ListFrom`
    *  and a write of a local (`integerSetUses()`) read it: an operator that
-   *  reads a list would read a set as one. Only `ListFrom` reads the order,
-   *  and only of a set that the interpreter lists in that order
-   *  (`listedAscending()`). Another set declines. */
+   *  reads a list would read a set as one. Only `ListFrom` reads the order:
+   *  the interpreter evaluates each of these sets to a `Set`, which lists
+   *  its elements in ascending order. Another set declines. */
   const integerSet = (x: Expression): V => {
     if (isSymbol(x)) {
       const k = lookup(x.symbol);
@@ -5407,27 +5407,9 @@ function lowerOnce(
     return x.operator !== name && x.ops.every((v) => integerSetUses(v, name));
   };
 
-  /** The interpreter lists the set of integers `x` in ascending order: a
-   *  `Set`, or a `Union` of `Set`s of at most 100 operands in all, which
-   *  the interpreter evaluates to a `Set`. It holds a larger `Union` as
-   *  written and lists its elements in the order of its operands, and a
-   *  local that a loop writes can be one. */
-  const listedAscending = (x: Expression): boolean =>
-    isFunction(x, 'Set') ||
-    (isFunction(x, 'Union') &&
-      x.ops.every((y) => isFunction(y, 'Set') && isLibrary(y)) &&
-      x.ops.reduce((n, y) => n + (isFunction(y) ? y.nops : 0), 0) <= 100);
-
   const listFromCall = (e: Fn): V | undefined => {
     const xs = e.ops[0];
-    if (e.nops === 1 && isIntegerSet(xs)) {
-      if (!listedAscending(xs))
-        decline(
-          e,
-          '`ListFrom` of a set that is not a `Set` or a `Union` of `Set`s of at most 100 elements in all (the interpreter lists a larger `Union` in the order of its operands)'
-        );
-      return integerSet(xs);
-    }
+    if (e.nops === 1 && isIntegerSet(xs)) return integerSet(xs);
     if (
       javascript &&
       e.nops === 1 &&

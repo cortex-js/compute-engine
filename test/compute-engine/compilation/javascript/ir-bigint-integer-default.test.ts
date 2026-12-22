@@ -247,6 +247,11 @@ describe('bigint mode: integer is the type of a value of no declared type', () =
       '["31","3"]',
     ],
     ['fact(n) = 1 if n <= 1 else n * fact(n - 1)\nfact(30)', '"265252859812191058636308480000000"'],
+    // Of a list result: a list of integers, also with a block local.
+    [
+      'quicksort(xs: list<integer>) = xs if length(xs) <= 1 else do {\n  let pivot = first(xs)\n  let others = rest(xs)\n  [\n    ...quicksort(listFrom(filter(others, x => x < pivot))),\n    pivot,\n    ...quicksort(listFrom(filter(others, x => x >= pivot))),\n  ]\n}\nquicksort([3, 1, 4, 1, 5, 9, 2, 6])',
+      '["1","1","2","3","4","5","6","9"]',
+    ],
     // A parameter of no declared type takes the shape of its argument.
     ['total(L) = sum(L)\ntotal([1, 2, 3])', '"6"'],
     ['h(x) = x * 2\n(h(3), h([1, 2]))', '["6",["2","4"]]'],
@@ -301,6 +306,18 @@ describe('bigint mode: integer is the type of a value of no declared type', () =
     expect(
       programDeclines('half(n) = 0 if n == 0 else half(n - 1) + 1/2\nhalf(4)')
     ).toMatch(/not an integer/);
+    const reversed = (type: string, last: string) =>
+      `r(xs: ${type}) = xs if length(xs) <= 1 else do {\n  let p = first(xs)\n  [...r(rest(xs)), ${last}]\n}\nr([3, 1, 4])`;
+    expect(programDeclines(reversed('list<integer>', '1.5'))).toMatch(
+      /not an integer/
+    );
+    expect(programDeclines(reversed('list<number>', 'p'))).toMatch(
+      /a real value/
+    );
+    // A quotient that is not an integer throws, as everywhere in the mode.
+    expect(program(reversed('list<integer>', 'p / 2')).got).toMatch(
+      /RangeError/
+    );
   });
 
   test('other modes keep a real input', () => {

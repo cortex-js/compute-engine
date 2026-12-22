@@ -22,6 +22,7 @@ import {
 } from '../../common/type/primitive.js';
 import type { Type } from '../../common/type/types.js';
 import { flatten } from '../boxed-expression/flatten.js';
+import { exactArithmeticRange } from './range-closed-form.js';
 import {
   isCharacter,
   isFunction,
@@ -31,7 +32,7 @@ import {
   isUnorderedSet,
   sym,
 } from '../boxed-expression/type-guards.js';
-import { sortSetElements } from '../boxed-expression/order.js';
+import { setElementOrder, sortSetElements } from '../boxed-expression/order.js';
 import { checkArity, validateArguments } from '../boxed-expression/validate.js';
 import { asBigint } from '../boxed-expression/numerics.js';
 import {
@@ -2034,9 +2035,9 @@ export const SETS_LIBRARY: SymbolDefinitions = {
     },
     evaluate: union,
 
-    // These handlers will get called if we have a lazy collection,
-    // that is a union of collections with more than MAX_SIZE_EAGER_COLLECTION
-    // elements. Otherwise, when we evaluated the union, we got a set literal.
+    // These handlers are called for a union that is held: one with more than
+    // MAX_SIZE_EAGER_COLLECTION elements that has an operand other than a set
+    // literal. Any other finite union is evaluated to a set literal.
     collection: {
       isEnumerable: enumerableFromAllSources,
       // Kleene OR over the members: any `true` → `true`, all `false` →
@@ -2283,7 +2284,7 @@ function union(
   // `collection` subsumes the `set` case (a set is a collection) and leaves
   // such an operand unwrapped, so the finiteness gate below keeps the whole
   // `Union` symbolic until the value arrives.
-  const xs = ops.map((op) =>
+  let xs = ops.map((op) =>
     op.isCollection || op.type.matches('collection<any>')
       ? op
       : ce.function('Set', [op])
@@ -2297,11 +2298,45 @@ function union(
   if (!xs.every((op) => isWalkableFiniteCollection(op)))
     return ce._fn('Union', xs);
 
-  // A count that is not a safe integer (a `bigint`) is far above the limit.
-  if (xs.some((op) => typeof op.count === 'bigint')) return ce._fn('Union', xs);
-  const totalSize = xs.reduce((acc, op) => acc + (smallCount(op) ?? 0), 0);
-  if (totalSize > MAX_SIZE_EAGER_COLLECTION) return ce._fn('Union', xs);
+  // The value of a local can be a held union. Its operands are taken instead:
+  // a loop that adds an element to a local (`s = union(s, set(m))`) would
+  // otherwise nest one union in another at each step, and the time to walk
+  // or count them grows with a power of the depth.
+  // An empty operand (the symbol `EmptySet`) adds nothing.
+  xs = xs
+    .flatMap((op) => (isFunction(op, 'Union') ? op.ops : [op]))
+    .filter((op) => op.isEmptyCollection !== true);
 
+  // The elements of a set literal are already in memory, so a union of set
+  // literals is a set literal at any size. A union with another operand (a
+  // range, a list) and more than `MAX_SIZE_EAGER_COLLECTION` elements is held,
+  // with its set literals joined into one. A count that is not a safe integer
+  // (a `bigint`) is far above the limit.
+  const literals = xs.filter((op) => isFunction(op, 'Set'));
+  if (
+    literals.length < xs.length &&
+    (xs.some((op) => typeof op.count === 'bigint') ||
+      xs.reduce((acc, op) => acc + (smallCount(op) ?? 0), 0) >
+        MAX_SIZE_EAGER_COLLECTION)
+  ) {
+    if (literals.length < 2) return ce._fn('Union', xs);
+    const joined = literalSet(ce, distinctElements(literals));
+    const at = xs.indexOf(literals[0]);
+    return ce._fn(
+      'Union',
+      xs.flatMap((op, i) =>
+        i === at ? [joined] : isFunction(op, 'Set') ? [] : [op]
+      )
+    );
+  }
+
+  const elements = distinctElements(xs);
+  if (elements.length === 0) return ce.symbol('EmptySet');
+  return literalSet(ce, elements);
+}
+
+/** The elements of the finite collections `xs`, each one once. */
+function distinctElements(xs: ReadonlyArray<Expression>): Expression[] {
   // Keep only unique elements (`isSameValue()`). Two `isSame` elements
   // always have the same hash, so an element is compared only with the
   // elements already kept that have its hash. Two elements with a known
@@ -2325,9 +2360,7 @@ function union(
       elements.push(elem);
     }
   }
-
-  if (elements.length === 0) return ce.symbol('EmptySet');
-  return literalSet(ce, elements);
+  return elements;
 }
 
 /**
@@ -3110,10 +3143,75 @@ function primesSubsetOf(
   return shapeIncludedIn(PRIMES_SHAPE, target);
 }
 
+/**
+ * The walk of the finite collection `op` when it gives its elements one at a
+ * time in the canonical order of the elements of a set (`sortSetElements`):
+ * a set literal, a union, and a range of integers, which is walked from its
+ * least element. `undefined` for any other collection. A range with a step
+ * that is not an integer is one: the canonical order does not put every
+ * number in ascending order.
+ */
+function orderedWalk(op: Expression): Iterable<Expression> | undefined {
+  if (isFunction(op, 'Set') || isFunction(op, 'Union')) return op.each();
+  if (!isFunction(op, 'Range') || op.nops < 2) return undefined;
+  if (!op.ops.every((x) => isNumber(x) && x.isInteger)) return undefined;
+  const descends =
+    op.nops === 3 ? op.op3.isNegative : op.op2.isLess(op.op1) === true;
+  if (!descends) return op.each();
+  // The same elements from the last one to the first. The elements of a range
+  // with a float operand are rounded above 2^53, so it is not reversed.
+  const range = exactArithmeticRange(op, false);
+  if (range === undefined) return undefined;
+  if (range.n === 0n) return [];
+  const ce = op.engine;
+  const [start, step] = [range.a[0], range.d[0]];
+  const last = start + (range.n - 1n) * step;
+  return ce
+    ._fn('Range', [ce.number(last), ce.number(start), ce.number(-step)])
+    .each();
+}
+
+/** The walk of a held union. The elements of a finite union are in the
+ *  canonical order, as those of a set literal: the ordered walks of its
+ *  operands are merged. An operand with no `orderedWalk()` (a list, a `Map`)
+ *  is read whole and sorted before the first element is given. */
 function* unionIterator(
   col: Expression
 ): Generator<Expression, undefined, any> {
   if (!isFunction(col)) return;
+  if (col.ops.every(isWalkableFiniteCollection)) {
+    const walks = col.ops.map((op, i) => {
+      const elements = (orderedWalk(op) ?? sortSetElements([...op.each()]))[
+        Symbol.iterator
+      ]();
+      const next = (): Expression | undefined => {
+        const { value, done } = elements.next();
+        return done ? undefined : value;
+      };
+      const isNew = firstOccurrence(op);
+      const earlier = col.ops.slice(0, i);
+      // As below: an element of an earlier operand is not yielded again. The
+      // test is made when the element is the least one, not in `next()`: an
+      // operand whose elements are all in an earlier one (`1..n` and `2..n`)
+      // would be read whole before the first element is given.
+      const isYielded = (elem: Expression): boolean =>
+        (!isMergeable(elem) || earlier.every((e) => !e.contains(elem))) &&
+        isNew(elem);
+      return { next, isYielded, head: next() };
+    });
+    for (;;) {
+      let first: (typeof walks)[number] | undefined;
+      for (const walk of walks)
+        if (
+          walk.head !== undefined &&
+          (first === undefined || setElementOrder(walk.head, first.head!) < 0)
+        )
+          first = walk;
+      if (first === undefined) return;
+      if (first.isYielded(first.head!)) yield first.head!;
+      first.head = first.next();
+    }
+  }
   const seen: Expression[] = [];
   for (const op of col.ops) {
     // A list operand can hold an element more than one time: it is yielded
@@ -3185,11 +3283,17 @@ function* intersectionIterator(
   }
   const others = expr.ops.filter((op) => op !== walked);
   const isNew = firstOccurrence(walked);
-  for (const elem of walked.each()) {
+  const ordered = orderedWalk(walked);
+  const kept: Expression[] = [];
+  for (const elem of ordered ?? walked.each()) {
     const keep = inEveryOperand(others, elem);
     if (keep === undefined) return;
-    if (keep && isNew(elem)) yield elem;
+    if (!keep || !isNew(elem)) continue;
+    if (ordered) yield elem;
+    else kept.push(elem);
   }
+  // The other walks are not in the canonical order.
+  yield* sortSetElements(kept);
 }
 
 function* symmetricDifferenceIterator(

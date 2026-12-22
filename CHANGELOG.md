@@ -1,5 +1,41 @@
 ## [Unreleased]
 
+### New Features
+
+- **JavaScript compiles `listFrom` of a set of integers held in a local**, in
+  the default mode and in the `bigint` mode, and of a `union` of `set(…)`
+  operands of any size.
+
+- **In the `bigint` mode, a recursive function whose list result has no declared
+  type gives a list of integers**, as one with a scalar result gives an integer.
+  A quicksort of `xs: list<integer>` compiles with no declared result; it
+  declined with "a real value".
+
+### Behavior Changes
+
+- **A union of sets whose elements are stored is a `Set` at any size.** Above
+  100 elements in all it stayed a `Union`. A union of more than 100 elements
+  with a range or a list still does, and its value is now flat, with its `Set`
+  operands joined and its empty operands left out:
+  `union(union(1..150, set(200)), set(3))` is `Union(1..150, Set(3, 200))`.
+
+### Bug Fixes
+
+- **A union of more than 100 elements lists its elements in the canonical
+  order**, as a smaller one does (CE-3975).
+  `listFrom(union(setFrom(51..101), setFrom(1..50)))` gives `[1, 2, …, 101]`; it
+  gave `[51, …, 101, 1, …, 50]`. A `for` loop over such a union, and an
+  `intersection` that walks a list of more than 100 elements, have the same
+  order.
+
+- **A set lists integers above 2^53 in ascending order** when two of them are
+  one machine number (CE-3977). `listFrom(set(2^60, 2^60 + 2, 2^60 + 1))` listed
+  `2^60 + 2` first.
+
+- **A set that a loop builds one element at a time no longer takes a time that
+  explodes above 100 elements.** `s = union(s, set(m))` under `for m in 1..250`
+  did not end in 20 seconds; it now takes less than one.
+
 ## 0.231.2 _2026-12-21_
 
 ### New Features
