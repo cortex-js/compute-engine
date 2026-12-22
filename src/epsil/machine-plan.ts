@@ -208,7 +208,8 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
       operands(raw).every((a) => symbol(a) || machineValue(a) !== null)
     )
       sites.chains.set(raw, {
-        reverse: node.operator === 'Greater' || node.operator === 'GreaterEqual',
+        reverse:
+          node.operator === 'Greater' || node.operator === 'GreaterEqual',
         broadcast: true,
         eager: true,
       });
@@ -1308,7 +1309,13 @@ export function verifyMachinePlan(
     return id;
   }
   const facts = machineFacts(resolution, parents, references);
-  const kernels = kernelFacts(facts, bindings, key, declarations, sites.checked);
+  const kernels = kernelFacts(
+    facts,
+    bindings,
+    key,
+    declarations,
+    sites.checked
+  );
   if (sites.chainScalars.size)
     verifyRanks(kernels, layouts, {
       scalars: sites.chainScalars,

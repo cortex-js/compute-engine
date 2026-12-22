@@ -1417,12 +1417,20 @@ export function requestComputedNames(
     if (node.operator === 'Function') return node;
     // EvaluateAt reads a stored formula before its surrounding operator
     // shields the coefficients. Its point stays in the mathematical scope.
-    if ((head === 'D' || head === 'Limit' || head === 'Series') &&
-        isFunction(node, 'EvaluateAt') && isLibraryOperator(node) &&
-        isSymbol(node.op1) && !bound.has(node.op1.symbol)) {
+    if (
+      (head === 'D' || head === 'Limit' || head === 'Series') &&
+      isFunction(node, 'EvaluateAt') &&
+      isLibraryOperator(node) &&
+      isSymbol(node.op1) &&
+      !bound.has(node.op1.symbol)
+    ) {
       const def = ce.lookupDefinition(node.op1.symbol);
-      if (def && 'value' in def && !def.value.isConstant &&
-          !def.value.type.matches('function'))
+      if (
+        def &&
+        'value' in def &&
+        !def.value.isConstant &&
+        !def.value.type.matches('function')
+      )
         return rebuild(node, [
           ce.function('Evaluate', [node.op1], { form: 'raw' }),
           ...node.ops.slice(1),

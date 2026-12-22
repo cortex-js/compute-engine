@@ -1630,7 +1630,10 @@ function hasNoSuddenDrop(
     Math.max(...errors.slice(Math.max(0, from), to).map(Math.abs));
   // A second scale can take the function away from an apparent limit.
   // The last samples must still support the estimate.
-  if (largest(errors.length - 24, errors.length) > 1e-4 * Math.max(1, Math.abs(value)))
+  if (
+    largest(errors.length - 24, errors.length) >
+    1e-4 * Math.max(1, Math.abs(value))
+  )
     return false;
   for (let i = PER_FACTOR; i < errors.length; i++) {
     const change = Math.abs(errors[i] - errors[i - 1]);
@@ -1638,9 +1641,16 @@ function hasNoSuddenDrop(
     // A pole away from the target gives a narrow peak with opposite
     // signs on its two sides. Rounding loses a term without such a peak.
     const peak = largest(i - 3, i + 2);
-    if (i + PER_FACTOR < errors.length &&
-        errors[i - PER_FACTOR] * errors[i + PER_FACTOR] < 0 &&
-        peak > 3 * Math.max(Math.abs(errors[i - PER_FACTOR]), Math.abs(errors[i + PER_FACTOR])))
+    if (
+      i + PER_FACTOR < errors.length &&
+      errors[i - PER_FACTOR] * errors[i + PER_FACTOR] < 0 &&
+      peak >
+        3 *
+          Math.max(
+            Math.abs(errors[i - PER_FACTOR]),
+            Math.abs(errors[i + PER_FACTOR])
+          )
+    )
       continue;
     const before = largest(i - 3, i);
     const after = largest(i, i + 24);

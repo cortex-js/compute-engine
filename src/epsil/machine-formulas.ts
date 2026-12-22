@@ -650,14 +650,19 @@ export function planFormulas(
   // runtime value. Stop dependency propagation at its calls, including
   // when the result is stored or used in arithmetic.
   const consumers = new Set<number>();
-  const inputs = new Map<number, { fn: Node; calls: Node[]; position: number }>();
+  const inputs = new Map<
+    number,
+    { fn: Node; calls: Node[]; position: number }
+  >();
   for (const [n, [target]] of replacements) {
     if (partialSubstitutions.has(n) || !symbol(target)) continue;
     const index = id(target);
     if (bindings[index]?.form !== 'parameter') continue;
     if (!immutable(target)) reject(target);
     for (const [i, fn] of functions) {
-      const position = operands(fn).slice(1).findIndex((p) => id(p) === index);
+      const position = operands(fn)
+        .slice(1)
+        .findIndex((p) => id(p) === index);
       if (position < 0) continue;
       const def = facts.definition(i) ?? reject(target);
       const name = operands(def)[0];

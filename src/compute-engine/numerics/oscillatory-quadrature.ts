@@ -1495,7 +1495,13 @@ function oneSignIntegral(
     r = minimaIntegral(mirrored, -hi, reflected, deadline, budget);
   else {
     const half = (g: (x: number) => number) => {
-      const lobes = minimaIntegral(g, 0, g === f ? peaks : reflected, deadline, budget);
+      const lobes = minimaIntegral(
+        g,
+        0,
+        g === f ? peaks : reflected,
+        deadline,
+        budget
+      );
       if (lobes !== null) return lobes;
       const q = adaptiveQuadrature(g, 0, Number.POSITIVE_INFINITY, {
         singularEndpoints: true,
