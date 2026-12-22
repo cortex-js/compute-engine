@@ -122,6 +122,8 @@ import {
   isFunctionSymbolName,
   loneSymbolFormula,
   noteImplicitLiteral,
+  isWrittenOperand,
+  noteWrittenOperand,
   capturedNames,
   freeNamesIn,
   implicitLiteralRecord,
@@ -8456,6 +8458,21 @@ function limitOperandNamesFunction(ce: ComputeEngine, f: Expression): boolean {
   return f.type.matches('function');
 }
 
+/** The expression that a parenthesized operand holds. A sequence of one
+ * expression is that expression. */
+function withoutParentheses(f: Expression | undefined): Expression | undefined {
+  while (isFunction(f, 'Delimiter')) {
+    let inner: Expression | undefined = f.op1;
+    if (isFunction(inner, 'Sequence')) {
+      if (inner.nops !== 1) break;
+      inner = inner.op1;
+    }
+    if (inner === undefined) break;
+    f = inner;
+  }
+  return f;
+}
+
 /**
  * The function literal of the first operand of the implicit form of `Limit`
  * and `NLimit`: `Limit(expr, point)` and `Limit(expr, point, direction)`,
@@ -8512,17 +8529,7 @@ function canonicalImplicitLimitFunction(
     }
     return inBounds ? boundNamesLast(body, names, inBounds, isBound) : names;
   };
-  // A parenthesized operand is the expression it holds. A sequence of one
-  // expression is that expression.
-  while (isFunction(f, 'Delimiter')) {
-    let inner: Expression | undefined = f.op1;
-    if (isFunction(inner, 'Sequence')) {
-      if (inner.nops !== 1) break;
-      inner = inner.op1;
-    }
-    if (inner === undefined) break;
-    f = inner;
-  }
+  f = withoutParentheses(f);
   // The variable of the limit is a bound variable, also when the operand is
   // the literal `Function(body, x)` that the parser makes from
   // `\lim_{x \to a}`: `x(1+a)` in the body is a product.
@@ -8609,9 +8616,13 @@ function canonicalNumericalOperand(
   if (f !== undefined && !isFunction(f, 'Function') && hasQuotationRequests(f))
     return f;
   const inBounds = new Set(others.flatMap((op) => op.symbols));
+  f = withoutParentheses(f);
   const fn = canonicalImplicitLimitFunction(ce, f, false, inBounds);
   if (isFunction(f) && f.operator !== 'Function' && isFunction(fn, 'Function'))
     noteImplicitLiteral(fn, f, inBounds);
+  // A literal that is canonical already comes from a value or from a host.
+  else if (isFunction(f, 'Function') && !f.isCanonical && fn)
+    noteWrittenOperand(fn);
   return fn;
 }
 
@@ -8728,6 +8739,22 @@ function isNumericalOperator(node: Expression): boolean {
   );
 }
 
+/** Whether `value` is a function, or a list, a tuple or a dictionary that holds
+ * one. A function in an operation (the integrand of an `Integrate`) is a part of
+ * a formula and does not count. */
+function holdsFunction(value: Expression): boolean {
+  if (isDictionary(value))
+    return value.keys.some((key) => holdsFunction(value.get(key)!));
+  if (value.operator === 'Function' || value.type.matches('function'))
+    return true;
+  return (
+    isFunction(value) &&
+    (value.operator === 'List' || value.operator === 'Tuple') &&
+    !value._isLiteralData() &&
+    value.ops.some(holdsFunction)
+  );
+}
+
 /**
  * The two walks around the substitution of the parameters of a function in
  * `expr`, a value that leaves the call (`bindingKeyedSubs()`,
@@ -8742,6 +8769,14 @@ function isNumericalOperator(node: Expression): boolean {
  * substitution then gives `(v) => 2t^2` for the call `g(t^2)`, and renames an
  * index that would capture a name of the caller, as in every other operand. The
  * second walk (`close`) chooses the variable again: `(t) => 2t^2`.
+ *
+ * A formula that a call puts in the operand of a calculus operator is read in
+ * the variable of that operator (`docs/SCOPING-MODEL.md`, "The arguments of a
+ * call"). So a written variable is not renamed (`keepsVariable`): with
+ * `[NIntegrate(t => k*p, 0, 1) for k in 1..2]`, the call `g(t^2)` integrates
+ * `k*t^2` in `t`, and `close` binds the `t` of `t^2` to the written `t`. The
+ * free names of a function that the call gives are the names of the caller: the
+ * written variable is then renamed, as the parameter of an ordinary function is.
  */
 function openNumericalOperands(
   expr: Expression,
@@ -8753,6 +8788,47 @@ function openNumericalOperands(
   // The variables that nothing reads, with the names in the point or the bounds
   // that are not replaced.
   const placeholders = new Map<string, ReadonlySet<string>>();
+  // The operands with a written variable that the substitution must not rename,
+  // and their scopes, which a rebuilt literal keeps.
+  const writtenLiterals = new Set<Expression>();
+  const writtenScopes = new Set<Scope>();
+  const addWrittenLiterals = (node: Expression): void => {
+    for (const operator of ['NIntegrate', 'NLimit', 'ND'])
+      for (const app of node.getSubexpressions(operator)) {
+        if (!isFunction(app) || !isNumericalOperator(app)) continue;
+        const literal = app.op1;
+        if (!isFunction(literal, 'Function') || literal.nops !== 2) continue;
+        const variable = sym(literal.op2);
+        const scope = literal.op1.localScope;
+        if (variable === undefined || !scope) continue;
+        // `t => p` that a call gives to the parameter `h` of
+        // `NIntegrate(h, 0, b)` is an ordinary function.
+        if (!isWrittenOperand(literal)) continue;
+        // The body of several statements is not one formula.
+        if (liftIntegrand(literal) === literal) continue;
+        // The values of the parameters that this operand reads.
+        const names = new Set([
+          ...literal.unknowns,
+          ...literal.references,
+          ...literal.referencedFunctions,
+        ]);
+        const capturing = [...names]
+          .map((name) => valueOf(name, scopeOf(literal, name)?.bindings.get(name)))
+          .filter((value) => value !== undefined)
+          .filter((value) => value.unknowns.includes(variable));
+        if (
+          capturing.length === 0 ||
+          !capturing.every((v) => isFormulaValue(v) && !holdsFunction(v))
+        )
+          continue;
+        writtenLiterals.add(literal);
+        writtenScopes.add(scope);
+      }
+  };
+  const isWritten = (literal: Expression): boolean =>
+    isFunction(literal, 'Function') &&
+    literal.op1.localScope !== undefined &&
+    writtenScopes.has(literal.op1.localScope);
   // The scopes of the literals that the walk replaced, with their variables: a
   // scope inside still has them around it.
   const replaced = new Map<Scope, string>();
@@ -8777,6 +8853,7 @@ function openNumericalOperands(
       scope = scope.parent;
     return scope ?? undefined;
   };
+  addWrittenLiterals(expr);
 
   const openLiteral = (
     literal: Expression,
@@ -8831,6 +8908,8 @@ function openNumericalOperands(
     );
     if (opened && literal.op1.localScope && variable)
       replaced.set(literal.op1.localScope, variable);
+    // The operators inside are rebuilt with the literal.
+    if (opened) addWrittenLiterals(opened);
     return opened;
   };
 
@@ -8869,7 +8948,7 @@ function openNumericalOperands(
     binds,
     { setBuilders: true, capture: true }
   );
-  if (placeholders.size === 0) return undefined;
+  if (placeholders.size === 0 && writtenLiterals.size === 0) return undefined;
 
   const close = (substituted: Expression): Expression =>
     rewriteWithBinders(
@@ -8882,6 +8961,20 @@ function openNumericalOperands(
         if (!isFunction(app) || !isNumericalOperator(app)) return undefined;
         const [literal, ...bounds] = ops;
         if (!isFunction(literal, 'Function')) return undefined;
+        if (isWritten(literal) && !writtenLiterals.has(literal)) {
+          const operand = ce._inScope(
+            literal.op1.localScope?.parent ?? undefined,
+            () =>
+              canonicalFunctionLiteralArguments(
+                ce,
+                [liftIntegrand(literal), literal.op2],
+                { liftedBody: true }
+              )
+          );
+          if (operand === undefined) return undefined;
+          noteWrittenOperand(operand);
+          return ce._fn(app.operator, [operand, ...bounds]);
+        }
         const kept = placeholders.get(sym(literal.op2) ?? '');
         if (kept === undefined) return undefined;
         const body = liftIntegrand(literal);
@@ -8919,7 +9012,19 @@ function openNumericalOperands(
       undefined,
       { setBuilders: true, capture: true }
     );
-  return { opened, close };
+  return {
+    opened,
+    close,
+    // The scope of the body binds the variable too.
+    keepsVariable: (node) =>
+      isWritten(node) ||
+      (node.localScope !== undefined && writtenScopes.has(node.localScope)),
+    copied: (before, after) => {
+      if (!isWritten(before) || !isFunction(after, 'Function')) return;
+      writtenScopes.add(after.op1.localScope!);
+      noteWrittenOperand(after);
+    },
+  };
 }
 _setOpenNumericalOperands(openNumericalOperands);
 

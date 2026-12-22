@@ -1,4 +1,4 @@
-import type { Expression, FunctionInterface } from '../global-types.js';
+import type { Expression, FunctionInterface, Scope } from '../global-types.js';
 import {
   isLibraryOperator,
   shadowsLibraryNameInOperand,
@@ -711,7 +711,8 @@ const parameterFormulas = new WeakMap<
   Expression,
   {
     raw: readonly Expression[];
-    bind: (args: readonly Expression[]) => Expression;
+    /** `written` is the scope where the node is, when it is a copy. */
+    bind: (args: readonly Expression[], written?: Scope) => Expression;
     symbols: readonly Expression[];
   }
 >();
@@ -720,10 +721,32 @@ export function parameterFormula(call: Expression) {
   return parameterFormulas.get(call);
 }
 
+/**
+ * Give `copy`, a copy of the calculus node `call`, the formula of `call`
+ * (`parameterFormula()`), with the operands `raw` when names of the formula
+ * were replaced. Without it, a formula of the caller that is put in `copy`
+ * would not be read in the variable of the node.
+ */
+export function carryParameterFormula(
+  call: Expression,
+  copy: Expression,
+  raw?: readonly Expression[]
+): void {
+  const formula = parameterFormulas.get(call);
+  if (!formula || parameterFormulas.has(copy)) return;
+  parameterFormulas.set(copy, raw ? { ...formula, raw } : formula);
+}
+
+/** Mark `copy`, a copy of `node`, as a path to the read of a parameter when
+ * `node` is one. */
+export function carryParameterPath(node: Expression, copy: Expression): void {
+  if (parameterPaths.has(node)) parameterPaths.add(copy);
+}
+
 export function canonicalParameterFormula(
   head: string,
   raw: readonly Expression[],
-  bind: (args: readonly Expression[]) => Expression,
+  bind: (args: readonly Expression[], written?: Scope) => Expression,
   canonical: () => Expression
 ): Expression | undefined {
   if (

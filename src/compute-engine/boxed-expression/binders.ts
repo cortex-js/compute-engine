@@ -1126,6 +1126,14 @@ export function rewriteWithBinders(
     // Closing a value over a frame substitutes only active reads in
     // quotations. Structural rewrites still reach all syntax.
     capture?: boolean;
+    // Called with each function node that the walk copied, its copy, and the
+    // names shadowed at the node. It is not called for a node that
+    // `visitBinder` replaced.
+    copied?: (
+      node: Expression,
+      copy: Expression,
+      shadowed: ReadonlySet<string> | undefined
+    ) => void;
   }
 ): Expression {
   if (isSymbol(expr)) return visit(expr, shadowed);
@@ -1407,6 +1415,8 @@ export function rewriteWithBinders(
   if (expr !== result) {
     preserveConstruction(expr, result);
     if (isFunction(expr, 'Function')) carryImplicitLiteral(expr, result);
+    if (replacement === undefined || replacement === expr)
+      options?.copied?.(expr, result, shadowed);
   }
   if (memoKey !== undefined) {
     let byShadowing = memo.get(expr);

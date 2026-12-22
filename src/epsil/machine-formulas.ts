@@ -1,5 +1,8 @@
-import { formulaRecords } from './machine-formula-records.js';
-import { verifyPoints } from './machine-point.js';
+import {
+  formulaRecords,
+  type FormulaRecord,
+} from './machine-formula-records.js';
+import { verifyRanks, type PointLayouts } from './machine-point.js';
 import { initializer } from './machine-facts.js';
 import { ComputeEngine, type Expression, isNumber } from '../compute-engine.js';
 import {
@@ -39,7 +42,8 @@ export type Slice = number | { kernel: number } | Slice[];
 export function planFormulas(
   candidates: Node[],
   statements: Node[],
-  facts: KernelFacts
+  facts: KernelFacts,
+  layouts: PointLayouts
 ) {
   const slices = new Map<Node, Slice>();
   const replacements = new Map<Node, Node[]>();
@@ -47,6 +51,7 @@ export function planFormulas(
   const specialized = new Set<Node>();
   const integrals = planIntegrals(facts);
   const records = formulaRecords(facts);
+  const captures = new Map<Node, Node[]>();
   const prepared = new Map<Node, Map<string, Slice>>();
   const indexed = new Map<Node, IndexedRules>();
   const consumed = new Set<Node>();
@@ -58,6 +63,7 @@ export function planFormulas(
     integrals,
     indexed,
     prepared,
+    captures,
   };
   const { parents, references: refs, bindings, id, op, immutable } = facts;
   // A program can contain independent symbolic models. The binding IDs
@@ -383,6 +389,8 @@ export function planFormulas(
         d = differentiate(d, name)?.simplify() ?? reject(n);
       return d;
     }
+    if (head === 'Exp' && args.length === 1)
+      return ce.function('Exp', [scalar(read(a), a)]);
     if (head === 'Simplify' && args.length === 1) {
       const simplify = (x: Formula): Formula =>
         Array.isArray(x) ? mapFormula(x, simplify) : x.simplify();
@@ -516,16 +524,24 @@ export function planFormulas(
       reject(n);
     return apply(read(a), b ? read(b) : undefined);
   }
-  function emit(x: Formula, n: Node, slots = variables): Slice {
+  function emit(
+    x: Formula,
+    n: Node,
+    slots = variables,
+    coefficients: string[] = []
+  ): Slice {
     if (Array.isArray(x)) {
       if (tuples.has(x)) return reject(n);
-      return x.map((v) => emit(v, n, slots));
+      return x.map((v) => emit(v, n, slots, coefficients));
     }
     if (isNumber(x) && x.im === 0 && Number.isFinite(x.re)) return x.re;
     // Keep argument expressions in source order, even when successive
     // substitutions permute the same variables. A missing rule would
     // leave a symbolic answer, which cannot cross this boundary.
-    const parameters = slots.map((i) => names[variables.indexOf(i)]);
+    const parameters = [
+      ...coefficients,
+      ...slots.map((i) => names[variables.indexOf(i)]),
+    ];
     const code = closedScalarCode(x, vars, parameters);
     if (!code || code.preambleOnce) return reject(n);
     const inputs = parameters.map((v) => vars[v]);
@@ -539,7 +555,12 @@ export function planFormulas(
     return { kernel };
   }
   function depends(n: Node): boolean {
-    if (replacements.has(n) || consumers.has(id(n))) return false;
+    if (
+      replacements.has(n) ||
+      consumers.has(id(n)) ||
+      records.inputs.erased.has(n)
+    )
+      return false;
     return (
       variables.includes(id(n)) ||
       (values.has(id(n)) && !literal.has(id(n))) ||
@@ -612,6 +633,57 @@ export function planFormulas(
           ].includes(operator(n))))
     );
   }
+  const scalars = new Set<Node>();
+  const resultRanks = new Map<Node, number>();
+  const locals = new Map<
+    FormulaRecord,
+    ReturnType<typeof records.inputs.local>
+  >();
+  for (const [i, record] of records.roots)
+    if (bindings[i].kind === 'local')
+      locals.set(record, records.inputs.local(record.input));
+
+  function prepare(record: FormulaRecord) {
+    const env = new Map(values);
+    const local = locals.get(record);
+    const extra: string[] = [];
+    if (local) {
+      for (const [i, source] of local.aliases)
+        env.set(i, values.get(source) ?? reject(record.input));
+      for (const [i, n] of local.coefficients) {
+        const name = 'epsilCoefficient' + i;
+        if (!vars[name]) {
+          ce.declare(name, 'real');
+          vars[name] = 'epsilCaptured' + i;
+        }
+        env.set(i, ce.symbol(name));
+        extra.push(name);
+        scalars.add(n);
+      }
+      if (extra.length)
+        captures.set(record.call, [...local.coefficients.values()]);
+    }
+    const input = lower(record.input, env);
+    const bodyEnv = new Map(values);
+    bodyEnv.set(record.inputId, input);
+    columnNames.set(record.variablesId, record.variables);
+    const order = record.variables.map(id);
+    const layout = new Map<string, Slice>();
+    const members = new Map<string, Formula>();
+    for (const [key, body] of record.fields) {
+      const member = lower(body, bodyEnv);
+      members.set(key, member);
+      layout.set(key, emit(member, body, order, extra));
+    }
+    columnNames.delete(record.variablesId);
+    prepared.set(record.call, layout);
+    specialized.add(record.fn);
+    for (const [field, model] of records.fields) {
+      if (record !== model) continue;
+      const key = stringValue(operands(field)[1]) ?? reject(field);
+      fields.set(field, members.get(key) ?? reject(field));
+    }
+  }
   for (const n of statements) {
     const [name] = operands(n);
     if (operator(n) !== 'Declare' || !immutable(name)) continue;
@@ -619,25 +691,7 @@ export function planFormulas(
     if (init === undefined) continue;
     const record = records.roots.get(id(name));
     if (record) {
-      const env = new Map(values);
-      env.set(record.inputId, lower(record.input));
-      columnNames.set(record.variablesId, record.variables);
-      const order = record.variables.map(id);
-      const layout = new Map<string, Slice>();
-      const members = new Map<string, Formula>();
-      for (const [key, body] of record.fields) {
-        const member = lower(body, env);
-        members.set(key, member);
-        layout.set(key, emit(member, body, order));
-      }
-      columnNames.delete(record.variablesId);
-      prepared.set(init, layout);
-      specialized.add(record.fn);
-      for (const [field, model] of records.fields) {
-        if (record !== model) continue;
-        const key = stringValue(operands(field)[1]) ?? reject(field);
-        fields.set(field, members.get(key) ?? reject(field));
-      }
+      prepare(record);
       continue;
     }
     if (numericData(init)) {
@@ -649,6 +703,7 @@ export function planFormulas(
       slices.set(init, emit(x, init));
     }
   }
+  for (const record of locals.keys()) prepare(record);
   // All possible records reaching a wrapper must agree on the rank
   // consumed by the loop proof. Kernel identity and slot order may differ.
   const ranks = new Map<number, number>();
@@ -661,7 +716,7 @@ export function planFormulas(
       ranks.set(index, rank);
     }
   }
-  verifyPoints(records.points, ranks, facts);
+
   for (const [n, [target]] of replacements) {
     if (partialSubstitutions.has(n)) continue;
     for (const rhs of replacements.get(n)!.slice(1))
@@ -702,19 +757,46 @@ export function planFormulas(
           reject(use);
         if (records.projections.has(operands(arg)[0]) && op(arg) === 'Field')
           continue;
+        const source = records.inputs.formulas.get(arg);
         const value =
-          formulaRoot(arg) || variables.includes(id(arg))
-            ? lower(arg)
-            : symbol(arg) && !literal.has(id(arg))
-              ? values.get(id(arg))
-              : undefined;
+          source !== undefined
+            ? values.get(source)
+            : formulaRoot(arg) || variables.includes(id(arg))
+              ? lower(arg)
+              : symbol(arg) && !literal.has(id(arg))
+                ? values.get(id(arg))
+                : undefined;
         if (value === undefined) return reject(use);
         const order = indexed.get(n)?.orders.get(use) ?? slots ?? reject(use);
-        slices.set(arg, emit(value, arg, order));
+        const slice = emit(value, arg, order);
+        slices.set(arg, slice);
+        if (source !== undefined) {
+          if (!Array.isArray(slice)) resultRanks.set(use, 0);
+          else if (slice.length && slice.every((v) => !Array.isArray(v)))
+            resultRanks.set(use, 1);
+          else if (
+            slice.length &&
+            slice.every(
+              (v) =>
+                Array.isArray(v) &&
+                v.length &&
+                v.every((w) => !Array.isArray(w))
+            )
+          )
+            resultRanks.set(use, 2);
+        }
         consumed.add(arg);
       }
     }
   }
+  records.inputs.verify();
+  for (const n of records.inputs.erased) slices.set(n, 0);
+  verifyRanks(facts, layouts, {
+    points: records.points,
+    results: ranks,
+    scalars,
+    calls: resultRanks,
+  });
   // Keep symbolic handles private. Besides substitutions, allow closed
   // equalities, including through direct comparison procedures. The
   // operands must have identical normalized scalar kernels. An unequal
@@ -747,6 +829,13 @@ export function planFormulas(
     )
       continue;
     if (inside(n, (p) => specialized.has(p))) continue;
+    // FindRoot prepares its own closed residual. Its unknowns can have
+    // the same spelling as the free symbols of a separate model.
+    if (
+      bindings[i].kind === 'unresolved' &&
+      inside(n, (p) => op(p) === 'FindRoot')
+    )
+      continue;
     let p = parents.get(n);
     if (!p || operator(p) === 'Declare') continue;
     // Only the left side names a substitution variable. A formula on
@@ -776,6 +865,7 @@ export function planFormulas(
           'At',
           'Simplify',
           'Expand',
+          'Exp',
           'Dot',
           'Integrate',
         ].includes(String(op(p))))

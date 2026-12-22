@@ -63,6 +63,27 @@
   `sin(36)` or for complex cells, the determinant is computed from rounded cells
   as before.
 
+- **The index of a list comprehension does not capture a name of the formula
+  that a call gives to a parameter** (CE-4192, CE-4190). With
+  `function g(p) { [p for x in 1..3] }`, `g(x^2)` is now `[x^2,x^2,x^2]`; it was
+  `[1,4,9]`. With `function g(p) { [D(k*t*p, t) for k in 1..2] }`, `g(k*t)` is now
+  `[2k * t,4k * t]`; it was `[2t,8t]`. An index can also have the name of the
+  variable: with `[integrate(p, (t, 0, 1)) for t in 1..2]`, `g(k*t)` is now
+  `[1/2 * k,1/2 * k]`; it was `[k * t,k * t]`.
+
+- **A `limit` in a list, a `map` or a function that a function returns reads a
+  formula argument in its variable** (CE-4196). With
+  `function g(p) { [limit(p*j, j, 2) for k in 1..2] }`, `g(j)` is now `[4,4]`, the
+  value that the limit has outside a list; it was `[2j,2j]`.
+
+- **`nIntegrate`, `nLimit` and `nd` with a written variable read a formula
+  argument in that variable, also in a list, a `map` or a function that a
+  function returns** (CE-4052). With
+  `function g(p) { [nIntegrate(t => k*p, 0, 1) for k in 1..2] }`, `g(t^3)` is now
+  `[0.25,0.5]`, the values that the integral has outside a list; it was
+  `[NaN,NaN]`. With `t => D(k*p, t)`, the result is `[1,2]`; the call stayed
+  unevaluated.
+
 - **Numeric limits check for a later change in scale and for cancellation**
   (CE-4097, CE-4143, CE-4179). The limit of `x/(1e15+x) + 2x/(1e4+x)` at
   infinity is now `3` instead of `2.00000015`. When rounding erases a term and
