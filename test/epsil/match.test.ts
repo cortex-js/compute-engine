@@ -382,6 +382,42 @@ describe('EPSIL MATCH — execute (end-to-end)', () => {
     expect(run(source).value.toString()).toBe(expected);
   });
 
+  test.each([
+    ['{x: 1, y: 2} { {x: a, y: a} => a', '"no"'],
+    ['[1, 2] { [a, a] => a', '"no"'],
+    ['{x: 1, y: 2} { {x: a, y: b} if a == b => a', '"no"'],
+    ['{x: 2, y: 2} { {x: a, y: a} => a', '2'],
+    ['{x: 1, y: 2} { {x: a, y: a} if a > 0 => a', '"no"'],
+    // `match()` of a string or a dictionary does not read the captures.
+    ['{x: "s", y: "t"} { {x: a, y: a} => a', '"no"'],
+    ['{x: "s", y: "s"} { {x: a, y: a} => a', '"s"'],
+    ['{x: 1, y: "s"} { {x: a, y: a} => a', '"no"'],
+    ['{x: {k: 1}, y: {k: 2}} { {x: a, y: a} => 1', '"no"'],
+    ['{x: {k: 1}, y: {k: 1}} { {x: a, y: a} => 1', '1'],
+    // The name is repeated at another depth, or in a list or a tuple.
+    ['{x: 1, y: {z: 2}} { {x: a, y: {z: a}} => a', '"no"'],
+    ['[{x: 1}, 2] { [{x: a}, a] => a', '"no"'],
+    ['({x: 1}, 1) { ({x: a}, a) => a', '1'],
+    // The name of a rest.
+    ['{x: [1, 2], y: [1, 3]} { {x: [...r], y: [...r]} => [r]', '"no"'],
+    ['[{k: [2, 3]}, 2, 4] { [{k: [...r]}, ...r] => [r]', '"no"'],
+    ['[{k: [1/2, 3]}, 1/2, 3] { [{k: [...r]}, ...r] => [r]', '[1/2,3]'],
+    // An exact number whose structural form is a call.
+    ['{x: sqrt(2), y: sqrt(2)} { {x: a, y: a} => a', 'sqrt(2)'],
+    [
+      '[[{k: 1}, sqrt(2)], [{k: 1}, sqrt(2)]] { [[{k: _}, ...r], [{k: _}, ...r]] => [r]',
+      '[sqrt(2)]',
+    ],
+    [
+      '{x: [sqrt(2), {z: 1}], y: [sqrt(2)]} { {x: [...r, {z: 1}], y: [...r]} => [r]',
+      '[sqrt(2)]',
+    ],
+    // A product matches with the factor that the name already has.
+    ['{y: b, x: 3 * b * c} { {y: k, x: k * ...m} => [k, m]', '[b,3c]'],
+  ])('CE-4172: a repeated name has one value: match %s', (cases, expected) => {
+    expect(run(`match ${cases}; _ => "no" }`).value.toString()).toBe(expected);
+  });
+
   test('CE-3808: a guarded list pattern with thousands of operands', () => {
     const ce = new ComputeEngine();
     const numbers = Array.from({ length: 5000 }, (_, i) => i);

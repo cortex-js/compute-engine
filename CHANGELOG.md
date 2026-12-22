@@ -27,6 +27,15 @@
 
 ### Resolved Issues
 
+- **A dictionary pattern that repeats a name matches only when the values are
+  the same** (CE-4172), as a list pattern does.
+  `match {x: 1, y: 2} { {x: a, y: a} => a; _ => "no" }` gave `2` and now gives
+  `"no"`. The same holds for a name repeated in a nested dictionary, in a list
+  or a tuple that contains a dictionary, and as a `...rest`, and for `match()`
+  of a dictionary with a wildcard that occurs twice. A pattern such as
+  `{x: k * ...m, y: k}`, where a product comes before the repeated name, is
+  tried with the first factor only: put the key `y` first.
+
 - **A function that stores a `map` or a comprehension with the derivative of a
   parameter gives the value of each call** (CE-4156). With
   `function g(w) { let dg = map(k => D(w^2, w), 1..2); dg[1] }`, `g(3)` and then
