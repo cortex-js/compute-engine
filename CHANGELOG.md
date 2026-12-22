@@ -128,7 +128,9 @@
   hyperbolic functions, for a denominator (`trigReduce(sin(2x) / cos(x))` is
   `2sin(x)`) and in another function (`trigReduce(sqrt(sin(x)^2))`). A power or
   a product with a quotient that does not cancel is written with one of these
-  functions: `trigReduce(tan(x)^2)` is `sec(x)^2 - 1`.
+  functions: `trigReduce(tan(x)^2)` is `sec(x)^2 - 1`. A product with a constant
+  angle that is not a special value, such as `trigReduce(tan(1) * cos(1)^2)`,
+  can still give a result with imaginary coefficients.
 
 - **The value of a `hold` function with a `bind` parameter is an expression in
   the variable of the caller** (CE-3812). With `hold same(e, bind v) = e`,

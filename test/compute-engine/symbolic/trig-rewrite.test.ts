@@ -411,6 +411,137 @@ describe('TrigReduce: quotients (CE-3814)', () => {
     expect(r.nops).toBeLessThan(40);
     assertNumericallyEqual(e, r, ['x']);
   });
+
+  const scaled = (k: number, v: string) => ['Multiply', k, v];
+  const cos2 = (angle: any) => ['Power', ['Cos', angle], 2];
+  const PI_4 = ['Divide', 'Pi', 4];
+  const X_MINUS_Y = ['Subtract', 'x', 'y'];
+  test.each<[string, any, string, string[]]>([
+    [
+      'a large multiple that cancels',
+      [
+        'Multiply',
+        ['Sec', 'x'],
+        ['Sec', scaled(100000, 'x')],
+        ['Cos', scaled(100000, 'x')],
+      ],
+      'sec(x)',
+      ['x'],
+    ],
+    [
+      'decimal exponent of sinh',
+      ['Power', ['Sinh', 'x'], { num: '2.0' }],
+      'sinh(x)^2',
+      ['x'],
+    ],
+    [
+      'decimal exponent of cosh',
+      ['Power', ['Cosh', 'x'], { num: '2.0' }],
+      'cosh(x)^2',
+      ['x'],
+    ],
+    [
+      'decimal multiple and a difference',
+      ['Multiply', cos2(scaled(0.5, 'x')), cos2(['Subtract', 'x', 'y'])],
+      '1/4 * cos(x) + 1/8 * cos(x - 2y) + 1/8 * cos(-3x + 2y) + 1/4 * cos(-2x + 2y) + 1/4',
+      ['x', 'y'],
+    ],
+    [
+      'two decimal multiples',
+      ['Multiply', cos2(scaled(0.5, 'x')), cos2(scaled(0.5, 'y'))],
+      '1/4 * cos(x) + 1/4 * cos(y) + 1/8 * cos(x + y) + 1/8 * cos(x - y) + 1/4',
+      ['x', 'y'],
+    ],
+    [
+      'a zero term in the angle',
+      ['Multiply', cos2(scaled(0.5, 'x')), ['Cos', 'y']],
+      '1/2 * cos(y) + 1/4 * cos(x + y) + 1/4 * cos(x - y)',
+      ['x', 'y'],
+    ],
+    [
+      'decimal ratio of the angles',
+      ['Divide', ['Sin', scaled(3, 'x')], ['Cos', scaled(1.5, 'x')]],
+      '2sin(1.5 * x)',
+      ['x'],
+    ],
+    // Decimal exponents that cancel
+    [
+      'square of a cosine of a scaled difference',
+      cos2(scaled(0.5, X_MINUS_Y)),
+      '1/2 * cos(x - y) + 1/2',
+      ['x', 'y'],
+    ],
+    [
+      'fourth power of a cosine of a scaled difference',
+      ['Power', ['Cos', scaled(0.5, X_MINUS_Y)], 4],
+      '1/8 * cos(-2x + 2y) + 1/2 * cos(x - y) + 3/8',
+      ['x', 'y'],
+    ],
+    [
+      'fourth power of a cosine of a scaled sum',
+      ['Power', ['Cos', scaled(0.5, ['Add', 'x', 'y'])], 4],
+      '1/8 * cos(-2x - 2y) + 1/2 * cos(x + y) + 3/8',
+      ['x', 'y'],
+    ],
+    [
+      'square of a sine of a scaled difference',
+      ['Power', ['Sin', scaled(1.5, X_MINUS_Y)], 2],
+      '-1/2 * cos(-3x + 3y) + 1/2',
+      ['x', 'y'],
+    ],
+    [
+      'fourth power of a cosine of a difference of decimal multiples',
+      ['Power', ['Cos', ['Subtract', scaled(0.5, 'x'), scaled(0.5, 'y')]], 4],
+      '1/8 * cos(-2x + 2y) + 1/2 * cos(x - y) + 3/8',
+      ['x', 'y'],
+    ],
+    // A constant angle with a special value folds beside a symbolic factor
+    [
+      'special value and a symbol',
+      ['Multiply', 'x', cos2(PI_4)],
+      '1/2 * x',
+      ['x'],
+    ],
+    [
+      'special value and a constant',
+      ['Multiply', 'Pi', ['Power', ['Sin', PI_4], 2]],
+      '1/2 * pi',
+      [],
+    ],
+    [
+      'special value and a cosine',
+      ['Multiply', ['Cos', 'x'], cos2(PI_4)],
+      '1/2 * cos(x)',
+      ['x'],
+    ],
+  ])('%s', (_label, json, expected, vars) => {
+    const e = ce.box(json);
+    const r = ce.function('TrigReduce', [e]).evaluate();
+    expect(r.toString()).toBe(expected);
+    expect(JSON.stringify(r.json)).not.toMatch(/Complex|ImaginaryUnit/);
+    assertNumericallyEqual(e, r, vars);
+  });
+
+  test('a product of many angles has a bounded number of terms', () => {
+    const vars = Array.from({ length: 10 }, (_, i) => `v_${i}`);
+    const secCsc = (v: string, n: number) => [
+      ['Power', ['Sec', v], n],
+      ['Power', ['Csc', v], n],
+    ];
+    // The limit on the number of terms, then the limit on the degree
+    for (const [names, n] of [
+      [vars, 1],
+      [vars.slice(0, 3), 8],
+    ] as const) {
+      const factors = names.flatMap((v) => secCsc(v, n));
+      const e = ce.box(['Multiply', ...factors] as any);
+      const r = ce.function('TrigReduce', [e]).evaluate();
+      expect(r.operator).not.toBe('Add');
+      const point = Object.fromEntries(names.map((v, i) => [v, 0.5 + i / 10]));
+      const ratio = r.subs(point).N().re / e.subs(point).N().re;
+      expect(ratio).toBeCloseTo(1, 9);
+    }
+  });
 });
 
 describe('TrigReduce: collections, relations and absence', () => {
