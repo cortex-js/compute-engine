@@ -76,10 +76,10 @@ let tri = [[(2, 1), (3, 1)], [(1, 1), (3, 1)], [(1, 1), (2, 1)]]
   });
 
   test.each([
-    ['0 is integer<0..9>', '"True"'],
-    ['g is integer<0..9>', '"True"'],
-    ['2.5 is real<0..9>', '"True"'],
-    ['12 is integer<0..9>', '"False"'],
+    ['0 is integer<0..9>', 'True'],
+    ['g is integer<0..9>', 'True'],
+    ['2.5 is real<0..9>', 'True'],
+    ['12 is integer<0..9>', 'False'],
   ])('a type test: %j', (body, value) => {
     expect(threeRoutes(body)).toEqual([value, `[${value}]`, `[${value}]`]);
   });

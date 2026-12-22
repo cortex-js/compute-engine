@@ -70,11 +70,11 @@ describe('the last statement of a user-function body under .N()', () => {
 
   test('a comparison in the last statement', async () => {
     const ce = boxed(['Declare', 'z', "'unknown'", 1], ['Less', 'x', 25]);
-    expect(n(ce)).toBe('"True"');
-    expect(await nAsync(ce)).toBe('"True"');
+    expect(n(ce)).toBe('True');
+    expect(await nAsync(ce)).toBe('True');
     const p = parsed('z := 1; x < 25');
-    expect(n(p)).toBe('"True"');
-    expect(await nAsync(p)).toBe('"True"');
+    expect(n(p)).toBe('True');
+    expect(await nAsync(p)).toBe('True');
   });
 
   test('a Return as the last statement', async () => {
@@ -100,10 +100,7 @@ describe('the last statement of a user-function body under .N()', () => {
   });
 
   test('a numeric request does not leave an exact memo entry behind', () => {
-    const ce = boxed(
-      ['Declare', 'z', "'unknown'", 1],
-      ['Multiply', 2, 'x']
-    );
+    const ce = boxed(['Declare', 'z', "'unknown'", 1], ['Multiply', 2, 'x']);
     const numeric = n(ce, ['Sqrt', 2]);
     expect(numeric).toMatch(/^2\.828/);
     // The exact request after the numeric one is answered exactly.
@@ -163,11 +160,7 @@ describe('a stored expression read under a shadow, under a numeric request', () 
     return ce;
   }
   const block = (ce: ComputeEngine, op: unknown) =>
-    ce.box([
-      'Block',
-      ['Declare', 'x', "'real'", 7],
-      op,
-    ] as any);
+    ce.box(['Block', ['Declare', 'x', "'real'", 7], op] as any);
 
   test('synchronous', () => {
     const ce = engine();

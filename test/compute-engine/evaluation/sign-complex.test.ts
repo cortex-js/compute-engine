@@ -16,9 +16,12 @@ describe('off the real line', () => {
     const e = ce.box(['Sign', 'ImaginaryUnit']);
     expect(e.isValid).toBe(true);
     expect(e.evaluate().toString()).toBe('i');
-    expect(ce.box(['Equal', ['Sign', 'ImaginaryUnit'], 'ImaginaryUnit']).evaluate().toString()).toBe(
-      '"True"'
-    );
+    expect(
+      ce
+        .box(['Equal', ['Sign', 'ImaginaryUnit'], 'ImaginaryUnit'])
+        .evaluate()
+        .toString()
+    ).toBe('True');
   });
 
   test('a Gaussian integer with a rational modulus is exact', () => {
@@ -31,8 +34,18 @@ describe('off the real line', () => {
   test('a negative real stays -1, zero stays 0, infinities are ±1', () => {
     expect(ce.box(['Sign', -2]).evaluate().toString()).toBe('-1');
     expect(ce.box(['Sign', 0]).evaluate().toString()).toBe('0');
-    expect(ce.box(['Sign', { num: '+Infinity' }]).evaluate().toString()).toBe('1');
-    expect(ce.box(['Sign', { num: '-Infinity' }]).evaluate().toString()).toBe('-1');
+    expect(
+      ce
+        .box(['Sign', { num: '+Infinity' }])
+        .evaluate()
+        .toString()
+    ).toBe('1');
+    expect(
+      ce
+        .box(['Sign', { num: '-Infinity' }])
+        .evaluate()
+        .toString()
+    ).toBe('-1');
   });
 
   test('complex infinity has no direction', () => {
@@ -43,7 +56,12 @@ describe('off the real line', () => {
   });
 
   test('NaN propagates', () => {
-    expect(ce.box(['Sign', { num: 'NaN' }]).evaluate().toString()).toBe('NaN');
+    expect(
+      ce
+        .box(['Sign', { num: 'NaN' }])
+        .evaluate()
+        .toString()
+    ).toBe('NaN');
   });
 });
 
@@ -61,12 +79,17 @@ describe('the result type', () => {
     // "may be complex".
     ce.declare('t', 'number');
     expect(String(ce.box(['Fract', 't']).type)).toBe('nan | real<0..1>');
-    expect(String(ce.box(['Sign', ['Fract', 't']]).type)).toBe('integer<-1..1> | nan');
+    expect(String(ce.box(['Sign', ['Fract', 't']]).type)).toBe(
+      'integer<-1..1> | nan'
+    );
   });
 
   test('the compiled lane follows the operand, so a parent reads the right shape', () => {
     ce.declare('v', 'number');
-    const r = compile(ce.box(['Add', ['Sign', 'v'], 1]), { to: 'javascript', fallback: false });
+    const r = compile(ce.box(['Add', ['Sign', 'v'], 1]), {
+      to: 'javascript',
+      fallback: false,
+    });
     expect(r.run!({ v: -3 })).toBe(0);
     expect(r.run!({ v: 5 })).toBe(2);
   });

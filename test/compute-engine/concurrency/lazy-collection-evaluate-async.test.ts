@@ -1429,18 +1429,18 @@ describe('THE READERS OF A VIEW READ ITS AWAITED ELEMENTS', () => {
     ],
     ['Length of a Filter', (f) => ['Length', FF(f, R(1, 20))], '15', 20],
     ['Count of a Filter', (f) => ['Count', FF(f, R(1, 20))], '15', 20],
-    ['IsEmpty of a Filter', (f) => ['IsEmpty', FF(f, R(1, 20))], '"False"', 6],
+    ['IsEmpty of a Filter', (f) => ['IsEmpty', FF(f, R(1, 20))], 'False', 6],
     [
       'Length of a Take of a Filter',
       (f) => ['Length', ['Take', FF(f, R(1, 20)), 2]],
       '2',
       7,
     ],
-    ['Any', (f) => ['Any', MF(f, R(1, 100)), p(7)], '"True"', 3],
+    ['Any', (f) => ['Any', MF(f, R(1, 100)), p(7)], 'True', 3],
     [
       'All',
       (f) => ['All', MF(f, R(1, 100)), ['Function', ['Less', 'x', 8], 'x']],
-      '"False"',
+      'False',
       3,
     ],
     ['Find', (f) => ['Find', MF(f, R(1, 100)), p(7)], '8', 3],
@@ -1563,7 +1563,7 @@ describe('THE READERS OF A VIEW READ ITS AWAITED ELEMENTS', () => {
       [() => ['Sum', 'v'], '105', 10],
       [() => ['First', 'v'], '6', 1],
       [() => ['At', 'v', 3], '8', 1],
-      [() => ['Any', 'v', p(7)], '"True"', 3],
+      [() => ['Any', 'v', p(7)], 'True', 3],
     ] as const) {
       const r = await bothRoutes(make, setup);
       expect([value, r.awaited, r.asyncPositions.length]).toEqual([

@@ -51,7 +51,7 @@ describe('BROADCAST CHECK: operator with exemptions', () => {
   test('a list operand broadcasts', () => {
     expect(ev(['Add', 'L', 1])).toBe('[2,3,4]');
     expect(ev(['Add', 'z', ['List', 1, 2]])).toBe('[z + 1,z + 2]');
-    expect(ev(['Less', ['List', 1, 2], 3])).toBe('["True","True"]');
+    expect(ev(['Less', ['List', 1, 2], 3])).toBe('[True,True]');
   });
   test('tuples are component-wise, not broadcast', () => {
     expect(ev(['Add', ['Tuple', 1, 2], ['Tuple', 3, 4]])).toBe('(4, 6)');
@@ -72,8 +72,8 @@ describe('BROADCAST CHECK: operator with exemptions', () => {
     expect(ev(['Add', A, B])).toBe('[[6,8],[10,12]]');
   });
   test('two collections compare whole', () => {
-    expect(ev(['Equal', ['List', 1, 2], ['List', 1, 2]])).toBe('"True"');
-    expect(ev(['Equal', 'L', ['List', 1, 2, 3]])).toBe('"True"');
+    expect(ev(['Equal', ['List', 1, 2], ['List', 1, 2]])).toBe('True');
+    expect(ev(['Equal', 'L', ['List', 1, 2, 3]])).toBe('True');
   });
   test('a lone collection is joined by String', () => {
     expect(ev(['String', ['List', "'a'", "'b'"]])).toBe('"ab"');

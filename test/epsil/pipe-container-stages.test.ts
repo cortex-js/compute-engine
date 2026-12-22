@@ -22,8 +22,14 @@ function g(k) scope { f(k); x => f(k + 1) }
 describe('Projections and typed stages', () => {
   test.each([
     [people + 'people["lastName"]', '["Hopper","Turing","Lovelace","Hopper"]'],
-    [people + 'people[1][["age","lastName"]]', '{"age" -> 85, "lastName" -> "Hopper"}'],
-    [people + 'people[["lastName","age"]][2]', '{"lastName" -> "Turing", "age" -> 41}'],
+    [
+      people + 'people[1][["age","lastName"]]',
+      '{"age" -> 85, "lastName" -> "Hopper"}',
+    ],
+    [
+      people + 'people[["lastName","age"]][2]',
+      '{"lastName" -> "Turing", "age" -> 41}',
+    ],
     [people + 'people["age"] |> sum', '212'],
     ['{x: {x: 1}, y: {x: 2}}["x"]', '{"x" -> 1}'],
     ['[{a: 1}, {b: 2}]["a"]', '[1,NaN]'],
@@ -32,45 +38,65 @@ describe('Projections and typed stages', () => {
     ['[3,4][[]]', '[]'],
     ['let names: list<string> = []\n{a: 1}[names]', '{->}'],
     ['let names: list<string> = []\n[{a: 1}][names]', '[{->}]'],
-    ['let names = map(x => x, ["a","b"])\n[{a: 1, b: 2}][names]', '[{"a" -> 1, "b" -> 2}]'],
+    [
+      'let names = map(x => x, ["a","b"])\n[{a: 1, b: 2}][names]',
+      '[{"a" -> 1, "b" -> 2}]',
+    ],
     ['{a: 1, b: 2}[map(x => x, ["b","a"])]', '{"b" -> 2, "a" -> 1}'],
     ['2 feet |> inches', '24 in'],
     ['function freq(fs) { fs / 20 }\nfreq(8000 Hz) |> kHz', '0.4 kHz'],
-    ['function freq(fs) { fs / 20 }\nlet pitch = freq(8000 Hz)\npitch |> kHz', '0.4 kHz'],
+    [
+      'function freq(fs) { fs / 20 }\nlet pitch = freq(8000 Hz)\npitch |> kHz',
+      '0.4 kHz',
+    ],
     ['let g = x => x + 1\n5 |> g', '6'],
     ['function convert(n) { n |> inches }\nconvert(2 feet)', '24 in'],
     ['2 feet |> inches |> feet', '2 ft'],
     ['2 m/s |> km/h', '7.2 km/h'],
     ['let inches = x => x + 1\n2 |> inches', '3'],
-    ['3 |> set(2,3,5)', '"True"'],
-    ['3 |> set()', '"False"'],
+    ['3 |> set(2,3,5)', 'True'],
+    ['3 |> set()', 'False'],
     ['[3,4,3] |> set(3,5)', '[3,3]'],
     ['[3,4,3] |> set()', '[]'],
     ['"banana" |> set("a")', '"aaa"'],
     ['let valid = interval(0,100)\n[12,250,18,-4,15] |> valid', '[12,18,15]'],
-    ['function choose(s) { 3 |> s }\nchoose(set(3))', '"True"'],
+    ['function choose(s) { 3 |> s }\nchoose(set(3))', 'True'],
     [prices + '"pear" |> prices', '2'],
     [prices + '["pear","kiwi"] |> prices', '[2,NaN]'],
     [prices + '["apple","pear","apple"] |> prices', '[3,2,3]'],
     ['"x" |> {}', '"Missing"'],
     ['"x" |> {a: min, x: 2}', '2'],
     ['1..10 |> (min,max,sum)', '(1, 10, 55)'],
-    ['1..10 |> {low: min, high: max, total: sum}', '{"low" -> 1, "high" -> 10, "total" -> 55}'],
+    [
+      '1..10 |> {low: min, high: max, total: sum}',
+      '{"low" -> 1, "high" -> 10, "total" -> 55}',
+    ],
     ['let stats = (sum, length)\n1..3 |> stats', '(6, 3)'],
-    ['let stats = {total: sum, low: min}\n1..3 |> stats', '{"total" -> 6, "low" -> 1}'],
-    ['1..3 |> (isPrime,length)', '(["False","True","True"], 3)'],
+    [
+      'let stats = {total: sum, low: min}\n1..3 |> stats',
+      '{"total" -> 6, "low" -> 1}',
+    ],
+    ['1..3 |> (isPrime,length)', '([False,True,True], 3)'],
     ['1..oo |> (first, xs => xs[2])', '(1, 2)'],
     [effects + 'let t = f(1) |> (g(2), g(4))\n(t,n)', '((3, 5), 12345)'],
-    [effects + 'let t = f(1) |> {a: g(2), b: g(4)}\n(t,n)', '({"a" -> 3, "b" -> 5}, 12345)'],
+    [
+      effects + 'let t = f(1) |> {a: g(2), b: g(4)}\n(t,n)',
+      '({"a" -> 3, "b" -> 5}, 12345)',
+    ],
     [effects + 'let t = map(f, 1..3) |> (min,max)\n(t,n)', '((1, 3), 123)'],
-    [effects + 'let t = filter(1..3, x => f(x) > 0) |> (min,max)\n(t,n)', '((1, 3), 123)'],
+    [
+      effects + 'let t = filter(1..3, x => f(x) > 0) |> (min,max)\n(t,n)',
+      '((1, 3), 123)',
+    ],
   ])('%s', async (source, expected) => {
     const [ast, diagnostics] = parseEpsil(source);
     expect(diagnostics).toEqual([]);
     for (const program of new Set([source, serializeEpsil(ast)])) {
       for (const run of [executeEpsil, executeEpsilAsync]) {
         const result = await run(new ComputeEngine(), program);
-        expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+        expect(
+          result.diagnostics.filter((d) => d.severity === 'error')
+        ).toEqual([]);
         expect(result.value.toString()).toBe(expected);
       }
     }
@@ -88,7 +114,9 @@ describe('Projections and typed stages', () => {
     ['[1,2][["a", 1]]', 'field names'],
   ])('reject %s', (program, message) => {
     const r = executeEpsil(new ComputeEngine(), program);
-    expect(r.diagnostics.flatMap((d) => d.message).join(' ')).toContain(message);
+    expect(r.diagnostics.flatMap((d) => d.message).join(' ')).toContain(
+      message
+    );
   });
 
   test('an unresolved branch keeps the pipe', () => {
@@ -98,9 +126,13 @@ describe('Projections and typed stages', () => {
 
   test('component types and effects include the invoked branches', () => {
     const ce = new ComputeEngine();
-    const t = ce.box(['Pipe', ['Range',1,3], ['Tuple', 'Min','Max','Sum']]);
+    const t = ce.box(['Pipe', ['Range', 1, 3], ['Tuple', 'Min', 'Max', 'Sum']]);
     expect(t.type.toString()).toBe('tuple<integer, integer, integer>');
-    const e = ce.box(['Pipe',1,['Tuple',['Function',['Random'],'x'],'Sqrt']]);
+    const e = ce.box([
+      'Pipe',
+      1,
+      ['Tuple', ['Function', ['Random'], 'x'], 'Sqrt'],
+    ]);
     expect(e.effects).toEqual(['random']);
   });
 
@@ -135,9 +167,9 @@ describe('Projections and typed stages', () => {
 
   test('the compiler applies a tuple of functions', () => {
     const ce = new ComputeEngine();
-    const expr = ce.box(['Pipe', ['Range',1,3], ['Tuple', 'Min','Max']]);
+    const expr = ce.box(['Pipe', ['Range', 1, 3], ['Tuple', 'Min', 'Max']]);
     expect(expr.evaluate().toString()).toBe('(1, 3)');
-    expect(compile(expr, {fallback: false}).run!({})).toEqual([1, 3]);
+    expect(compile(expr, { fallback: false }).run!({})).toEqual([1, 3]);
   });
 
   test('the compiler filters by a set and projects named fields', () => {
@@ -153,14 +185,22 @@ describe('Projections and typed stages', () => {
     'let n = 1/2\nn |> inches\n0',
     'function f() { let n = 2; if false { n |> inches } }\n0',
     'function f(n: real) { n |> inches }\n0',
-  ])('statically reject a known numeric source in %s', source => {
+  ])('statically reject a known numeric source in %s', (source) => {
     const r = executeEpsil(new ComputeEngine(), source);
-    expect(r.diagnostics.some(d => d.message[0] === 'static-type-error' &&
-      d.message.includes('unitless-pipe'))).toBe(true);
+    expect(
+      r.diagnostics.some(
+        (d) =>
+          d.message[0] === 'static-type-error' &&
+          d.message.includes('unitless-pipe')
+      )
+    ).toBe(true);
   });
 
   test('an untyped argument still needs a unit for conversion', () => {
-    const r = executeEpsil(new ComputeEngine(), 'function convert(n) { n |> inches }\nconvert(2)');
+    const r = executeEpsil(
+      new ComputeEngine(),
+      'function convert(n) { n |> inches }\nconvert(2)'
+    );
     expect(r.value.operator).toBe('Error');
     expect(r.value.toString()).toContain('2 inches');
   });
@@ -175,7 +215,7 @@ let r = sum(rs) |> K/W
 function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
 [r, rise(10 J, 2 J/K)]`
     );
-    expect(r.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+    expect(r.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
     expect(r.value.toString()).toBe('[2 K/W,5 K]');
   });
 
@@ -191,17 +231,20 @@ function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
     ['1 h |> "minutes"', '60 min'],
     ['1 turn |> "degrees"', '360 deg'],
     ['36 km/h |> "meters/second" |> "km/hour"', '36 km/h'],
-  ])('a string literal after a pipe is a unit: %s', async (source, expected) => {
-    const [ast, diagnostics] = parseEpsil(source);
-    expect(diagnostics).toEqual([]);
-    for (const program of new Set([source, serializeEpsil(ast)])) {
-      for (const run of [executeEpsil, executeEpsilAsync]) {
-        const result = await run(new ComputeEngine(), program);
-        expect(result.diagnostics).toEqual([]);
-        expect(result.value.toString()).toBe(expected);
+  ])(
+    'a string literal after a pipe is a unit: %s',
+    async (source, expected) => {
+      const [ast, diagnostics] = parseEpsil(source);
+      expect(diagnostics).toEqual([]);
+      for (const program of new Set([source, serializeEpsil(ast)])) {
+        for (const run of [executeEpsil, executeEpsilAsync]) {
+          const result = await run(new ComputeEngine(), program);
+          expect(result.diagnostics).toEqual([]);
+          expect(result.value.toString()).toBe(expected);
+        }
       }
     }
-  });
+  );
 
   test.each([
     ['90 s', '"min"'],
@@ -227,7 +270,9 @@ function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
   ])('reject %s', (program, message) => {
     const r = executeEpsil(new ComputeEngine(), program);
     expect(r.value.operator).toBe('Error');
-    expect(JSON.stringify(r.value.json)).toContain(JSON.stringify(message).slice(1, -1));
+    expect(JSON.stringify(r.value.json)).toContain(
+      JSON.stringify(message).slice(1, -1)
+    );
   });
 
   test.each([
@@ -237,7 +282,9 @@ function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
     '42 |> "{[0 for _ in 1..2]}"',
   ])('an interpolated string after a pipe is a static error: %s', (source) => {
     const r = executeEpsil(new ComputeEngine(), source);
-    const error = r.diagnostics.find((d) => d.message[0] === 'invalid-pipe-unit');
+    const error = r.diagnostics.find(
+      (d) => d.message[0] === 'invalid-pipe-unit'
+    );
     expect(error?.severity).toBe('error');
     expect(source.slice(error!.range[0], error!.range[1])).toMatch(/^".*"$/);
   });
@@ -252,14 +299,20 @@ function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
     ['42 |> "{(x => _)(0)}"', '"42"'],
     // The body of a match case is not its pattern.
     ['42 |> "{match 1 { 1 => _ }}"', '"42"'],
-  ])('an interpolated string of the topic is a stage: %s', (source, expected) => {
-    const r = executeEpsil(new ComputeEngine(), source);
-    expect(r.diagnostics).toEqual([]);
-    expect(r.value.toString()).toBe(expected);
-  });
+  ])(
+    'an interpolated string of the topic is a stage: %s',
+    (source, expected) => {
+      const r = executeEpsil(new ComputeEngine(), source);
+      expect(r.diagnostics).toEqual([]);
+      expect(r.value.toString()).toBe(expected);
+    }
+  );
 
   test('an interpolated function literal of the topic is a stage', () => {
-    const r = executeEpsil(new ComputeEngine(), 'let q = 90 s\nq |> "{x => _}"');
+    const r = executeEpsil(
+      new ComputeEngine(),
+      'let q = 90 s\nq |> "{x => _}"'
+    );
     expect(r.diagnostics).toEqual([]);
     expect(r.value.operator).toBe('String');
   });
@@ -292,7 +345,9 @@ function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
     ['function f(q: quantity) { q |> min }\nf(2 h)', 'min'],
   ])('warn of a function named like a unit in %s', (source, name) => {
     const r = executeEpsil(new ComputeEngine(), source);
-    const warning = r.diagnostics.find((d) => d.message[0] === 'function-named-unit');
+    const warning = r.diagnostics.find(
+      (d) => d.message[0] === 'function-named-unit'
+    );
     expect(warning?.message).toEqual(['function-named-unit', name]);
     expect(warning?.fixits?.[0]?.[2]).toBe(`"${name}"`);
   });
@@ -332,7 +387,9 @@ function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
     'function f(q: quantity) { for min in [x => x] { print(q |> min) } }\n0',
   ])('no unit warning in %s', (source) => {
     const r = executeEpsil(new ComputeEngine(), source);
-    expect(r.diagnostics.some((d) => d.message[0] === 'function-named-unit')).toBe(false);
+    expect(
+      r.diagnostics.some((d) => d.message[0] === 'function-named-unit')
+    ).toBe(false);
   });
 
   test('editor describes and completes units', () => {
@@ -340,6 +397,8 @@ function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
     const source = '2 feet |> inch';
     const result = epsilCompletions(ce, source, source.length);
     expect(result.items.some((i) => i.label === 'inches')).toBe(true);
-    expect(epsilHover(ce, source + 'es', source.length)?.detail).toBe('Unit conversion');
+    expect(epsilHover(ce, source + 'es', source.length)?.detail).toBe(
+      'Unit conversion'
+    );
   });
 });

@@ -11,25 +11,25 @@ describe('CE-3567 MEMBERSHIP IN A RANGE THAT STARTS AT A NON-INTEGER', () => {
   test('the witness', () => {
     expect(
       run('assume(Element(x, Range(0.5, 2.5))); Element(x, Integers)')
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('a range that counts down, a rational start, a subset of integers', () => {
     expect(
       run('assume(Element(x, Range(0.5, -2.5))); Element(x, Integers)')
-    ).toBe('"False"');
+    ).toBe('False');
     expect(run('assume(Element(x, Range(1/3, 5))); Element(x, Integers)')).toBe(
-      '"False"'
+      'False'
     );
     expect(
       run('assume(Element(x, Range(0.5, 2.5))); Element(x, PositiveIntegers)')
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       run('assume(Element(x, Range(0.5, 2.5))); NotElement(x, Integers)')
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       run('assume(Element(x, Range(0.5, 2.5))); Element(x, RealNumbers)')
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('a step that is not an integer proves no integer', () => {
@@ -70,22 +70,22 @@ describe('CE-3567 MEMBERSHIP IN A RANGE THAT STARTS AT A NON-INTEGER', () => {
 
   test('a range of integers still proves an integer', () => {
     expect(run('assume(Element(x, Range(1, 5))); Element(x, Integers)')).toBe(
-      '"True"'
+      'True'
     );
     expect(
       run('assume(Element(x, Range(-oo, -1))); Element(x, Integers)')
-    ).toBe('"True"');
+    ).toBe('True');
     expect(run('assume(Element(x, Range(1, +oo))); Element(x, Integers)')).toBe(
-      '"True"'
+      'True'
     );
     expect(
       run(
         'assume(Element(x, Union(Range(1, 3), Range(5, 7)))); Element(x, Integers)'
       )
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('the bounds of the range still apply', () => {
-    expect(run('assume(Element(x, Range(0.5, 2.5))); x >= 0.5')).toBe('"True"');
+    expect(run('assume(Element(x, Range(0.5, 2.5))); x >= 0.5')).toBe('True');
   });
 });

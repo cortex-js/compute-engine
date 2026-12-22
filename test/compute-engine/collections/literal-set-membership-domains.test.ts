@@ -15,8 +15,8 @@ function run(source: string): string {
 
 describe('the witness of CE-3518', () => {
   test.each([
-    ['[3,4] in set([1,2])', '"False"'],
-    ['"b" in set("a",1)', '"False"'],
+    ['[3,4] in set([1,2])', 'False'],
+    ['"b" in set("a",1)', 'False'],
     ['["b","a"][set("a",1)]', '["a"]'],
     ['["b","a"][_ == "a" or _ == 1]', '["a"]'],
   ])('%s', (source, expected) => {
@@ -26,16 +26,16 @@ describe('the witness of CE-3518', () => {
 
 describe('the membership in a small literal set', () => {
   test.each([
-    ['[1,2] in set([1,2])', '"True"'],
-    ['[1/2, 1] in set([0.5, 1])', '"True"'],
-    ['[[1], "a"] in set([[1], "a"])', '"True"'],
-    ['[[1], "a"] in set([[1], "b"])', '"False"'],
-    ['[1] in set(1, "a")', '"False"'],
-    ['[1] in set([1, 2], [2])', '"False"'],
-    ['1 in set([1], "a", true)', '"False"'],
-    ['true in set(1, "a", [true])', '"False"'],
-    ['"a" in set(1, "a")', '"True"'],
-    ['set([1,2],[3]) == set([3],[1,2])', '"True"'],
+    ['[1,2] in set([1,2])', 'True'],
+    ['[1/2, 1] in set([0.5, 1])', 'True'],
+    ['[[1], "a"] in set([[1], "a"])', 'True'],
+    ['[[1], "a"] in set([[1], "b"])', 'False'],
+    ['[1] in set(1, "a")', 'False'],
+    ['[1] in set([1, 2], [2])', 'False'],
+    ['1 in set([1], "a", true)', 'False'],
+    ['true in set(1, "a", [true])', 'False'],
+    ['"a" in set(1, "a")', 'True'],
+    ['set([1,2],[3]) == set([3],[1,2])', 'True'],
   ])('%s', (source, expected) => {
     expect(run(source)).toBe(expected);
   });
@@ -82,14 +82,14 @@ describe('the witness of CE-3828', () => {
   });
 
   test.each([
-    ['(2, 1) not in set((1, 2), (2, 3))', '"True"'],
-    ['contains(set((1, 2), (2, 3)), (2, 1))', '"False"'],
-    ['(1, 2) in set((1, 2, 3), (1.5, 2))', '"False"'],
-    ['(1/2, 1) in set((0.5, 1))', '"True"'],
-    ['(1, (2, 3)) in set((1, (2, 4)))', '"False"'],
-    ['3 in set((1, 2), 4)', '"False"'],
-    ['[1, 2] in set((1, 2))', '"False"'],
-    ['(1, 2) in set([1, 2])', '"False"'],
+    ['(2, 1) not in set((1, 2), (2, 3))', 'True'],
+    ['contains(set((1, 2), (2, 3)), (2, 1))', 'False'],
+    ['(1, 2) in set((1, 2, 3), (1.5, 2))', 'False'],
+    ['(1/2, 1) in set((0.5, 1))', 'True'],
+    ['(1, (2, 3)) in set((1, (2, 4)))', 'False'],
+    ['3 in set((1, 2), 4)', 'False'],
+    ['[1, 2] in set((1, 2))', 'False'],
+    ['(1, 2) in set([1, 2])', 'False'],
   ])('%s', (source, expected) => {
     expect(run(source)).toBe(expected);
   });

@@ -34,12 +34,18 @@ function engine(): ComputeEngine {
 
 /** What the interpreter answers, under `evaluate()`. */
 function ev(ce: ComputeEngine, expr: unknown): string {
-  return ce.box(expr as any).evaluate().toString();
+  return ce
+    .box(expr as any)
+    .evaluate()
+    .toString();
 }
 
 /** What the interpreter answers, under `.N()`. */
 function nv(ce: ComputeEngine, expr: unknown): string {
-  return ce.box(expr as any).N().toString();
+  return ce
+    .box(expr as any)
+    .N()
+    .toString();
 }
 
 /** What the compiled JavaScript kernel answers. */
@@ -56,21 +62,21 @@ describe('whole-collection Equal with an absent cell', () => {
   test('two absent cells at the same position make it False', () => {
     const ce = engine();
     const e = ['Equal', ['List', 1, 'Missing'], ['List', 1, 'Missing']];
-    expect(ev(ce, e)).toBe('"False"');
-    expect(nv(ce, e)).toBe('"False"');
+    expect(ev(ce, e)).toBe('False');
+    expect(nv(ce, e)).toBe('False');
   });
 
   test('an absent cell against a present one makes it False', () => {
     const ce = engine();
     const e = ['Equal', ['List', 1, 'Missing'], ['List', 1, 2]];
-    expect(ev(ce, e)).toBe('"False"');
-    expect(nv(ce, e)).toBe('"False"');
+    expect(ev(ce, e)).toBe('False');
+    expect(nv(ce, e)).toBe('False');
   });
 
   test('a pair with an absent cell is False, as an unequal pair is', () => {
     const ce = engine();
     const e = ['Equal', ['List', 1, 'Missing', 3], ['List', 2, 'Missing', 3]];
-    expect(ev(ce, e)).toBe('"False"');
+    expect(ev(ce, e)).toBe('False');
   });
 
   test('a nested collection with an absent cell is False', () => {
@@ -80,13 +86,13 @@ describe('whole-collection Equal with an absent cell', () => {
       ['List', ['List', 1, 'Missing']],
       ['List', ['List', 1, 2]],
     ];
-    expect(ev(ce, e)).toBe('"False"');
+    expect(ev(ce, e)).toBe('False');
   });
 
   test('an absent cell opposite a nested collection is False', () => {
     const ce = engine();
     const e = ['Equal', ['List', ['List', 1, 2]], ['List', 'Missing']];
-    expect(ev(ce, e)).toBe('"False"');
+    expect(ev(ce, e)).toBe('False');
   });
 });
 
@@ -94,14 +100,14 @@ describe('whole-collection NotEqual with an absent cell', () => {
   test('the negation of Equal: True', () => {
     const ce = engine();
     const e = ['NotEqual', ['List', 1, 'Missing'], ['List', 1, 'Missing']];
-    expect(ev(ce, e)).toBe('"True"');
-    expect(nv(ce, e)).toBe('"True"');
+    expect(ev(ce, e)).toBe('True');
+    expect(nv(ce, e)).toBe('True');
   });
 
   test('an absent cell against a present one', () => {
     const ce = engine();
     const e = ['NotEqual', ['List', 1, 'Missing'], ['List', 1, 2]];
-    expect(ev(ce, e)).toBe('"True"');
+    expect(ev(ce, e)).toBe('True');
   });
 });
 
@@ -109,29 +115,29 @@ describe('collections whose element pairs are all decided', () => {
   test('equal lists are `True`', () => {
     const ce = engine();
     const e = ['Equal', ['List', 1, 2], ['List', 1, 2]];
-    expect(ev(ce, e)).toBe('"True"');
-    expect(nv(ce, e)).toBe('"True"');
+    expect(ev(ce, e)).toBe('True');
+    expect(nv(ce, e)).toBe('True');
     expect(js(ce, e)).toBe(true);
   });
 
   test('unequal lists are `False`', () => {
     const ce = engine();
     const e = ['Equal', ['List', 1, 2], ['List', 1, 3]];
-    expect(ev(ce, e)).toBe('"False"');
+    expect(ev(ce, e)).toBe('False');
     expect(js(ce, e)).toBe(false);
   });
 
   test('`NotEqual` of unequal lists is `True`', () => {
     const ce = engine();
     const e = ['NotEqual', ['List', 1, 2], ['List', 1, 3]];
-    expect(ev(ce, e)).toBe('"True"');
+    expect(ev(ce, e)).toBe('True');
     expect(js(ce, e)).toBe(true);
   });
 
   test('a `NaN` cell is a number that equals nothing, not an absent cell', () => {
     const ce = engine();
     const e = ['Equal', ['List', 1, 'NaN'], ['List', 1, 'NaN']];
-    expect(ev(ce, e)).toBe('"False"');
+    expect(ev(ce, e)).toBe('False');
     expect(js(ce, e)).toBe(false);
   });
 
@@ -191,8 +197,20 @@ describe('a comparison with an absent cell as a branch condition', () => {
 
   test('a decided collection comparison still branches', () => {
     const ce = engine();
-    const yes = ['Which', ['Equal', ['List', 1, 2], ['List', 1, 2]], 1, 'True', 0];
-    const no = ['Which', ['Equal', ['List', 1, 2], ['List', 1, 3]], 1, 'True', 0];
+    const yes = [
+      'Which',
+      ['Equal', ['List', 1, 2], ['List', 1, 2]],
+      1,
+      'True',
+      0,
+    ];
+    const no = [
+      'Which',
+      ['Equal', ['List', 1, 2], ['List', 1, 3]],
+      1,
+      'True',
+      0,
+    ];
     expect(ev(ce, yes)).toBe('1');
     expect(js(ce, yes)).toBe(1);
     expect(ev(ce, no)).toBe('0');

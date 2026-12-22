@@ -97,7 +97,7 @@ describe('ZIP ELEMENT TYPE', () => {
       ['Zip', ['Repeat', 'False', 3], ['Range', 1, 3]],
     ]);
     expect(expr.isValid).toBe(true);
-    expect(expr.evaluate().toString()).toBe('["False","True","False"]');
+    expect(expr.evaluate().toString()).toBe('[False,True,False]');
   });
 });
 
@@ -162,7 +162,7 @@ describe('ZIP ELEMENT TYPE — EPSIL PROGRAMS', () => {
       ].join('\n')
     );
     expect(diagnostics).toEqual([]);
-    expect(text).toBe('["True","False","False"]');
+    expect(text).toBe('[True,False,False]');
     expect(engine.symbol('open').type.matches('list<boolean>')).toBe(true);
   });
 
@@ -175,7 +175,7 @@ describe('ZIP ELEMENT TYPE — EPSIL PROGRAMS', () => {
       ].join('\n')
     );
     expect(diagnostics).toEqual([]);
-    expect(text).toBe('["False","True","False"]');
+    expect(text).toBe('[False,True,False]');
   });
 
   test('the top-level form without a condition is accepted', () => {
@@ -186,6 +186,6 @@ describe('ZIP ELEMENT TYPE — EPSIL PROGRAMS', () => {
       ].join('\n')
     );
     expect(diagnostics).toEqual([]);
-    expect(text).toBe('["True","True","True"]');
+    expect(text).toBe('[True,True,True]');
   });
 });

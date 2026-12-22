@@ -458,7 +458,7 @@ const REVIEW_CASES: ReviewCase[] = [
     value: ['List', ['List', 'True'], 'Missing'],
     expr: ['And', 'L', 'False'],
     type: 'list<boolean | list<boolean^1>>',
-    evaluated: '[["False"],"False"]',
+    evaluated: '[[False],False]',
   },
   {
     label: 'an absent row beside a row',

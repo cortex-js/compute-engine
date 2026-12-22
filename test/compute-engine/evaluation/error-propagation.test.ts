@@ -58,7 +58,8 @@ const BAD: MathJsonExpression = ['Add', { str: 'a' }, 1];
 /** Run an Epsil program on a fresh engine. */
 function epsil(source: string): string {
   const ce = new ComputeEngine();
-  const parseLatex = (latex: string): MathJsonExpression => ce.parse(latex).json;
+  const parseLatex = (latex: string): MathJsonExpression =>
+    ce.parse(latex).json;
   const { value, diagnostics } = executeEpsil(ce, source, { parseLatex });
   // These programs are deliberately bad, and `"a" + 1` is detectable at
   // canonicalization time: `executeEpsil` reports it as a
@@ -92,7 +93,10 @@ describe('ERROR PROPAGATION — rung 2: bubbling at application', () => {
   test('a chain short-circuits without running either stage', () => {
     const { ce, calls } = setup();
     expect(
-      ce.box(['Pipe', ['Pipe', ERR, 'f'], 'g']).evaluate().toString()
+      ce
+        .box(['Pipe', ['Pipe', ERR, 'f'], 'g'])
+        .evaluate()
+        .toString()
     ).toBe('Error("oops")');
     expect(calls()).toBe(0);
   });
@@ -124,7 +128,12 @@ describe('ERROR PROPAGATION — rung 2: bubbling at application', () => {
       signature: '() -> unknown',
       evaluate: () => ce.box(['Error', { str: 'boom' }]),
     });
-    expect(ce.box(['f', ['h']]).evaluate().toString()).toBe('Error("boom")');
+    expect(
+      ce
+        .box(['f', ['h']])
+        .evaluate()
+        .toString()
+    ).toBe('Error("boom")');
     expect(calls()).toBe(0);
   });
 
@@ -185,7 +194,12 @@ describe('ERROR PROPAGATION — rung 3: operators bubble', () => {
 describe('ERROR PROPAGATION — rung 3: the breadcrumb (§2a)', () => {
   test('a bubbled error carries an `ErrorTrace` of frames, innermost first', () => {
     const err = ce
-      .box(['Add', ['Power', 'x', 2], ['Ln', { str: 'a' }], ['Multiply', 2, 'x']])
+      .box([
+        'Add',
+        ['Power', 'x', 2],
+        ['Ln', { str: 'a' }],
+        ['Multiply', 2, 'x'],
+      ])
       .evaluate();
     expect(err.json).toEqual([
       'Error',
@@ -275,7 +289,9 @@ describe('ERROR PROPAGATION — rung 3: the breadcrumb (§2a)', () => {
     );
     const runtime = diagnostics
       .map((x) => x.message)
-      .filter((m): m is string[] => Array.isArray(m) && m[0] === 'runtime-error');
+      .filter(
+        (m): m is string[] => Array.isArray(m) && m[0] === 'runtime-error'
+      );
     expect(runtime.length).toBe(1);
     expect(runtime[0][2]).toBe('in Add argument 1, in Sin argument 1');
   });
@@ -359,9 +375,7 @@ describe('ERROR PROPAGATION — rung 1: IsError', () => {
   test('reports a failure that only happens at EVALUATION', () => {
     // A `Match` with no matching case evaluates to `Error("match-no-case", …)`.
     expect(
-      ce
-        .box(['IsError', ['Match', 5, ['MatchCase', 0, 1]]])
-        .evaluate().symbol
+      ce.box(['IsError', ['Match', 5, ['MatchCase', 0, 1]]]).evaluate().symbol
     ).toBe('True');
   });
 
@@ -369,8 +383,8 @@ describe('ERROR PROPAGATION — rung 1: IsError', () => {
     expect(ce.function('IsError', [ce.box(BAD)]).evaluate().symbol).toBe(
       'True'
     );
-    expect(epsil('IsError("a" + 1)')).toBe('"True"');
-    expect(epsil('IsError(5)')).toBe('"False"');
+    expect(epsil('IsError("a" + 1)')).toBe('True');
+    expect(epsil('IsError(5)')).toBe('False');
   });
 
   /**
@@ -387,7 +401,7 @@ describe('ERROR PROPAGATION — rung 1: IsError', () => {
   test('`("a" + 1) |> IsError` is True — the observer sees the error', () => {
     expect(ce.box(['Pipe', BAD, 'IsError']).evaluate().symbol).toBe('True');
     expect(ce.box(['IsError', BAD]).evaluate().symbol).toBe('True');
-    expect(epsil('("a" + 1) |> IsError')).toBe('"True"');
+    expect(epsil('("a" + 1) |> IsError')).toBe('True');
   });
 
   test('`Type` is likewise an observer on both routes', () => {
@@ -471,7 +485,10 @@ describe('ERROR PROPAGATION — collection-embedded errors do not bubble', () =>
     const { ce } = setup();
     // `Error(…) + 1` is an invalid `Add`, not a collection: rung 2 applies.
     expect(
-      ce.box(['f', ['Add', ERR, 1]]).evaluate().toString()
+      ce
+        .box(['f', ['Add', ERR, 1]])
+        .evaluate()
+        .toString()
     ).toBe('Error("oops")');
     expect(ce.box(['f', BAD]).evaluate().toString()).toBe(
       'Error(ErrorCode("incompatible-type", "number", "string"), "a")'
@@ -732,7 +749,11 @@ describe('ERROR PROPAGATION — the frame of a sum or a product names the operan
     // stack. A frame for the `q` of the body would be matched by name to a
     // call of the statement by the Epsil error location.
     const ce = engine();
-    ce.box(['Assign', 'h', ['Function', ['Block', ['Add', 'q', 1]], 'q']]).evaluate();
+    ce.box([
+      'Assign',
+      'h',
+      ['Function', ['Block', ['Add', 'q', 1]], 'q'],
+    ]).evaluate();
     const value = ce.box(['h', 's']).evaluate();
     expect(value.operator).toBe('Error');
     expect(errorFrames(value)).toEqual([]);
@@ -785,9 +806,9 @@ describe('ERROR PROPAGATION — async, first-error and partial application', () 
       'Error("oops")'
     );
     // Freeze: a collection keeps the failed cell in place.
-    expect(
-      (await ce.box(['List', 1, ERR]).evaluateAsync()).operator
-    ).toBe('List');
+    expect((await ce.box(['List', 1, ERR]).evaluateAsync()).operator).toBe(
+      'List'
+    );
     expect(calls()).toBe(0);
   });
 
@@ -812,7 +833,12 @@ describe('ERROR PROPAGATION — async, first-error and partial application', () 
     // One argument for a two-parameter literal: the curry branch. A literal
     // error argument and one that only fails when EVALUATED both bubble.
     expect(ce.box(['h', ERR]).evaluate().toString()).toBe('Error("oops")');
-    expect(ce.box(['h', ['boom']]).evaluate().toString()).toBe('Error("boom")');
+    expect(
+      ce
+        .box(['h', ['boom']])
+        .evaluate()
+        .toString()
+    ).toBe('Error("boom")');
     expect(calls()).toBe(0);
   });
 });
@@ -848,7 +874,8 @@ describe('ERROR PROPAGATION — rung 3: the §8a route-divergence residue is clo
     // `Simplify`'s handler EVALUATES its operand before simplifying, and that
     // evaluation bubbles on its own terms — so both routes yield the bare
     // error rather than the frozen tree.
-    const bare = 'Error(ErrorCode("incompatible-type", "number", "string"), "a")';
+    const bare =
+      'Error(ErrorCode("incompatible-type", "number", "string"), "a")';
     expect(ce.box(['Simplify', BAD]).evaluate().toString()).toBe(bare);
     expect(ce.box(['Pipe', BAD, 'Simplify']).evaluate().toString()).toBe(bare);
   });
@@ -862,7 +889,9 @@ describe('ERROR PROPAGATION — rung 3: the §8a route-divergence residue is clo
     // §6a.4: the throw was inside `assume()`'s own dispatcher, so it escaped
     // to the host on the direct route while Epsil turned it into a value.
     const ce = new ComputeEngine();
-    expect(() => ce.box(['Assume', ['Ln', { str: 'a' }]]).evaluate()).not.toThrow();
+    expect(() =>
+      ce.box(['Assume', ['Ln', { str: 'a' }]]).evaluate()
+    ).not.toThrow();
     expect(() => ce.box(['Assume', 5]).evaluate()).not.toThrow();
     expect(ce.assume(ce.box(['Ln', { str: 'a' }]))).toBe('not-a-predicate');
     expect(epsil('Assume(Ln("a"))')).not.toContain('Unsupported assumption');
@@ -874,9 +903,9 @@ describe('ERROR PROPAGATION — rung 3: the §8a route-divergence residue is clo
       'not-a-predicate'
     );
     const ok = new ComputeEngine();
-    expect(
-      ok.box(['Assume', ['Greater', 'x', 0]]).evaluate().string
-    ).toBe('ok');
+    expect(ok.box(['Assume', ['Greater', 'x', 0]]).evaluate().string).toBe(
+      'ok'
+    );
   });
 });
 
@@ -918,22 +947,37 @@ describe('ERROR PROPAGATION — Nothing: a written or a computed argument is bou
   test('an argument that only EVALUATES to Nothing is bound — on every route', () => {
     const ce = nothingSetup();
     // Named callee.
-    expect(ce.box(['f', ['g']]).evaluate().toString()).toBe(
-      'TypeFrom("nothing")'
-    );
-    expect(ce.box(['Apply', 'f', ['g']]).evaluate().toString()).toBe(
-      'TypeFrom("nothing")'
-    );
-    expect(ce.box(['Pipe', ['g'], 'f']).evaluate().toString()).toBe(
-      'TypeFrom("nothing")'
-    );
+    expect(
+      ce
+        .box(['f', ['g']])
+        .evaluate()
+        .toString()
+    ).toBe('TypeFrom("nothing")');
+    expect(
+      ce
+        .box(['Apply', 'f', ['g']])
+        .evaluate()
+        .toString()
+    ).toBe('TypeFrom("nothing")');
+    expect(
+      ce
+        .box(['Pipe', ['g'], 'f'])
+        .evaluate()
+        .toString()
+    ).toBe('TypeFrom("nothing")');
     // `Function`-literal callee (the route that never reaches `flattenOps`).
-    expect(ce.box(['Apply', NOTHING_FN, ['g']]).evaluate().toString()).toBe(
-      'TypeFrom("nothing")'
-    );
-    expect(ce.box(['Pipe', ['g'], NOTHING_FN]).evaluate().toString()).toBe(
-      'TypeFrom("nothing")'
-    );
+    expect(
+      ce
+        .box(['Apply', NOTHING_FN, ['g']])
+        .evaluate()
+        .toString()
+    ).toBe('TypeFrom("nothing")');
+    expect(
+      ce
+        .box(['Pipe', ['g'], NOTHING_FN])
+        .evaluate()
+        .toString()
+    ).toBe('TypeFrom("nothing")');
     expect(epsil('let g = () => Nothing; (x => Type(x))(g())')).toBe(
       'TypeFrom("nothing")'
     );
@@ -970,8 +1014,14 @@ describe('ERROR PROPAGATION — an argument whose value the signature refuses', 
   test.each([
     [['Ln', 'w'], ['Ln 1']],
     [['Sqrt', 'w'], ['Sqrt 1']],
-    [['Subtract', 3, ['Ln', 'w']], ['Ln 1', 'Negate 1', 'Add 1']],
-    [['Multiply', ['Ln', 'w'], 2], ['Ln 1', 'Multiply 2']],
+    [
+      ['Subtract', 3, ['Ln', 'w']],
+      ['Ln 1', 'Negate 1', 'Add 1'],
+    ],
+    [
+      ['Multiply', ['Ln', 'w'], 2],
+      ['Ln 1', 'Multiply 2'],
+    ],
   ] as [MathJsonExpression, string[]][])('%j', (json, expected) => {
     expect(frames(engine(), json)).toEqual(expected);
   });

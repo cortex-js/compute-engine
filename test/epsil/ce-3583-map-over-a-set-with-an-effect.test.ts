@@ -29,7 +29,7 @@ c`)
       run(`${KEEP}let d = set(1, 6)
 let u = map(keep, d)
 (u, u, c)`)
-    ).toBe('(Set("False", "True"), Set("False", "True"), 2)');
+    ).toBe('(Set(False, True), Set(False, True), 2)');
   });
 
   test('a source declared any', () => {
@@ -37,7 +37,7 @@ let u = map(keep, d)
       run(`${KEEP}let d: any = set(1, 6)
 let u = map(keep, d)
 (u, c)`)
-    ).toBe('(Set("False", "True"), 2)');
+    ).toBe('(Set(False, True), 2)');
   });
 
   test('two elements with the same result', () => {
@@ -46,7 +46,7 @@ let u = map(keep, d)
 let u = map(keep, d)
 let n = count(u)
 (u, n, c)`)
-    ).toBe('(Set("False", "True"), 2, 3)');
+    ).toBe('(Set(False, True), 2, 3)');
   });
 
   test('listed with listFrom', () => {
@@ -54,7 +54,7 @@ let n = count(u)
       run(`${KEEP}let d = set(1, 6)
 let u = listFrom(map(keep, d))
 (u, c)`)
-    ).toBe('(["False","True"], 2)');
+    ).toBe('([False,True], 2)');
   });
 
   test('joined with a list', () => {

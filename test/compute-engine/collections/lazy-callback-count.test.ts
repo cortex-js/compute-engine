@@ -175,13 +175,13 @@ describe('lazy collection: a consumer that needs fewer elements runs fewer', () 
   // A short-circuiting consumer must STOP at the first decisive element.
   test('Any stops at the first true: 1 run', () => {
     expect(run(`let s = Any(Map((x) => b1(), [1, 2, 3]))\n(s, n)`)) //
-      .toBe('("True", 1)');
+      .toBe('(True, 1)');
   });
 
   // `All` has no early exit here — every element is true, so all 3 are tested.
   test('All tests every element until one fails: 3 runs', () => {
     expect(run(`let s = All(Map((x) => b1(), [1, 2, 3]))\n(s, n)`)) //
-      .toBe('("True", 3)');
+      .toBe('(True, 3)');
   });
 
   // Indexing materializes ONE element, not the prefix and not the whole
@@ -448,9 +448,7 @@ describe('a DECLINED enumeration is not an EMPTY one', () => {
   });
 
   test('Max of a Missing operand is Missing', () => {
-    expect(ce.box(['Max', 'Missing']).evaluate().toString()).toBe(
-      '"Missing"'
-    );
+    expect(ce.box(['Max', 'Missing']).evaluate().toString()).toBe('"Missing"');
   });
 
   test('Mean of an empty collection is still NaN', () => {
@@ -934,9 +932,12 @@ describe('a slice of a filter runs the predicate once per element read (CE-2936)
     expect(viaAsync.operator).toBe('Sum');
     // A limit that the run of rejected elements does not reach.
     ce.iterationLimit = 100;
-    expect(ce.box(['Sum', view] as any).evaluate().toString()).toBe(
-      sumWithoutGiveUp
-    );
+    expect(
+      ce
+        .box(['Sum', view] as any)
+        .evaluate()
+        .toString()
+    ).toBe(sumWithoutGiveUp);
   });
 
   // A negative bound over a source too long to list, whose count is not

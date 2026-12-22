@@ -28,8 +28,8 @@ const fn = (h: string, ops: Expression[]) => ce.function(h, ops);
 
 describe('boolean value types — comparison producers', () => {
   test.each([
-    ['1 < 2', '1<2', 'true', '"True"'],
-    ['1 > 2', '1>2', 'false', '"False"'],
+    ['1 < 2', '1<2', 'true', 'True'],
+    ['1 > 2', '1>2', 'false', 'False'],
     ['p > q with 3 < p and q < 2', 'p > q', 'true', 'q < p'],
     ['p >= 3 (open lower bound above 3)', 'p \\geq 3', 'true', 'p \\geq 3'],
     // An open bound at the tested value has a gap of zero: the tolerant
@@ -39,7 +39,7 @@ describe('boolean value types — comparison producers', () => {
       '0.5 = 1/2 (value node vs rational singleton)',
       '0.5 = \\frac{1}{2}',
       'true',
-      '"True"',
+      'True',
     ],
   ])('%s', (_label, latex, expectedType, _expectedEval) => {
     const e = ce.parse(latex);
@@ -71,7 +71,7 @@ describe('boolean value types — Equal soundness', () => {
   test('Equal(a, a) is `true` for a NaN-free real', () => {
     const e = fn('Equal', [sym('a'), sym('a')]);
     expect(typeOf(e)).toBe('true');
-    expect(evalOf(e)).toBe('"True"');
+    expect(evalOf(e)).toBe('True');
   });
 
   test('Equal(n, n) stays `boolean` when n admits NaN (NaN ≠ NaN)', () => {
@@ -133,8 +133,8 @@ describe('boolean value types — connectives and literal predicates', () => {
     expect(typeOf(fn('IsOdd', [ce.number(4)]))).toBe('false');
     expect(typeOf(fn('IsOdd', [sym('k')]))).toBe('boolean');
     // The claims agree with evaluation.
-    expect(evalOf(fn('IsPrime', [ce.number(7)]))).toBe('"True"');
-    expect(evalOf(fn('IsComposite', [ce.number(9)]))).toBe('"True"');
+    expect(evalOf(fn('IsPrime', [ce.number(7)]))).toBe('True');
+    expect(evalOf(fn('IsComposite', [ce.number(9)]))).toBe('True');
   });
 
   test('Element claims on a literal against a literal list or set', () => {
@@ -149,10 +149,10 @@ describe('boolean value types — connectives and literal predicates', () => {
     const set = fn('Set', [ce.number(1), ce.number(0.3)]);
     const near = fn('Element', [ce.number(0.3 + 1e-12), set]);
     expect(typeOf(near)).toBe('false');
-    expect(evalOf(near)).toBe('"False"');
+    expect(evalOf(near)).toBe('False');
     const member = fn('Element', [ce.number(0.3), set]);
     expect(typeOf(member)).toBe('true');
-    expect(evalOf(member)).toBe('"True"');
+    expect(evalOf(member)).toBe('True');
     expect(typeOf(fn('Element', [ce.number(0.5), set]))).toBe('false');
     expect(typeOf(fn('Element', [ce.number(0.3 + 1e-12), list]))).toBe('false');
   });
@@ -185,7 +185,6 @@ describe('boolean value types — storage', () => {
 });
 
 describe('boolean value types — compiler consumption', () => {
-
   test('an impure condition is never dropped', () => {
     const impure = fn('Equal', [fn('Print', [ce.number(1)]), ce.number(1)]);
     expect(impure.isPure).toBe(false);

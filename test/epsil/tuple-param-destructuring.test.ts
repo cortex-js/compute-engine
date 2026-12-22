@@ -42,7 +42,7 @@ describe('EPSIL TUPLE PARAMETER DESTRUCTURING — evaluation', () => {
         '|> Map(((p, q)) => p && q, _)'
     );
     expect(diagnostics).toEqual([]);
-    expect(value.toString()).toBe('["True","False","False","False"]');
+    expect(value.toString()).toBe('[True,False,False,False]');
   });
 
   test('a direct call destructures its single tuple argument', () => {
@@ -237,7 +237,10 @@ describe('EPSIL TUPLE PARAMETER DESTRUCTURING — diagnostics', () => {
     // shape the author wrote minus the duplicate.
     const [ast] = parseEpsil('(x, y, x) => x + y');
     expect(
-      JSON.stringify(operand(ast, 1)).replace(/,?"sourceOffsets":\[\d+,\d+\]/g, '')
+      JSON.stringify(operand(ast, 1)).replace(
+        /,?"sourceOffsets":\[\d+,\d+\]/g,
+        ''
+      )
     ).toBe(
       JSON.stringify({
         fn: [

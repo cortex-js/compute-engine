@@ -212,6 +212,12 @@
   operands joined and its empty operands left out:
   `union(union(1..150, set(200)), set(3))` is `Union(1..150, Set(3, 200))`.
 
+- **`toString()` writes the symbols `True` and `False` without quotes**
+  (CE-3645), so that a boolean does not read as a string.
+  `ce.box(['Tuple', 'False', 1]).toString()` was `("False", 1)` and is now
+  `(False, 1)`; `ce.box('True').toString()` was `"True"` and is now `True`.
+  The string `'True'` still prints as `"True"`.
+
 ### Bug Fixes
 
 - **`takeWhile` on an infinite source gives its finite prefix** (CE-3792).

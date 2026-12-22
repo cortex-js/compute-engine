@@ -221,7 +221,7 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
       const F = 'let F = (x) => x\n';
       expect(run(F + '$-F(3)^2$')).toBe('-9');
       expect(run('let F = (x) => [x, 2]\n$F(3)[1]$')).toBe('3');
-      expect(run('let F = (x) => x > 1\n$\\neg F(3)$')).toBe('"False"');
+      expect(run('let F = (x) => x > 1\n$\\neg F(3)$')).toBe('False');
       expect(run('function h(F) { $-F(3)$ }\nh((x) => x)')).toBe('-3');
       // The program does not show that these values are not functions.
       const call = '((x) => x + 1)';

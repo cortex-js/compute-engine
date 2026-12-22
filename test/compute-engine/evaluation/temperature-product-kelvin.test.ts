@@ -443,7 +443,7 @@ print(-t * 2 J/K, u * 2 J/K)`)
       'K',
     ]);
     expect(run(T + '-u')).toBe('5563/20 K');
-    expect(run(T + '-u == t')).toBe('"True"');
+    expect(run(T + '-u == t')).toBe('True');
     expect(run(T + 'quantityUnit(u)')).toBe('K');
   });
 
@@ -472,7 +472,7 @@ print(-t * 2 J/K, u * 2 J/K)`)
 function half(x: quantity) { -x / 2 }
 function half2(x) { -x / 2 }
 [20 degC + half(t), 20 degC + half2(t), half(t) == -t / 2]`)
-    ).toBe('[6163/40 deltaK,6163/40 deltaK,"True"]');
+    ).toBe('[6163/40 deltaK,6163/40 deltaK,True]');
   });
 
   // A negative number of kelvins in a sum is a subtracted temperature, in a
@@ -492,7 +492,7 @@ function half2(x) { -x / 2 }
     expect(run(Q + '[20 degC - q, 20 degC + v]')).toBe(
       '[(20 - x) deltaK,(20 - x) deltaK]'
     );
-    expect(run(Q + '20 degC - 2 * q == 20 degC + 2 * v')).toBe('"True"');
+    expect(run(Q + '20 degC - 2 * q == 20 degC + 2 * v')).toBe('True');
     expect(run(Q + 'quantityUnit(20 degC + q)')).toBe('K');
   });
 
@@ -544,11 +544,11 @@ function f() scope { t = ${M('0.4')}; 20 degC }
 
   test('a comparison and an absolute value', () => {
     // −278.15 K < 268.15 K
-    expect(run(T + 'u < -5 degC')).toBe('"True"');
-    expect(run(T + 'u == -5 degC')).toBe('"False"');
-    expect(run(T + 'u == -t')).toBe('"True"');
-    expect(run(T + 'u == 1 m')).toBe('"False"');
-    expect(run(T + 'u == quantity(-5563/20, K)')).toBe('"True"');
+    expect(run(T + 'u < -5 degC')).toBe('True');
+    expect(run(T + 'u == -5 degC')).toBe('False');
+    expect(run(T + 'u == -t')).toBe('True');
+    expect(run(T + 'u == 1 m')).toBe('False');
+    expect(run(T + 'u == quantity(-5563/20, K)')).toBe('True');
     expect(run(T + 'abs(u)')).toBe('5563/20 K');
     // 270.15 K, for a reading and for its negation
     expect(run('let m = -3 degC\n[abs(m), abs(-m)]')).toBe(
@@ -556,8 +556,8 @@ function f() scope { t = ${M('0.4')}; 20 degC }
     );
     // Two negations: −278.15 K > −283.15 K
     const N10 = ['Negate', degC(10)];
-    expect(evaluate(['Greater', ['Negate', degC(5)], N10])).toBe('"True"');
-    expect(evaluate(['Equal', ['Negate', degC(5)], N10])).toBe('"False"');
+    expect(evaluate(['Greater', ['Negate', degC(5)], N10])).toBe('True');
+    expect(evaluate(['Equal', ['Negate', degC(5)], N10])).toBe('False');
     // Under `.N()`, the exact magnitude is compared: −(274.15 + 10⁻³⁰) K is
     // less than −274.15 K
     const tiny = ['Add', 1, ['Power', 10, -30]];
@@ -566,7 +566,7 @@ function f() scope { t = ${M('0.4')}; 20 degC }
       ['Negate', degC(tiny as never)],
       ['Quantity', ['Rational', -5483, 20], 'K'],
     ];
-    expect(ce.box(less).N().toString()).toBe('"True"');
+    expect(ce.box(less).N().toString()).toBe('True');
   });
 
   test('a sum with a reading below zero is written with parentheses', () => {
@@ -583,8 +583,8 @@ function f() scope { t = ${M('0.4')}; 20 degC }
 
   test('a negated reading with no value is equal to nothing', () => {
     const n = ce.box(['Negate', degC(NaN)]).evaluate();
-    expect(ce.box(['Equal', n, n]).evaluate().toString()).toBe('"False"');
-    expect(ce.box(['Less', n, n]).evaluate().toString()).toBe('"False"');
+    expect(ce.box(['Equal', n, n]).evaluate().toString()).toBe('False');
+    expect(ce.box(['Less', n, n]).evaluate().toString()).toBe('False');
   });
 
   test('an unevaluated term of an arithmetic method', () => {

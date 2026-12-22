@@ -110,7 +110,7 @@ two(map(shout, 1..2))`,
     expect(
       run(`let a = [random() for k in 1..3]
 sum(a) == sum(a)`)
-    ).toBe('"True"');
+    ).toBe('True');
   });
 });
 
@@ -295,7 +295,7 @@ let t = map(same, 1..2)
 let a = r(1)
 let b = r(2)
 a == b`)
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('in a tuple and in a record', () => {
@@ -320,7 +320,7 @@ a == b`)
     expect(
       run(`let t = [[random() for i in 1..2] for j in 1..2]
 t[1] == t[2]`)
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('the asynchronous route', async () => {
@@ -382,7 +382,7 @@ describe('CE-3190: A COMPREHENSION WHOSE DOMAIN HAS AN EFFECT', () => {
     expect(
       run(`let t = [x for x in [random() for i in 1..3]]
 t == t`)
-    ).toBe('"True"');
+    ).toBe('True');
     const ce = new ComputeEngine();
     const value = executeEpsil(
       ce,

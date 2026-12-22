@@ -169,7 +169,7 @@ describe('Congruent — modular congruence of large integers', () => {
       new ComputeEngine(),
       'function Power(x, y) { x + y }\nN(Congruent(Power(2, 3), 5, 7))'
     );
-    expect(r.value.toString()).toEqual('"True"');
+    expect(r.value.toString()).toEqual('True');
   });
 
   test('a float with more digits than the precision stays unevaluated', () => {

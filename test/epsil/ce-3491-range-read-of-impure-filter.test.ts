@@ -175,7 +175,7 @@ function keep(x) scope -> boolean { n = n + 1; true }
     );
     expect(
       value(`${KEEP}let u = filter(1..oo, keep)[[true, false, true]]\n(u, n)`)
-    ).toBe('(At(Filter(1..oo, "keep"), ["True","False","True"]), 0)');
+    ).toBe('(At(Filter(1..oo, "keep"), [True,False,True]), 0)');
     expect(value(`${KEEP}let u = filter(1..oo, keep)[3]\n(u, n)`)).toBe(
       '(3, 3)'
     );

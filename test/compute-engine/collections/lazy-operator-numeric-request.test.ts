@@ -72,16 +72,16 @@ describe('a lazy operator in the body of a user function under .N()', () => {
   test('the body of a quantifier', () => {
     const body = ['Less', 'x', ['Multiply', 25, 'k']];
     const domain = ['Element', 'k', ['List', 1]];
-    expect(n(engineWith(['Exists', domain, body]), Q)).toBe('"True"');
-    expect(n(engineWith(['ForAll', domain, body]), Q)).toBe('"True"');
+    expect(n(engineWith(['Exists', domain, body]), Q)).toBe('True');
+    expect(n(engineWith(['ForAll', domain, body]), Q)).toBe('True');
   });
 
   test('a comparison of a jump in the body', () => {
     // The exact value of `Floor(x)` is not the exact evaluation of
     // `Floor(x)` with `x` bound to the float `25`: the comparison uses the
     // float `24` that the `Floor` reads from the recorded argument.
-    expect(n(engineWith(['Equal', ['Floor', 'x'], 24]), Q)).toBe('"True"');
-    expect(n(engineWith(['NotEqual', ['Floor', 'x'], 24]), Q)).toBe('"False"');
+    expect(n(engineWith(['Equal', ['Floor', 'x'], 24]), Q)).toBe('True');
+    expect(n(engineWith(['NotEqual', ['Floor', 'x'], 24]), Q)).toBe('False');
   });
 
   test('the parse route', () => {
@@ -182,7 +182,6 @@ describe('a lazy operator at the top level under .N()', () => {
         .toString()
     ).toBe('1');
   });
-
 });
 
 // `H = H_20000 ≈ 10.48`. The exact value of a harmonic sum is a rational
@@ -343,8 +342,8 @@ describe('the exact re-read of an expression that reads a parameter', () => {
       { num: '9'.repeat(30) },
       { num: '1' + '0'.repeat(30) },
     ];
-    expect(n(ce, r)).toBe('"True"');
-    expect(n(ce, ['Subtract', 1, ['Power', 10, -30]])).toBe('"True"');
+    expect(n(ce, r)).toBe('True');
+    expect(n(ce, ['Subtract', 1, ['Power', 10, -30]])).toBe('True');
   });
 
   test('an integer argument is read exactly', () => {
@@ -374,13 +373,13 @@ describe('a comparison of numbers too large for a double under .N()', () => {
         .box(['Less', A, B] as any)
         .N()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       ce
         .box(['Less', B, A] as any)
         .N()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('the condition of an If', () => {

@@ -314,7 +314,7 @@ describe('a valueless source leaves every operator inert', () => {
   it('the answers a value would give are not the ones inertness replaced', () => {
     const ce = engineWithValuelessXs();
     ce.assign('xs', ce.box(['List', 1, 5]));
-    expect(ce.box(['Any', 'xs', P]).evaluate().toString()).toBe('"True"');
+    expect(ce.box(['Any', 'xs', P]).evaluate().toString()).toBe('True');
     expect(ce.box(['Filter', 'xs', P]).evaluate().toString()).toBe('[5]');
     expect(ce.box(['IndexWhere', 'xs', P]).evaluate().toString()).toBe('2');
   });
@@ -332,7 +332,7 @@ describe('a valueless source leaves every operator inert', () => {
     expect(ce.box(['TakeWhile', chars, isA]).evaluate().toString()).toBe(
       '["a","a"]'
     );
-    expect(ce.box(['Any', chars, isA]).evaluate().toString()).toBe('"True"');
+    expect(ce.box(['Any', chars, isA]).evaluate().toString()).toBe('True');
   });
 
   // A genuinely EMPTY collection still gets the definite answers.
@@ -349,13 +349,13 @@ describe('a valueless source leaves every operator inert', () => {
         .box(['Any', ['List'], P])
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       ce
         .box(['All', ['List'], P])
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       ce
         .box(['Find', ['List'], P])
@@ -547,7 +547,7 @@ describe('isEnumerableCollection separates empty from unwalkable', () => {
           .box(['Any', ['Characters', { str: 'aab' }], isA])
           .evaluate()
           .toString()
-      ).toBe('"True"');
+      ).toBe('True');
     });
   });
 
@@ -832,13 +832,13 @@ describe('isEnumerableCollection separates empty from unwalkable', () => {
           .box(['Any', ['Take', 'xs', 0], P])
           .evaluate()
           .toString()
-      ).toBe('"False"');
+      ).toBe('False');
       expect(
         e
           .box(['All', ['Take', 'xs', 0], P])
           .evaluate()
           .toString()
-      ).toBe('"True"');
+      ).toBe('True');
       // A positive bound still propagates from the source.
       expect(e.box(['Take', 'xs', 2]).isEnumerableCollection).toBe(false);
     });
@@ -899,7 +899,9 @@ describe('a bounded type variable of a callback is checked against the elements'
     expect(ce.box(['Map', 'h', 'ns']).isValid).toBe(true);
     expect(ce.box(['Map', 'h', 'nr']).isValid).toBe(true);
     expect(
-      ce.box(['Map', 'h', ['List', ['List', 1, 2], ['List', 3]]]).evaluate()
+      ce
+        .box(['Map', 'h', ['List', ['List', 1, 2], ['List', 3]]])
+        .evaluate()
         .toString()
     ).toBe('[[1,2],[3]]');
   });

@@ -38,10 +38,10 @@ describe('a literal index read narrows one tuple component', () => {
   test('Epsil: a boolean first element and an integer second element', () => {
     const even = run(`${PROGRAM}\nf((true, 4))`);
     expect(even.diagnostics).toEqual([]);
-    expect(even.value?.toString()).toBe('"False"');
+    expect(even.value?.toString()).toBe('False');
     const odd = run(`${PROGRAM}\nf((true, 3))`);
     expect(odd.diagnostics).toEqual([]);
-    expect(odd.value?.toString()).toBe('"True"');
+    expect(odd.value?.toString()).toBe('True');
   });
 
   test('MathJSON: the Function literal is valid and types its parameter as a tuple', () => {
@@ -54,13 +54,13 @@ describe('a literal index read narrows one tuple component', () => {
         .box(['Apply', LAMBDA, ['Tuple', 'True', 4]])
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       ce
         .box(['Apply', LAMBDA, ['Tuple', 'True', 3]])
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('a component that no read uses is unknown, and the length is the largest index', () => {

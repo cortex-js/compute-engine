@@ -12,9 +12,7 @@ describe('Approximate equality operators', () => {
 
     test('Numbers within tolerance are approximately equal', () => {
       const tol = ce.tolerance;
-      expect(
-        ce.expr(['Approx', 1, 1 + tol / 2]).evaluate().json
-      ).toBe('True');
+      expect(ce.expr(['Approx', 1, 1 + tol / 2]).evaluate().json).toBe('True');
     });
 
     test('Numbers outside tolerance are not approximately equal', () => {
@@ -22,9 +20,9 @@ describe('Approximate equality operators', () => {
     });
 
     test('Pi ≈ 3.14159265 within tolerance', () => {
-      expect(
-        ce.expr(['Approx', 'Pi', 3.141592653589793]).evaluate().json
-      ).toBe('True');
+      expect(ce.expr(['Approx', 'Pi', 3.141592653589793]).evaluate().json).toBe(
+        'True'
+      );
     });
 
     test('Pi is not approximately 3', () => {
@@ -39,9 +37,9 @@ describe('Approximate equality operators', () => {
     });
 
     test('Multi-argument chain: one pair not close', () => {
-      expect(
-        ce.expr(['Approx', 1, 1.0000001, 5]).evaluate().json
-      ).toBe('False');
+      expect(ce.expr(['Approx', 1, 1.0000001, 5]).evaluate().json).toBe(
+        'False'
+      );
     });
 
     test('Single argument returns True', () => {
@@ -62,15 +60,13 @@ describe('Approximate equality operators', () => {
 
     test('Numbers within tolerance', () => {
       const tol = ce.tolerance;
-      expect(
-        ce.expr(['TildeFullEqual', 2, 2 + tol / 2]).evaluate().json
-      ).toBe('True');
+      expect(ce.expr(['TildeFullEqual', 2, 2 + tol / 2]).evaluate().json).toBe(
+        'True'
+      );
     });
 
     test('Numbers outside tolerance', () => {
-      expect(
-        ce.expr(['TildeFullEqual', 1, 2]).evaluate().json
-      ).toBe('False');
+      expect(ce.expr(['TildeFullEqual', 1, 2]).evaluate().json).toBe('False');
     });
   });
 
@@ -80,9 +76,7 @@ describe('Approximate equality operators', () => {
     });
 
     test('Numbers outside tolerance', () => {
-      expect(
-        ce.expr(['TildeEqual', 1, 100]).evaluate().json
-      ).toBe('False');
+      expect(ce.expr(['TildeEqual', 1, 100]).evaluate().json).toBe('False');
     });
   });
 
@@ -92,23 +86,17 @@ describe('Approximate equality operators', () => {
     });
 
     test('Numbers outside tolerance', () => {
-      expect(
-        ce.expr(['ApproxEqual', 0, 1]).evaluate().json
-      ).toBe('False');
+      expect(ce.expr(['ApproxEqual', 0, 1]).evaluate().json).toBe('False');
     });
   });
 
   describe('ApproxNotEqual', () => {
     test('Different numbers are approximately not equal', () => {
-      expect(
-        ce.expr(['ApproxNotEqual', 1, 2]).evaluate().json
-      ).toBe('True');
+      expect(ce.expr(['ApproxNotEqual', 1, 2]).evaluate().json).toBe('True');
     });
 
     test('Close numbers are not approximately-not-equal', () => {
-      expect(
-        ce.expr(['ApproxNotEqual', 5, 5]).evaluate().json
-      ).toBe('False');
+      expect(ce.expr(['ApproxNotEqual', 5, 5]).evaluate().json).toBe('False');
     });
   });
 });
@@ -126,49 +114,42 @@ describe('Negated approximate equality operators', () => {
 
   describe('NotTildeFullEqual', () => {
     test('Different numbers', () => {
-      expect(
-        ce.expr(['NotTildeFullEqual', 1, 100]).evaluate().json
-      ).toBe('True');
+      expect(ce.expr(['NotTildeFullEqual', 1, 100]).evaluate().json).toBe(
+        'True'
+      );
     });
 
     test('Same numbers', () => {
-      expect(
-        ce.expr(['NotTildeFullEqual', 5, 5]).evaluate().json
-      ).toBe('False');
+      expect(ce.expr(['NotTildeFullEqual', 5, 5]).evaluate().json).toBe(
+        'False'
+      );
     });
   });
 
   describe('NotTildeEqual', () => {
     test('Different numbers', () => {
-      expect(
-        ce.expr(['NotTildeEqual', 1, 50]).evaluate().json
-      ).toBe('True');
+      expect(ce.expr(['NotTildeEqual', 1, 50]).evaluate().json).toBe('True');
     });
 
     test('Same numbers', () => {
-      expect(
-        ce.expr(['NotTildeEqual', 7, 7]).evaluate().json
-      ).toBe('False');
+      expect(ce.expr(['NotTildeEqual', 7, 7]).evaluate().json).toBe('False');
     });
   });
 
   describe('NotApproxEqual', () => {
     test('the declared relation includes one-operand chains (CE-2838)', () => {
-      expect(ce.lookupDefinition('NotApproxEqual')!.operator!.signature.toString())
-        .toBe('(any, any*) -> boolean');
+      expect(
+        ce.lookupDefinition('NotApproxEqual')!.operator!.signature.toString()
+      ).toBe('(any, any*) -> boolean');
       expect(ce.expr(['NotApproxEqual', 1]).evaluate().json).toBe('False');
     });
 
     test('Different numbers', () => {
-      expect(
-        ce.expr(['NotApproxEqual', 0, 1]).evaluate().json
-      ).toBe('True');
+      expect(ce.expr(['NotApproxEqual', 0, 1]).evaluate().json).toBe('True');
     });
 
     test('Same numbers', () => {
-      expect(
-        ce.expr(['NotApproxEqual', 10, 10]).evaluate().json
-      ).toBe('False');
+      expect(ce.expr(['NotApproxEqual', 10, 10]).evaluate().json).toBe('False');
     });
   });
 });
@@ -188,15 +169,11 @@ describe('Ordering operators', () => {
     });
 
     test('Multi-argument chain: 1 ≺ 2 ≺ 3', () => {
-      expect(
-        ce.expr(['Precedes', 1, 2, 3]).evaluate().json
-      ).toBe('True');
+      expect(ce.expr(['Precedes', 1, 2, 3]).evaluate().json).toBe('True');
     });
 
     test('Multi-argument chain: 1 ≺ 3 ≺ 2 is false', () => {
-      expect(
-        ce.expr(['Precedes', 1, 3, 2]).evaluate().json
-      ).toBe('False');
+      expect(ce.expr(['Precedes', 1, 3, 2]).evaluate().json).toBe('False');
     });
 
     test('Symbolic arguments return undefined', () => {
@@ -219,15 +196,11 @@ describe('Ordering operators', () => {
     });
 
     test('Multi-argument chain: 3 ≻ 2 ≻ 1', () => {
-      expect(
-        ce.expr(['Succeeds', 3, 2, 1]).evaluate().json
-      ).toBe('True');
+      expect(ce.expr(['Succeeds', 3, 2, 1]).evaluate().json).toBe('True');
     });
 
     test('Multi-argument chain: 3 ≻ 1 ≻ 2 is false', () => {
-      expect(
-        ce.expr(['Succeeds', 3, 1, 2]).evaluate().json
-      ).toBe('False');
+      expect(ce.expr(['Succeeds', 3, 1, 2]).evaluate().json).toBe('False');
     });
   });
 
@@ -386,10 +359,9 @@ describe('A mixed chain serializes as a chain (CE-433)', () => {
     ).toBe('(a\\lt b\\le c)=P');
     // A negated link with three operands: the parser makes only pairs.
     expect(
-      ce.box(
-        ['And', ['NotLess', 'a', 'b', 'c'], ['Less', 'c', 'd']],
-        { form: 'raw' }
-      ).latex
+      ce.box(['And', ['NotLess', 'a', 'b', 'c'], ['Less', 'c', 'd']], {
+        form: 'raw',
+      }).latex
     ).toBe('a\\nless b\\nless c\\land c\\lt d');
   });
 
@@ -419,7 +391,10 @@ describe('A mixed chain serializes as a chain (CE-433)', () => {
         latexTrigger: '\\wedge',
         precedence: 235,
         serialize: (s: any, e: any) =>
-          e.slice(1).map((x: any) => s.serialize(x)).join('\\wedge '),
+          e
+            .slice(1)
+            .map((x: any) => s.serialize(x))
+            .join('\\wedge '),
       },
     ]);
     expect(wedge.box(chain as never, { form: 'raw' }).latex).toBe(
@@ -1137,7 +1112,9 @@ describe('Same (Epsil `===`) — total structural identity', () => {
     const e = new ComputeEngine();
     e.assign('x', 5);
     expect(e.box(['Same', ['Add', 'x', 1], 6]).evaluate().symbol).toBe('True');
-    expect(e.box(['IsSame', ['Add', 'x', 1], 6]).evaluate().symbol).toBe('False');
+    expect(e.box(['IsSame', ['Add', 'x', 1], 6]).evaluate().symbol).toBe(
+      'False'
+    );
     expect(e.box(['Equal', ['Add', 'x', 1], 6]).evaluate().symbol).toBe('True');
   });
 
@@ -1213,9 +1190,9 @@ describe('Same (Epsil `===`) — total structural identity', () => {
     expect(s(nan([0, 3]), nan([8, 11]))).toBe('True');
     expect(ce.box(nan([0, 3])).isSame(ce.box(nan([8, 11])))).toBe(true);
     // ...and `Equal` still says `False` (IEEE, unchanged).
-    expect(
-      ce.box(['Equal', nan([0, 3]), nan([8, 11])]).evaluate().symbol
-    ).toBe('False');
+    expect(ce.box(['Equal', nan([0, 3]), nan([8, 11])]).evaluate().symbol).toBe(
+      'False'
+    );
     // NaN is not the same as any other number leaf.
     expect(s(nan([0, 3]), 1)).toBe('False');
     expect(s(nan([0, 3]), 'PositiveInfinity')).toBe('False');
@@ -1315,9 +1292,7 @@ describe('Exact ordering of number literals', () => {
 
   test('radicals are ordered exactly', () => {
     expect(ce.parse('\\sqrt{2}').isLess(ce.parse('\\sqrt{3}'))).toBe(true);
-    expect(ce.parse('-\\sqrt{2}').isGreater(ce.parse('-\\sqrt{3}'))).toBe(
-      true
-    );
+    expect(ce.parse('-\\sqrt{2}').isGreater(ce.parse('-\\sqrt{3}'))).toBe(true);
     // 7/5 = 1.4 < √2 < 3/2
     expect(ce.parse('\\frac{7}{5}').isLess(ce.parse('\\sqrt{2}'))).toBe(true);
     expect(ce.parse('\\frac{3}{2}').isGreater(ce.parse('\\sqrt{2}'))).toBe(
@@ -1464,25 +1439,25 @@ describe('Element-wise comparison of exact operands under N', () => {
 
   test('a list against a scalar', () => {
     expect(ce.box(['Less', thirds, 1]).N().toString()).toBe(
-      '["True","True","False"]'
+      '[True,True,False]'
     );
     expect(ce.box(['LessEqual', 1, thirds]).N().toString()).toBe(
-      '["False","False","True"]'
+      '[False,False,True]'
     );
     expect(ce.box(['Equal', thirds, 1]).N().toString()).toBe(
-      '["False","False","True"]'
+      '[False,False,True]'
     );
     expect(ce.box(['NotEqual', thirds, 1]).N().toString()).toBe(
-      '["True","True","False"]'
+      '[True,True,False]'
     );
   });
 
   test('a list against a list', () => {
     expect(ce.box(['Less', thirds, exact]).N().toString()).toBe(
-      '["False","False","False"]'
+      '[False,False,False]'
     );
     expect(ce.box(['GreaterEqual', thirds, exact]).N().toString()).toBe(
-      '["True","True","True"]'
+      '[True,True,True]'
     );
   });
 
@@ -1495,11 +1470,11 @@ describe('Element-wise comparison of exact operands under N', () => {
   test('the parse route and the async route', async () => {
     expect(
       ce.parse('\\frac{\\operatorname{Range}(1,3)}{3} < 1').N().toString()
-    ).toBe('["True","True","False"]');
+    ).toBe('[True,True,False]');
     const r = await ce
       .box(['Less', thirds, 1])
       .evaluateAsync({ numericApproximation: true });
-    expect(r.toString()).toBe('["True","True","False"]');
+    expect(r.toString()).toBe('[True,True,False]');
   });
 
   test('a comparison far from a tie does not change', () => {
@@ -1508,7 +1483,7 @@ describe('Element-wise comparison of exact operands under N', () => {
         .box(['Less', ['Multiply', ['Range', 1, 3], 1.5], 3])
         .N()
         .toString()
-    ).toBe('["True","False","False"]');
+    ).toBe('[True,False,False]');
   });
 });
 
@@ -1643,9 +1618,7 @@ describe('equivalence of two chains of three or more operands', () => {
   // `x = y = 1` and `x = y = 2` were equivalent.
   test('Equal chains with different last operands are not equivalent', () => {
     const a = ce.box(['Equal', 'x', 'y', 1]);
-    expect(a.isIdenticallyEqual(ce.box(['Equal', 'x', 'y', 2]))).not.toBe(
-      true
-    );
+    expect(a.isIdenticallyEqual(ce.box(['Equal', 'x', 'y', 2]))).not.toBe(true);
     expect(a.isIdenticallyEqual(ce.box(['Equal', 'x', 'y', 1]))).toBe(true);
   });
 

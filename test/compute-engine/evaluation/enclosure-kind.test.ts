@@ -509,7 +509,7 @@ sin(tiny / 2)`
     });
     engine.declare('u', 'enclosure | nan');
     engine.assign('u', engine.box(E(1, 2)));
-    expect(engine.box(['F', 'u']).evaluate().toString()).toBe('"True"');
+    expect(engine.box(['F', 'u']).evaluate().toString()).toBe('True');
     expect(evaluate).toHaveBeenCalledTimes(1);
   });
 
@@ -996,21 +996,21 @@ describe('`Element` WITH AN ENCLOSURE', () => {
   const ev = (x: Json): string => ce.box(x).evaluate().toString();
 
   test('a real is in the enclosure when it is between the endpoints', () => {
-    expect(ev(['Element', 1.5, E(1, 2)])).toBe('"True"');
-    expect(ev(['Element', 3, E(1, 2)])).toBe('"False"');
-    expect(ev(['Element', 2, E(1, 2)])).toBe('"True"');
-    expect(ev(['Element', 'Pi', E(3, 4)])).toBe('"True"');
-    expect(ev(['Element', 'Pi', E(0, 3)])).toBe('"False"');
-    expect(ev(['NotElement', 3, E(1, 2)])).toBe('"True"');
+    expect(ev(['Element', 1.5, E(1, 2)])).toBe('True');
+    expect(ev(['Element', 3, E(1, 2)])).toBe('False');
+    expect(ev(['Element', 2, E(1, 2)])).toBe('True');
+    expect(ev(['Element', 'Pi', E(3, 4)])).toBe('True');
+    expect(ev(['Element', 'Pi', E(0, 3)])).toBe('False');
+    expect(ev(['NotElement', 3, E(1, 2)])).toBe('True');
     expect(ev(['Element', 'PositiveInfinity', E(1, 'PositiveInfinity')])).toBe(
-      '"False"'
+      'False'
     );
   });
 
   test('an enclosure is in an enclosure when it is a part of it', () => {
-    expect(ev(['Element', E(1.2, 1.4), E(1, 2)])).toBe('"True"');
-    expect(ev(['Element', E(0, 1), E(0, 1)])).toBe('"True"');
-    expect(ev(['Element', E(0, 3), E(1, 2)])).toBe('"False"');
+    expect(ev(['Element', E(1.2, 1.4), E(1, 2)])).toBe('True');
+    expect(ev(['Element', E(0, 1), E(0, 1)])).toBe('True');
+    expect(ev(['Element', E(0, 3), E(1, 2)])).toBe('False');
   });
 
   test('a machine endpoint is compared by its exact value (CE-3904)', () => {
@@ -1022,7 +1022,7 @@ describe('`Element` WITH AN ENCLOSURE', () => {
         .function('Element', [ce.number([14, 15]), x])
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('an endpoint taken out of an enclosure is compared by its binary value (CE-3904)', () => {
@@ -1036,32 +1036,30 @@ describe('`Element` WITH AN ENCLOSURE', () => {
     // below it, as an operand and through the accessors.
     const his = [x.ops![1], ce.box(['EnclosureUpper', x]).evaluate()];
     for (const hi of his) {
-      expect(cmp('GreaterEqual', hi, q)).toBe('"True"');
-      expect(cmp('Greater', hi, q)).toBe('"True"');
-      expect(cmp('Less', hi, q)).toBe('"False"');
+      expect(cmp('GreaterEqual', hi, q)).toBe('True');
+      expect(cmp('Greater', hi, q)).toBe('True');
+      expect(cmp('Less', hi, q)).toBe('False');
     }
     const los = [x.ops![0], ce.box(['EnclosureLower', x]).evaluate()];
     for (const lo of los) {
-      expect(cmp('LessEqual', lo, q)).toBe('"True"');
-      expect(cmp('Less', lo, q)).toBe('"True"');
+      expect(cmp('LessEqual', lo, q)).toBe('True');
+      expect(cmp('Less', lo, q)).toBe('True');
     }
     // The endpoints of `N(Enclosure(1/10))` are one unit in the last place
     // apart: their difference and the width are 2^-56 exactly.
     const y = ce.box(['N', E(['Rational', 1, 10])]).evaluate();
     const ulp = ce.box(['Power', 2, -56]);
-    expect(cmp('Equal', y.ops![1].sub(y.ops![0]).evaluate(), ulp)).toBe(
-      '"True"'
-    );
+    expect(cmp('Equal', y.ops![1].sub(y.ops![0]).evaluate(), ulp)).toBe('True');
     expect(cmp('Equal', ce.box(['EnclosureWidth', y]).evaluate(), ulp)).toBe(
-      '"True"'
+      'True'
     );
     // An exact operand that is not a rational: the endpoints of
     // `N(Enclosure(Pi))` are the doubles around π
     const pi = ce.box(['N', E('Pi')]).evaluate();
-    expect(cmp('Less', pi.ops![0], ce.box('Pi'))).toBe('"True"');
-    expect(cmp('Greater', pi.ops![1], ce.box('Pi'))).toBe('"True"');
+    expect(cmp('Less', pi.ops![0], ce.box('Pi'))).toBe('True');
+    expect(cmp('Greater', pi.ops![1], ce.box('Pi'))).toBe('True');
     // A float literal is still the decimal it spells
-    expect(cmp('Equal', ce.box(0.1), ce.number([1, 10]))).toBe('"True"');
+    expect(cmp('Equal', ce.box(0.1), ce.number([1, 10]))).toBe('True');
   });
 
   test('every route orders a machine double and an exact value the same way (CE-3904)', () => {
@@ -1106,9 +1104,9 @@ describe('`Element` WITH AN ENCLOSURE', () => {
         x.isEqual(y),
         x.isGreater(y),
       ]).toEqual([
-        order < 0 ? '"True"' : '"False"',
-        order === 0 ? '"True"' : '"False"',
-        order > 0 ? '"True"' : '"False"',
+        order < 0 ? 'True' : 'False',
+        order === 0 ? 'True' : 'False',
+        order > 0 ? 'True' : 'False',
         order < 0,
         order === 0,
         order > 0,
@@ -1129,10 +1127,10 @@ describe('`Element` WITH AN ENCLOSURE', () => {
     expect(h.json).toBe(0.9333333333333333);
     for (const literal of [ce.box(h.json), ce.parse('0.9333333333333333')]) {
       expect(ce.function('Equal', [h, literal]).evaluate().toString()).toBe(
-        '"False"'
+        'False'
       );
       expect(ce.function('Greater', [h, literal]).evaluate().toString()).toBe(
-        '"True"'
+        'True'
       );
     }
   });
@@ -1147,9 +1145,9 @@ describe('`Element` WITH AN ENCLOSURE', () => {
       const q = ce.number([3602879701896397n, 2n ** 54n]);
       const cmp = (op: string): string =>
         ce.function(op, [hi, q]).evaluate().toString();
-      expect(cmp('Equal')).toBe('"True"');
-      expect(cmp('Less')).toBe('"False"');
-      expect(cmp('Greater')).toBe('"False"');
+      expect(cmp('Equal')).toBe('True');
+      expect(cmp('Less')).toBe('False');
+      expect(cmp('Greater')).toBe('False');
     } finally {
       ce.precision = precision;
     }
@@ -1163,9 +1161,9 @@ describe('`Element` WITH AN ENCLOSURE', () => {
       ce.precision = 'machine';
       const cmp = (op: string, a: Json, b: Json): string =>
         ce.box([op, a, b]).evaluate().toString();
-      expect(cmp('Equal', 0.1, ['Rational', 1, 10])).toBe('"True"');
+      expect(cmp('Equal', 0.1, ['Rational', 1, 10])).toBe('True');
       expect(cmp('Equal', ['Add', 0.1, 0.2], ['Rational', 3, 10])).toBe(
-        '"False"'
+        'False'
       );
     } finally {
       ce.precision = precision;
@@ -1324,15 +1322,15 @@ describe('THE HULL AND THE INTERSECTION SEPARATE A FLOAT FROM A CONSTANT', () =>
     // `Math.PI` is below π: the endpoints are in order, the lower one is
     // the float as stored and the midpoint is inside.
     const r = E(3.141592653589793, 'Pi');
-    expect(ev(['Element', 100, r])).toBe('"False"');
-    expect(ev(['Element', 'Pi', r])).toBe('"True"');
+    expect(ev(['Element', 100, r])).toBe('False');
+    expect(ev(['Element', 'Pi', r])).toBe('True');
     expect(ev(['EnclosureLower', r])).toBe('3.141592653589793');
     expect(ev(['EnclosureUpper', r])).toBe('pi');
-    expect(ev(['Element', ['EnclosureMidpoint', r], r])).toBe('"True"');
+    expect(ev(['Element', ['EnclosureMidpoint', r], r])).toBe('True');
     // The double above π is beyond it: the order is reversed.
     const s = E(3.1415926535897936, 'Pi');
     expect(ev(['EnclosureLower', s])).toBe('pi');
-    expect(ev(['Element', 3.2, s])).toBe('"False"');
+    expect(ev(['Element', 3.2, s])).toBe('False');
   });
 
   test('the hull orders a float and a constant', () => {
@@ -1438,14 +1436,14 @@ describe('AN ENDPOINT COMPARES BY ITS VALUE, NOT BY ITS DIGITS (CE-3904)', () =>
 let h = match X { Enclosure(lo, hi) => hi; _ => NaN }
 [X, h, h >= 14/15, h < 14/15, h - 14/15, 0.9333333333333333 - 14/15]`);
     expect(value).toBe(
-      '[Enclosure(0.9333333333333332, 0.9333333333333333),0.9333333333333333,"True","False",0,-3.3333e-17]'
+      '[Enclosure(0.9333333333333332, 0.9333333333333333),0.9333333333333333,True,False,0,-3.3333e-17]'
     );
   });
 
   test('the width of the enclosure of 1/10 is 2^-56', () => {
     const value = run(`let Y = N(enclosure(1/10))
 match Y { Enclosure(lo, hi) => hi - lo == 2^(-56); _ => NaN }`);
-    expect(value).toBe('"True"');
+    expect(value).toBe('True');
   });
 
   test.each([16, 17, 21, 50])('both endpoints, at %d digits', (precision) => {

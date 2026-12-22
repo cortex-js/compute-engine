@@ -146,9 +146,9 @@ describe('CE-371: an operand of a top type', () => {
     ).toEqual({
       type: 'boolean | list<boolean | list<any>>',
       values: [
-        ['"True"', true],
-        ['[["True","True"],["True"]]', true],
-        ['[["True","True"],["True","True"]]', true],
+        ['True', true],
+        ['[[True,True],[True]]', true],
+        ['[[True,True],[True,True]]', true],
       ],
     });
   });

@@ -222,7 +222,7 @@ describe('CE-3893: A MAP OVER A DICTIONARY HELD BY A NAME OF A GENERAL TYPE', ()
           .box(['Equal', m, ['List', 1, 1, 1]])
           .evaluate()
           .toString()
-      ).toBe('"True"');
+      ).toBe('True');
     }
   });
 

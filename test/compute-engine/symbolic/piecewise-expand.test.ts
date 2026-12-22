@@ -74,20 +74,20 @@ describe('PIECEWISE EXPAND: the form', () => {
   ce.declare('y', 'real');
 
   const forms: [string, unknown, string][] = [
-    ['Abs(x)', ['Abs', 'x'], 'Which(0 <= x, x, "True", -x)'],
-    ['Sign(x)', ['Sign', 'x'], 'Which(0 < x, 1, x < 0, -1, "True", 0)'],
+    ['Abs(x)', ['Abs', 'x'], 'Which(0 <= x, x, True, -x)'],
+    ['Sign(x)', ['Sign', 'x'], 'Which(0 < x, 1, x < 0, -1, True, 0)'],
     [
       'Heaviside(x)',
       ['Heaviside', 'x'],
-      'Which(x < 0, 0, 0 < x, 1, "True", 1/2)',
+      'Which(x < 0, 0, 0 < x, 1, True, 1/2)',
     ],
-    ['Max(x, y)', ['Max', 'x', 'y'], 'Which(0 <= x - y, x, "True", y)'],
-    ['Min(x, y)', ['Min', 'x', 'y'], 'Which(x - y <= 0, x, "True", y)'],
+    ['Max(x, y)', ['Max', 'x', 'y'], 'Which(0 <= x - y, x, True, y)'],
+    ['Min(x, y)', ['Min', 'x', 'y'], 'Which(x - y <= 0, x, True, y)'],
     // The argument of the Abs is 0 where x >= 1, so that arm has no split
     [
       'Abs(x - Max(x, 1))',
       ['Abs', ['Subtract', 'x', ['Max', 'x', 1]]],
-      'Which(0 <= x - 1, 0, "True", 1 - x)',
+      'Which(0 <= x - 1, 0, True, 1 - x)',
     ],
   ];
   for (const [name, json, expected] of forms)
@@ -221,7 +221,7 @@ describe('PIECEWISE EXPAND: assumptions', () => {
     ce.assume(ce.box(['GreaterEqual', 'x', 0]));
     expect(expand(ce, ['Abs', 'x']).toString()).toBe('x');
     expect(expand(ce, ['Sign', 'x']).toString()).toBe(
-      'Which(0 < x, 1, "True", 0)'
+      'Which(0 < x, 1, True, 0)'
     );
   });
 
@@ -230,7 +230,7 @@ describe('PIECEWISE EXPAND: assumptions', () => {
     ce.assume(ce.box(['Greater', 'x', 3]));
     ce.declare('y', 'real');
     expect(expand(ce, ['Max', 'x', 2, 'y']).toString()).toBe(
-      'Which(0 <= x - y, x, "True", y)'
+      'Which(0 <= x - y, x, True, y)'
     );
   });
 
@@ -238,9 +238,7 @@ describe('PIECEWISE EXPAND: assumptions', () => {
     const ce = new ComputeEngine();
     ce.declare('x', 'real');
     expand(ce, ['Abs', 'x']);
-    expect(ce.box(['Greater', 'x', 0]).evaluate().toString()).not.toBe(
-      '"True"'
-    );
+    expect(ce.box(['Greater', 'x', 0]).evaluate().toString()).not.toBe('True');
     expect(expand(ce, ['Abs', 'x']).operator).toBe('Which');
   });
 

@@ -75,14 +75,14 @@ describe('CE-582: the reproduction', () => {
 
   test('the value is True with the assumption, and stays symbolic without it', () => {
     const ce = engineWith(GREATER_BODY);
-    expect(ce.box(['F', 2]).evaluate().toString()).toBe('"True"');
+    expect(ce.box(['F', 2]).evaluate().toString()).toBe('True');
     // With the assumption hidden, `x > 0` is not known: the result is not
     // `True`, and its type stays `boolean`.
     const value = hidden(ce, () => ce.box(['F', 2]).evaluate());
-    expect(value.toString()).not.toBe('"True"');
+    expect(value.toString()).not.toBe('True');
     expect(value.toString()).toBe('0 < x');
     expect(hidden(ce, () => value.type.toString())).toBe('boolean');
-    expect(ce.box(['F', 2]).evaluate().toString()).toBe('"True"');
+    expect(ce.box(['F', 2]).evaluate().toString()).toBe('True');
   });
 
   test('an assumption on another symbol is enough to hide facts', () => {
@@ -105,7 +105,12 @@ describe('CE-582: the reproduction', () => {
       'F',
       ce.box([
         'Function',
-        ['If', ['Equal', 'n', 0], ['Greater', 'x', 0], ['G', ['Subtract', 'n', 1]]],
+        [
+          'If',
+          ['Equal', 'n', 0],
+          ['Greater', 'x', 0],
+          ['G', ['Subtract', 'n', 1]],
+        ],
         'n',
       ] as any)
     );

@@ -1042,7 +1042,7 @@ describe('QUANTITIES OF DIFFERENT DIMENSIONS', () => {
         .box(['Equal', Q(6, 'm'), ['List', Q(6, 'm'), Q(600, 'cm')]])
         .evaluate()
         .toString()
-    ).toBe('["True","True"]');
+    ).toBe('[True,True]');
     // A quantity with a logarithmic unit and a number
     expect(evalStr(['Equal', Q(6, 'dB'), 6])).toBe('Equal');
     // A logarithmic unit and a ratio
@@ -1301,7 +1301,7 @@ describe('Two exact levels of units with no exact conversion', () => {
 describe('A unit string with a fraction exponent', () => {
   test.each([
     [['UnitDimension', { str: 'm^(1/2)' }], '[0.5,0,0,0,0,0,0,0,0]'],
-    [['IsCompatibleUnit', { str: 'm^(1/2)' }, { str: 'm^0.5' }], '"True"'],
+    [['IsCompatibleUnit', { str: 'm^(1/2)' }, { str: 'm^0.5' }], 'True'],
   ])('%j', (json, expected) =>
     expect(
       ce

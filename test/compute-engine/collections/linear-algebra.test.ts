@@ -1920,7 +1920,7 @@ describe('Fill', () => {
     const strings = ce.expr(['Fill', { str: 'a' }, 2]);
     expect(strings.evaluate().toString()).toBe('["a","a"]');
     expect(ce.expr(['Fill', 'True', 2]).evaluate().toString()).toBe(
-      '["True","True"]'
+      '[True,True]'
     );
   });
 
@@ -4259,12 +4259,12 @@ print(matrixRank(listFrom(P)))`
     [`dimension(kernel(${P}))`, '2'],
     [`dimension(hom(${P}, [1, 2]))`, '18'],
     ['dimension(hom([1..3, 4..6], [1, 2]))', '12'],
-    [`isSquareMatrix(${P})`, '"True"'],
-    [`isSquareMatrix(take(${P}, 2))`, '"False"'],
-    [`isSymmetric(${P})`, '"True"'],
-    [`isSymmetric(${R})`, '"False"'],
-    ['isDiagonal([[(i - j) * 0 for j in 1..2] for i in 1..2])', '"True"'],
-    [`isDiagonal(${P})`, '"False"'],
+    [`isSquareMatrix(${P})`, 'True'],
+    [`isSquareMatrix(take(${P}, 2))`, 'False'],
+    [`isSymmetric(${P})`, 'True'],
+    [`isSymmetric(${R})`, 'False'],
+    ['isDiagonal([[(i - j) * 0 for j in 1..2] for i in 1..2])', 'True'],
+    [`isDiagonal(${P})`, 'False'],
     [`reshape(${P}, (1, 9))`, '[[1,2,3,2,4,6,3,6,9]]'],
   ])('%s', (source, value) => {
     expect(run(source)).toBe(value);

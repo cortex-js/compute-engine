@@ -25,11 +25,11 @@ describe('assumption bounds are exact', () => {
     expect(parse(ce, 'v \\leq 1')).toBe('v <= 1');
     expect(parse(ce, 'v < 1')).toBe('v < 1');
     // What the assumption does entail.
-    expect(parse(ce, 'v > 1 - 10^{-30}')).toBe('"True"');
-    expect(parse(ce, 'v \\geq 1 - 10^{-30}')).toBe('"True"');
-    expect(parse(ce, 'v > 1 - 10^{-29}')).toBe('"True"');
-    expect(parse(ce, 'v < 1 - 10^{-30}')).toBe('"False"');
-    expect(parse(ce, 'v > 0')).toBe('"True"');
+    expect(parse(ce, 'v > 1 - 10^{-30}')).toBe('True');
+    expect(parse(ce, 'v \\geq 1 - 10^{-30}')).toBe('True');
+    expect(parse(ce, 'v > 1 - 10^{-29}')).toBe('True');
+    expect(parse(ce, 'v < 1 - 10^{-30}')).toBe('False');
+    expect(parse(ce, 'v > 0')).toBe('True');
     expect(ce.symbol('v').isPositive).toBe(true);
   });
 
@@ -52,9 +52,9 @@ describe('assumption bounds are exact', () => {
       'LessEqual'
     );
     expect(ce.parse('u < 1 + 10^{-30}').evaluate().operator).toBe('Less');
-    expect(parse(ce, 'u \\geq 1')).toBe('"True"');
-    expect(parse(ce, 'u > 0.5')).toBe('"True"');
-    expect(parse(ce, 'u < 0.5')).toBe('"False"');
+    expect(parse(ce, 'u \\geq 1')).toBe('True');
+    expect(parse(ce, 'u > 0.5')).toBe('True');
+    expect(parse(ce, 'u < 0.5')).toBe('False');
   });
 
   test('a rational bound orders exactly against its neighbouring doubles', () => {
@@ -62,11 +62,11 @@ describe('assumption bounds are exact', () => {
     ce.assume(ce.parse('t > 1/3'));
     // 0.3333333333333333 is the double just below 1/3; 0.33333333333333337
     // is the double just above it.
-    expect(parse(ce, 't > 0.3333333333333333')).toBe('"True"');
+    expect(parse(ce, 't > 0.3333333333333333')).toBe('True');
     expect(ce.parse('t > 0.33333333333333337').evaluate().operator).toBe(
       'Less'
     );
-    expect(parse(ce, 't > 1/3')).toBe('"True"');
+    expect(parse(ce, 't > 1/3')).toBe('True');
   });
 
   test('a compatible bound is not refused as a contradiction', () => {
@@ -75,8 +75,8 @@ describe('assumption bounds are exact', () => {
     // `1 − 10⁻³⁰ < v < 1` is satisfiable; read as doubles both bounds were 1
     // and the strict pair was a contradiction.
     expect(ce.assume(ce.parse('v < 1'))).toBe('ok');
-    expect(parse(ce, 'v < 1')).toBe('"True"');
-    expect(parse(ce, 'v > 1 - 10^{-30}')).toBe('"True"');
+    expect(parse(ce, 'v < 1')).toBe('True');
+    expect(parse(ce, 'v > 1 - 10^{-30}')).toBe('True');
   });
 
   test('the stored bound is the exact expression', () => {
@@ -91,7 +91,7 @@ describe('assumption bounds are exact', () => {
     const ce = new ComputeEngine();
     ce.assume(ce.parse('s > 10^{-400}'));
     expect(ce.symbol('s').isPositive).toBe(true);
-    expect(parse(ce, 's > 0')).toBe('"True"');
+    expect(parse(ce, 's > 0')).toBe('True');
   });
 });
 

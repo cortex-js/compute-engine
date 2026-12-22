@@ -31,7 +31,9 @@ describe('broadcastable<T> typing (phase B)', () => {
     );
 
     const e = ce.box(['Subtract', ['Multiply', 2, ['h', 'x']], 1]);
-    expect(e.type.toString()).toBe('list<list<any> | number | tuple> | number | tuple');
+    expect(e.type.toString()).toBe(
+      'list<list<any> | number | tuple> | number | tuple'
+    );
 
     // No `incompatible-type` (or other) Error baked in at canonicalization.
     expect(e.isValid).toBe(true);
@@ -41,7 +43,9 @@ describe('broadcastable<T> typing (phase B)', () => {
   test('propagation: Add(broadcastable, scalar) and Multiply(broadcastable, broadcastable)', () => {
     ce.declare('h', '(number) -> unknown');
     const b = ce.box(['Multiply', 2, ['h', 'x']]);
-    expect(b.type.toString()).toBe('list<list<any> | number | tuple> | number | tuple');
+    expect(b.type.toString()).toBe(
+      'list<list<any> | number | tuple> | number | tuple'
+    );
 
     expect(ce.box(['Add', b, 5]).type.toString()).toBe(
       'list<list<any> | number | tuple> | number | tuple'
@@ -172,7 +176,9 @@ describe('broadcastable<T> typing (phase B)', () => {
     ce.declare('h', '(number) -> unknown');
     const e = ce.parse('2(2h(x)-1)');
     expect(e.operator).toBe('Multiply');
-    expect(e.type.toString()).toBe('list<list<any> | number | tuple> | number | tuple');
+    expect(e.type.toString()).toBe(
+      'list<list<any> | number | tuple> | number | tuple'
+    );
   });
 });
 
@@ -230,7 +236,7 @@ describe('broadcastable<T> typing (phase C — generic wrapper)', () => {
     const v2 = ['Multiply', 10000, ['List', 4, 5, 6]];
     const eq = ce.box(['Equal', v1, v2]);
     expect(eq.type.toString()).toBe('boolean');
-    expect(eq.evaluate().toString()).toBe('"False"');
+    expect(eq.evaluate().toString()).toBe('False');
     expect(ce.box(['NotEqual', v1, v2]).type.toString()).toBe('boolean');
     expect(ce.box(['Equal', v1, 5]).type.toString()).toBe('list<boolean^3>');
   });

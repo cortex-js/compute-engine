@@ -170,20 +170,21 @@ describe('Anonymous function with anonymous parameters', () => {
   test('`["Function", body]` ≡ the bare shorthand, on every route', () => {
     const ce = new ComputeEngine();
     // A body with wildcards makes them the parameters...
-    expect(ce.box(['Apply', ['Function', ['Add', '_', 1]], 10]).evaluate().re).toBe(
-      11
-    );
+    expect(
+      ce.box(['Apply', ['Function', ['Add', '_', 1]], 10]).evaluate().re
+    ).toBe(11);
     expect(
       ce.box(['Apply', ['Function', ['Add', '_1', '_2']], 3, 4]).evaluate().re
     ).toBe(7);
     // ...but a body with NO wildcard stays a nullary thunk (`["Function", 42]`
     // and `["Function", ["Add", "x", 1]]` are not unary functions).
-    expect(ce.box(['Function', 42]).type.toString()).toBe(
-      '() -> integer'
-    );
-    expect(ce.box(['Apply', ['Function', ['Add', 'x', 1]]]).evaluate().toString()).toBe(
-      'x + 1'
-    );
+    expect(ce.box(['Function', 42]).type.toString()).toBe('() -> integer');
+    expect(
+      ce
+        .box(['Apply', ['Function', ['Add', 'x', 1]]])
+        .evaluate()
+        .toString()
+    ).toBe('x + 1');
   });
 
   test('a wildcard lambda round-trips through its own serialization', () => {
@@ -196,9 +197,9 @@ describe('Anonymous function with anonymous parameters', () => {
     expect(JSON.stringify(json)).toMatchInlineSnapshot(
       `["Function",["Less",5,"_1"]]`
     );
-    expect(ce.box(['Apply', ce.box(json as Expression), 7]).evaluate().symbol).toBe(
-      'True'
-    );
+    expect(
+      ce.box(['Apply', ce.box(json as Expression), 7]).evaluate().symbol
+    ).toBe('True');
   });
 
   // CE-2944: a literal with no parameter whose body mentions a slot is
@@ -304,14 +305,17 @@ describe('Anonymous function with anonymous parameters', () => {
     expect(ce.box(['Find', xs, pred]).evaluate().re).toBe(10);
     expect(ce.box(['IndexWhere', xs, pred]).evaluate().re).toBe(3);
     expect(
-      ce.box(['Filter', xs, ['Function', ['Less', '_', 10]]]).evaluate().toString()
+      ce
+        .box(['Filter', xs, ['Function', ['Less', '_', 10]]])
+        .evaluate()
+        .toString()
     ).toBe('[5,2]');
-    expect(ce.box(['Any', xs, ['Function', ['Greater', '_', 15]]]).evaluate().symbol).toBe(
-      'True'
-    );
-    expect(ce.box(['All', xs, ['Function', ['Greater', '_', 5]]]).evaluate().symbol).toBe(
-      'False'
-    );
+    expect(
+      ce.box(['Any', xs, ['Function', ['Greater', '_', 15]]]).evaluate().symbol
+    ).toBe('True');
+    expect(
+      ce.box(['All', xs, ['Function', ['Greater', '_', 5]]]).evaluate().symbol
+    ).toBe('False');
   });
 });
 
@@ -590,9 +594,12 @@ describe('Apply', () => {
   // through to the symbolic form.
   test('a string operand does not crash', () => {
     const ce = new ComputeEngine();
-    expect(ce.box(['Apply', { str: 'abc' }, 5]).evaluate().toString()).toBe(
-      'Apply("abc", 5)'
-    );
+    expect(
+      ce
+        .box(['Apply', { str: 'abc' }, 5])
+        .evaluate()
+        .toString()
+    ).toBe('Apply("abc", 5)');
   });
 
   // A function-valued expression (not a `Function` literal) DENOTES a function
@@ -601,7 +608,10 @@ describe('Apply', () => {
   test('applying InverseFunction(f) stays symbolic', () => {
     const ce = new ComputeEngine();
     expect(
-      ce.box(['Apply', ['InverseFunction', 'f'], 2]).evaluate().toString()
+      ce
+        .box(['Apply', ['InverseFunction', 'f'], 2])
+        .evaluate()
+        .toString()
     ).toBe('Apply(InverseFunction(f), 2)');
   });
 
@@ -610,7 +620,10 @@ describe('Apply', () => {
   test('applying Derivative(f, 1) stays symbolic', () => {
     const ce = new ComputeEngine();
     expect(
-      ce.box(['Apply', ['Derivative', 'f', 1], 0]).evaluate().toString()
+      ce
+        .box(['Apply', ['Derivative', 'f', 1], 0])
+        .evaluate()
+        .toString()
     ).toBe('Apply(Derivative(f, 1), 0)');
   });
 
@@ -634,9 +647,12 @@ describe('Apply', () => {
   // A shorthand body with a wildcard is a genuine lambda and still reduces.
   test('a wildcard shorthand still beta-reduces', () => {
     const ce = new ComputeEngine();
-    expect(ce.box(['Apply', ['Add', '_', 1], 5]).evaluate().toString()).toBe(
-      '6'
-    );
+    expect(
+      ce
+        .box(['Apply', ['Add', '_', 1], 5])
+        .evaluate()
+        .toString()
+    ).toBe('6');
   });
 
   // `Apply` keeps the constant-nullary shorthand contract. `Map` no longer
@@ -649,9 +665,7 @@ describe('Apply', () => {
   test('a non-function literal operand is a constant nullary for `Apply`', () => {
     const ce = new ComputeEngine();
     expect(ce.box(['Apply', 3, 5]).evaluate().toString()).toBe('3');
-    expect(
-      ce.box(['Map', 3, ['List', 1, 2]]).errors[0]?.toString()
-    ).toBe(
+    expect(ce.box(['Map', 3, ['List', 1, 2]]).errors[0]?.toString()).toBe(
       'Error(ErrorCode("incompatible-type", "function", "3"), 3)'
     );
   });
@@ -814,7 +828,9 @@ describe('Pipe', () => {
   // pipe defers (stays symbolic) and reduces once the symbol is assigned.
   test('a symbol rhs defers and reduces after assignment', () => {
     const ce = new ComputeEngine();
-    expect(ce.box(['Pipe', 5, 'laterFn']).evaluate().toString()).toBe('laterFn(5)');
+    expect(ce.box(['Pipe', 5, 'laterFn']).evaluate().toString()).toBe(
+      'laterFn(5)'
+    );
     ce.assign('laterFn', ce.parse('x \\mapsto x + 1'));
     expect(ce.box(['Pipe', 5, 'laterFn']).evaluate().toString()).toBe('6');
   });
@@ -877,14 +893,25 @@ describe('Pipe — stage sugar (box route)', () => {
     // admit the written `2`, so the topic `5` takes the first slot and the
     // error names `5`. Grounded with `any`, the call was `Take(2, 5)` and
     // the error named `2`.
-    expect(ce.box(['Pipe', 5, ['Take', 2]]).evaluate().toString()).toBe(
+    expect(
+      ce
+        .box(['Pipe', 5, ['Take', 2]])
+        .evaluate()
+        .toString()
+    ).toBe(
       'Error(ErrorCode("incompatible-type", "indexed_collection", "5"), 5)'
     );
     expect(
-      ce.box(['Pipe', ['List', 1, 2, 3], ['Take', 2]]).evaluate().toString()
+      ce
+        .box(['Pipe', ['List', 1, 2, 3], ['Take', 2]])
+        .evaluate()
+        .toString()
     ).toBe('[1,2]');
     expect(
-      ce.box(['Pipe', { str: 'hello' }, ['Take', 2]]).evaluate().toString()
+      ce
+        .box(['Pipe', { str: 'hello' }, ['Take', 2]])
+        .evaluate()
+        .toString()
     ).toBe('"he"');
   });
 
@@ -961,11 +988,7 @@ describe('Pipe — stage sugar (box route)', () => {
     const ce = new ComputeEngine();
     expect(
       ce
-        .box([
-          'Pipe',
-          ['List', 1, 2, 3],
-          ['Function', ['Power', 'x', 2], 'x'],
-        ])
+        .box(['Pipe', ['List', 1, 2, 3], ['Function', ['Power', 'x', 2], 'x']])
         .evaluate()
         .toString()
     ).toBe('[1,4,9]');
@@ -1018,11 +1041,7 @@ describe('Pipe — stage sugar (box route)', () => {
         ['Tuple', 'True', 'False'],
         ['Tuple', 'False', 'False'],
       ],
-      [
-        'Function',
-        ['And', ['At', 'p', 1], ['At', 'p', 2]],
-        'p',
-      ],
+      ['Function', ['And', ['At', 'p', 1], ['At', 'p', 2]], 'p'],
     ]);
     // `p[1] && p[2]` types `p` as a tuple or a collection of booleans. The
     // list of pairs is neither, and each pair is a tuple: the stage is
@@ -1036,7 +1055,7 @@ describe('Pipe — stage sugar (box route)', () => {
     ] as any);
     expect(table.type.toString()).toBe(filter.type.toString());
     expect(table.type.toString()).toBe('list<tuple<boolean, boolean>>');
-    expect(table.evaluate().toString()).toBe('[("True", "True")]');
+    expect(table.evaluate().toString()).toBe('[(True, True)]');
     const call = ce.box([
       'Apply',
       ['Function', ['And', ['At', 'p', 1], ['At', 'p', 2]], 'p'],
@@ -1050,7 +1069,7 @@ describe('Pipe — stage sugar (box route)', () => {
       table.op1.json,
       ['Function', ['And', 'a', 'b'], ['Tuple', 'a', 'b']],
     ] as any);
-    expect(pairs.evaluate().toString()).toBe('[("True", "True")]');
+    expect(pairs.evaluate().toString()).toBe('[(True, True)]');
 
     // A chain types through: the inner pipe is the outer one's collection
     // topic, so the outer gate needs the inner pipe's own mapped type.
@@ -1312,11 +1331,7 @@ describe('N() through user-defined function application', () => {
       'several',
       ce2.box([
         'Function',
-        [
-          'Block',
-          ['Declare', 'a', 'real', ['probe', 'x']],
-          'a',
-        ],
+        ['Block', ['Declare', 'a', 'real', ['probe', 'x']], 'a'],
         'x',
       ])
     );
@@ -1367,27 +1382,33 @@ describe('N() through user-defined function application', () => {
     // clause moves both to clause storage; the recursion check reads all
     // three representations.
     test('a self-recursive body defined by a statement runs exactly', () => {
-      ce2.parse(
-        's(n) := \\begin{cases} \\operatorname{probe}(0) & n = 0 \\\\ s(n-1) + 1 & \\text{otherwise} \\end{cases}'
-      ).evaluate();
+      ce2
+        .parse(
+          's(n) := \\begin{cases} \\operatorname{probe}(0) & n = 0 \\\\ s(n-1) + 1 & \\text{otherwise} \\end{cases}'
+        )
+        .evaluate();
       expect(ce2.parse('s(3)').N().re).toBe(3);
       expect(requests()).toEqual([false]);
       // Two clauses (a second `DefineFunction` with another parameter domain
       // appends; a second `c(n) := …` statement would replace the first).
-      ce2.box([
-        'DefineFunction',
-        'c',
-        ['Function', ['probe', 0], ['Typed', 'a', { str: '0' }]],
-      ]).evaluate();
-      ce2.box([
-        'DefineFunction',
-        'c',
-        [
-          'Function',
-          ['Add', ['c', ['Subtract', 'n', 1]], 1],
-          ['Typed', 'n', { str: 'integer' }],
-        ],
-      ]).evaluate();
+      ce2
+        .box([
+          'DefineFunction',
+          'c',
+          ['Function', ['probe', 0], ['Typed', 'a', { str: '0' }]],
+        ])
+        .evaluate();
+      ce2
+        .box([
+          'DefineFunction',
+          'c',
+          [
+            'Function',
+            ['Add', ['c', ['Subtract', 'n', 1]], 1],
+            ['Typed', 'n', { str: 'integer' }],
+          ],
+        ])
+        .evaluate();
       expect(ce2.box(['c', 3]).N().re).toBe(3);
       expect(requests()).toEqual([false]);
     });
@@ -1551,7 +1572,10 @@ describe('makeLambda post-evaluation parameter substitution', () => {
     ).toEqual(['Hold', 'w']);
     expect(
       engine
-        .function('Apply', [id, engine.box(['Hold', 'w'], { canonical: false })])
+        .function('Apply', [
+          id,
+          engine.box(['Hold', 'w'], { canonical: false }),
+        ])
         .evaluate().json
     ).toEqual(['Hold', 'w']);
     expect(
@@ -1596,42 +1620,58 @@ describe('ASYNC LANE KEEPS A SCOPED HANDLER’S LOCAL SCOPE ALIVE', () => {
   ];
   const gauss = (n: number) => (n * (n + 1)) / 2;
 
-  test('an index spelled `i` is the loop index, not ImaginaryUnit', async () => {
-    // The loud case: global `i` is a CONSTANT (ImaginaryUnit), so the stray
-    // assign threw `Cannot assign a value to the constant "i"` — and `i` is
-    // the commonest summation index there is.
-    const ce = new ComputeEngine();
-    const result = await ce.parse(`\\sum_{i=1}^{${LARGE}} i`).evaluateAsync();
-    expect(result.toString()).toBe(String(gauss(LARGE)));
-    // `i` is left untouched as the imaginary unit
-    expect(ce.box('i').type.toString()).toBe('imaginary');
-  }, ASYNC_LANE_TIMEOUT);
+  test(
+    'an index spelled `i` is the loop index, not ImaginaryUnit',
+    async () => {
+      // The loud case: global `i` is a CONSTANT (ImaginaryUnit), so the stray
+      // assign threw `Cannot assign a value to the constant "i"` — and `i` is
+      // the commonest summation index there is.
+      const ce = new ComputeEngine();
+      const result = await ce.parse(`\\sum_{i=1}^{${LARGE}} i`).evaluateAsync();
+      expect(result.toString()).toBe(String(gauss(LARGE)));
+      // `i` is left untouched as the imaginary unit
+      expect(ce.box('i').type.toString()).toBe('imaginary');
+    },
+    ASYNC_LANE_TIMEOUT
+  );
 
-  test('the index does not leak into the global scope', async () => {
-    const ce = new ComputeEngine();
-    await ce.parse(`\\sum_{k=1}^{${LARGE}} k`).evaluateAsync();
-    expect(ce.box('k').value).toBeUndefined();
-  }, ASYNC_LANE_TIMEOUT);
+  test(
+    'the index does not leak into the global scope',
+    async () => {
+      const ce = new ComputeEngine();
+      await ce.parse(`\\sum_{k=1}^{${LARGE}} k`).evaluateAsync();
+      expect(ce.box('k').value).toBeUndefined();
+    },
+    ASYNC_LANE_TIMEOUT
+  );
 
-  test('an outer binding of the same name is not clobbered', async () => {
-    // The silent case: the sum returned the RIGHT answer while overwriting
-    // the caller's `n`.
-    const ce = new ComputeEngine();
-    ce.assign('n', 7);
-    const result = await ce.parse(`\\sum_{n=1}^{${LARGE}} n`).evaluateAsync();
-    expect(result.toString()).toBe(String(gauss(LARGE)));
-    expect(ce.box('n').value?.toString()).toBe('7');
-  }, ASYNC_LANE_TIMEOUT);
+  test(
+    'an outer binding of the same name is not clobbered',
+    async () => {
+      // The silent case: the sum returned the RIGHT answer while overwriting
+      // the caller's `n`.
+      const ce = new ComputeEngine();
+      ce.assign('n', 7);
+      const result = await ce.parse(`\\sum_{n=1}^{${LARGE}} n`).evaluateAsync();
+      expect(result.toString()).toBe(String(gauss(LARGE)));
+      expect(ce.box('n').value?.toString()).toBe('7');
+    },
+    ASYNC_LANE_TIMEOUT
+  );
 
-  test('async matches sync, suspended or not', async () => {
-    const ce = new ComputeEngine();
-    for (const upper of [SMALL, LARGE]) {
-      const expr = ce.box(sum('i', upper));
-      expect((await expr.evaluateAsync()).toString()).toBe(
-        expr.evaluate().toString()
-      );
-    }
-  }, ASYNC_LANE_TIMEOUT);
+  test(
+    'async matches sync, suspended or not',
+    async () => {
+      const ce = new ComputeEngine();
+      for (const upper of [SMALL, LARGE]) {
+        const expr = ce.box(sum('i', upper));
+        expect((await expr.evaluateAsync()).toString()).toBe(
+          expr.evaluate().toString()
+        );
+      }
+    },
+    ASYNC_LANE_TIMEOUT
+  );
 
   // Each evaluation holds its local context across the `await` on its OWN
   // copy of the evaluation-context stack (`EvaluateOptions._contextStack`),
@@ -1678,26 +1718,38 @@ describe('ASYNC LANE KEEPS A SCOPED HANDLER’S LOCAL SCOPE ALIVE', () => {
     // The invariant that actually regressed: BOTH results must be right. A
     // depth-only assertion passes even when one evaluation has corrupted the
     // other, because the stack self-heals.
-    test('both evaluations still compute the correct result', async () => {
-      const { settled } = await runBoth('q', 'w');
-      expect(values(settled)).toEqual(expected);
-    }, ASYNC_LANE_TIMEOUT);
+    test(
+      'both evaluations still compute the correct result',
+      async () => {
+        const { settled } = await runBoth('q', 'w');
+        expect(values(settled)).toEqual(expected);
+      },
+      ASYNC_LANE_TIMEOUT
+    );
 
     // The adversarial spelling: the two evaluations use the SAME index name,
     // so any cross-talk between their scopes shows up as a wrong sum.
-    test('a shared index name does not cross-talk', async () => {
-      const { ce, settled } = await runBoth('m', 'm');
-      expect(values(settled)).toEqual(expected);
-      expect(ce.box('m').value).toBeUndefined();
-    }, ASYNC_LANE_TIMEOUT);
+    test(
+      'a shared index name does not cross-talk',
+      async () => {
+        const { ce, settled } = await runBoth('m', 'm');
+        expect(values(settled)).toEqual(expected);
+        expect(ce.box('m').value).toBeUndefined();
+      },
+      ASYNC_LANE_TIMEOUT
+    );
 
-    test('the engine is left clean', async () => {
-      const { ce, depth } = await runBoth('q', 'w');
-      expect(ce._evalContextStack.length).toBe(depth);
-      expect(ce.box('q').value).toBeUndefined();
-      expect(ce.box('w').value).toBeUndefined();
-      expect(ce.parse('1+1').evaluate().toString()).toBe('2');
-    }, ASYNC_LANE_TIMEOUT);
+    test(
+      'the engine is left clean',
+      async () => {
+        const { ce, depth } = await runBoth('q', 'w');
+        expect(ce._evalContextStack.length).toBe(depth);
+        expect(ce.box('q').value).toBeUndefined();
+        expect(ce.box('w').value).toBeUndefined();
+        expect(ce.parse('1+1').evaluate().toString()).toBe('2');
+      },
+      ASYNC_LANE_TIMEOUT
+    );
   });
 
   // While an async evaluation is suspended, its scope is NOT the engine's
@@ -1748,22 +1800,26 @@ describe('ASYNC LANE KEEPS A SCOPED HANDLER’S LOCAL SCOPE ALIVE', () => {
     expect(ce._evalContextStack.length).toBe(2);
   }, 30_000);
 
-  test('cancellation still reports as a CancellationError', async () => {
-    const ce = new ComputeEngine();
-    const controller = new AbortController();
-    setTimeout(() => controller.abort('user'), 40);
-    // Assert the ERROR IDENTITY, not merely that something threw: a bare
-    // `toThrow()` would also accept the `Cannot assign a value to the
-    // constant "i"` failure this suite exists to prevent.
-    await expect(
-      ce.parse('\\sum_{i=1}^{100000000} i').evaluateAsync({
-        signal: controller.signal,
-      })
-    ).rejects.toMatchObject({ name: 'CancellationError', cause: 'user' });
-    // ...and the engine is left usable, with `i` intact
-    expect(ce.parse('1+1').evaluate().toString()).toBe('2');
-    expect(ce.box('i').type.toString()).toBe('imaginary');
-  }, ASYNC_LANE_TIMEOUT);
+  test(
+    'cancellation still reports as a CancellationError',
+    async () => {
+      const ce = new ComputeEngine();
+      const controller = new AbortController();
+      setTimeout(() => controller.abort('user'), 40);
+      // Assert the ERROR IDENTITY, not merely that something threw: a bare
+      // `toThrow()` would also accept the `Cannot assign a value to the
+      // constant "i"` failure this suite exists to prevent.
+      await expect(
+        ce.parse('\\sum_{i=1}^{100000000} i').evaluateAsync({
+          signal: controller.signal,
+        })
+      ).rejects.toMatchObject({ name: 'CancellationError', cause: 'user' });
+      // ...and the engine is left usable, with `i` intact
+      expect(ce.parse('1+1').evaluate().toString()).toBe('2');
+      expect(ce.box('i').type.toString()).toBe('imaginary');
+    },
+    ASYNC_LANE_TIMEOUT
+  );
 });
 
 describe('CANONICAL-SUGAR HEADS KEEP ARITY ERRORS ON THE INERT HEAD', () => {

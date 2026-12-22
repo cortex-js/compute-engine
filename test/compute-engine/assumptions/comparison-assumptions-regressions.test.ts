@@ -28,8 +28,8 @@ describe('WP-2.4 P0-28: NaN does not corrupt canonical ordering', () => {
 
   test('Multiply with NaN is permutation-invariant', () => {
     const ops = [NaN, 0.5, 'x', 3.7];
-    const forms = permutations(ops).map(
-      (p) => ce.box(['Multiply', ...p] as any)
+    const forms = permutations(ops).map((p) =>
+      ce.box(['Multiply', ...p] as any)
     );
     expect(forms.every((f) => f.isSame(forms[0]))).toBe(true);
   });
@@ -65,7 +65,8 @@ describe('WP-2.4 P0-28: NaN does not corrupt canonical ordering', () => {
     function shuffle<T>(a: T[], seed: number): T[] {
       const arr = [...a];
       let s = seed;
-      const rnd = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+      const rnd = () =>
+        (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
       for (let i = arr.length - 1; i > 0; i--) {
         const j = Math.floor(rnd() * (i + 1));
         [arr[i], arr[j]] = [arr[j], arr[i]];
@@ -160,8 +161,7 @@ describe('WP-2.4 P0-31: .is() is symmetric for expression-valued bindings', () =
       ce.symbol('unbound'), // unbound
       ce.number(3),
     ];
-    for (const a of exprs)
-      for (const b of exprs) expect(a.is(b)).toBe(b.is(a));
+    for (const a of exprs) for (const b of exprs) expect(a.is(b)).toBe(b.is(a));
   });
 });
 
@@ -208,12 +208,16 @@ describe('multi-symbol inequalities entail no numeric bound', () => {
     ce.declare('h', 'real');
     ce.assume(ce.box(['Less', 0, 'h', ['Rational', 1, 2]]));
     expect(ce.box('h').isLess(0.5)).toBe(true);
-    expect(ce.box(['Artanh', 'h']).type.toString()).toBe('complex | signed_infinity');
+    expect(ce.box(['Artanh', 'h']).type.toString()).toBe(
+      'complex | signed_infinity'
+    );
     const ce2 = new ComputeEngine();
     ce2.declare('t', 'real');
     ce2.assume(ce2.box(['Less', 0, 't', ['Rational', 1, 3]]));
     expect(ce2.box('t').isLess(0.5)).toBe(true);
-    expect(ce2.box(['Artanh', 't']).type.toString()).toBe('complex | signed_infinity');
+    expect(ce2.box(['Artanh', 't']).type.toString()).toBe(
+      'complex | signed_infinity'
+    );
   });
 });
 
@@ -307,15 +311,15 @@ describe('CE-2559: AN EXPRESSION OF KNOWN SIGN AGAINST ZERO, IN EACH ORDER', () 
 
   test('the sign of √a decides √a < 0 and 0 < √a', () => {
     expect(ce.box(['Sqrt', 'a']).sgn).toBe('positive');
-    expect(value(['Less', ['Sqrt', 'a'], 0])).toBe('"False"');
-    expect(value(['Less', 0, ['Sqrt', 'a']])).toBe('"True"');
-    expect(value(['LessEqual', ['Sqrt', 'a'], 0])).toBe('"False"');
-    expect(value(['GreaterEqual', ['Sqrt', 'a'], 0])).toBe('"True"');
+    expect(value(['Less', ['Sqrt', 'a'], 0])).toBe('False');
+    expect(value(['Less', 0, ['Sqrt', 'a']])).toBe('True');
+    expect(value(['LessEqual', ['Sqrt', 'a'], 0])).toBe('False');
+    expect(value(['GreaterEqual', ['Sqrt', 'a'], 0])).toBe('True');
   });
 
   test('the sign of -√a decides -√a < 0 and -√a > 0', () => {
-    expect(value(['Less', ['Negate', ['Sqrt', 'a']], 0])).toBe('"True"');
-    expect(value(['Greater', ['Negate', ['Sqrt', 'a']], 0])).toBe('"False"');
+    expect(value(['Less', ['Negate', ['Sqrt', 'a']], 0])).toBe('True');
+    expect(value(['Greater', ['Negate', ['Sqrt', 'a']], 0])).toBe('False');
   });
 
   test('isLess and isGreater agree in each order', () => {
@@ -344,7 +348,7 @@ describe('CE-2559: AN EXPRESSION OF KNOWN SIGN AGAINST ZERO, IN EACH ORDER', () 
   });
 
   test('a weak sign alone gives a weak order', () => {
-    expect(value(['Less', ['Abs', 'y'], 0])).toBe('"False"');
+    expect(value(['Less', ['Abs', 'y'], 0])).toBe('False');
     expect(ce.box(['Abs', 'y']).isGreaterEqual(ce.box(0))).toBe(true);
     expect(ce.box(['Abs', 'y']).isGreater(ce.box(0))).toBeUndefined();
   });

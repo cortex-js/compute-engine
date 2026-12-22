@@ -58,8 +58,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
   afterAll(() => ce.popScope());
 
   describe('provably ±∞ → signed_infinity', () => {
-    test('Ln(0) = −∞', () =>
-      expect(typeOf(['Ln', 0])).toBe('signed_infinity'));
+    test('Ln(0) = −∞', () => expect(typeOf(['Ln', 0])).toBe('signed_infinity'));
 
     test('Log(0, 3) = −∞', () =>
       expect(typeOf(['Log', 0, 3])).toBe('signed_infinity'));
@@ -269,9 +268,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       expect(typeOf(['ElementMin', 'NegativeInfinity', 5])).toBe(
         'signed_infinity'
       );
-      expect(typeOf(['Clamp', 'x_r', 0, 'PositiveInfinity'])).toBe(
-        'real<0..>'
-      );
+      expect(typeOf(['Clamp', 'x_r', 0, 'PositiveInfinity'])).toBe('real<0..>');
     });
 
     test('poles that evaluate to ~oo claim number, not complex/finite', () => {
@@ -390,9 +387,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
         ])
       ).toBe('~oo');
       // Controls: two REAL infinities keep their own rules.
-      expect(v(['Add', 'PositiveInfinity', 'NegativeInfinity'])).toBe(
-        'NaN'
-      );
+      expect(v(['Add', 'PositiveInfinity', 'NegativeInfinity'])).toBe('NaN');
       expect(v(['Add', 'PositiveInfinity', 2])).toBe('+oo');
     });
 
@@ -682,9 +677,7 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     });
 
     test('a scaled tuple norm keeps a finite type', () => {
-      expect(freshType(['Multiply', 3, ['Abs', ['Tuple', 1, 2]]])).toBe(
-        'real'
-      );
+      expect(freshType(['Multiply', 3, ['Abs', ['Tuple', 1, 2]]])).toBe('real');
     });
 
     test('dividing by a scaled tuple norm does not fold to zero', () => {
@@ -771,12 +764,28 @@ describe('NON-FINITE TYPING CONVENTION', () => {
     // check runs during canonicalization, which both routes perform.
     const REJECTED: [name: string, expr: any, latex: string][] = [
       // library/number-theory.ts — `(integer) -> integer`
-      ['NthPrime', ['NthPrime', { num: '+Infinity' }], '\\operatorname{NthPrime}(\\infty)'],
-      ['IntegerSqrt', ['IntegerSqrt', { num: '+Infinity' }], '\\operatorname{IntegerSqrt}(\\infty)'],
+      [
+        'NthPrime',
+        ['NthPrime', { num: '+Infinity' }],
+        '\\operatorname{NthPrime}(\\infty)',
+      ],
+      [
+        'IntegerSqrt',
+        ['IntegerSqrt', { num: '+Infinity' }],
+        '\\operatorname{IntegerSqrt}(\\infty)',
+      ],
       // library/combinatorics.ts — same shape
-      ['Fibonacci', ['Fibonacci', { num: '+Infinity' }], '\\operatorname{Fibonacci}(\\infty)'],
+      [
+        'Fibonacci',
+        ['Fibonacci', { num: '+Infinity' }],
+        '\\operatorname{Fibonacci}(\\infty)',
+      ],
       // library/collections.ts — the `count` parameter of `Repeat`
-      ['Repeat', ['Repeat', 7, { num: '+Infinity' }], '\\operatorname{Repeat}(7, \\infty)'],
+      [
+        'Repeat',
+        ['Repeat', 7, { num: '+Infinity' }],
+        '\\operatorname{Repeat}(7, \\infty)',
+      ],
       // `Totient` and `Divides` used to declare `(number)` parameters, on the
       // stated grounds that an `integer` carrier would reject symbolic
       // operands at rule-boxing time. That is no longer how validation works:
@@ -784,32 +793,43 @@ describe('NON-FINITE TYPING CONVENTION', () => {
       // operand is still admitted (see the test below) and only a provably
       // non-integer literal is refused. Both now take the same carrier as the
       // other number-theory heads.
-      ['Totient', ['Totient', { num: '+Infinity' }], '\\operatorname{Totient}(\\infty)'],
+      [
+        'Totient',
+        ['Totient', { num: '+Infinity' }],
+        '\\operatorname{Totient}(\\infty)',
+      ],
       // `Divides` is binary, so BOTH slots are pinned.
-      ['Divides (1st slot)', ['Divides', { num: '+Infinity' }, 2], '\\operatorname{Divides}(\\infty, 2)'],
-      ['Divides (2nd slot)', ['Divides', 2, { num: '+Infinity' }], '\\operatorname{Divides}(2, \\infty)'],
+      [
+        'Divides (1st slot)',
+        ['Divides', { num: '+Infinity' }, 2],
+        '\\operatorname{Divides}(\\infty, 2)',
+      ],
+      [
+        'Divides (2nd slot)',
+        ['Divides', 2, { num: '+Infinity' }],
+        '\\operatorname{Divides}(2, \\infty)',
+      ],
     ];
 
-    test.each(REJECTED)('%s rejects an infinite argument (box route)', (
-      _name,
-      expr
-    ) => {
-      const engine = scopedEngine;
-      const x = engine.box(expr);
-      expect(x.type.toString()).toBe('error');
-      expect(x.toString()).toContain('incompatible-type');
-      // Evaluation does not rescue it: the error operand is carried through.
-      expect(x.evaluate().toString()).toContain('incompatible-type');
-    });
+    test.each(REJECTED)(
+      '%s rejects an infinite argument (box route)',
+      (_name, expr) => {
+        const engine = scopedEngine;
+        const x = engine.box(expr);
+        expect(x.type.toString()).toBe('error');
+        expect(x.toString()).toContain('incompatible-type');
+        // Evaluation does not rescue it: the error operand is carried through.
+        expect(x.evaluate().toString()).toContain('incompatible-type');
+      }
+    );
 
-    test.each(REJECTED)('%s rejects an infinite argument (parse route)', (
-      _name,
-      _expr,
-      latex
-    ) => {
-      const engine = scopedEngine;
-      expect(engine.parse(latex).toString()).toContain('incompatible-type');
-    });
+    test.each(REJECTED)(
+      '%s rejects an infinite argument (parse route)',
+      (_name, _expr, latex) => {
+        const engine = scopedEngine;
+        expect(engine.parse(latex).toString()).toContain('incompatible-type');
+      }
+    );
 
     test('a FINITE argument of the same head is untouched', () => {
       const engine = scopedEngine;
@@ -819,16 +839,14 @@ describe('NON-FINITE TYPING CONVENTION', () => {
         '[7,7,7]'
       );
       expect(engine.box(['Totient', 12]).evaluate().toString()).toBe('4');
-      expect(engine.box(['Divides', 3, 12]).evaluate().toString()).toBe(
-        '"True"'
-      );
+      expect(engine.box(['Divides', 3, 12]).evaluate().toString()).toBe('True');
       expect(engine.box(['Divides', 4, 10]).evaluate().toString()).toBe(
-        '"False"'
+        'False'
       );
       // `NotDivides` canonicalizes to `Not(Divides(…))`, so it inherits the
       // carrier and must agree.
       expect(engine.box(['NotDivides', 4, 10]).evaluate().toString()).toBe(
-        '"True"'
+        'True'
       );
     });
 
@@ -1118,7 +1136,12 @@ describe('EXTENDED-REAL NARROWING: POLES, INFINITE RANGES, MATRICES', () => {
     [['Min', ['Range', 1, 5, -1]], 'NaN'],
     [['Max', ['Range', 1, 5, -1]], 'NaN'],
   ])('%j evaluates to %s', (json, expected) => {
-    expect(ce.box(json as never).evaluate().toString()).toBe(expected);
+    expect(
+      ce
+        .box(json as never)
+        .evaluate()
+        .toString()
+    ).toBe(expected);
   });
 
   test('0^−1 is the complex infinity', () => {

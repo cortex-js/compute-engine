@@ -117,7 +117,7 @@ describe('A DEDUP OF A MAP OVER A DICTIONARY', () => {
 
 describe('THE SAME OPERATORS OVER A SOURCE WITH POSITIONS', () => {
   test.each([
-    ['startsWith(map((e) => e[2], [[1, 1], [2, 6]]), [1])', '"True"'],
+    ['startsWith(map((e) => e[2], [[1, 1], [2, 6]]), [1])', 'True'],
     ['rangeOf(map((x) => x, [1, 6, 8]), [6])', '[2]'],
     ['indexOf(map((x) => x, [1, 6, 8]), 6)', '2'],
     ['take(join([1, 2], [3]), 2)', '[1,2]'],

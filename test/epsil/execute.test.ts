@@ -40,7 +40,8 @@ describe('EPSIL EXECUTE — programs', () => {
   test('installing functions leaves unused library operators deferred (CE-2870)', () => {
     const ce = new ComputeEngine();
     const binding = ce.lookupDefinition('BesselJ');
-    const getter = () => Object.getOwnPropertyDescriptor(binding, 'operator')?.get;
+    const getter = () =>
+      Object.getOwnPropertyDescriptor(binding, 'operator')?.get;
     const before = getter();
     expect(before).toBeDefined();
     const result = executeEpsil(ce, 'function twice(x) { x + x }\ntwice(3)');
@@ -402,9 +403,7 @@ describe('EPSIL EXECUTE — runtime problems in non-final statements', () => {
     // The engine rejects the statement at canonicalization time. The static
     // pass reports it before anything runs; the run of the statement finds
     // the same error at the same place and does not report it a second time.
-    expect(diagnostics.map((x) => x.message[0])).toEqual([
-      'static-type-error',
-    ]);
+    expect(diagnostics.map((x) => x.message[0])).toEqual(['static-type-error']);
     // It narrows to `"a"` rather than underlining the whole statement, from
     // the error's position in the canonical tree.
     expect(diagnostics[0].range.slice(0, 2)).toEqual([19, 22]);
@@ -1225,7 +1224,9 @@ describe('EPSIL EXECUTE — pipe-stage sugar', () => {
     const [ast] = parseEpsil('xs |> 10 + (ys |> _ * 2)');
     const json = JSON.stringify(ast);
     expect(json.match(/"Function"/g)?.length).toBe(1);
-    expect(json).toMatch(/^\{"fn":\["Program",\{"fn":\["Pipe",\{"sym":"xs"[^}]*\},\{"fn":\["Add"/);
+    expect(json).toMatch(
+      /^\{"fn":\["Program",\{"fn":\["Pipe",\{"sym":"xs"[^}]*\},\{"fn":\["Add"/
+    );
   });
 
   test('a placeholder that a nested lambda does not declare is the topic', () => {
@@ -1494,7 +1495,9 @@ describe('EPSIL EXECUTE — collection-literal spread', () => {
       'Set(1, 2, 3)'
     );
     expect(run('set(1, ...[2, 2, 3])').value.toString()).toBe('Set(1, 2, 3)');
-    expect(run('set(...set(1, 2), ...set(2, 3))').value.toString()).toBe('Set(1, 2, 3)');
+    expect(run('set(...set(1, 2), ...set(2, 3))').value.toString()).toBe(
+      'Set(1, 2, 3)'
+    );
   });
 
   test('a dictionary merge keeps the last value of each key', () => {
@@ -1557,16 +1560,18 @@ describe('EPSIL EXECUTE — collection-literal spread', () => {
       ['List', "'a'", "'x'", "'b'"],
       ['List', 1, 4, 3],
     ]);
-    expect(run('let k = "x"; {[k]: 1, x: 2, x: 3}').diagnostics[0].message)
-      .toEqual(['duplicate-dictionary-key', 'x']);
+    expect(
+      run('let k = "x"; {[k]: 1, x: 2, x: 3}').diagnostics[0].message
+    ).toEqual(['duplicate-dictionary-key', 'x']);
   });
 
   test('a computed dictionary key requires text and can hold a missing value', () => {
     expect(run('let k = 1; {[k]: 2}').value.toString()).toContain(
       'incompatible-type'
     );
-    expect(run('let k = "a"; let d = {[k]: missing}; isMissing(d[k])').value.json)
-      .toBe('True');
+    expect(
+      run('let k = "a"; let d = {[k]: missing}; isMissing(d[k])').value.json
+    ).toBe('True');
   });
 
   test('empty dictionaries and escaped keys round-trip through Epsil', () => {
@@ -1620,7 +1625,7 @@ describe('EPSIL EXECUTE — the bare `_` identity shorthand', () => {
   test('Filter([True, False], _) keeps the truthy elements', () => {
     const { value, diagnostics } = run('Filter([True, False], _)');
     expect(diagnostics).toEqual([]);
-    expect(value.toString()).toBe('["True"]');
+    expect(value.toString()).toBe('[True]');
   });
 });
 
@@ -1651,9 +1656,9 @@ describe('EPSIL EXECUTE — `??` and `is`', () => {
   });
 
   test('`is` is a runtime type test', () => {
-    expect(value('5 is integer')).toBe('"True"');
-    expect(value('5 is string')).toBe('"False"');
-    expect(value('"a" is string')).toBe('"True"');
+    expect(value('5 is integer')).toBe('True');
+    expect(value('5 is string')).toBe('False');
+    expect(value('"a" is string')).toBe('True');
     expect(value('if 5 is integer { "yes" } else { "no" }')).toBe('"yes"');
   });
 });
@@ -1713,9 +1718,7 @@ describe('EPSIL EXECUTE — diagnostic anchoring inside a NAMED call', () => {
     const { diagnostics } = run(src);
     // The static pass reports it; the run finds the same error at the same
     // anchor and does not report it a second time.
-    expect(diagnostics.map((d) => d.message[0])).toEqual([
-      'static-type-error',
-    ]);
+    expect(diagnostics.map((d) => d.message[0])).toEqual(['static-type-error']);
     const from = src.indexOf('x: "bad"');
     for (const d of diagnostics)
       expect(src.slice(d.range[0], d.range[1])).toBe('x: "bad"');
@@ -1895,9 +1898,9 @@ describe('EPSIL EXECUTE — named calls to `:=`-assigned callees (static tier)',
     expect(latest.value.re).toBe(10);
 
     const first = run(head + 'f(x: 2, y: 5)');
-    expect(
-      first.diagnostics.map((d) => [d.message[0], d.message[3]])
-    ).toEqual([['static-type-error', 'argument-name-unknown']]);
+    expect(first.diagnostics.map((d) => [d.message[0], d.message[3]])).toEqual([
+      ['static-type-error', 'argument-name-unknown'],
+    ]);
     expect(first.value.errors.length).toBeGreaterThan(0);
   });
 
@@ -1911,9 +1914,9 @@ describe('EPSIL EXECUTE — named calls to `:=`-assigned callees (static tier)',
     expect(latest.diagnostics).toEqual([]);
     expect(latest.value.re).toBe(-1);
     const first = run(head + 'h(x: 3, y: 5)');
-    expect(
-      first.diagnostics.map((d) => [d.message[0], d.message[3]])
-    ).toEqual([['static-type-error', 'argument-name-unknown']]);
+    expect(first.diagnostics.map((d) => [d.message[0], d.message[3]])).toEqual([
+      ['static-type-error', 'argument-name-unknown'],
+    ]);
     expect(first.value.errors.length).toBeGreaterThan(0);
 
     const text = run(
@@ -1972,20 +1975,31 @@ describe('EPSIL EXECUTE — named calls to `:=`-assigned callees (static tier)',
   test('the first authored function-value declaration stands', () => {
     const head = 'let h = (x: integer) => x\nfunction h(u) -> string { "s" }\n';
     const accepted = run(head + 'h(x: 3)');
-    expect(codes(accepted)).toEqual([['static-type-error', 'variable-redeclaration']]);
+    expect(codes(accepted)).toEqual([
+      ['static-type-error', 'variable-redeclaration'],
+    ]);
     expect(accepted.value.re).toBe(3);
     const rejected = run(head + 'h(u: 3)');
-    expect(codes(rejected)).toEqual([['static-type-error', 'variable-redeclaration'], ...NAME_UNKNOWN]);
+    expect(codes(rejected)).toEqual([
+      ['static-type-error', 'variable-redeclaration'],
+      ...NAME_UNKNOWN,
+    ]);
     expect(rejected.value.operator).toBe('Error');
   });
 
   test('canonical hoisting does not replace an earlier authored value declaration', () => {
-    const head = 'let h = (x: integer) => x\nfunction h(u: integer) { u + 1 }\n';
+    const head =
+      'let h = (x: integer) => x\nfunction h(u: integer) { u + 1 }\n';
     const rejected = run(head + 'h(u: 3)');
-    expect(codes(rejected)).toEqual([['static-type-error', 'variable-redeclaration'], ...NAME_UNKNOWN]);
+    expect(codes(rejected)).toEqual([
+      ['static-type-error', 'variable-redeclaration'],
+      ...NAME_UNKNOWN,
+    ]);
     expect(rejected.value.operator).toBe('Error');
     const first = run(head + 'h(x: 3)');
-    expect(codes(first)).toEqual([['static-type-error', 'variable-redeclaration']]);
+    expect(codes(first)).toEqual([
+      ['static-type-error', 'variable-redeclaration'],
+    ]);
     expect(first.value.re).toBe(3);
   });
 
@@ -2125,10 +2139,15 @@ describe('EPSIL EXECUTE — named calls to `:=`-assigned callees (static tier)',
   test('a later function statement cannot replace the first authored const', () => {
     const head = 'const h = (x: integer) => x\nfunction h(u: string) { u }\n';
     const first = run(head + 'h(x: 3)');
-    expect(codes(first)).toEqual([['static-type-error', 'variable-redeclaration']]);
+    expect(codes(first)).toEqual([
+      ['static-type-error', 'variable-redeclaration'],
+    ]);
     expect(first.value.re).toBe(3);
     const rejected = run(head + 'h(u: "a")');
-    expect(codes(rejected)).toEqual([['static-type-error', 'variable-redeclaration'], ...NAME_UNKNOWN]);
+    expect(codes(rejected)).toEqual([
+      ['static-type-error', 'variable-redeclaration'],
+      ...NAME_UNKNOWN,
+    ]);
     expect(rejected.value.operator).toBe('Error');
   });
 
@@ -2142,9 +2161,9 @@ describe('EPSIL EXECUTE — named calls to `:=`-assigned callees (static tier)',
     expect(latest.diagnostics).toEqual([]);
     expect(latest.value.re).toBe(1);
     const old = run(head + 'h(p: "s", n: 1)');
-    expect(
-      old.diagnostics.map((d) => [d.message[0], d.message[3]])
-    ).toEqual([['static-type-error', 'argument-name-unknown']]);
+    expect(old.diagnostics.map((d) => [d.message[0], d.message[3]])).toEqual([
+      ['static-type-error', 'argument-name-unknown'],
+    ]);
     expect(old.value.errors.length).toBeGreaterThan(0);
   });
 
@@ -2167,9 +2186,9 @@ describe('EPSIL EXECUTE — named calls to `:=`-assigned callees (static tier)',
     const head =
       'let f = (x: number, y: number) => x + 3\nf := (a, b) => a * b\n';
     const named = run(head + 'f(x: 2, y: 5)');
-    expect(
-      named.diagnostics.map((d) => [d.message[0], d.message[3]])
-    ).toEqual([['static-type-error', 'argument-name-unknown']]);
+    expect(named.diagnostics.map((d) => [d.message[0], d.message[3]])).toEqual([
+      ['static-type-error', 'argument-name-unknown'],
+    ]);
     expect(named.value.toString()).toBe(
       'Error(ErrorCode("argument-name-unknown", "x", "declared parameter names: `a`, `b`"))'
     );

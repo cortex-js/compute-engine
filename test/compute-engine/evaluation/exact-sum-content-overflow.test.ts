@@ -13,12 +13,12 @@ const ce = new ComputeEngine();
 describe('content of a long exact sum', () => {
   test('a comparison with a 300-term sum of logarithms does not throw', () => {
     const expr = ce.parse('0 < \\sum_{k=1}^{300} \\frac{\\ln(-k)}{k^2}');
-    expect(expr.evaluate().toString()).toBe('"False"');
+    expect(expr.evaluate().toString()).toBe('False');
   });
 
   test('a comparison with a 3000-term sum of logarithms does not throw', () => {
     const expr = ce.parse('0 < \\sum_{k=1}^{3000} \\frac{\\ln(-k)}{k^2}');
-    expect(expr.evaluate().toString()).toBe('"False"');
+    expect(expr.evaluate().toString()).toBe('False');
   });
 
   test('isLess on the sum does not throw', () => {

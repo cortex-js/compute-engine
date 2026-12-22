@@ -20,10 +20,10 @@ function check(predicate: Predicate, latex: string): string {
 function cases(predicate: Predicate, yes: string[], no: string[]) {
   describe(predicate, () => {
     test.each(yes)(`${predicate}(Hold(%s)) is True`, (latex) =>
-      expect(check(predicate, latex)).toBe('"True"')
+      expect(check(predicate, latex)).toBe('True')
     );
     test.each(no)(`${predicate}(Hold(%s)) is False`, (latex) =>
-      expect(check(predicate, latex)).toBe('"False"')
+      expect(check(predicate, latex)).toBe('False')
     );
   });
 }

@@ -5164,15 +5164,15 @@ describe('Lambda application substitutes the element into an undetermined body',
   test('Map each() holds the body but substitutes the element value', () => {
     const e = ce.box(['Map', undeterminedFn, 'd']);
     expect([...e.each()].map((x) => x.toString())).toEqual([
-      'Which(1 == m, 1000000000, "True", 1)',
-      'Which(2 == m, 1000000000, "True", 2)',
-      'Which(3 == m, 1000000000, "True", 3)',
+      'Which(1 == m, 1000000000, True, 1)',
+      'Which(2 == m, 1000000000, True, 2)',
+      'Which(3 == m, 1000000000, True, 3)',
     ]);
   });
 
   test('Map evaluate() holds the body but substitutes the element value', () => {
     expect(ce.box(['Map', undeterminedFn, 'd']).evaluate().toString()).toBe(
-      '[Which(1 == m, 1000000000, "True", 1),Which(2 == m, 1000000000, "True", 2),Which(3 == m, 1000000000, "True", 3)]'
+      '[Which(1 == m, 1000000000, True, 1),Which(2 == m, 1000000000, True, 2),Which(3 == m, 1000000000, True, 3)]'
     );
   });
 
@@ -5182,15 +5182,15 @@ describe('Lambda application substitutes the element into an undetermined body',
         x.toString()
       )
     ).toEqual([
-      'Which(1 == m, 1000000000, "True", 1)',
-      'Which(2 == m, 1000000000, "True", 2)',
-      'Which(3 == m, 1000000000, "True", 3)',
+      'Which(1 == m, 1000000000, True, 1)',
+      'Which(2 == m, 1000000000, True, 2)',
+      'Which(3 == m, 1000000000, True, 3)',
     ]);
   });
 
   test('direct Apply substitutes the argument into an undetermined body', () => {
     expect(ce.box(['Apply', undeterminedFn, 2]).evaluate().toString()).toBe(
-      'Which(2 == m, 1000000000, "True", 2)'
+      'Which(2 == m, 1000000000, True, 2)'
     );
   });
 
@@ -6744,7 +6744,7 @@ describe('BARE `_` IS THE IDENTITY FUNCTION SHORTHAND (regression)', () => {
         .box(['Filter', ['List', 'True', 'False', ['Greater', 1, 0]], '_'])
         .evaluate()
         .toString()
-    ).toBe('["True","True"]');
+    ).toBe('[True,True]');
   });
 
   test('Sort(xs, _) sorts by the identity KEY (a unary function is a key)', () => {
@@ -7507,7 +7507,7 @@ describe('Wolfram call forms of the list heads', () => {
         ],
         3,
       ],
-      '"False"',
+      'False',
     ],
   ];
   for (const [name, expr, expected] of cases)

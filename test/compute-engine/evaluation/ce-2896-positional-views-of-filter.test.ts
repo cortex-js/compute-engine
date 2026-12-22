@@ -227,7 +227,7 @@ describe('CE-3003: the last elements of a filter, and a join of a filtered strin
     ['sum(take(filter(1..5, keep), -2))', 'j > 1', '(9, 5)'],
     ['length(take(filter(1..5, keep), -2))', 'j > 1', '(2, 5)'],
     // The emptiness stops the walk at the first element that passes.
-    ['isEmpty(take(filter(1..5, keep), -2))', 'j > 1', '("False", 2)'],
+    ['isEmpty(take(filter(1..5, keep), -2))', 'j > 1', '(False, 2)'],
     [
       'join(filter("abcde", keep), "x", filter("ab", keep))',
       'j != "a"',

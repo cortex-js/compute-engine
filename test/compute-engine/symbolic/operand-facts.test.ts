@@ -33,13 +33,13 @@ describe('Facts from declared integers, reals and assumptions', () => {
     [['Fract', 'a'], '0'],
     [['Floor', ['Add', 'a', 'b']], 'a + b'],
     [['Round', ['Multiply', 2, 'a']], '2a'],
-    [['Divides', 'a', ['Multiply', 'a', 'b']], '"True"'],
-    [['Divides', 'a', ['Multiply', 'a', 'b', 'k']], '"True"'],
-    [['Divides', 'a', 'a'], '"True"'],
-    [['Divides', 'a', ['Negate', 'a']], '"True"'],
-    [['Divides', 'a', ['Power', 'a', 2]], '"True"'],
-    [['Divides', 3, ['Multiply', 6, 'k']], '"True"'],
-    [['NotDivides', 'a', ['Multiply', 'a', 'b']], '"False"'],
+    [['Divides', 'a', ['Multiply', 'a', 'b']], 'True'],
+    [['Divides', 'a', ['Multiply', 'a', 'b', 'k']], 'True'],
+    [['Divides', 'a', 'a'], 'True'],
+    [['Divides', 'a', ['Negate', 'a']], 'True'],
+    [['Divides', 'a', ['Power', 'a', 2]], 'True'],
+    [['Divides', 3, ['Multiply', 6, 'k']], 'True'],
+    [['NotDivides', 'a', ['Multiply', 'a', 'b']], 'False'],
     [['Re', 'r'], 'r'],
     [['Im', 'r'], '0'],
     [['Conjugate', 'r'], 'r'],
@@ -127,14 +127,32 @@ describe('Facts from declared integers, reals and assumptions', () => {
   // The compiled code computes from the values of its inputs: it gives the
   // value of the interpreter for an input of its declared type.
   const compiled: [unknown[], Record<string, number>[]][] = [
-    [['Floor', 'a'], [{ a: 7 }, { a: -3 }]],
-    [['Round', 'a'], [{ a: 7 }, { a: -3 }]],
+    [
+      ['Floor', 'a'],
+      [{ a: 7 }, { a: -3 }],
+    ],
+    [
+      ['Round', 'a'],
+      [{ a: 7 }, { a: -3 }],
+    ],
     [['Truncate', 'a'], [{ a: -3 }]],
-    [['Fract', 'a'], [{ a: 7 }, { a: -3 }]],
-    [['Floor', ['Add', 'y', 1]], [{ y: 2.5 }, { y: -2.5 }, { y: -3 }]],
+    [
+      ['Fract', 'a'],
+      [{ a: 7 }, { a: -3 }],
+    ],
+    [
+      ['Floor', ['Add', 'y', 1]],
+      [{ y: 2.5 }, { y: -2.5 }, { y: -3 }],
+    ],
     [['Ceil', ['Add', 'y', 'k', 3]], [{ y: -2.5, k: -1 }]],
-    [['Fract', ['Add', 'y', 1]], [{ y: 2.25 }, { y: -2.25 }]],
-    [['Real', 'r'], [{ r: 2.5 }, { r: -1 }]],
+    [
+      ['Fract', ['Add', 'y', 1]],
+      [{ y: 2.25 }, { y: -2.25 }],
+    ],
+    [
+      ['Real', 'r'],
+      [{ r: 2.5 }, { r: -1 }],
+    ],
     [['Imaginary', 'r'], [{ r: 2.5 }]],
     [['Conjugate', 'r'], [{ r: 2.5 }]],
   ];

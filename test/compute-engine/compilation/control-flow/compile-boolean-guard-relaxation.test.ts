@@ -137,13 +137,13 @@ describe('the shapes that must keep failing closed', () => {
         .box(['Equal', 'L', 3, 3] as any)
         .evaluate()
         .toString()
-    ).toBe('["False","False","True"]');
+    ).toBe('[False,False,True]');
     expect(
       ce
         .box(['Equal', 'L', 'L', 3] as any)
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(compile(ce.box(['Equal', 'L', 3, 3] as any))?.success).toBe(false);
   });
 

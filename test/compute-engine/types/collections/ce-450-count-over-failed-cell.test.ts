@@ -56,13 +56,7 @@ describe('A CELL COUNT OVER A LIST WITH A FAILED CELL (CE-450)', () => {
 
   test.each([
     ['Dedup', ['Length', ['Dedup', ['List', 1, ['Sqrt', "'a'"], 3]]]],
-    [
-      'Union',
-      [
-        'Length',
-        ['Union', ['Set', 1, ['Sqrt', "'a'"]], ['Set', 2]],
-      ],
-    ],
+    ['Union', ['Length', ['Union', ['Set', 1, ['Sqrt', "'a'"]], ['Set', 2]]]],
   ])(
     'a count over a view that compares the cells (%s) has a value of its static type',
     (_name, json) => {
@@ -78,9 +72,9 @@ describe('A CELL COUNT OVER A LIST WITH A FAILED CELL (CE-450)', () => {
     [['First', ['List', 1, E, 3]], '1'],
     [['Last', ['List', 1, E, 3]], '3'],
     [['At', ['List', 1, E, 3], 1], '1'],
-    [['IsError', ['List', 1, E, 3]], '"False"'],
-    [['Element', 1, ['List', 1, E, 3]], '"True"'],
-    [['Contains', ['List', 1, E, 3], 1], '"True"'],
+    [['IsError', ['List', 1, E, 3]], 'False'],
+    [['Element', 1, ['List', 1, E, 3]], 'True'],
+    [['Contains', ['List', 1, E, 3], 1], 'True'],
     [['IndexOf', ['List', 1, E, 3], 1], '1'],
   ])('a reader of the cells %j is not typed error', (json, value) => {
     const expr = ce.box(json as any);

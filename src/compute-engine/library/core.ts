@@ -931,9 +931,9 @@ function delimitedOperands(
  * Another value is its textual form, with a symbol written as its name and
  * the booleans and the absence markers as the words `true`, `false`,
  * `nothing` and `missing`, at any depth. The textual form quotes a name of
- * more than one character (`"zz"`) and the constant `True`; in this text,
- * where a string has no quotes, the quotes would make them read as strings.
- * A string inside a collection keeps its quotes (`["a", zz]`). */
+ * more than one character (`"zz"`, `"Nothing"`); in this text, where a string
+ * has no quotes, the quotes would make it read as a string. A string inside a
+ * collection keeps its quotes (`["a", zz]`). */
 function valueText(x: Expression): string {
   if (isString(x) || isCharacter(x)) return x.string;
   return textualForm(x, { symbols: LITERAL_CONSTANT_WORDS, bareSymbols: true });
@@ -15597,11 +15597,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // A string or a character is already text: its content, not its
           // printed form, which carries the quotes (`StringFrom("a")` was
           // `"\"a\""`). The printed form of some symbols is their name in
-          // quotes (`True.toString()` is `"True"` with the quotes, and so is a
-          // name that spells a type, such as `integer`): those drop the
-          // quotes, as the description promises for `StringFrom(True)`.
-          // Every other symbol keeps its printed form, which is not always
-          // its name (`Pi` prints `pi`, `ExponentialE` prints `e`).
+          // quotes (`Nothing.toString()` is `"Nothing"` with the quotes, and
+          // so is a name that spells a type, such as `integer`): those drop
+          // the quotes. Every other symbol keeps its printed form, which is
+          // not always its name (`Pi` prints `pi`, `ExponentialE` prints
+          // `e`); `True` prints `True`, as the description promises.
           if (isString(value) || isCharacter(value))
             return engine.string(value.string);
           const printed = value.toString();

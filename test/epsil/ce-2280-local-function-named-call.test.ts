@@ -96,7 +96,7 @@ outer(3)`).codes
   isEven(k: n)
 }
 parity(10)`)
-    ).toEqual({ codes: [], value: '"True"' });
+    ).toEqual({ codes: [], value: 'True' });
   });
 
   test('a positional call and a list argument are unchanged', () => {

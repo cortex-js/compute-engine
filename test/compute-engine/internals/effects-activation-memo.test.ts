@@ -14,7 +14,7 @@
  * does not match them either. These tests are therefore the guard for a
  * later change of either rule: with frames of calls matched by their
  * definitions and the check of the values removed, the test of two calls
- * of `g` reads `["True","True","True","True"]`.
+ * of `g` reads `[True,True,True,True]`.
  *
  * `PureOf` is lazy: it reads `isPure` of its operand, unevaluated, in the
  * activation in progress.
@@ -50,7 +50,7 @@ describe('the effects memo across activations', () => {
   }
   out
 }`)
-    ).toBe('["True","False","True","False"]');
+    ).toBe('[True,False,True,False]');
   });
 
   it('a loop local that holds an assignment to an outer variable, then a pure function', () => {
@@ -64,7 +64,7 @@ describe('the effects memo across activations', () => {
   }
   out
 }`)
-    ).toBe('["False","True","False","True"]');
+    ).toBe('[False,True,False,True]');
   });
 
   it('a loop local reassigned in some iterations', () => {
@@ -78,7 +78,7 @@ describe('the effects memo across activations', () => {
   }
   out
 }`)
-    ).toBe('["True","False","True","False"]');
+    ).toBe('[True,False,True,False]');
   });
 
   it('a call of the loop local runs the assignment in each iteration that holds it', () => {
@@ -125,7 +125,7 @@ describe('the effects memo across activations', () => {
         .box(loop as never)
         .evaluate()
         .toString()
-    ).toBe('["True","False","True","False"]');
+    ).toBe('[True,False,True,False]');
   });
 
   it('two calls of one function whose parameter is a function value', () => {
@@ -134,14 +134,14 @@ describe('the effects memo across activations', () => {
   function g(h) { PureOf(h(1)) }
   [g((x) => x + 1), g((x) => x + random()), g((x) => x + 1), g((x) => x + random())]
 }`)
-    ).toBe('["True","False","True","False"]');
+    ).toBe('[True,False,True,False]');
     expect(
       run(`do {
   let c = 0
   function g(h) { PureOf(h(1)) }
   [g((x) => do { c = c + 1; x }), g((x) => x + 1), g((x) => do { c = c + 1; x })]
 }`)
-    ).toBe('["False","True","False"]');
+    ).toBe('[False,True,False]');
   });
 
   it('a block evaluated twice, with a pure function local, then a random draw', () => {
@@ -162,10 +162,10 @@ describe('the effects memo across activations', () => {
       ],
       ['PureOf', ['f', 1]],
     ] as never);
-    expect(block.evaluate().toString()).toBe('"True"');
+    expect(block.evaluate().toString()).toBe('True');
     ce.assign('pick', 2);
-    expect(block.evaluate().toString()).toBe('"False"');
+    expect(block.evaluate().toString()).toBe('False');
     ce.assign('pick', 1);
-    expect(block.evaluate().toString()).toBe('"True"');
+    expect(block.evaluate().toString()).toBe('True');
   });
 });

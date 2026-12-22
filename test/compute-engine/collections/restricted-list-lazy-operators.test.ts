@@ -123,25 +123,25 @@ const CASES: [string, unknown, string, string, string, string][] = [
     'ContainsSequence',
     ['ContainsSequence', 'L', ['List', 3, 5]],
     '\\operatorname{ContainsSequence}(L, [3,5])',
-    'If(0 < t, "True")',
-    '"True"',
-    '"False"',
+    'If(0 < t, True)',
+    'True',
+    'False',
   ],
   [
     'StartsWith',
     ['StartsWith', 'L', ['List', 1]],
     '\\operatorname{StartsWith}(L, [1])',
-    'If(0 < t, "True")',
-    '"True"',
-    '"False"',
+    'If(0 < t, True)',
+    'True',
+    'False',
   ],
   [
     'EndsWith',
     ['EndsWith', 'L', ['List', 5]],
     '\\operatorname{EndsWith}(L, [5])',
-    'If(0 < t, "True")',
-    '"True"',
-    '"False"',
+    'If(0 < t, True)',
+    'True',
+    'False',
   ],
   [
     'ListFrom',
@@ -271,13 +271,13 @@ describe('a collection operator over a restricted list', () => {
         .box(['ArgMax', W] as never)
         .evaluate()
         .toString()
-    ).toBe('Which(0 < t, 3, "True", 1)');
+    ).toBe('Which(0 < t, 3, True, 1)');
     expect(
       engine()
         .box(['DeleteAt', W, 1] as never)
         .evaluate()
         .toString()
-    ).toBe('Which(0 < t, [3,5], "True", [2])');
+    ).toBe('Which(0 < t, [3,5], True, [2])');
     expect(
       engine(-1)
         .box(['Scan', W, 'Add'] as never)

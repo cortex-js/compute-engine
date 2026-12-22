@@ -160,7 +160,7 @@ describe('tuple broadcast — heads that keep a tuple atomic', () => {
         .box(['Equal', ['Tuple', 1, 2], ['Tuple', 1, 2]])
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('a non-broadcastable head is unaffected', () => {
@@ -219,7 +219,7 @@ describe('tuple broadcast — a tuple beside a list is refused, not repeated in 
     const v = e.evaluate();
     expect(v.operator).toBe('List');
     expect(errorCode(v.ops![0])).toBe('incompatible-type');
-    expect(v.ops![1].toString()).toBe('"False"');
+    expect(v.ops![1].toString()).toBe('False');
   });
 
   test('a comparison keeps the tuple whole in each cell', () => {

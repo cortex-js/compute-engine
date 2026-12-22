@@ -131,25 +131,27 @@ describe('an integer-valued inexact number is read as an integer', () => {
   test('a decimal with a zero fraction', () => {
     expect(ce.parse('7.0').isExact).toBe(false);
     expect(ce.parse('\\operatorname{IsPrime}(7.0)').evaluate().toString()).toBe(
-      '"True"'
+      'True'
     );
     expect(ce.parse('\\operatorname{IsPrime}(7.5)').evaluate().toString()).toBe(
-      '"False"'
+      'False'
     );
     expect(
       ce.parse('\\operatorname{IsComposite}(6.0)').evaluate().toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('a big decimal from N()', () => {
     // 10^20 + 39 is prime.
     const p = ce.parse('\\operatorname{IsPrime}(10^{20}+39)');
-    expect(p.evaluate().toString()).toBe('"True"');
-    expect(p.N().toString()).toBe('"True"');
+    expect(p.evaluate().toString()).toBe('True');
+    expect(p.N().toString()).toBe('True');
     // 2^61 - 1 is a Mersenne prime.
     expect(
-      ce.box(['IsPrime', ['N', ['Subtract', ['Power', 2, 61], 1]]]).evaluate()
+      ce
+        .box(['IsPrime', ['N', ['Subtract', ['Power', 2, 61], 1]]])
+        .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 });

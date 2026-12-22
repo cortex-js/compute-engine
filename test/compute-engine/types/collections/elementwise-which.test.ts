@@ -634,7 +634,10 @@ describe('scalar behavior is unchanged', () => {
     // `docs/plans/2026-11-02-restriction-binding.md`, and 2026-11-03).
     expect(ce.box(['If', 'False', 1]).evaluate().isNaN).toBe(true);
     expect(
-      ce.box(['If', 'False', ['Tuple', 1, 2]]).evaluate().toString()
+      ce
+        .box(['If', 'False', ['Tuple', 1, 2]])
+        .evaluate()
+        .toString()
     ).toBe('(NaN, NaN)');
     expect(ce.box(['If', 'False', 'a']).evaluate().symbol).toBe('Missing');
   });
@@ -643,9 +646,9 @@ describe('scalar behavior is unchanged', () => {
     // User decision of 2026-11-02, two-valued comparisons. Before, it was
     // the catchable absent-condition error.
     expect(ce.box(['If', 'Missing', 1, 2]).evaluate().toString()).toBe('2');
-    expect(ce.box(['Which', 'Missing', 1, 'True', 2]).evaluate().toString()).toBe(
-      '2'
-    );
+    expect(
+      ce.box(['Which', 'Missing', 1, 'True', 2]).evaluate().toString()
+    ).toBe('2');
   });
 
   test('the scalar typo path is an error operand, not a throw', () => {
@@ -1018,11 +1021,11 @@ describe('the selection rule of 2026-11-02: what is a static error', () => {
     // not selected is `False`: the region is not drawn there (user decision
     // of 2026-11-02, two-valued comparisons; before, it was `Missing`).
     expect(ce.box(['If', C, 'True', 'False']).evaluate().toString()).toBe(
-      '["True","False","True"]'
+      '[True,False,True]'
     );
     const e = ce.box(['If', C, ['Greater', 1, 0]]);
     expect(e.isValid).toBe(true);
-    expect(e.evaluate().toString()).toBe('["True","False","True"]');
+    expect(e.evaluate().toString()).toBe('[True,False,True]');
   });
 
   // `list<boolean | missing>` was in this list; a declared type cannot name
@@ -1400,7 +1403,11 @@ describe('the selection rule of 2026-11-02: values', () => {
     ])
       expect(ce.parse(latex).evaluate().toString()).toBe('"Missing"');
     const R = ['If', ['Less', 0, 't'], ['List', 1, 2, 3]];
-    for (const json of [['Sin', R], ['Add', R, 1], ['Multiply', 2, R]])
+    for (const json of [
+      ['Sin', R],
+      ['Add', R, 1],
+      ['Multiply', 2, R],
+    ])
       expect(
         ce
           .box(json as any)
@@ -1438,9 +1445,7 @@ describe('the selection rule of 2026-11-02: values', () => {
     const heldMask = ['List', 'True', 'False', 'False'];
     const fooOfL = ['foo', ['List', 1, 3, 5]];
     expect(
-      ce
-        .box(['Which', mask, ['foo', 'L'], 'True', 0] as any)
-        .evaluate().json
+      ce.box(['Which', mask, ['foo', 'L'], 'True', 0] as any).evaluate().json
     ).toEqual(['Which', heldMask, fooOfL, 'True', 0]);
     expect(
       ce.box(['If', mask, ['foo', 'L'], 0] as any).evaluate().json
@@ -1448,15 +1453,13 @@ describe('the selection rule of 2026-11-02: values', () => {
     expect(
       ce
         .box(['Which', mask, ['Add', 1, ['foo', 'L']], 'True', 0] as any)
-        .evaluate()
-        .json
+        .evaluate().json
     ).toEqual(['Which', heldMask, ['Add', 1, fooOfL], 'True', 0]);
     // A valueless list is the same case: its sum has no cells either.
     ce.declare('M', 'list<number>');
     expect(
-      ce
-        .box(['Which', mask, ['Add', 'M', 'M'], 'True', 0] as any)
-        .evaluate().json
+      ce.box(['Which', mask, ['Add', 'M', 'M'], 'True', 0] as any).evaluate()
+        .json
     ).toEqual(['Which', heldMask, ['Multiply', 2, 'M'], 'True', 0]);
   });
 
@@ -1500,14 +1503,16 @@ describe('the selection rule of 2026-11-02: values', () => {
     counter(ce);
     // One expression object in two clauses: each clause keeps its own draw.
     const next = ce.box(['Next']);
-    const held = ce._fn('Which', [
-      ce.box(['Less', 'L', 2]),
-      next,
-      ce.box(['Less', 'L', 3]),
-      next,
-      ce.True,
-      ce.box(['foo', 'L']),
-    ]).evaluate();
+    const held = ce
+      ._fn('Which', [
+        ce.box(['Less', 'L', 2]),
+        next,
+        ce.box(['Less', 'L', 3]),
+        next,
+        ce.True,
+        ce.box(['foo', 'L']),
+      ])
+      .evaluate();
     expect(held.operator).toBe('Which');
     expect(held.ops?.[1].json).toBe(1);
     expect(held.ops?.[3].json).toBe(2);
@@ -1535,20 +1540,12 @@ describe('the selection rule of 2026-11-02: values', () => {
       held,
     ]);
     expect(
-      ce
-        .box(['Length', ['Which', mask, 'M', 'True', 0]] as any)
-        .evaluate().json
+      ce.box(['Length', ['Which', mask, 'M', 'True', 0]] as any).evaluate().json
     ).toEqual(['Length', ['Which', heldMask, 'M', 'True', 0]]);
     // A condition with no value yet: `Distance` has no point to reject.
     const distance = ce.box([
       'Distance',
-      [
-        'Which',
-        ['Less', 'M', 2],
-        ['Tuple', 1, 2],
-        'True',
-        ['Tuple', 3, 4],
-      ],
+      ['Which', ['Less', 'M', 2], ['Tuple', 1, 2], 'True', ['Tuple', 3, 4]],
       ['Tuple', 0, 0],
     ] as any);
     expect(distance.evaluate().operator).toBe('Distance');
@@ -1576,7 +1573,10 @@ describe('the selection rule of 2026-11-02: values', () => {
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     expect(
       ce
-        .box(['Sin', ['Which', ['Less', 'L', 2], ['foo', 'L'], 'True', 'x']] as any)
+        .box([
+          'Sin',
+          ['Which', ['Less', 'L', 2], ['foo', 'L'], 'True', 'x'],
+        ] as any)
         .evaluate().json
     ).toEqual([
       'Which',
@@ -1628,9 +1628,7 @@ describe('the selection rule of 2026-11-02: values', () => {
     ce.assign('L', ce.box(['List', 1, 3, 5]));
     const mask = ['Less', 'L', 2];
     expect(
-      ce
-        .box(['Which', mask, ['foo', 'x'], 'True', 0] as any)
-        .evaluate().json
+      ce.box(['Which', mask, ['foo', 'x'], 'True', 0] as any).evaluate().json
     ).toEqual(['List', ['foo', 'x'], 0, 0]);
     expect(
       ce
@@ -1704,11 +1702,7 @@ describe('an arm whose cells have an unknown type (CE-828)', () => {
     // The type given before `foo` has a definition holds the value given
     // after: a `vector<integer^3>`, the type of the other arm alone, does
     // not hold `1/2`.
-    ce.box([
-      'Assign',
-      'foo',
-      ['Function', ['Divide', 'x', 2], 'x'],
-    ]).evaluate();
+    ce.box(['Assign', 'foo', ['Function', ['Divide', 'x', 2], 'x']]).evaluate();
     const value = ce.box(json as any).evaluate();
     expect(value.toString()).toBe('[1/2,0,0]');
     expect(value.type.matches(before)).toBe(true);
@@ -1722,7 +1716,9 @@ describe('an arm whose cells have an unknown type (CE-828)', () => {
     ).toBe('list<unknown^3>');
     expect(
       ce
-        .parse('\\begin{cases} g(L) & L<2 \\\\ 0 & \\text{otherwise}\\end{cases}')
+        .parse(
+          '\\begin{cases} g(L) & L<2 \\\\ 0 & \\text{otherwise}\\end{cases}'
+        )
         .type.toString()
     ).toBe('list<unknown^3>');
   });
@@ -1732,7 +1728,9 @@ describe('an arm whose cells have an unknown type (CE-828)', () => {
     ce.declare('v', 'list<unknown>');
     for (const arm of ['bar', 'v', ['At', 'v', 1]])
       expect(
-        ce.box(['Which', ['Less', 'L', 2], arm, 'True', 0] as any).type.toString()
+        ce
+          .box(['Which', ['Less', 'L', 2], arm, 'True', 0] as any)
+          .type.toString()
       ).toBe('list<unknown^3>');
     // `foo(L)` is `unknown`, so `foo(L) + 1` may be a list.
     expect(
@@ -1781,11 +1779,7 @@ describe('an arm whose cells have an unknown type (CE-828)', () => {
     ] as const;
     const before = ce.box(json as any).type;
     expect(before.toString()).toBe('list<unknown^3>');
-    ce.box([
-      'Assign',
-      'foo',
-      ['Function', ['Divide', 'x', 2], 'x'],
-    ]).evaluate();
+    ce.box(['Assign', 'foo', ['Function', ['Divide', 'x', 2], 'x']]).evaluate();
     const value = ce.box(json as any).evaluate();
     expect(value.toString()).toBe('[1/2,NaN,7]');
     expect(value.type.matches(before)).toBe(true);

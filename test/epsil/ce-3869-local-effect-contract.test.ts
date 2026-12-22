@@ -176,7 +176,7 @@ do {
     [
       'a contract that covers the body',
       'do {\n  function ok() random -> real { random() }\n  ok() < 2\n}',
-      '"True"',
+      'True',
     ],
     [
       'a declared `scope` effect',

@@ -673,7 +673,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     );
     expect(problems).toEqual([]);
     expect(diagnostics).toEqual([]);
-    expect(value).toBe('[5,1,pi,4pi,pi,"True"]');
+    expect(value).toBe('[5,1,pi,4pi,pi,True]');
   });
 
   test('an imported member dispatches with no import of its protocol', () => {
@@ -808,7 +808,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     );
     expect(problems).toEqual([]);
     expect(diagnostics).toEqual([]);
-    expect(value).toBe('[3,5,"True","True"]');
+    expect(value).toBe('[3,5,True,True]');
   });
 
   test('the type of a value of a private type, and of a type imported under an alias (CE-2698)', () => {
@@ -824,7 +824,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     expect(problems).toEqual([]);
     expect(diagnostics).toEqual([]);
     expect(value).toBe(
-      '["True",TypeFrom("Square"),TypeFrom("P"),"True","True","False","True","False","True","True","Square and P"]'
+      '[True,TypeFrom("Square"),TypeFrom("P"),True,True,False,True,False,True,True,"Square and P"]'
     );
   });
 
@@ -879,7 +879,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     expect(problems).toEqual([]);
     expect(diagnostics).toEqual([]);
     expect(value).toBe(
-      '[TypeFrom("Point"),TypeFrom("tuple<Point_2, Point_3, Point>"),"False","False","True","False","True","False","True","True","False","True","True","False","True","False",["False","True"]]'
+      '[TypeFrom("Point"),TypeFrom("tuple<Point_2, Point_3, Point>"),False,False,True,False,True,False,True,True,False,True,True,False,True,False,[False,True]]'
     );
   });
 
@@ -901,7 +901,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
       ].join('\n')
     );
     expect(problems).toEqual([]);
-    expect(value).toBe('["False","False","False","True","True"]');
+    expect(value).toBe('[False,False,False,True,True]');
   });
 
   test('a set keeps two type values of one text that name other types (CE-2916)', () => {
@@ -924,7 +924,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     );
     expect(problems).toEqual([]);
     expect(value).toBe(
-      '["False",2,2,2,"False","True","True","False","True","False","True","EmptySet",["True"],["False"],["True"]]'
+      '[False,2,2,2,False,True,True,False,True,False,True,"EmptySet",[True],[False],[True]]'
     );
     // A tree that holds the same pair of type values at two places
     expect(
@@ -938,7 +938,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
           '[Set([Set(pa, pb), pa]) == Set([Set(pb, pa), pb]), Count(Set([Set(pa, pb), pa], [Set(pb, pa), pb]))]',
         ].join('\n')
       ).value
-    ).toBe('["False",2]');
+    ).toBe('[False,2]');
   });
 
   test('two sets of type values in another order are compared element by element (CE-2916)', () => {
@@ -984,7 +984,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
       ].join('\n')
     );
     expect(problems).toEqual([]);
-    expect(value).toBe('["True","True",1,1,"True",1]');
+    expect(value).toBe('[True,True,1,1,True,1]');
   });
 
   test('a list operator reads two type values of one text that name other types as two values (CE-2920)', () => {
@@ -1011,7 +1011,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
       )
     ).toMatchObject({
       problems: [],
-      value: '[[TypeFrom("Point"),TypeFrom("Point")],"False",0,1,"False"]',
+      value: '[[TypeFrom("Point"),TypeFrom("Point")],False,0,1,False]',
     });
     // Dedup, Tally, ChunkBy, a lazy union, a lazy view, and the facets of
     // Permutations and Repeat
@@ -1020,14 +1020,14 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
         '[Dedup([pa, pb]), Tally([pa, pb]), ChunkBy([1, 2], (i) => If(i == 1, pa, pb)), Count(Join(Set(pa), Set(pb))), pa in Reverse([pb]), Count(Permutations([pa, pb]), [pa, pa]), IndexOf(Permutations([pa, pb]), [pb, pa]), Contains(Repeat(pb, 3), pa)]'
       ).value
     ).toBe(
-      '[[TypeFrom("Point"),TypeFrom("Point")],([TypeFrom("Point"),TypeFrom("Point")], [1,1]),[[1],[2]],2,"False",0,2,"False"]'
+      '[[TypeFrom("Point"),TypeFrom("Point")],([TypeFrom("Point"),TypeFrom("Point")], [1,1]),[[1],[2]],2,False,0,2,False]'
     );
     // Two values of one type are still one value
     expect(
       run(
         '[Unique([pa, type(a())]), pa in [pa], IndexOf([pb, pa], pa), Count([pa, pb, pa], pa)]'
       ).value
-    ).toBe('[[TypeFrom("Point")],"True",2,2]');
+    ).toBe('[[TypeFrom("Point")],True,2,2]');
   });
 
   test('a list operator reads a type value with bindings and one that the scope reads as the same type as one value (CE-2920)', () => {
@@ -1045,7 +1045,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
       ].join('\n')
     );
     expect(problems).toEqual([]);
-    expect(value).toBe('[[TypeFrom("Point")],"True",1,2,[TypeFrom("Point")]]');
+    expect(value).toBe('[[TypeFrom("Point")],True,1,2,[TypeFrom("Point")]]');
   });
 
   test('a copy of a type value keeps the records of its names (CE-2698)', () => {
@@ -1127,7 +1127,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
       ].join('\n')
     );
     expect(problems).toEqual([]);
-    expect(value).toBe('[0,3,"True"]');
+    expect(value).toBe('[0,3,True]');
   });
 
   test('SR4: a conformance of an imported type to an imported protocol is refused', () => {
@@ -1176,7 +1176,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     );
     expect(problems).toEqual([]);
     expect(diagnostics).toEqual([]);
-    expect(value).toBe('[1,7,"False","True","True"]');
+    expect(value).toBe('[1,7,False,True,True]');
   });
 
   test('a message about two types of one name names the module of each', () => {
@@ -1353,7 +1353,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     );
     expect(problems).toEqual([]);
     expect(diagnostics).toEqual([]);
-    expect(value).toBe('[2,0,"True"]');
+    expect(value).toBe('[2,0,True]');
   });
 
   test('the reach of an imported member serves that member only', () => {
@@ -2335,7 +2335,7 @@ describe('NAMESPACE IMPORTS', () => {
       run(
         '[g::square(1) is g::Shape, g::Point(1, 2) is g::Shape, g::Point(1, 2) is g::Point]'
       ).value
-    ).toBe('["True","False","True"]');
+    ).toBe('[True,False,True]');
   });
 
   test('a value of a type of a module that the program does not name', () => {
@@ -2345,7 +2345,7 @@ describe('NAMESPACE IMPORTS', () => {
       'from "./shapes.epsil" import square, Shape\nconst s = square(2)\ns is Shape'
     );
     expect(problems).toEqual([]);
-    expect(value).toBe('"True"');
+    expect(value).toBe('True');
   });
 
   test('a type pattern of a `match` reads a type of the module', () => {

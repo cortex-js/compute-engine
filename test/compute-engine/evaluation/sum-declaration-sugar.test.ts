@@ -88,7 +88,7 @@ describe('the sugar reproduces the manual desugaring', () => {
         }
         [canGo(green()), canGo(red())]
       `)
-    ).toBe('["True","False"]');
+    ).toBe('[True,False]');
   });
 
   test('a variant is a member of the sum, in BOTH directions', () => {
@@ -271,7 +271,7 @@ describe('A2 — variant forms and their lowering', () => {
     // tuple wrapper.
     const JSONISH = 'type json = jnull | jbool(boolean) | jnum(number)';
     expect(value(`${JSONISH}\nType(jbool(true))`)).toBe('TypeFrom("jbool")');
-    expect(value(`${JSONISH}\njbool(true)`)).toBe('jbool("True")');
+    expect(value(`${JSONISH}\njbool(true)`)).toBe('jbool(True)');
   });
 
   test('a NAMED payload is a tuple, and its fields are accessible', () => {
@@ -431,7 +431,6 @@ describe('A5 — the variant-name collision guard, atomically', () => {
 });
 
 describe('re-declaration — the variant list and the back-pointers agree', () => {
-
   test('a stale back-pointer alone is not trusted', () => {
     // `sumVariantInfo` cross-checks `_sumOf` against the sum's variant list,
     // so a back-pointer that names a sum the type is not a variant of still

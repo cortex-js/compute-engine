@@ -336,23 +336,23 @@ describe('MEMBERSHIP AND EQUALITY OVER A FAILED CELL', () => {
   const L3 = ['List', 1, ['Divide', 1, { str: 'a' }], 3];
   const S = ['Set', 1, ['Divide', 1, { str: 'a' }]];
   test.each([
-    [['Element', 1, L], '"True"'],
+    [['Element', 1, L], 'True'],
     [['Element', 2, L], TYPE_ERROR],
-    [['Element', 1, S], '"True"'],
+    [['Element', 1, S], 'True'],
     [['Element', 2, S], TYPE_ERROR],
-    [['NotElement', 1, L], '"False"'],
+    [['NotElement', 1, L], 'False'],
     [['NotElement', 2, L], TYPE_ERROR],
-    [['Contains', L, 1], '"True"'],
+    [['Contains', L, 1], 'True'],
     [['Contains', L, 2], TYPE_ERROR],
     [['Equal', L, L], TYPE_ERROR],
     [['NotEqual', L, L], TYPE_ERROR],
     [['Equal', L, ['List', 1, 2]], TYPE_ERROR],
     // A valid cell that differs decides, before or after the failed cell.
-    [['Equal', L, ['List', 2, ['Divide', 1, { str: 'a' }]]], '"False"'],
-    [['Equal', L3, ['List', 1, ['Divide', 1, { str: 'a' }], 4]], '"False"'],
-    [['NotEqual', L, ['List', 2, ['Divide', 1, { str: 'a' }]]], '"True"'],
+    [['Equal', L, ['List', 2, ['Divide', 1, { str: 'a' }]]], 'False'],
+    [['Equal', L3, ['List', 1, ['Divide', 1, { str: 'a' }], 4]], 'False'],
+    [['NotEqual', L, ['List', 2, ['Divide', 1, { str: 'a' }]]], 'True'],
     // A different count decides.
-    [['Equal', L, L3], '"False"'],
+    [['Equal', L, L3], 'False'],
     [['Equal', S, S], TYPE_ERROR],
     [['IndexOf', L3, 1], '1'],
     [['IndexOf', L3, 3], TYPE_ERROR],
@@ -365,8 +365,8 @@ describe('MEMBERSHIP AND EQUALITY OVER A FAILED CELL', () => {
     [['SetMinus', S, ['Set', 1]], TYPE_ERROR],
     [['SymmetricDifference', S, ['Set', 1]], TYPE_ERROR],
     // A quantifier combines the answers in order, as `Or` and `And` do.
-    [['Any', L, ['Function', ['Greater', 'u', 0], 'u']], '"True"'],
-    [['All', L, ['Function', ['Greater', 'u', 5], 'u']], '"False"'],
+    [['Any', L, ['Function', ['Greater', 'u', 0], 'u']], 'True'],
+    [['All', L, ['Function', ['Greater', 'u', 5], 'u']], 'False'],
     [['All', L, ['Function', ['Greater', 'u', 0], 'u']], TYPE_ERROR],
     // Whether an element of `Dedup` is a duplicate of the one before it
     // depends on the value of the failed cell. Before: `[1, <error>, 1]`.
@@ -387,10 +387,10 @@ describe('MEMBERSHIP AND EQUALITY OVER A FAILED CELL', () => {
 
   const cell = '[1, \\frac{1}{\\text{a}}, 3]';
   test.each([
-    [`1 \\in ${cell}`, '"True"'],
+    [`1 \\in ${cell}`, 'True'],
     [`2 \\in ${cell}`, TYPE_ERROR],
     [`${cell} = ${cell}`, TYPE_ERROR],
-    [`${cell} = [2, 2, 3]`, '"False"'],
+    [`${cell} = [2, 2, 3]`, 'False'],
   ])('parse route: %s', (latex, expected) => {
     expect(ce.parse(latex).evaluate().toString()).toBe(expected);
   });
@@ -455,11 +455,11 @@ describe('A VALID LAZY SOURCE THAT COMPUTES A FAILED ELEMENT', () => {
   const INFINITE = ['Map', 'h', ['Range', 1, { num: '+Infinity' }]];
   test.each([
     [['Element', 5, M], OOPS],
-    [['Element', 1, M], '"True"'],
+    [['Element', 1, M], 'True'],
     [['NotElement', 5, M], OOPS],
-    [['NotElement', 1, M], '"False"'],
+    [['NotElement', 1, M], 'False'],
     [['Contains', M, 5], OOPS],
-    [['Contains', M, 1], '"True"'],
+    [['Contains', M, 1], 'True'],
     [['Element', 5, ['Take', M, 2]], OOPS],
     [['IndexOf', M3, 1], '1'],
     [['IndexOf', M3, 3], OOPS],
@@ -469,8 +469,8 @@ describe('A VALID LAZY SOURCE THAT COMPUTES A FAILED ELEMENT', () => {
     [['Dedup', ['List', 1, ['h', 2], 1]], OOPS],
     [['Dedup', ['Map', 'h', ['List', 1, 1, 3]]], '[1,3]'],
     // A source that cannot hold a failed element is not walked.
-    [['Element', 0.5, ['Range', 1, 1000000]], '"False"'],
-    [['Element', 5, ['Range', 1, 10]], '"True"'],
+    [['Element', 0.5, ['Range', 1, 1000000]], 'False'],
+    [['Element', 5, ['Range', 1, 10]], 'True'],
     [['Dedup', ['Range', 1, 5]], '[1,2,3,4,5]'],
     // An infinite source: membership stays unevaluated, a search stops at
     // the failed element, and no walk goes past the iteration limit.
@@ -528,11 +528,11 @@ describe('EQUALITY OVER A FAILED CELL READS NO MORE THAN IT NEEDS', () => {
     // The counts differ: no walk. Before, both collections were copied
     // (539 ms for three million elements; `Range(1, 10^12)` ran out of
     // memory).
-    [['Equal', ['List', 1, BOOM], ['Range', 1, 3000000]], '"False"'],
-    [['Equal', ['List', 1, BOOM], ['Range', 1, 1e12]], '"False"'],
-    [['NotEqual', ['List', 1, BOOM], ['Range', 1, 1e12]], '"True"'],
+    [['Equal', ['List', 1, BOOM], ['Range', 1, 3000000]], 'False'],
+    [['Equal', ['List', 1, BOOM], ['Range', 1, 1e12]], 'False'],
+    [['NotEqual', ['List', 1, BOOM], ['Range', 1, 1e12]], 'True'],
     // Same count: the walk stops at the first pair that is different.
-    [['Equal', ['List', 2, BOOM], ['Range', 1, 2]], '"False"'],
+    [['Equal', ['List', 2, BOOM], ['Range', 1, 2]], 'False'],
     [['Equal', ['List', 1, BOOM], ['Range', 1, 2]], BOOM_ERROR],
   ])('%j', (json, expected) => {
     expect(evaluate(json)).toBe(expected);
@@ -550,14 +550,14 @@ describe('EQUALITY OVER A FAILED CELL READS NO MORE THAN IT NEEDS', () => {
   test.each([
     // A chain combines the verdicts of its pairs: an equal pair refutes
     // `NotEqual`, a different pair refutes `Equal`, wherever it is.
-    [['NotEqual', ['List', 1], ['List', 1], ['List', 2, BOOM]], '"False"'],
-    [['NotEqual', ['List', 1, BOOM], ['List', 2], ['List', 2]], '"False"'],
-    [['NotEqual', ['List', 2], ['List', 2], ['List', 1, BOOM]], '"False"'],
-    [['NotEqual', ['List', 1], ['List', 3], ['List', 2, BOOM]], '"True"'],
-    [['NotEqual', ['List', 1, BOOM], ['List', 2, BOOM]], '"True"'],
+    [['NotEqual', ['List', 1], ['List', 1], ['List', 2, BOOM]], 'False'],
+    [['NotEqual', ['List', 1, BOOM], ['List', 2], ['List', 2]], 'False'],
+    [['NotEqual', ['List', 2], ['List', 2], ['List', 1, BOOM]], 'False'],
+    [['NotEqual', ['List', 1], ['List', 3], ['List', 2, BOOM]], 'True'],
+    [['NotEqual', ['List', 1, BOOM], ['List', 2, BOOM]], 'True'],
     [['NotEqual', ['List', 1, BOOM], ['List', 1, BOOM]], BOOM_ERROR],
-    [['Equal', ['List', 1, BOOM], ['List', 1, BOOM], ['List', 2]], '"False"'],
-    [['Equal', ['List', 1], ['List', 2], ['List', 1, BOOM]], '"False"'],
+    [['Equal', ['List', 1, BOOM], ['List', 1, BOOM], ['List', 2]], 'False'],
+    [['Equal', ['List', 1], ['List', 2], ['List', 1, BOOM]], 'False'],
     [
       ['Equal', ['List', 1, BOOM], ['List', 1, BOOM], ['List', 1, BOOM]],
       BOOM_ERROR,
@@ -714,14 +714,14 @@ describe('THE FINAL REVIEW OF THE FAILED-CELL RULES', () => {
         ] as never)
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       evaluate([
         'Equal',
         ['List', BOOM, ['List', BOOM, 2]],
         ['List', BOOM, ['List', BOOM, 3]],
       ])
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('an unresolved collection operand keeps the comparison inert', () => {
@@ -740,13 +740,10 @@ describe('THE FINAL REVIEW OF THE FAILED-CELL RULES', () => {
 
   test.each([
     // Before: the error. The kinds or the counts prove a difference.
-    [
-      ['Equal', ['List', 1, BOOM], ['Range', 1, { num: '+Infinity' }]],
-      '"False"',
-    ],
-    [['Equal', ['Set', 1, BOOM], ['List', 1, 2]], '"False"'],
-    [['NotEqual', ['Set', 1, BOOM], ['List', 1, 2]], '"True"'],
-    [['Equal', ['List', 1, BOOM], ['Tuple', 1, 2]], '"False"'],
+    [['Equal', ['List', 1, BOOM], ['Range', 1, { num: '+Infinity' }]], 'False'],
+    [['Equal', ['Set', 1, BOOM], ['List', 1, 2]], 'False'],
+    [['NotEqual', ['Set', 1, BOOM], ['List', 1, 2]], 'True'],
+    [['Equal', ['List', 1, BOOM], ['Tuple', 1, 2]], 'False'],
     // Two sets with a failed cell: the error.
     [['Equal', ['Set', 1, BOOM], ['Set', 1, 2]], BOOM_ERROR],
   ])('%j', (json, expected) => {

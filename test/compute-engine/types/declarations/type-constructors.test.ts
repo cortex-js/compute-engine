@@ -54,13 +54,17 @@ describe('MINTING — signature derivation (D4)', () => {
   test('a scalar body mints a UNARY constructor', () => {
     const ce = new ComputeEngine();
     ce.declareType('meters', 'number');
-    expect(ce.operatorInfo('meters')?.signature?.toString()).toBe('(number) -> meters');
+    expect(ce.operatorInfo('meters')?.signature?.toString()).toBe(
+      '(number) -> meters'
+    );
   });
 
   test('a list body mints a UNARY constructor', () => {
     const ce = new ComputeEngine();
     ce.declareType('ids', 'list<integer>');
-    expect(ce.operatorInfo('ids')?.signature?.toString()).toBe('(list<integer>) -> ids');
+    expect(ce.operatorInfo('ids')?.signature?.toString()).toBe(
+      '(list<integer>) -> ids'
+    );
   });
 
   test('a RECORD body mints NOTHING (D4b)', () => {
@@ -141,9 +145,12 @@ describe('NOMINAL constructor — the tagged value (§4.1)', () => {
   test('operands ARE evaluated (inert, not held)', () => {
     const ce = new ComputeEngine();
     ce.declareType('point', 'tuple<x: number, y: number>');
-    expect(ce.box(['point', ['Add', 1, 1], 2]).evaluate().toString()).toBe(
-      'point(2, 2)'
-    );
+    expect(
+      ce
+        .box(['point', ['Add', 1, 1], 2])
+        .evaluate()
+        .toString()
+    ).toBe('point(2, 2)');
   });
 
   test('route parity — ce.function / ce.box / Epsil parse', () => {
@@ -361,7 +368,7 @@ describe('EQUALITY (D9)', () => {
         .box(['Equal', ['point', 1, 2], ['point', 1, 2]])
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('same tag, different operands → False', () => {
@@ -371,7 +378,7 @@ describe('EQUALITY (D9)', () => {
         .box(['Equal', ['point', 1, 2], ['point', 1, 3]])
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('a tagged value is never its structural spelling → False', () => {
@@ -381,7 +388,7 @@ describe('EQUALITY (D9)', () => {
         .box(['Equal', ['point', 1, 2], ['Tuple', 1, 2]])
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('two DIFFERENT tags → False', () => {
@@ -397,7 +404,7 @@ describe('EQUALITY (D9)', () => {
         .box(['Equal', ['polar', 1, 2], ['point', 1, 2]])
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('an ordinary opaque operator is still undecided (unchanged)', () => {
@@ -419,12 +426,16 @@ describe('NAMESPACE rules (D5)', () => {
       signature: '(number) -> number',
       evaluate: ([x]) => x,
     });
-    expect(outcome(() => ce.declareType('point', 'tuple<number, number>'))).toBe(
+    expect(
+      outcome(() => ce.declareType('point', 'tuple<number, number>'))
+    ).toBe(
       'throw: The symbol `point` is already declared in the current scope: a type declaration also declares a value constructor of the same name'
     );
     // NOTHING was registered: probe BOTH namespaces.
     expect(ce._typeResolver.resolve('point')).toBeUndefined();
-    expect(ce.operatorInfo('point')?.signature?.toString()).toBe('(number) -> number');
+    expect(ce.operatorInfo('point')?.signature?.toString()).toBe(
+      '(number) -> number'
+    );
   });
 
   test('the same failure for an ALIAS declaration', () => {
@@ -483,9 +494,9 @@ describe('NAMESPACE rules (D5)', () => {
   test('an INFERRED (auto-declared, valueless) binding upgrades', () => {
     const ce = new ComputeEngine();
     ce.box('point'); // auto-declares a valueless inferred symbol
-    expect(outcome(() => ce.declareType('point', 'tuple<number, number>'))).toBe(
-      'ok'
-    );
+    expect(
+      outcome(() => ce.declareType('point', 'tuple<number, number>'))
+    ).toBe('ok');
     expect(ce.box(['point', 1, 2]).type.toString()).toBe('point');
   });
 
@@ -533,7 +544,9 @@ describe('NAMESPACE rules (D5)', () => {
       'already defined'
     );
     // Both halves survive intact.
-    expect(ce.operatorInfo('po')?.signature?.toString()).toBe('(number, number) -> po');
+    expect(ce.operatorInfo('po')?.signature?.toString()).toBe(
+      '(number, number) -> po'
+    );
     expect(ce.type('po').toString()).toBe('po');
   });
 
@@ -541,12 +554,12 @@ describe('NAMESPACE rules (D5)', () => {
     const ce = new ComputeEngine();
     ce.declareType('po', 'tuple<number, number>', { fromStatement: true });
     expect(
-      outcome(() =>
-        ce.declareType('po', 'bogus<<', { fromStatement: true })
-      )
+      outcome(() => ce.declareType('po', 'bogus<<', { fromStatement: true }))
     ).toContain('throw:');
     expect(ce.type('po').toString()).toBe('po');
-    expect(ce.operatorInfo('po')?.signature?.toString()).toBe('(number, number) -> po');
+    expect(ce.operatorInfo('po')?.signature?.toString()).toBe(
+      '(number, number) -> po'
+    );
   });
 
   // Minting is not atomic internally: it drops the previously minted
@@ -589,9 +602,9 @@ describe('NAMESPACE rules (D5)', () => {
     // been installed in the scope.
     (ce as any).declare = (name: string) =>
       declare(name, { signature: '(number) -> number', collection: {} } as any);
-    expect(outcome(() => ce.declareType('po', 'tuple<number, number>'))).toContain(
-      'throw:'
-    );
+    expect(
+      outcome(() => ce.declareType('po', 'tuple<number, number>'))
+    ).toContain('throw:');
     (ce as any).declare = declare;
 
     // Neither namespace was claimed: no type record, and no leftover binding.

@@ -542,8 +542,8 @@ describe('a jump in a body that iterates under .N()', () => {
     const ce = new ComputeEngine();
     ce.box(['Assign', 'c', recursive('c', ['Less', 'x', 25])]).evaluate();
     ce.box(['Assign', 'h', recursive('h', ['Less', 24, 'x', 25])]).evaluate();
-    expect(ce.box(['c', Q]).N().toString()).toBe('"True"');
-    expect(ce.box(['h', Q]).N().toString()).toBe('"True"');
+    expect(ce.box(['c', Q]).N().toString()).toBe('True');
+    expect(ce.box(['h', Q]).N().toString()).toBe('True');
   });
 
   test('a body with a loop', () => {
@@ -606,7 +606,7 @@ describe('a jump in a body that iterates under .N()', () => {
       expect(ce.box(['r', half]).N().toString()).toBe('24');
       expect(ce.box(['r', half]).evaluate().toString()).toBe('24');
       expect(ce.box(['m', half]).N().toString()).toBe('1');
-      expect(ce.box(['c', half]).N().toString()).toBe('"True"');
+      expect(ce.box(['c', half]).N().toString()).toBe('True');
       expect(ce.box(['f', half]).N().toString()).toBe('1');
       // A float argument is read as it is.
       expect(
@@ -679,7 +679,7 @@ describe('a jump in a body that iterates under .N()', () => {
     ).toBe('24');
     const n = { numericApproximation: true } as const;
     expect((await ce.box(['r', Q]).evaluateAsync(n)).toString()).toBe('24');
-    expect((await ce.box(['c', Q]).evaluateAsync(n)).toString()).toBe('"True"');
+    expect((await ce.box(['c', Q]).evaluateAsync(n)).toString()).toBe('True');
   });
 });
 

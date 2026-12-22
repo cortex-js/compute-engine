@@ -45,11 +45,14 @@ describe('MISSING in a numeric slot', () => {
 
     it('a Missing cell under a broadcast head is Missing at that position', () => {
       expect(
-        ce.box(['Sin', ['List', 1, 'Missing', 3]]).evaluate().toString()
+        ce
+          .box(['Sin', ['List', 1, 'Missing', 3]])
+          .evaluate()
+          .toString()
       ).toBe('[sin(1),"Missing",sin(3)]');
-      expect(ce.box(['Sin', ['List', 1, 'Missing', 3]]).N().ops![1].symbol).toBe(
-        'Missing'
-      );
+      expect(
+        ce.box(['Sin', ['List', 1, 'Missing', 3]]).N().ops![1].symbol
+      ).toBe('Missing');
     });
   });
 
@@ -83,9 +86,7 @@ describe('MISSING in a numeric slot', () => {
         'list<integer | missing^2>'
       );
       expect(
-        ce
-          .box(['List', ['List', 1, 'Missing'], ['List', 1, 2]])
-          .type.toString()
+        ce.box(['List', ['List', 1, 'Missing'], ['List', 1, 2]]).type.toString()
         // A list of rows keeps its levels: since ROADMAP CE-389 it is a matrix
         // whose cells may be absent (before, nested plain lists; and before
         // 2026-10-19, a flat list, which did not describe the value).
@@ -109,15 +110,21 @@ describe('MISSING in a numeric slot', () => {
           .toString()
       ).toBe('[1,"Missing"]');
       expect(
-        ce.box(['Reverse', ['List', 1, 'Missing']]).evaluate().toString()
+        ce
+          .box(['Reverse', ['List', 1, 'Missing']])
+          .evaluate()
+          .toString()
       ).toBe('["Missing",1]');
       expect(
-        ce.box(['Length', ['List', 1, 'Missing']]).evaluate().toString()
+        ce
+          .box(['Length', ['List', 1, 'Missing']])
+          .evaluate()
+          .toString()
       ).toBe('2');
       for (const head of ['Sum', 'Max', 'Norm'])
-        expect(
-          ce.box([head, ['List', 1, 'Missing']]).evaluate().symbol
-        ).toBe('Missing');
+        expect(ce.box([head, ['List', 1, 'Missing']]).evaluate().symbol).toBe(
+          'Missing'
+        );
     });
 
     it('the static type of a list with a Missing cell admits its value', () => {
@@ -204,11 +211,22 @@ describe('UNDEFINED is an ordinary symbol, not an absent value', () => {
       [['Cos', 'Undefined'], 'cos("Undefined")'],
       [['Add', 'Undefined', 1], '"Undefined" + 1'],
       [['Multiply', 'Undefined', 2], '2 * "Undefined"'],
-      [['Sin', ['List', 1, 'Undefined', 3]], '[sin(1),sin("Undefined"),sin(3)]'],
-      [['Add', ['Tuple', 1, 'Undefined'], ['Tuple', 1, 1]], '(2, "Undefined" + 1)'],
+      [
+        ['Sin', ['List', 1, 'Undefined', 3]],
+        '[sin(1),sin("Undefined"),sin(3)]',
+      ],
+      [
+        ['Add', ['Tuple', 1, 'Undefined'], ['Tuple', 1, 1]],
+        '(2, "Undefined" + 1)',
+      ],
       [['Mean', ['List', 1, 'Undefined', 3]], 'Mean([1,"Undefined",3])'],
     ] as const) {
-      expect(ce.box(expr as any).evaluate().toString()).toBe(expected);
+      expect(
+        ce
+          .box(expr as any)
+          .evaluate()
+          .toString()
+      ).toBe(expected);
     }
   });
 
@@ -226,9 +244,12 @@ describe('UNDEFINED is an ordinary symbol, not an absent value', () => {
     expect(ce.box(['Coalesce', 'Undefined', 2]).evaluate().toString()).toBe(
       'Coalesce("Undefined", 2)'
     );
-    expect(ce.box(['At', ['List', 1, 2], 'Undefined']).evaluate().toString()).toBe(
-      'At([1,2], "Undefined")'
-    );
+    expect(
+      ce
+        .box(['At', ['List', 1, 2], 'Undefined'])
+        .evaluate()
+        .toString()
+    ).toBe('At([1,2], "Undefined")');
   });
 
   it('a bare Undefined evaluates to itself', () => {
@@ -273,25 +294,21 @@ describe('MISSING for the operators that own their absence semantics', () => {
     }
 
     it('Quantile of [1, Missing, 3]', () => {
-      expect(
-        evaluated(['Quantile', ['List', 1, 'Missing', 3], 0.5])
-      ).toBe('"Missing"');
+      expect(evaluated(['Quantile', ['List', 1, 'Missing', 3], 0.5])).toBe(
+        '"Missing"'
+      );
     });
 
     it('Covariance against data with an absent datum', () => {
       expect(
-        evaluated([
-          'Covariance',
-          ['List', 1, 2, 3],
-          ['List', 1, 'Missing', 3],
-        ])
+        evaluated(['Covariance', ['List', 1, 2, 3], ['List', 1, 'Missing', 3]])
       ).toBe('"Missing"');
     });
   });
 
   describe('the absence-discharge operators', () => {
     it('IsMissing(Missing) is True', () => {
-      expect(evaluated(['IsMissing', 'Missing'])).toBe('"True"');
+      expect(evaluated(['IsMissing', 'Missing'])).toBe('True');
     });
 
     it('Coalesce(Missing, 2) is 2', () => {

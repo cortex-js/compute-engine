@@ -281,7 +281,7 @@ describe('the Epsil route: the static pre-pass and the evaluation accept a chara
     ['utf16(c)', 'utf16("a"[1])', '[97]'],
     ['stringJoin(xs, c)', 'stringJoin(["x", "y"], "-"[1])', '"x-y"'],
     // `True` prints with quotes.
-    ['isMatch(c, pattern)', 'isMatch("a7"[2], RegExp("[0-9]"))', '"True"'],
+    ['isMatch(c, pattern)', 'isMatch("a7"[2], RegExp("[0-9]"))', 'True'],
     ['{a: 1}[c]', 'let c = "abc"[1]\n{a: 1}[c]', '1'],
   ])('%s', (_label, source, expected) => {
     expect(run(source)).toBe(expected);
@@ -322,4 +322,3 @@ describe('the Epsil route: the static pre-pass and the evaluation accept a chara
     ).toBe('"CUAG"');
   });
 });
-
