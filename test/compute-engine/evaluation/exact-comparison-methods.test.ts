@@ -214,6 +214,104 @@ describe('EXACT COMPARISON METHODS', () => {
     }
   });
 
+  test('5/2 · π⁻¹ is equal to 2.5/π (CE-4001)', () => {
+    const ce = new ComputeEngine();
+    const a = ce.parse('\\frac{5}{2}\\pi^{-1}');
+    const b = ce.box(['Divide', 2.5, 'Pi']);
+    expect([a.isEqual(b), a.isLess(b), a.isGreater(b)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(ce.box(['Equal', a.json, b.json]).evaluate().symbol).toBe('True');
+  });
+
+  // `.N()` rounds `2.5 · (1/π)` twice and `2.5/π` once: the two values can
+  // differ in the last digit. Both evaluate to `2.5/π`.
+  test.each(['machine', 15, 16, 21, 30, 50] as const)(
+    'two forms of one value that .N() rounds differently are equal, at precision %s (CE-4001)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const A: MathJsonExpression = ['Multiply', 2.5, ['Divide', 1, 'Pi']];
+      const B: MathJsonExpression = ['Divide', 2.5, 'Pi'];
+      ce.assign('s', ce.box(A));
+      ce.assign('t', ce.box(B));
+      ce.assign(
+        'f',
+        ce.box(['Function', ['Multiply', 2.5, ['Divide', 'x', 'Pi']], 'x'])
+      );
+      ce.assign(
+        'g',
+        ce.box(['Function', ['Divide', ['Multiply', 'x', 2.5], 'Pi'], 'x'])
+      );
+      const relations = (x: Expression, y: Expression) => [
+        x.isLess(y),
+        x.isLessEqual(y),
+        x.isEqual(y),
+        x.isGreaterEqual(y),
+        x.isGreater(y),
+      ];
+      const EQUAL = [false, true, true, true, false];
+      const pairs: [MathJsonExpression, MathJsonExpression][] = [
+        [ce.parse('\\frac{5}{2}\\pi^{-1}').json, B],
+        [A, B],
+        ['s', 't'],
+        ['s', B],
+        [A, 't'],
+        [
+          ['f', 1],
+          ['g', 1],
+        ],
+      ];
+      for (const [x, y] of pairs) {
+        expect(relations(ce.box(x), ce.box(y))).toEqual(EQUAL);
+        expect(relations(ce.box(y), ce.box(x))).toEqual(EQUAL);
+        // A component of a tuple
+        expect(ce.box(['Tuple', x, 2]).isEqual(ce.box(['Tuple', y, 2]))).toBe(
+          true
+        );
+      }
+      // A complex value
+      expect(
+        ce
+          .box(['Multiply', A, 'ImaginaryUnit'])
+          .isEqual(ce.box(['Multiply', B, 'ImaginaryUnit']))
+      ).toBe(true);
+    }
+  );
+
+  test('the evaluated forms are compared with no tolerance (CE-4001)', () => {
+    const ce = new ComputeEngine();
+    const a = ce.parse('\\frac{5}{2}\\pi^{-1}');
+    const above = ce.box(['Divide', { num: '2.500000000000000001' }, 'Pi']);
+    expect([a.isLess(above), a.isEqual(above), a.isGreater(above)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(ce.box(['Tuple', a, 2]).isEqual(ce.box(['Tuple', above, 2]))).toBe(
+      false
+    );
+  });
+
+  test('a function that is not pure is not called again (CE-4001)', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('tick', {
+      signature: '() -> real',
+      pure: false,
+      evaluate: () => {
+        calls += 1;
+        return ce.number(2.5);
+      },
+    });
+    const x = ce.box(['Multiply', ['tick'], ['Divide', 1, 'Pi']]);
+    calls = 0;
+    x.isEqual(ce.box(['Divide', 2.5, 'Pi']));
+    expect(calls).toBe(1);
+  });
+
   test('a float keeps the tolerance', () => {
     const tenth = ce.box(['Rational', 1, 10]);
     expect(tenth.isEqual(0.1)).toBe(true);

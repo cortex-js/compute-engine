@@ -2,6 +2,18 @@
 
 ### Resolved Issues
 
+- **`isEqual()`, `isLess()` and `isGreater()` give the answer of `Equal`, `Less`
+  and `Greater` for two forms of one value that are rounded differently**
+  (CE-4001). With `a = ce.parse('\\frac{5}{2}\\pi^{-1}')` and
+  `b = ce.box(['Divide', 2.5, 'Pi'])`, `a.isEqual(b)` was `false` and
+  `a.isGreater(b)` was `true`, because the last digits of `a.N()` and `b.N()`
+  differ. Now `a.isEqual(b)` is `true` and `a.isGreater(b)` is `false`. The same
+  holds for two symbols with these values, and for two points with these
+  coordinates. There is still no tolerance: use `a.is(b)` to compare within
+  `ce.tolerance`. Not fixed: when `a.N()` and `b.N()` are equal but
+  `a.evaluate()` and `b.evaluate()` differ in the last digit, `a.isEqual(b)` is
+  `true` and `Equal` is `False` (CE-4115).
+
 - **`ND` accepts the name of a function that has several clauses when one of
   them has an effect** (CE-3894). With `function sq(x: number) { x * x }` and a
   second clause of `sq` that writes a field of an object, `nd(sq, 3)` stayed

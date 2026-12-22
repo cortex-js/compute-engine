@@ -1441,7 +1441,11 @@ semantics:
   estimate when the integral has no closed form. The uncertainty of the
   estimate takes no part, as in the operators: two such integrals with one
   value can have estimates that differ in the last digit, and they are then
-  not equal. `.is()` keeps the tolerance.
+  not equal. The methods compare the `.N()` values of the operands first; when
+  these are close but differ, they compare the values of the evaluated operands,
+  as the operators do: `5/2 · π⁻¹` is equal to `2.5/π`, although their `.N()`
+  values can differ in the last digit. When the `.N()` values are equal, the
+  methods answer "equal" with no evaluation. `.is()` keeps the tolerance.
 
 - **`.isIdenticallyEqual(v)`** — Full identity in all free variables (the
   `IdenticallyEqual` / `\equiv` tier). Everything `.isEqual()` does, plus the
