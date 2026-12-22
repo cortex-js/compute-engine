@@ -6856,9 +6856,8 @@ Rules for a hook:
 - A fold that names an operand index out of range or twice is an error in
   the definition of the kind and throws.
 - An operand `Negate(v)`, where `v` is a value of this kind, counts as a
-  value of this kind: a `negate` hook can keep the negation as its result
-  (the negation of a temperature reading stays `Negate(5 degC)`), and the
-  other hooks then receive it as an operand.
+  value of this kind: a `negate` hook can keep the negation as its result,
+  and the other hooks then receive it as an operand.
 
 <MemberCard>
 

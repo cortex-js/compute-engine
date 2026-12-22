@@ -5071,9 +5071,9 @@ export class BoxedFunction
     // methods (`.add()`, `.mul()`, `.sqrt()`, …), which fold kind values.
     // Canonicalization calls `.neg()` for `a - b`, and the `add` hook of a
     // kind must then see the term as written, `Negate(b)`, in
-    // `ops.written`: the sum of temperatures with an offset reads the sign
-    // of each term there (`20 degC - 5 degC` is `15 K`, not the sum of
-    // `20 degC` and the temperature `-5 degC`). So `c.neg()` is `Negate(c)`,
+    // `ops.written`: the difference `20.1 degC - 5 degC` subtracts the
+    // numbers of degrees, with no rounding of the two offsets, where
+    // `-(5 degC)` is a number of kelvins. So `c.neg()` is `Negate(c)`,
     // and `Negate(c).evaluate()` runs the `negate` hook.
     // (Plan: `docs/plans/2026-10-26-value-kinds.md`, section 4.4 step 4a.)
     return negate(this);

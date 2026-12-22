@@ -64,12 +64,10 @@ export function kindOfValue(
 
 /**
  * The kind of the operand `x` of a hook: the kind of `x` when it is a value of
- * a kind (`kindOfValue()`), or of `v` when `x` is `Negate(v)`. A `negate` hook
- * can keep the negation of a value as its result: the negation of a
- * temperature reading stays `Negate(5 degC)`, which is not the reading
- * `-5 degC` (`QUANTITY_ARITHMETIC`). Its kind still answers for it, in a
- * variable too: with `u = -(5 degC)`, `-2 · u` and `u^2` reach the hooks of
- * `Quantity`.
+ * a kind (`kindOfValue()`), or of `v` when `x` is `Negate(v)`. An operation on
+ * operands that are not evaluated receives a negation as written
+ * (`a.mul(b.neg())`), and a `negate` hook can keep the negation of a value as
+ * its result.
  */
 export function kindOfOperand(x: Expression): ArithmeticDefinition | undefined {
   const value = kindValueOf(x);

@@ -21,6 +21,20 @@
   `(List) => [List, 1]` is `Listʹ`. Epsil text, LaTeX and messages show the name
   as the program writes it.
 
+- **A temperature in `degC` or `degF` is read in kelvin when it is multiplied or
+  divided by a plain number, and when it is negated**, as it was already with
+  another quantity. A weighted mean has one value on every scale:
+  `1/2 * 20 degC + 1/2 * 30 degC` is 298.15 K (before, 571.3 K), and `-(5 degC)`
+  is -278.15 K whether it is written `-t`, `-1 * t` or in a variable.
+
+  `2 * 100 degC` is now 746.3 K, not `200 degC`, and `x * 1 degC` no longer
+  attaches a unit: write `quantity(x, degC)`. To scale the number of degrees,
+  write `quantity(2 * quantityMagnitude(t), degC)`. A negative number of kelvins
+  in a sum of temperatures is a subtracted temperature: `20 K + quantity(-5, K)`
+  is `15 deltaK`, as `20 K - 5 K` is, and `quantity(-5, K) + 10 deltaK` is an
+  error. `abs(-3 degC)` is 270.15 K, not `3 degC`. A temperature in `K` times a
+  dimensionless quantity stays in kelvin: `5 K * 50 percent` is `5/2 K`.
+
 - **A program that defines a function with a library name compiles** where the
   same program with another name does.
 

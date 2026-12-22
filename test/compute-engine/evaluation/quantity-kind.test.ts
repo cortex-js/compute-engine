@@ -121,7 +121,10 @@ describe('THE `add` HOOK: ONE FOLD PER DIMENSION', () => {
     const ce0 = new ComputeEngine();
     ce0.assign('x', 0);
     expect(
-      ce0.box(['Add', 'x', Q(2, 'm'), Q(3, 's')]).evaluate().toString()
+      ce0
+        .box(['Add', 'x', Q(2, 'm'), Q(3, 's')])
+        .evaluate()
+        .toString()
     ).toBe(err);
   });
 
@@ -213,7 +216,9 @@ describe('TEMPERATURES WITH AN OFFSET (A16)', () => {
 
   test('a mix of degC and K', () => {
     expect(evalStr(['Add', Q(20, 'degC'), Q(5, 'K')])).toBe('5963/20 K');
-    expect(evalStr(['Subtract', Q(20, 'degC'), Q(5, 'K')])).toBe('5763/20 deltaK');
+    expect(evalStr(['Subtract', Q(20, 'degC'), Q(5, 'K')])).toBe(
+      '5763/20 deltaK'
+    );
   });
 
   test('a measured magnitude', () => {
@@ -223,38 +228,37 @@ describe('TEMPERATURES WITH AN OFFSET (A16)', () => {
   });
 
   test('the negation of a temperature with an offset', () => {
-    // `Negate(20 degC)` is the negated temperature, not the reading
-    // `-20 degC`: it stays `Negate(20 degC)` as a value (CE-3834).
+    // `Negate(20 degC)` is the negated temperature in kelvin, not the reading
+    // `-20 degC` (CE-3834, CE-3982).
     const x: Json = ['Negate', Q(20, 'degC')];
     expect(box(x).json).toEqual(['Negate', ['Quantity', 20, 'degC']]);
-    expect(value(x).json).toEqual(['Negate', ['Quantity', 20, 'degC']]);
-    expect(value(['Multiply', 2, x]).json).toEqual([
-      'Negate',
-      ['Quantity', 40, 'degC'],
-    ]);
-    expect(str(box(['Multiply', 2, x]).N())).toBe('-(40 degC)');
+    expect(evalStr(x)).toBe('-5863/20 K');
+    expect(evalStr(['Multiply', 2, x])).toBe('-5863/10 K');
+    expect(str(box(['Multiply', 2, x]).N())).toBe('-586.3 K');
     expect(evalStr(['Add', ['Negate', Q(20, 'degC')], Q(30, 'degC')])).toBe(
       '10 deltaK'
     );
   });
 
   test('a subtracted quotient or product', () => {
+    // 293.15 − 283.15/2
     expect(
       evalStr(['Subtract', Q(20, 'degC'), ['Divide', Q(10, 'degC'), 2]])
-    ).toBe('15 deltaK');
+    ).toBe('6063/40 deltaK');
     expect(
       evalStr(['Add', Q(20, 'degC'), ['Divide', ['Negate', Q(10, 'degC')], 2]])
-    ).toBe('15 deltaK');
+    ).toBe('6063/40 deltaK');
+    // 293.15 − 2 · 283.15
     expect(
       evalStr([
         'Add',
-        Q(30, 'degC'),
+        Q(20, 'degC'),
         ['Multiply', 2, ['Negate', Q(10, 'degC')]],
       ])
-    ).toBe('10 deltaK');
+    ).toBe('-5463/20 deltaK');
     expect(
       evalStr(['Subtract', Q(20, 'degC'), ['Multiply', 2, Q(10, 'degC')]])
-    ).toBe('0 deltaK');
+    ).toBe('-5463/20 deltaK');
   });
 });
 
@@ -345,10 +349,7 @@ describe('COMPARISONS', () => {
   // Decision 13: a quantity is as exact as its magnitude
   test('the `isExact` hook', () => {
     expect(value(['Max', Q(1.5, 'm'), 'NaN']).isNaN).toBe(true);
-    expect(
-      value(['Max', Q(['Rational', 3, 2], 'm'), 'NaN'])
-        .isNaN
-    ).toBe(true);
+    expect(value(['Max', Q(['Rational', 3, 2], 'm'), 'NaN']).isNaN).toBe(true);
   });
 });
 

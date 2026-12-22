@@ -251,8 +251,10 @@ export function quantityAdd(
       (ue) => isTemperatureInterval(ue) || isTemperatureReading(ue)
     )
   ) {
-    const negated = quantities.map(
-      (_, i) => rawOps?.length === ops.length && isNegatedOperand(rawOps[i])
+    const negated = negatedTemperatures(
+      quantities,
+      unitExprs,
+      rawOps?.length === ops.length ? rawOps : undefined
     );
     if (
       negated.some(Boolean) ||
@@ -335,6 +337,57 @@ export function quantityAdd(
   // A float magnitude makes the sum a float, also when its value is an
   // integer.
   return ce._fn('Quantity', [asFloat(ce.number(total)), bestQ.op2]);
+}
+
+/**
+ * Which of the temperatures and differences `quantities` a sum subtracts.
+ *
+ * No temperature is below 0 K, so a negative number of kelvins is a
+ * subtracted temperature: with `u = -(5 degC)`, `20 degC + u` is the
+ * difference `20 degC - 5 degC`. The value tells it, not the text. `rawOps`,
+ * the operands as written, tell the sign of a magnitude with no known sign
+ * (`magnitudeSign()`) and of a reading in `degC` or `degF`, whose magnitude
+ * can be negative.
+ */
+function negatedTemperatures(
+  quantities: ReadonlyArray<QuantityExpr>,
+  unitExprs: ReadonlyArray<UnitExpression>,
+  rawOps: ReadonlyArray<Expression | undefined> | undefined
+): boolean[] {
+  return quantities.map((q, i) => {
+    const sign =
+      isTemperatureReading(unitExprs[i]) && !isOffsetReading(q as Expression)
+        ? magnitudeSign(isMeasurement(q.op1) ? q.op1.op1 : q.op1)
+        : 0;
+    return sign === 0 ? isNegatedOperand(rawOps?.[i]) : sign < 0;
+  });
+}
+
+/**
+ * The sign of the magnitude `m` of a temperature in kelvin, or 0 when it is
+ * not known. For a symbolic magnitude it is the sign as written: `-x` and
+ * `-x - 273.15`, the values of `-quantity(x, K)` and `-quantity(x, degC)`,
+ * are negative, and `x + 273.15` is positive. A sum with terms of the two
+ * signs has no known sign.
+ */
+function magnitudeSign(m: Expression, depth = 0): number {
+  if (m.isNegative) return -1;
+  if (m.isPositive) return 1;
+  if (isNumber(m) || depth > 8) return 0;
+  if (!isFunction(m) || !isLibraryOperator(m)) return 1;
+  const signs = (): number[] => m.ops.map((x) => magnitudeSign(x, depth + 1));
+  switch (m.operator) {
+    case 'Negate':
+    case 'Multiply':
+    case 'Divide':
+      return signs().reduce((a, b) => a * b, m.operator === 'Negate' ? -1 : 1);
+    case 'Add': {
+      const [first, ...others] = signs();
+      return others.every((x) => x === first) ? first : 0;
+    }
+    default:
+      return 1;
+  }
 }
 
 // A negated reading in a sum denotes subtraction even when its scale
@@ -479,8 +532,7 @@ function temperatureSum(
  * with an offset (`degC`, `degF`), and `q` itself otherwise; `undefined`
  * when the reading cannot be converted.
  *
- * A product of a reading by another quantity, a quotient with a reading and
- * a quantity, and a power of a reading read the temperature from absolute
+ * A product, a quotient, a negation and a power of a reading read the temperature from absolute
  * zero, as the sum of two readings does (`temperatureSum()`):
  * `2 J/K * 100 degC` is `746.3 J`, and `(100 degC)^4` is `(373.15 K)^4`.
  * The number of degrees would give another value on each scale.
@@ -489,10 +541,9 @@ function temperatureSum(
  * (`J/(kg*degC)`, `degC/m`) holds the size of a degree, and a difference
  * (`deltaK`) and a scale with no offset (`K`, `mK`) are unchanged.
  *
- * A product converts a reading when at least two of its quantities have a
- * unit with a dimension (`productReadsKelvin()`), a quotient when its
- * divisor has one (`hasDimension()`), and a power always, except the
- * power 1.
+ * A product, a quotient, a negation and a power (except the power 1) convert
+ * a reading, also when the other operand is a plain number: `2 * 100 degC` is
+ * `746.3 K`, so that a weighted mean has one value on every scale.
  */
 export function readingInKelvin(
   ce: ComputeEngine,
@@ -530,28 +581,20 @@ export function readingInKelvin(
  * known. A quantity with a dimensionless unit (`50 percent`, `2 rad`) scales
  * a temperature reading as a plain number does.
  */
-export function hasDimension(q: QuantityExpr): boolean {
+function hasDimension(q: QuantityExpr): boolean {
   const dimension = decodedUnit(q.op2).dimension;
   return !dimension || !isDimensionless(dimension);
 }
 
-/**
- * True when the product of `quantities`, and of any plain numbers, reads a
- * temperature reading in kelvin (`readingInKelvin()`): at least two of
- * them have a unit with a dimension. With one, the product scales the
- * number of degrees of a reading: `2 * 100 degC` and `100 degC * 50 percent`.
- */
-export function productReadsKelvin(
-  quantities: ReadonlyArray<QuantityExpr>
-): boolean {
-  let dimensioned = 0;
-  for (const q of quantities) if (hasDimension(q)) dimensioned += 1;
-  return dimensioned > 1;
+/** True when `q` is a temperature on any scale (`K`, `degC`), and not a
+ * difference or a quantity with a compound unit. */
+function isTemperature(q: QuantityExpr): boolean {
+  return isTemperatureReading(boxedToUnitExpression(q.op2));
 }
 
 /** True when the unit of `q` is `degC` or `degF`: a reading on a scale with
  * an offset. */
-function isOffsetReading(q: Expression): boolean {
+export function isOffsetReading(q: Expression): q is QuantityExpr {
   if (!isQuantity(q)) return false;
   const symbol = unitSymbol(q);
   return symbol === 'degC' || symbol === 'degF';
@@ -565,7 +608,7 @@ function isOffsetReading(q: Expression): boolean {
  * (`dB`), or has no exact scale.
  *
  * A product or a quotient of a temperature reading in `degC` or `degF` by
- * such quantities scales the number of degrees by these factors, as by a
+ * such quantities scales the temperature in kelvin by these factors, as by a
  * plain number (`quantityMultiply()`, `quantityDivide()`).
  */
 function dimensionlessFactors(
@@ -612,13 +655,11 @@ function degreeAsInterval(
 
 /**
  * Multiply expressions where at least one is a Quantity.
- * - scalar * Quantity => Quantity with scaled magnitude. For a temperature
- *   reading this scales the number of degrees (`2 * 100 degC` is
- *   `200 degC`), so that `x * 1 degC` gives the reading `x degC`.
- * - Quantity * Quantity => Quantity with compound unit. A temperature
- *   reading on a scale with an offset is a factor in kelvin
- *   (`readingInKelvin()`, `productReadsKelvin()`), and a degree left by the
+ * - scalar * Quantity => Quantity with scaled magnitude.
+ * - Quantity * Quantity => Quantity with compound unit. A degree left by the
  *   units is a difference (`degreeAsInterval()`).
+ * A temperature reading on a scale with an offset is a factor in kelvin
+ * (`readingInKelvin()`).
  */
 export function quantityMultiply(
   ce: ComputeEngine,
@@ -634,25 +675,16 @@ export function quantityMultiply(
 
   if (quantities.length === 0) return undefined;
 
-  if (!productReadsKelvin(quantities)) {
-    // The number of degrees of a reading is scaled, and the product is a
-    // reading. The other quantities are dimensionless, and each one is a
-    // plain factor (`dimensionlessFactors()`): `100 degC * 50 percent` is
-    // `50 degC`. With the unit `degC⋅percent`, a later product would read
-    // the result as a difference.
-    if (!quantities.some(isOffsetReading)) {
-      return degreeAsInterval(ce, multiplyQuantities(ce, scalars, quantities));
+  // The dimensionless quantities of the product of one temperature are plain
+  // factors (`dimensionlessFactors()`): `100 degC * 50 percent` is a
+  // temperature. With the unit `K⋅percent`, a sum would not read it.
+  const dimensioned = quantities.filter(hasDimension);
+  if (dimensioned.length === 1 && isTemperature(dimensioned[0])) {
+    for (const q of quantities.splice(0)) {
+      const plain = dimensionlessFactors(ce, q);
+      if (plain === undefined) quantities.push(q);
+      else scalars.push(...plain);
     }
-    const readings: QuantityExpr[] = [];
-    const factors = [...scalars];
-    for (const q of quantities) {
-      const plain = isOffsetReading(q)
-        ? undefined
-        : dimensionlessFactors(ce, q);
-      if (plain === undefined) readings.push(q);
-      else factors.push(...plain);
-    }
-    return multiplyQuantities(ce, factors, readings);
   }
   for (let i = 0; i < quantities.length; i++) {
     const q = readingInKelvin(ce, quantities[i]);
@@ -721,11 +753,25 @@ function multiplyQuantities(
 
 /**
  * The negation of the quantity `q`: the magnitude is negated, the unit is
- * kept. A symbolic magnitude has no numeric value (its `.re` is `NaN`), and
+ * kept. A temperature reading on a scale with an offset is negated in kelvin
+ * (`readingInKelvin()`): `-(5 degC)` is `-278.15 K`.
+ */
+export function quantityNegate(
+  ce: ComputeEngine,
+  q: QuantityExpr
+): Expression | undefined {
+  const kelvin = readingInKelvin(ce, q);
+  return kelvin === undefined ? undefined : quantityNegateDegrees(ce, kelvin);
+}
+
+/**
+ * The quantity `q` with its magnitude negated and its unit kept, also for a
+ * reading in `degC` or `degF`: the term of a sum that `quantityAdd()` reads as
+ * negated. A symbolic magnitude has no numeric value (its `.re` is `NaN`), and
  * an exact magnitude (`π`) must stay exact: it is negated with the
  * expression arithmetic of the `Measurement` helpers, with no error.
  */
-export function quantityNegate(
+export function quantityNegateDegrees(
   ce: ComputeEngine,
   q: QuantityExpr
 ): Expression | undefined {
@@ -738,39 +784,30 @@ export function quantityNegate(
 
 /**
  * Divide two expressions where at least one is a Quantity. A temperature
- * reading on a scale with an offset is read in kelvin
- * (`readingInKelvin()`) when the divisor is a quantity whose unit has a
- * dimension (`hasDimension()`): `(20 degC)/(300 degC)` is the ratio of two
- * absolute temperatures, and `1/(100 degC)` is `1/(373.15 K)`. A degree left
- * by the units is then a difference (`degreeAsInterval()`). A reading
- * divided by a plain number or by a dimensionless quantity keeps its scale,
- * as the product by a plain number does (`quantityMultiply()`).
+ * reading on a scale with an offset is read in kelvin (`readingInKelvin()`):
+ * `(20 degC)/(300 degC)` is the ratio of two absolute temperatures,
+ * `1/(100 degC)` is `1/(373.15 K)`, and `100 degC / 2` is `186.575 K`. A degree
+ * left by the units is a difference (`degreeAsInterval()`).
  */
 export function quantityDivide(
   ce: ComputeEngine,
   num: Expression,
   den: Expression
 ): Expression | undefined {
-  if (!isQuantity(den) || !hasDimension(den)) {
-    if (!isOffsetReading(num) && !isOffsetReading(den))
-      return degreeAsInterval(ce, divideQuantities(ce, num, den));
-    // A dimensionless divisor of a reading is a plain number
-    // (`dimensionlessFactors()`): `100 degC / (50 percent)` is `200 degC`.
-    const plain =
-      isOffsetReading(num) && isQuantity(den)
-        ? dimensionlessFactors(ce, den)
-        : undefined;
-    if (plain === undefined) return divideQuantities(ce, num, den);
-    const divisor =
-      plain.length === 1 ? plain[0] : multiplyMagnitudes(ce, plain);
-    if (divisor === undefined) return undefined;
-    return divideQuantities(ce, num, divisor);
+  // A dimensionless divisor of a temperature is a plain number
+  // (`dimensionlessFactors()`), as in a product (`quantityMultiply()`).
+  if (isQuantity(num) && isTemperature(num) && isQuantity(den)) {
+    const plain = dimensionlessFactors(ce, den);
+    if (plain !== undefined) {
+      const divisor =
+        plain.length === 1 ? plain[0] : multiplyMagnitudes(ce, plain);
+      if (divisor === undefined) return undefined;
+      den = divisor;
+    }
   }
-  const d = readingInKelvin(ce, den);
-  if (d === undefined) return undefined;
-  let n: Expression | undefined = num;
-  if (isQuantity(num)) n = readingInKelvin(ce, num);
-  if (n === undefined) return undefined;
+  const n = isQuantity(num) ? readingInKelvin(ce, num) : num;
+  const d = isQuantity(den) ? readingInKelvin(ce, den) : den;
+  if (n === undefined || d === undefined) return undefined;
   return degreeAsInterval(ce, divideQuantities(ce, n, d));
 }
 
