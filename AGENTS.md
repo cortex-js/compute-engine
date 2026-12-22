@@ -159,10 +159,10 @@ nightly run, tell the user; do not take over that investigation unless asked.
 - Do small follow-up work without asking, and report it: a review that the
   process still requires, a `CLOSED.md` line (`issues.mjs close`) or a
   known-limitations line for a limitation the user decided, and
-  removal of the worktrees, references and temporary files you created. Commits,
-  git commands that are not on the allowed list, and actions outside the repo
-  still need the user's approval, except the documentation edits in the next
-  rule.
+  removal of the worktrees, references and temporary files you created. Actions
+  outside the repo still need the user's approval, except the documentation
+  edits in the next rule. Which git commands need approval, commits included,
+  is only in `~/.claude/CLAUDE.md`, "Git safety": it applies to every repo.
 - When a change adds or changes public behavior (an exported API, a type string,
   a MathJSON operator, LaTeX or Epsil syntax), check the user-facing guides and
   references in `~/dev/cortexjs.io/docs/compute-engine/` and update the pages
@@ -176,12 +176,8 @@ nightly run, tell the user; do not take over that investigation unless asked.
 - Tycho files its requests to CE as issue files in `issues/` with
   `source: tycho`. CE answers such an issue within one day, in the body: the
   priority, the disposition and the workaround when one exists
-  (`docs/ISSUE_TRACKING.md`, "Who does what"). An open row that is still in
-  `~/dev/tycho/docs/COMPUTE_ENGINE.md` ("Open Requests for CE Maintainers") is
-  answered in the row, as that file's "Instructions for the CE team" say: edit
-  it directly, without asking first, run no git command in that repo, and say
-  in the report that you edited it. A Tycho request has one record, the issue
-  file or the row, never both and never a `ROADMAP.md` entry.
+  (`docs/ISSUE_TRACKING.md`, "Who does what"). A Tycho request has one record,
+  the issue file, never a `ROADMAP.md` entry.
 - Follow BUILD.md and the shared-box specifics for completion checks; after-edit
   hooks do not replace them. Capture test exit codes
   directly rather than relying on the exit status of an output-filtering pipe.

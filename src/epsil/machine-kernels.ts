@@ -54,6 +54,40 @@ export function kernelFacts(
     const binding = bindings[index];
     return binding?.storage === 'real' && !binding.mutable;
   }
+  // A positional formal has a closed set of sources only when every
+  // occurrence of its owner is a direct call supplying that position.
+  function parameterSources(index: number) {
+    if (bindings[index]?.form !== 'parameter' || bindings[index].mutable)
+      return;
+    for (const name of facts.matched(index)) {
+      const p = facts.parents.get(name);
+      if (!p) continue;
+      const param =
+        operator(p) === 'Typed' && operands(p)[0] === name ? p : name;
+      const fn = facts.parents.get(param);
+      if (!fn || operator(fn) !== 'Function') continue;
+      const position = operands(fn).indexOf(param) - 1;
+      const def = facts.parents.get(fn);
+      if (position < 0 || !def || operator(def) !== 'DefineFunction') continue;
+      const target = operands(def)[0];
+      if (!immutable(target) || facts.definition(id(target)) !== def) return;
+      const calls = facts.completeUses(target);
+      if (!calls?.length) return;
+      const args: Node[] = [];
+      for (const call of calls) {
+        const actual = operands(call);
+        if (
+          operator(call) !== symbol(target) ||
+          position >= actual.length ||
+          actual.some((a) => operator(a) === 'Spread')
+        )
+          return;
+        args.push(actual[position]);
+      }
+      return { name, args };
+    }
+  }
+
   // A local's checked type can widen from vector<integer> to list<number>.
   // Inspect the initializer only when no write can replace that value.
   function realListArgument(call: Node, position: number) {
@@ -199,6 +233,8 @@ export function kernelFacts(
     key,
     immutable,
     scalarInput,
+    parameterSources,
+    checked,
     realListArgument,
     integerExpression,
     collection,
