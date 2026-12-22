@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **A derivative, an integral, a limit or a solution in a function or a list
+  that a function returns has the values of the local variables** (CE-4194).
+  With `function g(x) { let k = 2; z => D(k*t, t) }`, `g(3)(1)` is now 2; it was
+  `k`. An element of `[integrate(k*t, (t, 0, 1)) for j in 1..2]` read after the
+  call was the error `read-before-initialization`. A conditional that is not
+  decided, such as `z => if q > 0 { k + z } else { 0 }`, no longer shows the
+  name `k`. The value of `let a = D(k*t, t)` is 2 as well: it was the name
+  `k`, which read a later value of `k`.
+
 - **A calculus operator or `solve` with another one of these inside it reads a
   formula argument in the variables of both** (CE-4212, CE-4206). With
   `function g(p) { D(D(2*u*t*p, u), t) }`, `g(t)` is now `4t`; it was `2t`. With
