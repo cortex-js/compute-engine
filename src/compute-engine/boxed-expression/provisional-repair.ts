@@ -29,7 +29,12 @@ import {
   type ProvisionalDependent,
 } from './provisional-application.js';
 import { withValueReads } from './literal-reads.js';
-import { isFunction } from './type-guards.js';
+import {
+  freeBinding,
+  isFreeCallHead,
+  isFunction,
+  isSymbol,
+} from './type-guards.js';
 import { DependentRebuildError } from './type-compatibility-error.js';
 
 interface RepairWave {
@@ -291,12 +296,11 @@ function seesBinding(home: Scope, name: string, boundIn: Scope): boolean {
   return false;
 }
 
-/** A chain of forward calls can grow one definition at a time. While a
- * link still has unknown effects, propagate only a change to its result.
- * Limit this comparison to functions without parameters. With arguments
- * the body can give a call a more specific result than the signature.
+/** What callers can learn from a link with unresolved effects. Without
+ * parameters only the result matters. With parameters, keep the actual
+ * call for a direct forwarder and decline the comparison for other bodies.
  * A draw or frame read matters even when the effect set says "any". */
-function pendingResultKey(def: ProvisionalDependent): string | undefined {
+function pendingCall(def: ProvisionalDependent) {
   if (
     !('signature' in def) ||
     !def.inferredSignature ||
@@ -308,7 +312,6 @@ function pendingResultKey(def: ProvisionalDependent): string | undefined {
   if (
     typeof t !== 'object' ||
     t.kind !== 'signature' ||
-    t.args !== undefined ||
     t.optArgs !== undefined ||
     t.variadicArg !== undefined ||
     t.effects !== 'any' ||
@@ -316,7 +319,59 @@ function pendingResultKey(def: ProvisionalDependent): string | undefined {
     def.readsRandomFrame
   )
     return undefined;
-  return typeToIdentityKey(t.result);
+  if (t.args === undefined) return typeToIdentityKey(t.result);
+
+  const literal = def._lambdaLiteral;
+  if (t.result !== 'unknown' || !isFunction(literal, 'Function'))
+    return undefined;
+  const body = literal.op1;
+  if (!isFunction(body, 'Block') || body.ops.length !== 1) return undefined;
+  const call = body.op1;
+  if (!isFunction(call) || call.ops.length !== t.args.length) return undefined;
+  for (const [i, arg] of t.args.entries()) {
+    const param = literal.ops[i + 1];
+    const operand = call.ops[i];
+    if (
+      arg.type !== 'unknown' ||
+      !isSymbol(param) ||
+      param.type.type !== 'unknown' ||
+      !isSymbol(operand) ||
+      operand.symbol !== param.symbol
+    )
+      return undefined;
+  }
+  return call;
+}
+
+/** In f(x) = g(x), defining g(x) = h(x) with h still unbound only moves
+ * the unresolved call one step down the chain. Both links pass exactly
+ * the same arguments through. Signature equality alone would miss the
+ * result a caller can derive from a body such as (x, g(x)). */
+function unchangedPendingCall(
+  before: ReturnType<typeof pendingCall>,
+  after: ReturnType<typeof pendingCall>,
+  installed: ProvisionalDependent | undefined
+): boolean {
+  if (typeof before === 'string') return before === after;
+  if (
+    before === undefined ||
+    after === undefined ||
+    typeof after === 'string' ||
+    installed === undefined ||
+    !isFreeCallHead(before) ||
+    before.operator !== after.operator ||
+    before.ops.length !== after.ops.length ||
+    after.operatorDefinition !== installed
+  )
+    return false;
+  const tail = pendingCall(installed);
+  return (
+    tail !== undefined &&
+    typeof tail !== 'string' &&
+    isFreeCallHead(tail) &&
+    freeBinding(tail) === undefined &&
+    tail.ops.length === after.ops.length
+  );
 }
 
 /** One re-derivation wave. See `repairProvisionalDependents`, which wraps it
@@ -448,9 +503,9 @@ function repairWave(
             // reports the error.
             if (literalNow === undefined || literalNow === literal)
               return undefined;
-            const before = pendingResultKey(def);
+            const before = pendingCall(def);
             const installed = installRebuiltLiteral(ce, def, literalNow);
-            return { before, after: pendingResultKey(def), installed };
+            return { before, after: pendingCall(def), installed };
           }
         );
         if (installation !== undefined) {
@@ -486,7 +541,7 @@ function repairWave(
             noteResolvedDependent(ce, name, def, info, installed);
           // Keep the new body and its registrations even when the
           // callers have nothing new to learn.
-          if (before !== undefined && after === before) continue;
+          if (unchangedPendingCall(before, after, justInstalled)) continue;
           const installedName = dependentName(def);
           if (installedName !== undefined)
             cascade.push({ name: installedName, def, home: info.scope });
