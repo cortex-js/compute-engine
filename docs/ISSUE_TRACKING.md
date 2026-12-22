@@ -146,7 +146,10 @@ Rules for the body:
   or a cause go in one batch. An issue has one area, the one where the fix goes;
   lint warns when it is missing. A `## Related` section at the end of the body
   (before `## CE answer` when there is one) names the issues with the same cause
-  or the same code and says what they share. The areas:
+  or the same code and says what they share. The batch runner does not read
+  `area`: it takes the work areas from the source files that the body names, or
+  from its `## Likely source files` section
+  (`docs/COMPUTE-ENGINE-BOX-SPECIFICS.md` §9). The areas:
   - `checks`: the check of an argument, a field or an assigned value against a
     declared type;
   - `result-types`: the type computed for an expression, and the type relations;

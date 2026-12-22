@@ -237,6 +237,9 @@ conflict.
 `scripts/roadmap-batch.mjs` finds the areas of an issue from the source files
 that its body names, and runs alone an issue that names none. A directory of
 `src/` that the table does not list (`document-preparation/`, `polynomial/`)
-counts there as an area of its own. An issue whose cause is not known gets a
-`## Likely source files` section that names the files where the fix is
-expected.
+counts there as an area of its own. An issue gets a `## Likely source files`
+section, with the files that the fix is expected to change, when its body names
+no source file, or names files of an area that the fix does not change. The
+script then reads the areas from that section only. Name the files of two areas
+when the fix changes both: with one of them missing, two sessions can change the
+same files at the same time.

@@ -44,11 +44,13 @@
  * such as `arithmetic-mul-div.ts`, looked up in `src/` (it gives the area of
  * every file with that name). A directory of `src/` that §9 does not list
  * (`document-preparation`, `polynomial`) is an area of its own, named by the
- * directory. An issue that names no source file of an area
- * is `unassigned`: its session can change any file, so it starts only when no
- * batch session runs, and no other session starts while it runs. The queue
- * order still decides, but an `unassigned` item can wait until the items
- * after it that can start have run.
+ * directory. When the body has a `## Likely source files` section that names
+ * a source file of an area, only the files of that section count: the rest of
+ * the body also names files that the fix does not change. An issue that names
+ * no source file of an area is `unassigned`: its session can change any file,
+ * so it starts only when no batch session runs, and no other session starts
+ * while it runs. The queue order still decides, but an `unassigned` item can
+ * wait until the items after it that can start have run.
  *
  * The brief's parts that depend on the machine are filled in here: the path
  * of the main tree (`{{REPO}}`), the path of the session's worktree (`{{WT}}`,
@@ -401,8 +403,9 @@ function tableAreasFirst(areas) {
 }
 
 /**
- * The work areas of an issue: every area of the source files that its body
- * names, or `['unassigned']` when it names none (see the header).
+ * The work areas of an issue: every area of the source files that its
+ * `## Likely source files` section names, else that its body names, or
+ * `['unassigned']` when it names none (see the header).
  */
 function areasOfIssue(id) {
   let body;
@@ -411,10 +414,17 @@ function areasOfIssue(id) {
   } catch {
     return ['unassigned'];
   }
-  const areas = new Set();
-  for (const m of body.matchAll(/[\w./-]*?([\w-]+\.ts)\b/g))
-    for (const area of areasOfReference(m[0], m[1])) areas.add(area);
-  return areas.size > 0 ? [...areas].sort() : ['unassigned'];
+  const section =
+    /^## Likely source files\s*?\n([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(
+      body
+    )?.[1];
+  for (const text of [section ?? '', body]) {
+    const areas = new Set();
+    for (const m of text.matchAll(/[\w./-]*?([\w-]+\.ts)\b/g))
+      for (const area of areasOfReference(m[0], m[1])) areas.add(area);
+    if (areas.size > 0) return [...areas].sort();
+  }
+  return ['unassigned'];
 }
 
 // The backlog JSON of issues.mjs: `release` and `pool` are lists of issues with
