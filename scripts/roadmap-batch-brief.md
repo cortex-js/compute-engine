@@ -128,7 +128,10 @@ is still going without the lock competes with the next holder.
    earlier session stopped there, and the "State of the work" paragraph of
    the issue says what remains: do not make a new worktree; read its
    `git -C {{WT}} diff HEAD` and do only the steps that remain. Its
-   base can be older than HEAD; step 8 reconciles the patch. Do the fix and
+   base can be older than HEAD; step 8 reconciles the patch. Do not move it
+   to another commit with `git checkout -m` or `git switch -m`, because git
+   can then save its changes as an entry of the stash list, which all
+   worktrees share and no session may remove. Do the fix and
    its tests there: give every Edit and Write a path under `{{WT}}`, never another path
    under `{{REPO}}`, because an edit in the main tree enters the tests and commits
    of the other sessions before your checks. Do the work
@@ -173,7 +176,11 @@ is still going without the lock competes with the next holder.
    in one diff; format in the worktree before the patch, each changed file
    except `CHANGELOG.md`, because that file is not formatted at HEAD and a
    formatter pass rewrites the other sessions' entries too: wrap your own
-   lines of it by hand. Then run
+   lines of it by hand. Format a changed program of
+   `test/epsil/applications/` with
+   `npx tsx src/cli/epsil.ts fix --write <file>`, because the nightly run
+   fails a program that is not in that style and no test of the item checks
+   it. Then run
    in the main tree the targeted tests again and `npm run test:core`, and
    `npm run check:deps` when imports changed. Run each witness of the issue
    once more there, exactly as written. When one does not give the expected
