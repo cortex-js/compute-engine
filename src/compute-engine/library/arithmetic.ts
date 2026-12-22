@@ -555,6 +555,7 @@ import {
   exactConstantValue,
   exactFormOfConstant,
   exactOrder,
+  isConstantExpression,
   isExactConstantExpression,
   refineExactConstants,
 } from '../boxed-expression/compare.js';
@@ -1725,6 +1726,54 @@ function readsApproximatedParameters(
   );
 }
 
+/** True when `x` is a constant expression with a float in it (`2.5/π`): its
+ * value is known only to the precision of the float. */
+function isInexactConstantExpression(x: Expression): boolean {
+  return isConstantExpression(x) && !isExactConstantExpression(x);
+}
+
+/**
+ * The float value of an evaluated operand that is a constant expression with
+ * a float in it (`1629.5/π`), or `x` itself for any other operand.
+ *
+ * Evaluation keeps such a quotient or power (`2.5/π`, `π^2.5`), although its
+ * value is known only to the precision of the float. A function that rounds
+ * its operand (`Floor`, `Mod`) needs the value: without it the result stays
+ * unevaluated, because `roundExactConstant()` takes exact constants only. An
+ * operand with an unknown (`2.5/x`), and one whose value is not a real number,
+ * are returned as they are.
+ */
+function floatOfInexactConstant(x: Expression): Expression {
+  return isInexactConstantExpression(x) ? realValueOfConstant(x) : x;
+}
+
+/** The numeric approximation of the constant expression `x` when it is a real
+ * number, an infinity or `NaN`, and `x` otherwise. */
+function realValueOfConstant(x: Expression): Expression {
+  const value = x.N();
+  if (!isNumber(value)) return x;
+  if (value.isComplex && value.isInfinity !== true) return x;
+  return value;
+}
+
+/**
+ * The operands of `Mod` or `Remainder` for an evaluation without `.N()`.
+ * When one of them is a float, or a constant with a float in it
+ * (`floatOfInexactConstant()`), the result is a float, so each constant
+ * expression is replaced by its float value: `Mod(7.5, π)` is computed as
+ * `Mod(7.5, 3.14159…)`. Otherwise the operands are returned as they are.
+ */
+function floatOperandsOfModulo(
+  a: Expression,
+  b: Expression
+): [Expression, Expression] {
+  const [x, y] = [floatOfInexactConstant(a), floatOfInexactConstant(b)];
+  if (!hasFloatOperand([x, y])) return [a, b];
+  const valueOf = (v: Expression) =>
+    !isNumber(v) && isConstantExpression(v) ? realValueOfConstant(v) : v;
+  return [valueOf(x), valueOf(y)];
+}
+
 /**
  * Whether `x` is in the relation `rel` with `k`, for the `sgn` handlers of
  * the rounding functions: `true`, `false`, or `undefined` when it is not
@@ -1793,6 +1842,8 @@ function applyRounding(
   numericApproximation: boolean | undefined,
   original?: Expression
 ): Expression | undefined {
+  // `Floor(1629.5/π)` rounds the float value of its operand.
+  if (!numericApproximation) x = floatOfInexactConstant(x);
   // Under `.N()`, an operand whose exact value is known is rounded exactly
   // too (`exactRoundingOperand()`). The integer is then boxed as a float, as
   // the result of `.N()` is when the operand is approximated: the form of the
@@ -2062,6 +2113,10 @@ function roundToStep(
     )
       step = originalStep;
     else step = exactRealValueOf(originalStep) ?? step;
+  }
+  if (!numericApproximation) {
+    x = floatOfInexactConstant(x);
+    step = floatOfInexactConstant(step);
   }
   if (!isNumber(step)) {
     if (!isExactConstantExpression(step)) return undefined;
@@ -9817,7 +9872,12 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         'Chop([0.004, 0.5, 3 + 0.002i], 0.01)',
       ],
       evaluate: (ops, { numericApproximation }) => {
-        const op = ops[0];
+        // A constant with a float in it (`2.5/π`) is chopped as its float
+        // value. The value can be complex.
+        const op =
+          !numericApproximation && isInexactConstantExpression(ops[0])
+            ? ops[0].N()
+            : ops[0];
         const ce = op.engine;
         let tol: number | undefined = undefined;
         if (ops.length > 1) {
@@ -11004,6 +11064,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       },
       evaluate: ([x], { numericApproximation, engine: ce, expression }) => {
         if (isSymbolicInteger(x)) return ce.Zero;
+        if (!numericApproximation) x = floatOfInexactConstant(x);
         // Exact fractional part for an exact real argument: x - floor(x),
         // computed exactly (rational arithmetic) so `Fract(1/2) → 1/2`, not
         // `0.5`. Only an inexact (float) argument numericizes.
@@ -12995,6 +13056,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           const sum = ce.function('Add', [r, offset]);
           return numericApproximation ? sum.N() : sum.evaluate();
         }
+        if (!numericApproximation) [a, b] = floatOperandsOfModulo(a, b);
         // Under `.N()`, `Mod` jumps where `a/b` is an integer: the exact
         // values of exact operands are used near such a point
         // (`exactModUnderN()`). So is a parameter bound to the float of its
@@ -15780,6 +15842,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
       },
       evaluate: ([a, b], { engine, numericApproximation, expression }) => {
         if (isNumber(b) && b.isSame(0)) return engine.NaN;
+        if (!numericApproximation) [a, b] = floatOperandsOfModulo(a, b);
         // `Remainder` jumps where `a/b` is a half-integer, so exact operands
         // are read exactly, as for `Mod`: `exactRemainderUnderN()` under
         // `.N()` or for a parameter bound to the float of its argument

@@ -71,6 +71,13 @@
   with a value or a declared type, and a constant such as `pi`, are still
   refused.
 
+- **`floor`, `ceil`, `round`, `truncate` and `fract` of a decimal number divided
+  by π, or of another constant expression with a decimal number, give a value**
+  (CE-3916). `floor(1629.5 / Pi)` is 518, and `floor(Pi^2.5)` is 17; both stayed
+  unevaluated. The forms with a step do the same: `floor(1629.5 / Pi, 10)` is
+  510. `%` (`Mod`), `remainder` and `chop` do too: `7.5 % Pi` is `1.2168…` and
+  `chop(2.5 / Pi)` is `0.7957…`; both stayed unevaluated.
+
 ### New Features
 
 - **JavaScript compiles `listFrom` of a set of integers held in a local**, in

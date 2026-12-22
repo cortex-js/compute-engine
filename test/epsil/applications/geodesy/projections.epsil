@@ -124,9 +124,7 @@ export function tileOf(
   xy: Projected,
   zoom: integer,
 ) -> tuple<integer, integer> {
-  // workaround (CE-3916): N(Pi), not Pi: `floor` of a decimal number divided
-  // by an exact multiple of Pi stays unevaluated (`floor(1629.5 / Pi)`).
-  let half = N(Pi) * wgs84.a
+  let half = Pi * wgs84.a
   let tiles = 2^zoom
   (
     floor((xy.x + half) / (2 * half) * tiles),
