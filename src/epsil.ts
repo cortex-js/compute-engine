@@ -1,5 +1,5 @@
 // This is the root of the package for the Epsil language.
-// It include everything that's needed to parse, serialize and execute Epsil.
+// It includes everything that's needed to parse, serialize and execute Epsil.
 
 export * from './math-json/types.js';
 
@@ -13,6 +13,14 @@ export { ComputeEngine } from './compute-engine.js';
 //
 // 2/ The Epsil language
 //
+export { compileHostProgram } from './epsil/host-program.js';
+export type {
+  HostProgramCompilation,
+  HostProgramEnvironment,
+  HostProgramOptions,
+  HostProgramOutcome,
+  HostProgramSite,
+} from './epsil/host-program.js';
 export { parseEpsil } from './epsil/parse-epsil.js';
 export { serializeEpsil } from './epsil/serialize-epsil.js';
 export { formatEpsil } from './epsil/format-epsil.js';

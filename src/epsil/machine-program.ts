@@ -148,7 +148,8 @@ export function lowerMachineProgram(
       if (
         host &&
         (['i', 'StandardGravity', 'EmptySet'].includes(name) ||
-          (host.prelude && (name === 'Nothing' || name === 'Missing')))
+          ((host.prelude || host.scalar) &&
+            (name === 'Nothing' || name === 'Missing')))
       )
         return fail(node, 'Expected a scalar host constant.');
       return constant;

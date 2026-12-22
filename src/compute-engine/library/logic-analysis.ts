@@ -221,10 +221,11 @@ export function extractFiniteDomainWithReason(
       // e.g., ["Element", "n", ["List", 1, 5]] iterates 1, 2, 3, 4, 5
       // A bound that is not an integer literal is evaluated, as in the
       // `Range` branch, so `[1, n]` with `n := 3` is the range 1..3, as
-      // `[1, 3]` is.
+      // `[1, 3]` is. The rule reads the literal as written, with two
+      // elements: a `Sequence` of two values (`[Tail(u)]`) is not a range.
       if (
-        literal === domain &&
-        domain.operator === 'List' &&
+        isFunction(domain, 'List') &&
+        domain.nops === 2 &&
         values.length === 2
       ) {
         const smallInteger = (x: Expression): number | null =>

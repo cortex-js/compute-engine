@@ -2,6 +2,30 @@
 
 ### Resolved Issues
 
+- **In an Epsil program, `nIntegrate`, `nLimit` and `nd` of an expression that
+  names a formula give its value** (CE-4007). After `let F = t^3`,
+  `nIntegrate(D(F, t), 0, 1)` is 1, `nLimit(D(F, t), 1)` is 3 and
+  `nd(D(F, t), 1)` is 6; each printed 0. `nIntegrate(2F, 0, 1)` is 0.5; it
+  printed 1. The same holds in MathJSON for a call boxed before `F` is assigned.
+  A call boxed before the formulas of its names changed does not compile.
+
+- **`nIntegrate`, `nLimit` and `nd` of a function parameter read the formula
+  that the call gives it** (CE-4042). With
+  `function g(p) { nIntegrate(D(p, t), 0, 1) }`, `g(t^3)` is 1; it printed 0.
+  With `nIntegrate(p, 0, 1)` in the function, it is 0.25; it printed `NaN`. This
+  also changes a function whose parameter is the variable: with
+  `function g(x) { nIntegrate(x^2, 0, 1) }`, `g(2a)` is now the integral of
+  `4a^2`, 4/3, as after `let x = 2a`. `g(2)` is still 1/3.
+
+- **`nIntegrate`, `nLimit` and `nd` do not take a parameter of the function
+  around them as their variable when the expression has another name.** With
+  `function g(a) { nIntegrate(a*x, 0, 1) }`, the variable is `x` and `g(3)` is
+  1.5; the variable was `a`, the first name in sorted order, and `g(3)` was
+  `NaN`. `integrate` and `limit` already gave this value. A parameter that is
+  also written in the point or in a bound is chosen as before:
+  `function slope(x) { nd(x^2*y, x) }` is the derivative in `x`. To choose the
+  variable, write it: `nIntegrate(x => a*x, 0, 1)`.
+
 - **A symbol used in arithmetic is still accepted at a parameter declared
   `symbol` or `list<symbol>`** (CE-3985). With `function one(x: symbol) { x }`,
   `one(r)` after `r^2` gives `r`; before, the static check reported "expected
@@ -35,18 +59,18 @@
 - **`takeWhile` on an infinite source gives its finite prefix** (CE-3792).
   `listFrom(takeWhile(1..oo, x => x^2 < 50))` and
   `length(takeWhile(iterate(x => 2x, 1), y => y < 100))` stayed unevaluated, and
-  `print(takeWhile(1..oo, x => x^2 < 50))` wrote `[1,2,3,4,5,...]`. They now give
-  `[1,2,3,4,5,6,7]`, `6` and `[1,2,3,4,5,6,7]`, and so do `sum`, `max`, `mean`,
-  `last`, `reverse`, `sort`, `unique`, `count`, `reduce`, `filter`, `==` and the
-  conversions (`setFrom`, `tupleFrom`). Other operations that need every element
-  (for example `norm`, `flatten`, `union`, `slice` and a search with no match)
-  still leave such a prefix unevaluated: apply `listFrom` to it first. A prefix that does not end
-  within `iterationLimit` elements (1024 by default; an Epsil program has no such
-  limit) and `maxCollectionSize` elements (10,000 by default) stays unevaluated,
-  and so does one whose predicate has an effect or a random draw. Elements that
-  grow quickly can make that search long: run it with a time limit. `first`,
-  `take`, `find`, an index and the printed form still read only the elements that
-  they need.
+  `print(takeWhile(1..oo, x => x^2 < 50))` wrote `[1,2,3,4,5,...]`. They now
+  give `[1,2,3,4,5,6,7]`, `6` and `[1,2,3,4,5,6,7]`, and so do `sum`, `max`,
+  `mean`, `last`, `reverse`, `sort`, `unique`, `count`, `reduce`, `filter`, `==`
+  and the conversions (`setFrom`, `tupleFrom`). Other operations that need every
+  element (for example `norm`, `flatten`, `union`, `slice` and a search with no
+  match) still leave such a prefix unevaluated: apply `listFrom` to it first. A
+  prefix that does not end within `iterationLimit` elements (1024 by default; an
+  Epsil program has no such limit) and `maxCollectionSize` elements (10,000 by
+  default) stays unevaluated, and so does one whose predicate has an effect or a
+  random draw. Elements that grow quickly can make that search long: run it with
+  a time limit. `first`, `take`, `find`, an index and the printed form still
+  read only the elements that they need.
 
 - **`takeWhile` and `dropWhile` stay unevaluated when the predicate gives a
   result that is not `True` or `False`**, such as a test that the engine leaves
@@ -87,6 +111,19 @@
   value was right. For the same reason, a tuple literal with such a call is
   typed `tuple`, with no number of components, and
   `map(w => w[1] + 1, [(ops(u), 1)])` is no longer an error.
+- **A polynomial operator reads a computed name as a variable** (CE-3978).
+  `[polynomialDegree(symbol("x{i}")^3, x1) for i in 1..2]` gives `[3, 0]`; it
+  gave `[0, 0]`. The same holds for `coefficientList`, `polynomialRoots`,
+  `polynomialGCD`, `discriminant`, `resultant`, `cancel` and `partialFraction`.
+  A name that cannot be computed is an error, and a name that reads the index of
+  a sum leaves the call unevaluated.
+
+- **`DropWhile` stops at the iteration limit when it drops every element of an
+  endless range** (CE-3994). `First(DropWhile(Range(1, +oo), x => x > 0))` did
+  not end; it now stays unevaluated, as the same read of a `Filter` does. An
+  endless range whose first kept element comes after more than
+  `ce.iterationLimit` dropped elements stays unevaluated too. A finite
+  collection is read to its end.
 
 - **A list literal that spreads `tail(u)` has one element for each operand**
   (CE-4021). `[...tail(u)]` had the length 1; it is now `[x^2, sin(y), 3]`.

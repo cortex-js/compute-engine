@@ -116,6 +116,12 @@ import {
   implicitVariableCandidatesAsWritten,
   isFunctionSymbolName,
   loneSymbolFormula,
+  noteImplicitLiteral,
+  capturedNames,
+  parameterFormula,
+  parameterValues,
+  parametersLast,
+  staleImplicitOperand,
 } from '../boxed-expression/implicit-variable-rule.js';
 import {
   conditionalValue,
@@ -1226,7 +1232,11 @@ function numericalCallback(
   operator: 'ND' | 'NIntegrate' | 'NLimit'
 ): Expression | undefined {
   if (isSymbol(f)) {
-    const value = loneSymbolFormula(ce, f.symbol);
+    let value = loneSymbolFormula(ce, f.symbol);
+    if (value === undefined) {
+      value = parameterFormula(ce, f.symbol);
+      if (value) value = withoutCapturedNames(ce, value, [value]);
+    }
     // ND promises a scalar for a stored formula, even though an explicit
     // function can return a point or a list.
     if (
@@ -8108,6 +8118,13 @@ function limitOperandNamesFunction(ce: ComputeEngine, f: Expression): boolean {
  * is that of `canonicalFunctionLiteral()`. A `Function` literal and a body
  * with anonymous slots (`_`) keep that result too, because they name their
  * own parameters. A bare function name keeps its callable meaning.
+ *
+ * For the operand of a numerical operator, `inBounds` has the names written
+ * in its other operands, and a parameter of an enclosing function that is not
+ * one of them is the variable only when there is no other candidate
+ * (`parametersLast()`). `originalNames` gives the name that a renamed symbol
+ * had (`withoutCapturedNames()`), which decides its place in the order.
+ *
  * For Limit a lone scalar can be the variable itself. Numerical callbacks
  * may read a stored formula at evaluation (`numericalCallback()`).
  * A parenthesized sequence of several expressions
@@ -8116,11 +8133,19 @@ function limitOperandNamesFunction(ce: ComputeEngine, f: Expression): boolean {
 function canonicalImplicitLimitFunction(
   ce: ComputeEngine,
   f: Expression | undefined,
-  asWritten = false
+  asWritten = false,
+  inBounds?: ReadonlySet<string>,
+  originalNames?: ReadonlyMap<string, string>
 ): Expression | undefined {
-  const candidatesOf = asWritten
-    ? implicitVariableCandidatesAsWritten
-    : implicitVariableCandidates;
+  const candidatesOf = (body: Expression): string[] => {
+    if (asWritten) return implicitVariableCandidatesAsWritten(body);
+    const names = implicitVariableCandidates(body);
+    if (originalNames?.size) {
+      const key = (name: string) => originalNames.get(name) ?? name;
+      names.sort((a, b) => (key(a) < key(b) ? -1 : 1));
+    }
+    return inBounds ? parametersLast(ce, names, inBounds) : names;
+  };
   // A parenthesized operand is the expression it holds. A sequence of one
   // expression is that expression.
   while (isFunction(f, 'Delimiter')) {
@@ -8206,15 +8231,21 @@ function canonicalImplicitLimitFunction(
  * `Evaluate(F)` is not the variable, and with `F := exp(-t)` the integrand
  * of `NIntegrate(Evaluate(F), 0, 1)` is `exp(-t)`, in `t`. Any other operand
  * is read as the implicit form of `Limit`
- * (`canonicalImplicitLimitFunction()`).
+ * (`canonicalImplicitLimitFunction()`), and the evaluation reads it again
+ * when a name in it gets a formula later (`staleImplicitOperand()`).
  */
 function canonicalNumericalOperand(
   ce: ComputeEngine,
-  f: Expression | undefined
+  f: Expression | undefined,
+  others: ReadonlyArray<Expression>
 ): Expression | undefined {
   if (f !== undefined && !isFunction(f, 'Function') && hasQuotationRequests(f))
     return f.canonical;
-  return canonicalImplicitLimitFunction(ce, f);
+  const inBounds = new Set(others.flatMap((op) => op.symbols));
+  const fn = canonicalImplicitLimitFunction(ce, f, false, inBounds);
+  if (isFunction(f) && f.operator !== 'Function' && isFunction(fn, 'Function'))
+    noteImplicitLiteral(fn, f, inBounds);
+  return fn;
 }
 
 /**
@@ -8278,13 +8309,74 @@ function numericalEvaluation(
     if (operand === undefined) return evaluate(ops, options);
     const { engine } = options;
     const input = preparedNumericalOperand(engine, operand, options);
-    if (input === operand) return evaluate(ops, options);
+    if (input === operand) {
+      // With no value, the call stays unevaluated on `operand`: the names can
+      // get other formulas later.
+      const stale = staleImplicitOperand(operand);
+      if (stale === undefined) return evaluate(ops, options);
+      const { written, inBounds } = stale;
+      const values = parameterValues(written);
+      const originalNames = new Map<string, string>();
+      const current = canonicalImplicitLimitFunction(
+        engine,
+        values
+          ? withoutCapturedNames(
+              engine,
+              rewriteFormula(written.canonical, (s) => values.get(s.symbol)),
+              values.values(),
+              originalNames
+            )
+          : written,
+        false,
+        inBounds,
+        originalNames
+      );
+      // `ND` promises a scalar when the shape of its operand is not known
+      // (`numericalCallback()`). The type of `ND((F, 2F), 1)` is a point
+      // before `F` gets a formula.
+      if (
+        operator === 'ND' &&
+        isFunction(current, 'Function') &&
+        derivativeValueShape(current.op1.type.type) === 'vector' &&
+        isFunction(operand, 'Function') &&
+        derivativeValueShape(operand.op1.type.type) !== 'vector'
+      )
+        return undefined;
+      return evaluate(current ? [current, ...rest] : ops, options);
+    }
     if (isFunction(input, 'Error')) return input;
     return (
       evaluate([input, ...rest], options) ??
       engine._fn(operator, [input, ...rest])
     );
   };
+}
+
+/**
+ * `expr`, which holds `formulas` of the caller, with each free name of the
+ * caller that has a value in the running call (`capturedNames()`) renamed to
+ * a name with no definition. In the call `g(a·x^2, 3)` of
+ * `g(p, x) := NIntegrate(p, 0, x)`, the `x` of the caller is not 3. Each new
+ * name is added to `originalNames`, with the old one.
+ */
+function withoutCapturedNames(
+  ce: ComputeEngine,
+  expr: Expression,
+  formulas: Iterable<Expression>,
+  originalNames?: Map<string, string>
+): Expression {
+  const names: Record<string, Expression> = {};
+  for (const name of capturedNames(ce, formulas)) {
+    let i = 1;
+    while (
+      expr.has(`${name}_${i}`) ||
+      ce.lookupDefinition(`${name}_${i}`) !== undefined
+    )
+      i += 1;
+    names[name] = ce.symbol(`${name}_${i}`, { canonical: false });
+    originalNames?.set(`${name}_${i}`, name);
+  }
+  return Object.keys(names).length === 0 ? expr : expr.subs(names);
 }
 
 /**
@@ -9681,7 +9773,7 @@ volumes
         if (returnError) return returnError;
         // The variable is not written: it is chosen as for the implicit form
         // of `Limit`, from the symbols of the body with or without a value.
-        const fn = canonicalNumericalOperand(engine, ops[0]);
+        const fn = canonicalNumericalOperand(engine, ops[0], ops.slice(1));
         if (!fn) return null;
         const x = checkOperandType(engine, ops[1]?.canonical, 'number');
         return engine._fn('ND', [fn, x]);
@@ -12397,7 +12489,7 @@ volumes
         const [body, lower, upper] = ops;
         // The variable is not written: it is chosen as for the implicit form
         // of `Limit`, from the symbols of the body with or without a value.
-        const fn = canonicalNumericalOperand(engine, body);
+        const fn = canonicalNumericalOperand(engine, body, ops.slice(1));
         if (!fn) return null;
         // The two bounds are numbers. A `Tuple` of bounds
         // (`NIntegrate(f, (0, 2))`) or a missing bound is an error operand,
@@ -13208,6 +13300,9 @@ volumes
         'in sorted order, also when it has an assigned value. A bare symbol',
         'f names a function, or, when it holds a formula (G := sin(x)), is',
         'read as that formula, whose variable is chosen with the same rule.',
+        'A parameter of the function around the call is the variable only when',
+        'f has no other name, or when the point a is written with the parameter.',
+        'Write the variable (x => a*x) to choose it.',
       ],
       examples: ['NLimit((1 + 1/x)^x, Infinity)', 'NLimit(Abs(x)/x, 0, -1)'],
       complexity: 5000,
@@ -13236,7 +13331,7 @@ volumes
         const returnError = canonicalWithEscapingReturn(engine, 'NLimit', ops);
         if (returnError) return returnError;
         const [f, x, dir] = ops;
-        const fn = canonicalNumericalOperand(engine, f);
+        const fn = canonicalNumericalOperand(engine, f, ops.slice(1));
         if (!fn || !x) return null;
         if (dir === undefined) return engine._fn('NLimit', [fn, x.canonical]);
         return engine._fn('NLimit', [fn, x.canonical, dir.canonical]);

@@ -14,11 +14,11 @@ import { UnsupportedProgram } from './machine-patterns.js';
 
 type Plan = ReturnType<typeof verifyMachinePlan>;
 
-// In the closed prelude profile every write and helper result must
+// In the scalar and prelude profiles every write and helper result must
 // produce data. A statement in tail position can instead yield Nothing.
 function requireValue(node: Node | undefined, site: Node): void {
-  if (node === undefined)
-    throw new UnsupportedProgram(site, 'Expected a prelude value.');
+  if (node === undefined || stringValue(node) !== null)
+    throw new UnsupportedProgram(site, 'Expected a numerical or boolean value.');
   const args = operands(node);
   switch (operator(node)) {
     case 'Typed':
@@ -33,7 +33,7 @@ function requireValue(node: Node | undefined, site: Node): void {
     case 'Declare':
     case 'DefineFunction':
     case 'Loop':
-      throw new UnsupportedProgram(node, 'Expected a prelude value.');
+      throw new UnsupportedProgram(node, 'Expected a value.');
   }
 }
 type Role = 'statement' | 'write' | 'print' | 'diagnostic' | 'loop' | 'call';
@@ -54,11 +54,12 @@ export interface HostEnvironment {
   write?: Observer;
   diagnostic?: (site: HostSite, message: string) => void;
   complete?: (value: unknown) => void;
-  signal?: AbortSignal;
+  /** Polled synchronously at execution checkpoints. */
+  signal?: Pick<AbortSignal, 'aborted'>;
 }
 export interface HostOptions {
   inputs?: Record<string, 'real'>;
-  policy?: 'script' | 'prelude';
+  policy?: 'script' | 'prelude' | 'scalar';
   /** Emit only the requested observation points. */
   statements?: boolean;
   writes?: boolean;
@@ -104,12 +105,16 @@ export type HostCompilation =
 
 // Keep the bounded profile closed. In particular a library reduction or
 // a callback hidden inside a kernel cannot run past the loop checks.
-const supported = new Set(
-  `Declare DefineFunction Function Typed Dictionary KeyValuePair
-  Block If Loop Element Break Continue Assign AddTo Print RuntimeError Range
-  Add Subtract Multiply Divide Negate Power Abs Sqrt Sin Cos Floor Ceil Mod
+const operations = new Set(
+  `Add Subtract Multiply Divide Negate Power Abs Sqrt Sin Cos Floor Ceil Mod
   Less LessEqual Greater GreaterEqual Equal NotEqual And Or Not`.split(/\s+/)
 );
+
+const supported = new Set([
+  ...operations,
+  ...`Declare DefineFunction Function Typed Dictionary KeyValuePair
+  Block If Loop Element Break Continue Assign AddTo Print RuntimeError Range`.split(/\s+/),
+]);
 
 export function hostPlan(plan: Plan, options: HostOptions) {
   const sites: HostSite[] = [];
@@ -138,6 +143,7 @@ export function hostPlan(plan: Plan, options: HostOptions) {
         'Unsupported host policy: ' + name
       );
   const prelude = options.policy === 'prelude';
+  const scalar = options.policy === 'scalar';
   const root = plan.statements[0];
   if (!root) throw new UnsupportedProgram(['Program']);
   for (const name in supplied)
@@ -159,12 +165,23 @@ export function hostPlan(plan: Plan, options: HostOptions) {
       );
   }
   if (
-    (options.policy !== undefined && !prelude && options.policy !== 'script') ||
+    (options.policy !== undefined &&
+      !prelude &&
+      !scalar &&
+      options.policy !== 'script') ||
     Object.values(options.inputs ?? {}).some((x) => x !== 'real')
   )
     throw new UnsupportedProgram(root, 'Unsupported host policy.');
   if (prelude && Object.keys(options.inputs ?? {}).length)
     throw new UnsupportedProgram(root, 'A prelude must be self-contained.');
+
+  if (scalar) {
+    // The source's last expression must also be the emitted result.
+    const last = plan.sourceStatements.at(-1)!;
+    if (last !== plan.statements.at(-1) || operator(last) === 'DeclareType')
+      throw new UnsupportedProgram(last, 'Expected a final scalar expression.');
+    requireValue(last, last);
+  }
 
   // Assign before lowering, in source order, independent of enabled hooks.
   for (const [statement, top] of plan.sourceStatements.entries()) {
@@ -267,13 +284,25 @@ export function hostPlan(plan: Plan, options: HostOptions) {
       ) {
         calls.set(node, binding);
         for (const child of args) {
-          if (prelude) requireValue(child, node);
+          if (prelude || scalar) requireValue(child, node);
           visit(child, node);
         }
         return;
       }
       if (!supported.has(head)) throw new UnsupportedProgram(node);
-      if (prelude) {
+      if (scalar) {
+        if (head === 'RuntimeError' || head === 'Print')
+          throw new UnsupportedProgram(node, 'Expected a script without effects.');
+        if (head === 'Element' && !loopDomains.has(args[1]))
+          throw new UnsupportedProgram(node);
+        // A partial conditional is fine as a statement (including the
+        // synthetic guard of a while loop), never as an operand.
+        if (head === 'If') requireValue(args[0], node);
+        if (head === 'AddTo') requireValue(args[1], node);
+        if (operations.has(head) || head === 'Range')
+          for (const arg of args) requireValue(arg, node);
+      }
+      if (prelude || scalar) {
         if (head === 'Declare') {
           const init = operands(args.at(-1)!).find(
             (p) =>
@@ -389,6 +418,7 @@ export function hostPlan(plan: Plan, options: HostOptions) {
     functions,
     oversized,
     prelude,
+    scalar,
     writes: options.writes,
     statements: options.statements,
     loops:

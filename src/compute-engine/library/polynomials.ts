@@ -43,6 +43,7 @@ import {
   absentTransformerOperandError,
   defaultUnknown,
   hasShieldableValue,
+  holdsComputedName,
   namesReadByCalledFunctions,
   reduceTransformerOperand,
   resolveToList,
@@ -60,6 +61,12 @@ import {
 } from '../polynomial/groebner.js';
 import { isPrimeBigint } from '../numerics/primes.js';
 import { isLibraryOperator } from '../library-shadowing.js';
+import {
+  nameCallParts,
+  symbolOfNameCall,
+} from '../boxed-expression/computed-name.js';
+import { withCallableBinding } from '../boxed-expression/binders.js';
+import { isComputedNameCall } from '../boxed-expression/quotation.js';
 import {
   isCollected,
   isExpanded,
@@ -94,6 +101,10 @@ import { CancellationError } from '../../common/interruptible.js';
  * algorithms would take the call for a constant in the variable. With
  * `h := a ↦ {b := a + 1; b·x − 2}`, `PolynomialDegree(h(1)·x, x)` would be
  * `1`, not `2`.
+ *
+ * A `Symbol` call that computes its name is its symbol (`computedNames()`):
+ * in `[PolynomialDegree(Symbol("x{i}")^3, x1) for i in 1..2]`, the degrees
+ * are `3` and `0`. `undefined` when such a call stays in an operand.
  *
  * An absent operand is refused, as `Expand` refuses it
  * (`absentTransformerOperandError()`): `refused` is the error of the first
@@ -158,11 +169,21 @@ function resolvePolynomialOperands(
     varExpr = computedSymbol(varExpr);
     if (!isSymbol(varExpr)) return { refused: varExpr };
   }
-  const canonical = ops.map((op) => op.canonical);
+  const written = ops.map((op) => op.canonical);
+  const canonical = written.map((op) => computedNames(op));
+  const failed = canonical.find(
+    (op, i) => op !== written[i] && isFunction(op, 'Error')
+  );
+  if (failed) return { refused: failed };
+  // The symbol can have a type that its operator refuses (a name declared
+  // `string` with no value): the call stays unevaluated.
+  if (canonical.some((op, i) => op !== written[i] && !op.isValid)) return {};
   let variable: string | undefined;
   let targets: Expression[] | undefined;
   if (varExpr) {
-    variable = sym(varExpr.canonical);
+    const name = computedNames(varExpr.canonical);
+    if (isFunction(name, 'Error')) return { refused: name };
+    variable = sym(name);
     if (!variable) return {};
   } else {
     const reduced = canonical.map((op) => reduceTransformerOperand(op));
@@ -178,9 +199,51 @@ function resolvePolynomialOperands(
   // (`Expand((x + 1)^2)`) is evaluated, and it would replace `x` by its value.
   const protect = new Set([variable]);
   targets ??= canonical.map((op) => reduceTransformerOperand(op, protect));
-  if (targets.some((t) => namesReadByCalledFunctions(t).has(variable)))
+  if (
+    targets.some(
+      (t) =>
+        namesReadByCalledFunctions(t).has(variable) ||
+        holdsComputedName(t, protect)
+    )
+  )
     return { reduced: targets };
   return { resolved: { targets, variable }, reduced: targets };
+}
+
+/** The lazy operators that evaluate all their operands and bind no name. */
+const READS_ALL_OPERANDS: ReadonlySet<string> = new Set([
+  'Add',
+  'Multiply',
+  'Expand',
+  'Factor',
+  'Together',
+  'Simplify',
+]);
+
+/**
+ * `x` with each `Symbol` call that computes its name (`isComputedNameCall()`)
+ * replaced by the symbol that it makes: the algorithms find the variable by
+ * its name, and would read the call as a constant. The name is computed from
+ * values of the caller, so only the operands of the library operators that
+ * evaluate all their operands are read: a call that reads the index of a sum,
+ * or in a branch of an `If`, stays. The result is an `Error` when a name cannot be
+ * computed (`symbolOfNameCall()`).
+ */
+function computedNames(x: Expression): Expression {
+  if (isComputedNameCall(x)) return symbolOfNameCall(nameCallParts(x)!);
+  if (
+    !isFunction(x) ||
+    !isLibraryOperator(x) ||
+    x.operatorDefinition?.scoped ||
+    (x.operatorDefinition?.lazy && !READS_ALL_OPERANDS.has(x.operator))
+  )
+    return x;
+  const ops = x.ops.map((op) => computedNames(op));
+  if (ops.every((op, i) => op === x.ops[i])) return x;
+  return (
+    ops.find((op, i) => op !== x.ops[i] && isFunction(op, 'Error')) ??
+    withCallableBinding(x, () => x.engine.function(x.operator, ops))
+  );
 }
 
 /**
