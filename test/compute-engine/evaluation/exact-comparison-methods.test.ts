@@ -159,6 +159,61 @@ describe('EXACT COMPARISON METHODS', () => {
     expect(held.isLess(ce.box(['Rational', 1, 2]))).toBe(true);
   });
 
+  test('Floor(1.5) is less than 1 + 10^-30 (CE-3983)', () => {
+    const ce = new ComputeEngine();
+    const x = ce.box(['Floor', 1.5]);
+    const y = ce.number([10n ** 30n + 1n, 10n ** 30n]); // 1 + 10^-30
+    expect([x.isLess(y), x.isEqual(y), x.isGreater(y)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  test.each(['machine', 16, 21, 40] as const)(
+    'an expression with a float and an exact value is ordered by that value, at precision %s (CE-3983)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const above = ce.number([10n ** 30n + 1n, 10n ** 30n]);
+      const below = ce.number([10n ** 30n - 1n, 10n ** 30n]);
+      ce.assign('s', ce.box(['Floor', 1.5]));
+      ce.assign('v', above);
+      const relations = (x: Expression, y: number | Expression) => [
+        x.isLess(y),
+        x.isLessEqual(y),
+        x.isEqual(y),
+        x.isGreaterEqual(y),
+        x.isGreater(y),
+      ];
+      const LESS = [true, true, false, false, false];
+      const EQUAL = [false, true, true, true, false];
+      const GREATER = [false, false, false, true, true];
+      for (const x of [ce.box(['Floor', 1.5]), ce.box('s')]) {
+        for (const y of [above, ce.box('v'), ce.box(['Sqrt', above])]) {
+          expect(relations(x, y)).toEqual(LESS);
+          expect(relations(y, x)).toEqual(GREATER);
+        }
+        expect(relations(x, below)).toEqual(GREATER);
+        expect(relations(below, x)).toEqual(LESS);
+        expect(relations(x, 1)).toEqual(EQUAL);
+        expect(relations(x, ce.box(['Ceil', 0.5]))).toEqual(EQUAL);
+      }
+    }
+  );
+
+  test('a float beside an exact number is still compared at the working precision (CE-3983)', () => {
+    const ce = new ComputeEngine();
+    const y = ce.number([10n ** 30n + 1n, 10n ** 30n]);
+    // The value of `1.5 · x` is a float: it has no exact value to compare
+    ce.assign('x', ce.box(['Rational', 2, 3]));
+    for (const x of [ce.box({ num: '1.0' }), ce.box(['Multiply', 1.5, 'x'])]) {
+      expect(x.isEqual(y)).toBe(true);
+      expect(x.isLess(y)).toBe(false);
+      expect(x.isGreater(y)).toBe(false);
+    }
+  });
+
   test('a float keeps the tolerance', () => {
     const tenth = ce.box(['Rational', 1, 10]);
     expect(tenth.isEqual(0.1)).toBe(true);
@@ -462,6 +517,14 @@ describe('CE-3413: two values that rounding separates are compared exactly', () 
     expect(S.isEqual(2)).toBe(false);
     expect(S.isLess(2)).toBe(true);
     expect(S.isLess(S)).toBe(false);
+    // A float has no exact value: a tie with it needs no exact evaluation
+    // (CE-3983)
+    const float = S.N();
+    expect(float.isSame(ce.number(1))).toBe(false);
+    expect(S.isLess(float)).toBe(false);
+    expect(S.isGreater(float)).toBe(false);
+    expect(S.isEqual(float)).toBe(true);
+    expect(float.isLess(S)).toBe(false);
     expect(exactCalls).toBe(0);
     expect(S.isEqual(1)).toBe(true);
     expect(exactCalls).toBeGreaterThan(0);

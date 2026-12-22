@@ -10,6 +10,13 @@
   `false`; `x.isLess(2 ** 60)` is now `true`, as `x.isLess(ce.number(2 ** 60))`
   is. To compare with the exact integer, give `ce.number(2n ** 60n)`.
 
+- **`isLess()`, `isGreater()`, `isLessEqual()` and `isGreaterEqual()` order an
+  expression such as `Floor(1.5)` by its exact value** (CE-3983). With
+  `x = ce.box(['Floor', 1.5])` and `y` the exact number 1 + 10^-30,
+  `x.isLess(y)`, `x.isEqual(y)` and `x.isGreater(y)` were all `false`, and
+  `x.isGreaterEqual(y)` was `true`. Now `x.isLess(y)` is `true` and
+  `x.isGreaterEqual(y)` is `false`, as for `ce.number(1)`.
+
 - **The numeric limit of a function that varies on a large scale is its limit,
   not the value of its first samples** (CE-3905). From
   `@cortex-js/compute-engine/numerics`, `limit((x) => x / (1e15 + x), Infinity)`

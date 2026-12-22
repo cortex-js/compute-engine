@@ -1748,7 +1748,9 @@ function relationFromSymbolBounds(
  * With no `tolerance`, which is how the relational predicates (`isLess`,
  * `isGreater`…) call it, two values are compared exactly: `1e-12` is
  * greater than `0`. An exact number beside a float is compared by its
- * value at the working precision (`1/10` is equal to `0.1`). The engine
+ * value at the working precision (`1/10` is equal to `0.1`). An expression
+ * with a float whose value is an exact number (`Floor(1.5)`) is ordered by
+ * that value when the values at the working precision are a tie. The engine
  * tolerance is used for one case only, two exact operands
  * (`isExactOperand()`) that the enclosures of `exactConstantOrder()` do
  * not order: they have no float to compare exactly.
@@ -1847,15 +1849,31 @@ export function cmp(
     const x = withoutQuadrature(a);
     const y = typeof b === 'number' ? b : withoutQuadrature(b);
     // `Object.is()`: a JavaScript `NaN` is not `===` to itself
-    return x === a && Object.is(y, b) ? undefined : cmp(x, y, tolerance);
+    if (x === a && Object.is(y, b)) return undefined;
+    const rel = cmp(x, y, tolerance);
+    if (rel !== '=') return rel;
+    // `x` can be the `.N()` value of a symbol with an exact value (`s` that
+    // holds `Floor(1.5)`): a tie is ordered by the exact values of `a` and
+    // `b`, when both have one.
+    return orderOfTie(a, b);
   }
   // Two exact numbers are compared exactly, with no tolerance: `1/3` is
   // greater than `3333333333333/10¹³`, as the operator `Greater` says.
   // Outside of the tolerance the values decide the order correctly, so only
   // a tie within a tolerance is examined again.
   if (c !== '=' || within === 0) return c;
-  const order = exactValueOrder(a, b);
-  if (order === undefined) return c;
+  return orderOfTie(a, b);
+}
+
+/**
+ * The relation of two operands whose numeric values are a tie: the order of
+ * their exact values (`exactValueOrder()`), or `'='` when it is not known. An
+ * expression is equal to itself, with no evaluation: the exact evaluation of
+ * a sum can be slow.
+ */
+function orderOfTie(a: Expression, b: number | Expression): '<' | '=' | '>' {
+  if (typeof b !== 'number' && a.isSame(b)) return '=';
+  const order = exactValueOrder(a, b) ?? 0;
   return order < 0 ? '<' : order > 0 ? '>' : '=';
 }
 
@@ -1893,6 +1911,9 @@ function exactValueOrder(
   const bx = typeof b === 'number' ? ce.number(b) : b;
   if (isExactRealLiteral(a) && isExactRealLiteral(bx))
     return exactCompareNumbers(a, bx);
+  // A float has no exact value: the other operand is not evaluated.
+  for (const x of [a, bx])
+    if (isNumber(x) && !isExactRealLiteral(x)) return undefined;
   if (orderingExactValues.has(ce)) return undefined;
   orderingExactValues.add(ce);
   try {
@@ -3325,11 +3346,14 @@ function orderByValue(
 
   // With no tolerance, the two values at the working precision are
   // compared, as in `eq()`, so that exactly one of `<`, `=` and `>` holds.
+  // A tie is ordered by the exact values when both operands have one: the
+  // value of `Floor(1.5)` is the exact number 1, although its operand is a
+  // float.
   if (!strict) {
     if (tolerance === 0) {
       const order = orderOfNumbers(numberBeforeN(a, aN), numberBeforeN(b, bN));
       if (order === undefined) return undefined;
-      return order < 0 ? '<' : order > 0 ? '>' : '=';
+      return order < 0 ? '<' : order > 0 ? '>' : orderOfTie(a, b);
     }
     return orderFromDifference(diff0.N(), tolerance);
   }
