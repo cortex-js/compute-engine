@@ -13181,7 +13181,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'not decided (`x > 0` for an unknown `x`) does not replace.',
         'When a sum or a product matches in several ways, `ReplaceAll` tries',
         'them until the predicate gives `True`: `_k * __v` matches `3 * b * c`',
-        'with `3`, `b` or `c` for `_k`.',
+        'with `3`, `b` or `c` for `_k`. It tries at most 10,000 matches, of the',
+        'whole pattern or of a part of it: when it reaches this limit, the',
+        'rule does not replace.',
       ],
       lazy: true,
       signature:

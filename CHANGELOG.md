@@ -166,7 +166,7 @@
   `expr.replace()` and for the guard of a `match` case:
   `match 3 * b * c { k * ...m if k == b => m; _ => 0 }` is `3c`; it was 0. The
   search stops after 10,000 matches, and the rule or the case then does not
-  apply.
+  apply. It also stops at the time limit of the engine.
 
 - **A pattern matches in two cases where it gave no match** (CE-3808). A
   wildcard that has a value already can take any factor of a product:
