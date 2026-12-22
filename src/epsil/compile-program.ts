@@ -317,6 +317,7 @@ function compileUnit(
         onProgram:
           structured && !cell && !checkpoints
             ? (program, order) => {
+                if (host?.policy === 'scalar' && diagnostics.length) return;
                 const plan = verifyMachinePlan(
                   sites,
                   ast,
@@ -337,6 +338,14 @@ function compileUnit(
         range: [error.range[0], error.range[1]],
       };
 
+    if (host?.policy === 'scalar' && diagnostics.length) {
+      const warning = diagnostics[0];
+      return {
+        kind: 'declined',
+        message: epsilDiagnosticMessage(warning),
+        range: [warning.range[0], warning.range[1]],
+      };
+    }
     const decline = (message: string, node?: Node): Compilation => ({
       kind: 'declined',
       message,
