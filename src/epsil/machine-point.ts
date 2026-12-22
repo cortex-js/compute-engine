@@ -143,6 +143,7 @@ export function verifyRanks(
   layouts: PointLayouts,
   demands: {
     scalars: Iterable<Node>;
+    message?: string;
     calls: ReadonlyMap<Node, number>;
     results?: ReadonlyMap<number, number>;
     points?: ReadonlySet<Node>;
@@ -156,9 +157,10 @@ export function verifyRanks(
   function reject(n: Node): never {
     throw new UnsupportedProgram(
       n,
-      demands.points
-        ? 'Expected a real list of substitution values.'
-        : 'Expected real scalar derivative inputs.'
+      demands.message ??
+        (demands.points
+          ? 'Expected a real list of substitution values.'
+          : 'Expected real scalar derivative inputs.')
     );
   }
   const active = new Set<Node>();

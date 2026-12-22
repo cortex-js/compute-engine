@@ -165,6 +165,8 @@ function comparison(
 function ordered(value: unknown) {
   value = plain(value);
   if (typeof value === 'number' || typeof value === 'string') return value;
+  // Non-real values are unordered. NaN makes all four relations false.
+  if (value instanceof Complex) return value.im === 0 ? value.re : NaN;
   if (value instanceof Quantity) return value.valueOf();
   if (value === undefined) return NaN;
   throw new TypeError('Expected an ordered value.');
@@ -837,6 +839,7 @@ export function machineRuntime(
     condition,
     Not: negate,
     same: equal,
+    chainAnd: comparison((x, y) => condition(x) && condition(y)),
     Equal: comparison(equal, true),
     NotEqual: comparison((x, y) => !equal(x, y), true),
     Less: comparison((x, y) => ordered(x) < ordered(y)),

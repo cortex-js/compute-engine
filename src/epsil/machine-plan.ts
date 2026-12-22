@@ -1,3 +1,4 @@
+import { verifyRanks } from './machine-point.js';
 import { planDerivatives } from './machine-derivative.js';
 import { COLLECTION_SHAPE_TYPE } from '../common/type/primitive.js';
 import { kernelFacts, type KernelShape } from './machine-kernels.js';
@@ -76,6 +77,8 @@ type Sites = {
   frameReads: Set<Node>;
   checked: Map<Node, Expression>;
   scalar: Set<Node>;
+  chains: Map<Node, { reverse: boolean; broadcast: boolean; eager: boolean }>;
+  chainScalars: Set<Node>;
   evaluation: Map<Node, 'forward' | 'reverse'>;
   products: Set<Node>;
   origins: Map<readonly number[], Node>;
@@ -127,6 +130,60 @@ function stableOperand(n: Node, x: Expression, sites: Sites) {
   return stableSource(n, sites) && stableArithmetic(x, sites);
 }
 
+// The engine reverses a descending chain as a whole. Its first
+// comparison determines which remaining operands are evaluated.
+function checkChain(raw: Node, node: Expression, sites: Sites) {
+  if (!isFunction(node)) return;
+  const head = operator(raw);
+  const reverse = head === 'Greater' || head === 'GreaterEqual';
+  const canonical =
+    head === 'Greater' ? 'Less' : head === 'GreaterEqual' ? 'LessEqual' : head;
+  const args = [...operands(raw)];
+  if (reverse) args.reverse();
+  if (
+    node.operator !== canonical ||
+    node.nops !== args.length ||
+    args.some(
+      (a, i) =>
+        operator(a) === 'Spread' ||
+        (!node.isPure &&
+          origin(node.ops[i], sites) !== a &&
+          machineValue(a) === null)
+    )
+  )
+    throw new UnsupportedProgram(raw, 'Cannot prove comparison chain order.');
+
+  const equality = head === 'Equal' || head === 'NotEqual';
+  const eager = node.ops.some(isCollectionShaped);
+  // A list may be threaded before its elements are evaluated. Do
+  // not move calls inside it ahead of a scalar comparison.
+  if (eager && !node.isPure)
+    throw new UnsupportedProgram(raw, 'Cannot prove collection chain order.');
+  // Multiple collections can select whole-value equality for the
+  // entire chain, which cannot be inferred from each pair separately.
+  if (equality && eager)
+    throw new UnsupportedProgram(raw, 'Expected a scalar equality chain.');
+  let broadcast = eager;
+  for (const [i, x] of node.ops.entries()) {
+    if (!equality && x.type.matches('boolean'))
+      throw new UnsupportedProgram(
+        args[i],
+        'Expected ordered comparison operands.'
+      );
+    if (
+      x.type.matches('number') ||
+      x.type.matches('string') ||
+      x.type.matches('boolean')
+    )
+      continue;
+    // A skipped operand must not determine the shape of the result.
+    // Both members of the first pair are evaluated unconditionally.
+    if (equality || (!eager && i >= 2)) sites.chainScalars.add(args[i]);
+    else broadcast = true;
+  }
+  sites.chains.set(raw, { reverse, broadcast, eager });
+}
+
 // Inspect types before erasure. A scalar short circuit would lose the
 // shape of an operand that it skips, and can skip effects of a vector If.
 function checkOperation(node: Expression, statement: Node, sites: Sites): void {
@@ -135,6 +192,27 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
     return;
   }
   if (!isFunction(node)) return;
+  // A held method body can retain a noncanonical comparison. Without
+  // checked shapes, only combine masks eagerly for plain value reads.
+  // A call here could run an effect that a scalar chain skips.
+  if (
+    !node.isCanonical &&
+    node.nops > 2 &&
+    ['Less', 'LessEqual', 'Greater', 'GreaterEqual'].includes(node.operator)
+  ) {
+    const raw = origin(node, sites);
+    if (
+      raw &&
+      operator(raw) === node.operator &&
+      operands(raw).length === node.nops &&
+      operands(raw).every((a) => symbol(a) || machineValue(a) !== null)
+    )
+      sites.chains.set(raw, {
+        reverse: node.operator === 'Greater' || node.operator === 'GreaterEqual',
+        broadcast: true,
+        eager: true,
+      });
+  }
   if (node.isCanonical) {
     const raw = origin(node, sites);
     if (raw && operator(raw) === node.operator) sites.checked.set(raw, node);
@@ -166,6 +244,30 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
       )
         sites.pipeRoutes.set(raw, route.call.operator);
     }
+    // NotEqual with pure middle terms canonicalizes to And. With
+    // scalar leaves there is no intervening effect or hidden call.
+    if (
+      raw &&
+      operator(raw) === 'NotEqual' &&
+      node.operator === 'And' &&
+      isLibraryOperator(node)
+    ) {
+      const args = operands(raw);
+      if (
+        args.length > 2 &&
+        args.every(
+          (a) =>
+            symbol(a) || machineValue(a) !== null || stringValue(a) !== null
+        )
+      ) {
+        for (const a of args) if (symbol(a)) sites.chainScalars.add(a);
+        sites.chains.set(raw, {
+          reverse: false,
+          broadcast: false,
+          eager: false,
+        });
+      }
+    }
     const relation = relations.has(node.operator);
     if (
       (relation || node.operator === 'Add' || node.operator === 'Multiply') &&
@@ -194,7 +296,9 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
         if (evaluations.length > 1)
           throw new UnsupportedProgram(statement, 'Missing operand origins.');
       }
-      if (!node.isPure && raw) {
+      if (relation && raw && operands(raw).length > 2) {
+        checkChain(raw, node, sites);
+      } else if (!node.isPure && raw) {
         const args = operands(raw);
         const ordered = node.ops.map((x) => origin(x, sites));
         if (
@@ -476,6 +580,8 @@ export function verifyMachinePlan(
     frameReads: new Set(),
     checked: new Map(),
     scalar: new Set(),
+    chains: new Map(),
+    chainScalars: new Set(),
     evaluation: new Map(),
     products: new Set(),
     origins: new Map(),
@@ -1184,6 +1290,8 @@ export function verifyMachinePlan(
 
   function callArity(node: Node): number | 'dynamic' {
     if (!operator(node)) return callbackArity(node);
+    // Every link invokes the same binary service.
+    if (sites.chains.has(node)) return 2;
     const args = operands(node);
     return args.some((x) => operator(x) === 'Spread') ? 'dynamic' : args.length;
   }
@@ -1201,6 +1309,12 @@ export function verifyMachinePlan(
   }
   const facts = machineFacts(resolution, parents, references);
   const kernels = kernelFacts(facts, bindings, key, declarations, sites.checked);
+  if (sites.chainScalars.size)
+    verifyRanks(kernels, layouts, {
+      scalars: sites.chainScalars,
+      calls: new Map(),
+      message: 'Expected a scalar comparison operand.',
+    });
   const calls = planServices([tree, ...parents.keys()], {
     evaluation: sites.evaluation,
     checked: sites.checked,

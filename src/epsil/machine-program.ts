@@ -893,33 +893,32 @@ export function lowerMachineProgram(
     // A comparison chain can stop before evaluating a later argument.
     const relation = relations.get(head);
     if (relation) {
-      if (
-        head === 'LessEqual' &&
-        args.length === 3 &&
-        (operator(b) || symbol(b)) &&
-        !args.some((x) => operator(x) === 'Spread')
-      ) {
-        const middle = fresh();
-        const left = fresh();
-        return (
-          '((' +
-          left +
-          ',' +
-          middle +
-          ')=>R.condition(R.LessEqual(' +
-          left +
-          ',' +
-          middle +
-          '))&&R.condition(R.LessEqual(' +
-          middle +
-          ',' +
-          read(c) +
-          ')))(' +
-          read(a) +
-          ',' +
-          read(b) +
-          ')'
-        );
+      const chain = sites.chains.get(node);
+      if (chain) {
+        const compare = reference(node);
+        const terms = chain.reverse ? [...args].reverse() : args;
+        const result = fresh();
+        let left = fresh();
+        let code = '(()=>{const ' + left + '=' + read(terms[0]) + ';';
+        for (let i = 1; i < terms.length; i++) {
+          const right = fresh();
+          code += 'const ' + right + '=' + read(terms[i]) + ';';
+          const pair = chain.reverse ? right + ',' + left : left + ',' + right;
+          const link = compare + '(' + pair + ')';
+          if (i === 1) code += 'let ' + result + '=' + link + ';';
+          else if (chain.broadcast) {
+            // After a false scalar link only the shape of a held
+            // operand matters. chainAnd short-circuits each cell.
+            const next = chain.eager
+              ? result + '===false?' + right + ':' + link
+              : link;
+            code += result + '=R.chainAnd(' + result + ',' + next + ');';
+          } else code += result + '=' + link + ';';
+          if (!chain.eager && i + 1 < terms.length)
+            code += 'if(' + result + '===false)return false;';
+          left = right;
+        }
+        return code + 'return ' + result + ';})()';
       }
       if (args.length !== 2 || args.some((x) => operator(x) === 'Spread'))
         return fail(node, 'Cannot lower a comparison chain.');

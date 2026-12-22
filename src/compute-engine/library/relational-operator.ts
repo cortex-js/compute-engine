@@ -1601,7 +1601,8 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
     // list-vs-scalar case: with two or more collection operands the
     // evaluate handler applies whole-list (structural/mathematical)
     // equality, a scalar boolean. See docs/COLLECTIONS-MODEL.md.
-    signature: '(broadcastable<any>, broadcastable<any>) -> boolean',
+    signature:
+      '(broadcastable<any>, broadcastable<any>, broadcastable<any>*) -> boolean',
     broadcastExemptions: ['whole-collection-compare'],
 
     lazy: true,

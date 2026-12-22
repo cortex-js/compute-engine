@@ -61,7 +61,7 @@ congruent(-1, 6, 7)
 
 ### Equal
 
-`(broadcastable<any>, broadcastable<any>) -> boolean`
+`(broadcastable<any>, broadcastable<any>, broadcastable<any>*) -> boolean`
 
 Equality comparison (equal to).
 
