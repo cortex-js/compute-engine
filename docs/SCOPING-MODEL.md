@@ -785,14 +785,17 @@ integral (`implicitIntegralVariables()` in `binding-sites.ts`). So in
 
 - `Limit`, `NLimit`, `NIntegrate` and `ND` take the first candidate in sorted
   order (code-unit order: `y` for `y·z`, `a` for `a·x`). For `NLimit`,
-  `NIntegrate` and `ND`, the parameters of the functions around the call come
-  after the other candidates (`parametersLast()`): the variable is `x` in
+  `NIntegrate` and `ND`, the names bound around the call (a function parameter,
+  an index of `Sum`, of a comprehension or of a loop, the variable of `D` or
+  `Integrate`) come after the other candidates (`boundNamesLast()`): the
+  variable is `x` in
   `g(a) := NIntegrate(a·x, 0, 1)`, so `g(3)` is 1.5, and also in
-  `g(x) := NIntegrate(x^2, 0, 1)`, which has no other name. A parameter written
+  `g(x) := NIntegrate(x^2, 0, 1)`, which has no other name. A bound name written
   in the point or in a bound keeps the sorted order: with `y := 5`,
   `slope(x) := ND(x^2·y, x)` is the derivative in `x`, and `slope(3)` is 30.
-  The rule holds for a parameter only: a local (`let a = 3`) and an index
-  (`Sum`, a comprehension) keep the sorted order.
+  A local (`let a = 3`) and the variable of a set-builder keep the sorted
+  order, and so does a name that only a stored formula has: with `F := a·t^2`,
+  the `a` of `2F` is not the index `a` of a sum around the call.
   `NLimit`, `NIntegrate` and `ND` make the choice again at evaluation when a
   name of the operand got, lost or changed a formula after the call was boxed
   (`staleImplicitOperand()`), so the call has the value of the same call boxed

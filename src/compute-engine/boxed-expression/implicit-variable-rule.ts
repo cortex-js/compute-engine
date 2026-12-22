@@ -15,6 +15,7 @@ import { valueIsHidden } from './hidden-values.js';
 import type {
   IComputeEngine as ComputeEngine,
   Expression,
+  Scope,
 } from '../global-types.js';
 import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
 import { isSubtype } from '../../common/type/subtype.js';
@@ -160,32 +161,43 @@ export function implicitVariableCandidates(
 }
 
 /**
- * The candidates `names` of `NIntegrate`, `NLimit` or `ND`, with the
- * parameters of the functions around the call after the others. In
+ * The candidates `names` of `body`, the operand of `NIntegrate`, `NLimit` or
+ * `ND`, with the
+ * names bound around the call after the others: the parameters of functions,
+ * and the variables of operators (an index of `Sum`, of a comprehension or of
+ * a loop, the variable of `D` or `Integrate`). In
  * `g(a) := NIntegrate(a·x, 0, 1)`, the caller gives `a` its value, so the
  * variable is `x`. In `g(x) := NIntegrate(x^2, 0, 1)`, there is no other name
- * and the variable is `x`.
+ * and the variable is `x`. In `Sum(NIntegrate(a·x, 0, 1), Limits(a, 1, 2))`,
+ * the variable is `x` too.
  *
- * A parameter of `inBounds`, the names written in the point or the bounds of
+ * A bound name of `inBounds`, the names written in the point or the bounds of
  * the call, keeps its place in the sorted order: in `slope(x) := ND(x^2·y, x)`,
- * the derivative is in `x`, at `x`.
+ * the derivative is in `x`, at `x`. A name that only a stored formula has is
+ * not the bound name: with `F := a·t^2`, the `a` of `2F` is not the index `a`
+ * of a sum around the call.
  *
- * Limitation: a node that is not canonical does not know the functions around
+ * Limitation: a node that is not canonical does not know the names bound around
  * it, so its free names are read with the sorted order (`implicitLimitVariable()`,
  * `binding-sites.ts`).
  */
-export function parametersLast(
-  engine: ComputeEngine,
+export function boundNamesLast(
+  body: Expression,
   names: string[],
   inBounds: ReadonlySet<string>
 ): string[] {
+  const engine = body.engine;
   const isLast = (name: string): boolean => {
-    if (inBounds.has(name)) return false;
+    if (inBounds.has(name) || !body.has(name)) return false;
     // While the body of the function is canonicalized, its parameter can
     // have no definition yet.
     if (engine._isFunctionLiteralParameter(name)) return true;
     const def = engine.lookupDefinition(name);
-    return isValueDef(def) && isFunctionLiteralParameter(def.value);
+    if (isValueDef(def) && isFunctionLiteralParameter(def.value)) return true;
+    // An index: `binderNames` is known before the body is canonicalized.
+    let scope: Scope | null = engine.context.lexicalScope;
+    while (scope && !scope.bindings.has(name)) scope = scope.parent;
+    return scope?.binderNames?.has(name) === true;
   };
   return [...names.filter((name) => !isLast(name)), ...names.filter(isLast)];
 }
@@ -662,7 +674,7 @@ function heldFormulas(written: Expression): string {
 /**
  * Record that the canonical form of the operand `written` of a numerical
  * operator is `literal`, whose variable is not written in `written`.
- * `inBounds` are the names in the other operands (`parametersLast()`).
+ * `inBounds` are the names in the other operands (`boundNamesLast()`).
  *
  * Limitation: a rebuilt literal has no record. With
  * `e = NIntegrate(a·D(F, t), 0, 1)`, `e.subs({a: 2})` keeps the variable that

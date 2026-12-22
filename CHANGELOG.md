@@ -16,14 +16,18 @@
   variable: with `function g(x) { nIntegrate(x^2, 0, 1) }`, `g(2a)` is now the
   integral of `4a^2`, 4/3, as after `let x = 2a`. `g(2)` is still 1/3.
 
-- **`nIntegrate`, `nLimit` and `nd` do not take a parameter of the function
+- **`nIntegrate`, `nLimit` and `nd` do not take a function parameter or an index
   around them as their variable when the expression has another name.** With
   `function g(a) { nIntegrate(a*x, 0, 1) }`, the variable is `x` and `g(3)` is
   1.5; the variable was `a`, the first name in sorted order, and `g(3)` was
-  `NaN`. `integrate` and `limit` already gave this value. A parameter that is
-  also written in the point or in a bound is chosen as before:
-  `function slope(x) { nd(x^2*y, x) }` is the derivative in `x`. To choose the
-  variable, write it: `nIntegrate(x => a*x, 0, 1)`.
+  `NaN`. `integrate` and `limit` already gave this value. In the same way,
+  `sum(nIntegrate(a*x, 0, 1), (a, 1, 2))` is 1.5 and
+  `[nIntegrate(a*x, 0, 1) for a in 1..2]` is `[0.5,1]`. A parameter or an index
+  that is also written in the point or in a bound is chosen as before:
+  `function slope(x) { nd(x^2*y, x) }` is the derivative in `x`. A value that was
+  not `NaN` can change: with `let y = 5`,
+  `[nIntegrate(k^2*y, 0, 1) for k in 1..2]` is an integral over `y`, `[0.5,2]`; it
+  was an integral over `k`. To choose the variable, write it: `nIntegrate(x => a*x, 0, 1)`.
 
 - **A symbol used in arithmetic is still accepted at a parameter declared
   `symbol` or `list<symbol>`** (CE-3985). With `function one(x: symbol) { x }`,

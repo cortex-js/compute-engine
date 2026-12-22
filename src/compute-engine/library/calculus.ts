@@ -120,7 +120,7 @@ import {
   capturedNames,
   parameterFormula,
   parameterValues,
-  parametersLast,
+  boundNamesLast,
   staleImplicitOperand,
 } from '../boxed-expression/implicit-variable-rule.js';
 import {
@@ -8120,9 +8120,9 @@ function limitOperandNamesFunction(ce: ComputeEngine, f: Expression): boolean {
  * own parameters. A bare function name keeps its callable meaning.
  *
  * For the operand of a numerical operator, `inBounds` has the names written
- * in its other operands, and a parameter of an enclosing function that is not
- * one of them is the variable only when there is no other candidate
- * (`parametersLast()`). `originalNames` gives the name that a renamed symbol
+ * in its other operands, and a name bound around the call (a parameter, an index) that
+ * is not one of them is the variable only when there is no other candidate
+ * (`boundNamesLast()`). `originalNames` gives the name that a renamed symbol
  * had (`withoutCapturedNames()`), which decides its place in the order.
  *
  * For Limit a lone scalar can be the variable itself. Numerical callbacks
@@ -8144,7 +8144,7 @@ function canonicalImplicitLimitFunction(
       const key = (name: string) => originalNames.get(name) ?? name;
       names.sort((a, b) => (key(a) < key(b) ? -1 : 1));
     }
-    return inBounds ? parametersLast(ce, names, inBounds) : names;
+    return inBounds ? boundNamesLast(body, names, inBounds) : names;
   };
   // A parenthesized operand is the expression it holds. A sequence of one
   // expression is that expression.
@@ -13300,8 +13300,9 @@ volumes
         'in sorted order, also when it has an assigned value. A bare symbol',
         'f names a function, or, when it holds a formula (G := sin(x)), is',
         'read as that formula, whose variable is chosen with the same rule.',
-        'A parameter of the function around the call is the variable only when',
-        'f has no other name, or when the point a is written with the parameter.',
+        'A name bound around the call, such as a function parameter or the index',
+        'of a sum, is the variable only when f has no other name, or when the',
+        'point a is written with that name.',
         'Write the variable (x => a*x) to choose it.',
       ],
       examples: ['NLimit((1 + 1/x)^x, Infinity)', 'NLimit(Abs(x)/x, 0, -1)'],
