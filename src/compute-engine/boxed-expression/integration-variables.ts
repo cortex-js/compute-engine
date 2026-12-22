@@ -25,13 +25,13 @@ import { isOperatorDef, isValueDef } from './definition-guards.js';
  * limits that name no variable take the parameters that no named limit
  * uses, in order: in `Integrate(Function(b, a, b), Limits(Nothing, 0, 1),
  * Limits(a, 0, 2))`, the first limit takes `b`. A bare-symbol integrand
- * (`x` in `\int_0^1 x`) is the function `x ↦ x`, and its symbol is the
- * variable of the first limit that names no variable. This is also true when
- * the symbol has an assigned value: the variable is a bound variable, and
- * the order of boxing and assignment does not change it. A constant (`Pi`)
- * is not a variable (`isImplicitVariableCandidate()`). A symbol that holds
- * a formula is the variable here too: it is read as its formula only when
- * no limit names a variable, before this function is called.
+ * (`x` in `\int_0^1 x`) with no value is the function `x ↦ x`, and its symbol
+ * is the variable of the first limit that names no variable. A bare symbol
+ * with a value stands for that value: `Integrate` replaces it before it calls
+ * this function (`formulaParts()`, `prepare-quotation.ts`), so with `x := 5`,
+ * `\int_0^1 x` is 5. A limit that names the symbol makes it the variable:
+ * `\int_0^1 x dx` is 1/2. A constant (`Pi`) is not a variable
+ * (`isImplicitVariableCandidate()`).
  *
  * The result is:
  * - the name of the variable;

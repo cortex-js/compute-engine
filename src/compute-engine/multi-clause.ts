@@ -1930,10 +1930,7 @@ function selectClause(
         isHeld(i) ? undefined : recorded[k++]
       );
     }
-    if (
-      armAdmission(ops, admissionSignature, /* relaxUnheldError */ true) !==
-      'refute'
-    )
+    if (armAdmission(ops, admissionSignature, /* relaxed */ true) !== 'refute')
       return {
         kind: 'apply',
         literal: clauses[0].literal,

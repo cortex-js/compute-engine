@@ -7,6 +7,7 @@ import type {
   Type,
 } from '../../common/type/types.js';
 import { resultUnderDeclaredParameters } from './declared-parameter-result.js';
+import { freeSymbolsFit } from './free-symbol-admission.js';
 import { isIndexReadTuple } from './index-read-tuple.js';
 import type { BoxedType } from '../../common/type/boxed-type.js';
 import { withStaticTypingView } from '../static-typing-view.js';
@@ -742,7 +743,9 @@ export function matchesOrAbsent(
  *   `tuple<complex, real>`.
  *   The store accepts it; a read with `a = 0.5` gives `(-0.866…, 0.5)`, and
  *   a read with `a = 5` gives an `incompatible-type` error, because the first
- *   component is then imaginary.
+ *   component is then imaginary. A list of free symbols at `list<symbol>`,
+ *   or a free symbol that `r^2` typed `number` at `symbol`, is also accepted
+ *   so (`freeSymbolsFit()`): after `r := 2`, the read is an error.
  * - `'refuse'`: the store throws.
  *
  * Only a value that holds a symbol which is not a constant is admitted on
@@ -768,6 +771,12 @@ export function storeAdmission(
 ): 'match' | 'overlap' | 'refuse' {
   if (matchesOrAbsent(ce, value.type, declared, effectsDeclared, value, symbol))
     return 'match';
+  // A free symbol, or a list of them, at a declared type that holds symbols
+  // (`let c: list<symbol> = [r, theta]`): the list is typed `vector<2>`, and
+  // `r` is typed `number` after `r^2`, but the value is made of symbols. A read
+  // tests the value again, because a symbol can get a value later. An
+  // argument is admitted by the same rule.
+  if (freeSymbolsFit(value, declared.type)) return 'overlap';
   return mayEvaluateIntoDeclaredType(ce, value, declared)
     ? 'overlap'
     : 'refuse';
