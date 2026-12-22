@@ -8027,7 +8027,7 @@ function withDerivativeMemo(
   // The dependencies are read AFTER the attempt: an inference that the
   // attempt made (a symbol narrowed by a use) is then part of the state the
   // record describes.
-  const deps = snapshotMemoDeps(expression);
+  const deps = snapshotMemoDeps(expression, { formulaOnly: true });
   if (deps === undefined) return result;
   const slots = DERIVATIVE_RECORDS.get(expression) ?? [undefined, undefined];
   slots[numeric ? 1 : 0] = {

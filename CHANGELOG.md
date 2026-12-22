@@ -10,6 +10,12 @@
 
 ### Resolved Issues
 
+- **A list with the derivative of a parameter has the values of its own call**
+  (CE-4156). With `function g(w) { map(k => D(w^2, w), 1..2) }`, `g(4)` after
+  `g(3)` is now `[8,8]`; it was `[6,6]`, the value of the first call. A list
+  comprehension, `filter`, `reduce` and a `series` over a local variable had the
+  same defect.
+
 - **A derivative, an integral, a limit or a solution in a function or a list
   that a function returns has the values of the local variables** (CE-4194).
   With `function g(x) { let k = 2; z => D(k*t, t) }`, `g(3)(1)` is now 2; it was

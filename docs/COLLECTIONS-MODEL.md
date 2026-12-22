@@ -229,7 +229,10 @@ walk, so `At(Filter(d, e ↦ e[2] > 1), 1)` is `("b", 6)`. An index into a
 written dictionary leaves `At` unevaluated: `At(d, 1)` stays `At(d, 1)`.
 
 Memoized collection elements record their actual dependencies. A state event
-invalidates only entries whose dependency axes changed. Cyclic lazy views stay
+invalidates only entries whose dependency axes changed. The variable of a `D`,
+a `Series` or an indefinite `Integrate` is a dependency, although the operator
+binds it: the value of `D(w^2, w)` reads the `w` around it
+(`ElementMemoDep.point`, `collection-element-memo.ts`). Cyclic lazy views stay
 symbolic rather than recursing without bound.
 
 A predicate walk (`Any`, `All`, `Find`, `CountIf`, `Reduce`, `Sum`, `Max`,
