@@ -63,6 +63,15 @@ export function noteCanonInstallSkipped(def: object | undefined): void {
   CANON_INSTALL_SKIPPED.add(def);
 }
 
+/** Remove the mark of `noteCanonInstallSkipped()`, before every clause of the
+ * name is canonicalized again (`callersBetweenClauses()`,
+ * `library/control-structures.ts`). */
+export function clearCanonInstallSkipped(def: object | undefined): void {
+  if (def === undefined || !CANON_INSTALL_SKIPPED.has(def)) return;
+  beforeDefinitionWrite(def);
+  CANON_INSTALL_SKIPPED.delete(def);
+}
+
 export function canonInstallSkipped(def: object | undefined): boolean {
   return def !== undefined && CANON_INSTALL_SKIPPED.has(def);
 }

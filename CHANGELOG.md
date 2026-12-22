@@ -238,6 +238,19 @@
   spread of a value that is not a tuple or a list, such as `f(...5)`, is an
   `incompatible-type` error; the call stayed symbolic.
 
+- **In an Epsil program, a call of a function with several clauses is checked
+  against all of them when the caller is written between two clauses**
+  (CE-3886). After `function neg(x: string) { "s" }`,
+  `function f(y: real) { neg(y) }` and `function neg(x: number) { -x }`,
+  `f(2)` is `-2` with no diagnostic; the check reported "Expected `string`, got
+  `real`" at `neg(y)`, although the program gave `-2`. The functions that call
+  `f` are checked with its correct result type too. The same holds when the
+  first clause is in an earlier program of the same engine. Not corrected: when
+  the parameter of `f` has no declared type, and `f` also calls a function
+  defined after it or the first clause is in an earlier program, `f` can keep
+  the result type of the first clause. Then a declared type in `f`
+  (`let q: number = neg(y)`) or a function that calls `f` can still be reported.
+
 - **In an Epsil program, `nIntegrate`, `nLimit` and `nd` of an expression that
   names a formula give its value** (CE-4007). After `let F = t^3`,
   `nIntegrate(D(F, t), 0, 1)` is 1, `nLimit(D(F, t), 1)` is 3 and
