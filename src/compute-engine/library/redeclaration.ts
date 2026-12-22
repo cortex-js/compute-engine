@@ -5,7 +5,10 @@ import type {
   Scope,
 } from '../global-types.js';
 import { noteScopeDeclaration } from '../scope-declaration-count.js';
-import { isOperatorDef } from '../boxed-expression/definition-guards.js';
+import {
+  isOperatorDef,
+  isValueDef,
+} from '../boxed-expression/definition-guards.js';
 import {
   isDictionary,
   isFunction,
@@ -116,7 +119,20 @@ function indexReaders(
       } else if (isFunction(e)) {
         if (visited.has(e)) continue;
         visited.add(e);
-        if (byName.has(e.operator)) reads.add(e.operator);
+        if (byName.has(e.operator)) {
+          // A call keeps the constant it was boxed with, also after the
+          // name is declared again. The constant that the scope holds now
+          // can get its value, and so its type, after this body was typed.
+          const callee = e.valueDefinition;
+          const current = scope.bindings.get(e.operator);
+          if (
+            callee?.isConstant &&
+            callee._programVariable &&
+            !(current && isValueDef(current) && current.value === callee)
+          )
+            constants.add(e.operator);
+          else reads.add(e.operator);
+        }
         if (e._numericStore === undefined)
           for (const op of e.ops) pending.push(op);
       } else if (isDictionary(e)) {

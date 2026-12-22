@@ -28,7 +28,10 @@ import {
   hasAsyncOnlyApplication,
   walksAsynchronously,
 } from '../boxed-expression/async-only-descendants.js';
-import { callableBindingInContext } from '../boxed-expression/binders.js';
+import {
+  callableBindingInContext,
+  replacedProgramConstant,
+} from '../boxed-expression/binders.js';
 import {
   isLibraryOperator,
   libraryFn,
@@ -4565,7 +4568,10 @@ export function canonicalCallbackOperand(
     // so its canonical form declares nothing.
     if (isDeclaredValue(op) && isErrorTypedOperand(op.canonical))
       return op.canonical;
-    const def = op.engine.lookupDefinition(op.symbol);
+    // A symbol already bound to a constant that a later program declared again
+    // keeps that constant.
+    const def =
+      replacedProgramConstant(op) ?? op.engine.lookupDefinition(op.symbol);
     const declared = def && 'value' in def ? def.value.type.type : undefined;
     if (declared !== undefined && provablyDisjoint(declared, 'function'))
       return reject(declared);

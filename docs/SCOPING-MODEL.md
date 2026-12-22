@@ -505,6 +505,20 @@ when it is read after the scope of the binding ends. (CE-1109.4,
 limit that the user accepted on 2026-10-30, by which calls of the same name
 were `isSame`.)
 
+A call or a callback bound to a constant of an Epsil program keeps that
+constant when a later program declares the name again in the same scope, as a
+symbol does: after `const f = (x) => x + 1` and `function g() { f(1) }`, a
+later `const f = (x) => x + 100` leaves `g()` at `2`
+(`keepsProgramConstant()`, `boxed-expression/binders.ts`). A reader that boxes
+such an occurrence again by its name must bind the name to the kept constant
+(`replacedProgramConstant()`). A call bound to a
+variable or to a `function` definition reads the definition that the scope
+holds when the call is evaluated. When the function is canonicalized again
+from its written body, `withValueReads()` (`boxed-expression/literal-reads.ts`)
+keeps this difference: a name that was a variable or a `function`
+definition, or had no definition, when the function was made is still read as a variable after a program declares it
+as a constant.
+
 Ordinary data-symbol lookup keeps the compatibility behavior below. This
 callable rule changes function application, not every symbol read.
 

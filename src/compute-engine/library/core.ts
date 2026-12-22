@@ -205,6 +205,7 @@ import {
   producesKeyed,
   producesSet,
 } from '../boxed-expression/listed-element.js';
+import { withConstantDeclaration } from '../boxed-expression/literal-reads.js';
 import { setStoredValueHook } from '../boxed-expression/stored-value-hook.js';
 
 import { fromDigits } from '../numerics/strings.js';
@@ -379,6 +380,7 @@ import {
   evaluateInOwnBindings,
   markBlockInitializerFrame,
   markRefusedDeclaration,
+  replacedProgramConstant,
   withBorrowedBinding,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
@@ -10141,7 +10143,12 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
                 ) ?? ce._fn('Apply', args)
               );
           }
-          return ce.function(s, args.slice(1));
+          // The callee keeps the constant that a later program declared again.
+          const kept = replacedProgramConstant(callee);
+          const call = (): Expression => ce.function(s, args.slice(1));
+          return kept === undefined
+            ? call()
+            : withBorrowedBinding(ce, s, kept, call);
         }
         // A `Nothing` argument is bound like any other: `Apply(f, Nothing)`
         // is `f(Nothing)`.
@@ -20380,9 +20387,13 @@ function* declareValueSteps(
           flags._isConstant &&
           (local._programVariable ||
             activationRecordOf(local, currentScope)!.get(local) === undefined);
+        const assign = (): unknown =>
+          assignFn(ce, symbolName, boundValue!, { bindsLocal: true });
         if (initializes) flags._isConstant = false;
         try {
-          assignFn(ce, symbolName, boundValue!, { bindsLocal: true });
+          if (initializes && local._programVariable)
+            withConstantDeclaration(symbolName, assign);
+          else assign();
         } finally {
           if (initializes) flags._isConstant = true;
         }
@@ -20400,9 +20411,12 @@ function* declareValueSteps(
             boundValue !== undefined &&
             !boundValue.type.isUnknown &&
             boundValue.type.matches('function')
-          )
-            ce._setSymbolValue(symbolName, boundValue);
-          else local.value = boundValue;
+          ) {
+            const store = (): void =>
+              ce._setSymbolValue(symbolName, boundValue);
+            if (constant) withConstantDeclaration(symbolName, store);
+            else store();
+          } else local.value = boundValue;
         } finally {
           flags._isConstant = constant;
         }

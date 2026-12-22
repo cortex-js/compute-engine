@@ -27,6 +27,16 @@
 
 ### Resolved Issues
 
+- **A function keeps calling the constant function that it read when it was
+  made** (CE-4059), as it keeps the value of any other constant. After
+  `const f = (x) => x + 1` and `function g() { f(1) }`, a later program with
+  `const f = (x) => x + 100` made `g()` give `101`; it now gives `2`. The same
+  holds for a callback, `map(f, [1, 2])`, and when `f` is declared again with
+  `let`. Run the definition of `g` again to make it call the new `f`. A
+  function still follows a `let` or a `function` that is declared again. One
+  case is not fixed: `Simplify`, `Expand`, `Factor`, `Solve`, `NSolve` and
+  `JacobianMatrix` in the body of `g` still read the new constant.
+
 - **Limits of roots account for the side of the negative real axis**
   (CE-4195). As `x` approaches zero from the right, `root(-1+i*x,3)` tends to
   `1/2 + i*sqrt(3)/2`. From the left it tends to the conjugate. Both limits

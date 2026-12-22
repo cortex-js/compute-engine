@@ -145,6 +145,8 @@ import {
   boundVariableNamesInOperand,
   calledParameterValue,
   callableBindingInContext,
+  replacedProgramConstant,
+  withBorrowedBinding,
   markBinderVariable,
   ownBindingRewriteCount,
   parameterActivationValue,
@@ -1467,6 +1469,28 @@ function numericalCallback(
   operator: 'ND' | 'NIntegrate' | 'NLimit'
 ): Expression | undefined {
   if (isSymbol(f)) {
+    // The steps below read `f` by its name. A constant that a later program
+    // declared again is the one that the symbol is bound to.
+    const kept = replacedProgramConstant(f);
+    if (kept !== undefined) {
+      const value = isValueDef(kept) ? kept.value.value : undefined;
+      // A constant function. Its body holds the value: a name would be read
+      // again at each sample, after the new declaration.
+      const constantFunction = (body: Expression): Expression =>
+        ce.function('Function', [
+          body,
+          ce.symbol(NINTEGRATE_VARIABLE, { canonical: false }),
+        ]);
+      if (value?.type.matches('number')) return constantFunction(value);
+      return withBorrowedBinding(ce, f.symbol, kept, () => {
+        const callback = numericalCallback(ce, f, operator);
+        if (!callback || !isSymbol(callback) || value === undefined)
+          return callback;
+        return value.type.matches('function')
+          ? functionLiteralOfName(ce, callback)
+          : constantFunction(value);
+      });
+    }
     let value = loneSymbolFormula(ce, f.symbol);
     if (value === undefined) {
       value = parameterFormula(ce, f.symbol);
@@ -8622,6 +8646,13 @@ function canonicalNumericalOperand(
   const inBounds = new Set(others.flatMap((op) => op.symbols));
   f = withoutParentheses(f);
   const fn = canonicalImplicitLimitFunction(ce, f, false, inBounds);
+  // A name that holds a constant of a program is bound now: read by name at
+  // the evaluation, it would be the constant of a later program.
+  if (fn !== undefined && isSymbol(fn) && !fn.isCanonical) {
+    const def = ce.lookupDefinition(fn.symbol);
+    if (isValueDef(def) && def.value.isConstant && def.value._programVariable)
+      return fn.canonical;
+  }
   if (isFunction(f) && f.operator !== 'Function' && isFunction(fn, 'Function'))
     noteImplicitLiteral(fn, f, inBounds);
   // A literal that is canonical already comes from a value or from a host.
