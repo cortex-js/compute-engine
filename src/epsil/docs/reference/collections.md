@@ -459,6 +459,17 @@ listFrom(1..10)
 // ➔ [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 ```
 
+`takeWhile` cuts an infinite collection where a predicate first fails:
+
+```epsil
+1..oo |> takeWhile(x => x^2 < 50) |> listFrom
+// ➔ [1, 2, 3, 4, 5, 6, 7]
+```
+
+The end is searched up to a limit (see
+[the materialization cap](#the-materialization-cap)). When the predicate holds
+for every element up to it, the call stays unevaluated.
+
 When a lazy collection is printed, only its first elements are computed. An
 ellipsis shows that more elements follow:
 

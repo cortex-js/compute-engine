@@ -152,14 +152,16 @@ function declines(
 }
 
 /** `source` compiles in each mode and its value at `input`, with the
- *  passes and with none, is `want`: for a form that the interpreter leaves
- *  unevaluated. */
+ *  passes and with none, is `want`, as is the interpreter's: for a form that
+ *  the interpreter can leave unevaluated (a prefix whose end it does not
+ *  find within its limits). */
 function gives(
   source: string,
   want: Tree,
   types: Types = {},
   input: Inputs = {}
 ) {
+  agrees(source, types, [input]);
   for (const mode of ['default', 'bigint'] as const)
     for (const run of both(source, types, mode).runs)
       expect(tree(run(input))).toEqual(want);
@@ -471,8 +473,6 @@ describe('Drop and DropWhile of an endless list', () => {
   });
 });
 
-// The interpreter leaves a `TakeWhile` of an endless list unevaluated
-// (CE-3792): each value is stated.
 describe('TakeWhile of an endless list', () => {
   test('with no Filter, the elements below the index found', () => {
     gives('listFrom(takeWhile(1..oo, n => n * n < 50))', [

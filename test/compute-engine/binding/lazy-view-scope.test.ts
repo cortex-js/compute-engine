@@ -1072,19 +1072,12 @@ describe('A LAZY VIEW ASSIGNED OUT OF A LOOP ITERATION: MORE SHAPES', () => {
       'type Box = object{v: any}; let o = Box(v: []); for i in [1, 2] { function g(p: Box) { p.v = Map(x => x + i, Range(1, Infinity)) }; g(o) }; ListFrom(Take(o.v, 2))',
       ['List', 3, 4],
     ],
-    // The view keeps the activation of its iteration; its operands are
-    // not rewritten.
+    // The view keeps the activation of its iteration: the prefix is read
+    // with `d = 3`, not with the `d = 6` of the last iteration (CE-3792).
     [
-      'a view under a node that stays unevaluated',
+      'a view under a node read after the loop',
       'let r: any = 0; for d in [3, 6] { if d == 3 { r = ListFrom(TakeWhile(Range(1, Infinity), x => x < d)) } }; r',
-      [
-        'ListFrom',
-        [
-          'TakeWhile',
-          ['Range', 1, 'PositiveInfinity'],
-          ['Function', ['Block', ['Less', 'x', 'd']], 'x'],
-        ],
-      ],
+      ['List', 1, 2],
     ],
   ];
 

@@ -25,6 +25,7 @@ import {
   hasUnresolvedCollectionOperand,
   isPossiblyCollectionTyped,
   broadcastLengthMismatch,
+  countsForComparison,
   isTextAtom,
   isUnindexedCollectionOperand,
   isUnresolvedCollectionOperand,
@@ -2456,8 +2457,7 @@ function undecidedElementPair(a: Expression, b: Expression): boolean {
     holdsDoubles(b)
   )
     return false;
-  const ca = a.count;
-  const cb = b.count;
+  const [ca, cb] = countsForComparison(a, b);
   if (ca === undefined || cb === undefined || ca !== cb) return false;
   if (!Number.isFinite(ca)) return false;
   if (a.isIndexedCollection && b.isIndexedCollection) {

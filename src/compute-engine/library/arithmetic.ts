@@ -573,6 +573,7 @@ import {
 } from '../boxed-expression/canonical-utils.js';
 import { expand } from '../boxed-expression/expand.js';
 import {
+  isFiniteWhenCounted,
   typeCouldBeNumericTuple,
   typeCouldBeNumericTupleCollection,
   typeCouldBeNestedNumericTupleCollection,
@@ -18348,7 +18349,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           if (isFunction(listed, 'List')) first = listed;
           else if (listed !== undefined && !isInfiniteListing(listed))
             return listed;
-          if (first.isFiniteCollection !== true) return undefined;
+          if (!isFiniteWhenCounted(first)) return undefined;
           // A `Range` with exact rational bounds and step is summed with the
           // closed form of an arithmetic sequence, not walked: see
           // `rangeSumClosedForm`.
@@ -18613,7 +18614,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             else if (listed !== undefined && !isInfiniteListing(listed))
               return listed;
           }
-          if (first.isFiniteCollection !== true) return undefined;
+          if (!isFiniteWhenCounted(first)) return undefined;
           // An exact `Range` has a closed form — see the sync handler.
           const closedForm = rangeSumClosedForm(
             engine,
@@ -20214,7 +20215,7 @@ function processMinMaxItem(
     // The decline is read off the fold's OWN walk (below) rather than probed
     // first: probing starts a second enumeration, which re-runs the element
     // callback of a lazy `Map`/`Filter`.
-    if (item.isFiniteCollection !== true) return [undefined, [item]];
+    if (!isFiniteWhenCounted(item)) return [undefined, [item]];
     let result: Expression | undefined = undefined;
     const rest: Expression[] = [];
     let walked = 0;
@@ -20291,6 +20292,9 @@ function processMinMaxItem(
  *   (`isViewOverHeldEagerSource`).
  * - A literal with an element that can evaluate to a `Sequence`
  *   (`[Tail(u)]`) has the elements of the sequence only in its value.
+ * - A broadcast over a prefix whose end only a walk finds
+ *   (`TakeWhile(Range(1, ∞), p) + 1`): its value is a view, which has a count
+ *   (`countWithPrefixWalk()`).
  * - A view with a wrapper that `orderIndependentSource` can remove,
  *   `Reverse(Sort([3, x, 1]))`, is read as its value, and the caller removes
  *   the wrappers of that value. They are removed only when the `Sort` could
@@ -20302,6 +20306,11 @@ function readsSumOperandValue(first: Expression): boolean {
     isLiteralWithSequenceElement(first) ||
     isViewOverHeldEagerSource(first) ||
     isViewOverUntypedSource(first) ||
+    (isFunction(first) &&
+      !first.isCollection &&
+      first.isFiniteCollection === undefined &&
+      first.isPure &&
+      first.type.matches('indexed_collection<any>')) ||
     (first.isCollection && orderIndependentSource(first) !== first)
   );
 }
@@ -21202,7 +21211,7 @@ function evaluateGcdLcm(
       const expanded: Expression[] = [];
       for (const op of current) {
         if (expandable(op)) {
-          if (op.isFiniteCollection !== true) {
+          if (!isFiniteWhenCounted(op)) {
             ok = false;
             break;
           }

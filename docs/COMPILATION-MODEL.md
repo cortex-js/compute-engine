@@ -242,7 +242,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
 - `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
 - `javascript` (crafted): `do { let t = dropWhile(1..oo, n => n % 7 < 9); if k > 0 { first(t) } else { 5 } }` at `k = 0` does not end (a time limit stops it): the search of a `Drop` or a `DropWhile` of an endless list runs at the declaration. The interpreter gives 5.
-- `javascript`: `listFrom(takeWhile(1..oo, n => n^2 < 50))` gives `[1, 2, 3, 4, 5, 6, 7]`, and so does every operator that reads the whole of a `TakeWhile` of an endless list (`Sum`, `Length`, `Last`) give its value; the interpreter leaves the form unevaluated (CE-3792).
 - `javascript`, `bigint` mode (crafted): an integer past the engine's BigInt
   size limit (V8: about 2^30 bits). Every operation there throws a
   `RangeError`, also `+`, `*` and `Lcm`, which the passes treat as unable to
@@ -6358,8 +6357,9 @@ below 1 at run time is `NaN`, where the interpreter gives `NaN` at 0 and leaves
 a negative index unevaluated; a span `S[lo..hi]` whose `lo` is below 1 at run
 time throws (`NaN` in the `bigint` mode), where the interpreter gives a list
 with `NaN` at the position 0 and leaves a negative `lo` unevaluated. The
-interpreter leaves a `TakeWhile` of an endless list unevaluated (CE-3792). Every
-other read of such a range declines ("a Range of an operand that is a constant
+interpreter searches the end of a `TakeWhile` of an endless list up to a limit
+(`iterationLimit` and `maxCollectionSize`), and leaves the form unevaluated past
+it, where the compiled search goes on. Every other read of such a range declines ("a Range of an operand that is a constant
 infinity or NaN"; for a local, "the endless list read other than up to an
 element"): `Sum`, `Length`, `Last`, a span with no end or with a step
 (`S[3..]`, which is an error in the interpreter), an index `Range(lo, hi)`

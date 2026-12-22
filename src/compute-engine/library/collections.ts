@@ -61,6 +61,7 @@ import {
   chargeAllocation,
   checkAllocation,
   checkDeadline,
+  DEFAULT_ITERATION_LIMIT,
   run,
   runAsync,
 } from '../../common/interruptible.js';
@@ -109,6 +110,9 @@ import { computeBroadcastCell } from '../boxed-expression/broadcast-cell-widenin
 
 import {
   basicIndexedCollectionHandlers,
+  countWithPrefixWalk,
+  isFiniteWhenCounted,
+  isWalkableWhenCounted,
   readingTailOperands,
   broadcastOverIndexedCollections,
   canEnumerateFiniteSource,
@@ -176,11 +180,18 @@ import {
   failedWalkErrorSince,
   incompleteWalkCount,
   noteIncompleteWalk,
+  noteSkippedPrefixWalk,
   noteUndecidedElement,
+  currentPrefixWalkLimit,
+  skippedPrefixWalkCount,
   takeBackIncompleteWalks,
   unlessWalkMissedElements,
+  withPrefixWalks,
 } from '../boxed-expression/incomplete-walks.js';
-import { staticViewDiverges } from '../static-typing-view.js';
+import {
+  inStaticTypingView,
+  staticViewDiverges,
+} from '../static-typing-view.js';
 import {
   isFiniteCount,
   normalizeCount,
@@ -1166,8 +1177,8 @@ function sequenceSearchOperands(
   xs: Expression,
   needle: Expression
 ): [subject: Expression[], pattern: Expression[]] | undefined {
-  if (!isWalkableFiniteCollection(xs)) return undefined;
-  if (!isWalkableFiniteCollection(needle)) return undefined;
+  if (!isWalkableWhenCounted(xs)) return undefined;
+  if (!isWalkableWhenCounted(needle)) return undefined;
   // Both are listed with the bound of an eager operator (`eagerElements()`):
   // `StartsWith(Permutations(Range(1, 25)), [1])` listed the 25! elements of
   // the subject, and the process ran out of memory.
@@ -5706,6 +5717,14 @@ function countOfSource(xs: Expression): number | undefined {
   const count = xs.count;
   if (count !== undefined) return typeof count === 'bigint' ? undefined : count;
   return smallCount(eagerViewSource(xs));
+}
+
+/** `finitenessOfSource()`, or a count of the source that is a number: the test
+ * of a `count` handler that walks the whole source,
+ * `Filter(TakeWhile(Range(1, ∞), p), q)`. The count of a prefix is known only
+ * when the reader asked for its walk (`withPrefixWalks()`). */
+function sourceIsFiniteWhenCounted(xs: Expression): boolean {
+  return finitenessOfSource(xs) ?? isFiniteCount(xs.count);
 }
 
 /**
@@ -14026,7 +14045,7 @@ const reduceEvaluate = <R>(
     : isOrderIndependentReducer(fn)
       ? orderIndependentSource(source)
       : source;
-  if (!collection.isFiniteCollection) return undefined;
+  if (!isFiniteWhenCounted(collection)) return undefined;
   // A collection may report a finite count yet decline enumeration
   // (e.g. Linspace(a, 1, 3) with a symbolic endpoint: size 3, but the
   // elements have no numeric value, so its iterator returns undefined
@@ -15277,7 +15296,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // mutation makes observable. `count` alone already answers 0 for an
       // empty collection; emptiness is consulted only for a collection that
       // knows it is empty without knowing its size.
-      const n = xs.count;
+      const n = countWithPrefixWalk(xs);
       // An infinite collection has length `+oo`, whatever its kind: an
       // unbounded `Range`, a number set (`Integers`), `Repeat(5)`, an
       // interval — the answer `Count` gives (user decision 2026-09-27). A
@@ -17166,7 +17185,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // 1-arg cardinality form. An indeterminate count (e.g. a set-builder
       // over a symbolic domain) stays symbolic.
       if (what === undefined) {
-        const n = xs.count;
+        const n = countWithPrefixWalk(xs);
         if (n !== undefined) return engine.number(n);
         if (xs.isEmptyCollection) return engine.Zero;
         // A finite collection with no count (`FlatMap([1, 2, 3], x ↦ [x,
@@ -17207,6 +17226,10 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         if (
           isFunction(filtered, 'Filter') &&
           (filtered.isFiniteCollection === true ||
+            // A prefix whose end only a walk finds.
+            (filtered.op2.operator !== 'Error' &&
+              filtered.op1.isFiniteCollection === undefined &&
+              isFiniteWhenCounted(filtered.op1)) ||
             (filtered.op2.operator === 'Error' &&
               // In a type computation, the count stays unevaluated (the
               // `count` handler of `Filter`).
@@ -17266,7 +17289,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // symbolic, mirroring the 1-arg form.
       if (xs.isEmptyCollection) return engine.Zero;
       if (searchedValueStatus(what) === 'undecided') return undefined;
-      if (xs.isFiniteCollection !== true) return undefined;
+      if (!isFiniteWhenCounted(xs)) return undefined;
       // ...and only an enumerable one: `Take(xs, 2)` over a valueless `xs` is
       // finite yet has nothing to walk (see `isEnumerableSource`).
       if (!isEnumerableSource(xs)) return undefined;
@@ -18164,7 +18187,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // no finiteness of its own before it is evaluated, and the count of
         // `Filter(At(t, 1), p)` was unknown although the filter is finite
         // and its walk reads the evaluated source.
-        if (finitenessOfSource(expr.op1) !== true) return undefined;
+        if (!sourceIsFiniteWhenCounted(expr.op1)) return undefined;
         // Finiteness is not enumerability: `Take(xs, 2)` over a valueless `xs`
         // is finite (capped at 2) yet has nothing to walk, and the loop below
         // would report that empty walk as a count of 0. See `isEnumerableSource`.
@@ -18260,7 +18283,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // Handle negative indexes by materialising the filtered sequence
         if (index < 0) {
           // Need a definite end to count from the back
-          if (!isWalkableFiniteCollection(expr.op1)) return undefined;
+          if (!isWalkableWhenCounted(expr.op1)) return undefined;
 
           const data = Array.from(expr.each()); // already filtered
           const i = data.length + index + 1; // convert ‑N to 1‑based
@@ -18876,24 +18899,29 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       isLazy: (_expr) => true,
       callsCallbackOnRead: true,
       elementMemo: true,
-      // Length is unknown without enumeration. For a finite source we can count
-      // the taken prefix (bounded); an infinite source stays unknown.
+      // The count is known only after a walk of the taken prefix. The source
+      // need not be finite: the prefix of an infinite source ends at the
+      // first element that fails the predicate, `TakeWhile(Range(1, ∞), x ↦
+      // x^2 < 50)` has 7 elements (`takeWhilePrefixCount()`).
       count: (expr) => {
         if (!isFunction(expr)) return undefined;
-        // `finitenessOfSource`, as the `isFinite` handler above: a source
-        // that is an eager operator (`At(t, 1)` whose value is a list) has
-        // no finiteness of its own before it is evaluated, and the count of
-        // `Filter(At(t, 1), p)` was unknown although the filter is finite
-        // and its walk reads the evaluated source.
-        if (finitenessOfSource(expr.op1) !== true) return undefined;
         // Finiteness is not enumerability: `Take(xs, 2)` over a valueless `xs`
         // is finite (capped at 2) yet has nothing to walk, and the loop below
         // would report that empty walk as a count of 0. See `isEnumerableSource`.
         if (!isEnumerableSource(expr.op1)) return undefined;
-        return countByWalk(expr, expr.op1);
+        // `finitenessOfSource`, as the `isFinite` handler below: a source
+        // that is an eager operator (`At(t, 1)` whose value is a list) has
+        // no finiteness of its own before it is evaluated, and the count of
+        // `Filter(At(t, 1), p)` was unknown although the filter is finite
+        // and its walk reads the evaluated source.
+        if (finitenessOfSource(expr.op1) === true)
+          return countByWalk(expr, expr.op1);
+        return takeWhilePrefixCount(expr);
       },
       // True if the source is finite (the taken prefix is then finite too);
-      // for an infinite/unknown source we cannot know (it MAY be finite).
+      // for an infinite/unknown source we cannot know (it MAY be finite). The
+      // walk that finds out is in `count`: this answer stays quick. A reader
+      // that lists the elements reads the count (`isWalkableWhenCounted()`).
       isFinite: (expr) =>
         isFunction(expr) && finitenessOfSource(expr.op1) === true
           ? true
@@ -18918,9 +18946,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // `predicateErrorValue`), so the prefix holds that one `Error` element
         // and the result is not empty.
         if (predicateErrorValue(applied) !== undefined) return false;
-        // An undecided verdict (`isUndecidedVerdict`) does not decide whether
-        // the first element is in the prefix.
-        if (applied !== undefined && isUndecidedVerdict(applied))
+        // A result that is not a verdict does not decide whether the first
+        // element is in the prefix (`takeWhileCells()`).
+        if (applied !== undefined && selectionVerdict(applied) !== 'False')
           return undefined;
         return true;
       },
@@ -19036,7 +19064,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // no finiteness of its own before it is evaluated, and the count of
         // `Filter(At(t, 1), p)` was unknown although the filter is finite
         // and its walk reads the evaluated source.
-        if (finitenessOfSource(expr.op1) !== true) return undefined;
+        if (!sourceIsFiniteWhenCounted(expr.op1)) return undefined;
         // Finiteness is not enumerability: `Take(xs, 2)` over a valueless `xs`
         // is finite (capped at 2) yet has nothing to walk, and the loop below
         // would report that empty walk as a count of 0. See `isEnumerableSource`.
@@ -24547,7 +24575,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           ce.error(['out-of-range', 'a finite collection', xs.toString()]),
           [{ operator: 'RandomShuffle', index: 1 }]
         );
-      if (!isWalkableFiniteCollection(xs)) return undefined;
+      if (!isWalkableWhenCounted(xs)) return undefined;
       // A value with no positions (a `Set` held by a symbol declared
       // `unknown` or `collection<T>`, which the signature check admits before
       // the value is known) cannot be shuffled into a list. Refuse it with
@@ -24992,7 +25020,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // not cheaply decidable, so never `true` — see `canEnumerateFiniteSource`.
     canEnumerate: canEnumerateFiniteSource,
     evaluate: (ops, { engine: ce }) => {
-      if (!isWalkableFiniteCollection(ops[0])) return undefined;
+      if (!isWalkableWhenCounted(ops[0])) return undefined;
       const tallied = tally(ops[0]!);
       if (tallied === undefined) return undefined;
       const [values, counts] = tallied;
@@ -25025,7 +25053,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     evaluate: ([xs], { engine: ce }) => {
       // An infinite or unwalkable collection stays unevaluated, as for
       // `Tally`.
-      if (!isWalkableFiniteCollection(xs)) return undefined;
+      if (!isWalkableWhenCounted(xs)) return undefined;
       const walk = eagerElementWalk(xs);
       if (walk === undefined) return undefined;
       // A `Map` keeps the order of first occurrence; the keys of a plain
@@ -25093,7 +25121,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // not cheaply decidable, so never `true` — see `canEnumerateFiniteSource`.
     canEnumerate: canEnumerateFiniteSource,
     evaluate: (ops, { engine: ce }) => {
-      if (!isWalkableFiniteCollection(ops[0])) return undefined;
+      if (!isWalkableWhenCounted(ops[0])) return undefined;
       if (ops.length > 1) return uniqueUnderTest(ce, ops[0], ops[1]);
       const tallied = tally(ops[0]!);
       if (tallied === undefined) return undefined;
@@ -25216,7 +25244,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // no finiteness of its own before it is evaluated, and the count of
         // `Filter(At(t, 1), p)` was unknown although the filter is finite
         // and its walk reads the evaluated source.
-        if (finitenessOfSource(expr.op1) !== true) return undefined;
+        if (!sourceIsFiniteWhenCounted(expr.op1)) return undefined;
         // Finiteness is not enumerability: `Take(xs, 2)` over a valueless `xs`
         // is finite (capped at 2) yet has nothing to walk, and the loop below
         // would report that empty walk as a count of 0. See `isEnumerableSource`.
@@ -25547,8 +25575,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       const refused = unindexedCollectionOperandError(ce, 'Chunk', xs);
       if (refused) return refused;
       const k = toInteger(n);
-      if (!isWalkableFiniteCollection(xs) || k === null || k <= 0)
-        return undefined;
+      if (!isWalkableWhenCounted(xs) || k === null || k <= 0) return undefined;
       // One (possibly empty) group per requested chunk: the loop scales with
       // the VALUE of `k`, not with the source, so past the cap the chunking
       // stays symbolic.
@@ -25648,7 +25675,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // no finiteness of its own before it is evaluated, and the count of
         // `Filter(At(t, 1), p)` was unknown although the filter is finite
         // and its walk reads the evaluated source.
-        if (finitenessOfSource(expr.op1) !== true) return undefined;
+        if (!sourceIsFiniteWhenCounted(expr.op1)) return undefined;
         // Finiteness is not enumerability: `Take(xs, 2)` over a valueless `xs`
         // is finite (capped at 2) yet has nothing to walk, and the loop below
         // would report that empty walk as a count of 0. See `isEnumerableSource`.
@@ -26388,7 +26415,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             return undefined;
           elements.push(xs);
         } else {
-          if (!isWalkableFiniteCollection(xs)) return undefined;
+          if (!isWalkableWhenCounted(xs)) return undefined;
           // One `push` per element: spreading the whole array into one call
           // passes each element as an argument, and a collection of a few
           // hundred thousand elements exceeded the argument limit
@@ -26645,7 +26672,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (typeCouldBeCollection(xs.type.type)) return undefined;
           elements.push(xs);
         } else {
-          if (!isWalkableFiniteCollection(xs)) return undefined;
+          if (!isWalkableWhenCounted(xs)) return undefined;
           // One `push` per element, as in `ListFrom`: a spread of the whole
           // array exceeds the argument limit for a very large collection. A
           // collection whose count is a `bigint` stays unevaluated, as in
@@ -26715,7 +26742,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (typeCouldBeCollection(xs.type.type)) return undefined;
           elements.push(xs);
         } else {
-          if (!isWalkableFiniteCollection(xs)) return undefined;
+          if (!isWalkableWhenCounted(xs)) return undefined;
           // One `push` per element, as in `ListFrom`: a spread of the whole
           // array exceeds the argument limit for a very large collection. A
           // collection whose count is a `bigint` stays unevaluated, as in
@@ -26796,7 +26823,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
 
       // Stay inert on non-finite or unknown-length input: building the
       // dictionary requires walking every entry.
-      if (!isWalkableFiniteCollection(xs)) return undefined;
+      if (!isWalkableWhenCounted(xs)) return undefined;
 
       const entries: Expression[] = [];
       // A value of a declared record type (`Fig({…})`) gives its entries:
@@ -31495,8 +31522,10 @@ function takeWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
         // that every reader of the walk (the evaluation of the
         // `TakeWhile`, its count, its elements) stays unevaluated, as for
         // `Filter`. A stop would claim that the prefix ends here:
-        // `TakeWhile([6, 7], y ↦ y > z)` is not `[]`.
-        if (isUndecidedVerdict(pred)) noteIncompleteWalk();
+        // `TakeWhile([6, 7], y ↦ y > z)` is not `[]`. So does any other
+        // result that is not a verdict, such as a membership test that stays
+        // unevaluated.
+        if (selectionVerdict(pred) !== 'False') noteIncompleteWalk();
         return undefined;
       }
     } finally {
@@ -31504,6 +31533,66 @@ function takeWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
       if (route !== undefined) source.return?.(undefined);
     }
   })();
+}
+
+/**
+ * The count of the `TakeWhile` `expr` over a source that is not known to be
+ * finite (an infinite source, `Range(1, ∞)` or `Iterate(f, x)`), by a walk
+ * of the prefix: `TakeWhile(Range(1, ∞), x ↦ x^2 < 50)` has 7 elements.
+ *
+ * The walk is bounded. It ends after `ce.maxCollectionSize` elements of the
+ * prefix (`DEFAULT_ITERATION_LIMIT` when the engine has no such cap) and
+ * after `ce.iterationLimit` elements (1024 by default). On an engine with no
+ * iteration limit (an Epsil program), the walk runs in `_withBoundedWalk()`,
+ * so that a source that stops giving elements stops too:
+ * `TakeWhile(Filter(Range(1, ∞), x ↦ x < 5), y ↦ y < 10)` reads 4 elements,
+ * and its `Filter` then searches for a fifth one.
+ *
+ * The count is not known (`undefined`):
+ *
+ * - When the walk reaches a bound, or misses an element (an undecided
+ *   verdict, `takeWhileCells()`).
+ * - When the reader did not ask for the walk (`withPrefixWalks()`), or the
+ *   walk needs more elements than it allowed: a reader that needs a few
+ *   elements (`First`, `Take`) does not walk the prefix.
+ * - In a type computation (`inStaticTypingView()`): the walk applies the
+ *   predicate, and a type handler, which reads the finiteness of an operand,
+ *   must not evaluate. The facet memo keeps the answers of the view apart.
+ * - When the prefix gives its elements with an asynchronous walk
+ *   (`walksAsynchronously()`): the synchronous walk does not decide its
+ *   predicate, and the incomplete walk that it records would leave the
+ *   asynchronous reader of the prefix unevaluated
+ *   (`TakeWhile(Range(1, ∞), y ↦ AsyncOnly(y) < 10)` under
+ *   `evaluateAsync()`).
+ * - When the predicate cannot be applied: the iterator then gives no
+ *   element, which is not an empty prefix.
+ * - When the view is impure (a predicate with an effect or a random draw):
+ *   the memos do not keep the answer or the walk of an impure view, so each
+ *   read of its finiteness would walk again, up to the bound, and the walk
+ *   of the count and the walk of the elements would be two draws. A read
+ *   by position of a finite impure view walks it whole
+ *   (`impureCompleteWalk()`), so `First` would walk the prefix too.
+ *
+ * The walk is `expr.each()`, which fills the element memo of `expr` when it
+ * ends: the reader that asked for the count (`ListFrom`, `Sum`) then reads
+ * the elements from the memo, and the predicate runs once for each element.
+ */
+function takeWhilePrefixCount(
+  expr: Expression & FunctionInterface
+): number | undefined {
+  const ce = expr.engine;
+  if (inStaticTypingView(ce) || walksAsynchronously(expr)) return undefined;
+  if (!expr.isPure || !applicable(expr.op2)) return undefined;
+  const max = Number.isFinite(ce.maxCollectionSize)
+    ? ce.maxCollectionSize
+    : DEFAULT_ITERATION_LIMIT;
+  const limit = Math.min(max, currentPrefixWalkLimit());
+  const count =
+    limit > 0
+      ? ce._withBoundedWalk(() => countByWalk(expr, expr.op1, limit))
+      : undefined;
+  if (count === undefined && limit < max) noteSkippedPrefixWalk();
+  return count;
 }
 
 /**
@@ -31557,7 +31646,7 @@ function dropWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
           // known to be in the result. The walk ends, and records that it
           // missed an element (`noteIncompleteWalk()`), as the walk of
           // `TakeWhile` does.
-          if (pred !== undefined && isUndecidedVerdict(pred)) {
+          if (pred !== undefined && selectionVerdict(pred) !== 'False') {
             noteIncompleteWalk();
             return undefined;
           }
@@ -33413,7 +33502,7 @@ function* groupByWalk(
   ce: ComputeEngine,
   route: CallbackRoute = undefined
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
-  if (!isWalkableFiniteCollection(xs)) return undefined;
+  if (!isWalkableWhenCounted(xs)) return undefined;
   const f = applicable(fn);
   if (!f) return undefined;
 
@@ -33577,7 +33666,7 @@ function* partitionWalk(
 ): Generator<PromiseLike<unknown>, Expression | undefined, unknown> {
   const refused = unindexedCollectionOperandError(ce, 'Partition', xs);
   if (refused) return refused;
-  if (!isWalkableFiniteCollection(xs)) return undefined;
+  if (!isWalkableWhenCounted(xs)) return undefined;
 
   // A settled size that is a number but not an integer (`Partition(xs,
   // h(3))` with `h(3) = 1.5`) is the same type error `Chunk` answers
@@ -34081,7 +34170,7 @@ function* orderingWalk(
     );
   // Stay inert on non-finite or unknown-length input, aligning with Sort:
   // an empty List would falsely claim a complete ordering.
-  if (xs.isFiniteCollection !== true) return undefined;
+  if (!isFiniteWhenCounted(xs)) return undefined;
   // Same for a finite-but-unwalkable source (`Take(xs, 2)` over a valueless
   // `xs`), where the walk below finds no elements to order. This is a cheap
   // early decline: it answers before the sort walk reads any element.
@@ -34142,7 +34231,7 @@ function* sortWalk(
   // Eager collection results rebuild as `List`, never the source's head
   // (a `Range`/`Linspace` head would reinterpret the sorted elements as
   // lo/hi/step). Stay inert on non-finite or unknown-length input.
-  if (!isWalkableFiniteCollection(xs)) return undefined;
+  if (!isWalkableWhenCounted(xs)) return undefined;
   // The sort reads its source by position. A value that is not indexed (a
   // `Set` held by a symbol declared with the abstract type
   // `collection<T>`, which the signature admits) has no positions:
@@ -34315,7 +34404,7 @@ function* countIfWalk(
   if (!f) return ce.Zero;
   // Stay inert on non-finite or unknown-length input: a count requires
   // totality (walking every element).
-  if (xs.isFiniteCollection !== true) return undefined;
+  if (!isFiniteWhenCounted(xs)) return undefined;
   // Finiteness is not enumerability: `Take(xs, 2)` over a valueless `xs`
   // is finite (at most 2 elements) yet has no elements to walk, and the
   // loop below would count 0. See `isEnumerableSource`.
@@ -34371,7 +34460,7 @@ function* positionWalk(
   if (!f) return ce.function('List', []);
   // Stay inert on non-finite or unknown-length input: reporting positions
   // requires totality (walking every element).
-  if (xs.isFiniteCollection !== true) return undefined;
+  if (!isFiniteWhenCounted(xs)) return undefined;
   // Finiteness is not enumerability — see `CountIf`.
   if (!isEnumerableSource(xs)) return undefined;
   const indices: Expression[] = [];
@@ -34426,7 +34515,7 @@ function extremumWalk(
 ):
   | Generator<PromiseLike<unknown> | undefined, Expression | undefined, unknown>
   | undefined {
-  if (!isWalkableFiniteCollection(xs)) {
+  if (!isWalkableWhenCounted(xs)) {
     // These operators are `lazy`, so the generic second call of a handler
     // that declined over the listed `FlatMap` views among its operands
     // (`declinedOverListedFlatMaps()`, `boxed-function.ts`) does not apply
@@ -34490,7 +34579,7 @@ async function extremumAsync(
       ),
       options
     );
-  if (isWalkableFiniteCollection(xs)) return walkOver(xs);
+  if (isWalkableWhenCounted(xs)) return walkOver(xs);
   const pending = listedFlatMapViewAsync(
     xs,
     awaitedOperandOptions(options),
@@ -35107,15 +35196,20 @@ function* windowAtSteps(
  * True)` read its count and did not end. The walk then stops after
  * `ce.maxCollectionSize` elements, and the count is not known. A walk that
  * ends before that gives the count: `TakeWhile(Permutations(Range(1, 25)),
- * x ↦ False)` has the count 0. Over any other source the walk goes to its
- * end, as before.
+ * x ↦ False)` has the count 0. A `limit` stops the walk after that many
+ * elements too (the walk of a `TakeWhile` over an infinite source). Over any
+ * other source the walk goes to its end, as before.
  *
  * The count is not known either when the walk misses elements (see
  * `MeasuredWalk`): the iterator of `ChunkBy` stops at a run that is too long
  * to list, and a walk can meet an inner collection that it cannot walk.
  */
-function countByWalk(expr: Expression, source: Expression): number | undefined {
-  const limit =
+function countByWalk(
+  expr: Expression,
+  source: Expression,
+  limit?: number
+): number | undefined {
+  limit ??=
     typeof source.count === 'bigint' ? expr.engine.maxCollectionSize : Infinity;
   const walk = new MeasuredWalk(() => expr.each(), limit);
   let n = 0;
@@ -36134,7 +36228,11 @@ function takeCount(expr: Expression): number | undefined {
   // The window reads the count of the source itself: a second read walks
   // a source whose count a walk reads again.
   if (n < 0) return negativeCountWindow(xs, n, 'Take')?.length;
-  const count = viewSourceCount(xs);
+  // The count of the source is read with no walk of a prefix, also when the
+  // reader of this count asked for one (`withPrefixWalks()`):
+  // `Take(TakeWhile(Range(1, ∞), p), 2)` walks 2 elements, not the whole
+  // prefix of the `TakeWhile`.
+  const count = withPrefixWalks(0, () => viewSourceCount(xs));
   if (count === undefined) return walkedPrefixCount(xs, n);
   if (!Number.isFinite(n)) return Infinity;
   // A source count that is not a safe integer (a `bigint`) is larger than
@@ -36427,7 +36525,44 @@ function minCount(
 
 function zipCount(expr: Expression): number | bigint | undefined {
   if (!isFunction(expr)) return undefined;
-  return minCount(expr.ops.map((x) => x.count));
+  const counts: (number | bigint | undefined)[] = [];
+  const prefixes: number[] = [];
+  withPrefixWalks(0, () => {
+    for (const [i, x] of expr.ops.entries()) {
+      const skipped = skippedPrefixWalkCount();
+      counts.push(x.count);
+      if (counts[i] === undefined && skippedPrefixWalkCount() !== skipped)
+        prefixes.push(i);
+    }
+  });
+  if (prefixes.length === 0 || currentPrefixWalkLimit() === 0)
+    return minCount(counts);
+  // The reader asked for the walk of a prefix whose end is not known
+  // (`withPrefixWalks()`). The shortest other operand bounds that walk:
+  // `Zip(TakeWhile(Range(1, ∞), p), [5, 6])` reads 2 elements of the prefix.
+  const least = minCount(counts.filter((_, i) => !prefixes.includes(i)));
+  if (least === undefined) return undefined;
+  const bound =
+    prefixes.length < counts.length && isFiniteCount(least)
+      ? Number(least)
+      : Infinity;
+  // The walk goes no further than the reader allowed: a comparison with a list
+  // of 2 elements reads 2 of `Zip(TakeWhile(Range(1, ∞), p), Range(1, 1000))`.
+  const limit = Math.min(bound, currentPrefixWalkLimit());
+  for (const i of prefixes) {
+    const x = expr.ops[i];
+    if (bound === Infinity) {
+      counts[i] = x.count;
+      continue;
+    }
+    const n = expr.engine._withBoundedWalk(() => walkedPrefixCount(x, limit));
+    if (n === limit && limit < bound) {
+      noteSkippedPrefixWalk();
+      return undefined;
+    }
+    counts[i] = n;
+  }
+  return minCount(counts);
 }
 
 /**

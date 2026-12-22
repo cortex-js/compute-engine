@@ -73,7 +73,11 @@ import {
   checkAllocation,
   checkDeadline,
 } from '../common/interruptible.js';
-import { incompleteWalkCount } from './boxed-expression/incomplete-walks.js';
+import {
+  incompleteWalkCount,
+  skippedPrefixWalkCount,
+  withPrefixWalks,
+} from './boxed-expression/incomplete-walks.js';
 import { isTransitivelyPure } from './boxed-expression/transitive-purity.js';
 import {
   appliesAsyncOnlyOperator,
@@ -192,6 +196,10 @@ export function isFiniteIndexedCollection(col: Expression): boolean {
  * A collection that cannot be enumerated (`Linspace(a, 1, 3)`) has no
  * elements to compute, so its `isEmptyCollection` is read from its count.
  *
+ * The answer is `false` for a prefix whose end only a walk finds,
+ * `TakeWhile(Range(1, ∞), x ↦ x^2 < 50)`: a reader that needs every element
+ * accepts it with {@link isWalkableWhenCounted}.
+ *
  * This predicate is different from {@link isEnumerableSource}. This
  * predicate is cheap: it reads the `isFiniteCollection`,
  * `isEnumerableCollection` and, for a collection that cannot be enumerated,
@@ -208,6 +216,95 @@ export function isWalkableFiniteCollection(col: Expression): boolean {
   if (col.isFiniteCollection !== true) return false;
   if (col.isEnumerableCollection !== false) return true;
   return col.isEmptyCollection === true;
+}
+
+/**
+ * The count of `col`, with a walk of a prefix whose end only a walk finds:
+ * the count of `TakeWhile(Range(1, ∞), x ↦ x^2 < 50)` is 7, and `col.count`
+ * is `undefined`. The walk applies the predicate to every element of the
+ * prefix, up to a bound (`takeWhilePrefixCount()`, `library/collections.ts`),
+ * so use this function, {@link isFiniteWhenCounted} and
+ * {@link isWalkableWhenCounted} only in a reader that needs every element or
+ * the number of elements, and not while an expression is canonicalized. The
+ * facet memo keeps the count: a later read of `col.count` gives it.
+ */
+export function countWithPrefixWalk(
+  col: Expression
+): number | bigint | undefined {
+  return withPrefixWalks(Infinity, () => col.count);
+}
+
+/**
+ * The counts of two collections that are compared element by element, or
+ * `undefined` for a count that is not known. A prefix whose end only a walk
+ * finds ({@link countWithPrefixWalk}) is searched no further than the
+ * comparison needs: against a collection of `n` elements, at most `n + 1`
+ * elements of the prefix are read, and `n + 1` stands for the count of a
+ * longer prefix.
+ */
+export function countsForComparison(
+  a: Expression,
+  b: Expression
+): [number | bigint | undefined, number | bigint | undefined] {
+  const mark = skippedPrefixWalkCount();
+  const ca = a.count;
+  const aIsPrefix = ca === undefined && skippedPrefixWalkCount() !== mark;
+  const markB = skippedPrefixWalkCount();
+  const cb = b.count;
+  const bIsPrefix = cb === undefined && skippedPrefixWalkCount() !== markB;
+  if (aIsPrefix && bIsPrefix)
+    return a.isSame(b)
+      ? [undefined, undefined]
+      : [countWithPrefixWalk(a), countWithPrefixWalk(b)];
+  if (aIsPrefix && cb !== undefined) return [prefixCountAgainst(a, cb), cb];
+  if (bIsPrefix && ca !== undefined) return [ca, prefixCountAgainst(b, ca)];
+  return [ca, cb];
+}
+
+/** The count of the prefix `xs`, or `n + 1` when it has more than `n`
+ * elements ({@link countsForComparison}). */
+function prefixCountAgainst(
+  xs: Expression,
+  n: number | bigint
+): number | bigint | undefined {
+  if (typeof n === 'bigint' || !Number.isSafeInteger(n + 1))
+    return countWithPrefixWalk(xs);
+  const count = withPrefixWalks(Math.max(n, 1), () => xs.count);
+  if (count !== undefined || !xs.isIndexedCollection) return count;
+  try {
+    const next = xs.engine._withBoundedWalk(() => xs.at(n + 1));
+    return next === undefined ? undefined : n + 1;
+  } catch (e) {
+    if (
+      e instanceof CancellationError &&
+      e.cause === 'iteration-limit-exceeded'
+    )
+      return undefined;
+    throw e;
+  }
+}
+
+/** Whether `col` is known to be finite, by its `isFiniteCollection` or, when
+ * that is not known, by a count that is a number
+ * ({@link countWithPrefixWalk}). A collection whose elements cannot be read
+ * is not accepted by its count: a symbol declared `vector<2>` with no value
+ * has a count of 2. Nor is an impure collection: its count can be an
+ * evaluation apart from the walk of its elements. */
+export function isFiniteWhenCounted(col: Expression): boolean {
+  return (
+    col.isFiniteCollection ??
+    (col.isPure &&
+      col.isEnumerableCollection !== false &&
+      isFiniteCount(countWithPrefixWalk(col)))
+  );
+}
+
+/** {@link isWalkableFiniteCollection}, for a reader that needs every element:
+ * true also for a prefix whose end a walk finds
+ * ({@link countWithPrefixWalk}). */
+export function isWalkableWhenCounted(col: Expression): boolean {
+  if (col.isFiniteCollection === undefined) return isFiniteWhenCounted(col);
+  return isWalkableFiniteCollection(col);
 }
 
 /**
@@ -1976,6 +2073,11 @@ function lengthMismatch(
     if (!participates(op)) continue;
     const n = op.count;
     if (n === undefined || n < 0) continue;
+    // The count of a prefix whose end only a walk finds is known only when a
+    // reader asked for the walk (`countWithPrefixWalk()`), and the facet memo
+    // then keeps it. It takes no part in the check, so that the value of
+    // `t + [1, 2, 3]` is the same before and after `Length(t)`.
+    if (op.isFiniteCollection === undefined) continue;
     if (first === undefined) first = n;
     else if (n !== first)
       return ce.error('incompatible-dimensions', `${first} vs ${n}`);

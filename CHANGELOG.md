@@ -21,6 +21,27 @@
 
 ### Bug Fixes
 
+- **`takeWhile` on an infinite source gives its finite prefix** (CE-3792).
+  `listFrom(takeWhile(1..oo, x => x^2 < 50))` and
+  `length(takeWhile(iterate(x => 2x, 1), y => y < 100))` stayed unevaluated, and
+  `print(takeWhile(1..oo, x => x^2 < 50))` wrote `[1,2,3,4,5,...]`. They now give
+  `[1,2,3,4,5,6,7]`, `6` and `[1,2,3,4,5,6,7]`, and so do `sum`, `max`, `mean`,
+  `last`, `reverse`, `sort`, `unique`, `count`, `reduce`, `filter`, `==` and the
+  conversions (`setFrom`, `tupleFrom`). Other operations that need every element
+  (for example `norm`, `flatten`, `union`, `slice` and a search with no match)
+  still leave such a prefix unevaluated: apply `listFrom` to it first. A prefix that does not end
+  within `iterationLimit` elements (1024 by default; an Epsil program has no such
+  limit) and `maxCollectionSize` elements (10,000 by default) stays unevaluated,
+  and so does one whose predicate has an effect or a random draw. Elements that
+  grow quickly can make that search long: run it with a time limit. `first`,
+  `take`, `find`, an index and the printed form still read only the elements that
+  they need.
+
+- **`takeWhile` and `dropWhile` stay unevaluated when the predicate gives a
+  result that is not `True` or `False`**, such as a test that the engine leaves
+  unevaluated. The run ended there, as for `False`, and the result missed
+  elements.
+
 - **A union of more than 100 elements lists its elements in the canonical
   order**, as a smaller one does (CE-3975).
   `listFrom(union(setFrom(51..101), setFrom(1..50)))` gives `[1, 2, …, 101]`; it
