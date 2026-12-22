@@ -2,6 +2,16 @@
 
 ### Resolved Issues
 
+- **An Epsil function literal that calls a local function of a function body is
+  accepted where a pure function is expected** (CE-4003). With
+  `function ap(f: (real) -> real, x: real) -> real { f(x) }` and
+  `function outer() -> real { function g(x: real) -> real { x * x }; ap(d => g(d), 3) }`,
+  `epsil check` reported nothing, but `outer()` gave the error "expected
+  `(real) -> real`, got `(d: real) any -> real`". It now gives `9`. This also
+  applies to a local variable that holds a function literal
+  (`let g = (x: real) => x * x`). A literal that calls a local function with an
+  effect is still refused.
+
 - **`evaluateAsync()` merges the equal values of a function mapped over a set
   when the function has only an `evaluateAsync` handler** (CE-3907). With
   `slowF` such a function that returns `0`, `Count(Map(slowF, Set(1, 2)))` gave

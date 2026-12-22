@@ -9,10 +9,9 @@ import {
 import { isLiteralUnitOperand } from './operand-evaluation.js';
 import {
   activationOnLinks,
-  callFrameBodyOf,
-  functionValueTemplateOf,
   markValueFreeScope,
   scopeActivationTemplate,
+  writtenScopeOf,
 } from './ambient-chain.js';
 import {
   externalFactScope,
@@ -200,18 +199,13 @@ export function markRefusedDeclaration(def: BoxedDefinition): void {
   refusedDeclarations.add(def);
 }
 /**
- * Whether `scope` is `home`, or stands for it: a call frame of a function
- * body (`callFrameBodyOf`), an activation of a scoped node
- * (`scopeActivationTemplate`), or the body scope of a function value made
- * from the literal whose body scope is `home` (`functionValueTemplateOf`).
+ * Whether `scope` is `home`, or is a run-time copy of it: a call frame of a
+ * function body, an activation of a scoped node, or the body scope of a
+ * function value made from the literal whose body scope is `home`
+ * (`writtenScopeOf()`).
  */
 function scopeStandsFor(scope: Scope, home: Scope): boolean {
-  return (
-    scope === home ||
-    (callFrameBodyOf(scope) ??
-      scopeActivationTemplate(scope) ??
-      functionValueTemplateOf(scope)) === home
-  );
+  return scope === home || writtenScopeOf(scope) === home;
 }
 
 /**

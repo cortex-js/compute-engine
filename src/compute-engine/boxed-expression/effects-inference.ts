@@ -50,7 +50,7 @@ import { protocolEdges } from '../conformance-store.js';
 import { protocolMemberEffects } from './protocol-member-effects-hook.js';
 import { callableBindingInContext, readsActivationHalf } from './binders.js';
 import { unwrapBroadcastableParams } from './callback-broadcast-admission.js';
-import { scopeActivationTemplate } from './ambient-chain.js';
+import { writtenScopeOf } from './ambient-chain.js';
 import { reduceType, typesOverlap } from '../../common/type/reduce.js';
 import { parseType } from '../../common/type/parse.js';
 import {
@@ -5742,8 +5742,9 @@ function storedFunctionLiteral(
     !found.def.value._programVariable
   ) {
     // A node boxed in a run reads the local in the activation of the
-    // block: the text is the text of the block that it activates.
-    const block = scopeActivationTemplate(found.scope) ?? found.scope;
+    // block, or in the call frame when the block is the body of a function:
+    // the text is the text of the block that the run evaluates.
+    const block = writtenScopeOf(found.scope) ?? found.scope;
     const literal = blockLocalLiteral(name, block);
     return literal === undefined ? undefined : { literal, home: block };
   }

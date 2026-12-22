@@ -131,6 +131,19 @@ export function functionValueTemplateOf(scope: Scope): Scope | undefined {
   return valueBodyTemplates.get(scope);
 }
 
+/** The scope of the text that `scope` is a run-time copy of: the body scope
+ * that a call frame applies (`callFrameBodyOf()`), the scope that an
+ * activation activates (`scopeActivationTemplate()`), or the body scope of
+ * the literal that a function value was made from
+ * (`functionValueTemplateOf()`). `undefined` when `scope` is no such copy. */
+export function writtenScopeOf(scope: Scope): Scope | undefined {
+  return (
+    callFrameBodyOf(scope) ??
+    scopeActivationTemplate(scope) ??
+    functionValueTemplateOf(scope)
+  );
+}
+
 /** True when the chain of parents of `scope` holds an activation. */
 export function holdsActivation(scope: Scope | null | undefined): boolean {
   for (let s = scope; s != null; s = s.parent)
