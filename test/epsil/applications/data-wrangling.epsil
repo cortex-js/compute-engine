@@ -366,8 +366,6 @@ type alias Order = record{
   product: string,
   qty: integer,
   price: real?,
-  // workaround (CE-3716): a trailing comma after the last field is refused,
-  // with one "Unexpected symbol" error per field.
   email: string
 }
 

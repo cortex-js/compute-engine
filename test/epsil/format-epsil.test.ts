@@ -1180,6 +1180,56 @@ describe('formatEpsil: a type written on several lines', () => {
       'protocol P { function f(self: Self, x: real, y: real) -> real }\n',
     ],
     [
+      'a protocol member with an untyped `self` and its parameters on two lines',
+      'protocol P {\n  function f(self, x: real,\n    y: real) -> real\n}\n',
+      'protocol P { function f(self, x: real, y: real) -> real }\n',
+    ],
+    [
+      'a protocol member with a trailing comma',
+      'protocol P {\n  function f(\n    self,\n    x: real,\n  ) -> real\n}\n',
+      'protocol P { function f(self, x: real) -> real }\n',
+    ],
+    [
+      'a record type with a trailing comma (CE-3716)',
+      'type point = record{\n  x: real,\n  y: real,\n}\n',
+      'type point = record{x: real, y: real}\n',
+    ],
+    [
+      'an object type with a trailing comma and comments',
+      'type o = object{\n  x: real, // c\n  y: real, // d\n}\n',
+      'type o = object{\n  x: real, // c\n  y: real  // d\n}\n',
+    ],
+    [
+      'a function type with a trailing comma',
+      'let f: (\n  a: real,\n  b: real,\n) -> real = (a, b) => a\n',
+      'let f: (a: real, b: real) -> real = (a, b) => a\n',
+    ],
+    [
+      'a function type with one parameter and a trailing comma',
+      'type f = (\n  integer,\n) -> real\nlet g: (integer,) -> real = x => x\nfunction h(k: (integer,) -> real) -> (real,) -> real { k }\n',
+      'type f = (integer) -> real\nlet g: (integer) -> real = x => x\nfunction h(k: (integer) -> real) -> (real) -> real { k }\n',
+    ],
+    [
+      'a tuple type with a trailing comma',
+      'let t: tuple<real, tuple<real, real,>> = (1, (2, 3))\nfunction f(p: tuple<real, real,>) -> tuple<real, real,> { p }\n',
+      'let t: tuple<real, tuple<real, real>> = (1, (2, 3))\nfunction f(p: tuple<real, real>) -> tuple<real, real> { p }\n',
+    ],
+    [
+      'the trailing comma between two `>` stays',
+      'type t = tuple<real,\n  tuple<real, real,>,>\n',
+      'type t = tuple<real, tuple<real, real>,>\n',
+    ],
+    [
+      'the comma of a value that is a tuple of one element stays',
+      'let t: tuple<integer> = (1,)\nfunction f(x: tuple<integer> = (1,)) { x }\n',
+      'let t: tuple<integer> = (1,)\nfunction f(x: tuple<integer> = (1,)) { x }\n',
+    ],
+    [
+      'trailing commas in the arguments of a variant',
+      'type event = data(record{alpha: real,}, integer,) | empty\n',
+      'type event = data(record{alpha: real}, integer) | empty\n',
+    ],
+    [
       'a sum type with a variant on a line',
       'type shape = circle(r: real)\n  | square(s: real)\n',
       'type shape = circle(r: real) | square(s: real)\n',

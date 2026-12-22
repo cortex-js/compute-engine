@@ -490,3 +490,50 @@ ff(21)`
     expect(result.diagnostics).toContain('end-of-comment-expected');
   });
 });
+
+describe('A TRAILING COMMA IN A TYPE (CE-3716)', () => {
+  function run(source: string) {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    return { value: String(value), diagnostics };
+  }
+
+  test('after the last field of a record type on several lines', () => {
+    expect(
+      run(`type alias Row = record{
+  id: integer,
+  email: string,
+}
+let r: Row = {id: 1, email: "a@b.c"}
+r`)
+    ).toEqual({ value: '{"id" -> 1, "email" -> "a@b.c"}', diagnostics: [] });
+  });
+
+  test('after the last field of an object type, before a comment', () => {
+    expect(
+      run(`type Obj = object{
+  nn: string, // the name
+}
+Obj(nn: "xx").nn`)
+    ).toEqual({ value: '"xx"', diagnostics: [] });
+  });
+
+  test('after the last element of a tuple type on several lines', () => {
+    expect(
+      run(`type alias pair = tuple<
+  integer,
+  integer,
+>
+let pp: pair = (3, 4)
+pp`)
+    ).toEqual({ value: '(3, 4)', diagnostics: [] });
+  });
+
+  test('in a return type before the body, and in a function type', () => {
+    expect(
+      run(`function ff(g: (
+  integer,
+) -> integer) -> record{a: integer,} { {a: g(2)} }
+ff(x => x + 1).a`)
+    ).toEqual({ value: '3', diagnostics: [] });
+  });
+});

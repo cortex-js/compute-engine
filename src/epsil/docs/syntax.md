@@ -670,6 +670,19 @@ and diffs:
 [1, 2, 3,]    // same as [1, 2, 3]
 ```
 
+They are also allowed in a type: after the last field of a `record{…}` or an
+`object{…}`, the last element of a `tuple<…>`, the last argument of a generic
+type (`Pair<integer,>`), and the last parameter of a function type. The type
+`(integer, real,)` is `tuple<integer, real>`, but `(integer,)` is an error:
+write `tuple<integer>`.
+
+```epsil
+type alias Row = record{
+  id: integer,
+  email: string,
+}
+```
+
 A bare, top-level comma-separated sequence with no enclosing delimiter (for
 example `1, 2, 3` on its own) is **not** a sequence literal — it is a
 diagnostic. A sequence is written only as an explicit call, `Sequence(1, 2, 3)`.

@@ -46,6 +46,14 @@
   with a value or a declared type, and a constant such as `pi`, are still
   refused.
 
+- **A trailing comma is accepted in a record, object, tuple or function type**
+  (CE-3716) and in the arguments of a generic type, as in a dictionary literal:
+  `record{id: integer, email: string,}` is `record{id: integer, email: string}`,
+  also when the type is written on several lines. It was an error, followed by
+  one error for each field.
+  `epsil format` now also formats a protocol member whose first parameter is
+  `self` with no type when its parameters are on several lines.
+
 ### New Features
 
 - **Compile an isolated numerical Epsil script once and run it with different

@@ -619,7 +619,9 @@ describe('Broadcasting in callback signatures (CE-2842)', () => {
     (arg) => {
       const f = parseType('(broadcastable<real>) -> real');
       expect(isSubtype(f, parseType(`(${arg}) -> real`))).toBe(false);
-      expect(isSubtype(f, parseType(`(${arg}) -> real | tensor<real>`))).toBe(true);
+      expect(isSubtype(f, parseType(`(${arg}) -> real | tensor<real>`))).toBe(
+        true
+      );
     }
   );
 
@@ -897,16 +899,42 @@ describe('Negative Type Parser Tests', () => {
   });
 
   it('should throw an error for invalid tuple syntax', () => {
-    expect(() => parseType('tuple<integer, boolean, >'))
+    expect(() => parseType('tuple<integer, boolean, , >'))
       .toThrowErrorMatchingInlineSnapshot(`
-      "Failed to parse type \`tuple<integer, boolean, >\`: 
+      "Failed to parse type \`tuple<integer, boolean, , >\`: 
       Invalid type
-      |   tuple<integer, boolean, >
+      |   tuple<integer, boolean, , >
       |                           ^
       |
       |   Expected tuple element
       "
     `);
+  });
+
+  it.each([
+    ['tuple<integer, boolean, >', 'tuple<integer, boolean>'],
+    ['tuple<x: integer,>', 'tuple<x: integer>'],
+    ['record{a: integer, b: string?,}', 'record{a: integer, b: string?}'],
+    ['record{p: tuple<real, real,>,}', 'record{p: tuple<real, real>}'],
+    ['(integer, real,)', 'tuple<integer, real>'],
+    ['(x: integer, y: real = 2,) -> real', '(x: integer, y: real = 2) -> real'],
+    ['(integer*,) -> real', '(integer*) -> real'],
+  ])('should accept a trailing comma in %s (CE-3716)', (source, expected) => {
+    expect(typeToString(parseType(source))).toBe(expected);
+  });
+
+  it.each([
+    'tuple<,>',
+    'record{,}',
+    'record{a: integer,,}',
+    'record{a: integer,',
+    '(,) -> real',
+    '(integer,,) -> real',
+    // Not a spelling of `tuple<integer>`.
+    '(integer,)',
+    'list<integer,>',
+  ])('should refuse the comma in %s', (source) => {
+    expect(() => parseType(source)).toThrow('Invalid type');
   });
 
   it('should throw an error for invalid function signature with multiple variadic arguments', () => {
@@ -2897,20 +2925,20 @@ describe('Hexadecimal and binary number literals', () => {
     'vector<99999999999999999999>',
     'vector<1e300>',
     'matrix<integer^(2x99999999999999999999)>',
-  ])(
-    'refuses the length in %s',
-    (input) => {
-      expect(() => parseType(input)).toThrow('is not a length');
-    }
-  );
+  ])('refuses the length in %s', (input) => {
+    expect(() => parseType(input)).toThrow('is not a length');
+  });
 
   it('reads the length `-0` as `0`', () => {
     const t = parseType('vector<-0>');
-    expect(typeof t === 'object' && t.kind === 'list' && t.dimensions).toEqual(
-      [0]
-    );
+    expect(typeof t === 'object' && t.kind === 'list' && t.dimensions).toEqual([
+      0,
+    ]);
     expect(
-      Object.is(typeof t === 'object' && t.kind === 'list' && t.dimensions?.[0], 0)
+      Object.is(
+        typeof t === 'object' && t.kind === 'list' && t.dimensions?.[0],
+        0
+      )
     ).toBe(true);
   });
 

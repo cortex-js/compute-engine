@@ -26,9 +26,10 @@ function codeOf(fn: () => unknown): string {
   try {
     fn();
   } catch (e) {
-    const m = /(generic-alias-[a-z-]+|unsupported-variable-position|reserved-type-name|unsolvable-type-variable)/.exec(
-      e instanceof Error ? e.message : String(e)
-    );
+    const m =
+      /(generic-alias-[a-z-]+|unsupported-variable-position|reserved-type-name|unsolvable-type-variable)/.exec(
+        e instanceof Error ? e.message : String(e)
+      );
     return m ? m[1] : `<no code: ${e instanceof Error ? e.message : e}>`;
   }
   return '<no error>';
@@ -48,9 +49,7 @@ function engineWithAliases(): ComputeEngine {
 describe('GENERIC TYPE ALIASES — host route', () => {
   test('an applied reference expands into the substituted body', () => {
     const ce = engineWithAliases();
-    expect(ce.type('Pair<integer>').toString()).toBe(
-      'tuple<integer, integer>'
-    );
+    expect(ce.type('Pair<integer>').toString()).toBe('tuple<integer, integer>');
   });
 
   test('nested ground applications', () => {
@@ -109,9 +108,7 @@ describe('GENERIC TYPE ALIASES — host route', () => {
 describe('GENERIC TYPE ALIASES — bounds at ground use', () => {
   test('an argument inside the bound is accepted', () => {
     const ce = engineWithAliases();
-    expect(ce.type('Keyed<integer>').toString()).toBe(
-      'tuple<string, integer>'
-    );
+    expect(ce.type('Keyed<integer>').toString()).toBe('tuple<string, integer>');
   });
 
   test('an argument outside the bound names BOTH the argument and the bound', () => {
@@ -199,7 +196,10 @@ describe('GENERIC TYPE ALIASES — error matrix (host route)', () => {
 
   test('under- and over-arity', () => {
     const ce = new ComputeEngine();
-    ce.declareType('Two', 'tuple<T, U>', { alias: true, typeParams: ['T', 'U'] });
+    ce.declareType('Two', 'tuple<T, U>', {
+      alias: true,
+      typeParams: ['T', 'U'],
+    });
     expect(codeOf(() => ce.type('Two<integer>'))).toBe('generic-alias-arity');
     expect(codeOf(() => ce.type('Two<integer, string, boolean>'))).toBe(
       'generic-alias-arity'
@@ -324,7 +324,15 @@ describe('GENERIC TYPE ALIASES — error matrix (host route)', () => {
   test('a malformed applied reference is a type-grammar syntax error', () => {
     const ce = engineWithAliases();
     expect(() => ce.type('Pair<integer')).toThrow(/Expected `>`/);
-    expect(() => ce.type('Pair<integer,>')).toThrow();
+    expect(() => ce.type('Pair<integer,,>')).toThrow();
+    expect(() => ce.type('Pair<,>')).toThrow();
+  });
+
+  test('a trailing comma after the last type argument (CE-3716)', () => {
+    const ce = engineWithAliases();
+    expect(ce.type('Pair<integer,>').toString()).toBe(
+      'tuple<integer, integer>'
+    );
   });
 
   test('a non-ground bound', () => {
@@ -607,9 +615,7 @@ describe('GENERIC TYPE ALIASES — A8 snapshot / A5 generation', () => {
     ).toBe(true);
     ce.popScope();
     // After the pop, a newly parsed expression sees the outer body.
-    expect(ce.type('Pair<integer>').toString()).toBe(
-      'tuple<integer, integer>'
-    );
+    expect(ce.type('Pair<integer>').toString()).toBe('tuple<integer, integer>');
     expect(
       ce.box(['Tuple', 1, 2, 3]).type.matches(ce.type('Pair<integer>'))
     ).toBe(false);
@@ -697,25 +703,19 @@ describe('GENERIC TYPE ALIASES — box route (`DeclareType`) parity', () => {
   test('the operator Dictionary encoding declares a generic alias', () => {
     const ce = new ComputeEngine();
     expect(boxDeclare(ce, false).evaluate().toString()).toBe('"Nothing"');
-    expect(ce.type('Pair<integer>').toString()).toBe(
-      'tuple<integer, integer>'
-    );
+    expect(ce.type('Pair<integer>').toString()).toBe('tuple<integer, integer>');
   });
 
   test('the `{dict: …}` shorthand does too', () => {
     const ce = new ComputeEngine();
     expect(boxDeclare(ce, true).evaluate().toString()).toBe('"Nothing"');
-    expect(ce.type('Pair<integer>').toString()).toBe(
-      'tuple<integer, integer>'
-    );
+    expect(ce.type('Pair<integer>').toString()).toBe('tuple<integer, integer>');
   });
 
   test('registration happens at CANONICALIZATION, before evaluation', () => {
     const ce = new ComputeEngine();
     boxDeclare(ce, false); // boxing alone canonicalizes
-    expect(ce.type('Pair<integer>').toString()).toBe(
-      'tuple<integer, integer>'
-    );
+    expect(ce.type('Pair<integer>').toString()).toBe('tuple<integer, integer>');
   });
 
   test('errors are VALUES on this route, never throws', () => {
@@ -783,9 +783,7 @@ describe('GENERIC TYPE ALIASES — A4: SOURCE keeps the spelling, TYPE shows the
     // The declaration's `{str}` node holds the raw source text…
     expect(JSON.stringify(r.value.json)).not.toContain('Pair<integer>');
     // …and the TYPE is the expansion.
-    expect(ce.type('Pair<integer>').toString()).toBe(
-      'tuple<integer, integer>'
-    );
+    expect(ce.type('Pair<integer>').toString()).toBe('tuple<integer, integer>');
   });
 });
 
@@ -836,7 +834,9 @@ describe('GENERIC TYPE ALIASES — Epsil statement route', () => {
       'type alias Pair<T> = tuple<T, T>\nlet p: Pair<integer> = (1, "x")\np'
     );
     expect(r.diagnostics[0].code).toBe('incompatible-type');
-    expect(String(r.diagnostics[0].message[1])).toContain('tuple<integer, integer>');
+    expect(String(r.diagnostics[0].message[1])).toContain(
+      'tuple<integer, integer>'
+    );
   });
 
   test('a generic alias declared in a block is a hard error', () => {
@@ -944,9 +944,9 @@ describe('TYPE ALIASES — an alias with no fixed point is refused', () => {
       ce.declareType('q', 'integer & never', { alias: true })
     ).not.toThrow();
     expect(ce.type('integer & never').matches(ce.type('never'))).toBe(true);
-    expect(
-      ce.type('integer & never').matches(ce.type('integer & never'))
-    ).toBe(true);
+    expect(ce.type('integer & never').matches(ce.type('integer & never'))).toBe(
+      true
+    );
     expect(ce.type('integer').matches(ce.type('never'))).toBe(false);
   });
 
