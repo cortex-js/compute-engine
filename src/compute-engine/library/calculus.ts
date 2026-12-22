@@ -7942,7 +7942,8 @@ export function seriesDerivativeOfApply(
  * point- or list-valued function is differentiated component by component
  * through the vector form of the stencil (`centeredDiffHigherOrderVector`,
  * one evaluation per sample) and answers a point (`Tuple`) when the
- * literal's result type is a point, a `List` otherwise, a component that
+ * literal's result type is a point or an interpreted sample is one (a
+ * compiled sample does not say), a `List` otherwise, a component that
  * the stencil cannot compute being `NaN` in place — the value the compiled
  * route emits. `undefined` — the expression stays symbolic — when a scalar
  * stencil answers NaN, or when the function does not answer a vector of one
@@ -7965,7 +7966,10 @@ function stencilDerivativeAt(
 ): Expression | undefined {
   const result = functionResult(lit.type.type);
   const shape = derivativeValueShape(result);
-  const fn = numericApplier(ce, lit);
+  let isPoint = isPointElementType(result);
+  const fn = numericApplier(ce, lit, () => {
+    isPoint = true;
+  });
   const vector =
     shape === 'vector' || (shape === undefined && Array.isArray(fn(x)));
   if (!vector) {
@@ -7994,7 +7998,7 @@ function stencilDerivativeAt(
   const boxed = components.map((c) =>
     ce.number(ce._inexactNumericValue(c + 0))
   );
-  return ce.function(isPointElementType(result) ? 'Tuple' : 'List', boxed);
+  return ce.function(isPoint ? 'Tuple' : 'List', boxed);
 }
 
 /**
@@ -8049,11 +8053,13 @@ function holdsUnresolvedD(e: Expression): boolean {
  * A machine-number applier for a univariate function literal: the compiled
  * literal where JIT is available, the interpreted application otherwise. A
  * point- or list-valued function answers an array of its components, a
- * scalar one a number.
+ * scalar one a number. `onPoint` is called when an interpreted value is a
+ * point, which the array of its components does not show.
  */
 function numericApplier(
   ce: ComputeEngine,
-  lit: Expression
+  lit: Expression,
+  onPoint: () => void
 ): (x: number) => number | number[] {
   // The application is NUMERICIZED (`N()`), not merely evaluated: an exact
   // constant inside the value — `sin(1)` in `t ↦ [sin(1), t]` — would
@@ -8061,6 +8067,11 @@ function numericApplier(
   const interpreted = (x: number): number | number[] => {
     const value = ce.function('Apply', [lit, ce.number(x)]).N();
     if (isNumber(value)) return realPart(value);
+    // A point is not a collection.
+    if (isFunction(value, 'Tuple')) {
+      onPoint();
+      return value.ops.map((c) => (isNumber(c) ? realPart(c) : NaN));
+    }
     // `each` is absent on a collection whose elements cannot be enumerated.
     if (value.isCollection && typeof value.each === 'function')
       return [...value.each()].map((c) => (isNumber(c) ? realPart(c) : NaN));
@@ -9871,22 +9882,31 @@ volumes
         // name of an operator with no literal (`Sin`) is wrapped in a
         // one-parameter literal, as for `NIntegrate`. A symbol that holds a
         // value (`y := 5`) is not: it is the body of a constant function.
-        // An operator that is not pure (`Random`, `Print`) stays
-        // unevaluated: the stencil would run its effect at every sample. So
-        // does an operator that takes no number (`Length`): its compiled
+        // An operator of the library or of the host that is not pure
+        // (`Random`, `Print`) stays unevaluated: the stencil would run its
+        // effect at every sample. A function of the program is applied, with
+        // or without an effect, as its literal and `t ↦ f(t)` are. A function
+        // of several clauses has no single literal, and its effects are those
+        // of all its clauses, also of one that takes no number. An operator
+        // that takes no number (`Length`) stays unevaluated too: its compiled
         // call throws for a number argument.
         const body = numericalCallback(engine, input, 'ND');
         if (!body) return undefined;
         const lit = resolveDerivativeFunctionLiteral(body);
         if (lit !== undefined)
           return stencilDerivativeAt(engine, lit, xValue, 1);
-        if (
-          !isSymbol(body) ||
-          !isOperatorDef(engine.lookupDefinition(body.symbol))
-        )
+        const def = isSymbol(body)
+          ? engine.lookupDefinition(body.symbol)
+          : undefined;
+        if (!isOperatorDef(def))
           return stencilDerivativeAt(engine, body, xValue, 1);
         const wrapped = functionLiteralOfName(engine, body);
-        if (!isFunction(wrapped, 'Function') || wrapped.op1.isPure !== true)
+        if (!isFunction(wrapped, 'Function')) return undefined;
+        const { _isLambda, _isMultiClause } = def.operator as {
+          _isLambda?: boolean;
+          _isMultiClause?: boolean;
+        };
+        if (!_isLambda && !_isMultiClause && wrapped.op1.isPure !== true)
           return undefined;
         try {
           return stencilDerivativeAt(engine, wrapped, xValue, 1);

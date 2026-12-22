@@ -2,6 +2,13 @@
 
 ### Resolved Issues
 
+- **`ND` accepts the name of a function that has several clauses when one of
+  them has an effect** (CE-3894). With `function sq(x: number) { x * x }` and a
+  second clause of `sq` that writes a field of an object, `nd(sq, 3)` stayed
+  unevaluated and is now 6, as `nd(x => sq(x), 3)` is. The name of a `hold`
+  function with an effect is accepted too. Also, `ND` of a function of several
+  clauses that returns a point stayed unevaluated and is now a point.
+
 - **A record that holds `missing` can be compared with `nothing`** (CE-3918).
   With an optional group that took no part in the match,
   `m = stringMatch("12", regExp("(1)(x)?"))` holds `missing`, and `m == nothing`
