@@ -51,6 +51,8 @@ import {
 import { exactOrder } from '../boxed-expression/compare.js';
 import { failedCellError } from '../boxed-expression/error-value.js';
 import {
+  isFiniteWhenCounted,
+  isWalkableWhenCounted,
   MAX_SIZE_EAGER_COLLECTION,
   canEnumerateFiniteSource,
   groundEnumerationOperand,
@@ -244,7 +246,7 @@ function computeBinning(
   | { binEdges: number[]; counts: number[]; rejected?: undefined }
   | { rejected: { value: Expression; constraint: DataConstraint } }
   | undefined {
-  if (!isWalkableFiniteCollection(xs)) return undefined;
+  if (!isWalkableWhenCounted(xs)) return undefined;
 
   const elements = Array.from(xs.each()) as Expression[];
   if (!elements.every(isNumber)) return undefined;
@@ -1762,7 +1764,7 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
         'SlidingWindow("abcd", 2)  // Returns ["ab", "bc", "cd"]',
       ],
       evaluate: ([xs, winArg, stepArg], { engine: ce }) => {
-        if (!isWalkableFiniteCollection(xs)) return undefined;
+        if (!isWalkableWhenCounted(xs)) return undefined;
         // Small finite sources materialize eagerly (all existing semantics);
         // larger — or unknown-length — sources stay symbolic and are served
         // lazily by the `collection` handlers below (Tycho item 52).
@@ -2504,7 +2506,7 @@ function pointMean(
   if (k === undefined) return undefined;
   const columns: Expression[][] = Array.from({ length: k }, () => []);
   for (const op of ops) {
-    if (op.isFiniteCollection !== true) return null;
+    if (!isFiniteWhenCounted(op)) return null;
     let walked = 0;
     for (const v of op.each()) {
       walked += 1;
@@ -2630,14 +2632,14 @@ function collectData(
   let undecidable = false;
   for (const op of ops) {
     if (isString(op)) return dataConstraintError(ce, name, op, 'number');
-    if (op.isCollection && op.isFiniteCollection !== true) {
+    if (op.isCollection && !isFiniteWhenCounted(op)) {
       // A non-finite collection (a symbolic-length range) cannot be
       // flattened. It supplies no data, and it is not evidence of emptiness.
       inert = true;
       undecidable = true;
       continue;
     }
-    if (op.isFiniteCollection) {
+    if (op.isCollection) {
       let walked = 0;
       for (const v of op.each()) {
         walked += 1;
@@ -3135,7 +3137,7 @@ function hasUnwalkableDataCollection(ops: ReadonlyArray<Expression>): boolean {
     (op) =>
       op.isCollection &&
       op.isFiniteCollection !== false &&
-      !isWalkableFiniteCollection(op)
+      !isWalkableWhenCounted(op)
   );
 }
 
@@ -3182,7 +3184,7 @@ function extractPairs(
     isNumber(v) || (admitAbsent && isAbsentValue(v)) || isRealConstantDatum(v);
   if (ops.length === 1) {
     const arg = ops[0];
-    if (!isWalkableFiniteCollection(arg)) return null;
+    if (!isWalkableWhenCounted(arg)) return null;
     const xs: Expression[] = [];
     const ys: Expression[] = [];
     for (const el of arg.each()) {
@@ -3207,8 +3209,7 @@ function extractPairs(
   }
   if (ops.length === 2) {
     const [a, b] = ops;
-    if (!isWalkableFiniteCollection(a) || !isWalkableFiniteCollection(b))
-      return null;
+    if (!isWalkableWhenCounted(a) || !isWalkableWhenCounted(b)) return null;
     const xs = [...a.each()];
     const ys = [...b.each()];
     walked?.push(...xs, ...ys);

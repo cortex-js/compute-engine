@@ -285,3 +285,56 @@ export class MeasuredWalk<T> implements Iterable<T> {
     }
   }
 }
+
+/**
+ * The number of elements that the count of a `TakeWhile` over a source that is
+ * not known to be finite can read to find the end of its prefix
+ * (`takeWhilePrefixCount()`, `library/collections.ts`), and the number of
+ * counts that were not known because of it.
+ *
+ * It is 0 by default: the count is then not known. Most readers of a count
+ * read it to choose how to read a few elements, and must not apply the
+ * predicate to the whole prefix. A reader that needs every element, or the
+ * number of elements, reads the count in `withPrefixWalks()`
+ * (`countWithPrefixWalk()`, `collection-utils.ts`). The view whose count is
+ * read can be the `TakeWhile` itself or a view over it (`Map`, `Filter`).
+ *
+ * The limit is 0 while an expression is evaluated (`BoxedFunction.evaluate()`),
+ * so that the value of a callback does not depend on the reader of the view:
+ * a `Length(TakeWhile(…))` in a predicate asks for a walk of its own.
+ *
+ * An answer computed while a walk was skipped is weaker than the answer with
+ * the walk: the facet memo does not keep an `undefined`
+ * (`skippedPrefixWalkCount()`, read around the computation in
+ * `BoxedFunction._memoizedFacetHere()`).
+ */
+let prefixWalkLimit = 0;
+let skippedPrefixWalks = 0;
+
+/** Run `read` with walks of a prefix of at most `limit` elements to find a
+ * count (see above); with 0, no walk. */
+export function withPrefixWalks<T>(limit: number, read: () => T): T {
+  const saved = prefixWalkLimit;
+  prefixWalkLimit = limit;
+  try {
+    return read();
+  } finally {
+    prefixWalkLimit = saved;
+  }
+}
+
+/** The limit in effect (see above). A count that needs a longer walk calls
+ * `noteSkippedPrefixWalk()` and answers `undefined`. */
+export function currentPrefixWalkLimit(): number {
+  return prefixWalkLimit;
+}
+
+/** Record that a count was not computed because of the limit. */
+export function noteSkippedPrefixWalk(): void {
+  skippedPrefixWalks += 1;
+}
+
+/** The number of skipped walks so far, to read around a computation. */
+export function skippedPrefixWalkCount(): number {
+  return skippedPrefixWalks;
+}

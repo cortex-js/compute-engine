@@ -212,6 +212,7 @@ import {
 } from './definition-guards.js';
 import { tagConstructorEpoch } from './tag-constructor-epoch.js';
 import {
+  isFiniteWhenCounted,
   MAX_SIZE_EAGER_COLLECTION,
   broadcastLengthMismatch,
   zipLengthMismatch,
@@ -287,11 +288,18 @@ import {
   failedWalkErrorSince,
   incompleteWalkCount,
   noteIncompleteWalk,
+  currentPrefixWalkLimit,
+  skippedPrefixWalkCount,
   takeBackIncompleteWalks,
   walksRecordedSince,
   unlessWalkMissedElements,
+  withPrefixWalks,
 } from './incomplete-walks.js';
-import { normalizeCount, smallCount } from './collection-count.js';
+import {
+  isFiniteCount,
+  normalizeCount,
+  smallCount,
+} from './collection-count.js';
 import { isRelationalOperator } from '../latex-syntax/utils.js';
 import {
   _BoxedOperatorDefinition,
@@ -5974,6 +5982,11 @@ export class BoxedFunction
     if (this._declinedByHandler) return this;
     // Written-out data is its own value too: see `_isValueData()`.
     if (this._isValueData(options)) return this;
+    // The walk of a prefix that a reader asked for (`withPrefixWalks()`) is
+    // for the count that it reads, not for the counts that a callback reads
+    // while it runs: a value does not depend on its reader.
+    if (currentPrefixWalkLimit() > 0)
+      return withPrefixWalks(0, () => this.evaluate(options));
     // An operation runs in an operation environment of its own (rule 8 of
     // `docs/plans/2026-11-09-binding-units-slice-1-spec.md`, see
     // `ce._opensOperation()`).
@@ -8515,6 +8528,7 @@ export class BoxedFunction
     }
 
     const guard = beginStoreGuard();
+    const skipped = skippedPrefixWalkCount();
     _facetComputeCount += 1;
     // A facet answer is a number or a boolean, so it can never CONTAIN an
     // object; it can perfectly well be DERIVED from one's fields, though
@@ -8538,6 +8552,12 @@ export class BoxedFunction
       if (CACHE_STATS) recordCache('collectionFacet', 'declineCycle');
       return undefined as T;
     }
+    // A computation that skipped the walk of a prefix (`withPrefixWalks()`,
+    // `incomplete-walks.ts`) gives `undefined` where the walk finds a count.
+    // It is not stored, so that a reader that asks for the walk gets it. An
+    // answer that is known is stored: the skipped walk had no effect on it.
+    if (value === undefined && skippedPrefixWalkCount() !== skipped)
+      return value;
     // The settled-only gate (`store-guard.ts`). The counts that matter most
     // here: a symbol-binding cycle edge (which every `BoxedSymbol` facet
     // delegation routes through); a re-entrant lazy-collection evaluate; a
@@ -9642,8 +9662,9 @@ export class BoxedFunction
     if (index < 0) {
       // A negative index only makes sense for a finite collection with a known
       // count. Infinite or unknown-count sources stay undefined (no
-      // materialization, no hang).
-      if (this.isFiniteCollection !== true) return undefined;
+      // materialization, no hang). The count of a `TakeWhile` over an
+      // infinite source is known after a bounded walk.
+      if (!isFiniteWhenCounted(this)) return undefined;
       // A count that is not a safe integer (a `bigint`) cannot be used as a
       // `number` index. The position from the end is then a `bigint` too,
       // and only an `atBigint` handler can take it (`Last` of
@@ -29283,6 +29304,17 @@ function* materializationSteps(
   }
 }
 
+/** The number of elements that a materialization with this option can show:
+ * every element, or the head and the tail of a preview. */
+function prefixWalkLimitOf(
+  option: NonNullable<EvaluateOptions['materialization']>
+): number {
+  if (option === true) return Infinity;
+  if (typeof option === 'number') return option;
+  const [head, tail] = option === false ? DISPLAY_MATERIALIZATION : option;
+  return head + tail;
+}
+
 /** Direct reads use the collection handlers. A preflight reads both facets
  * from the completed walk. Async predicates need the walk to await their
  * callbacks even for a preview. */
@@ -29315,6 +29347,21 @@ function* materializationLoop(
   const isEmpty = () =>
     facets === 'direct' ? expr.isEmptyCollection : walk.emptiness();
   const countOf = () => (facets === 'direct' ? expr.count : walkedCount);
+  const option = options?.materialization ?? false;
+  // The end of a prefix of an infinite source (`TakeWhile`) is found by its
+  // count, with a walk (`withPrefixWalks()`). For a preview, the walk stops
+  // after the number of elements that the preview can show: a longer prefix
+  // shows its first elements, and its other elements are not computed. The
+  // facet memo keeps the count, for the reads of `countOf()` below.
+  let prefixCount: number | bigint | undefined;
+  if (facets === 'direct' && expr.isFiniteCollection === undefined) {
+    const walks = incompleteWalkCount();
+    prefixCount = withPrefixWalks(prefixWalkLimitOf(option), countOf);
+    // A walk that did not find the end gives no count, and the elements are
+    // read below: the caller (`Print`) keeps its result.
+    if (failedWalkErrorSince(walks) === undefined)
+      takeBackIncompleteWalks(walks);
+  }
   if (
     isEmpty() === undefined &&
     !(yield* walk.decidesEmptiness(facets === 'async'))
@@ -29332,8 +29379,6 @@ function* materializationLoop(
   // is provably EMPTY is exempt: `Zip([], v)` cannot be walked either, but
   // its literal is `[]` whatever `v` turns out to hold.
   if (isEmpty() !== true && expr.isEnumerableCollection === false) return expr;
-
-  const option = options?.materialization ?? false;
 
   // Static-type indexed-ness, with a value-aware fallback: a lazy wrapper
   // over a declared-`unknown` symbol holding an indexed collection (e.g. a
@@ -29367,7 +29412,9 @@ function* materializationLoop(
       def.collection?.at !== undefined &&
       expr.nops > 0 &&
       expr.op1.isIndexedCollection === true);
-  const isFinite = expr.isFiniteCollection;
+  const isFinite =
+    expr.isFiniteCollection ??
+    (isIndexed && isFiniteCount(prefixCount) ? true : undefined);
 
   // The count that the facet of a view such as `Filter` gives by walking
   // the view, on the buffered walk: `undefined` past `iterationLimit`

@@ -1036,13 +1036,9 @@ check(
   ],
   [true, false, true, true],
 )
-// workaround (CE-3792): `takeWhile` on an infinite source stays unevaluated
-// (`listFrom(takeWhile(1..oo, x => x^2 < 50))` is returned as written, and
-// `takeWhile(1..oo, …)` prints the first elements of the whole source), so
-// each source below is cut to a finite prefix with `take` first.
 check(
   "primes below 50 from the set of primes",
-  listFrom(takeWhile(take(filter(1..oo, p => p in primes), 100), p => p < 50)),
+  listFrom(takeWhile(filter(1..oo, p => p in primes), p => p < 50)),
   [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47],
 )
 
@@ -1050,7 +1046,7 @@ check(
 let triangular = [k * (k + 1) / 2 for k in 1..oo]
 check(
   "triangular < 100",
-  listFrom(takeWhile(take(triangular, 100), t => t < 100)),
+  listFrom(takeWhile(triangular, t => t < 100)),
   [1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 66, 78, 91],
 )
 check(
@@ -1070,10 +1066,8 @@ collatzStep(x: integer) = x / 2 if x % 2 == 0 else 3 * x + 1
 // `iterate(f, x)` starts at f(x), so the steps are one more than the
 // elements before the first 1.
 stoppingTime(1) = 0
-// workaround (CE-3792): the trajectory is cut to 1000 steps before
-// `takeWhile`.
 stoppingTime(x: integer) =
-  1 + length(takeWhile(take(iterate(collatzStep, x), 1000), y => y != 1))
+  1 + length(takeWhile(iterate(collatzStep, x), y => y != 1))
 // OEIS A006577: 0, 1, 7, 2, 5, 8, 16, 3, 19, 6, 14, 9, 9, 17, 17, 4, 12, 20, 20, 7.
 check("Collatz stopping times 1..20", map(stoppingTime, 1..20), [
   0, 1, 7, 2, 5, 8, 16, 3, 19, 6, 14, 9, 9, 17, 17, 4, 12, 20, 20, 7,

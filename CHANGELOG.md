@@ -39,6 +39,27 @@
 
 ### Bug Fixes
 
+- **`takeWhile` on an infinite source gives its finite prefix** (CE-3792).
+  `listFrom(takeWhile(1..oo, x => x^2 < 50))` and
+  `length(takeWhile(iterate(x => 2x, 1), y => y < 100))` stayed unevaluated, and
+  `print(takeWhile(1..oo, x => x^2 < 50))` wrote `[1,2,3,4,5,...]`. They now give
+  `[1,2,3,4,5,6,7]`, `6` and `[1,2,3,4,5,6,7]`, and so do `sum`, `max`, `mean`,
+  `last`, `reverse`, `sort`, `unique`, `count`, `reduce`, `filter`, `==` and the
+  conversions (`setFrom`, `tupleFrom`). Other operations that need every element
+  (for example `norm`, `flatten`, `union`, `slice` and a search with no match)
+  still leave such a prefix unevaluated: apply `listFrom` to it first. A prefix that does not end
+  within `iterationLimit` elements (1024 by default; an Epsil program has no such
+  limit) and `maxCollectionSize` elements (10,000 by default) stays unevaluated,
+  and so does one whose predicate has an effect or a random draw. Elements that
+  grow quickly can make that search long: run it with a time limit. `first`,
+  `take`, `find`, an index and the printed form still read only the elements that
+  they need.
+
+- **`takeWhile` and `dropWhile` stay unevaluated when the predicate gives a
+  result that is not `True` or `False`**, such as a test that the engine leaves
+  unevaluated. The run ended there, as for `False`, and the result missed
+  elements.
+
 - **A union of more than 100 elements lists its elements in the canonical
   order**, as a smaller one does (CE-3975).
   `listFrom(union(setFrom(51..101), setFrom(1..50)))` gives `[1, 2, …, 101]`; it
@@ -60,13 +81,9 @@
   `[2x^2, 2sin(y), 6]`, as `[tail(u)]` written in the call does; it gave
   `[6sin(y)x^2]`. The same holds for the other operations that read a list
   without evaluating it, for a set, and for `Sum` and `ForAll` with an index
-  over the list.
-
-- **The same holds when the type of the call is not known** (CE-4023), as for a
-  function read from a list or a record: with `fs = [ops]`,
-  `map(w => w * 2, [fs[1](u)])` gives `[2x^2, 2sin(y), 6]`. A list literal with
-  such a call is evaluated whole before it is read, so a read of its first
-  element runs all its calls.
+  over the list. A call with no known type, such as a function read from a list
+  or a record (`[fs[1](u)]`), is read the same way (CE-4023): each element of
+  such a list is evaluated, also when the read needs only the first one.
 
 - **A polynomial operator reads a computed name as a variable** (CE-3978).
   `[polynomialDegree(symbol("x{i}")^3, x1) for i in 1..2]` gives `[3, 0]`; it

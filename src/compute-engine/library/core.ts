@@ -521,6 +521,7 @@ import {
   zipBroadcast,
   countBeforeListing,
   isWalkableFiniteCollection,
+  isWalkableWhenCounted,
   listElementType,
   mayCarryDimensions,
   shapedBroadcastResultType,
@@ -14772,7 +14773,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           !isCharacter(ops[0]) &&
           ops[0].isCollection
         ) {
-          if (!isWalkableFiniteCollection(ops[0])) return undefined;
+          if (!isWalkableWhenCounted(ops[0])) return undefined;
           return engine.string(
             [...ops[0].each()]
               .map((x) => settledTypeText(x) ?? valueText(x))
@@ -14860,8 +14861,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return engine.typeError(TEXT_LIST_TYPE, xs.type, xs);
         // A lazy list (e.g. a `Map` result) is materialized via `.each()`; a
         // non-finite one stays symbolic.
-        if (!xs.isCollection || !isWalkableFiniteCollection(xs))
-          return undefined;
+        if (!xs.isCollection || !isWalkableWhenCounted(xs)) return undefined;
         const parts: string[] = [];
         for (const op of xs.each()) {
           // An absent element is an error that names it — see

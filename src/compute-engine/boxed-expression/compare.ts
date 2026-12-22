@@ -55,6 +55,7 @@ import {
 import { boundVariableBindings, sameBindingDef } from './binders.js';
 import { isTensorValue } from './tensor-view.js';
 import {
+  countsForComparison,
   isTupleOrTupleUnionShapedType,
   tupleComponents,
 } from '../collection-utils.js';
@@ -1407,8 +1408,9 @@ function eqImpl(
       // `{1}` when `x` is 1).
       if (isSetLiteral(a) && isSetLiteral(b))
         return eqSetLiterals(a, b, prover, withinTolerance);
-      const ca = a.count;
-      const cb = b.count;
+      // The end of a prefix is searched (`TakeWhile(Range(1, ∞), x ↦ x < 4)`
+      // has 3 elements).
+      const [ca, cb] = countsForComparison(a, b);
       if (ca === undefined || cb === undefined) return undefined;
       if (ca !== cb) return false;
       if (!Number.isFinite(ca)) return undefined;
