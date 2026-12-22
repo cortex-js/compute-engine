@@ -7,8 +7,8 @@ import { protocolEdges } from '../compute-engine/conformance-store.js';
 import { lookupRecord } from '../compute-engine/scoped-registry.js';
 import { planRationalTests } from './machine-rationals.js';
 import { planFormulas } from './machine-formulas.js';
-import { mathHeads, scalarArities } from './machine-math.js';
-import { tensors } from './machine-tensors.js';
+import { mathHeads } from './machine-math.js';
+import { planServices } from './machine-services.js';
 import type { Expression } from '../compute-engine.js';
 import {
   isDictionary,
@@ -52,118 +52,6 @@ function predicate(type: string, site: Node) {
       'Cannot distinguish this type at machine precision.'
     );
   return { name, negate: type.startsWith('!') };
-}
-
-// Epsil accepts overloads that the standalone runtime cannot implement.
-// Describe the target here, including defaults and variadic families.
-const signatures = new Map<string, readonly [number, number]>();
-function accepts(min: number, max: number, names: string) {
-  for (const name of names.trim().split(/\s+/))
-    signatures.set(name, [min, max]);
-}
-accepts(
-  1,
-  1,
-  `ListFrom Length IsEmpty Rest Most Reverse Utf8 UnicodeScalars Characters
-  ToUpperCase ToLowerCase Tally IdentityMatrix Eigenvalues GraphemeClusters
-  BitCount BitLength NthPrime ChiSquareDistribution _ScalarIndex DictionaryFrom
-  Keys Values AssertPresent RuntimeError IsError Timing QuantityMagnitude
-  Shape Trace Det Determinant Inverse ConjugateTranspose Re Simplify Conjugate Real Sinc Zeros IsTrue IsMissing Not Counts SetFrom
-  PowerSet BellNumber Subfactorial Boole IsSatisfiable IsTautology TruthTable
-  Tail PrimeImplicants PrimeImplicates MinimalDNF MinimalCNF ToCNF ToDNF Sum
-  Product Transpose Norm PopulationVariance ArgMax RandomShuffle`
-);
-accepts(
-  2,
-  2,
-  `ND Swap Take Drop DeleteAt Repeat IndexWhere Find MinBy
-  DropWhile StartsWith StringCompare IsMatch StringMatch StringMatchAll
-  StringRepeat DecimalString RowReduce Kernel BitShiftLeft BitShiftRight
-  BitGet ModularInverse NotElement BinCounts CDF GroupBy CountIf Contains
-  ContainsSequence UnitConvert Element BesselI Equal NotEqual Less Greater
-  LessEqual GreaterEqual IndexOf Intersection SetMinus Complement
-  SymmetricDifference SubsetEqual Subset Combinations KroneckerDelta Implies
-  Equivalent MatrixMultiply Dot Cross LinearSolve RandomChoice`
-);
-accepts(
-  1,
-  1,
-  'CaseFold CharacterFrom Dedup Differences InterquartileRange Kurtosis Median Quartiles Second Skewness'
-);
-accepts(
-  2,
-  2,
-  'Append Chunk ChunkBy EndsWith FlatMap Histogram MaxBy TakeWhile'
-);
-accepts(1, 2, 'TrimStart TrimEnd Correlation');
-accepts(1, 2, 'N Covariance');
-accepts(1, Infinity, 'Variance StandardDeviation Mode');
-accepts(2, 2, 'LinearRegression LegendreP');
-accepts(3, 3, 'PolynomialFit NIntegrate Insert');
-accepts(2, 3, 'SlidingWindow Tabulate');
-accepts(3, 3, '_IndexSpan Fold BitRotateLeft BitRotateRight');
-accepts(0, 1, 'Random');
-accepts(
-  1,
-  1,
-  `ErfInv StudentTDistribution ExponentialDistribution
-  GeometricDistribution PoissonDistribution`
-);
-accepts(
-  2,
-  2,
-  `PDF Quantile RandomSample GammaRegularized NormalDistribution
-  UniformDistribution BetaDistribution GammaDistribution FRatioDistribution
-  BinomialDistribution NegativeBinomialDistribution`
-);
-accepts(3, 3, 'HypergeometricDistribution BetaRegularized');
-accepts(
-  1,
-  2,
-  `Filter ArrayFrom First Last Ordering All Any ArgMin RotateLeft Sort
-  StringSplit Trim NumberFrom Unique MatrixRank Permutations Flatten DigitsFrom
-  StringJoin RegExp StringFrom ZeroMatrix FromDigits Count`
-);
-accepts(1, 3, 'IntegerString IntegerDigits Range');
-accepts(2, 3, 'Slice Partition PadStart PadEnd Reduce Scan');
-accepts(3, 4, 'StringReplace');
-accepts(0, Infinity, 'Tuple Join String Set Union Xor Nand Nor Max Min');
-accepts(
-  1,
-  Infinity,
-  'By Map Zip BitXor BitOr BitAnd Mean CartesianProduct ErrorCode Symbol'
-);
-accepts(1, 1, 'Fract Color AsHsl AsHsv AsRgb AsOklch AsOklab GamutMap');
-accepts(1, 2, 'ColorToString');
-accepts(1, 3, 'ContrastingColor');
-accepts(
-  2,
-  2,
-  'Distance Hypot Reshape Mandelbrot ColorFromColorspace ColorToColorspace ColorUpdate ColorDelta ColorContrast Colormap'
-);
-accepts(2, 3, 'ColorMix');
-accepts(3, 3, 'Smoothstep Clamp Linspace Julia ColorMatches');
-accepts(3, 4, 'Rgb Rgb255 Hsv Hsl Oklch Oklab');
-accepts(2, Infinity, 'At Fill');
-accepts(3, Infinity, 'ReplaceAt');
-
-function verifySignature(node: Node, name: string, arity: number | 'dynamic') {
-  if (mathHeads.has(name)) {
-    if (arity !== 'dynamic' && scalarArities(name).includes(arity)) return;
-  } else {
-    const bounds = signatures.get(name);
-    if (
-      bounds &&
-      (arity === 'dynamic'
-        ? bounds[0] === 0 && bounds[1] === Infinity
-        : arity >= bounds[0] && arity <= bounds[1])
-    )
-      return;
-  }
-  throw new UnsupportedProgram(
-    node,
-    'Unsupported machine signature for ' + name + '.'
-  );
 }
 
 export const relations = new Map([
@@ -599,19 +487,6 @@ export function verifyMachinePlan(
   const parents = new Map<Node, Node>();
   const references = new Map<Node, number>();
   const captures = new Map<Node, Set<number>>();
-  const required = new Set<string>();
-  const tensorOps = new Set<string>();
-  const services = new Map<string, { index: number; first: Node }>();
-  const calls = new Map<
-    Node,
-    {
-      name: string;
-      signature:
-        NonNullable<Expression['operatorDefinition']>['signature'] | undefined;
-      arity: number | 'dynamic';
-      failure: 'value-or-throw' | 'throw';
-    }
-  >();
   const logs: [number, number][] = [];
   const logSites = new Map<Node, number>();
   const uses: [Node, number][] = [];
@@ -679,7 +554,7 @@ export function verifyMachinePlan(
   }
   const conformanceTests = new Map<Node, boolean>();
   const getters = new Map<Node, string>();
-  const standard = new Map<Node, number>();
+  const standard = new Map<Node, string>();
   for (const cases of methods.values()) {
     if (['number', 'real', 'integer'].filter((t) => cases.has(t)).length > 1)
       fail(tree, 'Ambiguous numeric receivers.');
@@ -745,7 +620,7 @@ export function verifyMachinePlan(
         operands(module).length === 1 &&
         !args.some((a) => operator(a) === 'Spread')
       )
-        standard.set(n, service(n, name, args.length));
+        standard.set(n, name);
     }
     if (head === 'ReplaceAll') replacements.push(n);
     if (head === 'MatchesType') {
@@ -1300,97 +1175,6 @@ export function verifyMachinePlan(
     return args.some((x) => operator(x) === 'Spread') ? 'dynamic' : args.length;
   }
 
-  // Static services take machine values and return a machine value
-  // (including an Error for RuntimeError or NumberFrom). The checker
-  // has validated source calls. First-class references retain their
-  // callable signature. A throw propagates out of the invocation.
-  function service(node: Node, name: string, arity = callArity(node)) {
-    if (name === 'ND' && !derivatives.has(node)) fail(node);
-    if (name === 'NIntegrate') {
-      // Adaptive sampling may revisit any point. Only accept closed
-      // arithmetic and distribution services, with no user calls or writes.
-      const fn = operands(node)[0];
-      if (!fn || operator(fn) !== 'Function' || operands(fn).length !== 2)
-        fail(node, 'Expected a literal integrand.');
-      const [body, param] = operands(fn);
-      const binder = references.get(param);
-      const real = (x: Node): boolean => {
-        const op = operator(x);
-        if (!op)
-          return (
-            machineValue(x) !== null ||
-            (binder !== undefined && references.get(x) === binder)
-          );
-        if (key(x, op) !== op) return false;
-        const args = operands(x);
-        if (op === 'PDF' || op === 'CDF') {
-          const [law, point] = args;
-          const head = operator(law);
-          return (
-            args.length === 2 &&
-            real(point) &&
-            (!!symbol(law) ||
-              (head.endsWith('Distribution') &&
-                key(law, head) === head &&
-                operands(law).every(real)))
-          );
-        }
-        return (
-          [
-            'Add',
-            'Subtract',
-            'Multiply',
-            'Negate',
-            'Divide',
-            'Exp',
-            'Sin',
-            'Cos',
-          ].includes(op) && args.every(real)
-        );
-      };
-      if (!real(body)) fail(node, 'Expected a pure real integrand.');
-    }
-    let slot = services.get(name);
-    if (!slot) {
-      slot = { index: services.size, first: node };
-      services.set(name, slot);
-    }
-    verifySignature(node, name, arity);
-    if (mathHeads.has(name))
-      required.add(
-        name === 'Log' && arity !== 'dynamic' ? name + '/' + arity : name
-      );
-    if (tensors.has(name)) tensorOps.add(name);
-    if (name === 'Differences') required.add('Subtract');
-    if (name === 'Sum') required.add('Add');
-    if (name === 'Product') required.add('Multiply');
-    calls.set(node, {
-      name,
-      signature: sites.checked.get(node)?.operatorDefinition?.signature,
-      arity,
-      failure:
-        name === 'RuntimeError' || name === 'NumberFrom'
-          ? 'value-or-throw'
-          : 'throw',
-    });
-    return slot.index;
-  }
-
-  function link(implementations: object) {
-    return Array.from(services, ([name, { first }]) => {
-      const operation: unknown = Reflect.get(implementations, name);
-      if (
-        !Object.hasOwn(implementations, name) ||
-        typeof operation !== 'function'
-      )
-        throw new UnsupportedProgram(
-          first,
-          'Missing machine service `' + name + '`.'
-        );
-      return operation;
-    });
-  }
-
   function registerLog(n: Node) {
     let id = logSites.get(n);
     if (id === undefined) {
@@ -1402,7 +1186,15 @@ export function verifyMachinePlan(
     }
     return id;
   }
-  if (sites.products.size) tensorOps.add('MatrixMultiply');
+  const calls = planServices([tree, ...parents.keys()], {
+    evaluation: sites.evaluation,
+    checked: sites.checked,
+    references,
+    derivatives,
+    key,
+    standard,
+    callArity,
+  });
   return {
     fanout,
     typeTests,
@@ -1418,12 +1210,8 @@ export function verifyMachinePlan(
       listValues,
       realValues
     ),
-    required,
-    tensorOps,
     layouts,
     erased,
-    verifyRandom: (node: Node, name: string) =>
-      verifySignature(node, name, callArity(node)),
     predicates,
     distinguishCharacters,
     logSites,
@@ -1453,8 +1241,6 @@ export function verifyMachinePlan(
     captures,
     logs,
     calls,
-    service,
-    link,
   };
 }
 

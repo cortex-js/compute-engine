@@ -1,7 +1,7 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
-import { machineTensors, tensors } from './machine-tensors.js';
+import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine } from '../compute-engine.js';
 import { relations, type verifyMachinePlan } from './machine-plan.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
@@ -12,10 +12,11 @@ import {
   symbol,
   stringValue,
 } from '../math-json/utils.js';
-import { machineMath, mathHeads } from './machine-math.js';
+import { machineMath } from './machine-math.js';
 import type { Slice } from './machine-formulas.js';
 import type { HostPlan } from './machine-host.js';
 import { numericalSlice } from './machine-slices.js';
+import { serviceSelection } from './machine-services.js';
 import { machineRandom } from './machine-random.js';
 import { prepareMachineSolver } from './machine-solver.js';
 import { machineRuntime } from './machine-runtime.js';
@@ -50,23 +51,18 @@ export function lowerMachineProgram(
   plan: ReturnType<typeof verifyMachinePlan>,
   host?: HostPlan
 ) {
-  const {
-    statements,
-    sites,
-    key,
-    layouts,
-    required,
-    tensorOps,
-    symbolic,
-    distinguishCharacters,
-  } = plan;
+  const { statements, sites, key, layouts, symbolic, distinguishCharacters } =
+    plan;
   let scratch: ComputeEngine | undefined;
   const engine = () =>
     (scratch ??= new ComputeEngine({ precision: 'machine' }));
   const math: ReturnType<typeof machineMath> = Object.create(null);
   const solvers: ReturnType<typeof prepareMachineSolver>[] = [];
   const runtime = machineRuntime(math, distinguishCharacters);
-  const random = machineRandom(distinguishCharacters);
+  const { reference, helper, required, tensorOps, link } = serviceSelection(
+    plan.calls
+  );
+  if (sites.products.size) tensorOps.add('MatrixMultiply');
   const globals: Scope = new Map();
   let next = 0;
   const sequences = new Set<string>();
@@ -160,22 +156,11 @@ export function lowerMachineProgram(
         return fail(node, 'Expected a scalar host constant.');
       return constant;
     }
-    if (
-      /^[A-Z_]/.test(name) &&
-      (tensors.has(name) ||
-        mathHeads.has(name) ||
-        Object.hasOwn(random, name) ||
-        Object.hasOwn(runtime, name))
-    ) {
+    if (plan.calls.has(node)) {
       // Host results, observations and snapshots cannot carry live functions.
       if (host && !operator(node))
         return fail(node, 'A runtime function cannot escape the activation.');
-      // Draws close over the invocation's seed stack.
-      if (Object.hasOwn(random, name)) {
-        plan.verifyRandom(node, name);
-        return 'R.' + name;
-      }
-      return 'R.ops[' + plan.service(node, name) + ']';
+      return reference(node);
     }
     if (
       symbolic &&
@@ -563,14 +548,7 @@ export function lowerMachineProgram(
       case 'Match':
         return match(node, env);
       case 'Choose':
-        return (
-          'R.ops[' +
-          plan.service(node, 'Binomial') +
-          ']' +
-          '(' +
-          args.map(read).join(',') +
-          ')'
-        );
+        return reference(node) + '(' + args.map(read).join(',') + ')';
       case 'ForAll':
       case 'Exists':
       case 'NotForAll':
@@ -724,71 +702,32 @@ export function lowerMachineProgram(
           '})'
         );
       case 'BitRotateLeft':
-      case 'BitRotateRight': {
-        const width = machineValue(c);
-        if (
-          width &&
-          width > 0 &&
-          width <= 32 &&
-          Number.isInteger(width) &&
-          operator(a) === 'Multiply' &&
-          operands(a).length === 2 &&
-          sites.evaluation.get(a) !== 'reverse' &&
-          !env.has(key(a, 'Multiply'))
-        ) {
-          required.add('Multiply').add('Add').add('Mod');
-          return (
-            resolve(node, head, env) +
-            '(R.residue(' +
-            operands(a).map(read).join(',') +
-            ',0,' +
-            2 ** width +
-            '),' +
-            read(b) +
-            ',' +
-            width +
-            ')'
-          );
-        }
-        break;
-      }
+      case 'BitRotateRight':
       case 'Mod': {
-        // A word product can overflow the significand before the low
-        // bits are read. Keep the reduction at the consuming operation.
-        const [product, offset] = operands(a);
+        const low = plan.calls.get(node)?.residue;
         if (
-          operator(a) === 'Multiply' &&
-          operands(a).length === 2 &&
-          sites.evaluation.get(a) !== 'reverse' &&
-          !env.has(key(a, 'Multiply'))
-        ) {
-          required.add('Multiply').add('Add').add('Mod');
-          return (
-            'R.residue(' +
-            operands(a).map(read).join(',') +
-            ',0,' +
-            read(b) +
-            ')'
-          );
-        }
-        if (
-          operator(a) === 'Add' &&
-          !env.has(key(a, 'Add')) &&
-          !env.has(key(product, 'Multiply')) &&
-          sites.evaluation.get(a) !== 'reverse' &&
-          sites.evaluation.get(product) !== 'reverse' &&
-          operands(a).length === 2 &&
-          operator(product) === 'Multiply' &&
-          operands(product).length === 2
-        ) {
-          required.add('Multiply').add('Add').add('Mod');
-          return (
-            'R.residue(' +
-            [...operands(product), offset, b].map(read).join(',') +
-            ')'
-          );
-        }
-        break;
+          !low ||
+          env.has('Multiply') ||
+          (low.offset !== undefined && env.has('Add'))
+        )
+          break;
+        helper('residue');
+        const factors = operands(low.product).map(read);
+        const offset = low.offset === undefined ? '0' : read(low.offset);
+        const modulus = low.width ? 2 ** low.width : read(b);
+        const reduced =
+          'R.residue(' + [...factors, offset, modulus].join(',') + ')';
+        if (!low.width) return reduced;
+        return (
+          resolve(node, head, env) +
+          '(' +
+          reduced +
+          ',' +
+          read(b) +
+          ',' +
+          low.width +
+          ')'
+        );
       }
       case 'Coalesce': {
         const value = fresh();
@@ -809,9 +748,8 @@ export function lowerMachineProgram(
       case 'ND': {
         const shape = plan.derivatives.get(node);
         return (
-          'R.ops[' +
-          plan.service(node, head) +
-          '](' +
+          reference(node) +
+          '(' +
           read(a) +
           ',' +
           read(b) +
@@ -848,11 +786,7 @@ export function lowerMachineProgram(
       case 'Apply':
         if (plan.standard.has(node))
           return (
-            'R.ops[' +
-            plan.standard.get(node) +
-            '](' +
-            args.slice(1).map(read).join(',') +
-            ')'
+            reference(node) + '(' + args.slice(1).map(read).join(',') + ')'
           );
         return '(' + read(a) + ')(' + args.slice(1).map(read).join(',') + ')';
       case 'Pipe': {
@@ -1116,7 +1050,7 @@ export function lowerMachineProgram(
         );
       }
       case 'AddTo': {
-        required.add('Add');
+        helper('increment');
         if (operator(a) === 'At') {
           const [root, ...indices] = operands(a);
           return (
@@ -1292,7 +1226,7 @@ export function lowerMachineProgram(
       math,
       machineMath(engine(), kernels.MatrixMultiply, required)
     );
-  const ops = plan.link({ ...math, ...runtime, ...kernels });
+  const ops = link({ ...math, ...runtime, ...kernels });
   return {
     code,
     logs: plan.logs,
