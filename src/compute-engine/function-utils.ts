@@ -53,7 +53,7 @@ import {
   type DeadlineFrame,
   type PauseClock,
 } from '../common/interruptible.js';
-import { cmp } from './boxed-expression/compare.js';
+import { cmp, sameSyntactic } from './boxed-expression/compare.js';
 import {
   bindingInContext,
   callableBindingInContext,
@@ -9369,8 +9369,15 @@ function applyFunctionValue(
  * (`isPartOfArgument()`), does not grow from level to level, so it is
  * accepted too: `j(F, n) = if n = 0 then F else j(F, n - 1)` with `j(a, 1)`
  * gives `a`. So `R(8, x, y)` descends to its base case, and declines one
- * level above it, where the value is larger than the arguments. A recursion
- * that branches and carries a free symbol (`fib(n, s)`) runs every
+ * level above it, where the value is larger than the arguments.
+ *
+ * Any value is accepted when the re-entered application walks down an
+ * argument: it receives a proper part of the argument of its caller at the
+ * same position (`walksDownArgument()`). Such a recursion ends: a
+ * differentiator whose rule for `sin(w)` is `cos(w) * d(w, v)` gives the
+ * derivative of `sin(sin(x))`.
+ *
+ * A recursion that branches and carries a free symbol (`fib(n, s)`) runs every
  * application: the application memo keys on number arguments only. Ground
  * arguments — numbers, strings, booleans, constants with a value, collections
  * and dictionaries of those, closed function literals — never throw here: a
@@ -9435,6 +9442,36 @@ function suspendApplicationCount(key: number): () => void {
  */
 const callFrameLiterals = new WeakMap<Scope, number>();
 const symbolicReentryFrames = new WeakSet<Scope>();
+
+/**
+ * The arguments of the user-function application of each call frame, when one
+ * of them can have a part (`isProperPart()`). `callerArguments()` reads them.
+ */
+const callFrameArguments = new WeakMap<Scope, ReadonlyArray<Expression>>();
+
+/**
+ * The arguments of the innermost running application of the literal whose
+ * structural hash is `literal`, in the evaluation contexts `contexts`: for a
+ * recursive application, the one that makes it, directly or through other
+ * functions. The frame of a hold application whose held argument is being
+ * read is not one (`suspendedFramesOf()`).
+ */
+function callerArguments(
+  literal: number,
+  contexts: ReadonlyArray<{ lexicalScope: Scope; name?: string }>
+): ReadonlyArray<Expression> | undefined {
+  const suspended = suspendedFramesOf(contexts);
+  for (let i = contexts.length - 1; i >= 0; i -= 1) {
+    const { lexicalScope, name } = contexts[i];
+    if (
+      name === 'call' &&
+      callFrameLiterals.get(lexicalScope) === literal &&
+      suspended?.has(lexicalScope) !== true
+    )
+      return callFrameArguments.get(lexicalScope);
+  }
+  return undefined;
+}
 
 /**
  * The structural hash of the literal whose outermost application declines
@@ -9889,6 +9926,159 @@ function isPartOfArgument(
     for (const x of isDict ? part.values : part.ops) pending.push(x);
   }
   return false;
+}
+
+/**
+ * Is `value` a proper part of `whole`: an operand or a dictionary value at
+ * any depth, or some of the operands of `whole` or of a part of it?
+ *
+ * Some of the operands are what a rest pattern or a slice gives:
+ * - a function node with the operator of the part and fewer operands: `b + c`
+ *   of `a + b + c`, or `[b, c]` of `[a, b, c]`;
+ * - a list of operands of a part that is not a list: `[a, b]` (`tail(u)`) of
+ *   `a + b`.
+ *
+ * The relation has no infinite descending chain: each step gives fewer
+ * nodes, or changes an application into the list of its operands, and
+ * nothing changes a list back. Only the size of the parts matters for this,
+ * so symbols and call heads are compared by name (`sameSyntactic()`): a call
+ * of a function with no definition can have another binding in the value of a
+ * pattern variable than in the expression it is a part of.
+ */
+function isProperPart(value: Expression, whole: Expression): boolean {
+  const hash = value.hash;
+  const visited = new Set<Expression>();
+  const pending: Expression[] = [whole];
+  while (pending.length > 0) {
+    const part = pending.pop()!;
+    if (visited.has(part)) continue;
+    visited.add(part);
+    if (part !== whole && part.hash === hash && sameSyntactic(part, value))
+      return true;
+    if (isDictionary(part)) {
+      for (const x of part.values) pending.push(x);
+      continue;
+    }
+    if (!isFunction(part)) continue;
+    if (
+      isFunction(value) &&
+      (part.operator === value.operator
+        ? value.nops < part.nops
+        : value.operator === 'List') &&
+      hasOperands(part, value.ops)
+    )
+      return true;
+    for (const x of part.ops) pending.push(x);
+  }
+  return false;
+}
+
+/**
+ * The list of the elements of `expr` when `expr` is a slice (`Rest`, `Most`,
+ * `Take`, `Drop` or `Slice`) of a written-out list, or a slice of such a
+ * slice, and `expr` otherwise. The value of `rest(xs)` as an argument is the
+ * application `Rest(xs)`, which holds the whole list: read by its operands, it
+ * would be larger than `xs`.
+ *
+ * Nothing is evaluated, because `expr` can be an argument of a `hold`
+ * parameter that the body never reads: a slice whose bound is not a written
+ * integer, or whose list has a spread element, is given back as it is.
+ */
+function sliceAsList(expr: Expression): Expression {
+  if (!isFunction(expr) || expr.nops === 0) return expr;
+  const { operator } = expr;
+  if (!['Rest', 'Most', 'Take', 'Drop', 'Slice'].includes(operator))
+    return expr;
+  if (!isLibraryOperator(expr, operator)) return expr;
+  const list = sliceAsList(expr.op1);
+  if (!isFunction(list, 'List')) return expr;
+  const xs = list.ops;
+  if (xs.some((x) => isFunction(x, 'Spread'))) return expr;
+  // `Slice(xs, 2..3)` is `Slice(xs, 2, 3)`. The value of `2..3` is
+  // `Range(2, 3, 1)`, with its step.
+  const span = operator === 'Slice' && expr.nops === 2 ? expr.op2 : undefined;
+  const written =
+    span !== undefined &&
+    isFunction(span, 'Range') &&
+    (span.nops === 2 || (span.nops === 3 && span.op3.isSame(1))) &&
+    isLibraryOperator(span, 'Range')
+      ? span.ops.slice(0, 2)
+      : expr.ops.slice(1);
+  const bounds = written.map((x) => (isNumber(x) ? x.re : NaN));
+  if (!bounds.every((k) => Number.isInteger(k))) return expr;
+
+  const n = xs.length;
+  let start = 0;
+  let end = n;
+  if (operator === 'Rest') start = 1;
+  else if (operator === 'Most') end = Math.max(n - 1, 0);
+  else if (operator === 'Slice') {
+    if (bounds.length !== 2) return expr;
+    // The bounds are 1-based and inclusive, and a negative one counts from
+    // the end.
+    const [first, last] = bounds.map((k) => (k < 0 ? n + 1 + k : k));
+    start = Math.max(first - 1, 0);
+    end = Math.max(last, 0);
+  } else {
+    if (bounds.length !== 1) return expr;
+    // A negative count takes or drops from the end.
+    const [k] = bounds;
+    const m = Math.min(Math.abs(k), n);
+    if (operator === 'Take') [start, end] = k >= 0 ? [0, m] : [n - m, n];
+    else [start, end] = k >= 0 ? [m, n] : [0, n - m];
+  }
+  return expr.engine._fn('List', xs.slice(start, end));
+}
+
+/** Are the expressions `xs` operands of `expr`, in any order? An expression
+ * that occurs twice in `xs` must be two operands. */
+function hasOperands(
+  expr: Expression & FunctionInterface,
+  xs: ReadonlyArray<Expression>
+): boolean {
+  if (xs.length > expr.nops) return false;
+  const available = new Map<number, Expression[]>();
+  for (const op of expr.ops) {
+    const sameHash = available.get(op.hash);
+    if (sameHash === undefined) available.set(op.hash, [op]);
+    else sameHash.push(op);
+  }
+  return xs.every((x) => {
+    const sameHash = available.get(x.hash);
+    const i = sameHash?.findIndex((op) => sameSyntactic(op, x)) ?? -1;
+    if (i < 0) return false;
+    sameHash!.splice(i, 1);
+    return true;
+  });
+}
+
+/**
+ * Does an application with the arguments `args` walk down an argument of
+ * `callerArgs`, the arguments of the application of the same literal that
+ * makes it: is one of its arguments a proper part (`isProperPart()`) of the
+ * argument of the caller at the same position?
+ *
+ * A recursion where one position gives a proper part at each call ends, and
+ * the size of the first argument at that position bounds its depth. Its value
+ * can still be large: a body that makes the same recursive call twice, such as
+ * `r(rest(l), x) + sin(r(rest(l), x))`, doubles it at each level.
+ *
+ * A part of the argument at another position is not enough: with
+ * `f(a, b) = f(part of b, b)`, each call has a part of an argument of its
+ * caller, and the recursion has no end. A recursion where the position changes
+ * from call to call can have no end either; it declines at the recursion
+ * limit.
+ */
+function walksDownArgument(
+  args: ReadonlyArray<Expression>,
+  callerArgs: ReadonlyArray<Expression> | undefined
+): boolean {
+  if (callerArgs === undefined) return false;
+  return args.some(
+    (arg, i) =>
+      i < callerArgs.length &&
+      isProperPart(sliceAsList(arg), sliceAsList(callerArgs[i]))
+  );
 }
 
 /**
@@ -13259,7 +13449,8 @@ function makeLambda(
     // A recursive definition is not unrolled symbolically: a re-entrant
     // application with an argument that contains a free symbol, whose value
     // contains a free symbol too and is not a part of an argument, abandons
-    // the outermost application of this literal, which stays inert (see
+    // the outermost application of this literal, which stays inert, unless
+    // the application walks down an argument of its caller (see
     // `SymbolicRecursion`; the value is tested in `conclude`). Ground
     // arguments never abandon anything. An application is re-entrant when an
     // application of this literal is still in its synchronous part
@@ -13331,6 +13522,14 @@ function makeLambda(
     // (`holdsFrameSince`).
     const firstFrameSerial = nextCallFrameSerial;
     addCallFrame(freshScope);
+    // The arguments of the application that makes this one, read before the
+    // frame of this one is pushed.
+    const callerArgs = symbolicReentry
+      ? callerArguments(
+          fnExpr.hash,
+          options?._contextStack ?? ce._evalContextStack
+        )
+      : undefined;
     callFrameLiterals.set(freshScope, fnExpr.hash);
     if (symbolicReentry) symbolicReentryFrames.add(freshScope);
     // No frame reads this scope until it is pushed (`pending-call-scopes.ts`).
@@ -13419,6 +13618,10 @@ function makeLambda(
     const viewSerial = lazyViewRecordSerial();
     if (args.some((a) => a.isCollection === true && !isString(a)))
       COLLECTION_ARGUMENT_FRAMES.set(freshScope, evaluatedArgs);
+    // `cleanup` removes the entry: a function value that the body returns can
+    // keep the frame, which must not keep the arguments too.
+    if (evaluatedArgs.some((a) => isFunction(a) || isDictionary(a)))
+      callFrameArguments.set(freshScope, evaluatedArgs);
     ce.pushScope(freshScope, 'call');
     // The scope holds the values of the parameters: its pop must advance the
     // cache version (see `_bindsValues`).
@@ -13564,6 +13767,7 @@ function makeLambda(
     };
     const cleanup = (): void => {
       releaseHeldArguments?.forEach((release) => release());
+      callFrameArguments.delete(freshScope);
       ce.popScope();
       exitAppliedBodyScope(bodyScope);
     };
@@ -13620,7 +13824,8 @@ function makeLambda(
       if (
         symbolicReentry &&
         containsFreeSymbol(value) &&
-        !isPartOfArgument(value, evaluatedArgs)
+        !isPartOfArgument(value, evaluatedArgs) &&
+        !walksDownArgument(evaluatedArgs, callerArgs)
       )
         throw symbolicRecursion(ce._evalContextStack);
       return value;

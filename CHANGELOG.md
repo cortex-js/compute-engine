@@ -2,6 +2,17 @@
 
 ### Resolved Issues
 
+- **A recursive function that walks down an expression gives its value**
+  (CE-3798). A call that passes a part of its argument to the recursive call (an
+  operand, the rest of a sum, the rest of a written-out list) is now evaluated
+  when the argument holds symbols with no value. A differentiator with the case
+  `w^n => n * w^(n - 1) * d(w, v)` gives `10x * (x^2 + 1)^4` for
+  `d((x^2 + 1)^5, x)`; the value was an unevaluated `Apply`. A recursion that
+  only counts down a number still stays as written when its value grows at each
+  level: with
+  `function wrap(k: integer, x) { if k == 0 { x } else { [wrap(k - 1, x)] } }`,
+  `wrap(2, p)` stays `wrap(2, p)`.
+
 - **A problem in an Epsil module is reported once, at the first import that
   leads to it** (CE-3746). When `arm.epsil` declares `let table = …`,
   `from "./arm.epsil" import rows, cols` gives one `module-mutable-state` error,

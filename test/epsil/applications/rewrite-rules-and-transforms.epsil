@@ -87,10 +87,6 @@ function isLeaf(w) -> boolean {
 
 // The free symbols and the number of nodes. A walk over the operands keeps a
 // list of the subexpressions still to visit.
-// workaround (CE-3798): the natural code is the recursion
-// `if head(u) === Symbol { [u] } else { flatten(map(w => symbolsOf(w), [tail(u)])) }`,
-// which stays unevaluated as `symbolsOf(x * y)`: a recursive function is not
-// applied to an argument that holds a free symbol.
 function symbolsOf(u) {
   let todo = [u]
   let found = []
@@ -165,10 +161,7 @@ check("release evaluates", ReleaseHold(quoted), 14)
 let applied: list<string> = []
 function note(name: string) scope { applied = [...applied, name] }
 // The function is a binder, as `D` is: the variable is a `bind` parameter.
-// workaround (CE-3798): the natural cases bind the parts, as in
-// `w^n if freeOf(n, v) => n * w^(n - 1) * deriv(w, v)`; a case entered again
-// inside itself (the power case for (x^2 + 1)^5) then stays an unevaluated
-// `Apply`. The cases below bind nothing, and read the operands with `tail`.
+// The cases bind nothing, and read the operands with `tail`.
 hold function deriv(u, bind v) scope {
   let e = u
   let ops = [tail(e)]

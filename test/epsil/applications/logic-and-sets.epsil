@@ -141,10 +141,6 @@ function clausesExpr(clauses: list<list<integer>>) {
 
 /// The formula as a symbolic proposition over the variables with the given
 /// names.
-// workaround (CE-3798): the names are strings, made symbols by `symbol`. With
-// `names: list` holding the symbols themselves (`[p, q, r]`), a call that
-// recurses twice stays unevaluated: `toExpr(neg(neg(atom(1))), [p])` gives
-// itself.
 function toExpr(f: formula, names: list<string>) {
   match f {
     atom(n) => symbol(names[n])
