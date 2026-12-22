@@ -187,8 +187,16 @@ export function lowerMachineProgram(
         if (stringValue(args[1])?.includes('broadcastable')) return fail(node);
         return pattern(args[0], env, bind);
       case 'Tuple':
-      case 'List':
-        return '[' + args.map((n) => pattern(n, env, bind)).join(',') + ']';
+      case 'List': {
+        // A discarded position has no binding. Leave a hole in the
+        // destructuring pattern without installing a lexical name for it.
+        const items = args.map((n) =>
+          symbol(n) === '_' && !plan.references.has(n)
+            ? ''
+            : pattern(n, env, bind)
+        );
+        return '[' + items.join(',') + ']';
+      }
       case 'Spread':
         return '...' + pattern(args[0], env, bind);
       case 'Optional': {

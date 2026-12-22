@@ -146,6 +146,8 @@ export const relations = new Map([
 
 type Sites = {
   stableReads: Set<Node>;
+  constantReads: Set<Node>;
+  libraryDivide: boolean;
   pipeRoutes: Map<Node, string>;
   projections: Set<Node>;
   frameReads: Set<Node>;
@@ -156,6 +158,50 @@ type Sites = {
   origins: Map<readonly number[], Node>;
 };
 
+function origin(x: Expression, sites: Sites) {
+  return x.sourceOffsets && sites.origins.get(x.sourceOffsets);
+}
+
+// Boxing interns constants and can put a sign on a subtrahend without
+// preserving its origin. Never infer an origin for a call by its name.
+function signedConstant(x: Expression): boolean {
+  if (isFunction(x, 'Negate') && isLibraryOperator(x)) x = x.op1;
+  return isSymbol(x, 'Pi') || isSymbol(x, 'ExponentialE');
+}
+
+// Purity alone does not make a read stable across a call. Restrict the
+// proof to scalar arithmetic on immutable occurrences. Collection access
+// can observe mutation even when the binding itself cannot change.
+function stableSource(n: Node, sites: Sites): boolean {
+  if (machineValue(n) !== null || sites.stableReads.has(n)) return true;
+  return (
+    ['Add', 'Subtract', 'Multiply', 'Negate', 'Power'].includes(operator(n)) &&
+    operands(n).every((arg) => stableSource(arg, sites))
+  );
+}
+
+function stableArithmetic(x: Expression, sites: Sites): boolean {
+  if (isNumber(x)) return true;
+  if (isSymbol(x)) {
+    const source = origin(x, sites);
+    return !!source && sites.stableReads.has(source) && x.type.matches('number');
+  }
+  return (
+    isFunction(x) &&
+    ['Add', 'Multiply', 'Negate', 'Power'].includes(x.operator) &&
+    isLibraryOperator(x) &&
+    x.isPure &&
+    x.type.matches('number') &&
+    x.ops.every((arg) => stableArithmetic(arg, sites))
+  );
+}
+
+// Check both representations. A rewrite may have lost a source read,
+// and an apparently scalar source operation may actually broadcast.
+function stableOperand(n: Node, x: Expression, sites: Sites) {
+  return stableSource(n, sites) && stableArithmetic(x, sites);
+}
+
 // Inspect types before erasure. A scalar short circuit would lose the
 // shape of an operand that it skips, and can skip effects of a vector If.
 function checkOperation(node: Expression, statement: Node, sites: Sites): void {
@@ -165,7 +211,7 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
   }
   if (!isFunction(node)) return;
   if (node.isCanonical) {
-    const raw = node.sourceOffsets && sites.origins.get(node.sourceOffsets);
+    const raw = origin(node, sites);
     if (raw && operator(raw) === node.operator) sites.checked.set(raw, node);
     if (
       node.operator === 'Pipe' &&
@@ -212,20 +258,20 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
       if (!node.isPure && !raw) {
         // Canonicalization can synthesize a product inside a quotient.
         // Its order is immaterial only when at most one operand remains
-        // after excluding constants and immutable lexical reads.
+        // after excluding constants and stable scalar computations.
         const evaluations = node.ops.filter((x) => {
           if (isNumber(x)) return false;
-          const source = x.sourceOffsets && sites.origins.get(x.sourceOffsets);
-          return !source || !isSymbol(x) || !sites.stableReads.has(source);
+          const source = origin(x, sites);
+          if (!source) return true;
+          if (isSymbol(x)) return !sites.stableReads.has(source);
+          return !stableOperand(source, x, sites);
         });
         if (evaluations.length > 1)
           throw new UnsupportedProgram(statement, 'Missing operand origins.');
       }
       if (!node.isPure && raw) {
         const args = operands(raw);
-        const ordered = node.ops.map(
-          (x) => x.sourceOffsets && sites.origins.get(x.sourceOffsets)
-        );
+        const ordered = node.ops.map((x) => origin(x, sites));
         if (
           args.length === 2 &&
           ordered.length === 2 &&
@@ -236,6 +282,22 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
         } else {
           const leaves: Node[] = [];
           function flatten(n: Node) {
+            // A literal denominator may be absorbed into the product's
+            // coefficient. Keep the numerator's original occurrence.
+            if (sites.libraryDivide && operator(n) === 'Divide') {
+              const [numerator, denominator, ...rest] = operands(n);
+              const d = machineValue(denominator);
+              if (!rest.length && d !== null && Number.isFinite(d) && d !== 0) {
+                if (machineValue(numerator) !== null) return;
+                if (
+                  node.operator === 'Multiply' &&
+                  ordered.includes(numerator)
+                ) {
+                  leaves.push(numerator);
+                  return;
+                }
+              }
+            }
             if (
               operator(n) === node.operator ||
               (node.operator === 'Add' && operator(n) === 'Subtract')
@@ -246,12 +308,18 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
           args.forEach(flatten);
           // A literal may lose its origin during boxing. Never drop an
           // unknown computation from either side of the correspondence.
-          const original = leaves.filter((n) => operator(n) || symbol(n));
-          const checked = ordered.filter(
-            (n, i) =>
-              !isNumber(node.ops[i]) &&
-              (n === undefined || operator(n) || symbol(n))
+          const original = leaves.filter(
+            (n) => !sites.constantReads.has(n) && (operator(n) || symbol(n))
           );
+          const stable = new Set<Node>();
+          const checked = ordered.filter((n, i) => {
+            const x = node.ops[i];
+            if (isNumber(x)) return false;
+            if (!n || sites.constantReads.has(n)) return !signedConstant(x);
+            if (operator(n) && stableOperand(n, x, sites))
+              stable.add(n);
+            return operator(n) || symbol(n);
+          });
           // An indirect call cannot rebind a local it does not capture.
           // Move such reads only across expressions without inline writes.
           function noWrites(n: Node): boolean {
@@ -264,7 +332,9 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
           const movable = noWrites(raw);
           const retain = (n: Node | undefined) =>
             !n ||
-            !(sites.stableReads.has(n) || (movable && sites.frameReads.has(n)));
+            !(stable.has(n) ||
+              sites.stableReads.has(n) ||
+              (movable && sites.frameReads.has(n)));
           const sequence = checked.filter(retain);
           const before = original.filter(retain);
           if (
@@ -466,6 +536,10 @@ export function verifyMachinePlan(
   }
   const sites: Sites = {
     stableReads: new Set(),
+    constantReads: new Set(),
+    libraryDivide: !resolution.bindings.some(
+      (b) => b.name === 'Divide' && b.kind !== 'library'
+    ),
     pipeRoutes: new Map(),
     projections: new Set(),
     frameReads: new Set(),
@@ -800,6 +874,11 @@ export function verifyMachinePlan(
   const captured = new Set([...captures.values()].flatMap((s) => [...s]));
   for (const [read, index] of references) {
     const b = bindings[index];
+    if (
+      b.kind === 'library' &&
+      ['Pi', 'ExponentialE', 'e'].includes(symbol(read) ?? '')
+    )
+      sites.constantReads.add(read);
     if (
       symbol(read) &&
       b.kind === 'local' &&
