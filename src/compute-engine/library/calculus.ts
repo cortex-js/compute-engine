@@ -332,6 +332,7 @@ import {
   canonicalWithEscapingReturn,
 } from './utils.js';
 import { accurateLimit } from './accurate-limit.js';
+import { limitWithJumps } from './jump-limit.js';
 import {
   asWrittenList,
   listElements,
@@ -8790,6 +8791,9 @@ function limitDirection(isNotReal: (x: number) => boolean, x: number): number {
  * infinite point, they are computed again with big decimals
  * (`accurateLimit()`).
  *
+ * The samples do not show each jump of a function (`(-1)^⌊x⌋`), so
+ * `limitWithJumps()` checks a limit that they give.
+ *
  * Without `dir`, the limit is from above, or, when `twoSided` is set and the
  * point is finite, the two-sided limit: `NaN` when the limits from above and
  * from below differ (`|x|/x` at 0). A side on which the function has no
@@ -8827,26 +8831,29 @@ function numericLimitValue(
     // ladder interruptible: an unbudgeted compiled Sum/Product with a
     // variable-dependent bound runs an arbitrarily long loop that no
     // deadline check can reach (see LIMIT_PROBE_ITERATION_BUDGET).
-    const compiled = implicitCompile(engine, f, 'nlimit', {
-      iterationBudget: LIMIT_PROBE_ITERATION_BUDGET,
-    });
-    const run = compiled?.run as ((x: number) => number) | undefined;
-    // A compiled `Loop` throws over the budget, where a `Sum` gives `NaN`. Both
-    // read as `NaN` here, the signal the ladder stops at. The host did not set
-    // this budget, so the throw does not reach it. An interpreted sample
-    // (`applicableN1`) keeps its own limit and its own error.
-    const fn =
-      run === undefined
-        ? applicableN1(f)
-        : (x: number): number => {
-            try {
-              return run(x);
-            } catch (e) {
-              if (isIterationLimitCancellation(e)) return NaN;
-              throw e;
-            }
-          };
-    const sampled = (t: number): number => fn(at(t));
+    const sampler = (literal: Expression): ((t: number) => number) => {
+      const compiled = implicitCompile(engine, literal, 'nlimit', {
+        iterationBudget: LIMIT_PROBE_ITERATION_BUDGET,
+      });
+      const run = compiled?.run as ((x: number) => number) | undefined;
+      // A compiled `Loop` throws over the budget, where a `Sum` gives `NaN`.
+      // Both read as `NaN` here, the signal the ladder stops at. The host did
+      // not set this budget, so the throw does not reach it. An interpreted
+      // sample (`applicableN1`) keeps its own limit and its own error.
+      if (run === undefined) {
+        const fn = applicableN1(literal);
+        return (t) => fn(at(t));
+      }
+      return (t) => {
+        try {
+          return run(at(t));
+        } catch (e) {
+          if (isIterationLimitCancellation(e)) return NaN;
+          throw e;
+        }
+      };
+    };
+    const sampled = sampler(f);
     // The interpreter tells a value that is not real (`ln(x)` below 0)
     // from one that overflows: the first is a complex number, and a compiled
     // sample is `NaN` for both.
@@ -8868,27 +8875,59 @@ function numericLimitValue(
     let value = limit(sampled, target, direction, engine._deadline);
     if (Number.isNaN(value) && (target === 0 || !Number.isFinite(target)))
       value = accurateLimit(engine, f, sampled, at, target, direction);
+    if (Number.isFinite(value))
+      value = limitWithJumps(engine, f, sampler, target, direction, value);
     // A numeric limit is a float, even when its value is an integer
     return engine.number(engine._inexactNumericValue(value + 0));
   }
 
   // Each sample is evaluated once and read twice (real part, imaginary part).
-  const apply = applicable(f);
-  const samples = new Map<number, [re: number, im: number]>();
-  const sample = (t: number): [re: number, im: number] => {
-    let v = samples.get(t);
-    if (v === undefined) {
-      const y = apply([engine.number(at(t))])?.N();
-      v = y === undefined || !isNumber(y) ? [NaN, NaN] : [y.re, y.im];
-      samples.set(t, v);
-    }
-    return v;
+  const complexSampler = (literal: Expression) => {
+    const apply = applicable(literal);
+    const samples = new Map<number, [re: number, im: number]>();
+    return (t: number): [re: number, im: number] => {
+      let v = samples.get(t);
+      if (v === undefined) {
+        const y = apply([engine.number(at(t))])?.N();
+        v = y === undefined || !isNumber(y) ? [NaN, NaN] : [y.re, y.im];
+        samples.set(t, v);
+      }
+      return v;
+    };
   };
+  const partSampler = (part: 0 | 1) => (literal: Expression) => {
+    const sample = complexSampler(literal);
+    return (t: number): number => sample(t)[part];
+  };
+  const realSampler = (literal: Expression) => {
+    const sample = complexSampler(literal);
+    return (t: number): number => {
+      const [re, im] = sample(t);
+      return im === 0 ? re : NaN;
+    };
+  };
+  const sample = complexSampler(f);
   const direction = dir ? dir.re : bothSides ? 0 : 1;
-  const re = limit((t) => sample(t)[0], target, direction, engine._deadline);
-  const im = Number.isNaN(re)
-    ? NaN
-    : limit((t) => sample(t)[1], target, direction, engine._deadline);
+  const limitOfPart = (part: 0 | 1): number => {
+    const value = limit(
+      (t) => sample(t)[part],
+      target,
+      direction,
+      engine._deadline
+    );
+    if (!Number.isFinite(value)) return value;
+    return limitWithJumps(
+      engine,
+      f,
+      realSampler,
+      target,
+      direction,
+      value,
+      partSampler(part)
+    );
+  };
+  const re = limitOfPart(0);
+  const im = Number.isNaN(re) ? NaN : limitOfPart(1);
   if (Number.isNaN(re) || Number.isNaN(im)) return engine.NaN;
   // A numeric limit is a float, even when both parts are integers.
   return engine.number(

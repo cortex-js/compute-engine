@@ -2,6 +2,16 @@
 
 ### Resolved Issues
 
+- **`NLimit`, and `N()` of a `Limit`, give `NaN` for a function that keeps
+  jumping between values near the point** (CE-4010). In Epsil,
+  `nLimit(1 + 0.001 * (-1)^ceil(x) + 1/x, oo)` gave `1.001` and now gives
+  `NaN`: the function takes values near `0.999` and `1.001` for every large
+  `x`. This applies to the terms `Floor`, `Ceil`, `Round`, `Truncate`, `Fract`,
+  `Mod`, `Remainder`, `Sign`, `Heaviside` and to comparisons, such as
+  `sign(sin(2x))`. A limit that the jumps do not change keeps its value
+  (`(-1)^floor(x) / x` is `0`), and `nLimit(floor(pi * x) / x, oo)` is now
+  `3.14159265358…`, where it was `3.14159284…`.
+
 - **A limit at infinity where the largest terms cancel has a value** (CE-3878).
   The limits of the ratio test, of the root test, of Stirling's formula and of
   the definition of the exponential stayed unevaluated.
