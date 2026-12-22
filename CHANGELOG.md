@@ -130,6 +130,15 @@
   which no longer has a note about the signature of `If`. The `valueRange` of
   the result of `executeEpsil()` is the range of the assignment.
 
+- **In a function of an Epsil module, a derivative cancels with the same symbol
+  of the module** (CE-3736). With
+  `export function f() { cos(q) - D(sin(q), q) }` in a module, `f()` is 0 in the
+  program that imports it; it was `-cos(q) + cos(q)`. The same holds for
+  `integrate`, `expand` and `jacobianMatrix`, for a comparison
+  (`D(q^2, q) == 2q` is true; it stayed unevaluated), and for a function that a
+  host defines in one scope of `ce.createScope()` and calls from another scope
+  with the same parent.
+
 - **The warning for an unknown function names the library function for the usual
   names of other languages** (CE-3874). `atan(0)` gives ``Unknown function
   `atan`. Did you mean `arctan`?``; it gave no warning. The same holds for
@@ -302,6 +311,16 @@
   `Rule(_k * __v, _k, (k, v) => k == 3)`, `k` was the capture of `__v`, and
   `replaceAll(3b, …)` gave `3b`; it gives 3. A predicate written for the sorted
   order must be changed.
+
+- **The derivatives that two Epsil modules compute in `q` have two symbols**
+  (CE-3736), as each module keeps its own names. With
+  `export function db() { D(q^2, q) }` in a module, `db() - D(q^2, q)` in
+  another module is `-2q + 2q`; it was 0. A function with the body `2q` already
+  gave this result. The same holds for `function dx(e) { D(e, q) }` in each of
+  two modules, called with the same `q^2`, and for the functions that a host
+  defines in two scopes of `ce.createScope()` with the same parent. To use one
+  symbol, give it to the function as an argument:
+  `function db(v) { D(v^2, v) }`.
 
 - **A union of sets whose elements are stored is a `Set` at any size.** Above
   100 elements in all it stayed a `Union`. A union of more than 100 elements

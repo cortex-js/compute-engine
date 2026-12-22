@@ -327,7 +327,7 @@ import { SimplificationRuleStore } from './engine-simplification-rules.js';
 import { EngineNumericConfiguration } from './engine-numeric-configuration.js';
 import { EngineRuntimeState } from './engine-runtime-state.js';
 import { EngineBoxingState } from './engine-boxing-state.js';
-import { UnitEnvironment } from './binding-unit.js';
+import { noteHostScope, UnitEnvironment } from './binding-unit.js';
 import { objectDepCollectorDepth } from './boxed-expression/object-deps.js';
 import { sharedEvaluationStarts } from './boxed-expression/shared-evaluation-memo.js';
 import { EngineStartupCoordinator } from './engine-startup-coordinator.js';
@@ -3702,6 +3702,14 @@ export class ComputeEngine implements IComputeEngine {
    */
   pushScope(scope?: Scope, name?: string): void {
     pushScopeImpl(this, scope, name);
+    // Library code pushes scopes during an operation or a boxing; a new scope
+    // pushed at another time is one of the host.
+    if (
+      scope === undefined &&
+      !this._boxingState.isRootActive &&
+      this._boxingState.currentOperation() === undefined
+    )
+      noteHostScope(this.context.lexicalScope);
   }
 
   /**
@@ -3742,7 +3750,9 @@ export class ComputeEngine implements IComputeEngine {
     bindings?: Record<string, Type | TypeString | BoxedDefinition>,
     parent?: Scope
   ): InspectableScope {
-    return createScopeImpl(this, bindings, parent);
+    const scope = createScopeImpl(this, bindings, parent);
+    noteHostScope(scope);
+    return scope;
   }
 
   /** See `IComputeEngine.importResolver`. */

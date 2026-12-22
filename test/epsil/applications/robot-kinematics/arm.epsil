@@ -58,6 +58,11 @@ export function jacobian2RSymbolic(l1: real, l2: real) {
   ]
 }
 
+/// The determinant of the symbolic Jacobian minus l1 l2 sin(q2): 0.
+export function detResidual(l1: real, l2: real) {
+  simplify(trigExpand(det(jacobian2RSymbolic(l1, l2))) - l1 * l2 * sin(q2))
+}
+
 /// The symbolic Jacobian at the joint angles (a, b).
 export function jacobian2RAt(
   l1: real,

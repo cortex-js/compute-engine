@@ -52,6 +52,43 @@ describe('BINDING UNITS: OPERATIONS', () => {
     expect(a.op1.type.toString()).toBe('unknown');
   });
 
+  // CE-3736: the body of a function runs in the scope where the function is
+  // defined, also when that scope is not on the chain of the caller.
+  test('a free name made in a call of a function of a sibling scope has its home there', () => {
+    const body = ['Subtract', ['Cos', 'q'], ['D', ['Sin', 'q'], 'q']] as any;
+    const ce = engine();
+    const scope = ce.createScope({});
+    ce.pushScope(scope);
+    ce.assign('f', ce.box(['Function', body]));
+    ce.assign('h', ce.box(['Function', ['Add', 't', body], 't']));
+    ce.assign('d', ce.box(['Function', ['D', ['Power', 'q', 2], 'q']]));
+    ce.assign('g', ce.box(['Function', ['Multiply', 2, 'q']]));
+    ce.popScope();
+    ce.pushScope(ce.createScope({}));
+    for (const name of ['f', 'h', 'd', 'g']) ce.bindImport(name, { scope });
+    expect(ce.box(['f']).evaluate().json).toBe(0);
+    // A `q` of the caller is another symbol, and changes nothing.
+    expect(ce.box(['Add', ['f'], 'q']).evaluate().json).toBe('q');
+    expect(ce.box(['h', 'q']).evaluate().json).toBe('q');
+    // The derivative `2q` has the symbol of the scope, as the body `2q` has.
+    const d = ce.box(['d']).evaluate();
+    expect(d.isSame(ce.box(['g']).evaluate())).toBe(true);
+    expect(d.isSame(ce.box(['Multiply', 2, 'q']))).toBe(false);
+  });
+
+  test('a function of a child scope differentiates an argument in the symbol of the caller', () => {
+    const ce = engine();
+    const scope = ce.createScope({});
+    ce.pushScope(scope);
+    ce.assign('dx', ce.box(['Function', ['D', 'e', 'x'], 'e']));
+    ce.popScope();
+    ce.bindImport('dx', { scope });
+    const call = ce.box(['dx', ['Power', 'x', 2]]);
+    const twice = ce.box(['Multiply', 2, 'x']);
+    expect(ce.box(['Subtract', call, twice]).evaluate().json).toBe(0);
+    expect(executeEpsil(ce, 'dx(x^2) - 2x').value.json).toBe(0);
+  });
+
   test('a nested operation writes in the enclosing operation', () => {
     const ce = engine();
     const seen: string[] = [];

@@ -32,6 +32,7 @@ from "./arm.epsil" import (
   fk2R,
   jacobian2R,
   jacobian2RAt,
+  detResidual,
   ik2R,
   workspace2R,
   reachable2R,
@@ -246,21 +247,6 @@ checkNear(
 )
 // det J = l1 l2 sin(q2), the singularity is the stretched or folded arm.
 checkNear("det J = l1 l2 sin q2", det(J2), l1 * l2 * sin(qb), 1e-15)
-// workaround (CE-3736): the natural code is a function of `arm.epsil` that
-// gives simplify(trigExpand(det(jacobian2RSymbolic(l1, l2))) - l1 l2 sin(q2)).
-// It gives a sum of terms that do not cancel, such as
-// -2sin(q2) cos(q1) cos(q1) + ...: in a module, the joint symbol of a
-// derivative is not the joint symbol of the formula. The same code works in
-// this file, with its own symbols.
-function detResidual(a: real, b: real) {
-  let x = a * cos(q1) + b * cos(q1 + q2)
-  let y = a * sin(q1) + b * sin(q1 + q2)
-  let J = [
-    [D(evaluate(x), q1), D(evaluate(x), q2)],
-    [D(evaluate(y), q1), D(evaluate(y), q2)],
-  ]
-  simplify(trigExpand(det(J)) - a * b * sin(q2))
-}
 check("det J = l1 l2 sin q2, symbolically", detResidual(1, 2), 0)
 check("det J = l1 l2 sin q2, decimal lengths", detResidual(l1, l2), 0)
 // numpy: sqrt(det(J J^T))

@@ -133,7 +133,16 @@ not `noAutoDeclare` (`freeNameHomeScope()`). The home scope also skips the
 scope of a binder when the name is boxed in that scope after the binder was
 canonicalized (by a `subs()` during its evaluation). The free name of the
 body of a function literal has its home scope in the scope that the literal
-is written in.
+is written in. A free name that an evaluation makes (the `q` of the value of
+`D(q^2, q)`) has the home of the same name in the evaluated expression, or
+else the nearest scope of the chain where the evaluation started. When a
+function is called whose chain meets that chain only above the scope of the
+caller (a function of a file module, or of a sibling scope), the home is the
+scope of the function that the host made (`ce.createScope()`, or
+`ce.pushScope()` with no argument; `UnitEnvironment.homeScopeOf()`). So a
+function of a file module gives the free names of the module, whatever program
+calls it. A function defined in a child of the scope of the caller gives the
+free names of the caller (CE-4146).
 
 **Resolution.** An expression resolves each name from the scope it was
 boxed in, its home scope, for its type and for its value; the current scope

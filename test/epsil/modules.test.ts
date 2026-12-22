@@ -144,6 +144,57 @@ deux + 1`
     expect(value).toBe('3');
   });
 
+  // CE-3736: the symbol that a derivative makes in a call of a function of a
+  // module is the free symbol of the module, not one of the program.
+  test('a derivative in a module cancels with a free symbol of the module', () => {
+    const files = {
+      '/sym.epsil': `export function f() { cos(q) - D(sin(q), q) }
+export function g() { D(q^2, q) - 2q }
+`,
+    };
+    const { problems, value } = runProgram(
+      files,
+      `from "./sym.epsil" import f, g
+function f2() { cos(q) - D(sin(q), q) }
+function g2() { D(q^2, q) - 2q }
+[f(), f2(), g(), g2()]
+`
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('[0,0,0,0]');
+  });
+
+  test('a result of a module keeps the free symbol of the module', () => {
+    // The `q` of the program has a value: the result does not read it.
+    const { value } = runProgram(
+      {
+        '/sym.epsil': `export function d(a) { D(a * q^2, q) }
+export function p(a) { 2a * q }
+export function h() { integrate(2q, q) - q^2 }
+export function k() { expand((q + 1)^2) - (q^2 + 2q + 1) }
+export function m() { D(q^2, q) == 2q }`,
+      },
+      `from "./sym.epsil" import d, p, h, k, m
+let q = 3
+[d(5) - p(5), h(), k(), m(), d(5)]`
+    );
+    expect(value).toBe('[0,0,0,"True",10q]');
+  });
+
+  test('the derivatives of two modules have two symbols', () => {
+    const { value } = runProgram(
+      {
+        '/b.epsil': 'export function db() { D(q^2, q) }',
+        '/a.epsil': `from "./b.epsil" import db
+export function da() { db() - D(q^2, q) }
+export function own() { D(q^2, q) - 2q }`,
+      },
+      `from "./a.epsil" import da, own
+[da(), own() + q]`
+    );
+    expect(value).toBe('[-2q + 2q,q]');
+  });
+
   test('`import all` binds each exported name, and no private name', () => {
     const { problems, value } = runProgram(
       {
