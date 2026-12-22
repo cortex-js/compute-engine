@@ -33,6 +33,7 @@ import {
   inLazyViewContext,
   isLazyCallbackView,
 } from '../boxed-expression/lazy-view-context.js';
+import { isLiteralUnitOperand } from '../boxed-expression/operand-evaluation.js';
 import {
   isBinderVariable,
   markCallableHome,
@@ -6850,7 +6851,9 @@ function literalNamesSignature(
  * is a read of the name, or an assignment to it, that runs when the
  * statement runs, in a statement before the declaration
  * (`do { a = k; let k = 2 }`). The value of a `Declare` reads the binding of
- * an enclosing scope (`let t = t * 2`), so it is not a use.
+ * an enclosing scope (`let t = t * 2`), so it is not a use. The name of a
+ * unit is not a use either (`isLiteralUnitOperand()`): `2 m` is two metres
+ * also in a block that declares `m`.
  *
  * A use in a function literal is not counted: it runs when the function is
  * called, which can be after the declaration. A use in a nested scope that
@@ -6988,6 +6991,8 @@ export function useBeforeDeclarationCheck(
         ? declaredBinders(e, 'post')
         : undefined);
     for (const [j, op] of e.ops.entries()) {
+      // The name of a unit (`m` in `2 m`) is not a read of the local.
+      if (isLiteralUnitOperand(e, j, op)) continue;
       let scope = inner;
       if (binders !== undefined) {
         const names = [...binders.visibleFrom.keys()].filter(

@@ -426,6 +426,8 @@ A statement of a program or block uses a variable before the statement that decl
 
 The error is found before the program runs. Move the declaration before the first use, or give the local another name. The initializer of a `let` is not such a use: `let t = t * 2` in a nested block reads the OUTER `t`. A use in a function literal is not such a use either, because it runs when the function is called: a function can read a variable that a later statement of the program or block declares. A call of that function before the declaration runs is the run-time error `read-before-initialization`. A function literal that the initializer puts in a list, a tuple or a dictionary is such a function: in `let t = 5; do { let t = [t, (n) => t]; t[2](0) }` the literal reads the local `t`, the list. A function literal that the initializer calls, `map((v) => v + t, xs)`, reads the OUTER `t`, as the rest of the initializer does.
 
+The unit of a quantity is not a use of a variable with the same name: `let a = 2 m; let m = 3; a` is `2 m`. A name after a pipe is a use, because it names the variable when the block declares one: in `let b = 200 cm |> m; let m = 3`, write the unit as a string, `200 cm |> "m"`.
+
 ## `declaration-without-value`
 
 A `Declare` expression with no value is not a statement of a program or of a block: `["Declare", "x", "'integer'"]` evaluated alone. Nothing after it can give the name a value, so the declaration is refused. Give the value in the declaration, `["Declare", "x", "'integer'", 0]`, or make the declaration a statement of a block that assigns the name: `["Block", ["Declare", "x", "'integer'"], ["Assign", "x", 0], "x"]`.

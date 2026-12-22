@@ -98,6 +98,46 @@ describe('Space-separated quantity literals', () => {
     expect(evaluate(serializeEpsil(parseEpsil(source)[0]))).toBe(expected);
   });
 
+  // The name of a unit is not a use of a variable that a later statement
+  // declares.
+  test.each([
+    ['let a = 2 m\nlet m = 3\na', '2 m'],
+    ['let a = 2 m\nlet m = 3\nm = 5\na * m', '10 m'],
+    ['let a = 2 m/s^2\nlet m = 3\nlet s = 4\n(a, m, s)', '(2 m/s^2, 3, 4)'],
+    ['let a = 14 psi\nlet psi = 0.5\n(a, psi)', '(14 psi, 0.5)'],
+    ['do { let a = 2 m; let m = 3; (a, m) }', '(2 m, 3)'],
+    ['function f(x) { let a = 2 m; let m = x; (a, m) }\nf(4)', '(2 m, 4)'],
+    ['let a = match 2 { x => x * 1 m }\nlet m = 3\n(a, m)', '(2 m, 3)'],
+    ['let a = quantity(2, m)\nlet m = 3\n(a, m)', '(2 m, 3)'],
+    ['let a = unitConvert(200 cm, m)\nlet m = 3\n(a, m)', '(2 m, 3)'],
+    ['let a = 200 cm |> "m"\nlet m = 3\n(a, m)', '(2 m, 3)'],
+    ['let a = isCompatibleUnit(m, s)\nlet m = 3\n(a, m)', '(false, 3)'],
+    ['let a = unitDimension(m)[1]\nlet m = 3\n(a, m)', '(1, 3)'],
+  ])('CE-3698: a unit before a variable of its name: %s', (source, expected) => {
+    expect(evaluate(source)).toBe(expected);
+    expect(checkEpsil(new ComputeEngine(), source).diagnostics).toEqual([]);
+  });
+
+  test.each([
+    ['the magnitude', 'let a = quantity(m, s)\nlet m = 3', 'm'],
+    ['a multiplier', 'let a = 2m\nlet m = 3', 'm'],
+    ['a computed unit', 'let a = quantity(2, Evaluate(u))\nlet u = "m"', 'u'],
+    ['a name after a pipe', 'let a = 200 cm |> m\nlet m = 3', 'm'],
+    [
+      'an argument of a function of the program',
+      'function quantity(a, b) { a * b }\nlet a = quantity(2, m)\nlet m = 3',
+      'm',
+    ],
+  ])('CE-3698: %s is a use before the declaration', (_, source, name) => {
+    const { diagnostics } = checkEpsil(new ComputeEngine(), source);
+    expect(diagnostics.map((d) => d.message[3])).toEqual([
+      'read-before-declaration',
+    ]);
+    expect(source.slice(...(diagnostics[0].range as [number, number]))).toBe(
+      name
+    );
+  });
+
   test('the unit has its own span and no symbol reference', () => {
     expect(parseEpsil('36 km/h')[0]).toMatchObject({
       fn: ['Program', {

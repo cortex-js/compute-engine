@@ -258,8 +258,8 @@ let vIn = flowB / pipeArea(150 mm) |> m/s
 let vOut = flowB / pipeArea(75 mm) |> m/s
 check("continuity: four times faster", vOut / vIn, 4)
 let pOut = bernoulliOutlet(200 kPa, vIn, 0 m, vOut, 3 m, water.rho)
-checkRel("outlet pressure kPa", pOut |> kPa, 149.05672740081994 kPa, 1e-9) // ref.py
-checkRel("outlet pressure psi", pOut |> psi, 21.618850535683414 psi, 1e-9) // ref.py
+checkRel("outlet pressure kPa", pOut |> kPa, 149.05672740081994 kPa, 1e-9)   // ref.py
+checkRel("outlet pressure psi", pOut |> "psi", 21.618850535683414 psi, 1e-9) // ref.py
 check("outlet pressure is lower", pOut < 200 kPa, true)
 
 // The orifice equation, Q = C_d A √(2 Δp / ρ), as printed in ISO 5167.
@@ -600,7 +600,7 @@ let railStress = 200 GPa * alpha * railDT
 checkRel("rail thermal stress MPa", railStress |> MPa, 120 MPa, 1e-12) // 200e9 · 12e-6 · 50
 checkRel(
   "rail thermal stress psi",
-  railStress |> psi,
+  railStress |> "psi",
   17404.52852762511 psi,
   1e-12,
 ) // ref.py
@@ -679,14 +679,14 @@ check("the bearing is in the first quadrant", 0 deg < bearing < 90 deg, true)
 // Gudermannian function, and the scale factor is sec φ = cosh(y/R).
 let mercatorY = earthRadius * artanh(sin(N(lhr.lat)))
 checkRel("Mercator y of Heathrow", mercatorY, 6698.692482818581 km, 1e-12) // ref.py
-// workaround (CE-3698): the natural name `psi` (ψ, the isometric latitude) makes
-// each `psi` unit above it a read before declaration.
-let isoLat = mercatorY / earthRadius
-checkNear("sech(y/R) = cos φ", sech(isoLat), cos(lhr.lat), 1e-14)
-checkNear("tanh(y/R) = sin φ", tanh(isoLat), sin(lhr.lat), 1e-14)
-checkNear("arcosh(sec φ) = y/R", arcosh(1 / cos(N(lhr.lat))), isoLat, 1e-13)
-checkNear("inverse Mercator", arctan(sinh(isoLat)), lhr.lat, 1e-14)
-checkRel("Mercator scale", cosh(isoLat), 1.6055953891207104, 1e-12) // ref.py
+// The isometric latitude ψ. The unit `psi` in the quantities above is not this
+// variable, but a bare name after a pipe is: those two stages are strings.
+let psi = mercatorY / earthRadius
+checkNear("sech(y/R) = cos φ", sech(psi), cos(lhr.lat), 1e-14)
+checkNear("tanh(y/R) = sin φ", tanh(psi), sin(lhr.lat), 1e-14)
+checkNear("arcosh(sec φ) = y/R", arcosh(1 / cos(N(lhr.lat))), psi, 1e-13)
+checkNear("inverse Mercator", arctan(sinh(psi)), lhr.lat, 1e-14)
+checkRel("Mercator scale", cosh(psi), 1.6055953891207104, 1e-12) // ref.py
 
 // A local survey offset 1200 m east and 350 m south.
 // workaround: `hypot` takes real numbers, not quantities.

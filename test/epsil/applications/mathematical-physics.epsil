@@ -73,11 +73,9 @@ let L = 1 m
 let g = standardGravity
 let θ₀ = 2π / 3
 let T₀ = 2π * √(L / g)
-// workaround (CE-3698): the parameter would be `m`, but the unit `m` of
-// `1 m` above then reads a variable declared later in the block.
-let k2 = sin(θ₀ / 2)^2
-check("parameter of the 120 degree swing", k2, 3 / 4)
-let period = 4 * √(L / g) * ellipticK(k2)
+let m = sin(θ₀ / 2)^2
+check("parameter of the 120 degree swing", m, 3 / 4)
+let period = 4 * √(L / g) * ellipticK(m)
 checkRel("period at 120 degrees", period, 2.754560194054952 s, 1e-12) // ref.py
 checkRel(
   "the island gives the same period",
@@ -89,7 +87,7 @@ checkRel("period ratio T/T0", period / T₀, 1.37288050061835, 1e-12) // ref.py
 
 // Gauss: K(m) = π / (2 agm(1, √(1 - m))). The AGM converges quadratically,
 // which is how a calculator computes K.
-checkRel("K by the AGM", π / (2 * agm(1, √(1 - k2))), ellipticK(k2), 1e-15)
+checkRel("K by the AGM", π / (2 * agm(1, √(1 - m))), ellipticK(m), 1e-15)
 check("agm of equal numbers", agm(3, 3), 3) // agm(a, a) = a
 
 // The series T/T₀ = Σ (C(2n, n) / 4ⁿ)² mⁿ converges slowly at m = 3/4.
@@ -101,7 +99,7 @@ function periodRatioSeries(m, terms: integer) {
 }
 checkRel(
   "40 terms of the series",
-  periodRatioSeries(k2, 40),
+  periodRatioSeries(m, 40),
   1.3728802028942797,
   1e-13,
 ) // ref.py
@@ -126,14 +124,14 @@ checkRel(
 
 // The time to swing from the bottom to 60 degrees: t = √(L/g) F(φ | m), with
 // sin φ = sin(θ/2) / k.
-let φ₁ = arcsin(sin(π / 6) / √k2)
+let φ₁ = arcsin(sin(π / 6) / √m)
 checkRel(
   "time to reach 60 degrees",
-  √(L / g) * ellipticF(φ₁, k2),
+  √(L / g) * ellipticF(φ₁, m),
   0.2063420746952661 s,
   1e-12,
 ) // ref.py
-checkRel("F at a right angle is K", ellipticF(π / 2, k2), ellipticK(k2), 1e-15)
+checkRel("F at a right angle is K", ellipticF(π / 2, m), ellipticK(m), 1e-15)
 
 // Gauss-Chebyshev quadrature: K(m) = ½ ∫₋₁¹ (1 - m x²)^(-1/2) (1 - x²)^(-1/2) dx
 // is a weighted integral, and the nodes of the n-point rule are the zeros of
@@ -151,13 +149,13 @@ check(
 check("T3 by its closed form", chebyshevT(3, x), 4x^3 - 3x) // T₃(cos t) = cos 3t
 checkRel(
   "Gauss-Chebyshev K, 8 nodes",
-  gaussChebyshevK(k2, 8),
+  gaussChebyshevK(m, 8),
   2.156383135134963,
   1e-12,
 ) // ref.py
 checkRel(
   "Gauss-Chebyshev K, 16 nodes",
-  gaussChebyshevK(k2, 16),
+  gaussChebyshevK(m, 16),
   2.156515633081658,
   1e-12,
 ) // ref.py
@@ -593,7 +591,7 @@ checkNear(
 // of the library, with their units.
 let kB = boltzmannConstant
 let σ = 2π^5 * kB^4 / (15 * planckConstant^3 * speedOfLight^2)
-let σSI = σ |> W/(m^2*K^4)
+let σSI = σ |> "W/(m^2*K^4)"
 checkRel(
   "Stefan-Boltzmann constant", σSI, 5.6703744191844314e-8 W/(m^2*K^4), 1e-14,
 ) // ref.py
@@ -603,7 +601,7 @@ checkRel("against the library's constant", σ, stefanBoltzmannConstant, 1e-9) //
 let xWien = N(5 + lambertW(-5 * exp(-5)))
 checkNear("Wien's x", xWien, 4.965114231744276, 1e-14) // ref.py
 checkNear("x is a fixed point", 5 * (1 - exp(-xWien)), xWien, 1e-14)
-let wienB = planckConstant * speedOfLight / (xWien * kB) |> m*K
+let wienB = planckConstant * speedOfLight / (xWien * kB) |> "m*K"
 checkRel("Wien's constant", wienB, 2.8977719551851727e-3 m*K, 1e-13) // ref.py, CODATA 2.897771955e-3 m K
 // The temperature of the Sun from the peak of its spectrum at 501.7 nm.
 let sunTemperature = wienB / (501.7 nm) |> K
@@ -683,7 +681,7 @@ let roomT = 300 K
 function maxwellMoment(n: integer, mass: quantity, temperature: quantity) {
   (2 * kB * temperature / mass)^(n / 2) * 2 * gamma((n + 3) / 2) / √π
 }
-let meanSpeed = maxwellMoment(1, mN2, roomT) |> m/s
+let meanSpeed = maxwellMoment(1, mN2, roomT) |> "m/s"
 checkRel("mean speed of N2", meanSpeed, 476.1731090636186 m/s, 1e-12) // ref.py
 checkRel(
   "mean speed by its closed form",
@@ -832,14 +830,14 @@ checkNear(
 )
 checkNear(
   "K(m) = pi/2 2F1(1/2, 1/2; 1; m)",
-  π / 2 * hypergeometric2F1(1 / 2, 1 / 2, 1, k2),
-  ellipticK(k2),
+  π / 2 * hypergeometric2F1(1 / 2, 1 / 2, 1, m),
+  ellipticK(m),
   1e-15,
 )
 checkNear(
   "E(m) = pi/2 2F1(-1/2, 1/2; 1; m)",
-  π / 2 * hypergeometric2F1(-1 / 2, 1 / 2, 1, k2),
-  ellipticE(k2),
+  π / 2 * hypergeometric2F1(-1 / 2, 1 / 2, 1, m),
+  ellipticE(m),
   1e-15,
 )
 check(

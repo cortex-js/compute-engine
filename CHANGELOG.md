@@ -2,6 +2,13 @@
 
 ### Resolved Issues
 
+- **An Epsil program can declare a variable with the name of a unit after it
+  wrote a quantity with that unit** (CE-3698). `let a = 2 m; let m = 3; a` is
+  `2 m`; it was the error `read-before-declaration`. The same holds for the unit
+  of `quantity`, `unitConvert`, `isCompatibleUnit` and `unitDimension`. A name
+  after a pipe still names the variable: before `let m = 3`, write
+  `200 cm |> "m"`, not `200 cm |> m`.
+
 - **In an Epsil program, `nIntegrate`, `nLimit` and `nd` of an expression that
   names a formula give its value** (CE-4007). After `let F = t^3`,
   `nIntegrate(D(F, t), 0, 1)` is 1, `nLimit(D(F, t), 1)` is 3 and
