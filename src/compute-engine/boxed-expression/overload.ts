@@ -46,6 +46,10 @@ import {
   resolvedValueDefinition,
 } from './type-guards.js';
 import {
+  freeSymbolAdmitted,
+  isUndeclaredFreeSymbol,
+} from './free-symbol-admission.js';
+import {
   isErrorTypedOperand,
   isErrorTypedWithoutErrorValue,
 } from './error-typed-operand.js';
@@ -582,6 +586,9 @@ function prefilterAdmits(
   if (isRepairableOperatorSymbol(ce, op)) return true;
   if (policies?.untypedAtCollectionSlot?.(op, param)) return true;
   if (policies?.provisionalOperand?.(op, param)) return true;
+  // A free symbol that a use in arithmetic typed `number`, at a parameter that
+  // admits a symbol: the second pass of validation admits it.
+  if (freeSymbolAdmitted(op, param)) return true;
   // A bare parameter typed only by its index reads (`p[1] + 1` gives
   // `tuple<number>`) at a parameter that requires a LONGER tuple
   // (`tuple<number, number>`). The two tuples have different lengths, so
@@ -1629,7 +1636,7 @@ function admitsUnheldError(param: Type): boolean {
  * typing (`resolvedArm`'s value-arm JOIN) and the runtime clause selector
  * (`multi-clause.ts`), so the two cannot diverge. Write-free.
  *
- * With `relaxUnheldError`, an operand typed `error` that does not hold an
+ * With `relaxed`, an operand typed `error` that does not hold an
  * error value (a symbol declared `error` with no value, see
  * `isErrorTypedWithoutErrorValue()`) is not refuted at a parameter that
  * argument validation admits it at ({@link admitsUnheldError}): nothing is
@@ -1638,12 +1645,14 @@ function admitsUnheldError(param: Type): boolean {
  * `validate.ts`), and a caller uses it only when every arm refutes the call
  * on the strict reading (see {@link triStateSelect}). An arm that admits
  * the operand on the strict reading (a parameter typed `error` or `any`)
- * is then still selected.
+ * is then still selected. With `relaxed`, a free symbol whose type was
+ * inferred is also admitted at a parameter that admits a symbol
+ * ({@link freeSymbolAdmitted}).
  */
 export function armAdmission(
   ops: ReadonlyArray<Expression>,
   arm: FunctionSignature,
-  relaxUnheldError = false
+  relaxed = false
 ): Admission {
   if (!arityAdmits(arm, ops.length)) return 'refute';
   let undecidable = false;
@@ -1657,8 +1666,10 @@ export function armAdmission(
     // the arm.
     if (a === 'undecidable' && provablyDisjointByTag(ops[i].type.type, param))
       a = 'refute';
+    if (relaxed && a === 'refute' && freeSymbolAdmitted(ops[i], param))
+      a = 'admit';
     if (
-      relaxUnheldError &&
+      relaxed &&
       a === 'refute' &&
       isErrorTypedWithoutErrorValue(ops[i]) &&
       admitsUnheldError(param)
@@ -1713,14 +1724,14 @@ export function triStateSelect(
   | { kind: 'selected'; index: number }
   | { kind: 'blocked'; nonRefuted: number[] }
   | { kind: 'none' } {
-  const admissionsOf = (relaxUnheldError: boolean): Admission[] =>
+  const admissionsOf = (relaxed: boolean): Admission[] =>
     arms.map((a, k): Admission => {
       const permutation = named?.[k];
       if (named !== undefined && permutation === undefined) return 'refute';
       return armAdmission(
         permutation === undefined ? ops : permuteOps(ops, permutation),
         a,
-        relaxUnheldError
+        relaxed
       );
     });
   let admissions = admissionsOf(false);
@@ -1733,9 +1744,14 @@ export function triStateSelect(
   // number) = a + 1` and `f(a: string) = "s"`, `f(e)` is `f(e)`, not the
   // `no-matching-clause` error. An arm that admits the operand on the strict
   // reading (`f(a: error) = …`, `f(a: any) = …`) is selected as before.
+  // The same second reading admits a free symbol whose type was inferred at a
+  // parameter that admits a symbol: after `r^2`, `f(r)` selects `f(a:
+  // symbol)`, unless a clause admits a number.
   if (
     admissions.every((a) => a === 'refute') &&
-    ops.some((op) => isErrorTypedWithoutErrorValue(op))
+    ops.some(
+      (op) => isErrorTypedWithoutErrorValue(op) || isUndeclaredFreeSymbol(op)
+    )
   )
     admissions = admissionsOf(true);
 

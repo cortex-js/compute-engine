@@ -2121,7 +2121,15 @@ a wider type.
 
 A symbol is a value of the type `symbol`, so at a parameter that admits `symbol`
 the body is applied to it: with `f` declared `(symbol) -> symbol` and assigned
-`s ↦ s`, `f(q)` gives `q`.
+`s ↦ s`, `f(q)` gives `q`. The type that a use in arithmetic inferred for the
+symbol does not change this: after `q^2`, `q` is typed `number`, and `f(q)` is
+still `q`, as is `[q]` at `list<symbol>` (`freeSymbolsAdmitted()`,
+`validate.ts`). A variable declared `symbol` or `list<symbol>` takes the same
+values (`freeSymbolsFit()`, `free-symbol-admission.ts`). A symbol with a
+declared type (`let q: number`), a constant and a symbol with a value are refused at `symbol`: after `q := 2`, `f(q)` is an
+`incompatible-type` error. In a function with several clauses, a clause that
+accepts the inferred type is selected first: after `q^2`, `g(q)` selects
+`g(x: number)` and not `g(x: symbol)`.
 
 The same rule applies to a parameter that the author annotated on the literal
 (`makeLambda`, `function-utils.ts`). With `function h(k: integer) { 2*k }`, `h(m)`

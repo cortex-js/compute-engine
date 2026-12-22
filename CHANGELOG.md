@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+### Resolved Issues
+
+- **A symbol used in arithmetic is still accepted at a parameter declared
+  `symbol` or `list<symbol>`** (CE-3985). With `function one(x: symbol) { x }`,
+  `one(r)` after `r^2` gives `r`; before, the static check reported "expected
+  `symbol`, got `number`". The same holds for `dims([r, theta])` with
+  `function dims(xs: list<symbol>)`, and for a variable:
+  `let c: list<symbol> = [r, theta]` was an error when the program ran. A symbol
+  with a value or a declared type, and a constant such as `pi`, are still
+  refused.
+
 ### New Features
 
 - **JavaScript compiles `listFrom` of a set of integers held in a local**, in

@@ -690,7 +690,7 @@ import {
   viewSourceSlot,
   isOptimumFunctionOperand,
   mapsOverUntypedOperand,
-  freeSymbolCellsAdmitted,
+  freeSymbolsAdmitted,
   setOperandRefused,
   tupleOperandRefused,
   readParameterAsBound,
@@ -20378,9 +20378,9 @@ function partialLiteralCallType(
  * every value of the type of the argument; when in doubt it is false.
  * False in non-strict mode and for a call with a `Spread` argument, and
  * for an argument whose number type comes from a mapping operator over an
- * untyped operand, at a collection parameter (CE-2195), and for a list of
- * free symbols that the argument check admits (`freeSymbolCellsAdmitted()`):
- * with `h := (xs: list<symbol>) ↦ Length(xs)`, `h([u, v])` is typed by the
+ * untyped operand, at a collection parameter (CE-2195), and for a free
+ * symbol or a list of them that the argument check admits
+ * (`freeSymbolsAdmitted()`): with `h := (xs: list<symbol>) ↦ Length(xs)`, `h([u, v])` is typed by the
  * body, not `error` (CE-3926).
  */
 function literalAnnotationsRefuse(
@@ -20408,9 +20408,10 @@ function literalAnnotationsRefuse(
       mapsOverUntypedOperand(x, types[i])
     )
       return false;
-    // A list of free symbols that the argument check admits is not refused
-    // (`freeSymbolCellsAdmitted()`): its type reads each symbol as a number.
-    if (isExpression(x) && freeSymbolCellsAdmitted(x, types[i])) return false;
+    // A free symbol, or a list of them, that the argument check admits is not
+    // refused (`freeSymbolsAdmitted()`): its type reads each symbol as a
+    // number.
+    if (isExpression(x) && freeSymbolsAdmitted(x, types[i])) return false;
     return annotationRefusesOperand(types[i], d);
   });
 }

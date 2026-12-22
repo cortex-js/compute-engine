@@ -315,21 +315,21 @@ check("eps^abcd eps_abcd in Minkowski space", epsSquared, -24)
 // A metric is the matrix g_ij of the line element ds^2 = g_ij dx^i dx^j, with
 // the list of its coordinates. Some are pasted from the textbook as LaTeX.
 let polar = $\begin{pmatrix}1 & 0\\ 0 & r^2\end{pmatrix}$
-let polarCoords = [r, theta]
+let polarCoords: list<symbol> = [r, theta]
 let cylindrical = [[1, 0, 0], [0, r^2, 0], [0, 0, 1]]
-let cylindricalCoords = [r, phi, z]
+let cylindricalCoords: list<symbol> = [r, phi, z]
 let spherical = [[1, 0, 0], [0, r^2, 0], [0, 0, r^2 * sin(theta)^2]]
-let sphericalCoords = [r, theta, phi]
+let sphericalCoords: list<symbol> = [r, theta, phi]
 // The sphere of radius R, the Poincare half-plane, and the torus whose tube
 // of radius rho turns around a circle of radius c (u around the tube, v
 // around the axis). The scale factor of FLRW below is the textbook a(t), so
 // `a` is a function in the whole program, and the radius of the sphere is R.
 let sphere = [[R^2, 0], [0, R^2 * sin(theta)^2]]
-let sphereCoords = [theta, phi]
+let sphereCoords: list<symbol> = [theta, phi]
 let halfPlane = [[1 / y^2, 0], [0, 1 / y^2]]
-let halfPlaneCoords = [x, y]
+let halfPlaneCoords: list<symbol> = [x, y]
 let torus = $\begin{pmatrix}\rho^2 & 0\\ 0 & (c+\rho\cos u)^2\end{pmatrix}$
-let torusCoords = [u, v]
+let torusCoords: list<symbol> = [u, v]
 // Schwarzschild, in units G = c = 1, and the FLRW universe with the scale
 // factor a(t).
 let schwarzschildF = $1-\frac{2m}{r}$
@@ -339,7 +339,7 @@ let schwarzschild = [
   [0, 0, r^2, 0],
   [0, 0, 0, r^2 * sin(theta)^2],
 ]
-let spacetimeCoords = [t, r, theta, phi]
+let spacetimeCoords: list<symbol> = [t, r, theta, phi]
 // The flat FLRW universe (k = 0) in comoving Cartesian coordinates.
 // workaround (CE-3942): with the curvature index k, in spherical coordinates,
 // `simplify` does not cancel the factor 1 - k r^2 of
@@ -348,7 +348,7 @@ let spacetimeCoords = [t, r, theta, phi]
 // 6 seconds.
 let flrw =
   [[-1, 0, 0, 0], [0, a(t)^2, 0, 0], [0, 0, a(t)^2, 0], [0, 0, 0, a(t)^2]]
-let comovingCoords = [t, x, y, z]
+let comovingCoords: list<symbol> = [t, x, y, z]
 
 /// The inverse metric g^ij.
 // workaround (CE-3934): `inverse`, `determinant` and `trace` stay unevaluated
@@ -401,11 +401,7 @@ check(
 // ---------------------------------------------------------------------------
 
 /// The partial derivatives of the metric: dg[i][j][k] = d_k g_ij.
-// workaround (CE-3985): the natural type of the coordinates is `list<symbol>`,
-// but a coordinate that a metric uses in arithmetic (`r^2`) is typed `number`,
-// and a list of such symbols is refused at that type ("Expected
-// `list<symbol>`, got `vector<2>`"); the functions take `list`.
-function metricDerivatives(g: matrix, xs: list) -> list {
+function metricDerivatives(g: matrix, xs: list<symbol>) -> list {
   let n = length(xs)
   // `evaluate(xs[k])`: the variable of `D` is a name, and `xs[k]` is not one.
   // workaround (CE-3922): `D(g[i][j], …)` stays unevaluated for some entries
@@ -418,7 +414,7 @@ function metricDerivatives(g: matrix, xs: list) -> list {
 
 /// The Christoffel symbols of the first kind:
 /// Gamma_ijk = (d_k g_ij + d_j g_ik - d_i g_jk) / 2.
-function christoffel1(g: matrix, xs: list) -> list {
+function christoffel1(g: matrix, xs: list<symbol>) -> list {
   let n = length(xs)
   let dg = metricDerivatives(g, xs)
   [
@@ -432,7 +428,7 @@ function christoffel1(g: matrix, xs: list) -> list {
 
 /// The Christoffel symbols of the second kind, Gamma^i_jk = g^il Gamma_ljk:
 /// the first index is the upper one.
-function christoffel2(g: matrix, xs: list) -> list {
+function christoffel2(g: matrix, xs: list<symbol>) -> list {
   let n = length(xs)
   let gInv = inverseMetric(g)
   let low = christoffel1(g, xs)
@@ -447,7 +443,7 @@ function christoffel2(g: matrix, xs: list) -> list {
 
 /// The Riemann tensor R^i_jkl = d_k Gamma^i_jl - d_l Gamma^i_jk
 ///   + Gamma^i_kh Gamma^h_jl - Gamma^i_lh Gamma^h_jk.
-function riemann(G: list, xs: list) -> list {
+function riemann(G: list, xs: list<symbol>) -> list {
   let n = length(xs)
   [
     [
@@ -479,7 +475,7 @@ function ricciFromRiemann(Rm: list) -> list {
 
 /// One component R_jl of the Ricci tensor, straight from the connection,
 /// without the n^4 components of the Riemann tensor (for a spacetime).
-function ricciComponent(G: list, xs: list, j: integer, l: integer) {
+function ricciComponent(G: list, xs: list<symbol>, j: integer, l: integer) {
   let n = length(xs)
   simplify(
     sum(
@@ -496,7 +492,7 @@ function ricciComponent(G: list, xs: list, j: integer, l: integer) {
 }
 
 /// The Ricci tensor from the connection.
-ricci(G: list, xs: list) =
+ricci(G: list, xs: list<symbol>) =
   [[ricciComponent(G, xs, j, l) for l in 1..length(xs)] for j in 1..length(xs)]
 
 /// The scalar curvature R = g^ij R_ij.
@@ -676,7 +672,7 @@ areaElement(g: matrix) = simplify(sqrt(determinant(g)))
 // `bind` parameters for u and v; called with `torus[1][1]`, it prints
 // "Assertion failed" and its value is the error "Function body must be a
 // scoped Block expression".
-function orthogonalCurvature(g: matrix, xs: list, w) {
+function orthogonalCurvature(g: matrix, xs: list<symbol>, w) {
   let (p, q) = (xs[1], xs[2])
   let Gu = D(evaluate(g[2][2]), evaluate(p))
   let Ev = D(evaluate(g[1][1]), evaluate(q))
@@ -868,12 +864,12 @@ checkZero(
 scaleFactors(g: matrix) = [simplify(sqrt(g[i][i])) for i in 1..length(g)]
 
 /// The gradient of a scalar field: d_i f / h_i.
-gradient(f, xs: list, h: list) =
+gradient(f, xs: list<symbol>, h: list) =
   [simplify(D(f, evaluate(xs[i])) / h[i]) for i in 1..length(xs)]
 
 /// The divergence of a field F of physical components:
 /// (1 / J) sum_i d_i (J F_i / h_i), with J = h_1 h_2 h_3.
-function divergence(F: list, xs: list, h: list) {
+function divergence(F: list, xs: list<symbol>, h: list) {
   let J = product(h)
   simplify(
     sum([D(evaluate(J * F[i] / h[i]), evaluate(xs[i])) for i in 1..length(xs)])
@@ -882,7 +878,7 @@ function divergence(F: list, xs: list, h: list) {
 }
 
 /// The curl in three dimensions: (curl F)_i = h_i / J eps_ijk d_j (h_k F_k).
-function curl(F: list, xs: list, h: list) {
+function curl(F: list, xs: list<symbol>, h: list) {
   let J = product(h)
   [
     simplify(
@@ -900,7 +896,7 @@ function curl(F: list, xs: list, h: list) {
 
 /// The Laplacian for any metric: (1 / sqrt g) d_i (sqrt g g^ij d_j f).
 /// `volume` is sqrt(det g).
-function laplacian(f, g: matrix, xs: list, volume) {
+function laplacian(f, g: matrix, xs: list<symbol>, volume) {
   let n = length(xs)
   let gInv = inverseMetric(g)
   let flux =
@@ -1053,7 +1049,7 @@ check(
 
 /// The covariant derivative of a vector field: T[i][j] = nabla_j V^i
 /// = d_j V^i + Gamma^i_jk V^k.
-function covariantVector(G: list, xs: list, V: list) -> list {
+function covariantVector(G: list, xs: list<symbol>, V: list) -> list {
   let n = length(xs)
   [
     [
@@ -1068,7 +1064,7 @@ function covariantVector(G: list, xs: list, V: list) -> list {
 
 /// The covariant derivative of a covector field: T[i][j] = nabla_j w_i
 /// = d_j w_i - Gamma^k_ji w_k.
-function covariantCovector(G: list, xs: list, w: list) -> list {
+function covariantCovector(G: list, xs: list<symbol>, w: list) -> list {
   let n = length(xs)
   [
     [
@@ -1129,7 +1125,7 @@ check("metric compatibility", nonzeroComponents(metricGradient), [])
 
 /// The Killing operator nabla_i xi_j + nabla_j xi_i of a vector field: it
 /// vanishes when the flow of xi is an isometry.
-function killingResidual(g: matrix, G: list, xs: list, xi: list) -> list {
+function killingResidual(g: matrix, G: list, xs: list<symbol>, xi: list) -> list {
   let n = length(xs)
   let xiLow = [sum(g[i][j] * xi[j], (j, 1, n)) for i in 1..n]
   let T = covariantCovector(G, xs, xiLow)
@@ -1201,7 +1197,7 @@ function geodesicAcceleration(G: list, vs: list) -> list {
 
 /// The residual of the geodesic equations along a curve given by the
 /// expressions of the coordinates in the parameter s.
-function geodesicResidual(G: list, xs: list, curve: list, s) -> list {
+function geodesicResidual(G: list, xs: list<symbol>, curve: list, s) -> list {
   let n = length(xs)
   let onCurve = [Rule(evaluate(xs[i]), curve[i]) for i in 1..n]
   let velocity = [D(evaluate(curve[i]), evaluate(s)) for i in 1..n]
@@ -1277,7 +1273,7 @@ checkVanishes(
 
 /// The metric that the Euclidean metric induces through the map X(xs):
 /// g' = J^T J, the transformation law of a (0, 2) tensor.
-function inducedMetric(X: list, xs: list) -> matrix {
+function inducedMetric(X: list, xs: list<symbol>) -> matrix {
   let J = jacobianMatrix(X, evaluate(xs))
   map(simplify, transpose(J) * J)
 }
