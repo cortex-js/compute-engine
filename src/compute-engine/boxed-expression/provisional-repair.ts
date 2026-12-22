@@ -8,7 +8,7 @@ import type {
 import { canonicalFunctionLiteralArguments } from '../function-utils.js';
 import { isScratchBinding } from '../scratch-scopes.js';
 import { scopeActivationTemplate } from './ambient-chain.js';
-import { isOperatorDef } from './definition-guards.js';
+import { holdsFunction, isOperatorDef } from './definition-guards.js';
 import { beforeDefinitionWrite } from './definition-restore-point.js';
 import { isEffectContractError } from './effects-inference.js';
 import { errorValue } from './error-value.js';
@@ -86,8 +86,8 @@ function holdDependentWithInvalidBody(
   });
 }
 
-/** Whether `name`, looked up from `scope`, has an operator definition or a
- * value definition of a function type. */
+/** Whether `name`, looked up from `scope`, has an operator definition, or a
+ * value definition of a function type or that holds a function. */
 function resolvesToFunction(
   ce: ComputeEngine,
   name: string,
@@ -96,7 +96,7 @@ function resolvesToFunction(
   const def = ce._inScope(scope, () => ce.lookupDefinition(name));
   if (def === undefined) return false;
   if (isOperatorDef(def)) return true;
-  return def.value.type.matches('function');
+  return def.value.type.matches('function') || holdsFunction(def);
 }
 
 /** Whether the scopes `a` and `b` stand for the same lexical level, for the

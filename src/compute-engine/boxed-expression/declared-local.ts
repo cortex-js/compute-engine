@@ -39,12 +39,15 @@ export function programVariableStatementsOf(
   return PROGRAM_VARIABLE_STATEMENTS.get(def);
 }
 
-/** Forget the statements of `def` at a write of its value: from then on,
- * the value, or its absence, is what the variable holds. */
+/** Forget the statements of `def`, and that they give it a function
+ * (`markFunctionHolder()`), at a write of its value: from then on, the value,
+ * or its absence, is what the variable holds. */
 export function forgetProgramVariableStatements(def: object): void {
-  if (!PROGRAM_VARIABLE_STATEMENTS.has(def)) return;
+  if (!PROGRAM_VARIABLE_STATEMENTS.has(def) && !FUNCTION_HOLDERS.has(def))
+    return;
   beforeDefinitionWrite(def);
   PROGRAM_VARIABLE_STATEMENTS.delete(def);
+  FUNCTION_HOLDERS.delete(def);
 }
 
 /** Sequence locals whose types cannot be narrowed by a use. */
@@ -58,6 +61,28 @@ export function markDeclaredLocal(def: object): void {
 /** Whether the block-local binding `def` has a declared type. */
 export function isDeclaredLocal(def: object): boolean {
   return DECLARED_LOCALS.has(def);
+}
+
+/** The variables of a block or a program that are declared with a type, whose
+ * initial value is a function and that no `Assign` of the block writes. The
+ * declared type can be wider than a function type (`let f: any = (x) => x`),
+ * and the variable has no value while the block is made canonical. The first
+ * write of a variable of a program removes its entry
+ * (`forgetProgramVariableStatements()`): its value, or the absence of one,
+ * then answers. A restore point puts an entry back with its definition. */
+const FUNCTION_HOLDERS = new WeakMap<object, true>();
+registerDefinitionSideTable(FUNCTION_HOLDERS);
+
+/** Record that the variable `def` holds a function in the whole block that
+ * declares it (see `FUNCTION_HOLDERS`). */
+export function markFunctionHolder(def: object): void {
+  beforeDefinitionWrite(def);
+  FUNCTION_HOLDERS.set(def, true);
+}
+
+/** Whether `markFunctionHolder()` marked `def`. */
+export function isFunctionHolder(def: object): boolean {
+  return FUNCTION_HOLDERS.has(def);
 }
 
 /**

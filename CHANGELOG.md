@@ -50,6 +50,17 @@
   `Series`, and `symbol("x")` can name the variable. `ND`, `NIntegrate` and
   `NLimit` run a requested evaluation even in a product with zero.
 
+- **A variable declared `any` that holds a function is called before a
+  parenthesis in a `$…$` LaTeX island** (CE-4067). After
+  `let f: any = (x) => x + 1`, `$f(2)$` is 3; it was `2(x) => x + 1`, the
+  product of the function and 2. The same holds for the types `unknown` and
+  `expression`, and for a variable of a function or of a `do` block. A
+  function body that reads such a variable follows its value: after `f = 3`,
+  it gives the product 6. A parameter declared `any` is still a factor. In a
+  statement that is not in a function, so is a variable to which the same
+  program gives both a number and a function. Declare the type `function` for
+  them.
+
 - **An oscillatory integral of one sign keeps the adaptive error estimate
   when the original samples reveal a distant peak** (CE-3919). This avoids
   reporting a small error from extrapolating only the earlier oscillations.

@@ -292,6 +292,7 @@ import {
 } from './utils.js';
 import {
   markDeclaredLocal,
+  markFunctionHolder,
   markOpenIterationVariable,
   markFunctionStatementLocal,
   markSingleFunctionLocal,
@@ -5035,7 +5036,26 @@ function definitionAttribute(
   key: string
 ): Expression | undefined {
   if (!isFunction(op, 'DefineFunction')) return undefined;
-  const attributes = op.ops[2];
+  return attributeEntry(op.ops[2], key);
+}
+
+/** The initial value that the `Declare` statement `op` gives to its name, or
+ * `undefined`, read structurally: the positional value operand, or the `value`
+ * entry of the attributes dictionary (see `declareHasValue()`). */
+function initialValueOf(op: Expression): Expression | undefined {
+  if (!isFunction(op, 'Declare') || !declareHasValue(op.ops)) return undefined;
+  if (op.nops > 3) return op.ops[2];
+  const last = op.ops[op.nops - 1];
+  return isDictionary(last) || isFunction(last, 'Dictionary')
+    ? attributeEntry(last, 'value')
+    : last;
+}
+
+/** The entry `key` of `attributes`, a dictionary that can be not boxed yet. */
+function attributeEntry(
+  attributes: Expression | undefined,
+  key: string
+): Expression | undefined {
   if (isDictionary(attributes)) return attributes.get(key);
   if (!isFunction(attributes, 'Dictionary')) return undefined;
   const pair = attributes.ops.find(
@@ -6488,6 +6508,15 @@ function canonicalSequence(
       if (explicitlyDeclared.has(name)) {
         hoisted.value._fixedInitializationType = true;
         hoisted.value.inferredType = false;
+        // A function literal is known before the bodies of the functions of
+        // a program are made canonical. Any other initial value is read
+        // from its type when its `Declare` is canonical, below.
+        if (
+          declared !== undefined &&
+          isFunction(initialValueOf(declared), 'Function') &&
+          !isAssignedName(name)
+        )
+          markFunctionHolder(hoisted.value);
       } else if (
         knownType !== undefined &&
         persistentType !== undefined &&
@@ -6636,6 +6665,21 @@ function canonicalSequence(
     }
   }
   const initializedLater = new Set(laterInitializers.values());
+  // A variable declared with a type wider than a function type, whose
+  // canonical `Declare` gives it a function (`let f: any = makeAdder(1)`): the
+  // statements that follow read `f(2)` as a call (`markFunctionHolder()`).
+  const noteFunctionHolder = (statement: Expression): void => {
+    const declaration = typedStatement(statement);
+    const name = isFunction(declaration, 'Declare')
+      ? sym(declaration.op1)
+      : undefined;
+    if (name === undefined || !explicitlyDeclared.has(name)) return;
+    const type = initialValueOf(declaration)?.type;
+    if (type === undefined || type.isUnknown || type.type === 'never') return;
+    if (!type.matches('function') || isAssignedName(name)) return;
+    const binding = scope?.bindings.get(name);
+    if (isValueDef(binding)) markFunctionHolder(binding.value);
+  };
   let statements: Expression[];
   const withdrawConformances: (() => void)[] = [];
   enterBody();
@@ -6720,6 +6764,7 @@ function canonicalSequence(
           early?.get(op) ??
           holdDefinitions.get(op) ??
           canonicalizeStatement(prepared);
+        noteFunctionHolder(statement);
         if (
           program &&
           (isFunction(statement, 'Declare') || isFunction(statement, 'Assign'))

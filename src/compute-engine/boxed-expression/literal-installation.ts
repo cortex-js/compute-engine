@@ -92,7 +92,16 @@ export function installRebuiltLiteral(
           latestDeclaredEffectsSite(def)
         );
     }
-    def.value = rebuilt;
+    // A constant keeps its function: only the reading of the body changes. The
+    // definition is writable for this write only.
+    const flags = def as unknown as { _isConstant: boolean };
+    const constant = flags._isConstant;
+    flags._isConstant = false;
+    try {
+      def.value = rebuilt;
+    } finally {
+      flags._isConstant = constant;
+    }
     registerProvisionalDependents(ce, rebuilt, def);
     // No effects-provenance recording on this branch — deliberately. The
     // `value` setter writes the stored expression only; it never touches the
