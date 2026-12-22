@@ -2,6 +2,22 @@
 
 ### Resolved Issues
 
+- **In an Epsil program, a variable that holds a number or a quantity is a factor
+  before a parenthesis in a `$…$` LaTeX island** (CE-3704). After `let A = 2` and
+  `let sigma = 5`, `$\sigma A (2+1)$` is 30; it was the error "expected a
+  function, got `number`". The same holds for a parameter with a type
+  (`A: number`), the variable of a loop over numbers, and a variable with the
+  name of a function that the host declared. A variable that holds a function,
+  a parameter with no type, and a variable whose value the program does not show
+  to be a number or a quantity are still called: give them a type, or write
+  `\cdot`. A host that gives its own `parseLatex` option does not get this
+  reading: leave the option out to read the islands with the engine, as the
+  `epsil` command line now does.
+
+- **A symbol that holds a quantity is a factor before a parenthesis.** When `a`
+  is `2 m^2`, `a(3+1)` in LaTeX is `8 m^2`; it was the error "expected a
+  function, got `quantity`". `2a(3+1)` already gave a product.
+
 - **`N()` of the determinant of a computed matrix, or of a matrix with symbolic
   cells, is `0` when the exact determinant is 0** (CE-4000). The determinant of
   `[[1/3, 2/7], [2/3, 4/7]]` times `[[1, 2], [3, 5]]` gave

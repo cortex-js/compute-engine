@@ -2385,10 +2385,36 @@ importing it directly. The functions that take an engine (`executeEpsil`,
 use the `parseLatex`
 option, or else `ce.parse(latex, { form: "raw" })`: the LaTeX syntax of the
 engine, with the engine-wide `ce.latexOptions` and the functions that the
-engine knows when the program is parsed. The program is parsed before its
-first statement runs, so its own bindings do not count: with a function `g`
-declared by the host, `let g = 5` then `$g(3)$` reads the island as a call of
-`g`.
+engine knows when the program is parsed.
+
+An island also knows the variables that the program binds where the island is,
+when the program shows that their value is a number, a quantity or a list of
+them. Such a variable followed by a parenthesis is a factor of a product:
+
+```epsil
+let A = 2
+let sigma = 5
+$\sigma A (2+1)$
+// ➔ 30
+```
+
+The type annotation shows it (`A: number`, for a variable or a parameter), or
+the values that the program gives to the variable: a literal, an arithmetic
+expression, an element of a list of numbers, or a call of a function that the
+program defines, or of the library, whose result is always such a value. The
+variable shadows a definition of the host: with a function `g`
+declared by the host, `let g = 5` then `$g(3)$` is 15.
+
+Every other name keeps the reading that it has with no binding, where `A(2+1)`
+is a call. These are the variables whose value is or can be a function, a
+parameter with no type annotation, a name that a `match` pattern binds, and a
+variable whose value the island cannot tell, such as `let A = L |> m` (a unit
+conversion) or the result of a `match`. To multiply one of them, write
+`$A \cdot (2+1)$`, or give the variable a type: `let A: quantity = L |> m`.
+
+A `parseLatex` option gets the text of the island only, and does not know the
+variables: leave the option out to read the islands with the engine.
+
 Without a parser (`parseEpsil` with no `parseLatex`, or an engine of the
 core-only entry), an island produces a `latex-parsing-unavailable` diagnostic
 instead of a spliced expression.

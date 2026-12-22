@@ -41,14 +41,20 @@ describe('EPSIL LATEX ISLANDS (stub parser)', () => {
 
   test('an island is spliced in as a primary', () => {
     const [value] = parseEpsil('$\\frac{1}{2}$', undefined, stub);
-    expect(bare(operand(value, 1)!)).toStrictEqual(['LatexStub', '\\frac{1}{2}']);
+    expect(bare(operand(value, 1)!)).toStrictEqual([
+      'LatexStub',
+      '\\frac{1}{2}',
+    ]);
   });
 
   test('the spliced node carries the island Epsil-source range', () => {
     const source = '$x+1$';
     const [value] = parseEpsil(source, undefined, stub);
     // The whole `$…$` span, including the delimiters.
-    expect((operand(value, 1) as any).sourceOffsets).toStrictEqual([0, source.length]);
+    expect((operand(value, 1) as any).sourceOffsets).toStrictEqual([
+      0,
+      source.length,
+    ]);
   });
 
   test('an island composes inside a larger expression', () => {
@@ -92,7 +98,11 @@ describe('EPSIL LATEX ISLANDS (real engine)', () => {
       parseLatex,
     });
     expect(diags).toHaveLength(0);
-    expect(bare(operand(value, 1)!)).toStrictEqual(['Multiply', 2, ['Divide', 1, 2]]);
+    expect(bare(operand(value, 1)!)).toStrictEqual([
+      'Multiply',
+      2,
+      ['Divide', 1, 2],
+    ]);
   });
 });
 
@@ -175,6 +185,163 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
     epsilHover(ce, text, 4, { parseLatex });
     expect(seen).toEqual([]);
     expect(injected.length).toBeGreaterThanOrEqual(4);
+  });
+
+  // CE-3704
+  describe('a variable of the program before a parenthesis', () => {
+    const run = (source: string, ce = new ComputeEngine()): string => {
+      const { value, diagnostics } = executeEpsil(ce, source);
+      expect(diagnostics).toEqual([]);
+      return value.toString();
+    };
+
+    test('a number is a factor', () => {
+      const source = 'let A = 2\nlet sigma = 5\n$\\sigma A (2+1)$';
+      expect(checkEpsil(new ComputeEngine(), source).diagnostics).toEqual([]);
+      expect(run(source)).toBe('30');
+      expect(
+        run(
+          'let A = 2\nlet T = 3\nlet T_0 = 2\nlet sigma = 5\n$\\sigma A (T^4 - T_0^4)$'
+        )
+      ).toBe('650');
+      // A power applies to the parenthesis, not to the product.
+      expect(run('let A = 2\n$A(2+1)^2$')).toBe('18');
+      // `N` and `D` are also functions of the library.
+      expect(run('let N = 5\n$N(2+1)$')).toBe('15');
+    });
+
+    test('a function is called', () => {
+      expect(run('let F = (x) => x + 1\n$2F(2)^2$')).toBe('18');
+      expect(run('let F: any = (x) => x + 1\n$F(2)$')).toBe('3');
+      expect(run('function F(x) { x + 1 }\n$2F(2)^2$')).toBe('18');
+      expect(run('function h(F) { $F(3)$ }\nh((x) => x^2)')).toBe('9');
+    });
+
+    test('a value that can hold a function is called, and groups as a call', () => {
+      const F = 'let F = (x) => x\n';
+      expect(run(F + '$-F(3)^2$')).toBe('-9');
+      expect(run('let F = (x) => [x, 2]\n$F(3)[1]$')).toBe('3');
+      expect(run('let F = (x) => x > 1\n$\\neg F(3)$')).toBe('"False"');
+      expect(run('function h(F) { $-F(3)$ }\nh((x) => x)')).toBe('-3');
+      // The program does not show that these values are not functions.
+      const call = '((x) => x + 1)';
+      expect(run(`function h(F) { let B = F; $B(2)$ }\nh${call}`)).toBe('3');
+      expect(
+        run('function h(fs) { [$F(2)$ for F in fs] }\nh([(x) => x + 1])')
+      ).toBe('[3]');
+      expect(run('let d = [(x) => x + 1, 5]\nlet G = d[1]\n$2G(2)^2$')).toBe(
+        '18'
+      );
+      for (const type of ['any', 'unknown', 'expression'])
+        expect(run(`let F: ${type} = (x) => x + 1\n$F(2)$`)).toBe('3');
+      // The initializer of a local reads the outer name.
+      expect(
+        run(
+          'let F: any = (x) => x + 1\nfunction h() { let F = $F(2)$; F }\nh()'
+        )
+      ).toBe('3');
+      // A function literal reads the name that its own statement declares.
+      expect(
+        run(
+          'let F = 2\nfunction h() { let F = (n) => if n <= 0 { 0 } else { $F(n-1)$ }; F(3) }\nh()'
+        )
+      ).toBe('0');
+    });
+
+    test('a value computed from data is a factor', () => {
+      expect(run('let A = 1\nA = A + 1\n$-A(3)$')).toBe('-6');
+      expect(run('let A = sqrt(4)\n$A(3)$')).toBe('6');
+      expect(run('let xs = [1, 2]\nlet A = xs[2]\n$A(3)$')).toBe('6');
+      expect(run('let r = {a: 2}\nlet A = r.a\n$A(3)$')).toBe('6');
+      expect(run('function f(r) { pi * r^2 }\nlet A = f(1)\n$A(3)$')).toBe(
+        '3pi'
+      );
+      expect(run('let A = 2\nlet B = $A(3)$\n$B(4)$')).toBe('24');
+      expect(run('let f = (x) => x^2\nlet A = f(3)\n$A(2)$')).toBe('18');
+      expect(run('let S = [1, 2, 3] |> sum\n$S(2)$')).toBe('12');
+      expect(run('let S = mean([1, 2, 3])\n$S(2)$')).toBe('4');
+    });
+
+    test('the result of a function is a factor, and the function is called', () => {
+      expect(run('function F(x) { x + 1 }\nlet A = F(1)\n$A(2)+F(3)^2$')).toBe(
+        '20'
+      );
+      expect(run('let g = (n) => (x) => x + n\nlet F = g(1)\n$-F(2)$')).toBe(
+        '-3'
+      );
+      expect(
+        run(
+          'let fs = arrayFrom([(x) => x + 1], "function")\nlet F = fs[1]\n$F(2)^2$'
+        )
+      ).toBe('9');
+    });
+
+    test('a function that a later assignment gives keeps its call', () => {
+      // The static type of `F` is a number, so its call is an error: the
+      // island must not give a product with a function instead.
+      for (const source of [
+        'function g(x) { 1 }\ng := (x) => (y) => y + 1\nlet F = g(0)\n$-F(2)^2$',
+        'let A = [1, 2]\nA[1] := (x) => x + 1\nlet F = A[1]\n$-F(2)^2$',
+      ]) {
+        const { diagnostics } = executeEpsil(new ComputeEngine(), source);
+        expect(diagnostics.map(({ code }) => code)).toEqual([
+          'expected-function',
+        ]);
+      }
+      // An assignment that gives a number changes nothing.
+      expect(run('let A = [1, 2]\nA[1] := 5\nlet F = A[1]\n$F(2)$')).toBe('10');
+      expect(
+        run('function g(x) { 1 }\ng := (x) => x + 1\nlet F = g(2)\n$F(2)^2$')
+      ).toBe('12');
+    });
+
+    test('a boolean stays a predicate', () => {
+      expect(run('let P = x > 0\n$\\forall x, P(x)$')).toBe(
+        'ForAll(x, Predicate(P, x))'
+      );
+    });
+
+    test('a quantity is a factor', () => {
+      expect(run('let A = 2 m^2\n$A(3+1)$')).toBe('8 m^2');
+      // The product of two quantities has the type `number | quantity`.
+      expect(run('let L = 2 m\nlet A = L * L\n$A(3+1)$')).toBe('16 m^2');
+      expect(run('let L = 200 cm\nlet A: quantity = L |> m\n$A(3+1)$')).toBe(
+        '8 m'
+      );
+      expect(
+        run('function r(q: quantity) { let A = q; $A(3-1)$ }\nr(2 m)')
+      ).toBe('4 m');
+    });
+
+    test('each form of binding counts', () => {
+      expect(run('function h(A: number) { $A(2+1)$ }\nh(4)')).toBe('12');
+      expect(run('[$A(2+1)$ for A in [1, 2]]')).toBe('[3,6]');
+      expect(run('let (A, B) = (2, 3)\n$A(B+1)$')).toBe('8');
+      expect(run('let A = 2\n"v {$A(3)$}"')).toBe('"v 6"');
+      // A function body sees a `let` that follows it.
+      expect(run('function k() { $A(3)$ }\nlet A = 2\nk()')).toBe('6');
+    });
+
+    test('a name that is not bound at the island is a call', () => {
+      expect(run('let sigma = 5\n$\\sigma A (2+1)$')).toBe('5A(3)');
+      expect(run('function k() { let A = 2; A }\nk()\n$A(3)$')).toBe('A(3)');
+    });
+
+    test('a variable shadows a function of the host', () => {
+      const ce = new ComputeEngine();
+      ce.declare('g', 'function');
+      expect(run('let g = 5\n$g(3)$', ce)).toBe('15');
+    });
+
+    test('an injected parseLatex reads each island once', () => {
+      const seen: unknown[][] = [];
+      const parseLatex = (...args: unknown[]): MathJsonExpression => {
+        seen.push(args);
+        return ['A', 3];
+      };
+      executeEpsil(new ComputeEngine(), 'let A = 2\n$A(3)$', { parseLatex });
+      expect(seen).toEqual([['A(3)']]);
+    });
   });
 
   test('an engine with no LaTeX syntax gives latex-parsing-unavailable', () => {

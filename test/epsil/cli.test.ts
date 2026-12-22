@@ -289,6 +289,14 @@ describe('Epsil CLI LaTeX', () => {
     expect(stdout()).toBe('\\sqrt{2}\n');
   });
 
+  test('an island reads a variable before a parenthesis as a factor (CE-3704)', () => {
+    const source = 'let A = 2\nlet sigma = 5\n$\\sigma A (2+1)$';
+    const { value, diagnostics } = makeEpsilSession(0).evaluate(source);
+    expect(diagnostics).toEqual([]);
+    expect(value.toString()).toBe('30');
+    expect(checkSource(source).diagnostics).toEqual([]);
+  });
+
   test('--from latex evaluates a LaTeX expression', async () => {
     const { io, stdout } = makeIo();
     expect(

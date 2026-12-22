@@ -3,6 +3,7 @@ import { Origin } from '../common/debug.js';
 import type { DeadlineFrame } from '../common/interruptible.js';
 
 import { ParsingDiagnostic } from './diagnostics.js';
+import type { Island, IslandParser } from './latex-islands.js';
 import { tokenize } from './lexer.js';
 import { Parser } from './parser.js';
 import type { Token } from './tokens.js';
@@ -226,22 +227,66 @@ export function parseEpsil(
     isLibraryFunction?: (name: string) => boolean;
   }
 ): [MathJsonExpression, ParsingDiagnostic[]] {
-  const parser = new Parser(source, {
-    url,
-    parseLatex: options?.parseLatex,
-    allowHostPragmas: options?.allowHostPragmas,
-    pragmasAsWritten: options?.pragmasAsWritten,
-    typeNames: options?.typeNames,
-    protocolNames: options?.protocolNames,
-    sumVariants: options?.sumVariants,
-    typeParameters: options?.typeParameters,
-    deadline: options?.deadline,
-    isLibraryFunction: options?.isLibraryFunction,
-  });
+  const parse = (
+    parseLatex:
+      ((latex: string, offset: number) => MathJsonExpression) | undefined
+  ): { parser: Parser; value: MathJsonExpression } => {
+    const parser = new Parser(source, {
+      url,
+      parseLatex,
+      allowHostPragmas: options?.allowHostPragmas,
+      pragmasAsWritten: options?.pragmasAsWritten,
+      typeNames: options?.typeNames,
+      protocolNames: options?.protocolNames,
+      sumVariants: options?.sumVariants,
+      typeParameters: options?.typeParameters,
+      deadline: options?.deadline,
+      isLibraryFunction: options?.isLibraryFunction,
+    });
+    const value = parser.parseProgram({ program: true }) ?? {
+      fn: ['Program'],
+      sourceOffsets: [0, source.length],
+    };
+    return { parser, value };
+  };
 
-  const value: MathJsonExpression = parser.parseProgram({
-    program: true,
-  }) ?? { fn: ['Program'], sourceOffsets: [0, source.length] };
+  // The bindings around an island are known only when the whole program is
+  // parsed: a `for` clause of a comprehension follows the body that reads its
+  // variable. So a parse records the islands, and when an island calls a name
+  // that the program binds as a variable that can only be a factor (`$A(3)$`
+  // after `let A = 2`), the program is parsed again with the name
+  // known as a variable. The program is parsed again, rather than the island
+  // replaced in the tree, because the parser can take the node of an island
+  // apart. The new reading of an island can show that another name is a factor:
+  // each round adds a name to an island, or is the last one.
+  const parseLatex: IslandParser | undefined = options?.parseLatex;
+  const withVariables = parseLatex?.withVariables;
+  const variables = new Map<number, ReadonlySet<string>>();
+  let islands: Island[] = [];
+  const read =
+    parseLatex &&
+    ((latex: string, offset: number): MathJsonExpression => {
+      const names = variables.get(offset);
+      const expr =
+        names === undefined || withVariables === undefined
+          ? parseLatex(latex)
+          : withVariables.parse(latex, [...names]);
+      islands.push({ offset, expr });
+      return expr;
+    });
+  let { parser, value } = parse(read);
+  while (withVariables && islands.length > 0) {
+    let added = false;
+    for (const [offset, names] of withVariables.find(value, source, islands)) {
+      const known = variables.get(offset);
+      if (names.every((name) => known?.has(name))) continue;
+      variables.set(offset, new Set([...(known ?? []), ...names]));
+      added = true;
+    }
+    if (!added) break;
+    islands = [];
+    ({ parser, value } = parse(read));
+  }
 
   lintFloorDivisionComments(source, parser.diagnostics, options?.deadline);
 

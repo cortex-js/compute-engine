@@ -512,8 +512,11 @@ export class Parser {
   /** Injected LaTeX parser for `$…$` islands (Part 3). Absent → an island is a
    * `latex-parsing-unavailable` diagnostic. Structurally mirrors the engine's
    * `ILatexSyntax` injection so `src/epsil` never statically imports
-   * `latex-syntax`. */
-  private readonly parseLatex?: (latex: string) => MathJsonExpression;
+   * `latex-syntax`. `offset` is the source offset of the opening `$`. */
+  private readonly parseLatex?: (
+    latex: string,
+    offset: number
+  ) => MathJsonExpression;
 
   /** When false (the default), the host-state pragmas `#env`/`#navigator` do
    * NOT read the host environment — they emit a `host-pragma-disabled`
@@ -876,7 +879,7 @@ export class Parser {
     options?: {
       url?: string;
       offset?: number;
-      parseLatex?: (latex: string) => MathJsonExpression;
+      parseLatex?: (latex: string, offset: number) => MathJsonExpression;
       allowHostPragmas?: boolean;
       pragmasAsWritten?: boolean;
       typeNames?: readonly string[];
@@ -11029,7 +11032,7 @@ export class Parser {
     // Epsil-source range. Diagnostics *inside* the LaTeX (engine `["Error", …]`
     // nodes) stay embedded in the returned expression (v0 does not translate
     // them into `ParsingDiagnostic`s).
-    const value = this.parseLatex(latex);
+    const value = this.parseLatex(latex, this.baseOffset + token.start);
     return this.wrap(value, token.start, token.end);
   }
 

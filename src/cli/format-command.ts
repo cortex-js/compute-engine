@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { ComputeEngine, createEpsilModuleChecker } from '../epsil.js';
 import { fixEpsil } from '../epsil/fix-epsil.js';
 import { formatEpsil } from '../epsil/format-epsil.js';
+import { islandParser } from '../epsil/latex-islands.js';
 import type { ImportResolver } from '../compute-engine/global-types.js';
 
 import { CliUsageError, parseFormatArguments } from './arguments.js';
@@ -53,7 +54,7 @@ export async function runFormat(
 
   // The `$…$` islands are parsed as they are when the program runs.
   const engine = new ComputeEngine();
-  const parseLatex = (latex: string) => engine.parse(latex).json;
+  const parseLatex = islandParser(engine, undefined);
 
   const inputs = options.files.length === 0 ? ['-'] : options.files;
   let status = 0;

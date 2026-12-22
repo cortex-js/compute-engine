@@ -365,6 +365,24 @@ other primary — so this is `2 × ½`:
 - An unterminated island (no closing `$` before the end of input) is a
   parse error.
 
+### Variables
+
+An island reads the variables of the program. A variable that holds a number or a
+quantity is a factor before a parenthesis, as in a paper:
+
+```epsil
+let A = 2
+let T = 3
+$A (T^4 - 1)$
+// ➔ 160
+```
+
+A variable that holds a function is called: after `let F = (x) => x + 1`,
+`$F(2)$` is 3. A capital letter that is a parameter with no type is also called.
+Give it a type (`A: number`), or write the product with `\cdot`. See
+[Strings and LaTeX islands](/epsil/implementation/#strings-and-latex-islands)
+for the values that an island recognizes.
+
 ### Dialect
 
 The LaTeX dialect accepted inside an island is whatever the host's LaTeX parser

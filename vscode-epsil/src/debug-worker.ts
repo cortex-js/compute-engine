@@ -52,6 +52,7 @@ import {
   symbol,
 } from '../../src/math-json/utils.js';
 import { FatalParsingError } from '../../src/epsil/diagnostics.js';
+import { islandParser } from '../../src/epsil/latex-islands.js';
 import { formatDiagnostics } from '../../src/cli/format.js';
 import { nodeModuleHost } from '../../src/cli/module-host.js';
 
@@ -83,8 +84,7 @@ class TerminatedError extends Error {}
 // ── Session state ─────────────────────────────────────────────────────────
 
 const engine = new ComputeEngine();
-const parseLatex = (latex: string): MathJsonExpression =>
-  engine.parse(latex).json;
+const parseLatex = islandParser(engine, undefined);
 
 const sourceText = config.sourceText;
 const lineStarts: number[] = [0];

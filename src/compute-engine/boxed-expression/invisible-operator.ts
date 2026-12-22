@@ -38,6 +38,7 @@ import {
 } from '../../common/type/utils.js';
 import { kindTypeNames } from './value-kinds.js';
 
+const NUMBER_OR_QUANTITY_TYPE = new BoxedType('number | quantity');
 const MATRIX_TYPE = new BoxedType('matrix');
 const FUNCTION_TYPE = new BoxedType('function');
 const LIST_TYPE = new BoxedType('list');
@@ -1371,7 +1372,8 @@ function isScalable(x: Expression): boolean {
  * a head (`oracleHeadType`), which is a type with no expression. */
 function typeIsScalable(t: BoxedType): boolean {
   return (
-    t.matches('number') ||
+    // The product of two quantities has the type `number | quantity`.
+    t.matches(NUMBER_OR_QUANTITY_TYPE) ||
     t.matches(MATRIX_TYPE) ||
     t.matches(LIST_TYPE) ||
     // A `broadcastable<…>`-typed head is a number OR an indexed collection

@@ -1125,7 +1125,12 @@ check("metric compatibility", nonzeroComponents(metricGradient), [])
 
 /// The Killing operator nabla_i xi_j + nabla_j xi_i of a vector field: it
 /// vanishes when the flow of xi is an isometry.
-function killingResidual(g: matrix, G: list, xs: list<symbol>, xi: list) -> list {
+function killingResidual(
+  g: matrix,
+  G: list,
+  xs: list<symbol>,
+  xi: list,
+) -> list {
   let n = length(xs)
   let xiLow = [sum(g[i][j] * xi[j], (j, 1, n)) for i in 1..n]
   let T = covariantCovector(G, xs, xiLow)
