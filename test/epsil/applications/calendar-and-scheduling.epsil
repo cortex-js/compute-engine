@@ -945,8 +945,8 @@ function parseTime(text: string) {
 }
 
 function formatTime(t) -> string {
-  // workaround (CE-3866): `unitConvert(2 h + 5 min, min)` is
-  // `124.9999999999999998 min`, not `125 min`, so the magnitude is rounded.
+  // The compiled program computes with machine numbers, where `2 h + 5 min` is
+  // `125.00000000000001 min`, so the magnitude is rounded.
   let total = round(quantityMagnitude(t |> "min"))
   "{pad2(floor(total / 60))}:{pad2(total % 60)}"
 }
@@ -1012,10 +1012,7 @@ check(
 )
 let freeTotal = sum([b - a for (a, b) in free])
 check("free time", freeTotal |> "min", 185 min)
-// workaround (CE-3866): `unitConvert(185 min, h)` is the float
-// `3.0833333333333335 h`, not `37/12 h`; the natural check is
-// `check("free time in hours", unitConvert(freeTotal, h), quantity(37/12, h))`.
-checkNear("free time in hours", quantityMagnitude(freeTotal |> h), 37 / 12)
+check("free time in hours", freeTotal |> h, quantity(37/12, h))
 // An identity: busy and free time fill the working day.
 let busyTotal = sum([b - a for (a, b) in mergeSlots(busy)])
 check("busy + free = day", busyTotal + freeTotal, 8.5 h)

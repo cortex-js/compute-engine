@@ -2,6 +2,16 @@
 
 ### Resolved Issues
 
+- **A conversion, a sum and a ratio of exact quantities are exact when one unit
+  is a whole multiple of the other** (CE-3866). `(165 min) / (1 h)` gave
+  `2.74999999999999989` and now gives `11/4`. `2 h + 5 min` is `25/12 h`, and
+  its conversion to minutes is `125 min`, where it was
+  `124.9999999999999998 min`. When the factor has a finite decimal form (`cm`
+  to `m`) or neither unit is a multiple of the other (`mi` to `km`), a
+  conversion and a sum still give a decimal number: `2 m + 30 cm` is `2.3 m`. A
+  ratio of such units no longer has the rounding error of the factor:
+  `(3 mL) / (1 dL)` gave `0.029999999999999994` and now gives `0.03`.
+
 - **A numeric integral over an infinite range is accurate for an integrand that
   oscillates but does not change sign** (CE-3919).
   `NIntegrate(t => 2 * BesselJ(1, t)^2 / t, 0, oo)`, whose value is 1, gave
@@ -398,6 +408,12 @@
   declined with "a real value".
 
 ### Behavior Changes
+
+- **The conversion of an exact quantity can give a fraction where it gave a
+  decimal number** (CE-3866), when one unit is a whole multiple of the other.
+  `90 s` converted to minutes was `1.5 min` and is now `3/2 min`, `90 deg`
+  converted to `turn` is `1/4 turn`, and `unitSimplify(5 J/min)` is `1/12 W`.
+  `N()` gives the decimal number.
 
 - **A comparison of a list with `nothing` is one boolean** (CE-3918).
   `[1, 2] == nothing` was `[false, false]` and is now `false`, and

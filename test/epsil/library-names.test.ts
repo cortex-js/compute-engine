@@ -55,8 +55,8 @@ function run(source: string, ce = new ComputeEngine()): string {
 
 /** The codes of the diagnostics of `source` on a fresh engine. */
 function codes(source: string): string[] {
-  return executeEpsil(new ComputeEngine(), source).diagnostics.map(
-    (d) => String(d.message[3])
+  return executeEpsil(new ComputeEngine(), source).diagnostics.map((d) =>
+    String(d.message[3])
   );
 }
 
@@ -356,9 +356,9 @@ describe('the resolution pass', () => {
       '7'
     );
     expect(run('let h = () => pi\nconst pi = 3\nh()')).toBe('3');
-    expect(
-      run('let h = () => mean + max\nlet (mean, max) = (1, 2)\nh()')
-    ).toBe('3');
+    expect(run('let h = () => mean + max\nlet (mean, max) = (1, 2)\nh()')).toBe(
+      '3'
+    );
     // In a block and in a function body too.
     expect(
       run('do { let h = () => mean(3); let mean = (x) => x + 4; h() }')
@@ -792,10 +792,10 @@ describe('the serializer', () => {
     ] as [MathJsonExpression, unknown][]) {
       const source = serializeEpsil(expr);
       const [ast] = parseEpsil(source);
-      expect([source, strip(operand(resolveLibraryNames(ast, source, ce), 1)!)]).toEqual([
+      expect([
         source,
-        expected,
-      ]);
+        strip(operand(resolveLibraryNames(ast, source, ce), 1)!),
+      ]).toEqual([source, expected]);
     }
   });
 
@@ -975,9 +975,7 @@ describe('A unit symbol in a unit operand keeps its name', () => {
   test('the unit operand of quantity', () => {
     expect(run('quantity(121, min)')).toBe('121 min');
     expect(run('quantity(3, lb)')).toBe('3 lb');
-    expect(run('quantity(2, h) + quantity(1, min)')).toBe(
-      '2.016666666666666666 h'
-    );
+    expect(run('quantity(2, h) + quantity(1, min)')).toBe('121/60 h');
   });
 
   test('a compound unit', () => {

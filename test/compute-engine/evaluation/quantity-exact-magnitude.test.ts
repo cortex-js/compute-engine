@@ -124,6 +124,63 @@ describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
     ).toBe('1000pi J');
   });
 
+  // CE-3866
+  test('a conversion to a unit that is a whole multiple stays exact', () => {
+    const minutes = (x: any) => ['Quantity', x, 'min'];
+    const hour = ['Quantity', 1, 'h'];
+    expect(evaluate(['UnitConvert', minutes(185), 'h'])).toBe('37/12 h');
+    expect(evaluate(['UnitConvert', minutes('Pi'), 'h'])).toBe('1/60 * pi h');
+    expect(evaluate(['UnitConvert', ['Quantity', 1, 'ft'], 'mi'])).toBe(
+      '1/5280 mi'
+    );
+    expect(evaluate(['Add', ['Quantity', 2, 'h'], minutes(5)])).toBe('25/12 h');
+    expect(evaluate(['Divide', minutes(165), hour])).toBe('11/4');
+    // The units of a product cancel: `km·min/h`
+    expect(
+      evaluate(['Multiply', ['Quantity', 3, ['Divide', 'km', 'h']], minutes(5)])
+    ).toBe('1/4 km');
+    // The compound unit of a product is dimensionless
+    expect(
+      evaluate([
+        'Multiply',
+        ['Quantity', 2, 'J'],
+        ['Quantity', 1, ['Power', 'kWh', -1]],
+      ])
+    ).toBe('1/1800000');
+    expect(
+      evaluate(['UnitSimplify', ['Quantity', 5, ['Divide', 'J', 'min']]])
+    ).toBe('1/12 W');
+    // `.N()` and a float magnitude give a float of the working precision
+    expect(numeric(['UnitConvert', minutes(185), 'h'])).toBe(
+      '3.08333333333333333333 h'
+    );
+    expect(
+      numeric(['UnitSimplify', ['Quantity', 5, ['Divide', 'J', 'min']]])
+    ).toBe('0.0833333333333333333333 W');
+    expect(evaluate(['Divide', minutes({ num: '165.0' }), hour])).toBe('2.75');
+    const ratio = ce.box(['Divide', minutes({ num: '180.0' }), hour] as any);
+    expect((ratio.evaluate() as any).isExact).toBe(false);
+  });
+
+  test('another ratio is the float of the exact value', () => {
+    // The product by the rounded factor gave 0.029999999999999994
+    const ratio = ce
+      .box(['Divide', ['Quantity', 3, 'mL'], ['Quantity', 1, 'dL']])
+      .evaluate();
+    expect(ratio.toString()).toBe('0.03');
+    expect((ratio as any).isExact).toBe(false);
+    expect(
+      evaluate(['Divide', ['Quantity', 127, 'cm'], ['Quantity', 5, 'in']])
+    ).toBe('10');
+    // A magnitude that is not a number literal
+    expect(
+      evaluate(['Divide', ['Quantity', 'x', 'mL'], ['Quantity', 1, 'dL']])
+    ).toBe('0.01 * x');
+    expect(
+      numeric(['Divide', ['Quantity', 'Pi', 'mL'], ['Quantity', 1, 'dL']])
+    ).toBe('0.0314159265358979323846');
+  });
+
   test('a conversion by a float factor or with an offset gives a float', () => {
     expect(evaluate(['UnitConvert', ['Quantity', 'Pi', 'cm'], 'm'])).toBe(
       '0.031415926535897934 m'

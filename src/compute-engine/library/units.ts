@@ -43,6 +43,7 @@ import {
 } from './measurement-arithmetic.js';
 import { asRational } from '../boxed-expression/numerics.js';
 import { order } from '../boxed-expression/order.js';
+import { libraryFn } from '../library-shadowing.js';
 import { gcd as bigGcd } from '../numerics/numeric-bigint.js';
 
 /**
@@ -637,13 +638,12 @@ export function usesExpressionArithmetic(
 /**
  * True when the unit conversion `x → c1·x + c0` (with `c0 = convert(0)` and
  * `c1 = convert(1)`) keeps an exact magnitude exact: the conversion has no
- * offset and its factor is an integer (`m → cm` is `x → 100x`, `ft → in` is
- * `x → 12x`). Another factor (`cm → m` is `x → 0.01x`, `in → ft` is
- * `x → x/12`) gives a float result whatever the magnitude, computed from the
- * exact data of the units when they are exact (`12 in` is the float
- * `1 ft`), and an offset (a
- * temperature) also gives a float. Then the conversion is numeric, as for a
- * float magnitude.
+ * offset and its factor is an integer (`m → cm` is `x → 100x`). A caller
+ * first tries `exactLinearFactor()`, which reads the factor from the exact
+ * data of the units and also accepts `1/60` (`min → h`). Any other factor
+ * (`cm → m` is `x → 0.01x`) and an offset (a temperature) give a float
+ * result whatever the magnitude: the conversion is numeric, as for a float
+ * magnitude.
  */
 export function isExactConversion(
   c0: number | null,
@@ -747,25 +747,69 @@ function someUnitSymbol(
   return unit.slice(1).some((u) => someUnitSymbol(u, matches));
 }
 
-/** Preserve rational interval scales and integer information counts that
- * exceed the safe range of a machine number. Other fractional conversions
- * keep the usual floating-point result of UnitConvert.
+/**
+ * True when one of the two units of a conversion by `factor` (a reduced
+ * fraction) is a whole multiple of the other, and the factor has no finite
+ * decimal form unless it is an integer: `60` (`h → min`), `1/60`
+ * (`min → h`), `1/12` (`in → ft`).
+ *
+ * `1/100` (`cm → m`) is false: `0.01` is its usual form, and `2 m + 30 cm` is
+ * `2.3 m`. A factor such as `381/1250` (`ft → m`) or its inverse is false
+ * too: the fraction is harder to read than the decimal number.
+ */
+function isWholeMultiple([n, d]: [bigint, bigint]): boolean {
+  if (d === 1n) return true;
+  if (n !== 1n) return false;
+  while (d % 2n === 0n) d /= 2n;
+  while (d % 5n === 0n) d /= 5n;
+  return d !== 1n;
+}
+
+/**
+ * The factor of the conversion `from → to`, as a fraction of integers, when
+ * the conversion of an exact magnitude is exact: `185 min` is `37/12 h`. That
+ * is the case when one unit is a whole multiple of the other
+ * (`isWholeMultiple()`), and for every temperature interval
+ * (`deltaF → deltaK` is `5/9`). `undefined` for another conversion, whose
+ * result is a float, and for one with an offset or a power of π.
  */
 export function exactLinearFactor(
   from: UnitExpression,
   to: UnitExpression
 ): [bigint, bigint] | undefined {
-  const interval =
+  const factor = rationalFactor(from, to);
+  if (factor === undefined) return undefined;
+  return isWholeMultiple(factor) ||
     someUnitSymbol(from, isTemperatureInterval) ||
-    someUnitSymbol(to, isTemperatureInterval);
-  if (
-    !interval &&
-    !someUnitSymbol(from, (u) => getExpressionDimension(u)?.[8] === 1)
-  )
-    return undefined;
+    someUnitSymbol(to, isTemperatureInterval)
+    ? factor
+    : undefined;
+}
+
+/** The factor of the conversion `from → to` as a reduced fraction of
+ * integers, or `undefined` when it is not rational or not known exactly, or
+ * when the conversion has an offset. */
+export function rationalFactor(
+  from: UnitExpression,
+  to: UnitExpression
+): [bigint, bigint] | undefined {
   const map = exactUnitConversion(from, to);
   if (!map || map.piPower !== 0 || map.offset[0] !== 0n) return undefined;
-  return interval || map.factor[1] === 1n ? map.factor : undefined;
+  return map.factor;
+}
+
+/** The magnitude `mag`, which can be a `Measurement`, multiplied by the exact
+ * fraction `factor`. */
+export function scaleExactly(
+  ce: ComputeEngine,
+  mag: Expression,
+  factor: [bigint, bigint]
+): Expression | undefined {
+  if (factor[0] === factor[1]) return mag;
+  const operands = [mag, ce.number(factor)];
+  return isMeasurement(mag)
+    ? measurementMultiply(ce, operands)
+    : libraryFn<Expression>(ce, 'Multiply', operands).evaluate();
 }
 
 /**
@@ -795,9 +839,9 @@ function convertQuantity(
   // factor; unit conversion is affine, so the linear factor is
   // `convert(1) − convert(0)` and the offset shifts the nominal only. A
   // symbolic magnitude is converted with the same expression arithmetic.
-  // An exact magnitude is converted with it too when the conversion is a
-  // multiplication by an integer or a change of interval scale, so that `evaluate()` keeps `π m` as
-  // `100π cm` (see `isExactConversion()`). Otherwise the result is a float
+  // An exact magnitude is converted with it too when the conversion is exact
+  // (see `exactLinearFactor()`), so that `evaluate()` keeps `π m` as
+  // `100π cm` and `185 min` as `37/12 h`. Otherwise the result is a float
   // (the conversion factor is a float), and an exact magnitude is converted
   // numerically, as a float magnitude is. A magnitude that is not real is
   // always converted with expression arithmetic: the numeric conversion
@@ -825,10 +869,7 @@ function convertQuantity(
   if (magIsExpression || magIsExact) {
     const factor = exactLinearFactor(fromUE, toUE);
     if (factor) {
-      const operands = [magExpr, ce.number(factor)];
-      const magnitude = isMeasurement(magExpr)
-        ? measurementMultiply(ce, operands)
-        : ce.function('Multiply', operands).evaluate();
+      const magnitude = scaleExactly(ce, magExpr, factor);
       if (!magnitude) return undefined;
       const result = ce._fn('Quantity', [magnitude, targetUnitExpr]);
       return numericApproximation ? result.N() : result;
@@ -1034,15 +1075,12 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
     ],
     complexity: 1200,
     signature: '(value) -> value',
-    evaluate: (ops, { engine: ce }) => {
+    evaluate: (ops, { engine: ce, numericApproximation }) => {
       const arg = ops[0]?.evaluate();
       if (!isFunction(arg, 'Quantity')) return arg;
 
-      const mag = arg.op1.re;
-      const unitExpr = arg.op2;
-
       // Get the unit expression as a UnitExpression for dimension calculation
-      const ue = boxedToUnitExpression(unitExpr);
+      const ue = boxedToUnitExpression(arg.op2);
       if (!ue) return arg;
 
       // Compute dimension vector of the compound unit
@@ -1051,48 +1089,22 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
       // A named unit is not logarithmic: `dB/s` is not `Hz`
       if (logarithmicExponent(ue) !== 0) return arg;
 
-      // A compound temperature difference (`deltaK⋅kW⋅s/J`) is converted to
-      // `deltaK` as `UnitConvert` does, with its exact scale (`deltaF` is
-      // 5/9 `deltaK`).
-      if (typeof ue !== 'string' && isTemperatureInterval(ue))
-        return (
-          convertQuantity(
-            ce,
-            arg,
-            ce.symbol('deltaK', { autoDeclare: false }),
-            false
-          ) ?? arg
-        );
+      // The target is the named derived unit of the dimension. A compound
+      // temperature difference (`deltaK⋅kW⋅s/J`) has the target `deltaK`.
+      const match =
+        typeof ue !== 'string' && isTemperatureInterval(ue)
+          ? 'deltaK'
+          : findNamedUnit(dim);
+      if (!match || getExpressionScale(ue) === null) return arg;
 
-      // Search named derived units for a matching dimension with scale=1
-      const match = findNamedUnit(dim);
-      if (!match) return arg;
-
-      // findNamedUnit only returns scale=1 units, so just multiply mag
-      // by the compound unit's scale to get the magnitude in the named unit.
-      const scale = getExpressionScale(ue);
-      if (scale === null) return arg;
-
-      // A Measurement, symbolic or exact magnitude is scaled with
-      // expression arithmetic: a numeric read of its value loses the error,
-      // gives `NaN`, or makes an exact `π` a float. For an exact magnitude
-      // that is the case only for an integer scale (see
-      // `isExactConversion()`). A magnitude that is not real is also scaled
-      // with expression arithmetic: `.re` drops its imaginary part.
-      // Otherwise the magnitude or the scale is a float, and the result is a
-      // float, also when its value is an integer.
-      const magExpr = arg.op1;
-      const scaled =
-        isMeasurement(magExpr) ||
-        isSymbolicValue(magExpr) ||
-        magExpr.im !== 0 ||
-        (usesExpressionArithmetic([magExpr]) && isExactConversion(0, scale))
-          ? affineMagnitude(ce, magExpr, scale, 0)
-          : asFloat(ce.number(mag * scale));
-      return ce._fn('Quantity', [
-        scaled,
-        ce.symbol(match, { autoDeclare: false }),
-      ]);
+      return (
+        convertQuantity(
+          ce,
+          arg,
+          ce.symbol(match, { autoDeclare: false }),
+          numericApproximation
+        ) ?? arg
+      );
     },
   },
 

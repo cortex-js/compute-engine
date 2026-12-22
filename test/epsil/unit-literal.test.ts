@@ -26,6 +26,13 @@ describe('Space-separated quantity literals', () => {
     ['-2\u2009m', '-2 m'],
     ['2 m + 30 cm', '2.3 m'],
     ['2 m / 2 s', '1 m/s'],
+    // CE-3866: the ratio, the sum and the conversion of exact times
+    ['[(165 min) / (1 h), (90 min) / (1 h), (3 h) / (30 min)]', '[11/4,3/2,6]'],
+    [
+      'let t = 2 h + 5 min\n[t, unitConvert(t, min), unitConvert(185 min, h)]',
+      '[25/12 h,125 min,37/12 h]',
+    ],
+    ['unitConvert(2 h + 5 min, min) == 125 min', 'true'],
     ['unitConvert(36 km/h, "m/s")', '10 m/s'],
     ['unitConvert(5 mi)', '8.04672 km'],
     ['unitConvert(6 ft)', '1.8288 m'],
@@ -100,15 +107,18 @@ describe('Space-separated quantity literals', () => {
 
   test('the unit has its own span and no symbol reference', () => {
     expect(parseEpsil('36 km/h')[0]).toMatchObject({
-      fn: ['Program', {
-        sourceOffsets: [0, 7],
-        fn: [
-          'Apply',
-          { fn: ['Module', { sym: 'quantity' }] },
-          { num: '36', sourceOffsets: [0, 2] },
-          { str: 'km/h', sourceOffsets: [3, 7] },
-        ],
-      }],
+      fn: [
+        'Program',
+        {
+          sourceOffsets: [0, 7],
+          fn: [
+            'Apply',
+            { fn: ['Module', { sym: 'quantity' }] },
+            { num: '36', sourceOffsets: [0, 2] },
+            { str: 'km/h', sourceOffsets: [3, 7] },
+          ],
+        },
+      ],
     });
   });
 
@@ -120,25 +130,34 @@ describe('Space-separated quantity literals', () => {
     ['m/A\u030A', 'm/Å'],
     ['\u00B5s', '\u00B5s'],
     ['\u03BCs', '\u03BCs'],
-  ])('CE-2886: %s lowers in NFC and keeps its source spelling', (input, unit) => {
-    const source = '1 ' + input;
-    const [tree, errors] = parseEpsil(source);
-    expect(errors).toEqual([]);
-    expect(serializeEpsil(tree)).toBe(`std::quantity(1, "${unit}")`);
-    expect(formatEpsil(source)).toMatchObject({ ok: true, text: source + '\n' });
-  });
+  ])(
+    'CE-2886: %s lowers in NFC and keeps its source spelling',
+    (input, unit) => {
+      const source = '1 ' + input;
+      const [tree, errors] = parseEpsil(source);
+      expect(errors).toEqual([]);
+      expect(serializeEpsil(tree)).toBe(`std::quantity(1, "${unit}")`);
+      expect(formatEpsil(source)).toMatchObject({
+        ok: true,
+        text: source + '\n',
+      });
+    }
+  );
 
   test('CE-2886: a composed name keeps the range of the written unit', () => {
     expect(parseEpsil('1 A\u030A')[0]).toMatchObject({
-      fn: ['Program', {
-        sourceOffsets: [0, 4],
-        fn: [
-          'Apply',
-          expect.anything(),
-          { num: '1' },
-          { str: 'Å', sourceOffsets: [2, 4] },
-        ],
-      }],
+      fn: [
+        'Program',
+        {
+          sourceOffsets: [0, 4],
+          fn: [
+            'Apply',
+            expect.anything(),
+            { num: '1' },
+            { str: 'Å', sourceOffsets: [2, 4] },
+          ],
+        },
+      ],
     });
     expect(evaluate('unitConvert(1 \u2126, "ohm")')).toBe('1 ohm');
   });
@@ -148,32 +167,50 @@ describe('Space-separated quantity literals', () => {
     expect(new Set(symbols).size).toBe(symbols.length);
     const missed = symbols.filter((name) => {
       const [tree, errors] = parseEpsil('2 ' + name);
-      return errors.length || serializeEpsil(tree) !== `std::quantity(2, "${name}")`;
+      return (
+        errors.length || serializeEpsil(tree) !== `std::quantity(2, "${name}")`
+      );
     });
     expect(missed).toEqual(['in']);
   });
 
   test.each([
-    'Wh', 'kWh', 'MWh', 'GWh', 'Ah', 'mAh', 'lbf', 'kgf', 'flOzUS', 'galImp',
-    'mrad', 'kDa',
-  ])(
-    'completion, formatting and serialization preserve %s',
-    (unit) => {
-      const source = '2 ' + unit;
-      const ce = new ComputeEngine();
-      expect(epsilCompletions(ce, source, source.length).items)
-        .toContainEqual(expect.objectContaining({ label: unit, detail: 'unit' }));
-      for (const text of [source, source + '\n'])
-        expect(formatEpsil(text)).toMatchObject({ ok: true, text: source + '\n' });
-      const [tree] = parseEpsil(source);
-      expect(evaluate(serializeEpsil(tree))).toBe(source);
-      expect(ce.parse(`2\\mathrm{${unit}}`).json).toEqual(['Quantity', 2, unit]);
-    }
-  );
+    'Wh',
+    'kWh',
+    'MWh',
+    'GWh',
+    'Ah',
+    'mAh',
+    'lbf',
+    'kgf',
+    'flOzUS',
+    'galImp',
+    'mrad',
+    'kDa',
+  ])('completion, formatting and serialization preserve %s', (unit) => {
+    const source = '2 ' + unit;
+    const ce = new ComputeEngine();
+    expect(epsilCompletions(ce, source, source.length).items).toContainEqual(
+      expect.objectContaining({ label: unit, detail: 'unit' })
+    );
+    for (const text of [source, source + '\n'])
+      expect(formatEpsil(text)).toMatchObject({
+        ok: true,
+        text: source + '\n',
+      });
+    const [tree] = parseEpsil(source);
+    expect(evaluate(serializeEpsil(tree))).toBe(source);
+    expect(ce.parse(`2\\mathrm{${unit}}`).json).toEqual(['Quantity', 2, unit]);
+  });
 
   test.each([
-    '2 in [1, 2]', '2 if true else 3', '2 is number',
-    '[2 for n in 1..3]', '[2 parallel for n in 1..3]', '2\nm', '2[m]',
+    '2 in [1, 2]',
+    '2 if true else 3',
+    '2 is number',
+    '[2 for n in 1..3]',
+    '[2 parallel for n in 1..3]',
+    '2\nm',
+    '2[m]',
   ])('preserves %s', (source) => {
     const [tree, errors] = parseEpsil(source);
     expect(errors).toEqual([]);
@@ -189,8 +226,9 @@ describe('Space-separated quantity literals', () => {
     expect(parseEpsil('2 m/unknown')[1]).toMatchObject([
       { message: ['unknown-unit', 'unknown'], range: [4, 11] },
     ]);
-    expect(checkEpsil(new ComputeEngine(), '2 x').diagnostics[0].message[0])
-      .toBe('unknown-unit');
+    expect(
+      checkEpsil(new ComputeEngine(), '2 x').diagnostics[0].message[0]
+    ).toBe('unknown-unit');
     for (const source of ['2 m/s/s', '2 m/s*s'])
       expect(parseEpsil(source)[1]).toMatchObject([
         { message: ['ambiguous-unit'], range: [5, 6] },
@@ -199,12 +237,14 @@ describe('Space-separated quantity literals', () => {
 
   test.each(['10^3 m', '10 ^ -3 m', '2 m^0.5', '2 m^n', '2 m^2^3'])(
     'ambiguous power in %s',
-    (source) => expect(parseEpsil(source)[1][0].message[0]).toBe('ambiguous-unit')
+    (source) =>
+      expect(parseEpsil(source)[1][0].message[0]).toBe('ambiguous-unit')
   );
 
   test.each(['2 min(3, 4)', '2 m[0]', '2 m.x'])(
     'a unit cannot take a postfix clause in %s',
-    (source) => expect(parseEpsil(source)[1][0].message[0]).toBe('unexpected-symbol')
+    (source) =>
+      expect(parseEpsil(source)[1][0].message[0]).toBe('unexpected-symbol')
   );
 
   test('formatting keeps only the operators inside units tight', () => {
@@ -219,10 +259,16 @@ describe('Space-separated quantity literals', () => {
     const source = 'let min = 3\n2 min';
     expect(epsilHover(ce, source, source.length)).toBeNull();
     expect(epsilDefinition(ce, source, source.length)).toBeNull();
-    expect(epsilCompletions(ce, '2 i', 3).items.map((x) => x.label))
-      .toEqual(['inch', 'inches', 'if', 'in', 'is']);
-    expect(epsilCompletions(ce, '36 km/', 6).items)
-      .toContainEqual(expect.objectContaining({ label: 'h', detail: 'unit' }));
+    expect(epsilCompletions(ce, '2 i', 3).items.map((x) => x.label)).toEqual([
+      'inch',
+      'inches',
+      'if',
+      'in',
+      'is',
+    ]);
+    expect(epsilCompletions(ce, '36 km/', 6).items).toContainEqual(
+      expect.objectContaining({ label: 'h', detail: 'unit' })
+    );
     expect(epsilCompletions(ce, '36 km/h', 7)).toMatchObject({
       range: [6, 7],
       items: expect.arrayContaining([
@@ -230,7 +276,10 @@ describe('Space-separated quantity literals', () => {
       ]),
     });
     expect(epsilHighlightTokens('36 km/h').map((t) => t.style)).toEqual([
-      'number', 'atom', 'operator', 'atom',
+      'number',
+      'atom',
+      'operator',
+      'atom',
     ]);
   });
 });

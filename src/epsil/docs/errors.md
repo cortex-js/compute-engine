@@ -284,7 +284,7 @@ Write `a === 1` for structural identity of the values or `a == 1` for mathematic
 
 ## `function-named-unit`
 
-A name after a pipe is a function when the program or the library defines it, and a unit otherwise. A few units have the name of a library function, such as `min` (minute) and `second`. With `let q = 90 s`, `q |> min` calls the function `min` and gives `90 s`. Write the unit as a string to convert: `q |> "min"` gives `1.5 min`. The string form also writes a compound unit, as `unitConvert` does: `q |> "gal/min"`. The newton `N` is not reported: `q |> N` is the numeric approximation of `q`, and `q |> "N"` converts to newtons.
+A name after a pipe is a function when the program or the library defines it, and a unit otherwise. A few units have the name of a library function, such as `min` (minute) and `second`. With `let q = 90 s`, `q |> min` calls the function `min` and gives `90 s`. Write the unit as a string to convert: `q |> "min"` gives `3/2 min`. The string form also writes a compound unit, as `unitConvert` does: `q |> "gal/min"`. The newton `N` is not reported: `q |> N` is the numeric approximation of `q`, and `q |> "N"` converts to newtons.
 
 ## `pipe-into-variable`
 

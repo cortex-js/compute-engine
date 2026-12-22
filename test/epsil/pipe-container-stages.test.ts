@@ -220,12 +220,12 @@ function rise(heat: quantity, capacity: quantity) { heat / capacity |> K }
   });
 
   test.each([
-    ['let q = 90 s\nq |> "min"', '1.5 min'],
+    ['let q = 90 s\nq |> "min"', '3/2 min'],
     ['let q = 90 s\nq |> "min" |> quantityMagnitude |> round', '2'],
     ['72 km/h |> "m/s" |> quantityMagnitude', '20'],
-    ['[30 s, 60 s] |> sum |> "min"', '1.5 min'],
-    ['90 s |> "h" |> "min"', '1.5 min'],
-    ['function f(q) { q |> "min" }\nf(90 s)', '1.5 min'],
+    ['[30 s, 60 s] |> sum |> "min"', '3/2 min'],
+    ['90 s |> "h" |> "min"', '3/2 min'],
+    ['function f(q) { q |> "min" }\nf(90 s)', '3/2 min'],
     // An alias is read as in the unit operand of `unitConvert`.
     ['1 h |> "second"', '3600 s'],
     ['1 h |> "minutes"', '60 min'],

@@ -913,13 +913,14 @@ describe('QUANTITY COMPARISON WITH NO ROUNDING', () => {
     ).toBe(true);
   });
 
-  // Only the comparison is exact: the conversion of a value is the same
-  test('the conversion of an angle is not changed', () => {
+  // The conversion of a value is exact only when one unit is a whole multiple
+  // of the other (CE-3866)
+  test('the conversion of an angle', () => {
     expect(evalStr(['UnitConvert', Q(180, 'deg'), 'rad'])).toBe(
       '3.141592653589793 rad'
     );
     expect(evalStr(['UnitConvert', Q('Pi', 'rad'), 'deg'])).toBe('180 deg');
-    expect(evalStr(['UnitConvert', Q(90, 'deg'), 'turn'])).toBe('0.25 turn');
+    expect(evalStr(['UnitConvert', Q(90, 'deg'), 'turn'])).toBe('1/4 turn');
     expect(evalStr(['UnitConvert', Q(1, 'Da'), 'kg'])).toBe(
       '1.6605390666e-27 kg'
     );
