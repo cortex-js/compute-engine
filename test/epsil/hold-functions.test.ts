@@ -182,6 +182,140 @@ describe('hold: forwarding a held argument to another hold function', () => {
   });
 });
 
+describe('hold: Latex reads a held argument as written (CE-3872)', () => {
+  // The LaTeX in a value of `Latex`, in each element of a list.
+  const latexIn = (json: any): any => {
+    if (typeof json === 'string') return json.replace(/^'|'$/g, '');
+    if (json?.[0] === 'LatexString') return latexIn(json[1]);
+    if (json?.[0] === 'List') return json.slice(1).map(latexIn);
+    return json;
+  };
+  const latex = (source: string) => {
+    const { value } = fresh();
+    return latexIn(value(`let a = 3; hold show(e) = Latex(e); ${source}`));
+  };
+  const sum = '\\sum_{k=1}^4\\frac{1}{k^2}';
+
+  test('the formula as written, not its value', () => {
+    expect(
+      latex(
+        'hold show(e) = Latex(e)\n[show(sum(1/k^2, (k, 1, 4))), show($\\sum_{k=1}^{4} \\frac{1}{k^2}$)]'
+      )
+    ).toEqual([sum, sum]);
+  });
+
+  test('a line with the formula and its value', () => {
+    const { run } = fresh();
+    const text = run(
+      'hold line(formula) = "{Latex(formula)} = {formula}"\nline(sum(1/k^2, (k, 1, 4)))'
+    ).value;
+    expect(latexIn(text?.json)).toContain('\\sum_{k=1}^4');
+    expect(latexIn(text?.json)).toMatch(/ = 205\/144$/);
+  });
+
+  test('a symbol, a rest parameter, and an argument that is not evaluated', () => {
+    expect(latex('show(a)')).toBe('a');
+    expect(latex('hold all(...es) = Latex(es); all(a + 1, 2 * a)')).toBe(
+      '\\bigl\\lbrack a+1, 2a\\bigr\\rbrack'
+    );
+    const { value } = fresh();
+    expect(
+      value(
+        'let n = 0; function next() { n = n + 1; n }; hold show(e) = Latex(e); show(next()); n'
+      )
+    ).toBe(0);
+  });
+
+  test('every other operand gives the LaTeX of its value', () => {
+    expect(latex('Latex(a + 1)')).toBe('4');
+    expect(latex('Latex(a)')).toBe('3');
+    expect(latex('f(e) = Latex(e); f(a + 1)')).toBe('4');
+    expect(latex('hold f(e) = Latex(evaluate(e)); f(a + 1)')).toBe('4');
+    expect(latex('hold function f(e) { let v = e; Latex(v) }; f(a + 1)')).toBe(
+      '4'
+    );
+    expect(
+      latex('function f(hold e, n) { [Latex(e), Latex(n)] }; f(a + 1, a + 1)')
+    ).toEqual(['a+1', '4']);
+  });
+
+  test('forwarded, and with a local of the calling function', () => {
+    expect(latex('hold twice(e) = show(e); twice(a + 1)')).toBe('a+1');
+    expect(latex('function f(p) { show(p * a) }; f(2)')).toBe('2a');
+  });
+
+  test('with a `bind` parameter', () => {
+    expect(
+      latex('hold f(e, bind v) = [Latex(e), Latex(D(e, v))]; f(a * x^2, x)')
+    ).toEqual(['ax^2', '2ax']);
+    // The index of a comprehension of the body is not the argument.
+    expect(
+      latex('hold f(e, bind i) = [Latex(i) for i in 1..2]; f(1, a)')
+    ).toEqual(['1', '2']);
+  });
+
+  test('in a comprehension that runs after the call has ended', () => {
+    expect(latex('hold f(e) = [Latex(e) for i in 1..2]; f(a + 1)')).toEqual([
+      'a+1',
+      'a+1',
+    ]);
+    expect(latex('hold f(e) = [Latex(e) for i in 1..oo]; f(a + 1)[2]')).toBe(
+      'a+1'
+    );
+    expect(
+      latex('hold f(e, bind v) = [Latex(e) for i in 1..2]; f(a + 1, x)')
+    ).toEqual(['a+1', 'a+1']);
+    // The index `e` shadows the parameter.
+    expect(latex('hold f(e) = [Latex(e) for e in 1..2]; f(a + 1)')).toEqual([
+      '1',
+      '2',
+    ]);
+  });
+
+  test('with a `bind` parameter, an argument that names another parameter', () => {
+    expect(
+      latex('function f(hold e, bind v, a) { [Latex(e), a] }; f(a * x^2, x, 5)')
+    ).toEqual(['ax^2', 5]);
+  });
+
+  test('an undecided result keeps the formula in its MathJSON', () => {
+    const { ce, run } = fresh();
+    const result = run(
+      'let a = 3; hold f(e) = if u > 0 { Latex(e) } else { "no" }; f(a + 1)'
+    ).value!;
+    ce.assign('u', 1);
+    expect(latexIn(result.evaluate().json)).toBe('a+1');
+    expect(latexIn(ce.box(result.json).evaluate().json)).toBe('a+1');
+    expect(latexIn(result.subs({ a: 12 }).evaluate().json)).toBe('a+1');
+  });
+
+  test('a parameter that the body assigns', () => {
+    expect(
+      latex('hold function f(e) { e = 7; Latex(e) }; f(a + 1)')
+    ).toBe('7');
+    // The operands are read from left to right.
+    expect(
+      latex('hold function f(e) { Latex(e, do { e = 7; 0 }) }; f(a + 1)')
+    ).toBe('a+10');
+  });
+
+  test('a closure that reads the parameter after the call', () => {
+    expect(
+      latex(
+        'let g = () => 0; hold function f(e) scope { g = () => Latex(e); g() }; [f(a + 1), g()]'
+      )
+    ).toEqual(['a+1', 'a+1']);
+  });
+
+  test('the asynchronous route', async () => {
+    const result = await executeEpsilAsync(
+      new ComputeEngine(),
+      'let a = 3; hold f(e) = Latex(e); hold g(e, bind v) = Latex(e); hold h(e) = [Latex(e) for i in 1..1]; [f(a + 1), g(a + 1, x), h(a + 1)[1]]'
+    );
+    expect(latexIn(result.value?.json)).toEqual(['a+1', 'a+1', 'a+1']);
+  });
+});
+
 describe('hold: contextual keyword and lowering', () => {
   test('`hold` stays an ordinary identifier', () => {
     const { value } = fresh();

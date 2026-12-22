@@ -1,4 +1,4 @@
-import type { Expression } from '../global-types.js';
+import type { EvaluateOptions, Expression } from '../global-types.js';
 
 import {
   flatten,
@@ -83,7 +83,7 @@ export function holdMap(
  * runs no timer, no input and no rendering until the walk ends. So, when
  * about 8 ms passed since the walk started or since the last turn, the
  * walk waits for a macrotask (`EventLoopPacer`) before the next operand.
- * After that wait, an aborted `signal` stops the walk with a
+ * After that wait, an aborted `options.signal` stops the walk with a
  * `CancellationError` whose `cause` is the reason of the signal. A
  * `Tuple` or another operator that is not lazy with many slow operands
  * then lets a timer run, and an abort that a timer makes is seen within a
@@ -91,7 +91,7 @@ export function holdMap(
 export async function holdMapAsync(
   expr: Expression,
   f: (x: Expression, index: number) => Promise<Expression | null>,
-  signal?: AbortSignal
+  options?: Partial<EvaluateOptions>
 ): Promise<ReadonlyArray<Expression>> {
   if (!isFunction(expr)) return [];
 
@@ -115,8 +115,17 @@ export async function holdMapAsync(
   if (def.lazy) return xs;
 
   // An operand whose role is not `value` is handed over as it is (see
-  // `holdMap`).
-  const roles = def.operandRoles(expr.ops);
+  // `holdMap`). The `operands` handler can read the value of a parameter
+  // (`Latex`), which only the context of this evaluation gives after an
+  // `await`.
+  const operands = expr.ops;
+  const roles =
+    def.operands === undefined
+      ? undefined
+      : expr.engine.withEvaluationContext(options, () =>
+          def.operandRoles(operands)
+        );
+  const signal = options?.signal;
   const result: Expression[] = [];
   const pacer = new EventLoopPacer();
   for (const [k, x] of xs.entries()) {

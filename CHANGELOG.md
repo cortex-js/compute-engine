@@ -147,6 +147,13 @@
   host defines in one scope of `ce.createScope()` and calls from another scope
   with the same parent.
 
+- **In a `hold` function, `Latex` of a parameter gives the LaTeX of the argument
+  as written** (CE-3872). With `hold show(e) = Latex(e)`,
+  `show(sum(1/k^2, (k, 1, 4)))` is `\sum_{k=1}^4\frac{1}{k^2}`; it was
+  `\frac{205}{144}`. The argument is not evaluated. Any other operand of `Latex`
+  is evaluated first, as before: use `Latex(evaluate(e))` for the LaTeX of the
+  value.
+
 - **The warning for an unknown function names the library function for the usual
   names of other languages** (CE-3874). `atan(0)` gives ``Unknown function
   `atan`. Did you mean `arctan`?``; it gave no warning. The same holds for

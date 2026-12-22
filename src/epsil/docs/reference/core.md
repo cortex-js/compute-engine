@@ -1116,7 +1116,9 @@ True for `missing`, `NaN`, or a point whose coordinates are all `NaN`, regardles
 
 `(any+) -> string`
 
-Serialize an expression to LaTeX
+Serialize an expression to LaTeX.
+
+The expression is evaluated first. An operand that is only the name of a parameter of a `hold` function gives the LaTeX of the argument as written.
 
 ```epsil
 Latex(sqrt(x) / 2)

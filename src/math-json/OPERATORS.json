@@ -5825,7 +5825,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "Serialize an expression to LaTeX",
+      "description": "Serialize an expression to LaTeX.\n\nThe expression is evaluated first. An operand that is only the name of a parameter of a `hold` function gives the LaTeX of the argument as written.",
       "examples": [
         "Latex(Sqrt(x) / 2)"
       ]

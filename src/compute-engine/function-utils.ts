@@ -70,6 +70,8 @@ import {
   withCallableBinding,
 } from './boxed-expression/binders.js';
 import {
+  isHeldParameter,
+  markHeldParameter,
   registerHeldArgument,
   suspendedFramesOf,
 } from './boxed-expression/held-argument-reads.js';
@@ -87,6 +89,7 @@ import {
   someOwnIndexClause,
 } from './boxed-expression/binding-sites.js';
 import { hasAsyncOnlyApplication } from './boxed-expression/async-only-descendants.js';
+import { serialize as serializeLatex } from './latex-syntax/latex-syntax.js';
 import type {
   BoxedDefinition,
   BoxedOperatorDefinition,
@@ -6357,6 +6360,42 @@ function openedNumericalOperands(
 }
 
 /**
+ * The call `app` of `Latex` when a substitution replaces the parameters of a
+ * `hold` application by their held arguments, `ops` being the operands after
+ * the substitution. `heldValue` gives the argument that replaces a parameter.
+ *
+ * `Latex` reads a parameter of a `hold` function as written, and evaluates
+ * any other operand. So the call gets the LaTeX of the argument, in a
+ * `LatexTokens` node, which has no value and which the serializer writes
+ * unchanged: with `hold f(e) = [Latex(e) for i in 1..2]`, the comprehension
+ * that `f(a + 1)` returns runs after the call has ended, and its elements are
+ * `a+1`.
+ *
+ * `undefined` when `app` is not such a call.
+ */
+function latexOfWrittenArguments(
+  app: Expression,
+  ops: ReadonlyArray<Expression>,
+  heldValue: (sym: Expression & { symbol: string }) => Expression | undefined
+): Expression | undefined {
+  if (!isFunction(app, 'Latex') || !isLibraryOperator(app, 'Latex'))
+    return undefined;
+  const values = app.ops.map((x) => (isSymbol(x) ? heldValue(x) : undefined));
+  if (values.every((value) => value === undefined)) return undefined;
+  const ce = app.engine;
+  return ce._fn(
+    'Latex',
+    ops.map((x, i) => {
+      const value = values[i];
+      return value === undefined
+        ? x
+        : ce._fn('LatexTokens', [ce.string(serializeLatex(value.json))]);
+    }),
+    { canonical: app.isCanonical }
+  );
+}
+
+/**
  * Substitute by BINDING identity: rewrite an occurrence only when it resolves
  * to the given binding, whatever it is spelled.
  *
@@ -6534,6 +6573,13 @@ function bindingKeyedSubs(
   ): Expression | undefined => {
     const replaced = visitApplication(app, ops, shadowed);
     if (replaced !== undefined) return replaced;
+    const latex = latexOfWrittenArguments(app, ops, (sym) => {
+      const value = symbolValue(sym, shadowed);
+      return value !== undefined && isHeldParameter(sym, value)
+        ? value
+        : undefined;
+    });
+    if (latex !== undefined) return latex;
     // Where a parameter was the domain of an `Element` clause, its value is
     // read by its elements, not as a written range (`substituteElement()`):
     // with `f = r ↦ Sum(x, Element(x, r, x > t))`, the undecided result of
@@ -12386,7 +12432,12 @@ function makeLambda(
       undefined,
       false,
       new Map(),
-      undefined,
+      // An occurrence that a binder of the body binds (the index `i` in
+      // `[Latex(i) for i in 1..n]`) is a variable of the body there.
+      (app, ops, shadowed) =>
+        latexOfWrittenArguments(app, ops, (sym) =>
+          shadowed?.has(sym.symbol) ? undefined : substitutions[sym.symbol]
+        ),
       (node) => {
         if (!isFunction(node) || copies.has(node)) return undefined;
         const held = !(
@@ -12457,7 +12508,9 @@ function makeLambda(
         });
         copies.add(copy);
         return copy;
-      }
+      },
+      // Only the calls of `Latex` read the shadowed names of this walk.
+      valueBinderNames
     );
     // A whole-signature marker on the body states an argument for each
     // parameter of this literal: the reduced literal takes one with the
@@ -13638,12 +13691,15 @@ function makeLambda(
               ? options.holdArguments === true
               : holdsArgumentAt(options, leaf.index, restIndex)
           )
-          .map((leaf) =>
-            registerHeldArgument(leaf.value, {
+          .map((leaf) => {
+            const binding = freshScope.bindings.get(leaf.name);
+            if (binding !== undefined && 'value' in binding)
+              markHeldParameter(binding.value, leaf.value);
+            return registerHeldArgument(leaf.value, {
               suspendCount: () => suspendApplicationCount(fnExpr.hash),
               frame: freshScope,
-            })
-          )
+            });
+          })
       : undefined;
     let result: Expression;
     // The numeric request, when the last statement of the body takes it

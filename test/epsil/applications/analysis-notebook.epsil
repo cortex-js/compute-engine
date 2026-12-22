@@ -81,11 +81,8 @@ function closedAt(closed, bounds: list) {
   map(b => replaceAll(evaluate(closed), Rule(n, b)), bounds)
 }
 
-// A line of the notebook: the kind of the formula, as written, and its value.
-// workaround (CE-3872): the natural line is `"{Latex(formula)} = {formula}"`,
-// the formula as written next to its value, but `Latex(formula)` serializes
-// the value (`\frac{256}{175}`), not the held formula. Only `head` sees it.
-hold function entry(formula) { "{head(formula)}: {formula}" }
+// A line of the notebook: the formula as written, and its value.
+hold function entry(formula) { "{Latex(formula)} = {formula}" }
 
 // ---------------------------------------------------------------------------
 // 1. Finite sums in closed form
@@ -189,12 +186,14 @@ check(
   replaceAll(evaluate(wallisClosed), Rule(n, 10)),
   68719476736 / 44801898141,
 )
-// The notebook line of a product: its kind and its value.
+// The notebook line of a product: the formula as written, and its value.
+let productEntry = entry($\prod_{k=1}^{3} \frac{4k^2}{4k^2-1}$)
 check(
-  "entry of a product",
-  entry($\prod_{k=1}^{3} \frac{4k^2}{4k^2-1}$),
-  "Product: 256/175",
+  "entry of a product, formula",
+  containsSequence(productEntry, #"\prod_{k=1}^3\frac{4k^2}{4k^2-1}"#),
+  true,
 )
+check("entry of a product, value", endsWith(productEntry, "= 256/175"), true)
 
 // ---------------------------------------------------------------------------
 // 2. Infinite series
@@ -681,4 +680,4 @@ check(
 )
 
 "{passed} passed, {length(failures)} failed"
-// ➔ "121 passed, 0 failed"
+// ➔ "122 passed, 0 failed"

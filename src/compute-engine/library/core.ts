@@ -84,9 +84,11 @@ import {
 } from '../statement-position.js';
 import {
   everyOperand,
+  HELD_ROLE,
   OPAQUE_ROLE,
   RAW_ROLE,
   STATEMENT_ROLE,
+  VALUE_ROLE,
 } from './operand-roles.js';
 import { instantiatedResultTypeOverActuals } from '../boxed-expression/generic-instantiation.js';
 import {
@@ -108,6 +110,10 @@ import {
 } from '../boxed-expression/operand-descriptor.js';
 import { canonicalForm } from '../boxed-expression/canonical.js';
 import { symbolOfNameCall } from '../boxed-expression/computed-name.js';
+import {
+  isHeldParameter,
+  lastHeldArgument,
+} from '../boxed-expression/held-argument-reads.js';
 import { stackReadsNames } from '../boxed-expression/evaluation-epoch.js';
 import { canonicalArbitrary } from '../boxed-expression/arbitrary-constants.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
@@ -7952,6 +7958,16 @@ function boundExpression(x: Expression): Expression {
   }
 }
 
+/**
+ * The argument as written that the operand `x` of `Latex` stands for, when
+ * `x` is a parameter of a `hold` function. `undefined` for any other operand.
+ */
+function heldArgumentOf(x: Expression | undefined): Expression | undefined {
+  if (x === undefined || !isSymbol(x)) return undefined;
+  const value = x.value;
+  return value !== undefined && isHeldParameter(x, value) ? value : undefined;
+}
+
 /** The names of the partial canonical forms that `canonicalForm()` applies
  * (the `CanonicalForm` type). */
 const CANONICAL_FORM_NAMES: ReadonlySet<string> = new Set([
@@ -14828,13 +14844,31 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     },
 
     Latex: {
-      description: 'Serialize an expression to LaTeX',
+      description: [
+        'Serialize an expression to LaTeX.',
+        'The expression is evaluated first. An operand that is only the name of a parameter of a `hold` function gives the LaTeX of the argument as written.',
+      ],
       signature: '(any+) -> string',
       examples: ['Latex(Sqrt(x) / 2)'],
+      // A held argument is not evaluated: `evaluate` reads it as written.
+      operands: (ops) =>
+        ops.map((x) =>
+          heldArgumentOf(x) === undefined ? VALUE_ROLE : HELD_ROLE
+        ),
       evaluate: (ops, { engine: ce }) =>
         ce.expr([
           'LatexString',
-          ce.string(joinLatex(ops.map((x) => serializeLatex(x.json)))),
+          ce.string(
+            joinLatex(
+              // An operand after the parameter can assign another value to it
+              // before this handler runs: the argument is still the operand.
+              ops.map((x) =>
+                serializeLatex(
+                  (heldArgumentOf(x) ?? lastHeldArgument(x) ?? x).json
+                )
+              )
+            )
+          ),
         ]),
     },
 

@@ -395,6 +395,17 @@ f(a + 1)
 // ➔ Add          (an ordinary function would answer Integer: it receives 4)
 ```
 
+`Latex(e)` gives the LaTeX of the argument as written when `e` is a parameter
+of the hold function. Any other operand of `Latex` is evaluated first, so
+`Latex(evaluate(e))` gives the LaTeX of the value:
+
+```epsil
+let a = 3
+hold show(e) = [Latex(e), Latex(evaluate(e))]
+show(a + 1)
+// ➔ ["a+1", "4"]
+```
+
 Because the argument is never evaluated by the call, a hold function can
 decide whether it runs at all — here `random()` draws only when the
 condition is false:
