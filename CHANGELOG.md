@@ -78,6 +78,16 @@
   or a record (`[fs[1](u)]`), is read the same way (CE-4023): each element of
   such a list is evaluated, also when the read needs only the first one.
 
+- **`map` and `filter` over a `zip` of a list literal read each value of a call
+  that gives several** (CE-4027, CE-4025). With `u = x^2 + sin(z) + 3` and
+  `function ops(e) { tail(e) }`, `map(w => first(w), zip([ops(u)], [1, 2]))` was
+  an `incompatible-type` error; it is now `[x^2, sin(z)]`. The element type of a
+  list or set literal with a call typed `collection` is `unknown`, because the
+  call can give several values: `[ops(u)][2]` was typed `missing`, although its
+  value was right. For the same reason, a tuple literal with such a call is
+  typed `tuple`, with no number of components, and
+  `map(w => w[1] + 1, [(ops(u), 1)])` is no longer an error.
+
 - **A list literal that spreads `tail(u)` has one element for each operand**
   (CE-4021). `[...tail(u)]` had the length 1; it is now `[x^2, sin(y), 3]`.
 

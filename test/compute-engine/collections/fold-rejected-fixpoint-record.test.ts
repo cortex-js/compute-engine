@@ -69,11 +69,14 @@ describe('issue #487: nested folds whose fixpoint is rejected', () => {
 
   // The accumulator types of the expression of the issue, which the
   // refinement gave without the record (commit 5404acb3f) and still gives.
+  // The second `tacc` was `list<collection<any>>`: it joins `[If(…)]`, whose
+  // `If` is typed `collection<any>` and can give several values (a `Tail` in
+  // a branch), so the element type of that literal is `unknown` (CE-4025).
   const ISSUE_ACCUMULATORS = [
     'a: collection<any>',
     'st: tuple<indexed_collection<collection<any>>>',
     'tacc: list<unknown>',
-    'tacc: list<collection<any>>',
+    'tacc: list<unknown>',
     'bumped: unknown',
     'nacc: list<unknown>',
     'nacc: list<unknown>',
