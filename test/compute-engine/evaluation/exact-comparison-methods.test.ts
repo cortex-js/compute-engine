@@ -96,6 +96,54 @@ describe('EXACT COMPARISON METHODS', () => {
     expect(ce.box(['Add', 2, 3]).isEqual(5)).toBe(true);
   });
 
+  // The engine reads `2 ** 60` as the decimal of its shortest digits,
+  // `1152921504606847000`, which is above 2^60.
+  test('2^60 is less than the JavaScript number 2 ** 60 (CE-3981)', () => {
+    const ce = new ComputeEngine();
+    const x = ce.number(2n ** 60n);
+    expect([
+      x.isLess(2 ** 60),
+      x.isEqual(2 ** 60),
+      x.isGreater(2 ** 60),
+    ]).toEqual([true, false, false]);
+    expect([
+      x.isLess(ce.number(2 ** 60)),
+      x.isEqual(ce.number(2 ** 60)),
+    ]).toEqual([true, false]);
+  });
+
+  test.each(['machine', 16, 17, 21, 60] as const)(
+    'an integer beyond 2^53 as a JavaScript number compares as its literal, at precision %s (CE-3981)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      ce.assign('w', ce.number(2n ** 60n));
+      const relations = (x: Expression, y: number | Expression) => [
+        x.isLess(y),
+        x.isEqual(y),
+        x.isGreater(y),
+      ];
+      for (const v of [2 ** 53, 2 ** 60, -(2 ** 60), 2 ** 70, 1e23, 1e300]) {
+        const n = BigInt(v);
+        for (const x of [
+          ce.number(n),
+          ce.number(n + 1n),
+          ce.number(n - 1n),
+          ce.number(v),
+          ce.number([3n * n + 1n, 3n]),
+          ce.box('w'),
+          ce.box(['Add', 'w', ['Sqrt', 2]]),
+          ce.box(['Multiply', 'Pi', { num: n.toString() }]),
+        ]) {
+          const answers = relations(x, v);
+          expect(answers).toEqual(relations(x, ce.number(v)));
+          expect(answers.filter((r) => r === true)).toHaveLength(1);
+          expect(answers).not.toContain(undefined);
+        }
+      }
+    }
+  );
+
   test('an expression that evaluates to an exact number', () => {
     // `(25! − 1)/24!` is `25 − 1/24!`: its float is 25
     const f = ce.parse('\\frac{25!-1}{24!}');

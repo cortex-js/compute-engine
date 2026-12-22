@@ -1766,6 +1766,12 @@ export function cmp(
 ): '<' | '=' | '>' | '>=' | '<=' | undefined {
   // The exact order of `exactOrder()`.
   const strict = tolerance === 0;
+  // An integer beyond 2^53 is read as the literal that the engine makes of it
+  // (`2 ** 60` is the decimal `1152921504606847000`), as `eq()` reads it, and
+  // not by its binary value: otherwise `2n ** 60n` is neither less than, equal
+  // to, nor greater than `2 ** 60`.
+  if (typeof b === 'number' && Number.isInteger(b) && !Number.isSafeInteger(b))
+    b = a.engine.number(b);
   // With no tolerance, an expression over symbols with exact values is
   // compared by its exact value (`exactValueOfExpression()`).
   if (tolerance === undefined) {
@@ -1810,12 +1816,12 @@ export function cmp(
   // limit, and are narrow there, are equal (`'='`; see
   // `exactConstantOrder()`), except for an exact order (`strict`), which
   // must not take two different numbers for a tie: it goes on with the
-  // steps below. A JavaScript integer `b` is an exact value, and it is
+  // steps below. A safe JavaScript integer `b` is an exact value, and it is
   // boxed for this test; any other JavaScript number is a float.
   const exactB =
     typeof b !== 'number'
       ? b
-      : Number.isInteger(b)
+      : Number.isSafeInteger(b)
         ? a.engine.number(b)
         : undefined;
   if (exactB !== undefined && isExactConstantPair(a, exactB)) {
@@ -1864,8 +1870,8 @@ export function cmp(
  * precision limit, the enclosures still overlap and each is narrower than
  * `10^−(working + NARROW_MARGIN_DIGITS)` of their magnitude, and the order
  * is `undefined` when the enclosures are still wide there. Otherwise,
- * `undefined`. A number `b` is an exact value only when it is an integer:
- * `0.1` is a float.
+ * `undefined`. A JavaScript number `b` is an exact value only when it is a
+ * safe integer: `0.1` and `2 ** 60` are floats.
  *
  * `eq()` and `cmp()` call this function only when the two values are equal
  * within the engine tolerance, because an exact evaluation can cost much
@@ -1883,7 +1889,7 @@ function exactValueOrder(
   b: number | Expression
 ): -1 | 0 | 1 | undefined {
   const ce = a.engine;
-  if (typeof b === 'number' && !Number.isInteger(b)) return undefined;
+  if (typeof b === 'number' && !Number.isSafeInteger(b)) return undefined;
   const bx = typeof b === 'number' ? ce.number(b) : b;
   if (isExactRealLiteral(a) && isExactRealLiteral(bx))
     return exactCompareNumbers(a, bx);
@@ -4142,7 +4148,7 @@ function containsNaNLeaf(expr: Expression): boolean {
 
 /**
  * True when the value of `x` is exact, as far as its form shows: an exact
- * number literal, an integer given as a JavaScript number, a constant
+ * number literal, a safe integer given as a JavaScript number, a constant
  * (`π`), a symbol whose value is an exact number literal, or an exact
  * constant expression (`√2 + 1`, `isExactConstantExpression()`). A float
  * literal, a symbol whose value is a float, and an expression that is not a
@@ -4152,7 +4158,7 @@ function containsNaNLeaf(expr: Expression): boolean {
  * show the numbers of its body or of its handler.
  */
 function isExactOperand(x: number | Expression): boolean {
-  if (typeof x === 'number') return Number.isInteger(x);
+  if (typeof x === 'number') return Number.isSafeInteger(x);
   if (isNumber(x)) return x.isExact;
   if (isSymbol(x)) return isExactSymbol(x) && callsOnlyLibraryOperators(x);
   // A constant declared with a float value (`g := 9.81`) makes `g + 1` a

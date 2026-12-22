@@ -2,6 +2,14 @@
 
 ### Resolved Issues
 
+- **`isLess()`, `isGreater()`, `isLessEqual()` and `isGreaterEqual()` read a
+  JavaScript integer beyond 2^53 as `isEqual()` does** (CE-3981). The engine
+  reads such a number by its shortest digits: `2 ** 60` is
+  `1152921504606847000`, which is above 2^60. With `x = ce.number(2n ** 60n)`,
+  `x.isLess(2 ** 60)`, `x.isEqual(2 ** 60)` and `x.isGreater(2 ** 60)` were all
+  `false`; `x.isLess(2 ** 60)` is now `true`, as `x.isLess(ce.number(2 ** 60))`
+  is. To compare with the exact integer, give `ce.number(2n ** 60n)`.
+
 - **The numeric limit of a function that varies on a large scale is its limit,
   not the value of its first samples** (CE-3905). From
   `@cortex-js/compute-engine/numerics`, `limit((x) => x / (1e15 + x), Infinity)`
