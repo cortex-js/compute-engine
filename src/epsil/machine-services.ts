@@ -200,7 +200,11 @@ function refusal(
 ) {
   if (name === 'MatrixPower') {
     const exponent = operands(node)[1];
-    if (!checked.has(node) || exponent === undefined || !integerExponent(exponent))
+    if (
+      !checked.has(node) ||
+      exponent === undefined ||
+      !integerExponent(exponent)
+    )
       return 'Expected an integer matrix exponent.';
   }
   if (name === 'ND' && !derivatives.has(node))

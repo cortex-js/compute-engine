@@ -19,7 +19,10 @@ type Plan = ReturnType<typeof verifyMachinePlan>;
 // produce data. A statement in tail position can instead yield Nothing.
 function requireValue(node: Node | undefined, site: Node): void {
   if (node === undefined || stringValue(node) !== null)
-    throw new UnsupportedProgram(site, 'Expected a numerical or boolean value.');
+    throw new UnsupportedProgram(
+      site,
+      'Expected a numerical or boolean value.'
+    );
   const args = operands(node);
   switch (operator(node)) {
     case 'Typed':
@@ -114,7 +117,9 @@ const operations = new Set(
 const supported = new Set([
   ...operations,
   ...`Declare DefineFunction Function Typed Dictionary KeyValuePair
-  Block If Loop Element Break Continue Assign AddTo Print RuntimeError Range`.split(/\s+/),
+  Block If Loop Element Break Continue Assign AddTo Print RuntimeError Range`.split(
+    /\s+/
+  ),
 ]);
 
 export function hostPlan(plan: Plan, options: HostOptions) {
@@ -288,7 +293,10 @@ export function hostPlan(plan: Plan, options: HostOptions) {
       if (!supported.has(head)) throw new UnsupportedProgram(node);
       if (scalar) {
         if (head === 'RuntimeError' || head === 'Print')
-          throw new UnsupportedProgram(node, 'Expected a script without effects.');
+          throw new UnsupportedProgram(
+            node,
+            'Expected a script without effects.'
+          );
         if (head === 'Element' && !loopDomains.has(args[1]))
           throw new UnsupportedProgram(node);
         // A partial conditional is fine as a statement (including the

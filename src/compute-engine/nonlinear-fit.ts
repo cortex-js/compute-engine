@@ -1610,7 +1610,11 @@ interface FitCallbacks {
    */
   eachRow: (
     theta: number[],
-    visit: (unit: NumericUnit, row: DataRow, record: Record<string, number>) => void
+    visit: (
+      unit: NumericUnit,
+      row: DataRow,
+      record: Record<string, number>
+    ) => void
   ) => void;
   residual: (theta: number[]) => number[];
   jacobian: (theta: number[]) => number[][];
@@ -1652,19 +1656,30 @@ export function solveCompiledModel(
   tolerance: number
 ) {
   const specs = paramFresh.map((name, i) => ({
-    name, start: starts[i], lo: -Infinity, hi: Infinity,
+    name,
+    start: starts[i],
+    lo: -Infinity,
+    hi: Infinity,
   }));
   const { residual, jacobian } = makeCallbacks(
-    units, specs, () => undefined, undefined, paramFresh
+    units,
+    specs,
+    () => undefined,
+    undefined,
+    paramFresh
   );
   if (!residual(starts).every(Number.isFinite))
     throw new RangeError('Expected a finite model at the starting point.');
   const result = levenbergMarquardt(
-    residual, jacobian, starts, solverToleranceOf({ tolerance }, operator)
+    residual,
+    jacobian,
+    starts,
+    solverToleranceOf({ tolerance }, operator)
   );
-  const statistics = operator === 'FindFit'
-    ? fitStatistics(units, specs, result.residualNorm, jacobian(result.theta))
-    : undefined;
+  const statistics =
+    operator === 'FindFit'
+      ? fitStatistics(units, specs, result.residualNorm, jacobian(result.theta))
+      : undefined;
   return { result, statistics };
 }
 
@@ -1717,7 +1732,11 @@ function makeCallbacks(
   // is shared by every walk of this fit.
   const eachRowSteps = function* (
     theta: number[],
-    visit: (unit: NumericUnit, row: DataRow, record: Record<string, number>) => void
+    visit: (
+      unit: NumericUnit,
+      row: DataRow,
+      record: Record<string, number>
+    ) => void
   ): Steps<void> {
     for (let j = 0; j < p; j++) record[pFresh[j]] = theta[j];
     let n = 0;
