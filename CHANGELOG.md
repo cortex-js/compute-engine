@@ -18,6 +18,15 @@
   of its walk; it is now the `incompatible-type` error, as it is when `t` holds
   the set.
 
+- **A definite integral whose variable has the name of a constant (`i`, `e`)
+  reads the variable when a limit does not name it** (CE-3913).
+  `Integrate(Function(2i, i), Limits(Nothing, 0, 2))` gave `0` with
+  `evaluate()`, and `Integrate(Function([1, i], i), Limits(Nothing, 0, 2))` gave
+  `[2, 2i]`. They now give `4` and `[2, 2]`. The bounds of the later limits read
+  the variable too: `Integrate(Function(1, i, y), Limits(Nothing, 0, 1),
+  Limits(y, 0, i))` gave `0` and now gives `1/2`. The canonical form of such an
+  integral names the variable: `Limits(i, 0, 2)`.
+
 - **A compiled Epsil program can call a function that reads a top-level `const`
   or `let`** (CE-3754). With `const EPS = 1e-4` and
   `function f(x: real) -> real { x + EPS }`, `epsil --compile` gives `1.0001`

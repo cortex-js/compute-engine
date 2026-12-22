@@ -335,6 +335,7 @@ import {
 } from './parameter-lists.js';
 import { implicitCompile } from '../implicit-compile.js';
 import { resolveDerivativeFunctionLiteral } from '../derivative-function-literal.js';
+import { withSeparateCanonicalReads } from '../boxed-expression/transient-canonical.js';
 import {
   implicitIntegrationVariable,
   unusedVariableName,
@@ -4688,6 +4689,86 @@ function limitsWithImplicitVariables(
     const param = params.find((p) => isSymbol(p) && p.symbol === v);
     return param ? l.engine.function('Limits', [param, l.op2, l.op3]) : l;
   });
+}
+
+/**
+ * The canonical limits of `Integrate(integrand, ...clauses)`.
+ *
+ * A symbol such as `i` or `e` is replaced by the value of its library
+ * constant when it is made canonical, unless a scope binds its name. The
+ * scope of the operator, `scope`, binds only the variable that the first
+ * limit names before the limits are made canonical. When another limit has a
+ * variable with the name of a constant, its name is declared in `scope` after
+ * its own limit, so that the bounds of the later limits read the variable:
+ * in `Integrate(Function(1, i, y), Limits(Nothing, 0, 1), Limits(y, 0, i))`,
+ * the last bound is the parameter `i`. The bounds of a limit are outside the
+ * scope of its variable, so they still read the constant.
+ *
+ * A limit that names no variable and that takes such a parameter of a
+ * function literal is returned with that name (`Limits(i, 0, 1)`). The scope
+ * of the integral then binds it, as it binds a written variable, and the
+ * evaluation, which lifts the integrand out of its literal
+ * (`liftIntegrand()`), finds the variable under this name and not the
+ * constant. The other limits that name no variable are then named too: an
+ * operand before the first limit that names a variable is read as the body of
+ * the integral, inside the scope of every variable (`bindBindingSites()`,
+ * `boxed-expression/box.ts`), so the bound `Pi` of a `Limits(Nothing, 0, Pi)`
+ * before `Limits(Pi, 0, 3)` would be that variable.
+ */
+function canonicalIntegralLimits(
+  ce: ComputeEngine,
+  integrand: Expression,
+  clauses: ReadonlyArray<Expression>,
+  scope: Scope | undefined
+): Expression[] {
+  const limits = canonicalLimitsSequence(clauses, { engine: ce });
+  if (scope === undefined) return limits;
+
+  const names = limits.map((l, k) => {
+    if (!isFunction(l, 'Limits')) return undefined;
+    if (sym(l.op1) === 'Nothing' && !isFunction(integrand, 'Function'))
+      return undefined;
+    return limitVariable(integrand, limits, k);
+  });
+  const isConstantName = names.map((name) => {
+    if (name === undefined || scope.bindings.has(name)) return false;
+    const def = ce.lookupDefinition(name);
+    return isValueDef(def) && def.value.isConstant;
+  });
+  if (!isConstantName.includes(true)) return limits;
+
+  const wasNoAutoDeclare = scope.noAutoDeclare;
+  // The free symbols of the bounds belong to the enclosing scope.
+  scope.noAutoDeclare = true;
+  try {
+    // The same array `clauses` is read each time: `flatLimitsSpan()` keeps
+    // its reading of the flat spelling (`x, 0, 1`) for an array, so the
+    // declarations made here do not change how the operands are grouped.
+    // The canonical form of a bound is kept for a node and a scope while an
+    // enclosing expression is made canonical. It is not read here, because
+    // the declaration changes what the bound reads in the same scope.
+    let current = limits;
+    return names.map((name, k) => {
+      const limit = current[k];
+      if (name === undefined || !isFunction(limit)) return limit;
+      if (isConstantName[k])
+        current = ce._inScope(scope, () => {
+          if (!scope.bindings.has(name))
+            ce.declare(name, { type: 'unknown', inferred: true });
+          return withSeparateCanonicalReads(() =>
+            canonicalLimitsSequence(clauses, { engine: ce })
+          );
+        });
+      return sym(limit.op1) === 'Nothing'
+        ? ce._fn('Limits', [
+            ce.symbol(name, { canonical: false }),
+            ...limit.ops.slice(1),
+          ])
+        : limit;
+    });
+  } finally {
+    scope.noAutoDeclare = wasNoAutoDeclare;
+  }
 }
 
 /**
@@ -10411,7 +10492,7 @@ volumes
           engine._typeResolver
         );
       },
-      canonical: (ops, { engine: ce }) => {
+      canonical: (ops, { engine: ce, scope }) => {
         if (!ops[0]) return null;
 
         // A `Return` in an operand has no function to end (ROADMAP CE-96).
@@ -10421,7 +10502,7 @@ volumes
         const returnError = canonicalWithEscapingReturn(ce, 'Integrate', ops);
         if (returnError) return returnError;
 
-        const limits = canonicalLimitsSequence(ops.slice(1), { engine: ce });
+        const limits = canonicalIntegralLimits(ce, ops[0], ops.slice(1), scope);
 
         // Bind only the integration variable(s) from the limits, not every
         // free symbol of the integrand: a free coefficient (e.g. `a` in
