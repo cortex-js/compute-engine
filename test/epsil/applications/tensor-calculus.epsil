@@ -665,8 +665,8 @@ function orthogonalCurvature(g: matrix, xs: list<symbol>, w) {
 
 // The torus: K = cos(u) / (rho (c + rho cos(u))), positive outside, negative
 // inside (do Carmo, section 4-3; ref.py).
-// workaround (CE-3936): `simplify` runs for more than a minute on the
-// component R^v_uuv of the torus, so its curvature comes from the formula
+// workaround (CE-4150): `simplify` leaves the component R^v_uuv of the torus
+// as a sum of quotients with sin(2u), so its curvature comes from the formula
 // for an orthogonal metric.
 let torusArea = areaElement(torus)
 check("area element of the torus", torusArea, rho * (c + rho * cos(u)))

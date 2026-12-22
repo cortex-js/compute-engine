@@ -4,6 +4,7 @@ import type { Expression } from '../global-types.js';
 import { asExactSmallInteger } from './numerics.js';
 import { add } from './arithmetic-add.js';
 import { expand, expandAll } from './expand.js';
+import { gcdWithAtoms } from './atom-gcd.js';
 import { multivariateGCD } from './multivariate-gcd.js';
 import { isNumber, isFunction, isSymbol } from './type-guards.js';
 import { isConstantThatMayBeZero } from './maybe-zero.js';
@@ -313,7 +314,9 @@ export function fromCoefficients(
 /**
  * Polynomial long division.
  * Returns [quotient, remainder] such that dividend = divisor * quotient + remainder.
- * Returns null if inputs are not valid polynomials or divisor is zero.
+ * Returns null if inputs are not valid polynomials or divisor is zero, or when
+ * a coefficient of the quotient has more than `maxNodes` nodes: with symbolic
+ * coefficients, their size can grow at each step of one division.
  *
  * Examples:
  * - `polynomialDivide(x^3-1, x-1, 'x')` → [x^2+x+1, 0]
@@ -322,7 +325,8 @@ export function fromCoefficients(
 export function polynomialDivide(
   dividend: Expression,
   divisor: Expression,
-  variable: string
+  variable: string,
+  maxNodes = Infinity
 ): [Expression, Expression] | null {
   // Respect the engine deadline: the Euclidean loop in polynomialGCD (via
   // the cancel-common-factors simplify rule) calls this repeatedly, and the
@@ -382,6 +386,8 @@ export function polynomialDivide(
     // IMPORTANT: Don't call .simplify() to avoid infinite recursion when called
     // from simplification rules. Arithmetic operations produce canonical forms.
     const quotientCoef = remainder[i].div(leadingDivisor);
+    if (maxNodes !== Infinity && nodeCount(quotientCoef, maxNodes) > maxNodes)
+      return null;
     quotientCoeffs[i - divisorDeg] = quotientCoef;
 
     // Subtract quotientCoef * divisor * x^(i - divisorDeg) from remainder
@@ -486,6 +492,31 @@ function withCoefficients(
 }
 
 /**
+ * The most nodes of a remainder of `polynomialGCD` with symbolic coefficients,
+ * when the operands have fewer nodes than that together. A remainder of larger
+ * operands can have as many nodes as they have.
+ *
+ * The size of the remainders grows with each division when the operands have
+ * no common factor: 67, 317, 784, then 48,305 nodes for two polynomials of
+ * degree 4. The remainders of operands that have one stay small (at most 41
+ * nodes in the tests of the simplification, the polynomials and the
+ * integration).
+ */
+const MAX_SYMBOLIC_REMAINDER_NODES = 500;
+
+/** The number of nodes of `expr`. The count stops when it is over `limit`. */
+function nodeCount(expr: Expression, limit = Infinity): number {
+  let count = 0;
+  const stack = [expr];
+  while (stack.length > 0 && count <= limit) {
+    count += 1;
+    const node = stack.pop()!;
+    if (isFunction(node)) for (const op of node.ops) stack.push(op);
+  }
+  return count;
+}
+
+/**
  * Compute the GCD of two polynomials using the Euclidean algorithm.
  * Returns a monic polynomial (leading coefficient = 1).
  *
@@ -499,6 +530,13 @@ function withCoefficients(
  * Euclidean loop does not find the common factor. It continues with
  * remainders whose big-decimal coefficients keep every digit and grow at each
  * step.
+ *
+ * With symbols or functions in the coefficients, the GCD is computed by
+ * `gcdWithAtoms()`. When that function gives no answer (for example a root, an
+ * exponential or a quotient by a symbol in a coefficient, or operands that are
+ * too large), the Euclidean algorithm runs, and the result is the trivial GCD
+ * `1` when a remainder grows larger than `MAX_SYMBOLIC_REMAINDER_NODES` and
+ * than the two operands.
  *
  * Examples:
  * - `polynomialGCD(x^2-1, x-1, 'x')` → x-1
@@ -527,6 +565,24 @@ export function polynomialGCD(
   // If one is zero, return the other (normalized)
   if (aCoeffs.every((c) => c.isSame(0))) return makeMonic(bPoly, variable);
   if (bCoeffs.every((c) => c.isSame(0))) return makeMonic(aPoly, variable);
+
+  // The coefficients of the Euclidean remainders are then quotients of
+  // expressions, whose size grows with each division.
+  const hasSymbolicCoefficient = [...aCoeffs, ...bCoeffs].some(
+    (c) => !isNumber(c)
+  );
+  let maxNodes = Infinity;
+  if (hasSymbolicCoefficient) {
+    const gcd = gcdWithAtoms(aPoly, bPoly, variable);
+    if (gcd !== undefined) return makeMonic(gcd, variable);
+    // A remainder is expanded, so it is compared with the expanded operands:
+    // `(x + √a)^10·(x + 1)` is short as written.
+    maxNodes = Math.max(
+      MAX_SYMBOLIC_REMAINDER_NODES,
+      nodeCount(fromCoefficients(aCoeffs, variable)) +
+        nodeCount(fromCoefficients(bCoeffs, variable))
+    );
+  }
 
   // Euclidean algorithm
   let p = aPoly;
@@ -568,13 +624,15 @@ export function polynomialGCD(
     // path).
     if (leadingIndex(qCoeffs) === 0) return ce.One;
 
-    const divResult = polynomialDivide(p, q, variable);
+    const divResult = polynomialDivide(p, q, variable, maxNodes);
     if (!divResult) {
       // Division failed, return 1
       return ce.One;
     }
 
     const [, remainder] = divResult;
+    if (hasSymbolicCoefficient && nodeCount(remainder, maxNodes) > maxNodes)
+      return ce.One;
     p = q;
     q = remainder;
   }

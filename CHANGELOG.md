@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **`simplify`, `cancel` and `polynomialGCD` no longer run for minutes on a
+  quotient of polynomials with functions or several symbols in the
+  coefficients** (CE-3936). `simplify` of a component of the curvature of a
+  torus, a quotient by `(c + rho * cos(u))^4` with `sin(u)`, `cos(u)` and
+  `sin(2u)` in the numerator, did not end in 150 seconds; it takes less than a
+  second. When the search for a common factor gets too long, for example with a
+  root, an exponential or a quotient in a coefficient (`sqrt(u)`, `e^u`,
+  `a / b`), the quotient is left as it is.
+
 - **`explain('solve')` of alternatives gives the roots that `solve()` gives**
   (CE-4004). For `\sin(x)=-1 \lor x=5`, the result is `[-π/2, 5]`; it was
   `[-π/2, 3π/2, 5]`, with one periodic root twice. A step now names the root
