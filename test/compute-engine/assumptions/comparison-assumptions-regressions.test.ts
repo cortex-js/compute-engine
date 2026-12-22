@@ -389,7 +389,165 @@ assume(y < -1)
     const N = (s: string) => ce.parse(s).N().toString();
     expect(N('x + z < \\frac23')).toBe('x + z < 2/3');
     expect(N('r - \\frac13 > 0')).toBe('0 < r - 1/3');
-    expect(N('x + z < \\frac34')).toBe(TRUE);
+    // Under `.N()`, a bound of a sum is not read, also away from a tie.
+    expect(N('x + z < \\frac34')).toBe('x + z < 3/4');
+  });
+
+  /** The values of a comparison, after `fact`, under `evaluate()` and under
+   * `N()`. An undecided comparison gives `undecided`. */
+  const bothValues = (
+    fact: string,
+    query: string,
+    declarations: Record<string, string> = { x: 'real', y: 'real', z: 'real' },
+    precision?: 'machine'
+  ): string[] => {
+    const ce = new ComputeEngine(precision && { precision });
+    for (const [name, type] of Object.entries(declarations))
+      ce.declare(name, type);
+    ce.parse('f(t) := t + 1').evaluate();
+    ce.assign('L', ce.parse('[0, 1]'));
+    expect(ce.assume(ce.parse(fact))).toBe('ok');
+    const q = ce.parse(query);
+    return [q.evaluate(), q.N()].map((v) =>
+      /True|False/.test(v.toString()) ? v.toString() : 'undecided'
+    );
+  };
+
+  // The proof is not made from the rounded operands of `.N()`.
+  test.each([
+    ['x>1', '1-x<0', TRUE],
+    ['y<-1', 'y+1<0', TRUE],
+    ['y<-1', '-y>1', TRUE],
+    ['y<-1', '2y+2<0', TRUE],
+    ['y<-1', '\\frac{y+1}{3}<0', TRUE],
+    ['y<-1', 'y+1\\ge0', FALSE],
+    ['x+z<3', 'x<3-z', TRUE],
+    ['x+z\\le\\frac23', 'x+z<\\frac34', TRUE],
+    ['x+z<\\frac12', 'x+z<\\frac12', TRUE],
+    ['y<-1', '\\frac{x}{3}+y<\\frac{x}{3}-1', TRUE],
+    ['x>0', '\\frac{x}{3}+\\frac{x}{3}+\\frac{x}{3}\\le x', TRUE],
+    ['x>0', '\\frac{x}{3}+\\frac{x}{3}\\ge\\frac{2x}{3}', TRUE],
+    ['x>0', '\\frac{x}{3}+\\frac{x}{3}\\ne\\frac{2x}{3}', FALSE],
+    ['x>0', '\\frac{x}{3}+\\frac{x}{3}<\\frac{2x}{3}', FALSE],
+    ['x>1', '\\frac{x}{3}+\\frac{x}{3}\\ge\\frac{2x}{3}', TRUE],
+    ['x<-1', '\\frac{x}{3}+\\frac{x}{3}\\le\\frac{2x}{3}', TRUE],
+    ['x+z<1', 'x+z<1<2', TRUE],
+    ['x+z<1', 'x+z\\ne1', TRUE],
+    ['x>1', 'f(x)>2', TRUE],
+  ])(
+    'after %s, %s is %s under evaluate() and undecided under N()',
+    (fact, query, expected) => {
+      expect(bothValues(fact, query)).toEqual([expected, 'undecided']);
+    }
+  );
+
+  test('a bound of a symbol is read under N()', () => {
+    expect(bothValues('x>0', '\\frac{x}{3}>0')).toEqual([TRUE, TRUE]);
+  });
+
+  test('N() of a comparison with an operand that becomes a list', () => {
+    const ce = new ComputeEngine();
+    ce.assume(ce.parse('q > 0'));
+    const query = ce.box([
+      'Less',
+      ['Take', ['List', 1, 2, 3], ['Ln', 10]],
+      'x',
+    ]);
+    expect(query.evaluate().toString()).toBe('Take([1,2,3], ln(10)) < x');
+    expect(query.N().toString()).toBe('[1 < x,2 < x]');
+  });
+
+  test.each([
+    ['x+z<\\frac12', 'x+z<\\frac{10^{30}-2}{2\\cdot10^{30}}'],
+    ['x+z<0.5', 'x+z<\\frac{10^{30}-2}{2\\cdot10^{30}}'],
+    ['x+\\frac{z}{2}<1', 'x+\\frac{10^{30}-2}{2\\cdot10^{30}}z<2'],
+    ['x+z<1', 'x+z<\\frac{10^{30}-1}{10^{30}}'],
+    ['x+z<1', 'f(x+z)<1+\\frac{10^{30}-1}{10^{30}}'],
+    ['x+z<1', 'x+z<\\sum_{k=1}^{200}2^{-k}'],
+    ['x+z\\le0', 'x+z<1-\\sum_{k=1}^{3}\\frac13'],
+    ['x+z<\\frac12', 'L+x+z<\\frac{10^{30}-2}{2\\cdot10^{30}}'],
+    ['x+z<\\frac12', '[x+z,x]<\\frac{10^{30}-2}{2\\cdot10^{30}}'],
+  ])('after %s, %s is undecided under evaluate() and N()', (fact, query) => {
+    expect(bothValues(fact, query)).toEqual(['undecided', 'undecided']);
+  });
+
+  // A decimal can be rounded: in doubles, `0.1 + 0.2` is not `0.3`.
+  test.each([
+    ['x+z<\\frac12', 'x+z<0.5', undefined],
+    ['x+z<0.5', 'x+z<0.5', undefined],
+    ['x+z<0.5', 'x+z<\\frac12', undefined],
+    ['y<-1', '2.5y<-2.5', undefined],
+    ['y<-1', '0.3x+y<0.3x-1', undefined],
+    ['y<-1', 'x+y<x-0.5', undefined],
+    ['x+z\\le0.3', 'x+z<\\frac{3}{10}', 'machine'],
+    ['x+z\\ge0.1', 'x+z>\\frac{1}{10}', 'machine'],
+    ['x+z>0', 'x-0.9x-0.1x+z-0.9z-0.1z\\ge0', 'machine'],
+    ['0.1x+0.2x>0.3x', 'x>0', 'machine'],
+    ['x>0', '0.1x+0.2x\\le0.3x', 'machine'],
+  ] as const)(
+    'after %s, %s is undecided: a number is a decimal (precision: %s)',
+    (fact, query, precision) => {
+      expect(bothValues(fact, query, undefined, precision)).toEqual([
+        'undecided',
+        'undecided',
+      ]);
+    }
+  );
+
+  test('two sides that are equal at the working precision', () => {
+    // Not from the assumption: the two sides evaluate to `0.3x`.
+    expect(bothValues('x>0', '0.1x+0.2x\\le0.3x')).toEqual([TRUE, TRUE]);
+  });
+
+  // Under `.N()`, `c` is bound to the float `1`, and a statement of a
+  // recursive function runs with no numeric request.
+  test.each([
+    ['If', ['If', ['Less', ['Add', 'x', 'z'], 'c'], 1, 2]],
+    ['Block', ['Less', ['Add', 'x', 'z'], 'c']],
+    ['Block', ['Less', ['Add', 'x', 'z'], ['At', ['List', 1, 5], 'c']]],
+  ])('a rounded argument of a function proves nothing (%s, %j)', (op, last) => {
+    const again = ['h', ['Add', 'c', 1]];
+    const body =
+      op === 'If'
+        ? ['If', ['Less', 'c', 0], again, last]
+        : ['Block', ['If', ['Less', 'c', 0], ['Return', again]], last];
+    for (const argument of [
+      ['Rational', { num: '9'.repeat(30) }, { num: '1' + '0'.repeat(30) }],
+      ['Tanh', 100],
+    ]) {
+      const ce = new ComputeEngine();
+      ce.declare('x', 'real');
+      ce.declare('z', 'real');
+      ce.assume(ce.parse('x + z < 1'));
+      ce.assign('h', ce.box(['Function', body, 'c'] as any));
+      const value = ce.box(['h', argument] as any).N();
+      expect(value.toString()).toMatch(/x \+ z < /);
+    }
+  });
+
+  test('terms that can be complex are not separated', () => {
+    const both = (query: string, a: string, b: string) =>
+      bothValues('a + b < 3', query, { a, b });
+    const proved = [TRUE, 'undecided'];
+    expect(both('a < 3 - b', 'number', 'number')).toEqual([
+      'undecided',
+      'undecided',
+    ]);
+    expect(both('a < 3 - b', 'real', 'real')).toEqual(proved);
+    // The sum is on one side, or only one term can be complex.
+    expect(both('2a + 2b < 7', 'number', 'number')).toEqual(proved);
+    expect(both('a < 3 - b', 'number', 'real')).toEqual(proved);
+    // A symbol that is not declared is read as a real number.
+    expect(bothValues('x^2 + z^2 < 3', 'x^2 < 3 - z^2', {})).toEqual(proved);
+  });
+
+  test('terms that can be infinite are not separated', () => {
+    // `a <= b` is true for `a = b = +oo`, and `a < b + 1` is then false.
+    const both = (a: string, b: string) =>
+      bothValues('a \\le b', 'a < b + 1', { a, b });
+    const infinite = 'real | signed_infinity';
+    expect(both(infinite, infinite)).toEqual(['undecided', 'undecided']);
+    expect(both('real', 'real')).toEqual([TRUE, 'undecided']);
   });
 
   test('a term that cancels must be a finite real number', () => {

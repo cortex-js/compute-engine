@@ -13,14 +13,8 @@ const ZERO: Q = [0n, 1n];
 const ONE: Q = [1n, 1n];
 const MINUS_ONE: Q = [-1n, 1n];
 
-const abs = (x: Q): Q => (x[0] < 0n ? [-x[0], x[1]] : x);
-const isLess = (x: Q, y: Q): boolean => x[0] * y[1] < y[0] * x[1];
-
 /** The largest exponent of a big decimal that is converted to a rational. */
 const MAX_EXACT_EXPONENT = 5000;
-
-/** The number of decimal digits that a double holds. */
-const DOUBLE_DIGITS = 15;
 
 /**
  * An expression written as `Σ coefᵢ · termᵢ + constant`, with exact rational
@@ -34,19 +28,14 @@ export type LinearForm = {
   /** The terms with occurrences of opposite signs, which cancel in whole
    * (`x` in `(x + 1) - x`) or in part (`2x - x`). */
   cancelled: Expression[];
-  /** The sum of the magnitudes of the constants that were added. */
-  magnitude: Q;
-  /** The relative rounding error that a float of the expression can have, or
-   * zero when all the literals are exact. */
-  rounding: Q;
 };
 
 /**
- * The exact value of a rational number literal (a float is the rational that
- * it holds). `undefined` for a literal that is not a finite rational (`√2`,
- * `i`, `∞`), and for a decimal with a very large exponent.
+ * The value of an exact rational number literal. `undefined` for a literal
+ * that is not a finite rational (`√2`, `i`, `∞`), and for an integer with a
+ * very large exponent.
  */
-function rationalOfLiteral(form: LinearForm, x: Expression): Q | undefined {
+function rationalOfLiteral(x: Expression): Q | undefined {
   if (!isNumber(x) || x.isComplex || x.isFinite !== true) return undefined;
   const v = x.numericValue;
   if (v instanceof ExactNumericValue) {
@@ -56,25 +45,14 @@ function rationalOfLiteral(form: LinearForm, x: Expression): Q | undefined {
   const y = typeof v === 'number' ? v : (v.bignumRe ?? v.re);
   if (typeof y !== 'number' && Math.abs(y.exponent) > MAX_EXACT_EXPONENT)
     return undefined;
-  if (!x.isExact) {
-    // Two digits are kept for the operations that made the float.
-    const digits =
-      typeof y === 'number'
-        ? DOUBLE_DIGITS
-        : Math.max(DOUBLE_DIGITS, x.engine.precision);
-    const unit: Q = [1n, 10n ** BigInt(digits - 2)];
-    if (isLess(form.rounding, unit)) form.rounding = unit;
-  }
   return exactRationalOfInexact(y);
 }
 
 /** Add `scale · expr` to `form`. */
 function accumulate(form: LinearForm, expr: Expression, scale: Q): void {
-  const value = rationalOfLiteral(form, expr);
+  const value = rationalOfLiteral(expr);
   if (value !== undefined) {
-    const constant = mul(scale, value) as Q;
-    form.constant = add(form.constant, constant) as Q;
-    form.magnitude = add(form.magnitude, abs(constant)) as Q;
+    form.constant = add(form.constant, mul(scale, value)) as Q;
     return;
   }
 
@@ -92,13 +70,13 @@ function accumulate(form: LinearForm, expr: Expression, scale: Q): void {
     return;
   }
   if (isFunction(expr, 'Divide') && expr.nops === 2) {
-    const divisor = rationalOfLiteral(form, expr.op2);
+    const divisor = rationalOfLiteral(expr.op2);
     if (divisor !== undefined && !isZero(divisor)) {
       accumulate(form, expr.op1, div(scale, divisor) as Q);
       return;
     }
     // `-2/v` is a multiple of `1/v`.
-    const numerator = rationalOfLiteral(form, expr.op1);
+    const numerator = rationalOfLiteral(expr.op1);
     if (numerator !== undefined) {
       const reciprocal = expr.engine.One.div(expr.op2);
       addTerm(form, reciprocal, mul(scale, numerator) as Q);
@@ -109,7 +87,7 @@ function accumulate(form: LinearForm, expr: Expression, scale: Q): void {
     const rest: Expression[] = [];
     let factor = scale;
     for (const op of expr.ops) {
-      const q = rationalOfLiteral(form, op);
+      const q = rationalOfLiteral(op);
       if (q === undefined) rest.push(op);
       else factor = mul(factor, q) as Q;
     }
@@ -155,15 +133,31 @@ function addTerm(form: LinearForm, term: Expression, coef: Q): void {
   else form.terms[i] = { term, coef: sum };
 }
 
-/** The linear form of `lhs - rhs`, or of `lhs` alone. */
-export function linearForm(lhs: Expression, rhs?: Expression): LinearForm {
-  const form: LinearForm = {
-    terms: [],
-    constant: ZERO,
-    cancelled: [],
-    magnitude: ZERO,
-    rounding: ZERO,
-  };
+/**
+ * True when `x` holds a number that is not exact. `seen` holds the calls
+ * already read, which hold none: two operands can be the same call, and a
+ * call is then read once.
+ */
+function holdsFloat(x: Expression, seen: Set<Expression>): boolean {
+  if (isNumber(x)) return !x.isExact;
+  if (!isFunction(x) || seen.has(x)) return false;
+  seen.add(x);
+  return x.ops.some((op) => holdsFloat(op, seen));
+}
+
+/**
+ * The linear form of `lhs - rhs`, or of `lhs` alone. `undefined` when an
+ * operand holds a float: a float can be rounded, and a rounded number proves
+ * nothing at a bound (in doubles, `0.1 + 0.2` is not `0.3`).
+ */
+export function linearForm(
+  lhs: Expression,
+  rhs?: Expression
+): LinearForm | undefined {
+  const seen = new Set<Expression>();
+  if (holdsFloat(lhs, seen) || (rhs !== undefined && holdsFloat(rhs, seen)))
+    return undefined;
+  const form: LinearForm = { terms: [], constant: ZERO, cancelled: [] };
   accumulate(form, lhs, ONE);
   if (rhs !== undefined) accumulate(form, rhs, MINUS_ONE);
   return form;
@@ -194,10 +188,6 @@ function proportion(a: LinearForm, b: LinearForm): Q | undefined {
  * When `form = λ·f + k`, the fact bounds `form` by `k`: from above for a
  * positive `λ`, from below for a negative one. So with `y + 1 < 0`, the form
  * `y + 1` is negative, `-2y - 2` is positive, and `y + 2` has no known sign.
- *
- * A `k` that is not larger than the rounding error of the floats of `form`
- * has no known sign: `.N()` rounds the constant of `x - 2/3 < 0`, and
- * `x ≤ 2/3` does not prove it.
  */
 export function signFromLinearFacts(
   form: LinearForm,
@@ -210,10 +200,6 @@ export function signFromLinearFacts(
     if (factor === undefined) continue;
     const offset = mul(factor, fact.constant) as Q;
     const k = add(form.constant, mul(offset, MINUS_ONE)) as Q;
-    if (k[0] !== 0n && !isZero(form.rounding)) {
-      const error = mul(form.rounding, add(form.magnitude, abs(offset))) as Q;
-      if (!isLess(error, abs(k))) continue;
-    }
     if (factor[0] > 0n) {
       if (k[0] < 0n || (k[0] === 0n && strict)) return 'negative';
       if (k[0] === 0n) nonPositive = true;

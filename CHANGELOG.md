@@ -116,7 +116,10 @@
   `x < 3 - z` is `true`. A condition of a result is settled in the same way:
   after `assume(p > 1)`, `integrate(x^(-p), (x, 1, oo))` is `1 / (p - 1)`; it
   was `If(1 - p < 0, -1 / (1 - p))`. Each comparison is decided from one
-  assumption: two assumptions are not added.
+  assumption: two assumptions are not added. The numbers in the comparison and
+  in the assumption must be exact (integers, fractions, roots): with a decimal,
+  or under `.N()`, a comparison that needs its terms moved or scaled to match
+  the assumption can stay undecided.
 
 - **`trigReduce` of an expression with a quotient of trigonometric functions
   gives a real expression** (CE-3814). `trigReduce(tan(x))` is `tan(x)`, and
