@@ -5872,24 +5872,47 @@ export function blockLocalWrittenOnce(name: string, scope: Scope): boolean {
 
 /** Whether one node of `statements`, at any depth, writes `name`
  *  (`writesOf()`): `blockLocalWrittenOnce()` of the statements of a block
- *  with no scope of its own (a `Program`). */
+ *  with no scope of its own (a `Program`). With `def`, the definition of
+ *  `name` that the statements declare, a write in a nested `Block` that binds
+ *  `name` to another definition is a write of another variable. */
 export function writtenOnce(
   name: string,
-  statements: readonly Expression[]
+  statements: readonly Expression[],
+  def?: object
 ): boolean {
-  return writesOf(statements, name) === 1;
+  return writesOf(statements, name, def) === 1;
 }
 
 /** The number of nodes of `statements`, at any depth, that write `name`:
  * an `Assign`, `AddTo`, `Declare` or `DefineFunction` whose target is
- * `name`, or whose target mentions it (a store through it). */
-function writesOf(statements: readonly Expression[], name: string): number {
+ * `name`, or whose target mentions it (a store through it). `def`: see
+ * `writtenOnce()`. */
+function writesOf(
+  statements: readonly Expression[],
+  name: string,
+  def?: object
+): number {
   let count = 0;
   const seen = new Set<Expression>();
-  const visit = (expr: Expression): void => {
+  const seenHidden = new Set<Expression>();
+  // `hidden`: a `Block` around `expr` binds `name` to another definition than
+  // `def`. The initial value of its declaration there still reads and writes
+  // the variable `def`. The scope of another binder hides nothing: the source
+  // of a `for name in …` loop is evaluated outside it.
+  const visit = (expr: Expression, hidden: boolean): void => {
     const ops = walkedOperands(expr);
-    if (ops === undefined || seen.has(expr)) return;
-    seen.add(expr);
+    if (ops === undefined || (hidden ? seenHidden : seen).has(expr)) return;
+    (hidden ? seenHidden : seen).add(expr);
+    if (def !== undefined && isFunction(expr, 'Block')) {
+      const own = expr.localScope?.bindings.get(name);
+      if (own !== undefined) hidden = !('value' in own) || own.value !== def;
+    }
+    if (hidden) {
+      const declares =
+        isFunction(expr, 'Declare') && assignTargets(expr).includes(name);
+      for (const op of ops) visit(op, !declares);
+      return;
+    }
     if (
       isFunction(expr) &&
       (expr.operator === 'Assign' ||
@@ -5906,9 +5929,9 @@ function writesOf(statements: readonly Expression[], name: string): number {
       )
         count += 1;
     }
-    for (const op of ops) visit(op);
+    for (const op of ops) visit(op, false);
   };
-  for (const statement of statements) visit(statement);
+  for (const statement of statements) visit(statement, false);
   return count;
 }
 

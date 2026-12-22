@@ -62,6 +62,66 @@ describe('IR profile: a function defined in the program', () => {
     expect(compiled).toBe(120);
   });
 
+  // A body that reads a variable of the program (CE-3754): the call passes
+  // the value of the local, which is not an input of the compilation.
+  const K = (value: Json): Json => [
+    'Declare',
+    'k',
+    { dict: { value, constant: true } },
+  ];
+  const addK = define('p', ['Add', 'x', 'k'], [
+    'Typed',
+    'x',
+    "'real'",
+  ] as never);
+
+  test.each(['javascript', 'glsl', 'interval-js'])(
+    'a variable of the program is not a free symbol on %s',
+    (to) => {
+      const ce = new ComputeEngine();
+      const e = ce.box(['Program', K(2), addK, ['p', 3]] as never);
+      const r = compile(e, { to, fallback: false } as never);
+      expect(r.freeSymbols).toEqual([]);
+    }
+  );
+
+  test('the bigint mode reads a variable of the program', () => {
+    const ce = new ComputeEngine();
+    const f = define('p', ['Add', 'x', 'k'], [
+      'Typed',
+      'x',
+      "'integer'",
+    ] as never);
+    const e = ce.box(['Program', K(2), f, ['p', 3]] as never);
+    const r = compile(e, { mode: 'bigint', fallback: false } as never);
+    expect((r as { run: (x: object) => unknown }).run({})).toBe(5n);
+  });
+
+  test('the option `inputs` leaves the other variables of the program', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box(['Program', K(2), addK, ['p', 'u']] as never);
+    const r = compile(e, { inputs: { u: 'real' }, fallback: false } as never);
+    expect(r.freeSymbols).toEqual(['u']);
+    expect((r as { run: (x: object) => unknown }).run({ u: 4 })).toBe(6);
+  });
+
+  test('the value is that of the program, not the one an earlier run left', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box([
+      'Program',
+      ['Declare', 'k', { dict: { value: 2 } }],
+      addK,
+      ['Declare', 'r', ['Dictionary', ['KeyValuePair', "'value'", ['p', 1]]]],
+      ['Assign', 'k', 5],
+      'r',
+    ] as never);
+    expect(e.evaluate().toString()).toBe('3');
+    // The value 5 that the run left would give 6.
+    expect(() => compile(e, { fallback: false } as never)).toThrow(
+      /a variable that the program assigns after its declaration/
+    );
+  });
+
   // prettier-ignore
   test.each([
     ['a function of two clauses', ['Program', define('h', 1, ['Typed', 'k', "'0'"] as never), define('h', 2, 'k'), ['h', 3]], /DefineFunction|h\(3\)/],

@@ -5570,6 +5570,14 @@ binds another literal (a second clause, a function of several clauses), and in a
 nested block, where the function is a local whose value the statement writes. A
 program whose last statement is a definition is `Nothing` and declines.
 
+A variable that a `Declare` of the root `Program` makes and that the body of `f`
+reads is an input of the function of `f` (`capture()`), as a free name is. At a
+call in the program, `programVariable()` of `lower.ts` gives the value of its
+local (CE-3754), found by the definition that the body reads, in the frame that
+`noteProgramVariables()` recorded. `facts()` does not count the names that a
+body reads, so equal calls share one value and no loop carries the variable for
+them: a variable with a second write (`writtenOnce()`) declines.
+
 ## Match, x is T and N
 
 `lower-match.ts`. None of them emits a test of a type at run time

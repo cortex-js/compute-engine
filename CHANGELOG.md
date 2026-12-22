@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **A compiled Epsil program can call a function that reads a top-level `const`
+  or `let`** (CE-3754). With `const EPS = 1e-4` and
+  `function f(x: real) -> real { x + EPS }`, `epsil --compile` gives `1.0001`
+  for `f(1.0)`; it was the error "`EPS` has no value". `compile()` of such a
+  program no longer lists `EPS` in `freeSymbols`. The variable can hold a
+  number, a boolean, a color, or a list or tuple of numbers. A program that
+  assigns the variable again after its declaration does not compile, and the
+  message says to give the value to the function as an argument.
+
 - **`MatrixRank`, `Kernel`, `Dimension`, `Reshape`, `IsSquareMatrix`,
   `IsSymmetric` and `IsDiagonal` read a matrix that is a lazy collection**
   (CE-3930), such as a comprehension or a `reverse(…)`, as `Determinant` and
