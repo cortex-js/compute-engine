@@ -48,7 +48,7 @@ import {
   readBinding,
 } from './type-guards.js';
 import { getRuleIndex, candidateRules } from './rule-index.js';
-import type { InternalMatchOptions } from './match.js';
+import { firstAccepted, type InternalMatchOptions } from './match.js';
 import { scopeForRebuild } from './binding-sites.js';
 import { withCallableBinding } from './binders.js';
 import { subsWithCapture } from './subs-capture-mode.js';
@@ -1266,35 +1266,27 @@ export function applyRule(
   // For debugging
   onBeforeMatch?.(rule, expr);
 
-  const matchOptions: InternalMatchOptions = {
-    substitution,
-    useVariations,
-    recursive: false,
-    matchPermutations,
-    calculus: options?.calculus,
-  };
-  const sub = match ? expr.match(match, matchOptions) : {};
-
   // Stamp the purpose of the firing rule onto emitted steps
   const stepOf = (value: Expression): RuleStep =>
     purpose !== undefined ? { value, because, purpose } : { value, because };
 
-  // If the `expr` does not match the pattern, the rule doesn't apply
-  if (sub === null) return operandsMatched ? stepOf(expr) : null;
+  let conditionErrorLogged = false;
 
-  // A repeated wildcard that captured a draw: the rule would read two
-  // independent draws as one value (see `InternalReplaceOptions`).
-  if (
-    options?.refuseRepeatedDraws &&
-    match &&
-    repeatedWildcards(match).some(
-      (w) => sub[w] !== undefined && !isMergeable(sub[w])
+  // True when the rule applies to the match with the captures `sub`.
+  const applies = (sub: BoxedSubstitution): boolean => {
+    // A repeated wildcard that captured a draw: the rule would read two
+    // independent draws as one value (see `InternalReplaceOptions`).
+    if (
+      options?.refuseRepeatedDraws &&
+      match &&
+      repeatedWildcards(match).some(
+        (w) => sub[w] !== undefined && !isMergeable(sub[w])
+      )
     )
-  )
-    return operandsMatched ? stepOf(expr) : null;
+      return false;
 
-  // If the condition doesn't match, the rule doesn't apply
-  if (typeof condition === 'function') {
+    if (typeof condition !== 'function') return true;
+
     // The substitution includes wildcards. Also expose each capture under its
     // bare name (full wildcard prefix stripped) so conditions written with
     // plain symbols can read captures.
@@ -1333,37 +1325,59 @@ export function applyRule(
     //   doesn't silently always-fire or never-fire.
     //
     // - A *throw* while evaluating the condition means "this rule does not
-    //   apply at this node" — exactly as if the condition returned `false`.
+    //   apply to this match" — exactly as if the condition returned `false`.
     //   In particular it must NOT discard operand-level replacements already
     //   performed by the recursive descent above (`operandsMatched`).
-    let conditionSatisfied: boolean;
+    //   Only the first one is logged: the condition is asked for each match.
     try {
       const outcome = condition(conditionSub, ce) as unknown;
-      if (typeof outcome === 'boolean') conditionSatisfied = outcome;
-      else {
-        if (!_warnedNonBooleanCondition.has(condition)) {
-          _warnedNonBooleanCondition.add(condition);
-          console.warn(
-            `\n|   Rule \`${rule.id}\`\n|   The condition function returned a non-boolean value (${
-              isExpression(outcome) ? outcome.toString() : String(outcome)
-            }).\n|   A rule condition must return true or false.\n|   Only \`true\` (or the boxed symbol \`True\`) satisfies the condition.`
-          );
-        }
-        conditionSatisfied = isExpression(outcome) && isSymbol(outcome, 'True');
+      if (typeof outcome === 'boolean') return outcome;
+      if (!_warnedNonBooleanCondition.has(condition)) {
+        _warnedNonBooleanCondition.add(condition);
+        console.warn(
+          `\n|   Rule \`${rule.id}\`\n|   The condition function returned a non-boolean value (${
+            isExpression(outcome) ? outcome.toString() : String(outcome)
+          }).\n|   A rule condition must return true or false.\n|   Only \`true\` (or the boxed symbol \`True\`) satisfies the condition.`
+        );
       }
+      return isExpression(outcome) && isSymbol(outcome, 'True');
     } catch (e) {
       // Propagate deadline cancellations: timeouts must not be swallowed
       // as "the condition failed".
       if (e instanceof CancellationError) throw e;
-      console.error(
-        `\n|   Rule \`${rule.id}\`\n|   Error while checking condition\n|    ${
-          e instanceof Error ? e.message : e
-        }`
-      );
-      conditionSatisfied = false;
+      if (!conditionErrorLogged)
+        console.error(
+          `\n|   Rule \`${rule.id}\`\n|   Error while checking condition\n|    ${
+            e instanceof Error ? e.message : e
+          }`
+        );
+      conditionErrorLogged = true;
+      return false;
     }
-    if (!conditionSatisfied) return operandsMatched ? stepOf(expr) : null;
-  }
+  };
+
+  const search = (
+    accept?: InternalMatchOptions['accept']
+  ): BoxedSubstitution | null => {
+    if (!match) return {};
+    const matchOptions: InternalMatchOptions = {
+      substitution,
+      useVariations,
+      recursive: false,
+      matchPermutations,
+      calculus: options?.calculus,
+      accept,
+    };
+    return expr.match(match, matchOptions);
+  };
+  const sub =
+    condition || options?.refuseRepeatedDraws
+      ? firstAccepted(applies, search)
+      : search();
+
+  // If the `expr` does not match the pattern, or the condition refuses each
+  // match, the rule doesn't apply
+  if (sub === null) return operandsMatched ? stepOf(expr) : null;
 
   /** The computed form value to be assumed by the *directly replaced* expression: assuming either an
   'enforced' value (options), or consultation to the form of the input expression

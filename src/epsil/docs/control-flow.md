@@ -1166,6 +1166,17 @@ If the guard is undecidable for a symbolic subject, the case falls through to
 the next one — consistent with `match`'s totality, a guard never leaves the
 whole expression inert.
 
+When a sum or a product matches the pattern in several ways, the guard is asked
+for each one until it is true:
+
+```epsil
+match 3 * b * c {
+  k * ...m if k == b => m
+  _ => "no factor b"
+}
+// ➔ 3c
+```
+
 The case arrow `=>` is the same arrow that builds a function literal, so a
 guard ends at the first `=>` written at the case's own level: in
 `n if valid => n` the guard is `valid` and the body is `n`, never the function literal

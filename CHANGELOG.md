@@ -48,6 +48,21 @@
   for a constant such as `cot(1)` in the integrand. As for `sin` and `cos`, the
   argument must be linear in the variable, with real coefficients.
 
+- **The predicate of a rule is asked for each way a sum or a product matches**
+  (CE-3808). The rule stopped at the first match that the predicate refused.
+  `replaceAll(3 * b * c, Rule(_k * __v, Multiply(__v), (k, v) => k is integer))`
+  is `b * c`; it was `3b * c`. The same holds for the `condition` of a rule of
+  `expr.replace()` and for the guard of a `match` case:
+  `match 3 * b * c { k * ...m if k == b => m; _ => 0 }` is `3c`; it was 0. The
+  search stops after 10,000 matches, and the rule or the case then does not
+  apply.
+
+- **A pattern matches in two cases where it gave no match** (CE-3808). A
+  wildcard that has a value already can take any factor of a product:
+  `f(b, a * b * c)` matches `f(_k, _k * __v)`. A sequence wildcard goes past the
+  first operand that the next pattern matches: `[x, 1, y, 1, 2]` matches
+  `[__a, 1, 2]`.
+
 - **The Epsil warning for an unknown function underlines the call, not the whole
   statement that holds it** (CE-3752). For `first(select(v, p))` on the third
   line of a program, inside a function that starts on the second line, the
@@ -177,6 +192,13 @@
   declined with "a real value".
 
 ### Behavior Changes
+
+- **The predicate of `Rule` receives its arguments in the order in which the
+  pattern is written** (CE-3808), as documented. In a sum or a product, they
+  were in the sorted order of the pattern: with
+  `Rule(_k * __v, _k, (k, v) => k == 3)`, `k` was the capture of `__v`, and
+  `replaceAll(3b, …)` gave `3b`; it gives 3. A predicate written for the sorted
+  order must be changed.
 
 - **A union of sets whose elements are stored is a `Set` at any size.** Above
   100 elements in all it stayed a `Union`. A union of more than 100 elements

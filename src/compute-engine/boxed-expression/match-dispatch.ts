@@ -28,6 +28,7 @@ import {
   wildcardName,
   wildcardType,
 } from './pattern-utils.js';
+import { firstAccepted, type InternalMatchOptions } from './match.js';
 import { isInertTagConstructor } from './definition-guards.js';
 import { errorOpsWithoutTrace, withErrorFrames } from './error-value.js';
 import { matchCaseNarrowing, withNarrowing } from './type-test-narrowing.js';
@@ -445,24 +446,17 @@ export function evaluateMatchReference(
   }
 
   for (const vc of cases) {
-    const sub = matchPattern(ce, subject, vc.pattern);
-    if (sub === null) continue;
-
     const captures = collectCaptures(vc.pattern);
     const names = captures.map((c) => c.name);
-    const args = captures.map((c) => sub[c.key] ?? ce.Nothing);
-
-    if (vc.guard !== undefined) {
-      const guardClosure = markCaseClosure(
-        canonicalFunctionLiteralArguments(ce, [
-          vc.guard,
-          ...names.map((n) => ce.symbol(n, { canonical: false })),
-        ])
-      );
-      if (guardClosure === undefined) continue;
-      if (sym(apply(guardClosure, args, undefined, 'bind')) !== 'True')
-        continue;
-    }
+    const keys = captures.map((c) => c.key);
+    const sub =
+      vc.guard === undefined
+        ? matchPattern(ce, subject, vc.pattern)
+        : firstAccepted(guardTest(ce, vc.guard, names, keys), (accept) =>
+            matchPattern(ce, subject, vc.pattern, accept)
+          );
+    if (sub === null) continue;
+    const args = keys.map((key) => sub[key] ?? ce.Nothing);
 
     const bodyClosure = withNarrowing(
       matchCaseNarrowing(ce, ops, vc.operandIndex),
@@ -512,6 +506,25 @@ export function buildCaseClosure(
   );
 }
 
+/** The test of a match by the guard of its case: `true` when the guard gives
+ * `True` for the captures. The closure is built at the first match (see
+ * `buildCaseClosure`), so a case whose pattern does not match pays nothing. */
+function guardTest(
+  ce: ComputeEngine,
+  guard: Expression | undefined,
+  names: ReadonlyArray<string>,
+  keys: ReadonlyArray<string>
+): (sub: Substitution) => boolean {
+  let closure: Expression | undefined;
+  return (sub) => {
+    if (guard === undefined) return false;
+    closure ??= buildCaseClosure(ce, guard, names);
+    if (closure === undefined) return false;
+    const args = keys.map((k) => sub[k] ?? ce.Nothing);
+    return sym(apply(closure, args, undefined, 'bind')) === 'True';
+  };
+}
+
 /** Run a compiled case of the `Match` operands `ops` against `subject`; return the body value if the case is selected, or `undefined` to
  * fall through to the next case. The body is built with the narrowing that
  * the type tests of the cases prove there (`matchCaseNarrowing()`). */
@@ -522,20 +535,15 @@ function runCase(
   subject: Expression,
   options: HandlerOptions
 ): Expression | undefined {
-  const sub = matchCompiled(ce, cc, subject, options);
+  const sub = cc.hasGuard
+    ? firstAccepted(
+        guardTest(ce, cc.guard, cc.captureNames, cc.captureKeys),
+        (accept) => matchCompiled(ce, cc, subject, options, accept)
+      )
+    : matchCompiled(ce, cc, subject, options);
   if (sub === null) return undefined;
 
   const args = cc.captureKeys.map((k) => sub[k] ?? ce.Nothing);
-
-  // Closures are built per evaluation (see `buildCaseClosure`) — only after
-  // the pattern has matched, so non-selected cases pay nothing.
-  if (cc.hasGuard) {
-    if (cc.guard === undefined) return undefined;
-    const guardClosure = buildCaseClosure(ce, cc.guard, cc.captureNames);
-    if (guardClosure === undefined) return undefined;
-    if (sym(apply(guardClosure, args, undefined, 'bind')) !== 'True')
-      return undefined;
-  }
 
   const bodyClosure = withNarrowing(
     matchCaseNarrowing(ce, ops, cc.operandIndex),
@@ -556,12 +564,14 @@ function runCase(
 
 /** Attempt to match a compiled case; return the capture substitution (possibly
  * empty) on success, or `null` on failure. Tier-0 cases are only reached via a
- * confirmed dispatch hit, so they always succeed with no captures. */
+ * confirmed dispatch hit, so they always succeed with no captures. `accept` is
+ * the test of the guard (`matchPattern()`). */
 function matchCompiled(
   ce: ComputeEngine,
   cc: CompiledCase,
   subject: Expression,
-  _options: HandlerOptions
+  _options: HandlerOptions,
+  accept?: (sub: Substitution) => boolean
 ): Substitution | null {
   // Rung 1 (error-propagation design §2): an error subject may only match a
   // wildcard or an explicitly `Error`-headed pattern (see
@@ -590,14 +600,14 @@ function matchCompiled(
       // A constructor shape met an application of its name that is not a
       // tagged value: the generic matcher decides.
       return state.undecided
-        ? matchPattern(ce, subject, cc.rawPatterns![0])
+        ? matchPattern(ce, subject, cc.rawPatterns![0], accept)
         : null;
     }
     default: {
       // Tier 3: the range-aware, dict-aware matcher (which resolves pins per
       // evaluation and delegates plain patterns to the generic matcher).
       for (const raw of cc.rawPatterns!) {
-        const s = matchPattern(ce, subject, raw);
+        const s = matchPattern(ce, subject, raw, accept);
         if (s !== null) return s;
       }
       return null;
@@ -1347,11 +1357,17 @@ function normalizeErrorSubject(
  * list-in-dict, …). A `Dictionary` appearing as an operand of a *non-structural*
  * operator pattern (e.g. `Add(dict, x)`) is not supported — no such pattern is
  * reachable from Epsil surface syntax — and fails to match.
+ *
+ * **Guard.** `accept` is the test of the guard of the case. A sum or a product
+ * can match a pattern in several ways: the generic matcher asks the test for
+ * each one. A pattern that it does not decide has one match at most, and
+ * the caller asks the test for it (`firstAccepted()`).
  */
 function matchPattern(
   ce: ComputeEngine,
   subject: Expression,
-  raw: Expression
+  raw: Expression,
+  accept?: (sub: Substitution) => boolean
 ): Substitution | null {
   // Rung 1: the error-subject gate. Applied here so the laddered tier-3 path
   // and the tier-3 reference path (`evaluateMatchReference`, which routes
@@ -1406,8 +1422,10 @@ function matchPattern(
     subject._isValueData()
   )
     return pattern.symbol === '_' ? {} : { [pattern.symbol]: subject };
-  if (!patternHasDict(pattern))
-    return subject.match(pattern) as Substitution | null;
+  if (!patternHasDict(pattern)) {
+    const matchOptions: InternalMatchOptions = { accept };
+    return subject.match(pattern, matchOptions) as Substitution | null;
+  }
   const sub: Substitution = {};
   return matchInto(ce, subject, pattern, sub) ? sub : null;
 }

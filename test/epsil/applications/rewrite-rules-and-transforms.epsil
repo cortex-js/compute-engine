@@ -745,15 +745,12 @@ bimp(p, q) = 1 + p + p * q
 
 const idempotent = [Rule(_v^_n, _v, (v, n) => n is integer and n >= 2)]
 
-// workaround (CE-3808): the natural rule is
-// `Rule(_k * __m, Mod(_k, 2) * Multiply(__m), (k, m) => k is integer)`, but
-// the matcher binds `_k` to the last factor of `3 b c` and does not try the
-// others when the predicate refuses it. A `match` on each term tries them.
+const coefficientMod2 =
+  Rule(_k * __m, Mod(_k, 2) * Multiply(__m), (k, m) => k is integer)
 function reduceCoefficient(term) {
   match term {
     k: integer => k % 2
-    k * ...m if k is integer => k % 2 * m
-    _ => term
+    _ => replaceAll(evaluate(term), coefficientMod2)
   }
 }
 function charTwo(e) {

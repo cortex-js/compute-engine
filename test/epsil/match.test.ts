@@ -17,14 +17,17 @@ import { validEpsil } from '../utils';
 /** Run an Epsil program against a fresh engine (injecting the LaTeX parser). */
 function run(source: string): ReturnType<typeof executeEpsil> {
   const ce = new ComputeEngine();
-  const parseLatex = (latex: string): MathJsonExpression => ce.parse(latex).json;
+  const parseLatex = (latex: string): MathJsonExpression =>
+    ce.parse(latex).json;
   return executeEpsil(ce, source, { parseLatex });
 }
 
 /** The diagnostic codes reported when parsing `source`. */
 function diagnostics(source: string): string[] {
   const [, diags] = parseEpsil(source);
-  return diags.map((d) => (Array.isArray(d.message) ? d.message[0] : d.message));
+  return diags.map((d) =>
+    Array.isArray(d.message) ? d.message[0] : d.message
+  );
 }
 
 describe('EPSIL MATCH — parse (each §2 form → MathJSON)', () => {
@@ -59,7 +62,9 @@ describe('EPSIL MATCH — parse (each §2 form → MathJSON)', () => {
   test('pin of a numeric constant (== Infinity) drops the Pin head (Infinity is a literal)', () => {
     // `Infinity` lexes as a numeric literal in Epsil (like `NaN`), so a pin of
     // it matches structurally — no `Pin` head — same as `== 5`.
-    expect(validEpsil('match x {\n  == Infinity => "unbounded"\n  _ => "no"\n}')).toEqual([
+    expect(
+      validEpsil('match x {\n  == Infinity => "unbounded"\n  _ => "no"\n}')
+    ).toEqual([
       'Match',
       'x',
       ['MatchCase', 'PositiveInfinity', { str: 'unbounded' }],
@@ -86,7 +91,11 @@ describe('EPSIL MATCH — parse (each §2 form → MathJSON)', () => {
   });
 
   test('typed binding `n: integer` → binding + implicit MatchesType guard', () => {
-    expect(validEpsil('match n {\n  n: integer if n > 0 => "positive integer"\n  _ => "other"\n}')).toEqual([
+    expect(
+      validEpsil(
+        'match n {\n  n: integer if n > 0 => "positive integer"\n  _ => "other"\n}'
+      )
+    ).toEqual([
       'Match',
       'n',
       [
@@ -107,7 +116,12 @@ describe('EPSIL MATCH — parse (each §2 form → MathJSON)', () => {
     expect(validEpsil('match n {\n  n: integer => 1\n  _ => 0\n}')).toEqual([
       'Match',
       'n',
-      ['MatchCase', '_n', ['MatchesType', 'n', ['TypeFrom', { str: 'integer' }]], 1],
+      [
+        'MatchCase',
+        '_n',
+        ['MatchesType', 'n', ['TypeFrom', { str: 'integer' }]],
+        1,
+      ],
       ['MatchCase', '_', 0],
     ]);
   });
@@ -137,12 +151,14 @@ describe('EPSIL MATCH — parse (each §2 form → MathJSON)', () => {
   });
 
   test('operator/algebraic pattern with a guard (operands patternized)', () => {
-    expect(validEpsil('match z {\n  a + b if a > 0 => a\n  _ => 0\n}')).toEqual([
-      'Match',
-      'z',
-      ['MatchCase', ['Add', '_a', '_b'], ['Greater', 'a', 0], 'a'],
-      ['MatchCase', '_', 0],
-    ]);
+    expect(validEpsil('match z {\n  a + b if a > 0 => a\n  _ => 0\n}')).toEqual(
+      [
+        'Match',
+        'z',
+        ['MatchCase', ['Add', '_a', '_b'], ['Greater', 'a', 0], 'a'],
+        ['MatchCase', '_', 0],
+      ]
+    );
   });
 
   test('tuple pattern binds positionally', () => {
@@ -229,7 +245,9 @@ describe('EPSIL MATCH — diagnostics', () => {
   });
 
   test('comma-separated cases get the targeted separator diagnostic', () => {
-    const diags = diagnostics('match x {\n  0 => "zero", 1 => "one", _ => "n"\n}');
+    const diags = diagnostics(
+      'match x {\n  0 => "zero", 1 => "one", _ => "n"\n}'
+    );
     // One diagnostic per comma, and the comma recovers as a separator (no
     // cascade of unexpected-symbol noise).
     expect(diags).toEqual(['match-case-separator', 'match-case-separator']);
@@ -251,9 +269,9 @@ describe('EPSIL MATCH — diagnostics', () => {
   });
 
   test('an anonymous `_` inside an or-alternative is allowed (no binding diagnostic)', () => {
-    expect(diagnostics('match p {\n  [0, _] | [_, 0] => "edge"\n  _ => "no"\n}')).not.toContain(
-      'match-alternative-binding'
-    );
+    expect(
+      diagnostics('match p {\n  [0, _] | [_, 0] => "edge"\n  _ => "no"\n}')
+    ).not.toContain('match-alternative-binding');
   });
 
   test('a malformed pattern annotation costs only its type guard', () => {
@@ -261,7 +279,8 @@ describe('EPSIL MATCH — diagnostics', () => {
     // resynchronizes at its own element boundary (the `,`/closer/`=>`), so the
     // rest of the arm — and every later arm — still parses. (It used to
     // resynchronize at a STATEMENT boundary, dropping the remaining arms.)
-    const source = 'match n {\n  a: nosuch => 1\n  b: integer => 2\n  _ => 3\n}';
+    const source =
+      'match n {\n  a: nosuch => 1\n  b: integer => 2\n  _ => 3\n}';
     expect(diagnostics(source)).toEqual([
       'type-annotation-error',
       // `a` is a bare binding once its guard is gone — irrefutable, non-final.
@@ -330,11 +349,28 @@ describe('EPSIL MATCH — execute (end-to-end)', () => {
 
   test('a guard selects / falls through', () => {
     expect(
-      run('match 5 {\n  n if n > 0 => "pos"\n  _ => "other"\n}').value.toString()
+      run(
+        'match 5 {\n  n if n > 0 => "pos"\n  _ => "other"\n}'
+      ).value.toString()
     ).toBe('"pos"');
     expect(
-      run('match -5 {\n  n if n > 0 => "pos"\n  _ => "other"\n}').value.toString()
+      run(
+        'match -5 {\n  n if n > 0 => "pos"\n  _ => "other"\n}'
+      ).value.toString()
     ).toBe('"other"');
+  });
+
+  test('CE-3808: a guard that refuses a factor is asked for the others', () => {
+    const rest = (factor: string) =>
+      run(
+        `match 3 * b * c {\n  k * ...m if k == ${factor} => m\n  _ => "none"\n}`
+      ).value.toString();
+    expect(['3', 'b', 'c', 'd'].map(rest)).toEqual([
+      'b * c',
+      '3c',
+      '3b',
+      '"none"',
+    ]);
   });
 
   test('pin of a runtime variable matches its value', () => {
@@ -428,17 +464,15 @@ describe('EPSIL MATCH — `otherwise` (wildcard synonym)', () => {
   });
 
   test('a non-final `otherwise` draws the irrefutable-case diagnostic', () => {
-    expect(
-      diagnostics('match x {\n  otherwise => 1\n  2 => 2\n}')
-    ).toContain('match-irrefutable-case');
+    expect(diagnostics('match x {\n  otherwise => 1\n  2 => 2\n}')).toContain(
+      'match-irrefutable-case'
+    );
   });
 
   test('`otherwise` stays an ordinary identifier outside the pattern head', () => {
     expect(run('let otherwise = 7\notherwise + 1').value.re).toBe(8);
     // Inside a structured pattern it is a BINDING, not a wildcard.
-    expect(
-      validEpsil('match x {\n  [otherwise, 2] => otherwise\n}')
-    ).toEqual([
+    expect(validEpsil('match x {\n  [otherwise, 2] => otherwise\n}')).toEqual([
       'Match',
       'x',
       ['MatchCase', ['List', '_otherwise', 2], 'otherwise'],
@@ -453,9 +487,7 @@ describe('EPSIL MATCH — `otherwise` (wildcard synonym)', () => {
 
 describe('EPSIL MATCH — range patterns (parse)', () => {
   test('`lo..hi` lowers to a held two-operand Range pattern', () => {
-    expect(
-      validEpsil('match x {\n  1..10 => "in"\n  _ => "out"\n}')
-    ).toEqual([
+    expect(validEpsil('match x {\n  1..10 => "in"\n  _ => "out"\n}')).toEqual([
       'Match',
       'x',
       ['MatchCase', ['Range', 1, 10], { str: 'in' }],
@@ -570,15 +602,17 @@ describe('EPSIL MATCH — range-pattern diagnostics', () => {
   test('a `Range` outside pattern position is untouched', () => {
     expect(diagnostics('let xs = n..10\nxs')).toEqual([]);
     // …including a pinned range value, whose operand is an ordinary expression.
-    expect(diagnostics('match x {\n  == Range(1, 10) => 1\n  _ => 0\n}')).toEqual(
-      []
-    );
+    expect(
+      diagnostics('match x {\n  == Range(1, 10) => 1\n  _ => 0\n}')
+    ).toEqual([]);
   });
 });
 
 describe('EPSIL MATCH — range patterns (execute)', () => {
   const inOut = (subject: string): string =>
-    run(`match ${subject} {\n  1..10 => "in"\n  _ => "out"\n}`).value.toString();
+    run(
+      `match ${subject} {\n  1..10 => "in"\n  _ => "out"\n}`
+    ).value.toString();
 
   test('interior and endpoint subjects select; outside falls through', () => {
     expect(inOut('5')).toBe('"in"');
@@ -603,10 +637,14 @@ describe('EPSIL MATCH — range patterns (execute)', () => {
       run('match -2 {\n  -3 .. -1 => "neg"\n  _ => "out"\n}').value.toString()
     ).toBe('"neg"');
     expect(
-      run('match 5 {\n  0..Infinity => "nonneg"\n  _ => "out"\n}').value.toString()
+      run(
+        'match 5 {\n  0..Infinity => "nonneg"\n  _ => "out"\n}'
+      ).value.toString()
     ).toBe('"nonneg"');
     expect(
-      run('match -5 {\n  0..Infinity => "nonneg"\n  _ => "out"\n}').value.toString()
+      run(
+        'match -5 {\n  0..Infinity => "nonneg"\n  _ => "out"\n}'
+      ).value.toString()
     ).toBe('"out"');
   });
 
@@ -648,16 +686,22 @@ describe('EPSIL MATCH — range patterns (execute)', () => {
 describe('EPSIL MATCH — error subjects (rung 1)', () => {
   test('an error subject falls through literal cases to `_`', () => {
     expect(
-      run('match ("a" + 1) {\n  0 => "zero"\n  _ => "rescued"\n}').value.toString()
+      run(
+        'match ("a" + 1) {\n  0 => "zero"\n  _ => "rescued"\n}'
+      ).value.toString()
     ).toBe('"rescued"');
   });
 
   test('a bare binding binds the error, and a guard can call `IsError`', () => {
     expect(
-      run('match ("a" + 1) {\n  v if IsError(v) => "caught"\n  _ => "no"\n}').value.toString()
+      run(
+        'match ("a" + 1) {\n  v if IsError(v) => "caught"\n  _ => "no"\n}'
+      ).value.toString()
     ).toBe('"caught"');
     expect(
-      run('match 5 {\n  v if IsError(v) => "caught"\n  _ => "no"\n}').value.toString()
+      run(
+        'match 5 {\n  v if IsError(v) => "caught"\n  _ => "no"\n}'
+      ).value.toString()
     ).toBe('"no"');
   });
 
@@ -667,23 +711,31 @@ describe('EPSIL MATCH — error subjects (rung 1)', () => {
     // sequence wildcard, a typed pattern, and an explicit `Error(…)` pattern
     // may match an error subject.
     expect(
-      run('match "a" + 1 {\n  a + b => "shape-matched"\n  _ => "wildcard"\n}').value.toString()
+      run(
+        'match "a" + 1 {\n  a + b => "shape-matched"\n  _ => "wildcard"\n}'
+      ).value.toString()
     ).toBe('"wildcard"');
     // A VALID `Add` subject still matches.
     expect(
-      run('match x + y {\n  a + b => "shape-matched"\n  _ => "wildcard"\n}').value.toString()
+      run(
+        'match x + y {\n  a + b => "shape-matched"\n  _ => "wildcard"\n}'
+      ).value.toString()
     ).toBe('"shape-matched"');
   });
 
   test('an `Error(…)` pattern destructures the error deliberately', () => {
     expect(
-      run('match Error("oops") {\n  Error(c) => c\n  _ => "wildcard"\n}').value.toString()
+      run(
+        'match Error("oops") {\n  Error(c) => c\n  _ => "wildcard"\n}'
+      ).value.toString()
     ).toBe('"oops"');
   });
 
   test('a typed pattern does not bind an error subject', () => {
     expect(
-      run('match ("a" + 1) {\n  v: number => "num"\n  _ => "fell"\n}').value.toString()
+      run(
+        'match ("a" + 1) {\n  v: number => "num"\n  _ => "fell"\n}'
+      ).value.toString()
     ).toBe('"fell"');
     expect(
       run('match 5 {\n  v: number => "num"\n  _ => "fell"\n}').value.toString()
@@ -697,9 +749,9 @@ describe('EPSIL MATCH — error subjects (rung 1)', () => {
     // `docs/TYPE-SYSTEM.md`) lifted the
     // restriction: the annotation lowers to `MatchesType(v, TypeFrom("T"))`
     // and full type expressions decide their cases.
-    expect(diagnostics('match 5 {\n  v: !error => "bound"\n  _ => "fell"\n}')).toEqual(
-      []
-    );
+    expect(
+      diagnostics('match 5 {\n  v: !error => "bound"\n  _ => "fell"\n}')
+    ).toEqual([]);
     expect(
       diagnostics('match 5 {\n  v: list<integer> => "L"\n  _ => "fell"\n}')
     ).toEqual([]);
@@ -708,11 +760,15 @@ describe('EPSIL MATCH — error subjects (rung 1)', () => {
     ).toEqual([]);
     // A non-error subject BINDS through `v: !error`...
     expect(
-      run('match 5 {\n  v: !error => "bound"\n  _ => "fell"\n}').value.toString()
+      run(
+        'match 5 {\n  v: !error => "bound"\n  _ => "fell"\n}'
+      ).value.toString()
     ).toBe('"bound"');
     // ...and an error subject falls through it.
     expect(
-      run('match ("a" + 1) {\n  v: !error => "bound"\n  _ => "fell"\n}').value.toString()
+      run(
+        'match ("a" + 1) {\n  v: !error => "bound"\n  _ => "fell"\n}'
+      ).value.toString()
     ).toBe('"fell"');
   });
 });
@@ -757,9 +813,7 @@ describe('EPSIL MATCH — parameterized nominal subjects (§6)', () => {
   const TREE = 'type tree<T> = tuple<value: T, children: list<tree<T>>>\n';
 
   it('binds the payload of a tree<T>', () => {
-    const r = run(
-      TREE + 'let t = tree(1, [])\nmatch t { tree(v, cs) => v }'
-    );
+    const r = run(TREE + 'let t = tree(1, [])\nmatch t { tree(v, cs) => v }');
     expect(r.diagnostics).toEqual([]);
     expect(r.value?.toString()).toBe('1');
   });
@@ -843,9 +897,9 @@ describe('EPSIL MATCH — lazy list subjects', () => {
   });
 
   test('a string is text, not a list, and a tuple stays atomic', () => {
-    expect(
-      run('match "abc" { [h, ...] => h; _ => "no" }').value.string
-    ).toBe('no');
+    expect(run('match "abc" { [h, ...] => h; _ => "no" }').value.string).toBe(
+      'no'
+    );
     expect(
       run('match (1, 2) { [a, b] => a; (a, b) => b; _ => "no" }').value.re
     ).toBe(2);
@@ -977,7 +1031,6 @@ describe('Epsil pattern constraints', () => {
       'expression-expected',
     ]);
   });
-
 
   test.each([
     ['match 4 { = 2 + 2 => 1; _ => 0 }', '1'],

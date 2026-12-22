@@ -13097,6 +13097,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'named wildcard of `match`, in the order of their first occurrence; the',
         'capture of a sequence wildcard (`__x`) is a list. A predicate that is',
         'not decided (`x > 0` for an unknown `x`) does not replace.',
+        'When a sum or a product matches in several ways, `ReplaceAll` tries',
+        'them until the predicate gives `True`: `_k * __v` matches `3 * b * c`',
+        'with `3`, `b` or `c` for `_k`.',
       ],
       lazy: true,
       signature:
@@ -18024,7 +18027,7 @@ function* replaceAllSteps(
     // the matches for which it gives `True`.
     let condition: RuleConditionFunction | undefined = undefined;
     if (isFunction(r, 'Rule') && r.nops > 2) {
-      condition = rulePredicate(lhs, yield r.op3.canonical);
+      condition = rulePredicate(r.op1, yield r.op3.canonical);
       if (condition === undefined) return undefined;
     }
     const s = sym(lhs);
@@ -18250,7 +18253,9 @@ function replaceSomeOperands(
  * The condition of a `Rule(lhs, rhs, predicate)` of `ReplaceAll`: the
  * predicate is applied to the captures of the named wildcards of `lhs`, one
  * argument per wildcard in the order of their first occurrence, and the match
- * is replaced only when it gives `True`. The capture of a sequence wildcard
+ * is replaced only when it gives `True`. `lhs` is the pattern as written: the
+ * canonical form of `_k * __v` is `__v * _k`, which would give the arguments
+ * in another order. The capture of a sequence wildcard
  * (`__x`, `___x`) is passed as a `List`. An anonymous wildcard (`_`) gives no
  * argument.
  *
