@@ -75,12 +75,12 @@ describe('A MAP OVER A DICTIONARY THAT GIVES A VALUE MORE THAN ONCE', () => {
   });
 
   test('a Map over an infinite set shows its preview', () => {
-    const m = ce.box([
-      'Map',
-      ['Function', ['Mod', 'e', 2], 'e'],
-      'PositiveIntegers',
-    ]);
-    expect(m.toString()).toBe('Set(1, 0, ...)');
+    const mod = (n: number) =>
+      ce.box(['Map', ['Function', ['Mod', 'e', n], 'e'], 'PositiveIntegers']);
+    expect(mod(7).toString()).toBe('Set(1, 2, 3, 4, 5, ...)');
+    // The walk finds two elements and then only duplicates: the set shows as
+    // written (CE-3998).
+    expect(mod(2).toString()).toBe('Map((e) => mod(e, 2), "PositiveIntegers")');
   });
 });
 

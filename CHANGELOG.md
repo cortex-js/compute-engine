@@ -247,6 +247,14 @@
 
 ### Behavior Changes
 
+- **The printed form of a lazy collection ends with `...` only when more
+  elements were found** (CE-3998). `Filter(Range(1, ∞), x ↦ x < 5)` has four
+  elements and printed as `[1,2,3,4,...]`. The search for a fifth element stops
+  at `iterationLimit`, and the collection now prints as written,
+  `Filter(Range(1, +oo), (x) => x < 5)`, as it already did on an engine that ran
+  an Epsil program. The same holds for `evaluate()` with a `materialization`
+  option. `Filter(Range(1, ∞), x ↦ x < 7)` still prints as `[1,2,3,4,5,...]`.
+
 - **Some limits at a point where an absolute value is 0 stay unevaluated**
   (CE-3766). `limit(gamma(x) - 1/x + abs(x), x, 0)` was `-EulerGamma`, and
   `limit(ln(x^2 + abs(x)^3), x, 0)` was `-oo`: both were correct, but the same

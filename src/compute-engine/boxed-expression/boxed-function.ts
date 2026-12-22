@@ -29625,20 +29625,19 @@ function* materializationLoop(
         )
           throw e;
         // A keyed merge attaches the invalid entry to its cancellation.
-        // A long run of duplicates or rejected elements has no such entry
-        // and leaves the rest of the view unknown.
         if (isExpression(e.value))
           return expr.engine.typeError(
             parseType('tuple<string, any>'),
             e.value.type,
             e.value
           );
-        // The bound of a preview on an engine with no iteration limit
-        // (`boundedWhenPreview()`) stopped the walk: the engine itself would
-        // walk on, so the preview is the view as written.
-        // `filter(positiveIntegers, x => x < 5)` in Epsil.
-        if (expr.engine._boundsWalk) return expr;
-        xs.push(expr.engine.symbol('ContinuationPlaceholder'));
+        // A long run of rejected or duplicate elements, or the evaluation of
+        // an element, stopped the walk at the iteration limit or at the bound
+        // of a preview (`boundedWhenPreview()`). The rest of the view is not
+        // known, so the preview is the view as written: a
+        // `ContinuationPlaceholder` states that more elements exist, and
+        // `Filter(Range(1, ∞), x ↦ x < 5)` has only four.
+        return expr;
       } finally {
         walk.close();
       }
