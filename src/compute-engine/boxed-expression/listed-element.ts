@@ -4,7 +4,10 @@ import type {
   EvaluateOptions,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
-import { CancellationError } from '../../common/interruptible.js';
+import {
+  CancellationError,
+  isIterationLimitCancellation,
+} from '../../common/interruptible.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { isDebugHookFailure } from '../../common/debug-hook.js';
 import { isDictionary, isFunction, isNumber, isSymbol } from './type-guards.js';
@@ -139,6 +142,9 @@ export function hasConstantTimeCount(x: Expression): boolean {
 /** An upper bound on emitted cells that does not enumerate a view or call
  * its callback. Filters and set maps can shrink their sources. An unknown
  * bound stays unknown; it must not be obtained by reading a filter's count.
+ * One exception: a clause domain of a comprehension that has no bound as it
+ * is written is evaluated when it is transitively pure
+ * (`domainValueCountUpperBound()`).
  * `root` is the collection that is to be listed: `x`, or a collection that
  * has `x` as a source. */
 export function listingCountUpperBound(
@@ -287,7 +293,11 @@ export function listingCountUpperBound(
         indices.push(...clause.ops[0].symbols);
         continue;
       }
-      const bound = listingCountUpperBound(domain, memo, root);
+      let bound = listingCountUpperBound(domain, memo, root);
+      // An impure body can change what a function called in the domain of a
+      // later clause reads, so that domain has no value before the walk.
+      if (bound === undefined && (allPure || indices.length === 0))
+        bound = domainValueCountUpperBound(x, domain, memo, root);
       if (bound === undefined) {
         product = -1;
         break;
@@ -362,6 +372,47 @@ export function listingCountUpperBound(
   }
   memo.set(x, count);
   return count;
+}
+
+/**
+ * An upper bound on the number of elements of the clause domain `domain` of
+ * the comprehension `x`, from the value of the domain.
+ *
+ * A comprehension holds its domains as they are written, so the count of a
+ * domain such as `1..Length(es)` is not known before the domain is evaluated.
+ * The walk evaluates the domain again, so the domain must be transitively
+ * pure. The domain can name a local of the function that made the
+ * comprehension: it is evaluated in the activation of `x`, as the walk does.
+ *
+ * A view with no effect needs no bound (its walk counts the elements it
+ * gives), so its domains are not evaluated here.
+ *
+ * A domain with no effect can still search without end (`First` of a filter
+ * that rejects every element of an infinite range). On an engine with no
+ * iteration limit, its evaluation stops at the bound of a preview, and the
+ * number of elements is then not known.
+ */
+function domainValueCountUpperBound(
+  x: Expression,
+  domain: Expression,
+  memo: Map<Expression, number | undefined>,
+  root: Expression
+): number | undefined {
+  if (isTransitivelyPure(root)) return undefined;
+  return inLazyViewContext(x, () => {
+    if (!isTransitivelyPure(domain)) return undefined;
+    try {
+      return x.engine._withBoundedWalk(() => {
+        const value = domain.evaluate();
+        return value === domain
+          ? undefined
+          : listingCountUpperBound(value, memo, root);
+      });
+    } catch (e) {
+      if (isIterationLimitCancellation(e)) return undefined;
+      throw e;
+    }
+  });
 }
 
 /**

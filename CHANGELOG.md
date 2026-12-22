@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **A comprehension with an effect that a function returns is listed when its
+  domain is computed from an argument or a local variable** (CE-3952). The
+  effects of `replaceAll` are not known when a variable holds the rules, so with
+  `function f(es: list, v) { let rules = [Rule(x, v)]; [replaceAll(evaluate(es[i]), rules) for i in 1..length(es)] }`,
+  `print(f([x^2, x + 1], 3))` printed the comprehension, with the name of the
+  local variable `rules`. It now prints `[9,4]`, as it already did over `1..2`.
+  Not fixed: a comprehension with two clauses, when the domain of the second one
+  names a local variable or is computed from a list with free names (CE-4133).
+
 - **The limit at infinity of a rational function with a symbolic parameter has a
   value** (CE-3946). `limit((m * r - 2m^2) / r, r, oo)` is `m`, and
   `limit((a * r + b) / (c * r + d), r, oo)` is `a / c`; both stayed unevaluated.
