@@ -37,6 +37,7 @@ export type KernelFacts = ReturnType<typeof kernelFacts>;
 export function kernelFacts(
   facts: MachineFacts,
   bindings: readonly (EpsilSiteBinding & {
+    owner: Node;
     mutable: boolean;
     storage: string;
   })[],

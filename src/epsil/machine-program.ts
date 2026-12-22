@@ -1,6 +1,7 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
+import { prepareCoreCalls, type NumericalSolve } from './machine-core-calls.js';
 import { initializer } from './machine-facts.js';
 import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine } from '../compute-engine.js';
@@ -79,6 +80,7 @@ export function lowerMachineProgram(
   const id = (node: Node) => symbol(node) || fail(node);
   const prelude: string[] = [];
   const { formulas, analytic } = plan;
+  const core = host ? undefined : prepareCoreCalls(plan.kernels, engine);
   if (analytic.sites.size) {
     if (host) fail(analytic.sites.keys().next().value!);
     prelude.push('const derivatives=[' + analytic.kernels.join(',') + '];');
@@ -239,8 +241,9 @@ export function lowerMachineProgram(
     if (params.length === 1 && stringValue(params[0]) === '() -> unknown')
       params.pop();
     for (const index of plan.captures.get(node) ?? []) {
-      // A closed integral binds its own dummy variable.
-      if (formulas.integrals.dummies.has(index)) continue;
+      // A closed integral or equation binds its own dummy variable.
+      if (formulas.integrals.dummies.has(index) || core?.dummies.has(index))
+        continue;
       const binding = plan.bindings[index];
       if (
         !env.has(index) &&
@@ -412,6 +415,15 @@ export function lowerMachineProgram(
   }
 
   function expr(node: Node, env: Scope, selector = false): string {
+    const constant = core?.constants.get(node);
+    if (constant !== undefined) return String(constant);
+    const equation = core?.sites.get(node);
+    if (equation) {
+      const args = equation.input
+        ? 'R.nSolve,' + expr(equation.input, env)
+        : '';
+      return 'R.equations[' + equation.slot + '](' + args + ')';
+    }
     const word = words?.sites.get(node);
     if (word) {
       const inputs = word.inputs.map((x) =>
@@ -1245,7 +1257,10 @@ export function lowerMachineProgram(
   return {
     code,
     logs: plan.logs,
-    runtime: () => ({
+    needsNSolve: core?.dynamic,
+    runtime: (nSolve?: NumericalSolve) => ({
+      equations: core?.calls,
+      nSolve,
       ...runtime,
       solvers,
       ops,
