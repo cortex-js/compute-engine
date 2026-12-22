@@ -44,7 +44,7 @@ import type {
 } from '../global-types.js';
 import type { FunctionSignature, Type } from '../../common/type/types.js';
 import { extendedLibraryOperator } from '../library-shadowing.js';
-import { isSubtype } from '../../common/type/subtype.js';
+import { isSubtype, provablyDisjoint } from '../../common/type/subtype.js';
 import { paramAt } from '../../common/type/instantiate.js';
 import {
   collectionElementType,
@@ -374,6 +374,14 @@ function cellTypeOf(t: Type): Type | undefined {
  * A first-pass trial of an overload arm does not set it, so that an arm that
  * holds every value of the operand is preferred to one that holds some.
  *
+ * `overlap: 'shared'` is for the check of the operands of a call
+ * (`validate.ts`): the numbers of a scalar operand are refused when none of
+ * them can be a value of the parameter (`enclosure | imaginary` at `real`).
+ * `overlap: true` is for the type of a call, and refuses no number, as that
+ * route refuses no plain number: the call `Floor(x)` in `Map(x ↦ Floor(x), L)`
+ * with `L: list<enclosure | imaginary>` can have an enclosure as its value, so
+ * its type must hold it.
+ *
  * Never true at a parameter that admits the kind by type: that admission
  * is not the carrier's ({@link isCarrierExemptParameter}).
  */
@@ -383,7 +391,7 @@ export function admitsThroughCarrier(
   param: Type,
   threadable = false,
   stripMissing = false,
-  overlap = false
+  overlap: boolean | 'shared' = false
 ): boolean {
   let sub = withKindCarriers(ce, t, param);
   if (sub === undefined) return false;
@@ -395,7 +403,11 @@ export function admitsThroughCarrier(
   }
   if (!overlap) return false;
   const present = stripMissing ? stripMissingFromType(t) : t;
-  if (carrierOverlapsParameter(ce, present, param)) return true;
+  if (carrierOverlapsParameter(ce, present, param, overlap === 'shared'))
+    return true;
+  // The elements of a collection are not refused by their numbers: a
+  // `list<imaginary>` is accepted at `real` too, and the evaluation checks each
+  // element.
   // A parameter written `broadcastable<T>` maps over a list or an indexed
   // collection: its cells are read against `T`. It refuses a set and a tuple of
   // numbers, so a set and a tuple that hold a kind value are left to the
@@ -409,32 +421,44 @@ export function admitsThroughCarrier(
       return false;
     const cell = cellTypeOf(r);
     return (
-      cell !== undefined && carrierOverlapsParameter(ce, cell, param.elements)
+      cell !== undefined &&
+      carrierOverlapsParameter(ce, cell, param.elements, false)
     );
   }
   if (!threadable) return false;
   const cell = cellTypeOf(present);
-  return cell !== undefined && carrierOverlapsParameter(ce, cell, param);
+  return cell !== undefined && carrierOverlapsParameter(ce, cell, param, false);
 }
+
+/** The numbers that an operation on a kind value can give in place of a kind
+ * value: `Ln` of an enclosure can be `NaN`. */
+const NAN_OR_INFINITY: Type = { kind: 'union', types: ['nan', 'infinity'] };
 
 /**
  * True when the scalar type `t` is a union of kind types admitted at `param`
- * through their carrier and of number types, whether or not `param` holds
- * every value of these number types: `enclosure | nan` and
- * `enclosure | signed_infinity` at `complex`. The parameter then holds every
- * real number, so the operand can be a value that the operator accepts, and
- * the evaluation decides for a value outside the parameter, as it does for
- * an operand typed `real | nan`. An arm that is not a number (`string`) is
- * refused. False when `param` admits each kind type of `t` by type: that
- * admission is not the carrier's.
+ * through their carrier and of number types that `param` does not need to
+ * hold entirely: `enclosure | nan` and `enclosure | signed_infinity` at
+ * `complex`, `enclosure | complex` at `real`. The evaluation decides for a
+ * value outside the parameter, as it does for an operand typed `real | nan`.
+ *
+ * With `shared`, the number types are read together, as the type of a plain
+ * number operand is: they must all be `nan` or infinities, or one of them must
+ * share a value with `param`. At `real`, `enclosure | imaginary` and
+ * `enclosure | imaginary | nan` are refused, as `imaginary` and
+ * `imaginary | nan` are, and `enclosure | real | imaginary` is admitted.
+ *
+ * An arm that is not a number (`string`) is refused. False when `param` admits
+ * each kind type of `t` by type: that admission is not the carrier's.
  */
 function carrierOverlapsParameter(
   ce: ComputeEngine,
   t: Type,
-  param: Type
+  param: Type,
+  shared: boolean
 ): boolean {
   const kinds = carrierKindTypeNames(ce);
   let throughCarrier = false;
+  const numbers: Type[] = [];
   const admitted = (x: Type, depth: number): boolean => {
     const r = resolveTypeAlias(x);
     if (isKindArm(r, kinds)) {
@@ -446,9 +470,16 @@ function carrierOverlapsParameter(
     }
     if (typeof r === 'object' && r.kind === 'union' && depth < 16)
       return r.types.every((y) => admitted(y, depth + 1));
-    return isSubtype(r, 'number') || isSubtype(r, param);
+    if (!isSubtype(r, 'number')) return isSubtype(r, param);
+    numbers.push(r);
+    return true;
   };
-  return admitted(t, 0) && throughCarrier;
+  if (!admitted(t, 0) || !throughCarrier) return false;
+  return (
+    !shared ||
+    numbers.every((x) => isSubtype(x, NAN_OR_INFINITY)) ||
+    numbers.some((x) => !provablyDisjoint(x, param))
+  );
 }
 
 /**

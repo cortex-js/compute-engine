@@ -442,6 +442,70 @@ describe('THE TYPES', () => {
     expect(engine.box(['Sin', 'u']).evaluate().toString()).toBe('NaN');
   });
 
+  test('a function of a real number refuses `enclosure | imaginary` (CE-4009)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('y', 'enclosure | imaginary');
+    ce.declare('z', 'imaginary');
+    const fy = ce.box(['Floor', 'y']);
+    const fz = ce.box(['Floor', 'z']);
+    expect([fy.isValid, String(fy.type), fz.isValid]).toEqual([
+      false,
+      'error',
+      false,
+    ]);
+  });
+
+  test('the numbers beside an enclosure are read as a plain number operand is (CE-4009)', () => {
+    const engine = new ComputeEngine();
+    const isValid = (f: string, type: string): boolean => {
+      const name = `n_${type.replace(/\W+/g, '_')}`;
+      if (engine.lookupDefinition(name) === undefined)
+        engine.declare(name, type);
+      return engine.box([f, name]).isValid;
+    };
+    for (const type of ['enclosure | imaginary', 'enclosure | imaginary | nan'])
+      expect([type, isValid('Haversine', type)]).toEqual([type, false]);
+    // The numbers can be a real number, or are `NaN` or an infinity.
+    for (const type of [
+      'enclosure | complex',
+      'enclosure | real | imaginary',
+      'enclosure | nan | infinity',
+    ])
+      expect([type, isValid('Haversine', type)]).toEqual([type, true]);
+    // `Sin` takes a complex number.
+    expect(isValid('Sin', 'enclosure | imaginary')).toBe(true);
+    // The enclosure stays in the type.
+    engine.declare('w', 'enclosure | real | imaginary');
+    expect(
+      engine.type('enclosure').matches(engine.box(['Floor', 'w']).type)
+    ).toBe(true);
+  });
+
+  test('a list of enclosures and imaginary numbers is accepted as a list of imaginary numbers is, and its type keeps the enclosures (CE-4009)', () => {
+    const engine = new ComputeEngine();
+    engine.declare('L', 'list<enclosure | imaginary>');
+    engine.declare('M', 'list<imaginary>');
+    expect(engine.box(['Haversine', 'M']).isValid).toBe(true);
+    const enclosures = engine.type('list<enclosure>');
+    const calls: Json[] = [
+      ['Haversine', 'L'],
+      ['Floor', 'L'],
+      ['Map', 'Floor', 'L'],
+      ['Map', ['Function', ['Floor', 'x'], 'x'], 'L'],
+    ];
+    for (const x of calls) {
+      const call = engine.box(x);
+      expect(call.isValid).toBe(true);
+      // The value below has an enclosure in it, so the type must have one.
+      expect([x, enclosures.matches(call.type)]).toEqual([x, true]);
+    }
+    engine.assign('L', engine.box(['List', E(1, 2), ['Complex', 0, 1]]));
+    const value = engine.box(['Floor', 'L']).evaluate();
+    if (!isFunction(value)) throw new Error('expected a list');
+    expect(value.ops[0].toString()).toBe('Enclosure(1, 2)');
+    expect(value.ops[1].operator).toBe('Error');
+  });
+
   test('`Sin` of an enclosure divided by a number, beside a function that calls `enclosure` (CE-3906)', () => {
     const result = executeEpsil(
       new ComputeEngine(),

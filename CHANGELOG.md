@@ -2,6 +2,13 @@
 
 ### Resolved Issues
 
+- **A function of a real number refuses an operand typed
+  `enclosure | imaginary`, as it refuses one typed `imaginary`** (CE-4009). With
+  `y` declared `enclosure | imaginary`, `Floor(y)` was accepted, with the type
+  `enclosure | integer | nan | signed_infinity`, and is now an error. An
+  operand whose other values can be a real number (`enclosure | complex`), or
+  are only `NaN` or an infinity (`enclosure | nan`), is still accepted.
+
 - **`isEqual()`, `isLess()` and `isGreater()` give the answer of `Equal`, `Less`
   and `Greater` for two forms of one value that are rounded differently**
   (CE-4001). With `a = ce.parse('\\frac{5}{2}\\pi^{-1}')` and

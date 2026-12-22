@@ -5046,7 +5046,7 @@ export function checkOperandType(
     const x = arg.canonical;
     if (
       x.isValid &&
-      admitsThroughCarrier(ce, x.type.type, type, false, false, true)
+      admitsThroughCarrier(ce, x.type.type, type, false, false, 'shared')
     )
       return x;
   }
@@ -6334,8 +6334,8 @@ function isProvisionalCollectionOperand(op: Expression, param: Type): boolean {
  *   replaced by the narrowest carrier the parameter admits, is admitted by
  *   the parameter (the carrier rule, `admitsThroughCarrier()`). A number
  *   beside the kind value is admitted on overlap (`enclosure | nan` at
- *   `complex`), except in the first pass of overload resolution, as at
- *   `overlapAdmission()`.
+ *   `complex`, not `enclosure | imaginary` at `real`), except in the first
+ *   pass of overload resolution, as at `overlapAdmission()`.
  *
  * A user function (a function with a body) admits a kind value only by
  * type (decision B): neither rule applies to it.
@@ -6389,7 +6389,7 @@ function kindOperandAdmitted(
     param,
     isThreadableAt(threadable, idx),
     stripMissing?.(idx) === true,
-    !internals?.trial || internals.overlapTrial === true
+    !internals?.trial || internals.overlapTrial === true ? 'shared' : false
   );
 }
 
@@ -8151,6 +8151,8 @@ export function validateArguments(
               isThreadableAt(threadable, j),
               stripMissing?.(j) === true,
               !internals?.trial || internals.overlapTrial === true
+                ? 'shared'
+                : false
             )));
       // Contract B NaN admission on the polytype route — the twin of the
       // per-position carve-in (`nanPolicyAdmitsParam`): a proven-`NaN`
