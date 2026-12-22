@@ -874,4 +874,18 @@ about(kind)`);
     expect(text).toContain('clause 2: (x: q) -> string');
     expect(text).not.toContain('overlaps');
   });
+
+  // CE-3962: the body of the untyped clause gives `xs` a type that admits the
+  // definition of `poly`; the tag of the value still refutes that clause.
+  test.each(['xs[k]', 'std::At(xs, k)', 'first(xs)'])(
+    'an untyped clause with the body %s is not chosen for a nominal value',
+    (body) => {
+      const { text } = run(`type poly = tuple<cs: list<real>>
+function h(p: poly, k) { 99 }
+function h(xs, k) { ${body} }
+function g(z) { h(z, 1) }
+[h(poly([5, 6, 7]), 1), g(poly([5, 6, 7])), h([4, 5], 1)]`);
+      expect(text).toBe('[99,99,4]');
+    }
+  );
 });

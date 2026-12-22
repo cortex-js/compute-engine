@@ -156,21 +156,21 @@ describe('A DIFFERENCE OF TEMPERATURES IS AN INTERVAL', () => {
   });
 
   test('a subtracted scalar multiple is the negation of a temperature', () => {
-    // A scalar multiple keeps the unit: 2 · 10 degC is 20 degC.
+    // 293.15 − 2 · 283.15, and 293.15 − 283.15/2
     expect(
       evaluate([
         'Subtract',
         ['Quantity', 20, 'degC'],
         ['Multiply', 2, ['Quantity', 10, 'degC']],
       ])
-    ).toBe('0 deltaK');
+    ).toBe('-5463/20 deltaK');
     expect(
       evaluate([
         'Subtract',
         ['Quantity', 20, 'degC'],
         ['Divide', ['Quantity', 10, 'degC'], 2],
       ])
-    ).toBe('15 deltaK');
+    ).toBe('6063/40 deltaK');
   });
 
   test('a subtracted scalar multiple on the parse route', () => {
@@ -179,7 +179,7 @@ describe('A DIFFERENCE OF TEMPERATURES IS AN INTERVAL', () => {
         .parse('20\\,\\mathrm{degC}-2\\cdot 10\\,\\mathrm{degC}')
         .evaluate()
         .toString()
-    ).toBe('0 deltaK');
+    ).toBe('-5463/20 deltaK');
   });
 
   test('a difference of assigned symbols', () => {
@@ -192,7 +192,7 @@ describe('A DIFFERENCE OF TEMPERATURES IS AN INTERVAL', () => {
         .box(['Subtract', 'u', ['Multiply', 2, 't']])
         .evaluate()
         .toString()
-    ).toBe('0 deltaK');
+    ).toBe('-5463/20 deltaK');
   });
 
   test('a symbolic difference', () => {

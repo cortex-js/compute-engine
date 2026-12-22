@@ -1,15 +1,12 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
-// CE-3700: a temperature reading on a scale with an offset (`degC`, `degF`)
-// is read in kelvin when it is multiplied or divided by a quantity, or raised
-// to a power, as in a sum of two readings. The number of degrees gives
-// another value on each scale: the Stefan–Boltzmann law at 100 °C gave
-// 5.67 W/m² where the value is 1099.37 W/m².
-//
-// A product or a quotient by a plain number, or by a quantity with a
-// dimensionless unit, scales the number of degrees and keeps the scale, so
-// that `x * 1 degC` is the reading `x degC`.
+// CE-3700, CE-3982: a temperature reading on a scale with an offset (`degC`,
+// `degF`) is read in kelvin in every product, quotient, negation and power
+// (except the power 1), also by a plain number, as in a sum of two readings.
+// The number of degrees gives another value on each scale: the
+// Stefan–Boltzmann law at 100 °C gave 5.67 W/m² where the value is
+// 1099.37 W/m², and the mean `1/2 * 20 degC + 1/2 * 30 degC` gave 571.3 K.
 //
 // A degree that the units of such a product leave (`3 degC/m * 2 m`) is a
 // difference, `deltaK` or `deltaF`: a compound unit holds the size of a
@@ -159,87 +156,72 @@ describe('A DEGREE LEFT BY A COMPOUND UNIT IS A DIFFERENCE', () => {
   });
 });
 
-describe('A PRODUCT BY A PLAIN NUMBER KEEPS THE SCALE', () => {
-  test('the number of degrees is scaled', () => {
-    expect(evaluate(['Multiply', 2, degC(100)])).toBe('200 degC');
-    expect(evaluate(['Divide', degC(100), 2])).toBe('50 degC');
-    expect(evaluate(['Negate', degC(5)])).toBe('-(5 degC)');
+describe('A PRODUCT BY A PLAIN NUMBER IS A PRODUCT IN KELVIN', () => {
+  test('the temperature is scaled', () => {
+    // 2 · 373.15, 373.15 / 2, −278.15
+    expect(evaluate(['Multiply', 2, degC(100)])).toBe('7463/10 K');
+    expect(evaluate(['Divide', degC(100), 2])).toBe('7463/40 K');
+    expect(evaluate(['Negate', degC(5)])).toBe('-5563/20 K');
   });
 
-  test('a number times one degree is a reading', () => {
-    expect(run('let x = 21.5\nx * 1 degC')).toBe('21.5 degC');
-    // The reading 20 °C: 293.15 · 2
-    expect(run('let x = 20\nlet t = x * 1 degC\nt * 2 J/K')).toBe('5863/10 J');
+  // 298.15 K, on both scales (68 °F is 20 °C and 86 °F is 30 °C)
+  test('a weighted mean has one value on every scale', () => {
+    expect(run('1/2 * 20 degC + 1/2 * 30 degC')).toBe('5963/20 K');
+    expect(run('(20 degC + 30 degC) / 2')).toBe('5963/20 K');
+    expect(run('1/2 * 68 degF + 1/2 * 86 degF')).toBe('5963/20 K');
+    expect(run('0.75 * 20 degC + 0.25 * 30 degC')).toBe('295.65 K');
   });
 
-  // In one product, a plain number is a factor of the product in kelvin:
-  // 20 · 274.15 · 2. A unit is attached in a statement of its own, or with
-  // `quantity(x, degC)`.
-  test('a number, one degree and a quantity in one product', () => {
+  // `quantity(x, degC)` attaches the unit. `x * 1 degC` is x · 274.15 K, in
+  // one product or in two.
+  test('a number times one degree', () => {
+    expect(run('let x = 20\nx * 1 degC')).toBe('5483 K');
     expect(run('let x = 20\nx * 1 degC * 2 J/K')).toBe('10966 J');
+    expect(run('let x = 20\nlet t = x * 1 degC\nt * 2 J/K')).toBe('10966 J');
     expect(run('let x = 20\nquantity(x, degC) * 2 J/K')).toBe('5863/10 J');
   });
 
   // CE-3836: a quantity with a dimensionless unit is a plain number, and the
-  // product is a reading. With the unit `degC⋅percent`, a later product read
-  // the result as a difference: `t * 2 J/K` was `10000 J⋅percent` (100 J).
-  test('a dimensionless quantity scales the number of degrees', () => {
-    expect(run('100 degC * 50 percent')).toBe('50 degC');
-    expect(run('50 percent * 100 degC')).toBe('50 degC');
-    expect(run('100 degF * 50 percent')).toBe('50 degF');
-    expect(run('unitConvert(100 degC * 50 percent, degC)')).toBe('50 degC');
-    expect(run('let t = 5 degC\n-t * 50 percent')).toBe('-(5/2 degC)');
-    expect(run('100 degC * 50 percent * 50 percent')).toBe('25 degC');
-    expect(run('100 degC * 2 rad')).toBe('200 degC');
-    expect(run('100 degC * 90 deg')).toBe('50pi degC');
-    expect(run('100.5 degC * 50 percent')).toBe('50.25 degC');
-    expect(evaluate(['Multiply', degC(100), ['Quantity', 50, 'percent']])).toBe(
-      '50 degC'
-    );
+  // product is a temperature. With the unit `K⋅percent`, a later sum would
+  // not read it.
+  test('a dimensionless quantity scales the temperature', () => {
+    // 373.15 / 2
+    expect(run('100 degC * 50 percent')).toBe('7463/40 K');
+    expect(run('50 percent * 100 degC')).toBe('7463/40 K');
+    // 212 °F is 100 °C
+    expect(run('212 degF * 50 percent')).toBe('7463/40 K');
+    expect(run('let t = 5 degC\n-t * 50 percent')).toBe('-5563/40 K');
+    expect(run('100 degC * 50 percent * 50 percent')).toBe('7463/80 K');
+    expect(run('5 K * 50 percent')).toBe('5/2 K');
+    expect(run('let v = 2 * 5 degC\nv * 50 percent')).toBe('5563/20 K');
+    expect(run('let u = -(5 degC)\nu / (50 percent)')).toBe('-5563/10 K');
+    expect(run('100 degC * 2 rad')).toBe('7463/10 K');
+    expect(run('100 degC * 90 deg')).toBe('7463/40 * pi K');
+    expect(run('100.5 degC * 50 percent')).toBe('186.825 K');
+    // 186.575 K · 2 J/K
+    expect(run('let t = 100 degC * 50 percent\nt * 2 J/K')).toBe('7463/20 J');
   });
 
-  test('the witness of CE-3836: the reading in a later product', () => {
-    // 323.15 K · 2 J/K
-    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
-    try {
-      const r = executeEpsil(
-        new ComputeEngine(),
-        'let t = 100 degC * 50 percent\nprint(t, unitConvert(t, degC), t * 2 J/K)'
-      );
-      expect(r.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-      expect(log.mock.calls.map((args) => args.join(' '))).toEqual([
-        '50 degC 50 degC 6463/10 J',
-      ]);
-    } finally {
-      log.mockRestore();
-    }
-    expect(run('let t = 100 degC * 50 percent\nt * 2 J/K')).toBe('6463/10 J');
-  });
-
-  test('a dimensionless divisor scales the number of degrees', () => {
-    expect(run('100 degC / (50 percent)')).toBe('200 degC');
-    expect(run('100.5 degC / (50 percent)')).toBe('201 degC');
-    // 473.15 K · 2 J/K
-    expect(run('let t = 100 degC / (50 percent)\nt * 2 J/K')).toBe('9463/10 J');
+  test('a dimensionless divisor scales the temperature', () => {
+    expect(run('100 degC / (50 percent)')).toBe('7463/10 K');
+    // 746.3 K · 2 J/K
+    expect(run('let t = 100 degC / (50 percent)\nt * 2 J/K')).toBe('7463/5 J');
   });
 
   test('a user function named Power does not change the factor of deg', () => {
     expect(run('function Power(x, y) { 100 }\n100 degC * 90 deg')).toBe(
-      '50pi degC'
-    );
-    expect(run('function Power(x, y) { 100 }\n100 degC / (90 deg)')).toBe(
-      '200 / pi degC'
+      '7463/40 * pi K'
     );
   });
 
-  // In one product with another quantity, a dimensionless quantity is a
-  // factor of the product in kelvin, as a plain number is: 1/2 · 373.15 · 2.
+  // In one product with another quantity, a dimensionless quantity keeps its
+  // unit: 1/2 · 373.15 · 2.
   test('a dimensionless quantity in one product with another quantity', () => {
     expect(run('100 degC * 50 percent * 2 J/K')).toBe('37315 J⋅percent');
   });
 
   test('a level is not a plain number', () => {
-    expect(run('100 degC * 2 dB')).toBe('200 dB⋅degC');
+    expect(run('100 degC * 2 dB')).toBe('7463/10 K⋅dB');
   });
 });
 
@@ -377,9 +359,9 @@ describe('THE SIGN OF A READING', () => {
     expect(run(T + '-t^2')).toBe('-30946969/400 K^2');
   });
 
-  test('a negated reading times a plain number keeps the scale', () => {
-    expect(run(T + '-t * 2')).toBe('-10 degC');
-    expect(run(T + '-t / 2')).toBe('-5/2 degC');
+  test('a negated reading times a plain number', () => {
+    expect(run(T + '-t * 2')).toBe('-5563/10 K');
+    expect(run(T + '-t / 2')).toBe('-5563/40 K');
   });
 
   // (−278.15 K)^(1/2) is imaginary.
@@ -387,12 +369,11 @@ describe('THE SIGN OF A READING', () => {
     expect(run(T + '(-t)^(1/2)')).toBe('sqrt(27815)/10i sqrt(K)');
   });
 
-  // A power with no value keeps the negation as written, so the value is
-  // the same when the exponent is given before or after the evaluation.
+  // The value of a power with no value is the same when the exponent is given before or after the evaluation.
   test('a negated reading with a symbolic exponent', () => {
     const P = T + 'let p = (-t)^n\n';
-    expect(run(P + 'p')).toBe('(-(5 degC))^n');
-    expect(run(P + 'replaceAll(evaluate(p), Rule(n, 1))')).toBe('-(5 degC)');
+    expect(run(P + 'p')).toBe('(-5563/20 K)^n');
+    expect(run(P + 'replaceAll(evaluate(p), Rule(n, 1))')).toBe('-5563/20 K');
     expect(run(P + 'replaceAll(evaluate(p), Rule(n, 2))')).toBe(
       '30946969/400 K^2'
     );
@@ -419,9 +400,9 @@ describe('THE SIGN OF A READING', () => {
   });
 });
 
-// CE-3834: the negation of a reading on a scale with an offset stays
-// `Negate(5 degC)` as a value, so that a variable that holds `-t` gives the
-// same value as `-t` written in the expression.
+// CE-3834, CE-3857: the negation of a reading is a number of kelvins below
+// zero, so that a variable that holds `-t` gives the same value as `-t`
+// written in the expression, and `-t`, `-1 * t` and `t / -1` have one value.
 describe('THE NEGATION OF A READING IN A VARIABLE', () => {
   function printed(source: string): string[] {
     const lines: string[] = [];
@@ -447,33 +428,94 @@ print(-t * 2 J/K, u * 2 J/K)`)
     ).toEqual(['15 deltaK 15 deltaK', '-5563/10 J -5563/10 J']);
   });
 
-  test('the value is the negation', () => {
-    // It is written with parentheses: `-5 degC` is the reading below zero
-    expect(evaluate(['Negate', degC(5)])).toBe('-(5 degC)');
-    expect(ce.box(['Negate', degC(5)]).evaluate().latex).toBe(
-      '-(5\\,\\mathrm{degC})'
-    );
-    expect(ce.parse(ce.box(['Negate', degC(5)]).evaluate().latex).json).toEqual(
-      ['Negate', ['Quantity', 5, 'degC']]
-    );
-    expect(run(T + '[u, -5 degC]')).toBe('[-(5 degC),-5 degC]');
+  test('the value is the negated temperature in kelvin', () => {
+    expect(run(T + '[u, -5 degC]')).toBe('[-5563/20 K,-5 degC]');
     expect(ce.box(['Negate', degC(5)]).evaluate().json).toEqual([
-      'Negate',
-      ['Quantity', 5, 'degC'],
+      'Quantity',
+      ['Rational', -5563, 20],
+      'K',
     ]);
-    expect(ce.box(['Negate', degF(41)]).evaluate().json).toEqual([
-      'Negate',
-      ['Quantity', 41, 'degF'],
-    ]);
-    // A scale with no offset negates the magnitude
+    // 41 °F is 5 °C
+    expect(evaluate(['Negate', degF(41)])).toBe('-5563/20 K');
     expect(ce.box(['Negate', ['Quantity', 5, 'K']]).evaluate().json).toEqual([
       'Quantity',
       -5,
       'K',
     ]);
-    // The negation of the negation is the reading
-    expect(run(T + '-u')).toBe('5 degC');
-    expect(run(T + '-u + 1 deltaK')).toBe('6 degC');
+    expect(run(T + '-u')).toBe('5563/20 K');
+    expect(run(T + '-u == t')).toBe('"True"');
+    expect(run(T + 'quantityUnit(u)')).toBe('K');
+  });
+
+  // The expression that is not evaluated is written with parentheses:
+  // `-5 degC` is the reading below zero.
+  test('the negation as written', () => {
+    const x = ce.box(['Negate', degC(5)]);
+    expect(x.toString()).toBe('-(5 degC)');
+    expect(x.latex).toBe('-(5\\,\\mathrm{degC})');
+    expect(ce.parse(x.latex).json).toEqual(x.json);
+  });
+
+  // The canonical form is the same for `2 * -t` and `-2 * t` when the type of
+  // `t` is not known, so the two must have one value.
+  test('one value when the type of the variable is known or not', () => {
+    const LIST = '[2 * -t, -2 * t, -t / 2, t / -2, -1 * t, 20 degC + -t / 2]';
+    const expected =
+      '[-5563/10 K,-5563/10 K,-5563/40 K,-5563/40 K,-5563/20 K,6163/40 deltaK]';
+    expect(run('let t = 5 degC\n' + LIST)).toBe(expected);
+    expect(run('let t: quantity = 5 degC\n' + LIST)).toBe(expected);
+    const engine = new ComputeEngine();
+    executeEpsil(engine, 'let t = 5 degC');
+    expect(executeEpsil(engine, LIST).value?.toString()).toBe(expected);
+    expect(
+      run(`let t = 5 degC
+function half(x: quantity) { -x / 2 }
+function half2(x) { -x / 2 }
+[20 degC + half(t), 20 degC + half2(t), half(t) == -t / 2]`)
+    ).toBe('[6163/40 deltaK,6163/40 deltaK,"True"]');
+  });
+
+  // A negative number of kelvins in a sum is a subtracted temperature, in a
+  // variable and as written.
+  test('the sign of a term of a sum is the sign of its value', () => {
+    expect(run('[20 K - 5 K, 20 K + quantity(-5, K)]')).toBe(
+      '[15 deltaK,15 deltaK]'
+    );
+    // No reading to shift, as for `1 deltaK - 5 degC`
+    const error = 'Error(ErrorCode("incompatible-type"';
+    expect(run(T + '-t + 1 deltaK')).toContain(error);
+    expect(run(T + 'u + 1 deltaK')).toContain(error);
+  });
+
+  test('a symbolic magnitude in a variable', () => {
+    const Q = 'let q = quantity(x, degC)\nlet v = -q\n';
+    expect(run(Q + '[20 degC - q, 20 degC + v]')).toBe(
+      '[(20 - x) deltaK,(20 - x) deltaK]'
+    );
+    expect(run(Q + '20 degC - 2 * q == 20 degC + 2 * v')).toBe('"True"');
+    expect(run(Q + 'quantityUnit(20 degC + q)')).toBe('K');
+  });
+
+  // The subtracted reading is the one that the sum evaluated, also when a
+  // later term assigns the variable.
+  test('a term that assigns the subtracted variable', () => {
+    const F = 'let t = 5 degC\nfunction f() scope { t = 10 degC; 20 degC }\n';
+    expect(run(F + '-t + f()')).toBe('15 deltaK');
+    expect(run(F + '-1 * t + f()')).toBe('15 deltaK');
+    // A new error with the same nominal value
+    const M = (e: string) => `quantity(measurement(5, ${e}), degC)`;
+    expect(
+      run(`let t = ${M('0.1')}
+function f() scope { t = ${M('0.4')}; 20 degC }
+-t + f()`)
+    ).toBe('(15.00 ± 0.10) deltaK');
+  });
+
+  // The offsets of a difference cancel exactly
+  test('a difference of float readings is not rounded in kelvin', () => {
+    expect(run('20.1 degC - 10 degC')).toBe('10.1 deltaK');
+    expect(run('let t = 5.1 degC\n20 degC - t')).toBe('14.9 deltaK');
+    expect(run('let L = [41.3 degF]\n68.5 degF - L[1]')).toBe('27.2 deltaF');
   });
 
   test('a power, a quotient and a product of the variable', () => {
@@ -484,23 +526,20 @@ print(-t * 2 J/K, u * 2 J/K)`)
     expect(run(T + 'u^1 * 2 J/K')).toBe('-5563/10 J');
   });
 
-  // A product by a number scales the number of degrees, also by a negative
-  // number: `x * 1 degC` is the reading `x degC`. Only a negation negates
-  // the temperature.
-  test('a negative number scales the number of degrees', () => {
-    expect(run('function f(x) { x * 1 degC }\nf(-3)')).toBe('-3 degC');
-    expect(run('let x = -3\nx * 1 degC')).toBe('-3 degC');
-    expect(run(T + '-2 * t')).toBe('-10 degC');
-    // −2 · (−t) is the negation of −10 °C
-    expect(run(T + '-2 * u')).toBe('-(-10 degC)');
-    // In a sum, a negative coefficient as written is a subtraction
-    expect(run(T + '20 degC - 2 * t')).toBe('10 deltaK');
-    expect(run(T + '20 degC - t / 2')).toBe('35/2 deltaK');
-    expect(run(T + '20 degC + t / -2')).toBe('35/2 deltaK');
-    // The negation in the value of `-u` is not a subtraction: 5 °C + 1 K
-    expect(run(T + '-u + 1 deltaK')).toBe('6 degC');
-    // The literal is a reading below zero: 2 · (−5 °C) is −10 °C, 263.15 K
-    expect(run('let c = 2 * (-5 degC)\nc * 1 J/K')).toBe('5263/20 J');
+  test('a negative number', () => {
+    expect(run(T + '-2 * t')).toBe('-5563/10 K');
+    expect(run(T + '-2 * u')).toBe('5563/10 K');
+    // 293.15 − 2 · 278.15, and 293.15 − 278.15/2
+    expect(run(T + '20 degC - 2 * t')).toBe('-5263/20 deltaK');
+    expect(run(T + '20 degC - t / 2')).toBe('6163/40 deltaK');
+    expect(run(T + '20 degC + t / -2')).toBe('6163/40 deltaK');
+    // The literal is a reading below zero: 2 · 268.15 K
+    expect(run('let c = 2 * (-5 degC)\nc * 1 J/K')).toBe('5363/10 J');
+  });
+
+  test('the largest and the smallest', () => {
+    expect(run(T + 'max(u, 1 degC)')).toBe('1 degC');
+    expect(run(T + 'min(u, t)')).toBe('-5563/20 K');
   });
 
   test('a comparison and an absolute value', () => {
@@ -510,7 +549,11 @@ print(-t * 2 J/K, u * 2 J/K)`)
     expect(run(T + 'u == -t')).toBe('"True"');
     expect(run(T + 'u == 1 m')).toBe('"False"');
     expect(run(T + 'u == quantity(-5563/20, K)')).toBe('"True"');
-    expect(run(T + 'abs(u)')).toBe('5 degC');
+    expect(run(T + 'abs(u)')).toBe('5563/20 K');
+    // 270.15 K, for a reading and for its negation
+    expect(run('let m = -3 degC\n[abs(m), abs(-m)]')).toBe(
+      '[5403/20 K,5403/20 K]'
+    );
     // Two negations: −278.15 K > −283.15 K
     const N10 = ['Negate', degC(10)];
     expect(evaluate(['Greater', ['Negate', degC(5)], N10])).toBe('"True"');
@@ -545,28 +588,28 @@ print(-t * 2 J/K, u * 2 J/K)`)
   });
 
   test('an unevaluated term of an arithmetic method', () => {
-    // `.add()` does not evaluate its operands: the term −2 · (5 °C) is a
-    // subtraction, as in an evaluated sum
+    // `.add()` does not evaluate its operands: the term −2 · (5 °C) is read
+    // in kelvin, as in an evaluated sum
     const t20 = ce.box(degC(20));
     expect(t20.add(ce.box(['Multiply', -2, degC(5)])).toString()).toBe(
-      '10 deltaK'
+      '-5263/20 deltaK'
     );
     expect(t20.add(ce.box(['Divide', degC(5), -2])).toString()).toBe(
-      '35/2 deltaK'
+      '6163/40 deltaK'
     );
   });
 
   test('a conversion', () => {
     expect(evaluate(['UnitConvert', ['Negate', degC(5)], 'K'])).toBe(
-      '-278.15 K'
+      '-5563/20 K'
     );
     expect(evaluate(['UnitConvert', ['Negate', degF(41)], 'K'])).toBe(
-      '-278.15 K'
+      '-5563/20 K'
     );
     const measured = ['Quantity', ['Measurement', 5, 0.1], 'degC'];
     expect(
       ce.box(['UnitConvert', ['Negate', measured], 'K']).evaluate().json
-    ).toEqual(['Quantity', ['Measurement', -278.15, 0.1], 'K']);
+    ).toEqual(['Quantity', ['Measurement', ['Rational', -5563, 20], 0.1], 'K']);
   });
 
   test('a numeric value', () => {
@@ -578,9 +621,12 @@ print(-t * 2 J/K, u * 2 J/K)`)
   // `.N()`
   test('a negative exact factor', () => {
     const x = ['Add', degC(20), ['Multiply', ['Negate', 'Pi'], degC(5)]];
-    expect(evaluate(x)).toBe('(20 - 5pi) deltaK');
+    expect(evaluate(x)).toBe('(5863/20 - 5563/20 * pi) deltaK');
     expect(ce.box(x).N().toString()).toMatch(/ deltaK$/);
-    expect(numeric(['QuantityMagnitude', x])).toBeCloseTo(20 - 5 * Math.PI, 10);
+    expect(numeric(['QuantityMagnitude', x])).toBeCloseTo(
+      293.15 - 278.15 * Math.PI,
+      10
+    );
   });
 });
 
@@ -589,7 +635,6 @@ describe('THE SUM OF READINGS IS UNCHANGED', () => {
     expect(run('20 degC - 5 degC')).toBe('15 deltaK');
     expect(run('20 degC + 5 deltaF')).toBe('205/9 degC');
     expect(run('100 degC + 100 degC')).toBe('7463/10 K');
-    expect(run('let t = 5 degC\n20 degC - t / 2')).toBe('35/2 deltaK');
   });
 
   test('a heat balance with a difference of readings', () => {

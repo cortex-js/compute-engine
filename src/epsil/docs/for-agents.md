@@ -510,12 +510,11 @@ sort([3, 1, 4, 1, 5], (a, b) => a > b)
 - **`match` binds bare names**: `match x { Pi => … }` does not compare with π
   — it binds a new variable named `pi`. Pin values with `=`, as in
   `match x { = Pi => … }`.
-- **An operator calls the function it builds**: `+` is `Add`, so a program
-  `function Add(a: vec, b: vec)` changes every `+` in its scope. Add a
-  fallback clause `function Add(a, b) { std::Add(a, b) }`, define
-  `Subtract` and `Negate` too, and keep the clauses in a module that exports
-  named functions when the program also uses `D`, `solve` or `integrate`
-  ([Defining an operator](/epsil/operators/#overloading)).
+- **A program cannot redefine an operator**: `function Add(a, b)` defines a
+  function that only the written call `Add(…)` reaches, and `+` stays the
+  library operator. For a type of your own, define functions with ordinary
+  names, such as `add` and `scale`
+  ([Operators and types of your own](/epsil/operators/#overloading)).
 - **The dot calls protocol functions only**: `c.area()` is `area(c)` when
   `area` is a `protocol` function the type of `c` conforms to. A library
   function is not reached that way — `xs.Sort()` is the error

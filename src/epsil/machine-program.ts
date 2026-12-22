@@ -30,7 +30,7 @@ const constants = new Map(
     True: 'true',
     False: 'false',
     Pi: 'Math.PI',
-    i: 'R.imaginary',
+    i: 'R.imaginary()',
     StandardGravity: 'R.quantity(9.80665,"m/s^2")',
     ExponentialE: 'Math.E',
     Nothing: 'null',
@@ -141,8 +141,18 @@ export function lowerMachineProgram(
   function resolve(node: Node, name: string, env: Scope): string {
     const binding = key(node, name);
     if (typeof binding === 'number') return env.get(binding) ?? fail(node);
-    const local = env.get(binding) ?? dispatch.get(name) ?? constants.get(name);
+    const local = env.get(binding) ?? dispatch.get(name);
     if (local) return local;
+    const constant = constants.get(name);
+    if (constant) {
+      if (
+        host &&
+        (['i', 'StandardGravity', 'EmptySet'].includes(name) ||
+          (host.prelude && (name === 'Nothing' || name === 'Missing')))
+      )
+        return fail(node, 'Expected a scalar host constant.');
+      return constant;
+    }
     if (
       /^[A-Z_]/.test(name) &&
       (tensors.has(name) ||
@@ -150,6 +160,9 @@ export function lowerMachineProgram(
         Object.hasOwn(random, name) ||
         Object.hasOwn(runtime, name))
     ) {
+      // Host results, observations and snapshots cannot carry live functions.
+      if (host && !operator(node))
+        return fail(node, 'A runtime function cannot escape the activation.');
       // Draws close over the invocation's seed stack.
       if (Object.hasOwn(random, name)) {
         plan.verifyRandom(node, name);

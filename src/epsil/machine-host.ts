@@ -13,6 +13,29 @@ import type { verifyMachinePlan } from './machine-plan.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
 type Plan = ReturnType<typeof verifyMachinePlan>;
+
+// In the closed prelude profile every write and helper result must
+// produce data. A statement in tail position can instead yield Nothing.
+function requireValue(node: Node | undefined, site: Node): void {
+  if (node === undefined)
+    throw new UnsupportedProgram(site, 'Expected a prelude value.');
+  const args = operands(node);
+  switch (operator(node)) {
+    case 'Typed':
+      return requireValue(args[0], site);
+    case 'If':
+      requireValue(args[1], site);
+      return requireValue(args[2], site);
+    case 'Block':
+      return requireValue(args.at(-1), site);
+    case 'Print':
+    case 'Assign':
+    case 'Declare':
+    case 'DefineFunction':
+    case 'Loop':
+      throw new UnsupportedProgram(node, 'Expected a prelude value.');
+  }
+}
 type Role = 'statement' | 'write' | 'print' | 'diagnostic' | 'loop' | 'call';
 export interface HostSite {
   readonly id: number;
@@ -92,6 +115,8 @@ export function hostPlan(plan: Plan, options: HostOptions) {
   const sites: HostSite[] = [];
   const ids = new Map<Node, Map<Role, number>>();
   const functions: Node[] = [];
+  const arities = new Map<number, number>();
+  const calls = new Map<Node, number>();
   const oversized = new Set<Node>();
   const loopDomains = new Set<Node>();
   const listBindings = new Set<number>();
@@ -240,23 +265,57 @@ export function hostPlan(plan: Plan, options: HostOptions) {
         typeof binding === 'number' &&
         plan.bindings[binding].form === 'function'
       ) {
-        for (const child of args) visit(child, node);
+        calls.set(node, binding);
+        for (const child of args) {
+          if (prelude) requireValue(child, node);
+          visit(child, node);
+        }
         return;
       }
       if (!supported.has(head)) throw new UnsupportedProgram(node);
+      if (prelude) {
+        if (head === 'Declare') {
+          const init = operands(args.at(-1)!).find(
+            (p) =>
+              operator(p) === 'KeyValuePair' &&
+              symbol(operand(p, 1)) === 'value'
+          );
+          requireValue(init && operands(init)[1], node);
+        } else if (head === 'Assign') requireValue(args[1], node);
+        else if (head === 'Function') requireValue(args[0], node);
+      }
       switch (head) {
+        case 'Dictionary':
+          // Dictionaries here encode declaration attributes only.
+          if (outer !== 'Declare' || operands(parent!).at(-1) !== node)
+            throw new UnsupportedProgram(node);
+          break;
         case 'Declare':
         case 'Assign':
         case 'AddTo':
           add(node, 'write', args[0]);
           if (head === 'AddTo') targets.delete(args[0]);
           break;
-        case 'DefineFunction':
+        case 'DefineFunction': {
+          const index = plan.references.get(args[0]);
+          const params = operands(args[1]).slice(1);
+          if (index === undefined || arities.has(index))
+            throw new UnsupportedProgram(
+              node,
+              'Expected a single host definition.'
+            );
+          arities.set(
+            index,
+            params.length === 1 && stringValue(params[0]) === '() -> unknown'
+              ? 0
+              : params.length
+          );
           if (node === top && prelude) functions.push(node);
           // The block emitter checks the attributes. A description is data.
           visit(args[0], node);
           visit(args[1], node);
           return;
+        }
         case 'Function':
           if (outer !== 'DefineFunction') throw new UnsupportedProgram(node);
           add(node, 'call');
@@ -281,6 +340,11 @@ export function hostPlan(plan: Plan, options: HostOptions) {
             throw new UnsupportedProgram(node);
           break;
         case 'Print':
+          if (prelude && node !== top)
+            throw new UnsupportedProgram(
+              node,
+              'Print has no publishable value.'
+            );
           add(node, 'print');
           break;
         case 'RuntimeError':
@@ -298,6 +362,14 @@ export function hostPlan(plan: Plan, options: HostOptions) {
     add(top, 'statement');
     visit(top);
   }
+  // Check after the walk so a call may precede its definition. Missing
+  // arguments would otherwise reach a publication site as undefined.
+  for (const [call, index] of calls)
+    if (operands(call).length !== arities.get(index))
+      throw new UnsupportedProgram(
+        call,
+        'Expected a matching host call arity.'
+      );
   if (listBindings.size)
     for (const [node, index] of plan.references)
       if (listBindings.has(index) && !targets.has(node))

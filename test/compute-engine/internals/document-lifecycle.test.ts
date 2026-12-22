@@ -1944,6 +1944,257 @@ describe('call-site types', () => {
     });
   });
 
+  describe('of a call that a stated type refuses (CE-4026, CE-4028)', () => {
+    type Json = Parameters<DocumentSyntax['normalize']>[0];
+    type Row = {
+      params?: string[];
+      body: Json;
+      formalTypes?: Record<string, string>;
+    };
+    const NUMBER = 'broadcastable<number>';
+    const POINT = 'broadcastable<tuple<real, real>>';
+    const s = (q?: string): Row => ({
+      params: ['q'],
+      body: ['Multiply', 2, 'q'],
+      ...(q === undefined ? {} : { formalTypes: { q } }),
+    });
+    const g: Row = { params: ['x'], body: 'x' };
+    const pointCall: Json = ['s', ['Tuple', 1, 2]];
+    const prepareRows = (
+      defs: Record<string, Row>,
+      formulas: Json[] = [],
+      previous?: ReturnType<typeof imports.prepare>
+    ) =>
+      imports.prepare(
+        [
+          ...Object.entries(defs).map(([id, { formalTypes }]) => ({
+            id,
+            latex: id,
+            ...(formalTypes === undefined ? {} : { formalTypes }),
+          })),
+          ...formulas.map((_, i) => ({ id: 'F' + i, latex: '0' })),
+        ],
+        {
+          split: (source) =>
+            source in defs ? { head: source, body: '' } : undefined,
+          recognize: ({ id }) =>
+            id in defs
+              ? {
+                  role: defs[id].params === undefined ? 'value' : 'function',
+                  head: { name: id, params: defs[id].params ?? [] },
+                  bodyJson: defs[id].body,
+                }
+              : undefined,
+          normalize: (raw) => raw,
+          lowerBody: (raw, { id }) =>
+            id in defs ? raw : formulas[Number(id.slice(1))],
+          fieldAxes: new Set(['t']),
+        },
+        undefined,
+        previous === undefined ? undefined : { previous }
+      );
+    /** The types of the valid calls, then those of the refused calls. */
+    const entriesOf = (
+      revision: ReturnType<typeof imports.prepare>,
+      name = 's'
+    ) => {
+      const row = revision.definitions.find((d) => d.name === name)!;
+      return [row.callSiteTypes, row.refusedCallSiteTypes];
+    };
+    const entries = (
+      defs: Record<string, Row>,
+      formulas: Json[] = [],
+      name = 's'
+    ) => {
+      const revision = prepareRows(defs, formulas);
+      const result = entriesOf(revision, name);
+      revision.dispose();
+      return result;
+    };
+
+    test('give the type of a refused literal in a formula row', () => {
+      expect(entries({ s: s(NUMBER) }, [pointCall])).toEqual([
+        [undefined],
+        ['tuple<real, real>'],
+      ]);
+      expect(entries({ s: s(POINT) }, [['s', 3]])).toEqual([
+        [undefined],
+        ['real'],
+      ]);
+      // A refused call inside another expression, and beside a valid call.
+      expect(
+        entries({ s: s(NUMBER) }, [
+          ['Add', pointCall, 1],
+          ['s', 3],
+        ])
+      ).toEqual([['real'], ['tuple<real, real>']]);
+    });
+
+    test('are apart from the types of the valid calls', () => {
+      const x = { x: NUMBER };
+      const A: Row = { body: pointCall };
+      expect(
+        entries({
+          s: s(POINT),
+          A,
+          g: { params: ['x'], body: ['s', 'x'], formalTypes: x },
+        })
+      ).toEqual([['tuple<real, real>'], ['number']]);
+      // The other calls of a row with a refused call are in neither field.
+      const r: Row = { params: ['p'], body: 'p' };
+      const both: Row = {
+        params: ['x'],
+        body: ['List', ['s', 'x'], ['r', 'x']],
+        formalTypes: x,
+      };
+      const B: Row = { body: ['r', ['Tuple', 1, 2]] };
+      expect(entries({ s: s(POINT), r, B, both }, [], 'r')).toEqual([
+        ['tuple<real, real>'],
+        [undefined],
+      ]);
+      expect(entries({ s: s(POINT), r, B, both })).toEqual([
+        [undefined],
+        ['number'],
+      ]);
+    });
+
+    test('do not change when the function is read as a value', () => {
+      const asValue: Json = ['List', 's'];
+      expect(entries({ s: s(NUMBER) }, [['s', 3], pointCall, asValue])).toEqual(
+        [[undefined], ['tuple<real, real>']]
+      );
+      // In the row of the refused call: the valid calls keep their types.
+      expect(
+        entries({ s: s(NUMBER) }, [
+          ['s', 3],
+          ['List', pointCall, asValue],
+        ])
+      ).toEqual([['real'], ['tuple<real, real>']]);
+    });
+
+    test('are types of valid calls when the call boxes without an error', () => {
+      const C: Row = { body: ['Tuple', 1, 2] };
+      expect(entries({ s: s(NUMBER), C }, [['s', 'C']])).toEqual([
+        ['tuple<real, real>'],
+        [undefined],
+      ]);
+    });
+
+    test('give the types of the other arguments of the call', () => {
+      const k: Row = {
+        params: ['a', 'b'],
+        body: ['Multiply', 'a', 'b'],
+        formalTypes: { a: NUMBER, b: NUMBER },
+      };
+      expect(entries({ k }, [['k', 2, ['Tuple', 1, 2]]], 'k')).toEqual([
+        [undefined, undefined],
+        ['real', 'tuple<real, real>'],
+      ]);
+    });
+
+    test('give the type of a point with more coordinates than stated', () => {
+      const f: Row = {
+        params: ['p', 'q'],
+        body: ['Multiply', ['At', 'p', 1], 'q'],
+        formalTypes: { p: 'tuple<real, real>' },
+      };
+      expect(entries({ f }, [['f', ['Tuple', 1, 2, 3], 4]], 'f')).toEqual([
+        [undefined, undefined],
+        ['tuple<real, real, real>', 'real'],
+      ]);
+    });
+
+    test('give the type of a refused literal in a definition row', () => {
+      for (const row of [
+        { body: pointCall },
+        { params: ['x'], body: ['Add', 'x', pointCall] },
+        // A field: the row reads the axis `t`.
+        { body: ['List', 't', pointCall] },
+      ] as Row[]) {
+        const revision = prepareRows({ s: s(NUMBER), A: row });
+        // The row is still an error.
+        expect([...revision.rowErrors.keys()]).toEqual(['A']);
+        expect(entriesOf(revision)).toEqual([
+          [undefined],
+          ['tuple<real, real>'],
+        ]);
+        // A revision that reuses the row gives the same entry.
+        const next = prepareRows({ s: s(NUMBER), A: row }, [], revision);
+        expect([...next.rowErrors.keys()]).toEqual(['A']);
+        expect(entriesOf(next)).toEqual([[undefined], ['tuple<real, real>']]);
+        expect(next.scope.bindings.get('A')).toBe(
+          revision.scope.bindings.get('A')
+        );
+        next.dispose();
+        revision.dispose();
+      }
+    });
+
+    test('leave a refused argument that reads a field axis open', () => {
+      const defs = { s: s(NUMBER), A: { body: ['s', ['Tuple', 't', 1]] } };
+      expect(entries(defs as Record<string, Row>)).toEqual([
+        [undefined],
+        [undefined],
+      ]);
+      expect(entries({ s: s(NUMBER) }, [['s', ['Tuple', 't', 1]]])).toEqual([
+        [undefined],
+        [undefined],
+      ]);
+    });
+
+    test('give nothing from a row with another error', () => {
+      for (const other of [
+        ['Sin', ['Tuple', 1, 2]],
+        ['s', 1, 2],
+        ['Error', "'written'"],
+        // An error that the source of the row holds is not a refusal.
+        [
+          's',
+          [
+            'Error',
+            ['ErrorCode', "'incompatible-type'", "'number'", "'string'"],
+            3,
+          ],
+        ],
+      ] as Json[]) {
+        const body: Json = ['List', pointCall, other];
+        expect(entries({ s: s(NUMBER) }, [body])).toEqual([
+          [undefined],
+          [undefined],
+        ]);
+        expect(entries({ s: s(NUMBER), A: { body } })).toEqual([
+          [undefined],
+          [undefined],
+        ]);
+      }
+    });
+
+    test('are undefined for a function called with a refused call', () => {
+      // The call of `g` is in a row that is an error, and `g` refuses nothing.
+      expect(
+        entries(
+          { s: s(NUMBER), g },
+          [
+            ['g', pointCall],
+            ['g', 2],
+          ],
+          'g'
+        )
+      ).toEqual([['real'], [undefined]]);
+      // `g(s(C))` boxes without an error, with an argument of type `error`.
+      expect(
+        entries(
+          { s: s(NUMBER), g, C: { body: ['Tuple', 1, 2] } },
+          [
+            ['g', ['s', 'C']],
+            ['g', 2],
+          ],
+          'g'
+        )
+      ).toEqual([[undefined], [undefined]]);
+    });
+  });
+
   test('are undefined for an argument of a transparent alias type', () => {
     // The registries are read-only while a Document is live: the profile of
     // an engine of its own declares the alias, in the profile scope that the

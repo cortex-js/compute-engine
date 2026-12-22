@@ -1,3 +1,4 @@
+import { programName, writtenName } from '../common/program-names.js';
 import {
   needsAtCall,
   selectorBody,
@@ -251,6 +252,22 @@ export function serializeEpsil(
         : name
     )}`;
   };
+
+  /**
+   * The text of the name of a symbol or of a call. A name of the library is
+   * qualified where its MathJSON name reads back as a definition of the program
+   * (`programName()`), which the expression binds or `options.isBound` reports.
+   */
+  const nameText = (name: string): string => {
+    const written = libraryName(name);
+    return written === name &&
+      /^[A-Z]./.test(name) &&
+      (namesOf().written.has(programName(name)) ||
+        options?.isBound?.(programName(name)) === true)
+      ? qualifiedName(name)
+      : escapeSymbol(written);
+  };
+
   // `["Module", name, g]`, with a symbol `g`: `g::name`, the member of a
   // namespace (`import "./g.epsil" as g`). `null` for another node.
   const memberName = (node: MathJsonExpression | null): string | null => {
@@ -387,9 +404,7 @@ export function serializeEpsil(
       // written `NaN`.
       if (symName === 'Indeterminate') body = fmt.text('NaN');
       else if (symName !== null)
-        body = fmt.text(
-          escapeSymbol(isPairKey ? symName : libraryName(symName))
-        );
+        body = fmt.text(isPairKey ? escapeSymbol(symName) : nameText(symName));
     }
     if (
       !body &&
@@ -2198,7 +2213,7 @@ export function serializeEpsil(
     // are asked for.
     if (h === 'Set')
       return fmt.line(
-        libraryName('Set'),
+        nameText('Set'),
         fmt.fencedList(
           '(',
           fmt.separator(','),
@@ -2894,7 +2909,7 @@ export function serializeEpsil(
     if (h) {
       // It's a function application with a named function
       return fmt.line(
-        escapeSymbol(libraryName(h)),
+        nameText(h),
         fmt.fencedList(
           '(',
           fmt.separator(','),
@@ -2906,7 +2921,7 @@ export function serializeEpsil(
 
     // A function application with a function expression.
     return fmt.line(
-      libraryName('Apply') + '(',
+      nameText('Apply') + '(',
       serializeExpression(h),
       fmt.separator(','),
       fmt.fencedList(
@@ -4069,6 +4084,7 @@ export function escapeProtocolName(s: string): string {
 }
 
 export function escapeSymbol(s: string): string {
+  s = writtenName(s);
   // A HARD-reserved word (a literal or a head/word operator the grammar claims)
   // has no plain spelling — emit the verbatim form so it re-parses as a symbol.
   // Merely *reserved* words are ordinary identifiers and are emitted as-is.

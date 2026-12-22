@@ -17,6 +17,7 @@
 // A statement with no hook fires (a pure computation) cannot be paused —
 // only terminated, or bounded with `statementTimeLimit`.
 
+import { writtenName } from '../../src/common/program-names.js';
 import {
   parentPort,
   workerData,
@@ -195,8 +196,10 @@ function collectBindings(
       : engine.context.lexicalScope;
   while (scope !== null && scope !== undefined && scope !== systemScope) {
     if (kind === 'locals' && scope === baselineScope) break;
-    for (const [name, def] of scope.bindings)
+    for (const [engineName, def] of scope.bindings) {
+      const name = writtenName(engineName);
       if (!seen.has(name)) seen.set(name, def);
+    }
     scope = scope.parent;
   }
   return [...seen].sort(([a], [b]) => a.localeCompare(b));
@@ -230,9 +233,10 @@ function signatureDisplay(
   if (lambda.parameters.length === 0) return fallback;
 
   const scope = lambda.body.localScope;
-  const params = lambda.parameters.map(({ name, type }) => {
+  const params = lambda.parameters.map(({ name: engineName, type }) => {
+    const name = writtenName(engineName);
     if (type !== undefined) return `${name}: ${typeToString(type)}`;
-    const binding = scope?.bindings.get(name);
+    const binding = scope?.bindings.get(engineName);
     const bt =
       binding !== undefined && 'value' in binding
         ? binding.value.type

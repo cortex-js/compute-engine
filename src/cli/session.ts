@@ -1,3 +1,4 @@
+import { isUnownedLibraryFunction } from '../epsil/resolve-library-names.js';
 import { performance } from 'node:perf_hooks';
 
 import {
@@ -205,7 +206,7 @@ export function makeEpsilSession(
       try {
         return parseEpsil(source, url, {
           parseLatex,
-          isLibraryFunction: (name) => engine._isLibraryFunction(name),
+          isLibraryFunction: (name) => isUnownedLibraryFunction(engine, name),
         })[1];
       } catch {
         return [];

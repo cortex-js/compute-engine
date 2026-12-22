@@ -1,3 +1,4 @@
+import { writtenName } from '../../common/program-names.js';
 import {
   TEXT_SPECIAL_CHARACTERS,
   escapeText,
@@ -1409,6 +1410,7 @@ function serializeSymbol(
   style: 'operator' | 'italic' | 'upright' | 'none' | 'auto' = 'auto'
 ): string | null {
   if (s === null) return null;
+  s = writtenName(s);
 
   // If the symbol contains emojis, skip the wrapping
   if (EMOJIS.test(s)) return s;

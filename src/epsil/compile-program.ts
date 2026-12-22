@@ -3,6 +3,7 @@
  * Each invocation owns its locals. The host supplies real inputs and
  * links the numerical, console and symbolic services the source needs.
  */
+import { writtenText } from '../common/program-names.js';
 import { ComputeEngine } from '../compute-engine.js';
 import {
   isFunction,
@@ -37,7 +38,10 @@ import {
   twoStageRunner,
 } from '../compute-engine/compilation/javascript-runtime.js';
 import { parseEpsil } from './parse-epsil.js';
-import { resolveLibraryNames } from './resolve-library-names.js';
+import {
+  isUnownedLibraryFunction,
+  resolveLibraryNames,
+} from './resolve-library-names.js';
 import { staticDiagnostics, type EffectSummary } from './static-diagnostics.js';
 import { FatalParsingError } from './diagnostics.js';
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
@@ -156,6 +160,16 @@ export function compileEpsil(
 ): Compilation;
 export function compileEpsil(
   source: string,
+  options?: ProgramOptions
+): Compilation<unknown> {
+  const result = compileProgram(source, options);
+  return result.kind === 'compiled'
+    ? result
+    : { ...result, message: writtenText(result.message) };
+}
+
+function compileProgram(
+  source: string,
   {
     inputs = {},
     checkpoints = false,
@@ -257,10 +271,10 @@ function compileUnit(
   let temporary: string | undefined;
   try {
     const [parsed, diagnostics] = parseEpsil(source, undefined, {
-      isLibraryFunction: (name) => ce._isLibraryFunction(name),
+      isLibraryFunction: (name) => isUnownedLibraryFunction(ce, name),
       typeNames: [...ce._typeResolver.names, ...(cell?.types ?? [])],
     });
-    const sites = programTreeSites(ce, parsed, source);
+    const sites = programTreeSites(ce, parsed, source, true);
     let ast = resolveLibraryNames(parsed, source, ce);
     let reserved = new Set(sites.bindings.map((b) => b.name));
     if (cell && !diagnostics.some((d) => d.severity === 'error')) {

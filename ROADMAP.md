@@ -373,6 +373,56 @@ The post-mortem counts 2,711 lines of Tycho that wait for this work.
   re-derivation, and the remaining items of the handoff's part 2 that the spec
   unblocks.
 
+### CE-4022. Operators and library functions for the types of an Epsil program
+
+**Status:** waits for user (design); design, L. Recorded by the user 2026-12-21.
+**Witness:** corpus; `test/epsil/applications/automatic-differentiation.epsil`,
+which defines the arithmetic operators for its dual numbers.
+
+A program gives an operator, or a library function, a meaning for its own types
+without a change to its meaning for any other value. It replaces the definition
+of a function named `Add`, which does not change `+` (`docs/SCOPING-MODEL.md`,
+"A program and the names of the library"). A sketch of
+the syntax, not decided:
+
+```epsil
+type Point = tuple<x: real, y: real>
+
+operator +(a: Point, b: Point) -> Point {
+  Point(a.x + b.x, a.y + b.y)
+}
+
+operator *(k: real, p: Point) -> Point {
+  Point(k * p.x, k * p.y)
+}
+```
+
+```epsil
+overload sin(x: Dual) -> Dual {
+  Dual(sin(x.value), cos(x.value) * x.derivative)
+}
+```
+
+The design must settle:
+
+- That each definition names at least one type of the program among its
+  parameters, so that `1 + 2` and `sin(x)` cannot change.
+- Which operators can be defined, and whether one gives another (`-` from `+`
+  and the negation, `p * k` from `k * p`).
+- Whether the library functions that use an operator reach the definition:
+  `sum(points)`, `mean(points)`, `reduce`, and an operation on a list of points.
+- An operand whose type is not known yet (`p + x`), and what `D`, `simplify`
+  and `solve` do with such a call.
+- Scope: how a module exports an operator with its type, and two modules that
+  define the same one.
+- The relation to `protocol`, to several clauses of a function (CE-3962), and to
+  the arithmetic of value kinds in the JavaScript API
+  (`docs/plans/2026-10-26-value-kinds.md`), which already gives a kind its own
+  rules without a change to `Add`.
+- `operator` and `overload` as new keywords: one or two, and the programs that
+  use these words as names.
+- Compiled code: what compiles and what declines.
+
 ## Symbolic computation
 
 ### CE-168. Wester problems with no CE API: periodic decimals, real QE, matrix functions, tests

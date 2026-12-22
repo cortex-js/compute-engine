@@ -1,3 +1,4 @@
+import { writtenName, writtenValue } from '../common/program-names.js';
 import { clauseRedefinitionMessage } from '../compute-engine/declaration-origin.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import { isValidSymbol } from '../math-json/symbols.js';
@@ -1328,6 +1329,25 @@ export type EffectSummary = {
   declared: boolean;
 };
 
+/** The options of {@link staticDiagnostics}. */
+type StaticDiagnosticsOptions = {
+  effects?: EffectSummary[];
+  declarationTypes?: Map<number, Type>;
+  /** Inspect the valid program in canonical order before its temporary
+   * bindings and type declarations are rolled back. */
+  onProgram?: ProgramInspector;
+  /** Called with the scope of the pass when the pass ends without an
+   * error: it holds the top-level definitions of the program, with their
+   * types and no values. The interface of an Epsil file module in an
+   * editor (`createEpsilModuleChecker()`). */
+  onScope?: (scope: EngineScope) => void;
+  /** With `onScope`: the types and the protocols that the program
+   * declares, and those that it imports, stay visible in the scope of the
+   * pass, and in no other scope (`keepScopeRecords()`,
+   * `import-views.ts`). */
+  keepRecords?: boolean;
+};
+
 type ProgramInspector = (
   program: ReturnType<ComputeEngine['box']>,
   order: readonly number[]
@@ -1338,23 +1358,22 @@ export function staticDiagnostics(
   ast: MathJsonExpression,
   source: string,
   into: ParsingDiagnostic[] = [],
-  options?: {
-    effects?: EffectSummary[];
-    declarationTypes?: Map<number, Type>;
-    /** Inspect the valid program in canonical order before its temporary
-     * bindings and type declarations are rolled back. */
-    onProgram?: ProgramInspector;
-    /** Called with the scope of the pass when the pass ends without an
-     * error: it holds the top-level definitions of the program, with their
-     * types and no values. The interface of an Epsil file module in an
-     * editor (`createEpsilModuleChecker()`). */
-    onScope?: (scope: EngineScope) => void;
-    /** With `onScope`: the types and the protocols that the program
-     * declares, and those that it imports, stay visible in the scope of the
-     * pass, and in no other scope (`keepScopeRecords()`,
-     * `import-views.ts`). */
-    keepRecords?: boolean;
-  }
+  options?: StaticDiagnosticsOptions
+): ParsingDiagnostic[] {
+  const first = into.length;
+  const result = collectStaticDiagnostics(ce, ast, source, into, options);
+  // The tree holds engine names (`programName()`), and a message shows the
+  // names of the source.
+  for (let i = first; i < into.length; i++) into[i] = writtenValue(into[i]);
+  return result === into ? into : writtenValue(result);
+}
+
+function collectStaticDiagnostics(
+  ce: ComputeEngine,
+  ast: MathJsonExpression,
+  source: string,
+  into: ParsingDiagnostic[] = [],
+  options?: StaticDiagnosticsOptions
 ): ParsingDiagnostic[] {
   // The frame NAME is load-bearing: the engine's `DeclareType` handler treats
   // 'epsil:static-check' as a top-level surrogate (statements boxed directly
@@ -3500,7 +3519,7 @@ function sameOfVariableDiagnostics(
     if (
       at === undefined ||
       at.occurrence.role !== 'read' ||
-      at.group.name !== name
+      at.group.name !== writtenName(name)
     )
       return undefined;
     const span = sourceRangeOf(comparison);
@@ -3570,7 +3589,7 @@ function sameOfVariableDiagnostics(
           module === null && start !== undefined
             ? occurrenceAt(bindings, start)?.group
             : undefined;
-        if (!group || group.kind === 'free' || group.name !== op) {
+        if (!group || group.kind === 'free' || group.name !== writtenName(op)) {
           library = canonicalLibraryName(op) ?? op;
           if (library === 'Evaluate' || library === 'ReleaseHold') return;
           if (!module && ce.lookupDefinition(library) === undefined)
@@ -4684,7 +4703,7 @@ function declaredGroups(
 ): BindingGroup[] {
   const result: BindingGroup[] = [];
   for (const leaf of declarationLeaves(operand(declaration, 1))) {
-    const group = (byName.get(leaf.name) ?? []).find((g) =>
+    const group = (byName.get(writtenName(leaf.name)) ?? []).find((g) =>
       g.occurrences.some(
         (o) => o.role === 'definition' && o.start === leaf.start
       )

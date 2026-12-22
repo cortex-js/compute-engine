@@ -1,9 +1,10 @@
 # CE-3857 — A written minus in the canonical forms of arithmetic
 
-**Status:** proposed 2026-12-20, waits for the approval of the board. No code
-is changed yet.
-**Issue:** `issues/CE-3857.md`, decision (a) of 2026-12-20 (it includes the
-sum witness of the former CE-3855).
+**Status:** not needed, no code was written. By the decision of CE-3982
+(2026-12-21) a reading in `degC` or `degF` is negated and multiplied in kelvin,
+so `2 * -t` and `-2 * t` have one value and the canonical form can stay the
+same for both.
+**Issue:** CE-3857, closed by the fix of CE-3982.
 **Contract that changes:** the canonical form of `Multiply`, `Divide`,
 `Negate` and `Subtract` for an operand that is not known to be a number
 (`src/compute-engine/boxed-expression/arithmetic-mul-div.ts`,

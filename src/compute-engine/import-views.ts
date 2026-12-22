@@ -4,6 +4,7 @@ import type {
   ImportSource,
   Scope,
 } from './global-types.js';
+import { writtenName } from '../common/program-names.js';
 import { noteScopeDeclaration } from './scope-declaration-count.js';
 import { countDeclaredHolder, uncountRemovedHolder } from './engine-scope.js';
 import { beforeScopeWrite } from './boxed-expression/definition-restore-point.js';
@@ -389,8 +390,24 @@ export function unbindImport(
 }
 
 /** Remove the views of the type and of the protocol `name` of `scope`, and
- * the reach of its member. Returns whether one was removed. */
+ * the reach of its member. Returns whether one was removed. An import of a
+ * name of a library operator has two views, one under the name that type text
+ * reads and one under the name of the program's own definitions
+ * (`programName()`): the first goes with the second. */
 function unbindRecordViews(
+  ce: IComputeEngine,
+  scope: Scope,
+  name: string
+): boolean {
+  const written = writtenName(name);
+  if (written !== name) {
+    const removed = unbindRecordViews(ce, scope, written);
+    return unbindRecordViewsOf(ce, scope, name) || removed;
+  }
+  return unbindRecordViewsOf(ce, scope, name);
+}
+
+function unbindRecordViewsOf(
   ce: IComputeEngine,
   scope: Scope,
   name: string

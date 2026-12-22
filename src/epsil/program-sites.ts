@@ -5,6 +5,7 @@ import {
   visibleNames,
 } from '../compute-engine/scoped-registry.js';
 import type { MathJsonExpression } from '../math-json/types.js';
+import { programName } from '../common/program-names.js';
 import { typeToString } from '../common/type/serialize.js';
 import { operand, operands, operator, symbol } from '../math-json/utils.js';
 import { FatalParsingError } from './diagnostics.js';
@@ -18,6 +19,8 @@ import { parseEpsil } from './parse-epsil.js';
 import {
   binderSitesOf,
   definedOutsideProgram,
+  isUnownedLibraryFunction,
+  programOwnership,
 } from './resolve-library-names.js';
 
 //
@@ -338,7 +341,7 @@ export function epsilProgramSites(
       sumVariants: sumVariantNames(ce),
       typeParameters: (name) => declaredTypeParameters(ce, name),
       deadline: ce._deadlineFrame,
-      isLibraryFunction: (name) => ce._isLibraryFunction(name),
+      isLibraryFunction: (name) => isUnownedLibraryFunction(ce, name),
     });
   } catch (e) {
     if (e instanceof FatalParsingError && !isTimeoutCancellation(e))
@@ -354,11 +357,17 @@ export function epsilProgramSites(
  * `source` (before `resolveLibraryNames()`, which changes the tree), as
  * {@link epsilProgramSites} gives them. `executeEpsil()` reads its own parse
  * with it, so the source is parsed once.
+ *
+ * With `engineNames`, a binding that the program makes under the name of a
+ * library operator has its name in the engine (`programName()`), which is its
+ * name in the tree that `resolveLibraryNames()` gives. The compiler pairs the
+ * sites with that tree.
  */
 export function programTreeSites(
   ce: ComputeEngine,
   ast: MathJsonExpression,
-  source: string
+  source: string,
+  engineNames = false
 ): EpsilProgramSites {
   const result: EpsilProgramSites = {
     bindings: [],
@@ -402,6 +411,7 @@ export function programTreeSites(
   }
   const facts = treeFacts(ast, source);
 
+  const owns = programOwnership(ce, ast, groups);
   // The binding of a name that the program does not bind, for one site.
   const outside = new Map<string, number>();
   const system = ce.contextStack[0]?.lexicalScope;
@@ -410,19 +420,25 @@ export function programTreeSites(
     start: number,
     write: boolean
   ): number => {
-    const definition = ce.lookupDefinition(name);
+    const own = owns({ name, kind: 'free', topLevel: true });
+    const engineName = own ? programName(name) : name;
+    const definition = ce.lookupDefinition(engineName);
     let binding: EpsilSiteBinding;
     if (definition !== undefined) {
       let depth = 0;
       let scope: typeof system | null = ce.context.lexicalScope;
-      while (scope && scope.bindings.get(name) !== definition) {
+      while (scope && scope.bindings.get(engineName) !== definition) {
         scope = scope.parent;
         depth += 1;
       }
       binding =
         scope === system || !scope
           ? { name, kind: 'library' }
-          : { name, kind: 'external', scopeDepth: depth };
+          : {
+              name: engineNames ? engineName : name,
+              kind: 'external',
+              scopeDepth: depth,
+            };
     } else {
       const library = libraryName(name, start, write);
       binding =
@@ -457,7 +473,8 @@ export function programTreeSites(
       binding =
         inside.get(group) ??
         result.bindings.push({
-          name: group.name,
+          name:
+            engineNames && owns(group) ? programName(group.name) : group.name,
           kind: group.topLevel === true ? 'program' : 'local',
           form: group.kind,
         }) - 1;

@@ -91,10 +91,10 @@ For conversion, `K` can describe a reading or a difference. Use
 `deltaK` to keep a difference explicit. Converting it directly to
 `degC` or `degF` gives an error.
 
-A reading in `degC` or `degF` is read in kelvin when it is multiplied or
-divided by another quantity, when it divides a number, and when it is
-raised to a power. A formula with an absolute temperature gives the same
-value for a reading on any scale.
+A reading in `degC` or `degF` is read in kelvin when it is multiplied,
+divided, negated or raised to a power, also by a plain number. Its absolute
+value is in kelvin too. A formula with a temperature gives the same value for
+a reading on any scale.
 
 ```epsil
 2 J/K * 100 degC
@@ -106,43 +106,44 @@ N(1 - (20 degC) / (300 degC))
 // ➔ 0.488528308470731920091
 ```
 
+```epsil
+[1/2 * 20 degC + 1/2 * 30 degC, 1/2 * 68 degF + 1/2 * 86 degF]
+// ➔ [5963/20 K, 5963/20 K]
+```
+
+Convert the result to read it on another scale. To scale the number of
+degrees, use `quantityMagnitude()`.
+
+```epsil
+let t = 100 degC
+[2 * t |> degC, quantity(2 * quantityMagnitude(t), degC)]
+// ➔ [473.15 degC, 200 degC]
+```
+
 The literal `-5 degC` is a reading below zero. A reading with a minus sign
-in front of it is the negated temperature. Its value is the negation,
-`Negate(5 degC)`, so a variable that holds it is the negated temperature
-too.
+in front of it is the negated temperature, in kelvin.
 
 ```epsil
 let t = 5 degC
-let u = -t
-[(-5 degC) * 2 J/K, -t * 2 J/K, u * 2 J/K]
-// ➔ [5363/10 J, -5563/10 J, -5563/10 J]
+[(-5 degC) * 2 J/K, -t, -t * 2 J/K]
+// ➔ [5363/10 J, -5563/20 K, -5563/10 J]
 ```
 
-A reading multiplied or divided by a plain number keeps its scale: the
-number of degrees is scaled. A quantity with a dimensionless unit, such as
-`percent` or `rad`, is a plain number here. Convert the reading to `K` first
-to scale the absolute temperature.
+No temperature is below 0 K, so in a sum a negative number of kelvins is a
+subtracted temperature: with `u = -t`, `20 degC + u` is the difference
+`20 degC - t`. A weighted sum with a negative weight is a difference too. To
+extrapolate from two readings, write `t1 + w * (t2 - t1)`, which is a reading
+for every `w`.
 
 ```epsil
-2 * 100 degC
-// ➔ 200 degC
+let t1 = 20 degC
+let t2 = 30 degC
+t1 + 1.5 * (t2 - t1)
+// ➔ 35 degC
 ```
 
-```epsil
-100 degC * 50 percent
-// ➔ 50 degC
-```
-
-```epsil
-2 * unitConvert(100 degC, K)
-// ➔ 746.3 K
-```
-
-Attach `degC` to a number with `quantity(x, degC)`, or with `x * 1 degC`
-in a statement of its own. In one product with another quantity, the plain
-number is a factor of the product in kelvin: `x * 1 degC * 2 J/K` is
-`x * 274.15 K * 2 J/K`. The number of degrees of a reading is
-`quantityMagnitude(t)`; the quotient `t / 1 degC` is a ratio of two
+Attach `degC` to a number with `quantity(x, degC)`. The product `x * 1 degC`
+is `x * 274.15 K`, and the quotient `t / 1 degC` is a ratio of two
 temperatures in kelvin.
 
 In a compound unit, `degC` and `degF` mean the size of a degree:

@@ -1,3 +1,4 @@
+import { writtenText, writtenValue } from '../common/program-names.js';
 import { readFile } from 'node:fs/promises';
 import { timingSafeEqual } from 'node:crypto';
 import {
@@ -1025,13 +1026,13 @@ class McpServer {
         ...(result.mode === undefined ? {} : { mode: result.mode }),
         ...(result.freeSymbolTypes === undefined
           ? {}
-          : { freeSymbolTypes: result.freeSymbolTypes }),
+          : { freeSymbolTypes: writtenValue(result.freeSymbolTypes) }),
         ...(result.success
           ? {}
-          : { error: result.error ?? 'Compilation failed' }),
+          : { error: writtenText(result.error ?? 'Compilation failed') }),
         ...(result.diagnostic === undefined
           ? {}
-          : { diagnostic: result.diagnostic }),
+          : { diagnostic: writtenValue(result.diagnostic) }),
         ...(result.unsupported && result.unsupported.length > 0
           ? { unsupported: result.unsupported }
           : {}),

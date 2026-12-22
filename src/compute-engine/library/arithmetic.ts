@@ -470,7 +470,7 @@ const REAL_INFINITY_OR_NAN_TYPE = parseType('real | infinity | nan');
  * (same value, same convention: a dedicated per-file constant).
  */
 const MAX_EXACT_FACTORIAL_DIGITS = 1_000_000;
-import { isQuantity } from './quantity-arithmetic.js';
+import { isQuantity, readingInKelvin } from './quantity-arithmetic.js';
 import {
   holdsKindValue,
   residueResultType,
@@ -19875,21 +19875,17 @@ function evaluateAbs(
     return ce.function('Norm', [arg]).evaluate({ numericApproximation });
   // A quantity: the absolute value of its magnitude, with its unit
   // (`Abs(-2 m)` is `2 m`). A magnitude whose absolute value is not known
-  // (a symbol) leaves the call unevaluated. The negation of a temperature
-  // reading stays `Negate(5 degC)` (the `negate` hook of `Quantity`): its
-  // absolute value is the one of the reading.
-  if (
-    isFunction(arg, 'Negate') &&
-    isLibraryOperator(arg) &&
-    isQuantity(arg.op1)
-  )
-    return ce.function('Abs', [arg.op1]).evaluate({ numericApproximation });
+  // (a symbol) leaves the call unevaluated. A temperature in `degC` or `degF`
+  // is not negative on the scale that starts at absolute zero: `Abs(t)` and
+  // `Abs(-t)` are the same temperature for `t` below 0 °C.
   if (isQuantity(arg)) {
+    const q = readingInKelvin(ce, arg);
+    if (q === undefined) return undefined;
     const magnitude = ce
-      .function('Abs', [arg.op1])
+      .function('Abs', [q.op1])
       .evaluate({ numericApproximation });
     if (isFunction(magnitude, 'Abs')) return undefined;
-    return ce._fn('Quantity', [magnitude, arg.op2]);
+    return ce._fn('Quantity', [magnitude, q.op2]);
   }
   if (isNumber(arg)) {
     const num = arg.numericValue;

@@ -1,3 +1,4 @@
+import { writtenValue } from '../common/program-names.js';
 import type { ComputeEngine } from '../compute-engine.js';
 import type { Scope } from '../compute-engine/global-types.js';
 import type { Type } from '../common/type/types.js';
@@ -10,7 +11,10 @@ import { visibleNames } from '../compute-engine/scoped-registry.js';
 import { parseEpsil } from './parse-epsil.js';
 import { islandParser } from './latex-islands.js';
 import { canonicalLibraryName } from './library-names.js';
-import { resolveLibraryNames } from './resolve-library-names.js';
+import {
+  isUnownedLibraryFunction,
+  resolveLibraryNames,
+} from './resolve-library-names.js';
 import { staticDiagnostics } from './static-diagnostics.js';
 import { checkableStatements } from './checkable-statements.js';
 
@@ -46,7 +50,7 @@ export function checkEpsil(
   source: string,
   options?: ExecuteEpsilOptions
 ): CheckEpsilResult {
-  return { diagnostics: checkProgram(ce, source, options) };
+  return { diagnostics: writtenValue(checkProgram(ce, source, options)) };
 }
 
 /**
@@ -114,9 +118,14 @@ function checkProgram(
       sumVariants: sumVariantNames(ce),
       typeParameters: (name) => declaredTypeParameters(ce, name),
       deadline: ce._deadlineFrame,
-      isLibraryFunction: (name) => ce._isLibraryFunction(name),
+      isLibraryFunction: (name) => isUnownedLibraryFunction(ce, name),
     });
-    ast = resolveLibraryNames(parsed, source, ce);
+    ast = resolveLibraryNames(
+      parsed,
+      source,
+      ce,
+      options?.resolveImport ?? ce.importResolver
+    );
     diagnostics.push(...parseDiagnostics);
   } catch (e) {
     // A `#error` directive throws while it parses; `executeEpsil` reports it

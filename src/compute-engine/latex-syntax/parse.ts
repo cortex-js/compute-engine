@@ -3312,19 +3312,20 @@ export class _Parser implements Parser {
    * Parse an expression in a tabular format, where rows are separated by `\\`
    * and columns by `&`.
    *
-   * Return rows of sparse columns: an empty cell followed by `&` is
-   * indicated with `Nothing`. An empty cell that ends a row or the
-   * environment is left out, and a row with no cell that holds an
-   * expression (`\\ & \\`) is an empty row.
+   * An empty cell is indicated with `Nothing`, also when it ends its row:
+   * `1 & \\ 3 & 4` has two rows of two cells. The columns after the last one
+   * that holds an expression in some row are left out, so a `&` that ends
+   * every row (`1 & 2 & \\ 3 & 4 &`) adds no column. A row with no `&` and
+   * no expression (`\\ \\`) is an empty row.
    */
   parseTabular(): null | MathJsonExpression[][] {
     const result: MathJsonExpression[][] = [];
 
     let row: MathJsonExpression[] = [];
     let expr: MathJsonExpression | null = null;
-    // Whether a cell of the current row holds an expression, and not only
-    // the `Nothing` placeholder of an empty cell.
-    let rowHasCell = false;
+    // The number of columns up to the last one that holds an expression, and
+    // not only the `Nothing` placeholder of an empty cell.
+    let width = 0;
     while (!this.atBoundary) {
       this.skipSpace();
 
@@ -3340,11 +3341,10 @@ export class _Parser implements Parser {
         // Parse but drop optional argument (used to indicate spacing between lines)
         this.parseOptionalGroup();
 
-        if (expr !== null) row.push(expr);
-        result.push(rowHasCell ? row : []);
+        if (expr !== null || row.length > 0) row.push(expr ?? 'Nothing');
+        result.push(row);
         row = [];
         expr = null;
-        rowHasCell = false;
       } else {
         const cell: MathJsonExpression[] = [];
         let peek = this.peek;
@@ -3379,18 +3379,18 @@ export class _Parser implements Parser {
           this.skipSpace();
           peek = this.peek;
         }
-        if (cell.length > 0) rowHasCell = true;
+        if (cell.length > 0) width = Math.max(width, row.length + 1);
         if (cell.length > 1) expr = ['Sequence', ...cell];
-        // An empty cell that ends the environment is left out, as an empty
-        // cell that ends a row is.
-        else expr = cell[0] ?? (this.atBoundary ? null : 'Nothing');
+        else expr = cell[0] ?? null;
       }
     }
     // Capture any leftover columns or row
-    if (expr !== null) row.push(expr);
-    if (row.length > 0) result.push(rowHasCell ? row : []);
+    if (expr !== null || row.length > 0) {
+      row.push(expr ?? 'Nothing');
+      result.push(row);
+    }
 
-    return result;
+    return result.map((row) => row.slice(0, width));
   }
 
   /** Match a string used as a LaTeX symbol, for example an environment

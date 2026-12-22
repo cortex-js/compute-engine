@@ -90,11 +90,7 @@ describe('parse', () => {
           ],
         },
         {
-          fn: [
-            'Apply',
-            { fn: ['Module', { sym: 'Floor' }] },
-            { num: '2.5' },
-          ],
+          fn: ['Apply', { fn: ['Module', { sym: 'Floor' }] }, { num: '2.5' }],
         },
       ],
     });
@@ -155,8 +151,8 @@ describe('static errors', () => {
     // A name of the program is not a library name.
     expect(run('let mine = 1\nstd::mine')[1]).toEqual(['not-a-library-name']);
     // `epsil check` reports it too.
-    const codes = checkEpsil(new ComputeEngine(), 'std::xyz').diagnostics.map((d) =>
-      Array.isArray(d.message) ? d.message[0] : d.message
+    const codes = checkEpsil(new ComputeEngine(), 'std::xyz').diagnostics.map(
+      (d) => (Array.isArray(d.message) ? d.message[0] : d.message)
     );
     expect(codes).toContain('not-a-library-name');
   });
@@ -224,21 +220,27 @@ describe('a function value with a local that shadows the library name', () => {
     const ce = new ComputeEngine();
     const r = executeEpsil(ce, '() => do { let Pi = 3; std::pi + Pi }');
     expect(r.diagnostics).toEqual([]);
-    expect(r.value.json).toEqual([
-      'Function',
-      [
-        'Block',
-        ['Declare', 'Pi', { dict: { value: 3 } }],
-        ['Add', 'Pi', ['Module', 'Pi']],
-      ],
-    ]);
     // Read again as MathJSON, the function gives 3 + π, not 3 + 3.
     const g = ce.box(r.value.json);
     expect(ce.box(['Apply', g]).evaluate().N().re).toBeCloseTo(3 + Math.PI, 12);
-    // Written as Epsil, the library constant is `std::pi`.
+    // Written as Epsil, it does too.
     const text = serializeEpsil(r.value.json);
-    expect(text).toContain('std::pi');
     expect(run(`let f = ${text}\nf()`)).toEqual(['3 + pi', []]);
+  });
+
+  test.each([
+    ['std::pi + Pi + pi', 'let Pi = 3; let pi = 4', '7 + pi'],
+    ['std::max(2, 1) + Max + max', 'let Max = 3; let max = 4', '9'],
+    ['reduce([2, 3], std::Add, 1) + Add', 'let Add = 3', '9'],
+  ])('%s, where the locals take both spellings', (sum, locals, value) => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `() => do { ${locals}; ${sum} }`
+    );
+    expect(r.diagnostics).toEqual([]);
+    const text = serializeEpsil(r.value.json);
+    expect(text).not.toContain('\u02B9');
+    expect(run(`let f = ${text}\nf()`)).toEqual([value, []]);
   });
 });
 
@@ -259,9 +261,10 @@ describe('a qualified call boxes its arguments as the unqualified call does', ()
       '0',
       [],
     ]);
-    expect(
-      run('function Floor(x) { x + 100 }\nstd::floor(Floor(1))')
-    ).toEqual(['101', []]);
+    expect(run('function Floor(x) { x + 100 }\nstd::floor(Floor(1))')).toEqual([
+      '101',
+      [],
+    ]);
   });
 
   test('a parameter of the same name does not take the qualified call', () => {

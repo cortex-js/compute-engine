@@ -124,11 +124,9 @@ function.
 
 A definition in math style with the capitalized name of a library function,
 `Sin(x) := 5` or `Sin(x) = 5`, is the error `assignment-to-library-function`,
-and it defines no function. At the top level it would replace `Sin` for every
-later computation on the engine, LaTeX `\sin(0)` included. Use another name,
-or write `function Sin(x) { 5 }` to replace the function on purpose. A
-lowercase name, `sin(x) := 5`, is a name of the program: it shadows `sin`
-only. `At(xs, k) := 5` is not a definition: it assigns to an element of the
+and it defines no function. Use another name, or write
+`function Sin(x) { 5 }`. A lowercase name, `sin(x) := 5`, is a name of the
+program: it shadows `sin` only. `At(xs, k) := 5` is not a definition: it assigns to an element of the
 list, as `xs[k] := 5` does.
 
 At the top level of a program, a `let` or a `const` of a library constant
@@ -173,19 +171,24 @@ exception: `let mean = mean(xs)` calls the library function. An initializer
 that is a function literal names the variable itself, so
 `let fact = (n) => if n <= 1 { 1 } else { n * fact(n - 1) }` is recursive.
 
-Shadowing a name that an operator builds changes the operator too: `+` is
-`Add`, so a user `Add` is what `+` calls in its scope, and a definition such
-as `function Add(x, y) { x + y }` calls itself without end. How to define an
-operator for a type of your own, and keep it from the rest of the program, is
-in [Defining an operator for your own types](/epsil/operators/#overloading).
-Compiled code
-does not use a shadowed library operator. A call of a user function that
-shadows a library function, such as `function Gamma(x) { x + 100 }`, compiles
-as a call of the user function. These are interpreted instead: a user
-definition of an operator that the language builds by name, such as `+`, `<`,
-`and`, `If` and `Sum`; a multi-clause function; and a function with its own
-`compile` handler, `derivative`, `lazy`, `broadcastable` or declared effects
-(the compiler uses its `compile` handler when it has one).
+**The definitions of the standard library do not change.** A binding with the
+name of a library function hides that function only where the program writes
+the name. An operator (`+`, `[1, 2]`, `if`), a qualified name (`std::Add`),
+LaTeX, and the computations of the library keep the library definition:
+
+```epsil
+function Add(a, b) { a * b }
+[Add(2, 3), 2 + 3, std::Add(2, 3), mean([1, 2, 3])]
+// ➔ [6, 5, 5, 2]
+```
+
+A binding of one program can be read by the next program on the same engine,
+as any other. For the arithmetic of a type of your own, see
+[Operators and types of your own](/epsil/operators/#overloading).
+
+A capitalized name of one letter is the exception. `D` and `N` name library
+functions, and hosts read such names: a top-level `function D(x) { … }`
+replaces the library function for the engine. Use another name.
 
 The markers `Nothing` and `Missing` are the exception:
 they cannot be rebound, and a binding of one of them is an error

@@ -1,4 +1,5 @@
 import type { MathJsonExpression } from '../math-json/types.js';
+import { writtenName, writtenValue } from '../common/program-names.js';
 import { UnitEnvironment } from '../compute-engine/binding-unit.js';
 import { nextProgramBatchId } from '../compute-engine/statement-position.js';
 import {
@@ -74,7 +75,10 @@ import {
 import { parseEpsil } from './parse-epsil.js';
 import { serializeEpsil } from './serialize-epsil.js';
 import { islandParser } from './latex-islands.js';
-import { resolveLibraryNames } from './resolve-library-names.js';
+import {
+  isUnownedLibraryFunction,
+  resolveLibraryNames,
+} from './resolve-library-names.js';
 import { canonicalLibraryName, epsilNameOf } from './library-names.js';
 import { definitionSites } from './definition-sites.js';
 import {
@@ -1118,10 +1122,12 @@ function* executeEpsilRun(
     const result = yield* executeEpsilSteps(ce, source, options, runFrame);
     return {
       ...result,
-      diagnostics: withoutRepeatedStaticErrors(result.diagnostics),
+      diagnostics: writtenValue(
+        withoutRepeatedStaticErrors(result.diagnostics)
+      ),
       values: result.values ?? [],
       functions: result.functions ?? [],
-      statements: result.statements ?? [],
+      statements: writtenValue(result.statements ?? []),
     };
   } finally {
     ce._deadlineFrame = runFrame;
@@ -1170,7 +1176,7 @@ function* executeEpsilSteps(
       deadline: ce._deadlineFrame,
       // A definition `Sin(x) := 5` would replace the library function `Sin`
       // on this engine, so the parse refuses it.
-      isLibraryFunction: (name) => ce._isLibraryFunction(name),
+      isLibraryFunction: (name) => isUnownedLibraryFunction(ce, name),
     });
     // The Epsil spellings of the library (`sin`, `pi`) become the library
     // names (`Sin`, `Pi`) here, before anything reads the tree — the static
@@ -1178,7 +1184,7 @@ function* executeEpsilSteps(
     // raw tree the parser produced is not kept: the diagnostics index the
     // SOURCE, and every node keeps its offsets through the rewrite.
     if (!parseDiagnostics.some((x) => x.severity === 'error'))
-      names = statementNames(programTreeSites(ce, parsed, source));
+      names = statementNames(programTreeSites(ce, parsed, source, true));
     ast = resolveLibraryNames(parsed, source, ce);
     // The source of each statement, for a debugger that follows a later run
     // which calls a function of this one (`EpsilDebugStatement.sourceContent`).
@@ -2114,7 +2120,7 @@ function* executeEpsilSteps(
           ? stringValue(operand(declared, 2))
           : null;
       values.push({
-        name,
+        name: writtenName(name),
         // Under decision D2, a constant that holds a float has a type of
         // floats, not the exact type that the declaration gave it.
         type:
@@ -2135,16 +2141,19 @@ function* executeEpsilSteps(
   const functions: EpsilTopFunction[] = [];
   for (const entry of clauses) {
     if (entry === undefined) continue;
-    const known = functions.find((f) => f.name === entry.name);
+    const name = writtenName(entry.name);
+    const known = functions.find((f) => f.name === name);
     if (known !== undefined) known.clauses.push(entry.clause);
-    else functions.push({ name: entry.name, clauses: [entry.clause] });
+    else functions.push({ name, clauses: [entry.clause] });
   }
 
   return {
     value,
     diagnostics,
     ...(valueRange === undefined ? {} : { valueRange }),
-    ...(valueNotes.length === 0 ? {} : { valueNotes }),
+    ...(valueNotes.length === 0
+      ? {}
+      : { valueNotes: writtenValue(valueNotes) }),
     values,
     functions,
     statements: reports.filter(
@@ -4084,9 +4093,10 @@ function scanConstantShadowingParams(
     for (let p of operands(expr).slice(1)) {
       // A parameter with a default value: `["Optional", param, default]`.
       if (operator(p) === 'Optional') p = operand(p, 1) ?? p;
-      const name =
+      const bound =
         symbol(p) ?? (operator(p) === 'Typed' ? symbol(operand(p, 1)) : null);
-      if (name === null || name.length <= 1) continue;
+      if (bound === null || bound.length <= 1) continue;
+      const name = writtenName(bound);
       if (reported.has(name) || isLiteralParamName(name)) continue;
       const def = ce.lookupDefinition(name);
       const systemScope = ce.contextStack[0]?.lexicalScope;

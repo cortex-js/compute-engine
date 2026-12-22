@@ -450,9 +450,9 @@ An assignment writes a variable that is declared, and never declares one. In `do
 
 ## `assignment-to-library-function`
 
-A definition in math style, `Sin(x) := 5` or `Sin(x) = 5`, has the name of a function of the library. At the top level of a program it would replace that function for every later computation on the engine: a later LaTeX `\sin(0)` would give `5`. The statement is refused there and in a block or a function body too, and it defines no function.
+A definition in math style, `Sin(x) := 5` or `Sin(x) = 5`, has the name of a function of the library. The definitions of the library do not change, so the statement is refused, and it defines no function.
 
-To define a function of your own, give it another name: `mySin(x) := 5`. A name with an initial lowercase letter, `sin(x) := 5`, is a name of the program: it hides the library function `Sin` only where the program writes `sin`. To replace the library function on purpose, write a `function` statement: `function Sin(x) { 5 }`. A math-style definition after that statement in the same block adds to that function: `function Sin(x) { 5 }` then `Sin(0) := 7`. In a block inside it, the definition is accepted too, and defines a local function that hides it.
+To define a function of your own, give it another name: `mySin(x) := 5`. A name with an initial lowercase letter, `sin(x) := 5`, is a name of the program: it hides the library function `Sin` only where the program writes `sin`. A `function` statement can use the name too: after `function Sin(x) { 5 }`, the calls that the program writes `Sin(…)` call that function, and `sin(0)` is still `0`. A math-style definition after that statement in the same block adds to that function: `function Sin(x) { 5 }` then `Sin(0) := 7`. In a block inside it, the definition is accepted too, and defines a local function that hides it.
 
 `At(xs, k) := v` is not a definition: it assigns to the element `k` of the list `xs`, as `xs[k] := v` does.
 

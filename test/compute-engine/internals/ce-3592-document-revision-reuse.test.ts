@@ -94,6 +94,7 @@ function observed(revision: PreparedDocumentRevision) {
         d.body.json,
         d.references,
         d.callSiteTypes,
+        d.refusedCallSiteTypes,
         d.fieldParameters,
         typeOf(d.name),
       ])

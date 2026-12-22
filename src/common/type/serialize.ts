@@ -1,3 +1,4 @@
+import { writtenName } from '../program-names.js';
 import { effectSetToString } from './effects.js';
 import { isComplexInfinityValue, isOptionalField } from './types.js';
 import type {
@@ -509,7 +510,7 @@ function namedElement(el: NamedElement, precedence = 0): string {
   // A label that the lexer reads as a keyword or a value token (`true`,
   // `NaN`) is backticked too: it would not parse back as a name.
   if (el.name)
-    return `${fieldName(el.name)}: ${typeToString(el.type, precedence)}`;
+    return `${fieldName(writtenName(el.name))}: ${typeToString(el.type, precedence)}`;
   return typeToString(el.type, precedence);
 }
 

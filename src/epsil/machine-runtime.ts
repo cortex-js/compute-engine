@@ -710,7 +710,7 @@ export function machineRuntime(
       return apply(x);
     },
     Simplify: concrete,
-    imaginary: Complex.I,
+    imaginary: () => new Complex(0, 1),
     Conjugate: (x: unknown) => project(x, true),
     Re: (x: unknown) => project(x, false),
     Real: (x: unknown) => project(x, false),

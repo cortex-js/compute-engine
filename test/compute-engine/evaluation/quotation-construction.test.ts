@@ -1,3 +1,4 @@
+import { programName } from '../../../src/common/program-names';
 import { CancellationError, ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine/global-types';
 import {
@@ -207,10 +208,10 @@ describe.each(['sync', 'async'])('Quotation construction (%s)', (mode) => {
       await epsil(
         'function Evaluate(x) { x+1 }\nHold(Evaluate(2)+std::evaluate(2+3))'
       )
-    ).toEqual(['Hold', ['Add', ['Evaluate', 2], 5]]);
+    ).toEqual(['Hold', ['Add', [programName('Evaluate'), 2], 5]]);
     expect(
       await epsil('function ReleaseHold(x) { x+1 }\nHold(ReleaseHold(2))')
-    ).toEqual(['Hold', ['ReleaseHold', 2]]);
+    ).toEqual(['Hold', [programName('ReleaseHold'), 2]]);
   });
 
   test('Epsil prepares escapes once for raw and canonical comparison', async () => {

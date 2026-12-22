@@ -38,6 +38,43 @@ function reference(source: string) {
 }
 
 describe('Private structured host execution', () => {
+  test.each(['i', 'StandardGravity', 'EmptySet', '{}'])(
+    'declines a non-scalar host result before printing (%s)',
+    (source) => {
+      expect(compileHostProgram('print(1)\n' + source).kind).toBe('declined');
+    }
+  );
+
+  test.each([
+    'let x=i', 'let x=nothing', 'let x={}', 'let x=print(2)',
+    'let x:real', 'let x=if false {1}', 'function f(n){if n>1 {n}}\nlet x=f(1)',
+    'function f(n){n}\nlet x=f(if false {1})',
+    'function f(n){n}\nlet x=f()',
+  ])('checks publication before entry for %s', (source) => {
+    const unit = compileHostProgram('print(1)\n' + source, { policy: 'prelude' });
+    expect(unit.kind).toBe('declined');
+  });
+
+  test('standalone imaginary values are independent across activations', () => {
+    const unit = compileEpsil('i', { structured: true });
+    if (unit.kind !== 'compiled') throw Error(unit.message);
+    const entry = unit.program.link();
+    const first = entry.run();
+    expect(first).toMatchObject({ re: 0, im: 1 });
+    expect(entry.run()).not.toBe(first);
+  });
+
+  test.each([
+    ['max', {}],
+    ['min\n42', { statements: true }],
+    ['let x=max\n42', { policy: 'prelude' }],
+  ] as const)('declines a bare service before the first print in %s', (body, options) => {
+    expect(compileHostProgram('print(1)\n' + body, options)).toMatchObject({
+      kind: 'declined',
+      message: 'A runtime function cannot escape the activation.',
+    });
+  });
+
   test('statement values and the final assignment result match interpretation', () => {
     const source = 'let total = 1\ntotal = 4';
     const expected: number[] = [];

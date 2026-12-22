@@ -1,3 +1,4 @@
+import { writtenName } from '../common/program-names.js';
 import type { DeclarationOrigin } from '../common/type/types.js';
 
 /**
@@ -114,7 +115,7 @@ export function clauseRedefinitionMessage(
     firstRange === undefined
       ? ' earlier'
       : ` at characters ${firstRange[0]}-${firstRange[1]}`;
-  return `A clause of \`${name}\` with this parameter list is already defined${site} in this program, and this one would silently replace it. Give the clauses different parameter lists to dispatch between them, or edit the existing clause in place; to redefine it interactively, re-run it as a separate program.`;
+  return `A clause of \`${writtenName(name)}\` with this parameter list is already defined${site} in this program, and this one would silently replace it. Give the clauses different parameter lists to dispatch between them, or edit the existing clause in place; to redefine it interactively, re-run it as a separate program.`;
 }
 
 /**

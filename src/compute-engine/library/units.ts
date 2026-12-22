@@ -1,6 +1,4 @@
 import { isForcedOperand } from '../boxed-expression/operand-evaluation.js';
-import { isOffsetReadingJson } from '../../math-json/utils.js';
-import { isLibraryOperator } from '../library-shadowing.js';
 import { INTERVAL_ALIASES } from '../numerics/unit-aliases.js';
 import type {
   SymbolDefinitions,
@@ -780,30 +778,6 @@ function convertQuantity(
   targetUnitExpr: Expression | undefined,
   numericApproximation: boolean | undefined
 ): Expression | undefined {
-  // The negation of a temperature reading on a scale with an offset,
-  // `Negate(5 degC)` (the `negate` hook of `Quantity`), is the negated
-  // temperature in kelvin, `-278.15 K`, converted to the target.
-  if (
-    isFunction(quantity, 'Negate') &&
-    isLibraryOperator(quantity) &&
-    isOffsetReadingJson(quantity.op1.json)
-  ) {
-    const kelvin = convertQuantity(
-      ce,
-      quantity.op1,
-      ce.symbol('K', { autoDeclare: false }),
-      numericApproximation
-    );
-    if (!isFunction(kelvin, 'Quantity')) return undefined;
-    const magnitude = kelvin.op1.neg().evaluate({ numericApproximation });
-    const negated = ce._fn('Quantity', [magnitude, kelvin.op2]);
-    return convertQuantity(
-      ce,
-      negated,
-      targetUnitExpr ?? kelvin.op2,
-      numericApproximation
-    );
-  }
   if (!quantity || !isFunction(quantity) || quantity.operator !== 'Quantity')
     return undefined;
 

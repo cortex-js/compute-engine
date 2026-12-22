@@ -207,8 +207,7 @@ quotation constructs the inner one and calls `tick` once.
   remain intact. Use `canonicalForm(evaluate(h))` for a stored quotation.
   With `x = 3`, `canonicalForm(Hold(x + 0)) === Hold(x)` is true.
   The same comparison with `Hold(3)` is false.
-- **Separate issues.** CE-3335 tracks shadowing of list and tuple syntax.
-  CE-3329 tracks type precision for open broadcast shapes.
+- **Separate issue.** CE-3329 tracks type precision for open broadcast shapes.
 
 ### Variable lists
 

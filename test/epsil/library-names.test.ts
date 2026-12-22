@@ -1009,8 +1009,11 @@ describe('A unit symbol in a unit operand keeps its name', () => {
   test('a program function with the name of a unit function', () => {
     // The second operand is the function `min`, not the unit.
     expect(run('let Quantity = (x, f) => f(x, 4); Quantity(3, min)')).toBe('3');
-    // A spelling of the name whose MathJSON name the program binds.
-    expect(run('let Quantity = (x, f) => f(x, 4); quantity(3, min)')).toBe('3');
+    // The lowercase spelling is the library function: the program binds only
+    // the name that it writes.
+    expect(run('let Quantity = (x, f) => f(x, 4); quantity(3, min)')).toBe(
+      '3 min'
+    );
     // The same with the function bound by an earlier execution.
     const cells = new ComputeEngine();
     run('let Quantity = (x, f) => f(x, 4)', cells);
