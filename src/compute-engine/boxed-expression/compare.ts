@@ -27,11 +27,13 @@ import {
   exactCompareNumbers,
   exactRealValueOf,
   factsAreAbout,
+  factsAreAboutSubject,
   isExactRealLiteral,
   isNonRealComplex,
   mergeTightestBounds,
   readsRecordedParameter,
   relationFromChains,
+  subjectOf,
 } from './constraint-subject.js';
 import { intervalOfType } from '../numerics/interval-arithmetic.js';
 import {
@@ -1605,10 +1607,21 @@ function eqImpl(
   // values of `.N()`: after `assume(x ≠ √2)`, the query `x = √2` must look
   // for `√2`, not for `1.414…`, or the fact is not found. So the operands
   // before `.N()` are looked up first. The operands after `.N()` are looked
-  // up too, for a fact that was stated with a float.
+  // up too, for a fact that was stated with a float, and for a constant that
+  // is not a number (`x ≤ 0` proves `x ≠ π`). They are not used when the
+  // rounding moved the constant to the other side of a bound: `x ≤ 2/3`
+  // proves `x ≠ 0.666…667`, but not `x ≠ 2/3`. The bounds then decide from
+  // the exact order.
   //
   const pairs: [Expression, Expression][] = [[aWritten, bWritten]];
-  if (a !== aWritten || b !== bWritten) pairs.push([a, b]);
+  if (a !== aWritten || b !== bWritten) {
+    const across =
+      relationAcrossBound(a, bWritten, b) ??
+      relationAcrossBound(b, aWritten, a);
+    if (across === undefined) pairs.push([a, b]);
+    else if (across.relation === '=') return true;
+    else if (across.relation === '<' || across.relation === '>') return false;
+  }
   for (const [x, y] of pairs)
     if (ce.ask(ce.expr(['Equal', x, y])).length > 0) return true;
   for (const [x, y] of pairs)
@@ -1844,12 +1857,91 @@ function relationFromSymbolBounds(
     bounds.upper === undefined
       ? undefined
       : exactCompareNumbers(bounds.upper, k);
+  return relationFromBoundOrders(bounds, lower, upper);
+}
+
+/** The relation to `k` of a value within `bounds`, where `lower` and `upper`
+ * are the orders of the two bounds against `k`. */
+function relationFromBoundOrders(
+  bounds: IntervalBounds,
+  lower: -1 | 0 | 1 | undefined,
+  upper: -1 | 0 | 1 | undefined
+): '<' | '<=' | '=' | '>=' | '>' | undefined {
   if (lower === 1 || (lower === 0 && bounds.lowerStrict === true)) return '>';
   if (upper === -1 || (upper === 0 && bounds.upperStrict === true)) return '<';
   if (lower === 0 && upper === 0) return '=';
   if (lower === 0) return '>=';
   if (upper === 0) return '<=';
   return undefined;
+}
+
+/**
+ * The relation of `x` to the constant `written` that the bounds of `x` entail,
+ * when `value`, the number computed for `written`, has another order with an
+ * exact bound of `x` than `written` has. `undefined` when it has the same
+ * order: the bounds of `x` can then be compared with `value`. They must not be
+ * otherwise: with `x ≤ 2/3` and the float `0.666…667` of `2/3`, which is above
+ * the bound, they prove `x < 0.666…667`, but not `x < 2/3`.
+ *
+ * `x` is a symbol, or a part of one (`Abs(x)`, `Real(z)`). `undefined` for any
+ * other expression, which has no bounds. A bound that is a float is compared
+ * at the precision of the float, so the rounding of `written` is accepted
+ * there: with `x < 0.1`, `x = 1/10` is `False`.
+ *
+ * `value.isExact` does not show that nothing was rounded: the value of
+ * `tanh(100)` is the machine number `1`.
+ *
+ * An expression that is not a number or an exact constant (`1/3 + 1/3`) is
+ * evaluated again only when `value` is within the engine tolerance of the
+ * bound, because an exact evaluation can cost much more than a numeric one.
+ */
+function relationAcrossBound(
+  x: Expression,
+  written: Expression,
+  value: Expression
+): { relation: '<' | '<=' | '=' | '>=' | '>' | undefined } | undefined {
+  if (!isNumber(value) || written === value) return undefined;
+  let bounds: IntervalBounds;
+  if (isSymbol(x)) bounds = symbolBounds(x);
+  else {
+    const subject = subjectOf(x);
+    if (subject === undefined || !factsAreAboutSubject(x)) return undefined;
+    bounds = getInequalityBoundsFromAssumptions(x.engine, subject);
+  }
+  let crossed = false;
+  const orderOf = (bound: Expression | undefined) => {
+    if (bound === undefined) return undefined;
+    const rounded = exactCompareNumbers(bound, value);
+    if (
+      !isExactRealLiteral(bound) ||
+      (!isExactRealLiteral(written) &&
+        !isExactConstantExpression(written) &&
+        !agreeWithinTolerance(bound, value))
+    )
+      return rounded;
+    const order = exactValueOrder(bound, written);
+    if (order === undefined || order === rounded) return rounded;
+    crossed = true;
+    return order;
+  };
+  const lower = orderOf(bounds.lower);
+  const upper = orderOf(bounds.upper);
+  if (!crossed) return undefined;
+  return {
+    relation: admitsNoValue(bounds)
+      ? undefined
+      : relationFromBoundOrders(bounds, lower, upper),
+  };
+}
+
+/** True when the number `value` computed for the constant `written` is not to
+ * be compared with the bounds of `x`: see `relationAcrossBound()`. */
+export function roundingCrossesBound(
+  x: Expression,
+  written: Expression,
+  value: Expression
+): boolean {
+  return relationAcrossBound(x, written, value) !== undefined;
 }
 
 /**
@@ -1962,6 +2054,22 @@ export function cmp(
     const y = typeof b === 'number' ? b : withoutQuadrature(b);
     // `Object.is()`: a JavaScript `NaN` is not `===` to itself
     if (x === a && Object.is(y, b)) return undefined;
+    // `y` can also be the rounded value of a constant expression, which is
+    // not compared with a bound that the rounding crosses: `x ≥ 1` does not
+    // prove `x ≥ 1 + 10⁻³⁰`.
+    if (typeof b !== 'number' && typeof y !== 'number') {
+      const across = relationAcrossBound(x, b, y);
+      if (across !== undefined) return across.relation;
+      const reversed = relationAcrossBound(y, a, x);
+      if (reversed !== undefined) {
+        const r = reversed.relation;
+        if (r === '<') return '>';
+        if (r === '>') return '<';
+        if (r === '<=') return '>=';
+        if (r === '>=') return '<=';
+        return r;
+      }
+    }
     const rel = cmp(x, y, tolerance);
     // `x` and `y` can be the `.N()` values of two symbols that hold
     // expressions: two values that rounding can separate are ordered as in

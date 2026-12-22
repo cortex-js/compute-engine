@@ -27,6 +27,17 @@
 
 ### Resolved Issues
 
+- **A comparison with the bound of an assumption no longer depends on how the
+  bound is rounded** (CE-4128). After `assume(x <= 2/3)`, `x == 2/3` was
+  `False` and `x != 2/3` and `N(x < 2/3)` were `True`; all three now stay
+  unevaluated, because `x` can be `2/3`. In the other direction, `N(x <= 1/3)`
+  after `assume(x <= 1/3)` stayed unevaluated and is now `True`. The same holds
+  for a bound such as `sqrt(2)`, for `isEqual()` and `isLess()`, and for a
+  comparison of a list with a number, `N([x, 5] < 2/3)`. Two cases are not fixed:
+  under `N()`, a computed list such as `Range(1, 2)/3`, and the equality of two
+  lists or tuples (`N([x, 1] == [2/3, 1])`), are still rounded before they are
+  compared.
+
 - **The exponents of two powers of `x` are added only when the value at a
   negative `x` stays the same** (CE-4074). `x^(2/3)` is the real root at a
   negative `x`, and `x^(1/2)` is the principal complex value, so

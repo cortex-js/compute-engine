@@ -284,7 +284,10 @@ import {
   evaluateChainForCondition,
   isNearTiePair,
 } from './relational-operator.js';
-import { isExactConstantExpression } from '../boxed-expression/compare.js';
+import {
+  isExactConstantExpression,
+  roundingCrossesBound,
+} from '../boxed-expression/compare.js';
 import {
   assignLoopIndex,
   bindIndexAuthoritatively,
@@ -2808,10 +2811,11 @@ function evaluateCondition(
     // `25`, and `25 < 25` is `False`. So an operand whose value is a float
     // is given to the relation as written when it can change the result:
     // its float is at a near tie with the value of an adjacent operand
-    // (`isNearTiePair`), or it is an exact constant expression, whose float
-    // can be wrong by much more than the tolerance when its terms cancel
-    // (`√(10⁶⁰ + 10⁴⁰) − 10³⁰`). The relation then evaluates it again. Two
-    // conditions keep this safe:
+    // (`isNearTiePair`), or on the other side of a bound of an adjacent
+    // symbol with no value than the operand (`roundingCrossesBound`), or it
+    // is an exact constant expression, whose float can be wrong by much more
+    // than the tolerance when its terms cancel (`√(10⁶⁰ + 10⁴⁰) − 10³⁰`). The
+    // relation then evaluates it again. Two conditions keep this safe:
     // - Every operand of the relation must be pure (`isTransitivelyPure`).
     //   An operand with an effect is not run twice, and it can change what
     //   another operand as written reads: with `x := 0.5` and `r()` that
@@ -2835,11 +2839,18 @@ function evaluateCondition(
         c.ops.some((x, i) => readsApproximatedParameter(x, ops[i]))) &&
       c.ops.every((x) => isTransitivelyPure(x))
     ) {
+      const isNearJump = (v: Expression, i: number, other: Expression) =>
+        isNumber(other)
+          ? isNearTiePair(v, other)
+          : roundingCrossesBound(other, c.ops[i], v);
+      // The value of an exact constant can be rounded to an integer, which
+      // reads as an exact number: `tanh(100)` is `1`.
       relationOps = ops.map((v, i) =>
-        isInexactRealNumber(v) &&
+        isNumber(v) &&
         (isExactConstantExpression(c.ops[i]) ||
-          (i > 0 && isNearTiePair(ops[i - 1], v)) ||
-          (i + 1 < ops.length && isNearTiePair(v, ops[i + 1])))
+          (isInexactRealNumber(v) &&
+            ((i > 0 && isNearJump(v, i, ops[i - 1])) ||
+              (i + 1 < ops.length && isNearJump(v, i, ops[i + 1])))))
           ? c.ops[i]
           : v
       );

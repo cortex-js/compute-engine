@@ -2,7 +2,7 @@ import { isSolverHead, preserveConstruction } from './quotation.js';
 import { readingNames } from './computed-name.js';
 import { isLiteralUnitOperand } from './operand-evaluation.js';
 import { joinedSliceCount, staticSliceCount } from './static-slice-count.js';
-import { typeWithFacts } from './constraint-subject.js';
+import { isExactRealLiteral, typeWithFacts } from './constraint-subject.js';
 import { sameTypeTextBindings } from './type-value-bindings.js';
 import { hiddenValuesKey, valueIsHidden } from './hidden-values.js';
 import { modHookAnswer } from './evaluate-mod.js';
@@ -15236,9 +15236,57 @@ function evaluateBroadcastLiftsOnce(
   // and `Mod([1], 1/3).N()` was `[1e-21]` where `Mod(1, 1/3).N()` is `0`.
   if (isExactJumpLift(options, operator))
     return withExactScalarOperands(lifted, ops);
+  if (isExactComparisonLift(options, operator))
+    return withExactComparisonOperands(lifted, ops);
   return isExactProductLift(options, operator)
     ? withExactLiteralOperands(lifted, ops)
     : lifted;
+}
+
+/**
+ * Whether `evaluateBroadcastLiftsOnce` puts the exact numbers back
+ * (`withExactComparisonOperands`): for a broadcast of a comparison under
+ * `.N()`. Each cell is a scalar comparison, which reads the exact value of
+ * its operands where their floats cannot decide it: after `assume(x ≤ 2/3)`,
+ * `[x] < 2/3` is undecided, as `x < 2/3` is, and it was `[True]` with the
+ * float `0.666…667` in the cell.
+ */
+function isExactComparisonLift(
+  options: Partial<EvaluateOptions> | undefined,
+  operator: string
+): boolean {
+  return (
+    options?.numericApproximation === true &&
+    (operator === 'Equal' ||
+      operator === 'NotEqual' ||
+      ORDERING_RELATIONS.has(operator))
+  );
+}
+
+/**
+ * `operands` with each operand whose original (in `originals`) is an exact
+ * real number literal, or a symbol that holds one, put back as that literal.
+ * Another expression keeps its float, because its exact evaluation can cost
+ * much more than the numeric one. A symbol is read again here, after all the
+ * operands are evaluated, so it keeps its float when an operand has an effect,
+ * which can have assigned the symbol.
+ */
+function withExactComparisonOperands(
+  operands: ReadonlyArray<Expression>,
+  originals: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  return operands.map((x, i) => {
+    const original = originals[i];
+    if (!isNumber(x) || original === undefined) return x;
+    if (!isSymbol(original)) return isExactRealLiteral(original) ? original : x;
+    const exact = original.value;
+    return exact !== undefined &&
+      exact !== x &&
+      isExactRealLiteral(exact) &&
+      originals.every((op) => isTransitivelyPure(op))
+      ? exact
+      : x;
+  });
 }
 
 /**
@@ -15971,10 +16019,12 @@ async function evaluateBroadcastLiftsOnceAsync(
             )
     )
   );
-  // The exact scalar lifts of a jump operator, and the exact literal lifts of
-  // a product, as in the sync mirror.
+  // The exact scalar lifts of a jump operator and of a comparison, and the
+  // exact literal lifts of a product, as in the sync mirror.
   if (isExactJumpLift(options, operator))
     return withExactScalarOperands(lifted, ops);
+  if (isExactComparisonLift(options, operator))
+    return withExactComparisonOperands(lifted, ops);
   return isExactProductLift(options, operator)
     ? withExactLiteralOperands(lifted, ops)
     : lifted;
