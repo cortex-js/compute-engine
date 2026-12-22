@@ -2,6 +2,18 @@
 
 ### Resolved Issues
 
+- **`Limit` finds the limit at a finite point of a power whose base and exponent
+  both contain the variable** (CE-3876). `limit(x^x, x, 0, 1)` stayed
+  unevaluated and is now 1; `limit((1 + x)^(1/x), x, 0)` is `e` and
+  `limit(cos(x)^(1/x^2), x, 0)` is `sqrt(1/e)`. The limit stays unevaluated when
+  the base is not known to be positive near the point, as for `x^x` at 0 with no
+  direction. Also new: the limit of a logarithm such as `ln(sqrt(x))` or
+  `ln(-ln(x))` at 0 from above.
+  Also fixed: some limits of the forms `∞/∞`, `0·∞` and `1^∞` had a wrong value.
+  `limit(ln(1/x)/ln(x), x, 0, 1)` gave 0 and is now -1, `limit(1 - 2x*cot(x), x,
+  0)` gave 1 and is now -1, and `limit((1 + x)^cot(x), x, 0)` gave 1 and is now
+  `e`.
+
 - **`Limit` finds the limit of a sum whose terms have poles that cancel**
   (CE-3766). `limit(1/sin(x) - 1/x, x, 0)` stayed unevaluated and is now 0;
   `limit(1/x - 1/(e^x - 1), x, 0)` is `1/2` and
@@ -361,6 +373,10 @@
   element give a list**, not a set, so repeated elements and the order are kept.
 
 ### Performance
+
+- **The series at infinity of a function such as `1/(x + 1)` is faster**
+  (CE-3876). `series(1/(x + 1), x, oo, 3)` took about 4 s and now takes less
+  than 0.1 s.
 
 - **A derivative, an integral, a limit or a series no longer takes longer when
   the program declares thousands of names** (CE-3883). With 10,000 declared

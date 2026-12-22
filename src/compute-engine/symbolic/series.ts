@@ -3202,6 +3202,21 @@ function stepIsSmoothAt(op: string, u: Expression): boolean {
   );
 }
 
+/** Whether `f` holds a quotient, or a power with a negative number as
+ * exponent, whose divisor is 0 at `x = x0`. */
+function holdsDivisorZeroAt(f: Expression, x: string, x0: Expression): boolean {
+  if (!isFunction(f) || !f.has(x)) return false;
+  const divisor =
+    f.operator === 'Divide'
+      ? f.op2
+      : f.operator === 'Power' && isNumber(f.op2) && f.op2.isNegative === true
+        ? f.op1
+        : undefined;
+  if (divisor?.has(x) && isKnownZero(divisor.subs({ [x]: x0 }).evaluate()))
+    return true;
+  return f.ops.some((op) => holdsDivisorZeroAt(op, x, x0));
+}
+
 /**
  * The expansion of `f` at +∞ (`sign = 1`) or −∞ (`sign = -1`), in powers of
  * `1/x`. It puts `x = sign/s` in `f` and expands at `s = 0⁺` in both
@@ -3272,16 +3287,26 @@ function seriesAtInfinity(
   const reflected = (c: Expression, p: number, d: number): Expression =>
     sign < 0 && p % d === 0 && (p / d) % 2 !== 0 ? c.neg() : c;
 
-  let coeffs = expandByDerivative(g, s, ce.Zero, ce, W, resolve);
-  if (coeffs) {
-    const exact = isPolynomialInVar(g, s) && allZeroBeyond(coeffs, n, W);
-    coeffs = coeffs.map((c, k) => reflected(c, k, 1));
-    return assemble(ce, coeffs, n, W, power, exact);
+  // When `g` holds a quotient with a divisor of 0 at s = 0 (`1/(1/s + 1)`),
+  // each coefficient of the differentiation path is the limit of a derivative
+  // that grows with the order. The Laurent series of `g` gives the same
+  // coefficients without them, so it comes first, unless a coefficient holds
+  // a logarithm of `s`.
+  let laurent = holdsDivisorZeroAt(g, s, ce.Zero)
+    ? expandLaurent(g, s, ce.Zero, ce, W)
+    : undefined;
+  if (!laurent || laurent.c.some((c) => c.has(s))) {
+    let coeffs = expandByDerivative(g, s, ce.Zero, ce, W, resolve);
+    if (coeffs) {
+      const exact = isPolynomialInVar(g, s) && allZeroBeyond(coeffs, n, W);
+      coeffs = coeffs.map((c, k) => reflected(c, k, 1));
+      return assemble(ce, coeffs, n, W, power, exact);
+    }
   }
 
   // A pole at ∞ (e.g. x²/(x−1)): `g` has a pole at s = 0 that the
   // differentiation path cannot carry — expand it as a Laurent series in s.
-  let laurent = expandLaurent(g, s, ce.Zero, ce, W);
+  if (laurent === undefined) laurent = expandLaurent(g, s, ce.Zero, ce, W);
   if (!laurent) return undefined;
 
   // Log-carrying coefficients hold exact `Ln(s)` atoms (from `lnLaurent`).

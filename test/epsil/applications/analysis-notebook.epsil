@@ -388,9 +388,7 @@ check("tan - sin", limit((tan(x) - sin(x)) / x^3, x, 0), 1 / 2)
 check("exp second order", $\lim_{x\to 0} \frac{e^x-1-x}{x^2}$, 1 / 2)
 // x^x from above. calculus.md: "The limit of x^x as x approaches 0 from above
 // is 1". sympy: 1
-// workaround (CE-3876): `limit(x^x, x, 0, 1)` stays unevaluated; the limit of
-// its logarithm x ln x is taken instead.
-check("x^x from above", exp(limit(x * ln(x), x, 0, 1)), 1)
+check("x^x from above", limit(x^x, x, 0, 1), 1)
 
 // Stirling's formula and its first corrections. mpmath: the ratio
 // n!/(sqrt(2 pi n)(n/e)^n) is 1.0083653591324002459 at 10 and

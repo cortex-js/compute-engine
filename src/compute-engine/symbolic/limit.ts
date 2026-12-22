@@ -109,12 +109,15 @@ export function symbolicLimit(
   growthCache = new Map();
   growthDiffs = new Map();
   if (ownsBudget) growthBudget = { left: MAX_GROWTH_COMPARISONS };
+  const ownsLHopitalBudget = lHopitalStepsLeft === undefined;
+  if (ownsLHopitalBudget) lHopitalStepsLeft = MAX_LHOPITAL_STEPS;
   try {
     return symbolicLimitUncached(body, x, point, dir, ce);
   } finally {
     growthCache = savedCache;
     growthDiffs = savedDiffs;
     if (ownsBudget) growthBudget = undefined;
+    if (ownsLHopitalBudget) lHopitalStepsLeft = undefined;
   }
 }
 
@@ -273,6 +276,16 @@ const SPECIAL_POLE_FNS = [
 ];
 
 const MAX_DEPTH = 14;
+
+/**
+ * The number of L'Hôpital steps at a finite point during the outermost
+ * `symbolicLimit()` call. `MAX_DEPTH` bounds one chain, but each step can take
+ * the limits of several quotients, and the derivatives of `e^{−1/x}/x` do not
+ * become simpler. Most limits that are found use fewer than 15 steps, and a
+ * few use 40. Without a step left, the limit stays unevaluated.
+ */
+const MAX_LHOPITAL_STEPS = 48;
+let lHopitalStepsLeft: number | undefined;
 
 function limitDispatch(
   e: Expression,
@@ -627,7 +640,11 @@ function substituteAtFinitePoint(
   // (see `hasPowerOfZeroAt`). The check runs before the evaluation, which
   // folds `0 · 0^m` to 0 and would hide the term.
   const substituteAndCheck = (expr: Expression): Expression | undefined => {
-    if (hasPowerOfZeroAt(expr, x, a) || hasZeroOverZeroAt(expr, x, a))
+    if (
+      hasPowerOfZeroAt(expr, x, a) ||
+      hasZeroOverZeroAt(expr, x, a) ||
+      hasIndeterminateFormAt(expr, x, a)
+    )
       return undefined;
     const at = replaceExactZeros(expr, x, a, ce)
       .subs({ [x]: a })
@@ -966,8 +983,94 @@ function signNear(
   else if (l.is(0) === true) {
     const L = laurentDataNear(d, x, exactAnchor(a, ce), dir, ce, 3);
     s = L ? laurentSignNear(L, dir) : undefined;
+    if (s === undefined && depth <= MAX_DEPTH)
+      s = signNearFromParts(d, x, a, dir, ce, depth);
   }
   return s;
+}
+
+/** Whether `d`, whose limit from `dir` is `limit`, is known to be positive at
+ * each point near `a` on the side `dir`, or on both sides when `dir` is 0. */
+function isPositiveNear(
+  d: Expression,
+  limit: Expression | undefined,
+  x: string,
+  a: Expression,
+  dir: number,
+  ce: ComputeEngine,
+  depth: number
+): boolean {
+  if (limit?.isPositive === true) return true;
+  return (dir === 0 ? [-1, 1] : [dir]).every(
+    (side) => signNear(d, x, a, side, ce, depth) === 1
+  );
+}
+
+/**
+ * The sign of `d` near `a` on the side `dir` (±1) from the signs of its
+ * parts, for a function that tends to 0 and has no Laurent expansion there:
+ * the product or the quotient of the signs (`−x·ln x` at 0⁺ is positive), and
+ * `1` for a real power or a real root of a positive base (`√x`).
+ */
+function signNearFromParts(
+  d: Expression,
+  x: string,
+  a: Expression,
+  dir: number,
+  ce: ComputeEngine,
+  depth: number
+): 1 | -1 | undefined {
+  const op = d.operator;
+  if (op === 'Negate' || op === 'Multiply' || op === 'Divide') {
+    let sign: 1 | -1 = op === 'Negate' ? -1 : 1;
+    for (const part of oo(d)) {
+      const s = signNear(part, x, a, dir, ce, depth + 1);
+      if (s === undefined) return undefined;
+      if (s === -1) sign = sign === 1 ? -1 : 1;
+    }
+    return sign;
+  }
+  const power = asPower(d, ce);
+  if (
+    power !== undefined &&
+    isRealWherever(power.exponent, x) &&
+    signNear(power.base, x, a, dir, ce, depth + 1) === 1
+  )
+    return 1;
+  return undefined;
+}
+
+/** `e` with each `|u|` replaced by `u` or `−u`, where the sign of `u` near `a`
+ * on the side `dir` (±1) is known. */
+function withoutAbs(
+  e: Expression,
+  x: string,
+  a: Expression,
+  dir: number,
+  ce: ComputeEngine,
+  depth: number
+): Expression {
+  if (!isFunction(e) || !e.has(x) || !e.has('Abs')) return e;
+  if (e.operator === 'Abs') {
+    const sign = signNear(e.op1, x, a, dir, ce, depth);
+    if (sign !== undefined) return sign === 1 ? e.op1 : e.op1.neg();
+  }
+  const ops = e.ops.map((op) => withoutAbs(op, x, a, dir, ce, depth));
+  if (ops.every((op, i) => op === e.ops[i])) return e;
+  return ce.function(e.operator, ops);
+}
+
+/** `e` read as a power: `√u` is `u^{1/2}` and `Root(u, n)` is `u^{1/n}`.
+ * `undefined` for any other expression. */
+function asPower(
+  e: Expression,
+  ce: ComputeEngine
+): { base: Expression; exponent: Expression } | undefined {
+  if (e.operator === 'Power') return { base: o1(e), exponent: o2(e) };
+  if (e.operator === 'Sqrt') return { base: o1(e), exponent: ce.Half };
+  if (e.operator === 'Root')
+    return { base: o1(e), exponent: ce.function('Divide', [ce.One, o2(e)]) };
+  return undefined;
 }
 
 /** The heads whose value is real, where it is defined, when their operands
@@ -1347,6 +1450,23 @@ function limitAtFinite(
   const direct = substituteAtFinitePoint(e, x, a, dir, ce);
   if (direct !== undefined && isDefiniteValue(direct, x)) return direct;
 
+  // 1'. A product or a quotient that holds an indeterminate form of functions
+  //     with an expansion at the point, such as `x³·(1/x + 1)²`: the
+  //     expansion decides, and L'Hôpital would differentiate it many times. A
+  //     logarithm has no expansion.
+  if (
+    direct === undefined &&
+    (e.operator === 'Multiply' || e.operator === 'Divide') &&
+    !e.has('Ln') &&
+    hasIndeterminateFormAt(e, x, a)
+  ) {
+    // Above 0, `√(1/x²)` is `1/x`, which has an expansion.
+    const f = dir === 1 && a.isSame(0) ? forPositiveVariable(e, x, ce) : e;
+    const L = expansionNear(f, x, a, dir, ce);
+    const r = L ? limitOfLaurent(L, x, dir, ce) : undefined;
+    if (r !== undefined) return r;
+  }
+
   // 1a. A TWO-SIDED limit whose substitution declined and that contains a
   //     jump head: resolve each direction independently and combine —
   //     equal sides are the limit (`sgn(x)²` → 1), unequal or undecided
@@ -1356,12 +1476,19 @@ function limitAtFinite(
   //     inert). The directional recursions carry `dir = ±1`, so they never
   //     re-enter this combine. Gated on the presence of a jump head — the
   //     `SPECIAL_POLE_FNS` idiom — so ordinary limits skip it.
-  if (dir === 0 && direct === undefined && e.has(JUMP_FNS)) {
+  if (dir === 0 && direct === undefined && e.has([...JUMP_FNS, 'Abs'])) {
     const below = limitAtFinite(e, x, a, -1, ce, depth + 1);
     if (below !== undefined) {
       const above = limitAtFinite(e, x, a, 1, ce, depth + 1);
       if (above !== undefined && below.isSame(above)) return below;
     }
+  }
+
+  //     From one side, `|u|` is `u` or `−u`, which has derivatives and an
+  //     expansion at the point.
+  if (dir !== 0 && direct === undefined && e.has('Abs')) {
+    const signed = withoutAbs(e, x, a, dir, ce, depth);
+    if (signed !== e) return limitDispatch(signed, x, a, dir, ce, depth + 1);
   }
 
   // 1b. Fallback: a simplified form may cancel a removable singularity
@@ -1370,6 +1497,16 @@ function limitAtFinite(
   if (!es.isSame(e)) {
     const direct2 = substituteAtFinitePoint(es, x, a, dir, ce);
     if (direct2 !== undefined && isDefiniteValue(direct2, x)) return direct2;
+  }
+
+  // 1c. The opposite of an expression that has a limit.
+  if (e.operator === 'Negate') {
+    const l = limitDispatch(o1(e), x, a, dir, ce, depth + 1);
+    if (l?.isPositive === true && l.isInfinity === true)
+      return ce.NegativeInfinity;
+    if (l?.isNegative === true && l.isInfinity === true)
+      return ce.PositiveInfinity;
+    if (l !== undefined && isDefiniteValue(l, x)) return l.neg().evaluate();
   }
 
   // 2. L'Hôpital for a quotient that is 0/0 or ∞/∞ (use the original structure,
@@ -1389,18 +1526,33 @@ function limitAtFinite(
     if (r !== undefined) return r;
   }
 
-  // 2a. A product with a factor that tends to 0 and a factor that does not
+  // The limits of the parts of a sum, a product or a power, computed once
+  // for steps 2a, 2b and 2c. A root is read as a power.
+  const power = asPower(e, ce);
+  const parts = power
+    ? [power.base, power.exponent]
+    : e.operator === 'Multiply' || e.operator === 'Add'
+      ? oo(e)
+      : [];
+  const partLimits = parts.map((part) =>
+    limitDispatch(part, x, a, dir, ce, depth + 1)
+  );
+
+  // 2a. The arithmetic of the limits of the parts, when each part has a
+  //     limit that is a definite value or a signed infinity: the terms of
+  //     `t·ln t − t` at 0⁺ tend to 0 and 0 (the substitution gave
+  //     `0·(−∞) − 0`), so the sum does; `2·ln t − 1` tends to `−∞`;
+  //     `ln²t` to `+∞`. Indeterminate combinations (`∞ − ∞`, `0·∞`, which
+  //     step 2b handles for a product) are left to the strategies below.
+  const combined = combineLimitsOfParts(e, power, partLimits, x, ce);
+  if (combined !== undefined) return combined;
+
+  // 2b. A product with a factor that tends to 0 and a factor that does not
   //     (`t·ln t` at 0⁺, where the substitution gives `0·(−∞)`): L'Hôpital
   //     on the quotient `(other factors) / (1 / zero factor)`, as
   //     `limitProductAtPosInf` does at infinity. The quotient is handed to
   //     the L'Hôpital step as two parts, not as a `Divide` node, which
   //     canonicalization would fold back into the product.
-  // The limits of the parts of a sum, a product or a power, computed once
-  // for steps 2a and 2b.
-  const partLimits =
-    e.operator === 'Multiply' || e.operator === 'Add' || e.operator === 'Power'
-      ? oo(e).map((part) => limitDispatch(part, x, a, dir, ce, depth + 1))
-      : [];
   if (e.operator === 'Multiply') {
     const zero: Expression[] = [];
     const rest: Expression[] = [];
@@ -1410,6 +1562,38 @@ function limitAtFinite(
       else rest.push(f);
     });
     if (zero.length > 0 && rest.length > 0) {
+      // The factors with an expansion at the point are replaced by the first
+      // term of their product: `x·cot(x)·ln(x)` has the limit of `ln(x)`.
+      const reduced = withLeadingTerm(e, x, a, dir, ce);
+      if (reduced !== undefined)
+        return limitDispatch(reduced, x, a, dir, ce, depth + 1);
+      // A factor `ln u` that tends to 0 has `u → 1`, and `ln u / (u − 1)`
+      // tends to 1, so `u − 1` replaces it. The derivatives of the reciprocal
+      // of a logarithm grow without end. The factors `1/v` of the rest go to
+      // the divisor for the same reason: `(1/√x)·ln(sin x / x)` becomes
+      // `(sin x / x − 1)/√x`.
+      if (zero.some((f) => f.operator === 'Ln')) {
+        const num = zero.map((f) =>
+          f.operator === 'Ln' ? ce.function('Subtract', [o1(f), ce.One]) : f
+        );
+        const den: Expression[] = [];
+        for (const f of rest) {
+          const ratio = asRatio(f, ce);
+          num.push(ratio ? ratio.num : f);
+          if (ratio) den.push(ratio.den);
+        }
+        const product = ce.function('Multiply', num);
+        return limitDispatch(
+          den.length === 0
+            ? product
+            : ce.function('Divide', [product, ce.function('Multiply', den)]),
+          x,
+          a,
+          dir,
+          ce,
+          depth + 1
+        );
+      }
       const num = rest.length === 1 ? rest[0] : ce.function('Multiply', rest);
       const reciprocal = (f: Expression) =>
         ce.function('Power', [f, ce.number(-1)]);
@@ -1419,17 +1603,31 @@ function limitAtFinite(
           : ce.function('Multiply', zero.map(reciprocal));
       const r = limitOfQuotientAtFinite(num, den, x, a, dir, ce, depth);
       if (r !== undefined) return r;
+      // `1/x` has no two-sided limit, so `x·ln(x²)` is read on each side.
+      if (dir === 0) {
+        const below = limitDispatch(e, x, a, -1, ce, depth + 1);
+        if (below === undefined) return undefined;
+        const above = limitDispatch(e, x, a, 1, ce, depth + 1);
+        if (above !== undefined && below.isSame(above)) return below;
+      }
     }
   }
 
-  // 2b. The arithmetic of the limits of the parts, when each part has a
-  //     limit that is a definite value or a signed infinity: the terms of
-  //     `t·ln t − t` at 0⁺ tend to 0 and 0 (the substitution gave
-  //     `0·(−∞) − 0`), so the sum does; `2·ln t − 1` tends to `−∞`;
-  //     `ln²t` to `+∞`. Indeterminate combinations (`∞ − ∞`, `0·∞`, which
-  //     step 2a handles for a product) are left to the strategies below.
-  const combined = combineLimitsOfParts(e, partLimits, x, ce);
-  if (combined !== undefined) return combined;
+  // 2c. A power `f^g` whose base and exponent both contain `x`, in an
+  //     indeterminate form (`0^0`, `1^∞`, `∞^0`): `f^g` is `e^{g·ln f}`, so
+  //     its limit is `e` to the limit of `g·ln f` (`x^x` at 0⁺ is `e^0`).
+  //     The base must be positive near the point, on each side that `dir`
+  //     names: `x^x` is not real below 0, so its two-sided limit at 0 stays
+  //     unevaluated, as the one of `ln x` does.
+  if (power && power.base.has(x) && power.exponent.has(x)) {
+    if (!isPositiveNear(power.base, partLimits[0], x, a, dir, ce, depth))
+      return undefined;
+    const g = ce.function('Multiply', [
+      power.exponent,
+      ce.function('Ln', [power.base]),
+    ]);
+    return expOfLimit(limitDispatch(g, x, a, dir, ce, depth + 1), ce);
+  }
 
   // 3. Pole resolution (7c follow-up; the 2026-07-10 convention decision —
   //    directional limits at poles resolve to ±∞, two-sided only when both
@@ -1458,6 +1656,18 @@ function limitAtFinite(
         if (Li.v > 0) return ce.NegativeInfinity; // argument → 0⁺
         if (Li.v < 0) return ce.PositiveInfinity; // argument → +∞
       }
+      // An argument with no Laurent expansion (`√x`, `−ln x`, `x^x`): its
+      // limit decides, with its sign near the point when the limit is 0.
+      const l = limitDispatch(eOps[0], x, a, dir, ce, depth + 1);
+      if (l === undefined) return undefined;
+      if (l.isInfinity === true)
+        return l.isPositive === true ? ce.PositiveInfinity : undefined;
+      if (l.isSame(0))
+        return isPositiveNear(eOps[0], l, x, a, dir, ce, depth)
+          ? ce.NegativeInfinity
+          : undefined;
+      if (l.isPositive === true && isDefiniteValue(l, x))
+        return ce.function(op, [l, ...eOps.slice(1)]).evaluate();
     }
     return undefined;
   }
@@ -1469,6 +1679,78 @@ function limitAtFinite(
   //     the poles of the terms cancel (`1/sin x − 1/x`).
   const L = laurentDataNear(e, x, a, dir, ce, 3);
   return L ? limitOfLaurent(L, x, dir, ce) : undefined;
+}
+
+/** Whether `e` holds an exponential with a constant base whose exponent is
+ * infinite at `x = a` (`e^{1/x}` at 0). */
+function hasEssentialSingularity(
+  e: Expression,
+  x: string,
+  a: Expression
+): boolean {
+  if (!isFunction(e) || !e.has(x)) return false;
+  if (
+    e.operator === 'Power' &&
+    !e.op1.has(x) &&
+    isUnbounded(e.op2.subs({ [x]: a }).evaluate())
+  )
+    return true;
+  return e.ops.some((op) => hasEssentialSingularity(op, x, a));
+}
+
+/**
+ * The Laurent expansion of `e` near `a` (`laurentDataNear`), with a second try
+ * for the functions whose poles use up the 3 terms that are read first
+ * (`x⁸·(1/x + 1/x²)⁴`). `null` at once for an exponential whose exponent has a
+ * pole at the point, which has no expansion.
+ */
+function expansionNear(
+  e: Expression,
+  x: string,
+  a: Expression,
+  dir: number,
+  ce: ComputeEngine
+): ReturnType<typeof laurentDataNear> {
+  if (hasEssentialSingularity(e, x, a)) return null;
+  return (
+    laurentDataNear(e, x, a, dir, ce, 3) ??
+    laurentDataNear(e, x, a, dir, ce, 16)
+  );
+}
+
+/**
+ * The product `e` with its factors that have a Laurent expansion at `a`
+ * replaced by the leading term `c·(x − a)^v` of the expansion of their
+ * product. The quotient of the two tends to 1, so the limit is the same, and
+ * the derivatives that L'Hôpital needs are smaller. `undefined` when no factor
+ * has an expansion, when all of them have one, and when the replacement
+ * changes nothing.
+ */
+function withLeadingTerm(
+  e: Expression,
+  x: string,
+  a: Expression,
+  dir: number,
+  ce: ComputeEngine
+): Expression | undefined {
+  const smooth: Expression[] = [];
+  const others: Expression[] = [];
+  for (const f of oo(e))
+    (!f.has('Ln') && expansionNear(f, x, a, dir, ce) ? smooth : others).push(f);
+  if (others.length === 0 || !smooth.some((f) => f.has(x))) return undefined;
+  const product = ce.function('Multiply', smooth);
+  const L = expansionNear(product, x, a, dir, ce);
+  if (!L) return undefined;
+  const c = L.coeff(L.v).evaluate();
+  if (!c.isValid || !isDefiniteValue(c, x) || c.is(0)) return undefined;
+  const power = ce.function('Power', [
+    ce.function('Subtract', [ce.symbol(x), a]),
+    ce.number(L.v),
+  ]);
+  const term = ce.function('Multiply', [c, power]);
+  if (term.isSame(product)) return undefined;
+  const result = ce.function('Multiply', [term, ...others]);
+  return result.isSame(e) ? undefined : result;
 }
 
 /**
@@ -1486,19 +1768,25 @@ function limitAtFinite(
  *   and an infinity when `k > 0` — of the sign `(±1)^k` for an integer `k`
  *   (`ln²t → +∞`; the parity is read exactly, not from a double), `+∞` for
  *   `u → +∞` otherwise; `undefined` for a non-integer `k` and `u → −∞`. A
- *   complex `k` gives no limit here: `|u^k|` grows but its phase turns.
+ *   complex `k` gives no limit here: `|u^k|` grows but its phase turns;
+ * - a power whose base and exponent have definite limits `u` and `k`: `u^k`
+ *   when `u` is positive, and 0 when `u` is 0 and `k` is positive.
  *
- * `partLimits` are the limits of the operands of `e`, in order. `undefined`
- * when a part has no limit, or when `e` is none of these.
+ * `power` is `e` read as a power (`asPower`), if it is one. `partLimits` are
+ * the limits of the base and the exponent of a power, and of the operands of
+ * a sum or a product, in order. `undefined` when a part has no limit, or when
+ * `e` is none of these.
  */
 function combineLimitsOfParts(
   e: Expression,
+  power: { base: Expression; exponent: Expression } | undefined,
   partLimits: ReadonlyArray<Expression | undefined>,
   x: string,
   ce: ComputeEngine
 ): Expression | undefined {
   const op = e.operator;
-  if (op !== 'Add' && op !== 'Multiply' && op !== 'Power') return undefined;
+  if (op !== 'Add' && op !== 'Multiply' && power === undefined)
+    return undefined;
   const limits: Expression[] = [];
   for (const l of partLimits) {
     if (l === undefined) return undefined;
@@ -1531,12 +1819,17 @@ function combineLimitsOfParts(
   }
 
   // Power
+  if (power === undefined) return undefined;
   const [u, k] = limits;
+  if (infinite.length === 0) {
+    if (u.isPositive === true) return ce.function('Power', [u, k]).evaluate();
+    return u.isSame(0) && k.isPositive === true ? ce.Zero : undefined;
+  }
   // A constant real base `b > 0`, `b ≠ 1`, and an exponent that tends to a
   // signed infinity: `b^k` tends to `+∞` or to 0, from the side of 1 the base
   // is on (`e^{−1/t}` at 0⁺ is 0, at 0⁻ it is `+∞`). A base whose position
   // relative to 1 is not known gives no limit here.
-  const base = o1(e);
+  const { base, exponent } = power;
   if (!base.has(x) && k.isInfinity === true) {
     if (base.isGreater(1) === true)
       return k.isPositive === true ? ce.PositiveInfinity : ce.Zero;
@@ -1544,7 +1837,6 @@ function combineLimitsOfParts(
       return k.isPositive === true ? ce.Zero : ce.PositiveInfinity;
     return undefined;
   }
-  const exponent = o2(e);
   if (
     !isNumber(exponent) ||
     exponent.has(x) ||
@@ -1572,7 +1864,8 @@ function combineLimitsOfParts(
  *
  * `expandFirst` is false for a quotient of derivatives: when the first
  * quotient of the chain has no expansion, trying each longer one costs much
- * and rarely succeeds.
+ * and rarely succeeds. It is true again for the first quotient with no
+ * logarithm.
  */
 function limitOfQuotientAtFinite(
   num: Expression,
@@ -1599,16 +1892,27 @@ function limitOfQuotientAtFinite(
       // each quotient of derivatives is `0/0` again.
       if (den.evaluate().isSame(0)) return undefined;
     }
+    if (lHopitalStepsLeft !== undefined) {
+      if (lHopitalStepsLeft <= 0) return undefined;
+      lHopitalStepsLeft -= 1;
+    }
     const dn = differentiate(num, x);
     const dd = differentiate(den, x);
     if (dn && dd) {
       const next = ce.function('Divide', [dn, dd]);
-      return limitAtFinite(next, x, a, dir, ce, depth + 1, false);
+      // A logarithm that has no expansion at the point can be gone after the
+      // derivation: `ln(cot x)/ln x` gives `−x·csc²x/cot x`.
+      const lostLn =
+        (num.has('Ln') || den.has('Ln')) && !dn.has('Ln') && !dd.has('Ln');
+      return limitAtFinite(next, x, a, dir, ce, depth + 1, lostLn);
     }
   }
   // Determinate quotient: n0 / d0 when d0 ≠ 0 and both finite.
   if (n0 && d0 && !d0.is(0) && isDefiniteValue(n0, x) && isDefiniteValue(d0, x))
     return n0.div(d0).evaluate();
+  // A finite value over an infinite one: `e^{−1/x²}/ln(x)` at 0⁺.
+  if (n0 && d0 && isDefiniteValue(n0, x) && d0.isInfinity === true)
+    return ce.Zero;
   // A nonzero numerator over a denominator that tends to 0 with a known sign
   // near the point: a signed infinity (`1/√t` at 0⁺ is `+∞`). The step 3b
   // pole resolution reads the sign of a Laurent expansion, and a root such as
@@ -3591,6 +3895,52 @@ function hasZeroOverZeroAt(e: Expression, x: string, a: Expression): boolean {
   return e.ops.some((op) => hasZeroOverZeroAt(op, x, a));
 }
 
+/**
+ * Whether `e` holds an indeterminate form `∞/∞`, `0·∞` or `1^∞` at `x = a`,
+ * where a part with no value counts as infinite (`isUnbounded`). The substitution can
+ * fold such a form to a number that is not the limit, before the infinite part
+ * is evaluated: at 0, `ln(1/x)/ln(x)` folds to 0 (the limit is −1),
+ * `x·cot(x)` to 0 and `(1 + x)^{cot(x)}` to 1 (the limits are 1 and `e`). The
+ * parts are evaluated separately here.
+ */
+function hasIndeterminateFormAt(
+  e: Expression,
+  x: string,
+  a: Expression
+): boolean {
+  if (!isFunction(e) || !e.has(x)) return false;
+  const op = e.operator;
+  // As in `hasZeroOverZeroAt`, an operand that is not pure is not evaluated.
+  if (
+    (op === 'Divide' || op === 'Multiply' || op === 'Power') &&
+    e.ops.filter((part) => part.has(x)).length > 1 &&
+    callsOnlyPureLibraryOperators(e)
+  ) {
+    const values = e.ops.map((part) => part.subs({ [x]: a }).evaluate());
+    const isLiteralAt = (v: Expression, n: number): boolean =>
+      isNumber(v) && v.isSame(n);
+    if (op === 'Multiply') {
+      if (values.some((v) => isLiteralAt(v, 0)) && values.some(isUnbounded))
+        return true;
+    } else if (op === 'Divide') {
+      if (values.every(isUnbounded)) return true;
+    } else if (isLiteralAt(values[0], 1) && isUnbounded(values[1])) return true;
+  }
+  return e.ops.some((part) => hasIndeterminateFormAt(part, x, a));
+}
+
+/** Whether the value `v` of an expression at a point is infinite or has no
+ * value, also inside a term with a parameter: `m/x + 1` at 0 is `m/0 + 1`. */
+function isUnbounded(v: Expression): boolean {
+  return (
+    v.isInfinity === true ||
+    v.isNaN === true ||
+    !v.isValid ||
+    hasQuotientByZero(v) ||
+    hasInfinitySubterm(v)
+  );
+}
+
 /** Whether `e` holds a `Divide` whose divisor is the number 0. */
 function hasQuotientByZero(e: Expression): boolean {
   if (!isFunction(e)) return false;
@@ -3604,8 +3954,11 @@ function expOfLimit(
   ce: ComputeEngine
 ): Expression | undefined {
   if (!inner) return undefined;
-  if (inner.isInfinity === true)
-    return inner.isNegative === true ? ce.Zero : ce.PositiveInfinity;
+  if (inner.isInfinity === true) {
+    if (inner.isNegative === true) return ce.Zero;
+    // The unsigned `~oo` gives no limit.
+    return inner.isPositive === true ? ce.PositiveInfinity : undefined;
+  }
   if (isDefiniteValue(inner)) return ce.function('Exp', [inner]).evaluate();
   return undefined;
 }
