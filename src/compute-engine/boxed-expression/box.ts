@@ -5113,8 +5113,8 @@ function makeCanonicalFunctionCore(
       scope: scope ?? { parent: caller, bindings: new Map() },
     });
     if (isLibraryOperator(call)) {
-      const bind = (args: readonly Expression[]) => {
-        const parent = activationOnLinks(ce.context.lexicalScope, caller);
+      const bind = (args: readonly Expression[], written = caller) => {
+        const parent = activationOnLinks(ce.context.lexicalScope, written);
         if (!sites)
           return ce._inScope(parent, () =>
             applyOperatorDefinition(ce, name, args, metadata, undefined, opDef)

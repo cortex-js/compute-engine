@@ -172,20 +172,28 @@ export function recordLazyViewContext(
  * value, and neither is a variable of a set-builder
  * (`withSetBuilderNames()`), in `e` or in the collections below it: in
  * `k ↦ Set(k, Condition(k > 0))` the variable `k` has the binding of the
- * parameter `k`. The collection is boxed again, so the
+ * parameter `k`. A value that has the name of an index around the operand is
+ * not put in place either: the index would capture it. With
+ * `g(p) = [p for x in 1..3]`, the elements of `g(x^2)` are `x^2`, and the
+ * index gets another name when the call ends (`bindingKeyedSubs()`,
+ * `function-utils.ts`). `indexes` has the indexes of the collections around `e`.
+ * The collection is boxed again, so the
  * checks of its operands run on their values: `Map((t: real) ↦ 2t, L)` with
  * `L = [[1, 2]]` is an `incompatible-type` error.
  */
 function withActivatedOperandValues(
   e: Expression,
-  bound?: ReadonlySet<string>
+  bound?: ReadonlySet<string>,
+  indexes: readonly string[] = []
 ): Expression {
   if (!isFunction(e) || !e.isLazyCollection) return e;
   bound = withSetBuilderNames(e, bound);
+  const own = e.localScope?.binderNames;
+  if (own?.size) indexes = [...indexes, ...own];
   let changed = false;
   const ops = e.ops.map((op) => {
     if (isFunction(op)) {
-      const value = withActivatedOperandValues(op, bound);
+      const value = withActivatedOperandValues(op, bound, indexes);
       if (value !== op) changed = true;
       return value;
     }
@@ -200,6 +208,7 @@ function withActivatedOperandValues(
       return op;
     const value = op.evaluate();
     if (!value.isValid || value === op) return op;
+    if (indexes.length > 0 && value.has([...indexes])) return op;
     changed = true;
     return value;
   });

@@ -214,18 +214,22 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
   one, is not a formula. Its free names are names of the caller: with `f(g) = D(g(x)*x, x)`, the `x` of `t => t + x` in
   `f(t => t + x)` is not the variable.
 
-**When the substitution runs.** During the call, a parameter reads its value from
-the frame of the call. When a value leaves the call, `bindingKeyedSubs()`
+**When the substitution runs.** During the call, a parameter reads its value
+from the frame of the call. When a value leaves the call, `bindingKeyedSubs()`
 (`function-utils.ts`) puts the values in it, because the frame is gone. Both
 must give the same result. The substitution renames a binder that would capture
 a name of a value, except where the name is the variable of an operator of the
 first group: `closeFormula()` does this for the symbolic operators, and
 `openNumericalOperands()` (`library/calculus.ts`) for `NIntegrate`, `NLimit` and
-`ND`. To test a change, compare the element of a returned list, of a `map` and of
-a returned function with the same body evaluated during the call.
+`ND`. A copy of a calculus node, made to rename an index around it, must keep
+the formula as written (`carryParameterFormula()`,
+`boxed-expression/quotation.ts`): `closeFormula()` reads it. To test a change,
+compare the element of a returned list, of a `map` and of a returned function
+with the same body evaluated during the call.
 
 Where the engine does not follow the rule, that is a defect, not an exception:
-CE-4188, CE-4190, CE-4192, CE-4194, CE-4196 (`limit` in a returned value),
+CE-4188, CE-4194, CE-4204, CE-4206 and CE-4210 (`limit`), CE-4212 (a calculus
+operator in another one), CE-4208 (the index of a `sum` in a calculus operator),
 CE-4198 (a numerical operand whose variable has a type, or with several
 statements), CE-4200 and CE-4202 (a formula and a function in one operand).
 

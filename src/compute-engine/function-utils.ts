@@ -7,6 +7,7 @@ import {
   formulaVariableNames,
   captureFormulaRequest,
   formulaSpecs,
+  isFormulaClause,
   isFormulaHead,
   isQuotationPosition,
   isSolverHead,
@@ -17,6 +18,8 @@ import {
   unscopedFormulaVariables,
   variableItems,
   pendingFormula,
+  carryParameterPath,
+  carryParameterFormula,
   preserveConstruction,
   quotationArgument,
   rewriteQuotedOperand,
@@ -7640,7 +7643,16 @@ function captureAvoidingBinderVisitor(
   if (subs.length === 0) return undefined;
   let free: ReadonlyArray<ReadonlySet<string>> | undefined;
   let used: Set<string> | undefined;
+  // The function literals that are the formula of a calculus operator: their
+  // parameter is the variable of the operator. The walk meets the operator
+  // first.
+  const formulas = new Set<Expression>();
   return (node, shadowed) => {
+    const calculus =
+      isFormulaHead(node.operator) && isLibraryOperator(node, node.operator);
+    if (calculus && isFunction(node) && isFunction(node.op1, 'Function'))
+      formulas.add(node.op1);
+    const mathematical = calculus || formulas.has(node);
     // Nothing is substituted in a node that another call captured (see
     // `bindingKeyedSubs`), so no name of it needs a rename.
     if (kept?.has(node)) return undefined;
@@ -7696,7 +7708,7 @@ function captureAvoidingBinderVisitor(
       );
       return (
         capturing.length > 0 &&
-        substitutesIn(node, capturing, shadowed, binds, name)
+        substitutesIn(node, capturing, shadowed, binds, name, mathematical)
       );
     };
     for (const name of maybeBound ?? [])
@@ -7739,7 +7751,8 @@ function substitutesIn(
   subs: ReadonlyArray<ParameterSub>,
   shadowed: ReadonlySet<string> | undefined,
   binds: (node: Expression, names: readonly string[]) => readonly string[],
-  capture?: string
+  capture?: string,
+  mathematical = false
 ): boolean {
   const { symbolValue, applicationValue } = parameterSubVisitors(subs);
   try {
@@ -7757,9 +7770,19 @@ function substitutesIn(
         return undefined;
       },
       (inner, sh) => {
-        // A nested formula splices the parameter under its own
-        // mathematical binder. An outer binder cannot capture it.
-        if (!capture || inner === node || !parameterFormula(inner))
+        // A nested formula in the variable `capture` splices the parameter
+        // under its own binder, so an outer binder of that name cannot
+        // capture it. An index can capture any other name of the value: the
+        // `k` of `k*t` in `[D(k*t*p, t) for k in 1..2]`. The variable of an
+        // outer calculus operator (`mathematical`) is the name of the value:
+        // the `t` of `u*t` in `D(D(u*t*p, u), t)`.
+        if (!capture || inner === node) return undefined;
+        const formula = parameterFormula(inner);
+        if (
+          !formula ||
+          (!mathematical &&
+            !formulaVariableNames(inner.operator, formula.raw).has(capture))
+        )
           return undefined;
         const result = closeFormula(
           inner,
@@ -8102,6 +8125,56 @@ export function renameBinderCapturingValues(
 }
 
 /**
+ * The operands `raw` of a call of the calculus operator `head`, as written, with
+ * each name of `names` replaced by its symbol: an index around the call that gets
+ * another name. The variable of the call and the names bound below it keep their
+ * name, except the variable of a nested `D`, `Series` or indefinite `Integrate`,
+ * whose value is a function of it.
+ */
+function renameInFormula(
+  head: string,
+  raw: readonly Expression[],
+  names: ReadonlyMap<string, Expression>
+): readonly Expression[] {
+  if (names.size === 0) return raw;
+  const own = formulaVariableNames(head, raw);
+  const specs = new Set(formulaSpecs(head, raw));
+  const memo = new Map<Expression, Map<string, Expression>>();
+  const rename = (part: Expression, shadowed?: ReadonlySet<string>) =>
+    rewriteWithBinders(
+      part,
+      (sym, here) =>
+        here?.has(sym.symbol) ? sym : (names.get(sym.symbol) ?? sym),
+      shadowed,
+      false,
+      memo,
+      (app, ops, here) => {
+        const symbol = names.get(app.operator);
+        if (!isSymbol(symbol) || here?.has(app.operator)) return undefined;
+        return app.engine.function(symbol.symbol, [...ops], { form: 'raw' });
+      },
+      undefined,
+      (inner, bound) => {
+        const points = pointVariableNames(inner);
+        return points === undefined
+          ? formulaBinds(inner, bound)
+          : valueBinderNames(inner, bound).filter((x) => !points.has(x));
+      },
+      { copied: carryParameterPath }
+    );
+  return raw.map((op, i) => {
+    if (i === 0) return rename(op, own);
+    if (!specs.has(i)) return rename(op);
+    // The bounds and the order in a clause are outside the formula.
+    if (!isFormulaClause(head, op)) return op;
+    const ops = op.ops.map((x, j) => (j === 0 ? x : rename(x)));
+    return ops.every((x, j) => x === op.ops[j])
+      ? op
+      : op.engine._fn(op.operator, ops, { canonical: op.isCanonical });
+  });
+}
+
+/**
  * Marks each formula of `after`, a copy of `before` with renamed variables,
  * that is pending in `before` (`pendingFormula()`): a rename can copy a
  * pending call without its mark, and its requests would then not run.
@@ -8138,6 +8211,16 @@ function keepPendingFormulas(
   );
 }
 
+/** The scope where the calculus node `node` was written. A `Limit` has no scope:
+ * its variable is the parameter of its operand, a function literal. */
+function writtenScope(node: Expression): Scope | undefined {
+  const literal = isFunction(node, 'Limit') ? node.op1 : undefined;
+  const scope =
+    node.localScope ??
+    (isFunction(literal, 'Function') ? literal.op1.localScope : undefined);
+  return scope?.parent ?? undefined;
+}
+
 /**
  * The definition that `name`, written in the formula of the calculus node
  * `node`, denotes in the scope where the node was written, as a symbol bound
@@ -8150,7 +8233,7 @@ function formulaNameSymbol(
   name: string
 ): (Expression & { symbol: string }) | undefined {
   const ce = node.engine;
-  const written = node.localScope?.parent;
+  const written = writtenScope(node);
   if (!written) return undefined;
   return activationSymbol(
     ce,
@@ -8244,7 +8327,11 @@ function closeFormula(
       changed = true;
       return value;
     }).next().value;
-    if (changed) return template.bind([body, ...template.raw.slice(1)]);
+    if (changed)
+      return template.bind(
+        [body, ...template.raw.slice(1)],
+        writtenScope(node)
+      );
   }
   // The variable that a request supplies is known when its operand is a name
   // whose value is a symbol, as in `D(a·x^5, evaluate(v))` with `v` replaced
@@ -8602,12 +8689,23 @@ function atWrittenPoint(node: Expression, renamed: Expression): Expression {
   );
   if (moved.length === 0) return renamed;
   const ce = node.engine;
-  const points = moved.map((i) => ce.symbol(before[i]));
+  return atPoint(
+    renamed,
+    moved.map((i) => after[i]),
+    moved.map((i) => ce.symbol(before[i]))
+  );
+}
+
+/** The calculus node `node`, a function of its variables `names`, taken at
+ * `points`. */
+function atPoint(
+  node: Expression,
+  names: readonly string[],
+  points: readonly Expression[]
+): Expression {
+  const ce = node.engine;
   return ce.function('EvaluateAt', [
-    ce.function('Function', [
-      renamed,
-      ...moved.map((i) => ce.symbol(after[i])),
-    ]),
+    ce.function('Function', [node, ...names.map((name) => ce.symbol(name))]),
     points.length === 1 ? points[0] : ce.function('Tuple', points),
   ]);
 }
@@ -8943,8 +9041,15 @@ function renameBoundVariables(
     );
     return kept.length === bound.length ? bound : kept;
   };
-  const rename = (e: Expression, inScope: (name: string) => boolean) =>
-    rewriteWithBinders(
+  const rename = (e: Expression, inScope: (name: string) => boolean) => {
+    const visible = (shadowed: ReadonlySet<string> | undefined) => {
+      const names = new Map<string, Expression>();
+      for (const [name, { symbol }] of targets)
+        if (shadowed?.has(name) !== true && inScope(name))
+          names.set(name, symbol);
+      return names;
+    };
+    return rewriteWithBinders(
       e,
       (sym, shadowed) => {
         if (shadowed?.has(sym.symbol) === true) return sym;
@@ -8958,6 +9063,23 @@ function renameBoundVariables(
       // A call of a renamed parameter that holds a function: `f(t)` becomes
       // `f_1(t)`.
       (app, ops, shadowed) => {
+        // A pending formula binds its variable, and has no scope that says so:
+        // the `t` of `[Integrate(p, (t, 0, t)) for t in 1..2]` that is the
+        // variable keeps its name, and the upper bound gets the new one.
+        const bind = formulaBinder(app);
+        if (bind && isFunction(app) && pointVariableNames(app) === undefined) {
+          const names = visible(shadowed);
+          const own = formulaVariableNames(app.operator, app.ops);
+          if ([...own].some((name) => names.has(name))) {
+            const copy = ce._fn(
+              app.operator,
+              [...renameInFormula(app.operator, app.ops, names)],
+              { scope: app.localScope }
+            );
+            deferFormula(copy, bind);
+            return copy;
+          }
+        }
         if (shadowed?.has(app.operator) === true) return undefined;
         const def = app.valueDefinition;
         if (def === undefined && app.operatorDefinition !== undefined)
@@ -8980,12 +9102,21 @@ function renameBoundVariables(
       // variable takes one of them. The walk visits the result again, so
       // a result that still has one of these variables would be renamed
       // again with no end: the rename then declines.
+      // A formula of the caller that is put in the node later is read in the
+      // variable as written, so a node that waits for one keeps its variable
+      // and is taken at the renamed index (`atPoint()`).
       (node, shadowed) => {
         const point = [...(pointVariableNames(node) ?? [])].filter(
           (name) =>
             targets.has(name) && shadowed?.has(name) !== true && inScope(name)
         );
         if (point.length === 0) return undefined;
+        if (parameterFormula(node))
+          return atPoint(
+            node,
+            point,
+            point.map((name) => targets.get(name)!.symbol)
+          );
         const renamed = renameBoundVariables(node, point, used, chosen);
         if (renamed === undefined) throw new UnavoidableCapture();
         const result = renameIntegrandParameters(renamed, point, used, chosen);
@@ -8994,8 +9125,18 @@ function renameBoundVariables(
           throw new UnavoidableCapture();
         return result;
       },
-      renameBinds
+      renameBinds,
+      {
+        copied: (node, copy, shadowed) => {
+          const formula = parameterFormula(node);
+          if (!formula) return;
+          const names = visible(shadowed);
+          const raw = renameInFormula(node.operator, formula.raw, names);
+          carryParameterFormula(node, copy, raw);
+        },
+      }
     );
+  };
 
   // Each scope below the binder is copied onto the scope above it in the
   // renamed binder, with its bindings and its record of the locals
@@ -9357,7 +9498,38 @@ function rerootScopes(
     memo.set(parent, byNode);
   }
   byNode.set(expr, result);
+  const formula = result === expr ? undefined : parameterFormula(expr);
+  if (formula) {
+    // The formula as written can hold a canonical node, with a scope of its own:
+    // the inner derivative of `D(p*D(k*u*p, u), t)`. The parent of that scope is
+    // not the scope of `expr`, but another one made for the same call, so the
+    // copies in `memo`, made for the scope of `expr`, are not used.
+    const own = new Map<Scope, Map<Expression, Expression>>();
+    const above = result.localScope ?? parent;
+    const reroot = (op: Expression): Expression => {
+      if (!isFunction(op)) return op;
+      if (op.isCanonical)
+        return rerootScopes(op, above, own, rebind, outerScopeOf(op) ?? from);
+      const ops = op.ops.map(reroot);
+      if (ops.every((x, i) => x === op.ops[i])) return op;
+      const copy = ce.function(op.operator, ops, { form: 'raw' });
+      carryParameterPath(op, copy);
+      return copy;
+    };
+    carryParameterFormula(expr, result, formula.raw.map(reroot));
+  }
   return result;
+}
+
+/** The parent of the first scope in `expr`. */
+function outerScopeOf(expr: Expression): Scope | undefined {
+  if (!isFunction(expr) || expr._numericStore !== undefined) return undefined;
+  if (expr.localScope) return expr.localScope.parent ?? undefined;
+  for (const op of expr.ops) {
+    const scope = outerScopeOf(op);
+    if (scope) return scope;
+  }
+  return undefined;
 }
 
 /**
