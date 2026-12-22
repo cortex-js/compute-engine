@@ -7205,6 +7205,13 @@ export function describeError(error: MathJsonExpression): string {
       // No site: the caret is on the division. There is no alternative
       // operator to name — a point has no reciprocal.
       return 'a point cannot be a divisor';
+    case 'protocol-call-ambiguous':
+    case 'protocol-property-ambiguous':
+      // No site: the payload is complete sentences that name the member and
+      // say what to write, and the caret is on the call.
+      return payload.length === 0
+        ? code.replaceAll('-', ' ')
+        : payload.join(' ');
     case 'no-product-between-points': {
       // No site: the caret is already on the product. The payload is a
       // machine-readable marker saying whether `Cross` applies, followed by

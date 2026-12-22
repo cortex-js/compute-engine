@@ -424,7 +424,8 @@ protocol's name (`Rounded.floor(m)`).
 compare("a", "b")
 // -> protocol-call-ambiguous: `compare` applies to a value of type
 //    `string` through `Comparable(string)` and `Comparator(string)`.
-//    Use a qualified name to narrow the one you meant.
+//    Write `Comparable.compare("a", "b")` or `Comparator.compare("a", "b")`
+//    to name the one you meant.
 
 Comparable.compare("a", "b")   // ➔ "<" — just Comparable's
 Comparator.compare("a", "b")   // ➔ -1  — just Comparator's
@@ -765,8 +766,9 @@ spelling to use instead.
 ## Diagnostics
 
 The protocol diagnostics carry their explanation in the message itself —
-each names the protocol, the type, and the way out. The full set of codes,
-grouped by when they fire:
+each names the protocol, the type, and the way out. `epsil doc <code>` prints
+a longer explanation of each code, with examples; the same text is in
+[Errors](/epsil/errors/). The full set of codes, grouped by when they fire:
 
 - **Declaring**: `protocol-member-keyword-missing`,
   `protocol-self-required`, `protocol-scope-invalid`,

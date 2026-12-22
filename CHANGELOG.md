@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **`epsil doc` explains each protocol error code, and the error of an ambiguous
+  protocol call says what to write** (CE-3734). When `integer` conforms to
+  `Monoid` and `Scalable`, which both declare `mul`, the error of `mul(3, 4)`
+  now ends with "Write `Monoid.mul(3, 4)` or `Scalable.mul(3, 4)` to name the
+  one you meant.", and its note names `epsil doc protocol-call-ambiguous`; the
+  note named `epsil doc runtime-error`. For `k.mul(4)`, it is
+  `Monoid.mul(k, 4)`. `epsil doc constructor` no longer prints the source of a
+  JavaScript function.
+
 - **`contourIntegrate` finds the poles of `tan`, `cot`, `sec` and `csc`**
   (CE-3774). `contourIntegrate(cot(z), z, circleContour(0, 1))` is `2i * pi`; it
   stayed unevaluated, although the integral of `cos(z) / sin(z)` had a value.

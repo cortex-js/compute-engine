@@ -1094,6 +1094,38 @@ describe('Epsil CLI runtime error reporting', () => {
     expect(JSON.parse(json.stdout())).toMatchObject({ code: 'zero-index' });
   });
 
+  test('a word that is a member of a plain object is not a diagnostic code', async () => {
+    const { io, stdout } = makeIo();
+    await main(['doc', 'constructor'], io);
+    expect(stdout()).not.toContain('(diagnostic)');
+  });
+
+  // Two protocols declare `mul`, and `integer` conforms to both (CE-3734).
+  const TWO_MUL = [
+    'protocol Monoid { function mul(self: Self, other: Self) -> Self }',
+    'protocol Scalable { function mul(self: Self, other: Self) -> Self }',
+    'type integer is Monoid { function mul(self, other: integer) -> integer { self * other } }',
+    'type integer is Scalable { function mul(self, other: integer) -> integer { 2 * self * other } }',
+  ];
+
+  test.each([
+    ['print(mul(3, 4))', '3, 4'],
+    ['let k = 3\nprint(k.mul(4))', 'k, 4'],
+  ])(
+    'an ambiguous protocol call says what to write: %s',
+    async (call, args) => {
+      const { io, stderr } = makeIo();
+      expect(await main(['-e', [...TWO_MUL, call].join('\n')], io)).toBe(1);
+      expect(stderr().split('\n')[0]).toBe(
+        'error: `mul` applies to a value of type `integer` through `Monoid(integer)` and `Scalable(integer)`. ' +
+          `Write \`Monoid.mul(${args})\` or \`Scalable.mul(${args})\` to name the one you meant.`
+      );
+      expect(stderr()).toContain(
+        '= note: `epsil doc protocol-call-ambiguous` explains this error'
+      );
+    }
+  );
+
   test('narrows the span to the innermost source-mapped frame', async () => {
     const { io, stderr } = makeIo();
     // The error happens at the `s` inside `CharacterFrom(s)` — the report
