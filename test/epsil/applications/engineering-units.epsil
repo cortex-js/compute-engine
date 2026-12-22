@@ -286,7 +286,7 @@ checkRel(
 
 // Each rule of "Temperature differences" in the units reference.
 check("readings subtract to a difference", 68 degF - 10 degC, 18 deltaF)
-// workaround: `205/9 degC` is 205 divided by `9 degC`, as the result prints.
+// `205/9 degC` is 205 divided by `9 degC`.
 check(
   "a difference keeps the reading's unit",
   20 degC + 5 deltaF,

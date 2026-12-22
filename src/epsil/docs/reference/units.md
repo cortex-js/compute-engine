@@ -92,8 +92,11 @@ Only the size of a degree matters for a difference.
 
 ```epsil
 20 degC + 5 deltaF
-// ➔ 205/9 degC
+// ➔ quantity(205/9, degC)
 ```
+
+A quantity whose magnitude is a fraction is written with `quantity()`,
+because `205/9 degC` is 205 divided by `9 degC`.
 
 ```epsil
 unitConvert(10 deltaC, deltaF)
@@ -112,7 +115,7 @@ a reading on any scale.
 
 ```epsil
 2 J/K * 100 degC
-// ➔ 7463/10 J
+// ➔ quantity(7463/10, J)
 ```
 
 ```epsil
@@ -122,7 +125,7 @@ N(1 - (20 degC) / (300 degC))
 
 ```epsil
 [1/2 * 20 degC + 1/2 * 30 degC, 1/2 * 68 degF + 1/2 * 86 degF]
-// ➔ [5963/20 K, 5963/20 K]
+// ➔ [quantity(5963/20, K), quantity(5963/20, K)]
 ```
 
 Convert the result to read it on another scale. To scale the number of
@@ -140,7 +143,7 @@ in front of it is the negated temperature, in kelvin.
 ```epsil
 let t = 5 degC
 [(-5 degC) * 2 J/K, -t, -t * 2 J/K]
-// ➔ [5363/10 J, -5563/20 K, -5563/10 J]
+// ➔ [quantity(5363/10, J), quantity(-5563/20, K), quantity(-5563/10, J)]
 ```
 
 No temperature is below 0 K, so in a sum a negative number of kelvins is a

@@ -631,7 +631,13 @@ const FUNCTIONS: Record<
       isFunction(expr.op1, 'Subtract')
         ? `(${serialize(expr.op1)})`
         : serialize(expr.op1);
-    return `${mag} ${unitToString(expr.op2, serialize)}`;
+    const unit = unitToString(expr.op2, serialize);
+    // A unit applies to the number just before it: Epsil reads `205/9 degC`
+    // as 205 divided by `9 degC`. A magnitude that ends with a numeric
+    // divisor is written as a call.
+    if (/\/ ?-?\d[\d.]*(e[+-]?\d+)?$/.test(mag))
+      return `quantity(${mag}, ${unit})`;
+    return `${mag} ${unit}`;
   },
 
   GCD: 'gcd',

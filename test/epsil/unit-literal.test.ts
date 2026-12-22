@@ -98,6 +98,24 @@ describe('Space-separated quantity literals', () => {
     expect(evaluate(serializeEpsil(parseEpsil(source)[0]))).toBe(expected);
   });
 
+  // `205/9 degC` is 205 divided by `9 degC`
+  test.each([
+    [
+      '[20 degC + 5 deltaF, 205/9 degC, quantity(205/9, degC)]',
+      '[quantity(205/9, degC),quantity(4100/5643, K^-1),quantity(205/9, degC)]',
+    ],
+    ['quantity(-1/2, m)', 'quantity(-1/2, m)'],
+    ['quantity(sqrt(2)/2, m/s^2)', 'quantity(sqrt(2)/2, m/s^2)'],
+    ['quantity(1 + 10^(-16), m)', 'quantity(10000000000000001/1e+16, m)'],
+    ['x + quantity(3/2, m)', 'x + quantity(3/2, m)'],
+    ['quantity(3/2, m)^x', 'quantity(3/2, m)^x'],
+    ['-2.5 m', '-2.5 m'],
+  ])('CE-3714: the printed value of %s reads as that value', (source, text) => {
+    expect(evaluate(source)).toBe(text);
+    const value = (s: string) => executeEpsil(new ComputeEngine(), s).value.json;
+    expect(value(text)).toEqual(value(source));
+  });
+
   // The name of a unit is not a use of a variable that a later statement
   // declares.
   test.each([

@@ -3900,7 +3900,7 @@ describe('the arithmetic core declares its domains', () => {
         .box(['Divide', ['Quantity', 5, { str: 'Meter' }], 2])
         .evaluate()
         .toString()
-    ).toBe('5/2 Meter');
+    ).toBe('quantity(5/2, Meter)');
 
     // A fresh symbol is still inferred `number`, not the declared carrier:
     // the inference comes from `checkNumericArgs`, which the canonical

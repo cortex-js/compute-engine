@@ -307,9 +307,12 @@ describe('PRECEDENCE', () => {
   it('should parenthesize a negated sum inside a sum', () => {
     // Without the parentheses, `1 - (1 - t)` prints `1 - 1 - t`, which
     // reads as `-t`.
-    expect(ce.parse('1-t').subs({ t: ce.parse('1-t') }).toString()).toBe(
-      '1 - (1 - t)'
-    );
+    expect(
+      ce
+        .parse('1-t')
+        .subs({ t: ce.parse('1-t') })
+        .toString()
+    ).toBe('1 - (1 - t)');
     expect(check(['Add', 1, ['Negate', ['Add', 1, ['Negate', 't']]]])).toBe(
       '1 - (1 - t)'
     );
@@ -506,6 +509,15 @@ describe('POWER BASE', () => {
     expect(ce.box(['Power', ['Not', 'p'], 2], { form: 'raw' }).toString()).toBe(
       '(!p)^2'
     );
+  });
+  it('writes a quantity whose magnitude ends with a divisor as a call', () => {
+    expect(check(['Quantity', ['Rational', 1, 2], 'm'])).toBe(
+      'quantity(1/2, m)'
+    );
+    expect(
+      ce.box(['Quantity', ['Divide', 5, -2], 'm'], { form: 'raw' }).toString()
+    ).toBe('quantity(5 / -2, m)');
+    expect(check(['Quantity', 3, ['Divide', 'm', 's']])).toBe('3 m/s');
   });
   it('keeps a name, a call and a bracketed group bare', () => {
     expect(check(['Power', ['Negate', 'x'], 3])).toBe('(-x)^3');

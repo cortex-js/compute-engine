@@ -80,6 +80,12 @@
   operands joined and its empty operands left out:
   `union(union(1..150, set(200)), set(3))` is `Union(1..150, Set(3, 200))`.
 
+- **A quantity whose magnitude is a fraction prints as a call of `quantity`**
+  (CE-3714). `20 degC + 5 deltaF` prints `quantity(205/9, degC)`; it printed
+  `205/9 degC`, which an Epsil program reads as 205 divided by `9 degC`. This
+  changes `toString()` and `print`; the MathJSON and the LaTeX are the same. A
+  quantity with an integer or a decimal magnitude still prints as `2.5 m`.
+
 ### Bug Fixes
 
 - **`takeWhile` on an infinite source gives its finite prefix** (CE-3792).
