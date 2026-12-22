@@ -243,6 +243,7 @@ import {
   rangeLast,
 } from './collections.js';
 import {
+  CancellationError,
   checkAllocation,
   checkDeadline,
   throwIfCallerCancellation,
@@ -7873,6 +7874,41 @@ function definitionAttributes(attrs: Expression | undefined): ClauseAttributes {
   if (description !== undefined && isString(description))
     out.description = description.string;
   return out;
+}
+
+/**
+ * Install the generic clause of `statement`, a canonical `DefineFunction`
+ * whose install the canonical handler skipped, in the current scope, as its
+ * evaluation does. Another statement is left alone. A clause that the run
+ * refuses (a second clause of a generic function) installs nothing: the run
+ * reports the error.
+ *
+ * For a scope whose program never runs (the interface of an Epsil file
+ * module, `canonicalizationDiagnostics()`): a generic definition refuses a
+ * second install, so the evaluation of the statement would then be an error.
+ */
+export function installSkippedGenericClause(
+  ce: ComputeEngine,
+  statement: Expression
+): void {
+  if (!isFunction(statement, 'DefineFunction')) return;
+  const [target, literal, attrs] = statement.ops;
+  const name = sym(target);
+  if (name === undefined || !isFunction(literal, 'Function')) return;
+  if (!isGenericClauseLiteral(literal)) return;
+  const def = ce.lookupDefinition(name);
+  if (def !== undefined && !canonInstallSkipped(def)) return;
+  try {
+    defineFunctionClause(
+      ce,
+      name,
+      literal,
+      undefined,
+      definitionAttributes(attrs)
+    );
+  } catch (e) {
+    if (e instanceof CancellationError) throw e;
+  }
 }
 
 /**

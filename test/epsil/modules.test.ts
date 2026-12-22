@@ -3,7 +3,10 @@
  * `docs/plans/2026-12-10-ce2178-1-epsil-file-modules.md`), with a host
  * that serves files from memory.
  */
-import { posix } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { checkSource } from '../../src/cli/check';
+import { nodeModuleHost } from '../../src/cli/module-host';
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 import { checkEpsil } from '../../src/epsil/check-epsil';
@@ -2375,6 +2378,87 @@ describe('THE CHECK OF AN EDITOR', () => {
     ).toEqual(
       expect.objectContaining({ kind: 'type', detail: 'protocol Shape' })
     );
+  });
+
+  describe('a generic function that a module exports (CE-3748)', () => {
+    const GEN = 'export function id(x: T) -> T where T { x }\n';
+
+    /** The checker and the run on `main`, with the module `/gen.epsil`. */
+    function checkAndRun(main: string, gen = GEN) {
+      const modules = { '/gen.epsil': gen };
+      const checked = check(
+        main,
+        createEpsilModuleChecker(ce, memoryHost(modules).host)
+      );
+      return { checked, ran: runProgram(modules, main) };
+    }
+
+    test('the witness: `epsil check` gives no error, and the run gives 3', () => {
+      const main = 'from "./gen.epsil" import id\nid(3)\n';
+      const { diagnostics } = checkSource(main, '/main.epsil', {
+        moduleHost: memoryHost({ '/gen.epsil': GEN }).host,
+      });
+      expect(diagnostics).toEqual([]);
+      const { checked, ran } = checkAndRun(main);
+      expect(checked).toEqual({ modules: [], statics: [] });
+      expect(ran.problems).toEqual([]);
+      expect(ran.value).toBe('3');
+    });
+
+    test('the application program `robot-kinematics` has no error', () => {
+      const path = join(__dirname, 'applications/robot-kinematics/main.epsil');
+      const { diagnostics } = checkSource(readFileSync(path, 'utf8'), path, {
+        moduleHost: nodeModuleHost(process.cwd()),
+      });
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    });
+
+    test.each([
+      ['an alias', 'from "./gen.epsil" import id as same\nsame(3)', GEN],
+      ['`import all`', 'from "./gen.epsil" import all\nid(3)', GEN],
+      ['a namespace', 'import "./gen.epsil" as g\ng::id(3)', GEN],
+      [
+        'an export list',
+        'from "./gen.epsil" import same\nsame(3)',
+        'function id(x: T) -> T where T { x }\nexport id as same',
+      ],
+      [
+        'the name of a library function',
+        'from "./gen.epsil" import solve\nsolve(3)',
+        'export function solve(x: T) -> T where T { x }',
+      ],
+    ])('%s', (_, main, gen) => {
+      const { checked, ran } = checkAndRun(main, gen);
+      expect(checked).toEqual({ modules: [], statics: [] });
+      expect(ran.value).toBe('3');
+    });
+
+    test('a call has the type that the arguments give it', () => {
+      expect(
+        checkAndRun('from "./gen.epsil" import id\nid("a") + 1').checked.statics
+      ).toEqual(['Expected `number`, got `string`']);
+      expect(
+        checkAndRun('from "./gen.epsil" import id\nid(3, 4)').checked.statics
+      ).toEqual(['Unexpected argument']);
+      // A bound of the type variable.
+      expect(
+        checkAndRun(
+          'from "./gen.epsil" import id\nid("a")',
+          'export function id<T: number>(x: T) -> T { x }'
+        ).checked.statics
+      ).toEqual(['Expected `number`, got `string`']);
+    });
+
+    test('a definition that the run refuses is not importable', () => {
+      const { checked, ran } = checkAndRun(
+        'from "./gen.epsil" import r\nr(1)',
+        'export function r(x: T) pure -> T where T { random(); x }'
+      );
+      expect(checked.statics).toEqual([
+        '`r` cannot be imported from `./gen.epsil`',
+      ]);
+      expect(ran.problems).toHaveLength(1);
+    });
   });
 
   test('the records of an interface stay out of the engine', () => {

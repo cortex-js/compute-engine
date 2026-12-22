@@ -119,6 +119,7 @@ import {
   resolvedValueDefinition,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
+import { installSkippedGenericClause } from '../compute-engine/library/core.js';
 import { isLibraryDefinition } from '../compute-engine/boxed-expression/implicit-variable-rule.js';
 import {
   getUnitDimension,
@@ -1469,7 +1470,8 @@ function collectStaticDiagnostics(
         into,
         options?.effects,
         options?.declarationTypes,
-        options?.onProgram
+        options?.onProgram,
+        options?.onScope !== undefined
       )
     );
     options?.onScope?.(checkScope);
@@ -1547,7 +1549,8 @@ function canonicalizationDiagnostics(
   diagnostics: ParsingDiagnostic[],
   effects?: EffectSummary[],
   declarationTypes?: Map<number, Type>,
-  onProgram?: ProgramInspector
+  onProgram?: ProgramInspector,
+  installGenerics = false
 ): ParsingDiagnostic[] {
   // The parser wraps a multi-statement program in `Block` (see
   // `executeEpsil()`); a single statement is not wrapped.
@@ -2856,6 +2859,13 @@ function canonicalizationDiagnostics(
     if (preparationFailure !== undefined) throw preparationFailure;
     if (onProgram && !diagnostics.some((d) => d.severity === 'error'))
       onProgram(program, order);
+    // The canonical route leaves the install of a generic function to the
+    // run (`DefineFunction`, `library/core.ts`), and a program that is only
+    // checked has no run. The installs come after the checks, so that the
+    // diagnostics are those of a check that does not give its scope.
+    if (installGenerics)
+      for (const statement of boxedStatements)
+        installSkippedGenericClause(ce, statement);
     return diagnostics;
   } finally {
     ce._deadlineFrame = savedFrame;

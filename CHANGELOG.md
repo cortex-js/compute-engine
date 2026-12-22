@@ -69,6 +69,14 @@
   yet so when the body of the `hold` function calls `D`, `Integrate` or another
   `hold` function with the `bind` parameter.
 
+- **`epsil check` accepts a program that imports a generic function from a
+  module** (CE-3748). When `gen.epsil` holds
+  `export function id(x: T) -> T where T { x }`, a check of the program
+  `from "./gen.epsil" import id` then `id(3)` gives no error; it gave
+  `unresolved-import`, although the program ran. The check also reports a wrong
+  call of the function: `id("a") + 1` is the error "Expected `number`, got
+  `string`". The same holds in an editor.
+
 - **`epsil doc` explains each protocol error code, and the error of an ambiguous
   protocol call says what to write** (CE-3734). When `integer` conforms to
   `Monoid` and `Scalable`, which both declare `mul`, the error of `mul(3, 4)`
