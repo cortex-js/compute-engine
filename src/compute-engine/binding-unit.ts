@@ -142,7 +142,7 @@ export class UnitEnvironment {
     return this._program;
   }
 
-  /** The lexical scope when the operation started (see `_startScope`). */
+  /** The scope that the operation started in (see `_startScope`). */
   get startScope(): object | undefined {
     return this._startScope;
   }
@@ -262,8 +262,10 @@ export class UnitEnvironment {
     return (existing ?? scope) as S;
   }
 
-  /** The lexical scope when the operation started, or `undefined` (an
-   * environment that is not that of an operation). */
+  /** The lexical scope when the operation started, or, for an operation
+   * inside an Epsil program, when the program started
+   * (`EngineBoxingState.operationStartScope()`). `undefined` for an
+   * environment that is not that of an operation. */
   private _startScope: object | undefined = undefined;
 
   /** True when `scope` is the scope where the operation started, or one of

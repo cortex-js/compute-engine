@@ -9095,8 +9095,11 @@ export class BoxedFunction
     // between two steps.
     const ce = this.engine;
     if (ce._opensOperation(false)) {
-      const env = UnitEnvironment.forOperation(this, ce.context?.lexicalScope);
       const state = ce._boxingState;
+      const env = UnitEnvironment.forOperation(
+        this,
+        state.operationStartScope(ce.context?.lexicalScope)
+      );
       const inner = state.withOperation(env, () => this.each());
       return (function* () {
         try {
@@ -9153,8 +9156,11 @@ export class BoxedFunction
     const ce = this.engine;
     let operation: (<T>(fn: () => T) => T) | undefined;
     if (ce._opensOperation(false)) {
-      const env = UnitEnvironment.forOperation(this, ce.context?.lexicalScope);
       const state = ce._boxingState;
+      const env = UnitEnvironment.forOperation(
+        this,
+        state.operationStartScope(ce.context?.lexicalScope)
+      );
       operation = (fn) => state.withOperation(env, fn);
     }
     const step = <T>(fn: () => T): T =>

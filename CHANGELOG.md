@@ -267,6 +267,13 @@
   printed 1. The same holds in MathJSON for a call boxed before `F` is assigned.
   A call boxed before the formulas of its names changed does not compile.
 
+- **In a function that an Epsil program defines, a derivative computed in a
+  comprehension or in the function of a `map` cancels with the same expression
+  of the body** (CE-3924). With `let dg = [D(sin(q), q) for k in 1..1]` in a
+  function, `dg[1] - cos(q)` is 0; it was `-cos(q) + cos(q)`. The same holds for
+  a loop over the elements, for a comparison (`dg[1] == cos(q)` is `true`; it
+  stayed unevaluated) and in a `do` block.
+
 - **`nIntegrate`, `nLimit` and `nd` of a function parameter read the formula
   that the call gives it** (CE-4042). With
   `function g(p) { nIntegrate(D(p, t), 0, 1) }`, `g(t^3)` is 1; it printed 0.

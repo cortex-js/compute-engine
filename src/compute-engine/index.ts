@@ -1708,7 +1708,10 @@ export class ComputeEngine implements IComputeEngine {
     // encloses it (see `_opensOperation()`).
     if (current !== undefined && !current.isProgram) return fn();
     return state.withOperation(
-      UnitEnvironment.forOperation(input, this.context?.lexicalScope),
+      UnitEnvironment.forOperation(
+        input,
+        state.operationStartScope(this.context?.lexicalScope)
+      ),
       fn
     );
   }
@@ -1722,7 +1725,7 @@ export class ComputeEngine implements IComputeEngine {
     if (this._opensOperation(true)) {
       evaluation.operation = UnitEnvironment.forOperation(
         input,
-        this.context?.lexicalScope
+        state.operationStartScope(this.context?.lexicalScope)
       );
       return;
     }

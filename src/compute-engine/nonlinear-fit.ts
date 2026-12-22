@@ -3101,7 +3101,7 @@ function fitOperation(
   ce: IComputeEngine
 ): (ops: ReadonlyArray<Expression>) => UnitEnvironment | undefined {
   if (!ce._opensOperation(false)) return () => undefined;
-  const scope = ce.context?.lexicalScope;
+  const scope = ce._boxingState.operationStartScope(ce.context?.lexicalScope);
   return (ops) => UnitEnvironment.forOperation([...ops], scope);
 }
 

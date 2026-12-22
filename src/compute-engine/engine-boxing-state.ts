@@ -78,6 +78,22 @@ export class EngineBoxingState<Scope extends object> {
     return ops.length === 0 ? undefined : ops[ops.length - 1].env;
   }
 
+  /**
+   * The start scope (`UnitEnvironment.forOperation()`) of an operation that
+   * starts now, with `scope` as the lexical scope: the start scope of the
+   * Epsil program in progress, or `scope` when there is none.
+   *
+   * An operation inside a program can start in the call of a function (the
+   * element read `dg[1]` runs a comprehension there). The scope of the call is
+   * made again by each call, so it is not the home scope of a free name. In a
+   * function that the program defines, the `q` of the value of `D(sin(q), q)`
+   * must have the home scope that the `q` of the body has
+   * (`UnitEnvironment.homeScopeOf()`).
+   */
+  operationStartScope(scope: object | undefined): object | undefined {
+    return this.currentOperation()?.startScope ?? scope;
+  }
+
   /** Run `fn` with `env` as the environment of the operation in progress,
    * and put back the previous one at the end, also on a throw. */
   withOperation<T>(env: UnitEnvironment, fn: () => T): T {

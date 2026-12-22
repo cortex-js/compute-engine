@@ -85,16 +85,10 @@ function checkVanishes(
 // The coordinates are free symbols, and what is known about them is stated
 // once: a radius is positive, a polar angle is in (0, pi). With `r > 0`,
 // `simplify(sqrt(r^2))` is `r`.
-// workaround (CE-3924): every coordinate has an assumption at the top level,
-// also those that need none (`z`, `x`). Without it, a derivative computed in
-// a comprehension inside a function holds a symbol that does not cancel with
-// the same symbol of the body: `-cos(q) + cos(q)` does not simplify to 0.
 assume(r > 0)
 assume(0 < theta < pi)
 assume(0 <= phi < 2pi)
-assume(z in RealNumbers)
 assume(t > 0)
-assume(x in RealNumbers)
 assume(y > 0)
 assume(-pi < u <= pi)
 assume(0 <= v < 2pi)

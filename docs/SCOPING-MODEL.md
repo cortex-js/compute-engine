@@ -172,6 +172,14 @@ expression boxed in it reads them.
 resolves, they are the same binding when both are free names with the same
 home scope and name. A free name is never the variable of a binder.
 
+In an Epsil program, an operation can start in the call of a function that the
+program defines: the read of `dg[1]`, with
+`let dg = [D(sin(q), q) for k in 1..1]`, evaluates `D` there. The scope of the
+call is not the home scope of the `q` that the operation makes. That `q` has its
+home where the evaluation of the statement puts it, which is the home of the `q`
+of the body, so `dg[1] - cos(q)` is 0
+(`EngineBoxingState.operationStartScope()`).
+
 The setters `value` and `type` of a free name are host writes: they declare
 the name in its home scope, as `ce.assign()` and `ce.declare()` do
 (`ce.box('w').value = 3` declares `w`).
