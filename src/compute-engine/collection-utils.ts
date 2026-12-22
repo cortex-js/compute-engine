@@ -417,9 +417,10 @@ export function innerCollectionCannotBeWalked(mapped: Expression): boolean {
  * The walk is synchronous. A `FlatMap` whose source applies an operator that
  * has only an `evaluateAsync` handler is not walked, as in
  * {@link listedFlatMapView}: the walk would read the unevaluated calls of the
- * source, on both routes, and a `Map` over a set does not merge two such
- * calls that give one value. `FlatMap(Map(slowF, Set(1, 2)), x ↦ 1..2)` has
- * `2` elements when `slowF(1) = slowF(2)`, not `4`.
+ * source, and a `Map` over a set does not merge two such calls that give one
+ * value. `FlatMap(Map(slowF, Set(1, 2)), x ↦ 1..2)` has `2` elements when
+ * `slowF(1) = slowF(2)`, not `4`. The asynchronous route counts it with its
+ * asynchronous walk (`awaitedViewRead()`, `boxed-function.ts`).
  */
 function walkCanAnswerCount(xs: Expression): boolean {
   return (

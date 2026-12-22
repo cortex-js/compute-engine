@@ -124,8 +124,10 @@ test('IsEmpty of a view that gives the symbol as data is False', async () => {
 // The source of the view is examined too. The synchronous `Map` gives the
 // distinct unevaluated elements `slowF(1)` and `slowF(2)`, but `slowF`
 // returns `0` for both, so the set of values has one element. A count of the
-// unevaluated source would be wrong: the view stays unevaluated.
-test('a source that applies an asynchronous-only symbol is not listed', async () => {
+// unevaluated source would be wrong: the view stays unevaluated under
+// `evaluate()`, and is counted with the awaited values under
+// `evaluateAsync()` (CE-3907).
+test('a source that applies an asynchronous-only symbol is not listed by the synchronous walk', async () => {
   const ce = new ComputeEngine();
   ce.declare('slowF', {
     signature: '(integer) -> integer',
@@ -140,14 +142,15 @@ test('a source that applies an asynchronous-only symbol is not listed', async ()
     ],
   ];
   expect(ce.box(json).evaluate().operator).toBe('Count');
-  expect((await ce.box(json).evaluateAsync()).operator).toBe('Count');
+  expect(show(await ce.box(json).evaluateAsync())).toBe('2');
 });
 
 // A `FlatMap` that is known to be finite (its callback gives a range, a
 // tuple or a scalar) is counted by a synchronous walk, which does not walk a
 // view whose source applies an asynchronous-only symbol either: the walk
-// would read the unevaluated calls. The value of the range case is
-// `2`, since `slowF` gives `0` for both elements of the set.
+// would read the unevaluated calls. Under `evaluateAsync()` the source is the
+// set of the awaited values, `Set(0)`, since `slowF` gives `0` for both
+// elements. `Reverse` of a view with no known count stays a view.
 describe('a finite view over a source that applies an asynchronous-only symbol', () => {
   const ce = new ComputeEngine();
   ce.declare('slowF', {
@@ -156,18 +159,22 @@ describe('a finite view over a source that applies an asynchronous-only symbol',
   });
   const source: Json = ['Map', 'slowF', ['Set', 1, 2]];
   test.each([
-    ['a range', ['Range', 1, 2]],
-    ['a tuple', ['Tuple', 'x', 'x']],
-    ['a scalar', ['Add', 'x', 1]],
-  ] as [string, Json][])('%s as the callback result', async (_, body) => {
-    const view: Json = ['FlatMap', source, ['Function', body, 'x']];
-    expect(ce.box(view).isFiniteCollection).toBe(true);
-    for (const op of ['Count', 'Reverse', 'IsEmpty']) {
-      const json: Json = [op, view];
-      expect(ce.box(json).evaluate().operator).toBe(op);
-      expect((await ce.box(json).evaluateAsync()).operator).toBe(op);
+    ['a range', ['Range', 1, 2], '2'],
+    ['a tuple', ['Tuple', 'x', 'x'], '1'],
+    ['a scalar', ['Add', 'x', 1], '1'],
+  ] as [string, Json, string][])(
+    '%s as the callback result',
+    async (_, body, count) => {
+      const view: Json = ['FlatMap', source, ['Function', body, 'x']];
+      expect(ce.box(view).isFiniteCollection).toBe(true);
+      for (const op of ['Count', 'Reverse', 'IsEmpty'])
+        expect(ce.box([op, view]).evaluate().operator).toBe(op);
+      const awaited = (op: string) => ce.box([op, view]).evaluateAsync();
+      expect(show(await awaited('Count'))).toBe(count);
+      expect(show(await awaited('IsEmpty'))).toBe('"False"');
+      expect((await awaited('Reverse')).operator).toBe('Reverse');
     }
-  });
+  );
 });
 
 // A symbol counts as data only at a position known to hold data (an operand
@@ -239,23 +246,18 @@ describe('a symbol at an operand position that can apply it', () => {
     );
   });
 
-  // `Map` over a set has no asynchronous walk.
-  test.each([
-    [
-      'an alias at the callback of Map in the source',
+  // The source is read with its walk, which awaits `slowF`: `Set(10, 20)`.
+  test('an alias at the callback of Map in the source', async () => {
+    const json: Json = [
+      'Count',
       [
-        'Count',
-        [
-          'FlatMap',
-          ['Map', 'alias', ['Set', 1, 2]],
-          ['Function', ['Range', 1, 2], 'x'],
-        ],
+        'FlatMap',
+        ['Map', 'alias', ['Set', 1, 2]],
+        ['Function', ['Range', 1, 2], 'x'],
       ],
-    ],
-  ] as [string, Json][])('%s', async (_, json) => {
-    const op = (json as [string])[0];
-    expect(ce.box(json).evaluate().operator).toBe(op);
-    expect((await ce.box(json).evaluateAsync()).operator).toBe(op);
+    ];
+    expect(ce.box(json).evaluate().operator).toBe('Count');
+    expect(show(await ce.box(json).evaluateAsync())).toBe('4');
   });
 });
 

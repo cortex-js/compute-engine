@@ -2,6 +2,17 @@
 
 ### Resolved Issues
 
+- **`evaluateAsync()` merges the equal values of a function mapped over a set
+  when the function has only an `evaluateAsync` handler** (CE-3907). With
+  `slowF` such a function that returns `0`, `Count(Map(slowF, Set(1, 2)))` gave
+  `2` and now gives `1`, `ListFrom` of the same map gave
+  `[slowF(1), slowF(2)]` and now gives `[0]`, and the map itself gives
+  `Set(0)`. This also applies to a `Join` of such a map with a set, and to the
+  `Sum`, `Unique` and `SetFrom` of either one. The `Count` of an `Append`, a
+  `Dedup` or a `ListJoin` of such a map compared the calls and not their
+  values, and now stays unevaluated. `Contains` of such a map, or of a `Join`
+  with it, compared the calls too, and now stays unevaluated.
+
 - **The matrix operators accept a matrix with an element that applies an
   undeclared function, such as `a(t)`** (CE-3934). `determinant`, `inverse`,
   `trace`, `diagonal`, `dot` and the others stayed unevaluated.

@@ -1321,6 +1321,191 @@ describe('A VIEW OVER A SOURCE READS IT ON THE ASYNCHRONOUS ROUTE', () => {
   });
 });
 
+// CE-3907: a `Map` or a `Join` that gives a set keeps one copy of each
+// awaited value. Two calls that give one value are one element, although the
+// unevaluated calls are different expressions.
+describe('A VIEW THAT GIVES A SET MERGES THE AWAITED VALUES', () => {
+  function setEngine(counter: Counter = { calls: 0 }): ComputeEngine {
+    const ce = new ComputeEngine();
+    ce.declare('slowF', {
+      signature: '(integer) -> integer',
+      evaluateAsync: async (_ops, { engine: e }) => {
+        counter.calls += 1;
+        return e.Zero;
+      },
+    });
+    // `slowMod(x)` is `x mod 2`, and `slowMod(4)` fails.
+    ce.declare('slowMod', {
+      signature: '(integer) -> integer',
+      evaluateAsync: async ([x], { engine: e }) => {
+        counter.calls += 1;
+        if (x.re === 4) throw new Error('refused');
+        return e.number(x.re % 2);
+      },
+    });
+    return ce;
+  }
+
+  async function read(
+    json: unknown,
+    options?: { materialization: boolean | number | [number, number] }
+  ) {
+    const counter: Counter = { calls: 0 };
+    const value = await setEngine(counter)
+      .box(json as never)
+      .evaluateAsync(options);
+    return [value.json, counter.calls];
+  }
+
+  const m = ['Map', 'slowF', ['Set', 1, 2]];
+  const mod = ['Map', 'slowMod', ['Set', 1, 2, 3]];
+
+  test('the witness', async () => {
+    const ce = setEngine();
+    const value = async (json: unknown) =>
+      (await ce.box(json as never).evaluateAsync()).json;
+    expect(await value(['Count', m])).toBe(1);
+    expect(await value(['ListFrom', m])).toEqual(['List', 0]);
+    expect(await value(m)).toEqual(['Set', 0]);
+  });
+
+  test.each([
+    ['Length', ['Length', mod], 2, 3],
+    ['Sum', ['Sum', mod], 1, 3],
+    ['Unique', ['Unique', mod], ['List', 1, 0], 3],
+    ['SetFrom', ['SetFrom', mod], ['Set', 0, 1], 3],
+    [
+      'Count of the SetFrom of a list',
+      ['Count', ['SetFrom', ['Map', 'slowMod', ['List', 1, 2, 3]]]],
+      2,
+      3,
+    ],
+    ['Reduce', ['Reduce', mod, 'Add', 0], 1, 3],
+    [
+      'Count of a Map of the set',
+      ['Count', ['Map', ['Function', ['Add', 'x', 1], 'x'], mod]],
+      2,
+      3,
+    ],
+    [
+      'Count of a Filter of the set',
+      ['Count', ['Filter', mod, ['Function', ['Less', 'x', 1], 'x']]],
+      1,
+      3,
+    ],
+    ['Count of a Join', ['Count', ['Join', m, ['Set', 0, 3]]], 2, 2],
+    ['a Join', ['Join', m, ['Set', 0, 3]], ['Set', 0, 3], 2],
+    ['Sum of a Join', ['Sum', ['Join', mod, ['Set', 1, 4]]], 5, 3],
+    [
+      'ListFrom of a Join with one element',
+      ['ListFrom', ['Join', mod, 0, 4]],
+      ['List', 1, 0, 4],
+      3,
+    ],
+    ['ListJoin with a list', ['ListJoin', ['List', 7], m], ['List', 7, 0], 2],
+    ['SlidingWindow', ['SlidingWindow', mod, 2], ['List', ['List', 1, 0]], 3],
+    // The emptiness is the one of the source: no callback is applied.
+    ['IsEmpty', ['IsEmpty', m], 'False', 0],
+    ['Count of an empty set', ['Count', ['Map', 'slowF', ['Set']]], 0, 0],
+  ] as [string, unknown, unknown, number][])(
+    '%s',
+    async (_, json, expected, calls) => {
+      expect(await read(json)).toEqual([expected, calls]);
+    }
+  );
+
+  test('the materialization option', async () => {
+    expect(await read(mod, { materialization: true })).toEqual([
+      ['Set', 0, 1],
+      3,
+    ]);
+    expect(await read(mod, { materialization: 1 })).toEqual([
+      ['Set', 1, 'ContinuationPlaceholder'],
+      2,
+    ]);
+    expect(await read(mod, { materialization: [1, 1] })).toEqual([
+      ['Set', 1, 'ContinuationPlaceholder'],
+      2,
+    ]);
+  });
+
+  test('a symbol whose value is such a view', async () => {
+    const ce = setEngine();
+    ce.assign('s', ce.box(mod as never));
+    expect((await ce.box(['Count', 's']).evaluateAsync()).json).toBe(2);
+    expect((await ce.box(['ListFrom', 's']).evaluateAsync()).json).toEqual([
+      'List',
+      1,
+      0,
+    ]);
+  });
+
+  test('a callback that rejects', async () => {
+    const ce = setEngine();
+    const json = ['Count', ['Map', 'slowMod', ['Set', 3, 4]]];
+    await expect(ce.box(json as never).evaluateAsync()).rejects.toThrow(
+      'refused'
+    );
+  });
+
+  // The count of an infinite source is not known, and no callback is applied.
+  test('an infinite source', async () => {
+    const json = ['Count', ['Map', 'slowF', 'PositiveIntegers']];
+    expect(await read(json)).toEqual([json, 0]);
+  });
+
+  const dedup = ['Dedup', ['Map', 'slowF', ['List', 1, 2]]];
+
+  // An `Append` and a `Dedup` have no asynchronous walk. Their count would
+  // compare the unevaluated calls (`3` and `2`), so it stays unevaluated.
+  // The count of a `ListJoin` is the sum of the counts of its operands.
+  test.each([
+    ['Append', ['Append', m, 3]],
+    ['Dedup', dedup],
+    ['ListJoin', ['ListJoin', ['List', 7], m]],
+  ] as [string, unknown][])('Count of %s', async (_, view) => {
+    expect(await read(['Count', view])).toEqual([['Count', view], 0]);
+  });
+
+  test('a position from the end that needs such a count', async () => {
+    const json = ['At', ['ListJoin', ['List', 7], m], -3];
+    expect(await read(json)).toEqual([json, 0]);
+  });
+
+  // These counts compare no element.
+  test.each([
+    ['a Join with an infinite set', ['Join', 'Integers', m]],
+    ['an infinite Repeat', ['Repeat', m]],
+    ['a Cycle', ['Cycle', dedup]],
+  ] as [string, unknown][])('the infinite count of %s', async (_, view) => {
+    expect(await read(['Count', view])).toEqual(['PositiveInfinity', 0]);
+  });
+
+  test('the count of a finite Repeat', async () => {
+    expect(await read(['Count', ['Repeat', m, 3]])).toEqual([3, 0]);
+  });
+
+  // The size of an operand with no value is not known: no callback is applied.
+  test('a Join with a set that has no value stays a view', async () => {
+    const counter: Counter = { calls: 0 };
+    const ce = setEngine(counter);
+    ce.declare('v', 'set<integer>');
+    const json = ['Join', m, 'v'];
+    expect((await ce.box(json as never).evaluateAsync()).json).toEqual(json);
+    expect(counter.calls).toBe(0);
+  });
+
+  test('a search stays unevaluated', async () => {
+    expect(await read(['Contains', m, 0])).toEqual([['Contains', m, 0], 0]);
+  });
+
+  test('the synchronous route is unchanged', () => {
+    const ce = setEngine();
+    expect(ce.box(['Count', m] as never).evaluate().json).toBe(2);
+    expect(ce.box(m as never).evaluate().json).toEqual(m);
+  });
+});
+
 // CE-111.4, stage 5: the readers of a view (`Sum`, `Mean`, `First`, `At`,
 // `Length`, `Any`, `Find`, `Sort`, …) read the awaited elements of a view
 // whose callback applies an operator that has only an `evaluateAsync`

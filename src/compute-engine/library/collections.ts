@@ -14864,17 +14864,22 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
   // The read by position is shared with the asynchronous route
   // (`joinAtSteps`).
   at: (expr, index) => runUnyielding(joinAtSteps(expr, index, undefined)),
-  // On the asynchronous route, a `Join` that does not deduplicate or merge
-  // keys, and whose operands can apply an operator that has only an
-  // `evaluateAsync` handler, gives its elements from the walk of each
-  // operand (`positionalViewWalks()`). It reads an element by position with
-  // the read by position of its operands, unless the count of an operand
-  // would apply such an operator (a `Filter`): it is then read with its
-  // walk (`atSteps()`).
-  walkSteps: (expr, route) =>
-    positionalViewWalks(expr) ? joinCells(expr, route) : undefined,
+  // On the asynchronous route, a `Join` that does not merge keys, and whose
+  // operands can apply an operator that has only an `evaluateAsync` handler,
+  // gives its elements from the walk of each operand
+  // (`positionalViewWalks()`), deduplicated when it gives a set. It reads an
+  // element by position with the read by position of its operands, unless it
+  // gives a set or the count of an operand would apply such an operator (a
+  // `Filter`): it is then read with its walk (`atSteps()`).
+  walkSteps: (expr, route) => {
+    if (!positionalViewWalks(expr)) return undefined;
+    const cells = joinCells(expr, route);
+    return producesSet(expr) ? deduplicatingSteps(cells, expr) : cells;
+  },
   atSteps: (expr, index, route) =>
-    positionalViewWalks(expr) && !facetsApplyAsyncOnlyOperator(expr)
+    positionalViewWalks(expr) &&
+    !producesSet(expr) &&
+    !facetsApplyAsyncOnlyOperator(expr)
       ? joinAtSteps(expr, index, route)
       : undefined,
 };
@@ -18138,16 +18143,17 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // iterator with the callback awaited (`mapAsyncWalk`). Any other `Map`
         // is read with the iterator: its elements are the same on both routes,
         // and the iterator keeps the compiled path and the element memo. A
-        // set-kind `Map` deduplicates its cells, which the asynchronous walk
-        // does not do yet: it is read with the iterator too.
-        walkSteps: (expr, route) =>
-          isFunction(expr) && !producesSet(expr) && walksAsynchronously(expr)
-            ? mapAsyncWalk(expr, route)
-            : undefined,
+        // set-kind `Map` deduplicates its awaited cells.
+        walkSteps: (expr, route) => {
+          if (!isFunction(expr) || !walksAsynchronously(expr)) return undefined;
+          const cells = mapAsyncWalk(expr, route);
+          return producesSet(expr) ? deduplicatingSteps(cells, expr) : cells;
+        },
         at: (expr: Expression, index: number | string) =>
           runUnyielding(mapAtSteps(expr, index, undefined)),
-        // The cell at one position on the asynchronous route, with the same
-        // test as `walkSteps`.
+        // The cell at one position on the asynchronous route. The position of
+        // an element of a set-kind `Map` depends on the elements before it:
+        // it is read with the walk (`atSteps()`).
         atSteps: (expr, index, route) =>
           isFunction(expr) && !producesSet(expr) && walksAsynchronously(expr)
             ? mapAtSteps(expr, index, route)
@@ -32815,7 +32821,9 @@ function keyedMergeIterator(
   };
 }
 
-/** Wrap `source` so it yields only the FIRST occurrence of each value.
+/** A test that answers `true` for the FIRST occurrence of each value of one
+ * walk, given its elements in order. `deduplicatingIterator()` and
+ * `deduplicatingSteps()` keep the elements that it accepts.
  *
  * `Join` and `Append` are LAZY: they wrap their operands instead of
  * materializing, so when they adopt the `set` kind nothing else in the
@@ -32838,11 +32846,10 @@ function keyedMergeIterator(
  * A `Nothing` that the source yields (a `Map` callback that answers
  * `Nothing`) is an element, as in a `Set` literal (`canonicalSet` keeps a
  * `Nothing` element), and is deduplicated as any other element. */
-function deduplicatingIterator(
-  source: Iterator<Expression>,
+function firstOccurrenceTest(
   limit: number,
   operator: string
-): Iterator<Expression> {
+): (value: Expression) => boolean {
   const seen = new Map<number, Expression[]>();
   // Cap the SOURCE walk at `ce.iterationLimit`, mirroring `Dedup`'s iterator:
   // this loop advances only on a DISTINCT element, so a source that repeats
@@ -32859,29 +32866,66 @@ function deduplicatingIterator(
   // to `undefined` by the terminal consumers (`count`, `at`); any other
   // cancellation (deadline/timeout) propagates.
   let sinceEmit = 0;
+  return (value) => {
+    const bucket = seen.get(value.hash);
+    if (bucket !== undefined && bucket.some((x) => isSameValue(x, value))) {
+      // A DUPLICATE is not emitted, so each pull counts toward the cap.
+      if (++sinceEmit > limit)
+        throw new CancellationError({
+          cause: 'iteration-limit-exceeded',
+          message: `Iteration limit of ${limit} exceeded while evaluating ${operator}()`,
+        });
+      return false;
+    }
+    if (bucket === undefined) seen.set(value.hash, [value]);
+    else bucket.push(value);
+    sinceEmit = 0;
+    return true;
+  };
+}
+
+/** `source` with only the first occurrence of each value
+ * (`firstOccurrenceTest()`). */
+function deduplicatingIterator(
+  source: Iterator<Expression>,
+  limit: number,
+  operator: string
+): Iterator<Expression> {
+  const isFirst = firstOccurrenceTest(limit, operator);
   return {
     next: () => {
       for (;;) {
         const { value, done } = source.next();
         if (done || value === undefined)
           return { value: undefined, done: true };
-        const bucket = seen.get(value.hash);
-        if (bucket !== undefined && bucket.some((x) => isSameValue(x, value))) {
-          // A DUPLICATE is not emitted, so each pull counts toward the cap.
-          if (++sinceEmit > limit)
-            throw new CancellationError({
-              cause: 'iteration-limit-exceeded',
-              message: `Iteration limit of ${limit} exceeded while evaluating ${operator}()`,
-            });
-          continue;
-        }
-        if (bucket === undefined) seen.set(value.hash, [value]);
-        else bucket.push(value);
-        sinceEmit = 0;
-        return { value, done: false };
+        if (isFirst(value)) return { value, done: false };
       }
     },
   };
+}
+
+/** The asynchronous form of `deduplicatingIterator()` for the walk `source`
+ * of the set-kind view `expr`: the awaited values are compared, so two calls
+ * that give one value are one element. */
+function deduplicatingSteps(
+  source: ElementSteps,
+  expr: Expression
+): ElementSteps {
+  const isFirst = firstOccurrenceTest(
+    expr.engine._walkIterationLimit(expr),
+    expr.operator
+  );
+  return (function* () {
+    try {
+      for (;;) {
+        const r = yield* pullElement(source);
+        if (r.done) return undefined;
+        if (isFirst(r.value)) yield r.value;
+      }
+    } finally {
+      source.return?.(undefined);
+    }
+  })();
 }
 
 /** The number of DISTINCT elements of a set-kind lazy collection, by walking
