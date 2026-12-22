@@ -331,6 +331,7 @@ import {
   canonicalLimitsSequence,
   canonicalWithEscapingReturn,
 } from './utils.js';
+import { accurateLimit } from './accurate-limit.js';
 import {
   asWrittenList,
   listElements,
@@ -8785,6 +8786,10 @@ function limitDirection(isNotReal: (x: number) => boolean, x: number): number {
  * converge. Its samples come from the interpreter, because a compiled
  * function answers `NaN` for some functions of a complex argument (`Gamma`).
  *
+ * When the machine samples of a real function give no limit at 0 or at an
+ * infinite point, they are computed again with big decimals
+ * (`accurateLimit()`).
+ *
  * Without `dir`, the limit is from above, or, when `twoSided` is set and the
  * point is finite, the two-sided limit: `NaN` when the limits from above and
  * from below differ (`|x|/x` at 0). A side on which the function has no
@@ -8860,12 +8865,11 @@ function numericLimitValue(
         );
       }, target);
     }
+    let value = limit(sampled, target, direction, engine._deadline);
+    if (Number.isNaN(value) && (target === 0 || !Number.isFinite(target)))
+      value = accurateLimit(engine, f, sampled, at, target, direction);
     // A numeric limit is a float, even when its value is an integer
-    return engine.number(
-      engine._inexactNumericValue(
-        limit(sampled, target, direction, engine._deadline) + 0
-      )
-    );
+    return engine.number(engine._inexactNumericValue(value + 0));
   }
 
   // Each sample is evaluated once and read twice (real part, imaginary part).

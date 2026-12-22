@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **`NLimit`, and `N()` of a `Limit`, give a value for more limits at infinity
+  and at 0 whose terms overflow or cancel** (CE-3880). In Epsil,
+  `nLimit((n!)^(1/n) / n, oo)` gave `NaN` and now gives `0.36787944117…`
+  (`1/e`), and `nLimit(n * (e - (1 + 1/n)^n), oo)` gave `NaN` and now gives
+  `1.35914091422…` (`e/2`). The ratio test on a function `a` that the program
+  defines, `nLimit(a(n + 1) / a(n), oo)`, has a value too. A function that
+  converges as slowly as `1 / ln(n)` still gives `NaN`, and so does one whose
+  terms overflow and that computes a sum, a product or an integral.
+
 - **A conversion, a sum and a ratio of exact quantities are exact when one unit
   is a whole multiple of the other** (CE-3866). `(165 min) / (1 h)` gave
   `2.74999999999999989` and now gives `11/4`. `2 h + 5 min` is `25/12 h`, and

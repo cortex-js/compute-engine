@@ -1,5 +1,8 @@
 import { engine } from '../../../utils.js';
 import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { isFunction } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
+import { executeEpsil } from '../../../../src/epsil.js';
 import { limit } from '../../../../src/compute-engine/numerics/numeric.js';
 import { limit as numericsLimit } from '../../../../src/numerics.js';
 
@@ -956,5 +959,95 @@ describe('CE-3905 a numeric limit of a function that varies on a large scale', (
       expect(
         limit((x) => (1 + 1 / x) ** x * (1 + x ** -p), Infinity)
       ).toBeNaN();
+  });
+});
+
+describe('CE-3880 numeric limits whose terms overflow or cancel', () => {
+  const run = (source: string): Expression =>
+    executeEpsil(new ComputeEngine(), source).value;
+  const values = (source: string): number[] => {
+    const list = run(source);
+    return isFunction(list, 'List') ? list.ops.map((x) => x.re) : [];
+  };
+  const expectClose = (actual: number[], expected: number[]): void => {
+    expect(actual).toHaveLength(expected.length);
+    expected.forEach((x, i) => expect(actual[i]).toBeCloseTo(x, 8));
+  };
+
+  test('the witness of the issue', () => {
+    expectClose(
+      values(
+        '[nLimit((2^n / n^3)^(1/n), oo), nLimit(n*(e - (1 + 1/n)^n), oo), nLimit((1 + 1/n)^(n^2) * exp(-n), oo), nLimit((n!)^(1/n)/n, oo)]'
+      ),
+      [2, Math.E / 2, Math.exp(-1 / 2), 1 / Math.E]
+    );
+    expect(
+      run('N(limit(n! / (sqrt(2*pi*n) * (n/e)^n), n, oo))').re
+    ).toBeCloseTo(1, 10);
+  });
+
+  test('the ratio test on a user function', () => {
+    expectClose(
+      values(
+        'let a = n => n^3 / 2^n\nlet b = n => n! / n^n\n[nLimit(a(n+1)/a(n), oo), nLimit(b(n+1)/b(n), oo)]'
+      ),
+      [1 / 2, 1 / Math.E]
+    );
+  });
+
+  test('a limit at 0, at -oo, and of a binomial coefficient', () => {
+    expectClose(
+      values(
+        '[nLimit((1+x)^(1/x^2) * exp(-1/x), 0), nLimit((1+x)^(1/x^2) * exp(-1/x), 0, 0), nLimit((1 - 1/n)^(n^2) * exp(n), -oo), nLimit(binomial(2n, n) * sqrt(n) / 4^n, oo)]'
+      ),
+      [
+        Math.exp(-1 / 2),
+        Math.exp(-1 / 2),
+        Math.exp(-1 / 2),
+        1 / Math.sqrt(Math.PI),
+      ]
+    );
+  });
+
+  test('a function with no limit, or a slow convergence, stays NaN', () => {
+    const factor = '(1 + 1/n)^(n^2) * exp(-n)';
+    for (const f of [
+      '2^n / n^3',
+      `${factor} * sin(n)`,
+      `${factor} * (1 + cos(pi*n)/1000 + 1/sqrt(n))`,
+      `${factor} * (1 + cos(ln(n)))`,
+      `${factor} * n^0.1`,
+      `${factor} * (1 + 1/ln(n + 1))`,
+      // The samples are near 1/e up to n = 10^11; the limit is 2/e.
+      '(n!)^(1/n)/n * (1 + n/(10^14 + n))',
+      // The exponentials leave the range of a big decimal near n = 10^8,
+      // before the slow term is small: the samples from there are 1.
+      '1 + (1 + 1/n)^(n^3) * exp(-n^2 + n/2) * (1 + n^(-0.3))',
+    ])
+      expect(run(`nLimit(${f}, oo)`).re).toBeNaN();
+  });
+
+  test('an exponentially small term is not lost', () => {
+    // At n = 150, `1 + e^(-n)` needs 66 digits.
+    expectClose(
+      values(
+        '[nLimit(2 + exp(2n) * (1 - tanh(n)), oo), nLimit((1 - tanh(n + 1000)) / exp(-2 * (n + 1000)), oo), nLimit((1 + 1/n^n)^(n^n), oo), nLimit(erfc(n) * exp(n^2) * n, oo)]'
+      ),
+      [4, 2, Math.E, 1 / Math.sqrt(Math.PI)]
+    );
+  });
+
+  test('a power with a very large exponent is not computed', () => {
+    // It would take about 10 s for one sample.
+    for (const f of ['(1 + 1/n)^(n^n)', '(1 + 1/n)^(n!)'])
+      expect(run(`nLimit(${f}, oo)`).re).toBeNaN();
+  });
+
+  test('the samples at a raised precision leave the engine unchanged', () => {
+    const ce = new ComputeEngine();
+    const pi = ce.expr('Pi').N().toString();
+    executeEpsil(ce, 'nLimit((n!)^(1/n)/n, oo)');
+    expect(ce.precision).toBe(new ComputeEngine().precision);
+    expect(ce.expr('Pi').N().toString()).toBe(pi);
   });
 });

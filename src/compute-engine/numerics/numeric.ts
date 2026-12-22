@@ -1067,19 +1067,30 @@ export const LIMIT_PROBE_ITERATION_BUDGET = 1e6;
  */
 const LIMIT_STARTS = 21;
 
+/**
+ * The limit of `f` at `x`, from above (`dir` > 0), from below (`dir` < 0) or
+ * from both sides (0), or `NaN` when the samples do not give one.
+ *
+ * `accurate` says that each finite sample of `f` is correct to about the last
+ * digit of a double, and that a sample which is not is `NaN`. No estimate then
+ * needs the tolerance for the samples before a `NaN` that `isConfirmed()` has
+ * for machine arithmetic, and only the first 3 starts are tried, because such
+ * a sample is expensive.
+ */
 export function limit(
   f: (x: number) => number,
   x: number,
   dir = 1,
-  deadline?: number | DeadlineFrame
+  deadline?: number | DeadlineFrame,
+  accurate = false
 ): number {
   // A call reached through compiled code (`_SYS.limit`) has no deadline of
   // its own: inherit the ambient one (see interruptible.ts).
   deadline ??= getAmbientDeadline();
   if (dir === 0) {
     // Approach from both sides
-    const left = limit(f, x, -1, deadline);
-    const right = limit(f, x, 1, deadline);
+    const left = limit(f, x, -1, deadline, accurate);
+    const right = limit(f, x, 1, deadline, accurate);
     // Two infinite limits agree when they have the same sign.
     if (!Number.isFinite(left) || !Number.isFinite(right))
       return left === right ? left : NaN;
@@ -1122,16 +1133,18 @@ export function limit(
     return y;
   };
   let afterNoValue = false;
-  const starts = Number.isFinite(x) && x !== 0 ? 3 : LIMIT_STARTS;
+  const starts = accurate || (Number.isFinite(x) && x !== 0) ? 3 : LIMIT_STARTS;
   for (let k = 0; k < starts; k++) {
     const scale = 8 ** k;
     const result = limitFromStart(sampled, x, dir, scale, deadline);
     const { value, horizon } = result;
+    // Machine samples can stop early, so `isConfirmed()` accepts less.
+    const early = horizon && !accurate;
     if (
       !Number.isNaN(value) &&
       (afterNoValue
         ? approachesGradually(sampled, x, dir, value, deadline)
-        : isConfirmed(sampled, x, dir, scale, value, horizon, deadline)) &&
+        : isConfirmed(sampled, x, dir, scale, value, early, deadline)) &&
       (k < 3 ||
         (shiftedStartAgrees(sampled, x, dir, scale, value, deadline) &&
           hasNoSuddenDrop(sampled, x, dir, value, deadline)))

@@ -322,8 +322,8 @@ check(
 // Root test on (n/(2n+1))^n: the n-th root is n/(2n+1). sympy: 1/2
 check("root test", limit(n / (2n + 1), n, oo), 1 / 2)
 // The root test of 2^n/n^3: n^(3/n) tends to 1, so the root tends to 2.
-// workaround (CE-3878, CE-3880): `limit((2^n/n^3)^(1/n), n, oo)` stays
-// unevaluated and its N is NaN; the root is split as 2 / n^(3/n).
+// workaround (CE-3878): `limit((2^n/n^3)^(1/n), n, oo)` stays
+// unevaluated; the root is split as 2 / n^(3/n).
 check("root test 2^n/n^3", 2 / limit(n^(3 / n), n, oo), 2)
 
 // The integral test. sympy: integrate(1/x^2, (x, 1, oo)) = 1,
@@ -428,8 +428,8 @@ checkSym(
   lnGammaSeries,
   $\left(x-\frac{1}{2}\right)\ln x - x + \frac{1}{2}\ln(2\pi) + \frac{1}{12x}$,
 )
-// workaround (CE-3878, CE-3880): `limit(n!/(sqrt(2 pi n)(n/e)^n), n, oo)` stays
-// unevaluated and its N is NaN; the ratio is checked at finite n above.
+// workaround (CE-3878): `limit(n!/(sqrt(2 pi n)(n/e)^n), n, oo)` stays
+// unevaluated; the ratio is checked at finite n above.
 
 // The Euler-Mascheroni constant from the harmonic numbers. mpmath:
 // H_n - ln n = 0.62638316097420828424 at 10, and with the correction
