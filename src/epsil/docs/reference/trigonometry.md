@@ -197,6 +197,13 @@ simplify(1 + tan(x)^2)
 // ➔ sec(x)^2
 ```
 
+To check an identity, simplify the difference of its two sides:
+
+```epsil
+simplify(sin(3x) - (3sin(x) - 4sin(x)^3))
+// ➔ 0
+```
+
 Each definition is listed under its Epsil spelling (the MathJSON name when
 it has none), with its signature in the engine's type syntax. The
 [Standard Library](/epsil/library/) page is the one-page index of every

@@ -191,6 +191,15 @@ declared `list<real> | real`.
 
 ### Testing an identity
 
+A sum of circular or hyperbolic functions whose value does not depend on the
+angles is replaced by that value: `cos(2x) − (1 − 2sin(x)²)` and
+`tan(x)cos(x) − sin(x)` are `0`, and `z + cos(2x) + 2sin(x)²` is `z + 1`
+(`simplifyTrigSum()` in `symbolic/simplify-trig-sum.ts`). The rule decides the
+identities that follow from the Pythagorean and the angle-addition identities,
+for a sum with exact real coefficients and a limited size. It does not use the
+value at a constant angle (`sin(x + π/3) − sin(x)/2 − √3·cos(x)/2` stays), and
+it does not look for a shorter form of a sum that depends on an angle.
+
 `simplify()` does not decide every identity. In a sum, it fully simplifies only
 some kinds of operand, so `x²/x` is `x`, and `x²/x − x` stays as it is. A
 relation whose two sides are the same stays as it is: `x = x` is not replaced by

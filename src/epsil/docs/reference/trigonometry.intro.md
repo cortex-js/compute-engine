@@ -182,3 +182,10 @@ simplify(sin(x)^2 + cos(x)^2)
 simplify(1 + tan(x)^2)
 // ➔ sec(x)^2
 ```
+
+To check an identity, simplify the difference of its two sides:
+
+```epsil
+simplify(sin(3x) - (3sin(x) - 4sin(x)^3))
+// ➔ 0
+```

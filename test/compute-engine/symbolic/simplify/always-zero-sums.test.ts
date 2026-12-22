@@ -1,6 +1,8 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { together } from '../../../../src/compute-engine/boxed-expression/factor';
 import { cancelCommonFactors } from '../../../../src/compute-engine/boxed-expression/polynomials';
+import { simplifyTrigSum } from '../../../../src/compute-engine/symbolic/simplify-trig-sum';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 
 //
 // CE-3116: `simplify()` reduces a sum that is always zero when its terms are
@@ -142,5 +144,111 @@ describe('CE-3116: a sum of compound quotients', () => {
       { b: 0.7, p: 1.75 },
     ])
       expect(s.subs(pt).N().re).toBeCloseTo(e.subs(pt).N().re, 10);
+  });
+});
+
+describe('CE-3816: a sum of trigonometric functions that does not depend on the angles', () => {
+  test('the witness', () => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      `[simplify(cos(2x) - (1 - 2 * sin(x)^2)),
+simplify(tan(x) * cos(x) - sin(x)),
+simplify(sin(x)^4 - cos(x)^4 - (sin(x)^2 - cos(x)^2)),
+simplify(sin(3x) - (3 * sin(x) - 4 * sin(x)^3))]`
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value?.toString()).toEqual('[0,0,0,0]');
+  });
+
+  test.each([
+    // Several angles, a half angle and a common divisor of the angles
+    [String.raw`\sin(x+y)-\sin(x)\cos(y)-\cos(x)\sin(y)`, 0],
+    [String.raw`\cos(2x-y)-\cos(2x)\cos(y)-\sin(2x)\sin(y)`, 0],
+    [String.raw`\cos(x)-1+2\sin(\frac{x}{2})^2`, 0],
+    [
+      String.raw`\cos(\frac{x}{2})-\cos(\frac{x}{6})(4\cos(\frac{x}{6})^2-3)`,
+      0,
+    ],
+    // Quotients
+    [String.raw`\tan(2x)-\frac{2\tan(x)}{1-\tan(x)^2}`, 0],
+    [String.raw`\frac{\sin(2t)}{2\sin(t)^2}-\cot(t)`, 0],
+    [String.raw`-\cos(2t)-\sin(t)^2+\frac{\sin(2t)^2}{4\sin(t)^2}`, 0],
+    [String.raw`\tan(x)+\cot(x)-2\csc(2x)`, 0],
+    // A symbolic or an irrational coefficient
+    [String.raw`a\cos(2x)+2a\sin(x)^2-a`, 0],
+    [String.raw`\sqrt{3}\cos(2x)+2\sqrt{3}\sin(x)^2-\sqrt{3}`, 0],
+    // An irrational coefficient of an angle, and a power of a sum in an angle
+    [String.raw`\cos(2\sqrt{2}x)-1+2\sin(\sqrt{2}x)^2`, 0],
+    [String.raw`\cos(2(x+y)^2)-1+2\sin((x+y)^2)^2`, 0],
+    // Hyperbolic functions
+    [String.raw`\sinh(2x)-2\sinh(x)\cosh(x)`, 0],
+    [String.raw`\cosh(2x)-1-2\sinh(x)^2`, 0],
+    [String.raw`\frac{\cos(x)}{a+\cos(x)}+\frac{a}{a+\cos(x)}-1`, 0],
+    // A value that is not 0
+    [String.raw`r^2\sinh(x)^2-r^2\cosh(x)^2`, ['Negate', ['Power', 'r', 2]]],
+    [String.raw`a\sec(x)^2-a\tan(x)^2`, 'a'],
+    [String.raw`\frac{\cos(2x)}{r}+\frac{2\sin(x)^2}{r}`, ['Divide', 1, 'r']],
+    [String.raw`\sec(x)^2-\tan(x)^2`, 1],
+    [String.raw`z+\cos(2x)+2\sin(x)^2`, ['Add', 'z', 1]],
+  ])('%s', (latex, expected) => {
+    expect(simplify(latex)).toEqual(expected);
+  });
+
+  test('a sum that is not constant keeps its form', () => {
+    for (const latex of [
+      String.raw`\cos(2x)-(1-3\sin(x)^2)`,
+      String.raw`\sin(3x)-(3\sin(x)+4\sin(x)^3)`,
+      String.raw`\cosh(2x)-1+2\sinh(x)^2`,
+      String.raw`\cos(2x)+2\sin(y)^2`,
+      String.raw`\cos(2x)+2\sinh(x)^2`,
+      String.raw`\cos(x)+\sin(x)`,
+    ]) {
+      const { operator } = ce.parse(latex).simplify();
+      expect([latex, operator]).toEqual([latex, 'Add']);
+    }
+  });
+
+  test('two random draws are independent values', () => {
+    const e = ce.box([
+      'Add',
+      ['Cos', ['Multiply', 2, ['Random']]],
+      ['Multiply', 2, ['Power', ['Sin', ['Random']], 2]],
+    ]);
+    expect(e.simplify().operator).toEqual('Add');
+  });
+
+  test('a list angle keeps the list', () => {
+    const engine = new ComputeEngine();
+    engine.declare('L', 'list<real>');
+    const e = engine.parse(String.raw`\cos(2L)+2\sin(L)^2`).simplify();
+    expect(e.isSame(1)).toBe(false);
+  });
+
+  test('a sum with a decimal coefficient or exponent does not become exact', () => {
+    expect(simplify(String.raw`0.5\cos(2x)+\sin(x)^2-0.5`)).not.toEqual(0);
+    expect(simplify(String.raw`\sin(3x)-3\sin(x)+4\sin(x)^{3.0}`)).not.toEqual(
+      0
+    );
+  });
+
+  test('the reductions of a product of many sines are bounded', () => {
+    // The denominators have the sines of 40 angles in common, so the product
+    // of the two has 2^40 monomials when it is reduced.
+    const sines = Array.from({ length: 40 }, (_, i) => ['Sin', `q_${i}`]);
+    const e = ce.box([
+      'Add',
+      ['Divide', 1, ['Multiply', ...sines]],
+      ['Divide', 1, ['Multiply', ...sines, ['Cos', 'y']]],
+    ] as any);
+    expect(simplifyTrigSum(e)).toBeUndefined();
+  });
+
+  test('a function that a user definition shadows has no identity', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      `function cos(x) { x + 1 }
+simplify(hold(cos(2x) + 2sin(x)^2))`
+    );
+    expect(value?.isSame(1)).not.toBe(true);
   });
 });

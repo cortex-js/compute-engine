@@ -47,6 +47,7 @@ import { simplifyLog } from './simplify-log.js';
 import { simplifyPower, canCombineSameBase } from './simplify-power.js';
 import { negatedArgument, oddEvenStep, simplifyTrig } from './simplify-trig.js';
 import { simplifyHyperbolic } from './simplify-hyperbolic.js';
+import { simplifyTrigSum } from './simplify-trig-sum.js';
 import { simplifyOperandFacts } from './simplify-operand-facts.js';
 import { simplifyErfcSum } from './simplify-error-function.js';
 import {
@@ -1238,6 +1239,10 @@ export const SIMPLIFY_RULES: Rule[] = [
 
   // Hyperbolic trig simplifications
   simplifyHyperbolic,
+
+  // A sum of circular or hyperbolic functions whose value does not depend on
+  // the angles, such as cos(2x) + 2sin(x)² -> 1
+  simplifyTrigSum,
 
   // An integer in a rounding function, a real in `Real`, `Imaginary` and
   // `Conjugate`, and a factor in `Divides`

@@ -13,6 +13,15 @@
   `function wrap(k: integer, x) { if k == 0 { x } else { [wrap(k - 1, x)] } }`,
   `wrap(2, p)` stays `wrap(2, p)`.
 
+- **`simplify` reduces a sum of trigonometric functions whose value does not
+  depend on the angles** (CE-3816). `simplify(cos(2x) - (1 - 2sin(x)^2))`,
+  `simplify(tan(x) * cos(x) - sin(x))` and
+  `simplify(sin(3x) - (3sin(x) - 4sin(x)^3))` are 0, and
+  `simplify(r^2 * sinh(x)^2 - r^2 * cosh(x)^2)` is `-r^2`; these stayed as they
+  were. The same holds for the other circular and hyperbolic functions, and for
+  sums and rational multiples of angles. The coefficients must be exact real
+  numbers or symbols: a sum with a decimal coefficient does not change.
+
 - **A problem in an Epsil module is reported once, at the first import that
   leads to it** (CE-3746). When `arm.epsil` declares `let table = …`,
   `from "./arm.epsil" import rows, cols` gives one `module-mutable-state` error,

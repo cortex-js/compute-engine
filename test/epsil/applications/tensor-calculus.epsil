@@ -56,9 +56,8 @@ function checkZero(name: string, difference) scope console {
 function nonzeroComponents(t) {
   [comp for comp in flatten(t) if not isTrue(simplify(comp) == 0)]
 }
-// workaround (CE-3816): `simplify` leaves some trigonometric expressions that
-// are 0 (`sin(2theta) / (2sin(theta)^2) - cot(theta)`). These checks
-// evaluate the difference at sample points, each a list of rules.
+// These checks evaluate the difference at sample points, each a list of rules.
+// They do not depend on `simplify`.
 // workaround: the contract is `any`, not `scope console` as on the other
 // helpers: the rules come from a parameter, so the effect checker assumes
 // that `replaceAll` may have any effect.
@@ -567,17 +566,16 @@ check(
   ],
   [],
 )
-// Flat space has a zero Riemann tensor in any coordinates: 81 components.
-// `simplify` settles 77 of them; the other 4 are differences such as
-// `-cos(2theta) - sin(theta)^2 + sin(2theta)^2 / (4sin(theta)^2)` (CE-3816).
+// Flat space has a zero Riemann tensor in any coordinates: 81 components, with
+// differences such as
+// `-cos(2theta) - sin(theta)^2 + sin(2theta)^2 / (4sin(theta)^2)`.
 let sphericalRiemann = riemann(sphericalGamma, sphericalCoords)
-let leftover = nonzeroComponents(sphericalRiemann)
-check(
-  "spherical Riemann components left by simplify",
-  length(leftover) <= 4,
-  true,
+check("flat space, spherical Riemann", nonzeroComponents(sphericalRiemann), [])
+checkVanishes(
+  "flat space, spherical Riemann at sample points",
+  sum(flatten(sphericalRiemann)^2),
+  thetaSamples,
 )
-checkVanishes("flat space, spherical Riemann", sum(leftover^2), thetaSamples)
 
 // The sphere of radius R. ref.py: Gamma^th_phph = -sin(2theta)/2,
 // Gamma^ph_thph = cot(theta); R^th_phthph = sin^2(theta), scalar 2/R^2.
@@ -678,10 +676,10 @@ function orthogonalCurvature(g: matrix, xs: list<symbol>, w) {
   let Ev = D(evaluate(g[1][1]), evaluate(q))
   let K = -(D(evaluate(Gu / w), evaluate(p)) + D(evaluate(Ev / w), evaluate(q)))
     / (2w)
-  // workaround (CE-3816, CE-3820): `simplify` alone leaves the torus value
-  // as a quotient with sin(2u) and (c + rho cos(u))^3; `trigExpand` and
-  // `together` before it reduce it.
-  simplify(together(trigExpand(K)))
+  // workaround (CE-3820): `simplify` alone leaves the torus value as a
+  // quotient with sin(2u) and (c + rho cos(u))^3; `together` before it
+  // reduces it.
+  simplify(together(K))
 }
 
 // The torus: K = cos(u) / (rho (c + rho cos(u))), positive outside, negative
@@ -770,13 +768,10 @@ let schwarzschildRicci = ricci(schwarzschildGamma, spacetimeCoords)
 // workaround (CE-3820): `simplify` leaves sums of fractions such as
 // `(2m^2) / r^4 - (m^2) / (((-2m) / r + 1) * r^4) + …` that are 0;
 // `together` reduces them.
-// One component is then left as a trigonometric expression (CE-3816).
-let schwarzschildLeft =
-  nonzeroComponents(map(together, flatten(schwarzschildRicci)))
-checkVanishes(
+check(
   "Schwarzschild is Ricci-flat",
-  sum(schwarzschildLeft^2),
-  thetaSamples,
+  nonzeroComponents(map(together, flatten(schwarzschildRicci))),
+  [],
 )
 // Far from the mass the connection vanishes: the spacetime is flat there.
 // workaround (CE-3946): a limit at infinity in r stays unevaluated while the
@@ -1319,9 +1314,6 @@ check(
   [],
 )
 // The Christoffel symbols from the map: Gamma^i_jk = (J^-1)^i_a d_j d_k X^a.
-// workaround (CE-3816): `simplify` does not reduce `r sin(theta)^2 +
-// r cos(theta)^2`, the determinant in the inverse Jacobian, to r, so the
-// symbols are compared at sample points.
 let polarInverseJacobian = inverse(polarJacobian)
 let gammaFromMap = [
   [
@@ -1343,24 +1335,19 @@ let gammaFromMap = [
   ]
   for i in 1..2
 ]
-checkVanishes(
+check(
   "Christoffel symbols from the map",
-  sum(flatten(gammaFromMap - polarGamma)^2),
-  [[Rule(r, 0.5), Rule(theta, 1)], [Rule(r, 3), Rule(theta, -2)]],
+  nonzeroComponents(gammaFromMap - polarGamma),
+  [],
 )
 // Rindler coordinates: t = X sinh(w), x = X cosh(w) turn the Minkowski
 // metric diag(-1, 1) into diag(-X^2, 1).
 let rindlerJacobian = jacobianMatrix([X * sinh(w), X * cosh(w)], [w, X])
-// workaround (CE-3816): `simplify(X^2 sinh(w)^2 - X^2 cosh(w)^2)` stays,
-// so the metric is compared at sample points.
 let rindler = map(
   simplify,
   transpose(rindlerJacobian) * [[-1, 0], [0, 1]] * rindlerJacobian,
 )
-checkVanishes("Rindler metric", sum(flatten(rindler - [[-X^2, 0], [0, 1]])^2), [
-  [Rule(X, 0.5), Rule(w, 1)],
-  [Rule(X, 3), Rule(w, -2)],
-])
+check("Rindler metric", rindler, [[-X^2, 0], [0, 1]])
 
 // ---------------------------------------------------------------------------
 // 8. Geodesics of the sphere, numerically
