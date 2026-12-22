@@ -134,7 +134,11 @@ describe('CE-2016: powers that keep their form', () => {
     const { F } = integrate('(f x)^m (a+b\\ln(c x^n))^p');
     const json = JSON.stringify(F.json);
     expect(json).toContain('["Power",["Multiply","f","x"],["Add","m",1]]');
-    expect(json).toContain('["Power","ExponentialE",["Multiply","p",["Ln",');
+    // The power of the argument of the gamma function is written with a
+    // logarithm: it is `-p·ln(…)` in the exponent of the exponential factor.
+    expect(json).toMatch(
+      /\["Power","ExponentialE",\["Add",.*\["Negate",\["Multiply","p",\["Ln",/
+    );
   });
 
   // The cut of ₂F₁(a, b; c; x) is x > 1. For x < 0 the real root of

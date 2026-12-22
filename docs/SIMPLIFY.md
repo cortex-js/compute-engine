@@ -224,9 +224,10 @@ value at a constant angle (`sin(x + π/3) − sin(x)/2 − √3·cos(x)/2` stays
 it does not look for a shorter form of a sum that depends on an angle.
 
 `simplify()` does not decide every identity. In a sum, it fully simplifies only
-some kinds of operand, so `x²/x` is `x`, and `x²/x − x` stays as it is. A
-relation whose two sides are the same stays as it is: `x = x` is not replaced by
-`True`. `evaluate()` gives `True`.
+some kinds of operand, so `x²/x` is `x`, and `x²/x − x` stays as it is. Powers
+of one base with a symbolic exponent are combined in a term of a sum too:
+`xⁿ/x² − x^(n−2)` is `0`. A relation whose two sides are the same stays as it
+is: `x = x` is not replaced by `True`. `evaluate()` gives `True`.
 
 To find that `A = B` holds wherever both sides are defined, use
 `A.isIdenticallyEqual(B)`. It compares the two sides at random points. `true` is

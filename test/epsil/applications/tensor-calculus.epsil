@@ -916,16 +916,9 @@ checkZero(
 // Spherical coordinates. The Laplacian of r^n is n (n + 1) r^(n - 2), 1/r
 // and z = r cos(theta) are harmonic (Arfken, eq. 3.158; ref.py).
 let volSph = product(hSph)
-// workaround (CE-3948): `simplify` does not combine `r^n / r^2` with
-// `r^(n - 2)`, so the identity is checked at sample values of n and r.
-checkVanishes(
+checkZero(
   "Laplacian of r^n",
   laplacian(r^n, spherical, sphericalCoords, volSph) - n * (n + 1) * r^(n - 2),
-  [
-    [Rule(n, 3), Rule(r, 0.7)],
-    [Rule(n, -1.5), Rule(r, 2.3)],
-    [Rule(n, 1 / 3), Rule(r, 5)],
-  ],
 )
 check(
   "Laplacian of 1/r",

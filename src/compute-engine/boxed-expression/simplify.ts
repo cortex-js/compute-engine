@@ -21,6 +21,7 @@ import { isKindType } from './value-kinds.js';
 import { withOperandsWrittenBefore } from './kind-dispatch.js';
 import { isApplySiteCall } from './apply-site.js';
 import { matchRadicandInDenominator } from './radicand-in-denominator.js';
+import { sameBasePowers } from './same-base-powers.js';
 import {
   hasAssignedVariable,
   assignedVariableNames,
@@ -1355,19 +1356,25 @@ function simplifyOperands(
       // is simplified in the same way, so that `√(a·t)/(a·t²)` becomes
       // `1/(t·√(a·t))` and cancels with a term `−1/(t·√(a·t))`
       // (`matchRadicandInDenominator()`).
+      // A product or a quotient of powers of one base with a symbolic exponent
+      // is simplified in the same way, so that `r^n/r^2` becomes `r^(n-2)` and
+      // cancels with a term `-r^(n-2)` (`sameBasePowers()`). It has no cost
+      // condition: `a·r^2·r^n` costs less than `a·r^(n+2)`, and the rule of a
+      // product that combines them is exempt from the cost check too.
       else if (
         expr.operator === 'Add' &&
         (isRadical(x) ||
           (isFunction(x, 'Negate') && isRadical(x.op1)) ||
           matchRadicandInDenominator(isFunction(x, 'Negate') ? x.op1 : x) !==
-            undefined)
+            undefined ||
+          sameBasePowers(x).length > 0)
       ) {
         const chain = simplify(x, options);
         const term = chain.at(-1)!.value;
         const cost =
           options?.costFunction ??
           ((e: Expression) => e.engine.costFunction(e));
-        if (cost(term) <= cost(x)) {
+        if (cost(term) <= cost(x) || sameBasePowers(x).length > 0) {
           if (substepsOut && chain.length > 1)
             collectOperandSubsteps(
               chain,

@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { engine } from '../../utils';
 import type { MathJsonExpression as Expression } from '../../../src/math-json/types';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 function check(
   latex: string,
@@ -84,9 +85,13 @@ describe('Power Combination (#176)', () => {
 
   test('power of sum exponents', () => {
     // e^(x+1) * e^(x+2) = e^(2x+3)
-    check('e^{x+1} \\cdot e^{x+2}', ['Power', 'ExponentialE', ['Add', ['Multiply', 2, 'x'], 3]], {
-      simplify: true,
-    });
+    check(
+      'e^{x+1} \\cdot e^{x+2}',
+      ['Power', 'ExponentialE', ['Add', ['Multiply', 2, 'x'], 3]],
+      {
+        simplify: true,
+      }
+    );
   });
 
   test('negative exponents', () => {
@@ -141,13 +146,21 @@ describe('Power Combination (#176)', () => {
 
   test('sqrt coefficient factoring', () => {
     // √2·2^x → 2^(x+1/2)
-    check('\\sqrt{2} \\cdot 2^x', ['Power', 2, ['Add', 'x', ['Rational', 1, 2]]], {
-      simplify: true,
-    });
+    check(
+      '\\sqrt{2} \\cdot 2^x',
+      ['Power', 2, ['Add', 'x', ['Rational', 1, 2]]],
+      {
+        simplify: true,
+      }
+    );
     // √3·3^x → 3^(x+1/2)
-    check('\\sqrt{3} \\cdot 3^x', ['Power', 3, ['Add', 'x', ['Rational', 1, 2]]], {
-      simplify: true,
-    });
+    check(
+      '\\sqrt{3} \\cdot 3^x',
+      ['Power', 3, ['Add', 'x', ['Rational', 1, 2]]],
+      {
+        simplify: true,
+      }
+    );
   });
 
   test('rational (division) coefficient factoring', () => {
@@ -163,20 +176,32 @@ describe('Power Combination (#176)', () => {
 
   test('rational-radical coefficient factoring', () => {
     // 2√2·2^x → 2^(x+3/2) since 2√2 = 2^1 · 2^(1/2) = 2^(3/2)
-    check('2\\sqrt{2} \\cdot 2^x', ['Power', 2, ['Add', 'x', ['Rational', 3, 2]]], {
-      simplify: true,
-    });
+    check(
+      '2\\sqrt{2} \\cdot 2^x',
+      ['Power', 2, ['Add', 'x', ['Rational', 3, 2]]],
+      {
+        simplify: true,
+      }
+    );
     // √2/2·2^x → 2^(x-1/2) since √2/2 = 2^(1/2) · 2^(-1) = 2^(-1/2)
-    check('\\frac{\\sqrt{2}}{2} \\cdot 2^x', ['Power', 2, ['Add', 'x', ['Rational', -1, 2]]], {
-      simplify: true,
-    });
+    check(
+      '\\frac{\\sqrt{2}}{2} \\cdot 2^x',
+      ['Power', 2, ['Add', 'x', ['Rational', -1, 2]]],
+      {
+        simplify: true,
+      }
+    );
   });
 
   test('multi-prime coefficient factoring', () => {
     // 12·2^x·3^x → 2^(x+2)·3^(x+1) since 12 = 2^2 * 3^1
     check(
       '12 \\cdot 2^x \\cdot 3^x',
-      ['Multiply', ['Power', 2, ['Add', 'x', 2]], ['Power', 3, ['Add', 'x', 1]]],
+      [
+        'Multiply',
+        ['Power', 2, ['Add', 'x', 2]],
+        ['Power', 3, ['Add', 'x', 1]],
+      ],
       { simplify: true }
     );
   });
@@ -457,24 +482,27 @@ describe('Exponential of an imaginary argument stays symbolic', () => {
   });
 
   test('constant angles still reduce', () => {
-    expect(engine.expr(eToTheI(['Divide', 'Pi', 2])).evaluate().toString()).toBe(
-      'i'
-    );
+    expect(
+      engine
+        .expr(eToTheI(['Divide', 'Pi', 2]))
+        .evaluate()
+        .toString()
+    ).toBe('i');
     expect(engine.expr(eToTheI('Pi')).evaluate().toString()).toBe('-1');
   });
 
   test('e^{ln y} still reduces to y', () => {
     expect(
-      engine.expr(['Power', 'ExponentialE', ['Ln', 'y']]).evaluate().toString()
+      engine
+        .expr(['Power', 'ExponentialE', ['Ln', 'y']])
+        .evaluate()
+        .toString()
     ).toBe('y');
   });
 
   test('simplify({strategy:"trig"}) converts to trigonometric form', () => {
     const f = (theta: Expression) =>
-      engine
-        .expr(eToTheI(theta))
-        .simplify({ strategy: 'trig' })
-        .toString();
+      engine.expr(eToTheI(theta)).simplify({ strategy: 'trig' }).toString();
     expect(f('x')).toBe('i * sin(x) + cos(x)');
     expect(f(['Multiply', 2, 'x'])).toBe('i * sin(2x) + cos(2x)');
   });
@@ -564,5 +592,111 @@ describe('CE-2201: same-base powers of a base that may be zero', () => {
         'w',
       ])
     ).toEqual(0);
+  });
+});
+
+describe('CE-3948: powers with a symbolic exponent in a sum or a quotient', () => {
+  const simplified = (latex: string, declare?: (ce: ComputeEngine) => void) => {
+    const ce = new ComputeEngine();
+    declare?.(ce);
+    return ce.parse(latex).simplify().toString();
+  };
+
+  test('the witness program', () => {
+    const ce = new ComputeEngine();
+    const lines: string[] = [];
+    ce.effects = {
+      console: {
+        log: (s) => void lines.push(String(s)),
+        readLine: () => undefined,
+      },
+    };
+    executeEpsil(
+      ce,
+      [
+        'assume(r > 0)',
+        'print(simplify(r^n / r^2 - r^(n - 2)))',
+        'print(r^n / r^2 == r^(n - 2))',
+      ].join('\n')
+    );
+    expect(lines).toEqual(['0', 'true']);
+  });
+
+  test.each([
+    'r^{n-2} - \\frac{r^n}{r^2}',
+    'r^2 r^n - r^{n+2}',
+    '\\frac{r^2}{r^n} - r^{2-n}',
+    '\\frac{r^m}{r^n} - r^{m-n}',
+    'a r^n r^2 - a r^{n+2}',
+    'a r^m r^n - a r^{m+n}',
+    '\\frac{(1-x)e^x}{e^{2x}} - (1-x)e^{-x}',
+    '\\frac{2a r^n}{3b r^2} - \\frac{2a r^{n-2}}{3b}',
+    '\\frac{n(n+1) r^n}{r^2} - n(n+1) r^{n-2}',
+    '\\frac{n^2 r^n + n r^n}{r^2} - n(n+1) r^{n-2}',
+  ])('%s is 0', (latex) => {
+    expect(simplified(latex)).toBe('0');
+  });
+
+  test.each([
+    ['\\frac{2r^n}{r^2}', '2r^(n - 2)'],
+    ['\\frac{a r^n}{b r^2}', '(a * r^(n - 2)) / b'],
+    ['\\frac{(n+1)r^n}{r^2}', '(n + 1) * r^(n - 2)'],
+    ['\\frac{r^n s^m}{r^2 s^3}', 'r^(n - 2) * s^(m - 3)'],
+    ['\\frac{a}{r^2 r^n}', 'a / r^(n + 2)'],
+    ['\\frac{a r^{n+1}}{r^n}', 'a * r'],
+    ['\\frac{a r^{\\sqrt2+n}}{r^{n+3}}', 'a * r^(-3 + sqrt(2))'],
+    ['a e^x e^{2x}', 'a * e^(3x)'],
+  ])('%s is %s', (latex, expected) => {
+    expect(simplified(latex)).toBe(expected);
+  });
+
+  test('a constant of value 0 is not a base', () => {
+    const ce = new ComputeEngine();
+    ce.declare('z', { type: 'number', isConstant: true, value: 0 });
+    const x = ce.parse('\\frac{a z^x}{z^y}');
+    expect(x.simplify().isSame(x)).toBe(true);
+  });
+
+  describe('isEqual()', () => {
+    const isEqual = (a: string, b: string, assumption?: string) => {
+      const ce = new ComputeEngine();
+      if (assumption) ce.assume(ce.parse(assumption));
+      const [x, y] = [ce.parse(a), ce.parse(b)];
+      expect(y.isEqual(x)).toBe(x.isEqual(y));
+      return x.isEqual(y);
+    };
+
+    test.each([
+      ['\\frac{r^n}{r^2}', 'r^{n-2}'],
+      ['-\\frac{r^n}{r^2}', '-r^{n-2}'],
+      ['\\frac{2r^{n+1}}{r^2}', '2r^{n-1}'],
+      ['r^n r^2', 'r^{n+2}'],
+      ['\\frac{r^{n/2}}{r^2}', 'r^{n/2-2}'],
+    ])('%s is %s for a positive base', (a, b) => {
+      expect(isEqual(a, b, 'r>0')).toBe(true);
+    });
+
+    test('is undecided for a base that can be 0 or negative', () => {
+      // At `r = 0` and `n = 2`, the values are `NaN` and `1`
+      expect(isEqual('\\frac{r^n}{r^2}', 'r^{n-2}')).toBeUndefined();
+      expect(isEqual('\\frac{r^n}{r^2}', 'r^{n-2}', 'r\\ge0')).toBeUndefined();
+      expect(isEqual('r^n r^m', 'r^{n+m}', 'r<0')).toBeUndefined();
+    });
+
+    test('two symbolic exponents must be known to be finite', () => {
+      // At `n = +∞`, `r^n / r^{n+1}` is indeterminate
+      const ce = new ComputeEngine();
+      ce.assume(ce.parse('r>0'));
+      ce.declare('n', 'real | signed_infinity');
+      ce.declare('k', 'integer');
+      const inverse = ce.parse('\\frac1r');
+      const quotient = (s: string) => ce.parse(`\\frac{r^${s}}{r^{${s}+1}}`);
+      expect(quotient('n').isEqual(inverse)).toBeUndefined();
+      expect(quotient('k').isEqual(inverse)).toBe(true);
+    });
+
+    test('is undecided for another exponent', () => {
+      expect(isEqual('\\frac{r^n}{r^2}', 'r^{n-3}', 'r>0')).toBeUndefined();
+    });
   });
 });

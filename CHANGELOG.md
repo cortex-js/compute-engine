@@ -171,6 +171,15 @@
   first operand that the next pattern matches: `[x, 1, y, 1, 2]` matches
   `[__a, 1, 2]`.
 
+- **`simplify` combines powers with a symbolic exponent in a term of a sum and
+  in a quotient of products** (CE-3948). `simplify(r^n / r^2 - r^(n - 2))` is 0;
+  it stayed as written, although `simplify(r^n / r^2)` was `r^(n - 2)`.
+  `simplify(2r^n / r^2)` is `2r^(n - 2)`. When the base is known to be positive,
+  `==` and `isEqual()` combine the powers too: after `assume(r > 0)`,
+  `r^n / r^2 == r^(n - 2)` is `true`; it stayed undecided.
+  When two exponents are symbolic, they must be known to be finite too:
+  `r^n * r^m == r^(n + m)` is `true` for `n` and `m` declared `real`.
+
 - **`==` and `isEqual()` find that the negation of a reciprocal is equal to the
   quotient of -1 by the same divisor** (CE-3940). `-(y^(-2)) == -1 / y^2` is
   `true`; it stayed undecided, although `y^(-2) == 1 / y^2` was `true`. The same

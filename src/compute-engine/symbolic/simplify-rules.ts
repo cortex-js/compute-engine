@@ -45,6 +45,7 @@ import {
 import { simplifyInfinity } from './simplify-infinity.js';
 import { simplifyLog } from './simplify-log.js';
 import { simplifyPower, canCombineSameBase } from './simplify-power.js';
+import { sameBasePowers } from '../boxed-expression/same-base-powers.js';
 import { negatedArgument, oddEvenStep, simplifyTrig } from './simplify-trig.js';
 import { simplifyHyperbolic } from './simplify-hyperbolic.js';
 import { simplifyTrigSum } from './simplify-trig-sum.js';
@@ -597,6 +598,12 @@ export const SIMPLIFY_RULES: Rule[] = [
         because: 'addition',
       };
     }
+
+    // Skip a quotient of powers of one base with a symbolic exponent, so that
+    // `simplifyPower` combines them: `(n+1)·r^n/r^2` is `(n+1)·r^(n-2)`. The
+    // expansion gives a sum of quotients, which costs more.
+    if (isFunction(x, 'Divide') && sameBasePowers(x).length > 0)
+      return undefined;
 
     // Skip a negated sum, e.g. -(x+1). The `negation` rule below produces the
     // identical result and tags it `purpose: 'transform'`, which is what
@@ -1614,10 +1621,9 @@ export const SIMPLIFY_RULES: Rule[] = [
         resultTerms.push(group.terms[0].term);
       } else {
         // Multiple terms with same base - combine exponents
-        // Use symbolic Add to preserve exact forms (e.g., 1 + sqrt(2))
-        // instead of .add() which evaluates numerically
-        const exponents = group.terms.map((t) => t.exp);
-        const summedExp = ce.function('Add', exponents);
+        // `add()` collects the like terms (`x + 2x`) and keeps the exact forms
+        // (`1 + √2`)
+        const summedExp = add(...group.terms.map((t) => t.exp));
 
         if (summedExp.isSame(0)) {
           resultTerms.push(ce.One);

@@ -9,7 +9,9 @@ import { asFloat, hasFloatOperand } from '../boxed-expression/float-result.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 import { isEligibleRealRewrite } from '../function-properties/index.js';
 import { isCollectionShaped } from '../collection-utils.js';
+import { add } from '../boxed-expression/arithmetic-add.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
+import { combineSameBasePowers } from '../boxed-expression/same-base-powers.js';
 import {
   isConstantThatMayBeZero,
   isConstantZero,
@@ -1526,6 +1528,28 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
         because: 'a / a^n -> a^{1-n}',
       };
     }
+
+    // (c·a^m) / (d·a^n) -> c·a^{m-n} / d
+    const combined = combineSameBasePowers(
+      x,
+      ({ base, exponents, factors, inDenominator }) =>
+        canCombineSameBase(
+          base,
+          exponents,
+          factors,
+          inDenominator.every((d) => d === inDenominator[0])
+            ? 'product'
+            : 'quotient'
+        ),
+      // The like terms are collected here: the simplification of a product
+      // does not simplify the exponent of a factor
+      (exponents) => add(...exponents)
+    );
+    if (combined !== undefined)
+      return {
+        value: combined,
+        because: '(c·a^m) / (d·a^n) -> c·a^{m-n} / d',
+      };
 
     // a / b^{-n} -> a * b^n
     if (isFunction(denom, 'Power') && denom.op1.isSame(0) === false) {
