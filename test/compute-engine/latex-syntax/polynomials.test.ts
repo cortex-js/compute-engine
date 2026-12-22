@@ -1,3 +1,5 @@
+import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil';
 import { engine, expressionError } from '../../utils';
 
 function evaluate(expr: string): string {
@@ -241,6 +243,142 @@ describe('CANCEL COMMON FACTORS', () => {
     expect(
       evaluate('\\operatorname{Cancel}(\\frac{x^3 - x}{x^2 - 1}, x)')
     ).toMatchInlineSnapshot(`x`));
+});
+
+// CE-3942: the common factor `k r^2 - 1` does not hold the other symbols, and
+// it cancels whatever their names are.
+describe('CANCEL A COMMON FACTOR WHATEVER THE NAMES OF THE SYMBOLS', () => {
+  test('the witness of CE-3942 as written, in Epsil', () => {
+    const lines: string[] = [];
+    const engine = new ComputeEngine();
+    engine.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      engine,
+      `print(simplify((q * w - q * w * k * r^2) / (1 - k * r^2)^2))
+print(simplify((b * w - b * w * k * r^2) / (1 - k * r^2)^2))
+print(simplify((q - q * k * r^2) / (1 - k * r^2)^2))
+print(simplify((b - b * k * r^2) / (1 - k * r^2)^2))`
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual([
+      '-(q * w) / (k * r^2 - 1)',
+      '-(b * w) / (k * r^2 - 1)',
+      '-q / (k * r^2 - 1)',
+      '-b / (k * r^2 - 1)',
+    ]);
+  });
+
+  test.each([
+    ['\\frac{Vx-Vy}{x^2-y^2}', '\\frac{V}{x+y}'],
+    // The rational coefficients of the two operands are kept.
+    ['\\frac{\\frac12Vx-\\frac13Vy}{(3x-2y)^2}', '\\frac{V}{6(3x-2y)}'],
+    // The leading coefficient of the common factor holds a symbol.
+    ['\\frac{Vkx-x-Vky+y}{(Vk-1)^2}', '\\frac{x-y}{Vk-1}'],
+  ])('%s', (latex, expected) => {
+    const engine = new ComputeEngine();
+    for (const name of ['a', 'q', 'z']) {
+      const result = engine.parse(latex.replaceAll('V', name)).simplify();
+      const target = engine.parse(expected.replaceAll('V', name));
+      expect(result.toString()).toBe(target.toString());
+    }
+  });
+
+  // Matrices do not commute, and a list has a length.
+  test.each(['Cancel', 'Together'])(
+    '%s with matrices or a list',
+    (operator) => {
+      const engine = new ComputeEngine();
+      engine.declare('A', 'matrix<real^(2x2)>');
+      engine.declare('B', 'matrix<real^(2x2)>');
+      engine.declare('L', 'list<real>');
+      const quotients = [
+        '\\frac{BAx-BAy}{x^2-y^2}',
+        '\\frac{ABx-BAy}{x^2-y^2}',
+        '\\frac{Lx-Ly}{Lx+Ly}',
+      ].map((latex) => engine.parse(latex));
+      const results = quotients.map((quotient) =>
+        engine
+          .function(operator, [
+            quotient,
+            ...(operator === 'Cancel' ? [engine.symbol('x')] : []),
+          ])
+          .evaluate()
+      );
+
+      engine.assign(
+        'A',
+        engine.parse('\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}')
+      );
+      engine.assign(
+        'B',
+        engine.parse('\\begin{pmatrix}0&1\\\\1&0\\end{pmatrix}')
+      );
+      engine.assign('L', engine.box(['List', 1, 2, 3]));
+      engine.assign({ x: 5, y: 2 });
+      expect(results.map((e) => e.evaluate().toString())).toEqual([
+        '[[3/7,4/7],[1/7,2/7]]',
+        '[[4/21,-1/7],[6/7,11/21]]',
+        '[3/7,3/7,3/7]',
+      ]);
+    }
+  );
+
+  // One symbol that may be a matrix commutes with the scalars.
+  test('one symbol of type any', () => {
+    const engine = new ComputeEngine();
+    engine.declare('v', 'any');
+    const quotient = engine.parse('\\frac{v-vkr^2}{(1-kr^2)^2}');
+    expect(quotient.simplify().toString()).toBe('-v / (k * r^2 - 1)');
+    expect(
+      engine
+        .function('PolynomialGCD', [
+          engine.parse('vx-v'),
+          engine.parse('x^2-1'),
+          engine.symbol('x'),
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('x - 1');
+  });
+
+  // No term multiplies the two symbols, so no order can be lost.
+  test('two symbols of type any', () => {
+    const engine = new ComputeEngine();
+    engine.declare('v', 'any');
+    engine.declare('w', 'any');
+    const x = engine.symbol('x');
+    const [a, b] = [engine.parse('vx-v'), engine.parse('wx-w')];
+    expect(
+      engine.function('PolynomialGCD', [a, b, x]).evaluate().toString()
+    ).toBe('x - 1');
+    expect(
+      engine
+        .function('Cancel', [a.div(b), x])
+        .evaluate()
+        .toString()
+    ).toBe('v / w');
+  });
+
+  test('the result keeps the bindings of the symbols of the quotient', () => {
+    const engine = new ComputeEngine();
+    const names = ['b', 'w', 'k', 'r'];
+    for (const name of names) engine.declare(name, 'real');
+    const quotient = engine.parse('\\frac{bw-bwkr^2}{(1-kr^2)^2}');
+
+    engine.pushScope();
+    for (const name of names) engine.declare(name, 'real');
+    const result = quotient.simplify();
+    for (const name of names) engine.assign(name, 100);
+    engine.popScope();
+
+    engine.assign({ b: 3, w: 2, k: 5, r: 7 });
+    expect(result.evaluate().toString()).toBe('-3/122');
+  });
 });
 
 describe('POLYNOMIAL CONSTRUCTOR', () => {

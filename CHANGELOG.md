@@ -36,6 +36,21 @@
   `function wrap(k: integer, x) { if k == 0 { x } else { [wrap(k - 1, x)] } }`,
   `wrap(2, p)` stays `wrap(2, p)`.
 
+- **`simplify` cancels a common factor of a quotient in several unknowns whatever
+  their names are** (CE-3942). `simplify((b - b * k * r^2) / (1 - k * r^2)^2)`
+  is `-b / (k * r^2 - 1)`; it stayed as it was, although the same quotient with
+  `q` in place of `b` simplified. More common factors cancel too:
+  `simplify((a * x - a * y) / (x^2 - y^2))` is `a / (x + y)`; it was
+  `a * (x - y) / (x^2 - y^2)`. The same holds for `cancel` and `together`. The
+  result can still depend on the names when a coefficient holds a float, a root,
+  `pi` or a function such as `sin(b)`.
+
+- **`together` keeps the value of a quotient with matrices or lists.** With `A`
+  and `B` two matrices, `together((A * B * x - B * A * y) / (x^2 - y^2))` no
+  longer reads `A * B` and `B * A` as equal. With `L` a list,
+  `together((L * x - L * y) / (L * x + L * y))` is a list; it was the number
+  `(x - y) / (x + y)`.
+
 - **`simplify` reduces a sum of quotients to 0 when it is always 0, also when
   the sum is large, has only one quotient, or holds functions** (CE-3820). With
   `let F = D(s / (s^2 + 1), s, s)`,

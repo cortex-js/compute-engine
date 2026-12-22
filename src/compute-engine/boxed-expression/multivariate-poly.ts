@@ -415,17 +415,27 @@ export function mpolyAndDenominatorFromExpanded(
   return { poly, denominator: lcm };
 }
 
-/** Convert an {@link MPoly} back to a canonical boxed expression. */
-export function mpolyToBoxed(ce: ComputeEngine, poly: MPoly): Expression {
+/**
+ * Convert an {@link MPoly} back to a canonical boxed expression.
+ *
+ * `symbols` gives the symbol expression of a variable name. A variable that
+ * it does not hold is bound in the current scope, which is not the scope of
+ * the original expression when a declaration shadows the name.
+ */
+export function mpolyToBoxed(
+  ce: ComputeEngine,
+  poly: MPoly,
+  symbols?: ReadonlyMap<string, Expression>
+): Expression {
   if (poly.isZero()) return ce.expr(0);
   const terms: Expression[] = [];
+  const vars = poly.vars.map((v) => symbols?.get(v) ?? ce.symbol(v));
   for (const [k, c] of poly.terms) {
     const e = MPoly.exp(k);
     const factors: Expression[] = [];
     e.forEach((p, i) => {
-      if (p === 1) factors.push(ce.symbol(poly.vars[i]));
-      else if (p > 1)
-        factors.push(ce.expr(['Power', ce.symbol(poly.vars[i]), p]));
+      if (p === 1) factors.push(vars[i]);
+      else if (p > 1) factors.push(ce.expr(['Power', vars[i], p]));
     });
     const coeff = ce.number(c);
     if (factors.length === 0) terms.push(coeff);

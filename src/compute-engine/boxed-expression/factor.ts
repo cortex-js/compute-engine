@@ -32,6 +32,7 @@ import {
   mpolyAndDenominatorFromExpanded,
   mpolyToBoxed,
 } from './multivariate-poly.js';
+import { isCollectionShaped } from '../collection-utils.js';
 import { squareFreeFactorization } from './multivariate-square-free.js';
 import { factorSparseRationalPolynomial } from '../polynomial/factor-multivariate.js';
 import { rationalCoefficient } from '../polynomial/exact-field.js';
@@ -235,6 +236,10 @@ export function together(op: Expression): Expression {
 export function togetherReduced(op: Expression): Expression {
   const t = together(op);
   if (!isFunction(t, 'Divide')) return t;
+
+  // Polynomial arithmetic reads each operand as a scalar: with a list `L`,
+  // `(L·x − L·y)/(L·x + L·y)` is a list, not the number `(x − y)/(x + y)`.
+  if (t.ops.some(isCollectionShaped)) return t;
 
   const vars = [...new Set([...t.op1.unknowns, ...t.op2.unknowns])];
   if (vars.length === 0) return t;

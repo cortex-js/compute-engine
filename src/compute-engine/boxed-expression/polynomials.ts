@@ -6,8 +6,15 @@ import { add } from './arithmetic-add.js';
 import { expand, expandAll } from './expand.js';
 import { gcdWithAtoms } from './atom-gcd.js';
 import { multivariateGCD } from './multivariate-gcd.js';
+import {
+  MPoly,
+  mpolyAndDenominatorFromExpanded,
+  mpolyToBoxed,
+} from './multivariate-poly.js';
 import { isNumber, isFunction, isSymbol } from './type-guards.js';
 import { isConstantThatMayBeZero } from './maybe-zero.js';
+import { typeMayHoldMatrix } from './matrix-operand.js';
+import { isCollectionShaped } from '../collection-utils.js';
 
 // Re-export degree functions from leaf module (no circular deps)
 export { totalDegree, maxDegree, lex, revlex } from './polynomial-degree.js';
@@ -851,6 +858,9 @@ export function polynomialGCDMulti(
  * Fateman products — those defer instantly; Brown also self-bounds via an
  * internal work budget).
  *
+ * The kernel reads the symbols as commuting: with two matrices, a caller that
+ * cancels the result first checks `hasNonScalarProduct()`.
+ *
  * IMPORTANT: does not call `.simplify()` — only `Expand` and the pure kernel —
  * so it is safe even if reached during evaluation.
  */
@@ -875,6 +885,32 @@ function multivariateBinaryGCD(
   // treatment of a coprime/trivial result.
   if (g.unknowns.length === 0) return undefined;
   return g;
+}
+
+/** The names of the symbols of `exprs` that are collections, or may hold a
+ * matrix, by their types. */
+function nonScalarSymbols(exprs: ReadonlyArray<Expression>): Set<string> {
+  const names = new Set<string>();
+  const visit = (e: Expression): void => {
+    if (isFunction(e)) e.ops.forEach(visit);
+    else if (isSymbol(e) && (isCollectionShaped(e) || typeMayHoldMatrix(e)))
+      names.add(e.symbol);
+  };
+  exprs.forEach(visit);
+  return names;
+}
+
+/**
+ * True when a term of the expanded `expr` is a product of two different
+ * symbols that are collections or may hold matrices. The order of the factors
+ * matters there: `A·B·x − B·A·y` does not have the factor `x − y`. One such
+ * symbol commutes with the scalars and with itself.
+ */
+function hasNonScalarProduct(expr: Expression): boolean {
+  if (nonScalarSymbols([expr]).size < 2) return false;
+  const expanded = expand(expr);
+  const terms = isFunction(expanded, 'Add') ? expanded.ops : [expanded];
+  return terms.some((term) => nonScalarSymbols([term]).size > 1);
 }
 
 /**
@@ -974,11 +1010,15 @@ export function cancelCommonFactors(
   // gives no factor or its factor does not divide under `polynomialDivide`.
   const unknowns = new Set([...numerator.unknowns, ...denominator.unknowns]);
   const mgcd =
-    unknowns.size >= 2
+    unknowns.size >= 2 &&
+    !hasNonScalarProduct(numerator) &&
+    !hasNonScalarProduct(denominator)
       ? multivariateBinaryGCD(numerator, denominator)
       : undefined;
   if (mgcd) {
-    const cancelled = cancelWith(numerator, denominator, mgcd, variable);
+    const cancelled =
+      cancelExactly(numerator, denominator, mgcd) ??
+      cancelWith(numerator, denominator, mgcd, variable);
     if (cancelled) return cancelled;
   }
 
@@ -987,6 +1027,77 @@ export function cancelCommonFactors(
   // not divide under `polynomialDivide`'s symbolic coefficient division.
   const gcd = polynomialGCD(numerator, denominator, variable);
   return cancelWith(numerator, denominator, gcd, variable) ?? expr;
+}
+
+/**
+ * Cancel the common factor `g` from `numerator / denominator`, with the three
+ * read as polynomials over ℤ in all their symbols. Returns `null` when one of
+ * them is not such a polynomial (a float or radical coefficient, a function
+ * of a symbol), when `g` does not divide both operands exactly, or when `g`
+ * holds a symbol that is a collection or may be a matrix: `L/L` with a list
+ * `L` is a list of ones, not the number 1.
+ *
+ * No symbol is the main variable, so the result does not depend on the names
+ * of the symbols. `polynomialDivide()` divides the coefficients in its
+ * variable as expressions: with a `g` that does not hold the variable, such
+ * as `k·r² − 1` for `(b − b·k·r²)/(1 − k·r²)²` in `b`, each coefficient
+ * becomes a quotient by `g` in which nothing cancels.
+ */
+function cancelExactly(
+  numerator: Expression,
+  denominator: Expression,
+  g: Expression
+): Expression | null {
+  // The operands give the types: the symbols of `g` are bound in the current
+  // scope.
+  const nonScalars = nonScalarSymbols([numerator, denominator]);
+  if (g.symbols.some((v) => nonScalars.has(v))) return null;
+
+  // A symbol with a value stays a symbol here: `expand()` does not read it.
+  const vars = [
+    ...new Set([...numerator.symbols, ...denominator.symbols, ...g.symbols]),
+  ];
+  const expandedNumerator = expand(numerator);
+  const expandedDenominator = expand(denominator);
+  const n = mpolyAndDenominatorFromExpanded(expandedNumerator, vars);
+  const d = mpolyAndDenominatorFromExpanded(expandedDenominator, vars);
+  const divisor = mpolyAndDenominatorFromExpanded(g, vars);
+  if (!n || !d || !divisor) return null;
+
+  const newNumerator = MPoly.tryDivide(n.poly, divisor.poly);
+  const newDenominator = MPoly.tryDivide(d.poly, divisor.poly);
+  if (!newNumerator || !newDenominator || newDenominator.isZero()) return null;
+
+  // The result holds the symbols of the operands, with their bindings.
+  const symbols = new Map<string, Expression>();
+  for (const e of [expandedNumerator, expandedDenominator])
+    if (!collectSymbols(e, symbols)) return null;
+
+  // `numerator` is `n.poly / n.denominator`, and `denominator` is
+  // `d.poly / d.denominator`.
+  const ce = numerator.engine;
+  return mpolyToBoxed(ce, newNumerator.scaleInt(d.denominator), symbols).div(
+    mpolyToBoxed(ce, newDenominator.scaleInt(n.denominator), symbols)
+  );
+}
+
+/**
+ * Add the symbols of the expanded polynomial `expr` to `symbols`, by name.
+ * Returns `false` when two symbols with one name have different bindings: they
+ * are not one variable.
+ */
+function collectSymbols(
+  expr: Expression,
+  symbols: Map<string, Expression>
+): boolean {
+  if (isSymbol(expr)) {
+    const known = symbols.get(expr.symbol);
+    if (known !== undefined) return known.isSame(expr);
+    symbols.set(expr.symbol, expr);
+    return true;
+  }
+  if (!isFunction(expr)) return true;
+  return expr.ops.every((op) => collectSymbols(op, symbols));
 }
 
 /**

@@ -333,12 +333,9 @@ let schwarzschild = [
   [0, 0, 0, r^2 * sin(theta)^2],
 ]
 let spacetimeCoords: list<symbol> = [t, r, theta, phi]
-// The flat FLRW universe (k = 0) in comoving Cartesian coordinates.
-// workaround (CE-3942): with the curvature index k, in spherical coordinates,
-// `simplify` does not cancel the factor 1 - k r^2 of
-// `(a adot - k a adot r^2) / (1 - k r^2)^2`, as it does when the other
-// factors have names that sort after k; the connection alone then takes
-// 6 seconds.
+// The flat FLRW universe (k = 0) in comoving Cartesian coordinates. With the
+// curvature index k, in spherical coordinates, the program takes about three
+// times as long.
 let flrw =
   [[-1, 0, 0, 0], [0, a(t)^2, 0, 0], [0, 0, a(t)^2, 0], [0, 0, 0, a(t)^2]]
 let comovingCoords: list<symbol> = [t, x, y, z]
