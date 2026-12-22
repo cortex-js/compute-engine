@@ -204,6 +204,7 @@ import {
 } from '../numerics/gauss-kronrod.js';
 import {
   integrateOneSignOscillatory,
+  quadratureWithTailPeaks,
   integrateSemiInfiniteOscillatory,
   integrateTrigProduct,
   trigSumOfPlan,
@@ -215,6 +216,7 @@ import {
   centeredDiffHigherOrderVector,
   limit,
   LIMIT_PROBE_ITERATION_BUDGET,
+  UnsafeIntegerError,
 } from '../numerics/numeric.js';
 import {
   derivative,
@@ -322,7 +324,13 @@ import {
   symbolOrListArg,
 } from '../differential-equation-utils.js';
 import { evalDenseRows } from '../numerics/differential-equations.js';
-import { hasNonRealConstant, symbolicLimit } from '../symbolic/limit.js';
+import {
+  boundedRemainderRatio,
+  hasNonRealConstant,
+  limitByExpansionAtInfinity,
+  removeEventualCaps,
+  symbolicLimit,
+} from '../symbolic/limit.js';
 import { residue } from '../symbolic/residue.js';
 import { freshSymbolName } from '../symbolic/solver-utils.js';
 import {
@@ -2570,9 +2578,14 @@ function evaluateInnerIntegrals(
   // The content of a quote operator is not evaluated: `Hold(Σ_{k=1}^3 k)`
   // stays held, and an effect in it does not run.
   if (expr.operatorDefinition?.holdClass === 'quote') return expr;
-  if (expr.operator === 'Integrate') {
+  // A Limit also binds its own variable. Reduce it before looking for an
+  // antiderivative, keeping the written form if the limit is unresolved.
+  if (
+    expr.operator === 'Integrate' ||
+    (expr.operator === 'Limit' && isLibraryOperator(expr))
+  ) {
     const value = expr.evaluate();
-    return value.has('Integrate') ? expr : value;
+    return value.has(expr.operator) ? expr : value;
   }
   // A held `Sum`, `Product` or `D` is evaluated as a whole, as an inner
   // integral is: `∫_0^1 2·D(x^3, x) dx` is `∫_0^1 6x^2 dx`, and
@@ -2654,6 +2667,7 @@ function withoutEvaluatedFirst(expr: Expression): Expression {
   if (expr.operatorDefinition?.holdClass === 'quote') return expr;
   if (
     expr.operator === 'Integrate' ||
+    (expr.operator === 'Limit' && isLibraryOperator(expr)) ||
     INTEGRAND_BINDERS_EVALUATED_FIRST.has(expr.operator)
   )
     return expr.engine.Zero;
@@ -3972,7 +3986,7 @@ function integrandPartsOf(
           sample([x])
       )(interpretedSampler(ce, applicable(fn), isTransitivelyPure(fn)));
   return {
-    integrand: numericIntegrandParts(raw),
+    integrand: numericIntegrandParts((x) => integerSafeSample(raw, x)),
     compiled: compiled?.success === true,
   };
 }
@@ -4586,7 +4600,7 @@ function integrateRealPart(
   // integrand that is itself an integral — interpreted, or compiled
   // to `_SYS.integrate`, which has no engine access — inherits it
   // (Tycho item 183).
-  const gk = adaptiveQuadrature(jsf, lower, upper, {
+  const gk = quadratureWithTailPeaks(jsf, lower, upper, {
     deadline: ce._deadlineFrame,
     singularEndpoints: true,
     // The reported error includes the errors of the integrals that the
@@ -8340,7 +8354,7 @@ function numericApplier(
     ((x: number) => unknown) | undefined;
   if (run === undefined) return interpreted;
   return (x) => {
-    const value = run(x);
+    const value = integerSafeSample(run, x);
     // A compiled SYMBOL (a function name the caller did not resolve to its
     // literal) answers `undefined` for a positional argument; the
     // interpreted application still answers it.
@@ -8591,8 +8605,9 @@ function canonicalNumericalOperand(
   f: Expression | undefined,
   others: ReadonlyArray<Expression>
 ): Expression | undefined {
+  // Canonicalization can erase a request, for instance in 0 * Evaluate(g()).
   if (f !== undefined && !isFunction(f, 'Function') && hasQuotationRequests(f))
-    return f.canonical;
+    return f;
   const inBounds = new Set(others.flatMap((op) => op.symbols));
   const fn = canonicalImplicitLimitFunction(ce, f, false, inBounds);
   if (isFunction(f) && f.operator !== 'Function' && isFunction(fn, 'Function'))
@@ -9039,6 +9054,15 @@ function limitDirection(isNotReal: (x: number) => boolean, x: number): number {
   return 0;
 }
 
+function integerSafeSample<T>(run: (x: number) => T, x: number): T | number {
+  try {
+    return run(x);
+  } catch (error) {
+    if (error instanceof UnsafeIntegerError) return NaN;
+    throw error;
+  }
+}
+
 /**
  * The numeric limit of the function literal `f` at the point `x`, by
  * Richardson extrapolation, as a float. `undefined` when the point has no
@@ -9073,6 +9097,7 @@ function numericLimitValue(
   dir: Expression | undefined,
   twoSided = false
 ): Expression | undefined {
+  if (x.isSame(engine.ComplexInfinity)) return undefined;
   const point = x.N();
   let target = point.re;
   if (Number.isNaN(target)) return undefined;
@@ -9090,6 +9115,21 @@ function numericLimitValue(
 
   // An infinite point has one side.
   const bothSides = twoSided && Number.isFinite(target);
+
+  if (
+    !mirrored &&
+    target === Infinity &&
+    isFunction(f, 'Function') &&
+    f.nops === 2
+  ) {
+    const variable = functionLiteralParameterName(f.op2);
+    const body = liftIntegrand(f);
+    const tail = removeEventualCaps(body, variable);
+    if (tail !== body) f = engine.function('Function', [tail, f.op2]);
+    const r = boundedRemainderRatio(tail, variable, engine)?.N();
+    if (r && Number.isFinite(r.re) && r.im === 0)
+      return engine.number(engine._inexactNumericValue(r.re));
+  }
 
   if (!hasNonRealConstant(f)) {
     // The iteration budget keeps a single sample on the extrapolation
@@ -9111,7 +9151,7 @@ function numericLimitValue(
       }
       return (t) => {
         try {
-          return run(at(t));
+          return integerSafeSample(run, at(t));
         } catch (e) {
           if (isIterationLimitCancellation(e)) return NaN;
           throw e;
@@ -9140,6 +9180,34 @@ function numericLimitValue(
     let value = limit(sampled, target, direction, engine._deadline);
     if (Number.isNaN(value) && (target === 0 || !Number.isFinite(target)))
       value = accurateLimit(engine, f, sampled, at, target, direction);
+    else if (!Number.isFinite(target) && f.has('ExponentialE') && f.has('Add')) {
+      const checked = accurateLimit(engine, f, sampled, at, target, direction);
+      if (Number.isFinite(checked)) value = checked;
+    }
+    // Factorials can overflow even the decimal samples before another
+    // factor changes. Reject an estimate contradicted by the expansion.
+    if (
+      Number.isFinite(value) &&
+      !mirrored &&
+      target === Infinity &&
+      f.has('Factorial') &&
+      f.has('Add') &&
+      isFunction(f, 'Function') &&
+      f.nops === 2
+    ) {
+      const variable = functionLiteralParameterName(f.op2);
+      const body = liftIntegrand(f);
+      if (variable && body.unknowns.every((name) => name === variable)) {
+        const expanded = limitByExpansionAtInfinity(
+          body, variable, engine.PositiveInfinity, engine
+        )?.N();
+        if (
+          expanded &&
+          Math.abs(expanded.re - value) > 1e-6 * Math.max(1, Math.abs(value))
+        )
+          return engine.NaN;
+      }
+    }
     if (Number.isFinite(value))
       value = limitWithJumps(engine, f, sampler, target, direction, value);
     // A numeric limit is a float, even when its value is an integer

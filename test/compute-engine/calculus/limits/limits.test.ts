@@ -1,10 +1,109 @@
 import { engine } from '../../../utils.js';
 import { ComputeEngine } from '../../../../src/compute-engine.js';
 import { isFunction } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
+import type { MathJsonExpression } from '../../../../src/math-json/types.js';
 import type { Expression } from '../../../../src/compute-engine/global-types.js';
 import { executeEpsil } from '../../../../src/epsil.js';
 import { limit } from '../../../../src/compute-engine/numerics/numeric.js';
 import { limit as numericsLimit } from '../../../../src/numerics.js';
+
+describe('Limits at zero and infinity', () => {
+  function value(source: string): string {
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.diagnostics).toEqual([]);
+    return result.value.toString();
+  }
+
+  test.each([
+    ['CE-4101', 'limit(1/(1/x - 1/sin(x)), x, 0, 1)', '-oo'],
+    ['CE-4101', 'limit(sin(x)/(sqrt(x+x^2)-sqrt(x)), x, 0, 1)', '+oo'],
+    ['CE-4105', 'let g = evaluate(D(1/(e^(-1/x)+1),x,x,x))\nlimit(evaluate(g),x,0,1)', '0'],
+    ['CE-3876', 'limit(1+3*x*ln(x)*sqrt(x),x,0,1)', '1'],
+    ['CE-4127', 'limit(sqrt(1-2m/r), r, oo)', '1'],
+    ['CE-4127', 'limit((m*x+1)*exp(-x), x, oo)', '0'],
+    ['CE-4127', 'limit((a*x+sin(x))/x, x, oo)', 'a'],
+    ['CE-4129', 'limit(x/(0*x^2+x+1), x, oo)', '1'],
+    ['CE-4129', 'let v = 0\nlimit(x/(v*x^2+x+1),x,oo)', '1'],
+    ['CE-4129', 'let c = 0\nf(t) := t/(c*t^2+1)\nlimit(f(t),t,oo)', '+oo'],
+    ['CE-4167', 'let x = 0\nlimit(n/(x*n^2+1), n, oo)', '+oo'],
+    ['CE-4163', 'limit((1+1/n)^(n^2)/e^n,n,oo)', 'sqrt(1 / e)'],
+    ['CE-4163', 'limit((1+1/n)^(n^2)/e^n*(1+1/sqrt(n))^n,n,oo)', '+oo'],
+    ['CE-4165', 'limit(1/n,n,ComplexInfinity)', '0'],
+    ['CE-4169', 'limit(floor(2*x^2)/x^2,x,oo)', '2'],
+    ['CE-4169', 'limit(floor(x^2+1)/x^2,x,oo)', '1'],
+    ['CE-4169', 'limit(floor(x^2)/x^2,x,oo)', '1'],
+    ['CE-4169', 'limit(round(x^2)/x^2,x,oo)', '1'],
+    ['CE-4169', 'limit(floor(exp(x))/exp(x),x,oo)', '1'],
+    ['CE-4169', 'limit(binomial(floor(x),2)/x^2,x,oo)', '1/2'],
+    ['CE-4142', 'limit(x+1,symbol("x"),2)', '3'],
+    ['CE-4142', 'D(x^2,symbol("x"))', '2x'],
+    ['CE-4142', 'solve(x^2=4,symbol("x"))', '[2,-2]'],
+    ['CE-4142', 'integrate(x^2,(symbol("x"),0,1))', '1/3'],
+    ['CE-4088', 'let e=n^2+1\nlimit(evaluateAt(e,t),t,2)', '5'],
+    ['CE-4088', 'let e=n^2+1\nD(evaluateAt(e,t),t)', '2t'],
+    ['CE-4088', 'let e=n^2+1\nseries(evaluateAt(e,t),t,0,3)', '1 + t^2 + BigO(t^4)'],
+  ])('%s: %s', (_, source, expected) => {
+    expect(value(source)).toBe(expected);
+  });
+
+  test('CE-3876: decay cannot supply a missing side of a real limit', () => {
+    const f = '1+3*exp(1/x)*sqrt(x)*exp(-1/x^2)';
+    expect(value('limit(' + f + ',x,0,1)')).toBe('1');
+    expect(value('limit(' + f + ',x,0)')).toMatch(/^lim_/);
+    expect(value('limit(x*ln(x^2)*ln(abs(x)),x,0)')).toBe('0');
+  });
+
+  test('CE-4165: agreement on the real axis is insufficient', () => {
+    for (const f of ['exp(-n)', 'exp(-n^2)'])
+      expect(value('limit(' + f + ',n,ComplexInfinity)')).toMatch(/^lim_/);
+  });
+
+  test('CE-2136: an inner limit reduces before integration', () => {
+    const ce = new ComputeEngine();
+    ce.declare('G', 'unknown');
+    ce.assign('G', ce.parse('\\sin x'));
+    const sines: MathJsonExpression[] = [['Sin', 'x'], ['Evaluate', 'G']];
+    for (const sine of sines) {
+      const inner: MathJsonExpression = ['Limit', ['Function', ['Multiply', sine, 'y'], 'x'], 0];
+      const integral = ce.box(['Integrate', inner, ['Limits', 'y', 0, 1]]);
+      expect(integral.evaluate().isSame(0)).toBe(true);
+    }
+  });
+
+  test.each([
+    ['CE-4143', 'exp(x+exp(-x))-exp(x)', 1],
+    ['CE-4143', '1+exp(x+exp(-x))-exp(x)', 2],
+    ['CE-4171', 'floor(x)/x', 1],
+    ['CE-4171', 'ceil(x)/x', 1],
+    ['CE-4171', 'round(x)/x', 1],
+    ['CE-4171', 'floor(2x)/x', 2],
+    ['CE-4171', 'floor(x^2)/x^2', 1],
+    ['CE-4179', 'x/(x-1000)', 1],
+    ['CE-4179', '1/(x-1000)', 0],
+  ] as const)('%s: numeric limit of %s', (_, body, expected) => {
+    expect(Number(value('nLimit(' + body + ',oo)'))).toBeCloseTo(expected, 8);
+  });
+
+  test('CE-4169: the bounded remainder vanishes after division', () => {
+    const ce = new ComputeEngine();
+    const f: MathJsonExpression = ['Function', ['Divide', ['Mod', 'x', 3], 'x'], 'x'];
+    const expression = ce.box(['Limit', f, 'PositiveInfinity']);
+    expect(expression.evaluate().re).toBe(0);
+    expect(expression.N().re).toBe(0);
+  });
+
+  test('CE-4173: an unsafe integer sample does not throw', () => {
+    const ce = new ComputeEngine();
+    const body: MathJsonExpression = [
+      'If',
+      ['IsEven', ['Floor', 'x']],
+      ['Add', 1, ['Divide', 1, ['Ln', 'x']]],
+      1,
+    ];
+    const r = ce.box(['NLimit', ['Function', body, 'x'], 'PositiveInfinity']).evaluate();
+    expect(r.isNaN || r.isSame(1)).toBe(true);
+  });
+});
 
 describe('LIMIT', () => {
   expect(
@@ -345,7 +444,9 @@ describe('LIMIT', () => {
     });
 
     test('(1 - cos x)/x² as x → 0 evaluates to 1/2 (matches 2-arg)', () => {
-      const body = ['Divide', ['Subtract', 1, ['Cos', 'x']], ['Power', 'x', 2]];
+      const body: MathJsonExpression = [
+        'Divide', ['Subtract', 1, ['Cos', 'x']], ['Power', 'x', 2],
+      ];
       const threeArg = engine
         .box(['Limit', body, 'x', 0])
         .evaluate()
@@ -356,7 +457,7 @@ describe('LIMIT', () => {
     });
 
     test('directional/pole case 1/x as x → 0 matches 2-arg (stays symbolic)', () => {
-      const body = ['Divide', 1, 'x'];
+      const body: MathJsonExpression = ['Divide', 1, 'x'];
       const threeArg = engine
         .box(['Limit', body, 'x', 0])
         .evaluate()
@@ -849,6 +950,28 @@ describe('CE-3905 a numeric limit of a function that varies on a large scale', (
     );
   });
 
+  test('CE-4097: a plateau or a rounded difference cannot confirm a late estimate', () => {
+    const plateau = limit((x) => x / (1e15 + x) + (2 * x) / (1e4 + x), Infinity);
+    expect(plateau).toBeCloseTo(3, 9);
+    expect(limit((x) => x / (1e25 + x) + (2 * x) / (1 + x), Infinity)).toBeNaN();
+    expect(limit((x) => {
+      const t = x / 512;
+      return (t - Math.sin(t)) / t ** 3 + x ** 0.1;
+    }, 0)).toBeNaN();
+    expect(
+      limit((x) => ((1 - Math.cos(x)) / x ** 2) * (1 + 1e8 * x + x ** 0.05), 0)
+    ).toBeNaN();
+  });
+
+  test('CE-4097: sampling continues beyond a false plateau', () => {
+    expect(limit((x) => 1e17 / (1e17 + x), Infinity)).toBeCloseTo(0, 9);
+    expect(limit((x) => 1 - Math.exp(-x / 1e18), Infinity)).toBeCloseTo(1, 9);
+    expect(limit((x) => x / (1e-17 + x), 0)).toBeCloseTo(0, 9);
+    expect(limit((x) => 3 + 1 / x + x / (1e10 + x), Infinity)).toBeCloseTo(4, 9);
+    expect(limit((x) => 1e-10 * Math.sin(x), Infinity)).toBeNaN();
+    expect(limit((x) => Math.sin(1e9 * x) / (1e9 * x), 0)).toBeCloseTo(1, 9);
+  });
+
   test('each scale up to 10¹⁵ gives the limit', () => {
     for (let k = 2; k <= 15; k++) {
       const s = 10 ** k;
@@ -1020,6 +1143,8 @@ describe('CE-3880 numeric limits whose terms overflow or cancel', () => {
       `${factor} * (1 + 1/ln(n + 1))`,
       // The samples are near 1/e up to n = 10^11; the limit is 2/e.
       '(n!)^(1/n)/n * (1 + n/(10^14 + n))',
+      // CE-4097: even the last finite sample misses the transition.
+      '(n!)^(1/n)/n * (1 + n/(10^20 + n))',
       // The exponentials leave the range of a big decimal near n = 10^8,
       // before the slow term is small: the samples from there are 1.
       '1 + (1 + 1/n)^(n^3) * exp(-n^2 + n/2) * (1 + n^(-0.3))',
@@ -1053,7 +1178,7 @@ describe('CE-3880 numeric limits whose terms overflow or cancel', () => {
 });
 
 describe('CE-4010 the numeric limit of a function that keeps jumping', () => {
-  type Json = Parameters<ComputeEngine['box']>[0];
+  type Json = MathJsonExpression;
   const engine = new ComputeEngine();
   const nlimit = (body: Json, point: Json = 'PositiveInfinity', dir?: Json) =>
     engine.box([
@@ -1111,6 +1236,14 @@ describe('CE-4010 the numeric limit of a function that keeps jumping', () => {
     for (const e of [first, second]) {
       expect(e.evaluate().isNaN).toBe(true);
       expect(e.N().isNaN).toBe(true);
+    }
+  });
+
+  test('alternation stops when the exponent reaches a cap', () => {
+    for (const cap of [10000, 10001, 1001]) {
+      const exponent: Json = ['Floor', ['Min', 'x', cap]];
+      const body = small(['Power', -1, exponent]);
+      expect(nlimit(body).evaluate().re).toBeCloseTo(1 + 0.001 * (-1) ** cap, 9);
     }
   });
 

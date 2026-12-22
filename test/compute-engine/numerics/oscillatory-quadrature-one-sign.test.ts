@@ -1,9 +1,11 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { compile } from '../../../src/compute-engine/compilation/compile-expression';
-import { adaptiveQuadrature } from '../../../src/compute-engine/numerics/gauss-kronrod';
-import { integrateOneSignOscillatory } from '../../../src/compute-engine/numerics/oscillatory-quadrature';
-import { besselJ } from '../../../src/compute-engine/numerics/special-functions';
-import { executeEpsil } from '../../../src/epsil/execute-epsil';
+import { ComputeEngine, isFunction } from '../../../src/compute-engine.js';
+import { compile } from '../../../src/compute-engine/compilation/compile-expression.js';
+import {
+  integrateOneSignOscillatory,
+  quadratureWithTailPeaks,
+} from '../../../src/compute-engine/numerics/oscillatory-quadrature.js';
+import { besselJ } from '../../../src/compute-engine/numerics/special-functions.js';
+import { executeEpsil } from '../../../src/epsil/execute-epsil.js';
 
 //
 // An integral over an infinite interval of an integrand that oscillates and
@@ -21,7 +23,7 @@ function integrate(
   b: number,
   options?: { maxIntervals?: number }
 ) {
-  const whole = adaptiveQuadrature(f, a, b, {
+  const whole = quadratureWithTailPeaks(f, a, b, {
     singularEndpoints: true,
     ...options,
   });
@@ -169,6 +171,10 @@ describe('CE-3919: an oscillating integrand of one sign', () => {
     // The lobes do not reach the peak
     ['a peak at 2000', bump(2000, 1), 0],
     ['a small peak at 2000', bump(2000, 1e-5), 0],
+    // Within a tenth of the adaptive error, but outside the extrapolated error.
+    ['a smaller peak at 2000', bump(2000, 4e-6), 0],
+    ['a peak at 1800', bump(1800, 5e-7), 0],
+    ['a distant peak', bump(5000, 4e-6), 0],
     // No oscillation
     ['1/(1 + t²)', (t) => 1 / (1 + t * t), 0],
   ] as [string, Fn, number][])('no value for %s', (_, f, a) => {
@@ -236,8 +242,26 @@ describe('CE-3919: the operators', () => {
         ['Limits', 't', 0, 'PositiveInfinity'],
       ])
       .N();
-    expect(v.operator).toBe('Measurement');
-    expect(v.ops![1].re).toBeGreaterThan(1e-7);
+    if (!isFunction(v, 'Measurement')) throw new Error(v.toString());
+    expect(v.op2.re).toBeGreaterThan(1e-7);
+  });
+
+  test('the error covers a small peak beyond the last lobe', () => {
+    const v = ce.box([
+      'Integrate',
+      [
+        'Function',
+        [
+          'Add',
+          ['Divide', ['Multiply', 2, ['Power', ['BesselJ', 1, 't'], 2]], 't'],
+          ['Multiply', 4e-6, ['Exp', ['Negate', ['Power', ['Subtract', 't', 2000], 2]]]],
+        ],
+        't',
+      ],
+      ['Limits', 't', 0, 'PositiveInfinity'],
+    ]).N();
+    if (!isFunction(v, 'Measurement')) throw new Error(v.toString());
+    expect(abs(v.op1.re - (1 + 4e-6 * sqrt(PI)))).toBeLessThanOrEqual(v.op2.re);
   });
 
   test('the witness', () => {
@@ -262,9 +286,9 @@ describe('CE-3919: the operators', () => {
         ['Limits', 't', 0, 'PositiveInfinity'],
       ])
       .N();
-    const value = v.operator === 'Measurement' ? v.ops![0] : v;
+    const value = isFunction(v, 'Measurement') ? v.op1 : v;
     expect(abs(value.re - 1)).toBeLessThan(1e-12);
-    if (v.operator === 'Measurement') expect(v.ops![1].re).toBeLessThan(1e-10);
+    if (isFunction(v, 'Measurement')) expect(v.op2.re).toBeLessThan(1e-10);
   });
 
   test.each([

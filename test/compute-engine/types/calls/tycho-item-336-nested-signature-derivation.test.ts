@@ -313,6 +313,38 @@ describe('TYCHO ITEM 336: WRITES TO SCRATCH BINDINGS', () => {
     expect(ce.box('topX').type.toString()).toBe('() random -> real');
   });
 
+  test('a forwarder waits for the last call to acquire a contract', () => {
+    const ce = new ComputeEngine();
+    ce.assign('topX', ce.box(['Function', ['middleX', 'u'], 'u']));
+    ce.assign('middleX', ce.box(['Function', ['baseX', 'v'], 'v']));
+    const top = storedLiteral(ce, 'topX');
+    expect(top).toBeDefined();
+    ce.assign('baseX', ce.box(['Function', ['lastX', 'w'], 'w']));
+    expect(storedLiteral(ce, 'topX')).toBe(top);
+    ce.assign('lastX', ce.box(['Function', ['Random'], 'x']));
+    expect(ce.box('topX').type.toString()).toBe('(u: unknown) random -> real');
+    ce.assign('lastX', ce.box(['Function', ['Add', 'x', 1], 'x']));
+    expect(ce.box(['topX', 3]).evaluate().json).toBe(4);
+  });
+
+  test('a tuple call specializes despite an unchanged signature', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'pairX',
+      ce.box(['Function', ['Tuple', 'u', ['sourceX', 'u']], 'u'])
+    );
+    ce.assign('firstX', ce.box(['Function', ['pairX', 1]]));
+    const signature = ce.box('pairX').type.toString();
+    expect(ce.box('firstX').type.toString()).toBe(
+      '() any -> tuple<unknown, unknown>'
+    );
+    ce.assign('sourceX', ce.box(['Function', ['lastX', 'x'], 'x']));
+    expect(ce.box('pairX').type.toString()).toBe(signature);
+    expect(ce.box('firstX').type.toString()).toBe(
+      '() any -> tuple<integer, unknown>'
+    );
+  });
+
   test('a declaration re-derives only the definitions that can see it', () => {
     // `fA` is defined in a nested scope, `fB` in the enclosing one. Both
     // apply the undeclared `g`. A declaration of `g` in the nested scope is

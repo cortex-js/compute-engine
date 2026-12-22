@@ -199,6 +199,20 @@ function symbolicLimitUncached(
       }
     }
 
+    // A complex approach has no preferred ray. Only the degree comparison
+    // of a rational function applies independently of the direction.
+    if (point.isSame(ce.ComplexInfinity)) {
+      const r = rationalLimitAtInfinity(b, x, ce);
+      return r?.isInfinity ? ce.ComplexInfinity : r;
+    }
+    // For opposing exponentials, expand their logarithms together before
+    // growth comparison differentiates the same quotient repeatedly.
+    if (point.isInfinity && (b.operator === 'Divide' || b.operator === 'Multiply') &&
+        b.has('ExponentialE') && b.getSubexpressions('Power').some(
+          (p) => o1(p).has(x) && o2(p).has(x))) {
+      const expanded = limitByExpansionAtInfinity(b, x, point, ce);
+      if (expanded !== undefined) return expanded;
+    }
     let r = limitDispatch(b, x, point, dir ?? 0, ce, 0);
     // The strategies do not know the growth of an orthogonal polynomial, so
     // at infinity a call of a literal degree is written out when they give no
@@ -248,7 +262,7 @@ function symbolicLimitUncached(
  * `ComplexInfinity` is not a point here: the expansion holds only for a real
  * variable that goes to one end of the real line.
  */
-function limitByExpansionAtInfinity(
+export function limitByExpansionAtInfinity(
   body: Expression,
   x: string,
   point: Expression,
@@ -398,7 +412,17 @@ function limitAtPosInfPrepared(
 ): Expression | undefined {
   checkDeadline(ce._deadlineFrame);
   if (!g0.has(x)) return g0.evaluate();
+  g0 = removeEventualCaps(g0, x);
+  const bounded = boundedRemainderRatio(g0, x, ce);
+  if (bounded !== undefined) return bounded;
   let g = g0;
+  // The written degree can include a term with a zero coefficient.
+  if (g.has('Multiply') && g.getSubexpressions('Multiply').some(
+      (p) => oo(p).some((c) => c.isSame(0) ||
+        (isSymbol(c) && c.symbol !== x && c.valueDefinition?.value?.isSame(0))))) {
+    const r = rationalLimitAtInfinity(g, x, ce);
+    if (r !== undefined) return r;
+  }
   // Combine cancellation-prone `ln`/`√` differences BEFORE any leading-order
   // or growth ranking: co-dominant pairs like `ln(x+1) − ln x` (~1/x) defeat
   // the asymptotic pass, which ranked them by their (cancelling) leading
@@ -437,6 +461,62 @@ function limitAtPosInfPrepared(
   return constantTermAtInfinity(g, x, ce);
 }
 
+/** Beyond a finite cap, Min(x, c) is exactly c. Restrict the walk to
+ * arithmetic and rounding, so it never crosses a variable binding. */
+export function removeEventualCaps(e: Expression, x: string): Expression {
+  if (!isFunction(e) || !e.has('Min') || !e.has(x) || !isLibraryOperator(e))
+    return e;
+  if (e.operator === 'Min' && e.nops === 2) {
+    const c = isSymbol(e.op1, x) ? e.op2 : isSymbol(e.op2, x) ? e.op1 : undefined;
+    if (c && isNumber(c) && c.isFinite && c.im === 0) return c;
+  }
+  if (!['Add', 'Multiply', 'Divide', 'Power', 'Negate', 'Floor', 'Ceil',
+        'Round', 'Truncate'].includes(e.operator)) return e;
+  const ops = e.ops.map((op) => removeEventualCaps(op, x));
+  return ops.every((op, i) => op === e.ops[i]) ? e : e.engine.function(e.operator, ops);
+}
+
+/**
+ * A bounded remainder divided by a growing denominator vanishes. The
+ * numeric ladder can miss this when all its samples are integers.
+ */
+export function boundedRemainderRatio(
+  e: Expression,
+  x: string,
+  ce: ComputeEngine
+): Expression | undefined {
+  if (!isFunction(e, 'Divide') || !isLibraryOperator(e)) return undefined;
+  const { op1: n, op2: d } = e;
+  if (!isFunction(n) || !isLibraryOperator(n)) return undefined;
+  const rounded = (f: Expression) =>
+    ['Floor', 'Ceil', 'Round', 'Truncate'].includes(f.operator) &&
+    isLibraryOperator(f);
+  const variable = (f: Expression) => isSymbol(f, x);
+  const grows = variable(d) || (isFunction(d, 'Power') && isLibraryOperator(d) &&
+    ((variable(d.op1) && isNumber(d.op2) && d.op2.isPositive === true &&
+      d.op2.isFinite === true) ||
+     (isSymbol(d.op1, 'ExponentialE') && variable(d.op2))));
+  if (!grows) return undefined;
+  if (rounded(n) && n.op1.isSame(d)) return ce.One;
+  if (n.operator === 'Binomial' && rounded(n.op1) && variable(o1(n.op1)) &&
+      n.op2.isSame(2) && d.operator === 'Power' && variable(o1(d)) && o2(d).isSame(2))
+    return ce.Half;
+  if (rounded(n) && n.op1.unknowns.every((name) => name === x) &&
+      callsOnlyPureLibraryOperators(n.op1) && isRealWherever(n.op1, x))
+    return rationalLimitAtInfinity(n.op1.div(d), x, ce);
+  if (['Mod', 'Remainder'].includes(n.operator) && variable(n.op1) &&
+      isNumber(n.op2) && n.op2.isFinite && n.op2.im === 0 && !n.op2.is(0))
+    return ce.Zero;
+  if (n.operator === 'Add' && allowGenericParameters && n.has(['Sin', 'Cos'])) {
+    const rest = n.ops.filter((term) => !(
+      ['Sin', 'Cos'].includes(term.operator) && isLibraryOperator(term) &&
+      variable(o1(term))));
+    if (rest.length > 0 && rest.length < n.nops)
+      return rationalLimitAtInfinity(ce.function('Add', rest).div(d), x, ce);
+  }
+  return undefined;
+}
+
 /** The `genericParameters` argument of the active `symbolicLimit()` call. */
 let allowGenericParameters = false;
 
@@ -462,8 +542,18 @@ function parametricRationalLimitAtPosInf(
   x: string,
   ce: ComputeEngine
 ): Expression | undefined {
-  if (!allowGenericParameters) return undefined;
-  if (!e.unknowns.some((name) => name !== x)) return undefined;
+  if (!allowGenericParameters || !e.unknowns.some((name) => name !== x))
+    return undefined;
+  return rationalLimitAtInfinity(e, x, ce);
+}
+
+function rationalLimitAtInfinity(
+  e: Expression,
+  x: string,
+  ce: ComputeEngine
+): Expression | undefined {
+  if (!allowGenericParameters && e.unknowns.some((name) => name !== x))
+    return undefined;
   if (hasInfinitySubterm(e) || !isTransitivelyPure(e)) return undefined;
   const parts = rationalPartsAsWritten(e, x);
   if (parts === undefined) return undefined;
@@ -1709,6 +1799,52 @@ function limitAtFinite(
   const piecewise = piecewiseLimitAtFinite(e, x, a, dir, ce, depth);
   if (piecewise !== 'none') return piecewise;
 
+  // The dominant term alone cannot justify crossing a branch cut. For
+  // example, exp(-1/x^2) * sqrt(x) has no real values to the left of 0.
+  const realBranches = () =>
+    ['Sqrt', 'Root', 'Ln', 'Power'].every((op) =>
+      e.getSubexpressions(op).every((term) => {
+        const base = o1(term);
+        if (!base.has(x) || (op === 'Power' && o2(term).isInteger === true))
+          return true;
+        if (isFunction(base, 'Abs') && isSymbol(base.op1, x)) return true;
+        return isPositiveNear(base, undefined, x, a, dir, ce, depth);
+      })
+    );
+  // With x = 1/t or -1/t the expansion at infinity compares an exponential
+  // with every power of t at once. Differentiating exp(-1/x)/x^k only
+  // increases the pole order. Logarithmic products use the same expansion.
+  if (
+    a.isSame(0) &&
+    (e.operator === 'Divide' || e.operator === 'Multiply') &&
+    callsOnlyPureLibraryOperators(e) &&
+    ((e.has('ExponentialE') && hasEssentialSingularity(e, x, a)) ||
+      (e.operator === 'Multiply' && e.has('Ln')))
+  ) {
+    if (!realBranches()) return undefined;
+    const side = (sign: number) =>
+      limitByExpansionAtInfinity(
+        e.subs({ [x]: ce.number(sign).div(ce.symbol(x)) }),
+        x,
+        ce.PositiveInfinity,
+        ce
+      );
+    const r = side(dir || 1);
+    if (r && (dir !== 0 || (r.isFinite === true && side(-1)?.isSame(r))))
+      return r;
+  }
+
+  // A difference of square roots at zero can lose its leading term.
+  // The substitution x = t^2 turns half-integer powers into integer powers.
+  if (dir === 1 && a.isSame(0) && e.operator === 'Divide' &&
+      o2(e).operator === 'Add' && o2(e).has('Sqrt') &&
+      callsOnlyPureLibraryOperators(e)) {
+    const squared = e.subs({ [x]: ce.symbol(x).pow(2) });
+    const L = expansionNear(forPositiveVariable(squared, x, ce), x, a, dir, ce);
+    const r = L && limitOfLaurent(L, x, dir, ce);
+    if (r) return r;
+  }
+
   // 1. Direct substitution (continuous case) — through the jump-aware
   //    substitution, which resolves a `JUMP_FNS` subterm sitting on its
   //    jump per direction instead of reading its value AT the point
@@ -2670,6 +2806,10 @@ function limitRatioAtPosInf(
   if (
     depth < MAX_DEPTH &&
     growthNesting === 0 &&
+    // A staircase has derivative zero between jumps, even when the
+    // staircase itself grows as fast as the denominator.
+    ![n, d].some((part) => part.has(x) &&
+      part.has([...JUMP_FNS, 'Truncate', 'Fract', 'Remainder'])) &&
     (cmp !== undefined || lHopitalApplies(n, d, x, ce, depth))
   ) {
     const dn = differentiate(n, x);
@@ -4189,14 +4329,16 @@ function hasIndeterminateFormAt(
   const op = e.operator;
   // As in `hasZeroOverZeroAt`, an operand that is not pure is not evaluated.
   if (
-    (op === 'Divide' || op === 'Multiply' || op === 'Power') &&
+    (op === 'Add' || op === 'Divide' || op === 'Multiply' || op === 'Power') &&
     e.ops.filter((part) => part.has(x)).length > 1 &&
     callsOnlyPureLibraryOperators(e)
   ) {
     const values = e.ops.map((part) => part.subs({ [x]: a }).evaluate());
     const isLiteralAt = (v: Expression, n: number): boolean =>
       isNumber(v) && v.isSame(n);
-    if (op === 'Multiply') {
+    if (op === 'Add') {
+      if (values.filter(isUnbounded).length > 1) return true;
+    } else if (op === 'Multiply') {
       if (values.some((v) => isLiteralAt(v, 0)) && values.some(isUnbounded))
         return true;
     } else if (op === 'Divide') {

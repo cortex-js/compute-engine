@@ -2,6 +2,36 @@
 
 ### Resolved Issues
 
+- **Numeric limits check for a later change in scale and for cancellation**
+  (CE-4097, CE-4143, CE-4179). The limit of `x/(1e15+x) + 2x/(1e4+x)` at
+  infinity is now `3` instead of `2.00000015`. When rounding erases a term and
+  the samples no longer support an answer, the result is `NaN`.
+  `nLimit(exp(x + exp(-x)) - exp(x), oo)` now gives `1`, as does
+  `nLimit(x/(x-1000), oo)`.
+
+- **Limits at infinity account for bounded jumps and zero coefficients**
+  (CE-4127, CE-4129, CE-4167, CE-4169, CE-4171, CE-4173).
+  `limit((a*x + sin(x))/x, x, oo)` gives `a`, and both the symbolic and
+  numeric limits of `floor(x^2)/x^2` give `1`. Alternation can stop when an
+  exponent reaches a cap (CE-4010). A compiled sample outside the safe
+  integer range can now be declined without throwing.
+
+- **Limits use expansions when large terms cancel** (CE-4101, CE-4105,
+  CE-4163). The third derivative of `1/(exp(-1/x)+1)` tends to zero from
+  the right at zero. The limit of `(1+1/n)^(n^2)/exp(n)` at infinity is
+  `sqrt(1/e)`. At complex infinity, `exp(-n)` stays unevaluated and
+  `1/n` gives zero (CE-4165).
+
+- **Calculus operators preserve evaluation requests and variable names**
+  (CE-2136, CE-3851, CE-4088, CE-4142). An integral can reduce an inner
+  limit. A stored expression in `evaluateAt` works under `D`, `Limit` and
+  `Series`, and `symbol("x")` can name the variable. `ND`, `NIntegrate` and
+  `NLimit` run a requested evaluation even in a product with zero.
+
+- **An oscillatory integral of one sign keeps the adaptive error estimate
+  when the original samples reveal a distant peak** (CE-3919). This avoids
+  reporting a small error from extrapolating only the earlier oscillations.
+
 - **A function or a variable whose name is not ASCII, such as `ψ` or `λ`, is
   read as a symbol in five more places** (CE-4141). In Epsil, after `let λ = 5`,
   `nIntegrate(λ, 0, 2)` gave `NaN` and now gives `10`. `head(ψ(1))` gave the

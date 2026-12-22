@@ -1116,6 +1116,7 @@ const MINIMA_WIDTH_TOLERANCE = 1e-3;
 function minimaIntegral(
   integrand: (x: number) => number,
   a: number,
+  peaks: ReadonlyArray<number>,
   deadline: number | DeadlineFrame | undefined,
   budget: { maxIntervals?: number }
 ): { estimate: number; error: number } | null {
@@ -1233,9 +1234,21 @@ function minimaIntegral(
   );
   if (r === null || half === null) return null;
   const error = r.error + head.error + 4 * Math.abs(r.estimate - half.estimate);
-  return error <= MINIMA_ACCURACY * Math.abs(r.estimate)
-    ? { estimate: r.estimate, error }
-    : null;
+  if (!(error <= MINIMA_ACCURACY * Math.abs(r.estimate))) return null;
+
+  // Both extrapolations miss a peak beyond the last lobe. Check the
+  // largest samples of the whole quadrature there against the preceding
+  // period at the same phase. Allow some drift of the approximate period.
+  const period = cur - ends[count - block];
+  for (const x of peaks) {
+    if (x <= cur) continue;
+    checkDeadline(deadline);
+    // At enormous arguments the phase itself rounds. A difference
+    // smaller than the error over a whole period is insignificant.
+    const rise = sign * (f(x) - 1.05 * f(x - period));
+    if (!(rise * period <= error)) return null;
+  }
+  return { estimate: r.estimate, error };
 }
 
 /** The smallest exponent `q` of the decrease `t^(−q)` of the block sums for
@@ -1381,6 +1394,34 @@ function nextMinimum(
   return null;
 }
 
+/**
+ * Keep the location of the largest sample in each logarithmic interval
+ * of an infinite tail. The lobe extrapolation can then check for peaks
+ * outside its range, even when the adaptive error hides their area.
+ */
+export function quadratureWithTailPeaks(
+  f: (x: number) => number,
+  a: number,
+  b: number,
+  options: Parameters<typeof adaptiveQuadrature>[3]
+): ReturnType<typeof adaptiveQuadrature> & { peaks?: number[] } {
+  if (Number.isFinite(a) && Number.isFinite(b))
+    return adaptiveQuadrature(f, a, b, options);
+  const peaks = new Map<number, { x: number; height: number }>();
+  const sample = (x: number) => {
+    const y = f(x);
+    // Sixteen intervals per doubling, separate for the two tails.
+    const key = 2 * Math.floor(16 * Math.log2(Math.abs(x))) + Number(x < 0);
+    const height = Math.abs(y);
+    if (height > (peaks.get(key)?.height ?? 0)) peaks.set(key, { x, height });
+    return y;
+  };
+  const result = adaptiveQuadrature(sample, a, b, options);
+  return { ...result, peaks: Array.from(peaks.values(), (p) => p.x) };
+}
+
+type WholeIntegral = { estimate: number; error: number; peaks?: number[] };
+
 /** The largest difference between the two results that
  * `integrateOneSignOscillatory` compares, as a part of the error of the
  * adaptive quadrature. That error is 10 to 100 times the distance to the
@@ -1417,7 +1458,7 @@ export function integrateOneSignOscillatory(
   f: (x: number) => number,
   lower: number,
   upper: number,
-  whole: { estimate: number; error: number },
+  whole: WholeIntegral,
   deadline?: number | DeadlineFrame,
   options?: { maxIntervals?: number }
 ): { estimate: number; error: number } | null {
@@ -1434,7 +1475,7 @@ function oneSignIntegral(
   f: (x: number) => number,
   lower: number,
   upper: number,
-  whole: { estimate: number; error: number },
+  whole: WholeIntegral,
   deadline: number | DeadlineFrame | undefined,
   options: { maxIntervals?: number } | undefined
 ): { estimate: number; error: number } | null {
@@ -1447,12 +1488,14 @@ function oneSignIntegral(
   const mirrored = (x: number) => f(-x);
 
   let r: { estimate: number; error: number } | null;
-  if (Number.isFinite(lo)) r = minimaIntegral(f, lo, deadline, budget);
+  const peaks = whole.peaks ?? [];
+  const reflected = peaks.map((x) => -x);
+  if (Number.isFinite(lo)) r = minimaIntegral(f, lo, peaks, deadline, budget);
   else if (Number.isFinite(hi))
-    r = minimaIntegral(mirrored, -hi, deadline, budget);
+    r = minimaIntegral(mirrored, -hi, reflected, deadline, budget);
   else {
     const half = (g: (x: number) => number) => {
-      const lobes = minimaIntegral(g, 0, deadline, budget);
+      const lobes = minimaIntegral(g, 0, g === f ? peaks : reflected, deadline, budget);
       if (lobes !== null) return lobes;
       const q = adaptiveQuadrature(g, 0, Number.POSITIVE_INFINITY, {
         singularEndpoints: true,
