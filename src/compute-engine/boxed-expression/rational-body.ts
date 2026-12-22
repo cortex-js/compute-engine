@@ -23,16 +23,22 @@ import { isTransitivelyPure } from './transitive-purity.js';
  * never introduce a division, so a common factor survives in both parts.
  * Returns undefined when `expr` is not a rational expression (a radical, a
  * transcendental function, a non-integer exponent).
+ *
+ * With `variable`, `expr` is read as a rational function of that variable
+ * only: a part that does not contain it is a coefficient and is kept whole,
+ * so `(sin(a)·k + 1)/k` is rational in `k`.
  */
 export function rationalPartsAsWritten(
-  expr: Expression
+  expr: Expression,
+  variable?: string
 ): [Expression, Expression] | undefined {
   const ce = expr.engine;
   if (isNumber(expr) || isSymbol(expr)) return [expr, ce.One];
   if (!isFunction(expr)) return undefined;
+  if (variable !== undefined && !expr.has(variable)) return [expr, ce.One];
   switch (expr.operator) {
     case 'Negate': {
-      const p = rationalPartsAsWritten(expr.op1);
+      const p = rationalPartsAsWritten(expr.op1, variable);
       return p && [ce.function('Negate', [p[0]]), p[1]];
     }
     case 'Add': {
@@ -40,7 +46,7 @@ export function rationalPartsAsWritten(
       let num = ce.Zero;
       let den = ce.One;
       for (const term of expr.ops) {
-        const p = rationalPartsAsWritten(term);
+        const p = rationalPartsAsWritten(term, variable);
         if (!p) return undefined;
         num = ce.function('Add', [
           ce.function('Multiply', [num, p[1]]),
@@ -54,7 +60,7 @@ export function rationalPartsAsWritten(
       const nums: Expression[] = [];
       const dens: Expression[] = [];
       for (const factor of expr.ops) {
-        const p = rationalPartsAsWritten(factor);
+        const p = rationalPartsAsWritten(factor, variable);
         if (!p) return undefined;
         nums.push(p[0]);
         dens.push(p[1]);
@@ -62,8 +68,8 @@ export function rationalPartsAsWritten(
       return [ce.function('Multiply', nums), ce.function('Multiply', dens)];
     }
     case 'Divide': {
-      const n = rationalPartsAsWritten(expr.op1);
-      const d = rationalPartsAsWritten(expr.op2);
+      const n = rationalPartsAsWritten(expr.op1, variable);
+      const d = rationalPartsAsWritten(expr.op2, variable);
       if (!n || !d) return undefined;
       return [
         ce.function('Multiply', [n[0], d[1]]),
@@ -71,7 +77,7 @@ export function rationalPartsAsWritten(
       ];
     }
     case 'Power': {
-      const base = rationalPartsAsWritten(expr.op1);
+      const base = rationalPartsAsWritten(expr.op1, variable);
       const exponent = expr.op2;
       if (!base || !isNumber(exponent) || !exponent.isInteger) return undefined;
       const n = exponent.re;

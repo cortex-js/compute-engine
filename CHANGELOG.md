@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **The limit at infinity of a rational function with a symbolic parameter has a
+  value** (CE-3946). `limit((m * r - 2m^2) / r, r, oo)` is `m`, and
+  `limit((a * r + b) / (c * r + d), r, oo)` is `a / c`; both stayed unevaluated.
+  The result holds for generic values of the parameters. An infinite limit needs
+  the sign of the leading coefficient: with `a > 0` assumed,
+  `limit((a * r^2 + 1) / (r + b), r, oo)` is `+oo`, and it stays unevaluated
+  when the sign of `a` is not known. A parameter with a value is not generic:
+  after `let m = 3`, the first limit is `3`, as before.
+
 - **`Sort`, `Max` and `Min` give one order for a machine float, a fraction and a
   decimal that are very close** (CE-4015). With `h` the upper endpoint of
   `N(enclosure(14/15))`, which is the machine float

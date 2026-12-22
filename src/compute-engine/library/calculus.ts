@@ -63,6 +63,7 @@ import {
   valueDefinitionOfOccurrence,
   withValueShield,
   shieldedNumericValues,
+  shieldsValue,
   isOperatorDef,
   isValueDef,
   awaitedOperandOptions,
@@ -13167,21 +13168,30 @@ volumes
             namesToKeep.filter((name) => name !== variable),
             'formula'
           );
+          // A limit for generic values of the parameters is not the limit at
+          // a hidden value: `x/(a·x² + 1)` is `x` when `a` is 0.
+          const generic = !shieldsValue(
+            engine,
+            namesToKeep.filter((name) => name !== variable),
+            'formula'
+          );
           const limitAt = (x: Expression): Expression | undefined => {
             if (values === undefined)
-              return limitOf(operand, x, numericApproximation);
-            const closedForm = limitOf(operand, x, false);
+              return limitOf(operand, x, numericApproximation, generic);
+            const closedForm = limitOf(operand, x, false, false);
             if (closedForm !== undefined) return closedForm;
             return limitOf(
               operand.subs(Object.fromEntries(values)),
               x,
-              numericApproximation
+              numericApproximation,
+              true
             );
           };
           const limitOf = (
             operand: Expression,
             x: Expression,
-            numericRoute: boolean | undefined
+            numericRoute: boolean | undefined,
+            genericParameters: boolean
           ): Expression | undefined =>
             withValueShield(
               engine,
@@ -13264,7 +13274,8 @@ volumes
                       varName,
                       x,
                       direction,
-                      engine
+                      engine,
+                      genericParameters
                     );
                     if (symbolic !== undefined)
                       return numericApproximation ? symbolic.N() : symbolic;

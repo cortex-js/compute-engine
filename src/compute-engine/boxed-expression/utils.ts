@@ -3242,6 +3242,19 @@ export function shieldedNumericValues(
   return values.size === 0 ? undefined : values;
 }
 
+/** Whether `withValueShield(ce, names, fn, mode)` hides a value. */
+export function shieldsValue(
+  ce: ComputeEngine,
+  names: Iterable<string>,
+  mode?: 'formula'
+): boolean {
+  for (const name of names) {
+    const def = assignedBindingOutsideBinders(ce, name, mode);
+    if (def !== undefined && 'value' in def) return true;
+  }
+  return false;
+}
+
 /** The first binding of `name` up the current scope chain that is not the
  * valueless variable of a binder, when it holds a user-assigned, non-constant
  * value; otherwise `undefined`. */

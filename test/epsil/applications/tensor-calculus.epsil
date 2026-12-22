@@ -776,14 +776,11 @@ checkVanishes(
   thetaSamples,
 )
 // Far from the mass the connection vanishes: the spacetime is flat there.
-// workaround (CE-3946): a limit at infinity in r stays unevaluated while the
-// formula holds the parameter m, also `limit(m - 2m^2 / r, r, oo)`. The
-// mass is the unit of length here, m = 1.
-let radialPull = evaluate(schwarzschildGamma[2][1][1]) |> m -> 1
+let radialPull = evaluate(schwarzschildGamma[2][1][1])
 check("Gamma^r_tt far away", limit(radialPull, r, oo), 0)
 // r^2 Gamma^r_tt tends to m: the Newtonian acceleration m / r^2.
 let newtonian = together(r^2 * radialPull)
-check("Newtonian limit", limit(newtonian, r, oo), 1)
+check("Newtonian limit", limit(newtonian, r, oo), m)
 
 // FLRW: the Einstein tensor gives the Friedmann equations (ref.py with
 // k = 0; Carroll, eq. 8.44 and 8.45). adot and addot are the derivatives

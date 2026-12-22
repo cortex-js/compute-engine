@@ -26,7 +26,10 @@ import {
   laurentDataNear,
 } from './series.js';
 import { boundVariableNamesInOperand } from '../boxed-expression/binders.js';
-import { expand } from '../boxed-expression/expand.js';
+import { expand, expandAll } from '../boxed-expression/expand.js';
+import { contextAssumptions } from '../boxed-expression/constraint-subject.js';
+import { rationalPartsAsWritten } from '../boxed-expression/rational-body.js';
+import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { asExactSmallInteger } from '../boxed-expression/numerics.js';
 import {
   limit as numericLimit,
@@ -51,6 +54,7 @@ import {
 } from '../binding-unit.js';
 import {
   exactlyEqual,
+  exactZeroVerdict,
   hasIrrationalAlgebraic,
   isUnfoldedZero,
 } from './contour.js';
@@ -90,14 +94,20 @@ const oo = (e: Expression): ReadonlyArray<Expression> =>
  * @param x        the limit variable name
  * @param point    the limit point (a number, or ±∞)
  * @param dir      +1 (from the right), −1 (from the left), 0/undefined (both)
+ * @param genericParameters  use the limit at infinity of a rational function
+ *   for generic values of its parameters. Set it only when no parameter has a
+ *   value that is hidden: the limit at that value can be another one.
  */
 export function symbolicLimit(
   body: Expression,
   x: string,
   point: Expression,
   dir: number | undefined,
-  ce: ComputeEngine
+  ce: ComputeEngine,
+  genericParameters = false
 ): Expression | undefined {
+  const savedGeneric = allowGenericParameters;
+  allowGenericParameters = genericParameters;
   // Each call has its own cache of growth comparisons: a nested call (the
   // limit at a symbolic point, a bound of an integral) can run in another
   // scope, where the same names have other declarations. The budget of
@@ -114,6 +124,7 @@ export function symbolicLimit(
   try {
     return symbolicLimitUncached(body, x, point, dir, ce);
   } finally {
+    allowGenericParameters = savedGeneric;
     growthCache = savedCache;
     growthDiffs = savedDiffs;
     if (ownsBudget) growthBudget = undefined;
@@ -351,7 +362,10 @@ function limitAtPosInfPrepared(
   // Bail *before* simplify (which can distribute and mangle the structure) if
   // any subexpression cancels catastrophically or overflows at the probes —
   // the symbolic pass can't rank such a form, so defer to the numeric limit.
-  if (numericallyUnstable(g, x, ce, 0)) return undefined;
+  // A term with a parameter (`m·x`) has no value at a probe and reads as an
+  // overflow. A rational function needs no probe: its leading terms decide.
+  if (numericallyUnstable(g, x, ce, 0))
+    return parametricRationalLimitAtPosInf(g, x, ce);
   // `simplify` is otherwise helpful at infinity (the leading-order rewrite
   // handles sums); at a finite point it can distribute a quotient into a sum
   // and defeat L'Hôpital, so the finite path keeps the structure instead.
@@ -365,6 +379,194 @@ function limitAtPosInfPrepared(
   // and to 0. The series of the function with `x = 1/u` at `u = 0` gives
   // its exact limit (1) when that series has no negative power.
   return constantTermAtInfinity(g, x, ce);
+}
+
+/** The `genericParameters` argument of the active `symbolicLimit()` call. */
+let allowGenericParameters = false;
+
+/** The largest number of terms that `parametricRationalLimitAtPosInf()`
+ * expands. A larger power of a sum takes seconds. */
+const MAX_RATIONAL_LIMIT_TERMS = 1024;
+
+/** An upper bound of the number of terms of the expansion of `e`. */
+function expandedTermCount(e: Expression): number {
+  if (e.operator === 'Add')
+    return oo(e).reduce((acc, t) => acc + expandedTermCount(t), 0);
+  if (['Multiply', 'Divide', 'Negate'].includes(e.operator))
+    return oo(e).reduce((acc, t) => acc * expandedTermCount(t), 1);
+  if (e.operator !== 'Power') return 1;
+  // `(t₁ + … + tₙ)^k` has `C(n + k − 1, n − 1)` terms.
+  const n = expandedTermCount(o1(e));
+  const k = asExactSmallInteger(o2(e));
+  if (n === 1 || k === null) return 1;
+  let count = 1;
+  for (let i = 1; i < n && count <= MAX_RATIONAL_LIMIT_TERMS; i++)
+    count = (count * (Math.abs(k) + i)) / i;
+  return count;
+}
+
+/**
+ * The limit as x → +∞ of a rational function of `x` whose coefficients hold
+ * a parameter, from its leading terms `a·x^n / (b·x^d)`: 0 when `n < d`,
+ * `a/b` when `n = d`, and the infinity with the sign of `a/b` when `n > d`.
+ * `undefined` when `e` is not such a function or when the sign is not known.
+ *
+ * The limit is the one for generic values of the parameters, as `1/(c·x)`
+ * gives 0 although it has no value at `c = 0`. But `b` must not be 0 for all
+ * values: `x/(((c + 1)² − c² − 2c − 1)·x² + 1)` is `x`. A leading coefficient
+ * that is proved 0 is dropped, and one that is not decided is refused in the
+ * denominator. In the numerator it is not a problem: for `n ≤ d` the result
+ * is correct when `a` is 0, and for `n > d` a sign proves that `a` is not 0.
+ */
+function parametricRationalLimitAtPosInf(
+  e: Expression,
+  x: string,
+  ce: ComputeEngine
+): Expression | undefined {
+  if (!allowGenericParameters) return undefined;
+  if (!e.unknowns.some((name) => name !== x)) return undefined;
+  if (hasInfinitySubterm(e) || !isTransitivelyPure(e)) return undefined;
+  const parts = rationalPartsAsWritten(e, x);
+  if (parts === undefined) return undefined;
+  // The coefficients are a dense array: the degree is bounded too.
+  if (
+    parts.some(
+      (p) =>
+        expandedTermCount(p) > MAX_RATIONAL_LIMIT_TERMS ||
+        polynomialDegree(p, x) > MAX_RATIONAL_LIMIT_TERMS
+    )
+  )
+    return undefined;
+  const num = getPolynomialCoefficients(parts[0], x);
+  const den = getPolynomialCoefficients(parts[1], x);
+  if (num === null || den === null) return undefined;
+  // A matrix or a list is not a coefficient of this quotient.
+  if (
+    ![...num, ...den].every((c) => c.type.isUnknown || c.type.matches('number'))
+  )
+    return undefined;
+
+  let d = den.length - 1;
+  while (d >= 0 && isIdenticallyZero(den[d]) === true) d -= 1;
+  if (d < 0 || isIdenticallyZero(den[d]) !== false) return undefined;
+  let n = num.length - 1;
+  while (n > d && isIdenticallyZero(num[n]) === true) n -= 1;
+  if (n < d) return ce.Zero;
+
+  const ratio = ce.function('Divide', [num[n], den[d]]).simplify().evaluate();
+  if (!isDefiniteValue(ratio, x)) return undefined;
+  if (n === d) return ratio;
+  const sign = constantSign(ratio);
+  if (sign === 0) return undefined;
+  return sign > 0 ? ce.PositiveInfinity : ce.NegativeInfinity;
+}
+
+/**
+ * Whether the coefficient `c` is 0 for all values of its unknowns: `true`
+ * when it is proved 0, `false` when it is proved not 0 for generic values
+ * (`isGenericallyNonzero()`), and `undefined` when this is not decided.
+ */
+function isIdenticallyZero(c: Expression): boolean | undefined {
+  if (c.unknowns.length === 0) return exactZeroVerdict(c);
+  const v = expandAll(c).evaluate().simplify();
+  if (isNumber(v)) return v.isSame(0);
+  // The unknowns must be independent: with `a + b = 1` assumed, `a + b − 1`
+  // is 0. Strict inequalities and one inequality that is not strict keep an
+  // interval of values. Two of the latter can be an equality (`a + b ≤ 1` and
+  // `a + b ≥ 1`).
+  let nonStrict = 0;
+  for (const [fact] of contextAssumptions(c.engine).entries()) {
+    if (['Less', 'Greater', 'NotEqual'].includes(fact.operator)) continue;
+    if (!v.unknowns.some((name) => fact.has(name))) continue;
+    if (!['LessEqual', 'GreaterEqual'].includes(fact.operator))
+      return undefined;
+    nonStrict += 1;
+    if (nonStrict > 1) return undefined;
+  }
+  return isGenericallyNonzero(v) ? false : undefined;
+}
+
+/**
+ * Whether the form of `v` proves that it is not 0 for generic values of its
+ * unknowns. The proof uses no numeric sample: `⌊a⌋` and `√(a²) + a` are not 0
+ * at a sample, but they are 0 on an interval.
+ *
+ * - A symbol, and `e^u`.
+ * - A product, a quotient, a power, a root or an absolute value of such parts.
+ * - A sum that is a polynomial with rational coefficients and does not expand
+ *   to 0. It can still be 0 on a finite set, so an unknown with a type such
+ *   as `integer<0..1>` proves nothing.
+ * - The sine or cosine of such a polynomial, when no unknown is an integer:
+ *   `sin(2π·k)` is 0 for each integer `k`.
+ */
+function isGenericallyNonzero(v: Expression): boolean {
+  if (v.unknowns.length === 0) return exactZeroVerdict(v) === false;
+  // A type such as `integer<0..0>` proves that a symbol is 0.
+  if (isSymbol(v)) return v.isEqual(0) !== true;
+  switch (v.operator) {
+    case 'Negate':
+    case 'Multiply':
+    case 'Divide':
+      return oo(v).every(isGenericallyNonzero);
+    case 'Sqrt':
+    case 'Root':
+    case 'Abs':
+    case 'Power':
+      return isGenericallyNonzero(o1(v));
+    case 'Exp':
+      return true;
+    case 'Add':
+      return (
+        isNonzeroRationalPolynomial(v) &&
+        v.unknowns.every((name) => hasInfiniteDomain(v.engine.symbol(name)))
+      );
+    case 'Sin':
+    case 'Cos': {
+      const u = o1(v);
+      return (
+        isNonzeroRationalPolynomial(u) &&
+        u.unknowns
+          .map((name) => v.engine.symbol(name))
+          .every((s) => hasInfiniteDomain(s) && !s.type.matches('integer'))
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+/** Whether the type of the symbol `s` is a numeric type with infinitely many
+ * values, or is not known. */
+function hasInfiniteDomain(s: Expression): boolean {
+  if (s.type.isUnknown) return true;
+  if (!s.type.matches('number')) return false;
+  const t = s.type.type;
+  if (typeof t === 'string') return true;
+  if (t.kind !== 'numeric') return false;
+  if (!Number.isFinite(t.lower ?? NaN) || !Number.isFinite(t.upper ?? NaN))
+    return true;
+  return !s.type.matches('integer') && t.lower !== t.upper;
+}
+
+/** Whether `e` is a polynomial in its unknowns with rational coefficients that
+ * depends on one of them once it is expanded. The expansion collects the like
+ * terms only when the coefficients are rational: `ln 6·a − ln 3·a − ln 2·a` is
+ * a sum of three terms. */
+function isNonzeroRationalPolynomial(e: Expression): boolean {
+  const isPolynomial = (p: Expression): boolean => {
+    if (isNumber(p)) return p.isExact && p.isRational === true;
+    if (isSymbol(p)) return p.unknowns.length > 0;
+    if (p.operator === 'Power') {
+      const k = asExactSmallInteger(o2(p));
+      return k !== null && k >= 0 && isPolynomial(o1(p));
+    }
+    if (p.operator === 'Divide') return isPolynomial(o1(p)) && isNumber(o2(p));
+    return (
+      ['Add', 'Multiply', 'Negate'].includes(p.operator) &&
+      oo(p).every(isPolynomial)
+    );
+  };
+  return isPolynomial(e) && expandAll(e).evaluate().unknowns.length > 0;
 }
 
 /**
@@ -2639,10 +2841,10 @@ function complexLimitAtPosInf(
   // strategies. The numeric stability test of `limitDispatch` applies to
   // each part: a part whose terms cancel catastrophically at the probes is
   // declined, because the leading-order rewrite gives a wrong finite value
-  // for it.
+  // for it. A rational function with a parameter is decided exactly.
   const realLimit = (part: Expression): Expression | undefined =>
     numericallyUnstable(part, x, ce, 0)
-      ? undefined
+      ? parametricRationalLimitAtPosInf(part, x, ce)
       : limitAtPosInf(part.simplify(), x, ce, depth + 1);
 
   if (!hasNonRealConstant(e)) {
