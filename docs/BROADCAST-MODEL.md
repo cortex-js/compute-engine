@@ -493,8 +493,10 @@ truncation; adding `broadcastable` signatures would be a separate feature).
 `GCD`/`LCM`/`Max`/`Min` are flatten-REDUCERS over their collection arguments
 (`GCD([4,6],[8,10])` = 2), not element-wise maps — ragged input is
 well-defined. `Equal`/`NotEqual` on two collections is whole-collection
-equality (mismatched lengths → definitively `False`/`True`). `Dot`/`Cross`
-error on dimension grounds of their own.
+equality (mismatched lengths → definitively `False`/`True`). A comparison
+with `Nothing` is whole too: `Equal([1, Missing], Nothing)` is `False`, not a
+list, whatever the cells hold, because `Nothing` is not a scalar to pair with
+each cell. `Dot`/`Cross` error on dimension grounds of their own.
 
 **Known residues (tracked in ROADMAP):** a late-resolving mismatch inside
 the lazy variadic `Map` can still truncate. A non-indexed collection operand

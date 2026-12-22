@@ -1,5 +1,7 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { LatexSyntax, LATEX_DICTIONARY } from '../../../src/latex-syntax';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
+import type { MathJsonExpression } from '../../../src/math-json/types';
 import { withRandomSeedFrame } from '../../../src/compute-engine/boxed-expression/utils';
 
 const ce = new ComputeEngine();
@@ -977,6 +979,121 @@ describe('Absence in comparisons: IEEE over NaN, and Missing is read as NaN', ()
     expect(ce.box(['GreaterEqual', 'Missing', 1]).evaluate().symbol).toBe(
       'False'
     );
+  });
+});
+
+describe('Equal / NotEqual with Nothing, and of two records (CE-3918)', () => {
+  const run = (source: string): string => {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics).toEqual([]);
+    return value.toString();
+  };
+
+  test('the witness: a match whose optional group took no part', () => {
+    expect(
+      run(`let m = stringMatch("12", regExp("(1)(x)?"))
+[m.groups, m == Nothing, {a: 1} == Nothing, [1, Missing] == Nothing, m is nothing]`)
+    ).toBe('[["1","Missing"],False,False,False,False]');
+    expect(
+      run(`let m = stringMatch("12", regExp("(1)(x)?"))
+if m == nothing { 1 } else { 2 }`)
+    ).toBe('2');
+    expect(
+      run(`let m = stringMatch("z", regExp("(1)(x)?"))
+if m == nothing { 1 } else { 2 }`)
+    ).toBe('1');
+  });
+
+  test.each([
+    ['List', 1, 2],
+    ['List', 1, 'Nothing'],
+    ['List'],
+    ['List', ['List', 1], ['List', 'Missing']],
+    ['Range', 1, 1000],
+    ['Set', 1, 'x'],
+    ['Tuple', 1, 'Missing'],
+    ['Dictionary', ['KeyValuePair', { str: 'a' }, 'Missing']],
+    ['Dictionary', ['KeyValuePair', { str: 'a' }, 'x']],
+  ] as MathJsonExpression[])('%j is not Nothing: one boolean', (x) => {
+    const nce = new ComputeEngine();
+    const is = (e: MathJsonExpression) => nce.box(e).evaluate().json;
+    expect(is(['Equal', x, 'Nothing'])).toBe('False');
+    expect(is(['Equal', 'Nothing', x])).toBe('False');
+    expect(is(['NotEqual', x, 'Nothing'])).toBe('True');
+    expect(nce.box(['Equal', x, 'Nothing']).N().json).toBe('False');
+    expect(nce.box(['Equal', x, 'Nothing']).type.toString()).toBe('boolean');
+    expect(nce.box(x).isEqual(nce.box('Nothing'))).toBe(false);
+  });
+
+  test('an operand that can be Nothing: its value decides', () => {
+    const compare = (value: string) =>
+      run(`let b: integer | nothing = ${value}\n[1, 2] == b`);
+    expect(compare('nothing')).toBe('False');
+    expect(compare('2')).toBe('[False,True]');
+    // The type of the call does not show that its value can be `nothing`.
+    expect(
+      run(`function f(x: integer) { if x > 0 { 2 } else { nothing } }
+let y = f(-1)
+([1, 2] == f(-1), [1, 2] != f(-1), [1, 2] == y, [1, 2] == f(1))`)
+    ).toBe('(False, True, False, [False,True])');
+  });
+
+  test('the type beside an operand that can be Nothing', () => {
+    const nce = new ComputeEngine();
+    nce.declare('u', 'integer | nothing');
+    nce.declare('s', 'string | nothing');
+    const type = (e: MathJsonExpression) => nce.box(e).type;
+    // One boolean or a list, also a ragged one. Exact: a wider type would be
+    // `broadcastable<boolean>`, which does not admit the ragged list.
+    expect(type(['Equal', ['List', 1, 2], 'u']).toString()).toBe(
+      'boolean | list<boolean^2>'
+    );
+    const ragged: MathJsonExpression = ['List', ['List', 1], ['List', 1, 2]];
+    const t = type(['Equal', ragged, 'u']);
+    nce.assign('u', 1);
+    const v = nce.box(['Equal', ragged, 'u']).evaluate();
+    expect(v.toString()).toBe('[[True],[True,False]]');
+    expect(v.type.matches(t)).toBe(true);
+    // A text and a set are not mapped: always one boolean.
+    expect(type(['Equal', 's', { str: 'abc' }]).toString()).toBe('boolean');
+    expect(type(['Equal', ['Set', 1, 2], 'u']).toString()).toBe('boolean');
+  });
+
+  test('a symbol with no value stays undecided', () => {
+    const nce = new ComputeEngine();
+    expect(nce.box(['Equal', 'x', 'Nothing']).evaluate().json).toEqual([
+      'Equal',
+      'x',
+      'Nothing',
+    ]);
+  });
+
+  test('two records: absent cells, keys, NaN', () => {
+    expect(run('{a: missing} == {a: 1}')).toBe('False');
+    expect(run('{a: missing} == {a: missing}')).toBe('False');
+    expect(run('{a: missing} != {a: missing}')).toBe('True');
+    expect(run('[{a: missing}] == [{a: 1}]')).toBe('False');
+    expect(run('{a: missing} == 5')).toBe('False');
+    expect(run('{a: y} == {b: y}')).toBe('False');
+    expect(run('{b: 1, a: 2} == {a: 2, b: 1}')).toBe('True');
+    expect(run('{a: NaN} == {a: NaN}')).toBe('False');
+    expect(run('[{a: NaN}] == [{a: NaN}]')).toBe('False');
+    // A field with no value can still be 1.
+    expect(run('{a: y} == {a: 1}')).toBe('{"a" -> y} == {"a" -> 1}');
+  });
+
+  test('evaluateAsync gives the same value', async () => {
+    const nce = new ComputeEngine();
+    const e = nce.box(['Equal', ['List', 1, 'Missing'], 'Nothing']);
+    expect((await e.evaluateAsync()).json).toBe('False');
+    nce.assign('r', -1);
+    const hidden = nce.box([
+      'Equal',
+      ['List', 1, 2],
+      ['If', ['Greater', 'r', 0], 3, 'Nothing'],
+    ]);
+    expect(hidden.evaluate().json).toBe('False');
+    expect((await hidden.evaluateAsync()).json).toBe('False');
   });
 });
 

@@ -48,6 +48,7 @@ import {
   freeBinding,
 } from './type-guards.js';
 import {
+  isLibraryNothing,
   isLibraryOperator,
   isShadowedSymbol,
   shadowsLibraryName,
@@ -1290,6 +1291,10 @@ function eqImpl(
     if (evaluatedKindAnswer !== 'not-applicable') return evaluatedKindAnswer;
   }
 
+  // A record is not `Nothing`, whatever its fields hold: decided before the
+  // free variables of the fields are read.
+  if (differByShape(a, b) || differByShape(b, a)) return false;
+
   // Two exact values, one of them an exact constant expression that is not
   // a number, are compared by enclosures at a raised precision, not by the
   // difference of their values at the working precision, which can cancel
@@ -1604,6 +1609,8 @@ function eqImpl(
   // equality of their values
   //
   if (!same(a, b)) return false;
+  // `NaN` is not equal to itself in a dictionary, as in a list.
+  if (isDictionary(a) && containsNaNLeaf(a)) return false;
   if (
     sameBoundTypeTexts(a, b) &&
     (withinTolerance || !pairsUnequalNumbers(a, b))
@@ -1620,6 +1627,39 @@ function eqImpl(
     return true;
   }
   return undefined;
+}
+
+/**
+ * True when the evaluated operand `a` cannot be equal to `b` whatever the
+ * cells of `a` hold (a free variable, `Missing`), for these pairs:
+ *
+ * - a collection or a tuple, and `Nothing`;
+ * - a dictionary, and a number, a text, `True`, `False`, a list literal or a
+ *   tuple;
+ * - two dictionaries that do not have the same keys.
+ *
+ * A symbol with no value and an application that is not evaluated can still
+ * be a dictionary, so they are not in this list.
+ */
+function differByShape(a: Expression, b: Expression): boolean {
+  if (isLibraryNothing(b))
+    return (
+      (a.isCollection && !isString(a) && !isCharacter(a)) ||
+      tupleComponents(a) !== undefined
+    );
+  if (!isDictionary(a)) return false;
+  if (isDictionary(b)) {
+    const keys = a.keys;
+    return keys.length !== b.keys.length || !keys.every((key) => b.hasKey(key));
+  }
+  return (
+    isNumber(b) ||
+    isString(b) ||
+    isCharacter(b) ||
+    ((isSymbol(b, 'True') || isSymbol(b, 'False')) && !isShadowedSymbol(b)) ||
+    isFunction(b, 'List') ||
+    tupleComponents(b) !== undefined
+  );
 }
 
 /**
@@ -4167,6 +4207,7 @@ function isNonRealComplex(x: Expression): boolean {
 function containsNaNLeaf(expr: Expression): boolean {
   if (isNumber(expr)) return expr.isNaN === true;
   if (isFunction(expr)) return expr.ops.some((op) => containsNaNLeaf(op));
+  if (isDictionary(expr)) return expr.values.some((v) => containsNaNLeaf(v));
   return false;
 }
 

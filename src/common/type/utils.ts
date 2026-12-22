@@ -1742,6 +1742,20 @@ export function typeContainsMissing(
 }
 
 /**
+ * True when `t` is `nothing` or a union with a `nothing` arm (`integer |
+ * nothing`): a value of the type can be `Nothing` itself. A `nothing` cell
+ * of a collection does not count, and neither does `any` or `unknown`, which
+ * name no arm. A transparent alias is read through its definition.
+ */
+export function hasNothingArm(t: Readonly<Type>, seen?: AliasDescent): boolean {
+  const unfolded = unfoldAliasOnDescent(t, seen);
+  if (unfolded === undefined) return false;
+  if (typeof unfolded.type === 'string') return unfolded.type === 'nothing';
+  if (unfolded.type.kind !== 'union') return false;
+  return unfolded.type.types.some((arm) => hasNothingArm(arm, unfolded.seen));
+}
+
+/**
  * True when a DECLARED type names the marker type `missing` at a position
  * that a declaration may not give it: the type of a symbol, an element or
  * slot of a collection, or a parameter of a function signature, at any

@@ -1081,6 +1081,9 @@ Three spellings, two meanings:
   `(true, true, true)`. Use `isSame` to compare expressions as written.
   Both `isSame(a, 1)` and `isSame(1 + 1, 2)` are `false`. The former gets
   the [`same-of-variable` warning](/epsil/errors/#same-of-variable).
+  `x == nothing` is one boolean, also when `x` is a list or a record that
+  holds `missing`: `([1, missing] == nothing, {a: missing} == nothing)` is
+  `(false, false)`. To test one element, compare the element.
   The function `identicallyEqual` asks the prover whether the two sides are equal
   for **every** value of their free variables:
   `identicallyEqual(sin(t)^2 + cos(t)^2, 1)` is `True`, where `==` leaves

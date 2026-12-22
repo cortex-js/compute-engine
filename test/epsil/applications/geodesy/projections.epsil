@@ -344,8 +344,7 @@ const utmPattern = regExp(
 /// A UTM coordinate read from its text, or an error value.
 export function parseUtm(text: string) {
   let m = stringMatch(text, utmPattern)
-  // workaround (CE-3918): `is nothing`, as in `parseDms` of `angles.epsil`.
-  if m is nothing {
+  if m == nothing {
     RuntimeError("not-a-utm-coordinate")
   } else {
     let g = m.groups

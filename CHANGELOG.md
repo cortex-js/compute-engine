@@ -2,6 +2,14 @@
 
 ### Resolved Issues
 
+- **A record that holds `missing` can be compared with `nothing`** (CE-3918).
+  With an optional group that took no part in the match,
+  `m = stringMatch("12", regExp("(1)(x)?"))` holds `missing`, and `m == nothing`
+  stayed undecided, so `if m == nothing { … }` stayed unevaluated. It is now
+  `false`. Also, `{a: missing} == {a: 1}` stayed undecided and is now `false`,
+  as `[missing] == [1]` is, and two records with different keys are not equal,
+  also when a field has no value.
+
 - **`Limit` finds the limit at a finite point of a power whose base and exponent
   both contain the variable** (CE-3876). `limit(x^x, x, 0, 1)` stayed
   unevaluated and is now 1; `limit((1 + x)^(1/x), x, 0)` is `e` and
@@ -258,6 +266,15 @@
   declined with "a real value".
 
 ### Behavior Changes
+
+- **A comparison of a list with `nothing` is one boolean** (CE-3918).
+  `[1, 2] == nothing` was `[false, false]` and is now `false`, and
+  `[1, nothing] == nothing` was `[false, true]` and is now `false`. `!=` gives
+  `true` for both. To compare each element, write
+  `map(x => x == nothing, xs)`.
+
+- **A record that holds `NaN` is not equal to itself**, as a list is not
+  (CE-3918). `{a: NaN} == {a: NaN}` was `true` and is now `false`.
 
 - **The printed form of a lazy collection ends with `...` only when more
   elements were found** (CE-3998). `Filter(Range(1, ∞), x ↦ x < 5)` has four

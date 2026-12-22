@@ -38,6 +38,7 @@ import {
   moduleQualifier,
   inSerializationScope,
   isLibraryCall,
+  isLibraryNothing,
   isLibraryOperator,
   callsLibraryReplacement,
   libraryFn,
@@ -11063,6 +11064,8 @@ export class BoxedFunction
             );
         const liftError = this._liftedOperandError(bops);
         if (liftError !== undefined) return liftError;
+        if (comparesWithNothing(def, bops))
+          return this._withSameBinding(bops).evaluate(options);
         // An integer power of a square matrix is the matrix power, not the
         // element-wise power. See `squareMatrixPower()`.
         if (this.operator === 'Power' && this._isBoundToLibraryDefinition()) {
@@ -12570,6 +12573,8 @@ export class BoxedFunction
           (): Expression | Promise<Expression> => {
             const liftError = this._liftedOperandError(bops);
             if (liftError !== undefined) return liftError;
+            if (comparesWithNothing(def, bops))
+              return this._withSameBinding(bops).evaluateAsync(options);
             // The matrix power of a square matrix (mirrors the sync path).
             if (isMatrixPowerHead) {
               const matrixPower = squareMatrixPower(
@@ -15900,6 +15905,28 @@ function normalizeLiftedAbsence(
   return numericMissingSlot(original.type.type)
     ? original.engine.NaN
     : evaluated;
+}
+
+/**
+ * Is this a comparison of a collection with an operand that EVALUATED to
+ * `Nothing`? The type of such an operand does not always show it
+ * (`If(x > 0, 3, Nothing)` is typed `integer`), so the broadcast tests the
+ * values. The comparison of the values is then one boolean, given by the
+ * handler: the type of the literal `Nothing` stops the broadcast
+ * (`skipBroadcastForVectorOpsOnViews()`), so its evaluation ends.
+ *
+ * The static type of the comparison is then a list, as for the values that
+ * the type of the operand shows. An infinite list does not come here: it is
+ * mapped with no evaluation of the other operand (CE-4111).
+ */
+function comparesWithNothing(
+  def: BoxedOperatorDefinition | undefined,
+  values: ReadonlyArray<Expression>
+): boolean {
+  return (
+    def?.broadcastExemptions.includes('whole-collection-compare') === true &&
+    values.some((x) => isLibraryNothing(x))
+  );
 }
 
 /**

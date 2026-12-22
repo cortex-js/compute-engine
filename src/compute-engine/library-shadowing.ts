@@ -1094,6 +1094,23 @@ export function isShadowedSymbol(sym: {
   return shadowsLibraryName(sym.engine, sym.symbol);
 }
 
+/** True when `x` is the library value `Nothing`, not a user variable of that
+ *  name. */
+export function isLibraryNothing(x: {
+  readonly symbol?: string;
+  readonly valueDefinition: unknown;
+  readonly engine: Parameters<typeof shadowsLibraryName>[0];
+}): boolean {
+  return (
+    x.symbol === 'Nothing' &&
+    !isShadowedSymbol({
+      symbol: 'Nothing',
+      valueDefinition: x.valueDefinition,
+      engine: x.engine,
+    })
+  );
+}
+
 /**
  * The standard-library names that a user binding shadows
  * (`shadowsLibraryName()`) in the current scope chain, and the names that a
