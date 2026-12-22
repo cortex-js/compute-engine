@@ -617,8 +617,7 @@
   `[Error("no"), 6sin(z)x^2]` and now gives
   `[Error("no"), 6, 2sin(z), 2x^2]`. A `dedup` of such a view keeps the error as
   an element. `Reverse` of a list that holds an error is typed as a list; it was
-  typed `string`, and `map(w => w * 2, reverse([4, 2, Error("no")]))` stayed
-  unevaluated.
+  typed `string`.
 
 - **`map` and `filter` over a `zip` of a list literal read each value of a call
   that gives several** (CE-4027, CE-4025). With `u = x^2 + sin(z) + 3` and
