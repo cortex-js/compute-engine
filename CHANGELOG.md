@@ -2,6 +2,16 @@
 
 ### Resolved Issues
 
+- **Epsil: `print` of a `flatMap` over an infinite collection prints its first
+  elements** (CE-3903). `print(flatMap(1..oo, k => [k, -k]))` printed the
+  program text, `FlatMap(1..oo, (k) => [k,-k])`. It now prints
+  `[1,-1,2,-2,3,...]`, as `print` of a `map` over `1..oo` does. The same holds
+  for the value of the last line of a program, and for a `map` or a `drop` of
+  such a `flatMap`. When the function gives an empty list more than 1024 times
+  in a row, as in `flatMap(1..oo, k => [])`, the collection is still printed as
+  written. Also, `print(chunkBy(1..oo, x => 1))`, whose first run has no end,
+  did not end, and now prints the program text.
+
 - **A conformance is accepted when an unrelated function has more effects than
   it declares** (CE-3896). With `function h(x) pure -> unknown { later(x) }`
   followed by `function later(x) random { random() }`, the function `h` breaks

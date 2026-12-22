@@ -31882,15 +31882,32 @@ function dropWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
  * known: the walk ends there and records that it missed elements
  * (`noteIncompleteWalk()`), so that its reader keeps the view, as the
  * listing of `flatMapListingWalk` does.
+ *
+ * A walk over an infinite source never gives an element when each inner
+ * result is empty (`FlatMap(Range(1, ∞), x ↦ [])`). In the bounded walk of a
+ * preview (`_withBoundedWalk()`), it stops with `iteration-limit-exceeded`
+ * after a long run of empty inner results, as the walk of a `Filter` does
+ * after a long run of rejected elements. It stops at once at an inner result
+ * that gave no element because its own walk missed some (a `Take` of a
+ * `Filter` that the bound stopped): the reader then keeps the view as
+ * written, and each other inner result could do the same work again. Any
+ * other walk has no such limit:
+ * `First(FlatMap(Range(1, ∞), x ↦ If(x > 2000, [x], [])))` is `2001`.
  */
 function flatMapCells(expr: Expression, route: CallbackRoute): ElementSteps {
   if (!isFunction(expr)) return noSteps();
   const f = applicable(expr.op2);
   if (!f) return noSteps();
+  const ce = expr.engine;
+  // Read when the walk is made, as the limit of a `Filter` is. The walk of a
+  // finite source ends, so it has no limit.
+  const limit = ce._boundsWalk ? ce._walkIterationLimit(expr.op1) : Infinity;
   const source: ElementSteps =
     route === undefined ? expr.op1.each() : eachSteps(expr.op1, route);
   return (function* () {
     let inner: ElementSteps | undefined = undefined;
+    // The number of inner results in a row that gave no element.
+    let sinceEmit = 0;
     try {
       for (;;) {
         const next =
@@ -31911,6 +31928,7 @@ function flatMapCells(expr: Expression, route: CallbackRoute): ElementSteps {
         // not a complete listing of the collection. The iterator cannot tell
         // its consumer, so it records the event (`noteIncompleteWalk()`): a
         // consumer that lists the whole collection then stays unevaluated.
+        const walks = incompleteWalkCount();
         if (innerCollectionCannotBeWalked(mapped)) noteIncompleteWalk();
         // A STRING result is a single element, not a collection to splice:
         // strings are atomic under every deep-descent walk
@@ -31927,9 +31945,11 @@ function flatMapCells(expr: Expression, route: CallbackRoute): ElementSteps {
           return undefined;
         }
         if (!splices) {
+          sinceEmit = 0;
           yield mapped;
           continue;
         }
+        sinceEmit += 1;
         inner = route === undefined ? mapped.each() : eachSteps(mapped, route);
         for (;;) {
           const r =
@@ -31937,9 +31957,21 @@ function flatMapCells(expr: Expression, route: CallbackRoute): ElementSteps {
               ? (inner.next() as IteratorResult<Expression, undefined>)
               : yield* pullElement(inner);
           if (r.done) break;
+          sinceEmit = 0;
           yield r.value;
         }
         inner = undefined;
+        // The count of incomplete walks is not read across an `await`.
+        const missed =
+          limit !== Infinity &&
+          route === undefined &&
+          sinceEmit > 0 &&
+          incompleteWalkCount() !== walks;
+        if (missed || sinceEmit > limit)
+          throw new CancellationError({
+            cause: 'iteration-limit-exceeded',
+            message: `Iteration limit of ${limit} exceeded while evaluating FlatMap()`,
+          });
       }
     } finally {
       // The synchronous iterator never closed its source or an inner
@@ -34156,7 +34188,9 @@ function chunkByCells(expr: Expression, route: CallbackRoute): ElementSteps {
   // the walk, and the walk is recorded as a walk that missed elements
   // (`noteIncompleteWalk()`): its consumers stay unevaluated. Over any
   // other source a run of any length is read, as before
-  // (`First(ChunkBy(Range(1, 20000), x ↦ 1))` is the whole range).
+  // (`First(ChunkBy(Range(1, 20000), x ↦ 1))` is the whole range), except in
+  // the bounded walk of a preview (`_withBoundedWalk()`), where a source that
+  // is not known to be finite has the same limit.
   // On the asynchronous route, the count of a source whose count applies a
   // callback that applies an operator with only an `evaluateAsync` handler
   // (a `Filter`, `facetsApplyAsyncOnlyOperator()`) is not read: it would
@@ -34165,7 +34199,8 @@ function chunkByCells(expr: Expression, route: CallbackRoute): ElementSteps {
   const runLimit =
     route !== undefined && facetsApplyAsyncOnlyOperator(expr.op1)
       ? ce.maxCollectionSize
-      : typeof expr.op1.count === 'bigint'
+      : typeof expr.op1.count === 'bigint' ||
+          (ce._boundsWalk && expr.op1.isFiniteCollection !== true)
         ? ce.maxCollectionSize
         : Infinity;
   return (function* () {

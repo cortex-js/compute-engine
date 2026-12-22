@@ -28241,11 +28241,21 @@ class BufferedSteps {
    * An immediate end therefore proves emptiness, unless the walk missed
    * elements (for example, a FlatMap over an unassigned collection).
    * Async predicates need this pull even on infinite views because the
-   * synchronous emptiness handler cannot await them. */
+   * synchronous emptiness handler cannot await them.
+   *
+   * An infinite view with no known emptiness (`FlatMap(Range(1, ∞), f)`,
+   * where each call of `f` can give `[]`) is pulled only in the bounded walk
+   * of a preview (`boundedWhenPreview()`), because the walk to its first
+   * element may not end. The bound stops that walk, and the view is then
+   * kept as written. */
   *decidesEmptiness(
     byWalk: boolean
   ): Generator<PromiseLike<unknown>, boolean, unknown> {
-    if (!byWalk && this.expr.isFiniteCollection !== true) return false;
+    if (!byWalk) {
+      const finite = this.expr.isFiniteCollection;
+      if (finite === undefined) return false;
+      if (finite === false && !this.expr.engine._boundsWalk) return false;
+    }
     if (this.expr.isEnumerableCollection !== true) return false;
     try {
       yield* this.at(0);
