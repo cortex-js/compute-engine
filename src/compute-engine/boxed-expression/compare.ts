@@ -28,6 +28,7 @@ import {
   exactRealValueOf,
   factsAreAbout,
   isExactRealLiteral,
+  isNonRealComplex,
   mergeTightestBounds,
   readsRecordedParameter,
   relationFromChains,
@@ -56,8 +57,11 @@ import {
 } from '../library-shadowing.js';
 import { boundVariableBindings, sameBindingDef } from './binders.js';
 import { isTensorValue } from './tensor-view.js';
+import { mayBeMatrixPowerBase } from './matrix-operand.js';
+import { combineSameBasePowers } from './same-base-powers.js';
 import {
   countsForComparison,
+  isCollectionShaped,
   isTupleOrTupleUnionShapedType,
   tupleComponents,
 } from '../collection-utils.js';
@@ -1486,6 +1490,11 @@ function eqImpl(
       return undefined;
     }
 
+    if (isNegatedReciprocalPair(a, b) && isMergeable(a) && isMergeable(b))
+      return true;
+
+    if (sameAfterCombiningPowers(aExact, bExact)) return true;
+
     // The free-variable prover: only the "identical" tier engages it. Without
     // it, a comparison with free variables is simply undecided.
     if (!prover) return undefined;
@@ -1664,6 +1673,63 @@ function differByShape(a: Expression, b: Expression): boolean {
     isFunction(b, 'List') ||
     tupleComponents(b) !== undefined
   );
+}
+
+/**
+ * True when one of `a` and `b` is the negation of a reciprocal, and the other
+ * is the quotient of `-1` by the same divisor: `-(y^(-2))` and `-1/y^2`.
+ *
+ * The canonical form of `1/y^2` is the power `y^(-2)`, but `-1/y^2` stays a
+ * quotient, and the evaluation of a scalar keeps both forms. So `isSame()`
+ * alone gives an answer for `y^(-2) = 1/y^2`, and none for the same pair with
+ * a minus sign.
+ *
+ * A negative power of a matrix is its inverse, and a quotient by a matrix is
+ * element-wise, so the divisor must not be a power whose base can be a matrix.
+ */
+function isNegatedReciprocalPair(a: Expression, b: Expression): boolean {
+  if (isFunction(a, 'Divide')) [a, b] = [b, a];
+  if (!isFunction(a, 'Negate') || !isLibraryOperator(a, 'Negate')) return false;
+  if (!isFunction(b, 'Divide') || !isLibraryOperator(b, 'Divide')) return false;
+  if (!b.op1.isSame(-1)) return false;
+  const divisor = b.op2;
+  if (isFunction(divisor, 'Power') && mayBeMatrixPowerBase(divisor.op1))
+    return false;
+  return divisor.inv().isSame(a.op1);
+}
+
+/**
+ * True when `a` and `b` are the same expression after the powers of one base
+ * with a symbolic exponent are combined: `r^n/r^2` and `r^(n-2)` with `r > 0`.
+ *
+ * The base must be known to be positive and finite. For a base that can be 0,
+ * the two sides can have different values (`r^n/r^2` at `r = 0`, `n = 2`), and
+ * for a negative base, `r^a·r^b` can differ from `r^(a+b)` when the exponents
+ * are not integers.
+ *
+ * At most one exponent can be of unknown finiteness. `r^n/r^2` and `r^(n-2)`
+ * have the same value at `n = ±∞`, but `r^n/r^(n+1)` is then indeterminate, and
+ * not `1/r`. So the last pair needs an `n` declared `integer` or `real`.
+ */
+function sameAfterCombiningPowers(a: Expression, b: Expression): boolean {
+  const combine = (x: Expression): Expression | undefined =>
+    combineSameBasePowers(
+      x,
+      ({ base, exponents }) =>
+        base.isPositive === true &&
+        base.isFinite === true &&
+        exponents.every(
+          (e) => e.isFinite !== false && !isCollectionShaped(e)
+        ) &&
+        exponents.filter((e) => e.isFinite !== true).length <= 1,
+      // The like terms are collected by the evaluation below
+      (exponents) => x.engine.function('Add', exponents)
+    );
+  const combinedA = combine(a);
+  const combinedB = combine(b);
+  if (combinedA === undefined && combinedB === undefined) return false;
+  if (!isMergeable(a) || !isMergeable(b)) return false;
+  return (combinedA ?? a).evaluate().isSame((combinedB ?? b).evaluate());
 }
 
 /**
@@ -4210,15 +4276,6 @@ function logDerivativeBound(
 /** True for `+∞` and `−∞`. */
 function isSignedInfinity(x: number): boolean {
   return x === Infinity || x === -Infinity;
-}
-
-/** True when the type of `x` is complex and excludes every real value
- *  (for example `π + i`, or a symbol declared `complex`). An unknown type,
- *  a real type and the `number` type (which includes the reals) give
- *  `false`. */
-function isNonRealComplex(x: Expression): boolean {
-  const t = x.type;
-  return t.matches('complex') && !t.matches('real | signed_infinity');
 }
 
 /** True when any leaf of a (possibly nested) structure is a NaN number

@@ -98,6 +98,41 @@ function holdersOf(value: Expression): HeldArgumentHolder[] | undefined {
   return list === undefined ? undefined : [...list];
 }
 
+/** The definitions of the parameters that a hold application bound to a held
+ * argument, each with its last held argument, and the held arguments. The
+ * entries last as long as their keys: a closure of the body can read the
+ * parameter after the call. */
+const HELD_PARAMETERS = new WeakMap<object, Expression>();
+const HELD_VALUES = new WeakSet<Expression>();
+
+/** Record that a hold application binds the held argument `value` to the
+ * parameter whose definition is `parameter`. */
+export function markHeldParameter(parameter: object, value: Expression): void {
+  HELD_PARAMETERS.set(parameter, value);
+  HELD_VALUES.add(value);
+}
+
+/** The last held argument that a hold application bound to the parameter
+ * `sym`, also after the body assigned another value to the parameter. */
+export function lastHeldArgument(sym: Expression): Expression | undefined {
+  const def = sym.valueDefinition;
+  return def === undefined ? undefined : HELD_PARAMETERS.get(def);
+}
+
+/**
+ * True when `sym` is a parameter of a hold function and `value`, its value,
+ * is the argument as written. Both are tested: a body can assign another
+ * value to the parameter, and the held argument can be the value of an
+ * ordinary parameter that the body passes it to. A symbol that is not bound
+ * yet has no definition, and only its value is tested.
+ */
+export function isHeldParameter(sym: Expression, value: Expression): boolean {
+  const def = sym.valueDefinition;
+  return (
+    HELD_VALUES.has(value) && (def === undefined || HELD_PARAMETERS.has(def))
+  );
+}
+
 /** Add the frames of `holders` to the suspended frames of `stack`, and give
  * the function that puts back the frames that `stack` had before. */
 function suspendFrames(

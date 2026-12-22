@@ -464,6 +464,166 @@ f(Floor(2.5) + 3)`);
   });
 });
 
+describe('A CALLER BETWEEN TWO CLAUSES (CE-3886)', () => {
+  const STRING_CLAUSE = 'function neg(x: string) { "s" }';
+  const NUMBER_CLAUSE = 'function neg(x: number) -> number { -x }';
+
+  /** The value of `source`, and the codes of the diagnostics of the run and
+   * of the static check. */
+  function both(source: string) {
+    const { text, diagnostics } = run(source);
+    return {
+      text,
+      run: diagnostics.map((d) => d.message.at(-1)),
+      check: checkSource(source).diagnostics.map((d) => d.message.at(-1)),
+    };
+  }
+  const clean = (text: string) => ({ text, run: [], check: [] });
+
+  test('the call is checked against the clause declared after the caller', () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const source = `function neg(x: string) { "s" }
+function f(y: real) { neg(y) }
+function neg(x: number) -> number { -x }
+print(f(2))`;
+      expect(checkSource(source).diagnostics).toEqual([]);
+      expect(run(source).diagnostics).toEqual([]);
+      expect(log.mock.calls.map((args) => args.join(' '))).toEqual(['-2']);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test('a call that no clause accepts is still an error', () => {
+    const source = `${STRING_CLAUSE}
+function f(y: boolean) { neg(y) }
+${NUMBER_CLAUSE}
+f(true)`;
+    const { diagnostics } = checkSource(source);
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0].message.at(-1)).toBe(
+      'expected `number | string`, got `boolean`'
+    );
+  });
+
+  test('the caller has the result type of the clause that is selected', () => {
+    expect(
+      both(`${STRING_CLAUSE}
+function f(y: real) { let q: number = neg(y); q }
+${NUMBER_CLAUSE}
+f(2)`)
+    ).toEqual(clean('-2'));
+  });
+
+  test('the caller is installed for the calls of its own clients', () => {
+    expect(
+      both(`${STRING_CLAUSE}
+function f(y: real) { neg(y) }
+function g(z: real) { let q: number = f(y: z); q }
+${NUMBER_CLAUSE}
+g(2)`)
+    ).toEqual(clean('-2'));
+    // A clause of the caller after the first one.
+    expect(
+      both(`${STRING_CLAUSE}
+function f(y: real) { neg(y) }
+${NUMBER_CLAUSE}
+function f(y: string) { neg(y) }
+[f(2), f("a")]`)
+    ).toEqual(clean('[-2,"s"]'));
+    expect(
+      both(`${STRING_CLAUSE}
+function f(y: real) { neg(y) }
+${NUMBER_CLAUSE}
+f("a")`).check
+    ).toEqual(['expected `real`, got `string`']);
+  });
+
+  test('two functions that call each other', () => {
+    expect(
+      both(`function ev(x: string) { "s" }
+function od(n: number) { if n == 0 { false } else { ev(n - 1) } }
+function ev(n: number) { if n == 0 { true } else { od(n: n - 1) } }
+[ev(4), od(4), ev("a")]`)
+    ).toEqual(clean('[True,False,"s"]'));
+  });
+
+  test('a later clause can call the caller by argument name', () => {
+    // The caller stays before the later clause: a function defined later
+    // cannot be called with argument names.
+    expect(
+      both(`${STRING_CLAUSE}
+function r(a, b) { a - b }
+function neg(x: number) { r(b: 1, a: x) }
+neg(5)`)
+    ).toEqual(clean('4'));
+  });
+
+  test('the effects of the later clause count for a declared caller', () => {
+    expect(
+      both(`${STRING_CLAUSE}
+function f(y: real) pure { neg(y) }
+function neg(x: number) { random() * x }
+f(2)`).check
+    ).toEqual(['incompatible-type']);
+  });
+
+  test('a duplicate clause of the caller is refused', () => {
+    expect(
+      checkSource(`${STRING_CLAUSE}
+function f(y: real) { neg(y) }
+${NUMBER_CLAUSE}
+function f(z: real) { 3 }
+f(2)`).diagnostics.map((d) => d.message[0])
+    ).toEqual(['function-redefinition']);
+  });
+
+  test('a correct body that calls a function defined later keeps its value', () => {
+    // The static check does not show the failure of a second read of `a`: the
+    // value of the run does (CE-4132).
+    const source = `${STRING_CLAUSE}
+function h(x: number) -> number { x + 1 }
+function a(y) { neg(y); h(b(y)) }
+function b(y: any) { neg(y) }
+${NUMBER_CLAUSE}
+a(2)`;
+    expect(both(source)).toEqual(clean('-1'));
+    // Also when an earlier program defined that function.
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'function b(y) { 1 }');
+    const { value, diagnostics } = executeEpsil(ce, source);
+    expect(diagnostics).toEqual([]);
+    expect(value.toString()).toBe('-1');
+  });
+
+  test('the first clause is in an earlier program', () => {
+    const ce = new ComputeEngine();
+    expect(executeEpsil(ce, STRING_CLAUSE).diagnostics).toEqual([]);
+    const { value, diagnostics } = executeEpsil(
+      ce,
+      `function f(y: real) { neg(y) }
+${NUMBER_CLAUSE}
+f(2)`
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value.toString()).toBe('-2');
+  });
+
+  test('a program run twice in one engine', () => {
+    const ce = new ComputeEngine();
+    const source = `${STRING_CLAUSE}
+function f(y: real) { neg(y) }
+${NUMBER_CLAUSE}
+f(2)`;
+    for (let i = 0; i < 2; i++) {
+      const { value, diagnostics } = executeEpsil(ce, source);
+      expect(diagnostics).toEqual([]);
+      expect(value.toString()).toBe('-2');
+    }
+  });
+});
+
 describe('EPSIL MULTI-CLAUSE — clause effect uniformity (D5)', () => {
   test('a conflicting explicit specifier is incompatible-clause-effects', () => {
     const { text } = run(`

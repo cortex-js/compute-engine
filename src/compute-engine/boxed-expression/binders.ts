@@ -1,3 +1,4 @@
+import { carryImplicitLiteral } from './implicit-variable-rule.js';
 import { ruleWildcardNames } from './pattern-utils.js';
 import {
   captureFormulaRequest,
@@ -1403,7 +1404,10 @@ export function rewriteWithBinders(
       }
     }
   }
-  if (expr !== result) preserveConstruction(expr, result);
+  if (expr !== result) {
+    preserveConstruction(expr, result);
+    if (isFunction(expr, 'Function')) carryImplicitLiteral(expr, result);
+  }
   if (memoKey !== undefined) {
     let byShadowing = memo.get(expr);
     if (byShadowing === undefined) {

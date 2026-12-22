@@ -155,6 +155,14 @@ trigReduce(cos(x)^3)
 // ➔ 1/4 * cos(3x) + 3/4 * cos(x)
 ```
 
+A quotient such as `tan(x)` or `sec(x)` has no such form. `trigReduce` cancels
+it when it can, and keeps the others:
+
+```epsil
+trigReduce(tan(x) * cos(x) + tan(x) * sin(x))
+// ➔ -cos(x) + sin(x) + sec(x)
+```
+
 `trigToExp` writes the functions with the complex exponential:
 
 ```epsil
@@ -173,4 +181,11 @@ simplify(sin(x)^2 + cos(x)^2)
 ```epsil
 simplify(1 + tan(x)^2)
 // ➔ sec(x)^2
+```
+
+To check an identity, simplify the difference of its two sides:
+
+```epsil
+simplify(sin(3x) - (3sin(x) - 4sin(x)^3))
+// ➔ 0
 ```

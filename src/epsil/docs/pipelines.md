@@ -184,7 +184,7 @@ the unit operand of `unitConvert` does.
 
 ```epsil-live
 90 s |> "min"
-// ➔ 3/2 min
+// ➔ quantity(3/2, min)
 ```
 
 ```epsil-live

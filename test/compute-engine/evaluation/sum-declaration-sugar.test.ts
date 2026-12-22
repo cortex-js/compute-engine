@@ -556,4 +556,34 @@ describe('A6 — plumbing: MathJSON programs, statements, round-trip', () => {
       `)
     ).toBe('TypeFrom("plus")');
   });
+
+  test('a `|` can come before the first variant (CE-3902)', () => {
+    expect(value('type E =\n  | a(x: integer)\n  | b\nb()\n')).toBe('b()');
+    expect(value('type E =\n  | a(x: integer)\n  | b\na(3)\n')).toBe('a(3)');
+    // The `|` is layout: the declaration is the same with and without it.
+    for (const [bar, plain] of [
+      ['type E = | a | b', 'type E = a | b'],
+      ['type E =\n  // first\n  | a(x: integer)', 'type E = a(x: integer)'],
+      [
+        'type t<T> =\n  | leaf\n  | node(v: T, kids: list<t<T>>)',
+        'type t<T> = leaf | node(v: T, kids: list<t<T>>)',
+      ],
+      ['type U =\n  | integer\n  | string', 'type U = integer\n  | string'],
+      ['type alias U = | integer | string', 'type alias U = integer | string'],
+    ]) {
+      expect(parseEpsil(bar)[1]).toEqual([]);
+      expect(roundTrip(bar)).toBe(roundTrip(plain));
+    }
+  });
+
+  test('a second `|`, or `||`, before the first variant is an error', () => {
+    for (const src of ['type E = | | a(x: integer)', 'type E = || a | b'])
+      expect(parseEpsil(src)[1].map((d) => d.message)).toEqual([
+        ['type-annotation-error', 'Expected a type'],
+      ]);
+    // One name is not a union, also after a `|`.
+    expect(parseEpsil('type E =\n  | one')[1].map((d) => d.message)).toEqual([
+      ['type-annotation-error', 'Unknown type `one`'],
+    ]);
+  });
 });

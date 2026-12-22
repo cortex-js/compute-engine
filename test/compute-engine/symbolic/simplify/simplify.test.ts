@@ -1,6 +1,7 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { Expression } from '../../../../src/math-json/types.ts';
 import type { Expression as BoxedExpression } from '../../../../src/compute-engine/global-types';
+import { executeEpsil } from '../../../../src/epsil';
 import { simplify } from '../../../utils';
 import { isNumber } from '../../../../src/compute-engine/boxed-expression/type-guards';
 
@@ -289,6 +290,42 @@ describe('Canonicalization: Ln', () => {
   // ...but a genuinely-symbolic ln(2) in a Divide stays put (no numericize).
   test('(y ln(2))/x keeps ln(2)', () =>
     checkSimplify('\\frac{y\\ln(2)}{x}', '\\frac{y\\ln(2)}{x}'));
+});
+
+// A function literal whose body is a constant keeps the block that holds its
+// parameters, so that it can still be applied (CE-3938).
+describe('A function literal with a constant body', () => {
+  const lnE = ['Ln', 'ExponentialE'] as Expression;
+
+  test.each<[string, Expression, Expression]>([
+    [
+      'an operand of an accessor',
+      ['At', ['Map', ['Function', 0, 'x'], 't'], 1],
+      ['At', ['Map', ['Function', ['Block', 0], 'x'], 't'], 1],
+    ],
+    [
+      'a body that folds to a constant',
+      ['Reduce', 't', ['Function', lnE, 'a', 'b'], 0],
+      ['Reduce', 't', ['Function', ['Block', 1], 'a', 'b'], 0],
+    ],
+    [
+      'the integrand of an integral',
+      ['Integrate', ['Function', lnE, 'x'], ['Limits', 'x', 0, 't']],
+      ['Integrate', ['Function', ['Block', 1], 'x'], ['Limits', 'x', 0, 't']],
+    ],
+  ])('%s', (_name, input, expected) => {
+    const engine = new ComputeEngine();
+    expect(engine.box(input).simplify().json).toEqual(expected);
+  });
+
+  test('the simplified expression can be evaluated', () => {
+    const engine = new ComputeEngine();
+    const expr = engine
+      .box(['Add', ['At', ['Map', ['Function', lnE, 'x'], 't'], 1], 'y'])
+      .simplify();
+    engine.assign('t', engine.box(['List', 5, 7]));
+    expect(expr.evaluate().json).toEqual(['Add', 'y', 1]);
+  });
 });
 
 describe('Canonicalization: Log', () => {
@@ -2652,6 +2689,177 @@ describe('Simplify with assumptions', () => {
     ce.parse('\\mathrm{Simplify}(\\sqrt{x^2}, x>0)').evaluate();
     // After the call, `x` is not known to be positive.
     expect(ce.box(['Greater', 'x', 0]).evaluate().symbol).not.toBe('True');
+  });
+});
+
+describe('An absolute value whose sign follows from the assumptions (CE-3928)', () => {
+  const simplified = (
+    facts: string[],
+    exprs: string[],
+    setup?: (ce: ComputeEngine) => void
+  ): string[] => {
+    const ce = new ComputeEngine();
+    setup?.(ce);
+    for (const fact of facts) expect(ce.assume(ce.parse(fact))).toBe('ok');
+    return exprs.map((s) => ce.parse(s).simplify().toString());
+  };
+
+  test('the volume elements of spherical coordinates and of the torus', () => {
+    const output: string[] = [];
+    const log = jest
+      .spyOn(console, 'log')
+      .mockImplementation((line) => void output.push(String(line)));
+    let diagnostics: unknown;
+    try {
+      ({ diagnostics } = executeEpsil(
+        new ComputeEngine(),
+        `assume(r > 0)
+assume(0 < theta < pi)
+assume(rho > 0)
+assume(c > rho)
+assume(y > 0)
+print(simplify(sqrt(r^2 * sin(theta)^2)))
+print(simplify(sqrt(rho^2 * (c + rho * cos(u))^2)))
+print(simplify(sqrt(y^4)), " ", simplify(sqrt(y^(-4))))`
+      ));
+    } finally {
+      log.mockRestore();
+    }
+    expect(diagnostics).toEqual([]);
+    expect(output).toEqual([
+      'r * sin(theta)',
+      'rho * (c + rho * cos(u))',
+      'y^2   y^(-2)',
+    ]);
+  });
+
+  test('a trigonometric function on an interval where its sign is fixed', () => {
+    expect(
+      simplified(
+        ['0<t<\\pi'],
+        ['|\\sin(t)|', '|\\csc(t)|', '|\\cos(\\frac{t}{2})|']
+      )
+    ).toEqual(['sin(t)', 'csc(t)', 'cos(1/2 * t)']);
+    expect(
+      simplified(
+        ['-\\frac{\\pi}{2}<t<\\frac{\\pi}{2}'],
+        ['|\\cos(t)|', '|\\sec(t)|']
+      )
+    ).toEqual(['cos(t)', 'sec(t)']);
+    expect(
+      simplified(['0<2t<\\pi'], ['|\\tan(t)|', '|\\cot(t)|', '|\\sin(2t)|'])
+    ).toEqual(['tan(t)', 'cot(t)', 'sin(2t)']);
+    expect(
+      simplified(['\\pi<t<2\\pi'], ['|\\sin(t)|', '|\\cos(\\frac{t}{2})|'])
+    ).toEqual(['-sin(t)', '-cos(1/2 * t)']);
+  });
+
+  test('the absolute value stays when the sign can change on the interval', () => {
+    const kept = ['|cos(t)|', '|tan(t)|', '|sin(2t)|'];
+    const exprs = ['|\\cos(t)|', '|\\tan(t)|', '|\\sin(2t)|'];
+    expect(simplified(['0<t<\\pi'], exprs)).toEqual(kept);
+    // 3.1416 is larger than π
+    expect(simplified(['0<t<3.1416'], ['|\\sin(t)|'])).toEqual(['|sin(t)|']);
+    expect(simplified(['t>0'], ['|\\sin(t)|'])).toEqual(['|sin(t)|']);
+  });
+
+  test('a pole at a closed end of the interval keeps the absolute value', () => {
+    expect(
+      simplified(['0\\le t\\le\\pi'], ['|\\sin(t)|', '|\\csc(t)|'])
+    ).toEqual(['sin(t)', '|csc(t)|']);
+  });
+
+  test('the interval is read in the angular unit', () => {
+    expect(
+      simplified(['0<t<180'], ['|\\sin(t)|', '|\\cos(t)|'], (ce) => {
+        ce.angularUnit = 'deg';
+      })
+    ).toEqual(['sin(t)', '|cos(t)|']);
+  });
+
+  test('a difference of two ordered symbols', () => {
+    expect(simplified(['c>r', 'a>c'], ['|r-c|', '|a-r|', '|a-b|'])).toEqual([
+      'c - r',
+      'a - r',
+      '|a - b|',
+    ]);
+  });
+
+  test('a sum with a sine or a cosine of a real argument', () => {
+    expect(
+      simplified(
+        ['r>0', 'c>r'],
+        [
+          '|c-r\\sin(u)|',
+          '|r\\cos(u)-c|',
+          '|2+\\cos(u)|',
+          '|\\cos(u)-1|',
+          '|r+c\\cos(u)|',
+          '|c+q\\cos(u)|',
+          '|1+\\cos(u)+\\sin(v)|',
+        ]
+      )
+    ).toEqual([
+      'c - r * sin(u)',
+      'c - r * cos(u)',
+      'cos(u) + 2',
+      '1 - cos(u)',
+      '|r + c * cos(u)|',
+      '|c + q * cos(u)|',
+      '|cos(u) + sin(v) + 1|',
+    ]);
+  });
+
+  test('a cosine of an argument that can be complex has no bound', () => {
+    // cos(ln(-1)) is cosh(π), about 11.6
+    expect(
+      simplified([], ['|2+\\cos(z)|', '|2-\\cos(\\ln(x))|'], (ce) => {
+        ce.declare('z', 'complex');
+      })
+    ).toEqual(['|cos(z) + 2|', '|2 - cos(ln(x))|']);
+  });
+
+  test('the square root of a negative even power', () => {
+    expect(
+      simplified(
+        [],
+        ['\\sqrt{w^{-4}}', '\\sqrt{w^{-2}}', '\\sqrt{z^{-2}}'],
+        (ce) => {
+          ce.declare('z', 'complex');
+        }
+      )
+    ).toEqual(['w^(-2)', '1 / |w|', 'sqrt(z^(-2))']);
+  });
+
+  test('an expression with a non-real constant is not read as real', () => {
+    const ce = new ComputeEngine();
+    for (const latex of [
+      '\\sqrt{(x+i)^{-2}}',
+      '\\sqrt{(x+i)^{-4}}',
+      '\\sqrt{(x+i)^2}',
+      '\\sqrt{3(x+i)^2}',
+      '\\sqrt[4]{(x+i)^4}',
+      '\\sqrt[3]{(x+i)^3}',
+      '\\sqrt{(x+\\sqrt{-2})^2}',
+      '|(x+i)^2|',
+      '|x+i|^2',
+      '|\\sinh(x+i)|',
+      '\\ln((x+i)^3)',
+      '\\sqrt{(x+\\sin(i))^{-2}}',
+      '|x+\\sin(i)|^2',
+      '|xe^{i}|',
+    ]) {
+      const expr = ce.parse(latex);
+      const at = (e: BoxedExpression) => e.subs({ x: ce.number(-0.5) }).N();
+      const [a, b] = [at(expr), at(expr.simplify())];
+      expect([latex, b.re, b.im]).toEqual([
+        latex,
+        expect.closeTo(a.re, 10),
+        expect.closeTo(a.im, 10),
+      ]);
+    }
+    // The absolute value itself is real
+    expect(ce.parse('\\sqrt{|x+i|^2}').simplify().toString()).toBe('|x + i|');
   });
 });
 

@@ -1,4 +1,5 @@
 /** Closed machine programs only. Run the corpus under the shared box lock.
+ * Pass --words after --json or --compare to select the private integer pilot.
  * With explicit application names require every one to pass. */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { ComputeEngine, isString } from '../src/compute-engine.js';
@@ -11,6 +12,8 @@ const json = args[0] === '--json';
 if (json) args.shift();
 const compare = !json && args[0] === '--compare';
 if (compare) args.shift();
+const experimentalWords = args[0] === '--words';
+if (experimentalWords) args.shift();
 const selected = args.length
   ? args.map((name) =>
       existsSync(root + name + '/main.epsil') ? name : name + '.epsil'
@@ -39,7 +42,10 @@ for (const file of selected) {
   const logs: string[] = [];
   let compiled = false;
   try {
-    const result = compileEpsil(source, { structured: true });
+    const result = compileEpsil(source, {
+      structured: true,
+      experimentalWords,
+    });
     if (result.kind !== 'compiled') {
       const [a, b] = result.range;
       const site = source.slice(a, Math.min(a + 58, b)).replaceAll('\n', ' ');

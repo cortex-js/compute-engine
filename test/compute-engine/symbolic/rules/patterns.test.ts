@@ -2123,4 +2123,212 @@ describe('A product of matrices', () => {
     expect(values.filter((v) => v !== '1')).toEqual(['A', 'B']);
     expect(values.filter((v) => v === '1')).toEqual(['1']);
   });
+
+  test('CE-3808: a rule condition does not reorder the matrix factors', () => {
+    const rule = (first: string) => ({
+      match: ['Multiply', '_a', '_b', '_c'],
+      replace: ['List', '_a', '_b', '_c'],
+      condition: (sub: Substitution) => sub._a.isSame(engine.box(first)),
+    });
+    const subject = engine.box(['Multiply', 'B', 'A', 'C']);
+    expect(subject.replace(rule('A'))).toBeNull();
+    expect(subject.replace(rule('B'))?.toString()).toBe('[B,A,C]');
+  });
+
+  test('CE-3808: a rule with a condition matches a product of many matrices', () => {
+    // The number of orders of the factors is above the limit of the search.
+    const ce = new ComputeEngine();
+    const names = [...'PQRSTUVW'];
+    for (const name of names) ce.declare(name, 'matrix<2x2>');
+    const wildcards = [...'abcdfghj'].map((x) => `_${x}`);
+    const result = ce.box(['Multiply', ...names]).replace({
+      match: ['Multiply', ...wildcards],
+      replace: ['List', ...wildcards],
+      condition: () => true,
+    });
+    expect(result?.toString()).toBe('[P,Q,R,S,T,U,V,W]');
+  });
+});
+
+describe('CE-3808: the condition of a rule is asked for each match', () => {
+  const apply = (
+    subject: MathJsonExpression,
+    pattern: ExpressionInput,
+    condition: (sub: Substitution) => boolean
+  ) => {
+    const ce = new ComputeEngine();
+    const names = [...new Set(JSON.stringify(pattern).match(/_+[a-z]+/g))];
+    return ce
+      .box(subject)
+      .replace({ match: pattern, replace: ['List', ...names], condition })
+      ?.toString();
+  };
+  const is = (name: string, value: string) => (sub: Substitution) =>
+    sub[name].toString() === value;
+
+  test('each factor of a product', () => {
+    for (const [factor, rest] of [
+      ['a', 'b * c'],
+      ['b', 'a * c'],
+      ['c', 'a * b'],
+    ])
+      expect(
+        apply(
+          ['Multiply', 'a', 'b', 'c'],
+          ['Multiply', '_k', '__v'],
+          is('_k', factor)
+        )
+      ).toBe(`[${factor},${rest}]`);
+  });
+
+  test('two calls without operands that are written the same', () => {
+    // Each call is an operand of its own: the condition is asked for both.
+    const asked = new Set<unknown>();
+    apply(
+      ['List', ['Random'], ['Random']],
+      ['List', '___v', '_k', '___w'],
+      (sub) => {
+        asked.add(sub._k);
+        return false;
+      }
+    );
+    expect(asked.size).toBe(2);
+
+    const second = new Set<unknown>();
+    apply(['Add', ['Random'], ['Random']], ['Add', '_k', '_v'], (sub) => {
+      second.add(sub._k);
+      return false;
+    });
+    expect(second.size).toBe(2);
+  });
+
+  test('a product inside another call', () => {
+    expect(
+      apply(
+        ['Sin', ['Multiply', 'a', 'b', 'c']],
+        ['Sin', ['Multiply', '_k', '__v']],
+        is('_k', 'b')
+      )
+    ).toBe('[b,a * c]');
+  });
+
+  test('two products of a sum', () => {
+    expect(
+      apply(
+        ['Add', ['Multiply', 'a', 'b'], ['Multiply', 'c', 'd']],
+        ['Add', ['Multiply', '_p', '_q'], ['Multiply', '_r', '_s']],
+        (sub) => is('_p', 'd')(sub) && is('_r', 'b')(sub)
+      )
+    ).toBe('[d,c,b,a]');
+  });
+
+  test('each element of a list, in order', () => {
+    const asked: number[] = [];
+    const result = new ComputeEngine().box(['List', 1, 7, 3, 9]).replace({
+      match: ['List', '___a', '_x', '___b'],
+      replace: '_x',
+      condition: (sub) => {
+        asked.push(sub._x.re);
+        return sub._x.re > 8;
+      },
+    });
+    expect(result?.toString()).toBe('9');
+    expect(asked).toEqual([1, 7, 3, 9]);
+  });
+
+  test('a range and the list of its elements are two captures', () => {
+    expect(
+      new ComputeEngine()
+        .box(['f', ['Add', ['Range', 1, 3], ['List', 1, 2, 3]]])
+        .replace({
+          match: ['f', ['Add', '_a', '_b']],
+          replace: ['g', '_a'],
+          condition: (sub) => sub._a.operator === 'List',
+        })
+        ?.toString()
+    ).toBe('g([1,2,3])');
+  });
+
+  test('each set of captures is given once', () => {
+    let count = 0;
+    apply(['Add', 'a', 'b', 'c'], ['Add', '_x', '_y', '_z'], () => {
+      count += 1;
+      return false;
+    });
+    expect(count).toBe(6);
+
+    // The matcher makes the opposites `2a`, `3b` and `5c` again in each order.
+    count = 0;
+    apply(
+      [
+        'Add',
+        ['Multiply', -2, 'a'],
+        ['Multiply', -3, 'b'],
+        ['Multiply', -5, 'c'],
+      ],
+      ['Add', ['Negate', '_x'], ['Negate', '_y'], '_z'],
+      () => {
+        count += 1;
+        return false;
+      }
+    );
+    expect(count).toBe(6);
+  });
+
+  test('the search stops at a limit when no match is accepted', () => {
+    let count = 0;
+    const factors = [...'abcdfghjklmnpq'];
+    expect(
+      apply(['Multiply', ...factors], ['Multiply', '__x', '__y', '__z'], () => {
+        count += 1;
+        return false;
+      })
+    ).toBeUndefined();
+    expect(count).toBeLessThanOrEqual(10_000);
+  });
+});
+
+describe('Operands that a match does not take in their order', () => {
+  test('a wildcard with a value takes a factor in the middle', () => {
+    const result = new ComputeEngine()
+      .box(['Tuple', 'b', ['Multiply', 'a', 'b', 'c']])
+      .match(['Tuple', '_k', ['Multiply', '_k', '__v']]);
+    expect(result?._k.toString()).toBe('b');
+    expect(result?.__v.toString()).toBe('a * c');
+  });
+
+  test('the search ends when a repeated wildcard refuses every order', () => {
+    // Without a limit, the search tries the 12! orders of the factors.
+    const ce = new ComputeEngine();
+    const factors = [...'abcdfghjklmn'];
+    const wildcards = factors.map((x) => `_${x}`);
+    wildcards[11] = wildcards[0];
+    const pattern = ce.box(['Multiply', ...wildcards], { form: 'raw' });
+    const assert = jest.spyOn(console, 'assert').mockImplementation(() => {});
+    try {
+      expect(ce.box(['Multiply', ...factors]).match(pattern)).toBeNull();
+    } finally {
+      assert.mockRestore();
+    }
+  });
+
+  test('a sequence wildcard goes past a first candidate of the next pattern', () => {
+    const result = new ComputeEngine()
+      .box(['List', 'x', 1, 'y', 1, 2])
+      .match(['List', '__a', 1, 2]);
+    expect(result?.__a.json).toEqual(['Sequence', 'x', 1, 'y']);
+  });
+
+  test('a repeated wildcard is found late in a long product', () => {
+    const ce = new ComputeEngine();
+    const factors = [...Array(9).keys()].map((i) => `w${i}`);
+    const result = ce
+      .box(['Multiply', 'x', ...factors, 'w8'], { form: 'raw' })
+      .match(
+        ce.box(['Multiply', 'x', '_a', '_b', '_c', '_d', '_e', '_a', '___r'], {
+          form: 'raw',
+        })
+      );
+    expect(result?._a.json).toBe('w8');
+  });
 });

@@ -3,7 +3,10 @@
  * `docs/plans/2026-12-10-ce2178-1-epsil-file-modules.md`), with a host
  * that serves files from memory.
  */
-import { posix } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { checkSource } from '../../src/cli/check';
+import { nodeModuleHost } from '../../src/cli/module-host';
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 import { checkEpsil } from '../../src/epsil/check-epsil';
@@ -141,6 +144,57 @@ deux + 1`
     expect(value).toBe('3');
   });
 
+  // CE-3736: the symbol that a derivative makes in a call of a function of a
+  // module is the free symbol of the module, not one of the program.
+  test('a derivative in a module cancels with a free symbol of the module', () => {
+    const files = {
+      '/sym.epsil': `export function f() { cos(q) - D(sin(q), q) }
+export function g() { D(q^2, q) - 2q }
+`,
+    };
+    const { problems, value } = runProgram(
+      files,
+      `from "./sym.epsil" import f, g
+function f2() { cos(q) - D(sin(q), q) }
+function g2() { D(q^2, q) - 2q }
+[f(), f2(), g(), g2()]
+`
+    );
+    expect(problems).toEqual([]);
+    expect(value).toBe('[0,0,0,0]');
+  });
+
+  test('a result of a module keeps the free symbol of the module', () => {
+    // The `q` of the program has a value: the result does not read it.
+    const { value } = runProgram(
+      {
+        '/sym.epsil': `export function d(a) { D(a * q^2, q) }
+export function p(a) { 2a * q }
+export function h() { integrate(2q, q) - q^2 }
+export function k() { expand((q + 1)^2) - (q^2 + 2q + 1) }
+export function m() { D(q^2, q) == 2q }`,
+      },
+      `from "./sym.epsil" import d, p, h, k, m
+let q = 3
+[d(5) - p(5), h(), k(), m(), d(5)]`
+    );
+    expect(value).toBe('[0,0,0,True,10q]');
+  });
+
+  test('the derivatives of two modules have two symbols', () => {
+    const { value } = runProgram(
+      {
+        '/b.epsil': 'export function db() { D(q^2, q) }',
+        '/a.epsil': `from "./b.epsil" import db
+export function da() { db() - D(q^2, q) }
+export function own() { D(q^2, q) - 2q }`,
+      },
+      `from "./a.epsil" import da, own
+[da(), own() + q]`
+    );
+    expect(value).toBe('[-2q + 2q,q]');
+  });
+
   test('`import all` binds each exported name, and no private name', () => {
     const { problems, value } = runProgram(
       {
@@ -216,33 +270,40 @@ export function Sin(x) { 99 }`,
     ['k += 1\nk', ['k += 1']],
     ['max = 3', ['max = 3']],
     ['function f() scope { k = 2 }\nf()', ['k = 2']],
-    ['function area(x) { x }\narea(1)', ['function area(x) { x }']],
+    ['function area(x) { x }\narea(1)', ['area'], 'import-conflict'],
     ['do { let k = 1; k = 2; k }', []],
     ['function f(k) { k = 2; k }\nf(1)', []],
     ['k + max(1, 2)', []],
-  ])('the check of a write %j after `import all`', (program, expected) => {
-    const { host } = memoryHost({
-      '/m.epsil': `export const k = 3
+  ])(
+    'the check of a write %j after `import all`',
+    (program, expected, code = 'read-only-import') => {
+      const { host } = memoryHost({
+        '/m.epsil': `export const k = 3
 export function max(a, b) { a + b }
 export function area(x) { 2 * x }`,
-    });
-    for (const items of ['all', 'k, max, area']) {
-      ce = new ComputeEngine();
-      const source = `from "./m.epsil" import ${items}\n${program}`;
-      const { resolveImport } = createEpsilModuleChecker(ce, host).check(
-        source,
-        { url: '/main.epsil' }
-      );
-      const { diagnostics } = checkEpsil(ce, source, { resolveImport });
-      expect(
-        diagnostics
-          .filter((d) => d.severity === 'error')
-          .map((d) => [d.code, source.slice(d.range[0], d.range[1])])
-      ).toEqual(expected.map((text) => ['read-only-import', text]));
-      for (const { notes } of diagnostics.filter((d) => d.severity === 'error'))
-        expect(items).toContain(source.slice(...notes![0].range!.slice(0, 2)));
+      });
+      for (const items of ['all', 'k, max, area']) {
+        ce = new ComputeEngine();
+        const source = `from "./m.epsil" import ${items}\n${program}`;
+        const { resolveImport } = createEpsilModuleChecker(ce, host).check(
+          source,
+          { url: '/main.epsil' }
+        );
+        const { diagnostics } = checkEpsil(ce, source, { resolveImport });
+        expect(
+          diagnostics
+            .filter((d) => d.severity === 'error')
+            .map((d) => [d.code, source.slice(d.range[0], d.range[1])])
+        ).toEqual(expected.map((text) => [code, text]));
+        for (const { notes } of diagnostics.filter(
+          (d) => d.severity === 'error'
+        ))
+          expect(items).toContain(
+            source.slice(...notes![0].range!.slice(0, 2))
+          );
+      }
     }
-  });
+  );
 
   test('`import all` and a declaration of an exported name conflict', () => {
     const { value } = runProgram(
@@ -252,6 +313,33 @@ const two = 3
 two`
     );
     expect(value).toContain('import-conflict');
+  });
+
+  test('a declaration of an imported function is a conflict, at the declaration (CE-3744)', () => {
+    const files = {
+      '/vec.epsil': 'export function angle(a, b, c) { a + b + c }',
+    };
+    for (const declaration of [
+      'function angle(a, b, c) { 0 }',
+      'const angle = 1',
+    ]) {
+      const main = `from "./vec.epsil" import angle\n${declaration}\n`;
+      const { resolveImport } = createEpsilModuleSession(
+        ce,
+        memoryHost(files).host
+      ).prepare(main, { url: '/main.epsil' });
+      const { value, diagnostics } = executeEpsil(ce, main, {
+        url: '/main.epsil',
+        resolveImport,
+      });
+      expect(value.toString()).toBe(
+        'Error(ErrorCode("import-conflict", "angle"))'
+      );
+      const at = main.lastIndexOf('angle');
+      expect(diagnostics.map((d) => [d.code, d.range])).toEqual([
+        ['import-conflict', [at, at + 'angle'.length, at]],
+      ]);
+    }
   });
 
   test('the names that the host supplies go to its resolver', () => {
@@ -446,6 +534,183 @@ describe('checks before any module runs', () => {
         range: [24, 25],
         notes: ['in `/a.epsil`, line 1, column 25'],
       },
+    ]);
+  });
+});
+
+describe('a problem of a module is reported once (CE-3746)', () => {
+  const ARM = `let table = [[0, 1], [2, 3]]
+export function rows() { table }
+export function cols() { 2 }
+`;
+
+  /** The code and the imported text of each problem, from a run and from the
+   * check of an editor, which must agree, and the text of each item that a
+   * problem prevents. */
+  function problemsOf(files: Record<string, string>, main: string) {
+    const url = '/main.epsil';
+    const { host } = memoryHost(files);
+    const [run, check] = [
+      createEpsilModuleSession(ce, host).prepare(main, { url }),
+      createEpsilModuleChecker(ce, host).check(main, { url }),
+    ].map(({ diagnostics, failedImports }) => ({
+      problems: diagnostics.map((d) => [
+        d.message[0],
+        main.slice(d.range[0], d.range[1]),
+      ]),
+      failed: failedImports.map(([start, end]) => main.slice(start, end)),
+    }));
+    expect(check).toEqual(run);
+    return run;
+  }
+
+  test('two names of one module', () => {
+    expect(
+      problemsOf(
+        { '/arm.epsil': ARM },
+        'from "./arm.epsil" import rows, cols\nrows()\n'
+      )
+    ).toEqual({
+      problems: [['module-mutable-state', 'rows']],
+      failed: ['rows', 'cols'],
+    });
+  });
+
+  test('two statements, and a namespace', () => {
+    expect(
+      problemsOf(
+        { '/arm.epsil': ARM },
+        'from "./arm.epsil" import rows\nfrom "./arm.epsil" import all\nimport "./arm.epsil" as arm\n1'
+      )
+    ).toEqual({
+      problems: [['module-mutable-state', 'rows']],
+      failed: ['rows', 'all', '"./arm.epsil" as arm'],
+    });
+  });
+
+  test('two modules that import the module with the problem', () => {
+    expect(
+      problemsOf(
+        {
+          '/arm.epsil': ARM,
+          '/a.epsil': 'from "./arm.epsil" import rows\nexport const a = 1',
+          '/b.epsil': 'from "./arm.epsil" import cols\nexport const b = 1',
+        },
+        'from "./a.epsil" import a\nfrom "./b.epsil" import b\na + b'
+      )
+    ).toEqual({
+      problems: [['module-mutable-state', 'a']],
+      failed: ['a', 'b'],
+    });
+  });
+
+  // The problem of these modules has no place in a source: its notes hold only
+  // the way that leads to it.
+  test.each([
+    ['a `#error` pragma', { '/bad.epsil': '#error "no"' }, 'module-failed'],
+    ['no source', {}, 'module-not-found'],
+  ])(
+    'a module with %s, imported by two modules and directly',
+    (_, bad: Record<string, string>, code) => {
+      const files = {
+        ...bad,
+        '/a.epsil': 'from "./bad.epsil" import x\nexport const a = 1',
+        '/b.epsil': 'from "./bad.epsil" import y\nexport const b = 1',
+      };
+      const imports = [
+        'from "./a.epsil" import a',
+        'from "./b.epsil" import b',
+        'from "./bad.epsil" import x',
+      ];
+      expect(problemsOf(files, imports.join('\n'))).toEqual({
+        problems: [[code, 'a']],
+        failed: ['a', 'b', 'x'],
+      });
+      expect(problemsOf(files, imports.reverse().join('\n'))).toEqual({
+        problems: [[code, 'x']],
+        failed: ['x', 'b', 'a'],
+      });
+    }
+  );
+
+  test('the modules of a cycle, each imported by the program', () => {
+    expect(
+      problemsOf(
+        {
+          '/a.epsil': 'from "./b.epsil" import b\nexport const a = 1',
+          '/b.epsil': 'from "./a.epsil" import a\nexport const b = 1',
+        },
+        'from "./a.epsil" import a\nfrom "./b.epsil" import b'
+      )
+    ).toEqual({ problems: [['import-cycle', 'a']], failed: ['a', 'b'] });
+  });
+
+  test('a second preparation of the session, and prepareAsync()', async () => {
+    const main = 'from "./arm.epsil" import rows, cols\nrows()\n';
+    const { host } = memoryHost({ '/arm.epsil': ARM });
+    const session = createEpsilModuleSession(ce, host);
+    const url = '/main.epsil';
+    const first = session.prepare(main, { url });
+    expect(first.diagnostics).toHaveLength(1);
+    expect(session.prepare(main, { url }).diagnostics).toEqual(
+      first.diagnostics
+    );
+    expect((await session.prepareAsync(main, { url })).diagnostics).toEqual(
+      first.diagnostics
+    );
+  });
+
+  test('two names of a file that does not exist', () => {
+    expect(problemsOf({}, 'from "./nope.epsil" import a, b\na')).toEqual({
+      problems: [['module-not-found', 'a']],
+      failed: ['a', 'b'],
+    });
+  });
+
+  test('two names of a module that fails when it runs', () => {
+    const { problems } = runProgram(
+      { '/g.epsil': 'export const a = 1\nexport const b = "a" + 1' },
+      'from "./g.epsil" import a, b\na'
+    );
+    expect(problems.map((p) => [p.code, p.range])).toEqual([
+      ['module-failed', [24, 25]],
+    ]);
+  });
+
+  test('two problems are two errors', () => {
+    expect(
+      problemsOf(
+        { '/arm.epsil': ARM, '/leg.epsil': ARM },
+        'from "./arm.epsil" import rows\nfrom "./leg.epsil" import cols\n1'
+      ).problems
+    ).toEqual([
+      ['module-mutable-state', 'rows'],
+      ['module-mutable-state', 'cols'],
+    ]);
+    // A host that returns one object for every specifier that it refuses.
+    const refused = { error: 'module-not-found' } as const;
+    const main = 'from "./x.epsil" import a, b\nfrom "./y.epsil" import c\n1';
+    expect(
+      createEpsilModuleSession(ce, {
+        resolve: () => refused,
+        read: () => undefined,
+      })
+        .prepare(main)
+        .diagnostics.map((d) => d.message)
+    ).toEqual([
+      ['module-not-found', './x.epsil'],
+      ['module-not-found', './y.epsil'],
+    ]);
+    // Each item that requests a name that is not exported must change.
+    expect(
+      problemsOf(
+        { '/g.epsil': 'export const a = 1' },
+        'from "./g.epsil" import x, y, x as z\n1'
+      ).problems
+    ).toEqual([
+      ['import-not-exported', 'x'],
+      ['import-not-exported', 'y'],
+      ['import-not-exported', 'x as z'],
     ]);
   });
 });
@@ -2287,6 +2552,87 @@ describe('THE CHECK OF AN EDITOR', () => {
     );
   });
 
+  describe('a generic function that a module exports (CE-3748)', () => {
+    const GEN = 'export function id(x: T) -> T where T { x }\n';
+
+    /** The checker and the run on `main`, with the module `/gen.epsil`. */
+    function checkAndRun(main: string, gen = GEN) {
+      const modules = { '/gen.epsil': gen };
+      const checked = check(
+        main,
+        createEpsilModuleChecker(ce, memoryHost(modules).host)
+      );
+      return { checked, ran: runProgram(modules, main) };
+    }
+
+    test('the witness: `epsil check` gives no error, and the run gives 3', () => {
+      const main = 'from "./gen.epsil" import id\nid(3)\n';
+      const { diagnostics } = checkSource(main, '/main.epsil', {
+        moduleHost: memoryHost({ '/gen.epsil': GEN }).host,
+      });
+      expect(diagnostics).toEqual([]);
+      const { checked, ran } = checkAndRun(main);
+      expect(checked).toEqual({ modules: [], statics: [] });
+      expect(ran.problems).toEqual([]);
+      expect(ran.value).toBe('3');
+    });
+
+    test('the application program `robot-kinematics` has no error', () => {
+      const path = join(__dirname, 'applications/robot-kinematics/main.epsil');
+      const { diagnostics } = checkSource(readFileSync(path, 'utf8'), path, {
+        moduleHost: nodeModuleHost(process.cwd()),
+      });
+      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    });
+
+    test.each([
+      ['an alias', 'from "./gen.epsil" import id as same\nsame(3)', GEN],
+      ['`import all`', 'from "./gen.epsil" import all\nid(3)', GEN],
+      ['a namespace', 'import "./gen.epsil" as g\ng::id(3)', GEN],
+      [
+        'an export list',
+        'from "./gen.epsil" import same\nsame(3)',
+        'function id(x: T) -> T where T { x }\nexport id as same',
+      ],
+      [
+        'the name of a library function',
+        'from "./gen.epsil" import solve\nsolve(3)',
+        'export function solve(x: T) -> T where T { x }',
+      ],
+    ])('%s', (_, main, gen) => {
+      const { checked, ran } = checkAndRun(main, gen);
+      expect(checked).toEqual({ modules: [], statics: [] });
+      expect(ran.value).toBe('3');
+    });
+
+    test('a call has the type that the arguments give it', () => {
+      expect(
+        checkAndRun('from "./gen.epsil" import id\nid("a") + 1').checked.statics
+      ).toEqual(['Expected `number`, got `string`']);
+      expect(
+        checkAndRun('from "./gen.epsil" import id\nid(3, 4)').checked.statics
+      ).toEqual(['Unexpected argument']);
+      // A bound of the type variable.
+      expect(
+        checkAndRun(
+          'from "./gen.epsil" import id\nid("a")',
+          'export function id<T: number>(x: T) -> T { x }'
+        ).checked.statics
+      ).toEqual(['Expected `number`, got `string`']);
+    });
+
+    test('a definition that the run refuses is not importable', () => {
+      const { checked, ran } = checkAndRun(
+        'from "./gen.epsil" import r\nr(1)',
+        'export function r(x: T) pure -> T where T { random(); x }'
+      );
+      expect(checked.statics).toEqual([
+        '`r` cannot be imported from `./gen.epsil`',
+      ]);
+      expect(ran.problems).toHaveLength(1);
+    });
+  });
+
   test('the records of an interface stay out of the engine', () => {
     const names = Object.keys(ce._typeRegistry).length;
     const protocols = Object.keys(ce._protocolRegistry).length;
@@ -2735,4 +3081,24 @@ describe('NAMESPACE IMPORTS', () => {
       );
     }
   );
+
+  test('a spread in a call of a name that the module does not define (CE-3972)', () => {
+    const { host } = memoryHost({
+      '/m.epsil': 'export function k(...zs) { zork(...zs) }',
+    });
+    const main = 'import "./m.epsil" as M\nM::k(1, 2)';
+    const prep = createEpsilModuleSession(ce, host).prepare(main, {
+      url: '/main.epsil',
+    });
+    const result = executeEpsil(ce, main, {
+      url: '/main.epsil',
+      resolveImport: prep.resolveImport,
+    });
+    expect(result.value.json).toEqual([
+      'Apply',
+      ['Module', 'zork', "'/m.epsil'"],
+      1,
+      2,
+    ]);
+  });
 });

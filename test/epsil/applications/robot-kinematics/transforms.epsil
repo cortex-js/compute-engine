@@ -18,29 +18,29 @@ export protocol Placement {
 }
 
 /// The transform with rotation R and translation p.
-function homogeneous(
+export function homogeneous(
   R: matrix<real^(3x3)>,
   p: list<real>,
 ) -> matrix<real^(4x4)> {
   [[...R[1], p[1]], [...R[2], p[2]], [...R[3], p[3]], [0, 0, 0, 1]]
 }
 
-function rotationOf(T: matrix<real^(4x4)>) -> matrix<real^(3x3)> {
+export function rotationOf(T: matrix<real^(4x4)>) -> matrix<real^(3x3)> {
   [T[i][1..3] for i in 1..3]
 }
 
-function translationOf(T: matrix<real^(4x4)>) -> list<real> {
+export function translationOf(T: matrix<real^(4x4)>) -> list<real> {
   [T[1][4], T[2][4], T[3][4]]
 }
 
 /// A pure translation.
-function transl(x: real, y: real, z: real) -> matrix<real^(4x4)> {
+export function transl(x: real, y: real, z: real) -> matrix<real^(4x4)> {
   homogeneous(identityMatrix(3), [x, y, z])
 }
 
 /// A pure rotation about z. `vec.epsil` exports a `rotZ` too, the 3x3 one:
 /// a program that imports both reads them as `vec::rotZ` and `tf::rotZ`.
-function rotZ(t: real) -> matrix<real^(4x4)> {
+export function rotZ(t: real) -> matrix<real^(4x4)> {
   homogeneous(rot3Z(t), [0, 0, 0])
 }
 
@@ -67,7 +67,7 @@ export function transformPoint(
 }
 
 /// The transform of a link: Rz(theta) Tz(d) Tx(a) Rx(alpha).
-function dh(row: DHRow) -> matrix<real^(4x4)> {
+export function dh(row: DHRow) -> matrix<real^(4x4)> {
   rotZ(row.theta)
     * transl(row.a, 0, row.d)
     * homogeneous(rotX(row.alpha), [0, 0, 0])
@@ -103,12 +103,6 @@ export function relative(
 ) -> matrix<real^(4x4)> where A is Placement, B is Placement {
   inverse(toTransform(a)) * toTransform(b)
 }
-
-// workaround (CE-3742): these functions are exported here, in a list, and not
-// with `export function`: when such a definition does not fit on one line,
-// or its body is a list, `epsil fix` writes the body on the line of the
-// signature, with no space after the `{` and no indentation.
-export homogeneous, rotationOf, translationOf, transl, rotZ, dh
 
 // The member of the protocol is exported on its own.
 export toTransform

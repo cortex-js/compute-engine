@@ -335,7 +335,10 @@ const describeCoverage = process.env.EXPLAIN_LABEL_COVERAGE
 
 describeCoverage('explain: label coverage', () => {
   test('>= 90% of fired steps resolve to a registered label', () => {
-    const src = readFileSync(join(__dirname, 'simplify', 'simplify.test.ts'), 'utf-8');
+    const src = readFileSync(
+      join(__dirname, 'simplify', 'simplify.test.ts'),
+      'utf-8'
+    );
 
     // Extract the first string argument of every `checkSimplify('...')` call.
     const inputs: string[] = [];
@@ -607,9 +610,7 @@ describe('explain: D contract battery', () => {
       // Build the receiver once and call both the operator and explain on it.
       const expr = ce.parse(latex);
       const ex = expr.explain('D');
-      const dEval = ce
-        .function('D', [expr, ce.symbol('x')])
-        .evaluate();
+      const dEval = ce.function('D', [expr, ce.symbol('x')]).evaluate();
 
       // operation + framing
       expect(ex.operation).toBe('D');
@@ -682,7 +683,9 @@ describe('explain: golden D explanations', () => {
 
   test('(x^2+1)/(x-1): quotient rule chain', () => {
     const ex = ce.parse('\\frac{x^2+1}{x-1}').explain('D');
-    expect(ex.steps.some((s) => s.id === 'derivative.quotient-rule')).toBe(true);
+    expect(ex.steps.some((s) => s.id === 'derivative.quotient-rule')).toBe(
+      true
+    );
     expect(serializeD('\\frac{x^2+1}{x-1}')).toMatchSnapshot();
   });
 
@@ -696,9 +699,9 @@ describe('explain: golden D explanations', () => {
 
   test('x^x: general power rule', () => {
     const ex = ce.parse('x^x').explain('D');
-    expect(
-      ex.steps.some((s) => s.id === 'derivative.general-power-rule')
-    ).toBe(true);
+    expect(ex.steps.some((s) => s.id === 'derivative.general-power-rule')).toBe(
+      true
+    );
     expect(serializeD('x^x')).toMatchSnapshot();
   });
 
@@ -785,7 +788,7 @@ function dEval(latex: string, vars: string[]) {
 }
 
 describe('explain: higher-order derivatives (options.order)', () => {
-  test("order 2 of x sin(x): flat initial, product rule fires in both stages, parity", () => {
+  test('order 2 of x sin(x): flat initial, product rule fires in both stages, parity', () => {
     const ex = ce.parse('x \\sin x').explain('D', { variable: 'x', order: 2 });
 
     // The initial is the flat second-derivative form.
@@ -836,7 +839,9 @@ describe('explain: higher-order derivatives (options.order)', () => {
   });
 
   test('second-derivative golden', () => {
-    expect(serializeD('x \\sin x', { variable: 'x', order: 2 })).toMatchSnapshot();
+    expect(
+      serializeD('x \\sin x', { variable: 'x', order: 2 })
+    ).toMatchSnapshot();
   });
 });
 
@@ -852,7 +857,9 @@ describe('explain: D receiver forms', () => {
   });
 
   test('flat D(f, x, x) receiver equals order:2 on f', () => {
-    const viaReceiver = ce.box(['D', ce.parse('x \\sin x'), 'x', 'x']).explain('D');
+    const viaReceiver = ce
+      .box(['D', ce.parse('x \\sin x'), 'x', 'x'])
+      .explain('D');
     const viaOption = ce.parse('x \\sin x').explain('D', {
       variable: 'x',
       order: 2,
@@ -909,9 +916,7 @@ describe('explain: D receiver forms', () => {
       { expr: 'e^{x^2}', vars: ['x', 'x'] },
     ];
     for (const { expr, vars } of cases) {
-      const ex = ce
-        .box(['D', ce.parse(expr), ...vars])
-        .explain('D');
+      const ex = ce.box(['D', ce.parse(expr), ...vars]).explain('D');
 
       // Consecutive step values differ pairwise (curateChain guarantee).
       for (let i = 1; i < ex.steps.length; i++)
@@ -973,9 +978,7 @@ describe('explain: solve linear systems', () => {
     expect(ex.operation).toBe('solve');
     // result is List(Equal(x,2), Equal(y,1)).
     expect(
-      ex.result.isSame(
-        ce.box(['List', ['Equal', 'x', 2], ['Equal', 'y', 1]])
-      )
+      ex.result.isSame(ce.box(['List', ['Equal', 'x', 2], ['Equal', 'y', 1]]))
     ).toBe(true);
 
     // The two core phases appear.
@@ -991,7 +994,13 @@ describe('explain: solve linear systems', () => {
     expect(solved.y.isSame(1)).toBe(true);
 
     // Empirical: the solution satisfies both equations.
-    checkSystemSolution([['2x + y', '5'], ['x - y', '1']], ex.result);
+    checkSystemSolution(
+      [
+        ['2x + y', '5'],
+        ['x - y', '1'],
+      ],
+      ex.result
+    );
 
     expect({
       initial: ex.initial.toString(),
@@ -1011,23 +1020,34 @@ describe('explain: solve linear systems', () => {
     assertSystemContract(ex);
     expect(
       ex.result.isSame(
-        ce.box(['List', ['Equal', 'x', 2], ['Equal', 'y', 2], ['Equal', 'z', 2]])
+        ce.box([
+          'List',
+          ['Equal', 'x', 2],
+          ['Equal', 'y', 2],
+          ['Equal', 'z', 2],
+        ])
       )
     ).toBe(true);
     checkSystemSolution(
-      [['x + y + z', '6'], ['x - y', '0'], ['y - z', '0']],
+      [
+        ['x + y + z', '6'],
+        ['x - y', '0'],
+        ['y - z', '0'],
+      ],
       ex.result
     );
   });
 
   test('And receiver is equivalent to the List receiver', () => {
-    const asAnd = ce.box(['And', ce.parse('2x + y = 5'), ce.parse('x - y = 1')]);
+    const asAnd = ce.box([
+      'And',
+      ce.parse('2x + y = 5'),
+      ce.parse('x - y = 1'),
+    ]);
     const ex = asAnd.explain('solve');
     assertSystemContract(ex);
     expect(
-      ex.result.isSame(
-        ce.box(['List', ['Equal', 'x', 2], ['Equal', 'y', 1]])
-      )
+      ex.result.isSame(ce.box(['List', ['Equal', 'x', 2], ['Equal', 'y', 1]]))
     ).toBe(true);
   });
 });
@@ -1053,7 +1073,13 @@ describe('explain: solve polynomial systems', () => {
 
     // Empirical: every returned pair satisfies both equations.
     for (const branch of ex.result.ops!)
-      checkSystemSolution([['x + y', '5'], ['x y', '6']], branch);
+      checkSystemSolution(
+        [
+          ['x + y', '5'],
+          ['x y', '6'],
+        ],
+        branch
+      );
 
     expect({
       initial: ex.initial.toString(),
@@ -1079,7 +1105,13 @@ describe('explain: solve polynomial systems', () => {
     const solved = sys.solve(['x', 'y']) as Array<Record<string, any>>;
     expect(solved.length).toBe(ex.result.ops!.length);
     for (const branch of ex.result.ops!)
-      checkSystemSolution([['y', 'x + 1'], ['x^2 + y', '7']], branch);
+      checkSystemSolution(
+        [
+          ['y', 'x + 1'],
+          ['x^2 + y', '7'],
+        ],
+        branch
+      );
   });
 });
 
@@ -1127,6 +1159,47 @@ describe('explain: solve Or (alternatives)', () => {
     expect(ex.result.ops!.length).toBe(roots.length);
     for (let i = 0; i < roots.length; i++)
       expect(ex.result.ops![i].isSame(roots[i])).toBe(true);
+  });
+
+  test('CE-4004: a periodic root is listed once, as in solve()', () => {
+    const ce = new ComputeEngine();
+    const e = ce.parse('\\sin(x)=-1 \\lor x=5');
+    expect((e.solve('x') as any[]).map(String)).toEqual(['-1/2 * pi', '5']);
+    const ex = e.explain('solve', { variable: 'x' });
+    expect(ex.result.toString()).toBe('[-1/2 * pi,5]');
+    expect(
+      ce
+        .parse('\\sin(x)=-1')
+        .explain('solve', { variable: 'x' })
+        .result.toString()
+    ).toBe('[-1/2 * pi]');
+
+    // The removed root is named in the case of the periodic equation.
+    const steps = ex.steps.map((s: any) => `${s.id}: ${s.value.toString()}`);
+    const duplicate = steps.indexOf('solve.periodic-duplicate: x == 3/2 * pi');
+    expect(duplicate).toBeGreaterThan(0);
+    expect(steps.lastIndexOf('solve.case: x == 5')).toBeGreaterThan(duplicate);
+  });
+
+  test('CE-4004: each case has its step, also after a removed root with the same equation', () => {
+    const ex = new ComputeEngine()
+      .parse('\\sin(x)=-1 \\lor x=\\frac{3\\pi}{2}')
+      .explain('solve', { variable: 'x' });
+    expect(ex.result.toString()).toBe('[-1/2 * pi,3/2 * pi]');
+    expect(ex.steps.filter((s: any) => s.id === 'solve.case').length).toBe(2);
+  });
+
+  test('CE-4004: the roots of a real unknown keep their conditions, as in solve()', () => {
+    const ce = new ComputeEngine();
+    ce.declare('x', 'real');
+    for (const latex of ['x^2=a \\lor x=5', 'x=5 \\lor x^2+ax+b=0']) {
+      const e = ce.parse(latex);
+      const roots = e.solve('x') as any[];
+      expect(roots.length).toBe(3);
+      const ex = e.explain('solve', { variable: 'x' });
+      expect(ex.result.operator).toBe('List');
+      expect(ex.result.ops!.map(String)).toEqual(roots.map(String));
+    }
   });
 });
 
@@ -1296,8 +1369,7 @@ describe('explain: simplify operand-substep surfacing', () => {
       .explain();
     expect(ex.steps.some((s) => s.id === 'ln')).toBe(true);
     expect(ex.steps.at(-1)!.value.isSame(ex.result)).toBe(true);
-    for (const s of ex.steps)
-      expect(s.description.length).toBeGreaterThan(0);
+    for (const s of ex.steps) expect(s.description.length).toBeGreaterThan(0);
   });
 
   test('coalesces a run of same-id substeps (ln x² + ln y² + ln z²)', () => {
@@ -1396,7 +1468,10 @@ describe('explain: a solve with no complete answer', () => {
     }
     // `-π/2` is removed, and `3π/2` of the same family is kept.
     expect(
-      e.parse('\\sin(x)=-1').explain('solve', { variable: 'x' }).result.toString()
+      e
+        .parse('\\sin(x)=-1')
+        .explain('solve', { variable: 'x' })
+        .result.toString()
     ).toBe('[3/2 * pi]');
   });
 

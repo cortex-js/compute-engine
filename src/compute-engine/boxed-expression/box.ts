@@ -1236,8 +1236,9 @@ function boxFunctionInternal(
  * with one of these heads is left to the recursion.
  *
  * The definitions of these operators give their operands the `opaque` role,
- * but this set is read by name: a construction that is not fully canonical
- * does not look up the definition of the operator.
+ * except the code of an `ErrorCode`, which is a `value`. This set is read by
+ * name: a construction that is not fully canonical does not look up the
+ * definition of the operator.
  */
 const PREBOX_OPAQUE_HEADS: ReadonlySet<string> = new Set([
   'Hold',

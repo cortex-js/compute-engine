@@ -202,7 +202,7 @@ function normalizedTypeName(value: string): string {
               | "(" <argument_list>? ")"
 
 (* Note: The parser enforces a semantic rule: required arguments must come before optional and variadic arguments. *)
-<argument_list> ::= <argument_specifier> ( "," <argument_specifier> )*
+<argument_list> ::= <argument_specifier> ( "," <argument_specifier> )* ","?
 
 <argument_specifier> ::= <named_element> ( "?" | "*" | "+" | "=" <default_value> )?
 
@@ -235,7 +235,7 @@ function normalizedTypeName(value: string): string {
 
 <dimension_specifier> ::= <positive_integer_literal> | "?"
 
-<tuple_type> ::= "tuple<" ( <named_element> ( "," <named_element> )* )? ">"
+<tuple_type> ::= "tuple<" ( <named_element> ( "," <named_element> )* ","? )? ">"
 
 (* A record's (and an object's) field list is written with BRACES — the same
    delimiter as the `{…}` value literal it describes — because it is an
@@ -244,10 +244,10 @@ function normalizedTypeName(value: string): string {
    The former angle-bracket spelling (`record<…>`, `object<…>`) is a parse
    error carrying a migration hint. *)
 <record_type> ::= "record"
-                | "record" "{" ( <record_element> ( "," <record_element> )* )? "}"
+                | "record" "{" ( <record_element> ( "," <record_element> )* ","? )? "}"
 
 <object_type> ::= "object"
-                | "object" "{" ( <record_element> ( "," <record_element> )* )? "}"
+                | "object" "{" ( <record_element> ( "," <record_element> )* ","? )? "}"
 
 <record_element> ::= <key> ":" <type> "?"?
    (* A "?" after the field type makes the field optional:
@@ -290,7 +290,7 @@ function normalizedTypeName(value: string): string {
    Writing the slot is also what closes the silent-truncation hazard: without
    it `p: Pair<integer>` parsed as the bare `Pair` and leaked `<integer>` to the
    surrounding (Epsil) grammar. *)
-<type_reference> ::= ( "type" )? <identifier> ( "<" <type> ( "," <type> )* ">" | "<" ">" )?
+<type_reference> ::= ( "type" )? <identifier> ( "<" <type> ( "," <type> )* ","? ">" | "<" ">" )?
 
 (* The lowercase words `infinity` and `nan` are NOT here: they name the two
    numeric primitive types below. The value spellings are the capitalized
@@ -582,6 +582,12 @@ export class Parser {
       return true;
     }
     return false;
+  }
+
+  /** Consume a `,` and return whether another item follows it. A comma before
+   * `closer` is a trailing comma: it is consumed, and the list ends. */
+  private matchSeparator(closer: TokenType): boolean {
+    return this.match(',') && this.current.type !== closer;
   }
 
   private expect(type: TokenType): Token {
@@ -1168,6 +1174,10 @@ export class Parser {
             }),
           ];
           while (this.match(',')) {
+            // A trailing comma. `(T,)` is refused: it is not a spelling of
+            // `tuple<T>`.
+            if (elements.length > 1 && (this.current as Token).type === ')')
+              break;
             const type = this.parseUnionType();
             if (!type) {
               this.error('Expected type after ,');
@@ -1402,7 +1412,7 @@ export class Parser {
         }
         args.push(arg);
         argTokens.push(argToken);
-      } while (this.match(','));
+      } while (this.matchSeparator(')'));
 
       this.expect(')');
     }
@@ -2203,7 +2213,7 @@ export class Parser {
         const expectNamedElements = firstElement.name !== undefined;
 
         // Parse remaining elements and validate naming consistency
-        while (this.match(',')) {
+        while (this.matchSeparator('>')) {
           const element = this.parseNamedElement();
           if (!element) {
             this.error('Expected tuple element');
@@ -2366,7 +2376,7 @@ export class Parser {
             'Every field of an object type holds a value; declare the field with a type that admits the value you need'
           );
         entries.push(entry);
-      } while (this.match(','));
+      } while (this.matchSeparator('}'));
     }
     this.expect('}');
     return entries;
@@ -3007,7 +3017,7 @@ export class Parser {
       const arg = this.parseUnionType();
       if (!arg) this.error('Expected a type argument');
       args.push(arg);
-    } while (this.match(','));
+    } while (this.matchSeparator('>'));
 
     if ((this.current as Token).type !== '>')
       this.error(

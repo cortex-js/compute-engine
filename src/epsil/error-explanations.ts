@@ -209,7 +209,7 @@ The warning applies to the whole body of a \`match\` case, of a branch of a cond
 
 Write \`a === 1\` for structural identity of the values or \`a == 1\` for mathematical equality. To evaluate only one operand before comparing the expressions, write \`isSame(evaluate(a), 1)\`. The warning lets the program run.`,
 
-  'function-named-unit': `A name after a pipe is a function when the program or the library defines it, and a unit otherwise. A few units have the name of a library function, such as \`min\` (minute) and \`second\`. With \`let q = 90 s\`, \`q |> min\` calls the function \`min\` and gives \`90 s\`. Write the unit as a string to convert: \`q |> "min"\` gives \`3/2 min\`. The string form also writes a compound unit, as \`unitConvert\` does: \`q |> "gal/min"\`. The newton \`N\` is not reported: \`q |> N\` is the numeric approximation of \`q\`, and \`q |> "N"\` converts to newtons.`,
+  'function-named-unit': `A name after a pipe is a function when the program or the library defines it, and a unit otherwise. A few units have the name of a library function, such as \`min\` (minute) and \`second\`. With \`let q = 90 s\`, \`q |> min\` calls the function \`min\` and gives \`90 s\`. Write the unit as a string to convert: \`q |> "min"\` gives \`quantity(3/2, min)\`. The string form also writes a compound unit, as \`unitConvert\` does: \`q |> "gal/min"\`. The newton \`N\` is not reported: \`q |> N\` is the numeric approximation of \`q\`, and \`q |> "N"\` converts to newtons.`,
 
   'pipe-into-variable': `A pipe adds the piped value to a call only when a required argument is missing. The variable of \`solve\`, \`D\`, \`factor\`, \`series\` and the other operators on polynomials can be left out (\`solve(x^2 == 4)\` finds its unknown), so \`solve(x)\` is a complete call that solves the expression \`x\`. As a result, \`x^2 == 4 |> solve(x)\` gives \`[0]\`, and \`x^3 |> D(x)\` gives \`1\`.
 
@@ -296,7 +296,9 @@ An assignment in a branch or in a loop body gives the value only when it runs: \
 Give the variable its value in the declaration, \`let x: integer = 0\`, or by an assignment that runs on every path before the read: \`let t = 0; if c { t = 1 }; t\`.`,
   'read-before-declaration': `A statement of a program or block uses a variable before the statement that declares it. A variable is declared by a \`let\` or a \`const\`. This includes a variable initialized with a function: \`let a = h(1); let h = (x) => x + 1; a\` uses \`h\` too early. A top-level \`function\` statement is different: it is prepared before the other statements and can be called above its definition. In \`do { let a = k; let k = 2; a }\` the first statement reads \`k\`, which the block declares only in the next statement. In \`do { k = 5; let k = 2 }\` the first statement assigns it.
 
-The error is found before the program runs. Move the declaration before the first use, or give the local another name. The initializer of a \`let\` is not such a use: \`let t = t * 2\` in a nested block reads the OUTER \`t\`. A use in a function literal is not such a use either, because it runs when the function is called: a function can read a variable that a later statement of the program or block declares. A call of that function before the declaration runs is the run-time error \`read-before-initialization\`. A function literal that the initializer puts in a list, a tuple or a dictionary is such a function: in \`let t = 5; do { let t = [t, (n) => t]; t[2](0) }\` the literal reads the local \`t\`, the list. A function literal that the initializer calls, \`map((v) => v + t, xs)\`, reads the OUTER \`t\`, as the rest of the initializer does.`,
+The error is found before the program runs. Move the declaration before the first use, or give the local another name. The initializer of a \`let\` is not such a use: \`let t = t * 2\` in a nested block reads the OUTER \`t\`. A use in a function literal is not such a use either, because it runs when the function is called: a function can read a variable that a later statement of the program or block declares. A call of that function before the declaration runs is the run-time error \`read-before-initialization\`. A function literal that the initializer puts in a list, a tuple or a dictionary is such a function: in \`let t = 5; do { let t = [t, (n) => t]; t[2](0) }\` the literal reads the local \`t\`, the list. A function literal that the initializer calls, \`map((v) => v + t, xs)\`, reads the OUTER \`t\`, as the rest of the initializer does.
+
+The unit of a quantity is not a use of a variable with the same name: \`let a = 2 m; let m = 3; a\` is \`2 m\`. A name after a pipe is a use, because it names the variable when the block declares one: in \`let b = 200 cm |> m; let m = 3\`, write the unit as a string, \`200 cm |> "m"\`.`,
 
   'declaration-without-value': `A \`Declare\` expression with no value is not a statement of a program or of a block: \`["Declare", "x", "'integer'"]\` evaluated alone. Nothing after it can give the name a value, so the declaration is refused. Give the value in the declaration, \`["Declare", "x", "'integer'", 0]\`, or make the declaration a statement of a block that assigns the name: \`["Block", ["Declare", "x", "'integer'"], ["Assign", "x", 0], "x"]\`.
 
@@ -390,7 +392,7 @@ To change the value, declare the name with \`let\` instead of \`const\`. To hold
 
 A host that calls \`ce.assign()\` on a constant gets a thrown error with the same message, whose \`code\` property is \`constant-assignment\`.`,
 
-  'read-only-import': `A name that the program imports was assigned. An \`import\` makes the name a read-only view of a definition of another program: a read gives the current value of the definition, and a call of an imported function runs in the scope where it was defined. So \`scale = 3\`, \`scale := 3\`, \`scale += 1\` and a \`function scale(…)\` statement of the program are refused.
+  'read-only-import': `A name that the program imports was assigned. An \`import\` makes the name a read-only view of a definition of another program: a read gives the current value of the definition, and a call of an imported function runs in the scope where it was defined. So \`scale = 3\`, \`scale := 3\` and \`scale += 1\` are refused. A second declaration of the name (\`function scale(…)\`, \`const scale = 3\`) is the error \`import-conflict\`.
 
 \`epsil check\` reports an assignment to an imported name before anything runs, at the assignment, wherever it is: at the top level, in a block, a loop body or a function body. A \`let\`, a parameter or a loop variable of the same name in a block or a function makes a new binding that shadows the import, and an assignment to it is valid.
 
@@ -416,7 +418,7 @@ An \`import\` with no \`from\` (\`import gain\`) asks the host that runs the pro
 
 Check the spelling of the name, and that the program that defines it exports it (\`export const gain = 2\`). A host that runs Epsil passes the option \`resolveImport\` to \`executeEpsil()\` and \`checkEpsil()\`: it gives the scope that holds each name.`,
 
-  'import-conflict': `A name of an \`import\` is declared a second time in the same program: by a second import of the same local name, or by a \`let\` or a \`const\` at the top level of the program. The program does not run.
+  'import-conflict': `A name of an \`import\` is declared a second time in the same program: by a second import of the same local name, or by a declaration at the top level of the program (a \`function\`, a \`let\`, a \`const\`, a \`type\` or a \`protocol\`). A \`function\` statement does not add a clause to an imported function. The program does not run. The error is reported at the second import or at the declaration.
 
 Rename the import with \`as\`: \`import scale as scaleOf\`. A \`let\` in a block or a function body can shadow an imported name: it makes a new local.`,
 
@@ -513,9 +515,124 @@ To make a function callable with the dot, declare it in a \`protocol\` and confo
 
   'protocol-declaration-not-top-level': `A \`protocol\` statement appears inside a block or a function body. Protocols, like types, belong to the scope that their program runs in, not to a block (see \`epsil doc type-declaration-not-top-level\`), so protocol declarations are legal only at the top level of a program.`,
 
+  'protocol-scope-invalid': `A \`DeclareProtocol\` or a \`DeclareConformance\` expression is inside a block or a function body. A protocol and a conformance belong to the scope that their program runs in, so their declarations are statements of the top level of a program.
+
+In Epsil source the same mistake is reported when the program is parsed: \`protocol-declaration-not-top-level\` for a protocol, and \`type-declaration-not-top-level\` for a conformance.`,
+
+  'protocol-name-expected': `The name of a protocol is missing: after \`protocol\`, after \`extends\` or a comma in the list of parents, or after \`is\` or \`&\` in a conformance (\`type Circle is Shape & Named\`).
+
+A declaration starts with its name, as in \`protocol Shape { function area(self: Self) -> number }\`. The parents follow \`extends\`, separated by commas: \`protocol Solid extends Shape, Named { … }\`.`,
+
+  'protocol-member-keyword-missing': `A member of a protocol was written with no keyword, as in \`protocol Named { name: string }\`. Each member starts with the keyword that says how it is used.
+
+- \`function area(self: Self) -> number\` is called: \`area(c)\` or \`c.area()\`.
+- \`readonly name: string\` is a property that is read: \`p.name\`.
+- \`readwrite name: string\` is a property that is read and assigned: \`p.name = "Ada"\`. Only an object type can conform to a protocol that has one.`,
+
+  'protocol-member-signature-expected': `Something in the body of a protocol is not a member. A protocol lists what a type must provide, and not how: each member is \`function name(self: Self, …) -> type\`, \`readonly name: type\` or \`readwrite name: type\`, with no body.
+
+The body of a function goes in the implementation, for each type that conforms: \`type Circle is Shape { function area(self) -> number { pi * self.r^2 } }\`. In such a block, the same error says that a member does not start with \`function\`, \`get\` or \`set\`: write \`function area(self) -> number { … }\`, not \`area(self) -> number { … }\`.`,
+
+  'protocol-self-required': `The first parameter of a function member of a protocol does not have the type \`Self\`. A call chooses the implementation from the type of its first argument, so that parameter must be the value that conforms.
+
+Write it first, as in \`function scale(self: Self, k: number) -> Self\`. In a program, this error is reported with the code \`invalid-protocol-declaration\`.`,
+
+  'invalid-protocol-declaration': `A protocol declaration, or a conformance with its implementation, is not valid, and nothing is registered. The message says what is wrong: for example, a member that is declared twice, or a function member whose first parameter does not have the type \`Self\`.
+
+A member name is declared once in a protocol, and a function member takes the value that conforms first: \`protocol Shape { function area(self: Self) -> number }\`.`,
+
+  'protocol-unknown': `A protocol was named that is not declared: in a conformance (\`type Circle is Shpe\`), after \`extends\`, or in a qualified name (\`Shpe.area(c)\`). Check the spelling, and declare the protocol before the statement that uses it.
+
+The name after \`extends\` must be a protocol, not a type, and a protocol cannot extend itself.`,
+
+  'protocol-extends-cycle': `A protocol names itself after \`extends\`, in a scope where the same name is also a protocol of an outer scope. The declaration makes a new protocol, which cannot be its own parent.
+
+Give the new protocol another name: \`protocol LocalShape extends Shape { … }\`.`,
+
+  'protocol-member-inherited': `A protocol declares a member that one of the protocols it extends already declares. With \`protocol A { function f(self: Self) -> number }\`, the declaration \`protocol B extends A { function f(self: Self) -> number }\` is refused.
+
+Remove the member: a type that conforms to \`B\` must provide \`f\` in any case, because \`B\` has every requirement of \`A\`. For a different function, choose another name.`,
+
+  'protocol-extends-member-conflict': `A protocol extends two protocols that each declare a member of the same name. A name is declared by one protocol of a hierarchy, so that one implementation block can provide every member.
+
+Rename the member in one of the two, or move it to a protocol that both extend: with \`protocol Named { readonly name: string }\`, \`protocol A extends Named { … }\` and \`protocol B extends Named { … }\`, a protocol can extend both \`A\` and \`B\`.`,
+
+  'protocol-target-unknown': `A conformance (\`type Circle is Shape\`) names a type that is not declared. Check the spelling, and declare the type before the statement, or in it: \`type Circle = tuple<r: number> is Shape { … }\`.`,
+
+  'protocol-conformance-target-invalid': `The type of a conformance is not one that can conform to a protocol. The message says why.
+
+A union such as \`integer | string\` cannot conform: write one conformance for each of its types. A tuple, record or object type with no name cannot conform: give it a name first, as in \`type Pt = tuple<x: number, y: number> is Shape { … }\`.`,
+
+  'protocol-conformance-overlap': `Two conformances to one protocol accept some of the same values, and neither one is more specific than the other, so a call on such a value would have no best implementation. The second conformance is refused.
+
+A conformance written with a type variable is the only one of its generic type for that protocol: after \`type list<T> is Area where T: number { … }\`, the conformance \`type list<integer> is Area { … }\` is refused. Keep one of the two, and test the value in its body when it needs a special case.
+
+Two types where one contains the other are not a conflict: with a conformance for \`number\` and one for \`integer\`, an integer uses the second one.`,
+
+  'protocol-requires-object': `A type whose values cannot change was made to conform to a protocol that changes them: a protocol with a \`readwrite\` property, or with a function member that declares the \`state\` effect. Only an object type can conform to it.
+
+Declare the type as an object, \`type Badge = object{id: string}\` in place of \`record{id: string}\`. When the protocol only reads the property, declare it \`readonly\`: then any type can conform.`,
+
+  'protocol-implementation-pending': `A type is declared to conform to a protocol (\`type Circle is Shape\`), and the program does not give the implementation. The conformance is recorded, and a call of a member of the protocol on such a value is the error \`protocol-implementation-missing\`.
+
+Give the functions in a block: \`type Circle is Shape { function area(self) -> number { pi * self.r^2 } }\`. It is a warning: the program still runs.`,
+
+  'protocol-implementation-missing': `An implementation of a protocol, or one of its members, does not exist. There are two usual causes.
+
+- A call, \`area("a")\`, found no implementation for the type of its first argument. The argument is of the wrong type, or its type must conform: \`type string is Shape { function area(self) -> number { length(self) } }\`. A type uses the implementation of a wider type: one for \`number\` also serves an \`integer\`. To test a value before the call, write \`x is Shape\`.
+- An implementation block does not define every member that the protocol requires, those of the protocols it extends included. The message names the members to add, and nothing is registered.`,
+
+  'protocol-implementation-duplicate': `A program implements one protocol twice for the same type. A type has one implementation of each protocol, and the second block is refused.
+
+Keep one block, with every member in it. The members of a protocol cannot be divided between two blocks.`,
+
+  'protocol-implementation-split': `One implementation block was given for several protocols, as in \`type Circle is Shape & Named { … }\`. A block implements one protocol.
+
+Write one statement for each: \`type Circle is Shape { … }\`, then \`type Circle is Named { … }\`. The form \`type Circle is Shape & Named\` is valid without a block.`,
+
+  'protocol-member-unknown': `A name was used that is not a member of the protocol, or not a member of that kind.
+
+- In an implementation block, the function or the property is not one that the protocol requires. Check the spelling. A function that is not part of the protocol is declared outside the block. A \`function\` member is implemented with \`function name(…)\`, and a property with \`get name(…)\`.
+- In a qualified name, the member is declared by a protocol that this one extends. Name the protocol that declares it: when \`B\` extends \`A\` and \`A\` declares \`f\`, write \`A.f(x)\`, not \`B.f(x)\`.`,
+
+  'protocol-signature-mismatch': `The parameters or the result of a protocol function are not the ones that the protocol declares.
+
+- In an implementation block, the message shows the signature that is expected, with \`Self\` replaced by the type that conforms. A parameter must accept every value that the protocol allows, and the result must be of the declared type or of a narrower one. The effects of the function must also be ones that the protocol allows.
+- In a call, the number of arguments is not the number that the chosen protocol declares. The value before the dot counts as the first argument: \`c.scale(2)\` has two.`,
+
+  'protocol-property-readonly-set': `A \`readonly\` property of a protocol was given a value, by an assignment (\`p.name = "Ada"\`) or by a \`set\` function in an implementation block.
+
+When the property must be assigned, declare it \`readwrite\` in the protocol, and give a \`get\` and a \`set\` function in the block. Only an object type can conform to a protocol with a \`readwrite\` property. Otherwise, remove the assignment or the \`set\` function.`,
+
+  'protocol-property-not-callable': `A property of a protocol was called as a function: \`name(p)\`. A \`readonly\` or \`readwrite\` member is read with a dot and no parentheses, \`p.name\`.
+
+The opposite mistake, a \`function\` member read without parentheses, is reported as \`protocol-function-not-a-field\`.`,
+
+  'protocol-conditional-member-effects': `A function in the conformance of a type with type parameters (\`type list<T> is Summable where T: number { … }\`) was written with an effect specifier, such as \`pure\`. The effects of such a function are found from its body.
+
+Remove the specifier. The conformance of a type with no type parameters accepts specifiers on its functions.`,
+
+  'protocol-call-ambiguous': `Two implementations of a protocol function apply to the first argument of a call, and neither one is more specific than the other.
+
+The usual cause is a type that conforms to two protocols with a member of the same name. When \`integer\` conforms to \`Monoid\` and to \`Scalable\`, and both declare \`mul\`, the calls \`mul(3, 4)\` and \`k.mul(4)\` do not say which one is meant. Write the name of the protocol: \`Monoid.mul(3, 4)\`, or with the dot, \`k.(Monoid.mul)(4)\`.
+
+The other cause is an empty list. When \`list<string>\` and \`list<integer>\` both conform to one protocol, \`[]\` is a value of both types, also in a variable declared \`list<string>\`. The name of the protocol does not help here: test for the empty list before the call.`,
+
+  'protocol-property-ambiguous': `A property was read or assigned with a dot (\`x.tag\`), and the value conforms to two protocols that declare a property of that name.
+
+Write the name of the protocol, in parentheses after the dot: \`x.(A.tag)\` reads the \`tag\` of the protocol \`A\`, and \`x.(A.tag) = "a"\` assigns it.`,
+
+  'protocol-constraint-unsatisfied': `An argument of a generic function has a type that does not conform to the protocol that the function requires. With \`function smallest(a: T, b: T) -> T where T is Ordered\`, the call \`smallest(true, false)\` is refused when \`boolean\` does not conform to \`Ordered\`.
+
+Pass a value of a type that conforms, or make the type conform: \`type boolean is Ordered { … }\`.`,
+
+  'protocol-in-type-position': `The name of a protocol was used as a type, as in \`function f(x: Shape)\`. A protocol says what a type can do; it is not the type of a value.
+
+Name the type with a variable, and require the protocol of it: \`function f(x: T) -> number where T is Shape { area(x) }\`.`,
+
   'runtime-error': `Runtime problems in Epsil are VALUES, not exceptions: a failing subexpression evaluates to an Error value, which propagates outward through the enclosing expressions. Nothing is thrown, and the rest of the program keeps running.
 
-The diagnostic underlines the innermost location that the source can show. Its data holds the propagation path, innermost first ("in Characters argument 1, in Map argument 2"): where the error was born, then the calls it traveled through. The text does not show the path.
+The diagnostic underlines the innermost location that the source can show. Its data holds the propagation path, innermost first ("in Characters argument 1, in Map argument 2"): where the error was born, then the calls it traveled through. The text does not show the path. When the type of a variable refuses the value of an assignment in a function body, the diagnostic underlines the assignment, and a note shows the code that ran it.
 
 Only the last statement's value is a program's result, so an error produced by an EARLIER statement would vanish silently; that is why it is reported as a diagnostic. The final statement's error simply is the program's value.
 
@@ -575,5 +692,10 @@ To ask about a SPECIFIC use of a generic, compare the instantiated ground type i
  * codes are typed by hand from a rendered diagnostic.
  */
 export function explainErrorCode(code: string): string | undefined {
-  return ERROR_EXPLANATIONS[code.toLowerCase()];
+  const key = code.toLowerCase();
+  // Any word can be looked up, also a member of a plain object
+  // (`constructor`), which is not a code.
+  return Object.hasOwn(ERROR_EXPLANATIONS, key)
+    ? ERROR_EXPLANATIONS[key]
+    : undefined;
 }

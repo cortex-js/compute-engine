@@ -81,15 +81,21 @@ describe('CE-3946 a rational function with a parameter at infinity', () => {
     expect(atPosInf('x/(\\sin(\\pi k)x^2+1)')).toBe('+oo');
   });
 
-  // Each coefficient of `x^2` is 0 for all values of its parameters, or for
-  // each value on an interval or in the declared type.
+  // `e^(a+b)` and `e^a·e^b` are combined, so each coefficient is proved 0.
   test.each([
-    'c(\\sin(a)^2+\\cos(a)^2-1)',
     '(e^{a+b}-e^a e^b)',
     '|e^{a+b}-e^a e^b|',
     '\\sqrt{e^{a+b}-e^a e^b}',
     '\\frac{e^{a+b}-e^a e^b}{c}',
     '\\sin(e^{a+b}-e^a e^b)',
+  ])('the coefficient %s of x^2 is 0 and is dropped', (coefficient) => {
+    expect(atPosInf(`x/(${coefficient} x^2+1)`)).toBe('+oo');
+  });
+
+  // Each coefficient of `x^2` is 0 for all values of its parameters, or for
+  // each value on an interval or in the declared type.
+  test.each([
+    'c(\\sin(a)^2+\\cos(a)^2-1)',
     '(a\\ln 6-a\\ln 3-a\\ln 2)',
     '\\lfloor a\\rfloor',
     '(\\sqrt{a^2}+a)',

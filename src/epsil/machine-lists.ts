@@ -123,6 +123,20 @@ export function list(value: unknown): value is unknown[] {
   );
 }
 
+/** Lift scalar kernels through equally shaped lists, repeating scalars. */
+export function broadcast<T extends unknown[]>(
+  scalar: (...args: T) => unknown
+) {
+  function apply(...args: unknown[]): unknown {
+    const xs = args.find(list);
+    if (!xs) return scalar(...(args as T));
+    if (args.some((x) => list(x) && x.length !== xs.length))
+      throw new RangeError('Incompatible dimensions.');
+    return xs.map((_, i) => apply(...args.map((x) => (list(x) ? x[i] : x))));
+  }
+  return apply;
+}
+
 /** Lift one axis at a time. The operation decides whether a pair of
  * collections has a whole-value meaning before descending another axis. */
 export function thread(
@@ -391,6 +405,7 @@ function collections(elements: (value: unknown) => unknown[]) {
       return null;
     },
     ListFrom: (xs: Sequence) => elements(xs).slice(),
+    IsEmpty: (xs: Sequence) => elements(xs).length === 0,
     Length: (xs: Sequence) => elements(xs).length,
     First(xs: Sequence, fallback?: unknown) {
       const items = elements(xs);
@@ -442,6 +457,14 @@ function collections(elements: (value: unknown) => unknown[]) {
     },
     MaxBy: (xs: Sequence, key: Callback) => extremeBy(xs, key, false, true),
     Second: (xs: Sequence) => elements(xs)[1],
+    Insert(xs: Sequence, index: number, x: unknown) {
+      const items = elements(xs).slice();
+      const offset = index < 0 ? items.length + 1 + index : index - 1;
+      if (!Number.isInteger(offset) || offset < 0 || offset > items.length)
+        throw new RangeError('Invalid insertion index.');
+      items.splice(offset, 0, x);
+      return rebuild(xs, items);
+    },
     Append: (xs: Sequence, x: unknown) => rebuild(xs, [...elements(xs), x]),
     FlatMap: (xs: Sequence, fn: Callback) => elements(xs).flatMap((x) => fn(x)),
     Tabulate(fn: Callback, m: number, n?: number) {

@@ -1,4 +1,4 @@
-import type { Scope } from '../global-types.js';
+import type { BoxedDefinition, Scope } from '../global-types.js';
 
 // Runtime activations have private bindings but denote their template's
 // lexical level. Both synchronous and asynchronous children need this link
@@ -367,6 +367,59 @@ export function scopeWithoutBindings(
   if (values !== undefined)
     registerScopeActivation(result, scopeTemplates.get(scope), values, true);
   return result;
+}
+
+/**
+ * The scope that the boxing made for the activation `from` (the template of
+ * an activation, the body scope of a call frame, or `from` itself), or
+ * `undefined` when a name can resolve otherwise from it than from `from`:
+ * the parents of both must correspond level by level, with the same
+ * bindings, until they reach the same scope. They do not when an evaluation
+ * declared a name in an activation, or when the node is evaluated in another
+ * place than the one it was written in (a held argument).
+ *
+ * An expression boxed in the result reads the value of each local in the
+ * activation of the evaluation in progress, so it can serve every activation
+ * that has this static scope.
+ */
+export function staticScopeOf(from: Scope): Scope | undefined {
+  const result = staticHalfOf(from) ?? from;
+  let s: Scope | null | undefined = from;
+  let t: Scope | null | undefined = result;
+  while (s !== t) {
+    if (s == null || t == null || staticHalfOf(s) !== t) return undefined;
+    if (s.bindings !== t.bindings) {
+      if (s.bindings.size !== t.bindings.size) return undefined;
+      for (const [name, binding] of s.bindings)
+        if (!isSameBinding(t.bindings.get(name), binding)) return undefined;
+    }
+    s = s.parent;
+    t = t.parent;
+  }
+  return result;
+}
+
+/** True when the bindings `a` and `b` hold the same definition. The call
+ * frame of a function literal wraps the definition of a parameter in a
+ * binding of its own. */
+function isSameBinding(
+  a: BoxedDefinition | undefined,
+  b: BoxedDefinition
+): boolean {
+  return (
+    a === b ||
+    (a !== undefined &&
+      'value' in a &&
+      'value' in b &&
+      a.value !== undefined &&
+      a.value === b.value)
+  );
+}
+
+/** The scope that `scope` is an activation of, or whose function literal
+ * the call frame `scope` applies; `undefined` for another scope. */
+function staticHalfOf(scope: Scope): Scope | undefined {
+  return scopeTemplates.get(scope) ?? frameBodies.get(scope);
 }
 
 /**

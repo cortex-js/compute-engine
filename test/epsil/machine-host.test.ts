@@ -286,7 +286,9 @@ total`;
       artifact(source, { limits: { iterations } });
     expect(make(20).code).toContain('H.charge(');
     expect(link(make(20))()).toMatchObject({ kind: 'completed', value: 240 });
-    expect(link(make(19))()).toMatchObject({
+    const quiet = make(19);
+    const exhausted = link(quiet)();
+    expect(exhausted).toMatchObject({
       kind: 'exhausted',
       limit: 'iterations',
     });
@@ -296,7 +298,8 @@ total`;
     });
     expect(observed.code).not.toContain('H.charge(');
     const write = jest.fn();
-    expect(link(observed, { write })().kind).toBe('exhausted');
+    expect(observed.sites).toEqual(quiet.sites);
+    expect(link(observed, { write })()).toEqual(exhausted);
     expect(write).toHaveBeenCalledTimes(21);
   });
 

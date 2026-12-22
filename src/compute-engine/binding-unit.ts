@@ -142,7 +142,7 @@ export class UnitEnvironment {
     return this._program;
   }
 
-  /** The lexical scope when the operation started (see `_startScope`). */
+  /** The scope that the operation started in (see `_startScope`). */
   get startScope(): object | undefined {
     return this._startScope;
   }
@@ -231,6 +231,15 @@ export class UnitEnvironment {
    *   not a home scope;
    * - else `scope`.
    *
+   * In a call of a function of an Epsil module, the chain of the module and
+   * the chain of the program meet only above the scope of the program. The
+   * scope where they meet is the home of no name of the module, so the home
+   * is the scope of the host (`noteHostScope()`) below it: the module. When
+   * the function is defined in a child of the scope where the operation
+   * started, the chains meet in that scope, and it is the home: a function
+   * `e ↦ D(e, x)` then gives the derivative of an argument in the `x` of the
+   * caller.
+   *
    * So the `x` that the evaluation of `D(D(f(x, y), x), y)` makes inside the
    * scope of the outer `D` has the same home scope as the `x` that
    * `D(D(f(x, y), y), x)` makes, and the two results are the same
@@ -238,19 +247,25 @@ export class UnitEnvironment {
    */
   homeScopeOf<S extends object>(name: string, scope: S): S {
     let existing: object | undefined = undefined;
+    let host: object | undefined = undefined;
     for (
       let s: object | null | undefined = scope;
       s;
       s = (s as { parent?: object | null }).parent
     ) {
       if (this._holdsHome(name, s)) return s as S;
-      if (existing === undefined && this._existedAtStart(s)) existing = s;
+      if (existing !== undefined) continue;
+      if (this._existedAtStart(s))
+        existing = s === this._startScope ? s : (host ?? s);
+      else if (host === undefined && HOST_SCOPES.has(s)) host = s;
     }
     return (existing ?? scope) as S;
   }
 
-  /** The lexical scope when the operation started, or `undefined` (an
-   * environment that is not that of an operation). */
+  /** The lexical scope when the operation started, or, for an operation
+   * inside an Epsil program, when the program started
+   * (`EngineBoxingState.operationStartScope()`). `undefined` for an
+   * environment that is not that of an operation. */
   private _startScope: object | undefined = undefined;
 
   /** True when `scope` is the scope where the operation started, or one of
@@ -1143,6 +1158,28 @@ export function sameUnitEnvironmentStamp(
   if (a.size !== b.size) return false;
   for (const [env, counter] of a) if (b.get(env) !== counter) return false;
   return true;
+}
+
+/**
+ * The scopes of the host: those made by `ce.createScope()` (the scope of an
+ * Epsil module is one), or by `ce.pushScope()` with no argument outside an
+ * operation and a boxing. The scope of a binder, of a block and of a function
+ * call is not in this set, nor is a plain object given to `ce.pushScope()`:
+ * library code gives such objects too. The set also holds the temporary
+ * scopes that library code makes in these two ways, to compute a type
+ * (`compilation/ir/lower.ts`) or to parse a name (`normalizeIdentifier()`):
+ * no value boxed in them is kept.
+ */
+const HOST_SCOPES = new WeakSet<object>();
+
+/**
+ * Record that a host made `scope`. The body of a function defined in it runs
+ * in it also when the call is made elsewhere, and a free name that the call
+ * makes has its home there, as the free names of the body do
+ * (`UnitEnvironment.homeScopeOf()`).
+ */
+export function noteHostScope(scope: object): void {
+  HOST_SCOPES.add(scope);
 }
 
 /**

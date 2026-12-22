@@ -49,6 +49,19 @@ describe('RuntimeError — the boxed application', () => {
     expect(v.operator).toBe('RuntimeError');
   });
 
+  test('the code of an ErrorCode is evaluated each time (CE-3910)', () => {
+    const e = ce.box(['RuntimeError', ['ErrorCode', 'code', 1]]);
+    // A code with no value stays a name.
+    expect(e.evaluate().json).toEqual(['Error', ['ErrorCode', 'code', 1]]);
+    ce.assign('code', ce.string('first'));
+    expect(e.evaluate().json).toEqual(['Error', ['ErrorCode', "'first'", 1]]);
+    ce.assign('code', ce.string('second'));
+    expect(e.evaluate().json).toEqual(['Error', ['ErrorCode', "'second'", 1]]);
+    // The operands of a written `Error` stay as written.
+    const written = ['Error', ['ErrorCode', 'code', 1]];
+    expect(ce.box(written).evaluate().json).toEqual(written);
+  });
+
   test('a failing arm does not reach the result type of a literal', () => {
     const g = ce.box([
       'Function',

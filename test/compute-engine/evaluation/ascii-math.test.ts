@@ -512,6 +512,15 @@ describe('POWER BASE', () => {
       '(!p)^2'
     );
   });
+  it('writes a quantity whose magnitude ends with a divisor as a call', () => {
+    expect(check(['Quantity', ['Rational', 1, 2], 'm'])).toBe(
+      'quantity(1/2, m)'
+    );
+    expect(
+      ce.box(['Quantity', ['Divide', 5, -2], 'm'], { form: 'raw' }).toString()
+    ).toBe('quantity(5 / -2, m)');
+    expect(check(['Quantity', 3, ['Divide', 'm', 's']])).toBe('3 m/s');
+  });
   it('keeps a name, a call and a bracketed group bare', () => {
     expect(check(['Power', ['Negate', 'x'], 3])).toBe('(-x)^3');
     expect(check(['Power', ['Sqrt', 'x'], 'y'])).toBe('sqrt(x)^y');

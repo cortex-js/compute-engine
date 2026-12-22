@@ -450,13 +450,71 @@ export function reduceClosedFormCall(
   expr: Expression,
   binderNames: ReadonlySet<string> = EMPTY_NAME_SET
 ): Expression | undefined {
-  if (!isClosedFormCandidate(expr)) return undefined;
+  return isClosedFormCandidate(expr)
+    ? closedFormValue(expr, binderNames)
+    : undefined;
+}
+
+/** The value of the call `expr` as `reduceClosedFormCall()` describes it. */
+function closedFormValue(
+  expr: Expression,
+  binderNames: ReadonlySet<string>
+): Expression | undefined {
   if (capturedUnder(expr, binderNames)) return undefined;
   const value = expr.evaluate();
   if (value.operator === expr.operator) return undefined;
   return value.type.matches('number') || isScalarArithmetic(value)
     ? value
     : undefined;
+}
+
+const ORTHOGONAL_POLYNOMIALS = new Set([
+  'ChebyshevT',
+  'ChebyshevU',
+  'HermiteH',
+  'LegendreP',
+  'LaguerreL',
+]);
+
+/** Whether `expr` is a call of a library orthogonal polynomial
+ * (`HermiteH(n, x)`, `LaguerreL(n, a, x)`), of any degree. */
+export function isOrthogonalPolynomialCall(
+  expr: Expression
+): expr is Expression & FunctionInterface {
+  return (
+    ORTHOGONAL_POLYNOMIALS.has(expr.operator) &&
+    isFunction(expr) &&
+    (expr.nops === 2 || expr.nops === 3) &&
+    isLibraryOperator(expr)
+  );
+}
+
+/** The largest degree of an orthogonal polynomial that `Solve` and `NSolve`
+ * read as its polynomial. The numeric roots are computed from the
+ * coefficients, and lose digits as the degree grows: for `ChebyshevT(n, x)`,
+ * the largest error is about 4e-12 at n = 20 and 1e-8 at n = 30. */
+const MAX_SOLVED_ORTHOGONAL_DEGREE = 20;
+
+/**
+ * The polynomial of `expr` when it is a call of an orthogonal polynomial of
+ * a literal degree (`HermiteH(2, x)` is `4x² − 2`); `undefined` otherwise,
+ * and when the evaluation keeps the call (`HermiteH(-1, x)`). The conditions
+ * on the operands and on the value are those of `reduceClosedFormCall()`.
+ *
+ * These operators are not members of `CLOSED_FORM_HEADS`, because `D` and
+ * `Integrate` have rules that read the call itself, and expand it only when
+ * no such rule applies (`symbolic/orthogonal-expansion.ts`). A degree above
+ * `maxDegree` in magnitude gives `undefined`.
+ */
+function reduceOrthogonalPolynomialCall(
+  expr: Expression,
+  binderNames: ReadonlySet<string>,
+  maxDegree = Infinity
+): Expression | undefined {
+  if (!isOrthogonalPolynomialCall(expr) || !isNumber(expr.op1))
+    return undefined;
+  if (Math.abs(expr.op1.re) > maxDegree) return undefined;
+  return expr.isPure ? closedFormValue(expr, binderNames) : undefined;
 }
 
 /** The operators of `isScalarArithmetic()`. */
@@ -804,14 +862,14 @@ export function isTransformerCall(expr: Expression): boolean {
  * algorithm sees the transformed expression rather than the transformer
  * call. Any other expression is returned unchanged.
  *
- * With `derivatives`, a call of the library `D` is reduced too
- * (`reduceSolveEquation()`).
+ * With `forSolve`, a call of the library `D` and an orthogonal polynomial of a
+ * literal degree are reduced too (`reduceSolveEquation()`).
  */
 export function reduceTransformerHead(
   expr: Expression,
   variables?: Iterable<string>,
   onHostError?: () => void,
-  derivatives = false
+  forSolve = false
 ): Expression {
   const budget: InlineBudget = {
     n: MAX_LAMBDA_INLINE,
@@ -823,7 +881,7 @@ export function reduceTransformerHead(
     ),
     EMPTY_NAME_SET,
     onHostError,
-    derivatives
+    forSolve
   );
 }
 
@@ -837,7 +895,8 @@ export function reduceTransformerHead(
  * while the same equation with the derivative computed first gave
  * `[0, 9/4]`. `D` is not a member of `TRANSFORMER_HEADS`: the other
  * structural algorithms (`D`, `Integrate`, `Limit`) have rules of their own
- * for it.
+ * for it. An orthogonal polynomial of a literal degree is reduced to its
+ * polynomial for the same reason (`reduceOrthogonalPolynomialCall()`).
  */
 export function reduceSolveEquation(
   expr: Expression,
@@ -912,17 +971,25 @@ function reduceTransformerHeads(
   expr: Expression,
   binderNames: ReadonlySet<string>,
   onHostError?: () => void,
-  derivatives = false
+  forSolve = false
 ): Expression {
   if (expr.operator === 'Declare') return expr;
   if (
     TRANSFORMER_HEADS.has(expr.operator) ||
-    (derivatives && expr.operator === 'D' && isLibraryOperator(expr))
+    (forSolve && expr.operator === 'D' && isLibraryOperator(expr))
   ) {
     const value = expr.evaluate();
     return capturedUnder(value, binderNames) ? expr : value;
   }
-  const closedForm = reduceClosedFormCall(expr, binderNames);
+  const closedForm =
+    reduceClosedFormCall(expr, binderNames) ??
+    (forSolve
+      ? reduceOrthogonalPolynomialCall(
+          expr,
+          binderNames,
+          MAX_SOLVED_ORTHOGONAL_DEGREE
+        )
+      : undefined);
   if (closedForm !== undefined)
     return capturedUnder(closedForm, binderNames) ? expr : closedForm;
   const hostValue = hostCallValueUnder(expr, binderNames, onHostError);
@@ -933,7 +1000,7 @@ function reduceTransformerHeads(
   const scope = expr.localScope;
   const reduce = () =>
     mapOperandsUnderBinders(expr, binderNames, (op, names) =>
-      reduceTransformerHeads(op, names, onHostError, derivatives)
+      reduceTransformerHeads(op, names, onHostError, forSolve)
     );
   const reduced =
     scope === undefined ? reduce() : expr.engine._inScope(scope, reduce);
@@ -2359,6 +2426,10 @@ const TRANSFORMER_OPERAND_HEADS = new Set([...TRANSFORMER_HEADS, 'ReplaceAll']);
  * whose handler gives `3x² − 2x − 4`, `Expand(x·Out(2))` expands
  * `x·(3x² − 2x − 4)`.
  *
+ * An orthogonal polynomial of a literal degree is replaced by its polynomial
+ * (`reduceOrthogonalPolynomialCall()`): `Expand(x·HermiteH(2, x))` expands
+ * `x·(4x² − 2)`.
+ *
  * The names of `protect` keep no value while the producers and the host calls
  * are evaluated (`withValueShield()`): with `x := 5`,
  * `Factor(Expand((x + 1)^2), x)` is `(x + 1)^2`, not `36`.
@@ -2507,7 +2578,8 @@ export function resolveToList(expr: Expression): Expression {
 
 /**
  * Evaluate each producer head of `expr` (`TRANSFORMER_OPERAND_HEADS`), each
- * closed-form call (`reduceClosedFormCall()`) and each host call
+ * closed-form call (`reduceClosedFormCall()`), each orthogonal polynomial of
+ * a literal degree (`reduceOrthogonalPolynomialCall()`) and each host call
  * (`reduceHostCall()`). The symbols of the value of a host call are resolved
  * as those of the operand are (`resolveBoundSymbols()`), except the names of
  * `protect`: with `x := 5`, `Expand(x·Out(2))` reads the `x` of the value
@@ -2529,7 +2601,9 @@ function reduceProducerHeads(
     const value = expr.evaluate();
     return capturedUnder(value, binderNames) ? expr : value;
   }
-  const closedForm = reduceClosedFormCall(expr, binderNames);
+  const closedForm =
+    reduceClosedFormCall(expr, binderNames) ??
+    reduceOrthogonalPolynomialCall(expr, binderNames);
   if (closedForm !== undefined)
     return capturedUnder(closedForm, binderNames) ? expr : closedForm;
   const hostValue = hostCallValueUnder(expr, binderNames);

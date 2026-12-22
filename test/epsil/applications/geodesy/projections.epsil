@@ -136,8 +136,6 @@ export function tileOf(
 // Transverse Mercator and UTM
 // ---------------------------------------------------------------------------
 
-// workaround (CE-3716): no trailing comma after the last field of a record
-// type written on several lines; the parser refuses it.
 export type TransverseMercator = record{
   el: Ellipsoid,
   lon0: real,

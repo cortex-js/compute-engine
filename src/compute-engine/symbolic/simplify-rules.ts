@@ -45,10 +45,13 @@ import {
 import { simplifyInfinity } from './simplify-infinity.js';
 import { simplifyLog } from './simplify-log.js';
 import { simplifyPower, canCombineSameBase } from './simplify-power.js';
+import { sameBasePowers } from '../boxed-expression/same-base-powers.js';
 import { negatedArgument, oddEvenStep, simplifyTrig } from './simplify-trig.js';
 import { simplifyHyperbolic } from './simplify-hyperbolic.js';
+import { simplifyTrigSum } from './simplify-trig-sum.js';
 import { simplifyOperandFacts } from './simplify-operand-facts.js';
 import { simplifyErfcSum } from './simplify-error-function.js';
+import { simplifyZeroRationalSum } from './simplify-rational-sum.js';
 import {
   ODD_SPECIAL_FUNCTIONS,
   simplifyOddEvenSum,
@@ -550,6 +553,12 @@ export const SIMPLIFY_RULES: Rule[] = [
     return { value: result, because: 'put quotients over one denominator' };
   },
 
+  // A sum of quotients whose numerator over one denominator is the zero
+  // polynomial -> 0. The rule above computes a GCD, so it takes only small
+  // sums; this one takes a larger sum, a sum with one quotient
+  // (`(2m/r − 1)/(1 − 2m/r) + 1`) and a sum that holds functions.
+  simplifyZeroRationalSum,
+
   // Try to expand the expression:
   // x*(y+z) -> x*y + x*z
   (x) => {
@@ -590,6 +599,12 @@ export const SIMPLIFY_RULES: Rule[] = [
       };
     }
 
+    // Skip a quotient of powers of one base with a symbolic exponent, so that
+    // `simplifyPower` combines them: `(n+1)·r^n/r^2` is `(n+1)·r^(n-2)`. The
+    // expansion gives a sum of quotients, which costs more.
+    if (isFunction(x, 'Divide') && sameBasePowers(x).length > 0)
+      return undefined;
+
     // Skip a negated sum, e.g. -(x+1). The `negation` rule below produces the
     // identical result and tags it `purpose: 'transform'`, which is what
     // carries it past the cost gate — distributing a negation always scores
@@ -627,7 +642,9 @@ export const SIMPLIFY_RULES: Rule[] = [
         if (count > 1) return undefined;
       }
     }
-    const value = expand(x);
+    // A power of a product or a quotient is not expanded here: `simplifyPower`
+    // distributes it, `(xy)^2 -> x^2·y^2`.
+    const value = expand(x, false);
     return value ? { value, because: 'expand' } : undefined;
   },
 
@@ -1237,6 +1254,10 @@ export const SIMPLIFY_RULES: Rule[] = [
   // Hyperbolic trig simplifications
   simplifyHyperbolic,
 
+  // A sum of circular or hyperbolic functions whose value does not depend on
+  // the angles, such as cos(2x) + 2sin(x)² -> 1
+  simplifyTrigSum,
+
   // An integer in a rounding function, a real in `Real`, `Imaginary` and
   // `Conjugate`, and a factor in `Divides`
   simplifyOperandFacts,
@@ -1600,10 +1621,9 @@ export const SIMPLIFY_RULES: Rule[] = [
         resultTerms.push(group.terms[0].term);
       } else {
         // Multiple terms with same base - combine exponents
-        // Use symbolic Add to preserve exact forms (e.g., 1 + sqrt(2))
-        // instead of .add() which evaluates numerically
-        const exponents = group.terms.map((t) => t.exp);
-        const summedExp = ce.function('Add', exponents);
+        // `add()` collects the like terms (`x + 2x`) and keeps the exact forms
+        // (`1 + √2`)
+        const summedExp = add(...group.terms.map((t) => t.exp));
 
         if (summedExp.isSame(0)) {
           resultTerms.push(ce.One);

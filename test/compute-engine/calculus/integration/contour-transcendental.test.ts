@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 import type { ContourInput } from '../../../../src/compute-engine';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 import { exactSign } from '../../../../src/compute-engine/symbolic/contour';
 
 const ce = new ComputeEngine();
@@ -209,4 +210,104 @@ describe('Exact trigonometric pole families', () => {
     });
     expect(report.status).toBe('unsupported');
   });
+});
+
+describe('Tangent, cotangent, secant and cosecant (CE-3774)', () => {
+  test('the integral of cot agrees with the residue at its pole', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      `[contourIntegrate(cot(z), z, circleContour(0, 1)),
+ residue(π * cot(π * z) / z^2, z, 0),
+ contourIntegrate(1 / sin(z), z, circleContour(0, 1))]`
+    );
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value?.toString()).toBe('[2i * pi,-1/3 * pi^2,2i * pi]');
+  });
+
+  // Each value is the residue sum times 2πi, checked by quadrature.
+  test.each([
+    ['\\tan(z)', '2', '-4i\\pi'],
+    ['\\sec(z)', '2', '0'],
+    ['\\csc(z)', '4', '-2i\\pi'],
+    ['\\cot(z)', '4', '6i\\pi'],
+    ['\\cot(2z+1)', '1', 'i\\pi'],
+    ['\\cot(z)^3', '1', '-2i\\pi'],
+    ['\\cot(z)-1/z', '1', '0'],
+    ['\\frac{1}{\\cot(z)}', '2', '-4i\\pi'],
+    ['\\frac{1}{z\\tan(z)^2}', '2', '-\\frac{4}{3}i\\pi'],
+    ['\\frac{\\csc(\\pi z)}{z^4}', '1/2', '\\frac{7}{180}i\\pi^4'],
+    ['\\frac{\\cot(1)}{z}', '1', '2i\\pi\\cot(1)'],
+  ])('%s on the circle of radius %s', (f, radius, expected) => {
+    const report = integrate(f, circle(radius));
+    expect(report.status).toBe('success');
+    const actual = report.value!.N();
+    const value = ce.parse(expected).N();
+    expect(actual.re).toBeCloseTo(value.re, 10);
+    expect(actual.im).toBeCloseTo(value.im, 10);
+  });
+
+  test('a pole of cot on the contour is reported', () => {
+    expect(integrate('\\cot(z)', circle('\\pi')).status).toBe(
+      'pole-on-contour'
+    );
+  });
+
+  test.each(['\\cot(1/z)', '\\frac{1}{1+\\cot(z)}', '\\coth(z)'])(
+    'an unsupported pole family gives no value: %s',
+    (f) => {
+      const report = integrate(f, circle('1'));
+      expect(report.status).toBe('unsupported');
+      expect(report.value).toBeUndefined();
+    }
+  );
+
+  test('degree mode does not use the radian poles of cot', () => {
+    const engine = new ComputeEngine();
+    engine.angularUnit = 'deg';
+    const report = engine.contourIntegrate(['Cot', 'z'], 'z', {
+      kind: 'circle',
+      center: 0,
+      radius: 1,
+    });
+    expect(report.status).toBe('unsupported');
+  });
+
+  test('a user function named Cot is not the cotangent', () => {
+    const engine = new ComputeEngine();
+    engine.declare('Cot', {
+      signature: '(number) -> number',
+      evaluate: (ops) => ops[0],
+    });
+    const report = engine.contourIntegrate(['Cot', 'z'], 'z', {
+      kind: 'circle',
+      center: 0,
+      radius: 1,
+    });
+    expect(report.status).toBe('unsupported');
+  });
+
+  // The poles and the residues are computed with library operators found by
+  // name, so the integral has no value when the host redefines one of them.
+  test.each(['Sin', 'Cos', 'Add', 'Multiply', 'Divide', 'Power'])(
+    'a user function named %s gives no wrong value',
+    (name) => {
+      const engine = new ComputeEngine();
+      const cot = engine.expr(['Cot', 'z']);
+      const constant = engine.expr(['Cot', 1]);
+      const cube = engine.expr(['Power', ['Cot', 'z'], 3]);
+      engine.declare(name, {
+        signature: '(number+) -> number',
+        evaluate: () => engine.One,
+      });
+      for (const f of [cot, cube, constant]) {
+        const report = engine.contourIntegrate(f, 'z', {
+          kind: 'circle',
+          center: 0,
+          radius: 1,
+        });
+        expect(report.status).toBe('unsupported');
+        expect(report.value).toBeUndefined();
+      }
+    }
+  );
 });

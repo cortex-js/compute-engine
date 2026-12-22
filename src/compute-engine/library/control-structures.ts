@@ -33,6 +33,7 @@ import {
   inLazyViewContext,
   isLazyCallbackView,
 } from '../boxed-expression/lazy-view-context.js';
+import { isLiteralUnitOperand } from '../boxed-expression/operand-evaluation.js';
 import {
   isBinderVariable,
   markCallableHome,
@@ -181,8 +182,12 @@ import {
   restParameterIndex,
   restParameterSignatureTail,
 } from '../boxed-expression/function-literal.js';
-import { isGenericTarget } from '../multi-clause.js';
-import { canonInstallSkipped } from '../clause-identity.js';
+import { isGenericTarget, multiClauseState } from '../multi-clause.js';
+import {
+  canonInstallSkipped,
+  clearCanonInstallSkipped,
+} from '../clause-identity.js';
+import { withSeparateCanonicalReads } from '../boxed-expression/transient-canonical.js';
 import {
   CancellationError,
   checkDeadline,
@@ -5794,6 +5799,102 @@ function checkProgramExports(
   return results;
 }
 
+/**
+ * The functions of a program that must be canonicalized a second time, when
+ * every function statement of `ops`, the statements of the program in the
+ * order they are canonicalized, is installed.
+ *
+ * A body that calls `g` is checked against the clauses of `g` installed so
+ * far. When one clause of `g` is before the function and another is after it,
+ * the check refuses, or gives the wrong result type to, a call that only the
+ * later clause accepts. (When every clause is after the function, the call is
+ * a forward reference, which is not checked against a part of the clauses.)
+ * A function that calls such a function, defined before it, was checked
+ * against the result type, or the missing definition, of the first read, so
+ * it is canonicalized again too. A function that an earlier program defined
+ * in this engine counts as a clause before every statement.
+ *
+ * `names` are the names of these functions, `statements` all their clauses, in
+ * order, by their index in `ops`, and `after` the index of the last function
+ * statement, or -1 when there is nothing to do. `forward` is true when the
+ * statement calls a function whose first definition in this program is after
+ * it: the second read checks that call against another definition than the
+ * first one, or for the first time. The statements are
+ * read by name, without scopes, so a parameter `g` can give a second read
+ * that is not needed.
+ *
+ * Must be called before any function statement is canonicalized.
+ */
+function callersBetweenClauses(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): {
+  names: Set<string>;
+  statements: { index: number; name: string; forward: boolean }[];
+  after: number;
+} {
+  const names = new Set<string>();
+  const none = { names, statements: [], after: -1 };
+  const definitions: { index: number; name: string; op: Expression }[] = [];
+  const firstHere = new Map<string, number>();
+  // As `firstHere`, with -1 for a function of an earlier program.
+  const first = new Map<string, number>();
+  const last = new Map<string, number>();
+  for (const [index, statement] of ops.entries()) {
+    const op = typedStatement(statement);
+    if (!isFunction(op) || !isFunctionDeclarationStatement(ce, op)) continue;
+    const name = sym(op.op1)!;
+    definitions.push({ index, name, op });
+    if (!firstHere.has(name)) {
+      firstHere.set(name, index);
+      first.set(name, isUserFunction(ce.lookupDefinition(name)) ? -1 : index);
+    }
+    last.set(name, index);
+  }
+  if ([...first].every(([name, index]) => index === last.get(name)))
+    return none;
+
+  for (const { index, name, op } of definitions) {
+    const split = [...first.keys()].filter(
+      (x) => x !== name && first.get(x)! < index && last.get(x)! > index
+    );
+    if (split.length > 0 && op.has(split)) names.add(name);
+  }
+  if (names.size === 0) return none;
+
+  for (let size = 0; size !== names.size;) {
+    size = names.size;
+    for (const { index, name, op } of definitions) {
+      if (names.has(name)) continue;
+      const earlier = [...names].filter((x) => first.get(x)! < index);
+      if (earlier.length > 0 && op.has(earlier)) names.add(name);
+    }
+  }
+  return {
+    names,
+    statements: definitions
+      .filter(({ name }) => names.has(name))
+      .map(({ index, name, op }) => {
+        const later = [...firstHere.keys()].filter(
+          (x) => x !== name && firstHere.get(x)! > index
+        );
+        return { index, name, forward: later.length > 0 && op.has(later) };
+      }),
+    after: definitions[definitions.length - 1].index,
+  };
+}
+
+/** Whether `def` is a function that a program or a host defined with a
+ * function literal: one clause, or several. */
+function isUserFunction(def: BoxedDefinition | undefined): boolean {
+  return (
+    def !== undefined &&
+    isOperatorDef(def) &&
+    (def.operator._lambdaLiteral !== undefined ||
+      multiClauseState(def) !== undefined)
+  );
+}
+
 function canonicalSequence(
   source: ReadonlyArray<Expression>,
   options: { engine: ComputeEngine; scope: Scope | undefined },
@@ -6573,7 +6674,7 @@ function canonicalSequence(
         for (const op of holds) reserveHoldDefinition(ce, typedStatement(op));
       for (const op of holds)
         holdDefinitions.set(op, canonicalizeStatement(op));
-      return ops.map((op) => {
+      const canonicalizeOne = (op: Expression): Expression => {
         const refusal = refused.get(op);
         if (refusal !== undefined && isFunction(refusal)) {
           const result = ce._fn(refusal.operator, refusal.ops, {
@@ -6657,7 +6758,50 @@ function canonicalSequence(
           : statement;
         completed?.set(op, result);
         return result;
-      });
+      };
+      const again = program
+        ? callersBetweenClauses(ce, ops)
+        : { names: new Set<string>(), statements: [], after: -1 };
+      const skippedBefore = new Set(
+        [...again.names].filter((name) =>
+          canonInstallSkipped(ce.lookupDefinition(name))
+        )
+      );
+      const results: Expression[] = [];
+      for (const [i, op] of ops.entries()) {
+        results.push(canonicalizeOne(op));
+        if (i !== again.after) continue;
+        // Every clause of the program is installed: canonicalize again each
+        // function whose body was checked against some of the clauses of a
+        // function that it calls. An install that the first read of a body
+        // made fail does not make the second one skip.
+        //
+        // A body that has no error, and that calls a function defined later,
+        // keeps its first read: the second one can refuse the call of that
+        // function, which has a value when it is a forward reference
+        // (`issues/CE-4132.md`).
+        const failed = new Set(
+          [...again.names].filter(
+            (name) =>
+              !skippedBefore.has(name) &&
+              canonInstallSkipped(ce.lookupDefinition(name))
+          )
+        );
+        for (const name of failed)
+          clearCanonInstallSkipped(ce.lookupDefinition(name));
+        const reads = again.statements.filter(
+          ({ index, name, forward }) =>
+            !forward || failed.has(name) || !results[index].isValid
+        );
+        // An interruption of a second read must not leave the first read of
+        // the next ones as the canonical form of their statements.
+        for (const { index } of reads) completed?.delete(ops[index]);
+        for (const { index } of reads)
+          results[index] = withSeparateCanonicalReads(() =>
+            canonicalizeOne(ops[index])
+          );
+      }
+      return results;
     });
   } finally {
     for (const withdraw of withdrawConformances) withdraw();
@@ -6882,7 +7026,9 @@ function literalNamesSignature(
  * is a read of the name, or an assignment to it, that runs when the
  * statement runs, in a statement before the declaration
  * (`do { a = k; let k = 2 }`). The value of a `Declare` reads the binding of
- * an enclosing scope (`let t = t * 2`), so it is not a use.
+ * an enclosing scope (`let t = t * 2`), so it is not a use. The name of a
+ * unit is not a use either (`isLiteralUnitOperand()`): `2 m` is two metres
+ * also in a block that declares `m`.
  *
  * A use in a function literal is not counted: it runs when the function is
  * called, which can be after the declaration. A use in a nested scope that
@@ -7020,6 +7166,8 @@ export function useBeforeDeclarationCheck(
         ? declaredBinders(e, 'post')
         : undefined);
     for (const [j, op] of e.ops.entries()) {
+      // The name of a unit (`m` in `2 m`) is not a read of the local.
+      if (isLiteralUnitOperand(e, j, op)) continue;
       let scope = inner;
       if (binders !== undefined) {
         const names = [...binders.visibleFrom.keys()].filter(

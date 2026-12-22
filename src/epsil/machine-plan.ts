@@ -1,3 +1,4 @@
+import { initializer, machineFacts } from './machine-facts.js';
 import { functionResult, isPointElementType } from '../common/type/utils.js';
 import { derivativeValueShape } from '../compute-engine/library/calculus.js';
 import { typeToString } from '../common/type/serialize.js';
@@ -5,9 +6,10 @@ import { applyTypeReference } from '../common/type/reference.js';
 import type { Type } from '../common/type/types.js';
 import { protocolEdges } from '../compute-engine/conformance-store.js';
 import { lookupRecord } from '../compute-engine/scoped-registry.js';
+import { planRationalTests } from './machine-rationals.js';
 import { planFormulas } from './machine-formulas.js';
-import { mathHeads, scalarArities } from './machine-math.js';
-import { tensors } from './machine-tensors.js';
+import { mathHeads } from './machine-math.js';
+import { planServices } from './machine-services.js';
 import type { Expression } from '../compute-engine.js';
 import {
   isDictionary,
@@ -18,6 +20,7 @@ import {
 import { isMatrixTyped } from '../compute-engine/boxed-expression/arithmetic-power.js';
 import { isCollectionShaped } from '../compute-engine/collection-utils.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
+import { isLiteralParamName } from '../math-json/symbols.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
   machineValue,
@@ -52,89 +55,6 @@ function predicate(type: string, site: Node) {
   return { name, negate: type.startsWith('!') };
 }
 
-// Epsil accepts overloads that the standalone runtime cannot implement.
-// Describe the target here, including defaults and variadic families.
-const signatures = new Map<string, readonly [number, number]>();
-function accepts(min: number, max: number, names: string) {
-  for (const name of names.trim().split(/\s+/))
-    signatures.set(name, [min, max]);
-}
-accepts(
-  1,
-  1,
-  `ListFrom Length Rest Most Reverse Utf8 UnicodeScalars Characters
-  ToUpperCase ToLowerCase Tally IdentityMatrix Eigenvalues GraphemeClusters
-  BitCount BitLength NthPrime ChiSquareDistribution _ScalarIndex DictionaryFrom
-  Keys Values AssertPresent RuntimeError IsError Timing QuantityMagnitude
-  Shape Trace Det Determinant Inverse ConjugateTranspose Re Simplify Conjugate Real Sinc Zeros N IsTrue IsMissing Not Counts SetFrom
-  PowerSet BellNumber Subfactorial Boole IsSatisfiable IsTautology TruthTable
-  Tail PrimeImplicants PrimeImplicates MinimalDNF MinimalCNF ToCNF ToDNF Sum
-  Product Transpose Norm PopulationVariance ArgMax RandomShuffle`
-);
-accepts(
-  2,
-  2,
-  `ND Swap Take Drop DeleteAt Repeat IndexWhere Find MinBy
-  DropWhile StartsWith StringCompare IsMatch StringMatch StringMatchAll
-  StringRepeat DecimalString RowReduce Kernel BitShiftLeft BitShiftRight
-  BitGet ModularInverse NotElement BinCounts CDF GroupBy CountIf Contains
-  ContainsSequence UnitConvert Element BesselI Equal NotEqual Less Greater
-  LessEqual GreaterEqual IndexOf Intersection SetMinus Complement
-  SymmetricDifference SubsetEqual Subset Combinations KroneckerDelta Implies
-  Equivalent MatrixMultiply Dot Cross LinearSolve RandomChoice`
-);
-accepts(
-  1,
-  1,
-  'CaseFold CharacterFrom Dedup Differences InterquartileRange Kurtosis Median Quartiles Second Skewness'
-);
-accepts(
-  2,
-  2,
-  'Append Chunk ChunkBy EndsWith FlatMap Histogram MaxBy TakeWhile'
-);
-accepts(1, 2, 'TrimStart TrimEnd Correlation');
-accepts(2, 3, 'SlidingWindow Tabulate');
-accepts(3, 3, '_IndexSpan Fold BitRotateLeft BitRotateRight');
-accepts(0, 1, 'Random');
-accepts(
-  1,
-  2,
-  `Filter ArrayFrom First Last Ordering All Any ArgMin RotateLeft Sort
-  StringSplit Trim NumberFrom Unique MatrixRank Permutations Flatten DigitsFrom
-  StringJoin RegExp StringFrom ZeroMatrix FromDigits Count`
-);
-accepts(1, 3, 'IntegerString IntegerDigits Range');
-accepts(2, 3, 'Slice Partition PadStart PadEnd Reduce Scan');
-accepts(3, 4, 'StringReplace');
-accepts(0, Infinity, 'Tuple Join String Set Union Xor Nand Nor Max Min');
-accepts(
-  1,
-  Infinity,
-  'By Map Zip BitXor BitOr BitAnd Mean CartesianProduct ErrorCode Symbol'
-);
-accepts(2, Infinity, 'At');
-accepts(3, Infinity, 'ReplaceAt');
-
-function verifySignature(node: Node, name: string, arity: number | 'dynamic') {
-  if (mathHeads.has(name)) {
-    if (arity !== 'dynamic' && scalarArities(name).includes(arity)) return;
-  } else {
-    const bounds = signatures.get(name);
-    if (
-      bounds &&
-      (arity === 'dynamic'
-        ? bounds[0] === 0 && bounds[1] === Infinity
-        : arity >= bounds[0] && arity <= bounds[1])
-    )
-      return;
-  }
-  throw new UnsupportedProgram(
-    node,
-    'Unsupported machine signature for ' + name + '.'
-  );
-}
-
 export const relations = new Map([
   ['Less', '<'],
   ['LessEqual', '<='],
@@ -146,6 +66,8 @@ export const relations = new Map([
 
 type Sites = {
   stableReads: Set<Node>;
+  constantReads: Set<Node>;
+  libraryDivide: boolean;
   pipeRoutes: Map<Node, string>;
   projections: Set<Node>;
   frameReads: Set<Node>;
@@ -156,6 +78,52 @@ type Sites = {
   origins: Map<readonly number[], Node>;
 };
 
+function origin(x: Expression, sites: Sites) {
+  return x.sourceOffsets && sites.origins.get(x.sourceOffsets);
+}
+
+// Boxing interns constants and can put a sign on a subtrahend without
+// preserving its origin. Never infer an origin for a call by its name.
+function signedConstant(x: Expression): boolean {
+  if (isFunction(x, 'Negate') && isLibraryOperator(x)) x = x.op1;
+  return isSymbol(x, 'Pi') || isSymbol(x, 'ExponentialE');
+}
+
+// Purity alone does not make a read stable across a call. Restrict the
+// proof to scalar arithmetic on immutable occurrences. Collection access
+// can observe mutation even when the binding itself cannot change.
+function stableSource(n: Node, sites: Sites): boolean {
+  if (machineValue(n) !== null || sites.stableReads.has(n)) return true;
+  return (
+    ['Add', 'Subtract', 'Multiply', 'Negate', 'Power'].includes(operator(n)) &&
+    operands(n).every((arg) => stableSource(arg, sites))
+  );
+}
+
+function stableArithmetic(x: Expression, sites: Sites): boolean {
+  if (isNumber(x)) return true;
+  if (isSymbol(x)) {
+    const source = origin(x, sites);
+    return (
+      !!source && sites.stableReads.has(source) && x.type.matches('number')
+    );
+  }
+  return (
+    isFunction(x) &&
+    ['Add', 'Multiply', 'Negate', 'Power'].includes(x.operator) &&
+    isLibraryOperator(x) &&
+    x.isPure &&
+    x.type.matches('number') &&
+    x.ops.every((arg) => stableArithmetic(arg, sites))
+  );
+}
+
+// Check both representations. A rewrite may have lost a source read,
+// and an apparently scalar source operation may actually broadcast.
+function stableOperand(n: Node, x: Expression, sites: Sites) {
+  return stableSource(n, sites) && stableArithmetic(x, sites);
+}
+
 // Inspect types before erasure. A scalar short circuit would lose the
 // shape of an operand that it skips, and can skip effects of a vector If.
 function checkOperation(node: Expression, statement: Node, sites: Sites): void {
@@ -165,7 +133,7 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
   }
   if (!isFunction(node)) return;
   if (node.isCanonical) {
-    const raw = node.sourceOffsets && sites.origins.get(node.sourceOffsets);
+    const raw = origin(node, sites);
     if (raw && operator(raw) === node.operator) sites.checked.set(raw, node);
     if (
       node.operator === 'Pipe' &&
@@ -212,20 +180,20 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
       if (!node.isPure && !raw) {
         // Canonicalization can synthesize a product inside a quotient.
         // Its order is immaterial only when at most one operand remains
-        // after excluding constants and immutable lexical reads.
+        // after excluding constants and stable scalar computations.
         const evaluations = node.ops.filter((x) => {
           if (isNumber(x)) return false;
-          const source = x.sourceOffsets && sites.origins.get(x.sourceOffsets);
-          return !source || !isSymbol(x) || !sites.stableReads.has(source);
+          const source = origin(x, sites);
+          if (!source) return true;
+          if (isSymbol(x)) return !sites.stableReads.has(source);
+          return !stableOperand(source, x, sites);
         });
         if (evaluations.length > 1)
           throw new UnsupportedProgram(statement, 'Missing operand origins.');
       }
       if (!node.isPure && raw) {
         const args = operands(raw);
-        const ordered = node.ops.map(
-          (x) => x.sourceOffsets && sites.origins.get(x.sourceOffsets)
-        );
+        const ordered = node.ops.map((x) => origin(x, sites));
         if (
           args.length === 2 &&
           ordered.length === 2 &&
@@ -236,6 +204,22 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
         } else {
           const leaves: Node[] = [];
           function flatten(n: Node) {
+            // A literal denominator may be absorbed into the product's
+            // coefficient. Keep the numerator's original occurrence.
+            if (sites.libraryDivide && operator(n) === 'Divide') {
+              const [numerator, denominator, ...rest] = operands(n);
+              const d = machineValue(denominator);
+              if (!rest.length && d !== null && Number.isFinite(d) && d !== 0) {
+                if (machineValue(numerator) !== null) return;
+                if (
+                  node.operator === 'Multiply' &&
+                  ordered.includes(numerator)
+                ) {
+                  leaves.push(numerator);
+                  return;
+                }
+              }
+            }
             if (
               operator(n) === node.operator ||
               (node.operator === 'Add' && operator(n) === 'Subtract')
@@ -246,12 +230,17 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
           args.forEach(flatten);
           // A literal may lose its origin during boxing. Never drop an
           // unknown computation from either side of the correspondence.
-          const original = leaves.filter((n) => operator(n) || symbol(n));
-          const checked = ordered.filter(
-            (n, i) =>
-              !isNumber(node.ops[i]) &&
-              (n === undefined || operator(n) || symbol(n))
+          const original = leaves.filter(
+            (n) => !sites.constantReads.has(n) && (operator(n) || symbol(n))
           );
+          const stable = new Set<Node>();
+          const checked = ordered.filter((n, i) => {
+            const x = node.ops[i];
+            if (isNumber(x)) return false;
+            if (!n || sites.constantReads.has(n)) return !signedConstant(x);
+            if (operator(n) && stableOperand(n, x, sites)) stable.add(n);
+            return operator(n) || symbol(n);
+          });
           // An indirect call cannot rebind a local it does not capture.
           // Move such reads only across expressions without inline writes.
           function noWrites(n: Node): boolean {
@@ -264,7 +253,11 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
           const movable = noWrites(raw);
           const retain = (n: Node | undefined) =>
             !n ||
-            !(sites.stableReads.has(n) || (movable && sites.frameReads.has(n)));
+            !(
+              stable.has(n) ||
+              sites.stableReads.has(n) ||
+              (movable && sites.frameReads.has(n))
+            );
           const sequence = checked.filter(retain);
           const before = original.filter(retain);
           if (
@@ -466,6 +459,10 @@ export function verifyMachinePlan(
   }
   const sites: Sites = {
     stableReads: new Set(),
+    constantReads: new Set(),
+    libraryDivide: !resolution.bindings.some(
+      (b) => b.name === 'Divide' && b.kind !== 'library'
+    ),
     pipeRoutes: new Map(),
     projections: new Set(),
     frameReads: new Set(),
@@ -491,19 +488,6 @@ export function verifyMachinePlan(
   const parents = new Map<Node, Node>();
   const references = new Map<Node, number>();
   const captures = new Map<Node, Set<number>>();
-  const required = new Set<string>();
-  const tensorOps = new Set<string>();
-  const services = new Map<string, { index: number; first: Node }>();
-  const calls = new Map<
-    Node,
-    {
-      name: string;
-      signature:
-        NonNullable<Expression['operatorDefinition']>['signature'] | undefined;
-      arity: number | 'dynamic';
-      failure: 'value-or-throw' | 'throw';
-    }
-  >();
   const logs: [number, number][] = [];
   const logSites = new Map<Node, number>();
   const uses: [Node, number][] = [];
@@ -535,9 +519,16 @@ export function verifyMachinePlan(
   const fanout = new Map<Node, [Node, Node][]>();
   const selectors = new Set<Node>();
   const cycles = new Map<Node, Node[]>();
+  const rationalQueries: Node[] = [];
   const predicates = new Map<
     Node,
-    { name: string; negate: boolean; tag?: string; tags?: string[] }
+    {
+      name: string;
+      negate: boolean;
+      tag?: string;
+      tags?: string[];
+      literal?: number;
+    }
   >();
   function selectPredicate(site: Node, type: string) {
     if (type === 'real' || type === 'list') {
@@ -564,7 +555,7 @@ export function verifyMachinePlan(
   }
   const conformanceTests = new Map<Node, boolean>();
   const getters = new Map<Node, string>();
-  const standard = new Map<Node, number>();
+  const standard = new Map<Node, string>();
   for (const cases of methods.values()) {
     if (['number', 'real', 'integer'].filter((t) => cases.has(t)).length > 1)
       fail(tree, 'Ambiguous numeric receivers.');
@@ -575,10 +566,15 @@ export function verifyMachinePlan(
     [...methods.values()].some(
       (cases) => cases.has('string') || cases.has('character')
     );
+  let parallel: Node | undefined;
+  let seeded = false;
   function visit(n: Node, owner: Node) {
     const range =
       typeof n === 'object' && 'sourceOffsets' in n && n.sourceOffsets;
     const head = operator(n);
+    if (head === 'ParallelLoop' || head === 'ParallelComprehension')
+      parallel = n;
+    if (head === 'WithRandomSeed') seeded = true;
     if (range) {
       if (head) sites.origins.set(range, n);
       else if (!sites.origins.has(range)) sites.origins.set(range, n);
@@ -625,7 +621,7 @@ export function verifyMachinePlan(
         operands(module).length === 1 &&
         !args.some((a) => operator(a) === 'Spread')
       )
-        standard.set(n, service(n, name, args.length));
+        standard.set(n, name);
     }
     if (head === 'ReplaceAll') replacements.push(n);
     if (head === 'MatchesType') {
@@ -635,7 +631,8 @@ export function verifyMachinePlan(
       if (!name) throw new UnsupportedProgram(n);
       if (name === 'string' || name === 'character')
         distinguishCharacters = true;
-      selectPredicate(n, name);
+      if (name === 'rational') rationalQueries.push(n);
+      else selectPredicate(n, name);
     }
     if (head === 'Print' && key(n, head) === head) registerLog(n);
     if (head === 'Function') {
@@ -740,6 +737,11 @@ export function verifyMachinePlan(
     }
   }
   visit(tree, tree);
+  // Each parallel pass needs an independent child of the active random
+  // frame. A seed can reach it dynamically through a call, even when the
+  // parallel expression is outside the lexical scope of WithRandomSeed.
+  if (parallel && seeded)
+    fail(parallel, 'Parallel random frames are unavailable.');
   const erased = new Map<Node, Node>();
   for (const fn of captures.keys()) {
     // A composition of unary/scalar pointwise operations already
@@ -801,6 +803,11 @@ export function verifyMachinePlan(
   for (const [read, index] of references) {
     const b = bindings[index];
     if (
+      b.kind === 'library' &&
+      ['Pi', 'ExponentialE', 'e'].includes(symbol(read) ?? '')
+    )
+      sites.constantReads.add(read);
+    if (
       symbol(read) &&
       b.kind === 'local' &&
       b.form === 'variable' &&
@@ -850,11 +857,60 @@ export function verifyMachinePlan(
     const body = bodies.get(index);
     return !!body && mayReturnError(body, seen.add(index));
   }
+  // Integer base cases precede the general clause in either source order.
+  // Require the same literal positions in every base case so they cannot
+  // overlap or require further specificity comparisons.
+  function literalParameter(p: Node) {
+    return (
+      operator(p) === 'Typed' &&
+      isLiteralParamName(symbol(operands(p)[0]) ?? '')
+    );
+  }
+  function integerClauses(group: Node[]): Node[] {
+    const arity = operands(group[0]).length - 1;
+    const cases = new Map<string, Node>();
+    let positions: string | undefined;
+    let fallback: Node | undefined;
+    for (const fn of group) {
+      const [body, ...params] = operands(fn);
+      if (params.length !== arity || mayReturnError(body)) fail(fn);
+      const literals: number[] = [];
+      const axes: number[] = [];
+      for (const [i, p] of params.entries()) {
+        const [target, annotation] = operands(p);
+        if (operator(p) !== 'Typed' || !symbol(target)) fail(p);
+        const type = stringValue(annotation) || fail(p);
+        if (literalParameter(p)) {
+          const value = Number(type);
+          if (!Number.isSafeInteger(value) || String(value) !== type) fail(p);
+          predicates.set(p, { name: 'literal', negate: false, literal: value });
+          axes.push(i);
+          literals.push(value);
+        } else {
+          if (type !== 'integer') fail(p);
+          selectPredicate(p, type);
+        }
+      }
+      if (!axes.length) {
+        if (fallback) fail(fn);
+        fallback = fn;
+      } else {
+        positions ??= axes.join();
+        if (positions !== axes.join() || cases.has(literals.join())) fail(fn);
+        cases.set(literals.join(), fn);
+      }
+    }
+    return [...cases.values(), fallback ?? fail(group[0])];
+  }
   // Overload order is irrelevant only for pairwise disjoint signatures.
   // Real and number overlap, and generic arguments must be wildcards.
   const overloads = new Map<Node, Node[]>();
   for (const group of groups.values()) {
     if (group.length < 2) continue;
+    if (group.some((fn) => operands(fn).slice(1).some(literalParameter))) {
+      overloads.set(group[0], integerClauses(group));
+      continue;
+    }
     const seen: string[][] = [];
     for (const fn of group) {
       if (mayReturnError(operands(fn)[0])) fail(fn);
@@ -890,6 +946,7 @@ export function verifyMachinePlan(
     overloads.set(group[0], group);
   }
   const listValues = new Set<number>();
+  const realValues = new Set<number>();
   for (const [i, node] of program.ops.entries()) {
     // A top-level write reports an error in its value even though the
     // statement itself returns Nothing. NumberFrom can fail dynamically.
@@ -901,10 +958,11 @@ export function verifyMachinePlan(
       if (
         index !== undefined &&
         !bindings[index].mutable &&
-        replacements.length &&
-        value.type.matches('list')
-      )
-        listValues.add(index);
+        replacements.length
+      ) {
+        if (value.type.matches('list')) listValues.add(index);
+        if (value.type.matches('real')) realValues.add(index);
+      }
     } else if (isFunction(node, 'Assign')) value = node.op2;
     if (
       !(reportDirectErrors && operator(statements[i]) === 'RuntimeError') &&
@@ -917,6 +975,26 @@ export function verifyMachinePlan(
         'Cannot report an unhandled error.'
       );
     checkOperation(node, statements[i], sites);
+  }
+  // Function declarations have a fixed checked signature. Resolve the
+  // type comparison before erasure. A local's inferred type, by contrast,
+  // can depend on the current value of its binding.
+  const typeTests = new Map<Node, boolean>();
+  for (const [n, c] of sites.checked) {
+    if (!isFunction(c, 'Subtype') || !isLibraryOperator(c)) continue;
+    const [query, target] = operands(n);
+    if (
+      !isFunction(c.op1, 'Type') ||
+      !isLibraryOperator(c.op1) ||
+      stringValue(target) === null ||
+      operator(query) !== 'Type'
+    )
+      continue;
+    const name = operands(query)[0];
+    if (!symbol(name) || !groups.has(references.get(name) ?? -1)) continue;
+    const result = c.evaluate();
+    if (isSymbol(result, 'True') || isSymbol(result, 'False'))
+      typeTests.set(n, isSymbol(result, 'True'));
   }
   // The shared stencil probes an unknown shape once. Preserve that
   // decision for named functions too, since samples can have effects.
@@ -982,11 +1060,7 @@ export function verifyMachinePlan(
             (s) =>
               operator(s) === 'Declare' && references.get(operands(s)[0]) === id
           ) ?? fail(n);
-        const pair =
-          operands(operands(declaration).at(-1)!).find(
-            (p) => symbol(operands(p)[0]) === 'value'
-          ) ?? fail(n);
-        literal = operands(pair)[1];
+        literal = initializer(declaration) ?? fail(n);
       }
       conformanceTests.set(
         n,
@@ -1083,8 +1157,8 @@ export function verifyMachinePlan(
     const index = references.get(param);
     if (index === undefined || bindings[index].mutable) return 'dynamic';
     const counts = new Set<number>();
-    for (const [use, i] of references) {
-      if (i !== index || use === param) continue;
+    for (const use of facts.matched(index)) {
+      if (use === param) continue;
       if (!operator(use) || operands(use).some((x) => operator(x) === 'Spread'))
         return 'dynamic';
       counts.add(operands(use).length);
@@ -1098,53 +1172,6 @@ export function verifyMachinePlan(
     return args.some((x) => operator(x) === 'Spread') ? 'dynamic' : args.length;
   }
 
-  // Static services take machine values and return a machine value
-  // (including an Error for RuntimeError or NumberFrom). The checker
-  // has validated source calls. First-class references retain their
-  // callable signature. A throw propagates out of the invocation.
-  function service(node: Node, name: string, arity = callArity(node)) {
-    if (name === 'ND' && !derivatives.has(node)) fail(node);
-    let slot = services.get(name);
-    if (!slot) {
-      slot = { index: services.size, first: node };
-      services.set(name, slot);
-    }
-    verifySignature(node, name, arity);
-    if (mathHeads.has(name))
-      required.add(
-        name === 'Log' && arity !== 'dynamic' ? name + '/' + arity : name
-      );
-    if (tensors.has(name)) tensorOps.add(name);
-    if (name === 'Differences') required.add('Subtract');
-    if (name === 'Sum') required.add('Add');
-    if (name === 'Product') required.add('Multiply');
-    calls.set(node, {
-      name,
-      signature: sites.checked.get(node)?.operatorDefinition?.signature,
-      arity,
-      failure:
-        name === 'RuntimeError' || name === 'NumberFrom'
-          ? 'value-or-throw'
-          : 'throw',
-    });
-    return slot.index;
-  }
-
-  function link(implementations: object) {
-    return Array.from(services, ([name, { first }]) => {
-      const operation: unknown = Reflect.get(implementations, name);
-      if (
-        !Object.hasOwn(implementations, name) ||
-        typeof operation !== 'function'
-      )
-        throw new UnsupportedProgram(
-          first,
-          'Missing machine service `' + name + '`.'
-        );
-      return operation;
-    });
-  }
-
   function registerLog(n: Node) {
     let id = logSites.get(n);
     if (id === undefined) {
@@ -1156,9 +1183,19 @@ export function verifyMachinePlan(
     }
     return id;
   }
-  if (sites.products.size) tensorOps.add('MatrixMultiply');
+  const facts = machineFacts(resolution, parents, references);
+  const calls = planServices([tree, ...parents.keys()], {
+    evaluation: sites.evaluation,
+    checked: sites.checked,
+    references,
+    derivatives,
+    key,
+    standard,
+    callArity,
+  });
   return {
     fanout,
+    typeTests,
     selectors,
     cycles,
     formulas: planFormulas(
@@ -1168,20 +1205,24 @@ export function verifyMachinePlan(
       references,
       bindings,
       key,
-      listValues
+      listValues,
+      realValues
     ),
-    required,
-    tensorOps,
     layouts,
     erased,
-    verifyRandom: (node: Node, name: string) =>
-      verifySignature(node, name, callArity(node)),
     predicates,
     distinguishCharacters,
     logSites,
     propositions,
     symbolic,
     rationals,
+    facts,
+    rationalTests: planRationalTests(
+      rationalQueries,
+      sites.checked,
+      facts,
+      groups
+    ),
     statements,
     sourceStatements: raw,
     methods,
@@ -1197,8 +1238,6 @@ export function verifyMachinePlan(
     captures,
     logs,
     calls,
-    service,
-    link,
   };
 }
 

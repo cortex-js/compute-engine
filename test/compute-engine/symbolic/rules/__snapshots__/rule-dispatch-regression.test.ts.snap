@@ -262,7 +262,7 @@ exports[`simplify: trigonometry \\csc(x)\\sin(x) 1`] = `["Multiply", ["Sin", "x"
 
 exports[`simplify: trigonometry \\frac{\\sin(x)}{\\cos(x)} 1`] = `["Tan", "x"]`;
 
-exports[`simplify: trigonometry \\sec^2(x) - \\tan^2(x) 1`] = `["Subtract", ["Square", ["Sec", "x"]], ["Square", ["Tan", "x"]]]`;
+exports[`simplify: trigonometry \\sec^2(x) - \\tan^2(x) 1`] = `1`;
 
 exports[`simplify: trigonometry \\sin(\\arcsin(x)) 1`] = `x`;
 

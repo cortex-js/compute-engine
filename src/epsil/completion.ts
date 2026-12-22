@@ -1891,6 +1891,8 @@ function isTypePosition(
     while (i >= 0 && (isOperand(before[i]) || isOperator(before[i]))) i -= 1;
     if (i < 0 || !isAnnotationStart(before.slice(0, i + 1), source))
       return false;
+    // The body of a type declaration can start with `|`.
+    if (before[i].text === '=' && before[i + 1].text === '|') i += 1;
     let depth = 0;
     let operand = true;
     for (const t of before.slice(i + 1)) {

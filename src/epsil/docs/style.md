@@ -107,6 +107,31 @@ odd(n) = false if n == 0 else even(n - 1)
 // ➔ [true, true]
 ```
 
+**Walk an expression by its parts.** A function that calls itself on a part of
+its argument (an operand, the rest of a sum, the rest of a written-out list)
+walks a whole expression, also when it holds symbols with no value:
+
+```epsil
+function reversed(u) {
+  match u {
+    f(a, b) => f(reversed(b), reversed(a))
+    _ => u
+  }
+}
+reversed(f(x, f(y, z)))
+// ➔ f(f(z, y), x)
+```
+
+A recursion that passes such a symbol on, and only counts down a number, is not
+written out when its value grows at each level: the call stays as written. Give
+the symbol a value, or use a loop.
+
+```epsil
+function power(x, n) { if n == 0 { 1 } else { x * power(x, n - 1) } }
+[power(2, 3), power(y, 3)]
+// ➔ [8, power(y, 3)]
+```
+
 **A function literal is for an argument.** Write `x => x^2` where a function is passed
 along and a name would add nothing; name a function you call more than once.
 

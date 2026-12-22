@@ -5,6 +5,7 @@ import type {
   ExpressionMapInterface,
   FactRecord,
   FactSubject,
+  FunctionInterface,
   IComputeEngine as ComputeEngine,
   IntervalBounds,
   NumberLiteralInterface,
@@ -27,6 +28,11 @@ import {
 import { nextDown, nextUp } from '../numerics/numeric.js';
 import { isFunction, isSymbol, isNumber } from './type-guards.js';
 import { restrictionParts } from './conditional-value.js';
+import {
+  type LinearForm,
+  linearForm,
+  signFromLinearFacts,
+} from './linear-form.js';
 import { ExpressionMap } from './expression-map.js';
 import { scopeChainDeclarationCount } from '../scope-declaration-count.js';
 import { isTransitivelyPure } from './transitive-purity.js';
@@ -1116,6 +1122,11 @@ export type FactIndex = {
    */
   inequalitySubjects: Set<string>;
   /**
+   * The normalized inequalities in force, `Less(f, 0)` or `LessEqual(f, 0)`,
+   * whatever the shape of `f`. Read by `signFromInequalities()`.
+   */
+  inequalities: (Expression & FunctionInterface)[];
+  /**
    * What the facts prove about the TYPE of each subject definition, as the
    * operands of one intersection the reader reduces together with the
    * definition's declared type (see `typeWithFacts()`).
@@ -1154,6 +1165,7 @@ const EMPTY_FACT_INDEX: FactIndex = Object.freeze({
   membership: new Map<string, MembershipFacts>(),
   geEdges: new Map<string, GeEdge[]>(),
   inequalitySubjects: new Set<string>(),
+  inequalities: [],
   typeByDefinition: new Map<BoxedValueDefinition, Type[]>(),
   exclusionsByDefinition: new Map<BoxedValueDefinition, Type[]>(),
   definitionsByName: new Map<string, Set<BoxedValueDefinition>>(),
@@ -1827,6 +1839,7 @@ function buildFactIndex(
   const membership = new Map<string, MembershipFacts>();
   const geEdges = new Map<string, GeEdge[]>();
   const inequalitySubjects = new Set<string>();
+  const inequalities: (Expression & FunctionInterface)[] = [];
   const typeByDefinition = new Map<BoxedValueDefinition, Type[]>();
   const exclusionsByDefinition = new Map<BoxedValueDefinition, Type[]>();
   const definitionsByName = new Map<string, Set<BoxedValueDefinition>>();
@@ -1909,6 +1922,7 @@ function buildFactIndex(
     if (op === 'Less' || op === 'LessEqual') {
       const ops = assumption.ops;
       if (ops.length !== 2 || !ops[1].isSame(0)) continue;
+      inequalities.push(assumption);
       for (const subject of subjectsInNormalizedLhs(ops[0])) {
         const partial = boundsFromNormalizedInequality(assumption, subject);
         if (partial !== undefined)
@@ -1954,6 +1968,7 @@ function buildFactIndex(
     membership,
     geEdges,
     inequalitySubjects,
+    inequalities,
     typeByDefinition,
     exclusionsByDefinition,
     definitionsByName,
@@ -2250,6 +2265,74 @@ export function relationFromChains(
   if (aGeB) return fromA.get(b) === true ? '>' : '>=';
   if (bGeA) return fromB.get(a) === true ? '<' : '<=';
   return undefined;
+}
+
+/** The linear form of each stored inequality that a query has read. */
+const inequalityForms = new WeakMap<Expression, LinearForm>();
+
+/**
+ * The sign of `lhs - rhs` that one assumed inequality proves, whatever the
+ * side on which each term is written: with `p > 1` assumed, `1 - p` and `0`,
+ * `-p` and `-1`, or `2` and `2p` give `'negative'`. See
+ * `signFromLinearFacts()`.
+ *
+ * `undefined` when an operand is complex or is not a number (a list, a
+ * tuple): it has no order, also when the difference is a real number, as in
+ * `L + y < L - 1`.
+ */
+export function signFromInequalities(
+  lhs: Expression,
+  rhs: Expression
+): Sign | undefined {
+  const { inequalities, definitionsByName } = getFactIndex(lhs.engine);
+  if (inequalities.length === 0) return undefined;
+  const hasFacts = (name: string) => definitionsByName.has(name);
+  if (!lhs.symbols.some(hasFacts) && !rhs.symbols.some(hasFacts))
+    return undefined;
+  if (!mayBeReal(lhs) || !mayBeReal(rhs)) return undefined;
+  // The terms are found by the names of their symbols, so the facts are read
+  // only when they are about the definitions that these symbols read.
+  if (!factsAreAboutSymbolsOf(lhs) || !factsAreAboutSymbolsOf(rhs))
+    return undefined;
+
+  const form = linearForm(lhs, rhs);
+  if (form.terms.length === 0) return undefined;
+  // The other terms are in the assumption, which makes their sum a finite real
+  // number. A term that cancels, in whole or in part, can be infinite or
+  // complex, unless its type or a fact about it says that it is not:
+  // `w + y < w` is false for an infinite `w`.
+  const maybeNotReal = (x: Expression): boolean => {
+    const t = typeWithFacts(x);
+    return !t.isUnknown && !t.matches('real');
+  };
+  if (form.cancelled.some(maybeNotReal)) return undefined;
+  return signFromLinearFacts(
+    form,
+    inequalities.map((fact) => {
+      let f = inequalityForms.get(fact);
+      if (f === undefined) {
+        f = linearForm(fact.op1);
+        inequalityForms.set(fact, f);
+      }
+      return { form: f, strict: fact.operator === 'Less' };
+    })
+  );
+}
+
+/** True when the type of `x` is a numeric type that is not complex only, or
+ * is not known. */
+function mayBeReal(x: Expression): boolean {
+  const t = x.type;
+  return t.isUnknown || (t.matches('number') && !isNonRealComplex(x));
+}
+
+/** True when the type of `x` is complex and excludes every real value
+ *  (for example `π + i`, or a symbol declared `complex`). An unknown type,
+ *  a real type and the `number` type (which includes the reals) give
+ *  `false`. */
+export function isNonRealComplex(x: Expression): boolean {
+  const t = x.type;
+  return t.matches('complex') && !t.matches('real | signed_infinity');
 }
 
 /** Map an order relation to the sign of `lhs - rhs`. */

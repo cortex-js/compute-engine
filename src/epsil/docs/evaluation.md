@@ -968,7 +968,7 @@ The call evaluates to `Error("zero-has-no-reciprocal")`, which a caller takes
 apart with [`if let`](/epsil/control-flow/#if-let) or
 [`match`](/epsil/control-flow/#match) like any other error value. The
 argument is a code string, or an `ErrorCode("code", details…)` when the
-error carries data.
+error carries data. In both, the code can be a variable that holds the string.
 
 Do not write `Error("…")` for this. A written `Error(…)` is a *static*
 diagnostic — the node the engine itself inserts where a program is wrong,

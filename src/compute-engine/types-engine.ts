@@ -1530,6 +1530,11 @@ export interface IComputeEngine {
    * `EngineConfigurationLifecycle.definitionVersion`. @internal */
   readonly _definitionVersion: number;
 
+  /** Advanced when an expression that was boxed can box differently now, a
+   * new declaration apart; see `EngineConfigurationLifecycle.boxingVersion`.
+   * @internal */
+  readonly _boxingVersion: number;
+
   /** Advanced by every state event that can change the value a node
    * evaluates to in an evaluation frame that is still on the stack; see
    * `EngineConfigurationLifecycle.evaluationVersion`. @internal */
@@ -3666,13 +3671,15 @@ export interface IComputeEngine {
    * is close enough. Powers the Epsil `unknown-function` diagnostic.
    *
    * Matching is conservative and applied in priority order (first match wins):
-   * case-insensitive exact match, singular/plural, Damerau–Levenshtein
-   * distance (≤ 2 for names of length ≥ 6, ≤ 1 for length 5, never for
-   * shorter names), then a prefix match against exactly one operator. Ties
-   * prefer the candidate sharing the longest prefix with the query.
+   * case-insensitive exact match, the usual name of the function in another
+   * language, singular/plural, Damerau–Levenshtein distance (≤ 2 for names of
+   * length ≥ 6, ≤ 1 for length 5, never for shorter names), then a prefix
+   * match against exactly one operator. Ties prefer the candidate sharing the
+   * longest prefix with the query.
    *
    * ```ts
    * ce.suggestOperatorName('Quartile'); // → 'Quartiles'
+   * ce.suggestOperatorName('atan');     // → 'Arctan'
    * ce.suggestOperatorName('foo');      // → undefined
    * ```
    */

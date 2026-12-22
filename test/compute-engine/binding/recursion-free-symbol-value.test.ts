@@ -12,6 +12,11 @@
  * A value that is one of the arguments of that inner application, or a part
  * of one, is accepted also when it holds a free symbol (CE-3162, user
  * decision of 2026-12-16): it does not grow from level to level.
+ *
+ * An inner application with an argument that is a proper part of the argument
+ * of its caller at the same position is accepted, whatever its value is
+ * (CE-3798, user decision of 2026-12-20): a recursion that walks down an
+ * expression ends.
  */
 import { ComputeEngine } from '../../../src/compute-engine';
 import { executeEpsil } from '../../../src/epsil';
@@ -124,6 +129,128 @@ describe('a recursion that passes a free symbol on', () => {
     ],
   ])('%s still declines', (_, src, expected) => {
     expect(run(src)).toBe(expected);
+  });
+
+  test('a differentiator written with match (CE-3798)', () => {
+    const d = `function freeOf(u, v) -> boolean { replaceAll(evaluate(u), Rule(evaluate(v), freshSymbol)) === u }
+hold function d(u, bind v) {
+  match u {
+    = v => 1
+    c if freeOf(c, v) => 0
+    p + ...rest => d(p, v) + d(rest, v)
+    w^n if freeOf(n, v) => n * w^(n - 1) * d(w, v)
+    sin(w) => cos(w) * d(w, v)
+    _ => RuntimeError("no-rule")
+  }
+}
+`;
+    expect(run(d + 'd(sin(x^2), x)')).toBe('2x * cos(x^2)');
+    expect(run(d + 'd((x^2 + 1)^5, x)')).toBe('10x * (x^2 + 1)^4');
+    expect(run(d + 'd(sin(sin(x)), x)')).toBe('cos(x) * cos(sin(x))');
+    // The rest of a sum is a sum of fewer terms.
+    expect(run(d + 'd(x^4 + x^3 + x^2 + x, x)')).toBe('4x^3 + 3x^2 + 2x + 1');
+  });
+
+  // CE-3798: each recursive call receives a proper part of an argument.
+  test.each([
+    [
+      'the free symbols of an expression',
+      'function s(u) { if head(u) === Symbol { [u] } else { flatten(map(w => s(w), [tail(u)])) } }\ns(x * sin(y + z))',
+      '[x,y,z]',
+    ],
+    [
+      'the translation of a tree of a sum type',
+      `type formula = atom(n: integer) | neg(a: formula) | conj(a: formula, b: formula) | disj(a: formula, b: formula)
+function toExpr(f: formula, names: list) {
+  match f {
+    atom(n) => names[n]
+    neg(a) => not toExpr(a, names)
+    conj(a, b) => toExpr(a, names) and toExpr(b, names)
+    disj(a, b) => toExpr(a, names) or toExpr(b, names)
+  }
+}
+(toExpr(neg(neg(atom(1))), [p]), toExpr(conj(disj(atom(1), neg(atom(2))), atom(3)), [p, q, r]))`,
+      '(p, (p || !q) && r)',
+    ],
+    [
+      'calls of a function with no definition',
+      'function m(u) { match u { f(a, b) => f(m(b), m(a))\n _ => u } }\nm(f(x, f(y, z)))',
+      'f(f(z, y), x)',
+    ],
+    [
+      'the rest of a list',
+      'function h(cs, x) { if length(cs) == 0 { 0 } else { first(cs) + x * h(rest(cs), x) } }\nh([1, 2, 3], z)',
+      'z * (3z + 2) + 1',
+    ],
+    [
+      'the rest of a list, with two equal recursive calls',
+      'function r(l, x) { if length(l) == 0 { x } else { r(rest(l), x) + g(r(rest(l), x)) } }\nr([1, 2], p)',
+      'p + g(p) + g(p + g(p))',
+    ],
+    ...[
+      ['most(cs)', 'last(cs)'],
+      ['cs[2..]', 'first(cs)'],
+      ['slice(cs, 2, -1)', 'first(cs)'],
+      ['slice(cs, 2..3)', 'first(cs)'],
+      ['take(cs, -2)', 'first(cs)'],
+      ['drop(cs, -1)', 'last(cs)'],
+    ].map(([slice, element]) => [
+      `the slice ${slice}`,
+      `function h(cs) { if length(cs) == 1 { g(cs[1]) } else { [${element}, h(${slice})] } }\nh([a, b, c])`,
+      slice === 'take(cs, -2)'
+        ? 'h([a,b,c])'
+        : element === 'last(cs)'
+          ? '[c,[b,g(a)]]'
+          : '[a,[b,g(c)]]',
+    ]),
+    [
+      'a list without its first element, with symbols',
+      'function h(cs) { if length(cs) == 0 { 0 } else { first(cs) + 2 * h(drop(cs, 1)) } }\nh([a, b, c])',
+      'a + 2b + 4c',
+    ],
+  ])('a walk down an argument: %s', (_, src, expected) => {
+    expect(run(src)).toBe(expected);
+  });
+
+  test.each([
+    [
+      'the argument is not smaller',
+      'function f(l, n) { if n == 0 { first(l) } else { x + f([last(l), first(l)], n - 1) } }\nf([p, q], 3)',
+      'f([p,q], 3)',
+    ],
+    [
+      'the part is a part of the argument at another position',
+      'function f(a, b) { b + f(first([tail(b)]), b) }\nf(sin(x), sin(y))',
+      'f(sin(x), sin(y))',
+    ],
+    [
+      'a number that counts down is not a part',
+      'function wrap(k: integer, x) { if k == 0 { x } else { [wrap(k - 1, x)] } }\nwrap(2, p)',
+      'wrap(2, p)',
+    ],
+  ])('no walk down an argument: %s', (_, src, expected) => {
+    expect(run(src)).toBe(expected);
+  });
+
+  test('the test for a walk does not evaluate a held argument', () => {
+    // The body never reads `u`, so `tick()` never runs.
+    expect(
+      run(`let count = 0
+function tick() scope { count = count + 1; 1 }
+hold function f(u, n) { if evaluate(n) == 0 { x + 1 } else { f(u, evaluate(n) - 1) } }
+let r = f(drop([p, q], tick()), 1)
+count`)
+    ).toBe('0');
+  });
+
+  test('a walk down an argument on the asynchronous route', async () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      'function h(cs, x) { if length(cs) == 0 { 0 } else { first(cs) + x * h(rest(cs), x) } }'
+    );
+    const call = ce.box(['h', ['List', 1, 2, 3], 'z']);
+    expect((await call.evaluateAsync()).toString()).toBe('z * (3z + 2) + 1');
   });
 
   test('a ground argument with a value that holds a free symbol is unrolled', () => {

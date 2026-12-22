@@ -31,11 +31,11 @@ export DHRow
 // Planar 2R arm
 // ---------------------------------------------------------------------------
 
-function fk2R(l1: real, l2: real, q1: real, q2: real) -> list<real> {
+export function fk2R(l1: real, l2: real, q1: real, q2: real) -> list<real> {
   [l1 * cos(q1) + l2 * cos(q1 + q2), l1 * sin(q1) + l2 * sin(q1 + q2)]
 }
 
-function jacobian2R(
+export function jacobian2R(
   l1: real,
   l2: real,
   q1: real,
@@ -58,8 +58,13 @@ export function jacobian2RSymbolic(l1: real, l2: real) {
   ]
 }
 
+/// The determinant of the symbolic Jacobian minus l1 l2 sin(q2): 0.
+export function detResidual(l1: real, l2: real) {
+  simplify(trigExpand(det(jacobian2RSymbolic(l1, l2))) - l1 * l2 * sin(q2))
+}
+
 /// The symbolic Jacobian at the joint angles (a, b).
-function jacobian2RAt(
+export function jacobian2RAt(
   l1: real,
   l2: real,
   a: real,
@@ -91,7 +96,7 @@ export function ik2R(l1: real, l2: real, x: real, y: real) -> list<list<real>> {
 }
 
 /// The inner and the outer radius of the workspace of a 2R arm.
-function workspace2R(l1: real, l2: real) -> tuple<real, real> {
+export function workspace2R(l1: real, l2: real) -> tuple<real, real> {
   (abs(l1 - l2), l1 + l2)
 }
 
@@ -130,7 +135,7 @@ export function jacobian3R(L: list<real>, q: list<real>) -> matrix<real^(3x3)> {
 }
 
 /// The error of a pose against a target, with the orientation error wrapped.
-function poseError(target: Pose, p: Pose) -> list<real> {
+export function poseError(target: Pose, p: Pose) -> list<real> {
   [target.x - p.x, target.y - p.y, wrapAngle(target.phi - p.phi)]
 }
 
@@ -188,7 +193,7 @@ export function frames(
   Ts
 }
 
-function fkDH(table: list<DHRow>, q: list<real>) -> matrix<real^(4x4)> {
+export function fkDH(table: list<DHRow>, q: list<real>) -> matrix<real^(4x4)> {
   last(frames(table, q))
 }
 
@@ -221,9 +226,3 @@ export function numericJacobian(
   ]
   transpose(columns)
 }
-
-// workaround (CE-3742): these functions are exported here, in a list, and not
-// with `export function`: when such a definition does not fit on one line,
-// or its body is a list, `epsil fix` writes the body on the line of the
-// signature, with no space after the `{` and no indentation.
-export fk2R, jacobian2R, jacobian2RAt, workspace2R, poseError, fkDH

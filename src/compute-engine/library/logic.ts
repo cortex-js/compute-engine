@@ -38,6 +38,7 @@ import {
   withErrorFrames,
 } from '../boxed-expression/error-value.js';
 import { canonicalOperandsAfterTests } from '../boxed-expression/type-test-narrowing.js';
+import { withCallableBinding } from '../boxed-expression/binders.js';
 import { isOperatorDef } from '../boxed-expression/utils.js';
 import { runWithEvaluationEffects } from '../effects-registry.js';
 import {
@@ -301,7 +302,8 @@ function evaluateShortCircuit(
       values,
       decide,
       reduce,
-      evalOptions
+      evalOptions,
+      options.expression
     );
   };
 }
@@ -348,7 +350,8 @@ function evaluateShortCircuitAsync(
       values,
       decide,
       reduce,
-      evalOptions
+      evalOptions,
+      options.expression
     );
   };
 }
@@ -457,7 +460,9 @@ function evaluateOptionsOf(
  * no operand decided). A collection produced by evaluation is
  * handed back to the driver's broadcast by rebuilding the call over the
  * values (see the element-wise paragraph of `evaluateShortCircuit`); anything
- * else goes to the symbolic reducer.
+ * else goes to the symbolic reducer. When the reducer has no answer, the result
+ * is the connective over the values. `node` is the connective that is evaluated
+ * (the `expression` option of the handler).
  */
 function finishShortCircuit(
   ce: ComputeEngine,
@@ -466,7 +471,8 @@ function finishShortCircuit(
   values: ReadonlyArray<Expression>,
   decide: Decider,
   reduce: Reducer,
-  evalOptions: Partial<EvaluateOptions>
+  evalOptions: Partial<EvaluateOptions>,
+  node: Expression | undefined
 ): Expression | undefined {
   // On the element-wise path, an operand that evaluates to an error VALUE
   // (an `Error` node, not a list with error cells) is the answer, unless an
@@ -477,6 +483,23 @@ function finishShortCircuit(
   const error = values.find((v) => v.operator === 'Error');
   if (error && !values.some((v, i) => decide(ce, v, i) !== undefined))
     return error;
+  // On the asynchronous path this function runs after an `await`, so a
+  // rebuild of the call must be given the registry and the context stack of
+  // its evaluation explicitly: the engine does not keep them installed.
+  const inEvaluation = <T>(build: () => T): T =>
+    evalOptions._effects === undefined
+      ? build()
+      : runWithEvaluationEffects(
+          ce,
+          evalOptions._effects,
+          build,
+          evalOptions._contextStack,
+          evalOptions._precisionWindow
+        );
+  // A connective built here is bound to the definition of `node`, also where
+  // the program shadows its name.
+  const withBinding = <T>(build: () => T): T =>
+    node === undefined ? build() : withCallableBinding(node, build);
   // The driver maps a call when an operand is a list value and no operand is
   // a list by type that has no value yet. It did not map this call (the
   // handler would not run otherwise). Evaluation brings the call nearer to
@@ -501,21 +524,35 @@ function finishShortCircuit(
     values.some((x) => isFiniteBroadcastParticipant(x)) &&
     listReadiness(values) > listReadiness(ops)
   ) {
-    // On the asynchronous path this runs after an `await`, so the
-    // evaluation must be given the registry and the context stack of its
-    // evaluation explicitly: the engine does not keep them installed.
-    const rebuild = () => ce.function(name, values).evaluate(evalOptions);
-    return evalOptions._effects === undefined
-      ? rebuild()
-      : runWithEvaluationEffects(
-          ce,
-          evalOptions._effects,
-          rebuild,
-          evalOptions._contextStack,
-          evalOptions._precisionWindow
-        );
+    return inEvaluation(() =>
+      withBinding(() => ce.function(name, values)).evaluate(evalOptions)
+    );
   }
-  return reduce(values, { engine: ce });
+  return inEvaluation(() => {
+    const reduced = withBinding(() => reduce(values, { engine: ce }));
+    if (reduced !== undefined) return reduced;
+    // No operand decides, and the reducer keeps the connective. The operator
+    // is lazy, so with no answer from the handler the driver would build the
+    // result from the operands as written: `Nand(f(1), f(2))` would keep its
+    // calls. The result has the evaluated operands, as for a connective that
+    // is not lazy (`Xor`). An absent operand is written `False`, as in a held
+    // `Equivalent`.
+    const operands = values.map((v) => (isAbsentSymbol(v) ? ce.False : v));
+    if (operands.every((v, i) => v === ops[i])) return undefined;
+    const held = withBinding(() => ce.function(name, operands));
+    // A value that is not a boolean, from an operand of type `any`, is replaced
+    // with an error when the connective is built. The evaluation of that node
+    // gives the error of the first failed operand. No operand of `values` is
+    // an error, so this does not repeat.
+    if (!isFunction(held) || !held.ops.some((x) => x.operator === 'Error'))
+      return held;
+    const err = held.evaluate(evalOptions);
+    // The error has the frame of `held`, which stands for `node`: the
+    // evaluation of `node` adds no second frame.
+    if (node !== undefined && err.operator === 'Error')
+      markErrorFramedByNode(err, node);
+    return err;
+  });
 }
 
 /** The boolean VALUE an operand's type proves: `true`/`false` for a value

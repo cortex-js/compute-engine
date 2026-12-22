@@ -19,6 +19,11 @@ import dataJson from './function-properties-data.json';
 import type { IComputeEngine } from '../types-engine.js';
 import type { Expression, ExpressionInput } from '../types-expression.js';
 import { typeWithFacts } from '../boxed-expression/constraint-subject.js';
+import {
+  isFunction,
+  isNumber,
+  isSymbol,
+} from '../boxed-expression/type-guards.js';
 import { isNonRealNumber } from '../../common/type/utils.js';
 import { BARE_SET_STRUCTURAL_TYPE } from '../../common/type/primitive.js';
 import type { FunctionProperties, FunctionPropertyRecord } from './types.js';
@@ -218,14 +223,27 @@ export function onBranchCut(
  * matches `complex` but not `real` is a two-valued test that reliably
  * identifies declared/inferred complex operands, which is what D4 targets.
  *
+ * That convention does not apply to a composite expression that holds a
+ * non-real constant or a symbol of a complex type: `x + i` is typed `number`
+ * too, and it is not real for any real `x`, so `√((x+i)²)` is not `|x+i|`. A
+ * part that is real, such as `|x+i|`, does not count.
+ *
  * A set or a string is not a number either: `|w|` of a symbol that holds a
  * string is its length, so `|w|² → w²` would give an error.
  *
  * @returns `false` (bail) when `x`'s type admits genuinely non-real complex
- *   values — that is, `complex` or `imaginary` — or when it is a set or a
- *   string; `true` otherwise.
+ *   values — that is, `complex` or `imaginary` — when a part of `x` does, or
+ *   when it is a set or a string; `true` otherwise.
  */
 export function isEligibleRealRewrite(x: Expression): boolean {
+  if (!isEligibleByType(x)) return false;
+  if (!isFunction(x) || x.isExtendedReal === true) return true;
+  return !partsOf(x, new Map()).nonReal;
+}
+
+/** The part of `isEligibleRealRewrite()` that reads only the type of `x`, for a
+ * caller that visits the operands itself. */
+export function isEligibleByType(x: Expression): boolean {
   // The test of a set or a string is the one of `isCardinalityOperand`
   // (`collection-utils.ts`). `never` matches every type, and stays eligible.
   const type = x.type;
@@ -235,6 +253,39 @@ export function isEligibleRealRewrite(x: Expression): boolean {
   )
     return false;
   return !isNonRealNumber(typeWithFacts(x).type);
+}
+
+/** What `partsOf()` finds in an expression and in its operands. */
+type Parts = { nonReal: boolean; variable: boolean };
+
+/**
+ * Whether `x` holds a variable, and whether it holds a non-real constant (`i`,
+ * `√(-2)`) or a symbol of a complex type, outside an operand that is real
+ * (`Abs(x + i)`). An expression with a variable is not tested by its type: `√x`
+ * can be typed `complex` for an `x` of unknown sign.
+ *
+ * `seen` holds the result for each function expression, so that one walk reads
+ * a shared operand once.
+ */
+function partsOf(x: Expression, seen: Map<Expression, Parts>): Parts {
+  if (!isFunction(x))
+    return {
+      nonReal:
+        (isSymbol(x) || isNumber(x)) && isNonRealNumber(typeWithFacts(x).type),
+      variable: isSymbol(x) && x.unknowns.length > 0,
+    };
+  const known = seen.get(x);
+  if (known !== undefined) return known;
+  const parts: Parts = { nonReal: false, variable: false };
+  for (const op of x.ops) {
+    const { nonReal, variable } = partsOf(op, seen);
+    parts.nonReal ||= nonReal;
+    parts.variable ||= variable;
+  }
+  if (x.isExtendedReal === true) parts.nonReal = false;
+  else if (!parts.variable) parts.nonReal ||= isNonRealNumber(x.type.type);
+  seen.set(x, parts);
+  return parts;
 }
 
 // Operators that carry at least one Poles record — a cheap gate so the numeric

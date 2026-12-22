@@ -304,6 +304,8 @@ export function epsilDiagnosticMessage(diagnostic: ParsingDiagnostic): string {
         : args[0] === 'do {'
           ? 'Braces make a dictionary. Write a block as `do { … }`'
           : 'Braces make a dictionary. Write a set as `set(…)`';
+    case 'loop-in-expression':
+      return `A \`${args[0]}\` loop is a statement, not an expression. Put it in a block: \`do { ${args[0]} … { … } }\``;
     case 'mapsto-arrow-legacy':
       return `Use \`=>\` for a function literal`;
     case 'format-directive-ignored':

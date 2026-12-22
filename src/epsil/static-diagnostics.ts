@@ -119,6 +119,7 @@ import {
   resolvedValueDefinition,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
+import { installSkippedGenericClause } from '../compute-engine/library/core.js';
 import { isLibraryDefinition } from '../compute-engine/boxed-expression/implicit-variable-rule.js';
 import {
   getUnitDimension,
@@ -1329,8 +1330,20 @@ export type EffectSummary = {
   declared: boolean;
 };
 
+/**
+ * The `function` statements whose effect refusal the static check does not
+ * report (`StaticDiagnosticsOptions.unreportedRefusals`), keyed by source
+ * range, each with the effects of its body without the writes to a constant.
+ */
+export type UnreportedRefusals = Map<string, EffectSet | undefined>;
+
 /** The options of {@link staticDiagnostics}. */
 type StaticDiagnosticsOptions = {
+  /** Receives the source range (`start:end`) of each `function` statement
+   * whose effect refusal is not reported, because only a write to a constant
+   * causes it and that write is reported. A run refuses the statement all the
+   * same, and reads this map to not report the refusal. */
+  unreportedRefusals?: UnreportedRefusals;
   effects?: EffectSummary[];
   declarationTypes?: Map<number, Type>;
   /** Inspect the valid program in canonical order before its temporary
@@ -1453,10 +1466,12 @@ function collectStaticDiagnostics(
         ce,
         ast,
         source,
+        options?.unreportedRefusals,
         into,
         options?.effects,
         options?.declarationTypes,
-        options?.onProgram
+        options?.onProgram,
+        options?.onScope !== undefined
       )
     );
     options?.onScope?.(checkScope);
@@ -1530,10 +1545,12 @@ function canonicalizationDiagnostics(
   ce: ComputeEngine,
   ast: MathJsonExpression,
   source: string,
+  unreportedRefusals: UnreportedRefusals | undefined,
   diagnostics: ParsingDiagnostic[],
   effects?: EffectSummary[],
   declarationTypes?: Map<number, Type>,
-  onProgram?: ProgramInspector
+  onProgram?: ProgramInspector,
+  installGenerics = false
 ): ParsingDiagnostic[] {
   // The parser wraps a multi-statement program in `Block` (see
   // `executeEpsil()`); a single statement is not wrapped.
@@ -1588,7 +1605,7 @@ function canonicalizationDiagnostics(
     // contract that the body breaks, and the diagnostic made from each, with
     // the range of its statement. A refusal that only a write to a reported
     // constant causes is removed at the end, when every constant is
-    // registered (`refusedOnlyForConstantWrites()`).
+    // registered (`effectsWithoutConstantWrites()`).
     const effectRefusals = new Map<
       MathJsonExpression,
       { statement: ReturnType<ComputeEngine['box']>; contract: EffectContract }
@@ -1724,6 +1741,15 @@ function canonicalizationDiagnostics(
       rawStatements,
       program
     );
+    // The declarations of an imported name (`import-conflict`), by the index
+    // of the statement that declares it.
+    const importConflicts = importConflictDiagnostics(
+      ce,
+      source,
+      rawStatements,
+      order,
+      boxedStatements
+    );
 
     // The position in `statements` of the last `function` statement that
     // defines each name, for the second read of a body that calls a function
@@ -1739,7 +1765,8 @@ function canonicalizationDiagnostics(
     for (const statement of statements) {
       statementIndex += 1;
       diagnostics.push(
-        ...(importWrites.byStatement.get(order[statementIndex]) ?? [])
+        ...(importWrites.get(order[statementIndex]) ?? []),
+        ...(importConflicts.byStatement.get(order[statementIndex]) ?? [])
       );
       const redefinition = redefinitionDiagnostic(
         statement,
@@ -2411,13 +2438,13 @@ function canonicalizationDiagnostics(
             siteRange = [siteRange[0], siteRange[0] + name.length];
         }
         // An `Import` or `Export` statement in error is reported at its item.
-        // A conflict of an import with a top-level `function` statement is
-        // reported once, as `read-only-import` at the statement.
+        // A conflict of an import with a declaration of the program is
+        // already reported, at the declaration.
         if (MODULE_STATEMENT_CODES.has(code)) {
           const name = stringValue(operand(operand(error, 1), 2)) ?? '';
           if (
             code === 'import-conflict' &&
-            importWrites.reportedClauses.has(name)
+            importConflicts.names.has(writtenName(name))
           )
             continue;
           siteRange = moduleItemRange(statement, code, name);
@@ -2822,8 +2849,19 @@ function canonicalizationDiagnostics(
         )
           sites.add(`${other.range[0]}:${other.range[1]}`);
       if (sites.size === 0) continue;
-      if (!refusedOnlyForConstantWrites(ce, statement, contract, sites))
-        continue;
+      const remaining = effectsWithoutConstantWrites(
+        ce,
+        statement,
+        contract,
+        sites
+      );
+      if (remaining === undefined) continue;
+      const offsets = sourceOffsetsOfBoxed(statement);
+      if (offsets !== undefined)
+        unreportedRefusals?.set(
+          `${offsets[0]}:${offsets[1]}`,
+          remaining.effects
+        );
       const index = diagnostics.indexOf(diagnostic);
       if (index >= 0) diagnostics.splice(index, 1);
     }
@@ -2832,6 +2870,13 @@ function canonicalizationDiagnostics(
     if (preparationFailure !== undefined) throw preparationFailure;
     if (onProgram && !diagnostics.some((d) => d.severity === 'error'))
       onProgram(program, order);
+    // The canonical route leaves the install of a generic function to the
+    // run (`DefineFunction`, `library/core.ts`), and a program that is only
+    // checked has no run. The installs come after the checks, so that the
+    // diagnostics are those of a check that does not give its scope.
+    if (installGenerics)
+      for (const statement of boxedStatements)
+        installSkippedGenericClause(ce, statement);
     return diagnostics;
   } finally {
     ce._deadlineFrame = savedFrame;
@@ -2879,9 +2924,10 @@ function nestedEffectRefusals(root: ReturnType<ComputeEngine['box']>): {
 }
 
 /**
- * Whether the canonical `function` statement `statement`, whose body breaks
- * the effect contract `contract`, keeps the contract when the writes to a
- * constant that the check reported are left out. `sites` holds the source
+ * The effects of the canonical `function` statement `statement`, whose body
+ * breaks the effect contract `contract`, when the writes to a constant that
+ * the check reported are left out and the body then keeps the contract;
+ * `undefined` when it still breaks the contract. `sites` holds the source
  * range (`start:end`) of each reported `Assign` or `AddTo`. Each such node of
  * the canonical literal is replaced by a `Tuple` of the positions of its
  * target and of its value, which are still evaluated; every other write,
@@ -2891,19 +2937,19 @@ function nestedEffectRefusals(root: ReturnType<ComputeEngine['box']>): {
  * outside the function for a definition with no effect specifier
  * (`scopeDefault`), effects that the declared ones do not cover otherwise.
  *
- * The result is false when no node is replaced (a node with no source range),
- * and for a destructuring target, which can also write another name.
+ * The result is `undefined` when no node is replaced (a node with no source
+ * range), and for a destructuring target, which can also write another name.
  */
-function refusedOnlyForConstantWrites(
+function effectsWithoutConstantWrites(
   ce: ComputeEngine,
   statement: ReturnType<ComputeEngine['box']>,
   contract: EffectContract,
   sites: ReadonlySet<string>
-): boolean {
-  if (!isFunction(statement, 'DefineFunction')) return false;
+): { effects: EffectSet | undefined } | undefined {
+  if (!isFunction(statement, 'DefineFunction')) return undefined;
   const target = statement.ops[0];
   const literal = statement.ops[1];
-  if (!isSymbol(target) || !isFunction(literal, 'Function')) return false;
+  if (!isSymbol(target) || !isFunction(literal, 'Function')) return undefined;
   const name = target.symbol;
   // The positions that the target of a write evaluates, `undefined` for a
   // target that is not a name, a cell or a field of a name.
@@ -2941,15 +2987,16 @@ function refusedOnlyForConstantWrites(
     return [node.operator, ...node.ops.map(strip)] as MathJsonExpression;
   };
   const stripped = strip(literal);
-  if (!replaced) return false;
+  if (!replaced) return undefined;
   const inferred = inferFunctionLiteralEffects(
     ce,
     ce.box(stripped, { form: 'raw' }),
     { selfName: name }
   );
-  return contract.scopeDefault
+  const kept = contract.scopeDefault
     ? !inferred.escapingWrite
     : isEffectSubset(inferred.effects, contract.declared);
+  return kept ? { effects: inferred.effects } : undefined;
 }
 
 /**
@@ -4464,7 +4511,9 @@ function offsetsOf(
  * - `unresolved-import`: the item that requests `name`, or else the item
  *   `all`, which requested it;
  * - `import-conflict`: the last item whose local name is `name` (the second
- *   of two imports of one name in one statement), or else the item `all`;
+ *   of two imports of one name in one statement), or else the item `all`. A
+ *   conflict with a declaration of the program is reported at the
+ *   declaration instead (`importConflictDiagnostics()`);
  * - `unsupported-import-all`: the item `all`;
  * - `unsupported-specifier`: the source;
  * - `invalid-export`: the item that exports the local name `name`;
@@ -4511,11 +4560,8 @@ function moduleItemRange(
  * and an element assignment that rebinds the name (`xs[1] = 2`), at any
  * depth, also in a function body. A `let`, a parameter or a loop variable of
  * the same name in a nested scope shadows the import: an assignment to it is
- * not reported. A top-level `function` statement of an imported name, a
- * new clause of the imported function, is reported too, at the statement;
- * the engine refuses the program for it (`import-conflict`), which the pass
- * then does not report a second time (`reportedClauses`). A top-level `let`
- * or `const` of the name is left to `import-conflict`.
+ * not reported. A top-level declaration of the name is `import-conflict`
+ * (`importConflictDiagnostics()`).
  *
  * The scope-aware walk of the program (`documentBindings()`) binds the local
  * name of each item of an `import` statement, and each name that `import all`
@@ -4526,8 +4572,8 @@ function moduleItemRange(
  *
  * Each diagnostic is a `static-type-error` that carries the engine code
  * `read-only-import`, at the assignment, with a note on the item of the
- * import. `byStatement` holds them by the index of the top-level statement
- * that holds the assignment.
+ * import. The result holds them by the index of the top-level statement that
+ * holds the assignment.
  */
 function importWriteDiagnostics(
   ce: ComputeEngine,
@@ -4535,14 +4581,10 @@ function importWriteDiagnostics(
   source: string,
   statements: MathJsonExpression[],
   program: ReturnType<ComputeEngine['box']>
-): {
-  byStatement: Map<number, ParsingDiagnostic[]>;
-  reportedClauses: Set<string>;
-} {
+): Map<number, ParsingDiagnostic[]> {
   const byStatement = new Map<number, ParsingDiagnostic[]>();
-  const reportedClauses = new Set<string>();
   const imports = statements.filter((s) => operator(s) === 'Import');
-  if (imports.length === 0) return { byStatement, reportedClauses };
+  if (imports.length === 0) return byStatement;
 
   const writes = constantWritesOf(ce, ast, source, statements, program);
   // The binding of each imported name, with the item that imports it. The
@@ -4571,11 +4613,12 @@ function importWriteDiagnostics(
   }
   for (const [group, item] of imported) {
     const local = group.name;
-    const start = item.localRange?.[0];
     const named = writes.byName.get(local) ?? [];
     const reportedSites = new Set<MathJsonExpression>();
     for (const occurrence of group.occurrences) {
-      if (occurrence.start === start) continue;
+      // Another definition of the binding of the import, a top-level
+      // declaration of the name, is `import-conflict`.
+      if (occurrence.role === 'definition') continue;
       // As in `registerConstant()`: a binding of the name in a nested scope
       // that holds the occurrence shadows the import, also when the write
       // comes before its declaration (`do { c = 5; let c = 2 }` writes the
@@ -4607,24 +4650,14 @@ function importWriteDiagnostics(
       const index = statementHolding(writes, occurrence.start, occurrence.end);
       if (index < 0) continue;
       const statement = statements[index];
-      let site: MathJsonExpression;
-      if (occurrence.role === 'definition') {
-        // Another definition of the binding of the import: a top-level
-        // `function` statement of the name. A `let` or a `const` is
-        // `import-conflict`.
-        if (operator(statement) !== 'DefineFunction') continue;
-        reportedClauses.add(local);
-        site = statement;
-      } else {
-        const isWrite =
-          occurrence.role === 'write' ||
-          writes.compoundTargets.has(occurrence.start);
-        if (!isWrite || writes.cellStores.has(occurrence.start)) continue;
-        site = assignmentWriting(statement, occurrence.start) ?? statement;
-        // `(l[1], l[2]) := v` writes `l` twice: one diagnostic.
-        if (reportedSites.has(site)) continue;
-        reportedSites.add(site);
-      }
+      const isWrite =
+        occurrence.role === 'write' ||
+        writes.compoundTargets.has(occurrence.start);
+      if (!isWrite || writes.cellStores.has(occurrence.start)) continue;
+      const site = assignmentWriting(statement, occurrence.start) ?? statement;
+      // `(l[1], l[2]) := v` writes `l` twice: one diagnostic.
+      if (reportedSites.has(site)) continue;
+      reportedSites.add(site);
       const [from, to] = statementRange(site, source);
       const diagnostic: ParsingDiagnostic = {
         severity: 'error',
@@ -4650,7 +4683,7 @@ function importWriteDiagnostics(
       else list.push(diagnostic);
     }
   }
-  return { byStatement, reportedClauses };
+  return byStatement;
 }
 
 /**
@@ -4661,6 +4694,145 @@ function importWriteDiagnostics(
  */
 function importAssignmentError(name: string): MathJsonExpression {
   return ['Error', ['ErrorCode', { str: 'read-only-import' }, { str: name }]];
+}
+
+/** The names that the raw top-level statement `statement` declares, each as
+ * the program writes it (`writtenName()`) and with the node of its name: a
+ * function, the targets of a `let` or a `const`, a type, a protocol, or a
+ * sum type and its variants. */
+function topLevelDeclarations(
+  statement: MathJsonExpression
+): { name: string; node: MathJsonExpression }[] {
+  const nodes: MathJsonExpression[] = [];
+  const addTarget = (target: MathJsonExpression): void => {
+    if (operator(target) === 'Tuple')
+      for (const element of operands(target)) {
+        // The wildcard `_` of a pattern declares no name.
+        if (symbol(element) !== '_') addTarget(element);
+      }
+    else nodes.push(target);
+  };
+  const [first, ...rest] = operands(statement);
+  if (first === undefined) return [];
+  switch (operator(statement)) {
+    case 'Declare':
+      addTarget(first);
+      break;
+    case 'DefineFunction':
+    case 'DeclareType':
+    case 'DeclareProtocol':
+      nodes.push(first);
+      break;
+    case 'DeclareSumType':
+      nodes.push(first);
+      for (const variant of rest) {
+        const name = operator(variant) === 'Tuple' ? operand(variant, 1) : null;
+        if (name !== null) nodes.push(name);
+      }
+      break;
+  }
+  return nodes.flatMap((node) => {
+    const name = declarationName(node);
+    return name === undefined || name === 'Nothing'
+      ? []
+      : [{ name: writtenName(name), node }];
+  });
+}
+
+/**
+ * The top-level declarations of a name that the program imports, which the
+ * engine refuses with the error `import-conflict`: the first declaration of
+ * each name, at the name that it declares, with a note on each item that
+ * imports the name. The parser gives the name of a variant of a sum type the
+ * range of the whole statement, so a variant is reported there.
+ *
+ * The engine gives the error to the `Import` statement, and only for the
+ * first name in conflict (`bindProgramImports()`,
+ * `library/control-structures.ts`). So the names are read from the items of
+ * each `Import` statement in error, and those of `import all` from the
+ * resolver, as the engine reads them.
+ *
+ * `rawStatements` are the statements in source order, `boxedStatements` the
+ * canonical statements in the order of the pass, and `order` the index in
+ * `rawStatements` of each of them. When the preparation of the program was
+ * interrupted, a declaration that it did not reach is not in `order`: the
+ * conflict is then left to the error of the import. `byStatement` holds the
+ * diagnostics by the index of the declaration in `rawStatements`, and `names`
+ * the names reported.
+ */
+function importConflictDiagnostics(
+  ce: ComputeEngine,
+  source: string,
+  rawStatements: ReadonlyArray<MathJsonExpression>,
+  order: ReadonlyArray<number>,
+  boxedStatements: ReadonlyArray<ReturnType<ComputeEngine['box']>>
+): {
+  byStatement: Map<number, ParsingDiagnostic[]>;
+  names: Set<string>;
+} {
+  const byStatement = new Map<number, ParsingDiagnostic[]>();
+  const names = new Set<string>();
+  // The ranges of the items that import each name, in the statements in
+  // error.
+  const imported = new Map<string, [number, number][]>();
+  const addImport = (local: string, item: ModuleItem): void => {
+    const name = writtenName(local);
+    const ranges = imported.get(name) ?? [];
+    if (item.range !== undefined) ranges.push(item.range);
+    imported.set(name, ranges);
+  };
+  order.forEach((index, i) => {
+    const statement = rawStatements[index];
+    const boxed = boxedStatements[i];
+    if (operator(statement) !== 'Import' || boxed?.operator !== 'Error') return;
+    const specifier = stringValue(operand(statement, 1));
+    for (const item of moduleItems(statement)) {
+      if (!item.all) {
+        addImport(item.second, item);
+        continue;
+      }
+      const listed =
+        specifier === null
+          ? undefined
+          : ce.importResolver?.({ specifier, name: '*', all: true });
+      if (listed !== undefined && 'names' in listed)
+        for (const name of listed.names) addImport(name, item);
+    }
+  });
+  if (imported.size === 0) return { byStatement, names };
+
+  const visited = new Set(order);
+  rawStatements.forEach((statement, index) => {
+    if (!visited.has(index)) return;
+    const found: ParsingDiagnostic[] = [];
+    for (const { name, node } of topLevelDeclarations(statement)) {
+      const items = imported.get(name);
+      if (items === undefined || names.has(name)) continue;
+      names.add(name);
+      const [from, to] = offsetsOf(node) ?? statementRange(statement, source);
+      found.push({
+        severity: 'error',
+        message: [
+          'static-type-error',
+          describeError([
+            'Error',
+            ['ErrorCode', { str: 'import-conflict' }, { str: name }],
+          ]),
+          epsilSnippet(statement),
+          'import-conflict',
+        ],
+        code: 'import-conflict',
+        args: [name],
+        range: [from, to, from],
+        notes: items.map((range) => ({
+          message: `\`${name}\` is imported here`,
+          range,
+        })),
+      });
+    }
+    if (found.length > 0) byStatement.set(index, found);
+  });
+  return { byStatement, names };
 }
 
 /** Whether the raw node `node` is a `const` declaration:
@@ -7223,6 +7395,13 @@ export function describeError(error: MathJsonExpression): string {
       // No site: the caret is on the division. There is no alternative
       // operator to name — a point has no reciprocal.
       return 'a point cannot be a divisor';
+    case 'protocol-call-ambiguous':
+    case 'protocol-property-ambiguous':
+      // No site: the payload is complete sentences that name the member and
+      // say what to write, and the caret is on the call.
+      return payload.length === 0
+        ? code.replaceAll('-', ' ')
+        : payload.join(' ');
     case 'no-product-between-points': {
       // No site: the caret is already on the product. The payload is a
       // machine-readable marker saying whether `Cross` applies, followed by

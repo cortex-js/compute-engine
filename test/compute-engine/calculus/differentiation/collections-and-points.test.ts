@@ -1,4 +1,6 @@
 import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
+import type { MathJsonExpression } from '../../../../src/math-json/types';
 
 describe('Named points', () => {
   /**
@@ -807,5 +809,108 @@ describe('The derivative of a symbol of numbers (CE-3848)', () => {
     const d = ce.box(['D', 'q', 'u']);
     expect(d.type.toString()).toBe('real | tuple<real, real>');
     expect(d.evaluate().operator).toBe('D');
+  });
+});
+
+describe('An element of a written-out list (CE-3922)', () => {
+  test('the element of a matrix parameter', () => {
+    const source = `
+      function f(g) { D(g[1][2], y) }
+      let first = f([[x, y], [x, y]])
+      function h(g) { D(g[1][2], x) }
+      let second = h([[1, 2], [1, x]])
+      let third = h([[1, x^2], [1, x]])
+      (first, second, third)`;
+    const { value } = executeEpsil(new ComputeEngine(), source);
+    expect(value?.toString()).toBe('(1, 0, 2x)');
+  });
+
+  const rows: MathJsonExpression = [
+    'List',
+    ['List', 'x', 'y'],
+    ['List', ['Square', 'y'], 1],
+  ];
+  // The symbols have no known type, so the scalar `0` in the derivative
+  // of a row does not tell whether it stands for a number or for a point.
+  test.each<[string, MathJsonExpression, string]>([
+    ['At of At', ['At', ['At', rows, 1], 2], '1'],
+    ['negative indexes', ['At', ['At', rows, -1], -2], '2y'],
+    ['At with two indexes', ['At', rows, 1, 2], '1'],
+    ['First', ['First', ['List', 'x', 'y']], '0'],
+    ['Second', ['Second', ['List', 'x', 'y']], '1'],
+    ['Third', ['Third', ['List', 'x', 1, 'y']], '1'],
+    ['Last of First', ['Last', ['First', rows]], '1'],
+    [
+      'a row of a list of matrices',
+      ['At', ['At', ['List', rows], 1], 1],
+      '[0,1]',
+    ],
+    [
+      'a coordinate of a point',
+      ['PointY', ['First', ['List', ['Tuple', 'x', 'y']]]],
+      '1',
+    ],
+    ['an absent element', ['First', ['List', 'Missing', 'y']], '"Missing"'],
+  ])('%s', (_name, element, expected) => {
+    const ce = new ComputeEngine();
+    expect(ce.box(['D', element, 'y']).evaluate().toString()).toBe(expected);
+  });
+
+  test('a constant element that is a stored list gives a list of zeros', () => {
+    const ce = new ComputeEngine();
+    ce.assign('V', ce.box(['List', 1, 2]));
+    const list: MathJsonExpression = ['List', 'V', ['List', 'x', 1]];
+    for (const element of [
+      ['First', list],
+      ['At', list, 1],
+    ])
+      expect(
+        ce
+          .box(['D', element as MathJsonExpression, 'x'])
+          .evaluate()
+          .toString()
+      ).toBe('[0,0]');
+  });
+
+  test.each([
+    ['first([v, [x, 1]])', '[0,0]'],
+    ['[[v, [x, 1]], [v, v]][1, 1]', '[0,0]'],
+    ['first([1..3, [x, 1]])', '[0,0,0]'],
+    ['norm([w, [x, 1]][1])', '0'],
+    ['max([w, [x, 1]][1])', '0'],
+    ['x * norm([w, [x, 1]][1])', '||w||'],
+  ])('a constant list in a formula: D(%s, x)', (formula, expected) => {
+    const source = `
+      let v = [1, 2]
+      let w: vector<integer^2> = [3, 4]
+      D(${formula}, x)`;
+    const { value } = executeEpsil(new ComputeEngine(), source);
+    expect(value?.toString()).toBe(expected);
+  });
+
+  test('a constant element that is a call with a point value', () => {
+    const ce = new ComputeEngine();
+    ce.declare('g', '(real) -> tuple<real, real>');
+    ce.declare('y', 'real');
+    const d = ce.box([
+      'D',
+      ['First', ['List', ['g', 'y'], ['Tuple', 'x', 'x']]],
+      'x',
+    ]);
+    expect(d.evaluate().toString()).toBe('(0, 0)');
+  });
+
+  test('a user function with the name of a selector is not read as one', () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'First',
+      ce.box(['Function', ['List', 't', ['Square', 'x']], 't'])
+    );
+    const d = ce.box([
+      'D',
+      ['At', ['First', ['List', 'x', ['List', 1, 1]]], 1],
+      'x',
+    ]);
+    expect(d.evaluate().toString()).not.toBe('0');
   });
 });

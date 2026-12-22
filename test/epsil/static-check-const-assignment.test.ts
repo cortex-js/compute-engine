@@ -299,6 +299,164 @@ describe('RUN: ONE REPORT, WITH THE CODE', () => {
     ]);
   });
 
+  // CE-3885: the run refuses a `function` statement whose body writes a
+  // constant for the `scope` effect of that write. The check reports the
+  // write and not the refusal, and the run gives the same diagnostics.
+  test.each([
+    [
+      'no effect specifier',
+      'const k = [1, 2]\nfunction w() { k[1] = 5; 1.0 }\nw()',
+      'w()',
+    ],
+    [
+      'a pure function',
+      'const k = [1, 2]\nfunction w() pure -> real { k[1] = 5; 1.0 }\nw()',
+      'w()',
+    ],
+    [
+      'a function that defines such a local function',
+      'const k = [1, 2]\nfunction outer() { function w() { k[1] = 5; 1.0 }; w() }\nouter()',
+      'outer()',
+    ],
+    [
+      'a function defined before the constant',
+      'function w() pure { k[1] = 5; 1.0 }\nconst k = 1..3\nw()',
+      'w()',
+    ],
+    [
+      'a refused local function of a block',
+      'const k = [1, 2]\ndo { function w() pure -> real { k[1] = 5; 1.0 }; w() }\n2',
+      '2',
+    ],
+    [
+      // The error value of `w` reaches each statement that calls `outer`.
+      'a refused local function, called from other statements',
+      `const k = [1, 2]
+function outer() scope { function w() pure -> real { k[1] = 5; 1.0 }; w() }
+let z = outer()
+[outer(), 1]
+for i in 1..2 { [outer(), 2]; i }
+2`,
+      '2',
+    ],
+    [
+      'a refused local function that ends a body with a stated effect',
+      'const k = [1, 2]\nfunction outer() scope { function w() pure -> real { k[1] = 5; 1.0 } }\nouter()\n2',
+      '2',
+    ],
+    [
+      'a clause of a function that states its effects',
+      'const k = [1, 2]\nfunction w(0) pure { k[1] = 5; 1 }\nfunction w(n) pure { n }\n2',
+      '2',
+    ],
+    [
+      'a clause with no effect specifier, before a pure clause',
+      'const k = [1, 2]\nfunction w(0) { k[1] = 5; 1 }\nfunction w(n) pure { n }\n2',
+      '2',
+    ],
+    [
+      'a clause with another effect that the other clause allows',
+      'const k = [1, 2]\nfunction w(0) { k[1] = 5; random() }\nfunction w(n) random { n }\n2',
+      '2',
+    ],
+    [
+      'a clause that states its effects, before a clause that does not',
+      'const k = [1, 2]\nfunction w(0) random { k[1] = 5; random() }\nfunction w(n) { n }\n2',
+      '2',
+    ],
+  ])('a function that writes a constant: %s', (_, source, value) => {
+    const r = run(source);
+    expect(r.value.toString()).toBe(value);
+    expect(r.diagnostics.map((d) => [d.message[0], d.message[3]])).toEqual([
+      ['static-type-error', 'constant-assignment'],
+    ]);
+    expect(r.diagnostics).toEqual(
+      withoutUnreadLocals(checkSource(source).diagnostics)
+    );
+  });
+
+  test('a function that also breaks its effects in another way keeps both errors', () => {
+    const codes = (source: string, ce?: ComputeEngine) =>
+      run(source, ce).diagnostics.map((d) => [d.message[0], d.message[3]]);
+    expect(
+      codes(
+        'let d = 1\nconst k = [1, 2]\nfunction w() { k[1] = 5; d = 2; 1.0 }\nw()'
+      )
+    ).toEqual([
+      ['static-type-error', 'scope-not-declared'],
+      ['static-type-error', 'constant-assignment'],
+    ]);
+    // A constant of an earlier program: the check does not report the write,
+    // so the refusal is reported.
+    const ce = new ComputeEngine();
+    expect(codes('const k = [1, 2]', ce)).toEqual([]);
+    expect(codes('function w() { k[1] = 5; 1.0 }\n2', ce)).toEqual([
+      ['static-type-error', 'scope-not-declared'],
+    ]);
+    // The other clause allows no effect, and `random()` is one: the write to
+    // the constant is not the only cause.
+    expect(
+      codes(
+        'const k = [1, 2]\nfunction w(0) { k[1] = 5; random() }\nfunction w(n) pure { n }\n2'
+      )
+    ).toEqual([
+      ['static-type-error', 'constant-assignment'],
+      ['runtime-error', 'incompatible-clause-effects'],
+    ]);
+    expect(
+      codes(
+        'const k = [1, 2]\nfunction w(0) pure { k[1] = 5; 1 }\nfunction w(n) random { n }\n2'
+      )
+    ).toEqual([
+      ['static-type-error', 'constant-assignment'],
+      ['runtime-error', 'incompatible-clause-effects'],
+    ]);
+  });
+
+  test('the unreported refusal does not hide another error', () => {
+    const program = `const k = [1, 2]
+function outer() scope { function w() pure -> real { k[1] = 5; 1.0 }; w() }
+function h(x: any) -> any { sin(x) }
+function f(i) scope -> any { if i == 1 { outer() } else { h("a") } }
+`;
+    for (const statement of [
+      '[outer(), h("a")]',
+      'for i in 1..2 { [outer(), h("a")]; i }',
+      // The two errors are at one statement, in different iterations.
+      'for i in 1..2 { [f(i), 1]; i }',
+    ])
+      expect(
+        run(`${program}${statement}\n2`).diagnostics.map((d) => [
+          d.message[0],
+          d.message[3],
+        ])
+      ).toEqual([
+        ['static-type-error', 'constant-assignment'],
+        ['runtime-error', 'incompatible-type'],
+      ]);
+  });
+
+  test('a refused function of an earlier program at the same place is reported', () => {
+    // The two statements `function w() …` have the same name and range.
+    const earlier =
+      'let pad = 123456\nfunction old() random { function w() pure { random(      ) }; w() }\n2';
+    const source =
+      'const k = [1, 2]\nfunction fre() scope  { function w() pure { k[1] = 5; 1.0  }; w() }\nold()\n2';
+    const range = (s: string) => [
+      s.indexOf('function w'),
+      s.indexOf('}; w()') + 1,
+    ];
+    expect(range(earlier)).toEqual(range(source));
+    const ce = new ComputeEngine();
+    run(earlier, ce);
+    expect(
+      run(source, ce).diagnostics.map((d) => [d.message[0], d.message[3]])
+    ).toEqual([
+      ['static-type-error', 'constant-assignment'],
+      ['runtime-error', 'incompatible-type'],
+    ]);
+  });
+
   test('a library constant: the run-time report carries the code', () => {
     const r = run('Pi = 3\nPi');
     expect(r.diagnostics.map((d) => d.message)).toEqual([

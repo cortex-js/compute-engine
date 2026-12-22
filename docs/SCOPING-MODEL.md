@@ -133,7 +133,16 @@ not `noAutoDeclare` (`freeNameHomeScope()`). The home scope also skips the
 scope of a binder when the name is boxed in that scope after the binder was
 canonicalized (by a `subs()` during its evaluation). The free name of the
 body of a function literal has its home scope in the scope that the literal
-is written in.
+is written in. A free name that an evaluation makes (the `q` of the value of
+`D(q^2, q)`) has the home of the same name in the evaluated expression, or
+else the nearest scope of the chain where the evaluation started. When a
+function is called whose chain meets that chain only above the scope of the
+caller (a function of a file module, or of a sibling scope), the home is the
+scope of the function that the host made (`ce.createScope()`, or
+`ce.pushScope()` with no argument; `UnitEnvironment.homeScopeOf()`). So a
+function of a file module gives the free names of the module, whatever program
+calls it. A function defined in a child of the scope of the caller gives the
+free names of the caller (CE-4146).
 
 **Resolution.** An expression resolves each name from the scope it was
 boxed in, its home scope, for its type and for its value; the current scope
@@ -162,6 +171,14 @@ expression boxed in it reads them.
 `compare.ts`) when both resolve to the same definition. When neither
 resolves, they are the same binding when both are free names with the same
 home scope and name. A free name is never the variable of a binder.
+
+In an Epsil program, an operation can start in the call of a function that the
+program defines: the read of `dg[1]`, with
+`let dg = [D(sin(q), q) for k in 1..1]`, evaluates `D` there. The scope of the
+call is not the home scope of the `q` that the operation makes. That `q` has its
+home where the evaluation of the statement puts it, which is the home of the `q`
+of the body, so `dg[1] - cos(q)` is 0
+(`EngineBoxingState.operationStartScope()`).
 
 The setters `value` and `type` of a free name are host writes: they declare
 the name in its home scope, as `ce.assign()` and `ce.declare()` do
@@ -791,14 +808,17 @@ Outside that scope, `i` is the imaginary unit.
 
 - `Limit`, `NLimit`, `NIntegrate` and `ND` take the first candidate in sorted
   order (code-unit order: `y` for `y·z`, `a` for `a·x`). For `NLimit`,
-  `NIntegrate` and `ND`, the parameters of the functions around the call come
-  after the other candidates (`parametersLast()`): the variable is `x` in
+  `NIntegrate` and `ND`, the names bound around the call (a function parameter,
+  an index of `Sum`, of a comprehension or of a loop, the variable of `D` or
+  `Integrate`) come after the other candidates (`boundNamesLast()`): the
+  variable is `x` in
   `g(a) := NIntegrate(a·x, 0, 1)`, so `g(3)` is 1.5, and also in
-  `g(x) := NIntegrate(x^2, 0, 1)`, which has no other name. A parameter written
+  `g(x) := NIntegrate(x^2, 0, 1)`, which has no other name. A bound name written
   in the point or in a bound keeps the sorted order: with `y := 5`,
   `slope(x) := ND(x^2·y, x)` is the derivative in `x`, and `slope(3)` is 30.
-  The rule holds for a parameter only: a local (`let a = 3`) and an index
-  (`Sum`, a comprehension) keep the sorted order.
+  A local (`let a = 3`) and the variable of a set-builder keep the sorted
+  order, and so does a name that only a stored formula has: with `F := a·t^2`,
+  the `a` of `2F` is not the index `a` of a sum around the call.
   `NLimit`, `NIntegrate` and `ND` make the choice again at evaluation when a
   name of the operand got, lost or changed a formula after the call was boxed
   (`staleImplicitOperand()`), so the call has the value of the same call boxed
@@ -811,6 +831,17 @@ Outside that scope, `i` is the imaginary unit.
   `g(t^3)` is 1. A name of the caller that is also a parameter or a local of the
   function with a value is another variable (`capturedNames()`): with
   `g(p, x) := NIntegrate(p·x, 0, 1)`, `g(x^2, 3)` and `g(t^2, 3)` are both 1.
+  A list or a function that leaves the call can hold a numerical operator that
+  is evaluated after the call ends. The formulas of the parameters are put in
+  its operand, and its variable is chosen again, when the call ends
+  (`openNumericalOperands()`): with
+  `function g(p) { [nIntegrate(a*p, 0, 1) for a in 1..2] }`, `g(t^2)` is the
+  list `1/3, 2/3`. An operand with a written variable (`t => a*p`) keeps it. A
+  name of the operand is the parameter only when it has the definition of the
+  parameter: the `p` of a list or a callback that is given to `g(p)` is another
+  variable. The samples of a numerical operator read a free name of the caller
+  by its own definition (`withOwnFreeNames()`), not by the parameter with the
+  same name.
 - `Integrate` gives each limit that names no variable the next candidate in
   sorted order, when no limit names a variable. A candidate that no limit takes
   stays a free symbol.
@@ -1183,6 +1214,17 @@ A function value keeps the activation it was made in. With
 `for d in [3, 6] { if d == 3 { h = (x => x + d) } }; h(1)` is `4`. A call of
 a hold function with a `bind` parameter substitutes each held argument, as
 the caller boxed it, into the body: `mySum(k^2, k, 3)` is `14`.
+
+The guard and the body of a case of a `Match` are raw until the case is
+selected. They are then boxed as function literals in the static scope of the
+activation in progress (`staticScopeOf()`), not in the activation, so the
+literal is used again in later calls and iterations: it reads the parameters
+and the locals around the `Match` in the activation of each use
+(`caseClosure()`, `boxed-expression/match-dispatch.ts`). It is boxed again
+when a definition, a declaration or an assumption that the boxing can read
+changed. When an activation holds other bindings than its static scope, or
+its parents are not the activations of the static parents, the case is boxed
+in the activation, for that use only.
 
 ### Quotation storage
 

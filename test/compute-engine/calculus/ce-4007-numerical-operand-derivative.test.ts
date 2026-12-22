@@ -233,7 +233,8 @@ print(g(x^2, 3))`);
 print(g(a*t^2, 3))
 print(g(a*x^2, 3))`);
     expect(t).toMatch(/^(NaN|ND\()/);
-    expect(x).toBe(t);
+    // The same result, with the name that the caller wrote.
+    expect(x.replace('x^2', 't^2')).toBe(t);
   });
 
   test('CE-4042: a renamed name of the caller keeps its place in the order', () => {
@@ -291,6 +292,42 @@ print(g(3))`);
   nIntegrate(sum(p, (p, 1, 2))*x, 0, 1)
 }
 print(g(x^2, 3))`);
+    expect(Number(line)).toBeCloseTo(1.5, 7);
+  });
+
+  test.each([
+    ['sum(nIntegrate(a*x, 0, 1), (a, 1, 2))', [1.5]],
+    ['product(nIntegrate(a*x, 0, 1), (a, 1, 2))', [0.5]],
+    ['sum(nIntegrate(a*b*x, 0, 1), (a, 1, 2), (b, 1, 2))', [4.5]],
+    ['[nIntegrate(a*x, 0, 1) for a in 1..2]', [0.5, 1]],
+    ['[nLimit(a*x, 2) for a in 1..2]', [2, 4]],
+    ['[nd(a*x^2, 1) for a in 1..2]', [2, 4]],
+    // The index is the variable when there is no other name, or when it is
+    // written in the point or a bound.
+    ['sum(nIntegrate(k^2, 0, 1), (k, 1, 2))', [2 / 3]],
+    ['[nd(x^2*y, x) for x in 1..2]', [10, 20]],
+    ['[nIntegrate(x^2*y, 0, x) for x in 1..2]', [5 / 3, 40 / 3]],
+  ])('an index is the variable only as the last choice: %s', (call, values) => {
+    const [line] = printed(`let y = 5\nprint(${call})`);
+    const actual = line.replace(/[[\]]/g, '').split(',').map(Number);
+    expect(actual).toHaveLength(values.length);
+    actual.forEach((v, i) => expect(v).toBeCloseTo(values[i], 7));
+  });
+
+  test.each(['a', 'c'])(
+    'a name of a stored formula is not the index %s of the comprehension',
+    (index) => {
+      expect(
+        printed(`let F = a*t^2
+print([nIntegrate(2F, 0, 1) for ${index} in 1..2])`)
+      ).toEqual(['[NaN,NaN]']);
+    }
+  );
+
+  test('the index of a loop is not the variable', () => {
+    const [line] = printed(`let s = 0
+for a in 1..2 { s = s + nIntegrate(a*x, 0, 1) }
+print(s)`);
     expect(Number(line)).toBeCloseTo(1.5, 7);
   });
 

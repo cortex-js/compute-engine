@@ -1,4 +1,6 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { expand } from '../../../src/compute-engine/boxed-expression/expand';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import { checkJson, engine } from '../../utils';
 import { isFunction } from '../../../src/compute-engine/boxed-expression/type-guards';
 
@@ -26,6 +28,119 @@ describe('EXPAND POWER', () => {
       ]
       eval-auto = 4096b^(12) + 12288a * b^(10) + 15360b^8 * a^2 + 10240b^6 * a^3 + 3840a^4 * b^4 + 768a^5 * b^2 + 64a^6
     `));
+});
+
+describe('CE-3794: an integer power of a product or a quotient', () => {
+  const ce = new ComputeEngine();
+  ce.declare('Y', 'any');
+  ce.declare('Z', 'any');
+  ce.declare('draw', { signature: '(number) -> number', effects: ['random'] });
+  const expanded = (s: string) =>
+    ce
+      .expr(['Expand', ce.parse(s)])
+      .evaluate()
+      .toString();
+
+  test('the Epsil program of the issue', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      '[expand((n * (n + 1) / 2)^2), expand((n * (n + 1))^2), expand(n^2 * (n + 1)^2)]'
+    );
+    expect(value.toString()).toBe(
+      '[1/4 * n^4 + 1/2 * n^3 + 1/4 * n^2,n^4 + 2n^3 + n^2,n^4 + 2n^3 + n^2]'
+    );
+  });
+
+  test.each([
+    ['(xy)^2', 'x^2 * y^2'],
+    ['(xy)^2-x^2y^2', '0'],
+    ['3(n(n+1))^2', '3n^4 + 6n^3 + 3n^2'],
+    ['(-n(n+1))^3', '-n^6 - 3n^5 - 3n^4 - n^3'],
+    ['(n(n+1))^{-2}', '1 / (n^4 + 2n^3 + n^2)'],
+    ['((x+1)^2(x-1))^2', 'x^6 + 2x^5 - x^4 - 4x^3 - x^2 + 2x + 1'],
+    // The numerator is expanded, the denominator is not
+    ['(\\frac{n+1}{m})^2', 'n^2 / m^2 + (2n) / m^2 + m^(-2)'],
+    ['(\\frac{x}{z+1})^3', 'x^3 / (z + 1)^3'],
+    [
+      '(x\\frac{y+1}{y-1})^2',
+      '(x^2 * y^2) / (y - 1)^2 + (2y * x^2) / (y - 1)^2 + x^2 * (y - 1)^(-2)',
+    ],
+  ])('%s', (input, result) => expect(expanded(input)).toBe(result));
+
+  test('a power of a product with a power of a product', () => {
+    const inner = ['Power', ['Multiply', 'y', ['Add', 'n', 1]], 2];
+    const expr = ce.box(['Power', ['Multiply', 'x', inner], 2] as any);
+    const same = ce.parse('x^2 y^4 (n^4+4n^3+6n^2+4n+1)');
+    expect(expand(expr).isSame(expand(same))).toBe(true);
+    expect(expand(expr).nops).toBe(5);
+  });
+
+  test('a power with a float or a symbolic exponent is not expanded', () => {
+    for (const s of ['(n(n+1))^{2.0}', '(n(n+1))^{k}', '(n(n+1))^{1/2}']) {
+      const expr = ce.parse(s);
+      expect(ce.expr(['Expand', expr]).evaluate().isSame(expr)).toBe(true);
+    }
+  });
+
+  test('a power of two factors that may be matrices is not expanded', () => {
+    const expr = ce.box(['Power', ['Multiply', 'Y', 'Z', ['Add', 'n', 1]], 2]);
+    expect(expand(expr).isSame(expr)).toBe(true);
+  });
+
+  test('the power of the product of a matrix and a vector keeps its value', () => {
+    ce.declare('M', 'matrix<2x2>');
+    ce.declare('v', 'vector<2>');
+    const values = {
+      M: ce.box(['List', ['List', 1, 2], ['List', 3, 4]]),
+      v: ce.box(['List', 2, 3]),
+      n: ce.number(1),
+    };
+    for (const [factors, value] of [
+      [['M', 'v'], '[64,324]'],
+      [['M', 'v', ['Add', 'n', 1]], '[256,1296]'],
+      [['v', ['Add', 'n', 1]], '[16,36]'],
+    ] as const) {
+      const expr = ce.box(['Power', ['Multiply', ...factors], 2]);
+      expect(expand(expr).subs(values).evaluate().toString()).toBe(value);
+    }
+  });
+
+  test('the power of a quotient by a matrix is not expanded', () => {
+    for (const base of [
+      ['Divide', 'x', 'Z'],
+      ['Multiply', 'x', ['Divide', 'Y', 'Z']],
+    ]) {
+      const expr = ce.box(['Power', base, 2] as any);
+      expect(expand(expr).isSame(expr)).toBe(true);
+    }
+  });
+
+  test('a factor that draws is not copied', () => {
+    const expr = ce.box([
+      'Power',
+      ['Multiply', ['Add', ['draw', 'n'], 1], ['Add', 'n', 1]],
+      2,
+    ]);
+    expect(expand(expr).toString()).toBe('(n^2 + 2n + 1) * (draw(n) + 1)^2');
+  });
+
+  test('a power of a product with an ellipsis is not expanded', () => {
+    const expr = ce.parse('(2 \\cdot 4 \\cdots 2n)^2');
+    expect(expand(expr).isSame(expr)).toBe(true);
+  });
+
+  test('simplify() distributes the power of a product, and does not expand a large one', () => {
+    expect(ce.parse('(x(x+y))^2').simplify().toString()).toBe(
+      'x^2 * (x + y)^2'
+    );
+    for (const s of [
+      '(\\frac{x+y+z+w+1}{m})^{12}',
+      '(\\frac{(a+b+c+d)(p+q+r+s)}{m})^6',
+    ]) {
+      const expr = ce.parse(s);
+      expect(expr.simplify().isSame(expr)).toBe(true);
+    }
+  });
 });
 
 describe('EXPAND PRODUCT', () => {
@@ -109,18 +224,23 @@ describe('Distribute is value-preserving', () => {
     ['(a + b + c) d', 'a * d + b * d + c * d'],
   ])('Distribute(%s) = %s', (src, expected) => {
     expect(
-      ce4.function('Distribute', [ce4.parse(src)]).evaluate().toString()
+      ce4
+        .function('Distribute', [ce4.parse(src)])
+        .evaluate()
+        .toString()
     ).toBe(expected);
   });
 
   test('numeric oracle: distributing does not change the value', () => {
     const vals = { a: 2, b: 3, c: 5, d: 7, x: 2, y: 3, z: 5 };
     const at = (e: any) =>
-      e.subs(
-        Object.fromEntries(
-          Object.entries(vals).map(([k, v]) => [k, ce4.box(v)])
+      e
+        .subs(
+          Object.fromEntries(
+            Object.entries(vals).map(([k, v]) => [k, ce4.box(v)])
+          )
         )
-      ).N().re;
+        .N().re;
     for (const src of [
       '(a + b) c',
       '(a + b)(c + d)',
@@ -153,13 +273,21 @@ describe('transformers inline user-defined functions', () => {
     ['Together', 'a^2 - 4'],
     ['Distribute', 'a^2 - 4'],
   ])('%s(g(a)) = %s', (head, expected) => {
-    expect(ce5.box([head, ['g', 'a']]).evaluate().toString()).toBe(expected);
+    expect(
+      ce5
+        .box([head, ['g', 'a']])
+        .evaluate()
+        .toString()
+    ).toBe(expected);
   });
 
   test('Factor(g(a)) factors the inlined body', () => {
-    expect(ce5.box(['Factor', ['g', 'a']]).evaluate().toString()).toBe(
-      '(a - 2) * (a + 2)'
-    );
+    expect(
+      ce5
+        .box(['Factor', ['g', 'a']])
+        .evaluate()
+        .toString()
+    ).toBe('(a - 2) * (a + 2)');
   });
 
   // A transformer resolves symbols bound to a value in its operand: an
@@ -169,9 +297,12 @@ describe('transformers inline user-defined functions', () => {
     const ce6 = new ComputeEngine();
     ce6.assign('g', ce6.parse('t \\mapsto t^2'));
     ce6.assign('b', 5);
-    expect(ce6.box(['Expand', ['g', ['Add', 'b', 1]]]).evaluate().toString()).toBe(
-      '36'
-    );
+    expect(
+      ce6
+        .box(['Expand', ['g', ['Add', 'b', 1]]])
+        .evaluate()
+        .toString()
+    ).toBe('36');
   });
 
   // …but `.simplify()` on an expression stays value-blind. Only the operand
@@ -242,9 +373,7 @@ describe('CE-1307: the expansion of a power of a sum has a bound on its terms', 
 
   test('Expand expands (x + y + z + w)^32', () => {
     // C(35, 3) = 6545 terms, whose coefficients sum to 4^32
-    const result = ce
-      .expr(['Expand', ce.parse('(x+y+z+w)^{32}')])
-      .evaluate();
+    const result = ce.expr(['Expand', ce.parse('(x+y+z+w)^{32}')]).evaluate();
     expect(isFunction(result, 'Add') && result.ops.length).toBe(6545);
     const at1 = result.subs({ x: 1, y: 1, z: 1, w: 1 }).evaluate();
     expect(at1.isSame(ce.number(4n ** 32n))).toBe(true);

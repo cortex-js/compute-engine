@@ -6,6 +6,9 @@ import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil';
 import { validEpsil } from '../utils';
 import { protocolEdges } from '../../src/compute-engine/conformance-store';
+import { explainErrorCode } from '../../src/epsil/error-explanations';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 //
 // Epsil protocol declarations, conformances, implementations, and dispatch.
@@ -2462,5 +2465,134 @@ describe('a named argument of a call of a member named like a library function',
     );
     expect(r.diagnostics).toEqual([]);
     expect(r.value.toString()).toBe('(7, 7)');
+  });
+});
+
+describe('PROTOCOL ERRORS SAY WHAT TO WRITE (CE-3734)', () => {
+  const TWO_MUL = [
+    'protocol Monoid { function mul(self: Self, other: Self) -> Self }',
+    'protocol Scalable { function mul(self: Self, other: Self) -> Self }',
+    'type integer is Monoid { function mul(self, other: integer) -> integer { self * other } }',
+    'type integer is Scalable { function mul(self, other: integer) -> integer { 2 * self * other } }',
+    'let k = 3',
+    'let total = 3',
+    'let `if` = 3',
+  ].join('\n');
+
+  const valueOf = (source: string): string =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+
+  test.each([
+    ['mul(3, 4)', 'Monoid.mul(3, 4)', '12'],
+    ['mul(3, 4)', 'Scalable.mul(3, 4)', '24'],
+    ['k.mul(4)', 'Monoid.mul(k, 4)', '12'],
+    // The text form of the engine writes this name between double quotes.
+    ['total.mul(4)', 'Monoid.mul(total, 4)', '12'],
+  ])('`%s` advises `%s`, which gives %s', (call, advice, result) => {
+    expect(valueOf(`${TWO_MUL}\n${call}`)).toContain(`\`${advice}\``);
+    expect(valueOf(`${TWO_MUL}\n${advice}`)).toBe(result);
+  });
+
+  test('an argument that is not a name or a literal is left out of the advice', () => {
+    // The text form of the engine is not Epsil for every expression.
+    // A reserved word needs its backquotes, which the text cannot hold.
+    for (const call of ['mul(k + 1, 4)', 'mul(`if`, 4)'])
+      expect(valueOf(`${TWO_MUL}\n${call}`)).toContain(
+        'Write `Monoid.mul(…)` or `Scalable.mul(…)`'
+      );
+  });
+
+  test('a function parameter and a boolean are written as the program writes them', () => {
+    expect(
+      valueOf(
+        `${TWO_MUL}\nfunction f(left, right) { left.mul(right) }\nf(3, 4)`
+      )
+    ).toContain('`Monoid.mul(left, right)`');
+    const setup = [
+      'protocol A { function same(self: Self, other: Self) -> string }',
+      'protocol B { function same(self: Self, other: Self) -> string }',
+      'type boolean is A { function same(self, other: boolean) -> string { "a" } }',
+      'type boolean is B { function same(self, other: boolean) -> string { "b" } }',
+    ].join('\n');
+    expect(valueOf(`${setup}\nsame(true, false)`)).toContain(
+      '`A.same(true, false)` or `B.same(true, false)`'
+    );
+    expect(valueOf(`${setup}\nA.same(true, false)`)).toBe('"a"');
+  });
+
+  test('the arguments are not written for a protocol whose member does not take them', () => {
+    const setup = [
+      'protocol A { function scale(self: Self, k: integer) -> integer }',
+      'protocol B { function scale(self: Self) -> integer }',
+      'protocol C { function scale(self: Self, k: string) -> integer }',
+      'type integer is A { function scale(self, k: integer) -> integer { self * k } }',
+      'type integer is B { function scale(self) -> integer { self } }',
+      'type integer is C { function scale(self, k: string) -> integer { self } }',
+    ].join('\n');
+    expect(valueOf(`${setup}\nscale(3, 2)`)).toContain(
+      'Write `A.scale(3, 2)` or `B.scale(…)` or `C.scale(…)`'
+    );
+  });
+
+  test('a protocol whose qualified call is ambiguous too is not named', () => {
+    const setup = [
+      'protocol A { function label(self: Self) -> string }',
+      'protocol B { function label(self: Self) -> string }',
+      'type list<string> is A { function label(self) -> string { "s" } }',
+      'type list<integer> is A { function label(self) -> string { "i" } }',
+      'type list<boolean> is B { function label(self) -> string { "b" } }',
+      'let xs = []',
+    ].join('\n');
+    const v = valueOf(`${setup}\nlabel(xs)`);
+    expect(v).toContain('Write `B.label(xs)` to name');
+    expect(v).not.toContain('`A.label');
+    expect(valueOf(`${setup}\nB.label(xs)`)).toBe('"b"');
+
+    // The conformance of `B` is more specific than one of the two of `A`,
+    // which still both apply to `A.label(xs)`.
+    const nested = valueOf(
+      `${setup.replace('list<integer>', 'list<number>').replace('list<boolean>', 'list<integer>')}\nlabel(xs)`
+    );
+    expect(nested).toContain('Write `B.label(xs)` to name');
+    expect(nested).not.toContain('`A.label');
+  });
+
+  test('a protocol name that needs backquotes is not written in the advice', () => {
+    const setup = [
+      'protocol `if` { function mul(self: Self, other: Self) -> Self }',
+      'protocol Monoid { function mul(self: Self, other: Self) -> Self }',
+      'type integer is `if` { function mul(self, other: integer) -> integer { 0 } }',
+      'type integer is Monoid { function mul(self, other: integer) -> integer { 1 } }',
+    ].join('\n');
+    const v = valueOf(`${setup}\nmul(3, 4)`);
+    expect(v).toContain('Write the name of the protocol and a dot');
+    expect(v).not.toContain('if.mul');
+  });
+
+  test('two conformances to ONE protocol: a qualified name is not advised', () => {
+    // The qualified call has the same two candidates.
+    const setup = [
+      'protocol Named { function label(self: Self) -> string }',
+      'type list<string> is Named { function label(self) -> string { "s" } }',
+      'type list<integer> is Named { function label(self) -> string { "i" } }',
+    ].join('\n');
+    for (const call of ['label([])', 'Named.label([])']) {
+      const v = valueOf(`${setup}\n${call}`);
+      expect(v).toContain('protocol-call-ambiguous');
+      expect(v).toContain('a value that only one of them accepts');
+      expect(v).not.toContain('Write `');
+    }
+  });
+
+  test('each code of the protocol documentation page has an explanation', () => {
+    const page = readFileSync(
+      join(__dirname, '../../src/epsil/docs/protocols.md'),
+      'utf8'
+    );
+    const codes = [
+      ...new Set([...page.matchAll(/`(protocol-[a-z-]+)`/g)].map((m) => m[1])),
+    ];
+    expect(codes.length).toBeGreaterThan(20);
+    expect(codes.filter((x) => explainErrorCode(x) === undefined)).toEqual([]);
   });
 });

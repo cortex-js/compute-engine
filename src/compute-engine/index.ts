@@ -327,7 +327,7 @@ import { SimplificationRuleStore } from './engine-simplification-rules.js';
 import { EngineNumericConfiguration } from './engine-numeric-configuration.js';
 import { EngineRuntimeState } from './engine-runtime-state.js';
 import { EngineBoxingState } from './engine-boxing-state.js';
-import { UnitEnvironment } from './binding-unit.js';
+import { noteHostScope, UnitEnvironment } from './binding-unit.js';
 import { objectDepCollectorDepth } from './boxed-expression/object-deps.js';
 import { sharedEvaluationStarts } from './boxed-expression/shared-evaluation-memo.js';
 import { EngineStartupCoordinator } from './engine-startup-coordinator.js';
@@ -1327,6 +1327,16 @@ export class ComputeEngine implements IComputeEngine {
   }
 
   /**
+   * Advanced when an expression that was boxed can box differently now, a
+   * new declaration apart; see `EngineConfigurationLifecycle.boxingVersion`.
+   * READ-ONLY.
+   * @internal
+   */
+  get _boxingVersion(): number {
+    return this._configurationLifecycle.boxingVersion;
+  }
+
+  /**
    * Advanced by every state event that can change the value a node
    * evaluates to in an evaluation frame that is still on the stack. Keys the
    * memo of the evaluations of shared nodes (`shared-evaluation-memo.ts`);
@@ -1698,7 +1708,10 @@ export class ComputeEngine implements IComputeEngine {
     // encloses it (see `_opensOperation()`).
     if (current !== undefined && !current.isProgram) return fn();
     return state.withOperation(
-      UnitEnvironment.forOperation(input, this.context?.lexicalScope),
+      UnitEnvironment.forOperation(
+        input,
+        state.operationStartScope(this.context?.lexicalScope)
+      ),
       fn
     );
   }
@@ -1712,7 +1725,7 @@ export class ComputeEngine implements IComputeEngine {
     if (this._opensOperation(true)) {
       evaluation.operation = UnitEnvironment.forOperation(
         input,
-        this.context?.lexicalScope
+        state.operationStartScope(this.context?.lexicalScope)
       );
       return;
     }
@@ -3581,13 +3594,15 @@ export class ComputeEngine implements IComputeEngine {
    * is close enough. Powers the Epsil `unknown-function` diagnostic.
    *
    * Matching is conservative and applied in priority order (first match wins):
-   * case-insensitive exact match, singular/plural, Damerau–Levenshtein
-   * distance (≤ 2 for names of length ≥ 6, ≤ 1 for length 5, never for
-   * shorter names), then a prefix match against exactly one operator. Ties
-   * prefer the candidate sharing the longest prefix with the query.
+   * case-insensitive exact match, the usual name of the function in another
+   * language, singular/plural, Damerau–Levenshtein distance (≤ 2 for names of
+   * length ≥ 6, ≤ 1 for length 5, never for shorter names), then a prefix
+   * match against exactly one operator. Ties prefer the candidate sharing the
+   * longest prefix with the query.
    *
    * ```ts
    * ce.suggestOperatorName('Quartile'); // → 'Quartiles'
+   * ce.suggestOperatorName('atan');     // → 'Arctan'
    * ce.suggestOperatorName('foo');      // → undefined
    * ```
    */
@@ -3690,6 +3705,14 @@ export class ComputeEngine implements IComputeEngine {
    */
   pushScope(scope?: Scope, name?: string): void {
     pushScopeImpl(this, scope, name);
+    // Library code pushes scopes during an operation or a boxing; a new scope
+    // pushed at another time is one of the host.
+    if (
+      scope === undefined &&
+      !this._boxingState.isRootActive &&
+      this._boxingState.currentOperation() === undefined
+    )
+      noteHostScope(this.context.lexicalScope);
   }
 
   /**
@@ -3730,7 +3753,9 @@ export class ComputeEngine implements IComputeEngine {
     bindings?: Record<string, Type | TypeString | BoxedDefinition>,
     parent?: Scope
   ): InspectableScope {
-    return createScopeImpl(this, bindings, parent);
+    const scope = createScopeImpl(this, bindings, parent);
+    noteHostScope(scope);
+    return scope;
   }
 
   /** See `IComputeEngine.importResolver`. */

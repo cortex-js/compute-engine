@@ -763,6 +763,40 @@ describe('epsil fix', () => {
     expect(readFileSync(a, 'utf8')).toBe('a % b\n');
   });
 
+  test('an `export function` is laid out as a function, and passes --check after --write (CE-3742)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'epsil-fix-'));
+    const a = join(dir, 'a.epsil');
+    writeFileSync(
+      a,
+      `export function perp(v: list<real>) -> list<real> { [-v[2], v[1]] }
+function perp2(v: list<real>) -> list<real> { [-v[2], v[1]] }
+export function rotationMatrixOfThePlane(angleInRadians: real) -> list<list<real>> {
+  // a comment at the start of the body
+  [[cos(angleInRadians), -sin(angleInRadians)], [sin(angleInRadians), cos(angleInRadians)]]
+}
+`
+    );
+    let { io, stdout } = makeIo();
+    expect(await main(['fix', '--write', a], io)).toBe(0);
+    expect(readFileSync(a, 'utf8')).toBe(
+      `export function perp(v: list<real>) -> list<real> { [-v[2], v[1]] }
+function perp2(v: list<real>) -> list<real> { [-v[2], v[1]] }
+export function rotationMatrixOfThePlane(
+  angleInRadians: real
+) -> list<list<real>> {
+  // a comment at the start of the body
+  [
+    [cos(angleInRadians), -sin(angleInRadians)],
+    [sin(angleInRadians), cos(angleInRadians)],
+  ]
+}
+`
+    );
+    ({ io, stdout } = makeIo());
+    expect(await main(['fix', '--check', a], io)).toBe(0);
+    expect(stdout()).toBe('');
+  });
+
   test('--pipes writes a chain of calls as a pipeline', async () => {
     const { io, stdout } = makeIo('sum(map(f, integerDigits(n)))\n');
     expect(await main(['fix', '--pipes'], io)).toBe(0);

@@ -87,10 +87,6 @@ function isLeaf(w) -> boolean {
 
 // The free symbols and the number of nodes. A walk over the operands keeps a
 // list of the subexpressions still to visit.
-// workaround (CE-3798): the natural code is the recursion
-// `if head(u) === Symbol { [u] } else { flatten(map(w => symbolsOf(w), [tail(u)])) }`,
-// which stays unevaluated as `symbolsOf(x * y)`: a recursive function is not
-// applied to an argument that holds a free symbol.
 function symbolsOf(u) {
   let todo = [u]
   let found = []
@@ -165,10 +161,7 @@ check("release evaluates", ReleaseHold(quoted), 14)
 let applied: list<string> = []
 function note(name: string) scope { applied = [...applied, name] }
 // The function is a binder, as `D` is: the variable is a `bind` parameter.
-// workaround (CE-3798): the natural cases bind the parts, as in
-// `w^n if freeOf(n, v) => n * w^(n - 1) * deriv(w, v)`; a case entered again
-// inside itself (the power case for (x^2 + 1)^5) then stays an unevaluated
-// `Apply`. The cases below bind nothing, and read the operands with `tail`.
+// The cases bind nothing, and read the operands with `tail`.
 hold function deriv(u, bind v) scope {
   let e = u
   let ops = [tail(e)]
@@ -278,13 +271,10 @@ let derivCases = [
   ((x^2 + 1)^5, 10x * (x^2 + 1)^4),
 ]
 // The derivative in x of a stored expression, with the trace.
-// workaround (CE-3812): the `x` in the value of a hold function with a `bind`
-// parameter prints as `x` but is not the caller's `x` (`deriv(x^3, x)[1] -
-// 3x^2` stays `-3x^2 + 3x^2`); a rule `x -> x` puts back the caller's `x`.
 function dx(f) scope {
   applied = []
   let d = deriv(f, x)
-  (replaceAll(evaluate(d), Rule(x, x)), applied)
+  (d, applied)
 }
 let derivIndex = 0
 for (f, expected) in derivCases {
@@ -340,10 +330,8 @@ check("trace of x^x", dx(x^x)[2], ["general power", "identity", "identity"])
 check("trace of e^(-x^2)", dx(exp(-x^2))[2], [
   "exp", "negation", "power", "identity",
 ])
-// The variable is bound by the call: another name works the same way (with
-// the rule of CE-3812 for `w`).
-let dw = deriv(w^3 + w, w)
-check("bind another variable", replaceAll(evaluate(dw), Rule(w, w)), 3w^2 + 1)
+// The variable is bound by the call: another name works the same way.
+check("bind another variable", deriv(w^3 + w, w), 3w^2 + 1)
 check("a constant in another variable", dx(y^2 * sin(x))[1], y^2 * cos(x))
 
 // Higher derivatives by iterating the differentiator: d^4/dx^4 sin(x) = sin(x).
@@ -521,15 +509,10 @@ for (f, expected) in laplaceCases {
   checkSame("laplace {lIndex}", laplace(f), expected)
 }
 // t^2 cos(t): sympy gives 1/(s + i)^3 + 1/(s - i)^3 = 2s(s^2 - 3)/(s^2 + 1)^3.
-// workaround (CE-3820): `simplify` leaves the difference of the two forms of
-// this rational function as a sum of two fractions; `together` gives 0.
-// workaround: `together` holds its operand, and a call in it is combined as
-// it is written, so the transform is computed first.
-let tSquaredCos = laplace(t^2 * cos(t))
-check(
+checkSame(
   "laplace t^2 cos t",
-  together(tSquaredCos - 2s * (s^2 - 3) / (s^2 + 1)^3),
-  0,
+  laplace(t^2 * cos(t)),
+  2s * (s^2 - 3) / (s^2 + 1)^3,
 )
 check("constants are factored out", laplace(a * b * sin(t)), a * b / (s^2 + 1))
 
@@ -752,15 +735,12 @@ bimp(p, q) = 1 + p + p * q
 
 const idempotent = [Rule(_v^_n, _v, (v, n) => n is integer and n >= 2)]
 
-// workaround (CE-3808): the natural rule is
-// `Rule(_k * __m, Mod(_k, 2) * Multiply(__m), (k, m) => k is integer)`, but
-// the matcher binds `_k` to the last factor of `3 b c` and does not try the
-// others when the predicate refuses it. A `match` on each term tries them.
+const coefficientMod2 =
+  Rule(_k * __m, Mod(_k, 2) * Multiply(__m), (k, m) => k is integer)
 function reduceCoefficient(term) {
   match term {
     k: integer => k % 2
-    k * ...m if k is integer => k % 2 * m
-    _ => term
+    _ => replaceAll(evaluate(term), coefficientMod2)
   }
 }
 function charTwo(e) {

@@ -9,7 +9,9 @@ import { asFloat, hasFloatOperand } from '../boxed-expression/float-result.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 import { isEligibleRealRewrite } from '../function-properties/index.js';
 import { isCollectionShaped } from '../collection-utils.js';
+import { add } from '../boxed-expression/arithmetic-add.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
+import { combineSameBasePowers } from '../boxed-expression/same-base-powers.js';
 import {
   isConstantThatMayBeZero,
   isConstantZero,
@@ -791,8 +793,8 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
       const exp = arg.op2;
 
       if (base && exp?.isSame(rootIndex)) {
-        // Even root: return |x|
-        if (rootIndex.isEven === true) {
+        // Even root of a real: return |x|
+        if (rootIndex.isEven === true && isEligibleRealRewrite(base)) {
           return {
             value: ce._fn('Abs', [base]),
             because: 'root(x^n, n) -> |x| when n even',
@@ -1052,9 +1054,12 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
             };
           }
 
-          // sqrt(x^{2n}) -> |x|^n for positive integer n (x^n when x >= 0
-          // or n is even)
-          if (exp.isEven === true && exp.isPositive === true) {
+          // sqrt(x^{2n}) -> |x|^n for an integer n that is not 0 (x^n when
+          // x >= 0 or n is even)
+          if (
+            exp.isEven === true &&
+            (exp.isPositive === true || exp.isNegative === true)
+          ) {
             return {
               value: absPower(base, exp.div(2)),
               because: 'sqrt(x^{2n}) -> |x|^n',
@@ -1523,6 +1528,28 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
         because: 'a / a^n -> a^{1-n}',
       };
     }
+
+    // (c·a^m) / (d·a^n) -> c·a^{m-n} / d
+    const combined = combineSameBasePowers(
+      x,
+      ({ base, exponents, factors, inDenominator }) =>
+        canCombineSameBase(
+          base,
+          exponents,
+          factors,
+          inDenominator.every((d) => d === inDenominator[0])
+            ? 'product'
+            : 'quotient'
+        ),
+      // The like terms are collected here: the simplification of a product
+      // does not simplify the exponent of a factor
+      (exponents) => add(...exponents)
+    );
+    if (combined !== undefined)
+      return {
+        value: combined,
+        because: '(c·a^m) / (d·a^n) -> c·a^{m-n} / d',
+      };
 
     // a / b^{-n} -> a * b^n
     if (isFunction(denom, 'Power') && denom.op1.isSame(0) === false) {

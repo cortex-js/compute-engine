@@ -21,6 +21,7 @@ import { isKindType } from './value-kinds.js';
 import { withOperandsWrittenBefore } from './kind-dispatch.js';
 import { isApplySiteCall } from './apply-site.js';
 import { matchRadicandInDenominator } from './radicand-in-denominator.js';
+import { sameBasePowers } from './same-base-powers.js';
 import {
   hasAssignedVariable,
   assignedVariableNames,
@@ -364,7 +365,11 @@ function foldConstants(expr: Expression): Expression {
   if (expr.operator === 'Hold') return expr;
   const folded = foldedConstant(expr);
   if (folded !== undefined) return folded;
-  const newOps = expr.ops.map((op) => foldConstants(op));
+  const newOps = expr.ops.map((op, i) =>
+    i === 0 && expr.operator === 'Function'
+      ? asLiteralBody(op, foldConstants(op))
+      : foldConstants(op)
+  );
   if (newOps.every((op, i) => op === expr.ops[i])) return expr;
   const ce = expr.engine;
   if (
@@ -375,6 +380,28 @@ function foldConstants(expr: Expression): Expression {
   )
     return ce._fn(expr.operator, newOps, { scope: expr.localScope });
   return ce.function(expr.operator, newOps);
+}
+
+/**
+ * The body of a function literal whose body `body` was simplified to
+ * `simplified`.
+ *
+ * The body of a canonical function literal is a `Block` whose scope holds the
+ * parameters, and a literal with another body cannot be applied. The
+ * simplification of a block with a constant value gives the bare constant, so
+ * the block is put back around it, with its scope: `x ↦ ln(e)` becomes `x ↦ 1`
+ * with the body `Block(1)`. Returns `body` when the result is the same
+ * expression.
+ */
+function asLiteralBody(body: Expression, simplified: Expression): Expression {
+  if (simplified === body || !isFunction(body, 'Block')) return simplified;
+  if (
+    isFunction(simplified, 'Block') &&
+    simplified.localScope === body.localScope
+  )
+    return simplified;
+  if (body.nops === 1 && sameSyntactic(body.op1, simplified)) return body;
+  return body.engine._fn('Block', [simplified], { scope: body.localScope });
 }
 
 /**
@@ -409,6 +436,9 @@ function expandedTermBound(expr: Expression): number {
     return expr.ops.reduce((s, x) => s + expandedTermBound(x), 0);
   if (op === 'Multiply')
     return expr.ops.reduce((p, x) => p * expandedTermBound(x), 1);
+  // `expand()` expands the operand of a negation and the numerator of a
+  // quotient, also in the base of a power.
+  if (op === 'Negate' || op === 'Divide') return expandedTermBound(expr.op1);
   if (op === 'Power') {
     const base = expandedTermBound(expr.op1);
     const n = isNumber(expr.op2) ? expr.op2.re : undefined;
@@ -1138,7 +1168,7 @@ function simplifyBinderBodies(
       // defeat the pass exactly where it is needed: a lambda's body is a
       // `Block`, which is ITSELF a withheld-body operator, so disabling the
       // pass one level down left `∫(x+x)dx` untouched.
-      const r = simplify(inner, options).at(-1)!.value;
+      const r = asLiteralBody(inner, simplify(inner, options).at(-1)!.value);
       if (sameSyntactic(r, inner)) return undefined;
       return ce._fn('Function', [r, ...body.ops.slice(1)], {
         scope: body.localScope,
@@ -1326,19 +1356,25 @@ function simplifyOperands(
       // is simplified in the same way, so that `√(a·t)/(a·t²)` becomes
       // `1/(t·√(a·t))` and cancels with a term `−1/(t·√(a·t))`
       // (`matchRadicandInDenominator()`).
+      // A product or a quotient of powers of one base with a symbolic exponent
+      // is simplified in the same way, so that `r^n/r^2` becomes `r^(n-2)` and
+      // cancels with a term `-r^(n-2)` (`sameBasePowers()`). It has no cost
+      // condition: `a·r^2·r^n` costs less than `a·r^(n+2)`, and the rule of a
+      // product that combines them is exempt from the cost check too.
       else if (
         expr.operator === 'Add' &&
         (isRadical(x) ||
           (isFunction(x, 'Negate') && isRadical(x.op1)) ||
           matchRadicandInDenominator(isFunction(x, 'Negate') ? x.op1 : x) !==
-            undefined)
+            undefined ||
+          sameBasePowers(x).length > 0)
       ) {
         const chain = simplify(x, options);
         const term = chain.at(-1)!.value;
         const cost =
           options?.costFunction ??
           ((e: Expression) => e.engine.costFunction(e));
-        if (cost(term) <= cost(x)) {
+        if (cost(term) <= cost(x) || sameBasePowers(x).length > 0) {
           if (substepsOut && chain.length > 1)
             collectOperandSubsteps(
               chain,

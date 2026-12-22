@@ -231,6 +231,8 @@ registerStepLabels({
     'Apply the Pythagorean identity: sin²x + cos²x = 1',
   'tan²(x) + 1 -> sec²(x)': 'Apply the Pythagorean identity: tan²x + 1 = sec²x',
   '1 + cot²(x) -> csc²(x)': 'Apply the Pythagorean identity: 1 + cot²x = csc²x',
+  'sum of trigonometric functions without an angle':
+    'Apply the angle-addition and Pythagorean identities: the trigonometric functions cancel',
   'sin(x)cos(y)+cos(x)sin(y) -> sin(x+y)':
     'Apply the angle-addition identity: sin x cos y + cos x sin y = sin(x + y)',
   'sin(x)cos(y)-cos(x)sin(y) -> sin(x-y)':

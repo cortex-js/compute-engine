@@ -6199,10 +6199,7 @@ export class BoxedFunction
         const sticky = isStickyUnresolvedCall(this);
         const canonical = sticky ? undefined : this._canonicalToEvaluate();
         return sticky
-          ? evaluatedUnresolvedCall(
-              this,
-              this.ops.map((x) => x.evaluate(operandOptions(options)))
-            )
+          ? evaluateUnresolvedCall(this, options)
           : canonical
             ? delegateEvaluation(engine, () => canonical.evaluate(options))
             : // An application of a host operator that does not state its
@@ -9156,8 +9153,11 @@ export class BoxedFunction
     // between two steps.
     const ce = this.engine;
     if (ce._opensOperation(false)) {
-      const env = UnitEnvironment.forOperation(this, ce.context?.lexicalScope);
       const state = ce._boxingState;
+      const env = UnitEnvironment.forOperation(
+        this,
+        state.operationStartScope(ce.context?.lexicalScope)
+      );
       const inner = state.withOperation(env, () => this.each());
       return (function* () {
         try {
@@ -9214,8 +9214,11 @@ export class BoxedFunction
     const ce = this.engine;
     let operation: (<T>(fn: () => T) => T) | undefined;
     if (ce._opensOperation(false)) {
-      const env = UnitEnvironment.forOperation(this, ce.context?.lexicalScope);
       const state = ce._boxingState;
+      const env = UnitEnvironment.forOperation(
+        this,
+        state.operationStartScope(ce.context?.lexicalScope)
+      );
       operation = (fn) => state.withOperation(env, fn);
     }
     const step = <T>(fn: () => T): T =>
@@ -10049,36 +10052,47 @@ export class BoxedFunction
         holdsComputedName(operand)
           ? (f) => readingNames(this.engine, f)
           : (f) => f();
-      const v = read(() => operand.evaluate());
-      if (isFunction(v, 'Tuple') || isFunction(v, 'List'))
-        spliced.push(...v.ops);
-      else if (isWalkableFiniteCollection(v) && v.type.matches('list')) {
-        // A finite list held in a lazy form (`[k for k in 1..3]`,
-        // `map(f, xs)`, `1..3`) splices its elements as a `List` literal
-        // does. A collection that is infinite or unknown (a symbol with no
-        // value), or whose elements cannot be read (`Linspace(a, 1, 3)`),
-        // keeps the call symbolic below.
-        read(() => {
-          for (const el of v.each()) spliced.push(el);
-        });
-      } else if (isNumber(v) || isString(v))
-        return this.engine.typeError(parseType('tuple | list'), v.type, x.op1);
-      else if (!v.isValid && this._absorbsEvaluatedOperandError()) {
-        // The spread argument evaluated to an error (`f(...g(x))` for a `g`
-        // that fails): a demanded operand's error is this node's value
-        // (`docs/ERROR-MODEL.md` §3), exactly as it would be in a positional
-        // slot — not an unresolved spread that keeps the call symbolic.
-        const err = errorValue(v, { operator: this._operator, index: i + 1 });
-        if (err !== undefined) return err;
-        return this;
-      } else if (isDefiniteNonSequence(v))
-        // A value with no free variable whose type cannot hold a tuple or a
-        // list (a set, a dictionary, a boolean, `Pi`) never splices, also
-        // after a later assignment: an error, as for a number.
-        return this.engine.typeError(parseType('tuple | list'), v.type, x.op1);
-      else return this;
+      const elements = read(() =>
+        this._spreadElements(i, x.op1, operand.evaluate())
+      );
+      if (elements === undefined) return this;
+      if (!Array.isArray(elements)) return elements as Expression;
+      for (const el of elements as Expression[]) spliced.push(el);
     }
     return spliced;
+  }
+
+  /** What the spread argument `arg`, the operand `i` of this call, gives to
+   * the call when its value is `v`: its elements, the error of a value that
+   * can never splice, or `undefined` when it has not (yet) resolved to a
+   * tuple or a finite list. @internal */
+  _spreadElements(
+    i: number,
+    arg: Expression,
+    v: Expression
+  ): ReadonlyArray<Expression> | Expression | undefined {
+    if (isFunction(v, 'Tuple') || isFunction(v, 'List')) return v.ops;
+    // A finite list held in a lazy form (`[k for k in 1..3]`,
+    // `map(f, xs)`, `1..3`) splices its elements as a `List` literal
+    // does. A collection that is infinite or unknown (a symbol with no
+    // value), or whose elements cannot be read (`Linspace(a, 1, 3)`),
+    // is not resolved.
+    if (isWalkableFiniteCollection(v) && v.type.matches('list'))
+      return [...v.each()];
+    if (isNumber(v) || isString(v))
+      return this.engine.typeError(parseType('tuple | list'), v.type, arg);
+    // The spread argument evaluated to an error (`f(...g(x))` for a `g`
+    // that fails): a demanded operand's error is this node's value
+    // (`docs/ERROR-MODEL.md` §3), exactly as it would be in a positional
+    // slot — not an unresolved spread that keeps the call symbolic.
+    if (!v.isValid && this._absorbsEvaluatedOperandError())
+      return errorValue(v, { operator: this._operator, index: i + 1 });
+    // A value with no free variable whose type cannot hold a tuple or a
+    // list (a set, a dictionary, a boolean, `Pi`) never splices, also
+    // after a later assignment: an error, as for a number.
+    if (isDefiniteNonSequence(v))
+      return this.engine.typeError(parseType('tuple | list'), v.type, arg);
+    return undefined;
   }
 
   /**
@@ -10932,10 +10946,7 @@ export class BoxedFunction
       // evaluates its operands, as a call of a head with no value does.
       if (!this._def)
         return this._freeHeadScope !== undefined
-          ? evaluatedUnresolvedCall(
-              this,
-              this.ops.map((x) => x.evaluate(operandOptions(options)))
-            )
+          ? evaluateUnresolvedCall(this, options)
           : this;
       if (!this.isValid && this.operator !== 'Program') {
         const invalid = this._invalidValue();
@@ -13053,7 +13064,7 @@ export class BoxedFunction
             });
           return value;
         },
-        options?.signal
+        options
       );
       if (divisionSources !== undefined)
         tail = this.engine.withEvaluationContext(options, () =>
@@ -21329,21 +21340,76 @@ function evaluatedUnresolvedCall(
   return result;
 }
 
-/** The asynchronous twin of the evaluation of a sticky call in
- * `BoxedFunction.evaluate()`: the operands are evaluated with
- * `evaluateAsync`, in order. The result is made after an `await`, so the
- * context stack of this evaluation, which carries its number
- * (`topLevelEvaluationEpoch`), is put in place of the engine's stack for
- * that step. Without it, the result was marked with the number of the
- * engine, was not sticky for the rest of this evaluation, and a later read
- * of it after the name of its head was assigned resolved the call. */
+/** The operand that stands for `spread`, a spread argument of a call whose
+ * head has no value, when the value `v` of the argument has no elements to
+ * splice: the error that `v` is, or a `Spread` of `v`. It is not evaluated
+ * again, because that would run the effects of the argument twice. */
+function unresolvedSpread(
+  spread: Expression & FunctionInterface,
+  v: Expression
+): Expression {
+  if (!v.isValid) {
+    const error = errorValue(v, { operator: 'Spread', index: 1 });
+    if (error !== undefined) return error;
+  }
+  return v === spread.op1 ? spread : spread.engine._fn('Spread', [v]);
+}
+
+/** The value of `expr`, a call whose head has no value: the call over its
+ * operands, evaluated in the order written. A spread argument splices as in
+ * a call of a defined function: `f(...xs)` with `xs = [1, 2]` is `f(1, 2)`.
+ * The value of a spread argument that can never splice is an error. */
+function evaluateUnresolvedCall(
+  expr: BoxedFunction,
+  options: Partial<EvaluateOptions> | undefined
+): Expression {
+  const ops: Expression[] = [];
+  for (const [i, x] of expr.ops.entries()) {
+    if (!isFunction(x, 'Spread') || x.nops !== 1) {
+      ops.push(x.evaluate(operandOptions(options)));
+      continue;
+    }
+    // The argument is evaluated exactly, for its elements: the numeric
+    // request applies to each element.
+    const v = x.op1.canonical.evaluate(exactOperandOptions(options));
+    const elements = expr._spreadElements(i, x.op1, v);
+    if (elements === undefined) ops.push(unresolvedSpread(x, v));
+    else if (!Array.isArray(elements)) return elements as Expression;
+    else
+      for (const el of elements as Expression[])
+        ops.push(el.evaluate(operandOptions(options)));
+  }
+  return evaluatedUnresolvedCall(expr, ops);
+}
+
+/** The asynchronous twin of `evaluateUnresolvedCall()`: the operands are
+ * evaluated with `evaluateAsync`, in order. The elements of a spread argument
+ * are read, and the result is made, after an `await`, so the context stack of
+ * this evaluation, which carries its number (`topLevelEvaluationEpoch`), is
+ * put in place of the engine's stack for these steps. Without it, the result
+ * was marked with the number of the engine, was not sticky for the rest of
+ * this evaluation, and a later read of it after the name of its head was
+ * assigned resolved the call. */
 async function evaluatedUnresolvedCallAsync(
   expr: BoxedFunction,
   options: Partial<EvaluateOptions> | undefined
 ): Promise<Expression> {
   const ops: Expression[] = [];
-  for (const x of expr.ops)
-    ops.push(await x.evaluateAsync(operandOptions(options)));
+  for (const [i, x] of expr.ops.entries()) {
+    if (!isFunction(x, 'Spread') || x.nops !== 1) {
+      ops.push(await x.evaluateAsync(operandOptions(options)));
+      continue;
+    }
+    const v = await x.op1.canonical.evaluateAsync(exactOperandOptions(options));
+    const elements = expr.engine.withEvaluationContext(options, () =>
+      expr._spreadElements(i, x.op1, v)
+    );
+    if (elements === undefined) ops.push(unresolvedSpread(x, v));
+    else if (!Array.isArray(elements)) return elements as Expression;
+    else
+      for (const el of elements as Expression[])
+        ops.push(await el.evaluateAsync(operandOptions(options)));
+  }
   return expr.engine.withEvaluationContext(options, () =>
     evaluatedUnresolvedCall(expr, ops)
   );

@@ -1,4 +1,5 @@
 /** Private host policy for the structured machine emitter. */
+import { initializer } from './machine-facts.js';
 import { rangeCount } from '../compute-engine/numerics/range-count.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
@@ -260,16 +261,11 @@ export function hostPlan(plan: Plan, options: HostOptions) {
       ) {
         const target = operands(top)[0];
         const binding = plan.references.get(target);
-        const init = operands(operands(top).at(-1)!).find(
-          (pair) =>
-            operator(pair) === 'KeyValuePair' &&
-            symbol(operand(pair, 1)) === 'value'
-        );
         if (
           binding === undefined ||
           !(
             (operator(top) === 'Assign' && operand(top, 2) === node) ||
-            (operator(top) === 'Declare' && init && operand(init, 2) === node)
+            (operator(top) === 'Declare' && initializer(top) === node)
           )
         )
           throw new UnsupportedProgram(node);
@@ -304,12 +300,7 @@ export function hostPlan(plan: Plan, options: HostOptions) {
       }
       if (prelude || scalar) {
         if (head === 'Declare') {
-          const init = operands(args.at(-1)!).find(
-            (p) =>
-              operator(p) === 'KeyValuePair' &&
-              symbol(operand(p, 1)) === 'value'
-          );
-          requireValue(init && operands(init)[1], node);
+          requireValue(initializer(node), node);
         } else if (head === 'Assign') requireValue(args[1], node);
         else if (head === 'Function') requireValue(args[0], node);
       }

@@ -182,6 +182,140 @@ describe('hold: forwarding a held argument to another hold function', () => {
   });
 });
 
+describe('hold: Latex reads a held argument as written (CE-3872)', () => {
+  // The LaTeX in a value of `Latex`, in each element of a list.
+  const latexIn = (json: any): any => {
+    if (typeof json === 'string') return json.replace(/^'|'$/g, '');
+    if (json?.[0] === 'LatexString') return latexIn(json[1]);
+    if (json?.[0] === 'List') return json.slice(1).map(latexIn);
+    return json;
+  };
+  const latex = (source: string) => {
+    const { value } = fresh();
+    return latexIn(value(`let a = 3; hold show(e) = Latex(e); ${source}`));
+  };
+  const sum = '\\sum_{k=1}^4\\frac{1}{k^2}';
+
+  test('the formula as written, not its value', () => {
+    expect(
+      latex(
+        'hold show(e) = Latex(e)\n[show(sum(1/k^2, (k, 1, 4))), show($\\sum_{k=1}^{4} \\frac{1}{k^2}$)]'
+      )
+    ).toEqual([sum, sum]);
+  });
+
+  test('a line with the formula and its value', () => {
+    const { run } = fresh();
+    const text = run(
+      'hold line(formula) = "{Latex(formula)} = {formula}"\nline(sum(1/k^2, (k, 1, 4)))'
+    ).value;
+    expect(latexIn(text?.json)).toContain('\\sum_{k=1}^4');
+    expect(latexIn(text?.json)).toMatch(/ = 205\/144$/);
+  });
+
+  test('a symbol, a rest parameter, and an argument that is not evaluated', () => {
+    expect(latex('show(a)')).toBe('a');
+    expect(latex('hold all(...es) = Latex(es); all(a + 1, 2 * a)')).toBe(
+      '\\bigl\\lbrack a+1, 2a\\bigr\\rbrack'
+    );
+    const { value } = fresh();
+    expect(
+      value(
+        'let n = 0; function next() { n = n + 1; n }; hold show(e) = Latex(e); show(next()); n'
+      )
+    ).toBe(0);
+  });
+
+  test('every other operand gives the LaTeX of its value', () => {
+    expect(latex('Latex(a + 1)')).toBe('4');
+    expect(latex('Latex(a)')).toBe('3');
+    expect(latex('f(e) = Latex(e); f(a + 1)')).toBe('4');
+    expect(latex('hold f(e) = Latex(evaluate(e)); f(a + 1)')).toBe('4');
+    expect(latex('hold function f(e) { let v = e; Latex(v) }; f(a + 1)')).toBe(
+      '4'
+    );
+    expect(
+      latex('function f(hold e, n) { [Latex(e), Latex(n)] }; f(a + 1, a + 1)')
+    ).toEqual(['a+1', '4']);
+  });
+
+  test('forwarded, and with a local of the calling function', () => {
+    expect(latex('hold twice(e) = show(e); twice(a + 1)')).toBe('a+1');
+    expect(latex('function f(p) { show(p * a) }; f(2)')).toBe('2a');
+  });
+
+  test('with a `bind` parameter', () => {
+    expect(
+      latex('hold f(e, bind v) = [Latex(e), Latex(D(e, v))]; f(a * x^2, x)')
+    ).toEqual(['ax^2', '2ax']);
+    // The index of a comprehension of the body is not the argument.
+    expect(
+      latex('hold f(e, bind i) = [Latex(i) for i in 1..2]; f(1, a)')
+    ).toEqual(['1', '2']);
+  });
+
+  test('in a comprehension that runs after the call has ended', () => {
+    expect(latex('hold f(e) = [Latex(e) for i in 1..2]; f(a + 1)')).toEqual([
+      'a+1',
+      'a+1',
+    ]);
+    expect(latex('hold f(e) = [Latex(e) for i in 1..oo]; f(a + 1)[2]')).toBe(
+      'a+1'
+    );
+    expect(
+      latex('hold f(e, bind v) = [Latex(e) for i in 1..2]; f(a + 1, x)')
+    ).toEqual(['a+1', 'a+1']);
+    // The index `e` shadows the parameter.
+    expect(latex('hold f(e) = [Latex(e) for e in 1..2]; f(a + 1)')).toEqual([
+      '1',
+      '2',
+    ]);
+  });
+
+  test('with a `bind` parameter, an argument that names another parameter', () => {
+    expect(
+      latex('function f(hold e, bind v, a) { [Latex(e), a] }; f(a * x^2, x, 5)')
+    ).toEqual(['ax^2', 5]);
+  });
+
+  test('an undecided result keeps the formula in its MathJSON', () => {
+    const { ce, run } = fresh();
+    const result = run(
+      'let a = 3; hold f(e) = if u > 0 { Latex(e) } else { "no" }; f(a + 1)'
+    ).value!;
+    ce.assign('u', 1);
+    expect(latexIn(result.evaluate().json)).toBe('a+1');
+    expect(latexIn(ce.box(result.json).evaluate().json)).toBe('a+1');
+    expect(latexIn(result.subs({ a: 12 }).evaluate().json)).toBe('a+1');
+  });
+
+  test('a parameter that the body assigns', () => {
+    expect(
+      latex('hold function f(e) { e = 7; Latex(e) }; f(a + 1)')
+    ).toBe('7');
+    // The operands are read from left to right.
+    expect(
+      latex('hold function f(e) { Latex(e, do { e = 7; 0 }) }; f(a + 1)')
+    ).toBe('a+10');
+  });
+
+  test('a closure that reads the parameter after the call', () => {
+    expect(
+      latex(
+        'let g = () => 0; hold function f(e) scope { g = () => Latex(e); g() }; [f(a + 1), g()]'
+      )
+    ).toEqual(['a+1', 'a+1']);
+  });
+
+  test('the asynchronous route', async () => {
+    const result = await executeEpsilAsync(
+      new ComputeEngine(),
+      'let a = 3; hold f(e) = Latex(e); hold g(e, bind v) = Latex(e); hold h(e) = [Latex(e) for i in 1..1]; [f(a + 1), g(a + 1, x), h(a + 1)[1]]'
+    );
+    expect(latexIn(result.value?.json)).toEqual(['a+1', 'a+1', 'a+1']);
+  });
+});
+
 describe('hold: contextual keyword and lowering', () => {
   test('`hold` stays an ordinary identifier', () => {
     const { value } = fresh();
@@ -288,6 +422,99 @@ describe('bind: bound-variable parameters of a hold function', () => {
     expect(value('let k = 5; mySum(k^2, k, 3)')).toBe(14);
     // Another free symbol in the body argument still resolves normally.
     expect(value('mySum(k * j, j, 3)')).toBe(30);
+  });
+
+  // CE-3812: the call binds the symbol in its own scope, and a value that
+  // leaves the call holds the symbol of the caller.
+  describe('the value of the call is an expression in the symbol of the caller', () => {
+    const SAME = 'hold same(e, bind v) = e; ';
+
+    function lines(source: string): string[] {
+      const { ce, run } = fresh();
+      const output: string[] = [];
+      ce.effects = {
+        console: { log: (line) => void output.push(line), readLine: () => '' },
+      };
+      expect(run(source).diagnostics).toEqual([]);
+      return output;
+    }
+
+    test('the witness of the issue', () => {
+      expect(
+        lines(`hold same(e, bind v) = e
+let r = same(x^2, x)
+print(r, r - x^2, r === x^2)
+hold dd(e, bind v) = D(e, v)
+print(dd(x^3, x) - 3x^2)`)
+      ).toEqual(['x^2 0 true', '0']);
+    });
+
+    test('several bind parameters, nested calls and held parameters', () => {
+      expect(
+        lines(`hold same(e, bind v) = e
+hold outer(e, bind u) = same(e, u)
+hold two(e, bind u, bind v) = e + u * v
+function part(hold e, bind v, n) { e + n }
+print(outer(x^2, x) - x^2)
+print(two(x + y, x, y) - x - y - x * y)
+print(part(x^2, x, 1 + 1) - x^2)`)
+      ).toEqual(['0', '0', '2']);
+    });
+
+    test('a variable with a value does not reach the call, and the value of the call reads it, as with `D`', () => {
+      const { value } = fresh();
+      expect(value(`${SAME} let z = 5; same(z^2, z)`)).toEqual([
+        'Power',
+        'z',
+        2,
+      ]);
+      expect(value('let r = same(z^2, z); r')).toBe(25);
+      expect(value('let d = D(z^2, z); d')).toBe(10);
+    });
+
+    test('a parameter, a local or an index of the caller gets its value', () => {
+      const { value } = fresh();
+      expect(value(`${SAME} function f(x) { same(x^2, x) }; f(3)`)).toBe(9);
+      expect(
+        value('function g(t) { let x = 7; same(x^2, x) + t }; g(3)')
+      ).toBe(52);
+      expect(value('sum(same(k^2, k), (k, 1, 3))')).toBe(14);
+    });
+
+    test('the value of a parameter is evaluated, also for an argument with the same name', () => {
+      expect(
+        lines(`hold same(e, bind v) = e
+function p(x) { same(x^2, x) }
+function s(x) { same(sin(x), x) }
+function local(x) { let y = same(x^2, x); y }
+print(p(1.5), s(0), s(0) === 0, local(1.5))
+print(p(x + 1), local(x + 1))`)
+      ).toEqual(['2.25 0 true 2.25', '(x + 1)^2 (x + 1)^2']);
+    });
+
+    test('a list, a dictionary, a function and a lazy collection that reads a local', () => {
+      expect(
+        lines(`hold l(e, bind v) = [e, v]
+print(l(x^2, x) - [x^2, x])
+hold d(e, bind v) = {a: e}
+print(d(x^2, x).a - x^2)
+hold f(e, bind v) = t => e + t
+print((f(x^2, x))(1) - x^2)
+hold c(e, bind v, n) = do { let k = n + 1; [e * t * k for t in 1..3] }
+let r = c(x^2, x, 2)
+print(r, r[2] - 6x^2)`)
+      ).toEqual(['[0,0]', '0', '1', '[3x^2,6x^2,9x^2] 0']);
+    });
+
+    test('the asynchronous and the numeric routes', async () => {
+      const { ce, run } = fresh();
+      run(SAME);
+      const square = ce.parse('x^2');
+      const call = ce.box(['same', ['Power', 'x', 2], 'x']);
+      expect(call.evaluate().isSame(square)).toBe(true);
+      expect((await call.evaluateAsync()).isSame(square)).toBe(true);
+      expect(call.N().isSame(square)).toBe(true);
+    });
   });
 
   test('a bind parameter after the third position binds its symbol', () => {
@@ -516,6 +743,44 @@ describe('bind: bound-variable parameters of a hold function', () => {
         { dict: { hold: 'True', bind: ['i'] } },
       ])
     ).toBe(src);
+  });
+
+  // The Gaussian curvature of a torus (CE-3938). `torus[2][2]` in the formula
+  // of `D` keeps the name `torus`, so its derivative is 0, as `D(2p, x)` is
+  // with `p = x^2` (`src/epsil/docs/evaluation.md`). `evaluate` inserts the
+  // element.
+  const curvature = (E: string, G: string) => `assume(rho > 0)
+assume(c > rho)
+assume(-pi < u <= pi)
+hold function orthogonalCurvature(E, G, bind p, bind q) {
+  let w = simplify(sqrt(E * G))
+  simplify(-(D(evaluate(D(${G}, p) / w), p) + D(evaluate(D(${E}, q) / w), q)) / (2w))
+}
+let torus = [[rho^2, 0], [0, (c + rho * cos(u))^2]]
+let K1 = orthogonalCurvature(torus[1][1], torus[2][2], u, v)
+`;
+
+  test('two `bind` parameters and indexed arguments give a value', () => {
+    const { ce, run } = fresh();
+    const lines: string[] = [];
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = run(`${curvature('E', 'G')}print(K1)`);
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual(['0']);
+  });
+
+  test('`evaluate` of the held arguments gives the curvature', () => {
+    const { value } = fresh();
+    const at = '[Rule(u, 0.7), Rule(rho, 1.3), Rule(c, 2.9)]';
+    expect(
+      value(`${curvature('evaluate(E)', 'evaluate(G)')}
+abs(N(replaceAll(evaluate(K1), ${at})) - N(cos(0.7) / (1.3 * (2.9 + 1.3 * cos(0.7))))) < 1e-12`)
+    ).toBe('True');
   });
 });
 

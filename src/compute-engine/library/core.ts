@@ -84,9 +84,12 @@ import {
 } from '../statement-position.js';
 import {
   everyOperand,
+  HELD_ROLE,
   OPAQUE_ROLE,
+  operandRolesFrom,
   RAW_ROLE,
   STATEMENT_ROLE,
+  VALUE_ROLE,
 } from './operand-roles.js';
 import { instantiatedResultTypeOverActuals } from '../boxed-expression/generic-instantiation.js';
 import {
@@ -108,6 +111,10 @@ import {
 } from '../boxed-expression/operand-descriptor.js';
 import { canonicalForm } from '../boxed-expression/canonical.js';
 import { symbolOfNameCall } from '../boxed-expression/computed-name.js';
+import {
+  isHeldParameter,
+  lastHeldArgument,
+} from '../boxed-expression/held-argument-reads.js';
 import { stackReadsNames } from '../boxed-expression/evaluation-epoch.js';
 import { canonicalArbitrary } from '../boxed-expression/arbitrary-constants.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
@@ -243,6 +250,7 @@ import {
   rangeLast,
 } from './collections.js';
 import {
+  CancellationError,
   checkAllocation,
   checkDeadline,
   throwIfCallerCancellation,
@@ -356,6 +364,10 @@ import type {
   RuleConditionFunction,
 } from '../types-evaluation.js';
 import type { BoxedSubstitution } from '../types-serialization.js';
+import {
+  operandReplaceOptions,
+  type InternalReplaceOptions,
+} from '../boxed-expression/rules.js';
 import {
   ruleWildcardNames,
   wildcardName,
@@ -884,6 +896,52 @@ function evaluateAtWaitsForPoint(
 ): boolean {
   if (isFunction(expr, 'Function') || isFunction(point, 'Tuple')) return false;
   return takesXAmongSeveral(fn) && point.type.couldMatch('tuple');
+}
+
+/**
+ * The first operand that `EvaluateAt` reads in place of the symbol `callee`,
+ * when the symbol holds an expression and not a function: `n^2 + 1` for `e`
+ * after `e := n^2 + 1`. `undefined` when the symbol names a function, has no
+ * value, or holds a string, which is never a function body.
+ *
+ * The stored expression is read, not its value, because its free variables
+ * are the parameters. As for an expression that is written in place, a
+ * variable that has a value when the expression is read is not a parameter.
+ * A value that is itself a symbol (`G := H`) is read again, up to a cycle,
+ * which has no expression. When the last symbol has no value and is not a
+ * function (`G := t`), it is its own variable: the function is `t ↦ t`, as
+ * for `NIntegrate(G, 0, 1)`.
+ *
+ * A symbol that holds a number (`c := 5`, `Pi`) is a constant: a function
+ * literal with no parameter whose body is the symbol, so that `Pi` stays
+ * exact.
+ */
+function heldExpression(
+  ce: ComputeEngine,
+  callee: Expression
+): Expression | undefined {
+  const seen = new Set<Expression>();
+  let current = callee.canonical;
+  while (isSymbol(current)) {
+    const isCallee =
+      current.operatorDefinition !== undefined ||
+      current.type.matches('function');
+    if (isCallee) return seen.size === 0 ? undefined : current;
+    const value = current.value;
+    if (value === undefined)
+      return seen.size === 0
+        ? undefined
+        : ce.function('Function', [
+            current,
+            ce.symbol(current.symbol, { canonical: false }),
+          ]);
+    if (seen.has(value)) return undefined;
+    seen.add(value);
+    if (isString(value) || value.type.matches('function')) return undefined;
+    if (isNumber(value)) return ce.function('Function', [current]);
+    current = value;
+  }
+  return current;
 }
 
 /** The simplification of the evaluated operand `x` of `Simplify`, under the
@@ -7830,6 +7888,41 @@ function definitionAttributes(attrs: Expression | undefined): ClauseAttributes {
 }
 
 /**
+ * Install the generic clause of `statement`, a canonical `DefineFunction`
+ * whose install the canonical handler skipped, in the current scope, as its
+ * evaluation does. Another statement is left alone. A clause that the run
+ * refuses (a second clause of a generic function) installs nothing: the run
+ * reports the error.
+ *
+ * For a scope whose program never runs (the interface of an Epsil file
+ * module, `canonicalizationDiagnostics()`): a generic definition refuses a
+ * second install, so the evaluation of the statement would then be an error.
+ */
+export function installSkippedGenericClause(
+  ce: ComputeEngine,
+  statement: Expression
+): void {
+  if (!isFunction(statement, 'DefineFunction')) return;
+  const [target, literal, attrs] = statement.ops;
+  const name = sym(target);
+  if (name === undefined || !isFunction(literal, 'Function')) return;
+  if (!isGenericClauseLiteral(literal)) return;
+  const def = ce.lookupDefinition(name);
+  if (def !== undefined && !canonInstallSkipped(def)) return;
+  try {
+    defineFunctionClause(
+      ce,
+      name,
+      literal,
+      undefined,
+      definitionAttributes(attrs)
+    );
+  } catch (e) {
+    if (e instanceof CancellationError) throw e;
+  }
+}
+
+/**
  * The expression a held operand of `Head`/`Tail` stands for.
  *
  * Both operators are structural, but they are NOT value-blind: a symbol
@@ -7864,6 +7957,16 @@ function boundExpression(x: Expression): Expression {
     if (v === undefined) return cur;
     cur = v;
   }
+}
+
+/**
+ * The argument as written that the operand `x` of `Latex` stands for, when
+ * `x` is a parameter of a `hold` function. `undefined` for any other operand.
+ */
+function heldArgumentOf(x: Expression | undefined): Expression | undefined {
+  if (x === undefined || !isSymbol(x)) return undefined;
+  const value = x.value;
+  return value !== undefined && isHeldParameter(x, value) ? value : undefined;
 }
 
 /** The names of the partial canonical forms that `canonicalForm()` applies
@@ -8614,8 +8717,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       description: 'Structured error code with optional arguments.',
       complexity: 500,
       lazy: true,
-      // The operands are kept as written: an assignment there is valid.
-      operands: everyOperand(OPAQUE_ROLE),
+      // The code is evaluated. The details are kept as written: an assignment
+      // there is valid.
+      operands: operandRolesFrom([VALUE_ROLE], OPAQUE_ROLE),
       signature: '(string, any*) -> error',
       examples: ['[1, RuntimeError(ErrorCode("out-of-range", 5))]'],
       canonical: (args, { engine: ce }) => {
@@ -8626,6 +8730,25 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         }
         return ce._fn('ErrorCode', args);
       },
+      // The code is a value, so that a variable gives the string it holds. The
+      // details stay as written. The `ErrorCode` of a written `Error` is not
+      // evaluated.
+      evaluate: ([code, ...details], options) =>
+        code === undefined
+          ? undefined
+          : options.engine._fn('ErrorCode', [
+              code.canonical.evaluate(options),
+              ...details,
+            ]),
+      evaluateAsync: async ([code, ...details], options) =>
+        code === undefined
+          ? undefined
+          : options.engine._fn('ErrorCode', [
+              await code.canonical.evaluateAsync(
+                awaitedOperandOptions(options)
+              ),
+              ...details,
+            ]),
     },
 
     // The runtime counterpart of a written `Error(…)`. A written `Error` node
@@ -9416,13 +9539,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     },
 
     Head: {
-      description: 'Return the head of an expression, the name of the operator',
+      description: [
+        'Return the head of an expression, the name of the operator.',
+        'The expression is read as written, without evaluating it: the head of a call is the name of the function called, and the head of `xs[1]` is `At`. A variable stands for the value it holds. To read the head of the value of a call, store the value in a variable first.',
+      ],
       lazy: true,
       signature: '(any) -> symbol',
       parameters: [
         {
           description:
-            'The expression; a number gives its kind (`Integer`, `Real`, `Rational`, …), a symbol `Symbol`.',
+            'The expression; a number gives its kind (`Integer`, `Real`, `Rational`, …), a symbol with no value `Symbol`.',
           sample: 'x^2',
         },
       ],
@@ -9447,8 +9573,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     },
 
     Tail: {
-      description:
-        'Return the tail of an expression, the operands of the expression',
+      description: [
+        'Return the tail of an expression, the operands of the expression.',
+        'The expression is read as written, without evaluating it: the tail of a call is its arguments, not the operands of its value. Each operand is then evaluated, as an argument of a call is. A variable stands for the value it holds. To read the operands of the value of a call, store the value in a variable first.',
+      ],
       lazy: true,
       signature: '(any) -> collection',
       parameters: [
@@ -12623,11 +12751,23 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         },
       },
       examples: ['EvaluateAt(x => x^2, 1, 3)'],
-      type: ([x], context) =>
-        BoxedType.forResult(
-          functionResult(x.type) ?? 'number',
+      // A name is held unbound: its descriptor has the type `unknown`, and
+      // its type is read from its definition. A name with no definition yet,
+      // or that holds a list, gives a value that is not known to be a number.
+      type: ([x], context) => {
+        const s = x.structureOf?.();
+        const def =
+          s?.kind === 'symbol' && s.lookupByName !== false
+            ? context.engine.lookupDefinition(s.name)
+            : undefined;
+        const type =
+          def?.operator?.signature.type ?? def?.value?.type.type ?? x.type;
+        return BoxedType.forResult(
+          functionResult(type) ??
+            (isSubtype(type, 'number') ? 'number' : 'unknown'),
           context.engine._typeResolver
-        ),
+        );
+      },
       canonical: (ops, { engine: ce }) => {
         if (ops.length === 0) return null;
         const all = canonicalFunctionLiteral(ops[0]);
@@ -12658,37 +12798,45 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // EvaluateAt(F, a, b) = F(b) - F(a); it is how a definite integral applies
       // its limits. See ../latex-syntax/dictionary/README.md (integral subsystem).
       evaluate: (ops, options) => {
-        const [callee, lower, upper] = ops;
+        const [written, lower, upper] = ops;
         const ce = options.engine;
         // The operator is `lazy`, so its arguments are not validated against
         // the signature: `EvaluateAt(f)` with no point arrives here, and
         // applying `f` to a missing argument threw a TypeError. It stays
         // unevaluated.
-        if (callee === undefined || lower === undefined) return undefined;
+        if (written === undefined || lower === undefined) return undefined;
         // Three or more points (`\left.\left(f\right)\right|_{1, 2, 3}`) are
         // neither a point nor two bounds: the form stays unevaluated, as the
         // compiled form refuses it. Reading the first two as bounds dropped
         // the third point.
         if (ops.length > 3) return undefined;
+        // A variable that holds an expression (`e := n^2 + 1`): the
+        // expression is evaluated at the points as if it were written in
+        // place.
+        const held = isSymbol(written)
+          ? heldExpression(ce, written)
+          : undefined;
+        const callee = held ?? written;
         // An expression whose parameters wait for the value of the point
         // (`evaluateAtWaitsForPoint()`, see `canonical` above): the point is
         // evaluated, and its number of coordinates chooses the parameters.
-        // With `p := Tuple(2, 3)`, `(x·y)|_{p}` is `6`.
+        // With `p := Tuple(2, 3)`, `(x·y)|_{p}` is `6`. The parameters of a
+        // held expression are chosen here too, also for two bounds.
         let pointValue: Expression | undefined;
         let fn = callee;
         if (
-          upper === undefined &&
+          (upper === undefined || held !== undefined) &&
           !isSymbol(callee) &&
           !isFunction(callee, 'Function')
         ) {
           const all = canonicalFunctionLiteral(callee);
           if (isFunction(all, 'Function')) {
-            pointValue = lower.evaluate();
+            if (upper === undefined) pointValue = lower.evaluate();
             fn =
               evaluateAtCallee(
                 ce,
                 callee,
-                1,
+                ops.length - 1,
                 isFunction(pointValue, 'Tuple') ? pointValue.nops : 1,
                 all
               ) ?? all;
@@ -12701,6 +12849,23 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // canonical form gives the definitions.
         const f = isSymbol(fn) ? fn.canonical : fn;
         const arity = calleeArity(f);
+        // The value of `f` at `args`. A held expression keeps the variables
+        // that it was written with: with `g(v, k) := EvaluateAt(v, 3) + k`,
+        // the `k` of `g(k·x, 10)` is not the parameter `k`.
+        const application = (args: ReadonlyArray<Expression>): Expression =>
+          held === undefined
+            ? apply(f, args)
+            : evaluateInOwnBindings(ce, ce._fn('Apply', [f, ...args]));
+        // The form when it has no value. With a held expression, it has the
+        // expression and the values of the points, because the variable can
+        // be a parameter, which has no meaning outside the call.
+        const unevaluated = (
+          points: () => ReadonlyArray<Expression>
+        ): Expression =>
+          ce._fn(
+            'EvaluateAt',
+            held === undefined ? [...ops] : [f, ...points()]
+          );
         // A lazy callee (`Hold`, a lazy operator) receives the points as
         // written, as a direct call does. Any other callee receives their
         // values, as the arguments of `Apply`, evaluated once, here, in the
@@ -12793,13 +12958,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const valueAtPoint = (
           points: ReadonlyArray<Expression>
         ): Expression | undefined => {
-          if (constantCallee) return requested(apply(f, []));
+          if (constantCallee) return requested(application([]));
           // A callee that does not take as many arguments as there are
           // points stays unevaluated. Fewer points than its required
           // parameters would be a partial application (`u(x, y) := x + 10y`
           // at `2` is `_ ↦ 10_ + 2`).
           if (!admitsPoints(points.length)) return undefined;
-          const result = apply(f, points);
+          const result = application(points);
           if (!result) return undefined;
           // A lazy callee returns the value of its application as it is, as
           // a direct call does: with a lazy `p` whose handler returns its
@@ -12851,7 +13016,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           isFunction(point, 'Tuple') &&
           acceptsCount(arity, point.nops)
         )
-          return valueAtPoint(point.ops) ?? ce._fn('EvaluateAt', [...ops]);
+          return valueAtPoint(point.ops) ?? unevaluated(() => [point]);
         // Defense in depth (see CORRECTNESS_FINDINGS P0-1): never beta-reduce
         // a function whose body still contains an inert `Integrate` (an
         // unresolved antiderivative). Substituting a bound for the parameter
@@ -12870,14 +13035,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // integration variable is not captured. An integral with no closed
         // form gives back an `Integrate`, and the form stays symbolic.
         if (upper !== undefined && f.has('Integrate'))
-          return ce._fn('EvaluateAt', [...ops]);
+          return unevaluated(() => [valueOf(lower), valueOf(upper)]);
         // A callee that takes no argument is a constant: its difference is
         // `0` (see `constantCallee`).
         if (upper !== undefined && constantCallee) {
           // Applied once per bound, the lower one first: a body with an
           // effect (a counter, a random draw) runs two times.
-          const atLower = apply(f, []);
-          const atUpper = apply(f, []);
+          const atLower = application([]);
+          const atUpper = application([]);
           return ce.function('Subtract', [atUpper, atLower]).evaluate(options);
         }
         // The bounds of a difference are for a function of one variable: a
@@ -12885,13 +13050,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // requires more, stays unevaluated (its variable is not known). A rest parameter takes no argument or
         // more: `(x, ...rest) ↦ …` takes one.
         if (upper !== undefined && !admitsPoints(1))
-          return ce._fn('EvaluateAt', [...ops]);
+          return unevaluated(() => [valueOf(lower), valueOf(upper)]);
 
         if (upper === undefined) {
           //
           // f|_a
           //
-          return valueAtPoint([point!]) ?? ce._fn('EvaluateAt', [...ops]);
+          return valueAtPoint([point!]) ?? unevaluated(() => [point!]);
         }
 
         //
@@ -12900,9 +13065,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // Let's try to evaluate the function. The bounds are evaluated once,
         // the lower one first, as the point of `f|_a` is (`valueOf`).
         const lowerValue = valueOf(lower);
-        const fLower = apply(f, [lowerValue]);
+        const fLower = application([lowerValue]);
         const upperValue = valueOf(upper);
-        const fUpper = apply(f, [upperValue]);
+        const fUpper = application([upperValue]);
         // Reduce to `f(b) - f(a)` whenever both applications succeed and
         // neither stalled on an unresolved antiderivative. The result may be
         // symbolic — e.g. `7/2·k` when integrating `k·x`, or the outer
@@ -12937,7 +13102,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return ce.function('Subtract', [fUpper, fLower]).evaluate(options);
         }
         // Fallback: return unevaluated symbolic form
-        return ce._fn('EvaluateAt', [...ops]);
+        return unevaluated(() => [lowerValue, upperValue]);
       },
     },
 
@@ -13014,6 +13179,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'named wildcard of `match`, in the order of their first occurrence; the',
         'capture of a sequence wildcard (`__x`) is a list. A predicate that is',
         'not decided (`x > 0` for an unknown `x`) does not replace.',
+        'When a sum or a product matches in several ways, `ReplaceAll` tries',
+        'them until the predicate gives `True`: `_k * __v` matches `3 * b * c`',
+        'with `3`, `b` or `c` for `_k`.',
       ],
       lazy: true,
       signature:
@@ -14697,13 +14865,31 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     },
 
     Latex: {
-      description: 'Serialize an expression to LaTeX',
+      description: [
+        'Serialize an expression to LaTeX.',
+        'The expression is evaluated first. An operand that is only the name of a parameter of a `hold` function gives the LaTeX of the argument as written.',
+      ],
       signature: '(any+) -> string',
       examples: ['Latex(Sqrt(x) / 2)'],
+      // A held argument is not evaluated: `evaluate` reads it as written.
+      operands: (ops) =>
+        ops.map((x) =>
+          heldArgumentOf(x) === undefined ? VALUE_ROLE : HELD_ROLE
+        ),
       evaluate: (ops, { engine: ce }) =>
         ce.expr([
           'LatexString',
-          ce.string(joinLatex(ops.map((x) => serializeLatex(x.json)))),
+          ce.string(
+            joinLatex(
+              // An operand after the parameter can assign another value to it
+              // before this handler runs: the argument is still the operand.
+              ops.map((x) =>
+                serializeLatex(
+                  (heldArgumentOf(x) ?? lastHeldArgument(x) ?? x).json
+                )
+              )
+            )
+          ),
         ]),
     },
 
@@ -17941,7 +18127,7 @@ function* replaceAllSteps(
     // the matches for which it gives `True`.
     let condition: RuleConditionFunction | undefined = undefined;
     if (isFunction(r, 'Rule') && r.nops > 2) {
-      condition = rulePredicate(lhs, yield r.op3.canonical);
+      condition = rulePredicate(r.op1, yield r.op3.canonical);
       if (condition === undefined) return undefined;
     }
     const s = sym(lhs);
@@ -17973,6 +18159,20 @@ function* replaceAllSteps(
   return result === undefined ? undefined : yield result;
 }
 
+/** The options of `replace()` for the whole expression of a `ReplaceAll`. */
+const REPLACE_PART: InternalReplaceOptions = { once: true };
+
+/** The options of `replace()` for the operands of `expr`, where `options` are
+ * those of `expr`. The replacement of an operand of a lazy operator is left as
+ * written, and the canonical rebuild of the call (`rebuildPart()`) decides its
+ * form: the operand of a `Hold` stays as written. */
+function operandOptions(
+  expr: Expression,
+  options: InternalReplaceOptions
+): InternalReplaceOptions {
+  return isFunction(expr) ? operandReplaceOptions(expr, options) : options;
+}
+
 /**
  * `expr /. rules` for pattern rules: top-down, at each part the first rule
  * that matches replaces it and the replacement is not searched again; a part
@@ -17982,25 +18182,30 @@ function* replaceAllSteps(
  *
  * A rule for a sum or a product can replace some of the operands of a part
  * (`replaceSomeOperands()`): the other operands of the part are visited.
+ *
+ * `options` is `REPLACE_PART` for the whole expression, and the value of
+ * `operandOptions()` for a part.
  */
 function replaceTopDown(
   expr: Expression,
-  rules: ReadonlyArray<PatternRule>
+  rules: ReadonlyArray<PatternRule>,
+  options = REPLACE_PART
 ): Expression {
+  const opOptions = operandOptions(expr, options);
   for (const rule of rules) {
-    const hit = expr.replace(rule.rules, { once: true });
+    const hit = expr.replace(rule.rules, options);
     if (hit !== null) return hit;
-    const some = replaceSomeOperands(expr, rule);
+    const some = replaceSomeOperands(expr, rule, opOptions);
     if (some !== null)
       return rebuildPart(some.part, [
         some.replacement,
-        ...some.others.map((op) => replaceTopDown(op, rules)),
+        ...some.others.map((op) => replaceTopDown(op, rules, opOptions)),
       ]);
   }
   if (!isFunction(expr)) return expr;
   let changed = false;
   const ops = expr.ops.map((op) => {
-    const r = replaceTopDown(op, rules);
+    const r = replaceTopDown(op, rules, opOptions);
     if (r !== op) changed = true;
     return r;
   });
@@ -18094,11 +18299,13 @@ const MAX_PARTIAL_MATCH_TESTS = 10_000;
  * The rule is applied to the sum or product of the chosen operands alone,
  * so it gives what it gives for an expression that has only these operands,
  * and its condition can refuse them: the search then goes on with other
- * operands.
+ * operands. `options` are the options of `replace()` for an operand of
+ * `expr` (`operandOptions()`).
  */
 function replaceSomeOperands(
   expr: Expression,
-  rule: PatternRule
+  rule: PatternRule,
+  options: InternalReplaceOptions
 ): {
   part: Expression & { operator: string };
   replacement: Expression;
@@ -18134,7 +18341,7 @@ function replaceSomeOperands(
           operator,
           group.map((i) => ops[i])
         )
-      ).replace(rule.rules, { once: true });
+      ).replace(rule.rules, options);
       if (replacement === null) refused.add(key);
       return replacement;
     }
@@ -18167,7 +18374,9 @@ function replaceSomeOperands(
  * The condition of a `Rule(lhs, rhs, predicate)` of `ReplaceAll`: the
  * predicate is applied to the captures of the named wildcards of `lhs`, one
  * argument per wildcard in the order of their first occurrence, and the match
- * is replaced only when it gives `True`. The capture of a sequence wildcard
+ * is replaced only when it gives `True`. `lhs` is the pattern as written: the
+ * canonical form of `_k * __v` is `__v * _k`, which would give the arguments
+ * in another order. The capture of a sequence wildcard
  * (`__x`, `___x`) is passed as a `List`. An anonymous wildcard (`_`) gives no
  * argument.
  *
@@ -18230,25 +18439,27 @@ function replaceAllMixed(
   // then the rebuilt part, with `subs()` applied to its other parts.
   // `null` when a rebuilt part is not a node that `subs()` distributes over.
   const walk = (
-    expr: Expression
+    expr: Expression,
+    options: InternalReplaceOptions
   ): { expr: Expression; hit: boolean } | null => {
+    const opOptions = operandOptions(expr, options);
     for (const r of order) {
       // A rule for a name: `subs()` replaces this part.
       if ('symbol' in r) {
         if (isSymbol(expr, r.symbol)) return { expr, hit: false };
         continue;
       }
-      const replaced = expr.replace(r.rules, { once: true });
+      const replaced = expr.replace(r.rules, options);
       if (replaced !== null) return { expr: replaced, hit: true };
       // A rule that replaces some of the operands of a sum or a product:
       // the other operands are parts as the operands of a rebuilt part are.
       // A sum and a product bind no name, so `subs()` of each operand alone
       // gives what `subs()` of the whole node gives.
-      const some = replaceSomeOperands(expr, r);
+      const some = replaceSomeOperands(expr, r, opOptions);
       if (some !== null) {
         const ops = [some.replacement];
         for (const op of some.others) {
-          const part = walk(op);
+          const part = walk(op, opOptions);
           if (part === null) return null;
           ops.push(part.hit ? part.expr : op.subs(substitution));
         }
@@ -18258,7 +18469,7 @@ function replaceAllMixed(
     if (!isFunction(expr)) return { expr, hit: false };
     const parts: { expr: Expression; hit: boolean }[] = [];
     for (const op of expr.ops) {
-      const part = walk(op);
+      const part = walk(op, opOptions);
       if (part === null) return null;
       parts.push(part);
     }
@@ -18273,7 +18484,7 @@ function replaceAllMixed(
     return { expr: rebuildPart(expr, ops), hit: true };
   };
 
-  const result = walk(target);
+  const result = walk(target, REPLACE_PART);
   if (result === null) return undefined;
   return result.hit ? result.expr : target.subs(substitution);
 }

@@ -975,7 +975,9 @@ describe('A unit symbol in a unit operand keeps its name', () => {
   test('the unit operand of quantity', () => {
     expect(run('quantity(121, min)')).toBe('121 min');
     expect(run('quantity(3, lb)')).toBe('3 lb');
-    expect(run('quantity(2, h) + quantity(1, min)')).toBe('121/60 h');
+    expect(run('quantity(2, h) + quantity(1, min)')).toBe(
+      'quantity(121/60, h)'
+    );
   });
 
   test('a compound unit', () => {

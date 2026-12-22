@@ -294,6 +294,62 @@ describe('curated did-you-mean synonyms', () => {
       ['unknown-function', 'Ceiling', 'ceil'],
     ]);
   });
+
+  test('the math names of C, Python and JavaScript suggest the library function', () => {
+    const ce = new ComputeEngine();
+    for (const [name, suggestion] of [
+      ['asin', 'Arcsin'],
+      ['acos', 'Arccos'],
+      ['atan', 'Arctan'],
+      ['acot', 'Arccot'],
+      ['asec', 'Arcsec'],
+      ['acsc', 'Arccsc'],
+      ['atan2', 'Arctan2'],
+      ['arcsinh', 'Arsinh'],
+      ['ArcSinh', 'Arsinh'],
+      ['arccosh', 'Arcosh'],
+      ['arctanh', 'Artanh'],
+      ['arccoth', 'Arcoth'],
+      ['arcsech', 'Arsech'],
+      ['arccsch', 'Arcsch'],
+      ['cbrt', 'Root'],
+      ['expm1', 'Exp'],
+      ['fabs', 'Abs'],
+      ['lgamma', 'GammaLn'],
+      ['log1p', 'Ln'],
+      ['pow', 'Power'],
+      // Found by the edit distance.
+      ['asinh', 'Arsinh'],
+    ])
+      expect([name, ce.suggestOperatorName(name)]).toEqual([name, suggestion]);
+  });
+
+  test('each inverse function of the CE-3874 program gets its library name', () => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      '[atan(0), asin(1/2), acos(0), asinh(0), arcsinh(0)]\nseries(atan(x), x, 0, 3)'
+    );
+    expect(diagnostics.map((d) => d.message)).toEqual([
+      ['unknown-function', 'atan', 'arctan'],
+      ['unknown-function', 'asin', 'arcsin'],
+      ['unknown-function', 'acos', 'arccos'],
+      ['unknown-function', 'asinh', 'arsinh'],
+      ['unknown-function', 'arcsinh', 'arsinh'],
+    ]);
+    // The warning does not change the value: `atan` is still a symbolic
+    // function.
+    expect(value.has('atan')).toBe(true);
+    expect(execDiagnostics('series(atan(x), x, 0, 3)')).toEqual([
+      ['unknown-function', 'atan', 'arctan'],
+    ]);
+  });
+
+  test('a function of the program or the host comes before a synonym', () => {
+    expect(execDiagnostics('atan(x) = x + 1\natan(3)')).toEqual([]);
+    const ce = new ComputeEngine();
+    ce.declare('Atan', { signature: '(number) -> number' });
+    expect(ce.suggestOperatorName('atan')).toBe('Atan');
+  });
 });
 
 describe('curated did-you-mean synonyms — Wolfram Language names', () => {
@@ -390,5 +446,77 @@ describe('parameter-shadows-constant lint', () => {
   test('one diagnostic per name per run', () => {
     const r = execDiagnostics('f(Pi) = Pi + 1\ng(Pi) = Pi * 2');
     expect(r).toEqual([['parameter-shadows-constant', 'Pi']]);
+  });
+});
+
+// CE-3752: these warnings had the range of the top-level statement.
+describe('the place of an advisory warning', () => {
+  /** The code of each diagnostic, and the source text that it underlines. */
+  function places(source: string, ce = new ComputeEngine()): string[][] {
+    return executeEpsil(ce, source).diagnostics.map((d) => [
+      String(d.message[0]),
+      source.slice(d.range[0], d.range[1]),
+    ]);
+  }
+
+  test('the program of the issue: the call in a function body', () => {
+    const source = `let xs = [0, 0, 2, 1]
+function g(v: list<integer>) {
+  first(select(v, (x) => x > 0))
+}
+g(xs)`;
+    const { diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics.map((d) => d.message)).toEqual([
+      ['unknown-function', 'select', 'filter'],
+    ]);
+    const [start, end] = diagnostics[0].range;
+    expect(source.slice(start, end)).toBe('select(v, (x) => x > 0)');
+    expect(source.slice(0, start).split('\n')).toHaveLength(3);
+  });
+
+  test.each([
+    ['let a = 1 + rnage(2)', 'unknown-function', 'rnage(2)'],
+    ['let s = "a{rnage(1)}b"', 'unknown-function', 'rnage(1)'],
+    ['let y = [rnage(i) for i in 1..3]', 'unknown-function', 'rnage(i)'],
+    ['let y = 3 + ([1, 2] |> rnage)', 'unknown-function', 'rnage'],
+    ['let y = 3 + ([1, 2] |> rnage(_, 2))', 'unknown-function', 'rnage(_, 2)'],
+    ['[1, 2] |> map(println)', 'print-not-available', 'println'],
+    // The first of several calls.
+    ['let y = rnage(1) + rnage(2)', 'unknown-function', 'rnage(1)'],
+    ['let y = 1 + rnage(rnage(2))', 'unknown-function', 'rnage(rnage(2))'],
+    ['function q(n) {\n  1\n  puts(n)\n}', 'print-not-available', 'puts(n)'],
+    [
+      'type rec = record{x: number}\nlet p = [rec(1)]',
+      'type-not-callable',
+      'rec(1)',
+    ],
+    ['f(x, Pi) = Pi + x', 'parameter-shadows-constant', 'Pi'],
+    [
+      'function f(x) { x + (Pi => Pi + 1)(2) }',
+      'parameter-shadows-constant',
+      'Pi',
+    ],
+  ])('%s', (source, code, place) => {
+    expect(places(source)).toEqual([[code, place]]);
+  });
+
+  test('the unknown call, not a call of a local function of the same name', () => {
+    expect(
+      places('do { do { let rnage = (z) => z; rnage(1) }; 1 + rnage(2) }')
+    ).toEqual([['unknown-function', 'rnage(2)']]);
+  });
+
+  test('the call in a second run on the same engine', () => {
+    // The first run declares `rnage` in the scope of the engine.
+    const ce = new ComputeEngine();
+    const expected = [['unknown-function', 'rnage(2)']];
+    expect(places('let a = 1 + rnage(2)', ce)).toEqual(expected);
+    expect(places('let a = 1 + rnage(2)', ce)).toEqual(expected);
+  });
+
+  test('the statement, when it does not write the call', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'let f = () => rnage(1)');
+    expect(places('1 + f()', ce)).toEqual([['unknown-function', '1 + f()']]);
   });
 });

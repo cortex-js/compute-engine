@@ -159,12 +159,13 @@ export function checkSource(
   // problem: the static pass reports it as an `unresolved-import` (or an
   // `unsupported-import-all`) too.
   const moduleProblems = modules?.diagnostics ?? [];
+  const failedImports = modules?.failedImports ?? [];
   found = found.filter(
     (x) =>
       (x.message[3] !== 'unresolved-import' &&
         x.message[3] !== 'unsupported-import-all') ||
-      !moduleProblems.some(
-        (p) => p.range[0] <= x.range[0] && x.range[0] < p.range[1]
+      !failedImports.some(
+        ([start, end]) => start <= x.range[0] && x.range[0] < end
       )
   );
   return {

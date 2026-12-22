@@ -1100,6 +1100,45 @@ describe('formatEpsil: a protocol member whose result type ends with `>`', () =>
   });
 });
 
+describe('formatEpsil: `export` before a declaration keeps its layout (CE-3742)', () => {
+  test.each([
+    'function f(v: list<real>) -> list<real> { [-v[2], v[1]] }',
+    'function f(v: list<real>) -> list<real> {\n  // c\n  v\n}',
+    'function f(v: list<real>) -> list<real>\n{ v }',
+    'function f(v: list<real>) -> list<real>? { v }',
+    'function f(x){ x }',
+    'function f(x){\n  // c\n  x\n}',
+    'function f<T>(v: list<T>) -> list<T> { v }',
+    'hold function f(x: real) -> list<real> { [x] }',
+    'hold function f(x){ x }',
+    'protocol P { function g(self: Self) -> list<real> }',
+    'const k: list<real> = [1, 2]',
+    'f(x) = do { x }',
+  ])('%s', (declaration) => {
+    const exported = format(`export ${declaration}`);
+    expect(exported).toBe(`export ${format(declaration)}`);
+    expect(format(exported)).toBe(exported);
+  });
+
+  test('the parameters of a long header have a line each, with a trailing comma', () => {
+    expect(
+      format(
+        'export function rotate(vectorToRotate: list<real>, angleInRadians: real) -> list<real> { vectorToRotate }'
+      )
+    ).toBe(
+      [
+        'export function rotate(',
+        '  vectorToRotate: list<real>,',
+        '  angleInRadians: real,',
+        ') -> list<real> {',
+        '  vectorToRotate',
+        '}',
+        '',
+      ].join('\n')
+    );
+  });
+});
+
 describe('formatEpsil: the type names of the host', () => {
   const source = 'let t: Timer | nothing = nothing\nt';
 
@@ -1141,9 +1180,94 @@ describe('formatEpsil: a type written on several lines', () => {
       'protocol P { function f(self: Self, x: real, y: real) -> real }\n',
     ],
     [
+      'a protocol member with an untyped `self` and its parameters on two lines',
+      'protocol P {\n  function f(self, x: real,\n    y: real) -> real\n}\n',
+      'protocol P { function f(self, x: real, y: real) -> real }\n',
+    ],
+    [
+      'a protocol member with a trailing comma',
+      'protocol P {\n  function f(\n    self,\n    x: real,\n  ) -> real\n}\n',
+      'protocol P { function f(self, x: real) -> real }\n',
+    ],
+    [
+      'a record type with a trailing comma (CE-3716)',
+      'type point = record{\n  x: real,\n  y: real,\n}\n',
+      'type point = record{x: real, y: real}\n',
+    ],
+    [
+      'an object type with a trailing comma and comments',
+      'type o = object{\n  x: real, // c\n  y: real, // d\n}\n',
+      'type o = object{\n  x: real, // c\n  y: real  // d\n}\n',
+    ],
+    [
+      'a function type with a trailing comma',
+      'let f: (\n  a: real,\n  b: real,\n) -> real = (a, b) => a\n',
+      'let f: (a: real, b: real) -> real = (a, b) => a\n',
+    ],
+    [
+      'a function type with one parameter and a trailing comma',
+      'type f = (\n  integer,\n) -> real\nlet g: (integer,) -> real = x => x\nfunction h(k: (integer,) -> real) -> (real,) -> real { k }\n',
+      'type f = (integer) -> real\nlet g: (integer) -> real = x => x\nfunction h(k: (integer) -> real) -> (real) -> real { k }\n',
+    ],
+    [
+      'a tuple type with a trailing comma',
+      'let t: tuple<real, tuple<real, real,>> = (1, (2, 3))\nfunction f(p: tuple<real, real,>) -> tuple<real, real,> { p }\n',
+      'let t: tuple<real, tuple<real, real>> = (1, (2, 3))\nfunction f(p: tuple<real, real>) -> tuple<real, real> { p }\n',
+    ],
+    [
+      'the trailing comma between two `>` stays',
+      'type t = tuple<real,\n  tuple<real, real,>,>\n',
+      'type t = tuple<real, tuple<real, real>,>\n',
+    ],
+    [
+      'the comma of a value that is a tuple of one element stays',
+      'let t: tuple<integer> = (1,)\nfunction f(x: tuple<integer> = (1,)) { x }\n',
+      'let t: tuple<integer> = (1,)\nfunction f(x: tuple<integer> = (1,)) { x }\n',
+    ],
+    [
+      'trailing commas in the arguments of a variant',
+      'type event = data(record{alpha: real,}, integer,) | empty\n',
+      'type event = data(record{alpha: real}, integer) | empty\n',
+    ],
+    [
       'a sum type with a variant on a line',
       'type shape = circle(r: real)\n  | square(s: real)\n',
       'type shape = circle(r: real) | square(s: real)\n',
+    ],
+    [
+      'a sum type with `|` before the first variant has a variant on a line',
+      'type shape = | circle(r: real) | square(s: real)\n',
+      'type shape =\n  | circle(r: real)\n  | square(s: real)\n',
+    ],
+    [
+      'a union with `|` before the first member, with no space after `|`',
+      'type alias id =\n|integer|string\n',
+      'type alias id =\n  | integer\n  | string\n',
+    ],
+    [
+      'a union with a conformance and `|` before the first member',
+      'type id = | integer|string is Comparable\n',
+      'type id = | integer|string is Comparable\n',
+    ],
+    [
+      'a variant with the name `is`',
+      'type word =\n  | a\n  | is(x: integer)\n',
+      'type word =\n  | a\n  | is(x: integer)\n',
+    ],
+    [
+      'a variant with the name `is`, with no `|` before the first variant',
+      'type word = a\n  | is\n',
+      'type word = a\n  | is\n',
+    ],
+    [
+      'a long union with a conformance',
+      'type id = integer | string | list<integer> | list<string> | tuple<integer, integer> | boolean is Comparable\n',
+      'type id = integer | string | list<integer> | list<string> | tuple<integer, integer> | boolean is Comparable\n',
+    ],
+    [
+      'comments around the `|` before the first variant',
+      'type shape = /* all */\n  // round\n  | disk // one\n  | empty\n',
+      'type shape = /* all */\n  // round\n  | disk // one\n  | empty\n',
     ],
     [
       'a comment at the end of the line of a variant keeps its parentheses',

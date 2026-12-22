@@ -1,7 +1,8 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
-import { machineTensors, tensors } from './machine-tensors.js';
+import { initializer } from './machine-facts.js';
+import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine } from '../compute-engine.js';
 import { relations, type verifyMachinePlan } from './machine-plan.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
@@ -12,11 +13,14 @@ import {
   symbol,
   stringValue,
 } from '../math-json/utils.js';
-import { machineMath, mathHeads } from './machine-math.js';
+import { machineMath } from './machine-math.js';
 import type { Slice } from './machine-formulas.js';
+import type { WordPlan } from './machine-words.js';
 import type { HostPlan } from './machine-host.js';
 import { numericalSlice } from './machine-slices.js';
+import { serviceSelection } from './machine-services.js';
 import { machineRandom } from './machine-random.js';
+import { prepareMachineSolver } from './machine-solver.js';
 import { machineRuntime } from './machine-runtime.js';
 
 import { lowerPattern, UnsupportedProgram } from './machine-patterns.js';
@@ -33,8 +37,10 @@ const constants = new Map(
     i: 'R.imaginary()',
     StandardGravity: 'R.quantity(9.80665,"m/s^2")',
     ExponentialE: 'Math.E',
+    e: 'Math.E',
     Nothing: 'null',
     NaN: 'NaN',
+    infinity: 'Infinity',
     PositiveInfinity: 'Infinity',
     NegativeInfinity: '-Infinity',
     Missing: 'undefined',
@@ -45,24 +51,21 @@ const constants = new Map(
 export function lowerMachineProgram(
   names: string[],
   plan: ReturnType<typeof verifyMachinePlan>,
-  host?: HostPlan
+  host?: HostPlan,
+  words?: WordPlan
 ) {
-  const {
-    statements,
-    sites,
-    key,
-    layouts,
-    required,
-    tensorOps,
-    symbolic,
-    distinguishCharacters,
-  } = plan;
+  const { statements, sites, key, layouts, symbolic, distinguishCharacters } =
+    plan;
   let scratch: ComputeEngine | undefined;
   const engine = () =>
     (scratch ??= new ComputeEngine({ precision: 'machine' }));
   const math: ReturnType<typeof machineMath> = Object.create(null);
+  const solvers: ReturnType<typeof prepareMachineSolver>[] = [];
   const runtime = machineRuntime(math, distinguishCharacters);
-  const random = machineRandom(distinguishCharacters);
+  const { reference, helper, required, tensorOps, link } = serviceSelection(
+    plan.calls,
+    sites.products
+  );
   const globals: Scope = new Map();
   let next = 0;
   const sequences = new Set<string>();
@@ -109,7 +112,9 @@ export function lowerMachineProgram(
   for (const name of plan.methods.keys()) dispatch.set(name, fresh());
 
   function predicate(node: Node, value: string) {
-    const { name, negate, tag, tags } = plan.predicates.get(node) ?? fail(node);
+    const { name, negate, tag, tags, literal } =
+      plan.predicates.get(node) ?? fail(node);
+    if (literal !== undefined) return '(' + value + '===' + literal + ')';
     const test = 'R.' + name + '(' + value + ')';
     if (tags) return JSON.stringify(tags) + '.includes(' + test + ')';
     return tag
@@ -154,22 +159,11 @@ export function lowerMachineProgram(
         return fail(node, 'Expected a scalar host constant.');
       return constant;
     }
-    if (
-      /^[A-Z_]/.test(name) &&
-      (tensors.has(name) ||
-        mathHeads.has(name) ||
-        Object.hasOwn(random, name) ||
-        Object.hasOwn(runtime, name))
-    ) {
+    if (plan.calls.has(node)) {
       // Host results, observations and snapshots cannot carry live functions.
       if (host && !operator(node))
         return fail(node, 'A runtime function cannot escape the activation.');
-      // Draws close over the invocation's seed stack.
-      if (Object.hasOwn(random, name)) {
-        plan.verifyRandom(node, name);
-        return 'R.' + name;
-      }
-      return 'R.ops[' + plan.service(node, name) + ']';
+      return reference(node);
     }
     if (
       symbolic &&
@@ -187,8 +181,16 @@ export function lowerMachineProgram(
         if (stringValue(args[1])?.includes('broadcastable')) return fail(node);
         return pattern(args[0], env, bind);
       case 'Tuple':
-      case 'List':
-        return '[' + args.map((n) => pattern(n, env, bind)).join(',') + ']';
+      case 'List': {
+        // A discarded position has no binding. Leave a hole in the
+        // destructuring pattern without installing a lexical name for it.
+        const items = args.map((n) =>
+          symbol(n) === '_' && !plan.references.has(n)
+            ? ''
+            : pattern(n, env, bind)
+        );
+        return '[' + items.join(',') + ']';
+      }
       case 'Spread':
         return '...' + pattern(args[0], env, bind);
       case 'Optional': {
@@ -229,6 +231,8 @@ export function lowerMachineProgram(
     if (params.length === 1 && stringValue(params[0]) === '() -> unknown')
       params.pop();
     for (const index of plan.captures.get(node) ?? []) {
+      // A closed integral binds its own dummy variable.
+      if (formulas.integrals.dummies.has(index)) continue;
       const binding = plan.bindings[index];
       if (
         !env.has(index) &&
@@ -248,6 +252,7 @@ export function lowerMachineProgram(
     const value = operator(body) === 'Typed' ? operands(body)[0] : body;
     const slice =
       operator(value) === 'Block' &&
+      !words?.parents.has(value) &&
       numericalSlice(engine, plan, value, local, host);
     const code = slice
       ? 'return ' + slice + ';'
@@ -394,11 +399,27 @@ export function lowerMachineProgram(
   }
 
   function expr(node: Node, env: Scope, selector = false): string {
+    const word = words?.sites.get(node);
+    if (word) {
+      const inputs = word.inputs.map((x) =>
+        typeof x === 'number' ? (env.get(x) ?? fail(node)) : expr(x, env)
+      );
+      return word.code + (inputs.length ? '(' + inputs.join(',') + ')' : '');
+    }
     if (plan.selectors.has(node) && !selector) {
       const param = fresh();
       return (
         '(' + param + ')=>' + expr(node, new Map(env).set('_', param), true)
       );
+    }
+    if (plan.typeTests.has(node)) return String(plan.typeTests.get(node));
+    const table = formulas.integrals.kernels.get(node);
+    if (table) return '[' + table.join(',') + ']';
+    const site = formulas.integrals.sites.get(node);
+    if (site) {
+      const callback = env.get(site.callback) ?? fail(node);
+      const index = env.get(site.index) ?? fail(node);
+      return callback + '[' + site.slot + '](' + index + ')';
     }
     const closed = formulas.slices.get(node);
     if (closed !== undefined) return formula(closed);
@@ -415,7 +436,9 @@ export function lowerMachineProgram(
       if (n !== null) return String(n);
       return resolve(node, id(node), env);
     }
-    const slice = numericalSlice(engine, plan, node, env, host);
+    const slice =
+      !words?.parents.has(node) &&
+      numericalSlice(engine, plan, node, env, host);
     if (slice) return slice;
     const args = operands(node);
     const [a, b, c] = args;
@@ -427,6 +450,69 @@ export function lowerMachineProgram(
         env.get(key(node, head)) + '(' + args.map(argument).join(',') + ')'
       );
     switch (head) {
+      case 'FindRoot':
+      case 'FindFit': {
+        if (host || key(node, head) !== head) return fail(node);
+        const fit = head === 'FindFit';
+        if (args.length !== (fit ? 4 : 2)) return fail(node);
+        const model = fit ? b : a;
+        const specs = fit ? c : b;
+        if (operator(specs) !== 'List' || (fit && operator(args[3]) !== 'List'))
+          return fail(node);
+        const variables = fit ? operands(args[3]).map(id) : [];
+        const starts: number[] = [];
+        const parameters = operands(specs).map((spec) => {
+          if (symbol(spec)) {
+            starts.push(1);
+            return id(spec);
+          }
+          const [name, start] = operands(spec);
+          if (operator(spec) !== 'Tuple' || operands(spec).length !== 2)
+            return fail(spec);
+          const x = machineValue(start);
+          if (x === null || !Number.isFinite(x)) return fail(start);
+          starts.push(x);
+          return id(name);
+        });
+        if (!parameters.length) return fail(specs);
+        const models =
+          !fit && operator(model) === 'List' ? operands(model) : [model];
+        if (!models.length) return fail(model);
+        // A free scalar is sampled once at the call. The residual and its
+        // Jacobian see the same inputs on every solver iteration.
+        const captures = new Map<string, Node>();
+        function collect(n: Node) {
+          const name = symbol(n);
+          if (name && !variables.includes(name) && !parameters.includes(name)) {
+            if (typeof key(n, name) !== 'number') fail(n);
+            captures.set(name, n);
+          }
+          const op = operator(n);
+          if (op && key(n, op) !== op) fail(n);
+          operands(n).forEach(collect);
+        }
+        models.forEach(collect);
+        const solver = prepareMachineSolver(
+          engine(),
+          models,
+          parameters,
+          variables,
+          head,
+          [...captures.keys()]
+        );
+        const index = solvers.push(solver) - 1;
+        return (
+          'R.solvers[' +
+          index +
+          '](' +
+          JSON.stringify(starts) +
+          ',' +
+          (fit ? read(a) : 'undefined') +
+          ',[' +
+          [...captures.values()].map(read).join(',') +
+          '])'
+        );
+      }
       case 'Typed':
         return read(a);
       case 'Function':
@@ -475,14 +561,7 @@ export function lowerMachineProgram(
       case 'Match':
         return match(node, env);
       case 'Choose':
-        return (
-          'R.ops[' +
-          plan.service(node, 'Binomial') +
-          ']' +
-          '(' +
-          args.map(read).join(',') +
-          ')'
-        );
+        return reference(node) + '(' + args.map(read).join(',') + ')';
       case 'ForAll':
       case 'Exists':
       case 'NotForAll':
@@ -554,6 +633,8 @@ export function lowerMachineProgram(
             .join(',') +
           ']'
         );
+      // A serial traversal in clause order is a legal parallel schedule.
+      case 'ParallelComprehension':
       case 'Comprehension': {
         const [item, set] = operands(a);
         if (
@@ -634,71 +715,32 @@ export function lowerMachineProgram(
           '})'
         );
       case 'BitRotateLeft':
-      case 'BitRotateRight': {
-        const width = machineValue(c);
-        if (
-          width &&
-          width > 0 &&
-          width <= 32 &&
-          Number.isInteger(width) &&
-          operator(a) === 'Multiply' &&
-          operands(a).length === 2 &&
-          sites.evaluation.get(a) !== 'reverse' &&
-          !env.has(key(a, 'Multiply'))
-        ) {
-          required.add('Multiply').add('Add').add('Mod');
-          return (
-            resolve(node, head, env) +
-            '(R.residue(' +
-            operands(a).map(read).join(',') +
-            ',0,' +
-            2 ** width +
-            '),' +
-            read(b) +
-            ',' +
-            width +
-            ')'
-          );
-        }
-        break;
-      }
+      case 'BitRotateRight':
       case 'Mod': {
-        // A word product can overflow the significand before the low
-        // bits are read. Keep the reduction at the consuming operation.
-        const [product, offset] = operands(a);
+        const low = plan.calls.get(node)?.residue;
         if (
-          operator(a) === 'Multiply' &&
-          operands(a).length === 2 &&
-          sites.evaluation.get(a) !== 'reverse' &&
-          !env.has(key(a, 'Multiply'))
-        ) {
-          required.add('Multiply').add('Add').add('Mod');
-          return (
-            'R.residue(' +
-            operands(a).map(read).join(',') +
-            ',0,' +
-            read(b) +
-            ')'
-          );
-        }
-        if (
-          operator(a) === 'Add' &&
-          !env.has(key(a, 'Add')) &&
-          !env.has(key(product, 'Multiply')) &&
-          sites.evaluation.get(a) !== 'reverse' &&
-          sites.evaluation.get(product) !== 'reverse' &&
-          operands(a).length === 2 &&
-          operator(product) === 'Multiply' &&
-          operands(product).length === 2
-        ) {
-          required.add('Multiply').add('Add').add('Mod');
-          return (
-            'R.residue(' +
-            [...operands(product), offset, b].map(read).join(',') +
-            ')'
-          );
-        }
-        break;
+          !low ||
+          env.has('Multiply') ||
+          (low.offset !== undefined && env.has('Add'))
+        )
+          break;
+        helper(node, 'residue');
+        const factors = operands(low.product).map(read);
+        const offset = low.offset === undefined ? '0' : read(low.offset);
+        const modulus = low.width ? 2 ** low.width : read(b);
+        const reduced =
+          'R.residue(' + [...factors, offset, modulus].join(',') + ')';
+        if (!low.width) return reduced;
+        return (
+          resolve(node, head, env) +
+          '(' +
+          reduced +
+          ',' +
+          read(b) +
+          ',' +
+          low.width +
+          ')'
+        );
       }
       case 'Coalesce': {
         const value = fresh();
@@ -719,9 +761,8 @@ export function lowerMachineProgram(
       case 'ND': {
         const shape = plan.derivatives.get(node);
         return (
-          'R.ops[' +
-          plan.service(node, head) +
-          '](' +
+          reference(node) +
+          '(' +
           read(a) +
           ',' +
           read(b) +
@@ -734,8 +775,12 @@ export function lowerMachineProgram(
       case 'Module':
         if (symbol(a) === 'Quantity') return 'R.quantity';
         return fail(node);
-      case 'MatchesType':
+      case 'MatchesType': {
+        const proof = plan.rationalTests.get(node);
+        if (proof === 'finite') return 'Number.isFinite(' + read(a) + ')';
+        if (proof !== undefined) return String(proof);
         return predicate(node, read(a));
+      }
       case 'Quantity':
       case 'UnitConvert': {
         const unit = symbol(b);
@@ -754,11 +799,7 @@ export function lowerMachineProgram(
       case 'Apply':
         if (plan.standard.has(node))
           return (
-            'R.ops[' +
-            plan.standard.get(node) +
-            '](' +
-            args.slice(1).map(read).join(',') +
-            ')'
+            reference(node) + '(' + args.slice(1).map(read).join(',') + ')'
           );
         return '(' + read(a) + ')(' + args.slice(1).map(read).join(',') + ')';
       case 'Pipe': {
@@ -930,21 +971,16 @@ export function lowerMachineProgram(
       case 'Declare': {
         const meta = args.at(-1)!;
         const attrs = operator(meta) === 'Dictionary' ? operands(meta) : [];
-        const init = attrs.find((p) => symbol(operands(p)[0]) === 'value');
+        const init = initializer(node);
         const constant = attrs.some(
           (p) => symbol(operands(p)[0]) === 'constant'
         );
         const name = symbol(a);
-        const initializer = init && operands(init)[1];
         const scope = new Map(env);
-        if (
-          outer &&
-          name &&
-          outer.has(name) &&
-          operator(initializer) !== 'Function'
-        )
+        if (outer && name && outer.has(name) && operator(init) !== 'Function')
           scope.set(name, outer.get(name)!);
-        const value = init ? '=' + written(expr(operands(init)[1], scope)) : '';
+        const value =
+          init !== undefined ? '=' + written(expr(init, scope)) : '';
         return (
           (constant && !plan.bindings[plan.references.get(a) ?? -1]?.mutable
             ? 'const '
@@ -966,6 +1002,7 @@ export function lowerMachineProgram(
           '}' +
           (args.length > 2 ? 'else{' + statement(c, env, tail) + '}' : '')
         );
+      case 'ParallelLoop':
       case 'Loop':
         return iterate(node, env, false) + done;
       case 'Match':
@@ -1021,7 +1058,7 @@ export function lowerMachineProgram(
         );
       }
       case 'AddTo': {
-        required.add('Add');
+        helper(node, 'increment');
         if (operator(a) === 'At') {
           const [root, ...indices] = operands(a);
           return (
@@ -1070,6 +1107,7 @@ export function lowerMachineProgram(
           )
         )
           fail(attributes, 'Cannot preserve these function attributes.');
+        if (formulas.specialized.has(definition)) continue;
         const key = id(name);
         const first = functions.get(key);
         if (first && plan.overloads.get(first[1])?.includes(definition))
@@ -1196,12 +1234,13 @@ export function lowerMachineProgram(
       math,
       machineMath(engine(), kernels.MatrixMultiply, required)
     );
-  const ops = plan.link({ ...math, ...runtime, ...kernels });
+  const ops = link(math, runtime, kernels);
   return {
     code,
     logs: plan.logs,
     runtime: () => ({
       ...runtime,
+      solvers,
       ops,
       ...machineRandom(distinguishCharacters),
     }),

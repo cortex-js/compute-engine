@@ -104,11 +104,17 @@ export type EpsilModulePrepareOptions = {
 
 /** The result of `prepare()`. */
 export type EpsilModulePreparation = {
-  /** The problems of the modules that the program imports, each at the
-   * import item of the program that leads to it. Empty when every module
-   * is ready. The diagnostics of the program itself are not here: the run
-   * of the program reports them. */
+  /** The problems of the modules that the program imports, each one once, at
+   * the first import item of the program that leads to it. Empty when every
+   * module is ready. The diagnostics of the program itself are not here: the
+   * run of the program reports them. */
   diagnostics: ParsingDiagnostic[];
+  /** The source range of each import item of the program that a problem of
+   * `diagnostics` prevents, also an item that is not the first one. The
+   * check of the program with `resolveImport` can report such an item as an
+   * `unresolved-import` or an `unsupported-import-all`: a host that shows
+   * `diagnostics` leaves that second error out. */
+  failedImports: [start: number, end: number][];
   /** The resolver to give the run of the program (`executeEpsil()`,
    * `resolveImport`). */
   resolveImport: ImportResolver;
@@ -272,7 +278,15 @@ export function epsilModuleExports(
 }
 
 /** A problem of a module, reported at the import item that leads to it. */
-type Problem = { message: DiagnosticMessage; notes: DiagnosticNote[] };
+type Problem = {
+  message: DiagnosticMessage;
+  notes: DiagnosticNote[];
+  /** The object that identifies the problem, compared by reference, when it
+   * is not this one: the problem that this one was copied from as it passed
+   * through an import, or the failed resolution of a specifier. The notes do
+   * not identify a problem: they depend on the way that leads to it. */
+  origin?: object;
+};
 
 /** A module of a session. */
 type ModuleRecord = {
@@ -333,6 +347,9 @@ function createSession(
     let found = resolutions.get(specifier);
     if (found === undefined) {
       found = host.resolve(specifier, referrer);
+      // The object identifies the problem of this specifier
+      // (`Problem.origin`), and a host can return one constant for all.
+      if (!('id' in found)) found = { error: found.error };
       resolutions.set(specifier, found);
     }
     return found;
@@ -517,10 +534,18 @@ function createSession(
   ): Problem | undefined => {
     if (item.specifier === undefined) return undefined;
     if (!('id' in found))
-      return { message: [found.error, item.specifier], notes: [] };
+      return {
+        message: [found.error, item.specifier],
+        notes: [],
+        origin: found,
+      };
     const problem = check(found.id, stack);
     if (problem !== undefined)
-      return { message: problem.message, notes: [...problem.notes] };
+      return {
+        message: problem.message,
+        notes: [...problem.notes],
+        origin: problem.origin ?? problem,
+      };
     // A namespace (`import "…" as g`) and `import all` name no name.
     if (item.name === '*' || item.whole) return undefined;
     const exporter = modules.get(found.id)!;
@@ -553,6 +578,7 @@ function createSession(
             ...problem.notes,
             noteAt(record.id, record.source!, item.range),
           ],
+          origin: problem.origin ?? problem,
         };
         return record.failure;
       }
@@ -827,14 +853,7 @@ function createSession(
     resolutions: Map<string, EpsilModuleResolution>,
     hostResolver: ImportResolver | undefined
   ): EpsilModulePreparation => {
-    const diagnostics: ParsingDiagnostic[] = [];
-    const report = (item: ProgramImport, problem: Problem) =>
-      diagnostics.push({
-        severity: 'error',
-        message: problem.message,
-        range: [item.range[0], item.range[1]],
-        ...(problem.notes.length > 0 ? { notes: problem.notes } : {}),
-      });
+    const { diagnostics, failedImports, report } = problemReport();
     const fileItems = entry.imports.filter(
       (item) => item.specifier !== undefined
     );
@@ -854,6 +873,7 @@ function createSession(
       }
     return {
       diagnostics,
+      failedImports,
       resolveImport: (request) =>
         request.specifier === undefined
           ? hostResolver?.(request)
@@ -942,25 +962,20 @@ function createSession(
       const steps = discover(entry, resolutions, prepareOptions?.url);
       for (let step = steps.next(); !step.done;)
         step = steps.next(host.read(step.value));
-      const diagnostics: ParsingDiagnostic[] = [];
+      const { diagnostics, failedImports, report } = problemReport();
       for (const item of entry.imports) {
         if (item.specifier === undefined) continue;
         const found = resolutions.get(item.specifier) ?? {
           error: 'module-not-found' as const,
         };
         const problem = checkImport(item, found, []);
-        if (problem !== undefined)
-          diagnostics.push({
-            severity: 'error',
-            message: problem.message,
-            range: [item.range[0], item.range[1]],
-            ...(problem.notes.length > 0 ? { notes: problem.notes } : {}),
-          });
+        if (problem !== undefined) report(item, problem);
         else if ('id' in found) interfaceScope(found.id, cache);
       }
       const hostResolver = prepareOptions?.resolveImport;
       return {
         diagnostics,
+        failedImports,
         resolveImport: (request) =>
           request.specifier === undefined
             ? hostResolver?.(request)
@@ -1001,6 +1016,39 @@ function createSession(
       }
       prepareOptions?.signal?.throwIfAborted();
       return finish(entry, resolutions, prepareOptions?.resolveImport);
+    },
+  };
+}
+
+/**
+ * The diagnostics of the import items of a program, filled by `report()`. A
+ * problem that several items lead to (two names of one module, two modules
+ * that import a third one) is one diagnostic, at the first item. A name that
+ * the program itself requests and that the module does not export is a
+ * problem of the item, not of the module: each such item has its diagnostic.
+ */
+function problemReport(): Pick<
+  EpsilModulePreparation,
+  'diagnostics' | 'failedImports'
+> & { report: (item: ProgramImport, problem: Problem) => void } {
+  const diagnostics: ParsingDiagnostic[] = [];
+  const failedImports: [start: number, end: number][] = [];
+  const reported = new Set<object>();
+  return {
+    diagnostics,
+    failedImports,
+    report: (item, problem) => {
+      const { message, notes, origin = problem } = problem;
+      const range: [number, number] = [item.range[0], item.range[1]];
+      failedImports.push(range);
+      if (reported.has(origin)) return;
+      reported.add(origin);
+      diagnostics.push({
+        severity: 'error',
+        message,
+        range,
+        ...(notes.length > 0 ? { notes } : {}),
+      });
     },
   };
 }

@@ -1,19 +1,11 @@
 import type { Expression } from '../global-types.js';
 import { isFunction } from '../boxed-expression/type-guards.js';
 import { asSmallInteger } from '../boxed-expression/numerics.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import { isOrthogonalPolynomialCall } from '../boxed-expression/utils.js';
 
-const ORTHOGONAL_POLYNOMIALS = new Set([
-  'ChebyshevT',
-  'ChebyshevU',
-  'HermiteH',
-  'LegendreP',
-  'LaguerreL',
-]);
-
-/** The largest degree written out as a polynomial before `Series`, `D` and
- * `Integrate` read it: past it the call stays as it is, so that the expansion
- * does not grow a polynomial with hundreds of terms. */
+/** The largest degree written out as a polynomial before `Series`, `D`,
+ * `Integrate` and `Limit` read it: past it the call stays as it is, so that
+ * the expansion does not grow a polynomial with hundreds of terms. */
 export const MAX_EXPANDED_ORTHOGONAL_DEGREE = 64;
 
 /**
@@ -25,17 +17,14 @@ export const MAX_EXPANDED_ORTHOGONAL_DEGREE = 64;
  * `LegendreP(n, m, x)` is the associated Legendre function, not a
  * polynomial for an odd `m`; its expansion is still its closed form.
  *
- * `Series`, `D` and `Integrate` read their operand without evaluating it, so
- * they see the head, which has no Taylor coefficients, derivative or
- * antiderivative of its own.
+ * `Series`, `D`, `Integrate` and `Limit` read their operand without evaluating
+ * it, so they see the head, which has no Taylor coefficients, derivative,
+ * antiderivative or growth of its own.
  */
 export function expandOrthogonalPolynomial(
   e: Expression
 ): Expression | undefined {
-  if (!isFunction(e) || !ORTHOGONAL_POLYNOMIALS.has(e.operator))
-    return undefined;
-  if (e.nops < 2 || e.nops > 3 || !isLibraryOperator(e, e.operator))
-    return undefined;
+  if (!isOrthogonalPolynomialCall(e)) return undefined;
   const degree = asSmallInteger(e.ops[0]);
   if (degree === null || degree < 0 || degree > MAX_EXPANDED_ORTHOGONAL_DEGREE)
     return undefined;

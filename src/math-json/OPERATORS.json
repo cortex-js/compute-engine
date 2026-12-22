@@ -4449,7 +4449,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Return the head of an expression, the name of the operator",
+      "description": "Return the head of an expression, the name of the operator.\n\nThe expression is read as written, without evaluating it: the head of a call is the name of the function called, and the head of `xs[1]` is `At`. A variable stands for the value it holds. To read the head of the value of a call, store the value in a variable first.",
       "examples": [
         "Head(x^2)"
       ]
@@ -4947,11 +4947,12 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": true,
-      "description": "`IntegerString(n, base=10, length)`       return a string representation of the integer `n` in base `base`.       With `length`, the digits of |n| are padded on the left with zeros,       or cut to the last `length` digits.",
+      "description": "`IntegerString(n, base=10, length)`       return a string representation of the integer `n` in base `base`.       With `length`, the digits of |n| are padded on the left with zeros,       or cut to the last `length` digits, and a negative `n` keeps its       sign before them.",
       "examples": [
         "IntegerString(255, 16)",
         "IntegerString(10, 2)",
-        "IntegerString(5, 2, 8)  // \"00000101\""
+        "IntegerString(5, 2, 8)  // \"00000101\"",
+        "IntegerString(-5, 10, 2)  // \"-05\""
       ]
     },
     {
@@ -5824,7 +5825,7 @@
       "idempotent": false,
       "lazy": false,
       "broadcastable": false,
-      "description": "Serialize an expression to LaTeX",
+      "description": "Serialize an expression to LaTeX.\n\nThe expression is evaluated first. An operand that is only the name of a parameter of a `hold` function gives the LaTeX of the argument as written.",
       "examples": [
         "Latex(Sqrt(x) / 2)"
       ]
@@ -6911,7 +6912,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Numerical approximation of the limit of a function.\n\nNLimit(f, a) finds its variable with the same rule as\n\nLimit(f, a): the first of the symbols written in the expression f,\n\nin sorted order, also when it has an assigned value. A bare symbol\n\nf names a function, or, when it holds a formula (G := sin(x)), is\n\nread as that formula, whose variable is chosen with the same rule.",
+      "description": "Numerical approximation of the limit of a function.\n\nNLimit(f, a) finds its variable with the same rule as\n\nLimit(f, a): the first of the symbols written in the expression f,\n\nin sorted order, also when it has an assigned value. A bare symbol\n\nf names a function, or, when it holds a formula (G := sin(x)), is\n\nread as that formula, whose variable is chosen with the same rule.\n\nA name bound around the call, such as a function parameter or the index\n\nof a sum, is the variable only when f has no other name, or when the\n\npoint a is written with that name.\n\nWrite the variable (x => a*x) to choose it.",
       "examples": [
         "NLimit((1 + 1/x)^x, Infinity)",
         "NLimit(Abs(x)/x, 0, -1)"
@@ -10334,7 +10335,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Return the tail of an expression, the operands of the expression",
+      "description": "Return the tail of an expression, the operands of the expression.\n\nThe expression is read as written, without evaluating it: the tail of a call is its arguments, not the operands of its value. Each operand is then evaluated, as an argument of a call is. A variable stands for the value it holds. To read the operands of the value of a call, store the value in a variable first.",
       "examples": [
         "[Tail(Max(a, b, c))]"
       ]

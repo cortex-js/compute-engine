@@ -40,8 +40,12 @@ describe('QUANTITY ARITHMETIC KEEPS AN EXACT MAGNITUDE EXACT', () => {
   });
 
   test('an integer power gives an exact rational', () => {
-    expect(evaluate(['Power', ['Quantity', 3, 'm'], -1])).toBe('1/3 m^-1');
-    expect(evaluate(['Power', ['Quantity', 3, 'm'], -2])).toBe('1/9 m^-2');
+    expect(evaluate(['Power', ['Quantity', 3, 'm'], -1])).toBe(
+      'quantity(1/3, m^-1)'
+    );
+    expect(evaluate(['Power', ['Quantity', 3, 'm'], -2])).toBe(
+      'quantity(1/9, m^-2)'
+    );
     expect(evaluate(['Power', ['Quantity', ['Sqrt', 2], 'm'], 2])).toBe(
       '2 m^2'
     );
@@ -51,11 +55,15 @@ describe('QUANTITY ARITHMETIC KEEPS AN EXACT MAGNITUDE EXACT', () => {
   });
 
   test('division', () => {
-    expect(evaluate(['Divide', ['Quantity', 1, 'm'], 3])).toBe('1/3 m');
-    expect(evaluate(['Divide', 1, ['Quantity', 3, 's']])).toBe('1/3 s^-1');
+    expect(evaluate(['Divide', ['Quantity', 1, 'm'], 3])).toBe(
+      'quantity(1/3, m)'
+    );
+    expect(evaluate(['Divide', 1, ['Quantity', 3, 's']])).toBe(
+      'quantity(1/3, s^-1)'
+    );
     expect(
       evaluate(['Divide', ['Quantity', 1, 'm'], ['Quantity', 3, 's']])
-    ).toBe('1/3 m/s');
+    ).toBe('quantity(1/3, m/s)');
     expect(
       evaluate(['Divide', ['Quantity', 1, 'm'], ['Quantity', 3, 'cm']])
     ).toBe('100/3');
@@ -74,7 +82,7 @@ describe('QUANTITY ARITHMETIC KEEPS AN EXACT MAGNITUDE EXACT', () => {
         ['Quantity', ['Rational', 1, 3], 'm'],
         ['Quantity', 1, 'm'],
       ])
-    ).toBe('4/3 m');
+    ).toBe('quantity(4/3, m)');
     expect(
       numeric(['Add', ['Quantity', 'Pi', 'm'], ['Quantity', 1, 'm']])
     ).toBe('4.14159265358979323846 m');
@@ -99,7 +107,7 @@ describe('QUANTITY ARITHMETIC KEEPS AN EXACT MAGNITUDE EXACT', () => {
       '3pi m'
     );
     expect(ce.parse('(3\\,\\mathrm{m})^{-1}').evaluate().toString()).toBe(
-      '1/3 m^-1'
+      'quantity(1/3, m^-1)'
     );
     expect(ce.parse('(3\\,\\mathrm{m})^{-1}').N().toString()).toBe(
       '0.333333333333333333333 m^-1'
@@ -118,7 +126,7 @@ describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
     );
     expect(
       evaluate(['UnitConvert', ['Quantity', ['Rational', 1, 3], 'm'], 'cm'])
-    ).toBe('100/3 cm');
+    ).toBe('quantity(100/3, cm)');
     expect(
       evaluate(['UnitSimplify', ['Quantity', 'Pi', ['Multiply', 'kN', 'm']]])
     ).toBe('1000pi J');
@@ -128,17 +136,21 @@ describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
   test('a conversion to a unit that is a whole multiple stays exact', () => {
     const minutes = (x: any) => ['Quantity', x, 'min'];
     const hour = ['Quantity', 1, 'h'];
-    expect(evaluate(['UnitConvert', minutes(185), 'h'])).toBe('37/12 h');
+    expect(evaluate(['UnitConvert', minutes(185), 'h'])).toBe(
+      'quantity(37/12, h)'
+    );
     expect(evaluate(['UnitConvert', minutes('Pi'), 'h'])).toBe('1/60 * pi h');
     expect(evaluate(['UnitConvert', ['Quantity', 1, 'ft'], 'mi'])).toBe(
-      '1/5280 mi'
+      'quantity(1/5280, mi)'
     );
-    expect(evaluate(['Add', ['Quantity', 2, 'h'], minutes(5)])).toBe('25/12 h');
+    expect(evaluate(['Add', ['Quantity', 2, 'h'], minutes(5)])).toBe(
+      'quantity(25/12, h)'
+    );
     expect(evaluate(['Divide', minutes(165), hour])).toBe('11/4');
     // The units of a product cancel: `km·min/h`
     expect(
       evaluate(['Multiply', ['Quantity', 3, ['Divide', 'km', 'h']], minutes(5)])
-    ).toBe('1/4 km');
+    ).toBe('quantity(1/4, km)');
     // The compound unit of a product is dimensionless
     expect(
       evaluate([
@@ -149,7 +161,7 @@ describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
     ).toBe('1/1800000');
     expect(
       evaluate(['UnitSimplify', ['Quantity', 5, ['Divide', 'J', 'min']]])
-    ).toBe('1/12 W');
+    ).toBe('quantity(1/12, W)');
     // `.N()` and a float magnitude give a float of the working precision
     expect(numeric(['UnitConvert', minutes(185), 'h'])).toBe(
       '3.08333333333333333333 h'
@@ -171,7 +183,7 @@ describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
     expect(convert(['Divide', 'Pi', 4], 'rad', 'deg')).toBe('45 deg');
     expect(convert(1, 'rad', 'deg')).toBe('180 / pi deg');
     expect(convert('Pi', 'rad', 'grad')).toBe('200 grad');
-    expect(convert('Pi', 'rad', 'turn')).toBe('1/2 turn');
+    expect(convert('Pi', 'rad', 'turn')).toBe('quantity(1/2, turn)');
     expect(convert(['Multiply', 100, 'Pi'], 'mrad', 'deg')).toBe('18 deg');
     expect(convert('x', 'deg', 'rad')).toBe('1/180 * pi * x rad');
     expect(convert(90, ['Divide', 'deg', 's'], ['Divide', 'rad', 's'])).toBe(
@@ -284,7 +296,7 @@ describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
     // the exact offset of the unit, so it stays exact: 5883/20 is 294.15.
     expect(
       evaluate(['Add', ['Quantity', 20, 'degC'], ['Quantity', 1, 'K']])
-    ).toBe('5883/20 K');
+    ).toBe('quantity(5883/20, K)');
   });
 });
 

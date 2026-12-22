@@ -108,15 +108,12 @@ describe('EPSIL A FAILED CELL IN A LOOP OR COMPREHENSION HEADER', () => {
 
   test('a failed cell and its refused numeric store are distinct diagnostics', () => {
     // The failed cell is reported once; fixed numeric admission separately
-    // reports the refused store and retains the preceding value.
-    for (const loopBody of ['{ n = n + x }', '{ n = h(x) + 1 }']) {
-      const body = `function h(y) { y * 2 }\nlet n = 0\nfor x in ${LITERAL} ${loopBody}\nn`;
+    // reports the refused store, at the assignment, and retains the preceding
+    // value.
+    for (const store of ['n = n + x', 'n = h(x) + 1']) {
+      const body = `function h(y) { y * 2 }\nlet n = 0\nfor x in ${LITERAL} { ${store} }\nn`;
       const r = report(body);
-      expect(r.at).toEqual([
-        LET_XS,
-        atText(body, CELL),
-        atText(body, `for x in ${LITERAL} ${loopBody}`),
-      ]);
+      expect(r.at).toEqual([LET_XS, atText(body, CELL), atText(body, store)]);
       expect(r.messages[1]).toEqual(r.messages[0]);
     }
   });
@@ -133,7 +130,7 @@ describe('EPSIL A FAILED CELL IN A LOOP OR COMPREHENSION HEADER', () => {
     );
     expect(at).toEqual([
       'runtime-error hidden("a")',
-      'runtime-error for x in [1, g(hidden("a")), 3] { s = s + x }',
+      'runtime-error s = s + x',
     ]);
   });
 

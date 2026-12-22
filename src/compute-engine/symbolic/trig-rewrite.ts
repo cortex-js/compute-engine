@@ -5,11 +5,16 @@ import {
   isNumber,
   isSymbol,
 } from '../boxed-expression/type-guards.js';
-import { asSmallInteger } from '../boxed-expression/numerics.js';
+import {
+  asExactSmallInteger,
+  asSmallInteger,
+} from '../boxed-expression/numerics.js';
 import { isValueDef } from '../boxed-expression/utils.js';
 import { expand, expandAll } from '../boxed-expression/expand.js';
 import { mul } from '../boxed-expression/arithmetic-mul-div.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
+import { isMergeable } from '../boxed-expression/effects-of.js';
+import { mayBeTensorProductOperand } from '../boxed-expression/matrix-operand.js';
 
 //
 // This module implements three symbolic trigonometric rewrite verbs, modeled
@@ -245,13 +250,16 @@ function argAtoms(arg: Expression): Atom[] {
  * list an assigned symbol, so it cannot be the test.
  */
 function trigAt(op: string, base: Expression): Expression {
-  const ce = base.engine;
-  const node = ce.function(op, [base]);
-  const constant = base.symbols.every((name) => {
-    const def = ce.lookupDefinition(name);
+  const node = base.engine.function(op, [base]);
+  return isConstantAngle(base) ? node.evaluate() : node;
+}
+
+/** True if `angle` is built only from numbers and library constants. */
+function isConstantAngle(angle: Expression): boolean {
+  return angle.symbols.every((name) => {
+    const def = angle.engine.lookupDefinition(name);
     return isValueDef(def) && def.value.isConstant;
   });
-  return constant ? node.evaluate() : node;
 }
 
 /**
@@ -463,6 +471,18 @@ function containsImaginary(expr: Expression): boolean {
   return false;
 }
 
+/** True if `expr` contains a power of `e` with an imaginary exponent. */
+function containsImaginaryExp(expr: Expression): boolean {
+  if (!isFunction(expr)) return false;
+  if (
+    isFunction(expr, 'Power') &&
+    isSymbol(expr.op1, 'ExponentialE') &&
+    containsImaginary(expr.op2)
+  )
+    return true;
+  return expr.ops.some(containsImaginaryExp);
+}
+
 /** Flatten a (possibly nested) product into a flat list of factors. */
 function collectFactors(e: Expression, out: Expression[]): void {
   if (isFunction(e, 'Multiply')) {
@@ -470,6 +490,14 @@ function collectFactors(e: Expression, out: Expression[]): void {
   } else if (isFunction(e, 'Negate')) {
     out.push(e.engine.NegativeOne);
     collectFactors(e.op1, out);
+  } else if (
+    isFunction(e, 'Divide') &&
+    !e.op1.isSame(1) &&
+    // A division by a matrix is element-wise, not a product by its inverse.
+    !mayBeTensorProductOperand(e.op2)
+  ) {
+    collectFactors(e.op1, out);
+    out.push(e.op2.inv());
   } else {
     out.push(e);
   }
@@ -478,9 +506,21 @@ function collectFactors(e: Expression, out: Expression[]): void {
 /** Heuristic: does this angle "read" as negative (so we prefer its negation)? */
 function isNegativeLeaning(e: Expression): boolean {
   if (isFunction(e, 'Negate')) return true;
+  if (isFunction(e, 'List')) return e.nops > 0 && isNegativeLeaning(e.op1);
   if (isNumber(e)) return e.re < 0;
   if (isFunction(e, 'Multiply') && isNumber(e.op1)) return e.op1.re < 0;
   return false;
+}
+
+/** Remove a coefficient 1 written as a decimal number (`1.0·x`), so that equal
+ * angles get the same key. */
+function dropUnitCoefficients(angle: Expression): Expression {
+  if (isFunction(angle, 'Add')) return mapOperands(angle, dropUnitCoefficients);
+  if (!isFunction(angle, 'Multiply')) return angle;
+  // `neg()` of `-1.0·x` is a product with one operand (CE-4126).
+  const ops = angle.op1.isSame(1) ? angle.ops.slice(1) : angle.ops;
+  if (ops.length === 1) return ops[0];
+  return ops === angle.ops ? angle : mul(...ops);
 }
 
 /**
@@ -489,8 +529,18 @@ function isNegativeLeaning(e: Expression): boolean {
  * representative that does not read as negative (so we get `cos(2x)`, not
  * `cos(-2x)`). Returns the chosen angle and whether the input `phi` equals it.
  */
-function chooseRep(phi: Expression): { rep: Expression; positive: boolean } {
-  const neg = phi.neg();
+function chooseRep(angle: Expression): { rep: Expression; positive: boolean } {
+  const phi = dropUnitCoefficients(angle);
+  // The negation of a list literal is the list of the negated elements, so that
+  // the two lists have the same representative.
+  const neg = dropUnitCoefficients(
+    isFunction(phi, 'List')
+      ? phi.engine.function(
+          'List',
+          phi.ops.map((x) => x.neg())
+        )
+      : phi.neg()
+  );
   const pn = isNegativeLeaning(phi);
   const nn = isNegativeLeaning(neg);
   if (pn && !nn) return { rep: neg, positive: false };
@@ -519,15 +569,467 @@ const TRIG_REDUCE_PASS_THROUGH = new Set([
   'Equivalent',
 ]);
 
+/** True if `expr` contains a trig or hyperbolic function at any depth. */
+function containsTrig(expr: Expression): boolean {
+  if (!isFunction(expr)) return false;
+  if (TRIG.has(expr.operator) || HYP.has(expr.operator)) return true;
+  return expr.ops.some(containsTrig);
+}
+
+/**
+ * The exponents of `sin(u)` and `cos(u)` (or `sinh(u)` and `cosh(u)`) that
+ * each trig and hyperbolic function of `u` stands for: `tan(u)` is
+ * `sin(u)^1·cos(u)^-1`.
+ */
+const SIN_COS_EXPONENTS = new Map<string, [sin: number, cos: number]>([
+  ['Sin', [1, 0]],
+  ['Cos', [0, 1]],
+  ['Tan', [1, -1]],
+  ['Cot', [-1, 1]],
+  ['Sec', [0, -1]],
+  ['Csc', [-1, 0]],
+  ['Sinh', [1, 0]],
+  ['Cosh', [0, 1]],
+  ['Tanh', [1, -1]],
+  ['Coth', [-1, 1]],
+  ['Sech', [0, -1]],
+  ['Csch', [-1, 0]],
+]);
+
+/** The factor `sin(angle)^sin · cos(angle)^cos` of a term, or its hyperbolic
+ * analog. A negative exponent is a pole. */
+type AngleFactor = {
+  angle: Expression;
+  hyperbolic: boolean;
+  sin: number;
+  cos: number;
+};
+
+/** A limit on the total degree of a product, in powers of the sine and the
+ * cosine of one angle, that `reduceQuotients()` rewrites. It bounds the number
+ * of terms, and keeps the coefficients exact machine integers: they are below
+ * `2^32` for the multiple angles, times 2 for each of the 16 or so steps. */
+const MAX_QUOTIENT_DEGREE = 32;
+
+/** A limit on the passes of the loops that repeat a rewrite until its result
+ * does not change. Two or three passes are usual. */
+const MAX_PASSES = 5;
+
+/** True if `expr`, read as a sum of products, has a trig or hyperbolic
+ * function in a denominator (`tan(x)` is `sin(x)/cos(x)`). */
+function hasTrigQuotient(expr: Expression): boolean {
+  if (!isFunction(expr)) return false;
+  const op = expr.operator;
+  const exponents = SIN_COS_EXPONENTS.get(op);
+  if (exponents !== undefined) return exponents.some((n) => n < 0);
+  if (op === 'Add' || op === 'Multiply' || op === 'Negate')
+    return expr.ops.some(hasTrigQuotient);
+  if (op === 'Divide')
+    return hasTrigQuotient(expr.op1) || containsTrig(expr.op2);
+  if (op === 'Power') {
+    const n = asSmallInteger(expr.op2);
+    if (n === null) return false;
+    return n < 0 ? containsTrig(expr.op1) : hasTrigQuotient(expr.op1);
+  }
+  return false;
+}
+
+/** Flatten `expr^exponent` into factors with integer exponents. A power of a
+ * product of matrices, and a quotient by a matrix, are one factor: matrices do
+ * not commute, and a division by a matrix is element-wise. */
+function collectPowers(
+  expr: Expression,
+  exponent: number,
+  out: [base: Expression, exponent: number][]
+): void {
+  if (
+    isFunction(expr, 'Multiply') &&
+    (exponent === 1 || expr.ops.filter(mayBeTensorProductOperand).length < 2)
+  ) {
+    for (const op of expr.ops) collectPowers(op, exponent, out);
+    return;
+  }
+  if (isFunction(expr, 'Negate')) {
+    out.push([expr.engine.NegativeOne, exponent]);
+    collectPowers(expr.op1, exponent, out);
+    return;
+  }
+  if (isFunction(expr, 'Divide') && !mayBeTensorProductOperand(expr.op2)) {
+    collectPowers(expr.op1, exponent, out);
+    collectPowers(expr.op2, -exponent, out);
+    return;
+  }
+  if (isFunction(expr, 'Power')) {
+    // A decimal exponent is not read as an integer: `A^2.0` is the
+    // element-wise power of a matrix `A`, not `A·A`.
+    const n = asExactSmallInteger(expr.op2);
+    if (n !== null) {
+      collectPowers(expr.op1, exponent * n, out);
+      return;
+    }
+  }
+  out.push([expr, exponent]);
+}
+
+/** `sin(u)^sin · cos(u)^cos` (or the hyperbolic analog), where a pole is
+ * written with `tan`, `sec`, `cot` and `csc`, never as a denominator. */
+function angleFactorExpression({
+  angle,
+  hyperbolic,
+  sin,
+  cos,
+}: AngleFactor): Expression {
+  const ce = angle.engine;
+  const power = (op: string, n: number): Expression =>
+    n === 0 ? ce.One : ce.function(hyperbolic ? `${op}h` : op, [angle]).pow(n);
+
+  // The part of the exponents that is a power of the tangent (positive) or of
+  // the cotangent (negative).
+  let tan = 0;
+  if (sin > 0 && cos < 0) tan = Math.min(sin, -cos);
+  if (sin < 0 && cos > 0) tan = Math.max(sin, -cos);
+  const s = sin - tan;
+  const c = cos + tan;
+  return mul(
+    tan >= 0 ? power('Tan', tan) : power('Cot', -tan),
+    s >= 0 ? power('Sin', s) : power('Csc', -s),
+    c >= 0 ? power('Cos', c) : power('Sec', -c)
+  );
+}
+
+/**
+ * One step of the reduction of `sin^s · cos^c` with a pole, by
+ * `sin² + cos² = 1` (`cosh² - sinh² = 1` for `hyperbolic`). Returns the
+ * equivalent terms `[s, c, coefficient]`, or `null` when the product is in its
+ * final form: a pole in one function only, and the other function with the
+ * exponent 0 or 1. A term where the pole canceled has the sine with the
+ * exponent 0 or 1. That form is unique, so equal sums get equal terms.
+ */
+function pythagoreanStep(
+  s: number,
+  c: number,
+  hyperbolic: boolean
+): [s: number, c: number, coefficient: number][] | null {
+  const sign = hyperbolic ? -1 : 1;
+  // Multiply by 1 = cos² + sin², or by 1 = cosh² - sinh²
+  if (s < 0 && c < 0)
+    return [
+      [s, c + 2, 1],
+      [s + 2, c, sign],
+    ];
+  // sin² = 1 - cos², sinh² = -1 + cosh²
+  if (s >= 2)
+    return [
+      [s - 2, c, sign],
+      [s - 2, c + 2, -sign],
+    ];
+  // cos² = 1 - sin², cosh² = 1 + sinh²
+  if (s < 0 && c >= 2)
+    return [
+      [s, c - 2, 1],
+      [s + 2, c - 2, -sign],
+    ];
+  return null;
+}
+
+/** A sum of terms `coefficient · sin(u)^s · cos(u)^c` of one angle `u` (or the
+ * hyperbolic analog), keyed by the exponents. */
+class SinCosSum {
+  readonly terms = new Map<
+    string,
+    [s: number, c: number, coefficient: number]
+  >();
+
+  constructor(terms: Iterable<[s: number, c: number, coefficient: number]>) {
+    for (const [s, c, k] of terms) this.add(s, c, k);
+  }
+
+  add(s: number, c: number, coefficient: number): void {
+    const key = `${s},${c}`;
+    const total = (this.terms.get(key)?.[2] ?? 0) + coefficient;
+    if (total === 0) this.terms.delete(key);
+    else this.terms.set(key, [s, c, total]);
+  }
+
+  times(other: SinCosSum): SinCosSum {
+    const result = new SinCosSum([]);
+    for (const [s, c, k] of this.terms.values())
+      for (const [s1, c1, k1] of other.terms.values())
+        result.add(s + s1, c + c1, k * k1);
+    return result;
+  }
+}
+
+/** Apply `pythagoreanStep()` until each term is in its final form. */
+function reduceSinCosSum(sum: SinCosSum, hyperbolic: boolean): SinCosSum {
+  for (let changed = true; changed;) {
+    changed = false;
+    const next = new SinCosSum([]);
+    for (const [s, c, k] of sum.terms.values()) {
+      const step = pythagoreanStep(s, c, hyperbolic);
+      if (step === null) next.add(s, c, k);
+      else {
+        changed = true;
+        for (const [s1, c1, k1] of step) next.add(s1, c1, k * k1);
+      }
+    }
+    sum = next;
+  }
+  return sum;
+}
+
+/** `sin(n·u)^sin · cos(n·u)^cos` (or the hyperbolic analog) in powers of
+ * `sin(u)` and `cos(u)`, for an integer `n` and exponents that are not
+ * negative. */
+function multipleAngleSum(
+  n: number,
+  sin: number,
+  cos: number,
+  hyperbolic: boolean
+): SinCosSum {
+  // sin(A+u) = sin A cos u + cos A sin u
+  // cos(A+u) = cos A cos u - sin A sin u (`+` for cosh)
+  let S = new SinCosSum([]);
+  let C = new SinCosSum([[0, 0, 1]]);
+  const sinU = new SinCosSum([[1, 0, Math.sign(n)]]); // sin is odd
+  const cosU = new SinCosSum([[0, 1, 1]]);
+  const minus = new SinCosSum([[0, 0, hyperbolic ? 1 : -1]]);
+  for (let i = 0; i < Math.abs(n); i++) {
+    const nextS = new SinCosSum([
+      ...S.times(cosU).terms.values(),
+      ...C.times(sinU).terms.values(),
+    ]);
+    C = new SinCosSum([
+      ...C.times(cosU).terms.values(),
+      ...S.times(sinU).times(minus).terms.values(),
+    ]);
+    S = nextS;
+  }
+
+  let result = new SinCosSum([[0, 0, 1]]);
+  for (let i = 0; i < sin; i++) result = result.times(S);
+  for (let i = 0; i < cos; i++) result = result.times(C);
+  return result;
+}
+
+/** The integer `n` such that `a` is `n·b`, or `null`. */
+function integerRatio(a: Expression, b: Expression): number | null {
+  const n = asSmallInteger(a.div(b));
+  if (n !== null) return n;
+  // The quotient `(2 - 2x)/(x - 1)` is not simplified to -2.
+  const m = asSmallInteger(a.neg().div(b));
+  return m === null ? null : -m;
+}
+
+/** True if a function of `angle` can be combined with another function of the
+ * same angle: the angle is one number, the same at each evaluation (not a
+ * random draw, a list or a quantity). */
+function isScalarAngle(angle: Expression): boolean {
+  return isMergeable(angle) && angle.type.matches('number');
+}
+
+/** True if `op(angle)^exponent` is at a pole for a constant angle:
+ * `tan(π/2)·cos(π/2)` has no value, so the pole does not cancel. */
+function isConstantPole(
+  op: string,
+  angle: Expression,
+  exponent: number
+): boolean {
+  if (!isConstantAngle(angle)) return false;
+  const value = angle.engine.function(op, [angle]).evaluate();
+  return value.isFinite === false || (exponent < 0 && value.isSame(0));
+}
+
+/**
+ * How well the pole matches the factor `f`, a sine or a cosine of a multiple of
+ * its angle: the smallest rank is the best, `Infinity` is no match.
+ *
+ * A pole that the multiple cancels comes first: `sin(n·u)` is divisible by
+ * `sin(u)`, and by `cos(u)` for an even `n`; `cos(n·u)` is divisible by
+ * `cos(u)` for an odd `n`. Then the nearest angle comes first: `sin(6x)`
+ * cancels a pole at `3x` rather than one at `x`.
+ */
+function poleRank(f: AngleFactor, pole: AngleFactor): number {
+  if (f.hyperbolic !== pole.hyperbolic) return Infinity;
+  const n = Math.abs(integerRatio(f.angle, pole.angle) ?? 0);
+  if (n < 2) return Infinity;
+  const cancels =
+    (pole.sin < 0 && f.sin > 0) ||
+    (pole.cos < 0 && (n % 2 === 0 ? f.sin > 0 : f.cos > 0));
+  return cancels ? n : n + MAX_QUOTIENT_DEGREE;
+}
+
+/** `reduceQuotients()` for one term of the expanded sum. */
+function reduceQuotientsOfTerm(term: Expression): Expression {
+  const ce = term.engine;
+  const powers: [Expression, number][] = [];
+  collectPowers(term, 1, powers);
+
+  // Gather the exponents of the sine and the cosine of each angle, so that
+  // `tan(x)·cos(x)` is `sin(x)`.
+  const factors: Expression[] = [];
+  const angles = new Map<string, AngleFactor>();
+  for (const [base, n] of powers) {
+    const exponents = SIN_COS_EXPONENTS.get(base.operator);
+    if (
+      exponents === undefined ||
+      !isFunction(base) ||
+      base.nops !== 1 ||
+      !isScalarAngle(base.op1) ||
+      isConstantPole(base.operator, base.op1, n)
+    ) {
+      factors.push(base.pow(n));
+      continue;
+    }
+    const [s, c] = exponents;
+    const hyperbolic = HYP.has(base.operator);
+    const { rep, positive } = chooseRep(base.op1);
+    // The sine is odd and the cosine is even.
+    if (!positive && (s * n) % 2 !== 0) factors.push(ce.NegativeOne);
+    const key = (hyperbolic ? 'H:' : 'T:') + JSON.stringify(rep.json);
+    const f = angles.get(key) ?? { angle: rep, hyperbolic, sin: 0, cos: 0 };
+    f.sin += s * n;
+    f.cos += c * n;
+    angles.set(key, f);
+  }
+
+  const poles = [...angles.values()].filter((f) => f.sin < 0 || f.cos < 0);
+  // The sums of the poles are multiplied, so the limit is for all of them.
+  let degree = 0;
+  for (const pole of poles) {
+    const poleDegree = Math.abs(pole.sin) + Math.abs(pole.cos);
+    if (degree + poleDegree > MAX_QUOTIENT_DEGREE) continue;
+    degree += poleDegree;
+    let sum = new SinCosSum([[pole.sin, pole.cos, 1]]);
+
+    // A sine or a cosine of a multiple of the angle can cancel the pole:
+    // `sin(2x)/cos(x)` is `2·sin(x)`. Write it in powers of this angle.
+    for (const [key, f] of angles) {
+      if (f.hyperbolic !== pole.hyperbolic || f.sin < 0 || f.cos < 0) continue;
+      const n = integerRatio(f.angle, pole.angle);
+      if (n === null || Math.abs(n) < 2) continue;
+      // Another pole that is a better match gets this factor.
+      const rank = poleRank(f, pole);
+      if (poles.some((other) => poleRank(f, other) < rank)) continue;
+      const d = Math.abs(n) * (f.sin + f.cos);
+      if (degree + d > MAX_QUOTIENT_DEGREE) continue;
+      degree += d;
+      sum = sum.times(multipleAngleSum(n, f.sin, f.cos, f.hyperbolic));
+      angles.delete(key);
+    }
+
+    const terms = [...reduceSinCosSum(sum, pole.hyperbolic).terms.values()];
+    factors.push(
+      add(
+        ...terms.map(([sin, cos, k]) =>
+          mul(ce.number(k), angleFactorExpression({ ...pole, sin, cos }))
+        )
+      )
+    );
+    pole.sin = 0;
+    pole.cos = 0;
+  }
+
+  // The angles with no pole, and those above the limit
+  return mul(...factors, ...[...angles.values()].map(angleFactorExpression));
+}
+
+/**
+ * Rewrite the quotients of trig/hyperbolic functions in the sum `expr`, so
+ * that each term has, for one angle, a pole in one function only: the poles
+ * that cancel are removed (`tan(x)·cos(x)` is `sin(x)`), and the others are
+ * written with `tan`, `sec`, `cot` and `csc`.
+ */
+function reduceQuotients(expr: Expression): Expression {
+  // One `expandAll()` can leave a product of sums in a quotient.
+  let ex = expr;
+  for (let pass = 0; pass < MAX_PASSES; pass++) {
+    const next = expandAll(ex);
+    if (next.isSame(ex)) break;
+    ex = next;
+  }
+  const terms = isFunction(ex, 'Add') ? ex.ops : [ex];
+  // Collect the like terms before `productsToSum()` rewrites each power.
+  return expandAll(add(...terms.map(reduceQuotientsOfTerm)));
+}
+
+/** Apply `trigReduce()` to the numeric expressions inside an operand that is
+ * not part of the sum of products (`sin(x)²` in `√(sin(x)²)`). */
+function reduceNested(expr: Expression): Expression {
+  if (!isFunction(expr) || !containsTrig(expr)) return expr;
+  if (expr.type.matches('number')) return trigReduce(expr);
+  return mapOperands(expr, reduceNested);
+}
+
+/** Apply `f` to the operands of `expr`. An expression with no changed operand
+ * is returned as it is. */
+function mapOperands(
+  expr: Expression,
+  f: (x: Expression) => Expression
+): Expression {
+  if (!isFunction(expr)) return expr;
+  const ops = expr.ops.map(f);
+  if (ops.every((x, i) => x === expr.ops[i])) return expr;
+  return expr.engine.function(expr.operator, ops);
+}
+
+/**
+ * Rewrite the sines and the cosines (circular and hyperbolic) of a sum of
+ * products as exponentials, for `trigReduce()`.
+ *
+ * Only a function whose exponentials `trigReduce()` can regroup is rewritten.
+ * A denominator, a non-integer power, `tan`, `sec` and the operand of another
+ * function are reduced on their own and stay a factor of the coefficient.
+ */
+function sumOfProductsToExp(expr: Expression): Expression {
+  if (!isFunction(expr) || !containsTrig(expr)) return expr;
+  const ce = expr.engine;
+  switch (expr.operator) {
+    case 'Sin':
+    case 'Cos':
+    case 'Sinh':
+    case 'Cosh':
+      // Each exponential has a copy of the angle, so an angle that draws a
+      // random number is not rewritten.
+      if (expr.nops !== 1 || !isMergeable(expr.op1)) break;
+      return toExp(expr.operator, reduceNested(expr.op1))!;
+    case 'Add':
+    case 'Negate':
+      return mapOperands(expr, sumOfProductsToExp);
+    case 'Multiply':
+      // A factor that draws a random number is not distributed.
+      if (!isMergeable(expr)) break;
+      return mapOperands(expr, sumOfProductsToExp);
+    case 'Divide':
+      if (!isMergeable(expr)) break;
+      return ce.function('Divide', [
+        sumOfProductsToExp(expr.op1),
+        reduceNested(expr.op2),
+      ]);
+    case 'Power': {
+      const n = asSmallInteger(expr.op2);
+      if (n === null || n < 0) break;
+      return ce.function('Power', [sumOfProductsToExp(expr.op1), expr.op2]);
+    }
+  }
+  return mapOperands(expr, reduceNested);
+}
+
 /**
  * The inverse of `trigExpand`: rewrite products and integer powers of
  * trig/hyperbolic functions as a linear combination of trig/hyperbolic
  * functions of multiple angles.
  *
- * Strategy: rewrite everything in exponential form (`trigToExp`), expand the
- * result to a sum of exponential monomials, then regroup conjugate pairs of
- * exponentials back into `cos`/`sin` (imaginary exponents) or `cosh`/`sinh`
- * (real exponents) of the corresponding multiple angle.
+ * Strategy: cancel the poles that `tan`, `sec` and the other quotients
+ * introduce (`reduceQuotients`), rewrite the sines and cosines in exponential
+ * form (`sumOfProductsToExp`), expand the result to a sum of exponential
+ * monomials, then regroup conjugate pairs of exponentials back into `cos`/`sin`
+ * (imaginary exponents) or `cosh`/`sinh` (real exponents) of the corresponding
+ * multiple angle.
+ *
+ * A pole that does not cancel has no form as a linear combination: it stays in
+ * the coefficients as `tan`, `sec`, `cot` or `csc` (`trigReduce(tan(x))` is
+ * `tan(x)`).
  */
 export function trigReduce(expr: Expression): Expression {
   const ce = expr.engine;
@@ -546,8 +1048,32 @@ export function trigReduce(expr: Expression): Expression {
   )
     return ce.function(canonical.operator, canonical.ops.map(trigReduce));
 
+  // The product-to-sum formulas can give the sine or the cosine of an angle
+  // that has a pole: `sec(3x)·sin(x)·cos(2x)` has the term
+  // `sec(3x)·sin(3x)/2`. Repeat until no pole cancels.
+  let result: Expression = canonical;
+  for (let pass = 0; pass < MAX_PASSES; pass++) {
+    if (!hasTrigQuotient(result)) {
+      if (pass === 0) result = productsToSum(result);
+      break;
+    }
+    const next = productsToSum(reduceQuotients(result));
+    if (next.isSame(result)) break;
+    result = next;
+  }
+  return result;
+}
+
+/**
+ * Rewrite the products and integer powers of sines and cosines (circular and
+ * hyperbolic) in `sum` as a linear combination of multiple angles. The other
+ * factors of a term are its coefficient.
+ */
+function productsToSum(sum: Expression): Expression {
+  const ce = sum.engine;
+
   // 1. Convert to exponentials and expand into a flat sum of monomials.
-  const ex = expandAll(trigToExp(expr.canonical));
+  const ex = expandAll(sumOfProductsToExp(sum));
   const terms = isFunction(ex, 'Add') ? ex.ops : [ex];
 
   // 2. For each monomial, gather the exponential factors (summing their
@@ -564,6 +1090,12 @@ export function trigReduce(expr: Expression): Expression {
   >();
 
   for (const term of terms) {
+    // The two functions of a regrouped pair each have a copy of the
+    // coefficient, so a term that draws a random number stays as it is.
+    if (!isMergeable(term)) {
+      constant = add(constant, term);
+      continue;
+    }
     const factors: Expression[] = [];
     collectFactors(term, factors);
     let theta: Expression = ce.Zero; // total exponent
@@ -601,6 +1133,13 @@ export function trigReduce(expr: Expression): Expression {
     else bucket.minus = add(bucket.minus, R);
   }
 
+  // The difference of two equal lists is `0 * list`, not 0. When the sum or the
+  // difference of the two coefficients is 0, the other one keeps the shape.
+  const sumOf = (a: Expression, b: Expression): Expression =>
+    a.isSame(b.neg()) ? ce.Zero : add(a, b);
+  const difference = (a: Expression, b: Expression): Expression =>
+    a.isSame(b) ? ce.Zero : add(a, b.neg());
+
   // 3. Regroup each bucket back into cos/sin or cosh/sinh.
   const result: Expression[] = [];
   if (!constant.isSame(0)) result.push(constant);
@@ -608,16 +1147,16 @@ export function trigReduce(expr: Expression): Expression {
   for (const { rep, plus, minus, trig } of buckets.values()) {
     if (trig) {
       // A e^{iφ} + B e^{-iφ} = (A+B) cos φ + i(A-B) sin φ
-      const cosCoef = add(plus, minus);
-      const sinCoef = mul(ce.I, add(plus, minus.neg()));
+      const cosCoef = sumOf(plus, minus);
+      const sinCoef = mul(ce.I, difference(plus, minus));
       if (!cosCoef.isSame(0))
         result.push(mul(cosCoef, ce.function('Cos', [rep])));
       if (!sinCoef.isSame(0))
         result.push(mul(sinCoef, ce.function('Sin', [rep])));
     } else {
       // A e^{u} + B e^{-u} = (A+B) cosh u + (A-B) sinh u
-      const coshCoef = add(plus, minus);
-      const sinhCoef = add(plus, minus.neg());
+      const coshCoef = sumOf(plus, minus);
+      const sinhCoef = difference(plus, minus);
       if (!coshCoef.isSame(0))
         result.push(mul(coshCoef, ce.function('Cosh', [rep])));
       if (!sinhCoef.isSame(0))
@@ -625,6 +1164,13 @@ export function trigReduce(expr: Expression): Expression {
     }
   }
 
-  if (result.length === 0) return ce.Zero;
-  return add(...result);
+  // The value of a sum of lists where all the terms cancel is a list of zeros.
+  if (result.length === 0) return sum.type.matches('list') ? sum : ce.Zero;
+  const reduced = add(...result);
+
+  // `expandAll()` does not distribute over some factors (a residue class, a
+  // quantity). Their terms cannot be regrouped: keep the sum
+  // as it was, not its exponential form.
+  if (containsImaginaryExp(reduced) && !containsImaginaryExp(sum)) return sum;
+  return reduced;
 }

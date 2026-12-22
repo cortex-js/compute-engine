@@ -18,9 +18,9 @@ const limit = (
 
 describe('a divisor with a parameter that expands to 0 at the point', () => {
   test.each([
-    ['\\frac{x-k}{x^2-(3+k)x+3k}', 'k', '1 / (k - 3)'],
-    ['\\frac{x-k}{x^2-(k+m)x+km}', 'k', '1 / (k - m)'],
-    ['\\frac{x^2-k^2}{x^2-(k+1)x+k}', 'k', '(2k) / (k - 1)'],
+    ['\\frac{x-k}{x^2-(3+k)x+3k}', 'k', '-1 / (3 - k)'],
+    ['\\frac{x-k}{x^2-(k+m)x+km}', 'k', '-1 / (-k + m)'],
+    ['\\frac{x^2-k^2}{x^2-(k+1)x+k}', 'k', '(-2k) / (1 - k)'],
     ['\\frac{x-1}{(x+c)^2-1-2c-c^2}', 1, '1 / (2(c + 1))'],
     ['\\frac{x-2}{(x+c)(x-c)-4+c^2}', 2, '1/4'],
     ['\\frac{x-1}{\\exp(c\\cdot(x-1))-1}', 1, '1 / c'],

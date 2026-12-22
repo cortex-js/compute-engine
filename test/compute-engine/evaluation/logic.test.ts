@@ -3,6 +3,7 @@ import {
   hasTruthTableRow,
   truthTableBits,
 } from '../../../src/compute-engine/symbolic/logic-utils';
+import { executeEpsil } from '../../../src/epsil';
 import { engine as ce } from '../../utils';
 
 function box(expr: any) {
@@ -1521,6 +1522,122 @@ describe('And/Or are SHORT-CIRCUIT forms (fixed 2026-08-15)', () => {
       ['Nand', 'a', 'b'],
       'c',
     ]);
+  });
+
+  describe('Nand, Nor and Implies that no operand decides hold the evaluated operands (CE-3826)', () => {
+    const LIT = 'function lit(k: integer) { symbol("x", k) }\n';
+    const value = (source: string) =>
+      executeEpsil(new ComputeEngine(), LIT + source).value.json;
+
+    it('the calls in the operands are evaluated, as for Xor', () => {
+      expect(
+        value(
+          '[implies(lit(1), lit(2)), nand(lit(1), lit(2)), xor(lit(1), lit(2))]'
+        )
+      ).toEqual([
+        'List',
+        ['Implies', 'x1', 'x2'],
+        ['Nand', 'x1', 'x2'],
+        ['Xor', 'x1', 'x2'],
+      ]);
+      expect(value('nor(lit(1), lit(2))')).toEqual(['Nor', 'x1', 'x2']);
+    });
+
+    it.each(['Nand', 'Nor', 'Implies'])(
+      '%s: evaluateAsync() gives the same operands, each evaluated once',
+      async (head) => {
+        const ce = new ComputeEngine();
+        let count = 0;
+        ce.declare('f', {
+          signature: '(string) -> boolean',
+          evaluate: ([x]: any) => {
+            count += 1;
+            return ce.symbol(x.string);
+          },
+        });
+        const e = ce.expr([head, ['f', "'q'"], ['f', "'p'"]]);
+        expect(e.evaluate().json).toEqual([head, 'q', 'p']);
+        expect(count).toBe(2);
+        expect((await e.evaluateAsync()).json).toEqual([head, 'q', 'p']);
+        expect(count).toBe(4);
+      }
+    );
+
+    it('N() gives the numeric value of the operands', () => {
+      const ce = new ComputeEngine();
+      ce.declare('t', 'real');
+      const e = ce.expr(['Implies', ['Less', 'Pi', 't'], ['Less', 3, 't']]);
+      expect(e.evaluate().has('Pi')).toBe(true);
+      expect(e.N().operator).toBe('Implies');
+      expect(e.N().has('Pi')).toBe(false);
+    });
+
+    it.each(['Nand', 'Nor', 'Implies'])(
+      '%s: an operand whose value is not a boolean gives the error of that operand',
+      async (head) => {
+        const ce = new ComputeEngine();
+        ce.declare('g', {
+          signature: '(any) -> any',
+          evaluate: ([x]: any) => x,
+        });
+        ce.declare('p', 'boolean');
+        const e = ce.expr([head, 'p', ['g', 5]]);
+        const value = e.evaluate();
+        // One frame, that of the connective, with the failed operand.
+        expect(value.json).toEqual([
+          'Error',
+          ['ErrorCode', "'incompatible-type'", "'boolean'", "'5'"],
+          5,
+          ['ErrorTrace', ['ErrorFrame', `'${head}'`, 2]],
+        ]);
+        expect(value.evaluate().isSame(value)).toBe(true);
+        expect((await e.evaluateAsync()).isSame(value)).toBe(true);
+      }
+    );
+
+    it('an absent operand of a held Nor is written False', () => {
+      const ce = new ComputeEngine();
+      ce.declare('h', {
+        signature: '(any) -> boolean | missing',
+        evaluate: ([x]: any) => x,
+      });
+      expect(
+        ce.expr(['Nor', 'p', 'q', ['h', 'Missing']]).evaluate().json
+      ).toEqual(['Nor', 'p', 'q', 'False']);
+    });
+
+    it('the result keeps the library definition where the program shadows the name', () => {
+      expect(
+        value(
+          'function nand(a, b) { a }\n' +
+            'let v = std::nand(lit(1), lit(2))\n' +
+            '[v, nand(lit(1), lit(2))]'
+        )
+      ).toEqual(['List', ['Nand', 'x1', 'x2'], 'x1']);
+    });
+
+    it.each(['And', 'Or', 'Nand', 'Nor', 'Implies'])(
+      '%s: the result of evaluateAsync() is not a call of a function declared later under the name',
+      async (head) => {
+        const ce = new ComputeEngine();
+        ce.declare('f', {
+          signature: '(string) -> boolean',
+          evaluate: ([x]: any) => ce.symbol(x.string),
+        });
+        ce.pushScope();
+        const e = ce.expr([head, ['f', "'q'"], ['f', "'p'"]]);
+        ce.declare(head, {
+          signature: '(any, any) -> string',
+          evaluate: () => ce.string('user'),
+        });
+        // The scope shadows the name, so the MathJSON form names the library:
+        // `["Apply", ["Module", "And"], "q", "p"]`.
+        const held = ['Apply', ['Module', head], 'q', 'p'];
+        expect(e.evaluate().evaluate().json).toEqual(held);
+        const value = await e.evaluateAsync();
+        expect(value.evaluate().json).toEqual(held);
+      }
+    );
   });
 
   it('collection-valued operands still broadcast element-wise', () => {

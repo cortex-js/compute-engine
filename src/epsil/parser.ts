@@ -1860,6 +1860,79 @@ export class Parser {
     return body ?? this.wrap({ sym: 'Nothing' }, kw.start, end);
   }
 
+  /** Whether the `for` or `while` at the cursor, in expression position, heads
+   * a whole loop: a `{` follows on the line, before the end of the element.
+   * A loop that starts a line is usually the next statement, after an
+   * expression that is not complete. It is an element only as an argument in
+   * parentheses, when a `,` or the `)` follows its block. */
+  private atLoopInExpression(): boolean {
+    let depth = 0;
+    let blockOpen = -1;
+    for (let i = this.pos + 1; i < this.tokens.length; i++) {
+      const t = this.tokens[i];
+      if (t.type === 'EOF') return false;
+      if (blockOpen < 0 && depth === 0) {
+        if (t.precededByLinebreak) return false;
+        if (t.type === 'COMMA' || t.type === 'SEMICOLON') return false;
+        if (t.type === 'OPEN_BRACE') {
+          if (!this.current.precededByLinebreak) return true;
+          const before = this.tokens[this.pos - 1]?.type;
+          if (
+            this.brackets.at(-1)?.type !== 'OPEN_PAREN' ||
+            (before !== 'OPEN_PAREN' && before !== 'COMMA')
+          )
+            return false;
+          blockOpen = i;
+        }
+      }
+      if (closerOf(t.type) !== undefined) depth += 1;
+      else if (isCloseToken(t.type)) {
+        if (depth === 0) return false;
+        depth -= 1;
+        if (depth === 0 && blockOpen >= 0) {
+          const after = this.tokens[i + 1]?.type;
+          return after === 'COMMA' || after === 'CLOSE_PAREN';
+        }
+      }
+    }
+    return false;
+  }
+
+  /** A `for` or `while` loop in expression position: reported, with a fixit
+   * that wraps the loop in `do { … }`, and parsed so that its own errors
+   * show. The fixit is left out when a closing brace is missing in the loop. */
+  private parseLoopInExpression(): MathJsonExpression {
+    const kw = this.current;
+    const diagnostic: ParsingDiagnostic = {
+      severity: 'error',
+      message: ['loop-in-expression', kw.text],
+      range: [this.baseOffset + kw.start, this.baseOffset + kw.end],
+    };
+    this.diagnostics.push(diagnostic);
+    const diagBefore = this.diagnostics.length;
+    const loop = kw.text === 'for' ? this.parseFor() : this.parseWhile();
+    const end = this.previousEnd();
+    if (loop === null) {
+      // The head has an error. Skip the rest of it, so that the enclosing
+      // list does not report its words as elements.
+      if (this.brackets.length > 0) this.recoverInBracket();
+      return this.wrap({ sym: 'Nothing' }, kw.start, end);
+    }
+    // With a missing `}` in the loop, the end of its block is not known.
+    const closed = !this.diagnostics
+      .slice(diagBefore)
+      .some(
+        (d) =>
+          d.message[0] === 'closing-bracket-expected' && d.message[1] === '}'
+      );
+    if (closed)
+      diagnostic.fixits = [
+        [this.baseOffset + kw.start, this.baseOffset + kw.start, 'do { '],
+        [this.baseOffset + end, this.baseOffset + end, ' }'],
+      ];
+    return loop;
+  }
+
   /** `do { … }`: a statement block in expression position. The `do` keyword
    * turns the brace-delimited block (otherwise the `{…}` collection grammar)
    * into a `Block`, so it can appear anywhere an expression can (an assignment
@@ -3029,6 +3102,12 @@ export class Parser {
     };
 
     const eq = this.advance(); // '='
+    // A `|` before the first member is layout: each variant of a sum type, or
+    // each member of a union, can have a line of its own.
+    const bodyStart =
+      this.check('OPERATOR') && this.current.text === '|'
+        ? this.advance().end
+        : eq.end;
 
     // SUM-TYPE SUGAR (A1): a NON-alias `type` statement whose body is a
     // top-level union of constructor arms declares the variants and the sum in
@@ -3040,7 +3119,7 @@ export class Parser {
     // the raw source to the end of the statement and would swallow the clause.
     // Sum sugar cannot be combined with a conformance.
     if (!isAlias && conf === null) {
-      const sum = this.parseSumTypeArms(eq.end, name);
+      const sum = this.parseSumTypeArms(bodyStart, name);
       if (sum !== undefined) {
         unseedParams();
         if (sum === null) {
@@ -3064,7 +3143,7 @@ export class Parser {
     // A `type alias` body is not one of them: an object type is nominal, and a
     // structural alias to a layout would make two aliases of the same shape
     // interchangeable, which object types deliberately do not allow.
-    const body = this.parseTypeBody(eq.end, {
+    const body = this.parseTypeBody(bodyStart, {
       allowWhere: true,
       allowObjectType: !isAlias,
     });
@@ -10721,6 +10800,13 @@ export class Parser {
         // `control-outside-loop`.
         if (token.text === 'break' || token.text === 'continue')
           return this.parseLoopControl();
+        // A whole loop in expression position (`timing(for k in ks { … })`) is
+        // parsed as the `do` block it needs.
+        if (
+          (token.text === 'for' || token.text === 'while') &&
+          this.atLoopInExpression()
+        )
+          return this.parseLoopInExpression();
         // `let`, `const`, `while` and `for` head statements and never start
         // an expression: an operand that is missing before one that starts a
         // line (`let a = 1 +` and then `let b = 2`) is reported where it is
@@ -12037,6 +12123,22 @@ export class Parser {
           // fixit inserts it, and the list goes on.
           if (!this.startsElementOnSameLine()) break;
           const at = this.previousEnd();
+          // A comma after a keyword used as an element (`f(const x = 3)`) does
+          // not correct the program. The keyword is already reported, except
+          // `let`, which is a name when no other name follows it.
+          const word = this.tokens[this.pos - 1];
+          if (
+            word.type === 'SYMBOL' &&
+            word.text === 'let' &&
+            this.check('SYMBOL')
+          )
+            this.error(['reserved-word', 'let'], word.start, word.end);
+          const last = this.diagnostics.at(-1);
+          if (
+            last?.message[0] === 'reserved-word' &&
+            last.range[1] === this.baseOffset + at
+          )
+            continue;
           this.diagnostics.push({
             severity: 'error',
             message: ['literal-expected', ','],

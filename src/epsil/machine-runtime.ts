@@ -1,6 +1,8 @@
 import { Complex } from 'complex.js';
 import { besselI, sinc } from '../compute-engine/numerics/special-functions.js';
 import { Proposition } from '../compute-engine/symbolic/logic-utils.js';
+import { machineRendering } from './machine-rendering.js';
+import { machineColors, MachineColor, colorMatches } from './machine-colors.js';
 import { machineLogic } from './machine-logic.js';
 import { machineSets } from './machine-sets.js';
 import { rowOperations } from './machine-tensors.js';
@@ -12,9 +14,17 @@ import {
   mean,
   median,
   quartiles,
+  variance,
 } from '../compute-engine/numerics/statistics.js';
 import { ComputeEngine } from '../compute-engine.js';
-import { chiSquareCumulative } from '../compute-engine/numerics/densities.js';
+import {
+  MachineDistribution,
+  machineDistributions,
+} from './machine-distributions.js';
+import {
+  orthogonalPolynomial,
+  orthogonalPolynomialComplex,
+} from '../compute-engine/numerics/orthogonal-polynomials.js';
 import { machineText } from './machine-text.js';
 import {
   type UnitExpression,
@@ -28,6 +38,7 @@ import {
 import { machineMath } from './machine-math.js';
 import {
   assignAt,
+  broadcast,
   isMutableArray,
   isTuple,
   isSet,
@@ -42,12 +53,37 @@ import {
   tuple,
 } from './machine-lists.js';
 
+function realSample(values: unknown[]): number[] {
+  if (!values.every((x) => typeof x === 'number'))
+    throw new TypeError('Expected a real sample.');
+  return values;
+}
+
+// For complex samples the squared distance from the mean is the
+// sum of the squared real and imaginary deviations.
+function sampleVariance(args: unknown[]) {
+  if (args.length === 1 && args[0] instanceof MachineDistribution)
+    return args[0].variance();
+  const xs = args.flat();
+  if (!xs.some((x) => x instanceof Complex)) return variance(realSample(xs));
+  return (
+    variance(realSample(xs.map((x) => (x instanceof Complex ? x.re : x)))) +
+    variance(xs.map((x) => (x instanceof Complex ? x.im : 0)))
+  );
+}
+
 const tag = Symbol('constructor');
 const mutable = Symbol('mutable');
 function kind(x: unknown) {
   return typeof x === 'object' && x !== null && tag in x ? x[tag] : undefined;
 }
 function equal(a: unknown, b: unknown): boolean {
+  if (a instanceof MachineColor || b instanceof MachineColor)
+    return (
+      a instanceof MachineColor &&
+      b instanceof MachineColor &&
+      colorMatches(a, b, 1e-6)
+    );
   if (a === b) return true;
   // Unequal primitive values cannot alias. The only mixed representation
   // with value equality is a character and its grapheme string.
@@ -66,6 +102,7 @@ function equal(a: unknown, b: unknown): boolean {
     !a ||
     !b ||
     Array.isArray(a) !== Array.isArray(b) ||
+    a instanceof MachineDistribution !== b instanceof MachineDistribution ||
     mutable in a ||
     mutable in b ||
     isMutableArray(a) ||
@@ -111,6 +148,8 @@ function comparison(
       typeof b === 'object' &&
       b !== null &&
       !(
+        a instanceof MachineColor ||
+        b instanceof MachineColor ||
         a instanceof MachineCharacter ||
         b instanceof MachineCharacter ||
         a instanceof Quantity ||
@@ -190,6 +229,7 @@ function project(x: unknown, conjugate: boolean): unknown {
 }
 
 function text(x: unknown): string {
+  if (x instanceof MachineColor) return x.toString();
   if (x instanceof MachineCharacter) return x.value;
   if (x instanceof Complex) {
     // Complex.toString drops small components. Keep every binary64 digit.
@@ -200,7 +240,7 @@ function text(x: unknown): string {
       : '(' + x.re + (x.im < 0 ? ' - ' : ' + ') + imag + ')';
   }
   if (Array.isArray(x) && kind(x))
-    return String(kind(x)) + '(' + x.map(text).join(', ') + ')';
+    return String(kind(x)) + '(' + x.map(nestedText).join(', ') + ')';
   if (Array.isArray(x)) {
     const values = x.map(nestedText);
     if (isSet(x)) return 'Set(' + values.join(', ') + ')';
@@ -218,6 +258,7 @@ function text(x: unknown): string {
         .join(', ') +
       '}'
     );
+  if (x instanceof MachineDistribution) return x.toString();
   if (typeof x === 'object' && x) return JSON.stringify(x);
   return String(x);
 }
@@ -392,6 +433,8 @@ export function machineRuntime(
     ...math,
     ...machineLists,
     ...machineText,
+    ...machineRendering,
+    ...machineColors,
     ...machineGrouping(equal),
     ...rowOperations,
     pipe(route: string, xs: unknown[], fn: (v: unknown) => unknown) {
@@ -408,6 +451,11 @@ export function machineRuntime(
       return machineLists.Map(fn, xs);
     },
     member(receiver: object, name: string) {
+      if (receiver instanceof MachineColor) {
+        if (name === 'matches') return colorMatches.bind(null, receiver);
+        if (name === 'update')
+          return machineColors.ColorUpdate.bind(null, receiver);
+      }
       if (
         receiver &&
         Object.getPrototypeOf(receiver) === null &&
@@ -486,11 +534,55 @@ export function machineRuntime(
     NotElement: (x: unknown, xs: unknown[] | string) =>
       !elements(xs).some(matches(x)),
     ErrorCode: (code: string, ...args: unknown[]) => ({ code, args }),
-    Mean(...args: (number | number[])[]) {
-      const data = args.flat();
-      if (!data.every((x) => typeof x === 'number'))
-        throw new TypeError('Expected a real sample.');
-      return mean(data);
+    Mean(...args: unknown[]) {
+      if (args.length === 1 && args[0] instanceof MachineDistribution)
+        return args[0].mean();
+      const xs = args.flat();
+      if (!xs.some((x) => x instanceof Complex)) return mean(realSample(xs));
+      const re = mean(
+        realSample(xs.map((x) => (x instanceof Complex ? x.re : x)))
+      );
+      const im = mean(xs.map((x) => (x instanceof Complex ? x.im : 0)));
+      return im === 0 ? re : new Complex(re, im);
+    },
+    Variance: (...args: unknown[]) => sampleVariance(args),
+    StandardDeviation: (...args: unknown[]) => Math.sqrt(sampleVariance(args)),
+    Mode(...args: unknown[]) {
+      return SYS_HELPERS.mode(realSample(args.flat()));
+    },
+    Covariance(xs: number[] | [number, number][], ys?: number[]) {
+      if (ys) return SYS_HELPERS.covariance(realSample(xs), realSample(ys));
+      const pairs = xs as [number, number][];
+      return SYS_HELPERS.covariance(
+        realSample(pairs.map((x) => x[0])),
+        realSample(pairs.map((x) => x[1]))
+      );
+    },
+    LegendreP: broadcast((n: number, x: number | Complex) => {
+      if (x instanceof Complex) {
+        const z = orthogonalPolynomialComplex('LegendreP', n, x);
+        return z.im === 0 ? z.re : z;
+      }
+      if (!Number.isSafeInteger(n) || typeof x !== 'number')
+        throw new TypeError('Expected integer degree and real argument.');
+      return orthogonalPolynomial('LegendreP', n, x);
+    }),
+    PolynomialFit(xs: number[], ys: number[], degree: number) {
+      return SYS_HELPERS.polynomialFit(
+        realSample(xs),
+        realSample(ys),
+        degree
+      )[0];
+    },
+    LinearRegression(xs: number[], ys: number[]) {
+      return tuple(
+        ...SYS_HELPERS.polynomialFit(realSample(xs), realSample(ys), 1)[0]
+      );
+    },
+    NIntegrate(fn: (x: number) => number, a: number, b: number) {
+      return SYS_HELPERS.integrate(fn, a, b, undefined, () => {
+        throw new RangeError('Random quadrature is unavailable.');
+      });
     },
     BinCounts(data: number[], bins: number | number[]) {
       if (typeof bins === 'number' && !Number.isSafeInteger(bins))
@@ -499,9 +591,7 @@ export function machineRuntime(
         typeof bins === 'number' ? SYS_HELPERS.binEdges(data, bins)[0] : bins;
       return SYS_HELPERS.binCounts(data, edges)[0];
     },
-    ChiSquareDistribution: (df: number) => (x: number) =>
-      chiSquareCumulative(x, df),
-    CDF: (distribution: (x: number) => number, x: number) => distribution(x),
+    ...machineDistributions,
     _ScalarIndex: (x: number) => x,
     StringMatch: (...args: Parameters<typeof machineText.StringMatch>) =>
       machineText.StringMatch(...args) ?? null,
@@ -701,6 +791,8 @@ export function machineRuntime(
     String: (...args: unknown[]) => args.reduce(concatenate, ''),
     // Apply a verified tree of scalar kernels. No boxed operations.
     substitute(x: unknown, ...args: number[]) {
+      if (!args.every((arg) => typeof arg === 'number'))
+        throw new TypeError('Expected real substitution values.');
       function apply(v: unknown): unknown {
         if (Array.isArray(v)) return v.map(apply);
         if (typeof v === 'number') return v;

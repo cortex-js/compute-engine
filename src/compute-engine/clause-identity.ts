@@ -63,6 +63,15 @@ export function noteCanonInstallSkipped(def: object | undefined): void {
   CANON_INSTALL_SKIPPED.add(def);
 }
 
+/** Remove the mark of `noteCanonInstallSkipped()`, before every clause of the
+ * name is canonicalized again (`callersBetweenClauses()`,
+ * `library/control-structures.ts`). */
+export function clearCanonInstallSkipped(def: object | undefined): void {
+  if (def === undefined || !CANON_INSTALL_SKIPPED.has(def)) return;
+  beforeDefinitionWrite(def);
+  CANON_INSTALL_SKIPPED.delete(def);
+}
+
 export function canonInstallSkipped(def: object | undefined): boolean {
   return def !== undefined && CANON_INSTALL_SKIPPED.has(def);
 }
@@ -251,6 +260,16 @@ export function effectContractRefusalContract(
   return statement === undefined
     ? undefined
     : EFFECT_CONTRACT_REFUSAL.get(statement)?.contract;
+}
+
+/**
+ * The message of the `incompatible-clause-effects` error of a clause of `name`
+ * whose own body has more effects than the clauses of `name` allow. The same
+ * code is also given to a clause whose effect specifier is not that of the
+ * other clauses; the Epsil run compares the message to tell them apart.
+ */
+export function clauseEffectsExceededMessage(name: string): string {
+  return `The clause's body has effects exceeding the established effects of \`${name}\``;
 }
 
 /**

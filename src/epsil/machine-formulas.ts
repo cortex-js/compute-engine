@@ -1,4 +1,11 @@
+import { initializer } from './machine-facts.js';
 import { ComputeEngine, type Expression, isNumber } from '../compute-engine.js';
+import {
+  getPolynomialCoefficients,
+  polynomialDegree,
+} from '../compute-engine/boxed-expression/polynomials.js';
+import { expand } from '../compute-engine/boxed-expression/expand.js';
+import { solveLinearSystem } from '../compute-engine/boxed-expression/solve-linear-system.js';
 import { differentiate } from '../compute-engine/symbolic/derivative.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
@@ -8,6 +15,7 @@ import {
   symbol,
 } from '../math-json/utils.js';
 import type { EpsilSiteBinding } from './program-sites.js';
+import { planIntegrals } from './machine-integrals.js';
 import { scalarCode } from './machine-math.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
@@ -23,27 +31,33 @@ export function planFormulas(
   refs: Map<Node, number>,
   bindings: (EpsilSiteBinding & { mutable: boolean })[],
   key: (n: Node, name: string) => number | string,
-  listValues: Set<number>
+  listValues: Set<number>,
+  realValues: Set<number>
 ) {
   const slices = new Map<Node, Slice>();
   const replacements = new Map<Node, Node[]>();
   const kernels: string[] = [];
-  const result = { slices, replacements, kernels };
+  const specialized = new Set<Node>();
+  const integrals = planIntegrals(parents, refs, bindings, key);
+  const result = { slices, replacements, kernels, specialized, integrals };
   const id = (n: Node) => refs.get(n) ?? -1;
   const op = (n: Node) => key(n, operator(n));
+  // A program can contain independent symbolic models. The binding IDs
+  // name the union of their variables. Each use has its own rule order.
   const variables: number[] = [];
+  const signatures = new Map<Node, number[]>();
   for (const n of candidates) {
     if (op(n) !== 'ReplaceAll') continue;
     const [target, rules, ...more] = operands(n);
     if (
-      more.length ||
+      (more.length > 0 && op(rules) === 'List') ||
       !target ||
       operands(target).length !== 1 ||
       op(target) !== 'Evaluate' ||
       !rules
     )
       throw new UnsupportedProgram(n);
-    const pairs = op(rules) === 'List' ? operands(rules) : [rules];
+    const pairs = op(rules) === 'List' ? operands(rules) : [rules, ...more];
     const names = pairs.map((pair) => {
       const [name] = operands(pair);
       if (
@@ -55,23 +69,85 @@ export function planFormulas(
         throw new UnsupportedProgram(pair);
       return id(name);
     });
-    if (!variables.length) variables.push(...names);
-    if (
-      !names.length ||
-      new Set(names).size !== names.length ||
-      names.length !== variables.length ||
-      names.some((x, i) => x !== variables[i])
-    )
-      throw new UnsupportedProgram(
-        rules,
-        'Expected one ordered set of substitution variables.'
-      );
+    if (!names.length || new Set(names).size !== names.length)
+      throw new UnsupportedProgram(rules, 'Expected distinct rule variables.');
+    for (const i of names) if (!variables.includes(i)) variables.push(i);
+    signatures.set(n, names);
     replacements.set(n, [
       operands(target)[0],
       ...pairs.map((p) => operands(p)[1]),
     ]);
   }
+  // Definite integrals can close a table without any ReplaceAll.
+  // Their dummy argument is a local binder. The formula uses the
+  // unresolved symbol of the same spelling.
+  for (const n of refs.keys()) {
+    if (op(n) !== 'Integrate') continue;
+    const bounds = operands(n)[1];
+    if (!bounds || op(bounds) !== 'Tuple') continue;
+    const name = symbol(operands(bounds)[0]);
+    const i = bindings.findIndex(
+      (b) => b.kind === 'unresolved' && b.name === name
+    );
+    if (i >= 0 && !variables.includes(i)) variables.push(i);
+  }
   if (!variables.length) return result;
+  const modelFunctions = new Set<number>();
+  const partialSubstitutions = new Set<Node>();
+  // A helper that solves coefficients and returns a partially substituted
+  // formula can disappear only when every call becomes a closed slice.
+  const solvers = new Set<number>();
+  const containsSolve = (n: Node): boolean =>
+    op(n) === 'Solve' || operands(n).some(containsSolve);
+  for (const n of statements) {
+    if (operator(n) !== 'DefineFunction') continue;
+    const [name, fn] = operands(n);
+    if (containsSolve(fn)) solvers.add(id(name));
+  }
+  if (solvers.size) {
+    // Include substitution helpers supplying equations to a solver.
+    // An unrelated procedure ending in ReplaceAll keeps its runtime call.
+    const cohort = new Set(solvers);
+    for (const [ref, index] of refs)
+      if (operator(ref) && inside(ref, (p) => solvers.has(id(p))))
+        cohort.add(index);
+    for (const n of statements) {
+      if (operator(n) !== 'DefineFunction') continue;
+      const [name, fn] = operands(n);
+      if (!cohort.has(id(name))) continue;
+      const body = operands(fn)[0];
+      if (op(body) !== 'Block' || !replacements.has(operands(body).at(-1)!))
+        continue;
+      if (!bindings[id(name)] || bindings[id(name)].mutable)
+        throw new UnsupportedProgram(name);
+      modelFunctions.add(id(name));
+      specialized.add(fn);
+      partialSubstitutions.add(operands(body).at(-1)!);
+    }
+    const touches = (n: Node): boolean =>
+      variables.includes(id(n)) ||
+      modelFunctions.has(id(n)) ||
+      operands(n).some(touches);
+    function include(n: Node) {
+      if (
+        symbol(n) &&
+        bindings[id(n)]?.kind === 'unresolved' &&
+        !variables.includes(id(n))
+      )
+        variables.push(id(n));
+      else operands(n).forEach(include);
+    }
+    if (modelFunctions.size)
+      for (const n of statements)
+        if (operator(n) === 'Declare' && touches(n)) include(n);
+  }
+  function inside(n: Node, check: (p: Node) => boolean) {
+    for (let p: Node | undefined = n; p; p = parents.get(p))
+      if (check(p)) return true;
+    return false;
+  }
+  const expandedCalls = new Set<Node>();
+  const ruleVariables = new Set([...signatures.values()].flat());
   const ce = new ComputeEngine({ precision: 'machine' });
   ce.jit = 'off';
   const names = variables.map((i) => 'epsilVar' + i);
@@ -87,6 +163,14 @@ export function planFormulas(
   };
   const scalar = (v: Formula, n: Node) => (Array.isArray(v) ? reject(n) : v);
   const variable = (n: Node) => names[variables.indexOf(id(n))] ?? reject(n);
+  // A tuple can supply coordinates to a scalar kernel. An exposed tuple
+  // would lose its tag in the nested list representation of a slice.
+  const tuples = new WeakSet<Formula[]>();
+  function mapFormula(xs: Formula[], f: (x: Formula, i: number) => Formula) {
+    const result = xs.map(f);
+    if (tuples.has(xs)) tuples.add(result);
+    return result;
+  }
   let visits = 0;
   function lower(n: Node, env = values, depth = 0): Formula {
     if (depth > 40 || ++visits > 20000) reject(n);
@@ -103,10 +187,104 @@ export function planFormulas(
     }
     if ((head === 'Evaluate' && args.length === 1) || head === 'Typed')
       return read(a);
-    if (head === 'List' || head === 'Tuple') return args.map(read);
+    if (head === 'List' || head === 'Tuple') {
+      const items = args.map(read);
+      if (head === 'Tuple') tuples.add(items);
+      return items;
+    }
+    if (head === 'Comprehension' && args.length === 2 && op(b) === 'Element') {
+      const [binder, domain] = operands(b);
+      if (
+        operands(b).length !== 2 ||
+        !symbol(binder) ||
+        bindings[id(binder)]?.form !== 'loop'
+      )
+        return reject(n);
+      let items: Formula;
+      if (op(domain) === 'Range') {
+        const [lo, hi, step] = operands(domain).map(machineValue);
+        if (
+          operands(domain).length !== 3 ||
+          lo !== 1 ||
+          step !== 1 ||
+          hi === null ||
+          !Number.isSafeInteger(hi) ||
+          hi < 1 ||
+          hi > 64
+        )
+          return reject(domain);
+        items = Array.from({ length: hi }, (_, k) => ce.number(k + 1));
+      } else items = read(domain);
+      if (!Array.isArray(items) || !items.length || items.length > 64)
+        return reject(domain);
+      return items.map((x) =>
+        lower(a, new Map(env).set(id(binder), x), depth + 1)
+      );
+    }
+    if (head === 'Integrate' && args.length === 2 && op(b) === 'Tuple') {
+      const [formal, start, end] = operands(b);
+      if (
+        operands(b).length !== 3 ||
+        !Number.isSafeInteger(machineValue(start)) ||
+        !Number.isSafeInteger(machineValue(end)) ||
+        bindings[id(formal)]?.form !== 'parameter' ||
+        op(a) !== 'Evaluate'
+      )
+        return reject(n);
+      const name =
+        names[variables.findIndex((i) => bindings[i].name === symbol(formal))];
+      if (!name) return reject(n);
+      const x = scalar(
+        lower(a, new Map(env).set(id(formal), ce.symbol(name)), depth + 1),
+        a
+      );
+      if (polynomialDegree(x, name) > 16) return reject(n);
+      const coefficients = getPolynomialCoefficients(x, name) ?? reject(n);
+      // Integrate each monomial exactly before lowering the coefficient
+      // expression. Keep powers in the CE so large integers do not round.
+      const integral = coefficients.map((c, i) => {
+        const d = ce.number(i + 1);
+        const hi = ce.function('Power', [ce.number(machineValue(end)!), d]);
+        const lo = ce.function('Power', [ce.number(machineValue(start)!), d]);
+        const width = ce.function('Subtract', [hi, lo]);
+        return ce.function('Divide', [ce.function('Multiply', [c, width]), d]);
+      });
+      return ce.function('Add', integral).simplify();
+    }
+    if (head === 'Expand' && args.length === 1) {
+      const each = (x: Formula): Formula =>
+        Array.isArray(x) ? mapFormula(x, each) : expand(x);
+      return each(read(a));
+    }
+    if (head === 'Dot' && args.length === 2) {
+      // In a held equality, Dot can remain unevaluated. Only materialize
+      // the product as an eagerly evaluated argument to a known procedure.
+      const parent = parents.get(n) ?? reject(n);
+      const call =
+        (op(parent) === 'Expand' ? parents.get(parent) : parent) ?? reject(n);
+      if (!functions.has(id(call))) return reject(n);
+      const rows = read(a),
+        v = read(b);
+      if (!Array.isArray(rows) || !Array.isArray(v) || !v.length)
+        return reject(n);
+      return rows.map((row) => {
+        if (!Array.isArray(row) || row.length !== v.length) return reject(n);
+        return ce.function(
+          'Add',
+          row.map((x, i) =>
+            ce.function('Multiply', [scalar(x, a), scalar(v[i], b)])
+          )
+        );
+      });
+    }
     if (head === 'At' && args.length === 2) {
-      const xs = read(a),
-        i = machineValue(b);
+      const xs = read(a);
+      let i = machineValue(b);
+      if (bindings[id(b)]?.form === 'loop' && symbol(b)) {
+        const index = scalar(read(b), b);
+        if (!isNumber(index) || index.im !== 0) return reject(n);
+        i = index.re;
+      }
       if (
         !Array.isArray(xs) ||
         i === null ||
@@ -128,29 +306,127 @@ export function planFormulas(
     }
     // A value binding and an operator can share a spelling. A checked
     // list in value position cannot supply the calculus operator.
-    if (
-      (head === 'D' || (operator(n) === 'D' && listValues.has(id(n)))) &&
-      args.length === 2
-    )
-      return (
-        differentiate(scalar(read(a), a), variable(b))?.simplify() ?? reject(n)
-      );
+    if (head === 'D' || (operator(n) === 'D' && listValues.has(id(n)))) {
+      // D binds formal parameters. Outer rules use the same spellings
+      // in the enclosing scope, including repeated derivatives.
+      const [body, ...formals] = args;
+      if (!formals.length || formals.length > 4) return reject(n);
+      const local = new Map(env);
+      const wrt = formals.map((formal) => {
+        if (bindings[id(formal)]?.form !== 'parameter') return variable(formal);
+        const i = variables.findIndex(
+          (j) => bindings[j].name === symbol(formal)
+        );
+        if (i < 0) return reject(n);
+        local.set(id(formal), ce.symbol(names[i]));
+        return names[i];
+      });
+      let d = scalar(lower(body, local, depth + 1), body);
+      for (const name of wrt)
+        d = differentiate(d, name)?.simplify() ?? reject(n);
+      return d;
+    }
     if (head === 'Simplify' && args.length === 1) {
       const simplify = (x: Formula): Formula =>
-        Array.isArray(x) ? x.map(simplify) : x.simplify();
+        Array.isArray(x) ? mapFormula(x, simplify) : x.simplify();
       return simplify(read(a));
+    }
+    if (head === 'Divide' && args.length === 2) {
+      const divisor = machineValue(b);
+      if (divisor === null && modelFunctions.size) {
+        const d = scalar(read(b), b);
+        // Keep symbolic denominators independent of runtime substitutions.
+        if (
+          !d.freeVariables.length ||
+          d.freeVariables.some((v) =>
+            ruleVariables.has(variables[names.indexOf(v)])
+          )
+        )
+          return reject(b);
+        return ce.function('Divide', [scalar(read(a), a), d]);
+      }
+      if (!divisor || !Number.isFinite(divisor)) return reject(n);
+      return ce.function('Divide', [scalar(read(a), a), ce.number(divisor)]);
+    }
+    if (partialSubstitutions.has(n)) {
+      const [body, ...args] = replacements.get(n)!;
+      const vars = signatures.get(n)!;
+      const rules = Object.fromEntries(
+        args.map((arg, i) => [
+          names[variables.indexOf(vars[i])],
+          scalar(read(arg), arg),
+        ])
+      );
+      return scalar(read(body), body).subs(rules);
+    }
+    if (
+      head === 'Solve' &&
+      args.length === 2 &&
+      op(b) === 'List' &&
+      modelFunctions.size
+    ) {
+      const projection = parents.get(n) ?? reject(n);
+      if (
+        op(projection) !== 'At' ||
+        operands(projection)[0] !== n ||
+        machineValue(operands(projection)[1]) !== 1
+      )
+        return reject(n);
+      const unknowns = operands(b).map(variable);
+      const equations = read(a);
+      if (
+        !Array.isArray(equations) ||
+        unknowns.length !== equations.length ||
+        unknowns.length < 2 ||
+        unknowns.length > 6 ||
+        new Set(unknowns).size !== unknowns.length
+      )
+        return reject(n);
+      const result =
+        solveLinearSystem(
+          equations.map((e) => scalar(e, a)),
+          unknowns
+        ) ?? reject(n);
+      // A parametric family does not supply a unique first tuple.
+      return [
+        unknowns.map((v) => {
+          const solution = result[v] ?? reject(n);
+          if (solution.freeVariables.some((w) => unknowns.includes(w)))
+            reject(n);
+          return solution;
+        }),
+      ];
     }
     const fn = functions.get(id(n));
     if (fn) {
       const [body, ...params] = operands(fn);
-      if (args.length !== params.length || op(body) === 'Block')
+      if (
+        args.length !== params.length ||
+        (op(body) === 'Block' && !modelFunctions.has(id(n)))
+      )
         return reject(n);
       const local = new Map(values);
       params.forEach((p, i) => {
         const index = id(op(p) === 'Typed' ? operands(p)[0] : p);
-        if (index < 0) reject(p);
+        if (index < 0 || bindings[index].mutable) reject(p);
         local.set(index, read(args[i]));
       });
+      if (modelFunctions.has(id(n))) {
+        if (op(parents.get(n)!) === 'Pipe') return reject(n);
+        expandedCalls.add(n);
+        const steps = operands(body);
+        for (const step of steps.slice(0, -1)) {
+          if (op(step) !== 'Declare') return reject(step);
+          const [name, options] = operands(step);
+          if (!symbol(name) || id(name) < 0 || bindings[id(name)].mutable)
+            return reject(step);
+          const pairs = operands(options);
+          if (pairs.length !== 1 || symbol(operands(pairs[0])[0]) !== 'value')
+            return reject(step);
+          local.set(id(name), lower(operands(pairs[0])[1], local, depth + 1));
+        }
+        return lower(steps.at(-1)!, local, depth + 1);
+      }
       return lower(body, local, depth + 1);
     }
     if (
@@ -165,10 +441,14 @@ export function planFormulas(
           !['Add', 'Subtract'].includes(String(head))
         )
           return reject(n);
-        return x.map((v, i) => apply(v, y[i]));
+        if (tuples.has(x) !== tuples.has(y)) return reject(n);
+        return mapFormula(x, (v, i) => apply(v, y[i]));
       }
-      if (Array.isArray(x)) return x.map((v) => apply(v, y));
-      if (Array.isArray(y)) return y.map((v) => apply(x, v));
+      if (Array.isArray(x)) {
+        if (head === 'Power') return reject(n);
+        return mapFormula(x, (v) => apply(v, y));
+      }
+      if (Array.isArray(y)) return mapFormula(y, (v) => apply(x, v));
       return ce.function(String(head), y ? [x, y] : [x]);
     }
     if (args.length !== (head === 'Negate' ? 1 : 2)) return reject(n);
@@ -181,22 +461,31 @@ export function planFormulas(
       reject(n);
     return apply(read(a), b ? read(b) : undefined);
   }
-  function emit(x: Formula, n: Node): Slice {
-    if (Array.isArray(x)) return x.map((v) => emit(v, n));
+  function emit(x: Formula, n: Node, slots = variables): Slice {
+    if (Array.isArray(x)) {
+      if (tuples.has(x)) return reject(n);
+      return x.map((v) => emit(v, n, slots));
+    }
     if (isNumber(x) && x.im === 0 && Number.isFinite(x.re)) return x.re;
+    // Keep argument expressions in source order, even when successive
+    // substitutions permute the same variables. A missing rule would
+    // leave a symbolic answer, which cannot cross this boundary.
+    const parameters = slots.map((i) => names[variables.indexOf(i)]);
+    if (x.freeVariables.some((v) => !parameters.includes(v))) return reject(n);
     const code = scalarCode(x, vars);
     if (!code || code.preambleOnce) return reject(n);
-    let kernel = intern.get(code.code);
+    const inputs = parameters.map((v) => vars[v]);
+    const body = '(' + inputs.join(',') + ')=>(' + code.code + ')';
+    let kernel = intern.get(body);
     if (kernel === undefined) {
       kernel = kernels.length;
-      intern.set(code.code, kernel);
-      kernels.push(
-        '(' + Object.values(vars).join(',') + ')=>(' + code.code + ')'
-      );
+      intern.set(body, kernel);
+      kernels.push(body);
     }
     return { kernel };
   }
   function depends(n: Node): boolean {
+    if (replacements.has(n)) return false;
     return (
       variables.includes(id(n)) ||
       (values.has(id(n)) && !literal.has(id(n))) ||
@@ -209,25 +498,43 @@ export function planFormulas(
       return operands(n).every(numericData);
     return machineValue(n) !== null;
   }
+  // Symbolic calls require a unique body. Unrelated numerical overloads
+  // can still dispatch through the checked program plan.
+  const overloaded = new Set<number>();
   for (const n of statements) {
+    if (operator(n) !== 'DefineFunction') continue;
     const [name, fn] = operands(n);
-    if (operator(n) === 'DefineFunction') {
-      if (functions.has(id(name))) reject(n);
-      functions.set(id(name), fn);
-    }
+    const index = id(name);
+    if (functions.has(index)) {
+      overloaded.add(index);
+      functions.delete(index);
+    } else if (!overloaded.has(index)) functions.set(index, fn);
+  }
+  for (const n of statements) {
+    const [name] = operands(n);
     if (operator(n) !== 'Declare' || id(name) < 0 || bindings[id(name)].mutable)
       continue;
-    const pair = operands(operands(n).at(-1)!).find(
-      (p) => symbol(operands(p)[0]) === 'value'
-    );
-    if (!pair) continue;
-    const init = operands(pair)[1];
+    const init = initializer(n);
+    if (init === undefined) continue;
     if (numericData(init)) {
       literal.add(id(name));
       values.set(id(name), lower(init));
     } else if (
-      depends(init) &&
-      ['List', 'JacobianMatrix'].includes(operator(init))
+      modelFunctions.has(id(init)) ||
+      (depends(init) &&
+        [
+          'List',
+          'JacobianMatrix',
+          'Comprehension',
+          'Integrate',
+          'Add',
+          'Subtract',
+          'Multiply',
+          'Power',
+          'Negate',
+          'Divide',
+          'D',
+        ].includes(operator(init)))
     ) {
       const x = lower(init);
       values.set(id(name), x);
@@ -236,23 +543,53 @@ export function planFormulas(
   }
   const consumed = new Set<Node>();
   for (const [n, [target]] of replacements) {
-    consumed.add(target);
-    if (op(target) === 'D') {
-      // D binds a formal parameter. Its result exposes the corresponding
-      // indeterminate to a rule outside that scope.
-      const [body, formal] = operands(target);
+    if (partialSubstitutions.has(n)) continue;
+    // Rules are lazy. Eagerly sampling their right sides is sound only
+    // for passive reads. A parameter projection is checked once at the
+    // kernel boundary because the parameter can be untyped.
+    for (const rhs of replacements.get(n)!.slice(1)) {
+      if (machineValue(rhs) !== null) continue;
+      const [base, index] = operands(rhs);
+      const value =
+        op(rhs) === 'At' &&
+        operands(rhs).length === 2 &&
+        Number.isSafeInteger(machineValue(index))
+          ? base
+          : rhs;
+      const binding = bindings[id(value)];
+      if (binding?.kind === 'program' && !realValues.has(id(value)))
+        reject(rhs);
       if (
-        variables.length !== 1 ||
-        operands(target).length !== 2 ||
-        !symbol(formal) ||
-        symbol(formal) !== bindings[variables[0]].name ||
-        bindings[id(formal)]?.form !== 'parameter'
+        !symbol(value) ||
+        !binding ||
+        binding.kind === 'library' ||
+        binding.kind === 'unresolved' ||
+        binding.mutable
       )
-        reject(n);
-      const local = new Map(values).set(id(formal), ce.symbol(names[0]));
-      const d = differentiate(scalar(lower(body, local), body), names[0]);
-      slices.set(target, emit(d?.simplify() ?? reject(n), n));
-    } else if (depends(target)) slices.set(target, emit(lower(target), n));
+        reject(rhs);
+    }
+    consumed.add(target);
+    const slots = signatures.get(n)!;
+    // Dynamic indexing selects a scalar or subtable at run time.
+    // Verify every possible selection against the same rule order.
+    let base = target;
+    while (
+      op(base) === 'At' &&
+      operands(base).length === 2 &&
+      symbol(operands(base)[1]) &&
+      bindings[id(operands(base)[1])]?.form === 'loop'
+    )
+      base = operands(base)[0];
+    if (base !== target && symbol(base) && values.has(id(base))) {
+      const table = values.get(id(base))!;
+      const slice = emit(table, base, slots);
+      // Reuse the declared table when rule order matches its leading
+      // parameters. emit() proved no omitted parameter is read.
+      if (slots.some((slot, i) => slot !== variables[i]))
+        slices.set(base, slice);
+      consumed.add(base);
+    } else if (op(target) === 'D' || depends(target))
+      slices.set(target, emit(lower(target), n, slots));
     else {
       if (!symbol(target) || bindings[id(target)]?.form !== 'parameter')
         reject(n);
@@ -280,6 +617,7 @@ export function planFormulas(
             literal.has(id(arg))
           )
             reject(use);
+          slices.set(arg, emit(values.get(id(arg))!, arg, slots));
           consumed.add(arg);
         }
       }
@@ -317,8 +655,12 @@ export function planFormulas(
       consumed.has(n)
     )
       continue;
+    if (inside(n, (p) => specialized.has(p))) continue;
     let p = parents.get(n);
-    if (!p || operator(p) === 'Declare' || operator(p) === 'Rule') continue;
+    if (!p || operator(p) === 'Declare') continue;
+    // Only the left side names a substitution variable. A formula on
+    // the right would pass a live kernel as a numeric argument.
+    if (op(p) === 'Rule' && operands(p)[0] === n) continue;
     let ancestor: Node | undefined = p;
     while (ancestor && !slices.has(ancestor)) ancestor = parents.get(ancestor);
     if (ancestor) continue;
@@ -326,16 +668,21 @@ export function planFormulas(
     while (
       p &&
       !slices.has(p) &&
-      [
-        'List',
-        'Add',
-        'Subtract',
-        'Multiply',
-        'Power',
-        'Negate',
-        'At',
-        'Simplify',
-      ].includes(String(op(p)))
+      (modelFunctions.has(id(p)) ||
+        [
+          'List',
+          'Divide',
+          'Add',
+          'Subtract',
+          'Multiply',
+          'Power',
+          'Negate',
+          'At',
+          'Simplify',
+          'Expand',
+          'Dot',
+          'Integrate',
+        ].includes(String(op(p))))
     ) {
       root = p;
       p = parents.get(root);
@@ -389,6 +736,13 @@ export function planFormulas(
       }
       if (!compared) reject(call);
     }
+  }
+  // No indirect references, escaped functions or residual runtime calls.
+  for (const [n, i] of refs) {
+    if (!modelFunctions.has(i)) continue;
+    if (operator(parents.get(n)!) === 'DefineFunction' && !operator(n))
+      continue;
+    if (!expandedCalls.has(n) || !inside(n, (p) => slices.has(p))) reject(n);
   }
   return result;
 }

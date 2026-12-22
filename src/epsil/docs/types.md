@@ -523,6 +523,22 @@ type + 1
 `=`, declares a type *named* `alias` — legal, but not a spelling to reach
 for.)
 
+The variants of a sum type, or the members of a union, can have a line each. A
+`|` before the first one is optional:
+
+```epsil-live
+type shape =
+  | circle(r: number)
+  | square(s: number)
+  | empty
+[circle(2), empty()]
+// ➔ [circle(2), empty()]
+```
+
+A union that conforms to a protocol in the same statement
+(`type id = integer | string is Tag`, for a protocol `Tag` of the program) is
+written on one line, up to the `is`.
+
 ### Constructors
 
 A type declaration also declares a **constructor**: a function of the same

@@ -11,6 +11,7 @@ import {
   isSameStatementReRegistration,
 } from './declaration-origin.js';
 import {
+  clauseEffectsExceededMessage,
   clauseSignatureOf as clauseSignatureOfType,
   noteSingleClauseDeclared,
   noteSingleClauseOrigin,
@@ -58,12 +59,15 @@ import {
   isMoreSpecific,
   triStateSelect,
 } from './boxed-expression/overload.js';
+import { parameterActivationValue } from './boxed-expression/binders.js';
+import { carryLazyViewContexts } from './boxed-expression/lazy-view-context.js';
 import { hasValueComponent } from './boxed-expression/value-membership.js';
 import { typeToString } from '../common/type/serialize.js';
 import { isLiteralParamName } from '../math-json/symbols.js';
 import {
   isOperatorDef,
   isValueDef,
+  rebindEscapingCurrentScope,
   updateDef,
 } from './boxed-expression/utils.js';
 import {
@@ -1129,7 +1133,7 @@ export function defineFunctionClause(
         throw new ClauseDefinitionError(
           'incompatible-clause-effects',
           c === incoming
-            ? `The clause's body has effects exceeding the established effects of \`${id}\``
+            ? clauseEffectsExceededMessage(id)
             : `The stated effects are narrower than the effects of an existing clause of \`${id}\``
         );
 
@@ -1706,13 +1710,73 @@ function selectAndApply(
   }
   const choice = selectClause(ce, id, clauses, ops, options, hold, attrs);
   if (choice.kind === 'answer') return choice.value;
-  return apply(
-    choice.literal,
-    choice.ops,
-    choice.options,
-    'bubble',
-    choice.declined
+  return leavingBindScope(
+    ce,
+    apply(
+      choice.literal,
+      choice.ops,
+      choice.options,
+      'bubble',
+      choice.declined
+    ),
+    choice,
+    options.expression
   );
+}
+
+/**
+ * `value`, the value of the application `choice` of a function with `bind`
+ * parameters, with each occurrence of a variable that the call `call` binds
+ * bound to the variable of that name around the call, as the value of a `D` is
+ * an expression in the variable of the caller: with `hold same(e, bind v) = e`,
+ * `same(x^2, x) - x^2` is 0.
+ *
+ * When that variable is a parameter of a running function, the value is
+ * evaluated again around the call, which puts the argument in it. The end of
+ * the running function also replaces its parameters, but it does not evaluate
+ * the result (`sin(x)` at 0 stays `sin(0)`), and it keeps an occurrence that
+ * can come from an argument with the same name (`x + 1`). This evaluation is
+ * synchronous on the asynchronous route too, as for the value of a `D`: an
+ * operator that has only an `evaluateAsync` handler stays unevaluated in it.
+ *
+ * Must run in the frame of the call. A declined application is the call as
+ * written, which binds its variables again, so it is kept.
+ */
+function leavingBindScope(
+  ce: IComputeEngine,
+  value: Expression | undefined,
+  choice: ClauseChoice & { kind: 'apply' },
+  call: Expression | undefined
+): Expression | undefined {
+  if (
+    value === undefined ||
+    value === choice.declined ||
+    choice.options.bindParameters === undefined ||
+    // The host can call the handler with no call: no scope was pushed.
+    call?.localScope === undefined
+  )
+    return value;
+  const rebound = rebindEscapingCurrentScope(ce, value);
+  if (rebound === value) return value;
+  // A lazy collection of the value keeps the activation it was made in: its
+  // elements read the locals of the function there.
+  carryLazyViewContexts(value, rebound);
+  const variables = [...call.localScope.bindings.keys()];
+  return ce._inScope(ce.context.lexicalScope.parent ?? undefined, () => {
+    const readsParameter = variables.some((name) => {
+      const variable = ce.symbol(name);
+      return (
+        isSymbol(variable) &&
+        rebound.has(name) &&
+        parameterActivationValue(ce, variable) !== undefined
+      );
+    });
+    return readsParameter
+      ? rebound.evaluate({
+          numericApproximation: choice.options.numericApproximation,
+        })
+      : rebound;
+  });
 }
 
 /**
@@ -1733,7 +1797,7 @@ async function selectAndApplyAwaiting(
   id: string,
   clauses: ReadonlyArray<FunctionClause>,
   ops: ReadonlyArray<Expression>,
-  options: ApplyOptions,
+  options: ApplyOptions & { expression?: Expression },
   hold: HeldArguments,
   attrs: ClauseAttributes
 ): Promise<Expression | undefined> {
@@ -1761,12 +1825,15 @@ async function selectAndApplyAwaiting(
   }
   const choice = selectClause(ce, id, clauses, ops, options, hold, attrs);
   if (choice.kind === 'answer') return choice.value;
-  return apply(
+  const value = await apply(
     choice.literal,
     choice.ops,
     { ...evaluation, ...choice.options, awaitStatements: true },
     'bubble',
     choice.declined
+  );
+  return ce.withEvaluationContext(evaluation, () =>
+    leavingBindScope(ce, value, choice, options.expression)
   );
 }
 

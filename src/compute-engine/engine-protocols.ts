@@ -133,6 +133,8 @@ import type {
   ReadonlyDefinitionView,
 } from './types-definitions.js';
 import type { EvaluateOptions, Scope } from './types-evaluation.js';
+// A table of words with no import of its own.
+import { HARD_RESERVED_WORDS } from '../epsil/reserved-words.js';
 import {
   isExpression,
   isFunction,
@@ -6787,6 +6789,102 @@ type Candidate = {
   target: Type;
 };
 
+/** Longest argument list that {@link ambiguousCallAdvice} writes in full. */
+const ADVICE_ARGUMENTS_LENGTH = 30;
+
+/** Whether Epsil reads `name` as a name with no backquotes around it. A
+ * message cannot show the backquotes: they mark its code. */
+function isPlainEpsilName(name: string): boolean {
+  return (
+    /^[A-Za-z]\w*$/.test(name) &&
+    name !== 'let' &&
+    !HARD_RESERVED_WORDS.has(name)
+  );
+}
+
+/**
+ * The Epsil text of an argument of a call, or `undefined` when the text form
+ * of the engine may not be Epsil: only a name, `true`, `false`, a decimal
+ * number and a string with no escape have a text here. The text form writes a
+ * name of several letters between double quotes, so a name is read from the
+ * symbol.
+ */
+function simpleArgumentText(x: Expression): string | undefined {
+  if (isProtocolDefault(x)) return undefined;
+  if (isSymbol(x)) {
+    const name = x.symbol;
+    if (name === 'True' || name === 'False') return name.toLowerCase();
+    return isPlainEpsilName(name) ? name : undefined;
+  }
+  const text = x.toString();
+  if (isString(x)) return /^"[^"`\\{}]*"$/.test(text) ? text : undefined;
+  return /^-?\d+(\.\d+)?$/.test(text) ? text : undefined;
+}
+
+/**
+ * The sentence of a `protocol-call-ambiguous` error that says what to write:
+ * the qualified call of each protocol, `Monoid.mul(3, 4)`.
+ *
+ * The arguments are those of the call node `expression`, as the program
+ * wrote them (`mul(k, 4)`), or else the values `ops`. A call is written
+ * `Monoid.mul(…)` when an argument has no simple text, when the list is long,
+ * or when the member of that protocol does not take these arguments: the
+ * candidates are chosen by the first argument only.
+ *
+ * A protocol with two conformances that apply (an empty list, with
+ * implementations for `list<string>` and `list<integer>`) is not named: its
+ * qualified call is ambiguous too. When no protocol is left, the advice is
+ * about the value.
+ */
+function ambiguousCallAdvice(
+  ce: IComputeEngine,
+  best: readonly Candidate[],
+  member: string,
+  runtime: Type,
+  ops: ReadonlyArray<Expression>,
+  expression: Expression | undefined,
+  reader: EdgeReader | undefined
+): string {
+  // `best` leaves out a candidate that a more specific one of ANOTHER protocol
+  // replaces, so the candidates of the qualified call are found on their own.
+  const single = best.filter(
+    (c) => bestCandidates(ce, [c.record], member, runtime, reader).length === 1
+  );
+  if (single.length === 0)
+    return 'Call it with a value that only one of them accepts.';
+  if (![member, ...single.map((c) => c.record.name)].every(isPlainEpsilName))
+    return 'Write the name of the protocol and a dot before the name of the function.';
+
+  const written =
+    isFunction(expression) && expression.operator !== 'ProtocolMember'
+      ? withoutTrailingDefaults(expression.ops)
+      : ops;
+  const args = written.length === ops.length ? written : ops;
+  const texts = args.map(simpleArgumentText);
+  const list = texts.includes(undefined) ? undefined : texts.join(', ');
+
+  const calls = single.map(({ record, target }) => {
+    const shape = requirementShape(ce, record, member);
+    const arity = shape === null ? undefined : requirementArity(shape);
+    const fits =
+      arity !== undefined &&
+      ops.length >= arity.min &&
+      ops.length <= arity.max &&
+      argumentTypeError(
+        ce,
+        requirementAt(ce, record, member, target),
+        ops,
+        member
+      ) === null;
+    const inside =
+      fits && list !== undefined && list.length <= ADVICE_ARGUMENTS_LENGTH
+        ? list
+        : '…';
+    return `\`${record.name}.${member}(${inside})\``;
+  });
+  return `Write ${[...new Set(calls)].join(' or ')} to name the one you meant.`;
+}
+
 /**
  * Dispatch `member` on the runtime type of `ops[0]` (P1).
  *
@@ -6873,7 +6971,7 @@ function dispatchMember(
     return ce.error(
       [
         'protocol-call-ambiguous',
-        `\`${member}\` applies to a value of type \`${typeToString(runtime)}\` through ${where.map((w) => `\`${w}\``).join(' and ')}. Use a qualified name to narrow the one you meant.`,
+        `\`${member}\` applies to a value of type \`${typeToString(runtime)}\` through ${where.map((w) => `\`${w}\``).join(' and ')}. ${ambiguousCallAdvice(ce, best, member, runtime, ops, options.expression, reader)}`,
       ],
       ce.function(member, [...ops], { form: 'raw' }).toString()
     );

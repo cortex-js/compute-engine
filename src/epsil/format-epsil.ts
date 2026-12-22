@@ -573,8 +573,8 @@ type Context = {
   dictionary?: boolean;
   /** Write every bracket group on one line: a type never breaks. */
   noBreak?: boolean;
-  /** Write no comma after the last item of a group that breaks: the syntax
-   * of a protocol member refuses it. */
+  /** Write no comma after the last item of a group that breaks: the style of
+   * a type and of a protocol member. */
   noTrailingComma?: boolean;
   /** Break a chain of operators after each operator, not before it: in a
    * case of a `match`, outside brackets, the parser ends the case at a line
@@ -1185,7 +1185,8 @@ class Formatter {
    * of the source between tokens. When it does not fit, the variants of a
    * sum type start a line each, after `|`, and the fields of a record type
    * a line each, as the items of a dictionary, with no comma after the last
-   * one: the syntax of types refuses it.
+   * one. With a `|` before the first variant, the variants always start a
+   * line each. A declaration with a conformance does not break at a `|`.
    */
   private typeDeclaration(elems: Elem[], ctx: Context): Doc {
     const typeCtx: Context = {
@@ -1203,7 +1204,14 @@ class Formatter {
         variants.push([]);
       } else variants[variants.length - 1].push(e);
     }
-    if (bars.length === 0 || variants.some((v) => v.length === 0))
+    // The `is` of a conformance (`type id = integer | string is Comparable`)
+    // is on the line of the `type` word, so no line can break at a `|`. An
+    // `is` at the start of a member is the name of a variant.
+    if (
+      bars.length === 0 ||
+      variants.some((v) => v.length === 0) ||
+      variants[variants.length - 1].slice(1).some((e) => isWord(e, 'is'))
+    )
       return group(this.run(elems, typeCtx));
     // A comment at the end of a variant's line follows the variant, out of
     // its parentheses: it breaks the line after the variant, not the
@@ -1213,6 +1221,8 @@ class Formatter {
       const trail = last ? last.trail.splice(0) : [];
       return [this.run(elems, typeCtx), ...trail.map(trailingComment)];
     };
+    // A `|` right after the `=` is written to give each variant a line.
+    const leadingBar = isOperator(variants[0].at(-1), '=');
     return group([
       variant(variants[0]),
       indent(
@@ -1225,7 +1235,10 @@ class Formatter {
               ? ' '
               : '';
           return [
-            ifBreak(line, space),
+            // On the line of `type`, a variant `is` reads as a conformance.
+            (leadingBar && i === 0) || isWord(next[0], 'is')
+              ? hardline
+              : ifBreak(line, space),
             this.tok(bar),
             ifBreak(' ', space),
             variant(next),
@@ -1465,8 +1478,15 @@ class Formatter {
   private run(elems: Elem[], ctx: Context): Doc {
     const docs: Doc[] = [];
     elems.forEach((e, i) => {
+      const next = elems[i + 1];
+      if (isTypeTrailingComma(elems[i - 1], e, next)) return;
       if (i > 0) docs.push(this.space(elems[i - 1], e, ctx));
-      docs.push(this.elem(e, ctx));
+      // The parameters of a function type (`(real,) -> real`) are not a tuple
+      // of one element, whose comma stays.
+      const elemCtx = isOperator(next, '->')
+        ? { ...ctx, noTrailingComma: true }
+        : ctx;
+      docs.push(this.elem(e, elemCtx));
     });
     return docs;
   }
@@ -1514,7 +1534,7 @@ class Formatter {
       noBreak:
         ctx.noBreak ||
         (ctx.noTrailingComma === true && g.open.tok.type === 'OPEN_PAREN'),
-      // In a type, a group inside a group refuses a trailing comma too.
+      // In a type, a group inside a group has no trailing comma either.
       noTrailingComma: ctx.noTrailingComma,
     };
 
@@ -1533,23 +1553,25 @@ class Formatter {
     const comprehension = g.items.some((item) =>
       item.some((e, i) => i > 0 && isWord(e, 'for'))
     );
-    const paren = g.open.tok.type === 'OPEN_PAREN';
+    // `(a,)` is a tuple of one element: its comma stays. In a type, it is the
+    // parameter list of a function type.
+    const keepComma =
+      g.open.tok.type === 'OPEN_PAREN' &&
+      !ctx.noTrailingComma &&
+      !g.isCall &&
+      g.items.length === 1 &&
+      g.trailingComma;
     if (ctx.noBreak) {
-      const keep =
-        paren && !g.isCall && g.items.length === 1 && g.trailingComma;
       return [
         open,
         join(
           [',', ' '],
           items.map(({ doc, trail }) => [doc, ...trail.map(trailingComment)])
         ),
-        keep ? ',' : '',
+        keepComma ? ',' : '',
         close,
       ];
     }
-    // `(a,)` is a tuple of one element: its comma stays.
-    const keepComma =
-      paren && !g.isCall && g.items.length === 1 && g.trailingComma;
     const trailingComma: Doc = keepComma
       ? ','
       : !comprehension &&
@@ -1782,10 +1804,24 @@ function trailingComment(c: Comment): Doc {
   return [{ k: 'suffix', text: ` ${TRAILING_MARK}${c.text}` }, breakParent];
 }
 
+/** The statement `elems` without an `export` before its declaration. The
+ * whole statement is laid out as the declaration alone, so a test of the
+ * first word of a statement reads it here. */
+function withoutExport(elems: Elem[]): Elem[] {
+  return isWord(elems[0], 'export') ? elems.slice(1) : elems;
+}
+
+/** The first word of the declaration or construct `elems`, after `export`
+ * and `hold`. */
+function headWord(elems: Elem[]): Elem | undefined {
+  const [first, second] = withoutExport(elems);
+  return isWord(first, 'hold') ? second : first;
+}
+
 /** Whether `elems` is a type declaration: `type point = …`, or
  * `export type point = …`. */
 function isTypeDeclaration(elems: Elem[]): boolean {
-  const [first, name] = isWord(elems[0], 'export') ? elems.slice(1) : elems;
+  const [first, name] = withoutExport(elems);
   return (
     isWord(first, 'type') && name?.kind === 'tok' && name.tok.type === 'SYMBOL'
   );
@@ -1852,16 +1888,38 @@ function closingAngles(text: string): number {
   return /^>+\??$/.test(text) ? text.replace('?', '').length : 0;
 }
 
+/** Whether `e` is the trailing comma of the `<…>` of a type
+ * (`tuple<real, real,>`), with no comment attached: it is not written. The
+ * comma between two `>` (`tuple<list<real>,>`) is written, because without it
+ * they are one token, `>>`, and `mapCursor` pairs the tokens by number. */
+function isTypeTrailingComma(
+  prev: Elem | undefined,
+  e: Elem,
+  next: Elem | undefined
+): boolean {
+  if (isOperator(prev) && closingAngles((prev as TokNode).text) > 0)
+    return false;
+  return (
+    e.kind === 'tok' &&
+    e.tok.type === 'COMMA' &&
+    e.lead.length === 0 &&
+    e.trail.length === 0 &&
+    isOperator(next) &&
+    closingAngles((next as TokNode).text) > 0
+  );
+}
+
 /** The number of `<` of a type (`tuple<`, written against its name) that
  * are open at the end of `elems`. A `<` counts only in a type: after `:`
  * or `->` or `is`, or in a `type` or `function` statement; elsewhere `a<b` is a
  * comparison. */
 function typeArgumentDepth(elems: Elem[]): number {
+  const [first] = withoutExport(elems);
   let inType =
-    isWord(elems[0], 'type') ||
-    isWord(elems[0], 'function') ||
-    isWord(elems[0], 'hold') ||
-    isWord(elems[0], 'protocol');
+    isWord(first, 'type') ||
+    isWord(first, 'function') ||
+    isWord(first, 'hold') ||
+    isWord(first, 'protocol');
   let depth = 0;
   for (const e of elems) {
     if (isWord(e, 'is')) inType = true;
@@ -1896,7 +1954,7 @@ function opensBodyWithoutSpace(elems: Elem[]): boolean {
   if (isWord(last, 'else') || isWord(last, 'do')) return true;
   if (last?.kind !== 'group' || last.open.tok.type !== 'OPEN_PAREN')
     return false;
-  const head = isWord(elems[0], 'hold') ? elems[1] : elems[0];
+  const head = headWord(elems);
   return (
     head?.kind === 'tok' &&
     head.tok.type === 'SYMBOL' &&
@@ -1908,7 +1966,7 @@ function opensBodyWithoutSpace(elems: Elem[]): boolean {
  * ends with a type that ends with `>` or `?` (`-> list<T>`): the brace
  * after it opens the body. */
 function endsTypeOfHeader(elems: Elem[]): boolean {
-  const head = isWord(elems[0], 'hold') ? elems[1] : elems[0];
+  const head = headWord(elems);
   if (!isWord(head, 'function') && !isWord(head, 'protocol')) return false;
   const last = elems[elems.length - 1];
   return (
@@ -2481,7 +2539,7 @@ function alignTrailingComments(text: string, margin: number): string {
  * with its spaces and line breaks, which the formatter changes. So two
  * strings that differ match when each is the text of its source at its
  * offsets (a type, not a string literal, whose text has quotes) and both
- * have the same tokens.
+ * have the same tokens, not counting a trailing comma.
  */
 function sameProgram(
   a: unknown,
@@ -2550,6 +2608,15 @@ function isSourceText(
     return false;
   };
   if (isRun(tokens)) return true;
+  // The parser adds `: Self` to the first parameter of a protocol member
+  // (`function f(self, x: real) -> real`) when it has no type.
+  if (
+    tokens[0] === 'OPEN_PAREN (' &&
+    tokens[2] === 'OPERATOR :' &&
+    tokens[3] === 'SYMBOL Self' &&
+    isRun([...tokens.slice(0, 2), ...tokens.slice(4)])
+  )
+    return true;
   // The arguments of a variant (`data(a, b)`) are the type `tuple<a, b>`:
   // the tokens between `tuple<` and its `>` are in the source.
   const last = /^OPERATOR (>+)$/.exec(tokens[tokens.length - 1] ?? '');
@@ -2564,11 +2631,23 @@ function isSourceText(
   return isRun(inner);
 }
 
-/** The type and the text of each token of `s`, without the space, the line
- * breaks and the comments between them. */
+/** The type and the text of each token of `s`, the text of a type, without
+ * the space, the line breaks and the comments between them, and without a
+ * trailing comma before a `}`, a `)` or a `>`. The formatter removes that
+ * comma, and a type is the same with and without it. */
 function tokenTexts(s: string): string[] {
-  return tokenize(s)
-    .filter((t) => t.type !== 'EOF')
+  const tokens = tokenize(s).filter((t) => t.type !== 'EOF');
+  return tokens
+    .filter((t, i) => {
+      const next = tokens[i + 1];
+      return !(
+        t.type === 'COMMA' &&
+        next !== undefined &&
+        (next.type === 'CLOSE_BRACE' ||
+          next.type === 'CLOSE_PAREN' ||
+          (next.type === 'OPERATOR' && closingAngles(next.text) > 0))
+      );
+    })
     .map((t) => `${t.type} ${t.text}`);
 }
 

@@ -153,6 +153,15 @@ Named call arguments lower to a normalized positional call after the callee's
 parameter names are known. Unknown or ambiguous parameter names are errors;
 overload resolution cannot discard names before the mapping is complete.
 
+The canonical form of a `Program` canonicalizes its function statements in
+source order, before the statements that run. A function between two clauses of
+a function that it calls is canonicalized again when every function statement is
+installed, so that the call is checked against all the clauses; so is a later
+function that calls it (`callersBetweenClauses()`,
+`library/control-structures.ts`). A function that an earlier program defined in
+the engine counts as a clause before the program. A body that has no error and
+that calls a function defined later is not canonicalized again (CE-4132).
+
 ## Pattern matching
 
 Surface `match` lowers to `Match` and ordered `MatchCase` nodes. Surface
@@ -345,7 +354,9 @@ resolver is set), `unsupported-import-all` (the item `All` with no specifier,
 or a resolver that does not answer `{names}`),
 `invalid-export`, `duplicate-export`. The static check of an Epsil program
 (`src/epsil/static-diagnostics.ts`) reports these at the item, and reports an
-assignment to an imported name as `read-only-import` at the assignment. Outside a `Program`, or below
+assignment to an imported name as `read-only-import` at the assignment. An
+`import-conflict` with a declaration of the program is reported at the first
+declaration of the name, with a note at the item. Outside a `Program`, or below
 its top level, the statements are `misplaced-import` and `misplaced-export`.
 A `Program` with an `Import` or an `Export` does not compile; it falls back
 to the interpreter. The views themselves are in `docs/SCOPING-MODEL.md`,
@@ -371,9 +382,10 @@ an identity; the loader reads no file. `prepare(source, {url})` (or
    pragma. A statement that gives an error fails the module
    (`module-failed`, M6).
 
-A problem is a diagnostic at the import item of the program that leads to
-it, with a note for each module on the way. A failed module stays failed for
-the session. `resolveImport` of the preparation answers the imports of the
+A problem is one diagnostic, at the first import item of the program that
+leads to it, with a note for each module on the way. `failedImports` of the
+preparation holds the range of each item that a problem prevents. A failed
+module stays failed for the session. `resolveImport` of the preparation answers the imports of the
 program from the scopes of the modules, and passes an import with no
 specifier to the host's resolver.
 

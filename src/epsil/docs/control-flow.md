@@ -395,6 +395,17 @@ f(a + 1)
 // ➔ Add          (an ordinary function would answer Integer: it receives 4)
 ```
 
+`Latex(e)` gives the LaTeX of the argument as written when `e` is a parameter
+of the hold function. Any other operand of `Latex` is evaluated first, so
+`Latex(evaluate(e))` gives the LaTeX of the value:
+
+```epsil
+let a = 3
+hold show(e) = [Latex(e), Latex(evaluate(e))]
+show(a + 1)
+// ➔ ["a+1", "4"]
+```
+
 Because the argument is never evaluated by the call, a hold function can
 decide whether it runs at all — here `random()` draws only when the
 condition is false:
@@ -576,6 +587,15 @@ bound variable can only be received unevaluated. A `bind` parameter is held;
 the other parameters are evaluated
 (`function mySum(hold body, bind i, n) { … }` evaluates `n` before the body
 runs).
+
+A value that still holds the symbol is an expression in the caller's symbol, as
+the value of `D` is:
+
+```epsil
+hold plusOne(e, bind v) = e + 1
+plusOne(x^2, x) - x^2
+// ➔ 1
+```
 
 The substitution is by **name**, and deliberately reaches inside the body's
 own binders (that is what ties `sum`'s index to the caller's variable), so it
@@ -1165,6 +1185,17 @@ match n {
 If the guard is undecidable for a symbolic subject, the case falls through to
 the next one — consistent with `match`'s totality, a guard never leaves the
 whole expression inert.
+
+When a sum or a product matches the pattern in several ways, the guard is asked
+for each one until it is true:
+
+```epsil
+match 3 * b * c {
+  k * ...m if k == b => m
+  _ => "no factor b"
+}
+// ➔ 3c
+```
 
 The case arrow `=>` is the same arrow that builds a function literal, so a
 guard ends at the first `=>` written at the case's own level: in
@@ -1954,6 +1985,17 @@ After an arrow, omit the optional `do`:
 ```epsil
 counter => { counter = counter + 1; counter }
 ```
+
+A `for` or `while` loop is a statement. To use one where an expression is
+expected, for example as the argument of a call, put it in a `do` block:
+
+```epsil
+let s = 0
+let (us, _) = timing(do { for k in 1..3 { s = s + k } })
+s      // ➔ 6
+```
+
+Without the `do` block, the loop is a `loop-in-expression` diagnostic.
 
 A `do` **not** followed by `{` is an `opening-bracket-expected` diagnostic.
 

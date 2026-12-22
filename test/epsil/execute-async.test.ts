@@ -144,17 +144,25 @@ describe('executeEpsilAsync: time limit and abort', () => {
   test('an abort during a statement rejects, and later statements do not run', async () => {
     const ce = new ComputeEngine();
     const controller = new AbortController();
-    // An interpreted fit with a global search: seconds of work on this
-    // thread, which gives the event loop a turn every few milliseconds.
+    // The abort comes at the first turn of the event loop after `print` runs.
+    // The statement after it is an interpreted fit with a global search, which
+    // works on this thread and gives the event loop a turn every few
+    // milliseconds, so the abort is read during the fit.
+    ce.effects = {
+      console: {
+        log: () => void setTimeout(() => controller.abort('stop'), 0),
+        readLine: () => undefined,
+      },
+    };
     const xs = [1, 3.22, 5.27, 10.49, 7.12];
     const ys = [4.3, 1.18, 0.01, 1.48, 3.44];
     const data = xs.map((x, i) => `(${x}, ${ys[i]})`).join(', ');
     const source = [
       `let data = [${data}]`,
+      'print("fit")',
       'let r = findFit(data, a * cos(b * x + c) + d * logGamma(x + c), [a, b, c, d], [x], {"global": {"b": [0.1, 6], "c": [0, 6.28]}})',
       'let after = 1',
     ].join('\n');
-    setTimeout(() => controller.abort('stop'), 30);
     await expect(
       executeEpsilAsync(ce, source, { signal: controller.signal })
     ).rejects.toMatchObject({ name: 'CancellationError', cause: 'stop' });

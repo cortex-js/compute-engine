@@ -52,6 +52,7 @@ import extensions from './extensions.json';
 import type { IComputeEngine } from '../types-engine.js';
 import type { Expression, ExpressionInput } from '../types-expression.js';
 import type { BoxedSubstitution } from '../types-serialization.js';
+import type { InternalMatchOptions } from '../boxed-expression/match.js';
 import type { Rule, RuleStep } from '../types-evaluation.js';
 import type { RulePurpose } from '../types-kernel-evaluation.js';
 import { isFunction, isNumber, sym } from '../boxed-expression/type-guards.js';
@@ -528,29 +529,36 @@ function wrapHotHeadRule(parts: BoxedRuleParts): Rule {
     for (let i = 0; i < required.length; i++)
       if (!features.has(required[i])) return undefined;
 
-    // 2. Full pattern match (same options applyRule uses on this channel)
-    const sub = expr.match(match, {
+    // 2. Guard conditions (same substitution shape applyRule builds:
+    //    wildcard keys plus their de-prefixed aliases). The matcher asks them
+    //    for each match, and goes on with the next one when they refuse it.
+    const accept =
+      condition &&
+      ((sub: BoxedSubstitution): boolean => {
+        const conditionSub = {
+          ...Object.fromEntries(
+            Object.entries(sub).map(([k, v]) => [k.slice(1), v])
+          ),
+          ...sub,
+        };
+        try {
+          return condition(conditionSub);
+        } catch {
+          return false;
+        }
+      });
+
+    // 3. Full pattern match (same options applyRule uses on this channel).
+    //    The pattern is a call, so only a call matches it, and the matcher of
+    //    a call always asks `accept`.
+    const matchOptions: InternalMatchOptions = {
       useVariations: false,
       recursive: false,
       matchPermutations: true,
-    });
+      accept,
+    };
+    const sub = expr.match(match, matchOptions);
     if (sub === null) return undefined;
-
-    // 3. Guard conditions (same substitution shape applyRule builds:
-    //    wildcard keys plus their de-prefixed aliases)
-    if (condition !== undefined) {
-      const conditionSub = {
-        ...Object.fromEntries(
-          Object.entries(sub).map(([k, v]) => [k.slice(1), v])
-        ),
-        ...sub,
-      };
-      try {
-        if (!condition(conditionSub)) return undefined;
-      } catch {
-        return undefined;
-      }
-    }
 
     // 4. Replacement (canonical, as on the engine's simplification channels)
     return {

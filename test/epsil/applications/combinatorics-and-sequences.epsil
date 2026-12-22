@@ -851,23 +851,19 @@ check(
 // rSolve: the closed form of the Fibonacci recurrence is Binet's formula.
 let binet = rSolve([a(n + 2) == a(n + 1) + a(n), a(0) == 0, a(1) == 1], a, n)
 // An equation is not a collection: `tail` lists its two sides.
-// workaround (CE-3824): `tail(binet[1])` lists the operands of the index
-// expression `At(binet, 1)` (the list and 1), not those of the equation, so
-// the equation is named first.
+// `tail` reads its argument as written: `tail(binet[1])` lists the operands of
+// the index expression `At(binet, 1)` (the list and 1), not those of the
+// equation, so the equation is named first.
 let binetEq = binet[1]
 let binetRhs = [tail(binetEq)][2]
-// workaround (CE-3788): `evaluateAt(binetRhs, k)` is the error "Expected a
-// function, got number" although an expression of its free variables is
-// documented; `evaluateAt(n^2 + 1, 3)` written out works. A rule replaces
-// `n` instead.
 check(
   "Binet at n = 0..15",
-  [simplify(replaceAll(evaluate(binetRhs), Rule(n, k))) for k in 0..15],
+  [simplify(evaluateAt(binetRhs, k)) for k in 0..15],
   [fibonacci(k) for k in 0..15],
 )
 check(
   "Binet at n = 50, numerically",
-  round(N(replaceAll(evaluate(binetRhs), Rule(n, 50)))),
+  round(N(evaluateAt(binetRhs, 50))),
   fibonacci(50),
 )
 
@@ -1120,13 +1116,10 @@ check(
   expand(squaresClosed),
   expand(n * (2 * n^2 + 3 * n + 1) / 6),
 )
-// workaround (CE-3794): `expand((n * (n + 1) / 2)^2)` stays a power, although
-// `expand` is documented to expand positive integer powers; the square is
-// written as a product of powers, which `expand` expands.
 check(
   "sum of cubes closed form",
   expand(cubesClosed),
-  expand(n^2 * (n + 1)^2 / 4),
+  expand((n * (n + 1) / 2)^2),
 )
 check(
   "closed forms at n = 1..25",

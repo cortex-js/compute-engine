@@ -1,3 +1,6 @@
+import { ComputeEngine } from '../../src/compute-engine';
+import { epsilDiagnosticMessage } from '../../src/epsil/diagnostic-message';
+import { executeEpsil } from '../../src/epsil/execute-epsil';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 
 //
@@ -44,7 +47,9 @@ describe('EPSIL RECOVERY — braces after an arrow', () => {
     ['x => {a -> x, b -> 3}', 'x => ({a: x, b: 3})'],
     ['match y { x => {a: x} }', 'match y { x => ({a: x}) }'],
   ])('parenthesize a dictionary body: %j', (source, result) => {
-    expect(diagnosticsOf(source)).toEqual([['dictionary-body-parentheses', '{']]);
+    expect(diagnosticsOf(source)).toEqual([
+      ['dictionary-body-parentheses', '{'],
+    ]);
     expect(allFixed(source)).toBe(result);
     expect(diagnosticsOf(result)).toEqual([]);
   });
@@ -131,6 +136,88 @@ function allFixed(source: string): string {
   return result;
 }
 
+describe('EPSIL RECOVERY — a loop in expression position (CE-3900)', () => {
+  test('a loop as the argument of a call: the hint is a valid program', () => {
+    const source =
+      'let s = 0\nlet (us, _) = timing(for k in 1..3 { s = s + k })\ns\n';
+    const ce = new ComputeEngine();
+    const { diagnostics } = executeEpsil(ce, source);
+    expect(diagnostics.map(epsilDiagnosticMessage)).toEqual([
+      'A `for` loop is a statement, not an expression. Put it in a block: `do { for … { … } }`',
+    ]);
+    const result = allFixed(source);
+    expect(result).toBe(
+      'let s = 0\nlet (us, _) = timing(do { for k in 1..3 { s = s + k } })\ns\n'
+    );
+    const run = executeEpsil(new ComputeEngine(), result);
+    expect(run.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(run.value.toString()).toBe('6');
+  });
+
+  test.each([
+    ['f(while c { g() }, 2)', 'f(do { while c { g() } }, 2)'],
+    ['f(1, for (a, b) in ps { a })', 'f(1, do { for (a, b) in ps { a } })'],
+    ['f(while let [x] = c { x })', 'f(do { while let [x] = c { x } })'],
+    ['let y = for k in ks { k }', 'let y = do { for k in ks { k } }'],
+    ['x => for k in ks { k }', 'x => do { for k in ks { k } }'],
+    ['f(for k in ks {\n  k\n})', 'f(do { for k in ks {\n  k\n} })'],
+    ['f(\n  for k in ks { k }\n)', 'f(\n  do { for k in ks { k } }\n)'],
+  ])('%j', (source, result) => {
+    expect(diagnosticsOf(source).map(([code]) => code)).toEqual([
+      'loop-in-expression',
+    ]);
+    expect(allFixed(source)).toBe(result);
+    expect(diagnosticsOf(result)).toEqual([]);
+  });
+
+  test('two nested loops have one fixit each', () => {
+    const source = 'f(for k in ks { f(for j in ks { j }) })';
+    const result = 'f(do { for k in ks { f(do { for j in ks { j } }) } })';
+    expect(allFixed(source)).toBe(result);
+    expect(diagnosticsOf(result)).toEqual([]);
+  });
+
+  test('a loop with no closing brace has no fixit', () => {
+    const [first] = parseEpsil('f(for k in ks { if k { 1 }')[1];
+    expect(first.message[0]).toBe('loop-in-expression');
+    expect(first.fixits).toBeUndefined();
+  });
+
+  test('a loop with an unclosed parenthesis in its block keeps its fixit', () => {
+    const [first] = parseEpsil('f(for k in ks { g(1 })')[1];
+    expect(first.message[0]).toBe('loop-in-expression');
+    expect(first.fixits).toEqual([
+      [2, 2, 'do { '],
+      [21, 21, ' }'],
+    ]);
+  });
+
+  test('an error in the head of the loop is reported once', () => {
+    expect(diagnosticsOf('f(for 3 in ks { k })\nb')).toEqual([
+      ['loop-in-expression', 'for'],
+      ['symbol-expected', '3'],
+    ]);
+  });
+
+  test('a loop on the next line after an open argument list is a statement', () => {
+    expect(
+      diagnosticsOf('let a = f(1,\nfor k in ks { k }\nb').map(([code]) => code)
+    ).not.toContain('loop-in-expression');
+  });
+
+  test.each([
+    ['f(const x = 3)', 'const'],
+    ['f(let x = 3)', 'let'],
+    ['f(for x in xs)', 'for'],
+    ['[for x in xs x]', 'for'],
+  ])('a keyword used as an element has no comma hint: %j', (source, word) => {
+    const diagnostics = parseEpsil(source)[1];
+    expect(diagnosticsOf(source)[0]).toEqual(['reserved-word', word]);
+    expect(diagnostics[0].fixits).toBeUndefined();
+    expect(allFixed(source)).not.toContain(`${word},`);
+  });
+});
+
 describe('EPSIL RECOVERY — the syntax of another language', () => {
   test.each([
     ['function f(x) { return x + 1 }', 'return', 'function f(x) { x + 1 }'],
@@ -147,11 +234,7 @@ describe('EPSIL RECOVERY — the syntax of another language', () => {
     ],
     ['# a note\nlet a = 1', '#', '// a note\nlet a = 1'],
     ['let a = 1 # a note\na', '#', 'let a = 1 // a note\na'],
-    [
-      'let f = function(x) { x + 1 }',
-      'function',
-      'let f = (x) => { x + 1 }',
-    ],
+    ['let f = function(x) { x + 1 }', 'function', 'let f = (x) => { x + 1 }'],
   ])('%j', (source, key, result) => {
     const diagnostics = keyedOf(source);
     expect(diagnostics).toHaveLength(1);
@@ -223,7 +306,9 @@ describe('EPSIL RECOVERY — brace interpolation', () => {
   });
 
   test('an empty hole needs an expression', () => {
-    expect(diagnosticsOf('"a { } b"')).toEqual([['expression-expected', '{ }']]);
+    expect(diagnosticsOf('"a { } b"')).toEqual([
+      ['expression-expected', '{ }'],
+    ]);
   });
 });
 
@@ -233,9 +318,7 @@ describe('EPSIL RECOVERY — an interpolation without its `}`', () => {
     ['let s = "x {1} y {2"', 'let s = "x {1} y {2}"'],
     ['let s = "{x + 1"', 'let s = "{x + 1}"'],
   ])('%j', (source, result) => {
-    expect(diagnosticsOf(source)).toEqual([
-      ['closing-bracket-expected', '{'],
-    ]);
+    expect(diagnosticsOf(source)).toEqual([['closing-bracket-expected', '{']]);
     expect(fixed(source)).toBe(result);
     expect(diagnosticsOf(result)).toEqual([]);
   });

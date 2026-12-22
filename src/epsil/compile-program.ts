@@ -54,6 +54,7 @@ import {
   type HostCompilation,
 } from './machine-host.js';
 import { linkMachineLog, verifyMachinePlan } from './machine-plan.js';
+import { planWords } from './machine-words.js';
 import { lowerMachineProgram, UnsupportedProgram } from './machine-program.js';
 import { installConstants } from './program-constants.js';
 import { lowerEffects, UnsupportedEffect } from './program-effects.js';
@@ -152,7 +153,7 @@ type ProgramOptions = {
 
 export function compileEpsil(
   source: string,
-  options: ProgramOptions & { structured: true }
+  options: ProgramOptions & { structured: true; experimentalWords?: boolean }
 ): Compilation<unknown>;
 export function compileEpsil(
   source: string,
@@ -174,9 +175,18 @@ function compileProgram(
     inputs = {},
     checkpoints = false,
     structured = false,
-  }: ProgramOptions & { structured?: boolean } = {}
+    experimentalWords = false,
+  }: ProgramOptions & { structured?: boolean; experimentalWords?: boolean } = {}
 ): Compilation<unknown> {
-  return compileUnit(source, inputs, checkpoints, undefined, structured);
+  return compileUnit(
+    source,
+    inputs,
+    checkpoints,
+    undefined,
+    structured,
+    undefined,
+    experimentalWords
+  );
 }
 
 type Cell = {
@@ -236,7 +246,9 @@ function compileUnit(
   inputs: Record<string, 'real'>,
   checkpoints: boolean,
   cell: Cell | undefined,
-  structured: boolean
+  structured: boolean,
+  host?: undefined,
+  experimentalWords?: boolean
 ): Compilation<unknown>;
 function compileUnit(
   source: string,
@@ -244,7 +256,8 @@ function compileUnit(
   checkpoints: boolean,
   cell: Cell | undefined,
   structured: boolean,
-  host?: HostOptions
+  host?: HostOptions,
+  experimentalWords = false
 ): Compilation<unknown> | HostCompilation {
   // Program canonicalization installs definitions even if lowering later
   // declines. Never box in the host's engine.
@@ -326,7 +339,9 @@ function compileUnit(
                   !!host
                 );
                 if (host) observation = hostPlan(plan, host);
-                machine = lowerMachineProgram(names, plan, observation);
+                const words =
+                  experimentalWords && !host ? planWords(plan) : undefined;
+                machine = lowerMachineProgram(names, plan, observation, words);
               }
             : undefined,
       });

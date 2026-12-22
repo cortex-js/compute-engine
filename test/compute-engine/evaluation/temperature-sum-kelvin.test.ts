@@ -32,30 +32,30 @@ describe('A SUM WITH A TEMPERATURE THAT HAS AN OFFSET IS A SUM IN KELVIN', () =>
   test('0 degC + 0 degF is 273.15 K + 255.372… K, exact', () => {
     const expr = ['Add', ['Quantity', 0, 'degC'], ['Quantity', 0, 'degF']];
     // 27315/100 + 45967/180 = 47567/90
-    expect(evaluate(expr)).toBe('47567/90 K');
+    expect(evaluate(expr)).toBe('quantity(47567/90, K)');
     expect(numeric(expr)).toMatch(/^528\.5222+\d* K$/);
   });
 
   test('two temperatures in degC give a value in kelvin', () => {
     const expr = ['Add', ['Quantity', 10, 'degC'], ['Quantity', 10, 'degC']];
-    expect(evaluate(expr)).toBe('5663/10 K');
+    expect(evaluate(expr)).toBe('quantity(5663/10, K)');
     expect(numeric(expr)).toBe('566.3 K');
   });
 
   test('two temperatures in degF give a value in kelvin', () => {
     const expr = ['Add', ['Quantity', 32, 'degF'], ['Quantity', 32, 'degF']];
-    expect(evaluate(expr)).toBe('5463/10 K');
+    expect(evaluate(expr)).toBe('quantity(5463/10, K)');
   });
 
   test('a temperature in K and one in degC', () => {
     const expr = ['Add', ['Quantity', 10, 'K'], ['Quantity', 10, 'degC']];
-    expect(evaluate(expr)).toBe('5863/20 K');
+    expect(evaluate(expr)).toBe('quantity(5863/20, K)');
     expect(numeric(expr)).toBe('293.15 K');
   });
 
   test('a temperature in mK and one in degC', () => {
     const expr = ['Add', ['Quantity', 10, 'mK'], ['Quantity', 0, 'degC']];
-    expect(evaluate(expr)).toBe('6829/25 K');
+    expect(evaluate(expr)).toBe('quantity(6829/25, K)');
   });
 
   test('a float magnitude gives a float', () => {
@@ -105,7 +105,7 @@ describe('A SUM WITH A TEMPERATURE THAT HAS AN OFFSET IS A SUM IN KELVIN', () =>
   test('the parse route', () => {
     expect(
       ce.parse('0\\,\\mathrm{degC}+0\\,\\mathrm{degF}').evaluate().toString()
-    ).toBe('47567/90 K');
+    ).toBe('quantity(47567/90, K)');
   });
 });
 
@@ -126,13 +126,13 @@ describe('A DIFFERENCE OF TEMPERATURES IS AN INTERVAL', () => {
       ['Quantity', 20, 'degC'],
       ['Quantity', 10, 'degF'],
     ];
-    expect(evaluate(expr)).toBe('290/9 deltaK');
+    expect(evaluate(expr)).toBe('quantity(290/9, deltaK)');
   });
 
   test('20 degC - 10 K is 283.15 deltaK', () => {
     expect(
       evaluate(['Subtract', ['Quantity', 20, 'degC'], ['Quantity', 10, 'K']])
-    ).toBe('5663/20 deltaK');
+    ).toBe('quantity(5663/20, deltaK)');
   });
 
   test('a Measurement difference keeps its error', () => {
@@ -163,14 +163,14 @@ describe('A DIFFERENCE OF TEMPERATURES IS AN INTERVAL', () => {
         ['Quantity', 20, 'degC'],
         ['Multiply', 2, ['Quantity', 10, 'degC']],
       ])
-    ).toBe('-5463/20 deltaK');
+    ).toBe('quantity(-5463/20, deltaK)');
     expect(
       evaluate([
         'Subtract',
         ['Quantity', 20, 'degC'],
         ['Divide', ['Quantity', 10, 'degC'], 2],
       ])
-    ).toBe('6063/40 deltaK');
+    ).toBe('quantity(6063/40, deltaK)');
   });
 
   test('a subtracted scalar multiple on the parse route', () => {
@@ -179,7 +179,7 @@ describe('A DIFFERENCE OF TEMPERATURES IS AN INTERVAL', () => {
         .parse('20\\,\\mathrm{degC}-2\\cdot 10\\,\\mathrm{degC}')
         .evaluate()
         .toString()
-    ).toBe('-5463/20 deltaK');
+    ).toBe('quantity(-5463/20, deltaK)');
   });
 
   test('a difference of assigned symbols', () => {
@@ -192,7 +192,7 @@ describe('A DIFFERENCE OF TEMPERATURES IS AN INTERVAL', () => {
         .box(['Subtract', 'u', ['Multiply', 2, 't']])
         .evaluate()
         .toString()
-    ).toBe('-5463/20 deltaK');
+    ).toBe('quantity(-5463/20, deltaK)');
   });
 
   test('a symbolic difference', () => {
@@ -246,7 +246,7 @@ describe('Temperature intervals', () => {
     expect(evaluate(['UnitConvert', ['Quantity', ['Measurement', 18, 1], 'deltaF'], 'deltaK']))
       .toBe('(10 ± 5/9) deltaK');
     expect(evaluate(['UnitConvert', ['Quantity', 1, 'deltaF'], 'deltaC']))
-      .toBe('5/9 deltaK');
+      .toBe('quantity(5/9, deltaK)');
     expect(evaluate(['Quantity', 3, ['Divide', 'deltaC', 's']])).toBe('3 deltaK/s');
     expect(evaluate(['Divide', ['Quantity', 10, 'deltaK'], ['Quantity', 18, 'deltaF']])).toBe('1');
   });
@@ -309,7 +309,7 @@ let m = 1 kg/s
     [['Subtract', dT('deltaK'), ['Quantity', 84, 'deltaK']], '0 deltaK'],
     // The scale of deltaF is exact: 84 deltaF is 140/3 deltaK
     [['UnitSimplify', dT('deltaK')], '84 deltaK'],
-    [['UnitSimplify', dT('deltaF')], '140/3 deltaK'],
+    [['UnitSimplify', dT('deltaF')], 'quantity(140/3, deltaK)'],
   ])('%j is %s', (expr, expected) => {
     expect(evaluate(expr)).toBe(expected);
   });
@@ -326,7 +326,7 @@ let m = 1 kg/s
       ['Divide', ['Multiply', 'K', 'ms'], 's'],
     ];
     expect(evaluate(['Subtract', ['Quantity', 150, 'degC'], reading])).toBe(
-      '6783/20 deltaK'
+      'quantity(6783/20, deltaK)'
     );
     expect(evaluate(['UnitSimplify', reading])).toBe('84000 K⋅ms/s');
   });

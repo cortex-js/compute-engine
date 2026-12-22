@@ -4,7 +4,7 @@
 
 - **A quotient whose denominator has a parameter and expands to 0 at the point
   has the right limit, series and residue.**
-  `limit((x - k)/(x^2 - (3 + k)*x + 3k), x, k)` was 0 and is now `1/(k - 3)`,
+  `limit((x - k)/(x^2 - (3 + k)*x + 3k), x, k)` was 0 and is now `-1/(3 - k)`,
   and the residue of `1/((x + c)*(x - c) - 4 + c^2)` at 2 was 0 and is now
   `1/4`: the value of the denominator at the point, such as
   `k^2 - k*(k + 3) + 3k`, was read as not 0. Also, a one-sided limit reads
@@ -107,7 +107,7 @@
 
 - **A conversion, a sum and a ratio of exact quantities are exact when one unit
   is a whole multiple of the other** (CE-3866). `(165 min) / (1 h)` gave
-  `2.74999999999999989` and now gives `11/4`. `2 h + 5 min` is `25/12 h`, and
+  `2.74999999999999989` and now gives `11/4`. `2 h + 5 min` is `quantity(25/12, h)`, and
   its conversion to minutes is `125 min`, where it was
   `124.9999999999999998 min`. When the factor has a finite decimal form (`cm`
   to `m`) or neither unit is a multiple of the other (`mi` to `km`), a
@@ -455,6 +455,310 @@
   (`[[π/3, 2e/7], [2π/3, 4e/7]]`) it applies to small matrices only, and the
   determinant of a larger one is computed from rounded cells as before.
 
+- **`simplify`, `cancel` and `polynomialGCD` no longer run for minutes on a
+  quotient of polynomials with functions or several symbols in the
+  coefficients** (CE-3936). `simplify` of a component of the curvature of a
+  torus, a quotient by `(c + rho * cos(u))^4` with `sin(u)`, `cos(u)` and
+  `sin(2u)` in the numerator, did not end in 150 seconds; it takes less than a
+  second. When the search for a common factor gets too long, for example with a
+  root, an exponential or a quotient in a coefficient (`sqrt(u)`, `e^u`,
+  `a / b`), the quotient is left as it is.
+
+- **`explain('solve')` of alternatives gives the roots that `solve()` gives**
+  (CE-4004). For `\sin(x)=-1 \lor x=5`, the result is `[-π/2, 5]`; it was
+  `[-π/2, 3π/2, 5]`, with one periodic root twice. A step now names the root
+  that is removed. For `x^2=a \lor x=5` with `x` declared `real`, the result
+  holds the roots with their condition, `If(0 <= a, sqrt(a))` and
+  `If(0 <= a, -sqrt(a))`, and `5`; it was an unevaluated `Solve`.
+
+- **In Epsil, a loop written as the argument of a call gets a hint that is valid
+  code** (CE-3900). For `timing(for k in 1..3 { s = s + k })`, the hint is
+  `timing(do { for k in 1..3 { s = s + k } })`; it was
+  `timing(for, k in 1..3 { s = s + k })`, which has the same error. `const` or
+  `let` in an argument, as in `f(const x = 3)`, no longer gets a hint to add a
+  comma after it.
+
+- **A recursive function that walks down an expression gives its value**
+  (CE-3798). A call that passes a part of its argument to the recursive call (an
+  operand, the rest of a sum, the rest of a written-out list) is now evaluated
+  when the argument holds symbols with no value. A differentiator with the case
+  `w^n => n * w^(n - 1) * d(w, v)` gives `10x * (x^2 + 1)^4` for
+  `d((x^2 + 1)^5, x)`; the value was an unevaluated `Apply`. A recursion that
+  only counts down a number still stays as written when its value grows at each
+  level: with
+  `function wrap(k: integer, x) { if k == 0 { x } else { [wrap(k - 1, x)] } }`,
+  `wrap(2, p)` stays `wrap(2, p)`.
+
+- **`simplify` cancels a common factor of a quotient in several unknowns whatever
+  their names are** (CE-3942). `simplify((b - b * k * r^2) / (1 - k * r^2)^2)`
+  is `-b / (k * r^2 - 1)`; it stayed as it was, although the same quotient with
+  `q` in place of `b` simplified. More common factors cancel too:
+  `simplify((a * x - a * y) / (x^2 - y^2))` is `a / (x + y)`; it was
+  `a * (x - y) / (x^2 - y^2)`. The same holds for `cancel` and `together`. The
+  result can still depend on the names when a coefficient holds a float, a root,
+  `pi` or a function such as `sin(b)`.
+
+- **`together` keeps the value of a quotient with matrices or lists.** With `A`
+  and `B` two matrices, `together((A * B * x - B * A * y) / (x^2 - y^2))` no
+  longer reads `A * B` and `B * A` as equal. With `L` a list,
+  `together((L * x - L * y) / (L * x + L * y))` is a list; it was the number
+  `(x - y) / (x + y)`.
+
+- **`simplify` reduces a sum of quotients to 0 when it is always 0, also when
+  the sum is large, has only one quotient, or holds functions** (CE-3820). With
+  `let F = D(s / (s^2 + 1), s, s)`,
+  `simplify(F - 2s * (s^2 - 3) / (s^2 + 1)^3)` is 0; it stayed a sum of two
+  quotients, although `together` gave 0. `simplify((2m/r - 1) / (1 - 2m/r) + 1)`
+  is 0 too. A function such as `cos(u)` or `sqrt(x)` is read as an unknown, so a
+  sum that is 0 only by an identity of the function can stay as it is.
+
+- **`simplify` keeps a function literal whose body is a constant usable**
+  (CE-3938). With `let t = [u^2, 3]`, evaluating the stored value of
+  `simplify(D(t[1], u))` printed "Assertion failed" and gave the error "Function
+  body must be a scoped Block expression". It now gives 0: a name inside a
+  larger formula stays symbolic. Write `D(evaluate(t[1]), u)` for `2u`.
+
+- **`simplify` reduces a sum of trigonometric functions whose value does not
+  depend on the angles** (CE-3816). `simplify(cos(2x) - (1 - 2sin(x)^2))`,
+  `simplify(tan(x) * cos(x) - sin(x))` and
+  `simplify(sin(3x) - (3sin(x) - 4sin(x)^3))` are 0, and
+  `simplify(r^2 * sinh(x)^2 - r^2 * cosh(x)^2)` is `-r^2`; these stayed as they
+  were. The same holds for the other circular and hyperbolic functions, and for
+  sums and rational multiples of angles. The coefficients must be exact real
+  numbers or symbols: a sum with a decimal coefficient does not change.
+
+- **`simplify` removes an absolute value whose sign follows from the
+  assumptions** (CE-3928). With `0 < t < pi`, `|sin(t)|` is `sin(t)`. With
+  `c > r` and `r > 0`, `|c + r * cos(u)|` is `c + r * cos(u)` and `|r - c|` is
+  `c - r`. These stayed as they were. The same holds for the other trigonometric
+  functions and for `sqrt`: with `r > 0`, `sqrt(r^2 * sin(t)^2)` is
+  `r * sin(t)`. The square root of a negative even power is simplified too:
+  `sqrt(x^(-4))` is `x^(-2)`; it did not change.
+
+- **`simplify` does not read an expression with a non-real constant as a real
+  number** (CE-3928). `sqrt((x + i)^2)` became `|x + i|`, `|x + i|^2` became
+  `(x + i)^2`, `ln((x + i)^3)` became `3ln(x + i)` and `|e^i|` became `e^i`,
+  which have other values. These expressions now stay as they are.
+
+- **A problem in an Epsil module is reported once, at the first import that
+  leads to it** (CE-3746). When `arm.epsil` declares `let table = …`,
+  `from "./arm.epsil" import rows, cols` gives one `module-mutable-state` error,
+  at `rows`; it gave a second one at `cols`. The same holds for two names of a
+  file that does not exist, and for two modules that import the module with the
+  problem. A name that a module does not export is still an error at each import
+  of it, and a path that leads to no file is one for each module that writes it.
+  The result of `prepare()` and of `check()` has a new property, `failedImports`:
+  the range of each import that a problem prevents.
+
+- **`D` differentiates an element of a written-out matrix or nested list**
+  (CE-3922). With `function f(g) { D(g[1][2], y) }`, `f([[x, y], [x, y]])` is
+  1; it stayed unevaluated. The same holds for `g[1, 2]` and for `first`,
+  `second`, `third` and `last` of a written-out list: `D(last([x, y]), y)`
+  is 1. The derivative of a constant element that is a list is a list of zeros:
+  with `let v = [1, 2]`, `D([v, [x, 1]][1], x)` is `[0, 0]`; it was 0.
+  An element at a symbolic index, or one read through `take`, `rest` or
+  `reverse`, can still stay unevaluated.
+
+- **A comparison that follows from an assumption is decided whatever the side on
+  which its terms are written** (CE-3882). After `assume(y < -1)`, `y + 1 < 0`,
+  `-y > 1`, `2y + 2 < 0` and `y + 1 != 0` are `true`; they stayed undecided. The
+  same holds for an assumption with several unknowns: after `assume(x + z < 3)`,
+  `x < 3 - z` is `true`. A condition of a result is settled in the same way:
+  after `assume(p > 1)`, `integrate(x^(-p), (x, 1, oo))` is `1 / (p - 1)`; it
+  was `If(1 - p < 0, -1 / (1 - p))`. Each comparison is decided from one
+  assumption: two assumptions are not added.
+
+- **`trigReduce` of an expression with a quotient of trigonometric functions
+  gives a real expression** (CE-3814). `trigReduce(tan(x))` is `tan(x)`, and
+  `trigReduce(tan(x) * cos(x) - sin(x))` is 0; each was a sum of quotients of
+  complex exponentials. The same holds for `sec`, `cot`, `csc` and the
+  hyperbolic functions, for a denominator (`trigReduce(sin(2x) / cos(x))` is
+  `2sin(x)`) and in another function (`trigReduce(sqrt(sin(x)^2))`). A power or
+  a product with a quotient that does not cancel is written with one of these
+  functions: `trigReduce(tan(x)^2)` is `sec(x)^2 - 1`.
+
+- **The value of a `hold` function with a `bind` parameter is an expression in
+  the variable of the caller** (CE-3812). With `hold same(e, bind v) = e`,
+  `same(x^2, x) - x^2` is `0`; it was `-x^2 + x^2`, and `same(x^2, x) === x^2`
+  was `false`. In a function, the value takes the argument: with
+  `function f(x) { same(sin(x), x) }`, `f(0)` is 0; it was `sin(x)`. This is not
+  yet so when the body of the `hold` function calls `D`, `Integrate` or another
+  `hold` function with the `bind` parameter.
+
+- **`epsil check` accepts a program that imports a generic function from a
+  module** (CE-3748). When `gen.epsil` holds
+  `export function id(x: T) -> T where T { x }`, a check of the program
+  `from "./gen.epsil" import id` then `id(3)` gives no error; it gave
+  `unresolved-import`, although the program ran. The check also reports a wrong
+  call of the function: `id("a") + 1` is the error "Expected `number`, got
+  `string`". The same holds in an editor.
+
+- **`epsil doc` explains each protocol error code, and the error of an ambiguous
+  protocol call says what to write** (CE-3734). When `integer` conforms to
+  `Monoid` and `Scalable`, which both declare `mul`, the error of `mul(3, 4)`
+  now ends with "Write `Monoid.mul(3, 4)` or `Scalable.mul(3, 4)` to name the
+  one you meant.", and its note names `epsil doc protocol-call-ambiguous`; the
+  note named `epsil doc runtime-error`. For `k.mul(4)`, it is
+  `Monoid.mul(k, 4)`. `epsil doc constructor` no longer prints the source of a
+  JavaScript function.
+
+- **`contourIntegrate` finds the poles of `tan`, `cot`, `sec` and `csc`**
+  (CE-3774). `contourIntegrate(cot(z), z, circleContour(0, 1))` is `2i * pi`; it
+  stayed unevaluated, although the integral of `cos(z) / sin(z)` had a value.
+  The same holds for a power, a product or a reciprocal of these functions, and
+  for a constant such as `cot(1)` in the integrand. As for `sin` and `cos`, the
+  argument must be linear in the variable, with real coefficients.
+
+- **The predicate of a rule is asked for each way a sum or a product matches**
+  (CE-3808). The rule stopped at the first match that the predicate refused.
+  `replaceAll(3 * b * c, Rule(_k * __v, Multiply(__v), (k, v) => k is integer))`
+  is `b * c`; it was `3b * c`. The same holds for the `condition` of a rule of
+  `expr.replace()` and for the guard of a `match` case:
+  `match 3 * b * c { k * ...m if k == b => m; _ => 0 }` is `3c`; it was 0. The
+  search stops after 10,000 matches, and the rule or the case then does not
+  apply.
+
+- **A pattern matches in two cases where it gave no match** (CE-3808). A
+  wildcard that has a value already can take any factor of a product:
+  `f(b, a * b * c)` matches `f(_k, _k * __v)`. A sequence wildcard goes past the
+  first operand that the next pattern matches: `[x, 1, y, 1, 2]` matches
+  `[__a, 1, 2]`.
+
+- **`simplify` combines powers with a symbolic exponent in a term of a sum and
+  in a quotient of products** (CE-3948). `simplify(r^n / r^2 - r^(n - 2))` is 0;
+  it stayed as written, although `simplify(r^n / r^2)` was `r^(n - 2)`.
+  `simplify(2r^n / r^2)` is `2r^(n - 2)`. When the base is known to be positive,
+  `==` and `isEqual()` combine the powers too: after `assume(r > 0)`,
+  `r^n / r^2 == r^(n - 2)` is `true`; it stayed undecided.
+  When two exponents are symbolic, they must be known to be finite too:
+  `r^n * r^m == r^(n + m)` is `true` for `n` and `m` declared `real`.
+
+- **`==` and `isEqual()` find that the negation of a reciprocal is equal to the
+  quotient of -1 by the same divisor** (CE-3940). `-(y^(-2)) == -1 / y^2` is
+  `true`; it stayed undecided, although `y^(-2) == 1 / y^2` was `true`. The same
+  holds for `-exp(-x) == -1 / exp(x)`.
+
+- **The Epsil warning for an unknown function underlines the call, not the whole
+  statement that holds it** (CE-3752). For `first(select(v, p))` on the third
+  line of a program, inside a function that starts on the second line, the
+  warning is at `select(v, p)` on line 3; it was at line 2. The same holds for
+  the warnings `print-not-available`, `type-not-callable` and
+  `parameter-shadows-constant` (at the parameter). When the statement does not
+  write the call, the warning is still at the statement.
+
+- **When an Epsil program runs, an assignment of a value of the wrong type in a
+  function body is reported at the assignment** (CE-3861). With
+  `function h(v) { let n = 0; n = v; n }`, the error of `h("a")` ("Expected
+  `number`, got `string` at `n`") is at `n = v`, and a note points at `h("a")`;
+  the error was at the call. The same holds for `n += v`, for
+  `let n: number = v`, and for an assignment in an `if` branch or a loop body,
+  which no longer has a note about the signature of `If`. The `valueRange` of
+  the result of `executeEpsil()` is the range of the assignment.
+
+- **In a function of an Epsil module, a derivative cancels with the same symbol
+  of the module** (CE-3736). With
+  `export function f() { cos(q) - D(sin(q), q) }` in a module, `f()` is 0 in the
+  program that imports it; it was `-cos(q) + cos(q)`. The same holds for
+  `integrate`, `expand` and `jacobianMatrix`, for a comparison
+  (`D(q^2, q) == 2q` is true; it stayed unevaluated), and for a function that a
+  host defines in one scope of `ce.createScope()` and calls from another scope
+  with the same parent.
+
+- **In a `hold` function, `Latex` of a parameter gives the LaTeX of the argument
+  as written** (CE-3872). With `hold show(e) = Latex(e)`,
+  `show(sum(1/k^2, (k, 1, 4)))` is `\sum_{k=1}^4\frac{1}{k^2}`; it was
+  `\frac{205}{144}`. The argument is not evaluated. Any other operand of `Latex`
+  is evaluated first, as before: use `Latex(evaluate(e))` for the LaTeX of the
+  value.
+
+- **The warning for an unknown function names the library function for the usual
+  names of other languages** (CE-3874). `atan(0)` gives ``Unknown function
+  `atan`. Did you mean `arctan`?``; it gave no warning. The same holds for
+  `asin`, `acos`, `acot`, `asec`, `acsc`, `atan2`, `cbrt`, `expm1`, `fabs` and
+  `pow`. For `arcsinh`, the suggestion is `arsinh`; it was `arcsin`. The
+  suggestions for `arccosh`, `arctanh`, `arccoth`, `arcsech`, `arccsch`,
+  `lgamma` and `log1p` are corrected in the same way. The call is still
+  symbolic. `ce.suggestOperatorName()` gives the same names.
+
+- **The error for a second declaration of an imported name is `import-conflict`
+  for a function too, and it is at the declaration** (CE-3744). After
+  `from "./vec.epsil" import angle`, `function angle(a, b, c) { 0 }` was the
+  static error `read-only-import`. For `const angle = 1`, the error
+  `import-conflict` was at the `import` statement. Now both give
+  `import-conflict` at the name `angle` of the declaration, with a note at the
+  import. Each imported name that the program declares gets its error.
+
+- **The documentation of `head` and `tail` says which form of the argument they
+  read** (CE-3824). Both read the argument as written, for a call and an
+  indexing too, and a variable stands for the value it holds. After
+  `let eqs = [y == 2x]`, `head(eqs[1])` is `At`; after `let eq = eqs[1]`,
+  `head(eq)` is `Equal`. The results do not change.
+
+- **`evaluateAt` accepts a variable that holds an expression** (CE-3788). After
+  `let e = n^2 + 1`, `evaluateAt(e, 3)` is 10, as `evaluateAt(n^2 + 1, 3)` is; it
+  was the error "Expected a function, got `number`". The same holds for two
+  bounds, for a parameter of a function (`function g(v) { evaluateAt(v, 3) }`)
+  and for a variable that holds a list, a number or a constant:
+  `evaluateAt(pi, 3)` is `pi`. When the first argument is a name, the type of
+  the result is read from its definition; it was always `number`. So an element
+  of a list result can be read: after `let e = [n, n^2]`, `evaluateAt(e, 3)[2]`
+  is 9; it was an error.
+
+- **`expand`, `factor` and the polynomial operators read an orthogonal
+  polynomial with a literal degree as its polynomial** (CE-3770).
+  `expand(hermiteH(2, x) * x)` is `4x^3 - 2x`; it was `x * HermiteH(2, x)`,
+  although the same product in a variable expanded.
+  `polynomialDegree(hermiteH(3, x) * x, x)` is 4; it stayed unevaluated. The
+  same holds for `chebyshevT`, `chebyshevU`, `legendreP` and `laguerreL`. A call
+  that reads the index of a sum around it stays as it is. `solve` and `nSolve`
+  read such a call up to the degree 20, and `limit` at infinity up to the degree
+  64: `solve(hermiteH(2, x) == 0, x)` is `[sqrt(2)/2, -sqrt(2)/2]` and
+  `limit(hermiteH(2, x) / x^2, x, oo)` is 4.
+
+- **An Epsil program can declare a variable with the name of a unit after it
+  wrote a quantity with that unit** (CE-3698). `let a = 2 m; let m = 3; a` is
+  `2 m`; it was the error `read-before-declaration`. The same holds for the unit
+  of `quantity`, `unitConvert`, `isCompatibleUnit` and `unitDimension`. A name
+  after a pipe still names the variable: before `let m = 3`, write
+  `200 cm |> "m"`, not `200 cm |> m`.
+
+- **A run of an Epsil program gives one error for a function that writes a
+  constant** (CE-3885). For `const k = [1, 2]` and
+  `function w() { k[1] = 5; 1.0 }`, `executeEpsil()` gives
+  `constant-assignment`, as `checkEpsil()` does. It also gave a `runtime-error`
+  that asked to declare the `scope` effect of `w`, which does not correct the
+  program. A function that also writes a variable outside it keeps both errors,
+  and so does a function with type parameters (`function w<T>(x: T)`).
+
+- **`expand` expands an integer power of a product or a quotient** (CE-3794).
+  `expand((n * (n + 1) / 2)^2)` is `1/4 * n^4 + 1/2 * n^3 + 1/4 * n^2`; it was
+  `(1/2 * n * (n + 1))^2`. The power of a product with no sum is distributed
+  too: `expand((x * y)^2)` is `x^2 * y^2`, so
+  `expand((x * y)^2 - x^2 * y^2)` is 0. The same holds for `expandAll`, and in
+  a product: `expand(3(n * (n + 1))^2)` is `3n^4 + 6n^3 + 3n^2`. The power
+  of a product of two factors that may be matrices or vectors is left as it is.
+
+- **A spread argument in a call of a function that has no definition gives its
+  elements as arguments** (CE-3972). With `let xs = [1, 2]`, `f(...xs)` is
+  `f(1, 2)`, and `f(...xs) === f(1, 2)` is `true`; the call was `f(1 2)`, with
+  one `Sequence` argument, and the comparison was `false`. A range is spread
+  too: `f(...(1..3))` is `f(1, 2, 3)`. As in a call of a defined function, a
+  spread of a value that is not a tuple or a list, such as `f(...5)`, is an
+  `incompatible-type` error; the call stayed symbolic.
+
+- **In an Epsil program, a call of a function with several clauses is checked
+  against all of them when the caller is written between two clauses**
+  (CE-3886). After `function neg(x: string) { "s" }`,
+  `function f(y: real) { neg(y) }` and `function neg(x: number) { -x }`,
+  `f(2)` is `-2` with no diagnostic; the check reported "Expected `string`, got
+  `real`" at `neg(y)`, although the program gave `-2`. The functions that call
+  `f` are checked with its correct result type too. The same holds when the
+  first clause is in an earlier program of the same engine. Not corrected: when
+  the parameter of `f` has no declared type, and `f` also calls a function
+  defined after it or the first clause is in an earlier program, `f` can keep
+  the result type of the first clause. Then a declared type in `f`
+  (`let q: number = neg(y)`) or a function that calls `f` can still be reported.
+
 - **In an Epsil program, `nIntegrate`, `nLimit` and `nd` of an expression that
   names a formula give its value** (CE-4007). After `let F = t^3`,
   `nIntegrate(D(F, t), 0, 1)` is 1, `nLimit(D(F, t), 1)` is 3 and
@@ -469,6 +773,13 @@
   when `c` was a variable, or was not defined, when `g` was made and a `const c`
   came before the new `h`, `g` still follows a later declaration of `c`.
 
+- **In a function that an Epsil program defines, a derivative computed in a
+  comprehension or in the function of a `map` cancels with the same expression
+  of the body** (CE-3924). With `let dg = [D(sin(q), q) for k in 1..1]` in a
+  function, `dg[1] - cos(q)` is 0; it was `-cos(q) + cos(q)`. The same holds for
+  a loop over the elements, for a comparison (`dg[1] == cos(q)` is `true`; it
+  stayed unevaluated) and in a `do` block.
+
 - **`nIntegrate`, `nLimit` and `nd` of a function parameter read the formula
   that the call gives it** (CE-4042). With
   `function g(p) { nIntegrate(D(p, t), 0, 1) }`, `g(t^3)` is 1; it printed 0.
@@ -477,14 +788,36 @@
   `function g(x) { nIntegrate(x^2, 0, 1) }`, `g(2a)` is now the integral of
   `4a^2`, 4/3, as after `let x = 2a`. `g(2)` is still 1/3.
 
-- **`nIntegrate`, `nLimit` and `nd` do not take a parameter of the function
+- **`nIntegrate`, `nLimit` and `nd` in a list that a function returns read the
+  formula that the call gives to a parameter** (CE-4056). With
+  `function g(p) { [nIntegrate(2p, 0, 1) for a in 1..2] }`, both elements of
+  `g(t^2)` are 2/3; they were 1. The same holds for a `map` in the function, and
+  with `nIntegrate(a*p, 0, 1)` the elements are 1/3 and 2/3; they were `NaN`. A
+  list that the function reads and that has its own `p` keeps it: with
+  `let w = [nIntegrate(k*p, 0, 1) for k in 1..2]` and `function v(p) { (w, p) }`,
+  the list in `v(3t)` is `[0.5,1]`; it was `[1.5,3]`. An operator with a written
+  variable no longer reads a name of the caller as a parameter: with
+  `function g(p, x) { [nIntegrate(u => p*u, 0, 1) for z in 1..1] }`, `g(x^2, 3)`
+  is `[NaN]`, as without the list; it was `[4.5]`.
+
+- **`nIntegrate`, `nLimit` and `nd` do not take a function parameter or an index
   around them as their variable when the expression has another name.** With
   `function g(a) { nIntegrate(a*x, 0, 1) }`, the variable is `x` and `g(3)` is
   1.5; the variable was `a`, the first name in sorted order, and `g(3)` was
-  `NaN`. `integrate` and `limit` already gave this value. A parameter that is
-  also written in the point or in a bound is chosen as before:
-  `function slope(x) { nd(x^2*y, x) }` is the derivative in `x`. To choose the
-  variable, write it: `nIntegrate(x => a*x, 0, 1)`.
+  `NaN`. `integrate` and `limit` already gave this value. In the same way,
+  `sum(nIntegrate(a*x, 0, 1), (a, 1, 2))` is 1.5 and
+  `[nIntegrate(a*x, 0, 1) for a in 1..2]` is `[0.5,1]`. A parameter or an index
+  that is also written in the point or in a bound is chosen as before:
+  `function slope(x) { nd(x^2*y, x) }` is the derivative in `x`. A value that was
+  not `NaN` can change: with `let y = 5`,
+  `[nIntegrate(k^2*y, 0, 1) for k in 1..2]` is an integral over `y`, `[0.5,2]`; it
+  was an integral over `k`. To choose the variable, write it: `nIntegrate(x => a*x, 0, 1)`.
+
+- **The code of an `ErrorCode` can be a variable or a computed string**
+  (CE-3910). After `let code = "not-positive"`,
+  `RuntimeError(ErrorCode(code, 1))` is the error "Not positive: 1"; it was
+  "Code: 1". The details after the code are still kept as written: a detail that
+  is a local variable gives its name.
 
 - **A symbol used in arithmetic is still accepted at a parameter declared
   `symbol` or `list<symbol>`** (CE-3985). With `function one(x: symbol) { x }`,
@@ -502,7 +835,53 @@
   510. `%` (`Mod`), `remainder` and `chop` do too: `7.5 % Pi` is `1.2168…` and
   `chop(2.5 / Pi)` is `0.7957…`; both stayed unevaluated.
 
+- **A trailing comma is accepted in a record, object, tuple or function type**
+  (CE-3716) and in the arguments of a generic type, as in a dictionary literal:
+  `record{id: integer, email: string,}` is `record{id: integer, email: string}`,
+  also when the type is written on several lines. It was an error, followed by
+  one error for each field.
+  `epsil format` now also formats a protocol member whose first parameter is
+  `self` with no type when its parameters are on several lines.
+
+- **`implies`, `nand` and `nor` evaluate the calls in their operands when no
+  operand decides the result** (CE-3826). With
+  `function lit(k: integer) { symbol("x", k) }`, `implies(lit(1), lit(2))` is
+  `Implies(x1, x2)`; it was `Implies(lit(1), lit(2))`. The same holds for `N()`:
+  the operands of the result have their numeric values. `and`, `or`, `xor` and
+  `equivalent` already gave this form. The operands after one that decides the
+  result are still not evaluated. For these three operators, an operand of type
+  `any` whose value is not a boolean now gives the `incompatible-type` error, as
+  for `xor`, and an absent operand of a `nor` that has no value is written
+  `False`.
+
+- **A recursive `replace()` in a canonical expression gives a canonical
+  expression, also in a sum, an integral, a block or another operator that holds
+  its operands** (CE-3845). The result is the expression with the replacement
+  written in. In `\sum_{k=1}^{3} c`, the rule `c → d` with `recursive: true`
+  gave a sum that was not canonical. In
+  `["Block", ["Declare", "t", "'number'"], ["Assign", "t", "y"], "t"]`, the rule
+  `y → 2` gave a block with the value `t`; its value is now 2. The value of
+  `["Head", "y"]` with `y → 1 + 1` is `Add`; it was `Integer`. An operand that
+  its operator keeps as written stays as written: `Hold(x)` with `x → 1 + 1` is
+  `Hold(1 + 1)`. The same holds for a pattern rule of `replaceAll`: in
+  `Hold(f(3))`, the rule `_n → _n + 1` for `n = 3` gives `Hold(f(3 + 1))`; it
+  gave `Hold(f(4))`. A replaced bound of a sum is not fixed when the bounds were
+  numbers: the evaluation of `\sum_{k=1}^{3} k` after `3 → 4` is still an error.
+
 ### New Features
+
+- **In Epsil, a type declaration can start with `|` on the line after `=`**
+  (CE-3902). `type shape =`, then `| circle(r: number)` and `| empty` on a line
+  each, declares the sum type; it gave the error "Expected a type". The same
+  holds for a union, as in `type alias id = | integer | string`. `epsil format`
+  keeps the first `|`, with each variant on its own line.
+
+- **Compile an isolated numerical Epsil script once and run it with different
+  inputs.** The experimental `compileHostProgram` export from
+  `@cortex-js/compute-engine/epsil` accepts finite real inputs, runs with
+  machine precision and returns a number or boolean. Each run starts with
+  fresh local variables. The host can set iteration, recursion and time
+  limits. Unsupported scripts decline before execution.
 
 - **JavaScript compiles `listFrom` of a set of integers held in a local**, in
   the default mode and in the `bigint` mode, and of a `union` of `set(…)`
@@ -525,8 +904,8 @@
 
 - **The conversion of an exact quantity can give a fraction where it gave a
   decimal number** (CE-3866), when one unit is a whole multiple of the other.
-  `90 s` converted to minutes was `1.5 min` and is now `3/2 min`, `90 deg`
-  converted to `turn` is `1/4 turn`, and `unitSimplify(5 J/min)` is `1/12 W`.
+  `90 s` converted to minutes was `1.5 min` and is now `quantity(3/2, min)`, `90 deg`
+  converted to `turn` is `quantity(1/4, turn)`, and `unitSimplify(5 J/min)` is `quantity(1/12, W)`.
   `N()` gives the decimal number.
 
 - **A comparison of a list with `nothing` is one boolean** (CE-3918).
@@ -562,6 +941,28 @@
   `incompatible-type` error that `zip(c, [1, 2, 3])` gives. List the collection
   first with `listFrom(c)`. A `map` over `c` alone is not changed.
 
+- **A stored value of a `hold` function with a `bind` parameter reads the
+  variable of the caller**, as a stored value of `D` does (CE-3812). With
+  `hold same(e, bind v) = e`, after `let x = 5` and `let r = same(x^2, x)`, `r`
+  is 25; it was `x^2`.
+
+- **The predicate of `Rule` receives its arguments in the order in which the
+  pattern is written** (CE-3808), as documented. In a sum or a product, they
+  were in the sorted order of the pattern: with
+  `Rule(_k * __v, _k, (k, v) => k == 3)`, `k` was the capture of `__v`, and
+  `replaceAll(3b, …)` gave `3b`; it gives 3. A predicate written for the sorted
+  order must be changed.
+
+- **The derivatives that two Epsil modules compute in `q` have two symbols**
+  (CE-3736), as each module keeps its own names. With
+  `export function db() { D(q^2, q) }` in a module, `db() - D(q^2, q)` in
+  another module is `-2q + 2q`; it was 0. A function with the body `2q` already
+  gave this result. The same holds for `function dx(e) { D(e, q) }` in each of
+  two modules, called with the same `q^2`, and for the functions that a host
+  defines in two scopes of `ce.createScope()` with the same parent. To use one
+  symbol, give it to the function as an argument:
+  `function db(v) { D(v^2, v) }`.
+
 - **A union of sets whose elements are stored is a `Set` at any size.** Above
   100 elements in all it stayed a `Union`. A union of more than 100 elements
   with a range or a list still does, and its value is now flat, with its `Set`
@@ -573,6 +974,25 @@
   `ce.box(['Tuple', 'False', 1]).toString()` was `("False", 1)` and is now
   `(False, 1)`; `ce.box('True').toString()` was `"True"` and is now `True`.
   The string `'True'` still prints as `"True"`.
+
+- **A quantity whose magnitude is a fraction prints as a call of `quantity`**
+  (CE-3714). `20 degC + 5 deltaF` prints `quantity(205/9, degC)`; it printed
+  `205/9 degC`, which an Epsil program reads as 205 divided by `9 degC`. This
+  changes `toString()` and `print`; the MathJSON and the LaTeX are the same. A
+  quantity with an integer or a decimal magnitude still prints as `2.5 m`.
+
+- **An Epsil loop where an expression is expected has its own error code**
+  (CE-3900). For `y = for k in 1..3 { k }`, the code is `loop-in-expression`; it
+  was `reserved-word`. The same holds for a `while` loop.
+
+- **In MathJSON, a case of a `Match` in a function reads `InvisibleOperator` and
+  `Subscript` of a parameter as the rest of the function does** (CE-3898). The
+  value of the parameter no longer decides between a product and a call, or
+  between an element and a name with a subscript. In a function of `a` applied
+  to `5`, the case body `["InvisibleOperator", "a", ["Delimiter", 3]]` is a call
+  of `a`, so it is the error `incompatible-type`; it was 15. Applied to
+  `[1, 2]`, the case body `["Subscript", "a", 2]` is the symbol `a_2`; it was 2.
+  Write `Multiply` for the product and `At` for the element.
 
 ### Bug Fixes
 
@@ -647,6 +1067,12 @@
   A name that cannot be computed is an error, and a name that reads the index of
   a sum leaves the call unevaluated.
 
+- **`epsil format` and `epsil fix` lay out an `export function` as the same
+  function without `export`** (CE-3742).
+  `export function perp(v: list<real>) -> list<real> { [-v[2], v[1]] }` stays as
+  written; its body became `{[-v[2], v[1]]}`. When the body started with a
+  comment, `epsil fix --check` still listed the file after `epsil fix --write`.
+
 - **`DropWhile` stops at the iteration limit when it drops every element of an
   endless range** (CE-3994). `First(DropWhile(Range(1, +oo), x => x > 0))` did
   not end; it now stays unevaluated, as the same read of a `Filter` does. An
@@ -670,6 +1096,14 @@
   the program declares thousands of names** (CE-3883). With 10,000 declared
   names, evaluating `D(x^2, x)` took about 200 µs and now takes about 25 µs, as
   with no declared name.
+
+- **A case of a `match` that runs many times is faster** (CE-3898). The guard
+  and the body of a case were prepared again at each use; they are now prepared
+  once and used again until a definition that they read changes. In a loop that
+  updates three fields of an object in the block of a case, an iteration takes
+  about 0.22 ms; it took about 0.51 ms. When the case calls a function that does
+  the same work, an iteration takes about 0.17 ms; it took about 0.27 ms. The
+  same holds for `Match` in MathJSON.
 
 ## 0.232.1 _2026-12-21_
 
@@ -1880,7 +2314,11 @@
   the structural form of a number: `√2` with `Sqrt(_a) → _a + 1` is `3`. A
   replacement inside a canonical call (`f(x)` with `recursive: true`) is
   canonical too; inside a raw or structural call, and in an operand that a call
-  keeps as written (`Hold(x)`), it keeps the structural form.
+  keeps as written (`Hold(x)`), it is not made canonical. Two results change:
+  a replacement whose canonical form is the subject gives `null`
+  (`ce.box(3).replace({ match: 3, replace: ['Add', 1, 2] })`), and a later rule
+  of the same call reads the canonical form (`x → 1 + 1`, then
+  `_a + _a → 2 _a`, applied to `x`, gives `2`).
 - **`solve` of a system removes a solution that an assumption on two of its
   unknowns excludes** (CE-3623). After `ce.assume(ce.parse('x > y'))`, the
   system `x + y = 1, x - y = -3` gave `{x: -1, y: 2}`; it gives `[]` now. A

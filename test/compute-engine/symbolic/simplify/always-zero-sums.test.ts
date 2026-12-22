@@ -1,6 +1,9 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { together } from '../../../../src/compute-engine/boxed-expression/factor';
 import { cancelCommonFactors } from '../../../../src/compute-engine/boxed-expression/polynomials';
+import { simplifyTrigSum } from '../../../../src/compute-engine/symbolic/simplify-trig-sum';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil';
+import type { MathJsonExpression } from '../../../../src/math-json/types';
 
 //
 // CE-3116: `simplify()` reduces a sum that is always zero when its terms are
@@ -142,5 +145,188 @@ describe('CE-3116: a sum of compound quotients', () => {
       { b: 0.7, p: 1.75 },
     ])
       expect(s.subs(pt).N().re).toBeCloseTo(e.subs(pt).N().re, 10);
+  });
+});
+
+describe('CE-3820: a sum of quotients that is the zero rational function', () => {
+  // (v + 2)/(v − 1) − (v + 2)(v + 1)/(v² − 1)
+  const zeroSum = (v: MathJsonExpression): MathJsonExpression => [
+    'Subtract',
+    ['Divide', ['Add', v, 2], ['Subtract', v, 1]],
+    [
+      'Divide',
+      ['Multiply', ['Add', v, 2], ['Add', v, 1]],
+      ['Subtract', ['Power', v, 2], 1],
+    ],
+  ];
+
+  test('the Epsil program of the issue', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      `let F = D(s / (s^2 + 1), s, s)
+let G = 2s * (s^2 - 3) / (s^2 + 1)^3
+[simplify(F - G), together(F - G)]`
+    );
+    expect(value.toString()).toBe('[0,0]');
+  });
+
+  test.each([
+    // One quotient has unknowns in its denominator
+    String.raw`\frac{\frac{2m}{r}-1}{1-\frac{2m}{r}}+1`,
+    // More than 40 nodes, in several unknowns
+    String.raw`\frac{a^3}{(a-b)(a-c)(a-d)}+\frac{b^3}{(b-a)(b-c)(b-d)}+\frac{c^3}{(c-a)(c-b)(c-d)}+\frac{d^3}{(d-a)(d-b)(d-c)}-1`,
+    // A function is an unknown
+    String.raw`\frac{\cos(u)p^2}{\cos(u)p^4+cp^3}-\frac{\cos(u)}{p(c+p\cos(u))}`,
+    String.raw`\frac{1}{\sqrt{x}-1}-\frac{\sqrt{x}+1}{(\sqrt{x}-1)(\sqrt{x}+1)}`,
+  ])('%s is 0', (input) => {
+    expect(simplify(input)).toEqual(0);
+  });
+
+  test('a large sum that is almost 0 is kept', () => {
+    const e = ce.parse(
+      String.raw`\frac{2(2s^5-s(s^2+1)^2-2s)}{(s^2+1)^4}-\frac{2s(s^2-4)}{(s^2+1)^3}`
+    );
+    const s = e.simplify();
+    // The sum is 2s/(s² + 1)³
+    expect(s.subs({ s: 2 }).N().re).toBeCloseTo(4 / 125, 12);
+  });
+
+  test('an operand that does not cancel as a number is kept', () => {
+    const me = new ComputeEngine();
+    me.declare('A', 'matrix<2x2>');
+    me.declare('L', 'list<real>');
+    me.declare('draw', { signature: '() -> number', effects: ['random'] });
+    me.declare('z', 'number');
+    expect(me.box(zeroSum('z')).simplify().json).toEqual(0);
+    for (const v of ['A', 'L', ['draw'], ['Quantity', 3, 'm']])
+      expect(me.box(zeroSum(v)).simplify().json).not.toEqual(0);
+  });
+
+  test('a denominator with a constant factor of value 0 is kept', () => {
+    const me = new ComputeEngine();
+    me.declare('z', { value: 0, isConstant: true });
+    const zeros: MathJsonExpression[] = [
+      'z',
+      ['Subtract', ['Subtract', ['Ln', 6], ['Ln', 2]], ['Ln', 3]],
+    ];
+    for (const z of zeros) {
+      // x/(z(x − 1)) − x(x + 1)/(z(x² − 1))
+      const e = me.box([
+        'Subtract',
+        ['Divide', 'x', ['Multiply', z, ['Subtract', 'x', 1]]],
+        [
+          'Divide',
+          ['Multiply', 'x', ['Add', 'x', 1]],
+          ['Multiply', z, ['Subtract', ['Power', 'x', 2], 1]],
+        ],
+      ]);
+      expect(e.simplify().json).not.toEqual(0);
+    }
+  });
+});
+
+describe('CE-3816: a sum of trigonometric functions that does not depend on the angles', () => {
+  test('the witness', () => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      `[simplify(cos(2x) - (1 - 2 * sin(x)^2)),
+simplify(tan(x) * cos(x) - sin(x)),
+simplify(sin(x)^4 - cos(x)^4 - (sin(x)^2 - cos(x)^2)),
+simplify(sin(3x) - (3 * sin(x) - 4 * sin(x)^3))]`
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value?.toString()).toEqual('[0,0,0,0]');
+  });
+
+  test.each([
+    // Several angles, a half angle and a common divisor of the angles
+    [String.raw`\sin(x+y)-\sin(x)\cos(y)-\cos(x)\sin(y)`, 0],
+    [String.raw`\cos(2x-y)-\cos(2x)\cos(y)-\sin(2x)\sin(y)`, 0],
+    [String.raw`\cos(x)-1+2\sin(\frac{x}{2})^2`, 0],
+    [
+      String.raw`\cos(\frac{x}{2})-\cos(\frac{x}{6})(4\cos(\frac{x}{6})^2-3)`,
+      0,
+    ],
+    // Quotients
+    [String.raw`\tan(2x)-\frac{2\tan(x)}{1-\tan(x)^2}`, 0],
+    [String.raw`\frac{\sin(2t)}{2\sin(t)^2}-\cot(t)`, 0],
+    [String.raw`-\cos(2t)-\sin(t)^2+\frac{\sin(2t)^2}{4\sin(t)^2}`, 0],
+    [String.raw`\tan(x)+\cot(x)-2\csc(2x)`, 0],
+    // A symbolic or an irrational coefficient
+    [String.raw`a\cos(2x)+2a\sin(x)^2-a`, 0],
+    [String.raw`\sqrt{3}\cos(2x)+2\sqrt{3}\sin(x)^2-\sqrt{3}`, 0],
+    // An irrational coefficient of an angle, and a power of a sum in an angle
+    [String.raw`\cos(2\sqrt{2}x)-1+2\sin(\sqrt{2}x)^2`, 0],
+    [String.raw`\cos(2(x+y)^2)-1+2\sin((x+y)^2)^2`, 0],
+    // Hyperbolic functions
+    [String.raw`\sinh(2x)-2\sinh(x)\cosh(x)`, 0],
+    [String.raw`\cosh(2x)-1-2\sinh(x)^2`, 0],
+    [String.raw`\frac{\cos(x)}{a+\cos(x)}+\frac{a}{a+\cos(x)}-1`, 0],
+    // A value that is not 0
+    [String.raw`r^2\sinh(x)^2-r^2\cosh(x)^2`, ['Negate', ['Power', 'r', 2]]],
+    [String.raw`a\sec(x)^2-a\tan(x)^2`, 'a'],
+    [String.raw`\frac{\cos(2x)}{r}+\frac{2\sin(x)^2}{r}`, ['Divide', 1, 'r']],
+    [String.raw`\sec(x)^2-\tan(x)^2`, 1],
+    [String.raw`z+\cos(2x)+2\sin(x)^2`, ['Add', 'z', 1]],
+  ])('%s', (latex, expected) => {
+    expect(simplify(latex)).toEqual(expected);
+  });
+
+  test('a sum that is not constant keeps its form', () => {
+    for (const latex of [
+      String.raw`\cos(2x)-(1-3\sin(x)^2)`,
+      String.raw`\sin(3x)-(3\sin(x)+4\sin(x)^3)`,
+      String.raw`\cosh(2x)-1+2\sinh(x)^2`,
+      String.raw`\cos(2x)+2\sin(y)^2`,
+      String.raw`\cos(2x)+2\sinh(x)^2`,
+      String.raw`\cos(x)+\sin(x)`,
+    ]) {
+      const { operator } = ce.parse(latex).simplify();
+      expect([latex, operator]).toEqual([latex, 'Add']);
+    }
+  });
+
+  test('two random draws are independent values', () => {
+    const e = ce.box([
+      'Add',
+      ['Cos', ['Multiply', 2, ['Random']]],
+      ['Multiply', 2, ['Power', ['Sin', ['Random']], 2]],
+    ]);
+    expect(e.simplify().operator).toEqual('Add');
+  });
+
+  test('a list angle keeps the list', () => {
+    const engine = new ComputeEngine();
+    engine.declare('L', 'list<real>');
+    const e = engine.parse(String.raw`\cos(2L)+2\sin(L)^2`).simplify();
+    expect(e.isSame(1)).toBe(false);
+  });
+
+  test('a sum with a decimal coefficient or exponent does not become exact', () => {
+    expect(simplify(String.raw`0.5\cos(2x)+\sin(x)^2-0.5`)).not.toEqual(0);
+    expect(simplify(String.raw`\sin(3x)-3\sin(x)+4\sin(x)^{3.0}`)).not.toEqual(
+      0
+    );
+  });
+
+  test('the reductions of a product of many sines are bounded', () => {
+    // The denominators have the sines of 40 angles in common, so the product
+    // of the two has 2^40 monomials when it is reduced.
+    const sines = Array.from({ length: 40 }, (_, i) => ['Sin', `q_${i}`]);
+    const e = ce.box([
+      'Add',
+      ['Divide', 1, ['Multiply', ...sines]],
+      ['Divide', 1, ['Multiply', ...sines, ['Cos', 'y']]],
+    ] as any);
+    expect(simplifyTrigSum(e)).toBeUndefined();
+  });
+
+  test('a function that a user definition shadows has no identity', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      `function cos(x) { x + 1 }
+simplify(hold(cos(2x) + 2sin(x)^2))`
+    );
+    expect(value?.isSame(1)).not.toBe(true);
   });
 });

@@ -30,7 +30,7 @@ import {
   orderExactAgainstInexact,
 } from '../numeric-value/exact-numeric-value.js';
 
-import { replace } from './rules.js';
+import { replace, type InternalReplaceOptions } from './rules.js';
 import { simplifyFromOutside } from './simplify.js';
 import { explainExpression } from './explain.js';
 
@@ -1355,12 +1355,16 @@ export class BoxedNumber
     // Apply the replace on the structural version of the number.
     // This will allow transformations to be applied on ["Rational", 3, 4]
     // for example. A replacement of the structural form takes the form of
-    // the number (`√2` with `Sqrt(_a) → _a + 1` is `3`).
+    // the number (`√2` with `Sqrt(_a) → _a + 1` is `3`), which is always
+    // canonical, except for a number inside an operand of a canonical call
+    // of a lazy operator, whose replacement is left as written
+    // (`contextForm: 'held'`).
+    const internal: InternalReplaceOptions = {
+      contextForm: 'canonical',
+      ...options,
+    };
     const result =
-      replace(this.structural, rules, {
-        ...options,
-        contextForm: this.isCanonical ? 'canonical' : 'structural',
-      }).at(-1)?.value ?? null;
+      replace(this.structural, rules, internal).at(-1)?.value ?? null;
     // A rule whose replacement boxes to this number (`√(-1) → i`, both
     // `Complex(0, 1)`) changes only the form of the structural subject, which
     // `replace()` counts as a step. Relative to the number, it is no change.

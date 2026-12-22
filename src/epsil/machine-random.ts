@@ -31,6 +31,11 @@ export function machineRandom(distinguishCharacters = false) {
       const draws = sys.randomChoice(domain(value), count);
       return typeof value === 'string' ? draws.join('') : draws;
     },
+    RandomSample(value: unknown, count: number) {
+      const items = elements(value);
+      const draws = sys.randomSample(items.length, count).map((i) => items[i]);
+      return typeof value === 'string' ? draws.join('') : draws;
+    },
     RandomShuffle(value: unknown) {
       const draws = sys.shuffle(elements(value));
       return typeof value === 'string' ? draws.join('') : draws;

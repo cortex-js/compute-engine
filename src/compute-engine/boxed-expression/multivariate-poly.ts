@@ -200,16 +200,18 @@ export class MPoly {
 
   /**
    * Exact division `a / b` over ℤ. Returns the quotient, or `null` when `b`
-   * does not divide `a` exactly. Used to verify GCD candidates.
+   * does not divide `a` exactly, or when the division takes more than
+   * `maxSteps` steps (one for each term of the quotient). Used to verify GCD
+   * candidates.
    */
-  static tryDivide(a: MPoly, b: MPoly): MPoly | null {
+  static tryDivide(a: MPoly, b: MPoly, maxSteps = 500000): MPoly | null {
     if (b.isZero()) return null;
     const lb = b.leadingLex()!;
     let r = a.clone();
     const q = new MPoly(a.vars);
     let guard = 0;
     while (!r.isZero()) {
-      if (++guard > 500000) return null;
+      if (++guard > maxSteps) return null;
       const lr = r.leadingLex()!;
       if (!lr.exp.every((x, i) => x >= lb.exp[i])) return null;
       if (lr.c % lb.c !== 0n) return null;
@@ -413,17 +415,27 @@ export function mpolyAndDenominatorFromExpanded(
   return { poly, denominator: lcm };
 }
 
-/** Convert an {@link MPoly} back to a canonical boxed expression. */
-export function mpolyToBoxed(ce: ComputeEngine, poly: MPoly): Expression {
+/**
+ * Convert an {@link MPoly} back to a canonical boxed expression.
+ *
+ * `symbols` gives the symbol expression of a variable name. A variable that
+ * it does not hold is bound in the current scope, which is not the scope of
+ * the original expression when a declaration shadows the name.
+ */
+export function mpolyToBoxed(
+  ce: ComputeEngine,
+  poly: MPoly,
+  symbols?: ReadonlyMap<string, Expression>
+): Expression {
   if (poly.isZero()) return ce.expr(0);
   const terms: Expression[] = [];
+  const vars = poly.vars.map((v) => symbols?.get(v) ?? ce.symbol(v));
   for (const [k, c] of poly.terms) {
     const e = MPoly.exp(k);
     const factors: Expression[] = [];
     e.forEach((p, i) => {
-      if (p === 1) factors.push(ce.symbol(poly.vars[i]));
-      else if (p > 1)
-        factors.push(ce.expr(['Power', ce.symbol(poly.vars[i]), p]));
+      if (p === 1) factors.push(vars[i]);
+      else if (p > 1) factors.push(ce.expr(['Power', vars[i], p]));
     });
     const coeff = ce.number(c);
     if (factors.length === 0) terms.push(coeff);

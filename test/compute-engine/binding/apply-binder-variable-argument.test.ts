@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 // A function literal whose body is `D(f, x)`, `Series(f, x, …)` or an
 // indefinite `Integrate(f, x)` has a value that is an expression in its
@@ -276,7 +277,11 @@ describe('EVALUATEAT OF A BINDER OF A PARAMETER', () => {
           'EvaluateAt',
           [
             'Function',
-            ['Block', ['Assign', 'a', 2], ['D', ['Multiply', ['Evaluate', 'a'], 'x'], 'x']],
+            [
+              'Block',
+              ['Assign', 'a', 2],
+              ['D', ['Multiply', ['Evaluate', 'a'], 'x'], 'x'],
+            ],
             'x',
           ],
           3,
@@ -722,13 +727,14 @@ describe('A POINT THAT NAMES A PARAMETER IS APPLIED AS BY APPLY', () => {
     expect(
       evaluateAtAndApply(
         ce,
-        ['Function', ['List', ['Hold', 'x'], ['Hold', ['Evaluate', 'x']], 'x'], 'x'],
+        [
+          'Function',
+          ['List', ['Hold', 'x'], ['Hold', ['Evaluate', 'x']], 'x'],
+          'x',
+        ],
         [xPlus1]
       )
-    ).toEqual([
-      '[Hold(x),Hold(x + 1),x + 1]',
-      '[Hold(x),Hold(x + 1),x + 1]',
-    ]));
+    ).toEqual(['[Hold(x),Hold(x + 1),x + 1]', '[Hold(x),Hold(x + 1),x + 1]']));
 
   test('A dictionary value', () =>
     expect(
@@ -1117,7 +1123,9 @@ describe('A PARAMETER WHOSE ARGUMENT HAS THE NAME OF THE VARIABLE OF THE BINDER'
   // parameter is an expression in that variable (`g(f) = D(Evaluate(f), x)`).
   test('the variable of the binder is not a parameter', () => {
     const engine = new ComputeEngine();
-    engine.parse('g(f) := \\frac{d}{dx} \\operatorname{Evaluate}(f)').evaluate();
+    engine
+      .parse('g(f) := \\frac{d}{dx} \\operatorname{Evaluate}(f)')
+      .evaluate();
     engine.parse('h(f) := \\int \\operatorname{Evaluate}(f)\\,dx').evaluate();
     expect(
       engine
@@ -1245,6 +1253,137 @@ describe('THE BOUNDS ARE EVALUATED ONCE', () => {
         .evaluate()
         .toString()
     ).toBe(value);
+  });
+});
+
+// CE-3788: a variable that holds an expression is read as the expression
+// written in place, not as the name of a function.
+describe('EVALUATEAT OF A VARIABLE THAT HOLDS AN EXPRESSION', () => {
+  const run = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+
+  test('the program of the issue prints 10 two times', () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    let printed: string[];
+    try {
+      run(
+        'print(evaluateAt(n^2 + 1, 3))\nlet e = n^2 + 1\nprint(evaluateAt(e, 3))'
+      );
+      printed = log.mock.calls.map((x) => x.join(' '));
+    } finally {
+      log.mockRestore();
+    }
+    expect(printed).toEqual(['10', '10']);
+  });
+
+  test.each([
+    ['two bounds', 'let e = n^2 + 1\nevaluateAt(e, 1, 3)', '8'],
+    ['a tuple point', 'let e = x*y\nevaluateAt(e, (2, 3))', '6'],
+    ['the point is for x', 'let e = k*x\nevaluateAt(e, 2, 5)', '3k'],
+    ['a list', 'let e = [n, n^2]\nevaluateAt(e, 3)', '[3,9]'],
+    ['an element of a list', 'let e = [n, n^2]\nevaluateAt(e, 3)[2]', '9'],
+    [
+      'a constant',
+      'let c = 5\n(evaluateAt(c, 3), evaluateAt(c, 1, 3))',
+      '(5, 0)',
+    ],
+    ['an exact constant', 'evaluateAt(pi, 3)', 'pi'],
+    ['a function', 'let f = t => t^2\nevaluateAt(f, 3)', '9'],
+    ['a parameter', 'function g(v) { evaluateAt(v, 3) }\ng(n^2 + 1)', '10'],
+    ['an index', '[evaluateAt(v, 3) for v in [n^2, 2n]]', '[9,6]'],
+    [
+      'a variable that holds a variable',
+      'let e = t\n(evaluateAt(e, 3), evaluateAt(e, 1, 3))',
+      '(3, 2)',
+    ],
+  ])('%s', (_label, source, expected) => expect(run(source)).toBe(expected));
+
+  // The names of the expression are those of the caller, also when the
+  // function has a parameter with the same name.
+  test('a parameter does not capture a name of the expression', () => {
+    expect(run('function g(v, k) { evaluateAt(v, 3) + k }\ng(k*x, 10)')).toBe(
+      '3k + 10'
+    );
+    expect(run('function g(v, x) { evaluateAt(v, 3) + x }\ng(x^2, 10)')).toBe(
+      '19'
+    );
+  });
+
+  test('a node boxed before the assignment reads the current value', () => {
+    const engine = new ComputeEngine();
+    const expr = engine.box(['EvaluateAt', 'G', 3]);
+    engine.assign('G', engine.box(['Power', 't', 2]));
+    expect(expr.evaluate().json).toEqual(9);
+    engine.assign('G', engine.box(['Multiply', 5, 't']));
+    expect(expr.evaluate().json).toEqual(15);
+  });
+
+  test('a variable that holds a variable, and a cycle', () => {
+    const engine = new ComputeEngine();
+    engine.assign('G', engine.box('H'));
+    engine.assign('H', engine.box(['Power', 't', 2]));
+    expect(engine.box(['EvaluateAt', 'G', 3]).evaluate().json).toEqual(9);
+    engine.assign('H', engine.box('G'));
+    expect(engine.box(['EvaluateAt', 'G', 3]).evaluate().isValid).toBe(false);
+  });
+
+  // The form that stays has the expression, not the name of the parameter,
+  // which has no meaning outside the call.
+  test('an expression with no value at two bounds', () => {
+    expect(run('function g(v, n) { evaluateAt(v, 1, n) }\ng(n^2 + a, 3)')).toBe(
+      '((a, n) => n^2 + a)|_(1)^(3)'
+    );
+  });
+
+  // `f` is applied at the lower bound before the upper bound is evaluated,
+  // as for a function literal.
+  test('an upper bound with an effect', () => {
+    const engine = new ComputeEngine();
+    const body: Json = ['Add', 'n', 'a'];
+    engine.assign('G', engine.box(body));
+    engine.declare('up', {
+      signature: '() -> integer',
+      pure: false,
+      evaluate: () => {
+        engine.assign('a', 1);
+        return engine.number(1);
+      },
+    });
+    for (const callee of ['G', ['Function', body, 'n']] as Json[]) {
+      engine.assign('a', 0);
+      expect(
+        engine.box(['EvaluateAt', callee, 0, ['up']]).evaluate().json
+      ).toEqual(2);
+    }
+  });
+
+  test('a qualified library name reads the library constant', () => {
+    const engine = new ComputeEngine();
+    engine.pushScope();
+    engine.declare('Pi', 'number');
+    engine.assign('Pi', engine.box(['Power', 't', 2]));
+    expect(engine.box(['EvaluateAt', 'Pi', 3]).evaluate().json).toEqual(9);
+    expect(
+      engine
+        .box(['EvaluateAt', ['Module', 'Pi'], 3])
+        .evaluate()
+        .toString()
+    ).toBe('pi');
+    engine.popScope();
+  });
+
+  // Exact strings: the result type is the one that the definition gives. A
+  // name that holds a list must not be typed `number`.
+  test('the type is read from the definition of the name', () => {
+    const engine = new ComputeEngine();
+    engine.declare('f', '(real) -> list<real>');
+    engine.assign('G', engine.box(['Power', 't', 2]));
+    engine.assign('L', engine.box(['List', 't', 2]));
+    const typeAt = (name: string) =>
+      engine.box(['EvaluateAt', name, 3]).type.toString();
+    expect(typeAt('f')).toBe('list<real>');
+    expect(typeAt('G')).toBe('number');
+    expect(typeAt('L')).toBe('unknown');
   });
 });
 

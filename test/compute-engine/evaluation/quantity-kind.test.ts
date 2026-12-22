@@ -204,7 +204,7 @@ describe('TEMPERATURES WITH AN OFFSET (A16)', () => {
 
   test('20 degC + 5 degC is 571.3 K', () => {
     const x: Json = ['Add', Q(20, 'degC'), Q(5, 'degC')];
-    expect(evalStr(x)).toBe('5713/10 K');
+    expect(evalStr(x)).toBe('quantity(5713/10, K)');
     expect(str(box(x).N())).toBe('571.3 K');
   });
 
@@ -215,9 +215,11 @@ describe('TEMPERATURES WITH AN OFFSET (A16)', () => {
   });
 
   test('a mix of degC and K', () => {
-    expect(evalStr(['Add', Q(20, 'degC'), Q(5, 'K')])).toBe('5963/20 K');
+    expect(evalStr(['Add', Q(20, 'degC'), Q(5, 'K')])).toBe(
+      'quantity(5963/20, K)'
+    );
     expect(evalStr(['Subtract', Q(20, 'degC'), Q(5, 'K')])).toBe(
-      '5763/20 deltaK'
+      'quantity(5763/20, deltaK)'
     );
   });
 
@@ -232,8 +234,8 @@ describe('TEMPERATURES WITH AN OFFSET (A16)', () => {
     // `-20 degC` (CE-3834, CE-3982).
     const x: Json = ['Negate', Q(20, 'degC')];
     expect(box(x).json).toEqual(['Negate', ['Quantity', 20, 'degC']]);
-    expect(evalStr(x)).toBe('-5863/20 K');
-    expect(evalStr(['Multiply', 2, x])).toBe('-5863/10 K');
+    expect(evalStr(x)).toBe('quantity(-5863/20, K)');
+    expect(evalStr(['Multiply', 2, x])).toBe('quantity(-5863/10, K)');
     expect(str(box(['Multiply', 2, x]).N())).toBe('-586.3 K');
     expect(evalStr(['Add', ['Negate', Q(20, 'degC')], Q(30, 'degC')])).toBe(
       '10 deltaK'
@@ -244,10 +246,10 @@ describe('TEMPERATURES WITH AN OFFSET (A16)', () => {
     // 293.15 − 283.15/2
     expect(
       evalStr(['Subtract', Q(20, 'degC'), ['Divide', Q(10, 'degC'), 2]])
-    ).toBe('6063/40 deltaK');
+    ).toBe('quantity(6063/40, deltaK)');
     expect(
       evalStr(['Add', Q(20, 'degC'), ['Divide', ['Negate', Q(10, 'degC')], 2]])
-    ).toBe('6063/40 deltaK');
+    ).toBe('quantity(6063/40, deltaK)');
     // 293.15 − 2 · 283.15
     expect(
       evalStr([
@@ -255,10 +257,10 @@ describe('TEMPERATURES WITH AN OFFSET (A16)', () => {
         Q(20, 'degC'),
         ['Multiply', 2, ['Negate', Q(10, 'degC')]],
       ])
-    ).toBe('-5463/20 deltaK');
+    ).toBe('quantity(-5463/20, deltaK)');
     expect(
       evalStr(['Subtract', Q(20, 'degC'), ['Multiply', 2, Q(10, 'degC')]])
-    ).toBe('-5463/20 deltaK');
+    ).toBe('quantity(-5463/20, deltaK)');
   });
 });
 

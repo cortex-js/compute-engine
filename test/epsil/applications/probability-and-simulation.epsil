@@ -999,8 +999,6 @@ type Queue = object{
   waiting: list<real>,
   waits: list<real>,
   busyArea: real,
-  // workaround (CE-3716): a trailing comma after the last field is refused,
-  // with one "Unexpected symbol" error per field.
   events: list<event>
 }
 

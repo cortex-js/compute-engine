@@ -38,9 +38,19 @@ import { parse as parseLatex } from '../latex-syntax/latex-syntax.js';
  * an extension is the operator they describe. A nested match (a rule
  * condition, the boxing of a replacement) has options of its own and does not
  * read it.
+ *
+ * `accept`: the test of a match, such as the condition of a rule. It is
+ * called with the captures of each complete match, and the search goes on
+ * with the next match while it gives `false`, so `_k·__v` matches `3·b·c`
+ * with `3`, `b` or `c` for `_k`, the one that the test accepts. It is called
+ * once for each set of captures. The matcher of a symbol, a number or a call
+ * calls it; the other classes of expressions (a string, a dictionary) have
+ * one match at most and do not (`firstAccepted()`). It is not combined with
+ * `recursive` or `matchMissingTerms`.
  */
 export type InternalMatchOptions = PatternMatchOptions & {
   calculus?: boolean;
+  accept?: (captures: BoxedSubstitution) => boolean;
 };
 
 /**
@@ -51,11 +61,115 @@ export type InternalMatchOptions = PatternMatchOptions & {
  * at least one negative term; outside a difference, every term of the
  * numerator must be negative (`hasNegativeCoefficient()`). It applies to the
  * term only, not to its operands.
+ *
+ * `accept`: see `InternalMatchOptions`. A function of the matcher that gets
+ * it returns only a substitution that it accepts, and tries its other matches
+ * before it gives `null`. For an operand of a call, it holds the rest of the
+ * search: the match of the other operands (`matchThen()`).
+ *
+ * `search`: the state of a search with `accept`, shared by all its steps.
+ * `opposites` holds the opposite of each term that a `Negate` pattern was
+ * tried on, so that a capture of it is one node (`acceptOnce()`).
  */
 type MatchOptions = InternalMatchOptions & {
   acceptVariants?: boolean;
   signedTerm?: boolean;
+  search?: { steps: number; opposites: Map<Expression, Expression> };
 };
+
+/**
+ * The number of matches, of the whole pattern or of an operand, that a search
+ * with `accept` tries before it gives up. The number of matches of
+ * a sum or a product grows as the factorial of the number of its operands. A
+ * subject that reaches the limit does not match.
+ */
+const MAX_ACCEPT_STEPS = 10_000;
+
+/** Thrown by a search with `accept` that reaches `MAX_ACCEPT_STEPS`, and
+ * caught by `match()`. */
+class SearchLimitError extends Error {}
+
+/** `sub`, the captures of a complete match, or `null` when `options.accept`
+ * refuses them. */
+function accepted(
+  sub: BoxedSubstitution,
+  options: MatchOptions
+): BoxedSubstitution | null {
+  if (options.accept === undefined) return sub;
+  if (options.search && ++options.search.steps > MAX_ACCEPT_STEPS)
+    throw new SearchLimitError();
+  return options.accept(sub) ? sub : null;
+}
+
+/**
+ * Match the operand `expr` with `pattern`, then the rest of the pattern with
+ * `next`, which gets the captures of the operand and returns the captures of
+ * the complete match, or `null`.
+ *
+ * With `accept`, the other matches of the operand are tried when `next` gives
+ * `null`. Without it, only the first match of the operand is.
+ */
+function matchThen(
+  expr: Expression,
+  pattern: Expression,
+  substitution: BoxedSubstitution,
+  options: MatchOptions,
+  next: (captures: BoxedSubstitution) => BoxedSubstitution | null
+): BoxedSubstitution | null {
+  if (options.accept === undefined) {
+    const captures = matchOnce(expr, pattern, substitution, options);
+    return captures === null ? null : next(captures);
+  }
+  let result: BoxedSubstitution | null = null;
+  matchOnce(expr, pattern, substitution, {
+    ...options,
+    accept: (captures) => {
+      result = next(captures);
+      return result !== null;
+    },
+  });
+  return result;
+}
+
+/**
+ * The test `accept`, called once for each set of captures. The search can
+ * reach one set of captures several times: two orders of the operands of a
+ * pattern can give the same captures. A capture that the matcher makes again
+ * each time it reads the subject in another form (the numerator of `3/2` read
+ * as a quotient) counts as a new one.
+ */
+function acceptOnce(
+  accept: (captures: BoxedSubstitution) => boolean
+): (captures: BoxedSubstitution) => boolean {
+  const ids = new Map<Expression, number>();
+  // A capture is a part of the subject, or a call that the matcher made to
+  // hold several of its operands (none, for an empty `Sequence`). The parts of
+  // the subject are compared by identity.
+  const keyOf = (expr: Expression): string => {
+    if (
+      isFunction(expr) &&
+      (!isBoundNode(expr) || (expr.operator === 'Sequence' && expr.nops === 0))
+    )
+      return `${expr.operator}(${expr.ops.map(keyOf).join()})`;
+    let id = ids.get(expr);
+    if (id === undefined) {
+      id = ids.size;
+      ids.set(expr, id);
+    }
+    return String(id);
+  };
+  const refused = new Set<string>();
+  return (captures) => {
+    const key = Object.keys(captures)
+      .sort()
+      .map((name) => `${name}=${keyOf(captures[name])}`)
+      .join(';');
+    if (refused.has(key)) return false;
+    if (accept(captures)) return true;
+    refused.add(key);
+    return false;
+  };
+}
 
 /** True when `expr` is a call of `Negate` or holds one at any depth. */
 function holdsNegate(expr: Expression): boolean {
@@ -335,8 +449,10 @@ function matchOnce(
   //
   // Match a wildcard
   //
-  if (isWildcard(pattern))
-    return captureWildcard(wildcardName(pattern)!, expr, substitution);
+  if (isWildcard(pattern)) {
+    const sub = captureWildcard(wildcardName(pattern)!, expr, substitution);
+    return sub === null ? null : accepted(sub, options);
+  }
 
   //
   // Match an object
@@ -349,7 +465,7 @@ function matchOnce(
   //
   // A mutable array, the same.
   if (isObjectOrArray(pattern) || isObjectOrArray(expr))
-    return expr === pattern ? substitution : null;
+    return expr === pattern ? accepted(substitution, options) : null;
 
   // Reset accept variant (we don't want to call it recursively for the same
   // expression, but we do want to call it for the arguments)
@@ -362,7 +478,8 @@ function matchOnce(
   //
   if (isNumber(pattern)) {
     if (!isNumber(expr)) return null;
-    if (numberPatternMatches(pattern, expr)) return substitution;
+    if (numberPatternMatches(pattern, expr))
+      return accepted(substitution, options);
 
     // Attempt to match the expression to a variant of the pattern
     // (e.g. `5` to `5+_`).
@@ -376,7 +493,9 @@ function matchOnce(
   //
   if (isString(pattern)) {
     const str = pattern.string;
-    return isString(expr) && expr.string === str ? substitution : null;
+    return isString(expr) && expr.string === str
+      ? accepted(substitution, options)
+      : null;
   }
 
   //
@@ -384,7 +503,8 @@ function matchOnce(
   //
   if (isSymbol(pattern)) {
     const symbol = pattern.symbol;
-    if (isSymbol(expr) && symbol === expr.symbol) return substitution;
+    if (isSymbol(expr) && symbol === expr.symbol)
+      return accepted(substitution, options);
     // A raw pattern keeps `NaN` or `PositiveInfinity` as a symbol, but the
     // subject is the number literal the symbol boxes to.
     if (
@@ -392,7 +512,7 @@ function matchOnce(
       NUMBER_LITERAL_SYMBOLS.has(symbol) &&
       numberPatternMatches(expr.engine.box(symbol), expr)
     )
-      return substitution;
+      return accepted(substitution, options);
     // Match the symbol to a variant of the pattern
     // (e.g. `x` to `0+x`).
     if (!acceptVariants) return null;
@@ -418,13 +538,12 @@ function matchOnce(
     if (
       operator === 'Negate' &&
       hasNegativeCoefficient(expr, options, signedTerm)
-    )
-      result = matchOnce(
-        oppositeTerm(expr),
-        pattern.op1,
-        substitution,
-        options
-      );
+    ) {
+      const opposite =
+        options.search?.opposites.get(expr) ?? oppositeTerm(expr);
+      options.search?.opposites.set(expr, opposite);
+      result = matchOnce(opposite, pattern.op1, substitution, options);
+    }
 
     // Special case: Match a BoxedNumber rational against a Divide pattern
     // This allows patterns like ['Divide', '_num', '_den'] to match rationals like 3/2
@@ -1071,7 +1190,6 @@ function matchPermutation(
     if (result !== null) return result;
     // Fall through to permutation only if anchor-based matching fails
   }
-
   // Fall back to permutation-based matching
   // Filter out invalid permutations with consecutive multi-element wildcards:
   // - Sequence followed by Sequence or OptionalSequence
@@ -1117,6 +1235,15 @@ function matchPermutation(
 const MAX_COMBINATIONS = 1000;
 
 /**
+ * The number of captures that `matchCommutativeWithAnchors()` tries for a
+ * pattern of wildcards only, before it gives up. The number of ways to give
+ * the operands to the wildcards grows as a factorial, and a wildcard that
+ * occurs twice can refuse them all: `_p·_q·…·_p` for a product of twelve
+ * different symbols.
+ */
+const MAX_WILDCARD_CAPTURES = 100_000;
+
+/**
  * Calculate anchor specificity for ordering.
  * Higher specificity = more constrained = should match first.
  * - Number literals: highest specificity (exact match)
@@ -1146,7 +1273,7 @@ function matchCommutativeWithAnchors(
   expr: Expression,
   pattern: Expression,
   substitution: BoxedSubstitution,
-  options: PatternMatchOptions
+  options: MatchOptions
 ): BoxedSubstitution | null {
   const ce = expr.engine;
   if (!isFunction(expr) || !isFunction(pattern)) return null;
@@ -1195,6 +1322,10 @@ function matchCommutativeWithAnchors(
     (a, b) => anchorSpecificity(b) - anchorSpecificity(a)
   );
 
+  // The captures tried so far, and their limit
+  let captureCount = 0;
+  const maxCaptures = anchors.length === 0 ? MAX_WILDCARD_CAPTURES : Infinity;
+
   // Try to match anchors against expression elements using backtracking
   return tryMatchAnchors(0, exprOps, substitution);
 
@@ -1220,18 +1351,19 @@ function matchCommutativeWithAnchors(
 
     // Find all positions where this anchor matches
     for (let i = 0; i < remainingOps.length; i++) {
-      const matchResult = matchOnce(remainingOps[i], anchor, sub, options);
-      if (matchResult !== null) {
-        // Remove this element and try matching remaining anchors
-        const newRemaining = [...remainingOps];
-        newRemaining.splice(i, 1);
-        const finalResult = tryMatchAnchors(
-          anchorIndex + 1,
-          newRemaining,
-          matchResult
-        );
-        if (finalResult !== null) return finalResult;
-      }
+      // Remove this element and try matching remaining anchors
+      const finalResult = matchThen(
+        remainingOps[i],
+        anchor,
+        sub,
+        options,
+        (captures) => {
+          const newRemaining = [...remainingOps];
+          newRemaining.splice(i, 1);
+          return tryMatchAnchors(anchorIndex + 1, newRemaining, captures);
+        }
+      );
+      if (finalResult !== null) return finalResult;
     }
 
     return null; // No position worked for this anchor
@@ -1267,7 +1399,7 @@ function matchCommutativeWithAnchors(
   ): BoxedSubstitution | null {
     if (wildcards.length === 0) {
       // All wildcards assigned - remaining must be empty
-      return remaining.length === 0 ? sub : null;
+      return remaining.length === 0 ? accepted(sub, options) : null;
     }
 
     const [wc, ...restWildcards] = wildcards;
@@ -1277,6 +1409,7 @@ function matchCommutativeWithAnchors(
     if (wcType === 'Wildcard') {
       // Universal wildcard - try each remaining element
       for (let i = 0; i < remaining.length; i++) {
+        if (++captureCount > maxCaptures) return null;
         const newSub = captureWildcard(wcName, remaining[i], sub);
         if (newSub !== null) {
           const newRemaining = [...remaining];
@@ -1292,16 +1425,22 @@ function matchCommutativeWithAnchors(
       return null;
     }
 
+    // The last wildcard takes all the elements that are left: with fewer, the
+    // match is not complete.
+    const isLast = restWildcards.length === 0;
+
     if (wcType === 'Sequence') {
       // Sequence wildcard needs at least 1 element
       // Try capturing different numbers of elements (greedy: start with all)
-      const minCapture = 1;
       const maxCapture = remaining.length - countMinNeeded(restWildcards);
+      const minCapture = isLast ? Math.max(1, maxCapture) : 1;
 
       for (let count = maxCapture; count >= minCapture; count--) {
         // Try capturing 'count' elements from any positions
+        if (captureCount > maxCaptures) return null;
         const combinations = getCombinations(remaining.length, count);
         for (const indices of combinations) {
+          if (++captureCount > maxCaptures) return null;
           const captured = indices.map((i) => remaining[i]);
           const capturedExpr = wrapCaptured(captured);
           const newSub = captureWildcard(wcName, capturedExpr, sub);
@@ -1324,7 +1463,9 @@ function matchCommutativeWithAnchors(
     // OptionalSequence - can capture 0 or more elements
     const maxCapture = remaining.length - countMinNeeded(restWildcards);
 
-    for (let count = maxCapture; count >= 0; count--) {
+    const minCapture = isLast ? maxCapture : 0;
+
+    for (let count = maxCapture; count >= minCapture; count--) {
       if (count === 0) {
         // Capture identity element: an empty `Sequence` for an operator
         // other than `Add` and `Multiply`, which a substitution splices out
@@ -1341,8 +1482,10 @@ function matchCommutativeWithAnchors(
           if (result !== null) return result;
         }
       } else {
+        if (captureCount > maxCaptures) return null;
         const combinations = getCombinations(remaining.length, count);
         for (const indices of combinations) {
+          if (++captureCount > maxCaptures) return null;
           const captured = indices.map((i) => remaining[i]);
           const capturedExpr = wrapCaptured(captured);
           const newSub = captureWildcard(wcName, capturedExpr, sub);
@@ -1446,9 +1589,42 @@ function matchCommutative(
   // combination cap), so a pattern it declines could still match in the
   // written order. The match in the written order is one of the
   // permutations: the bound must not lose it.
-  const result =
+  //
+  // The permutations take the operands of the subject in their order, so a
+  // wildcard of `_k·__v` takes the first factor of `a·b·c` or the last one.
+  // The last search tries each operand. For a pattern with an operand that is
+  // not a wildcard, `matchPermutation()` made it.
+  const onlyWildcards = pattern.ops.every((op) => wildcardType(op) !== null);
+  const inAnyOrder = (options: MatchOptions) =>
     matchPermutation(expr, pattern, substitution, options) ??
-    matchArguments(expr, pattern.ops, substitution, options);
+    matchArguments(expr, pattern.ops, substitution, options) ??
+    (onlyWildcards
+      ? matchCommutativeWithAnchors(expr, pattern, substitution, options)
+      : null);
+
+  // With `accept`, a match in any order is not given to the test when the
+  // product keeps the order of its matrix operands: the search in any order
+  // stops at its first match, and the ordered search below replaces it.
+  const accept = options.accept;
+  if (accept !== undefined && expr.operator === 'Multiply') {
+    let ordered: ReadonlyArray<boolean> | undefined;
+    let known = false;
+    const result = inAnyOrder({
+      ...options,
+      accept: (captures) => {
+        if (!known) ordered = orderedProductOperands(expr.ops);
+        known = true;
+        return ordered !== undefined || accept(captures);
+      },
+    });
+    if (ordered === undefined) return result;
+    return (
+      matchArguments(expr, pattern.ops, substitution, options) ??
+      matchOrderedProduct(expr.ops, ordered, pattern.ops, substitution, options)
+    );
+  }
+
+  const result = inAnyOrder(options);
 
   // The search above takes the operands in any order, so its match is not
   // one for a product of matrices. The test for such a product reads the
@@ -1533,7 +1709,8 @@ function matchOrderedProduct(
   ): BoxedSubstitution | null => {
     const rest = scalars.filter((_, i) => !taken[i]);
     const sequences = patterns.flatMap((_, i) => (runs[i] ? [i] : []));
-    if (sequences.length === 0) return rest.length > 0 ? null : sub;
+    if (sequences.length === 0)
+      return rest.length > 0 ? null : accepted(sub, options);
     // `shares[n]` holds the scalars that go to the wildcard `sequences[n]`.
     const shares: Expression[][] = sequences.map(() => []);
 
@@ -1551,7 +1728,7 @@ function matchOrderedProduct(
           result
         );
       }
-      return result;
+      return result === null ? null : accepted(result, options);
     };
 
     // Give the scalars from `rest[k]` to the wildcards.
@@ -1595,17 +1772,24 @@ function matchOrderedProduct(
 
     for (let k = 0; k < scalars.length; k++) {
       if (taken[k]) continue;
-      const captures = matchOnce(scalars[k], pattern, sub, options);
-      if (captures === null) continue;
-      taken[k] = true;
-      const result = search(i + 1, j, captures);
-      taken[k] = false;
+      const result = matchThen(
+        scalars[k],
+        pattern,
+        sub,
+        options,
+        (captures) => {
+          taken[k] = true;
+          const rest = search(i + 1, j, captures);
+          taken[k] = false;
+          return rest;
+        }
+      );
       if (result !== null) return result;
     }
-    if (j < tensors.length) {
-      const captures = matchOnce(tensors[j], pattern, sub, options);
-      if (captures !== null) return search(i + 1, j + 1, captures);
-    }
+    if (j < tensors.length)
+      return matchThen(tensors[j], pattern, sub, options, (captures) =>
+        search(i + 1, j + 1, captures)
+      );
     return null;
   };
 
@@ -1641,14 +1825,19 @@ function matchArguments(
   expr: Expression,
   patterns: ReadonlyArray<Expression>,
   substitution: BoxedSubstitution,
-  options: PatternMatchOptions
+  options: MatchOptions
 ): BoxedSubstitution | null {
   if (patterns.length === 0) {
-    if (isFunction(expr) && expr.ops.length === 0) return substitution;
+    if (isFunction(expr) && expr.ops.length === 0)
+      return accepted(substitution, options);
     return null;
   }
 
   const ce = patterns[0].engine;
+
+  // The options of a test of one operand alone, before the rest of the
+  // pattern is matched.
+  const operandOptions: MatchOptions = { ...options, accept: undefined };
 
   // We're going to consume the ops array, so make a copy
   if (!isFunction(expr)) return null;
@@ -1731,7 +1920,8 @@ function matchArguments(
             let found = false;
             while (!found && j < ops.length) {
               found =
-                matchOnce(ops[j], nextAppPattern, result, options) !== null;
+                matchOnce(ops[j], nextAppPattern, result, operandOptions) !==
+                null;
               if (!found) j += 1;
             }
 
@@ -1772,7 +1962,33 @@ function matchArguments(
               // for pattern matching checks even after matchRemaining returns null
               const savedSubstitution = result!;
 
-              while (j <= ops.length) {
+              // When no sequence wildcard follows, the patterns that are left
+              // take one operand each: this sequence takes all the others.
+              const rest = patterns.slice(nextAppPatternIndex);
+              let last = ops.length;
+              if (!rest.some((x) => wildcardName(x)?.startsWith('__'))) {
+                last = ops.length - rest.length;
+                j = Math.max(j, last);
+              }
+
+              result = null;
+              while (j <= last) {
+                // Skip an operand that the next pattern does not match,
+                // before the operands are copied and captured.
+                if (
+                  j < ops.length &&
+                  matchOnce(
+                    ops[j],
+                    nextAppPattern,
+                    savedSubstitution,
+                    operandOptions
+                  ) === null
+                ) {
+                  result = null;
+                  j++;
+                  continue;
+                }
+
                 // Snapshot the FULL remaining ops: the recursive `matchRemaining`
                 // below consumes from this same shared array (`captureOps`
                 // splices it, single wildcards shift it), so a failed attempt
@@ -1795,12 +2011,7 @@ function matchArguments(
                 );
 
                 result =
-                  capture === null
-                    ? null
-                    : matchRemaining(
-                        patterns.slice(nextAppPatternIndex),
-                        capture
-                      );
+                  capture === null ? null : matchRemaining(rest, capture);
 
                 // A complete overall match with this sequence capturing 'j' operands.
                 if (result) break;
@@ -1811,20 +2022,6 @@ function matchArguments(
                 ops.push(...savedOps);
 
                 j++;
-                if (j >= ops.length) break;
-
-                // If the next pattern matches yet another/subsequent operand, move to the next
-                // iteration and try to match remaining patterns.
-                // Use savedSubstitution since result may be null from the failed matchRemaining
-                if (
-                  !matchOnce(
-                    ops[j - 1],
-                    nextAppPattern,
-                    savedSubstitution,
-                    options
-                  )
-                )
-                  break;
               }
 
               // If successful, have matched til' the end: else, the result will be 'null'
@@ -1847,6 +2044,14 @@ function matchArguments(
       } else {
         const arg = ops.shift();
         if (!arg) return null;
+        if (options.accept !== undefined) {
+          const rest = [...ops];
+          return matchThen(arg, pat, result, options, (captures) => {
+            ops.length = 0;
+            ops.push(...rest);
+            return matchRemaining(patterns.slice(i + 1), captures);
+          });
+        }
         result = matchOnce(arg, pat, result, options);
       }
 
@@ -1857,7 +2062,7 @@ function matchArguments(
     // not a match
     if (ops.length > 0) return null;
 
-    return result;
+    return accepted(result, options);
 
     /*
      * Local f.
@@ -1962,6 +2167,28 @@ function matchWithMissingTerms(
   }
 
   return null;
+}
+
+/**
+ * The first match of `search` that `accept` accepts, or `null`.
+ *
+ * `search` gives its argument to the matcher (`InternalMatchOptions.accept`),
+ * which asks it for each match. A match that the matcher did not ask it for
+ * (the class of the subject has one match at most) is tested here.
+ */
+export function firstAccepted(
+  accept: (captures: BoxedSubstitution) => boolean,
+  search: (
+    accept: (captures: BoxedSubstitution) => boolean
+  ) => BoxedSubstitution | null
+): BoxedSubstitution | null {
+  let tested: BoxedSubstitution | undefined;
+  const captures = search((x) => {
+    tested = x;
+    return accept(x);
+  });
+  if (captures === null || captures === tested) return captures;
+  return accept(captures) ? captures : null;
 }
 
 /** Try to match a pattern operand against the identity value (0 for Add, 1
@@ -2151,6 +2378,10 @@ export function match(
     matchMissingTerms: options?.matchMissingTerms ?? autoWildcard,
     calculus: options?.calculus,
   };
+  if (options?.accept !== undefined) {
+    opts.accept = acceptOnce(options.accept);
+    opts.search = { steps: 0, opposites: new Map() };
+  }
 
   // For string patterns, accept unprefixed keys in substitution
   // (e.g., { x: ce.expr('x') } becomes { _x: ce.expr('x') })
@@ -2173,12 +2404,18 @@ export function match(
   // Use 'structural' form, because we want to be able to
   // match the numerator/denominator of a fraction, for example.
 
-  const result = matchOnce(
-    subject.structural,
-    boxedPattern.structural,
-    substitution,
-    opts
-  );
+  let result: BoxedSubstitution | null;
+  try {
+    result = matchOnce(
+      subject.structural,
+      boxedPattern.structural,
+      substitution,
+      opts
+    );
+  } catch (e) {
+    if (!(e instanceof SearchLimitError)) throw e;
+    result = null;
+  }
 
   if (!result) return null;
 

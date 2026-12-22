@@ -1,6 +1,7 @@
 import { engine as ce } from '../../utils';
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 //
 // Tests for the trigonometric rewrite verbs: TrigExpand, TrigToExp, TrigReduce.
@@ -258,6 +259,157 @@ describe('TrigReduce', () => {
       const reduced = ce.function('TrigReduce', [expanded]).evaluate();
       assertNumericallyEqual(ce.parse(latex), reduced, ['x'], { complex: true });
     }
+  });
+});
+
+describe('TrigReduce: quotients (CE-3814)', () => {
+  test('the witness programs', () => {
+    const run = (source: string) =>
+      executeEpsil(new ComputeEngine(), source).value!;
+    expect(run('trigReduce(tan(x))').json).toEqual(['Tan', 'x']);
+    expect(run('trigReduce(tan(x) * cos(x) - sin(x))').json).toBe(0);
+  });
+
+  // [input, result, variables]
+  const QUOTIENTS: [string, string, string[]][] = [
+    ['\\sec x', 'sec(x)', ['x']],
+    ['\\frac{\\sin x}{\\cos x}', 'tan(x)', ['x']],
+    ['\\frac{1}{\\sin^2 x}', 'csc(x)^2', ['x']],
+    ['\\tan^2 x', 'sec(x)^2 - 1', ['x']],
+    ['\\sec^2 x-\\tan^2 x', '1', ['x']],
+    ['\\cot^2 x-\\csc^2 x', '-1', ['x']],
+    ['\\tan(x)\\sin(x)', '-cos(x) + sec(x)', ['x']],
+    ['\\sec x\\csc x', 'tan(x) + cot(x)', ['x']],
+    ['(1+\\tan x)^2\\cos^2 x', 'sin(2x) + 1', ['x']],
+    // The sine is odd
+    ['\\tan(1-x)\\cos(x-1)', '-sin(x - 1)', ['x']],
+    // A multiple of the angle that has the pole
+    ['\\frac{\\sin 2x}{\\cos x}', '2sin(x)', ['x']],
+    ['\\frac{\\sin(2x-2)}{\\cos(x-1)}', '2sin(x - 1)', ['x']],
+    ['\\frac{\\cos 2x}{\\cos x}', '2cos(x) - sec(x)', ['x']],
+    // Each multiple goes to the nearest pole that it cancels
+    [
+      '\\frac{\\cos(6x)}{\\cos(2x)\\cos(3x)}',
+      '-sec(3x) + 2cos(4x) * sec(3x)',
+      ['x'],
+    ],
+    [
+      '\\frac{\\sin(2x)\\sin(6x)}{\\cos(x)\\cos(3x)}',
+      '-2cos(4x) + 2cos(2x)',
+      ['x'],
+    ],
+    // The pole cancels only after a product-to-sum step
+    ['2\\sin(x)\\cos(2x)\\sec(3x)', 'tan(3x) - sin(x) * sec(3x)', ['x']],
+    // Hyperbolic: cosh^2 - sinh^2 = 1
+    ['\\tanh x', 'tanh(x)', ['x']],
+    ['\\coth x\\sinh x-\\cosh x', '0', ['x']],
+    ['\\tanh^2 x+\\operatorname{sech}^2 x', '1', ['x']],
+    ['\\coth^2 x-\\operatorname{csch}^2 x', '1', ['x']],
+    // Independent angles
+    ['\\tan(x)\\cos(y)^2', '1/2 * tan(x) + 1/2 * cos(2y) * tan(x)', ['x', 'y']],
+    // Above the limit on the exponents
+    ['\\tan(x)^{30}', 'tan(x)^(30)', []],
+  ];
+  test.each(QUOTIENTS)('%s', (latex, expected, vars) => {
+    const r = apply('TrigReduce', latex);
+    expect(r.toString()).toBe(expected);
+    if (vars.length > 0) assertNumericallyEqual(ce.parse(latex), r, vars);
+    expect(ce.function('TrigReduce', [r]).evaluate().isSame(r)).toBe(true);
+  });
+
+  // No exponential is left in a coefficient, a denominator or an operand.
+  test.each([
+    ['\\frac{\\sin^2 x}{x}', '1 / (2x) - cos(2x) / (2x)'],
+    [
+      '\\frac{\\sin^2 x}{1+\\cos x}',
+      '1 / (2(cos(x) + 1)) - cos(2x) / (2(cos(x) + 1))',
+    ],
+    ['\\ln(\\sin^2 x)', 'ln(-1/2 * cos(2x) + 1/2)'],
+    ['\\sin(x)^n', 'sin(x)^n'],
+    ['\\sum_{k=1}^{3}\\sin^2(kx)', 'sum_(k=1)^(3)(-1/2 * cos(2k * x) + 1/2)'],
+  ])('%s', (latex, expected) => {
+    expect(apply('TrigReduce', latex).toString()).toBe(expected);
+  });
+
+  test('a random factor is not copied', () => {
+    const reduce = (e: any) => ce.box(['TrigReduce', e]).evaluate();
+    const draws = (e: Expression) =>
+      (JSON.stringify(e.json).match(/Random/g) ?? []).length;
+    const square = reduce(['Multiply', ['Random'], ['Power', ['Sin', 'x'], 2]]);
+    expect(square.toString()).toBe('1/2 * (1 - cos(2x)) * Random()');
+    expect(
+      draws(reduce(['Divide', ['Power', ['Sin', 'x'], 2], ['Random']]))
+    ).toBe(1);
+    const sum = [
+      'Add',
+      ['Multiply', ['Random'], ['Exp', 'x']],
+      ['Multiply', ['Random'], ['Exp', ['Negate', 'x']]],
+    ];
+    expect(draws(reduce(sum))).toBe(2);
+    expect(draws(reduce(['Multiply', ['Random'], ['Sinh', 'x']]))).toBe(1);
+  });
+
+  // An angle that is not one number, the same at each evaluation, or that is
+  // at a pole: the pole does not cancel.
+  const L = ['List', 'x', 'y'];
+  const RIGHT_ANGLE = ['Divide', 'Pi', 2];
+  test.each<[string, any, string]>([
+    ['list', ['Multiply', ['Sec', L], ['Cos', 'x']], 'cos(x) * sec([x,y])'],
+    [
+      'list that is repeated',
+      ['Multiply', ['Sec', L], ['Cos', L]],
+      'sec([x,y]) * cos([x,y])',
+    ],
+    ['product of lists', ['Multiply', ['Sin', L], ['Cos', L]], '1/2 * sin([2x,2y])'],
+    [
+      'random draws',
+      ['Multiply', ['Sec', ['Random']], ['Cos', ['Random']]],
+      'cos(Random()) * sec(Random())',
+    ],
+    [
+      'constant pole',
+      ['Multiply', ['Tan', RIGHT_ANGLE], ['Cos', RIGHT_ANGLE]],
+      'cos(1/2 * pi) * tan(1/2 * pi)',
+    ],
+    [
+      'decimal multiples',
+      ['Multiply', ['Cos', ['Multiply', 1.5, 'x']], ['Sec', ['Multiply', 0.5, 'x']]],
+      '2cos(x) - 1',
+    ],
+    ['name of an object member', ['Multiply', ['toString', 'x'], ['Tan', 'x']], 'tan(x) * toString(x)'],
+  ])('%s', (_label, json, expected) => {
+    const r = ce.function('TrigReduce', [ce.box(json)]).evaluate();
+    expect(r.toString()).toBe(expected);
+  });
+
+  test('a power of a product of matrices is not distributed', () => {
+    const ce = new ComputeEngine();
+    ce.declare('A', 'matrix');
+    ce.declare('B', 'matrix');
+    const square = ['Power', ['Multiply', 'A', 'B'], 2] as any;
+    const reduce = (e: any) => ce.box(['TrigReduce', e]).evaluate();
+    expect(
+      reduce(['Multiply', ['Tan', 'x'], square]).isSame(
+        ce.box(['Multiply', ['Tan', 'x'], square])
+      )
+    ).toBe(true);
+    // A decimal exponent is the element-wise power
+    const elementwise = ['Power', 'A', { num: '2.0' }] as any;
+    expect(
+      reduce(['Multiply', ['Tan', 'x'], elementwise]).isSame(
+        ce.box(['Multiply', ['Tan', 'x'], elementwise])
+      )
+    ).toBe(true);
+    // A division by a matrix is element-wise
+    const quotient = ['Divide', ['Power', ['Sin', 'x'], 2], 'A'] as any;
+    expect(reduce(quotient).isSame(ce.box(quotient))).toBe(true);
+  });
+
+  test('a power above the limit has a bounded number of terms', () => {
+    const e = ce.parse('\\frac{\\sin(x)^{32}}{\\cos x}');
+    const r = ce.function('TrigReduce', [e]).evaluate();
+    expect(r.nops).toBeLessThan(40);
+    assertNumericallyEqual(e, r, ['x']);
   });
 });
 

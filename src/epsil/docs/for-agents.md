@@ -436,7 +436,9 @@ search by concept with `epsil doc <keywords>`.
 
 Caution: `head` and `tail` exist but are **structural** operators
 (`head([1,2,3])` is the *operator name* `"List"`, not the first element) —
-for elements use `first`/`rest`.
+for elements use `first`/`rest`. They read the argument as written:
+`head(eqs[1])` is `At`. To inspect a value, store it first:
+`let eq = eqs[1]`, then `head(eq)`.
 
 ```epsil
 sort([3, 1, 4, 1, 5], (a, b) => a > b)

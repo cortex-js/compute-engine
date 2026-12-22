@@ -30,7 +30,7 @@ describe('Space-separated quantity literals', () => {
     ['[(165 min) / (1 h), (90 min) / (1 h), (3 h) / (30 min)]', '[11/4,3/2,6]'],
     [
       'let t = 2 h + 5 min\n[t, unitConvert(t, min), unitConvert(185 min, h)]',
-      '[25/12 h,125 min,37/12 h]',
+      '[quantity(25/12, h),125 min,quantity(37/12, h)]',
     ],
     ['unitConvert(2 h + 5 min, min) == 125 min', 'true'],
     // CE-3920: the conversion of an exact angle
@@ -108,6 +108,68 @@ describe('Space-separated quantity literals', () => {
   ])('%s evaluates and survives serialization', (source, expected) => {
     expect(evaluate(source)).toBe(expected);
     expect(evaluate(serializeEpsil(parseEpsil(source)[0]))).toBe(expected);
+  });
+
+  // `205/9 degC` is 205 divided by `9 degC`
+  test.each([
+    [
+      '[20 degC + 5 deltaF, 205/9 degC, quantity(205/9, degC)]',
+      '[quantity(205/9, degC),quantity(4100/5643, K^-1),quantity(205/9, degC)]',
+    ],
+    ['quantity(-1/2, m)', 'quantity(-1/2, m)'],
+    ['quantity(sqrt(2)/2, m/s^2)', 'quantity(sqrt(2)/2, m/s^2)'],
+    ['quantity(1 + 10^(-16), m)', 'quantity(10000000000000001/1e+16, m)'],
+    ['x + quantity(3/2, m)', 'x + quantity(3/2, m)'],
+    ['quantity(3/2, m)^x', 'quantity(3/2, m)^x'],
+    ['-2.5 m', '-2.5 m'],
+  ])('CE-3714: the printed value of %s reads as that value', (source, text) => {
+    expect(evaluate(source)).toBe(text);
+    const value = (s: string) =>
+      executeEpsil(new ComputeEngine(), s).value.json;
+    expect(value(text)).toEqual(value(source));
+  });
+
+  // The name of a unit is not a use of a variable that a later statement
+  // declares.
+  test.each([
+    ['let a = 2 m\nlet m = 3\na', '2 m'],
+    ['let a = 2 m\nlet m = 3\nm = 5\na * m', '10 m'],
+    ['let a = 2 m/s^2\nlet m = 3\nlet s = 4\n(a, m, s)', '(2 m/s^2, 3, 4)'],
+    ['let a = 14 psi\nlet psi = 0.5\n(a, psi)', '(14 psi, 0.5)'],
+    ['do { let a = 2 m; let m = 3; (a, m) }', '(2 m, 3)'],
+    ['function f(x) { let a = 2 m; let m = x; (a, m) }\nf(4)', '(2 m, 4)'],
+    ['let a = match 2 { x => x * 1 m }\nlet m = 3\n(a, m)', '(2 m, 3)'],
+    ['let a = quantity(2, m)\nlet m = 3\n(a, m)', '(2 m, 3)'],
+    ['let a = unitConvert(200 cm, m)\nlet m = 3\n(a, m)', '(2 m, 3)'],
+    ['let a = 200 cm |> "m"\nlet m = 3\n(a, m)', '(2 m, 3)'],
+    ['let a = isCompatibleUnit(m, s)\nlet m = 3\n(a, m)', '(false, 3)'],
+    ['let a = unitDimension(m)[1]\nlet m = 3\n(a, m)', '(1, 3)'],
+  ])(
+    'CE-3698: a unit before a variable of its name: %s',
+    (source, expected) => {
+      expect(evaluate(source)).toBe(expected);
+      expect(checkEpsil(new ComputeEngine(), source).diagnostics).toEqual([]);
+    }
+  );
+
+  test.each([
+    ['the magnitude', 'let a = quantity(m, s)\nlet m = 3', 'm'],
+    ['a multiplier', 'let a = 2m\nlet m = 3', 'm'],
+    ['a computed unit', 'let a = quantity(2, Evaluate(u))\nlet u = "m"', 'u'],
+    ['a name after a pipe', 'let a = 200 cm |> m\nlet m = 3', 'm'],
+    [
+      'an argument of a function of the program',
+      'function quantity(a, b) { a * b }\nlet a = quantity(2, m)\nlet m = 3',
+      'm',
+    ],
+  ])('CE-3698: %s is a use before the declaration', (_, source, name) => {
+    const { diagnostics } = checkEpsil(new ComputeEngine(), source);
+    expect(diagnostics.map((d) => d.message[3])).toEqual([
+      'read-before-declaration',
+    ]);
+    expect(source.slice(...(diagnostics[0].range as [number, number]))).toBe(
+      name
+    );
   });
 
   test('the unit has its own span and no symbol reference', () => {

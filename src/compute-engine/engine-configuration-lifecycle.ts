@@ -432,6 +432,7 @@ export class EngineConfigurationLifecycle {
   private _worldVersion = 0;
   private _callableVersion = 0;
   private _definitionVersion = 0;
+  private _boxingVersion = 0;
   private _evaluationVersion = 0;
   private _persistentEvaluationVersion = 0;
   private _ephemeralWriteDepth = 0;
@@ -557,6 +558,18 @@ export class EngineConfigurationLifecycle {
    * can only make a cached result wider than it could be, never wrong. */
   get definitionVersion(): number {
     return this._definitionVersion;
+  }
+
+  /** Advanced when an expression that was boxed can box differently now, a
+   * new declaration apart (`scopeChainDeclarationCount`). It advances with
+   * {@link definitionVersion}, except for the write of a value that no type
+   * computation reads (a `value-write` without `typeRead`: a local that may
+   * hold a function, written in an activation), which a boxing in the static
+   * scope does not see. It advances also for a `typeRead` write of a value
+   * that is not a function. Keys the closures of the cases of a `Match`
+   * (`match-dispatch.ts`). */
+  get boxingVersion(): number {
+    return this._boxingVersion;
   }
 
   get ephemeralWriteDepth(): number {
@@ -781,8 +794,11 @@ export class EngineConfigurationLifecycle {
             : e.kind === 'inference' && e.valueType === true && !e.widening
               ? false
               : callableAxisSelects(e)))
-    )
+    ) {
       this._definitionVersion += 1;
+      if (e.kind !== 'value-write') this._boxingVersion += 1;
+    }
+    if (e.kind === 'value-write' && e.typeRead) this._boxingVersion += 1;
     if (CACHE_STATS) {
       if (m.any) recordBump('generation');
       if (m.semantic) recordBump('mutationGeneration');

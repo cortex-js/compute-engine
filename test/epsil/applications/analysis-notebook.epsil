@@ -81,11 +81,8 @@ function closedAt(closed, bounds: list) {
   map(b => replaceAll(evaluate(closed), Rule(n, b)), bounds)
 }
 
-// A line of the notebook: the kind of the formula, as written, and its value.
-// workaround (CE-3872): the natural line is `"{Latex(formula)} = {formula}"`,
-// the formula as written next to its value, but `Latex(formula)` serializes
-// the value (`\frac{256}{175}`), not the held formula. Only `head` sees it.
-hold function entry(formula) { "{head(formula)}: {formula}" }
+// A line of the notebook: the formula as written, and its value.
+hold function entry(formula) { "{Latex(formula)} = {formula}" }
 
 // ---------------------------------------------------------------------------
 // 1. Finite sums in closed form
@@ -189,12 +186,14 @@ check(
   replaceAll(evaluate(wallisClosed), Rule(n, 10)),
   68719476736 / 44801898141,
 )
-// The notebook line of a product: its kind and its value.
+// The notebook line of a product: the formula as written, and its value.
+let productEntry = entry($\prod_{k=1}^{3} \frac{4k^2}{4k^2-1}$)
 check(
-  "entry of a product",
-  entry($\prod_{k=1}^{3} \frac{4k^2}{4k^2-1}$),
-  "Product: 256/175",
+  "entry of a product, formula",
+  containsSequence(productEntry, #"\prod_{k=1}^3\frac{4k^2}{4k^2-1}"#),
+  true,
 )
+check("entry of a product, value", endsWith(productEntry, "= 256/175"), true)
 
 // ---------------------------------------------------------------------------
 // 2. Infinite series
@@ -213,8 +212,8 @@ check("harmonic diverges", sum(1 / k, (k, 1, oo)), oo)
 
 // The geometric series needs |y| < 1. Without the assumption the value is
 // a conditional; with it the condition is settled.
-// workaround (CE-3824): `head(evaluate(sum(...)))` is `Evaluate`; `head` holds
-// its argument and `evaluate` is no escape there. The value goes in a `let`.
+// `head` reads its argument as written, so `head(evaluate(sum(...)))` is
+// `Evaluate`. The value goes in a `let`.
 let geometricInX = sum(x^k, (k, 0, oo))
 check("geometric, no assumption", head(geometricInX), If)
 assume(abs(y) < 1)
@@ -346,11 +345,8 @@ check("H_10", harmonicNumber(10), 7381 / 2520)
 
 // The p-series test: the integral of x^(-p) from 1 is 1/(p - 1) for p > 1.
 assume(p > 1)
-// workaround (CE-3882): with `p > 1` assumed, the integral is still the
-// conditional `If(1 - p < 0, -1/(1 - p))`: `isTrue(1 - p < 0)` is false
-// while `isTrue(p > 1)` is true. The test puts values of p in.
 let pIntegral = $\int_1^{\infty} x^{-p}\,dx$
-check("p-series integral is a conditional", head(pIntegral), If)
+check("p-series integral", pIntegral, 1 / (p - 1))
 check(
   "p-series integral at p = 3",
   replaceAll(evaluate(pIntegral), Rule(p, 3)),
@@ -518,9 +514,6 @@ let arcsinByReversion = invertSine(7)
 let arcsinSeries = $x+\frac{x^3}{6}+\frac{3x^5}{40}+\frac{5x^7}{112}$
 checkSym("reversion of sine", arcsinByReversion, arcsinSeries)
 checkSym("arcsin series", normal(series(arcsin(x), x, 0, 7)), arcsinSeries)
-// workaround (CE-3874): `atan` and `asin` are not library names (the library
-// writes `arctan` and `arcsin`), but they get no unknown-function warning, and
-// `series(atan(x), x)` gives derivatives of an unknown function.
 // sympy: atan x = x - x^3/3 + x^5/5 - x^7/7
 checkSym(
   "arctan series",

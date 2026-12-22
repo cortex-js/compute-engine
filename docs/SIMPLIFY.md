@@ -105,6 +105,29 @@ For an unconstrained `x`:
 Even powers use the absolute-value form. Odd and irrational exponents use the
 optimistic generic-real convention.
 
+An expression that holds a non-real constant is not a generic real:
+`sqrt((x + i)^2)`, `ln((x + i)^3)` and `abs(x + i)^2` stay as they are.
+
+### The sign of the operand of an absolute value
+
+`abs(x)` is `x` or `-x` when the sign of `x` is known, from its type or from the
+assumptions (`signFromAssumptions()` in `symbolic/sign-from-assumptions.ts`).
+Besides the sign of a symbol, the assumptions prove:
+
+- the sign of a difference of two symbols: with `c > r`, `abs(r - c)` is
+  `c - r`;
+- the sign of a trigonometric function on an interval of its argument: with
+  `0 < t < π`, `abs(sin(t))` is `sin(t)`. The argument is `a·t + b` with a
+  number `a` and a constant `b`;
+- the sign of a sum that holds a sine or a cosine of a real argument: with
+  `c > r > 0`, `abs(c + r·cos(u))` is `c + r·cos(u)`, because it is at least
+  `c - r`. The bound must have a known sign or be a difference of two ordered
+  symbols: `abs(2c + r·cos(u))` stays. A symbol with no declared type is read
+  as real, as in the table above.
+
+`.sgn` and the comparisons do not use the last two: `sin(t) > 0` stays
+undecided.
+
 ### Combining or splitting logarithms requires non-negative arguments
 
 `ln(a) + ln(b) → ln(ab)` and `ln(a) − ln(b) → ln(a/b)` (and the same for
@@ -191,10 +214,20 @@ declared `list<real> | real`.
 
 ### Testing an identity
 
+A sum of circular or hyperbolic functions whose value does not depend on the
+angles is replaced by that value: `cos(2x) − (1 − 2sin(x)²)` and
+`tan(x)cos(x) − sin(x)` are `0`, and `z + cos(2x) + 2sin(x)²` is `z + 1`
+(`simplifyTrigSum()` in `symbolic/simplify-trig-sum.ts`). The rule decides the
+identities that follow from the Pythagorean and the angle-addition identities,
+for a sum with exact real coefficients and a limited size. It does not use the
+value at a constant angle (`sin(x + π/3) − sin(x)/2 − √3·cos(x)/2` stays), and
+it does not look for a shorter form of a sum that depends on an angle.
+
 `simplify()` does not decide every identity. In a sum, it fully simplifies only
-some kinds of operand, so `x²/x` is `x`, and `x²/x − x` stays as it is. A
-relation whose two sides are the same stays as it is: `x = x` is not replaced by
-`True`. `evaluate()` gives `True`.
+some kinds of operand, so `x²/x` is `x`, and `x²/x − x` stays as it is. Powers
+of one base with a symbolic exponent are combined in a term of a sum too:
+`xⁿ/x² − x^(n−2)` is `0`. A relation whose two sides are the same stays as it
+is: `x = x` is not replaced by `True`. `evaluate()` gives `True`.
 
 To find that `A = B` holds wherever both sides are defined, use
 `A.isIdenticallyEqual(B)`. It compares the two sides at random points. `true` is
@@ -204,6 +237,12 @@ established. Compare the two sides, and not `A − B` with `0`: the rounding err
 of the difference scales with its terms, and the tolerance scales with the
 result, so the answer for a true identity can be `true` or `undefined` from one
 call to the next.
+
+A sum of quotients is `0` when its numerator over one denominator is the zero
+polynomial: `(2m/r − 1)/(1 − 2m/r) + 1` is `0` (`simplifyZeroRationalSum()` in
+`symbolic/simplify-rational-sum.ts`). A function such as `cos(u)` is an unknown
+of the polynomial, so no identity of the function is used. The sum must have
+exact rational coefficients and a limited size.
 
 ### When a real-only rewrite must decline
 

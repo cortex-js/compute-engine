@@ -577,7 +577,7 @@ describe('EXTREMUM AND SORT OF QUANTITIES', () => {
     [
       'Max of exact magnitudes',
       ['Max', Q(1, 'm'), Q(['Add', 1, ['Power', 10, -16]], 'm')],
-      '10000000000000001/1e+16 m',
+      'quantity(10000000000000001/1e+16, m)',
     ],
     ['Max of small floats', ['Max', Q(1.5, 'pm'), Q(2.5, 'pm')], '2.5 pm'],
     [
@@ -602,7 +602,7 @@ describe('EXTREMUM AND SORT OF QUANTITIES', () => {
       '3 dm'
     );
     expect(evalStr(['Min', Q(['Rational', 3, 10], 'm'), Q(3, 'dm')])).toBe(
-      '3/10 m'
+      'quantity(3/10, m)'
     );
   });
 
@@ -918,7 +918,9 @@ describe('QUANTITY COMPARISON WITH NO ROUNDING', () => {
   test('the conversion of an angle', () => {
     expect(evalStr(['UnitConvert', Q(180, 'deg'), 'rad'])).toBe('pi rad');
     expect(evalStr(['UnitConvert', Q('Pi', 'rad'), 'deg'])).toBe('180 deg');
-    expect(evalStr(['UnitConvert', Q(90, 'deg'), 'turn'])).toBe('1/4 turn');
+    expect(evalStr(['UnitConvert', Q(90, 'deg'), 'turn'])).toBe(
+      'quantity(1/4, turn)'
+    );
     expect(evalStr(['UnitConvert', Q(1, 'Da'), 'kg'])).toBe(
       '1.6605390666e-27 kg'
     );

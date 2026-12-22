@@ -96,6 +96,9 @@ describe('EPSIL COMPLETION: CONTEXT', () => {
       'let m: dictionary<string, ▮',
       'let x: list<list<integer>> | ▮',
       'function f(x: list<▮',
+      'type id =\n  | ▮',
+      'type id =\n  | integer\n  | ▮',
+      'type alias id = | list<▮',
     ]) {
       const result = complete(source);
       expect(new Set(result.items.map((i) => i.kind))).toEqual(
@@ -104,7 +107,11 @@ describe('EPSIL COMPLETION: CONTEXT', () => {
       expect(labels(result)).toContain('real');
     }
     // A comparison and a new statement are not
-    for (const source of ['let x = a < ▮', 'let x: integer\nb | ▮'])
+    for (const source of [
+      'let x = a < ▮',
+      'let x: integer\nb | ▮',
+      'let x = | ▮',
+    ])
       expect(item(complete(source), 'real')?.kind).toBe('library-function');
     // A parameter is a new name or a literal
     expect(labels(complete('function f(x: real, ▮'))).toEqual([
@@ -117,7 +124,13 @@ describe('EPSIL COMPLETION: CONTEXT', () => {
     const result = complete('let k = 1\nlet y = 1 if ▮');
     expect(result.expectedType).toBeUndefined();
     expect(labels(result, 'variable')).toContain('k');
-    expect(labels(result, 'keyword')).toEqual(['false', 'if', 'match', 'not', 'true']);
+    expect(labels(result, 'keyword')).toEqual([
+      'false',
+      'if',
+      'match',
+      'not',
+      'true',
+    ]);
   });
 
   test('a condition with no block yet is parsed with an empty block', () => {
@@ -963,7 +976,9 @@ describe('EPSIL COMPLETION: FIT', () => {
     for (const call of ['f(▮)', 'f(▮, 2)', 'f(x: ▮, y: 2)']) {
       expect(fit(complete(source + call), 'xs')).toBe('never');
       const checked = checkEpsil(ce, source + call.replace('▮', 'xs'));
-      expect(checked.diagnostics.map((d) => d.code)).toEqual(['incompatible-type']);
+      expect(checked.diagnostics.map((d) => d.code)).toEqual([
+        'incompatible-type',
+      ]);
     }
     for (const call of ['f(2, ▮)', 'f(x: 2, y: ▮)'])
       expect(fit(complete(source + call), 'xs')).toBe('match');
@@ -999,8 +1014,9 @@ describe('EPSIL COMPLETION: FIT', () => {
       'function f(x: list<real>) pure -> real { 1 }\n' +
       'const xs: list<real> = [1, 2]\n';
     expect(complete(source + 'f(▮)').expectedType).toBeUndefined();
-    expect(fit(complete(source + 'let h: (list<real>) pure -> real = ▮'), 'f'))
-      .toBe('match');
+    expect(
+      fit(complete(source + 'let h: (list<real>) pure -> real = ▮'), 'f')
+    ).toBe('match');
   });
 
   test('a keyword that is not a value has no fit', () => {
@@ -1654,14 +1670,16 @@ describe('EPSIL COMPLETION: RECORD LITERAL FIELDS', () => {
     const result = complete('const n = 2\nconst r = {▮');
     expect(result.expectedType).toBe(undefined);
     expect(labels(result)).toEqual([]);
-    expect(
-      labels(complete('let d: dictionary<integer> = {a: 1, ▮'))
-    ).toEqual([]);
+    expect(labels(complete('let d: dictionary<integer> = {a: 1, ▮'))).toEqual(
+      []
+    );
     // The value of a key takes any name.
     expect(labels(complete('const n = 2\nconst r = {a: ▮'))).toContain('n');
     // A call at a key is a computed key, an expression.
     expect(
-      labels(complete('function key() -> string { "a" }\nconst d = {[ke▮()]: 1}'))
+      labels(
+        complete('function key() -> string { "a" }\nconst d = {[ke▮()]: 1}')
+      )
     ).toContain('key');
     expect(
       labels(complete('const keys = ["a"]\nconst d = {[ke▮[1]]: 1}'))
@@ -1682,8 +1700,7 @@ describe('EPSIL COMPLETION: RECORD LITERAL FIELDS', () => {
       ['b', 'b: ', 'integer'],
     ]);
     expect(
-      complete('const r: record{p: record{a: real}} = {p: {a: ▮')
-        .expectedType
+      complete('const r: record{p: record{a: real}} = {p: {a: ▮').expectedType
     ).toBe('real');
   });
 
@@ -2568,7 +2585,9 @@ describe('EPSIL COMPLETION: A LIBRARY NAME FOUND BY WHAT IT DOES (CE-1664.8)', (
   });
 
   test('a name of the source is not found by a term', () => {
-    expect(byTerm('/// The adjoint.\nfunction f(x) { x }\nlet a = adjoint▮')).toEqual([
+    expect(
+      byTerm('/// The adjoint.\nfunction f(x) { x }\nlet a = adjoint▮')
+    ).toEqual([
       ['adjugateMatrix', 'adjoint'],
       ['conjugateTranspose', 'adjoint'],
     ]);
@@ -2645,15 +2664,21 @@ describe('EPSIL COMPLETION: LATEX COMMANDS IN AN ISLAND (CE-1664.11)', () => {
     expect(result.replaceEnd).toBe(6);
     expect(result.items).toEqual([
       { label: '\\frame', kind: 'latex-command', rank: 0 },
-      { label: '\\frost', kind: 'latex-command', rank: 0, detail: 'Frost symbol' },
+      {
+        label: '\\frost',
+        kind: 'latex-command',
+        rank: 0,
+        detail: 'Frost symbol',
+      },
     ]);
     expect(labels(epsilCompletions(ce, source, 4))).toContain('\\frac');
   });
 
   test('an empty command list suppresses suggestions in an open island', () => {
     const source = '$\\fr';
-    expect(epsilCompletions(ce, source, source.length, { latexCommands: [] }))
-      .toEqual({ range: [1, 4], replaceEnd: 4, items: [] });
+    expect(
+      epsilCompletions(ce, source, source.length, { latexCommands: [] })
+    ).toEqual({ range: [1, 4], replaceEnd: 4, items: [] });
   });
 
   test('a command added to the dictionary of the engine is offered', () => {

@@ -141,25 +141,13 @@ function clausesExpr(clauses: list<list<integer>>) {
 
 /// The formula as a symbolic proposition over the variables with the given
 /// names.
-// workaround (CE-3798): the names are strings, made symbols by `symbol`. With
-// `names: list` holding the symbols themselves (`[p, q, r]`), a call that
-// recurses twice stays unevaluated: `toExpr(neg(neg(atom(1))), [p])` gives
-// itself.
 function toExpr(f: formula, names: list<string>) {
   match f {
     atom(n) => symbol(names[n])
     neg(a) => not toExpr(a, names)
     conj(a, b) => toExpr(a, names) and toExpr(b, names)
     disj(a, b) => toExpr(a, names) or toExpr(b, names)
-    imp(a, b) => {
-      // workaround (CE-3826): `implies(toExpr(a, names), toExpr(b, names))`
-      // gives `Implies(toExpr(…), toExpr(…))`: the calls in its operands stay
-      // unevaluated when the first one is not True or False. The operands are
-      // evaluated first.
-      let lhs = toExpr(a, names)
-      let rhs = toExpr(b, names)
-      implies(lhs, rhs)
-    }
+    imp(a, b) => implies(toExpr(a, names), toExpr(b, names))
     xr(a, b) => xor(toExpr(a, names), toExpr(b, names))
     konst(v) => v
   }
@@ -553,8 +541,8 @@ check("primes of the cyclic function", length(primes3), 6)
 check("primeImplicants agrees", length(primeImplicants(g3)), 6)
 let cover3 = minCover(primes3, ones3)
 check("minimal cover of the cyclic function", length(cover3), 3)
-// workaround (CE-3824): `[tail(minimalDNF(g3))]` lists the operands of the
-// call before it is evaluated, `[g3]`; the result is stored first.
+// `tail` reads its argument as written: `[tail(minimalDNF(g3))]` lists the
+// argument of the call, `[g3]`, so the result is stored first.
 let min3 = minimalDNF(g3)
 check("minimalDNF has as many terms", length([tail(min3)]), 3)
 check(

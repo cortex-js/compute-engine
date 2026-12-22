@@ -2123,7 +2123,7 @@ function orderExact(x: ExactNumericValue, y: ExactNumericValue): -1 | 0 | 1 {
  * `significand·10^exponent`, so both are exact rationals; `undefined` for a
  * value that is not finite.
  */
-function exactRationalOfInexact(
+export function exactRationalOfInexact(
   y: number | BigDecimal
 ): [bigint, bigint] | undefined {
   if (typeof y === 'number') {

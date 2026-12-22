@@ -461,31 +461,37 @@ function operatorNamePool(ce: IComputeEngine): string[] {
 }
 
 /**
- * Given a name that is *not* a known operator, return the closest known
- * operator name (a "did you mean" suggestion), or `undefined` when nothing is
- * close enough. Matching is conservative and applied in priority order, the
- * first tier that yields a match wins:
- *
- *  0. curated cross-language synonyms (`split` → `StringSplit`,
- *     `push` → `Append`, `ceiling` → `Ceil`),
- *  1. case-insensitive exact match (`arg` → `Arg`),
- *  2. singular/plural (`Quartile` → `Quartiles`, or vice-versa),
- *  3. Damerau–Levenshtein distance ≤ 2 for names of length ≥ 6, ≤ 1 for
- *     length 5, never for length < 5 (short names produce junk suggestions:
- *     `vec` → `Sec`, `rand` → `And`, `print` → `Prime`),
- *  4. the name is a prefix (≥ 3 chars) of exactly one known operator.
- *
- * Within a tier, ties break to the candidate sharing the longest prefix with
- * the query (`integral` → `Integrate`, not `Interval`), then the shortest,
- * then alphabetically.
- */
-/**
  * Curated cross-language synonyms: names newcomers (and LLM agents)
- * reflexively try — from Python, JavaScript, or Mathematica — that no fuzzy
- * tier can bridge. Keys are lowercase. A curated suggestion is returned only
- * when its target operator is actually visible in the current scope chain.
+ * reflexively try — from C, Python, JavaScript, or Mathematica — for which the
+ * fuzzy tiers of `suggestOperatorName` find no operator, or the wrong one
+ * (`arcsinh` is closer to `Arcsin` than to `Arsinh`). Keys are lowercase. A
+ * curated suggestion is returned only when its target operator is actually
+ * visible in the current scope chain.
  */
 const CURATED_SYNONYMS: Record<string, string> = {
+  // Inverse trigonometric functions of C, Python and JavaScript.
+  asin: 'Arcsin',
+  acos: 'Arccos',
+  atan: 'Arctan',
+  acot: 'Arccot',
+  asec: 'Arcsec',
+  acsc: 'Arccsc',
+  atan2: 'Arctan2',
+  // Inverse hyperbolic functions, as NumPy and Mathematica write them.
+  arcsinh: 'Arsinh',
+  arccosh: 'Arcosh',
+  arctanh: 'Artanh',
+  arccoth: 'Arcoth',
+  arcsech: 'Arsech',
+  arccsch: 'Arcsch',
+  // Other functions of the C, Python and JavaScript math libraries. The call
+  // can differ: `cbrt(x)` is `root(x, 3)`, `log1p(x)` is `ln(1 + x)`.
+  cbrt: 'Root',
+  expm1: 'Exp',
+  fabs: 'Abs',
+  lgamma: 'GammaLn',
+  log1p: 'Ln',
+  pow: 'Power',
   split: 'StringSplit',
   push: 'Append',
   ceiling: 'Ceil',
@@ -506,6 +512,27 @@ const CURATED_SYNONYMS: Record<string, string> = {
   nestlist: 'Iterate',
 };
 
+/**
+ * Given a name that is *not* a known operator, return the closest known
+ * operator name (a "did you mean" suggestion), or `undefined` when nothing is
+ * close enough. Matching is conservative and applied in priority order, the
+ * first tier that yields a match wins:
+ *
+ *  1. case-insensitive exact match (`arg` → `Arg`). It comes before the
+ *     synonyms so that an operator that the host declares (`Atan`) is the
+ *     suggestion for its own name in another case (`atan`),
+ *  2. curated cross-language synonyms (`split` → `StringSplit`,
+ *     `push` → `Append`, `atan` → `Arctan`),
+ *  3. singular/plural (`Quartile` → `Quartiles`, or vice-versa),
+ *  4. Damerau–Levenshtein distance ≤ 2 for names of length ≥ 6, ≤ 1 for
+ *     length 5, never for length < 5 (short names produce junk suggestions:
+ *     `vec` → `Sec`, `rand` → `And`, `print` → `Prime`),
+ *  5. the name is a prefix (≥ 3 chars) of exactly one known operator.
+ *
+ * Within a tier, ties break to the candidate sharing the longest prefix with
+ * the query (`integral` → `Integrate`, not `Interval`), then the shortest,
+ * then alphabetically.
+ */
 export function suggestOperatorName(
   ce: IComputeEngine,
   name: string
@@ -514,11 +541,6 @@ export function suggestOperatorName(
 
   const pool = operatorNamePool(ce);
   const lower = name.toLowerCase();
-
-  // Tier 0: curated cross-language synonyms.
-  const curated = CURATED_SYNONYMS[lower];
-  if (curated !== undefined && curated !== name && pool.includes(curated))
-    return curated;
 
   // Longest common prefix between the query and a candidate, case-insensitive.
   const lcp = (n: string): number => {
@@ -543,7 +565,12 @@ export function suggestOperatorName(
   const ciExact = pool.filter((n) => n !== name && n.toLowerCase() === lower);
   if (ciExact.length > 0) return pick(ciExact);
 
-  // Tier 2: singular/plural.
+  // Tier 2: curated cross-language synonyms.
+  const curated = CURATED_SYNONYMS[lower];
+  if (curated !== undefined && curated !== name && pool.includes(curated))
+    return curated;
+
+  // Tier 3: singular/plural.
   const plural: string[] = [];
   for (const n of pool) {
     const nl = n.toLowerCase();
@@ -555,7 +582,7 @@ export function suggestOperatorName(
   }
   if (plural.length > 0) return pick(plural);
 
-  // Tier 3: Damerau–Levenshtein distance.
+  // Tier 4: Damerau–Levenshtein distance.
   if (name.length >= 5) {
     const max = name.length >= 6 ? 2 : 1;
     let bestDist = max + 1;
@@ -572,7 +599,7 @@ export function suggestOperatorName(
     if (ties.length > 0) return pick(ties);
   }
 
-  // Tier 4: the name is a prefix (≥ 3 chars) of exactly one known operator.
+  // Tier 5: the name is a prefix (≥ 3 chars) of exactly one known operator.
   if (name.length >= 3) {
     const prefixed = pool.filter(
       (n) => n !== name && n.toLowerCase().startsWith(lower)
