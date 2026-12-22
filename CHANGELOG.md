@@ -2,6 +2,18 @@
 
 ### Resolved Issues
 
+- **The numeric limit of a function that varies on a large scale is its limit,
+  not the value of its first samples** (CE-3905). From
+  `@cortex-js/compute-engine/numerics`, `limit((x) => x / (1e15 + x), Infinity)`
+  gave `9e-15` and `limit((x) => 1 + 1e15 / (1e10 + x), Infinity)` gave
+  `100000.99991`; both now give `1`. `limit((x) => x / (1e6 + x), Infinity)` had
+  no value (`NaN`) and now gives `1`. The same holds for a limit at 0
+  (`x / (1e-10 + x)`). When the scale is above about `1e18` (`x / (1e20 + x)`),
+  the limit has no value. A small function with no limit, such as `1e-9 * x`,
+  now also gives `NaN`; it gave `9e-9`. Not fixed: a function whose first values
+  settle near another number, such as `1e17 / (1e17 + x)`, still gives that
+  number (CE-4097).
+
 - **The decimal value of a square root of a 2×2 matrix evaluates a host function
   or `Random()` in the matrix once** (CE-4002). With a host function `tick` that
   returns 1/9 at its first call,

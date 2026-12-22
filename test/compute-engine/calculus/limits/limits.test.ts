@@ -833,3 +833,128 @@ describe('CE-3577 a numeric limit that is small next to the rounding of the samp
     expect(limit((x) => 1e300 / x, Infinity)).toBeNaN();
   });
 });
+
+describe('CE-3905 a numeric limit of a function that varies on a large scale', () => {
+  // The witness, through the `numerics` entry point.
+  test('the first samples are far from the limit', () => {
+    expect(numericsLimit((x) => x / (1e15 + x), Infinity)).toBeCloseTo(1, 9);
+    expect(numericsLimit((x) => x / (1e10 + x), Infinity)).toBeCloseTo(1, 9);
+    expect(numericsLimit((x) => x / (1e6 + x), Infinity)).toBeCloseTo(1, 9);
+    expect(numericsLimit((x) => 1 + 1e15 / (1e10 + x), Infinity)).toBeCloseTo(
+      1,
+      9
+    );
+  });
+
+  test('each scale up to 10¹⁵ gives the limit', () => {
+    for (let k = 2; k <= 15; k++) {
+      const s = 10 ** k;
+      expect(limit((x) => x / (s + x), Infinity)).toBeCloseTo(1, 9);
+      expect(limit((x) => s / (s + x), Infinity)).toBeCloseTo(0, 9);
+      expect(limit((x) => (x - 2) / (s + x), Infinity)).toBeCloseTo(1, 9);
+      expect(limit((x) => x ** 2 / (s ** 2 + x ** 2), Infinity)).toBeCloseTo(
+        1,
+        9
+      );
+      expect(limit((x) => x / (s - x), -Infinity, -1)).toBeCloseTo(-1, 9);
+      expect(limit((x) => x / (1 / s + x), 0)).toBeCloseTo(0, 9);
+    }
+  });
+
+  test('a very fast convergence on a large scale keeps its limit', () => {
+    for (const s of [1e5, 1e6, 3e6, 1e7])
+      expect(limit((x) => Math.exp(-((x / s) ** 2)), Infinity)).toBeCloseTo(
+        0,
+        9
+      );
+  });
+
+  test('a larger scale gives NaN, not the value of the first samples', () => {
+    expect(limit((x) => x / (1e20 + x), Infinity)).toBeNaN();
+    expect(limit((x) => x ** 3 / (1e60 + x ** 3), Infinity)).toBeNaN();
+  });
+
+  test('a small function with no limit gives NaN', () => {
+    expect(limit((x) => 1e-9 * x, Infinity)).toBeNaN();
+    expect(limit((x) => 1e-9 * Math.log(x), Infinity)).toBeNaN();
+    expect(limit((x) => 1e10 + x, Infinity)).toBeNaN();
+  });
+
+  test('a small limit keeps its value', () => {
+    expect(limit((x) => 1e-17 * (10 + 2 / x), Infinity) / 1e-16).toBeCloseTo(
+      1,
+      9
+    );
+    expect(limit((x) => 1e-9 * (1 + 1 / x) ** x, Infinity) / 1e-9).toBeCloseTo(
+      Math.E,
+      9
+    );
+  });
+
+  // The samples of a constant differ by the noise of its cancellation.
+  test('a constant with a noisy cancellation keeps its limit', () => {
+    for (const s of [1, 8, 64, 512]) {
+      const f = (x: number) =>
+        (1 - Math.cos((2 * x) / s)) / Math.sin(x / s) ** 2;
+      expect(limit(f, 0)).toBeCloseTo(2, 7);
+    }
+    expect(
+      limit((x) => (1 - Math.cos(x) ** 2) / Math.sin(x) ** 2, 0)
+    ).toBeCloseTo(1, 9);
+    for (const s of [100, 512])
+      expect(limit((x) => (1 - Math.cos(x / s)) / (x / s) ** 2, 0)).toBeCloseTo(
+        0.5,
+        6
+      );
+    expect(limit((x) => 0.1 + 3 * x - 3 * x, Infinity)).toBeCloseTo(0.1, 9);
+    expect(
+      limit((x) => (x + 1) ** 2 - x ** 2 - 2 * x - 1, Infinity)
+    ).toBeCloseTo(0, 9);
+    expect(
+      limit((x) => Math.cos(2 * x) - 1 + 2 * Math.sin(x) ** 2, 3)
+    ).toBeCloseTo(0, 9);
+    // A slow variation of the same size is not noise.
+    expect(limit((x) => 1 + 1e-10 * x, Infinity)).toBeNaN();
+  });
+
+  // Near 2^48 the function still varies, but it has no jump.
+  test('a smooth variation near 2^48 is not an oscillation', () => {
+    for (const s of [1e13, 3e13, 1e14, 3e14])
+      expect(limit((x) => 1 + x / (s + x), Infinity)).toBeCloseTo(2, 9);
+    const jump = (x: number) => (Math.floor(x / 2 ** 20) % 2 === 0 ? 1 : -1);
+    for (const size of [1e-5, 1e-10])
+      expect(limit((x) => x / (1e14 + x) + size * jump(x), Infinity)).toBeNaN();
+  });
+
+  // The convergence is too slow for an estimate, and the samples very close to
+  // the target are all equal to a wrong number.
+  test('samples that rounding makes equal are not read as a limit', () => {
+    expect(limit((x) => ((Math.exp(x) - 1) / x) * (1 + x ** 0.1), 0)).toBeNaN();
+    expect(limit((x) => (1 + x) ** ((2 + Math.sin(1 / x)) / x), 0)).toBeNaN();
+    expect(limit((x) => (1 + x + x ** 1.1) ** (1 / x), 0)).toBeNaN();
+    expect(
+      limit(
+        (x) => ((Math.cos(x) - 1) / x ** 2) * (1 + 3 / (2 - Math.log(x))),
+        0
+      )
+    ).toBeNaN();
+    expect(limit((x) => x + 5 + 20 / Math.log(x + 2) - x, Infinity)).toBeNaN();
+    expect(limit((x) => x + 5 + (x + 1) ** -0.05 - x, Infinity)).toBeNaN();
+    // A large value far from the target does not hide the jump.
+    expect(
+      limit((x) => x + 5 + 1e7 / (x + 1) + 20 / Math.log(x + 2) - x, Infinity)
+    ).toBeNaN();
+    // The slow term keeps its value where `1 + x` rounds to 1.
+    for (const p of [0.08, 0.1, 0.15, 0.2, 0.3]) {
+      expect(limit((x) => (1 + x) ** (1 / x) + x ** p, 0)).toBeNaN();
+      expect(limit((x) => (Math.exp(x) - 1) / x + x ** p, 0)).toBeNaN();
+      expect(limit((x) => (1 - Math.cos(x)) / x ** 2 + x ** p, 0)).toBeNaN();
+      // `1 + x³` rounds to 1 from about 2^18.
+      expect(limit((x) => (1 + x ** 3) ** (1 / x ** 3) + x ** p, 0)).toBeNaN();
+    }
+    for (const p of [0.08, 0.1, 0.12])
+      expect(
+        limit((x) => (1 + 1 / x) ** x * (1 + x ** -p), Infinity)
+      ).toBeNaN();
+  });
+});

@@ -1060,6 +1060,13 @@ function reliableLimitSamples(
  */
 export const LIMIT_PROBE_ITERATION_BUDGET = 1e6;
 
+/**
+ * The number of starts that `limit()` tries for a target of 0 or ±∞. The last
+ * one is 8^20, about 1e18 (its inverse for a target of 0): the limit of a
+ * function that varies on a larger scale (`x/(10²⁰ + x)`) is NaN.
+ */
+const LIMIT_STARTS = 21;
+
 export function limit(
   f: (x: number) => number,
   x: number,
@@ -1087,7 +1094,13 @@ export function limit(
   // a scale larger than 1 (for example `7t/(t²+9)`, which peaks near t = 3)
   // breaks the Richardson tableau on its first rungs, which lie outside the
   // region where the asymptotic expansion holds. When the estimate is
-  // rejected, retry with a start closer to the target (8 and 64 times closer).
+  // rejected, retry with a start 8 times closer to the target, up to
+  // `LIMIT_STARTS` starts. For a finite target other than 0, only 3 starts:
+  // closer ones reach the distances where `x + h` rounds to `x`. For 0 and ±∞,
+  // the later starts can reach the distances where the terms of the function
+  // round, so an estimate from them must also pass `hasNoSuddenDrop()`, and
+  // `shiftedStartAgrees()` in every case, because a damped oscillation has more
+  // starts to give an estimate by chance.
   // No retry when the first ladder hit a floating-point horizon (overflow or
   // cancellation): a later start would only sample the garbage region.
   // One exception: the function has no finite value at the first or the second
@@ -1109,14 +1122,19 @@ export function limit(
     return y;
   };
   let afterNoValue = false;
-  for (const scale of [1, 8, 64]) {
+  const starts = Number.isFinite(x) && x !== 0 ? 3 : LIMIT_STARTS;
+  for (let k = 0; k < starts; k++) {
+    const scale = 8 ** k;
     const result = limitFromStart(sampled, x, dir, scale, deadline);
     const { value, horizon } = result;
     if (
       !Number.isNaN(value) &&
       (afterNoValue
         ? approachesGradually(sampled, x, dir, value, deadline)
-        : isConfirmed(sampled, x, dir, scale, value, horizon, deadline))
+        : isConfirmed(sampled, x, dir, scale, value, horizon, deadline)) &&
+      (k < 3 ||
+        (shiftedStartAgrees(sampled, x, dir, scale, value, deadline) &&
+          hasNoSuddenDrop(sampled, x, dir, value, deadline)))
     )
       return value;
     if (result.noValueNearStart) afterNoValue = true;
@@ -1220,6 +1238,13 @@ function settlesBelowIntegerHorizon(
  * samples, 2^20 to 2^22 at the second and 2^34 to 2^36 at the last, so a
  * period longer than 2^37 can be missed.
  *
+ * The rest `f'''(x)·s³/2` of a smooth function whose error `|f(x) − value|` is
+ * A is about `3A·(s/x)³` for `1/x`, and more for a higher power. It increases
+ * with x up to the scale of the function, which can be near 2^48
+ * (`x/(10¹⁴ + x)`), so a size of at most `1024A·(s/x)³` at the step s counts as
+ * 0. A jump of period P is also seen at a step near P, where this bound is far
+ * below it.
+ *
  * The oscillation of a function with a limit goes to 0.
  * `1 + 10⁻⁵·(-1)^⌊x⌋ + x^(-1/4)` has an
  * oscillation of 2·10⁻⁵ at each x, and no limit. A damped oscillation
@@ -1276,7 +1301,11 @@ function oscillationDecreases(
         const far = sample(x + 2 * step);
         noise = Math.max(noise, 1e-12 * Math.abs(far));
         const d = far - near - 5 * (near - half) + 3 * (half - y[0]);
-        longSize = Math.max(longSize, Math.abs(d));
+        const smooth =
+          1024 * Math.abs(y[0] - value) * Math.pow(step / Math.abs(x), 3);
+        // A NaN difference is not smooth: it must reach `longSize`.
+        if (!(Math.abs(d) <= smooth))
+          longSize = Math.max(longSize, Math.abs(d));
         half = near;
         near = far;
       }
@@ -1386,8 +1415,23 @@ function isConfirmed(
   }
 
   if (!hasCloseSample && !horizon) return false;
-  // The start moves by a factor with no rational power, so that a function of
-  // a power of x does not have the same phase again.
+  return shiftedStartAgrees(f, x, dir, scale, value, deadline);
+}
+
+/**
+ * True when an extrapolation from a start next to `scale` gives the estimate
+ * `value` again, within its tolerance. The start moves by a factor with no
+ * rational power, so that a function of a power of x does not have the same
+ * phase again.
+ */
+function shiftedStartAgrees(
+  f: (x: number) => number,
+  x: number,
+  dir: number,
+  scale: number,
+  value: number,
+  deadline?: number | DeadlineFrame
+): boolean {
   const shifted = limitFromStart(f, x, dir, (scale * Math.E) / 2, deadline);
   return Math.abs(shifted.value - value) <= 1e-6 * Math.max(1, Math.abs(value));
 }
@@ -1449,6 +1493,62 @@ function approachesGradually(
 }
 
 /**
+ * True when the errors of `f` from the estimate `value` do not drop suddenly at
+ * the distances where the terms of `f` can round.
+ *
+ * Far enough toward the target, `1 + x` rounds to 1 at 0 and `x + 5` to x at ∞.
+ * Every sample is then near the same wrong number, 0 for `(eˣ − 1)/x` at 0 and
+ * for `(x + 5) − x` at ∞, and an extrapolation from there gives this number. At
+ * the distance where the rounding starts to hide the term, the error from this
+ * number drops in one step, to 0 or to the size of another term of `f`.
+ *
+ * The samples go from 1 to about 2^90, with a factor of 1.083 between two of
+ * them: `1 + x⁴` rounds to 1 from about 2^13, `cos x` from about 2^26 and
+ * `1 + x` from about 2^53. A sudden drop is:
+ *  - a change from one sample to the next of more than a quarter of the largest
+ *    error on the 40 samples before (a factor of 25 in the distance). For a
+ *    smooth function the change is smaller: at most `p/50` for `1/(1 + x^p)`,
+ *    and 7% for `exp(-x²)`;
+ *  - after which the largest error on 24 samples is less than half of the one on
+ *    the 3 samples before. A damped oscillation also changes by large steps,
+ *    but some of the 24 samples keep a large error.
+ */
+function hasNoSuddenDrop(
+  f: (x: number) => number,
+  x: number,
+  dir: number,
+  value: number,
+  deadline?: number | DeadlineFrame
+): boolean {
+  const PER_FACTOR = 8;
+  const WINDOW = 5 * PER_FACTOR;
+  const side = dir > 0 ? 1 : -1;
+  const rounding = 1e-12 * Math.max(1, Math.abs(value));
+  // Signed, so that a change across the estimate has its full size.
+  const errors: number[] = [];
+  for (let i = 0; i <= 98 * PER_FACTOR; i++) {
+    checkDeadline(deadline);
+    const distance = Math.pow(CONFIRMATION_FACTOR, i / PER_FACTOR);
+    const y = f(Number.isFinite(x) ? x + side / distance : side * distance);
+    if (Number.isFinite(y)) errors.push(y - value);
+    // Near distance 1, the sample can be a pole or outside the domain.
+    else if (distance > 2 ** 20) return false;
+  }
+  const largest = (from: number, to: number): number =>
+    Math.max(...errors.slice(Math.max(0, from), to).map(Math.abs));
+  for (let i = PER_FACTOR; i < errors.length; i++) {
+    const change = Math.abs(errors[i] - errors[i - 1]);
+    if (
+      change > rounding &&
+      change > largest(i - WINDOW, i) / 4 &&
+      largest(i, i + 24) < largest(i - 3, i) / 2
+    )
+      return false;
+  }
+  return true;
+}
+
+/**
  * The number of rungs of the ladder of `extrapolate()` (`reliableLimitSamples()`
  * probes as many). `limitFromStart()` moves its start toward the target by at
  * most this number of rungs.
@@ -1493,23 +1593,13 @@ function limitFromStart(
   // An extrapolation needs at least two trustworthy samples.
   if (clean < 2) return { value: NaN, horizon, noValueNearStart: noValue };
 
-  // The magnitude of each sample of an extrapolation, in the order of its
-  // rungs: `extrapolate()` evaluates `f` once at each rung, from the start.
-  let magnitudes: number[] = [];
-  const tracked = (t: number): number => {
-    const y = f(t);
-    magnitudes.push(Number.isFinite(y) ? Math.abs(y) : 0);
-    return y;
-  };
-  const value = extrapolateFrom(tracked, x, step, clean, deadline, () => {
-    magnitudes = [];
-  });
+  const { value, samples } = extrapolateFrom(f, x, step, clean, deadline);
   if (!Number.isFinite(value)) return { value, horizon };
 
   const noise = (4 * Number.EPSILON) / (1e-6 * Math.max(1, Math.abs(value)));
   let last = -1;
-  for (let i = 0; i < magnitudes.length; i++)
-    if (noise * magnitudes[i] > 1) last = i;
+  for (let i = 0; i < samples.length; i++)
+    if (noise * Math.abs(samples[i]) > 1) last = i;
   if (last < 0) return { value, horizon };
   // Rounding can hide the limit: extrapolate again, from the rung after the
   // last sample that is too large.
@@ -1527,28 +1617,43 @@ function limitFromStart(
 /**
  * The estimate of `limitFromStart()` from the samples at `step`, `step/8`, …
  * of `x` (`step`, `8·step`, … for an infinite `x`), of which the first `clean`
- * are trustworthy. `restart` runs before the second extrapolation, when there
- * is one: its samples replace those of the first.
+ * are trustworthy. `samples` holds the finite samples of the extrapolation that
+ * gave `value`, in the order of its rungs: `extrapolate()` evaluates `f` once at
+ * each rung, from the start.
  */
 function extrapolateFrom(
   f: (x: number) => number,
   x: number,
   step: number,
   clean: number,
-  deadline: number | DeadlineFrame | undefined,
-  restart: () => void
-): number {
-  const [val, err] = extrapolate(f, x, {
-    step,
-    deadline,
-    ...(Number.isFinite(clean) ? { maxeval: clean } : {}),
-  });
+  deadline: number | DeadlineFrame | undefined
+): { value: number; samples: number[] } {
+  const scale = Number.isFinite(x) ? 1 / Math.abs(step) : Math.abs(step);
+  let samples: number[] = [];
+  const run = (atol?: number): [val: number, err: number] => {
+    samples = [];
+    return extrapolate(
+      (t) => {
+        const y = f(t);
+        if (Number.isFinite(y)) samples.push(y);
+        return y;
+      },
+      x,
+      {
+        step,
+        deadline,
+        ...(atol !== undefined ? { atol } : {}),
+        ...(Number.isFinite(clean) ? { maxeval: clean } : {}),
+      }
+    );
+  };
+  const [val, err] = run();
   // Reject low-confidence estimates: for an oscillatory or non-convergent
   // function (e.g. sinc at ∞) Richardson extrapolation returns a small but
   // meaningless value with an error estimate of the same order. Converged
   // limits report err ≲ 1e-10 relative; require 1e-6.
-  if (Number.isFinite(val) && err > 1e-6 * Math.max(1, Math.abs(val)))
-    return NaN;
+  if (!Number.isFinite(val) || err > 1e-6 * Math.max(1, Math.abs(val)))
+    return { value: NaN, samples };
   // An accepted estimate whose magnitude is below its own error estimate may
   // be rounding noise around 0 (`7t/(t²+9)` at ∞ gives -2e-22 with an error
   // of 7e-17), or a small limit that the extrapolation did not refine,
@@ -1560,18 +1665,94 @@ function extrapolateFrom(
   // the estimate. If the refined estimate is still below its own error, it
   // has no significant digit: return 0, which is within the error bar of the
   // true limit. Otherwise return the refined estimate (CE-184).
-  if (Math.abs(val) < err) {
-    restart();
-    const [refined, refinedErr] = extrapolate(f, x, {
-      step,
-      deadline,
-      atol: Math.max(Math.abs(val) * 1e-3, Number.MIN_VALUE),
-      ...(Number.isFinite(clean) ? { maxeval: clean } : {}),
-    });
-    if (!Number.isFinite(refined) || Math.abs(refined) < refinedErr) return 0;
-    return refined;
+  //
+  // The absolute tolerance can also stop the extrapolation of a function with
+  // small values (`1e-17·(10 + 2/t)`) before the estimates agree next to the
+  // variation of the samples: extrapolate again in this case too.
+  //
+  // At the first 3 starts of `limit()`, estimates that do not agree are rejected
+  // only when `f` leaves its first samples: they can also differ by the noise of
+  // a constant. The later starts can be where rounding replaces the value of
+  // `f`, so their estimates must agree.
+  const agree = (value: number, error: number): boolean =>
+    estimatesAgree(samples, value, error) ||
+    (scale < 8 ** 3 && !leavesFirstSamples(f, x, step, deadline));
+  if (Math.abs(val) < err || !agree(val, err)) {
+    const [refined, refinedErr] = run(
+      Math.max(Math.abs(val) * 1e-3, Number.MIN_VALUE)
+    );
+    if (!Number.isFinite(refined)) return { value: 0, samples };
+    if (!agree(refined, refinedErr)) return { value: NaN, samples };
+    return { value: Math.abs(refined) < refinedErr ? 0 : refined, samples };
   }
-  return val;
+  return { value: val, samples };
+}
+
+/**
+ * True when `f` leaves its first samples: from the first to the third sample of
+ * the extrapolation, it only increases or only decreases, and it changes at
+ * least as much from the second to the third as from the first to the second.
+ *
+ * `x/(10¹⁵ + x)` at ∞ does this, and `ln x`. A function that converges changes
+ * less and less. The samples of a constant that a cancellation makes noisy
+ * (`(1 − cos 2x)/sin²x` at 0) can change more and more, but not in one direction
+ * on 9 points.
+ */
+function leavesFirstSamples(
+  f: (x: number) => number,
+  x: number,
+  step: number,
+  deadline?: number | DeadlineFrame
+): boolean {
+  const POINTS = 4; // the intervals between two samples of the extrapolation
+  const values: number[] = [];
+  for (let i = 0; i <= 2 * POINTS; i++) {
+    checkDeadline(deadline);
+    const factor = Math.pow(8, i / POINTS);
+    values.push(f(Number.isFinite(x) ? x + step / factor : step * factor));
+  }
+  const [first, second, third] = [0, POINTS, 2 * POINTS].map((i) => values[i]);
+  const direction = Math.sign(third - first);
+  let changes = 0;
+  for (let i = 1; i < values.length; i++) {
+    const change = (values[i] - values[i - 1]) * direction;
+    // A NaN change is not in the direction.
+    if (!(change >= 0)) return false;
+    if (change > 0) changes += 1;
+  }
+  // The rounding of a function that varies slowly can hide some of the changes.
+  if (changes <= POINTS) return false;
+  return Math.abs(third - second) >= 0.9 * Math.abs(second - first);
+}
+
+/**
+ * True when the error estimate `err` of `extrapolate()` is small next to the
+ * variation of its `samples`, or at the level of their rounding.
+ *
+ * The error is the change between two estimates, so an error that is small
+ * next to 1 says nothing about a function whose samples are all small, or all
+ * close to each other: at x = 1, 8, 64, the values of `x/(10¹⁵ + x)` are
+ * 1e-15, 8e-15 and 6.4e-14, the estimates diverge, and the best one, 9e-15, has
+ * an error of 8e-15. The limit is 1.
+ *
+ * An estimate from the first two samples has an error of 8/7 of their
+ * difference for every function. When the estimates diverge it is the best one,
+ * and the later samples can be much larger (`x³/(10⁴⁵ + x³)`), so it is
+ * compared with these two samples only.
+ *
+ * The factor 1e-3 is below 1/341: the error for `ln x` is its increase from one
+ * rung to the next, and a double has a finite value on at most 341 rungs.
+ */
+function estimatesAgree(samples: number[], value: number, err: number) {
+  const [first, second] = samples;
+  const fromTwoSamples =
+    value === second + (second - first) / 7 && err === Math.abs(value - first);
+  const used = fromTwoSamples ? [first, second] : samples;
+  const smallest = Math.min(...used);
+  const largest = Math.max(...used);
+  const rounding =
+    4 * Number.EPSILON * Math.max(Math.abs(smallest), Math.abs(largest));
+  return err <= Math.max(1e-3 * (largest - smallest), rounding);
 }
 
 /**
