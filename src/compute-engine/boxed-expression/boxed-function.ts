@@ -394,6 +394,7 @@ import {
   triStateSelect,
 } from './overload.js';
 import { typeMayHoldMatrix } from './matrix-operand.js';
+import { callCellsShape } from './call-cells.js';
 import {
   candidateShape,
   isCollectionOfNumericRows,
@@ -14952,6 +14953,20 @@ function squareMatrixPower(
     if (rows !== undefined) {
       matrix = rows;
       shape = matrixShapeOf(rows.type);
+    } else {
+      // The cells of `[[a(t), 2], [3, 1]]`, with `a` not declared, keep the
+      // extents out of the type. With an absent cell, the power applies to
+      // each entry, as for `[[2, Missing], [3, 1]]`.
+      const dims = callCellsShape(value);
+      if (
+        dims?.length === 2 &&
+        isFunction(value) &&
+        !value.ops.some(
+          (row) =>
+            isFunction(row) && row.ops.some((cell) => isSymbol(cell, 'Missing'))
+        )
+      )
+        shape = dims[0] === dims[1] ? 'square' : 'non-square';
     }
     if (shape !== 'square' && shape !== 'non-square') return elementWise();
   }

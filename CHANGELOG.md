@@ -2,6 +2,12 @@
 
 ### Resolved Issues
 
+- **The matrix operators accept a matrix with an element that applies an
+  undeclared function, such as `a(t)`** (CE-3934). `determinant`, `inverse`,
+  `trace`, `diagonal`, `dot` and the others stayed unevaluated.
+  `inverse([[a(t)^2, 0], [0, 1]])` is now `[[a(t)^(-2),0],[0,1]]`, and
+  `dot([a(t), 1], [1, 2])` is `a(t) + 2`.
+
 - **The conversion of an exact angle between radians and another angle unit is
   exact** (CE-3920). `unitConvert(180 deg, rad)` gave `3.141592653589793 rad`
   and now gives `pi rad`, and `quantity(pi / 4, rad) |> deg` gave
@@ -451,6 +457,14 @@
   declined with "a real value".
 
 ### Behavior Changes
+
+- **`*` and an integer power of a matrix with an element that applies an
+  undeclared function are the matrix product and the matrix power** (CE-3934),
+  as for a matrix of symbols. They were computed entry by entry:
+  `[[a(t), 2], [3, 1]]^2` was `[[a(t)^2,4],[9,1]]` and is now
+  `[[a(t)^2 + 6,2a(t) + 2],[3a(t) + 3,7]]`, and `[[a(t), 2], [3, 1]] * [1, 2]`
+  was `[[a(t),2],[6,2]]` and is now `[a(t) + 4,5]`. The product of each entry
+  is `hadamardProduct`.
 
 - **The conversion of an exact quantity can give a fraction where it gave a
   decimal number** (CE-3866), when one unit is a whole multiple of the other.

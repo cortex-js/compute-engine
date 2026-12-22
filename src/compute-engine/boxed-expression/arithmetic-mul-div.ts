@@ -22,6 +22,7 @@ import {
   packTensor,
   tensorCellExpression,
 } from './tensor-view.js';
+import { computeWithCallCells } from './call-cells.js';
 import { machineNumberOf, isExactNonInteger } from './machine-number.js';
 import {
   bigFloatBroadcast,
@@ -5033,6 +5034,15 @@ function mulTensors(
     if (read !== value) withAbsentCells.set(read, value);
     return read;
   });
+  // A matrix with calls of unknown type as cells (`[[a(t), 2], [3, 1]]`) is
+  // not a tensor value, and the broadcast would multiply each entry by an
+  // entry. Its product with a vector or a matrix is the matrix product.
+  if (isMatrixProductOfValues(evaluated)) {
+    const product = computeWithCallCells(ce, evaluated, (tensors) =>
+      mulTensors(ce, tensors, numericApproximation, expand, true)
+    );
+    if (product) return product;
+  }
   // The rank of each operand that is a lazy collection of vectors or
   // matrices, read once from its type (`lazyCollectionRank()`), or a list
   // whose rows are lazy collections (`[reverse(r) for r in M]`,

@@ -348,18 +348,7 @@ let flrw =
 let comovingCoords: list<symbol> = [t, x, y, z]
 
 /// The inverse metric g^ij.
-// workaround (CE-3934): `inverse`, `determinant` and `trace` stay unevaluated
-// on a matrix that holds the undeclared function a(t) (the type of
-// `a(t)^2` is `list<list<any> | number> | number`). Every metric of this
-// notebook is diagonal, and a diagonal metric is inverted entry by entry.
-function inverseMetric(g: matrix) -> matrix {
-  let n = length(g)
-  if isDiagonal(g) {
-    [[1 / g[i][i] if i == j else 0 for j in 1..n] for i in 1..n]
-  } else {
-    inverse(g)
-  }
-}
+inverseMetric(g: matrix) -> matrix = inverse(g)
 
 check("the polar metric island", polar, [[1, 0], [0, r^2]])
 check("the torus metric island", torus, [[rho^2, 0], [0, (c + rho * cos(u))^2]])

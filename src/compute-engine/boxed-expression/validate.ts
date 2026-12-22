@@ -131,6 +131,7 @@ import {
 import {
   DictionaryType,
   FunctionSignature,
+  ListType,
   NamedElement,
   Type,
   hasRecordField,
@@ -158,6 +159,7 @@ import {
 } from './definition-guards.js';
 import { isWildcard } from './pattern-utils.js';
 import { isTensorValue } from './tensor-view.js';
+import { callCellsShape } from './call-cells.js';
 import { _BoxedOperatorDefinition } from './boxed-operator-definition.js';
 import { isSetRefusingEvaluate } from './numeric-canonical-registry.js';
 import {
@@ -3943,6 +3945,36 @@ function admitsRangeRowsAsMatrix(
 }
 
 /**
+ * Whether the operand `op` is a list with unevaluated calls as cells
+ * (`[[abs(a(t)), 1], [3, 4]]` with `a` not declared, see `hasCallCells()`)
+ * at a parameter `param` of a library operator that has a vector, matrix or
+ * tensor arm with the rank of the list. The element type of such a list is a
+ * union that can fail to overlap `number`, although each call is one cell.
+ */
+function admitsCallCells(
+  op: Expression,
+  param: Type,
+  internals: ValidateArgumentsInternals | undefined
+): boolean {
+  if (internals?.userFunction === true) return false;
+  const arms = paramArms(param).filter(
+    (arm) =>
+      typeof arm !== 'string' &&
+      arm.kind === 'list' &&
+      arm.dimensions !== undefined &&
+      isSubtype('integer', arm.elements)
+  ) as ListType[];
+  if (arms.length === 0) return false;
+  const rank = callCellsShape(op)?.length;
+  return (
+    rank !== undefined &&
+    arms.some(
+      (arm) => arm.dimensions === null || arm.dimensions!.length === rank
+    )
+  );
+}
+
+/**
  * True when a parameter is a UNION that mixes CALLABLE arms with VALUE arms
  * and every value arm is numeric — the shape of a "size or predicate"
  * parameter, such as `Partition`'s `integer | ((T) any -> boolean)`.
@@ -7406,7 +7438,8 @@ export function validateArguments(
           checksDictionaryEntries(internals, idx),
           recordFieldsMayOverlap(internals, idx)
         ) ||
-        admitsRangeRowsAsMatrix(op, param, internals)
+        admitsRangeRowsAsMatrix(op, param, internals) ||
+        admitsCallCells(op, param, internals)
       ) {
         result.push(op);
         deferredIdx.add(result.length - 1);
@@ -7740,7 +7773,8 @@ export function validateArguments(
           checksDictionaryEntries(internals, i),
           recordFieldsMayOverlap(internals, i)
         ) ||
-        admitsRangeRowsAsMatrix(op, param, internals)
+        admitsRangeRowsAsMatrix(op, param, internals) ||
+        admitsCallCells(op, param, internals)
       ) {
         result.push(op);
         deferredIdx.add(result.length - 1);
@@ -8024,7 +8058,8 @@ export function validateArguments(
             checksDictionaryEntries(internals, i - 1),
             recordFieldsMayOverlap(internals, i - 1)
           ) ||
-          admitsRangeRowsAsMatrix(op, varParam, internals)
+          admitsRangeRowsAsMatrix(op, varParam, internals) ||
+          admitsCallCells(op, varParam, internals)
         ) {
           result.push(op);
           deferredIdx.add(result.length - 1);

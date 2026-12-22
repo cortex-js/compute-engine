@@ -529,6 +529,11 @@ length. When they do not, the product with a vector pairs each row with one
 number: `[[1, 2], [3]] · [1, 2]` is `[[1, 2], [6]]`. So the static type of the
 product of a `list<list<number>>` and a vector is
 `list<list<number>> | list<number>`.
+A call of unknown type that stays unevaluated is one cell, as in `Shape`. So
+`[[a(t), 2], [3, 1]]`, with `a` not declared, is a matrix in a product, in an
+integer power and in the matrix operators (`Determinant`, `Inverse`, …),
+although its type `list<list<unknown>>` has no dimensions
+(`boxed-expression/call-cells.ts`).
 Compiled code follows the same rule where the type of the factors states
 that they are matrices; the interval-js target refuses a product of lists
 that may be matrices at run time (the code throws, and the runner answers

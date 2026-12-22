@@ -33,6 +33,7 @@ import {
   tensorCellExpression,
   tensorShape,
 } from '../boxed-expression/tensor-view.js';
+import { computeWithCallCells } from '../boxed-expression/call-cells.js';
 import { totalDegree } from '../boxed-expression/polynomial-degree.js';
 import {
   absentScalarMarker,
@@ -649,7 +650,28 @@ function listedLazyMatrix(
 
 /**
  * The operator definition `def` with an evaluate handler that reads a list
- * of `Range` rows at a matrix parameter as the matrix of its integers.
+ * with calls of unknown type as cells (`[[a(t)^2, 0], [0, 1]]`, with `a` not
+ * declared) as a tensor of symbolic numbers (`computeWithCallCells()`).
+ */
+function withCallCells(def: OperatorDefinition): OperatorDefinition {
+  const evaluate = def.evaluate;
+  if (typeof evaluate !== 'function') return def;
+  return {
+    ...def,
+    evaluate: (ops, options) => {
+      const result = computeWithCallCells(options.engine, ops, (tensors) =>
+        evaluate(tensors, options)
+      );
+      return result === null ? evaluate(ops, options) : result;
+    },
+  };
+}
+
+/**
+ * The operator definition `def` with an evaluate handler that reads a list
+ * of `Range` rows at a matrix parameter as the matrix of its integers, and
+ * a list with calls of unknown type as cells as a tensor
+ * (`withCallCells()`).
  *
  * Before the handler of `def` runs, each operand at a parameter that has a
  * matrix arm (`hasMatrixArm()`, `boxed-expression/validate.ts`) is replaced
@@ -660,6 +682,7 @@ function listedLazyMatrix(
  * unevaluated. The operands at other parameters are not changed.
  */
 function withRangeRowsListed(def: OperatorDefinition): OperatorDefinition {
+  def = withCallCells(def);
   const evaluate = def.evaluate;
   const signature =
     typeof def.signature === 'string' ? parseType(def.signature) : undefined;
@@ -5501,7 +5524,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       },
     }),
 
-    MatrixRank: {
+    MatrixRank: withCallCells({
       examples: [
         'MatrixRank([[1, 2], [2, 4]])',
         'MatrixRank([[1, 2], [3, 4]], {modulus: 2})',
@@ -5610,7 +5633,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         if (isNumber(det)) return ce.number(rowCount);
         return undefined;
       },
-    },
+    }),
 
     IsSquareMatrix: {
       examples: ['IsSquareMatrix([[1, 2], [3, 4]])'],
@@ -5685,7 +5708,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       },
     },
 
-    Cross: {
+    Cross: withCallCells({
       examples: ['Cross([1, 0, 0], [0, 1, 0])'],
       description: 'Cross product of two 3-vectors.',
       complexity: 8300,
@@ -5859,7 +5882,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           ])
           .evaluate();
       },
-    },
+    }),
 
     MatrixPower: withRangeRowsListed({
       examples: ['MatrixPower([[1, 1], [1, 0]], 10)'],
@@ -6345,7 +6368,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
     // 1. Create a diagonal matrix from a vector
     // 2. Extract the diagonal from a matrix as a vector
     // 3. For a scalar, return the scalar (or could create 1x1 matrix)
-    Diagonal: {
+    Diagonal: withCallCells({
       examples: ['Diagonal([[1, 2], [3, 4]])', 'Diagonal([1, 2, 3])'],
       description: 'Extract a matrix diagonal or build a diagonal matrix.',
       complexity: 8200,
@@ -6459,7 +6482,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
 
         return undefined;
       },
-    },
+    }),
 
     // Creates an n×n identity matrix
     IdentityMatrix: {
