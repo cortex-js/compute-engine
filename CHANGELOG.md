@@ -142,6 +142,15 @@
 
 ### Behavior Changes
 
+- **A function mapped over several collections at once refuses a set or a
+  dictionary held by a variable of a wider type** (CE-3895), such as
+  `collection` or `any`, as `zip` does. With
+  `let c: collection<integer> = set(1, 2, 3)`,
+  `map((a, b) => a + b, c, [1, 2, 3])` was `[2, 4, 6]`: it paired the elements
+  of the set in the order that the set stores them. It is now the
+  `incompatible-type` error that `zip(c, [1, 2, 3])` gives. List the collection
+  first with `listFrom(c)`. A `map` over `c` alone is not changed.
+
 - **A union of sets whose elements are stored is a `Set` at any size.** Above
   100 elements in all it stayed a `Union`. A union of more than 100 elements
   with a range or a list still does, and its value is now flat, with its `Set`

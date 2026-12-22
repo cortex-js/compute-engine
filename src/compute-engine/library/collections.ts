@@ -175,6 +175,7 @@ import {
   nanPoint,
   pointArity,
   hasNoPositionsByValue,
+  pairsUnindexedSource,
 } from '../collection-utils.js';
 import {
   MeasuredWalk,
@@ -18001,7 +18002,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // refuses it. Admitted, the `Map` was typed `indexed_collection` and a
       // read by position of it found no element: `Take(Map(f, d, d), 1)` was
       // `[]` (CE-3697). The refusal comes after the check of the callback,
-      // which reads the element type of each source.
+      // which reads the element type of each source. A source of a wider type
+      // that holds a set is refused by its value (`pairsUnindexedSource()`),
+      // when the `Map` is evaluated and in its `collection` handlers.
       if (sourceCount >= 2)
         return engine._fn('Map', [
           fn,
@@ -18013,126 +18016,130 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         ]);
       return engine._fn('Map', [fn, ...collections]);
     },
-    collection: {
-      // The multi-source form advances every source in LOCKSTEP, so a single
-      // unwalkable source stops the whole walk — mirror `isEmpty`/`count`,
-      // which read the same `ops.slice(1)` (the first operand is the
-      // mapping function, not a source).
-      // Read through `mapSource`, as `count`/`isEmpty`/`isFinite`/`at`/
-      // `iterator` all do: an EAGER collection producer (`SetFrom(…)`,
-      // `Characters(…)`) has no collection handlers until it is evaluated and
-      // reports its enumerability as unknown, while `mapSource` resolves it.
-      // Reading the raw operand instead made this facet disagree with every
-      // sibling — `Map(f, SetFrom([1, 2]))` walked fine and counted fine
-      // until the set-kind path started gating its walk on this answer, and
-      // then reported `count` as unknown for a two-element set.
-      isEnumerable: (expr) => {
-        if (!isFunction(expr)) return undefined;
-        if (expr.nops <= 2) return mapSource(expr.op2).isEnumerableCollection;
-        let unknown = false;
-        for (const x of expr.ops.slice(1)) {
-          const e = mapSource(x).isEnumerableCollection;
-          if (e === false) return false;
-          if (e === undefined) unknown = true;
-        }
-        return unknown ? undefined : true;
-      },
-      isLazy: (_expr) => true,
-      callsCallbackOnRead: true,
-      elementMemo: true,
-      count: (expr) => {
-        if (!isFunction(expr)) return undefined;
-        // The count of each source passes through unchanged, a `bigint` too.
-        const sourceCount =
-          expr.nops > 2
-            ? minCount(expr.ops.slice(1).map((c) => mapSource(c).count))
-            : mapSource(expr.op2).count;
-        // A set-kind result counts DISTINCT results: the source's length is
-        // only an upper bound once the callback can map two elements onto one
-        // value (see the `iterator` handler).
-        if (sourceCount === undefined || !producesSet(expr)) return sourceCount;
-        return typeof sourceCount === 'number' && Number.isFinite(sourceCount)
-          ? distinctCount(expr, sourceCount)
-          : undefined;
-      },
-      isEmpty: (expr) => {
-        if (!isFunction(expr)) return undefined;
-        if (expr.nops > 2) {
-          // Empty as soon as *any* source is empty (mirrors Zip).
-          let anyUnknown = false;
+    collection: refusingUnindexedSource(
+      {
+        // The multi-source form advances every source in LOCKSTEP, so a single
+        // unwalkable source stops the whole walk — mirror `isEmpty`/`count`,
+        // which read the same `ops.slice(1)` (the first operand is the
+        // mapping function, not a source).
+        // Read through `mapSource`, as `count`/`isEmpty`/`isFinite`/`at`/
+        // `iterator` all do: an EAGER collection producer (`SetFrom(…)`,
+        // `Characters(…)`) has no collection handlers until it is evaluated and
+        // reports its enumerability as unknown, while `mapSource` resolves it.
+        // Reading the raw operand instead made this facet disagree with every
+        // sibling — `Map(f, SetFrom([1, 2]))` walked fine and counted fine
+        // until the set-kind path started gating its walk on this answer, and
+        // then reported `count` as unknown for a two-element set.
+        isEnumerable: (expr) => {
+          if (!isFunction(expr)) return undefined;
+          if (expr.nops <= 2) return mapSource(expr.op2).isEnumerableCollection;
+          let unknown = false;
           for (const x of expr.ops.slice(1)) {
-            const e = mapSource(x).isEmptyCollection;
-            if (e === true) return true;
-            if (e === undefined) anyUnknown = true;
+            const e = mapSource(x).isEnumerableCollection;
+            if (e === false) return false;
+            if (e === undefined) unknown = true;
           }
-          return anyUnknown ? undefined : false;
-        }
-        return mapSource(expr.op2).isEmptyCollection;
-      },
-      // A set-kind result deduplicates, and deduplication can only SHRINK, so
-      // an infinite source can yield a FINITE set — `Map(x -> 1, Integers)`
-      // holds exactly one element. Unlike `Join`/`Append`, an infinite SET
-      // source settles nothing here either: those pass their elements through
-      // unchanged, while a callback may collapse infinitely many distinct
-      // elements onto one value. So a non-finite source under set semantics
-      // is UNKNOWN, never a definite `false`.
-      isFinite: (expr) => {
-        if (!isFunction(expr)) return undefined;
-        const isSet = producesSet(expr);
-        if (expr.nops > 2) {
-          // Finite as soon as *any* source is finite (mirrors Zip).
-          let anyUnknown = false;
-          for (const x of expr.ops.slice(1)) {
-            const f = mapSource(x).isFiniteCollection;
-            if (f === true) return true;
-            if (f === undefined) anyUnknown = true;
+          return unknown ? undefined : true;
+        },
+        isLazy: (_expr) => true,
+        callsCallbackOnRead: true,
+        elementMemo: true,
+        count: (expr) => {
+          if (!isFunction(expr)) return undefined;
+          // The count of each source passes through unchanged, a `bigint` too.
+          const sourceCount =
+            expr.nops > 2
+              ? minCount(expr.ops.slice(1).map((c) => mapSource(c).count))
+              : mapSource(expr.op2).count;
+          // A set-kind result counts DISTINCT results: the source's length is
+          // only an upper bound once the callback can map two elements onto one
+          // value (see the `iterator` handler).
+          if (sourceCount === undefined || !producesSet(expr))
+            return sourceCount;
+          return typeof sourceCount === 'number' && Number.isFinite(sourceCount)
+            ? distinctCount(expr, sourceCount)
+            : undefined;
+        },
+        isEmpty: (expr) => {
+          if (!isFunction(expr)) return undefined;
+          if (expr.nops > 2) {
+            // Empty as soon as *any* source is empty (mirrors Zip).
+            let anyUnknown = false;
+            for (const x of expr.ops.slice(1)) {
+              const e = mapSource(x).isEmptyCollection;
+              if (e === true) return true;
+              if (e === undefined) anyUnknown = true;
+            }
+            return anyUnknown ? undefined : false;
           }
-          if (anyUnknown) return undefined;
-          return isSet ? undefined : false;
-        }
-        const finite = mapSource(expr.op2).isFiniteCollection;
-        if (finite === false && isSet) return undefined;
-        return finite;
+          return mapSource(expr.op2).isEmptyCollection;
+        },
+        // A set-kind result deduplicates, and deduplication can only SHRINK, so
+        // an infinite source can yield a FINITE set — `Map(x -> 1, Integers)`
+        // holds exactly one element. Unlike `Join`/`Append`, an infinite SET
+        // source settles nothing here either: those pass their elements through
+        // unchanged, while a callback may collapse infinitely many distinct
+        // elements onto one value. So a non-finite source under set semantics
+        // is UNKNOWN, never a definite `false`.
+        isFinite: (expr) => {
+          if (!isFunction(expr)) return undefined;
+          const isSet = producesSet(expr);
+          if (expr.nops > 2) {
+            // Finite as soon as *any* source is finite (mirrors Zip).
+            let anyUnknown = false;
+            for (const x of expr.ops.slice(1)) {
+              const f = mapSource(x).isFiniteCollection;
+              if (f === true) return true;
+              if (f === undefined) anyUnknown = true;
+            }
+            if (anyUnknown) return undefined;
+            return isSet ? undefined : false;
+          }
+          const finite = mapSource(expr.op2).isFiniteCollection;
+          if (finite === false && isSet) return undefined;
+          return finite;
+        },
+        // `Map` preserves the SET kind of its source (`mapResultType`), but a
+        // callback can COLLAPSE two distinct elements onto one value —
+        // `Map(x -> x^2, Set(-1, 1, 2))` maps three distinct elements to the
+        // two values 1 and 4. The enumeration therefore has to deduplicate, or
+        // the lazy node disagrees with what materializing the SAME node
+        // answers: materialization rebuilds through `ce.function('Set', …)`,
+        // which deduplicates in `canonicalSet`. (The image of a set under a
+        // function is a set, so the deduplicated answer is the correct one.)
+        iterator: (expr) => {
+          const base = mapIterator(expr);
+          return isFunction(expr) && producesSet(expr)
+            ? deduplicatingIterator(
+                base,
+                expr.engine._walkIterationLimit(expr),
+                expr.operator
+              )
+            : base;
+        },
+        // On the asynchronous route, a `Map` whose callback can apply an
+        // operator that has only an `evaluateAsync` handler
+        // (`appliesAsyncOnlyOperator()`) gives its cells from the walk of the
+        // iterator with the callback awaited (`mapAsyncWalk`). Any other `Map`
+        // is read with the iterator: its elements are the same on both routes,
+        // and the iterator keeps the compiled path and the element memo. A
+        // set-kind `Map` deduplicates its cells, which the asynchronous walk
+        // does not do yet: it is read with the iterator too.
+        walkSteps: (expr, route) =>
+          isFunction(expr) && !producesSet(expr) && walksAsynchronously(expr)
+            ? mapAsyncWalk(expr, route)
+            : undefined,
+        at: (expr: Expression, index: number | string) =>
+          runUnyielding(mapAtSteps(expr, index, undefined)),
+        // The cell at one position on the asynchronous route, with the same
+        // test as `walkSteps`.
+        atSteps: (expr, index, route) =>
+          isFunction(expr) && !producesSet(expr) && walksAsynchronously(expr)
+            ? mapAtSteps(expr, index, route)
+            : undefined,
       },
-      // `Map` preserves the SET kind of its source (`mapResultType`), but a
-      // callback can COLLAPSE two distinct elements onto one value —
-      // `Map(x -> x^2, Set(-1, 1, 2))` maps three distinct elements to the
-      // two values 1 and 4. The enumeration therefore has to deduplicate, or
-      // the lazy node disagrees with what materializing the SAME node
-      // answers: materialization rebuilds through `ce.function('Set', …)`,
-      // which deduplicates in `canonicalSet`. (The image of a set under a
-      // function is a set, so the deduplicated answer is the correct one.)
-      iterator: (expr) => {
-        const base = mapIterator(expr);
-        return isFunction(expr) && producesSet(expr)
-          ? deduplicatingIterator(
-              base,
-              expr.engine._walkIterationLimit(expr),
-              expr.operator
-            )
-          : base;
-      },
-      // On the asynchronous route, a `Map` whose callback can apply an
-      // operator that has only an `evaluateAsync` handler
-      // (`appliesAsyncOnlyOperator()`) gives its cells from the walk of the
-      // iterator with the callback awaited (`mapAsyncWalk`). Any other `Map`
-      // is read with the iterator: its elements are the same on both routes,
-      // and the iterator keeps the compiled path and the element memo. A
-      // set-kind `Map` deduplicates its cells, which the asynchronous walk
-      // does not do yet: it is read with the iterator too.
-      walkSteps: (expr, route) =>
-        isFunction(expr) && !producesSet(expr) && walksAsynchronously(expr)
-          ? mapAsyncWalk(expr, route)
-          : undefined,
-      at: (expr: Expression, index: number | string) =>
-        runUnyielding(mapAtSteps(expr, index, undefined)),
-      // The cell at one position on the asynchronous route, with the same
-      // test as `walkSteps`.
-      atSteps: (expr, index, route) =>
-        isFunction(expr) && !producesSet(expr) && walksAsynchronously(expr)
-          ? mapAtSteps(expr, index, route)
-          : undefined,
-    },
+      pairsUnindexedSource
+    ),
   },
 
   Filter: {
@@ -32127,6 +32134,13 @@ function mapCells(
     // one level.
     const spineRow = spine.levels.length === 1 ? row : undefined;
     if (spine.bases.length > 1) {
+      // The spine reads the bases of a nested `Map` without its handlers,
+      // which refuse a base without positions (`pairsUnindexedSource()`), so
+      // it is refused here: the walk misses its elements.
+      if (spine.bases.some((c) => hasNoPositionsByValue(c))) {
+        noteIncompleteWalk();
+        return noSteps();
+      }
       // Variadic bottom level: advance every base lockstep, ending as
       // soon as any source ends (mirrors the zipWith form below).
       const sources = spine.bases.map((c) => walkedSource(c).each());

@@ -255,6 +255,7 @@ import {
   zipParticipates,
   isUnindexedCollectionOperand,
   hasNoPositionsByValue,
+  pairsUnindexedSource,
   isCardinalityOperand,
   appliesToListCoordinateTuple,
   addsPointToNumberCollection,
@@ -24980,6 +24981,10 @@ const COLLECTION_LITERAL_HEADS = new Set(['List', 'Set', 'Tuple']);
  * materialization of the view (step 3 of the evaluation) reads its source
  * before them. The evaluation of the operands checks them again
  * (`positionalOperandError()`).
+ *
+ * A `Map` with several sources pairs their elements by position, but its
+ * signature declares each source a `collection`, so it is tested on its own
+ * (`pairedMapSourceError()`).
  */
 function positionalViewSourceError(
   expr: BoxedFunction,
@@ -24987,7 +24992,38 @@ function positionalViewSourceError(
 ): Expression | undefined {
   if (def.evaluate !== undefined || def.collection === undefined)
     return undefined;
+  if (expr.operator === 'Map' && isLibraryOperator(expr))
+    return pairedMapSourceError(expr);
   return unindexedSourceError(expr, def, expr.ops, false);
+}
+
+/**
+ * The `incompatible-type` error of a `Map` with several sources, one of which
+ * has no positions by its value (`pairsUnindexedSource()`), with the frame of
+ * the `Map`, or `undefined`.
+ *
+ * The boxing refuses a source whose type has no positions. A symbol of a wider
+ * declared type (`collection<integer>`) that holds a set is refused here, with
+ * the set as the operand of the error, as `Zip` refuses it. `Map` holds its
+ * operands, so they are not evaluated and boxed again as those of `Zip` are.
+ */
+function pairedMapSourceError(expr: BoxedFunction): Expression | undefined {
+  if (!pairsUnindexedSource(expr)) return undefined;
+  const i = expr.ops.findIndex((x, i) => i > 0 && hasNoPositionsByValue(x));
+  const op = expr.ops[i];
+  const value = isSymbol(op) ? (op.value ?? op) : op;
+  const source = provablyDisjoint(
+    value.type.type,
+    INDEXED_COLLECTION_SHAPE_TYPE
+  )
+    ? value
+    : op;
+  const error = expr.engine.typeError(
+    'indexed_collection',
+    source.type,
+    source
+  );
+  return errorValue(error, { operator: 'Map', index: i + 1 }) ?? error;
 }
 
 /**
@@ -27283,7 +27319,9 @@ function givesAsyncWalk(x: BoxedFunction): boolean {
     );
   if (handlers.isCollection?.(x) === false || !isLibraryOperator(x))
     return false;
-  if (x.operator === 'Map') return !producesSet(x);
+  // A `Map` that pairs a source without positions gives none, because its
+  // handlers refuse it (`refusingUnindexedSource()`).
+  if (x.operator === 'Map') return !producesSet(x) && !pairsUnindexedSource(x);
   // The handler of `Filter` gives no walk for a function-literal predicate
   // in a type computation (`predicateUnboundInView()`).
   if (x.operator === 'Filter') return !staticViewDiverges(x.engine);

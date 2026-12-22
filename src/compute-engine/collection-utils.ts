@@ -7011,6 +7011,21 @@ export function hasNoPositionsByValue(
 }
 
 /**
+ * Whether `expr` is a `Map` with several sources, one of which has no
+ * positions by its value ({@link hasNoPositionsByValue}). Such a `Map` pairs
+ * the elements of its sources by position (`Map(f, xs, ys) = [f(x1, y1), …]`),
+ * so it has no value: its evaluation is an `incompatible-type` error, and its
+ * elements cannot be read. A `Map` with one source pairs nothing.
+ */
+export function pairsUnindexedSource(expr: Expression): boolean {
+  return (
+    isFunction(expr, 'Map') &&
+    expr.nops > 2 &&
+    expr.ops.some((x, i) => i > 0 && hasNoPositionsByValue(x))
+  );
+}
+
+/**
  * True when the type of `x` is a set or a string. Then `|x|` (the operator
  * `Abs`) is the number of elements of `x`, that is `Count(x)`: the
  * cardinality of a set, and the length of a string.
