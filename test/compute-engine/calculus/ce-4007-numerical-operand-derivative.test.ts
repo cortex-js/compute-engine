@@ -233,7 +233,8 @@ print(g(x^2, 3))`);
 print(g(a*t^2, 3))
 print(g(a*x^2, 3))`);
     expect(t).toMatch(/^(NaN|ND\()/);
-    expect(x).toBe(t);
+    // The same result, with the name that the caller wrote.
+    expect(x.replace('x^2', 't^2')).toBe(t);
   });
 
   test('CE-4042: a renamed name of the caller keeps its place in the order', () => {

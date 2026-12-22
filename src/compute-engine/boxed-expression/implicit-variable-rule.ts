@@ -13,6 +13,7 @@
  */
 import { valueIsHidden } from './hidden-values.js';
 import type {
+  BoxedDefinition,
   IComputeEngine as ComputeEngine,
   Expression,
   Scope,
@@ -20,7 +21,7 @@ import type {
 import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import { isOperatorDef, isValueDef } from './definition-guards.js';
-import { isFunction, isSymbol } from './type-guards.js';
+import { isFreeName, isFunction, isSymbol } from './type-guards.js';
 import {
   ANONYMOUS_SLOT_NAMES,
   functionLiteralParameterName,
@@ -177,6 +178,11 @@ export function implicitVariableCandidates(
  * not the bound name: with `F := a·t^2`, the `a` of `2F` is not the index `a`
  * of a sum around the call.
  *
+ * `isBound` tells whether a name is bound around the call when the caller knows
+ * it, and is `undefined` for the other names. In a list that leaves the call
+ * `g(x^2, 3)` of `g(p, x)`, the `x` of the operand is a name of the caller,
+ * not the parameter `x` that the scope holds.
+ *
  * Limitation: a node that is not canonical does not know the names bound around
  * it, so its free names are read with the sorted order (`implicitLimitVariable()`,
  * `binding-sites.ts`).
@@ -184,11 +190,14 @@ export function implicitVariableCandidates(
 export function boundNamesLast(
   body: Expression,
   names: string[],
-  inBounds: ReadonlySet<string>
+  inBounds: ReadonlySet<string>,
+  isBound?: (name: string) => boolean | undefined
 ): string[] {
   const engine = body.engine;
   const isLast = (name: string): boolean => {
     if (inBounds.has(name) || !body.has(name)) return false;
+    const known = isBound?.(name);
+    if (known !== undefined) return known;
     // While the body of the function is canonicalized, its parameter can
     // have no definition yet.
     if (engine._isFunctionLiteralParameter(name)) return true;
@@ -618,17 +627,19 @@ export function parameterFormula(
   if (!isValueDef(def) || !isFunctionLiteralParameter(def.value))
     return undefined;
   const value = def.value.value;
-  if (
-    value === undefined ||
-    value.operator === 'Function' ||
-    value.type.matches('function') ||
+  return value !== undefined && isFormulaValue(value) ? value : undefined;
+}
+
+/** Whether `value`, the value of a parameter, is a formula
+ * (`parameterFormula()`). */
+export function isFormulaValue(value: Expression): boolean {
+  return (
+    value.operator !== 'Function' &&
+    !value.type.matches('function') &&
     // A name of the caller can have another definition in the function: the
     // `x` of `x^2` in `g(x^2, [1, 2])` of `g(p, x)` is not the list.
-    (value.unknowns.length === 0 &&
-      implicitVariableCandidates(value).length === 0)
-  )
-    return undefined;
-  return value;
+    (value.unknowns.length > 0 || implicitVariableCandidates(value).length > 0)
+  );
 }
 
 /**
@@ -655,7 +666,11 @@ export function capturedNames(
  * held then (`heldFormulas()`). */
 const IMPLICIT_LITERALS = new WeakMap<
   Expression,
-  { written: Expression; formulas: string; inBounds: ReadonlySet<string> }
+  {
+    written: Expression;
+    formulas: string;
+    inBounds: ReadonlySet<string>;
+  }
 >();
 
 /** The names of `written` that hold a formula now, each with the candidates of
@@ -676,7 +691,7 @@ function heldFormulas(written: Expression): string {
  * operator is `literal`, whose variable is not written in `written`.
  * `inBounds` are the names in the other operands (`boundNamesLast()`).
  *
- * Limitation: a rebuilt literal has no record. With
+ * Limitation: a literal rebuilt with other names or values has no record. With
  * `e = NIntegrate(a·D(F, t), 0, 1)`, `e.subs({a: 2})` keeps the variable that
  * was chosen for `e`, also when `F` gets a formula afterwards.
  */
@@ -687,6 +702,29 @@ export function noteImplicitLiteral(
 ): void {
   const formulas = heldFormulas(written);
   IMPLICIT_LITERALS.set(literal, { written, formulas, inBounds });
+}
+
+/** The operand as written of `literal`, and the names in the other operands of its
+ * call, when its variable was chosen by the rule of the implicit form. */
+export function implicitLiteralRecord(literal: Expression):
+  | {
+      written: Expression;
+      inBounds: ReadonlySet<string>;
+    }
+  | undefined {
+  return IMPLICIT_LITERALS.get(literal);
+}
+
+/** Give `copy`, a literal rebuilt from `literal`, the record of `literal`
+ * (`noteImplicitLiteral()`) when only the bindings of its names changed. */
+export function carryImplicitLiteral(
+  literal: Expression,
+  copy: Expression
+): void {
+  const known = IMPLICIT_LITERALS.get(literal);
+  if (known === undefined || IMPLICIT_LITERALS.has(copy)) return;
+  if (JSON.stringify(literal.json) === JSON.stringify(copy.json))
+    IMPLICIT_LITERALS.set(copy, known);
 }
 
 /**
@@ -710,9 +748,12 @@ export function noteImplicitLiteral(
  * the names while it evaluates its body, and a name whose formula is hidden
  * would be read as a plain symbol, and taken as the variable.
  */
-export function staleImplicitOperand(
-  literal: Expression
-): { written: Expression; inBounds: ReadonlySet<string> } | undefined {
+export function staleImplicitOperand(literal: Expression):
+  | {
+      written: Expression;
+      inBounds: ReadonlySet<string>;
+    }
+  | undefined {
   const known = IMPLICIT_LITERALS.get(literal);
   if (known === undefined) return undefined;
   const { written, formulas, inBounds } = known;
@@ -725,10 +766,50 @@ export function staleImplicitOperand(
     );
   });
   if (hidden) return undefined;
-  return parameterValues(written) === undefined &&
+  return parameterValues(written, literal) === undefined &&
     heldFormulas(written) === formulas
     ? undefined
     : { written, inBounds };
+}
+
+/** The names of `expr` that were boxed outside the function (`isFreeName()`): a
+ * formula that a call put in an operand holds the names of the caller. A name
+ * as written in the function is not one of them. */
+export function freeNamesIn(expr: Expression): ReadonlySet<string> {
+  const names = new Set<string>();
+  const visit = (node: Expression): void => {
+    if (isSymbol(node)) {
+      if (isFreeName(node)) names.add(node.symbol);
+    } else if (isFunction(node)) node.ops.forEach(visit);
+  };
+  visit(expr);
+  return names;
+}
+
+/** The definition of `name` around `literal`: that of the innermost scope
+ * outside `literal` that binds it. The parameter of `literal` can have the
+ * same name (`(p) => 2p`). */
+function enclosingDefinition(
+  literal: Expression,
+  name: string
+): BoxedDefinition | undefined {
+  if (!isFunction(literal, 'Function')) return undefined;
+  let scope = literal.op1.localScope?.parent;
+  while (scope && !scope.bindings.has(name)) scope = scope.parent;
+  return scope?.bindings.get(name);
+}
+
+/** Whether `name` around `literal` is the parameter of the running call. */
+function isEnclosingBinding(literal: Expression, name: string): boolean {
+  const def = enclosingDefinition(literal, name);
+  const current = literal.engine.lookupDefinition(name);
+  return (
+    isValueDef(def) &&
+    isValueDef(current) &&
+    // One definition for a binding, as `sameBindingDef()` (`binders.ts`, which
+    // imports this module).
+    def.value === current.value
+  );
 }
 
 /**
@@ -741,15 +822,25 @@ export function staleImplicitOperand(
  * `g(p, x) := NIntegrate(p·x, 0, 1)`, the values are `x^2` for `p` and 3 for
  * `x`: put in together, they give the operand `3x^2`, where `x` is only the
  * name of the caller.
+ *
+ * `literal` is the canonical operand made from `written`: its scopes tell which
+ * variable a name of `written` is.
  */
 export function parameterValues(
-  written: Expression
+  written: Expression,
+  literal: Expression
 ): ReadonlyMap<string, Expression> | undefined {
   const ce = written.engine;
   const values = new Map<string, Expression>();
+  const callers = freeNamesIn(written);
   // The free names: the index `p` of a sum in `written` is not the parameter.
   for (const name of new Set([...written.unknowns, ...written.references])) {
+    if (callers.has(name)) continue;
     const formula = parameterFormula(ce, name);
+    // The name in the operand can be another variable than the parameter of
+    // the running call: the `p` of a list or a callback that is given to
+    // `g(p)`. The running call holds the definition of its own parameter.
+    if (formula && !isEnclosingBinding(literal, name)) continue;
     if (formula) values.set(name, formula);
   }
   if (values.size === 0) return undefined;

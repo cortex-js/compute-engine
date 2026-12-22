@@ -52,6 +52,18 @@
   `function g(x) { nIntegrate(x^2, 0, 1) }`, `g(2a)` is now the integral of
   `4a^2`, 4/3, as after `let x = 2a`. `g(2)` is still 1/3.
 
+- **`nIntegrate`, `nLimit` and `nd` in a list that a function returns read the
+  formula that the call gives to a parameter** (CE-4056). With
+  `function g(p) { [nIntegrate(2p, 0, 1) for a in 1..2] }`, both elements of
+  `g(t^2)` are 2/3; they were 1. The same holds for a `map` in the function, and
+  with `nIntegrate(a*p, 0, 1)` the elements are 1/3 and 2/3; they were `NaN`. A
+  list that the function reads and that has its own `p` keeps it: with
+  `let w = [nIntegrate(k*p, 0, 1) for k in 1..2]` and `function v(p) { (w, p) }`,
+  the list in `v(3t)` is `[0.5,1]`; it was `[1.5,3]`. An operator with a written
+  variable no longer reads a name of the caller as a parameter: with
+  `function g(p, x) { [nIntegrate(u => p*u, 0, 1) for z in 1..1] }`, `g(x^2, 3)`
+  is `[NaN]`, as without the list; it was `[4.5]`.
+
 - **`nIntegrate`, `nLimit` and `nd` do not take a function parameter or an index
   around them as their variable when the expression has another name.** With
   `function g(a) { nIntegrate(a*x, 0, 1) }`, the variable is `x` and `g(3)` is

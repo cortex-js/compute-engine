@@ -808,6 +808,17 @@ integral (`implicitIntegralVariables()` in `binding-sites.ts`). So in
   `g(t^3)` is 1. A name of the caller that is also a parameter or a local of the
   function with a value is another variable (`capturedNames()`): with
   `g(p, x) := NIntegrate(p·x, 0, 1)`, `g(x^2, 3)` and `g(t^2, 3)` are both 1.
+  A list or a function that leaves the call can hold a numerical operator that
+  is evaluated after the call ends. The formulas of the parameters are put in
+  its operand, and its variable is chosen again, when the call ends
+  (`openNumericalOperands()`): with
+  `function g(p) { [nIntegrate(a*p, 0, 1) for a in 1..2] }`, `g(t^2)` is the
+  list `1/3, 2/3`. An operand with a written variable (`t => a*p`) keeps it. A
+  name of the operand is the parameter only when it has the definition of the
+  parameter: the `p` of a list or a callback that is given to `g(p)` is another
+  variable. The samples of a numerical operator read a free name of the caller
+  by its own definition (`withOwnFreeNames()`), not by the parameter with the
+  same name.
 - `Integrate` gives each limit that names no variable the next candidate in
   sorted order, when no limit names a variable. A candidate that no limit takes
   stays a free symbol.

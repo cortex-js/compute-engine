@@ -215,6 +215,7 @@ import {
 } from './boxed-expression/parameter-defaults.js';
 import {
   implicitVariableCandidatesAsWritten,
+  isFormulaValue,
   isLibraryDefinition,
 } from './boxed-expression/implicit-variable-rule.js';
 import {
@@ -458,6 +459,25 @@ const MAP_ELEMENT_CHECKS = {
   literalApplication: true,
   mapElement: true,
 } as const;
+
+// Lazy reference to `openNumericalOperands` (`library/calculus.ts`, which
+// imports this module). Injected by that module.
+export type OpenNumericalOperandsFn = (
+  expr: Expression,
+  valueOf: (
+    name: string,
+    def: BoxedDefinition | undefined
+  ) => Expression | undefined,
+  usedNames: ReadonlyArray<Expression>,
+  binds: (node: Expression, names: readonly string[]) => readonly string[]
+) =>
+  | { opened: Expression; close: (substituted: Expression) => Expression }
+  | undefined;
+
+let _openNumericalOperands: OpenNumericalOperandsFn | undefined;
+export function _setOpenNumericalOperands(fn: OpenNumericalOperandsFn): void {
+  _openNumericalOperands = fn;
+}
 
 let _validateArguments: ValidateArgumentsFn | undefined;
 export function _setValidateArguments(fn: ValidateArgumentsFn): void {
@@ -6303,6 +6323,40 @@ type ParameterSub = readonly [
 ];
 
 /**
+ * `expr` prepared for the substitution of `subs` when it holds a numerical
+ * operator whose variable was chosen at boxing, and the walk that chooses the
+ * variable again after the substitution (`openNumericalOperands()`,
+ * `library/calculus.ts`). `undefined` when no formula of `subs` changes such an
+ * operator.
+ */
+function openedNumericalOperands(
+  expr: Expression,
+  subs: ReadonlyArray<ParameterSub>,
+  kept: ReadonlySet<Expression> | undefined
+): ReturnType<OpenNumericalOperandsFn> {
+  if (
+    _openNumericalOperands === undefined ||
+    !subs.some(([, , value]) => isFormulaValue(value)) ||
+    !expr.has(['NIntegrate', 'NLimit', 'ND'])
+  )
+    return undefined;
+  return _openNumericalOperands(
+    expr,
+    (name, def) =>
+      subs.find(
+        ([binding, n]) =>
+          n === name &&
+          binding !== undefined &&
+          def !== undefined &&
+          'value' in def &&
+          sameBindingDef(def.value, binding)
+      )?.[2],
+    subs.map(([, , value]) => value),
+    parameterSubBinds(subs, kept)
+  );
+}
+
+/**
  * Substitute by BINDING identity: rewrite an occurrence only when it resolves
  * to the given binding, whatever it is spelled.
  *
@@ -6415,6 +6469,8 @@ function bindingKeyedSubs(
     return false;
   });
   if (substituted.length === 0) return expr;
+  const numerical = openedNumericalOperands(expr, substituted, kept);
+  if (numerical !== undefined) expr = numerical.opened;
   const { visitSymbol, visitApplication, symbolValue, applicationValue } =
     parameterSubVisitors(substituted);
   const binds = parameterSubBinds(substituted, kept);
@@ -6503,7 +6559,7 @@ function bindingKeyedSubs(
     }
     return undefined;
   };
-  return rewriteWithBinders(
+  const result = rewriteWithBinders(
     expr,
     visitSymbol,
     undefined,
@@ -6514,6 +6570,7 @@ function bindingKeyedSubs(
     binds,
     { setBuilders: true, capture: true }
   );
+  return numerical === undefined ? result : numerical.close(result);
 }
 
 /** A lazy collection with the values of the variables that it reads
