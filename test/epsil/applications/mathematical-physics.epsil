@@ -61,11 +61,9 @@ function checkRel(name: string, actual, expected, rtol = 1e-9) scope console {
 // The period of a pendulum of length L released at the angle θ₀ is
 // T = 4 √(L/g) K(k²), with k = sin(θ₀/2) and K the complete elliptic
 // integral of the first kind in the parameter m = k².
-// workaround (CE-3762): the Epsil name `θ₀` and the LaTeX `\theta_0` are two
-// different names, so the parameter is spelled `theta_0` for the island.
 // workaround: the textbook `K(k^2)` is a product with a variable `K` in
 // LaTeX; the parser reads the MathJSON name `\operatorname{EllipticK}`.
-function pendulumPeriod(L: quantity, g: quantity, theta_0: number) -> quantity {
+function pendulumPeriod(L: quantity, g: quantity, θ₀: number) -> quantity {
   $4\sqrt{\frac{L}{g}}\,\operatorname{EllipticK}\left(\sin^2\frac{\theta_0}{2}\right)$
 }
 

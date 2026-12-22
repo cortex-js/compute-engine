@@ -383,17 +383,23 @@ Give it a type (`A: number`), or write the product with `\cdot`. See
 [Strings and LaTeX islands](/epsil/implementation/#strings-and-latex-islands)
 for the values that an island recognizes.
 
-A Greek letter that is a variable is written with the command of the same name:
+A Greek letter that is a variable is written with the command of the same name.
+The program can write the letter as a character or as a word:
 
 ```epsil
+let θ₀ = 0.5
 let varepsilon = 0.8
 let gamma = 1.4
-[$\varepsilon + 1$, $2\gamma$]
-// ➔ [1.8, 2.8]
+[$2\theta_0$, $\varepsilon + 1$, $2\gamma$]
+// ➔ [1, 1.8, 2.8]
 ```
 
-With no variable `gamma`, `\gamma` is Euler's constant. `\pi`, `\varphi` (the
-golden ratio) and `\zeta` are always the constant or the function of the library.
+`θ` and `theta` are two names in a program. When both are variables, `\theta` is
+the one of the innermost scope, and `theta` when they are in the same scope.
+
+With no variable `γ` or `gamma`, `\gamma` is Euler's constant. `\pi`, `\varphi`
+(the golden ratio) and `\zeta` are always the constant or the function of the
+library. A variable `φ` is written `\phi`.
 
 ### Dialect
 

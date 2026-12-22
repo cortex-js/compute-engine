@@ -2,6 +2,17 @@
 
 ### Resolved Issues
 
+- **In a `$…$` LaTeX island of an Epsil program, `\theta` reads a variable or a
+  parameter named `θ`** (CE-3762). After `let θ = 0.5`, `$2\theta$` is 1; it was
+  the expression `2theta`, with no value. The same holds for the other Greek
+  letters, for `ℏ` (`\hbar`) and `ℓ` (`\ell`), and for a name with a subscript
+  (`\theta_0` reads `θ₀`). When the program declares both `θ` and `theta`,
+  `\theta` is the one of the innermost scope, and `theta` in the same scope.
+  `\varphi` is still the golden ratio and `\zeta` the zeta function: write
+  `\phi` for a variable `φ`. `\gamma_1`, `\delta_1`, `\mu_0` and
+  `\varepsilon_0` also keep their readings, and do not read `γ₁`, `δ₁`, `μ₀`
+  and `ε₀`.
+
 - **A `Map` over a dictionary held by a name declared `collection` or `any` has
   one element for each entry** (CE-3893), as a `Map` over the dictionary itself
   has. With `t` holding `{a: 1, b: 6, e: 8}`, `Length(Map(x ↦ 1, t))` and

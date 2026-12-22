@@ -415,6 +415,191 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
       });
     });
 
+    // CE-3762
+    describe('a name written with a Greek character', () => {
+      test('the variable and the parameter', () => {
+        const program =
+          'let θ = 0.5\nfunction h(t, α) { $\\alpha t^2$ }\n[$\\sin\\theta$, h(3, 2)]';
+        const { value } = executeEpsil(new ComputeEngine(), program);
+        expect(value.at(1)!.re).toBeCloseTo(Math.sin(0.5), 14);
+        expect(value.at(2)!.toString()).toBe('18');
+      });
+
+      test('the name with the word of the command, in the same scope', () => {
+        expect(run('let θ = 0.5\nlet theta = 7\n[$2\\theta$, θ, theta]')).toBe(
+          '[14,0.5,7]'
+        );
+      });
+
+      test('the innermost of the two names', () => {
+        expect(
+          run('let theta = 7\nfunction f(θ) { $\\theta + 1$ }\nf(1)')
+        ).toBe('2');
+        expect(
+          run('let θ = 7\nfunction f(theta) { $\\theta + 1$ }\nf(1)')
+        ).toBe('2');
+        // The initializer reads the parameter, and not the variable that the
+        // statement declares.
+        expect(
+          run('function f(theta) { let θ = $\\theta / 2$; $3\\theta$ }\nf(8)')
+        ).toBe('12');
+      });
+
+      test('a character with more than one command', () => {
+        expect(run('let ε = 2\n[$\\epsilon$, $\\varepsilon$]')).toBe('[2,2]');
+        expect(run('let ε = 2\nlet ϵ = 3\n[$\\epsilon$, $\\varepsilon$]')).toBe(
+          '[3,2]'
+        );
+        expect(run('let φ = 2\n$\\phi$')).toBe('2');
+        // The other character is read only when no name claims the command.
+        expect(run('let ε = 2\nfunction f(ϵ) { $\\varepsilon$ }\nf(3)')).toBe(
+          '2'
+        );
+        expect(
+          run('let varepsilon = 2\nfunction f(ϵ) { $\\varepsilon$ }\nf(3)')
+        ).toBe('2');
+        expect(run('let ϕ = 2\nfunction f(φ) { $\\phi$ }\nf(3)')).toBe('3');
+        expect(run('let ϕ = 2\nlet φ = 3\n$\\phi$')).toBe('2');
+        // The micro sign and the letter mu.
+        expect(run('let \u00b5 = 2\n[$\\mu$, $\u00b5$]')).toBe('[2,2]');
+        expect(run('let \u03bc = 2\n$\\mu$')).toBe('2');
+      });
+
+      test.each([
+        ['γ', 'gamma'],
+        ['ψ', 'psi'],
+        ['ω', 'omega'],
+        ['ς', 'varsigma'],
+        ['ϑ', 'vartheta'],
+        ['Γ', 'Gamma'],
+        ['Δ', 'Delta'],
+        ['Π', 'Pi'],
+        ['Σ', 'Sigma'],
+        ['Φ', 'Phi'],
+        ['Ω', 'Omega'],
+        ['ℏ', 'hbar'],
+        ['ℓ', 'ell'],
+      ])('%s is \\%s', (letter, word) => {
+        expect(run(`let ${letter} = 2\n$\\${word} + 1$`)).toBe('3');
+        expect(run(`let ${letter} = 2\n$${letter} + 1$`)).toBe('3');
+      });
+
+      test('a subscript', () => {
+        expect(
+          run('let θ₁ = 2\nlet θ_max = 3\n[$\\theta_1^2$, $\\theta_{max}$]')
+        ).toBe('[4,3]');
+        expect(
+          run(
+            'let x_θ = 4\nlet Φ_μ = 5\n[$x_\\theta$, $x_{\\theta}$, $\\Phi_\\mu$]'
+          )
+        ).toBe('[4,4,5]');
+        // The name in letters is kept when the program has another `θ`.
+        expect(run('let θ = 1\nlet x_theta = 4\n$x_\\theta$')).toBe('4');
+        const ce = new ComputeEngine();
+        run('let x_theta = 8', ce);
+        expect(run('let θ = 2\n$x_\\theta$', ce)).toBe('8');
+        // An index.
+        expect(run('let x = [5, 6]\nlet θ = 2\n$x_\\theta$')).toBe('6');
+      });
+
+      test('the character in the island', () => {
+        expect(run('let θ = 1\nlet theta = 7\n[$θ$, $\\theta$]')).toBe('[1,7]');
+        expect(run('let ε = 2\nlet ϵ = 3\n$ε + 10ϵ$')).toBe('32');
+        expect(run('let x_θ = 5\n[$x_θ^2$, $x_{θ}$]')).toBe('[25,5]');
+        expect(
+          run('let θ_ω = 5\n[$θ_ω$, $θ_{ω}$, $θ_\\omega$, $\\theta_ω$]')
+        ).toBe('[5,5,5,5]');
+        // A text is not a name.
+        expect(run('let \u00b5 = 2\n$\\text{\u00b5}$')).toBe('"\u00b5"');
+        expect(run('let θ = 2\n$\\text{θ}$')).toBe('"θ"');
+        expect(run('let x_θ = 5\n$\\text{x_θ}$')).toBe('"x_θ"');
+        expect(run('let x_θ = 5\n$[\\text{x\\_theta}, x_\\theta]$')).toBe(
+          '["x_theta",5]'
+        );
+        expect(run('let \u00b5 = 2\n$[\\mu, \\text{a {\u00b5}}]$')).toContain(
+          '\u00b5'
+        );
+      });
+
+      test('the initializer of a declaration', () => {
+        expect(
+          run(
+            'let ε = 8\nfunction f() { let epsilon = $\\epsilon / 2$; epsilon }\nf()'
+          )
+        ).toBe('4');
+        // A function literal reads the variable that holds it.
+        expect(
+          run(
+            'let theta = 7\nfunction f() { let θ = (n) => if n <= 1 { 1 } else { n * $\\theta(n-1)$ }; θ(4) }\nf()'
+          )
+        ).toBe('24');
+      });
+
+      test('a name with many letters', () => {
+        const name = Array(30).fill('ε').join('_');
+        expect(run(`let ${name} = 1\n$\\varepsilon + \\epsilon$`)).toBe(
+          'epsilon + varepsilon'
+        );
+      });
+
+      test('a function', () => {
+        expect(
+          run('function σ(x) { x + 1 }\n[$\\sigma(3)$, $-\\sigma(3)$]')
+        ).toBe('[4,-4]');
+        expect(run('function Γ(x) { x + 1 }\n$\\Gamma(3)$')).toBe('4');
+        expect(run('let θ = 2\n$\\theta(3+1)$')).toBe('8');
+        // The capital beta is a number, and `\Beta(2, 3)` is still a call.
+        expect(run('let Β = 2\n$\\Beta(2, 3)$')).toBe('1/12');
+        const ce = new ComputeEngine();
+        run('let Β = 2', ce);
+        expect(run('$\\Beta(2, 3)$', ce)).toBe('1/12');
+        expect(run('let Β = x => x + 10\n$\\Beta(3)$')).toBe('13');
+      });
+
+      test('a binder of the program and a binder of the island', () => {
+        expect(run('[$\\alpha^2$ for α in 1..3]')).toBe('[1,4,9]');
+        expect(run('sum($\\alpha^2$, α in 1..3)')).toBe('14');
+        expect(run('match 3 { α => $2\\alpha$ }')).toBe('6');
+        expect(run('let θ = 2\n$\\sum_{\\theta=1}^{3}\\theta$')).toBe('6');
+        expect(run('let θ = 2\n$\\int_0^1 \\theta^2 d\\theta$')).toBe('1/3');
+      });
+
+      test('a free name', () => {
+        expect(run('θ + $\\theta$')).toBe('2 * θ');
+        expect(run('D($\\theta^2$, θ)')).toBe('2 * θ');
+        expect(run('$\\theta$ + 1')).toBe('theta + 1');
+      });
+
+      test('a name of an earlier program of the session', () => {
+        const ce = new ComputeEngine();
+        run('let θ = 7', ce);
+        expect(run('$\\theta$', ce)).toBe('7');
+        expect(run('let theta = 1\n$\\theta$', ce)).toBe('1');
+
+        const other = new ComputeEngine();
+        run('let theta = 7', other);
+        expect(run('let θ = 1\n$\\theta$', other)).toBe('1');
+
+        // The initializer reads the name of the earlier program.
+        for (const [outer, inner] of [
+          ['theta', 'θ'],
+          ['θ', 'theta'],
+          ['θ', 'θ'],
+        ]) {
+          const session = new ComputeEngine();
+          run(`let ${outer} = 8`, session);
+          expect(run(`let ${inner} = $\\theta / 2$\n${inner}`, session)).toBe(
+            '4'
+          );
+        }
+      });
+
+      test('the commands of the library', () => {
+        expect(run('let φ = 2\n$\\varphi$')).toBe('"GoldenRatio"');
+        expect(run('let θ = 2\n$\\pi$')).toBe('pi');
+      });
+    });
+
     test('an injected parseLatex reads each island once', () => {
       const seen: unknown[][] = [];
       const parseLatex = (...args: unknown[]): MathJsonExpression => {

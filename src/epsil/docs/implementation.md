@@ -2421,12 +2421,31 @@ variable. `$\varepsilon_r$` also reads the variable `varepsilon_r`, and
 
 - `\pi`, `\varphi`, `\zeta` and `\Pi` do not read a variable of the program.
 - `\gamma_1` does not read a variable `gamma_1`, unless the program also binds
-  `gamma`.
+  `gamma`. `\delta_1` is the Kronecker delta.
 - `\varepsilon_0` and `\mu_0` are physical constants. With braces,
   `\varepsilon_{0}` reads the variable `varepsilon_0`.
 
 A command whose word is the name of a function that a `function` statement
 defines is a call: `$-\sigma(3)$` is the opposite of `sigma(3)`.
+
+A command also reads a name that the program writes with the character of the
+letter: `\theta` is `θ` after `let θ = 0.5`. `\theta_0` reads `θ₀`, and
+`x_\theta` reads `x_θ`. The exceptions are the same, except that `\Pi` reads
+`Π`.
+
+- `θ` and `theta` are two symbols. The command is the one of the innermost
+  scope. In the same scope, it is `theta`. A name of an earlier program of the
+  session is in a scope outside the program.
+- `\varepsilon` is `ε` and `\epsilon` is `ϵ`. A command reads the other
+  character when the program has no name for its own. `\phi` reads `ϕ` and `φ`:
+  the one of the innermost scope, and `ϕ` in the same scope.
+- A name that the program uses and does not bind is read too:
+  `D($\theta^2$, θ)` is `2θ`.
+- The character `θ` in an island is `θ` when the program has that name. An
+  island that has both `\theta` and `θ` reads the two as one name, that of the
+  command, and so is `\operatorname{theta}` when `\theta` is `θ`. In a
+  subscript, the character is a part of the name: `x_θ` is the variable `x_θ`.
+  For the element `θ` of a list `x`, write `x_\theta`.
 
 A `parseLatex` option gets the text of the island only, and does not know the
 variables: leave the option out to read the islands with the engine.
