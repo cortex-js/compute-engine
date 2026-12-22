@@ -1329,8 +1329,20 @@ export type EffectSummary = {
   declared: boolean;
 };
 
+/**
+ * The `function` statements whose effect refusal the static check does not
+ * report (`StaticDiagnosticsOptions.unreportedRefusals`), keyed by source
+ * range, each with the effects of its body without the writes to a constant.
+ */
+export type UnreportedRefusals = Map<string, EffectSet | undefined>;
+
 /** The options of {@link staticDiagnostics}. */
 type StaticDiagnosticsOptions = {
+  /** Receives the source range (`start:end`) of each `function` statement
+   * whose effect refusal is not reported, because only a write to a constant
+   * causes it and that write is reported. A run refuses the statement all the
+   * same, and reads this map to not report the refusal. */
+  unreportedRefusals?: UnreportedRefusals;
   effects?: EffectSummary[];
   declarationTypes?: Map<number, Type>;
   /** Inspect the valid program in canonical order before its temporary
@@ -1453,6 +1465,7 @@ function collectStaticDiagnostics(
         ce,
         ast,
         source,
+        options?.unreportedRefusals,
         into,
         options?.effects,
         options?.declarationTypes,
@@ -1530,6 +1543,7 @@ function canonicalizationDiagnostics(
   ce: ComputeEngine,
   ast: MathJsonExpression,
   source: string,
+  unreportedRefusals: UnreportedRefusals | undefined,
   diagnostics: ParsingDiagnostic[],
   effects?: EffectSummary[],
   declarationTypes?: Map<number, Type>,
@@ -1588,7 +1602,7 @@ function canonicalizationDiagnostics(
     // contract that the body breaks, and the diagnostic made from each, with
     // the range of its statement. A refusal that only a write to a reported
     // constant causes is removed at the end, when every constant is
-    // registered (`refusedOnlyForConstantWrites()`).
+    // registered (`effectsWithoutConstantWrites()`).
     const effectRefusals = new Map<
       MathJsonExpression,
       { statement: ReturnType<ComputeEngine['box']>; contract: EffectContract }
@@ -2821,8 +2835,19 @@ function canonicalizationDiagnostics(
         )
           sites.add(`${other.range[0]}:${other.range[1]}`);
       if (sites.size === 0) continue;
-      if (!refusedOnlyForConstantWrites(ce, statement, contract, sites))
-        continue;
+      const remaining = effectsWithoutConstantWrites(
+        ce,
+        statement,
+        contract,
+        sites
+      );
+      if (remaining === undefined) continue;
+      const offsets = sourceOffsetsOfBoxed(statement);
+      if (offsets !== undefined)
+        unreportedRefusals?.set(
+          `${offsets[0]}:${offsets[1]}`,
+          remaining.effects
+        );
       const index = diagnostics.indexOf(diagnostic);
       if (index >= 0) diagnostics.splice(index, 1);
     }
@@ -2878,9 +2903,10 @@ function nestedEffectRefusals(root: ReturnType<ComputeEngine['box']>): {
 }
 
 /**
- * Whether the canonical `function` statement `statement`, whose body breaks
- * the effect contract `contract`, keeps the contract when the writes to a
- * constant that the check reported are left out. `sites` holds the source
+ * The effects of the canonical `function` statement `statement`, whose body
+ * breaks the effect contract `contract`, when the writes to a constant that
+ * the check reported are left out and the body then keeps the contract;
+ * `undefined` when it still breaks the contract. `sites` holds the source
  * range (`start:end`) of each reported `Assign` or `AddTo`. Each such node of
  * the canonical literal is replaced by a `Tuple` of the positions of its
  * target and of its value, which are still evaluated; every other write,
@@ -2890,19 +2916,19 @@ function nestedEffectRefusals(root: ReturnType<ComputeEngine['box']>): {
  * outside the function for a definition with no effect specifier
  * (`scopeDefault`), effects that the declared ones do not cover otherwise.
  *
- * The result is false when no node is replaced (a node with no source range),
- * and for a destructuring target, which can also write another name.
+ * The result is `undefined` when no node is replaced (a node with no source
+ * range), and for a destructuring target, which can also write another name.
  */
-function refusedOnlyForConstantWrites(
+function effectsWithoutConstantWrites(
   ce: ComputeEngine,
   statement: ReturnType<ComputeEngine['box']>,
   contract: EffectContract,
   sites: ReadonlySet<string>
-): boolean {
-  if (!isFunction(statement, 'DefineFunction')) return false;
+): { effects: EffectSet | undefined } | undefined {
+  if (!isFunction(statement, 'DefineFunction')) return undefined;
   const target = statement.ops[0];
   const literal = statement.ops[1];
-  if (!isSymbol(target) || !isFunction(literal, 'Function')) return false;
+  if (!isSymbol(target) || !isFunction(literal, 'Function')) return undefined;
   const name = target.symbol;
   // The positions that the target of a write evaluates, `undefined` for a
   // target that is not a name, a cell or a field of a name.
@@ -2940,15 +2966,16 @@ function refusedOnlyForConstantWrites(
     return [node.operator, ...node.ops.map(strip)] as MathJsonExpression;
   };
   const stripped = strip(literal);
-  if (!replaced) return false;
+  if (!replaced) return undefined;
   const inferred = inferFunctionLiteralEffects(
     ce,
     ce.box(stripped, { form: 'raw' }),
     { selfName: name }
   );
-  return contract.scopeDefault
+  const kept = contract.scopeDefault
     ? !inferred.escapingWrite
     : isEffectSubset(inferred.effects, contract.declared);
+  return kept ? { effects: inferred.effects } : undefined;
 }
 
 /**

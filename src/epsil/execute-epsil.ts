@@ -29,11 +29,14 @@ import type { Expression, ComputeEngine } from '../compute-engine.js';
 import type { EpsilDebugHooks } from '../compute-engine/types-debug.js';
 import type { ImportResolver } from '../compute-engine/global-types.js';
 import type { BoxedType } from '../common/type/boxed-type.js';
+import { isEffectSubset } from '../common/type/effects.js';
 import {
   isDebugHookFailure,
   noteStatementSources,
+  sourceOfOffsets,
   type StatementSource,
 } from '../common/debug-hook.js';
+import { clauseEffectsExceededMessage } from '../compute-engine/clause-identity.js';
 import { isBindingStatement } from '../compute-engine/function-utils.js';
 import { moduleOfName } from '../compute-engine/module-registry.js';
 
@@ -51,6 +54,7 @@ import {
   isSymbol,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { containsObject } from '../compute-engine/boxed-expression/object-walk.js';
+import { functionLiteralDeclaredEffects } from '../compute-engine/boxed-expression/function-literal.js';
 import { withSharedJson } from '../compute-engine/boxed-expression/shared-json.js';
 import { peekNextSerial } from '../compute-engine/boxed-expression/boxed-object.js';
 import { enterContainedRun } from '../compute-engine/contained-writes.js';
@@ -68,7 +72,10 @@ import {
   displayTypeText,
   visibleNames,
 } from '../compute-engine/scoped-registry.js';
-import { isValueDef } from '../compute-engine/boxed-expression/definition-guards.js';
+import {
+  isOperatorDef,
+  isValueDef,
+} from '../compute-engine/boxed-expression/definition-guards.js';
 import {
   programSourceOrder,
   programInterruption,
@@ -99,6 +106,7 @@ import {
   frameOrderOf,
   rangeIsErrorSite,
   staticDiagnostics,
+  type UnreportedRefusals,
 } from './static-diagnostics.js';
 import { checkableStatements } from './checkable-statements.js';
 import {
@@ -1162,8 +1170,8 @@ function* executeEpsilSteps(
   // `depends-on-failed`. Read from the tree of the parser, before
   // `resolveLibraryNames()` changes it.
   let names: StatementNames | undefined;
-  // The object identifies the statements of this run, also when another run
-  // has the same text.
+  // The object identifies the statements of this run
+  // (`isUnreportedRefusal()`), also when another run has the same text.
   const statementSource: StatementSource = {
     content: source,
     url: options?.url,
@@ -1292,11 +1300,14 @@ function* executeEpsilSteps(
   // pre-evaluation scans, which walk the whole program and have no business
   // running once the budget is gone.
   let budgetExpired: unknown;
+  // The `function` statements that the run refuses only because their body
+  // writes a constant: the pass reports the write, and not the refusal.
+  const unreportedRefusals: UnreportedRefusals = new Map();
   try {
     // The pass writes into `diagnostics` as it goes (rather than returning
     // an array) so that everything it established BEFORE a deadline breach
     // is kept — see the parameter note on `staticDiagnostics`.
-    staticDiagnostics(ce, ast, source, diagnostics);
+    staticDiagnostics(ce, ast, source, diagnostics, { unreportedRefusals });
   } catch (e) {
     // The pass boxes every statement, so it can outlive the host's time
     // budget on its own. `staticDiagnostics` lets an expired budget through
@@ -1442,6 +1453,10 @@ function* executeEpsilSteps(
   // statement can hold the same failure, which is then not reported again.
   // Each failure maps to the diagnostic that reports it.
   const nestedFailures = new Map<object, ParsingDiagnostic | undefined>();
+  // The failures (`failureKey()`) of the `function` statements in
+  // `unreportedRefusals`, for the whole run: a later statement can call the
+  // function whose body holds the refused statement.
+  const constantWriteFailures = new Set<object>();
   const assignments = new AssignmentFailures(
     ce._epsilStatementSources,
     statementSource
@@ -1452,6 +1467,7 @@ function* executeEpsilSteps(
     defSites,
     diagnostics,
     nestedFailures,
+    constantWriteFailures,
     assignments
   );
   // What the run records of each statement, by its index in the source:
@@ -1574,7 +1590,13 @@ function* executeEpsilSteps(
     // A walk that throws is reported as a diagnostic of the statement
     // (`reportWalkFailure`), and the advisory result it was computing is
     // dropped.
-    const markerError = walkValue(walkFailure, () => value.errors[0]);
+    // An error that the static pass stands for (`constantWriteFailures`) is
+    // passed over when the value holds another one, which is then reported.
+    const markerError = walkValue(
+      walkFailure,
+      () =>
+        firstErrorNotIn(constantWriteFailures, value.errors) ?? value.errors[0]
+    );
     const markerCode =
       isFunction(markerError, 'Error') &&
       isFunction(markerError.op1, 'ErrorCode')
@@ -1741,6 +1763,11 @@ function* executeEpsilSteps(
                 d.range[0] >= range[0] &&
                 d.range[1] <= range[1]
             )) ||
+          // The refusal of a `function` statement that only a write to a
+          // constant causes, also when this statement calls the function
+          // that holds the refused one: the static check reports the write.
+          (markerError !== undefined &&
+            constantWriteFailures.has(failureKey(markerError))) ||
           // A use of a local before it has a value: see
           // `reportedAsBlockLocalError()`.
           (markerError !== undefined &&
@@ -1852,7 +1879,9 @@ function* executeEpsilSteps(
       walkValue(walkFailure, () => {
         // A `Map` or `Filter` view that holds no error can still give one
         // when it is read (`lazyViewCellError`).
-        const error = value.errors[0] ?? lazyViewCellError(ce, value);
+        const error =
+          firstErrorNotIn(constantWriteFailures, value.errors) ??
+          lazyViewCellError(ce, value);
         // A failure that a nested statement of this statement reported is
         // not reported again.
         if (error !== undefined && !nestedFailures.has(failureKey(error)))
@@ -1954,6 +1983,16 @@ function* executeEpsilSteps(
   const enclosingUndecidedHook = ce._epsilUndecidedPredicateHook;
   ce._epsilUndecidedPredicateHook = undecided.note;
   ce._epsilStatementResultHook = (boxedStmt, result, i, error) => {
+    if (
+      isUnreportedRefusal(
+        ce,
+        boxedStmt,
+        result,
+        unreportedRefusals,
+        statementSource
+      )
+    )
+      constantWriteFailures.add(failureKey(result));
     if (i === undefined) {
       if (result.operator === 'Error')
         assignments.note(failureKey(result), boxedStmt, result);
@@ -3387,6 +3426,16 @@ function failureKey(error: Expression): object {
   return isFunction(first) || isString(first) ? first : error;
 }
 
+/** The first error of `errors` whose failure (`failureKey()`) is not in
+ * `failures`. */
+function firstErrorNotIn(
+  failures: ReadonlySet<object>,
+  errors: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (failures.size === 0) return errors[0];
+  return errors.find((error) => !failures.has(failureKey(error)));
+}
+
 /**
  * What happens to the value of a NESTED statement: a statement of a
  * `Block` (a function body, a loop body, an `if` branch, a `do` block)
@@ -3726,7 +3775,7 @@ function undecidedPredicateReporter(): {
  * header, and not again at a statement of the body that holds it. The
  * failures reported are added to `failures`, with the diagnostic that
  * reports each one, and the caller clears `failures` at each top-level
- * statement.
+ * statement. A failure in `reportedStatically` is not reported.
  */
 function nestedStatementReporter(
   ce: ComputeEngine,
@@ -3734,6 +3783,7 @@ function nestedStatementReporter(
   defSites: ReturnType<typeof definitionSites>,
   diagnostics: ParsingDiagnostic[],
   failures: Map<object, ParsingDiagnostic | undefined>,
+  reportedStatically: ReadonlySet<object>,
   assignments: AssignmentFailures
 ): (statement: Expression, result: Expression) => void {
   const sites = nestedStatementSites(statements);
@@ -3778,7 +3828,6 @@ function nestedStatementReporter(
     if (reported.has(originKey)) return;
     const lazyError = lazyView ? lazyViewCellError(ce, result) : undefined;
     if (lazyView && lazyError === undefined) return;
-    reported.add(originKey);
     // Building the diagnostic reads definitions and serializes the error;
     // the hook is removed while it runs, so that nothing it evaluates is
     // reported as a statement of the program.
@@ -3791,15 +3840,20 @@ function nestedStatementReporter(
       // splices a `ListJoin` operand. A value nested in other ways still can
       // be deep.)
       const errors = lazyError !== undefined ? [lazyError] : result.errors;
+      const error = firstErrorNotIn(reportedStatically, errors);
+      // A value that holds only such errors does not use the one report of
+      // its range: a later iteration can fail in another way.
+      if (error === undefined && errors.length > 0) return;
+      reported.add(originKey);
       if (
-        errors.length > 0 &&
-        !failures.has(failureKey(errors[0])) &&
-        !reportedAsBlockLocalError(errors[0], diagnostics, origin.range)
+        error !== undefined &&
+        !failures.has(failureKey(error)) &&
+        !reportedAsBlockLocalError(error, diagnostics, origin.range)
       ) {
-        failures.set(failureKey(errors[0]), undefined);
+        failures.set(failureKey(error), undefined);
         const diagnostic = errorValueDiagnostic(
           ce,
-          errors[0],
+          error,
           origin.stmt,
           origin.range,
           defSites,
@@ -3808,7 +3862,7 @@ function nestedStatementReporter(
           result,
           assignments
         );
-        failures.set(failureKey(errors[0]), diagnostic);
+        failures.set(failureKey(error), diagnostic);
         diagnostics.push(diagnostic);
       }
     } catch (e) {
@@ -4554,6 +4608,61 @@ function isEffectContractRefusalValue(error: Expression): boolean {
     expected.string.endsWith(' effects') &&
     isString(got) &&
     got.string.endsWith(' effects')
+  );
+}
+
+/**
+ * Whether `value`, the value of the canonical statement `statement`, is the
+ * refusal of a `function` statement in `refusals`, which the static check of
+ * the program `source` did not report: only a write to a constant causes it.
+ *
+ * A function of an earlier program or of a module also runs its statements in
+ * the current run, and their ranges are those of another source, so the
+ * source of the statement is compared too. The last statement of a function
+ * body is in a `Typed` when the function states its result.
+ *
+ * The refusal has one of three forms: effects that break the ones that the
+ * statement states, a write outside the function with no `scope` effect, and
+ * a clause whose body has more effects than the other clauses of the function
+ * allow. The last form has no other cause than the write to the constant only
+ * when the other effects of the body are among those that the function, as the
+ * other clauses define it, has.
+ */
+function isUnreportedRefusal(
+  ce: ComputeEngine,
+  statement: Expression,
+  value: Expression,
+  refusals: UnreportedRefusals,
+  source: StatementSource
+): boolean {
+  if (refusals.size === 0 || !isFunction(value, 'Error')) return false;
+  const definition = isFunction(statement, 'Typed') ? statement.op1 : statement;
+  if (!isFunction(definition, 'DefineFunction')) return false;
+  const offsets = definition.sourceOffsets;
+  if (offsets === undefined) return false;
+  if (sourceOfOffsets(ce._epsilStatementSources, offsets) !== source)
+    return false;
+  const site = `${offsets[0]}:${offsets[1]}`;
+  if (!refusals.has(site)) return false;
+  if (isEffectContractRefusalValue(value)) return true;
+  const code = errorCode(value.json);
+  if (code === 'scope-not-declared') return true;
+  if (code !== 'incompatible-clause-effects') return false;
+  const name = definition.op1;
+  if (!isSymbol(name)) return false;
+  if (
+    !isString(value.op2) ||
+    value.op2.string !== clauseEffectsExceededMessage(name.symbol)
+  )
+    return false;
+  // The effects that a clause states are those of each clause of the
+  // function, and the static check compared the body with them.
+  if (functionLiteralDeclaredEffects(definition.ops[1]) !== undefined)
+    return true;
+  const def = ce.lookupDefinition(name.symbol);
+  return (
+    isOperatorDef(def) &&
+    isEffectSubset(refusals.get(site), def.operator.effects)
   );
 }
 

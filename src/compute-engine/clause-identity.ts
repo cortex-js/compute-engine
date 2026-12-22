@@ -254,6 +254,16 @@ export function effectContractRefusalContract(
 }
 
 /**
+ * The message of the `incompatible-clause-effects` error of a clause of `name`
+ * whose own body has more effects than the clauses of `name` allow. The same
+ * code is also given to a clause whose effect specifier is not that of the
+ * other clauses; the Epsil run compares the message to tell them apart.
+ */
+export function clauseEffectsExceededMessage(name: string): string {
+  return `The clause's body has effects exceeding the established effects of \`${name}\``;
+}
+
+/**
  * CLAUSE PROVENANCE — the two side-channels that describe a LONE clause, which
  * `multi-clause.ts` §4.2 keeps in the plain single-function representation
  * rather than in clause storage, so neither has anywhere else to live:

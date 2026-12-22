@@ -153,6 +153,14 @@
   after a pipe still names the variable: before `let m = 3`, write
   `200 cm |> "m"`, not `200 cm |> m`.
 
+- **A run of an Epsil program gives one error for a function that writes a
+  constant** (CE-3885). For `const k = [1, 2]` and
+  `function w() { k[1] = 5; 1.0 }`, `executeEpsil()` gives
+  `constant-assignment`, as `checkEpsil()` does. It also gave a `runtime-error`
+  that asked to declare the `scope` effect of `w`, which does not correct the
+  program. A function that also writes a variable outside it keeps both errors,
+  and so does a function with type parameters (`function w<T>(x: T)`).
+
 - **`expand` expands an integer power of a product or a quotient** (CE-3794).
   `expand((n * (n + 1) / 2)^2)` is `1/4 * n^4 + 1/2 * n^3 + 1/4 * n^2`; it was
   `(1/2 * n * (n + 1))^2`. The power of a product with no sum is distributed

@@ -11,6 +11,7 @@ import {
   isSameStatementReRegistration,
 } from './declaration-origin.js';
 import {
+  clauseEffectsExceededMessage,
   clauseSignatureOf as clauseSignatureOfType,
   noteSingleClauseDeclared,
   noteSingleClauseOrigin,
@@ -1132,7 +1133,7 @@ export function defineFunctionClause(
         throw new ClauseDefinitionError(
           'incompatible-clause-effects',
           c === incoming
-            ? `The clause's body has effects exceeding the established effects of \`${id}\``
+            ? clauseEffectsExceededMessage(id)
             : `The stated effects are narrower than the effects of an existing clause of \`${id}\``
         );
 
