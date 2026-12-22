@@ -6979,8 +6979,8 @@ export function isUnindexedCollectionOperand(x: Expression): boolean {
  *
  * A `Dedup` keeps the elements of its source in the order of its walk, as a
  * `Filter` does (`Take(Dedup(Map(f, d)), 1)` was `[1]`). A `Join` with one
- * operand without positions is a set (`Join(Map(f, d), [1])` evaluates to a
- * `Set`), so it has no positions either:
+ * operand without positions is a set, a dictionary, or a collection that can
+ * repeat elements (`Join(Map(f, d), [1])`), so it has no positions either:
  * `Take(Join(Map(f, d), Map(f, d)), 2)` was `[1, 6]`.
  *
  * `seen` holds the views already read: two symbols can hold views of each
@@ -6995,10 +6995,13 @@ export function hasNoPositionsByValue(
   const value = isSymbol(x) ? (x.value ?? x) : x;
   if (provablyDisjoint(value.type.type, INDEXED_COLLECTION_SHAPE_TYPE))
     return true;
-  if (!isFunction(value)) return false;
+  if (value === x && isSymbol(x)) return false;
   seen ??= new Set();
   if (seen.has(value)) return false;
   seen.add(value);
+  // A symbol can hold another symbol (`t := u`), whose value is read in turn.
+  if (isSymbol(value)) return hasNoPositionsByValue(value, seen);
+  if (!isFunction(value)) return false;
   const sources =
     value.operator === 'Map'
       ? value.ops.slice(1)

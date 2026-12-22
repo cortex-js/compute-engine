@@ -83,3 +83,155 @@ describe('A MAP OVER A DICTIONARY THAT GIVES A VALUE MORE THAN ONCE', () => {
     expect(m.toString()).toBe('Set(1, 0, ...)');
   });
 });
+
+/**
+ * CE-3893: a `Map` over a dictionary held by a name whose type admits several
+ * kinds of collection was read as a set, so its count, its walk and its value
+ * kept one copy of each result.
+ */
+describe('CE-3893: A MAP OVER A DICTIONARY HELD BY A NAME OF A GENERAL TYPE', () => {
+  const ONE = ['Function', 1, 'x'];
+
+  function engineWith(type: string, value: any): ComputeEngine {
+    const ce = new ComputeEngine();
+    ce.declare('t', type);
+    ce.assign('t', ce.box(value));
+    return ce;
+  }
+
+  test('the witness', () => {
+    const ce = new ComputeEngine();
+    ce.declare('t', 'collection');
+    ce.assign('t', ce.box({ dict: { a: 1, b: 6, e: 8 } }));
+    expect(
+      ce
+        .box(['Map', ['Function', 1, 'x'], 't'])
+        .evaluate()
+        .toString()
+    ).toBe('Map((x) => 1, t)');
+    expect(
+      ce
+        .box(['Length', ['Map', ['Function', 1, 'x'], 't']])
+        .evaluate()
+        .toString()
+    ).toBe('3');
+    expect(
+      ce
+        .box(['Sum', ['Map', ['Function', 1, 'x'], 't']])
+        .evaluate()
+        .toString()
+    ).toBe('3');
+    expect(
+      ce
+        .box(['ListFrom', ['Map', ['Function', 1, 'x'], 't']])
+        .evaluate()
+        .toString()
+    ).toBe('[1,1,1]');
+  });
+
+  test.each(['any', 'collection<any>', 'set<any> | dictionary<any>'])(
+    'the type %s',
+    (type) => {
+      const ce = engineWith(type, D);
+      const m = ce.box(['Map', ONE, 't']);
+      expect(m.count).toBe(3);
+      expect(ce.box(['ListFrom', m]).evaluate().toString()).toBe('[1,1,1]');
+      expect(m.evaluate({ materialization: true }).toString()).toBe(
+        'Map((x) => 1, t)'
+      );
+    }
+  );
+
+  test('the asynchronous route', async () => {
+    const ce = engineWith('collection', D);
+    const m = ['Map', ONE, 't'];
+    expect((await ce.box(['Length', m]).evaluateAsync()).toString()).toBe('3');
+    expect((await ce.box(['ListFrom', m]).evaluateAsync()).toString()).toBe(
+      '[1,1,1]'
+    );
+  });
+
+  test('a name that holds a name that holds the dictionary', () => {
+    const ce = engineWith('collection', D);
+    ce.declare('s', 'collection');
+    ce.assign('s', ce.box('t'));
+    expect(
+      ce
+        .box(['Sum', ['Map', ONE, 's']])
+        .evaluate()
+        .toString()
+    ).toBe('3');
+  });
+
+  test('the kind follows the value of a later assignment', () => {
+    const ce = engineWith('collection', ['Set', 1, 2, 3]);
+    const m = ce.box(['Map', ONE, 't']);
+    expect(m.count).toBe(1);
+    expect(m.evaluate().toString()).toBe('Set(1)');
+    ce.assign('t', ce.box(['List', 1, 2, 3]));
+    expect(m.evaluate().toString()).toBe('[1,1,1]');
+    ce.assign('t', ce.box(D));
+    expect(m.count).toBe(3);
+    expect(m.evaluate().toString()).toBe('Map((x) => 1, t)');
+  });
+
+  test('another view over the Map, also over the dictionary literal', () => {
+    const ce = engineWith('collection', D);
+    for (const source of [D, 't'] as any[]) {
+      const m = ['Map', ONE, source] as any;
+      const read = (op: any[]) =>
+        ce
+          .box(['ListFrom', op] as any)
+          .evaluate()
+          .toString();
+      expect(read(['Map', ['Function', 2, 'x'], m])).toBe('[2,2,2]');
+      expect(read(['Join', m, ['List', 1]])).toBe('[1,1,1,1]');
+      expect(read(['Append', m, 1])).toBe('[1,1,1,1]');
+      // A set operand makes the join a set.
+      expect(read(['Join', m, ['Set', 5]])).toBe('[1,5]');
+      expect(read(['Dedup', m])).toBe('[1]');
+    }
+  });
+
+  test('two views that share one operand', () => {
+    const ce = engineWith('collection', D);
+    ce.declare('v', 'collection');
+    ce.assign('v', ce.box(['Map', ONE, 't']));
+    const m = ce.box([
+      'Map',
+      ['Function', 2, 'x'],
+      [
+        'Join',
+        ['Map', ['Function', 1, 'x'], 'v'],
+        ['Map', ['Function', 3, 'x'], 'v'],
+      ],
+    ]);
+    expect(m.count).toBe(6);
+    expect(ce.box(['ListFrom', m]).evaluate().toString()).toBe('[2,2,2,2,2,2]');
+  });
+
+  test('a comparison with a set is not decided, as for the literal', () => {
+    const ce = engineWith('collection', D);
+    for (const source of [D, 't'] as any[]) {
+      const m = ['Map', ONE, source] as any;
+      expect(ce.box(['Equal', m, ['Set', 1]]).evaluate().operator).toBe(
+        'Equal'
+      );
+      expect(
+        ce
+          .box(['Equal', m, ['List', 1, 1, 1]])
+          .evaluate()
+          .toString()
+      ).toBe('"True"');
+    }
+  });
+
+  test('two names that hold Maps over each other end', () => {
+    const ce = new ComputeEngine();
+    ce.declare('a', 'collection');
+    ce.declare('b', 'collection');
+    ce.assign('a', ce.box(['Map', ONE, 'b']));
+    ce.assign('b', ce.box(['Map', ONE, 'a']));
+    expect(ce.box(['Length', 'a']).evaluate().operator).toBe('Length');
+  });
+});

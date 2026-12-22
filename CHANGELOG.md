@@ -2,6 +2,22 @@
 
 ### Resolved Issues
 
+- **A `Map` over a dictionary held by a name declared `collection` or `any` has
+  one element for each entry** (CE-3893), as a `Map` over the dictionary itself
+  has. With `t` holding `{a: 1, b: 6, e: 8}`, `Length(Map(x ↦ 1, t))` and
+  `Sum(Map(x ↦ 1, t))` were 1 and are now 3, `ListFrom` of it was `[1]` and is
+  `[1, 1, 1]`, and its value was `Set(1)` and is the `Map`. The same holds for a
+  `Map`, a `Join` or an `Append` over such a `Map`, also with a written
+  dictionary: `Length(Map(x ↦ 2, Map(x ↦ 1, {a: 1, b: 6, e: 8})))` was 1 and is
+  3. The comparison `Map(x ↦ 1, t) == Set(1)` was `True` and stays unevaluated,
+  as it does with a written dictionary.
+
+- **A read by position of a `Map` over a set or a dictionary is an error also
+  when the name holds another name** (CE-3893). With `t` holding the symbol `u`
+  and `u` holding `Set(1, 2, 3)`, `Take(Map(f, t), 2)` read the set in the order
+  of its walk; it is now the `incompatible-type` error, as it is when `t` holds
+  the set.
+
 - **A compiled Epsil program can call a function that reads a top-level `const`
   or `let`** (CE-3754). With `const EPS = 1e-4` and
   `function f(x: real) -> real { x + EPS }`, `epsil --compile` gives `1.0001`

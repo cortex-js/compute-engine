@@ -1294,12 +1294,18 @@ export function holdsAsyncOnlyOperator(x: Expression): boolean {
  * rule `BoxedFunction.isIndexedCollection` applies. The node is indexed when
  * every such source holds an indexed value. It is keyed when one of them
  * holds a dictionary or a record (see `producesKeyed`). Otherwise it is a
- * set when one of them holds a value that is not indexed (a set, or a lazy
- * view over one). This is the precedence the static type of `Join` and
+ * set when one of them holds a set, or a lazy view over one
+ * (`heldKind`). This is the precedence the static type of `Join` and
  * `Append` gives to the kinds of their operands (`joinResultTypeD`): a keyed
  * operand before a set operand, a set operand before a list. Without this,
  * `Join(P, [5, 3])` with `P` holding `Set(3, 1)` enumerated the repeated `3`
  * although its value is the set `Set(3, 1, 5)`.
+ *
+ * A `Map` over a dictionary or a record is neither keyed (its elements are
+ * the results of the callback, not entries) nor a set: it has one element for
+ * each entry, also when two results are equal. `Map(x ↦ 1, d)` with `d`
+ * declared `collection` and holding three entries has three elements, as the
+ * same `Map` over the dictionary literal has.
  *
  * A source that holds no value yet (a valueless symbol, which cannot be
  * enumerated) does not make the node a set: its kind is not known, and the
@@ -1320,11 +1326,80 @@ export function producesSet(expr: Expression): boolean {
       sourceValueDecidesKind(op) &&
       op.isCollection &&
       op.isEnumerableCollection !== false &&
-      op.isIndexedCollection === false
+      op.isIndexedCollection === false &&
+      heldKind(op, new Map()) === 'set'
   );
 }
 
 setProducesSetHook(producesSet);
+
+/**
+ * What a collection holds now: a `set`, a dictionary or a record (`keyed`), a
+ * view without positions that can repeat elements (`repeating`: a `Map` over a
+ * dictionary), or an `indexed` collection.
+ */
+type HeldKind = 'set' | 'keyed' | 'repeating' | 'indexed';
+
+/**
+ * The kind of the value that the collection `op` holds now.
+ *
+ * A symbol answers from its value. A view whose type leaves the kind open
+ * answers from its sources, with the precedence that `producesSet` states. A
+ * collection that is not indexed and has no source of another kind (an
+ * operator of the host typed `collection<T>`) counts as a set.
+ *
+ * `isIndexedCollection` descends through the sources of a view itself, so it
+ * is read only where the descent of this function ends: read at each view, it
+ * makes a chain of `n` views cost `n` times more.
+ *
+ * `kinds` holds the kind of each node already visited, so that a shared
+ * operand is read once. A node that is being read has the kind `indexed`,
+ * which decides nothing, so a cycle of symbols ends.
+ */
+function heldKind(op: Expression, kinds: Map<Expression, HeldKind>): HeldKind {
+  const known = kinds.get(op);
+  if (known !== undefined) return known;
+  kinds.set(op, 'indexed');
+  const kind = computedHeldKind(op, kinds);
+  kinds.set(op, kind);
+  return kind;
+}
+
+/** The body of `heldKind`, for a node that is not visited yet. */
+function computedHeldKind(
+  op: Expression,
+  kinds: Map<Expression, HeldKind>
+): HeldKind {
+  if (op.type.matches(BARE_SET_STRUCTURAL_TYPE)) return 'set';
+  if (
+    isRecordShapedType(op.type.type) ||
+    op.type.matches(DICTIONARY_SHAPE_TYPE)
+  )
+    return 'keyed';
+  if (isSymbol(op)) {
+    const value = op.value;
+    if (value !== undefined) return heldKind(value, kinds);
+  } else if (sourceValueDecidesKind(op)) {
+    const found = new Set<HeldKind>();
+    for (const x of collectionSourceOperands(op))
+      if (x.isCollection) found.add(heldKind(x, kinds));
+    if (found.has('keyed') && adoptsKeyedKind(op)) return 'keyed';
+    if (found.has('set')) return 'set';
+    if (found.has('keyed') || found.has('repeating')) return 'repeating';
+  }
+  return op.isIndexedCollection === false ? 'set' : 'indexed';
+}
+
+/** Whether `expr` is a view that is keyed when a source is: its elements are
+ * the entries of the source. */
+function adoptsKeyedKind(expr: Expression): boolean {
+  return (
+    isFunction(expr, 'Join') ||
+    isFunction(expr, 'Append') ||
+    isFunction(expr, 'Filter') ||
+    isFunction(expr, 'Dedup')
+  );
+}
 
 /**
  * Whether the kind of `expr` (a set, or a collection of another kind) is not
@@ -1343,6 +1418,11 @@ setProducesSetHook(producesSet);
  * value,
  * `Filter(d, p)` is not a set now, but it is one when `d` is later assigned a
  * set, so `Filter(d, p) == Set(6)` stays unevaluated.
+ *
+ * The kind is not known either for a `Map` over a source that holds a
+ * dictionary or a record: it is not a set, but it materializes as one when its
+ * elements are distinct, so its comparison with a set is not decided, as for a
+ * `Map` over a dictionary literal.
  */
 export function collectionKindUnknown(expr: Expression): boolean {
   return collectionKindUnknownAt(expr, 0);
@@ -1364,7 +1444,10 @@ function collectionKindUnknownAt(x: Expression, depth: number): boolean {
   // abstract collection type (`f(1)` with `f: integer -> collection`), whose
   // value can be a set.
   if (sources.length === 0) return true;
-  return sources.some((op) => collectionKindUnknownAt(op, depth + 1));
+  return sources.some(
+    (op) =>
+      holdsKeyedValue(op, depth + 1) || collectionKindUnknownAt(op, depth + 1)
+  );
 }
 
 /** Does this node promise a KEYED collection — a `record` or a `dictionary`?
@@ -1414,14 +1497,7 @@ function producesKeyedAt(expr: Expression, depth: number): boolean {
     expr.type.matches(DICTIONARY_SHAPE_TYPE)
   )
     return true;
-  if (
-    !isFunction(expr, 'Join') &&
-    !isFunction(expr, 'Append') &&
-    !isFunction(expr, 'Filter') &&
-    !isFunction(expr, 'Dedup')
-  )
-    return false;
-  if (!kindFollowsHeldSources(expr)) return false;
+  if (!adoptsKeyedKind(expr) || !kindFollowsHeldSources(expr)) return false;
   return collectionSourceOperands(expr).some(
     (op) => sourceValueDecidesKind(op) && holdsKeyedValue(op, depth + 1)
   );

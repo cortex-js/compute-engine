@@ -77,6 +77,34 @@ describe('A SET HELD BY A SYMBOL OF A WIDER TYPE', () => {
       error('indexed_collection', 'collection<integer>', 'Map((x) => x, c)')
     );
   });
+
+  test('and a Map over a name that holds the name of a set or a dictionary (CE-3893)', () => {
+    for (const [value, element] of [
+      [['Set', 3, 1, 5], 'integer'],
+      [{ dict: { a: 1, b: 6 } }, 'tuple<string, integer>'],
+    ] as any[]) {
+      const ce = new ComputeEngine();
+      ce.declare('u', 'collection');
+      ce.assign('u', ce.box(value));
+      ce.declare('t', 'collection');
+      ce.assign('t', ce.box('u'));
+      const m = ['Map', ['Function', 'x', 'x'], 't'] as any;
+      expect(ce.box(['Take', m, 2]).evaluate().toString()).toBe(
+        error(
+          'indexed_collection',
+          `collection<${element}>`,
+          'Map((x) => x, t)'
+        )
+      );
+      expect(ce.box(['At', m, 2]).evaluate().toString()).toBe(
+        error(
+          'dictionary | indexed_collection | tuple',
+          `collection<${element}>`,
+          'Map((x) => x, t)'
+        )
+      );
+    }
+  });
 });
 
 describe('A DEDUP OF A MAP OVER A DICTIONARY', () => {
@@ -101,7 +129,11 @@ describe('THE SAME OPERATORS OVER A SOURCE WITH POSITIONS', () => {
   });
 
   test('Join still accepts a Map over a dictionary', () => {
-    expect(run(D + 'join(map((e) => e[2], d), [1])')).toBe('Set(1, 6, 8)');
+    expect(run(D + 'join(map((e) => e[2], d), [2])')).toBe('Set(1, 2, 6, 8)');
+    // The join keeps a repeated element, so it stays a Join (CE-3893).
+    expect(run(D + 'listFrom(join(map((e) => e[2], d), [1]))')).toBe(
+      '[1,6,8,1]'
+    );
   });
 
   test('a key read of a dictionary is not refused', () => {
