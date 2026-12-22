@@ -300,7 +300,7 @@ export function repeatedLinearFactor(
   const candidate = ce.function('Multiply', [
     exact,
     ce.function('Power', [
-      ce.function('Subtract', [ce.box(variable), rExact]),
+      ce.function('Subtract', [ce.symbol(variable), rExact]),
       ce.number(s),
     ]),
   ]);

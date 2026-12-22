@@ -2,6 +2,21 @@
 
 ### Resolved Issues
 
+- **An integral, a sum or a product over a variable whose name is not ASCII,
+  such as `θ`, has the value it has over `x`** (CE-4141). In Epsil,
+  `integrate(cos(θ)^2 * sin(θ), (θ, 0, π))` gave the error "Expected
+  `complex | quantity`, got `string` at `θ`" and now gives `2/3`;
+  `integrate(sin(θ), θ)` gave the same error and now gives `-cos(θ)`.
+  `integrate(1 / θ, θ)` gave `0` and now gives `ln(|θ|)`.
+  `polynomialQuotient(θ^3 - 1, θ - 1, θ)` gave an error and now gives
+  `θ^2 + θ + 1`. `sum(1 / (κ * (κ + 1)), (κ, 1, ∞))`,
+  `product(1 - 1 / κ^2, (κ, 2, ∞))` and
+  `contourIntegrate(1 / ζ, ζ, circleContour(0, 1))` stayed unevaluated and now
+  give `1`, `1/2` and `2i * pi`. After
+  `ce.assume(ce.expr(['Greater', {sym: 'θ'}, 4]))`,
+  `ce.ask(['Greater', '_a', '_b'])` gave two answers, one of them with the
+  string `'θ'` for `_a`, and now gives one, with the symbol.
+
 - **A quotient whose denominator has a parameter and expands to 0 at the point
   has the right limit, series and residue.**
   `limit((x - k)/(x^2 - (3 + k)*x + 3k), x, k)` was 0 and is now `-1/(3 - k)`,

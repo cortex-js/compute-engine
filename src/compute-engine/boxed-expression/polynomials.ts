@@ -302,7 +302,7 @@ export function fromCoefficients(
       }
     } else {
       // Higher degree term
-      const xPow = ce.expr(['Power', variable, i]);
+      const xPow = ce.expr(['Power', x, i]);
       if (coef.isSame(1)) {
         terms.push(xPow);
       } else if (coef.isSame(-1)) {

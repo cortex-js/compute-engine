@@ -637,7 +637,7 @@ function contourIntegrateUnbounded(
   const parsed = parseContour(ce, contour, variable, exact?.rounding);
   if ('status' in parsed) return { ...report, ...parsed };
   report.contour = parsed.contour;
-  if (!variable || !isSymbol(ce.expr(variable)))
+  if (!variable || !isSymbol(ce.symbol(variable)))
     return { ...report, reason: 'The integration variable must be a symbol.' };
   if (!original.isValid || !original.isPure)
     return {
@@ -1501,7 +1501,7 @@ function realLineIntegral(
   if (
     typeof principalValue !== 'boolean' ||
     !variable ||
-    !isSymbol(ce.expr(variable))
+    !isSymbol(ce.symbol(variable))
   )
     return {
       ...report,
