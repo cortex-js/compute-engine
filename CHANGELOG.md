@@ -2,6 +2,20 @@
 
 ### Resolved Issues
 
+- **A limit at infinity where the largest terms cancel has a value** (CE-3878).
+  The limits of the ratio test, of the root test, of Stirling's formula and of
+  the definition of the exponential stayed unevaluated.
+  `limit((n!)^(1/n) / n, n, oo)` is now `1 / e`, `limit((1 + x/n)^n, n, oo)`
+  is `e^x`, and `limit(harmonicNumber(n) - ln(n), n, oo)` is `EulerGamma`.
+  This applies to the expressions made of sums, products, powers, roots,
+  exponentials and logarithms, and of `Factorial`, `Gamma`, `GammaLn`,
+  `Digamma` and `HarmonicNumber`. A sum whose divergence depends on such a
+  limit has a value too: the sum of `n!` from 1 to infinity is now `+oo`.
+
+- **`e` to the power of a function named `Ln` that a program defines is not the
+  argument of that function** (CE-3878). With `Ln` declared by the program,
+  `Exp(Ln(2))` gave `2` and now stays `e^(Ln(2))`.
+
 - **An Epsil function literal that calls a local function of a function body is
   accepted where a pure function is expected** (CE-4003). With
   `function ap(f: (real) -> real, x: real) -> real { f(x) }` and

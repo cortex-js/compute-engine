@@ -4,6 +4,7 @@ import type {
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
 
+import { limitFromAsymptoticExpansion } from './asymptotic-expansion.js';
 import { differentiate } from './derivative.js';
 import {
   polynomialDegree,
@@ -195,7 +196,9 @@ function symbolicLimitUncached(
       }
     }
 
-    const r = limitDispatch(b, x, point, dir ?? 0, ce, 0);
+    const r =
+      limitDispatch(b, x, point, dir ?? 0, ce, 0) ??
+      limitByExpansionAtInfinity(b, x, point, ce);
     if (r === undefined) return limitAtSymbolicPoint(b, x, point, dir, ce);
     if (r.isNaN === true) return undefined;
     // A limit in terms of a parameter is the GENERIC answer: `1/a` for
@@ -213,6 +216,43 @@ function symbolicLimitUncached(
     if (e instanceof CancellationError) throw e;
     return undefined;
   }
+}
+
+/**
+ * The limit at an infinite point from the asymptotic expansion of `body`
+ * (`limitFromAsymptoticExpansion()`). The other strategies come first: they
+ * compare the growth of the terms, and this one computes the terms that remain
+ * when the largest ones cancel.
+ *
+ * As in `parametricRationalLimitAtPosInf()`, a body with parameters needs
+ * `allowGenericParameters`: a coefficient with a parameter is read as not 0,
+ * and the caller of `symbolicLimit()` computes the limit with the values of the
+ * parameters when there is no limit in their symbols.
+ *
+ * `ComplexInfinity` is not a point here: the expansion holds only for a real
+ * variable that goes to one end of the real line.
+ */
+function limitByExpansionAtInfinity(
+  body: Expression,
+  x: string,
+  point: Expression,
+  ce: ComputeEngine
+): Expression | undefined {
+  if (!point.isSame(ce.PositiveInfinity) && !point.isSame(ce.NegativeInfinity))
+    return undefined;
+  if (!allowGenericParameters && body.unknowns.some((name) => name !== x))
+    return undefined;
+  const g =
+    point.isNegative === true ? body.subs({ [x]: ce.symbol(x).neg() }) : body;
+  const limit = limitFromAsymptoticExpansion(g, x, {
+    isZero: (c) => isIdenticallyZero(c) === true,
+    isNonZero: (c) => isKnownNonZero(c) || isIdenticallyZero(c) === false,
+    sign: constantSign,
+  });
+  if (limit === undefined) return undefined;
+  return limit.isInfinity === true || isDefiniteValue(limit, x)
+    ? limit
+    : undefined;
 }
 
 /**

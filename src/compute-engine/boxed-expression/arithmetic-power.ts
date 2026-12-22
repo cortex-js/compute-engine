@@ -1950,7 +1950,12 @@ export function pow(
     // e^(ln(y)) = y. (Previously this only reduced because `ln(y)` of a
     // numeric `y` evaluated to a float and `e^float` was computed; now that
     // `ln(2)` stays the exact symbol `Ln(2)`, reduce the inverse pair here.)
-    if (typeof exp !== 'number' && isFunction(exp, 'Ln')) return exp.op1;
+    if (
+      typeof exp !== 'number' &&
+      isFunction(exp, 'Ln') &&
+      isLibraryOperator(exp)
+    )
+      return exp.op1;
 
     // Is the argument an imaginary or complex number?
     //

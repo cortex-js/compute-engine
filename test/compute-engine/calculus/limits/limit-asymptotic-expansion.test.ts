@@ -1,0 +1,129 @@
+/**
+ * Limits at infinity where the terms of largest growth cancel, so that the
+ * next terms of the asymptotic expansion decide the value.
+ */
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil.js';
+
+const shared = new ComputeEngine();
+const run = (source: string): string =>
+  String(executeEpsil(shared, source).value);
+
+describe('CE-3878 limits at infinity from an asymptotic expansion', () => {
+  test('the witness of the issue', () => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(
+      ce,
+      `[
+  limit((n!)^(1/n) / n, n, oo),
+  limit((n+1)! * n^n / (n! * (n+1)^(n+1)), n, oo),
+  limit((2^n / n^3)^(1/n), n, oo),
+  limit(n*(e - (1 + 1/n)^n), n, oo),
+  limit((1 + x/n)^n, n, oo),
+  limit(harmonicNumber(n) - ln(n), n, oo),
+  limit(n! / (sqrt(2*pi*n) * (n/e)^n), n, oo),
+  limit(n * (n^(1/n) - 1) / ln(n), n, oo),
+]`
+    );
+    const expected = [
+      '\\frac1e',
+      '\\frac1e',
+      '2',
+      '\\frac{e}{2}',
+      'e^x',
+      '\\gamma',
+      '1',
+      '1',
+    ];
+    const items = (value as any).ops;
+    expect(items).toHaveLength(expected.length);
+    expected.forEach((latex, i) => {
+      const e = i === 5 ? ce.symbol('EulerGamma') : ce.parse(latex).evaluate();
+      expect([i, items[i].isEqual(e)]).toEqual([i, true]);
+    });
+  });
+
+  test.each([
+    // The next coefficients of the expansions of e and of γ
+    ['limit(n^2*(e - (1+1/n)^n - e/(2n)), n, oo)', '-11/24 * e'],
+    [
+      'limit(n^2*(harmonicNumber(n) - ln(n) - EulerGamma - 1/(2n)), n, oo)',
+      '-1/12',
+    ],
+    ['limit(harmonicNumber(2n) - harmonicNumber(n), n, oo)', 'ln(2)'],
+    ['limit(n*(digamma(n) - ln(n)), n, oo)', '-1/2'],
+    // The central binomial coefficient
+    ['limit((2n)! / ((n!)^2 * 4^n) * sqrt(n), n, oo)', 'sqrt(1 / pi)'],
+    ['limit(gamma(n + a) / (gamma(n) * n^a), n, oo)', '1'],
+    ['limit(2^n * n! / n^n, n, oo)', '0'],
+    ['limit(3^n * n! / n^n, n, oo)', '+oo'],
+    ['limit((1 + x/n)^n, n, -oo)', 'e^x'],
+    ['limit((1 + a/n + b/n^2)^(c*n), n, oo)', 'e^(a * c)'],
+  ])('%s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('a parameter with a value', () => {
+    const at = (x: number) =>
+      String(
+        executeEpsil(
+          new ComputeEngine(),
+          `let x = ${x}\nlimit((1 + x/n)^n, n, oo)`
+        ).value
+      );
+    expect(at(2)).toBe('e^2');
+    expect(at(0)).toBe('1');
+  });
+
+  test('a definition of a name of the library is not used', () => {
+    const ce = new ComputeEngine();
+    const limit = ce.parse('\\lim_{n\\to\\infty}\\frac{(n!)^{1/n}}{n}');
+    ce.pushScope();
+    for (const name of ['Exp', 'Ln', 'Power', 'Divide'])
+      ce.declare(name, {
+        signature: '(any*) -> number',
+        evaluate: () => ce.number(7),
+      });
+    const value = limit.evaluate();
+    ce.popScope();
+    expect(value.isSame(ce.parse('\\frac1e').evaluate())).toBe(true);
+  });
+
+  test('a coefficient that calls another definition of Ln', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('Ln', { signature: '(number) -> real' });
+    const value = ce
+      .parse('\\lim_{n\\to\\infty}\\exp(\\ln(2)+1/n)\\frac{(n!)^{1/n}}{n}')
+      .evaluate();
+    ce.popScope();
+    // `e^{Ln(2)}` is not 2.
+    expect(value.has('Ln')).toBe(true);
+  });
+
+  test('the infinity with no sign is not +∞', () => {
+    const value = run('limit((n! / n^n)^(1/n), n, ComplexInfinity)');
+    expect(value).toMatch(/^lim_/);
+  });
+
+  test.each([
+    // The sign, or a value that oscillates, is not known.
+    'limit((-1)^n * (1+1/n)^n, n, oo)',
+    'limit((1 + sin(n)/n)^n, n, oo)',
+    // The direction of a complex value turns.
+    'limit(exp(n^2 + i*n), n, oo)',
+    'limit(gamma(n + i) / ln(n), n, oo)',
+    // `GammaLn` is the principal logarithm, whose imaginary part is bounded.
+    'limit((gammaLn(n + i) - gammaLn(n)) / ln(n), n, oo)',
+    // The limit is infinite, except for a = e.
+    'limit((a - (1+1/n)^n)*n, n, oo)',
+    // `(x^n)^{1/n}` is not `x` for a negative or a complex `x`.
+    'limit((x^n)^(1/n)*(1+1/n)^n, n, oo)',
+    // The dominant exponentials cancel, and the terms left are not known.
+    'limit((e^n + n - e^n) * (1+1/n)^n, n, oo)',
+    // A sum of decimal numbers that cancel has no reliable sign.
+    'limit((0.1*n+0.2*n-0.3*n)*(1+1/n)^n, n, oo)',
+  ])('%s stays unevaluated', (source) => {
+    expect(run(source)).toMatch(/^lim_/);
+  });
+});

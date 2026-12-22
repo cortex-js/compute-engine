@@ -123,9 +123,11 @@ describe('CE-3946 a rational function with a parameter at infinity', () => {
     expect(limit('c+d-1')).toMatch(/^lim_/);
   });
 
-  test('a power with a large expansion or degree stays unevaluated', () => {
-    expect(atPosInf('(x^{1000000}+a)^{1000}/x')).toMatch(/^lim_/);
-    expect(atPosInf('(a x+b x+c x+d)^{25}/(x+1)^{25}')).toMatch(/^lim_/);
+  test('a power with a large expansion or degree is not expanded', () => {
+    expect(atPosInf('(x^{1000000}+a)^{1000}/x')).toBe('+oo');
+    expect(atPosInf('(a x+b x+c x+d)^{25}/(x+1)^{25}')).toBe(
+      '(a + b + c)^(25)'
+    );
     expect(atPosInf('(a x+b)^{100}/(c x+d)^{100}')).toBe('a^(100) / c^(100)');
   });
 
