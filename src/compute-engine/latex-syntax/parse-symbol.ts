@@ -73,7 +73,8 @@ export function yieldToCommandWord(
 
 /** Whether `latex` has the word `word` other than as a command. */
 function writesInLetters(latex: string, word: string): boolean {
-  return new RegExp(`(?<![\\\\a-zA-Z])${word}(?![a-zA-Z])`).test(latex);
+  // No lookbehind assertion: Safari before 16.4 does not support it
+  return new RegExp(`(?:^|[^\\\\a-zA-Z])${word}(?![a-zA-Z])`).test(latex);
 }
 
 const SYMBOL_PREFIX: Record<string, string> = {

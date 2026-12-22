@@ -369,8 +369,9 @@ const LIBRARY_COMMANDS: ReadonlySet<string> = new Set(['pi', 'varphi', 'zeta']);
 /** Whether `source` writes a name with the part `word` (`varepsilon_r` for
  * `varepsilon`) other than as a LaTeX command. */
 function writesNamePart(source: string, word: string): boolean {
+  // No lookbehind assertion: Safari before 16.4 does not support it
   return new RegExp(
-    `(?<![\\\\\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`,
+    `(?:^|[^\\\\\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`,
     'u'
   ).test(source);
 }
