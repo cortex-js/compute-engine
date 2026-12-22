@@ -2806,6 +2806,9 @@ describe('A REBUILT VALUE-BOUND LITERAL IS CHECKED AGAINST ITS DECLARED EFFECTS'
     // The previous body stays: it does not call `h`.
     const g = ce.lookupDefinition('g')!;
     expect(JSON.stringify(g.value!.value!.json)).not.toContain('["h"');
+    // Refusal must also leave g waiting for the next definition of h.
+    ce.assign('h', ce.box(['Function', ['Add', 'x', 1], 'x']));
+    expect(JSON.stringify(g.value!.value!.json)).toContain('["h","x"]');
   });
 
   test('a rebuild within the contract is installed', () => {

@@ -33,7 +33,7 @@ export function dependentLiteral(
  * This is the one site that mutates a pre-existing definition IN PLACE
  * during the provisional-repair cascade: it does not route through
  * `updateDef`. The Epsil static check records a definition handed to this
- * repair before it runs (`provisionalRegistryRollbackPoint()`). */
+ * repair before it runs (`beforeDefinitionWrite()`). */
 export function installRebuiltLiteral(
   ce: ComputeEngine,
   def: ProvisionalDependent,

@@ -291,12 +291,7 @@ export function registerProvisionalDependents(
 ): void {
   const info = literal === undefined ? undefined : LITERALS.get(literal);
   if (info === undefined) return;
-  let byName = DEPENDENTS.get(ce);
-  if (byName === undefined) {
-    byName = new Map();
-    DEPENDENTS.set(ce, byName);
-  }
-
+  beforeRegistrationWrite(ce, def);
   let registration = REGISTRATIONS.get(def);
   if (registration === undefined || registration.ce !== ce) {
     registration = {
@@ -308,19 +303,8 @@ export function registerProvisionalDependents(
     };
     REGISTRATIONS.set(def, registration);
   }
-  const ref = registration.ref;
-
   const add = (name: string): void => {
-    let waiting = byName.get(name);
-    if (waiting === undefined) {
-      waiting = newWaiting();
-      byName.set(name, waiting);
-    }
-    waiting.refs.add(ref);
-    // The sweep runs here, and not only when a name is read, because an
-    // undeclared name that no declaration ever reads is otherwise never
-    // read.
-    if (waiting.refs.size >= waiting.sweepAt) sweep(waiting);
+    addReference(DEPENDENTS, name, registration);
     registration.names.add(name);
   };
   for (const name of info.heads) {
@@ -339,6 +323,7 @@ export function unregisterProvisionalDependent(def: object | undefined): void {
   if (def === undefined) return;
   const registration = REGISTRATIONS.get(def);
   if (registration === undefined) return;
+  beforeRegistrationWrite(registration.ce, def);
   REGISTRATIONS.delete(def);
   RESOLVED_SOURCE.delete(def);
   dropReference(DEPENDENTS.get(registration.ce), registration);
@@ -357,6 +342,7 @@ function dropReference(
   for (const name of resolved ? registration.resolved : registration.names) {
     const waiting = byName.get(name);
     if (waiting === undefined) continue;
+    beforeReferenceWrite(registration.ce, byName, name, waiting);
     waiting.refs.delete(registration.ref);
     if (waiting.refs.size === 0) byName.delete(name);
   }
@@ -377,21 +363,8 @@ export function noteResolvedDependent(
 ): void {
   const registration = REGISTRATIONS.get(def);
   if (registration === undefined || registration.ce !== ce) return;
-  let byName = RESOLVED.get(ce);
-  if (byName === undefined) {
-    byName = new Map();
-    RESOLVED.set(ce, byName);
-  }
-  let resolved = byName.get(name);
-  if (resolved === undefined) {
-    resolved = newWaiting();
-    byName.set(name, resolved);
-  }
-  resolved.refs.add(registration.ref);
-  // As in `registerProvisionalDependents()`: a name that is never removed
-  // is never read, so the references of collected definitions are swept
-  // here.
-  if (resolved.refs.size >= resolved.sweepAt) sweep(resolved);
+  beforeRegistrationWrite(ce, def);
+  addReference(RESOLVED, name, registration);
   registration.resolved.add(name);
   RESOLVED_SOURCE.set(def, { ops, scope, installed });
 }
@@ -405,7 +378,9 @@ export function refreshResolvedSource(
   installed: Expression
 ): void {
   const source = RESOLVED_SOURCE.get(def);
-  if (source !== undefined) RESOLVED_SOURCE.set(def, { ...source, installed });
+  if (source === undefined) return;
+  beforeRegistrationWrite(REGISTRATIONS.get(def)!.ce, def);
+  RESOLVED_SOURCE.set(def, { ...source, installed });
 }
 
 /** Remove from `RESOLVED` the definitions that a repair re-derived because
@@ -425,6 +400,8 @@ export function takeResolvedDependents(
   for (const { ref, def } of liveDependents(resolved)) {
     const source = RESOLVED_SOURCE.get(def);
     if (source !== undefined && select?.(source.scope) === false) continue;
+    beforeReferenceWrite(ce, byName!, name, resolved);
+    beforeRegistrationWrite(ce, def);
     resolved.refs.delete(ref);
     REGISTRATIONS.get(def)?.resolved.delete(name);
     if (source !== undefined) taken.push({ def, ...source });
@@ -518,64 +495,106 @@ function hasWaitingDefinitions(
   return false;
 }
 
-/**
- * A rollback point of the registry of `ce`: the definitions waiting on each
- * name, the definitions a repair re-derived for each name (`RESOLVED`), and
- * the names each one is held under are copied, and the returned function
- * installs copies of them again, so a second restore of the point is exact.
- * The Epsil static check opens one (`epsil/static-diagnostics.ts`).
- */
-export function provisionalRegistryRollbackPoint(
-  ce: IComputeEngine
-): () => void {
-  const existing = new Map<ProvisionalDependent, Registration>();
-  const names = new Map<Registration, [string[], string[], string[]]>();
-  const sources = new Map<ProvisionalDependent, ResolvedSource | undefined>();
-  const copyRegistry = (
-    registry: WeakMap<object, Map<string, Waiting>>
-  ): (() => void) => {
-    const byName = registry.get(ce);
-    const waiting = new Map<string, Waiting>();
-    for (const [name, w] of byName ?? []) {
-      waiting.set(name, { refs: new Set(w.refs), sweepAt: w.sweepAt });
-      for (const { def } of liveDependents(w)) {
-        const registration = REGISTRATIONS.get(def);
-        if (registration === undefined || existing.has(def)) continue;
-        existing.set(def, registration);
-        names.set(registration, [
-          [...registration.names],
-          [...registration.applies],
-          [...registration.resolved],
-        ]);
-        sources.set(def, RESOLVED_SOURCE.get(def));
-      }
+/** Each open point remembers a definition or name once. A static check or
+ * module can contain many assignments that repair the same definitions.
+ * Keeping all their intermediate states would take quadratic space. */
+type RegistryPoint = {
+  parent: RegistryPoint | undefined;
+  undo: (() => void)[];
+  saved: Set<object | string>;
+};
+const ACTIVE = new WeakMap<object, RegistryPoint>();
+
+export function provisionalRegistryRollbackPoint(ce: IComputeEngine) {
+  const parent = ACTIVE.get(ce);
+  const undo: (() => void)[] = [];
+  ACTIVE.set(ce, { parent, undo, saved: new Set() });
+  return (action: 'restore' | 'keep'): void => {
+    if (parent === undefined) ACTIVE.delete(ce);
+    else ACTIVE.set(ce, parent);
+    if (action === 'restore') {
+      while (undo.length > 0) undo.pop()!();
     }
-    return () => {
-      if (byName === undefined) registry.delete(ce);
-      else {
-        const restored = new Map<string, Waiting>();
-        for (const [name, w] of waiting)
-          restored.set(name, { refs: new Set(w.refs), sweepAt: w.sweepAt });
-        registry.set(ce, restored);
-      }
-    };
   };
-  const restoreDependents = copyRegistry(DEPENDENTS);
-  const restoreResolved = copyRegistry(RESOLVED);
-  return () => {
-    restoreDependents();
-    restoreResolved();
-    for (const [def, registration] of existing) {
-      const [saved, applies, resolved] = names.get(registration)!;
-      registration.names = new Set(saved);
-      registration.applies = new Set(applies);
-      registration.resolved = new Set(resolved);
-      REGISTRATIONS.set(def, registration);
-      const source = sources.get(def);
+}
+
+/** The reverse index and the source move together. Save them once per
+ * definition, including the absence of a registration on a fresh install. */
+function beforeRegistrationWrite(ce: IComputeEngine, def: object): void {
+  for (let point = ACTIVE.get(ce); point; point = point.parent) {
+    if (point.saved.has(def)) break;
+    point.saved.add(def);
+    const previous = REGISTRATIONS.get(def);
+    const saved = previous && {
+      ...previous,
+      names: new Set(previous.names),
+      applies: new Set(previous.applies),
+      resolved: new Set(previous.resolved),
+    };
+    const source = RESOLVED_SOURCE.get(def);
+    point.undo.push(() => {
+      if (saved === undefined) REGISTRATIONS.delete(def);
+      else REGISTRATIONS.set(def, saved);
       if (source === undefined) RESOLVED_SOURCE.delete(def);
       else RESOLVED_SOURCE.set(def, source);
+    });
+  }
+}
+
+/** Appending a reference can be undone in constant time, even when many
+ * definitions wait on the same name. Sweeps only discard dead references. */
+function addReference(
+  registry: WeakMap<object, Map<string, Waiting>>,
+  name: string,
+  { ce, ref }: Registration
+): void {
+  let byName = registry.get(ce);
+  if (byName === undefined) registry.set(ce, (byName = new Map()));
+  let waiting = byName.get(name);
+  if (waiting?.refs.has(ref)) return;
+  beforeReferenceWrite(ce, byName, name, waiting, ref);
+  if (waiting === undefined) byName.set(name, (waiting = newWaiting()));
+  waiting.refs.add(ref);
+  // A name that never gains or loses a definition is never read.
+  if (waiting.refs.size >= waiting.sweepAt) sweep(waiting);
+}
+
+/** For a new name, forget the entire set on rollback. For an existing
+ * name, undo appends individually until the first removal, when the
+ * original order matters. */
+function beforeReferenceWrite(
+  ce: IComputeEngine,
+  byName: Map<string, Waiting>,
+  name: string,
+  waiting: Waiting | undefined,
+  append?: WeakRef<ProvisionalDependent>
+): void {
+  let point = ACTIVE.get(ce);
+  if (point === undefined) return;
+  const key =
+    byName === DEPENDENTS.get(ce) ? 'waiting:' + name : 'resolved:' + name;
+  for (; point; point = point.parent) {
+    if (point.saved.has(key)) break;
+    if (waiting === undefined) {
+      point.undo.push(() => byName.delete(name));
+    } else if (append === undefined) {
+      const sweepAt = waiting.sweepAt;
+      const refs = new Set(waiting.refs);
+      point.undo.push(() => {
+        waiting.refs = refs;
+        waiting.sweepAt = sweepAt;
+        byName.set(name, waiting);
+      });
+    } else {
+      const sweepAt = waiting.sweepAt;
+      point.undo.push(() => {
+        waiting.refs.delete(append);
+        waiting.sweepAt = sweepAt;
+      });
+      continue;
     }
-  };
+    point.saved.add(key);
+  }
 }
 
 /** Remove from the registry the definitions waiting on `name` and return
@@ -598,9 +617,11 @@ export function takeProvisionalDependents(
   const taken =
     select === undefined ? live : live.filter((entry) => select(entry.def));
   if (taken.length === 0) return undefined;
+  beforeReferenceWrite(ce, byName!, name, waiting);
   if (taken.length === live.length) byName!.delete(name);
   else for (const entry of taken) waiting.refs.delete(entry.ref);
   for (const entry of taken) {
+    beforeRegistrationWrite(ce, entry.def);
     const registration = REGISTRATIONS.get(entry.def);
     registration?.names.delete(name);
     registration?.applies.delete(name);
