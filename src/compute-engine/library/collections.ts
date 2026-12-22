@@ -109,8 +109,7 @@ import { computeBroadcastCell } from '../boxed-expression/broadcast-cell-widenin
 
 import {
   basicIndexedCollectionHandlers,
-  hasTailElement,
-  splicedTailElements,
+  readingTailOperands,
   broadcastOverIndexedCollections,
   canEnumerateFiniteSource,
   canEnumerateOperand,
@@ -5760,33 +5759,6 @@ function withFirst(
 // Shared instance of the basic handlers, used by the `Set` handlers to
 // delegate the literal (non-comprehension) cases.
 const SET_BASE_HANDLERS = basicIndexedCollectionHandlers();
-
-/**
- * The set literal that the `Set` handlers read for `expr`: `expr` itself, or,
- * for a literal with a `Tail` element (`Set(Tail(u))`), the set of its
- * elements with the operands of `u` spliced (`splicedTailElements()`) and the
- * repeated ones removed. Read as written, the literal had one element, the
- * `Tail` call; read with the spliced operands of the basic handlers, it could
- * repeat an element. Only the `Tail` elements are evaluated, so the other
- * elements are read as in any other set literal, and an impure one does not
- * run again at each read.
- */
-function readableSetLiteral(expr: Expression): Expression {
-  // A comprehension (`Set(Tail(k), Element(k, S))`) substitutes its body
-  // before it evaluates it: its `Tail` is not an element.
-  if (
-    !hasTailElement(expr) ||
-    !isFunction(expr) ||
-    parseSetComprehension(expr.ops) !== null
-  )
-    return expr;
-  // In the canonical order, as `canonicalSet` stores the elements.
-  const set = distinctSetElements(splicedTailElements(expr));
-  return expr.engine._fn(
-    'Set',
-    isUnorderedSet('Set', set) ? sortSetElements(set) : set
-  );
-}
 
 /**
  * The elements of a set literal, each one once (`isSameValue()`: two type
@@ -14875,7 +14847,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       return evaluatedListLiteralAsync(engine, ops, options);
     },
     eq: defaultCollectionEq,
-    collection: basicIndexedCollectionHandlers(),
+    collection: readingTailOperands(basicIndexedCollectionHandlers()),
   } as OperatorDefinition,
 
   // Extensional set. Elements do not repeat. The order of the elements is not significant.
@@ -15061,87 +15033,82 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       }
       return undecided ? undefined : true;
     },
-    collection: {
-      ...SET_BASE_HANDLERS,
-      // A set is not indexable
-      at: undefined,
-      indexWhere: undefined,
-      // A comprehension computes its elements on demand
-      isLazy: (expr) =>
-        isFunction(expr) && parseSetComprehension(expr.ops) !== null,
-      count: (written) => {
-        if (!isFunction(written)) return 0;
-        const expr = readableSetLiteral(written);
-        if (!isFunction(expr)) return undefined;
-        const comp = parseSetComprehension(expr.ops);
-        if (comp === null) return expr.nops;
-        // Cardinality of the comprehension: number of distinct substituted
-        // bodies. Symbolic or infinite domains are not enumerable: undefined.
-        return enumerateSetComprehension(comp)?.length;
+    collection: readingTailOperands(
+      {
+        ...SET_BASE_HANDLERS,
+        // A set is not indexable
+        at: undefined,
+        indexWhere: undefined,
+        // A comprehension computes its elements on demand
+        isLazy: (expr) =>
+          isFunction(expr) && parseSetComprehension(expr.ops) !== null,
+        count: (expr) => {
+          if (!isFunction(expr)) return 0;
+          const comp = parseSetComprehension(expr.ops);
+          if (comp === null) return expr.nops;
+          // Cardinality of the comprehension: number of distinct substituted
+          // bodies. Symbolic or infinite domains are not enumerable: undefined.
+          return enumerateSetComprehension(comp)?.length;
+        },
+        isEmpty: (expr) => {
+          if (!isFunction(expr)) return true;
+          const comp = parseSetComprehension(expr.ops);
+          if (comp === null) return expr.nops === 0;
+          const elements = enumerateSetComprehension(comp);
+          return elements === undefined ? undefined : elements.length === 0;
+        },
+        isFinite: (expr) => {
+          if (!isFunction(expr)) return true;
+          const comp = parseSetComprehension(expr.ops);
+          if (comp === null) return true;
+          if (enumerateSetComprehension(comp) !== undefined) return true;
+          // A comprehension over a finite domain is finite even when it cannot
+          // be enumerated. The converse doesn't hold: a condition may filter an
+          // infinite domain down to a finite set, so otherwise we can't tell.
+          if (comp.domain?.isFiniteCollection === true) return true;
+          return undefined;
+        },
+        iterator: (expr) => {
+          if (!isFunction(expr)) return SET_BASE_HANDLERS.iterator(expr);
+          const comp = parseSetComprehension(expr.ops);
+          if (comp === null) return SET_BASE_HANDLERS.iterator(expr);
+          const elements = enumerateSetComprehension(comp);
+          // Non-enumerable comprehension: no iterator (`each()` yields nothing;
+          // consumers should check `isFinite`/`count` first, e.g. `Reduce`)
+          if (elements === undefined) return undefined;
+          let i = 0;
+          return {
+            next: () =>
+              i >= elements.length
+                ? { value: undefined, done: true as const }
+                : { value: elements[i++], done: false as const },
+          };
+        },
+        // Three-valued membership: `true` when an element matches, `false`
+        // only when every element is definitively different from `target`
+        // (concrete values), `undefined` otherwise — e.g. a symbolic target
+        // (`Element(ω, {-1, 1})`) is indeterminate, not refuted.
+        contains: (expr, target) => {
+          if (!isFunction(expr)) return undefined;
+          const comp = parseSetComprehension(expr.ops);
+          if (comp !== null) return setComprehensionContains(comp, target);
+          return indexedLiteralSetContains(expr, target);
+        },
+        // Derived from the domain's element type, never enumerated: this
+        // handler is reached from `describe()` for every `Set` operand a
+        // `'types'`-shape type handler receives, so it must not evaluate
+        // anything. The previous handler substituted the bound variable over
+        // the enumerated domain and widened the results, which decided nothing
+        // for a domain that is infinite or has no value yet.
+        elttype: (expr) => {
+          if (!isFunction(expr)) return SET_BASE_HANDLERS.elttype!(expr);
+          const comp = setComprehensionShape(expr.ops);
+          if (comp === null) return SET_BASE_HANDLERS.elttype!(expr);
+          return setComprehensionElementType(expr.engine, comp);
+        },
       },
-      isEmpty: (written) => {
-        if (!isFunction(written)) return true;
-        const expr = readableSetLiteral(written);
-        if (!isFunction(expr)) return undefined;
-        const comp = parseSetComprehension(expr.ops);
-        if (comp === null) return expr.nops === 0;
-        const elements = enumerateSetComprehension(comp);
-        return elements === undefined ? undefined : elements.length === 0;
-      },
-      isFinite: (expr) => {
-        if (!isFunction(expr)) return true;
-        const comp = parseSetComprehension(expr.ops);
-        if (comp === null) return true;
-        if (enumerateSetComprehension(comp) !== undefined) return true;
-        // A comprehension over a finite domain is finite even when it cannot
-        // be enumerated. The converse doesn't hold: a condition may filter an
-        // infinite domain down to a finite set, so otherwise we can't tell.
-        if (comp.domain?.isFiniteCollection === true) return true;
-        return undefined;
-      },
-      iterator: (written) => {
-        if (!isFunction(written)) return SET_BASE_HANDLERS.iterator(written);
-        const expr = readableSetLiteral(written);
-        if (!isFunction(expr)) return undefined;
-        const comp = parseSetComprehension(expr.ops);
-        if (comp === null) return SET_BASE_HANDLERS.iterator(expr);
-        const elements = enumerateSetComprehension(comp);
-        // Non-enumerable comprehension: no iterator (`each()` yields nothing;
-        // consumers should check `isFinite`/`count` first, e.g. `Reduce`)
-        if (elements === undefined) return undefined;
-        let i = 0;
-        return {
-          next: () =>
-            i >= elements.length
-              ? { value: undefined, done: true as const }
-              : { value: elements[i++], done: false as const },
-        };
-      },
-      // Three-valued membership: `true` when an element matches, `false`
-      // only when every element is definitively different from `target`
-      // (concrete values), `undefined` otherwise — e.g. a symbolic target
-      // (`Element(ω, {-1, 1})`) is indeterminate, not refuted.
-      contains: (written, target) => {
-        if (!isFunction(written)) return undefined;
-        const expr = readableSetLiteral(written);
-        if (!isFunction(expr)) return undefined;
-        const comp = parseSetComprehension(expr.ops);
-        if (comp !== null) return setComprehensionContains(comp, target);
-        return indexedLiteralSetContains(expr, target);
-      },
-      // Derived from the domain's element type, never enumerated: this
-      // handler is reached from `describe()` for every `Set` operand a
-      // `'types'`-shape type handler receives, so it must not evaluate
-      // anything. The previous handler substituted the bound variable over
-      // the enumerated domain and widened the results, which decided nothing
-      // for a domain that is infinite or has no value yet.
-      elttype: (expr) => {
-        if (!isFunction(expr)) return SET_BASE_HANDLERS.elttype!(expr);
-        const comp = setComprehensionShape(expr.ops);
-        if (comp === null) return SET_BASE_HANDLERS.elttype!(expr);
-        return setComprehensionElementType(expr.engine, comp);
-      },
-    },
+      (set) => isFunction(set) && parseSetComprehension(set.ops) === null
+    ),
   } as OperatorDefinition,
 
   Length: {
@@ -15376,7 +15343,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       return listed === undefined ? undefined : tupleOf(engine, listed);
     },
     eq: defaultCollectionEq,
-    collection: basicIndexedCollectionHandlers(),
+    collection: readingTailOperands(basicIndexedCollectionHandlers()),
   },
 
   // The Desmos point-list surface form. Importers emit it, and the LaTeX
@@ -19540,8 +19507,23 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // A list literal is a value: evaluating it lists the elements of each
     // finite spread operand, also when that operand is a lazy collection
     // (`snapshotListJoin`). An infinite operand keeps the lazy view.
-    evaluate: (ops, { engine: ce, numericApproximation }) =>
-      snapshotListJoin(ce, ops, numericApproximation === true),
+    //
+    // The value of a spread operand can be a `Sequence` (`[...Tail(u)]`): it
+    // spreads its operands, each one as one element, as a list does. The lazy
+    // view that is kept holds that list too: a `Sequence` would be spliced
+    // into the operands of the view, which are spread in their turn.
+    evaluate: (ops, { engine: ce, numericApproximation }) => {
+      const approximate = numericApproximation === true;
+      if (!ops.some((op) => isFunction(op, 'Sequence')))
+        return snapshotListJoin(ce, ops, approximate);
+      const segments = ops.map((op) =>
+        isFunction(op, 'Sequence') ? ce._fn('List', op.ops) : op
+      );
+      return (
+        snapshotListJoin(ce, segments, approximate) ??
+        ce._fn('ListJoin', segments)
+      );
+    },
     type: (ops, context) => {
       const elements = joinedElementTypeD(ops);
       return BoxedType.forResult(

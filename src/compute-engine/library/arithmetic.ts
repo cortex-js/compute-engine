@@ -57,6 +57,7 @@ import {
 } from '../boxed-expression/machine-broadcast.js';
 import { boxStoreElement } from '../boxed-expression/machine-number.js';
 import { isViewOverHeldEagerSource } from '../boxed-expression/boxed-function.js';
+import { isLiteralWithSequenceElement } from '../boxed-expression/listed-element.js';
 import {
   runWithEvaluationEffects,
   withEvaluationEffects,
@@ -20292,6 +20293,8 @@ function processMinMaxItem(
  * - A view over a source that is not a collection value yet (`Rest(g(3))`)
  *   is not known to be finite before it is evaluated
  *   (`isViewOverHeldEagerSource`).
+ * - A literal with an element that can evaluate to a `Sequence`
+ *   (`[Tail(u)]`) has the elements of the sequence only in its value.
  * - A view with a wrapper that `orderIndependentSource` can remove,
  *   `Reverse(Sort([3, x, 1]))`, is read as its value, and the caller removes
  *   the wrappers of that value. They are removed only when the `Sort` could
@@ -20300,6 +20303,7 @@ function processMinMaxItem(
  */
 function readsSumOperandValue(first: Expression): boolean {
   return (
+    isLiteralWithSequenceElement(first) ||
     isViewOverHeldEagerSource(first) ||
     isViewOverUntypedSource(first) ||
     (first.isCollection && orderIndependentSource(first) !== first)

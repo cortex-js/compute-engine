@@ -36,6 +36,20 @@
   explodes above 100 elements.** `s = union(s, set(m))` under `for m in 1..250`
   did not end in 20 seconds; it now takes less than one.
 
+- **`map`, `filter` and `sum` over a list literal read each value of a call
+  that gives several** (CE-4019). With `u = x^2 + sin(y) + 3` and
+  `function ops(e) { tail(e) }`, `map(w => w * 2, [ops(u)])` now gives
+  `[2x^2, 2sin(y), 6]`, as `[tail(u)]` written in the call does; it gave
+  `[6sin(y)x^2]`. The same holds for the other operations that read a list
+  without evaluating it, for a set, and for `Sum` and `ForAll` with an index
+  over the list.
+
+- **A list literal that spreads `tail(u)` has one element for each operand**
+  (CE-4021). `[...tail(u)]` had the length 1; it is now `[x^2, sin(y), 3]`.
+
+- **`rest` of a `rest`, and other views of a view, of a list with an error
+  element give a list**, not a set, so repeated elements and the order are kept.
+
 ## 0.231.2 _2026-12-21_
 
 ### New Features

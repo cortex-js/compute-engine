@@ -199,6 +199,7 @@ import {
   listedHostArguments,
   listingDepth,
   listedLiteralElements,
+  isLiteralWithSequenceElement,
   mayBeSetComprehension,
   producesKeyed,
   producesSet,
@@ -25890,6 +25891,7 @@ function settleAbsentableLazyOperands(
  * `library/collections.ts`).
  */
 function isHeldEagerSource(x: Expression): boolean {
+  if (isLiteralWithSequenceElement(x)) return true;
   if (isFunction(x, 'Function') || x.isCollection) return false;
   if (isFunction(x, 'If')) return isSelectedCollectionSource(x);
   if (isFunction(x)) return x.operator !== 'Which';
@@ -25955,7 +25957,9 @@ function isSelectedCollectionSource(x: Expression): boolean {
  * (`isSelectedCollectionSource()`): the `If` is not a collection, and the
  * walk of `Reverse(If(c, [3, 4], [1, 2]))` found no element, so its `Sum`
  * stayed unevaluated. Such a source is selected whatever the finiteness of
- * the view. (CE-2844)
+ * the view. (CE-2844) So is a literal with an element that can evaluate to a
+ * `Sequence` (`isLiteralWithSequenceElement()`): the walk of the view reads
+ * that element as one.
  */
 export function isViewOverHeldEagerSource(
   x: Expression,
@@ -25972,7 +25976,8 @@ export function isViewOverHeldEagerSource(
         !(
           narrow &&
           isTypedAsCollection(op) &&
-          !isSelectedCollectionSource(op)
+          !isSelectedCollectionSource(op) &&
+          !isLiteralWithSequenceElement(op)
         )) ||
       isViewOverHeldEagerSource(op, depth + 1, narrow)
   );
@@ -26305,9 +26310,29 @@ function settleHeldEagerSources(
   let ops: Expression[] | undefined;
   for (let k = 0; k < sources.length; k++) {
     const { index, source, expected } = sources[k];
-    const value = values[k];
+    let value = values[k];
     const frame = { operator: expr.operator, index: index + 1 };
-    if (!value.isValid) return { error: errorValue(value, frame) ?? value };
+    if (!value.isValid) {
+      const error = errorValue(value, frame);
+      if (error !== undefined) return { error };
+      // A literal with a failed cell (`errorValue()` finds no error in it)
+      // is not an error: the operator reads the cell as an element, as it
+      // reads the cell of a literal written with it. A view over such a
+      // literal does not replace the source, because the type of an invalid
+      // view does not give the type of its elements (`Reverse([1, <error>])`
+      // is typed `string`): the operator walks the view as written.
+      if (!isIterableWithFailedCells(value) && !isFunction(value, 'Tuple')) {
+        if (!isViewOverSequenceLiteral(source)) return { error: value };
+        // The walk of a source that is not pure would run its elements a
+        // second time, so it is replaced: by the elements of its value, or
+        // by its value when that has no end.
+        if (isTransitivelyPure(source)) continue;
+        if (value.isFiniteCollection === true)
+          value = ce._fn(value.isIndexedCollection ? 'List' : 'Set', [
+            ...value.each(),
+          ]);
+      }
+    }
     // A slot that reads its source by position (`ArgMax`, `Differences`)
     // refuses a value without positions (a set, a dictionary). The boxing
     // refuses such a literal operand, but a symbol of a wider declared type
@@ -26700,7 +26725,28 @@ function materializesAfterOperands(
 ): boolean {
   if (def.lazy === true) return false;
   if (isDisplayPreviewOf(expr, options)) return false;
-  return expr.ops.some((x) => isTypedAsCollection(x) && isHeldEagerSource(x));
+  return expr.ops.some(
+    (x) =>
+      (isTypedAsCollection(x) && isHeldEagerSource(x)) ||
+      isViewOverSequenceLiteral(x)
+  );
+}
+
+/** Whether `x` is a lazy view over a literal with an element that can
+ * evaluate to a `Sequence` (`isLiteralWithSequenceElement()`), at any depth
+ * of nested views: `Map(f, [Tail(u)])`. The walk of the view reads that
+ * element as one until the view is evaluated. */
+function isViewOverSequenceLiteral(x: Expression, depth = 0): boolean {
+  return (
+    depth <= 8 &&
+    isFunction(x) &&
+    x.isLazyCollection === true &&
+    x.ops.some(
+      (op) =>
+        isLiteralWithSequenceElement(op) ||
+        isViewOverSequenceLiteral(op, depth + 1)
+    )
+  );
 }
 
 /**
@@ -29622,7 +29668,11 @@ function isAbstractCollectionType(type: BoxedType): boolean {
 function abstractSourcesHoldIndexedValues(expr: BoxedFunction): boolean {
   let found = false;
   for (const op of collectionSourceOperands(expr)) {
-    if (!sourceValueDecidesKind(op)) continue;
+    // The type of a view over a list with a failed cell can be `unknown`
+    // because of that cell, also when the type of the list decides the kind
+    // (`Rest([1, <error>])`): the kind is then the kind of the source.
+    if (!sourceValueDecidesKind(op) && (expr.isValid || !op.isCollection))
+      continue;
     if (op.isIndexedCollection !== true) return false;
     found = true;
   }
