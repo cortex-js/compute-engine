@@ -2,6 +2,17 @@
 
 ### Resolved Issues
 
+- **A numeric integral over an infinite range is accurate for an integrand that
+  oscillates but does not change sign** (CE-3919).
+  `NIntegrate(t => 2 * BesselJ(1, t)^2 / t, 0, oo)`, whose value is 1, gave
+  `1.0000006319064294` and now gives `0.9999999999996839`. The same holds for
+  `Integrate(…).N()`, which also reports a smaller error, and for compiled code.
+  Not improved: an integrand whose oscillation has no fixed period
+  (`sin(t^2)^2 / t^2`), that has a jump in each period, that oscillates many
+  times before it starts to decrease (`1 / ((2 + cos(285t)) * (1 + t^4))`), or
+  whose range starts far from 0 compared with the period, and an integrand that
+  computes another integral. These keep the previous value.
+
 - **A bound of an integral that calls a function on the variable of an outer
   limit has the right value when the function reads a global variable of the
   same name** (CE-3917). With `x := 5` and `h := t ↦ x + t`,
@@ -858,9 +869,7 @@
   `1.1557239`; it now gives `1.1557273497909213` (`π/e`).
   `NIntegrate(x => sin(x)/x, -oo, oo)` gave `21` and now gives
   `3.141592653589792`, and `NIntegrate(x => cos(x^2), -oo, oo)` gave `-14213387`
-  and now gives `1.2533141373155015`. An integrand that oscillates but does not
-  change sign is not fixed: `NIntegrate(t => 2 * BesselJ(1, t)^2 / t, 0, oo)`
-  still gives `1.0000006` (CE-3919).
+  and now gives `1.2533141373155015`.
 
 - **`RSolve` solves a recurrence with a subtraction** (CE-3784).
   `rSolve([a(n+2) == 4*a(n+1) - 4*a(n), a(0) == 1, a(1) == 4], a, n)` gave the

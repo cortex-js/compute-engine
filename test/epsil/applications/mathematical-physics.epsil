@@ -433,13 +433,11 @@ checkNear(
   encircled,
   1e-12,
 )
-// workaround (CE-3919): over [0, ∞) the integral of the oscillating integrand
-// is 1.0000006, an error of 6e-7 that `nIntegrate` does not report.
 checkNear(
   "all the energy",
   nIntegrate(t => 2 * besselJ(1, t)^2 / t, 0, ∞),
   1,
-  1e-6,
+  1e-12,
 )
 
 // A grating of N slits: the interference factor sin²(Nφ/2) / sin²(φ/2) has

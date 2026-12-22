@@ -190,10 +190,12 @@ import { mixTags } from '../numerics/random.js';
 import {
   adaptiveQuadrature,
   initialPanelsForDimensions,
+  insideQuadrature,
   insideReplay,
   quadratureBeatsMonteCarlo,
 } from '../numerics/gauss-kronrod.js';
 import {
+  integrateOneSignOscillatory,
   integrateSemiInfiniteOscillatory,
   integrateTrigProduct,
   trigSumOfPlan,
@@ -4661,6 +4663,25 @@ function integrateRealPart(
     Number.isFinite(gk.estimate)
   )
     return { estimate: gk.estimate, error: gk.error };
+  // An infinite interval and an integrand that oscillates but does not change
+  // sign, so that `integrateSemiInfiniteOscillatory` found no lobes: they are
+  // taken between its local minima. `∫₀^∞ 2·J₁(t)²/t dt = 1` was `1.00000063`.
+  // Fewer lobes are used for an integrand that did not compile, and for an
+  // integral inside the integrand of another one. The result of the quadrature
+  // is kept for an integrand that computes an integral: its error includes the
+  // errors of the inner integrals, and the error of the lobes does not.
+  if ((aInf || bInf) && !options.nested.holdsIntegral) {
+    const expensive = !options.compiled || insideQuadrature();
+    const r = integrateOneSignOscillatory(
+      jsf,
+      lower,
+      upper,
+      gk,
+      ce._deadlineFrame,
+      expensive ? { maxIntervals: INTERPRETED_QUADRATURE_PANELS } : undefined
+    );
+    if (r !== null) return r;
+  }
   // A singular corner that the quadrature could not resolve, on a finite
   // interval: the integral is computed again on the two halves of the
   // interval, each written in the distance `u` to its bound

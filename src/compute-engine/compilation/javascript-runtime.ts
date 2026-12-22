@@ -178,6 +178,7 @@ import {
   quadratureBeatsMonteCarlo,
 } from '../numerics/gauss-kronrod.js';
 import {
+  integrateOneSignOscillatory,
   integrateSemiInfiniteOscillatory,
   integrateTrigProduct,
   trigSumOfPlan,
@@ -729,6 +730,50 @@ let activeIntegrals = 0;
  *  which is what tells an enclosing quadrature its estimate is incomplete. */
 let nestedEvalsLeft = 0;
 
+/** The budget of the nested evaluations of all the calls of
+ *  `lobesBetweenMinima` in the current outermost integral. It is separate from
+ *  `nestedEvalsLeft`: these calls only improve an estimate, so they must not
+ *  use up the budget of the integrals that give the value. */
+let lobeEvalsLeft = 0;
+
+/** Whether a call of `lobesBetweenMinima` is running. */
+let inLobes = false;
+
+/**
+ * `integrateOneSignOscillatory` for `integrate`, with the budget
+ * `lobeEvalsLeft`. Returns `null` when this budget is used up. A call inside
+ * the integrand of another one uses the budget that is already in use.
+ */
+function lobesBetweenMinima(
+  f: (x: number) => number,
+  a: number,
+  b: number,
+  whole: { estimate: number; error: number }
+): number | null {
+  // A nested integral uses fewer lobes: it is computed at each node of the
+  // enclosing quadrature.
+  const options =
+    activeIntegrals > 1 || insideQuadrature()
+      ? { maxIntervals: 330 }
+      : undefined;
+  const run = () =>
+    integrateOneSignOscillatory(f, a, b, whole, undefined, options)?.estimate ??
+    null;
+  if (inLobes) return run();
+  if (lobeEvalsLeft <= 0) return null;
+  const evalsLeft = nestedEvalsLeft;
+  nestedEvalsLeft = lobeEvalsLeft;
+  inLobes = true;
+  try {
+    const estimate = run();
+    return nestedEvalsLeft < 0 ? null : estimate;
+  } finally {
+    inLobes = false;
+    lobeEvalsLeft = nestedEvalsLeft;
+    nestedEvalsLeft = evalsLeft;
+  }
+}
+
 /**
  * `f` wrapped so that each evaluation made on behalf of a NESTED integral (one
  * running inside another integral's integrand) consumes budget, and answers
@@ -749,8 +794,10 @@ function budgetedIntegrand(f: (x: number) => number): (x: number) => number {
  * and must then run its work inside `try { … } finally { activeIntegrals--; }`.
  */
 function enterIntegral(): boolean {
-  if (activeIntegrals === 0) nestedEvalsLeft = NESTED_QUADRATURE_BUDGET;
-  else if (nestedEvalsLeft <= 0) {
+  if (activeIntegrals === 0) {
+    nestedEvalsLeft = NESTED_QUADRATURE_BUDGET;
+    lobeEvalsLeft = NESTED_QUADRATURE_BUDGET;
+  } else if (nestedEvalsLeft <= 0) {
     // A refusal answers `NaN` to an enclosing quadrature, so the counter must
     // also show exhaustion. If a nested integral used the budget to exactly
     // zero, the counter is not yet negative. Then the enclosing integral does
@@ -1093,17 +1140,21 @@ export const SYS_HELPERS = {
       // through — the Monte-Carlo fallback would spend 1e7 samples on the same
       // exhausted integrand.
       if (nestedEvalsLeft < 0) return NaN;
+      if (r.converged || r.extrapolated === true) return r.estimate;
+      // An infinite interval and an integrand that oscillates but does not
+      // change sign: its lobes are taken between its local minima, as in the
+      // interpreter (`integrateRealPart`, library/calculus.ts).
+      if (!Number.isFinite(a) || !Number.isFinite(b)) {
+        const estimate = lobesBetweenMinima(f, a, b, r);
+        if (nestedEvalsLeft < 0) return NaN;
+        if (estimate !== null) return estimate;
+      }
       // Next to a singular corner that the quadrature could not resolve
       // (`singularCorner`), the unconverged estimate is returned, as the
       // interpreter does (`integrateRealPart`, library/calculus.ts): Monte
       // Carlo is less accurate there (see `QuadratureResult`,
       // numerics/endpoint-quadrature.ts).
-      if (
-        r.converged ||
-        r.extrapolated === true ||
-        r.singularCorner === true ||
-        quadratureBeatsMonteCarlo(r, 10e6)
-      )
+      if (r.singularCorner === true || quadratureBeatsMonteCarlo(r, 10e6))
         return r.estimate;
       // A nested integral (inside a compiled integral, `activeIntegrals > 1`,
       // or inside a quadrature of the interpreter, `insideQuadrature()`) has

@@ -23,11 +23,13 @@ function run(source: string): number[] {
 
 describe('CE-3776: nIntegrate over (−∞, ∞) of an oscillating integrand', () => {
   test('the witness', () => {
-    // The third element is CE-3919: its integrand does not change sign.
-    const [a, b] = run(`[nIntegrate(x => cos(x) / (x^2 + 1), -∞, ∞), N(π / e),
+    // The integrand of the third element does not change sign (CE-3919).
+    const [a, b, c] =
+      run(`[nIntegrate(x => cos(x) / (x^2 + 1), -∞, ∞), N(π / e),
  nIntegrate(t => 2 * besselJ(1, t)^2 / t, 0, ∞)]`);
     expect(Math.abs(a - Math.PI / Math.E)).toBeLessThan(1e-14);
     expect(Math.abs(a - b)).toBeLessThan(1e-14);
+    expect(Math.abs(c - 1)).toBeLessThan(1e-12);
   });
 
   test.each([

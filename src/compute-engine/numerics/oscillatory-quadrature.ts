@@ -892,14 +892,22 @@ const PERIOD_WINDOW = 36;
  * `3·m` widths gave the period 1 instead of 7.
  */
 function lobeBlock(widths: number[]): number {
+  const m = widthPeriod(widths, 1e-8);
+  return m % 2 === 0 ? m : 2 * m;
+}
+
+/** The period of the last `PERIOD_WINDOW` lobe widths, from 1 to 12, or 0
+ * when they have none. Two widths are equal when their relative difference is
+ * at most `tolerance`. */
+function widthPeriod(widths: number[], tolerance: number): number {
   const n = widths.length;
   for (let m = 1; m <= 12 && n >= PERIOD_WINDOW + m; m++) {
     let periodic = true;
     for (let k = n - PERIOD_WINDOW; k < n - m && periodic; k++)
       periodic =
         Math.abs(widths[k + m] - widths[k]) <=
-        1e-8 * Math.max(widths[k], widths[k + m]);
-    if (periodic) return m % 2 === 0 ? m : 2 * m;
+        tolerance * Math.max(widths[k], widths[k + m]);
+    if (periodic) return m;
   }
   return 0;
 }
@@ -952,17 +960,7 @@ function blockLevin(
     noise.push(error);
   }
   const blockSum = (j: number) => s[j] - s[j - 1];
-  // `first` is the first block of the tail.
-  let first = 1;
-  for (let j = 2; j < s.length; j++) {
-    const b = blockSum(j);
-    const previous = blockSum(j - 1);
-    const signChange =
-      Math.sign(b) !== Math.sign(previous) &&
-      Math.min(Math.abs(b), Math.abs(previous)) > noise[j] + noise[j - 1];
-    const growth = Math.abs(b) - Math.abs(previous) > noise[j] + noise[j - 1];
-    if (signChange || growth) first = j;
-  }
+  const first = smoothTailStart(s, noise);
   // The partial sums `s[0]` to `s[end − 1]` are used: up to `LEVIN_BLOCKS`
   // blocks from the first block of the tail.
   const end = Math.min(s.length, first + LEVIN_BLOCKS - 1);
@@ -1010,6 +1008,27 @@ function blockLevin(
 }
 
 /**
+ * The first block of the tail of the blocks whose sums have one sign and
+ * decrease: the block after the last one that has a sign different from the
+ * block before it, or is larger in magnitude, by more than the errors of the
+ * two blocks. `s` are the partial sums of the blocks (`s[0]` is the sum
+ * before the block 1), and `noise[j]` is the error of the sum of block `j`.
+ */
+function smoothTailStart(s: number[], noise: number[]): number {
+  let first = 1;
+  for (let j = 2; j < s.length; j++) {
+    const b = s[j] - s[j - 1];
+    const previous = s[j - 1] - s[j - 2];
+    const tolerance = noise[j] + noise[j - 1];
+    const signChange =
+      Math.sign(b) !== Math.sign(previous) &&
+      Math.min(Math.abs(b), Math.abs(previous)) > tolerance;
+    if (signChange || Math.abs(b) - Math.abs(previous) > tolerance) first = j;
+  }
+  return first;
+}
+
+/**
  * Heuristic: are the recent lobe magnitudes trending downward (convergent)?
  *
  * With at most 20 lobes, the average magnitude of the last 5 lobes is
@@ -1052,6 +1071,413 @@ function lobesDecaying(lobes: number[], centers: number[]): boolean {
     return decaying(from, from + ((n - from) >> 1), n);
   }
   return decaying(n >> 2, n >> 1, n);
+}
+
+/** The number of lobes that `minimaIntegral` integrates, and the smaller
+ * number for a caller with an expensive integrand (`maxIntervals`). All of
+ * them are integrated, also when fewer lobes give an accurate sum: a feature
+ * of the integrand that is far from the lower bound is then seen. */
+const MINIMA_LOBES = 480;
+const FEW_MINIMA_LOBES = 120;
+
+/** The largest number of evaluations of the integrand for each lobe, on
+ * average. A smooth lobe takes about 130. An integrand with a jump or a
+ * singular point in each lobe takes some thousands. */
+const MINIMA_LOBE_EVALUATIONS = 250;
+
+/** The largest relative error of a value of `minimaIntegral`. */
+const MINIMA_ACCURACY = 1e-8;
+
+/** The tolerance on the lobe widths for the period of the lobes of
+ * `minimaIntegral`. It is larger than the tolerance for lobes between zeros
+ * (`lobeBlock`), because the widths can approach their period slowly: the
+ * lobes of `J₁(t)²/t` have the widths `π + c/k²`. */
+const MINIMA_WIDTH_TOLERANCE = 1e-3;
+
+/**
+ * `∫ₐ^∞ f(t) dt` for an integrand that oscillates but does not change sign
+ * on its tail, as `J₁(t)²/t` or `(2 + cos t)/t²`. There are no zeros at which
+ * `f` changes sign, so a lobe is the interval between two consecutive local
+ * minima of `|f|`. The integrals of the lobes have one sign and decrease
+ * smoothly, and `dTransform` finds their sum.
+ *
+ * The end of a lobe is the zero of `f(t + h) − f(t − h)`, not the minimum
+ * itself. The computed value of `f` does not change over about `10⁻⁸` next to
+ * a minimum, so a search for the smallest value would put a random error of
+ * that size in the end of each lobe. The zero of the difference is found to
+ * the rounding of the abscissa. Its distance to the minimum does not matter:
+ * with the same `h` for all the lobes, it changes smoothly from one lobe to
+ * the next.
+ *
+ * Returns `null` when fewer than three minima are found, when the widths of
+ * the lobes have no period (the minima of `sin²(t²)/t²` get closer), or when
+ * the lobes or their sum do not have an accurate value.
+ */
+function minimaIntegral(
+  integrand: (x: number) => number,
+  a: number,
+  deadline: number | DeadlineFrame | undefined,
+  budget: { maxIntervals?: number }
+): { estimate: number; error: number } | null {
+  let evaluations = 0;
+  const f = (x: number) => {
+    evaluations += 1;
+    return integrand(x);
+  };
+  // The first three minima, approximately. They give the scale of the
+  // oscillation.
+  const m1 = nextMinimum(f, a, deadline);
+  const m2 = m1 && nextMinimum(f, m1.x, deadline);
+  const m3 = m2 && nextMinimum(f, m2.x, deadline);
+  if (!m1 || !m2 || !m3 || m3.sign !== m2.sign) return null;
+  const sign = m2.sign;
+  const width = Math.min(m2.x - m1.x, m3.x - m2.x);
+  const h = width / 16;
+  const slope = (x: number) => sign * (f(x + h) - f(x - h));
+
+  // The scan evaluates `f` once at each point `origin + j·h`. `slope` at the
+  // point `j − 1` is the difference of the values at `j` and `j − 2`.
+  const origin = m2.x - width / 2;
+  let j = 1;
+  let before = f(origin);
+  let current = f(origin + h);
+  const nextEnd = (maxSteps: number): number | null => {
+    let falling: { x: number; slope: number } | undefined;
+    for (let i = 0; i < maxSteps; i++) {
+      j += 1;
+      const next = f(origin + j * h);
+      const s = sign * (next - before);
+      if (!Number.isFinite(s)) return null;
+      before = current;
+      current = next;
+      const x = origin + (j - 1) * h;
+      if (s < 0) falling = { x, slope: s };
+      else if (s > 0 && falling !== undefined)
+        return bisectZero(slope, falling.x, falling.slope, x, s, deadline);
+    }
+    return null;
+  };
+
+  let cur = nextEnd(64);
+  if (cur === null) return null;
+  const head = adaptiveQuadrature(f, a, cur, {
+    singularEndpoints: true,
+    deadline,
+    ...budget,
+  });
+  if (
+    head.divergent ||
+    !(head.converged || head.extrapolated === true) ||
+    !Number.isFinite(head.estimate) ||
+    !Number.isFinite(head.error)
+  )
+    return null;
+
+  const lobes: number[] = [];
+  const ends = [cur];
+  const widths: number[] = [];
+  const lobeErrors: number[] = [];
+  let largestLobe = 0;
+  let maxWidth = width;
+  const count =
+    budget.maxIntervals === undefined ? MINIMA_LOBES : FEW_MINIMA_LOBES;
+  const maxEvaluations = evaluations + MINIMA_LOBE_EVALUATIONS * count;
+  let sum = head.estimate;
+  let sumError = head.error;
+  let block = 0;
+  while (lobes.length < count) {
+    checkDeadline(deadline);
+    // The sum cannot be accurate, or costs too much.
+    if (evaluations > maxEvaluations) return null;
+    if (lobes.length > 0 && sumError > MINIMA_ACCURACY * Math.abs(sum))
+      return null;
+    const end = nextEnd(Math.ceil((6 * maxWidth) / h));
+    if (end === null) return null;
+    const lobe = integrateLobe(f, cur, end, 1e-15, largestLobe, deadline);
+    if (!Number.isFinite(lobe.value) || !Number.isFinite(lobe.error))
+      return null;
+    lobes.push(lobe.value);
+    ends.push(end);
+    widths.push(end - cur);
+    lobeErrors.push(
+      LOBE_ROUNDOFF_ULPS *
+        Number.EPSILON *
+        lobeRoundingScale(lobe.value, cur, end) +
+        lobe.error
+    );
+    sum += lobe.value;
+    sumError += lobe.error;
+    largestLobe = Math.max(largestLobe, Math.abs(lobe.value));
+    maxWidth = Math.max(maxWidth, end - cur);
+    cur = end;
+    // Lobes with no period are found before all of them are integrated.
+    if (lobes.length === FEW_MINIMA_LOBES || lobes.length === count) {
+      block = widthPeriod(widths, MINIMA_WIDTH_TOLERANCE);
+      if (block === 0) return null;
+    }
+  }
+  // The sum from the first half of the lobes is less accurate, and four times
+  // its distance to the sum from all of them is a part of the error. The error of
+  // `dTransform` comes from values that read the same last lobes. They can
+  // agree on a wrong value when the lobes do not reach the abscissas where the
+  // envelope is a series in `1/x`: the 480 lobes of
+  // `1/((2 + cos 285t)·(1 + t⁴))` end at 10.6, and their sum was
+  // `0.64127489550 ± 1.1e-10`, `2.0e-8` from the integral.
+  const r = dTransform(head.estimate, lobes, ends, lobeErrors, block);
+  const half = dTransform(
+    head.estimate,
+    lobes.slice(0, count / 2),
+    ends,
+    lobeErrors,
+    block
+  );
+  if (r === null || half === null) return null;
+  const error = r.error + head.error + 4 * Math.abs(r.estimate - half.estimate);
+  return error <= MINIMA_ACCURACY * Math.abs(r.estimate)
+    ? { estimate: r.estimate, error }
+    : null;
+}
+
+/** The smallest exponent `q` of the decrease `t^(−q)` of the block sums for
+ * which `dTransform` gives a value. The integral converges only when
+ * `q > 1`; the margin is for the error of the estimate of `q`. */
+const D_MIN_DECAY = 1.05;
+
+/** The largest ratio of two consecutive abscissas that `dTransform` reads,
+ * and the number of ratios when the range of the abscissas is small. */
+const D_RATIO = 1.4;
+const D_POINTS = 10;
+
+/**
+ * `head` plus the sum of an infinite series of lobes of one sign, by the
+ * d-transformation of Levin and Sidi, computed with Sidi's W-algorithm. The
+ * lobe `i` is from `ends[i]` to `ends[i + 1]`. The lobes are added in blocks
+ * of `block` lobes (one period of the lobe widths).
+ *
+ * For an envelope with an expansion in powers of `1/t` times `t^(−q)`, the
+ * part of the sum after the abscissa `x` is `x·A(x)·(c₀ + c₁/x + c₂/x² + …)`,
+ * where `A(x)` is the sum of the block that ends at `x`. Each order of the
+ * transform removes one term of this expansion. The abscissas that are read
+ * increase geometrically: with consecutive blocks, as in `blockLevin`, the
+ * rounding of the partial sums is amplified and about half of the digits are
+ * lost.
+ *
+ * The error is the largest difference between the value and the values of
+ * the two orders before it, plus the errors of the partial sums, amplified
+ * by the transform. The result is the order with the smallest error. Returns
+ * `null` when there are fewer than 12 blocks that decrease smoothly
+ * (`smoothTailStart`), or when they do not decrease fast enough to have a sum.
+ */
+function dTransform(
+  head: number,
+  lobes: number[],
+  ends: number[],
+  lobeErrors: number[],
+  block: number
+): { estimate: number; error: number } | null {
+  // The partial sum `s[j]`, its error `sumError[j]` and its abscissa `x[j]`,
+  // after `j` blocks.
+  const s = [head];
+  const blockError = [0];
+  const sumError = [0];
+  const x = [ends[0]];
+  let magnitude = Math.abs(head);
+  for (let i = 0; i + block <= lobes.length; i += block) {
+    let sum = 0;
+    let error = 0;
+    for (let k = i; k < i + block; k++) {
+      sum += lobes[k];
+      error += lobeErrors[k];
+    }
+    magnitude += Math.abs(sum);
+    s.push(s[s.length - 1] + sum);
+    blockError.push(error);
+    sumError.push(
+      sumError[sumError.length - 1] + error + Number.EPSILON * magnitude
+    );
+    x.push(ends[i + block]);
+  }
+  // The abscissas must be positive. A shift does not change the form of the
+  // expansion in `1/x`.
+  const shift = Math.max(0, x[1] - x[0] - x[0]);
+  const at = (j: number) => x[j] + shift;
+  const term = (j: number) => s[j] - s[j - 1];
+
+  const first = smoothTailStart(s, blockError);
+  const last = s.length - 1;
+  if (last - first < 11) return null;
+  const half = (first + last) >> 1;
+  const decay =
+    Math.log(term(half) / term(last)) / Math.log(at(last) / at(half));
+  if (!(decay >= D_MIN_DECAY)) return null;
+
+  const ratio = Math.min(D_RATIO, (at(last) / at(first)) ** (1 / D_POINTS));
+  const points = [last];
+  for (let j = last - 1; j >= first; j--)
+    if (at(points[points.length - 1]) >= ratio * at(j)) points.push(j);
+  points.reverse();
+
+  // The W-algorithm: divided differences of `s/ω` and `1/ω` in `1/x`, with
+  // `ω = x·A(x)`. `e` bounds the effect of the errors of the partial sums.
+  const n: number[] = [];
+  const d: number[] = [];
+  const e: number[] = [];
+  for (const j of points) {
+    const omega = at(j) * term(j);
+    // The values are taken from the last partial sum: the differences lose
+    // fewer digits.
+    n.push((s[j] - s[last]) / omega);
+    d.push(1 / omega);
+    e.push(sumError[j] / Math.abs(omega));
+  }
+  const values: number[] = [];
+  let best: { estimate: number; error: number } | null = null;
+  for (let k = 1; k < points.length; k++) {
+    const end = points.length - k;
+    for (let i = 0; i < end; i++) {
+      const dx = 1 / at(points[i + k]) - 1 / at(points[i]);
+      n[i] = (n[i + 1] - n[i]) / dx;
+      d[i] = (d[i + 1] - d[i]) / dx;
+      e[i] = (e[i + 1] + e[i]) / Math.abs(dx);
+    }
+    const v = s[last] + n[end - 1] / d[end - 1];
+    values.push(v);
+    if (k < 4) continue;
+    const error =
+      Math.max(Math.abs(v - values[k - 2]), Math.abs(v - values[k - 3])) +
+      e[end - 1] / Math.abs(d[end - 1]);
+    if (Number.isFinite(error) && (best === null || error < best.error))
+      best = { estimate: v, error };
+  }
+  return best;
+}
+
+/**
+ * A point just after the first local minimum of `|f|` after `x`, with the
+ * sign of `f` at that point, or `null` when none is found. The step of the
+ * scan is a tenth of the distance to `x`, so the point is at most about `d/5`
+ * after a minimum at the distance `d`. It is never before the minimum: a scan
+ * that starts at this point finds the next minimum, not the same one again.
+ */
+function nextMinimum(
+  f: (x: number) => number,
+  x: number,
+  deadline: number | DeadlineFrame | undefined
+): { x: number; sign: number } | null {
+  let d = Math.max(1e-3, Math.abs(x) * 1e-6);
+  let previous = f(x + d);
+  let falling = false;
+  // `1.1⁴⁰⁰` is about `10¹⁶`.
+  for (let i = 0; i < 400; i++) {
+    if ((i & 0xf) === 0) checkDeadline(deadline);
+    d *= 1.1;
+    const y = f(x + d);
+    if (!Number.isFinite(y) || !Number.isFinite(previous)) return null;
+    if (Math.abs(y) < Math.abs(previous)) falling = true;
+    else if (falling && Math.abs(y) > Math.abs(previous))
+      return { x: x + d, sign: Math.sign(y) };
+    previous = y;
+  }
+  return null;
+}
+
+/** The largest difference between the two results that
+ * `integrateOneSignOscillatory` compares, as a part of the error of the
+ * adaptive quadrature. That error is 10 to 100 times the distance to the
+ * integral when `f` only oscillates. When a peak of `f` after the last lobe is
+ * missing from the sum of the lobes, the error is about the area of the peak,
+ * and so is the difference of the two results. */
+const AGREEMENT = 0.1;
+
+/** The largest relative difference between the two results when the adaptive
+ * quadrature has no bound for its error (`+∞`). */
+const AGREEMENT_WITHOUT_ERROR = 2e-6;
+
+/**
+ * A more accurate value of `∫ f` over an infinite interval, for an integrand
+ * that oscillates and does not change sign on its tail, when the adaptive
+ * quadrature over the whole interval gave the result `whole` and did not
+ * converge: `∫₀^∞ 2·J₁(t)²/t dt = 1` was `1.00000063 ± 0.00008`. Each infinite
+ * tail is integrated by its lobes between local minima (`minimaIntegral`). On
+ * `(−∞, ∞)`, a half that does not oscillate is integrated by the adaptive
+ * quadrature.
+ *
+ * Call it only after `integrateSemiInfiniteOscillatory` returned `null` and
+ * the adaptive quadrature did not converge: it costs about 60 000
+ * evaluations of `f` for each tail, and about 17 000 with `maxIntervals`. The
+ * bounds can be reversed. The error does not include the errors of the
+ * integrals that `f` computes.
+ *
+ * Returns `null`, and the caller keeps `whole`, when the lobes give no value,
+ * when their error is not smaller than the error of `whole`, or when the two
+ * results do not agree (`AGREEMENT`): the two methods are independent, and
+ * lobes that miss a part of the integral give a value that does not agree.
+ */
+export function integrateOneSignOscillatory(
+  f: (x: number) => number,
+  lower: number,
+  upper: number,
+  whole: { estimate: number; error: number },
+  deadline?: number | DeadlineFrame,
+  options?: { maxIntervals?: number }
+): { estimate: number; error: number } | null {
+  if (!Number.isFinite(whole.estimate)) return null;
+  if (Number.isFinite(lower) && Number.isFinite(upper)) return null;
+  // See `integrateSemiInfiniteOscillatory`.
+  return replayableQuadratures(lower, upper, () =>
+    oneSignIntegral(f, lower, upper, whole, deadline, options)
+  );
+}
+
+/** The computation of `integrateOneSignOscillatory`. */
+function oneSignIntegral(
+  f: (x: number) => number,
+  lower: number,
+  upper: number,
+  whole: { estimate: number; error: number },
+  deadline: number | DeadlineFrame | undefined,
+  options: { maxIntervals?: number } | undefined
+): { estimate: number; error: number } | null {
+  deadline ??= getAmbientDeadline();
+  const budget =
+    options?.maxIntervals !== undefined
+      ? { maxIntervals: options.maxIntervals }
+      : {};
+  const [lo, hi] = lower < upper ? [lower, upper] : [upper, lower];
+  const mirrored = (x: number) => f(-x);
+
+  let r: { estimate: number; error: number } | null;
+  if (Number.isFinite(lo)) r = minimaIntegral(f, lo, deadline, budget);
+  else if (Number.isFinite(hi))
+    r = minimaIntegral(mirrored, -hi, deadline, budget);
+  else {
+    const half = (g: (x: number) => number) => {
+      const lobes = minimaIntegral(g, 0, deadline, budget);
+      if (lobes !== null) return lobes;
+      const q = adaptiveQuadrature(g, 0, Number.POSITIVE_INFINITY, {
+        singularEndpoints: true,
+        deadline,
+        ...budget,
+      });
+      return q.converged && !q.divergent ? q : null;
+    };
+    const right = half(f);
+    const left = right === null ? null : half(mirrored);
+    r =
+      right === null || left === null
+        ? null
+        : {
+            estimate: left.estimate + right.estimate,
+            error: left.error + right.error,
+          };
+  }
+  if (r === null || !(r.error < whole.error)) return null;
+  const estimate = lower < upper ? r.estimate : -r.estimate;
+  const agreement = Number.isFinite(whole.error)
+    ? AGREEMENT * whole.error
+    : AGREEMENT_WITHOUT_ERROR * Math.abs(estimate);
+  if (!(Math.abs(estimate - whole.estimate) <= agreement)) return null;
+  return { estimate, error: r.error };
 }
 
 /**
