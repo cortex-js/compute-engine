@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.234.0 _2026-12-22_
+
 ### New Features
 
 - **`islandParser(ce)` gives `parseEpsil` the LaTeX parser of a run** (CE-4218).
