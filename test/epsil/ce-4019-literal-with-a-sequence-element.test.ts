@@ -119,11 +119,41 @@ print(map(w => first(w), [from(1), [ops(u)]]))`)
     );
   });
 
-  test('the elements of a call whose type says nothing are read on demand', () => {
+  test('a call whose type says nothing is evaluated once, before the read', () => {
     const ce = new ComputeEngine();
     let calls = 0;
     ce.declare('ext', {
       signature: '(number) -> any',
+      evaluate: ([x]) => {
+        calls += 1;
+        return x;
+      },
+    });
+    const list = ['List', ...[1, 2, 3, 4, 5].map((i) => ['ext', i])];
+    const map = ['Map', ['Function', ['Add', 'w', 1], 'w'], list];
+    expect(ce.box(['First', map] as any).evaluate().json).toBe(2);
+    expect(calls).toBe(5);
+
+    ce.assign('u', ce.box(['f', 4, 2, 7]));
+    ce.declare('ops', {
+      signature: '(any) -> any',
+      evaluate: ([x]) => ce.box(['Tail', x]).evaluate(),
+    });
+    const spliced = [
+      'Map',
+      ['Function', ['Add', 'w', 1], 'w'],
+      ['List', ['ops', 'u']],
+    ];
+    expect(
+      ce.box(spliced as any).evaluate({ materialization: true }).json
+    ).toEqual(['List', 5, 3, 8]);
+  });
+
+  test('a call whose type is precise is still read on demand', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('ext', {
+      signature: '(number) -> number',
       evaluate: ([x]) => {
         calls += 1;
         return x;

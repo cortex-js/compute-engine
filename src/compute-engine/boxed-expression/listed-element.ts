@@ -1154,12 +1154,13 @@ export function mayBeSetComprehension(ops: ReadonlyArray<Expression>): boolean {
  * an eager source is.
  *
  * A call can give a `Sequence` when its type admits any collection (`Tail`
- * is typed `collection`). A call with a more precise type (a number, a list)
- * is one element, and the literal is then read as written. So is a literal
- * whose only such calls have a type that says nothing (`any`, `unknown`):
- * its evaluation would run every element for a read of the first one
- * (`First(Map(f, [g(1), g(2)]))`). A symbol gives a `Sequence` when it holds
- * one (`s := Tail(u)`). The operands of a set comprehension are not elements.
+ * is typed `collection`), also when the type says nothing (`any`,
+ * `unknown`): a function read from a list, `[fs[1](u)]`. The evaluation runs
+ * every element of the literal, also for a read of the first one
+ * (`First(Map(f, [g(1), g(2)]))`). A call with a more precise type (a number,
+ * a list) is one element, and the literal is then read as written. A symbol
+ * gives a `Sequence` when it holds one (`s := Tail(u)`). The operands of a set
+ * comprehension are not elements.
  *
  * A `ListJoin` is the canonical form of a list literal with a spread, and
  * `[...Tail(u)]` spreads the operands of the sequence.
@@ -1188,7 +1189,6 @@ export function isLiteralWithSequenceElement(x: Expression): boolean {
     return (
       isFunction(op) &&
       !op.isCollection &&
-      !isSubtype('any', op.type.type) &&
       isSubtype('collection', op.type.type)
     );
   });

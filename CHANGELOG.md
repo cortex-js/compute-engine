@@ -63,7 +63,9 @@
   `[2x^2, 2sin(y), 6]`, as `[tail(u)]` written in the call does; it gave
   `[6sin(y)x^2]`. The same holds for the other operations that read a list
   without evaluating it, for a set, and for `Sum` and `ForAll` with an index
-  over the list.
+  over the list. A call with no known type, such as a function read from a list
+  or a record (`[fs[1](u)]`), is read the same way (CE-4023): each element of
+  such a list is evaluated, also when the read needs only the first one.
 
 - **A list literal that spreads `tail(u)` has one element for each operand**
   (CE-4021). `[...tail(u)]` had the length 1; it is now `[x^2, sin(y), 3]`.
