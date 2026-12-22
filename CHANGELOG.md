@@ -18,6 +18,19 @@
   is `2 m^2`, `a(3+1)` in LaTeX is `8 m^2`; it was the error "expected a
   function, got `quantity`". `2a(3+1)` already gave a product.
 
+- **At a precision of 16 digits, a number has the same value beside a machine
+  float as beside a decimal** (CE-4013). `2/3` was equal to the machine float
+  `2/3`, that float was equal to the decimal `0.6666666666666666`, and `2/3` was
+  not equal to that decimal. A machine float, such as an endpoint of
+  `N(enclosure(…))`, is now rounded to 16 digits, as every other number is:
+  `2/3` is greater than the machine float `2/3`, as at 17 digits and more. Two
+  machine floats that agree to 16 digits, such as `0.1` and
+  `0.10000000000000002`, are now equal at this precision. No other precision
+  changes.
+
+- **`isLess` and `isGreater` of two machine floats are faster above machine
+  precision.**
+
 - **`N()` of the determinant of a computed matrix, or of a matrix with symbolic
   cells, is `0` when the exact determinant is 0** (CE-4000). The determinant of
   `[[1/3, 2/7], [2/3, 4/7]]` times `[[1, 2], [3, 5]]` gave
@@ -333,10 +346,10 @@
 - **At machine precision, an endpoint of a numeric enclosure compares correctly
   with an exact number** (CE-3973). The lower endpoint `0.9333333333333332` of
   `N(enclosure(14/15))` was greater than `14/15` and is now less. At machine
-  precision and at 16 digits, a machine float and another number are compared as
-  two machine floats. So the exact number `1/3` is equal to the float nearest to
-  it, and is no longer also less than it. At machine precision,
-  `1/3 > 0.333333333333333` (15 digits) was `false` and is now `true`.
+  precision, a machine float and another number are compared as two machine
+  floats. So the exact number `1/3` is equal to the float nearest to it, and is
+  no longer also less than it. At machine precision, `1/3 > 0.333333333333333`
+  (15 digits) was `false` and is now `true`.
 
 - **`isLess(NaN)` and the other order methods given the JavaScript `NaN` return
   `undefined`.** They threw `Maximum call stack size exceeded`.

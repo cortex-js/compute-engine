@@ -1134,8 +1134,11 @@ for two different tolerances:
    precision (`valueAtWorkingPrecision()` in
    `boxed-expression/number-values.ts`): the upper endpoint of
    `N(Enclosure(14/15))` is greater than `14/15`, and than the literal
-   `0.9333333333333333` of its printed digits. Below 17 digits, a double and
-   another number are compared as two doubles (`precisionOfPair()`). So `1/10 = 0.1` and
+   `0.9333333333333333` of its printed digits. The binary value is rounded to
+   the working precision too, so at each precision a number has one value
+   in a comparison with a float: at 16 digits, the doubles `0.1` and
+   `0.10000000000000002` are equal. At machine precision, a double and another
+   number are compared as two doubles. So `1/10 = 0.1` and
    `π = 3.14159265358979323846` (21 digits) are `True`, `π > 3.141592653589793`
    (the double) is `True`, and `1e-12 > 0` is `True`. A pure expression over
    symbols with exact values is compared by its exact value when it has one

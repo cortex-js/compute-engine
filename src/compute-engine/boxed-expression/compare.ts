@@ -6,8 +6,8 @@ import { MachineNumericValue } from '../numeric-value/machine-numeric-value.js';
 import { MACHINE_PRECISION } from '../numerics/numeric.js';
 import {
   equalAtWorkingPrecision,
+  orderOfParts,
   pairsUnequalNumbers,
-  precisionOfPair,
   valueAtWorkingPrecision,
 } from './number-values.js';
 import type {
@@ -4394,9 +4394,9 @@ function orderOfDoubles(
  * - Otherwise, with no tolerance: two numbers are equal when their values
  *   at the working precision are (`valueAtWorkingPrecision()`), part by
  *   part, and any other pair when its difference is 0. A number literal is
- *   read as it is, as `orderOfValues()` reads it, not after `.N()`: at 16
- *   digits, `.N()` of `1/7` is rounded to 16 digits, and its nearest double is
- *   not the one of `1/7`.
+ *   read as it is, as `orderOfValues()` reads it, not after `.N()`: `.N()` of
+ *   `1/7` at 16 digits is rounded to 16 digits, and it is another number than
+ *   `1/7` beside a double of an engine with more digits.
  */
 function equalValues(
   x: Expression,
@@ -4777,12 +4777,9 @@ function orderOfValues(
   if (x === undefined) return undefined;
   const y = realNumberOfOperand(typeof b === 'number' ? a.engine.number(b) : b);
   if (y === undefined) return undefined;
-  const precision = precisionOfPair(x, y);
-  const u = valueAtWorkingPrecision(x, 're', precision);
-  const v = valueAtWorkingPrecision(y, 're', precision);
-  if (u === undefined || v === undefined) return undefined;
-  const c = u.cmp(v);
-  return c < 0 ? '<' : c > 0 ? '>' : '=';
+  const order = orderOfParts(x, y, 're');
+  if (order === undefined) return undefined;
+  return order < 0 ? '<' : order > 0 ? '>' : '=';
 }
 
 /**
@@ -4800,12 +4797,7 @@ export function orderOfNumbers(
   if (x.isComplex || y.isComplex) return undefined;
   if (x.isFinite !== true || y.isFinite !== true) return undefined;
   if (x.isExact && y.isExact) return exactCompareNumbers(x, y);
-  const precision = precisionOfPair(x, y);
-  const u = valueAtWorkingPrecision(x, 're', precision);
-  const v = valueAtWorkingPrecision(y, 're', precision);
-  if (u === undefined || v === undefined) return undefined;
-  const c = u.cmp(v);
-  return c < 0 ? -1 : c > 0 ? 1 : 0;
+  return orderOfParts(x, y, 're');
 }
 
 /**

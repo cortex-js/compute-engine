@@ -1482,12 +1482,12 @@ match Y { Enclosure(lo, hi) => hi - lo == 2^(-56); _ => NaN }`);
     expect(double(0.1).isGreater(0.1)).toBe(true);
   });
 
-  test('at 16 digits, two doubles stay apart and a dyadic number is equal', () => {
+  test('at 16 digits, two doubles compare by 16 digits and a dyadic number is equal', () => {
     const engine = new ComputeEngine();
     engine.precision = 16;
     const x = double(0.1, engine);
-    expect(x.isLess(double(0.10000000000000002, engine))).toBe(true);
-    // The shortest digits of 2^-54 are its 16 digits rounded
+    expect(x.isEqual(double(0.10000000000000002, engine))).toBe(true);
+    expect(x.isLess(double(0.1000000000000001, engine))).toBe(true);
     const y = engine.number([1n, 2n ** 54n]);
     expect(double(2 ** -54, engine).isEqual(y)).toBe(true);
   });
@@ -1513,9 +1513,10 @@ match Y { Enclosure(lo, hi) => hi - lo == 2^(-56); _ => NaN }`);
     expect(e.op2.isGreaterEqual(ce.number([14n, 15n]))).toBe(true);
   });
 
-  // Below 17 digits, a double and a number are compared as two doubles
-  // (CE-3973): the nearest double of a number is never on the other side of an
-  // endpoint. Rounded to 15 or 16 digits, the number could be.
+  // At machine precision, a double and a number are compared as two doubles
+  // (CE-3973). At 16 digits, both are rounded to 16 digits (CE-4013). Each
+  // rounding keeps the order, so a number is never on the other side of an
+  // endpoint.
   test.each(['machine', 16] as const)(
     'both endpoints of many enclosures, at precision %s',
     (precision) => {
@@ -1565,12 +1566,11 @@ match Y { Enclosure(lo, hi) => hi - lo == 2^(-56); _ => NaN }`);
         false,
         true,
       ]);
+      // 0.3000000000000000444… is 3/10 when it is rounded to 16 digits
       const threeTenths = rational(3, 10, engine);
-      expect(order(threeTenths, double(0.1 + 0.2, engine))).toEqual([
-        true,
-        false,
-        false,
-      ]);
+      expect(order(threeTenths, double(0.1 + 0.2, engine))).toEqual(
+        precision === 16 ? [false, true, false] : [true, false, false]
+      );
       // Outside the range of the doubles, a number keeps its value
       const huge = engine.number(10n ** 400n);
       expect(huge.isGreater(double(1e308, engine))).toBe(true);
@@ -1580,9 +1580,7 @@ match Y { Enclosure(lo, hi) => hi - lo == 2^(-56); _ => NaN }`);
     }
   );
 
-  // `isEqual()` and `isLess()` read one value for each operand. At 16 digits,
-  // the nearest double of `1/7` is 0.14285714285714285, and the one of `1/7`
-  // rounded to 16 digits is 0.1428571428571429.
+  // `isEqual()` and `isLess()` read one value for each operand
   test.each(['machine', 16, 17, 21] as const)(
     'exactly one of less, equal and greater holds, at precision %s',
     (precision) => {
@@ -1647,28 +1645,105 @@ match Y { Enclosure(lo, hi) => hi - lo == 2^(-56); _ => NaN }`);
     expect(x.isEqual(NaN)).toBe(false);
   });
 
-  test.each(['machine', 16] as const)(
-    '1/7 is equal to its nearest double only, at precision %s',
+  test('1/7 is equal to its nearest double only, at machine precision', () => {
+    const engine = new ComputeEngine();
+    engine.precision = 'machine';
+    const x = rational(1, 7, engine);
+    const y = double(0.14285714285714285, engine);
+    const z = double(0.1428571428571429, engine);
+    expect([x.isEqual(y), x.isLess(y), x.isGreater(y)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect([x.isEqual(z), x.isLess(z), x.isGreater(z)]).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    // 1 + 3·2^-53, halfway between two doubles: the even one is the nearest
+    const middle = engine.number([2n ** 53n + 3n, 2n ** 53n]);
+    expect(middle.isEqual(double(1.0000000000000004, engine))).toBe(true);
+    expect(middle.isGreater(double(1.0000000000000002, engine))).toBe(true);
+  });
+
+  // The binary value of the double is 0.142857142857142849…
+  test('at 16 digits, 1/7 is greater than its nearest double and equal to its `.N()`', () => {
+    const engine = new ComputeEngine();
+    engine.precision = 16;
+    const x = rational(1, 7, engine);
+    const y = double(0.14285714285714285, engine);
+    expect([x.isEqual(y), x.isLess(y), x.isGreater(y)]).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    // `isSame()` matches the two numbers, but their values differ
+    expect(engine.box(['List', x, 1]).isEqual(engine.box(['List', y, 1]))).toBe(
+      false
+    );
+    expect(x.isEqual(double(0.1428571428571429, engine))).toBe(true);
+    for (let q = 3; q < 60; q++) {
+      const r = rational(1, q, engine);
+      expect(r.isEqual(r.N())).toBe(true);
+    }
+  });
+
+  test('at 16 digits, 2/3, a double and a decimal have one order (CE-4013)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 16;
+    const d = ce.number(new MachineNumericValue(2 / 3)); // a machine double
+    const r = ce.number([2, 3]);
+    const lit = ce.box({ num: '0.6666666666666666' });
+    expect([
+      r.isEqual(d),
+      d.isEqual(lit),
+      r.isEqual(lit),
+      r.isGreater(lit),
+    ]).toEqual([false, true, false, true]);
+    expect(r.isGreater(d)).toBe(true);
+  });
+
+  // Two exact numbers are compared exactly, so the list has no two exact
+  // numbers that are equal at the working precision.
+  test.each(['machine', 16, 17, 21, 30] as const)(
+    'equality and order are transitive, at precision %s (CE-4013)',
     (precision) => {
       const engine = new ComputeEngine();
       engine.precision = precision;
-      const x = rational(1, 7, engine);
-      const y = double(0.14285714285714285, engine);
-      const z = double(0.1428571428571429, engine);
-      expect([x.isEqual(y), x.isLess(y), x.isGreater(y)]).toEqual([
-        true,
-        false,
-        false,
-      ]);
-      expect([x.isEqual(z), x.isLess(z), x.isGreater(z)]).toEqual([
-        false,
-        true,
-        false,
-      ]);
-      // 1 + 3·2^-53, halfway between two doubles: the even one is the nearest
-      const middle = engine.number([2n ** 53n + 3n, 2n ** 53n]);
-      expect(middle.isEqual(double(1.0000000000000004, engine))).toBe(true);
-      expect(middle.isGreater(double(1.0000000000000002, engine))).toBe(true);
+      const xs: Expression[] = [];
+      for (const [p, q] of [
+        [2, 3],
+        [1, 7],
+        [1, 10],
+        [19, 20],
+        [1, 1],
+      ]) {
+        const r = rational(p, q, engine);
+        xs.push(r, r.N());
+        const ulp = 2 ** (Math.floor(Math.log2(p / q)) - 52);
+        for (let k = -2; k <= 2; k++) {
+          const x = p / q + k * ulp;
+          xs.push(double(x, engine), engine.box({ num: String(x) }));
+        }
+      }
+      const less = xs.map((x) => xs.map((y) => x.isLess(y) === true));
+      const equal = xs.map((x) => xs.map((y) => x.isEqual(y) === true));
+      const wrong: string[] = [];
+      const n = xs.length;
+      for (let i = 0; i < n; i++)
+        for (let j = 0; j < n; j++) {
+          if (+less[i][j] + +equal[i][j] + +less[j][i] !== 1)
+            wrong.push(`${xs[i]} and ${xs[j]}`);
+          for (let k = 0; k < n; k++)
+            if (
+              (equal[i][j] && equal[j][k] && !equal[i][k]) ||
+              (equal[i][j] && less[j][k] && !less[i][k]) ||
+              (less[i][j] && less[j][k] && !less[i][k])
+            )
+              wrong.push(`${xs[i]}, ${xs[j]} and ${xs[k]}`);
+        }
+      expect(wrong).toEqual([]);
     }
   );
 
