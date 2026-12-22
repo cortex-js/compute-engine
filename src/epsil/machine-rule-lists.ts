@@ -5,6 +5,7 @@ import {
   operator,
   symbol,
 } from '../math-json/utils.js';
+import type { formulaRecords } from './machine-formula-records.js';
 import { initializer } from './machine-facts.js';
 import type { KernelFacts } from './machine-kernels.js';
 import { UnsupportedProgram } from './machine-patterns.js';
@@ -40,7 +41,8 @@ export function indexedRules(
   replacement: Node,
   target: Node,
   rules: Node,
-  facts: KernelFacts
+  facts: KernelFacts,
+  records: ReturnType<typeof formulaRecords>
 ): IndexedRules {
   const { id, op, parents, immutable, bindings } = facts;
   function reject(n: Node): never {
@@ -111,12 +113,23 @@ export function indexedRules(
       args.some((a) => operator(a) === 'Spread')
     )
       reject(call);
+    const arg = args[position];
+    if (op(arg) === 'Field') {
+      const formula = args[ids.indexOf(id(target))];
+      const models = records.read(call, formula, arg, args[coordinates]);
+      const width = models[0].variables.length;
+      if (size && width !== size) reject(arg);
+      size = width;
+      lists.push(arg);
+      for (const model of models)
+        orders.set(model.call, model.variables.map(id));
+      continue;
+    }
     if (!facts.realListArgument(call, coordinates))
       throw new UnsupportedProgram(
         args[coordinates],
         'Expected a real list of substitution values.'
       );
-    const arg = args[position];
     const order = variableList(arg, facts)?.map(id) ?? reject(arg);
     // Match the existing bound for unrolling a formula comprehension.
     if (

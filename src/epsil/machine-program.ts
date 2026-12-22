@@ -424,6 +424,15 @@ export function lowerMachineProgram(
       const index = env.get(site.index) ?? fail(node);
       return callback + '[' + site.slot + '](' + index + ')';
     }
+    const record = formulas.prepared.get(node);
+    if (record)
+      return (
+        '({__proto__:null,' +
+        [...record]
+          .map(([key, v]) => '[' + quote(key) + ']:' + formula(v))
+          .join(',') +
+        '})'
+      );
     const closed = formulas.slices.get(node);
     if (closed !== undefined) return formula(closed);
     const replacement = formulas.replacements.get(node);

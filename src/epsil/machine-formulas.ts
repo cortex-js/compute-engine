@@ -1,3 +1,5 @@
+import { formulaRecords } from './machine-formula-records.js';
+import { verifyPoints } from './machine-point.js';
 import { initializer } from './machine-facts.js';
 import { ComputeEngine, type Expression, isNumber } from '../compute-engine.js';
 import {
@@ -10,6 +12,7 @@ import { differentiate } from '../compute-engine/symbolic/derivative.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
   machineValue,
+  stringValue,
   operator,
   operands,
   symbol,
@@ -43,9 +46,19 @@ export function planFormulas(
   const kernels: string[] = [];
   const specialized = new Set<Node>();
   const integrals = planIntegrals(facts);
+  const records = formulaRecords(facts);
+  const prepared = new Map<Node, Map<string, Slice>>();
   const indexed = new Map<Node, IndexedRules>();
   const consumed = new Set<Node>();
-  const result = { slices, replacements, kernels, specialized, integrals, indexed };
+  const result = {
+    slices,
+    replacements,
+    kernels,
+    specialized,
+    integrals,
+    indexed,
+    prepared,
+  };
   const { parents, references: refs, bindings, id, op, immutable } = facts;
   // A program can contain independent symbolic models. The binding IDs
   // name the union of their variables. Each use has its own rule order.
@@ -64,7 +77,7 @@ export function planFormulas(
       throw new UnsupportedProgram(n);
     if (!more.length && op(rules) === 'Comprehension') {
       const input = operands(target)[0];
-      const plan = indexedRules(n, input, rules, facts);
+      const plan = indexedRules(n, input, rules, facts, records);
       indexed.set(n, plan);
       for (const order of plan.orders.values())
         for (const i of order) if (!variables.includes(i)) variables.push(i);
@@ -98,6 +111,7 @@ export function planFormulas(
       ...pairs.map((p) => operands(p)[1]),
     ]);
   }
+  records.verify();
   const ruleVariables = new Set(variables);
   // Definite integrals can close a table without any ReplaceAll.
   // Their dummy argument is a local binder. The formula uses the
@@ -179,6 +193,8 @@ export function planFormulas(
   );
   const intern = new Map<string, number>();
   const values = new Map<number, Formula>();
+  const fields = new Map<Node, Formula>();
+  const columnNames = new Map<number, readonly Node[]>();
   const functions = new Map<number, Node>();
   const reject = (n: Node): never => {
     throw new UnsupportedProgram(n, 'Cannot close this symbolic expression.');
@@ -196,6 +212,7 @@ export function planFormulas(
   let visits = 0;
   function lower(n: Node, env = values, depth = 0): Formula {
     if (depth > 40 || ++visits > 20000) reject(n);
+    if (fields.has(n)) return fields.get(n)!;
     const head = op(n);
     const args = operands(n);
     const [a, b] = args;
@@ -318,11 +335,13 @@ export function planFormulas(
     }
     if (head === 'JacobianMatrix' && args.length === 2) {
       // A bare name in this held position denotes a single variable.
-      const columns = op(b) === 'List'
-        ? operands(b)
-        : op(b) === 'Evaluate' && operands(b).length === 1
-          ? variableList(operands(b)[0], facts)
-          : undefined;
+      const columns =
+        op(b) === 'List'
+          ? operands(b)
+          : op(b) === 'Evaluate' && operands(b).length === 1
+            ? (columnNames.get(id(operands(b)[0])) ??
+              variableList(operands(b)[0], facts))
+            : undefined;
       if (!columns) return reject(b);
       // Jacobian rows are quoted. Resolving a stored name inside a row
       // would differentiate its value instead of the symbol as written.
@@ -598,6 +617,29 @@ export function planFormulas(
     if (operator(n) !== 'Declare' || !immutable(name)) continue;
     const init = initializer(n);
     if (init === undefined) continue;
+    const record = records.roots.get(id(name));
+    if (record) {
+      const env = new Map(values);
+      env.set(record.inputId, lower(record.input));
+      columnNames.set(record.variablesId, record.variables);
+      const order = record.variables.map(id);
+      const layout = new Map<string, Slice>();
+      const members = new Map<string, Formula>();
+      for (const [key, body] of record.fields) {
+        const member = lower(body, env);
+        members.set(key, member);
+        layout.set(key, emit(member, body, order));
+      }
+      columnNames.delete(record.variablesId);
+      prepared.set(init, layout);
+      specialized.add(record.fn);
+      for (const [field, model] of records.fields) {
+        if (record !== model) continue;
+        const key = stringValue(operands(field)[1]) ?? reject(field);
+        fields.set(field, members.get(key) ?? reject(field));
+      }
+      continue;
+    }
     if (numericData(init)) {
       literal.add(id(name));
       values.set(id(name), lower(init));
@@ -607,6 +649,19 @@ export function planFormulas(
       slices.set(init, emit(x, init));
     }
   }
+  // All possible records reaching a wrapper must agree on the rank
+  // consumed by the loop proof. Kernel identity and slot order may differ.
+  const ranks = new Map<number, number>();
+  for (const [index, { models, key }] of records.wrappers) {
+    for (const model of models) {
+      const slice = prepared.get(model.call)?.get(key) ?? reject(model.call);
+      if (Array.isArray(slice) && slice.some(Array.isArray)) reject(model.call);
+      const rank = Array.isArray(slice) ? 1 : 0;
+      if (ranks.has(index) && ranks.get(index) !== rank) reject(model.call);
+      ranks.set(index, rank);
+    }
+  }
+  verifyPoints(records.points, ranks, facts);
   for (const [n, [target]] of replacements) {
     if (partialSubstitutions.has(n)) continue;
     for (const rhs of replacements.get(n)!.slice(1))
@@ -645,11 +700,14 @@ export function planFormulas(
           args.some((x) => operator(x) === 'Spread')
         )
           reject(use);
-        const value = formulaRoot(arg) || variables.includes(id(arg))
-          ? lower(arg)
-          : symbol(arg) && !literal.has(id(arg))
-            ? values.get(id(arg))
-            : undefined;
+        if (records.projections.has(operands(arg)[0]) && op(arg) === 'Field')
+          continue;
+        const value =
+          formulaRoot(arg) || variables.includes(id(arg))
+            ? lower(arg)
+            : symbol(arg) && !literal.has(id(arg))
+              ? values.get(id(arg))
+              : undefined;
         if (value === undefined) return reject(use);
         const order = indexed.get(n)?.orders.get(use) ?? slots ?? reject(use);
         slices.set(arg, emit(value, arg, order));
@@ -680,7 +738,11 @@ export function planFormulas(
   const comparisons = new Set<Node>();
   for (const [n, i] of refs) {
     if (
-      !(variables.includes(i) || (values.has(i) && !literal.has(i))) ||
+      !(
+        variables.includes(i) ||
+        (values.has(i) && !literal.has(i)) ||
+        fields.has(parents.get(n)!)
+      ) ||
       consumed.has(n)
     )
       continue;
@@ -691,9 +753,14 @@ export function planFormulas(
     // the right would pass a live kernel as a numeric argument.
     if (op(p) === 'Rule' && operands(p)[0] === n) continue;
     let ancestor: Node | undefined = p;
-    while (ancestor && !slices.has(ancestor)) ancestor = parents.get(ancestor);
+    while (ancestor && !slices.has(ancestor) && !prepared.has(ancestor))
+      ancestor = parents.get(ancestor);
     if (ancestor) continue;
     let root = n;
+    if (fields.has(p)) {
+      root = p;
+      p = parents.get(root);
+    }
     while (
       p &&
       !slices.has(p) &&

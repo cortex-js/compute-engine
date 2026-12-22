@@ -77,11 +77,17 @@ export function machineFacts(
     }
     return result;
   }
-  function completeUses(definition: Node) {
+  function completeUses(definition: Node, valuesOnly = false) {
     const index = references.get(definition);
     if (index === undefined) return;
     const all = matched(index);
-    const positions = (sites ??= inventory(source)).starts.get(index);
+    // A factory may share its name with a type. Type references and
+    // named argument labels read no value and have no executable node.
+    const positions = valuesOnly
+      ? source.sites
+          .filter((s) => s.binding === index && s.role !== 'reference')
+          .map((s) => s.start)
+      : (sites ??= inventory(source)).starts.get(index);
     if (all.length !== positions?.length) return;
     // Two nodes at one source location cannot stand in for a missing
     // occurrence elsewhere, even if the counts agree.
