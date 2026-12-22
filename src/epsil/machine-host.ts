@@ -276,7 +276,9 @@ export function hostPlan(plan: Plan, options: HostOptions) {
       if (prelude) {
         if (head === 'Declare') {
           const init = operands(args.at(-1)!).find(
-            (p) => operator(p) === 'KeyValuePair' && symbol(operand(p, 1)) === 'value'
+            (p) =>
+              operator(p) === 'KeyValuePair' &&
+              symbol(operand(p, 1)) === 'value'
           );
           requireValue(init && operands(init)[1], node);
         } else if (head === 'Assign') requireValue(args[1], node);
@@ -298,7 +300,10 @@ export function hostPlan(plan: Plan, options: HostOptions) {
           const index = plan.references.get(args[0]);
           const params = operands(args[1]).slice(1);
           if (index === undefined || arities.has(index))
-            throw new UnsupportedProgram(node, 'Expected a single host definition.');
+            throw new UnsupportedProgram(
+              node,
+              'Expected a single host definition.'
+            );
           arities.set(
             index,
             params.length === 1 && stringValue(params[0]) === '() -> unknown'
@@ -336,7 +341,10 @@ export function hostPlan(plan: Plan, options: HostOptions) {
           break;
         case 'Print':
           if (prelude && node !== top)
-            throw new UnsupportedProgram(node, 'Print has no publishable value.');
+            throw new UnsupportedProgram(
+              node,
+              'Print has no publishable value.'
+            );
           add(node, 'print');
           break;
         case 'RuntimeError':
@@ -358,7 +366,10 @@ export function hostPlan(plan: Plan, options: HostOptions) {
   // arguments would otherwise reach a publication site as undefined.
   for (const [call, index] of calls)
     if (operands(call).length !== arities.get(index))
-      throw new UnsupportedProgram(call, 'Expected a matching host call arity.');
+      throw new UnsupportedProgram(
+        call,
+        'Expected a matching host call arity.'
+      );
   if (listBindings.size)
     for (const [node, index] of plan.references)
       if (listBindings.has(index) && !targets.has(node))
