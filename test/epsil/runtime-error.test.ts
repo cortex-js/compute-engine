@@ -2,7 +2,8 @@ import { ComputeEngine } from '../../src/compute-engine';
 import type { MathJsonExpression } from '../../src/math-json/types';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { serializeEpsil } from '../../src/epsil/serialize-epsil';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
+import { describeError } from '../../src/epsil/static-diagnostics';
 
 //
 // `RuntimeError("code")` from Epsil: the way a program constructs an error
@@ -73,6 +74,61 @@ describe('EPSIL RuntimeError', () => {
     ]);
     const structured = run('RuntimeError(ErrorCode("bad-arg", 3))');
     expect(structured.value?.toString()).toBe('Error(ErrorCode("bad-arg", 3))');
+  });
+
+  test('the code of an ErrorCode can be a local variable (CE-3910)', async () => {
+    const source = `function fromLocal() {
+  let code = "not-positive"
+  RuntimeError(ErrorCode(code, 1))
+}
+fromLocal()`;
+    const r = run(source);
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value?.toString()).toBe('Error(ErrorCode("not-positive", 1))');
+    expect(describeError(r.value!.json)).toBe('not positive: 1');
+    const async = await executeEpsilAsync(new ComputeEngine(), source);
+    expect(async.value?.toString()).toBe('Error(ErrorCode("not-positive", 1))');
+  });
+
+  test('the code of an ErrorCode is read where the function binds it', () => {
+    // The variable of the function that made the closure, not the variable of
+    // the same name at the call.
+    expect(
+      run(`function mk() { let code = "inner"; () => RuntimeError(ErrorCode(code, 1)) }
+let code = "outer"
+let g = mk()
+g()`).value?.toString()
+    ).toBe('Error(ErrorCode("inner", 1))');
+    // The value at the time of the call.
+    expect(
+      run(`let code = "first"
+function f() { RuntimeError(ErrorCode(code, 1)) }
+code = "second"
+f()`).value?.toString()
+    ).toBe('Error(ErrorCode("second", 1))');
+  });
+
+  test('an assignment as the code of an ErrorCode is refused', () => {
+    // As in `RuntimeError(z := "q")`: `z` does not change.
+    expect(
+      run(`let z = "p"
+let e = RuntimeError(ErrorCode(z := "q", 1))
+z`).value?.toString()
+    ).toBe('"p"');
+    expect(
+      run(`let z = "p"
+RuntimeError(ErrorCode(z := "q", 1))`).value?.toString()
+    ).toContain('"assignment-in-operand", "z"');
+  });
+
+  test('the code of an ErrorCode can be a computed string', () => {
+    expect(
+      run(`function f(x) {
+  let kind = "neg"
+  RuntimeError(ErrorCode(if x > 0 { "{kind}-value" } else { "zero" }, x))
+}
+[f(2), f(0)]`).value?.toString()
+    ).toBe('[Error(ErrorCode("neg-value", 2)),Error(ErrorCode("zero", 0))]');
   });
 
   // CE-3154: the failing arm made the type of the whole `if` `never`, so a

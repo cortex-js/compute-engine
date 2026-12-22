@@ -86,6 +86,7 @@ import {
   everyOperand,
   HELD_ROLE,
   OPAQUE_ROLE,
+  operandRolesFrom,
   RAW_ROLE,
   STATEMENT_ROLE,
   VALUE_ROLE,
@@ -8716,8 +8717,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       description: 'Structured error code with optional arguments.',
       complexity: 500,
       lazy: true,
-      // The operands are kept as written: an assignment there is valid.
-      operands: everyOperand(OPAQUE_ROLE),
+      // The code is evaluated. The details are kept as written: an assignment
+      // there is valid.
+      operands: operandRolesFrom([VALUE_ROLE], OPAQUE_ROLE),
       signature: '(string, any*) -> error',
       examples: ['[1, RuntimeError(ErrorCode("out-of-range", 5))]'],
       canonical: (args, { engine: ce }) => {
@@ -8728,6 +8730,25 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         }
         return ce._fn('ErrorCode', args);
       },
+      // The code is a value, so that a variable gives the string it holds. The
+      // details stay as written. The `ErrorCode` of a written `Error` is not
+      // evaluated.
+      evaluate: ([code, ...details], options) =>
+        code === undefined
+          ? undefined
+          : options.engine._fn('ErrorCode', [
+              code.canonical.evaluate(options),
+              ...details,
+            ]),
+      evaluateAsync: async ([code, ...details], options) =>
+        code === undefined
+          ? undefined
+          : options.engine._fn('ErrorCode', [
+              await code.canonical.evaluateAsync(
+                awaitedOperandOptions(options)
+              ),
+              ...details,
+            ]),
     },
 
     // The runtime counterpart of a written `Error(…)`. A written `Error` node

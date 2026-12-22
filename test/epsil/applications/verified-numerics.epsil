@@ -261,9 +261,8 @@ function provePositive(f, X, minWidth = 0.001) {
       ]
     }
   }
-  // workaround (CE-3910): the natural `RuntimeError(ErrorCode(failure, at))`
-  // takes the local `failure` as a name (the error reads "Failure: at");
-  // each code is written as a literal.
+  // Each code is written as a literal. `ErrorCode(failure, at)` reads the
+  // local `failure`, and keeps the detail `at` as a name (CE-3720).
   if failure == "not-positive" {
     RuntimeError(ErrorCode("not-positive", at))
   } else if failure == "zero-not-excluded" {

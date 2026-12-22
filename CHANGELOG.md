@@ -291,6 +291,12 @@
   `[nIntegrate(k^2*y, 0, 1) for k in 1..2]` is an integral over `y`, `[0.5,2]`; it
   was an integral over `k`. To choose the variable, write it: `nIntegrate(x => a*x, 0, 1)`.
 
+- **The code of an `ErrorCode` can be a variable or a computed string**
+  (CE-3910). After `let code = "not-positive"`,
+  `RuntimeError(ErrorCode(code, 1))` is the error "Not positive: 1"; it was
+  "Code: 1". The details after the code are still kept as written: a detail that
+  is a local variable gives its name.
+
 - **A symbol used in arithmetic is still accepted at a parameter declared
   `symbol` or `list<symbol>`** (CE-3985). With `function one(x: symbol) { x }`,
   `one(r)` after `r^2` gives `r`; before, the static check reported "expected
