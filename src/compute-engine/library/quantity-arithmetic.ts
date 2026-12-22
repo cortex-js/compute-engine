@@ -31,6 +31,7 @@ import {
   rationalFactor,
   scaleExactly,
   incompatibleUnits,
+  isApproximateMagnitude,
   unitExactlyCancels,
   isSymbolicValue,
   usesExpressionArithmetic,
@@ -102,6 +103,11 @@ function unitSymbol(q: QuantityExpr): string | null {
  * computes them from exact data: the difference `convert(1) − convert(0)` of
  * two floats loses digits for a temperature (`degC → degF` gives
  * `1.7999999999999972`).
+ *
+ * `approximateSum` is true when a term of the sum is approximate
+ * (`isApproximateMagnitude()`). A term converted by a factor with a power of
+ * π is then a decimal number, because the sum would keep the π:
+ * `(30 ± 1) rad + 90 deg` is `(31.6 ± 1.0) rad`.
  */
 function convertMagnitude(
   ce: ComputeEngine,
@@ -109,12 +115,16 @@ function convertMagnitude(
   opSymbol: string | null,
   opUE: ReturnType<typeof boxedToUnitExpression>,
   targetSymbol: string | null,
-  targetUE: ReturnType<typeof boxedToUnitExpression>
+  targetUE: ReturnType<typeof boxedToUnitExpression>,
+  approximateSum: boolean
 ): Expression | undefined {
   if (opSymbol && opSymbol === targetSymbol) return mag;
   if (opUE && targetUE) {
-    const factor = exactLinearFactor(opUE, targetUE);
-    if (factor) return scaleExactly(ce, mag, factor);
+    const factor = exactLinearFactor(mag, opUE, targetUE);
+    if (factor) {
+      const scaled = scaleExactly(ce, mag, factor);
+      return approximateSum && factor.piPower !== 0 ? scaled?.N() : scaled;
+    }
   }
   // A magnitude that is not real is converted with expression arithmetic:
   // the numeric conversion reads `.re`, which drops the imaginary part.
@@ -142,7 +152,7 @@ function convertMagnitude(
           ce.function('Multiply', [...factor, mag]),
           ce.number(map.offset),
         ])
-        .evaluate();
+        .N();
     }
   }
   // The conversion is numeric only when it is not exact, so the result is a
@@ -290,6 +300,9 @@ export function quantityAdd(
   // `usesExpressionArithmetic()`).
   if (usesExpressionArithmetic(quantities.map((q) => q.op1))) {
     const mags: Expression[] = [];
+    const approximateSum = quantities.some((q) =>
+      isApproximateMagnitude(q.op1)
+    );
     for (let i = 0; i < quantities.length; i++) {
       const q = quantities[i];
       const converted = convertMagnitude(
@@ -298,7 +311,8 @@ export function quantityAdd(
         unitSymbol(q),
         unitExprs[i],
         targetSymbol,
-        targetUE
+        targetUE,
+        approximateSum
       );
       if (converted === undefined) return undefined;
       mags.push(converted);
@@ -1173,15 +1187,15 @@ function scaleToUnit(
   to: UnitExpression,
   scale: number
 ): Expression {
-  const exact = exactLinearFactor(from, to);
-  const factor = exact ?? rationalFactor(from, to);
-  if (factor) {
+  const exact = exactLinearFactor(mag, from, to);
+  const linear = exact ?? rationalFactor(from, to);
+  if (linear) {
     // A magnitude that is not a number (`π`, `x`, a `Measurement`) is
     // multiplied by the float of the factor, at the working precision.
     const scaled =
       exact || isNumber(mag)
-        ? scaleExactly(ce, mag, factor)
-        : multiplyMagnitudes(ce, [mag, asFloat(ce.number(factor))]);
+        ? scaleExactly(ce, mag, linear)
+        : multiplyMagnitudes(ce, [mag, asFloat(ce.number(linear.factor))]);
     if (scaled) return exact ? scaled : asFloat(scaled);
   }
   if (scale === 1) return mag;

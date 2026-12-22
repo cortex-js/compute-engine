@@ -1012,7 +1012,7 @@ check(
 )
 let freeTotal = sum([b - a for (a, b) in free])
 check("free time", freeTotal |> "min", 185 min)
-check("free time in hours", freeTotal |> h, quantity(37/12, h))
+check("free time in hours", freeTotal |> h, quantity(37 / 12, h))
 // An identity: busy and free time fill the working day.
 let busyTotal = sum([b - a for (a, b) in mergeSlots(busy)])
 check("busy + free = day", busyTotal + freeTotal, 8.5 h)

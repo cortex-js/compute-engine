@@ -2,6 +2,16 @@
 
 ### Resolved Issues
 
+- **The conversion of an exact angle between radians and another angle unit is
+  exact** (CE-3920). `unitConvert(180 deg, rad)` gave `3.141592653589793 rad`
+  and now gives `pi rad`, and `quantity(pi / 4, rad) |> deg` gave
+  `44.9999999999999993114 deg` and now gives `45 deg`. This also applies to a
+  sum, a product and a ratio: `quantity(pi, rad) / (1 deg)` is `180`. The
+  result can hold π: `unitConvert(1 rad, deg)` was `57.29577951308232 deg` and
+  is now `180 / pi deg`. `N()` gives the decimal number. A number of
+  degrees or radians with a decimal point or an uncertainty (`0.5 rad`) still
+  converts to a decimal number.
+
 - **A list compared with `==` or `!=` can be the condition of an `if` when the
   other operand is a parameter with no type** (CE-3912). A name that a `match`
   pattern binds is such a parameter. With `c` a list of integers, the case

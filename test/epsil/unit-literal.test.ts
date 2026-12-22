@@ -33,6 +33,11 @@ describe('Space-separated quantity literals', () => {
       '[25/12 h,125 min,37/12 h]',
     ],
     ['unitConvert(2 h + 5 min, min) == 125 min', 'true'],
+    // CE-3920: the conversion of an exact angle
+    [
+      '[quantity(Pi / 4, rad) |> deg, unitConvert(quantity(Pi, rad), deg), unitConvert(180 deg, rad)]',
+      '[45 deg,180 deg,pi rad]',
+    ],
     ['unitConvert(36 km/h, "m/s")', '10 m/s'],
     ['unitConvert(5 mi)', '8.04672 km'],
     ['unitConvert(6 ft)', '1.8288 m'],

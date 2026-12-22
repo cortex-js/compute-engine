@@ -43,6 +43,15 @@ neither unit is a whole multiple of the other, as from `mi` to `km`, the
 result is a decimal number: `2 m + 30 cm` is `2.3 m`. A temperature
 difference always converts exactly.
 
+A conversion between radians and another angle unit is also exact, and the
+result can hold `pi`. A measured value, or a value with a decimal point,
+gives a decimal number.
+
+```epsil
+[180 deg |> rad, quantity(pi / 4, rad) |> deg, 1 rad |> deg, 0.5 rad |> deg]
+// ➔ [pi rad, 45 deg, 180 / pi deg, 28.64788975654116 deg]
+```
+
 ## Unit names and abbreviations
 
 Use `inch` or `inches` after a number. The word `in` in `2 in [1, 2]`

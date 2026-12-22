@@ -64,9 +64,9 @@ interface UnitEntry {
    * (the angle units): the fraction `[numerator, denominator]` and the
    * power of π, so that the exact scale is `(numerator/denominator)·π^power`.
    * `deg` is `{ factor: [1, 180], power: 1 }`. `scale` is the machine number
-   * of this value. Only the exact comparison of two quantities reads this
-   * field (`exactUnitConversion()`): the conversion of a value
-   * (`convertUnit()`) uses `scale`.
+   * of this value. `exactUnitConversion()` reads this field, for the
+   * comparison of two quantities and the conversion of an exact value. The
+   * numeric conversion (`convertUnit()`) uses `scale`.
    */
   piMultiple?: { factor: [number, number]; power: number };
 }

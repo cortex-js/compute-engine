@@ -162,6 +162,94 @@ describe('UNIT CONVERSION OF AN EXACT MAGNITUDE', () => {
     expect((ratio.evaluate() as any).isExact).toBe(false);
   });
 
+  // CE-3920
+  test('a conversion whose factor holds a power of π stays exact', () => {
+    const convert = (mag: any, from: any, to: any) =>
+      evaluate(['UnitConvert', ['Quantity', mag, from], to]);
+    expect(convert(180, 'deg', 'rad')).toBe('pi rad');
+    expect(convert(1, 'deg', 'rad')).toBe('1/180 * pi rad');
+    expect(convert(['Divide', 'Pi', 4], 'rad', 'deg')).toBe('45 deg');
+    expect(convert(1, 'rad', 'deg')).toBe('180 / pi deg');
+    expect(convert('Pi', 'rad', 'grad')).toBe('200 grad');
+    expect(convert('Pi', 'rad', 'turn')).toBe('1/2 turn');
+    expect(convert(['Multiply', 100, 'Pi'], 'mrad', 'deg')).toBe('18 deg');
+    expect(convert('x', 'deg', 'rad')).toBe('1/180 * pi * x rad');
+    expect(convert(90, ['Divide', 'deg', 's'], ['Divide', 'rad', 's'])).toBe(
+      '1/2 * pi rad/s'
+    );
+    // (π/180)²·180
+    expect(convert(180, ['Power', 'deg', 2], ['Power', 'rad', 2])).toBe(
+      '1/180 * pi^2 rad^2'
+    );
+
+    const deg = (x: any) => ['Quantity', x, 'deg'];
+    const rad = (x: any) => ['Quantity', x, 'rad'];
+    expect(evaluate(['Add', rad('Pi'), deg(90)])).toBe('3/2 * pi rad');
+    expect(evaluate(['Subtract', deg(30), rad(['Divide', 'Pi', 6])])).toBe(
+      '0 rad'
+    );
+    expect(evaluate(['Divide', rad('Pi'), deg(1)])).toBe('180');
+    expect(evaluate(['Multiply', rad(1), deg(180)])).toBe('pi');
+    expect(evaluate(['Sin', ['UnitConvert', deg(30), 'rad']])).toBe('1/2');
+
+    expect(numeric(['UnitConvert', deg(180), 'rad'])).toBe(
+      '3.14159265358979323846 rad'
+    );
+    expect(numeric(['UnitConvert', rad(1), 'deg'])).toBe(
+      '57.2957795130823208768 deg'
+    );
+  });
+
+  test('a float or a measured angle is converted to a decimal number', () => {
+    expect(
+      evaluate(['UnitConvert', ['Quantity', { num: '0.5' }, 'rad'], 'deg'])
+    ).toBe('28.64788975654116 deg');
+    expect(
+      evaluate([
+        'Divide',
+        ['Quantity', { num: '2.5' }, 'deg'],
+        ['Quantity', 1, 'rad'],
+      ])
+    ).toMatch(/^0\.0436332312998582/);
+    // The factor is 9/(50π): the π does not stay in the sum
+    expect(
+      evaluate([
+        'Add',
+        ['Quantity', { num: '0.5' }, 'mrad'],
+        ['Quantity', 1, 'deg'],
+      ])
+    ).toBe('1.02864788975654116044 deg');
+    const measured = ['Quantity', ['Measurement', 30, 1], 'deg'];
+    expect(evaluate(['UnitConvert', measured, 'rad'])).toBe(
+      '(0.524 ± 0.017) rad'
+    );
+    expect(evaluate(['Add', measured, ['Quantity', 1, 'rad']])).toBe(
+      '(1.524 ± 0.017) rad'
+    );
+    // The exact term is the one that is converted
+    const measuredRad = ['Quantity', ['Measurement', 30, 1], 'rad'];
+    expect(evaluate(['Add', measuredRad, ['Quantity', 90, 'deg']])).toBe(
+      '(31.6 ± 1.0) rad'
+    );
+    // A float inside a magnitude that is not a number literal: the factor is
+    // a decimal number. `evaluate()` keeps the π of the magnitude `0.5/π`.
+    const half = { num: '0.5' };
+    expect(
+      evaluate([
+        'UnitConvert',
+        ['Quantity', ['Divide', half, 'Pi'], 'rad'],
+        'deg',
+      ])
+    ).toBe('28.64788975654116 / pi deg');
+    expect(
+      evaluate([
+        'UnitConvert',
+        ['Quantity', ['Multiply', half, 'x'], 'rad'],
+        'deg',
+      ])
+    ).toBe('28.64788975654116 * x deg');
+  });
+
   test('another ratio is the float of the exact value', () => {
     // The product by the rounded factor gave 0.029999999999999994
     const ratio = ce

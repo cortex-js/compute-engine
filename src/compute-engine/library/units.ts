@@ -765,48 +765,78 @@ function isWholeMultiple([n, d]: [bigint, bigint]): boolean {
   return d !== 1n;
 }
 
-/**
- * The factor of the conversion `from → to`, as a fraction of integers, when
- * the conversion of an exact magnitude is exact: `185 min` is `37/12 h`. That
- * is the case when one unit is a whole multiple of the other
- * (`isWholeMultiple()`), and for every temperature interval
- * (`deltaF → deltaK` is `5/9`). `undefined` for another conversion, whose
- * result is a float, and for one with an offset or a power of π.
- */
-export function exactLinearFactor(
-  from: UnitExpression,
-  to: UnitExpression
-): [bigint, bigint] | undefined {
-  const factor = rationalFactor(from, to);
-  if (factor === undefined) return undefined;
-  return isWholeMultiple(factor) ||
-    someUnitSymbol(from, isTemperatureInterval) ||
-    someUnitSymbol(to, isTemperatureInterval)
-    ? factor
-    : undefined;
+/** True when the magnitude `mag` is a `Measurement` or holds a float number
+ * literal at any depth (`0.5`, `2.5/π`, `0.5x`). `seen` holds the nodes
+ * already read: an expression can use one node at many places. */
+export function isApproximateMagnitude(
+  mag: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (isNumber(mag)) return !mag.isExact;
+  if (isMeasurement(mag)) return true;
+  if (!isFunction(mag) || seen.has(mag)) return false;
+  seen.add(mag);
+  return mag.ops.some((op) => isApproximateMagnitude(op, seen));
 }
 
-/** The factor of the conversion `from → to` as a reduced fraction of
+/** The exact factor `(n/d)·π^piPower` of a unit conversion with no offset.
+ * `factor` is the reduced fraction `[n, d]`. */
+type ConversionFactor = { factor: [bigint, bigint]; piPower: number };
+
+/**
+ * The factor of the conversion `from → to` of the magnitude `mag`, when the
+ * conversion of an exact magnitude is exact: `185 min` is `37/12 h`. That is
+ * the case when one unit is a whole multiple of the other
+ * (`isWholeMultiple()`), for every temperature interval (`deltaF → deltaK`
+ * is `5/9`), and when the factor holds a power of π, which has no finite
+ * decimal form (`deg → rad` is `π/180`). `undefined` for another conversion,
+ * whose result is a float, and for one with an offset.
+ *
+ * A factor with a power of π is not used for an approximate magnitude
+ * (`isApproximateMagnitude()`): its conversion is a decimal number, and
+ * `evaluate()` would keep the π of `0.5·180/π`.
+ */
+export function exactLinearFactor(
+  mag: Expression,
+  from: UnitExpression,
+  to: UnitExpression
+): ConversionFactor | undefined {
+  const map = exactUnitConversion(from, to);
+  if (!map || map.offset[0] !== 0n) return undefined;
+  const exact =
+    map.piPower !== 0
+      ? !isApproximateMagnitude(mag)
+      : isWholeMultiple(map.factor) ||
+        someUnitSymbol(from, isTemperatureInterval) ||
+        someUnitSymbol(to, isTemperatureInterval);
+  return exact ? map : undefined;
+}
+
+/** The factor of the conversion `from → to` when it is a fraction of
  * integers, or `undefined` when it is not rational or not known exactly, or
  * when the conversion has an offset. */
 export function rationalFactor(
   from: UnitExpression,
   to: UnitExpression
-): [bigint, bigint] | undefined {
+): ConversionFactor | undefined {
   const map = exactUnitConversion(from, to);
   if (!map || map.piPower !== 0 || map.offset[0] !== 0n) return undefined;
-  return map.factor;
+  return map;
 }
 
 /** The magnitude `mag`, which can be a `Measurement`, multiplied by the exact
- * fraction `factor`. */
+ * factor of a unit conversion. */
 export function scaleExactly(
   ce: ComputeEngine,
   mag: Expression,
-  factor: [bigint, bigint]
+  { factor, piPower }: ConversionFactor
 ): Expression | undefined {
-  if (factor[0] === factor[1]) return mag;
+  if (factor[0] === factor[1] && piPower === 0) return mag;
   const operands = [mag, ce.number(factor)];
+  if (piPower !== 0)
+    operands.push(
+      libraryFn<Expression>(ce, 'Power', [ce.Pi, ce.number(piPower)])
+    );
   return isMeasurement(mag)
     ? measurementMultiply(ce, operands)
     : libraryFn<Expression>(ce, 'Multiply', operands).evaluate();
@@ -867,7 +897,7 @@ function convertQuantity(
   const toUE = boxedToUnitExpression(targetUnitExpr);
   if (!fromUE || !toUE) return undefined;
   if (magIsExpression || magIsExact) {
-    const factor = exactLinearFactor(fromUE, toUE);
+    const factor = exactLinearFactor(magExpr, fromUE, toUE);
     if (factor) {
       const magnitude = scaleExactly(ce, magExpr, factor);
       if (!magnitude) return undefined;
