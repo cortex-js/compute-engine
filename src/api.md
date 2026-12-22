@@ -10388,8 +10388,9 @@ parseTabular():
 Parse an expression in a tabular format, where rows are separated by `\\`
 and columns by `&`.
 
-Return rows of sparse columns: empty rows are indicated with `Nothing`,
-and empty cells are also indicated with `Nothing`.
+An empty cell is indicated with `Nothing`, also when it ends its row. The
+columns after the last one that holds an expression in some row are left
+out. A row with no `&` and no expression is an empty array.
 
 </MemberCard>
 

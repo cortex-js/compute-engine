@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.232.0 _2026-12-21_
+
 ### Behavior Changes
 
 - **An Epsil program cannot change the standard library.** A function, a
