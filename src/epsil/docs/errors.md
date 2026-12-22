@@ -925,7 +925,7 @@ Name the type with a variable, and require the protocol of it: `function f(x: T)
 
 Runtime problems in Epsil are VALUES, not exceptions: a failing subexpression evaluates to an Error value, which propagates outward through the enclosing expressions. Nothing is thrown, and the rest of the program keeps running.
 
-The diagnostic underlines the innermost location that the source can show. Its data holds the propagation path, innermost first ("in Characters argument 1, in Map argument 2"): where the error was born, then the calls it traveled through. The text does not show the path.
+The diagnostic underlines the innermost location that the source can show. Its data holds the propagation path, innermost first ("in Characters argument 1, in Map argument 2"): where the error was born, then the calls it traveled through. The text does not show the path. When the type of a variable refuses the value of an assignment in a function body, the diagnostic underlines the assignment, and a note shows the code that ran it.
 
 Only the last statement's value is a program's result, so an error produced by an EARLIER statement would vanish silently; that is why it is reported as a diagnostic. The final statement's error simply is the program's value.
 

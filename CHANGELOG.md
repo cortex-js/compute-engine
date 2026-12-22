@@ -71,6 +71,15 @@
   `parameter-shadows-constant` (at the parameter). When the statement does not
   write the call, the warning is still at the statement.
 
+- **When an Epsil program runs, an assignment of a value of the wrong type in a
+  function body is reported at the assignment** (CE-3861). With
+  `function h(v) { let n = 0; n = v; n }`, the error of `h("a")` ("Expected
+  `number`, got `string` at `n`") is at `n = v`, and a note points at `h("a")`;
+  the error was at the call. The same holds for `n += v`, for
+  `let n: number = v`, and for an assignment in an `if` branch or a loop body,
+  which no longer has a note about the signature of `If`. The `valueRange` of
+  the result of `executeEpsil()` is the range of the assignment.
+
 - **The warning for an unknown function names the library function for the usual
   names of other languages** (CE-3874). `atan(0)` gives ``Unknown function
   `atan`. Did you mean `arctan`?``; it gave no warning. The same holds for

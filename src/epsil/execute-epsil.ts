@@ -32,6 +32,7 @@ import type { BoxedType } from '../common/type/boxed-type.js';
 import {
   isDebugHookFailure,
   noteStatementSources,
+  type StatementSource,
 } from '../common/debug-hook.js';
 import { isBindingStatement } from '../compute-engine/function-utils.js';
 import { moduleOfName } from '../compute-engine/module-registry.js';
@@ -88,6 +89,7 @@ import {
   type CanonicalOrder,
   type ErrorFrameRef,
 } from './error-location.js';
+import { AssignmentFailures } from './assignment-failures.js';
 import { signatureNotes } from './signature-notes.js';
 import {
   calleeSlotNamesResolver,
@@ -328,14 +330,19 @@ export interface ExecuteEpsilResult {
   /** The source range of the statement that produced `value` (the last
    * executed statement) — narrowed, when the value is an error, to the
    * innermost breadcrumb frame that maps onto the source (the `s` inside
-   * `Characters(s)`, not the whole statement). The final statement's
+   * `Characters(s)`, not the whole statement). When an assignment in a
+   * function body or another block of the program made the error, because the
+   * type of the variable refused the value, it is the range of that
+   * assignment, and `valueNotes` gives the part of the last statement that
+   * ran it. The final statement's
    * problems stay in `value` — deliberately NOT mirrored as a diagnostic,
    * since a program may legitimately *author* an `Error` value — so a host
    * that wants to point at the failing site anchors on this range instead. */
   valueRange?: [start: number, end: number];
   /** Explanations for the final statement's error value — the callee's
    * signature and where it was defined, when the value is an error raised by
-   * a call that did not match its signature (see `signatureNotes()`).
+   * a call that did not match its signature (see `signatureNotes()`), or the
+   * code that ran the assignment at `valueRange`.
    *
    * Present for the same reason as `valueRange`: the final statement gets no
    * diagnostic, so a host that renders its error has nowhere else to read the
@@ -1155,6 +1162,12 @@ function* executeEpsilSteps(
   // `depends-on-failed`. Read from the tree of the parser, before
   // `resolveLibraryNames()` changes it.
   let names: StatementNames | undefined;
+  // The object identifies the statements of this run, also when another run
+  // has the same text.
+  const statementSource: StatementSource = {
+    content: source,
+    url: options?.url,
+  };
   try {
     const [parsed, parseDiagnostics] = parseEpsil(source, options?.url, {
       parseLatex: islandParser(ce, options?.parseLatex),
@@ -1188,10 +1201,7 @@ function* executeEpsilSteps(
     ast = resolveLibraryNames(parsed, source, ce);
     // The source of each statement, for a debugger that follows a later run
     // which calls a function of this one (`EpsilDebugStatement.sourceContent`).
-    noteStatementSources(ce._epsilStatementSources, ast, {
-      content: source,
-      url: options?.url,
-    });
+    noteStatementSources(ce._epsilStatementSources, ast, statementSource);
     diagnostics.push(...parseDiagnostics);
   } catch (e) {
     // A `#error` pragma throws a `FatalParsingError`. A cell must NOT throw to
@@ -1316,6 +1326,9 @@ function* executeEpsilSteps(
 
   let value: Expression = ce.Nothing;
   let valueRange: [number, number] | undefined;
+  // The part of the last statement whose evaluation ran the assignment that
+  // made the error that `value` holds (`ErrorPlace.caller`).
+  let valueCaller: [number, number] | undefined;
   // The statement whose value is `value`: the last statement that ran.
   let valueStatement: MathJsonExpression | undefined;
   // The lazy collection that the last statement gave, when `value` holds
@@ -1429,12 +1442,17 @@ function* executeEpsilSteps(
   // statement can hold the same failure, which is then not reported again.
   // Each failure maps to the diagnostic that reports it.
   const nestedFailures = new Map<object, ParsingDiagnostic | undefined>();
+  const assignments = new AssignmentFailures(
+    ce._epsilStatementSources,
+    statementSource
+  );
   const reportNested = nestedStatementReporter(
     ce,
     statements,
     defSites,
     diagnostics,
-    nestedFailures
+    nestedFailures,
+    assignments
   );
   // What the run records of each statement, by its index in the source:
   // its report, the clause of a `function` statement, whether it failed,
@@ -1485,6 +1503,7 @@ function* executeEpsilSteps(
     value = result;
     const range = statementRange(stmt, source);
     valueRange = range;
+    valueCaller = undefined;
     valueStatement = stmt;
     const cancellation = cancellationCause(error);
     const constantSite = constantAssignmentSite(error);
@@ -1525,15 +1544,15 @@ function* executeEpsilSteps(
     walkValue(walkFailure, () => {
       const heldErrors = value.errors;
       if (heldErrors.length > 0)
-        valueRange = narrowErrorRange(
+        ({ range: valueRange, caller: valueCaller } = errorPlace(
           ce,
-          heldErrors[0].json,
+          heldErrors[0],
           stmt,
           range,
           boxedStmt,
-          heldElement(ce, value, heldErrors[0], stmt, boxedStmt),
-          isHeldInCollection(value, heldErrors[0])
-        ).range;
+          value,
+          assignments
+        ));
     });
     // A runtime problem in a NON-final statement would otherwise vanish —
     // only the last statement's value is returned — so surface it as a
@@ -1797,7 +1816,8 @@ function* executeEpsilSteps(
             defSites,
             undefined,
             boxedStmt,
-            value
+            value,
+            assignments
           );
           place = [replaced.range[0], replaced.range[1]];
           chain = Array.isArray(replaced.message)
@@ -1845,7 +1865,8 @@ function* executeEpsilSteps(
               defSites,
               cancellation,
               boxedStmt,
-              value
+              value,
+              assignments
             )
           );
       });
@@ -1891,6 +1912,7 @@ function* executeEpsilSteps(
       range: statementRange(stmt, source),
     });
     nestedFailures.clear();
+    assignments.endStatement();
     if (hasError) {
       failed.add(index);
       for (const key of errorKeys) failedKeys.add(key);
@@ -1933,6 +1955,8 @@ function* executeEpsilSteps(
   ce._epsilUndecidedPredicateHook = undecided.note;
   ce._epsilStatementResultHook = (boxedStmt, result, i, error) => {
     if (i === undefined) {
+      if (result.operator === 'Error')
+        assignments.note(failureKey(result), boxedStmt, result);
       reportNested(boxedStmt, result);
       return;
     }
@@ -2082,13 +2106,14 @@ function* executeEpsilSteps(
   const valueNotes =
     walkValue(notesFailure, () => {
       const errors = value.errors;
-      return errors.length > 0
-        ? signatureNotes(ce, errors[0].json, {
-            definitionSites: defSites,
-            primaryRange: valueRange,
-            boxedError: errors[0],
-          })
-        : [];
+      if (errors.length === 0) return [];
+      if (assignments.has(failureKey(errors[0])))
+        return assignmentNotes(valueCaller);
+      return signatureNotes(ce, errors[0].json, {
+        definitionSites: defSites,
+        primaryRange: valueRange,
+        boxedError: errors[0],
+      });
     }) ?? [];
   if (valueStatement !== undefined)
     reportWalkFailure(
@@ -3181,6 +3206,71 @@ function canonicalOrderOf(
 }
 
 /**
+ * Where an error is reported: its source range, and the frames of its
+ * breadcrumb as {@link narrowErrorRange} gives them.
+ *
+ * `caller` is given when an assignment outside the part of the statement
+ * that the breadcrumb selects made the error, as in the body of a function:
+ * it is that part, whose evaluation ran the assignment.
+ */
+type ErrorPlace = {
+  range: [number, number];
+  frames: (ErrorFrameRef | null)[];
+  caller?: [number, number];
+};
+
+/**
+ * The place of the error `error` that `value`, the value of the statement
+ * `stmt`, holds: the assignment that made it, when `stmt` ran an assignment
+ * of a block that its type refused ({@link AssignmentFailures}), else the
+ * part of `stmt` that the breadcrumb of the error selects
+ * ({@link narrowErrorRange}).
+ */
+function errorPlace(
+  ce: ComputeEngine,
+  error: Expression,
+  stmt: MathJsonExpression,
+  fallback: [number, number],
+  boxedStmt: Expression | undefined,
+  value: Expression | undefined,
+  assignments: AssignmentFailures | undefined
+): ErrorPlace {
+  const place = narrowErrorRange(
+    ce,
+    error.json,
+    stmt,
+    fallback,
+    boxedStmt,
+    value === undefined
+      ? undefined
+      : heldElement(ce, value, error, stmt, boxedStmt),
+    value !== undefined && isHeldInCollection(value, error)
+  );
+  const range = assignments?.rangeOf(failureKey(error));
+  if (range === undefined) return place;
+  const [start, end] = place.range;
+  return start <= range[0] && range[1] <= end
+    ? { range, frames: place.frames }
+    : { range, frames: place.frames, caller: place.range };
+}
+
+/** The notes of the error of an assignment ({@link AssignmentFailures}). Its
+ * breadcrumb names no call that refused an argument, so it has no note
+ * about a signature. */
+function assignmentNotes(
+  caller: [number, number] | undefined
+): DiagnosticNote[] {
+  return caller === undefined
+    ? []
+    : [
+        {
+          message: 'the assignment runs when this code is evaluated',
+          range: caller,
+        },
+      ];
+}
+
+/**
  * The diagnostic for a statement whose value holds the error `error` and is
  * discarded: a non-final top-level statement, or a nested statement (see
  * {@link nestedStatementReporter}). A cap breach (`cancellation`, top level
@@ -3202,7 +3292,9 @@ function errorValueDiagnostic(
   boxedStmt?: Expression,
   /** The value of `stmt` that holds `error`, when it is known (see
    * {@link heldElement}). */
-  value?: Expression
+  value?: Expression,
+  /** The refused assignments of the run. */
+  assignments?: AssignmentFailures
 ): ParsingDiagnostic {
   // An error that BUBBLED out of a subexpression carries a breadcrumb
   // of `(operator, operand index)` frames (engine design §2a). Rendered
@@ -3210,16 +3302,14 @@ function errorValueDiagnostic(
   // statement range below supplies the source anchoring. A frame of a call
   // that canonicalization renamed names the written call (`Exp`, not
   // `Power`).
-  const located = narrowErrorRange(
+  const located = errorPlace(
     ce,
-    error.json,
+    error,
     stmt,
     fallback,
     boxedStmt,
-    value === undefined
-      ? undefined
-      : heldElement(ce, value, error, stmt, boxedStmt),
-    value !== undefined && isHeldInCollection(value, error)
+    value,
+    assignments
   );
   const range = located.range;
   const frames = errorFrameChain(error.json, located.frames);
@@ -3247,11 +3337,13 @@ function errorValueDiagnostic(
   // A call that did not match its callee's signature gets the signature
   // and the callee's definition site as notes — the context the bare
   // "a required argument is missing" leaves the reader to hunt for.
-  const notes = signatureNotes(ce, error.json, {
-    definitionSites: defSites,
-    primaryRange: range,
-    boxedError: error,
-  });
+  const notes = assignments?.has(failureKey(error))
+    ? assignmentNotes(located.caller)
+    : signatureNotes(ce, error.json, {
+        definitionSites: defSites,
+        primaryRange: range,
+        boxedError: error,
+      });
   if (notes.length > 0) diagnostic.notes = notes;
   const site = errorSite(error);
   if (site !== undefined) errorSites.set(diagnostic, site);
@@ -3623,7 +3715,9 @@ function undecidedPredicateReporter(): {
  * last statement of a loop body), the report goes to that inner statement,
  * which is where the value was made. The value is matched by identity: a
  * block and an `if` return the value of their statement unchanged. A value
- * returned from a function body is not followed into the function.
+ * returned from a function body is not followed into the function, except the
+ * error of a refused assignment, which is reported at the assignment
+ * ({@link AssignmentFailures}).
  *
  * How often: once per source range. A loop body or a function body runs
  * its statements many times, and a problem in one of them is one problem.
@@ -3639,7 +3733,8 @@ function nestedStatementReporter(
   statements: ReadonlyArray<MathJsonExpression>,
   defSites: ReturnType<typeof definitionSites>,
   diagnostics: ParsingDiagnostic[],
-  failures: Map<object, ParsingDiagnostic | undefined>
+  failures: Map<object, ParsingDiagnostic | undefined>,
+  assignments: AssignmentFailures
 ): (statement: Expression, result: Expression) => void {
   const sites = nestedStatementSites(statements);
   const reported = new Set<string>();
@@ -3710,7 +3805,8 @@ function nestedStatementReporter(
           defSites,
           undefined,
           made?.statement ?? statement,
-          result
+          result,
+          assignments
         );
         failures.set(failureKey(errors[0]), diagnostic);
         diagnostics.push(diagnostic);
