@@ -50,6 +50,8 @@ import {
   parseSymbol,
   parseInvalidSymbol,
   absorbSymbolSubscripts,
+  commandYields,
+  declaredSubscriptedName,
   yieldToCommandWord,
 } from './parse-symbol.js';
 import type {
@@ -2492,7 +2494,12 @@ export class _Parser implements Parser {
     for (const [n, tokens] of this.lookAhead()) {
       const defs = triggerIndex.get(tokens);
       if (defs) {
-        for (const def of defs) result.push([def, n]);
+        for (const def of defs)
+          if (
+            def._yieldsTo === undefined ||
+            !commandYields(this, def._yieldsTo, this.index + 1)
+          )
+            result.push([def, n]);
       }
     }
 
@@ -5329,7 +5336,10 @@ export class _Parser implements Parser {
    * (`\delta` `_` for `KroneckerDelta`, `\mu` `_` `0` for `Mu0`), read
    * that entry as the parser reads it when the subscript comes first, and
    * return its result with the index after it. The longest trigger has the
-   * first priority. Otherwise, return `null` with the index unchanged.
+   * first priority. Then, when `base` is a command that yields to a declared
+   * name (see `CommandWord`), read the declared name that it makes with the
+   * subscript: `\gamma^2_1` is `gamma_1^2` when `gamma_1` is declared.
+   * Otherwise, return `null` with the index unchanged.
    */
   private parseSubscriptTriggerAfterBase(
     base: LatexToken[]
@@ -5350,6 +5360,8 @@ export class _Parser implements Parser {
         ...(this._dictionary.symbolByTrigger.get(trigger) ?? []),
         ...(this._dictionary.expressionByTrigger.get(trigger) ?? []),
       ]) {
+        if (def._yieldsTo && commandYields(this, def._yieldsTo, start))
+          continue;
         this.index = start + ahead[n - 1][1];
         const result =
           typeof def.parse === 'function'
@@ -5359,6 +5371,22 @@ export class _Parser implements Parser {
       }
     }
     this.index = start;
+
+    // White space before the `_` stops the join, as for any symbol name.
+    if (this._tokens[start - 1] === '<space>') return null;
+    const command = tokensToString(base);
+    for (const def of [
+      ...(this._dictionary.symbolByTrigger.get(command) ?? []),
+      ...(this._dictionary.expressionByTrigger.get(command) ?? []),
+      ...(this._dictionary.functionByTrigger.get(command) ?? []),
+    ]) {
+      if (def._yieldsTo === undefined) continue;
+      const name = declaredSubscriptedName(this, def._yieldsTo.word);
+      if (name !== null) {
+        this.emitSubscriptEndAmbiguity(name, start - 1);
+        return name;
+      }
+    }
     return null;
   }
 

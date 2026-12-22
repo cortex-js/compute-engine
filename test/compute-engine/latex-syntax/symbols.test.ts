@@ -139,9 +139,7 @@ describe('SYMBOLS', () => {
     });
     test('Bidi marker', () => {
       // Note: bidi markers are stripped when parsing LaTeX
-      expect(validateSymbol('מְהִירוּת\u200E')).toEqual(
-        'unexpected-bidi-marker'
-      );
+      expect(validateSymbol('מְהִירוּת\u200E')).toEqual('unexpected-bidi-marker');
     });
     test('Unexpected script', () => {
       expect(validateSymbol('𓀀')).toEqual('unexpected-script');
@@ -328,6 +326,136 @@ describe('SYMBOLS', () => {
       // `Pi` is the constant, not the capital letter.
       expect(json('\\Pi')).toBe('CapitalPi');
     });
+    describe('CE-4077: a constant or a function yields to a declaration of its command', () => {
+      const engine = (types: Record<string, string>) => {
+        const local = new ComputeEngine();
+        for (const name in types) local.declare(name, types[name]);
+        return (s: string) => local.parse(s, { form: 'raw' }).json;
+      };
+
+      test('the word of the command', () => {
+        const json = engine({ varphi: 'real', zeta: 'real' });
+        expect(json('\\varphi')).toBe('varphi');
+        expect(json('\\varphi_1')).toBe('varphi_1');
+        expect(json('2\\zeta')).toEqual(['InvisibleOperator', 2, 'zeta']);
+        expect(json('\\zeta(3)')).toEqual([
+          'InvisibleOperator',
+          'zeta',
+          ['Delimiter', 3],
+        ]);
+        expect(json('\\operatorname{Zeta}(3)')).toEqual(['Zeta', 3]);
+        expect(json('\\operatorname{GoldenRatio}')).toBe('GoldenRatio');
+      });
+
+      test('a function', () => {
+        const json = engine({ varphi: 'function', zeta: 'function' });
+        expect(json('\\varphi(2)')).toEqual(['varphi', 2]);
+        expect(json('\\zeta(2)')).toEqual(['zeta', 2]);
+      });
+
+      test('the name with the subscript only', () => {
+        const json = engine({
+          varphi_1: 'real',
+          zeta_1: 'real',
+          gamma_1: 'real',
+          pi_1: 'real',
+          delta_ij: 'real',
+          x_gamma: 'real',
+        });
+        for (const word of ['varphi', 'zeta', 'gamma', 'pi']) {
+          expect(json(`\\${word}_1`)).toBe(`${word}_1`);
+          expect(json(`\\${word}_{1}^2`)).toEqual(['Power', `${word}_1`, 2]);
+          expect(json(`\\${word}^{2}_1`)).toEqual(['Power', `${word}_1`, 2]);
+        }
+        expect(json('\\delta_{ij}')).toBe('delta_ij');
+        expect(json('\\delta^2_{ij}')).toEqual(['Power', 'delta_ij', 2]);
+        expect(json('x_\\gamma')).toBe('x_gamma');
+        // Every other form keeps its reading.
+        expect(json('\\varphi')).toBe('GoldenRatio');
+        expect(json('\\varphi_2')).toEqual(['Subscript', 'GoldenRatio', 2]);
+        expect(json('\\zeta(3)')).toEqual(['Zeta', 3]);
+        expect(json('\\gamma')).toBe('EulerGamma');
+        expect(json('\\pi')).toBe('Pi');
+        expect(json('\\delta_{12}')).toEqual(['KroneckerDelta', 1, 2]);
+      });
+
+      test('a subscript after prime marks or a superscript', () => {
+        const local = new ComputeEngine();
+        const words = ['varphi', 'zeta', 'gamma', 'pi'];
+        for (const word of words) local.declare(`${word}_1`, 'real');
+        const json = (s: string, strict: boolean) =>
+          JSON.stringify(local.parse(s, { form: 'raw', strict }).json);
+        const scripts = [
+          "'",
+          "''",
+          '\\doubleprime',
+          '^{12}',
+          '^\\prime',
+          '^{\\prime}',
+          '^{-2}',
+          '^\\frac{1}{2}',
+        ];
+        const lenient = ['^12', '^-2', '^2.5', '**2', '^ 2', '^(n+1)'];
+        for (const word of words)
+          for (const strict of [true, false])
+            for (const script of strict ? scripts : [...scripts, ...lenient])
+              expect(json(`\\${word}${script}_1`, strict)).toBe(
+                json(`\\${word}_1${script}`, strict)
+              );
+        expect(json('\\gamma^12_1', false)).toBe('["Power","gamma_1",12]');
+        // The subscript is a part of the exponent.
+        for (const strict of [true, false]) {
+          expect(json('\\gamma^n_1', strict)).toBe(
+            '["Power","EulerGamma","n_1"]'
+          );
+          expect(json('\\pi^\\alpha_1', strict)).toBe(
+            '["Power","Pi","alpha_1"]'
+          );
+        }
+      });
+
+      test('the end of an unbraced subscript is reported as for any name', () => {
+        const local = new ComputeEngine();
+        local.declare('gamma_max', 'real');
+        local.declare('alpha_max', 'real');
+        const codes = (s: string) =>
+          local
+            .parse(s, { form: 'raw', strict: false, diagnostics: true })
+            .parseDiagnostics?.map((d) => d.code);
+        for (const tail of ['_max0.5', '^2_max0.5']) {
+          expect(codes(`\\gamma${tail}`)).toEqual([
+            'ambiguous-implicit-subscript',
+          ]);
+          expect(codes(`\\gamma${tail}`)).toEqual(codes(`\\alpha${tail}`));
+        }
+      });
+
+      test('a list or a function takes the subscript of \\delta, a number does not', () => {
+        expect(engine({ delta: 'list<number>' })('\\delta_1')).toEqual([
+          'At',
+          'delta',
+          1,
+        ]);
+        expect(engine({ delta: 'real' })('\\delta_{ij}')).toEqual([
+          'KroneckerDelta',
+          'i',
+          'j',
+        ]);
+        const local = new ComputeEngine();
+        local.assign('delta', local.parse('n \\mapsto n + 1'));
+        expect(local.parse('\\delta_3').json).toEqual(['delta', 3]);
+      });
+
+      test('a name that was only used, and a bare \\pi, are not changed', () => {
+        const local = new ComputeEngine();
+        local.box(['Add', 'varphi', 'zeta', 'delta_1', 1]);
+        const json = (s: string) => local.parse(s, { form: 'raw' }).json;
+        expect(json('\\varphi')).toBe('GoldenRatio');
+        expect(json('\\zeta(3)')).toEqual(['Zeta', 3]);
+        expect(json('\\delta_1')).toEqual(['KroneckerDelta', 1]);
+        expect(engine({ pi: 'real' })('\\pi')).toBe('Pi');
+      });
+    });
     test('underline', () => {
       expect(parse('\\_')).toMatchInlineSnapshot(`_`);
       expect(parse('\\mathrm{\\_a}')).toMatchInlineSnapshot(`_a`);
@@ -375,9 +503,7 @@ describe('SYMBOLS', () => {
       expect(parse('\\operatorname{半径circle}')).toMatchInlineSnapshot(
         `半径circle`
       );
-      expect(parse('\\operatorname{לְהַגבִּיל}')).toMatchInlineSnapshot(
-        `לְהַגבִּיל`
-      );
+      expect(parse('\\operatorname{לְהַגבִּיל}')).toMatchInlineSnapshot(`לְהַגבִּיל`);
       // Bidi markers are OK outside of symbols (they are ignored, though,
       // since they are not applicable to the math layout algorithm)
       expect(parse('\\operatorname{לְהַגבִּיל}\u200e')).toMatchInlineSnapshot(
@@ -542,10 +668,14 @@ describe('SYMBOLS', () => {
       expect(latex('`x_blackboard`')).toEqual(`\\mathbb{x}`);
       // The style encloses the base only: `\mathbf{x_{talic}}` would read
       // back as the different symbol `x_talic_bold`.
-      expect(latex('`x_bold_talic`')).toEqual(`\\boldsymbol{x}_{\\mathrm{talic}}`);
+      expect(latex('`x_bold_talic`')).toEqual(
+        `\\boldsymbol{x}_{\\mathrm{talic}}`
+      );
       expect(latex('`x_calligraphic`')).toEqual(`\\mathcal{x}`);
       expect(latex('`x_script_old`')).toEqual(`\\mathscr{x}_{\\mathrm{old}}`);
-      expect(latex('`x_calligraphic_bold`')).toEqual(`\\boldsymbol{\\mathcal{x}}`);
+      expect(latex('`x_calligraphic_bold`')).toEqual(
+        `\\boldsymbol{\\mathcal{x}}`
+      );
       expect(latex('`x_gothic_bold`')).toEqual(`\\boldsymbol{\\mathfrak{x}}`);
       expect(latex('`x_fraktur_bold`')).toEqual(`\\boldsymbol{\\mathfrak{x}}`);
       expect(latex('`x_sansserif`')).toEqual(`\\mathsf{x}`);
@@ -565,7 +695,9 @@ describe('SYMBOLS', () => {
         `\\mathcal{x}_{\\vec{hat}}`
       );
       expect(latex('`x_bold_italic`')).toEqual(`\\mathit{\\boldsymbol{x}}`);
-      expect(latex('`x_calligraphic_bold`')).toEqual(`\\boldsymbol{\\mathcal{x}}`);
+      expect(latex('`x_calligraphic_bold`')).toEqual(
+        `\\boldsymbol{\\mathcal{x}}`
+      );
       expect(latex('`x_vec_bold_I_fraktur`')).toEqual(
         `\\boldsymbol{\\vec{x}}_{\\mathfrak{I}}`
       );

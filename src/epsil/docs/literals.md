@@ -397,9 +397,9 @@ let gamma = 1.4
 `θ` and `theta` are two names in a program. When both are variables, `\theta` is
 the one of the innermost scope, and `theta` when they are in the same scope.
 
-With no variable `γ` or `gamma`, `\gamma` is Euler's constant. `\pi`, `\varphi`
-(the golden ratio) and `\zeta` are always the constant or the function of the
-library. A variable `φ` is written `\phi`.
+With no variable of the same name, `\gamma` is Euler's constant, `\varphi` is the
+golden ratio and `\zeta` is the zeta function. `\pi` is always the constant. A
+variable `φ` is written `\phi` or `\varphi`.
 
 ### Dialect
 

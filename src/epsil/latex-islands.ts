@@ -361,11 +361,6 @@ function lettersOfIsland(
   return result;
 }
 
-/** The Greek commands that are the constant or the function of the library
- * also when the program binds the word: `$2\pi(3)$` is 6π in a program that
- * defines a function `pi`. */
-const LIBRARY_COMMANDS: ReadonlySet<string> = new Set(['pi', 'varphi', 'zeta']);
-
 /** Whether `source` writes a name with the part `word` (`varepsilon_r` for
  * `varepsilon`) other than as a LaTeX command. */
 function writesNamePart(source: string, word: string): boolean {
@@ -435,7 +430,9 @@ function variablesOfIslands(
     if (commands.length > 0)
       for (const { name, kind } of groups) {
         if (kind === 'type' || names.has(name)) continue;
-        if (LIBRARY_COMMANDS.has(name)) continue;
+        // `\pi` is always the constant: `$2\pi(3)$` is 6π in a program that
+        // defines a function `pi`.
+        if (name === 'pi') continue;
         if (!name.split('_').some((part) => commands.includes(part))) continue;
         const [binding] = bindingsAt(groups, name, offset);
         if (binding !== undefined)

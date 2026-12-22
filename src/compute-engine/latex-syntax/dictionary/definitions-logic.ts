@@ -582,6 +582,7 @@ export const DEFINITIONS_LOGIC: LatexDictionary = [
   {
     name: 'KroneckerDelta',
     latexTrigger: ['\\delta', '_'],
+    _yieldsTo: { word: 'delta', bare: 'indexed' },
     serialize: (serializer: Serializer, expr: MathJsonExpression) => {
       const args = operands(expr);
       if (args.length === 0) return '\\delta';

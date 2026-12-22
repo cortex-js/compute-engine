@@ -1,5 +1,23 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **`\varphi`, `\zeta`, `\delta_1` and `\gamma_1` read the variables `varphi`,
+  `zeta`, `delta_1` and `gamma_1` when they are declared** (CE-4077). In an
+  Epsil program, after `let varphi = 0.3`, `$\varphi + 1.0$` is `1.3`; it was
+  `2.618…`, the golden ratio plus 1. After `let zeta = 0.1`, `$2\zeta$` is
+  `0.2`; it was an error. After `let delta_1 = 4`, `$\delta_1$` is `4`; it was
+  `0`, a Kronecker delta. The variables `φ`, `ζ`, `δ_1` and `γ_1` are read the
+  same way, and so are `\pi_1` (`pi_1`) and `x_\gamma` (`x_gamma`). The same
+  holds in LaTeX after `ce.assign('varphi', 0.3)` or `ce.declare()`, and when
+  `delta` is declared as a list, `\delta_1` is its first element. With no such
+  declaration nothing changes. When `zeta` is declared as a number, `\zeta(2)`
+  is a product: write `\operatorname{Zeta}(2)` for the zeta function, and
+  `\operatorname{GoldenRatio}` for the golden ratio when `varphi` is declared.
+  The engine still writes `GoldenRatio` as `\varphi`, `Zeta(3)` as `\zeta(3)`
+  and `KroneckerDelta(1)` as `\delta_{1}`, so this LaTeX reads back as your
+  variable where you declare one. A bare `\pi` is always the constant.
+
 ### Resolved Issues
 
 - **Small oscillations in numeric limits are easier to distinguish from

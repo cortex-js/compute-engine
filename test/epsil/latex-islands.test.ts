@@ -550,6 +550,29 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
       test('a constant with no variable of its name is not changed', () => {
         expect(run('let x = 2\n$x\\gamma$')).toBe('2 * "EulerGamma"');
       });
+
+      test.each([
+        ['let varphi = 0.3\n$\\varphi + 1.0$', '1.3'],
+        ['let zeta = 0.1\n$2\\zeta$', '0.2'],
+        ['let delta_1 = 4\n$\\delta_1$', '4'],
+        ['let gamma_1 = 2\n$\\gamma_1$', '2'],
+        ['let varphi_1 = 2\n$\\varphi_1$', '2'],
+      ])('CE-4077: %j is %s', (program, value) => {
+        expect(run(program)).toBe(value);
+      });
+
+      test('CE-4077: other forms of these commands', () => {
+        expect(run('let zeta = 0.1\nzeta = 0.2\n$2\\zeta$')).toBe('0.4');
+        expect(run('let zeta = 0.1\n$\\zeta(2)$')).toBe('0.2');
+        expect(run('function zeta(x) { x + 1 }\n$\\zeta(2)$')).toBe('3');
+        expect(run('let f = (varphi) => $\\varphi + 1$\nf(2)')).toBe('3');
+        expect(run('let zeta_1 = 3\n$\\zeta^2_1$')).toBe('9');
+        expect(run('let pi_1 = 3\n$\\pi_1$')).toBe('3');
+        expect(run('let x_gamma = 3\n$x_\\gamma$')).toBe('3');
+        // The other subscripts are still Kronecker deltas.
+        expect(run('let delta_1 = 4\n$\\delta_1 + \\delta_{22}$')).toBe('5');
+        expect(run('let delta = 4\n$\\delta + \\delta_{22}$')).toBe('5');
+      });
     });
 
     // CE-3762
@@ -732,8 +755,19 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
       });
 
       test('the commands of the library', () => {
-        expect(run('let φ = 2\n$\\varphi$')).toBe('"GoldenRatio"');
+        expect(run('let ϕ = 2\n$\\varphi$')).toBe('"GoldenRatio"');
         expect(run('let θ = 2\n$\\pi$')).toBe('pi');
+      });
+
+      // CE-4077
+      test('the commands that are a constant or a function with no variable', () => {
+        expect(run('let φ = 0.3\n$\\varphi + 1.0$')).toBe('1.3');
+        expect(run('let ϕ = 1\nlet φ = 2\n$10\\phi + \\varphi$')).toBe('12');
+        expect(run('let ζ = 0.1\n$2\\zeta$')).toBe('0.2');
+        expect(run('let δ_1 = 4\n$\\delta_1$')).toBe('4');
+        expect(run('let γ₁ = 2\n$\\gamma_1$')).toBe('2');
+        expect(run('let φ_1 = 2\n$\\varphi_1$')).toBe('2');
+        expect(run('let x_γ = 2\n$x_\\gamma$')).toBe('2');
       });
     });
 

@@ -412,6 +412,34 @@ export type BaseEntry = {
    * **Default**: `false`
    */
   standaloneSymbol?: boolean;
+
+  /** @internal The declarations that take the command of `latexTrigger` from
+   * this entry. See {@link CommandWord}. */
+  _yieldsTo?: CommandWord;
+};
+
+/**
+ * The declarations that take a LaTeX command from the dictionary entry that
+ * reads it as another symbol: `\varphi` is `GoldenRatio`, but `varphi` when
+ * `varphi` is declared. `word` is the word of the command.
+ *
+ * A declaration of the word with the subscript that follows the command
+ * always takes the command: `\varphi_1` is `varphi_1` when that name is
+ * declared. `bare` tells which declarations of the word alone take it:
+ *
+ * - `'any'`: every declaration;
+ * - `'indexed'`: a declaration that gives a meaning to a subscript (a list, a
+ *   function with a definition). `\delta_{ij}` is a Kronecker delta also when
+ *   `delta` is a number;
+ * - `'none'`: no declaration. A bare `\pi` is always the constant.
+ *
+ * Only an explicit declaration counts, as in `yieldToCommandWord()`.
+ *
+ * @internal
+ */
+export type CommandWord = {
+  word: MathJsonSymbol;
+  bare: 'any' | 'indexed' | 'none';
 };
 
 /**

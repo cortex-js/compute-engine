@@ -2420,11 +2420,17 @@ Some LaTeX commands read as a name that is not the word of the command:
 `\gamma` is `EulerGamma`. When the program binds the word of the command where
 the island is (`let varepsilon = 0.8`, a parameter `gamma`), the command is that
 variable. `$\varepsilon_r$` also reads the variable `varepsilon_r`, and
-`$x_\varepsilon$` reads `x_varepsilon`. There are three exceptions:
+`$x_\varepsilon$` reads `x_varepsilon`. The same rule applies to `\varphi`
+(`GoldenRatio`), to `\zeta` (`Zeta`), and to `\delta_1`, which is a Kronecker
+delta unless the program binds `delta_1`. After `let zeta = 0.1`, `$\zeta(2)$`
+is the product 0.2, and the zeta function is `$\operatorname{Zeta}(2)$`. There
+are three exceptions:
 
-- `\pi`, `\varphi`, `\zeta` and `\Pi` do not read a variable of the program.
-- `\gamma_1` does not read a variable `gamma_1`, unless the program also binds
-  `gamma`. `\delta_1` is the Kronecker delta.
+- `\pi` and `\Pi` do not read a variable of the program. `\pi_1` reads the
+  variable `pi_1`.
+- A variable or a function `delta` does not change `\delta_1` or `\delta_{ij}`:
+  they are still Kronecker deltas, also when `delta` is a list. Write `delta[1]`
+  outside the island for its first element.
 - `\varepsilon_0` and `\mu_0` are physical constants. With braces,
   `\varepsilon_{0}` reads the variable `varepsilon_0`.
 
@@ -2441,7 +2447,8 @@ letter: `\theta` is `θ` after `let θ = 0.5`. `\theta_0` reads `θ₀`, and
   session is in a scope outside the program.
 - `\varepsilon` is `ε` and `\epsilon` is `ϵ`. A command reads the other
   character when the program has no name for its own. `\phi` reads `ϕ` and `φ`:
-  the one of the innermost scope, and `ϕ` in the same scope.
+  the one of the innermost scope, and `ϕ` in the same scope. `\varphi` reads
+  only `φ`.
 - A name that the program uses and does not bind is read too:
   `D($\theta^2$, θ)` is `2θ`.
 - The character `θ` in an island is `θ` when the program has that name. An
