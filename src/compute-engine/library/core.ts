@@ -358,6 +358,10 @@ import type {
 } from '../types-evaluation.js';
 import type { BoxedSubstitution } from '../types-serialization.js';
 import {
+  operandReplaceOptions,
+  type InternalReplaceOptions,
+} from '../boxed-expression/rules.js';
+import {
   ruleWildcardNames,
   wildcardName,
   wildcardType,
@@ -18100,6 +18104,20 @@ function* replaceAllSteps(
   return result === undefined ? undefined : yield result;
 }
 
+/** The options of `replace()` for the whole expression of a `ReplaceAll`. */
+const REPLACE_PART: InternalReplaceOptions = { once: true };
+
+/** The options of `replace()` for the operands of `expr`, where `options` are
+ * those of `expr`. The replacement of an operand of a lazy operator is left as
+ * written, and the canonical rebuild of the call (`rebuildPart()`) decides its
+ * form: the operand of a `Hold` stays as written. */
+function operandOptions(
+  expr: Expression,
+  options: InternalReplaceOptions
+): InternalReplaceOptions {
+  return isFunction(expr) ? operandReplaceOptions(expr, options) : options;
+}
+
 /**
  * `expr /. rules` for pattern rules: top-down, at each part the first rule
  * that matches replaces it and the replacement is not searched again; a part
@@ -18109,25 +18127,30 @@ function* replaceAllSteps(
  *
  * A rule for a sum or a product can replace some of the operands of a part
  * (`replaceSomeOperands()`): the other operands of the part are visited.
+ *
+ * `options` is `REPLACE_PART` for the whole expression, and the value of
+ * `operandOptions()` for a part.
  */
 function replaceTopDown(
   expr: Expression,
-  rules: ReadonlyArray<PatternRule>
+  rules: ReadonlyArray<PatternRule>,
+  options = REPLACE_PART
 ): Expression {
+  const opOptions = operandOptions(expr, options);
   for (const rule of rules) {
-    const hit = expr.replace(rule.rules, { once: true });
+    const hit = expr.replace(rule.rules, options);
     if (hit !== null) return hit;
-    const some = replaceSomeOperands(expr, rule);
+    const some = replaceSomeOperands(expr, rule, opOptions);
     if (some !== null)
       return rebuildPart(some.part, [
         some.replacement,
-        ...some.others.map((op) => replaceTopDown(op, rules)),
+        ...some.others.map((op) => replaceTopDown(op, rules, opOptions)),
       ]);
   }
   if (!isFunction(expr)) return expr;
   let changed = false;
   const ops = expr.ops.map((op) => {
-    const r = replaceTopDown(op, rules);
+    const r = replaceTopDown(op, rules, opOptions);
     if (r !== op) changed = true;
     return r;
   });
@@ -18221,11 +18244,13 @@ const MAX_PARTIAL_MATCH_TESTS = 10_000;
  * The rule is applied to the sum or product of the chosen operands alone,
  * so it gives what it gives for an expression that has only these operands,
  * and its condition can refuse them: the search then goes on with other
- * operands.
+ * operands. `options` are the options of `replace()` for an operand of
+ * `expr` (`operandOptions()`).
  */
 function replaceSomeOperands(
   expr: Expression,
-  rule: PatternRule
+  rule: PatternRule,
+  options: InternalReplaceOptions
 ): {
   part: Expression & { operator: string };
   replacement: Expression;
@@ -18261,7 +18286,7 @@ function replaceSomeOperands(
           operator,
           group.map((i) => ops[i])
         )
-      ).replace(rule.rules, { once: true });
+      ).replace(rule.rules, options);
       if (replacement === null) refused.add(key);
       return replacement;
     }
@@ -18359,25 +18384,27 @@ function replaceAllMixed(
   // then the rebuilt part, with `subs()` applied to its other parts.
   // `null` when a rebuilt part is not a node that `subs()` distributes over.
   const walk = (
-    expr: Expression
+    expr: Expression,
+    options: InternalReplaceOptions
   ): { expr: Expression; hit: boolean } | null => {
+    const opOptions = operandOptions(expr, options);
     for (const r of order) {
       // A rule for a name: `subs()` replaces this part.
       if ('symbol' in r) {
         if (isSymbol(expr, r.symbol)) return { expr, hit: false };
         continue;
       }
-      const replaced = expr.replace(r.rules, { once: true });
+      const replaced = expr.replace(r.rules, options);
       if (replaced !== null) return { expr: replaced, hit: true };
       // A rule that replaces some of the operands of a sum or a product:
       // the other operands are parts as the operands of a rebuilt part are.
       // A sum and a product bind no name, so `subs()` of each operand alone
       // gives what `subs()` of the whole node gives.
-      const some = replaceSomeOperands(expr, r);
+      const some = replaceSomeOperands(expr, r, opOptions);
       if (some !== null) {
         const ops = [some.replacement];
         for (const op of some.others) {
-          const part = walk(op);
+          const part = walk(op, opOptions);
           if (part === null) return null;
           ops.push(part.hit ? part.expr : op.subs(substitution));
         }
@@ -18387,7 +18414,7 @@ function replaceAllMixed(
     if (!isFunction(expr)) return { expr, hit: false };
     const parts: { expr: Expression; hit: boolean }[] = [];
     for (const op of expr.ops) {
-      const part = walk(op);
+      const part = walk(op, opOptions);
       if (part === null) return null;
       parts.push(part);
     }
@@ -18402,7 +18429,7 @@ function replaceAllMixed(
     return { expr: rebuildPart(expr, ops), hit: true };
   };
 
-  const result = walk(target);
+  const result = walk(target, REPLACE_PART);
   if (result === null) return undefined;
   return result.hit ? result.expr : target.subs(substitution);
 }

@@ -2323,10 +2323,22 @@ export interface Expression {
    * replacement is determined as follows:
    * 1. the form of the replacement produced by the rule, if it has a
    *    non-`'raw'` form;
-   * 2. otherwise, the form of the expression being replaced;
+   * 2. otherwise, the form of the expression being replaced. A symbol or a
+   *    number that stands alone gives a canonical replacement: `x` replaced
+   *    by `["Add", 1, 1]` is `2`. An operand of a raw or structural
+   *    expression gives a structural one;
    * 3. otherwise, the replacement is left in its raw form.
    *
-   * While the form applies directly to replaced sub-expressions only, a
+   * With `recursive: true`, a canonical expression gives a canonical result:
+   * the canonical form of the expression with the replacement written in.
+   * An operand that the operator keeps as written stays as written:
+   * `["Hold", "x"]` with `x` replaced by `["Add", 1, 1]` is
+   * `["Hold", ["Add", 1, 1]]`. One exception: when a `replace` function
+   * returns a function expression in the structural form, the expression
+   * that holds it is structural.
+   *
+   * In the other cases (a raw or structural expression, or a `form` option),
+   * the form applies directly to replaced sub-expressions only, and a
    * non-`'raw'` form also propagates 'opportunistically' up the expression
    * tree: an expression whose operands all share a form after replacement
    * assumes that form as well. (Specifying `form: 'raw'` disables this

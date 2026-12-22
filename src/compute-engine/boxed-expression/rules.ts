@@ -23,7 +23,9 @@ import type {
   ReplaceOptions,
   ExpressionInput,
   FormOption,
+  Scope,
 } from '../global-types.js';
+import type { FunctionInterface } from '../types-expression.js';
 
 import {
   isInequalityOperator,
@@ -51,6 +53,7 @@ import { getRuleIndex, candidateRules } from './rule-index.js';
 import { firstAccepted, type InternalMatchOptions } from './match.js';
 import { scopeForRebuild } from './binding-sites.js';
 import { withCallableBinding } from './binders.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 import { subsWithCapture } from './subs-capture-mode.js';
 
 /** Condition functions that already triggered the one-time "non-boolean
@@ -1081,12 +1084,21 @@ function canonicalMatchLosesWildcards(match: Expression): boolean {
 export type InternalReplaceOptions = Partial<ReplaceOptions> & {
   refuseRepeatedDraws?: boolean;
   calculus?: boolean;
-  /** The form of the expression that holds the subject: the call whose
-   * operand it is in a recursive replace, or the canonical number whose
-   * structural form it is (`BoxedNumber.replace()`). Undefined for a subject
-   * that stands alone. See `replacementForm()`. */
-  contextForm?: 'canonical' | 'structural' | 'raw';
+  /** Where the subject is, `undefined` when it stands alone. See
+   * `replacementForm()`.
+   * - `'canonical'`: the subject is an operand of a canonical call that makes
+   *   its operands canonical, or the structural form of a canonical number
+   *   (`BoxedNumber.replace()`);
+   * - `'held'`: the subject is inside an operand of a canonical call whose
+   *   operator is lazy: the operator decides the form of the operand;
+   * - `'structural'` and `'raw'`: the subject is an operand of a call of
+   *   this form, which is not inside a canonical call. */
+  contextForm?: ContextForm;
+  /** The local scopes of the calls that hold the subject. */
+  enclosingScopes?: ReadonlyArray<Scope>;
 };
+
+type ContextForm = 'canonical' | 'held' | 'structural' | 'raw';
 
 function formOf(expr: Expression): 'canonical' | 'structural' | 'raw' {
   return expr.isCanonical
@@ -1096,26 +1108,113 @@ function formOf(expr: Expression): 'canonical' | 'structural' | 'raw' {
       : 'raw';
 }
 
+/** The form that the rebuild of the call `expr` aims for. The structural form
+ * of a canonical number is rebuilt as a canonical call is. */
+function rebuildForm(
+  expr: Expression,
+  contextForm: ContextForm | undefined
+): 'canonical' | 'structural' | 'raw' {
+  return contextForm === 'canonical' ? 'canonical' : formOf(expr);
+}
+
+/** The options for the operands of the call `expr`, where `options` are those
+ * of `expr`. */
+export function operandReplaceOptions(
+  expr: Expression & FunctionInterface,
+  options: Readonly<InternalReplaceOptions>
+): InternalReplaceOptions {
+  const form = rebuildForm(expr, options.contextForm);
+  const isHeld =
+    form === 'canonical'
+      ? expr.operatorDefinition?.lazy === true
+      : options.contextForm === 'held';
+  const scope = expr.localScope;
+  return {
+    ...options,
+    contextForm: isHeld ? 'held' : form,
+    enclosingScopes:
+      scope === undefined
+        ? options.enclosingScopes
+        : [...(options.enclosingScopes ?? []), scope],
+  };
+}
+
+/** True for a call in the structural form. A symbol or a number is not one:
+ * its `isStructural` flag is set in every form. */
+function isStructuralCall(expr: Expression): boolean {
+  return isFunction(expr) && formOf(expr) === 'structural';
+}
+
 /**
  * The form of the replacement of `expr` when the `form` option is not set.
  *
  * A symbol or a number literal is both canonical and structural: its
  * replacement takes the form of the expression that holds it, and the
  * canonical form when it stands alone (`x` replaced by `["Add", 1, 1]` is
- * `2`), as a canonical call's replacement does. A structural call that a
- * canonical expression holds, such as `Sqrt(2)` for the number `√2`, gives a
- * canonical replacement too.
+ * `2`), as a canonical call's replacement does. The structural form of a
+ * canonical number, such as `Sqrt(2)` for `√2`, gives a canonical replacement
+ * too.
+ *
+ * Inside a canonical call of a lazy operator, the replacement is left as it is
+ * written: the call is rebuilt in its canonical form, and the canonicalization
+ * of its operator decides which operands become canonical (the body of a
+ * `Sum`) and which stay as written (the operand of `Hold` or `Head`).
  */
 function replacementForm(
   expr: Expression,
-  contextForm: 'canonical' | 'structural' | 'raw' | undefined
+  contextForm: ContextForm | undefined
 ): 'canonical' | 'structural' | 'raw' {
+  if (contextForm === 'held')
+    return isStructuralCall(expr) ? 'structural' : 'raw';
   if (expr.isCanonical && expr.isStructural)
     return contextForm === 'raw' || contextForm === 'structural'
       ? 'structural'
       : 'canonical';
   if (expr.isStructural && contextForm === 'canonical') return 'canonical';
   return formOf(expr);
+}
+
+/**
+ * For a subject in the context `'held'`, true when the values of the wildcards
+ * are written in the replacement `replace` with no canonicalization, although
+ * `replace` has a form of its own: `Hold(3)` with `_n → _n + 1` is
+ * `Hold(3 + 1)`, also when `_n + 1` is boxed in the canonical form.
+ *
+ * A canonical replacement keeps its form when it has a call of a function that
+ * is not a library operator, or a call with a local scope (a `Block`). A raw
+ * call is bound by its name where it is inserted, so it could call another
+ * function, and the symbols of a raw `Block` would not be those of the scope
+ * that its canonical rebuild makes.
+ */
+function isFilledAsWritten(
+  replace: Expression,
+  enclosingScopes: ReadonlyArray<Scope> = []
+): boolean {
+  if (!replace.isCanonical) return true;
+  return (
+    getWildcards(replace).length > 0 &&
+    hasOnlyLibraryCalls(replace, enclosingScopes)
+  );
+}
+
+/** True when each call of `expr` is a call of a library operator that neither
+ * the current scope nor one of `enclosingScopes` shadows, and has no local
+ * scope. */
+function hasOnlyLibraryCalls(
+  expr: Expression,
+  enclosingScopes: ReadonlyArray<Scope>
+): boolean {
+  if (!isFunction(expr)) return true;
+  const name = expr.operator;
+  if (expr.localScope !== undefined || !isLibraryOperator(expr)) return false;
+  if (enclosingScopes.some((scope) => scope.bindings.has(name))) return false;
+  const def = expr.engine.lookupDefinition(name);
+  return (
+    def !== undefined &&
+    'operator' in def &&
+    def.operator === expr.operatorDefinition &&
+    expr.ops.every((x) => hasOnlyLibraryCalls(x, enclosingScopes))
+  );
 }
 
 /**
@@ -1177,35 +1276,11 @@ export function applyRule(
     let newOps =
       direction === 'left-right' ? expr.ops : [...expr.ops].reverse();
 
-    // Apply the rule to the operands of the expression. An operand's
-    // replacement takes the form of this call (`contextForm`), except an
-    // operand that a canonical lazy call keeps as written: its replacement
-    // is not made canonical. Such an operand has the role `raw` or `opaque`
-    // (the operand of `Hold`), or belongs to an operator without a
-    // `canonical` handler and is not a `statement` (`box.ts`).
-    const form = formOf(expr);
-    const def = form === 'canonical' ? expr.operatorDefinition : undefined;
-    const lazy = def?.lazy === true;
-    const roles = lazy ? def!.operandRoles(expr.ops) : undefined;
-    const keptAsWritten = (role: string | undefined): boolean =>
-      lazy &&
-      (role === 'raw' ||
-        role === 'opaque' ||
-        (!def!.canonical && role !== 'statement'));
-    const opOptions: InternalReplaceOptions = { ...options, contextForm: form };
-    const rawOpOptions: InternalReplaceOptions = {
-      ...options,
-      contextForm: 'raw',
-    };
-    const n = expr.ops.length;
-    newOps = newOps.map((op, i) => {
-      const role = roles?.[direction === 'left-right' ? i : n - 1 - i];
-      const subExpr = applyRule(
-        rule,
-        op,
-        {},
-        keptAsWritten(role) ? rawOpOptions : opOptions
-      );
+    // Apply the rule to the operands of the expression.
+    const nodeForm = rebuildForm(expr, options.contextForm);
+    const opOptions = operandReplaceOptions(expr, options);
+    newOps = newOps.map((op) => {
+      const subExpr = applyRule(rule, op, {}, opOptions);
       if (!subExpr) return op;
       operandsMatched = true;
       return subExpr.value;
@@ -1216,6 +1291,22 @@ export function applyRule(
     // At least one operand (directly or recursively) matched: but continue onwards to match against
     // the top-level expr., test against any 'condition', et cetera.
     if (operandsMatched) {
+      // With no 'options.form', a canonical call is rebuilt in the canonical
+      // form, and a call inside a canonical call keeps its own form: its
+      // operands are as written, and the canonicalization of the outer call
+      // decides. One exception: a `replace` function that returns a call in
+      // the structural form makes the canonical call that holds it structural.
+      const previousOps = expr.ops;
+      const keepsNodeForm =
+        requestedForm === undefined &&
+        (nodeForm === 'canonical'
+          ? typeof replace !== 'function' ||
+            !newOps.some(
+              (x, i) => isStructuralCall(x) && !isStructuralCall(previousOps[i])
+            )
+          : options.contextForm === 'held');
+
+      // Otherwise:
       // 'options.form' applies to *replacements only* (allowing finer control
       // of replacement operations), so the input expression's form is not
       // consulted here. However, if all child operands share a form after
@@ -1225,7 +1316,8 @@ export function applyRule(
       // Check 'canonical' first: numbers may be jointly marked as structural
       // and canonical.
       let form: FormOption = 'raw';
-      if (newOps.every((x) => x.isCanonical)) form = 'canonical';
+      if (keepsNodeForm) form = nodeForm;
+      else if (newOps.every((x) => x.isCanonical)) form = 'canonical';
       else if (newOps.every((x) => x.isStructural)) form = 'structural';
 
       // Rebuilt onto the node's OWN scope: a scoped node given a fresh one is
@@ -1404,7 +1496,11 @@ export function applyRule(
     formValue === 'raw' &&
     dynamicForm &&
     replace instanceof _BoxedExpression &&
-    (replace.isCanonical || replace.isStructural)
+    (replace.isCanonical || replace.isStructural) &&
+    !(
+      options?.contextForm === 'held' &&
+      isFilledAsWritten(replace, options.enclosingScopes)
+    )
   )
     formValue = replace.isCanonical ? 'canonical' : 'structural';
 

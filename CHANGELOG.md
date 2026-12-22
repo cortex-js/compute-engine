@@ -290,6 +290,20 @@
   for `xor`, and an absent operand of a `nor` that has no value is written
   `False`.
 
+- **A recursive `replace()` in a canonical expression gives a canonical
+  expression, also in a sum, an integral, a block or another operator that holds
+  its operands** (CE-3845). The result is the expression with the replacement
+  written in. In `\sum_{k=1}^{3} c`, the rule `c → d` with `recursive: true`
+  gave a sum that was not canonical. In
+  `["Block", ["Declare", "t", "'number'"], ["Assign", "t", "y"], "t"]`, the rule
+  `y → 2` gave a block with the value `t`; its value is now 2. The value of
+  `["Head", "y"]` with `y → 1 + 1` is `Add`; it was `Integer`. An operand that
+  its operator keeps as written stays as written: `Hold(x)` with `x → 1 + 1` is
+  `Hold(1 + 1)`. The same holds for a pattern rule of `replaceAll`: in
+  `Hold(f(3))`, the rule `_n → _n + 1` for `n = 3` gives `Hold(f(3 + 1))`; it
+  gave `Hold(f(4))`. A replaced bound of a sum is not fixed when the bounds were
+  numbers: the evaluation of `\sum_{k=1}^{3} k` after `3 → 4` is still an error.
+
 ### New Features
 
 - **In Epsil, a type declaration can start with `|` on the line after `=`**
@@ -1667,7 +1681,11 @@
   the structural form of a number: `√2` with `Sqrt(_a) → _a + 1` is `3`. A
   replacement inside a canonical call (`f(x)` with `recursive: true`) is
   canonical too; inside a raw or structural call, and in an operand that a call
-  keeps as written (`Hold(x)`), it keeps the structural form.
+  keeps as written (`Hold(x)`), it is not made canonical. Two results change:
+  a replacement whose canonical form is the subject gives `null`
+  (`ce.box(3).replace({ match: 3, replace: ['Add', 1, 2] })`), and a later rule
+  of the same call reads the canonical form (`x → 1 + 1`, then
+  `_a + _a → 2 _a`, applied to `x`, gives `2`).
 - **`solve` of a system removes a solution that an assumption on two of its
   unknowns excludes** (CE-3623). After `ce.assume(ce.parse('x > y'))`, the
   system `x + y = 1, x - y = -3` gave `{x: -1, y: 2}`; it gives `[]` now. A
