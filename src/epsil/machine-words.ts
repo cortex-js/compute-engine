@@ -11,7 +11,7 @@ import { printJavaScript } from '../compute-engine/compilation/ir/print-js.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import { operands, operator, stringValue, symbol } from '../math-json/utils.js';
 import type { verifyMachinePlan } from './machine-plan.js';
-import type { EpsilProgramSites } from './program-sites.js';
+import { initializer } from './machine-facts.js';
 
 type Plan = ReturnType<typeof verifyMachinePlan>;
 type Site = { code: string; inputs: (Node | number)[] };
@@ -37,59 +37,12 @@ function digits(n: Node) {
   return value <= word ? value : refuse();
 }
 
-function initializer(n: Node) {
-  const pair = operands(operands(n).at(-1)!).find(
-    (x) => symbol(operands(x)[0]) === 'value'
-  );
-  return pair && operands(pair)[1];
-}
-
-export function planWords(plan: Plan, resolution: EpsilProgramSites): WordPlan {
+export function planWords(plan: Plan): WordPlan {
   const sites = new Map<Node, Site>();
   const parents = new Set<Node>();
-  const parent = new Map<Node, Node>();
-  const definitions = new Map<number, Node>();
-  const occurrences = new Map<number, Node[]>();
-  const counts = new Map<number, number>();
-  const shadowed = new Set(
-    plan.bindings.filter((b) => b.kind !== 'library').map((b) => b.name)
-  );
-  for (const s of resolution.sites)
-    counts.set(s.binding, (counts.get(s.binding) ?? 0) + 1);
+  const { parents: parent, completeUses, library, definition } = plan.facts;
   const id = (n: Node) => plan.references.get(n) ?? refuse();
-  function index(n: Node) {
-    const i = plan.references.get(n);
-    if (i !== undefined) {
-      const uses = occurrences.get(i) ?? [];
-      uses.push(n);
-      occurrences.set(i, uses);
-    }
-    const args = operands(n);
-    if (['DefineFunction', 'Declare'].includes(operator(n))) {
-      const binding = plan.references.get(args[0]);
-      if (binding !== undefined) definitions.set(binding, n);
-    }
-    for (const x of args) {
-      parent.set(x, n);
-      index(x);
-    }
-  }
-  plan.statements.forEach(index);
-  function uses(n: Node) {
-    const i = id(n);
-    const all = occurrences.get(i) ?? refuse();
-    if (all.length !== counts.get(i)) refuse();
-    return all.filter((x) => x !== n);
-  }
-  function library(n: Node) {
-    const i = plan.references.get(n);
-    if (
-      i === undefined
-        ? shadowed.has(operator(n))
-        : plan.bindings[i].kind !== 'library'
-    )
-      refuse();
-  }
+  const uses = (n: Node) => completeUses(n) ?? refuse();
   function sameLocation(source: Node, x: Node) {
     if (source === x) return true;
     if (symbol(source) && symbol(x)) return id(source) === id(x);
@@ -101,7 +54,7 @@ export function planWords(plan: Plan, resolution: EpsilProgramSites): WordPlan {
   function constant(n: Node, depth = 0): bigint {
     if (depth > 8) refuse();
     if (symbol(n)) {
-      const d = definitions.get(id(n)) ?? refuse();
+      const d = definition(id(n)) ?? refuse();
       if (operator(d) !== 'Declare' || plan.bindings[id(n)].mutable) refuse();
       // Require an exactly representable immutable definition even when
       // other parts of the program read that binding in the number lane.
@@ -111,7 +64,7 @@ export function planWords(plan: Plan, resolution: EpsilProgramSites): WordPlan {
       return v;
     }
     if (!operator(n)) return digits(n);
-    library(n);
+    if (!library(n)) refuse();
     const [x, y] = operands(n);
     if (operator(n) === 'Power' && digits(x) === 2n) {
       const shift = digits(y);
@@ -127,7 +80,7 @@ export function planWords(plan: Plan, resolution: EpsilProgramSites): WordPlan {
   }
   function modulus(n: Node) {
     if (operator(n) !== 'Mod' || operands(n).length !== 2) refuse();
-    library(n);
+    if (!library(n)) refuse();
     const m = constant(operands(n)[1]);
     return m > 0n ? m : refuse();
   }
@@ -194,7 +147,7 @@ export function planWords(plan: Plan, resolution: EpsilProgramSites): WordPlan {
           wide ||= value > safe;
           return [{ num: String(value) }, value];
         }
-        library(x);
+        if (!library(x)) refuse();
         if (operands(x).length !== 2) refuse();
         const [a, b] = operands(x);
         const [left, l] = read(a);
@@ -242,10 +195,10 @@ export function planWords(plan: Plan, resolution: EpsilProgramSites): WordPlan {
       const args = operands(call);
       const position = args.indexOf(x);
       if (operator(call) === 'Equal' && args.length === 2) {
-        library(call);
+        if (!library(call)) refuse();
         return args[1 - position];
       }
-      const def = definitions.get(id(call)) ?? refuse();
+      const def = definition(id(call)) ?? refuse();
       if (operator(def) !== 'DefineFunction' || plan.bindings[id(call)].mutable)
         refuse();
       const [name, fn] = operands(def);
@@ -261,7 +214,7 @@ export function planWords(plan: Plan, resolution: EpsilProgramSites): WordPlan {
       let other: Node | undefined;
       for (const u of uses(param)) {
         const p = parent.get(u) ?? refuse();
-        library(p);
+        if (!library(p)) refuse();
         if (operator(p) === 'Print') continue;
         if (operator(p) !== 'Equal' || operands(p).length !== 2) refuse();
         const v = operands(p).find((v) => v !== u) ?? refuse();
@@ -274,7 +227,7 @@ export function planWords(plan: Plan, resolution: EpsilProgramSites): WordPlan {
       if (i < 0 || i === position) refuse();
       for (const u of uses(params[i])) {
         const p = parent.get(u) ?? refuse();
-        library(p);
+        if (!library(p)) refuse();
         if (operator(p) === 'Print') continue;
         if (
           operator(p) !== 'Equal' ||
@@ -355,7 +308,7 @@ export function planWords(plan: Plan, resolution: EpsilProgramSites): WordPlan {
         const [instance] = operands(call);
         if (!operator(call) || operands(call).length !== 1 || !symbol(instance))
           refuse();
-        const d = definitions.get(id(instance)) ?? refuse();
+        const d = definition(id(instance)) ?? refuse();
         if (operator(d) !== 'Declare' || plan.bindings[id(instance)].mutable)
           refuse();
         const ctor = initializer(d) ?? refuse();

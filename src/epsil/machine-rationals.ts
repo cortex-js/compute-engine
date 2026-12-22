@@ -10,7 +10,7 @@ import {
   operator,
   symbol,
 } from '../math-json/utils.js';
-import type { EpsilProgramSites } from './program-sites.js';
+import { initializer, type MachineFacts } from './machine-facts.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
 // A double cannot distinguish 27/10 from 2.7. Only a closed computation
@@ -19,23 +19,12 @@ import { UnsupportedProgram } from './machine-patterns.js';
 export function planRationalTests(
   tests: Node[],
   checked: Map<Node, Expression>,
-  parents: Map<Node, Node>,
-  refs: Map<Node, number>,
-  resolution: EpsilProgramSites,
+  { parents, references: refs, library, writeCount }: MachineFacts,
   groups: Map<number, Node[]>
 ) {
   const result = new Map<Node, boolean | 'finite'>();
   if (!tests.length) return result;
   const id = (n: Node) => refs.get(n) ?? -1;
-  const shadowed = new Set(
-    resolution.bindings.filter((b) => b.kind !== 'library').map((b) => b.name)
-  );
-  function library(n: Node) {
-    const index = id(n);
-    return index >= 0
-      ? resolution.bindings[index].kind === 'library'
-      : !shadowed.has(operator(n));
-  }
   function owner(n: Node) {
     let scope = parents.get(n);
     while (scope && operator(scope) !== 'Function') scope = parents.get(scope);
@@ -43,19 +32,12 @@ export function planRationalTests(
   }
   const init = new Map<number, { value: Node; field?: number }>();
   const writes = new Map<number, Node[]>();
-  const counts = new Map<number, number>();
-  for (const site of resolution.sites)
-    if (site.role === 'write' || site.role === 'read-write')
-      counts.set(site.binding, (counts.get(site.binding) ?? 0) + 1);
   for (const n of parents.keys()) {
     const args = operands(n);
     const target = args[0];
     if (operator(n) === 'Declare') {
-      const pair = operands(args.at(-1)!).find(
-        (p) => symbol(operands(p)[0]) === 'value'
-      );
-      if (!pair) continue;
-      const value = operands(pair)[1];
+      const value = initializer(n);
+      if (value === undefined) continue;
       if (operator(target) === 'Tuple')
         operands(target).forEach((x, field) =>
           init.set(id(x), { value, field })
@@ -103,7 +85,7 @@ export function planRationalTests(
         const group = groups.get(index);
         // One direct call, with a fresh set of parameters. Do not let facts
         // from this call leak to a second invocation or a mutable capture.
-        if (projection || group?.length !== 1 || counts.has(index))
+        if (projection || group?.length !== 1 || writeCount(index) !== 0)
           return fail(n);
         projection = group[0];
         const [body, ...params] = operands(group[0]);
@@ -112,7 +94,7 @@ export function planRationalTests(
           const target =
             operator(param) === 'Typed' ? operands(param)[0] : param;
           const binding = id(target);
-          if (!symbol(target) || binding < 0 || counts.has(binding))
+          if (!symbol(target) || binding < 0 || writeCount(binding) !== 0)
             fail(param);
           if (!integerInput(args[i])) fail(args[i]);
           known.add(binding);
@@ -127,7 +109,7 @@ export function planRationalTests(
         const updates = writes.get(index) ?? [];
         if (
           pending.has(index) ||
-          updates.length !== (counts.get(index) ?? 0) ||
+          updates.length !== writeCount(index) ||
           (projection && owner(declaration.value) !== projection) ||
           updates.some((x) => owner(x) !== owner(declaration.value))
         )
@@ -176,7 +158,7 @@ export function planRationalTests(
       symbol(subject) &&
       id(subject) >= 0 &&
       id(operands(fn)[1]) === id(subject) &&
-      !counts.has(id(subject))
+      writeCount(id(subject)) === 0
     ) {
       prove(operands(call)[0]);
     } else prove(subject);

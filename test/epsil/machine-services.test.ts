@@ -1,8 +1,10 @@
+import type { MathJsonExpression as Node } from '../../src/math-json/types.js';
 import {
   compileEpsil,
   compileHostProgram,
 } from '../../src/epsil/compile-program.js';
 import { compileHostProgram as scalar } from '../../src/epsil.js';
+import { machineRuntime } from '../../src/epsil/machine-runtime.js';
 import { serviceSelection } from '../../src/epsil/machine-services.js';
 
 const integral = 'nIntegrate(x => exp(-x),0,1)';
@@ -65,11 +67,11 @@ test('repeated lowering preserves calls, sites, code and linked slots', () => {
     expect(Object.isFrozen(ops)).toBe(true);
     for (const match of one.code.matchAll(/R\.ops\[(\d+)\]/g))
       expect(typeof ops[Number(match[1])]).toBe('function');
-    const selection = serviceSelection(plan.calls);
+    const selection = serviceSelection(plan.calls, plan.sites.products);
     for (const [node, call] of plan.calls)
       if (call.name === 'Log') selection.reference(node);
     expect(selection.required).toEqual(new Set(['Log/1', 'Log/2']));
-    expect(() => selection.link({})).toThrow('Missing machine service');
+    expect(() => selection.link({}, {}, {})).toThrow('Missing machine service');
     const entry = result.program.link();
     for (let i = 0; i < 2; i++)
       expect(entry.run()).toEqual([
@@ -90,4 +92,59 @@ test('implicit helper kernels survive without ordinary arithmetic calls', () => 
   if (result.kind !== 'compiled') throw Error(result.message);
   expect(result.program.code).toContain('R.residue(');
   expect(result.program.link().run()).toBe(14);
+});
+
+test('check implicit arithmetic dependencies before entry at the source site', () => {
+  const site: Node = { fn: ['Mod', 12, 5] };
+  const selection = serviceSelection(new Map(), new Set());
+  selection.helper(site, 'residue');
+  expect(selection.required).toEqual(new Set(['Multiply', 'Add', 'Mod']));
+  const runtime = machineRuntime({});
+  expect(typeof runtime.Add).toBe('function');
+  expect(() => selection.link({}, runtime, {})).toThrow(
+    expect.objectContaining({
+      node: site,
+      message: 'Missing machine service `Add`.',
+    })
+  );
+  const op = jest.fn();
+  expect(() => selection.link({ Add: op, Multiply: op }, {}, {})).toThrow(
+    'Missing machine service `Mod`'
+  );
+  expect(selection.link({ Add: op, Multiply: op, Mod: op }, {}, {})).toEqual(
+    []
+  );
+  expect(op).not.toHaveBeenCalled();
+});
+
+test('matrix dispatch requires its kernel even without a direct service slot', () => {
+  const selection = serviceSelection(
+    new Map(),
+    new Set<Node>([{ fn: ['Multiply', 'a', 'b'] }])
+  );
+  expect(selection.tensorOps).toEqual(new Set(['MatrixMultiply']));
+  expect(() => selection.link({}, {}, {})).toThrow(
+    'Missing machine service `MatrixMultiply`'
+  );
+});
+
+test('scalar and prelude policies distinguish zero from an absent initializer', () => {
+  expect(scalar('let x:real\nx').kind).toBe('declined');
+  expect(compileHostProgram('let x:real\nx', { policy: 'prelude' }).kind).toBe(
+    'declined'
+  );
+  const source = 'let x=0\nx';
+  const unit = scalar(source);
+  const prelude = compileHostProgram(source, { policy: 'prelude' });
+  if (unit.kind !== 'compiled' || prelude.kind !== 'compiled')
+    throw Error('Expected both host profiles to compile.');
+  const script = unit.program.link();
+  const snapshot = prelude.program.link({});
+  if (script.kind !== 'linked' || snapshot.kind !== 'linked')
+    throw Error('Expected both host profiles to link.');
+  expect(script.run()).toMatchObject({ kind: 'completed', value: 0 });
+  expect(snapshot.run()).toMatchObject({
+    kind: 'completed',
+    snapshot: { values: { x: 0 } },
+  });
 });

@@ -1,3 +1,4 @@
+import { initializer } from './machine-facts.js';
 import { ComputeEngine, type Expression, isNumber } from '../compute-engine.js';
 import {
   getPolynomialCoefficients,
@@ -513,11 +514,8 @@ export function planFormulas(
     const [name] = operands(n);
     if (operator(n) !== 'Declare' || id(name) < 0 || bindings[id(name)].mutable)
       continue;
-    const pair = operands(operands(n).at(-1)!).find(
-      (p) => symbol(operands(p)[0]) === 'value'
-    );
-    if (!pair) continue;
-    const init = operands(pair)[1];
+    const init = initializer(n);
+    if (init === undefined) continue;
     if (numericData(init)) {
       literal.add(id(name));
       values.set(id(name), lower(init));

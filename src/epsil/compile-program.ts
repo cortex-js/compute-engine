@@ -340,9 +340,7 @@ function compileUnit(
                 );
                 if (host) observation = hostPlan(plan, host);
                 const words =
-                  experimentalWords && !host
-                    ? planWords(plan, sites)
-                    : undefined;
+                  experimentalWords && !host ? planWords(plan) : undefined;
                 machine = lowerMachineProgram(names, plan, observation, words);
               }
             : undefined,

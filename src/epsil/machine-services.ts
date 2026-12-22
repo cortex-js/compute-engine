@@ -12,22 +12,51 @@ import { UnsupportedProgram } from './machine-patterns.js';
 
 // Epsil accepts overloads that the standalone runtime cannot implement.
 // Describe the target here, including defaults and variadic families.
-const signatures = new Map<string, readonly [number, number]>();
-function accepts(min: number, max: number, names: string) {
-  for (const name of names.trim().split(/\s+/))
-    signatures.set(name, [min, max]);
+// Keep opaque runtime signatures opaque. A service that consumes a whole
+// sample cannot safely be treated as an elementwise scalar operation.
+const quantile = Object.freeze({
+  arguments: Object.freeze(['sample-or-law', 'broadcast'] as const),
+  result: 'shape-of-second',
+} as const);
+const integral = Object.freeze({
+  arguments: Object.freeze([
+    'repeated-pure-callback',
+    'scalar',
+    'scalar',
+  ] as const),
+  result: 'scalar',
+} as const);
+
+type Contract = {
+  min: number;
+  max: number;
+  shape?: typeof integral | typeof quantile;
+  activation?: boolean;
+  failure?: 'value-or-throw';
+  math?: string;
+};
+const signatures = new Map<string, Contract>();
+function accepts(
+  min: number,
+  max: number,
+  names: string,
+  options: Omit<Contract, 'min' | 'max'> = {}
+) {
+  const contract = { min, max, ...options };
+  for (const name of names.trim().split(/\s+/)) signatures.set(name, contract);
 }
+
 accepts(
   1,
   1,
   `ListFrom Length IsEmpty Rest Most Reverse Utf8 UnicodeScalars Characters
   ToUpperCase ToLowerCase Tally IdentityMatrix Eigenvalues GraphemeClusters
   BitCount BitLength NthPrime ChiSquareDistribution _ScalarIndex DictionaryFrom
-  Keys Values AssertPresent RuntimeError IsError Timing QuantityMagnitude
+  Keys Values AssertPresent IsError Timing QuantityMagnitude
   Shape Trace Det Determinant Inverse ConjugateTranspose Re Simplify Conjugate Real Sinc Zeros IsTrue IsMissing Not Counts SetFrom
   PowerSet BellNumber Subfactorial Boole IsSatisfiable IsTautology TruthTable
-  Tail PrimeImplicants PrimeImplicates MinimalDNF MinimalCNF ToCNF ToDNF Sum
-  Product Transpose Norm PopulationVariance ArgMax RandomShuffle`
+  Tail PrimeImplicants PrimeImplicates MinimalDNF MinimalCNF ToCNF ToDNF
+  Transpose Norm PopulationVariance ArgMax`
 );
 accepts(
   2,
@@ -39,12 +68,12 @@ accepts(
   ContainsSequence UnitConvert Element BesselI Equal NotEqual Less Greater
   LessEqual GreaterEqual IndexOf Intersection SetMinus Complement
   SymmetricDifference SubsetEqual Subset Combinations KroneckerDelta Implies
-  Equivalent MatrixMultiply Dot Cross LinearSolve RandomChoice`
+  Equivalent MatrixMultiply Dot Cross LinearSolve`
 );
 accepts(
   1,
   1,
-  'CaseFold CharacterFrom Dedup Differences InterquartileRange Kurtosis Median Quartiles Second Skewness'
+  'CaseFold CharacterFrom Dedup InterquartileRange Kurtosis Median Quartiles Second Skewness'
 );
 accepts(
   2,
@@ -55,10 +84,24 @@ accepts(1, 2, 'TrimStart TrimEnd Correlation');
 accepts(1, 2, 'N Covariance');
 accepts(1, Infinity, 'Variance StandardDeviation Mode');
 accepts(2, 2, 'LinearRegression LegendreP');
-accepts(3, 3, 'PolynomialFit NIntegrate Insert');
+accepts(3, 3, 'PolynomialFit Insert');
 accepts(2, 3, 'SlidingWindow Tabulate');
 accepts(3, 3, '_IndexSpan Fold BitRotateLeft BitRotateRight');
-accepts(0, 1, 'Random');
+accepts(0, 1, 'Random', { activation: true });
+accepts(1, 1, 'RandomShuffle', { activation: true });
+accepts(2, 2, 'RandomChoice RandomSample', { activation: true });
+accepts(1, 1, 'RuntimeError', { failure: 'value-or-throw' });
+accepts(1, 2, 'NumberFrom', { failure: 'value-or-throw' });
+accepts(1, 1, 'Differences', { math: 'Subtract' });
+accepts(1, 1, 'Sum', { math: 'Add' });
+accepts(1, 1, 'Product', { math: 'Multiply' });
+for (const [name, shape] of [
+  ['NIntegrate', integral],
+  ['Quantile', quantile],
+] as const) {
+  const arity = shape.arguments.length;
+  accepts(arity, arity, name, { shape });
+}
 accepts(
   1,
   1,
@@ -68,7 +111,7 @@ accepts(
 accepts(
   2,
   2,
-  `PDF Quantile RandomSample GammaRegularized NormalDistribution
+  `PDF GammaRegularized NormalDistribution
   UniformDistribution BetaDistribution GammaDistribution FRatioDistribution
   BinomialDistribution NegativeBinomialDistribution`
 );
@@ -77,7 +120,7 @@ accepts(
   1,
   2,
   `Filter ArrayFrom First Last Ordering All Any ArgMin RotateLeft Sort
-  StringSplit Trim NumberFrom Unique MatrixRank Permutations Flatten DigitsFrom
+  StringSplit Trim Unique MatrixRank Permutations Flatten DigitsFrom
   StringJoin RegExp StringFrom ZeroMatrix FromDigits Count`
 );
 accepts(1, 3, 'IntegerString IntegerDigits Range');
@@ -111,34 +154,13 @@ function acceptsArity(name: string, arity: number | 'dynamic') {
     if (
       bounds &&
       (arity === 'dynamic'
-        ? bounds[0] === 0 && bounds[1] === Infinity
-        : arity >= bounds[0] && arity <= bounds[1])
+        ? bounds.min === 0 && bounds.max === Infinity
+        : arity >= bounds.min && arity <= bounds.max)
     )
       return true;
   }
   return false;
 }
-
-// Keep opaque runtime signatures opaque. A service that consumes a whole
-// sample cannot safely be treated as an elementwise scalar operation.
-const quantile = Object.freeze({
-  arguments: Object.freeze(['sample-or-law', 'broadcast'] as const),
-  result: 'shape-of-second',
-} as const);
-const integral = Object.freeze({
-  arguments: Object.freeze([
-    'repeated-pure-callback',
-    'scalar',
-    'scalar',
-  ] as const),
-  result: 'scalar',
-} as const);
-const draws = new Set([
-  'Random',
-  'RandomChoice',
-  'RandomSample',
-  'RandomShuffle',
-]);
 
 type Context = {
   evaluation: ReadonlyMap<Node, 'forward' | 'reverse'>;
@@ -177,7 +199,7 @@ function refusal(
 ) {
   if (name === 'ND' && !derivatives.has(node))
     return 'Expected a checked derivative.';
-  if (name === 'NIntegrate') {
+  if (signatures.get(name)?.shape?.arguments[0] === 'repeated-pure-callback') {
     // Adaptive sampling may revisit any point. Only accept closed
     // arithmetic and distribution services, with no user calls or writes.
     const fn = operands(node)[0];
@@ -264,12 +286,14 @@ export function planServices(
     const head = operator(node) || symbol(node);
     if (!module && (!head || context.key(node, head) !== head)) continue;
     const name = module ?? (head === 'Choose' ? 'Binomial' : head);
-    if (!name || (!signatures.has(name) && !mathHeads.has(name))) continue;
+    if (!name) continue;
+    const contract = signatures.get(name);
+    if (!contract && !mathHeads.has(name)) continue;
     const arity = module ? operands(node).length - 1 : context.callArity(node);
     const reason = refusal(node, name, arity, context);
     const target: ServiceCall['target'] = reason
       ? { kind: 'declined', reason }
-      : draws.has(name)
+      : contract?.activation
         ? { kind: 'activation' }
         : { kind: 'linked', slot: slots.get(name) ?? slots.size };
     if (target.kind === 'linked') slots.set(name, target.slot);
@@ -281,27 +305,13 @@ export function planServices(
         target: Object.freeze(target),
         residue: module || reason ? undefined : residue(node, name, context),
         signature: context.checked.get(node)?.operatorDefinition?.signature,
-        shape:
-          name === 'Quantile'
-            ? quantile
-            : name === 'NIntegrate'
-              ? integral
-              : 'opaque',
-        failure:
-          name === 'RuntimeError' || name === 'NumberFrom'
-            ? 'value-or-throw'
-            : 'throw',
+        shape: contract?.shape ?? 'opaque',
+        failure: contract?.failure ?? 'throw',
         math: mathHeads.has(name)
           ? name === 'Log' && arity !== 'dynamic'
             ? name + '/' + arity
             : name
-          : name === 'Differences'
-            ? 'Subtract'
-            : name === 'Sum'
-              ? 'Add'
-              : name === 'Product'
-                ? 'Multiply'
-                : undefined,
+          : contract?.math,
         tensor: tensors.has(name) ? name : undefined,
       })
     );
@@ -312,9 +322,20 @@ export function planServices(
 // The host's observation policy can inhibit fusion. Only materialize
 // dependencies of the selected implementation. Slots are stable even if a
 // fused operation leaves a hole, and different arities can share one slot.
-export function serviceSelection(calls: ReadonlyMap<Node, ServiceCall>) {
+export function serviceSelection(
+  calls: ReadonlyMap<Node, ServiceCall>,
+  products: ReadonlySet<Node>
+) {
   const required = new Set<string>();
+  const arithmetic = new Map<string, Node>();
   const tensorOps = new Set<string>();
+  const product = products.values().next().value;
+  if (product !== undefined) tensorOps.add('MatrixMultiply');
+
+  function requireKernel(node: Node, kernel: string, name = kernel) {
+    required.add(kernel);
+    if (!arithmetic.has(name)) arithmetic.set(name, node);
+  }
   const retained = new Map<number, { node: Node; name: string }>();
   function reference(node: Node) {
     const call = calls.get(node);
@@ -323,18 +344,21 @@ export function serviceSelection(calls: ReadonlyMap<Node, ServiceCall>) {
     if (target.kind === 'declined')
       throw new UnsupportedProgram(node, target.reason);
     if (target.kind === 'activation') return 'R.' + name;
-    if (call.math) required.add(call.math);
+    if (call.math)
+      requireKernel(node, call.math, mathHeads.has(name) ? name : call.math);
     if (call.tensor) tensorOps.add(call.tensor);
     if (!retained.has(target.slot)) retained.set(target.slot, { node, name });
     return 'R.ops[' + target.slot + ']';
   }
-  function helper(name: 'increment' | 'residue') {
-    required.add('Add');
-    if (name === 'residue') required.add('Multiply').add('Mod');
+  function helper(node: Node, name: 'increment' | 'residue') {
+    requireKernel(node, 'Add');
+    if (name === 'residue') {
+      requireKernel(node, 'Multiply');
+      requireKernel(node, 'Mod');
+    }
   }
-  function link(implementations: object) {
-    const ops: unknown[] = [];
-    for (const [slot, { node, name }] of retained) {
+  function link(math: object, runtime: object, tensors: object) {
+    function lookup(implementations: object, node: Node, name: string) {
       const operation: unknown = Reflect.get(implementations, name);
       if (
         !Object.hasOwn(implementations, name) ||
@@ -344,9 +368,23 @@ export function serviceSelection(calls: ReadonlyMap<Node, ServiceCall>) {
           node,
           'Missing machine service `' + name + '`.'
         );
-      ops[slot] = operation;
+      return operation;
     }
+    // Quantity-aware wrappers such as Add close over the arithmetic
+    // table. Their presence does not establish that a kernel was linked.
+    for (const [name, node] of arithmetic) lookup(math, node, name);
+    if (product !== undefined) lookup(tensors, product, 'MatrixMultiply');
+    const implementations = { ...math, ...runtime, ...tensors };
+    const ops: unknown[] = [];
+    for (const [slot, { node, name }] of retained)
+      ops[slot] = lookup(implementations, node, name);
     return Object.freeze(ops);
   }
-  return { reference, helper, required, tensorOps, link };
+  return {
+    reference,
+    helper,
+    required: required as ReadonlySet<string>,
+    tensorOps: tensorOps as ReadonlySet<string>,
+    link,
+  };
 }

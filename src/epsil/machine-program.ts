@@ -1,6 +1,7 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
+import { initializer } from './machine-facts.js';
 import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine } from '../compute-engine.js';
 import { relations, type verifyMachinePlan } from './machine-plan.js';
@@ -62,9 +63,9 @@ export function lowerMachineProgram(
   const solvers: ReturnType<typeof prepareMachineSolver>[] = [];
   const runtime = machineRuntime(math, distinguishCharacters);
   const { reference, helper, required, tensorOps, link } = serviceSelection(
-    plan.calls
+    plan.calls,
+    sites.products
   );
-  if (sites.products.size) tensorOps.add('MatrixMultiply');
   const globals: Scope = new Map();
   let next = 0;
   const sequences = new Set<string>();
@@ -723,7 +724,7 @@ export function lowerMachineProgram(
           (low.offset !== undefined && env.has('Add'))
         )
           break;
-        helper('residue');
+        helper(node, 'residue');
         const factors = operands(low.product).map(read);
         const offset = low.offset === undefined ? '0' : read(low.offset);
         const modulus = low.width ? 2 ** low.width : read(b);
@@ -970,21 +971,16 @@ export function lowerMachineProgram(
       case 'Declare': {
         const meta = args.at(-1)!;
         const attrs = operator(meta) === 'Dictionary' ? operands(meta) : [];
-        const init = attrs.find((p) => symbol(operands(p)[0]) === 'value');
+        const init = initializer(node);
         const constant = attrs.some(
           (p) => symbol(operands(p)[0]) === 'constant'
         );
         const name = symbol(a);
-        const initializer = init && operands(init)[1];
         const scope = new Map(env);
-        if (
-          outer &&
-          name &&
-          outer.has(name) &&
-          operator(initializer) !== 'Function'
-        )
+        if (outer && name && outer.has(name) && operator(init) !== 'Function')
           scope.set(name, outer.get(name)!);
-        const value = init ? '=' + written(expr(operands(init)[1], scope)) : '';
+        const value =
+          init !== undefined ? '=' + written(expr(init, scope)) : '';
         return (
           (constant && !plan.bindings[plan.references.get(a) ?? -1]?.mutable
             ? 'const '
@@ -1062,7 +1058,7 @@ export function lowerMachineProgram(
         );
       }
       case 'AddTo': {
-        helper('increment');
+        helper(node, 'increment');
         if (operator(a) === 'At') {
           const [root, ...indices] = operands(a);
           return (
@@ -1238,7 +1234,7 @@ export function lowerMachineProgram(
       math,
       machineMath(engine(), kernels.MatrixMultiply, required)
     );
-  const ops = link({ ...math, ...runtime, ...kernels });
+  const ops = link(math, runtime, kernels);
   return {
     code,
     logs: plan.logs,

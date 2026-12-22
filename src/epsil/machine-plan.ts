@@ -1,3 +1,4 @@
+import { initializer, machineFacts } from './machine-facts.js';
 import { functionResult, isPointElementType } from '../common/type/utils.js';
 import { derivativeValueShape } from '../compute-engine/library/calculus.js';
 import { typeToString } from '../common/type/serialize.js';
@@ -1059,11 +1060,7 @@ export function verifyMachinePlan(
             (s) =>
               operator(s) === 'Declare' && references.get(operands(s)[0]) === id
           ) ?? fail(n);
-        const pair =
-          operands(operands(declaration).at(-1)!).find(
-            (p) => symbol(operands(p)[0]) === 'value'
-          ) ?? fail(n);
-        literal = operands(pair)[1];
+        literal = initializer(declaration) ?? fail(n);
       }
       conformanceTests.set(
         n,
@@ -1160,8 +1157,8 @@ export function verifyMachinePlan(
     const index = references.get(param);
     if (index === undefined || bindings[index].mutable) return 'dynamic';
     const counts = new Set<number>();
-    for (const [use, i] of references) {
-      if (i !== index || use === param) continue;
+    for (const use of facts.matched(index)) {
+      if (use === param) continue;
       if (!operator(use) || operands(use).some((x) => operator(x) === 'Spread'))
         return 'dynamic';
       counts.add(operands(use).length);
@@ -1186,6 +1183,7 @@ export function verifyMachinePlan(
     }
     return id;
   }
+  const facts = machineFacts(resolution, parents, references);
   const calls = planServices([tree, ...parents.keys()], {
     evaluation: sites.evaluation,
     checked: sites.checked,
@@ -1218,12 +1216,11 @@ export function verifyMachinePlan(
     propositions,
     symbolic,
     rationals,
+    facts,
     rationalTests: planRationalTests(
       rationalQueries,
       sites.checked,
-      parents,
-      references,
-      resolution,
+      facts,
       groups
     ),
     statements,
