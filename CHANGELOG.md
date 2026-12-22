@@ -214,6 +214,12 @@
 
 ### New Features
 
+- **In Epsil, a type declaration can start with `|` on the line after `=`**
+  (CE-3902). `type shape =`, then `| circle(r: number)` and `| empty` on a line
+  each, declares the sum type; it gave the error "Expected a type". The same
+  holds for a union, as in `type alias id = | integer | string`. `epsil format`
+  keeps the first `|`, with each variant on its own line.
+
 - **Compile an isolated numerical Epsil script once and run it with different
   inputs.** The experimental `compileHostProgram` export from
   `@cortex-js/compute-engine/epsil` accepts finite real inputs, runs with

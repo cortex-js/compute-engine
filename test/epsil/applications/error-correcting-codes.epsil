@@ -463,9 +463,8 @@ check(
 /// The result of a decoder: the data of a word with no error, the data of a
 /// word that was corrected (with the number and the positions of the
 /// errors), or a word with errors that the code detects but cannot correct.
-// workaround (CE-3902): the natural layout starts each variant with `|` on
-// its own line; a `|` before the first variant is "Expected a type".
-type decoded = intact(data: list<integer>)
+type decoded =
+  | intact(data: list<integer>)
   | corrected(data: list<integer>, count: integer, positions: list<integer>)
   | failed(reason: string)
 

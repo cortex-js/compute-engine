@@ -3099,6 +3099,12 @@ export class Parser {
     };
 
     const eq = this.advance(); // '='
+    // A `|` before the first member is layout: each variant of a sum type, or
+    // each member of a union, can have a line of its own.
+    const bodyStart =
+      this.check('OPERATOR') && this.current.text === '|'
+        ? this.advance().end
+        : eq.end;
 
     // SUM-TYPE SUGAR (A1): a NON-alias `type` statement whose body is a
     // top-level union of constructor arms declares the variants and the sum in
@@ -3110,7 +3116,7 @@ export class Parser {
     // the raw source to the end of the statement and would swallow the clause.
     // Sum sugar cannot be combined with a conformance.
     if (!isAlias && conf === null) {
-      const sum = this.parseSumTypeArms(eq.end, name);
+      const sum = this.parseSumTypeArms(bodyStart, name);
       if (sum !== undefined) {
         unseedParams();
         if (sum === null) {
@@ -3134,7 +3140,7 @@ export class Parser {
     // A `type alias` body is not one of them: an object type is nominal, and a
     // structural alias to a layout would make two aliases of the same shape
     // interchangeable, which object types deliberately do not allow.
-    const body = this.parseTypeBody(eq.end, {
+    const body = this.parseTypeBody(bodyStart, {
       allowWhere: true,
       allowObjectType: !isAlias,
     });

@@ -337,7 +337,9 @@ the position in the formatted text. The style has no options:
   (`list<real>`). A type written on several lines is put on one line. A type
   declaration that does not fit has each field of its record type on a line,
   with no comma after the last field, or each variant of its sum type on a
-  line that starts with `|`. A field whose type is a record stays on one line.
+  line that starts with `|`. With a `|` before the first variant, each variant
+  is always on a line; a union followed by `is` stays on one line. A field
+  whose type is a record stays on one line.
 - A list, a tuple or an argument list that does not fit has one element per
   line and a trailing comma. A list of literals (numbers, strings, names, and
   lists or tuples of them) fills each line instead. When the last argument of

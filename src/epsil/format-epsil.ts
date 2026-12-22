@@ -1185,7 +1185,8 @@ class Formatter {
    * of the source between tokens. When it does not fit, the variants of a
    * sum type start a line each, after `|`, and the fields of a record type
    * a line each, as the items of a dictionary, with no comma after the last
-   * one.
+   * one. With a `|` before the first variant, the variants always start a
+   * line each. A declaration with a conformance does not break at a `|`.
    */
   private typeDeclaration(elems: Elem[], ctx: Context): Doc {
     const typeCtx: Context = {
@@ -1203,7 +1204,14 @@ class Formatter {
         variants.push([]);
       } else variants[variants.length - 1].push(e);
     }
-    if (bars.length === 0 || variants.some((v) => v.length === 0))
+    // The `is` of a conformance (`type id = integer | string is Comparable`)
+    // is on the line of the `type` word, so no line can break at a `|`. An
+    // `is` at the start of a member is the name of a variant.
+    if (
+      bars.length === 0 ||
+      variants.some((v) => v.length === 0) ||
+      variants[variants.length - 1].slice(1).some((e) => isWord(e, 'is'))
+    )
       return group(this.run(elems, typeCtx));
     // A comment at the end of a variant's line follows the variant, out of
     // its parentheses: it breaks the line after the variant, not the
@@ -1213,6 +1221,8 @@ class Formatter {
       const trail = last ? last.trail.splice(0) : [];
       return [this.run(elems, typeCtx), ...trail.map(trailingComment)];
     };
+    // A `|` right after the `=` is written to give each variant a line.
+    const leadingBar = isOperator(variants[0].at(-1), '=');
     return group([
       variant(variants[0]),
       indent(
@@ -1225,7 +1235,10 @@ class Formatter {
               ? ' '
               : '';
           return [
-            ifBreak(line, space),
+            // On the line of `type`, a variant `is` reads as a conformance.
+            (leadingBar && i === 0) || isWord(next[0], 'is')
+              ? hardline
+              : ifBreak(line, space),
             this.tok(bar),
             ifBreak(' ', space),
             variant(next),

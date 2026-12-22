@@ -1235,6 +1235,41 @@ describe('formatEpsil: a type written on several lines', () => {
       'type shape = circle(r: real) | square(s: real)\n',
     ],
     [
+      'a sum type with `|` before the first variant has a variant on a line',
+      'type shape = | circle(r: real) | square(s: real)\n',
+      'type shape =\n  | circle(r: real)\n  | square(s: real)\n',
+    ],
+    [
+      'a union with `|` before the first member, with no space after `|`',
+      'type alias id =\n|integer|string\n',
+      'type alias id =\n  | integer\n  | string\n',
+    ],
+    [
+      'a union with a conformance and `|` before the first member',
+      'type id = | integer|string is Comparable\n',
+      'type id = | integer|string is Comparable\n',
+    ],
+    [
+      'a variant with the name `is`',
+      'type word =\n  | a\n  | is(x: integer)\n',
+      'type word =\n  | a\n  | is(x: integer)\n',
+    ],
+    [
+      'a variant with the name `is`, with no `|` before the first variant',
+      'type word = a\n  | is\n',
+      'type word = a\n  | is\n',
+    ],
+    [
+      'a long union with a conformance',
+      'type id = integer | string | list<integer> | list<string> | tuple<integer, integer> | boolean is Comparable\n',
+      'type id = integer | string | list<integer> | list<string> | tuple<integer, integer> | boolean is Comparable\n',
+    ],
+    [
+      'comments around the `|` before the first variant',
+      'type shape = /* all */\n  // round\n  | disk // one\n  | empty\n',
+      'type shape = /* all */\n  // round\n  | disk // one\n  | empty\n',
+    ],
+    [
       'a comment at the end of the line of a variant keeps its parentheses',
       'type shape = circle(r: real) // round\n  | square(s: real)\n',
       'type shape = circle(r: real) // round\n  | square(s: real)\n',
