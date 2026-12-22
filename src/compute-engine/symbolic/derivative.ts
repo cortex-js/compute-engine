@@ -2405,7 +2405,7 @@ function differentiateApplied(
     // above. Its derivative is not always the number 0: the derivative of
     // the list `[x ↦ x]` is a list, and the term it gave made
     // `D(Length([x ↦ x]), x)` a list, not 0.
-    if (!dependsOnVariable(arg, v)) continue;
+    if (!dependsOnVariable(arg, v) || selectsConstant(arg, v)) continue;
     const argPrime =
       differentiate(arg, v, depth + 1, trace) ??
       ce._fn('D', [arg, ce.symbol(v)]);
@@ -2682,17 +2682,47 @@ function isAccessorOfZippedPointList(
   return accessor && isZippedPointList(expr.op1);
 }
 
+/** The position that each element selector with no index reads, as `At`
+ * reads it: 1-based, and a negative position counts from the end. */
+const SELECTOR_POSITION = new Map<string, number>([
+  ['First', 1],
+  ['Second', 2],
+  ['Third', 3],
+  ['Last', -1],
+]);
+
+/** The operand at the position `position` (1-based, a negative one counts
+ * from the end) of a literal container, or `undefined` when `container` is
+ * not one or has no such position. */
+function literalContainerElement(
+  container: Expression,
+  position: number
+): Expression | undefined {
+  if (!isFunction(container)) return undefined;
+  if (!LITERAL_CONTAINERS.has(container.operator)) return undefined;
+  if (isZippedPointList(container)) return undefined;
+  const k = position > 0 ? position - 1 : container.nops + position;
+  return position !== 0 && k >= 0 ? container.ops[k] : undefined;
+}
+
 /**
  * The operand that an accessor of a literal container selects, or
  * `undefined` when `expr` is not such an accessor: `PointX`, `PointY` or
- * `PointZ` of a `Tuple` or a `PointList`, or `At` of a `Tuple`, a
- * `PointList` or a `List` with a literal integer index, 1-based, a negative
- * index counting from the end as `At` reads it. A slot the container does
+ * `PointZ` of a `Tuple` or a `PointList`, or `First`, `Second`, `Third`,
+ * `Last`, or `At` with literal integer indexes, of a `Tuple`, a `PointList`
+ * or a `List`. An index is 1-based, and a negative index counts from the end
+ * as `At` reads it. A slot the container does
  * not have (`PointZ` of a 2-point, an index out of range) is `undefined`
  * too. The accessor of a container that depends on the variable is then
  * the accessor of the derivative of the container (see
  * `accessorOfContainerDerivative()`), which reads the same absent slot and
  * gives the same absence or error as the accessor of the container.
+ *
+ * The container can itself be such an accessor: `At(At([[x, y], [x, y]], 1),
+ * 2)` selects `y`. The element is read here, not from the derivative of the
+ * row: when the elements of `[x, y]` have no known type, the `0` in its
+ * derivative `[0, 1]` can stand for a number or for a point, and the
+ * derivative declines (`withZeroPoints()`).
  *
  * A `PointList` is a single point only when no component is a collection;
  * otherwise it zips its components into a list of points (`PointList([a,
@@ -2702,25 +2732,48 @@ function isAccessorOfZippedPointList(
  */
 function selectedOperand(expr: Expression): Expression | undefined {
   if (!isFunction(expr)) return undefined;
-  const container = expr.op1;
-  if (!isFunction(container)) return undefined;
-  if (isZippedPointList(container)) return undefined;
   const slot = POINT_ACCESSOR_SLOT[expr.operator];
-  if (slot !== undefined && expr.nops === 1) {
-    if (container.operator !== 'Tuple' && container.operator !== 'PointList')
-      return undefined;
-    return container.ops[slot];
+  const position = SELECTOR_POSITION.get(expr.operator);
+  const isAt = expr.operator === 'At' && expr.nops >= 2;
+  if (!isAt && (expr.nops !== 1 || (slot ?? position) === undefined))
+    return undefined;
+
+  // The caller has checked that `expr` calls the library operator; an
+  // accessor inside it can still call a user function of the same name.
+  let selected: Expression | undefined = expr.op1;
+  if (
+    isFunction(selected) &&
+    !shadowsLibraryOperator(selected, { calculus: true })
+  )
+    selected = selectedOperand(selected) ?? selected;
+
+  if (slot !== undefined) {
+    if (isFunction(selected, 'List')) return undefined;
+    return literalContainerElement(selected, slot + 1);
   }
-  if (expr.operator === 'At' && expr.nops === 2) {
-    if (!LITERAL_CONTAINERS.has(container.operator)) return undefined;
-    const index = expr.op2;
+  if (position !== undefined)
+    return literalContainerElement(selected, position);
+  for (const index of expr.ops.slice(1)) {
     if (!isNumber(index) || index.im !== 0 || !Number.isInteger(index.re))
       return undefined;
-    const n = container.nops;
-    const k = index.re > 0 ? index.re - 1 : index.re < 0 ? n + index.re : -1;
-    return k >= 0 && k < n ? container.ops[k] : undefined;
+    selected = literalContainerElement(selected, index.re);
+    if (selected === undefined) return undefined;
   }
-  return undefined;
+  return selected;
+}
+
+/**
+ * Whether `arg`, an argument of a call, is an accessor that selects an
+ * element that does not depend on `v`, from a literal container that can
+ * depend on it (`At([w, [v, 1]], 1)`). The argument is then constant and adds
+ * no term to the chain rule. Its derivative does not always show it: for a
+ * list `w`, it is a list of zeros and not the scalar 0.
+ */
+function selectsConstant(arg: Expression, v: string): boolean {
+  if (!isFunction(arg) || shadowsLibraryOperator(arg, { calculus: true }))
+    return false;
+  const selected = selectedOperand(arg);
+  return selected !== undefined && !dependsOnVariable(selected, v);
 }
 
 /**
@@ -3744,8 +3797,9 @@ function differentiateNode(
 
   // An accessor of a literal container selects one of its operands, so its
   // derivative is that operand's: `PointX`, `PointY`, `PointZ` of a `Tuple`
-  // or a `PointList`, and `At` of a `Tuple`, a `PointList` or a `List` with
-  // a literal integer index. Without this rule the accessor fell through to
+  // or a `PointList`, and `First`, `Second`, `Third`, `Last` and `At` with
+  // literal integer indexes, of a `Tuple`, a `PointList` or a `List`, also
+  // one inside the other. Without this rule the accessor fell through to
   // the generic chain rule below, which read it as an unknown function of
   // the whole container and gave `PointList(2, 0) · Apply(Derivative("PointX",
   // 1), …)`, a product of a point and a number that is a type error; the
@@ -3757,7 +3811,18 @@ function differentiateNode(
       recordD(trace, expr, v, 'derivative.rewrite', () =>
         dPlaceholder(selected, v)
       );
-      return differentiate(selected, v, depth + 1, trace);
+      const d = differentiate(selected, v, depth + 1, trace);
+      if (!d?.isSame(0)) return d;
+      // The derivative of a constant point is the zero point, and the one of
+      // a constant list is a list of zeros of the same length, not the
+      // scalar 0. A tuple is not a `collection`.
+      if (!selected.type.matches('collection'))
+        return withZeroOfShape(selected, d, v);
+      const zero = dependsOnVariable(selected, v)
+        ? zeroOfConstantValue(selected, false)
+        : (zeroOfConstantContainerValue(selected) ??
+          zeroOfConstantValue(selected, true));
+      return zero?.isSame(0) ? undefined : zero;
     }
   }
 
@@ -6816,6 +6881,7 @@ function differentiateWithDerivativeKey(
     const p = partials[i];
     if (p === undefined) continue;
     const arg = args[i];
+    if (selectsConstant(arg, v)) continue;
     const argPrime =
       differentiate(arg, v, depth + 1, trace) ??
       ce._fn('D', [arg, ce.symbol(v)]);

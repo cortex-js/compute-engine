@@ -60,6 +60,15 @@
   The result of `prepare()` and of `check()` has a new property, `failedImports`:
   the range of each import that a problem prevents.
 
+- **`D` differentiates an element of a written-out matrix or nested list**
+  (CE-3922). With `function f(g) { D(g[1][2], y) }`, `f([[x, y], [x, y]])` is
+  1; it stayed unevaluated. The same holds for `g[1, 2]` and for `first`,
+  `second`, `third` and `last` of a written-out list: `D(last([x, y]), y)`
+  is 1. The derivative of a constant element that is a list is a list of zeros:
+  with `let v = [1, 2]`, `D([v, [x, 1]][1], x)` is `[0, 0]`; it was 0.
+  An element at a symbolic index, or one read through `take`, `rest` or
+  `reverse`, can still stay unevaluated.
+
 - **A comparison that follows from an assumption is decided whatever the side on
   which its terms are written** (CE-3882). After `assume(y < -1)`, `y + 1 < 0`,
   `-y > 1`, `2y + 2 < 0` and `y + 1 != 0` are `true`; they stayed undecided. The
