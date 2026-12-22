@@ -154,7 +154,11 @@ describe('Symbolic output for exponential derivatives', () => {
     const ce = new ComputeEngine();
     ce.pushScope();
     ce.declare('ExponentialE', { value: 3 });
-    const expr = ce.expr(['D', ['Power', ['Evaluate', 'ExponentialE'], 'x'], 'x']);
+    const expr = ce.expr([
+      'D',
+      ['Power', ['Evaluate', 'ExponentialE'], 'x'],
+      'x',
+    ]);
     expect(expr.evaluate().toString()).toBe('ln(3) * 3^x');
   });
 
@@ -941,13 +945,19 @@ describe('Multi-argument function derivatives', () => {
 
     it('d/dz PolyLog(s, z) = PolyLog(s - 1, z) / z', () => {
       expect(
-        engine.expr(['D', ['PolyLog', 's', 'z'], 'z']).evaluate().toString()
+        engine
+          .expr(['D', ['PolyLog', 's', 'z'], 'z'])
+          .evaluate()
+          .toString()
       ).toMatchInlineSnapshot(`PolyLog(s - 1, z) / z`);
     });
 
     it('the closed forms of PolyLog(0, z) and PolyLog(1, z) apply', () => {
       const d = (s: number) =>
-        engine.expr(['D', ['PolyLog', s, 'z'], 'z']).evaluate().toString();
+        engine
+          .expr(['D', ['PolyLog', s, 'z'], 'z'])
+          .evaluate()
+          .toString();
       expect(d(1)).toMatchInlineSnapshot(`1 / (1 - z)`);
       expect(d(2)).toMatchInlineSnapshot(`-ln(1 - z) / z`);
       expect(d(3)).toMatchInlineSnapshot(`PolyLog(2, z) / z`);
@@ -985,7 +995,10 @@ describe('Multi-argument function derivatives', () => {
 
     it('d/ds PolyLog(s, z) has no closed form and stays symbolic', () => {
       expect(
-        engine.expr(['D', ['PolyLog', 's', 'z'], 's']).evaluate().toString()
+        engine
+          .expr(['D', ['PolyLog', 's', 'z'], 's'])
+          .evaluate()
+          .toString()
       ).toMatchInlineSnapshot(`Apply(Derivative("PolyLog", 1, 0), s, z)`);
     });
   });
@@ -1098,7 +1111,10 @@ describe('Multi-argument function derivatives', () => {
       ).toBe('Derivative("Apply", 1, 1)');
       const ce = new ComputeEngine();
       expect(
-        ce.box(['D', ['Apply', 'g', 'x'], 'g']).evaluate().toString()
+        ce
+          .box(['D', ['Apply', 'g', 'x'], 'g'])
+          .evaluate()
+          .toString()
       ).toBe('D(g(x), g)');
     });
   });
@@ -1261,7 +1277,10 @@ describe('Multi-argument function derivatives', () => {
       // of x, but not as a function of the step a.
       for (const head of ['Floor', 'Ceil', 'Truncate']) {
         expect(
-          engine.expr(['D', [head, 'x', 3], 'x']).evaluate().toString()
+          engine
+            .expr(['D', [head, 'x', 3], 'x'])
+            .evaluate()
+            .toString()
         ).toBe('0');
         expect(
           engine.expr(['D', [head, 2.5, 'a'], 'a']).evaluate().operator
@@ -1325,7 +1344,9 @@ describe('Multi-argument function derivatives', () => {
 
 describe('User-defined function derivatives', () => {
   // Use a local engine so f(x) := 2x doesn't affect other tests
-  let ce: InstanceType<typeof import('../../../src/compute-engine').ComputeEngine>;
+  let ce: InstanceType<
+    typeof import('../../../src/compute-engine').ComputeEngine
+  >;
 
   beforeAll(async () => {
     const { ComputeEngine } = await import('../../../../src/compute-engine');
@@ -1401,7 +1422,10 @@ describe('Derivative(f) when the closed form holds the Derivative of another fun
 
     const applied = 't * Apply(Derivative(g, 1), t) + g(t)';
     expect(
-      ce.box(['Apply', ['Derivative', 'h'], 't']).evaluate().toString()
+      ce
+        .box(['Apply', ['Derivative', 'h'], 't'])
+        .evaluate()
+        .toString()
     ).toBe(applied);
     expect(ce.parse("h'(t)").evaluate().toString()).toBe(applied);
 
@@ -1431,7 +1455,10 @@ describe('Derivative(f) when the closed form holds the Derivative of another fun
       'Derivative(f, 1)'
     );
     expect(
-      ce.box(['Apply', ['Derivative', 'f'], 't']).evaluate().toString()
+      ce
+        .box(['Apply', ['Derivative', 'f'], 't'])
+        .evaluate()
+        .toString()
     ).toBe('Apply(Derivative(f, 1), t)');
   });
 });
@@ -1606,9 +1633,7 @@ describe('D over lazy operators stays symbolic (Tycho item 115)', () => {
       'x',
     ]);
     expect(() => expr.evaluate()).not.toThrow();
-    expect(expr.evaluate().toString()).toEqual(
-      'Which(x < 0, 2x, "True", 3x^2)'
-    );
+    expect(expr.evaluate().toString()).toEqual('Which(x < 0, 2x, True, 3x^2)');
   });
 
   // `Sum` and `Product` are also exceptions: a `Sum` is differentiated term
@@ -1829,7 +1854,12 @@ describe('|v| over a TUPLE is a NORM, not a scalar absolute value', () => {
   test('a constant |z| with z complex differentiates to 0', () => {
     const ce = new ComputeEngine();
     ce.declare('z', 'complex');
-    expect(ce.box(['D', ['Abs', 'z'], 'x']).evaluate().toString()).toBe('0');
+    expect(
+      ce
+        .box(['D', ['Abs', 'z'], 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('0');
     expect(
       ce
         .box(['D', ['Multiply', 'x', ['Abs', 'z']], 'x'])
@@ -1872,7 +1902,11 @@ describe('|v| over a TUPLE is a NORM, not a scalar absolute value', () => {
     ],
     't',
   ];
-  const curve = (t: number) => [Math.sin(2 * t), Math.cos(3 * t), Math.sin(5 * t)];
+  const curve = (t: number) => [
+    Math.sin(2 * t),
+    Math.cos(3 * t),
+    Math.sin(5 * t),
+  ];
   const curvePrime = (t: number) => [
     2 * Math.cos(2 * t),
     -3 * Math.sin(3 * t),
@@ -1949,10 +1983,16 @@ describe('VECTOR-VALUED DERIVATIVES — the declared type must not contradict th
       else ce.declare('f', { signature: '(unknown) -> unknown' } as any);
       ce.assign('f', curve(ce));
 
-      expect(ce.parse("f'(0.25)").type.matches('tuple<number, number, number>'))
-        .toBe(true);
-      expect(ce.box(['Cross', ['Apply', ['Derivative', 'f', 1], 0.25],
-        ['Tuple', 1, 2, 3]]).isValid).toBe(true);
+      expect(
+        ce.parse("f'(0.25)").type.matches('tuple<number, number, number>')
+      ).toBe(true);
+      expect(
+        ce.box([
+          'Cross',
+          ['Apply', ['Derivative', 'f', 1], 0.25],
+          ['Tuple', 1, 2, 3],
+        ]).isValid
+      ).toBe(true);
     }
   );
 
@@ -1970,12 +2010,10 @@ describe('VECTOR-VALUED DERIVATIVES — the declared type must not contradict th
     // The value the type must agree with: a unit-length 3-tuple.
     const v = call.N();
     expect(v.operator).toBe('Tuple');
-    expect(
-      Math.hypot(...v.ops!.map((op) => op.re!))
-    ).toBeCloseTo(1, 10);
-    expect(
-      ce.box(['Cross', ['F_0', 0.25], ['Tuple', 1, 2, 3]]).isValid
-    ).toBe(true);
+    expect(Math.hypot(...v.ops!.map((op) => op.re!))).toBeCloseTo(1, 10);
+    expect(ce.box(['Cross', ['F_0', 0.25], ['Tuple', 1, 2, 3]]).isValid).toBe(
+      true
+    );
   });
 
   test('an UNASSIGNED bare `function` head still reports a scalar derivative', () => {
@@ -2081,7 +2119,10 @@ describe('Derivative order operand', () => {
   test('CE-2812: resolved orders must be nonnegative integers', () => {
     const ce = new ComputeEngine();
     for (const n of [-1, 1.5, 0.5, ['Complex', 1, 2]]) {
-      for (const d of [['Derivative', 'Sin', n], ['Derivative', 'Power', n, 1]]) {
+      for (const d of [
+        ['Derivative', 'Sin', n],
+        ['Derivative', 'Power', n, 1],
+      ]) {
         expect(ce.box(d).isValid).toBe(false);
         expect(ce.box(d).evaluate().operator).toBe('Error');
         expect(ce.box(['Apply', d, 2, 3]).evaluate().operator).toBe('Error');
@@ -2093,8 +2134,9 @@ describe('Derivative order operand', () => {
     const named = ce.box(['Derivative', 'Sin', 'k']);
     ce.assign('k', ce.number({ re: 1, im: 2 }));
     expect(named.evaluate().operator).not.toBe('Function');
-    expect(ce.box(['Derivative', 'Sin', ['Add', 1, 1]]).evaluate().operator)
-      .toBe('Function');
+    expect(
+      ce.box(['Derivative', 'Sin', ['Add', 1, 1]]).evaluate().operator
+    ).toBe('Function');
   });
 
   test('the number of orders must agree with the number of arguments', () => {
@@ -2153,7 +2195,10 @@ describe('Derivative order operand', () => {
     // ∂²/∂a∂b a²·b·c³ = 2a·c³, which is 500 at (2, 3, 5).
     ce.parse('u(a, b, c) \\coloneq a^2 b c^3').evaluate();
     expect(
-      ce.box(['Apply', ['Derivative', 'u', 1, 1], 2, 3, 5]).evaluate().toString()
+      ce
+        .box(['Apply', ['Derivative', 'u', 1, 1], 2, 3, 5])
+        .evaluate()
+        .toString()
     ).toBe('500');
   });
 
@@ -2176,9 +2221,13 @@ describe('Derivative order operand', () => {
       expect(ce.box(['Apply', d, y, x]).N().re).toBeCloseTo(fd, 8);
     }
     // More orders than arguments stay inert.
-    expect(ce.box(['Derivative', 'Arctan2', 1, 0, 0]).evaluate().json).toEqual(
-      ['Derivative', 'Arctan2', 1, 0, 0]
-    );
+    expect(ce.box(['Derivative', 'Arctan2', 1, 0, 0]).evaluate().json).toEqual([
+      'Derivative',
+      'Arctan2',
+      1,
+      0,
+      0,
+    ]);
     // A one-argument operator is unchanged.
     expect(ce.box(['Derivative', 'Sin', 1]).evaluate().toString()).toBe(
       '(x) => cos(x)'
@@ -2204,7 +2253,8 @@ describe('Derivative order operand', () => {
     }
     // A valid order is still bumped.
     expect(
-      ce.box(['D', ['Apply', ['Derivative', 'g', 1, 2], 'x', 'y'], 'y'])
+      ce
+        .box(['D', ['Apply', ['Derivative', 'g', 1, 2], 'x', 'y'], 'y'])
         .evaluate().json
     ).toEqual(['Apply', ['Derivative', 'g', 1, 3], 'x', 'y']);
   });
@@ -2310,7 +2360,7 @@ describe('D over a piecewise definition (Which / If)', () => {
         'x',
       ])
       .evaluate();
-    expect(result.toString()).toEqual('Which(x < 0, 2x, "True", 3x^2)');
+    expect(result.toString()).toEqual('Which(x < 0, 2x, True, 3x^2)');
 
     const f = (x: number) => (x < 0 ? x ** 2 : x ** 3);
     for (const x of [-3, -0.7, 0.4, 2.1])
@@ -2319,11 +2369,7 @@ describe('D over a piecewise definition (Which / If)', () => {
 
   it('differentiates both branches of an If', () => {
     const result = engine
-      .expr([
-        'D',
-        ['If', ['Less', 'x', 0], ['Sin', 'x'], ['Exp', 'x']],
-        'x',
-      ])
+      .expr(['D', ['If', ['Less', 'x', 0], ['Sin', 'x'], ['Exp', 'x']], 'x'])
       .evaluate();
     expect(result.toString()).toEqual('If(x < 0, cos(x), e^x)');
 
@@ -2340,7 +2386,7 @@ describe('D over a piecewise definition (Which / If)', () => {
         'x',
       ])
       .evaluate();
-    expect(result.toString()).toEqual('Which(0 < x, 2x, "True", -1)');
+    expect(result.toString()).toEqual('Which(0 < x, 2x, True, -1)');
   });
 
   // The distributions answer piecewise closed forms, so differentiating an
@@ -2352,7 +2398,7 @@ describe('D over a piecewise definition (Which / If)', () => {
       .parse('\\mathrm{CDF}(\\mathrm{ExponentialDistribution}(2), x)')
       .evaluate();
     const result = ce.function('D', [cdf, ce.symbol('x')]).evaluate();
-    expect(result.toString()).toEqual('Which(x < 0, 0, "True", 2e^(-2x))');
+    expect(result.toString()).toEqual('Which(x < 0, 0, True, 2e^(-2x))');
     // The density of Exponential(2) at x = 1 is 2·e^(-2) = 0.2706705664732254.
     expect(result.subs({ x: 1 }).N().re).toBeCloseTo(2 * Math.exp(-2), 12);
     expect(result.subs({ x: 0.5 }).N().re).toBeCloseTo(2 * Math.exp(-1), 12);
@@ -2365,15 +2411,13 @@ describe('D over a piecewise definition (Which / If)', () => {
       .parse('\\mathrm{PDF}(\\mathrm{UniformDistribution}(0, 1), x)')
       .evaluate();
     const result = ce.function('D', [pdf, ce.symbol('x')]).evaluate();
-    expect(result.toString()).toEqual(
-      'Which(0 <= x && x <= 1, 0, "True", 0)'
-    );
+    expect(result.toString()).toEqual('Which(0 <= x && x <= 1, 0, True, 0)');
   });
 
   // A held operand of a lazy operator arrives UNBOUND on the box and parse
   // routes, so the rule canonicalizes each arm before differentiating it.
   it('answers the same on the box and parse routes', () => {
-    const expected = 'Which(x < 0, 0, "True", 2e^(-2x))';
+    const expected = 'Which(x < 0, 0, True, 2e^(-2x))';
     const boxed = engine.box([
       'Which',
       ['Less', 'x', 0],
@@ -2382,14 +2426,20 @@ describe('D over a piecewise definition (Which / If)', () => {
       ['Subtract', 1, ['Exp', ['Negate', ['Multiply', 2, 'x']]]],
     ]);
     expect(
-      engine.function('D', [boxed, engine.symbol('x')]).evaluate().toString()
+      engine
+        .function('D', [boxed, engine.symbol('x')])
+        .evaluate()
+        .toString()
     ).toEqual(expected);
 
     const parsed = engine.parse(
       '\\mathrm{Which}(x<0, 0, \\mathrm{True}, 1-e^{-2x})'
     );
     expect(
-      engine.function('D', [parsed, engine.symbol('x')]).evaluate().toString()
+      engine
+        .function('D', [parsed, engine.symbol('x')])
+        .evaluate()
+        .toString()
     ).toEqual(expected);
   });
 
@@ -2401,7 +2451,7 @@ describe('D over a piecewise definition (Which / If)', () => {
         'x',
       ])
       .evaluate();
-    expect(result.toString()).toEqual('Which(x < 0, 0, "True", ln(2))');
+    expect(result.toString()).toEqual('Which(x < 0, 0, True, ln(2))');
   });
 
   it('leaves an arm with no closed form symbolic, and differentiates the rest', () => {
@@ -2413,7 +2463,7 @@ describe('D over a piecewise definition (Which / If)', () => {
       ])
       .evaluate();
     expect(result.toString()).toEqual(
-      'Which(x < 0, Apply(Derivative(f, 1), x), "True", 3x^2)'
+      'Which(x < 0, Apply(Derivative(f, 1), x), True, 3x^2)'
     );
   });
 
@@ -2460,6 +2510,6 @@ describe('D over a piecewise definition (Which / If)', () => {
         'x',
       ])
       .evaluate();
-    expect(result.toString()).toEqual('Which(x < 0, 2x, "True", 3x^2)');
+    expect(result.toString()).toEqual('Which(x < 0, 2x, True, 3x^2)');
   });
 });

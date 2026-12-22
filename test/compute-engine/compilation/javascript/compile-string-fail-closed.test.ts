@@ -109,7 +109,7 @@ describe('string comparisons fail closed', () => {
         ['NotEqual', true],
       ] as const) {
         const expr = ce.box([head, ...args] as any);
-        expect(expr.evaluate().toString()).toBe(value ? '"True"' : '"False"');
+        expect(expr.evaluate().toString()).toBe(value ? 'True' : 'False');
         const r = compile(expr, { constantFold: false });
         expect(r.success).toBe(true);
         expect(r.run!({})).toBe(value);
@@ -123,7 +123,7 @@ describe('string comparisons fail closed', () => {
     const r = compile(expr, { constantFold: false });
     expect(r.success).toBe(true);
     expect(r.run!({})).toBe(true);
-    expect(expr.evaluate().toString()).toBe('"True"');
+    expect(expr.evaluate().toString()).toBe('True');
   });
 
   test('IndexOf with a NESTED-text needle still declines', () => {
@@ -255,13 +255,13 @@ describe('broadcast route: string PARTICIPANTS, not just string operands', () =>
       [
         'Equal of a string list against a number',
         ['Equal', ['List', { str: 'a' }, { str: 'b' }], 1],
-        '["False","False"]',
+        '[False,False]',
       ],
       // The widened element type (`number | string`) is not WHOLLY string.
       [
         'a MIXED string/number list',
         ['Equal', ['List', { str: 'a' }, 1], ['List', { str: 'a' }, 1]],
-        '"True"',
+        'True',
       ],
     ] as const)('%s declines', (_label, json, expected) => {
       failsClosed(ce.box(json as any), expected);
@@ -345,11 +345,11 @@ describe('keyed / fixed-arity AGGREGATES fail closed, on an honest gate', () => 
 
   describe('a LITERAL aggregate: compiled declines, interpreter answers', () => {
     test.each([
-      ['Equal over two equal dictionaries', ['Equal', DICT, DICT], '"True"'],
+      ['Equal over two equal dictionaries', ['Equal', DICT, DICT], 'True'],
       [
         'NotEqual over two equal dictionaries',
         ['NotEqual', DICT, DICT],
-        '"False"',
+        'False',
       ],
       // A WRONG ANSWER the gate closes. A point binds atomically in the
       // interpreter, so this is `False`; compiled, `_SYS.eq` mapped over the
@@ -359,7 +359,7 @@ describe('keyed / fixed-arity AGGREGATES fail closed, on an honest gate', () => 
       [
         'Equal of a tuple against a scalar',
         ['Equal', ['Tuple', 1, 2], 1],
-        '"False"',
+        'False',
       ],
     ] as const)('%s declines', (_label, json, expected) => {
       failsClosed(ce.box(json as any), expected);
@@ -372,7 +372,7 @@ describe('keyed / fixed-arity AGGREGATES fail closed, on an honest gate', () => 
       // gate; a structural `_SYS.eq` would have answered `true` (Tycho item
       // 215).
       const eq = ce.box(['Equal', ['Tuple', 1, 2], ['List', 1, 2]] as any);
-      expect(eq.evaluate().toString()).toBe('"False"');
+      expect(eq.evaluate().toString()).toBe('False');
       const r = compile(eq);
       expect(r.success).toBe(true);
       expect(r.run!()).toBe(false);
@@ -457,15 +457,15 @@ describe('tuple-vs-tuple EQUALITY is admitted (the aggregate gate carve-out)', (
 
   test.each([
     // [MathJSON, interpreter answer, compiled answer]
-    ['Equal', ['Tuple', 1, 2], ['Tuple', 1, 2], '"True"', true],
-    ['Equal', ['Tuple', 1, 2], ['Tuple', 1, 3], '"False"', false],
-    ['NotEqual', ['Tuple', 1, 2], ['Tuple', 1, 2], '"False"', false],
-    ['NotEqual', ['Tuple', 1, 2], ['Tuple', 1, 3], '"True"', true],
+    ['Equal', ['Tuple', 1, 2], ['Tuple', 1, 2], 'True', true],
+    ['Equal', ['Tuple', 1, 2], ['Tuple', 1, 3], 'False', false],
+    ['NotEqual', ['Tuple', 1, 2], ['Tuple', 1, 2], 'False', false],
+    ['NotEqual', ['Tuple', 1, 2], ['Tuple', 1, 3], 'True', true],
     // UNEQUAL ARITY. Probed against the interpreter: a length mismatch is
     // `False` there, and `eqTensor`'s array-vs-array branch returns `false` on
     // `a.length !== b.length` — the two agree.
-    ['Equal', ['Tuple', 1, 2], ['Tuple', 1, 2, 3], '"False"', false],
-    ['NotEqual', ['Tuple', 1, 2], ['Tuple', 1, 2, 3], '"True"', true],
+    ['Equal', ['Tuple', 1, 2], ['Tuple', 1, 2, 3], 'False', false],
+    ['NotEqual', ['Tuple', 1, 2], ['Tuple', 1, 2, 3], 'True', true],
   ] as const)('%s over %j / %j', (head, a, b, interpreted, expected) => {
     const expr = ce.box([head, a, b] as any);
     expect(expr.evaluate().toString()).toBe(interpreted);
@@ -497,8 +497,8 @@ describe('tuple-vs-tuple EQUALITY is admitted (the aggregate gate carve-out)', (
     // afterwards for the non-tuple shapes.
     const T = ['Tuple', 1, { str: 'a' }];
     for (const [head, expected] of [
-      ['Equal', '"True"'],
-      ['NotEqual', '"False"'],
+      ['Equal', 'True'],
+      ['NotEqual', 'False'],
     ] as const) {
       const expr = ce.box([head, T, T] as any);
       const r = compile(expr, { constantFold: false });
@@ -515,12 +515,12 @@ describe('tuple-vs-tuple EQUALITY is admitted (the aggregate gate carve-out)', (
     // `_SYS.eq`'s element leaf is the NUMERIC tolerance test, under which
     // `Math.abs(true - 1)` is 0: these compiled and ran to `true`/`false`, the
     // exact inverse of the interpreter, behind a `success: true`.
-    ['Equal', ['Tuple', 'True', 2], ['Tuple', 1, 2], '"False"'],
-    ['NotEqual', ['Tuple', 'True', 2], ['Tuple', 1, 2], '"True"'],
+    ['Equal', ['Tuple', 'True', 2], ['Tuple', 1, 2], 'False'],
+    ['NotEqual', ['Tuple', 'True', 2], ['Tuple', 1, 2], 'True'],
     // Even the both-boolean shape declines: admission requires provable
     // numbers, and the interpreter answers correctly on the fallback.
-    ['Equal', ['Tuple', 'True'], ['Tuple', 'True'], '"True"'],
-    ['NotEqual', ['Tuple', 'True'], ['Tuple', 'False'], '"True"'],
+    ['Equal', ['Tuple', 'True'], ['Tuple', 'True'], 'True'],
+    ['NotEqual', ['Tuple', 'True'], ['Tuple', 'False'], 'True'],
   ] as const)(
     'a tuple with a BOOLEAN component declines: %s over %j / %j',
     (head, a, b, interpreted) => {
@@ -564,14 +564,14 @@ describe('tuple-vs-tuple EQUALITY is admitted (the aggregate gate carve-out)', (
     // The numeric-component walk recurses: a point of points qualifies.
     const T = ['Tuple', ['Tuple', 1, 2], ['Tuple', 3, 4]];
     const eq = ce.box(['Equal', T, T] as any);
-    expect(eq.evaluate().toString()).toBe('"True"');
+    expect(eq.evaluate().toString()).toBe('True');
     expect(runCompiled(eq)).toBe(true);
     const neq = ce.box([
       'NotEqual',
       T,
       ['Tuple', ['Tuple', 1, 2], ['Tuple', 3, 5]],
     ] as any);
-    expect(neq.evaluate().toString()).toBe('"True"');
+    expect(neq.evaluate().toString()).toBe('True');
     expect(runCompiled(neq)).toBe(true);
   });
 
@@ -581,7 +581,7 @@ describe('tuple-vs-tuple EQUALITY is admitted (the aggregate gate carve-out)', (
     const T = ['Tuple', 1, 2];
     const expr = ce.box(['Equal', T, T, T] as any);
     expect(compile(expr, { constantFold: false }).success).toBe(false);
-    expect(expr.evaluate().toString()).toBe('"True"');
+    expect(expr.evaluate().toString()).toBe('True');
   });
 });
 
@@ -644,7 +644,7 @@ describe('tier 2: a UNION arm that is a collection disqualifies the scalar ===',
         .box(['Equal', 'lq', { str: 'a' }])
         .evaluate()
         .toString()
-    ).toBe('["True","False"]');
+    ).toBe('[True,False]');
   });
 
   test('an INFERRED Epsil union with a collection arm declines too', () => {
@@ -662,7 +662,7 @@ describe('tier 2: a UNION arm that is a collection disqualifies the scalar ===',
         .box(['Equal', ['gu', 'False'], { str: 'a' }])
         .evaluate()
         .toString()
-    ).toBe('["False","False","False"]');
+    ).toBe('[False,False,False]');
   });
 });
 

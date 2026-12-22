@@ -173,7 +173,11 @@ describe('ruling 2 — a length mismatch is an error, not a truncation', () => {
     expect(big.evaluate().toString()).toMatch(/incompatible-dimensions/);
     // Arithmetic had the same hole, in the other direction: it errored eagerly
     // and truncated lazily.
-    const bigAdd = ce.box(['Add', ['Range', 1, 2000], ['Range', 1, 1500]] as any);
+    const bigAdd = ce.box([
+      'Add',
+      ['Range', 1, 2000],
+      ['Range', 1, 1500],
+    ] as any);
     expect(bigAdd.evaluate().toString()).toMatch(/incompatible-dimensions/);
     // Equal lengths still take the lazy path, unmaterialized.
     const ok = ce.box(['Less', ['Range', 1, 2000], ['Range', 1, 2000]] as any);
@@ -200,17 +204,27 @@ describe('the mismatch ruling reaches every broadcast path', () => {
   // element-wise path through `broadcastOverIndexedCollections` — still
   // zip-to-shortest whenever `addTensors` did not catch the shape. The same
   // operand shape then errored under `Less` and truncated under `Add`.
-  const filter = ['Filter', ['Range', 1, 5], ['Function', ['Greater', '_', 2], '_']];
+  const filter = [
+    'Filter',
+    ['Range', 1, 5],
+    ['Function', ['Greater', '_', 2], '_'],
+  ];
 
   test('Add over a Filter source of a different length', () => {
     expect(
-      ce.box(['Add', filter, ['List', 1, 2, 3, 4, 5]] as any).evaluate().toString()
+      ce
+        .box(['Add', filter, ['List', 1, 2, 3, 4, 5]] as any)
+        .evaluate()
+        .toString()
     ).toMatch(/incompatible-dimensions/);
   });
 
   test('the comparison agrees with it', () => {
     expect(
-      ce.box(['Less', filter, ['List', 1, 2, 3, 4, 5]] as any).evaluate().toString()
+      ce
+        .box(['Less', filter, ['List', 1, 2, 3, 4, 5]] as any)
+        .evaluate()
+        .toString()
     ).toMatch(/incompatible-dimensions/);
   });
 
@@ -235,12 +249,18 @@ describe('the mismatch ruling reaches every broadcast path', () => {
     const inf = ['Range', 1, 'PositiveInfinity'];
     for (const op of ['Add', 'Subtract', 'Multiply']) {
       expect(
-        ce.box([op, ['List', 1, 2, 3], inf] as any).evaluate().toString()
+        ce
+          .box([op, ['List', 1, 2, 3], inf] as any)
+          .evaluate()
+          .toString()
       ).toMatch(/incompatible-dimensions/);
     }
     // `.N()` takes the same funnel.
     expect(
-      ce.box(['Add', ['List', 1, 2, 3], inf] as any).N().toString()
+      ce
+        .box(['Add', ['List', 1, 2, 3], inf] as any)
+        .N()
+        .toString()
     ).toMatch(/incompatible-dimensions/);
   });
 
@@ -260,9 +280,12 @@ describe('the mismatch ruling reaches every broadcast path', () => {
       ['Range', 1, 5],
       ['Function', ['Greater', '_', 2], '_'],
     ];
-    expect(ce.box(['Add', filter3, 1] as any).evaluate().toString()).toBe(
-      '[4,5,6]'
-    );
+    expect(
+      ce
+        .box(['Add', filter3, 1] as any)
+        .evaluate()
+        .toString()
+    ).toBe('[4,5,6]');
   });
 
   test('PointList keeps its ratified shortest-zip contract', () => {
@@ -271,8 +294,9 @@ describe('the mismatch ruling reaches every broadcast path', () => {
     // constructors define their length as the shortest input (see
     // `docs/BROADCAST-MODEL.md`).
     expect(
-      ce.box(['PointList', ['List', 1, 2, 3], ['List', 10, 20]] as any).evaluate()
-        .json
+      ce
+        .box(['PointList', ['List', 1, 2, 3], ['List', 10, 20]] as any)
+        .evaluate().json
     ).toEqual(['List', ['Tuple', 1, 10], ['Tuple', 2, 20]]);
   });
 });
@@ -306,12 +330,18 @@ describe('a numeric missing slot is read as absent by a comparison, also under a
   engine.assign('x', engine.symbol('Missing'));
 
   test('scalar and broadcast agree', () => {
-    expect(engine.box(['Less', 1, 'x'] as any).evaluate().toString()).toBe(
-      '"False"'
-    );
     expect(
-      engine.box(['Less', ['List', 1, 2], 'x'] as any).evaluate().toString()
-    ).toBe('["False","False"]');
+      engine
+        .box(['Less', 1, 'x'] as any)
+        .evaluate()
+        .toString()
+    ).toBe('False');
+    expect(
+      engine
+        .box(['Less', ['List', 1, 2], 'x'] as any)
+        .evaluate()
+        .toString()
+    ).toBe('[False,False]');
   });
 });
 
@@ -326,13 +356,13 @@ describe('the shapes that must keep failing closed', () => {
       false
     );
     expect(
-      compile(ce.box(['Less', ['Tuple', 1, 2], ['Tuple', 3, 4]] as any))?.success
+      compile(ce.box(['Less', ['Tuple', 1, 2], ['Tuple', 3, 4]] as any))
+        ?.success
     ).toBe(false);
     const engine = new ComputeEngine();
     engine.declare('p', 'tuple<real,real>');
     expect(compile(engine.parse('p < 3'))?.success).toBe(false);
   });
-
 });
 
 /**

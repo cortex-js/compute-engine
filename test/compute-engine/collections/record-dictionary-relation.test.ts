@@ -587,13 +587,13 @@ f(p: dictionary<integer<10..99>>) = "hi"
       `type alias q = record{a: integer<0..9>}
 let v = {a: 1}
 (v is q, {a: 10} is q, (2, 3) is tuple<integer<0..9>, integer>, (20, 3) is tuple<integer<0..9>, integer>)`,
-      '("True", "False", "True", "False")'
+      '(True, False, True, False)'
     );
   });
 
   test('a tuple without names is not a value of a tuple type with names', () => {
     const named = 'tuple<x: integer<0..9>, y: integer>';
-    gives(`(3, 4) is ${named}`, '"False"');
+    gives(`(3, 4) is ${named}`, 'False');
     for (const source of [
       `let t: ${named} = (3, 4)`,
       `let t: list<${named}> = [(3, 4)]`,

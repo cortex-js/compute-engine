@@ -3189,6 +3189,8 @@ touched; see B2.) Three consequences:
     declared type: the statement that would falsify a standing
     contract is the one that errors, and the remedy is explicit
     (widen or remove the dependent's annotation, or don't conform).
+    A contract that was already exceeded before the statement, by the
+    same labels, does not reject it: the conformance did not falsify it.
   - A serialized dispatcher signature records the union **as of
     serialization** — a snapshot, not a contract, consistent with
     serialization being resolve-only.

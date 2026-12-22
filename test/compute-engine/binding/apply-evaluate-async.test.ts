@@ -128,7 +128,11 @@ describe('APPLY AWAITS ITS APPLICATION', () => {
     expect(
       await asyncValue([
         'Apply',
-        ['Function', ['AsyncOnly', 'y'], ['Typed', 'y', "'broadcastable<real>'"]],
+        [
+          'Function',
+          ['AsyncOnly', 'y'],
+          ['Typed', 'y', "'broadcastable<real>'"],
+        ],
         ['List', 1, 2],
       ])
     ).toBe('[6,7]');
@@ -390,21 +394,21 @@ describe('ANY AND ALL AWAIT THEIR PREDICATE', () => {
   test('any', async () => {
     // AsyncOnly(3) = 8 > 7
     expect(await asyncValue(['Any', ['List', 1, 2, 3], OVER_SEVEN])).toBe(
-      '"True"'
+      'True'
     );
   });
 
   test('all', async () => {
     // AsyncOnly(1) = 6 is not > 7
     expect(await asyncValue(['All', ['List', 1, 2, 3], OVER_SEVEN])).toBe(
-      '"False"'
+      'False'
     );
   });
 
   test('without a predicate, the elements are awaited', async () => {
     expect(
       await asyncValue(['Any', ['List', ['Greater', ['AsyncOnly', 1], 5]]])
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('a predicate with no asynchronous operator agrees with evaluate', async () => {

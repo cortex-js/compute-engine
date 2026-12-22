@@ -259,7 +259,10 @@ The user decided five rules on 2026-09-29:
   element read walks a source that is not known to be finite and stops at
   `ce.iterationLimit`, the walk did not prove that the element is absent, so
   the read is not `NaN` or `Missing`: `Second(Dedup(Cycle([1, 1])))` stays as
-  written.
+  written. The preview of a collection (`toString()`, a `materialization`
+  option) follows the same rule: `Filter(Range(1, ∞), x ↦ x < 5)` shows as
+  written, not as `[1,2,3,4,...]`. The mark `...` states that the walk found
+  one more element.
 - **A restriction over an infinite carrier, or a carrier of unknown length,
   pairs over the length of the mask.** `If([True, False], Range(1, ∞))` is
   `[1, NaN]`: the second element is masked, and a masked number is `NaN`.

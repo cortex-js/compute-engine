@@ -147,6 +147,13 @@ determinant([[a, b], [c, d]])
 // ➔ -b * c + a * d
 ```
 
+An element can also apply a function that is not declared:
+
+```epsil
+inverse([[s(t)^2, 0], [0, 1]])
+// ➔ [[s(t)^(-2),0],[0,1]]
+```
+
 ## Arithmetic and broadcasting
 
 `+` and `-` operate element by element. The two operands must have the same

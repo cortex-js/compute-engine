@@ -12,110 +12,100 @@ function box(expr: any) {
 
 describe('Logic', () => {
   it('should evaluate True and False', () => {
-    expect(box('True')).toMatchInlineSnapshot(`"True"`);
-    expect(box('False')).toMatchInlineSnapshot(`"False"`);
+    expect(box('True')).toMatchInlineSnapshot(`True`);
+    expect(box('False')).toMatchInlineSnapshot(`False`);
   });
 
   it('should evaluate Not', () => {
-    expect(box(['Not', 'True'])).toMatchInlineSnapshot(`"False"`);
-    expect(box(['Not', 'False'])).toMatchInlineSnapshot(`"True"`);
+    expect(box(['Not', 'True'])).toMatchInlineSnapshot(`False`);
+    expect(box(['Not', 'False'])).toMatchInlineSnapshot(`True`);
   });
 
   it('should evaluate And', () => {
-    expect(box(['And', 'True', 'True'])).toMatchInlineSnapshot(`"True"`);
-    expect(box(['And', 'True', 'False'])).toMatchInlineSnapshot(`"False"`);
-    expect(box(['And', 'False', 'True'])).toMatchInlineSnapshot(`"False"`);
-    expect(box(['And', 'False', 'False'])).toMatchInlineSnapshot(`"False"`);
+    expect(box(['And', 'True', 'True'])).toMatchInlineSnapshot(`True`);
+    expect(box(['And', 'True', 'False'])).toMatchInlineSnapshot(`False`);
+    expect(box(['And', 'False', 'True'])).toMatchInlineSnapshot(`False`);
+    expect(box(['And', 'False', 'False'])).toMatchInlineSnapshot(`False`);
   });
   it('should evaluate Or', () => {
-    expect(box(['Or', 'True', 'True'])).toMatchInlineSnapshot(`"True"`);
-    expect(box(['Or', 'True', 'False'])).toMatchInlineSnapshot(`"True"`);
-    expect(box(['Or', 'False', 'True'])).toMatchInlineSnapshot(`"True"`);
-    expect(box(['Or', 'False', 'False'])).toMatchInlineSnapshot(`"False"`);
+    expect(box(['Or', 'True', 'True'])).toMatchInlineSnapshot(`True`);
+    expect(box(['Or', 'True', 'False'])).toMatchInlineSnapshot(`True`);
+    expect(box(['Or', 'False', 'True'])).toMatchInlineSnapshot(`True`);
+    expect(box(['Or', 'False', 'False'])).toMatchInlineSnapshot(`False`);
   });
 
   it('should evaluate Implies', () => {
-    expect(box(['Implies', 'True', 'True'])).toMatchInlineSnapshot(`"True"`);
-    expect(box(['Implies', 'True', 'False'])).toMatchInlineSnapshot(`"False"`);
-    expect(box(['Implies', 'False', 'True'])).toMatchInlineSnapshot(`"True"`);
-    expect(box(['Implies', 'False', 'False'])).toMatchInlineSnapshot(`"True"`);
+    expect(box(['Implies', 'True', 'True'])).toMatchInlineSnapshot(`True`);
+    expect(box(['Implies', 'True', 'False'])).toMatchInlineSnapshot(`False`);
+    expect(box(['Implies', 'False', 'True'])).toMatchInlineSnapshot(`True`);
+    expect(box(['Implies', 'False', 'False'])).toMatchInlineSnapshot(`True`);
   });
 
   it('should evaluate Equivalent', () => {
-    expect(box(['Equivalent', 'True', 'True'])).toMatchInlineSnapshot(`"True"`);
-    expect(box(['Equivalent', 'True', 'False'])).toMatchInlineSnapshot(
-      `"False"`
-    );
-    expect(box(['Equivalent', 'False', 'True'])).toMatchInlineSnapshot(
-      `"False"`
-    );
-    expect(box(['Equivalent', 'False', 'False'])).toMatchInlineSnapshot(
-      `"True"`
-    );
+    expect(box(['Equivalent', 'True', 'True'])).toMatchInlineSnapshot(`True`);
+    expect(box(['Equivalent', 'True', 'False'])).toMatchInlineSnapshot(`False`);
+    expect(box(['Equivalent', 'False', 'True'])).toMatchInlineSnapshot(`False`);
+    expect(box(['Equivalent', 'False', 'False'])).toMatchInlineSnapshot(`True`);
   });
 
   it('should evaluate Xor', () => {
-    expect(box(['Xor', 'True', 'True'])).toMatchInlineSnapshot(`"False"`);
-    expect(box(['Xor', 'True', 'False'])).toMatchInlineSnapshot(`"True"`);
-    expect(box(['Xor', 'False', 'True'])).toMatchInlineSnapshot(`"True"`);
-    expect(box(['Xor', 'False', 'False'])).toMatchInlineSnapshot(`"False"`);
+    expect(box(['Xor', 'True', 'True'])).toMatchInlineSnapshot(`False`);
+    expect(box(['Xor', 'True', 'False'])).toMatchInlineSnapshot(`True`);
+    expect(box(['Xor', 'False', 'True'])).toMatchInlineSnapshot(`True`);
+    expect(box(['Xor', 'False', 'False'])).toMatchInlineSnapshot(`False`);
   });
 
   it('should evaluate Nand', () => {
-    expect(box(['Nand', 'True', 'True'])).toMatchInlineSnapshot(`"False"`);
-    expect(box(['Nand', 'True', 'False'])).toMatchInlineSnapshot(`"True"`);
-    expect(box(['Nand', 'False', 'True'])).toMatchInlineSnapshot(`"True"`);
-    expect(box(['Nand', 'False', 'False'])).toMatchInlineSnapshot(`"True"`);
+    expect(box(['Nand', 'True', 'True'])).toMatchInlineSnapshot(`False`);
+    expect(box(['Nand', 'True', 'False'])).toMatchInlineSnapshot(`True`);
+    expect(box(['Nand', 'False', 'True'])).toMatchInlineSnapshot(`True`);
+    expect(box(['Nand', 'False', 'False'])).toMatchInlineSnapshot(`True`);
   });
 
   it('should evaluate Nor', () => {
-    expect(box(['Nor', 'True', 'True'])).toMatchInlineSnapshot(`"False"`);
-    expect(box(['Nor', 'True', 'False'])).toMatchInlineSnapshot(`"False"`);
-    expect(box(['Nor', 'False', 'True'])).toMatchInlineSnapshot(`"False"`);
-    expect(box(['Nor', 'False', 'False'])).toMatchInlineSnapshot(`"True"`);
+    expect(box(['Nor', 'True', 'True'])).toMatchInlineSnapshot(`False`);
+    expect(box(['Nor', 'True', 'False'])).toMatchInlineSnapshot(`False`);
+    expect(box(['Nor', 'False', 'True'])).toMatchInlineSnapshot(`False`);
+    expect(box(['Nor', 'False', 'False'])).toMatchInlineSnapshot(`True`);
   });
 
   // N-ary operator tests
   it('should evaluate n-ary Xor (parity)', () => {
     // XOR with 3 arguments: true when odd number are true
-    expect(box(['Xor', 'True', 'True', 'True'])).toMatchInlineSnapshot(
-      `"True"`
-    );
+    expect(box(['Xor', 'True', 'True', 'True'])).toMatchInlineSnapshot(`True`);
     expect(box(['Xor', 'True', 'True', 'False'])).toMatchInlineSnapshot(
-      `"False"`
+      `False`
     );
     expect(box(['Xor', 'True', 'False', 'False'])).toMatchInlineSnapshot(
-      `"True"`
+      `True`
     );
     expect(box(['Xor', 'False', 'False', 'False'])).toMatchInlineSnapshot(
-      `"False"`
+      `False`
     );
   });
 
   it('should evaluate n-ary Nand', () => {
     // NAND is NOT(AND(...))
     expect(box(['Nand', 'True', 'True', 'True'])).toMatchInlineSnapshot(
-      `"False"`
+      `False`
     );
     expect(box(['Nand', 'True', 'True', 'False'])).toMatchInlineSnapshot(
-      `"True"`
+      `True`
     );
     expect(box(['Nand', 'False', 'False', 'False'])).toMatchInlineSnapshot(
-      `"True"`
+      `True`
     );
   });
 
   it('should evaluate n-ary Nor', () => {
     // NOR is NOT(OR(...))
     expect(box(['Nor', 'False', 'False', 'False'])).toMatchInlineSnapshot(
-      `"True"`
+      `True`
     );
     expect(box(['Nor', 'True', 'False', 'False'])).toMatchInlineSnapshot(
-      `"False"`
+      `False`
     );
-    expect(box(['Nor', 'True', 'True', 'True'])).toMatchInlineSnapshot(
-      `"False"`
-    );
+    expect(box(['Nor', 'True', 'True', 'True'])).toMatchInlineSnapshot(`False`);
   });
 
   // Partial evaluation tests
@@ -132,16 +122,16 @@ describe('Logic', () => {
     // Xor(Xor(A, B), B) → A
     expect(box(['Xor', ['Xor', 'A', 'B'], 'B'])).toMatchInlineSnapshot(`A`);
     // Even multiplicity cancels to False
-    expect(box(['Xor', 'A', 'A'])).toMatchInlineSnapshot(`"False"`);
+    expect(box(['Xor', 'A', 'A'])).toMatchInlineSnapshot(`False`);
     // Odd multiplicity leaves one survivor
     expect(box(['Xor', 'A', 'A', 'A'])).toMatchInlineSnapshot(`A`);
     // Distinct operands are preserved
     expect(box(['Xor', 'A', 'B'])).toMatchInlineSnapshot(`Xor(A, B)`);
     // Multiple pairs cancel, distinct survivors remain
     expect(box(['Xor', 'A', 'B', 'B', 'C'])).toMatchInlineSnapshot(`Xor(A, C)`);
-    expect(box(['Xor', 'A', 'A', 'B', 'B'])).toMatchInlineSnapshot(`"False"`);
+    expect(box(['Xor', 'A', 'A', 'B', 'B'])).toMatchInlineSnapshot(`False`);
     // Cancellation composes with a True operand: Xor(True, A, A) = True
-    expect(box(['Xor', 'True', 'A', 'A'])).toMatchInlineSnapshot(`"True"`);
+    expect(box(['Xor', 'True', 'A', 'A'])).toMatchInlineSnapshot(`True`);
   });
 });
 
@@ -178,13 +168,13 @@ describe('Iverson Bracket', () => {
 describe('Quantifier Evaluation', () => {
   describe('Symbolic Simplification', () => {
     it('should simplify ForAll with constant body', () => {
-      expect(box(['ForAll', 'x', 'True'])).toMatchInlineSnapshot(`"True"`);
-      expect(box(['ForAll', 'x', 'False'])).toMatchInlineSnapshot(`"False"`);
+      expect(box(['ForAll', 'x', 'True'])).toMatchInlineSnapshot(`True`);
+      expect(box(['ForAll', 'x', 'False'])).toMatchInlineSnapshot(`False`);
     });
 
     it('should simplify Exists with constant body', () => {
-      expect(box(['Exists', 'x', 'True'])).toMatchInlineSnapshot(`"True"`);
-      expect(box(['Exists', 'x', 'False'])).toMatchInlineSnapshot(`"False"`);
+      expect(box(['Exists', 'x', 'True'])).toMatchInlineSnapshot(`True`);
+      expect(box(['Exists', 'x', 'False'])).toMatchInlineSnapshot(`False`);
     });
   });
 
@@ -193,24 +183,24 @@ describe('Quantifier Evaluation', () => {
       // All elements > 0
       expect(
         box(['ForAll', ['Element', 'x', ['Set', 1, 2, 3]], ['Greater', 'x', 0]])
-      ).toMatchInlineSnapshot(`"True"`);
+      ).toMatchInlineSnapshot(`True`);
 
       // Not all elements > 2
       expect(
         box(['ForAll', ['Element', 'x', ['Set', 1, 2, 3]], ['Greater', 'x', 2]])
-      ).toMatchInlineSnapshot(`"False"`);
+      ).toMatchInlineSnapshot(`False`);
     });
 
     it('should evaluate Exists over finite sets', () => {
       // Some element > 2
       expect(
         box(['Exists', ['Element', 'x', ['Set', 1, 2, 3]], ['Greater', 'x', 2]])
-      ).toMatchInlineSnapshot(`"True"`);
+      ).toMatchInlineSnapshot(`True`);
 
       // No element > 5
       expect(
         box(['Exists', ['Element', 'x', ['Set', 1, 2, 3]], ['Greater', 'x', 5]])
-      ).toMatchInlineSnapshot(`"False"`);
+      ).toMatchInlineSnapshot(`False`);
     });
 
     it('should evaluate ExistsUnique over finite sets', () => {
@@ -221,7 +211,7 @@ describe('Quantifier Evaluation', () => {
           ['Element', 'x', ['Set', 1, 2, 3]],
           ['Equal', 'x', 2],
         ])
-      ).toMatchInlineSnapshot(`"True"`);
+      ).toMatchInlineSnapshot(`True`);
 
       // Multiple elements > 1
       expect(
@@ -230,7 +220,7 @@ describe('Quantifier Evaluation', () => {
           ['Element', 'x', ['Set', 1, 2, 3]],
           ['Greater', 'x', 1],
         ])
-      ).toMatchInlineSnapshot(`"False"`);
+      ).toMatchInlineSnapshot(`False`);
     });
 
     it('should evaluate NotForAll and NotExists', () => {
@@ -241,7 +231,7 @@ describe('Quantifier Evaluation', () => {
           ['Element', 'x', ['Set', 1, 2, 3]],
           ['Greater', 'x', 2],
         ])
-      ).toMatchInlineSnapshot(`"True"`);
+      ).toMatchInlineSnapshot(`True`);
 
       // Not exists element > 5 (negation of False = True)
       expect(
@@ -250,19 +240,19 @@ describe('Quantifier Evaluation', () => {
           ['Element', 'x', ['Set', 1, 2, 3]],
           ['Greater', 'x', 5],
         ])
-      ).toMatchInlineSnapshot(`"True"`);
+      ).toMatchInlineSnapshot(`True`);
     });
 
     it('should evaluate over Range domains', () => {
       // All integers from 1 to 5 are > 0
       expect(
         box(['ForAll', ['Element', 'n', ['Range', 1, 5]], ['Greater', 'n', 0]])
-      ).toMatchInlineSnapshot(`"True"`);
+      ).toMatchInlineSnapshot(`True`);
 
       // Some integer from 1 to 5 equals 3
       expect(
         box(['Exists', ['Element', 'n', ['Range', 1, 5]], ['Equal', 'n', 3]])
-      ).toMatchInlineSnapshot(`"True"`);
+      ).toMatchInlineSnapshot(`True`);
     });
   });
 
@@ -279,7 +269,7 @@ describe('Quantifier Evaluation', () => {
             ['Greater', ['Add', 'x', 'y'], 0],
           ],
         ])
-      ).toMatchInlineSnapshot(`"True"`);
+      ).toMatchInlineSnapshot(`True`);
 
       // Not all pairs satisfy x+y > 3 (1+1=2 fails)
       expect(
@@ -292,7 +282,7 @@ describe('Quantifier Evaluation', () => {
             ['Greater', ['Add', 'x', 'y'], 3],
           ],
         ])
-      ).toMatchInlineSnapshot(`"False"`);
+      ).toMatchInlineSnapshot(`False`);
     });
 
     it('should evaluate nested Exists over Cartesian product', () => {
@@ -307,7 +297,7 @@ describe('Quantifier Evaluation', () => {
             ['Equal', ['Add', 'x', 'y'], 4],
           ],
         ])
-      ).toMatchInlineSnapshot(`"True"`);
+      ).toMatchInlineSnapshot(`True`);
 
       // No pair satisfies x+y = 5 (max is 4)
       expect(
@@ -320,7 +310,7 @@ describe('Quantifier Evaluation', () => {
             ['Equal', ['Add', 'x', 'y'], 5],
           ],
         ])
-      ).toMatchInlineSnapshot(`"False"`);
+      ).toMatchInlineSnapshot(`False`);
     });
 
     // CE-1406: a quantifier of the other kind is evaluated for each value of
@@ -463,10 +453,10 @@ describe('CNF/DNF Conversion', () => {
   });
 
   it('should simplify constant expressions', () => {
-    expect(box(['ToCNF', 'True'])).toMatchInlineSnapshot(`"True"`);
-    expect(box(['ToCNF', 'False'])).toMatchInlineSnapshot(`"False"`);
-    expect(box(['ToDNF', 'True'])).toMatchInlineSnapshot(`"True"`);
-    expect(box(['ToDNF', 'False'])).toMatchInlineSnapshot(`"False"`);
+    expect(box(['ToCNF', 'True'])).toMatchInlineSnapshot(`True`);
+    expect(box(['ToCNF', 'False'])).toMatchInlineSnapshot(`False`);
+    expect(box(['ToDNF', 'True'])).toMatchInlineSnapshot(`True`);
+    expect(box(['ToDNF', 'False'])).toMatchInlineSnapshot(`False`);
   });
 
   it('should handle Nand', () => {
@@ -506,54 +496,54 @@ describe('CNF/DNF Conversion', () => {
 describe('Satisfiability and Tautology', () => {
   it('should check satisfiability of simple expressions', () => {
     // True is satisfiable
-    expect(box(['IsSatisfiable', 'True'])).toMatchInlineSnapshot(`"True"`);
+    expect(box(['IsSatisfiable', 'True'])).toMatchInlineSnapshot(`True`);
     // False is not satisfiable
-    expect(box(['IsSatisfiable', 'False'])).toMatchInlineSnapshot(`"False"`);
+    expect(box(['IsSatisfiable', 'False'])).toMatchInlineSnapshot(`False`);
     // A single variable is satisfiable (can be True)
-    expect(box(['IsSatisfiable', 'A'])).toMatchInlineSnapshot(`"True"`);
+    expect(box(['IsSatisfiable', 'A'])).toMatchInlineSnapshot(`True`);
     // A AND NOT(A) is not satisfiable (contradiction)
     expect(
       box(['IsSatisfiable', ['And', 'A', ['Not', 'A']]])
-    ).toMatchInlineSnapshot(`"False"`);
+    ).toMatchInlineSnapshot(`False`);
     // A OR NOT(A) is satisfiable (tautology)
     expect(
       box(['IsSatisfiable', ['Or', 'A', ['Not', 'A']]])
-    ).toMatchInlineSnapshot(`"True"`);
+    ).toMatchInlineSnapshot(`True`);
   });
 
   it('should check satisfiability of complex expressions', () => {
     // (A AND B) is satisfiable
     expect(box(['IsSatisfiable', ['And', 'A', 'B']])).toMatchInlineSnapshot(
-      `"True"`
+      `True`
     );
     // (A AND B AND NOT(A)) is not satisfiable
     expect(
       box(['IsSatisfiable', ['And', 'A', 'B', ['Not', 'A']]])
-    ).toMatchInlineSnapshot(`"False"`);
+    ).toMatchInlineSnapshot(`False`);
   });
 
   it('should check if expressions are tautologies', () => {
     // True is a tautology
-    expect(box(['IsTautology', 'True'])).toMatchInlineSnapshot(`"True"`);
+    expect(box(['IsTautology', 'True'])).toMatchInlineSnapshot(`True`);
     // False is not a tautology
-    expect(box(['IsTautology', 'False'])).toMatchInlineSnapshot(`"False"`);
+    expect(box(['IsTautology', 'False'])).toMatchInlineSnapshot(`False`);
     // A single variable is not a tautology
-    expect(box(['IsTautology', 'A'])).toMatchInlineSnapshot(`"False"`);
+    expect(box(['IsTautology', 'A'])).toMatchInlineSnapshot(`False`);
     // A OR NOT(A) is a tautology (law of excluded middle)
     expect(
       box(['IsTautology', ['Or', 'A', ['Not', 'A']]])
-    ).toMatchInlineSnapshot(`"True"`);
+    ).toMatchInlineSnapshot(`True`);
     // A AND NOT(A) is not a tautology
     expect(
       box(['IsTautology', ['And', 'A', ['Not', 'A']]])
-    ).toMatchInlineSnapshot(`"False"`);
+    ).toMatchInlineSnapshot(`False`);
   });
 
   it('should verify logical laws', () => {
     // Double negation: NOT(NOT(A)) ↔ A
     expect(
       box(['IsTautology', ['Equivalent', ['Not', ['Not', 'A']], 'A']])
-    ).toMatchInlineSnapshot(`"True"`);
+    ).toMatchInlineSnapshot(`True`);
     // De Morgan: NOT(A AND B) ↔ (NOT(A) OR NOT(B))
     expect(
       box([
@@ -564,14 +554,14 @@ describe('Satisfiability and Tautology', () => {
           ['Or', ['Not', 'A'], ['Not', 'B']],
         ],
       ])
-    ).toMatchInlineSnapshot(`"True"`);
+    ).toMatchInlineSnapshot(`True`);
     // Modus Ponens: ((A → B) AND A) → B
     expect(
       box([
         'IsTautology',
         ['Implies', ['And', ['Implies', 'A', 'B'], 'A'], 'B'],
       ])
-    ).toMatchInlineSnapshot(`"True"`);
+    ).toMatchInlineSnapshot(`True`);
   });
 });
 
@@ -635,14 +625,12 @@ describe('Logic Simplification Rules', () => {
   describe('Complementation', () => {
     it('should simplify A ∧ ¬A → False', () => {
       expect(simplify(['And', 'A', ['Not', 'A']])).toMatchInlineSnapshot(
-        `"False"`
+        `False`
       );
     });
 
     it('should simplify A ∨ ¬A → True', () => {
-      expect(simplify(['Or', 'A', ['Not', 'A']])).toMatchInlineSnapshot(
-        `"True"`
-      );
+      expect(simplify(['Or', 'A', ['Not', 'A']])).toMatchInlineSnapshot(`True`);
     });
   });
 
@@ -658,11 +646,11 @@ describe('Logic Simplification Rules', () => {
 
   describe('Domination', () => {
     it('should simplify A ∧ False → False', () => {
-      expect(simplify(['And', 'A', 'False'])).toMatchInlineSnapshot(`"False"`);
+      expect(simplify(['And', 'A', 'False'])).toMatchInlineSnapshot(`False`);
     });
 
     it('should simplify A ∨ True → True', () => {
-      expect(simplify(['Or', 'A', 'True'])).toMatchInlineSnapshot(`"True"`);
+      expect(simplify(['Or', 'A', 'True'])).toMatchInlineSnapshot(`True`);
     });
   });
 
@@ -683,35 +671,35 @@ describe('Truth Table Generation', () => {
   it('should generate truth table for simple expressions', () => {
     const result = ce.expr(['TruthTable', 'A']).evaluate();
     expect(result.toString()).toMatchInlineSnapshot(
-      `[["A","Result"],["False","False"],["True","True"]]`
+      `[["A","Result"],[False,False],[True,True]]`
     );
   });
 
   it('should generate truth table for And', () => {
     const result = ce.expr(['TruthTable', ['And', 'A', 'B']]).evaluate();
     expect(result.toString()).toMatchInlineSnapshot(
-      `[["A","B","Result"],["False","False","False"],["False","True","False"],["True","False","False"],["True","True","True"]]`
+      `[["A","B","Result"],[False,False,False],[False,True,False],[True,False,False],[True,True,True]]`
     );
   });
 
   it('should generate truth table for Or', () => {
     const result = ce.expr(['TruthTable', ['Or', 'A', 'B']]).evaluate();
     expect(result.toString()).toMatchInlineSnapshot(
-      `[["A","B","Result"],["False","False","False"],["False","True","True"],["True","False","True"],["True","True","True"]]`
+      `[["A","B","Result"],[False,False,False],[False,True,True],[True,False,True],[True,True,True]]`
     );
   });
 
   it('should generate truth table for Xor', () => {
     const result = ce.expr(['TruthTable', ['Xor', 'A', 'B']]).evaluate();
     expect(result.toString()).toMatchInlineSnapshot(
-      `[["A","B","Result"],["False","False","False"],["False","True","True"],["True","False","True"],["True","True","False"]]`
+      `[["A","B","Result"],[False,False,False],[False,True,True],[True,False,True],[True,True,False]]`
     );
   });
 
   it('should generate truth table for Implies', () => {
     const result = ce.expr(['TruthTable', ['Implies', 'A', 'B']]).evaluate();
     expect(result.toString()).toMatchInlineSnapshot(
-      `[["A","B","Result"],["False","False","True"],["False","True","True"],["True","False","False"],["True","True","True"]]`
+      `[["A","B","Result"],[False,False,True],[False,True,True],[True,False,False],[True,True,True]]`
     );
   });
 });
@@ -745,7 +733,7 @@ describe('Prime Implicants and Minimal Forms', () => {
     const result = ce
       .expr(['PrimeImplicants', ['Or', 'A', ['Not', 'A']]])
       .evaluate();
-    expect(result.toString()).toMatchInlineSnapshot(`["True"]`);
+    expect(result.toString()).toMatchInlineSnapshot(`[True]`);
   });
 
   it('should find prime implicants for contradiction', () => {
@@ -795,14 +783,14 @@ describe('Prime Implicants and Minimal Forms', () => {
     const result = ce
       .expr(['MinimalDNF', ['Or', 'A', ['Not', 'A']]])
       .evaluate();
-    expect(result.toString()).toMatchInlineSnapshot(`"True"`);
+    expect(result.toString()).toMatchInlineSnapshot(`True`);
   });
 
   it('should compute minimal DNF for contradiction', () => {
     const result = ce
       .expr(['MinimalDNF', ['And', 'A', ['Not', 'A']]])
       .evaluate();
-    expect(result.toString()).toMatchInlineSnapshot(`"False"`);
+    expect(result.toString()).toMatchInlineSnapshot(`False`);
   });
 
   it('should compute minimal CNF', () => {
@@ -826,14 +814,14 @@ describe('Prime Implicants and Minimal Forms', () => {
     const result = ce
       .expr(['MinimalCNF', ['Or', 'A', ['Not', 'A']]])
       .evaluate();
-    expect(result.toString()).toMatchInlineSnapshot(`"True"`);
+    expect(result.toString()).toMatchInlineSnapshot(`True`);
   });
 
   it('should compute minimal CNF for contradiction', () => {
     const result = ce
       .expr(['MinimalCNF', ['And', 'A', ['Not', 'A']]])
       .evaluate();
-    expect(result.toString()).toMatchInlineSnapshot(`"False"`);
+    expect(result.toString()).toMatchInlineSnapshot(`False`);
   });
 
   it('should handle three variables', () => {
@@ -1851,7 +1839,7 @@ describe('And/Or are SHORT-CIRCUIT forms (fixed 2026-08-15)', () => {
         .expr(['Or', ['List', 'True', 'False'], ['List', 'False', 'False']])
         .evaluate()
         .toString()
-    ).toBe('["True","False"]');
+    ).toBe('[True,False]');
   });
 
   it('an absent operand reads as False (user decision of 2026-11-02)', () => {
@@ -1880,14 +1868,14 @@ describe('Boolean identities beside an unknown', () => {
     expect(box(['Nor', F, 'A'])).toBe('!A');
     expect(box(['Implies', T, 'A'])).toBe('A');
     expect(box(['Implies', 'A', F])).toBe('!A');
-    expect(box(['Implies', 'A', 'A'])).toBe('"True"');
+    expect(box(['Implies', 'A', 'A'])).toBe('True');
     expect(box(['Nand', 'A', 'A'])).toBe('!A');
     expect(box(['Nor', 'A', 'A'])).toBe('!A');
-    expect(box(['Equivalent', 'A', 'A'])).toBe('"True"');
+    expect(box(['Equivalent', 'A', 'A'])).toBe('True');
   });
 
   it('leaves a connective with two distinct unknowns alone', () => {
-    expect(box(['Nand', T, 'A', 'B'])).toBe('Nand("True", A, B)');
+    expect(box(['Nand', T, 'A', 'B'])).toBe('Nand(True, A, B)');
     expect(box(['Implies', 'A', 'B'])).toBe('Implies(A, B)');
   });
 });
@@ -1917,5 +1905,5 @@ describe('A quantifier over an empty finite domain', () => {
       ],
       'True',
     ],
-  ])('%j', (expr, expected) => expect(box(expr)).toBe(`"${expected}"`));
+  ])('%j', (expr, expected) => expect(box(expr)).toBe(expected));
 });

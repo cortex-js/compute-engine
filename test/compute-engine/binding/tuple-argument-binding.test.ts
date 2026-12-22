@@ -212,7 +212,6 @@ describe('A TUPLE WITH AN ABSENT SLOT AT THE SOURCE OF A LAZY OPERATOR', () => {
     }
   );
 
-
   test.each(ROWS.map((r) => [r.name, r] as const))(
     '%s: the list control is unchanged',
     (_, row) => {
@@ -229,11 +228,14 @@ describe('THE LIMITS OF THE ADMISSION', () => {
     expect(engine.box(['Map', ADD_10, 'v']).isValid).toBe(false);
   });
 
-  test.each(['tuple<integer, integer> | boolean'])('%s still admits a non-collection whole value', (type) => {
-    const engine = new ComputeEngine();
-    engine.declare('v', type);
-    expect(engine.box(['Map', ADD_10, 'v']).isValid).toBe(false);
-  });
+  test.each(['tuple<integer, integer> | boolean'])(
+    '%s still admits a non-collection whole value',
+    (type) => {
+      const engine = new ComputeEngine();
+      engine.declare('v', type);
+      expect(engine.box(['Map', ADD_10, 'v']).isValid).toBe(false);
+    }
+  );
 
   test('an alias of the tuple, in a union that is refused', () => {
     const engine = new ComputeEngine();
@@ -510,10 +512,8 @@ describe('THE EPSIL ROUTE', () => {
     ['map(x => x + 10, listFrom(t))', '[11,"Missing"]'],
     ['filter(listFrom(t), x => x > 0)', '[1]'],
     ['reduce(listFrom(t), (a, x) => a + x, 0)', '"Missing"'],
-    ['any(listFrom(t), x => x > 0)', '"True"'],
+    ['any(listFrom(t), x => x > 0)', 'True'],
   ])('%s', (call, expected) => {
-    expect(run(`let t = (1, Missing)\n${call}`)).toBe(
-      expected
-    );
+    expect(run(`let t = (1, Missing)\n${call}`)).toBe(expected);
   });
 });

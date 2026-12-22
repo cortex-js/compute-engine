@@ -138,7 +138,7 @@ describe('the operators that compare elements with isSame agree', () => {
           ['PowerSet', ['Set', 1, 2, 3]],
         ]).evaluate()
       )
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       str(
         box(['Count', ['PowerSet', ['Set', 1, 2, 3]], ['Set', 2, 1]]).evaluate()
@@ -191,7 +191,7 @@ describe('the operators that compare elements with isSame agree', () => {
     ).toBe('2');
     expect(
       str(box(['Contains', ['List', ['Set', 1, 2]], ['Set', 2, 1]]).evaluate())
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       str(
         box([

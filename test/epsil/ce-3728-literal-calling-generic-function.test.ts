@@ -102,3 +102,118 @@ apply(d => sqp(d), 3)`)
     ]);
   });
 });
+
+//
+// CE-4003: a literal that calls a function of the enclosing function body.
+// In a run, that body is evaluated in a call frame. The effects of the call
+// are read from the text of the body that the frame applies, so the run
+// accepts or refuses the literal as the check does.
+//
+describe('CE-4003: A FUNCTION LITERAL THAT CALLS A LOCAL FUNCTION', () => {
+  const AP = 'function ap(f: (real) -> real, x: real) -> real { f(x) }\n';
+
+  test('the witness', () => {
+    const source = `protocol Ring { function mul(self: Self, other: Self) -> Self }
+type d2 = tuple<a: real, b: real> is Ring {
+  function mul(self, other: d2) -> d2 { d2(self.a * other.a, self.a * other.b + self.b * other.a) }
+}
+function apply(f: (d2) -> d2, x: real) -> real { f(d2(x, 1)).b }
+function outer() -> real {
+  function g(x: d2) -> d2 { mul(x, x) }
+  apply(d => g(d), 3)
+}
+print(outer())`;
+    expect(staticTexts(source)).toEqual([]);
+    expect(run(source)).toEqual({ lines: ['6'], codes: [] });
+  });
+
+  test.each([
+    [
+      'a local variable that holds a literal',
+      `function outer() -> real { let g = (x: real) => x * x; ap(d => g(d), 3) }
+print(outer())`,
+      ['9'],
+    ],
+    [
+      'a local function that reads a parameter, in two calls',
+      `function outer(k: real) -> real {
+  function g(x: real) -> real { k * x }
+  ap(d => g(d), 3)
+}
+print(outer(2))
+print(outer(5))`,
+      ['6', '15'],
+    ],
+    [
+      'two local functions that call each other',
+      `function outer() -> real {
+  function g(x: real) -> real { if x <= 1 { 1 } else { x * h(x - 1) } }
+  function h(x: real) -> real { if x <= 1 { 1 } else { x * g(x - 1) } }
+  ap(d => g(d), 3)
+}
+print(outer())`,
+      ['6'],
+    ],
+    [
+      'a local function of a local function',
+      `function outer() -> real {
+  function mid(k: real) -> real {
+    function g(x: real) -> real { k * x }
+    ap(d => g(d), 3)
+  }
+  mid(2) + mid(5)
+}
+print(outer())`,
+      ['21'],
+    ],
+    [
+      'a literal that the function returns',
+      `function outer(k: real) { function g(x: real) -> real { k * x }; d => g(d) }
+print(ap(outer(2), 3))`,
+      ['6'],
+    ],
+    [
+      'a local function that hides a function with an effect',
+      `function g(x: real) -> real { print("hi"); x }
+function outer() -> real { function g(x: real) -> real { x * x }; ap(d => g(d), 3) }
+print(outer())`,
+      ['9'],
+    ],
+  ])('%s', (_name, source, lines) => {
+    expect(staticTexts(AP + source)).toEqual([]);
+    expect(run(AP + source)).toEqual({ lines, codes: [] });
+  });
+
+  test('a local function with an effect: the run refuses the literal, with that effect', () => {
+    const ce = new ComputeEngine();
+    const { diagnostics } = executeEpsil(
+      ce,
+      `${AP}function outer() -> real {
+  function h(x: real) -> real { print("hi"); x }
+  function g(x: real) -> real { h(x) }
+  let r = ap(d => g(d), 3)
+  r
+}
+outer()`
+    );
+    const text =
+      'expected `(real) -> real`, got `(d: real) console -> real` at `Function(do {g(d)}, d)`';
+    expect(diagnostics.map((d) => d.message.slice(0, 2))).toEqual([
+      ['static-type-error', text],
+      ['runtime-error', text],
+    ]);
+  });
+
+  test('a local variable that is given a second function: its effects are not known', () => {
+    expect(
+      staticTexts(`${AP}function outer() -> real {
+  let g = (x: real) => x * x
+  g = (x: real) => { print("hi"); x }
+  ap(d => g(d), 3)
+}
+print(outer())`)
+    ).toEqual([
+      'expected `(real) -> real`, got `(d: real) any -> unknown` at `Function(do {g(d)}, d)`',
+    ]);
+  });
+});

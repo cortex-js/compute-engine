@@ -1,3 +1,4 @@
+import { islandParser } from '../epsil/latex-islands.js';
 import { isUnownedLibraryFunction } from '../epsil/resolve-library-names.js';
 import { performance } from 'node:perf_hooks';
 
@@ -46,13 +47,9 @@ export function makeEpsilSession(
       : new ComputeEngine({ workers });
   let engine = newEngine();
 
-  const parseLatex = (latex: string) => engine.parse(latex).json;
-
   const host = options?.fileModules ? nodeModuleHost(process.cwd()) : undefined;
   const newModules = (): EpsilModuleSession | undefined =>
-    host === undefined
-      ? undefined
-      : createEpsilModuleSession(engine, host, { parseLatex });
+    host === undefined ? undefined : createEpsilModuleSession(engine, host);
   let modules = newModules();
 
   /** The error value of an Epsil program stopped by its time limit. It is
@@ -120,10 +117,7 @@ export function makeEpsilSession(
       const start = performance.now();
       const run = () => {
         const { result, resolveImport } = prepare(source, url);
-        return (
-          result ??
-          executeEpsil(engine, source, { url, parseLatex, resolveImport })
-        );
+        return result ?? executeEpsil(engine, source, { url, resolveImport });
       };
       const result =
         timeLimit > 0
@@ -159,7 +153,6 @@ export function makeEpsilSession(
             ? Promise.resolve(result)
             : executeEpsilAsync(engine, source, {
                 url,
-                parseLatex,
                 signal,
                 resolveImport,
               });
@@ -205,7 +198,7 @@ export function makeEpsilSession(
     parse(source: string, url?: string): ParsingDiagnostic[] {
       try {
         return parseEpsil(source, url, {
-          parseLatex,
+          parseLatex: islandParser(engine, undefined),
           isLibraryFunction: (name) => isUnownedLibraryFunction(engine, name),
         })[1];
       } catch {

@@ -83,7 +83,10 @@ describe('IsHappy on non-positive input (REVIEW.md B21)', () => {
 });
 
 const factorInteger = (n: number | bigint) =>
-  ce.expr(['FactorInteger', ce.number(n)]).evaluate().toString();
+  ce
+    .expr(['FactorInteger', ce.number(n)])
+    .evaluate()
+    .toString();
 
 describe('FactorInteger', () => {
   test('factors a composite into ascending [prime, exponent] tuples', () => {
@@ -179,7 +182,10 @@ describe('FactorInteger', () => {
 });
 
 const divisors = (n: number | bigint) =>
-  ce.expr(['Divisors', ce.number(n)]).evaluate().toString();
+  ce
+    .expr(['Divisors', ce.number(n)])
+    .evaluate()
+    .toString();
 
 describe('Divisors', () => {
   test('returns the sorted positive divisors', () => {
@@ -227,9 +233,32 @@ describe('Divisors', () => {
     // the 10⁷ step budget; the count is read from the factorization before
     // any divisor is built.
     const primorial =
-      2n * 3n * 5n * 7n * 11n * 13n * 17n * 19n * 23n * 29n * 31n * 37n *
-      41n * 43n * 47n * 53n * 59n * 61n * 67n * 71n * 73n * 79n * 83n * 89n *
-      97n * 101n;
+      2n *
+      3n *
+      5n *
+      7n *
+      11n *
+      13n *
+      17n *
+      19n *
+      23n *
+      29n *
+      31n *
+      37n *
+      41n *
+      43n *
+      47n *
+      53n *
+      59n *
+      61n *
+      67n *
+      71n *
+      73n *
+      79n *
+      83n *
+      89n *
+      97n *
+      101n;
     expect(
       ce.box(['Divisors', ce.number(primorial)]).evaluate().operator
     ).toEqual('Divisors');
@@ -237,7 +266,10 @@ describe('Divisors', () => {
 });
 
 const nthPrime = (n: number) =>
-  ce.expr(['NthPrime', ce.number(n)]).evaluate().toString();
+  ce
+    .expr(['NthPrime', ce.number(n)])
+    .evaluate()
+    .toString();
 
 describe('NthPrime', () => {
   test('returns the nth prime (1-based)', () => {
@@ -331,10 +363,10 @@ describe('MoebiusMu', () => {
 
 describe('IsSquareFree', () => {
   test('true for square-free, false otherwise', () => {
-    expect(evalStr(['IsSquareFree', 30])).toEqual('"True"');
-    expect(evalStr(['IsSquareFree', 1])).toEqual('"True"');
-    expect(evalStr(['IsSquareFree', 12])).toEqual('"False"');
-    expect(evalStr(['IsSquareFree', 0])).toEqual('"False"');
+    expect(evalStr(['IsSquareFree', 30])).toEqual('True');
+    expect(evalStr(['IsSquareFree', 1])).toEqual('True');
+    expect(evalStr(['IsSquareFree', 12])).toEqual('False');
+    expect(evalStr(['IsSquareFree', 0])).toEqual('False');
   });
 });
 
@@ -402,15 +434,11 @@ describe('ChineseRemainder', () => {
   });
   test('inconsistent systems and length mismatches are unevaluated', () => {
     expect(
-      ce
-        .box(['ChineseRemainder', ['List', 1, 2], ['List', 4, 6]])
-        .evaluate()
+      ce.box(['ChineseRemainder', ['List', 1, 2], ['List', 4, 6]]).evaluate()
         .operator
     ).toEqual('ChineseRemainder');
     expect(
-      ce
-        .box(['ChineseRemainder', ['List', 2], ['List', 3, 5]])
-        .evaluate()
+      ce.box(['ChineseRemainder', ['List', 2], ['List', 3, 5]]).evaluate()
         .operator
     ).toEqual('ChineseRemainder');
   });
@@ -492,19 +520,19 @@ describe('StirlingS1 — signed Stirling numbers of the first kind', () => {
 
 describe('IsPerfectPower', () => {
   test('true for perfect powers', () => {
-    expect(evalStr(['IsPerfectPower', 64])).toEqual('"True"'); // 2^6, 4^3, 8^2
-    expect(evalStr(['IsPerfectPower', 9])).toEqual('"True"');
-    expect(evalStr(['IsPerfectPower', 1000000])).toEqual('"True"'); // 10^6
+    expect(evalStr(['IsPerfectPower', 64])).toEqual('True'); // 2^6, 4^3, 8^2
+    expect(evalStr(['IsPerfectPower', 9])).toEqual('True');
+    expect(evalStr(['IsPerfectPower', 1000000])).toEqual('True'); // 10^6
   });
   test('false for non-powers and small values', () => {
-    expect(evalStr(['IsPerfectPower', 12])).toEqual('"False"');
-    expect(evalStr(['IsPerfectPower', 2])).toEqual('"False"');
-    expect(evalStr(['IsPerfectPower', 1])).toEqual('"False"');
+    expect(evalStr(['IsPerfectPower', 12])).toEqual('False');
+    expect(evalStr(['IsPerfectPower', 2])).toEqual('False');
+    expect(evalStr(['IsPerfectPower', 1])).toEqual('False');
   });
   test('negative inputs require an odd exponent', () => {
-    expect(evalStr(['IsPerfectPower', -8])).toEqual('"True"'); // (-2)^3
-    expect(evalStr(['IsPerfectPower', -27])).toEqual('"True"'); // (-3)^3
-    expect(evalStr(['IsPerfectPower', -4])).toEqual('"False"'); // no odd power
+    expect(evalStr(['IsPerfectPower', -8])).toEqual('True'); // (-2)^3
+    expect(evalStr(['IsPerfectPower', -27])).toEqual('True'); // (-3)^3
+    expect(evalStr(['IsPerfectPower', -4])).toEqual('False'); // no odd power
   });
 });
 
@@ -524,9 +552,9 @@ describe('ContinuedFraction', () => {
     );
   });
   test('inexact values truncate to n terms', () => {
-    expect(
-      evalStr(['ContinuedFraction', ce.parse('\\pi').N(), 5])
-    ).toEqual('[3,7,15,1,292]');
+    expect(evalStr(['ContinuedFraction', ce.parse('\\pi').N(), 5])).toEqual(
+      '[3,7,15,1,292]'
+    );
   });
 });
 
@@ -577,7 +605,7 @@ describe('RandomPrime', () => {
       const p = Number(ce.box(['RandomPrime', 50]).evaluate().re);
       expect(p).toBeGreaterThanOrEqual(2);
       expect(p).toBeLessThanOrEqual(50);
-      expect(ce.box(['IsPrime', p]).evaluate().toString()).toEqual('"True"');
+      expect(ce.box(['IsPrime', p]).evaluate().toString()).toEqual('True');
     }
   });
   test('two-argument range', () => {
@@ -587,9 +615,9 @@ describe('RandomPrime', () => {
     }
   });
   test('a range with no prime is unevaluated', () => {
-    expect(
-      ce.box(['RandomPrime', 24, 28]).evaluate().operator
-    ).toEqual('RandomPrime');
+    expect(ce.box(['RandomPrime', 24, 28]).evaluate().operator).toEqual(
+      'RandomPrime'
+    );
   });
 });
 
@@ -619,32 +647,34 @@ describe('large primes use the Miller-Rabin path (n ≥ 2^32)', () => {
 
 describe('IsPrime is reliable for large n (shared Miller-Rabin)', () => {
   const ip = (n: bigint) =>
-    ce.box(['IsPrime', ce.number(n)]).evaluate().toString();
+    ce
+      .box(['IsPrime', ce.number(n)])
+      .evaluate()
+      .toString();
   test('large primes beyond 2^53 are recognized exactly', () => {
-    expect(ip(2305843009213693951n)).toEqual('"True"'); // 2^61 - 1 (Mersenne)
-    expect(ip(1000000000039n)).toEqual('"True"');
-    expect(ip(1000000000000000009n)).toEqual('"True"'); // prime
+    expect(ip(2305843009213693951n)).toEqual('True'); // 2^61 - 1 (Mersenne)
+    expect(ip(1000000000039n)).toEqual('True');
+    expect(ip(1000000000000000009n)).toEqual('True'); // prime
   });
   test('large composites are rejected', () => {
-    expect(ip(2305843009213693953n)).toEqual('"False"'); // 2^61 + 1
-    expect(ip(1000000000040n)).toEqual('"False"');
+    expect(ip(2305843009213693953n)).toEqual('False'); // 2^61 + 1
+    expect(ip(1000000000040n)).toEqual('False');
   });
   // Regression for P0-4/EX-01: `asBigint` used to round any integer with more
   // digits than `ce.precision` (21) through `bignumRe`, silently corrupting the
   // value before the Miller-Rabin test. These values all exceed 21 digits.
   test('integers beyond the 21-digit precision cliff are exact', () => {
-    expect(ip(2n ** 127n - 1n)).toEqual('"True"'); // M127, 39 digits (prime)
-    expect(ip(2n ** 89n - 1n)).toEqual('"True"'); // M89, 27 digits (prime)
-    expect(ip(2n ** 127n - 3n)).toEqual('"False"'); // 39-digit composite
-    expect(ip(10n ** 21n + 3n)).toEqual('"False"'); // 67 × 14925373134328358209
+    expect(ip(2n ** 127n - 1n)).toEqual('True'); // M127, 39 digits (prime)
+    expect(ip(2n ** 89n - 1n)).toEqual('True'); // M89, 27 digits (prime)
+    expect(ip(2n ** 127n - 3n)).toEqual('False'); // 39-digit composite
+    expect(ip(10n ** 21n + 3n)).toEqual('False'); // 67 × 14925373134328358209
     // 100000000000000000039 (2^61-ish is small); a 23-digit prime:
-    expect(ip(99999999999999999999977n)).toEqual('"True"');
+    expect(ip(99999999999999999999977n)).toEqual('True');
   });
 });
 
 describe('big-integer number theory is exact beyond ce.precision (P0-4)', () => {
-  const ev = (e: any[]) =>
-    ce.box(e).evaluate().toString().replace(/"/g, '');
+  const ev = (e: any[]) => ce.box(e).evaluate().toString().replace(/"/g, '');
   const m127 = 2n ** 127n - 1n; // 39-digit Mersenne prime
 
   test('IsOdd/IsEven of a 39-digit integer', () => {
@@ -786,9 +816,7 @@ describe('PrimitiveRoot', () => {
   test('a returned root generates the full group', () => {
     // ord_n(g) must equal φ(n).
     const g = Number(ce.box(['PrimitiveRoot', 18]).evaluate().re);
-    const ord = Number(
-      ce.box(['MultiplicativeOrder', g, 18]).evaluate().re
-    );
+    const ord = Number(ce.box(['MultiplicativeOrder', g, 18]).evaluate().re);
     const phi = Number(ce.box(['Totient', 18]).evaluate().re);
     expect(ord).toEqual(phi);
   });
@@ -835,8 +863,7 @@ describe('EX-15: infinite arguments never throw (toBigint null on non-finite)', 
   test('controls: finite values still compute', () => {
     expect(ce.box(['Fibonacci', 10]).evaluate().re).toEqual(55);
     expect(
-      ce.box(['IsPrime', ['Subtract', ['Power', 2, 127], 1]]).evaluate()
-        .symbol
+      ce.box(['IsPrime', ['Subtract', ['Power', 2, 127], 1]]).evaluate().symbol
     ).toEqual('True');
   });
 });
@@ -874,22 +901,48 @@ describe('GCD/LCM on non-integer reals (tolerant float Euclid)', () => {
   });
 
   it('reduces a finite collection operand (gcd/lcm of a list)', () => {
-    expect(ce.box(['GCD', ['List', 12, 18]]).evaluate().toString()).toEqual('6');
-    expect(ce.box(['GCD', ['List', 12, 18, 24]]).evaluate().toString()).toEqual(
-      '6'
-    );
-    expect(ce.box(['LCM', ['List', 4, 6]]).evaluate().toString()).toEqual('12');
+    expect(
+      ce
+        .box(['GCD', ['List', 12, 18]])
+        .evaluate()
+        .toString()
+    ).toEqual('6');
+    expect(
+      ce
+        .box(['GCD', ['List', 12, 18, 24]])
+        .evaluate()
+        .toString()
+    ).toEqual('6');
+    expect(
+      ce
+        .box(['LCM', ['List', 4, 6]])
+        .evaluate()
+        .toString()
+    ).toEqual('12');
     // Mixed list + scalar, and a list of reals.
-    expect(ce.box(['GCD', ['List', 12, 18], 8]).evaluate().toString()).toEqual(
-      '2'
-    );
+    expect(
+      ce
+        .box(['GCD', ['List', 12, 18], 8])
+        .evaluate()
+        .toString()
+    ).toEqual('2');
     expect(ce.box(['GCD', ['List', 2.25, 2.1]]).evaluate().re).toBeCloseTo(
       0.15,
       6
     );
     // Identities for the empty collection.
-    expect(ce.box(['GCD', ['List']]).evaluate().toString()).toEqual('0');
-    expect(ce.box(['LCM', ['List']]).evaluate().toString()).toEqual('1');
+    expect(
+      ce
+        .box(['GCD', ['List']])
+        .evaluate()
+        .toString()
+    ).toEqual('0');
+    expect(
+      ce
+        .box(['LCM', ['List']])
+        .evaluate()
+        .toString()
+    ).toEqual('1');
   });
 
   it('leaves an infinite collection symbolic (no grind to the deadline)', () => {
@@ -913,10 +966,14 @@ describe('GCD/LCM on non-integer reals (tolerant float Euclid)', () => {
       [3.5, 1e12],
     ] as [number, number][]) {
       const g = val(['GCD', a, b]);
-      expect(g).toBeLessThanOrEqual(Math.min(Math.abs(a), Math.abs(b)) * (1 + 1e-9));
+      expect(g).toBeLessThanOrEqual(
+        Math.min(Math.abs(a), Math.abs(b)) * (1 + 1e-9)
+      );
       const l = val(['LCM', a, b]);
       if (Number.isFinite(l))
-        expect(l).toBeGreaterThanOrEqual(Math.max(Math.abs(a), Math.abs(b)) * (1 - 1e-9));
+        expect(l).toBeGreaterThanOrEqual(
+          Math.max(Math.abs(a), Math.abs(b)) * (1 - 1e-9)
+        );
     }
   });
 
@@ -924,10 +981,16 @@ describe('GCD/LCM on non-integer reals (tolerant float Euclid)', () => {
     // Previously single-pass: GCD([[12,18],24]) → gcd(24,[12,18]), needing a
     // second evaluate. Now the expansion loops until no collection remains.
     expect(
-      ce.box(['GCD', ['List', ['List', 12, 18], 24]]).evaluate().toString()
+      ce
+        .box(['GCD', ['List', ['List', 12, 18], 24]])
+        .evaluate()
+        .toString()
     ).toEqual('6');
     expect(
-      ce.box(['LCM', ['List', ['List', 4, 6], 9]]).evaluate().toString()
+      ce
+        .box(['LCM', ['List', ['List', 4, 6], 9]])
+        .evaluate()
+        .toString()
     ).toEqual('36');
     expect(
       ce
@@ -1121,7 +1184,9 @@ describe('ExtendedGCD answers the GCD and a list of the Bézout coefficients (#6
   test('big integers stay exact', () => {
     const a = 2n ** 80n * 3n;
     const b = 2n ** 70n * 5n;
-    const t = ce.box(['ExtendedGCD', ce.number(a), ce.number(b), 7]).evaluate() as any;
+    const t = ce
+      .box(['ExtendedGCD', ce.number(a), ce.number(b), 7])
+      .evaluate() as any;
     const g = BigInt(t.ops[0].toString());
     const [x, y, z] = t.ops[1].ops.map((o: any) => BigInt(o.toString()));
     expect(g).toBe(1n);
@@ -1129,7 +1194,9 @@ describe('ExtendedGCD answers the GCD and a list of the Bézout coefficients (#6
   });
 
   test('a symbolic operand stays unevaluated', () => {
-    expect(ce.box(['ExtendedGCD', 12, 18, 'x']).evaluate().operator).toBe('ExtendedGCD');
+    expect(ce.box(['ExtendedGCD', 12, 18, 'x']).evaluate().operator).toBe(
+      'ExtendedGCD'
+    );
   });
 
   test('compilation keeps declining', () => {
@@ -1143,7 +1210,6 @@ describe('ExtendedGCD answers the GCD and a list of the Bézout coefficients (#6
 });
 
 describe('integer functions on rational and non-positive operands', () => {
-
   const text = (x: { toString(): string }) =>
     x.toString().replace(/"/g, '').replace(/π/g, 'pi').replace(/, /g, ',');
 

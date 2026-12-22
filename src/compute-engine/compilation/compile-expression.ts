@@ -31,6 +31,8 @@ import { withAdmittedValueWrites } from '../boxed-expression/prepared-import-bin
 import { assertCompilationOptionsContract } from '../engine-extension-contracts.js';
 import {
   compileInputNames,
+  isProgramBlock,
+  markProgramBlock,
   sealedInputDefinitions,
   symbolicInputsRead,
   withSymbolicInputs,
@@ -274,7 +276,7 @@ export function compile<
   // it is compiled as that Block.
   // A user function named `Program` is a user call.
   if (isFunction(expr, 'Program') && isLibraryLowering(expr))
-    expr = ce._fn('Block', expr.ops);
+    expr = markProgramBlock(ce._fn('Block', expr.ops));
   if (options?.references === true)
     return compileWithReferences<T, R>(expr, options);
   return compileExpression(expr, options);
@@ -854,6 +856,7 @@ function withCompileInputs<O extends CompileExpressionOptions, X>(
         occurrences[name] = ce.symbol(name);
       }
       const bound = expr.subs(occurrences);
+      if (isProgramBlock(expr)) markProgramBlock(bound);
       // A name that a called body reads from a definition whose value
       // cannot be hidden (a constant, a function): the refusal names the
       // option `inputs`, which the caller gave, not `symbolic`.

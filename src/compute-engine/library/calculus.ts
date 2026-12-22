@@ -57,12 +57,15 @@ import {
   resolveToList,
   collectBinderNames,
   inlineCallsReadingNames,
+  inlineLambdaApplications,
   readValuesAndCalls,
   holdsLiteralReadingTwice,
   namesReadByCalledFunctions,
+  userFunctionLiteral,
   valueDefinitionOfOccurrence,
   withValueShield,
   shieldedNumericValues,
+  shieldsValue,
   isOperatorDef,
   isValueDef,
   awaitedOperandOptions,
@@ -140,6 +143,7 @@ import {
   boundVariableNamesInOperand,
   calledParameterValue,
   callableBindingInContext,
+  markBinderVariable,
   ownBindingRewriteCount,
   parameterActivationValue,
   parameterValueVariesWith,
@@ -194,10 +198,12 @@ import { mixTags } from '../numerics/random.js';
 import {
   adaptiveQuadrature,
   initialPanelsForDimensions,
+  insideQuadrature,
   insideReplay,
   quadratureBeatsMonteCarlo,
 } from '../numerics/gauss-kronrod.js';
 import {
+  integrateOneSignOscillatory,
   integrateSemiInfiniteOscillatory,
   integrateTrigProduct,
   trigSumOfPlan,
@@ -318,6 +324,7 @@ import {
 import { evalDenseRows } from '../numerics/differential-equations.js';
 import { hasNonRealConstant, symbolicLimit } from '../symbolic/limit.js';
 import { residue } from '../symbolic/residue.js';
+import { freshSymbolName } from '../symbolic/solver-utils.js';
 import {
   computeSeries,
   normalStrip,
@@ -332,6 +339,8 @@ import {
   canonicalLimitsSequence,
   canonicalWithEscapingReturn,
 } from './utils.js';
+import { accurateLimit } from './accurate-limit.js';
+import { limitWithJumps } from './jump-limit.js';
 import {
   asWrittenList,
   listElements,
@@ -343,6 +352,7 @@ import {
 } from './parameter-lists.js';
 import { implicitCompile } from '../implicit-compile.js';
 import { resolveDerivativeFunctionLiteral } from '../derivative-function-literal.js';
+import { withSeparateCanonicalReads } from '../boxed-expression/transient-canonical.js';
 import {
   implicitIntegrationVariable,
   unusedVariableName,
@@ -654,11 +664,7 @@ function* prepareIntegralInputs(
     let parts: Expression[] | undefined;
     for (let j = 1; j < limit.nops; j++) {
       const bound = limit.ops[j];
-      if (hasDefinedEffect(bound)) {
-        (parts ??= [...limit.ops])[j] = yield bound.canonical;
-        continue;
-      }
-      const value = yield* callsReadingVariables(bound.canonical, variables);
+      const value = yield* boundValueInCaller(ops, i - 1, bound, variables);
       if (value !== bound.canonical) (parts ??= [...limit.ops])[j] = value;
     }
     if (parts) (prepared ??= [...ops])[i] = limit.engine._fn('Limits', parts);
@@ -683,6 +689,179 @@ function integrationVariableNames(ops: readonly Expression[]): string[] {
   return names;
 }
 
+/**
+ * The bound `bound` of the limit at index `k` of `Integrate(...ops)`, with
+ * the integration variables `variables`, where a call of a user function
+ * whose body reads the name of a variable is computed in the caller
+ * (`callsReadingVariables()`). A bound with an effect is evaluated there as a
+ * whole, once.
+ *
+ * A call can also have an integration variable in its arguments: with
+ * `x := 5` and `h := t ↦ x + t`, the bound `h(x)` of `Limits(y, 0, h(x))`
+ * after `Limits(x, 0, 1)` is `5 + x`, where `5` is the global `x` and `x` is
+ * the variable. The two are told apart by name here: the occurrences of the
+ * variable in the bound are renamed to a fresh symbol, the bound is computed,
+ * and the fresh symbol is renamed back.
+ *
+ * The fresh symbol is bound in a scope that is never pushed. The evaluation
+ * of a request can throw or be asynchronous, and no context is then left on
+ * the stack.
+ */
+function* boundValueInCaller(
+  ops: readonly Expression[],
+  k: number,
+  bound: Expression,
+  variables: ReadonlyArray<string>
+): Generator<Expression, Expression, Expression> {
+  const written = bound.canonical;
+  const effectful = hasDefinedEffect(bound);
+  const read = namesReadByCalledFunctions(written);
+  if (!effectful && !variables.some((v) => read.has(v))) return written;
+  const ce = written.engine;
+  const [integrand, ...limits] = ops;
+
+  // A symbol of the bound is a variable of the integral when it has the
+  // binding of a variable that a limit names, or the name of a variable that
+  // an outer limit leaves implicit. Another symbol of the same name (the
+  // upper bound of `∫₀ᵏ k dk`) is read in the caller.
+  const implicit = implicitVariablesRead(integrand, limits, k, written);
+  const named = new Map<string, Expression['valueDefinition']>();
+  for (const l of limits)
+    if (isFunction(l) && isSymbol(l.op1))
+      named.set(l.op1.symbol, l.op1.valueDefinition);
+
+  const scope: Scope = {
+    parent: ce.context.lexicalScope,
+    bindings: new Map(),
+  };
+  const fresh = new Map<string, Expression>();
+  const original = new Map<string, Expression>();
+  const used = new Set([
+    ...written.symbols,
+    ...namesReadByCalledFunctions(written, true),
+  ]);
+  const freshFor = (s: Expression & { symbol: string }): Expression => {
+    const known = fresh.get(s.symbol);
+    if (known) return known;
+    let name = freshSymbolName(`${s.symbol}_1`, used);
+    while (ce.lookupDefinition(name) !== undefined) {
+      used.add(name);
+      name = freshSymbolName(`${s.symbol}_1`, used);
+    }
+    used.add(name);
+    // The value of the variable is not known: only its type is given.
+    ce._inScope(scope, () => ce.declare(name, s.type.type));
+    markBinderVariable(scope, name);
+    const symbol = ce._bindingSymbol(name, scope)!;
+    fresh.set(s.symbol, symbol);
+    original.set(name, s);
+    return symbol;
+  };
+  const renamed = rewriteWithBinders(written, (s, shadowed) => {
+    if (shadowed?.has(s.symbol) || !variables.includes(s.symbol)) return s;
+    if (implicit.includes(s.symbol)) return freshFor(s);
+    // An effect can show its operand (a print, a host function): a variable
+    // keeps its name there unless a called function reads that name.
+    if (effectful && !read.has(s.symbol)) return s;
+    const def = s.valueDefinition;
+    return def !== undefined && sameBindingDef(def, named.get(s.symbol))
+      ? freshFor(s)
+      : s;
+  });
+
+  let value = effectful
+    ? yield renamed
+    : yield* callsReadingVariables(renamed, variables);
+  // With no variable renamed, a symbol of that name in the bound is one of
+  // the caller, and the caller of this function evaluates the bound.
+  if (fresh.size === 0 && (effectful || holdsFreeSymbol(written, variables)))
+    return value;
+
+  // A call in a branch that the evaluation did not select (the condition
+  // reads the variable) is still there. Its body is inlined, and the globals
+  // that the body reads are replaced by their values. Nothing is evaluated:
+  // the branch may never be selected.
+  const readsVariable = (e: Expression) => {
+    const names = namesReadByCalledFunctions(e);
+    return variables.some((v) => names.has(v));
+  };
+  if (readsVariable(value))
+    value = withCallerValues(inlineLambdaApplications(value), variables);
+  // A function with several statements is not inlined: the literal, with the
+  // values of the globals in place, is applied instead of the name.
+  if (readsVariable(value))
+    value = rewriteWithBinders(
+      value,
+      (s) => s,
+      undefined,
+      false,
+      undefined,
+      (app, args) => {
+        const literal = userFunctionLiteral(app);
+        // The inner call of a recursive function would still read the global.
+        if (literal === undefined || literal.has(app.operator))
+          return undefined;
+        const closed = withCallerValues(literal, variables);
+        return closed === literal || readsVariable(closed)
+          ? undefined
+          : ce.function('Apply', [closed, ...args]);
+      }
+    );
+  // A global with no value stays a symbol, and the integral would take it for
+  // its variable of the same name. The bound is then left as written, except
+  // when it has an effect, which must not run again.
+  if (!effectful && variables.some((v) => value.freeVariables.includes(v)))
+    return written;
+
+  const restore = (s: Expression & { symbol: string }) =>
+    original.get(s.symbol);
+  return rewriteWithBinders(
+    value,
+    (s) => restore(s) ?? s,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    // A function that the bound calls can bind the name of the variable
+    // (the index of a `Sum`): that binder is renamed first.
+    (node, shadowed) => renameBinderCapturingValues(node, shadowed, restore)
+  );
+}
+
+/**
+ * `expr`, a value computed in the caller that holds no variable of the
+ * integral, with each free symbol that has the name of one of the
+ * `variables` replaced by its value. Such a symbol comes from the body of a
+ * called function, in a branch that the evaluation did not select: with
+ * `x := 5` and `f := t ↦ If(t > 0, x + t, 1)`, `f(u)` is
+ * `If(u > 0, x + u, 1)`, where `x` is `5`. A symbol with no value stays.
+ */
+function withCallerValues(
+  expr: Expression,
+  variables: ReadonlyArray<string>
+): Expression {
+  return rewriteWithBinders(expr, (s, shadowed) =>
+    shadowed?.has(s.symbol) || !variables.includes(s.symbol)
+      ? s
+      : (s.value ?? s)
+  );
+}
+
+/** Whether `expr` holds a symbol with one of the `names` that no binder of
+ * `expr` binds. */
+function holdsFreeSymbol(
+  expr: Expression,
+  names: ReadonlyArray<string>
+): boolean {
+  if (!expr.symbols.some((s) => names.includes(s))) return false;
+  let found = false;
+  rewriteWithBinders(expr, (s, shadowed) => {
+    if (names.includes(s.symbol) && !shadowed?.has(s.symbol)) found = true;
+    return s;
+  });
+  return found;
+}
+
 /** The lazy operators that evaluate each of their operands
  * (`callsReadingVariables()`). */
 const EAGER_LAZY_OPERATORS: ReadonlySet<string> = new Set(['Add', 'Multiply']);
@@ -698,11 +877,12 @@ const EAGER_LAZY_OPERATORS: ReadonlySet<string> = new Set(['Add', 'Multiply']);
  * the global `x` that the body of `g` reads, so the bound was `0`. The
  * subexpression is evaluated here, before the shield.
  *
- * The outermost subexpression that holds no symbol with the name of a
- * variable is replaced: in `x + g(0)` the `x` stays the variable, and `g(0)`
+ * The outermost subexpression that holds no free symbol with the name of a
+ * variable is replaced (`Sum(g(x), Limits(x, 1, 2))` binds its own `x`): in `x + g(0)` the `x` stays the variable, and `g(0)`
  * becomes `5`. The walk does not enter a node that binds a name or the
- * operands of a lazy operator that it evaluates only when it needs them. A
- * call such as `g(x)` stays as written. `bound` itself is returned
+ * operands of a lazy operator that it evaluates only when it needs them.
+ * `boundValueInCaller()` renames the variables of the integral first, so
+ * that a call such as `g(x)` is replaced too. `bound` itself is returned
  * when nothing is replaced.
  */
 function* callsReadingVariables(
@@ -721,7 +901,7 @@ function* callsReadingVariables(
     if (!isFunction(node) || visited.has(node)) return;
     visited.add(node);
     if (
-      !node.symbols.some((s) => variables.includes(s)) &&
+      !holdsFreeSymbol(node, variables) &&
       [...namesReadByCalledFunctions(node)].some((n) => variables.includes(n))
     ) {
       parts.push(node);
@@ -743,7 +923,8 @@ function* callsReadingVariables(
   collect(bound);
   if (parts.length === 0) return bound;
   const values = new Map<Expression, Expression>();
-  for (const part of parts) values.set(part, yield part);
+  for (const part of parts)
+    values.set(part, withCallerValues(yield part, variables));
   return rewriteWithBinders(
     bound,
     (s) => s,
@@ -4544,6 +4725,25 @@ function integrateRealPart(
     Number.isFinite(gk.estimate)
   )
     return { estimate: gk.estimate, error: gk.error };
+  // An infinite interval and an integrand that oscillates but does not change
+  // sign, so that `integrateSemiInfiniteOscillatory` found no lobes: they are
+  // taken between its local minima. `∫₀^∞ 2·J₁(t)²/t dt = 1` was `1.00000063`.
+  // Fewer lobes are used for an integrand that did not compile, and for an
+  // integral inside the integrand of another one. The result of the quadrature
+  // is kept for an integrand that computes an integral: its error includes the
+  // errors of the inner integrals, and the error of the lobes does not.
+  if ((aInf || bInf) && !options.nested.holdsIntegral) {
+    const expensive = !options.compiled || insideQuadrature();
+    const r = integrateOneSignOscillatory(
+      jsf,
+      lower,
+      upper,
+      gk,
+      ce._deadlineFrame,
+      expensive ? { maxIntervals: INTERPRETED_QUADRATURE_PANELS } : undefined
+    );
+    if (r !== null) return r;
+  }
   // A singular corner that the quadrature could not resolve, on a finite
   // interval: the integral is computed again on the two halves of the
   // interval, each written in the distance `u` to its bound
@@ -4748,6 +4948,86 @@ function limitsWithImplicitVariables(
     const param = params.find((p) => isSymbol(p) && p.symbol === v);
     return param ? l.engine.function('Limits', [param, l.op2, l.op3]) : l;
   });
+}
+
+/**
+ * The canonical limits of `Integrate(integrand, ...clauses)`.
+ *
+ * A symbol such as `i` or `e` is replaced by the value of its library
+ * constant when it is made canonical, unless a scope binds its name. The
+ * scope of the operator, `scope`, binds only the variable that the first
+ * limit names before the limits are made canonical. When another limit has a
+ * variable with the name of a constant, its name is declared in `scope` after
+ * its own limit, so that the bounds of the later limits read the variable:
+ * in `Integrate(Function(1, i, y), Limits(Nothing, 0, 1), Limits(y, 0, i))`,
+ * the last bound is the parameter `i`. The bounds of a limit are outside the
+ * scope of its variable, so they still read the constant.
+ *
+ * A limit that names no variable and that takes such a parameter of a
+ * function literal is returned with that name (`Limits(i, 0, 1)`). The scope
+ * of the integral then binds it, as it binds a written variable, and the
+ * evaluation, which lifts the integrand out of its literal
+ * (`liftIntegrand()`), finds the variable under this name and not the
+ * constant. The other limits that name no variable are then named too: an
+ * operand before the first limit that names a variable is read as the body of
+ * the integral, inside the scope of every variable (`bindBindingSites()`,
+ * `boxed-expression/box.ts`), so the bound `Pi` of a `Limits(Nothing, 0, Pi)`
+ * before `Limits(Pi, 0, 3)` would be that variable.
+ */
+function canonicalIntegralLimits(
+  ce: ComputeEngine,
+  integrand: Expression,
+  clauses: ReadonlyArray<Expression>,
+  scope: Scope | undefined
+): Expression[] {
+  const limits = canonicalLimitsSequence(clauses, { engine: ce });
+  if (scope === undefined) return limits;
+
+  const names = limits.map((l, k) => {
+    if (!isFunction(l, 'Limits')) return undefined;
+    if (sym(l.op1) === 'Nothing' && !isFunction(integrand, 'Function'))
+      return undefined;
+    return limitVariable(integrand, limits, k);
+  });
+  const isConstantName = names.map((name) => {
+    if (name === undefined || scope.bindings.has(name)) return false;
+    const def = ce.lookupDefinition(name);
+    return isValueDef(def) && def.value.isConstant;
+  });
+  if (!isConstantName.includes(true)) return limits;
+
+  const wasNoAutoDeclare = scope.noAutoDeclare;
+  // The free symbols of the bounds belong to the enclosing scope.
+  scope.noAutoDeclare = true;
+  try {
+    // The same array `clauses` is read each time: `flatLimitsSpan()` keeps
+    // its reading of the flat spelling (`x, 0, 1`) for an array, so the
+    // declarations made here do not change how the operands are grouped.
+    // The canonical form of a bound is kept for a node and a scope while an
+    // enclosing expression is made canonical. It is not read here, because
+    // the declaration changes what the bound reads in the same scope.
+    let current = limits;
+    return names.map((name, k) => {
+      const limit = current[k];
+      if (name === undefined || !isFunction(limit)) return limit;
+      if (isConstantName[k])
+        current = ce._inScope(scope, () => {
+          if (!scope.bindings.has(name))
+            ce.declare(name, { type: 'unknown', inferred: true });
+          return withSeparateCanonicalReads(() =>
+            canonicalLimitsSequence(clauses, { engine: ce })
+          );
+        });
+      return sym(limit.op1) === 'Nothing'
+        ? ce._fn('Limits', [
+            ce.symbol(name, { canonical: false }),
+            ...limit.ops.slice(1),
+          ])
+        : limit;
+    });
+  } finally {
+    scope.noAutoDeclare = wasNoAutoDeclare;
+  }
 }
 
 /**
@@ -7921,7 +8201,8 @@ export function seriesDerivativeOfApply(
  * point- or list-valued function is differentiated component by component
  * through the vector form of the stencil (`centeredDiffHigherOrderVector`,
  * one evaluation per sample) and answers a point (`Tuple`) when the
- * literal's result type is a point, a `List` otherwise, a component that
+ * literal's result type is a point or an interpreted sample is one (a
+ * compiled sample does not say), a `List` otherwise, a component that
  * the stencil cannot compute being `NaN` in place — the value the compiled
  * route emits. `undefined` — the expression stays symbolic — when a scalar
  * stencil answers NaN, or when the function does not answer a vector of one
@@ -7944,7 +8225,10 @@ function stencilDerivativeAt(
 ): Expression | undefined {
   const result = functionResult(lit.type.type);
   const shape = derivativeValueShape(result);
-  const fn = numericApplier(ce, lit);
+  let isPoint = isPointElementType(result);
+  const fn = numericApplier(ce, lit, () => {
+    isPoint = true;
+  });
   const vector =
     shape === 'vector' || (shape === undefined && Array.isArray(fn(x)));
   if (!vector) {
@@ -7973,7 +8257,7 @@ function stencilDerivativeAt(
   const boxed = components.map((c) =>
     ce.number(ce._inexactNumericValue(c + 0))
   );
-  return ce.function(isPointElementType(result) ? 'Tuple' : 'List', boxed);
+  return ce.function(isPoint ? 'Tuple' : 'List', boxed);
 }
 
 /**
@@ -8028,11 +8312,13 @@ function holdsUnresolvedD(e: Expression): boolean {
  * A machine-number applier for a univariate function literal: the compiled
  * literal where JIT is available, the interpreted application otherwise. A
  * point- or list-valued function answers an array of its components, a
- * scalar one a number.
+ * scalar one a number. `onPoint` is called when an interpreted value is a
+ * point, which the array of its components does not show.
  */
 function numericApplier(
   ce: ComputeEngine,
-  lit: Expression
+  lit: Expression,
+  onPoint: () => void
 ): (x: number) => number | number[] {
   // The application is NUMERICIZED (`N()`), not merely evaluated: an exact
   // constant inside the value — `sin(1)` in `t ↦ [sin(1), t]` — would
@@ -8040,6 +8326,11 @@ function numericApplier(
   const interpreted = (x: number): number | number[] => {
     const value = ce.function('Apply', [lit, ce.number(x)]).N();
     if (isNumber(value)) return realPart(value);
+    // A point is not a collection.
+    if (isFunction(value, 'Tuple')) {
+      onPoint();
+      return value.ops.map((c) => (isNumber(c) ? realPart(c) : NaN));
+    }
     // `each` is absent on a collection whose elements cannot be enumerated.
     if (value.isCollection && typeof value.each === 'function')
       return [...value.each()].map((c) => (isNumber(c) ? realPart(c) : NaN));
@@ -8761,6 +9052,13 @@ function limitDirection(isNotReal: (x: number) => boolean, x: number): number {
  * converge. Its samples come from the interpreter, because a compiled
  * function answers `NaN` for some functions of a complex argument (`Gamma`).
  *
+ * When the machine samples of a real function give no limit at 0 or at an
+ * infinite point, they are computed again with big decimals
+ * (`accurateLimit()`).
+ *
+ * The samples do not show each jump of a function (`(-1)^⌊x⌋`), so
+ * `limitWithJumps()` checks a limit that they give.
+ *
  * Without `dir`, the limit is from above, or, when `twoSided` is set and the
  * point is finite, the two-sided limit: `NaN` when the limits from above and
  * from below differ (`|x|/x` at 0). A side on which the function has no
@@ -8798,26 +9096,29 @@ function numericLimitValue(
     // ladder interruptible: an unbudgeted compiled Sum/Product with a
     // variable-dependent bound runs an arbitrarily long loop that no
     // deadline check can reach (see LIMIT_PROBE_ITERATION_BUDGET).
-    const compiled = implicitCompile(engine, f, 'nlimit', {
-      iterationBudget: LIMIT_PROBE_ITERATION_BUDGET,
-    });
-    const run = compiled?.run as ((x: number) => number) | undefined;
-    // A compiled `Loop` throws over the budget, where a `Sum` gives `NaN`. Both
-    // read as `NaN` here, the signal the ladder stops at. The host did not set
-    // this budget, so the throw does not reach it. An interpreted sample
-    // (`applicableN1`) keeps its own limit and its own error.
-    const fn =
-      run === undefined
-        ? applicableN1(f)
-        : (x: number): number => {
-            try {
-              return run(x);
-            } catch (e) {
-              if (isIterationLimitCancellation(e)) return NaN;
-              throw e;
-            }
-          };
-    const sampled = (t: number): number => fn(at(t));
+    const sampler = (literal: Expression): ((t: number) => number) => {
+      const compiled = implicitCompile(engine, literal, 'nlimit', {
+        iterationBudget: LIMIT_PROBE_ITERATION_BUDGET,
+      });
+      const run = compiled?.run as ((x: number) => number) | undefined;
+      // A compiled `Loop` throws over the budget, where a `Sum` gives `NaN`.
+      // Both read as `NaN` here, the signal the ladder stops at. The host did
+      // not set this budget, so the throw does not reach it. An interpreted
+      // sample (`applicableN1`) keeps its own limit and its own error.
+      if (run === undefined) {
+        const fn = applicableN1(literal);
+        return (t) => fn(at(t));
+      }
+      return (t) => {
+        try {
+          return run(at(t));
+        } catch (e) {
+          if (isIterationLimitCancellation(e)) return NaN;
+          throw e;
+        }
+      };
+    };
+    const sampled = sampler(f);
     // The interpreter tells a value that is not real (`ln(x)` below 0)
     // from one that overflows: the first is a complex number, and a compiled
     // sample is `NaN` for both.
@@ -8836,31 +9137,62 @@ function numericLimitValue(
         );
       }, target);
     }
+    let value = limit(sampled, target, direction, engine._deadline);
+    if (Number.isNaN(value) && (target === 0 || !Number.isFinite(target)))
+      value = accurateLimit(engine, f, sampled, at, target, direction);
+    if (Number.isFinite(value))
+      value = limitWithJumps(engine, f, sampler, target, direction, value);
     // A numeric limit is a float, even when its value is an integer
-    return engine.number(
-      engine._inexactNumericValue(
-        limit(sampled, target, direction, engine._deadline) + 0
-      )
-    );
+    return engine.number(engine._inexactNumericValue(value + 0));
   }
 
   // Each sample is evaluated once and read twice (real part, imaginary part).
-  const apply = applicable(f);
-  const samples = new Map<number, [re: number, im: number]>();
-  const sample = (t: number): [re: number, im: number] => {
-    let v = samples.get(t);
-    if (v === undefined) {
-      const y = apply([engine.number(at(t))])?.N();
-      v = y === undefined || !isNumber(y) ? [NaN, NaN] : [y.re, y.im];
-      samples.set(t, v);
-    }
-    return v;
+  const complexSampler = (literal: Expression) => {
+    const apply = applicable(literal);
+    const samples = new Map<number, [re: number, im: number]>();
+    return (t: number): [re: number, im: number] => {
+      let v = samples.get(t);
+      if (v === undefined) {
+        const y = apply([engine.number(at(t))])?.N();
+        v = y === undefined || !isNumber(y) ? [NaN, NaN] : [y.re, y.im];
+        samples.set(t, v);
+      }
+      return v;
+    };
   };
+  const partSampler = (part: 0 | 1) => (literal: Expression) => {
+    const sample = complexSampler(literal);
+    return (t: number): number => sample(t)[part];
+  };
+  const realSampler = (literal: Expression) => {
+    const sample = complexSampler(literal);
+    return (t: number): number => {
+      const [re, im] = sample(t);
+      return im === 0 ? re : NaN;
+    };
+  };
+  const sample = complexSampler(f);
   const direction = dir ? dir.re : bothSides ? 0 : 1;
-  const re = limit((t) => sample(t)[0], target, direction, engine._deadline);
-  const im = Number.isNaN(re)
-    ? NaN
-    : limit((t) => sample(t)[1], target, direction, engine._deadline);
+  const limitOfPart = (part: 0 | 1): number => {
+    const value = limit(
+      (t) => sample(t)[part],
+      target,
+      direction,
+      engine._deadline
+    );
+    if (!Number.isFinite(value)) return value;
+    return limitWithJumps(
+      engine,
+      f,
+      realSampler,
+      target,
+      direction,
+      value,
+      partSampler(part)
+    );
+  };
+  const re = limitOfPart(0);
+  const im = Number.isNaN(re) ? NaN : limitOfPart(1);
   if (Number.isNaN(re) || Number.isNaN(im)) return engine.NaN;
   // A numeric limit is a float, even when both parts are integers.
   return engine.number(
@@ -10055,22 +10387,31 @@ volumes
         // name of an operator with no literal (`Sin`) is wrapped in a
         // one-parameter literal, as for `NIntegrate`. A symbol that holds a
         // value (`y := 5`) is not: it is the body of a constant function.
-        // An operator that is not pure (`Random`, `Print`) stays
-        // unevaluated: the stencil would run its effect at every sample. So
-        // does an operator that takes no number (`Length`): its compiled
+        // An operator of the library or of the host that is not pure
+        // (`Random`, `Print`) stays unevaluated: the stencil would run its
+        // effect at every sample. A function of the program is applied, with
+        // or without an effect, as its literal and `t ↦ f(t)` are. A function
+        // of several clauses has no single literal, and its effects are those
+        // of all its clauses, also of one that takes no number. An operator
+        // that takes no number (`Length`) stays unevaluated too: its compiled
         // call throws for a number argument.
         const body = numericalCallback(engine, input, 'ND');
         if (!body) return undefined;
         const lit = resolveDerivativeFunctionLiteral(body);
         if (lit !== undefined)
           return stencilDerivativeAt(engine, lit, xValue, 1);
-        if (
-          !isSymbol(body) ||
-          !isOperatorDef(engine.lookupDefinition(body.symbol))
-        )
+        const def = isSymbol(body)
+          ? engine.lookupDefinition(body.symbol)
+          : undefined;
+        if (!isOperatorDef(def))
           return stencilDerivativeAt(engine, body, xValue, 1);
         const wrapped = functionLiteralOfName(engine, body);
-        if (!isFunction(wrapped, 'Function') || wrapped.op1.isPure !== true)
+        if (!isFunction(wrapped, 'Function')) return undefined;
+        const { _isLambda, _isMultiClause } = def.operator as {
+          _isLambda?: boolean;
+          _isMultiClause?: boolean;
+        };
+        if (!_isLambda && !_isMultiClause && wrapped.op1.isPure !== true)
           return undefined;
         try {
           return stencilDerivativeAt(engine, wrapped, xValue, 1);
@@ -10676,7 +11017,7 @@ volumes
           engine._typeResolver
         );
       },
-      canonical: (ops, { engine: ce }) => {
+      canonical: (ops, { engine: ce, scope }) => {
         if (!ops[0]) return null;
 
         // A `Return` in an operand has no function to end (ROADMAP CE-96).
@@ -10686,7 +11027,7 @@ volumes
         const returnError = canonicalWithEscapingReturn(ce, 'Integrate', ops);
         if (returnError) return returnError;
 
-        const limits = canonicalLimitsSequence(ops.slice(1), { engine: ce });
+        const limits = canonicalIntegralLimits(ce, ops[0], ops.slice(1), scope);
 
         // Bind only the integration variable(s) from the limits, not every
         // free symbol of the integrand: a free coefficient (e.g. `a` in
@@ -13334,21 +13675,30 @@ volumes
             namesToKeep.filter((name) => name !== variable),
             'formula'
           );
+          // A limit for generic values of the parameters is not the limit at
+          // a hidden value: `x/(a·x² + 1)` is `x` when `a` is 0.
+          const generic = !shieldsValue(
+            engine,
+            namesToKeep.filter((name) => name !== variable),
+            'formula'
+          );
           const limitAt = (x: Expression): Expression | undefined => {
             if (values === undefined)
-              return limitOf(operand, x, numericApproximation);
-            const closedForm = limitOf(operand, x, false);
+              return limitOf(operand, x, numericApproximation, generic);
+            const closedForm = limitOf(operand, x, false, false);
             if (closedForm !== undefined) return closedForm;
             return limitOf(
               operand.subs(Object.fromEntries(values)),
               x,
-              numericApproximation
+              numericApproximation,
+              true
             );
           };
           const limitOf = (
             operand: Expression,
             x: Expression,
-            numericRoute: boolean | undefined
+            numericRoute: boolean | undefined,
+            genericParameters: boolean
           ): Expression | undefined =>
             withValueShield(
               engine,
@@ -13431,7 +13781,8 @@ volumes
                       varName,
                       x,
                       direction,
-                      engine
+                      engine,
+                      genericParameters
                     );
                     if (symbolic !== undefined)
                       return numericApproximation ? symbolic.N() : symbolic;

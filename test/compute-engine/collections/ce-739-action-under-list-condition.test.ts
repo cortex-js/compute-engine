@@ -11,6 +11,8 @@
  */
 import { ComputeEngine } from '../../../src/compute-engine';
 import { compile } from '../../../src/compute-engine/compilation/compile-expression';
+import { checkEpsil } from '../../../src/epsil/check-epsil';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 type Json = unknown;
 
@@ -123,5 +125,142 @@ describe('A LIST CONDITION OF A BRANCH WITH AN ACTION (CE-739)', () => {
     const expr = ce.box(['If', ['Less', 'L', 0], ['Return', 5], 0]);
     expect(expr.isValid).toBe(true);
     expect(expr.evaluate().toString()).toBe('[10,10]');
+  });
+});
+
+/** The value of an Epsil program, and the codes of its diagnostics. */
+function run(source: string): { value: string; codes: string[] } {
+  const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+  return {
+    value: value.toString(),
+    codes: diagnostics.map((d) => String(d.message[0])),
+  };
+}
+
+/** The witness of CE-3912, with `body` as the first case of the `match`. */
+const variantCase = (body: string): string => `
+type res = good(data: list<integer>) | bad
+function f(r: res, c: list<integer>) -> boolean {
+  let ok = true
+  match r {
+    ${body}
+    _ => do { ok = false }
+  }
+  ok
+}
+f(good([1, 2]), [1, 2])`;
+
+// `==` and `!=` compare two lists as whole values, so the condition is one
+// boolean when a parameter with no type (a name that a pattern binds is one)
+// receives a list.
+describe('A LIST COMPARED WITH A PARAMETER OF UNKNOWN TYPE (CE-3912)', () => {
+  test('the witness: an if with no else in the body of a variant case', () => {
+    const source = `type res = good(data: list<integer>) | bad
+function f(r: res, c: list<integer>) -> boolean {
+  let ok = true
+  match r {
+    good(data) => if data == c { ok = false }
+    _ => do { ok = false }
+  }
+  ok
+}
+f(good([1, 2]), [1, 2])`;
+    expect(run(source)).toEqual({ value: 'False', codes: [] });
+    expect(checkEpsil(new ComputeEngine(), source).diagnostics).toEqual([]);
+  });
+
+  // prettier-ignore
+  test.each([
+    ['good(data) => if data != c { ok = false }', 'True'],
+    ['good(data) => if not (data == c) { ok = false }', 'True'],
+    ['good(data) => if data == c && ok { ok = false }', 'False'],
+    ['good(data) => if data == c && not ok { ok = false }', 'True'],
+    ['good(data) => if not (data == c && not ok) { ok = false }', 'False'],
+    ['good(data) => if data == [1, 2] { ok = false } else { ok = true }', 'False'],
+  ])('%s', (body, value) => {
+    expect(run(variantCase(body))).toEqual({ value, codes: [] });
+  });
+
+  // prettier-ignore
+  test.each([
+    ['an action', 'function f(v, c: list<integer>) { let k = 0; if v == c { k = 1 }; k }\nf([1, 2], [1, 2])', '1'],
+    ['a list of lists', 'function f(v) { let k = 0; if v == [[1, 2], [3, 4]] { k = 1 }; k }\nf([[1, 2], [3, 4]])', '1'],
+    ['an else if', 'function f(v) { let k = 0; if v == [1, 2] { k = 1 } else if v == [3] { k = 2 }; k }\nf([3])', '2'],
+    ['a while', 'function f(v) { let i = 0; while v == [1, 2] && i < 3 { i = i + 1 }; i }\nf([1, 2])', '3'],
+    ['branches that are strings', 'function f(v) { if v == [1, 2] { "yes" } else { "no" } }\nf([1, 2])', '"yes"'],
+    ['branches of two lengths', 'function f(v) { if v == [1, 2] { [7] } else { [3, 4, 5] } }\nf([1, 2])', '[7]'],
+    ['a number selects at each position', 'function f(v) { if v == [1, 2] { 5 } else { 6 } }\nf(2)', '[6,5]'],
+  ])('a function parameter: %s', (_, source, value) => {
+    expect(run(source)).toEqual({ value, codes: [] });
+  });
+
+  test('an argument that makes the condition a list is an error at evaluation', () => {
+    const { value, codes } = run(
+      'function f(v) { let k = 0; if v == [1, 2] { k = 1 }; k }\nf(1)'
+    );
+    expect(codes).toEqual([]);
+    expect(value).toMatch(INCOMPATIBLE);
+  });
+
+  // The operands after a deciding comparison are not evaluated: no effect,
+  // and no error.
+  // prettier-ignore
+  test.each([
+    ['v == [1, 2] && bump()', '[3]', '0'],
+    ['v != [1, 2] || bump()', '[3]', '0'],
+    ['1 > 2 && v == [1, 2] && bump()', '[3]', '0'],
+    ['v == [1, 2] && bump()', '[1, 2]', '1'],
+  ])('the condition %s at v = %s', (cond, arg, count) => {
+    const { value, codes } = run(`let n = 0
+function bump() scope { n = n + 1; true }
+function f(v) scope { let k = 0; if ${cond} { k = 1 }; k }
+f(${arg})
+n`);
+    expect(codes).toEqual([]);
+    expect(value).toBe(count);
+  });
+
+  test('an operand after a deciding comparison gives no error', () => {
+    expect(
+      run(
+        'function f(v, w) { let k = 0; if v == [1, 2] && sqrt(w) > 1 { k = 1 }; k }\nf([3], "s")'
+      ).value
+    ).toBe('0');
+  });
+
+  test.each(['v', 'v: any'])(
+    'a number and a point as branches are an error when the condition is a list (%s)',
+    (parameter) => {
+      expect(
+        run(
+          `function f(${parameter}) { if v == [1, 2] { (3, 4) } else { 0 } }\nf(1)`
+        ).value
+      ).toMatch(/incompatible-type/);
+    }
+  );
+
+  test('a condition that is a list for every argument is a static error', () => {
+    const { codes } = run(
+      'function f(v, c: list<integer>) { let k = 0; if v == c && c < 3 { k = 1 }; k }\nf([1, 2], [1, 2])'
+    );
+    expect(codes).toEqual(['static-type-error']);
+  });
+
+  // An operand with a list type and a scalar value does not hide the operand
+  // that decides the connective.
+  // prettier-ignore
+  test.each([
+    [['Not', ['And', ['Equal', 'v', ['List', 1, 2]], 'False']], '1'],
+    [['Or', ['Equal', 'v', ['List', 5, 6]], 'True'], '1'],
+    [['Not', ['Or', ['Equal', 'v', ['List', 1, 2]], 'False']], '2'],
+  ])('the condition %j', (cond, expected) => {
+    const ce = new ComputeEngine();
+    const f = ['Function', ['If', cond, 1, 2], 'v'];
+    expect(
+      ce
+        .box(['Apply', f, ['List', 1, 2]] as any)
+        .evaluate()
+        .toString()
+    ).toBe(expected);
   });
 });

@@ -43,6 +43,7 @@ import {
   inferredParameterSlot,
   joinEarlyReturnTypes,
   liftedSlotsResult,
+  noteEffectContract,
   signatureEffects,
   stripArrowEffects,
   refineDeclaredPlaceholders,
@@ -482,10 +483,13 @@ const DEFERRED_LIBRARY_ENTRIES = new WeakMap<object, OperatorDefinition>();
 /** Record that `binding` builds its definition from `entry` at the first
  * read of its `operator` accessor. */
 export function noteDeferredLibraryEntry(
+  ce: ComputeEngine,
   binding: object,
   entry: OperatorDefinition
 ): void {
   DEFERRED_LIBRARY_ENTRIES.set(binding, entry);
+  if (entry.evaluate !== undefined && typeof entry.evaluate !== 'function')
+    noteEffectContract(ce);
 }
 
 /** The table entry of `binding` while its `operator` is still the accessor
@@ -630,7 +634,22 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
    * declaration over a drawing body stays the documented escape hatch. A
    * return-type-only `Typed(body, T)` ascription likewise carries no effect
    * contract. */
-  effectsDeclared = false;
+  declare effectsDeclared: boolean;
+  #effectsDeclared = false;
+
+  // Keep the flag on a spread definition, including an explicit false.
+  private static readonly _EFFECTS_DECLARED: PropertyDescriptor = {
+    enumerable: true,
+    configurable: true,
+    get(this: _BoxedOperatorDefinition): boolean {
+      return this.#effectsDeclared;
+    },
+    set(this: _BoxedOperatorDefinition, declared: boolean) {
+      this.#effectsDeclared = declared;
+      if (declared && this._lambdaLiteral !== undefined)
+        noteEffectContract(this.engine);
+    },
+  };
 
   /** True when the definition STATED its purity: `pure: true` or
    * `pure: false`, `drawsRandom: true`, the `effects` field, or an effect
@@ -1759,6 +1778,11 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     options?: { installTimeProbes?: boolean }
   ) {
     noteDefinitionCreated(ce, this);
+    Object.defineProperty(
+      this,
+      'effectsDeclared',
+      _BoxedOperatorDefinition._EFFECTS_DECLARED
+    );
     Object.defineProperty(
       this,
       'signature',
@@ -3086,6 +3110,7 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
 
         this._isLambda = true;
         this._lambdaLiteral = boxedFn;
+        if (this.effectsDeclared) noteEffectContract(this.engine);
         // The types of the bindings that a call of the literal reads for its
         // captured symbols, for the check of a call after one of them
         // changed (`capturedTypesWidened()`).

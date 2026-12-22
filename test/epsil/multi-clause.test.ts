@@ -546,7 +546,7 @@ f("a")`).check
 function od(n: number) { if n == 0 { false } else { ev(n - 1) } }
 function ev(n: number) { if n == 0 { true } else { od(n: n - 1) } }
 [ev(4), od(4), ev("a")]`)
-    ).toEqual(clean('["True","False","s"]'));
+    ).toEqual(clean('[True,False,"s"]'));
   });
 
   test('a later clause can call the caller by argument name', () => {

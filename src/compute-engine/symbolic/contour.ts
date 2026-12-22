@@ -1,3 +1,4 @@
+import { Complex } from 'complex.js';
 import type { Expression, IComputeEngine } from '../global-types.js';
 import type {
   ContourInput,
@@ -20,6 +21,7 @@ import {
   refineExactConstants,
 } from '../boxed-expression/compare.js';
 import { expandAll } from '../boxed-expression/expand.js';
+import { asExactSmallInteger } from '../boxed-expression/numerics.js';
 
 type Point = { x: Expression; y: Expression };
 type Location = ContourPole['location'];
@@ -201,6 +203,187 @@ export function exactZeroVerdict(c: Expression): boolean | undefined {
       : exactlyEqual(expanded, ce.Zero);
   }
   return zero;
+}
+
+/** The largest number of terms that `genericZeroVerdict()` expands. */
+const MAX_ZERO_TEST_TERMS = 256;
+
+/** An upper bound of the number of terms of the expansion of `e`. The count
+ * of a power stops above `MAX_POWER_TERMS`. */
+export function expandedTermCount(e: Expression): number {
+  if (!isFunction(e)) return 1;
+  if (e.operator === 'Add')
+    return e.ops.reduce((acc, t) => acc + expandedTermCount(t), 0);
+  if (['Multiply', 'Divide', 'Negate'].includes(e.operator))
+    return e.ops.reduce((acc, t) => acc * expandedTermCount(t), 1);
+  if (e.operator !== 'Power') return 1;
+  // `(t₁ + … + tₙ)^k` has `C(n + k − 1, n − 1)` terms.
+  const n = expandedTermCount(e.op1);
+  const k = asExactSmallInteger(e.op2);
+  if (n === 1 || k === null) return 1;
+  let count = 1;
+  for (let i = 1; i < n && count <= MAX_POWER_TERMS; i++)
+    count = (count * (Math.abs(k) + i)) / i;
+  return count;
+}
+
+const MAX_POWER_TERMS = 1024;
+
+/** Whether `expandAll()` has little to expand in `e`, also in the arguments of
+ * the functions that `expandedTermCount()` counts as one term. */
+function isSmallToExpand(e: Expression): boolean {
+  if (!isFunction(e)) return true;
+  return (
+    expandedTermCount(e) <= MAX_ZERO_TEST_TERMS && e.ops.every(isSmallToExpand)
+  );
+}
+
+/** A value, and `size`: its rounding error is a small multiple of `ε·size`. A
+ * sum that cancels has a `size` much larger than its value. */
+type Sample = { value: Complex; size: number };
+
+/** The value of `e` when each unknown has its number in `at`, or `undefined`
+ * when it is not a finite number. A root of a negative number is complex. */
+function sampleAt(
+  e: Expression,
+  at: Readonly<Record<string, number>>
+): Sample | undefined {
+  // A zero imaginary part is `+0`: the root of `−c − 0i` is on the other side
+  // of the cut.
+  const result = (v: Complex, size: number): Sample | undefined =>
+    v.isFinite() && Number.isFinite(size)
+      ? { value: v.im === 0 ? new Complex(v.re, 0) : v, size }
+      : undefined;
+  if (isNumber(e)) {
+    const value = new Complex(e.re, e.im);
+    return result(value, value.abs());
+  }
+  if (isSymbol(e) && at[e.symbol] !== undefined)
+    return result(new Complex(at[e.symbol]), Math.abs(at[e.symbol]));
+  if (isFunction(e)) {
+    const op = e.operator;
+    if (op === 'Sqrt' || op === 'Power') {
+      const base = sampleAt(e.op1, at);
+      const k =
+        op === 'Sqrt'
+          ? { value: new Complex(0.5), size: 0 }
+          : sampleAt(e.op2, at);
+      if (base === undefined || k === undefined) return undefined;
+      if (isNearZero(base))
+        return k.value.im === 0 && k.value.re > 0
+          ? { value: new Complex(0), size: 1 }
+          : undefined;
+      const value = base.value.pow(k.value);
+      const relative =
+        (k.value.abs() * base.size) / base.value.abs() +
+        k.size * base.value.log().abs();
+      return result(value, value.abs() * Math.max(1, relative));
+    }
+    if (['Add', 'Multiply', 'Negate', 'Divide', 'Exp', 'Sin'].includes(op)) {
+      const parts: Sample[] = [];
+      for (const arg of e.ops) {
+        const s = sampleAt(arg, at);
+        if (s === undefined) return undefined;
+        parts.push(s);
+      }
+      const [a, b] = parts;
+      if (op === 'Negate') return result(a.value.neg(), a.size);
+      if (op === 'Exp') {
+        const value = a.value.exp();
+        return result(value, value.abs() * Math.max(1, a.size));
+      }
+      if (op === 'Sin') {
+        const value = a.value.sin();
+        return result(
+          value,
+          Math.max(value.abs(), a.size * a.value.cos().abs())
+        );
+      }
+      if (op === 'Divide') {
+        if (isNearZero(b)) return undefined;
+        const d = b.value.abs();
+        return result(
+          a.value.div(b.value),
+          (a.size + (a.value.abs() * b.size) / d) / d
+        );
+      }
+      let { value, size } = a;
+      for (const t of parts.slice(1)) {
+        if (op === 'Add') {
+          value = value.add(t.value);
+          size += t.size;
+        } else {
+          size = size * t.value.abs() + t.size * value.abs();
+          value = value.mul(t.value);
+        }
+      }
+      return result(value, size);
+    }
+  }
+  const v = e.subs(at).N();
+  if (!isNumber(v)) return undefined;
+  const value = new Complex(v.re, v.im);
+  return result(value, Math.max(1, value.abs()));
+}
+
+function isNearZero(s: Sample): boolean {
+  return s.value.abs() <= 1e-13 * s.size;
+}
+
+/** The sample `v > 0` moved to a value that the symbol `s` can have: an
+ * integer stays one (`sin(π·k)` is 0 for each integer `k`), and `√(a²) + a` is
+ * 0 for each negative `a`. */
+function sampleInDomain(s: Expression, v: number): number {
+  const isInteger = s.type.matches('integer');
+  if (isInteger) v = Math.ceil(2 * v);
+  const t = s.type.type;
+  if (typeof t === 'object' && t.kind === 'numeric') {
+    const lower = Number(t.lower ?? -Infinity);
+    const upper = Number(t.upper ?? Infinity);
+    if (Number.isFinite(lower) && Number.isFinite(upper)) {
+      const inside = lower + (upper - lower) * (v / (v + 1));
+      return isInteger ? Math.round(inside) : inside;
+    }
+    if (Number.isFinite(lower)) return lower + v;
+    if (Number.isFinite(upper)) return upper - v;
+  }
+  return s.isNonPositive === true ? -v : v;
+}
+
+/**
+ * Whether the function expression `c`, which holds an unknown, is 0 for all
+ * values of its unknowns: `true` when its expansion is 0, `false` when it is
+ * not 0 at a sample, and `undefined` when its samples are 0 and no expansion
+ * proves it (`cos²(k) + sin²(k) − 1`). `evaluate()` does not expand
+ * `(2 + c)·(2 − c) − 4 + c²`.
+ *
+ * `false` is the answer for generic values of the unknowns: `⌊a⌋` and
+ * `√(a²) + a` are 0 on an interval. It is also the answer when `c` has no
+ * value at the samples and does not expand to 0. The samples come first,
+ * because most values are not 0 and an expansion is slower. `c` must call only
+ * pure operators of the library.
+ */
+export function genericZeroVerdict(c: Expression): boolean | undefined {
+  const names = c.unknowns;
+  let sampled = false;
+  for (const start of [1, 2]) {
+    const at: Record<string, number> = {};
+    names.forEach((name, i) => {
+      at[name] = sampleInDomain(
+        c.engine.symbol(name),
+        start * Math.SQRT2 + Math.LOG2E * (i + 0.37)
+      );
+    });
+    const s = sampleAt(c, at);
+    if (s === undefined) continue;
+    if (!isNearZero(s)) return false;
+    sampled = true;
+  }
+  if (isSmallToExpand(c)) {
+    const v = expandAll(c).evaluate();
+    if (isNumber(v)) return v.isSame(0);
+  }
+  return sampled ? undefined : false;
 }
 
 /**

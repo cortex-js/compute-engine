@@ -55,7 +55,10 @@ describe('CONDITIONAL VALUES — restriction threading (T1–T5)', () => {
     // A point masks to the point of `NaN` coordinates (user decision
     // 2026-11-03).
     expect(
-      ce.box(['If', ['Less', 3, 0], ['Tuple', 1, 2]]).evaluate().toString()
+      ce
+        .box(['If', ['Less', 3, 0], ['Tuple', 1, 2]])
+        .evaluate()
+        .toString()
     ).toBe('(NaN, NaN)');
   });
 
@@ -104,7 +107,7 @@ describe('CONDITIONAL VALUES — Which distribution (T6/T7)', () => {
     // the `Which` has no default clause, so `Missing + 2` (`Missing`) is the
     // last branch.
     expect(ce.box(['Add', whichX, 2]).evaluate().toString()).toBe(
-      'Which(0 < x, 3, x < 0, 1, "True", "Missing")'
+      'Which(0 < x, 3, x < 0, 1, True, "Missing")'
     );
   });
 
@@ -127,7 +130,7 @@ describe('CONDITIONAL VALUES — Which distribution (T6/T7)', () => {
         );
     }
     expect(ce.box(['Add', 3, noDefault]).evaluate().toString()).toBe(
-      'Which(1 < x, 3, "True", "Missing")'
+      'Which(1 < x, 3, True, "Missing")'
     );
     expect(
       ce
@@ -135,7 +138,7 @@ describe('CONDITIONAL VALUES — Which distribution (T6/T7)', () => {
         .evaluate()
         .toString()
     ).toBe(
-      '[Which(1 < x, 1, "True", "Missing"),Which(1 < x, 2, "True", "Missing")]'
+      '[Which(1 < x, 1, True, "Missing"),Which(1 < x, 2, True, "Missing")]'
     );
     // A default clause: no extra branch.
     expect(
@@ -143,7 +146,7 @@ describe('CONDITIONAL VALUES — Which distribution (T6/T7)', () => {
         .box(['Add', 3, ['Which', ['Greater', 'x', 1], 0, 'True', 1]])
         .evaluate()
         .toString()
-    ).toBe('Which(1 < x, 3, "True", 4)');
+    ).toBe('Which(1 < x, 3, True, 4)');
   });
 
   it('a True conjunct, a repeated conjunct and a repeated branch are dropped', () => {
@@ -153,7 +156,7 @@ describe('CONDITIONAL VALUES — Which distribution (T6/T7)', () => {
         .box(['Sum', ['Multiply', 'k', pw], ['Limits', 'k', 1, 3]])
         .evaluate()
         .toString()
-    ).toBe('Which(1 < x, 0, "True", 6)');
+    ).toBe('Which(1 < x, 0, True, 6)');
   });
 
   it('T7: threads a small two-Which cross-product (lexicographic)', () => {
@@ -254,7 +257,7 @@ describe('CONDITIONAL VALUES — a selection of lists is a list of selections', 
     const body = (l: unknown) => ['Add', l, pw];
     const value = ce.box(body(['List', 1, 2]) as never).evaluate();
     expect(value.toString()).toBe(
-      '[Which(1 < x, 1, "True", 2),Which(1 < x, 2, "True", 3)]'
+      '[Which(1 < x, 1, True, 2),Which(1 < x, 2, True, 3)]'
     );
     expectListOfPieces(value, body, [1, 2]);
   });
@@ -305,7 +308,7 @@ describe('CONDITIONAL VALUES — a selection of lists is a list of selections', 
         ])
         .evaluate()
         .toString()
-    ).toBe('[Which(1 < x, 1, "True", 3),Which(1 < x, 2, "True", 4)]');
+    ).toBe('[Which(1 < x, 1, True, 3),Which(1 < x, 2, True, 4)]');
     expect(
       ce
         .box(['If', ['Greater', 'x', 1], ['List', 1, 2], ['List', 3, 4]])
@@ -325,7 +328,7 @@ describe('CONDITIONAL VALUES — a selection of lists is a list of selections', 
         .evaluate()
         .toString()
     ).toBe(
-      '[[Which(1 < x, 1, "True", 5),Which(1 < x, 2, "True", 6)],[Which(1 < x, 3, "True", 7),Which(1 < x, 4, "True", 8)]]'
+      '[[Which(1 < x, 1, True, 5),Which(1 < x, 2, True, 6)],[Which(1 < x, 3, True, 7),Which(1 < x, 4, True, 8)]]'
     );
   });
 
@@ -348,7 +351,7 @@ describe('CONDITIONAL VALUES — a selection of lists is a list of selections', 
     ).toBe('Which');
     // A piecewise of scalars is unchanged.
     expect(ce.box(['Add', pw, 2]).evaluate().toString()).toBe(
-      'Which(1 < x, 2, "True", 3)'
+      'Which(1 < x, 2, True, 3)'
     );
   });
 
@@ -364,7 +367,7 @@ describe('CONDITIONAL VALUES — a selection of lists is a list of selections', 
         .box(['Which', 'C', ['List', 1, 2], 'True', ['List', 5, 6]])
         .evaluate()
         .toString()
-    ).toBe('[Which(C, 1, "True", 5),Which(C, 2, "True", 6)]');
+    ).toBe('[Which(C, 1, True, 5),Which(C, 2, True, 6)]');
     // A later guard is a mask: with `C = False` the value is `[3, 6]`.
     const later = ce.box([
       'Which',
@@ -628,7 +631,11 @@ describe('CONDITIONAL VALUES — Solve emission (Phase 2)', () => {
     engine.declare('x', 'real');
     engine.assume(engine.parse('a = 1'));
     engine.assume(engine.parse('b = 5'));
-    const eq = ['Equal', ['Add', ['Multiply', ['Evaluate', 'a'], ['Sin', 'x']], ['Evaluate', 'b']], 0];
+    const eq = [
+      'Equal',
+      ['Add', ['Multiply', ['Evaluate', 'a'], ['Sin', 'x']], ['Evaluate', 'b']],
+      0,
+    ];
     expect(solveStrings(engine, eq, 'x')).toEqual([]);
   });
 
@@ -639,7 +646,11 @@ describe('CONDITIONAL VALUES — Solve emission (Phase 2)', () => {
     const engine = new ComputeEngine();
     engine.assume(engine.parse('a = 2'));
     engine.assume(engine.parse('b = 1'));
-    const eq = ['Equal', ['Add', ['Multiply', ['Evaluate', 'a'], ['Sin', 'x']], ['Evaluate', 'b']], 0];
+    const eq = [
+      'Equal',
+      ['Add', ['Multiply', ['Evaluate', 'a'], ['Sin', 'x']], ['Evaluate', 'b']],
+      0,
+    ];
     const roots = solveStrings(engine, eq, 'x');
     expect(roots?.every((r) => !r.includes('If('))).toBe(true);
     expect(roots).toEqual([

@@ -202,10 +202,10 @@ export function unitToString(
   return serialize(expr);
 }
 
-/** The words for the constants that the textual form quotes as if they were
- * strings (`"True"`), as Epsil spells them: the `symbols` option of
- * `toAsciiMath` for the text of `Print` and of the CLI's values. A null
- * prototype, so that a symbol named `constructor` is not found. */
+/** The words for the constants that the textual form writes with their
+ * MathJSON names (`True`, `"Nothing"`), as Epsil spells them: the `symbols`
+ * option of `toAsciiMath` for the text of `Print` and of the CLI's values. A
+ * null prototype, so that a symbol named `constructor` is not found. */
 export const LITERAL_CONSTANT_WORDS: Readonly<Record<string, string>> = {
   __proto__: null as never,
   True: 'true',
@@ -290,6 +290,10 @@ const SYMBOLS: Record<string, string> = {
   ExponentialE: 'e',
   ImaginaryUnit: 'i',
   ContinuationPlaceholder: '...',
+  // The booleans are written without the quotes of a multi-letter symbol,
+  // which would make them read as the strings `"True"` and `"False"`.
+  True: 'True',
+  False: 'False',
 
   // Greek letters are valid symbols (i.e. don't need to be quoted)
   alpha: 'alpha',

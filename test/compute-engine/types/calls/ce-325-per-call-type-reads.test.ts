@@ -25,9 +25,7 @@ import { isDictionary } from '../../../../src/compute-engine/boxed-expression/ut
 
 function run(source: string): string {
   const result = executeEpsil(new ComputeEngine(), source);
-  expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual(
-    []
-  );
+  expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
   return result.value!.toString();
 }
 
@@ -87,30 +85,36 @@ describe('CE-325: a dictionary node is a dictionary without its type', () => {
 
 describe('CE-325: a comparison in a function body', () => {
   test('an operand that becomes a list broadcasts', () => {
-    expect(run('f(n) = 1..n > 1\nf(3)')).toBe('["False","True","True"]');
+    expect(run('f(n) = 1..n > 1\nf(3)')).toBe('[False,True,True]');
   });
   test('two lists compare whole', () => {
-    expect(run('f(n) = 1..n == [1, 2, 3]\nf(3)')).toBe('"True"');
-    expect(run('f(n) = [n, n] == [n, n]\nf(3)')).toBe('"True"');
+    expect(run('f(n) = 1..n == [1, 2, 3]\nf(3)')).toBe('True');
+    expect(run('f(n) = [n, n] == [n, n]\nf(3)')).toBe('True');
   });
   test('a chain over a list broadcasts', () => {
-    expect(run('f(n) = 0 < 1..n < 3\nf(3)')).toBe('["True","True","False"]');
+    expect(run('f(n) = 0 < 1..n < 3\nf(3)')).toBe('[True,True,False]');
   });
   test('a chain of scalars', () => {
     expect(run('f(n) = 0 < n < 3\nlistFrom(filter(-2..5, f))')).toBe('[1,2]');
   });
   test('a string compares whole', () => {
-    expect(run('f(s) = s < "m"\n(f("a"), f("z"))')).toBe('("True", "False")');
-    expect(run('w(c) = c == " "\n(w(" "), w("a"))')).toBe('("True", "False")');
+    expect(run('f(s) = s < "m"\n(f("a"), f("z"))')).toBe('(True, False)');
+    expect(run('w(c) = c == " "\n(w(" "), w("a"))')).toBe('(True, False)');
   });
   test('under N(), a list operand of a pair', () => {
     const ce = new ComputeEngine();
-    expect(ce.box(['Less', ['List', 1, 2], 1.5]).N().toString()).toBe(
-      '["True","False"]'
-    );
-    expect(ce.box(['Less', 0, ['List', 1, 5], 3]).N().toString()).toBe(
-      '["True","False"]'
-    );
+    expect(
+      ce
+        .box(['Less', ['List', 1, 2], 1.5])
+        .N()
+        .toString()
+    ).toBe('[True,False]');
+    expect(
+      ce
+        .box(['Less', 0, ['List', 1, 5], 3])
+        .N()
+        .toString()
+    ).toBe('[True,False]');
   });
 });
 
@@ -121,9 +125,7 @@ describe('CE-325: a conjunction and a tuple in a function body', () => {
     );
   });
   test('a conjunction over a list is element-wise', () => {
-    expect(run('f(n) = 1..n > 1 && true\nf(3)')).toBe(
-      '["False","True","True"]'
-    );
+    expect(run('f(n) = 1..n > 1 && true\nf(3)')).toBe('[False,True,True]');
   });
   test('a function of a tuple is an incompatible-type error', () => {
     // No function maps over a tuple.

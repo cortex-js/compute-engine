@@ -438,7 +438,14 @@ arm is (the rule `admitsResidueClassOperand()` in
 `list<measurement>` at `list<real>` passes through the element rule (and
 then dispatches, 4.4). A number beside the kind value is admitted on overlap,
 as a plain number is: `enclosure | nan` at the `complex` of `Sin` is admitted
-as `real | nan` is, and `Sin(x)` is then typed `enclosure | nan`. The first
+as `real | nan` is, and `Sin(x)` is then typed `enclosure | nan`. The
+numbers beside the kind value must be only `NaN` and infinities, or one of
+their types must share a value with the parameter: `enclosure | imaginary` and
+`enclosure | imaginary | nan` are refused at the `real` of `Haversine`, as
+`imaginary` and `imaginary | nan` are. This refusal is for a scalar operand of a
+call. The elements of a list, and the operand of a call that is only typed
+(`Floor(x)` in `Map(x ↦ Floor(x), L)`), are not refused by their numbers, so
+that the type of the result keeps the kind type. The first
 pass of overload resolution does not use this rule. An operand admitted this
 way, and not through group 1 or 2, is what makes an operator an `apply` site
 (4.3).

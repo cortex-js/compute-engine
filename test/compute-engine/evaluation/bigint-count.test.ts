@@ -170,11 +170,14 @@ describe('CONSUMERS THAT WALK OR INDEX BEHAVE AS BEFORE', () => {
   test.each([
     ['Max', ['Max', bigRing]],
     ['Min', ['Min', bigRing]],
-  ])('%s is an incompatible-type error: a class has no order', (_name, json) => {
-    const result = evaluate(json);
-    expect(result.operator).toBe('Error');
-    expect(JSON.stringify(result.json)).toContain('incompatible-type');
-  });
+  ])(
+    '%s is an incompatible-type error: a class has no order',
+    (_name, json) => {
+      const result = evaluate(json);
+      expect(result.operator).toBe('Error');
+      expect(JSON.stringify(result.json)).toContain('incompatible-type');
+    }
+  );
 
   // The data parameter of `Mean` and `Median` is a collection of numbers
   // (ROADMAP CE-13), and a ring holds residue classes, so the signature
@@ -183,11 +186,14 @@ describe('CONSUMERS THAT WALK OR INDEX BEHAVE AS BEFORE', () => {
   test.each([
     ['Mean', ['Mean', bigRing]],
     ['Median', ['Median', bigRing]],
-  ])('%s is an incompatible-type error: a class is not a number', (_name, json) => {
-    const result = evaluate(json);
-    expect(result.operator).toBe('Error');
-    expect(JSON.stringify(result.json)).toContain('incompatible-type');
-  });
+  ])(
+    '%s is an incompatible-type error: a class is not a number',
+    (_name, json) => {
+      const result = evaluate(json);
+      expect(result.operator).toBe('Error');
+      expect(JSON.stringify(result.json)).toContain('incompatible-type');
+    }
+  );
 
   test('Product stays unevaluated (as for a non-enumerable Linspace)', () => {
     // `Product` writes a collection it cannot walk as a `Reduce`, which is
@@ -340,8 +346,8 @@ describe('VIEWS OVER A SOURCE WITH A BIGINT COUNT', () => {
       ['Most', P],
       ['Cycle', P],
     ]) {
-      expect(str(['Any', view, yes])).toBe('"True"');
-      expect(str(['All', view, no])).toBe('"False"');
+      expect(str(['Any', view, yes])).toBe('True');
+      expect(str(['All', view, no])).toBe('False');
       const e = ce.box(view as any);
       expect(e.isEnumerableCollection).toBe(true);
       expect(e.at(1)?.toString()).toBe(
@@ -397,7 +403,7 @@ describe('VIEWS OVER A SOURCE WITH A BIGINT COUNT', () => {
       expect(e.isEmptyCollection).toBe(false);
       expect(e.at(1)?.toString()).toBe(at1);
       expect(e.each().next().value?.toString()).toBe(at1);
-      expect(str(['Any', view, yes])).toBe('"True"');
+      expect(str(['Any', view, yes])).toBe('True');
     }
   });
 

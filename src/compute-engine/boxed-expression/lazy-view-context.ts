@@ -394,8 +394,11 @@ export function carryLazyViewContexts(
 
 /** The context that a read of `expr` pushes, or `undefined` when the read
  * runs in the current context: `expr` has no activation, or the reader is
- * in it. */
-function readContext(
+ * in it. `BoxedFunction.evaluate()` calls this function and `inContext()`
+ * itself, not `inLazyViewContext()`: most evaluations push no context, and
+ * the frames of the two functions would be on the JavaScript stack at every
+ * level of a recursion. */
+export function readContext(
   expr: Expression,
   stack: ReadonlyArray<EvalContext>
 ): EvalContext | undefined {
@@ -440,7 +443,9 @@ export function inScopeContext<T>(
   return inContext(ce, contextOfScope(scope, ce._evalContextStack), fn);
 }
 
-function inContext<T>(
+/** Run `fn` with `context` on the evaluation-context stack. With no
+ * `context`, run `fn` in the current context. */
+export function inContext<T>(
   ce: IComputeEngine,
   context: EvalContext | undefined,
   fn: () => T

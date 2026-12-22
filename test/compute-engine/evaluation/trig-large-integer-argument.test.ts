@@ -85,7 +85,7 @@ describe('TRIG OF A LARGE EXACT ANGLE, AT THE WORKING PRECISION', () => {
   test('the exact order uses the correct value', () => {
     expect(
       ce.parse('\\sin(12345678901234567890123) < 0').evaluate().toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 });
 

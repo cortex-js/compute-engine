@@ -199,11 +199,7 @@ describe('bigint mode: a quotient is one checked exact division', () => {
       [
         'Divide',
         ['Factorial', 'n'],
-        [
-          'Multiply',
-          ['Factorial', 'k'],
-          ['Factorial', ['Subtract', 'n', 'k']],
-        ],
+        ['Multiply', ['Factorial', 'k'], ['Factorial', ['Subtract', 'n', 'k']]],
       ],
       [
         { n: 30, k: 7 },
@@ -452,8 +448,8 @@ describe('bigint mode: the corpus witnesses', () => {
     expect(interpreter).toBe(
       value
         .replace(/"/g, '')
-        .replace(/true/g, '"True"')
-        .replace(/false/g, '"False"')
+        .replace(/true/g, 'True')
+        .replace(/false/g, 'False')
     );
   });
 
@@ -464,6 +460,8 @@ describe('bigint mode: the corpus witnesses', () => {
     expect(got).toBe(
       'RangeError: The quotient 7/2 is not an integer (the bigint mode)'
     );
-    expect(interpreter).toMatch(/^Error\(ErrorCode\("incompatible-type", "integer"/);
+    expect(interpreter).toMatch(
+      /^Error\(ErrorCode\("incompatible-type", "integer"/
+    );
   });
 });

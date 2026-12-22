@@ -153,11 +153,11 @@ print(takeWhile(1..oo, x => x < z))`)
     // The preview of a longer prefix does not search its end.
     expect(reads(tw)).toEqual(['[1,2,3,4,5,...]', 11]);
     // A comparison reads one element more than the other side has.
-    expect(reads(['Equal', tw, ['List', 1, 2]])).toEqual(['"False"', 3]);
-    expect(reads(['Equal', tw, ['List', 1, 2, 3]], 4)).toEqual(['"True"', 4]);
+    expect(reads(['Equal', tw, ['List', 1, 2]])).toEqual(['False', 3]);
+    expect(reads(['Equal', tw, ['List', 1, 2, 3]], 4)).toEqual(['True', 4]);
     const zip = ['Zip', tw, ['Range', 1, 1000]];
     const [verdict, zipCalls] = reads(['Equal', zip, ['List', 1, 2]]);
-    expect(verdict).toBe('"False"');
+    expect(verdict).toBe('False');
     expect(zipCalls).toBeLessThanOrEqual(4);
     expect(reads(zip)[1]).toBeLessThanOrEqual(11);
     // The bound of the search.
@@ -299,8 +299,8 @@ print(first(takeWhile(1..oo, p)), m)`)
     ).toMatch(/^Length\(/);
     expect(value(`length(zip(${T}, 1..oo))`)).toBe('7');
     expect(value(`length(zip(${T}, ${T}))`)).toBe('7');
-    expect(value(`${T} == 1..7`)).toBe('"True"');
-    expect(value(`${T} == [1, 2]`)).toBe('"False"');
+    expect(value(`${T} == 1..7`)).toBe('True');
+    expect(value(`${T} == [1, 2]`)).toBe('False');
     expect(value(`count(${T}, x => x > 3)`)).toBe('4');
     expect(value(`listFrom(unique(${T}))`)).toBe('[1,2,3,4,5,6,7]');
   });

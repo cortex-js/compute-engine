@@ -17,7 +17,7 @@ const tests: [
   ['x', undefined, 'x'],
   ['one', '1', 1],
   ['zero', '0', 0],
-  ['boolean', '"True"', true],
+  ['boolean', 'True', true],
   ['string', '"hello"', 'hello'],
   [['Add', 'x', 1], undefined, 'x + 1'],
   [['Add', 2, 1], '3', 3],

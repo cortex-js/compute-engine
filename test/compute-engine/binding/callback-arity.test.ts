@@ -45,11 +45,7 @@ const TERNARY: MathJsonExpression = [
 
 /** `[(1, 2), (3, 4)]` — a source whose elements ARE pairs, so the
  * tuple-pattern hint applies to it (unlike the scalar `LIST`). */
-const PAIRS: MathJsonExpression = [
-  'List',
-  ['Tuple', 1, 2],
-  ['Tuple', 3, 4],
-];
+const PAIRS: MathJsonExpression = ['List', ['Tuple', 1, 2], ['Tuple', 3, 4]];
 
 /** True when `expr` carries the `callback-arity` diagnostic. */
 function hasArityError(expr: { toString(): string }): boolean {
@@ -115,7 +111,7 @@ describe('CALLBACK ARITY — the per-element family (1 argument supplied)', () =
     expect(bad.evaluate().type.toString()).toBe('error');
 
     expect(ce.box(['Map', UNARY, LIST]).evaluate().toString()).toBe(
-      '["False","True","True"]'
+      '[False,True,True]'
     );
   });
 
@@ -614,7 +610,8 @@ describe('CALLBACK ARITY — the pipe stage (1 argument supplied)', () => {
   });
 
   test('the Epsil route reports it, and the tuple-pattern rewrite still works', () => {
-    const table = '[(True, True), (True, False), (False, True), (False, False)]';
+    const table =
+      '[(True, True), (True, False), (False, True), (False, False)]';
     const bad = epsil(`${table} |> (p, q) => p && q`);
     const messages = bad.diagnostics.map((d) =>
       Array.isArray(d.message) ? d.message.join(' | ') : String(d.message)
@@ -627,7 +624,7 @@ describe('CALLBACK ARITY — the pipe stage (1 argument supplied)', () => {
     // It is a predicate: it keeps the pairs that it accepts.
     const fixed = epsil(`${table} |> ((p, q)) => p && q`);
     expect(fixed.diagnostics).toEqual([]);
-    expect(fixed.value.toString()).toBe('[("True", "True")]');
+    expect(fixed.value.toString()).toBe('[(True, True)]');
   });
 
   test('a NAMED multi-parameter stage is refused too', () => {

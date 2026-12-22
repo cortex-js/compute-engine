@@ -1,4 +1,5 @@
 import type { Expression } from '../global-types.js';
+import { pairsUnequalNumbers } from './number-values.js';
 import {
   isDictionary,
   isFunction,
@@ -13,8 +14,15 @@ import {
 /**
  * Whether `a` and `b` are one value for a collection that keeps distinct
  * elements (a `Set`, its membership, its equality): the trees are `isSame()`,
- * and each type value of `a` names the same type as the type value at its
- * place in `b`. Two type values of one text from two modules
+ * no double is at the place of a number with another value, and each type
+ * value of `a` names the same type as the type value at its place in `b`.
+ *
+ * Above machine precision, `isSame()` matches `14/15` and the double nearest
+ * to it, but the two numbers are not equal, so they are two elements
+ * (`pairsUnequalNumbers()`). A comparison within the engine tolerance
+ * (`.is()`) reads them as one value: it sets `withinTolerance`.
+ *
+ * Two type values of one text from two modules
  * (`TypeFrom("Point")`) are `isSame()`, and have one hash, but are two
  * values. Two type values whose bindings differ are compared as `==`
  * compares them (the `eq` handler of `TypeFrom`, `typeValuesEqual()`): a
@@ -26,9 +34,14 @@ import {
  * {@link sameBoundTypeTexts}, never with this function. Two `isSameValue()`
  * expressions have one hash, so a lookup by hash stays correct.
  */
-export function isSameValue(a: Expression, b: Expression): boolean {
+export function isSameValue(
+  a: Expression,
+  b: Expression,
+  withinTolerance = false
+): boolean {
   return (
     a.isSame(b) &&
+    (withinTolerance || !pairsUnequalNumbers(a, b)) &&
     boundTypeTextsAgree(a, b, (x, y) => x.isEqual(y) === true, new Map())
   );
 }

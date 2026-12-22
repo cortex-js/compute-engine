@@ -22,12 +22,14 @@ describe('CE-3156: a variable with a type that starts as `missing`', () => {
   test.each([
     ['integer', '3', '3'],
     ['string', '"hi"', '"hi"'],
-    ['boolean', 'true', '"True"'],
+    ['boolean', 'true', 'True'],
     ['list<integer>', '[1, 2]', '[1,2]'],
   ])('%s', (type, source, value) => {
     expect(
-      run(`let x: ${type} = missing\nlet before = isMissing(x)\nx = ${source}\n(before, x)`)
-    ).toEqual({ value: `("True", ${value})`, errors: [] });
+      run(
+        `let x: ${type} = missing\nlet before = isMissing(x)\nx = ${source}\n(before, x)`
+      )
+    ).toEqual({ value: `(True, ${value})`, errors: [] });
   });
 
   test('a local of a function, read with isMissing and ??', () => {
@@ -38,7 +40,7 @@ describe('CE-3156: a variable with a type that starts as `missing`', () => {
   answer
 }
 (f(3), isMissing(f(-1)), f(-1) ?? 0)`)
-    ).toEqual({ value: '(3, "True", 0)', errors: [] });
+    ).toEqual({ value: '(3, True, 0)', errors: [] });
   });
 });
 
@@ -82,11 +84,13 @@ describe('CE-3156: a variable with no type that starts as `missing`', () => {
 
   test('an absent value, and a value of unknown type, are accepted', () => {
     expect(run('let x = missing\nx = missing\nisMissing(x)')).toEqual({
-      value: '"True"',
+      value: 'True',
       errors: [],
     });
     expect(
-      run('function f(v) { let x = missing; if isMissing(x) { x = v }; isMissing(x) }\nf(missing)')
-    ).toEqual({ value: '"True"', errors: [] });
+      run(
+        'function f(v) { let x = missing; if isMissing(x) { x = v }; isMissing(x) }\nf(missing)'
+      )
+    ).toEqual({ value: 'True', errors: [] });
   });
 });

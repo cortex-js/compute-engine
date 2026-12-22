@@ -4,7 +4,10 @@ import type {
   EvaluateOptions,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
-import { CancellationError } from '../../common/interruptible.js';
+import {
+  CancellationError,
+  isIterationLimitCancellation,
+} from '../../common/interruptible.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { isDebugHookFailure } from '../../common/debug-hook.js';
 import { isDictionary, isFunction, isNumber, isSymbol } from './type-guards.js';
@@ -139,6 +142,9 @@ export function hasConstantTimeCount(x: Expression): boolean {
 /** An upper bound on emitted cells that does not enumerate a view or call
  * its callback. Filters and set maps can shrink their sources. An unknown
  * bound stays unknown; it must not be obtained by reading a filter's count.
+ * One exception: a clause domain of a comprehension that has no bound as it
+ * is written is evaluated when it is transitively pure
+ * (`domainValueCountUpperBound()`).
  * `root` is the collection that is to be listed: `x`, or a collection that
  * has `x` as a source. */
 export function listingCountUpperBound(
@@ -287,7 +293,11 @@ export function listingCountUpperBound(
         indices.push(...clause.ops[0].symbols);
         continue;
       }
-      const bound = listingCountUpperBound(domain, memo, root);
+      let bound = listingCountUpperBound(domain, memo, root);
+      // An impure body can change what a function called in the domain of a
+      // later clause reads, so that domain has no value before the walk.
+      if (bound === undefined && (allPure || indices.length === 0))
+        bound = domainValueCountUpperBound(x, domain, memo, root);
       if (bound === undefined) {
         product = -1;
         break;
@@ -362,6 +372,47 @@ export function listingCountUpperBound(
   }
   memo.set(x, count);
   return count;
+}
+
+/**
+ * An upper bound on the number of elements of the clause domain `domain` of
+ * the comprehension `x`, from the value of the domain.
+ *
+ * A comprehension holds its domains as they are written, so the count of a
+ * domain such as `1..Length(es)` is not known before the domain is evaluated.
+ * The walk evaluates the domain again, so the domain must be transitively
+ * pure. The domain can name a local of the function that made the
+ * comprehension: it is evaluated in the activation of `x`, as the walk does.
+ *
+ * A view with no effect needs no bound (its walk counts the elements it
+ * gives), so its domains are not evaluated here.
+ *
+ * A domain with no effect can still search without end (`First` of a filter
+ * that rejects every element of an infinite range). On an engine with no
+ * iteration limit, its evaluation stops at the bound of a preview, and the
+ * number of elements is then not known.
+ */
+function domainValueCountUpperBound(
+  x: Expression,
+  domain: Expression,
+  memo: Map<Expression, number | undefined>,
+  root: Expression
+): number | undefined {
+  if (isTransitivelyPure(root)) return undefined;
+  return inLazyViewContext(x, () => {
+    if (!isTransitivelyPure(domain)) return undefined;
+    try {
+      return x.engine._withBoundedWalk(() => {
+        const value = domain.evaluate();
+        return value === domain
+          ? undefined
+          : listingCountUpperBound(value, memo, root);
+      });
+    } catch (e) {
+      if (isIterationLimitCancellation(e)) return undefined;
+      throw e;
+    }
+  });
 }
 
 /**
@@ -1294,12 +1345,18 @@ export function holdsAsyncOnlyOperator(x: Expression): boolean {
  * rule `BoxedFunction.isIndexedCollection` applies. The node is indexed when
  * every such source holds an indexed value. It is keyed when one of them
  * holds a dictionary or a record (see `producesKeyed`). Otherwise it is a
- * set when one of them holds a value that is not indexed (a set, or a lazy
- * view over one). This is the precedence the static type of `Join` and
+ * set when one of them holds a set, or a lazy view over one
+ * (`heldKind`). This is the precedence the static type of `Join` and
  * `Append` gives to the kinds of their operands (`joinResultTypeD`): a keyed
  * operand before a set operand, a set operand before a list. Without this,
  * `Join(P, [5, 3])` with `P` holding `Set(3, 1)` enumerated the repeated `3`
  * although its value is the set `Set(3, 1, 5)`.
+ *
+ * A `Map` over a dictionary or a record is neither keyed (its elements are
+ * the results of the callback, not entries) nor a set: it has one element for
+ * each entry, also when two results are equal. `Map(x ↦ 1, d)` with `d`
+ * declared `collection` and holding three entries has three elements, as the
+ * same `Map` over the dictionary literal has.
  *
  * A source that holds no value yet (a valueless symbol, which cannot be
  * enumerated) does not make the node a set: its kind is not known, and the
@@ -1320,11 +1377,80 @@ export function producesSet(expr: Expression): boolean {
       sourceValueDecidesKind(op) &&
       op.isCollection &&
       op.isEnumerableCollection !== false &&
-      op.isIndexedCollection === false
+      op.isIndexedCollection === false &&
+      heldKind(op, new Map()) === 'set'
   );
 }
 
 setProducesSetHook(producesSet);
+
+/**
+ * What a collection holds now: a `set`, a dictionary or a record (`keyed`), a
+ * view without positions that can repeat elements (`repeating`: a `Map` over a
+ * dictionary), or an `indexed` collection.
+ */
+type HeldKind = 'set' | 'keyed' | 'repeating' | 'indexed';
+
+/**
+ * The kind of the value that the collection `op` holds now.
+ *
+ * A symbol answers from its value. A view whose type leaves the kind open
+ * answers from its sources, with the precedence that `producesSet` states. A
+ * collection that is not indexed and has no source of another kind (an
+ * operator of the host typed `collection<T>`) counts as a set.
+ *
+ * `isIndexedCollection` descends through the sources of a view itself, so it
+ * is read only where the descent of this function ends: read at each view, it
+ * makes a chain of `n` views cost `n` times more.
+ *
+ * `kinds` holds the kind of each node already visited, so that a shared
+ * operand is read once. A node that is being read has the kind `indexed`,
+ * which decides nothing, so a cycle of symbols ends.
+ */
+function heldKind(op: Expression, kinds: Map<Expression, HeldKind>): HeldKind {
+  const known = kinds.get(op);
+  if (known !== undefined) return known;
+  kinds.set(op, 'indexed');
+  const kind = computedHeldKind(op, kinds);
+  kinds.set(op, kind);
+  return kind;
+}
+
+/** The body of `heldKind`, for a node that is not visited yet. */
+function computedHeldKind(
+  op: Expression,
+  kinds: Map<Expression, HeldKind>
+): HeldKind {
+  if (op.type.matches(BARE_SET_STRUCTURAL_TYPE)) return 'set';
+  if (
+    isRecordShapedType(op.type.type) ||
+    op.type.matches(DICTIONARY_SHAPE_TYPE)
+  )
+    return 'keyed';
+  if (isSymbol(op)) {
+    const value = op.value;
+    if (value !== undefined) return heldKind(value, kinds);
+  } else if (sourceValueDecidesKind(op)) {
+    const found = new Set<HeldKind>();
+    for (const x of collectionSourceOperands(op))
+      if (x.isCollection) found.add(heldKind(x, kinds));
+    if (found.has('keyed') && adoptsKeyedKind(op)) return 'keyed';
+    if (found.has('set')) return 'set';
+    if (found.has('keyed') || found.has('repeating')) return 'repeating';
+  }
+  return op.isIndexedCollection === false ? 'set' : 'indexed';
+}
+
+/** Whether `expr` is a view that is keyed when a source is: its elements are
+ * the entries of the source. */
+function adoptsKeyedKind(expr: Expression): boolean {
+  return (
+    isFunction(expr, 'Join') ||
+    isFunction(expr, 'Append') ||
+    isFunction(expr, 'Filter') ||
+    isFunction(expr, 'Dedup')
+  );
+}
 
 /**
  * Whether the kind of `expr` (a set, or a collection of another kind) is not
@@ -1343,6 +1469,11 @@ setProducesSetHook(producesSet);
  * value,
  * `Filter(d, p)` is not a set now, but it is one when `d` is later assigned a
  * set, so `Filter(d, p) == Set(6)` stays unevaluated.
+ *
+ * The kind is not known either for a `Map` over a source that holds a
+ * dictionary or a record: it is not a set, but it materializes as one when its
+ * elements are distinct, so its comparison with a set is not decided, as for a
+ * `Map` over a dictionary literal.
  */
 export function collectionKindUnknown(expr: Expression): boolean {
   return collectionKindUnknownAt(expr, 0);
@@ -1364,7 +1495,10 @@ function collectionKindUnknownAt(x: Expression, depth: number): boolean {
   // abstract collection type (`f(1)` with `f: integer -> collection`), whose
   // value can be a set.
   if (sources.length === 0) return true;
-  return sources.some((op) => collectionKindUnknownAt(op, depth + 1));
+  return sources.some(
+    (op) =>
+      holdsKeyedValue(op, depth + 1) || collectionKindUnknownAt(op, depth + 1)
+  );
 }
 
 /** Does this node promise a KEYED collection — a `record` or a `dictionary`?
@@ -1414,14 +1548,7 @@ function producesKeyedAt(expr: Expression, depth: number): boolean {
     expr.type.matches(DICTIONARY_SHAPE_TYPE)
   )
     return true;
-  if (
-    !isFunction(expr, 'Join') &&
-    !isFunction(expr, 'Append') &&
-    !isFunction(expr, 'Filter') &&
-    !isFunction(expr, 'Dedup')
-  )
-    return false;
-  if (!kindFollowsHeldSources(expr)) return false;
+  if (!adoptsKeyedKind(expr) || !kindFollowsHeldSources(expr)) return false;
   return collectionSourceOperands(expr).some(
     (op) => sourceValueDecidesKind(op) && holdsKeyedValue(op, depth + 1)
   );

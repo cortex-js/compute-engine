@@ -210,7 +210,7 @@ describe('"Every construction makes a new object" and "Equality"', () => {
     expect(
       value(`${MUTABLE_DATA}
 MutableData(id: "1", value: "x") == MutableData(id: "1", value: "x")`)
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('`==` is reference identity, and it always decides', () => {
@@ -220,7 +220,7 @@ let a = MutableData(id: "1", value: "x")
 let b = MutableData(id: "1", value: "x")
 let c = a
 (a == b, a == c)`)
-    ).toBe('("False", "True")');
+    ).toBe('(False, True)');
   });
 
   test('…and stays reference identity after the contents diverge', () => {
@@ -230,7 +230,7 @@ let a = MutableData(id: "1", value: "x")
 let c = a
 c.id = "2"
 (a == c, a.id)`)
-    ).toBe('("True", "2")');
+    ).toBe('(True, "2")');
   });
 });
 

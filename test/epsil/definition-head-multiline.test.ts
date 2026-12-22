@@ -228,7 +228,7 @@ ff(2)`
     // token that is nothing but angle characters counts as a bracket run, so
     // neither of these opens or closes a group.
     expect(run(`let aa = 3 <= 5\naa`)).toEqual({
-      value: '"True"',
+      value: 'True',
       diagnostics: [],
     });
     expect(
@@ -237,7 +237,7 @@ ff(2)`
 gg(nn: integer) -> boolean = nn <= 3
 gg(2)`
       )
-    ).toEqual({ value: '"True"', diagnostics: [] });
+    ).toEqual({ value: 'True', diagnostics: [] });
   });
 
   test('a `{` on the next line after a complete head is its own statement', () => {

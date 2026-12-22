@@ -47,18 +47,16 @@ describe('A DECLARED TYPE MAY NOT NAME MISSING', () => {
   });
 
   test('a parameter annotation is an invalid-type-annotation error', () => {
-    const fn = ce.box([
-      'Function',
-      'x',
-      ['Typed', 'x', "'real | missing'"],
-    ]);
+    const fn = ce.box(['Function', 'x', ['Typed', 'x', "'real | missing'"]]);
     expect(fn.isValid).toBe(false);
     expect(JSON.stringify(fn.json)).toMatch(/invalid-type-annotation/);
   });
 
   test('a Declare statement is an invalid-type-declaration error', () => {
     expect(
-      JSON.stringify(json(['Block', ['Declare', 'q', "'real | missing'", 1], 'q']))
+      JSON.stringify(
+        json(['Block', ['Declare', 'q', "'real | missing'", 1], 'q'])
+      )
     ).toMatch(/invalid-type-declaration/);
   });
 
@@ -150,7 +148,11 @@ describe('THE PRODUCERS', () => {
       'C',
       e.box([
         'Function',
-        ['Add', ['Multiply', 0.5, read], ['Multiply', ['Subtract', 'b', 0.5], read]],
+        [
+          'Add',
+          ['Multiply', 0.5, read],
+          ['Multiply', ['Subtract', 'b', 0.5], read],
+        ],
         'a',
         'b',
       ])
@@ -286,8 +288,14 @@ describe('THE TYPE OF AN OPERATOR OVER MISSING', () => {
 
   // The type follows the value: the coordinate is `Missing`, not `NaN`.
   test.each([
-    [['Add', ['Tuple', 1, 'Missing'], ['Tuple', 1, 1]], ['Tuple', 2, 'Missing']],
-    [['Multiply', 2, ['Tuple', 1, 'Missing']], ['Tuple', 2, 'Missing']],
+    [
+      ['Add', ['Tuple', 1, 'Missing'], ['Tuple', 1, 1]],
+      ['Tuple', 2, 'Missing'],
+    ],
+    [
+      ['Multiply', 2, ['Tuple', 1, 'Missing']],
+      ['Tuple', 2, 'Missing'],
+    ],
   ])('%j has a missing coordinate in its type', (expr, value) => {
     expect(ce.box(expr).type.toString()).toBe('tuple<integer, missing>');
     expect(json(expr)).toEqual(value);
@@ -305,9 +313,9 @@ describe('THE TYPE OF AN OPERATOR OVER MISSING', () => {
     expect(
       e.box(['Norm', ['Tuple', 1, 'Missing']]).type.matches('missing')
     ).toBe(false);
-    expect(
-      e.box(['Norm', ['Tuple', 1, 'Missing']]).type.toString()
-    ).toContain('missing');
+    expect(e.box(['Norm', ['Tuple', 1, 'Missing']]).type.toString()).toContain(
+      'missing'
+    );
   });
 });
 
@@ -367,9 +375,7 @@ describe('A STORE INTO A DECLARED NAME ACCEPTS MISSING', () => {
     expect(() => e.assign('x', e.box(['At', ['List', 1, 2], 5]))).toThrow(
       /not compatible/
     );
-    expect(() =>
-      e.assign('n', e.box(['At', ['List', 1, 2], 5]))
-    ).not.toThrow();
+    expect(() => e.assign('n', e.box(['At', ['List', 1, 2], 5]))).not.toThrow();
   });
 });
 
@@ -436,9 +442,7 @@ describe('THE READERS READ A NAN POINT AS ABSENT', () => {
     expect(e.box(['IsMissing', ['At', 'ps', 'k']]).evaluate().json).toBe(
       'True'
     );
-    expect(e.box(['IsMissing', ['At', 'ps', 1]]).evaluate().json).toBe(
-      'False'
-    );
+    expect(e.box(['IsMissing', ['At', 'ps', 1]]).evaluate().json).toBe('False');
     expect(
       e.box(['Coalesce', ['At', 'ps', 9], ['Tuple', 0, 0]]).evaluate().json
     ).toEqual(['Tuple', 0, 0]);
@@ -476,9 +480,9 @@ describe('A COORDINATE OF AN ABSENT POINT IS NAN', () => {
       const held = f.box([op, ['If', 'c', ['Tuple', 1, 2, 3]]]).evaluate();
       f.assign('c', false);
       expect(held.evaluate().json).toBe('NaN');
-      expect(
-        f.box([op, ['If', 'c', ['Tuple', 1, 2, 3]]]).evaluate().json
-      ).toBe('NaN');
+      expect(f.box([op, ['If', 'c', ['Tuple', 1, 2, 3]]]).evaluate().json).toBe(
+        'NaN'
+      );
     }
   );
 
@@ -493,7 +497,11 @@ describe('A COORDINATE OF AN ABSENT POINT IS NAN', () => {
 // parameter, and the body runs with it.
 describe('A NAN POINT AT A POINT PARAMETER', () => {
   const f = new ComputeEngine();
-  const F = ['Function', ['PointX', 'p'], ['Typed', 'p', "'tuple<real, real>'"]];
+  const F = [
+    'Function',
+    ['PointX', 'p'],
+    ['Typed', 'p', "'tuple<real, real>'"],
+  ];
 
   test('a read out of range: the body runs', () => {
     expect(
@@ -505,9 +513,9 @@ describe('A NAN POINT AT A POINT PARAMETER', () => {
   });
 
   test('a written NaN point: the body runs', () => {
-    expect(
-      f.box(['Apply', F, ['Tuple', 'NaN', 'NaN']]).evaluate().json
-    ).toBe('NaN');
+    expect(f.box(['Apply', F, ['Tuple', 'NaN', 'NaN']]).evaluate().json).toBe(
+      'NaN'
+    );
   });
 
   test('the scalar NaN is still refused', () => {
@@ -582,9 +590,7 @@ test('a comparison over a read is not proved from the element type', () => {
     'False'
   );
   f.assign('i', 1);
-  expect(f.box(['Greater', ['At', 'xs', 'i'], 0]).evaluate().json).toBe(
-    'True'
-  );
+  expect(f.box(['Greater', ['At', 'xs', 'i'], 0]).evaluate().json).toBe('True');
 });
 
 // The check that a declared type does not name `missing` reads a signature
@@ -628,7 +634,11 @@ test.each([
     ['List', ['List', 'NaN', 'NaN'], ['List', 3, 4]],
   ],
   [
-    ['Multiply', ['List', 1, 'Missing'], ['List', ['List', 1, 2], ['List', 3, 4]]],
+    [
+      'Multiply',
+      ['List', 1, 'Missing'],
+      ['List', ['List', 1, 2], ['List', 3, 4]],
+    ],
     ['List', 'NaN', 'NaN'],
   ],
 ])('a matrix product with an absent cell: %j', (expr, value) => {
@@ -744,7 +754,10 @@ describe('A FALSE RESTRICTION OF A POINT IS A NAN POINT', () => {
     fresh.assign('t', 1);
     return {
       held: h.evaluate().toString(),
-      fresh: fresh.box(json as any).evaluate().toString(),
+      fresh: fresh
+        .box(json as any)
+        .evaluate()
+        .toString(),
     };
   };
   const compiled = (json: unknown) => {
@@ -777,7 +790,7 @@ describe('A FALSE RESTRICTION OF A POINT IS A NAN POINT', () => {
     [
       'IsMissing of it',
       ['IsMissing', ['If', C, ['Tuple', 1, 2]]],
-      '"True"',
+      'True',
       true,
     ],
     [
@@ -814,12 +827,18 @@ describe('A FALSE RESTRICTION OF A POINT IS A NAN POINT', () => {
     fresh.assign('t', 1);
     const e = fresh.box(json as any);
     expect(e.type.toString()).toBe('error');
-    expect(e.evaluate().toString()).toMatch(/^Error\(ErrorCode\("incompatible-type"/);
+    expect(e.evaluate().toString()).toMatch(
+      /^Error\(ErrorCode\("incompatible-type"/
+    );
     // The operand that the error names is the point as each route read it:
     // `(0, 1)` before `t` has a value, `(NaN, NaN)` after.
     const r = routes(json);
-    expect(r.held).toMatch(/^Error\(ErrorCode\("incompatible-type", "complex \| quantity", "tuple<integer, integer>"\)/);
-    expect(r.fresh).toMatch(/^Error\(ErrorCode\("incompatible-type", "complex \| quantity", "tuple<nan, nan>"\)/);
+    expect(r.held).toMatch(
+      /^Error\(ErrorCode\("incompatible-type", "complex \| quantity", "tuple<integer, integer>"\)/
+    );
+    expect(r.fresh).toMatch(
+      /^Error\(ErrorCode\("incompatible-type", "complex \| quantity", "tuple<nan, nan>"\)/
+    );
     expect(
       compile(
         new ComputeEngine().box([
@@ -884,18 +903,15 @@ describe('AN ABSENT ARGUMENT REACHES THE BODY UNDER N()', () => {
       ],
       NaN,
     ],
-  ])(
-    '%s: evaluate() and N() agree',
-    async (_label, body, value) => {
-      const e = f.box(body as any);
-      expect(e.evaluate().re).toBe(value);
-      expect(e.N().re).toBe(value);
-      expect((await e.evaluateAsync()).re).toBe(value);
-      expect(
-        (await e.evaluateAsync({ numericApproximation: true })).re
-      ).toBe(value);
-    }
-  );
+  ])('%s: evaluate() and N() agree', async (_label, body, value) => {
+    const e = f.box(body as any);
+    expect(e.evaluate().re).toBe(value);
+    expect(e.N().re).toBe(value);
+    expect((await e.evaluateAsync()).re).toBe(value);
+    expect((await e.evaluateAsync({ numericApproximation: true })).re).toBe(
+      value
+    );
+  });
 });
 
 // A call with fewer arguments than the parameters is a partial application:
@@ -966,11 +982,14 @@ describe('A CALL THAT MAPS OVER POINTS WITH A NAN POINT', () => {
   test.each([
     [['g', 'qs'], [QS], [L], ['List', 1, 'NaN']],
     [['g2', 'qs'], [QS], [L], ['List', 6, 'NaN']],
-    [['g2', 'qs', 'k'], [QS, K], [L, 'NaN'], ['List', 'NaN', 'NaN']],
+    [
+      ['g2', 'qs', 'k'],
+      [QS, K],
+      [L, 'NaN'],
+      ['List', 'NaN', 'NaN'],
+    ],
   ])('%j: the interpreter', (body, params, args, value) => {
     const fn = ['Function', body, ...params];
-    expect(f.box(['Apply', fn, ...args] as any).evaluate().json).toEqual(
-      value
-    );
+    expect(f.box(['Apply', fn, ...args] as any).evaluate().json).toEqual(value);
   });
 });

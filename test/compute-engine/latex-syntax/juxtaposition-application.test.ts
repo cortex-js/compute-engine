@@ -112,10 +112,7 @@ describe('JUXTAPOSITION ON A HEAD WITH NO TYPE INFORMATION', () => {
           ['Multiply', ['Add', 'x', 'y'], ['f', ['Multiply', 'y', ['f', 'x']]]],
         ],
         ['f(yf(x))z', ['Multiply', 'z', ['f', ['Multiply', 'y', ['f', 'x']]]]],
-        [
-          'f(f(x))(x+y)',
-          ['Multiply', ['Add', 'x', 'y'], ['f', ['f', 'x']]],
-        ],
+        ['f(f(x))(x+y)', ['Multiply', ['Add', 'x', 'y'], ['f', ['f', 'x']]]],
       ] as [string, any][]) {
         const ce = new ComputeEngine();
         expect([input, ce.parse(input).json]).toEqual([input, expected]);
@@ -231,9 +228,9 @@ describe('JUXTAPOSITION ON A HEAD WITH NO TYPE INFORMATION', () => {
       // of the limit, and its parameter is a bound variable.
       const ce = new ComputeEngine();
       expect(ce.parse('\\int_0^1 x(2)\\,dx').evaluate().toString()).toBe('1');
-      expect(
-        ce.parse('\\int_0^{\\pi} t(a+b)\\,dt').evaluate().toString()
-      ).toBe('1/2 * a * pi^2 + 1/2 * b * pi^2');
+      expect(ce.parse('\\int_0^{\\pi} t(a+b)\\,dt').evaluate().toString()).toBe(
+        '1/2 * a * pi^2 + 1/2 * b * pi^2'
+      );
       expect(
         ce.parse('\\lim_{x\\to 0} \\frac{x(1+a)}{x}').evaluate().toString()
       ).toBe('a + 1');
@@ -273,10 +270,20 @@ describe('JUXTAPOSITION ON A HEAD WITH NO TYPE INFORMATION', () => {
     test('a parameter with a library name', () => {
       const ce = new ComputeEngine();
       const literal = ce.parse('(N, a) \\mapsto N(a)');
-      expect(literal.json).toEqual(['Function', ['Block', ['N', 'a']], 'N', 'a']);
+      expect(literal.json).toEqual([
+        'Function',
+        ['Block', ['N', 'a']],
+        'N',
+        'a',
+      ]);
       expect(
         ce
-          .box(['Apply', literal.json, ['Function', ['Multiply', 2, 't'], 't'], 3])
+          .box([
+            'Apply',
+            literal.json,
+            ['Function', ['Multiply', 2, 't'], 't'],
+            3,
+          ])
           .evaluate()
           .toString()
       ).toBe('6');
@@ -294,7 +301,12 @@ describe('JUXTAPOSITION ON A HEAD WITH NO TYPE INFORMATION', () => {
       ]);
       expect(
         ce
-          .box(['Apply', literal.json, ['Function', ['Multiply', 2, 't'], 't'], 3])
+          .box([
+            'Apply',
+            literal.json,
+            ['Function', ['Multiply', 2, 't'], 't'],
+            3,
+          ])
           .evaluate()
           .toString()
       ).toBe('8');
@@ -707,5 +719,15 @@ describe('JUXTAPOSITION WITH A FUNCTION-TYPED OPERAND', () => {
     expect(ce.parse('\\sin x').json).toEqual(['Sin', 'x']);
     expect(ce.parse('2\\sin x').json).toEqual(['Multiply', 2, ['Sin', 'x']]);
     expect(ce.parse('f(x)').isValid).toBe(true);
+  });
+});
+
+describe('a symbol that holds a quantity', () => {
+  // CE-3704
+  test('is a factor before a parenthesis, first or not', () => {
+    const ce = new ComputeEngine();
+    ce.assign('a', ce.box(['Quantity', 2, ['Power', 'm', 2]]).evaluate());
+    expect(ce.parse('a(3+1)').evaluate().toString()).toBe('8 m^2');
+    expect(ce.parse('2a(3+1)').evaluate().toString()).toBe('16 m^2');
   });
 });

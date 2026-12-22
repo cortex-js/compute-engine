@@ -58,7 +58,7 @@ describe('A POSITIONAL VIEW OF A MAP OVER A DICTIONARY', () => {
       viewError('Map((x) => x, Map((e) => e, d))')
     );
     expect(run(D + 'take(filter(map((e) => e, d), (x) => true), 1)')).toBe(
-      viewError('Filter(Map((e) => e, d), (x) => "True")')
+      viewError('Filter(Map((e) => e, d), (x) => True)')
     );
   });
 

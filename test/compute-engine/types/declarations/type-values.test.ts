@@ -132,7 +132,7 @@ describe('identity and equality tiers (R8)', () => {
         ])
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('== respects nominal opacity (R4): a nominal is not its body', () => {
@@ -147,7 +147,7 @@ describe('identity and equality tiers (R8)', () => {
         ])
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('a type value never equals a string or a number', () => {
@@ -157,9 +157,9 @@ describe('identity and equality tiers (R8)', () => {
         ['TypeFrom', { str: 'integer' }],
         { str: 'integer' },
       ]).toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(ev(['Equal', ['TypeFrom', { str: 'integer' }], 5]).toString()).toBe(
-      '"False"'
+      'False'
     );
   });
 
@@ -169,7 +169,7 @@ describe('identity and equality tiers (R8)', () => {
     // comparison is decided (False), not left undecided.
     expect(
       ev(['Equal', ['TypeFrom', { str: 'integer' }], 'True']).toString()
-    ).toBe('"False"');
+    ).toBe('False');
     // ...while an operand that COULD still be a type value stays undecided: a
     // valueless symbol declared `type` has nothing to compare yet.
     const eng = scopedEngine;
@@ -179,7 +179,7 @@ describe('identity and equality tiers (R8)', () => {
         .box(['Equal', ['TypeFrom', { str: 'integer' }], 'tv'])
         .evaluate()
         .toString()
-    ).not.toBe('"False"');
+    ).not.toBe('False');
   });
 
   test('MathJSON round-trip preserves identity', () => {
@@ -192,33 +192,33 @@ describe('Subtype: `Subtype(t, u)` is true iff t <: u', () => {
   test('direction, reflexivity', () => {
     expect(
       ev(['Subtype', { str: 'integer' }, { str: 'number' }]).toString()
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       ev(['Subtype', { str: 'number' }, { str: 'integer' }]).toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       ev(['Subtype', { str: 'integer' }, { str: 'integer' }]).toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('the relation is the one annotations use (2026-08-17 rulings)', () => {
     // `unknown` restricts nothing (user decision D1, 2026-10-21): `any` and
     // `unknown` are mutual subtypes; bare list and list<any> agree.
     expect(ev(['Subtype', { str: 'any' }, { str: 'unknown' }]).toString()).toBe(
-      '"True"'
+      'True'
     );
     expect(
       ev(['Subtype', { str: 'unknown' }, { str: 'expression' }]).toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       ev(['Subtype', { str: 'list' }, { str: 'list<any>' }]).toString()
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       ev(['Subtype', { str: 'list<any>' }, { str: 'list' }]).toString()
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       ev(['Subtype', { str: 'never' }, { str: 'integer' }]).toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('type-value operands and mixed string/value operands', () => {
@@ -228,7 +228,7 @@ describe('Subtype: `Subtype(t, u)` is true iff t <: u', () => {
         ['TypeFrom', { str: 'integer' }],
         { str: 'number' },
       ]).toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('a nominal type is a subtype of nothing structural (R4)', () => {
@@ -243,7 +243,7 @@ describe('Subtype: `Subtype(t, u)` is true iff t <: u', () => {
         ])
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('a malformed operand errors at the author’s line (canonicalization)', () => {
@@ -291,7 +291,7 @@ describe('Subtype: `Subtype(t, u)` is true iff t <: u', () => {
         { str: '((integer) -> integer) & ((string) -> string)' },
         { str: 'function' },
       ]).toString()
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       ev([
         'Subtype',
@@ -309,7 +309,7 @@ describe('Subtype: `Subtype(t, u)` is true iff t <: u', () => {
         .box(['Subtype', 'tA', { str: 'number' }])
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 });
 
@@ -339,7 +339,7 @@ describe('MatchesType: the R9 decision regime (phase 2)', () => {
   test('a value form is decided BOTH ways', () => {
     expect(
       ev(['MatchesType', ['List', 1, 2], { str: 'list<integer>' }]).toString()
-    ).toBe('"True"');
+    ).toBe('True');
     // `["a"]`'s static type overlaps `list<integer>` (the empty list inhabits
     // both), but the VALUE is concrete, so the answer is a definitive False —
     // the asymmetry of the old Element arm must not return.
@@ -349,10 +349,10 @@ describe('MatchesType: the R9 decision regime (phase 2)', () => {
         ['List', { str: 'a' }],
         { str: 'list<integer>' },
       ]).toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       ev(['MatchesType', ['List'], { str: 'list<integer>' }]).toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('the TYPE operand is EVALUATED, like the subject', () => {
@@ -362,11 +362,11 @@ describe('MatchesType: the R9 decision regime (phase 2)', () => {
     const eng = scopedEngine;
     eng.box(['Assign', 'tSym', ['TypeFrom', { str: 'integer' }]]).evaluate();
     expect(eng.box(['MatchesType', 3, 'tSym']).evaluate().toString()).toBe(
-      '"True"'
+      'True'
     );
     eng.box(['Assign', 'tTxt3', { str: 'integer' }]).evaluate();
     expect(eng.box(['MatchesType', 3, 'tTxt3']).evaluate().toString()).toBe(
-      '"True"'
+      'True'
     );
   });
 
@@ -376,10 +376,10 @@ describe('MatchesType: the R9 decision regime (phase 2)', () => {
     const dict = ['Dictionary', ['KeyValuePair', { str: 'a' }, 1]];
     expect(
       ev(['MatchesType', dict, { str: 'record{a: integer}' }]).toString()
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       ev(['MatchesType', dict, { str: 'dictionary<string>' }]).toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('an absence marker is a value form: `[Missing]` is not a `list<integer>`', () => {
@@ -393,7 +393,7 @@ describe('MatchesType: the R9 decision regime (phase 2)', () => {
         ['List', 'Missing'],
         { str: 'list<integer>' },
       ]).toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('an ALIAS-named application is not a nominal value form', () => {
@@ -430,8 +430,8 @@ describe('MatchesType: the R9 decision regime (phase 2)', () => {
     eng.declare('vs', 'string');
     eng.declare('vr', 'real');
     const evx = (e: any) => eng.box(e).evaluate().toString();
-    expect(evx(['MatchesType', 'vx', { str: 'integer' }])).toBe('"True"');
-    expect(evx(['MatchesType', 'vs', { str: 'integer' }])).toBe('"False"');
+    expect(evx(['MatchesType', 'vx', { str: 'integer' }])).toBe('True');
+    expect(evx(['MatchesType', 'vs', { str: 'integer' }])).toBe('False');
     // Overlapping but undecided: declared `real` asked `integer`.
     expect(evx(['MatchesType', 'vr', { str: 'integer' }])).toContain(
       'MatchesType'
@@ -445,21 +445,21 @@ describe('MatchesType: the R9 decision regime (phase 2)', () => {
         ['TypeFrom', { str: 'integer' }],
         { str: 'number' },
       ]).toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       ev([
         'MatchesType',
         ['TypeFrom', { str: 'integer' }],
         { str: 'type' },
       ]).toString()
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       ev([
         'Subtype',
         ['TypeFrom', { str: 'integer' }],
         { str: 'number' },
       ]).toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('an Error subject is inspected, not propagated', () => {
@@ -469,14 +469,14 @@ describe('MatchesType: the R9 decision regime (phase 2)', () => {
         ['Divide', { str: 'a' }, 0],
         { str: 'error' },
       ]).toString()
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       ev([
         'MatchesType',
         ['Divide', { str: 'a' }, 0],
         { str: '!error' },
       ]).toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('an Error TYPE operand propagates (only the subject is inspected)', () => {
@@ -514,16 +514,16 @@ describe('Conforms: the outcome matrix (phase 2)', () => {
     executeEpsil(eng, 'type pt = tuple<x: integer, y: integer>');
     executeEpsil(eng, 'type pt is Marker');
     const evx = (e: any) => eng.box(e).evaluate().toString();
-    expect(evx(['Conforms', ['pt', 1, 2], { str: 'Marker' }])).toBe('"True"');
-    expect(evx(['Conforms', 3, { str: 'Marker' }])).toBe('"False"');
+    expect(evx(['Conforms', ['pt', 1, 2], { str: 'Marker' }])).toBe('True');
+    expect(evx(['Conforms', 3, { str: 'Marker' }])).toBe('False');
     expect(
       evx(['Conforms', ['TypeFrom', { str: 'pt' }], { str: 'Marker' }])
-    ).toBe('"True"');
+    ).toBe('True');
     // Variadic conjunction: one missing conformance decides it.
     executeEpsil(eng, 'protocol Marker2 { }');
     expect(
       evx(['Conforms', ['pt', 1, 2], { str: 'Marker' }, { str: 'Marker2' }])
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('an unknown protocol is an error, never a clean False', () => {
@@ -565,7 +565,7 @@ describe('Conforms: the outcome matrix (phase 2)', () => {
         .box(['Conforms', ['Divide', { str: 'a' }, 0], { str: 'Marker' }])
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 });
 

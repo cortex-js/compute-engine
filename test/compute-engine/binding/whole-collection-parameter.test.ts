@@ -773,7 +773,7 @@ describe('Limitations of the rule, as they behave today', () => {
         'function f(xs) { let h = (t) => t * 2\nif xs == 0 { h = (t) => count(t) }\nh(xs) }\nf([1, 2])'
       )
     ).toEqual([
-      'Error(ErrorCode("incompatible-type", "boolean", "list<boolean^2>"), ["False","False"])',
+      'Error(ErrorCode("incompatible-type", "boolean", "list<boolean^2>"), [False,False])',
       '(xs: unknown) -> unknown',
     ]);
     expect(

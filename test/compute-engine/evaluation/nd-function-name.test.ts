@@ -57,4 +57,74 @@ describe('ND of a function given by its name', () => {
     expect(r.diagnostics).toEqual([]);
     expect(r.value.re).toBeCloseTo(Math.cos(1), 9);
   });
+
+  // The effects of a function of several clauses are those of all its clauses.
+  test('a function with a clause that writes state (CE-3894)', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `type Log = object{n: integer}
+let log = Log(n: 0)
+function sq(x: number) -> number { x * x }
+function sq(x: Log) -> number { x.n = x.n + 1; 0 }
+(nd(sq, 3), nd(x => sq(x), 3))`
+    );
+    expect(r.diagnostics).toEqual([]);
+    const [named, literal] = r.value.ops!;
+    expect(named.re).toBeCloseTo(6, 9);
+    expect(named.re).toBe(literal.re);
+  });
+
+  test('a function of the program that has an effect is applied', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `let count = 0
+function one(x: number) scope -> number { count = count + 1; x * x }
+function two(x: number) scope -> number { count = count + 1; x * x }
+function two(x: string) scope -> number { 0 }
+hold function held(x) scope { count = count + 1; x * x }
+let a = nd(one, 3)
+let countOne = count
+let b = nd(two, 3)
+let countTwo = count - countOne
+(a, b, nd(held, 3), countOne > 0, countOne == countTwo)`
+    );
+    expect(r.diagnostics).toEqual([]);
+    const [one, two, held, ran, sameCount] = r.value.ops!;
+    expect(one.re).toBeCloseTo(6, 9);
+    expect(two.re).toBe(one.re);
+    expect(held.re).toBeCloseTo(6, 9);
+    expect(ran.json).toBe('True');
+    expect(sameCount.json).toBe('True');
+  });
+
+  test('a function of several clauses that gives a point', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `function c(t: number) -> tuple<number, number> { (t, t^2) }
+function c(t: string) -> tuple<number, number> { (0, 0) }
+function p(t: number) { (t, t^2) }
+function p(t: string) { 0 }
+(nd(c, 3), nd(x => c(x), 3), nd(p, 3), nd(x => p(x), 3))`
+    );
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.nops).toBe(4);
+    for (const point of r.value.ops!) {
+      expect(point.operator).toBe('Tuple');
+      expect(point.ops!.map((x) => x.re)).toEqual([
+        expect.closeTo(1, 9),
+        expect.closeTo(6, 9),
+      ]);
+    }
+  });
+
+  test('a function with no clause for a number stays unevaluated', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `type Log = object{n: integer}
+function f(x: string) -> number { 0 }
+function f(x: Log) -> number { x.n = 1; 0 }
+nd(f, 3)`
+    );
+    expect(r.value.json).toEqual(['ND', 'f', 3]);
+  });
 });

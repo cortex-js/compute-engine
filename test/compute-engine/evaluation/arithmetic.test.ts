@@ -2,6 +2,8 @@ import { check, checkJson, engine } from '../../utils';
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 import { BigDecimal } from '../../../src/big-decimal';
+import { isNumber } from '../../../src/compute-engine/boxed-expression/type-guards';
+import { executeEpsil } from '../../../src/epsil';
 import { indexingSetCartesianProductIterator } from '../../../src/compute-engine/library/utils';
 
 const ce = engine;
@@ -1019,11 +1021,7 @@ describe('RATIONALIZE', () => {
     // `fractions` from the decimal operand. The convergent of the doubles,
     // 4115227/33333339, is 1.9e-16 from the operand.
     expect(
-      r([
-        'Rationalize',
-        { num: '0.12345678901234567890123' },
-        { num: '1e-25' },
-      ])
+      r(['Rationalize', { num: '0.12345678901234567890123' }, { num: '1e-25' }])
     ).toEqual('24324377007729/197027455535852');
     // The first 25 digits of π.
     expect(
@@ -1045,9 +1043,9 @@ describe('RATIONALIZE', () => {
     expect(r(['Rationalize', ['Rational', 1, 3], { num: '1e-30' }])).toEqual(
       '1/3'
     );
-    expect(
-      r(['Rationalize', ['Rational', 355, 113], { num: '0.01' }])
-    ).toEqual('22/7');
+    expect(r(['Rationalize', ['Rational', 355, 113], { num: '0.01' }])).toEqual(
+      '22/7'
+    );
     expect(r(['Rationalize', ['Rational', -22, 7], { num: '0.5' }])).toEqual(
       '-3'
     );
@@ -1103,12 +1101,7 @@ describe('Log with a collection operand threads', () => {
       '[0,0,0]',
     ],
     ['Log(1, [2, 4])', ['Log', 1, ['List', 2, 4]], '[0,0]', '[0,0]'],
-    [
-      'Log(1, [2, 1])',
-      ['Log', 1, ['List', 2, 1]],
-      '[0,NaN]',
-      '[0,NaN]',
-    ],
+    ['Log(1, [2, 1])', ['Log', 1, ['List', 2, 1]], '[0,NaN]', '[0,NaN]'],
     ['Log(0, [2, 4])', ['Log', 0, ['List', 2, 4]], '[-oo,-oo]', '[-oo,-oo]'],
     ['Log(2, [2, 4])', ['Log', 2, ['List', 2, 4]], '[1,1/2]', '[1,0.5]'],
     ['Log(8, [2, 4])', ['Log', 8, ['List', 2, 4]], '[3,3/2]', '[3,1.5]'],
@@ -1614,19 +1607,13 @@ describe('SUM', () => {
     // `2^60`, not `2^60 + 1`.
     expect(
       ce
-        .expr([
-          'Sum',
-          'j',
-          ['Limits', 'j', ['Add', p60, 1], ['Add', p60, 1]],
-        ])
+        .expr(['Sum', 'j', ['Limits', 'j', ['Add', p60, 1], ['Add', p60, 1]]])
         .evaluate().operator
     ).toBe('Error');
     // A one-term range whose bound is a double has its one term.
-    expect(
-      ce
-        .expr(['Sum', 'j', ['Limits', 'j', p60, p60]])
-        .evaluate().re
-    ).toBe(2 ** 60);
+    expect(ce.expr(['Sum', 'j', ['Limits', 'j', p60, p60]]).evaluate().re).toBe(
+      2 ** 60
+    );
     // Exact bounds in reverse order are an empty range, even when they
     // round to the same double.
     const reversed = ['Limits', 'j', ['Add', p60, 3], p60];
@@ -2046,10 +2033,7 @@ describe('SUM', () => {
   // `Sum[(k-4)/((k-4) k (k+1)), {k, 1, 10}]` is `NaN`.
   it('simplifies a sum whose body has a cancelling factor, and the finite sum is NaN', () => {
     expect(
-      ce
-        .parse('\\sum_{k=1}^{n} \\frac{k-4}{(k-4)k(k+1)}')
-        .simplify()
-        .toString()
+      ce.parse('\\sum_{k=1}^{n} \\frac{k-4}{(k-4)k(k+1)}').simplify().toString()
     ).toBe('n / (n + 1)');
     expect(
       ce
@@ -2496,9 +2480,9 @@ describe('PRODUCT', () => {
         '\\frac{k^2 - 1}{k^2}',
         '\\frac{(k-1)(k+1)}{k^2}',
       ])
-        expect(
-          ce.parse(`\\prod_{k=2}^{n} ${body}`).evaluate().toString()
-        ).toBe('(n + 1) / (2n)');
+        expect(ce.parse(`\\prod_{k=2}^{n} ${body}`).evaluate().toString()).toBe(
+          '(n + 1) / (2n)'
+        );
     });
 
     it('takes the lower bound into account', () => {
@@ -2529,10 +2513,16 @@ describe('PRODUCT', () => {
 
     it('the infinite product from 1 is 0, as the finite one', () => {
       expect(
-        ce.parse('\\prod_{k=1}^{\\infty}(1 - \\frac{1}{k^2})').evaluate().toString()
+        ce
+          .parse('\\prod_{k=1}^{\\infty}(1 - \\frac{1}{k^2})')
+          .evaluate()
+          .toString()
       ).toBe('0');
       expect(
-        ce.parse('\\prod_{k=3}^{\\infty}(1 - \\frac{1}{k^2})').evaluate().toString()
+        ce
+          .parse('\\prod_{k=3}^{\\infty}(1 - \\frac{1}{k^2})')
+          .evaluate()
+          .toString()
       ).toBe('2/3');
     });
 
@@ -3560,6 +3550,80 @@ describe('Round with an optional step argument', () => {
   });
 });
 
+// Evaluation keeps a quotient of a float and a constant (`1629.5/π`), whose
+// value is known to the precision of the float. A rounding function takes that
+// value, so it gives the same number as under `.N()`.
+describe('Rounding a constant expression with a float (CE-3916)', () => {
+  const q: MathJsonExpression = ['Divide', 1629.5, 'Pi'];
+  const evaluate = (e: MathJsonExpression, precision?: number) => {
+    const ce = new ComputeEngine();
+    if (precision !== undefined) ce.precision = precision;
+    return ce.box(e).evaluate();
+  };
+
+  it('gives the value of each call of the witness program', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      '[floor(1629.5 / Pi), floor(1629 / Pi), floor(1629.5 * Pi), floor(2.5 + Pi), floor(0.5 / Pi), ceil(1629.5 / Pi), round(1629.5 / Pi)]'
+    );
+    expect(value.json).toEqual(['List', 518, 518, 5119, 5, 0, 519, 519]);
+  });
+
+  it.each([
+    [['Truncate', ['Negate', q]], -518],
+    [['Floor', ['Negate', q]], -519],
+    [['Floor', ['Divide', 'Pi', 2.5]], 1],
+    [['Floor', ['Power', 'Pi', 2.5]], 17],
+    [['Ceil', ['Divide', 1.5, ['Ln', 2]]], 3],
+    [
+      ['Floor', ['List', q, 2.5]],
+      ['List', 518, 2],
+    ],
+    [
+      ['Floor', ['Divide', 2.5, ['Subtract', ['Sin', 1], ['Sin', 1]]]],
+      'ComplexInfinity',
+    ],
+    // The step form: an exact step gives an exact multiple.
+    [
+      ['Round', q, ['Rational', 1, 100]],
+      ['Rational', 51869, 100],
+    ],
+    [['Floor', q, 10], 510],
+    [['Floor', q, 0], 'NaN'],
+  ] as [MathJsonExpression, MathJsonExpression][])(
+    '%j is %j at each precision',
+    (e, expected) => {
+      for (const precision of [15, 21, 50])
+        expect(evaluate(e, precision).json).toEqual(expected);
+    }
+  );
+
+  it.each([
+    [['Fract', q], 0.6859595364868993],
+    [['Mod', q, 10], 8.6859595364869],
+    [['Mod', 10, ['Divide', 2.5, 'Pi']], 0.4507034144862799],
+    [['Mod', 7.5, 'Pi'], 1.2168146928204135],
+    [['Mod', 7.5, 'Pi', 1], 1.2168146928204135],
+    [['Remainder', q, 10], -1.3140404635131007],
+    [['Remainder', 1629.5, 'Pi'], -0.9865872131026908],
+    [['Floor', 10, ['Divide', 2.5, 'Pi']], 9.54929658551372],
+  ] as [MathJsonExpression, number][])('%j is the float %d', (e, expected) => {
+    const value = evaluate(e);
+    expect(isNumber(value) && !value.isExact).toBe(true);
+    expect(value.re).toBeCloseTo(expected, 13);
+  });
+
+  it('keeps an operand with an unknown and an exact constant', () => {
+    expect(evaluate(['Floor', ['Divide', 1.5, 'x']]).operator).toBe('Floor');
+    expect(evaluate(['Mod', q, 'x']).json).toEqual(['Mod', q, 'x']);
+    expect(evaluate(['Mod', 7, 'Pi']).json).toEqual([
+      'Add',
+      7,
+      ['Multiply', -2, 'Pi'],
+    ]);
+  });
+});
+
 describe('Chop preserves exact operands', () => {
   // Chop replaces near-zero FLOATS with zero; an exact operand that does not
   // chop to zero keeps its exact form (its type claim is the operand's type).
@@ -3580,6 +3644,17 @@ describe('Chop preserves exact operands', () => {
   it('still chops tiny floats and passes larger floats through', () => {
     expect(ce.expr(['Chop', 1e-15]).evaluate().toString()).toBe('0');
     expect(ce.expr(['Chop', 0.5]).evaluate().toString()).toBe('0.5');
+  });
+  it('chops a constant expression with a float (CE-3916)', () => {
+    const chop = (e: MathJsonExpression) =>
+      new ComputeEngine().box(['Chop', e]).evaluate();
+    expect(chop(['Divide', 2.5, 'Pi']).re).toBeCloseTo(0.7957747154594768, 13);
+    expect(chop(['Divide', 1e-15, 'Pi']).isSame(0)).toBe(true);
+    const z = chop(['Divide', ['Complex', 1.5, 1e-15], 'Pi']);
+    expect(z.re).toBeCloseTo(0.477464829275686, 13);
+    expect(z.im).toBe(0);
+    // An exact constant keeps its form.
+    expect(chop('Pi').operator).toBe('Chop');
   });
   it('numericizes an exact operand under N()', () => {
     expect(ce.expr(['Chop', ['Rational', 2, 3]]).N().re).toBeCloseTo(2 / 3, 12);
@@ -3635,10 +3710,7 @@ describe('Chop with a tolerance', () => {
     engine.assign('tolerances', tolerances);
     for (const call of [
       engine.box(['Chop', 0.008, tolerances.json]),
-      engine.function('Chop', [
-        engine.box(['List', 0.008, 0.006]),
-        tolerances,
-      ]),
+      engine.function('Chop', [engine.box(['List', 0.008, 0.006]), tolerances]),
       engine.parse('\\mathrm{Chop}(0.008,[0.01,0.001])'),
       engine.box(['Chop', 0.008, 'tolerances']),
     ]) {

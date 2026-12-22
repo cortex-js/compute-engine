@@ -1,5 +1,7 @@
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil, executeEpsilAsync } from '../../src/epsil';
+import { listingCountUpperBound } from '../../src/compute-engine/boxed-expression/listed-element';
+import type { MathJsonExpression } from '../../src/math-json/types';
 
 //
 // CE-3190: a finite lazy collection that has an effect (its function
@@ -110,7 +112,7 @@ two(map(shout, 1..2))`,
     expect(
       run(`let a = [random() for k in 1..3]
 sum(a) == sum(a)`)
-    ).toBe('"True"');
+    ).toBe('True');
   });
 });
 
@@ -295,7 +297,7 @@ let t = map(same, 1..2)
 let a = r(1)
 let b = r(2)
 a == b`)
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('in a tuple and in a record', () => {
@@ -320,7 +322,7 @@ a == b`)
     expect(
       run(`let t = [[random() for i in 1..2] for j in 1..2]
 t[1] == t[2]`)
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('the asynchronous route', async () => {
@@ -382,7 +384,7 @@ describe('CE-3190: A COMPREHENSION WHOSE DOMAIN HAS AN EFFECT', () => {
     expect(
       run(`let t = [x for x in [random() for i in 1..3]]
 t == t`)
-    ).toBe('"True"');
+    ).toBe('True');
     const ce = new ComputeEngine();
     const value = executeEpsil(
       ce,
@@ -440,5 +442,118 @@ describe('CE-3190: AN INLINE FUNCTION LITERAL', () => {
 (r, c)`
     );
     expect(result.value.toString()).toBe('((6, 6), 3)');
+  });
+});
+
+// A comprehension holds its domains as written, so the count of a domain such
+// as `1..length(es)` is known only from its value. `replaceAll` with rules held
+// in a variable has effects that are not known, so the comprehension is listed
+// as one with an effect is.
+describe('CE-3952: A COMPUTED DOMAIN', () => {
+  function printed(source: string): string[] {
+    const ce = new ComputeEngine();
+    const lines: string[] = [];
+    ce.effects = {
+      console: { log: (line) => void lines.push(line), readLine: () => '' },
+    } as typeof ce.effects;
+    const result = executeEpsil(ce, source);
+    expect(result.diagnostics).toEqual([]);
+    return lines;
+  }
+
+  test('the witness: rules held in a local variable', () => {
+    expect(
+      printed(`function substituteAll(es: list, v) {
+  let rules = [Rule(x, v)]
+  [replaceAll(evaluate(es[i]), rules) for i in 1..length(es)]
+}
+print(substituteAll([x^2, x + 1], 3))
+function substituteAll2(es: list, v) {
+  [replaceAll(evaluate(es[i]), [Rule(x, v)]) for i in 1..length(es)]
+}
+print(substituteAll2([x^2, x + 1], 3))`)
+    ).toEqual(['[9,4]', '[9,4]']);
+  });
+
+  test('a domain that reads a local variable', () => {
+    expect(
+      printed(`function g(v) {
+  let rules = [Rule(x, v)]
+  let es = [x^2, x + 1]
+  let n = length(es)
+  [replaceAll(evaluate(es[i]), rules) for i in 1..n]
+}
+print(g(3))`)
+    ).toEqual(['[9,4]']);
+  });
+
+  test('a guard, a second clause that reads the first index', () => {
+    expect(
+      printed(`function g(es: list, v) {
+  let rules = [Rule(x, v)]
+  [replaceAll(evaluate(es[i]), rules) for i in 1..length(es) if i > 1]
+}
+print(g([x^2, x + 1], 3))
+function h(es: list, v) {
+  let rules = [Rule(x, v)]
+  [replaceAll(evaluate(es[i] + j), rules) for i in 1..length(es), j in 1..i]
+}
+print(h([x^2, x + 1], 3))`)
+    ).toEqual(['[4]', '[10,5,6]']);
+  });
+
+  test('each effect of the body happens once', () => {
+    expect(
+      printed(`${BUMP}function g(es) scope { [bump(i) for i in 1..length(es)] }
+print(g([x, y]))
+print(c)`)
+    ).toEqual(['[1,2]', '2']);
+  });
+
+  test('an infinite computed domain stays lazy', () => {
+    expect(
+      printed(`${BUMP}function g(es) scope { [bump(i) for i in length(es)..oo] }
+print(first([g([x, y])][1]))
+print(c)`)
+    ).toEqual(['1', '1']);
+  });
+
+  // `first` of a filter that rejects every element searches without end on an
+  // engine with no iteration limit.
+  test('a domain whose evaluation does not end has no known length', () => {
+    const ce = new ComputeEngine();
+    ce._liftDefaultIterationLimit();
+    const search: MathJsonExpression = [
+      'First',
+      [
+        'Filter',
+        ['Range', 1, 'PositiveInfinity'],
+        ['Function', ['Less', 'k', 0], 'k'],
+      ],
+    ];
+    const domain = (last: MathJsonExpression): MathJsonExpression => [
+      'Apply',
+      ['Function', ['Range', 1, last], 'u'],
+      1,
+    ];
+    const bound = (last: MathJsonExpression) =>
+      listingCountUpperBound(
+        ce.expr(['Comprehension', ['Random'], ['Element', 'i', domain(last)]])
+      );
+    expect(bound(3)).toBe(3);
+    expect(bound(search)).toBeUndefined();
+  });
+
+  // The body changes what the function in the second domain reads, so the
+  // number of elements is not known before the walk.
+  test('a later domain that the body changes', () => {
+    expect(
+      printed(`let n = 1
+function m() { n }
+function up() scope { n = n + 1; n }
+let q = [up() for i in 1..2, j in 1..m()]
+print(q)
+print(n)`)
+    ).toEqual(['[2,3,4]', '4']);
   });
 });

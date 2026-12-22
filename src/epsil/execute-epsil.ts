@@ -132,7 +132,9 @@ export interface ExecuteEpsilOptions {
    * with the LaTeX syntax of the engine (`ce.latexSyntax`) and the
    * engine-wide LaTeX options; an engine with no LaTeX syntax (the
    * core-only entry) gives the diagnostic `latex-parsing-unavailable` for
-   * each island. */
+   * each island. This parser gets the text of the island only: it does not
+   * know that `A` is a variable of the program in `$A(3)$`, as the default
+   * does. */
   parseLatex?: (latex: string) => MathJsonExpression;
   /** Opt into the host-state pragmas `#env`/`#navigator` (default `false`). */
   allowHostPragmas?: boolean;

@@ -47,7 +47,11 @@ describe('IMPURE STORED VALUE: ONE READ FOR EACH OCCURRENCE UNDER N()', () => {
     ['the symbol', 'r', '0.5'],
     ['a product', ['Multiply', 2, 'r'], '1'],
     ['a sum', ['Add', 'r', 'Pi'], '3.64159265358979323846'],
-    ['a product with a constant', ['Multiply', 'r', 'Pi'], '1.57079632679489661923'],
+    [
+      'a product with a constant',
+      ['Multiply', 'r', 'Pi'],
+      '1.57079632679489661923',
+    ],
     ['a product with an unknown', ['Multiply', 'r', 'x'], '0.5 * x'],
     ['a sum with an unknown', ['Add', 'r', 'x'], 'x + 0.5'],
     ['a quotient', ['Divide', 'r', 3], '0.166666666666666666667'],
@@ -57,7 +61,7 @@ describe('IMPURE STORED VALUE: ONE READ FOR EACH OCCURRENCE UNDER N()', () => {
     ['a nested sum and product', ['Add', ['Multiply', 2, 'r'], 1], '2'],
     ['a function', ['Sin', 'r'], '0.479425538604203000273'],
     ['a rounding', ['Round', 'r'], '1'],
-    ['an equation', ['Equal', 'r', 0.5], '"True"'],
+    ['an equation', ['Equal', 'r', 0.5], 'True'],
   ])('%s', (_name, expr, expected) => {
     expect(draws(expr)).toEqual([1, expected]);
   });

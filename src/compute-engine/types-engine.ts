@@ -2222,6 +2222,11 @@ export interface IComputeEngine {
 
   iterationLimit: number;
 
+  /** The largest depth of nested calls of user functions (256 by default).
+   * Past it, a `CancellationError` with the cause `recursion-depth-exceeded`
+   * is thrown. The same error is thrown when the JavaScript stack is nearly
+   * full before the depth reaches the limit: a nested call uses several
+   * kilobytes of stack, and the size of the stack depends on the host. */
   recursionLimit: number;
 
   maxCollectionSize: number;

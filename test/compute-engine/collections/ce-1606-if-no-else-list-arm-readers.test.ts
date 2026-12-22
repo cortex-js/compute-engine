@@ -128,11 +128,7 @@ describe('CE-1606: a restricted list read by At', () => {
               'Subtract',
               [
                 'Abs',
-                [
-                  'Subtract',
-                  ['Mod', ['Add', 'x', ['List', 0, 4, 2]], 6],
-                  3,
-                ],
+                ['Subtract', ['Mod', ['Add', 'x', ['List', 0, 4, 2]], 6], 3],
               ],
               1,
             ],
@@ -234,7 +230,7 @@ describe('CE-1606: the other readers that cannot tell an absent list', () => {
 
   test('a discharge of the element agrees with the interpreter', () => {
     expect(js(['IsMissing', ['At', C, 1]], [1.5, 7])).toEqual([false, true]);
-    expect(interpreted(['IsMissing', ['At', C, 1]], 7)).toBe('"True"');
+    expect(interpreted(['IsMissing', ['At', C, 1]], 7)).toBe('True');
     expect(js(['Coalesce', ['At', C, 1], 99], [1.5, 7])).toEqual([1.5, 99]);
     expect(interpreted(['Coalesce', ['At', C, 1], 99], 7)).toBe('99');
   });
@@ -255,7 +251,10 @@ describe('CE-1606: the readers of an absent list still decline', () => {
     ['the index of At', ['At', ['List', 7, 8, 9], C]],
     ['an argument of Apply', ['Apply', ['Function', ['Length', 'q'], 'q'], C]],
     // An `At` with a list or a `Range` as index gives a list of NaN.
-    ['IsMissing of At with a list index', ['IsMissing', ['At', C, ['List', 1, 2]]]],
+    [
+      'IsMissing of At with a list index',
+      ['IsMissing', ['At', C, ['List', 1, 2]]],
+    ],
     ['Length of At with a Range index', ['Length', ['At', C, ['Range', 1, 2]]]],
     ['Length of arithmetic', ['Length', ['Multiply', 2, C]]],
     ['IsMissing of arithmetic', ['IsMissing', ['Add', C, 1]]],

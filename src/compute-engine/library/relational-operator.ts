@@ -34,7 +34,10 @@ import {
   isTupleOrTupleUnionShapedType,
 } from '../collection-utils.js';
 import { flatten } from '../boxed-expression/flatten.js';
-import { shadowsLibraryOperator } from '../library-shadowing.js';
+import {
+  isLibraryNothing,
+  shadowsLibraryOperator,
+} from '../library-shadowing.js';
 import { everyOperand, VALUE_ROLE } from './operand-roles.js';
 import {
   eq,
@@ -49,6 +52,7 @@ import {
   isInvalidNonCollection,
 } from '../boxed-expression/error-value.js';
 import {
+  isDictionary,
   isNumber,
   isFunction,
   isString,
@@ -1018,6 +1022,7 @@ function decideEqual(
 ): Expression | undefined {
   if (!Array.isArray(chain)) return chain;
   const ops = chain;
+  if (comparesNothingWithCollection(ops)) return ce.False;
   // Two collections under `.N()`: their exact cells (`exactCellComparison()`).
   const exact = exactCellComparison(
     ce,
@@ -1159,6 +1164,7 @@ function decideNotEqual(
     if (pairs.some((p) => isSymbol(p, 'False'))) return ce.False;
     return ce._fn('And', pairs).evaluate({ numericApproximation });
   }
+  if (comparesNothingWithCollection(ops)) return ce.True;
   // Under `.N()`, the exact cells of a collection operand, as for `Equal`.
   const exact = exactCellComparison(
     ce,
@@ -2356,6 +2362,10 @@ function comparisonType(
  * collection is present.
  */
 function comparisonResultType(ops: ReadonlyArray<OperandDescriptor>): Type {
+  // `Nothing` is compared with a collection as a whole
+  // (`comparesNothingWithCollection()`).
+  if (ops.some((op) => resolveTypeAlias(op.type) === 'nothing'))
+    return 'boolean';
   if (!ops.some((op) => possiblyCollectionTypedOperand(op))) return 'boolean';
   // The DEFINITE half of the operand count `skipBroadcastForVectorOps` and
   // `broadcastableComparisonOperands` share — an enumerable collection value,
@@ -2386,6 +2396,24 @@ function readComparisonAbsence(
 ): ReadonlyArray<Expression> {
   if (!ops.some(isAbsentScalarSymbol)) return ops;
   return ops.map((op) => (isAbsentScalarSymbol(op) ? ce.NaN : op));
+}
+
+/**
+ * Is one of these evaluated operands `Nothing`, and another a collection (a
+ * list, a set, a record)?
+ *
+ * `Nothing` is the value of a computation that gave no value, not a scalar
+ * to pair with each cell. So `[1, Missing] = Nothing` and
+ * `{a: Missing} = Nothing` are `False`, one boolean, whatever the cells hold
+ * (a free variable or an error included), and `NotEqual` is `True`.
+ */
+function comparesNothingWithCollection(
+  ops: ReadonlyArray<Expression>
+): boolean {
+  return (
+    ops.some((op) => isLibraryNothing(op)) &&
+    ops.some((op) => op.isCollection && !isTextAtom(op))
+  );
 }
 
 /**
@@ -2427,6 +2455,10 @@ function broadcastableComparisonOperands(
           // (`Equal([1,2], (1,2))` is `False`, not a list).
           isTuple(op) ||
           isTupleOrTupleUnionShapedType(op.type.type) ||
+          // An operand typed `nothing` is compared as a whole. The same test
+          // as in `skipBroadcastForVectorOpsOnViews()`: when only one of the
+          // two made it, evaluating the comparison would not end.
+          resolveTypeAlias(op.type.type) === 'nothing' ||
           isPossiblyCollectionTyped(op) ||
           // A DEFINITELY collection-typed operand that is not a collection NODE:
           // a symbol declared `vector<2>` with no value, or an application
@@ -2477,6 +2509,14 @@ function broadcastableComparisonOperands(
  */
 function undecidedElementPair(a: Expression, b: Expression): boolean {
   if (isAbsentScalarSymbol(a) || isAbsentScalarSymbol(b)) return true;
+  // Two dictionaries pair their values by key. With different keys, no value
+  // of an absent cell makes them equal, as with two lengths.
+  if (isDictionary(a) && isDictionary(b)) {
+    const keys = a.keys;
+    if (keys.length !== b.keys.length) return false;
+    if (!keys.every((k) => b.hasKey(k))) return false;
+    return keys.some((k) => undecidedElementPair(a.get(k)!, b.get(k)!));
+  }
   if (!a.isCollection || !b.isCollection) return false;
   if (isTextAtom(a) || isTextAtom(b)) return false;
   if (

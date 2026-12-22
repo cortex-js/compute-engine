@@ -431,7 +431,7 @@ describe('AREA C: TRIGONOMETRY, COMPARISON AND CONSTANTS', () => {
             .expr(['IsSquare', ['Power', ['Add', ['Power', 10, 40], 1], 2]])
             .evaluate()
             .toString(),
-        '"True"',
+        'True',
       ],
     ])('%s', (_, f, value) => {
       const [actual, expected] = isolated(f);
@@ -526,7 +526,10 @@ describe('isSame OF NUMBERS OF TWO ENGINES', () => {
 function digitsAgree(got: string, ref: string): number {
   const norm = (s: string) => {
     // strip sign, decimal point, exponent, leading zeros
-    let t = s.replace(/^-/, '').replace(/[eE][+-]?\d+$/, '').replace('.', '');
+    let t = s
+      .replace(/^-/, '')
+      .replace(/[eE][+-]?\d+$/, '')
+      .replace('.', '');
     t = t.replace(/^0+/, '');
     return t;
   };
@@ -538,7 +541,6 @@ function digitsAgree(got: string, ref: string): number {
 }
 
 describe('Gamma and Digamma caches respect precision', () => {
-
   // mpmath dps=210
   const GAMMA_13 =
     '2.678938534707747633655692940974677644128689377957301100950428327590417610167743819540982889041188789419159049200072263335719084569504472259977713367708469768167289823050003218342550322247156941817555449952728784394779441305765828401';
@@ -554,8 +556,14 @@ describe('Gamma and Digamma caches respect precision', () => {
     const b = new ComputeEngine();
     b.precision = 200;
     try {
-      const g = b.box(['Gamma', ['Rational', 1, 3]]).N().toString();
-      const p = b.box(['Digamma', ['Rational', 1, 3]]).N().toString();
+      const g = b
+        .box(['Gamma', ['Rational', 1, 3]])
+        .N()
+        .toString();
+      const p = b
+        .box(['Digamma', ['Rational', 1, 3]])
+        .N()
+        .toString();
       // Was ~181 correct digits before the round-8 Bernoulli-cache fix.
       expect(digitsAgree(g, GAMMA_13)).toBeGreaterThanOrEqual(199);
       expect(digitsAgree(p, PSI_13)).toBeGreaterThanOrEqual(199);
@@ -572,8 +580,14 @@ describe('Gamma and Digamma caches respect precision', () => {
       e.precision = 30;
       e.box(['Gamma', ['Rational', 1, 3]]).N();
       e.precision = 200;
-      const g = e.box(['Gamma', ['Rational', 1, 3]]).N().toString();
-      const p = e.box(['Digamma', ['Rational', 1, 3]]).N().toString();
+      const g = e
+        .box(['Gamma', ['Rational', 1, 3]])
+        .N()
+        .toString();
+      const p = e
+        .box(['Digamma', ['Rational', 1, 3]])
+        .N()
+        .toString();
       expect(digitsAgree(g, GAMMA_13)).toBeGreaterThanOrEqual(199);
       expect(digitsAgree(p, PSI_13)).toBeGreaterThanOrEqual(199);
     } finally {

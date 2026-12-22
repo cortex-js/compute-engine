@@ -1827,7 +1827,7 @@ const MAX_LAMBDA_INLINE = 1000;
  * inlined body keeps as its name (`betaReduceLambda()`). */
 type InlineBudget = { n: number; avoid?: ReadonlySet<string> };
 
-function inlineLambdaApplications(
+export function inlineLambdaApplications(
   expr: Expression,
   budget: InlineBudget = { n: MAX_LAMBDA_INLINE },
   enclosing: ReadonlySet<string> = EMPTY_NAME_SET
@@ -3314,6 +3314,19 @@ export function shieldedNumericValues(
     values.set(name, value);
   }
   return values.size === 0 ? undefined : values;
+}
+
+/** Whether `withValueShield(ce, names, fn, mode)` hides a value. */
+export function shieldsValue(
+  ce: ComputeEngine,
+  names: Iterable<string>,
+  mode?: 'formula'
+): boolean {
+  for (const name of names) {
+    const def = assignedBindingOutsideBinders(ce, name, mode);
+    if (def !== undefined && 'value' in def) return true;
+  }
+  return false;
 }
 
 /** The first binding of `name` up the current scope chain that is not the

@@ -28,7 +28,10 @@ import {
   decodedUnit,
   isExactConversion,
   exactLinearFactor,
+  rationalFactor,
+  scaleExactly,
   incompatibleUnits,
+  isApproximateMagnitude,
   unitExactlyCancels,
   isSymbolicValue,
   usesExpressionArithmetic,
@@ -94,12 +97,17 @@ function unitSymbol(q: QuantityExpr): string | null {
  *
  * A magnitude that has a numeric value (not a `Measurement`, not symbolic)
  * is converted with expression arithmetic only when the conversion keeps an
- * exact value exact (see `isExactConversion()`). Otherwise the result is a
+ * exact value exact (see `exactLinearFactor()`). Otherwise the result is a
  * float, and the conversion is numeric. For two unit symbols, the expression
  * arithmetic reads `f` and `c` from `unitConversionCoefficients()`, which
  * computes them from exact data: the difference `convert(1) − convert(0)` of
  * two floats loses digits for a temperature (`degC → degF` gives
  * `1.7999999999999972`).
+ *
+ * `approximateSum` is true when a term of the sum is approximate
+ * (`isApproximateMagnitude()`). A term converted by a factor with a power of
+ * π is then a decimal number, because the sum would keep the π:
+ * `(30 ± 1) rad + 90 deg` is `(31.6 ± 1.0) rad`.
  */
 function convertMagnitude(
   ce: ComputeEngine,
@@ -107,14 +115,19 @@ function convertMagnitude(
   opSymbol: string | null,
   opUE: ReturnType<typeof boxedToUnitExpression>,
   targetSymbol: string | null,
-  targetUE: ReturnType<typeof boxedToUnitExpression>
+  targetUE: ReturnType<typeof boxedToUnitExpression>,
+  approximateSum: boolean
 ): Expression | undefined {
+  if (opSymbol && opSymbol === targetSymbol) return mag;
+  if (opUE && targetUE) {
+    const factor = exactLinearFactor(mag, opUE, targetUE);
+    if (factor) {
+      const scaled = scaleExactly(ce, mag, factor);
+      return approximateSum && factor.piPower !== 0 ? scaled?.N() : scaled;
+    }
+  }
   // A magnitude that is not real is converted with expression arithmetic:
   // the numeric conversion reads `.re`, which drops the imaginary part.
-  if (opUE && targetUE) {
-    const factor = exactLinearFactor(opUE, targetUE);
-    if (factor) return multiplyMagnitudes(ce, [mag, ce.number(factor)]);
-  }
   const numeric = !isMeasurement(mag) && !isSymbolicValue(mag) && mag.im === 0;
   // Above machine precision (`bignumPreferred()`), a float magnitude is
   // converted with the exact factor and offset of the conversion
@@ -139,7 +152,7 @@ function convertMagnitude(
           ce.function('Multiply', [...factor, mag]),
           ce.number(map.offset),
         ])
-        .evaluate();
+        .N();
     }
   }
   // The conversion is numeric only when it is not exact, so the result is a
@@ -148,7 +161,6 @@ function convertMagnitude(
   const numericResult = (x: number | null) =>
     x === null ? undefined : asFloat(ce.number(x));
   if (targetSymbol && opSymbol) {
-    if (opSymbol === targetSymbol) return mag;
     const c0 = convertUnit(0, opSymbol, targetSymbol);
     const c1 = convertUnit(1, opSymbol, targetSymbol);
     if (c0 === null || c1 === null) return undefined;
@@ -288,6 +300,9 @@ export function quantityAdd(
   // `usesExpressionArithmetic()`).
   if (usesExpressionArithmetic(quantities.map((q) => q.op1))) {
     const mags: Expression[] = [];
+    const approximateSum = quantities.some((q) =>
+      isApproximateMagnitude(q.op1)
+    );
     for (let i = 0; i < quantities.length; i++) {
       const q = quantities[i];
       const converted = convertMagnitude(
@@ -296,7 +311,8 @@ export function quantityAdd(
         unitSymbol(q),
         unitExprs[i],
         targetSymbol,
-        targetUE
+        targetUE,
+        approximateSum
       );
       if (converted === undefined) return undefined;
       mags.push(converted);
@@ -927,9 +943,13 @@ function quantityDivideMeasurement(
         if (numScale !== null && denScale !== null && denScale !== 0) {
           const ratio = divideMagnitudes(ce, numMag, denMag);
           if (ratio === undefined) return undefined;
-          const factor = exactLinearFactor(numUnit.unit, denUnit.unit);
-          if (factor) return multiplyMagnitudes(ce, [ratio, ce.number(factor)]);
-          return scaleMagnitude(ce, ratio, numScale / denScale);
+          return scaleToUnit(
+            ce,
+            ratio,
+            numUnit.unit,
+            denUnit.unit,
+            numScale / denScale
+          );
         }
       }
     }
@@ -1120,9 +1140,13 @@ function simplifyQuantityUnitMeasurement(
     )
       return ce._fn('Quantity', [mag, canonicalUnit(ce, unit)]);
     if (cancelled) {
-      const factor = exactLinearFactor(ue, cancelled.rebuilt ?? 'rad');
-      const scaled = factor && multiplyMagnitudes(ce, [mag, ce.number(factor)]);
-      mag = scaled ?? scaleMagnitude(ce, mag, cancelled.magnitudeScale);
+      mag = scaleToUnit(
+        ce,
+        mag,
+        ue,
+        cancelled.rebuilt ?? 'rad',
+        cancelled.magnitudeScale
+      );
       if (cancelled.rebuilt === null) return mag;
       // Resolve-only, as in `simplifyQuantityUnit`: a unit name is not a
       // variable.
@@ -1140,19 +1164,40 @@ function simplifyQuantityUnitMeasurement(
       // magnitude. A level (`dB`, `dB·m/m`) stays a quantity.
       if (isDimensionless(dim) && logarithmicExponent(ue) === 0) {
         const scale = getExpressionScale(ue);
-        if (scale !== null) return scaleMagnitude(ce, mag, scale);
+        if (scale !== null) return scaleToUnit(ce, mag, ue, 'rad', scale);
       }
     }
   }
   return ce._fn('Quantity', [mag, canonicalUnit(ce, unit)]);
 }
 
-/** Scale a (possibly `Measurement`) magnitude by a plain factor. */
-function scaleMagnitude(
+/**
+ * The (possibly `Measurement`) magnitude `mag` converted from the unit `from`
+ * to the unit `to`. `scale` is the machine number of the conversion factor.
+ *
+ * The result is exact when the conversion is (`exactLinearFactor()`):
+ * `(165 min)/(1 h)` is `11/4`. Another conversion by a rational factor gives
+ * the float of the exact value, not the product by the rounded `scale`:
+ * `(127 cm)/(5 in)` is the float `10`.
+ */
+function scaleToUnit(
   ce: ComputeEngine,
   mag: Expression,
+  from: UnitExpression,
+  to: UnitExpression,
   scale: number
 ): Expression {
+  const exact = exactLinearFactor(mag, from, to);
+  const linear = exact ?? rationalFactor(from, to);
+  if (linear) {
+    // A magnitude that is not a number (`π`, `x`, a `Measurement`) is
+    // multiplied by the float of the factor, at the working precision.
+    const scaled =
+      exact || isNumber(mag)
+        ? scaleExactly(ce, mag, linear)
+        : multiplyMagnitudes(ce, [mag, asFloat(ce.number(linear.factor))]);
+    if (scaled) return exact ? scaled : asFloat(scaled);
+  }
   if (scale === 1) return mag;
   return affineMagnitude(ce, mag, scale, 0);
 }

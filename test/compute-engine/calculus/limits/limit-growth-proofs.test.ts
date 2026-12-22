@@ -147,6 +147,6 @@ describe('A FORM THAT THE RULES CANNOT DECIDE STAYS UNEVALUATED', () => {
     // limit is 1/2. L'Hôpital's rule does not apply: the quotient of the
     // derivatives tends to +∞.
     const v = atPosInf('(10^{-30}+e^{-100x})/(2\\cdot10^{-30}+e^{-200x})');
-    expect(v === '1/2' || v.startsWith('lim')).toBe(true);
+    expect(v).toBe('0.5');
   });
 });

@@ -260,3 +260,174 @@ describe('Bound with the name of the variable of its own limit', () => {
     expect(e.evaluate().toString()).toBe('x');
   });
 });
+
+// CE-3913. The name of a library constant is the variable where a parameter
+// of the integrand, or a limit, binds it.
+describe('Integration variable with the name of a constant', () => {
+  const value = (expr: unknown) => {
+    const e = new ComputeEngine().box(expr as never);
+    return [e.evaluate().toString(), numeric(e)];
+  };
+
+  test('the witness of CE-3913, as written', () => {
+    const ce = new ComputeEngine();
+    const a = ce.box([
+      'Integrate',
+      ['Function', ['Multiply', 2, 'i'], 'i'],
+      ['Limits', 'Nothing', 0, 2],
+    ]);
+    expect(a.evaluate().toString()).toBe('4');
+    expect(numeric(a)).toBe('4');
+    const b = ce.box([
+      'Integrate',
+      ['Function', ['List', 1, 'i'], 'i'],
+      ['Limits', 'Nothing', 0, 2],
+    ]);
+    expect(b.evaluate().toString()).toBe('[2,2]');
+    expect(numeric(b)).toBe('["List",2,2]');
+  });
+
+  test.each(['i', 'e', 'Pi'])('the parameter %s', (v) => {
+    const over = (body: unknown, ...limits: unknown[]) =>
+      value(['Integrate', ['Function', body, v], ...limits]);
+    const limit = ['Limits', 'Nothing', 0, 2];
+    expect(over(['Multiply', 2, v], limit)).toEqual(['4', '4']);
+    expect(over(['Tuple', 1, v], limit)).toEqual(['(2, 2)', '["Tuple",2,2]']);
+    expect(over(['Abs', ['Subtract', v, 1]], limit)).toEqual(['1', '1']);
+    expect(
+      over(['Multiply', 2, v], ['Limits', 'Nothing', 0, ['List', 1, 2]])
+    ).toEqual(['[1,4]', '["List",1,4]']);
+  });
+
+  test.each([
+    ['Tuple', [['Tuple', 'Nothing', 0, 2]]],
+    ['Range', [['Range', 0, 2]]],
+    ['two bounds', [['Limits', 0, 2]]],
+    ['flat operands', ['Nothing', 0, 2]],
+  ])('the limit written as %s', (_, limits) => {
+    expect(
+      value(['Integrate', ['Function', ['Multiply', 2, 'i'], 'i'], ...limits])
+    ).toEqual(['4', '4']);
+  });
+
+  test('an annotated parameter', () => {
+    expect(
+      value([
+        'Integrate',
+        ['Function', ['Multiply', 2, 'i'], ['Typed', 'i', "'real'"]],
+        ['Limits', 'Nothing', 0, 2],
+      ])
+    ).toEqual(['4', '4']);
+  });
+
+  test.each(['i', 'e', 'Pi'])(
+    'the bound of a later limit reads the variable %s',
+    (v) => {
+      expect(
+        value([
+          'Integrate',
+          ['Function', 1, v, 'y'],
+          ['Limits', 'Nothing', 0, 1],
+          ['Limits', 'y', 0, v],
+        ])
+      ).toEqual(['1/2', '0.5']);
+      // The variable of a limit after the first one, which names it.
+      expect(
+        value([
+          'Integrate',
+          ['Function', 1, 'x', v, 'z'],
+          ['Limits', 'x', 0, 1],
+          ['Limits', v, 0, 1],
+          ['Limits', 'z', 0, v],
+        ])
+      ).toEqual(['1/2', '0.5']);
+    }
+  );
+
+  // The bounds of a limit are outside the scope of its variable, and a bound
+  // of an earlier limit too.
+  test('a bound outside the scope of the variable reads the constant', () => {
+    expect(
+      value([
+        'Integrate',
+        ['Function', 'i', 'i'],
+        ['Limits', 'Nothing', 0, ['Abs', 'i']],
+      ])
+    ).toEqual(['1/2', '0.5']);
+    expect(
+      value([
+        'Integrate',
+        ['Function', 1, 'x', 'i'],
+        ['Limits', 'Nothing', 0, ['Abs', 'i']],
+        ['Limits', 'Nothing', 0, 3],
+      ])
+    ).toEqual(['3', '3']);
+  });
+
+  // The limit of `x` names no variable, and the later limit binds the name of
+  // the constant that its bound reads.
+  test.each(['Pi', 'k'])('an earlier bound reads the constant %s', (v) => {
+    const ce = new ComputeEngine();
+    ce.declare('k', { value: 5, isConstant: true });
+    const over = (body: unknown) =>
+      ce.box([
+        'Integrate',
+        ['Function', body, 'x', v],
+        ['Limits', 'Nothing', 0, v],
+        ['Limits', 'Nothing', 0, 3],
+      ] as never);
+    const e = over(1);
+    expect(e.evaluate().toString()).toBe(v === 'Pi' ? '3pi' : '15');
+    const c = v === 'Pi' ? Math.PI : 5;
+    expect(Number(numeric(e))).toBeCloseTo(3 * c, 10);
+    const [first, second] = JSON.parse(numeric(over(['List', 1, 'x']))).slice(
+      1
+    );
+    expect(first).toBeCloseTo(3 * c, 10);
+    expect(second).toBeCloseTo((3 * c * c) / 2, 10);
+  });
+
+  // The canonical form of the bound `i^2`, read before the variable is
+  // declared, is -1.
+  test('a compound bound, from the raw form', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box(
+      [
+        'Integrate',
+        ['Function', 1, 'i', 'y'],
+        ['Limits', 'Nothing', 0, 1],
+        ['Limits', 'y', 0, ['Power', 'i', 2]],
+      ],
+      { form: 'raw' }
+    ).canonical;
+    expect(e.evaluate().toString()).toBe('1/3');
+    expect(Number(numeric(e))).toBeCloseTo(1 / 3, 12);
+  });
+
+  test('a constant that no parameter names keeps its value', () => {
+    const e = new ComputeEngine().box([
+      'Integrate',
+      ['Function', ['Multiply', 'i', 'x'], 'x'],
+      ['Limits', 'Nothing', 0, 2],
+    ]);
+    expect(e.evaluate().toString()).toBe('2i');
+  });
+
+  test('the canonical form names the variable and is stable', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box([
+      'Integrate',
+      ['Function', ['Multiply', 2, 'i'], 'i'],
+      ['Limits', 'Nothing', 0, 2],
+    ]);
+    expect(e.json).toEqual([
+      'Integrate',
+      ['Function', ['Block', ['Multiply', 2, 'i']], 'i'],
+      ['Limits', 'i', 0, 2],
+    ]);
+    expect(ce.box(e.json).isSame(e)).toBe(true);
+    // The declaration of the variable stays in the scope of the integral.
+    expect(ce.box('i').evaluate().toString()).toBe('i');
+    expect(ce.box(['Power', 'i', 2]).evaluate().toString()).toBe('-1');
+  });
+});

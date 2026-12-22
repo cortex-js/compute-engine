@@ -1,5 +1,6 @@
 import { Expression } from '../../../src/math-json/types.ts';
 import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil';
 import { BigDecimal } from '../../../src/big-decimal';
 import { isTensor } from '../../../src/compute-engine/boxed-expression/type-guards';
 import { engine, exprToString } from '../../utils';
@@ -4227,6 +4228,98 @@ describe('COLLECTION EQUALITY IS REPRESENTATION-INSENSITIVE', () => {
   });
 });
 
+// The bounds of a range and the end points of an interval are compared by
+// their values, not by the machine numbers nearest to them (CE-3999).
+describe('Equality of two ranges and of two intervals (CE-3999)', () => {
+  const run = (source: string): Expression => {
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.diagnostics).toEqual([]);
+    return result.value.json;
+  };
+  // `h` is the machine number nearest to 14/15
+  const H = `let X = N(enclosure(14/15))
+let h = match X { Enclosure(lo, hi) => hi; _ => NaN }
+`;
+
+  test('a machine number and the rational it is nearest to are two bounds', () => {
+    expect(
+      run(
+        `${H}[h == 14/15, Range(h, 5, 1) == Range(14/15, 5, 1), listFrom(Range(h, 2, 1)) == listFrom(Range(14/15, 2, 1))]`
+      )
+    ).toEqual(['List', 'False', 'False', 'False']);
+  });
+
+  test.each([
+    // Each part of the range
+    ['Range(h, 5) == Range(14/15, 5)', 'False'],
+    ['Range(1, h, 1) == Range(1, 14/15, 1)', 'False'],
+    ['Range(0, 5, h) == Range(0, 5, 14/15)', 'False'],
+    ['Range(h, 5) == Range(h, 5, 1)', 'True'],
+    ['Range(2^60, 2^60 + 3) == Range(2^60, 2^60 + 4)', 'False'],
+    ['Range(2^60, 2^60 + 3) == Range(2^60, 2^60 + 3, 1)', 'True'],
+    ['Range(1, 10^400) == Range(1, oo)', 'False'],
+    ['Range(1, oo) == Range(1, oo)', 'True'],
+    // The step that is not written
+    ['Range(5) == Range(1, 5, 1)', 'True'],
+    ['Range(5, 1) == Range(5, 1, -1)', 'True'],
+    ['Range(2^60 + 1, 2^60) == Range(2^60 + 1, 2^60, -1)', 'True'],
+    // A bound that is not a number literal
+    ['Range(0, pi, 1) == Range(0, pi, 1)', 'True'],
+    ['Range(1, Length(Range(1, 4))) == Range(1, 4)', 'True'],
+    ['Interval(h, 5) == Interval(14/15, 5)', 'False'],
+    ['Interval(0, h) == Interval(0, 14/15)', 'False'],
+    ['Interval(h, 5) == Interval(h, 5)', 'True'],
+    ['Interval(Open(2^60), 2^61) == Interval(Open(2^60 + 1), 2^61)', 'False'],
+    ['Interval(Open(0), 1) == Interval(0, 1)', 'False'],
+    ['Interval(Open(0), oo) == PositiveNumbers', 'True'],
+  ])('%s', (source, expected) => {
+    expect(run(H + source)).toEqual(expected);
+  });
+
+  // `tick()` is 1, then 2, then 3…: each read of a bound gives another number
+  const ticking = () => {
+    const ce = new ComputeEngine();
+    const counter = { calls: 0 };
+    ce.declare('tick', {
+      signature: '() -> integer',
+      pure: false,
+      evaluate: () => ce.number(++counter.calls),
+    });
+    return { ce, counter };
+  };
+
+  test('an end point of an interval is evaluated once', () => {
+    const { ce, counter } = ticking();
+    const a = ce.box(['Interval', ['tick'], 10]);
+    expect(a.isEqual(ce.box(['Interval', 1, 10]))).toBe(true);
+    expect(counter.calls).toBe(1);
+    const open = ce.box(['Interval', ['Open', ['tick']], 10]);
+    expect(open.isEqual(ce.box(['Interval', ['Open', 2], 10]))).toBe(true);
+    expect(counter.calls).toBe(2);
+  });
+
+  test('the step that is not written comes from the bound that is compared', () => {
+    const { ce, counter } = ticking();
+    // The first read decides that the bound is a number, the second read is
+    // the value: `Range(3, 2)` goes down. A third read would be 3, and the
+    // step would be 1.
+    const a = ce.box(['Range', 3, ['tick']]);
+    expect(a.isEqual(ce.box(['Range', 3, 2, -1]))).toBe(true);
+    expect(counter.calls).toBe(2);
+  });
+
+  test('an interval with a symbolic end point is undecided', () => {
+    const ce = new ComputeEngine();
+    const a = ce.box(['Interval', 0, 'k']);
+    const b = ce.box(['Interval', 0, 1]);
+    expect(a.isEqual(b)).toBe(undefined);
+    expect(b.isEqual(a)).toBe(undefined);
+    expect(a.isEqual(ce.box(5))).toBe(false);
+    ce.assign('k', 1);
+    expect(a.isEqual(b)).toBe(true);
+  });
+});
+
 describe('Scan invalid initial value (finding 6)', () => {
   const add = ['Function', ['Add', 'a', 'b'], 'a', 'b'] as Expression;
 
@@ -5071,15 +5164,15 @@ describe('Lambda application substitutes the element into an undetermined body',
   test('Map each() holds the body but substitutes the element value', () => {
     const e = ce.box(['Map', undeterminedFn, 'd']);
     expect([...e.each()].map((x) => x.toString())).toEqual([
-      'Which(1 == m, 1000000000, "True", 1)',
-      'Which(2 == m, 1000000000, "True", 2)',
-      'Which(3 == m, 1000000000, "True", 3)',
+      'Which(1 == m, 1000000000, True, 1)',
+      'Which(2 == m, 1000000000, True, 2)',
+      'Which(3 == m, 1000000000, True, 3)',
     ]);
   });
 
   test('Map evaluate() holds the body but substitutes the element value', () => {
     expect(ce.box(['Map', undeterminedFn, 'd']).evaluate().toString()).toBe(
-      '[Which(1 == m, 1000000000, "True", 1),Which(2 == m, 1000000000, "True", 2),Which(3 == m, 1000000000, "True", 3)]'
+      '[Which(1 == m, 1000000000, True, 1),Which(2 == m, 1000000000, True, 2),Which(3 == m, 1000000000, True, 3)]'
     );
   });
 
@@ -5089,15 +5182,15 @@ describe('Lambda application substitutes the element into an undetermined body',
         x.toString()
       )
     ).toEqual([
-      'Which(1 == m, 1000000000, "True", 1)',
-      'Which(2 == m, 1000000000, "True", 2)',
-      'Which(3 == m, 1000000000, "True", 3)',
+      'Which(1 == m, 1000000000, True, 1)',
+      'Which(2 == m, 1000000000, True, 2)',
+      'Which(3 == m, 1000000000, True, 3)',
     ]);
   });
 
   test('direct Apply substitutes the argument into an undetermined body', () => {
     expect(ce.box(['Apply', undeterminedFn, 2]).evaluate().toString()).toBe(
-      'Which(2 == m, 1000000000, "True", 2)'
+      'Which(2 == m, 1000000000, True, 2)'
     );
   });
 
@@ -6651,7 +6744,7 @@ describe('BARE `_` IS THE IDENTITY FUNCTION SHORTHAND (regression)', () => {
         .box(['Filter', ['List', 'True', 'False', ['Greater', 1, 0]], '_'])
         .evaluate()
         .toString()
-    ).toBe('["True","True"]');
+    ).toBe('[True,True]');
   });
 
   test('Sort(xs, _) sorts by the identity KEY (a unary function is a key)', () => {
@@ -7414,7 +7507,7 @@ describe('Wolfram call forms of the list heads', () => {
         ],
         3,
       ],
-      '"False"',
+      'False',
     ],
   ];
   for (const [name, expr, expected] of cases)

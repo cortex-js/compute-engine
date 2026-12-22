@@ -44,18 +44,26 @@ describe('CE-1510: A RANGE BOUND IS EVALUATED ONCE PER EVALUATION', () => {
     ['Multiply', ['Multiply', 2, range], '[2,4,6]'],
     ['Negate', ['Negate', range], '[-1,-2,-3]'],
     ['Divide', ['Divide', 1, range], '[1,1/2,1/3]'],
-    ['Less', ['Less', range, 2], '["True","False","False"]'],
+    ['Less', ['Less', range, 2], '[True,False,False]'],
   ] as const)('%s', (_name, json, value) => {
     const { ce, counter } = engine(3);
-    expect(ce.box(json as any).evaluate().toString()).toBe(value);
+    expect(
+      ce
+        .box(json as any)
+        .evaluate()
+        .toString()
+    ).toBe(value);
     expect(counter.calls).toBe(2);
   });
 
   test('the count does not depend on the length of the list', () => {
     const { ce, counter } = engine(6);
-    expect(ce.box(['Add', 1, range] as any).evaluate().toString()).toBe(
-      '[2,3,4,5,6,7]'
-    );
+    expect(
+      ce
+        .box(['Add', 1, range] as any)
+        .evaluate()
+        .toString()
+    ).toBe('[2,3,4,5,6,7]');
     expect(counter.calls).toBe(2);
   });
 
@@ -70,7 +78,12 @@ describe('CE-1510: A RANGE BOUND IS EVALUATED ONCE PER EVALUATION', () => {
     ],
   ] as const)('%s', (_name, json, n, value) => {
     const { ce, counter } = engine(n);
-    expect(ce.box(json as any).evaluate().toString()).toBe(value);
+    expect(
+      ce
+        .box(json as any)
+        .evaluate()
+        .toString()
+    ).toBe(value);
     expect(counter.calls).toBe(2 + n);
   });
 
@@ -141,8 +154,6 @@ describe('CE-1510: A RANGE BOUND IS EVALUATED ONCE PER EVALUATION', () => {
       ['Function', ['Add', 1, ['Range', 1, ['Multiply', 2, 'k']]], 'k'],
       ['Range', 1, 3],
     ]);
-    expect(expr.evaluate().toString()).toBe(
-      '[[2,3],[2,3,4,5],[2,3,4,5,6,7]]'
-    );
+    expect(expr.evaluate().toString()).toBe('[[2,3],[2,3,4,5],[2,3,4,5,6,7]]');
   });
 });

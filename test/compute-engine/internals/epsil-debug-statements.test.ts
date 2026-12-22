@@ -134,7 +134,7 @@ describe('Statements that can pause', () => {
     const run = await check(
       'let a = any([1, 2, 3], k => do { let t = k; t > 1 })\nlet b = all([1, 2, 3], k => do { let u = k; u > 0 })\na && b'
     );
-    expect(run.value).toBe('"True"');
+    expect(run.value).toBe('True');
     expect(run.cannotPause).toEqual([]);
     expect(run.reached).toEqual(
       expect.arrayContaining(['let t = k', 'let u = k'])
@@ -183,14 +183,14 @@ describe('Statements that can pause', () => {
 
   test('a shorthand function whose slot is the callee', async () => {
     const run = await check('any([t => t > 0], _1(1))');
-    expect(run.value).toBe('"True"');
+    expect(run.value).toBe('True');
     expect(run.reached).toContain('_1(1)');
     expect(run.canPause).toContain('_1(1)');
   });
 
   test('the body of a shorthand function, listed once as a whole', async () => {
     const run = await check('any([1, 2], _1 > 1 + 2 * _1)');
-    expect(run.value).toBe('"False"');
+    expect(run.value).toBe('False');
     expect(run.reached).toContain('_1 > 1 + 2 * _1');
     expect(run.canPause).toEqual([
       'any([1, 2], _1 > 1 + 2 * _1)',
@@ -307,7 +307,7 @@ describe('Statements listed as "can pause" that never pause', () => {
     const run = await check(
       'withRandomSeed(7, do {\n  let s = 0\n  for k in 1..2 { s += k }\n  parallel for k in 1..2 { s += random(1..3) }\n  s > 0\n})'
     );
-    expect(run.value).toBe('"True"');
+    expect(run.value).toBe('True');
     expect(run.reached).toEqual([
       'withRandomSeed(7, do {\n  let s = 0\n  for k in 1..2 { s += k }\n  parallel for k in 1..2 { s += random(1..3) }\n  s > 0\n})',
     ]);

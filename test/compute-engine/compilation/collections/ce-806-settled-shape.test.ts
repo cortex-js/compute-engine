@@ -74,7 +74,11 @@ function compiledAndEvaluated(
 }
 
 describe('MAX AND MIN OF ONE LIST OPERAND (CE-806)', () => {
-  const blend = ['Add', ['Multiply', 'L', ['Subtract', 1, 'v']], ['Multiply', 'M', 'v']];
+  const blend = [
+    'Add',
+    ['Multiply', 'L', ['Subtract', 1, 'v']],
+    ['Multiply', 'M', 'v'],
+  ];
   test.each([
     ['Max', [1, 5, 2], [4, 0, 3]],
     ['Min', [1, 5, 2], [4, 0, 3]],
@@ -95,7 +99,6 @@ describe('MAX AND MIN OF ONE LIST OPERAND (CE-806)', () => {
     expect(r.compiled).toBeNaN();
     expect(r.evaluated).toBeNaN();
   });
-
 });
 
 describe('THE INTERVAL-JS FOLD OF A LIST SYMBOL (CE-806)', () => {
@@ -130,9 +133,7 @@ describe('THE INTERVAL-JS FOLD OF A LIST SYMBOL (CE-806)', () => {
       fallback: false,
     } as any);
     expect(max.code).not.toContain('Array.isArray');
-    expect((max.run!({ L: [] } as never) as IntervalResult).kind).toBe(
-      'empty'
-    );
+    expect((max.run!({ L: [] } as never) as IntervalResult).kind).toBe('empty');
   });
 
   test.each([
@@ -140,7 +141,7 @@ describe('THE INTERVAL-JS FOLD OF A LIST SYMBOL (CE-806)', () => {
     [['Max', ['Multiply', 2, 'b']], 'b'],
     [
       ['Sum', ['Which', ['Greater', 'x', 0], 'L', 'True', 'x']],
-      'Which(Less(0, x), L, "True", x)',
+      'Which(Less(0, x), L, True, x)',
     ],
   ] as const)(
     '%j, a source that can be a number or a list, declines',
@@ -212,10 +213,7 @@ describe('THE INTERVAL-JS FOLD OF A LIST SYMBOL (CE-806)', () => {
     ce.declare('x', 'real');
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const r = compile(
-      ce.box([
-        'Sum',
-        ['Which', ['Greater', 'x', 0], 'L', 'True', 'x'],
-      ] as any),
+      ce.box(['Sum', ['Which', ['Greater', 'x', 0], 'L', 'True', 'x']] as any),
       { to: 'interval-js' } as any
     );
     warn.mockRestore();

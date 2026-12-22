@@ -227,7 +227,7 @@ describe('CE-3003: the last elements of a filter, and a join of a filtered strin
     ['sum(take(filter(1..5, keep), -2))', 'j > 1', '(9, 5)'],
     ['length(take(filter(1..5, keep), -2))', 'j > 1', '(2, 5)'],
     // The emptiness stops the walk at the first element that passes.
-    ['isEmpty(take(filter(1..5, keep), -2))', 'j > 1', '("False", 2)'],
+    ['isEmpty(take(filter(1..5, keep), -2))', 'j > 1', '(False, 2)'],
     [
       'join(filter("abcde", keep), "x", filter("ab", keep))',
       'j != "a"',
@@ -343,9 +343,8 @@ describe('CE-2964: a full materialization of a view of a filter applies the call
   });
 
   // A walk that gives up at the iteration limit (a long run of rejected
-  // elements) gives the result it gave before, and walks the filter once:
-  // the lazy form when no element was found, and a list that ends with a
-  // placeholder otherwise.
+  // elements) gives the lazy form, also when it found some elements
+  // (CE-3998), and walks the filter once.
   test('a walk that gives up at the iteration limit', () => {
     const [value, calls] = materialize(
       (f) => ['Take', f, 2],
@@ -362,7 +361,7 @@ describe('CE-2964: a full materialization of a view of a filter applies the call
       ['Or', ['Equal', 'j', 1], ['Greater', 'j', 2999]],
       ['Range', 1, 3000]
     );
-    expect(value).toBe('[1,...]');
+    expect(value).toMatch(/^Filter\(/);
     expect(Number(calls)).toBeLessThan(1100);
   });
 

@@ -50,7 +50,7 @@ import { protocolEdges } from '../conformance-store.js';
 import { protocolMemberEffects } from './protocol-member-effects-hook.js';
 import { callableBindingInContext, readsActivationHalf } from './binders.js';
 import { unwrapBroadcastableParams } from './callback-broadcast-admission.js';
-import { scopeActivationTemplate } from './ambient-chain.js';
+import { writtenScopeOf } from './ambient-chain.js';
 import { reduceType, typesOverlap } from '../../common/type/reduce.js';
 import { parseType } from '../../common/type/parse.js';
 import {
@@ -193,6 +193,23 @@ export interface InferredLiteralEffects {
    * (`_deriveEffects` in `boxed-operator-definition.ts`) instead of freezing
    * the value it saw. */
   consultsRegistry: boolean;
+}
+
+/** An assignment can widen a declared contract only through a literal.
+ * A value with a contract can receive a literal later. For an operator
+ * both the declaration and the body must be present. A deferred library
+ * body counts until the definition is built.
+ *
+ * Never clear this flag. A popped scope can be pushed again and a
+ * rollback can reinstate a definition. A stale positive costs a scan. */
+const enginesWithContracts = new WeakSet<object>();
+
+export function noteEffectContract(ce: object): void {
+  enginesWithContracts.add(ce);
+}
+
+export function mayHaveEffectContracts(ce: object): boolean {
+  return enginesWithContracts.has(ce);
 }
 
 /**
@@ -5725,8 +5742,9 @@ function storedFunctionLiteral(
     !found.def.value._programVariable
   ) {
     // A node boxed in a run reads the local in the activation of the
-    // block: the text is the text of the block that it activates.
-    const block = scopeActivationTemplate(found.scope) ?? found.scope;
+    // block, or in the call frame when the block is the body of a function:
+    // the text is the text of the block that the run evaluates.
+    const block = writtenScopeOf(found.scope) ?? found.scope;
     const literal = blockLocalLiteral(name, block);
     return literal === undefined ? undefined : { literal, home: block };
   }
@@ -5855,24 +5873,47 @@ export function blockLocalWrittenOnce(name: string, scope: Scope): boolean {
 
 /** Whether one node of `statements`, at any depth, writes `name`
  *  (`writesOf()`): `blockLocalWrittenOnce()` of the statements of a block
- *  with no scope of its own (a `Program`). */
+ *  with no scope of its own (a `Program`). With `def`, the definition of
+ *  `name` that the statements declare, a write in a nested `Block` that binds
+ *  `name` to another definition is a write of another variable. */
 export function writtenOnce(
   name: string,
-  statements: readonly Expression[]
+  statements: readonly Expression[],
+  def?: object
 ): boolean {
-  return writesOf(statements, name) === 1;
+  return writesOf(statements, name, def) === 1;
 }
 
 /** The number of nodes of `statements`, at any depth, that write `name`:
  * an `Assign`, `AddTo`, `Declare` or `DefineFunction` whose target is
- * `name`, or whose target mentions it (a store through it). */
-function writesOf(statements: readonly Expression[], name: string): number {
+ * `name`, or whose target mentions it (a store through it). `def`: see
+ * `writtenOnce()`. */
+function writesOf(
+  statements: readonly Expression[],
+  name: string,
+  def?: object
+): number {
   let count = 0;
   const seen = new Set<Expression>();
-  const visit = (expr: Expression): void => {
+  const seenHidden = new Set<Expression>();
+  // `hidden`: a `Block` around `expr` binds `name` to another definition than
+  // `def`. The initial value of its declaration there still reads and writes
+  // the variable `def`. The scope of another binder hides nothing: the source
+  // of a `for name in …` loop is evaluated outside it.
+  const visit = (expr: Expression, hidden: boolean): void => {
     const ops = walkedOperands(expr);
-    if (ops === undefined || seen.has(expr)) return;
-    seen.add(expr);
+    if (ops === undefined || (hidden ? seenHidden : seen).has(expr)) return;
+    (hidden ? seenHidden : seen).add(expr);
+    if (def !== undefined && isFunction(expr, 'Block')) {
+      const own = expr.localScope?.bindings.get(name);
+      if (own !== undefined) hidden = !('value' in own) || own.value !== def;
+    }
+    if (hidden) {
+      const declares =
+        isFunction(expr, 'Declare') && assignTargets(expr).includes(name);
+      for (const op of ops) visit(op, !declares);
+      return;
+    }
     if (
       isFunction(expr) &&
       (expr.operator === 'Assign' ||
@@ -5889,9 +5930,9 @@ function writesOf(statements: readonly Expression[], name: string): number {
       )
         count += 1;
     }
-    for (const op of ops) visit(op);
+    for (const op of ops) visit(op, false);
   };
-  for (const statement of statements) visit(statement);
+  for (const statement of statements) visit(statement, false);
   return count;
 }
 

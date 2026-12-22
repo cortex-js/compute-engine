@@ -237,9 +237,7 @@ describe('EPSIL A FAILED CELL IN A LOOP OR COMPREHENSION HEADER', () => {
     // The failed cell of the header is in the value of the last statement,
     // so it is not reported as a diagnostic at the header too.
     expect(run('[x for x in [1, g("a"), 3]]').at).toEqual([LET_XS]);
-    expect(run('[isError(x) for x in xs]').value).toBe(
-      '["False","True","False"]'
-    );
+    expect(run('[isError(x) for x in xs]').value).toBe('[False,True,False]');
   });
 
   test('a guard that fails on the cell keeps the error in place', () => {
@@ -292,7 +290,7 @@ describe('EPSIL OPERATORS OVER A NESTED FAILED CELL', () => {
 
 describe('EPSIL MEMBERSHIP AND EQUALITY OVER A FAILED CELL', () => {
   test('a match among the valid cells decides membership', () => {
-    expect(run('1 in xs').value).toBe('"True"');
+    expect(run('1 in xs').value).toBe('True');
     // Before: `False`, although the failed cell could be `2`.
     expect(run('2 in xs').value).toBe(ERR);
   });
@@ -301,7 +299,7 @@ describe('EPSIL MEMBERSHIP AND EQUALITY OVER A FAILED CELL', () => {
     // Before: `True`.
     expect(run('xs == xs').value).toBe(ERR);
     // A valid cell that differs decides.
-    expect(run('xs == [2, 2, 3]').value).toBe('"False"');
+    expect(run('xs == [2, 2, 3]').value).toBe('False');
   });
 
   test('a user predicate applied to a bare failed cell is the error', () => {
@@ -318,7 +316,7 @@ describe('EPSIL DEDUP AND A MAPPED SOURCE WITH A FAILED ELEMENT', () => {
   });
 
   test('membership in a mapped list reads the failed element', () => {
-    expect(run('1 in map((u) => 1/u, [1, "a"])').value).toBe('"True"');
+    expect(run('1 in map((u) => 1/u, [1, "a"])').value).toBe('True');
     expect(run('5 in map((u) => 1/u, [1, "a"])').value).toBe(ERR);
   });
 });

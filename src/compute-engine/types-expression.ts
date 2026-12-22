@@ -3098,11 +3098,13 @@ export interface Expression {
   /** Mathematical equality (strong equality), that is the value
    * of this expression and the value of `other` are numerically equal.
    *
-   * An expression without free variables is evaluated numerically, and the
-   * two values are compared. Numbers whose difference is less than
-   * `engine.tolerance` are considered equal. This tolerance is set when the
-   * `engine.precision` is changed to be such that the last two digits are
-   * ignored.
+   * An expression without free variables is evaluated, and the two values
+   * are compared with no tolerance: two exact numbers by their exact values,
+   * and a floating point number and another number by their values at the
+   * working precision (`engine.precision`). Two expressions with the same
+   * `.N()` value are equal, although the `Equal` operator, which compares the
+   * results of `.evaluate()`, can find a difference in the last digit. Use
+   * `expr.is(other)` to compare within `engine.tolerance`.
    *
    * Evaluating the expressions may be expensive. Other options to consider
    * to compare two expressions include:
@@ -3153,7 +3155,7 @@ export interface Expression {
    * | Method | Semantics |
    * | --- | --- |
    * | `expr.isSame(other)` | **Structural**: syntactic equality of the canonical forms. Always decidable, no evaluation. |
-   * | `expr.isEqual(other)` | **Arithmetic**: the values are equal (within `engine.tolerance`). |
+   * | `expr.isEqual(other)` | **Arithmetic**: the values are equal, with no tolerance. |
    * | `expr.isIdenticallyEqual(other)` | **Identity**: the two expressions are equal for every value of their free variables. |
    *
    * Three-valued: `true` when identity could be established, `false` when the

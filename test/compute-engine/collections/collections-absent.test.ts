@@ -176,17 +176,17 @@ describe('Rule C: search is structural', () => {
     [['IndexOf', L(1, 2), 'Missing'], '0'],
     [['IndexOf', L(1, 'NaN'), 'Missing'], '0'],
     [['IndexOf', L(1, 'Missing'), 'Undefined'], '0'],
-    [['Contains', L(1, 'NaN'), 'NaN'], '"True"'],
-    [['Contains', L(1, 'Missing'), 'Missing'], '"True"'],
-    [['Contains', L(1, 'Missing'), 5], '"False"'],
-    [['Contains', L('Missing', 5), 5], '"True"'],
-    [['Contains', L(1, 2), 'NaN'], '"False"'],
+    [['Contains', L(1, 'NaN'), 'NaN'], 'True'],
+    [['Contains', L(1, 'Missing'), 'Missing'], 'True'],
+    [['Contains', L(1, 'Missing'), 5], 'False'],
+    [['Contains', L('Missing', 5), 5], 'True'],
+    [['Contains', L(1, 2), 'NaN'], 'False'],
     [['Count', L('NaN', 1, 'NaN'), 'NaN'], '2'],
     [['Count', L('Missing', 'Missing'), 'Missing'], '2'],
-    [['Element', 'NaN', L(1, 'NaN')], '"True"'],
-    [['Element', 'Missing', L(1, 'Missing')], '"True"'],
-    [['Element', 3, L(1, 'Missing')], '"False"'],
-    [['NotElement', 'NaN', L(1, 'NaN')], '"False"'],
+    [['Element', 'NaN', L(1, 'NaN')], 'True'],
+    [['Element', 'Missing', L(1, 'Missing')], 'True'],
+    [['Element', 3, L(1, 'Missing')], 'False'],
+    [['NotElement', 'NaN', L(1, 'NaN')], 'False'],
     // A search never answers a marker for a marker CELL: the else branch of
     // a `Which` on a not-found search is taken.
     [['Which', ['Contains', L(1, 'Missing'), 5], 'a', 'True', 'b'], 'b'],
@@ -202,13 +202,13 @@ describe('Rule C: search is structural', () => {
       parsed(
         '\\operatorname{Contains}([1, \\operatorname{Missing}], \\operatorname{Missing})'
       )
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       parsed('\\operatorname{Contains}([1, \\operatorname{Missing}], 5)')
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       parsed('\\operatorname{Element}(\\mathrm{NaN}, [1, \\mathrm{NaN}])')
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('the markers are found with a predicate too', () => {
@@ -223,14 +223,14 @@ describe('Rule C: search is structural', () => {
 
   test('membership and comparison are different questions', () => {
     // `NaN = NaN` is IEEE `False`; `NaN ∈ [NaN]` is structural `True`.
-    expect(value(['Equal', 'NaN', 'NaN'])).toBe('"False"');
-    expect(value(['Contains', L('NaN'), 'NaN'])).toBe('"True"');
+    expect(value(['Equal', 'NaN', 'NaN'])).toBe('False');
+    expect(value(['Contains', L('NaN'), 'NaN'])).toBe('True');
     // `Missing = Missing` is `False`, as `NaN = NaN` is (user decision of
     // 2026-11-02, two-valued comparisons); `Missing ∈ [Missing]` is `True`.
-    expect(value(['Equal', 'Missing', 'Missing'])).toBe('"False"');
-    expect(value(['Contains', L('Missing'), 'Missing'])).toBe('"True"');
+    expect(value(['Equal', 'Missing', 'Missing'])).toBe('False');
+    expect(value(['Contains', L('Missing'), 'Missing'])).toBe('True');
     // A whole-collection equality with an absent cell is `False` too.
-    expect(value(['Equal', L(1, 'Missing'), L(1, 5)])).toBe('"False"');
+    expect(value(['Equal', L(1, 'Missing'), L(1, 5)])).toBe('False');
   });
 });
 
@@ -253,23 +253,23 @@ describe('Rule D: selection keeps a decided True, quantifiers are two-valued', (
     [['Find', L('Missing'), gt0], '"Missing"'],
     [['Partition', L(1, 'Missing', -1), gt0], '[[1],["Missing",-1]]'],
     // Quantifiers: the table of `Or` and `And`, an absent answer `False`.
-    [['Any', L(1, 'Missing', 3), gt2], '"True"'],
-    [['Any', L(1, 'Missing'), gt2], '"False"'],
-    [['All', L(1, 'Missing', 3), gt0], '"False"'],
-    [['All', L(1, 'Missing', -1), gt0], '"False"'],
-    [['Any', L()], '"False"'],
-    [['All', L()], '"True"'],
+    [['Any', L(1, 'Missing', 3), gt2], 'True'],
+    [['Any', L(1, 'Missing'), gt2], 'False'],
+    [['All', L(1, 'Missing', 3), gt0], 'False'],
+    [['All', L(1, 'Missing', -1), gt0], 'False'],
+    [['Any', L()], 'False'],
+    [['All', L()], 'True'],
     // Without a predicate, the elements are the answers.
-    [['Any', L('False', 'Missing')], '"False"'],
-    [['Any', L('True', 'Missing')], '"True"'],
-    [['All', L('True', 'Missing')], '"False"'],
-    [['All', L('False', 'Missing')], '"False"'],
+    [['Any', L('False', 'Missing')], 'False'],
+    [['Any', L('True', 'Missing')], 'True'],
+    [['All', L('True', 'Missing')], 'False'],
+    [['All', L('False', 'Missing')], 'False'],
     // A `NaN` cell compares `False` by IEEE.
-    [['Any', L(1, 'NaN'), gt2], '"False"'],
-    [['All', L(1, 'NaN', 3), gt0], '"False"'],
+    [['Any', L(1, 'NaN'), gt2], 'False'],
+    [['All', L(1, 'NaN', 3), gt0], 'False'],
     // A predicate that answers `True` on the marker selects it.
-    [['Any', L(1, 'Missing'), isMissing], '"True"'],
-    [['All', L('Missing', 'Missing'), isMissing], '"True"'],
+    [['Any', L(1, 'Missing'), isMissing], 'True'],
+    [['All', L('Missing', 'Missing'), isMissing], 'True'],
   ])('%j', (json, expected) => {
     expect(value(json)).toBe(expected);
   });
@@ -289,12 +289,12 @@ describe('Rule D: selection keeps a decided True, quantifiers are two-valued', (
       parsed(
         '\\operatorname{Any}([1, \\operatorname{Missing}], x \\mapsto x > 2)'
       )
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       parsed(
         '\\operatorname{All}([1, \\operatorname{Missing}, 3], x \\mapsto x > 0)'
       )
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('a quantifier over cells that can be absent is typed boolean', () => {
@@ -311,9 +311,9 @@ describe('Rule D: selection keeps a decided True, quantifiers are two-valued', (
     }
     // A quantifier refuses a tuple, which is not a collection
     // (`docs/plans/2026-11-29-tuple-as-value.md`, item 7).
-    expect(
-      ce.box(['All', ['Tuple', 1, 'Missing'], gt0] as never).isValid
-    ).toBe(false);
+    expect(ce.box(['All', ['Tuple', 1, 'Missing'], gt0] as never).isValid).toBe(
+      false
+    );
     // No cell can be absent: the answer is a boolean.
     expect(ce.box(['Any', L(1, 2), gt2] as never).type.toString()).toBe(
       'boolean'
@@ -338,9 +338,9 @@ describe('Rule D: selection keeps a decided True, quantifiers are two-valued', (
     ]);
     expect(e.evaluate().toString()).toBe('Any([1,"Missing"], (x) => n < x)');
     ce.assign('n', 0);
-    expect(e.evaluate().toString()).toBe('"True"');
+    expect(e.evaluate().toString()).toBe('True');
     ce.assign('n', 5);
-    expect(e.evaluate().toString()).toBe('"False"');
+    expect(e.evaluate().toString()).toBe('False');
   });
 
   test('a genuine non-boolean predicate is still rejected', () => {
@@ -364,12 +364,12 @@ describe('Rule E: an absent collection makes the result absent', () => {
     [['Reverse', 'Missing'], '"Missing"'],
     [['First', 'Missing'], '"Missing"'],
     [['Join', L(1), 'Missing'], '"Missing"'],
-    [['Contains', 'Missing', 3], '"False"'],
+    [['Contains', 'Missing', 3], 'False'],
     [['IndexOf', 'Missing', 3], '"Missing"'],
-    [['Element', 3, 'Missing'], '"False"'],
+    [['Element', 3, 'Missing'], 'False'],
     [['Filter', 'Missing', gt0], '"Missing"'],
-    [['Any', 'Missing', gt0], '"False"'],
-    [['All', 'Missing', gt0], '"False"'],
+    [['Any', 'Missing', gt0], 'False'],
+    [['All', 'Missing', gt0], 'False'],
     // `NaN` in a collection slot is a number, not an absent collection.
     [['Join', L(1), 'NaN'], '[1,NaN]'],
   ])('%j', (json, expected) => {

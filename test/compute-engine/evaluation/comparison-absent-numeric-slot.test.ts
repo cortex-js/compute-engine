@@ -28,7 +28,7 @@ describe('A COMPARISON WITH AN ABSENT NUMERIC OPERAND (CE-93)', () => {
         ])
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       ce
         .box([
@@ -72,22 +72,20 @@ describe('A COMPARISON WITH AN ABSENT NUMERIC OPERAND (CE-93)', () => {
     // Arithmetic over an absent operand is `Missing`, and a comparison with
     // it is `False`.
     expect(ce.box(['Add', 'Missing', 1]).evaluate().symbol).toBe('Missing');
-    expect(
-      ce.box(['Less', ['Add', 'Missing', 1], 2]).evaluate().symbol
-    ).toBe('False');
+    expect(ce.box(['Less', ['Add', 'Missing', 1], 2]).evaluate().symbol).toBe(
+      'False'
+    );
   });
 
   test('a comparison under a broadcast agrees with the scalar one', () => {
     const ce = new ComputeEngine();
-    expect(ce.box(['Less', 1, 'Missing']).evaluate().toString()).toBe(
-      '"False"'
-    );
+    expect(ce.box(['Less', 1, 'Missing']).evaluate().toString()).toBe('False');
     expect(
       ce
         .box(['Less', ['List', 1, 2], 'Missing'])
         .evaluate()
         .toString()
-    ).toBe('["False","False"]');
+    ).toBe('[False,False]');
   });
 
   // The compiled value of a comparison with an absent operand is not

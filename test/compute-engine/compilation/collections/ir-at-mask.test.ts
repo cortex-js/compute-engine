@@ -280,7 +280,7 @@ describe('IR profile, batch G29: the interpreter', () => {
     // A mask whose undefined members come from a Which with no default.
     const which = ['Map', fn(['Which', gt('k', 2), 'True'], 'k'), L];
     expect(box(which).evaluate().toString()).toBe(
-      '["Missing","Missing","True","True","True"]'
+      '["Missing","Missing",True,True,True]'
     );
     expect(interpreted(['At', L, which], {})).toEqual([3, 4, 5]);
   });
@@ -291,12 +291,12 @@ describe('IR profile, batch G29: the interpreter', () => {
         box(gt(['List', 1, m, 3], 0))
           .evaluate()
           .toString()
-      ).toBe('["True","False","True"]');
+      ).toBe('[True,False,True]');
       expect(
         box(['Equal', ['List', 1, m, 3], 1])
           .evaluate()
           .toString()
-      ).toBe('["True","False","False"]');
+      ).toBe('[True,False,False]');
     }
   });
 
@@ -317,12 +317,12 @@ describe('IR profile, batch G29: the interpreter', () => {
       box(['Equal', ['List', 1, 0, 1], 1])
         .evaluate()
         .toString()
-    ).toBe('["True","False","True"]');
+    ).toBe('[True,False,True]');
     expect(
       box(['Equal', 1, ['List', 1, 0, 1]])
         .evaluate()
         .toString()
-    ).toBe('["True","False","True"]');
+    ).toBe('[True,False,True]');
     expect(
       box(['Equal', ['List', 1, 0, 1], ['List', 1, 0, 1]]).evaluate().symbol
     ).toBe('True');
@@ -334,11 +334,11 @@ describe('IR profile, batch G29: the interpreter', () => {
       box(['And', TF, ['List', 'True', 'True']])
         .evaluate()
         .toString()
-    ).toBe('["True","False"]');
+    ).toBe('[True,False]');
     expect(box(['And', 'False', TF]).evaluate().toString()).toBe(
-      '["False","False"]'
+      '[False,False]'
     );
-    expect(box(['Not', TF]).evaluate().toString()).toBe('["False","True"]');
+    expect(box(['Not', TF]).evaluate().toString()).toBe('[False,True]');
     expect(
       box(['And', ['List', 'True', 'False', 'True'], TF]).evaluate().operator
     ).toBe('Error');

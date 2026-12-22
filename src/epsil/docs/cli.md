@@ -167,7 +167,12 @@ The compiled route differs from the interpreter in three ways:
 - **A construct the JavaScript target does not compile is an error.** The
   error names the construct (`Simplify`, a pattern the target has no lowering
   for) instead of falling back to the interpreter. A program with an `import`
-  is such a program: run it without `--compile`.
+  is such a program: run it without `--compile`. So is a program with a
+  function that reads a top-level variable that the program assigns again
+  after its declaration: give the value to the function as an argument. A
+  function can read a top-level `const`, or a `let` that is not assigned
+  again, that holds a number, a boolean, a color, or a list or tuple of
+  numbers.
 
 ```bash
 $ npx epsil --compile -e 'f(x) = x^2 + 1

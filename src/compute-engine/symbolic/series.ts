@@ -18,7 +18,11 @@ import {
   removablePointSlot,
 } from './removable-points.js';
 import { getFunctionProperties } from '../function-properties/index.js';
-import { exactComplexParts, exactZeroVerdict } from './contour.js';
+import {
+  exactComplexParts,
+  exactZeroVerdict,
+  genericZeroVerdict,
+} from './contour.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
 import { expandOrthogonalPolynomials } from './orthogonal-expansion.js';
@@ -128,10 +132,12 @@ function factorialBig(k: number): bigint {
  * a pole look like a regular point, and a zero of order m look like a zero
  * of lower order.
  *
- * A number literal is decided by its value. A symbol, or a function of an
- * unknown (a parameter such as `a`), is read as not 0: an expansion in a
- * parameter is valid for its generic values. A constant is decided by
- * `exactZeroVerdict()`.
+ * A number literal is decided by its value. A symbol is read as not 0. A
+ * function of an unknown (a parameter such as `a`) is decided for generic
+ * values of the unknown (`genericZeroVerdict()`), for which an expansion in a
+ * parameter is valid. At x0 = 2, the constant coefficient of
+ * `(x + c)·(x − c) − 4 + c²` is `(2 + c)·(2 − c) − 4 + c²`, which is 0. A
+ * constant is decided by `exactZeroVerdict()`.
  *
  * During a call of `computeSeries()`, the verdicts are kept in the state of
  * that call (`ZeroTests`). A constant that calls only operators of the
@@ -144,10 +150,16 @@ function factorialBig(k: number): bigint {
  * default (`isPure`) although its value can change between two calls
  * (`host-handler-changes.ts`), and a draw must be made at each test.
  */
-function zeroVerdict(c: Expression): boolean | undefined {
+export function zeroVerdict(c: Expression): boolean | undefined {
   if (isNumber(c)) return c.isSame(0);
-  if (!isFunction(c) || c.unknowns.length > 0) return false;
+  if (!isFunction(c)) return false;
   const tests = activeZeroTests;
+  if (c.unknowns.length > 0) {
+    if (!callsOnlyPureLibraryOperators(c, new Set())) return false;
+    return tests
+      ? cachedByStructure(tests.verdicts, c, () => genericZeroVerdict(c))
+      : genericZeroVerdict(c);
+  }
   if (!tests || !c.isPure || !callsOnlyPureLibraryOperators(c, new Set()))
     return exactZeroVerdict(c);
   return cachedByStructure(tests.verdicts, c, () =>
@@ -217,9 +229,9 @@ interface ZeroTests {
 let activeZeroTests: ZeroTests | undefined;
 
 /** Whether the expansion that runs must hold on both sides of the point: a
- * `Series` at a finite point. The expansion at ±∞ (in `s` at `s = 0⁺`) and
- * `laurentData()` keep the expansion for `t > 0` (`puiseuxPower()`,
- * `lnLaurent()`). */
+ * `Series` at a finite point, and `laurentData()` with `below` set. The
+ * expansion at ±∞ (in `s` at `s = 0⁺`) and `laurentData()` without `below`
+ * keep the expansion for `t > 0` (`puiseuxPower()`, `lnLaurent()`). */
 let bothSides = false;
 
 /** The value in `cache` for the constant `e`. When there is none, it is
@@ -424,9 +436,9 @@ function enclosureOf(e: Expression, tests: ZeroTests): Enclosure | undefined {
  * it. `seen` holds the nodes and symbols already visited, so a node that the
  * expression uses at several places is visited once, and a value that reads
  * its own symbol ends the walk. */
-function callsOnlyPureLibraryOperators(
+export function callsOnlyPureLibraryOperators(
   e: Expression,
-  seen: Set<Expression>
+  seen: Set<Expression> = new Set()
 ): boolean {
   if (seen.has(e)) return true;
   seen.add(e);
@@ -1051,7 +1063,9 @@ function powerSeries(
 
   // The exponent depends on x: base^{expo} = exp(expo·ln base). For base = e
   // this is just exp(expo) — use it directly, since `ln(e)` does not reduce to
-  // 1 in the engine and would pollute the coefficients.
+  // 1 in the engine and would pollute the coefficients. The base 0 has no
+  // logarithm.
+  if (!baseHasX && zeroVerdict(base) === true) return null;
   const g0 = base.isSame(ce.E)
     ? expo
     : ce.function('Multiply', [expo, ce.function('Ln', [base])]);
@@ -2157,7 +2171,9 @@ function powerSeriesLaurent(
   }
 
   // Exponent depends on x: base^{expo} = exp(expo·ln base). A pole in the
-  // exponent is an essential singularity (e.g. e^{1/x}) — defer.
+  // exponent is an essential singularity (e.g. e^{1/x}) — defer. The base 0 has
+  // no logarithm: `0^x` is 0 for `x > 0`, and not `1 − ∞·x + …`.
+  if (!baseHasX && zeroVerdict(base) === true) return null;
   const g0 = base.isSame(ce.E)
     ? expo
     : ce.function('Multiply', [expo, ce.function('Ln', [base])]);
@@ -2435,13 +2451,20 @@ export interface LaurentData {
  * operator) or when the reliable window is exhausted (every retained
  * coefficient is zero — cancellation past `hi` cannot be distinguished from
  * an exact zero). `null` always means "defer", never "zero".
+ *
+ * The expansion of a root or a logarithm is the one for `x > x0`, unless
+ * `below` is set: then an expansion that does not hold for `x < x0` too
+ * declines. The kernel reads `|u|`, `sgn u` and a step at their value at
+ * `x0`, also on a kink or a jump. A caller that needs the values of `f` near
+ * the point uses `laurentDataNear()`.
  */
 export function laurentData(
   f: Expression,
   x: string,
   x0: Expression,
   ce: ComputeEngine,
-  W = 6
+  W = 6,
+  below = false
 ): LaurentData | null {
   // `isFinite` is not known for some finite constants (`1 + ln 2`). A
   // constant whose exact real and imaginary parts can be computed has a
@@ -2452,7 +2475,7 @@ export function laurentData(
   )
     return null;
   const outerSides = bothSides;
-  bothSides = false;
+  bothSides = below;
   let L: Laurent | null;
   try {
     L = expandLaurent(f, x, x0, ce, Math.min(W, MAX_SERIES_ORDER));
@@ -2482,6 +2505,27 @@ export function laurentData(
   }
 
   return { v, hi: L.hi, coeff: (p: number) => coeffAt(ce, L, p) };
+}
+
+/**
+ * `laurentData()` of `f` when it gives the values of `f` near `x0` on the
+ * side `dir`: above the point (`1`), below it (`-1`) or on both sides (`0`).
+ * `null` when `f` has a kink, a jump or a cut at the point, and when the
+ * expansion of a root or a logarithm does not hold on that side:
+ * `√(x² + x³)/x` is `1 + x/2 + …` for `x > 0` only. The guards are those of
+ * `computeSeries()` at a finite point.
+ */
+export function laurentDataNear(
+  f: Expression,
+  x: string,
+  x0: Expression,
+  dir: number,
+  ce: ComputeEngine,
+  W = 6
+): LaurentData | null {
+  if (!isSmoothAt(f, x, x0) || crossesCutAt(f, x, x0)) return null;
+  if (holdsHypergeometricOnCut(f, x, x0)) return null;
+  return laurentData(f, x, x0, ce, W, dir !== 1);
 }
 
 /**
@@ -3187,6 +3231,21 @@ function stepIsSmoothAt(op: string, u: Expression): boolean {
   );
 }
 
+/** Whether `f` holds a quotient, or a power with a negative number as
+ * exponent, whose divisor is 0 at `x = x0`. */
+function holdsDivisorZeroAt(f: Expression, x: string, x0: Expression): boolean {
+  if (!isFunction(f) || !f.has(x)) return false;
+  const divisor =
+    f.operator === 'Divide'
+      ? f.op2
+      : f.operator === 'Power' && isNumber(f.op2) && f.op2.isNegative === true
+        ? f.op1
+        : undefined;
+  if (divisor?.has(x) && isKnownZero(divisor.subs({ [x]: x0 }).evaluate()))
+    return true;
+  return f.ops.some((op) => holdsDivisorZeroAt(op, x, x0));
+}
+
 /**
  * The expansion of `f` at +∞ (`sign = 1`) or −∞ (`sign = -1`), in powers of
  * `1/x`. It puts `x = sign/s` in `f` and expands at `s = 0⁺` in both
@@ -3257,16 +3316,26 @@ function seriesAtInfinity(
   const reflected = (c: Expression, p: number, d: number): Expression =>
     sign < 0 && p % d === 0 && (p / d) % 2 !== 0 ? c.neg() : c;
 
-  let coeffs = expandByDerivative(g, s, ce.Zero, ce, W, resolve);
-  if (coeffs) {
-    const exact = isPolynomialInVar(g, s) && allZeroBeyond(coeffs, n, W);
-    coeffs = coeffs.map((c, k) => reflected(c, k, 1));
-    return assemble(ce, coeffs, n, W, power, exact);
+  // When `g` holds a quotient with a divisor of 0 at s = 0 (`1/(1/s + 1)`),
+  // each coefficient of the differentiation path is the limit of a derivative
+  // that grows with the order. The Laurent series of `g` gives the same
+  // coefficients without them, so it comes first, unless a coefficient holds
+  // a logarithm of `s`.
+  let laurent = holdsDivisorZeroAt(g, s, ce.Zero)
+    ? expandLaurent(g, s, ce.Zero, ce, W)
+    : undefined;
+  if (!laurent || laurent.c.some((c) => c.has(s))) {
+    let coeffs = expandByDerivative(g, s, ce.Zero, ce, W, resolve);
+    if (coeffs) {
+      const exact = isPolynomialInVar(g, s) && allZeroBeyond(coeffs, n, W);
+      coeffs = coeffs.map((c, k) => reflected(c, k, 1));
+      return assemble(ce, coeffs, n, W, power, exact);
+    }
   }
 
   // A pole at ∞ (e.g. x²/(x−1)): `g` has a pole at s = 0 that the
   // differentiation path cannot carry — expand it as a Laurent series in s.
-  let laurent = expandLaurent(g, s, ce.Zero, ce, W);
+  if (laurent === undefined) laurent = expandLaurent(g, s, ce.Zero, ce, W);
   if (!laurent) return undefined;
 
   // Log-carrying coefficients hold exact `Ln(s)` atoms (from `lnLaurent`).

@@ -88,7 +88,7 @@ describe('the sugar reproduces the manual desugaring', () => {
         }
         [canGo(green()), canGo(red())]
       `)
-    ).toBe('["True","False"]');
+    ).toBe('[True,False]');
   });
 
   test('a variant is a member of the sum, in BOTH directions', () => {
@@ -271,7 +271,7 @@ describe('A2 — variant forms and their lowering', () => {
     // tuple wrapper.
     const JSONISH = 'type json = jnull | jbool(boolean) | jnum(number)';
     expect(value(`${JSONISH}\nType(jbool(true))`)).toBe('TypeFrom("jbool")');
-    expect(value(`${JSONISH}\njbool(true)`)).toBe('jbool("True")');
+    expect(value(`${JSONISH}\njbool(true)`)).toBe('jbool(True)');
   });
 
   test('a NAMED payload is a tuple, and its fields are accessible', () => {

@@ -1134,8 +1134,11 @@ for two different tolerances:
    precision (`valueAtWorkingPrecision()` in
    `boxed-expression/number-values.ts`): the upper endpoint of
    `N(Enclosure(14/15))` is greater than `14/15`, and than the literal
-   `0.9333333333333333` of its printed digits. Below 17 digits, a double and
-   another number are compared as two doubles (`precisionOfPair()`). So `1/10 = 0.1` and
+   `0.9333333333333333` of its printed digits. The binary value is rounded to
+   the working precision too, so at each precision a number has one value
+   in a comparison with a float: at 16 digits, the doubles `0.1` and
+   `0.10000000000000002` are equal. At machine precision, a double and another
+   number are compared as two doubles. So `1/10 = 0.1` and
    `π = 3.14159265358979323846` (21 digits) are `True`, `π > 3.141592653589793`
    (the double) is `True`, and `1e-12 > 0` is `True`. A pure expression over
    symbols with exact values is compared by its exact value when it has one
@@ -1411,7 +1414,13 @@ semantics:
   directions with equal hashes, so `Set(Range(1, 3), [1, 2, 3])` has one
   element. A range that is an element of a collection stays a range (it is not
   listed), and this rule keeps set merging and membership as they were when it
-  was listed.
+  was listed. **A double and an exact number are compared as two doubles at
+  every precision**, so `isSame` matches `14/15` and the double nearest to it,
+  which `.isEqual()` tells apart above machine precision. The operators that keep
+  or search distinct values (`Set`, `Unique`, `Element`, `Tally`, `IndexOf`,
+  `Union`…) use `isSameValue()` (`boxed-expression/same-value.ts`), and `Same`
+  uses `sameValue()` (`boxed-expression/compare.ts`): both read two such numbers
+  as two values.
 
 - **`.is(v, tolerance?)`** — Smart check for external API use. Symmetric:
   `a.is(b)` always equals `b.is(a)`. Tries `.isSame()` first; if that fails and
@@ -1438,7 +1447,11 @@ semantics:
   estimate when the integral has no closed form. The uncertainty of the
   estimate takes no part, as in the operators: two such integrals with one
   value can have estimates that differ in the last digit, and they are then
-  not equal. `.is()` keeps the tolerance.
+  not equal. The methods compare the `.N()` values of the operands first; when
+  these are close but differ, they compare the values of the evaluated operands,
+  as the operators do: `5/2 · π⁻¹` is equal to `2.5/π`, although their `.N()`
+  values can differ in the last digit. When the `.N()` values are equal, the
+  methods answer "equal" with no evaluation. `.is()` keeps the tolerance.
 
 - **`.isIdenticallyEqual(v)`** — Full identity in all free variables (the
   `IdenticallyEqual` / `\equiv` tier). Everything `.isEqual()` does, plus the

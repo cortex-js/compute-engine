@@ -86,6 +86,6 @@ describe('CE-3170: a lazy collection compared with a list', () => {
           '(c == [1/2, 1/3], listFrom(c) == [1/2, 1/3])',
         ].join('\n')
       )
-    ).toBe('("True", "True")');
+    ).toBe('(True, True)');
   });
 });

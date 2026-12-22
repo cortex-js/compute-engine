@@ -175,6 +175,7 @@ import {
   nanPoint,
   pointArity,
   hasNoPositionsByValue,
+  pairsUnindexedSource,
 } from '../collection-utils.js';
 import {
   MeasuredWalk,
@@ -350,7 +351,11 @@ import {
   signatureMapsEveryPositionToCells,
   unwrapBroadcastableParams,
 } from '../boxed-expression/callback-broadcast-admission.js';
-import { interval, intervalContains } from '../numerics/interval.js';
+import {
+  interval,
+  intervalContains,
+  type Interval,
+} from '../numerics/interval.js';
 import { MAX_RANDOM_ELEMENT_COUNT } from '../numerics/random.js';
 import { MAX_CHUNK_COUNT } from '../numerics/value-scaled-caps.js';
 import { rangeCount } from '../numerics/range-count.js';
@@ -2686,11 +2691,12 @@ const SLICE_SIGNATURE_TEXT =
  * STRUCTURAL identity, the notion `Unique`, `Set` and `Tally` use, never by
  * value equality: `isSameValue()`, which is `isSame` and also reads two type
  * values of one text that name two types (the `Point` types of two modules)
- * as two values. The search of a list is two-valued: a pair of such
- * values whose `isEqual()` is undecided reads as two values, where the
- * membership in a literal `Set` is undecided (`literalSetContains`). `Same`
- * (`===`) compares the text alone, so `pa === pb` is `True` for two such
- * values. A marker is found where the same marker sits:
+ * as two values, and a double and a number of another value (the double
+ * nearest to `14/15`, and `14/15`) as two values. The search of a list is
+ * two-valued: a pair of such type values whose `isEqual()` is undecided reads
+ * as two values, where the membership in a literal `Set` is undecided
+ * (`literalSetContains`). `Same` (`===`) compares the text alone of two such
+ * type values, so `pa === pb` is `True`. A marker is found where the same marker sits:
  * `IndexOf([1, NaN], NaN)` is `2`, `Contains([1, Missing], Missing)` is `True`
  * and `Count([NaN, NaN], NaN)` is `2`. A marker cell matches only the same
  * marker, so the other cells decide every other answer:
@@ -14858,17 +14864,22 @@ const JOIN_COLLECTION_HANDLERS: CollectionHandlers = {
   // The read by position is shared with the asynchronous route
   // (`joinAtSteps`).
   at: (expr, index) => runUnyielding(joinAtSteps(expr, index, undefined)),
-  // On the asynchronous route, a `Join` that does not deduplicate or merge
-  // keys, and whose operands can apply an operator that has only an
-  // `evaluateAsync` handler, gives its elements from the walk of each
-  // operand (`positionalViewWalks()`). It reads an element by position with
-  // the read by position of its operands, unless the count of an operand
-  // would apply such an operator (a `Filter`): it is then read with its
-  // walk (`atSteps()`).
-  walkSteps: (expr, route) =>
-    positionalViewWalks(expr) ? joinCells(expr, route) : undefined,
+  // On the asynchronous route, a `Join` that does not merge keys, and whose
+  // operands can apply an operator that has only an `evaluateAsync` handler,
+  // gives its elements from the walk of each operand
+  // (`positionalViewWalks()`), deduplicated when it gives a set. It reads an
+  // element by position with the read by position of its operands, unless it
+  // gives a set or the count of an operand would apply such an operator (a
+  // `Filter`): it is then read with its walk (`atSteps()`).
+  walkSteps: (expr, route) => {
+    if (!positionalViewWalks(expr)) return undefined;
+    const cells = joinCells(expr, route);
+    return producesSet(expr) ? deduplicatingSteps(cells, expr) : cells;
+  },
   atSteps: (expr, index, route) =>
-    positionalViewWalks(expr) && !facetsApplyAsyncOnlyOperator(expr)
+    positionalViewWalks(expr) &&
+    !producesSet(expr) &&
+    !facetsApplyAsyncOnlyOperator(expr)
       ? joinAtSteps(expr, index, route)
       : undefined,
 };
@@ -16166,18 +16177,17 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // evaluates both sides and re-consults.
       if (a.operator !== b.operator)
         return b.type.matches('indexed_collection<any>') ? undefined : false;
-      // Symbolic bounds (e.g. Range(1, n)): `range()` coerces them to 1, so
-      // the numeric comparison below would equate every symbolic range
-      // (Range(1, n) = Range(1, m) → true). Compare structurally instead;
-      // structurally different symbolic ranges are indeterminate.
+      // Symbolic bounds (e.g. Range(1, n)) have no numeric value to compare.
+      // Compare structurally instead; structurally different symbolic ranges
+      // are indeterminate.
       if (hasSymbolicRangeBounds(a) || hasSymbolicRangeBounds(b)) {
         if (!isFunction(a) || !isFunction(b) || a.nops !== b.nops)
           return undefined;
-        return a.ops.every((op, i) => op.isSame(b.ops[i])) ? true : undefined;
+        return a.ops.every((op, i) => isSameValue(op, b.ops[i]))
+          ? true
+          : undefined;
       }
-      const [al, au, as] = range(a);
-      const [bl, bu, bs] = range(b);
-      return al === bl && au === bu && as === bs;
+      return equalNumberLists(rangeOperandValues(a), rangeOperandValues(b));
     },
 
     collection: {
@@ -16574,19 +16584,30 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       ]);
     },
     eq: (a: Expression, b: Expression) => {
+      a = evaluateIntervalEndpoints(a);
+      b = evaluateIntervalEndpoints(b);
       const intervalA = interval(a);
       const intervalB = interval(b);
       // `b` may be an unevaluated set-valued expression (a symbol assigned
       // an interval, a set operation…): decline so `eq()` in compare.ts can
-      // evaluate both sides and re-consult.
-      if (!intervalB && b.type.matches('set<any>')) return undefined;
-      if (!intervalA || !intervalB) return false;
-      return (
-        intervalA.start === intervalB.start &&
-        intervalA.end === intervalB.end &&
-        intervalA.openStart === intervalB.openStart &&
-        intervalA.openEnd === intervalB.openEnd
-      );
+      // evaluate both sides and re-consult. An interval with a symbolic end
+      // point, on either side, is undecided too (`Interval(0, k)`).
+      if (!intervalA || !intervalB)
+        return b.type.matches('set<any>') ? undefined : false;
+      if (
+        intervalA.openStart !== intervalB.openStart ||
+        intervalA.openEnd !== intervalB.openEnd
+      )
+        return false;
+      // The end points as written, not their machine numbers: `2^60` and
+      // `2^60 + 1` are two end points. The end points of a named set
+      // (`PositiveNumbers`) are 0 or infinite.
+      const endpoints = (x: Expression, int: Interval) =>
+        intervalEndpointExpressions(x) ?? [
+          x.engine.number(int.start),
+          x.engine.number(int.end),
+        ];
+      return equalNumberLists(endpoints(a, intervalA), endpoints(b, intervalB));
     },
     collection: {
       count: (_expr) => Infinity,
@@ -18001,7 +18022,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // refuses it. Admitted, the `Map` was typed `indexed_collection` and a
       // read by position of it found no element: `Take(Map(f, d, d), 1)` was
       // `[]` (CE-3697). The refusal comes after the check of the callback,
-      // which reads the element type of each source.
+      // which reads the element type of each source. A source of a wider type
+      // that holds a set is refused by its value (`pairsUnindexedSource()`),
+      // when the `Map` is evaluated and in its `collection` handlers.
       if (sourceCount >= 2)
         return engine._fn('Map', [
           fn,
@@ -18013,126 +18036,131 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         ]);
       return engine._fn('Map', [fn, ...collections]);
     },
-    collection: {
-      // The multi-source form advances every source in LOCKSTEP, so a single
-      // unwalkable source stops the whole walk — mirror `isEmpty`/`count`,
-      // which read the same `ops.slice(1)` (the first operand is the
-      // mapping function, not a source).
-      // Read through `mapSource`, as `count`/`isEmpty`/`isFinite`/`at`/
-      // `iterator` all do: an EAGER collection producer (`SetFrom(…)`,
-      // `Characters(…)`) has no collection handlers until it is evaluated and
-      // reports its enumerability as unknown, while `mapSource` resolves it.
-      // Reading the raw operand instead made this facet disagree with every
-      // sibling — `Map(f, SetFrom([1, 2]))` walked fine and counted fine
-      // until the set-kind path started gating its walk on this answer, and
-      // then reported `count` as unknown for a two-element set.
-      isEnumerable: (expr) => {
-        if (!isFunction(expr)) return undefined;
-        if (expr.nops <= 2) return mapSource(expr.op2).isEnumerableCollection;
-        let unknown = false;
-        for (const x of expr.ops.slice(1)) {
-          const e = mapSource(x).isEnumerableCollection;
-          if (e === false) return false;
-          if (e === undefined) unknown = true;
-        }
-        return unknown ? undefined : true;
-      },
-      isLazy: (_expr) => true,
-      callsCallbackOnRead: true,
-      elementMemo: true,
-      count: (expr) => {
-        if (!isFunction(expr)) return undefined;
-        // The count of each source passes through unchanged, a `bigint` too.
-        const sourceCount =
-          expr.nops > 2
-            ? minCount(expr.ops.slice(1).map((c) => mapSource(c).count))
-            : mapSource(expr.op2).count;
-        // A set-kind result counts DISTINCT results: the source's length is
-        // only an upper bound once the callback can map two elements onto one
-        // value (see the `iterator` handler).
-        if (sourceCount === undefined || !producesSet(expr)) return sourceCount;
-        return typeof sourceCount === 'number' && Number.isFinite(sourceCount)
-          ? distinctCount(expr, sourceCount)
-          : undefined;
-      },
-      isEmpty: (expr) => {
-        if (!isFunction(expr)) return undefined;
-        if (expr.nops > 2) {
-          // Empty as soon as *any* source is empty (mirrors Zip).
-          let anyUnknown = false;
+    collection: refusingUnindexedSource(
+      {
+        // The multi-source form advances every source in LOCKSTEP, so a single
+        // unwalkable source stops the whole walk — mirror `isEmpty`/`count`,
+        // which read the same `ops.slice(1)` (the first operand is the
+        // mapping function, not a source).
+        // Read through `mapSource`, as `count`/`isEmpty`/`isFinite`/`at`/
+        // `iterator` all do: an EAGER collection producer (`SetFrom(…)`,
+        // `Characters(…)`) has no collection handlers until it is evaluated and
+        // reports its enumerability as unknown, while `mapSource` resolves it.
+        // Reading the raw operand instead made this facet disagree with every
+        // sibling — `Map(f, SetFrom([1, 2]))` walked fine and counted fine
+        // until the set-kind path started gating its walk on this answer, and
+        // then reported `count` as unknown for a two-element set.
+        isEnumerable: (expr) => {
+          if (!isFunction(expr)) return undefined;
+          if (expr.nops <= 2) return mapSource(expr.op2).isEnumerableCollection;
+          let unknown = false;
           for (const x of expr.ops.slice(1)) {
-            const e = mapSource(x).isEmptyCollection;
-            if (e === true) return true;
-            if (e === undefined) anyUnknown = true;
+            const e = mapSource(x).isEnumerableCollection;
+            if (e === false) return false;
+            if (e === undefined) unknown = true;
           }
-          return anyUnknown ? undefined : false;
-        }
-        return mapSource(expr.op2).isEmptyCollection;
-      },
-      // A set-kind result deduplicates, and deduplication can only SHRINK, so
-      // an infinite source can yield a FINITE set — `Map(x -> 1, Integers)`
-      // holds exactly one element. Unlike `Join`/`Append`, an infinite SET
-      // source settles nothing here either: those pass their elements through
-      // unchanged, while a callback may collapse infinitely many distinct
-      // elements onto one value. So a non-finite source under set semantics
-      // is UNKNOWN, never a definite `false`.
-      isFinite: (expr) => {
-        if (!isFunction(expr)) return undefined;
-        const isSet = producesSet(expr);
-        if (expr.nops > 2) {
-          // Finite as soon as *any* source is finite (mirrors Zip).
-          let anyUnknown = false;
-          for (const x of expr.ops.slice(1)) {
-            const f = mapSource(x).isFiniteCollection;
-            if (f === true) return true;
-            if (f === undefined) anyUnknown = true;
+          return unknown ? undefined : true;
+        },
+        isLazy: (_expr) => true,
+        callsCallbackOnRead: true,
+        elementMemo: true,
+        count: (expr) => {
+          if (!isFunction(expr)) return undefined;
+          // The count of each source passes through unchanged, a `bigint` too.
+          const sourceCount =
+            expr.nops > 2
+              ? minCount(expr.ops.slice(1).map((c) => mapSource(c).count))
+              : mapSource(expr.op2).count;
+          // A set-kind result counts DISTINCT results: the source's length is
+          // only an upper bound once the callback can map two elements onto one
+          // value (see the `iterator` handler).
+          if (sourceCount === undefined || !producesSet(expr))
+            return sourceCount;
+          return typeof sourceCount === 'number' && Number.isFinite(sourceCount)
+            ? distinctCount(expr, sourceCount)
+            : undefined;
+        },
+        isEmpty: (expr) => {
+          if (!isFunction(expr)) return undefined;
+          if (expr.nops > 2) {
+            // Empty as soon as *any* source is empty (mirrors Zip).
+            let anyUnknown = false;
+            for (const x of expr.ops.slice(1)) {
+              const e = mapSource(x).isEmptyCollection;
+              if (e === true) return true;
+              if (e === undefined) anyUnknown = true;
+            }
+            return anyUnknown ? undefined : false;
           }
-          if (anyUnknown) return undefined;
-          return isSet ? undefined : false;
-        }
-        const finite = mapSource(expr.op2).isFiniteCollection;
-        if (finite === false && isSet) return undefined;
-        return finite;
+          return mapSource(expr.op2).isEmptyCollection;
+        },
+        // A set-kind result deduplicates, and deduplication can only SHRINK, so
+        // an infinite source can yield a FINITE set — `Map(x -> 1, Integers)`
+        // holds exactly one element. Unlike `Join`/`Append`, an infinite SET
+        // source settles nothing here either: those pass their elements through
+        // unchanged, while a callback may collapse infinitely many distinct
+        // elements onto one value. So a non-finite source under set semantics
+        // is UNKNOWN, never a definite `false`.
+        isFinite: (expr) => {
+          if (!isFunction(expr)) return undefined;
+          const isSet = producesSet(expr);
+          if (expr.nops > 2) {
+            // Finite as soon as *any* source is finite (mirrors Zip).
+            let anyUnknown = false;
+            for (const x of expr.ops.slice(1)) {
+              const f = mapSource(x).isFiniteCollection;
+              if (f === true) return true;
+              if (f === undefined) anyUnknown = true;
+            }
+            if (anyUnknown) return undefined;
+            return isSet ? undefined : false;
+          }
+          const finite = mapSource(expr.op2).isFiniteCollection;
+          if (finite === false && isSet) return undefined;
+          return finite;
+        },
+        // `Map` preserves the SET kind of its source (`mapResultType`), but a
+        // callback can COLLAPSE two distinct elements onto one value —
+        // `Map(x -> x^2, Set(-1, 1, 2))` maps three distinct elements to the
+        // two values 1 and 4. The enumeration therefore has to deduplicate, or
+        // the lazy node disagrees with what materializing the SAME node
+        // answers: materialization rebuilds through `ce.function('Set', …)`,
+        // which deduplicates in `canonicalSet`. (The image of a set under a
+        // function is a set, so the deduplicated answer is the correct one.)
+        iterator: (expr) => {
+          const base = mapIterator(expr);
+          return isFunction(expr) && producesSet(expr)
+            ? deduplicatingIterator(
+                base,
+                expr.engine._walkIterationLimit(expr),
+                expr.operator
+              )
+            : base;
+        },
+        // On the asynchronous route, a `Map` whose callback can apply an
+        // operator that has only an `evaluateAsync` handler
+        // (`appliesAsyncOnlyOperator()`) gives its cells from the walk of the
+        // iterator with the callback awaited (`mapAsyncWalk`). Any other `Map`
+        // is read with the iterator: its elements are the same on both routes,
+        // and the iterator keeps the compiled path and the element memo. A
+        // set-kind `Map` deduplicates its awaited cells.
+        walkSteps: (expr, route) => {
+          if (!isFunction(expr) || !walksAsynchronously(expr)) return undefined;
+          const cells = mapAsyncWalk(expr, route);
+          return producesSet(expr) ? deduplicatingSteps(cells, expr) : cells;
+        },
+        at: (expr: Expression, index: number | string) =>
+          runUnyielding(mapAtSteps(expr, index, undefined)),
+        // The cell at one position on the asynchronous route. The position of
+        // an element of a set-kind `Map` depends on the elements before it:
+        // it is read with the walk (`atSteps()`).
+        atSteps: (expr, index, route) =>
+          isFunction(expr) && !producesSet(expr) && walksAsynchronously(expr)
+            ? mapAtSteps(expr, index, route)
+            : undefined,
       },
-      // `Map` preserves the SET kind of its source (`mapResultType`), but a
-      // callback can COLLAPSE two distinct elements onto one value —
-      // `Map(x -> x^2, Set(-1, 1, 2))` maps three distinct elements to the
-      // two values 1 and 4. The enumeration therefore has to deduplicate, or
-      // the lazy node disagrees with what materializing the SAME node
-      // answers: materialization rebuilds through `ce.function('Set', …)`,
-      // which deduplicates in `canonicalSet`. (The image of a set under a
-      // function is a set, so the deduplicated answer is the correct one.)
-      iterator: (expr) => {
-        const base = mapIterator(expr);
-        return isFunction(expr) && producesSet(expr)
-          ? deduplicatingIterator(
-              base,
-              expr.engine._walkIterationLimit(expr),
-              expr.operator
-            )
-          : base;
-      },
-      // On the asynchronous route, a `Map` whose callback can apply an
-      // operator that has only an `evaluateAsync` handler
-      // (`appliesAsyncOnlyOperator()`) gives its cells from the walk of the
-      // iterator with the callback awaited (`mapAsyncWalk`). Any other `Map`
-      // is read with the iterator: its elements are the same on both routes,
-      // and the iterator keeps the compiled path and the element memo. A
-      // set-kind `Map` deduplicates its cells, which the asynchronous walk
-      // does not do yet: it is read with the iterator too.
-      walkSteps: (expr, route) =>
-        isFunction(expr) && !producesSet(expr) && walksAsynchronously(expr)
-          ? mapAsyncWalk(expr, route)
-          : undefined,
-      at: (expr: Expression, index: number | string) =>
-        runUnyielding(mapAtSteps(expr, index, undefined)),
-      // The cell at one position on the asynchronous route, with the same
-      // test as `walkSteps`.
-      atSteps: (expr, index, route) =>
-        isFunction(expr) && !producesSet(expr) && walksAsynchronously(expr)
-          ? mapAtSteps(expr, index, route)
-          : undefined,
-    },
+      pairsUnindexedSource
+    ),
   },
 
   Filter: {
@@ -28619,6 +28647,69 @@ export function range(
 }
 
 /**
+ * The lower bound, the upper bound and the step of a `Range` as number
+ * expressions, for the `eq` handler. An operand keeps its exact value, which
+ * `range()` rounds to a machine number: `2^60 + 3` and `2^60 + 4` are two
+ * bounds. A part that is not written has the value of the exact range
+ * (`exactArithmeticRange()`), or of `range()` when an operand is not an exact
+ * rational.
+ *
+ * The caller must check `hasSymbolicRangeBounds()` first.
+ */
+function rangeOperandValues(expr: Expression): Expression[] {
+  const ce = expr.engine;
+  const ops = isFunction(expr) ? expr.ops : [];
+  const written = ops.map((op) =>
+    isNumber(op) ? op : evaluateRangeBound(op, 'evaluate')
+  );
+  if (written.length === 3) return written;
+  // The parts that are not written come from the values just read: a second
+  // read of a bound that draws a random number would give another number.
+  const evaluated = ce._fn('Range', written);
+  const [lower, upper, machineStep] = range(evaluated);
+  const exactStep = exactArithmeticRange(evaluated)?.d;
+  const step = ce.number(exactStep ?? machineStep);
+  if (written.length === 2) return [...written, step];
+  return [ce.number(lower), written[0] ?? ce.number(upper), step];
+}
+
+/**
+ * An `Interval` with its end points evaluated, or `expr` itself for another
+ * expression. The `eq` handler of `Interval` reads the end points several
+ * times: an end point with an effect (a random draw) must be evaluated once.
+ */
+function evaluateIntervalEndpoints(expr: Expression): Expression {
+  if (!isFunction(expr, 'Interval')) return expr;
+  const ce = expr.engine;
+  return ce._fn(
+    'Interval',
+    expr.ops.map((op) =>
+      isFunction(op, 'Open') || isFunction(op, 'Closed')
+        ? ce._fn(op.operator, [op.op1.evaluate()])
+        : op.evaluate()
+    )
+  );
+}
+
+/**
+ * Whether each number of `as` is equal to the number at the same position of
+ * `bs`: `false` when one pair is not equal, and otherwise `undefined` when one
+ * pair is not decided. The lists have the same length.
+ */
+function equalNumberLists(
+  as: ReadonlyArray<Expression>,
+  bs: ReadonlyArray<Expression>
+): boolean | undefined {
+  let result: boolean | undefined = true;
+  for (let i = 0; i < as.length; i++) {
+    const equal = as[i].isEqual(bs[i]);
+    if (equal === false) return false;
+    if (equal === undefined) result = undefined;
+  }
+  return result;
+}
+
+/**
  * Whether a `Range` with a finite lower bound and a finite step produces the
  * element `t`, for a target the tolerant grid check of the `contains` handler
  * has not accepted. `k` is the grid coordinate `(t − lower) / step`, and
@@ -29639,8 +29730,9 @@ function concreteDomain(
 function literalValuesEqual(a: Expression, b: Expression): boolean | undefined {
   if (a.isSame(b)) {
     if (isSameValue(a, b)) return true;
-    // Two trees of one text whose type values may name two types
-    // (`isSameValue()`): `==` decides them.
+    // Two trees of one text whose type values may name two types, or that
+    // pair a double with a number of another value (`isSameValue()`): `==`
+    // decides them.
     return a.isEqual(b);
   }
   const domain = concreteDomain(a);
@@ -31796,15 +31888,32 @@ function dropWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
  * known: the walk ends there and records that it missed elements
  * (`noteIncompleteWalk()`), so that its reader keeps the view, as the
  * listing of `flatMapListingWalk` does.
+ *
+ * A walk over an infinite source never gives an element when each inner
+ * result is empty (`FlatMap(Range(1, ∞), x ↦ [])`). In the bounded walk of a
+ * preview (`_withBoundedWalk()`), it stops with `iteration-limit-exceeded`
+ * after a long run of empty inner results, as the walk of a `Filter` does
+ * after a long run of rejected elements. It stops at once at an inner result
+ * that gave no element because its own walk missed some (a `Take` of a
+ * `Filter` that the bound stopped): the reader then keeps the view as
+ * written, and each other inner result could do the same work again. Any
+ * other walk has no such limit:
+ * `First(FlatMap(Range(1, ∞), x ↦ If(x > 2000, [x], [])))` is `2001`.
  */
 function flatMapCells(expr: Expression, route: CallbackRoute): ElementSteps {
   if (!isFunction(expr)) return noSteps();
   const f = applicable(expr.op2);
   if (!f) return noSteps();
+  const ce = expr.engine;
+  // Read when the walk is made, as the limit of a `Filter` is. The walk of a
+  // finite source ends, so it has no limit.
+  const limit = ce._boundsWalk ? ce._walkIterationLimit(expr.op1) : Infinity;
   const source: ElementSteps =
     route === undefined ? expr.op1.each() : eachSteps(expr.op1, route);
   return (function* () {
     let inner: ElementSteps | undefined = undefined;
+    // The number of inner results in a row that gave no element.
+    let sinceEmit = 0;
     try {
       for (;;) {
         const next =
@@ -31825,6 +31934,7 @@ function flatMapCells(expr: Expression, route: CallbackRoute): ElementSteps {
         // not a complete listing of the collection. The iterator cannot tell
         // its consumer, so it records the event (`noteIncompleteWalk()`): a
         // consumer that lists the whole collection then stays unevaluated.
+        const walks = incompleteWalkCount();
         if (innerCollectionCannotBeWalked(mapped)) noteIncompleteWalk();
         // A STRING result is a single element, not a collection to splice:
         // strings are atomic under every deep-descent walk
@@ -31841,9 +31951,11 @@ function flatMapCells(expr: Expression, route: CallbackRoute): ElementSteps {
           return undefined;
         }
         if (!splices) {
+          sinceEmit = 0;
           yield mapped;
           continue;
         }
+        sinceEmit += 1;
         inner = route === undefined ? mapped.each() : eachSteps(mapped, route);
         for (;;) {
           const r =
@@ -31851,9 +31963,21 @@ function flatMapCells(expr: Expression, route: CallbackRoute): ElementSteps {
               ? (inner.next() as IteratorResult<Expression, undefined>)
               : yield* pullElement(inner);
           if (r.done) break;
+          sinceEmit = 0;
           yield r.value;
         }
         inner = undefined;
+        // The count of incomplete walks is not read across an `await`.
+        const missed =
+          limit !== Infinity &&
+          route === undefined &&
+          sinceEmit > 0 &&
+          incompleteWalkCount() !== walks;
+        if (missed || sinceEmit > limit)
+          throw new CancellationError({
+            cause: 'iteration-limit-exceeded',
+            message: `Iteration limit of ${limit} exceeded while evaluating FlatMap()`,
+          });
       }
     } finally {
       // The synchronous iterator never closed its source or an inner
@@ -32127,6 +32251,13 @@ function mapCells(
     // one level.
     const spineRow = spine.levels.length === 1 ? row : undefined;
     if (spine.bases.length > 1) {
+      // The spine reads the bases of a nested `Map` without its handlers,
+      // which refuse a base without positions (`pairsUnindexedSource()`), so
+      // it is refused here: the walk misses its elements.
+      if (spine.bases.some((c) => hasNoPositionsByValue(c))) {
+        noteIncompleteWalk();
+        return noSteps();
+      }
       // Variadic bottom level: advance every base lockstep, ending as
       // soon as any source ends (mirrors the zipWith form below).
       const sources = spine.bases.map((c) => walkedSource(c).each());
@@ -32690,7 +32821,9 @@ function keyedMergeIterator(
   };
 }
 
-/** Wrap `source` so it yields only the FIRST occurrence of each value.
+/** A test that answers `true` for the FIRST occurrence of each value of one
+ * walk, given its elements in order. `deduplicatingIterator()` and
+ * `deduplicatingSteps()` keep the elements that it accepts.
  *
  * `Join` and `Append` are LAZY: they wrap their operands instead of
  * materializing, so when they adopt the `set` kind nothing else in the
@@ -32713,11 +32846,10 @@ function keyedMergeIterator(
  * A `Nothing` that the source yields (a `Map` callback that answers
  * `Nothing`) is an element, as in a `Set` literal (`canonicalSet` keeps a
  * `Nothing` element), and is deduplicated as any other element. */
-function deduplicatingIterator(
-  source: Iterator<Expression>,
+function firstOccurrenceTest(
   limit: number,
   operator: string
-): Iterator<Expression> {
+): (value: Expression) => boolean {
   const seen = new Map<number, Expression[]>();
   // Cap the SOURCE walk at `ce.iterationLimit`, mirroring `Dedup`'s iterator:
   // this loop advances only on a DISTINCT element, so a source that repeats
@@ -32734,29 +32866,66 @@ function deduplicatingIterator(
   // to `undefined` by the terminal consumers (`count`, `at`); any other
   // cancellation (deadline/timeout) propagates.
   let sinceEmit = 0;
+  return (value) => {
+    const bucket = seen.get(value.hash);
+    if (bucket !== undefined && bucket.some((x) => isSameValue(x, value))) {
+      // A DUPLICATE is not emitted, so each pull counts toward the cap.
+      if (++sinceEmit > limit)
+        throw new CancellationError({
+          cause: 'iteration-limit-exceeded',
+          message: `Iteration limit of ${limit} exceeded while evaluating ${operator}()`,
+        });
+      return false;
+    }
+    if (bucket === undefined) seen.set(value.hash, [value]);
+    else bucket.push(value);
+    sinceEmit = 0;
+    return true;
+  };
+}
+
+/** `source` with only the first occurrence of each value
+ * (`firstOccurrenceTest()`). */
+function deduplicatingIterator(
+  source: Iterator<Expression>,
+  limit: number,
+  operator: string
+): Iterator<Expression> {
+  const isFirst = firstOccurrenceTest(limit, operator);
   return {
     next: () => {
       for (;;) {
         const { value, done } = source.next();
         if (done || value === undefined)
           return { value: undefined, done: true };
-        const bucket = seen.get(value.hash);
-        if (bucket !== undefined && bucket.some((x) => isSameValue(x, value))) {
-          // A DUPLICATE is not emitted, so each pull counts toward the cap.
-          if (++sinceEmit > limit)
-            throw new CancellationError({
-              cause: 'iteration-limit-exceeded',
-              message: `Iteration limit of ${limit} exceeded while evaluating ${operator}()`,
-            });
-          continue;
-        }
-        if (bucket === undefined) seen.set(value.hash, [value]);
-        else bucket.push(value);
-        sinceEmit = 0;
-        return { value, done: false };
+        if (isFirst(value)) return { value, done: false };
       }
     },
   };
+}
+
+/** The asynchronous form of `deduplicatingIterator()` for the walk `source`
+ * of the set-kind view `expr`: the awaited values are compared, so two calls
+ * that give one value are one element. */
+function deduplicatingSteps(
+  source: ElementSteps,
+  expr: Expression
+): ElementSteps {
+  const isFirst = firstOccurrenceTest(
+    expr.engine._walkIterationLimit(expr),
+    expr.operator
+  );
+  return (function* () {
+    try {
+      for (;;) {
+        const r = yield* pullElement(source);
+        if (r.done) return undefined;
+        if (isFirst(r.value)) yield r.value;
+      }
+    } finally {
+      source.return?.(undefined);
+    }
+  })();
 }
 
 /** The number of DISTINCT elements of a set-kind lazy collection, by walking
@@ -34063,7 +34232,9 @@ function chunkByCells(expr: Expression, route: CallbackRoute): ElementSteps {
   // the walk, and the walk is recorded as a walk that missed elements
   // (`noteIncompleteWalk()`): its consumers stay unevaluated. Over any
   // other source a run of any length is read, as before
-  // (`First(ChunkBy(Range(1, 20000), x ↦ 1))` is the whole range).
+  // (`First(ChunkBy(Range(1, 20000), x ↦ 1))` is the whole range), except in
+  // the bounded walk of a preview (`_withBoundedWalk()`), where a source that
+  // is not known to be finite has the same limit.
   // On the asynchronous route, the count of a source whose count applies a
   // callback that applies an operator with only an `evaluateAsync` handler
   // (a `Filter`, `facetsApplyAsyncOnlyOperator()`) is not read: it would
@@ -34072,7 +34243,8 @@ function chunkByCells(expr: Expression, route: CallbackRoute): ElementSteps {
   const runLimit =
     route !== undefined && facetsApplyAsyncOnlyOperator(expr.op1)
       ? ce.maxCollectionSize
-      : typeof expr.op1.count === 'bigint'
+      : typeof expr.op1.count === 'bigint' ||
+          (ce._boundsWalk && expr.op1.isFiniteCollection !== true)
         ? ce.maxCollectionSize
         : Infinity;
   return (function* () {

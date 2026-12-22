@@ -314,7 +314,7 @@ describe('CE-3882: A COMPARISON THAT FOLLOWS FROM AN ASSUMPTION WITH ITS TERMS M
       run(`assume(p > 1)
 let r = integrate(x^(-p), (x, 1, oo))
 [r, simplify(r), isTrue(1 - p < 0), isTrue(p > 1)]`)
-    ).toBe('[1 / (p - 1),1 / (p - 1),"True","True"]');
+    ).toBe('[1 / (p - 1),1 / (p - 1),True,True]');
   });
 
   test('the witness: each assumption asked with its terms on the other side', () => {
@@ -323,7 +323,7 @@ let r = integrate(x^(-p), (x, 1, oo))
 assume(t <= 1)
 assume(y < -1)
 [t - 1 <= 0, 1 - t >= 0, y + 1 < 0, assume(y + 1 < 0), -y > 1]`)
-    ).toBe('["True","True","True","tautology","True"]');
+    ).toBe('[True,True,True,"tautology",True]');
   });
 
   /** The value of each comparison, after the assumptions. */
@@ -338,8 +338,8 @@ assume(y < -1)
     for (const a of assumptions) expect(ce.assume(ce.parse(a))).toBe('ok');
     return queries.map((q) => ce.parse(q).evaluate().toString());
   };
-  const TRUE = '"True"';
-  const FALSE = '"False"';
+  const TRUE = 'True';
+  const FALSE = 'False';
 
   test('a multiple of the assumption, and a refuted comparison', () => {
     expect(
@@ -478,15 +478,15 @@ describe('CE-2559: AN EXPRESSION OF KNOWN SIGN AGAINST ZERO, IN EACH ORDER', () 
 
   test('the sign of √a decides √a < 0 and 0 < √a', () => {
     expect(ce.box(['Sqrt', 'a']).sgn).toBe('positive');
-    expect(value(['Less', ['Sqrt', 'a'], 0])).toBe('"False"');
-    expect(value(['Less', 0, ['Sqrt', 'a']])).toBe('"True"');
-    expect(value(['LessEqual', ['Sqrt', 'a'], 0])).toBe('"False"');
-    expect(value(['GreaterEqual', ['Sqrt', 'a'], 0])).toBe('"True"');
+    expect(value(['Less', ['Sqrt', 'a'], 0])).toBe('False');
+    expect(value(['Less', 0, ['Sqrt', 'a']])).toBe('True');
+    expect(value(['LessEqual', ['Sqrt', 'a'], 0])).toBe('False');
+    expect(value(['GreaterEqual', ['Sqrt', 'a'], 0])).toBe('True');
   });
 
   test('the sign of -√a decides -√a < 0 and -√a > 0', () => {
-    expect(value(['Less', ['Negate', ['Sqrt', 'a']], 0])).toBe('"True"');
-    expect(value(['Greater', ['Negate', ['Sqrt', 'a']], 0])).toBe('"False"');
+    expect(value(['Less', ['Negate', ['Sqrt', 'a']], 0])).toBe('True');
+    expect(value(['Greater', ['Negate', ['Sqrt', 'a']], 0])).toBe('False');
   });
 
   test('isLess and isGreater agree in each order', () => {
@@ -515,7 +515,7 @@ describe('CE-2559: AN EXPRESSION OF KNOWN SIGN AGAINST ZERO, IN EACH ORDER', () 
   });
 
   test('a weak sign alone gives a weak order', () => {
-    expect(value(['Less', ['Abs', 'y'], 0])).toBe('"False"');
+    expect(value(['Less', ['Abs', 'y'], 0])).toBe('False');
     expect(ce.box(['Abs', 'y']).isGreaterEqual(ce.box(0))).toBe(true);
     expect(ce.box(['Abs', 'y']).isGreater(ce.box(0))).toBeUndefined();
   });

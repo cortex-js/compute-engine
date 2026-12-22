@@ -48,6 +48,7 @@ import type {
   IComputeEngine,
   Scope,
 } from '../global-types.js';
+import type { ValueReads } from './literal-reads.js';
 
 /** A definition waiting on a symbol. An operator definition built from a
  * `Function` literal, or a VALUE definition holding one: a function-typed
@@ -58,14 +59,16 @@ export type ProvisionalDependent =
 
 /** What a `Function` literal needs to be re-derived: the raw operands it was
  * canonicalized from, the scope it was canonicalized in, the symbols whose
- * juxtaposition reading was provisional (`heads`), and the symbols it read
+ * juxtaposition reading was provisional (`heads`), the symbols it read
  * as a product operand because their user definition held a value that is
- * not a function (`follows`). */
+ * not a function (`follows`), and the value definitions that its symbols
+ * resolved to (`reads`). */
 export type ProvisionalLiteral = {
   ops: ReadonlyArray<Expression>;
   heads: ReadonlySet<string>;
   follows?: ReadonlySet<string>;
   scope: Scope | undefined;
+  reads: ValueReads | undefined;
 };
 
 //
@@ -269,13 +272,15 @@ const REGISTRATIONS = new WeakMap<object, Registration>();
  * (`takeResolvedDependents()`). */
 const RESOLVED = new WeakMap<object, Map<string, Waiting>>();
 
-/** What a definition of `RESOLVED` was re-derived from: the raw operands and
- * the scope, which are the same for each re-derivation of one definition,
- * and the literal that the last re-derivation installed. A definition that
- * holds another literal now was given a new value since. */
-export type ResolvedSource = {
-  ops: ReadonlyArray<Expression>;
-  scope: Scope | undefined;
+/** What a definition of `RESOLVED` was re-derived from: the raw operands, the
+ * scope and the value definitions that it read, which are the same for each
+ * re-derivation of one definition, and the literal that the last
+ * re-derivation installed. A definition that holds another literal now was
+ * given a new value since. */
+export type ResolvedSource = Pick<
+  ProvisionalLiteral,
+  'ops' | 'scope' | 'reads'
+> & {
   installed: Expression;
 };
 
@@ -348,8 +353,8 @@ function dropReference(
   }
 }
 
-/** Record that a repair re-derived `def` from the raw operands `ops` in
- * `scope` because `name` gained a definition, and installed the literal
+/** Record that a repair re-derived `def` from the raw operands of `source` in
+ * its scope because `name` gained a definition, and installed the literal
  * `installed`, so that a removal of that definition re-derives `def` again
  * (`takeResolvedDependents()`). A no-op for a definition that was never
  * registered as waiting. */
@@ -357,8 +362,7 @@ export function noteResolvedDependent(
   ce: IComputeEngine,
   name: string,
   def: ProvisionalDependent,
-  ops: ReadonlyArray<Expression>,
-  scope: Scope | undefined,
+  { ops, scope, reads }: Omit<ResolvedSource, 'installed'>,
   installed: Expression
 ): void {
   const registration = REGISTRATIONS.get(def);
@@ -366,7 +370,7 @@ export function noteResolvedDependent(
   beforeRegistrationWrite(ce, def);
   addReference(RESOLVED, name, registration);
   registration.resolved.add(name);
-  RESOLVED_SOURCE.set(def, { ops, scope, installed });
+  RESOLVED_SOURCE.set(def, { ops, scope, reads, installed });
 }
 
 /** A repair installed the literal `installed` on `def`. When `RESOLVED`

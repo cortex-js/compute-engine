@@ -288,8 +288,8 @@ describe('a chain stops where the synchronous route stops', () => {
       2,
       ['Block', ['Assign', 'n', ['Add', 'n', 1]], 'n'],
     ]);
-    expect(expr.evaluate().toString()).toBe('"False"');
-    expect((await expr.evaluateAsync()).toString()).toBe('"False"');
+    expect(expr.evaluate().toString()).toBe('False');
+    expect((await expr.evaluateAsync()).toString()).toBe('False');
     expect(ce.box('n').evaluate().toString()).toBe('0');
     // A long third operand: the chain answers at once, no abort.
     const ac = new AbortController();
@@ -297,7 +297,7 @@ describe('a chain stops where the synchronous route stops', () => {
     const long = ce.box(['Less', 3, 2, SLOW_SUM]);
     const start = Date.now();
     expect((await long.evaluateAsync({ signal: ac.signal })).toString()).toBe(
-      '"False"'
+      'False'
     );
     if (process.env.CE_PERF === '1')
       expect(Date.now() - start).toBeLessThan(1000);
@@ -314,12 +314,12 @@ describe('a chain stops where the synchronous route stops', () => {
     ).rejects.toMatchObject({ name: 'CancellationError' });
     expect(
       (await ce.box(['Less', 'Missing', SMALL_SUM]).evaluateAsync()).toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       (
         await ce.box(['IdenticallyEqual', 'Missing', SMALL_SUM]).evaluateAsync()
       ).toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 });
 
@@ -664,7 +664,7 @@ describe('the audited twins stop where the synchronous handler stops', () => {
       const b = probed();
       const async_ = await b.ce.box(expr).evaluateAsync();
       expect(async_.toString()).toBe(sync.toString());
-      if (expected) expect(async_.toString()).toBe(`"${expected}"`);
+      if (expected) expect(async_.toString()).toBe(expected);
       expect(b.calls).toEqual(a.calls);
     });
 

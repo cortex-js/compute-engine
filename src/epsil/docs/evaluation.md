@@ -1120,10 +1120,21 @@ A host that wants a count-based bound assigns `ce.iterationLimit` before it
 runs a program. An assigned limit is kept and applies to Epsil programs: a
 loop that exceeds it stops with `iteration-limit-exceeded`, and the host must
 then surface `diagnostics` with `value`, because the variables the loop
-assigned hold a partial result. The recursion limit defaults to 256 nested
-calls of user functions. The engine also checks this limit when it lists
-nested lazy collections. Each element gets the same remaining depth as its
-siblings. Expansion stops at 256 levels even if the host sets a higher limit.
+assigned hold a partial result.
+
+The recursion limit defaults to 256 nested calls of user functions. The engine
+also checks this limit when it lists nested lazy collections. Each element gets
+the same remaining depth as its siblings. Expansion stops at 256 levels even if
+the host sets a higher limit.
+
+A recursion can stop with the same error before it reaches the limit, when the
+JavaScript stack of the host is nearly full. Each nested call uses several
+kilobytes of the stack, more when the body of the function is more complex.
+With the default stack of Node.js, about 1 MB, a function such as
+`cnt(n) = if n == 0 { 0 } else { 1 + cnt(n - 1) }` reaches about 140 nested
+calls in a new process, and more after the JavaScript engine has optimized the
+code. For more steps than about 100, use a loop or `fold`, which do not nest
+calls.
 
 These limits are cooperative. A browser that evaluates untrusted or potentially
 unbounded programs should run Epsil in a Web Worker it can terminate from the

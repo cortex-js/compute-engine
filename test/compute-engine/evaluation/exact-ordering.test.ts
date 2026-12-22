@@ -1,5 +1,8 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { compile } from '../../../src/compute-engine/compilation/compile-expression';
+import { exactOrder } from '../../../src/compute-engine/boxed-expression/compare';
+import { MachineNumericValue } from '../../../src/compute-engine/numeric-value/machine-numeric-value';
+import { BigDecimal } from '../../../src/big-decimal';
 
 // The operators that order values (`Max`, `Min`, `Supremum`, `Infimum`,
 // `Clamp`, `ElementMax`, `ElementMin`, `Sort`, `MaxBy`, `MinBy`, `ArgMax`,
@@ -216,7 +219,181 @@ describe('COMPLEX VALUES ARE NOT ORDERED', () => {
 
   test('real constants are still ordered', () => {
     expect(
-      ce.box(['Sort', ['List', 3, 'Pi', 1]]).evaluate().toString()
+      ce
+        .box(['Sort', ['List', 3, 'Pi', 1]])
+        .evaluate()
+        .toString()
     ).toBe('[1,3,pi]');
+  });
+});
+
+// A double beside an exact number and beside a decimal is read by its binary
+// value. The double nearest to 14/15 is 0.93333333333333334813…, which is above
+// 14/15, and its shortest digits are the decimal 0.9333333333333333, which is
+// below. The three numbers are written with the same digits, so the tests
+// compare the elements, not their text.
+describe('A DOUBLE, A RATIONAL AND A DECIMAL HAVE ONE ORDER (CE-4015)', () => {
+  /** The double, the rational and the decimal. */
+  const numbers = (ce: ComputeEngine, p: number, q: number) => {
+    const h = ce.number(new MachineNumericValue(p / q));
+    const R = ce.box(['Rational', p, q]);
+    const L = ce.number(new BigDecimal(String(p / q)));
+    return { h, R, L };
+  };
+  const permutations = <T>([a, b, c]: [T, T, T]): T[][] => [
+    [a, b, c],
+    [a, c, b],
+    [b, a, c],
+    [b, c, a],
+    [c, a, b],
+    [c, b, a],
+  ];
+
+  test('the witness: Sort does not depend on the order of the input', () => {
+    const ce = new ComputeEngine();
+    const h = ce.number(new MachineNumericValue(14 / 15));
+    const R = ce.box(['Rational', 14, 15]);
+    const L = ce.box({ num: '0.9333333333333333' });
+    expect([L.isLess(R), R.isLess(h), L.isLess(h)]).toEqual([true, true, true]);
+    for (const xs of [
+      [h, R, L],
+      [R, L, h],
+    ]) {
+      const sorted = ce.box(['Sort', ['List', ...xs]]).evaluate();
+      expect(sorted.ops!.map((x) => [L, R, h].indexOf(x))).toEqual([0, 1, 2]);
+    }
+  });
+
+  // The numbers are made before the precision is set: at machine precision,
+  // `ce.number()` makes a double of a decimal.
+  test.each(['machine', 16, 17, 21, 50] as const)(
+    'Sort, Max, Min and Ordering, at precision %s',
+    (precision) => {
+      const ce = new ComputeEngine();
+      // No decimal here is equal to its rational, as 0.1 is to 1/10
+      for (const [p, q] of [
+        [14, 15],
+        [-14, 15],
+        [2, 3],
+        [1, 7],
+        [1, 3],
+      ]) {
+        ce.precision = 21;
+        const { h, R, L } = numbers(ce, p, q);
+        ce.precision = precision;
+        const sorted = [h, R, L].sort((x, y) => exactOrder(x, y)!);
+        for (const xs of permutations([h, R, L])) {
+          const list = ce.function('List', xs);
+          const result = ce.function('Sort', [list]).evaluate();
+          expect(result.ops!.map((x) => sorted.indexOf(x))).toEqual([0, 1, 2]);
+          expect(ce.function('Min', xs).evaluate()).toBe(sorted[0]);
+          expect(ce.function('Max', xs).evaluate()).toBe(sorted[2]);
+          expect(ce.function('Ordering', [list]).evaluate().toString()).toBe(
+            `[${sorted.map((x) => xs.indexOf(x) + 1).join(',')}]`
+          );
+        }
+      }
+    }
+  );
+
+  test('the order is the one of the exact values', () => {
+    const ce = new ComputeEngine();
+    // The doubles nearest to 1/10 and to 14/15 are above, the one nearest to
+    // 1/3 is below. The shortest digits of all three are at most the number.
+    for (const [p, q, order] of [
+      [1, 10, [1, 1, 0]],
+      [14, 15, [1, 1, 1]],
+      [1, 3, [-1, 1, 1]],
+    ] as const) {
+      const { h, R, L } = numbers(ce, p, q);
+      expect([exactOrder(h, R), exactOrder(h, L), exactOrder(R, L)]).toEqual(
+        order
+      );
+      expect(exactOrder(L, h)).toBe(-order[1]);
+    }
+    // A double whose shortest digits are its value is equal to the decimal
+    expect(
+      exactOrder(
+        ce.number(new MachineNumericValue(0.5)),
+        ce.number(new BigDecimal('0.5'))
+      )
+    ).toBe(0);
+    // A decimal outside the range of the doubles
+    const tiny = ce.number(new BigDecimal('1e-400'));
+    expect(exactOrder(tiny, ce.number(new MachineNumericValue(5e-324)))).toBe(
+      -1
+    );
+    const huge = ce.number(new BigDecimal('1e400'));
+    expect(exactOrder(huge, ce.number(new MachineNumericValue(1e308)))).toBe(1);
+  });
+
+  test('an operand that is a double or a decimal only through its value', () => {
+    const ce = new ComputeEngine();
+    const { h, R, L } = numbers(ce, 14, 15);
+    ce.assign('h', h);
+    ce.assign('l', L);
+    for (const x of [h, ce.symbol('h')])
+      for (const y of [L, ce.symbol('l')])
+        expect([exactOrder(x, y), exactOrder(y, x)]).toEqual([1, -1]);
+    ce.precision = 'machine';
+    ce.assign('h', h);
+    ce.assign('l', L);
+    ce.assign('r', R);
+    for (const x of [h, ce.symbol('h')])
+      for (const y of [L, ce.symbol('l'), R, ce.symbol('r')])
+        expect([exactOrder(x, y), exactOrder(y, x)]).toEqual([1, -1]);
+  });
+
+  test('the computed double of an exact constant is a rounding', () => {
+    // Math.PI is 3.14159265358979311…, below the decimal, which is below π
+    const ce = new ComputeEngine();
+    const decimal = ce.number(new BigDecimal('3.1415926535897932'));
+    for (const precision of [21, 'machine'] as const) {
+      ce.precision = precision;
+      expect(exactOrder(ce.Pi, decimal)).toBe(1);
+      expect(exactOrder(decimal, ce.Pi)).toBe(-1);
+    }
+  });
+
+  test('a JavaScript number and a bound of a type are read by their digits', () => {
+    for (const precision of ['machine', 21] as const) {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      ce.declare('x', 'real<0.1..>');
+      expect(ce.symbol('x').isGreaterEqual(0.1)).toBe(true);
+      expect(ce.symbol('x').isGreaterEqual(ce.number(0.1))).toBe(true);
+    }
+  });
+
+  test('a double that a type range accepts is not outside the range', () => {
+    // The double 0.1 is above 1/10, and the double 0.3 is below 3/10
+    for (const [type, d] of [
+      ['real<..0.1>', 0.1],
+      ['real<0.3..>', 0.3],
+    ] as const) {
+      const ce = new ComputeEngine();
+      const h = ce.number(new MachineNumericValue(d));
+      ce.declare('u', type);
+      expect(ce.symbol('u').isLess(h)).not.toBe(true);
+      expect(ce.symbol('u').isGreater(h)).not.toBe(true);
+      ce.assign('u', h);
+      expect(ce.symbol('u').isEqual(h)).toBe(true);
+    }
+  });
+
+  test('the smaller endpoint of an enclosure is first', () => {
+    const ce = new ComputeEngine();
+    const { h, L } = numbers(ce, 14, 15);
+    for (const precision of [21, 16, 'machine'] as const) {
+      ce.precision = precision;
+      for (const xs of [
+        [L, h],
+        [h, L],
+      ]) {
+        const e = ce.function('Enclosure', xs).evaluate();
+        expect(exactOrder(e.ops![0], L)).toBe(0);
+        expect(exactOrder(e.ops![1], h)).toBe(0);
+      }
+    }
   });
 });

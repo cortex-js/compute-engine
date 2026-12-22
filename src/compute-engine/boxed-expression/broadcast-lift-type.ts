@@ -44,6 +44,7 @@ import {
   collectionElementType,
   isNumericScalarType,
   nestedBroadcastResultType,
+  hasNothingArm,
   resolveTypeAlias,
   staticCollectionDims,
   stripMissingFromType,
@@ -1773,8 +1774,8 @@ function stripTopMissing(t: Type): Type {
  * Whether an operator's declared broadcast exemptions stand this application
  * down from the element-wise lift: a `'tensors'` operator over a tensor, a
  * `'tuples'` operator over a tuple, a `'whole-collection-compare'` operator
- * over two or more collections, a `'single-collection-join'` operator over
- * its one collection.
+ * over two or more collections or over an operand typed `nothing`, a
+ * `'single-collection-join'` operator over its one collection.
  */
 export function skipBroadcastForVectorOpsOnViews(
   def: BoxedOperatorDefinition | undefined,
@@ -1800,6 +1801,10 @@ export function skipBroadcastForVectorOpsOnViews(
         (v.isCollection ||
           v.tuple ||
           (v.type !== 'never' && isTupleOrTupleUnionShapedType(v.type)) ||
+          // `Nothing` is compared with a collection as a whole. An operand
+          // whose type does not show that its value is `Nothing` is found
+          // when the broadcast evaluates it (`comparesWithNothing()`).
+          resolveTypeAlias(v.type) === 'nothing' ||
           isPossiblyCollectionTypedView(v) ||
           matchesCollectionShape(v.type))
     ).length >= 2
@@ -2864,6 +2869,23 @@ export function broadcastLiftType(input: BroadcastLiftInput): Type | undefined {
   // Operands that are all numeric scalars make every arm decline
   // (`isNumericScalarOperandView`).
   if (input.views.every(isNumericScalarOperandView)) return undefined;
+  if (!input.def.broadcastExemptions.includes('whole-collection-compare'))
+    return liftType(input);
+  // A comparison with `Nothing` is one boolean, also when the other operand
+  // is a collection (`skipBroadcastForVectorOpsOnViews()`). For an operand
+  // that can be `Nothing` (`integer | nothing`), it is the boolean or the
+  // list.
+  if (input.views.some((v) => resolveTypeAlias(v.type) === 'nothing'))
+    return undefined;
+  const lifted = liftType(input);
+  if (lifted === undefined || !input.views.some((v) => hasNothingArm(v.type)))
+    return lifted;
+  return widen('boolean', lifted);
+}
+
+/** {@link broadcastLiftType}, for operands that are not all numeric scalars,
+ *  with no reading of `Nothing`. */
+function liftType(input: BroadcastLiftInput): Type | undefined {
   const { def, hasTensors } = input;
   // A handler that echoes the type of its collection operand (`Negate`
   // answers `list<range>` for `[1..3, 4..6]`) is read with the same

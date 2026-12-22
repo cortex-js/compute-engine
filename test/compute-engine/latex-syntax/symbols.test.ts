@@ -302,6 +302,32 @@ describe('SYMBOLS', () => {
       expect(parse('\\theta')).toMatchInlineSnapshot(`theta`);
       expect(parse('\\vartheta')).toMatchInlineSnapshot(`thetaSymbol`);
     });
+    // CE-3706
+    test('a command yields to a declaration of its own word', () => {
+      const local = new ComputeEngine();
+      const json = (s: string) => local.parse(s, { form: 'raw' }).json;
+      expect(json('\\varepsilon+1')).toEqual(['Add', 'epsilonSymbol', 1]);
+
+      // A name that an expression only uses is not declared.
+      local.box(['Add', 'varepsilon', 1]);
+      expect(json('\\varepsilon+1')).toEqual(['Add', 'epsilonSymbol', 1]);
+
+      local.assign('varepsilon', 0.8);
+      expect(json('\\varepsilon+1')).toEqual(['Add', 'varepsilon', 1]);
+      expect(json('\\operatorname{\\varepsilon}')).toBe('varepsilon');
+      expect(local.parse('2\\varepsilon').evaluate().json).toBe(1.6);
+      // Each joined name is a name of its own.
+      expect(json('\\varepsilon_r')).toBe('varepsilon_r');
+      expect(json('\\varepsilon_0')).toBe('VacuumPermittivity');
+
+      local.declare('vartheta_r', 'real');
+      expect(json('\\vartheta_r')).toBe('vartheta_r');
+      expect(json('\\vartheta_s')).toBe('thetaSymbol_s');
+      // A name written in letters is that name.
+      expect(json('\\operatorname{epsilonSymbol}')).toBe('epsilonSymbol');
+      // `Pi` is the constant, not the capital letter.
+      expect(json('\\Pi')).toBe('CapitalPi');
+    });
     test('underline', () => {
       expect(parse('\\_')).toMatchInlineSnapshot(`_`);
       expect(parse('\\mathrm{\\_a}')).toMatchInlineSnapshot(`_a`);

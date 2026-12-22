@@ -3202,8 +3202,9 @@ export type OperatorDefinitionFlags = {
    *   treatment of operands that only become collections at evaluation; the
    *   generic post-evaluation broadcast arm must not re-map them.
    * - `'whole-collection-compare'`: two or more collection operands are
-   *   compared as WHOLE values (a scalar boolean); only the
-   *   collection-vs-scalar case broadcasts element-wise.
+   *   compared as WHOLE values (a scalar boolean), and so is a collection
+   *   with `Nothing`; only the collection-vs-scalar case broadcasts
+   *   element-wise.
    * - `'single-collection-join'`: a lone collection operand is consumed
    *   whole by the `evaluate` handler (e.g. joined), never mapped over.
    * - `'surplus-operands'`: a call that holds more operands than the

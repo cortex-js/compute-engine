@@ -66,7 +66,7 @@ describe('a sum is a union of nominal variants', () => {
         }
         [canGo(green("green")), canGo(red("red"))]
       `)
-    ).toBe('["True","False"]');
+    ).toBe('[True,False]');
   });
 
   test('naming the union with `type alias` is the same sum', () => {
@@ -84,7 +84,7 @@ describe('a sum is a union of nominal variants', () => {
         }
         [canGo(green("green")), canGo(red("red"))]
       `)
-    ).toBe('["True","False"]');
+    ).toBe('[True,False]');
   });
 
   test('a variant is a member of the alias, in BOTH directions', () => {
@@ -95,10 +95,22 @@ describe('a sum is a union of nominal variants', () => {
     // A single-member alias is the same relation with nothing to distribute —
     // this is the shape whose asymmetry exposed the bug (`solo <: lit` held
     // while `lit <: solo` did not).
-    expect(subtype(`type lit = tuple<num: number>
-      type alias solo = lit`, 'lit', 'solo')).toBe(true);
-    expect(subtype(`type lit = tuple<num: number>
-      type alias solo = lit`, 'solo', 'lit')).toBe(true);
+    expect(
+      subtype(
+        `type lit = tuple<num: number>
+      type alias solo = lit`,
+        'lit',
+        'solo'
+      )
+    ).toBe(true);
+    expect(
+      subtype(
+        `type lit = tuple<num: number>
+      type alias solo = lit`,
+        'solo',
+        'lit'
+      )
+    ).toBe(true);
   });
 });
 
@@ -203,7 +215,7 @@ describe('a RECURSIVE sum survives its own payload', () => {
         }
         [canGo(green()), canGo(red())]
       `)
-    ).toBe('["True","False"]');
+    ).toBe('[True,False]');
   });
 
   test('a ground arm binds the variables to `never`, through an alias', () => {

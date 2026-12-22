@@ -25,6 +25,33 @@ unitConvert(36 km/h, "m/s")
 // ➔ 10 m/s
 ```
 
+## Exact results
+
+A conversion between two units of which one is a whole multiple of the
+other, such as `h` and `min` or `ft` and `inch`, keeps an exact value exact.
+The result can be a fraction. This also applies to a sum and to a ratio.
+Use `N()` to get a decimal number.
+
+```epsil
+let t = 2 h + 5 min
+[t, t |> "min", (165 min) / (1 h), N(t)]
+// ➔ [quantity(25/12, h), 125 min, 11/4, 2.08333333333333333333 h]
+```
+
+When the factor has a finite decimal form, as from `cm` to `m`, or when
+neither unit is a whole multiple of the other, as from `mi` to `km`, the
+result is a decimal number: `2 m + 30 cm` is `2.3 m`. A temperature
+difference always converts exactly.
+
+A conversion between radians and another angle unit is also exact, and the
+result can hold `pi`. A measured value, or a value with a decimal point,
+gives a decimal number.
+
+```epsil
+[180 deg |> rad, quantity(pi / 4, rad) |> deg, 1 rad |> deg, 0.5 rad |> deg]
+// ➔ [pi rad, 45 deg, 180 / pi deg, 28.64788975654116 deg]
+```
+
 ## Unit names and abbreviations
 
 Use `inch` or `inches` after a number. The word `in` in `2 in [1, 2]`

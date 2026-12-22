@@ -51,10 +51,7 @@ function groupValue(g) -> real {
 /// value.
 export function parseDms(text: string) {
   let m = stringMatch(text, dmsPattern)
-  // workaround (CE-3918): `is nothing`, not `m == nothing`: a match whose
-  // optional group did not take part holds `missing`, and its comparison
-  // with `nothing` stays undecided, so the `if` stays unevaluated.
-  if m is nothing {
+  if m == nothing {
     RuntimeError("not-a-coordinate")
   } else {
     let g = m.groups

@@ -18,32 +18,41 @@ describe('T1 — relational operators broadcast over lists', () => {
   test('literal list > scalar (box form) broadcasts to a boolean list', () => {
     const expr = ce.box(['Greater', ['List', -1, 2, -3], 0]);
     expect(expr.type.toString()).toBe('list<boolean^3>');
-    expect(expr.evaluate().toString()).toBe('["False","True","False"]');
+    expect(expr.evaluate().toString()).toBe('[False,True,False]');
   });
 
   test('parsed list > scalar (tensor-boxed) broadcasts to a boolean list', () => {
     const expr = ce.parse('[-1,2,-3]>0');
     expect(expr.type.toString()).toBe('list<boolean^3>');
-    expect(expr.evaluate().toString()).toBe('["False","True","False"]');
+    expect(expr.evaluate().toString()).toBe('[False,True,False]');
   });
 
   test('Less/LessEqual/GreaterEqual broadcast', () => {
-    expect(ce.box(['Less', ['List', -1, 2, -3], 0]).evaluate().toString()).toBe(
-      '["True","False","True"]'
-    );
     expect(
-      ce.box(['LessEqual', ['List', -1, 0, 2], 0]).evaluate().toString()
-    ).toBe('["True","True","False"]');
+      ce
+        .box(['Less', ['List', -1, 2, -3], 0])
+        .evaluate()
+        .toString()
+    ).toBe('[True,False,True]');
     expect(
-      ce.box(['GreaterEqual', ['List', -1, 0, 2], 0]).evaluate().toString()
-    ).toBe('["False","True","True"]');
+      ce
+        .box(['LessEqual', ['List', -1, 0, 2], 0])
+        .evaluate()
+        .toString()
+    ).toBe('[True,True,False]');
+    expect(
+      ce
+        .box(['GreaterEqual', ['List', -1, 0, 2], 0])
+        .evaluate()
+        .toString()
+    ).toBe('[False,True,True]');
   });
 
   test('broadcast over a broadcast-expression operand (|[1...5]-2|>0)', () => {
     // The operand `Abs(Range - 2)` only becomes a collection at evaluate; the
     // lazy comparison handler re-broadcasts once its operands are evaluated.
     expect(ce.parse('|[1...5]-2|>0').evaluate().toString()).toBe(
-      '["True","False","True","True","True"]'
+      '[True,False,True,True,True]'
     );
   });
 
@@ -53,14 +62,14 @@ describe('T1 — relational operators broadcast over lists', () => {
         .box(['Greater', ['List', 3, 1, 4], ['List', 2, 2, 2]])
         .evaluate()
         .toString()
-    ).toBe('["True","False","True"]');
+    ).toBe('[True,False,True]');
   });
 
   test('scalar comparisons are unchanged', () => {
-    expect(ce.parse('1>2').evaluate().toString()).toBe('"False"');
-    expect(ce.parse('2>1').evaluate().toString()).toBe('"True"');
-    expect(ce.box(['Less', 1, 2, 3]).evaluate().toString()).toBe('"True"');
-    expect(ce.box(['Less', 3, 2, 1]).evaluate().toString()).toBe('"False"');
+    expect(ce.parse('1>2').evaluate().toString()).toBe('False');
+    expect(ce.parse('2>1').evaluate().toString()).toBe('True');
+    expect(ce.box(['Less', 1, 2, 3]).evaluate().toString()).toBe('True');
+    expect(ce.box(['Less', 3, 2, 1]).evaluate().toString()).toBe('False');
   });
 
   test('symbolic comparisons stay symbolic', () => {
@@ -77,31 +86,46 @@ describe('T1 — Equal/NotEqual: list-vs-scalar broadcasts, list-vs-list stays s
   test('Equal(list, scalar) broadcasts (Desmos d=4)', () => {
     const expr = ce.box(['Equal', ['List', 1, 4, 4], 4]);
     expect(expr.type.toString()).toBe('list<boolean^3>');
-    expect(expr.evaluate().toString()).toBe('["False","True","True"]');
+    expect(expr.evaluate().toString()).toBe('[False,True,True]');
   });
 
   test('NotEqual(list, scalar) broadcasts', () => {
     expect(
-      ce.box(['NotEqual', ['List', 1, 4, 4], 4]).evaluate().toString()
-    ).toBe('["True","False","False"]');
+      ce
+        .box(['NotEqual', ['List', 1, 4, 4], 4])
+        .evaluate()
+        .toString()
+    ).toBe('[True,False,False]');
   });
 
   test('whole-list Equal stays a scalar boolean', () => {
     expect(
-      ce.box(['Equal', ['List', 1, 2, 3], ['List', 1, 2, 3]]).evaluate().toString()
-    ).toBe('"True"');
+      ce
+        .box(['Equal', ['List', 1, 2, 3], ['List', 1, 2, 3]])
+        .evaluate()
+        .toString()
+    ).toBe('True');
     expect(
-      ce.box(['Equal', ['List', 1, 2, 3], ['List', 1, 2, 4]]).evaluate().toString()
-    ).toBe('"False"');
+      ce
+        .box(['Equal', ['List', 1, 2, 3], ['List', 1, 2, 4]])
+        .evaluate()
+        .toString()
+    ).toBe('False');
   });
 
   test('tuple/point equality is unaffected', () => {
     expect(
-      ce.box(['Equal', ['Tuple', 1, 2], ['Tuple', 1, 2]]).evaluate().toString()
-    ).toBe('"True"');
+      ce
+        .box(['Equal', ['Tuple', 1, 2], ['Tuple', 1, 2]])
+        .evaluate()
+        .toString()
+    ).toBe('True');
     expect(
-      ce.box(['Equal', ['Tuple', 1, 2], ['Tuple', 1, 3]]).evaluate().toString()
-    ).toBe('"False"');
+      ce
+        .box(['Equal', ['Tuple', 1, 2], ['Tuple', 1, 3]])
+        .evaluate()
+        .toString()
+    ).toBe('False');
   });
 });
 
@@ -135,9 +159,9 @@ describe('T2 — L[condition] end-to-end filtering', () => {
     expect(ce.parse('[10,20,30][|[1...3]-2|>0]').evaluate().toString()).toBe(
       '[10,30]'
     );
-    expect(
-      ce.parse('[10,20,30,40][|[1...4]-3|>0]').evaluate().toString()
-    ).toBe('[10,20,40]');
+    expect(ce.parse('[10,20,30,40][|[1...4]-3|>0]').evaluate().toString()).toBe(
+      '[10,20,40]'
+    );
   });
 
   test('At boolean-mask mode is reached for the broadcast condition', () => {
@@ -168,7 +192,15 @@ describe('T2 — L[condition] end-to-end filtering', () => {
 
 describe('T2 — exactness contract', () => {
   const ce = new ComputeEngine();
-  ce.assign('R', ce.box(['List', ['Rational', 1, 2], ['Rational', -3, 2], ['Rational', 5, 2]]));
+  ce.assign(
+    'R',
+    ce.box([
+      'List',
+      ['Rational', 1, 2],
+      ['Rational', -3, 2],
+      ['Rational', 5, 2],
+    ])
+  );
 
   test('filtering preserves exact rational elements under evaluate', () => {
     const expr = ce.parse('R[R>0]');

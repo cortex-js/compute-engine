@@ -272,7 +272,7 @@ describe('CE-502: an application over an operand of type unknown', () => {
         [VECTOR, NUMBER, RAGGED]
       );
       expect(r.values.map(([, holds]) => holds)).toEqual([true, true, true]);
-      expect(r.values[0][0]).toBe(op === 'Equal' ? '"True"' : '"False"');
+      expect(r.values[0][0]).toBe(op === 'Equal' ? 'True' : 'False');
     }
   });
 

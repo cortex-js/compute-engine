@@ -83,7 +83,7 @@ describe('Distance of a restricted point or list of points', () => {
       ['Distance', ['Which', c, ['Tuple', 3, 4]], O],
       // No default clause: `Distance(Missing, O)`, which is `Missing`, is the
       // last branch.
-      'Which(0 < t, 5, "True", "Missing")',
+      'Which(0 < t, 5, True, "Missing")',
       '5',
       '"Missing"',
     ],
@@ -103,13 +103,7 @@ describe('Distance of a restricted point or list of points', () => {
 
 describe('Norm of a restricted point or list of points', () => {
   test.each([
-    [
-      'a restricted point',
-      ['Norm', RP],
-      'If(0 < t, 5)',
-      '5',
-      'NaN',
-    ],
+    ['a restricted point', ['Norm', RP], 'If(0 < t, 5)', '5', 'NaN'],
     [
       'a restricted point, order 1',
       ['Norm', RP, 1],
@@ -517,25 +511,15 @@ describe('A search for a restricted value', () => {
   const L = ['List', 1, 2, 2];
   const LN = ['List', 1, 'NaN'];
   test.each([
-    [
-      ['Contains', L, W(2)],
-      'Contains([1,2,2], If(0 < t, 2))',
-      '"True"',
-      '"False"',
-    ],
+    [['Contains', L, W(2)], 'Contains([1,2,2], If(0 < t, 2))', 'True', 'False'],
     [['IndexOf', L, W(2)], 'IndexOf([1,2,2], If(0 < t, 2))', '2', '0'],
     [['Count', L, W(2)], 'Count([1,2,2], If(0 < t, 2))', '2', '0'],
-    [
-      ['Contains', LN, W(1)],
-      'Contains([1,NaN], If(0 < t, 1))',
-      '"True"',
-      '"True"',
-    ],
+    [['Contains', LN, W(1)], 'Contains([1,NaN], If(0 < t, 1))', 'True', 'True'],
     [
       ['Contains', LN, W(2)],
       'Contains([1,NaN], If(0 < t, 2))',
-      '"False"',
-      '"True"',
+      'False',
+      'True',
     ],
     [['IndexOf', LN, W(2)], 'IndexOf([1,NaN], If(0 < t, 2))', '0', '2'],
     [['Count', LN, W(2)], 'Count([1,NaN], If(0 < t, 2))', '0', '1'],
@@ -551,29 +535,19 @@ describe('A search for a restricted value', () => {
     // `Element` and `NotElement` follow the same rule. Before, an undecided
     // restricted value was compared as a restriction node: `Element(2{c}, L)` was
     // `False` at once, and stayed `False` after `c` became true.
-    [
-      ['Element', W(2), L],
-      'Element(If(0 < t, 2), [1,2,2])',
-      '"True"',
-      '"False"',
-    ],
+    [['Element', W(2), L], 'Element(If(0 < t, 2), [1,2,2])', 'True', 'False'],
     [
       ['NotElement', W(2), L],
       'NotElement(If(0 < t, 2), [1,2,2])',
-      '"False"',
-      '"True"',
+      'False',
+      'True',
     ],
-    [
-      ['Element', W(2), LN],
-      'Element(If(0 < t, 2), [1,NaN])',
-      '"False"',
-      '"True"',
-    ],
+    [['Element', W(2), LN], 'Element(If(0 < t, 2), [1,NaN])', 'False', 'True'],
     [
       ['NotElement', W(2), LN],
       'NotElement(If(0 < t, 2), [1,NaN])',
-      '"True"',
-      '"False"',
+      'True',
+      'False',
     ],
   ])('%j', (json, free, present, absent) => {
     expect(value(json)).toBe(free);
@@ -598,10 +572,10 @@ describe('A search for a restricted value', () => {
     expect(value(['IndexOf', LN, W('NaN')], 2)).toBe('2');
     expect(value(['IndexOf', LN, W('NaN')], -1)).toBe('2');
     expect(value(['IndexOf', LN, 'NaN'])).toBe('2');
-    expect(value(['Contains', ['List', 'NaN'], 'NaN'])).toBe('"True"');
+    expect(value(['Contains', ['List', 'NaN'], 'NaN'])).toBe('True');
     expect(value(['Count', ['List', 'NaN', 'NaN'], 'NaN'])).toBe('2');
-    expect(value(['Element', 'NaN', LN])).toBe('"True"');
-    expect(value(['NotElement', 'NaN', LN])).toBe('"False"');
+    expect(value(['Element', 'NaN', LN])).toBe('True');
+    expect(value(['NotElement', 'NaN', LN])).toBe('False');
   });
 
   // The answer depends only on the VALUE of the searched operand, not on how
@@ -620,20 +594,20 @@ describe('A search for a restricted value', () => {
     [
       'the first element of a restricted list',
       ['Contains', LN, ['First', W(['List', 5, 6])]],
-      '"False"',
-      '"True"',
+      'False',
+      'True',
     ],
     [
       'an element read of a restricted list',
       ['Contains', LN, ['At', W(['List', 5, 6]), 1]],
-      '"False"',
-      '"True"',
+      'False',
+      'True',
     ],
     [
       'a sum with a restricted term',
       ['Contains', LN, ['Add', W(5), 1]],
-      '"False"',
-      '"True"',
+      'False',
+      'True',
     ],
     [
       'a conditional with an absent branch',
@@ -679,16 +653,16 @@ describe('A search for a restricted value', () => {
 
   test('an absent value is an element where the same marker sits', () => {
     for (const x of ['Missing', 'Undefined']) {
-      expect(value(['Element', x, ['List', 1, 2, x]])).toBe('"True"');
-      expect(value(['NotElement', x, ['List', 1, 2, x]])).toBe('"False"');
-      expect(value(['Contains', ['List', 1, 2, x], x])).toBe('"True"');
+      expect(value(['Element', x, ['List', 1, 2, x]])).toBe('True');
+      expect(value(['NotElement', x, ['List', 1, 2, x]])).toBe('False');
+      expect(value(['Contains', ['List', 1, 2, x], x])).toBe('True');
       expect(value(['IndexOf', ['List', 1, 2, x], x])).toBe('3');
       expect(value(['Count', ['List', x, x], x])).toBe('2');
-      expect(value(['Contains', ['List', 1, 2], x])).toBe('"False"');
+      expect(value(['Contains', ['List', 1, 2], x])).toBe('False');
     }
     // An absent collection is not changed by the rule: nothing is found in
     // it (user decision of 2026-11-02, two-valued comparisons).
-    expect(value(['Contains', 'Missing', 'Missing'])).toBe('"False"');
+    expect(value(['Contains', 'Missing', 'Missing'])).toBe('False');
   });
 
   test('a searched value that is an undecided If is held', () => {
@@ -707,8 +681,8 @@ describe('A search for a restricted value', () => {
   });
 
   test('a restricted collection is still threaded', () => {
-    expect(value(['Contains', W(L), 2])).toBe('If(0 < t, "True")');
-    expect(value(['Contains', W(L), 2], -1)).toBe('"False"');
+    expect(value(['Contains', W(L), 2])).toBe('If(0 < t, True)');
+    expect(value(['Contains', W(L), 2], -1)).toBe('False');
     expect(value(['IndexOf', W(L), 2], -1)).toBe('"Missing"');
   });
 });

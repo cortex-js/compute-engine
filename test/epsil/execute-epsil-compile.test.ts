@@ -91,7 +91,7 @@ describe('EXECUTE EPSIL COMPILE — statements', () => {
       q: ['compiled', '4', 4],
       xs: ['compiled', '[1,7,3]', [1, 7, 3]],
       s: ['compiled', '388.3333333333333', 388.3333333333333],
-      flags: ['compiled', '["True","False"]', [true, false]],
+      flags: ['compiled', '[True,False]', [true, false]],
       ys: [
         'compiled',
         '[0.3333333333333333,2.333333333333333,1]',

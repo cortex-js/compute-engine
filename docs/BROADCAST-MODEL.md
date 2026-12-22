@@ -336,7 +336,13 @@ Corollary rules for the strict regime:
     expected (user decision 2026-11-25, CE-739): in the canonical form when
     the static type of the condition is a list of booleans, and at
     evaluation when only its value is a list (`If(M[1], p ≔ 5)` with
-    `M: list<any>`). The rule reads the arm as written. A write to a local
+    `M: list<any>`). The canonical form does not refuse a comparison `==` or
+    `!=` of a list with a parameter of type `unknown` (a parameter with no
+    annotation, a name that a `match` pattern binds), nor a connective of
+    such comparisons (CE-3912): its type is `list<boolean>`, but its value is
+    one boolean when the parameter receives a list. For the same reason, the
+    arms of such a condition are checked at evaluation only.
+    The rule reads the arm as written. A write to a local
     that a block of the arm declares changes nothing outside the arm, and is
     accepted. The body of a function literal in the arm acts when it is
     called. A call of a function whose body acts (`If(L < 0, bump())`), or of
@@ -493,8 +499,10 @@ truncation; adding `broadcastable` signatures would be a separate feature).
 `GCD`/`LCM`/`Max`/`Min` are flatten-REDUCERS over their collection arguments
 (`GCD([4,6],[8,10])` = 2), not element-wise maps — ragged input is
 well-defined. `Equal`/`NotEqual` on two collections is whole-collection
-equality (mismatched lengths → definitively `False`/`True`). `Dot`/`Cross`
-error on dimension grounds of their own.
+equality (mismatched lengths → definitively `False`/`True`). A comparison
+with `Nothing` is whole too: `Equal([1, Missing], Nothing)` is `False`, not a
+list, whatever the cells hold, because `Nothing` is not a scalar to pair with
+each cell. `Dot`/`Cross` error on dimension grounds of their own.
 
 **Known residues (tracked in ROADMAP):** a late-resolving mismatch inside
 the lazy variadic `Map` can still truncate. A non-indexed collection operand
@@ -521,6 +529,11 @@ length. When they do not, the product with a vector pairs each row with one
 number: `[[1, 2], [3]] · [1, 2]` is `[[1, 2], [6]]`. So the static type of the
 product of a `list<list<number>>` and a vector is
 `list<list<number>> | list<number>`.
+A call of unknown type that stays unevaluated is one cell, as in `Shape`. So
+`[[a(t), 2], [3, 1]]`, with `a` not declared, is a matrix in a product, in an
+integer power and in the matrix operators (`Determinant`, `Inverse`, …),
+although its type `list<list<unknown>>` has no dimensions
+(`boxed-expression/call-cells.ts`).
 Compiled code follows the same rule where the type of the factors states
 that they are matrices; the interval-js target refuses a product of lists
 that may be matrices at run time (the code throws, and the runner answers

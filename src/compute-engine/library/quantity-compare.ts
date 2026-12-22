@@ -9,6 +9,7 @@ import {
   isSymbol,
 } from '../boxed-expression/type-guards.js';
 import {
+  cmp,
   exactConstantOrder,
   isConstantExpression,
   isExactConstantExpression,
@@ -154,8 +155,12 @@ export function compareQuantities(
   const aScale = aUnit.scale;
   const bScale = bUnit.scale;
   if (aScale === null || bScale === null) return undefined;
-  // Convert to the finer unit: the unit of `a` when it is the finer one.
-  const toUnitOfA = aScale < bScale;
+  // Convert to the finer unit: the unit of `a` when it is the finer one. Two
+  // units with one scale (`degC` and `K`) can differ by an offset, whose sum
+  // with a float is rounded: the unit is then chosen by its name (`K`), so
+  // that the order does not depend on which operand comes first.
+  const toUnitOfA =
+    aScale < bScale || (aScale === bScale && aUnit.key! < bUnit.key!);
 
   // With `exact`, two exact levels whose units have no exact conversion
   // (`dB` and `Np`: the factor `ln(10)/20` is irrational) are compared by
@@ -460,9 +465,10 @@ function orderByConversion(
  * number literals by their values (`orderOfNumbers()`: two exact numbers
  * exactly, a float at the working precision), two exact values of which one is an
  * exact constant expression by enclosures at a raised precision
- * (`exactConstantOrder()`). Two values within `tolerance` of each other are
- * a tie: `v − tolerance ≤ u ≤ v + tolerance`, with `tolerance` read as the
- * exact decimal number it stands for.
+ * (`exactConstantOrder()`), a float and an exact constant expression as the
+ * same two values without units (`cmp()`). Two values within `tolerance` of
+ * each other are a tie: `v − tolerance ≤ u ≤ v + tolerance`, with
+ * `tolerance` read as the exact decimal number it stands for.
  */
 function orderWithin(
   u: Expression,
@@ -484,10 +490,27 @@ function orderWithin(
 
 /** See `orderWithin()`. Two exact numbers are ordered by their exact
  *  values; a float beside a number is ordered at the working precision, as
- *  two numbers without units are (`orderOfNumbers()`). */
+ *  two numbers without units are (`orderOfNumbers()`). A float beside an
+ *  exact constant expression (`3.14159265358979323849` and `π`) has the
+ *  order of the same two values without units (`cmp()`).
+ *
+ *  A constant expression with a float leaf has no order here: it can be the
+ *  result of a conversion between angle units (`3.141592653589793 rad` is
+ *  `180·3.141592653589793/π deg`), which must stay equal to `180 deg`.
+ *  So a tie is not transitive across angle units: `180 deg` is equal to that
+ *  float and to `π rad`, and the float is less than `π rad`. */
 function orderOf(u: Expression, v: Expression): -1 | 0 | 1 | undefined {
   if (isNumber(u) && isNumber(v)) return orderOfNumbers(u, v);
   if (isExactMagnitude(u) && isExactMagnitude(v))
     return exactConstantOrder(u, v);
+  if (
+    (isNumber(u) && isExactConstantExpression(v)) ||
+    (isExactConstantExpression(u) && isNumber(v))
+  ) {
+    const order = cmp(u, v);
+    if (order === '<') return -1;
+    if (order === '>') return 1;
+    if (order === '=') return 0;
+  }
   return undefined;
 }

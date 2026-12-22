@@ -14,10 +14,13 @@ describe('Predicate and set selectors', () => {
   test.each([
     // A local index must not make a call in the second generator
     // effectful. Reduced from the sparse matrix application.
-    [`function rows(xs: list<integer>) {
+    [
+      `function rows(xs: list<integer>) {
   {entries: [xs[k] for k in 1..2]}
 }
-[j for i in 1..2, j in rows([1,2]).entries]`, '[1,2,1,2]'],
+[j for i in 1..2, j in rows([1,2]).entries]`,
+      '[1,2,1,2]',
+    ],
     [cube + 't[1..2, 1, _ > 1]', '[[2],[5,6]]'],
     [cube + 't[[true,true], 2, set(4,7)]', '[[4],[7]]'],
     [xs + 'xs[2 |> min(_, 3)]', '20'],
@@ -25,13 +28,16 @@ describe('Predicate and set selectors', () => {
     [xs + '[xs[_ + 1] for _ in 1..2]', '[20,30]'],
     [xs + '[xs[_] for _ in 1..2]', '[10,20]'],
     [xs + 'let s = 0\nfor _ in 1..2 { s = s + xs[_ + 1] }\ns', '50'],
-    ['[true,false][set(true)]', '["True"]'],
+    ['[true,false][set(true)]', '[True]'],
     ['let ys = [3,1]\n' + xs + '2 |> xs[ys[_]]', '10'],
     ['let ys = [15,25]\n' + xs + '2 |> xs[_ > ys[_]]', '[30,40,50,60]'],
     [xs + '2 |> map(y => y + xs[_], [1,2])', '[21,22]'],
     ['set([1,2],[3,4])[_[1] > 2, 2]', 'Set(4)'],
-    ['let m = [[[1,2],[3,4]],[[5,6],[7,8]]]\nm[1..2, _[1] > 2, 1]', '[[3],[5,7]]'],
-    ['[true,false,true][_]', '["True","True"]'],
+    [
+      'let m = [[[1,2],[3,4]],[[5,6],[7,8]]]\nm[1..2, _[1] > 2, 1]',
+      '[[3],[5,7]]',
+    ],
+    ['[true,false,true][_]', '[True,True]'],
     ['[][_ > 3]', '[]'],
     ['[1,2,3][set()]', '[]'],
     ['set(1,2,3)[_ > 1]', 'Set(2, 3)'],
@@ -104,14 +110,19 @@ describe('Predicate and set selectors', () => {
     'let p = {items: [1,2]}\np.items[set(1)] += 1',
     'let a = arrayFrom([1,2], "integer")\na[set(1)] = 1',
     'let a = arrayFrom([1,2], "integer")\na[_ > 0] += 1',
-    rows + 'm[1..2, abs]', rows + 'm[1..2, (a,b) => a > b]',
-    '[1,2] |> _[length(_)]', '[1,2][abs]', '[1,2][_]', '[1,2][(x,y) => x > y]',
-    '(1,2)[isPrime]', '{x: 1}[x => true]', '{x: 1}[set(1)]'])(
-    'reject %s', (s) => {
-      const result = executeEpsil(new ComputeEngine(), s);
-      expect(result.diagnostics.some((d) => d.severity === 'error')).toBe(true);
-    }
-  );
+    rows + 'm[1..2, abs]',
+    rows + 'm[1..2, (a,b) => a > b]',
+    '[1,2] |> _[length(_)]',
+    '[1,2][abs]',
+    '[1,2][_]',
+    '[1,2][(x,y) => x > y]',
+    '(1,2)[isPrime]',
+    '{x: 1}[x => true]',
+    '{x: 1}[set(1)]',
+  ])('reject %s', (s) => {
+    const result = executeEpsil(new ComputeEngine(), s);
+    expect(result.diagnostics.some((d) => d.severity === 'error')).toBe(true);
+  });
 });
 
 describe('Selector contracts', () => {
@@ -127,38 +138,47 @@ describe('Selector contracts', () => {
     }
   });
 
-  test.each(['[1,2,3]', '[]'])('produce a predicate once after %s', async (input) => {
-    const src = `let n = 0
+  test.each(['[1,2,3]', '[]'])(
+    'produce a predicate once after %s',
+    async (input) => {
+      const src = `let n = 0
       function source() scope { n = n * 10 + 1; ${input} }
       function choose() scope { n = n * 10 + 2; x => x > 1 }
       let v = listFrom(source()[choose()])
       n`;
-    for (const run of [executeEpsil, executeEpsilAsync]) {
-      const result = await run(new ComputeEngine(), src);
-      expect(result.diagnostics).toEqual([]);
-      expect(result.value.re).toBe(12);
+      for (const run of [executeEpsil, executeEpsilAsync]) {
+        const result = await run(new ComputeEngine(), src);
+        expect(result.diagnostics).toEqual([]);
+        expect(result.value.re).toBe(12);
+      }
     }
-  });
+  );
 
   test('open selectors do not promise a scalar result', () => {
     const ce = new ComputeEngine();
     ce.declare('s', 'integer | set<integer>');
-    expect(ce.box(['At', ['List',1,2], 's']).type.isUnknown).toBe(true);
+    expect(ce.box(['At', ['List', 1, 2], 's']).type.isUnknown).toBe(true);
     expect(ce.box(['At', 'ys', 'IsPrime']).evaluate().operator).toBe('At');
   });
 
   test('a large set also decides membership of characters', () => {
     const ce = new ComputeEngine();
-    const letters = Array.from({length: 40}, (_, i) => ce.string(String.fromCharCode(65 + i)));
+    const letters = Array.from({ length: 40 }, (_, i) =>
+      ce.string(String.fromCharCode(65 + i))
+    );
     const chars = ce.function('Set', letters);
-    expect(ce.function('At', [ce.string('A1B'), chars]).evaluate().string).toBe('AB');
+    expect(ce.function('At', [ce.string('A1B'), chars]).evaluate().string).toBe(
+      'AB'
+    );
   });
 
   test('a selector and a mask have different binders', () => {
     const format = (s: string) => serializeEpsil(parseEpsil(s)[0]);
     expect(format('xs |> At(_, _ > 2)')).toBe('xs |> At(_, _ > 2)');
     expect(format('xs |> _[_ > 2]')).toBe('xs |> _[_ > 2]');
-    expect(serializeEpsil(['At', 'xs', ['Greater', '_', 2]])).toBe('At(xs, _ > 2)');
+    expect(serializeEpsil(['At', 'xs', ['Greater', '_', 2]])).toBe(
+      'At(xs, _ > 2)'
+    );
     expect(format('(1..9)[ys[_ > 1]]')).toBe('(1 .. 9)[ys[_ > 1]]');
     expect(format('2 |> xs[_ > ys[_]]')).toBe('2 |> xs[_ > ys[_]]');
     expect(format('1..xs[i]')).toBe('1 .. xs[i]');
@@ -189,38 +209,55 @@ describe('Selector contracts', () => {
     });
     const r = await executeEpsilAsync(ce, 'listFrom([1,2,3][Keep])');
     expect(r.value.toString()).toBe('[2,3]');
-    expect(calls).toEqual([1,2,3]);
+    expect(calls).toEqual([1, 2, 3]);
   });
 
   test('selection preserves predicate effects and drops the input length', () => {
     const ce = new ComputeEngine();
-    ce.declare('Keep', { signature: '(number) random -> boolean', evaluate: () => ce.True });
-    const xs = ce.box(['List',1,2,3]);
+    ce.declare('Keep', {
+      signature: '(number) random -> boolean',
+      evaluate: () => ce.True,
+    });
+    const xs = ce.box(['List', 1, 2, 3]);
     const selected = ce.box(['At', xs, 'Keep']);
     expect(selected.operator).toBe('Filter');
     expect(selected.effects).toEqual(['random']);
     expect(selected.type.toString()).toBe('list<integer>');
-    expect(ce.box(['At', xs, ['Set',2]]).type.toString()).toBe('list<integer>');
-    expect(ce.box(['At', ['List',xs,xs], ['Range',1,2], 'Keep']).effects).toEqual(['random']);
+    expect(ce.box(['At', xs, ['Set', 2]]).type.toString()).toBe(
+      'list<integer>'
+    );
+    expect(
+      ce.box(['At', ['List', xs, xs], ['Range', 1, 2], 'Keep']).effects
+    ).toEqual(['random']);
   });
 
   test('a known predicate and a literal set compile as filters', () => {
     const ce = new ComputeEngine();
-    const predicate = ce.box(['At', ['Range',1,10], 'IsPrime']);
-    expect(compile(predicate, {fallback: false}).run({})).toEqual([2,3,5,7]);
-    const membership = ce.box(['At', ['List',1,2,3], ['Set',1,3]]);
-    expect(compile(membership, {fallback: false}).run({})).toEqual([1, 3]);
+    const predicate = ce.box(['At', ['Range', 1, 10], 'IsPrime']);
+    expect(compile(predicate, { fallback: false }).run({})).toEqual([
+      2, 3, 5, 7,
+    ]);
+    const membership = ce.box(['At', ['List', 1, 2, 3], ['Set', 1, 3]]);
+    expect(compile(membership, { fallback: false }).run({})).toEqual([1, 3]);
   });
 
   test('explain the element slot and offer the predicate as a value', () => {
     const ce = new ComputeEngine();
     const src = '[1,2,3][isP';
-    const item = epsilCompletions(ce, src, src.length).items.find((i) => i.label === 'isPrime');
+    const item = epsilCompletions(ce, src, src.length).items.find(
+      (i) => i.label === 'isPrime'
+    );
     expect(item?.fit).toBe('match');
     expect(item?.snippet).toBeUndefined();
     expect(epsilHover(ce, '[1,2][_ > 1]', 6)?.detail).toContain('Element');
-    expect(epsilHover(ce, '2 |> xs[_]', 8)?.detail ?? '').not.toContain('Element');
+    expect(epsilHover(ce, '2 |> xs[_]', 8)?.detail ?? '').not.toContain(
+      'Element'
+    );
     const invalid = executeEpsil(ce, '[1,2][abs]');
-    expect(invalid.diagnostics[0].notes?.some((note) => note.message.includes('xs |> f'))).toBe(true);
+    expect(
+      invalid.diagnostics[0].notes?.some((note) =>
+        note.message.includes('xs |> f')
+      )
+    ).toBe(true);
   });
 });

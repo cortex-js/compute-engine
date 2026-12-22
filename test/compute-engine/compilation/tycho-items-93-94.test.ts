@@ -317,8 +317,7 @@ describe('a two-element `List` domain survives a LaTeX round-trip', () => {
     test('a tuple of any other length keeps paren notation', () => {
       const ce = new ComputeEngine();
       expect(
-        ce.box(['Element', 'n', ['Tuple', 1, 2, 3]], { canonical: false })
-          .latex
+        ce.box(['Element', 'n', ['Tuple', 1, 2, 3]], { canonical: false }).latex
       ).toBe('n\\in(1,2,3)');
     });
   });
@@ -327,9 +326,9 @@ describe('a two-element `List` domain survives a LaTeX round-trip', () => {
     // The point of the fix: 1.5 is between 1 and 2 but is not one of them.
     const ce = new ComputeEngine();
     const json = ['Element', 1.5, ['List', 1, 2]];
-    expect(ce.box(json).evaluate().toString()).toBe('"False"');
+    expect(ce.box(json).evaluate().toString()).toBe('False');
     const latex = ce.box(json, { canonical: false }).latex;
-    expect(ce.parse(latex).evaluate().toString()).toBe('"False"');
+    expect(ce.parse(latex).evaluate().toString()).toBe('False');
   });
 
   describe('other domains keep their spelling', () => {
@@ -661,8 +660,8 @@ describe('a two-element `List` survives a round-trip through a set operator', ()
     // The point of the fix: 1.5 is between 1 and 2 but is not one of them.
     const ce = new ComputeEngine();
     const json = ['Element', 1.5, ['Union', ['List', 1, 2], ['List', 3, 4]]];
-    expect(ce.box(json).evaluate().toString()).toBe('"False"');
+    expect(ce.box(json).evaluate().toString()).toBe('False');
     const latex = ce.box(json, { canonical: false }).latex;
-    expect(ce.parse(latex).evaluate().toString()).toBe('"False"');
+    expect(ce.parse(latex).evaluate().toString()).toBe('False');
   });
 });

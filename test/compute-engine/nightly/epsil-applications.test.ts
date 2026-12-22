@@ -84,7 +84,6 @@ describeNightly('the Epsil application programs', () => {
       const { result, failedAssertions } = withAssertionCount(() =>
         executeEpsil(ce, source, {
           url: name,
-          parseLatex: (latex) => ce.parse(latex).json,
         })
       );
       expect(failedAssertions).toBe(0);
@@ -106,20 +105,16 @@ describeNightly('the Epsil application programs', () => {
       expect(expected).toMatch(/^"\d+ passed, 0 failed"$/);
 
       const ce = new ComputeEngine();
-      const parseLatex = (latex: string) => ce.parse(latex).json;
       const { result, failedAssertions } = withAssertionCount(() => {
         // The modules run once, before the program, as the command line
         // runs them.
-        const session = createEpsilModuleSession(ce, nodeModuleHost(DIR), {
-          parseLatex,
-        });
+        const session = createEpsilModuleSession(ce, nodeModuleHost(DIR));
         const preparation = session.prepare(source, { url });
         expect(
           preparation.diagnostics.map((diagnostic) => diagnostic.message)
         ).toEqual([]);
         return executeEpsil(ce, source, {
           url,
-          parseLatex,
           resolveImport: preparation.resolveImport,
         });
       });
@@ -142,9 +137,7 @@ describeNightly('the Epsil application programs', () => {
       const ce = new ComputeEngine();
       if (jit === 'off') ce.jit = 'off';
       const { result, failedAssertions } = withAssertionCount(() =>
-        executeEpsil(ce, source, {
-          parseLatex: (latex) => ce.parse(latex).json,
-        })
+        executeEpsil(ce, source)
       );
       expect(failedAssertions).toBe(0);
       expect(result.value.toString()).toBe('"56 passed, 0 failed"');

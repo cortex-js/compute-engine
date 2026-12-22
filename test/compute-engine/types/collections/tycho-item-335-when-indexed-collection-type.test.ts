@@ -306,7 +306,7 @@ describe('TYCHO ITEM 335: ORDERED CARRIERS OF UNKNOWN OR INFINITE LENGTH', () =>
       ce,
       e,
       'list<number>',
-      'If(["True","False","True"], Range(1, n))'
+      'If([True,False,True], Range(1, n))'
     );
     expect(v.operator).toBe('If');
     ce.assign('n', 2);
@@ -320,7 +320,7 @@ describe('TYCHO ITEM 335: ORDERED CARRIERS OF UNKNOWN OR INFINITE LENGTH', () =>
     const e = ce.parse('[1...n]\\{[1,2,3]>1\\}');
     expect(e.operator).toBe('If');
     // The held restriction is spelled `If(c, e)`, as it was parsed.
-    check(ce, e, 'list<number>', 'If(["False","True","True"], Range(1, n))');
+    check(ce, e, 'list<number>', 'If([False,True,True], Range(1, n))');
     ce.assign('n', 2);
     check(ce, e, 'list<number>', '[NaN,2]');
   });
@@ -332,7 +332,7 @@ describe('TYCHO ITEM 335: ORDERED CARRIERS OF UNKNOWN OR INFINITE LENGTH', () =>
       ce,
       e,
       'list<number>',
-      'If(["True","False","True"], Map((x) => 2x, Range(1, n)))'
+      'If([True,False,True], Map((x) => 2x, Range(1, n)))'
     );
     expect(v.operator).toBe('If');
   });
@@ -344,7 +344,7 @@ describe('TYCHO ITEM 335: ORDERED CARRIERS OF UNKNOWN OR INFINITE LENGTH', () =>
       const ce = new ComputeEngine();
       ce.declare('P', declared);
       const e = ce.box(['If', MASK as any, 'P']);
-      const v = check(ce, e, 'list<number>', 'If(["True","False","True"], P)');
+      const v = check(ce, e, 'list<number>', 'If([True,False,True], P)');
       expect(v.operator).toBe('If');
       ce.assign('P', ce.box(['List', 1, 2, 3, 4]));
       check(ce, e, 'list<number>', '[1,NaN,3]');
