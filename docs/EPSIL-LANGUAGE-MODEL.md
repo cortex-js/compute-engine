@@ -371,9 +371,10 @@ an identity; the loader reads no file. `prepare(source, {url})` (or
    pragma. A statement that gives an error fails the module
    (`module-failed`, M6).
 
-A problem is a diagnostic at the import item of the program that leads to
-it, with a note for each module on the way. A failed module stays failed for
-the session. `resolveImport` of the preparation answers the imports of the
+A problem is one diagnostic, at the first import item of the program that
+leads to it, with a note for each module on the way. `failedImports` of the
+preparation holds the range of each item that a problem prevents. A failed
+module stays failed for the session. `resolveImport` of the preparation answers the imports of the
 program from the scopes of the modules, and passes an import with no
 specifier to the host's resolver.
 

@@ -363,6 +363,183 @@ describe('checks before any module runs', () => {
   });
 });
 
+describe('a problem of a module is reported once (CE-3746)', () => {
+  const ARM = `let table = [[0, 1], [2, 3]]
+export function rows() { table }
+export function cols() { 2 }
+`;
+
+  /** The code and the imported text of each problem, from a run and from the
+   * check of an editor, which must agree, and the text of each item that a
+   * problem prevents. */
+  function problemsOf(files: Record<string, string>, main: string) {
+    const url = '/main.epsil';
+    const { host } = memoryHost(files);
+    const [run, check] = [
+      createEpsilModuleSession(ce, host).prepare(main, { url }),
+      createEpsilModuleChecker(ce, host).check(main, { url }),
+    ].map(({ diagnostics, failedImports }) => ({
+      problems: diagnostics.map((d) => [
+        d.message[0],
+        main.slice(d.range[0], d.range[1]),
+      ]),
+      failed: failedImports.map(([start, end]) => main.slice(start, end)),
+    }));
+    expect(check).toEqual(run);
+    return run;
+  }
+
+  test('two names of one module', () => {
+    expect(
+      problemsOf(
+        { '/arm.epsil': ARM },
+        'from "./arm.epsil" import rows, cols\nrows()\n'
+      )
+    ).toEqual({
+      problems: [['module-mutable-state', 'rows']],
+      failed: ['rows', 'cols'],
+    });
+  });
+
+  test('two statements, and a namespace', () => {
+    expect(
+      problemsOf(
+        { '/arm.epsil': ARM },
+        'from "./arm.epsil" import rows\nfrom "./arm.epsil" import all\nimport "./arm.epsil" as arm\n1'
+      )
+    ).toEqual({
+      problems: [['module-mutable-state', 'rows']],
+      failed: ['rows', 'all', '"./arm.epsil" as arm'],
+    });
+  });
+
+  test('two modules that import the module with the problem', () => {
+    expect(
+      problemsOf(
+        {
+          '/arm.epsil': ARM,
+          '/a.epsil': 'from "./arm.epsil" import rows\nexport const a = 1',
+          '/b.epsil': 'from "./arm.epsil" import cols\nexport const b = 1',
+        },
+        'from "./a.epsil" import a\nfrom "./b.epsil" import b\na + b'
+      )
+    ).toEqual({
+      problems: [['module-mutable-state', 'a']],
+      failed: ['a', 'b'],
+    });
+  });
+
+  // The problem of these modules has no place in a source: its notes hold only
+  // the way that leads to it.
+  test.each([
+    ['a `#error` pragma', { '/bad.epsil': '#error "no"' }, 'module-failed'],
+    ['no source', {}, 'module-not-found'],
+  ])(
+    'a module with %s, imported by two modules and directly',
+    (_, bad: Record<string, string>, code) => {
+      const files = {
+        ...bad,
+        '/a.epsil': 'from "./bad.epsil" import x\nexport const a = 1',
+        '/b.epsil': 'from "./bad.epsil" import y\nexport const b = 1',
+      };
+      const imports = [
+        'from "./a.epsil" import a',
+        'from "./b.epsil" import b',
+        'from "./bad.epsil" import x',
+      ];
+      expect(problemsOf(files, imports.join('\n'))).toEqual({
+        problems: [[code, 'a']],
+        failed: ['a', 'b', 'x'],
+      });
+      expect(problemsOf(files, imports.reverse().join('\n'))).toEqual({
+        problems: [[code, 'x']],
+        failed: ['x', 'b', 'a'],
+      });
+    }
+  );
+
+  test('the modules of a cycle, each imported by the program', () => {
+    expect(
+      problemsOf(
+        {
+          '/a.epsil': 'from "./b.epsil" import b\nexport const a = 1',
+          '/b.epsil': 'from "./a.epsil" import a\nexport const b = 1',
+        },
+        'from "./a.epsil" import a\nfrom "./b.epsil" import b'
+      )
+    ).toEqual({ problems: [['import-cycle', 'a']], failed: ['a', 'b'] });
+  });
+
+  test('a second preparation of the session, and prepareAsync()', async () => {
+    const main = 'from "./arm.epsil" import rows, cols\nrows()\n';
+    const { host } = memoryHost({ '/arm.epsil': ARM });
+    const session = createEpsilModuleSession(ce, host);
+    const url = '/main.epsil';
+    const first = session.prepare(main, { url });
+    expect(first.diagnostics).toHaveLength(1);
+    expect(session.prepare(main, { url }).diagnostics).toEqual(
+      first.diagnostics
+    );
+    expect((await session.prepareAsync(main, { url })).diagnostics).toEqual(
+      first.diagnostics
+    );
+  });
+
+  test('two names of a file that does not exist', () => {
+    expect(problemsOf({}, 'from "./nope.epsil" import a, b\na')).toEqual({
+      problems: [['module-not-found', 'a']],
+      failed: ['a', 'b'],
+    });
+  });
+
+  test('two names of a module that fails when it runs', () => {
+    const { problems } = runProgram(
+      { '/g.epsil': 'export const a = 1\nexport const b = "a" + 1' },
+      'from "./g.epsil" import a, b\na'
+    );
+    expect(problems.map((p) => [p.code, p.range])).toEqual([
+      ['module-failed', [24, 25]],
+    ]);
+  });
+
+  test('two problems are two errors', () => {
+    expect(
+      problemsOf(
+        { '/arm.epsil': ARM, '/leg.epsil': ARM },
+        'from "./arm.epsil" import rows\nfrom "./leg.epsil" import cols\n1'
+      ).problems
+    ).toEqual([
+      ['module-mutable-state', 'rows'],
+      ['module-mutable-state', 'cols'],
+    ]);
+    // A host that returns one object for every specifier that it refuses.
+    const refused = { error: 'module-not-found' } as const;
+    const main = 'from "./x.epsil" import a, b\nfrom "./y.epsil" import c\n1';
+    expect(
+      createEpsilModuleSession(ce, {
+        resolve: () => refused,
+        read: () => undefined,
+      })
+        .prepare(main)
+        .diagnostics.map((d) => d.message)
+    ).toEqual([
+      ['module-not-found', './x.epsil'],
+      ['module-not-found', './y.epsil'],
+    ]);
+    // Each item that requests a name that is not exported must change.
+    expect(
+      problemsOf(
+        { '/g.epsil': 'export const a = 1' },
+        'from "./g.epsil" import x, y, x as z\n1'
+      ).problems
+    ).toEqual([
+      ['import-not-exported', 'x'],
+      ['import-not-exported', 'y'],
+      ['import-not-exported', 'x as z'],
+    ]);
+  });
+});
+
 describe('the restrictions of a module', () => {
   test('M1: a variable at the top level is refused', () => {
     const { problems } = runProgram(

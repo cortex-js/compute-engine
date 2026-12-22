@@ -1667,6 +1667,32 @@ describe('Epsil CLI file modules', () => {
     expect(broken.stderr().match(/^error/gm)).toHaveLength(1);
   });
 
+  test('check reports a problem of a module once (CE-3746)', async () => {
+    writeFileSync(
+      file('arm.epsil'),
+      `let table = [[0, 1], [2, 3]]
+export function rows() { table }
+export function cols() { 2 }
+`
+    );
+    // No import of the second program is a second error, `unresolved-import`
+    // or `unsupported-import-all`, in place of the problem.
+    for (const source of [
+      'from "./arm.epsil" import rows, cols\nrows()\n',
+      'from "./arm.epsil" import rows\nfrom "./arm.epsil" import cols\nfrom "./arm.epsil" import all\nimport "./arm.epsil" as arm\nrows()\n',
+    ]) {
+      writeFileSync(file('check-arm.epsil'), source);
+      for (const args of [['check'], []]) {
+        const run = makeIo();
+        expect(await main([...args, file('check-arm.epsil')], run.io)).toBe(1);
+        expect(run.stderr().match(/^error.*/gm)).toEqual([
+          expect.stringContaining('`table` of the module'),
+        ]);
+        expect(run.stderr()).toContain('check-arm.epsil:1:27');
+      }
+    }
+  });
+
   test('a program imports from a file next to it', () => {
     const session = makeEpsilSession(0, undefined, { fileModules: true });
     const main = file('sub/main.epsil');

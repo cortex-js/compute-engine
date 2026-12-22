@@ -482,6 +482,12 @@ each imported name with its type and no value. Pass the resolver to
 reads the sources again; the checker keeps the interface of a module while
 its source and the interfaces of the modules that it imports are the same.
 
+`prepare()` and `check()` report a problem of a module once, at the first
+import item that leads to it. `failedImports` holds the range of each import
+item that a problem prevents. `checkEpsil()` can report such an item again,
+as an `unresolved-import` or an `unsupported-import-all`: leave out that
+second error when you show the problems of the modules.
+
 ```ts
 const typed = {
   "/geometry.epsil": "export function area(r: real) -> real { Pi * r^2 }",

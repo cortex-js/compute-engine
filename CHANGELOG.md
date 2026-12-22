@@ -2,6 +2,16 @@
 
 ### Resolved Issues
 
+- **A problem in an Epsil module is reported once, at the first import that
+  leads to it** (CE-3746). When `arm.epsil` declares `let table = …`,
+  `from "./arm.epsil" import rows, cols` gives one `module-mutable-state` error,
+  at `rows`; it gave a second one at `cols`. The same holds for two names of a
+  file that does not exist, and for two modules that import the module with the
+  problem. A name that a module does not export is still an error at each import
+  of it, and a path that leads to no file is one for each module that writes it.
+  The result of `prepare()` and of `check()` has a new property, `failedImports`:
+  the range of each import that a problem prevents.
+
 - **`epsil doc` explains each protocol error code, and the error of an ambiguous
   protocol call says what to write** (CE-3734). When `integer` conforms to
   `Monoid` and `Scalable`, which both declare `mul`, the error of `mul(3, 4)`
