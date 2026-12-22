@@ -1,3 +1,4 @@
+import { programName } from '../../src/common/program-names';
 import { operand } from '../../src/math-json/utils';
 import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
@@ -2308,7 +2309,7 @@ describe('hold: a caller local below a node that is not a read', () => {
       value(
         'function MatchCase(p, b) { b }; function f(k) { Hold(MatchCase(_k, k)) }; f(5)'
       )
-    ).toEqual(['Hold', ['MatchCase', '_k', 'k']]);
+    ).toEqual(['Hold', [programName('MatchCase'), '_k', 'k']]);
     expect(
       value(
         'function MatchCase(p, b) { b }; function f(k) { x => MatchCase(_k, k) }; f(5)(0)'

@@ -113,6 +113,20 @@ x[1] + y[1] + c[2]`,
     expect(compileEpsil(source, { inputs }).kind).toBe('declined');
   });
 
+  // A function of the program with a library name is an ordinary function, and
+  // the notation keeps the library operator.
+  test.each([
+    ['function Det(x) { 42 }\nDet(3) + offset', 45],
+    ['function Power(x,y) { x + y }\noffset^2', 9],
+    ['function Max(x) { x }\nMax(offset)', 3],
+    ['function Sin(t) { t + 1 }\nsin(offset)', Math.sin(3)],
+    ['function Sin(t) { t + 1 }\nSin(offset)', 4],
+  ])('a function with a library name: %s', (source, expected) => {
+    const result = compileEpsil(source, { inputs });
+    if (result.kind !== 'compiled') throw Error(result.message);
+    expect(result.program.link().run({ offset: 3 })).toBe(expected);
+  });
+
   test('complementary error function for normal tails', () => {
     const result = compileEpsil('N(erfc(offset / sqrt(2)) / 2)', { inputs });
     if (result.kind !== 'compiled') throw Error(result.message);
@@ -169,17 +183,13 @@ x[1] + y[1] + c[2]`,
     'sort([offset,2], x => print(x))[1]',
     'sort([offset,2], x => y => y)[1]',
     'let f = x => x + 1\n1',
-    'function Det(x) { 42 }\nDet([[offset,1],[1,1]])',
     'f(x) = tan(x)\n1',
     'sum([tan(i) for i in 1..3])',
-    'function Power(x,y) { x + y }\noffset^2',
     '[i for i in 1..3]',
-    'function Max(x) { x }\nMax(offset)',
     'let a = arrayFrom([1,2], "integer")\na[1]',
     'listFrom(setFrom([offset,1]))[1]',
     '(offset, 1)',
     'N(offset, 50)',
-    'function Sin(t) { t + 1 }\nsin(offset)',
     'function f(t) -> real { [t,t] }\nf(offset)\n1',
     'let a = [offset, 1]\nsimplify(a*x)',
   ])('decline unsupported operations or representations: %s', (source) => {

@@ -1,3 +1,4 @@
+import { writtenName } from '../common/program-names.js';
 import type { ComputeEngine } from '../compute-engine.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import type { ImportResolver } from '../compute-engine/global-types.js';
@@ -568,7 +569,8 @@ function bareCallSignaturesOf(
         context.typeNames,
         context.sourceTypes,
         context.visible,
-        context.declarations
+        context.declarations,
+        std
       )
     );
   const member =
@@ -697,7 +699,9 @@ function signaturesOf(
   visible?: { has(name: string): boolean },
   /** The declarations of the source (`collectDeclarations()`), with the
    * types of its imported names. */
-  known?: ReadonlyMap<number, Declaration>
+  known?: ReadonlyMap<number, Declaration>,
+  /** The call is by the qualified name (`std::sin(…)`). */
+  qualified = false
 ): (Candidate[] & { callee: string }) | undefined {
   const withCallee = (candidates: Candidate[], callee: string) =>
     Object.assign(candidates, { callee });
@@ -750,7 +754,7 @@ function signaturesOf(
     return undefined;
   }
 
-  const name = libraryCalleeName(ce, head);
+  const name = libraryCalleeName(ce, head, qualified);
   // The label shows the signature as the definition declares it
   // (`printedSignatureOf`): a library parameter declared `broadcastable<T>`
   // is shown so.
@@ -766,7 +770,7 @@ function signaturesOf(
   const callee =
     spelling !== undefined && canonicalLibraryName(spelling) === name
       ? spelling
-      : name;
+      : writtenName(name);
   const entry = describeName(ce, name);
   const candidates = signaturesOfType(callee, type);
   if (entry !== undefined)
@@ -862,7 +866,9 @@ function signaturesOfType(callee: string, type: Type): Candidate[] {
     {
       label,
       parameters: elements.map((element, i) => ({
-        ...(element.name === undefined ? {} : { name: element.name }),
+        ...(element.name === undefined
+          ? {}
+          : { name: writtenName(element.name) }),
         type: typeToString(element.type),
         range: ranges[i],
         ...(element === type.variadicArg

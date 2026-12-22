@@ -186,9 +186,10 @@ f(offset)`);
   });
 
   test('a user definition of Print is never a service call', () => {
-    expect(compile('function Print(t) { t + 1 }\nPrint(1)\n4').kind).toBe(
-      'declined'
-    );
+    const result = compile('function Print(t) { t + 1 }\nPrint(1)');
+    if (result.kind !== 'compiled') throw Error(result.message);
+    expect(result.program.services).toEqual([]);
+    expect(result.program.link().run({ offset: 0 })).toBe(2);
   });
 
   test('a service failure stops execution without replay', () => {

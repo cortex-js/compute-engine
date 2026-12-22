@@ -106,7 +106,7 @@ describe('Structured execution against the interpreter', () => {
     'correlation([(1,2),(2,4),(3,6)]) ~> N',
     'protocol P { readonly v: real }\nprotocol Q extends P { readonly depth: integer }\ntype real is Q { get v(self) -> real { self }\nget depth(self) -> integer { 0 } }\ntype Pair<T> = tuple<a:T,b:T>\ntype Pair<T> is Q where T is Q { get v(self: Pair<T>) -> real {self.a.v}\nget depth(self: Pair<T>) -> integer {1+self.a.depth} }\nlet x=Pair(Pair(1,2),Pair(3,4))\n[x is P,x is Q,Pair("a","b") is Q,x.v,x.depth]',
     'protocol Show { function show(self: Self) -> string }\ntype real is Show { function show(self) -> string {"{self}"} }\ntype list<T> is Show where T is Show { function show(self: Self) -> string {stringJoin(map(show,self),",")} }\nshow([[1,2],[3,4]])',
-    'type Pair<T> = tuple<a:T,b:T>\nfunction Add(x:number,y:number)->number {std::Add(x,y)}\nfunction Add(x:Pair<any>,y:real) { Pair(x.a+y,x.b+y) }\n(Pair(2,4)+3).b',
+    'type Pair<T> = tuple<a:T,b:T>\nfunction Add(x:number,y:number)->number {std::Add(x,y)}\nfunction Add(x:Pair<any>,y:real) { Pair(x.a+y,x.b+y) }\nAdd(Pair(2,4),3).b',
     'function Sin(x:number)->number{std::Cos(x)}\nsin(0)',
     'nd(x=>x^2,3)',
     'nd(x=>[x,x*x],2)',

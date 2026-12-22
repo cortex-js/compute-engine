@@ -204,8 +204,8 @@ export function analyzeErrors(
  *
  * `options.isLibraryFunction` says whether a name is a function of a library
  * of the engine. A definition in math style with such a name (`Sin(x) := 5`)
- * is then the error `assignment-to-library-function`, because it would
- * replace the function for every later computation on the engine.
+ * is then the error `assignment-to-library-function`: a program cannot
+ * change a definition of the library.
  * `executeEpsil` passes the test of the engine. Without it, no name is a
  * library function.
  */

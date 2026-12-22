@@ -3,10 +3,11 @@ import { moduleOfName } from './module-registry.js';
 /**
  * Whether a user binding shadows a standard-library name.
  *
- * A user binding shadows a library name, whichever spelling the name has
- * (user decision 2026-09-27; `src/epsil/docs/naming.md`, "User names and
- * shadowing"): `function Square(x) { x + 100 }` makes `Square(3)` call that
- * function, and a parameter named `Sqrt` is the argument inside its body.
+ * A definition that a host makes on the engine (`ce.declare('Square', …)`,
+ * `ce.assign()`), and a program's binding of a name of one letter (`N`),
+ * shadows a library name. A program's binding of any other library operator
+ * has a name of its own in the engine (`programName()`,
+ * `src/common/program-names.ts`), so it shadows nothing here.
  * Code that treats a head by its NAME rather than by its definition — the
  * canonical short path that folds `Square(3)` to `9`, a compilation target's
  * built-in lowering of `Sin` to `Math.sin` — must ask this first, or it

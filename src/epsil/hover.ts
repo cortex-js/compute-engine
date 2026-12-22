@@ -1,3 +1,4 @@
+import { programName } from '../common/program-names.js';
 import { getUnitDimension } from '../compute-engine/numerics/unit-data.js';
 import { UNIT_ALIASES } from '../compute-engine/numerics/unit-aliases.js';
 import {
@@ -661,7 +662,10 @@ function engineHover(
   // the written name, or else, unless the name is verbatim, the library name
   // of the spelling.
   let id: string | undefined;
-  if (ce.lookupDefinition(name) !== undefined) id = name;
+  // A definition that an earlier program made under a library name.
+  if (ce.lookupDefinition(programName(name)) !== undefined)
+    id = programName(name);
+  else if (ce.lookupDefinition(name) !== undefined) id = name;
   else if (!at.verbatim) {
     id = canonicalLibraryName(name);
     // A function member of a protocol declared above the name shadows the

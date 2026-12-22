@@ -3,11 +3,24 @@ import {
   nops,
   operand,
   operands,
-  operator,
+  operator as treeOperator,
   stringValue,
-  symbol,
+  symbol as treeSymbol,
 } from '../math-json/utils.js';
+import { writtenName } from '../common/program-names.js';
 import { tokenize } from './lexer.js';
+
+// The walk reads the tree before and after `resolveLibraryNames()`, which gives
+// some names their engine name (`programName()`). It compares names with the
+// source, so it reads each one as the source writes it.
+const symbol = (node: MathJsonExpression | null | undefined): string | null => {
+  const name = treeSymbol(node);
+  return name === null ? null : writtenName(name);
+};
+const operator: typeof treeOperator = (node) => {
+  const head = treeOperator(node);
+  return typeof head === 'string' ? writtenName(head) : head;
+};
 
 //
 // Scope-aware symbol occurrence resolution over the RAW Epsil AST — the one
@@ -194,6 +207,24 @@ function countWrites(ast: MathJsonExpression | null): Map<string, number> {
   };
   visit(ast);
   return counts;
+}
+
+/**
+ * Whether the first operand of `node` starts where the node starts, as in an
+ * operator notation (`a + b`, `xs[i]`). The source then spells that operand
+ * there, not the head of the node: in `Add(2, 3) + 1`, the name `Add` is the
+ * callee of the operand, and the sum, whose head is `Add` too, is not a
+ * written call.
+ */
+export function startsWithOperand(node: MathJsonExpression): boolean {
+  const startOf = (x: MathJsonExpression): number | undefined =>
+    typeof x === 'object' && x !== null && !Array.isArray(x)
+      ? (x as { sourceOffsets?: [number, number] }).sourceOffsets?.[0]
+      : undefined;
+  const start = startOf(node);
+  return (
+    start !== undefined && operands(node).some((x) => startOf(x) === start)
+  );
 }
 
 /**
@@ -924,8 +955,18 @@ export function documentBindings(
       return;
     }
 
+    // A written call of a binding of the program with the name of a construct
+    // (`function KeyValuePair(k, f)`) is an ordinary call.
+    const headSpan =
+      typeof head === 'string' ? writtenHeadSpan(node, head) : undefined;
+    const isOwnCall =
+      headSpan !== undefined &&
+      visibleBinding(scope, head, headSpan[0]) !== undefined;
+
     // Under `engineRules`, `t += e` writes its target as an assignment does.
-    switch (head === 'AddTo' && rules !== undefined ? 'Assign' : head) {
+    switch (
+      isOwnCall ? '' : head === 'AddTo' && rules !== undefined ? 'Assign' : head
+    ) {
       case 'Block': {
         const inner = childScope(spanOf(node), scope);
         const statements = [...operands(node)];
@@ -1279,10 +1320,14 @@ export function documentBindings(
           visibleBinding(scope, head, span?.[0] ?? scope.span[0]) === undefined
             ? options.binderSites(
                 node,
-                (name) =>
-                  visibleBinding(scope, name, span?.[0] ?? scope.span[0]) !==
-                  undefined,
-                (name) => {
+                (treeName) =>
+                  visibleBinding(
+                    scope,
+                    writtenName(treeName),
+                    span?.[0] ?? scope.span[0]
+                  ) !== undefined,
+                (treeName) => {
+                  const name = writtenName(treeName);
                   const group = visibleBinding(
                     scope,
                     name,
@@ -1304,9 +1349,11 @@ export function documentBindings(
           // visible in, so a rename edits all of its occurrences together.
           const shared = new Map<string, BindingGroup>();
           [...operands(node)].forEach((op, i) => {
-            const visible = bound.filter(
-              (site) => site.operands === 'all' || site.operands.includes(i)
-            );
+            const visible = bound
+              .filter(
+                (site) => site.operands === 'all' || site.operands.includes(i)
+              )
+              .map((site) => ({ ...site, name: writtenName(site.name) }));
             if (visible.length === 0) {
               walk(op, scope);
               return;
@@ -1350,7 +1397,7 @@ export function documentBindings(
     name: string
   ): [number, number] | undefined {
     const span = spanOf(node);
-    if (span === undefined) return undefined;
+    if (span === undefined || startsWithOperand(node)) return undefined;
     const plain: [number, number] = [span[0], span[0] + name.length];
     if (plain[1] <= span[1] && spelled(name, plain)) return plain;
     const verbatim: [number, number] = [span[0], span[0] + name.length + 2];

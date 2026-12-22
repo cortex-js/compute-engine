@@ -7063,11 +7063,11 @@ export class Parser {
     }
     const end = this.outerEnd(rhs) ?? this.previousEnd();
 
-    // A definition whose name is a function of a library, `Sin(x) := 5`, would
-    // replace that function for every later computation on the engine: a later
-    // LaTeX `\sin(0)` would give `5`. It is the error
-    // `assignment-to-library-function`, as for the LaTeX `\sin(x) \coloneq 5`,
-    // and the statement is `Nothing`, which defines no function. The statement
+    // A definition whose name is a function of a library, `Sin(x) := 5`, reads
+    // as a new definition of that function, and a program cannot change the
+    // library. It is the error `assignment-to-library-function`, as for the
+    // LaTeX `\sin(x) \coloneq 5`, and the statement is `Nothing`, which
+    // defines no function. The statement
     // `function Sin(x) { … }` defines a function of that name on purpose, and
     // a math-style definition after it is accepted (`functionNameScopes`): in
     // its block it adds to that function, and in a nested block it defines a

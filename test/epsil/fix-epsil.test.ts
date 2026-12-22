@@ -160,7 +160,7 @@ describe('fixEpsil: a unit conversion as a pipe', () => {
 
   test('a function of the program named UnitConvert is not the library', () => {
     expect(fix('function UnitConvert(q, u) { q }\nUnitConvert(d, km)')).toBe(
-      'function UnitConvert(q, u) { q }\nunitConvert(d, km)\n'
+      'function UnitConvert(q, u) { q }\nUnitConvert(d, km)\n'
     );
   });
 

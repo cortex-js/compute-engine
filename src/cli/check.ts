@@ -1,3 +1,4 @@
+import { writtenName } from '../common/program-names.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 
 import {
@@ -12,7 +13,10 @@ import {
   staticDiagnostics,
   type EffectSummary,
 } from '../epsil/static-diagnostics.js';
-import { resolveLibraryNames } from '../epsil/resolve-library-names.js';
+import {
+  isUnownedLibraryFunction,
+  resolveLibraryNames,
+} from '../epsil/resolve-library-names.js';
 import { checkableStatements } from '../epsil/checkable-statements.js';
 
 import { CliUsageError, parseCheckArguments } from './arguments.js';
@@ -49,7 +53,7 @@ export function parseSource(
     const [ast, diagnostics] = parseEpsil(source, url, {
       parseLatex,
       deadline: engine._deadlineFrame,
-      isLibraryFunction: (name) => engine._isLibraryFunction(name),
+      isLibraryFunction: (name) => isUnownedLibraryFunction(engine, name),
     });
     return { ast, diagnostics };
   } catch (error) {
@@ -132,7 +136,12 @@ export function checkSource(
     : undefined;
   // The library spellings (`sin`) become library names (`Sin`) before the
   // canonicalization pass reads the tree, as `executeEpsil` does.
-  resolveLibraryNames(ast, source, engine);
+  resolveLibraryNames(
+    ast,
+    source,
+    engine,
+    modules?.resolveImport ?? engine.importResolver
+  );
   // With a parse error, only the statements that hold none are checked.
   const checkable = checkableStatements(ast, source, diagnostics);
   const enclosingResolver = engine.importResolver;
@@ -181,7 +190,7 @@ export function formatEffectSummary(
         : entry.effects.length === 0
           ? 'pure'
           : entry.effects.join(', ');
-  return `${entry.name} (line ${line}): ${labels}${entry.declared ? ' (declared)' : ''}`;
+  return `${writtenName(entry.name)} (line ${line}): ${labels}${entry.declared ? ' (declared)' : ''}`;
 }
 
 /** The JSON form of one effect summary, alongside the diagnostics in
@@ -202,7 +211,7 @@ export function effectSummaryToJson(
 } {
   const { line, column } = sourceLocation(source, entry.range[0]);
   return {
-    name: entry.name,
+    name: writtenName(entry.name),
     effects:
       entry.effects === undefined
         ? null

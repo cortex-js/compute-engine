@@ -1,11 +1,10 @@
 // Automatic differentiation
 //
 // Forward and reverse automatic differentiation, written as a user of
-// numerical computing would write them: the arithmetic operators and the
-// elementary functions are overloaded for two new types, so that a function
-// written once with `+`, `*`, `sin` and `exp` computes its value on plain
-// numbers, its derivatives on dual numbers, and its gradient on the nodes of
-// a tape.
+// numerical computing would write them: the arithmetic functions `add`, `mul`
+// and `pow` and the elementary functions have clauses for two new types, so
+// that a function written once with them computes its value on plain numbers,
+// its derivatives on dual numbers, and its gradient on the nodes of a tape.
 //
 // - Forward mode: a dual number `v + d ε` with ε² = 0. The derivative of a
 //   function of one variable, the gradient, the Jacobian and directional
@@ -33,10 +32,7 @@ let passed = 0
 let failures = []
 // `isTrue`: an undecided comparison is an error as the condition of an `if`,
 // so the helpers make it false.
-// workaround: the helpers declare `state`. The program defines `Add` (section
-// 2), and a clause of it writes to the tape, so every `+` has the effect
-// `state`, also `passed + 1`.
-function check(name: string, actual, expected) scope console state {
+function check(name: string, actual, expected) scope console {
   if isTrue(actual == expected) {
     passed = passed + 1
   } else {
@@ -49,7 +45,7 @@ function checkNear(
   actual,
   expected,
   tol = 1e-9,
-) scope console state {
+) scope console {
   if isTrue(abs(N(actual) - N(expected)) <= tol) {
     passed = passed + 1
   } else {
@@ -62,7 +58,7 @@ function checkAllNear(
   actual: list,
   expected: list,
   tol = 1e-9,
-) scope console state {
+) scope console {
   let ok = length(actual) == length(expected)
   for k in 1..min(length(actual), length(expected)) {
     if not isTrue(abs(N(actual[k]) - N(expected[k])) <= tol) { ok = False }
@@ -138,73 +134,85 @@ function describe(y: T) -> string where T is Scalar & Show {
   "{show(y)}, order {y.order}"
 }
 
-// The operators. `+` is `Add`, so a function `Add` of the program is what `+`
-// calls (`src/epsil/docs/naming.md`, "User names and shadowing"). Its clauses
-// are chosen by the types of the arguments.
+// The arithmetic of the new types. The operators `+`, `*` and `^` are the
+// operators of the library, and a program cannot give them a meaning for its
+// own types, so the arithmetic is written with the functions `add`, `sub`,
+// `neg`, `mul`, `div` and `pow`. The elementary functions keep their usual
+// names: `sin` of the program hides the library `sin`, which stays available
+// as `std::sin`; the expected values below use it. The clauses are chosen by the types of the arguments.
 // The clauses for dual numbers take `dual<any>`: a generic function
 // (`x: dual<T>` with `where T`) has one clause, so it cannot be one of the
-// clauses of `Add`.
+// clauses of `add`.
 
-// The clauses for two numbers call the library. They come first: a call in
-// a function body is checked against the clauses declared above it.
+// The clauses for two numbers come first: a call in a function body is
+// checked against the clauses declared above it.
 // workaround (CE-3886): with these clauses after the clauses for dual numbers,
-// `-x` in a body where `x: real` is refused: "Expected `dual<any>`, got
+// `neg(x)` in a body where `x: real` is refused: "Expected `dual<any>`, got
 // `real`".
-function Add(x: number, y: number) -> number { std::Add(x, y) }
-function Subtract(x: number, y: number) -> number { std::Subtract(x, y) }
-function Negate(x: number) -> number { std::Negate(x) }
-function Multiply(x: number, y: number) -> number { std::Multiply(x, y) }
-function Divide(x: number, y: number) -> number { std::Divide(x, y) }
-function Power(x: number, y: number) -> number { std::Power(x, y) }
-function Sin(x: number) -> number { std::Sin(x) }
-function Cos(x: number) -> number { std::Cos(x) }
-function Exp(x: number) -> number { std::Exp(x) }
-function Ln(x: number) -> number { std::Ln(x) }
-function Sqrt(x: number) -> number { std::Sqrt(x) }
-function Tanh(x: number) -> number { std::Tanh(x) }
+function add(x: number, y: number) -> number { x + y }
+function sub(x: number, y: number) -> number { x - y }
+function neg(x: number) -> number { -x }
+function mul(x: number, y: number) -> number { x * y }
+function div(x: number, y: number) -> number { x / y }
+function pow(x: number, y: number) -> number { x^y }
+function sin(x: number) -> number { std::sin(x) }
+function cos(x: number) -> number { std::cos(x) }
+function exp(x: number) -> number { std::exp(x) }
+function ln(x: number) -> number { std::ln(x) }
+function sqrt(x: number) -> number { std::sqrt(x) }
+function tanh(x: number) -> number { std::tanh(x) }
 
-function Add(x: dual<any>, y: dual<any>) { dual(x.v + y.v, x.d + y.d) }
-function Add(x: real, y: dual<any>) { dual(x + y.v, y.d) }
-function Add(x: dual<any>, y: real) { dual(x.v + y, x.d) }
+function add(x: dual<any>, y: dual<any>) { dual(add(x.v, y.v), add(x.d, y.d)) }
+function add(x: real, y: dual<any>) { dual(add(x, y.v), y.d) }
+function add(x: dual<any>, y: real) { dual(add(x.v, y), x.d) }
 
-function Subtract(x: dual<any>, y: dual<any>) { dual(x.v - y.v, x.d - y.d) }
-function Subtract(x: real, y: dual<any>) { dual(x - y.v, -y.d) }
-function Subtract(x: dual<any>, y: real) { dual(x.v - y, x.d) }
+function sub(x: dual<any>, y: dual<any>) { dual(sub(x.v, y.v), sub(x.d, y.d)) }
+function sub(x: real, y: dual<any>) { dual(sub(x, y.v), neg(y.d)) }
+function sub(x: dual<any>, y: real) { dual(sub(x.v, y), x.d) }
 
-function Negate(x: dual<any>) { dual(-x.v, -x.d) }
+function neg(x: dual<any>) { dual(neg(x.v), neg(x.d)) }
 
-function Multiply(x: dual<any>, y: dual<any>) {
-  dual(x.v * y.v, x.v * y.d + x.d * y.v)
+function mul(x: dual<any>, y: dual<any>) {
+  dual(mul(x.v, y.v), add(mul(x.v, y.d), mul(x.d, y.v)))
 }
-function Multiply(x: real, y: dual<any>) { dual(x * y.v, x * y.d) }
-function Multiply(x: dual<any>, y: real) { dual(x.v * y, x.d * y) }
+function mul(x: real, y: dual<any>) { dual(mul(x, y.v), mul(x, y.d)) }
+function mul(x: dual<any>, y: real) { dual(mul(x.v, y), mul(x.d, y)) }
 
-function Divide(x: dual<any>, y: dual<any>) {
-  dual(x.v / y.v, (x.d * y.v - x.v * y.d) / (y.v * y.v))
+function div(x: dual<any>, y: dual<any>) {
+  dual(
+    div(x.v, y.v),
+    div(sub(mul(x.d, y.v), mul(x.v, y.d)), mul(y.v, y.v)),
+  )
 }
-function Divide(x: real, y: dual<any>) { dual(x / y.v, -x * y.d / (y.v * y.v)) }
-function Divide(x: dual<any>, y: real) { dual(x.v / y, x.d / y) }
+function div(x: real, y: dual<any>) {
+  dual(div(x, y.v), div(mul(-x, y.d), mul(y.v, y.v)))
+}
+function div(x: dual<any>, y: real) { dual(div(x.v, y), div(x.d, y)) }
 
-function Power(x: dual<any>, n: real) { dual(x.v^n, n * x.v^(n - 1) * x.d) }
-function Power(a: real, y: dual<any>) { dual(a^y.v, ln(a) * a^y.v * y.d) }
+function pow(x: dual<any>, n: real) {
+  dual(pow(x.v, n), mul(mul(n, pow(x.v, n - 1)), x.d))
+}
+function pow(a: real, y: dual<any>) {
+  dual(pow(a, y.v), mul(mul(ln(a), pow(a, y.v)), y.d))
+}
 
-function Sin(x: dual<any>) { dual(sin(x.v), cos(x.v) * x.d) }
-function Cos(x: dual<any>) { dual(cos(x.v), -sin(x.v) * x.d) }
-function Exp(x: dual<any>) {
+function sin(x: dual<any>) { dual(sin(x.v), mul(cos(x.v), x.d)) }
+function cos(x: dual<any>) { dual(cos(x.v), mul(neg(sin(x.v)), x.d)) }
+function exp(x: dual<any>) {
   let ev = exp(x.v)
-  dual(ev, ev * x.d)
+  dual(ev, mul(ev, x.d))
 }
-function Ln(x: dual<any>) { dual(ln(x.v), x.d / x.v) }
-function Sqrt(x: dual<any>) {
+function ln(x: dual<any>) { dual(ln(x.v), div(x.d, x.v)) }
+function sqrt(x: dual<any>) {
   let s = sqrt(x.v)
-  dual(s, x.d / (2 * s))
+  dual(s, div(x.d, mul(2, s)))
 }
-function Tanh(x: dual<any>) {
+function tanh(x: dual<any>) {
   let th = tanh(x.v)
-  dual(th, (1 - th * th) * x.d)
+  dual(th, mul(sub(1, mul(th, th)), x.d))
 }
-// x^y = exp(y ln x), after the clauses of `Exp` and `Ln` (CE-3886).
-function Power(x: dual<any>, y: dual<any>) { exp(y * ln(x)) }
+// x^y = exp(y ln x), after the clauses of `exp` and `ln` (CE-3886).
+function pow(x: dual<any>, y: dual<any>) { exp(mul(y, ln(x))) }
 
 // ---------------------------------------------------------------------------
 // 3. The tape: reverse mode
@@ -217,7 +225,7 @@ type Tape = object{parents: list<list<tuple<integer, real>>>}
 
 // workaround (CE-3892): the node carries its value. With
 // `type node = tuple<tape: Tape, id: integer>`, a tuple of two fields like
-// `dual`, a call such as `Add(x, y)` for two nodes stays unevaluated: no
+// `dual`, a call such as `add(x, y)` for two nodes stays unevaluated: no
 // clause is chosen between `x: node` and `x: dual<any>`.
 type node = tuple<tape: Tape, id: integer, value: real>
 
@@ -242,81 +250,81 @@ type node is Scalar {
   get order(self) -> integer { 1 }
 }
 
-function Add(x: node, y: node) -> node {
+function add(x: node, y: node) -> node {
   record(x.tape, x.value + y.value, [(x.id, 1), (y.id, 1)])
 }
-function Add(x: real, y: node) -> node {
+function add(x: real, y: node) -> node {
   record(y.tape, x + y.value, [(y.id, 1)])
 }
-function Add(x: node, y: real) -> node {
+function add(x: node, y: real) -> node {
   record(x.tape, x.value + y, [(x.id, 1)])
 }
 
-function Subtract(x: node, y: node) -> node {
+function sub(x: node, y: node) -> node {
   record(x.tape, x.value - y.value, [(x.id, 1), (y.id, -1)])
 }
-function Subtract(x: real, y: node) -> node {
+function sub(x: real, y: node) -> node {
   record(y.tape, x - y.value, [(y.id, -1)])
 }
-function Subtract(x: node, y: real) -> node {
+function sub(x: node, y: real) -> node {
   record(x.tape, x.value - y, [(x.id, 1)])
 }
 
-function Negate(x: node) -> node { record(x.tape, -x.value, [(x.id, -1)]) }
+function neg(x: node) -> node { record(x.tape, -x.value, [(x.id, -1)]) }
 
-function Multiply(x: node, y: node) -> node {
+function mul(x: node, y: node) -> node {
   record(x.tape, x.primal * y.primal, [(x.id, y.primal), (y.id, x.primal)])
 }
-function Multiply(x: real, y: node) -> node {
+function mul(x: real, y: node) -> node {
   record(y.tape, x * y.value, [(y.id, x)])
 }
-function Multiply(x: node, y: real) -> node {
+function mul(x: node, y: real) -> node {
   record(x.tape, x.value * y, [(x.id, y)])
 }
 
-function Divide(x: node, y: node) -> node {
+function div(x: node, y: node) -> node {
   let (a, b) = (x.value, y.value)
   record(x.tape, a / b, [(x.id, 1 / b), (y.id, -a / (b * b))])
 }
-function Divide(x: real, y: node) -> node {
+function div(x: real, y: node) -> node {
   let b = y.value
   record(y.tape, x / b, [(y.id, -x / (b * b))])
 }
-function Divide(x: node, y: real) -> node {
+function div(x: node, y: real) -> node {
   record(x.tape, x.value / y, [(x.id, 1 / y)])
 }
 
-function Power(x: node, n: real) -> node {
+function pow(x: node, n: real) -> node {
   let a = x.value
   record(x.tape, a^n, [(x.id, n * a^(n - 1))])
 }
-function Power(a: real, y: node) -> node {
+function pow(a: real, y: node) -> node {
   let p = a^y.value
   record(y.tape, p, [(y.id, ln(a) * p)])
 }
 
-function Sin(x: node) -> node {
+function sin(x: node) -> node {
   record(x.tape, sin(x.value), [(x.id, cos(x.value))])
 }
-function Cos(x: node) -> node {
+function cos(x: node) -> node {
   record(x.tape, cos(x.value), [(x.id, -sin(x.value))])
 }
-function Exp(x: node) -> node {
+function exp(x: node) -> node {
   let ev = exp(x.value)
   record(x.tape, ev, [(x.id, ev)])
 }
-function Ln(x: node) -> node {
+function ln(x: node) -> node {
   record(x.tape, ln(x.value), [(x.id, 1 / x.value)])
 }
-function Sqrt(x: node) -> node {
+function sqrt(x: node) -> node {
   let s = sqrt(x.value)
   record(x.tape, s, [(x.id, 1 / (2 * s))])
 }
-function Tanh(x: node) -> node {
+function tanh(x: node) -> node {
   let th = tanh(x.value)
   record(x.tape, th, [(x.id, 1 - th * th)])
 }
-function Power(x: node, y: node) -> node { exp(y * ln(x)) }
+function pow(x: node, y: node) -> node { exp(mul(y, ln(x))) }
 
 /// The adjoints of every node of the tape of `out`: ∂out/∂node. The entries
 /// are in the order of evaluation, so one pass from the last entry to the
@@ -406,19 +414,19 @@ function gradient(f, p: list) -> list {
 /// Horner's rule.
 function horner(cs: list<real>, x: T) -> T where T is Scalar {
   let acc = constant(x, 0)
-  for c in cs { acc = acc * x + c }
+  for c in cs { acc = add(mul(acc, x), c) }
   acc
 }
 
 /// The Rosenbrock function; its minimum is 0 at (1, 1).
 function rosenbrock(x: T, y: T) -> T where T is Scalar {
-  (1 - x)^2 + 100 * (y - x^2)^2
+  add(pow(sub(1, x), 2), mul(100, pow(sub(y, pow(x, 2)), 2)))
 }
 
 /// One neuron of a `tanh` layer: tanh(w · x + b).
 function neuron(w: list, b: T, x: list) -> T where T is Scalar {
   let s = b
-  for k in 1..length(w) { s = s + w[k] * x[k] }
+  for k in 1..length(w) { s = add(s, mul(w[k], x[k])) }
   tanh(s)
 }
 
@@ -426,36 +434,36 @@ function neuron(w: list, b: T, x: list) -> T where T is Scalar {
 // 6. Forward mode, one variable
 // ---------------------------------------------------------------------------
 
-f1(x) = x^3 - 2x + 1
+f1(x) = add(sub(pow(x, 3), mul(2, x)), 1)
 // sympy: f1(3) = 22, f1'(3) = 25, f1''(3) = 18
 check("f1(3) on a dual", f1(dual(3, 1)), dual(22, 25))
 check("f1'(3)", deriv(f1, 3), 25)
 check("f1''(3) with a hyper-dual number", deriv2(f1, 3), 18)
 
 // sympy: (sin x e^x)' = 1 and (sin x e^x)'' = 2 at 0
-check("(sin x e^x)' at 0", deriv(x => sin(x) * exp(x), 0), 1)
-check("(sin x e^x)'' at 0", deriv2(x => sin(x) * exp(x), 0), 2)
+check("(sin x e^x)' at 0", deriv(x => mul(sin(x), exp(x)), 0), 1)
+check("(sin x e^x)'' at 0", deriv2(x => mul(sin(x), exp(x)), 0), 2)
 
 // sympy: (ln x / x)' at 2 = 1/4 - ln(2)/4
-checkNear("(ln x / x)' at 2", deriv(x => ln(x) / x, 2), 1 / 4 - ln(2) / 4)
+checkNear("(ln x / x)' at 2", deriv(x => div(ln(x), x), 2), 1 / 4 - std::ln(2) / 4)
 
 // sympy: sqrt(1 + x^2)' = 3/5 and '' = 64/125 at 3/4
-check("sqrt(1 + x^2)' at 3/4", deriv(x => sqrt(1 + x^2), 3 / 4), 3 / 5)
-checkNear("sqrt(1 + x^2)'' at 3/4", deriv2(x => sqrt(1 + x^2), 3 / 4), 64 / 125)
+check("sqrt(1 + x^2)' at 3/4", deriv(x => sqrt(add(1, pow(x, 2))), 3 / 4), 3 / 5)
+checkNear("sqrt(1 + x^2)'' at 3/4", deriv2(x => sqrt(add(1, pow(x, 2))), 3 / 4), 64 / 125)
 
 // sympy: (x^x)' at 2 = 4 ln(2) + 4; mpmath diff: 6.77258872223978123767
-checkNear("(x^x)' at 2", deriv(x => x^x, 2), 6.772588722239781)
+checkNear("(x^x)' at 2", deriv(x => pow(x, x), 2), 6.772588722239781)
 
 // The identity sin² + cos² = 1 has the derivative 0 everywhere.
 checkNear(
   "(sin^2 + cos^2)' at 0.7",
-  deriv(x => sin(x)^2 + cos(x)^2, 0.7),
+  deriv(x => add(pow(sin(x), 2), pow(cos(x), 2)), 0.7),
   0,
   1e-15,
 )
 
 // The sigmoid σ satisfies σ' = σ (1 - σ), so σ'(0) = 1/4.
-let sigmoid = x => 1 / (1 + exp(-x))
+let sigmoid = x => div(1, add(1, exp(neg(x))))
 check("sigmoid'(0)", deriv(sigmoid, 0), 1 / 4)
 
 // sympy: tanh'(1/2) = 0.78644773296592741015
@@ -464,17 +472,17 @@ checkNear("tanh'(1/2)", deriv(tanh, 0.5), 0.7864477329659274)
 // sympy: (cos x / (1 + x^2))' and '' at 1; mpmath diff agrees
 checkNear(
   "(cos x / (1 + x^2))' at 1",
-  deriv(x => cos(x) / (1 + x^2), 1.0),
+  deriv(x => div(cos(x), add(1, pow(x, 2))), 1.0),
   -0.690886645338018,
 )
 checkNear(
   "(cos x / (1 + x^2))'' at 1",
-  deriv2(x => cos(x) / (1 + x^2), 1.0),
+  deriv2(x => div(cos(x), add(1, pow(x, 2))), 1.0),
   0.8414709848078965,
 )
 
 // (x^4)''' = 24 x, 48 at 2.
-check("(x^4)''' at 2 with three levels", deriv3(x => x^4, 2), 48)
+check("(x^4)''' at 2 with three levels", deriv3(x => pow(x, 4), 2), 48)
 
 // ---------------------------------------------------------------------------
 // 7. The protocols at work
@@ -517,11 +525,11 @@ check("dual<dual<real>> is a Scalar", h2 is Scalar, true)
 // 8. Forward mode, several variables
 // ---------------------------------------------------------------------------
 
-g(p) = p[1] * p[2] * p[3] + sin(p[1] * p[2])
+g(p) = add(mul(mul(p[1], p[2]), p[3]), sin(mul(p[1], p[2])))
 // sympy: ∇g(1, 2, 3) = (6 + 2 cos 2, 3 + cos 2, 2)
 check("gradient of g by forward mode", gradientForward(g, [1, 2, 3]), [
-  6 + 2cos(2),
-  3 + cos(2),
+  6 + 2std::cos(2),
+  3 + std::cos(2),
   2,
 ])
 // sympy: ∇g · (2/3, -1/3, 2/3) = 3.9171864967861909463
@@ -538,13 +546,19 @@ checkNear(
 )
 
 // sympy: the Jacobian of (x^2 y, 5x + sin y, x e^y) at (2, 0)
-F(p) = [p[1]^2 * p[2], 5p[1] + sin(p[2]), p[1] * exp(p[2])]
+F(p) = [
+  mul(pow(p[1], 2), p[2]),
+  add(mul(5, p[1]), sin(p[2])),
+  mul(p[1], exp(p[2])),
+]
 check("Jacobian 3x2", jacobian(F, [2, 0]), [[0, 4], [5, 1], [1, 2]])
 
 // The polar map (r cos θ, r sin θ): its Jacobian has the determinant r.
-polar(p) = [p[1] * cos(p[2]), p[1] * sin(p[2])]
+polar(p) = [mul(p[1], cos(p[2])), mul(p[1], sin(p[2]))]
 let jp = jacobian(polar, [2, pi / 6])
-check("polar Jacobian", jp, [[sqrt(3) / 2, -1], [1 / 2, sqrt(3)]])
+check("polar Jacobian", jp, [
+  [std::sqrt(3) / 2, -1], [1 / 2, std::sqrt(3)],
+])
 check("determinant of the polar Jacobian is r", simplify(det(jp)), 2)
 
 // ---------------------------------------------------------------------------
@@ -569,8 +583,8 @@ check(
 // ---------------------------------------------------------------------------
 
 check("gradient of g by reverse mode", gradient(g, [1, 2, 3]), [
-  6 + 2cos(2),
-  3 + cos(2),
+  6 + 2std::cos(2),
+  3 + std::cos(2),
   2,
 ])
 // sympy: ∇rosenbrock(-1.2, 1) = (-1078/5, -88)
@@ -580,18 +594,18 @@ check("gradient of the Rosenbrock function", gradient(rosen, [-6 / 5, 1]), [
 ])
 check(
   "forward and reverse mode agree",
-  gradient(F2 => F2[1] / F2[2] + sqrt(F2[1] * F2[2]), [4, 9]),
-  gradientForward(F2 => F2[1] / F2[2] + sqrt(F2[1] * F2[2]), [4, 9]),
+  gradient(F2 => add(div(F2[1], F2[2]), sqrt(mul(F2[1], F2[2]))), [4, 9]),
+  gradientForward(F2 => add(div(F2[1], F2[2]), sqrt(mul(F2[1], F2[2]))), [4, 9]),
 )
 
 // The tape of x * y + sin(x): two variables, a product, a sine and a sum.
 let tape = newTape()
 let a = variable(tape, 2)
 let b = variable(tape, 3)
-let out = a * b + sin(a)
+let out = add(mul(a, b), sin(a))
 check("the tape has five entries", length(tape.parents), 5)
-check("the value of the last entry", out.primal, 6 + sin(2))
-check("the adjoints", backward(out), [3 + cos(2), 2, 1, 1, 1])
+check("the value of the last entry", out.primal, 6 + std::sin(2))
+check("the adjoints", backward(out), [3 + std::cos(2), 2, 1, 1, 1])
 
 // Least squares: the line a + b t through five points. The loss is the sum
 // of the squared residuals.
@@ -599,7 +613,10 @@ let ts = [0, 1, 2, 3, 4]
 let ys = [1, 3, 4.5, 7.5, 9]
 function loss(w: list) {
   let s = constant(w[1], 0)
-  for k in 1..length(ts) { s = s + (w[1] + w[2] * ts[k] - ys[k])^2 }
+  for k in 1..length(ts) {
+    let residual = sub(add(w[1], mul(w[2], ts[k])), ys[k])
+    s = add(s, pow(residual, 2))
+  }
   s
 }
 // numpy: L(0, 0) = 167.5, ∇L(0, 0) = (-50, -141), ∇L(1, 2) = (0, -1)
@@ -693,7 +710,7 @@ checkAllNear(
 function layerLoss(q: list) {
   let y1 = neuron([q[1], q[2]], q[5], xin)
   let y2 = neuron([q[3], q[4]], q[6], xin)
-  (y1 - target[1])^2 + (y2 - target[2])^2
+  add(pow(sub(y1, target[1]), 2), pow(sub(y2, target[2]), 2))
 }
 let q0 = [0.5, -0.25, 0.125, 0.75, 0.1, -0.2]
 // numpy: the gradient 2 (y - t) (1 - y^2) x^T and 2 (y - t) (1 - y^2)
@@ -726,29 +743,25 @@ checkNear(
 
 // This group compares two parts of Epsil with each other: the derivatives
 // of the dual numbers and of the tape against a derivative of the library.
-// workaround (CE-3884): the natural check is `D(x^3 - 2x + 1, x) |> x -> 3`,
-// but `D` stays unevaluated in this program, also on `D(std::Sin(x), x)`:
-// the program defines `Add`, `Sin` and the other operators (section 2), and
-// `D`, `derivative` and `jacobianMatrix` do not differentiate a call of them.
 // The checks use `nd`, the numerical derivative of the library, which calls
 // the function at numbers and so reaches the clauses for numbers.
 
 checkNear("f1' against nd", deriv(f1, 3), nd(f1, 3), 1e-7)
 checkNear(
   "(sin x e^x)' against nd",
-  deriv(x => sin(x) * exp(x), 0),
-  nd(x => sin(x) * exp(x), 0),
+  deriv(x => mul(sin(x), exp(x)), 0),
+  nd(x => mul(sin(x), exp(x)), 0),
   1e-7,
 )
 checkNear(
   "(ln x / x)' against nd",
-  deriv(x => ln(x) / x, 2),
-  nd(x => ln(x) / x, 2),
+  deriv(x => div(ln(x), x), 2),
+  nd(x => div(ln(x), x), 2),
   1e-7,
 )
-checkNear("(x^x)' against nd", deriv(x => x^x, 2), nd(x => x^x, 2), 1e-6)
+checkNear("(x^x)' against nd", deriv(x => pow(x, x), 2), nd(x => pow(x, x), 2), 1e-6)
 // workaround (CE-3894): `nd(tanh, 0.5)` stays unevaluated in this program
-// (a short program with the same clauses of `Tanh` gives the number).
+// (a short program with the same clauses of `tanh` gives the number).
 checkNear("tanh' against nd", deriv(tanh, 0.5), nd(x => tanh(x), 0.5), 1e-7)
 checkNear(
   "a Rosenbrock partial derivative by the tape against nd",

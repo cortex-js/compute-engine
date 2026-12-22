@@ -1,3 +1,4 @@
+import { writtenName } from '../../common/program-names.js';
 import type {
   FunctionSignature,
   NamedElement,
@@ -507,12 +508,14 @@ export function writtenArgumentSlots(
 
 /** The declared name of each `args`/`optArgs` slot, `undefined` for a slot that
  * has none. A parameter WITHOUT a declared name is positional-only: most of the
- * library is in that shape, and a name can never address such a slot. */
+ * library is in that shape, and a name can never address such a slot. The names
+ * are the ones that a call writes: a parameter of an Epsil function can have
+ * another name in the engine (`programName()`). */
 function slotNames(sig: FunctionSignature): (string | undefined)[] {
   return [
     ...(sig.args ?? []).map((a) => a.name),
     ...(sig.optArgs ?? []).map((a) => a.name),
-  ];
+  ].map((name) => (name === undefined ? undefined : writtenName(name)));
 }
 
 /**

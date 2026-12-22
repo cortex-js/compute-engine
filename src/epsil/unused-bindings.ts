@@ -1,7 +1,24 @@
 import type { MathJsonExpression } from '../math-json/types.js';
-import { operand, operands, operator, symbol } from '../math-json/utils.js';
+import {
+  operand,
+  operands,
+  operator as treeOperator,
+  symbol as treeSymbol,
+} from '../math-json/utils.js';
+import { writtenName } from '../common/program-names.js';
 import type { ParsingDiagnostic } from './diagnostics.js';
 import type { BindingGroup, Occurrence } from './occurrences.js';
+
+// The tree can hold engine names (`programName()`). The bindings and the source
+// have the written names.
+const symbol = (node: MathJsonExpression | null | undefined): string | null => {
+  const name = treeSymbol(node);
+  return name === null ? null : writtenName(name);
+};
+const operator: typeof treeOperator = (node) => {
+  const head = treeOperator(node);
+  return typeof head === 'string' ? writtenName(head) : head;
+};
 
 /**
  * The warnings about the value of a local variable that nothing reads:

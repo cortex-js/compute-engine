@@ -1,3 +1,4 @@
+import { writtenName } from '../../common/program-names.js';
 import { pendingFormula } from './operand-evaluation.js';
 import type {
   Expression,
@@ -1249,6 +1250,9 @@ export function toAsciiMath(
       namesProgramDefinitionOfLibraryName(expr)
     )
       return options.bareSymbols ? expr.symbol : `"${expr.symbol}"`;
+    const written = writtenName(expr.symbol);
+    if (written !== expr.symbol)
+      return options.bareSymbols ? written : `"${written}"`;
     return serializeSymbol(expr.symbol, options);
   }
 
@@ -1429,7 +1433,7 @@ export function toAsciiMath(
   if (fnExpr) {
     if (typeof func === 'string')
       return `${func}(${fnExpr.ops.map((x) => serialize(x)).join(', ') ?? ''})`;
-    return `${expr.operator}(${
+    return `${writtenName(expr.operator)}(${
       fnExpr.ops.map((x) => serialize(x)).join(', ') ?? ''
     })`;
   }

@@ -1,3 +1,4 @@
+import { programName, writtenName } from '../common/program-names.js';
 import { strideSlot } from './selector-syntax.js';
 import type { ComputeEngine } from '../compute-engine.js';
 import { lookupRecord } from '../compute-engine/scoped-registry.js';
@@ -3562,7 +3563,7 @@ function namedCallee(
   // The engine matches a named argument against its definition under the
   // written name: for a protocol member, the dispatcher, also when a call
   // falls back to a library function of that name.
-  const name = definedCalleeName(ce, head);
+  const name = definedCalleeName(ce, head, library);
   // The normalization of named arguments leaves out `Apply`: its first
   // parameter is the callee, whose names a name matches
   // (`boxed-expression/box.ts`).
@@ -4019,7 +4020,7 @@ function signatureArm(signature: FunctionSignature): CalleeArm {
     element: { name?: string; type: Type },
     optional: boolean
   ): CalleeParameter => ({
-    ...(element.name === undefined ? {} : { name: element.name }),
+    ...(element.name === undefined ? {} : { name: writtenName(element.name) }),
     type: typeToString(element.type),
     slotType: substituteTypeVariables(element.type, bounds),
     admitted: substituteTypeVariables(element.type, unknowns),
@@ -6407,8 +6408,8 @@ function engineEntries(ce: ComputeEngine): LibraryEntry[] {
       }
       const documentation = entry.description?.[0]?.split('\n')[0]?.trim();
       entries.push({
-        label: name,
-        terms: searchTerms(name, entry),
+        label: writtenName(name),
+        terms: searchTerms(writtenName(name), entry),
         kind: isFunction || arms !== undefined ? 'function' : 'variable',
         ...(entry.signature !== undefined || entry.type !== undefined
           ? { detail: entry.signature ?? entry.type }
@@ -6440,19 +6441,25 @@ function engineEntries(ce: ComputeEngine): LibraryEntry[] {
  */
 export function libraryCalleeName(
   ce: ComputeEngine,
-  head: string
+  head: string,
+  qualified = false
 ): string | undefined {
-  const name = definedCalleeName(ce, head);
+  const name = definedCalleeName(ce, head, qualified);
   return name === head ? (libraryTwinOf(ce, head) ?? head) : name;
 }
 
 /** The name of the operator of the engine that a call `head(…)` names when
  * the source does not bind `head`: the definition of the engine under the
- * written name, or else the library name of the spelling. */
+ * written name, or else the library name of the spelling. With `qualified`,
+ * the call is `std::head(…)`, which no definition of a program answers. */
 function definedCalleeName(
   ce: ComputeEngine,
-  head: string
+  head: string,
+  qualified = false
 ): string | undefined {
+  // A function that an earlier program defined under a library name.
+  if (!qualified && ce.operatorInfo(programName(head)) !== undefined)
+    return programName(head);
   return ce.operatorInfo(head) !== undefined
     ? head
     : canonicalLibraryName(head);

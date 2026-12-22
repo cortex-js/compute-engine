@@ -1,4 +1,5 @@
 /** Private machine-precision cell experiment. Only this adapter owns state. */
+import { writtenName } from '../common/program-names.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
   operand,
@@ -69,7 +70,7 @@ export function compileCell(
         );
       if (
         head !== 'DeclareType' &&
-        (ce.lookupDefinition(name) || canonicalLibraryName(name))
+        (ce.lookupDefinition(writtenName(name)) || canonicalLibraryName(name))
       )
         throw new UnsupportedCell(
           'A cell cannot shadow a library name.',

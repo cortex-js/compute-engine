@@ -1294,6 +1294,26 @@ parameter or a binder index, and its definition ends with that scope. The
 form `<name>_tmp<n>` is reserved for this method; the engine does not
 enforce it.
 
+### A program and the names of the library
+
+The definitions of the standard library are immutable for an Epsil program. A
+binding that a program makes under the name of a library operator (a
+`function`, a `let`, a parameter, a loop variable, a capture) gets a name of
+its own in the engine, `programName(name)` (`src/common/program-names.ts`),
+and so does each written use of it. The pass that resolves the library
+spellings (`resolveLibraryNames()`) makes the change before the program is
+boxed. The operator notation, `std::name`, LaTeX and the calls that the engine
+builds keep the library name, so none of them can reach the binding.
+`writtenName()` gives the name back wherever a name is shown: the serializers,
+the messages, the results of `executeEpsil()` and the editor tools. The MathJSON
+of a value keeps the engine name, so that it reads back with the same meaning.
+A program that itself writes U+02B9 after a library name (`Addʹ`) shares the
+binding of `Add`.
+
+The rule does not cover a type or a protocol (type text reads their names),
+a name of one letter, or a definition made with the JavaScript API, which
+configures the engine.
+
 ### Known limitations
 
 - (crafted) A user expression that writes a reserved name (`t_{tmp1}` parses
@@ -1304,8 +1324,9 @@ enforce it.
   `ce.temporaryName()` when the caller does not pass it in `avoid`: after a
   pop of the scope that declared `s_tmp1`, the next call gives `s_tmp1`
   again, and an expression that holds both reads them as one name.
-- (crafted, CE-1114) In a scope where the user defines a function with the
-  name of a library function, a simplification or another symbolic
+- (crafted, CE-1114) In a scope where a HOST defines a function with the
+  name of a library function (`ce.assign()`, `ce.declare()`), or an Epsil
+  program one with a name of one letter (`D`), a simplification or another symbolic
   operation of ANOTHER library function can contain the user's function:
   these rules build their results by name in the current scope. The
   `evaluate` handlers of `D`, `Integrate`, `Limit` and `Series` run with

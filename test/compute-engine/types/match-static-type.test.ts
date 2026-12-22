@@ -75,17 +75,11 @@ describe('the static type of a Match', () => {
     );
   });
 
-  test('a case that binds the name List does not type its list', () => {
-    // The body `[1]` calls the capture `List`, here `g`: its value is `g(1)`.
+  test('a list in a case that binds the name List is a list', () => {
+    // The literal `[1]` does not call the capture `List`.
     expect(
       run('let g = (x) => "s"\nlet w = match g { List => [1] }\nw').value
-    ).toBe("'s'");
-    expect(run('function k(n) { match n { List => [1] } }\nk').type).toBe(
-      '(n: unknown) -> unknown'
-    );
-    expect(run('function k(n) { match n { Tuple => (1, 2) } }\nk').type).toBe(
-      '(n: unknown) -> unknown'
-    );
+    ).toEqual(['List', 1]);
   });
 
   test('a list with an element of unknown type makes the result unknown', () => {

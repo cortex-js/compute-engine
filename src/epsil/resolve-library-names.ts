@@ -11,6 +11,7 @@ import {
 } from '../math-json/utils.js';
 
 import type { Expression, ComputeEngine } from '../compute-engine.js';
+import type { ImportResolver } from '../compute-engine/types-engine.js';
 import type { BoxedDefinition } from '../compute-engine/global-types.js';
 import type { Type } from '../common/type/types.js';
 import { typeToString } from '../common/type/serialize.js';
@@ -34,10 +35,13 @@ import {
 import { shadowsLibraryName } from '../compute-engine/library-shadowing.js';
 
 import { canonicalLibraryName } from './library-names.js';
+import { programName } from '../common/program-names.js';
 import {
   documentBindings,
   protocolFunctionMembers,
+  startsWithOperand,
   type BinderSite,
+  type BindingGroup,
   type ProgramDeclaration,
   type ProtocolFunctionMember,
 } from './occurrences.js';
@@ -883,6 +887,99 @@ function sumTypeVariantNames(ast: MathJsonExpression): Set<string> {
 }
 
 /**
+ * Whether the binding of `group` is the program's own definition of a library
+ * name: one that the program makes, or, for a free name, one that an earlier
+ * program made on the engine `ce`. A type and a protocol keep their names,
+ * which only type text reads, and so does a name of one letter (`N`, `D`).
+ *
+ * A library constant (`Pi`, `True`) counts in a nested scope only: a binding of
+ * it at the top level is an error, which the engine reports for the name.
+ */
+export function ownsLibraryName(
+  ce: ComputeEngine,
+  group: Pick<BindingGroup, 'name' | 'kind' | 'topLevel'>
+): boolean {
+  const { name, kind } = group;
+  if (kind === 'type' || UNBINDABLE.has(name) || !/^[A-Z]./.test(name))
+    return false;
+  const def = ce.contextStack[0]?.lexicalScope.bindings.get(name);
+  if (def === undefined) return false;
+  if (kind === 'free')
+    return ce.lookupDefinition(programName(name)) !== undefined;
+  return 'operator' in def || group.topLevel !== true;
+}
+
+/** The names that a program cannot bind: the operator of a qualified name, and
+ * the absence markers. The engine reports a binding of them. */
+const UNBINDABLE: ReadonlySet<string> = new Set([
+  'Module',
+  'Nothing',
+  'Missing',
+]);
+
+/**
+ * The function that tells whether a binding of the program `ast` is its own
+ * definition of a library name ({@link ownsLibraryName}), also for the free
+ * names that `import all` binds. A variant of a sum type of the program is not
+ * a binding: its name keeps the constructor. `groups` are the bindings of
+ * `ast`, `resolver` the one of its `import` statements.
+ */
+export function programOwnership(
+  ce: ComputeEngine,
+  ast: MathJsonExpression,
+  groups: ReadonlyArray<BindingGroup>,
+  resolver: ImportResolver | undefined = ce.importResolver
+): (group: Pick<BindingGroup, 'name' | 'kind' | 'topLevel'>) => boolean {
+  const variants = sumTypeVariantNames(ast);
+  const imported = new Set<string>();
+  const isImportable = (name: string): boolean =>
+    ownsLibraryName(ce, { name, kind: 'import', topLevel: true });
+  // The resolver is asked only when the program reads such a name.
+  if (
+    resolver !== undefined &&
+    operator(ast) === 'Program' &&
+    groups.some((g) => g.kind === 'free' && isImportable(g.name))
+  )
+    for (const statement of operands(ast)) {
+      if (operator(statement) !== 'Import') continue;
+      const [from, ...items] = operands(statement);
+      const specifier = stringValue(from);
+      if (!items.some((item) => symbol(item) === 'All')) continue;
+      let found: ReturnType<ImportResolver>;
+      try {
+        found = resolver({
+          ...(specifier === null ? {} : { specifier }),
+          name: '*',
+          all: true,
+        });
+      } catch {
+        // The binding of the import asks again, and reports the failure.
+        continue;
+      }
+      if (found === undefined || !('names' in found)) continue;
+      for (const name of found.names)
+        if (isImportable(name)) imported.add(name);
+    }
+  return (group) =>
+    group.kind === 'free' && variants.has(group.name)
+      ? false
+      : ownsLibraryName(ce, group) ||
+        (group.kind === 'free' && imported.has(group.name));
+}
+
+/** Whether `name` is a function of a library that no earlier program defined
+ * for itself: a definition in math style of it (`Sin(x) := 5`) is refused. */
+export function isUnownedLibraryFunction(
+  ce: ComputeEngine,
+  name: string
+): boolean {
+  return (
+    ce._isLibraryFunction(name) &&
+    ce.lookupDefinition(programName(name)) === undefined
+  );
+}
+
+/**
  * Rewrite, in place, every free occurrence of a standard-library spelling
  * in `ast` to the library name it stands for, except a unit symbol in the
  * unit operand of a unit function (`UNIT_OPERANDS`). `source` is the text `ast`
@@ -892,7 +989,8 @@ function sumTypeVariantNames(ast: MathJsonExpression): Set<string> {
 export function resolveLibraryNames(
   ast: MathJsonExpression,
   source: string,
-  ce: ComputeEngine
+  ce: ComputeEngine,
+  resolver: ImportResolver | undefined = ce.importResolver
 ): MathJsonExpression {
   resolveQualifiedNames(ast, source, ce);
   const members = protocolFunctionMembers(ast);
@@ -914,18 +1012,20 @@ export function resolveLibraryNames(
   // occurrence of its MathJSON name, or a rewritten spelling (below). A
   // program binding of the name (`let Quantity = …`) is not free, and an
   // engine binding (a previous cell's `let`, a host declaration) shadows it.
-  // A spelling (`quantity`) whose MathJSON name has a program binding
-  // anywhere is not a unit head: the call can reach that binding.
   const unitHeads = new Set<string>();
   const byHeads = new Set<number>();
   let keyCount = 0;
-  const boundInProgram = new Set(
-    groups.filter((g) => g.kind !== 'free').map((g) => g.name)
-  );
   const unitFunction = (name: string): boolean =>
     UNIT_OPERANDS.has(name) && !shadowsLibraryName(ce, name);
   const variants = sumTypeVariantNames(ast);
+  const owns = programOwnership(ce, ast, groups, resolver);
   for (const group of groups) {
+    if (owns(group))
+      for (const occurrence of group.occurrences)
+        targets.set(
+          keyOf(occurrence.start, group.name),
+          programName(group.name)
+        );
     if (group.kind !== 'free') continue;
     if (variants.has(group.name)) continue;
     if (group.name === 'By' && !shadowsLibraryName(ce, 'By'))
@@ -955,7 +1055,7 @@ export function resolveLibraryNames(
       if (memberFrom !== undefined && occurrence.start >= memberFrom) continue;
       const key = keyOf(occurrence.start, group.name);
       targets.set(key, canonical);
-      if (unitFunction(canonical) && !boundInProgram.has(canonical))
+      if (unitFunction(canonical))
         unitHeads.add(keyOf(occurrence.start, group.name));
     }
   }
@@ -997,6 +1097,23 @@ export function resolveLibraryNames(
     return value;
   };
 
+  /** The engine name of the capture `marked` of a pattern (`_name`, or
+   * `___name` for `...name`, whose range includes the dots), when the program
+   * owns its name. */
+  const captureName = (
+    marked: string,
+    offsets: [number, number] | undefined
+  ): string | undefined => {
+    const [, underscores, name] = /^(_+)(.+)$/.exec(marked) ?? [];
+    if (name === undefined || offsets === undefined) return undefined;
+    // The range ends at the end of the name, written plainly or verbatim.
+    const quote = source[offsets[1] - 1] === '`' ? 1 : 0;
+    const start = offsets[1] - name.length - 2 * quote;
+    return targets.get(keyOf(start, name)) === programName(name)
+      ? underscores + programName(name)
+      : undefined;
+  };
+
   // `inUnit` is true in a unit operand (`UNIT_OPERANDS`) and in the unit
   // algebra below it (`UNIT_ALGEBRA`). There a symbol that names a unit
   // keeps its name: `min` in `quantity(121, min)` is the minute, not `Min`.
@@ -1012,6 +1129,11 @@ export function resolveLibraryNames(
     }
     const offsets = offsetsOf(node);
     if ('sym' in node) {
+      const capture = captureName(node.sym, offsets);
+      if (capture !== undefined) {
+        node.sym = capture;
+        return;
+      }
       const canonical =
         offsets === undefined
           ? undefined
@@ -1028,12 +1150,16 @@ export function resolveLibraryNames(
       const head = fn[0];
       if (typeof head === 'string') {
         const canonical =
-          offsets === undefined
+          offsets === undefined || startsWithOperand(node)
             ? undefined
             : targets.get(keyOf(offsets[0], head));
-        if (canonical !== undefined) fn[0] = canonical;
+        const name = canonical ?? captureName(head, offsets);
+        if (name !== undefined) fn[0] = name;
       } else rewrite(head);
       const op = typeof fn[0] === 'string' ? fn[0] : undefined;
+      // The items of an import are the names in the source and in the program:
+      // `bindProgramImports()` binds the engine names.
+      if (op === 'Import') return;
       // The unit operands of a call of a unit function: `quantity(…)`, or
       // the qualified `std::quantity(…)`, which is `Apply(Module(Quantity),
       // …)` (`resolveQualifiedNames()` gave the module its library name).
@@ -1121,6 +1247,19 @@ export function resolveLibraryNames(
           path.fn[0] === (op === 'Assign' ? 'ReplaceAt' : 'At')
         ) {
           const args = path.fn;
+          // The list that `ReplaceAt` reads has no offsets: the source has one
+          // name for it and for the target, `xs` in `xs[i] = v`.
+          const list = args[1];
+          const target = symbol(fn[1] as MathJsonExpression);
+          if (
+            op === 'Assign' &&
+            target !== null &&
+            typeof list === 'object' &&
+            'sym' in list &&
+            offsetsOf(list) === undefined &&
+            programName(list.sym) === target
+          )
+            list.sym = target;
           let prefix = false;
           for (let j = args.length - (op === 'Assign' ? 3 : 2); j >= 2; j--) {
             const left = args[j];

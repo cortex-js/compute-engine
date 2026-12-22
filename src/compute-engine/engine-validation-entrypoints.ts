@@ -1,3 +1,4 @@
+import { writtenText } from '../common/program-names.js';
 import type { Type } from '../common/type/types.js';
 import {
   inBroadcastCell,
@@ -41,11 +42,11 @@ export function createErrorExpression(
   where?: string | Expression
 ): Expression {
   let msg: Expression;
-  if (typeof message === 'string') msg = engine.string(message);
+  if (typeof message === 'string') msg = engine.string(writtenText(message));
   else
     msg = engine.function(
       'ErrorCode',
-      message.map((part) => engine.string(part))
+      message.map((part) => engine.string(writtenText(part)))
     );
 
   let whereExpr: Expression | undefined;
@@ -64,7 +65,7 @@ export function createErrorExpression(
       engine.string(asLatexString(where)!),
     ]);
   } else if (typeof where === 'string' && where.length > 0) {
-    whereExpr = engine.string(where);
+    whereExpr = engine.string(writtenText(where));
   }
 
   const ops: Expression[] = [engine.expr(msg)];

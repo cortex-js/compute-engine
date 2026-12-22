@@ -82,9 +82,9 @@ precedence (for example `+` and `-`, or `*` and `/`).
 | 110  | Power                 |        | `x²` `xⁿ⁺¹` | postfix |        |
 | 110  | Subscript             |        | `xₖ₊₁` | postfix |              |
 
-The second column names the function that the operator calls: a function of
-the program with that name changes the operator (see
-[Defining an operator for your own types](#overloading)).
+The second column names the library function that the operator calls. A
+function of the program with that name does not change the operator (see
+[Operators and types of your own](#overloading)).
 
 Postfix calls and indexing (`f(x)`, `xs[i]`) bind tighter than every entry in
 this table — they are handled directly by the parser rather than through the
@@ -1198,198 +1198,50 @@ by the formatter or serializer always uses `:=` for assignment and `==` for
 comparison, never a bare `=` — so a round-trip is exact regardless of position.
 `=` is an input convenience.
 
-## Defining an operator for your own types {#overloading}
+## Operators and types of your own {#overloading}
 
-Each operator builds a call of the name in the [Precedence](#precedence)
-table: `a + b` is `Add(a, b)`, `a - b` is `Subtract(a, b)`, `-a` is
-`Negate(a)`, `a < b` is `Less(a, b)`, `a and b` is `And(a, b)`. Indexing
-`xs[i]` is `At(xs, i)`. A function of the program with that name is what the
-operator calls (see
-[User names and shadowing](/epsil/naming/#user-names-and-shadowing)).
+Each operator is a notation for a function of the standard library, named in
+the [Precedence](#precedence) table: `a + b` is `std::Add(a, b)`, `a < b` is
+`std::Less(a, b)`, and `xs[i]` is `std::At(xs, i)`. A program cannot change
+what an operator does. A function of the program named `Add` is an ordinary
+function, which only a call written `Add(…)` reaches:
 
-To give an operator a meaning for a type of your own, define its function
-with [several clauses](/epsil/control-flow/#multiple-clauses-literal-parameters):
-one clause for each combination of operand types that it handles, and one
-clause with untyped parameters that calls the library operator,
-[`std::Add`](/epsil/naming/#the-qualified-name-stdname), for every other
-operand. A call goes to the most specific clause that matches its operands,
-so numbers, lists and symbols still reach the library:
+```epsil-live
+function Add(a, b) { a * b }
+(Add(2, 3), 2 + 3, std::Add(2, 3))
+// ➔ (6, 5, 5)
+```
+
+For the arithmetic of a type of your own, define functions with ordinary
+names, with one [clause](/epsil/control-flow/#multiple-clauses-literal-parameters)
+for each combination of operand types. The operands arrive in the written
+order, so a mixed operation needs a clause for each order:
 
 ```epsil-live
 type vec = tuple<x: real, y: real>
 
-function Add(a: vec, b: vec) -> vec { vec(a.x + b.x, a.y + b.y) }
-function Add(a, b) { std::Add(a, b) }
-
-function Negate(v: vec) -> vec { vec(-v.x, -v.y) }
-function Negate(a) { std::Negate(a) }
-
-function Subtract(a: vec, b: vec) -> vec { a + -b }
-function Subtract(a, b) { std::Subtract(a, b) }
-
-function Multiply(k: real, v: vec) -> vec { vec(k * v.x, k * v.y) }
-function Multiply(v: vec, k: real) -> vec { k * v }
-function Multiply(a, b) { std::Multiply(a, b) }
+function add(a: vec, b: vec) -> vec { vec(a.x + b.x, a.y + b.y) }
+function scale(k: real, v: vec) -> vec { vec(k * v.x, k * v.y) }
+function scale(v: vec, k: real) -> vec { scale(k, v) }
 
 let u = vec(1, 2)
 let w = vec(3, 5)
-(u + w, w - u, -u, 2 * u, u * 2, 1 + 2 * 3)
-// ➔ (vec(4, 7), vec(2, 3), vec(-1, -2), vec(2, 4), vec(2, 4), 7)
+(add(u, w), scale(2, u), scale(u, 2), 1 + 2 * 3)
+// ➔ (vec(4, 7), vec(2, 4), vec(2, 4), 7)
 ```
 
-**The operands arrive in the written order.** `u * 2` calls
-`Multiply(u, 2)` and `2 * u` calls `Multiply(2, u)`, so a mixed operation
-needs a clause for each order. A combination with no clause of its own goes
-to the fallback clause, and the library leaves it unevaluated:
+A function with the lowercase name of a library function can have clauses for
+your types too, and pass every other argument to the library with
+[`std::`](/epsil/naming/#the-qualified-name-stdname):
 
 ```epsil-live
-type vec = tuple<x: real, y: real>
-function Add(a: vec, b: vec) -> vec { vec(a.x + b.x, a.y + b.y) }
-function Add(a, b) { std::Add(a, b) }
+type dual = tuple<v: real, d: real>
+function sin(x: dual) -> dual { dual(std::sin(x.v), std::cos(x.v) * x.d) }
+function sin(x) { std::sin(x) }
 
-(vec(1, 2) + 1, [1, 2] + [3, 4])
-// ➔ (1 + vec(1, 2), [4, 6])
+(sin(dual(0, 1)), sin(0))
+// ➔ (dual(0, 1), 0)
 ```
 
-A fallback with typed parameters, `function Add(a: number, b: number)`,
-makes `vec(1, 2) + 1` an `incompatible-type` error instead, but it also
-refuses the operands it does not name, such as the lists of `[1, 2] + [3, 4]`.
-
-**Each operator is its own function.** `a - b` calls `Subtract` and `-a`
-calls `Negate`: `a - b` is not rewritten as `a + -b`. Without a `Subtract`
-clause for `vec`, `w - u` reaches the library `Subtract`, which is an
-`incompatible-type` error. In the same way `/` calls `Divide`, `^` calls
-`Power` and `%` calls `Mod`.
-
-**Without the fallback clause, every `+` of the program goes to your
-clauses**, also the `+` of two numbers, and also the `a.x + b.x` in the body
-of the clause itself:
-
-<!-- epsil-test: expect-diagnostics -->
-
-```epsil
-type vec = tuple<x: real, y: real>
-function Add(a: vec, b: vec) -> vec { vec(a.x + b.x, a.y + b.y) }
-[vec(1, 2) + vec(3, 5), 1 + 2]
-// error: Expected `vec`, got `real` (at `a.x`), and got `1`
-```
-
-**The fallback calls `std::Add`, not `+`.** In a definition such as
-`function Add(x, y) { x + y }`, the `+` calls the definition itself, and the
-call never ends: the result is the error "Recursion limit exceeded".
-
-```epsil
-function Add(x, y) { x + y }
-1 + 2
-// ➔ Error("Recursion limit exceeded", "recursion-depth-exceeded")
-```
-
-**Write the clauses of an operator before the functions that use it.** The
-check of a function body reads only the clauses declared above it: with
-`function double(t: real) { t + t }` between the clause for `vec` and the
-fallback clause, `t + t` is the error ``Expected `vec`, got `real` ``, though
-the call would go to the fallback.
-
-**A chain is a series of calls with two operands.** `a + b + c` calls
-`Add(Add(a, b), c)`, and `reduce(xs, (s, v) => s + v, start)` calls `Add`
-once for each element. A library function that adds a whole list builds one
-call with all the operands: `sum(vs)` of three `vec` values calls `Add` with
-three arguments, and so do `mean([1, 2, 3])` and `sum([x, y, 1])`. With only
-clauses for two operands, each of these is the error "Unexpected argument".
-A clause for three or more operands adds them two at a time:
-
-```epsil-live
-type vec = tuple<x: real, y: real>
-function Add(a: vec, b: vec) -> vec { vec(a.x + b.x, a.y + b.y) }
-function Add(a, b) { std::Add(a, b) }
-function Add(a, b, c, ...more) { Add(Add(a, b), c, ...more) }
-
-let vs = [vec(1, 2), vec(3, 5), vec(0, 1)]
-(vs[1] + vs[2] + vs[3], sum(vs), mean([1, 2, 3]))
-// ➔ (vec(4, 8), vec(4, 8), 2)
-```
-
-A fallback can also take any number of operands and pass them all to the
-library with a spread argument:
-
-```epsil-live
-type vec = tuple<x: real, y: real>
-function Add(a: vec, b: vec) -> vec { vec(a.x + b.x, a.y + b.y) }
-function Add(...xs) { std::Add(...xs) }
-
-(vec(1, 2) + vec(3, 5), 1 + 2, mean([1, 2, 3]))
-// ➔ (vec(4, 7), 3, 2)
-```
-
-**Symbolic computation goes through your function too.** While a program
-`Add` with an untyped fallback clause is in scope, `x + 1` with an
-undeclared `x` stays `Add(x, 1)`: no clause can be chosen until the type of
-`x` is known. `D`, `integrate` and
-`solve` do not compute an expression that holds `+`: `D(x^2 + x, x)` gives
-a form with `Derivative(Add, 1, 0)` in place of `2x + 1`. Keep the
-operators in a module, as the next section shows, and do the symbolic work
-in a program that does not see them.
-
-**The effects of a clause are the effects of the operator.** When a clause
-of `Add` writes a variable (`state`), every `+` of the program can have that
-effect, and a function that declares its effects and writes `+` must declare
-it too.
-
-**Compiled code** interprets a program that defines an operator: see
-[User names and shadowing](/epsil/naming/#user-names-and-shadowing).
-
-### Keeping an overload in a module {#overloading-in-a-module}
-
-An operator defined at the top level of a program applies to the whole
-program. A [module](/epsil/modules/#importing-from-a-file) that defines an
-operator and does not export it keeps it to itself: its functions use it,
-and the program that imports them keeps the library operator. The module
-exports the type and functions with ordinary names:
-
-```epsil
-// vec.epsil
-export type vec = tuple<x: real, y: real>
-
-function Add(a: vec, b: vec) -> vec { vec(a.x + b.x, a.y + b.y) }
-function Add(a, b) { std::Add(a, b) }
-function Multiply(k: real, v: vec) -> vec { vec(k * v.x, k * v.y) }
-function Multiply(a, b) { std::Multiply(a, b) }
-
-export function vadd(a: vec, b: vec) -> vec { a + b }
-export function midpoint(a: vec, b: vec) -> vec { 0.5 * (a + b) }
-```
-
-```epsil
-// main.epsil
-from "./vec.epsil" import vec, vadd, midpoint
-let u = vec(1, 2)
-let w = vec(3, 6)
-[vadd(u, w), midpoint(u, w), 1 + 2, D(x^2 + x, x)]
-// ➔ [vec(4, 8), vec(2, 4), 3, 2x + 1]
-```
-
-In `main.epsil`, `u + w` is an `incompatible-type` error: its `+` is the
-library `Add`. To let the importing program write `u + w`, export the
-operator with an export list, `export Add`, after its clauses (an `export`
-before each clause is refused: "Two exports have the name `Add`"). The
-program then imports `Add` with the type, and its `+` is the module's `Add`
-everywhere, with every consequence of the section above; it cannot add
-clauses of its own to an imported `Add` (`import-conflict`). Export named
-functions such as `vadd` when the program also does symbolic work, and the
-operator when the program computes with the values and nothing else.
-
-### Operators and protocols
-
-A [protocol](/epsil/protocols/) does not change an operator. A protocol
-member named `Add` is not what `a + b` calls, and not what `Add(a, b)`
-calls either: as for `Floor` in
-[When the bare name is taken, qualify](/epsil/protocols/#when-the-bare-name-is-taken-qualify),
-the capitalized name of a library function calls the library, or the
-function of the program with that name. The two work together the other
-way: a generic function written for a protocol,
-`function total(xs: list<T>) -> T where T is Zero`, can write `s + v`, and
-each call goes to the operator clause for the type of the values. Write one
-clause for each concrete type: an operator clause cannot be generic
-(`function Add(a: T, b: T) where T is P`) when the function has other
-clauses ("`Add` is defined by a generic function; it cannot be extended with
-clauses").
+An operator applied to a value that the library does not accept is the error
+`incompatible-type`, as in `vec(1, 2) + vec(3, 5)`.

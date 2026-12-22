@@ -1,5 +1,29 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **An Epsil program cannot change the standard library.** A function, a
+  variable or a parameter with the name of a library function (`Add`, `List`,
+  `Sin`) is reached only where the program writes that name. The operators, the
+  literals, `std::` names, LaTeX and the computations of the library keep the
+  library definition: after `function Add(a, b) { a * b }`, `Add(2, 3)` is 6,
+  `2 + 3` is 5, `mean([1, 2, 3])` is 2 and `D(x^2 + x, x)` is `2x + 1`. Before,
+  `+` called the function of the program, and these gave 6, an error and
+  `3x^2`.
+
+  A program that defined `Add` or `Multiply` to give `+` or `*` a meaning for
+  its own types must call functions instead (`add(u, v)`). A definition made
+  with the JavaScript API (`ce.declare()`, `ce.assign()`), and one with a name
+  of one letter (`D`, `N`), still replaces the library definition.
+
+  In the MathJSON of a value (`value.json`), the program's own binding of a
+  library name is the name followed by `ʹ` (U+02B9): the `List` of
+  `(List) => [List, 1]` is `Listʹ`. Epsil text, LaTeX and messages show the name
+  as the program writes it.
+
+- **A program that defines a function with a library name compiles** where the
+  same program with another name does.
+
 ## 0.231.2 _2026-12-21_
 
 ### New Features

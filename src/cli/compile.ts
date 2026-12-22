@@ -1,3 +1,4 @@
+import { writtenName } from '../common/program-names.js';
 import { performance } from 'node:perf_hooks';
 import { isFunction } from '../compute-engine/boxed-expression/type-guards.js';
 
@@ -109,7 +110,7 @@ export function evaluateCompiled(
       return errorValue(
         engine,
         'unbound-symbol',
-        `${free.map((x) => `\`${x}\``).join(', ')} ${
+        `${free.map((x) => `\`${writtenName(x)}\``).join(', ')} ${
           free.length === 1 ? 'has' : 'have'
         } no value; a compiled program cannot keep a symbol symbolic`
       );

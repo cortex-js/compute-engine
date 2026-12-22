@@ -2586,7 +2586,7 @@ describe('NAMESPACE IMPORTS', () => {
         'export type vec = tuple<x: real, y: real>',
         'function Add(a: vec, b: vec) -> vec { vec(a.x + b.x, a.y + b.y) }',
         'function Add(a: number, b: number) { std::Add(a, b) }',
-        'function plus(a: vec, b: vec) -> vec { a + b }',
+        'function plus(a: vec, b: vec) -> vec { Add(a, b) }',
         'function Multiply(a: vec, b: vec) -> vec { vec(a.x, b.y) }',
         'export Add, plus, Multiply',
       ].join('\n'),

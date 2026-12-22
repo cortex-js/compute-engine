@@ -1,3 +1,4 @@
+import { programName, writtenName } from '../../common/program-names.js';
 import { rederiveReadersOfRedeclared } from './redeclaration.js';
 import { beforeScopeWrite } from '../boxed-expression/definition-restore-point.js';
 import { noteScopeDeclaration } from '../scope-declaration-count.js';
@@ -5544,6 +5545,9 @@ function bindProgramImports(
     members?: Map<string, ImportSource>;
   };
   const pending = new Map<Expression, View[]>();
+  // The name in the engine of the definition that a source writes `name`.
+  const definedName = (source: Scope, name: string): string =>
+    source.bindings.has(programName(name)) ? programName(name) : name;
   // The arguments of `unresolved-import`: the specifier tells the message
   // which source does not have the name.
   // A whole-source import (`import "…" as x`) adds the marker `whole`.
@@ -5578,12 +5582,22 @@ function bindProgramImports(
       local: string,
       whole: boolean
     ): Expression | undefined => {
-      const taken =
-        locals.has(local) ||
-        declared.has(local) ||
-        (scope.bindings.has(local) && !isImportView(scope, local)) ||
-        declaresRecord(local);
+      // The program reads a function or a constant named like a library
+      // operator under the name of its own definitions (`programName()`).
+      const system = ce.contextStack[0].lexicalScope.bindings.get(local);
+      const own =
+        local.length > 1 && system !== undefined && isOperatorDef(system)
+          ? programName(local)
+          : local;
+      const taken = [local, own].some(
+        (x) =>
+          locals.has(x) ||
+          declared.has(x) ||
+          (scope.bindings.has(x) && !isImportView(scope, x)) ||
+          declaresRecord(x)
+      );
       locals.add(local);
+      locals.add(own);
       if (taken) return moduleError(ce, op, 'import-conflict', local);
       const found = resolver?.({
         ...(specifier !== undefined ? { specifier } : {}),
@@ -5597,33 +5611,34 @@ function bindProgramImports(
         const members = new Map<string, ImportSource>();
         for (const member of found.names) {
           const answer = resolver?.({ specifier, name: member });
-          if (
-            answer === undefined ||
-            !('scope' in answer) ||
-            !holdsImportableName(ce, answer.scope, answer.name ?? member)
-          )
+          if (answer === undefined || !('scope' in answer))
             return unresolved(op, member, specifier);
-          members.set(member, answer);
+          const name = definedName(answer.scope, answer.name ?? member);
+          if (!holdsImportableName(ce, answer.scope, name))
+            return unresolved(op, member, specifier);
+          members.set(member, { ...answer, name });
         }
-        views.push({ local, scope, name, requested: name, members });
+        views.push({ local: own, scope, name, requested: name, members });
         return undefined;
       }
       // The name in the source scope is the requested name, not the local
       // name, unless the resolver names it.
       const source =
         found !== undefined && 'scope' in found ? found : undefined;
-      const sourceName = source?.name ?? name;
+      const sourceName =
+        source === undefined
+          ? name
+          : definedName(source.scope, source.name ?? name);
       if (
         source === undefined ||
         !holdsImportableName(ce, source.scope, sourceName)
       )
         return unresolved(op, name, specifier, whole);
-      views.push({
-        local,
-        scope: source.scope,
-        name: sourceName,
-        requested: name,
-      });
+      const view = { scope: source.scope, name: sourceName, requested: name };
+      // The name of a type or of a protocol is also read in type text.
+      if (own === local || holdsRecord(ce, source.scope, sourceName))
+        views.push({ local, ...view });
+      if (own !== local) views.push({ local: own, ...view });
       return undefined;
     };
     for (const item of items) {
@@ -5726,7 +5741,8 @@ function checkProgramExports(
         error = moduleError(ce, op, 'unexpected-argument', item.toString());
         break;
       }
-      const [local, name] = names;
+      const local = names[0];
+      const name = writtenName(names[1]);
       if (
         !exportable(local) &&
         !isRecord(local) &&
