@@ -46,6 +46,13 @@
   `C = (1, 2)` does; it gave `undefined`. The call is still an error. A row
   with any other error still gives no type.
 
+- **A matrix row keeps its empty last entry** (CE-3964).
+  `\begin{bmatrix}1&\\3&4\end{bmatrix}` has the rows `[1, Nothing]` and
+  `[3, 4]`; the first row was `[1]`. A row of empty entries (`&\\`) has one
+  `Nothing` for each entry, and was an empty row. A `&` after the last column
+  that has an entry still adds no column: `1&2&\\3&4&` has two columns.
+  `parser.parseTabular()`, for custom environments, follows the same rule.
+
 ## 0.231.2 _2026-12-21_
 
 ### New Features
