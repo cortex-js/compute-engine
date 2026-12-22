@@ -271,13 +271,10 @@ let derivCases = [
   ((x^2 + 1)^5, 10x * (x^2 + 1)^4),
 ]
 // The derivative in x of a stored expression, with the trace.
-// workaround (CE-3812): the `x` in the value of a hold function with a `bind`
-// parameter prints as `x` but is not the caller's `x` (`deriv(x^3, x)[1] -
-// 3x^2` stays `-3x^2 + 3x^2`); a rule `x -> x` puts back the caller's `x`.
 function dx(f) scope {
   applied = []
   let d = deriv(f, x)
-  (replaceAll(evaluate(d), Rule(x, x)), applied)
+  (d, applied)
 }
 let derivIndex = 0
 for (f, expected) in derivCases {
@@ -333,10 +330,8 @@ check("trace of x^x", dx(x^x)[2], ["general power", "identity", "identity"])
 check("trace of e^(-x^2)", dx(exp(-x^2))[2], [
   "exp", "negation", "power", "identity",
 ])
-// The variable is bound by the call: another name works the same way (with
-// the rule of CE-3812 for `w`).
-let dw = deriv(w^3 + w, w)
-check("bind another variable", replaceAll(evaluate(dw), Rule(w, w)), 3w^2 + 1)
+// The variable is bound by the call: another name works the same way.
+check("bind another variable", deriv(w^3 + w, w), 3w^2 + 1)
 check("a constant in another variable", dx(y^2 * sin(x))[1], y^2 * cos(x))
 
 // Higher derivatives by iterating the differentiator: d^4/dx^4 sin(x) = sin(x).

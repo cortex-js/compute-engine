@@ -41,6 +41,14 @@
   a product with a quotient that does not cancel is written with one of these
   functions: `trigReduce(tan(x)^2)` is `sec(x)^2 - 1`.
 
+- **The value of a `hold` function with a `bind` parameter is an expression in
+  the variable of the caller** (CE-3812). With `hold same(e, bind v) = e`,
+  `same(x^2, x) - x^2` is `0`; it was `-x^2 + x^2`, and `same(x^2, x) === x^2`
+  was `false`. In a function, the value takes the argument: with
+  `function f(x) { same(sin(x), x) }`, `f(0)` is 0; it was `sin(x)`. This is not
+  yet so when the body of the `hold` function calls `D`, `Integrate` or another
+  `hold` function with the `bind` parameter.
+
 - **`epsil doc` explains each protocol error code, and the error of an ambiguous
   protocol call says what to write** (CE-3734). When `integer` conforms to
   `Monoid` and `Scalable`, which both declare `mul`, the error of `mul(3, 4)`
@@ -210,6 +218,11 @@
   declined with "a real value".
 
 ### Behavior Changes
+
+- **A stored value of a `hold` function with a `bind` parameter reads the
+  variable of the caller**, as a stored value of `D` does (CE-3812). With
+  `hold same(e, bind v) = e`, after `let x = 5` and `let r = same(x^2, x)`, `r`
+  is 25; it was `x^2`.
 
 - **The predicate of `Rule` receives its arguments in the order in which the
   pattern is written** (CE-3808), as documented. In a sum or a product, they

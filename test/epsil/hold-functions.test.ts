@@ -290,6 +290,99 @@ describe('bind: bound-variable parameters of a hold function', () => {
     expect(value('mySum(k * j, j, 3)')).toBe(30);
   });
 
+  // CE-3812: the call binds the symbol in its own scope, and a value that
+  // leaves the call holds the symbol of the caller.
+  describe('the value of the call is an expression in the symbol of the caller', () => {
+    const SAME = 'hold same(e, bind v) = e; ';
+
+    function lines(source: string): string[] {
+      const { ce, run } = fresh();
+      const output: string[] = [];
+      ce.effects = {
+        console: { log: (line) => void output.push(line), readLine: () => '' },
+      };
+      expect(run(source).diagnostics).toEqual([]);
+      return output;
+    }
+
+    test('the witness of the issue', () => {
+      expect(
+        lines(`hold same(e, bind v) = e
+let r = same(x^2, x)
+print(r, r - x^2, r === x^2)
+hold dd(e, bind v) = D(e, v)
+print(dd(x^3, x) - 3x^2)`)
+      ).toEqual(['x^2 0 true', '0']);
+    });
+
+    test('several bind parameters, nested calls and held parameters', () => {
+      expect(
+        lines(`hold same(e, bind v) = e
+hold outer(e, bind u) = same(e, u)
+hold two(e, bind u, bind v) = e + u * v
+function part(hold e, bind v, n) { e + n }
+print(outer(x^2, x) - x^2)
+print(two(x + y, x, y) - x - y - x * y)
+print(part(x^2, x, 1 + 1) - x^2)`)
+      ).toEqual(['0', '0', '2']);
+    });
+
+    test('a variable with a value does not reach the call, and the value of the call reads it, as with `D`', () => {
+      const { value } = fresh();
+      expect(value(`${SAME} let z = 5; same(z^2, z)`)).toEqual([
+        'Power',
+        'z',
+        2,
+      ]);
+      expect(value('let r = same(z^2, z); r')).toBe(25);
+      expect(value('let d = D(z^2, z); d')).toBe(10);
+    });
+
+    test('a parameter, a local or an index of the caller gets its value', () => {
+      const { value } = fresh();
+      expect(value(`${SAME} function f(x) { same(x^2, x) }; f(3)`)).toBe(9);
+      expect(
+        value('function g(t) { let x = 7; same(x^2, x) + t }; g(3)')
+      ).toBe(52);
+      expect(value('sum(same(k^2, k), (k, 1, 3))')).toBe(14);
+    });
+
+    test('the value of a parameter is evaluated, also for an argument with the same name', () => {
+      expect(
+        lines(`hold same(e, bind v) = e
+function p(x) { same(x^2, x) }
+function s(x) { same(sin(x), x) }
+function local(x) { let y = same(x^2, x); y }
+print(p(1.5), s(0), s(0) === 0, local(1.5))
+print(p(x + 1), local(x + 1))`)
+      ).toEqual(['2.25 0 true 2.25', '(x + 1)^2 (x + 1)^2']);
+    });
+
+    test('a list, a dictionary, a function and a lazy collection that reads a local', () => {
+      expect(
+        lines(`hold l(e, bind v) = [e, v]
+print(l(x^2, x) - [x^2, x])
+hold d(e, bind v) = {a: e}
+print(d(x^2, x).a - x^2)
+hold f(e, bind v) = t => e + t
+print((f(x^2, x))(1) - x^2)
+hold c(e, bind v, n) = do { let k = n + 1; [e * t * k for t in 1..3] }
+let r = c(x^2, x, 2)
+print(r, r[2] - 6x^2)`)
+      ).toEqual(['[0,0]', '0', '1', '[3x^2,6x^2,9x^2] 0']);
+    });
+
+    test('the asynchronous and the numeric routes', async () => {
+      const { ce, run } = fresh();
+      run(SAME);
+      const square = ce.parse('x^2');
+      const call = ce.box(['same', ['Power', 'x', 2], 'x']);
+      expect(call.evaluate().isSame(square)).toBe(true);
+      expect((await call.evaluateAsync()).isSame(square)).toBe(true);
+      expect(call.N().isSame(square)).toBe(true);
+    });
+  });
+
   test('a bind parameter after the third position binds its symbol', () => {
     const { value } = fresh();
     expect(

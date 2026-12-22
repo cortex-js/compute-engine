@@ -577,6 +577,15 @@ the other parameters are evaluated
 (`function mySum(hold body, bind i, n) { … }` evaluates `n` before the body
 runs).
 
+A value that still holds the symbol is an expression in the caller's symbol, as
+the value of `D` is:
+
+```epsil
+hold plusOne(e, bind v) = e + 1
+plusOne(x^2, x) - x^2
+// ➔ 1
+```
+
 The substitution is by **name**, and deliberately reaches inside the body's
 own binders (that is what ties `sum`'s index to the caller's variable), so it
 also reaches any *other* use of that name in the body: do not reuse a `bind`
