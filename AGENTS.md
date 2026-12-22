@@ -159,10 +159,10 @@ nightly run, tell the user; do not take over that investigation unless asked.
 - Do small follow-up work without asking, and report it: a review that the
   process still requires, a `CLOSED.md` line (`issues.mjs close`) or a
   known-limitations line for a limitation the user decided, and
-  removal of the worktrees, references and temporary files you created. Commits,
-  git commands that are not on the allowed list, and actions outside the repo
-  still need the user's approval, except the documentation edits in the next
-  rule.
+  removal of the worktrees, references and temporary files you created. Actions
+  outside the repo still need the user's approval, except the documentation
+  edits in the next rule. Which git commands need approval, commits included,
+  is only in `~/.claude/CLAUDE.md`, "Git safety": it applies to every repo.
 - When a change adds or changes public behavior (an exported API, a type string,
   a MathJSON operator, LaTeX or Epsil syntax), check the user-facing guides and
   references in `~/dev/cortexjs.io/docs/compute-engine/` and update the pages
