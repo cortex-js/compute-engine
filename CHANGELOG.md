@@ -9,6 +9,22 @@
   printed 1. The same holds in MathJSON for a call boxed before `F` is assigned.
   A call boxed before the formulas of its names changed does not compile.
 
+- **`nIntegrate`, `nLimit` and `nd` of a function parameter read the formula that
+  the call gives it** (CE-4042). With `function g(p) { nIntegrate(D(p, t), 0, 1) }`,
+  `g(t^3)` is 1; it printed 0. With `nIntegrate(p, 0, 1)` in the function, it is
+  0.25; it printed `NaN`. This also changes a function whose parameter is the
+  variable: with `function g(x) { nIntegrate(x^2, 0, 1) }`, `g(2a)` is now the
+  integral of `4a^2`, 4/3, as after `let x = 2a`. `g(2)` is still 1/3.
+
+- **`nIntegrate`, `nLimit` and `nd` do not take a parameter of the function
+  around them as their variable when the expression has another name.** With
+  `function g(a) { nIntegrate(a*x, 0, 1) }`, the variable is `x` and `g(3)` is
+  1.5; the variable was `a`, the first name in sorted order, and `g(3)` was
+  `NaN`. `integrate` and `limit` already gave this value. A parameter that is
+  also written in the point or in a bound is chosen as before:
+  `function slope(x) { nd(x^2*y, x) }` is the derivative in `x`. To choose the
+  variable, write it: `nIntegrate(x => a*x, 0, 1)`.
+
 - **A symbol used in arithmetic is still accepted at a parameter declared
   `symbol` or `list<symbol>`** (CE-3985). With `function one(x: symbol) { x }`,
   `one(r)` after `r^2` gives `r`; before, the static check reported "expected

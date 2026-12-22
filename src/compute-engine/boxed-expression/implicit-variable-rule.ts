@@ -160,6 +160,37 @@ export function implicitVariableCandidates(
 }
 
 /**
+ * The candidates `names` of `NIntegrate`, `NLimit` or `ND`, with the
+ * parameters of the functions around the call after the others. In
+ * `g(a) := NIntegrate(a·x, 0, 1)`, the caller gives `a` its value, so the
+ * variable is `x`. In `g(x) := NIntegrate(x^2, 0, 1)`, there is no other name
+ * and the variable is `x`.
+ *
+ * A parameter of `inBounds`, the names written in the point or the bounds of
+ * the call, keeps its place in the sorted order: in `slope(x) := ND(x^2·y, x)`,
+ * the derivative is in `x`, at `x`.
+ *
+ * Limitation: a node that is not canonical does not know the functions around
+ * it, so its free names are read with the sorted order (`implicitLimitVariable()`,
+ * `binding-sites.ts`).
+ */
+export function parametersLast(
+  engine: ComputeEngine,
+  names: string[],
+  inBounds: ReadonlySet<string>
+): string[] {
+  const isLast = (name: string): boolean => {
+    if (inBounds.has(name)) return false;
+    // While the body of the function is canonicalized, its parameter can
+    // have no definition yet.
+    if (engine._isFunctionLiteralParameter(name)) return true;
+    const def = engine.lookupDefinition(name);
+    return isValueDef(def) && isFunctionLiteralParameter(def.value);
+  };
+  return [...names.filter((name) => !isLast(name)), ...names.filter(isLast)];
+}
+
+/**
  * The candidates of `implicitVariableCandidates()` for `exprs` when no
  * symbol is read as its formula: a symbol that holds a formula is a
  * candidate itself. For a caller that knows that the names of `exprs` do
@@ -551,7 +582,8 @@ function limitParts(l: Expression): { index?: string; definite: boolean } {
  *
  * A parameter of a function literal is not read through the argument of a
  * running call: in `f(t) := \int_0^1 t`, the integral is `∫₀¹ t dt` at
- * definition, and a call `f(sin(x))` does not change its variable.
+ * definition, and a call `f(sin(x))` does not change its variable. The
+ * numerical operators read it with `parameterFormula()`.
  */
 export function loneSymbolFormula(
   engine: ComputeEngine,
@@ -560,12 +592,58 @@ export function loneSymbolFormula(
   return formulaAndCandidates(engine, name, newFormulaRead())?.formula;
 }
 
+/**
+ * The formula that the running call gives to the parameter `name` of a
+ * function, or `undefined`: `t^3` for `p` in the call `g(t^3)` of
+ * `g(p) := NIntegrate(D(p, t), 0, 1)`. A number, a function and a value with
+ * no candidate for a variable are not formulas.
+ */
+export function parameterFormula(
+  engine: ComputeEngine,
+  name: string
+): Expression | undefined {
+  const def = engine.lookupDefinition(name);
+  if (!isValueDef(def) || !isFunctionLiteralParameter(def.value))
+    return undefined;
+  const value = def.value.value;
+  if (
+    value === undefined ||
+    value.operator === 'Function' ||
+    value.type.matches('function') ||
+    // A name of the caller can have another definition in the function: the
+    // `x` of `x^2` in `g(x^2, [1, 2])` of `g(p, x)` is not the list.
+    (value.unknowns.length === 0 &&
+      implicitVariableCandidates(value).length === 0)
+  )
+    return undefined;
+  return value;
+}
+
+/**
+ * The free names of `formulas`, which come from the caller, that have a value
+ * in the running call: the parameter or the local of the function that has
+ * the same name is another variable. A free name of an argument has no value
+ * in the caller.
+ */
+export function capturedNames(
+  engine: ComputeEngine,
+  formulas: Iterable<Expression>
+): Set<string> {
+  const names = new Set<string>();
+  for (const formula of formulas)
+    for (const name of formula.unknowns) {
+      const def = engine.lookupDefinition(name);
+      if (isValueDef(def) && def.value.value !== undefined) names.add(name);
+    }
+  return names;
+}
+
 /** The function literals whose variable was chosen by the rule of the
  * implicit form, with the operand as written and the formulas that its names
  * held then (`heldFormulas()`). */
 const IMPLICIT_LITERALS = new WeakMap<
   Expression,
-  { written: Expression; formulas: string }
+  { written: Expression; formulas: string; inBounds: ReadonlySet<string> }
 >();
 
 /** The names of `written` that hold a formula now, each with the candidates of
@@ -584,6 +662,7 @@ function heldFormulas(written: Expression): string {
 /**
  * Record that the canonical form of the operand `written` of a numerical
  * operator is `literal`, whose variable is not written in `written`.
+ * `inBounds` are the names in the other operands (`parametersLast()`).
  *
  * Limitation: a rebuilt literal has no record. With
  * `e = NIntegrate(a·D(F, t), 0, 1)`, `e.subs({a: 2})` keeps the variable that
@@ -591,9 +670,11 @@ function heldFormulas(written: Expression): string {
  */
 export function noteImplicitLiteral(
   literal: Expression,
-  written: Expression
+  written: Expression,
+  inBounds: ReadonlySet<string>
 ): void {
-  IMPLICIT_LITERALS.set(literal, { written, formulas: heldFormulas(written) });
+  const formulas = heldFormulas(written);
+  IMPLICIT_LITERALS.set(literal, { written, formulas, inBounds });
 }
 
 /**
@@ -607,6 +688,11 @@ export function noteImplicitLiteral(
  * the operand again, as a call that is boxed after the `let`, and the variable
  * is `t`. A literal with a written parameter is never read again.
  *
+ * The operand is also read again when the running call gives a formula to a
+ * parameter in it: the caller puts it in place (`parameterValues()`). In the
+ * call `g(t^3)` of `g(p) := NIntegrate(D(p, t), 0, 1)`, the operand is
+ * `D(t^3, t)`.
+ *
  * The variable stays while the value of a name is hidden: a symbolic operator
  * around the call (`Limit`, `Integrate`, `D`, `Series`) hides the values of
  * the names while it evaluates its body, and a name whose formula is hidden
@@ -614,10 +700,10 @@ export function noteImplicitLiteral(
  */
 export function staleImplicitOperand(
   literal: Expression
-): Expression | undefined {
+): { written: Expression; inBounds: ReadonlySet<string> } | undefined {
   const known = IMPLICIT_LITERALS.get(literal);
   if (known === undefined) return undefined;
-  const { written, formulas } = known;
+  const { written, formulas, inBounds } = known;
   const hidden = written.symbols.some((name) => {
     const def = written.engine.lookupDefinition(name);
     return (
@@ -626,7 +712,41 @@ export function staleImplicitOperand(
       def.value.storedValue !== undefined
     );
   });
-  return hidden || heldFormulas(written) === formulas ? undefined : written;
+  if (hidden) return undefined;
+  return parameterValues(written) === undefined &&
+    heldFormulas(written) === formulas
+    ? undefined
+    : { written, inBounds };
+}
+
+/**
+ * The values to put in place of the names of `written`, the operand of a
+ * numerical operator, when the running call gives a formula to a parameter in
+ * it (`parameterFormula()`); otherwise `undefined`.
+ *
+ * A name of the function that a formula also has (`capturedNames()`) is
+ * replaced by its value. In the call `g(x^2, 3)` of
+ * `g(p, x) := NIntegrate(p·x, 0, 1)`, the values are `x^2` for `p` and 3 for
+ * `x`: put in together, they give the operand `3x^2`, where `x` is only the
+ * name of the caller.
+ */
+export function parameterValues(
+  written: Expression
+): ReadonlyMap<string, Expression> | undefined {
+  const ce = written.engine;
+  const values = new Map<string, Expression>();
+  // The free names: the index `p` of a sum in `written` is not the parameter.
+  for (const name of new Set([...written.unknowns, ...written.references])) {
+    const formula = parameterFormula(ce, name);
+    if (formula) values.set(name, formula);
+  }
+  if (values.size === 0) return undefined;
+  for (const name of capturedNames(ce, [...values.values()])) {
+    const def = ce.lookupDefinition(name);
+    if (!values.has(name) && isValueDef(def) && def.value.value !== undefined)
+      values.set(name, def.value.value);
+  }
+  return values;
 }
 
 /**

@@ -784,7 +784,15 @@ integral (`implicitIntegralVariables()` in `binding-sites.ts`). So in
 `y`.
 
 - `Limit`, `NLimit`, `NIntegrate` and `ND` take the first candidate in sorted
-  order (code-unit order: `y` for `y·z`, `a` for `a·x`).
+  order (code-unit order: `y` for `y·z`, `a` for `a·x`). For `NLimit`,
+  `NIntegrate` and `ND`, the parameters of the functions around the call come
+  after the other candidates (`parametersLast()`): the variable is `x` in
+  `g(a) := NIntegrate(a·x, 0, 1)`, so `g(3)` is 1.5, and also in
+  `g(x) := NIntegrate(x^2, 0, 1)`, which has no other name. A parameter written
+  in the point or in a bound keeps the sorted order: with `y := 5`,
+  `slope(x) := ND(x^2·y, x)` is the derivative in `x`, and `slope(3)` is 30.
+  The rule holds for a parameter only: a local (`let a = 3`) and an index
+  (`Sum`, a comprehension) keep the sorted order.
   `NLimit`, `NIntegrate` and `ND` make the choice again at evaluation when a
   name of the operand got, lost or changed a formula after the call was boxed
   (`staleImplicitOperand()`), so the call has the value of the same call boxed
@@ -792,8 +800,11 @@ integral (`implicitIntegralVariables()` in `binding-sites.ts`). So in
   `nIntegrate(D(F, t), 0, 1)` before `let F = t^3` runs. The variable stays
   while a symbolic operator around the call hides the value of a name. The
   canonical form does not change, and the compilation of such a call declines.
-  A parameter of a function literal is not read as a formula, so it stays the
-  variable (CE-4042).
+  A parameter to which the running call gives a formula is read as that formula
+  (`parameterFormula()`): with `g(p) := NIntegrate(D(p, t), 0, 1)`, the call
+  `g(t^3)` is 1. A name of the caller that is also a parameter or a local of the
+  function with a value is another variable (`capturedNames()`): with
+  `g(p, x) := NIntegrate(p·x, 0, 1)`, `g(x^2, 3)` and `g(t^2, 3)` are both 1.
 - `Integrate` gives each limit that names no variable the next candidate in
   sorted order, when no limit names a variable. A candidate that no limit takes
   stays a free symbol.

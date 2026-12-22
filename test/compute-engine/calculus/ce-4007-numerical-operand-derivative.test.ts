@@ -183,6 +183,150 @@ print(integrate(x*nIntegrate(D(F, t), 0, 1), (x, 0, 1)))`)
     expect(expr.evaluate().re).toBeCloseTo(10 / 3, 10);
   });
 
+  test.each([
+    ['nIntegrate(D(p, t), 0, 1)', 'g(t^3)', 1],
+    ['nIntegrate(p, 0, 1)', 'g(t^3)', 0.25],
+    ['nIntegrate(2p, 0, 1)', 'g(t^3)', 0.5],
+    ['nLimit(p, 1)', 'g(t^3)', 1],
+    ['nd(p, 1)', 'g(t^3)', 3],
+    ['nd(D(p, t), 1)', 'g(t^3)', 6],
+    ['limit(x*nIntegrate(D(p, t), 0, 1), x, 2)', 'g(t^3)', 2],
+    ['integrate(x*nIntegrate(2p, 0, 1), (x, 0, 1))', 'g(t^3)', 0.25],
+    // An inner integral binds its variable in the formula.
+    ['nIntegrate(integrate(p, (t, 0, 2)), 0, 1)', 'g(t^3)', 4],
+    ['nIntegrate(sum(p*k, (k, 1, 2)), 0, 1)', 'g(k^2)', 1],
+    // A local is not the name of the caller.
+    ['let t = 5; nIntegrate(p*t, 0, 1)', 'g(t^2)', 5 / 3],
+    // A number is not a formula, and a written parameter is the variable.
+    ['nIntegrate(p, 0, 1)', 'g(5)', 5],
+    ['nIntegrate(p^2, 0, 1)', 'g(5)', 1 / 3],
+    ['nIntegrate((p) => p^2, 0, 1)', 'g(t^3)', 1 / 3],
+  ])('CE-4042: %s of a parameter, in %s', (body, call, expected) => {
+    const lines = printed(`function g(p) { ${body} }\nprint(${call})`);
+    expect(Number(lines[0])).toBeCloseTo(expected, 7);
+  });
+
+  test.each([
+    ['nIntegrate(p*x, 0, 1)', 1],
+    ['nIntegrate(p + x, 0, 1)', 10 / 3],
+    ['nLimit(p + x, 1)', 4],
+    ['nd(p*x, 1)', 6],
+  ])(
+    'CE-4042: %s does not depend on the name in the argument',
+    (body, value) => {
+      const lines = printed(`function g(p, x) { ${body} }
+print(g(t^2, 3))
+print(g(x^2, 3))`);
+      for (const line of lines) expect(Number(line)).toBeCloseTo(value, 7);
+      expect(lines).toHaveLength(2);
+    }
+  );
+
+  test.each([
+    'nIntegrate(p*x, 0, 1)',
+    'nIntegrate(p, 0, x)',
+    'nLimit(p + x, 1)',
+    'nd(p*x, 1)',
+  ])('CE-4042: %s does not read a name of the caller', (body) => {
+    // `a` is the variable, and the other name has no value.
+    const [t, x] = printed(`function g(p, x) { ${body} }
+print(g(a*t^2, 3))
+print(g(a*x^2, 3))`);
+    expect(t).toMatch(/^(NaN|ND\()/);
+    expect(x).toBe(t);
+  });
+
+  test('CE-4042: a renamed name of the caller keeps its place in the order', () => {
+    // `x` comes before `x0`, and so does its new name.
+    const lines =
+      printed(`function g(p, x) { let x0 = 2; nIntegrate(p*x0, 0, 1) }
+print(g(t^2, 3))
+print(g(x^2, 3))`);
+    expect(lines).toHaveLength(2);
+    for (const line of lines) expect(Number(line)).toBeCloseTo(2 / 3, 7);
+  });
+
+  test('CE-4042: a name of the caller is not the list of the function', () => {
+    const [line] = printed(`function g(p, x) { nIntegrate(p, 0, 1) }
+print(g(x^2, [1, 2]))`);
+    expect(Number(line)).toBeCloseTo(1 / 3, 7);
+  });
+
+  test('nd of a written point or list of formulas has a value', () => {
+    const lines = printed(`let F = t^2
+print(nd((F, 2F), 1))
+print(nd([F, 2F], 1))`);
+    expect(lines[0]).toMatch(/^\(2.*, 4/);
+    expect(lines[1]).toMatch(/^\[2.*,4/);
+  });
+
+  test.each([
+    ['nIntegrate(a*x, 0, 1)', 1.5],
+    ['nLimit(a*x, 2)', 6],
+    ['nd(a*x^2, 1)', 6],
+    // The parameter is the variable when there is no other name.
+    ['nIntegrate(a^2, 0, 1)', 1 / 3],
+  ])('a parameter is the variable of %s only as the last choice', (body, v) => {
+    const [named, literal] = printed(`function g(a) { ${body} }
+let h = (a) => ${body}
+print(g(3))
+print(h(3))`);
+    expect(Number(named)).toBeCloseTo(v, 7);
+    expect(Number(literal)).toBeCloseTo(v, 7);
+  });
+
+  test.each([
+    ['nd(x^2*y, x)', 30],
+    ['nIntegrate(x^2*y, 0, x)', 45],
+    ['nLimit(y*x^2, x)', 45],
+  ])('a parameter in the point or a bound is the variable of %s', (body, v) => {
+    const [line] = printed(`let y = 5
+function g(x) { ${body} }
+print(g(3))`);
+    expect(Number(line)).toBeCloseTo(v, 7);
+  });
+
+  test('CE-4042: the index of a sum is not the parameter of that name', () => {
+    const [line] = printed(`function g(p, x) {
+  nIntegrate(sum(p, (p, 1, 2))*x, 0, 1)
+}
+print(g(x^2, 3))`);
+    expect(Number(line)).toBeCloseTo(1.5, 7);
+  });
+
+  test('the parameter of a callback is not the variable', () => {
+    expect(printed('print(map(a => nIntegrate(a*x, 0, 1), [1, 2]))')).toEqual([
+      '[0.5,1]',
+    ]);
+  });
+
+  test('compiled code uses the same variable', () => {
+    const ce = new ComputeEngine();
+    const f = ce.expr([
+      'Function',
+      ['NIntegrate', ['Multiply', 'a', 'x'], 0, 1],
+      'a',
+    ]);
+    const compiled = compile(f, { to: 'javascript' });
+    expect(compiled?.success).toBe(true);
+    expect((compiled!.run as (a: number) => number)(3)).toBeCloseTo(1.5, 7);
+  });
+
+  test('CE-4042: nd of a point or a list stays unevaluated', () => {
+    expect(
+      printed(`function g(p) { nd(2p, 1) }\nprint(g((t, t^2)))`)[0]
+    ).toMatch(/^ND\(/);
+  });
+
+  test('CE-4042: each call reads its own argument', () => {
+    expect(
+      printed(`function g(p) { nIntegrate(D(p, t), 0, 1) }
+function h(q) { g(2q) }
+print([g(t^2), g(3), g(5t^3), g(s^3)])
+print(h(t^3))`)
+    ).toEqual(['[1,0,5,0]', '2']);
+  });
+
   test('the choice follows a reassignment', () => {
     const ce = new ComputeEngine();
     const expr = ce.box(['NIntegrate', ['D', 'F', 't'], 0, 1]);

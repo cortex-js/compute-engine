@@ -408,6 +408,10 @@ Numerical approximation of the limit of a function.
 
 NLimit(f, a) finds its variable with the same rule as Limit(f, a): the first of the symbols written in the expression f, in sorted order, also when it has an assigned value. A bare symbol f names a function, or, when it holds a formula (G := sin(x)), is read as that formula, whose variable is chosen with the same rule.
 
+A parameter of the function around the call is the variable only when f has no other name, or when the point a is written with the parameter.
+
+Write the variable (x =&gt; a*x) to choose it.
+
 ```epsil
 nLimit((1 + 1/x)^x, Infinity)
 // ➔ 2.718281828459045
