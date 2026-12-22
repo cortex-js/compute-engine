@@ -11,6 +11,7 @@
  * `subs()` treat as bound are the same, for a canonical and for a
  * non-canonical `Integrate`.
  */
+import { valueIsHidden } from './hidden-values.js';
 import type {
   IComputeEngine as ComputeEngine,
   Expression,
@@ -140,7 +141,9 @@ export function isImplicitVariableCandidate(
  *
  * Limitation: a formula is known only when the symbol holds it. An
  * expression that is boxed before `G := sin(x)` has the candidate `G` for
- * `2G`, and a canonical form made then keeps `G` as its variable.
+ * `2G`, and a canonical form made then keeps `G` as its variable. The
+ * evaluation of `NIntegrate`, `ND` and `NLimit` chooses it again
+ * (`staleImplicitOperand()`).
  *
  * Limitation: the type of a symbol with no declaration is known only when
  * it gets a value. So the two orders can still give different variables for
@@ -555,6 +558,75 @@ export function loneSymbolFormula(
   name: string
 ): Expression | undefined {
   return formulaAndCandidates(engine, name, newFormulaRead())?.formula;
+}
+
+/** The function literals whose variable was chosen by the rule of the
+ * implicit form, with the operand as written and the formulas that its names
+ * held then (`heldFormulas()`). */
+const IMPLICIT_LITERALS = new WeakMap<
+  Expression,
+  { written: Expression; formulas: string }
+>();
+
+/** The names of `written` that hold a formula now, each with the candidates of
+ * its formula: the variable of the implicit form of `written` can change only
+ * when this text changes. */
+function heldFormulas(written: Expression): string {
+  const read = newFormulaRead();
+  return written.symbols
+    .flatMap((name) => {
+      const held = formulaAndCandidates(written.engine, name, read);
+      return held ? [`${name}:${[...held.candidates].sort().join(',')}`] : [];
+    })
+    .join(';');
+}
+
+/**
+ * Record that the canonical form of the operand `written` of a numerical
+ * operator is `literal`, whose variable is not written in `written`.
+ *
+ * Limitation: a rebuilt literal has no record. With
+ * `e = NIntegrate(a·D(F, t), 0, 1)`, `e.subs({a: 2})` keeps the variable that
+ * was chosen for `e`, also when `F` gets a formula afterwards.
+ */
+export function noteImplicitLiteral(
+  literal: Expression,
+  written: Expression
+): void {
+  IMPLICIT_LITERALS.set(literal, { written, formulas: heldFormulas(written) });
+}
+
+/**
+ * The operand as written of the numerical operator whose canonical operand is
+ * `literal`, when a name in it got, lost or changed its formula after the
+ * variable of `literal` was chosen; otherwise `undefined`.
+ *
+ * An Epsil program boxes `nIntegrate(D(F, t), 0, 1)` before it runs
+ * `let F = t^3`. `F` holds no formula then, so it is the variable of the
+ * literal, and the integral of `D(F, t)` over `F` is 0. The evaluation reads
+ * the operand again, as a call that is boxed after the `let`, and the variable
+ * is `t`. A literal with a written parameter is never read again.
+ *
+ * The variable stays while the value of a name is hidden: a symbolic operator
+ * around the call (`Limit`, `Integrate`, `D`, `Series`) hides the values of
+ * the names while it evaluates its body, and a name whose formula is hidden
+ * would be read as a plain symbol, and taken as the variable.
+ */
+export function staleImplicitOperand(
+  literal: Expression
+): Expression | undefined {
+  const known = IMPLICIT_LITERALS.get(literal);
+  if (known === undefined) return undefined;
+  const { written, formulas } = known;
+  const hidden = written.symbols.some((name) => {
+    const def = written.engine.lookupDefinition(name);
+    return (
+      isValueDef(def) &&
+      valueIsHidden(def.value) &&
+      def.value.storedValue !== undefined
+    );
+  });
+  return hidden || heldFormulas(written) === formulas ? undefined : written;
 }
 
 /**

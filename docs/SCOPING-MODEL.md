@@ -785,6 +785,15 @@ integral (`implicitIntegralVariables()` in `binding-sites.ts`). So in
 
 - `Limit`, `NLimit`, `NIntegrate` and `ND` take the first candidate in sorted
   order (code-unit order: `y` for `y·z`, `a` for `a·x`).
+  `NLimit`, `NIntegrate` and `ND` make the choice again at evaluation when a
+  name of the operand got, lost or changed a formula after the call was boxed
+  (`staleImplicitOperand()`), so the call has the value of the same call boxed
+  at that point. An Epsil program needs this: it boxes
+  `nIntegrate(D(F, t), 0, 1)` before `let F = t^3` runs. The variable stays
+  while a symbolic operator around the call hides the value of a name. The
+  canonical form does not change, and the compilation of such a call declines.
+  A parameter of a function literal is not read as a formula, so it stays the
+  variable (CE-4042).
 - `Integrate` gives each limit that names no variable the next candidate in
   sorted order, when no limit names a variable. A candidate that no limit takes
   stays a free symbol.

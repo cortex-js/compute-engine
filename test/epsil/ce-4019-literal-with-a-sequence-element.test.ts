@@ -119,7 +119,7 @@ print(map(w => first(w), [from(1), [ops(u)]]))`)
     );
   });
 
-  test('the elements of a call whose type says nothing are read on demand', () => {
+  test('a literal with a call whose type says nothing is evaluated once', () => {
     const ce = new ComputeEngine();
     let calls = 0;
     ce.declare('ext', {
@@ -132,7 +132,44 @@ print(map(w => first(w), [from(1), [ops(u)]]))`)
     const list = ['List', ...[1, 2, 3, 4, 5].map((i) => ['ext', i])];
     const map = ['Map', ['Function', ['Add', 'w', 1], 'w'], list];
     expect(ce.box(['First', map] as any).evaluate().json).toBe(2);
-    expect(calls).toBe(1);
+    expect(calls).toBe(5);
+  });
+
+  test('two calls whose type says nothing are the bounds of an index', () => {
+    const lines = printed(`let fs = [(t) => t + 0]
+print(sum(k, k in [fs[1](1), fs[1](5)]))
+print(sum(k, k in [1, 5]))
+let v = f(1, 5)
+let gs = [ops]
+print(sum(k, k in [gs[1](v)]))`);
+    expect(lines).toEqual(['15', '15', '6']);
+  });
+
+  test('a function read from a list or a record (CE-4023)', () => {
+    const run = (call: string) => {
+      const lines: string[] = [];
+      const ce = new ComputeEngine();
+      ce.effects = {
+        console: {
+          log: (line) => void lines.push(line),
+          readLine: () => undefined,
+        },
+      };
+      const { diagnostics } = executeEpsil(
+        ce,
+        `let u = x^2 + sin(y) + 3
+function ops(e) { tail(e) }
+let fs = [ops]
+let r = {f: ops}
+print(map(w => w * 2, [${call}]))
+print(count(filter([${call}], w => true)))`
+      );
+      return { lines, errors: diagnostics.length };
+    };
+    const expected = run('ops(u)');
+    expect(expected).toEqual({ lines: ['[2x^2,2sin(y),6]', '3'], errors: 0 });
+    expect(run('fs[1](u)')).toEqual(expected);
+    expect(run('r.f(u)')).toEqual(expected);
   });
 
   test('the MathJSON route, synchronous and asynchronous', async () => {

@@ -19061,10 +19061,21 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       at: (expr, index) => {
         if (typeof index !== 'number' || index < 1) return undefined;
         if (!isFunction(expr)) return undefined;
-        let i = 0;
-        for (const item of expr.each()) {
-          i += 1;
-          if (i === index) return item;
+        // A walk that stops at the iteration limit gives no element: the
+        // read stays unevaluated, as the read of a `Filter` does.
+        try {
+          let i = 0;
+          for (const item of expr.each()) {
+            i += 1;
+            if (i === index) return item;
+          }
+        } catch (e) {
+          if (
+            e instanceof CancellationError &&
+            e.cause === 'iteration-limit-exceeded'
+          )
+            return undefined;
+          throw e;
         }
         return undefined;
       },
@@ -31526,8 +31537,16 @@ function dropWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
     route === undefined
       ? walkedSource(expr.op1).each()
       : walkedSourceSteps(expr.op1, route);
+  // The walk of a source that is not known to be finite can drop every
+  // element: the dropped run is limited, as the run of rejections of
+  // `Filter` is. The elements after it are not counted.
+  const limit =
+    expr.isFiniteCollection === true
+      ? Number.POSITIVE_INFINITY
+      : expr.engine._walkIterationLimit(expr);
   return (function* () {
     let dropping = true;
+    let dropped = 0;
     try {
       for (;;) {
         const next =
@@ -31538,7 +31557,14 @@ function dropWhileCells(expr: Expression, route: CallbackRoute): ElementSteps {
         const value = selectedElementValue(next.value);
         if (dropping) {
           const pred = yield* applyCallback(f, [value], route);
-          if (sym(pred) === 'True') continue;
+          if (sym(pred) === 'True') {
+            if (++dropped > limit)
+              throw new CancellationError({
+                cause: 'iteration-limit-exceeded',
+                message: `Iteration limit of ${limit} exceeded while evaluating DropWhile()`,
+              });
+            continue;
+          }
           dropping = false;
           // Mirror of `TakeWhile`: an element-valued predicate failure (see
           // `predicateErrorValue`) leaves it UNDECIDED whether this element

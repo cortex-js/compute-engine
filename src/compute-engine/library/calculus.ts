@@ -116,6 +116,8 @@ import {
   implicitVariableCandidatesAsWritten,
   isFunctionSymbolName,
   loneSymbolFormula,
+  noteImplicitLiteral,
+  staleImplicitOperand,
 } from '../boxed-expression/implicit-variable-rule.js';
 import {
   conditionalValue,
@@ -8206,7 +8208,8 @@ function canonicalImplicitLimitFunction(
  * `Evaluate(F)` is not the variable, and with `F := exp(-t)` the integrand
  * of `NIntegrate(Evaluate(F), 0, 1)` is `exp(-t)`, in `t`. Any other operand
  * is read as the implicit form of `Limit`
- * (`canonicalImplicitLimitFunction()`).
+ * (`canonicalImplicitLimitFunction()`), and the evaluation reads it again
+ * when a name in it gets a formula later (`staleImplicitOperand()`).
  */
 function canonicalNumericalOperand(
   ce: ComputeEngine,
@@ -8214,7 +8217,10 @@ function canonicalNumericalOperand(
 ): Expression | undefined {
   if (f !== undefined && !isFunction(f, 'Function') && hasQuotationRequests(f))
     return f.canonical;
-  return canonicalImplicitLimitFunction(ce, f);
+  const fn = canonicalImplicitLimitFunction(ce, f);
+  if (isFunction(f) && f.operator !== 'Function' && isFunction(fn, 'Function'))
+    noteImplicitLiteral(fn, f);
+  return fn;
 }
 
 /**
@@ -8278,7 +8284,14 @@ function numericalEvaluation(
     if (operand === undefined) return evaluate(ops, options);
     const { engine } = options;
     const input = preparedNumericalOperand(engine, operand, options);
-    if (input === operand) return evaluate(ops, options);
+    if (input === operand) {
+      // With no value, the call stays unevaluated on `operand`: the names can
+      // get other formulas later.
+      const written = staleImplicitOperand(operand);
+      const current =
+        written && canonicalImplicitLimitFunction(engine, written);
+      return evaluate(current ? [current, ...rest] : ops, options);
+    }
     if (isFunction(input, 'Error')) return input;
     return (
       evaluate([input, ...rest], options) ??

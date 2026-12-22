@@ -2,6 +2,13 @@
 
 ### Resolved Issues
 
+- **In an Epsil program, `nIntegrate`, `nLimit` and `nd` of an expression that
+  names a formula give its value** (CE-4007). After `let F = t^3`,
+  `nIntegrate(D(F, t), 0, 1)` is 1, `nLimit(D(F, t), 1)` is 3 and
+  `nd(D(F, t), 1)` is 6; each printed 0. `nIntegrate(2F, 0, 1)` is 0.5; it
+  printed 1. The same holds in MathJSON for a call boxed before `F` is assigned.
+  A call boxed before the formulas of its names changed does not compile.
+
 - **A symbol used in arithmetic is still accepted at a parameter declared
   `symbol` or `list<symbol>`** (CE-3985). With `function one(x: symbol) { x }`,
   `one(r)` after `r^2` gives `r`; before, the static check reported "expected
@@ -54,6 +61,26 @@
   `[6sin(y)x^2]`. The same holds for the other operations that read a list
   without evaluating it, for a set, and for `Sum` and `ForAll` with an index
   over the list.
+
+- **The same holds when the type of the call is not known** (CE-4023), as for a
+  function read from a list or a record: with `fs = [ops]`,
+  `map(w => w * 2, [fs[1](u)])` gives `[2x^2, 2sin(y), 6]`. A list literal with
+  such a call is evaluated whole before it is read, so a read of its first
+  element runs all its calls.
+
+- **A polynomial operator reads a computed name as a variable** (CE-3978).
+  `[polynomialDegree(symbol("x{i}")^3, x1) for i in 1..2]` gives `[3, 0]`; it
+  gave `[0, 0]`. The same holds for `coefficientList`, `polynomialRoots`,
+  `polynomialGCD`, `discriminant`, `resultant`, `cancel` and
+  `partialFraction`. A name that cannot be computed is an error, and a name that
+  reads the index of a sum leaves the call unevaluated.
+
+- **`DropWhile` stops at the iteration limit when it drops every element of an
+  endless range** (CE-3994). `First(DropWhile(Range(1, +oo), x => x > 0))` did
+  not end; it now stays unevaluated, as the same read of a `Filter` does. An
+  endless range whose first kept element comes after more than
+  `ce.iterationLimit` dropped elements stays unevaluated too. A finite
+  collection is read to its end.
 
 - **A list literal that spreads `tail(u)` has one element for each operand**
   (CE-4021). `[...tail(u)]` had the length 1; it is now `[x^2, sin(y), 3]`.
