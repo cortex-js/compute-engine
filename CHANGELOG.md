@@ -2,6 +2,30 @@
 
 ### Resolved Issues
 
+- **A list compared with `==` or `!=` can be the condition of an `if` when the
+  other operand is a parameter with no type** (CE-3912). A name that a `match`
+  pattern binds is such a parameter. With `c` a list of integers, the case
+  `good(data) => if data == c { ok = false }` was the error "expected
+  `boolean`, got `list<boolean>`", and now compares the two lists. The same
+  holds for `function f(v) { if v == [1, 2] { "yes" } else { "no" } }`, whose
+  strings were refused, for `while`, and for `Which`. When the parameter
+  receives a number, the comparison is a list: a branch with an assignment or a
+  string is then an error at evaluation, and branches that are numbers are
+  selected at each position. Still refused: a comparison that a local holds
+  before the `if` (`let t = v == c`), one that is the result of a `filter`
+  function, and such an `if` of strings where a `string` is declared
+  (`let s: string = if v == c { "yes" } else { "no" }`) (CE-4145). Also,
+  `If(Not(And(v = [1, 2], False)), 1, 2)` in a function called with `[1, 2]`
+  gave `2` and now gives `1`, and in the condition of an `if`, an operand of
+  `&&` or `||` after a comparison of two lists that decides the result is no
+  longer evaluated.
+
+- **An element-wise `If` or `Which` with a number and a point as branches is an
+  error for every list condition** (CE-3912). With `v: any` equal to 1,
+  `if v == [1, 2] { (3, 4) } else { 0 }` gave `[(3, 4), 0]`, and now gives the
+  `incompatible-type` error, as it does when the type of the condition is a
+  list.
+
 - **`NLimit`, and `N()` of a `Limit`, give a value for more limits at infinity
   and at 0 whose terms overflow or cancel** (CE-3880). In Epsil,
   `nLimit((n!)^(1/n) / n, oo)` gave `NaN` and now gives `0.36787944117…`

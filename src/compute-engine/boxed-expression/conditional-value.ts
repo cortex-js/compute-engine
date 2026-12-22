@@ -9,6 +9,8 @@ import { COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import { collectionElementType } from '../../common/type/utils.js';
 import { isLibraryOperator } from '../library-shadowing.js';
+import { isScalarBinderVariable } from './canonical-utils.js';
+import { isFunctionLiteralParameter } from './function-literal.js';
 import { tuplePatternNames } from './tuple-pattern.js';
 import { isFunction, isSymbol } from './type-guards.js';
 
@@ -66,6 +68,61 @@ export const TWO_VALUED_OPERATORS: ReadonlySet<string> = new Set([
   'Nand',
   'Nor',
 ]);
+
+/** The members of `TWO_VALUED_OPERATORS` that compare two values. */
+const COMPARISONS: ReadonlySet<string> = new Set([
+  'Less',
+  'LessEqual',
+  'Greater',
+  'GreaterEqual',
+  'Equal',
+  'NotEqual',
+]);
+
+/** Whether `x` is a parameter of a function literal whose type is `unknown`,
+ * so that a call can give it a list. A name that the pattern of a `Match`
+ * case binds is such a parameter. The variable of a scalar binder is not
+ * one: it takes one scalar value at a time. */
+function isUnknownParameter(x: Expression): boolean {
+  return (
+    isSymbol(x) &&
+    x.type.type === 'unknown' &&
+    isFunctionLiteralParameter(x.valueDefinition) &&
+    !isScalarBinderVariable(x)
+  );
+}
+
+/**
+ * True when the static type of the condition `cond` is a list, but its value
+ * is one boolean when a parameter of type `unknown` receives a list.
+ *
+ * The type of a comparison reads such a parameter as a scalar: with
+ * `c: list<integer>`, `x == c` has the type `list<boolean>`. But `==` and `!=`
+ * compare two collections as whole values, so `x == c` is one boolean for a
+ * list `x`. A connective is one boolean when each of its operands that is
+ * typed as a list is.
+ *
+ * A static check does not refuse such a condition for being a list: the
+ * evaluation makes the same check on its value.
+ */
+export function mayCompareWholeCollections(cond: Expression): boolean {
+  if (!isFunction(cond) || !TWO_VALUED_OPERATORS.has(cond.operator))
+    return false;
+  if (!isLibraryOperator(cond, cond.operator)) return false;
+  if (COMPARISONS.has(cond.operator))
+    return (
+      (cond.operator === 'Equal' || cond.operator === 'NotEqual') &&
+      cond.ops.some(isUnknownParameter)
+    );
+  const lists = cond.ops.filter((x) => x.type.matches(COLLECTION_SHAPE_TYPE));
+  return lists.length > 0 && lists.every(mayCompareWholeCollections);
+}
+
+/** True when `cond` is a list condition (`isListCondition()`) for every value
+ * of the parameters it reads (`mayCompareWholeCollections()`). */
+export function isProvenListCondition(cond: Expression): boolean {
+  return isListCondition(cond) && !mayCompareWholeCollections(cond);
+}
 
 /** The coordinate accessors. Over a list of points they map cell by cell:
  * a point that is absent gives an absent cell, and the list stays. */

@@ -593,10 +593,6 @@ check(
 
 /// The number of single-bit errors, over all the codewords, that the decoder
 /// corrects to the right data and position.
-// workaround (CE-3912): the natural case is
-// `corrected(data, 1, [p]) => if data == take(c, k) and p == j { fixedOk += 1 }`,
-// but `data == take(c, k)` on a list bound by the variant pattern is the
-// error "Expected `boolean`, got `list<boolean>`"; a guard on the case works.
 function singleErrorsCorrected(
   codewords: list<list<integer>>,
   h: list<list<integer>>,
@@ -607,7 +603,8 @@ function singleErrorsCorrected(
     for j in 1..length(c) {
       let r = replaceAt(c, j, 1 - c[j])
       match hammingDecode(r, h, k) {
-        corrected(data, 1, [p]) if data == take(c, k) and p == j => fixedOk += 1
+        corrected(data, 1, [p]) =>
+          if data == take(c, k) and p == j { fixedOk += 1 }
         _ => nothing
       }
     }
@@ -1049,7 +1046,6 @@ check(
 )
 
 // Exact identity: every single symbol error, at every position, is corrected
-// workaround (CE-3912): a guard on the case, as in `singleErrorsCorrected`.
 function rsSingleErrors(word: list<integer>, nsym: integer) -> integer {
   let fixedOk = 0
   for p in 1..length(word) {

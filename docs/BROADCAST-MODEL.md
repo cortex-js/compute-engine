@@ -336,7 +336,13 @@ Corollary rules for the strict regime:
     expected (user decision 2026-11-25, CE-739): in the canonical form when
     the static type of the condition is a list of booleans, and at
     evaluation when only its value is a list (`If(M[1], p ≔ 5)` with
-    `M: list<any>`). The rule reads the arm as written. A write to a local
+    `M: list<any>`). The canonical form does not refuse a comparison `==` or
+    `!=` of a list with a parameter of type `unknown` (a parameter with no
+    annotation, a name that a `match` pattern binds), nor a connective of
+    such comparisons (CE-3912): its type is `list<boolean>`, but its value is
+    one boolean when the parameter receives a list. For the same reason, the
+    arms of such a condition are checked at evaluation only.
+    The rule reads the arm as written. A write to a local
     that a block of the arm declares changes nothing outside the arm, and is
     accepted. The body of a function literal in the arm acts when it is
     called. A call of a function whose body acts (`If(L < 0, bump())`), or of
