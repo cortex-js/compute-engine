@@ -1125,13 +1125,10 @@ check(
   expand(squaresClosed),
   expand(n * (2 * n^2 + 3 * n + 1) / 6),
 )
-// workaround (CE-3794): `expand((n * (n + 1) / 2)^2)` stays a power, although
-// `expand` is documented to expand positive integer powers; the square is
-// written as a product of powers, which `expand` expands.
 check(
   "sum of cubes closed form",
   expand(cubesClosed),
-  expand(n^2 * (n + 1)^2 / 4),
+  expand((n * (n + 1) / 2)^2),
 )
 check(
   "closed forms at n = 1..25",

@@ -409,6 +409,9 @@ function expandedTermBound(expr: Expression): number {
     return expr.ops.reduce((s, x) => s + expandedTermBound(x), 0);
   if (op === 'Multiply')
     return expr.ops.reduce((p, x) => p * expandedTermBound(x), 1);
+  // `expand()` expands the operand of a negation and the numerator of a
+  // quotient, also in the base of a power.
+  if (op === 'Negate' || op === 'Divide') return expandedTermBound(expr.op1);
   if (op === 'Power') {
     const base = expandedTermBound(expr.op1);
     const n = isNumber(expr.op2) ? expr.op2.re : undefined;

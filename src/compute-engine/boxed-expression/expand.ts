@@ -1,6 +1,7 @@
 import type {
   IComputeEngine as ComputeEngine,
   Expression,
+  FunctionInterface,
 } from '../global-types.js';
 
 import { isRelationalOperator } from '../latex-syntax/utils.js';
@@ -11,7 +12,11 @@ import { asSmallInteger } from './numerics.js';
 import { mul, expandProducts, negateTerm } from './arithmetic-mul-div.js';
 import { isInvalidNonCanonical } from './error-value.js';
 import { add } from './arithmetic-add.js';
-import { mayBeMatrixValued, typeMayHoldNumber } from './matrix-operand.js';
+import {
+  mayBeMatrixValued,
+  mayBeTensorProductOperand,
+  typeMayHoldNumber,
+} from './matrix-operand.js';
 import { holdsKindValue, residueFoldOrKeep } from './residue-class.js';
 import { isMergeable } from './effects-of.js';
 import { isConstantThatMayBeZero } from './maybe-zero.js';
@@ -139,6 +144,57 @@ function multinomialTermCount(m: number, exp: number): number {
   return count;
 }
 
+/**
+ * Expand the power `exp` (an integer, at least 2) of a product or a quotient:
+ * the power is distributed over the factors, `(a·b)^n -> a^n·b^n`, then the
+ * product of the powers is expanded. The power is distributed for an integer
+ * exponent only: `√(a·b)` is not `√a·√b` when `a` and `b` are negative.
+ *
+ * The power of a product with two factors that may be collections is not
+ * expanded: two matrices do not commute (`(p·q)^2` is `p·q·p·q`, not
+ * `p^2·q^2`), and the product of a matrix and a vector is a vector, whose
+ * power is element-wise. A scalar factor commutes with every other factor.
+ * Nor is the power of a quotient by a denominator that may be a collection: a
+ * division by a matrix is element-wise, and the power of a matrix is not.
+ */
+function expandPowerOfProduct(
+  base: Expression & FunctionInterface,
+  exp: number
+): Expression | null {
+  if (!base.isValid) return null;
+  const isQuotient = base.operator === 'Divide';
+  if (
+    isQuotient
+      ? mayBeTensorProductOperand(base.ops[1])
+      : base.ops.filter(mayBeTensorProductOperand).length > 1
+  )
+    return null;
+  const powers: Expression[] = [];
+  for (const [i, x] of base.ops.entries()) {
+    // As in `expandFunction()`, the denominator of a quotient is not expanded.
+    const power = isQuotient && i === 1 ? null : expandPower(x, exp, true);
+    // `pow()` distributes the power of a quotient without a test for a matrix,
+    // so it is not called for a nested product or quotient that was refused.
+    if (
+      power === null &&
+      mayBeTensorProductOperand(x) &&
+      ['Multiply', 'Divide', 'Negate', 'Power'].includes(x.operator)
+    )
+      return null;
+    powers.push(power ?? x.pow(exp));
+  }
+  return expandFunction(base.engine, base.operator, powers);
+}
+
+/**
+ * Has `x` a direct `ContinuationPlaceholder` operand (`2 · 4 · … · 2n`)? Such
+ * a sum or product is a notational object: an expansion would fold the samples
+ * across the ellipsis.
+ */
+function isNotational(x: Expression): boolean {
+  return isFunction(x) && x.ops.some((op) => isContinuationOperand(op));
+}
+
 /** Use the multinomial theorem (https://en.wikipedia.org/wiki/Multinomial_theorem) to expand the expression.
  * The expression must be a power of a sum of terms.
  * The power must be a positive integer.
@@ -148,21 +204,27 @@ function multinomialTermCount(m: number, exp: number): number {
  *    -> 'a^3 + 3a^2b + 3ab^2 + b^3'
  */
 
-function expandPower(base: Expression, exp: number): Expression | null {
+function expandPower(
+  base: Expression,
+  exp: number,
+  powersOfProducts: boolean
+): Expression | null {
   const ce = base.engine;
   if (exp < 0) {
-    const expr = expandPower(base, -exp);
+    const expr = expandPower(base, -exp, powersOfProducts);
     return expr ? expr.inv() : null;
   }
   // A base that holds a constant symbol whose value may be zero keeps the
   // power (`isConstantThatMayBeZero()`): with `z` a constant of value 0,
   // `(1/z)^0` is `(~∞)^0`, which is `NaN`, not `1`.
   if (exp === 0) return isConstantThatMayBeZero(base) ? null : ce.One;
-  if (exp === 1) return expand(base);
+  if (exp === 1) return expand(base, powersOfProducts);
+  // A sum or a product with an ellipsis is notational (see `expand()`)
+  if (isNotational(base)) return null;
   if (isFunction(base, 'Negate')) {
     if (Number.isInteger(exp)) {
       const sign = exp % 2 === 0 ? 1 : -1;
-      const result = expandPower(base.op1, exp);
+      const result = expandPower(base.op1, exp, powersOfProducts);
       if (result === null) return null;
       return sign > 0 ? result : result.neg();
     }
@@ -171,7 +233,19 @@ function expandPower(base: Expression, exp: number): Expression | null {
   // Subtract is non-canonical, so we don't expect to see it here.
   console.assert(base.operator !== 'Subtract');
 
-  // We can expand only if the expression is a power of a sum.
+  if (powersOfProducts) {
+    if (isFunction(base, 'Multiply') || isFunction(base, 'Divide'))
+      return expandPowerOfProduct(base, exp);
+
+    // A power of a power, as in the factors of `(x(y(n + 1))^2)^3`
+    if (isFunction(base, 'Power') && !isFloatLiteral(base.op2)) {
+      const inner = asSmallInteger(base.op2);
+      if (inner !== null && inner >= 2)
+        return expandPower(base.op1, inner * exp, true);
+    }
+  }
+
+  // Any other base is expanded only if it is a sum.
   if (!isFunction(base, 'Add')) return null;
 
   // The expansion has several copies of each term of the sum. A term that
@@ -252,11 +326,13 @@ function expandPower(base: Expression, exp: number): Expression | null {
   return add(...result);
 }
 
-/** Attempt to transform the expression (h, ops) into a sum */
+/** Attempt to transform the expression (h, ops) into a sum. See `expand()` for
+ * `powersOfProducts`. */
 export function expandFunction(
   ce: ComputeEngine,
   h: string,
-  ops: ReadonlyArray<Expression>
+  ops: ReadonlyArray<Expression>,
+  powersOfProducts = true
 ): Expression | null {
   // See `expand()`: an expression with a residue class is not expanded.
   if (ops.some(holdsKindValue)) return null;
@@ -266,7 +342,7 @@ export function expandFunction(
   // Divide
   //
   if (h === 'Divide') {
-    const num = expand(ops[0]);
+    const num = expand(ops[0], powersOfProducts);
     // Each term of the numerator gets a copy of the denominator, so a
     // denominator that draws (see `isMergeable()`) is not distributed:
     // `(x + 1)/r(t)` is not `x/r(t) + 1/r(t)`.
@@ -289,17 +365,14 @@ export function expandFunction(
   if (h === 'Multiply') {
     // First expand Power operands (e.g., (x+h)^2 -> x^2+2xh+h^2)
     // so that expandProducts can distribute the coefficient.
-    // Only expand Power-of-Add, not other operands, to avoid
+    // Only expand powers (`expandPower()` returns `null` for a base that it
+    // does not expand), not other operands, to avoid
     // losing Add structure (e.g., Add(x, sqrt(2)*x) -> x*(1+sqrt(2)))
     const expandedOps = ops.map((op) => {
-      if (
-        isFunction(op, 'Power') &&
-        isFunction(op.op1) &&
-        op.op1.operator === 'Add' &&
-        !isFloatLiteral(op.op2)
-      ) {
+      if (isFunction(op, 'Power') && !isFloatLiteral(op.op2)) {
         const exp = asSmallInteger(op.op2);
-        if (exp !== null && exp >= 2) return expandPower(op.op1, exp) ?? op;
+        if (exp !== null && exp >= 2)
+          return expandPower(op.op1, exp, powersOfProducts) ?? op;
       }
       return op;
     });
@@ -309,14 +382,14 @@ export function expandFunction(
   //
   // Negate
   //
-  if (h === 'Negate') return negateTerm(expand(ops[0]));
+  if (h === 'Negate') return negateTerm(expand(ops[0], powersOfProducts));
 
   //
   //
   // Add
   //
 
-  if (h === 'Add') return add(...ops.map((x) => expand(x)));
+  if (h === 'Add') return add(...ops.map((x) => expand(x, powersOfProducts)));
 
   //
   // Power
@@ -324,7 +397,9 @@ export function expandFunction(
   if (h === 'Power') {
     const exp = asSmallInteger(ops[1]);
     result =
-      exp !== null && !isFloatLiteral(ops[1]) ? expandPower(ops[0], exp) : null;
+      exp !== null && !isFloatLiteral(ops[1])
+        ? expandPower(ops[0], exp, powersOfProducts)
+        : null;
     // A number-literal base has no structural expansion, but "expanding" a
     // constant power still computes it — Expand((2+3i)^1000) yields the exact
     // Gaussian integer, matching SymPy's expand(). The evaluation is the
@@ -340,13 +415,19 @@ export function expandFunction(
 
 /** Apply the distributive law if the expression is a product of sums.
  * For example, a(b + c) = ab + ac
- * Expand the expression if it is a power of a sum.
+ * Expand the expression if it is an integer power of a sum, a product or a
+ * quotient: (a(b + c))^2 = a^2b^2 + 2a^2bc + a^2c^2
  * Expand the terms of the expression if it is a sum or negate.
  * If the expression is a fraction, expand the numerator.
  * If the expression is a relational operator, expand the operands.
  * Return the expression unchanged if it cannot be expanded.
+ *
+ * With `powersOfProducts` false, a power of a product or a quotient is left as
+ * it is. The `expand` rule of `simplify()` uses it: another rule distributes
+ * these powers without expanding the sums in them, and the rule has no bound
+ * on the size of the result.
  */
-export function expand(expr: Expression): Expression {
+export function expand(expr: Expression, powersOfProducts = true): Expression {
   // To expand an expression, we need to use its canonical form
   expr = expr.canonical;
 
@@ -359,14 +440,13 @@ export function expand(expr: Expression): Expression {
   // (`residueFoldOrKeep()`).
   if (holdsKindValue(expr)) return residueFoldOrKeep(expr);
 
-  // A sum or product with a direct `ContinuationPlaceholder` operand
-  // (`2 · 4 · … · 2n`) is a notational object, not an arithmetic one, and so
-  // is its negation: the expansion would fold the samples across the
-  // ellipsis (`−(2 · 4 · … · 2n)` became `−16 · … · n` under `simplify()`,
-  // CE-163). It is left as it is, as by the other fold barriers.
-  const notational = (e: Expression): boolean =>
-    isFunction(e) && e.ops.some((x) => isContinuationOperand(x));
-  if (notational(expr) || (isFunction(expr, 'Negate') && notational(expr.op1)))
+  // A notational sum or product (see `isNotational()`) and its negation are
+  // left as they are, as by the other fold barriers: `−(2 · 4 · … · 2n)` is
+  // not `−16 · … · n`.
+  if (
+    isNotational(expr) ||
+    (isFunction(expr, 'Negate') && isNotational(expr.op1))
+  )
     return expr;
 
   //
@@ -376,7 +456,7 @@ export function expand(expr: Expression): Expression {
     const ops = isFunction(expr) ? expr.ops : [];
     return expr.engine._fn(
       expr.operator,
-      ops.map((x) => expand(x))
+      ops.map((x) => expand(x, powersOfProducts))
     );
   }
 
@@ -384,7 +464,8 @@ export function expand(expr: Expression): Expression {
     expandFunction(
       expr.engine,
       expr.operator,
-      isFunction(expr) ? expr.ops : []
+      isFunction(expr) ? expr.ops : [],
+      powersOfProducts
     ) ?? expr
   );
 }

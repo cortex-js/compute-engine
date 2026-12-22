@@ -29,6 +29,14 @@
   after a pipe still names the variable: before `let m = 3`, write
   `200 cm |> "m"`, not `200 cm |> m`.
 
+- **`expand` expands an integer power of a product or a quotient** (CE-3794).
+  `expand((n * (n + 1) / 2)^2)` is `1/4 * n^4 + 1/2 * n^3 + 1/4 * n^2`; it was
+  `(1/2 * n * (n + 1))^2`. The power of a product with no sum is distributed
+  too: `expand((x * y)^2)` is `x^2 * y^2`, so
+  `expand((x * y)^2 - x^2 * y^2)` is 0. The same holds for `expandAll`, and in
+  a product: `expand(3(n * (n + 1))^2)` is `3n^4 + 6n^3 + 3n^2`. The power
+  of a product of two factors that may be matrices or vectors is left as it is.
+
 - **In an Epsil program, `nIntegrate`, `nLimit` and `nd` of an expression that
   names a formula give its value** (CE-4007). After `let F = t^3`,
   `nIntegrate(D(F, t), 0, 1)` is 1, `nLimit(D(F, t), 1)` is 3 and

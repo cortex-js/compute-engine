@@ -627,7 +627,9 @@ export const SIMPLIFY_RULES: Rule[] = [
         if (count > 1) return undefined;
       }
     }
-    const value = expand(x);
+    // A power of a product or a quotient is not expanded here: `simplifyPower`
+    // distributes it, `(xy)^2 -> x^2·y^2`.
+    const value = expand(x, false);
     return value ? { value, because: 'expand' } : undefined;
   },
 
