@@ -268,12 +268,14 @@ describe('SUBSCRIPT: trigger-spelled base with a declared joined name', () => {
       );
     });
 
-    test('`\\delta_n` stays Kronecker delta', () => {
+    // CE-4077
+    test('`\\delta_n` is a Kronecker delta unless `delta_n` is declared', () => {
       const ce = new ComputeEngine();
       const oracle = (id: string) =>
         id === 'delta_n' ? { type: 'function' } : undefined;
-      for (const resolve of [undefined, oracle])
-        expect(json(ce, '\\delta_n', resolve)).toBe('["KroneckerDelta","n"]');
+      expect(json(ce, '\\delta_n')).toBe('["KroneckerDelta","n"]');
+      expect(json(ce, '\\delta_n', oracle)).toBe('"delta_n"');
+      expect(json(ce, '\\delta_m', oracle)).toBe('["KroneckerDelta","m"]');
     });
   });
 

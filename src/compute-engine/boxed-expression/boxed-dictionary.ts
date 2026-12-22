@@ -36,6 +36,7 @@ import {
   markVolatileDigest,
 } from './utils.js';
 import { isWildcard, wildcardName } from './pattern-utils.js';
+import { addCapture } from './match.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import { DictionaryValue, MathJsonExpression } from '../../math-json/types.js';
 import { widen } from '../../common/type/utils.js';
@@ -859,16 +860,29 @@ export class BoxedDictionary
 
     // Match by values of the keys
     let result: BoxedSubstitution | null = null;
+    // The captures as the matcher makes them, in structural form. A name that
+    // the pattern repeats is compared in this form, but `result` gives the
+    // value itself for a wildcard.
+    const captures: BoxedSubstitution = {};
     const keys = Object.keys(pattern._keyValues);
     for (const key of keys) {
       if (!Object.hasOwn(this._keyValues, key)) return null;
       const value = this._keyValues[key];
       const patternValue = pattern._keyValues[key];
-      if (!value.match(patternValue)) return null;
-      if (isWildcard(pattern._keyValues[key])) {
-        const wcKey = wildcardName(pattern._keyValues[key]);
-        if (wcKey) result = { ...(result ?? {}), [wcKey]: value };
+      const matched = value.match(patternValue, { substitution: captures });
+      if (!matched) return null;
+      for (const name of Object.keys(matched)) {
+        // A nested dictionary gives the value itself.
+        const capture = matched[name].isCanonical
+          ? matched[name].structural
+          : matched[name];
+        if (!addCapture(captures, name, capture)) return null;
+        if (isWildcard(patternValue)) continue;
+        result ??= {};
+        if (!Object.hasOwn(result, name)) result[name] = matched[name];
       }
+      if (isWildcard(patternValue))
+        result = { ...(result ?? {}), [wildcardName(patternValue)!]: value };
     }
     return result;
   }

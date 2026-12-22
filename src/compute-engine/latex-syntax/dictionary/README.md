@@ -41,6 +41,16 @@ explicit declaration of the word without a parselet (`yieldToCommandWord()` in
 `parse-symbol.ts`): `\varepsilon` is `epsilonSymbol`, but `varepsilon` when
 `varepsilon` is declared. `\Pi` does not, because `Pi` is the constant π.
 
+An entry that reads a command as another symbol yields to an explicit
+declaration with the internal field `_yieldsTo` (`CommandWord` in `types.ts`,
+`commandYields()` in `parse-symbol.ts`), also without a parselet: `\varphi`,
+`\zeta`, `\gamma`, `\pi` and the `\delta_` of `KroneckerDelta` have it. The
+command is always the declared name that it makes with its subscript (`\gamma_1`
+is `gamma_1`, and `\gamma^2_1` is `gamma_1^2`). The field `bare` tells whether a
+declaration of the word alone is enough. For `\delta_`, it must give a meaning
+to a subscript (a list, a defined function), so `\delta_{ij}` is a Kronecker
+delta when `delta` is a number. For `\pi`, it is never enough.
+
 A `symbolTrigger` word yields to a declaration without a parselet
 (`Parser.triggerWordYields()` in `parse.ts`). The entry
 `{ symbolTrigger: 'gcd', parse: 'GCD' }` reads `\mathrm{gcd}(x, y)` and
@@ -75,7 +85,10 @@ Two known limits:
 - The serializer has no access to the scope, so it writes a library operator
   that has no command with its word: `Mean` is `\operatorname{mean}(x)`. In a
   scope that declares `mean` as a function, that LaTeX reads as a call of the
-  declared `mean`.
+  declared `mean`. For the same reason, `GoldenRatio` is written `\varphi`,
+  `Zeta(3)` is `\zeta(3)` and `KroneckerDelta(1)` is `\delta_{1}` also in a
+  scope that declares `varphi`, `zeta` or `delta_1`, where they read as those
+  names.
 - A name that only the LaTeX introduces is read before anything declares it:
   with no declaration of `max`, the parameter of
   `f(\mathrm{max}) := \mathrm{max} + 1` is `Max`.
@@ -86,7 +99,8 @@ Some spellings are fixed on purpose:
   cannot use upright markup as its trigger. `\operatorname{EulerGamma}` (any
   MathJSON name inside `\operatorname{}`) round-trips without a dictionary
   entry, which is why `EulerGamma` serializes to that form.
-- `\varphi` is `GoldenRatio`; `\phi` stays a plain variable.
+- `\varphi` is `GoldenRatio` when `varphi` is not declared; `\phi` stays a plain
+  variable.
 - The three-token triggers `\mu_0` and `\varepsilon_0` (`DEFINITIONS_PHYSICS` in
   `default-dictionary.ts`) parse as the constants `Mu0` and
   `VacuumPermittivity`. This is intentional (user decision 2026-06-22). The

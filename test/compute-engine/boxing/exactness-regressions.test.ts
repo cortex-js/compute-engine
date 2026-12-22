@@ -22,10 +22,11 @@ describe('P0-2 — Sqrt.N() keeps the radical on the symbolic part', () => {
     // Was `y^2` (from y·y after the root was dropped).
     expect(nStr(['Multiply', 'y', ['Sqrt', 'y']])).toEqual('y^(3/2)');
   });
-  test('y^(1/3)·√y .N() → y^(5/6)', () => {
+  test('y^(1/3)·√y .N() keeps both powers', () => {
+    // `y^(5/6)` has another value for a negative `y` (CE-4074)
     expect(
       nStr(['Multiply', ['Power', 'y', ['Rational', 1, 3]], ['Sqrt', 'y']])
-    ).toEqual('y^(5/6)');
+    ).toEqual('root(3)(y) * sqrt(y)');
   });
   test('numeric Sqrt still numericizes (control)', () => {
     expect(nStr(['Sqrt', 4])).toEqual('2');

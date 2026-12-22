@@ -60,7 +60,7 @@ describe('DERIVATION', () => {
   test('nested roots', () =>
     expect(
       evaluate('\\frac{d}{dx} \\sqrt{\\sqrt[3]{x}}')
-    ).toMatchInlineSnapshot(`1 / (6x^(5/6))`));
+    ).toMatchInlineSnapshot(`1 / (6x^(2/3) * sqrt(root(3)(x)))`));
 
   test('D(f(x), x) type is number when f returns number', () => {
     engine.assign('f', engine.expr(['Function', ['Multiply', 'x', 2], 'x']));

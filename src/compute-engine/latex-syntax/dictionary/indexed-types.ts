@@ -7,6 +7,7 @@
  */
 
 import type {
+  CommandWord,
   Delimiter,
   EnvironmentParseHandler,
   ExpressionParseHandler,
@@ -48,6 +49,10 @@ export type CommonEntry = {
    * for a function that it declares) does not.
    */
   yieldsToDeclaration?: boolean;
+
+  /** The declarations that take the command of `latexTrigger` from this
+   * entry (see `BaseEntry._yieldsTo`). */
+  _yieldsTo?: CommandWord;
 };
 
 export type IndexedSymbolEntry = CommonEntry & {

@@ -731,3 +731,33 @@ describe('a symbol that holds a quantity', () => {
     expect(ce.parse('2a(3+1)').evaluate().toString()).toBe('16 m^2');
   });
 });
+
+describe('a symbol declared `any` that holds a function', () => {
+  // CE-4067. The raw form is boxed, because `ce.parse()` already reads a call.
+  const pair = (head: string, arg: string | number): any => [
+    'InvisibleOperator',
+    head,
+    ['Delimiter', arg],
+  ];
+
+  test('is applied, and a stored body follows its value', () => {
+    const ce = new ComputeEngine();
+    ce.declare('f', 'any');
+    ce.declare('k', 'any');
+    ce.assign('k', 3);
+    ce.assign('f', ce.box(['Function', ['Add', 'x', 1], 'x']));
+    ce.assign('g', ce.box(['Function', pair('f', 't'), 't']));
+    const values = () =>
+      [pair('f', 2), pair('k', 2), ['g', 2]].map((x) =>
+        ce
+          .box(x as any)
+          .evaluate()
+          .toString()
+      );
+    expect(values()).toEqual(['3', '6', '3']);
+    ce.assign('f', 3);
+    expect(values()).toEqual(['6', '6', '6']);
+    ce.assign('f', ce.box(['Function', ['Add', 'x', 10], 'x']));
+    expect(values()).toEqual(['12', '6', '12']);
+  });
+});

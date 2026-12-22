@@ -317,6 +317,32 @@ function captureWildcard(
 }
 
 /**
+ * Add the capture `expr` of `wildcard` to `captures`, and return `true`.
+ * Return `false` when `captures` has another value for the wildcard, by the
+ * comparison of the matcher (`captureWildcard()`).
+ *
+ * For the code that matches the parts of a subject one by one and collects
+ * their captures: the entries of a dictionary, which `matchOnce()` does not
+ * match. `expr` is in structural form, as the captures of `match()` are: the
+ * number `sqrt(2)` and its structural form, a call, are not the same.
+ */
+export function addCapture(
+  captures: BoxedSubstitution,
+  wildcard: string,
+  expr: Expression
+): boolean {
+  if (!Object.hasOwn(captures, wildcard)) {
+    captures[wildcard] = expr;
+    return true;
+  }
+  if (captures[wildcard] === expr) return true;
+  const merged = captureWildcard(wildcard, expr, captures);
+  if (merged === null) return false;
+  captures[wildcard] = merged[wildcard];
+  return true;
+}
+
+/**
  * True when `expr` is an occurrence of a parameter of a function literal, of
  * the variable of a binder or of a local of a block: a canonical symbol whose
  * value is read in an activation (`readsActivationHalf()`).

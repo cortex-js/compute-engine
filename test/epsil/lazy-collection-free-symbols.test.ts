@@ -122,3 +122,76 @@ print(f(a))`)
     ).toEqual(['0']);
   });
 });
+
+describe('CE-4156: A DERIVATIVE OF A PARAMETER IN A STORED LAZY COLLECTION', () => {
+  test('the witness: each call gives the value of its own argument', async () => {
+    expect(
+      await run(`function g(w) {
+  let dg = map(k => D(w^2, w), 1..2)
+  dg[1]
+}
+print(g(3), g(4))
+function h(q) {
+  let dg = [D(sin(q), q) for k in 1..1]
+  dg[1]
+}
+print(h(a), h(b))`)
+    ).toEqual(['6 8', 'cos(a) cos(b)']);
+  });
+
+  test.each([
+    [
+      'the collection is the value',
+      'map(k => D(w^2, w), 1..2)',
+      'dg',
+      '[6,6] [8,8]',
+    ],
+    ['a higher order', 'map(k => D(w^3, [w, 2]), 1..2)', 'dg[1]', '18 24'],
+    [
+      'a nested derivative',
+      'map(k => D(D(w^3, w), w), 1..2)',
+      'dg[1]',
+      '18 24',
+    ],
+    [
+      'a nested map',
+      'map(j => map(k => D(w^2, w), 1..2), 1..2)',
+      'dg[1][1]',
+      '6 8',
+    ],
+    ['a filter', 'filter(1..9, k => k > D(w^2, w))', 'length(dg)', '3 1'],
+    ['a series', 'map(k => series(w^2, w), 1..2)', 'dg[1]', '9 16'],
+    ['an integral', 'map(k => integrate(w, w), 1..2)', 'dg[1]', '9/2 8'],
+    ['a parameter of the `map`', 'map(w => D(w^2, w), 1..2)', 'dg[2]', '4 4'],
+  ])('%s', async (_, collection, value, expected) => {
+    expect(
+      await run(`function g(w) {
+  let dg = ${collection}
+  ${value}
+}
+print(g(3), g(4))`)
+    ).toEqual([expected]);
+  });
+
+  test('a recursive call between two reads', async () => {
+    expect(
+      await run(`function g(w) {
+  let dg = map(k => D(w^2, w), 1..2)
+  if w > 1 { dg[1] + g(w - 1) + dg[1] } else { dg[1] }
+}
+print(g(3))`)
+    ).toEqual(['22']);
+  });
+
+  test('a returned function keeps the value of its call', async () => {
+    expect(
+      await run(`function g(w) {
+  let dg = map(k => D(w^2, w), 1..2)
+  () => dg[1]
+}
+let p = g(3)
+let q = g(4)
+print(p(), q(), p())`)
+    ).toEqual(['6 8 6']);
+  });
+});

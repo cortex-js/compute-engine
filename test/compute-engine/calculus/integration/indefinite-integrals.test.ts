@@ -1658,9 +1658,15 @@ describe('INTEGRATE: an antiderivative called with two lists pairs the elements 
     const f = ce.box([
       'Function',
       ['Integrate', ['Multiply', 'x', 'p', 'q'], 'x'],
-      'x', 'p', 'q',
+      'x',
+      'p',
+      'q',
     ]);
-    expect(ce.box(['Apply', f, X, P, 2]).evaluate().json).toEqual(['List', 10, 400]);
+    expect(ce.box(['Apply', f, X, P, 2]).evaluate().json).toEqual([
+      'List',
+      10,
+      400,
+    ]);
   });
 
   test('each supplied exponent selects its own antiderivative', () => {
@@ -1693,5 +1699,39 @@ describe('INTEGRATE: an antiderivative called with two lists pairs the elements 
   test('a list read by an operator that does not map', () => {
     const body = ['Integrate', ['Multiply', ['At', 'p', 1], 'x'], 'x'];
     expect(call(body, [X, P])).toBe('[5,20]');
+  });
+});
+
+// The exponents of two powers of `u` cannot always be added, because the sum
+// can have another value for a negative `u`. The product has the
+// antiderivative of a power all the same.
+describe('Products of powers of one linear base (CE-4074)', () => {
+  test.each([
+    ['\\sqrt{x}\\cdot x^{2/3}', '6/13 * x^(5/3) * sqrt(x)'],
+    ['\\frac{\\sqrt{x}}{\\sqrt[3]{x}}', '6/7 * x^(2/3) * sqrt(x)'],
+    ['\\sqrt{x+1}(x+1)^{2/3}', '6/13 * (x + 1)^(5/3) * sqrt(x + 1)'],
+    ['\\left(x^{5/6}\\right)^2', '3/8 * sqrt(x) * x^(13/6)'],
+    ['x\\sqrt{x+1}(x+1)^{2/3}', undefined],
+  ])('∫ %s dx', (integrand, expected) => {
+    const ce = new ComputeEngine();
+    const f = ce.parse(integrand);
+    const F = ce.function('Integrate', [f, ce.symbol('x')]).evaluate();
+    expect(F.has('Integrate')).toBe(false);
+    if (expected !== undefined) expect(F.toString()).toBe(expected);
+    // The derivative of F is the integrand, also for a negative base
+    const h = 1e-4;
+    for (const x of [2.3, -1.7]) {
+      const [a, b] = [F.subs({ x: x + h }).N(), F.subs({ x: x - h }).N()];
+      const value = f.subs({ x }).N();
+      expect((a.re - b.re) / (2 * h)).toBeCloseTo(value.re, 5);
+      expect((a.im - b.im) / (2 * h)).toBeCloseTo(value.im, 5);
+    }
+  });
+
+  test('a small exponent is not the logarithmic case at a large tolerance', () => {
+    const ce = new ComputeEngine();
+    ce.tolerance = 0.01;
+    const f = ce.parse('\\int \\frac{\\sqrt{x}}{x^{149/99}} dx').evaluate();
+    expect(f.toString()).toBe('(-198x^(49/99)) / sqrt(x)');
   });
 });

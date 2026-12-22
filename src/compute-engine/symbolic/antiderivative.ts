@@ -3,11 +3,17 @@ import { Complex } from 'complex.js';
 import type { Expression, BoxedSubstitution, Rule } from '../global-types.js';
 
 import { durandKernerRoots } from '../numerics/polynomial-roots.js';
+import type { Rational } from '../numerics/types.js';
+import {
+  inverse,
+  isInteger,
+  mul as rationalMul,
+} from '../numerics/rationals.js';
 import {
   checkDeadline,
   throwIfCallerCancellation,
 } from '../../common/interruptible.js';
-import { mul } from '../boxed-expression/arithmetic-mul-div.js';
+import { mul, Product } from '../boxed-expression/arithmetic-mul-div.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
 import { matchAnyRules } from '../boxed-expression/rules.js';
 import { expandAll } from '../boxed-expression/expand.js';
@@ -24,7 +30,10 @@ import {
   polynomialDivide,
 } from '../boxed-expression/polynomials.js';
 import { partialFraction } from '../boxed-expression/factor.js';
-import { asExactSmallInteger } from '../boxed-expression/numerics.js';
+import {
+  asExactSmallInteger,
+  asRational,
+} from '../boxed-expression/numerics.js';
 import { expandOrthogonalPolynomials } from './orthogonal-expansion.js';
 import {
   rebindEscaping,
@@ -3413,9 +3422,32 @@ function binomialCoefficient(n: number, k: number): number {
 }
 
 /**
+ * The base `u` and the exponent `r·n` of `(u^r)^n`, with a rational `r` and an
+ * integer `n`: `(u^(5/6))^2`, which is not `u^(5/3)` for a negative `u`. Its
+ * derivative is `r·n·(u^r)^n/u`, as for one power.
+ */
+function nestedRationalPower(
+  x: Expression
+): { base: Expression; exponent: Rational } | undefined {
+  if (!isFunction(x, 'Power') || !isFunction(x.op1)) return undefined;
+  const n = asRational(x.op2);
+  if (n === undefined || !isInteger(n)) return undefined;
+  const inner = x.op1;
+  if (inner.operator !== 'Power' && inner.operator !== 'Root') return undefined;
+  const r = asRational(inner.op2);
+  if (r === undefined) return undefined;
+  return {
+    base: inner.op1,
+    exponent: rationalMul(n, inner.operator === 'Root' ? inverse(r) : r),
+  };
+}
+
+/**
  * ∫ c·xᵐ·(a+b·x)^p dx for an integer m ≥ 0 and a rational exponent p, covering
- * both the canonical `Sqrt(a+b·x)` form and the `Power(a+b·x, p)` form, with a
- * bare or explicit x-coefficient. Substituting u = a+b·x (so x = (u−a)/b):
+ * the canonical `Sqrt(a+b·x)` and `Root(a+b·x, n)` forms and the
+ * `Power(a+b·x, p)` form, with a bare or explicit x-coefficient, and a product
+ * or a quotient of two or more such powers of the same a+b·x. Substituting
+ * u = a+b·x (so x = (u−a)/b):
  *
  *   ∫ c·xᵐ·u^p dx = (c / b^{m+1}) · Σ_{k=0}^m C(m,k)·(−a)^{m−k} · ∫ u^{k+p} du
  *
@@ -3432,19 +3464,31 @@ function tryLinearPower(fn: Expression, index: string): Expression | null {
   let m = 0;
   let base: Expression | null = null;
   let p: Expression | null = null;
+  // The factors that are powers of `base`, and whether their product is
+  // `base^p`: the exponents of two powers cannot always be added
+  const powers: Expression[] = [];
+  let isOnePower = true;
 
-  const factors = isFunction(fn, 'Multiply') ? fn.ops : [fn];
-  for (const f of factors) {
+  const factorsOf = (x: Expression): ReadonlyArray<Expression> =>
+    isFunction(x, 'Multiply') ? x.ops : [x];
+  const factors = isFunction(fn, 'Divide')
+    ? [
+        ...factorsOf(fn.op1).map((f) => ({ f, inDenominator: false })),
+        ...factorsOf(fn.op2).map((f) => ({ f, inDenominator: true })),
+      ]
+    : factorsOf(fn).map((f) => ({ f, inDenominator: false }));
+  for (const { f, inDenominator } of factors) {
     if (!f.has(index)) {
-      coeff = coeff.mul(f);
+      coeff = inDenominator ? coeff.div(f) : coeff.mul(f);
       continue;
     }
     // Monomial xᵏ (k a non-negative integer)
-    if (sym(f) === index) {
+    if (!inDenominator && sym(f) === index) {
       m += 1;
       continue;
     }
     if (
+      !inDenominator &&
       isFunction(f, 'Power') &&
       sym(f.op1) === index &&
       isNumber(f.op2) &&
@@ -3457,7 +3501,12 @@ function tryLinearPower(fn: Expression, index: string): Expression | null {
     // A radical/power of a linear function of x
     let L: Expression | null = null;
     let pp: Expression | null = null;
-    if (isFunction(f, 'Sqrt')) {
+    const nested = nestedRationalPower(f);
+    if (nested) {
+      L = nested.base;
+      pp = ce.number(nested.exponent);
+      isOnePower = false;
+    } else if (isFunction(f, 'Sqrt')) {
       L = f.op1;
       pp = ce.Half;
     } else if (
@@ -3468,15 +3517,23 @@ function tryLinearPower(fn: Expression, index: string): Expression | null {
     ) {
       L = f.op1;
       pp = f.op2;
+    } else if (isFunction(f, 'Root') && asRational(f.op2) !== undefined) {
+      L = f.op1;
+      pp = ce.One.div(f.op2);
     }
     if (L === null || pp === null) return null;
-    if (base !== null) return null; // only one linear-power factor handled
+    if (base !== null && !base.isSame(L)) return null;
     if (polynomialDegree(L, index) !== 1) return null;
     base = L;
-    p = pp;
+    if (inDenominator) pp = pp.neg();
+    p = p === null ? pp : p.add(pp);
+    powers.push(inDenominator ? ce.One.div(f) : f);
+    if (powers.length > 1) isOnePower = false;
   }
 
   if (base === null || p === null) return null;
+  // A quotient with one power of `base` is left to the other rules
+  if (isOnePower && isFunction(fn, 'Divide')) return null;
 
   const lin = getLinearCoefficients(base, index);
   if (!lin) return null;
@@ -3492,9 +3549,21 @@ function tryLinearPower(fn: Expression, index: string): Expression | null {
     // whose finiteness is not known keeps its form
     const aPow = m - k === 0 ? ce.One : a.neg().pow(ce.number(m - k));
     const tp1 = p.add(ce.number(k + 1)); // (k + p) + 1
-    const inner = tp1.is(0)
-      ? ce.function('Ln', [ce.function('Abs', [u])])
-      : u.pow(tp1).div(tp1);
+    const log = () => ce.function('Ln', [ce.function('Abs', [u])]);
+    // Two powers whose exponents cannot be added (`u^(1/2)·u^(2/3)`) are kept
+    // as factors. The derivative of `P·u^(k+1)`, with `P` their product, is
+    // `(p + k + 1)·P·u^k`, as for one power. For the sum -1, `P·u^(k+1)` is
+    // constant on each side of `u = 0`. The product is made with `Product`,
+    // because `mul()` expands `u`.
+    const inner = isOnePower
+      ? tp1.isSame(0)
+        ? log()
+        : u.pow(tp1).div(tp1)
+      : new Product(ce, [
+          ...powers,
+          u.pow(ce.number(k + 1)),
+          tp1.isSame(0) ? log() : ce.One.div(tp1),
+        ]).asExpression();
     terms.push(binom.mul(aPow).mul(inner));
   }
   const sum = terms.length === 1 ? terms[0] : add(...terms);

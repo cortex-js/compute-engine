@@ -652,6 +652,7 @@ function makeIndexedEntry(
   if (tokensTrigger !== null)
     result.latexTrigger = tokensToString(tokensTrigger);
   if (idTrigger !== null) result.symbolTrigger = idTrigger;
+  if (entry._yieldsTo) result._yieldsTo = entry._yieldsTo;
 
   // See `CommonEntry.yieldsToDeclaration`. The keyword words (`if`, `for`,
   // `where`) are prefix and infix entries: they keep their reading.

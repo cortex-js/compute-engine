@@ -39,8 +39,10 @@ const LETTERS: ReadonlyMap<string, Letter> = new Map<string, Letter>([
     'ϵ',
     { commands: ['epsilon'], fallback: 'varepsilon', character: 'varepsilon' },
   ],
-  // `\varphi` is the golden ratio, so `\phi` is the command of both forms.
-  ['φ', { commands: ['phi'], character: 'varphi' }],
+  // `\phi` is the command of both forms, because `φ` is the usual character for
+  // it on a keyboard. `\varphi` is only `φ`: in a program that has `ϕ` and no
+  // `φ`, it is the golden ratio.
+  ['φ', { commands: ['phi', 'varphi'], character: 'varphi' }],
   ['ϕ', { commands: ['phi'] }],
   ['ϑ', { commands: ['vartheta'] }],
   ['ϰ', { commands: ['varkappa'] }],

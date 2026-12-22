@@ -5,7 +5,7 @@ import {
   validateSymbol,
 } from '../../math-json/symbols.js';
 import { SYMBOLS } from './dictionary/definitions-symbols.js';
-import { Parser } from './types.js';
+import type { CommandWord, Parser } from './types.js';
 import { INDEXED_COLLECTION_SHAPE_TYPE } from '../../common/type/primitive.js';
 import type { Type } from '../../common/type/types.js';
 
@@ -66,9 +66,116 @@ export function yieldToCommandWord(
       return word === undefined || writesInLetters(latex, part) ? part : word;
     })
     .join('_');
-  if (candidate === name) return name;
-  const info = parser.resolveSymbol(candidate);
-  return info === undefined || info.inferred === true ? name : candidate;
+  return candidate !== name && isExplicitlyDeclared(parser, candidate)
+    ? candidate
+    : name;
+}
+
+/** Whether `name` has a declaration that is not only inferred from a use. */
+function isExplicitlyDeclared(parser: Parser, name: string): boolean {
+  const info = parser.resolveSymbol(name);
+  return info !== undefined && info.inferred !== true;
+}
+
+/**
+ * Whether a declaration takes a LaTeX command from the dictionary entry that
+ * has `yieldsTo` (see `CommandWord`). `next` is the token after the command.
+ * The index of the parser does not change.
+ */
+export function commandYields(
+  parser: Parser,
+  { word, bare }: CommandWord,
+  next: number
+): boolean {
+  if (
+    bare !== 'none' &&
+    isExplicitlyDeclared(parser, word) &&
+    (bare === 'any' || readsSubscript(parser, word))
+  )
+    return true;
+
+  const start = parser.index;
+  const checkpoint = parser._diagnosticsCheckpoint();
+  parser.index = next;
+  // `\gamma'_1` is the derivative of `gamma_1`. A subscript after another
+  // superscript is not looked for here, because only the parser of the
+  // superscript knows where it ends (`\gamma^n_1` is `\gamma^{n_1}`):
+  // `parseSubscriptTriggerAfterBase()` reads it.
+  skipPrimes(parser);
+  const result = declaredSubscriptedName(parser, word) !== null;
+  parser.index = start;
+  parser._rollbackDiagnostics(checkpoint);
+  return result;
+}
+
+/**
+ * The declared name that `word` makes with the subscript at the index, with
+ * the index after the subscript: `gamma_1` for `gamma` before `_1`. `null`,
+ * with the index unchanged, when that name has no explicit declaration.
+ */
+export function declaredSubscriptedName(
+  parser: Parser,
+  word: string
+): string | null {
+  if (parser.peek !== '_') return null;
+  const start = parser.index;
+  const checkpoint = parser._diagnosticsCheckpoint();
+  const joined = absorbSubscripts(parser, word, false);
+  if (joined !== word) {
+    const name = yieldToCommandWord(parser, joined, start);
+    if (isExplicitlyDeclared(parser, name)) return name;
+  }
+  parser.index = start;
+  parser._rollbackDiagnostics(checkpoint);
+  return null;
+}
+
+const PRIME_MARKS: ReadonlySet<string> = new Set([
+  "'",
+  '\\prime',
+  '\\doubleprime',
+  '\\tripleprime',
+]);
+
+/** Skip prime marks: `'`, `\prime`, `^\prime` or `^{\prime\prime}`. */
+function skipPrimes(parser: Parser): void {
+  while (PRIME_MARKS.has(parser.peek)) parser.nextToken();
+  const start = parser.index;
+  if (!parser.match('^')) return;
+  const hasBrace = parser.match('<{>');
+  const first = parser.index;
+  while (PRIME_MARKS.has(parser.peek)) parser.nextToken();
+  if (parser.index === first || (hasBrace && !parser.match('<}>')))
+    parser.index = start;
+}
+
+/** Whether the declaration of `name` gives a meaning to a subscript: it is an
+ * indexed collection or a tuple, a function with a definition, or a symbol
+ * with a `subscriptEvaluate` handler. */
+function readsSubscript(parser: Parser, name: string): boolean {
+  const info = parser.resolveSymbol(name);
+  return (
+    info?.subscriptEvaluate === true ||
+    info?.definedFunction === true ||
+    isIndexable(info?.type)
+  );
+}
+
+/**
+ * Whether a subscript on a value of type `type` is an index.
+ *
+ * A tuple is not a collection, but a subscript reads its components as an
+ * index does (`docs/plans/2026-11-29-tuple-as-value.md`, item 3). A union of
+ * the two (`broadcastable<tuple<number, number>>`, a point or a tensor of
+ * points) is indexed whichever arm it holds.
+ */
+function isIndexable(type: { matches(t: Type): boolean } | undefined): boolean {
+  return (
+    type?.matches({
+      kind: 'union',
+      types: [INDEXED_COLLECTION_SHAPE_TYPE, 'tuple'],
+    }) ?? false
+  );
 }
 
 /** Whether `latex` has the word `word` other than as a command. */
@@ -597,13 +704,16 @@ export function absorbSubscripts(
         suffix = subToken;
       } else {
         // A command is a subscript here only when its word gives a declared
-        // name: `x_\varepsilon` is `x_varepsilon` when that is declared.
+        // name: `x_\varepsilon` is `x_varepsilon` when that is declared, and
+        // `x_\gamma` is `x_gamma`, not the constant as an index of `x`.
         parser.nextToken();
         const name = getSymbolNameByLatex().get(subToken);
         if (
           name === undefined ||
-          yieldToCommandWord(parser, `${id}_${name}`, underscoreIndex) ===
-            `${id}_${name}`
+          !isExplicitlyDeclared(
+            parser,
+            yieldToCommandWord(parser, `${id}_${name}`, underscoreIndex)
+          )
         ) {
           // Not a valid subscript token, backtrack the '_'
           parser.index = underscoreIndex;
@@ -683,15 +793,6 @@ function joinSymbolSubscripts(parser: Parser, id: string): string {
   // derivative of the function `f_n`.
   if (info?.definedFunction === true && !parser.isLibraryFunction(id))
     return absorbSubscripts(parser, id, true);
-  // A tuple is not a collection, but a subscript reads its components as an
-  // index does (`docs/plans/2026-11-29-tuple-as-value.md`, item 3).
-  // A union of the two (`broadcastable<tuple<number, number>>`, a point or a
-  // tensor of points) is indexed whichever arm it holds.
-  const isIndexable = (t: { matches(t: Type): boolean } | undefined) =>
-    t?.matches({
-      kind: 'union',
-      types: [INDEXED_COLLECTION_SHAPE_TYPE, 'tuple'],
-    }) ?? false;
   const isCollection = isIndexable(info?.type);
   const prepare = (parser.options as { _prepareIndexedBase?: unknown })
     ._prepareIndexedBase;

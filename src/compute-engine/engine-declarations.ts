@@ -175,7 +175,10 @@ import {
 import { markRetiredBinding } from './boxed-expression/forward-call-reference.js';
 import { _removePendingSequence } from './sequence.js';
 import { latestDeclaredEffectsSite } from './boxed-expression/effects-provenance.js';
-import { isReplaceableOperatorShell } from './boxed-expression/definition-guards.js';
+import {
+  holdsFunction,
+  isReplaceableOperatorShell,
+} from './boxed-expression/definition-guards.js';
 import {
   isValidOperatorDef,
   isValidValueDef,
@@ -1052,15 +1055,32 @@ function storeValueAndRepair(
   const bindingScope = repair
     ? scopeOfBinding(ce.context.lexicalScope, id, (binding) => binding === def)
     : undefined;
-  if (def.value.type.matches('function')) {
+  // The declared type can be wider than a function type (`any`): the value
+  // then tells whether `id` can be called.
+  if (def.value.type.matches('function') || holdsFunction(def)) {
     registerProvisionalDependents(ce, value, def.value);
     // `def.value` is what was just installed for `id`: a recursive literal
-    // waits on its own name, and must not be re-derived against itself.
-    repairProvisionalDependents(ce, id, def.value, undefined, bindingScope);
-  } else if (!def.value.type.isUnknown) {
+    // waits on its own name, and must not be re-derived against itself. The
+    // exception is a literal made while `id` held no function, which read
+    // `id(n - 1)` as a product (`noteProductReading()`): derived once now, it
+    // reads a call. Under the declared type `unknown`, a product and a call
+    // are noted in the same way.
+    const waiting = value === undefined ? undefined : provisionalLiteral(value);
+    const readsItselfAsFactor =
+      waiting?.follows?.has(id) === true ||
+      (def.value.type.isUnknown && waiting?.heads.has(id) === true);
+    repairProvisionalDependents(
+      ce,
+      id,
+      readsItselfAsFactor ? undefined : def.value,
+      undefined,
+      bindingScope
+    );
+  } else if (!def.value.type.isUnknown || value !== undefined) {
     // A value that is not a function: a body that APPLIED `id` while it had
-    // no definition is re-derived and reads the product instead (see the
-    // same step in `updateDef`). A no-op when nothing waits on `id`.
+    // no definition, or while it held a function, is re-derived and reads
+    // the product instead (see the same step in `updateDef`). A no-op when
+    // nothing waits on `id`.
     repairProvisionalDependents(ce, id, def.value, undefined, bindingScope);
   }
 }

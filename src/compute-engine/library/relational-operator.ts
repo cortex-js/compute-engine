@@ -44,6 +44,7 @@ import {
   eqIdentical,
   isExactConstantExpression,
   isExactSymbol,
+  roundingCrossesBound,
   sameValue,
 } from '../boxed-expression/compare.js';
 import { holdsDoubles } from '../boxed-expression/machine-broadcast.js';
@@ -459,7 +460,10 @@ function readsApproximatedPair(
 
 /**
  * Under `.N()`, the exact values of two operands of a comparison whose
- * floats are too near each other to decide it, or `undefined`.
+ * floats are too near each other to decide it, or `undefined`. When one
+ * operand is a symbol with no value, it is kept, and the other operand is
+ * exact when its float is on the wrong side of a bound of the symbol
+ * (`roundingCrossesBound()`).
  *
  * `rawA` and `rawB` are the operands before their numeric approximation,
  * and `a` and `b` their floats. `.N()` promises a result correct to the
@@ -509,6 +513,24 @@ function exactPairAtNearTie(
     const u = constantA ?? exactOperandOf(rawA, a);
     const v = constantB ?? exactOperandOf(rawB, b);
     if (u !== undefined && v !== undefined) return [u, v];
+  }
+  // A symbol with no value is compared by its bounds. The float of the other
+  // operand is not used when it is on the other side of a bound than the
+  // operand as written: `x ≤ 2/3` does not prove `x < 2/3`, but it proves
+  // `x < 0.666…667`. The operand is read again as written. The first operand
+  // is not when the second one, evaluated after it, has an effect, which can
+  // change what the first one reads: `k ≤ r()`, where `r()` assigns `k`.
+  if (!isNumber(a) && roundingCrossesBound(a, rawB, b)) {
+    const exactB = exactValueOrConstant(rawB);
+    return exactB === undefined ? undefined : [a, exactB];
+  }
+  if (
+    !isNumber(b) &&
+    (isNumber(rawA) || isTransitivelyPure(rawB)) &&
+    roundingCrossesBound(b, rawA, a)
+  ) {
+    const exactA = exactValueOrConstant(rawA);
+    return exactA === undefined ? undefined : [exactA, b];
   }
   if (!isNearTiePair(a, b)) return undefined;
   // An operand that is already an exact real number is its own exact value:

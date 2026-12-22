@@ -10,6 +10,25 @@ const run = (source: string): string =>
   String(executeEpsil(shared, source).value);
 
 describe('CE-3878 limits at infinity from an asymptotic expansion', () => {
+  test.each([
+    'x*ln(x^2)', 'x*x^x', 'ln(x)*sqrt(x)', 'ln(x^2)*sqrt(x)',
+    '(1-cos(x))*sqrt(x)', 'x*sqrt(x)', 'ln(abs(x))*sqrt(x)', 'sqrt(x)*sin(x)',
+  ])('CE-3876: %s times ln(sin(x)) only has a right limit', (factor) => {
+    const body = '1+3*' + factor + '*ln(sin(x))';
+    expect(run('limit(' + body + ',x,0,1)')).toBe('1');
+    expect(run('limit(' + body + ',x,0)')).toMatch(/^lim_/);
+  });
+
+  test.each([
+    'floor(sqrt(x))/(sqrt(x)+1)',
+    'ceil(exp(x)-1)/(exp(x)+2)',
+    'round(x+2)/(x-1)',
+    'truncate(x^2-1)/(x^2+5)',
+  ])('CE-4010: the rounding error of %s vanishes', (body) => {
+    expect(run('limit(' + body + ',x,oo)')).toBe('1');
+    expect(run('nLimit(' + body + ',oo)')).toBe('1');
+  });
+
   test('the witness of the issue', () => {
     const ce = new ComputeEngine();
     const { value } = executeEpsil(

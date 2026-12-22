@@ -850,6 +850,66 @@ describe('Dictionary `.json` serialization and scope round-trip', () => {
   });
 });
 
+describe('Dictionary match()', () => {
+  const ce = new ComputeEngine();
+  const match = (subject: Expression, pattern: Expression) => {
+    const captures = ce.box(subject).match(ce.box(pattern));
+    if (captures === null) return null;
+    return Object.fromEntries(
+      Object.entries(captures).map(([k, v]) => [k, v.toString()])
+    );
+  };
+
+  test('CE-4172: a repeated wildcard has one value', () => {
+    const pattern = { dict: { x: { sym: '_a' }, y: { sym: '_a' } } };
+    expect(match({ dict: { x: 1, y: 2 } }, pattern)).toBeNull();
+    expect(match({ dict: { x: 's', y: 't' } }, pattern)).toBeNull();
+    expect(match({ dict: { x: 1, y: 1 } }, pattern)).toEqual({ _a: '1' });
+    // Exact numbers whose structural form is a call.
+    for (const z of [
+      { fn: ['Sqrt', 2] },
+      { fn: ['Rational', 1, 2] },
+      { fn: ['Complex', 1, 2] },
+    ] as Expression[]) {
+      const subject = ce.box({ dict: { x: z, y: z } } as Expression);
+      const captures = subject.match(ce.box(pattern));
+      expect(captures?._a).toBe(subject.get('y'));
+    }
+  });
+
+  test('CE-4172: a wildcard repeated in a nested dictionary', () => {
+    const a = { sym: '_a' };
+    const root = (n: number) => ({ fn: ['Sqrt', n] });
+    const cases = (inner: unknown, outer: unknown) =>
+      [
+        { dict: { x: { dict: { z: inner } }, y: outer } },
+        { dict: { y: outer, x: { dict: { z: inner } } } },
+        { dict: { x: { dict: { z: inner } }, y: { dict: { z: outer } } } },
+      ] as Expression[];
+    const patterns = cases(a, a);
+    for (const [i, subject] of cases(root(2), root(2)).entries())
+      expect(match(subject, patterns[i])).toEqual({ _a: 'sqrt(2)' });
+    for (const [i, subject] of cases(root(2), root(3)).entries())
+      expect(match(subject, patterns[i])).toBeNull();
+  });
+
+  test('CE-4172: two anonymous wildcards match two different values', () => {
+    const pattern = { dict: { x: { sym: '_' }, y: { sym: '_' } } };
+    expect(match({ dict: { x: 1, y: 2 } }, pattern)).not.toBeNull();
+  });
+
+  test('CE-4172: a wildcard inside a value is captured and compared', () => {
+    const pattern: Expression = {
+      dict: { x: { sym: '_a' }, y: { fn: ['Add', 'q', '_a'] } },
+    };
+    const subject = (x: number): Expression => ({
+      dict: { x, y: { fn: ['Add', 'q', 1] } },
+    });
+    expect(match(subject(2), pattern)).toBeNull();
+    expect(match(subject(1), pattern)).toEqual({ _a: '1' });
+  });
+});
+
 describe('Dictionary subs()', () => {
   // `BoxedDictionary` inherited the base `subs()`, which returns the
   // receiver: `{"a" -> n + 1}.subs({n: 3})` was `{"a" -> n + 1}` while the

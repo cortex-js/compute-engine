@@ -3164,8 +3164,13 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
   },
   { latexTrigger: '\\mathrm{G}', parse: 'CatalanConstant' },
   // `\varphi` keeps the bare trigger: the golden ratio is the dominant reading
-  // of that spelling, and `\phi` remains available as a plain variable.
-  { name: 'GoldenRatio', standaloneSymbol: true, latexTrigger: '\\varphi' },
+  // of that spelling when `varphi` is not declared.
+  {
+    name: 'GoldenRatio',
+    standaloneSymbol: true,
+    latexTrigger: '\\varphi',
+    _yieldsTo: { word: 'varphi', bare: 'any' },
+  },
   // `\gamma` is also very often a variable (Lorentz factor, damping ratio,
   // adiabatic index), so the bare spelling yields to a declaration the way
   // Euler `D_x` does. It cannot get the upright-markup treatment `G` gets —
@@ -3179,6 +3184,7 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     standaloneSymbol: true,
     latexTrigger: '\\gamma',
     serialize: '\\operatorname{EulerGamma}',
+    _yieldsTo: { word: 'gamma', bare: 'any' },
     // Decline (`null`) rather than returning the symbol when `gamma` is
     // declared: this parselet runs ahead of `parseFunction()`, so returning
     // `'gamma'` here would strand a declared FUNCTION `\gamma(2, 1)` as an
@@ -3335,10 +3341,12 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     standaloneSymbol: true,
     kind: 'symbol',
     latexTrigger: ['\\pi'],
+    _yieldsTo: { word: 'pi', bare: 'none' },
   },
   // `π` is a symbol entry, as `\pi` is, so that a subscript on it has the
   // same reading as on `\pi`: `π_{01}` is the symbol `Pi_01`, as `\pi_{01}`
-  // is, and not `Pi_1`.
+  // is, and not `Pi_1`. It does not yield to a declaration of `pi_1`: the
+  // character is not the command `\pi`.
   { kind: 'symbol', latexTrigger: ['π'], parse: 'Pi' },
   {
     name: 'ExponentialE',
@@ -3849,8 +3857,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     latexTrigger: ['\\Gamma'],
     parse: 'Gamma',
   },
-  // Riemann zeta function - \zeta parses to Zeta function when followed by arguments
-  // Note: \zeta without arguments is handled by definitions-symbols.ts as Greek letter.
+  // Riemann zeta function. `\zeta` is `Zeta`, with or without arguments, when
+  // `zeta` is not declared.
   // The serializer for a *called* `Zeta` (writing the conventional `\zeta(3)`
   // instead of the capital-letter, non-standard `\Zeta(3)`) is on the shared
   // `name: 'Zeta'` entry in `definitions-symbols.ts`, since a dictionary name
@@ -3859,6 +3867,7 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     latexTrigger: ['\\zeta'],
     kind: 'function',
     parse: 'Zeta',
+    _yieldsTo: { word: 'zeta', bare: 'any' },
   },
   // Polygamma function: `\psi^{(m)}(z)` is `PolyGamma(m, z)`. Only the
   // parenthesized superscript followed by one argument in parentheses makes

@@ -20391,7 +20391,18 @@ function* declareValueSteps(
         const constant = flags._isConstant;
         flags._isConstant = false;
         try {
-          local.value = boundValue;
+          // A function given to a variable of a program is written as an
+          // `Assign` writes it: the stored bodies that read the variable as a
+          // factor are derived again, and so is this function later, when a
+          // variable that it reads becomes a function.
+          if (
+            local._programVariable &&
+            boundValue !== undefined &&
+            !boundValue.type.isUnknown &&
+            boundValue.type.matches('function')
+          )
+            ce._setSymbolValue(symbolName, boundValue);
+          else local.value = boundValue;
         } finally {
           flags._isConstant = constant;
         }

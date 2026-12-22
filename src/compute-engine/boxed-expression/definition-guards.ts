@@ -31,6 +31,22 @@ export function isOperatorDef(
 }
 
 /**
+ * Whether the value stored in the definition `def` is a function, whatever the
+ * declared type: a variable declared `any` can hold a function now and a
+ * number later.
+ */
+export function holdsFunction(def: BoxedDefinition | undefined): boolean {
+  if (!isValueDef(def)) return false;
+  const type = def.value.storedValue?.type;
+  return (
+    type !== undefined &&
+    !type.isUnknown &&
+    type.type !== 'never' &&
+    type.matches('function')
+  );
+}
+
+/**
  * Whether the operator `def` has a definition: an `evaluate`, an
  * `evaluateAsync` or a `canonical` handler. A declaration with a signature
  * only (`ce.declare('h', { signature: '(number) -> number' })`) has none, so

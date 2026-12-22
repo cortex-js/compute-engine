@@ -285,7 +285,10 @@ import {
   evaluateChainForCondition,
   isNearTiePair,
 } from './relational-operator.js';
-import { isExactConstantExpression } from '../boxed-expression/compare.js';
+import {
+  isExactConstantExpression,
+  roundingCrossesBound,
+} from '../boxed-expression/compare.js';
 import {
   assignLoopIndex,
   bindIndexAuthoritatively,
@@ -293,6 +296,7 @@ import {
 } from './utils.js';
 import {
   markDeclaredLocal,
+  markFunctionHolder,
   markOpenIterationVariable,
   markFunctionStatementLocal,
   markSingleFunctionLocal,
@@ -2808,10 +2812,11 @@ function evaluateCondition(
     // `25`, and `25 < 25` is `False`. So an operand whose value is a float
     // is given to the relation as written when it can change the result:
     // its float is at a near tie with the value of an adjacent operand
-    // (`isNearTiePair`), or it is an exact constant expression, whose float
-    // can be wrong by much more than the tolerance when its terms cancel
-    // (`√(10⁶⁰ + 10⁴⁰) − 10³⁰`). The relation then evaluates it again. Two
-    // conditions keep this safe:
+    // (`isNearTiePair`), or on the other side of a bound of an adjacent
+    // symbol with no value than the operand (`roundingCrossesBound`), or it
+    // is an exact constant expression, whose float can be wrong by much more
+    // than the tolerance when its terms cancel (`√(10⁶⁰ + 10⁴⁰) − 10³⁰`). The
+    // relation then evaluates it again. Two conditions keep this safe:
     // - Every operand of the relation must be pure (`isTransitivelyPure`).
     //   An operand with an effect is not run twice, and it can change what
     //   another operand as written reads: with `x := 0.5` and `r()` that
@@ -2835,11 +2840,18 @@ function evaluateCondition(
         c.ops.some((x, i) => readsApproximatedParameter(x, ops[i]))) &&
       c.ops.every((x) => isTransitivelyPure(x))
     ) {
+      const isNearJump = (v: Expression, i: number, other: Expression) =>
+        isNumber(other)
+          ? isNearTiePair(v, other)
+          : roundingCrossesBound(other, c.ops[i], v);
+      // The value of an exact constant can be rounded to an integer, which
+      // reads as an exact number: `tanh(100)` is `1`.
       relationOps = ops.map((v, i) =>
-        isInexactRealNumber(v) &&
+        isNumber(v) &&
         (isExactConstantExpression(c.ops[i]) ||
-          (i > 0 && isNearTiePair(ops[i - 1], v)) ||
-          (i + 1 < ops.length && isNearTiePair(v, ops[i + 1])))
+          (isInexactRealNumber(v) &&
+            ((i > 0 && isNearJump(v, i, ops[i - 1])) ||
+              (i + 1 < ops.length && isNearJump(v, i, ops[i + 1])))))
           ? c.ops[i]
           : v
       );
@@ -5036,7 +5048,26 @@ function definitionAttribute(
   key: string
 ): Expression | undefined {
   if (!isFunction(op, 'DefineFunction')) return undefined;
-  const attributes = op.ops[2];
+  return attributeEntry(op.ops[2], key);
+}
+
+/** The initial value that the `Declare` statement `op` gives to its name, or
+ * `undefined`, read structurally: the positional value operand, or the `value`
+ * entry of the attributes dictionary (see `declareHasValue()`). */
+function initialValueOf(op: Expression): Expression | undefined {
+  if (!isFunction(op, 'Declare') || !declareHasValue(op.ops)) return undefined;
+  if (op.nops > 3) return op.ops[2];
+  const last = op.ops[op.nops - 1];
+  return isDictionary(last) || isFunction(last, 'Dictionary')
+    ? attributeEntry(last, 'value')
+    : last;
+}
+
+/** The entry `key` of `attributes`, a dictionary that can be not boxed yet. */
+function attributeEntry(
+  attributes: Expression | undefined,
+  key: string
+): Expression | undefined {
   if (isDictionary(attributes)) return attributes.get(key);
   if (!isFunction(attributes, 'Dictionary')) return undefined;
   const pair = attributes.ops.find(
@@ -6489,6 +6520,15 @@ function canonicalSequence(
       if (explicitlyDeclared.has(name)) {
         hoisted.value._fixedInitializationType = true;
         hoisted.value.inferredType = false;
+        // A function literal is known before the bodies of the functions of
+        // a program are made canonical. Any other initial value is read
+        // from its type when its `Declare` is canonical, below.
+        if (
+          declared !== undefined &&
+          isFunction(initialValueOf(declared), 'Function') &&
+          !isAssignedName(name)
+        )
+          markFunctionHolder(hoisted.value);
       } else if (
         knownType !== undefined &&
         persistentType !== undefined &&
@@ -6637,6 +6677,21 @@ function canonicalSequence(
     }
   }
   const initializedLater = new Set(laterInitializers.values());
+  // A variable declared with a type wider than a function type, whose
+  // canonical `Declare` gives it a function (`let f: any = makeAdder(1)`): the
+  // statements that follow read `f(2)` as a call (`markFunctionHolder()`).
+  const noteFunctionHolder = (statement: Expression): void => {
+    const declaration = typedStatement(statement);
+    const name = isFunction(declaration, 'Declare')
+      ? sym(declaration.op1)
+      : undefined;
+    if (name === undefined || !explicitlyDeclared.has(name)) return;
+    const type = initialValueOf(declaration)?.type;
+    if (type === undefined || type.isUnknown || type.type === 'never') return;
+    if (!type.matches('function') || isAssignedName(name)) return;
+    const binding = scope?.bindings.get(name);
+    if (isValueDef(binding)) markFunctionHolder(binding.value);
+  };
   let statements: Expression[];
   const withdrawConformances: (() => void)[] = [];
   enterBody();
@@ -6721,6 +6776,7 @@ function canonicalSequence(
           early?.get(op) ??
           holdDefinitions.get(op) ??
           canonicalizeStatement(prepared);
+        noteFunctionHolder(statement);
         if (
           program &&
           (isFunction(statement, 'Declare') || isFunction(statement, 'Assign'))

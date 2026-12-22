@@ -7,7 +7,7 @@ import {
   bigintMaximalPerfectPower,
   integerDigitCount,
 } from '../numerics/bigint.js';
-import { reduceRationalRoot } from '../numerics/rationals.js';
+import { inverse, reduceRationalRoot } from '../numerics/rationals.js';
 import type { Rational } from '../numerics/types.js';
 import {
   COINCIDENCE_BUDGET,
@@ -22,7 +22,9 @@ export {
   realPowerReconstructionDigits,
 };
 
-import { asRational } from './numerics.js';
+import { asRational, exactRationalExponent } from './numerics.js';
+import { branchExponent, canMultiplyExponents } from './branch-exponents.js';
+import { isMergeable } from './effects-of.js';
 import { bignumPreferred, getImaginaryFactor } from './utils.js';
 import {
   exactUnitCircle,
@@ -460,7 +462,12 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
     // through to the `MatrixPower` rewrite.
     const elementWiseMatrix = !isExactInteger(aPow) && isMatrixTyped(a);
 
-    if ((baseNonNeg || outerIsInteger) && !elementWiseMatrix) {
+    // An integer m is not safe for a non-integer n whose convention for a
+    // negative base differs from the one of n·m: (a^{5/6})^2 is not a^{5/3}
+    const keepsBranch =
+      baseNonNeg || canMultiplyExponents(base, branchExponent(aPow), b);
+
+    if ((baseNonNeg || outerIsInteger) && keepsBranch && !elementWiseMatrix) {
       const exponent = ce.expr(['Multiply', aPow, b], {
         form: fullyCanonical ? 'canonical' : 'Power',
       });
@@ -1611,8 +1618,17 @@ export function pow(
   {
     numericApproximation,
     rawExponent,
+    factorsTallied = false,
   }: {
     numericApproximation: boolean;
+    /**
+     * True when `x` is a product whose factors a `Product` has tallied
+     * (`termsAsExpression()`). The powers of its factors are then not
+     * multiplied with `mul()`, which would tally them again: two factors with
+     * the same base that the tally keeps apart (`x·x^0.3`, two draws, two
+     * roots of -13) come back here as the same product, without end.
+     */
+    factorsTallied?: boolean;
     /**
      * The RAW (pre-numericization) exponent of the `Power` node being
      * evaluated, when the caller has it — `options.expression.op2` in an
@@ -2132,7 +2148,11 @@ export function pow(
       typeof exp === 'number' ? Number.isInteger(exp) : exp.isInteger === true;
     const baseNonNeg = base.isNonNegative === true;
 
-    if (baseNonNeg || outerIsInteger) {
+    if (
+      baseNonNeg ||
+      (outerIsInteger &&
+        canMultiplyExponents(base, branchExponent(power), expExpr))
+    ) {
       return pow(base, power.mul(expExpr), { numericApproximation });
     }
   }
@@ -2246,6 +2266,31 @@ export function pow(
       // (`1009` and `1013`): they are folded by the canonical `Multiply`.
       if (ops.filter((op) => isNumber(op)).length > 1)
         return libraryFunction(ce, 'Multiply', ops);
+      // Two factors with the same base (`√x·x^(2/3)`, see
+      // `combinedExponents()`) can have powers whose exponents can be added
+      const bases = x.ops.map((t) =>
+        isFunction(t, 'Power') || isFunction(t, 'Root') || isFunction(t, 'Sqrt')
+          ? t.op1
+          : t
+      );
+      if (
+        !factorsTallied &&
+        new Set(bases.map((b) => b.hash)).size < bases.length
+      ) {
+        // Two draws are never merged: they stay out of the product
+        const draws: Expression[] = [];
+        let product: Expression | undefined;
+        for (const [i, op] of ops.entries()) {
+          if (!isMergeable(bases[i])) draws.push(op);
+          else product = product ? product.mul(op) : op;
+        }
+        if (product && draws.length === 0) return product;
+        return libraryFunction(
+          ce,
+          'Multiply',
+          product ? [product, ...draws] : draws
+        );
+      }
       // return mul(...ops);  // don't call: infinite recursion
       return libraryFn(ce, 'Multiply', ops);
     }
@@ -2267,7 +2312,12 @@ export function pow(
     const [base, rootIdx] = x.ops;
     const expIsInteger =
       typeof exp === 'number' ? Number.isInteger(exp) : exp.isInteger === true;
-    if (base.isNonNegative === true || expIsInteger)
+    const index = exactRationalExponent(rootIdx);
+    if (
+      base.isNonNegative === true ||
+      (expIsInteger &&
+        canMultiplyExponents(base, index && inverse(index), ce.expr(exp)))
+    )
       return pow(base, ce.expr(exp).div(rootIdx), { numericApproximation });
   }
 

@@ -1,7 +1,12 @@
 import { flatten } from './flatten.js';
 import { imaginaryNumber } from './canonical-utils.js';
 import { isImaginaryUnit, isOperatorDef } from './utils.js';
-import { isInferredDefinition, isValueDef } from './definition-guards.js';
+import { isFunctionHolder } from './declared-local.js';
+import {
+  holdsFunction,
+  isInferredDefinition,
+  isValueDef,
+} from './definition-guards.js';
 import type {
   Expression,
   IComputeEngine as ComputeEngine,
@@ -304,7 +309,7 @@ function canonicalJuxtaposition(
             return ce.expr([lhsCanon.symbol]);
           }
 
-          if (def.value.type.matches('function'))
+          if (isDeclaredFunction(ce, lhsCanon.symbol, lhsCanon))
             return ce.expr([lhsCanon.symbol]);
 
           // Uh. Oh. It's a symbol with a value that is not a function.
@@ -1048,9 +1053,13 @@ function isNumericConstant(ce: ComputeEngine, x: Expression): boolean {
   );
 }
 
-/** Is `name` declared as a function — an operator, or a value whose type is
- * a function type? The test the adjacent-pair combiner applies before it
- * reads `f (x)` as a call.
+/** Is `name` a function — an operator, a value whose type is a function type,
+ * or a variable of a wider type (`any`) that holds a function now? The test
+ * the adjacent-pair combiner applies before it reads `f (x)` as a call.
+ *
+ * The last case is noted (`noteProvisionalCall()`): a stored body is derived
+ * again when the variable gets a value that is not a function, and then reads
+ * a product.
  *
  * `occurrence` is the canonical occurrence of `name` being read, when the
  * caller has one. A free name (`isFreeName()`, `binding-unit.ts`) has no
@@ -1067,10 +1076,49 @@ function isDeclaredFunction(
     return !type.isUnknown && type.matches('function');
   }
   const def = ce.lookupDefinition(name);
+  if (def === undefined) return false;
+  if (isOperatorDef(def) || def.value?.type?.matches('function') === true)
+    return true;
+  if (!variableHoldsFunction(ce, name, def)) return false;
+  if (canBeWrittenLater(ce, name, def.value)) noteProvisionalCall(name);
+  return true;
+}
+
+/** Whether a stored body that reads the variable `name`, whose definition is
+ * `def`, is derived again when the variable gets another value. A variable of
+ * a program is shadowed while its program is made canonical, and a statement
+ * or a later program can write it. A parameter of a function literal and a
+ * local of a block get their value in a run of the body. */
+function canBeWrittenLater(
+  ce: ComputeEngine,
+  name: string,
+  def: { _programVariable: boolean }
+): boolean {
   return (
-    def !== undefined &&
-    (isOperatorDef(def) || def.value?.type?.matches('function') === true)
+    !ce._isShadowedParameter(name) ||
+    (def._programVariable && !ce._isFunctionLiteralParameter(name))
   );
+}
+
+/** Whether the variable `name`, whose definition is `def`, holds a function:
+ * its value when it has one, otherwise what the block that declares it gives
+ * to it (`markFunctionHolder()`). The answer is `false` for a parameter of a
+ * function literal, which has no value while the body is made canonical:
+ * `def` can then be a variable of an enclosing scope that it shadows. */
+function variableHoldsFunction(
+  ce: ComputeEngine,
+  name: string,
+  def: ReturnType<ComputeEngine['lookupDefinition']>
+): boolean {
+  if (!isValueDef(def) || ce._isFunctionLiteralParameter(name)) return false;
+  // `storedValue` hides a number in a type computation
+  // (`static-typing-view.ts`), and `_presentValue` does not.
+  const { _presentValue: present } = def.value as {
+    _presentValue?: Expression;
+  };
+  return present === undefined && def.value.storedValue === undefined
+    ? isFunctionHolder(def.value)
+    : holdsFunction(def);
 }
 
 /**
@@ -1160,7 +1208,8 @@ function isParenthesizedFactorName(ce: ComputeEngine, op: Expression): boolean {
   const def = ce.lookupDefinition(sym.symbol);
   if (def === undefined) return true;
   if (isOperatorDef(def)) return false;
-  if (def.value?.type?.matches('function') !== true) return true;
+  if (def.value?.type?.matches('function') !== true)
+    return !variableHoldsFunction(ce, sym.symbol, def);
   return isInferredDefinition(def);
 }
 
@@ -1594,9 +1643,9 @@ function couldBecomeFunction(
  * of type `unknown`, is noted as a provisional application
  * (`couldBecomeFunction()`). A name whose user definition holds a value is
  * noted as a value product (`noteValueProduct()`): `a(t+1)` with `a`
- * assigned `3` is an application once `a(x) := x^2` is defined. A constant,
- * a library definition and a parameter of the literal are not noted: no
- * later definition replaces them. */
+ * assigned `3` is an application once `a(x) := x^2` is defined. A constant
+ * that has its value, a library definition and a parameter of the literal are
+ * not noted: no later definition replaces them. */
 function noteProductReading(
   ce: ComputeEngine,
   name: string,
@@ -1611,8 +1660,10 @@ function noteProductReading(
     !isProvisionalCaptureOpen() ||
     def === undefined ||
     isOperatorDef(def) ||
-    def.value.isConstant ||
-    ce._isShadowedParameter(name) ||
+    // A constant of a program gets its value when its `Declare` runs.
+    (def.value.isConstant &&
+      !(def.value._programVariable && def.value.storedValue === undefined)) ||
+    !canBeWrittenLater(ce, name, def.value) ||
     isLibraryDefinition(ce, name, def)
   )
     return;

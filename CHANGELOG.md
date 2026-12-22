@@ -8,13 +8,36 @@
   reads `θ`, as `executeEpsil` does. A `parseLatex` that calls `ce.parse()`
   reads `theta`, which the program does not define.
 
-### Resolved Issues
+### Behavior Changes
 
-- **A list with the derivative of a parameter has the values of its own call**
-  (CE-4156). With `function g(w) { map(k => D(w^2, w), 1..2) }`, `g(4)` after
-  `g(3)` is now `[8,8]`; it was `[6,6]`, the value of the first call. A list
-  comprehension, `filter`, `reduce` and a `series` over a local variable had the
-  same defect.
+- **`\varphi`, `\zeta`, `\delta_1` and `\gamma_1` read the variables `varphi`,
+  `zeta`, `delta_1` and `gamma_1` when they are declared** (CE-4077). In an
+  Epsil program, after `let varphi = 0.3`, `$\varphi + 1.0$` is `1.3`; it was
+  `2.618…`, the golden ratio plus 1. After `let zeta = 0.1`, `$2\zeta$` is
+  `0.2`; it was an error. After `let delta_1 = 4`, `$\delta_1$` is `4`; it was
+  `0`, a Kronecker delta. The variables `φ`, `ζ`, `δ_1` and `γ_1` are read the
+  same way, and so are `\pi_1` (`pi_1`) and `x_\gamma` (`x_gamma`). The same
+  holds in LaTeX after `ce.assign('varphi', 0.3)` or `ce.declare()`, and when
+  `delta` is declared as a list, `\delta_1` is its first element. With no such
+  declaration nothing changes. When `zeta` is declared as a number, `\zeta(2)`
+  is a product: write `\operatorname{Zeta}(2)` for the zeta function, and
+  `\operatorname{GoldenRatio}` for the golden ratio when `varphi` is declared.
+  The engine still writes `GoldenRatio` as `\varphi`, `Zeta(3)` as `\zeta(3)`
+  and `KroneckerDelta(1)` as `\delta_{1}`, so this LaTeX reads back as your
+  variable where you declare one. A bare `\pi` is always the constant.
+
+- **A product, a quotient or a power of fractional powers of a variable that
+  can be negative keeps more than one power** (CE-4074), where it gave one:
+  `sqrt(x) * root(3)(x)` was `x^(5/6)` and is now `root(3)(x) * sqrt(x)`, and
+  `expand((sqrt(x) + root(3)(x))^2)` was `x + 2x^(5/6) + x^(2/3)` and is now
+  `x + x^(2/3) + 2root(3)(x) * sqrt(x)`. Declare the variable
+  `real<0..>`, or assume `x >= 0`, to get one power.
+
+- **Equality chains accept more than two operands.** Epsil's `1 == 1 == 2`
+  and MathJSON's `["Equal", 1, 1, 2]` now return false without an
+  unexpected-argument diagnostic on the last operand.
+
+### Resolved Issues
 
 - **A derivative, an integral, a limit or a solution in a function or a list
   that a function returns has the values of the local variables** (CE-4194).
@@ -30,6 +53,72 @@
   `function g(p) { D(D(2*u*t*p, u), t) }`, `g(t)` is now `4t`; it was `2t`. With
   `integrate(integrate(2*u*t*p, (u, 0, 1)), (t, 0, 1))`, it is `1/3`; it was
   `1/2 * t`.
+
+- **A dictionary pattern that repeats a name matches only when the values are
+  the same** (CE-4172), as a list pattern does.
+  `match {x: 1, y: 2} { {x: a, y: a} => a; _ => "no" }` gave `2` and now gives
+  `"no"`. The same holds for a name repeated in a nested dictionary, in a list
+  or a tuple that contains a dictionary, and as a `...rest`, and for `match()`
+  of a dictionary with a wildcard that occurs twice. A pattern such as
+  `{x: k * ...m, y: k}`, where a product comes before the repeated name, is
+  tried with the first factor only: put the key `y` first.
+
+- **A function that stores a `map` or a comprehension with the derivative of a
+  parameter gives the value of each call** (CE-4156). With
+  `function g(w) { let dg = map(k => D(w^2, w), 1..2); dg[1] }`, `g(3)` and then
+  `g(4)` gave `6` and `6`, and now give `6` and `8`. A derivative of a
+  derivative had the same defect with no collection: with
+  `g(u, w) = D(D(u^2 * w^2, u), w)`, `g(1, 3)` and then `g(2, 3)` gave `12` and
+  `12`, and now give `12` and `24`. A `Filter` whose condition reads such a
+  derivative is computed again when the variable is assigned.
+  `filter`, `reduce` and a `series` over a local variable had the same defect.
+
+- **A comparison with the bound of an assumption no longer depends on how the
+  bound is rounded** (CE-4128). After `assume(x <= 2/3)`, `x == 2/3` was
+  `False` and `x != 2/3` and `N(x < 2/3)` were `True`; all three now stay
+  unevaluated, because `x` can be `2/3`. In the other direction, `N(x <= 1/3)`
+  after `assume(x <= 1/3)` stayed unevaluated and is now `True`. The same holds
+  for a bound such as `sqrt(2)`, for `isEqual()` and `isLess()`, and for a
+  comparison of a list with a number, `N([x, 5] < 2/3)`. Two cases are not fixed:
+  under `N()`, a computed list such as `Range(1, 2)/3`, and the equality of two
+  lists or tuples (`N([x, 1] == [2/3, 1])`), are still rounded before they are
+  compared.
+
+- **The exponents of two powers of `x` are added only when the value at a
+  negative `x` stays the same** (CE-4074). `x^(2/3)` is the real root at a
+  negative `x`, and `x^(1/2)` is the principal complex value, so
+  `x^(1/2) * x^(2/3)` is no longer `x^(7/6)`: `evaluate()` gives
+  `x^(2/3) * sqrt(x)`, which is `11.31i` at `x = -8`, as the product is. The
+  same holds for `sqrt(x) * x^(1/6)`, for a quotient such as
+  `sqrt(x) / root(3)(x)`, for `(x^(5/6))^2`, which stays as it is, and for
+  `simplify()`. The exponents are still added when the value is the same
+  (`x^(1/3) * x^(2/3)` is `x`), and when `x` is declared or assumed to be
+  nonnegative. The integral of such a product keeps both powers and is right
+  for a negative `x` too: that of `sqrt(x) * x^(2/3)` is
+  `6/13 * x^(5/3) * sqrt(x)`. The integral of `sqrt(x) / root(3)(x)`, which
+  stayed unevaluated, is `6/7 * x^(2/3) * sqrt(x)`.
+
+- **Small oscillations in numeric limits are easier to distinguish from
+  convergence.** The numeric limit of `1 + sin(x)/10^9` at infinity now
+  gives `NaN`. The limit of `floor(sqrt(x))/(sqrt(x)+1)` is 1, including
+  under symbolic evaluation (CE-4010).
+
+- **Right-hand limits at zero can expand the sine inside a logarithm**
+  (CE-3876). For example, `limit(x*sqrt(x)*ln(sin(x)), x, 0, 1)` is 0.
+  The two-sided real limit stays unevaluated.
+
+- **`N()` of the determinant of a small matrix of real constants is `0` when only
+  an identity shows that it is 0** (CE-4057). The determinant of
+  `[[sin(1), sin(2), sin(3)], [sin(4), sin(5), sin(6)], [sin(7), sin(8), sin(9)]]`
+  gave `1.53056620326460333071e-22` and now gives `0`. A small determinant that
+  is not 0 has its last digits right: that of the 4×4 matrix of `ln(2)` to
+  `ln(17)` gave `-0.00000478353030231296208292` and now gives
+  `-0.00000478353030231296232803`. This applies when the cells are
+  sums, products, powers and elementary functions of real constants and the
+  expanded determinant is small: up to order 5 for a matrix with no zero cell
+  and one term in each cell. Otherwise, as for the 6×6 matrix of `sin(1)` to
+  `sin(36)` or for complex cells, the determinant is computed from rounded cells
+  as before.
 
 - **The index of a list comprehension does not capture a name of the formula
   that a call gives to a parameter** (CE-4192, CE-4190). With
@@ -78,6 +167,17 @@
   `Series`, and `symbol("x")` can name the variable. `ND`, `NIntegrate` and
   `NLimit` run a requested evaluation even in a product with zero.
 
+- **A variable declared `any` that holds a function is called before a
+  parenthesis in a `$…$` LaTeX island** (CE-4067). After
+  `let f: any = (x) => x + 1`, `$f(2)$` is 3; it was `2(x) => x + 1`, the
+  product of the function and 2. The same holds for the types `unknown` and
+  `expression`, and for a variable of a function or of a `do` block. A
+  function body that reads such a variable follows its value: after `f = 3`,
+  it gives the product 6. A parameter declared `any` is still a factor. In a
+  statement that is not in a function, so is a variable to which the same
+  program gives both a number and a function. Declare the type `function` for
+  them.
+
 - **An oscillatory integral of one sign keeps the adaptive error estimate
   when the original samples reveal a distant peak** (CE-3919). This avoids
   reporting a small error from extrapolating only the earlier oscillations.
@@ -89,12 +189,6 @@
   `['_f', '_a']` matched against `ψ(1)` captures the symbol for `_f`.
   `conjugate(ζ => ζ * i)(2)` gave an error and now gives `-2i`. With `θ`
   declared `real`, `D(Zeta(θ), θ)` did not compile and now does.
-
-### Behavior Changes
-
-- **Equality chains accept more than two operands.** Epsil's `1 == 1 == 2`
-  and MathJSON's `["Equal", 1, 1, 2]` now return false without an
-  unexpected-argument diagnostic on the last operand.
 
 ## 0.233.0 _2026-12-22_
 

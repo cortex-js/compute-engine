@@ -29,7 +29,11 @@ import {
   wildcardName,
   wildcardType,
 } from './pattern-utils.js';
-import { firstAccepted, type InternalMatchOptions } from './match.js';
+import {
+  addCapture,
+  firstAccepted,
+  type InternalMatchOptions,
+} from './match.js';
 import { scopeChainDeclarationCount } from '../scope-declaration-count.js';
 import { staticScopeOf } from './ambient-chain.js';
 import { isInertTagConstructor } from './definition-guards.js';
@@ -1516,7 +1520,12 @@ function matchPattern(
 
 /** Match `pattern` against `subject`, accumulating captures into `sub`.
  * Structurally descends `Dictionary`/`List`/`Tuple` patterns that contain a
- * dictionary; hands every dict-free subtree to the generic matcher. */
+ * dictionary; hands every dict-free subtree to the generic matcher.
+ *
+ * The matcher gets the captures of the previous parts, so that a product
+ * matches with the factor that a repeated name already has. `match()` of a
+ * string, a dictionary or an object does not read them, so each capture is
+ * also compared here (`addCapture()`). */
 function matchInto(
   ce: ComputeEngine,
   subject: Expression,
@@ -1524,9 +1533,13 @@ function matchInto(
   sub: Substitution
 ): boolean {
   if (!patternHasDict(pattern)) {
-    const s = subject.match(pattern);
+    const s = subject.match(pattern, { substitution: sub });
     if (s === null) return false;
-    for (const k of Object.keys(s)) sub[k] = s[k];
+    for (const k of Object.keys(s)) {
+      // An anonymous wildcard captures nothing.
+      if (k === '_' || k === '__' || k === '___') continue;
+      if (!addCapture(sub, k, s[k])) return false;
+    }
     return true;
   }
   if (isFunction(pattern, 'Dictionary'))
@@ -1595,12 +1608,14 @@ function matchSeqInto(
       return false;
 
   const restName = wildcardName(els[restIdx])!;
-  if (restName.replace(/^_+/, '').length)
-    sub[restName] = wrapRest(
-      ce,
-      sOps.slice(prefix.length, sOps.length - suffix.length)
-    );
-  return true;
+  if (!restName.replace(/^_+/, '').length) return true;
+  // The operands are structural, as in a capture of the generic matcher: a
+  // repeated name is compared in that form, where `sqrt(2)` is a call and not
+  // a number.
+  const rest = sOps
+    .slice(prefix.length, sOps.length - suffix.length)
+    .map((op) => op.structural);
+  return addCapture(sub, restName, wrapRest(ce, rest));
 }
 
 /** True if `expr` contains a `["Dictionary", …]` node anywhere. */

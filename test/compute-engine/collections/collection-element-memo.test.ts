@@ -486,6 +486,29 @@ describe('dependency-precise invalidation (Tycho item 127)', () => {
 
     ce.tolerance = saved; // shared engine: restore
   });
+
+  it.each([undefined, 3])(
+    'the variable of a derivative is a dependency, with the first value %s (CE-4156)',
+    (first) => {
+      // The value of `D(w², w)` is `2w`, and the comparison reads `w`.
+      const ce = new ComputeEngine();
+      if (first !== undefined) ce.assign('w', first);
+      const m = ce.box([
+        'Filter',
+        ['Range', 1, 20],
+        ['Function', ['Less', 'k', ['D', ['Power', 'w', 2], 'w']], 'k'],
+      ]);
+      expect(m.count).toBe(first === undefined ? undefined : 5);
+      expect([...m.each()].length).toBe(first === undefined ? 0 : 5);
+      ce.assign('w', 5);
+      expect(m.count).toBe(9);
+      expect([...m.each()].length).toBe(9);
+      expect(validElementMemo(m)?.complete).toBe(true);
+      ce.assign('w', 7);
+      expect(validElementMemo(m)).toBeUndefined();
+      expect([...m.each()].length).toBe(13);
+    }
+  );
 });
 
 describe('review-round pins (2026-08-02, round 3)', () => {

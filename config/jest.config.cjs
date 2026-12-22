@@ -1,3 +1,5 @@
+if (process.platform === 'win32') require('./windows-test-account.cjs');
+
 module.exports = {
   rootDir: require('node:path').resolve(__dirname, '..'),
   prettierPath: require.resolve('prettier-2'),

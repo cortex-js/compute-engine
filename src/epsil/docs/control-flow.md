@@ -1268,6 +1268,17 @@ match {x: 3, y: 4, z: 5} {
 binds `px = 3` and `py = 4` (the extra `z` key is ignored) and evaluates to
 `7`.
 
+A name that a pattern repeats has one value: the case matches only when the
+values are the same. This holds for a list, a tuple and a dictionary:
+
+```epsil
+match {x: 1, y: 2} {
+  {x: a, y: a} => a
+  _ => "different"
+}
+// ➔ "different"
+```
+
 ### Typed bindings
 
 Write `:integer` to check the type without introducing a name. The full

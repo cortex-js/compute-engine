@@ -281,6 +281,143 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
       ).toBe('0');
     });
 
+    // CE-4067
+    describe('a lowercase variable with a type wider than a function type', () => {
+      const f = 'let f: any = (x) => x + 1\n';
+
+      test('is called when it holds a function', () => {
+        expect(run('let f: any = (x) => x + 1\n$f(2)$')).toBe('3');
+        for (const type of ['unknown', 'expression'])
+          expect(run(`let f: ${type} = (x) => x + 1\n$f(2)$`)).toBe('3');
+        expect(run('const f: any = (x) => x + 1\n$f(2)$')).toBe('3');
+        expect(run('let f: any = () => 7\n$f()$')).toBe('7');
+      });
+
+      test('in a product, a power, a sum and its own argument', () => {
+        expect(run(`${f}$2f(2)^2$`)).toBe('18');
+        expect(run(`${f}$(f)(2)$`)).toBe('3');
+        expect(run(`${f}$1 + f(2)$`)).toBe('4');
+        expect(run(`${f}$f(f(2))$`)).toBe('4');
+        expect(run(`${f}let k: any = 3\n$k f(2) + k(f(1))$`)).toBe('15');
+      });
+
+      test('when the initial value is not a function literal', () => {
+        expect(run('function h(x) { x + 1 }\nlet f: any = h\n$f(2)$')).toBe(
+          '3'
+        );
+        expect(
+          run('function mk(n) { (x) => x + n }\nlet f: any = mk(1)\n$f(2)$')
+        ).toBe('3');
+        expect(run('let f: any = Sin\n$f(0)$')).toBe('0');
+      });
+
+      test('in a function that is before or after it, and as a local', () => {
+        expect(run(`function g(t) { $f(t)$ }\n${f}g(2)`)).toBe('3');
+        expect(run(`do {\n${f}$f(2)$\n}`)).toBe('3');
+        expect(run(`function g(t) {\n${f}$2f(t)$\n}\n[g(1), g(2)]`)).toBe(
+          '[4,6]'
+        );
+        // The function calls itself.
+        expect(
+          run(
+            'let f: any = (n) => if n <= 0 { 0 } else { n + $f(n-1)$ }\n$f(3)$'
+          )
+        ).toBe('6');
+      });
+
+      test('in a function, when the initial value is not a literal', () => {
+        const g = 'function g(t) { $f(t)$ }\n';
+        const mk = 'function mk(n) { (x) => x + n }\n';
+        expect(run(`${mk}let f: any = mk(1)\n${g}g(2)`)).toBe('3');
+        expect(run(`${mk}${g}let f: any = mk(1)\ng(2)`)).toBe('3');
+        expect(run(`${mk}const f: any = mk(1)\n${g}g(2)`)).toBe('3');
+        expect(run(`function h(x) { x + 1 }\n${g}let f: any = h\ng(2)`)).toBe(
+          '3'
+        );
+        expect(run(`${g}let f: any = Sin\ng(0)`)).toBe('0');
+      });
+
+      test('a function follows each assignment of its program', () => {
+        expect(
+          run(
+            'let f: any = 3\nfunction g(t) { $f(t)$ }\nlet a = g(2)\nf = (x) => x + 1\nlet b = g(2)\nf = 5\n[a, b, g(2)]'
+          )
+        ).toBe('[6,3,10]');
+        expect(
+          run(
+            'let f: any = 3\nlet h = (t) => $f(t)$\nlet a = h(2)\nf = (x) => x + 1\n[a, h(2)]'
+          )
+        ).toBe('[6,3]');
+        // A constant function follows too, and stays a constant.
+        const ce = new ComputeEngine();
+        run('let f: any = 3\nconst h = (t) => $f(t)$', ce);
+        run('f = (x) => x + 1', ce);
+        expect(run('h(2)', ce)).toBe('3');
+        expect(executeEpsil(ce, 'h = 4').value.toString()).toContain(
+          'constant-assignment'
+        );
+      });
+
+      test('a variable that is a number first, then a function', () => {
+        for (const first of ['let f: any = 3', 'let f: any']) {
+          const ce = new ComputeEngine();
+          run(`${first}\nfunction g(t) { $f(t)$ }`, ce);
+          run('f = (x) => x + 10', ce);
+          expect(run('g(2)', ce)).toBe('12');
+        }
+      });
+
+      test('a function that calls itself, assigned to a declared variable', () => {
+        const assign = 'f = (n) => if n <= 0 { 0 } else { n + $f(n-1)$ }\n';
+        for (const type of ['any', 'unknown'])
+          for (const value of ['', ' = 0']) {
+            const first = `let f: ${type}${value}\n`;
+            expect(run(`${first}${assign}f(3)`)).toBe('6');
+            const ce = new ComputeEngine();
+            run(first, ce);
+            run(assign, ce);
+            expect(run('f(3)', ce)).toBe('6');
+          }
+      });
+
+      test('a removed value is not a function', () => {
+        const ce = new ComputeEngine();
+        run(f, ce);
+        ce.assign('f', undefined);
+        ce.assign('f', 3);
+        expect(run('$f(2)$', ce)).toBe('6');
+        ce.assign('f', undefined);
+        expect(
+          ce.box(['InvisibleOperator', 'f', ['Delimiter', 2]]).operator
+        ).toBe('Multiply');
+      });
+
+      test('is a factor when it holds a number', () => {
+        expect(run('let k: any = 3\n$k(2)$')).toBe('6');
+        expect(run(`${f}f = 3\n$f(2)$`)).toBe('6');
+      });
+
+      test('a parameter, a local or an index of the same name hides it', () => {
+        expect(run(`${f}function g(f: any) { $f(2)$ }\ng(5)`)).toBe('10');
+        expect(run(`${f}function g(f: number) { $f(2)$ }\ng(5)`)).toBe('10');
+        expect(run(`${f}function g() { let f: any = 5; $f(2)$ }\ng()`)).toBe(
+          '10'
+        );
+        expect(run(`${f}$\\sum_{f=1}^{3} f(2)$`)).toBe('12');
+      });
+
+      test('follows its value in the next programs of a session', () => {
+        const ce = new ComputeEngine();
+        run(`${f}function g(t) { $f(t)$ }`, ce);
+        const values = () => [run('$f(2)$', ce), run('g(2)', ce)];
+        expect(values()).toEqual(['3', '3']);
+        run('f = 3', ce);
+        expect(values()).toEqual(['6', '6']);
+        run('f = (x) => x + 10', ce);
+        expect(values()).toEqual(['12', '12']);
+      });
+    });
+
     test('a value computed from data is a factor', () => {
       expect(run('let A = 1\nA = A + 1\n$-A(3)$')).toBe('-6');
       expect(run('let A = sqrt(4)\n$A(3)$')).toBe('6');
@@ -445,6 +582,29 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
 
       test('a constant with no variable of its name is not changed', () => {
         expect(run('let x = 2\n$x\\gamma$')).toBe('2 * "EulerGamma"');
+      });
+
+      test.each([
+        ['let varphi = 0.3\n$\\varphi + 1.0$', '1.3'],
+        ['let zeta = 0.1\n$2\\zeta$', '0.2'],
+        ['let delta_1 = 4\n$\\delta_1$', '4'],
+        ['let gamma_1 = 2\n$\\gamma_1$', '2'],
+        ['let varphi_1 = 2\n$\\varphi_1$', '2'],
+      ])('CE-4077: %j is %s', (program, value) => {
+        expect(run(program)).toBe(value);
+      });
+
+      test('CE-4077: other forms of these commands', () => {
+        expect(run('let zeta = 0.1\nzeta = 0.2\n$2\\zeta$')).toBe('0.4');
+        expect(run('let zeta = 0.1\n$\\zeta(2)$')).toBe('0.2');
+        expect(run('function zeta(x) { x + 1 }\n$\\zeta(2)$')).toBe('3');
+        expect(run('let f = (varphi) => $\\varphi + 1$\nf(2)')).toBe('3');
+        expect(run('let zeta_1 = 3\n$\\zeta^2_1$')).toBe('9');
+        expect(run('let pi_1 = 3\n$\\pi_1$')).toBe('3');
+        expect(run('let x_gamma = 3\n$x_\\gamma$')).toBe('3');
+        // The other subscripts are still Kronecker deltas.
+        expect(run('let delta_1 = 4\n$\\delta_1 + \\delta_{22}$')).toBe('5');
+        expect(run('let delta = 4\n$\\delta + \\delta_{22}$')).toBe('5');
       });
     });
 
@@ -628,8 +788,19 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
       });
 
       test('the commands of the library', () => {
-        expect(run('let φ = 2\n$\\varphi$')).toBe('"GoldenRatio"');
+        expect(run('let ϕ = 2\n$\\varphi$')).toBe('"GoldenRatio"');
         expect(run('let θ = 2\n$\\pi$')).toBe('pi');
+      });
+
+      // CE-4077
+      test('the commands that are a constant or a function with no variable', () => {
+        expect(run('let φ = 0.3\n$\\varphi + 1.0$')).toBe('1.3');
+        expect(run('let ϕ = 1\nlet φ = 2\n$10\\phi + \\varphi$')).toBe('12');
+        expect(run('let ζ = 0.1\n$2\\zeta$')).toBe('0.2');
+        expect(run('let δ_1 = 4\n$\\delta_1$')).toBe('4');
+        expect(run('let γ₁ = 2\n$\\gamma_1$')).toBe('2');
+        expect(run('let φ_1 = 2\n$\\varphi_1$')).toBe('2');
+        expect(run('let x_γ = 2\n$x_\\gamma$')).toBe('2');
       });
     });
 

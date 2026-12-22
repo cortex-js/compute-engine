@@ -49,6 +49,7 @@ import type {
   Scope,
 } from '../global-types.js';
 import type { ValueReads } from './literal-reads.js';
+import { holdsFunction } from './definition-guards.js';
 
 /** A definition waiting on a symbol. An operator definition built from a
  * `Function` literal, or a VALUE definition holding one: a function-typed
@@ -703,7 +704,8 @@ export function repairProvisionalDependents(
     const callable =
       justInstalled === undefined ||
       'signature' in justInstalled ||
-      (justInstalled as BoxedValueDefinition).type.matches('function');
+      (justInstalled as BoxedValueDefinition).type.matches('function') ||
+      holdsFunction({ value: justInstalled as BoxedValueDefinition });
     if (!callable || !hasWaitingDefinitions(ce, name, false)) return;
   }
   // `declaredIn` is the scope that now holds the new binding of `name`, when
