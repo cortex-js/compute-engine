@@ -214,6 +214,12 @@ of the difference scales with its terms, and the tolerance scales with the
 result, so the answer for a true identity can be `true` or `undefined` from one
 call to the next.
 
+A sum of quotients is `0` when its numerator over one denominator is the zero
+polynomial: `(2m/r − 1)/(1 − 2m/r) + 1` is `0` (`simplifyZeroRationalSum()` in
+`symbolic/simplify-rational-sum.ts`). A function such as `cos(u)` is an unknown
+of the polynomial, so no identity of the function is used. The sum must have
+exact rational coefficients and a limited size.
+
 ### When a real-only rewrite must decline
 
 A real-only rewrite is skipped when the operand's declared type admits

@@ -27,6 +27,14 @@
   `function wrap(k: integer, x) { if k == 0 { x } else { [wrap(k - 1, x)] } }`,
   `wrap(2, p)` stays `wrap(2, p)`.
 
+- **`simplify` reduces a sum of quotients to 0 when it is always 0, also when
+  the sum is large, has only one quotient, or holds functions** (CE-3820). With
+  `let F = D(s / (s^2 + 1), s, s)`,
+  `simplify(F - 2s * (s^2 - 3) / (s^2 + 1)^3)` is 0; it stayed a sum of two
+  quotients, although `together` gave 0. `simplify((2m/r - 1) / (1 - 2m/r) + 1)`
+  is 0 too. A function such as `cos(u)` or `sqrt(x)` is read as an unknown, so a
+  sum that is 0 only by an identity of the function can stay as it is.
+
 - **`simplify` keeps a function literal whose body is a constant usable**
   (CE-3938). With `let t = [u^2, 3]`, evaluating the stored value of
   `simplify(D(t[1], u))` printed "Assertion failed" and gave the error "Function

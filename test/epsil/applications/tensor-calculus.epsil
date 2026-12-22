@@ -381,12 +381,9 @@ check(
   inverseMetric(spherical),
   inverse(spherical),
 )
-// workaround (CE-3820): `simplify` leaves `((2m) / r - 1) / ((-2m) / r + 1) + 1`;
-// `together` reduces it to 0.
-check(
+checkZero(
   "Schwarzschild g_tt g_rr = -1",
-  together(schwarzschild[1][1] * schwarzschild[2][2] + 1),
-  0,
+  schwarzschild[1][1] * schwarzschild[2][2] + 1,
 )
 // g^ik g_kj = delta^i_j
 check(
@@ -666,7 +663,7 @@ function orthogonalCurvature(g: matrix, xs: list<symbol>, w) {
   let Ev = D(evaluate(g[1][1]), evaluate(q))
   let K = -(D(evaluate(Gu / w), evaluate(p)) + D(evaluate(Ev / w), evaluate(q)))
     / (2w)
-  // workaround (CE-3820): `simplify` alone leaves the torus value as a
+  // workaround (CE-4150): `simplify` alone leaves the torus value as a
   // quotient with sin(2u) and (c + rho cos(u))^3; `together` before it
   // reduces it.
   simplify(together(K))
@@ -685,13 +682,9 @@ let torusArea = areaElement(torus)
 torusArea = torusArea |> abs(c + rho * cos(u)) -> c + rho * cos(u)
 check("area element of the torus", torusArea, rho * (c + rho * cos(u)))
 let torusK = orthogonalCurvature(torus, torusCoords, torusArea)
-// workaround (CE-3820): the value is `cos(u) rho^2 / (cos(u) rho^4 + c rho^3)`,
-// and `simplify` does not cancel its difference with the textbook form;
-// `together` does.
-check(
+checkZero(
   "Gaussian curvature of the torus",
-  together(torusK - cos(u) / (rho * (c + rho * cos(u)))),
-  0,
+  torusK - cos(u) / (rho * (c + rho * cos(u))),
 )
 checkZero(
   "the outer equator is curved like a sphere",
@@ -755,9 +748,8 @@ check(
 )
 // The vacuum: the Ricci tensor vanishes, all 16 components.
 let schwarzschildRicci = ricci(schwarzschildGamma, spacetimeCoords)
-// workaround (CE-3820): `simplify` leaves sums of fractions such as
-// `(2m^2) / r^4 - (m^2) / (((-2m) / r + 1) * r^4) + …` that are 0;
-// `together` reduces them.
+// `together` first writes each component, a sum of fractions such as
+// `(2m^2) / r^4 - (m^2) / (((-2m) / r + 1) * r^4) + …`, as one fraction.
 check(
   "Schwarzschild is Ricci-flat",
   nonzeroComponents(map(together, flatten(schwarzschildRicci))),
@@ -1238,7 +1230,7 @@ check(
 )
 // The plane in polar coordinates: the line x = 1 is r = sqrt(1 + s^2),
 // theta = arctan(s).
-// workaround (CE-3820): `simplify` leaves the residual
+// workaround (CE-4148): `simplify` leaves the residual
 // `-(s^2) / (s^2 + 1)^(3/2) + 1 / sqrt(s^2 + 1) - sqrt(s^2 + 1) / (s^4 + 2s^2 + 1)`,
 // which is 0; the check evaluates it at sample points.
 let lineResidual =

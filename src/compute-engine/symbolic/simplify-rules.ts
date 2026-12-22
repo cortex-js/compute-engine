@@ -50,6 +50,7 @@ import { simplifyHyperbolic } from './simplify-hyperbolic.js';
 import { simplifyTrigSum } from './simplify-trig-sum.js';
 import { simplifyOperandFacts } from './simplify-operand-facts.js';
 import { simplifyErfcSum } from './simplify-error-function.js';
+import { simplifyZeroRationalSum } from './simplify-rational-sum.js';
 import {
   ODD_SPECIAL_FUNCTIONS,
   simplifyOddEvenSum,
@@ -550,6 +551,12 @@ export const SIMPLIFY_RULES: Rule[] = [
 
     return { value: result, because: 'put quotients over one denominator' };
   },
+
+  // A sum of quotients whose numerator over one denominator is the zero
+  // polynomial -> 0. The rule above computes a GCD, so it takes only small
+  // sums; this one takes a larger sum, a sum with one quotient
+  // (`(2m/r − 1)/(1 − 2m/r) + 1`) and a sum that holds functions.
+  simplifyZeroRationalSum,
 
   // Try to expand the expression:
   // x*(y+z) -> x*y + x*z

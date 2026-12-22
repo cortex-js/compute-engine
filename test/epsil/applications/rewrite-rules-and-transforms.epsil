@@ -509,15 +509,10 @@ for (f, expected) in laplaceCases {
   checkSame("laplace {lIndex}", laplace(f), expected)
 }
 // t^2 cos(t): sympy gives 1/(s + i)^3 + 1/(s - i)^3 = 2s(s^2 - 3)/(s^2 + 1)^3.
-// workaround (CE-3820): `simplify` leaves the difference of the two forms of
-// this rational function as a sum of two fractions; `together` gives 0.
-// workaround: `together` holds its operand, and a call in it is combined as
-// it is written, so the transform is computed first.
-let tSquaredCos = laplace(t^2 * cos(t))
-check(
+checkSame(
   "laplace t^2 cos t",
-  together(tSquaredCos - 2s * (s^2 - 3) / (s^2 + 1)^3),
-  0,
+  laplace(t^2 * cos(t)),
+  2s * (s^2 - 3) / (s^2 + 1)^3,
 )
 check("constants are factored out", laplace(a * b * sin(t)), a * b / (s^2 + 1))
 

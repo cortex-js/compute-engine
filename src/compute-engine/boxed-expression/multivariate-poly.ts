@@ -200,16 +200,18 @@ export class MPoly {
 
   /**
    * Exact division `a / b` over ℤ. Returns the quotient, or `null` when `b`
-   * does not divide `a` exactly. Used to verify GCD candidates.
+   * does not divide `a` exactly, or when the division takes more than
+   * `maxSteps` steps (one for each term of the quotient). Used to verify GCD
+   * candidates.
    */
-  static tryDivide(a: MPoly, b: MPoly): MPoly | null {
+  static tryDivide(a: MPoly, b: MPoly, maxSteps = 500000): MPoly | null {
     if (b.isZero()) return null;
     const lb = b.leadingLex()!;
     let r = a.clone();
     const q = new MPoly(a.vars);
     let guard = 0;
     while (!r.isZero()) {
-      if (++guard > 500000) return null;
+      if (++guard > maxSteps) return null;
       const lr = r.leadingLex()!;
       if (!lr.exp.every((x, i) => x >= lb.exp[i])) return null;
       if (lr.c % lb.c !== 0n) return null;
