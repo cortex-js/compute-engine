@@ -202,6 +202,11 @@
   which no longer has a note about the signature of `If`. The `valueRange` of
   the result of `executeEpsil()` is the range of the assignment.
 
+- **`Symbol` with an integer larger than 1,000,000 gives the symbol that it
+  names** (CE-3980), as with a smaller integer. `D(symbol("x", 1000001)^2,
+  x1000001)` is `2 * x1000001`; it was 0. The same holds for `integrate` and
+  `polynomialDegree`.
+
 - **In a function of an Epsil module, a derivative cancels with the same symbol
   of the module** (CE-3736). With
   `export function f() { cos(q) - D(sin(q), q) }` in a module, `f()` is 0 in the

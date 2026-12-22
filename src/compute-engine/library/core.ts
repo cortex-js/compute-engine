@@ -8310,7 +8310,7 @@ function symbolNameOf(ops: ReadonlyArray<Expression>): string {
       (x) =>
         sym(x) ??
         (isString(x) ? x.string : undefined) ??
-        asSmallInteger(x)?.toString() ??
+        asBigint(x)?.toString() ??
         ''
     )
     .join('');
@@ -14687,7 +14687,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // call is the symbol. If the call stayed, the operators that look for
         // a variable by its name (`D`, `Integrate`) and the inlining of a
         // function body would read it as a constant: the name is in a string.
-        if (ops.every((x) => isString(x) || asSmallInteger(x) !== null))
+        // An integer of any size is accepted, as in `isComputedNameCall()`:
+        // a call that neither of them recognizes is read as a constant.
+        if (ops.every((x) => isString(x) || asBigint(x) !== null))
           return ce.symbol(symbolNameOf(ops));
 
         // Do not canonicalize any symbol, i.e.
