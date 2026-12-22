@@ -489,15 +489,28 @@ export function boundedRemainderRatio(
   const { op1: n, op2: d } = e;
   if (!isFunction(n) || !isLibraryOperator(n)) return undefined;
   const rounded = (f: Expression) =>
+    isFunction(f) && f.nops === 1 &&
     ['Floor', 'Ceil', 'Round', 'Truncate'].includes(f.operator) &&
     isLibraryOperator(f);
   const variable = (f: Expression) => isSymbol(f, x);
-  const grows = variable(d) || (isFunction(d, 'Power') && isLibraryOperator(d) &&
-    ((variable(d.op1) && isNumber(d.op2) && d.op2.isPositive === true &&
-      d.op2.isFinite === true) ||
-     (isSymbol(d.op1, 'ExponentialE') && variable(d.op2))));
+  // An additive real constant disappears along with the rounding error.
+  // Only remove it for the growth and equality checks. In particular the
+  // binomial rule below needs the actual denominator.
+  const withoutOffset = (f: Expression) => {
+    if (!isFunction(f, 'Add') || !isLibraryOperator(f)) return f;
+    const rest = f.ops.filter((t) => !(isNumber(t) && t.isFinite && t.im === 0));
+    return rest.length === 1 ? rest[0] : f;
+  };
+  const u = withoutOffset(d);
+  const grows =
+    variable(u) ||
+    (isFunction(u, 'Sqrt') && isLibraryOperator(u) && variable(u.op1)) ||
+    (isFunction(u, 'Power') && isLibraryOperator(u) &&
+      ((variable(u.op1) && isNumber(u.op2) && u.op2.isPositive === true &&
+        u.op2.isFinite === true) ||
+       (isSymbol(u.op1, 'ExponentialE') && variable(u.op2))));
   if (!grows) return undefined;
-  if (rounded(n) && n.op1.isSame(d)) return ce.One;
+  if (rounded(n) && withoutOffset(n.op1).isSame(u)) return ce.One;
   if (n.operator === 'Binomial' && rounded(n.op1) && variable(o1(n.op1)) &&
       n.op2.isSame(2) && d.operator === 'Power' && variable(o1(d)) && o2(d).isSame(2))
     return ce.Half;

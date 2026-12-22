@@ -1389,7 +1389,7 @@ function isConfirmed(
 ): boolean {
   const SAMPLES = 195; // 1.9^194 is about 8^60, the last sample of the ladder
   const close = 1e-4 * Math.max(1, Math.abs(value));
-  const rounding = 1e-12 * Math.abs(value);
+  const rounding = 4 * Number.EPSILON * Math.abs(value);
   const side = dir > 0 ? 1 : -1;
 
   let variation = 0;
@@ -1435,9 +1435,29 @@ function isConfirmed(
         // Cover the remaining ladder sparsely. Fill in the intervening
         // samples only if the function has moved away from the estimate.
         const stride = 8;
+        let last: number | undefined;
         for (let j = k + stride; j < SAMPLES; j += stride) {
           const far = deviation(j);
           if (!Number.isFinite(far)) break;
+          // A few samples within rounding distance do not establish a
+          // plateau if the signal still varies by several ulps.
+          if (
+            variation <= 1e-4 * Math.abs(value) &&
+            Math.abs(far) > Math.max(rounding, near) &&
+            Math.abs(far) <= variation
+          )
+            return false;
+          // A damped oscillation can pass near the estimate by chance.
+          // Two widely separated samples agreeing to roundoff on a
+          // different value contradict that estimate.
+          if (
+            last !== undefined &&
+            Math.abs(far) > close / 100 &&
+            Math.abs(far) <= 100 * close &&
+            Math.abs(far - last) <= rounding
+          )
+            return false;
+          last = far;
           if (Math.abs(far) <= 100 * close) continue;
           let rising = 0;
           const start = Math.max(k, j - stride - CONFIRMATION_RUN);
@@ -1464,6 +1484,16 @@ function isConfirmed(
   }
 
   if (!hasCloseSample && !horizon) return false;
+  // Below the absolute tolerance even unrelated extrapolations agree.
+  // With a full ladder available, a small signal must settle relative to
+  // its own variation, including when it rides on a constant offset.
+  if (
+    !horizon &&
+    noValueCount === 0 &&
+    variation <= close &&
+    (x === 0 || !Number.isFinite(x))
+  )
+    return false;
   // When the first samples are tiny, two unrelated extrapolations can
   // agree within the absolute tolerance. Require support on the tail.
   if (!horizon && (x === 0 || !Number.isFinite(x)) && Math.abs(value) < 1e-6) {

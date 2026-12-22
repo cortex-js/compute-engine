@@ -96,6 +96,43 @@ describe('CE-3919: an oscillating integrand of one sign', () => {
     expect(result!.error).toBeLessThan(1e-9 * abs(expected));
   });
 
+  // Compare evaluation counts, not elapsed time. The adaptive pass is
+  // part of the total cost even when the extrapolation declines.
+  test.each([
+    ['Bessel', airy, 1],
+    ['fast Bessel', (x) => 20 * airy(20 * x), 1],
+    ['sinc squared', (x) => (sin(x) / x) ** 2, PI / 2],
+    ['nonzero minima', (x) => (2 + cos(x)) / (1 + x * x), PI * (1 + exp(-1) / 2)],
+    ['peak at 2000', bump(2000, 4e-6), 1 + 4e-6 * sqrt(PI)],
+  ] as [string, Fn, number][])('evaluation cost and error of %s', (name, f, expected) => {
+    let total = 0;
+    const sample = (x: number) => {
+      total++;
+      return f(x);
+    };
+    const whole = quadratureWithTailPeaks(sample, 0, Infinity, {
+      singularEndpoints: true,
+    });
+    const adaptive = total;
+    const lobes = integrateOneSignOscillatory(sample, 0, Infinity, whole);
+    const result = lobes ?? whole;
+    const difference = abs(result.estimate - expected);
+    if (process.env.CE_NUMERIC_REPORT)
+      process.stdout.write(JSON.stringify({
+        name, adaptive, total, ratio: total / adaptive,
+        extrapolated: !!lobes, before: abs(whole.estimate - expected),
+        difference, error: result.error,
+      }) + '\n');
+    expect(difference).toBeLessThanOrEqual(result.error);
+    // The original pass plus the lobes cost about 2.4 adaptive passes.
+    expect(total).toBeLessThan(2.6 * adaptive);
+    if (name === 'peak at 2000') expect(lobes).toBeNull();
+    else {
+      expect(lobes).not.toBeNull();
+      expect(difference).toBeLessThan(1e-10);
+    }
+  });
+
   test('an expensive integrand uses fewer lobes', () => {
     let calls = 0;
     const f: Fn = (t) => {

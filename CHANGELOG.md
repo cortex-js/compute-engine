@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **Small oscillations in numeric limits are easier to distinguish from
+  convergence.** The numeric limit of `1 + sin(x)/10^9` at infinity now
+  gives `NaN`. The limit of `floor(sqrt(x))/(sqrt(x)+1)` is 1, including
+  under symbolic evaluation (CE-4010).
+
+- **Right-hand limits at zero can expand the sine inside a logarithm**
+  (CE-3876). For example, `limit(x*sqrt(x)*ln(sin(x)), x, 0, 1)` is 0.
+  The two-sided real limit stays unevaluated.
+
 - **Numeric limits check for a later change in scale and for cancellation**
   (CE-4097, CE-4143, CE-4179). The limit of `x/(1e15+x) + 2x/(1e4+x)` at
   infinity is now `3` instead of `2.00000015`. When rounding erases a term and

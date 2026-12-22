@@ -153,6 +153,17 @@ Jest discovers `jest.config.cjs` automatically. For example, run
 `npx jest -w 2 -- test/compute-engine/evaluation/arithmetic.test.ts`; no `--config` flag is
 needed.
 
+Set `CE_NUMERIC_REPORT=1` and run `npm run test:files --` with these
+two paths for a numerical regression report.
+
+- `test/compute-engine/calculus/limits/numeric-limit-corpus.test.ts` reports
+  correct finite limits, correctly rejected oscillations, declined finite
+  limits and wrong answers separately. A wrong answer always fails the test.
+- `test/compute-engine/numerics/oscillatory-quadrature-one-sign.test.ts`
+  reports the adaptive and total evaluation counts, the errors against
+  known integrals and the error estimate, including a distant peak that
+  should cause extrapolation to decline.
+
 For Bessel functions, run the direct kernel suite at
 `test/compute-engine/numerics/bessel.test.ts` or the boxed operator suite at
 `test/compute-engine/evaluation/bessel.test.ts`. Set `CE_NIGHTLY=1` on the

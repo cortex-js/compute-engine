@@ -215,6 +215,21 @@ class AsymptoticExpansion {
         return this.power(ops[0], ops[1]);
       case 'Exp':
         return this.exp(this.plain(arg(0)));
+      case 'Sin':
+      case 'Cos': {
+        // compose requires a negative leading power. In particular, it
+        // refuses sin(x) at infinity but expands sin(1/x) inside a log.
+        if (ce.angularUnit !== 'rad' || ops.length !== 1) throw new NoExpansion();
+        const u = this.plain(arg(0));
+        let factorial = 1n;
+        const odd = e.operator === 'Sin' ? 1 : 0;
+        const series = this.compose(u, (k) => {
+          if (k > 0) factorial *= BigInt(k);
+          if (k % 2 !== odd) return ZERO;
+          return [k % 4 < 2 ? 1n : -1n, factorial];
+        });
+        return this.value(series);
+      }
       case 'Ln':
       case 'Log': {
         // `Ln(u)` is the natural logarithm, and `Log(u)` has the base 10.
