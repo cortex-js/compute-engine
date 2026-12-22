@@ -132,7 +132,46 @@ export function planFormulas(
     );
     if (i >= 0 && !variables.includes(i)) variables.push(i);
   }
-  if (!variables.length) return result;
+  // D binds a local formal even when the other side of an equality
+  // uses the same name as a free variable. Only a sibling expression
+  // may supply the missing coordinate for this comparison.
+  const derivatives = new Map<
+    Node,
+    { other: Node; index: number; name: string }
+  >();
+  for (const n of refs.keys()) {
+    if (op(n) !== 'D') continue;
+    const call = parents.get(n);
+    if (!call || (op(call) !== 'Equal' && typeof op(call) !== 'number'))
+      continue;
+    const [, formal, ...more] = operands(n);
+    if (
+      !formal ||
+      !symbol(formal) ||
+      more.some((x) => symbol(x) !== symbol(formal))
+    )
+      continue;
+    const coordinate = (x: Node): number | undefined => {
+      if (
+        symbol(x) === symbol(formal) &&
+        bindings[id(x)]?.kind === 'unresolved'
+      )
+        return id(x);
+      for (const a of operands(x)) {
+        const i = coordinate(a);
+        if (i !== undefined) return i;
+      }
+      return undefined;
+    };
+    for (const arg of operands(call)) {
+      if (arg === n) continue;
+      const i = coordinate(arg);
+      if (i === undefined) continue;
+      if (derivatives.has(n)) throw new UnsupportedProgram(n);
+      derivatives.set(n, { other: arg, index: i, name: 'epsilDerivative' + i });
+    }
+  }
+  if (!variables.length && !derivatives.size) return result;
   const modelFunctions = new Set<number>();
   const partialSubstitutions = new Set<Node>();
   // A helper that solves coefficients and returns a partially substituted
@@ -377,12 +416,14 @@ export function planFormulas(
       const local = new Map(env);
       const wrt = formals.map((formal) => {
         if (bindings[id(formal)]?.form !== 'parameter') return variable(formal);
-        const i = variables.findIndex(
-          (j) => bindings[j].name === symbol(formal)
-        );
-        if (i < 0) return reject(n);
-        local.set(id(formal), ce.symbol(names[i]));
-        return names[i];
+        const name =
+          derivatives.get(n)?.name ??
+          names[
+            variables.findIndex((j) => bindings[j].name === symbol(formal))
+          ];
+        if (!name) return reject(n);
+        local.set(id(formal), ce.symbol(name));
+        return name;
       });
       let d = scalar(lower(body, local, depth + 1), body);
       for (const name of wrt)
@@ -584,6 +625,26 @@ export function planFormulas(
       overloaded.add(index);
       functions.delete(index);
     } else if (!overloaded.has(index)) functions.set(index, fn);
+  }
+  // Prepare both sides before populating values. D holds its body:
+  // a bare coefficient need not have its assigned numeric value here.
+  // Keep this coordinate out of unrelated substitution signatures.
+  const comparisons = new Set<Node>();
+  for (const [n, { other, index, name }] of derivatives) {
+    if (!vars[name]) {
+      ce.declare(name, 'real');
+      vars[name] = 'epsilCoordinate' + index;
+    }
+    const left = scalar(lower(n), n);
+    const right = scalar(
+      lower(other, new Map([[index, ce.symbol(name)]])),
+      other
+    );
+    if (!left.isSame(right) || !left.freeVariables.includes(name)) reject(n);
+    const slice = emit(left, n, [], [name]);
+    slices.set(n, slice);
+    slices.set(other, slice);
+    comparisons.add(parents.get(n)!);
   }
   // A substitution helper consumes a formula but returns an ordinary
   // runtime value. Stop dependency propagation at its calls, including
@@ -817,7 +878,6 @@ export function planFormulas(
       ? x === y
       : x.kernel === y.kernel;
   }
-  const comparisons = new Set<Node>();
   for (const [n, i] of refs) {
     if (
       !(
@@ -887,6 +947,14 @@ export function planFormulas(
     }
     const fn = functions.get(id(call)) ?? reject(call);
     const params = operands(fn).slice(1);
+    if (
+      !immutable(call) ||
+      args.length !== params.length ||
+      args.some(
+        (x) => operator(x) === 'Spread' || operator(x) === 'NamedArgument'
+      )
+    )
+      reject(call);
     for (const [k, arg] of args.entries()) {
       const slice = slices.get(arg);
       if (slice === undefined || !symbolic(slice)) continue;
@@ -911,6 +979,9 @@ export function planFormulas(
         if (
           op(comparison) !== 'Equal' ||
           operands(comparison).length !== 2 ||
+          // A call head can have the same binding ID as a bare read.
+          // Equal kernels need not agree at different arguments.
+          !operands(comparison).every((x) => symbol(x)) ||
           !operands(comparison).some((x) => id(x) === index)
         )
           reject(use);

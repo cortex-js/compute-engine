@@ -67,6 +67,12 @@
   `conjugate(ζ => ζ * i)(2)` gave an error and now gives `-2i`. With `θ`
   declared `real`, `D(Zeta(θ), θ)` did not compile and now does.
 
+### Behavior Changes
+
+- **Equality chains accept more than two operands.** Epsil's `1 == 1 == 2`
+  and MathJSON's `["Equal", 1, 1, 2]` now return false without an
+  unexpected-argument diagnostic on the last operand.
+
 ## 0.233.0 _2026-12-22_
 
 ### Resolved Issues
