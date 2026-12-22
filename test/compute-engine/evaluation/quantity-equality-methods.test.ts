@@ -688,6 +688,75 @@ describe('QUANTITY COMPARISON WITH NO ROUNDING', () => {
     expect(ce.box(a).evaluate().isEqual(ce.box(b).evaluate())).toBe(false);
   });
 
+  // A big decimal and an exact constant that differ only after the 16th digit
+  // have the order that they have without units (CE-3915)
+  test('a big decimal magnitude and an exact constant magnitude', () => {
+    const n = ce.box({ num: '3.14159265358979323849' });
+    expect(relation('Equal', n, ce.Pi)).toBe('False');
+    expect(relation('Greater', n, ce.Pi)).toBe('True');
+    const a = ce.box(['Quantity', n, 'm']).evaluate();
+    const b = q('Pi', 'm');
+    expect(relation('Equal', a, b)).toBe('False');
+    expect(relation('Greater', a, b)).toBe('True');
+
+    expect(relation('Equal', b, a)).toBe('False');
+    expect(relation('Less', b, a)).toBe('True');
+    expect(relation('NotEqual', a, b)).toBe('True');
+    expect(relation('LessEqual', a, b)).toBe('False');
+    expect(a.isEqual(b)).toBe(false);
+    // `.is()` keeps the tolerance
+    expect(a.is(b)).toBe(true);
+    expect(b.is(a)).toBe(true);
+    expect(nStr(['Equal', Q(n.json, 'm'), Q('Pi', 'm')])).toBe('False');
+
+    // Either operand can be the converted one
+    const cm = (x: MathJsonExpression) => q(['Multiply', 100, x], 'cm');
+    expect(relation('Greater', a, cm('Pi'))).toBe('True');
+    expect(relation('Less', b, cm(n.json))).toBe('True');
+    // A dimensionless quantity and a number
+    expect(relation('Greater', q(n.json, 'rad'), ce.Pi)).toBe('True');
+
+    // Below π, and equal to π at the working precision (21 digits)
+    const below = { num: '3.14159265358979323842' };
+    expect(relation('Less', q(below, 'm'), b)).toBe('True');
+    const same = { num: '3.14159265358979323846' };
+    expect(relation('Equal', q(same, 'm'), b)).toBe('True');
+    // Other constants, and a value too large for a double
+    const e = q({ num: '2.71828182845904523541' }, 'm');
+    expect(relation('Less', e, q('ExponentialE', 'm'))).toBe('False');
+    expect(relation('Greater', e, q('ExponentialE', 'm'))).toBe('True');
+    expect(
+      relation(
+        'Greater',
+        q({ num: '3.2e400' }, 'm'),
+        q(['Multiply', 'Pi', ['Power', 10, 400]], 'm')
+      )
+    ).toBe('True');
+
+    expect(evalStr(['Min', Q(n.json, 'm'), Q('Pi', 'm')])).toBe(
+      evalStr(b.json)
+    );
+    expect(
+      evalStr(['Sort', ['List', Q(n.json, 'm'), Q('Pi', 'm'), Q(below, 'm')]])
+    ).toBe('[3.14159265358979323842 m,pi m,3.14159265358979323849 m]');
+  });
+
+  // `degC` and `K` have one scale: the conversion goes to the same unit for
+  // both orders of the operands, so its rounding is the same
+  test('two units with one scale and an offset', () => {
+    const kelvin = q({ num: '3.14159265358979323849' }, 'K');
+    for (const celsius of [
+      q({ num: '-270.008407346410206762' }, 'degC'),
+      q(['Subtract', 'Pi', ['Rational', 5463, 20]], 'degC'),
+    ]) {
+      expect(relation('Equal', celsius, kelvin)).toBe('False');
+      expect(relation('Equal', kelvin, celsius)).toBe('False');
+      expect(relation('Less', celsius, kelvin)).toBe('True');
+      expect(relation('Greater', kelvin, celsius)).toBe('True');
+      expect(relation('LessEqual', kelvin, celsius)).toBe('False');
+    }
+  });
+
   // Under `.N()`, the exact magnitude decides, as for two numbers
   test('exact magnitudes under N()', () => {
     const tiny = Q(['Add', 1, ['Power', 10, -30]], 'm');

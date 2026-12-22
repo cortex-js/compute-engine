@@ -2,6 +2,18 @@
 
 ### Resolved Issues
 
+- **Two quantities that differ only after the 16th digit are different when one
+  magnitude is a constant such as `pi`** (CE-3915).
+  `quantity(3.14159265358979323849, m) == quantity(pi, m)` gave `true`; it now
+  gives `false`, and `>` gives `true`, as for the two numbers without a unit.
+  `Max`, `Min` and `Sort` use the same order. The machine number
+  `3.141592653589793` is also less than `pi` now when both have the unit `m`.
+  Not fixed: `180 deg` is still equal to `3.14159265358979323849 rad`, so
+  `Sort` of a list that mixes `deg` and `rad` can leave two such close values
+  in their input order (CE-4093). Also fixed: a comparison of `degC` and `K`
+  whose values differ only in the last digits no longer depends on which
+  operand comes first.
+
 - **In a `$…$` LaTeX island of an Epsil program, `\theta` reads a variable or a
   parameter named `θ`** (CE-3762). After `let θ = 0.5`, `$2\theta$` is 1; it was
   the expression `2theta`, with no value. The same holds for the other Greek
