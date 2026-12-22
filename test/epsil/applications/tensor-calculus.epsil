@@ -642,13 +642,7 @@ check("half-plane Christoffel symbols", halfPlaneGamma, [
 ])
 let halfPlaneRiemann = riemann(halfPlaneGamma, halfPlaneCoords)
 let halfPlaneRicci = ricciFromRiemann(halfPlaneRiemann)
-// workaround (CE-3940): `-(y^(-2)) == -1 / y^2` stays undecided, so the
-// Ricci tensor is compared component by component through `simplify`.
-check(
-  "half-plane Ricci tensor",
-  nonzeroComponents(halfPlaneRicci - halfPlane * (-1)),
-  [],
-)
+check("half-plane Ricci tensor", halfPlaneRicci, [[-1 / y^2, 0], [0, -1 / y^2]])
 check(
   "half-plane scalar curvature",
   scalarCurvature(halfPlane, halfPlaneRicci),

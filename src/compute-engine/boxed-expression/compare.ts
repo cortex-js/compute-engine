@@ -54,6 +54,7 @@ import {
 } from '../library-shadowing.js';
 import { boundVariableBindings, sameBindingDef } from './binders.js';
 import { isTensorValue } from './tensor-view.js';
+import { mayBeMatrixPowerBase } from './matrix-operand.js';
 import {
   countsForComparison,
   isTupleOrTupleUnionShapedType,
@@ -1477,6 +1478,9 @@ function eqImpl(
       return undefined;
     }
 
+    if (isNegatedReciprocalPair(a, b) && isMergeable(a) && isMergeable(b))
+      return true;
+
     // The free-variable prover: only the "identical" tier engages it. Without
     // it, a comparison with free variables is simply undecided.
     if (!prover) return undefined;
@@ -1620,6 +1624,29 @@ function eqImpl(
     return true;
   }
   return undefined;
+}
+
+/**
+ * True when one of `a` and `b` is the negation of a reciprocal, and the other
+ * is the quotient of `-1` by the same divisor: `-(y^(-2))` and `-1/y^2`.
+ *
+ * The canonical form of `1/y^2` is the power `y^(-2)`, but `-1/y^2` stays a
+ * quotient, and the evaluation of a scalar keeps both forms. So `isSame()`
+ * alone gives an answer for `y^(-2) = 1/y^2`, and none for the same pair with
+ * a minus sign.
+ *
+ * A negative power of a matrix is its inverse, and a quotient by a matrix is
+ * element-wise, so the divisor must not be a power whose base can be a matrix.
+ */
+function isNegatedReciprocalPair(a: Expression, b: Expression): boolean {
+  if (isFunction(a, 'Divide')) [a, b] = [b, a];
+  if (!isFunction(a, 'Negate') || !isLibraryOperator(a, 'Negate')) return false;
+  if (!isFunction(b, 'Divide') || !isLibraryOperator(b, 'Divide')) return false;
+  if (!b.op1.isSame(-1)) return false;
+  const divisor = b.op2;
+  if (isFunction(divisor, 'Power') && mayBeMatrixPowerBase(divisor.op1))
+    return false;
+  return divisor.inv().isSame(a.op1);
 }
 
 /**

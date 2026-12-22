@@ -1,6 +1,7 @@
 import { engine as ce } from '../../utils';
 import { ComputeEngine } from '../../../src/compute-engine';
 import { sameSyntactic } from '../../../src/compute-engine/boxed-expression/compare';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 const TESTS: [string, string][] = [
   ['1234', '1234.0'],
@@ -57,6 +58,86 @@ describe('a.isEqual(b)', () => {
     it(`("${a}").isEqual("${b}")`, () =>
       expect(ce.parse(a).isEqual(ce.parse(b))).toBe(true));
   }
+});
+
+// `1/y^2` is canonicalized to the power `y^(-2)`, and `-1/y^2` stays a quotient.
+describe('Equality of a negated reciprocal and a quotient of -1 (CE-3940)', () => {
+  const recip = (base: any, n: any) => ['Negate', ['Power', base, n]] as any;
+  const quotient = (divisor: any) => ['Divide', -1, divisor] as any;
+
+  test('the witness program', () => {
+    const engine = new ComputeEngine();
+    const lines: string[] = [];
+    engine.effects = {
+      console: {
+        log: (s) => void lines.push(String(s)),
+        readLine: () => undefined,
+      },
+    };
+    executeEpsil(
+      engine,
+      [
+        'print(-(y^(-2)) == -1 / y^2)',
+        'print(y^(-2) == 1 / y^2)',
+        'print(-(x^(-1)) == -1 / x)',
+        'print(simplify(-(y^(-2)) + 1 / y^2))',
+      ].join('\n')
+    );
+    expect(lines).toEqual(['true', 'true', 'true', '0']);
+  });
+
+  test.each([
+    ['an integer exponent', recip('y', -3), quotient(['Power', 'y', 3])],
+    ['the exponent 1', recip('y', -1), quotient('y')],
+    [
+      'a symbolic exponent',
+      recip('ExponentialE', ['Negate', 'y']),
+      quotient(['Exp', 'y']),
+    ],
+    [
+      'a sum as the base',
+      recip(['Add', 'y', 1], -2),
+      quotient(['Power', ['Add', 'y', 1], 2]),
+    ],
+    [
+      'an element of a list',
+      ['List', recip('y', -2), 1],
+      ['List', quotient(['Power', 'y', 2]), 1],
+    ],
+  ])('%s', (_name, a, b) => {
+    const engine = new ComputeEngine();
+    expect(engine.box(a).isEqual(engine.box(b))).toBe(true);
+    expect(engine.box(b).isEqual(engine.box(a))).toBe(true);
+    expect(engine.box(['Equal', a, b]).evaluate().json).toBe('True');
+    expect(engine.box(['NotEqual', a, b]).evaluate().json).toBe('False');
+  });
+
+  test.each([
+    ['another sign', ['Power', 'y', -2], quotient(['Power', 'y', 2])],
+    ['another exponent', recip('y', -2), quotient(['Power', 'y', 3])],
+    ['another base', recip('y', -2), quotient(['Power', 'x', 2])],
+    ['another numerator', recip('y', -2), ['Divide', -2, ['Power', 'y', 2]]],
+  ])('undecided for %s', (_name, a, b) => {
+    const engine = new ComputeEngine();
+    expect(engine.box(a as any).isEqual(engine.box(b))).toBeUndefined();
+  });
+
+  test('undecided for a base that can be a matrix', () => {
+    // `A^(-2)` is a matrix inverse, and `-1/A^2` is element-wise
+    const engine = new ComputeEngine();
+    engine.declare('A', 'any');
+    const a = engine.box(recip('A', -2));
+    expect(a.isEqual(engine.box(quotient(['Power', 'A', 2])))).toBeUndefined();
+  });
+
+  test('undecided for two random draws', () => {
+    const engine = new ComputeEngine();
+    // `r(y)` has no definition to evaluate, so the two draws stay the same tree
+    engine.declare('r', { signature: '(number) random -> number' });
+    const a = engine.box(recip(['r', 'y'], -2));
+    const b = engine.box(quotient(['Power', ['r', 'y'], 2]));
+    expect(a.isEqual(b)).toBeUndefined();
+  });
 });
 
 describe('a.isEqual(b) against an infinity', () => {

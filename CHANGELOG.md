@@ -93,6 +93,11 @@
   first operand that the next pattern matches: `[x, 1, y, 1, 2]` matches
   `[__a, 1, 2]`.
 
+- **`==` and `isEqual()` find that the negation of a reciprocal is equal to the
+  quotient of -1 by the same divisor** (CE-3940). `-(y^(-2)) == -1 / y^2` is
+  `true`; it stayed undecided, although `y^(-2) == 1 / y^2` was `true`. The same
+  holds for `-exp(-x) == -1 / exp(x)`.
+
 - **The Epsil warning for an unknown function underlines the call, not the whole
   statement that holds it** (CE-3752). For `first(select(v, p))` on the third
   line of a program, inside a function that starts on the second line, the
