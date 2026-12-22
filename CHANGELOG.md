@@ -22,6 +22,13 @@
   printed 1. The same holds in MathJSON for a call boxed before `F` is assigned.
   A call boxed before the formulas of its names changed does not compile.
 
+- **In an Epsil session, a function keeps the value of a constant when a
+  function that it calls is defined again** (CE-3992). After `const c = 1`,
+  `function h() { 2 }` and `function g() { c + h() }`, a later `const c = 10`
+  and then `function h() { 3 }` give 4 for `g()`; it gave 13. In the same way,
+  when `c` was a variable, or was not defined, when `g` was made and a `const c`
+  came before the new `h`, `g` still follows a later declaration of `c`.
+
 - **`nIntegrate`, `nLimit` and `nd` of a function parameter read the formula
   that the call gives it** (CE-4042). With
   `function g(p) { nIntegrate(D(p, t), 0, 1) }`, `g(t^3)` is 1; it printed 0.

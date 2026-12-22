@@ -10,13 +10,14 @@ import {
   unregisterProvisionalDependent,
 } from '../../../src/compute-engine/boxed-expression/provisional-application';
 
+const SOURCE = { ops: [], scope: undefined, reads: undefined };
+
 test('outer rollback restores registration order across nested writes', () => {
   const ce = new ComputeEngine();
   const literal = {};
   setProvisionalLiteral(literal, {
+    ...SOURCE,
     heads: new Set(['pending']),
-    ops: [],
-    scope: undefined,
   });
   const [a, b, c] = ['alpha', 'beta', 'gamma'].map((name) => {
     ce.declare(name, 'unknown');
@@ -44,7 +45,7 @@ test('outer rollback restores registration order across nested writes', () => {
   outer('restore');
   expect(take()).toEqual(['alpha', 'beta']);
   // A registration introduced inside the point must also disappear.
-  noteResolvedDependent(ce, 'pending', c, [], undefined, ce.One);
+  noteResolvedDependent(ce, 'pending', c, SOURCE, ce.One);
   expect(takeResolvedDependents(ce, 'pending')).toBeUndefined();
 });
 
@@ -52,8 +53,8 @@ test('rollback restores a resolved source and its reverse membership', () => {
   const ce = new ComputeEngine();
   ce.assign('caller', ce.box(['Function', ['callee', 'x'], 'x']));
   const def = ce.lookupDefinition('caller')!.operator!;
-  noteResolvedDependent(ce, 'prior', def, [], undefined, ce.One);
-  noteResolvedDependent(ce, 'other', def, [], undefined, ce.One);
+  noteResolvedDependent(ce, 'prior', def, SOURCE, ce.One);
+  noteResolvedDependent(ce, 'other', def, SOURCE, ce.One);
   const finish = provisionalRegistryRollbackPoint(ce);
   refreshResolvedSource(def, ce.Zero);
   takeResolvedDependents(ce, 'prior');

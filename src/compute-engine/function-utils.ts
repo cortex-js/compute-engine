@@ -235,6 +235,7 @@ import {
   setProvisionalLiteral,
   type ProvisionalCapture,
 } from './boxed-expression/provisional-application.js';
+import { valueReadsOf } from './boxed-expression/literal-reads.js';
 import {
   isLibraryOperator,
   isShadowOf,
@@ -2129,6 +2130,7 @@ export function canonicalFunctionLiteralArguments(
             ? { follows: captured.follows }
             : {}),
           scope: ce.context.lexicalScope,
+          reads: valueReadsOf(ce, ops),
         }
       : provisionalLiteral(ops[0]);
 
