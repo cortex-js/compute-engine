@@ -2,6 +2,13 @@
 
 ### Resolved Issues
 
+- **Two ranges, or two intervals, are equal only when their bounds are the same
+  numbers** (CE-3999). The bounds were rounded to machine numbers before the
+  comparison: `Range(2^60, 2^60 + 3) == Range(2^60, 2^60 + 4)` was `True` and is
+  now `False`, and so is `Interval(2^60, 2^61) == Interval(2^60 + 1, 2^61)`.
+  Also fixed: `Interval(0, k) == Interval(0, 1)` was `False` when `k` has no
+  value, and now stays unevaluated.
+
 - **Two quantities that differ only after the 16th digit are different when one
   magnitude is a constant such as `pi`** (CE-3915).
   `quantity(3.14159265358979323849, m) == quantity(pi, m)` gave `true`; it now

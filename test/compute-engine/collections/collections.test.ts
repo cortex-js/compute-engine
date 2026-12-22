@@ -1,5 +1,6 @@
 import { Expression } from '../../../src/math-json/types.ts';
 import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil';
 import { BigDecimal } from '../../../src/big-decimal';
 import { isTensor } from '../../../src/compute-engine/boxed-expression/type-guards';
 import { engine, exprToString } from '../../utils';
@@ -4224,6 +4225,98 @@ describe('COLLECTION EQUALITY IS REPRESENTATION-INSENSITIVE', () => {
     expect(T(['Equal', ['Set', 1, 2], ['Set', 1, 3]])).toEqual('False');
     expect(T(['Equal', ['List', 1, 2], ['List', 2, 1]])).toEqual('False');
     expect(T(['Equal', ['Range', 1, 3], ['Range', 1, 4]])).toEqual('False');
+  });
+});
+
+// The bounds of a range and the end points of an interval are compared by
+// their values, not by the machine numbers nearest to them (CE-3999).
+describe('Equality of two ranges and of two intervals (CE-3999)', () => {
+  const run = (source: string): Expression => {
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.diagnostics).toEqual([]);
+    return result.value.json;
+  };
+  // `h` is the machine number nearest to 14/15
+  const H = `let X = N(enclosure(14/15))
+let h = match X { Enclosure(lo, hi) => hi; _ => NaN }
+`;
+
+  test('a machine number and the rational it is nearest to are two bounds', () => {
+    expect(
+      run(
+        `${H}[h == 14/15, Range(h, 5, 1) == Range(14/15, 5, 1), listFrom(Range(h, 2, 1)) == listFrom(Range(14/15, 2, 1))]`
+      )
+    ).toEqual(['List', 'False', 'False', 'False']);
+  });
+
+  test.each([
+    // Each part of the range
+    ['Range(h, 5) == Range(14/15, 5)', 'False'],
+    ['Range(1, h, 1) == Range(1, 14/15, 1)', 'False'],
+    ['Range(0, 5, h) == Range(0, 5, 14/15)', 'False'],
+    ['Range(h, 5) == Range(h, 5, 1)', 'True'],
+    ['Range(2^60, 2^60 + 3) == Range(2^60, 2^60 + 4)', 'False'],
+    ['Range(2^60, 2^60 + 3) == Range(2^60, 2^60 + 3, 1)', 'True'],
+    ['Range(1, 10^400) == Range(1, oo)', 'False'],
+    ['Range(1, oo) == Range(1, oo)', 'True'],
+    // The step that is not written
+    ['Range(5) == Range(1, 5, 1)', 'True'],
+    ['Range(5, 1) == Range(5, 1, -1)', 'True'],
+    ['Range(2^60 + 1, 2^60) == Range(2^60 + 1, 2^60, -1)', 'True'],
+    // A bound that is not a number literal
+    ['Range(0, pi, 1) == Range(0, pi, 1)', 'True'],
+    ['Range(1, Length(Range(1, 4))) == Range(1, 4)', 'True'],
+    ['Interval(h, 5) == Interval(14/15, 5)', 'False'],
+    ['Interval(0, h) == Interval(0, 14/15)', 'False'],
+    ['Interval(h, 5) == Interval(h, 5)', 'True'],
+    ['Interval(Open(2^60), 2^61) == Interval(Open(2^60 + 1), 2^61)', 'False'],
+    ['Interval(Open(0), 1) == Interval(0, 1)', 'False'],
+    ['Interval(Open(0), oo) == PositiveNumbers', 'True'],
+  ])('%s', (source, expected) => {
+    expect(run(H + source)).toEqual(expected);
+  });
+
+  // `tick()` is 1, then 2, then 3…: each read of a bound gives another number
+  const ticking = () => {
+    const ce = new ComputeEngine();
+    const counter = { calls: 0 };
+    ce.declare('tick', {
+      signature: '() -> integer',
+      pure: false,
+      evaluate: () => ce.number(++counter.calls),
+    });
+    return { ce, counter };
+  };
+
+  test('an end point of an interval is evaluated once', () => {
+    const { ce, counter } = ticking();
+    const a = ce.box(['Interval', ['tick'], 10]);
+    expect(a.isEqual(ce.box(['Interval', 1, 10]))).toBe(true);
+    expect(counter.calls).toBe(1);
+    const open = ce.box(['Interval', ['Open', ['tick']], 10]);
+    expect(open.isEqual(ce.box(['Interval', ['Open', 2], 10]))).toBe(true);
+    expect(counter.calls).toBe(2);
+  });
+
+  test('the step that is not written comes from the bound that is compared', () => {
+    const { ce, counter } = ticking();
+    // The first read decides that the bound is a number, the second read is
+    // the value: `Range(3, 2)` goes down. A third read would be 3, and the
+    // step would be 1.
+    const a = ce.box(['Range', 3, ['tick']]);
+    expect(a.isEqual(ce.box(['Range', 3, 2, -1]))).toBe(true);
+    expect(counter.calls).toBe(2);
+  });
+
+  test('an interval with a symbolic end point is undecided', () => {
+    const ce = new ComputeEngine();
+    const a = ce.box(['Interval', 0, 'k']);
+    const b = ce.box(['Interval', 0, 1]);
+    expect(a.isEqual(b)).toBe(undefined);
+    expect(b.isEqual(a)).toBe(undefined);
+    expect(a.isEqual(ce.box(5))).toBe(false);
+    ce.assign('k', 1);
+    expect(a.isEqual(b)).toBe(true);
   });
 });
 

@@ -351,7 +351,11 @@ import {
   signatureMapsEveryPositionToCells,
   unwrapBroadcastableParams,
 } from '../boxed-expression/callback-broadcast-admission.js';
-import { interval, intervalContains } from '../numerics/interval.js';
+import {
+  interval,
+  intervalContains,
+  type Interval,
+} from '../numerics/interval.js';
 import { MAX_RANDOM_ELEMENT_COUNT } from '../numerics/random.js';
 import { MAX_CHUNK_COUNT } from '../numerics/value-scaled-caps.js';
 import { rangeCount } from '../numerics/range-count.js';
@@ -16167,18 +16171,15 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       // evaluates both sides and re-consults.
       if (a.operator !== b.operator)
         return b.type.matches('indexed_collection<any>') ? undefined : false;
-      // Symbolic bounds (e.g. Range(1, n)): `range()` coerces them to 1, so
-      // the numeric comparison below would equate every symbolic range
-      // (Range(1, n) = Range(1, m) → true). Compare structurally instead;
-      // structurally different symbolic ranges are indeterminate.
+      // Symbolic bounds (e.g. Range(1, n)) have no numeric value to compare.
+      // Compare structurally instead; structurally different symbolic ranges
+      // are indeterminate.
       if (hasSymbolicRangeBounds(a) || hasSymbolicRangeBounds(b)) {
         if (!isFunction(a) || !isFunction(b) || a.nops !== b.nops)
           return undefined;
         return a.ops.every((op, i) => op.isSame(b.ops[i])) ? true : undefined;
       }
-      const [al, au, as] = range(a);
-      const [bl, bu, bs] = range(b);
-      return al === bl && au === bu && as === bs;
+      return equalNumberLists(rangeOperandValues(a), rangeOperandValues(b));
     },
 
     collection: {
@@ -16575,19 +16576,30 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       ]);
     },
     eq: (a: Expression, b: Expression) => {
+      a = evaluateIntervalEndpoints(a);
+      b = evaluateIntervalEndpoints(b);
       const intervalA = interval(a);
       const intervalB = interval(b);
       // `b` may be an unevaluated set-valued expression (a symbol assigned
       // an interval, a set operation…): decline so `eq()` in compare.ts can
-      // evaluate both sides and re-consult.
-      if (!intervalB && b.type.matches('set<any>')) return undefined;
-      if (!intervalA || !intervalB) return false;
-      return (
-        intervalA.start === intervalB.start &&
-        intervalA.end === intervalB.end &&
-        intervalA.openStart === intervalB.openStart &&
-        intervalA.openEnd === intervalB.openEnd
-      );
+      // evaluate both sides and re-consult. An interval with a symbolic end
+      // point, on either side, is undecided too (`Interval(0, k)`).
+      if (!intervalA || !intervalB)
+        return b.type.matches('set<any>') ? undefined : false;
+      if (
+        intervalA.openStart !== intervalB.openStart ||
+        intervalA.openEnd !== intervalB.openEnd
+      )
+        return false;
+      // The end points as written, not their machine numbers: `2^60` and
+      // `2^60 + 1` are two end points. The end points of a named set
+      // (`PositiveNumbers`) are 0 or infinite.
+      const endpoints = (x: Expression, int: Interval) =>
+        intervalEndpointExpressions(x) ?? [
+          x.engine.number(int.start),
+          x.engine.number(int.end),
+        ];
+      return equalNumberLists(endpoints(a, intervalA), endpoints(b, intervalB));
     },
     collection: {
       count: (_expr) => Infinity,
@@ -28623,6 +28635,69 @@ export function range(
   if (expr.nops === 2) return [op1, op2, op2 >= op1 ? 1 : -1];
 
   return [op1, op2, operandNumericValue(expr.op3)];
+}
+
+/**
+ * The lower bound, the upper bound and the step of a `Range` as number
+ * expressions, for the `eq` handler. An operand keeps its exact value, which
+ * `range()` rounds to a machine number: `2^60 + 3` and `2^60 + 4` are two
+ * bounds. A part that is not written has the value of the exact range
+ * (`exactArithmeticRange()`), or of `range()` when an operand is not an exact
+ * rational.
+ *
+ * The caller must check `hasSymbolicRangeBounds()` first.
+ */
+function rangeOperandValues(expr: Expression): Expression[] {
+  const ce = expr.engine;
+  const ops = isFunction(expr) ? expr.ops : [];
+  const written = ops.map((op) =>
+    isNumber(op) ? op : evaluateRangeBound(op, 'evaluate')
+  );
+  if (written.length === 3) return written;
+  // The parts that are not written come from the values just read: a second
+  // read of a bound that draws a random number would give another number.
+  const evaluated = ce._fn('Range', written);
+  const [lower, upper, machineStep] = range(evaluated);
+  const exactStep = exactArithmeticRange(evaluated)?.d;
+  const step = ce.number(exactStep ?? machineStep);
+  if (written.length === 2) return [...written, step];
+  return [ce.number(lower), written[0] ?? ce.number(upper), step];
+}
+
+/**
+ * An `Interval` with its end points evaluated, or `expr` itself for another
+ * expression. The `eq` handler of `Interval` reads the end points several
+ * times: an end point with an effect (a random draw) must be evaluated once.
+ */
+function evaluateIntervalEndpoints(expr: Expression): Expression {
+  if (!isFunction(expr, 'Interval')) return expr;
+  const ce = expr.engine;
+  return ce._fn(
+    'Interval',
+    expr.ops.map((op) =>
+      isFunction(op, 'Open') || isFunction(op, 'Closed')
+        ? ce._fn(op.operator, [op.op1.evaluate()])
+        : op.evaluate()
+    )
+  );
+}
+
+/**
+ * Whether each number of `as` is equal to the number at the same position of
+ * `bs`: `false` when one pair is not equal, and otherwise `undefined` when one
+ * pair is not decided. The lists have the same length.
+ */
+function equalNumberLists(
+  as: ReadonlyArray<Expression>,
+  bs: ReadonlyArray<Expression>
+): boolean | undefined {
+  let result: boolean | undefined = true;
+  for (let i = 0; i < as.length; i++) {
+    const equal = as[i].isEqual(bs[i]);
+    if (equal === false) return false;
+    if (equal === undefined) result = undefined;
+  }
+  return result;
 }
 
 /**
