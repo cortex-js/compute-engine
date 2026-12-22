@@ -14,6 +14,7 @@ import {
 } from '../math-json/utils.js';
 import { machineMath } from './machine-math.js';
 import type { Slice } from './machine-formulas.js';
+import type { WordPlan } from './machine-words.js';
 import type { HostPlan } from './machine-host.js';
 import { numericalSlice } from './machine-slices.js';
 import { serviceSelection } from './machine-services.js';
@@ -49,7 +50,8 @@ const constants = new Map(
 export function lowerMachineProgram(
   names: string[],
   plan: ReturnType<typeof verifyMachinePlan>,
-  host?: HostPlan
+  host?: HostPlan,
+  words?: WordPlan
 ) {
   const { statements, sites, key, layouts, symbolic, distinguishCharacters } =
     plan;
@@ -249,6 +251,7 @@ export function lowerMachineProgram(
     const value = operator(body) === 'Typed' ? operands(body)[0] : body;
     const slice =
       operator(value) === 'Block' &&
+      !words?.parents.has(value) &&
       numericalSlice(engine, plan, value, local, host);
     const code = slice
       ? 'return ' + slice + ';'
@@ -395,6 +398,13 @@ export function lowerMachineProgram(
   }
 
   function expr(node: Node, env: Scope, selector = false): string {
+    const word = words?.sites.get(node);
+    if (word) {
+      const inputs = word.inputs.map((x) =>
+        typeof x === 'number' ? (env.get(x) ?? fail(node)) : expr(x, env)
+      );
+      return word.code + (inputs.length ? '(' + inputs.join(',') + ')' : '');
+    }
     if (plan.selectors.has(node) && !selector) {
       const param = fresh();
       return (
@@ -425,7 +435,9 @@ export function lowerMachineProgram(
       if (n !== null) return String(n);
       return resolve(node, id(node), env);
     }
-    const slice = numericalSlice(engine, plan, node, env, host);
+    const slice =
+      !words?.parents.has(node) &&
+      numericalSlice(engine, plan, node, env, host);
     if (slice) return slice;
     const args = operands(node);
     const [a, b, c] = args;
