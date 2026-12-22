@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.233.0 _2026-12-22_
+
 ### Resolved Issues
 
 - **An integral, a sum or a product over a variable whose name is not ASCII,
