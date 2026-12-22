@@ -48,8 +48,17 @@ export function staticallyTrue(
 /** Push the definitions of the variables of `x` that hold a stored value
  * and are not constants. False when one of them gives no fact: a type
  * inferred (an inferred type widens at the next assignment, and is no
- * promise), or a constant whose value has unknowns. */
-function collectHeld(x: Expression, held: object[]): boolean {
+ * promise), or a constant whose value has unknowns.
+ *
+ * A node that the walk met before (`seen`) is not walked again: an expression
+ * can use one node at many places, and the value of a loop that reads its
+ * variable twice in each pass has twice as many paths after each pass. The
+ * walk stops at the first `false`, so a node met before gave `true`. */
+function collectHeld(
+  x: Expression,
+  held: object[],
+  seen: Set<Expression> = new Set()
+): boolean {
   if (isSymbol(x)) {
     const def = resolvedValueDefinition(x);
     if (!def) return true;
@@ -62,15 +71,22 @@ function collectHeld(x: Expression, held: object[]): boolean {
     if (stored !== undefined) held.push(def);
     return true;
   }
-  return !isFunction(x) || x.ops.every((op) => collectHeld(op, held));
+  if (!isFunction(x) || seen.has(x)) return true;
+  seen.add(x);
+  return x.ops.every((op) => collectHeld(op, held, seen));
 }
 
 /** True when `x` reads a variable: a symbol whose definition is not a
- * constant. */
-function readsVariable(x: Expression): boolean {
+ * constant. A node that the walk met before (`seen`) gave `false`. */
+function readsVariable(
+  x: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
   if (isSymbol(x)) {
     const def = resolvedValueDefinition(x);
     return def !== undefined && !def.isConstant;
   }
-  return isFunction(x) && x.ops.some(readsVariable);
+  if (!isFunction(x) || seen.has(x)) return false;
+  seen.add(x);
+  return x.ops.some((op) => readsVariable(op, seen));
 }

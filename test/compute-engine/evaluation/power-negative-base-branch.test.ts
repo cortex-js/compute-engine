@@ -1219,6 +1219,68 @@ function h(x) { x^(7/6) }
     expect(engine.parse('(x^{3/4})^2').N().toString()).toBe('x^(1.5)');
   });
 
+  it('the power of a product with two equal factors that are not merged', () => {
+    // Two draws are independent, so their product is not a square. Each power
+    // was an endless recursion between `pow()` and `mul()`.
+    const engine = new ComputeEngine();
+    const y = engine.symbol('y');
+    const draw = () => engine.function('Random', []);
+    const product = engine.function('Multiply', [draw(), draw(), y]);
+    expect(product.pow(2).toString()).toBe('y^2 * Random()^2 * Random()^2');
+    // A draw does not prevent the merge of the other factors
+    const mixed = engine.function('Multiply', [
+      draw(),
+      engine.box(['Sqrt', 'x']),
+      engine.box(['Power', 'x', ['Rational', 2, 3]]),
+    ]);
+    expect(mixed.pow(2).toString()).toBe('x^(7/3) * Random()^2');
+    // The square of `√(xy)` is a product, and it is not nested in the result
+    const nested = engine
+      .function('Multiply', [
+        draw(),
+        draw(),
+        engine.box(['Sqrt', ['Multiply', 'x', 'y']]),
+      ])
+      .pow(2);
+    expect(isFunction(nested) && nested.ops.map((x) => x.operator)).toEqual([
+      'Symbol',
+      'Symbol',
+      'Power',
+      'Power',
+    ]);
+    // Two roots of a negative number, and a power with a float exponent, are
+    // each kept as one factor
+    for (const [a, b] of [
+      [
+        ['Root', -13, 6],
+        ['Root', -13, 10],
+      ],
+      ['x', ['Power', 'x', 0.3]],
+    ])
+      for (const n of [2, -2]) {
+        const factors = [engine.box(a as any), engine.box(b as any)];
+        const power = engine.function('Multiply', factors).pow(n);
+        expectSameValue(
+          engine.function('Power', [
+            engine.function('Multiply', factors),
+            engine.number(n),
+          ]),
+          power
+        );
+      }
+  });
+
+  it('the power of a product with a call of a user function `Power`', () => {
+    const engine = new ComputeEngine();
+    engine.pushScope();
+    engine.declare('Power', { signature: '(number, number) -> number' });
+    const product = engine.function('Multiply', [
+      engine.symbol('x'),
+      engine.box(['Power', 'x', 'y']),
+    ]);
+    expect(product.pow(2).operator).toBe('Multiply');
+  });
+
   it('a base with an effect is evaluated once', () => {
     const engine = new ComputeEngine();
     let calls = 0;

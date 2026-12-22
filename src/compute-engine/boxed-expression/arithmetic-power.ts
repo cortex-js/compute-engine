@@ -24,6 +24,7 @@ export {
 
 import { asRational, exactRationalExponent } from './numerics.js';
 import { branchExponent, canMultiplyExponents } from './branch-exponents.js';
+import { isMergeable } from './effects-of.js';
 import { bignumPreferred, getImaginaryFactor } from './utils.js';
 import {
   exactUnitCircle,
@@ -1617,8 +1618,17 @@ export function pow(
   {
     numericApproximation,
     rawExponent,
+    factorsTallied = false,
   }: {
     numericApproximation: boolean;
+    /**
+     * True when `x` is a product whose factors a `Product` has tallied
+     * (`termsAsExpression()`). The powers of its factors are then not
+     * multiplied with `mul()`, which would tally them again: two factors with
+     * the same base that the tally keeps apart (`x·x^0.3`, two draws, two
+     * roots of -13) come back here as the same product, without end.
+     */
+    factorsTallied?: boolean;
     /**
      * The RAW (pre-numericization) exponent of the `Power` node being
      * evaluated, when the caller has it — `options.expression.op2` in an
@@ -2263,8 +2273,24 @@ export function pow(
           ? t.op1
           : t
       );
-      if (new Set(bases.map((b) => b.hash)).size < bases.length)
-        return ops.reduce((a, b) => a.mul(b));
+      if (
+        !factorsTallied &&
+        new Set(bases.map((b) => b.hash)).size < bases.length
+      ) {
+        // Two draws are never merged: they stay out of the product
+        const draws: Expression[] = [];
+        let product: Expression | undefined;
+        for (const [i, op] of ops.entries()) {
+          if (!isMergeable(bases[i])) draws.push(op);
+          else product = product ? product.mul(op) : op;
+        }
+        if (product && draws.length === 0) return product;
+        return libraryFunction(
+          ce,
+          'Multiply',
+          product ? [product, ...draws] : draws
+        );
+      }
       // return mul(...ops);  // don't call: infinite recursion
       return libraryFn(ce, 'Multiply', ops);
     }

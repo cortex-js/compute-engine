@@ -117,6 +117,7 @@ import {
   asRadical,
   canonicalPower,
   isMatrixTyped,
+  pow,
 } from './arithmetic-power.js';
 import { mayBeMatrixPowerBase, typeMayHoldMatrix } from './matrix-operand.js';
 import {
@@ -1757,6 +1758,11 @@ function termsAsExpression(
     // Power that later terms cannot recognize as like.
     if (isNumber(base))
       return libraryPower(ce, base, ce.number(exponent)).evaluate();
+    if (isFunction(base))
+      return pow(base, ce.number(exponent), {
+        numericApproximation: false,
+        factorsTallied: true,
+      });
     return base.pow(ce.number(exponent));
   });
 
