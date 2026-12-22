@@ -8,10 +8,15 @@
 
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { isNumber } from '../../../../src/compute-engine/boxed-expression/type-guards';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 
 const ce = new ComputeEngine();
 
-const evaluate = (json: unknown) => ce.box(json as never).evaluate().toString();
+const evaluate = (json: unknown) =>
+  ce
+    .box(json as never)
+    .evaluate()
+    .toString();
 const N = (json: unknown) => ce.box(json as never).N().re;
 
 describe('the polynomial of a symbolic x', () => {
@@ -104,9 +109,7 @@ describe('the value at a number', () => {
   test('N() at a higher precision', () => {
     const engine = new ComputeEngine();
     engine.precision = 40;
-    const exact = engine
-      .box(['LegendreP', 30, ['Rational', 7, 10]])
-      .evaluate();
+    const exact = engine.box(['LegendreP', 30, ['Rational', 7, 10]]).evaluate();
     const approx = engine.box(['LegendreP', 30, 0.7]).N();
     expect(approx.toString().slice(0, 35)).toBe(
       exact.N().toString().slice(0, 35)
@@ -126,6 +129,98 @@ describe('the value at a number', () => {
 
   test('a list of x applies to each element', () => {
     expect(evaluate(['ChebyshevT', 3, ['List', 0.5, 1]])).toBe('[-1,1]');
+  });
+});
+
+describe('a call in the held operand of another operator (CE-3770)', () => {
+  const run = (source: string) => {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics).toEqual([]);
+    return value.toString();
+  };
+
+  test('expand of a product written in the call, as of one in a variable', () => {
+    expect(
+      run(`let p = hermiteH(2, x) * x
+[expand(hermiteH(2, x) * x), expand(p), expand(legendreP(2, x) * x)]`)
+    ).toBe('[4x^3 - 2x,4x^3 - 2x,3/2 * x^3 - 1/2 * x]');
+  });
+
+  test.each([
+    ['expandAll(sin(hermiteH(2, x) * x))', 'sin(4x^3 - 2x)'],
+    ['expand(chebyshevT(-3, x) * x)', '4x^4 - 3x^2'],
+    ['expand(laguerreL(1, a, x) * x)', '-x^2 + a * x + x'],
+    ['expand(hermiteH(2, hermiteH(2, x)))', '64x^4 - 64x^2 + 14'],
+    ['let n = 2\nexpand(hermiteH(n, x) * x)', '4x^3 - 2x'],
+    ['factor(hermiteH(2, x) * x)', '2x * (2x^2 - 1)'],
+    ['polynomialDegree(hermiteH(3, x) * x, x)', '4'],
+    ['coefficientList(chebyshevT(3, x) * x, x)', '[4,0,-3,0,0]'],
+    ['cancel(hermiteH(2, x) / (2x^2 - 1), x)', '2'],
+    ['solve(hermiteH(2, x) == 0, x)', '[sqrt(2)/2,-sqrt(2)/2]'],
+    ['limit(hermiteH(2, x) / x^2, x, oo)', '4'],
+  ])('%s is %s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('an assigned value of the variable is not substituted', () => {
+    expect(run('let x = 5\npolynomialDegree(hermiteH(3, x) * x, x)')).toBe('4');
+    expect(run('let x = 5\nsolve(hermiteH(2, x) == 0, x)')).toBe(
+      '[sqrt(2)/2,-sqrt(2)/2]'
+    );
+    expect(run('let x = 5\nlimit(hermiteH(2, x) / x^2, x, oo)')).toBe('4');
+  });
+
+  // The polynomial written out loses its digits to cancellation at a float.
+  test('a limit at a finite point keeps the digits of the call', () => {
+    const at = (source: string) => Number(run(source));
+    expect(at('N(limit(legendreP(60, x), x, 0.95))')).toBeCloseTo(
+      at('N(legendreP(60, 0.95))'),
+      10
+    );
+    expect(at('N(limit(chebyshevT(64, cos(x)), x, 0.3))')).toBeCloseTo(
+      Math.cos(19.2),
+      10
+    );
+  });
+
+  test('solve reads a call up to the degree 20', () => {
+    const roots = (n: number) =>
+      new ComputeEngine()
+        .box(['Solve', ['ChebyshevT', n, 'x'], 'x'])
+        .evaluate();
+    const r = [...roots(20).each()].map((e) => e.re).sort((a, b) => b - a);
+    expect(r).toHaveLength(20);
+    r.forEach((v, k) =>
+      expect(v).toBeCloseTo(Math.cos(((2 * k + 1) * Math.PI) / 40), 10)
+    );
+    expect(roots(21).operator).toBe('Solve');
+  });
+
+  // The index of the sum has no value where the operand is prepared: the
+  // assigned `k` must not replace it.
+  test('a call that reads the index of a sum stays as it is', () => {
+    expect(run('let k = 7\nexpand(sum(hermiteH(2, k) * x, (k, 1, n)))')).toBe(
+      'sum_(k=1)^(n)(x * HermiteH(2, k))'
+    );
+  });
+
+  test.each([
+    ['expand(hermiteH(n, x) * x)', 'x * HermiteH(n, x)'],
+    ['expand(hermiteH(-1, x) * x)', 'x * HermiteH(-1, x)'],
+    ['expand(hermiteH(2, random()) * x)', 'x * HermiteH(2, Random())'],
+  ])('%s has no polynomial and is %s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('a function of the host with the name of the library operator', () => {
+    const ce = new ComputeEngine();
+    ce.declare('HermiteH', { signature: '(number, number) -> number' });
+    expect(
+      ce
+        .box(['Expand', ['Multiply', ['HermiteH', 2, 'x'], 'x']])
+        .evaluate()
+        .toString()
+    ).toBe('x * HermiteH(2, x)');
   });
 });
 

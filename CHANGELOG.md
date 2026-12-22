@@ -11,6 +11,17 @@
   `lgamma` and `log1p` are corrected in the same way. The call is still
   symbolic. `ce.suggestOperatorName()` gives the same names.
 
+- **`expand`, `factor` and the polynomial operators read an orthogonal
+  polynomial with a literal degree as its polynomial** (CE-3770).
+  `expand(hermiteH(2, x) * x)` is `4x^3 - 2x`; it was `x * HermiteH(2, x)`,
+  although the same product in a variable expanded.
+  `polynomialDegree(hermiteH(3, x) * x, x)` is 4; it stayed unevaluated. The
+  same holds for `chebyshevT`, `chebyshevU`, `legendreP` and `laguerreL`. A call
+  that reads the index of a sum around it stays as it is. `solve` and `nSolve`
+  read such a call up to the degree 20, and `limit` at infinity up to the degree
+  64: `solve(hermiteH(2, x) == 0, x)` is `[sqrt(2)/2, -sqrt(2)/2]` and
+  `limit(hermiteH(2, x) / x^2, x, oo)` is 4.
+
 - **An Epsil program can declare a variable with the name of a unit after it
   wrote a quantity with that unit** (CE-3698). `let a = 2 m; let m = 3; a` is
   `2 m`; it was the error `read-before-declaration`. The same holds for the unit

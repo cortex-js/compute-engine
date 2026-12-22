@@ -217,10 +217,11 @@ checkNear(
 
 // The recurrence Hₙ₊₁ = 2ξ Hₙ - 2n Hₙ₋₁ and the lowering relation
 // Hₙ' = 2n Hₙ₋₁, which gives a ψₙ = √n ψₙ₋₁.
-// workaround (CE-3770): `expand(hermiteH(5, x) - …)` leaves the calls of
-// `hermiteH` unevaluated inside `expand`, so the difference is named first.
-let recurrence = hermiteH(5, x) - (2x * hermiteH(4, x) - 2 * 4 * hermiteH(3, x))
-check("Hermite recurrence", expand(recurrence), 0)
+check(
+  "Hermite recurrence",
+  expand(hermiteH(5, x) - (2x * hermiteH(4, x) - 2 * 4 * hermiteH(3, x))),
+  0,
+)
 check("Hermite derivative", D(hermiteH(5, x), x) - 10 * hermiteH(4, x), 0)
 // The lowering operator a = (ξ + d/dξ)/√2 on ψ₄, at a sample point.
 let ξ₀ = 0.9
@@ -334,7 +335,7 @@ checkNear(
 )
 checkNear("norm of P3", nIntegrate(x => legendreP(3, x)^2, -1, 1), 2 / 7, 1e-14)
 // Rodrigues' formula, Pₗ(x) = 1/(2ˡ l!) dˡ/dxˡ (x² - 1)ˡ, at l = 2, as printed.
-// workaround (CE-3770): `expand` leaves the derivatives of the island
+// workaround (CE-4072): `expand` leaves the derivatives of the island
 // unevaluated, so the island is named first. The two polynomials are compared
 // by their difference: `==` of two forms of one polynomial is undecided.
 let rodrigues = $\frac{1}{2^2\, 2!}\frac{d^2}{dx^2}\left(x^2-1\right)^2$

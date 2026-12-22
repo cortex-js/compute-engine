@@ -21,6 +21,7 @@ import {
 } from '../boxed-expression/utils.js';
 import { implicitCompile } from '../implicit-compile.js';
 import { laurentData } from './series.js';
+import { expandOrthogonalPolynomials } from './orthogonal-expansion.js';
 import { boundVariableNamesInOperand } from '../boxed-expression/binders.js';
 import { expand } from '../boxed-expression/expand.js';
 import { asExactSmallInteger } from '../boxed-expression/numerics.js';
@@ -186,7 +187,21 @@ function symbolicLimitUncached(
       }
     }
 
-    const r = limitDispatch(b, x, point, dir ?? 0, ce, 0);
+    let r = limitDispatch(b, x, point, dir ?? 0, ce, 0);
+    // The strategies do not know the growth of an orthogonal polynomial, so
+    // at infinity a call of a literal degree is written out when they give no
+    // answer. At a finite point it is not: the polynomial of a high degree
+    // evaluated at a float loses its digits to cancellation, and the call
+    // does not.
+    if (r === undefined && point.isInfinity === true) {
+      const expanded = withValueShield(ce, [x], () =>
+        expandOrthogonalPolynomials(b, x)
+      );
+      if (expanded !== b) {
+        b = expanded;
+        r = limitDispatch(b, x, point, dir ?? 0, ce, 0);
+      }
+    }
     if (r === undefined) return limitAtSymbolicPoint(b, x, point, dir, ce);
     if (r.isNaN === true) return undefined;
     // A limit in terms of a parameter is the GENERIC answer: `1/a` for
