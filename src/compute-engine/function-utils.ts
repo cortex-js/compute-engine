@@ -14,6 +14,7 @@ import {
   readsFormulaName,
   quotationRequests,
   solverDomain,
+  spliceNestedFormulas,
   solverVariables,
   unscopedFormulaVariables,
   variableItems,
@@ -8310,6 +8311,14 @@ function closeFormula(
   // The canonical form can keep scalar coefficients for list pairing.
   // A symbolic argument that contributes the mathematical variable must
   // be spliced before the ordinary capture-avoiding substitution runs.
+  const nestedValue = (param: Expression) => {
+    if (!isSymbol(param) || shadowed?.has(param.symbol)) return undefined;
+    const bound =
+      param.valueDefinition !== undefined
+        ? param
+        : formulaNameSymbol(node, param.symbol);
+    return bound && valueAt(bound);
+  };
   const template = parameterFormula(node);
   if (template) {
     const variables = formulaVariableNames(head, template.raw);
@@ -8326,12 +8335,27 @@ function closeFormula(
         return request;
       changed = true;
       return value;
-    }).next().value;
-    if (changed)
+    }).next().value as Expression;
+    const spliced = spliceNestedFormulas(body, variables, nestedValue);
+    if (changed || spliced !== body)
       return template.bind(
-        [body, ...template.raw.slice(1)],
+        [spliced, ...template.raw.slice(1)],
         writtenScope(node)
       );
+  }
+  // A pending formula: the values go in the operators below it first.
+  if (bind) {
+    const names = formulaVariableNames(head, node.ops);
+    const spliced = spliceNestedFormulas(node.op1, names, nestedValue);
+    if (spliced !== node.op1) {
+      const copy = deferFormula(
+        ce._fn(head, [spliced, ...node.ops.slice(1)], {
+          scope: node.localScope,
+        }),
+        bind
+      );
+      return closeFormula(copy, shadowed, valueAt, callValueAt, closed) ?? copy;
+    }
   }
   // The variable that a request supplies is known when its operand is a name
   // whose value is a symbol, as in `D(a·x^5, evaluate(v))` with `v` replaced

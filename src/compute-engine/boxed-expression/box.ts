@@ -1,6 +1,8 @@
 import { activationOnLinks } from './ambient-chain.js';
 import {
   deferFormula,
+  noteNestedFormula,
+  markNestedFormulas,
   formulaOrder,
   MAX_DERIVATIVE_ORDER,
   canonicalParameterFormula,
@@ -5058,26 +5060,49 @@ function makeCanonicalFunctionCore(
   // phases. Limit binds in its function literal and has no sites itself.
   // A `Symbol` call that computes its name is such an escape
   // (`requestComputedNames()`).
+  const isParameter = (op: Expression & { symbol: string }): boolean => {
+    // A delayed operand (e.g. inside Hold(Evaluate(...))) can be
+    // boxed after the parameter declaration frame has gone away.
+    const binding = ce.lookupDefinition(op.symbol);
+    const local = isValueDef(binding) ? binding.value : undefined;
+    if (
+      isScalarBinderDefinition(op.valueDefinition) ||
+      isScalarBinderDefinition(local)
+    )
+      return false;
+    if (ce._isShadowedParameter(op.symbol))
+      return (
+        ce._isFunctionLiteralParameter(op.symbol) &&
+        !ce._isLiftedBodyParameter(op.symbol)
+      );
+    return isFunctionLiteralParameter(op.valueDefinition ?? local);
+  };
   const raw =
     opDef.lazy && isFormulaHead(name)
-      ? requestComputedNames(name, boxRawOperands(ce, ops), (op) => {
-          // A delayed operand (e.g. inside Hold(Evaluate(...))) can be
-          // boxed after the parameter declaration frame has gone away.
-          const binding = ce.lookupDefinition(op.symbol);
-          const local = isValueDef(binding) ? binding.value : undefined;
-          if (
-            isScalarBinderDefinition(op.valueDefinition) ||
-            isScalarBinderDefinition(local)
-          )
-            return false;
-          if (ce._isShadowedParameter(op.symbol))
-            return (
-              ce._isFunctionLiteralParameter(op.symbol) &&
-              !ce._isLiftedBodyParameter(op.symbol)
-            );
-          return isFunctionLiteralParameter(op.valueDefinition ?? local);
-        })
+      ? requestComputedNames(name, boxRawOperands(ce, ops), isParameter)
       : undefined;
+  const nested = raw?.[0] && markNestedFormulas(raw[0], isParameter);
+  if (raw && nested) raw[0] = nested;
+  // Makes the canonical call on prepared operands, in the scope `caller` where
+  // it was written, or in `written` for a copy of the call.
+  const bindIn =
+    (caller: Scope) =>
+    (args: readonly Expression[], written = caller) => {
+      const parent = activationOnLinks(ce.context.lexicalScope, written);
+      if (!sites)
+        return ce._inScope(parent, () =>
+          applyOperatorDefinition(ce, name, args, metadata, undefined, opDef)
+        );
+      return canonicalizeBinder(
+        ce,
+        name,
+        args,
+        metadata,
+        { parent, bindings: new Map() },
+        opDef,
+        sites
+      );
+    };
   if (raw && hasFormulaRequests(name, raw)) {
     const caller = scope?.parent ?? ce.context.lexicalScope;
     // Bind a held name in its lexical scope for the result type, without
@@ -5113,22 +5138,7 @@ function makeCanonicalFunctionCore(
       scope: scope ?? { parent: caller, bindings: new Map() },
     });
     if (isLibraryOperator(call)) {
-      const bind = (args: readonly Expression[], written = caller) => {
-        const parent = activationOnLinks(ce.context.lexicalScope, written);
-        if (!sites)
-          return ce._inScope(parent, () =>
-            applyOperatorDefinition(ce, name, args, metadata, undefined, opDef)
-          );
-        return canonicalizeBinder(
-          ce,
-          name,
-          args,
-          metadata,
-          { parent, bindings: new Map() },
-          opDef,
-          sites
-        );
-      };
+      const bind = bindIn(caller);
       return (
         canonicalParameterFormula(name, raw, bind, () =>
           bind(boxRawOperands(ce, ops))
@@ -5136,8 +5146,8 @@ function makeCanonicalFunctionCore(
       );
     }
   }
-  if (sites !== undefined && scope !== undefined)
-    return canonicalizeBinder(
+  if (sites !== undefined && scope !== undefined) {
+    const call = canonicalizeBinder(
       ce,
       name,
       ops,
@@ -5147,6 +5157,10 @@ function makeCanonicalFunctionCore(
       sites,
       raw
     );
+    if (raw && nested && scope.parent)
+      noteNestedFormula(call, raw, bindIn(scope.parent));
+    return call;
+  }
 
   if (opDef.scoped && scope !== undefined)
     return applyOperatorDefinition(ce, name, ops, metadata, scope, opDef);
@@ -5168,6 +5182,13 @@ function makeCanonicalFunctionCore(
     raw,
     checked
   );
+  // A `Limit` has no scope of its own.
+  if (raw && nested && isFunction(result, name))
+    noteNestedFormula(
+      result,
+      raw,
+      bindIn(scope?.parent ?? ce.context.lexicalScope)
+    );
   // An assignment can replace a user function (`h := (u: real) ↦ 7`) after
   // the call was checked against it. The call records the definition, so
   // that its type and its value are those of the same call boxed against

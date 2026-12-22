@@ -223,15 +223,19 @@ first group: `closeFormula()` does this for the symbolic operators, and
 `openNumericalOperands()` (`library/calculus.ts`) for `NIntegrate`, `NLimit` and
 `ND`. A copy of a calculus node, made to rename an index around it, must keep
 the formula as written (`carryParameterFormula()`,
-`boxed-expression/quotation.ts`): `closeFormula()` reads it. To test a change,
-compare the element of a returned list, of a `map` and of a returned function
-with the same body evaluated during the call.
+`boxed-expression/quotation.ts`): `closeFormula()` reads it. An operator inside
+another one reads the formula in the variables of both: the outer operator puts
+the values in the inner one (`spliceNestedFormulas()`,
+`boxed-expression/quotation.ts`), during the call and when a value leaves it. To
+test a change, compare the element of a returned list, of a `map` and of a
+returned function with the same body evaluated during the call.
 
 Where the engine does not follow the rule, that is a defect, not an exception:
-CE-4188, CE-4194, CE-4204, CE-4206 and CE-4210 (`limit`), CE-4212 (a calculus
-operator in another one), CE-4208 (the index of a `sum` in a calculus operator),
-CE-4198 (a numerical operand whose variable has a type, or with several
-statements), CE-4200 and CE-4202 (a formula and a function in one operand).
+CE-4188, CE-4194, CE-4204 and CE-4210 (`limit`), CE-4214 (a function literal
+applied in a calculus operator), CE-4216 (the parameter of a local function),
+CE-4208 (the index of a `sum` in a calculus operator), CE-4198 (a numerical
+operand whose variable has a type, or with several statements), CE-4200 and
+CE-4202 (a formula and a function in one operand).
 
 ## Macros
 

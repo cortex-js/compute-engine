@@ -2,6 +2,12 @@
 
 ### Resolved Issues
 
+- **A calculus operator or `solve` with another one of these inside it reads a
+  formula argument in the variables of both** (CE-4212, CE-4206). With
+  `function g(p) { D(D(2*u*t*p, u), t) }`, `g(t)` is now `4t`; it was `2t`. With
+  `integrate(integrate(2*u*t*p, (u, 0, 1)), (t, 0, 1))`, it is `1/3`; it was
+  `1/2 * t`.
+
 - **The index of a list comprehension does not capture a name of the formula
   that a call gives to a parameter** (CE-4192, CE-4190). With
   `function g(p) { [p for x in 1..3] }`, `g(x^2)` is now `[x^2,x^2,x^2]`; it was
