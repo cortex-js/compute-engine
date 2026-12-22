@@ -346,10 +346,14 @@ export function boundValueIsExactSource(
  * `undefined` when either side is not a finite real number literal.
  *
  * Two exact values (integers, rationals, radicals) compare exactly. An
- * inexact value compares at the engine's working precision, which is the
- * value it holds. No tolerance is applied: the engine's `cmp` orders two
- * numbers within `ce.tolerance` as EQUAL, and a reader that decides whether
- * a bound ENTAILS a comparison must not take `1 + 10⁻¹²` for `1`.
+ * inexact value compares by the value it holds: a big decimal, or a double.
+ * A double is read by its binary value beside an exact value, and by its
+ * shortest digits beside a big decimal, as a type range reads it: the double
+ * `0.1` is a member of `real<..0.1>`, whose bound is the decimal `0.1`. An
+ * order of values must not mix the two readings: see
+ * `orderOfDoubleAndDecimal()`. No tolerance is applied: the engine's `cmp`
+ * orders two numbers within `ce.tolerance` as EQUAL, and a reader that decides
+ * whether a bound ENTAILS a comparison must not take `1 + 10⁻¹²` for `1`.
  *
  * This is the comparison every reader of the assumption bounds uses in
  * place of comparing machine projections, which rounded an exact bound to

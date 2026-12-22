@@ -289,6 +289,14 @@ describe('Epsil CLI LaTeX', () => {
     expect(stdout()).toBe('\\sqrt{2}\n');
   });
 
+  test('an island reads a variable before a parenthesis as a factor (CE-3704)', () => {
+    const source = 'let A = 2\nlet sigma = 5\n$\\sigma A (2+1)$';
+    const { value, diagnostics } = makeEpsilSession(0).evaluate(source);
+    expect(diagnostics).toEqual([]);
+    expect(value.toString()).toBe('30');
+    expect(checkSource(source).diagnostics).toEqual([]);
+  });
+
   test('--from latex evaluates a LaTeX expression', async () => {
     const { io, stdout } = makeIo();
     expect(
@@ -1534,6 +1542,83 @@ describe('Epsil CLI --compile', () => {
     ).toBe(0);
     expect(stderr()).toBe('');
     expect(stdout()).toBe('2\n');
+  });
+
+  // A function that reads a variable of the program (CE-3754).
+  const F = 'function f(x: real) -> real { x + E }\n';
+  test.each([
+    // The programs of the issue.
+    [
+      'const EPS = 1e-4\nfunction f(x: real) -> real { x + EPS }\nf(1.0)\n',
+      '1.0001',
+    ],
+    [
+      'let EPS = 1e-4\nfunction f(x: real) -> real { x + EPS }\nf(1.0)\n',
+      '1.0001',
+    ],
+    ['const EPS = 1e-4\nEPS * 2\n', '0.0002'],
+    // A table, a boolean, a destructured variable, a computed constant.
+    ['const T = [1, 4, 9]\ng(i: integer) = T[i]\ng(2)', '4'],
+    ['const B = true\ng(x: real) = if B { x } else { 0 }\ng(3)', '3'],
+    [`let (A, E) = (1, 5)\n${F}f(A)`, '6'],
+    [`const N = 4\nconst E = N * 2\n${F}f(1)`, '9'],
+    // The declaration can follow the function.
+    [`${F}const E = 3\nf(1)`, '4'],
+    // A call in a function, in a loop and by an operator.
+    [`const E = 2\n${F}function g(x: real) -> real { f(x) * E }\ng(1)`, '6'],
+    [`const E = 2\n${F}let s = 0\nfor i in 1..3 { s = s + f(i) }\ns`, '12'],
+    [`const E = 2\n${F}map(f, [1, 2, 3])`, '[3,4,5]'],
+    // A parameter, a local and a loop variable of the same name are other
+    // variables, also where the program writes them.
+    [`const E = 2\n${F}function g(E: real) -> real { f(E) * E }\ng(10)`, '120'],
+    [`const E = 2\n${F}do { let E = 50; f(1) + E }`, '53'],
+    [
+      `const E = 2\n${F}function g(x: real) -> real { let E = 7; E = E + 1; x + E + f(x) }\ng(1)`,
+      '12',
+    ],
+    [`const E = 2\n${F}let s = 0\nfor E in 1..2 { s = s + f(E) }\ns`, '7'],
+    // The function returns the list: a write to the copy leaves it.
+    [
+      'let T = [1, 2, 3]\ng() = T\nlet a = g()\na[1] = 9\na[1] + 10 * g()[1]',
+      '19',
+    ],
+  ])(
+    'a function reads a variable of the program: %j',
+    async (source, value) => {
+      const interpreted = makeIo();
+      expect(await main(['-e', source], interpreted.io)).toBe(0);
+      const compiled = makeIo();
+      expect(await main(['--compile', '-e', source], compiled.io)).toBe(0);
+      expect(compiled.stderr()).toBe('');
+      expect(compiled.stdout().trim()).toBe(value);
+      expect(interpreted.stdout().trim()).toBe(value);
+    }
+  );
+
+  // Two equal calls can have two values: the compilation gives no value.
+  test.each([
+    `let E = 2\n${F}let r = f(1)\nE = 5\nr + f(1)`,
+    `let E = 2\n${F}let r = f(1)\nif r > 1 { E = 9 }\nr + f(1)`,
+    `let E = 2\n${F}let s = 0\nfor i in 1..3 { E = E * 2; s = s + f(1) }\ns`,
+    `let E = 2\n${F}let r = f(1)\ndo { let E = do { E = 50; 1 }; E }\nr + f(1)`,
+    `let E = 2\n${F}let r = f(1)\nfor E in do { E = 5; [1, 2] } { r }\nr + f(1)`,
+  ])(
+    'a function that reads a variable written again declines: %j',
+    async (source) => {
+      const { io, stdout, stderr } = makeIo();
+      expect(await main(['--compile', '-e', source], io)).toBe(1);
+      expect(stdout()).toBe('');
+      expect(stderr()).toContain(
+        'a function that reads `E`, a variable that the program assigns after its declaration'
+      );
+    }
+  );
+
+  test('a call before the declaration of the variable that it reads declines', async () => {
+    const { io, stderr } = makeIo();
+    const source = `${F}f(1)\nconst E = 3\nf(1)`;
+    expect(await main(['--compile', '-e', source], io)).toBe(1);
+    expect(stderr()).toContain('before the declaration of `E`');
   });
 
   test('a symbol with no value is an error, not a symbolic result', async () => {

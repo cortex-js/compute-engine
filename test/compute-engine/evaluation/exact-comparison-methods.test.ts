@@ -96,6 +96,54 @@ describe('EXACT COMPARISON METHODS', () => {
     expect(ce.box(['Add', 2, 3]).isEqual(5)).toBe(true);
   });
 
+  // The engine reads `2 ** 60` as the decimal of its shortest digits,
+  // `1152921504606847000`, which is above 2^60.
+  test('2^60 is less than the JavaScript number 2 ** 60 (CE-3981)', () => {
+    const ce = new ComputeEngine();
+    const x = ce.number(2n ** 60n);
+    expect([
+      x.isLess(2 ** 60),
+      x.isEqual(2 ** 60),
+      x.isGreater(2 ** 60),
+    ]).toEqual([true, false, false]);
+    expect([
+      x.isLess(ce.number(2 ** 60)),
+      x.isEqual(ce.number(2 ** 60)),
+    ]).toEqual([true, false]);
+  });
+
+  test.each(['machine', 16, 17, 21, 60] as const)(
+    'an integer beyond 2^53 as a JavaScript number compares as its literal, at precision %s (CE-3981)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      ce.assign('w', ce.number(2n ** 60n));
+      const relations = (x: Expression, y: number | Expression) => [
+        x.isLess(y),
+        x.isEqual(y),
+        x.isGreater(y),
+      ];
+      for (const v of [2 ** 53, 2 ** 60, -(2 ** 60), 2 ** 70, 1e23, 1e300]) {
+        const n = BigInt(v);
+        for (const x of [
+          ce.number(n),
+          ce.number(n + 1n),
+          ce.number(n - 1n),
+          ce.number(v),
+          ce.number([3n * n + 1n, 3n]),
+          ce.box('w'),
+          ce.box(['Add', 'w', ['Sqrt', 2]]),
+          ce.box(['Multiply', 'Pi', { num: n.toString() }]),
+        ]) {
+          const answers = relations(x, v);
+          expect(answers).toEqual(relations(x, ce.number(v)));
+          expect(answers.filter((r) => r === true)).toHaveLength(1);
+          expect(answers).not.toContain(undefined);
+        }
+      }
+    }
+  );
+
   test('an expression that evaluates to an exact number', () => {
     // `(25! − 1)/24!` is `25 − 1/24!`: its float is 25
     const f = ce.parse('\\frac{25!-1}{24!}');
@@ -109,6 +157,159 @@ describe('EXACT COMPARISON METHODS', () => {
     });
     expect(held.isEqual(ce.box(['Rational', 1, 2]))).toBe(false);
     expect(held.isLess(ce.box(['Rational', 1, 2]))).toBe(true);
+  });
+
+  test('Floor(1.5) is less than 1 + 10^-30 (CE-3983)', () => {
+    const ce = new ComputeEngine();
+    const x = ce.box(['Floor', 1.5]);
+    const y = ce.number([10n ** 30n + 1n, 10n ** 30n]); // 1 + 10^-30
+    expect([x.isLess(y), x.isEqual(y), x.isGreater(y)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  test.each(['machine', 16, 21, 40] as const)(
+    'an expression with a float and an exact value is ordered by that value, at precision %s (CE-3983)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const above = ce.number([10n ** 30n + 1n, 10n ** 30n]);
+      const below = ce.number([10n ** 30n - 1n, 10n ** 30n]);
+      ce.assign('s', ce.box(['Floor', 1.5]));
+      ce.assign('v', above);
+      const relations = (x: Expression, y: number | Expression) => [
+        x.isLess(y),
+        x.isLessEqual(y),
+        x.isEqual(y),
+        x.isGreaterEqual(y),
+        x.isGreater(y),
+      ];
+      const LESS = [true, true, false, false, false];
+      const EQUAL = [false, true, true, true, false];
+      const GREATER = [false, false, false, true, true];
+      for (const x of [ce.box(['Floor', 1.5]), ce.box('s')]) {
+        for (const y of [above, ce.box('v'), ce.box(['Sqrt', above])]) {
+          expect(relations(x, y)).toEqual(LESS);
+          expect(relations(y, x)).toEqual(GREATER);
+        }
+        expect(relations(x, below)).toEqual(GREATER);
+        expect(relations(below, x)).toEqual(LESS);
+        expect(relations(x, 1)).toEqual(EQUAL);
+        expect(relations(x, ce.box(['Ceil', 0.5]))).toEqual(EQUAL);
+      }
+    }
+  );
+
+  test('a float beside an exact number is still compared at the working precision (CE-3983)', () => {
+    const ce = new ComputeEngine();
+    const y = ce.number([10n ** 30n + 1n, 10n ** 30n]);
+    // The value of `1.5 · x` is a float: it has no exact value to compare
+    ce.assign('x', ce.box(['Rational', 2, 3]));
+    for (const x of [ce.box({ num: '1.0' }), ce.box(['Multiply', 1.5, 'x'])]) {
+      expect(x.isEqual(y)).toBe(true);
+      expect(x.isLess(y)).toBe(false);
+      expect(x.isGreater(y)).toBe(false);
+    }
+  });
+
+  test('5/2 · π⁻¹ is equal to 2.5/π (CE-4001)', () => {
+    const ce = new ComputeEngine();
+    const a = ce.parse('\\frac{5}{2}\\pi^{-1}');
+    const b = ce.box(['Divide', 2.5, 'Pi']);
+    expect([a.isEqual(b), a.isLess(b), a.isGreater(b)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(ce.box(['Equal', a.json, b.json]).evaluate().symbol).toBe('True');
+  });
+
+  // `.N()` rounds `2.5 · (1/π)` twice and `2.5/π` once: the two values can
+  // differ in the last digit. Both evaluate to `2.5/π`.
+  test.each(['machine', 15, 16, 21, 30, 50] as const)(
+    'two forms of one value that .N() rounds differently are equal, at precision %s (CE-4001)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const A: MathJsonExpression = ['Multiply', 2.5, ['Divide', 1, 'Pi']];
+      const B: MathJsonExpression = ['Divide', 2.5, 'Pi'];
+      ce.assign('s', ce.box(A));
+      ce.assign('t', ce.box(B));
+      ce.assign(
+        'f',
+        ce.box(['Function', ['Multiply', 2.5, ['Divide', 'x', 'Pi']], 'x'])
+      );
+      ce.assign(
+        'g',
+        ce.box(['Function', ['Divide', ['Multiply', 'x', 2.5], 'Pi'], 'x'])
+      );
+      const relations = (x: Expression, y: Expression) => [
+        x.isLess(y),
+        x.isLessEqual(y),
+        x.isEqual(y),
+        x.isGreaterEqual(y),
+        x.isGreater(y),
+      ];
+      const EQUAL = [false, true, true, true, false];
+      const pairs: [MathJsonExpression, MathJsonExpression][] = [
+        [ce.parse('\\frac{5}{2}\\pi^{-1}').json, B],
+        [A, B],
+        ['s', 't'],
+        ['s', B],
+        [A, 't'],
+        [
+          ['f', 1],
+          ['g', 1],
+        ],
+      ];
+      for (const [x, y] of pairs) {
+        expect(relations(ce.box(x), ce.box(y))).toEqual(EQUAL);
+        expect(relations(ce.box(y), ce.box(x))).toEqual(EQUAL);
+        // A component of a tuple
+        expect(ce.box(['Tuple', x, 2]).isEqual(ce.box(['Tuple', y, 2]))).toBe(
+          true
+        );
+      }
+      // A complex value
+      expect(
+        ce
+          .box(['Multiply', A, 'ImaginaryUnit'])
+          .isEqual(ce.box(['Multiply', B, 'ImaginaryUnit']))
+      ).toBe(true);
+    }
+  );
+
+  test('the evaluated forms are compared with no tolerance (CE-4001)', () => {
+    const ce = new ComputeEngine();
+    const a = ce.parse('\\frac{5}{2}\\pi^{-1}');
+    const above = ce.box(['Divide', { num: '2.500000000000000001' }, 'Pi']);
+    expect([a.isLess(above), a.isEqual(above), a.isGreater(above)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(ce.box(['Tuple', a, 2]).isEqual(ce.box(['Tuple', above, 2]))).toBe(
+      false
+    );
+  });
+
+  test('a function that is not pure is not called again (CE-4001)', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('tick', {
+      signature: '() -> real',
+      pure: false,
+      evaluate: () => {
+        calls += 1;
+        return ce.number(2.5);
+      },
+    });
+    const x = ce.box(['Multiply', ['tick'], ['Divide', 1, 'Pi']]);
+    calls = 0;
+    x.isEqual(ce.box(['Divide', 2.5, 'Pi']));
+    expect(calls).toBe(1);
   });
 
   test('a float keeps the tolerance', () => {
@@ -414,6 +615,14 @@ describe('CE-3413: two values that rounding separates are compared exactly', () 
     expect(S.isEqual(2)).toBe(false);
     expect(S.isLess(2)).toBe(true);
     expect(S.isLess(S)).toBe(false);
+    // A float has no exact value: a tie with it needs no exact evaluation
+    // (CE-3983)
+    const float = S.N();
+    expect(float.isSame(ce.number(1))).toBe(false);
+    expect(S.isLess(float)).toBe(false);
+    expect(S.isGreater(float)).toBe(false);
+    expect(S.isEqual(float)).toBe(true);
+    expect(float.isLess(S)).toBe(false);
     expect(exactCalls).toBe(0);
     expect(S.isEqual(1)).toBe(true);
     expect(exactCalls).toBeGreaterThan(0);

@@ -73,7 +73,7 @@ describe('a program that binds a library name', () => {
       new ComputeEngine(),
       'function f(True) { [True, 1 == 1] }\nf(5)'
     );
-    expect(value.toString()).toBe('[5,"True"]');
+    expect(value.toString()).toBe('[5,True]');
   });
 
   test('a construct of the language keeps its meaning', () => {

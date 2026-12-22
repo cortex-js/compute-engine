@@ -28,6 +28,7 @@ import {
   takeResolvedDependents,
   type ProvisionalDependent,
 } from './provisional-application.js';
+import { withValueReads } from './literal-reads.js';
 import { isFunction } from './type-guards.js';
 import { DependentRebuildError } from './type-compatibility-error.js';
 
@@ -244,7 +245,7 @@ export function rederiveResolvedDependents(
   // Calls to inferred functions can still be waiting on the live
   // definition when it is removed. Include them in the same repair.
   if (taken === undefined && !hasProvisionalDependents(ce, name)) return;
-  for (const { def, ops, scope: home, installed } of taken ?? []) {
+  for (const { def, ops, scope: home, reads, installed } of taken ?? []) {
     // The literal installed on the definition now: mark it as waiting on
     // `name`, with the raw operands it was derived from, so that the repair
     // below takes it and derives it from them. A definition that holds
@@ -260,6 +261,7 @@ export function rederiveResolvedDependents(
       heads: new Set([...(current?.heads ?? []), name]),
       ...(current?.follows !== undefined ? { follows: current.follows } : {}),
       scope: home,
+      reads,
     };
     setProvisionalLiteral(literal, info);
     if (isFunction(literal) && literal.ops[0] !== undefined)
@@ -415,24 +417,44 @@ function repairWave(
       rebuilds.set(def, spent + 1);
       wave.repairing.add(def);
       guarded.push(def);
-      let rebuilt: Expression | undefined;
+      // Assigned in a callback, which the compiler does not follow.
+      let rebuilt = undefined as Expression | undefined;
       try {
-        // Re-canonicalized in the scope the literal was built in: its free
-        // symbols must resolve exactly as they did then, except for the one that
-        // has since become a function.
-        rebuilt = ce._inScope(info.scope, () =>
-          canonicalFunctionLiteralArguments(ce, info.ops)
+        // Re-canonicalized in the scope the literal was built in, and with the
+        // constants and the variables it read then (`withValueReads()`): its
+        // free symbols must resolve as they did, except for the ones that have
+        // since become a function.
+        const isNowFunction = (n: string): boolean =>
+          n === name ||
+          ((info.heads.has(n) || info.follows?.has(n) === true) &&
+            resolvesToFunction(ce, n, info.scope));
+        const installation = withValueReads(
+          ce,
+          info.scope,
+          info.reads,
+          isNowFunction,
+          () => {
+            const literalNow = ce._inScope(info.scope, () =>
+              canonicalFunctionLiteralArguments(ce, info.ops)
+            );
+            rebuilt = literalNow;
+            // A value definition gets the rebuilt literal even when it is
+            // INVALID: a fresh parse made after `name` was defined produces
+            // exactly that invalid application, and fresh-parse parity is the
+            // contract. Keeping the stale product instead would silently
+            // answer a different question. An operator definition does not:
+            // its `_update()` throws for an invalid body, and the `catch`
+            // below keeps the previous definition, re-registers it and
+            // reports the error.
+            if (literalNow === undefined || literalNow === literal)
+              return undefined;
+            const before = pendingResultKey(def);
+            const installed = installRebuiltLiteral(ce, def, literalNow);
+            return { before, after: pendingResultKey(def), installed };
+          }
         );
-        // A value definition gets the rebuilt literal even when it is
-        // INVALID: a fresh parse made after `name` was defined produces
-        // exactly that invalid application, and fresh-parse parity is the
-        // contract. Keeping the stale product instead would silently answer
-        // a different question. An operator definition does not: its
-        // `_update()` throws for an invalid body, and the `catch` below keeps
-        // the previous definition, re-registers it and reports the error.
-        if (rebuilt !== undefined && rebuilt !== literal) {
-          const before = pendingResultKey(def);
-          const installed = installRebuiltLiteral(ce, def, rebuilt);
+        if (installation !== undefined) {
+          const { before, after, installed } = installation;
           // The rebuilt literal is installed in place, without `updateDef`,
           // so this is the repair event for it. It advances the definition
           // version that memoized signatures key on
@@ -461,18 +483,10 @@ function repairWave(
             waits?.heads.has(name) !== true &&
             waits?.follows?.has(name) !== true
           )
-            noteResolvedDependent(
-              ce,
-              name,
-              def,
-              info.ops,
-              info.scope,
-              installed
-            );
+            noteResolvedDependent(ce, name, def, info, installed);
           // Keep the new body and its registrations even when the
           // callers have nothing new to learn.
-          if (before !== undefined && pendingResultKey(def) === before)
-            continue;
+          if (before !== undefined && after === before) continue;
           const installedName = dependentName(def);
           if (installedName !== undefined)
             cascade.push({ name: installedName, def, home: info.scope });

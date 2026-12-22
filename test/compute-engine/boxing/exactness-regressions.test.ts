@@ -36,11 +36,11 @@ describe('P0-2 — Sqrt.N() keeps the radical on the symbolic part', () => {
 describe('P0-4 — asBigint extracts exact integers beyond ce.precision', () => {
   const m127 = 2n ** 127n - 1n; // 39-digit Mersenne prime
   test('IsPrime of an exactly-stored 39-digit Mersenne prime', () => {
-    expect(evalStr(['IsPrime', ce.number(m127)])).toEqual('"True"');
+    expect(evalStr(['IsPrime', ce.number(m127)])).toEqual('True');
   });
   test('IsOdd / IsEven of a 39-digit integer', () => {
-    expect(evalStr(['IsOdd', ce.number(m127)])).toEqual('"True"');
-    expect(evalStr(['IsEven', ce.number(m127)])).toEqual('"False"');
+    expect(evalStr(['IsOdd', ce.number(m127)])).toEqual('True');
+    expect(evalStr(['IsEven', ce.number(m127)])).toEqual('False');
   });
   test('DigitSum of a 39-digit integer', () => {
     expect(evalStr(['DigitSum', ce.number(m127)])).toEqual('154');
@@ -63,9 +63,9 @@ describe('P0-16i — Sum.evaluate() preserves exactness', () => {
     );
   });
   test('Sum(√k, k=1..5).N() still numericizes', () => {
-    expect(nStr(['Sum', ['Sqrt', 'k'], ['Tuple', 'k', 1, 5]]).startsWith('8.382')).toBe(
-      true
-    );
+    expect(
+      nStr(['Sum', ['Sqrt', 'k'], ['Tuple', 'k', 1, 5]]).startsWith('8.382')
+    ).toBe(true);
   });
   test('numeric sum stays exact and fast (control)', () => {
     expect(evalStr(['Sum', 'k', ['Tuple', 'k', 1, 100]])).toEqual('5050');
@@ -112,7 +112,7 @@ describe('exact integer powers stay exact (WP-2.16)', () => {
   test('IsPrime(2^127−1) is True end-to-end (via Power)', () => {
     // The Mersenne prime M127, reached by parsing/subtracting through Power.
     expect(evalStr(['IsPrime', ['Subtract', ['Power', 2, 127], 1]])).toEqual(
-      '"True"'
+      'True'
     );
   });
 
@@ -283,14 +283,14 @@ describe('powers of 0, 1 and -1 to a huge integer exponent are evaluated', () =>
 
   // A float exponent gives a float result, as before: the rule applies to an
   // exact exponent only.
-  test.each([
-    ['(-1)^{3.0}'],
-    ['(-1)^{1.0\\times10^{30}}'],
-  ])('a float exponent gives an inexact result: %s', (latex) => {
-    const p = ce.parse(latex);
-    expect(p.evaluate().isExact).toBe(false);
-    expect(p.N().isExact).toBe(false);
-  });
+  test.each([['(-1)^{3.0}'], ['(-1)^{1.0\\times10^{30}}']])(
+    'a float exponent gives an inexact result: %s',
+    (latex) => {
+      const p = ce.parse(latex);
+      expect(p.evaluate().isExact).toBe(false);
+      expect(p.N().isExact).toBe(false);
+    }
+  );
 
   // The sum from 1 to 1000003 takes about 20 seconds in the interpreter, so
   // a range of 3 terms above the limit of the general exact power is used.
@@ -488,9 +488,7 @@ describe('P0-7 — Mod/Remainder agree across lanes (WP-2.5)', () => {
 
   test('huge negative exact integer stays exact (all sign combinations)', () => {
     // -(10^21) mod 7, floored: 10^21 ≡ 6 (mod 7), so -(10^21) ≡ 1 (mod 7).
-    expect(
-      evalStr(['Mod', ['Negate', ['Power', 10, 21]], 7])
-    ).toEqual('1');
+    expect(evalStr(['Mod', ['Negate', ['Power', 10, 21]], 7])).toEqual('1');
   });
 
   test('Mod(0.5, 0.3) float behavior unchanged across lanes', () => {
@@ -505,22 +503,21 @@ describe('P0-7 — Mod/Remainder agree across lanes (WP-2.5)', () => {
   });
 
   test('Mod(1/2, 1/3) = 1/6 exact (P0-16d)', () => {
+    expect(evalStr(['Mod', ['Rational', 1, 2], ['Rational', 1, 3]])).toEqual(
+      '1/6'
+    );
     expect(
-      evalStr(['Mod', ['Rational', 1, 2], ['Rational', 1, 3]])
-    ).toEqual('1/6');
-    expect(
-      ce.box(['Mod', ['Rational', 1, 2], ['Rational', 1, 3]]).evaluate()
-        .isExact
+      ce.box(['Mod', ['Rational', 1, 2], ['Rational', 1, 3]]).evaluate().isExact
     ).toBe(true);
   });
 
   test('Mod(-1/2, 1/3) and Mod(1/2, -1/3) are exact and floored (sign follows divisor)', () => {
-    expect(
-      evalStr(['Mod', ['Rational', -1, 2], ['Rational', 1, 3]])
-    ).toEqual('1/6');
-    expect(
-      evalStr(['Mod', ['Rational', 1, 2], ['Rational', -1, 3]])
-    ).toEqual('-1/6');
+    expect(evalStr(['Mod', ['Rational', -1, 2], ['Rational', 1, 3]])).toEqual(
+      '1/6'
+    );
+    expect(evalStr(['Mod', ['Rational', 1, 2], ['Rational', -1, 3]])).toEqual(
+      '-1/6'
+    );
   });
 });
 
@@ -815,14 +812,14 @@ describe('numeric list literals preserve oversized integers exactly', () => {
 
 describe('P0-16j — Distance routes through the exact path', () => {
   test('Distance((0,0),(1,1)) → √2', () => {
-    expect(
-      evalStr(['Distance', ['Tuple', 0, 0], ['Tuple', 1, 1]])
-    ).toEqual('sqrt(2)');
+    expect(evalStr(['Distance', ['Tuple', 0, 0], ['Tuple', 1, 1]])).toEqual(
+      'sqrt(2)'
+    );
   });
   test('Distance((0,0),(3,4)) → 5 (control, perfect square)', () => {
-    expect(
-      evalStr(['Distance', ['Tuple', 0, 0], ['Tuple', 3, 4]])
-    ).toEqual('5');
+    expect(evalStr(['Distance', ['Tuple', 0, 0], ['Tuple', 3, 4]])).toEqual(
+      '5'
+    );
   });
   test('Distance().N() numericizes', () => {
     expect(
@@ -889,16 +886,17 @@ describe('P0-17 — Haversine/InverseHaversine/Hypot .N() are fully evaluated', 
     );
   });
   test('InverseHaversine(1/2).N() is a number', () => {
-    expect(ce.box(['InverseHaversine', ['Rational', 1, 2]]).N().isNumberLiteral).toBe(
-      true
-    );
+    expect(
+      ce.box(['InverseHaversine', ['Rational', 1, 2]]).N().isNumberLiteral
+    ).toBe(true);
   });
   test('Hypot(1/2,1/3).N() is a number; evaluate() → √13/6', () => {
+    expect(evalStr(['Hypot', ['Rational', 1, 2], ['Rational', 1, 3]])).toEqual(
+      'sqrt(13)/6'
+    );
     expect(
-      evalStr(['Hypot', ['Rational', 1, 2], ['Rational', 1, 3]])
-    ).toEqual('sqrt(13)/6');
-    expect(
-      ce.box(['Hypot', ['Rational', 1, 2], ['Rational', 1, 3]]).N().isNumberLiteral
+      ce.box(['Hypot', ['Rational', 1, 2], ['Rational', 1, 3]]).N()
+        .isNumberLiteral
     ).toBe(true);
   });
 });
@@ -949,17 +947,15 @@ describe('SYM P0-15 residual — kind-closure typing gates finiteness on operand
     // an operator whose kind closure holds on finite values; with a
     // non-finite operand the result finiteness must stay `number` (was
     // `signed_infinity`).
-    expect(ce.box(['PreIncrement', 'PositiveInfinity']).type.toString()).toEqual(
-      'number'
-    );
-    expect(ce.box(['PreDecrement', 'NegativeInfinity']).type.toString()).toEqual(
-      'number'
-    );
+    expect(
+      ce.box(['PreIncrement', 'PositiveInfinity']).type.toString()
+    ).toEqual('number');
+    expect(
+      ce.box(['PreDecrement', 'NegativeInfinity']).type.toString()
+    ).toEqual('number');
   });
   test('finite operand still narrows (kind + finiteness justified)', () => {
-    expect(ce.box(['PreIncrement', 2]).type.toString()).toEqual(
-      'integer'
-    );
+    expect(ce.box(['PreIncrement', 2]).type.toString()).toEqual('integer');
   });
 });
 
@@ -1079,7 +1075,9 @@ describe('D2 — inexact arguments numericize under evaluate() (all numeric oper
     });
     test('Gamma(1/3) — exact rational stays symbolic', () => {
       expect(num(['Gamma', ['Rational', 1, 3]]).operator).toEqual('Gamma');
-      expect(nStr(['Gamma', ['Rational', 1, 3]]).startsWith('2.678')).toBe(true);
+      expect(nStr(['Gamma', ['Rational', 1, 3]]).startsWith('2.678')).toBe(
+        true
+      );
     });
     test('Cos(1/3) — exact rational stays symbolic (trig unchanged by D2)', () => {
       expect(num(['Cos', ['Rational', 1, 3]]).operator).toEqual('Cos');
@@ -1124,15 +1122,17 @@ describe('D2 — inexact arguments numericize under evaluate() (all numeric oper
     // Gaussian integers. These are the regressions the exemption guards.
     test('(2+i)^3 = 2+11i stays exact under evaluate() (WP-2.16)', () => {
       expect(num(['Power', ['Complex', 2, 1], 3]).json).toEqual([
-        'Complex', 2, 11,
+        'Complex',
+        2,
+        11,
       ]);
     });
     test('1/2 + i preserves the exact real part (no float residue)', () => {
       // Since D12-A this is a single EXACT Gaussian-rational literal
       // (printed in the parenthesized complex-literal style)
-      expect(
-        ce.parse('\\frac12 + i').evaluate().toString()
-      ).toEqual('(1/2 + i)');
+      expect(ce.parse('\\frac12 + i').evaluate().toString()).toEqual(
+        '(1/2 + i)'
+      );
     });
     test('EisensteinE(4, i) stays symbolic under evaluate() (exact τ)', () => {
       expect(num(['EisensteinE', 4, 'ImaginaryUnit']).operator).toEqual(
@@ -1141,9 +1141,7 @@ describe('D2 — inexact arguments numericize under evaluate() (all numeric oper
     });
     test('a genuinely inexact complex argument still numericizes', () => {
       // Not a Gaussian integer (1.5 is not an integer): D2 still applies.
-      expect(
-        num(['Gamma', ['Complex', 1.5, 2]]).isNumberLiteral
-      ).toBe(true);
+      expect(num(['Gamma', ['Complex', 1.5, 2]]).isNumberLiteral).toBe(true);
     });
   });
 });
@@ -1160,7 +1158,11 @@ describe('asBigint declines an exact non-integer whatever its projection', () =>
       true
     );
     const third = ce.function('Divide', [tiny, ce.number(3)]).evaluate();
-    expect(third.isSame(ce.box(['Divide', 1, ['Multiply', 3, ['Power', 10, 400]]]).evaluate())).toBe(true);
+    expect(
+      third.isSame(
+        ce.box(['Divide', 1, ['Multiply', 3, ['Power', 10, 400]]]).evaluate()
+      )
+    ).toBe(true);
     expect(third.isSame(0)).toBe(false);
     expect(third.isExact).toBe(true);
   });

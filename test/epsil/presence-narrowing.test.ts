@@ -64,7 +64,7 @@ describe('an isMissing guard narrows the guarded symbol', () => {
   test('the later operands of a disjunction', () => {
     const r = run(`${PRELUDE}isMissing(v) || f(v) == "a"`);
     expect(r.diagnostics).toEqual([]);
-    expect(r.value).toBe('"True"');
+    expect(r.value).toBe('True');
   });
 
   test('a conditional expression', () => {

@@ -137,8 +137,9 @@ function explicitProductText(
 /**
  * The text of a value in the human-facing value mode: the engine's textual
  * form (`toString()`), with the symbols written as Epsil writes them. The
- * textual form puts a symbol of more than one character in quotes, so `True`
- * and the string `"True"` would print the same; here `True` is `true`, a
+ * textual form puts a symbol of more than one character in quotes, so
+ * `Nothing` and the string `"Nothing"` would print the same, and it writes
+ * `True` as `True`; here `True` is `true`, `Nothing` is `nothing`, a
  * library constant has its Epsil spelling (`integers`), and another symbol is
  * written as Epsil writes it (`a1`). A symbol that the textual form does not
  * quote (`x`, `pi`) keeps its form, and so does the name of a function,
@@ -176,9 +177,13 @@ export function epsilValueText(value: Expression): string {
       if (isSymbol(node)) {
         const name = node.symbol;
         if (Object.hasOwn(symbols, name)) return;
+        const word = LITERAL_CONSTANT_WORDS[name];
+        if (word !== undefined) {
+          symbols[name] = word;
+          return;
+        }
         if (!toAsciiMath(node).startsWith('"')) return;
-        symbols[name] =
-          LITERAL_CONSTANT_WORDS[name] ?? serializeEpsil(name, spelling);
+        symbols[name] = serializeEpsil(name, spelling);
       } else if (isFunction(node)) node.ops.forEach(collect);
       else if (isDictionary(node)) node.values.forEach(collect);
       else if (isObject(node)) node._slots.forEach(collect);

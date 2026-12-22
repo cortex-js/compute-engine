@@ -321,7 +321,7 @@ describe('MAP: NESTED ELEMENTS, SEVERAL SOURCES, ABSENT CELLS', () => {
     );
     // `Not(Missing)` is `True` (user decision of 2026-11-02, two-valued
     // comparisons).
-    expect(v.toString()).toBe('["False","True"]');
+    expect(v.toString()).toBe('[False,True]');
   });
 
   test('a boolean result over an absent cell of a list literal', () => {
@@ -329,7 +329,7 @@ describe('MAP: NESTED ELEMENTS, SEVERAL SOURCES, ABSENT CELLS', () => {
       engine.box(['Map', 'IsPrime', Lim]),
       'list<boolean | missing>'
     );
-    expect(v.toString()).toBe('["False","Missing"]');
+    expect(v.toString()).toBe('[False,"Missing"]');
   });
 
   test('a numeric result over an absent cell is a `Missing` cell', () => {
@@ -543,14 +543,15 @@ describe('Absent whole collections and absent number cells (CE-44, CE-20)', () =
     expect(e.type.toString()).toBe('list<boolean>');
     c.assign('L', c.box(['List', 1, 2]));
     const v = e.evaluate();
-    expect(v.toString()).toBe('["False","False"]');
+    expect(v.toString()).toBe('[False,False]');
     expect(v.type.matches(e.type)).toBe(true);
   });
 
   test('a custom handle operator keeps the absent arm of its cells', () => {
     const c = new ComputeEngine();
     c.declare('Pick', {
-      signature: '(a: broadcastable<integer>, b: broadcastable<integer>) -> integer | missing',
+      signature:
+        '(a: broadcastable<integer>, b: broadcastable<integer>) -> integer | missing',
       missingBehavior: 'handle',
       evaluate: () => c.Missing,
     } as never);

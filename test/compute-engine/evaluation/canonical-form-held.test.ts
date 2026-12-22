@@ -46,13 +46,15 @@ describe('CanonicalForm of a quotation', () => {
     ce.assign('x', 3);
     for (const expr of [
       ce.box(['CanonicalForm', ['Hold', ['Add', 'x', 0]]]),
-      ce.parse(String.raw`\operatorname{CanonicalForm}(\operatorname{Hold}(x+0))`),
+      ce.parse(
+        String.raw`\operatorname{CanonicalForm}(\operatorname{Hold}(x+0))`
+      ),
     ]) {
       expect(expr.evaluate().json).toEqual(['Hold', 'x']);
       expect(ce.box(['ReleaseHold', expr]).evaluate().json).toBe(3);
     }
-    expect(run('let x=3\ncanonicalForm(Hold(x+0)) === Hold(x)')).toBe('"True"');
-    expect(run('let x=3\ncanonicalForm(Hold(x+0)) === Hold(3)')).toBe('"False"');
+    expect(run('let x=3\ncanonicalForm(Hold(x+0)) === Hold(x)')).toBe('True');
+    expect(run('let x=3\ncanonicalForm(Hold(x+0)) === Hold(3)')).toBe('False');
   });
 
   test('selected forms respect nested quotations', () => {

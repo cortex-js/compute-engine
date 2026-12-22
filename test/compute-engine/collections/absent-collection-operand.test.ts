@@ -62,7 +62,7 @@ describe('a collection operator over an absent collection', () => {
     const e = engine().box(json as never);
     expect(e.isValid).toBe(true);
     expect(e.type.toString()).toBe('boolean');
-    expect(e.evaluate().toString()).toBe('"False"');
+    expect(e.evaluate().toString()).toBe('False');
   });
 
   test.each([
@@ -133,9 +133,9 @@ describe('a collection operator over a restricted collection', () => {
     // which is `False` too: a boolean predicate over an absent collection is
     // `False` (user decision of 2026-11-02, two-valued comparisons).
     const r = probe(['Any', RL, p]);
-    expect(r.free).toBe('If(0 < t, "True")');
-    expect(r.twoStep).toBe('"False"');
-    expect(r.fresh).toBe('"False"');
+    expect(r.free).toBe('If(0 < t, True)');
+    expect(r.twoStep).toBe('False');
+    expect(r.fresh).toBe('False');
   });
 
   test('the held result is a collection of the present elements', () => {
@@ -267,15 +267,15 @@ describe('a search finds an absent value where the same marker sits', () => {
   // found (`Contains([1, Missing], Missing)` was `False`, `IndexOf` and
   // `Count` were `0`).
   test.each([
-    [['Contains', ['List', 1, 2], 'Missing'], '"False"', 'boolean'],
-    [['Contains', ['List', 1, 2], 'Undefined'], '"False"', 'boolean'],
-    [['Contains', ['List', 1, 'Missing'], 'Missing'], '"True"', 'boolean'],
-    [['Contains', ['List', 1, 'Undefined'], 'Undefined'], '"True"', 'boolean'],
-    [['Contains', ['List', 1, 'NaN'], 'NaN'], '"True"', 'boolean'],
+    [['Contains', ['List', 1, 2], 'Missing'], 'False', 'boolean'],
+    [['Contains', ['List', 1, 2], 'Undefined'], 'False', 'boolean'],
+    [['Contains', ['List', 1, 'Missing'], 'Missing'], 'True', 'boolean'],
+    [['Contains', ['List', 1, 'Undefined'], 'Undefined'], 'True', 'boolean'],
+    [['Contains', ['List', 1, 'NaN'], 'NaN'], 'True', 'boolean'],
     // `Missing` and `Undefined` are different symbols, as they are for
     // `Unique([Missing, Undefined])`, which keeps both.
-    [['Contains', ['List', 1, 'Missing'], 'Undefined'], '"False"', 'boolean'],
-    [['Contains', ['List', 1, 'NaN'], 'Missing'], '"False"', 'boolean'],
+    [['Contains', ['List', 1, 'Missing'], 'Undefined'], 'False', 'boolean'],
+    [['Contains', ['List', 1, 'NaN'], 'Missing'], 'False', 'boolean'],
     [['IndexOf', ['List', 1, 2], 'Missing'], '0', 'integer'],
     [['IndexOf', ['List', 1, 'Missing'], 'Missing'], '2', 'integer'],
     [['IndexOf', ['List', 1, 'NaN', 3], 'NaN'], '2', 'integer'],
@@ -284,10 +284,10 @@ describe('a search finds an absent value where the same marker sits', () => {
     [['Count', ['List', 'Missing', 'Missing'], 'Missing'], '2', 'integer'],
     [['Count', ['List', 'NaN', 1, 'NaN'], 'NaN'], '2', 'integer'],
     // A literal `NaN` in a literal list is decided at the type level.
-    [['Element', 'NaN', ['List', 1, 'NaN']], '"True"', 'true'],
-    [['Element', 'Missing', ['List', 1, 'Missing']], '"True"', 'boolean'],
-    [['Element', 5, ['List', 1, 'Missing']], '"False"', 'boolean'],
-    [['NotElement', 'NaN', ['List', 1, 'NaN']], '"False"', 'boolean'],
+    [['Element', 'NaN', ['List', 1, 'NaN']], 'True', 'true'],
+    [['Element', 'Missing', ['List', 1, 'Missing']], 'True', 'boolean'],
+    [['Element', 5, ['List', 1, 'Missing']], 'False', 'boolean'],
+    [['NotElement', 'NaN', ['List', 1, 'NaN']], 'False', 'boolean'],
   ])('%j', (json, expected, type) => {
     const e = engine().box(json as never);
     expect(e.isValid).toBe(true);
@@ -315,7 +315,7 @@ describe('a search finds an absent value where the same marker sits', () => {
   test.each([
     // An absent element of the collection does not make the answer absent,
     // so it does not widen the type.
-    [['Contains', ['List', 1, 'Missing'], 2], 'boolean', '"False"'],
+    [['Contains', ['List', 1, 'Missing'], 2], 'boolean', 'False'],
     [['IndexOf', ['List', 1, 'Missing'], 2], 'integer', '0'],
     [['Count', ['List', 1, 'Missing']], 'integer', '2'],
     [['Count', ['List', 1, 'Missing'], 2], 'integer', '0'],
@@ -347,7 +347,7 @@ describe('a search finds an absent value where the same marker sits', () => {
         .parse('\\operatorname{Contains}([1, 2], \\operatorname{Missing})')
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       ce
         .parse(
@@ -355,7 +355,7 @@ describe('a search finds an absent value where the same marker sits', () => {
         )
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       ce
         .parse('\\operatorname{IndexOf}([1, \\mathrm{NaN}], \\mathrm{NaN})')
@@ -369,7 +369,7 @@ describe('a search finds an absent value where the same marker sits', () => {
     // `False` (user decision of 2026-11-02, two-valued comparisons).
     const ce = engine();
     expect(ce.box(['Contains', 'Missing', 2]).evaluate().toString()).toBe(
-      '"False"'
+      'False'
     );
     expect(ce.box(['IndexOf', 'Missing', 2]).evaluate().toString()).toBe(
       '"Missing"'
@@ -378,11 +378,8 @@ describe('a search finds an absent value where the same marker sits', () => {
       '"Missing"'
     );
     expect(
-      ce
-        .box(['Contains', 'Missing', 'Missing'])
-        .evaluate()
-        .toString()
-    ).toBe('"False"');
+      ce.box(['Contains', 'Missing', 'Missing']).evaluate().toString()
+    ).toBe('False');
   });
 });
 
@@ -498,7 +495,11 @@ describe('Join and the set operators over an absent collection', () => {
   });
 
   test.each([
-    [['Sum', ['Join', ['If', c, ['List', 1, 2]], ['List', 3]]], '6', '"Missing"'],
+    [
+      ['Sum', ['Join', ['If', c, ['List', 1, 2]], ['List', 3]]],
+      '6',
+      '"Missing"',
+    ],
     [['Sum', ['Append', ['If', c, ['List', 1, 2]], 3]], '6', '"Missing"'],
     [
       ['Length', ['Join', ['If', c, ['List', 1, 2]], ['List', 3]]],
@@ -558,7 +559,7 @@ describe('A set relation over an absent set', () => {
       const e = ce.box([op, ...args] as never);
       expect(e.type.toString()).toBe('boolean');
       expect(e.evaluate().toString()).toBe(
-        op.startsWith('Not') ? '"True"' : '"False"'
+        op.startsWith('Not') ? 'True' : 'False'
       );
     }
   });
@@ -566,7 +567,7 @@ describe('A set relation over an absent set', () => {
     const ce = engine();
     const e = ce.box([op, ['Set', 2], ['Set', 2, 3]] as never);
     expect(e.type.toString()).toBe('boolean');
-    expect(['"True"', '"False"']).toContain(e.evaluate().toString());
+    expect(['True', 'False']).toContain(e.evaluate().toString());
   });
 });
 
@@ -586,16 +587,39 @@ describe('Membership that an unknown could still change', () => {
     );
     ce.assign('x', 1);
     expect(
-      ce.box(['Element', 'x', ['List', 1, 2]]).evaluate().toString()
-    ).toBe('"True"');
+      ce
+        .box(['Element', 'x', ['List', 1, 2]])
+        .evaluate()
+        .toString()
+    ).toBe('True');
   });
   test('a settled answer is unchanged', () => {
     const ce = new ComputeEngine();
-    expect(ce.box(['Element', 2, ['List', 'a', 2]]).evaluate().toString()).toBe('"True"');
-    expect(ce.box(['Element', 3, ['List', 1, 2]]).evaluate().toString()).toBe('"False"');
-    expect(ce.box(['Element', 2, ['List', 1, 'Missing']]).evaluate().toString()).toBe('"False"');
+    expect(
+      ce
+        .box(['Element', 2, ['List', 'a', 2]])
+        .evaluate()
+        .toString()
+    ).toBe('True');
+    expect(
+      ce
+        .box(['Element', 3, ['List', 1, 2]])
+        .evaluate()
+        .toString()
+    ).toBe('False');
+    expect(
+      ce
+        .box(['Element', 2, ['List', 1, 'Missing']])
+        .evaluate()
+        .toString()
+    ).toBe('False');
     // Structural search is unchanged.
-    expect(ce.box(['Contains', ['List', 1, 2], 'x']).evaluate().toString()).toBe('"False"');
+    expect(
+      ce
+        .box(['Contains', ['List', 1, 2], 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('False');
   });
 });
 
@@ -607,8 +631,8 @@ describe('Element over an absent or restricted collection', () => {
   test('an absent collection gives False, and True for NotElement', () => {
     const ce = engine();
     for (const [op, v] of [
-      ['Element', '"False"'],
-      ['NotElement', '"True"'],
+      ['Element', 'False'],
+      ['NotElement', 'True'],
     ]) {
       const e = ce.box([op, 2, 'Missing'] as never);
       expect(e.type.toString()).toBe('boolean');
@@ -623,17 +647,20 @@ describe('Element over an absent or restricted collection', () => {
     const ce = engine();
     const W = ['If', ['Less', 0, 't'], ['List', 1, 2]];
     const held = ce.box(['Element', 2, W] as never).evaluate();
-    expect(held.toString()).toBe('If(0 < t, "True")');
+    expect(held.toString()).toBe('If(0 < t, True)');
     ce.assign('t', -1);
-    expect(held.evaluate().toString()).toBe('"False"');
-    expect(ce.box(['Element', 2, W] as never).evaluate().toString()).toBe(
-      '"False"'
-    );
+    expect(held.evaluate().toString()).toBe('False');
+    expect(
+      ce
+        .box(['Element', 2, W] as never)
+        .evaluate()
+        .toString()
+    ).toBe('False');
   });
   test('a settled exclusion from a set that is not a literal list stays', () => {
     const ce = new ComputeEngine();
     expect(ce.box(['Element', 'x', 'EmptySet']).evaluate().toString()).toBe(
-      '"False"'
+      'False'
     );
   });
 });
@@ -655,9 +682,19 @@ describe('Join and Append over a nested or piecewise absent source', () => {
     // Before, the view skipped the `If` operand and the value was `Set(3)`.
     expect(ce.box(expr as never).evaluate().operator).toBe('Join');
     ce.assign('t', 1);
-    expect(ce.box(expr as never).evaluate().toString()).toBe('[1,2,3]');
+    expect(
+      ce
+        .box(expr as never)
+        .evaluate()
+        .toString()
+    ).toBe('[1,2,3]');
     ce.assign('t', -1);
-    expect(ce.box(expr as never).evaluate().toString()).toBe('"Missing"');
+    expect(
+      ce
+        .box(expr as never)
+        .evaluate()
+        .toString()
+    ).toBe('"Missing"');
   });
 });
 
@@ -677,9 +714,12 @@ describe('Membership scope and Append sources', () => {
     expect(ce.box(['Element', 3, ['Tuple', 1, 2]]).evaluate().operator).toBe(
       'Error'
     );
-    expect(ce.box(['Element', 11, ['Range', 1, 10]]).evaluate().toString()).toBe(
-      '"False"'
-    );
+    expect(
+      ce
+        .box(['Element', 11, ['Range', 1, 10]])
+        .evaluate()
+        .toString()
+    ).toBe('False');
   });
   test('a piecewise appended element does not make the source absent', () => {
     const ce = engine();
@@ -704,10 +744,16 @@ describe('Absent sources under other collection operators', () => {
       ['Reverse', 'Missing'],
     ]) {
       expect(
-        ce.box(['Sum', ['Join', ['List', 3], inner]] as never).evaluate().toString()
+        ce
+          .box(['Sum', ['Join', ['List', 3], inner]] as never)
+          .evaluate()
+          .toString()
       ).toBe('"Missing"');
       expect(
-        ce.box(['Length', ['Join', ['List', 3], inner]] as never).evaluate().toString()
+        ce
+          .box(['Length', ['Join', ['List', 3], inner]] as never)
+          .evaluate()
+          .toString()
       ).toBe('"Missing"');
     }
   });

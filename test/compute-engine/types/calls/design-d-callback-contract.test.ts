@@ -13,7 +13,10 @@ import {
   instantiateCallbackSlots,
 } from '../../../../src/compute-engine/boxed-expression/generic-instantiation';
 import { resolveContextualArm } from '../../../../src/compute-engine/boxed-expression/overload';
-import type { FunctionSignature, Type } from '../../../../src/common/type/types';
+import type {
+  FunctionSignature,
+  Type,
+} from '../../../../src/common/type/types';
 import { expectTypeBetween } from '../../../utils';
 
 const ce = new ComputeEngine();
@@ -281,8 +284,8 @@ describe('phase 0b: `Filter` converts, on the LAZY path', () => {
       ],
     ]);
     expect(
-      canonicalJson((ce) =>
-        ce.box(parseEpsil('Filter(points, p => p == (0, 0))')[0]).op1
+      canonicalJson(
+        (ce) => ce.box(parseEpsil('Filter(points, p => p == (0, 0))')[0]).op1
       )
     ).toBe(viaBox);
     expect(
@@ -472,8 +475,8 @@ describe('phase 1: the single-clause single-collection family converts', () => {
     ['Find', ['Greater', 'n', 1], ['Less', 1, 'n'], '2'],
     ['IndexWhere', ['Greater', 'n', 1], ['Less', 1, 'n'], '2'],
     ['Position', ['Greater', 'n', 1], ['Less', 1, 'n'], '[2,3]'],
-    ['Any', ['Greater', 'n', 1], ['Less', 1, 'n'], '"True"'],
-    ['All', ['Greater', 'n', 0], ['Less', 0, 'n'], '"True"'],
+    ['Any', ['Greater', 'n', 1], ['Less', 1, 'n'], 'True'],
+    ['All', ['Greater', 'n', 0], ['Less', 0, 'n'], 'True'],
     ['TakeWhile', ['Greater', 'n', 0], ['Less', 0, 'n'], '[1,2,3]'],
     ['DropWhile', ['Greater', 'n', 0], ['Less', 0, 'n'], '[]'],
     ['FlatMap', ['List', 'n', 'n'], ['List', 'n', 'n'], '[1,1,2,2,3,3]'],
@@ -547,26 +550,26 @@ describe('phase 1: `Any` / `All` — the OPTIONAL callback slot', () => {
         .box(['Any', ['List', 'True', 'False']])
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       ce
         .box(['All', ['List', 'True', 'False']])
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       ce
         .box(['All', ['List', 'True', 'True']])
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
     // Vacuously true on an empty collection, as before.
     expect(
       ce
         .box(['All', ['List']])
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   it('a COMPOSITE element type stamps through the optional slot', () => {
@@ -579,7 +582,7 @@ describe('phase 1: `Any` / `All` — the OPTIONAL callback slot', () => {
     expect(e.ops[1].type.toString()).toBe(
       '(p: tuple<number, number>) -> boolean'
     );
-    expect(e.evaluate().toString()).toBe('"True"');
+    expect(e.evaluate().toString()).toBe('True');
   });
 });
 
@@ -666,8 +669,8 @@ describe('phase 1: route parity (box / Epsil / LaTeX)', () => {
       ],
     ]);
     expect(
-      parityJson((ce) =>
-        ce.box(parseEpsil('TakeWhile(points, p => p == (0, 0))')[0]).op1
+      parityJson(
+        (ce) => ce.box(parseEpsil('TakeWhile(points, p => p == (0, 0))')[0]).op1
       )
     ).toBe(viaBox);
     expect(
@@ -697,8 +700,9 @@ describe('phase 1: route parity (box / Epsil / LaTeX)', () => {
       ],
     ]);
     expect(
-      parityJson((ce) =>
-        ce.box(parseEpsil('IndexWhere(points, p => p == (0, 0))')[0]).op1
+      parityJson(
+        (ce) =>
+          ce.box(parseEpsil('IndexWhere(points, p => p == (0, 0))')[0]).op1
       )
     ).toBe(viaBox);
     expect(
@@ -1120,7 +1124,7 @@ describe('phase 3: `Map` — the callback-first signature', () => {
     expect(e.ops[0].type.toString()).toBe(
       '(p: tuple<number, number>) -> boolean'
     );
-    expect(e.evaluate().toString()).toBe('["True","False","False"]');
+    expect(e.evaluate().toString()).toBe('[True,False,False]');
   });
 
   it('the VARIADIC clause never stamps — evaluation parity throughout', () => {
@@ -1211,7 +1215,7 @@ describe('phase 3: `Map` — the callback-first signature', () => {
     executeEpsil(ce, 'let cs: list<integer> = [1,2,3]');
     ce.declare('p', 'function');
     expect(ce.box(['Map', 'IsPrime', 'cs']).evaluate().toString()).toBe(
-      '["False","True","True"]'
+      '[False,True,True]'
     );
     expect(ce.box(['Map', 'p', 'cs']).evaluate().toString()).toBe(
       '[p(1),p(2),p(3)]'
@@ -1445,7 +1449,9 @@ describe('phase 2: route parity (box / Epsil / LaTeX)', () => {
       ['Function', ['Add', 'a', 'x'], 'a', ['Typed', 'x', "'integer'"]],
     ]);
     expect(
-      parityJson((ce) => ce.box(parseEpsil('Reduce(cs, (a, x) => a + x)')[0]).op1)
+      parityJson(
+        (ce) => ce.box(parseEpsil('Reduce(cs, (a, x) => a + x)')[0]).op1
+      )
     ).toBe(viaBox);
     expect(
       parityJson((ce) =>
@@ -1711,8 +1717,8 @@ describe('contextual stamping: shapes the first pass did not cover', () => {
       ],
     ]);
     expect(
-      canonicalJson((ce) =>
-        ce.box(parseEpsil('CountIf(points, p => p == (0, 0))')[0]).op1
+      canonicalJson(
+        (ce) => ce.box(parseEpsil('CountIf(points, p => p == (0, 0))')[0]).op1
       )
     ).toBe(viaBox);
     expect(
@@ -1831,7 +1837,9 @@ describe('phase 2/3: route parity for the remaining shapes', () => {
       10,
     ]);
     expect(
-      parityJson((ce) => ce.box(parseEpsil('Fold((a, x) => a + x, 10, cs)')[0]).op1)
+      parityJson(
+        (ce) => ce.box(parseEpsil('Fold((a, x) => a + x, 10, cs)')[0]).op1
+      )
     ).toBe(viaBox);
     expect(
       parityJson((ce) =>

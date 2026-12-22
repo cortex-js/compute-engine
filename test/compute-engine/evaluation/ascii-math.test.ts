@@ -1,4 +1,6 @@
 import { Expression } from '../../../src/math-json/types.ts';
+import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import { engine } from '../../utils';
 
 const ce = engine;
@@ -534,6 +536,41 @@ describe('POWER BASE', () => {
         })
         .toString()
     ).toBe('(a + b) * c');
+  });
+});
+
+// CE-3645: a boolean has no quotes, so that it does not read as the string
+// `"True"`.
+describe('BOOLEANS', () => {
+  test('a boolean in a tuple, a list or a set has no quotes', () => {
+    expect(ce.box(['Tuple', 'False', 1]).toString()).toBe('(False, 1)');
+    expect(ce.box(['List', 'False', 1]).toString()).toBe('[False,1]');
+    expect(ce.box(['Tuple', 'True', 'x']).toString()).toBe('(True, x)');
+    expect(ce.box(['Set', 'True', 1]).toString()).toBe('Set(1, True)');
+  });
+
+  test('a boolean alone has no quotes', () => {
+    expect(ce.box('True').toString()).toBe('True');
+    expect(ce.box('False').toString()).toBe('False');
+  });
+
+  test('a boolean field of an Epsil record has no quotes', () => {
+    const engine = new ComputeEngine();
+    executeEpsil(
+      engine,
+      'function f() { let r = {ok: false, x: 0.5}\n (r.ok, r.x) }'
+    );
+    expect(executeEpsil(engine, 'f()').value.toString()).toBe('(False, 0.5)');
+    expect(executeEpsil(engine, '{ok: false, x: 0.5}').value.toString()).toBe(
+      '{"ok" -> False, "x" -> 0.5}'
+    );
+  });
+
+  test('a string and another long symbol keep their quotes', () => {
+    expect(ce.box("'True'").toString()).toBe('"True"');
+    expect(ce.box(['List', 'zz', 'Nothing']).toString()).toBe(
+      '["zz","Nothing"]'
+    );
   });
 });
 

@@ -766,8 +766,8 @@ checkNear(
   nd(x => pow(x, x), 2),
   1e-6,
 )
-// workaround (CE-3894): `nd(tanh, 0.5)` stays unevaluated in this program
-// (a short program with the same clauses of `tanh` gives the number).
+// A literal, not `nd(tanh, 0.5)`: the standalone compiler does not compile
+// `nd` of the name of a function that has several clauses.
 checkNear("tanh' against nd", deriv(tanh, 0.5), nd(x => tanh(x), 0.5), 1e-7)
 checkNear(
   "a Rosenbrock partial derivative by the tape against nd",

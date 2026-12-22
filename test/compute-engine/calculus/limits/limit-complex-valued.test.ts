@@ -406,9 +406,7 @@ describe('LIMIT AT INFINITY: THE GROWTH OF AN EXPONENTIAL', () => {
     // `Root(1/t, n)/ln t` → `+∞`. A negative degree was ranked as bounded
     // whatever the radicand, and the limit was `0`. The canonical form
     // rewrites a numeric negative degree (`Root(1/t, -2)` is
-    // `1/√(1/t)`), so only a symbolic degree reaches this case. The limit
-    // is now unevaluated, not `+∞`: the growth rank of the root is not
-    // known, and the numeric fallback has no value for a symbolic `n`.
+    // `1/√(1/t)`), so only a symbolic degree reaches this case.
     const neg = new ComputeEngine();
     neg.declare('n', 'real');
     neg.assume(neg.parse('n < 0'));
@@ -419,7 +417,7 @@ describe('LIMIT AT INFINITY: THE GROWTH OF AN EXPONENTIAL', () => {
       ['Root', ['Divide', 1, 't'], 'n'],
       ['Ln', 't'],
     ]).evaluate();
-    expect(isUnevaluated(r)).toBe(true);
+    expect(r.json).toBe('PositiveInfinity');
     // A radicand that grows: `Root(t, n) = t^{1/n}` decays, and
     // `Root(t, n)·ln t` → 0.
     expect(

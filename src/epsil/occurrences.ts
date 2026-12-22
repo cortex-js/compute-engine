@@ -316,6 +316,15 @@ export function documentBindings(
      */
     visibleAt?: number;
     /**
+     * The names that the source `specifier` exports, which
+     * `from specifier import all` binds as an import that lists them does
+     * (`exportedNames()`). The group of such a name has no `definition`
+     * occurrence and no `declaration`, and a name that the document does not
+     * use has no group. Without this option, or for a source whose names are
+     * not known, the names are free.
+     */
+    exportedNames?: (specifier: string) => readonly string[];
+    /**
      * Resolve the names as the engine does when it prepares the program,
      * where the default is the model of the editor (above):
      *
@@ -715,7 +724,7 @@ export function documentBindings(
    * `function` is (the imports come before every other statement). The
    * first name of a pair names a definition of the exporter, not a binding
    * of this document, and is not an occurrence; `import all` (the symbol
-   * `All`, spelled `all`) binds nothing.
+   * `All`, spelled `all`) binds the names that `options.exportedNames` gives.
    */
   function bindImportItems(
     node: MathJsonExpression,
@@ -725,6 +734,13 @@ export function documentBindings(
     const ops = [...operands(node)];
     for (let i = 1; i < ops.length; i++) {
       const item = ops[i];
+      if (symbol(item) === 'All') {
+        const specifier = stringValue(ops[0]);
+        if (specifier !== null && !withOccurrence)
+          for (const name of options?.exportedNames?.(specifier) ?? [])
+            ensureBinding(scope, name, 'import', undefined, scope.span[0]);
+        continue;
+      }
       const local = operator(item) === 'Tuple' ? operand(item, 2) : item;
       const written = writtenSymbol(local);
       if (written === undefined) continue;
@@ -1808,6 +1824,12 @@ export function documentBindings(
     resolveLabels();
     resolveTypeRegions();
   }
+
+  // A name of `import all` that the document does not use has no group. The
+  // array is changed in place: the records of the walk are keyed by it.
+  for (let i = groups.length - 1; i >= 0; i--)
+    if (groups[i].kind === 'import' && groups[i].occurrences.length === 0)
+      groups.splice(i, 1);
 
   for (const group of groups) {
     group.occurrences.sort(

@@ -49,7 +49,12 @@ describe('A TUPLE WHOSE TYPE WAS INFERRED FROM A VALUE', () => {
     expect(() => ce.assign('p', 1)).toThrow(/not compatible/);
     const fresh = new ComputeEngine();
     fresh.assign('p', 1);
-    expect(fresh.box(json as any).evaluate().toString()).toBe(value);
+    expect(
+      fresh
+        .box(json as any)
+        .evaluate()
+        .toString()
+    ).toBe(value);
   });
 });
 
@@ -58,13 +63,13 @@ describe('A LAZY CONNECTIVE REFUSES A TUPLE WHERE IT READS IT', () => {
   // (short-circuit and Kleene logic); the tuple is refused only where the
   // connective needs its value.
   test.each([
-    [['And', 'False', 'u'], '"False"'],
-    [['And', 'u', 'False'], '"False"'],
-    [['Or', 'True', 'u'], '"True"'],
-    [['Nand', 'False', 'u'], '"True"'],
-    [['Nor', 'True', 'u'], '"False"'],
-    [['Implies', 'False', 'u'], '"True"'],
-    [['Implies', 'u', 'True'], '"True"'],
+    [['And', 'False', 'u'], 'False'],
+    [['And', 'u', 'False'], 'False'],
+    [['Or', 'True', 'u'], 'True'],
+    [['Nand', 'False', 'u'], 'True'],
+    [['Nor', 'True', 'u'], 'False'],
+    [['Implies', 'False', 'u'], 'True'],
+    [['Implies', 'u', 'True'], 'True'],
     [['And', 'True', 'u'], REFUSED],
     [['Or', 'False', 'u'], REFUSED],
     [['Nand', 'True', 'u'], REFUSED],

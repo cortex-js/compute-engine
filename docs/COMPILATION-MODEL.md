@@ -239,6 +239,11 @@ once, or an issue file.
 One line each: the target, the program, the compiled value, the
 interpreter's value. A line is removed when the case declines or is fixed.
 
+- `javascript` (crafted): the option `inputs` with a name that the program
+  declares: `let k = 2; function p(x: real) = x + k; p(u) * k` with
+  `inputs: { u: 'real', k: 'real' }`, run with `u = 4` and `k = 100`, gives
+  208: the function reads the input and the statement reads the local. The
+  interpreter gives 12.
 - `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
 - `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
 - `javascript` (crafted): `do { let t = dropWhile(1..oo, n => n % 7 < 9); if k > 0 { first(t) } else { 5 } }` at `k = 0` does not end (a time limit stops it): the search of a `Drop` or a `DropWhile` of an endless list runs at the declaration. The interpreter gives 5.
@@ -5292,6 +5297,32 @@ with a rest (variadic) parameter is a static error too
 (`boxed-expression/parameter-defaults.ts`,
 `canonicalFunctionLiteralArguments()` in `function-utils.ts`, and the Epsil
 parser's `default-value-invalid`).
+
+### Variables of a program that a function reads
+
+A function of a compiled `Program` can read a variable that the program
+declares at its top level (CE-3754). Each call passes the value of the
+variable as an argument after those of the call, so the variable is not in
+`freeSymbols`:
+
+```epsil
+const EPS = 1e-4
+function f(x: real) -> real { x + EPS }
+f(1.0)     // u0_f(1, 0.0001): 1.0001
+```
+
+The variable is found by its definition: a parameter, a local or a loop
+variable of the same name where the call is made is another variable. These
+decline:
+
+- a variable that the program writes again after its declaration, at any
+  depth (`E = 5`, `T[1] = 7`, a write in a loop): two equal calls of the
+  function would have two values, and the compiler gives two equal calls one
+  value. Give the value to the function as an argument;
+- a call before the declaration of the variable: the interpreter keeps the
+  name symbolic there;
+- a variable that holds a matrix, a string, a record, a range or a function;
+- two functions that call each other and read a variable.
 
 ### Variables that a function assigns
 

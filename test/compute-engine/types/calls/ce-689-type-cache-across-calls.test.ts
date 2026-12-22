@@ -23,9 +23,12 @@ describe('CE-689: the type cache across calls of a function literal', () => {
     ce.function('Apply', [f, ce.box(3)]).evaluate();
     const any = ce._anyVersion;
     const typeVersion = ce._typeVersion;
-    expect(ce.function('Apply', [f, ce.box(4)]).evaluate().toString()).toBe(
-      '5'
-    );
+    expect(
+      ce
+        .function('Apply', [f, ce.box(4)])
+        .evaluate()
+        .toString()
+    ).toBe('5');
     expect(ce._anyVersion).toBeGreaterThan(any);
     expect(ce._typeVersion).toBe(typeVersion);
   });
@@ -67,9 +70,9 @@ describe('CE-689: the type cache across calls of a function literal', () => {
     // The warmed workload records 159 generation misses. A small allowance
     // catches gradual invalidation drift; newly constructed nodes contribute
     // cold misses separately. See benchmarks/README.md for the paired run.
-    expect(ce._cacheStats.snapshot().caches.type.missGeneration).toBeLessThanOrEqual(
-      170
-    );
+    expect(
+      ce._cacheStats.snapshot().caches.type.missGeneration
+    ).toBeLessThanOrEqual(170);
   });
 
   test('a type handler that reads a parameter by name does not see the value of the call', () => {
@@ -91,7 +94,11 @@ describe('CE-689: the type cache across calls of a function literal', () => {
     ce.declare('TypeOf689', {
       signature: '(any) -> string',
       lazy: true,
-      canonical: (ops) => ce._fn('TypeOf689', ops.map((op) => op.canonical)),
+      canonical: (ops) =>
+        ce._fn(
+          'TypeOf689',
+          ops.map((op) => op.canonical)
+        ),
       evaluate: (ops) => ce.string(ops[0].type.toString()),
     });
     ce.declare('g689', {
@@ -102,7 +109,10 @@ describe('CE-689: the type cache across calls of a function literal', () => {
       ]),
     });
     const first = ce.box(['g689', 3]).evaluate().toString();
-    const second = ce.box(['g689', { str: 'ab' }]).evaluate().toString();
+    const second = ce
+      .box(['g689', { str: 'ab' }])
+      .evaluate()
+      .toString();
     expect(first).toBe('"any"');
     expect(second).toBe(first);
     expect(ce.box(['g689', 3]).evaluate().toString()).toBe(first);
@@ -254,7 +264,11 @@ describe('CE-689: the type cache across calls of a function literal', () => {
     ce.declare('SignOf689', {
       signature: '(any) -> string',
       lazy: true,
-      canonical: (ops) => ce._fn('SignOf689', ops.map((op) => op.canonical)),
+      canonical: (ops) =>
+        ce._fn(
+          'SignOf689',
+          ops.map((op) => op.canonical)
+        ),
       evaluate: (ops) => ce.string(String(ops[0].sgn)),
     });
     ce.declare('s689', {
@@ -349,7 +363,7 @@ describe('CE-689: the type cache across calls of a function literal', () => {
       (e) =>
         e.operator === 'Function' &&
         e.ops[1]?.symbol === 'n' &&
-        e.toString().includes('"True"')
+        e.toString().includes('True')
     );
     // The result of the type is not checked: `even` calls `odd` before
     // `odd` is defined, so the call `odd(n − 1)` can be read as a value of
@@ -357,11 +371,11 @@ describe('CE-689: the type cache across calls of a function literal', () => {
     // (`docs/TYPE-SYSTEM.md`, the precision loss of a mutual recursion,
     // CE-836). The test guards the effects: none, inside a call and outside.
     expect(executeEpsil(ce, 'outer(4)').value?.toString()).toMatch(
-      /^\["True","\(n: unknown\) -> /
+      /^\[True,"\(n: unknown\) -> /
     );
     expect(literal.type.toString()).toMatch(/^\(n: unknown\) -> /);
     expect(executeEpsil(ce, 'outer(7)').value?.toString()).toMatch(
-      /^\["False","\(n: unknown\) -> /
+      /^\[False,"\(n: unknown\) -> /
     );
   });
 
@@ -373,7 +387,11 @@ describe('CE-689: the type cache across calls of a function literal', () => {
     ce.declare('TypeOf689b', {
       signature: '(any) -> string',
       lazy: true,
-      canonical: (ops) => ce._fn('TypeOf689b', ops.map((op) => op.canonical)),
+      canonical: (ops) =>
+        ce._fn(
+          'TypeOf689b',
+          ops.map((op) => op.canonical)
+        ),
       evaluate: (ops) => ce.string(ops[0].type.toString()),
     });
     const block = ce.box([
@@ -387,9 +405,6 @@ describe('CE-689: the type cache across calls of a function literal', () => {
     ]);
     const divide = find(block, (e) => e.operator === 'Divide');
     expect(divide.type.toString()).toBe('number');
-    expect(block.evaluate().toString()).toBe(
-      '["number","number"]'
-    );
+    expect(block.evaluate().toString()).toBe('["number","number"]');
   });
-
 });

@@ -23,15 +23,23 @@ function run(source: string): { value: string; codes: string[] } {
 
 describe('the range `a..b` is empty when `a > b`', () => {
   test.each([
-    ['a `for` loop', 'let n = 0\nlet c = 0\nfor k in 1..n { c = c + 1 }\nc', '0'],
+    [
+      'a `for` loop',
+      'let n = 0\nlet c = 0\nfor k in 1..n { c = c + 1 }\nc',
+      '0',
+    ],
     ['`length`', 'let n = 0\nlength(1..n)', '0'],
     ['`sum`', 'let n = 0\nsum(1..n)', '0'],
     ['the elements', 'let n = 0\nlistFrom(1..n)', '[]'],
     ['a comprehension', 'let n = 0\n[k^2 for k in 1..n]', '[]'],
     ['a slice', 'let n = 0\nlet xs = [10, 20, 30]\nxs[1..n]', '[]'],
-    ['`all`', 'let n = 0\nall(1..n, k => k > 5)', '"True"'],
+    ['`all`', 'let n = 0\nall(1..n, k => k > 5)', 'True'],
     // The bounds of a sum agree with the range of the same bounds.
-    ['the limits of `sum`', 'let n = 0\nsum(k, (k, 1, n)) == sum(1..n)', '"True"'],
+    [
+      'the limits of `sum`',
+      'let n = 0\nsum(k, (k, 1, n)) == sum(1..n)',
+      'True',
+    ],
   ])('%s', (_, source, expected) => {
     expect(run(source)).toEqual({ value: expected, codes: [] });
   });
@@ -55,7 +63,9 @@ describe('the range `a..b` is empty when `a > b`', () => {
   test('the compiled loop over `1..n` runs zero times when `n` is 0', () => {
     const ce = new ComputeEngine();
     ce.declare('n', 'integer');
-    const [program] = parseEpsil('do {\n  let c = 0\n  for k in 1..n { c = c + k }\n  c\n}');
+    const [program] = parseEpsil(
+      'do {\n  let c = 0\n  for k in 1..n { c = c + k }\n  c\n}'
+    );
     const result = compile(ce.expr(program));
     expect(result.success).toBe(true);
     expect(result.run!({ n: 0 })).toBe(0);
@@ -162,7 +172,10 @@ describe('the warning `range-empty`', () => {
   });
 
   test('the program still runs, and the range is empty', () => {
-    expect(run('listFrom(7..4)')).toEqual({ value: '[]', codes: ['range-empty'] });
+    expect(run('listFrom(7..4)')).toEqual({
+      value: '[]',
+      codes: ['range-empty'],
+    });
   });
 
   test('the fix gives the elements in descending order', () => {

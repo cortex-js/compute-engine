@@ -74,6 +74,113 @@ describe('A MAP WITH SEVERAL SOURCES, ONE WITHOUT POSITIONS', () => {
   });
 });
 
+// CE-3895: the type of the source does not show that it has no positions, so
+// the source is refused by its value. The `Map` read the set in the order that
+// it stores its elements: the witness was `[2,4,6]`.
+describe('A SET HELD BY A VARIABLE OF TYPE COLLECTION', () => {
+  const C = 'let c: collection<integer> = set(1, 2, 3)\n';
+  const M = 'map((a, b) => a + b, c, [1, 2, 3])';
+  const ERROR = refused('set<integer>', 'Set(1, 2, 3)');
+
+  test('the witness', () => {
+    expect(run(C + M)).toBe(ERROR);
+  });
+
+  test('zip gives the same error', () => {
+    expect(run(C + 'zip(c, [1, 2, 3])')).toBe(ERROR);
+  });
+
+  test('the first elements of the witness', () => {
+    expect(run(C + `take(${M}, 2)`)).toBe(`Take(${ERROR}, 2)`);
+  });
+
+  test.each([
+    'map((a, b) => a + b, [1, 2, 3], c)',
+    'map((a, b, d) => a + b + d, [1, 2], [3, 4], c)',
+    `length(${M})`,
+    `(${M})[1]`,
+    `listFrom(${M})`,
+    `[x for x in ${M}]`,
+    `1 + ${M}`,
+    `function g(x) { map((a, b) => a + b, x, [1, 2, 3]) }\ng(c)`,
+  ])('%s', (source) => {
+    expect(run(C + source)).toBe(ERROR);
+  });
+
+  test('the error names the position of the set', () => {
+    const { diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      C + 'let m = map((a, b) => a + b, [1, 2, 3], c)\nm'
+    );
+    expect(JSON.stringify(diagnostics[0].message)).toContain(
+      'in Map argument 3'
+    );
+  });
+
+  test('a dictionary held by a variable of type any', () => {
+    expect(
+      run('let c: any = {a: 1, b: 2}\nmap((a, b) => b, c, [1, 2])')
+    ).toContain('Error(ErrorCode("incompatible-type", "indexed_collection"');
+  });
+
+  test('a filter of the set', () => {
+    expect(
+      run(C + 'map((a, b) => a + b, filter(c, (x) => x > 1), [1, 2, 3])')
+    ).toContain('Error(ErrorCode("incompatible-type", "indexed_collection"');
+  });
+
+  // The sum was 12, and the nested form, whose levels are walked as one
+  // loop, was 15.
+  test('a reader of the unevaluated map does not pair the elements', () => {
+    expect(run(C + `sum(${M})`)).toBe('sum(Map((a, b) => a + b, c, [1,2,3]))');
+    expect(run(C + `sum(map((x) => x + 1, ${M}))`)).toBe(
+      'sum(Map((x) => x + 1, Map((a, b) => a + b, c, [1,2,3])))'
+    );
+  });
+
+  test('the properties of the unevaluated map', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('c', 'collection<integer>');
+    ce.assign('c', ce.box(['Set', 1, 2, 3]));
+    const add = ['Function', ['Add', 'a', 'b'], 'a', 'b'];
+    const m = ce.box(['Map', add, 'c', ['List', 1, 2, 3]] as any);
+    expect(m.isValid).toBe(true);
+    expect(m.count).toBeUndefined();
+    expect(m.isEmptyCollection).toBeUndefined();
+    expect(m.isFiniteCollection).toBeUndefined();
+    expect(m.isEnumerableCollection).toBe(false);
+    expect([...m.each()]).toEqual([]);
+    const outer = ce.box(['Map', ['Function', ['Add', 'x', 1], 'x'], m] as any);
+    expect([...outer.each()]).toEqual([]);
+    expect(m.N().toString()).toBe(ERROR);
+    expect((await m.evaluateAsync()).toString()).toBe(ERROR);
+    // The same expression has a value when the variable holds a list.
+    ce.assign('c', ce.box(['List', 4, 5, 6]));
+    expect(m.evaluate().toString()).toBe('[5,7,9]');
+    expect([...outer.each()].map(String)).toEqual(['6', '8', '10']);
+  });
+
+  test('an asynchronous function', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('c', 'collection<integer>');
+    ce.assign('c', ce.box(['Set', 1, 2, 3]));
+    ce.declare('Later', {
+      signature: '(number) -> number',
+      evaluateAsync: async ([x]) => x,
+    });
+    const later = ['Function', ['Later', ['Add', 'a', 'b']], 'a', 'b'];
+    const m = ['Map', later, 'c', ['List', 1, 2, 3]];
+    expect((await ce.box(m as any).evaluateAsync()).toString()).toBe(ERROR);
+    expect((await ce.box(['Sum', m] as any).evaluateAsync()).operator).toBe(
+      'Sum'
+    );
+  });
+
+  test('a map over the set alone keeps its value', () => {
+    expect(run(C + 'map((e) => e + 1, c)')).toBe('Set(2, 3, 4)');
+  });
+});
+
 describe('A MAP THAT KEEPS ITS VALUE', () => {
   test('one dictionary', () => {
     expect(run(D + 'listFrom(map((e) => e, d))')).toBe(

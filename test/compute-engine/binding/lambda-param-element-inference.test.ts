@@ -94,7 +94,7 @@ describe('builtin contextual trigger: Filter/Map over a typed collection', () =>
     expect(expr.ops[0].type.toString()).toBe(
       '(p: tuple<number, number>) -> boolean'
     );
-    expect(expr.evaluate().toString()).toBe('["True","False","False"]');
+    expect(expr.evaluate().toString()).toBe('[True,False,False]');
   });
 
   test('a nested Map/Filter pipeline still evaluates', () => {
@@ -188,8 +188,8 @@ const PREDICATE_OPERATORS: ReadonlyArray<
   ['Find', ['Greater', 'n', 1], ['Less', 1, 'n'], '2'],
   ['IndexWhere', ['Greater', 'n', 1], ['Less', 1, 'n'], '2'],
   ['Position', ['Greater', 'n', 1], ['Less', 1, 'n'], '[2,3]'],
-  ['Any', ['Greater', 'n', 1], ['Less', 1, 'n'], '"True"'],
-  ['All', ['Greater', 'n', 0], ['Less', 0, 'n'], '"True"'],
+  ['Any', ['Greater', 'n', 1], ['Less', 1, 'n'], 'True'],
+  ['All', ['Greater', 'n', 0], ['Less', 0, 'n'], 'True'],
   ['FlatMap', ['List', 'n', 'n'], ['List', 'n', 'n'], '[1,1,2,2,3,3]'],
 ];
 

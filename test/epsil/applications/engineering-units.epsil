@@ -379,17 +379,13 @@ function radiation(
   surface: quantity,
   ambient: quantity,
 ) -> quantity {
-  let epsilon = emissivity
+  let varepsilon = emissivity
   let sigma = stefanBoltzmannConstant
   // The power of a reading in degC is a power of the temperature in kelvin.
   let T_s = surface
   let T_a = ambient
-  // workaround (CE-3704): `σ A (T_s^4 - T_a^4)` in a LaTeX island reads `A(…)` as
-  // a call of the quantity `A`; the `\cdot` makes it a product.
-  // workaround (CE-3706): `\varepsilon` is the Epsil name `epsilonSymbol`, not
-  // `varepsilon` as it prints; `\epsilon` is `epsilon`.
   let A = area
-  $\epsilon \sigma A \cdot (T_s^4 - T_a^4)$
+  $\varepsilon \sigma A (T_s^4 - T_a^4)$
 }
 let qRad = radiation(0.8, 2 m^2, 150 degC, 25 degC) |> W
 checkRel("radiation loss", qRad, 2191.847650614997 W, 1e-12) // ref.py

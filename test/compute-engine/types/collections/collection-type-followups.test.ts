@@ -84,7 +84,7 @@ describe('1. FLATMAP OVER A SOURCE WITH ABSENT CELLS', () => {
     ],
     ['Sqrt', 'list<complex | infinity | missing>', '[1,"Missing"]'],
     // `IsPrime(Missing)` is `Missing`: before, typed `list<boolean>`.
-    ['IsPrime', 'list<boolean | missing>', '["False","Missing"]'],
+    ['IsPrime', 'list<boolean | missing>', '[False,"Missing"]'],
     // A call with `Missing` at an annotated numeric parameter is `Missing`,
     // spliced as one element, and the result type has a `missing` arm.
     [
@@ -211,7 +211,7 @@ describe('1b. MAP OF A LITERAL WITH AN ANNOTATED PARAMETER OVER ABSENT CELLS', (
       'list<integer | missing>',
       '["Missing","Missing"]',
     ],
-    [['Greater', 'x', 0], 'list<boolean | missing>', '["True","Missing"]'],
+    [['Greater', 'x', 0], 'list<boolean | missing>', '[True,"Missing"]'],
   ] as [MathJsonExpression, string, string][])('%j', (body, type, value) => {
     expect(
       expectTypeHoldsValue(
@@ -1152,7 +1152,7 @@ describe('14. ABSENT ELEMENTS AND THE CALLBACK OF A MAP', () => {
         engine.box(['FlatMap', 'ys', 'IsPrime']),
         'list<boolean | missing>'
       )
-    ).toBe('["False","Missing"]');
+    ).toBe('[False,"Missing"]');
   });
 
   test('Map of an annotated literal over a set with an absent element', () => {

@@ -15,7 +15,7 @@ describe('A PIN OF A CONST IN A MATCH CASE', () => {
   test('the witness', () => {
     expect(
       run('const lim = 1\n(match 1 { = lim => "add"; _ => "x" }, 1 == lim)')
-    ).toMatchInlineSnapshot(`"("add", "True")"`);
+    ).toMatchInlineSnapshot(`"("add", True)"`);
   });
 
   test('a dispatch over several constants in a function', () => {

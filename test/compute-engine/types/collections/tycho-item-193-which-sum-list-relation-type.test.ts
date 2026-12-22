@@ -67,9 +67,7 @@ describe('Which/Sum over a list-valued relation: type follows evaluation', () =>
 
       assign();
 
-      expect(rows.relation.evaluate().toString()).toBe(
-        '["True","False","True"]'
-      );
+      expect(rows.relation.evaluate().toString()).toBe('[True,False,True]');
       expect(rows.which.evaluate().toString()).toBe('[1,0,1]');
       expect(rows.sum.evaluate().toString()).toBe('[1,2,1]');
 
@@ -77,9 +75,9 @@ describe('Which/Sum over a list-valued relation: type follows evaluation', () =>
       expect(
         rows.relation.evaluate().type.matches('broadcastable<boolean>')
       ).toBe(true);
-      expect(
-        rows.which.evaluate().type.matches('broadcastable<integer>')
-      ).toBe(true);
+      expect(rows.which.evaluate().type.matches('broadcastable<integer>')).toBe(
+        true
+      );
       expect(rows.sum.evaluate().type.matches('broadcastable<integer>')).toBe(
         true
       );
@@ -126,9 +124,7 @@ describe('Which/Sum over a list-valued relation: type follows evaluation', () =>
 
       assign();
 
-      expect(rows.relation.evaluate().toString()).toBe(
-        '["True","False","True"]'
-      );
+      expect(rows.relation.evaluate().toString()).toBe('[True,False,True]');
       expect(rows.which.evaluate().toString()).toBe('[1,0,1]');
       expect(rows.sum.evaluate().toString()).toBe('[1,2,1]');
     });
@@ -140,7 +136,7 @@ describe('Which/Sum over a list-valued relation: type follows evaluation', () =>
         const { rows, assign } = witness(uType);
         expect(rows.wholeCompare.type.toString()).toBe('boolean');
         assign();
-        expect(rows.wholeCompare.evaluate().toString()).toBe('"False"');
+        expect(rows.wholeCompare.evaluate().toString()).toBe('False');
       }
     });
 
@@ -169,8 +165,11 @@ describe('Which/Sum over a list-valued relation: type follows evaluation', () =>
         'list<boolean>'
       );
       expect(
-        ce.box(['Equal', ['List', 1, 2, 3], 2]).evaluate().toString()
-      ).toBe('["False","True","False"]');
+        ce
+          .box(['Equal', ['List', 1, 2, 3], 2])
+          .evaluate()
+          .toString()
+      ).toBe('[False,True,False]');
     });
   });
 
@@ -183,7 +182,7 @@ describe('Which/Sum over a list-valued relation: type follows evaluation', () =>
       ce.assign('C', ce.box(['List', 2, 3, 2]));
       ce.assign('U', ce.box(['List', 2, 3]));
       const value = e.evaluate();
-      expect(value.toString()).toBe('["False","True","False"]');
+      expect(value.toString()).toBe('[False,True,False]');
       expect(value.type.matches('broadcastable<boolean>')).toBe(true);
     });
   });

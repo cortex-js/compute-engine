@@ -1,7 +1,10 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 import { effectsOf } from '../../../../src/compute-engine/boxed-expression/effects-of';
-import { isEffectContractError } from '../../../../src/compute-engine/boxed-expression/effects-inference';
+import {
+  isEffectContractError,
+  mayHaveEffectContracts,
+} from '../../../../src/compute-engine/boxed-expression/effects-inference';
 import {
   functionLiteralDeclaredEffects,
   functionLiteralDeclaredSignature,
@@ -2779,6 +2782,50 @@ describe('a return-type ascription does not project the returned lambda', () => 
       'function make() -> ((number) random -> number) { x => Random() * x }'
     );
     expect(effectsOf(ce.box(['make']))).toBeUndefined();
+  });
+});
+
+describe('Assignment checks declared effects through a callback', () => {
+  test('inferred bodies and host handlers need no assignment scan', () => {
+    const ce = new ComputeEngine();
+    ce.declare('host', {
+      signature: '(number) pure -> number',
+      evaluate: ([x]) => x,
+    });
+    ce.assign('identity', ce.box(['Function', 'x', 'x']));
+    expect(mayHaveEffectContracts(ce)).toBe(false);
+    expect({ ...ce.lookupDefinition('identity')!.operator! }.effectsDeclared)
+      .toBe(false);
+  });
+
+  // Map reads the callback as a value. No direct call of callee in the
+  // body causes a rebuild that would check the contract independently.
+  test.each(['operator', 'value'])('%s contract survives a scope pop', (kind) => {
+    const ce = new ComputeEngine();
+    ce.assign('callee', ce.box(['Function', 'x', 'x']));
+    ce.pushScope();
+    const scope = ce.context.lexicalScope;
+    const body = ce.box(['Function', ['Map', 'callee', ['List', 'x']], 'x']);
+    if (kind === 'operator')
+      ce.declare('caller', {
+        signature: '(number) pure -> unknown',
+        evaluate: body,
+      });
+    else {
+      ce.declare('caller', '(number) random -> unknown');
+      ce.assign('caller', body);
+    }
+    const caller = ce.lookupDefinition('caller')!;
+    const holder = kind === 'operator' ? caller.operator : caller.value;
+    expect({ ...holder }.effectsDeclared).toBe(true);
+    ce.popScope();
+    ce.pushScope(scope);
+    const replacement = ce.box(['Function', ['Print', 'x'], 'x']);
+    expect(() => ce.assign('callee', replacement)).toThrow(
+      /caller.*declared effects/
+    );
+    expect(ce.box(['callee', 5]).evaluate().json).toBe(5);
+    ce.popScope();
   });
 });
 

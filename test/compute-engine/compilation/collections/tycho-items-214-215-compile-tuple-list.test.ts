@@ -35,12 +35,12 @@ function compileJS(
 }
 
 function run(r: ReturnType<typeof compile>, vars: Vars = {}): unknown {
-  if (r.success === false) throw new Error(`declined: ${r.diagnostic?.message}`);
+  if (r.success === false)
+    throw new Error(`declined: ${r.diagnostic?.message}`);
   return r.run(vars as never);
 }
 
 describe('Tycho item 214: a point multiplied by a list compiles to a list of points', () => {
-
   test('shapes the interpreter does not broadcast still fail closed', () => {
     // A matrix contracts; two lists of provably different lengths are a
     // dimension error; a LIST OF POINTS times a point is `tuple·tuple` at
@@ -70,8 +70,13 @@ describe('Tycho item 214: a point multiplied by a list compiles to a list of poi
   });
 
   test('controls: scalar × list and scalar × point keep compiling unchanged', () => {
-    expect(run(compileJS(String.raw`x+[1,2,3]`, { x: 'real' }).result, { x: 2 })).toEqual([3, 4, 5]);
-    const p = run(compileJS(String.raw`2(\cos a,\sin a)`, { a: 'real' }).result, { a: 0 });
+    expect(
+      run(compileJS(String.raw`x+[1,2,3]`, { x: 'real' }).result, { x: 2 })
+    ).toEqual([3, 4, 5]);
+    const p = run(
+      compileJS(String.raw`2(\cos a,\sin a)`, { a: 'real' }).result,
+      { a: 0 }
+    );
     expect(p).toEqual([2, 0]);
   });
 });
@@ -81,9 +86,14 @@ describe('Tycho item 215: equality between a list and a tuple-typed symbol', () 
     const ce = new ComputeEngine();
     ce.declare('P', 'tuple<number, number>');
     ce.assign('P', ['Tuple', 1, 0]);
-    expect(ce.parse('[1,0]=P').evaluate().toString()).toBe('"False"');
-    expect(ce.parse('(1,0)=P').evaluate().toString()).toBe('"True"');
-    expect(ce.box(['Equal', ['List', 1, 0], ['Tuple', 1, 0]]).evaluate().toString()).toBe('"False"');
+    expect(ce.parse('[1,0]=P').evaluate().toString()).toBe('False');
+    expect(ce.parse('(1,0)=P').evaluate().toString()).toBe('True');
+    expect(
+      ce
+        .box(['Equal', ['List', 1, 0], ['Tuple', 1, 0]])
+        .evaluate()
+        .toString()
+    ).toBe('False');
   });
 
   test('a collection-kind symbol is NOT folded: a tuple inhabits indexed_collection', () => {

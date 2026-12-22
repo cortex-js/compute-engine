@@ -239,6 +239,7 @@ import {
   setProvisionalLiteral,
   type ProvisionalCapture,
 } from './boxed-expression/provisional-application.js';
+import { valueReadsOf } from './boxed-expression/literal-reads.js';
 import {
   isLibraryOperator,
   isShadowOf,
@@ -2152,6 +2153,7 @@ export function canonicalFunctionLiteralArguments(
             ? { follows: captured.follows }
             : {}),
           scope: ce.context.lexicalScope,
+          reads: valueReadsOf(ce, ops),
         }
       : provisionalLiteral(ops[0]);
 
@@ -11878,6 +11880,25 @@ function isBroadcastable(p: Expression): boolean {
   return typeof t === 'object' && t.kind === 'broadcastable';
 }
 
+/** The body of a function literal, ready to be evaluated for one application:
+ * the frame of the call is pushed (`makeLambda()`). */
+class PreparedBody {
+  constructor(
+    readonly statements: ReadonlyArray<Expression>,
+    /** The numeric request for the last statement, if it takes it. */
+    readonly request: { numericApproximation: true } | undefined,
+    /** Compute the result from the value of the statements, in the frame. */
+    readonly settle: (value: Expression) => void,
+    /** What the application throws for `error`, thrown by the body. Called
+     * before `cleanup()`. */
+    readonly failure: (error: unknown) => unknown,
+    /** Pop the frame. */
+    readonly cleanup: () => void,
+    /** The value of the application, after `cleanup()`. */
+    readonly conclude: () => Expression
+  ) {}
+}
+
 function makeLambda(
   expr: Expression,
   errorPolicy: ErrorArgPolicy = 'bubble'
@@ -12930,11 +12951,15 @@ function makeLambda(
     return result;
   };
 
-  const invoke = (
+  // An application of the literal, up to the evaluation of the statements of
+  // its body: the value of the application when it is decided before that (an
+  // error argument, a memo hit, a `Promise`), and otherwise the body to
+  // evaluate, with its frame pushed.
+  const prepareInvocation = (
     args: ReadonlyArray<Expression>,
     options?: ApplyOptions,
     iterationStatements?: ReadonlyArray<Expression>
-  ): Expression | undefined => {
+  ): Expression | PreparedBody | undefined => {
     args = withDefaults(args);
     // A parameter type or a return type that does not resolve where the call
     // is made either (a misspelled name) makes the call an error, also for a
@@ -13981,25 +14006,44 @@ function makeLambda(
       }) as unknown as Expression;
     }
 
+    return new PreparedBody(
+      iterationStatements ?? bodyFn.ops,
+      statementRequest,
+      settle,
+      (e) =>
+        symbolicReentry && isRecursionLimit(e)
+          ? symbolicRecursion(ce._evalContextStack)
+          : e,
+      cleanup,
+      // The memo key of an application on the asynchronous route whose body
+      // applies an asynchronous-only operator is the key of that route
+      // (`asyncOnly`). An answer computed synchronously is not stored under
+      // it.
+      () => conclude(!asyncOnly)
+    );
+  };
+
+  // The statements of the body run here and not in `prepareInvocation`: the
+  // frame of that function is large, and it has left the JavaScript stack
+  // when the body runs, so that a recursion can go deeper before the stack is
+  // full (`EngineRuntimeState.enterRecursion()`).
+  const invoke = (
+    args: ReadonlyArray<Expression>,
+    options?: ApplyOptions,
+    iterationStatements?: ReadonlyArray<Expression>
+  ): Expression | undefined => {
+    const prepared = prepareInvocation(args, options, iterationStatements);
+    if (!(prepared instanceof PreparedBody)) return prepared;
     try {
-      settle(
-        evaluateStatements(
-          ce,
-          iterationStatements ?? bodyFn.ops,
-          statementRequest
-        )
+      prepared.settle(
+        evaluateStatements(ce, prepared.statements, prepared.request)
       );
     } catch (e) {
-      if (symbolicReentry && isRecursionLimit(e))
-        throw symbolicRecursion(ce._evalContextStack);
-      throw e;
+      throw prepared.failure(e);
     } finally {
-      cleanup();
+      prepared.cleanup();
     }
-    // The memo key of an application on the asynchronous route whose body
-    // applies an asynchronous-only operator is the key of that route
-    // (`asyncOnly`). An answer computed synchronously is not stored under it.
-    return conclude(!asyncOnly);
+    return prepared.conclude();
   };
 
   // `invoke` applies `lambda` again when an application waited for another

@@ -86,9 +86,7 @@ describe('AN ORDERING COMPARISON WITH A SET BESIDE A LIST', () => {
   });
 
   test('the LaTeX route gives the same error', () => {
-    expect(ce.parse('\\{5,6\\} < [1,2]').evaluate().toString()).toBe(
-      SET_ERROR
-    );
+    expect(ce.parse('\\{5,6\\} < [1,2]').evaluate().toString()).toBe(SET_ERROR);
   });
 
   test('beside no list, a set keeps the comparison unevaluated', () => {
@@ -112,13 +110,13 @@ describe('AN ORDERING COMPARISON WITH A SET BESIDE A LIST', () => {
         .box(['Equal', S, L] as any)
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       ce
         .box(['NotEqual', S, L] as any)
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('two lists still compare cell by cell', () => {
@@ -127,7 +125,7 @@ describe('AN ORDERING COMPARISON WITH A SET BESIDE A LIST', () => {
         .box(['Less', L, ['List', 3, 4]] as any)
         .evaluate()
         .toString()
-    ).toBe('["True","True"]');
+    ).toBe('[True,True]');
   });
 });
 
@@ -149,10 +147,10 @@ describe('A COMPARISON WITH A LIST OVER A VALUELESS SCALAR-OR-COLLECTION OPERAND
 
     // With a value, the held expressions give a fresh evaluation's result.
     ce.assign('P', ce.box(['List', 5, 6]));
-    expect(less.evaluate().toString()).toBe('["False","False"]');
-    expect(equal.evaluate().toString()).toBe('"False"');
+    expect(less.evaluate().toString()).toBe('[False,False]');
+    expect(equal.evaluate().toString()).toBe('False');
     ce.assign('P', ce.box(['List', 1, 2]));
-    expect(equal.evaluate().toString()).toBe('"True"');
+    expect(equal.evaluate().toString()).toBe('True');
   });
 
   test('with a set arm, the held comparison agrees with a fresh one', () => {
@@ -199,7 +197,7 @@ describe('A COMPARISON WITH A LIST OVER A VALUELESS SCALAR-OR-COLLECTION OPERAND
     ce.declare('P', 'number | collection<number>');
     const less = ce.box(['Less', 'P', ['List', 1, 2]]);
     ce.assign('P', 3);
-    expect(less.evaluate().toString()).toBe('["False","False"]');
+    expect(less.evaluate().toString()).toBe('[False,False]');
   });
 
   test('the asynchronous route stays unevaluated too', async () => {

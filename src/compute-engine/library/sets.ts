@@ -2581,7 +2581,7 @@ function notEqualKleene(
   x: Expression,
   e: Expression
 ): boolean | undefined {
-  if (x.isSame(e)) return false;
+  if (isSameValue(x, e)) return false;
 
   // Concrete numbers decide definitively
   if (isNumber(x) && isNumber(e)) {
@@ -2595,7 +2595,7 @@ function notEqualKleene(
     const subject = subjectOf(x);
     if (subject !== undefined && factsAreAboutSubject(x)) {
       const facts = getFactIndex(ce).bySubject.get(subjectKey(subject));
-      if (facts?.notEqual.some((v) => v.isSame(e))) return true;
+      if (facts?.notEqual.some((v) => isSameValue(v, e))) return true;
     }
   }
 
@@ -2850,8 +2850,8 @@ function membershipKleene(
     if (xSymbol) {
       const facts = getFactIndex(ce).membership.get(xSymbol);
       if (facts) {
-        if (facts.in.some((s) => s.isSame(collection))) return true;
-        if (facts.notIn.some((s) => s.isSame(collection))) return false;
+        if (facts.in.some((s) => isSameValue(s, collection))) return true;
+        if (facts.notIn.some((s) => isSameValue(s, collection))) return false;
         // A range that holds no integer excludes each number set of
         // integers: after `x ∈ Range(0.5, 2.5)`, `x ∈ Integers` is false.
         // Only a named set: a query range admits a value within the
@@ -2875,8 +2875,9 @@ function membershipKleene(
         if (fact.operator !== 'Element' && fact.operator !== 'NotElement')
           continue;
         if (fact.nops !== 2) continue;
-        if (!fact.op2.isSame(collection)) continue;
-        if (!fact.op1.isSame(x) && !fact.op1.evaluate().isSame(x)) continue;
+        if (!isSameValue(fact.op2, collection)) continue;
+        if (!isSameValue(fact.op1, x) && !isSameValue(fact.op1.evaluate(), x))
+          continue;
         return fact.operator === 'Element';
       }
     }

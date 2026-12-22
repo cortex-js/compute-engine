@@ -417,9 +417,10 @@ export function innerCollectionCannotBeWalked(mapped: Expression): boolean {
  * The walk is synchronous. A `FlatMap` whose source applies an operator that
  * has only an `evaluateAsync` handler is not walked, as in
  * {@link listedFlatMapView}: the walk would read the unevaluated calls of the
- * source, on both routes, and a `Map` over a set does not merge two such
- * calls that give one value. `FlatMap(Map(slowF, Set(1, 2)), x ↦ 1..2)` has
- * `2` elements when `slowF(1) = slowF(2)`, not `4`.
+ * source, and a `Map` over a set does not merge two such calls that give one
+ * value. `FlatMap(Map(slowF, Set(1, 2)), x ↦ 1..2)` has `2` elements when
+ * `slowF(1) = slowF(2)`, not `4`. The asynchronous route counts it with its
+ * asynchronous walk (`awaitedViewRead()`, `boxed-function.ts`).
  */
 function walkCanAnswerCount(xs: Expression): boolean {
   return (
@@ -6979,8 +6980,8 @@ export function isUnindexedCollectionOperand(x: Expression): boolean {
  *
  * A `Dedup` keeps the elements of its source in the order of its walk, as a
  * `Filter` does (`Take(Dedup(Map(f, d)), 1)` was `[1]`). A `Join` with one
- * operand without positions is a set (`Join(Map(f, d), [1])` evaluates to a
- * `Set`), so it has no positions either:
+ * operand without positions is a set, a dictionary, or a collection that can
+ * repeat elements (`Join(Map(f, d), [1])`), so it has no positions either:
  * `Take(Join(Map(f, d), Map(f, d)), 2)` was `[1, 6]`.
  *
  * `seen` holds the views already read: two symbols can hold views of each
@@ -6995,10 +6996,13 @@ export function hasNoPositionsByValue(
   const value = isSymbol(x) ? (x.value ?? x) : x;
   if (provablyDisjoint(value.type.type, INDEXED_COLLECTION_SHAPE_TYPE))
     return true;
-  if (!isFunction(value)) return false;
+  if (value === x && isSymbol(x)) return false;
   seen ??= new Set();
   if (seen.has(value)) return false;
   seen.add(value);
+  // A symbol can hold another symbol (`t := u`), whose value is read in turn.
+  if (isSymbol(value)) return hasNoPositionsByValue(value, seen);
+  if (!isFunction(value)) return false;
   const sources =
     value.operator === 'Map'
       ? value.ops.slice(1)
@@ -7008,6 +7012,21 @@ export function hasNoPositionsByValue(
           ? value.ops.slice(0, 1)
           : [];
   return sources.some((s) => hasNoPositionsByValue(s, seen));
+}
+
+/**
+ * Whether `expr` is a `Map` with several sources, one of which has no
+ * positions by its value ({@link hasNoPositionsByValue}). Such a `Map` pairs
+ * the elements of its sources by position (`Map(f, xs, ys) = [f(x1, y1), …]`),
+ * so it has no value: its evaluation is an `incompatible-type` error, and its
+ * elements cannot be read. A `Map` with one source pairs nothing.
+ */
+export function pairsUnindexedSource(expr: Expression): boolean {
+  return (
+    isFunction(expr, 'Map') &&
+    expr.nops > 2 &&
+    expr.ops.some((x, i) => i > 0 && hasNoPositionsByValue(x))
+  );
 }
 
 /**

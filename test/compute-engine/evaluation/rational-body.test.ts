@@ -28,6 +28,15 @@ describe('rationalPartsAsWritten', () => {
     expect(rationalPartsAsWritten(ce.parse('\\sqrt{k}'))).toBeUndefined();
     expect(rationalPartsAsWritten(ce.parse('\\sin k'))).toBeUndefined();
   });
+
+  test('keeps a part free of the variable as a coefficient', () => {
+    const e = ce.parse('\\frac{\\sin(a)k+1}{k}');
+    expect(rationalPartsAsWritten(e)).toBeUndefined();
+    const [num, den] = rationalPartsAsWritten(e, 'k')!;
+    expect(num.toString()).toBe('k * sin(a) + 1');
+    expect(den.toString()).toBe('k');
+    expect(rationalPartsAsWritten(ce.parse('\\sin k'), 'k')).toBeUndefined();
+  });
 });
 
 describe('hasIntegerRootFrom', () => {

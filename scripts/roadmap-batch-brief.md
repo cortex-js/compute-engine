@@ -162,7 +162,11 @@ is still going without the lock competes with the next holder.
    Give each reviewer the witness as written, the expected value and the value
    that you measured, and ask first whether the change makes the witness give
    the expected value, because a reviewer who gets only your description of the
-   fix checks the fix against that description.
+   fix checks the fix against that description. For Codex, save the diff of
+   the worktree (new files included) and run
+   `codex-review.sh --patch <file> --note "<witness and values>"`, because the
+   script takes a note only in that mode: with `--files` or `--range`, Codex
+   reviews without the witness.
    After round three, fix and test its findings and list the unreviewed
    fixes in the report, because `~/.claude/review-common/PIPELINE.md`
    step 8a caps the review at three rounds even for a high finding.

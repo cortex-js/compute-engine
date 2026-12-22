@@ -148,7 +148,7 @@ describe('D9 equality over constructed values', () => {
 function frac(n: integer, d: integer) { {n: n / GCD(n, d), d: d / GCD(n, d)} }
 frac(2, 4) == frac(1, 2)`
     );
-    expect(r.value!.toString()).toBe('"True"');
+    expect(r.value!.toString()).toBe('True');
   });
 
   test('same tag, different payloads compare unequal', () => {
@@ -645,7 +645,10 @@ function f(v: any) -> S { S({fill: g(v), size: 1}) }\n`;
     expect(c.type.toString()).toBe('circle');
     expect(c.evaluate().operator).toBe('circle');
     ce.assign('q', 1);
-    expect(c.evaluate().json).toEqual(['circle', { dict: { x: 1, y: 2, r: 3 } }]);
+    expect(c.evaluate().json).toEqual([
+      'circle',
+      { dict: { x: 1, y: 2, r: 3 } },
+    ]);
     ce.assign('q', ce.string('a'));
     expect(c.evaluate().operator).toBe('Error');
   });

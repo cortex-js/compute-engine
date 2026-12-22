@@ -17,6 +17,7 @@ import {
   isUnownedLibraryFunction,
   resolveLibraryNames,
 } from '../epsil/resolve-library-names.js';
+import { islandParser } from '../epsil/latex-islands.js';
 import { checkableStatements } from '../epsil/checkable-statements.js';
 
 import { CliUsageError, parseCheckArguments } from './arguments.js';
@@ -47,11 +48,9 @@ export function parseSource(
   url?: string,
   engine: ComputeEngine = new ComputeEngine()
 ): { ast: MathJsonExpression | null; diagnostics: ParsingDiagnostic[] } {
-  const parseLatex = (latex: string) => engine.parse(latex).json;
-
   try {
     const [ast, diagnostics] = parseEpsil(source, url, {
-      parseLatex,
+      parseLatex: islandParser(engine, undefined),
       deadline: engine._deadlineFrame,
       isLibraryFunction: (name) => isUnownedLibraryFunction(engine, name),
     });
@@ -122,9 +121,10 @@ export function checkSource(
     options?.moduleHost !== undefined &&
     ast !== null &&
     /\bimport\b/.test(source)
-      ? createEpsilModuleChecker(engine, options.moduleHost, {
-          parseLatex: (latex) => engine.parse(latex).json,
-        }).check(source, { url, resolveImport: engine.importResolver })
+      ? createEpsilModuleChecker(engine, options.moduleHost).check(source, {
+          url,
+          resolveImport: engine.importResolver,
+        })
       : undefined;
   if (ast === null)
     return { ast, diagnostics, ...(options?.effects ? { effects: null } : {}) };

@@ -729,7 +729,7 @@ describe('row 426 third review: a plain value is copied at its assignment', () =
     [
       'Which',
       (v) => ['Which', ['Greater', v, 'y'], v, 'True', 0],
-      'Which(y < 3, 3, "True", 0)',
+      'Which(y < 3, 3, True, 0)',
     ],
     ['Add', (v) => ['Add', 1, iff(v)], 'If(y < 3, 3, 0) + 1'],
     ['List', (v) => ['List', iff(v)], '[If(y < 3, 3, 0)]'],

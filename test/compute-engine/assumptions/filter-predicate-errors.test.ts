@@ -68,7 +68,11 @@ describe('Filter with an Error-valued predicate result', () => {
     // provably non-boolean predicate no longer reaches evaluation — the
     // program could only ever throw per element.
     const ce = new ComputeEngine();
-    const e = ce.box(['Filter', ['List', 1, 2, 3], ['Function', ['Add', 'k', 1], 'k']]);
+    const e = ce.box([
+      'Filter',
+      ['List', 1, 2, 3],
+      ['Function', ['Add', 'k', 1], 'k'],
+    ]);
     expect(e.isValid).toBe(false);
     expect(e.toString()).toContain('incompatible-type');
   });
@@ -99,11 +103,7 @@ describe('Sibling predicate consumers with an Error-valued result', () => {
     test(`${op} returns the element error`, () => {
       const ce = new ComputeEngine();
       const result = ce
-        .box([
-          op,
-          ['List', 1.5, 2.5],
-          annotatedPredicate('n', 'integer'),
-        ])
+        .box([op, ['List', 1.5, 2.5], annotatedPredicate('n', 'integer')])
         .evaluate();
       expect(result.operator).toBe('Error');
       expect(result.toString()).toContain('incompatible-type');
@@ -155,11 +155,7 @@ describe('Any/All with an Error-valued predicate result', () => {
     test(`${op} returns the element error`, () => {
       const ce = new ComputeEngine();
       const result = ce
-        .box([
-          op,
-          ['List', 1.5, 2.5],
-          annotatedPredicate('n', 'integer'),
-        ])
+        .box([op, ['List', 1.5, 2.5], annotatedPredicate('n', 'integer')])
         .evaluate();
       expect(result.operator).toBe('Error');
       expect(result.toString()).toContain('incompatible-type');
@@ -183,7 +179,7 @@ describe('Any/All with an Error-valued predicate result', () => {
           ])
           .evaluate()
           .toString()
-      ).toBe(op === 'Any' ? '"True"' : '"False"');
+      ).toBe(op === 'Any' ? 'True' : 'False');
     });
 
     test(`${op} answers the error when no element decides`, () => {
@@ -215,7 +211,7 @@ describe('Any/All with an Error-valued predicate result', () => {
           ])
           .evaluate()
           .toString()
-      ).toBe(op === 'Any' ? '"True"' : '"False"');
+      ).toBe(op === 'Any' ? 'True' : 'False');
     });
 
     test(`${op} over valid elements is unchanged`, () => {
@@ -225,7 +221,7 @@ describe('Any/All with an Error-valued predicate result', () => {
           .box([op, ['List', 1, 2, 3], ['Function', ['Greater', 'k', 0], 'k']])
           .evaluate()
           .toString()
-      ).toBe('"True"');
+      ).toBe('True');
     });
 
     test(`${op} rejects a genuine non-boolean predicate at canonicalization`, () => {
@@ -249,7 +245,7 @@ describe('Any/All with an Error-valued predicate result', () => {
     const f = ce.box(['Any', 'ds', ['Function', ['Greater', 'n', 0], 'n']]);
 
     // First evaluation auto-annotates the parameter with `integer`.
-    expect(f.evaluate().toString()).toBe('"True"');
+    expect(f.evaluate().toString()).toBe('True');
 
     // Retract the source to floats. The annotation was solved from the value
     // of `ds`, so the call is boxed again after the assignment and the new
@@ -257,7 +253,7 @@ describe('Any/All with an Error-valued predicate result', () => {
     // annotation rejected every element.
     ce.assign('ds', ce.box(['List', 1.5, 2.5]));
     const result = f.evaluate().toString();
-    expect(result).toBe('"True"');
+    expect(result).toBe('True');
     expect(result).not.toContain('Did you mean');
     expect(result).not.toContain('must return');
   });
@@ -282,8 +278,7 @@ describe('Any/All with an Error-valued predicate result', () => {
  * The site value appears twice: a number literal's type is its literal type,
  * so the actual-type slot of the message spells the same number. */
 const ERR = (site: string) =>
-  'Error(ErrorCode("incompatible-type", "integer", ' +
-  `"${site}"), ${site})`;
+  'Error(ErrorCode("incompatible-type", "integer", ' + `"${site}"), ${site})`;
 
 describe('While family with an Error-valued predicate result', () => {
   test('TakeWhile emits the error, then stops', () => {
@@ -426,11 +421,7 @@ describe('Filter contains with an Error-valued predicate result', () => {
         .box([
           'Element',
           1.5,
-          [
-            'Filter',
-            ['List', 1.5, 2.5],
-            annotatedPredicate('n', 'integer'),
-          ],
+          ['Filter', ['List', 1.5, 2.5], annotatedPredicate('n', 'integer')],
         ])
         .evaluate().operator
     ).toBe('Element');
@@ -643,7 +634,10 @@ describe('Filter contains with a non-boolean predicate result', () => {
  */
 describe('membership of a numeric constant in a literal Set', () => {
   const ev = (ce: ComputeEngine, json: unknown) =>
-    ce.box(json as any).evaluate().toString();
+    ce
+      .box(json as any)
+      .evaluate()
+      .toString();
   const filterContains = (target: string) => [
     'Length',
     [
@@ -656,12 +650,12 @@ describe('membership of a numeric constant in a literal Set', () => {
   test('a constant that is not an element is refuted', () => {
     const ce = new ComputeEngine();
     expect(ev(ce, ['Contains', ['Set', 1, 2, 3], 'ExponentialE'])).toBe(
-      '"False"'
+      'False'
     );
-    expect(ev(ce, ['Element', 'ExponentialE', ['Set', 1, 2]])).toBe('"False"');
-    expect(ev(ce, ['Element', 'Pi', ['Set', 1, 2]])).toBe('"False"');
-    expect(ev(ce, ['Element', 1, ['Set', 'Pi', 2]])).toBe('"False"');
-    expect(ev(ce, ['Element', 'Pi', ['Set', 1, 'Pi']])).toBe('"True"');
+    expect(ev(ce, ['Element', 'ExponentialE', ['Set', 1, 2]])).toBe('False');
+    expect(ev(ce, ['Element', 'Pi', ['Set', 1, 2]])).toBe('False');
+    expect(ev(ce, ['Element', 1, ['Set', 'Pi', 2]])).toBe('False');
+    expect(ev(ce, ['Element', 'Pi', ['Set', 1, 'Pi']])).toBe('True');
   });
 
   test('the Filter of the issue gives 0 instead of throwing', () => {
@@ -684,9 +678,9 @@ describe('membership of a numeric constant in a literal Set', () => {
   test('a large Set (the indexed search) answers the same', () => {
     const ce = new ComputeEngine();
     const big = ['Set', ...Array.from({ length: 40 }, (_, i) => i + 1)];
-    expect(ev(ce, ['Element', 'ExponentialE', big])).toBe('"False"');
-    expect(ev(ce, ['Element', 41, [...big, 'Pi']])).toBe('"False"');
-    expect(ev(ce, ['Element', 'Pi', [...big, 'Pi']])).toBe('"True"');
+    expect(ev(ce, ['Element', 'ExponentialE', big])).toBe('False');
+    expect(ev(ce, ['Element', 41, [...big, 'Pi']])).toBe('False');
+    expect(ev(ce, ['Element', 'Pi', [...big, 'Pi']])).toBe('True');
     expect(ce.box(['Element', 'x', big]).evaluate().operator).toBe('Element');
   });
 
@@ -793,9 +787,9 @@ describe('FlatMap isFiniteCollection', () => {
   test('an unprovable callback result type is not claimed finite', () => {
     const ce = new ComputeEngine();
     ce.declare('h', 'function');
-    expect(
-      ce.box(['FlatMap', ['List', 1, 2], 'h']).isFiniteCollection
-    ).toBe(undefined);
+    expect(ce.box(['FlatMap', ['List', 1, 2], 'h']).isFiniteCollection).toBe(
+      undefined
+    );
   });
 
   test('a provably infinite source still reports false', () => {

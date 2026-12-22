@@ -20,7 +20,7 @@ const value = (json: unknown): string =>
     .box(json as MathJsonExpression)
     .evaluate()
     .toString()
-    // A symbol prints quoted (`"False"`): compare without the quotes.
+    // A symbol prints quoted (`"Missing"`): compare without the quotes.
     .replace(/"/g, '');
 
 describe('a comparison with an undecided operand is False', () => {
@@ -212,14 +212,14 @@ describe('a boolean predicate with an absent operand is a boolean', () => {
   // condition. The fresh evaluation reads the predicate over `Missing`, and
   // the two routes give the same value.
   test.each([
-    ['Any', ['Any', 'R', p], '"True"'],
-    ['All', ['All', 'R', p], '"False"'],
-    ['Element', ['Element', 2, 'R'], '"True"'],
-    ['Contains', ['Contains', 'R', 3], '"True"'],
-    ['IsEmpty', ['IsEmpty', 'R'], '"False"'],
-    ['ContainsSequence', ['ContainsSequence', 'R', ['List', 1]], '"True"'],
-    ['StartsWith', ['StartsWith', 'S', { str: 'a' }], '"True"'],
-    ['EndsWith', ['EndsWith', 'S', { str: 'c' }], '"True"'],
+    ['Any', ['Any', 'R', p], 'True'],
+    ['All', ['All', 'R', p], 'False'],
+    ['Element', ['Element', 2, 'R'], 'True'],
+    ['Contains', ['Contains', 'R', 3], 'True'],
+    ['IsEmpty', ['IsEmpty', 'R'], 'False'],
+    ['ContainsSequence', ['ContainsSequence', 'R', ['List', 1]], 'True'],
+    ['StartsWith', ['StartsWith', 'S', { str: 'a' }], 'True'],
+    ['EndsWith', ['EndsWith', 'S', { str: 'c' }], 'True'],
   ])('%s: the held and the fresh routes agree', (_op, json, present) => {
     const sub = (x: unknown): unknown =>
       x === 'R'
@@ -234,8 +234,8 @@ describe('a boolean predicate with an absent operand is a boolean', () => {
     const expr = e.box(sub(json) as MathJsonExpression);
     const held = expr.evaluate();
     e.assign('t', -1);
-    expect(held.evaluate().toString()).toBe('"False"');
-    expect(expr.evaluate().toString()).toBe('"False"');
+    expect(held.evaluate().toString()).toBe('False');
+    expect(expr.evaluate().toString()).toBe('False');
     e.assign('t', 1);
     expect(held.evaluate().toString()).toBe(present);
     expect(expr.evaluate().toString()).toBe(present);
@@ -259,7 +259,6 @@ describe('a false restriction of a boolean is False', () => {
         .type.toString()
     ).toBe('boolean');
   });
-
 });
 
 describe('a negated predicate over a restricted collection', () => {
@@ -272,11 +271,11 @@ describe('a negated predicate over a restricted collection', () => {
     const expr = e.box(['NotElement', 2, ['If', 'c', ['List', 1]]]);
     const held = expr.evaluate();
     e.assign('c', false);
-    expect(held.evaluate().toString()).toBe('"True"');
-    expect(expr.evaluate().toString()).toBe('"True"');
+    expect(held.evaluate().toString()).toBe('True');
+    expect(expr.evaluate().toString()).toBe('True');
     e.assign('c', true);
-    expect(held.evaluate().toString()).toBe('"True"');
-    expect(expr.evaluate().toString()).toBe('"True"');
+    expect(held.evaluate().toString()).toBe('True');
+    expect(expr.evaluate().toString()).toBe('True');
   });
 });
 

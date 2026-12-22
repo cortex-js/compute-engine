@@ -23,7 +23,6 @@ function interpreted(json: any): string {
 }
 
 describe('COMPILED LIST CELL OF AN UNMATCHED POINT', () => {
-
   test('a string arm is a static error in both forms', () => {
     // A string has no value for a position that is not selected, so the
     // selection refuses a string arm under a list of conditions, and the
@@ -49,26 +48,37 @@ describe('a discharge reads a written Missing and a present value in the interpr
   engine.declare('z', 'complex');
 
   test('the interpreter agrees', () => {
-    const at = (j: unknown) => engine.box(j as any).evaluate().toString();
-    expect(at(['IsMissing', ['At', ['List', { str: 'a' }, 'Missing'], 2]])).toBe(
-      '"True"'
-    );
+    const at = (j: unknown) =>
+      engine
+        .box(j as any)
+        .evaluate()
+        .toString();
     expect(
-      at(['Coalesce', ['At', ['List', { str: 'a' }, 'Missing'], 2], { str: 'z' }])
+      at(['IsMissing', ['At', ['List', { str: 'a' }, 'Missing'], 2]])
+    ).toBe('True');
+    expect(
+      at([
+        'Coalesce',
+        ['At', ['List', { str: 'a' }, 'Missing'], 2],
+        { str: 'z' },
+      ])
     ).toBe('"z"');
-    expect(at(['IsMissing', ['At', ['List', { str: 'a' }, 'Missing'], 1]])).toBe(
-      '"False"'
-    );
     expect(
-      engine.box(['IsMissing', 'u']).subs({ u: engine.string('ab') }).evaluate()
+      at(['IsMissing', ['At', ['List', { str: 'a' }, 'Missing'], 1]])
+    ).toBe('False');
+    expect(
+      engine
+        .box(['IsMissing', 'u'])
+        .subs({ u: engine.string('ab') })
+        .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       engine
         .box(['IsMissing', 'z'])
         .subs({ z: engine.box(['Complex', 1, 2]) })
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 });

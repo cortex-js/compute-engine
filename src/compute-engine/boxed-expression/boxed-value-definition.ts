@@ -89,6 +89,7 @@ import { lazyViewActivationOf } from './lazy-view-context.js';
 import {
   hasSignaturePlaceholder,
   inferFunctionLiteralEffects,
+  noteEffectContract,
   matchesDeclaredTypeAxes,
   refineDeclaredPlaceholders,
   storeAdmission,
@@ -456,7 +457,21 @@ export class _BoxedValueDefinition
   // effects (a non-empty specifier, or the `pure` keyword, which the type
   // itself cannot record). False — the default — leaves effects on the
   // inferred track.
-  effectsDeclared = false;
+  declare effectsDeclared: boolean;
+  #effectsDeclared = false;
+
+  // Keep the flag on a spread definition, including an explicit false.
+  private static readonly _EFFECTS_DECLARED: PropertyDescriptor = {
+    enumerable: true,
+    configurable: true,
+    get(this: _BoxedValueDefinition): boolean {
+      return this.#effectsDeclared;
+    },
+    set(this: _BoxedValueDefinition, declared: boolean) {
+      this.#effectsDeclared = declared;
+      if (declared) noteEffectContract(this._engine);
+    },
+  };
 
   // If `true`, the value or type cannot be changed
   _isConstant = false;
@@ -524,6 +539,11 @@ export class _BoxedValueDefinition
     }
   ) {
     noteDefinitionCreated(ce, this);
+    Object.defineProperty(
+      this,
+      'effectsDeclared',
+      _BoxedValueDefinition._EFFECTS_DECLARED
+    );
     this.#engine = ce;
     this.name = name;
     this._fixedInitializationType =

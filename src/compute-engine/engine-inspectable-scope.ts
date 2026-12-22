@@ -11,6 +11,7 @@ import type {
 } from './global-types.js';
 
 import { isOperatorDef, isValueDef } from './boxed-expression/utils.js';
+import { ScopeBindings } from './scope-bindings.js';
 
 /**
  * Is `value` a `BoxedDefinition` (as opposed to a structural `Type` object)?
@@ -71,7 +72,7 @@ class _InspectableScope implements InspectableScope {
 
   constructor(parent: Scope | null) {
     this.parent = parent;
-    this.bindings = new Map();
+    this.bindings = new ScopeBindings();
   }
 
   declarations(): ReadonlyArray<ScopeDeclaration> {

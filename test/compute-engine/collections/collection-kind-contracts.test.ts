@@ -318,26 +318,24 @@ describe('deduplication cannot wedge the iterator', () => {
     expect(j.evaluate({ materialization: true }).nops).toBe(5000);
   });
 
-  test('a stalled dedup walk previews as a continuation, never as an error', () => {
+  test('a stalled dedup walk previews as written, never as an error', () => {
     // The iterator gives up on an unbroken run of duplicates by throwing
-    // `iteration-limit-exceeded`. `count`/`at` swallow it, but `materialize()`
-    // walks `each()` too — and reaches it now that these operators declare
-    // `isEmpty`/`isFinite` explicitly, so it no longer bails early. Letting it
-    // escape made `evaluate()` throw and `toString()` render an error string
-    // for expressions that previewed fine before. A walk that cannot get past
-    // a run of duplicates IS a continuation.
+    // `iteration-limit-exceeded`. The preview must catch it: `evaluate()` does
+    // not throw and `toString()` does not give an error string. The walk did
+    // not find another element (each of these sets has only the element 1), so
+    // the preview has no `...` and is the view as written (CE-3998).
     expect(
       ce
         .box(['Join', ['Set', 1], ['Repeat', 1]])
         .evaluate()
         .toString()
-    ).toBe('Set(1, ...)');
+    ).toBe('Join(Set(1), Repeat(1))');
     expect(
       ce
         .box(['Map', ['Function', 1, 'x'], 'Integers'])
         .evaluate()
         .toString()
-    ).toBe('Set(1, ...)');
+    ).toBe('Map((x) => 1, "Integers")');
     // The list-kind analogue never deduplicates and is untouched.
     expect(
       ce

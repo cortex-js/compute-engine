@@ -36,7 +36,7 @@ function ce(): ComputeEngine {
 
 describe('delivery: the at() materialize fallback (Defect A)', () => {
   // The indexed wrappers over a fully-ground eager source. Before the
-  // fallback each of these walked empty: Filter answered [], Any "False" —
+  // fallback each of these walked empty: Filter answered [], Any False —
   // definite wrong values, while `.evaluate()` of the wrapper alone was
   // correct (its operands evaluate first, so the bug hid until something
   // iterated the un-evaluated form).
@@ -65,7 +65,7 @@ describe('delivery: the at() materialize fallback (Defect A)', () => {
         .box(['Any', ['Reverse', ['Divisors', 12]], GT1])
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   it('reductions over an indexed wrapper', () => {
@@ -347,7 +347,7 @@ describe('the coupling: wrapped symbolic sources are inert, ground ones answer (
         .box(['Any', ['Take', ['Divisors', 12], 2], GT1])
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       e
         .box(['CountIf', ['Take', ['Characters', { str: 'aab' }], 2], IS_A])

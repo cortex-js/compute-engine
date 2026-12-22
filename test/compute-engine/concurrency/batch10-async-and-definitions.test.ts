@@ -54,7 +54,7 @@ const CASES: [string, unknown, string, string, string][] = [
   [
     'Which',
     ['F', ['Which', POSITIVE, 1, 'True', 2]],
-    'Which(0 < t, 6, "True", 7)',
+    'Which(0 < t, 6, True, 7)',
     '6',
     '7',
   ],
@@ -125,7 +125,7 @@ describe('evaluateAsync threads a conditional value out of an async-only operato
         .box(['AsyncOnly', ['Which', POSITIVE, 1, 'True', 2]])
         .evaluate()
         .toString()
-    ).toBe('Which(0 < t, AsyncOnly(1), "True", AsyncOnly(2))');
+    ).toBe('Which(0 < t, AsyncOnly(1), True, AsyncOnly(2))');
   });
 
   test('a boolean condition, unknown, true and false', async () => {
@@ -141,10 +141,7 @@ describe('evaluateAsync threads a conditional value out of an async-only operato
 
   test.each([
     ['\\operatorname{AsyncOnly}(1\\{0<t\\})', 'If(0 < t, 6)'],
-    [
-      '\\operatorname{AsyncOnly}([1,2]\\{0<t\\})',
-      'If(0 < t, [6,7])',
-    ],
+    ['\\operatorname{AsyncOnly}([1,2]\\{0<t\\})', 'If(0 < t, [6,7])'],
     ['\\operatorname{AsyncOnly}(1\\{0<t\\})+1', 'If(0 < t, 7)'],
   ])('%s, parse route', async (tex, expected) => {
     expect((await engine().parse(tex).evaluateAsync()).toString()).toBe(

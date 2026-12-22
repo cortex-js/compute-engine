@@ -105,9 +105,9 @@ const LIST_CASES: [string, unknown, string, string, string, string][] = [
     'StartsWith',
     ['StartsWith', 'L', ['List', 1]],
     '\\operatorname{StartsWith}(L, [1])',
-    'If(0 < t, "True")',
-    '"True"',
-    '"False"',
+    'If(0 < t, True)',
+    'True',
+    'False',
   ],
   [
     'ListFrom',
@@ -185,8 +185,8 @@ describe('evaluateAsync threads a conditional value', () => {
       ['List', 9, 2],
     ];
     for (const [json, t, expected] of [
-      [['ArgMax', W], undefined, 'Which(0 < t, 3, "True", 1)'],
-      [['DeleteAt', W, 1], undefined, 'Which(0 < t, [3,5], "True", [2])'],
+      [['ArgMax', W], undefined, 'Which(0 < t, 3, True, 1)'],
+      [['DeleteAt', W, 1], undefined, 'Which(0 < t, [3,5], True, [2])'],
       [['Scan', W, 'Add'], -1, '[9,11]'],
       [['ArgMax', W], 1, '3'],
     ] as const) {
@@ -217,12 +217,12 @@ describe('evaluateAsync threads a conditional value', () => {
     [
       'Which + 5',
       ['Add', ['Which', ['Less', 0, 't'], 1, 'True', 2], 5],
-      'Which(0 < t, 6, "True", 7)',
+      'Which(0 < t, 6, True, 7)',
     ],
     [
       'sin(Which)',
       ['Sin', ['Which', ['Less', 0, 't'], 1, 'True', 2]],
-      'Which(0 < t, sin(1), "True", sin(2))',
+      'Which(0 < t, sin(1), True, sin(2))',
     ],
     [
       '[1,2,3] + 2{0<t}',

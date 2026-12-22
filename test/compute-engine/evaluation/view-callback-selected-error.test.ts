@@ -48,7 +48,7 @@ describe('A VIEW WHOSE CALLBACK HOLDS AN ERROR UNDER A SELECTION', () => {
     [
       'All, an element after the failure decides',
       ['All', view(RANGE), ['Function', ['Less', 'u', 4], 'u']],
-      '"False"',
+      'False',
     ],
     [
       'Sin broadcasts',

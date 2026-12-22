@@ -1016,3 +1016,146 @@ describe('CE-3541: A FUNCTION HELD IN A VARIABLE READS A VARIABLE DECLARED AGAIN
     expect(second.value.json).toEqual(5);
   });
 });
+
+describe('CE-3992: A HELPER REDEFINED AFTER A CONSTANT DECLARED AGAIN', () => {
+  // A new definition of `h` makes the functions that call it again from
+  // their written bodies. Each name of such a body must still read the
+  // definition that it read when the function was made.
+  const FIRST = `const c = 1
+function h() { 2 }
+function g() { c + h() }
+g()`;
+  const REDEFINE = 'function h() { 3 }\ng()';
+
+  /** The values of `programs`, run in order on one engine. */
+  function session(programs: string[], ce = new ComputeEngine()): unknown[] {
+    return programs.map((program) => {
+      const { diagnostics, value } = executeEpsil(ce, program);
+      expect(diagnostics).toEqual([]);
+      return value.json;
+    });
+  }
+
+  test('the witness: g keeps the constant', () => {
+    const ce = new ComputeEngine();
+    expect(session([FIRST, 'const c = 10\ng()', REDEFINE], ce)).toEqual([
+      3, 3, 4,
+    ]);
+    // The constant itself, and a function made now, have the new value.
+    expect(session(['c', 'function k() { c + h() }\nk()'], ce)).toEqual([
+      10, 13,
+    ]);
+  });
+
+  test('the controls: without one of the three conditions', () => {
+    expect(session([FIRST, 'const c = 10\ng()', 'g()'])).toEqual([3, 3, 3]);
+    expect(session([FIRST, REDEFINE])).toEqual([3, 4]);
+    expect(
+      session([
+        FIRST.replace('h() {', 'h() -> integer {'),
+        'const c = 10\ng()',
+        REDEFINE.replace('h() {', 'h() -> integer {'),
+      ])
+    ).toEqual([3, 3, 4]);
+  });
+
+  test.each([
+    ['in one program', ['const c = 10\nfunction h() { 3 }\ng()'], [4]],
+    ['replaced by a variable', ['let c = 10\ng()', REDEFINE], [3, 4]],
+    [
+      'after several redefinitions',
+      [
+        'const c = 10\ng()',
+        REDEFINE,
+        'function h() { 4 }\ng()',
+        'const c = 20\nfunction h() { 5 }\ng()',
+      ],
+      [3, 4, 5, 6],
+    ],
+  ])('g keeps the constant: %s', (_, programs, expected) => {
+    expect(session([FIRST, ...programs]).slice(1)).toEqual(expected);
+  });
+
+  test.each([
+    ['a caller of a caller', 'function k() { h() }\nfunction g() { c + k() }'],
+    ['the helper is defined later', 'function g() { c + h() }'],
+    ['a local that copies it', 'function g() { let a = c\n a + h() }'],
+    ['a parameter default', 'function g(x = c) { x + h() }'],
+  ])('g keeps the constant: %s', (_, definition) => {
+    expect(
+      session([
+        `const c = 1\n${definition}\nfunction h() { 2 }\ng()`,
+        'const c = 10\ng()',
+        REDEFINE,
+      ])
+    ).toEqual([3, 3, 4]);
+  });
+
+  test('the result type is the one of the constant that g keeps', () => {
+    const ce = new ComputeEngine();
+    session([FIRST, 'const c = [10, 20]', REDEFINE], ce);
+    expect(ce.box('g').type.toString()).toBe('() -> integer');
+  });
+
+  test('a constant that the canonical body does not name is kept', () => {
+    // `c - c` is removed, but it is an error for a string.
+    expect(
+      session([
+        'const c = 1\nfunction h() { 2 }\nfunction g() { c - c + h() }\ng()',
+        'const c = "s"\ng()',
+        REDEFINE,
+      ])
+    ).toEqual([2, 2, 3]);
+  });
+
+  test('a variable replaced by a constant is still read as a variable', () => {
+    const ce = new ComputeEngine();
+    const first = FIRST.replace('const', 'let');
+    expect(
+      session(
+        [first, 'const c = [10, 20]\ng()', REDEFINE, 'let c = 100\ng()'],
+        ce
+      )
+    ).toEqual([3, ['List', 12, 22], ['List', 13, 23], 103]);
+    expect(ce.box('g').type.toString()).toBe('() -> number');
+  });
+
+  test.each([
+    ['with no definition', ''],
+    ['assigned by the host', 'host'],
+  ])('a name %s when g is made still follows its declarations', (_, host) => {
+    const ce = new ComputeEngine();
+    if (host) ce.assign('c', 5);
+    executeEpsil(ce, 'function h() { 2 }\nfunction g() { c + h() }');
+    expect(
+      session(
+        [
+          'const c = 10\ng()',
+          REDEFINE,
+          'const c = 20\ng()',
+          'function h() { 4 }\ng()',
+          'let c = 50\ng()',
+        ],
+        ce
+      )
+    ).toEqual([12, 13, 23, 24, 54]);
+  });
+
+  test('a program that is only checked changes nothing', () => {
+    const ce = new ComputeEngine();
+    session([FIRST, 'const c = 10'], ce);
+    expect(checkEpsil(ce, REDEFINE).diagnostics).toEqual([]);
+    expect(session(['g()', 'c', REDEFINE], ce)).toEqual([3, 10, 4]);
+  });
+
+  test('a constant of an inner scope does not replace a library constant', () => {
+    const ce = new ComputeEngine();
+    ce.assign('h', ce.box(['Function', 2]));
+    ce.pushScope();
+    ce.assign('g', ce.box(['Function', ['Add', 'Pi', ['h']]]));
+    ce.declare('Pi', { isConstant: true, value: 10 });
+    expect(ce.box(['g']).evaluate().toString()).toBe('2 + pi');
+    ce.assign('h', ce.box(['Function', 3]));
+    expect(ce.box(['g']).evaluate().toString()).toBe('3 + pi');
+  });
+});

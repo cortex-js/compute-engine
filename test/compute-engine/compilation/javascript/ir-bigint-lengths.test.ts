@@ -186,7 +186,7 @@ describe('BIGINT MODE: THE LENGTHS OF TWO LISTS', () => {
 
   test('Equal of two lists of two lengths is false', () => {
     const json = ['Equal', 'L', 'M'];
-    expect(interpreted(json, TWO_THREE)).toBe('"False"');
+    expect(interpreted(json, TWO_THREE)).toBe('False');
     expect(compiled(json, TWO_THREE)).toEqual(['false', 'false']);
     expect(compiled(json, { L: [], M: [] })).toEqual(['true', 'true']);
   });

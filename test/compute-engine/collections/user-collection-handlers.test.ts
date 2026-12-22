@@ -28,10 +28,7 @@ function argOf(expr: Expression): number {
 }
 
 /** Iterate `1, 2, …, n` as boxed integers. */
-function upTo(
-  ce: ComputeEngine,
-  n: number
-): Iterator<Expression, undefined> {
+function upTo(ce: ComputeEngine, n: number): Iterator<Expression, undefined> {
   let i = 0;
   return {
     next: () =>
@@ -127,20 +124,36 @@ describe('library operators consume a user-defined collection', () => {
   declareMyColl(ce);
 
   test('Length', () => {
-    expect(ce.box(['Length', ['MyColl', 4]]).evaluate().toString()).toBe('4');
+    expect(
+      ce
+        .box(['Length', ['MyColl', 4]])
+        .evaluate()
+        .toString()
+    ).toBe('4');
   });
 
   test('Contains', () => {
-    expect(ce.box(['Contains', ['MyColl', 4], 3]).evaluate().toString()).toBe(
-      '"True"'
-    );
-    expect(ce.box(['Contains', ['MyColl', 4], 9]).evaluate().toString()).toBe(
-      '"False"'
-    );
+    expect(
+      ce
+        .box(['Contains', ['MyColl', 4], 3])
+        .evaluate()
+        .toString()
+    ).toBe('True');
+    expect(
+      ce
+        .box(['Contains', ['MyColl', 4], 9])
+        .evaluate()
+        .toString()
+    ).toBe('False');
   });
 
   test('At', () => {
-    expect(ce.box(['At', ['MyColl', 4], 2]).evaluate().toString()).toBe('2');
+    expect(
+      ce
+        .box(['At', ['MyColl', 4], 2])
+        .evaluate()
+        .toString()
+    ).toBe('2');
   });
 
   test('Map', () => {
@@ -163,7 +176,12 @@ describe('library operators consume a user-defined collection', () => {
   });
 
   test('Sum', () => {
-    expect(ce.box(['Sum', ['MyColl', 4]]).evaluate().toString()).toBe('10');
+    expect(
+      ce
+        .box(['Sum', ['MyColl', 4]])
+        .evaluate()
+        .toString()
+    ).toBe('10');
   });
 });
 
@@ -213,14 +231,10 @@ describe('user-supplied collection handlers on a ValueDefinition', () => {
   });
 
   test('membership via Element and Contains', () => {
-    expect(ce.box(['Element', 2, 'MySet']).evaluate().toString()).toBe(
-      '"True"'
-    );
-    expect(ce.box(['Contains', 'MySet', 2]).evaluate().toString()).toBe(
-      '"True"'
-    );
+    expect(ce.box(['Element', 2, 'MySet']).evaluate().toString()).toBe('True');
+    expect(ce.box(['Contains', 'MySet', 2]).evaluate().toString()).toBe('True');
     expect(ce.box(['Contains', 'MySet', 9]).evaluate().toString()).toBe(
-      '"False"'
+      'False'
     );
   });
 });

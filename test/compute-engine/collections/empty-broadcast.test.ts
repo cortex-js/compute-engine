@@ -65,10 +65,8 @@ describe('The interpreter answers the empty list for a lone empty operand', () =
 
   test('a nested empty cell keeps its position and answers []', () => {
     // Only the empty POSITION is empty; the sibling still evaluates.
-    const r = ce
-      .box(['Not', ['List', ['List'], ['List', 'True']]])
-      .evaluate();
-    expect(r.toString()).toBe('[[],["False"]]');
+    const r = ce.box(['Not', ['List', ['List'], ['List', 'True']]]).evaluate();
+    expect(r.toString()).toBe('[[],[False]]');
   });
 });
 
@@ -100,9 +98,12 @@ describe('An operand that becomes empty only at evaluation answers [] too', () =
 
   test('a computed NON-empty list still broadcasts', () => {
     const engine = engineWith(['List', 1, 2]);
-    expect(engine.box(['Sin', ['f']]).evaluate().toString()).toBe(
-      '[sin(1),sin(2)]'
-    );
+    expect(
+      engine
+        .box(['Sin', ['f']])
+        .evaluate()
+        .toString()
+    ).toBe('[sin(1),sin(2)]');
   });
 
   test('a computed non-empty list still broadcasts asynchronously', async () => {

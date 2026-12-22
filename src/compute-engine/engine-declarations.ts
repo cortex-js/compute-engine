@@ -42,6 +42,7 @@ import {
 } from './scoped-registry.js';
 import {
   conformanceWideningViolations,
+  newWideningViolations,
   settleConformancesAfterFill,
 } from './engine-protocols.js';
 import {
@@ -3442,17 +3443,9 @@ export function assignFn(
       // trusted for all of its heads, and this scan does not check it
       // (`docs/EFFECTS-MODEL.md`, "Dependency order").
       const scan = { skipTrusted: true };
-      const falseBefore = new Map(
-        conformanceWideningViolations(ce, scan).map((v) => [
-          v.name,
-          v.exceeding,
-        ])
-      );
+      const falseBefore = conformanceWideningViolations(ce, scan);
       const result = assignNamedValue(ce, arg1, arg2, options);
-      const falsified = conformanceWideningViolations(ce, scan).find((v) => {
-        const before = falseBefore.get(v.name);
-        return before === undefined || !isEffectSubset(v.exceeding, before);
-      });
+      const [falsified] = newWideningViolations(ce, falseBefore, scan);
       if (falsified !== undefined)
         throw new EffectContractError(
           falsified.name,

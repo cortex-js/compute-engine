@@ -1079,7 +1079,7 @@ describe('Map fusion: nominal annotations are not erased', () => {
 
     expect(lowerMapSpine(m)).toBeUndefined();
     // Byte-identical to the enforcing (unfused) route: a per-element
-    // incompatible-type error, NOT a silent `["False","False"]`.
+    // incompatible-type error, NOT a silent `[False,False]`.
     expect(m.evaluate().toString()).toBe(
       unfused(ce, src, body, param).evaluate().toString()
     );
@@ -1121,7 +1121,7 @@ describe('Map fusion: nominal annotations are not erased', () => {
       'ps',
     ] as any);
     expect(lowerMapSpine(m)).toBeDefined();
-    expect(m.evaluate().toString()).toBe('["True","False"]');
+    expect(m.evaluate().toString()).toBe('[True,False]');
   });
 
   test('a STRUCTURAL ALIAS annotation is still admitted', () => {

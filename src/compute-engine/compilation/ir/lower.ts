@@ -274,6 +274,7 @@ import {
 import {
   hasTypedCompileInput,
   compileInputType,
+  isProgramBlock,
   isSymbolicCompileInput,
   withVarsValuesHidden,
 } from '../vars-inputs.js';
@@ -8120,6 +8121,12 @@ function lowerOnce(
         e,
         `the local \`${name}\` of a function value is not a reference of the compilation (the option references reads a local of a real, an integer, a boolean or a colour, or a tuple or a list of numbers or of points, in the text of one function value)`
       );
+    // A variable that the compiled program declares: its value is the one
+    // that the program gives it, not one that an earlier run left.
+    const def = resolvedValueDefinition(e);
+    const variable = def && programVariables.get(def);
+    if (variable !== undefined && cx.inFunction !== undefined)
+      return programVariable(e, name, e.type.type, def!, variable);
     // A variable of the activation that a root function value keeps is
     // not the name of the engine, also when a variable of the engine has
     // its name (`let k = 6` around `do { let k = 2; (x) => x + k }`).
@@ -8150,6 +8157,78 @@ function lowerOnce(
       false,
       fieldRecord(e, e.type.type)
     );
+  };
+
+  // The variables that the statements of the compiled `Program` declare, by
+  // their definitions (`noteProgramVariables()`): the frame of the block
+  // that binds each one, and whether its declaration is its only write.
+  const programVariables = new Map<
+    object,
+    { frame: Frame; writtenOnce: boolean }
+  >();
+  const noteProgramVariables = (e: Fn, frame: Frame): void => {
+    for (const s of e.ops)
+      if (isFunction(s, 'Declare'))
+        for (const n of patternNames(s.op1)) {
+          const def = held(n)?.definition;
+          if (def?._programVariable)
+            programVariables.set(def, {
+              frame,
+              writtenOnce: writtenOnce(n, e.ops, def),
+            });
+        }
+  };
+
+  /** The variable `name` of the compiled `Program`, of the definition `def`,
+   *  which a function that `e` calls reads: in the body of a function, an
+   *  input of that function; in the program, the value of its local. The
+   *  value does not change after the declaration, so two equal calls of the
+   *  function have one value (`facts()` does not count the variables that a
+   *  body reads): a variable that the program writes again declines. */
+  const programVariable = (
+    e: Expression,
+    name: string,
+    t: Type,
+    def: BoxedValueDefinition,
+    variable: { frame: Frame; writtenOnce: boolean }
+  ): V => {
+    if (!variable.writtenOnce)
+      decline(
+        e,
+        `a function that reads \`${name}\`, a variable that the program assigns after its declaration: give its value to the function as an argument`
+      );
+    if (cx.inFunction !== undefined) {
+      const own = frames[0].names.get(name);
+      if (own?.role === 'input') return own.v;
+      return fns.capture(
+        e,
+        name,
+        t,
+        readAs(t, def),
+        def,
+        own !== undefined,
+        fieldRecord(e, t)
+      );
+    }
+    // A binding with an `engine` type (a function value) or with `parts`, an
+    // endless list and a set are read by their own constructs only.
+    const binding = variable.frame.names.get(name);
+    if (binding === undefined)
+      decline(
+        e,
+        `a call of a function that reads \`${name}\` before the declaration of \`${name}\``
+      );
+    if (
+      binding.parts !== undefined ||
+      binding.integerSet === true ||
+      type(binding.v).engine !== undefined ||
+      lists.isEndlessLocal(binding)
+    )
+      decline(
+        e,
+        `a function that reads \`${name}\`, a variable of the program of type \`${engineTypeToString(t)}\``
+      );
+    return binding.v;
   };
 
   /** The input `name` of the type `t`, which a function that `e` calls
@@ -8202,6 +8281,9 @@ function lowerOnce(
         ? input(e, name, reference)
         : fns.capture(e, name, reference, reference, def);
     }
+    const variable = def && programVariables.get(def);
+    if (variable !== undefined)
+      return programVariable(e, name, t, def!, variable);
     // A variable of `assigns` that holds an array, read by the body of a
     // user function (`define()`): an input of the function of its cells.
     const assigned = assigns.find((x) => x.name === name);
@@ -10995,6 +11077,7 @@ function lowerOnce(
     // The value of the block, admitted whole where the block is.
     const wholeValue = passesWhole(e);
     return withFrame(false, (frame) => {
+      if (isProgramBlock(e)) noteProgramVariables(e, frame);
       let result: V | undefined;
       /** Bind `n`, declared by the statement `s` of index `i` with the
        *  value `v` (of the expression `x`, when there is one) and the type

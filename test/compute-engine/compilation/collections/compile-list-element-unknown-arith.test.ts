@@ -347,11 +347,9 @@ describe('CE-360: a number x keeps compiling to the interpreted value', () => {
         (name, json) => {
           // The input `a` has no type, so the compilation is refused.
           if (name.endsWith('a undeclared'))
-            return expectUntypedRefusal(
-              rowEngine(signature, xType),
-              json,
-              ['a']
-            );
+            return expectUntypedRefusal(rowEngine(signature, xType), json, [
+              'a',
+            ]);
           const runs: ReadonlyArray<Run> = [
             [3, 3],
             [0.5, 0.5],
@@ -387,12 +385,22 @@ describe('CE-368: the absence marker of an element follows its value', () => {
     const json = ['Add', ['At', ['g', 'x'], 5], 1];
     const scalar = rowEngine('(unknown) -> list<unknown>', 'real');
     scalar.assign('x', scalar.number(3));
-    expect(scalar.box(json as any).evaluate().toString()).toBe('NaN');
+    expect(
+      scalar
+        .box(json as any)
+        .evaluate()
+        .toString()
+    ).toBe('NaN');
     expect(compiledFunction(scalar, json, ['x'])({ x: 3 })).toBeNaN();
 
     const list = rowEngine('(unknown) -> list<unknown>', 'list<real>');
     list.assign('x', list.box(['List']));
-    expect(list.box(json as any).evaluate().toString()).toBe('"Missing"');
+    expect(
+      list
+        .box(json as any)
+        .evaluate()
+        .toString()
+    ).toBe('"Missing"');
   });
 
   test('a comparison with an absent operand is False in a connective', () => {
@@ -405,9 +413,9 @@ describe('CE-368: the absence marker of an element follows its value', () => {
     const expr = ce.box(json as any);
     ce.assign('x', ce.box(['List']));
     ce.assign('b', ce.False);
-    expect(expr.evaluate().toString()).toBe('"False"');
+    expect(expr.evaluate().toString()).toBe('False');
     ce.assign('b', ce.True);
-    expect(expr.evaluate().toString()).toBe('"False"');
+    expect(expr.evaluate().toString()).toBe('False');
   });
 });
 

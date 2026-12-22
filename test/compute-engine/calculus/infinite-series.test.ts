@@ -412,6 +412,7 @@ describe('Divergent series (GitHub #326)', () => {
     ['\\frac{n+1}{n^2-3}', 'a rational function of degree −1'],
     ['\\frac{\\ln n}{n}', 'a logarithmic factor'],
     ['2^n', 'a geometric series with ratio 2'],
+    ['n!', 'a factorial'],
     ['\\frac{1}{n}+\\frac{1}{n^2}', 'a sum with one divergent piece'],
     ['\\frac{0.001}{n}', 'a small constant factor'],
   ])('Σ %s (%s) evaluates to +∞ and numericizes to +∞', (body) => {
@@ -437,7 +438,6 @@ describe('Divergent series (GitHub #326)', () => {
     ['\\frac{1}{n}', 0, 'a division by zero at n = 0'],
     ['\\frac{1}{\\ln n}', 1, 'a division by zero at n = 1 (ln 1 = 0)'],
     ['\\frac{1}{n \\ln n}', 1, 'a division by zero at n = 1 (ln 1 = 0)'],
-    ['n!', 1, 'no symbolic limit for n·n!'],
   ])('Σ %s from %i stays symbolic (%s)', (body, lower) => {
     expect(sum(body, lower).evaluate().operator).toBe('Sum');
   });

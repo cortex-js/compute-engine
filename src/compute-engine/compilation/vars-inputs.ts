@@ -22,6 +22,23 @@ import { isSubtype } from '../../common/type/subtype.js';
 import { typeToString } from '../../common/type/serialize.js';
 
 /**
+ * The `Block`s that `compile()` makes of a `Program`, and the copies of them
+ * that the option `inputs` makes: their declarations are the variables of
+ * the program, which the functions of the program read. The local of the
+ * same name of any other `Block` is another variable.
+ */
+const programBlocks = new WeakSet<Expression>();
+
+export function markProgramBlock(block: Expression): Expression {
+  programBlocks.add(block);
+  return block;
+}
+
+export function isProgramBlock(block: Expression): boolean {
+  return programBlocks.has(block);
+}
+
+/**
  * The names of the `inputs` option of the compilation in progress, each
  * with the type the host gave it (`withTypedInputs()`), or `undefined`.
  */

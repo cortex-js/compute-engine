@@ -187,9 +187,12 @@ describe('Tensor Properties', () => {
 
   it('should give a ragged list of unknown applications its outer axis', () => {
     const ragged = ['List', ['List', ['a', 1]], ['List', ['a', 2], ['a', 3]]];
-    expect(ce.expr(['Shape', ragged as Expression]).evaluate().toString()).toBe(
-      '(2)'
-    );
+    expect(
+      ce
+        .expr(['Shape', ragged as Expression])
+        .evaluate()
+        .toString()
+    ).toBe('(2)');
   });
 
   // CE-1390: a ragged list has the axes that its items have in common, as
@@ -233,12 +236,7 @@ describe('Tensor Properties', () => {
     ],
     [
       'ragged above an infinite Range cell',
-      [
-        'List',
-        ['List', 1, 2],
-        ['List', 3],
-        ['Range', 1, 'PositiveInfinity'],
-      ],
+      ['List', ['List', 1, 2], ['List', 3], ['Range', 1, 'PositiveInfinity']],
       '(3)',
     ],
   ];
@@ -355,10 +353,16 @@ describe('Kernel/Dimension/Degree/Hom', () => {
       );
       // A matrix of floats, a `Range` row, and a scalar that is zero.
       expect(
-        dim(['Dimension', ['Kernel', ['List', ['List', 1.5, 3], ['List', 3, 6]]]])
+        dim([
+          'Dimension',
+          ['Kernel', ['List', ['List', 1.5, 3], ['List', 3, 6]]],
+        ])
       ).toBe('1');
       expect(
-        dim(['Dimension', ['Kernel', ['List', ['Range', 1, 2], ['List', 2, 4]]]])
+        dim([
+          'Dimension',
+          ['Kernel', ['List', ['Range', 1, 2], ['List', 2, 4]]],
+        ])
       ).toBe('1');
       expect(dim(['Dimension', ['Kernel', ['Add', 1, -1]]])).toBe('1');
       expect(dim(['Dimension', ['Kernel', 5]])).toBe('0');
@@ -389,7 +393,10 @@ describe('Kernel/Dimension/Degree/Hom', () => {
       engine.declare('m', 'matrix');
       engine.assign('m', engine.box(singular));
       expect(
-        engine.box(['Dimension', ['Kernel', 'm']]).evaluate().toString()
+        engine
+          .box(['Dimension', ['Kernel', 'm']])
+          .evaluate()
+          .toString()
       ).toBe('1');
     });
 
@@ -407,7 +414,10 @@ describe('Kernel/Dimension/Degree/Hom', () => {
       expect(
         dim([
           'Dimension',
-          ['Kernel', ['List', ['List', ['List', 1, 2]], ['List', ['List', 3, 4]]]],
+          [
+            'Kernel',
+            ['List', ['List', ['List', 1, 2]], ['List', ['List', 3, 4]]],
+          ],
         ])
       ).toBe('Error("expected-matrix", "[[[1,2]],[[3,4]]]")');
     });
@@ -1065,7 +1075,11 @@ describe('Transpose', () => {
 
   it('preserves Boolean cells when transposing a rectangular matrix', () => {
     const expr = ce.expr(['Transpose', ['List', ['List', 'True', 'False']]]);
-    expect(expr.evaluate().json).toEqual(['List', ['List', 'True'], ['List', 'False']]);
+    expect(expr.evaluate().json).toEqual([
+      'List',
+      ['List', 'True'],
+      ['List', 'False'],
+    ]);
   });
 
   it.each(['Transpose', 'ConjugateTranspose'])(
@@ -1073,7 +1087,11 @@ describe('Transpose', () => {
     (operator) => {
       const engine = new ComputeEngine();
       engine.declare('axis', 'integer');
-      const matrix = engine.expr(['List', ['List', 1, 2, 3], ['List', 4, 5, 6]]);
+      const matrix = engine.expr([
+        'List',
+        ['List', 1, 2, 3],
+        ['List', 4, 5, 6],
+      ]);
       const expr = engine.expr([operator, matrix, 'axis', 2]);
       expect(expr.evaluate().json).toEqual(expr.json);
 
@@ -1085,7 +1103,10 @@ describe('Transpose', () => {
         ['List', 3, 6],
       ]);
 
-      for (const [a, b] of [[0, 2], [3, 3]]) {
+      for (const [a, b] of [
+        [0, 2],
+        [3, 3],
+      ]) {
         const invalid = engine.expr([operator, matrix, a, b]);
         expect(invalid.evaluate().json).toEqual(invalid.json);
       }
@@ -1164,8 +1185,13 @@ describe('ConjugateTranspose', () => {
   });
 
   it('conjugates machine-complex cells of a tensor without permuting equal axes', () => {
-    const tensor = ce.expr(['List', ['List', ['List', ['Complex', 1, 2.5], 3]]]);
-    expect(ce.expr(['ConjugateTranspose', tensor, 3, 3]).evaluate().json).toEqual([
+    const tensor = ce.expr([
+      'List',
+      ['List', ['List', ['Complex', 1, 2.5], 3]],
+    ]);
+    expect(
+      ce.expr(['ConjugateTranspose', tensor, 3, 3]).evaluate().json
+    ).toEqual([
       'List',
       ['List', ['List', ['Complex', 1, -2.5], { num: '3.0' }]],
     ]);
@@ -1375,9 +1401,9 @@ describe('Reshape', () => {
     expect(ce.expr(['Reshape', six, ['Tuple', 2, 3]]).type.toString()).toBe(
       'matrix<integer^(2x3)>'
     );
-    expect(
-      ce.expr(['Reshape', six, ['Tuple', 3, 1, 2]]).type.toString()
-    ).toBe('tensor<integer^(3x1x2)>');
+    expect(ce.expr(['Reshape', six, ['Tuple', 3, 1, 2]]).type.toString()).toBe(
+      'tensor<integer^(3x1x2)>'
+    );
     expect(ce.expr(['Reshape', six, ['Tuple', 6]]).type.toString()).toBe(
       'vector<integer^6>'
     );
@@ -1410,17 +1436,25 @@ describe('Reshape', () => {
       expect(expr.evaluate().type.matches(expr.type)).toBe(true);
     }
     expect(
-      ce2.box(['Reshape', six, ['Tuple', 'n', 2]]).evaluate().toString()
+      ce2
+        .box(['Reshape', six, ['Tuple', 'n', 2]])
+        .evaluate()
+        .toString()
     ).toBe('[[1,2],[3,4]]');
-    expect(ce2.box(['Reshape', six, ['Tuple']]).evaluate().toString()).toBe(
-      '1'
-    );
+    expect(
+      ce2
+        .box(['Reshape', six, ['Tuple']])
+        .evaluate()
+        .toString()
+    ).toBe('1');
 
     // An extent with no value keeps the call unevaluated (it built an empty
     // list), and the static type `tensor` holds the value that a later
     // assignment gives.
     const pending = ce2.box(['Reshape', six, ['Tuple', 'm', 2]]);
-    expect(pending.evaluate().toString()).toBe('Reshape([1,2,3,4,5,6], (m, 2))');
+    expect(pending.evaluate().toString()).toBe(
+      'Reshape([1,2,3,4,5,6], (m, 2))'
+    );
     ce2.assign('m', 3);
     const reshaped = pending.evaluate();
     expect(reshaped.toString()).toBe('[[1,2],[3,4],[5,6]]');
@@ -1447,9 +1481,9 @@ describe('Inverse', () => {
     // The signature is `(matrix) -> matrix`, so a number operand is an
     // `incompatible-type` error on every route: the evaluate handler has no
     // scalar branch.
-    expect(
-      ce.parse('\\operatorname{Inverse}(5)').evaluate().toString()
-    ).toBe('Error(ErrorCode("incompatible-type", "matrix", "5"), 5)');
+    expect(ce.parse('\\operatorname{Inverse}(5)').evaluate().toString()).toBe(
+      'Error(ErrorCode("incompatible-type", "matrix", "5"), 5)'
+    );
   });
 
   it('should calculate the inverse of a numeric vector', () => {
@@ -1617,13 +1651,9 @@ describe('LinearSolve', () => {
     const b: Expression = ['List', 1, 1];
     const B: Expression = ['List', ['List', 1, 0], ['List', 0, 1]];
     const error = 'Error("singular-matrix", "[[1,2],[2,4]]")';
-    expect(ce.expr(['LinearSolve', A, b]).evaluate().toString()).toEqual(
-      error
-    );
+    expect(ce.expr(['LinearSolve', A, b]).evaluate().toString()).toEqual(error);
     expect(ce.expr(['LinearSolve', A, b]).N().toString()).toEqual(error);
-    expect(ce.expr(['LinearSolve', A, B]).evaluate().toString()).toEqual(
-      error
-    );
+    expect(ce.expr(['LinearSolve', A, B]).evaluate().toString()).toEqual(error);
   });
 
   it('Inverse and a negative power of a singular matrix are an error', () => {
@@ -1650,9 +1680,7 @@ describe('LinearSolve', () => {
       ce.expr(['MatrixPower', D, ['Rational', -1, 2]]).evaluate(),
       ce.expr(['MatrixPower', D, ['Rational', -1, 2]]).N(),
     ])
-      expect(e.toString()).toEqual(
-        'Error("singular-matrix", "[[4,0],[0,0]]")'
-      );
+      expect(e.toString()).toEqual('Error("singular-matrix", "[[4,0],[0,0]]")');
     // Under `N()` the error names the exact matrix that was tested, not the
     // rounded operand, which is regular as written.
     const T: Expression = [
@@ -1892,7 +1920,7 @@ describe('Fill', () => {
     const strings = ce.expr(['Fill', { str: 'a' }, 2]);
     expect(strings.evaluate().toString()).toBe('["a","a"]');
     expect(ce.expr(['Fill', 'True', 2]).evaluate().toString()).toBe(
-      '["True","True"]'
+      '[True,True]'
     );
   });
 
@@ -3392,14 +3420,10 @@ describe('Matrix Decompositions (LA-7)', () => {
         expect(e.N().toString()).toContain('expected-symmetric-matrix');
       }
       // A float matrix that is symmetric within rounding is accepted.
-      const F: Expression = [
-        'List',
-        ['List', 4, 0.1 + 0.2],
-        ['List', 0.3, 5],
-      ];
-      expect(
-        ce.box(['CholeskyDecomposition', F]).N().toString()
-      ).not.toContain('Error');
+      const F: Expression = ['List', ['List', 4, 0.1 + 0.2], ['List', 0.3, 5]];
+      expect(ce.box(['CholeskyDecomposition', F]).N().toString()).not.toContain(
+        'Error'
+      );
     });
 
     it('an exact entry that is not rational stays unevaluated under evaluate()', () => {
@@ -4180,6 +4204,91 @@ describe('Matrix predicates', () => {
   it('IsDiagonal', () => {
     expect(ce.expr(['IsDiagonal', diag]).evaluate().symbol).toBe('True');
     expect(ce.expr(['IsDiagonal', sym]).evaluate().symbol).toBe('False');
+  });
+});
+
+// The operators whose matrix parameter is typed `value` list a lazy matrix (a
+// comprehension, `reverse(…)`) as `determinant` and `rowReduce` do.
+describe('A lazy matrix at a parameter typed `value` (CE-3930)', () => {
+  const run = (source: string): string => {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics.map((d) => d.message)).toEqual([]);
+    return value.toString();
+  };
+  const P = '[[i * j for j in 1..3] for i in 1..3]';
+  const R = 'reverse([[1, 2], [2, 4]])';
+
+  it('gives the rank of a matrix written as a comprehension', () => {
+    const lines: string[] = [];
+    const engine = new ComputeEngine();
+    engine.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    executeEpsil(
+      engine,
+      `let P = [[i * j for j in 1..3] for i in 1..3]
+print(matrixRank(P))
+print(determinant(P), " ", trace(P), " ", transpose(P))
+print(matrixRank(listFrom(P)))`
+    );
+    expect(lines).toEqual(['1', '0   14   [[1,2,3],[2,4,6],[3,6,9]]', '1']);
+  });
+
+  it('gives the rank and the kernel of a reversed matrix', () => {
+    expect(
+      run(
+        '[matrixRank(reverse([[1, 2], [3, 4]])), rowReduce(reverse([[1, 2], [3, 4]])), kernel(reverse([[1, 2], [2, 4]]))]'
+      )
+    ).toBe('[2,[[1,0],[0,1]],[[-2,1]]]');
+  });
+
+  test.each([
+    [`kernel(${P})`, '[[-2,1,0],[-3,0,1]]'],
+    [`matrixRank(${R}, {modulus: 5})`, '1'],
+    [`kernel(${R}, {modulus: 5})`, '[[3,1]]'],
+    [`N(matrixRank(${P}, {modulus: 5}))`, '1'],
+    // A lazy vector is a matrix of one row, as a list of numbers is.
+    ['matrixRank(1..5)', '1'],
+    ['kernel(1..3)', '[[-2,1,0],[-3,0,1]]'],
+    // The rows of the view are ranges.
+    ['kernel(reverse([1..3, 4..6]))', '[[1,-2,1]]'],
+    [`dimension(${P})`, '9'],
+    [`dimension(kernel(${P}))`, '2'],
+    [`dimension(hom(${P}, [1, 2]))`, '18'],
+    ['dimension(hom([1..3, 4..6], [1, 2]))', '12'],
+    [`isSquareMatrix(${P})`, 'True'],
+    [`isSquareMatrix(take(${P}, 2))`, 'False'],
+    [`isSymmetric(${P})`, 'True'],
+    [`isSymmetric(${R})`, 'False'],
+    ['isDiagonal([[(i - j) * 0 for j in 1..2] for i in 1..2])', 'True'],
+    [`isDiagonal(${P})`, 'False'],
+    [`reshape(${P}, (1, 9))`, '[[1,2,3,2,4,6,3,6,9]]'],
+  ])('%s', (source, value) => {
+    expect(run(source)).toBe(value);
+  });
+
+  test.each([
+    // A ragged matrix has no rank, as the list `[[1], [1, 1]]` has none.
+    ['matrixRank([[1 for j in 1..i] for i in 1..3])', 'MatrixRank'],
+    ['matrixRank(1..∞)', 'MatrixRank'],
+    // More than 100,000 rows and lazy cells in all: the matrix is not listed.
+    [
+      'isSquareMatrix([[i * j for j in 1..1000] for i in 1..1000])',
+      'IsSquareMatrix',
+    ],
+    ['dimension([[i, 1] for i in 1..200000])', 'Dimension'],
+    ['isSquareMatrix([[i, 1] for i in 1..200000])', 'IsSquareMatrix'],
+  ])('%s stays unevaluated', (source, operator) => {
+    expect(executeEpsil(new ComputeEngine(), source).value.operator).toBe(
+      operator
+    );
+  });
+
+  it('counts the elements of a vector that is too large to list', () => {
+    expect(run('dimension(1..200000)')).toBe('200000');
   });
 });
 

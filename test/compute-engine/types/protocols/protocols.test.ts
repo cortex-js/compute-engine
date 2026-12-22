@@ -3,6 +3,7 @@ import { parseEpsil } from '../../../../src/epsil/parse-epsil';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 import { staticDiagnostics } from '../../../../src/epsil/static-diagnostics';
 import { protocolEdges } from '../../../../src/compute-engine/conformance-store';
+import { settleConformancesAfterFill } from '../../../../src/compute-engine/engine-protocols';
 
 const ce = new ComputeEngine();
 
@@ -932,7 +933,9 @@ describe('implementation validation (P17)', () => {
         compare: fnLiteral('string', ['self', 'Self'], ['other', 'Self']),
       }).json
     ).toBe('Nothing');
-    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(
+      false
+    );
   });
 
   test('`Self` and the target’s own name are SYNONYMS', () => {
@@ -1186,7 +1189,9 @@ describe('implementation validation (P17)', () => {
     expect(r.toString()).toContain('protocol-signature-mismatch');
     // The previous implementation — and `pending` — are untouched (P5).
     expect(protocolEdges(ce._protocolRegistry.Comparable)[0].impl).toBe(stored);
-    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(
+      false
+    );
 
     // …and a VALID re-declaration does replace it.
     expect(
@@ -1269,25 +1274,27 @@ describe('implementation validation (P17)', () => {
     expect(edge.pending).toBe(false);
 
     // The result type changes: the re-declaration is refused.
-    const r = ce.box([
-      'Program',
-      [
-        'DeclareProtocol',
-        'Comparable',
+    const r = ce
+      .box([
+        'Program',
         [
-          'Dictionary',
+          'DeclareProtocol',
+          'Comparable',
           [
-            'KeyValuePair',
-            'compare',
+            'Dictionary',
             [
-              'Pair',
-              { str: 'function' },
-              { str: '(self: Self, other: Self) -> integer' },
+              'KeyValuePair',
+              'compare',
+              [
+                'Pair',
+                { str: 'function' },
+                { str: '(self: Self, other: Self) -> integer' },
+              ],
             ],
           ],
         ],
-      ],
-    ]).evaluate();
+      ])
+      .evaluate();
     expect(r.toString()).toContain('protocol-redefinition');
     expect(protocolEdges(ce._protocolRegistry.Comparable)[0]).toBe(edge);
     expect(edge.pending).toBe(false);
@@ -1594,12 +1601,16 @@ describe('ce.declareProtocolImplementation (host route)', () => {
       ['DeclareConformance', { str: 'string' }, ['List', 'Comparable']],
     ]) //
       .evaluate();
-    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(true);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(
+      true
+    );
     ce.declareProtocolImplementation('string', 'Comparable', {
       functions: { compare: () => '=' },
     });
     expect(protocolEdges(ce._protocolRegistry.Comparable)).toHaveLength(1);
-    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(false);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(
+      false
+    );
   });
 
   test('THROWS on a duplicate MANGLED key', () => {
@@ -1630,26 +1641,28 @@ describe('ce.declareProtocolImplementation (host route)', () => {
     expect(edge.pending).toBe(false);
 
     // A new requirement the implementation does not cover.
-    const r = ce.box([
-      'Program',
-      [
-        'DeclareProtocol',
-        'Comparable',
+    const r = ce
+      .box([
+        'Program',
         [
-          'Dictionary',
+          'DeclareProtocol',
+          'Comparable',
           [
-            'KeyValuePair',
-            'compare',
-            ['Pair', { str: 'function' }, { str: COMPARE_SIG }],
-          ],
-          [
-            'KeyValuePair',
-            'hash',
-            ['Pair', { str: 'readonly' }, { str: 'string' }],
+            'Dictionary',
+            [
+              'KeyValuePair',
+              'compare',
+              ['Pair', { str: 'function' }, { str: COMPARE_SIG }],
+            ],
+            [
+              'KeyValuePair',
+              'hash',
+              ['Pair', { str: 'readonly' }, { str: 'string' }],
+            ],
           ],
         ],
-      ],
-    ]).evaluate();
+      ])
+      .evaluate();
     expect(r.toString()).toContain('protocol-redefinition');
     expect(protocolEdges(ce._protocolRegistry.Comparable)[0]).toBe(edge);
     expect(edge.pending).toBe(false);
@@ -1788,7 +1801,9 @@ describe('lattice inheritance: an INHERITED implementation is not pending', () =
       ['DeclareConformance', { str: 'integer' }, ['List', 'Comparable']],
     ]) //
       .evaluate();
-    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(true);
+    expect(protocolEdges(ce._protocolRegistry.Comparable)[0].pending).toBe(
+      true
+    );
     ce.declareProtocolImplementation('number', 'Comparable', {
       functions: { compare: () => '=' },
     });
@@ -1973,9 +1988,7 @@ describe('P8: a protocol name in TYPE position', () => {
       caught = e;
     }
     expect(caught?.code).toBe('protocol-in-type-position');
-    expect(caught?.rawMessage).toBe(
-      `protocol-in-type-position: ${GUIDANCE}`
-    );
+    expect(caught?.rawMessage).toBe(`protocol-in-type-position: ${GUIDANCE}`);
   });
 
   test('a host declaration naming one in a signature is refused', () => {
@@ -1999,9 +2012,7 @@ describe('P8: a protocol name in TYPE position', () => {
       ['Typed', ['Block', 'True'], { str: '(x: Comparable) -> boolean' }],
       'x',
     ] as any);
-    expect(f.toString()).toContain(
-      'ErrorCode("protocol-in-type-position"'
-    );
+    expect(f.toString()).toContain('ErrorCode("protocol-in-type-position"');
     // The code is the head of the thrown message; it is not repeated in the
     // detail.
     expect(f.toString()).toContain(GUIDANCE);
@@ -2165,6 +2176,109 @@ describe('conformance-widens-declared-contract', () => {
     expect(ce.lookupDefinition('speak')!['operator'].effects).toEqual([
       'random',
     ]);
+  });
+
+  // CE-3896: a contract that is false before the registration is not the
+  // fault of the conformance.
+  describe('a contract that is already false', () => {
+    const SHOW =
+      'protocol Show { function show(self: Self) -> string }\n' +
+      'type real is Show { function show(self) -> string { "r" } }\n';
+    const runProgram = (source: string) => {
+      const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+      return {
+        value: value.toString(),
+        diagnostics: diagnostics.map((d) => String(d.message[1])),
+      };
+    };
+
+    test('a program that defines `Add` for its own type (`+` is the library function)', () => {
+      expect(
+        runProgram(`let passed = 0
+function check() scope { passed = passed + 1 }
+protocol Show { function show(self: Self) -> string }
+type real is Show { function show(self) -> string { "r" } }
+type Log = object{n: integer}
+function Add(x: number, y: number) -> number { std::Add(x, y) }
+function Add(x: Log, y: number) -> number { x.n = 1; 0 }
+check()
+(passed, show(2))`)
+      ).toEqual({ value: '(1, "r")', diagnostics: [] });
+    });
+
+    test.each(['Add', 'plus'])(
+      'an overload of `%s` that writes state is an error of its caller only',
+      (name) => {
+        expect(
+          runProgram(`let passed = 0
+function check() scope { passed = ${name}(passed, 1) }
+${SHOW}type Log = object{n: integer}
+function ${name}(x: number, y: number) -> number { std::Add(x, y) }
+function ${name}(x: Log, y: number) -> number { x.n = 1; 0 }
+check()
+(passed, show(2))`)
+        ).toEqual({
+          value: '(1, "r")',
+          diagnostics: ['expected `scope effects`, got `scope state effects`'],
+        });
+      }
+    );
+
+    /** `f` states `pure`, and is false since `later` was defined. */
+    const FALSE_CONTRACT = (body: string) =>
+      `function f(x) pure -> unknown { ${body} }`;
+
+    test('only the effects that the conformance adds are refused and named', () => {
+      const ce = withSpeaker();
+      executeEpsil(ce, FALSE_CONTRACT('later(x); speak("x")'));
+      executeEpsil(
+        ce,
+        'type Log = object{n: integer}\nfunction later(x: Log) state { x.n = 1 }'
+      );
+      expect(
+        executeEpsil(
+          ce,
+          'type boolean is Speaker {\n  function speak(self: Self) -> string { "b" }\n}'
+        ).value.json
+      ).toBe('Nothing');
+
+      const message = executeEpsil(ce, DRAWING).value.toString();
+      expect(message).toContain('conformance-widens-declared-contract');
+      expect(message).toContain('exceeding: `random`');
+    });
+
+    test('a contract that is false by unknown effects refuses no conformance', () => {
+      const ce = withSpeaker();
+      executeEpsil(ce, FALSE_CONTRACT('later(x); speak("x")'));
+      executeEpsil(ce, 'function later(g: (number) any -> number) { g(1) }');
+      expect(executeEpsil(ce, DRAWING).value.json).toBe('Nothing');
+    });
+
+    // A type declaration settles again a conformance that an earlier one made
+    // pending. The tests make the edge pending themselves.
+    const settleAgain = (ce: ComputeEngine, targetKey: string): boolean => {
+      const edge = protocolEdges(ce._protocolRegistry.Speaker).find(
+        (e) => e.targetKey === targetKey
+      )!;
+      edge.pending = true;
+      ce._noteConformanceRegistryChange();
+      executeEpsil(ce, 'function f() pure -> unknown { speak("x") }');
+      settleConformancesAfterFill(ce);
+      return !edge.pending;
+    };
+
+    test('a settled conformance is fulfilled when it adds no effect', () => {
+      const ce = withSpeaker();
+      executeEpsil(ce, 'function g(x) pure -> unknown { later(x) }');
+      executeEpsil(ce, 'function later(x) random { random() }');
+      expect(settleAgain(ce, 'string')).toBe(true);
+    });
+
+    test('a settled conformance that falsifies a contract stays pending', () => {
+      const ce = withSpeaker();
+      executeEpsil(ce, DRAWING);
+      expect(settleAgain(ce, 'number')).toBe(false);
+    });
   });
 });
 

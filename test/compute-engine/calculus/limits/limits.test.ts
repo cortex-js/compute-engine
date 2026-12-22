@@ -1,5 +1,8 @@
 import { engine } from '../../../utils.js';
 import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { isFunction } from '../../../../src/compute-engine/boxed-expression/type-guards.js';
+import type { Expression } from '../../../../src/compute-engine/global-types.js';
+import { executeEpsil } from '../../../../src/epsil.js';
 import { limit } from '../../../../src/compute-engine/numerics/numeric.js';
 import { limit as numericsLimit } from '../../../../src/numerics.js';
 
@@ -831,5 +834,507 @@ describe('CE-3577 a numeric limit that is small next to the rounding of the samp
     // given either.
     expect(limit((x) => 2 ** 1000 * x, 0)).toBeNaN();
     expect(limit((x) => 1e300 / x, Infinity)).toBeNaN();
+  });
+});
+
+describe('CE-3905 a numeric limit of a function that varies on a large scale', () => {
+  // The witness, through the `numerics` entry point.
+  test('the first samples are far from the limit', () => {
+    expect(numericsLimit((x) => x / (1e15 + x), Infinity)).toBeCloseTo(1, 9);
+    expect(numericsLimit((x) => x / (1e10 + x), Infinity)).toBeCloseTo(1, 9);
+    expect(numericsLimit((x) => x / (1e6 + x), Infinity)).toBeCloseTo(1, 9);
+    expect(numericsLimit((x) => 1 + 1e15 / (1e10 + x), Infinity)).toBeCloseTo(
+      1,
+      9
+    );
+  });
+
+  test('each scale up to 10¹⁵ gives the limit', () => {
+    for (let k = 2; k <= 15; k++) {
+      const s = 10 ** k;
+      expect(limit((x) => x / (s + x), Infinity)).toBeCloseTo(1, 9);
+      expect(limit((x) => s / (s + x), Infinity)).toBeCloseTo(0, 9);
+      expect(limit((x) => (x - 2) / (s + x), Infinity)).toBeCloseTo(1, 9);
+      expect(limit((x) => x ** 2 / (s ** 2 + x ** 2), Infinity)).toBeCloseTo(
+        1,
+        9
+      );
+      expect(limit((x) => x / (s - x), -Infinity, -1)).toBeCloseTo(-1, 9);
+      expect(limit((x) => x / (1 / s + x), 0)).toBeCloseTo(0, 9);
+    }
+  });
+
+  test('a very fast convergence on a large scale keeps its limit', () => {
+    for (const s of [1e5, 1e6, 3e6, 1e7])
+      expect(limit((x) => Math.exp(-((x / s) ** 2)), Infinity)).toBeCloseTo(
+        0,
+        9
+      );
+  });
+
+  test('a larger scale gives NaN, not the value of the first samples', () => {
+    expect(limit((x) => x / (1e20 + x), Infinity)).toBeNaN();
+    expect(limit((x) => x ** 3 / (1e60 + x ** 3), Infinity)).toBeNaN();
+  });
+
+  test('a small function with no limit gives NaN', () => {
+    expect(limit((x) => 1e-9 * x, Infinity)).toBeNaN();
+    expect(limit((x) => 1e-9 * Math.log(x), Infinity)).toBeNaN();
+    expect(limit((x) => 1e10 + x, Infinity)).toBeNaN();
+  });
+
+  test('a small limit keeps its value', () => {
+    expect(limit((x) => 1e-17 * (10 + 2 / x), Infinity) / 1e-16).toBeCloseTo(
+      1,
+      9
+    );
+    expect(limit((x) => 1e-9 * (1 + 1 / x) ** x, Infinity) / 1e-9).toBeCloseTo(
+      Math.E,
+      9
+    );
+  });
+
+  // The samples of a constant differ by the noise of its cancellation.
+  test('a constant with a noisy cancellation keeps its limit', () => {
+    for (const s of [1, 8, 64, 512]) {
+      const f = (x: number) =>
+        (1 - Math.cos((2 * x) / s)) / Math.sin(x / s) ** 2;
+      expect(limit(f, 0)).toBeCloseTo(2, 7);
+    }
+    expect(
+      limit((x) => (1 - Math.cos(x) ** 2) / Math.sin(x) ** 2, 0)
+    ).toBeCloseTo(1, 9);
+    for (const s of [100, 512])
+      expect(limit((x) => (1 - Math.cos(x / s)) / (x / s) ** 2, 0)).toBeCloseTo(
+        0.5,
+        6
+      );
+    expect(limit((x) => 0.1 + 3 * x - 3 * x, Infinity)).toBeCloseTo(0.1, 9);
+    expect(
+      limit((x) => (x + 1) ** 2 - x ** 2 - 2 * x - 1, Infinity)
+    ).toBeCloseTo(0, 9);
+    expect(
+      limit((x) => Math.cos(2 * x) - 1 + 2 * Math.sin(x) ** 2, 3)
+    ).toBeCloseTo(0, 9);
+    // A slow variation of the same size is not noise.
+    expect(limit((x) => 1 + 1e-10 * x, Infinity)).toBeNaN();
+  });
+
+  // Near 2^48 the function still varies, but it has no jump.
+  test('a smooth variation near 2^48 is not an oscillation', () => {
+    for (const s of [1e13, 3e13, 1e14, 3e14])
+      expect(limit((x) => 1 + x / (s + x), Infinity)).toBeCloseTo(2, 9);
+    const jump = (x: number) => (Math.floor(x / 2 ** 20) % 2 === 0 ? 1 : -1);
+    for (const size of [1e-5, 1e-10])
+      expect(limit((x) => x / (1e14 + x) + size * jump(x), Infinity)).toBeNaN();
+  });
+
+  // The convergence is too slow for an estimate, and the samples very close to
+  // the target are all equal to a wrong number.
+  test('samples that rounding makes equal are not read as a limit', () => {
+    expect(limit((x) => ((Math.exp(x) - 1) / x) * (1 + x ** 0.1), 0)).toBeNaN();
+    expect(limit((x) => (1 + x) ** ((2 + Math.sin(1 / x)) / x), 0)).toBeNaN();
+    expect(limit((x) => (1 + x + x ** 1.1) ** (1 / x), 0)).toBeNaN();
+    expect(
+      limit(
+        (x) => ((Math.cos(x) - 1) / x ** 2) * (1 + 3 / (2 - Math.log(x))),
+        0
+      )
+    ).toBeNaN();
+    expect(limit((x) => x + 5 + 20 / Math.log(x + 2) - x, Infinity)).toBeNaN();
+    expect(limit((x) => x + 5 + (x + 1) ** -0.05 - x, Infinity)).toBeNaN();
+    // A large value far from the target does not hide the jump.
+    expect(
+      limit((x) => x + 5 + 1e7 / (x + 1) + 20 / Math.log(x + 2) - x, Infinity)
+    ).toBeNaN();
+    // The slow term keeps its value where `1 + x` rounds to 1.
+    for (const p of [0.08, 0.1, 0.15, 0.2, 0.3]) {
+      expect(limit((x) => (1 + x) ** (1 / x) + x ** p, 0)).toBeNaN();
+      expect(limit((x) => (Math.exp(x) - 1) / x + x ** p, 0)).toBeNaN();
+      expect(limit((x) => (1 - Math.cos(x)) / x ** 2 + x ** p, 0)).toBeNaN();
+      // `1 + x³` rounds to 1 from about 2^18.
+      expect(limit((x) => (1 + x ** 3) ** (1 / x ** 3) + x ** p, 0)).toBeNaN();
+    }
+    for (const p of [0.08, 0.1, 0.12])
+      expect(
+        limit((x) => (1 + 1 / x) ** x * (1 + x ** -p), Infinity)
+      ).toBeNaN();
+  });
+});
+
+describe('CE-3880 numeric limits whose terms overflow or cancel', () => {
+  const run = (source: string): Expression =>
+    executeEpsil(new ComputeEngine(), source).value;
+  const values = (source: string): number[] => {
+    const list = run(source);
+    return isFunction(list, 'List') ? list.ops.map((x) => x.re) : [];
+  };
+  const expectClose = (actual: number[], expected: number[]): void => {
+    expect(actual).toHaveLength(expected.length);
+    expected.forEach((x, i) => expect(actual[i]).toBeCloseTo(x, 8));
+  };
+
+  test('the witness of the issue', () => {
+    expectClose(
+      values(
+        '[nLimit((2^n / n^3)^(1/n), oo), nLimit(n*(e - (1 + 1/n)^n), oo), nLimit((1 + 1/n)^(n^2) * exp(-n), oo), nLimit((n!)^(1/n)/n, oo)]'
+      ),
+      [2, Math.E / 2, Math.exp(-1 / 2), 1 / Math.E]
+    );
+    expect(
+      run('N(limit(n! / (sqrt(2*pi*n) * (n/e)^n), n, oo))').re
+    ).toBeCloseTo(1, 10);
+  });
+
+  test('the ratio test on a user function', () => {
+    expectClose(
+      values(
+        'let a = n => n^3 / 2^n\nlet b = n => n! / n^n\n[nLimit(a(n+1)/a(n), oo), nLimit(b(n+1)/b(n), oo)]'
+      ),
+      [1 / 2, 1 / Math.E]
+    );
+  });
+
+  test('a limit at 0, at -oo, and of a binomial coefficient', () => {
+    expectClose(
+      values(
+        '[nLimit((1+x)^(1/x^2) * exp(-1/x), 0), nLimit((1+x)^(1/x^2) * exp(-1/x), 0, 0), nLimit((1 - 1/n)^(n^2) * exp(n), -oo), nLimit(binomial(2n, n) * sqrt(n) / 4^n, oo)]'
+      ),
+      [
+        Math.exp(-1 / 2),
+        Math.exp(-1 / 2),
+        Math.exp(-1 / 2),
+        1 / Math.sqrt(Math.PI),
+      ]
+    );
+  });
+
+  test('a function with no limit, or a slow convergence, stays NaN', () => {
+    const factor = '(1 + 1/n)^(n^2) * exp(-n)';
+    for (const f of [
+      '2^n / n^3',
+      `${factor} * sin(n)`,
+      `${factor} * (1 + cos(pi*n)/1000 + 1/sqrt(n))`,
+      `${factor} * (1 + cos(ln(n)))`,
+      `${factor} * n^0.1`,
+      `${factor} * (1 + 1/ln(n + 1))`,
+      // The samples are near 1/e up to n = 10^11; the limit is 2/e.
+      '(n!)^(1/n)/n * (1 + n/(10^14 + n))',
+      // The exponentials leave the range of a big decimal near n = 10^8,
+      // before the slow term is small: the samples from there are 1.
+      '1 + (1 + 1/n)^(n^3) * exp(-n^2 + n/2) * (1 + n^(-0.3))',
+    ])
+      expect(run(`nLimit(${f}, oo)`).re).toBeNaN();
+  });
+
+  test('an exponentially small term is not lost', () => {
+    // At n = 150, `1 + e^(-n)` needs 66 digits.
+    expectClose(
+      values(
+        '[nLimit(2 + exp(2n) * (1 - tanh(n)), oo), nLimit((1 - tanh(n + 1000)) / exp(-2 * (n + 1000)), oo), nLimit((1 + 1/n^n)^(n^n), oo), nLimit(erfc(n) * exp(n^2) * n, oo)]'
+      ),
+      [4, 2, Math.E, 1 / Math.sqrt(Math.PI)]
+    );
+  });
+
+  test('a power with a very large exponent is not computed', () => {
+    // It would take about 10 s for one sample.
+    for (const f of ['(1 + 1/n)^(n^n)', '(1 + 1/n)^(n!)'])
+      expect(run(`nLimit(${f}, oo)`).re).toBeNaN();
+  });
+
+  test('the samples at a raised precision leave the engine unchanged', () => {
+    const ce = new ComputeEngine();
+    const pi = ce.expr('Pi').N().toString();
+    executeEpsil(ce, 'nLimit((n!)^(1/n)/n, oo)');
+    expect(ce.precision).toBe(new ComputeEngine().precision);
+    expect(ce.expr('Pi').N().toString()).toBe(pi);
+  });
+});
+
+describe('CE-4010 the numeric limit of a function that keeps jumping', () => {
+  type Json = Parameters<ComputeEngine['box']>[0];
+  const engine = new ComputeEngine();
+  const nlimit = (body: Json, point: Json = 'PositiveInfinity', dir?: Json) =>
+    engine.box([
+      'NLimit',
+      ['Function', body, 'x'],
+      point,
+      ...(dir === undefined ? [] : [dir]),
+    ] as Json);
+  const floor: Json = ['Floor', 'x'];
+  const inverse: Json = ['Divide', 1, 'x'];
+  /** 1 + jump/1000 + 1/x */
+  const small = (jump: Json): Json => [
+    'Add',
+    1,
+    ['Multiply', 0.001, jump],
+    inverse,
+  ];
+  /** 1 + 10⁻⁵·jump + 10⁹·x^(-1/4) */
+  const slow = (jump: Json): Json => [
+    'Add',
+    1,
+    ['Multiply', 0.00001, jump],
+    ['Multiply', 1e9, ['Power', 'x', -0.25]],
+  ];
+
+  test('the witnesses of the issue', () => {
+    const first = engine.box([
+      'NLimit',
+      [
+        'Function',
+        [
+          'Add',
+          1,
+          ['Multiply', 0.001, ['Power', -1, ['Ceil', 'x']]],
+          ['Divide', 1, 'x'],
+        ],
+        'x',
+      ],
+      'PositiveInfinity',
+    ]);
+    const second = engine.box([
+      'NLimit',
+      [
+        'Function',
+        [
+          'Add',
+          1,
+          ['Multiply', 0.00001, ['Power', -1, ['Floor', 'x']]],
+          ['Multiply', 1000000000, ['Power', 'x', -0.25]],
+        ],
+        'x',
+      ],
+      'PositiveInfinity',
+    ]);
+    for (const e of [first, second]) {
+      expect(e.evaluate().isNaN).toBe(true);
+      expect(e.N().isNaN).toBe(true);
+    }
+  });
+
+  test('N() of a Limit gives NaN too', () => {
+    const body = small(['Power', -1, ['Ceil', 'x']]);
+    expect(
+      engine.box(['Limit', ['Function', body, 'x'], 'PositiveInfinity']).N()
+        .isNaN
+    ).toBe(true);
+  });
+
+  test.each<[string, Json]>([
+    ['Mod', slow(['Mod', 'x', 2])],
+    ['Fract', slow(['Fract', 'x'])],
+    ['Round', slow(['Power', -1, ['Round', 'x']])],
+    ['Remainder', slow(['Remainder', 'x', 2])],
+    [
+      'a comparison',
+      slow(['Which', ['Equal', ['Mod', floor, 2], 0], 1, 'True', -1]),
+    ],
+    ['GCD', small(['GCD', ['Ceil', 'x'], 2])],
+    ['IsEven', small(['If', ['IsEven', ['Ceil', 'x']], 1, -1])],
+    ['the sign of a sine', small(['Sign', ['Sin', ['Multiply', 2, 'x']]])],
+    [
+      'the test of a sine',
+      small(['If', ['Greater', ['Sin', ['Multiply', 2, 'x']], 0], 1, -1]),
+    ],
+    ['two floors', small(['Subtract', floor, ['Floor', ['Add', 'x', 0.5]]])],
+    ['cos(πn)', small(['Cos', ['Multiply', 'Pi', ['Ceil', 'x']]])],
+    [
+      'an alternating sum',
+      small(['Sum', ['Power', -1, 'k'], ['Limits', 'k', 1, ['Ceil', 'x']]]),
+    ],
+    [
+      'a complex function',
+      small(['Multiply', 'ImaginaryUnit', ['Power', -1, ['Ceil', 'x']]]),
+    ],
+    [
+      'a condition in a complex function',
+      ['Add', 'ImaginaryUnit', small(['If', ['IsEven', ['Ceil', 'x']], 1, -1])],
+    ],
+    [
+      'a small function',
+      ['Multiply', 1e-6, small(['Power', -1, ['Ceil', 'x']])],
+    ],
+    [
+      'the distance to the nearest integer',
+      slow(['Abs', ['Subtract', 'x', ['Round', 'x']]]),
+    ],
+    ['a triangle wave', slow(['Abs', ['Subtract', ['Mod', 'x', 2], 1]])],
+  ])('%s: no limit', (_name, body) => {
+    expect(nlimit(body).evaluate().isNaN).toBe(true);
+  });
+
+  test('a jump smaller than the tolerance of the samples gives NaN', () => {
+    const body: Json = [
+      'Add',
+      1,
+      ['Multiply', 4e-7, ['Power', -1, floor]],
+      ['Multiply', 1e9, ['Power', 'x', -0.25]],
+    ];
+    expect(nlimit(body).evaluate().isNaN).toBe(true);
+  });
+
+  test('a jumping term with complex values does not change the limit', () => {
+    // sgn(s + i) − s/√2 is i/√2 for s = ±1.
+    const s: Json = ['Power', -1, ['Ceil', 'x']];
+    const value = nlimit([
+      'Subtract',
+      ['Sign', ['Add', s, 'ImaginaryUnit']],
+      ['Divide', s, ['Sqrt', 2]],
+    ]).evaluate();
+    expect(value.re).toBeCloseTo(0, 8);
+    expect(value.im).toBeCloseTo(Math.SQRT1_2, 8);
+  });
+
+  test('a single jump at a large finite point keeps its one-sided limits', () => {
+    expect(nlimit(floor, 1000, -1).evaluate().re).toBe(999);
+    expect(nlimit(['Ceil', 'x'], 100, 1).evaluate().re).toBe(101);
+    expect(nlimit(['Mod', 'x', 360], 360, -1).evaluate().re).toBeCloseTo(360);
+    const sign: Json = ['Sign', ['Subtract', 'x', 100]];
+    expect(nlimit(sign, 100, 1).evaluate().re).toBe(1);
+    expect(nlimit(sign, 100, -1).evaluate().re).toBe(-1);
+  });
+
+  test('a user function, and a limit at 0', () => {
+    const ce = new ComputeEngine();
+    ce.assign('p', ce.box(['Function', ['Power', -1, ['Ceil', 'x']], 'x']));
+    expect(
+      ce
+        .box([
+          'NLimit',
+          ['Function', small(['p', 'x']), 'x'],
+          'PositiveInfinity',
+        ])
+        .evaluate().isNaN
+    ).toBe(true);
+    const near: Json = [
+      'Add',
+      1,
+      ['Multiply', 0.001, ['Power', -1, ['Ceil', inverse]]],
+      'x',
+    ];
+    expect(nlimit(near, 0).evaluate().isNaN).toBe(true);
+    expect(nlimit(near, 0, 0).evaluate().isNaN).toBe(true);
+  });
+
+  test.each<[string, Json, number]>([
+    ['(-1)^⌊x⌋/x', ['Divide', ['Power', -1, floor], 'x'], 0],
+    [
+      '1 + (2 + (-1)^⌊x⌋)·x^(-0.1)',
+      [
+        'Add',
+        1,
+        ['Multiply', ['Add', 2, ['Power', -1, floor]], ['Power', 'x', -0.1]],
+      ],
+      1,
+    ],
+    ['mod(x, 3)/x', ['Divide', ['Mod', 'x', 3], 'x'], 0],
+    [
+      '(1 + 1/⌊x⌋)^⌊x⌋',
+      ['Power', ['Add', 1, ['Divide', 1, floor]], floor],
+      Math.E,
+    ],
+    ['⌊πx⌋/x', ['Divide', ['Floor', ['Multiply', 'Pi', 'x']], 'x'], Math.PI],
+    ['gcd(⌊x⌋, 2)/x', ['Divide', ['GCD', floor, 2], 'x'], 0],
+    [
+      'binomial(⌊x⌋, 2)/x²',
+      ['Divide', ['Binomial', floor, 2], ['Square', 'x']],
+      0.5,
+    ],
+    [
+      'a harmonic sum',
+      [
+        'Subtract',
+        ['Sum', ['Divide', 1, 'k'], ['Limits', 'k', 1, floor]],
+        ['Ln', 'x'],
+      ],
+      0.5772156649,
+    ],
+    ['sgn(sin x)/x', ['Divide', ['Sign', ['Sin', 'x']], 'x'], 0],
+    [
+      '1 + sgn(sin x + x/10¹²)/1000',
+      [
+        'Add',
+        1,
+        [
+          'Multiply',
+          0.001,
+          ['Sign', ['Add', ['Sin', 'x'], ['Divide', 'x', 1e12]]],
+        ],
+      ],
+      1.001,
+    ],
+    // Rounding makes the limits of the smooth functions differ by 1e-8.
+    [
+      '√(⌊x⌋ + 1) − √⌊x⌋',
+      ['Subtract', ['Sqrt', ['Add', floor, 1]], ['Sqrt', floor]],
+      0,
+    ],
+    ['⌊x⌋·e^(-x)', ['Multiply', floor, ['Exp', ['Negate', 'x']]], 0],
+    [
+      '⌊√x⌋/(√x + 1)',
+      ['Divide', ['Floor', ['Sqrt', 'x']], ['Add', ['Sqrt', 'x'], 1]],
+      1,
+    ],
+    [
+      '10⁻⁹·(-1)^⌊x⌋/x',
+      ['Multiply', 1e-9, ['Divide', ['Power', -1, floor], 'x']],
+      0,
+    ],
+    [
+      '1 + mod((2 + (-1)^⌊x⌋)·x^(-0.2), 1)',
+      [
+        'Add',
+        1,
+        [
+          'Mod',
+          ['Multiply', ['Add', 2, ['Power', -1, floor]], ['Power', 'x', -0.2]],
+          1,
+        ],
+      ],
+      1,
+    ],
+    [
+      'an alternating sum',
+      [
+        'Sum',
+        ['Divide', ['Power', -1, 'k'], ['Square', 'k']],
+        ['Limits', 'k', 1, floor],
+      ],
+      -(Math.PI ** 2) / 12,
+    ],
+    // The jumping terms have related values.
+    ['⌊x + 1⌋ − ⌊x⌋', ['Subtract', ['Floor', ['Add', 'x', 1]], floor], 1],
+    [
+      '⌊x⌋ + fract(x) − x',
+      ['Subtract', ['Add', floor, ['Fract', 'x']], 'x'],
+      0,
+    ],
+    ['(-1)^(2⌊x⌋)', ['Power', -1, ['Multiply', 2, floor]], 1],
+    ['cos(2π⌊x⌋)', ['Cos', ['Multiply', 2, 'Pi', floor]], 1],
+    [
+      'complementary conditions',
+      [
+        'Which',
+        ['Greater', ['Sin', 'x'], 0],
+        inverse,
+        ['LessEqual', ['Sin', 'x'], 0],
+        ['Divide', 2, 'x'],
+      ],
+      0,
+    ],
+    [
+      '⌊1/2 + sin(x)/4⌋',
+      ['Floor', ['Add', 0.5, ['Multiply', 0.25, ['Sin', 'x']]]],
+      0,
+    ],
+    // These terms stop jumping before ∞.
+    ['⌊1 + 1/x⌋', ['Floor', ['Add', 1, inverse]], 1],
+    ['⌊arctan x⌋', ['Floor', ['Arctan', 'x']], 1],
+    ['sgn x', ['Sign', 'x'], 1],
+    ['if x > 3', ['If', ['Greater', 'x', 3], 1, 0], 1],
+  ])('%s keeps its limit', (_name, body, expected) => {
+    expect(nlimit(body).evaluate().re).toBeCloseTo(expected, 8);
   });
 });

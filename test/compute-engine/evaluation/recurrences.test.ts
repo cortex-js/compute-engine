@@ -340,13 +340,13 @@ describe('RSOLVE OF A RECURRENCE WITH A SUBTRACTION', () => {
         same +
           'same(rSolve([a(n+2) == 3*a(n+1) - 2*a(n), a(0) == 0, a(1) == 1], a, n), [a(n) == 2^n - 1])'
       )
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       epsil(
         same +
           'same(rSolve([a(n+2) == 3*a(n+1) - 2*a(n), a(0) == 0, a(1) == 1], a, n), [a(n) == 2^n + 1])'
       )
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('a recurrence with a constant term stays unevaluated', () => {

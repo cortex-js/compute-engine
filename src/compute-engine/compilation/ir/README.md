@@ -5018,7 +5018,8 @@ before its body is lowered has that result, and another the type of its body.
 The depth is bounded by the JavaScript stack: with
 `s(x, n) := Which(n = 1, Sin(x), True, Sin(s(x, n − 1)))`, `s(x, 2.5)` throws a
 `RangeError`, where the interpreter throws a `CancellationError` at its
-`recursionLimit` (256 frames, fewer than 100 levels of `s`); a depth between the
+`recursionLimit` (256 calls), or before it when the JavaScript stack is nearly
+full (about 140 levels of `s` in a new Node process); a depth between the
 two (`s(x, 200)`) is a value in compiled code. An input of the compilation that
 the body reads (a free name with no value, or a name of `symbolic` or `inputs`)
 is a parameter after the function's own, in the order of its first read in the
@@ -5569,6 +5570,14 @@ that binding (CE-1443). The statement declines when a call of `f` in the program
 binds another literal (a second clause, a function of several clauses), and in a
 nested block, where the function is a local whose value the statement writes. A
 program whose last statement is a definition is `Nothing` and declines.
+
+A variable that a `Declare` of the root `Program` makes and that the body of `f`
+reads is an input of the function of `f` (`capture()`), as a free name is. At a
+call in the program, `programVariable()` of `lower.ts` gives the value of its
+local (CE-3754), found by the definition that the body reads, in the frame that
+`noteProgramVariables()` recorded. `facts()` does not count the names that a
+body reads, so equal calls share one value and no loop carries the variable for
+them: a variable with a second write (`writtenOnce()`) declines.
 
 ## Match, x is T and N
 

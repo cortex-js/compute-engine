@@ -178,7 +178,7 @@ export function m() { D(q^2, q) == 2q }`,
 let q = 3
 [d(5) - p(5), h(), k(), m(), d(5)]`
     );
-    expect(value).toBe('[0,0,0,"True",10q]');
+    expect(value).toBe('[0,0,0,True,10q]');
   });
 
   test('the derivatives of two modules have two symbols', () => {
@@ -210,6 +210,100 @@ let hidden = 0
     expect(problems).toEqual([]);
     expect(value).toBe('[1,2,0]');
   });
+
+  test('a name of `import all` hides the library function (CE-3914)', () => {
+    const files = {
+      '/w1/lib.epsil':
+        'export function haversine(a: real, b: real) -> real { a + b }\n',
+    };
+    const main = `from "./w1/lib.epsil" import all
+haversine(1, 2)
+`;
+    expect(runProgram(files, main)).toEqual({
+      problems: [],
+      value: '3',
+      diagnostics: [],
+    });
+    const { resolveImport } = createEpsilModuleChecker(
+      ce,
+      memoryHost(files).host
+    ).check(main, { url: '/main.epsil' });
+    expect(checkEpsil(ce, main, { resolveImport }).diagnostics).toEqual([]);
+  });
+
+  // The library `Solve`, `Sum` and `Limit` bind a variable of the call, and
+  // `solve(x)` after a pipe has a lint: an imported function has neither.
+  test.each([
+    ['let x = 3\nsolve(x + 1, x)', '[4,3]'],
+    ['let k = 3\nsum(k^2, k)', '27'],
+    ['let h = 3\nlimit(h + 1, 1)', '5'],
+    ['let x = 2\nx + 1 |> solve(x)', '[2,3]'],
+    ['let x = 2\nisSame(x, 3)', '7'],
+    ['quantity(2, 3)', '6'],
+    ['map(haversine, [1, 2], [3, 4])', '[4,6]'],
+    ['do { let mean = mean([1]); mean }', '42'],
+    ['function f(y) { haversine(y, 1) }\nf(4)', '5'],
+    ['[haversine(1, 2), Haversine(0)]', '[3,0]'],
+    ['[Sin(1), sin(0)]', '[99,0]'],
+  ])('`import all` reads %j as a named import does', (program, expected) => {
+    const files = {
+      '/m.epsil': `export function haversine(a: real, b: real) -> real { a + b }
+export function solve(a, b) { [a, b] }
+export function sum(a, b) { a * b }
+export function limit(a, b) { a + b }
+export function isSame(a, b) { 7 }
+export function quantity(a, b) { a * b }
+export function mean(xs) { 42 }
+export function Sin(x) { 99 }`,
+    };
+    const names = 'haversine, solve, sum, limit, isSame, quantity, mean, Sin';
+    for (const items of ['all', names]) {
+      ce = new ComputeEngine();
+      expect(
+        runProgram(files, `from "./m.epsil" import ${items}\n${program}`)
+      ).toEqual({ problems: [], value: expected, diagnostics: [] });
+    }
+  });
+
+  test.each([
+    ['k = 9', ['k = 9']],
+    ['k += 1\nk', ['k += 1']],
+    ['max = 3', ['max = 3']],
+    ['function f() scope { k = 2 }\nf()', ['k = 2']],
+    ['function area(x) { x }\narea(1)', ['area'], 'import-conflict'],
+    ['do { let k = 1; k = 2; k }', []],
+    ['function f(k) { k = 2; k }\nf(1)', []],
+    ['k + max(1, 2)', []],
+  ])(
+    'the check of a write %j after `import all`',
+    (program, expected, code = 'read-only-import') => {
+      const { host } = memoryHost({
+        '/m.epsil': `export const k = 3
+export function max(a, b) { a + b }
+export function area(x) { 2 * x }`,
+      });
+      for (const items of ['all', 'k, max, area']) {
+        ce = new ComputeEngine();
+        const source = `from "./m.epsil" import ${items}\n${program}`;
+        const { resolveImport } = createEpsilModuleChecker(ce, host).check(
+          source,
+          { url: '/main.epsil' }
+        );
+        const { diagnostics } = checkEpsil(ce, source, { resolveImport });
+        expect(
+          diagnostics
+            .filter((d) => d.severity === 'error')
+            .map((d) => [d.code, source.slice(d.range[0], d.range[1])])
+        ).toEqual(expected.map((text) => [code, text]));
+        for (const { notes } of diagnostics.filter(
+          (d) => d.severity === 'error'
+        ))
+          expect(items).toContain(
+            source.slice(...notes![0].range!.slice(0, 2))
+          );
+      }
+    }
+  );
 
   test('`import all` and a declaration of an exported name conflict', () => {
     const { value } = runProgram(
@@ -931,7 +1025,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     );
     expect(problems).toEqual([]);
     expect(diagnostics).toEqual([]);
-    expect(value).toBe('[5,1,pi,4pi,pi,"True"]');
+    expect(value).toBe('[5,1,pi,4pi,pi,True]');
   });
 
   test('an imported member dispatches with no import of its protocol', () => {
@@ -1066,7 +1160,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     );
     expect(problems).toEqual([]);
     expect(diagnostics).toEqual([]);
-    expect(value).toBe('[3,5,"True","True"]');
+    expect(value).toBe('[3,5,True,True]');
   });
 
   test('the type of a value of a private type, and of a type imported under an alias (CE-2698)', () => {
@@ -1082,7 +1176,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     expect(problems).toEqual([]);
     expect(diagnostics).toEqual([]);
     expect(value).toBe(
-      '["True",TypeFrom("Square"),TypeFrom("P"),"True","True","False","True","False","True","True","Square and P"]'
+      '[True,TypeFrom("Square"),TypeFrom("P"),True,True,False,True,False,True,True,"Square and P"]'
     );
   });
 
@@ -1137,7 +1231,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     expect(problems).toEqual([]);
     expect(diagnostics).toEqual([]);
     expect(value).toBe(
-      '[TypeFrom("Point"),TypeFrom("tuple<Point_2, Point_3, Point>"),"False","False","True","False","True","False","True","True","False","True","True","False","True","False",["False","True"]]'
+      '[TypeFrom("Point"),TypeFrom("tuple<Point_2, Point_3, Point>"),False,False,True,False,True,False,True,True,False,True,True,False,True,False,[False,True]]'
     );
   });
 
@@ -1159,7 +1253,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
       ].join('\n')
     );
     expect(problems).toEqual([]);
-    expect(value).toBe('["False","False","False","True","True"]');
+    expect(value).toBe('[False,False,False,True,True]');
   });
 
   test('a set keeps two type values of one text that name other types (CE-2916)', () => {
@@ -1182,7 +1276,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     );
     expect(problems).toEqual([]);
     expect(value).toBe(
-      '["False",2,2,2,"False","True","True","False","True","False","True","EmptySet",["True"],["False"],["True"]]'
+      '[False,2,2,2,False,True,True,False,True,False,True,"EmptySet",[True],[False],[True]]'
     );
     // A tree that holds the same pair of type values at two places
     expect(
@@ -1196,7 +1290,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
           '[Set([Set(pa, pb), pa]) == Set([Set(pb, pa), pb]), Count(Set([Set(pa, pb), pa], [Set(pb, pa), pb]))]',
         ].join('\n')
       ).value
-    ).toBe('["False",2]');
+    ).toBe('[False,2]');
   });
 
   test('two sets of type values in another order are compared element by element (CE-2916)', () => {
@@ -1242,7 +1336,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
       ].join('\n')
     );
     expect(problems).toEqual([]);
-    expect(value).toBe('["True","True",1,1,"True",1]');
+    expect(value).toBe('[True,True,1,1,True,1]');
   });
 
   test('a list operator reads two type values of one text that name other types as two values (CE-2920)', () => {
@@ -1269,7 +1363,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
       )
     ).toMatchObject({
       problems: [],
-      value: '[[TypeFrom("Point"),TypeFrom("Point")],"False",0,1,"False"]',
+      value: '[[TypeFrom("Point"),TypeFrom("Point")],False,0,1,False]',
     });
     // Dedup, Tally, ChunkBy, a lazy union, a lazy view, and the facets of
     // Permutations and Repeat
@@ -1278,14 +1372,14 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
         '[Dedup([pa, pb]), Tally([pa, pb]), ChunkBy([1, 2], (i) => If(i == 1, pa, pb)), Count(Join(Set(pa), Set(pb))), pa in Reverse([pb]), Count(Permutations([pa, pb]), [pa, pa]), IndexOf(Permutations([pa, pb]), [pb, pa]), Contains(Repeat(pb, 3), pa)]'
       ).value
     ).toBe(
-      '[[TypeFrom("Point"),TypeFrom("Point")],([TypeFrom("Point"),TypeFrom("Point")], [1,1]),[[1],[2]],2,"False",0,2,"False"]'
+      '[[TypeFrom("Point"),TypeFrom("Point")],([TypeFrom("Point"),TypeFrom("Point")], [1,1]),[[1],[2]],2,False,0,2,False]'
     );
     // Two values of one type are still one value
     expect(
       run(
         '[Unique([pa, type(a())]), pa in [pa], IndexOf([pb, pa], pa), Count([pa, pb, pa], pa)]'
       ).value
-    ).toBe('[[TypeFrom("Point")],"True",2,2]');
+    ).toBe('[[TypeFrom("Point")],True,2,2]');
   });
 
   test('a list operator reads a type value with bindings and one that the scope reads as the same type as one value (CE-2920)', () => {
@@ -1303,7 +1397,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
       ].join('\n')
     );
     expect(problems).toEqual([]);
-    expect(value).toBe('[[TypeFrom("Point")],"True",1,2,[TypeFrom("Point")]]');
+    expect(value).toBe('[[TypeFrom("Point")],True,1,2,[TypeFrom("Point")]]');
   });
 
   test('a copy of a type value keeps the records of its names (CE-2698)', () => {
@@ -1385,7 +1479,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
       ].join('\n')
     );
     expect(problems).toEqual([]);
-    expect(value).toBe('[0,3,"True"]');
+    expect(value).toBe('[0,3,True]');
   });
 
   test('SR4: a conformance of an imported type to an imported protocol is refused', () => {
@@ -1434,7 +1528,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     );
     expect(problems).toEqual([]);
     expect(diagnostics).toEqual([]);
-    expect(value).toBe('[1,7,"False","True","True"]');
+    expect(value).toBe('[1,7,False,True,True]');
   });
 
   test('a message about two types of one name names the module of each', () => {
@@ -1611,7 +1705,7 @@ describe('TYPES AND PROTOCOLS ACROSS MODULES', () => {
     );
     expect(problems).toEqual([]);
     expect(diagnostics).toEqual([]);
-    expect(value).toBe('[2,0,"True"]');
+    expect(value).toBe('[2,0,True]');
   });
 
   test('the reach of an imported member serves that member only', () => {
@@ -2674,7 +2768,7 @@ describe('NAMESPACE IMPORTS', () => {
       run(
         '[g::square(1) is g::Shape, g::Point(1, 2) is g::Shape, g::Point(1, 2) is g::Point]'
       ).value
-    ).toBe('["True","False","True"]');
+    ).toBe('[True,False,True]');
   });
 
   test('a value of a type of a module that the program does not name', () => {
@@ -2684,7 +2778,7 @@ describe('NAMESPACE IMPORTS', () => {
       'from "./shapes.epsil" import square, Shape\nconst s = square(2)\ns is Shape'
     );
     expect(problems).toEqual([]);
-    expect(value).toBe('"True"');
+    expect(value).toBe('True');
   });
 
   test('a type pattern of a `match` reads a type of the module', () => {

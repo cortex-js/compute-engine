@@ -281,7 +281,7 @@ describe('broadcast atomicity', () => {
         .box(['Equal', ['List', str('a'), str('b')], str('a')])
         .evaluate()
         .toString()
-    ).toBe('["True","False"]');
+    ).toBe('[True,False]');
   });
 });
 
@@ -962,9 +962,9 @@ describe('chunking and combinatorics over a string yield INNER STRINGS', () => {
     expect(groups.type.toString()).toBe('list<string>');
     expect(groups.evaluate().toString()).toBe('["aa","bb"]');
     // A list source keeps its element type through the generic arm.
-    expect(
-      ce.box(['Partition', ['List', 1, 2, 3, 4], 2]).type.toString()
-    ).toBe('list<list<integer>>');
+    expect(ce.box(['Partition', ['List', 1, 2, 3, 4], 2]).type.toString()).toBe(
+      'list<list<integer>>'
+    );
     // The family emoji is one character: it fills a chunk on its own.
     expect(
       ce

@@ -29,12 +29,12 @@ describe('Primes', () => {
   it('decides membership of literals', () => {
     const member = (x: number | string) =>
       ce.box(['Element', x, 'Primes']).evaluate().toString();
-    expect(member(7)).toBe('"True"');
-    expect(member(2)).toBe('"True"');
-    expect(member(8)).toBe('"False"');
-    expect(member(1)).toBe('"False"');
-    expect(member(-3)).toBe('"False"');
-    expect(member(2.5)).toBe('"False"');
+    expect(member(7)).toBe('True');
+    expect(member(2)).toBe('True');
+    expect(member(8)).toBe('False');
+    expect(member(1)).toBe('False');
+    expect(member(-3)).toBe('False');
+    expect(member(2.5)).toBe('False');
   });
 
   it('tests an exact integer above 2^53 exactly', () => {
@@ -45,8 +45,8 @@ describe('Primes', () => {
         .box(['Element', { num: digits }, 'Primes'])
         .evaluate()
         .toString();
-    expect(member('2305843009213693951')).toBe('"True"');
-    expect(member('2305843009213693953')).toBe('"False"');
+    expect(member('2305843009213693951')).toBe('True');
+    expect(member('2305843009213693953')).toBe('False');
   });
 
   it('leaves membership of an unknown integer undecided', () => {
@@ -58,18 +58,18 @@ describe('Primes', () => {
   it('is a proper subset of the integer and wider number sets', () => {
     const subset = (other: string) =>
       ce.box(['Subset', 'Primes', other]).evaluate().toString();
-    expect(subset('PositiveIntegers')).toBe('"True"');
-    expect(subset('Integers')).toBe('"True"');
-    expect(subset('RealNumbers')).toBe('"True"');
+    expect(subset('PositiveIntegers')).toBe('True');
+    expect(subset('Integers')).toBe('True');
+    expect(subset('RealNumbers')).toBe('True');
     expect(
       ce.box(['SubsetEqual', 'Primes', 'Primes']).evaluate().toString()
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       ce
         .box(['Subset', 'Primes', ['Set', 2, 3, 5]])
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   it('binds an integer index in a sum over the primes and stays symbolic', () => {

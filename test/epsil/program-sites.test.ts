@@ -540,6 +540,32 @@ describe('EPSIL PROGRAM SITES — statements', () => {
     ).toEqual(['c', 't', 'x', 'h', 'x']);
   });
 
+  test('a name of `import all` is a binding of the program (CE-3914)', () => {
+    const ce = cellEngine();
+    ce.importResolver = ({ all }) =>
+      all === true ? { names: ['haversine', 'area', 'unused'] } : undefined;
+    const source = 'from "m" import all\nhaversine(area) + sin(k)';
+    const result = epsilProgramSites(ce, source);
+    expect(shape(source, result)).toEqual([
+      'haversine@20 read program haversine',
+      'area@30 read program area',
+      'sin@38 read library Sin',
+      'k@42 read external k',
+    ]);
+    expect(result.bindings.map((b) => b.form)).toEqual([
+      'import',
+      'import',
+      undefined,
+      undefined,
+    ]);
+    // With no resolver, the names of the source are not known.
+    ce.importResolver = undefined;
+    expect(shape(source, epsilProgramSites(ce, source)).slice(0, 2)).toEqual([
+      'haversine@20 read library Haversine',
+      'area@30 read unresolved area',
+    ]);
+  });
+
   test('both operands of `v / v` are sites', () => {
     const source = 'let v = 3.0\nv / v';
     const result = sitesOf(source);

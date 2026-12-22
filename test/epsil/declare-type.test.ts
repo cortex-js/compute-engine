@@ -1392,7 +1392,7 @@ describe('EPSIL TYPE CONSTRUCTORS', () => {
     expect(r.diagnostics.map((d) => [d.severity, ...d.message])).toEqual([
       ['warning', 'nominal-tuple-comparison', 'point', 'false'],
     ]);
-    expect(r.value.toString()).toBe('("True", "False", "False")');
+    expect(r.value.toString()).toBe('(True, False, False)');
   });
 });
 

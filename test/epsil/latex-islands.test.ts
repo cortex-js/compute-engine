@@ -41,14 +41,20 @@ describe('EPSIL LATEX ISLANDS (stub parser)', () => {
 
   test('an island is spliced in as a primary', () => {
     const [value] = parseEpsil('$\\frac{1}{2}$', undefined, stub);
-    expect(bare(operand(value, 1)!)).toStrictEqual(['LatexStub', '\\frac{1}{2}']);
+    expect(bare(operand(value, 1)!)).toStrictEqual([
+      'LatexStub',
+      '\\frac{1}{2}',
+    ]);
   });
 
   test('the spliced node carries the island Epsil-source range', () => {
     const source = '$x+1$';
     const [value] = parseEpsil(source, undefined, stub);
     // The whole `$…$` span, including the delimiters.
-    expect((operand(value, 1) as any).sourceOffsets).toStrictEqual([0, source.length]);
+    expect((operand(value, 1) as any).sourceOffsets).toStrictEqual([
+      0,
+      source.length,
+    ]);
   });
 
   test('an island composes inside a larger expression', () => {
@@ -92,7 +98,11 @@ describe('EPSIL LATEX ISLANDS (real engine)', () => {
       parseLatex,
     });
     expect(diags).toHaveLength(0);
-    expect(bare(operand(value, 1)!)).toStrictEqual(['Multiply', 2, ['Divide', 1, 2]]);
+    expect(bare(operand(value, 1)!)).toStrictEqual([
+      'Multiply',
+      2,
+      ['Divide', 1, 2],
+    ]);
   });
 });
 
@@ -175,6 +185,430 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
     epsilHover(ce, text, 4, { parseLatex });
     expect(seen).toEqual([]);
     expect(injected.length).toBeGreaterThanOrEqual(4);
+  });
+
+  // CE-3704
+  describe('a variable of the program before a parenthesis', () => {
+    const run = (source: string, ce = new ComputeEngine()): string => {
+      const { value, diagnostics } = executeEpsil(ce, source);
+      expect(diagnostics).toEqual([]);
+      return value.toString();
+    };
+
+    test('a number is a factor', () => {
+      const source = 'let A = 2\nlet sigma = 5\n$\\sigma A (2+1)$';
+      expect(checkEpsil(new ComputeEngine(), source).diagnostics).toEqual([]);
+      expect(run(source)).toBe('30');
+      expect(
+        run(
+          'let A = 2\nlet T = 3\nlet T_0 = 2\nlet sigma = 5\n$\\sigma A (T^4 - T_0^4)$'
+        )
+      ).toBe('650');
+      // A power applies to the parenthesis, not to the product.
+      expect(run('let A = 2\n$A(2+1)^2$')).toBe('18');
+      // `N` and `D` are also functions of the library.
+      expect(run('let N = 5\n$N(2+1)$')).toBe('15');
+    });
+
+    test('a function is called', () => {
+      expect(run('let F = (x) => x + 1\n$2F(2)^2$')).toBe('18');
+      expect(run('let F: any = (x) => x + 1\n$F(2)$')).toBe('3');
+      expect(run('function F(x) { x + 1 }\n$2F(2)^2$')).toBe('18');
+      expect(run('function h(F) { $F(3)$ }\nh((x) => x^2)')).toBe('9');
+    });
+
+    test('a value that can hold a function is called, and groups as a call', () => {
+      const F = 'let F = (x) => x\n';
+      expect(run(F + '$-F(3)^2$')).toBe('-9');
+      expect(run('let F = (x) => [x, 2]\n$F(3)[1]$')).toBe('3');
+      expect(run('let F = (x) => x > 1\n$\\neg F(3)$')).toBe('False');
+      expect(run('function h(F) { $-F(3)$ }\nh((x) => x)')).toBe('-3');
+      // The program does not show that these values are not functions.
+      const call = '((x) => x + 1)';
+      expect(run(`function h(F) { let B = F; $B(2)$ }\nh${call}`)).toBe('3');
+      expect(
+        run('function h(fs) { [$F(2)$ for F in fs] }\nh([(x) => x + 1])')
+      ).toBe('[3]');
+      expect(run('let d = [(x) => x + 1, 5]\nlet G = d[1]\n$2G(2)^2$')).toBe(
+        '18'
+      );
+      for (const type of ['any', 'unknown', 'expression'])
+        expect(run(`let F: ${type} = (x) => x + 1\n$F(2)$`)).toBe('3');
+      // The initializer of a local reads the outer name.
+      expect(
+        run(
+          'let F: any = (x) => x + 1\nfunction h() { let F = $F(2)$; F }\nh()'
+        )
+      ).toBe('3');
+      // A function literal reads the name that its own statement declares.
+      expect(
+        run(
+          'let F = 2\nfunction h() { let F = (n) => if n <= 0 { 0 } else { $F(n-1)$ }; F(3) }\nh()'
+        )
+      ).toBe('0');
+    });
+
+    test('a value computed from data is a factor', () => {
+      expect(run('let A = 1\nA = A + 1\n$-A(3)$')).toBe('-6');
+      expect(run('let A = sqrt(4)\n$A(3)$')).toBe('6');
+      expect(run('let xs = [1, 2]\nlet A = xs[2]\n$A(3)$')).toBe('6');
+      expect(run('let r = {a: 2}\nlet A = r.a\n$A(3)$')).toBe('6');
+      expect(run('function f(r) { pi * r^2 }\nlet A = f(1)\n$A(3)$')).toBe(
+        '3pi'
+      );
+      expect(run('let A = 2\nlet B = $A(3)$\n$B(4)$')).toBe('24');
+      expect(run('let f = (x) => x^2\nlet A = f(3)\n$A(2)$')).toBe('18');
+      expect(run('let S = [1, 2, 3] |> sum\n$S(2)$')).toBe('12');
+      expect(run('let S = mean([1, 2, 3])\n$S(2)$')).toBe('4');
+    });
+
+    test('the result of a function is a factor, and the function is called', () => {
+      expect(run('function F(x) { x + 1 }\nlet A = F(1)\n$A(2)+F(3)^2$')).toBe(
+        '20'
+      );
+      expect(run('let g = (n) => (x) => x + n\nlet F = g(1)\n$-F(2)$')).toBe(
+        '-3'
+      );
+      expect(
+        run(
+          'let fs = arrayFrom([(x) => x + 1], "function")\nlet F = fs[1]\n$F(2)^2$'
+        )
+      ).toBe('9');
+    });
+
+    test('a function that a later assignment gives keeps its call', () => {
+      // The static type of `F` is a number, so its call is an error: the
+      // island must not give a product with a function instead.
+      for (const source of [
+        'function g(x) { 1 }\ng := (x) => (y) => y + 1\nlet F = g(0)\n$-F(2)^2$',
+        'let A = [1, 2]\nA[1] := (x) => x + 1\nlet F = A[1]\n$-F(2)^2$',
+      ]) {
+        const { diagnostics } = executeEpsil(new ComputeEngine(), source);
+        expect(diagnostics.map(({ code }) => code)).toEqual([
+          'expected-function',
+        ]);
+      }
+      // An assignment that gives a number changes nothing.
+      expect(run('let A = [1, 2]\nA[1] := 5\nlet F = A[1]\n$F(2)$')).toBe('10');
+      expect(
+        run('function g(x) { 1 }\ng := (x) => x + 1\nlet F = g(2)\n$F(2)^2$')
+      ).toBe('12');
+    });
+
+    test('a boolean stays a predicate', () => {
+      expect(run('let P = x > 0\n$\\forall x, P(x)$')).toBe(
+        'ForAll(x, Predicate(P, x))'
+      );
+    });
+
+    test('a quantity is a factor', () => {
+      expect(run('let A = 2 m^2\n$A(3+1)$')).toBe('8 m^2');
+      // The product of two quantities has the type `number | quantity`.
+      expect(run('let L = 2 m\nlet A = L * L\n$A(3+1)$')).toBe('16 m^2');
+      expect(run('let L = 200 cm\nlet A: quantity = L |> m\n$A(3+1)$')).toBe(
+        '8 m'
+      );
+      expect(
+        run('function r(q: quantity) { let A = q; $A(3-1)$ }\nr(2 m)')
+      ).toBe('4 m');
+    });
+
+    test('each form of binding counts', () => {
+      expect(run('function h(A: number) { $A(2+1)$ }\nh(4)')).toBe('12');
+      expect(run('[$A(2+1)$ for A in [1, 2]]')).toBe('[3,6]');
+      expect(run('let (A, B) = (2, 3)\n$A(B+1)$')).toBe('8');
+      expect(run('let A = 2\n"v {$A(3)$}"')).toBe('"v 6"');
+      // A function body sees a `let` that follows it.
+      expect(run('function k() { $A(3)$ }\nlet A = 2\nk()')).toBe('6');
+    });
+
+    test('a name that is not bound at the island is a call', () => {
+      expect(run('let sigma = 5\n$\\sigma A (2+1)$')).toBe('5A(3)');
+      expect(run('function k() { let A = 2; A }\nk()\n$A(3)$')).toBe('A(3)');
+    });
+
+    test('a variable shadows a function of the host', () => {
+      const ce = new ComputeEngine();
+      ce.declare('g', 'function');
+      expect(run('let g = 5\n$g(3)$', ce)).toBe('15');
+    });
+
+    // CE-3706
+    describe('a command whose MathJSON name is another word', () => {
+      test('reads the variable with the word of the command', () => {
+        expect(
+          run('let varepsilon = 0.8\n[$\\varepsilon$, $\\varepsilon + 1$]')
+        ).toBe('[0.8,1.8]');
+        expect(run('function f(varepsilon) { $2\\varepsilon$ }\nf(0.8)')).toBe(
+          '1.6'
+        );
+      });
+
+      test('reads the MathJSON name otherwise', () => {
+        expect(run('let epsilonSymbol = 0.8\n$\\varepsilon + x$')).toBe(
+          'x + 0.8'
+        );
+        // The variable of a function is not known outside the function.
+        expect(
+          run(
+            'function k() { let varepsilon = 2; $\\varepsilon$ }\n[k(), $\\varepsilon$]'
+          )
+        ).toBe('[2,varepsilon]');
+      });
+
+      test.each([
+        'vartheta',
+        'varkappa',
+        'varpi',
+        'varrho',
+        'varsigma',
+        'hbar',
+        'gamma',
+      ])('\\%s', (word) => {
+        expect(run(`let ${word} = 0.8\n$\\${word} + 1$`)).toBe('1.8');
+      });
+
+      test('each form of binding, and a subscript', () => {
+        expect(run('let varepsilon_r = 2\n$3\\varepsilon_r$')).toBe('6');
+        expect(run('let varepsilon_r = 2\n$\\varepsilon_{r}^2$')).toBe('4');
+        expect(run('let x_varepsilon = 2\n$x_{\\varepsilon}$')).toBe('2');
+        expect(run('[$\\varepsilon^2$ for varepsilon in 1..3]')).toBe(
+          '[1,4,9]'
+        );
+        expect(run('function gamma(x) { x + 1 }\n$\\gamma(3)$')).toBe('4');
+        expect(run('let varepsilon = 2\n$\\varepsilon(3+1)$')).toBe('8');
+        // The variable of an earlier program of the session.
+        const ce = new ComputeEngine();
+        run('let varepsilon = 0.8', ce);
+        expect(run('$2\\varepsilon$', ce)).toBe('1.6');
+      });
+
+      test('a subscript with no braces, and the braces of a constant', () => {
+        expect(run('let x_varepsilon = 2\n$x_\\varepsilon + 1$')).toBe('3');
+        expect(run('let varepsilon_0 = 2\n$3\\varepsilon_{0}$')).toBe('6');
+      });
+
+      test('the name written in letters is kept', () => {
+        expect(
+          run('let hBar = 4\nlet hbar = 3\n$\\operatorname{hBar} + \\hbar$')
+        ).toBe('7');
+        expect(
+          run('let varepsilon = 2\n$\\varepsilon + \\operatorname{varepsilon}$')
+        ).toBe('4');
+      });
+
+      test('a function that the program defines is called', () => {
+        expect(run('function gamma(x) { x }\n$-\\gamma(3)^2$')).toBe('-9');
+        expect(run('function sigma(x) { x + 1 }\n$-\\sigma(3)$')).toBe('-4');
+        // `\pi` is always the constant.
+        expect(run('function pi(x) { x + 1 }\n$2\\pi(3)$')).toBe('6pi');
+        // A parameter hides the function.
+        expect(
+          run(
+            'function sigma(x) { x + 1 }\nfunction g(sigma) { $-\\sigma(3)$ }\ng(2)'
+          )
+        ).toBe('-6');
+      });
+
+      test('a constant with no variable of its name is not changed', () => {
+        expect(run('let x = 2\n$x\\gamma$')).toBe('2 * "EulerGamma"');
+      });
+    });
+
+    // CE-3762
+    describe('a name written with a Greek character', () => {
+      test('the variable and the parameter', () => {
+        const program =
+          'let θ = 0.5\nfunction h(t, α) { $\\alpha t^2$ }\n[$\\sin\\theta$, h(3, 2)]';
+        const { value } = executeEpsil(new ComputeEngine(), program);
+        expect(value.at(1)!.re).toBeCloseTo(Math.sin(0.5), 14);
+        expect(value.at(2)!.toString()).toBe('18');
+      });
+
+      test('the name with the word of the command, in the same scope', () => {
+        expect(run('let θ = 0.5\nlet theta = 7\n[$2\\theta$, θ, theta]')).toBe(
+          '[14,0.5,7]'
+        );
+      });
+
+      test('the innermost of the two names', () => {
+        expect(
+          run('let theta = 7\nfunction f(θ) { $\\theta + 1$ }\nf(1)')
+        ).toBe('2');
+        expect(
+          run('let θ = 7\nfunction f(theta) { $\\theta + 1$ }\nf(1)')
+        ).toBe('2');
+        // The initializer reads the parameter, and not the variable that the
+        // statement declares.
+        expect(
+          run('function f(theta) { let θ = $\\theta / 2$; $3\\theta$ }\nf(8)')
+        ).toBe('12');
+      });
+
+      test('a character with more than one command', () => {
+        expect(run('let ε = 2\n[$\\epsilon$, $\\varepsilon$]')).toBe('[2,2]');
+        expect(run('let ε = 2\nlet ϵ = 3\n[$\\epsilon$, $\\varepsilon$]')).toBe(
+          '[3,2]'
+        );
+        expect(run('let φ = 2\n$\\phi$')).toBe('2');
+        // The other character is read only when no name claims the command.
+        expect(run('let ε = 2\nfunction f(ϵ) { $\\varepsilon$ }\nf(3)')).toBe(
+          '2'
+        );
+        expect(
+          run('let varepsilon = 2\nfunction f(ϵ) { $\\varepsilon$ }\nf(3)')
+        ).toBe('2');
+        expect(run('let ϕ = 2\nfunction f(φ) { $\\phi$ }\nf(3)')).toBe('3');
+        expect(run('let ϕ = 2\nlet φ = 3\n$\\phi$')).toBe('2');
+        // The micro sign and the letter mu.
+        expect(run('let \u00b5 = 2\n[$\\mu$, $\u00b5$]')).toBe('[2,2]');
+        expect(run('let \u03bc = 2\n$\\mu$')).toBe('2');
+      });
+
+      test.each([
+        ['γ', 'gamma'],
+        ['ψ', 'psi'],
+        ['ω', 'omega'],
+        ['ς', 'varsigma'],
+        ['ϑ', 'vartheta'],
+        ['Γ', 'Gamma'],
+        ['Δ', 'Delta'],
+        ['Π', 'Pi'],
+        ['Σ', 'Sigma'],
+        ['Φ', 'Phi'],
+        ['Ω', 'Omega'],
+        ['ℏ', 'hbar'],
+        ['ℓ', 'ell'],
+      ])('%s is \\%s', (letter, word) => {
+        expect(run(`let ${letter} = 2\n$\\${word} + 1$`)).toBe('3');
+        expect(run(`let ${letter} = 2\n$${letter} + 1$`)).toBe('3');
+      });
+
+      test('a subscript', () => {
+        expect(
+          run('let θ₁ = 2\nlet θ_max = 3\n[$\\theta_1^2$, $\\theta_{max}$]')
+        ).toBe('[4,3]');
+        expect(
+          run(
+            'let x_θ = 4\nlet Φ_μ = 5\n[$x_\\theta$, $x_{\\theta}$, $\\Phi_\\mu$]'
+          )
+        ).toBe('[4,4,5]');
+        // The name in letters is kept when the program has another `θ`.
+        expect(run('let θ = 1\nlet x_theta = 4\n$x_\\theta$')).toBe('4');
+        const ce = new ComputeEngine();
+        run('let x_theta = 8', ce);
+        expect(run('let θ = 2\n$x_\\theta$', ce)).toBe('8');
+        // An index.
+        expect(run('let x = [5, 6]\nlet θ = 2\n$x_\\theta$')).toBe('6');
+      });
+
+      test('the character in the island', () => {
+        expect(run('let θ = 1\nlet theta = 7\n[$θ$, $\\theta$]')).toBe('[1,7]');
+        expect(run('let ε = 2\nlet ϵ = 3\n$ε + 10ϵ$')).toBe('32');
+        expect(run('let x_θ = 5\n[$x_θ^2$, $x_{θ}$]')).toBe('[25,5]');
+        expect(
+          run('let θ_ω = 5\n[$θ_ω$, $θ_{ω}$, $θ_\\omega$, $\\theta_ω$]')
+        ).toBe('[5,5,5,5]');
+        // A text is not a name.
+        expect(run('let \u00b5 = 2\n$\\text{\u00b5}$')).toBe('"\u00b5"');
+        expect(run('let θ = 2\n$\\text{θ}$')).toBe('"θ"');
+        expect(run('let x_θ = 5\n$\\text{x_θ}$')).toBe('"x_θ"');
+        expect(run('let x_θ = 5\n$[\\text{x\\_theta}, x_\\theta]$')).toBe(
+          '["x_theta",5]'
+        );
+        expect(run('let \u00b5 = 2\n$[\\mu, \\text{a {\u00b5}}]$')).toContain(
+          '\u00b5'
+        );
+      });
+
+      test('the initializer of a declaration', () => {
+        expect(
+          run(
+            'let ε = 8\nfunction f() { let epsilon = $\\epsilon / 2$; epsilon }\nf()'
+          )
+        ).toBe('4');
+        // A function literal reads the variable that holds it.
+        expect(
+          run(
+            'let theta = 7\nfunction f() { let θ = (n) => if n <= 1 { 1 } else { n * $\\theta(n-1)$ }; θ(4) }\nf()'
+          )
+        ).toBe('24');
+      });
+
+      test('a name with many letters', () => {
+        const name = Array(30).fill('ε').join('_');
+        expect(run(`let ${name} = 1\n$\\varepsilon + \\epsilon$`)).toBe(
+          'epsilon + varepsilon'
+        );
+      });
+
+      test('a function', () => {
+        expect(
+          run('function σ(x) { x + 1 }\n[$\\sigma(3)$, $-\\sigma(3)$]')
+        ).toBe('[4,-4]');
+        expect(run('function Γ(x) { x + 1 }\n$\\Gamma(3)$')).toBe('4');
+        expect(run('let θ = 2\n$\\theta(3+1)$')).toBe('8');
+        // The capital beta is a number, and `\Beta(2, 3)` is still a call.
+        expect(run('let Β = 2\n$\\Beta(2, 3)$')).toBe('1/12');
+        const ce = new ComputeEngine();
+        run('let Β = 2', ce);
+        expect(run('$\\Beta(2, 3)$', ce)).toBe('1/12');
+        expect(run('let Β = x => x + 10\n$\\Beta(3)$')).toBe('13');
+      });
+
+      test('a binder of the program and a binder of the island', () => {
+        expect(run('[$\\alpha^2$ for α in 1..3]')).toBe('[1,4,9]');
+        expect(run('sum($\\alpha^2$, α in 1..3)')).toBe('14');
+        expect(run('match 3 { α => $2\\alpha$ }')).toBe('6');
+        expect(run('let θ = 2\n$\\sum_{\\theta=1}^{3}\\theta$')).toBe('6');
+        expect(run('let θ = 2\n$\\int_0^1 \\theta^2 d\\theta$')).toBe('1/3');
+      });
+
+      test('a free name', () => {
+        expect(run('θ + $\\theta$')).toBe('2 * θ');
+        expect(run('D($\\theta^2$, θ)')).toBe('2 * θ');
+        expect(run('$\\theta$ + 1')).toBe('theta + 1');
+      });
+
+      test('a name of an earlier program of the session', () => {
+        const ce = new ComputeEngine();
+        run('let θ = 7', ce);
+        expect(run('$\\theta$', ce)).toBe('7');
+        expect(run('let theta = 1\n$\\theta$', ce)).toBe('1');
+
+        const other = new ComputeEngine();
+        run('let theta = 7', other);
+        expect(run('let θ = 1\n$\\theta$', other)).toBe('1');
+
+        // The initializer reads the name of the earlier program.
+        for (const [outer, inner] of [
+          ['theta', 'θ'],
+          ['θ', 'theta'],
+          ['θ', 'θ'],
+        ]) {
+          const session = new ComputeEngine();
+          run(`let ${outer} = 8`, session);
+          expect(run(`let ${inner} = $\\theta / 2$\n${inner}`, session)).toBe(
+            '4'
+          );
+        }
+      });
+
+      test('the commands of the library', () => {
+        expect(run('let φ = 2\n$\\varphi$')).toBe('"GoldenRatio"');
+        expect(run('let θ = 2\n$\\pi$')).toBe('pi');
+      });
+    });
+
+    test('an injected parseLatex reads each island once', () => {
+      const seen: unknown[][] = [];
+      const parseLatex = (...args: unknown[]): MathJsonExpression => {
+        seen.push(args);
+        return ['A', 3];
+      };
+      executeEpsil(new ComputeEngine(), 'let A = 2\n$A(3)$', { parseLatex });
+      expect(seen).toEqual([['A(3)']]);
+    });
   });
 
   test('an engine with no LaTeX syntax gives latex-parsing-unavailable', () => {

@@ -264,12 +264,12 @@ describe('LAZY ARGUMENT CAPTURE — arguments with no lazy collection', () => {
   // the parameter, which is proportional to the length of the list. The bound
   // catches a walk that rebuilds the list at each call.
   //
-  // The depth is 100, not 200. Each level of this recursion uses 4 to 5 KB of
+  // The depth is 100, not 200. Each level of this recursion uses 3 to 4 KB of
   // the JavaScript stack, and the engine ends a recursion with the error
   // "Recursion limit exceeded" when less than 64 KB of the stack is free
   // (`enterRecursion()`, `engine-runtime-state.ts`). In a new Node process
-  // that happens at a depth of about 210, and later, at about 240, when V8
-  // has optimized the code. Under Jest on a loaded machine a depth of 200
+  // that happens at a depth of about 240, and later when V8 has optimized
+  // the code. Under Jest on a loaded machine a depth of 200
   // failed once. The value is compared as a string, so that a failure shows
   // the error and not the NaN that `.re` gives for it.
   const strings = Array.from({ length: 3000 }, (_, i) => `"s${i}"`).join(', ');

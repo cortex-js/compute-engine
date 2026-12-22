@@ -259,8 +259,48 @@ m`
     expect(f.count).toBe(5000);
   });
 
-  test('an engine with an iteration limit keeps its preview', () => {
+  // CE-3998: the walk that stops at the limit does not show that a fifth
+  // element exists, so there is no `...`, with and without an iteration limit.
+  test.each([
+    ['a default engine', false],
+    ['an engine that ran an Epsil program', true],
+  ])('a walk that stops at its limit shows no `...`: %s', async (_, epsil) => {
     const ce = new ComputeEngine();
-    expect(ce.box(FILTERED).toString()).toBe('Set(1, 2, 3, 4, ...)');
+    if (epsil) executeEpsil(ce, '1');
+    const witness = ce.box([
+      'Filter',
+      ['Range', 1, 'PositiveInfinity'],
+      ['Function', ['Less', 'x', 5], 'x'],
+    ]);
+    const written = 'Filter(Range(1, +oo), (x) => x < 5)';
+    expect(witness.toString()).toBe(written);
+    expect(witness.evaluate().toString()).toBe(written);
+    expect(witness.N().toString()).toBe(written);
+    const materialization = [5, 5] as const;
+    expect(witness.evaluate({ materialization }).toString()).toBe(written);
+    expect((await witness.evaluateAsync({ materialization })).toString()).toBe(
+      written
+    );
+    expect(ce.box(FILTERED).toString()).toBe(
+      'Filter("PositiveIntegers", (x) => x < 5)'
+    );
+    // A walk that finds a sixth element shows the continuation.
+    expect(
+      ce
+        .box([
+          'Filter',
+          ['Range', 1, 'PositiveInfinity'],
+          ['Function', ['Less', 'x', 7], 'x'],
+        ])
+        .toString()
+    ).toBe('[1,2,3,4,5,...]');
+  });
+
+  test('a print on an engine with an iteration limit', () => {
+    const ce = new ComputeEngine();
+    ce.iterationLimit = 1024;
+    expect(printed(ce, 'print(filter(1..oo, x => x < 5))')).toEqual([
+      'Filter(1..oo, (x) => x < 5)',
+    ]);
   });
 });

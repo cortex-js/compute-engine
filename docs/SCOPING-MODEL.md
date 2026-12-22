@@ -800,6 +800,12 @@ integral (`implicitIntegralVariables()` in `binding-sites.ts`). So in
 `\int_0^1\int_0^1 xy`, the inner integral binds `x` and the outer one takes
 `y`.
 
+A parameter of a written function literal can have the name of a constant
+(`Integrate(Function(2i, i), Limits(Nothing, 0, 2))`). The canonical form then
+writes the name in the limit, `Limits(i, 0, 2)`, so that the scope of the
+integral binds it (`canonicalIntegralLimits()` in `library/calculus.ts`).
+Outside that scope, `i` is the imaginary unit.
+
 - `Limit`, `NLimit`, `NIntegrate` and `ND` take the first candidate in sorted
   order (code-unit order: `y` for `y·z`, `a` for `a·x`). For `NLimit`,
   `NIntegrate` and `ND`, the names bound around the call (a function parameter,

@@ -62,12 +62,12 @@ describe('a predicate of one element filters', () => {
   });
 
   test('a list of booleans is filtered by a function of a boolean', () => {
-    expect(value('[true, false] |> (b: boolean) => !b')).toBe('["False"]');
+    expect(value('[true, false] |> (b: boolean) => !b')).toBe('[False]');
     // The result for one element is typed with the function that a name
     // holds, as with the function written in the pipe.
-    expect(value('[true, false] |> b => b')).toBe('["True"]');
+    expect(value('[true, false] |> b => b')).toBe('[True]');
     expect(value('function pass(f) { [true, false] |> f }\npass(b => b)')).toBe(
-      '["True"]'
+      '[True]'
     );
   });
 });
@@ -84,7 +84,7 @@ describe('any other function of one element maps', () => {
     // One rank: each row is an element, and `x^2` squares its numbers.
     ['[[1, 2], [3, 4]] |> x => x^2', '[[1,4],[9,16]]'],
     // The result for one row is a list of booleans, not a boolean.
-    ['[[1, 2], [3]] |> x => x > 1', '[["False","True"],["True"]]'],
+    ['[[1, 2], [3]] |> x => x > 1', '[[False,True],[True]]'],
     // A list of lists of integers is not a `list<integer>`; each row is.
     ['[[1, 2], [3]] |> (l: list<integer>) => length(l)', '[2,1]'],
   ])('%s', (source, expected) => expect(value(source)).toBe(expected));
@@ -110,13 +110,13 @@ describe('a function that takes the piped value as one value is called with it',
     ['[3, 1, 2] |> sort', '[1,2,3]'],
     ['[1, 2, 3, 4] |> l => length(l)', '4'],
     ['[1, 2, 3, 4] |> (l: list<integer>) => length(l)', '4'],
-    ['[1, 2, 3, 4] |> x => sum(x) > 3', '"True"'],
+    ['[1, 2, 3, 4] |> x => sum(x) > 3', 'True'],
     ['[3, 1, 2] |> (l: list) => (l, l)', '([3,1,2], [3,1,2])'],
-    ['[[1, 2], []] |> isEmpty', '"False"'],
+    ['[[1, 2], []] |> isEmpty', 'False'],
     ['[[1, 2], [3, 4]] |> (m: matrix) => m^2', '[[7,10],[15,22]]'],
     // Not a list: a number, a string and a tuple are one value.
-    ['4 |> x => x > 2', '"True"'],
-    ['"abc" |> x => x == "abc"', '"True"'],
+    ['4 |> x => x > 2', 'True'],
+    ['"abc" |> x => x == "abc"', 'True'],
     ['(3, 4) |> p => p[1] + p[2]', '7'],
   ])('%s', (source, expected) => expect(value(source)).toBe(expected));
 
@@ -150,11 +150,11 @@ describe('a function that takes the piped value as one value is called with it',
 
 describe('a stage written as a call is that call', () => {
   test.each([
-    ['1..5 |> map(isPrime)', '["False","True","True","False","True"]'],
+    ['1..5 |> map(isPrime)', '[False,True,True,False,True]'],
     ['1..5 |> filter(isPrime)', '[2,3,5]'],
-    ['1..5 |> isPrime(_)', '["False","True","True","False","True"]'],
+    ['1..5 |> isPrime(_)', '[False,True,True,False,True]'],
     ['[3, 1, 2] |> (l => (l, l))(_)', '([3,1,2], [3,1,2])'],
-    ['[1, 2, 3, 4] |> map(x => x > 2)', '["False","False","True","True"]'],
+    ['[1, 2, 3, 4] |> map(x => x > 2)', '[False,False,True,True]'],
   ])('%s', (source, expected) => expect(value(source)).toBe(expected));
 });
 
@@ -162,7 +162,7 @@ describe('the value decides when the static types do not', () => {
   test('a parameter with no declared type', () => {
     const f = 'function f(xs) { xs |> x => x > 2 }\n';
     expect(value(`${f}f([1, 2, 3, 4])`)).toBe('[3,4]');
-    expect(value(`${f}f(5)`)).toBe('"True"');
+    expect(value(`${f}f(5)`)).toBe('True');
   });
 
   test('the piped value is evaluated once', () => {
@@ -490,9 +490,7 @@ describe('compiled code takes the route of the interpreter', () => {
     // The type of the digits of an integer of unknown type.
     ce.declare('W', 'list<integer> | list<list<any>>');
     const type = (body: unknown) =>
-      ce
-        .box(['Pipe', 'W', ['Function', body, 'k']] as never)
-        .type.toString();
+      ce.box(['Pipe', 'W', ['Function', body, 'k']] as never).type.toString();
     // A map of the integers and of the lists.
     expect(type(['Power', 'k', 2])).toMatch(/^list</);
     // A filter of the integers, and a map of the lists.

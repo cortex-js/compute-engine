@@ -19,44 +19,44 @@ describe('CE-3581: EQUALITY OF A FILTER OF A SET HELD IN A COLLECTION', () => {
     expect(
       run(`let d: collection = set(1, 6)
 filter(d, x => x > 3) == set(6)`)
-    ).toBe('"True"');
+    ).toBe('True');
   });
 
   test('the set on the left side', () => {
     expect(
       run(`let d: collection = set(1, 6, 7)
 set(7, 6) == filter(d, x => x > 3)`)
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       run(`let d: collection = set(1, 6)
 set(1) == filter(d, x => x > 3)`)
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('a filter of a set never equals a list', () => {
     expect(
       run(`let d: collection = set(1, 6)
 filter(d, x => x > 3) == [6]`)
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       run(`let d: collection = set(1, 6)
 [6] == filter(d, x => x > 3)`)
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('a filter of a list in a collection compares as a list', () => {
     expect(
       run(`let d: collection = [1, 6]
 filter(d, x => x > 3) == [6]`)
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       run(`let d: collection = [1, 6]
 filter(d, x => x > 3) == set(6)`)
-    ).toBe('"False"');
+    ).toBe('False');
     expect(
       run(`let d: collection = [1, 6]
 set(6) == filter(d, x => x > 3)`)
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('the MathJSON route', () => {
@@ -69,7 +69,7 @@ set(6) == filter(d, x => x > 3)`)
         .box(['Equal', filter, ['Set', 6]] as any)
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
     expect(ce.box(filter as any).isEqual(ce.box(['Set', 6]))).toBe(true);
   });
 });
@@ -112,20 +112,20 @@ filter(d, x => x > 3) == [6]`)
 filter(d, x => x > 3) == set(6)
 d = set(1, 6)
 filter(d, x => x > 3) == set(6)`)
-    ).toBe('"True"');
+    ).toBe('True');
     expect(
       runValue(`let d: collection
 filter(d, x => x > 3) == set(6)
 d = [1, 6]
 filter(d, x => x > 3) == set(6)`)
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('a filter of a source declared as a list is never a set', () => {
     expect(
       runValue(`let d: list<integer>
 filter(d, x => x > 3) == set(6)`)
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('a read of the valueless variable compared with a set is the read error', () => {
@@ -176,6 +176,6 @@ filter(d, x => x > 3) == set(6)`)
         .box(['Equal', filter, ['Set', 6]] as any)
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 });

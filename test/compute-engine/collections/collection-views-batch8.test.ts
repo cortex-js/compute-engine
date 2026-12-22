@@ -119,7 +119,7 @@ describe('1. a position view over a finite source with no count', () => {
       ['Most', '16'],
     ]) {
       expect(evaluate(['Sum', [op, ['Divisors', 12]]])).toBe(sum);
-      expect(evaluate(['Any', [op, ['Divisors', 12]], gt1])).toBe('"True"');
+      expect(evaluate(['Any', [op, ['Divisors', 12]], gt1])).toBe('True');
     }
     expect(evaluate(['RotateLeft', ['Divisors', 12]])).toBe('[2,3,4,6,12,1]');
   });
@@ -155,7 +155,7 @@ describe('1. a position view over a finite source with no count', () => {
         ['Most', ['Range', 1, 'PositiveInfinity']],
         ['Function', ['Greater', 'x', 0], 'x'],
       ])
-    ).toBe('"True"');
+    ).toBe('True');
   });
 });
 
@@ -445,9 +445,7 @@ describe('7. Element over a Filter with an undecided predicate', () => {
   test('a value for the element decides it', () => {
     const ce = new ComputeEngine();
     ce.assign('z', 3);
-    expect(ce.box(['Element', 'z', filter]).evaluate().toString()).toBe(
-      '"True"'
-    );
+    expect(ce.box(['Element', 'z', filter]).evaluate().toString()).toBe('True');
   });
 
   test('no spell-check hint about a parameter of the predicate', () => {

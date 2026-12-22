@@ -65,7 +65,11 @@ describe('Element membership element-type inference (function parameters)', () =
 
   test('parse route: a mapsto literal records the element type too', () => {
     declareDigits(ce);
-    ce.box(['Assign', 'isDigit', ce.parse('c \\mapsto c \\in \\mathrm{digits}')]).evaluate();
+    ce.box([
+      'Assign',
+      'isDigit',
+      ce.parse('c \\mapsto c \\in \\mathrm{digits}'),
+    ]).evaluate();
     expect(paramBindingType(ce, 'isDigit')).toBe('string');
   });
 
@@ -78,16 +82,19 @@ describe('Element membership element-type inference (function parameters)', () =
     ]).evaluate();
 
     // Scalar application…
-    expect(ce.box(['isDigit', { str: '1' }]).evaluate().toString()).toBe(
-      '"True"'
-    );
+    expect(
+      ce
+        .box(['isDigit', { str: '1' }])
+        .evaluate()
+        .toString()
+    ).toBe('True');
     // …and a list binds whole: it is not an element of `digits`.
     expect(
       ce
         .box(['isDigit', ['List', { str: '1' }, { str: 'x' }]])
         .evaluate()
         .toString()
-    ).toBe('"False"');
+    ).toBe('False');
   });
 
   test('a GLOBAL symbol is never retyped by membership (Solve domain spec)', () => {
@@ -104,7 +111,9 @@ describe('Element membership element-type inference (function parameters)', () =
       'x',
       'Integers',
     ]).evaluate();
-    const r = ce.box(['Solve', ['Equal', ['Power', 'x', 2], 2], 'x']).evaluate();
+    const r = ce
+      .box(['Solve', ['Equal', ['Power', 'x', 2], 2], 'x'])
+      .evaluate();
     expect(r.nops).toBe(2);
   });
 
@@ -122,11 +131,7 @@ describe('Element membership element-type inference (function parameters)', () =
     ce.box([
       'Assign',
       'f',
-      [
-        'Function',
-        ['Element', 'v', 'digits'],
-        ['Typed', 'v', { str: 'any' }],
-      ],
+      ['Function', ['Element', 'v', 'digits'], ['Typed', 'v', { str: 'any' }]],
     ]).evaluate();
     expect(paramBindingType(ce, 'f')).toBe('any');
   });

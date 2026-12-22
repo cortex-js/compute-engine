@@ -22,8 +22,8 @@ import {
   serializeEpsil,
 } from '../../src/epsil.js';
 import { isSymbol, type Expression } from '../../src/compute-engine.js';
-import type { MathJsonExpression } from '../../src/math-json/types.js';
 import { FatalParsingError } from '../../src/epsil/diagnostics.js';
+import { islandParser } from '../../src/epsil/latex-islands.js';
 import { formatDiagnostics } from '../../src/cli/format.js';
 import { nodeModuleHost } from '../../src/cli/module-host.js';
 
@@ -50,8 +50,7 @@ if (!path) {
 
 const sourceText = readFileSync(path, 'utf8');
 const engine = new ComputeEngine();
-const parseLatex = (latex: string): MathJsonExpression =>
-  engine.parse(latex).json;
+const parseLatex = islandParser(engine, undefined);
 
 try {
   const [, diagnostics] = parseEpsil(sourceText, path, {

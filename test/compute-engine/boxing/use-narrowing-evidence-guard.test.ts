@@ -67,10 +67,8 @@ describe('use-narrowing evidence guard', () => {
   test('ONE-SHOT program: unknown reaching values retain overlap admission', () => {
     // The readonly flow records literal and alias facts. A call whose
     // result is not known supplies no reaching literal to refine a slot.
-    const one = (
-      lines: string[],
-      signatures: Record<string, string> = FGK
-    ) => executeEpsil(engineWith(signatures), lines.join('\n')).diagnostics;
+    const one = (lines: string[], signatures: Record<string, string> = FGK) =>
+      executeEpsil(engineWith(signatures), lines.join('\n')).diagnostics;
     expect(one(['let x = f()', 'x = g()', 'k(x)'])).toEqual([]);
 
     // Assignment is LAST-WRITE-WINS: the reverse order is a correct program
@@ -93,12 +91,9 @@ describe('use-narrowing evidence guard', () => {
   test('a literal alias fact agrees with execution without simulating assignments', () => {
     const r = executeEpsil(
       new ComputeEngine(),
-      [
-        'k(n: integer) = n + 1',
-        'let y: number = 5',
-        'let x = y',
-        'k(x)',
-      ].join('\n')
+      ['k(n: integer) = n + 1', 'let y: number = 5', 'let x = y', 'k(x)'].join(
+        '\n'
+      )
     );
     expect(r.diagnostics).toEqual([]);
     expect(r.value?.toString()).toBe('6');
@@ -111,10 +106,8 @@ describe('use-narrowing evidence guard', () => {
     // fits the `(number) -> number` arm, so the call is clean even though
     // the `(integer) -> integer` arm refuses it.
     const one = (lines: string[], p: string) =>
-      executeEpsil(
-        engineWith({ p, g: '() -> number' }),
-        lines.join('\n')
-      ).diagnostics;
+      executeEpsil(engineWith({ p, g: '() -> number' }), lines.join('\n'))
+        .diagnostics;
     expect(
       one(
         ['let x = g()', 'p(x)'],
@@ -212,7 +205,7 @@ describe('use-narrowing evidence guard', () => {
     // variadic slots must not narrow the assigned symbol — and that half
     // is unchanged.
     const rOpt = run('opt(True, x)');
-    expect(rOpt.value?.toString()).toBe('opt("True", g())');
+    expect(rOpt.value?.toString()).toBe('opt(True, g())');
     expect(ce.box('x').type.toString()).toBe('number');
     const rVar = run('varfn(1, x)');
     expect(rVar.value?.toString()).toBe('varfn(1, g())');
@@ -249,20 +242,14 @@ describe('use-narrowing evidence guard', () => {
     // The same restoration through the untyped arm: `let x = 1.5` records
     // the literal evidence even though `x`'s inferred type stays the
     // widened `real` ("more likely, not broadest").
-    const r = executeEpsil(
-      engineWith(FGK),
-      ['let x = 1.5', 'k(x)'].join('\n')
-    );
+    const r = executeEpsil(engineWith(FGK), ['let x = 1.5', 'k(x)'].join('\n'));
     expect(JSON.stringify(r.diagnostics)).toContain('static-type-error');
   });
 
   test('an integer-valued literal initializer stays admitted', () => {
     // The exact evidence cuts both ways: `2` inhabits `integer`, so the
     // program is clean and runs.
-    const r = executeEpsil(
-      engineWith(FGK),
-      ['let x = 2', 'k(x)'].join('\n')
-    );
+    const r = executeEpsil(engineWith(FGK), ['let x = 2', 'k(x)'].join('\n'));
     expect(JSON.stringify(r.diagnostics)).toBe('[]');
     expect(r.value?.toString()).toBe('k(2)');
   });

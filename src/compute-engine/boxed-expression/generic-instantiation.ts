@@ -36,6 +36,7 @@ import {
   isTupleOrTupleUnionShapedType,
 } from '../collection-utils.js';
 import type { Expression } from '../global-types.js';
+import { isInvalidNonCollection } from './error-value.js';
 import { isDictionary, hasInferredType } from './type-guards.js';
 
 /**
@@ -149,7 +150,8 @@ export interface SolveActual {
   readonly type: Type;
   /** The operand is a number literal, whose type carries its value. */
   readonly literal: boolean;
-  /** The operand is not an error. An invalid operand contributes no bound. */
+  /** The operand is not an error. An invalid operand contributes no bound,
+   * except a collection whose only errors sit in its cells. */
   readonly valid: boolean;
   /** The operand is a symbol whose recorded type was INFERRED and is still
    * a top type (`unknown` or `any`): it contributes no bound and stays
@@ -270,7 +272,11 @@ export function actualOfOperand(op: Expression): SolveActual {
     type,
     solveType: dictionaryValueSolveType(op),
     literal: op._literalType !== undefined,
-    valid: op.isValid,
+    // A list or set literal with a failed cell, or a view over one, is a
+    // collection with a type of its own (`type()` in `boxed-function.ts`), so
+    // it binds type variables. Skipped, `Reverse([1, <error>])` resolved to
+    // the `string` arm of its signature.
+    valid: !isInvalidNonCollection(op),
     // A block local declared `any` is not inferable: its type is the
     // declaration (`isDeclaredLocal()`).
     inferable:

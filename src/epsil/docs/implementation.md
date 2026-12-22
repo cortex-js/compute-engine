@@ -182,13 +182,16 @@ ce.popScope();
 The result has four fields:
 
 - `bindings`: what the sites resolve to. The `kind` of a binding is
-  `program` (a declaration at the top level of the program), `local` (a
+  `program` (a declaration at the top level of the program, or a name that
+  an `import` binds; the names of `import all` are known only when
+  `ce.importResolver` lists them, and have no `definition` site), `local` (a
   parameter, a loop or comprehension variable, a `match` binder, a `let` of
   a block, a variable that a library call binds), `external` (a binding of
   the engine that the program does not make), `library` (a definition of
   the standard library; `name` is the library name, `Sum` for a site that
   spells `sum`) or `unresolved`. A `program` or `local` binding has a
-  `form` (`variable`, `function`, `parameter`, `loop`, `pattern`, `type`).
+  `form` (`variable`, `function`, `parameter`, `loop`, `pattern`, `type`,
+  `import`).
   An `external` binding has a `scopeDepth`: 0 for the scope the function
   is called in, 1 for the scope around it. The indexes are those of one
   result only.
@@ -2385,10 +2388,71 @@ importing it directly. The functions that take an engine (`executeEpsil`,
 use the `parseLatex`
 option, or else `ce.parse(latex, { form: "raw" })`: the LaTeX syntax of the
 engine, with the engine-wide `ce.latexOptions` and the functions that the
-engine knows when the program is parsed. The program is parsed before its
-first statement runs, so its own bindings do not count: with a function `g`
-declared by the host, `let g = 5` then `$g(3)$` reads the island as a call of
-`g`.
+engine knows when the program is parsed.
+
+An island also knows the variables that the program binds where the island is,
+when the program shows that their value is a number, a quantity or a list of
+them. Such a variable followed by a parenthesis is a factor of a product:
+
+```epsil
+let A = 2
+let sigma = 5
+$\sigma A (2+1)$
+// ➔ 30
+```
+
+The type annotation shows it (`A: number`, for a variable or a parameter), or
+the values that the program gives to the variable: a literal, an arithmetic
+expression, an element of a list of numbers, or a call of a function that the
+program defines, or of the library, whose result is always such a value. The
+variable shadows a definition of the host: with a function `g`
+declared by the host, `let g = 5` then `$g(3)$` is 15.
+
+Every other name keeps the reading that it has with no binding, where `A(2+1)`
+is a call. These are the variables whose value is or can be a function, a
+parameter with no type annotation, a name that a `match` pattern binds, and a
+variable whose value the island cannot tell, such as `let A = L |> m` (a unit
+conversion) or the result of a `match`. To multiply one of them, write
+`$A \cdot (2+1)$`, or give the variable a type: `let A: quantity = L |> m`.
+
+Some LaTeX commands read as a name that is not the word of the command:
+`\varepsilon` is the symbol `epsilonSymbol`, `\vartheta` is `thetaSymbol`, and
+`\gamma` is `EulerGamma`. When the program binds the word of the command where
+the island is (`let varepsilon = 0.8`, a parameter `gamma`), the command is that
+variable. `$\varepsilon_r$` also reads the variable `varepsilon_r`, and
+`$x_\varepsilon$` reads `x_varepsilon`. There are three exceptions:
+
+- `\pi`, `\varphi`, `\zeta` and `\Pi` do not read a variable of the program.
+- `\gamma_1` does not read a variable `gamma_1`, unless the program also binds
+  `gamma`. `\delta_1` is the Kronecker delta.
+- `\varepsilon_0` and `\mu_0` are physical constants. With braces,
+  `\varepsilon_{0}` reads the variable `varepsilon_0`.
+
+A command whose word is the name of a function that a `function` statement
+defines is a call: `$-\sigma(3)$` is the opposite of `sigma(3)`.
+
+A command also reads a name that the program writes with the character of the
+letter: `\theta` is `θ` after `let θ = 0.5`. `\theta_0` reads `θ₀`, and
+`x_\theta` reads `x_θ`. The exceptions are the same, except that `\Pi` reads
+`Π`.
+
+- `θ` and `theta` are two symbols. The command is the one of the innermost
+  scope. In the same scope, it is `theta`. A name of an earlier program of the
+  session is in a scope outside the program.
+- `\varepsilon` is `ε` and `\epsilon` is `ϵ`. A command reads the other
+  character when the program has no name for its own. `\phi` reads `ϕ` and `φ`:
+  the one of the innermost scope, and `ϕ` in the same scope.
+- A name that the program uses and does not bind is read too:
+  `D($\theta^2$, θ)` is `2θ`.
+- The character `θ` in an island is `θ` when the program has that name. An
+  island that has both `\theta` and `θ` reads the two as one name, that of the
+  command, and so is `\operatorname{theta}` when `\theta` is `θ`. In a
+  subscript, the character is a part of the name: `x_θ` is the variable `x_θ`.
+  For the element `θ` of a list `x`, write `x_\theta`.
+
+A `parseLatex` option gets the text of the island only, and does not know the
+variables: leave the option out to read the islands with the engine.
+
 Without a parser (`parseEpsil` with no `parseLatex`, or an engine of the
 core-only entry), an island produces a `latex-parsing-unavailable` diagnostic
 instead of a spliced expression.

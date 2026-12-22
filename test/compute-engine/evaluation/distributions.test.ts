@@ -37,15 +37,15 @@ describe('regularized incomplete gamma/beta kernels', () => {
       expect(relErr(gammaP(3, 10), 0.9972306042844884240563289)).toBeLessThan(
         1e-13
       );
-      expect(
-        relErr(gammaQ(3, 10), 0.002769395715511575943671082)
-      ).toBeLessThan(1e-13);
+      expect(relErr(gammaQ(3, 10), 0.002769395715511575943671082)).toBeLessThan(
+        1e-13
+      );
     });
 
     test('a=0.5 (half-integer), both branches', () => {
-      expect(relErr(gammaP(0.5, 0.5), 0.6826894921370858971704651)).toBeLessThan(
-        1e-13
-      );
+      expect(
+        relErr(gammaP(0.5, 0.5), 0.6826894921370858971704651)
+      ).toBeLessThan(1e-13);
       expect(relErr(gammaQ(0.5, 2), 0.04550026389635841440056527)).toBeLessThan(
         1e-13
       );
@@ -173,10 +173,7 @@ describe('regularized incomplete gamma/beta kernels', () => {
         [0.9, 5, 2],
       ] as [number, number, number][]) {
         expect(
-          relErr(
-            betaRegularized(x, a, b) + betaRegularized(1 - x, b, a),
-            1
-          )
+          relErr(betaRegularized(x, a, b) + betaRegularized(1 - x, b, a), 1)
         ).toBeLessThan(1e-14);
       }
     });
@@ -513,8 +510,12 @@ describe('distribution operators', () => {
       // symbolic instead of folding to a value that may be wrong.
       expect(ev(['BetaRegularized', 0, 2, 3])).toBe('0');
       expect(ev(['BetaRegularized', 1, 2, 3])).toBe('1');
-      expect(ev(['BetaRegularized', 0, 'a', 'b'])).toBe('BetaRegularized(0, a, b)');
-      expect(ev(['BetaRegularized', 1, 'a', 'b'])).toBe('BetaRegularized(1, a, b)');
+      expect(ev(['BetaRegularized', 0, 'a', 'b'])).toBe(
+        'BetaRegularized(0, a, b)'
+      );
+      expect(ev(['BetaRegularized', 1, 'a', 'b'])).toBe(
+        'BetaRegularized(1, a, b)'
+      );
     });
 
     test('exact args stay symbolic', () => {
@@ -600,15 +601,16 @@ describe('distribution operators', () => {
       // mpmath, gammainc(a, z, regularized=True) at 20 digits:
       // (25, -10) = 10226.529592661114152, (30, -15) = -1587112603.3512113312
       // and (25, -5) = 1.00000238924711229.
-      expect(napp(['GammaRegularized', 25, -10]) / 10226.529592661114).toBeCloseTo(
-        1,
-        9
+      expect(
+        napp(['GammaRegularized', 25, -10]) / 10226.529592661114
+      ).toBeCloseTo(1, 9);
+      expect(
+        napp(['GammaRegularized', 30, -15]) / -1587112603.3512113
+      ).toBeCloseTo(1, 9);
+      expect(napp(['GammaRegularized', 25, -5])).toBeCloseTo(
+        1.00000238924711,
+        11
       );
-      expect(napp(['GammaRegularized', 30, -15]) / -1587112603.3512113).toBeCloseTo(
-        1,
-        9
-      );
-      expect(napp(['GammaRegularized', 25, -5])).toBeCloseTo(1.00000238924711, 11);
       // evaluate() keeps the long sum symbolic.
       expect(ev(['GammaRegularized', 25, -2])).toBe('GammaRegularized(25, -2)');
     });
@@ -659,24 +661,36 @@ describe('distribution operators', () => {
         'e^'
       );
       expect(ev(['CDF', ['NormalDistribution', 0, 1], 'x'])).toContain('Erf');
-      expect(
-        ev(['Quantile', ['NormalDistribution', 0, 1], 'p'])
-      ).toContain('ErfInv');
+      expect(ev(['Quantile', ['NormalDistribution', 0, 1], 'p'])).toContain(
+        'ErfInv'
+      );
     });
 
     test('CE-2832 and CE-2834: binomial support survives substitution', () => {
-      const mass = ce.box(['PDF', ['BinomialDistribution', 'n', 'p'], 'k']).evaluate();
-      for (const [n, p, k] of [[3, 0, 0], [3, 1, 3], [0, 0, 0], [0, 1, 0]]) {
+      const mass = ce
+        .box(['PDF', ['BinomialDistribution', 'n', 'p'], 'k'])
+        .evaluate();
+      for (const [n, p, k] of [
+        [3, 0, 0],
+        [3, 1, 3],
+        [0, 0, 0],
+        [0, 1, 0],
+      ]) {
         expect(ev(['PDF', ['BinomialDistribution', n, p], k])).toBe('1');
         expect(mass.subs({ n, p, k }).evaluate().re).toBe(1);
       }
-      const cdf = ce.box(['CDF', ['BinomialDistribution', 'n', ['Rational', 1, 2]], 3]).evaluate();
+      const cdf = ce
+        .box(['CDF', ['BinomialDistribution', 'n', ['Rational', 1, 2]], 3])
+        .evaluate();
       for (const n of [2, 3, 4])
         expect(cdf.subs({ n }).evaluate().re).toBe(n <= 3 ? 1 : 15 / 16);
     });
 
     test('CE-2830: certain success after substitution puts all mass at zero', () => {
-      for (const d of [['GeometricDistribution', 'p'], ['NegativeBinomialDistribution', 2, 'p']]) {
+      for (const d of [
+        ['GeometricDistribution', 'p'],
+        ['NegativeBinomialDistribution', 2, 'p'],
+      ]) {
         const mass = ce.box(['PDF', d, 'k']).evaluate();
         const top = ce.box(['Quantile', d, 1]).evaluate();
         expect(mass.subs({ p: 1, k: 0 }).evaluate().re).toBe(1);
@@ -688,9 +702,9 @@ describe('distribution operators', () => {
 
     test('Binomial PMF is the exact rational Binomial(n,k)p^k(1-p)^{n-k}', () => {
       // PDF(Binomial(4, 1/2), 2) = C(4,2)(1/2)^2(1/2)^2 = 6/16 = 3/8
-      expect(ev(['PDF', ['BinomialDistribution', 4, ['Rational', 1, 2]], 2])).toBe(
-        '3/8'
-      );
+      expect(
+        ev(['PDF', ['BinomialDistribution', 4, ['Rational', 1, 2]], 2])
+      ).toBe('3/8');
       // Binomial CDF lowers to BetaRegularized
       expect(ev(['CDF', ['BinomialDistribution', 'n', 'p'], 'k'])).toContain(
         'BetaRegularized'
@@ -709,13 +723,15 @@ describe('distribution operators', () => {
       expect(ev(['PDF', ['UniformDistribution', 'a', 'b'], 'x'])).toContain(
         '/'
       );
-      expect(ev(['CDF', ['ExponentialDistribution', 'l'], 'x'])).toContain('e^');
+      expect(ev(['CDF', ['ExponentialDistribution', 'l'], 'x'])).toContain(
+        'e^'
+      );
     });
 
     test('discrete PMF at a numeric non-integer point is 0', () => {
-      expect(ev(['PDF', ['BinomialDistribution', 4, ['Rational', 1, 2]], 2.5])).toBe(
-        '0'
-      );
+      expect(
+        ev(['PDF', ['BinomialDistribution', 4, ['Rational', 1, 2]], 2.5])
+      ).toBe('0');
       expect(ev(['PDF', ['PoissonDistribution', 3], 1.5])).toBe('0');
     });
 
@@ -723,9 +739,9 @@ describe('distribution operators', () => {
       expect(ev(['CDF', ['UniformDistribution', 0, 1], -1])).toBe('0');
       expect(ev(['CDF', ['UniformDistribution', 0, 1], 2])).toBe('1');
       expect(ev(['CDF', ['ExponentialDistribution', 2], -1])).toBe('0');
-      expect(ev(['CDF', ['BinomialDistribution', 4, ['Rational', 1, 2]], 4])).toBe(
-        '1'
-      );
+      expect(
+        ev(['CDF', ['BinomialDistribution', 4, ['Rational', 1, 2]], 4])
+      ).toBe('1');
     });
   });
 
@@ -785,7 +801,7 @@ describe('distribution operators', () => {
         ev(['PDF', normal, 'x'])
       );
       expect(ev(['D', ['CDF', ['ExponentialDistribution', 3], 'x'], 'x'])).toBe(
-        'Which(x < 0, 0, "True", 3e^(-3x))'
+        'Which(x < 0, 0, True, 3e^(-3x))'
       );
       expect(ev(['D', ['CDF', normal, 'x'], 'x', 'x'])).toBe(
         ev(['D', ['PDF', normal, 'x'], 'x'])
@@ -845,14 +861,24 @@ describe('distribution operators', () => {
     test('CE-3394: the CDF of a normal distribution keeps the digits of the lower tail', () => {
       // References: `(1 + Erf(z/√2)) / 2` at a precision of 200 digits.
       const ce = new ComputeEngine();
-      const a = ce.box(['CDF', ['NormalDistribution', ['Rational', 5, 2], ['Rational', 1, 2]], -3]).N();
+      const a = ce
+        .box([
+          'CDF',
+          ['NormalDistribution', ['Rational', 5, 2], ['Rational', 1, 2]],
+          -3,
+        ])
+        .N();
       expect(a.re).toBe(1.9106595744986757e-28);
-      const b = ce.box(['CDF', ['NormalDistribution', 0, ['Rational', 1, 2]], -3]).N();
+      const b = ce
+        .box(['CDF', ['NormalDistribution', 0, ['Rational', 1, 2]], -3])
+        .N();
       expect(b.re).toBe(9.86587645037698e-10);
       const c = ce.box(['CDF', ['NormalDistribution', 0, 1], -11.5]).N();
       expect(c.re).toBe(6.595771446113675e-31);
       // The upper tail is next to 1.
-      expect(ce.box(['CDF', ['NormalDistribution', 0, 1], 11.5]).N().re).toBe(1);
+      expect(ce.box(['CDF', ['NormalDistribution', 0, 1], 11.5]).N().re).toBe(
+        1
+      );
     });
 
     test('CE-3394: the CDF of a normal distribution at machine precision', () => {
@@ -866,8 +892,7 @@ describe('distribution operators', () => {
 
     test('CE-3394: the symmetry of a normal distribution simplifies', () => {
       const cdf = (x: any) => ['CDF', ['NormalDistribution', 'mu', 'sigma'], x];
-      const simplified = (e: any) =>
-        ce.box(e).evaluate().simplify().toString();
+      const simplified = (e: any) => ce.box(e).evaluate().simplify().toString();
       const above = cdf(['Add', 'mu', 't']);
       const below = cdf(['Subtract', 'mu', 't']);
       expect(simplified(['Add', above, below])).toBe('1');
@@ -894,9 +919,9 @@ describe('distribution operators', () => {
     });
 
     test('Binomial PMF at exact rationals is an exact rational', () => {
-      expect(ev(['PDF', ['BinomialDistribution', 4, ['Rational', 1, 2]], 2])).toBe(
-        '3/8'
-      );
+      expect(
+        ev(['PDF', ['BinomialDistribution', 4, ['Rational', 1, 2]], 2])
+      ).toBe('3/8');
     });
 
     test('Poisson CDF .N() matches golden', () => {
@@ -934,7 +959,11 @@ describe('distribution operators', () => {
       // `evaluate()` with exact operands decides each `CDF(k) ≥ p` with
       // bigint rationals (`binomialQuantileExact`, `poissonQuantileExact`
       // in `numerics/distributions.ts`) and gives an exact integer.
-      const q = ce.box(['Quantile', ['BinomialDistribution', 10, ['Rational', 1, 2]], ['Rational', 1, 2]]);
+      const q = ce.box([
+        'Quantile',
+        ['BinomialDistribution', 10, ['Rational', 1, 2]],
+        ['Rational', 1, 2],
+      ]);
       const qe = q.evaluate();
       expect([qe.toString(), qe.isExact]).toEqual(['5', true]);
       expect(q.N().re).toBe(5);
@@ -987,13 +1016,21 @@ describe('distribution operators', () => {
       const k1 = Number(near1);
       const tail = (k: number) =>
         ce
-          .box(['Subtract', ['CDF', ['PoissonDistribution', 3], k], ['Subtract', 1, ['Power', 10, -17]]])
+          .box([
+            'Subtract',
+            ['CDF', ['PoissonDistribution', 3], k],
+            ['Subtract', 1, ['Power', 10, -17]],
+          ])
           .N().re;
       expect([tail(k1) >= 0, tail(k1 - 1) < 0]).toEqual([true, true]);
       // Further from 1, beyond the steps of the search: no value, no error.
       expect(
         ce
-          .box(['Quantile', ['PoissonDistribution', 3], ['Subtract', 1, ['Power', 10, -400]]])
+          .box([
+            'Quantile',
+            ['PoissonDistribution', 3],
+            ['Subtract', 1, ['Power', 10, -400]],
+          ])
           .evaluate().operator
       ).toBe('Quantile');
       // The upper tail is summed when k is above n/2.
@@ -1049,7 +1086,11 @@ describe('distribution operators', () => {
       // A parameter that is not rational.
       expect(
         ce
-          .box(['Quantile', ['PoissonDistribution', ['Sqrt', 2]], ['Rational', 1, 2]])
+          .box([
+            'Quantile',
+            ['PoissonDistribution', ['Sqrt', 2]],
+            ['Rational', 1, 2],
+          ])
           .evaluate().operator
       ).toBe('Quantile');
       // A distribution above the size limits of the exact search.
@@ -1060,13 +1101,21 @@ describe('distribution operators', () => {
       ).toBe('Quantile');
       expect(
         ce
-          .box(['Quantile', ['BinomialDistribution', 25001, ['Rational', 1, 2]], ['Rational', 1, 2]])
+          .box([
+            'Quantile',
+            ['BinomialDistribution', 25001, ['Rational', 1, 2]],
+            ['Rational', 1, 2],
+          ])
           .evaluate().operator
       ).toBe('Quantile');
       // A Poisson `λ` whose denominator is above 64 bits.
       expect(
         ce
-          .box(['Quantile', ['PoissonDistribution', ['Power', 10, -200000]], ['Rational', 1, 2]])
+          .box([
+            'Quantile',
+            ['PoissonDistribution', ['Power', 10, -200000]],
+            ['Rational', 1, 2],
+          ])
           .evaluate().operator
       ).toBe('Quantile');
       // `.N()` still gives the value.
@@ -1079,16 +1128,26 @@ describe('distribution operators', () => {
 
     test('discrete Quantile(CDF(k)) = k at integer k', () => {
       for (const k of [0, 2, 3, 5, 7]) {
-        const p = ce.box(['CDF', ['BinomialDistribution', 10, ['Rational', 1, 2]], k]);
+        const p = ce.box([
+          'CDF',
+          ['BinomialDistribution', 10, ['Rational', 1, 2]],
+          k,
+        ]);
         expect(
-          ce.box(['Quantile', ['BinomialDistribution', 10, ['Rational', 1, 2]], p]).N().re
+          ce
+            .box([
+              'Quantile',
+              ['BinomialDistribution', 10, ['Rational', 1, 2]],
+              p,
+            ])
+            .N().re
         ).toBe(k);
       }
       for (const k of [0, 1, 3, 4, 6]) {
         const p = ce.box(['CDF', ['PoissonDistribution', 3], k]);
-        expect(
-          ce.box(['Quantile', ['PoissonDistribution', 3], p]).N().re
-        ).toBe(k);
+        expect(ce.box(['Quantile', ['PoissonDistribution', 3], p]).N().re).toBe(
+          k
+        );
       }
     });
 
@@ -1137,12 +1196,18 @@ describe('distribution operators', () => {
           expect(numeric.re).toBe(k);
           expect(numeric.isExact).toBe(false);
         }
-        const uniform = engine.box(['Quantile', ['UniformDistribution', 0, 1], p]);
+        const uniform = engine.box([
+          'Quantile',
+          ['UniformDistribution', 0, 1],
+          p,
+        ]);
         expect(uniform.evaluate().isSame(engine.box(p).evaluate())).toBe(true);
-        expect(engine.box(['Quantile', ['NormalDistribution', 0, 1], p]).N().re)
-          .toBeCloseTo(8.757290348782315, 12);
-        expect(engine.box(['Quantile', ['ExponentialDistribution', 1], p]).N().re)
-          .toBeCloseTo(18 * Math.LN10, 12);
+        expect(
+          engine.box(['Quantile', ['NormalDistribution', 0, 1], p]).N().re
+        ).toBeCloseTo(8.757290348782315, 12);
+        expect(
+          engine.box(['Quantile', ['ExponentialDistribution', 1], p]).N().re
+        ).toBeCloseTo(18 * Math.LN10, 12);
       }
     });
 
@@ -1168,12 +1233,30 @@ describe('distribution operators', () => {
       // 50) or a finite sum (Poisson), which can differ from the machine
       // kernel of the search by more than its tolerance.
       const cases: [any, number[]][] = [
-        [['BinomialDistribution', 30, 0.93], [1, 5, 12, 25]],
-        [['BinomialDistribution', 400, ['Rational', 1, 3]], [60, 130, 150]],
-        [['BinomialDistribution', 3000, 0.93], [2780, 2797]],
-        [['PoissonDistribution', 150], [2, 25, 72, 135]],
-        [['PoissonDistribution', 20], [5, 10, 24]],
-        [['PoissonDistribution', 3], [7, 15, 20]],
+        [
+          ['BinomialDistribution', 30, 0.93],
+          [1, 5, 12, 25],
+        ],
+        [
+          ['BinomialDistribution', 400, ['Rational', 1, 3]],
+          [60, 130, 150],
+        ],
+        [
+          ['BinomialDistribution', 3000, 0.93],
+          [2780, 2797],
+        ],
+        [
+          ['PoissonDistribution', 150],
+          [2, 25, 72, 135],
+        ],
+        [
+          ['PoissonDistribution', 20],
+          [5, 10, 24],
+        ],
+        [
+          ['PoissonDistribution', 3],
+          [7, 15, 20],
+        ],
       ];
       for (const precision of ['machine', 21, 50] as const) {
         const ce2 = new ComputeEngine();
@@ -1193,40 +1276,70 @@ describe('distribution operators', () => {
       expect(ev(['Quantile', ['UniformDistribution', 'a', 'b'], 1])).toBe('b');
       expect(ev(['Quantile', ['ExponentialDistribution', 'l'], 0])).toBe('0');
       expect(ev(['Quantile', ['ExponentialDistribution', 'l'], 1])).toBe('+oo');
-      expect(ce.box(['Quantile', ['BinomialDistribution', 4, ['Rational', 1, 2]], 1]).N().re).toBe(4);
-      expect(ce.box(['Quantile', ['PoissonDistribution', 3], 0]).N().re).toBe(0);
+      expect(
+        ce
+          .box(['Quantile', ['BinomialDistribution', 4, ['Rational', 1, 2]], 1])
+          .N().re
+      ).toBe(4);
+      expect(ce.box(['Quantile', ['PoissonDistribution', 3], 0]).N().re).toBe(
+        0
+      );
     });
 
     test('p out of range produces an error node', () => {
-      expect(ce.box(['Quantile', ['NormalDistribution', 0, 1], 2]).evaluate().isValid).toBe(false);
-      expect(ce.box(['Quantile', ['NormalDistribution', 0, 1], -0.5]).evaluate().isValid).toBe(false);
+      expect(
+        ce.box(['Quantile', ['NormalDistribution', 0, 1], 2]).evaluate().isValid
+      ).toBe(false);
+      expect(
+        ce.box(['Quantile', ['NormalDistribution', 0, 1], -0.5]).evaluate()
+          .isValid
+      ).toBe(false);
     });
   });
 
   describe('Mean / Variance / StandardDeviation on distributions', () => {
     test('exact closed forms', () => {
       expect(ev(['Mean', ['NormalDistribution', 'mu', 'sigma']])).toBe('mu');
-      expect(ev(['StandardDeviation', ['NormalDistribution', 'mu', 'sigma']])).toBe(
-        'sigma'
-      );
-      expect(ev(['Variance', ['BinomialDistribution', 10, ['Rational', 1, 2]]])).toBe(
-        '5/2'
-      );
+      expect(
+        ev(['StandardDeviation', ['NormalDistribution', 'mu', 'sigma']])
+      ).toBe('sigma');
+      expect(
+        ev(['Variance', ['BinomialDistribution', 10, ['Rational', 1, 2]]])
+      ).toBe('5/2');
       expect(ev(['Mean', ['PoissonDistribution', 'lambda']])).toBe('lambda');
-      expect(ev(['Variance', ['PoissonDistribution', 'lambda']])).toBe('lambda');
+      expect(ev(['Variance', ['PoissonDistribution', 'lambda']])).toBe(
+        'lambda'
+      );
       expect(ev(['StandardDeviation', ['UniformDistribution', 0, 1]])).toBe(
         'sqrt(3)/6'
       );
       expect(ev(['Mean', ['ExponentialDistribution', 'l']])).toBe('1 / l');
       // Numeric moment checks
-      expect(napp(['Mean', ['BinomialDistribution', 10, ['Rational', 1, 4]]])).toBeCloseTo(2.5, 12);
-      expect(napp(['Variance', ['ExponentialDistribution', 2]])).toBeCloseTo(0.25, 12);
+      expect(
+        napp(['Mean', ['BinomialDistribution', 10, ['Rational', 1, 4]]])
+      ).toBeCloseTo(2.5, 12);
+      expect(napp(['Variance', ['ExponentialDistribution', 2]])).toBeCloseTo(
+        0.25,
+        12
+      );
     });
 
     test('data path is untouched', () => {
-      expect(ce.box(['Mean', ['List', 1, 2, 3, 4]]).evaluate().toString()).toBe('5/2');
-      expect(ce.box(['Variance', ['List', 1, 2, 3, 4]]).evaluate().toString()).toBe('5/3');
-      expect(ce.box(['StandardDeviation', ['List', 2, 4, 4, 4, 5, 5, 7, 9]]).N().re).toBeCloseTo(2.138089935, 6);
+      expect(
+        ce
+          .box(['Mean', ['List', 1, 2, 3, 4]])
+          .evaluate()
+          .toString()
+      ).toBe('5/2');
+      expect(
+        ce
+          .box(['Variance', ['List', 1, 2, 3, 4]])
+          .evaluate()
+          .toString()
+      ).toBe('5/3');
+      expect(
+        ce.box(['StandardDeviation', ['List', 2, 4, 4, 4, 5, 5, 7, 9]]).N().re
+      ).toBeCloseTo(2.138089935, 6);
     });
   });
 
@@ -1311,16 +1424,16 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
       '984375/8 * (1 / (x^2 + 10))^(11/2)'
     );
     expect(ev(['PDF', ['ChiSquareDistribution', 4], 'x'])).toBe(
-      'Which(0 < x, 1/4 * x * e^(-1/2 * x), "True", 0)'
+      'Which(0 < x, 1/4 * x * e^(-1/2 * x), True, 0)'
     );
     expect(ev(['PDF', ['BetaDistribution', 2, 3], 'x'])).toBe(
-      'Which(0 < x && x < 1, 12x * (1 - x)^2, "True", 0)'
+      'Which(0 < x && x < 1, 12x * (1 - x)^2, True, 0)'
     );
     expect(ev(['CDF', ['StudentTDistribution', 10], 'x'])).toContain(
       'BetaRegularized'
     );
     expect(ev(['CDF', ['ChiSquareDistribution', 4], 'x'])).toBe(
-      'Which(x <= 0, 0, "True", 1 - GammaRegularized(2, 1/2 * x))'
+      'Which(x <= 0, 0, True, 1 - GammaRegularized(2, 1/2 * x))'
     );
     // Compiled, each gives the interpreter's value at x = 3.
     const te = new ComputeEngine();
@@ -1359,11 +1472,7 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
         0.01783901114585432,
       ],
       [
-        [
-          'PDF',
-          ['NegativeBinomialDistribution', 600, ['Rational', 1, 2]],
-          600,
-        ],
+        ['PDF', ['NegativeBinomialDistribution', 600, ['Rational', 1, 2]], 600],
         0.011514072634301341,
       ],
       [['PDF', ['ChiSquareDistribution', 400], 400], 0.014098863842960411],
@@ -1418,17 +1527,19 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
   test('continuous quantiles: end points, symmetry, exact operands', () => {
     expect(ev(['Quantile', ['StudentTDistribution', 10], 0])).toBe('-oo');
     expect(ev(['Quantile', ['StudentTDistribution', 10], 1])).toBe('+oo');
-    expect(ev(['Quantile', ['StudentTDistribution', 10], ['Rational', 1, 2]])).toBe('0');
+    expect(
+      ev(['Quantile', ['StudentTDistribution', 10], ['Rational', 1, 2]])
+    ).toBe('0');
     expect(ev(['Quantile', ['ChiSquareDistribution', 3], 0])).toBe('0');
     expect(ev(['Quantile', ['BetaDistribution', 2, 3], 1])).toBe('1');
     // No closed form: an exact probability stays symbolic, and `.N()` gives
     // the value.
-    expect(ev(['Quantile', ['StudentTDistribution', 10], ['Rational', 3, 4]])).toBe(
-      'Quantile(StudentTDistribution(10), 3/4)'
-    );
-    expect(n(['Quantile', ['StudentTDistribution', 10], ['Rational', 3, 4]])).toBe(
-      '0.699812061312431627344'
-    );
+    expect(
+      ev(['Quantile', ['StudentTDistribution', 10], ['Rational', 3, 4]])
+    ).toBe('Quantile(StudentTDistribution(10), 3/4)');
+    expect(
+      n(['Quantile', ['StudentTDistribution', 10], ['Rational', 3, 4]])
+    ).toBe('0.699812061312431627344');
     expect(ev(['Quantile', ['StudentTDistribution', 'nu'], 0.3])).toBe(
       'Quantile(StudentTDistribution(nu), 0.3)'
     );
@@ -1462,7 +1573,10 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
     const big = new ComputeEngine();
     big.precision = 60;
     expect(
-      big.box(['Quantile', ['StudentTDistribution', 10], 0.975]).N().toString()
+      big
+        .box(['Quantile', ['StudentTDistribution', 10], 0.975])
+        .N()
+        .toString()
     ).toBe('2.22813885198627474839549066320180671785601936641673315471948');
   });
 
@@ -1498,7 +1612,7 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
     expect(ev(['PDF', ['GeometricDistribution', 1], 0])).toBe('1');
     expect(ev(['Quantile', ['GeometricDistribution', 1], 0.7])).toBe('0');
     expect(ev(['PDF', ['GeometricDistribution', 'p'], 'k'])).toBe(
-      'Which(floor(k) == k && 0 <= k, p * (1 - p)^k, "True", 0)'
+      'Which(floor(k) == k && 0 <= k, p * (1 - p)^k, True, 0)'
     );
   });
 
@@ -1509,9 +1623,9 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
     // 1 − P(at most 2 successes in 10 trials) = 1 − 56/1024.
     expect(ev(['CDF', d, 7])).toBe('121/128');
     expect(ev(['Quantile', d, ['Rational', 1, 2]])).toBe('2');
-    expect(ev(['Quantile', ['NegativeBinomialDistribution', 3, 0.5], 0.9])).toBe(
-      '6'
-    );
+    expect(
+      ev(['Quantile', ['NegativeBinomialDistribution', 3, 0.5], 0.9])
+    ).toBe('6');
   });
 
   test('hypergeometric: n draws from N items, K of them successes', () => {
@@ -1529,7 +1643,7 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
     expect(ev(['PDF', e, 4])).toBe('0');
     expect(ev(['Quantile', e, 0])).toBe('5');
     expect(ev(['PDF', e, 'k'])).toBe(
-      'Which(floor(k) == k && 5 <= k && k <= 10, 1/184756 * Binomial(15, k) * Binomial(5, 10 - k), "True", 0)'
+      'Which(floor(k) == k && 5 <= k && k <= 10, 1/184756 * Binomial(15, k) * Binomial(5, 10 - k), True, 0)'
     );
   });
 
@@ -1617,7 +1731,9 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
     // Near 1 the search is on the upper tail: the exact quantiles of these
     // doubles are 97 and 1125 (mpmath); the double CDF resolves them to
     // within a point.
-    const g = ce.box(['Quantile', ['GeometricDistribution', 0.3], 0.9999999999999991]).N().re;
+    const g = ce
+      .box(['Quantile', ['GeometricDistribution', 0.3], 0.9999999999999991])
+      .N().re;
     expect(Math.abs(g - 97)).toBeLessThanOrEqual(1);
     expect(
       ev([

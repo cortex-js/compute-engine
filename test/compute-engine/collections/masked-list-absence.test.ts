@@ -74,12 +74,12 @@ describe('a broadcast over a list restricted by a list of conditions', () => {
     expect(w.operator).toBe('If');
     expect(w.isCollection).toBe(true);
     expect(w.count).toBe(3);
-    expect(w.at(1)?.toString()).toBe('If("False", 10)');
-    expect(w.at(3)?.toString()).toBe('If("True", 30)');
+    expect(w.at(1)?.toString()).toBe('If(False, 10)');
+    expect(w.at(3)?.toString()).toBe('If(True, 30)');
     expect(Array.from(w.each()).map((x) => x.toString())).toEqual([
-      'If("False", 10)',
-      'If("False", 20)',
-      'If("True", 30)',
+      'If(False, 10)',
+      'If(False, 20)',
+      'If(True, 30)',
     ]);
   });
 
@@ -181,10 +181,7 @@ describe('Norm of an absent operand', () => {
       'Norm of a false restricted point',
       ['Norm', ['If', 'c', ['Tuple', 2, 3]]],
     ],
-    [
-      'Abs of a false restricted point',
-      ['Abs', ['If', 'c', ['Tuple', 2, 3]]],
-    ],
+    ['Abs of a false restricted point', ['Abs', ['If', 'c', ['Tuple', 2, 3]]]],
   ])('%s is NaN', (_, json) => {
     const e = c.box(json as never);
     expect(e.isValid).toBe(true);

@@ -61,11 +61,9 @@ function checkRel(name: string, actual, expected, rtol = 1e-9) scope console {
 // The period of a pendulum of length L released at the angle θ₀ is
 // T = 4 √(L/g) K(k²), with k = sin(θ₀/2) and K the complete elliptic
 // integral of the first kind in the parameter m = k².
-// workaround (CE-3762): the Epsil name `θ₀` and the LaTeX `\theta_0` are two
-// different names, so the parameter is spelled `theta_0` for the island.
 // workaround: the textbook `K(k^2)` is a product with a variable `K` in
 // LaTeX; the parser reads the MathJSON name `\operatorname{EllipticK}`.
-function pendulumPeriod(L: quantity, g: quantity, theta_0: number) -> quantity {
+function pendulumPeriod(L: quantity, g: quantity, θ₀: number) -> quantity {
   $4\sqrt{\frac{L}{g}}\,\operatorname{EllipticK}\left(\sin^2\frac{\theta_0}{2}\right)$
 }
 
@@ -434,13 +432,11 @@ checkNear(
   encircled,
   1e-12,
 )
-// workaround (CE-3919): over [0, ∞) the integral of the oscillating integrand
-// is 1.0000006, an error of 6e-7 that `nIntegrate` does not report.
 checkNear(
   "all the energy",
   nIntegrate(t => 2 * besselJ(1, t)^2 / t, 0, ∞),
   1,
-  1e-6,
+  1e-12,
 )
 
 // A grating of N slits: the interference factor sin²(Nφ/2) / sin²(φ/2) has
@@ -795,9 +791,7 @@ check(
   1 / x + x / 6 + 7x^3 / 360 + bigO(x^5),
 )
 check("residue of 1/sin^3", residue(1 / sin(z)^3, z, 0), 1 / 2)
-// workaround (CE-3766): `limit(1/sin(x) - 1/x, x, 0)` stays unevaluated; the
-// difference over a common denominator has the limit 0.
-check("limit at the pole", limit((x - sin(x)) / (x * sin(x)), x, 0), 0)
+check("limit at the pole", limit(1 / sin(x) - 1 / x, x, 0), 0)
 checkNear("nLimit at the pole", nLimit(1 / sin(x) - 1 / x, 0), 0, 1e-10)
 // The residue of π cot(πz) / z² at 0 gives ζ(2): Σ 1/n² = -½ Res = π²/6.
 check(

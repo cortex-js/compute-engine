@@ -45,7 +45,8 @@ describe('CE-3497 a limit with a coefficient that has a value', () => {
 
   test('a coefficient with no value or a value that is not a number', () => {
     const ce = new ComputeEngine();
-    const free = ce.parse(String.raw`\lim_{t\to\infty}\frac{t}{t+x}`);
+    // The limit depends on the sign of `x − 1`, so it has no closed form.
+    const free = ce.parse(String.raw`\lim_{t\to\infty}\frac{t^x}{t+1}`);
     expect(free.evaluate().operator).toBe('Limit');
     expect(free.N().isNaN).toBe(true);
     ce.assign('w', ce.parse('y+1'));

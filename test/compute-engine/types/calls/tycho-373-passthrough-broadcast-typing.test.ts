@@ -162,7 +162,8 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
       'ceArg_1',
       'ceArg_2',
     ] as any);
-    const tuple = 'tuple<vector<integer^2>, vector<integer^2>, vector<integer^2>>';
+    const tuple =
+      'tuple<vector<integer^2>, vector<integer^2>, vector<integer^2>>';
     const call = ce.box([
       'F_1',
       ['List', 1, 2],
@@ -747,7 +748,7 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
           ce.function('Tuple', [ce.True, ce.number(1)]),
         ]);
         expect(boolean.evaluate().toString()).toBe(
-          'Error(ErrorCode("incompatible-type", "number", "tuple<boolean, integer>"), ("True", 1))'
+          'Error(ErrorCode("incompatible-type", "number", "tuple<boolean, integer>"), (True, 1))'
         );
         // A numeric tuple and a tuple of open components are not changed.
         const open = ce.parse('f((a, a))');
@@ -1037,7 +1038,7 @@ describe('Tycho 373 — a pass-through parameter under list broadcast', () => {
     const e = ce.box(['V', 'Missing']);
     expect(e.type.toString()).toBe('tuple<boolean, integer>');
     const v = e.evaluate();
-    expect(v.toString()).toBe('("False", 1)');
+    expect(v.toString()).toBe('(False, 1)');
     expect(isSubtype(v.type.type, e.type.type)).toBe(true);
   });
 

@@ -816,7 +816,11 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
     const ce = fresh();
     ce.assign(
       'f',
-      e1(ce, ['Tuple', 'x', 'x'], '(x: broadcastable<T>) -> tuple<T, T> where T: number')
+      e1(
+        ce,
+        ['Tuple', 'x', 'x'],
+        '(x: broadcastable<T>) -> tuple<T, T> where T: number'
+      )
     );
     pin(ce, 5, 'tuple<integer, integer>', '(5, 5)');
     // The result keeps the operand's shape: a tuple cell may carry it.
@@ -1088,9 +1092,12 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
       const evaluated = ce.box(call as any).evaluate();
       expect(evaluated.toString()).toBe(expected);
       expect(evaluated.type.matches(staticType)).toBe(true);
-      expect(ce.box(['q', 1] as any).evaluate().type.matches(inBody)).toBe(
-        true
-      );
+      expect(
+        ce
+          .box(['q', 1] as any)
+          .evaluate()
+          .type.matches(inBody)
+      ).toBe(true);
     }
     // The literal that carries its signature, which the engine holds as an
     // operator definition: a call in the body of another function, and
@@ -1106,10 +1113,7 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
         const fixture = fresh();
         fixture.assign('f', e1(fixture, ['Tuple', 'x', 'x'], SIG));
         fixture.declare('u', 'list<integer> | set<integer>');
-        fixture.assign(
-          'q',
-          fixture.box(['Function', ['f', 'u'], 'k'] as any)
-        );
+        fixture.assign('q', fixture.box(['Function', ['f', 'u'], 'k'] as any));
         const staticType = fixture.box(call as any).type;
         expect(staticType.toString()).toBe(both);
         fixture.assign('u', fixture.box(value as any));
@@ -1179,10 +1183,11 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
       [['List', 1, 2], '[(1, 1),(2, 2)]'],
       [['Set', 1, 2], '(Set(1, 2), Set(1, 2))'],
     ] as const) {
-      const ce = declareAssign(
-        '(x: broadcastable<T>) -> tuple<T, T> where T',
-        ['Function', ['Tuple', 'x', 'x'], 'x']
-      );
+      const ce = declareAssign('(x: broadcastable<T>) -> tuple<T, T> where T', [
+        'Function',
+        ['Tuple', 'x', 'x'],
+        'x',
+      ]);
       ce.declare('u', 'broadcastable<integer> | set<integer>');
       const staticType = ce.box(['f', 'u'] as any).type;
       ce.assign('u', ce.box(value as any));
@@ -1252,10 +1257,7 @@ describe('§5.3 — D10: a lift-admitted operand binds its ELEMENT', () => {
       ['broadcastable<list<integer^2>>', matrix],
     ] as const) {
       const arm = new ComputeEngine();
-      arm.declare(
-        'f',
-        '(x: broadcastable<T>) -> tuple<T, T> where T: number'
-      );
+      arm.declare('f', '(x: broadcastable<T>) -> tuple<T, T> where T: number');
       arm.assign('f', arm.box(['Function', ['Tuple', 'x', 'x'], 'x'] as any));
       arm.declare('v', decl);
       const staticType = arm.box(['f', 'v'] as any).type;
@@ -1537,7 +1539,7 @@ describe('§5.7 — G10, the variable-correlated return is a TRUSTED ascription'
         .box(['f', 5] as any)
         .evaluate()
         .toString()
-    ).toBe('"True"');
+    ).toBe('True');
   });
 });
 
@@ -1759,7 +1761,12 @@ describe('§follow-up — operator-route broadcastability derives from `paramsAr
     const ce = fresh();
     ce.assign(
       'f',
-      e2(ce, ['Multiply', 2, 'x'], '(x: broadcastable<T>) -> T where T: number', 'x')
+      e2(
+        ce,
+        ['Multiply', 2, 'x'],
+        '(x: broadcastable<T>) -> T where T: number',
+        'x'
+      )
     );
     const call = ce.box(['f', ['List', 1, 2, 3]] as any);
     expect(call.evaluate().toString()).toBe('[2,4,6]');
@@ -1795,7 +1802,10 @@ describe('§follow-up — operator-route broadcastability derives from `paramsAr
 
   test('a GROUND annotated bare-assign broadcasts, and compiles to the same', () => {
     const ce = fresh();
-    ce.assign('k', e1(ce, ['Multiply', 2, 'x'], '(x: broadcastable<number>) -> number'));
+    ce.assign(
+      'k',
+      e1(ce, ['Multiply', 2, 'x'], '(x: broadcastable<number>) -> number')
+    );
     const call = ce.box(['k', ['List', 1, 2, 3]] as any);
     expect(call.evaluate().toString()).toBe('[2,4,6]');
     expect(call.type.toString()).toBe('vector<3>');
@@ -1820,7 +1830,10 @@ describe('§follow-up — operator-route broadcastability derives from `paramsAr
     // The lambda broadcast arm answers `[]`; the BUILTIN one answers `Nothing`.
     // A `broadcastable` lambda must keep taking its own arm.
     const ce = fresh();
-    ce.assign('k', e1(ce, ['Multiply', 2, 'x'], '(x: broadcastable<number>) -> number'));
+    ce.assign(
+      'k',
+      e1(ce, ['Multiply', 2, 'x'], '(x: broadcastable<number>) -> number')
+    );
     expect(
       ce
         .box(['k', ['List']] as any)
@@ -1900,7 +1913,10 @@ describe('§follow-up — operator-route broadcastability derives from `paramsAr
         .evaluate()
         .toString()
     ).toBe('[2,4,6]');
-    ce.assign('f', e1(ce, ['Multiply', 3, 'x'], '(x: broadcastable<number>) -> number'));
+    ce.assign(
+      'f',
+      e1(ce, ['Multiply', 3, 'x'], '(x: broadcastable<number>) -> number')
+    );
     expect(
       ce
         .box(['f', ['List', 1, 2, 3]] as any)

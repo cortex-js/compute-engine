@@ -93,7 +93,7 @@ describe('A string read out of range', () => {
   // CE-1556: the read is `text.at`, `undefined` out of range, which the
   // discharges read.
   test.each(strings)('IsMissing of %s is True', (_, read) => {
-    expect(interpret(['IsMissing', read])).toBe('"True"');
+    expect(interpret(['IsMissing', read])).toBe('True');
     expect(compiled(['IsMissing', read])).toBe(true);
   });
   test.each(strings)('Coalesce of %s is the next operand', (_, read) => {
@@ -120,7 +120,7 @@ describe('A present string', () => {
   ];
   test.each(present)('the discharges of %s', (_, v, value) => {
     expect(compiled(['IsMissing', v])).toBe(false);
-    expect(interpret(['IsMissing', v])).toBe('"False"');
+    expect(interpret(['IsMissing', v])).toBe('False');
     expect(compiled(['Coalesce', v, "'z'"])).toBe(value);
     expect(compiled(['AssertPresent', v])).toBe(value);
   });
@@ -128,7 +128,7 @@ describe('A present string', () => {
 
 describe('A colour read out of range', () => {
   test.each(colours)('IsMissing of %s declines', (_, read) => {
-    expect(interpret(['IsMissing', read])).toBe('"True"');
+    expect(interpret(['IsMissing', read])).toBe('True');
     expect(compiled(['IsMissing', read])).toBe('declined');
     expect(compiled(['IsMissing', read], 'glsl')).toBe('declined');
   });
@@ -183,7 +183,7 @@ describe('The other lanes, out of range', () => {
     ['a list of strings', ['At', ['List', ['List', "'a'"], ['List', "'b'"]], 'i'], 'declined', 'declined'],
   ];
   test.each(reads)('IsMissing of %s', (_, read, value, glsl) => {
-    expect(interpret(['IsMissing', read])).toBe('"True"');
+    expect(interpret(['IsMissing', read])).toBe('True');
     expect(compiled(['IsMissing', read])).toBe(value);
     expect(compiled(['IsMissing', read], 'glsl')).toBe(glsl);
   });
@@ -193,7 +193,7 @@ describe('The other lanes, out of range', () => {
     );
   });
   test('the rows of Chunk are never absent', () => {
-    expect(interpret(['IsMissing', ['Chunk', 'J', 2]])).toBe('"False"');
+    expect(interpret(['IsMissing', ['Chunk', 'J', 2]])).toBe('False');
     expect(compiled(['IsMissing', ['Chunk', 'J', 2]])).toBe(false);
     expect(compiled(['AssertPresent', ['Chunk', 'J', 2]])).toEqual([
       [1, 2],

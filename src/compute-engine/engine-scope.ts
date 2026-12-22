@@ -27,6 +27,7 @@ import {
 } from './boxed-expression/ambient-chain.js';
 import { _discardPendingSequencesOfScope } from './sequence.js';
 import { notePushedScope } from './pending-call-scopes.js';
+import { ScopeBindings } from './scope-bindings.js';
 import { setHolderCounting } from './boxed-expression/definition-restore-point.js';
 
 export function pushScope(
@@ -38,7 +39,7 @@ export function pushScope(
     ce,
     scope ?? {
       parent: ce.context?.lexicalScope,
-      bindings: new Map(),
+      bindings: new ScopeBindings(),
     },
     name
   );

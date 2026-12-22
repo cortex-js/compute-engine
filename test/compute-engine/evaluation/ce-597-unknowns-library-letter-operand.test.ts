@@ -103,8 +103,8 @@ describe('CE-597: a library letter at a value operand of a lazy operator', () =>
 // the collection literals, the argument of a function with no declared
 // signature.
 const VALUE_POSITIONS: [string, string, [string, ...unknown[]], string][] = [
-  ['N = 2', 'N=2', ['Equal', 'N', 2], '"True"'],
-  ['N > 2', 'N>2', ['Greater', 'N', 2], '"False"'],
+  ['N = 2', 'N=2', ['Equal', 'N', 2], 'True'],
+  ['N > 2', 'N>2', ['Greater', 'N', 2], 'False'],
   ['[N, 1]', '[N,1]', ['List', 'N', 1], '[2,1]'],
   ['(N, 1)', '(N,1)', ['Tuple', 'N', 1], '(2, 1)'],
   ['{N, 1}', '\\{N,1\\}', ['Set', 'N', 1], 'Set(1, 2)'],
@@ -340,11 +340,7 @@ describe('CE-597: names bound inside the expression are not repaired', () => {
 
   test('a block local `N` stays the local', () => {
     const ce = new ComputeEngine();
-    const expr = ce.box([
-      'Block',
-      ['Declare', 'N', "'integer'", 5],
-      'N',
-    ]);
+    const expr = ce.box(['Block', ['Declare', 'N', "'integer'", 5], 'N']);
     expect(expr.unknowns).toEqual([]);
     expect(expr.evaluate().toString()).toBe('5');
     expect(globalBinding(ce, 'N')).toBeUndefined();
@@ -357,7 +353,9 @@ describe('CE-597: names bound inside the expression are not repaired', () => {
     expect(expr.unknowns).toEqual(['N']);
     ce.assign('N', 3);
     expect(expr.evaluate().json).toBe('N');
-    expect(ce.box(['Limit', ['Evaluate', 'N'], 'x', 0]).evaluate().json).toBe(3);
+    expect(ce.box(['Limit', ['Evaluate', 'N'], 'x', 0]).evaluate().json).toBe(
+      3
+    );
   });
 });
 
@@ -537,7 +535,7 @@ describe('CE-597: a parenthesized operand', () => {
     expect(expr.json).toEqual(['Equal', 'N', 2]);
     expect(expr.unknowns).toEqual(['N']);
     ce.assign('N', 2);
-    expect(expr.evaluate().toString()).toBe('"True"');
+    expect(expr.evaluate().toString()).toBe('True');
     expect(ce.box(['N', 2.3]).evaluate().toString()).toBe('2.3');
   });
 });

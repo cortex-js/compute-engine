@@ -29,28 +29,26 @@ const value = (expr: unknown): string =>
 describe('MISSING — seam 1: relational and logic', () => {
   describe('scalar comparisons', () => {
     it('Equal against a scalar is False', () => {
-      expect(value(['Equal', 'Missing', 1])).toBe('"False"');
+      expect(value(['Equal', 'Missing', 1])).toBe('False');
     });
 
     it('NotEqual against a scalar is True', () => {
-      expect(value(['NotEqual', 'Missing', 1])).toBe('"True"');
+      expect(value(['NotEqual', 'Missing', 1])).toBe('True');
     });
 
     it('an ordering against a scalar is False', () => {
-      expect(value(['Less', 'Missing', 1])).toBe('"False"');
-      expect(value(['Greater', 'Missing', 1])).toBe('"False"');
+      expect(value(['Less', 'Missing', 1])).toBe('False');
+      expect(value(['Greater', 'Missing', 1])).toBe('False');
     });
 
     it('IdenticallyEqual against a scalar is False', () => {
-      expect(value(['IdenticallyEqual', 'Missing', 1])).toBe('"False"');
+      expect(value(['IdenticallyEqual', 'Missing', 1])).toBe('False');
     });
   });
 
   describe('element-wise comparison against a scalar', () => {
     it('is False at the absent position and decides the others', () => {
-      expect(value(['Equal', ['List', 1, 'Missing'], 1])).toBe(
-        '["True","False"]'
-      );
+      expect(value(['Equal', ['List', 1, 'Missing'], 1])).toBe('[True,False]');
     });
   });
 
@@ -58,38 +56,38 @@ describe('MISSING — seam 1: relational and logic', () => {
     it('an absent cell on either side makes the comparison False', () => {
       expect(
         value(['Equal', ['List', 1, 'Missing'], ['List', 1, 'Missing']])
-      ).toBe('"False"');
+      ).toBe('False');
     });
   });
 
   describe('connectives', () => {
     it('And reads an absent operand as False', () => {
-      expect(value(['And', 'Missing', 'True'])).toBe('"False"');
+      expect(value(['And', 'Missing', 'True'])).toBe('False');
     });
 
     it('And with a False operand is still False', () => {
-      expect(value(['And', 'Missing', 'False'])).toBe('"False"');
+      expect(value(['And', 'Missing', 'False'])).toBe('False');
     });
 
     it('Or reads an absent operand as False', () => {
-      expect(value(['Or', 'Missing', 'False'])).toBe('"False"');
+      expect(value(['Or', 'Missing', 'False'])).toBe('False');
     });
 
     it('Or with a True operand is still True', () => {
-      expect(value(['Or', 'Missing', 'True'])).toBe('"True"');
+      expect(value(['Or', 'Missing', 'True'])).toBe('True');
     });
 
     it('Not of an absent operand is True', () => {
-      expect(value(['Not', 'Missing'])).toBe('"True"');
+      expect(value(['Not', 'Missing'])).toBe('True');
     });
 
     it('Implies, Nand and Nor read an absent operand as False', () => {
       // An absent operand reads as `False` (user decision of 2026-11-02,
       // two-valued comparisons): `Missing ⇒ q` is `True`.
-      expect(value(['Implies', 'Missing', 'True'])).toBe('"True"');
-      expect(value(['Implies', 'Missing', 'False'])).toBe('"True"');
-      expect(value(['Nand', 'Missing', 'True'])).toBe('"True"');
-      expect(value(['Nor', 'Missing', 'False'])).toBe('"True"');
+      expect(value(['Implies', 'Missing', 'True'])).toBe('True');
+      expect(value(['Implies', 'Missing', 'False'])).toBe('True');
+      expect(value(['Nand', 'Missing', 'True'])).toBe('True');
+      expect(value(['Nor', 'Missing', 'False'])).toBe('True');
     });
   });
 });
@@ -112,9 +110,7 @@ describe('MISSING — seam 2: the absence-aware handlers', () => {
 
 describe('UNDEFINED is not an absent value', () => {
   it('IsMissing(Undefined) is False, and Undefined + 1 stays unevaluated', () => {
-    expect(ce.box(['IsMissing', 'Undefined']).evaluate().symbol).toBe(
-      'False'
-    );
+    expect(ce.box(['IsMissing', 'Undefined']).evaluate().symbol).toBe('False');
     expect(value(['Add', 'Undefined', 1])).toBe('"Undefined" + 1');
   });
 });

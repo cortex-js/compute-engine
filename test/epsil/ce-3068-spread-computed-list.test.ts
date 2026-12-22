@@ -61,8 +61,8 @@ describe('CE-3972 SPREAD IN A CALL OF A FUNCTION WITH NO DEFINITION', () => {
 
   test.each([
     [2, 'f(1, 2)', ['f', 1, 2]],
-    [3, '"True"', 'True'],
-    [5, '"True"', 'True'],
+    [3, 'True', 'True'],
+    [5, 'True', 'True'],
   ])('the witness, up to line %i', async (lines, text, json) => {
     const source = WITNESS.slice(0, lines).join('\n');
     const result = executeEpsil(new ComputeEngine(), source);

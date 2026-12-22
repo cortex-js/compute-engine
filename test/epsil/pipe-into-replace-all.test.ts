@@ -38,9 +38,9 @@ describe('PIPE INTO REPLACEALL', () => {
 
   test('either direct isSame slot takes the value, even for a qualified call', () => {
     const setup = 'let a = 1\n';
-    expect(run(setup + 'a |> isSame(1, _)')).toBe('"True"');
-    expect(run(setup + 'a |> std::isSame(1, _1)')).toBe('"True"');
-    expect(run(setup + 'a |> (v => isSame(v, 1))')).toBe('"False"');
+    expect(run(setup + 'a |> isSame(1, _)')).toBe('True');
+    expect(run(setup + 'a |> std::isSame(1, _1)')).toBe('True');
+    expect(run(setup + 'a |> (v => isSame(v, 1))')).toBe('False');
   });
 
   // The implicit argument is the value of the piped expression, as `_` is.
@@ -50,8 +50,8 @@ describe('PIPE INTO REPLACEALL', () => {
     ['let k = [h^2, 3h]', 'k[2]', 'replaceAll', 'Rule(h, 2)', '6'],
     ['let g = t^3', 'D(evaluate(g), t)', 'replaceAll', 'Rule(t, 2)', '12'],
     ['let e = x^2', 'e', 'std::replaceAll', 'Rule(x, 3)', '9'],
-    ['let a = 1', 'a', 'isSame', '1', '"True"'],
-    ['let a = 1', 'a', 'std::isSame', '1', '"True"'],
+    ['let a = 1', 'a', 'isSame', '1', 'True'],
+    ['let a = 1', 'a', 'std::isSame', '1', 'True'],
   ])('%s; %s |> %s(%s) is the form with `_`', (decl, topic, f, arg, value) => {
     expect(run(`${decl}\n${topic} |> ${f}(_, ${arg})`)).toBe(value);
     expect(run(`${decl}\n${topic} |> ${f}(${arg})`)).toBe(value);

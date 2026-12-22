@@ -199,7 +199,7 @@ let odd = n => false if n == 0 else even(n - 1)
     (_label, source) => {
       const { text, diagnostics } = run(source);
       expect(diagnostics).toEqual([]);
-      expect(text).toBe('["True","False","True"]');
+      expect(text).toBe('[True,False,True]');
     }
   );
 
@@ -213,7 +213,7 @@ function outer(k) -> boolean {
 }
 [outer(4), outer(7)]`);
     expect(nested.diagnostics).toEqual([]);
-    expect(nested.text).toBe('["True","False"]');
+    expect(nested.text).toBe('[True,False]');
     // Defined across separate programs on one engine (the REPL route), the
     // first definition's forward reference is fulfilled by the second.
     const ce = new ComputeEngine();
@@ -231,7 +231,7 @@ function outer(k) -> boolean {
       ...second.diagnostics,
       ...call.diagnostics,
     ]).toEqual([]);
-    expect(call.value.toString()).toBe('"True"');
+    expect(call.value.toString()).toBe('True');
   });
 });
 
@@ -436,7 +436,7 @@ let s = "racecar"
 let palindrome = Characters(s) == Reverse(Characters(s))
 (anagram, palindrome)`);
     expect(diagnostics).toEqual([]);
-    expect(text).toBe('("True", "True")');
+    expect(text).toBe('(True, True)');
   });
 });
 
@@ -452,7 +452,7 @@ let a = WithRandomSeed(7, [${draws}])
 let b = WithRandomSeed(7, [${draws}])
 (a == b, a)`);
     expect(diagnostics).toEqual([]);
-    expect(text).toBe('("True", [9,20,25])');
+    expect(text).toBe('(True, [9,20,25])');
   });
 });
 
@@ -771,7 +771,7 @@ let d48 = [1, 2, 3, 4, 6, 8, 12, 16, 24, 48]
 let d36 = [1, 2, 3, 4, 6, 9, 12, 18, 36]
 Intersection(d48, d36) == set(1, 2, 3, 4, 6, 12)`);
     expect(diagnostics).toEqual([]);
-    expect(text).toBe('"True"');
+    expect(text).toBe('True');
   });
 });
 
@@ -799,7 +799,7 @@ let x = 4
 let y = 5
 (1 < x <= 4, 1 < y <= 4)`);
     expect(diagnostics).toEqual([]);
-    expect(text).toBe('("True", "False")');
+    expect(text).toBe('(True, False)');
   });
 
   test('a comparison of two parenthesized comparisons compares truth values', () => {
@@ -811,7 +811,7 @@ let b = 1
 let c = -1
 ((a <= 0) == (b <= 0), (a <= 0) == (c <= 0), (a <= 0) != (c <= 0))`);
     expect(diagnostics).toEqual([]);
-    expect(text).toBe('("True", "False", "True")');
+    expect(text).toBe('(True, False, True)');
   });
 
   test('a comparison written as a call is an operand of the next comparison', () => {
@@ -820,7 +820,7 @@ let c = -1
     const { text, diagnostics } = run(`
 (Less(2, 1) == false, IdenticallyEqual(1, 1) == true)`);
     expect(diagnostics).toEqual([]);
-    expect(text).toBe('("True", "True")');
+    expect(text).toBe('(True, True)');
   });
 
   test('a truth table for logical AND, as a Map over pairs', () => {
@@ -828,7 +828,7 @@ let c = -1
 Map(p => p[1] && p[2],
     [(True, True), (True, False), (False, True), (False, False)])`);
     expect(diagnostics).toEqual([]);
-    expect(text).toBe('["True","False","False","False"]');
+    expect(text).toBe('[True,False,False,False]');
   });
 });
 

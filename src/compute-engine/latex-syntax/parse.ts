@@ -50,6 +50,7 @@ import {
   parseSymbol,
   parseInvalidSymbol,
   absorbSymbolSubscripts,
+  yieldToCommandWord,
 } from './parse-symbol.js';
 import type {
   IndexedLatexDictionary,
@@ -4727,9 +4728,11 @@ export class _Parser implements Parser {
     for (const [def, tokenCount] of this.peekDefinitions('symbol')) {
       this.index = start + tokenCount;
       // @todo: should capture symbol, and check it is not in use as a symbol,  function, or inferred (calling resolveSymbol() or something like it). Maybe not during parsing, but canonicalization
-      const result =
+      let result =
         typeof def.parse === 'function' ? def.parse(this, until) : def.name!;
       if (result === null) continue;
+      if (typeof result === 'string')
+        result = yieldToCommandWord(this, result, start);
       // A dictionary-spelled symbol (`\eta`, `\alpha`, …) followed by `_`
       // absorbs the subscript into a joined symbol name (`\eta_{w}` →
       // `eta_w`), under the same rule as the single-letter and
@@ -4750,7 +4753,7 @@ export class _Parser implements Parser {
       // base).
       if (typeof result === 'string' && this.peek === '_') {
         if (!this.resolveSymbol(result)?.subscriptEvaluate) {
-          const joined = absorbSymbolSubscripts(this, result);
+          const joined = absorbSymbolSubscripts(this, result, start);
           // The fold can SYNTHESIZE a name no other path sees (`eta_w`
           // from `\eta_{w}`), so the undeclared-symbol diagnostic must be
           // emitted here for it, exactly as the generic `parseSymbol()`
@@ -6778,7 +6781,7 @@ export class _Parser implements Parser {
         subscripts.length === 0
       ) {
         const id = symbolBase!.id;
-        const joined = absorbSymbolSubscripts(this, id);
+        const joined = absorbSymbolSubscripts(this, id, symbolBase!.start);
         if (joined !== id) {
           // The symbol is the joined name, not the base: replace the
           // `undeclared-symbol` diagnostic of the base, as the symbol

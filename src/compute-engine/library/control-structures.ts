@@ -253,8 +253,9 @@ import {
 import {
   FLAT_MASK_TYPE,
   armHasAction,
-  isListCondition,
+  isProvenListCondition,
   isStatementArm,
+  mayCompareWholeCollections,
 } from '../boxed-expression/conditional-value.js';
 import { isValueDef } from '../boxed-expression/utils.js';
 import { isOperatorDef } from '../boxed-expression/definition-guards.js';
@@ -1168,7 +1169,7 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
         // and its arms must be numbers or points (a boolean and a statement
         // are also accepted): an arm that is not is a static error, and the
         // whole `If` is that error (`selectionArmError`).
-        if (isListCondition(xs[0])) {
+        if (isProvenListCondition(xs[0])) {
           const armError = selectionArmError(engine, [xs[0]], xs.slice(1));
           if (armError !== undefined) return armError;
         }
@@ -1812,7 +1813,7 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
               ops[i],
               ops.filter((_, k) => k > i && k % 2 === 1)
             ) ?? ops[i];
-        if (ops.some((x, i) => i % 2 === 0 && isListCondition(x))) {
+        if (ops.some((x, i) => i % 2 === 0 && isProvenListCondition(x))) {
           const armError = selectionArmError(
             options.engine,
             ops.filter((_, i) => i % 2 === 0),
@@ -2900,8 +2901,17 @@ function evaluateConnective(
   // scalar decider (an absent operand read as `False`) must not collapse
   // the list, as in the ordinary connective (`evaluateShortCircuit()` in
   // `library/logic.ts`): `If(And([True, False], Missing), 1, 0)` is
-  // `[0, 0]`.
-  const elementwise = ops.some(isCollectionShaped);
+  // `[0, 0]`. The type of an operand can be a list when its value is one
+  // boolean (`x == c` for two lists, `mayCompareWholeCollections()`), so the
+  // value settles an operand that was evaluated, and the type settles the
+  // operands after it: in `x == c && g()`, a `False` comparison ends the walk
+  // and `g()` is not called.
+  let lastList = -1;
+  ops.forEach((x, i) => {
+    if (isCollectionShaped(x)) lastList = i;
+  });
+  let listSurvivor = false;
+  let decided = false;
   const survivors: Expression[] = [];
   // The first failed operand. As in the ordinary connective
   // (`evaluateShortCircuit()` in `library/logic.ts`), a failed operand does
@@ -2911,20 +2921,22 @@ function evaluateConnective(
   // no later operand decides. An operand after a deciding one is not
   // evaluated, so `If(And(False, <error>), 5, 7)` is `7`.
   let failed: Expression | undefined = undefined;
-  for (const x of ops) {
-    const r = evaluateCondition(x, numericApproximation);
+  for (let i = 0; i < ops.length; i++) {
+    const r = evaluateCondition(ops[i], numericApproximation);
     if (errorValue(r) !== undefined) {
-      if (elementwise) return r;
+      if (listSurvivor || i <= lastList) return r;
       failed ??= r;
       continue;
     }
-    if (!elementwise && sym(r) === decider) return ce.symbol(decider);
     survivors.push(r);
+    if (isCollectionShaped(r)) listSurvivor = true;
+    else if (sym(r) === decider) decided = true;
+    if (decided && !listSurvivor && i >= lastList) return ce.symbol(decider);
   }
   if (failed) return failed;
   // A collection-shaped survivor: the element-wise contract of the
   // connective, over the evaluated values.
-  if (survivors.some((r) => isCollectionShaped(r)))
+  if (listSurvivor)
     return ce
       .function(op, survivors)
       .evaluate(
@@ -2946,10 +2958,12 @@ function evaluateConnective(
  * needs a boolean condition (user decision 2026-11-25, CE-739).
  *
  * Without `evaluated`, `cond` is a list when its static type is a flat list
- * of booleans (`isListCondition()`): the canonical form. With `evaluated`,
+ * of booleans for every value of the parameters it reads
+ * (`isProvenListCondition()`): the canonical form. With `evaluated`,
  * `cond` is the value of the condition, and it is a list when it is an
  * indexed collection: the evaluation, for a condition whose static type
- * does not settle it (`M[1]` with `M: list<any>`).
+ * does not settle it (`M[1]` with `M: list<any>`, or `x == c` with `c` a list
+ * and `x` a parameter with no annotation).
  */
 function listConditionOfAction(
   ce: ComputeEngine,
@@ -2959,7 +2973,7 @@ function listConditionOfAction(
 ): Expression | undefined {
   const isList = evaluated
     ? isBroadcastableCollection(cond)
-    : isListCondition(cond);
+    : isProvenListCondition(cond);
   if (!isList || !arms.some((arm) => armHasAction(arm))) return undefined;
   return ce.typeError('boolean', cond.type, cond);
 }
@@ -3032,8 +3046,14 @@ function conditionOperand(ce: ComputeEngine, cond: Expression): Expression {
     // A condition that is a collection is a flat list of booleans, and
     // nothing else (selection rule of 2026-11-02, `docs/BROADCAST-MODEL.md`).
     // A collection type that cannot be one is refused
-    // (`isNeverFlatMaskType()`).
-    if (isSubtype(type, COLLECTION_SHAPE_TYPE) && isNeverFlatMaskType(type))
+    // (`isNeverFlatMaskType()`), except the type of a comparison that is one
+    // boolean when a parameter receives a collection
+    // (`mayCompareWholeCollections()`): `x == [[1, 2], [3, 4]]`.
+    if (
+      isSubtype(type, COLLECTION_SHAPE_TYPE) &&
+      isNeverFlatMaskType(type) &&
+      !mayCompareWholeCollections(cond)
+    )
       return ce.typeError(FLAT_MASK_TYPE, t, cond);
     // A flat list of booleans is finite. A type does not state that a list
     // is infinite: `Cycle([True, False])` is a `list<boolean>`, but it has no
@@ -3213,7 +3233,7 @@ function selectionArmError(
 ): Expression | undefined {
   let length: number | undefined;
   for (const c of conds) {
-    if (!isListCondition(c)) continue;
+    if (!isProvenListCondition(c)) continue;
     const n = staticListLength(c.type.type);
     if (n === undefined) continue;
     if (length !== undefined && n !== length)
@@ -3428,6 +3448,18 @@ function evaluateElementwiseSelection(
 
   const mismatch = broadcastLengthMismatch(ce, participants);
   if (mismatch) return mismatch;
+
+  // The canonical form checks the kinds of the arms only when the type of a
+  // condition is a list for every value (`isProvenListCondition()`). For
+  // another condition, they are checked now that its value is a list.
+  if (!clauses.some(({ cond }) => isProvenListCondition(cond))) {
+    const armError = selectionArmError(
+      ce,
+      [],
+      clauses.map(({ arm }) => arm)
+    );
+    if (armError !== undefined) return armError;
+  }
 
   // 2/ Compute the selection: at each position, the index of the first
   // clause whose condition is `True` there, and `NO_MATCH` when no condition

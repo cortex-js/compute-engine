@@ -36,9 +36,8 @@ from "./ellipsoid.epsil" import (
   fromEcef, bowringLatitude,
 )
 // `GeoPoint` comes through `geodesic.epsil`, which exports it again.
-// workaround (CE-3914): each name is listed; `import all` does not hide the
-// library function `haversine` (a static error: "`Haversine` has signature
-// `(real) -> number`").
+// Each name is listed: `import all` would import its `inverse` too, which
+// conflicts with the `inverse` of the projections.
 from "./geodesic.epsil" import (
   GeoPoint, haversine, initialBearing, finalBearing, destination, midpoint,
   crossTrack, rhumbLine,
