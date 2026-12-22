@@ -2,6 +2,13 @@
 
 ### Resolved Issues
 
+- **`explain('solve')` of alternatives gives the roots that `solve()` gives**
+  (CE-4004). For `\sin(x)=-1 \lor x=5`, the result is `[-π/2, 5]`; it was
+  `[-π/2, 3π/2, 5]`, with one periodic root twice. A step now names the root
+  that is removed. For `x^2=a \lor x=5` with `x` declared `real`, the result
+  holds the roots with their condition, `If(0 <= a, sqrt(a))` and
+  `If(0 <= a, -sqrt(a))`, and `5`; it was an unevaluated `Solve`.
+
 - **In Epsil, a loop written as the argument of a call gets a hint that is valid
   code** (CE-3900). For `timing(for k in 1..3 { s = s + k })`, the hint is
   `timing(do { for k in 1..3 { s = s + k } })`; it was
