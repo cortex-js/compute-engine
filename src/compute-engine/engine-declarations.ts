@@ -3447,23 +3447,27 @@ function isFunctionLiteralValue(value: AssignValue): boolean {
  * callable that the dependent's contract was checked against. */
 function withDependentEffectRollback<T>(ce: IComputeEngine, write: () => T): T {
   const definitions = new DefinitionRestorePoint(ce);
-  const restoreRegistry = provisionalRegistryRollbackPoint(ce);
+  const finishRegistry = provisionalRegistryRollbackPoint(ce);
+  let refuse = false;
   definitions.open();
   try {
     return write();
   } catch (error) {
-    if (isEffectContractError(error)) {
+    refuse = isEffectContractError(error);
+    throw error;
+  } finally {
+    if (refuse) {
       const restored = definitions.recorded;
       try {
         definitions.restore();
       } finally {
-        restoreRegistry();
+        finishRegistry('restore');
         if (restored) ce._noteStateEvent({ kind: 'binding-repair' });
       }
+    } else {
+      definitions.close();
+      finishRegistry('keep');
     }
-    throw error;
-  } finally {
-    definitions.close();
   }
 }
 

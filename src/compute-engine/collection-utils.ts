@@ -7426,6 +7426,45 @@ function literalWithTailOperands(expr: Expression): Expression {
   );
 }
 
+/**
+ * Whether the call of `head` with `nops` operands, the first of type `base`,
+ * reads one element of an indexed collection or a tuple. Such an element is
+ * never a `Sequence`, so the read is one element of a literal, whatever its
+ * type. The default of `First(xs, default)` can be a `Sequence`, and so can a
+ * value of a dictionary, which is stored as it is. `At` with several indices
+ * can end in a dictionary (`rows[1]["a"]`), so it is not such a read.
+ */
+export function readsOneElement(
+  head: string,
+  nops: number,
+  base: Type | undefined
+): boolean {
+  if (base === undefined) return false;
+  if (head === 'At')
+    return (
+      nops === 2 &&
+      (isSubtype(base, 'indexed_collection<any>') || isSubtype(base, 'tuple'))
+    );
+  return nops === 1 && ['First', 'Second', 'Third', 'Last'].includes(head);
+}
+
+/** Whether `x`, an element of a literal, is a call typed `collection`, which
+ * can evaluate to a `Sequence`. */
+function mayGiveSequence(x: Expression): boolean {
+  if (!isFunction(x)) return false;
+  const t = x.type.type;
+  // A point or a row: no subtype test for each element of a long list.
+  if (typeof t !== 'string' && (t.kind === 'tuple' || t.kind === 'list'))
+    return false;
+  return (
+    t !== 'any' &&
+    t !== 'unknown' &&
+    isSubtype('collection', t) &&
+    !x.isCollection &&
+    !readsOneElement(x.operator, x.nops, x.ops[0]?.type.type)
+  );
+}
+
 function isTailCall(x: Expression): boolean {
   return isFunction(x, 'Tail') && x.nops === 1 && isLibraryOperator(x, 'Tail');
 }
@@ -7666,6 +7705,10 @@ export function basicIndexedCollectionHandlers(): CollectionHandlers {
 
     elttype: (expr) => {
       if (!isFunction(expr) || expr.nops === 0) return 'unknown';
+      // The elements of a call that can give several values are not known
+      // (`mayGiveSequenceD()`, `library/collections.ts`).
+      if (expr._numericStore === undefined && expr.ops.some(mayGiveSequence))
+        return 'unknown';
       if (expr.operator === 'Tuple')
         return collectionElementType(expr.type.type) ?? 'unknown';
       const store = expr._numericStore;

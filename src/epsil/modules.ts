@@ -580,23 +580,21 @@ function createSession(
    * not given again (`scoped-registry.ts`, `SERIALS`).
    */
   const run = (record: ModuleRecord): Problem | undefined => {
-    const rollbacks = [
-      ce._typeRegistryRollbackPoint(),
-      ce._protocolRegistryRollbackPoint(),
-      provisionalRegistryRollbackPoint(ce),
-    ];
-    const rollback = () => {
-      for (const back of rollbacks) back();
-    };
-    let problem: Problem | undefined;
+    const rollbackTypes = ce._typeRegistryRollbackPoint();
+    const rollbackProtocols = ce._protocolRegistryRollbackPoint();
+    const finishRegistry = provisionalRegistryRollbackPoint(ce);
+    let success = false;
     try {
-      problem = runModule(record);
-    } catch (e) {
-      rollback();
-      throw e;
+      const problem = runModule(record);
+      success = problem === undefined;
+      return problem;
+    } finally {
+      finishRegistry(success ? 'keep' : 'restore');
+      if (!success) {
+        rollbackTypes();
+        rollbackProtocols();
+      }
     }
-    if (problem !== undefined) rollback();
-    return problem;
   };
 
   /** Run the module of `record` in a new scope, under rules M3, M4 and M6:

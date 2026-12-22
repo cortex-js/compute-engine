@@ -1400,7 +1400,6 @@ function collectStaticDiagnostics(
   // The registry of definitions to re-derive when a name gains a definition
   // (`provisional-application.ts`) is engine-wide: it is put back too, and
   // so is the registry of value kinds.
-  const rollbackRegistry = provisionalRegistryRollbackPoint(ce);
   const rollbackKinds = kindRegistryRollbackPoint(ce);
   const typeVersion = ce._typeVersion;
   // The engine requires the depth counter IN ADDITION to the frame name (so a
@@ -1430,6 +1429,7 @@ function collectStaticDiagnostics(
     ce.context.lexicalScope
   );
   outerDefinitions.open();
+  const finishRegistry = provisionalRegistryRollbackPoint(ce);
   const narrowingSink = ce._narrowingSink;
   ce._narrowingSink = undefined;
 
@@ -1493,7 +1493,7 @@ function collectStaticDiagnostics(
     run(rollbackTypes);
     run(rollbackProtocols);
     if (keep !== undefined) run(keep);
-    run(rollbackRegistry);
+    run(() => finishRegistry('restore'));
     run(rollbackKinds);
     const restored = outerDefinitions.recorded;
     run(() => outerDefinitions.restore());

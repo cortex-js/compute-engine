@@ -114,6 +114,7 @@ import {
   isFiniteWhenCounted,
   isWalkableWhenCounted,
   readingTailOperands,
+  readsOneElement,
   broadcastOverIndexedCollections,
   canEnumerateFiniteSource,
   canEnumerateOperand,
@@ -6078,11 +6079,15 @@ function stringLiteralOf(d: OperandDescriptor): string | undefined {
  * literal's tier, never its literal type). Interned, so every `(x, y)` of
  * two reals in a 5,000-point list is typed by one `tuple<real, real>`
  * object and the list's cells join by identity.
+ *
+ * With an operand that can give several values (`mayGiveSequenceD()`), the
+ * number of components is not known, and the type is the bare `tuple`.
  */
 function tupleTypeOfD(
   ops: ReadonlyArray<OperandDescriptor>,
   engine?: PureEngineView
 ): Type {
+  if (ops.some(mayGiveSequenceD)) return 'tuple';
   return internType({
     kind: 'tuple',
     elements: ops.map((op) => {
@@ -6099,6 +6104,90 @@ function tupleTypeOfD(
       };
     }),
   });
+}
+
+/**
+ * Whether the element `op` of a list, set or tuple literal is a call typed
+ * `collection` (or by a union that holds it), which can evaluate to a
+ * `Sequence` (`Tail` is typed `collection`). The literal then has one element
+ * for each operand of the sequence, so neither the type nor the number of its
+ * elements is known before the evaluation. The descriptor form of the test in
+ * `isLiteralWithSequenceElement()` (`boxed-expression/listed-element.ts`).
+ *
+ * An element read gives one value, whatever its type (`readsOneElement()`).
+ *
+ * A call typed `any` or `unknown` can give a `Sequence` too. It is not
+ * reported here: the element type of the literal is already open.
+ *
+ * A lazy view typed `collection` (`Filter` over a source of unknown kind) is
+ * reported although it is one element: a descriptor does not tell it from
+ * the other calls (`facts.collection` is true for both, from the type).
+ */
+function mayGiveSequenceD(op: OperandDescriptor): boolean {
+  // The structure is read first: a list of points has no subtype test for
+  // each coordinate.
+  const s = op.structureOf?.();
+  return (
+    s?.kind === 'application' &&
+    op.type !== 'any' &&
+    op.type !== 'unknown' &&
+    isSubtype('collection', op.type) &&
+    !readsOneElement(s.head, s.children.length, s.children[0]?.type)
+  );
+}
+
+/**
+ * Whether the type of `d` holds a bare `tuple` that comes from a tuple literal
+ * with a call that can give several values (`tupleTypeOfD()`), and not from a
+ * declaration: `d` is that literal, or a literal or a call that holds it
+ * (`[(g(u), 5)]`, `Reverse([(g(u), 5)])`). The structure is walked only when
+ * the type holds a bare `tuple`.
+ */
+function holdsOpenTupleLiteralD(d: OperandDescriptor): boolean {
+  const holdsBareTuple = (t: Type | undefined, depth: number): boolean =>
+    t !== undefined &&
+    depth < 8 &&
+    elementTypeArms(t).some(
+      (arm) =>
+        arm === 'tuple' ||
+        (typeof arm !== 'string' &&
+          arm.kind !== 'tuple' &&
+          holdsBareTuple(collectionElementType(arm), depth + 1))
+    );
+  const holds = (x: OperandDescriptor): boolean => {
+    const s = x.structureOf?.();
+    if (s?.kind === 'tuple')
+      return s.elements.some((e) => mayGiveSequenceD(e) || holds(e));
+    if (s?.kind === 'list-literal') return s.elements.some(holds);
+    return s?.kind === 'application' && s.children.some(holds);
+  };
+  return holdsBareTuple(d.type, 0) && holds(d);
+}
+
+/** The type that the element `op` of a `List` or `Set` literal contributes to
+ * the element type: `unknown` for a call that can give several values. */
+function literalComponentTypeD(op: OperandDescriptor): Type {
+  return mayGiveSequenceD(op) ? 'unknown' : storedComponentTypeD(op);
+}
+
+/**
+ * Whether the position `position` (1-based, negative from the end) is past
+ * the written components of the tuple literal `xs`, and a component is a call
+ * with no known type. The call can give several values, so the position can
+ * exist. (A literal with a call typed `collection` is typed `tuple`, with no
+ * components: `tupleTypeOfD()`.)
+ */
+function readsPastOpenCallD(xs: OperandDescriptor, position: number): boolean {
+  const s = xs.structureOf?.();
+  return (
+    s?.kind === 'tuple' &&
+    Math.abs(position) > s.elements.length &&
+    s.elements.some(
+      (x) =>
+        (x.type === 'any' || x.type === 'unknown') &&
+        x.structureOf?.()?.kind === 'application'
+    )
+  );
 }
 
 /**
@@ -7952,6 +8041,7 @@ function componentResultTypeD(
 ): Type {
   const t = xs.type;
   if (typeof t !== 'string' && t.kind === 'tuple') {
+    if (readsPastOpenCallD(xs, position)) return 'unknown';
     const n = t.elements.length;
     const i = position < 0 ? n + position + 1 : position;
     if (i >= 1 && i <= n) return t.elements[i - 1].type;
@@ -9989,6 +10079,10 @@ function pointComponentTypeD(xs: OperandDescriptor, position: number): Type {
   // typed from its point: the `missing` arm is stripped before this handler
   // runs.)
   if (t === 'missing') return 'number';
+  // A tuple literal typed `tuple` because a call in it can give several values
+  // is not a declaration of a point of numbers, which the readings below take
+  // a bare `tuple` for: its coordinate can be any value.
+  if (holdsOpenTupleLiteralD(xs)) return 'unknown';
   // Strings are indexed character data, not lists of numeric points.
   if (isSubtype(t, 'string')) return withMarker('character');
   // The bare `tuple` (a point of unknown arity: what a callback declared
@@ -10759,7 +10853,7 @@ function foldLevelD(
   const stored = distinctTypes(start.components);
 
   for (const op of ops) {
-    if (components) stored.add(storedComponentTypeD(op));
+    if (components) stored.add(literalComponentTypeD(op));
     if (blocked) {
       if (!components) break;
       continue;
@@ -14799,7 +14893,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           internType({
             kind: 'list',
             elements: literalElementType(
-              ops.map((op) => storedComponentTypeD(op))
+              ops.map((op) => literalComponentTypeD(op))
             ),
           }),
         context.engine._typeResolver
@@ -14909,7 +15003,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         internType({
           kind: 'set',
           elements: literalElementType(
-            ops.map((op) => storedComponentTypeD(op))
+            ops.map((op) => literalComponentTypeD(op))
           ),
         }),
         context.engine._typeResolver
@@ -20599,6 +20693,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (key !== undefined && isSubtype(key.type, 'integer')) {
             const raw = descriptorLiteralValue(key);
             if (typeof raw === 'number' && Number.isFinite(raw)) {
+              if (t === ops[0].type && readsPastOpenCallD(ops[0], raw))
+                return 'unknown';
               const i = raw < 0 ? n + raw + 1 : raw;
               if (i >= 1 && i <= n) return tt.elements[i - 1].type; // in-range
               // A tuple that only the index reads of a bare parameter made
