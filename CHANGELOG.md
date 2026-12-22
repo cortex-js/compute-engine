@@ -24,6 +24,14 @@
 - **A program that defines a function with a library name compiles** where the
   same program with another name does.
 
+### Resolved Issues
+
+- **In a Document, `callSiteTypes` reports a call that a stated parameter type
+  refuses** (CE-4026). With `q` stated `number` in `s(q) = 2q`, the formula or
+  the value row `s((1, 2))` now gives `tuple<real, real>`, as `s(C)` with
+  `C = (1, 2)` does; it gave `undefined`. The call is still an error. A row
+  with any other error still gives no type.
+
 ## 0.231.2 _2026-12-21_
 
 ### New Features

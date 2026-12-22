@@ -50,6 +50,7 @@ import {
   optionalParameterTarget,
 } from '../boxed-expression/function-literal.js';
 import { isLibraryOperator } from '../library-shadowing.js';
+import { typeErrorExpectedType } from '../engine-validation-entrypoints.js';
 import { signatureStringError } from '../function-utils.js';
 import { declaredBinderNamesOf } from '../boxed-expression/binding-sites.js';
 import { noteBorrowedBinding } from '../engine-inspectable-scope.js';
@@ -104,7 +105,12 @@ export interface PreparedDocumentDefinition {
    * Advisory argument types of a function row, one entry per parameter: the
    * join of the static types of the arguments at that position in every call
    * of the function from the bodies of the revision's definition rows (value
-   * rows and function rows that are not errors) and from the formula rows.
+   * rows and function rows) and from the formula rows. A row that is an
+   * error gives no evidence, except when its only errors are arguments that
+   * calls of functions of the document refuse for their type: such an
+   * argument gives its own type. With `q` stated `number` in `s(q) = 2q`,
+   * the call `s((1, 2))` is an error and gives `tuple<real, real>`, so that
+   * a host can see that the stated type is too narrow.
    * In a formula row and in a value row that reads a field axis (a field
    * definition such as `c = l(a, a + b, t)`), an argument that reads a field
    * axis (such as the plot axis `t`) or a field value is open, and the other
@@ -116,8 +122,7 @@ export interface PreparedDocumentDefinition {
    * evidence of its declared input type. A formula row that calls a
    * function of the document is canonicalized only to read these types, in
    * a scope of its own that is then discarded: it gives no definition and
-   * no row error, and a formula row that is not valid gives no evidence.
-   * Another free name of a formula
+   * no row error. Another free name of a formula
    * row has the type of the input that the host declared with that name,
    * and is otherwise open. Each argument type is widened: a number becomes
    * `real`, or `number` when it may be complex, and a list, a set or a tuple
@@ -741,6 +746,44 @@ function boundNames(ce: IComputeEngine, expr: Expression): readonly string[] {
 }
 
 /**
+ * The argument that the check of a call against the type of its parameter
+ * replaced with the `incompatible-type` error `op`, or `undefined` when `op`
+ * is not such an error. An `Error` expression that the source of a row holds
+ * is not one: only an error that the engine made has an expected type.
+ */
+function refusedArgument(op: Expression): Expression | undefined {
+  if (!isFunction(op, 'Error') || op.nops < 2) return undefined;
+  return typeErrorExpectedType(op) === undefined ? undefined : op.op2;
+}
+
+/**
+ * Whether each error in `expr` is an argument that a call of a function in
+ * `arities` refuses for its type (`refusedArgument()`).
+ */
+function hasOnlyRefusedArguments(
+  expr: Expression,
+  arities: ReadonlyMap<string, number>
+): boolean {
+  const pending: Expression[] = [expr];
+  while (pending.length > 0) {
+    const x = pending.pop()!;
+    if (isDictionary(x)) {
+      for (const value of x.values) pending.push(value);
+      continue;
+    }
+    if (!isFunction(x)) {
+      if (!x.isValid) return false;
+      continue;
+    }
+    if (x.operator === 'Error') return false;
+    const isCall = arities.has(x.operator);
+    for (const op of x.ops)
+      pending.push((isCall ? refusedArgument(op) : undefined) ?? op);
+  }
+  return true;
+}
+
+/**
  * Add to `evidence` the argument types of the calls of the functions in
  * `arities`, from one walk over the canonical `bodies`. The walk reads the
  * types before it returns, so a body boxed in a scope of its own is read
@@ -748,8 +791,10 @@ function boundNames(ce: IComputeEngine, expr: Expression): readonly string[] {
  * literal one of whose parameters has the function's name is not a call of
  * it. A function whose name is read as a value (`Map(L, d)`, `f(d)`) has no
  * evidence. The operands of `Hold` and `Quote` are not walked. An argument
- * that `isOpen` accepts is open, as an argument of an open type; `bound`
- * holds the names that a binder around the argument binds (`boundNames`).
+ * that the call refuses for its type gives its own type, not `error`. An
+ * argument that `isOpen` accepts is open, as an argument of an open type;
+ * `bound` holds the names that a binder around the argument binds
+ * (`boundNames`).
  */
 function readCallSites(
   ce: IComputeEngine,
@@ -822,9 +867,10 @@ function readCallSites(
       )
         evidence.set(expr.operator, null);
       else
-        expr.ops.forEach((arg, i) => {
+        expr.ops.forEach((op, i) => {
           const types = slots[i];
           if (types === null) return;
+          const arg = refusedArgument(op) ?? op;
           const type = arg.type.type;
           if (type === 'never' || arg.type.matches('error')) slots[i] = null;
           // An open argument gives no evidence at its position.
@@ -933,6 +979,10 @@ export function prepareDocument(
       // The canonical body of each field, in the function literal of its
       // helper, where an axis is a `real`. It is read only for call sites.
       const fieldBodies = new Map<string, Expression>();
+      // The canonical body that made each rejected row an error, by row
+      // name. It is read only for call sites. The body of a rejected field is
+      // in `fieldBodies`.
+      const rejectedBodies = new Map<string, Expression>();
       const rowReferences = new Map<string, readonly string[]>();
       const rowErrors = new Map<string, Expression>();
       // The document values that a row asked for as indexed bases and that
@@ -1528,6 +1578,7 @@ export function prepareDocument(
       ) {
         const error =
           invalid.errors[0] ?? ce.error('invalid-document-definition');
+        if (!fieldBodies.has(failed)) rejectedBodies.set(failed, invalid);
         for (const name of group) {
           const { row, head } = declarations.get(name)!;
           const diagnostic =
@@ -1851,8 +1902,10 @@ export function prepareDocument(
                   "'broadcastable<real>'",
                 ]),
               ]);
-              if (!literal.isValid)
+              if (!literal.isValid) {
+                if (isFunction(literal)) fieldBodies.set(name, literal.op1);
                 return rejectComponent(group, name, literal);
+              }
               const field = literal.type.type;
               if (
                 first.row.valueType !== undefined &&
@@ -2402,13 +2455,23 @@ export function prepareDocument(
       // body calls.
       const bodyEvidence = new Map<string, CallSiteEvidence>();
       for (const [name, { row }] of declarations) {
-        if (rowErrors.has(row.id) || fields.has(name)) continue;
+        if (fieldBodies.has(name)) continue;
         let read = reusedRows.has(name)
           ? candidates.get(name)!.evidence
           : undefined;
         if (read === undefined) {
+          let body = bodies.get(name)!;
+          if (rowErrors.has(row.id)) {
+            const rejected = rejectedBodies.get(name);
+            if (
+              rejected === undefined ||
+              !hasOnlyRefusedArguments(rejected, arities)
+            )
+              continue;
+            body = rejected;
+          }
           read = new Map();
-          readCallSites(ce, [bodies.get(name)!], arities, read);
+          readCallSites(ce, [body], arities, read);
         }
         bodyEvidence.set(name, read);
         mergeCallSiteEvidence(evidence, read);
@@ -2416,10 +2479,11 @@ export function prepareDocument(
       // A formula row that calls a function of the document is boxed only
       // to read the types of its arguments, in a scope of its own: a free
       // name, or a name that the row declares, is declared there, not in the
-      // revision or in another row. A row that does not box, or is not
-      // valid, gives no evidence. An argument that reads a field axis or a
-      // field value is open: its value depends on the point of the field. A
-      // name that a binder around it binds (`\sum_{t=1}^{3}`) is not a read.
+      // revision or in another row. A row that does not box, or has an error
+      // other than a refused argument, gives no evidence. An argument that
+      // reads a field axis or a field value is open: its value depends on the
+      // point of the field. A name that a binder around it binds
+      // (`\sum_{t=1}^{3}`) is not a read.
       // The type policy also checks formulas that only read document values,
       // since a promoted value contract can invalidate one of those reads.
       // A canonical read of a field value is a call of its helper with the
@@ -2474,7 +2538,11 @@ export function prepareDocument(
       // A field definition gives evidence as a formula row does: an argument
       // that reads an axis or a field value is open, and the others are read.
       for (const [name, body] of fieldBodies) {
-        if (rowErrors.has(declarations.get(name)!.row.id)) continue;
+        if (
+          rowErrors.has(declarations.get(name)!.row.id) &&
+          !hasOnlyRefusedArguments(body, arities)
+        )
+          continue;
         const read: CallSiteEvidence = new Map();
         readCallSites(ce, [body], arities, read, isOpenArgument);
         mergeCallSiteEvidence(evidence, read);
@@ -2494,8 +2562,13 @@ export function prepareDocument(
         try {
           ce._inScope(probe, () => {
             const expr = ce.box(parsed.get(row.id)!);
-            if (!expr.isValid) return;
-            if (validFormulaRows !== undefined && expr.type.type !== 'error')
+            const isValid = expr.isValid;
+            if (!isValid && !hasOnlyRefusedArguments(expr, arities)) return;
+            if (
+              isValid &&
+              validFormulaRows !== undefined &&
+              expr.type.type !== 'error'
+            )
               validFormulaRows.add(row.id);
             if (!readsCallable) return;
             // A row adds its evidence only when its walk finishes.
