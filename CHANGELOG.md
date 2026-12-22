@@ -11,6 +11,20 @@
   when the sign of `a` is not known. A parameter with a value is not generic:
   after `let m = 3`, the first limit is `3`, as before.
 
+- **Above machine precision, a set and `Unique` keep a machine float and the
+  fraction it is nearest to as two elements** (CE-4017). The two numbers are not
+  equal. With `h` the upper endpoint of `N(enclosure(14/15))`, which is the
+  machine float `0.93333333333333334813…`, `Element(h, Set(14/15))` was `True`
+  and is now `False`, and `Unique([h, 14/15])` had one element and now has two.
+  The same holds for the other operators that search a collection or keep
+  distinct values (`IndexOf`, `Count`, `Tally`, `Union`, `Intersection`,
+  `SetMinus`…), and for `Same` (`===` in Epsil). The method `isSame()` does not
+  change. `Equal` and `isEqual()` of `x + h` and `x + 14/15` said that they are
+  equal, and are now undecided. After the assumption `q ≠ h`,
+  `Element(q, SetMinus(RealNumbers, 14/15))` was `True` and is now undecided.
+  Also, `isEqual()` of two lists that hold one list at many places no
+  longer takes a time that doubles with each level.
+
 - **`Sort`, `Max` and `Min` give one order for a machine float, a fraction and a
   decimal that are very close** (CE-4015). With `h` the upper endpoint of
   `N(enclosure(14/15))`, which is the machine float

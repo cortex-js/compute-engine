@@ -2691,11 +2691,12 @@ const SLICE_SIGNATURE_TEXT =
  * STRUCTURAL identity, the notion `Unique`, `Set` and `Tally` use, never by
  * value equality: `isSameValue()`, which is `isSame` and also reads two type
  * values of one text that name two types (the `Point` types of two modules)
- * as two values. The search of a list is two-valued: a pair of such
- * values whose `isEqual()` is undecided reads as two values, where the
- * membership in a literal `Set` is undecided (`literalSetContains`). `Same`
- * (`===`) compares the text alone, so `pa === pb` is `True` for two such
- * values. A marker is found where the same marker sits:
+ * as two values, and a double and a number of another value (the double
+ * nearest to `14/15`, and `14/15`) as two values. The search of a list is
+ * two-valued: a pair of such type values whose `isEqual()` is undecided reads
+ * as two values, where the membership in a literal `Set` is undecided
+ * (`literalSetContains`). `Same` (`===`) compares the text alone of two such
+ * type values, so `pa === pb` is `True`. A marker is found where the same marker sits:
  * `IndexOf([1, NaN], NaN)` is `2`, `Contains([1, Missing], Missing)` is `True`
  * and `Count([NaN, NaN], NaN)` is `2`. A marker cell matches only the same
  * marker, so the other cells decide every other answer:
@@ -16177,7 +16178,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       if (hasSymbolicRangeBounds(a) || hasSymbolicRangeBounds(b)) {
         if (!isFunction(a) || !isFunction(b) || a.nops !== b.nops)
           return undefined;
-        return a.ops.every((op, i) => op.isSame(b.ops[i])) ? true : undefined;
+        return a.ops.every((op, i) => isSameValue(op, b.ops[i]))
+          ? true
+          : undefined;
       }
       return equalNumberLists(rangeOperandValues(a), rangeOperandValues(b));
     },
@@ -29721,8 +29724,9 @@ function concreteDomain(
 function literalValuesEqual(a: Expression, b: Expression): boolean | undefined {
   if (a.isSame(b)) {
     if (isSameValue(a, b)) return true;
-    // Two trees of one text whose type values may name two types
-    // (`isSameValue()`): `==` decides them.
+    // Two trees of one text whose type values may name two types, or that
+    // pair a double with a number of another value (`isSameValue()`): `==`
+    // decides them.
     return a.isEqual(b);
   }
   const domain = concreteDomain(a);

@@ -1414,7 +1414,13 @@ semantics:
   directions with equal hashes, so `Set(Range(1, 3), [1, 2, 3])` has one
   element. A range that is an element of a collection stays a range (it is not
   listed), and this rule keeps set merging and membership as they were when it
-  was listed.
+  was listed. **A double and an exact number are compared as two doubles at
+  every precision**, so `isSame` matches `14/15` and the double nearest to it,
+  which `.isEqual()` tells apart above machine precision. The operators that keep
+  or search distinct values (`Set`, `Unique`, `Element`, `Tally`, `IndexOf`,
+  `Union`…) use `isSameValue()` (`boxed-expression/same-value.ts`), and `Same`
+  uses `sameValue()` (`boxed-expression/compare.ts`): both read two such numbers
+  as two values.
 
 - **`.is(v, tolerance?)`** — Smart check for external API use. Symmetric:
   `a.is(b)` always equals `b.is(a)`. Tries `.isSame()` first; if that fails and

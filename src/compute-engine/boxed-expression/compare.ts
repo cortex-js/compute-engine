@@ -463,10 +463,14 @@ export function sameNamesAndCallHeads(a: Expression, b: Expression): boolean {
 type SameMode = boolean | 'heads' | 'value';
 
 /** Compare evaluated values, including quotations nested in collections.
- * Keep binding-sensitive host identity for internal keys and deduplication. */
+ * Keep binding-sensitive host identity for internal keys and deduplication.
+ * A double and a number of another value are two values, as in
+ * `isSameValue()`, although `isSame()` matches them. */
 export function sameValue(a: Expression, b: Expression): boolean {
-  if (!isFunction(a)) return a.isSame(b);
-  return same(a, b, undefined, undefined, 'value');
+  const matched = isFunction(a)
+    ? same(a, b, undefined, undefined, 'value')
+    : a.isSame(b);
+  return matched && !pairsUnequalNumbers(a, b);
 }
 
 /**
@@ -1341,17 +1345,16 @@ function eqImpl(
     // decides first, since `NaN` is unequal to every value, a draw included.
     //
     // Two type values of one text can name other records
-    // (`type-value-bindings.ts`): such trees are compared by their parts. So
-    // are two tuples or two collections that pair a double with an exact
-    // number of another value (`pairsUnequalNumbers()`).
+    // (`type-value-bindings.ts`): such trees are compared by their parts. Two
+    // trees that pair a double with an exact number of another value
+    // (`pairsUnequalNumbers()`) are not identical either: `x + 14/15` and
+    // the sum of `x` and the double nearest to `14/15`.
     const tupleA = tupleComponents(a);
     const tupleB = tupleComponents(b);
     if (
       a.isSame(b) &&
       sameBoundTypeTexts(a, b) &&
-      (withinTolerance ||
-        !(tupleA !== undefined || a.isCollection) ||
-        !pairsUnequalNumbers(a, b))
+      (withinTolerance || !pairsUnequalNumbers(a, b))
     ) {
       if (
         ((a.isCollection && b.isCollection) || tupleA !== undefined) &&
@@ -4221,12 +4224,20 @@ function isNonRealComplex(x: Expression): boolean {
 /** True when any leaf of a (possibly nested) structure is a NaN number
  *  literal. Cheap property walk — used to preserve `NaN ≠ NaN` semantics for
  *  structurally-identical collections without paying the tolerant
- *  element-wise `eq()` walk on every identical pair. */
-function containsNaNLeaf(expr: Expression): boolean {
+ *  element-wise `eq()` walk on every identical pair. `seen` holds the nodes
+ *  already read: an expression can hold one node at many places, and the
+ *  number of paths to it can grow as 2^depth. */
+function containsNaNLeaf(
+  expr: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
   if (isNumber(expr)) return expr.isNaN === true;
-  if (isFunction(expr)) return expr.ops.some((op) => containsNaNLeaf(op));
-  if (isDictionary(expr)) return expr.values.some((v) => containsNaNLeaf(v));
-  return false;
+  const isCall = isFunction(expr);
+  if (!isCall && !isDictionary(expr)) return false;
+  if (seen.has(expr)) return false;
+  seen.add(expr);
+  const parts = isCall ? expr.ops : expr.values;
+  return parts.some((x) => containsNaNLeaf(x, seen));
 }
 
 /**
@@ -4665,7 +4676,9 @@ function eqSetLiterals(
       else bucket.push(y);
     }
     return xs.filter((x) => {
-      const same = byHash.get(x.hash)?.find((y) => isSameValue(x, y));
+      const same = byHash
+        .get(x.hash)
+        ?.find((y) => isSameValue(x, y, withinTolerance));
       if (same === undefined) return true;
       if (!isMergeable(x) || !isMergeable(same)) hasDraw = true;
       return false;

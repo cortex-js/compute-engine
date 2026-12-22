@@ -1,6 +1,9 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
+import { isSameValue } from '../../../src/compute-engine/boxed-expression/same-value';
+import { MachineNumericValue } from '../../../src/compute-engine/numeric-value/machine-numeric-value';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
+import { opsReads } from '../../utils';
 
 // The membership in a literal `Set` decides a pair of concrete values of two
 // domains (a number, a string, a boolean constant, a literal list): they
@@ -100,6 +103,146 @@ describe('the witness of CE-3828', () => {
     expect(s.contains(ce.box(['Tuple', 'x', 2]))).toBeUndefined();
     // The second elements differ, whatever `x` is
     expect(s.contains(ce.box(['Tuple', 'x', 5]))).toBe(false);
+  });
+});
+
+// Above machine precision, a machine double is not equal to the rational it is
+// nearest to, so the two are two elements. `isSame()` matches them at every
+// precision.
+describe('a machine double and the rational it is nearest to (CE-4017)', () => {
+  const double = (x: number, engine = ce): Expression =>
+    engine.number(new MachineNumericValue(x));
+  const h = double(14 / 15);
+  const R = ce.box(['Rational', 14, 15]);
+  const value = (x: unknown): string =>
+    ce
+      .box(x as any)
+      .evaluate()
+      .toString();
+
+  test('the witness as written', () => {
+    const ce = new ComputeEngine(); // 21 digits
+    const h = ce.number(new MachineNumericValue(14 / 15));
+    const R = ce.box(['Rational', 14, 15]);
+    expect(h.isEqual(R)).toBe(false);
+    expect(ce.box(['Equal', ['List', h], ['List', R]]).evaluate().json).toBe(
+      'False'
+    );
+    expect(ce.box(['Element', h, ['Set', R]]).evaluate().json).toBe('False');
+    const unique = ce.box(['Unique', ['List', h, R]]).evaluate();
+    expect(unique.toString()).toBe('[0.9333333333333333,14/15]');
+    expect(unique.count).toBe(2);
+  });
+
+  test.each([
+    [['Element', h, ['List', R]], 'False'],
+    [['NotElement', h, ['Set', R]], 'True'],
+    [['Element', ['Tuple', h, 1], ['Set', ['Tuple', R, 1]]], 'False'],
+    [['Element', h, ['SetMinus', 'RealNumbers', R]], 'True'],
+    [['Element', R, ['SetMinus', 'RealNumbers', R]], 'False'],
+    [['IndexOf', ['List', R, h], h], '2'],
+    [['Count', ['List', R, h], h], '1'],
+    [['Length', ['Set', h, R]], '2'],
+    [['Length', ['Union', ['Set', h], ['Set', R]]], '2'],
+    [['Intersection', ['Set', h], ['Set', R]], '"EmptySet"'],
+    [['SubsetEqual', ['Set', h], ['Set', R]], 'False'],
+    [['Equal', ['Set', h], ['Set', R]], 'False'],
+    [['Same', h, R], 'False'],
+    [['Same', ['List', h], ['List', R]], 'False'],
+    // The decimal of the shortest digits of the double is a third number
+    [['Element', h, ['Set', { num: '0.9333333333333333' }]], 'False'],
+  ])('%#: the two numbers are two values', (x, expected) => {
+    expect(value(x)).toBe(expected);
+  });
+
+  test('a double equal to the exact number is one value with it', () => {
+    const half = ['Rational', 1, 2];
+    expect(value(['Element', double(0.5), ['Set', half]])).toBe('True');
+    expect(value(['Unique', ['List', double(0.5), half]])).toBe('[0.5]');
+    expect(value(['Same', double(0.5), half])).toBe('True');
+    // A JavaScript number is the decimal of its digits
+    expect(value(['Element', 0.1, ['Set', ['Rational', 1, 10]]])).toBe('True');
+    const third = ce.number([1, 3]);
+    expect(value(['Element', third, ['Set', third.N()]])).toBe('True');
+  });
+
+  test('the elements of two equal sets in another order', () => {
+    const set = (...xs: unknown[]) =>
+      ce.function('Set', xs as Expression[], { form: 'structural' });
+    const [a, b] = [set(h, R, ce.One), set(R, ce.One, double(14 / 15))];
+    expect(isSameValue(a, b)).toBe(true);
+    expect(isSameValue(a, set(R, ce.One, ce.number([28, 30])))).toBe(false);
+    const f = (...xs: unknown[]) =>
+      ce.box(['Function', ['Set', ...xs], 'x'] as any);
+    expect(isSameValue(f(h, 'x', R), f(R, double(14 / 15), 'x'))).toBe(true);
+  });
+
+  test('two sums that hold the two numbers are not one value', () => {
+    const [a, b] = [ce.box(['Add', 'x', h]), ce.box(['Add', 'x', R])];
+    expect(a.isEqual(b)).not.toBe(true);
+    expect(a.isEqual(ce.box(['Add', 'x', double(14 / 15)]))).toBe(true);
+    expect(ce.box(['Set', b]).contains(a)).not.toBe(true);
+    expect(value(['Length', ['Set', a, b]])).toBe('2');
+    expect(
+      value(['Length', ['Intersection', ['Set', a], ['Set', b]]])
+    ).not.toBe('1');
+  });
+
+  test('an assumption about the double says nothing of the rational', () => {
+    const ce = new ComputeEngine();
+    const h = ce.number(new MachineNumericValue(14 / 15));
+    ce.declare('q', 'real');
+    ce.assume(ce.box(['NotEqual', 'q', h]));
+    const without = (x: Expression) =>
+      ce.box(['Element', 'q', ['SetMinus', 'RealNumbers', x]]).evaluate();
+    expect(without(h).json).toBe('True');
+    expect(without(ce.number([14, 15])).operator).toBe('Element');
+  });
+
+  test('two exact numbers with one nearest double are not paired', () => {
+    const d = double(0.1);
+    const r = ce.number([1, 10]);
+    const q = ce.number([10n ** 16n + 1n, 10n ** 17n]);
+    const pairs = (...xs: [Expression, Expression][]) =>
+      ce.box(['Set', ...xs.map(([x, y]) => ce.box(['Tuple', x, y]))]);
+    const [a, b] = [pairs([r, d], [q, r]), pairs([r, r], [q, d])];
+    expect(a.isSame(b)).toBe(true);
+    expect(isSameValue(a, b)).toBe(false);
+    expect(isSameValue(a, pairs([q, r], [r, double(0.1)]))).toBe(true);
+  });
+
+  test('`isSame()` and a comparison within a tolerance match the two', () => {
+    expect(h.isSame(R)).toBe(true);
+    const [a, b] = [ce.box(['Set', h]), ce.box(['Set', R])];
+    expect(a.is(b)).toBe(true);
+    expect(isSameValue(a, b)).toBe(false);
+    expect(isSameValue(a, b, true)).toBe(true);
+  });
+
+  test('at machine precision, the two are one value', () => {
+    const engine = new ComputeEngine();
+    engine.precision = 'machine';
+    const x = double(14 / 15, engine);
+    const r = engine.number([14, 15]);
+    expect(engine.box(['Element', x, ['Set', r]]).evaluate().json).toBe('True');
+    expect(engine.box(['Unique', ['List', x, r]]).evaluate().count).toBe(1);
+  });
+
+  test('two copies of a list with 2^40 paths to its leaf', () => {
+    const tower = (leaf: Expression): Expression => {
+      let t = ce.function('List', [leaf]);
+      for (let i = 0; i < 40; i++) t = ce.function('List', [t, t]);
+      return t;
+    };
+    const [a, b, c] = [tower(h), tower(double(14 / 15)), tower(R)];
+    const results: unknown[] = [];
+    const reads = opsReads(() => {
+      results.push(isSameValue(a, b), isSameValue(a, c), a.isEqual(b));
+    });
+    expect(results).toEqual([true, false, true]);
+    // A walk of each path reads about 2^40 operand lists, and a walk of each
+    // pair of nodes some tens of thousands
+    expect(reads).toBeLessThan(1_000_000);
   });
 });
 

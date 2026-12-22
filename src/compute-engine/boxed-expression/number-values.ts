@@ -12,7 +12,12 @@ import type { NumericValue } from '../numeric-value/types.js';
 import { MACHINE_PRECISION } from '../numerics/numeric.js';
 import { bigRatioToFloat, isBigRational } from '../numerics/rationals.js';
 import type { Expression } from '../global-types.js';
-import { isDictionary, isFunction, isNumber } from './type-guards.js';
+import {
+  isDictionary,
+  isFunction,
+  isNumber,
+  isUnorderedSet,
+} from './type-guards.js';
 
 /** The number of significant digits that tell any two doubles apart. */
 const DIGITS_OF_A_DOUBLE = 17;
@@ -174,25 +179,102 @@ export function equalAtWorkingPrecision(
  * exact number as two doubles, whatever the precision, so that it is an
  * equivalence relation: it matches `1/10` and the double `0.1`. `eq()`
  * compares their values, and these two are not equal. The elements of a set
- * literal can be in another order in `b`: the answer can then be `true` for
- * two sets with equal elements, and the caller compares the elements.
+ * literal can be in another order in `b`: they are paired by their hash.
  */
 export function pairsUnequalNumbers(a: Expression, b: Expression): boolean {
   if (a === b) return false;
   if (Math.max(a.engine.precision, b.engine.precision) <= MACHINE_PRECISION)
     return false;
+  if (isNumber(a) && isNumber(b)) return isUnequalDoublePair(a, b);
+  return holdsUnequalPair(a, b, new Map());
+}
+
+/** True when one of the number literals `a` and `b` is a double, the other is
+ *  not, and their values at the working precision differ. */
+function isUnequalDoublePair(
+  a: Expression & { numericValue: number | NumericValue },
+  b: Expression & { numericValue: number | NumericValue }
+): boolean {
+  return (
+    isDouble(a.numericValue) !== isDouble(b.numericValue) &&
+    equalAtWorkingPrecision(a, b) === false
+  );
+}
+
+/** The walk of `pairsUnequalNumbers()`. `seen` keeps the answer for each pair
+ *  of nodes that are not leaves: an expression can hold one node at many
+ *  places, and the number of paths to it can grow as 2^depth. */
+function holdsUnequalPair(
+  a: Expression,
+  b: Expression,
+  seen: Map<Expression, Map<Expression, boolean>>
+): boolean {
+  if (a === b) return false;
+  // Two elements of a set are paired by their hash, and two different numbers
+  // with the same nearest double have one hash, so `isSame()` is asked too.
   if (isNumber(a) && isNumber(b))
-    return (
-      isDouble(a.numericValue) !== isDouble(b.numericValue) &&
-      equalAtWorkingPrecision(a, b) === false
-    );
-  if (isFunction(a) && isFunction(b))
-    return a.ops.some((x, i) => i < b.nops && pairsUnequalNumbers(x, b.ops[i]));
-  if (isDictionary(a) && isDictionary(b))
-    return a.keys.some((key) => {
-      const [x, y] = [a.get(key), b.get(key)];
-      return x !== undefined && y !== undefined && pairsUnequalNumbers(x, y);
-    });
+    return !a.isSame(b) || isUnequalDoublePair(a, b);
+  const functions = isFunction(a) && isFunction(b);
+  if (!functions && !(isDictionary(a) && isDictionary(b))) return false;
+  let answers = seen.get(a);
+  const known = answers?.get(b);
+  if (known !== undefined) return known;
+  const result = functions
+    ? operandsHoldUnequalPair(a, b, seen)
+    : valuesHoldUnequalPair(a, b, seen);
+  if (answers === undefined) seen.set(a, (answers = new Map()));
+  answers.set(b, result);
+  return result;
+}
+
+function valuesHoldUnequalPair(
+  a: Expression,
+  b: Expression,
+  seen: Map<Expression, Map<Expression, boolean>>
+): boolean {
+  if (!isDictionary(a) || !isDictionary(b)) return false;
+  return a.keys.some((key) => {
+    const [x, y] = [a.get(key), b.get(key)];
+    return x !== undefined && y !== undefined && holdsUnequalPair(x, y, seen);
+  });
+}
+
+function operandsHoldUnequalPair(
+  a: Expression,
+  b: Expression,
+  seen: Map<Expression, Map<Expression, boolean>>
+): boolean {
+  if (!isFunction(a) || !isFunction(b)) return false;
+  // A `Range` and the list of its integers can be the same, and hold no
+  // double.
+  if (a.operator !== b.operator || a.nops !== b.nops) return false;
+  // Two lists of doubles: `same()` has compared the doubles.
+  if (a._numericStore !== undefined && b._numericStore !== undefined)
+    return false;
+  if (!isUnorderedSet(a.operator, a.ops) || !isUnorderedSet(b.operator, b.ops))
+    return a.ops.some((x, i) => holdsUnequalPair(x, b.ops[i], seen));
+
+  // Each element of `a` is paired with an element of `b` that has its hash
+  // and no unequal number. The elements are not compared with `isSame()`: an
+  // element can hold a variable of an enclosing binder, which only the walk
+  // of `same()` over the whole tree can match.
+  const agree = (x: Expression, y: Expression): boolean =>
+    x.hash === y.hash && !holdsUnequalPair(x, y, seen);
+  let start = 0;
+  while (start < a.nops && agree(a.ops[start], b.ops[start])) start += 1;
+  if (start === a.nops) return false;
+  const byHash = new Map<number, Expression[]>();
+  for (const y of b.ops.slice(start)) {
+    const bucket = byHash.get(y.hash);
+    if (bucket === undefined) byHash.set(y.hash, [y]);
+    else bucket.push(y);
+  }
+  for (const x of a.ops.slice(start)) {
+    const bucket = byHash.get(x.hash);
+    const i = bucket?.findIndex((y) => agree(x, y)) ?? -1;
+    if (i < 0) return true;
+    bucket!.splice(i, 1);
+  }
   return false;
 }
 
