@@ -365,7 +365,7 @@ export function factorVariables(
 }
 
 /** The bindings of `name` that are visible at `offset`, the innermost first. */
-function bindingsAt(
+export function bindingsAt(
   groups: readonly BindingGroup[],
   name: string,
   offset: number

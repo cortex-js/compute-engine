@@ -36,6 +36,11 @@ these parselets run before `parseFunction()`, so a returned name strands a
 declared function call such as `\gamma(2, 1)` as an `InvisibleOperator` on the
 raw route. Test both `ce.parse(s)` and `ce.parse(s, { form: 'raw' })`.
 
+A command of the `SYMBOLS` table whose word is not its symbol name yields to an
+explicit declaration of the word without a parselet (`yieldToCommandWord()` in
+`parse-symbol.ts`): `\varepsilon` is `epsilonSymbol`, but `varepsilon` when
+`varepsilon` is declared. `\Pi` does not, because `Pi` is the constant π.
+
 A `symbolTrigger` word yields to a declaration without a parselet
 (`Parser.triggerWordYields()` in `parse.ts`). The entry
 `{ symbolTrigger: 'gcd', parse: 'GCD' }` reads `\mathrm{gcd}(x, y)` and

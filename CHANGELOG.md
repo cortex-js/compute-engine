@@ -20,6 +20,26 @@
   `[[1, 2, 3, 2, 4, 6, 3, 6, 9]]`, `true` and `9`. The application stays
   unevaluated when the rows and the computed cells are more than 100,000 in all.
 
+- **`\varepsilon` reads a variable named `varepsilon`** (CE-3706). In an Epsil
+  program, after `let varepsilon = 0.8`, `$\varepsilon + 1$` is 1.8; it was the
+  expression `varepsilon + 1`, with no value. The same holds in LaTeX after
+  `ce.assign('varepsilon', 0.8)`, for a name with a subscript (`\varepsilon_r`
+  reads `varepsilon_r`), and for the other commands whose MathJSON name is
+  another word, such as `\vartheta`, `\varkappa`, `\varpi`, `\varrho`,
+  `\varsigma`, `\hbar` and `\wp`. When `varepsilon` is not declared,
+  `\varepsilon` is still the symbol `epsilonSymbol`. `\varepsilon_0` is still
+  the vacuum permittivity: write `\varepsilon_{0}` for a variable
+  `varepsilon_0`.
+
+- **In an Epsil program, a function named with a Greek letter is called after a
+  minus sign in a LaTeX island.** With `function sigma(x) { x + 1 }`,
+  `$-\sigma(3)$` is -4; it was an error.
+
+- **In a `$…$` LaTeX island of an Epsil program, `\gamma` is the variable `gamma`
+  when the program has one.** After `let gamma = 1.4`, `$\gamma - 1$` is 0.4; it
+  was Euler's constant minus 1. In a program with no variable `gamma`, `\gamma`
+  is still Euler's constant.
+
 - **In an Epsil program, a variable that holds a number or a quantity is a factor
   before a parenthesis in a `$…$` LaTeX island** (CE-3704). After `let A = 2` and
   `let sigma = 5`, `$\sigma A (2+1)$` is 30; it was the error "expected a

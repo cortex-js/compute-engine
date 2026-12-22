@@ -333,6 +333,88 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
       expect(run('let g = 5\n$g(3)$', ce)).toBe('15');
     });
 
+    // CE-3706
+    describe('a command whose MathJSON name is another word', () => {
+      test('reads the variable with the word of the command', () => {
+        expect(
+          run('let varepsilon = 0.8\n[$\\varepsilon$, $\\varepsilon + 1$]')
+        ).toBe('[0.8,1.8]');
+        expect(run('function f(varepsilon) { $2\\varepsilon$ }\nf(0.8)')).toBe(
+          '1.6'
+        );
+      });
+
+      test('reads the MathJSON name otherwise', () => {
+        expect(run('let epsilonSymbol = 0.8\n$\\varepsilon + x$')).toBe(
+          'x + 0.8'
+        );
+        // The variable of a function is not known outside the function.
+        expect(
+          run(
+            'function k() { let varepsilon = 2; $\\varepsilon$ }\n[k(), $\\varepsilon$]'
+          )
+        ).toBe('[2,varepsilon]');
+      });
+
+      test.each([
+        'vartheta',
+        'varkappa',
+        'varpi',
+        'varrho',
+        'varsigma',
+        'hbar',
+        'gamma',
+      ])('\\%s', (word) => {
+        expect(run(`let ${word} = 0.8\n$\\${word} + 1$`)).toBe('1.8');
+      });
+
+      test('each form of binding, and a subscript', () => {
+        expect(run('let varepsilon_r = 2\n$3\\varepsilon_r$')).toBe('6');
+        expect(run('let varepsilon_r = 2\n$\\varepsilon_{r}^2$')).toBe('4');
+        expect(run('let x_varepsilon = 2\n$x_{\\varepsilon}$')).toBe('2');
+        expect(run('[$\\varepsilon^2$ for varepsilon in 1..3]')).toBe(
+          '[1,4,9]'
+        );
+        expect(run('function gamma(x) { x + 1 }\n$\\gamma(3)$')).toBe('4');
+        expect(run('let varepsilon = 2\n$\\varepsilon(3+1)$')).toBe('8');
+        // The variable of an earlier program of the session.
+        const ce = new ComputeEngine();
+        run('let varepsilon = 0.8', ce);
+        expect(run('$2\\varepsilon$', ce)).toBe('1.6');
+      });
+
+      test('a subscript with no braces, and the braces of a constant', () => {
+        expect(run('let x_varepsilon = 2\n$x_\\varepsilon + 1$')).toBe('3');
+        expect(run('let varepsilon_0 = 2\n$3\\varepsilon_{0}$')).toBe('6');
+      });
+
+      test('the name written in letters is kept', () => {
+        expect(
+          run('let hBar = 4\nlet hbar = 3\n$\\operatorname{hBar} + \\hbar$')
+        ).toBe('7');
+        expect(
+          run('let varepsilon = 2\n$\\varepsilon + \\operatorname{varepsilon}$')
+        ).toBe('4');
+      });
+
+      test('a function that the program defines is called', () => {
+        expect(run('function gamma(x) { x }\n$-\\gamma(3)^2$')).toBe('-9');
+        expect(run('function sigma(x) { x + 1 }\n$-\\sigma(3)$')).toBe('-4');
+        // `\pi` is always the constant.
+        expect(run('function pi(x) { x + 1 }\n$2\\pi(3)$')).toBe('6pi');
+        // A parameter hides the function.
+        expect(
+          run(
+            'function sigma(x) { x + 1 }\nfunction g(sigma) { $-\\sigma(3)$ }\ng(2)'
+          )
+        ).toBe('-6');
+      });
+
+      test('a constant with no variable of its name is not changed', () => {
+        expect(run('let x = 2\n$x\\gamma$')).toBe('2 * "EulerGamma"');
+      });
+    });
+
     test('an injected parseLatex reads each island once', () => {
       const seen: unknown[][] = [];
       const parseLatex = (...args: unknown[]): MathJsonExpression => {

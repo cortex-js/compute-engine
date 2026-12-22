@@ -3,7 +3,7 @@ import { Origin } from '../common/debug.js';
 import type { DeadlineFrame } from '../common/interruptible.js';
 
 import { ParsingDiagnostic } from './diagnostics.js';
-import type { Island, IslandParser } from './latex-islands.js';
+import type { Island, IslandNames, IslandParser } from './latex-islands.js';
 import { tokenize } from './lexer.js';
 import { Parser } from './parser.js';
 import type { Token } from './tokens.js';
@@ -254,33 +254,35 @@ export function parseEpsil(
   // parsed: a `for` clause of a comprehension follows the body that reads its
   // variable. So a parse records the islands, and when an island calls a name
   // that the program binds as a variable that can only be a factor (`$A(3)$`
-  // after `let A = 2`), the program is parsed again with the name
-  // known as a variable. The program is parsed again, rather than the island
-  // replaced in the tree, because the parser can take the node of an island
-  // apart. The new reading of an island can show that another name is a factor:
-  // each round adds a name to an island, or is the last one.
+  // after `let A = 2`), or has a command whose word is a name that the program
+  // binds (`$\varepsilon$` after `let varepsilon = 0.8`), the program is
+  // parsed again with the name known to the island. The program is
+  // parsed again, rather than the island replaced in the tree, because the
+  // parser can take the node of an island apart. The new reading of an island
+  // can show that another name is a factor: each round adds a name to an
+  // island, or is the last one.
   const parseLatex: IslandParser | undefined = options?.parseLatex;
   const withVariables = parseLatex?.withVariables;
-  const variables = new Map<number, ReadonlySet<string>>();
+  const knownNames = new Map<number, IslandNames>();
   let islands: Island[] = [];
   const read =
     parseLatex &&
     ((latex: string, offset: number): MathJsonExpression => {
-      const names = variables.get(offset);
+      const names = knownNames.get(offset);
       const expr =
         names === undefined || withVariables === undefined
           ? parseLatex(latex)
-          : withVariables.parse(latex, [...names]);
-      islands.push({ offset, expr });
+          : withVariables.parse(latex, names);
+      islands.push({ offset, latex, expr });
       return expr;
     });
   let { parser, value } = parse(read);
   while (withVariables && islands.length > 0) {
     let added = false;
     for (const [offset, names] of withVariables.find(value, source, islands)) {
-      const known = variables.get(offset);
-      if (names.every((name) => known?.has(name))) continue;
-      variables.set(offset, new Set([...(known ?? []), ...names]));
+      const known = knownNames.get(offset);
+      if ([...names.keys()].every((name) => known?.has(name))) continue;
+      knownNames.set(offset, new Map([...names, ...(known ?? [])]));
       added = true;
     }
     if (!added) break;

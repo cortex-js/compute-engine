@@ -383,6 +383,18 @@ Give it a type (`A: number`), or write the product with `\cdot`. See
 [Strings and LaTeX islands](/epsil/implementation/#strings-and-latex-islands)
 for the values that an island recognizes.
 
+A Greek letter that is a variable is written with the command of the same name:
+
+```epsil
+let varepsilon = 0.8
+let gamma = 1.4
+[$\varepsilon + 1$, $2\gamma$]
+// ➔ [1.8, 2.8]
+```
+
+With no variable `gamma`, `\gamma` is Euler's constant. `\pi`, `\varphi` (the
+golden ratio) and `\zeta` are always the constant or the function of the library.
+
 ### Dialect
 
 The LaTeX dialect accepted inside an island is whatever the host's LaTeX parser

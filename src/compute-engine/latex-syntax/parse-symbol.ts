@@ -22,6 +22,60 @@ function getSymbolNameByLatex(): Map<string, string> {
   return _symbolNameByLatex;
 }
 
+/** Lazy map from symbol name to the word of its LaTeX command, for the
+ * commands whose word is not the symbol name (`epsilonSymbol` ->
+ * `varepsilon`). `Pi` is left out: it is the name of the constant π, not of
+ * the letter `\Pi`. */
+let _commandWordByName: Map<string, string> | null = null;
+function getCommandWordByName(): Map<string, string> {
+  if (!_commandWordByName) {
+    _commandWordByName = new Map();
+    for (const [name, latex] of SYMBOLS) {
+      const word = latex.slice(1);
+      if (word !== name && word !== 'Pi') _commandWordByName.set(name, word);
+    }
+  }
+  return _commandWordByName;
+}
+
+/**
+ * The symbol that `name`, read from LaTeX commands, stands for. A command
+ * yields to a declaration of its own word: `\varepsilon` is `epsilonSymbol`,
+ * but it is `varepsilon` when `varepsilon` is declared, and
+ * `\varepsilon_r` is `varepsilon_r` when that name is declared. Only an
+ * explicit declaration counts, as for the trigger words
+ * (`Parser.triggerWordYields()`), so reading an expression does not change
+ * how a later one is read.
+ *
+ * `start` is the token where the LaTeX of `name` starts, which ends at the
+ * index of the parser. A part of the name that this LaTeX writes in letters is
+ * kept: `\operatorname{epsilonSymbol}` is always `epsilonSymbol`.
+ */
+export function yieldToCommandWord(
+  parser: Parser,
+  name: string,
+  start: number
+): string {
+  const words = getCommandWordByName();
+  const parts = name.split('_');
+  if (!parts.some((part) => words.has(part))) return name;
+  const latex = parser.latex(start, parser.index);
+  const candidate = parts
+    .map((part) => {
+      const word = words.get(part);
+      return word === undefined || writesInLetters(latex, part) ? part : word;
+    })
+    .join('_');
+  if (candidate === name) return name;
+  const info = parser.resolveSymbol(candidate);
+  return info === undefined || info.inferred === true ? name : candidate;
+}
+
+/** Whether `latex` has the word `word` other than as a command. */
+function writesInLetters(latex: string, word: string): boolean {
+  return new RegExp(`(?<![\\\\a-zA-Z])${word}(?![a-zA-Z])`).test(latex);
+}
+
 const SYMBOL_PREFIX: Record<string, string> = {
   // Those are "grouping" prefix that also specify spacing
   // around the symbol. We ignore the spacing, though.
@@ -541,9 +595,20 @@ export function absorbSubscripts(
         parser.nextToken();
         suffix = subToken;
       } else {
-        // Not a valid subscript token, backtrack the '_'
-        parser.index = underscoreIndex;
-        break;
+        // A command is a subscript here only when its word gives a declared
+        // name: `x_\varepsilon` is `x_varepsilon` when that is declared.
+        parser.nextToken();
+        const name = getSymbolNameByLatex().get(subToken);
+        if (
+          name === undefined ||
+          yieldToCommandWord(parser, `${id}_${name}`, underscoreIndex) ===
+            `${id}_${name}`
+        ) {
+          // Not a valid subscript token, backtrack the '_'
+          parser.index = underscoreIndex;
+          break;
+        }
+        suffix = name;
       }
     }
 
@@ -592,8 +657,21 @@ function libraryFunctionText(parser: Parser, start: number): string | null {
   return isName ? command.slice(1) : null;
 }
 
+/**
+ * Absorb the subscripts at the index into the name `id`. `start` is the token
+ * where the LaTeX of `id` starts, when the caller knows it.
+ */
+export function absorbSymbolSubscripts(
+  parser: Parser,
+  id: string,
+  start = parser.index
+): string {
+  const joined = joinSymbolSubscripts(parser, id);
+  return joined === id ? id : yieldToCommandWord(parser, joined, start);
+}
+
 /** Resolve exact joined names before asking a draft for the base's kind. */
-export function absorbSymbolSubscripts(parser: Parser, id: string): string {
+function joinSymbolSubscripts(parser: Parser, id: string): string {
   const info = parser.resolveSymbol(id);
   if (info?.subscriptEvaluate) return id;
   // A function with a definition keeps its subscript, unless the joined name
@@ -654,6 +732,7 @@ export function parseSymbol(parser: Parser): MathJsonSymbol | null {
   //
   // Is it a prefixed symbol?
   //
+  const start = parser.index;
   let id = matchPrefixedSymbol(parser);
 
   //
@@ -676,6 +755,7 @@ export function parseSymbol(parser: Parser): MathJsonSymbol | null {
   if (id) {
     id = id.normalize();
     if (isValidSymbol(id)) {
+      id = yieldToCommandWord(parser, id, start);
       // A subscripted base folds the subscript into the symbol NAME under
       // the same rule as the single-letter branch above, whatever the base's
       // spelling — a single command (`\alpha`), a prefixed symbol
@@ -692,7 +772,7 @@ export function parseSymbol(parser: Parser): MathJsonSymbol | null {
       // absorbs only a DECLARED joined name, so the element-access reading
       // survives.
       if (parser.peek === '_' && !parser.isFunctionTriggerName(id))
-        id = absorbSymbolSubscripts(parser, id);
+        id = absorbSymbolSubscripts(parser, id, start);
       return id;
     }
   }

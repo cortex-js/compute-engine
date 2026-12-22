@@ -2412,6 +2412,22 @@ variable whose value the island cannot tell, such as `let A = L |> m` (a unit
 conversion) or the result of a `match`. To multiply one of them, write
 `$A \cdot (2+1)$`, or give the variable a type: `let A: quantity = L |> m`.
 
+Some LaTeX commands read as a name that is not the word of the command:
+`\varepsilon` is the symbol `epsilonSymbol`, `\vartheta` is `thetaSymbol`, and
+`\gamma` is `EulerGamma`. When the program binds the word of the command where
+the island is (`let varepsilon = 0.8`, a parameter `gamma`), the command is that
+variable. `$\varepsilon_r$` also reads the variable `varepsilon_r`, and
+`$x_\varepsilon$` reads `x_varepsilon`. There are three exceptions:
+
+- `\pi`, `\varphi`, `\zeta` and `\Pi` do not read a variable of the program.
+- `\gamma_1` does not read a variable `gamma_1`, unless the program also binds
+  `gamma`.
+- `\varepsilon_0` and `\mu_0` are physical constants. With braces,
+  `\varepsilon_{0}` reads the variable `varepsilon_0`.
+
+A command whose word is the name of a function that a `function` statement
+defines is a call: `$-\sigma(3)$` is the opposite of `sigma(3)`.
+
 A `parseLatex` option gets the text of the island only, and does not know the
 variables: leave the option out to read the islands with the engine.
 
