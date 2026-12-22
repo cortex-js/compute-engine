@@ -19,6 +19,11 @@ import {
   type KernelFacts,
   finiteLiteral,
 } from './machine-kernels.js';
+import {
+  indexedRules,
+  variableList,
+  type IndexedRules,
+} from './machine-rule-lists.js';
 import { planIntegrals } from './machine-integrals.js';
 import { closedScalarCode } from './machine-math.js';
 import { UnsupportedProgram } from './machine-patterns.js';
@@ -38,7 +43,9 @@ export function planFormulas(
   const kernels: string[] = [];
   const specialized = new Set<Node>();
   const integrals = planIntegrals(facts);
-  const result = { slices, replacements, kernels, specialized, integrals };
+  const indexed = new Map<Node, IndexedRules>();
+  const consumed = new Set<Node>();
+  const result = { slices, replacements, kernels, specialized, integrals, indexed };
   const { parents, references: refs, bindings, id, op, immutable } = facts;
   // A program can contain independent symbolic models. The binding IDs
   // name the union of their variables. Each use has its own rule order.
@@ -55,6 +62,21 @@ export function planFormulas(
       !rules
     )
       throw new UnsupportedProgram(n);
+    if (!more.length && op(rules) === 'Comprehension') {
+      const input = operands(target)[0];
+      const plan = indexedRules(n, input, rules, facts);
+      indexed.set(n, plan);
+      for (const order of plan.orders.values())
+        for (const i of order) if (!variables.includes(i)) variables.push(i);
+      for (const list of plan.lists) {
+        // Keep positional arguments intact. Only the proven helper reads
+        // this parameter, and its indexed rules are replaced below.
+        slices.set(list, plan.size);
+        consumed.add(list);
+      }
+      replacements.set(n, [input]);
+      continue;
+    }
     const pairs = op(rules) === 'List' ? operands(rules) : [rules, ...more];
     const names = pairs.map((pair) => {
       const [name] = operands(pair);
@@ -76,6 +98,7 @@ export function planFormulas(
       ...pairs.map((p) => operands(p)[1]),
     ]);
   }
+  const ruleVariables = new Set(variables);
   // Definite integrals can close a table without any ReplaceAll.
   // Their dummy argument is a local binder. The formula uses the
   // unresolved symbol of the same spelling.
@@ -116,7 +139,10 @@ export function planFormulas(
       const body = operands(fn)[0];
       if (op(body) !== 'Block' || !replacements.has(operands(body).at(-1)!))
         continue;
-      if (!immutable(name)) throw new UnsupportedProgram(name);
+      // Partial substitution in a symbolic solve needs one static
+      // signature. Indexed helpers can have a different order per call.
+      if (indexed.has(operands(body).at(-1)!) || !immutable(name))
+        throw new UnsupportedProgram(name);
       modelFunctions.add(id(name));
       specialized.add(fn);
       partialSubstitutions.add(operands(body).at(-1)!);
@@ -144,7 +170,6 @@ export function planFormulas(
     return false;
   }
   const expandedCalls = new Set<Node>();
-  const ruleVariables = new Set([...signatures.values()].flat());
   const ce = new ComputeEngine({ precision: 'machine' });
   ce.jit = 'off';
   const names = variables.map((i) => 'epsilVar' + i);
@@ -291,11 +316,27 @@ export function planFormulas(
         return reject(n);
       return xs[i - 1];
     }
-    if (head === 'JacobianMatrix' && args.length === 2 && op(b) === 'List') {
+    if (head === 'JacobianMatrix' && args.length === 2) {
+      // A bare name in this held position denotes a single variable.
+      const columns = op(b) === 'List'
+        ? operands(b)
+        : op(b) === 'Evaluate' && operands(b).length === 1
+          ? variableList(operands(b)[0], facts)
+          : undefined;
+      if (!columns) return reject(b);
+      // Jacobian rows are quoted. Resolving a stored name inside a row
+      // would differentiate its value instead of the symbol as written.
+      function heldRow(x: Node): boolean {
+        if (op(x) === 'Evaluate') return true;
+        if (symbol(x)) return bindings[id(x)]?.kind === 'unresolved';
+        return typeof op(x) === 'string' && operands(x).every(heldRow);
+      }
+      if (op(a) !== 'Evaluate' && (op(a) !== 'List' || !heldRow(a)))
+        return reject(a);
       const xs = read(a);
       if (!Array.isArray(xs)) return reject(n);
       return xs.map((x) =>
-        operands(b).map(
+        columns.map(
           (t) =>
             differentiate(scalar(x, a), variable(t))?.simplify() ?? reject(n)
         )
@@ -539,6 +580,7 @@ export function planFormulas(
           [
             'List',
             'JacobianMatrix',
+            'At',
             'Comprehension',
             'Integrate',
             'Add',
@@ -565,13 +607,12 @@ export function planFormulas(
       slices.set(init, emit(x, init));
     }
   }
-  const consumed = new Set<Node>();
   for (const [n, [target]] of replacements) {
     if (partialSubstitutions.has(n)) continue;
     for (const rhs of replacements.get(n)!.slice(1))
       if (!facts.passiveRule(rhs)) reject(rhs);
     consumed.add(target);
-    const slots = signatures.get(n)!;
+    const slots = signatures.get(n);
     // Dynamic indexing selects a scalar or subtable at run time.
     // Verify every possible selection against the same rule order.
     let base = target;
@@ -584,6 +625,7 @@ export function planFormulas(
       base = operands(base)[0];
     if (base !== target && symbol(base) && values.has(id(base))) {
       const table = values.get(id(base))!;
+      if (!slots) return reject(n);
       const slice = emit(table, base, slots);
       // Reuse the declared table when rule order matches its leading
       // parameters. emit() proved no omitted parameter is read.
@@ -591,7 +633,7 @@ export function planFormulas(
         slices.set(base, slice);
       consumed.add(base);
     } else if (op(target) === 'D' || depends(target))
-      slices.set(target, emit(lower(target), n, slots));
+      slices.set(target, emit(lower(target), n, slots ?? reject(n)));
     else {
       const { fn, calls, position } = inputs.get(id(target)) ?? reject(n);
       for (const use of calls) {
@@ -603,13 +645,14 @@ export function planFormulas(
           args.some((x) => operator(x) === 'Spread')
         )
           reject(use);
-        const value = formulaRoot(arg)
+        const value = formulaRoot(arg) || variables.includes(id(arg))
           ? lower(arg)
           : symbol(arg) && !literal.has(id(arg))
             ? values.get(id(arg))
             : undefined;
         if (value === undefined) return reject(use);
-        slices.set(arg, emit(value, arg, slots));
+        const order = indexed.get(n)?.orders.get(use) ?? slots ?? reject(use);
+        slices.set(arg, emit(value, arg, order));
         consumed.add(arg);
       }
     }

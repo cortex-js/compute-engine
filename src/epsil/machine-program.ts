@@ -427,10 +427,17 @@ export function lowerMachineProgram(
     const closed = formulas.slices.get(node);
     if (closed !== undefined) return formula(closed);
     const replacement = formulas.replacements.get(node);
-    if (replacement)
-      return (
-        'R.substitute(' + replacement.map((n) => expr(n, env)).join(',') + ')'
-      );
+    if (replacement) {
+      const args = replacement.map((n) => expr(n, env));
+      const indexed = formulas.indexed.get(node);
+      if (indexed) {
+        const at = reference(indexed.access);
+        const point = expr(operands(indexed.access)[0], env);
+        for (let i = 1; i <= indexed.size; i++)
+          args.push(at + '(' + point + ',' + i + ')');
+      }
+      return 'R.substitute(' + args.join(',') + ')';
+    }
     const head = operator(node);
     if (!head) {
       const s = stringValue(node);

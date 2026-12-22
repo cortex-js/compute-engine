@@ -1,3 +1,5 @@
+import type { Expression } from '../compute-engine.js';
+import { isFunction } from '../compute-engine/boxed-expression/type-guards.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
   machineValue,
@@ -39,7 +41,8 @@ export function kernelFacts(
     storage: string;
   })[],
   key: (n: Node, name: string) => number | string,
-  declarations: ReadonlyMap<number, KernelShape>
+  declarations: ReadonlyMap<number, KernelShape>,
+  checked: ReadonlyMap<Node, Expression>
 ) {
   const id = (n: Node) => facts.references.get(n) ?? -1;
   const op = (n: Node) => key(n, operator(n));
@@ -51,6 +54,20 @@ export function kernelFacts(
     const binding = bindings[index];
     return binding?.storage === 'real' && !binding.mutable;
   }
+  // A local's checked type can widen from vector<integer> to list<number>.
+  // Inspect the initializer only when no write can replace that value.
+  function realListArgument(call: Node, position: number) {
+    const fn = checked.get(call);
+    if (!fn || !isFunction(fn) || fn.nops !== operands(call).length) return false;
+    if (fn.ops[position].type.matches('list<real>')) return true;
+    const arg = operands(call)[position];
+    if (!symbol(arg) || !immutable(arg)) return false;
+    const def = facts.definition(id(arg));
+    if (!def || operator(def) !== 'Declare') return false;
+    const value = initializer(def);
+    return value !== undefined && checked.get(value)?.type.matches('list<real>') === true;
+  }
+
   function shape(n: Node) {
     const index = id(n);
     if (bindings[index]?.storage === 'real') return 'real';
@@ -182,6 +199,7 @@ export function kernelFacts(
     key,
     immutable,
     scalarInput,
+    realListArgument,
     integerExpression,
     collection,
     shape,

@@ -1199,7 +1199,7 @@ export function verifyMachinePlan(
     return id;
   }
   const facts = machineFacts(resolution, parents, references);
-  const kernels = kernelFacts(facts, bindings, key, declarations);
+  const kernels = kernelFacts(facts, bindings, key, declarations, sites.checked);
   const calls = planServices([tree, ...parents.keys()], {
     evaluation: sites.evaluation,
     checked: sites.checked,
