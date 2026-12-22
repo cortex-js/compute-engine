@@ -495,6 +495,161 @@ describe('N() OF THE DETERMINANT OF A MATRIX OF FRACTIONS', () => {
   });
 });
 
+// Under `N()`, a determinant that is small for the size of the rounded cells
+// lost digits in the elimination. The exact determinant is then rounded, for
+// an operand that is computed and for symbolic cells.
+describe('N() OF A DETERMINANT THAT CANCELS (CE-4000)', () => {
+  const ce = new ComputeEngine();
+  const matrix = (n: number, cell: (i: number, j: number) => any): any => [
+    'List',
+    ...Array.from({ length: n }, (_, i) => [
+      'List',
+      ...Array.from({ length: n }, (_, j) => cell(i, j)),
+    ]),
+  ];
+  const N = (m: any, engine = ce) => engine.box(['Determinant', m]).N();
+  const F = matrix(2, (i, j) => ['Rational', (i + 1) * (j + 1), [3, 7][j]]);
+  const I = ['List', ['List', 1, 2], ['List', 3, 5]];
+  const H4 = matrix(4, (i, j) => ['Rational', 1, i + j + 1]);
+  // A matrix of rank 2 or less, times `c`
+  const singular = (n: number, c: any) =>
+    matrix(n, (i, j) => [
+      'Multiply',
+      c,
+      ['Rational', (i + 1) * (j + 2) + (i % 3) * (j * j + 1), j + 3],
+    ]);
+
+  test('the witnesses', () => {
+    const product = ce.box([
+      'Determinant',
+      [
+        'MatrixMultiply',
+        [
+          'List',
+          ['List', ['Rational', 1, 3], ['Rational', 2, 7]],
+          ['List', ['Rational', 2, 3], ['Rational', 4, 7]],
+        ],
+        ['List', ['List', 1, 2], ['List', 3, 5]],
+      ],
+    ]);
+    expect(product.evaluate().json).toBe(0);
+    expect(product.N().json).toBe(0);
+    const pi = ce.box([
+      'Determinant',
+      [
+        'List',
+        [
+          'List',
+          ['Divide', 'Pi', 3],
+          ['Divide', ['Multiply', 2, 'Pi'], 7],
+        ],
+        [
+          'List',
+          ['Divide', ['Multiply', 2, 'Pi'], 3],
+          ['Divide', ['Multiply', 4, 'Pi'], 7],
+        ],
+      ],
+    ]);
+    expect(pi.evaluate().json).toBe(0);
+    expect(pi.N().json).toBe(0);
+  });
+
+  test('other computed operands', () => {
+    for (const m of [
+      ['Dot', F, I],
+      ['Multiply', ['Rational', 1, 3], F],
+      ['Add', F, F],
+      ['MatrixMultiply', ['MatrixMultiply', I, F], I],
+      ['MatrixPower', ['MatrixMultiply', F, I], 2],
+    ])
+      expect([m[0], N(m).toString()]).toEqual([m[0], '0']);
+  });
+
+  test('cells that are multiples of one expression, at any order', () => {
+    expect(N(singular(5, 'Pi')).json).toBe(0);
+    expect(N(singular(16, 'Pi')).json).toBe(0);
+    expect(N(singular(5, 'x')).json).toBe(0);
+    expect(N(singular(4, 'ImaginaryUnit')).json).toBe(0);
+  });
+
+  test('symbolic cells with no common factor', () => {
+    const mixed = matrix(2, (i, j) => [
+      'Multiply',
+      ['Rational', (i + 1) * (j + 1), [3, 7][j]],
+      ['Pi', 'ExponentialE'][j],
+    ]);
+    expect(N(mixed).json).toBe(0);
+    // `(1 + √2)(√2 − 1) − 1`
+    const roots = [
+      'List',
+      ['List', ['Add', 1, ['Sqrt', 2]], 1],
+      ['List', 1, ['Subtract', ['Sqrt', 2], 1]],
+    ];
+    expect(N(roots).json).toBe(0);
+  });
+
+  test('the last digits of a small determinant', () => {
+    // `det(H₄)²`, and `π⁶·det(H₆)`
+    const square = ['MatrixMultiply', H4, H4];
+    expect(N(square).toString()).toBe('2.73386103412558439013e-14');
+    const piH6 = matrix(6, (i, j) => ['Divide', 'Pi', i + j + 1]);
+    expect(N(piH6).toString()).toBe('5.16006411038459114103e-15');
+    expect(
+      ce
+        .box(['N', ['Determinant', square], 50])
+        .evaluate()
+        .toString()
+    ).toBe('2.7338610341255843901346546849192351837854483357129e-14');
+  });
+
+  test('machine precision', () => {
+    const machine = new ComputeEngine();
+    machine.precision = 'machine';
+    expect(N(['MatrixMultiply', F, I], machine).json).toBe(0);
+    // The elimination of the rounded cells has about 7 right digits.
+    const value = N(['MatrixMultiply', H4, H4], machine).re;
+    expect(value / 2.73386103412558439013e-14).toBeCloseTo(1, 13);
+  });
+
+  test('an operand whose exact value is too large keeps its float', () => {
+    // The exact inverse of this matrix of `√2 … √17` takes more than
+    // 50 s, so the test ends in time only when it is not computed.
+    const roots = matrix(4, (i, j) => ['Sqrt', 4 * i + j + 2]);
+    expect(N(['Inverse', roots]).re).toBeCloseTo(-551734.99149, 4);
+    // The exact 64th power of a matrix of fractions has long entries.
+    const power = ['MatrixPower', ['Add', H4, H4], 64];
+    expect(N(['MatrixMultiply', power, H4]).isNumberLiteral).toBe(true);
+  });
+
+  test('operands that hold symbols with a value', () => {
+    const engine = new ComputeEngine();
+    engine.assign('A', engine.box(F));
+    engine.assign('c', engine.box(['Rational', 1, 3]));
+    expect(N(['MatrixMultiply', 'A', I], engine).json).toBe(0);
+    expect(N(['Multiply', 'c', 'A'], engine).json).toBe(0);
+  });
+
+  test('an operand with a side effect is evaluated once', () => {
+    const engine = new ComputeEngine();
+    let calls = 0;
+    engine.declare('tick', {
+      signature: '() -> rational',
+      pure: false,
+      evaluate: () => {
+        calls += 1;
+        return engine.number([1, 3]);
+      },
+    });
+    const m = [
+      'List',
+      ['List', ['tick'], ['Rational', 2, 7]],
+      ['List', ['Rational', 2, 3], ['Rational', 4, 7]],
+    ];
+    N(['MatrixMultiply', m, I], engine);
+    expect(calls).toBe(1);
+  });
+});
+
 // The cells of a power of a matrix of roots are sums of products of roots
 // with no exact form, so `N()` rounds them before the handler runs, and their
 // elimination lost every digit. Under `N()` the determinant of

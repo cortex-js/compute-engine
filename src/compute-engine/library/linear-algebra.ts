@@ -3910,11 +3910,11 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           // matrix, `Matrix(…)`, `Transpose(…)`, a symbol) and has no side
           // effect.
           let exactMatrix: Expression | undefined = op1;
+          const source =
+            isFunction(expression) && expression.nops === 1
+              ? expression.op1
+              : undefined;
           if (numericApproximation) {
-            const source =
-              isFunction(expression) && expression.nops === 1
-                ? expression.op1
-                : undefined;
             exactMatrix =
               source !== undefined &&
               (isSymbol(source) ||
@@ -3992,6 +3992,23 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           // (`√101·√103·√107`): the exact elimination then has a float term.
           if (radicals?.many && hasInexactLiteral(result))
             return radicalDeterminantValue(ce, radicals.cells, n, digits);
+          // Under `N()`, a determinant that is small for the size of the
+          // rounded cells lost digits in the elimination, and can be 0. The
+          // exact determinant is then rounded, when it can be computed.
+          if (
+            numericApproximation &&
+            hasInexactLiteral(op1) &&
+            lostDigits(
+              [...op1Tensor.data].map((x) => op1Tensor.field.expression(x)),
+              n,
+              result
+            )
+          )
+            return (
+              (exactMatrix === undefined
+                ? computedMatrixDeterminant(ce, source, n)
+                : symbolicCellsDeterminant(ce, exactMatrix, n)) ?? result
+            );
           return result;
         }
 
@@ -8946,15 +8963,7 @@ function scalarTimesExactMatrix(
   // A rational or a Gaussian rational: the sum of two radicals
   // (`√2 + √3`) is not an exact number literal, and the arithmetic of the
   // routes would approximate it.
-  const isExactNumber = (x: Expression) => {
-    if (!isNumber(x) || !x.isExact) return false;
-    const v = x.numericValue;
-    return (
-      typeof v === 'number' ||
-      (v instanceof ExactNumericValue && v.radical === 1 && v.imRadical === 1)
-    );
-  };
-  if (a.every((row) => row.every(isExactNumber))) return { s: ce.One, m: a };
+  if (a.every((row) => row.every(isExactFraction))) return { s: ce.One, m: a };
   const first = a.flat().find((x) => !isExactZero(x));
   if (first === undefined) return undefined;
   const s = first.toNumericValue()[1];
@@ -8962,7 +8971,7 @@ function scalarTimesExactMatrix(
   const m = a.map((row) =>
     row.map((x) => (isExactZero(x) ? ce.Zero : x.div(s).evaluate()))
   );
-  if (!m.every((row) => row.every(isExactNumber))) return undefined;
+  if (!m.every((row) => row.every(isExactFraction))) return undefined;
   return { s, m };
 }
 
@@ -10286,6 +10295,270 @@ function matrixPowerDeterminant(
   if (!isNumber(det) || det.isFinite !== true) return undefined;
   if (k < 0 && det.is(0)) return undefined;
   return det.pow(k).N();
+}
+
+/**
+ * The largest order of a matrix whose exact cells are computed again under
+ * `N()` when the elimination of the rounded cells lost digits. The exact
+ * product or inverse of matrices of fractions of order 16 takes less than
+ * 0.1 s.
+ */
+const MAX_EXACT_DETERMINANT_ORDER = 16;
+
+/**
+ * The most products of terms, before like terms are collected, in the exact
+ * determinant of a matrix of symbolic cells that is expanded under `N()`. A
+ * 4×4 matrix of cells such as `ln 2 + 1/3` has 8⁴ = 4096, and takes about
+ * 0.15 s; the 5×5 one has 10⁵, and takes more than 1 s.
+ */
+const MAX_SYMBOLIC_DETERMINANT_PRODUCTS = 5000;
+
+/**
+ * The largest degree (`exactOperandSize()`) of a matrix of fractions that is
+ * computed again exactly under `N()`. Its entries have about `degree` times
+ * the digits of the written cells: the determinant of the 8th power of a
+ * 16×16 matrix takes about 0.6 s, and that of the 64th about 30 s.
+ */
+const MAX_EXACT_OPERAND_DEGREE = 8;
+
+/** The most products of cells in the expanded product of matrices of
+ * symbolic cells that is computed again exactly under `N()`: `n^(degree + 1)`
+ * (`exactOperandSize()`). The product of two 8×8 matrices has 512, and takes
+ * about 0.5 s for cells such as `ln 2 + 1/3`. */
+const MAX_SYMBOLIC_OPERAND_PRODUCTS = 600;
+
+/** The largest degree of a matrix of symbolic cells that is computed again
+ * exactly under `N()`: the terms of the cells multiply at each factor. The
+ * product of six 2×2 matrices of cells such as `ln 2 + 1/3` takes 2 s. */
+const MAX_SYMBOLIC_OPERAND_DEGREE = 3;
+
+/** The operators of a matrix operand whose exact value costs about as much
+ * as their rounded value: they only arrange or add cells. */
+const CELLWISE_MATRIX_OPERATORS: ReadonlySet<string> = new Set([
+  'List',
+  'Matrix',
+  'Transpose',
+  'ConjugateTranspose',
+  'Diagonal',
+  'IdentityMatrix',
+  'Add',
+  'Subtract',
+  'Negate',
+]);
+
+/** The functions of a number that `exactOperandSize()` accepts in a cell. An
+ * exact integral, a sum or a call of a user function can take much longer
+ * than its rounded value. */
+const ELEMENTARY_CELL_FUNCTIONS: ReadonlySet<string> = new Set([
+  'Sqrt',
+  'Root',
+  'Power',
+  'Exp',
+  'Ln',
+  'Log',
+  'Sin',
+  'Cos',
+  'Tan',
+]);
+
+/**
+ * True when `det`, the determinant of the n×n matrix of rounded `cells`, is
+ * less than 1/1000 of the product of the lengths of the rows, the largest
+ * value that it can have for these lengths (Hadamard): the elimination then
+ * cancelled three digits or more, and all of them for a singular matrix.
+ * Also true when a cell or `det` is not a number, because nothing then shows
+ * the loss. False when `det` is infinite or NaN.
+ */
+function lostDigits(
+  cells: readonly Expression[],
+  n: number,
+  det: Expression
+): boolean {
+  if (n < 2) return false;
+  if (!isNumber(det)) return true;
+  if (det.isFinite !== true) return false;
+  if (!cells.every((x) => isNumber(x))) return true;
+  // The sum of the logarithms: the product can overflow a machine number.
+  let bound = 0;
+  for (let i = 0; i < n; i++) {
+    const row = cells.slice(i * n, (i + 1) * n);
+    bound += Math.log10(Math.hypot(...row.flatMap((x) => [x.re, x.im])));
+  }
+  // A row outside the range of a machine number gives no usable bound.
+  if (!Number.isFinite(bound)) return true;
+  return Math.log10(Math.hypot(det.re, det.im)) < bound - 3;
+}
+
+/**
+ * An estimate of the size of the exact value of `x`, a matrix operand or a
+ * part of it, made before it is evaluated. `degree` is the number of written
+ * matrices that are multiplied to make a cell (0 for a number), and
+ * `fractions` is true when every cell is made of rational and Gaussian
+ * rational numbers. `undefined` when the exact value can take much longer
+ * than the rounded one, or cannot be estimated: an operator that is not
+ * listed here, and an inverse or a power of a matrix with a cell that is not
+ * a fraction, whose entries are nested quotients or long sums (the inverse
+ * of the 4×4 matrix of `√2 … √17` takes more than 50 s).
+ */
+function exactOperandSize(
+  x: Expression,
+  symbols: readonly string[] = []
+): { degree: number; fractions: boolean } | undefined {
+  if (isNumber(x)) {
+    if (!x.isExact) return undefined;
+    return { degree: 0, fractions: isExactFraction(x) };
+  }
+  if (isSymbol(x)) {
+    const value = x.value;
+    // A constant such as `Pi` stays a symbol in an exact value.
+    if (value === undefined || (x.isConstant && isNumber(value)))
+      return { degree: 0, fractions: false };
+    if (symbols.includes(x.symbol)) return undefined;
+    return exactOperandSize(value, [...symbols, x.symbol]);
+  }
+  if (!isFunction(x) || !isLibraryOperator(x)) return undefined;
+
+  if (x.operator === 'MatrixPower') {
+    const base = exactOperandSize(x.op1, symbols);
+    const k = x.nops === 2 && isNumber(x.op2) ? x.op2.re : NaN;
+    if (!base?.fractions || !Number.isInteger(k)) return undefined;
+    // A negative power is a power of the inverse.
+    const factors = k < 0 ? -2 * k : Math.max(1, k);
+    return { degree: base.degree * factors, fractions: true };
+  }
+
+  const sizes = x.ops.map((op) => exactOperandSize(op, symbols));
+  let degree = 0;
+  let sum = 0;
+  let fractions = true;
+  for (const size of sizes) {
+    if (size === undefined) return undefined;
+    degree = Math.max(degree, size.degree);
+    sum += size.degree;
+    fractions &&= size.fractions;
+  }
+  if (x.operator === 'List') return { degree: Math.max(1, degree), fractions };
+  if (CELLWISE_MATRIX_OPERATORS.has(x.operator)) return { degree, fractions };
+  if (['MatrixMultiply', 'Dot', 'Multiply'].includes(x.operator))
+    return { degree: sum, fractions };
+  if (x.operator === 'Divide' && sizes[1]?.degree === 0)
+    return { degree, fractions };
+  // The entries of the inverse are quotients of determinants.
+  if (x.operator === 'Inverse' && fractions)
+    return { degree: 2 * degree, fractions };
+  if (ELEMENTARY_CELL_FUNCTIONS.has(x.operator) && degree === 0)
+    return { degree, fractions: false };
+  return undefined;
+}
+
+/** True when `x` is an exact rational or Gaussian rational number. */
+function isExactFraction(x: Expression): boolean {
+  if (!isNumber(x) || !x.isExact) return false;
+  const v = x.numericValue;
+  return (
+    typeof v === 'number' ||
+    (v instanceof ExactNumericValue && v.radical === 1 && v.imRadical === 1)
+  );
+}
+
+/**
+ * Under `N()`, the determinant of the exact value of `source`, an operand
+ * that is computed (`MatrixMultiply(A, B)`, `Inverse(A)`, a sum), rounded.
+ * `undefined` when `source` has a side effect or no exact value of order `n`,
+ * when its exact value can be too large (`exactOperandSize()`), or when that
+ * determinant has no value.
+ */
+function computedMatrixDeterminant(
+  ce: ComputeEngine,
+  source: Expression | undefined,
+  n: number
+): Expression | undefined {
+  if (source === undefined || n > MAX_EXACT_DETERMINANT_ORDER) return undefined;
+  if (!isTransitivelyPure(source)) return undefined;
+  const size = exactOperandSize(source);
+  if (size === undefined) return undefined;
+  if (size.fractions) {
+    if (size.degree > MAX_EXACT_OPERAND_DEGREE) return undefined;
+  } else if (
+    size.degree > MAX_SYMBOLIC_OPERAND_DEGREE ||
+    n ** (size.degree + 1) > MAX_SYMBOLIC_OPERAND_PRODUCTS
+  )
+    return undefined;
+  const value: Expression = source.evaluate();
+  // Only a `List` of rows: `Determinant` reads its cells directly, so this
+  // function does not call itself.
+  if (!isFunction(value, 'List') || !isTensorValue(value)) return undefined;
+  if (value.shape.length !== 2 || value.shape.some((x) => x !== n))
+    return undefined;
+  if (hasInexactLiteral(value)) return undefined;
+  const det = libraryFunction<Expression>(ce, 'Determinant', [value]).N();
+  return isFunction(det, 'Determinant') ? undefined : det;
+}
+
+/** The number of terms of the expansion of `x`, 0 for the number 0. */
+function expandedTermCount(x: Expression): number {
+  if (isExactZero(x)) return 0;
+  if (!isFunction(x)) return 1;
+  if (x.operator === 'Add')
+    return x.ops.reduce((sum, op) => sum + expandedTermCount(op), 0);
+  if (x.operator === 'Multiply')
+    return x.ops.reduce((product, op) => product * expandedTermCount(op), 1);
+  if (x.operator === 'Power' && isNumber(x.op2) && x.op2.re > 1)
+    return expandedTermCount(x.op1) ** x.op2.re;
+  return 1;
+}
+
+/**
+ * Under `N()`, the exact determinant of the n×n `matrix`, rounded, when a
+ * cell is exact and is not a rational number or a square root (`π/3`, `x/7`,
+ * `1 + √2`, `i/3`). `undefined` when it is not computed.
+ */
+function symbolicCellsDeterminant(
+  ce: ComputeEngine,
+  matrix: Expression,
+  n: number
+): Expression | undefined {
+  if (n > MAX_EXACT_DETERMINANT_ORDER || !isTensorValue(matrix))
+    return undefined;
+  if (matrix.shape.length !== 2 || matrix.shape.some((x) => x !== n))
+    return undefined;
+  if (hasInexactLiteral(matrix)) return undefined;
+  const tensor = packTensor(ce, matrix);
+  if (tensor?.dtype !== 'expression') return undefined;
+  const cells = tensor.data as Expression[];
+
+  // `det(s·M) = sⁿ·det(M)`, with no expansion of `s`: every cell of
+  // `[[π/3, 2π/7], [2π/3, 4π/7]]` is a rational multiple of `π`.
+  const factored = scalarTimesExactMatrix(
+    ce,
+    Array.from({ length: n }, (_, i) => cells.slice(i * n, (i + 1) * n))
+  );
+  if (factored !== undefined) {
+    const rows = factored.m.map((row) => ce.function('List', row));
+    const det = libraryFunction(ce, 'Determinant', [
+      ce.function('List', rows),
+    ]).evaluate();
+    if (!isNumber(det)) return undefined;
+    if (isExactZero(det)) return ce.Zero;
+    return ce
+      .function('Multiply', [det, ce.function('Power', [factored.s, n])])
+      .N();
+  }
+
+  let products = 1;
+  for (let i = 0; i < n; i++)
+    products *= cells
+      .slice(i * n, (i + 1) * n)
+      .reduce((sum, x) => sum + expandedTermCount(x), 0);
+  if (products > MAX_SYMBOLIC_DETERMINANT_PRODUCTS) return undefined;
+  const value = tensor.determinant();
+  if (value === undefined) return undefined;
+  if (tensor.field.isZero(value)) return ce.Zero;
+  const det = tensor.field.expression(value);
+  // The terms of a sum of constants cancel when they are rounded, as in the
+  // elimination, which has fewer of them: its value is kept.
+  if (isFunction(det, 'Add') && det.unknowns.length === 0) return undefined;
+  return det.N();
 }
 
 /**

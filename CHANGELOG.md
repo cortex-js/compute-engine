@@ -2,6 +2,19 @@
 
 ### Resolved Issues
 
+- **`N()` of the determinant of a computed matrix, or of a matrix with symbolic
+  cells, is `0` when the exact determinant is 0** (CE-4000). The determinant of
+  `[[1/3, 2/7], [2/3, 4/7]]` times `[[1, 2], [3, 5]]` gave
+  `6.19047619047619047619e-22`, and that of `[[π/3, 2π/7], [2π/3, 4π/7]]` gave
+  `-1.31647692150429430945e-25`; both now give `0`. A small determinant that is
+  not 0 has its last digits right in more cases: that of the square of the 4×4
+  Hilbert matrix gave `2.73386103412558436435e-14` and now gives
+  `2.73386103412558439013e-14`. This applies up to order 16 to sums, products,
+  inverses and small powers of matrices of fractions, and to matrices whose
+  cells are multiples of one expression. For other symbolic cells
+  (`[[π/3, 2e/7], [2π/3, 4e/7]]`) it applies to small matrices only, and the
+  determinant of a larger one is computed from rounded cells as before.
+
 - **In an Epsil program, `nIntegrate`, `nLimit` and `nd` of an expression that
   names a formula give its value** (CE-4007). After `let F = t^3`,
   `nIntegrate(D(F, t), 0, 1)` is 1, `nLimit(D(F, t), 1)` is 3 and
