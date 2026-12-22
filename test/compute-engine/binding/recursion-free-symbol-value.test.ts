@@ -208,6 +208,11 @@ function toExpr(f: formula, names: list) {
       'function h(cs) { if length(cs) == 0 { 0 } else { first(cs) + 2 * h(drop(cs, 1)) } }\nh([a, b, c])',
       'a + 2b + 4c',
     ],
+    [
+      'the operand of a held slice',
+      'hold function m(u) { match u { Rest(l) => g(m(l))\n [a, b] => k(m(b), m(a))\n _ => u } }\nm(Rest([p, q]))',
+      'g(k(q, p))',
+    ],
   ])('a walk down an argument: %s', (_, src, expected) => {
     expect(run(src)).toBe(expected);
   });
@@ -227,6 +232,11 @@ function toExpr(f: formula, names: list) {
       'a number that counts down is not a part',
       'function wrap(k: integer, x) { if k == 0 { x } else { [wrap(k - 1, x)] } }\nwrap(2, p)',
       'wrap(2, p)',
+    ],
+    [
+      'a list and a slice of it in turn',
+      'hold function f(u, n) { if evaluate(n) == 0 { x } else { match u { Rest(l) => x + 2 * f(l, evaluate(n) - 1)\n l => x + 2 * f(Rest(l), evaluate(n) - 1) } } }\nf([p, q], 3)',
+      'f([p,q], 3)',
     ],
   ])('no walk down an argument: %s', (_, src, expected) => {
     expect(run(src)).toBe(expected);
