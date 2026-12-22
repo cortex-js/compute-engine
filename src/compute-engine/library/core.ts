@@ -14876,21 +14876,21 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         ops.map((x) =>
           heldArgumentOf(x) === undefined ? VALUE_ROLE : HELD_ROLE
         ),
+      // The value is a string, as the signature says, not a `LatexString`
+      // call: the value of an operand is not evaluated again, so an operator
+      // that reads a string (`Parse`, `Length`) would not find one.
       evaluate: (ops, { engine: ce }) =>
-        ce.expr([
-          'LatexString',
-          ce.string(
-            joinLatex(
-              // An operand after the parameter can assign another value to it
-              // before this handler runs: the argument is still the operand.
-              ops.map((x) =>
-                serializeLatex(
-                  (heldArgumentOf(x) ?? lastHeldArgument(x) ?? x).json
-                )
+        ce.string(
+          joinLatex(
+            // An operand after the parameter can assign another value to it
+            // before this handler runs: the argument is still the operand.
+            ops.map((x) =>
+              serializeLatex(
+                (heldArgumentOf(x) ?? lastHeldArgument(x) ?? x).json
               )
             )
-          ),
-        ]),
+          )
+        ),
     },
 
     Parse: {
@@ -14910,16 +14910,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // The value is the evaluated parsed expression, as for a symbol that
       // holds it: `Parse("1 + x")` with `x := 2` gives 3. An operator that
       // holds its operand reads the parsed expression without evaluating
-      // it (`reduceParseHeads()`).
+      // it (`reduceParseHeads()`). An operand that is not a string yet (a
+      // symbol with no value) leaves the call unevaluated.
       evaluate: ([s], options) =>
-        parseLatexString(options.engine, isString(s) ? s.string : '').evaluate(
-          options
-        ),
-      evaluateAsync: ([s], options) =>
-        parseLatexString(
-          options.engine,
-          isString(s) ? s.string : ''
-        ).evaluateAsync(awaitedOperandOptions(options)),
+        isString(s)
+          ? parseLatexString(options.engine, s.string).evaluate(options)
+          : undefined,
+      evaluateAsync: async ([s], options) =>
+        isString(s)
+          ? parseLatexString(options.engine, s.string).evaluateAsync(
+              awaitedOperandOptions(options)
+            )
+          : undefined,
     },
   },
 

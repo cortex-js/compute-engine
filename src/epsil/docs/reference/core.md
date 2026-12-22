@@ -396,8 +396,18 @@ LaTeX string to an expression. In an extended string literal (`#"…"#`), a
 backslash is an ordinary character, so LaTeX commands need no escapes:
 
 ```epsil
-Latex(x^2 / 2)
-// ➔ "\frac{x^2}{2}"
+Latex(x^2 / 2) == #"\frac{x^2}{2}"#
+// ➔ true
+```
+
+A string value is shown as a string literal, with its backslashes and braces
+escaped. `print` writes the LaTeX itself:
+
+```epsil
+let formula = Latex(x^2 / 2)
+print(formula) // prints: \frac{x^2}{2}
+formula
+// ➔ "\\frac\{x^2\}\{2\}"
 ```
 
 ```epsil
@@ -1122,7 +1132,7 @@ The expression is evaluated first. An operand that is only the name of a paramet
 
 ```epsil
 Latex(sqrt(x) / 2)
-// ➔ "\frac{\sqrt{x}}{2}"
+// ➔ "\\frac\{\\sqrt\{x\}\}\{2\}"
 ```
 
 ### LatexString

@@ -376,6 +376,12 @@
   `epsil format` now also formats a protocol member whose first parameter is
   `self` with no type when its parameters are on several lines.
 
+- **`Latex(e)` evaluates to a string, so an operator that reads a string accepts
+  it directly** (CE-3950). `parse(LatexString(Latex(sin(x))))` and
+  `parse(Latex(sin(x)))` are `sin(x)`; they were `nothing`. `length(Latex(x))`
+  is 1; it stayed unevaluated. `"f = {Latex(x)}"` is `"f = x"`; the LaTeX had
+  quotes around it.
+
 - **`implies`, `nand` and `nor` evaluate the calls in their operands when no
   operand decides the result** (CE-3826). With
   `function lit(k: integer) { symbol("x", k) }`, `implies(lit(1), lit(2))` is
@@ -460,6 +466,14 @@
   `205/9 degC`, which an Epsil program reads as 205 divided by `9 degC`. This
   changes `toString()` and `print`; the MathJSON and the LaTeX are the same. A
   quantity with an integer or a decimal magnitude still prints as `2.5 m`.
+
+- **The MathJSON of the value of `Latex(e)` is a string** (CE-3950).
+  `["Latex", ["Sin", "x"]]` evaluates to `"'\\sin(x)'"`; it was
+  `["LatexString", "'\\sin(x)'"]`. Epsil shows the value as it shows any string,
+  with its backslashes and braces escaped; `print` writes the LaTeX itself.
+
+- **`parse` of a symbol with no value stays unevaluated.** `parse(s)` stays
+  `Parse(s)` until `s` holds a string; it was `nothing`.
 
 - **An Epsil loop where an expression is expected has its own error code**
   (CE-3900). For `y = for k in 1..3 { k }`, the code is `loop-in-expression`; it
