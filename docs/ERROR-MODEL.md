@@ -1278,7 +1278,9 @@ first three in `_invalidValue()`,
     error, and `Element(1, Map(h, [1, 2]))` is `True`. Only a source that
     can hold a failed cell is read again for this check: an invalid
     collection, or a view that evaluates something for each element (`Map`,
-    `Filter`, a comprehension), whose elements are memoized. A `Range` or an
+    `Filter`, a comprehension), whose elements are memoized. A view that
+    keeps the elements of a valid literal is not such a source: with `h(2)`
+    an error, `Dedup(Rest([1, 1, h(2)]))` is `[1, err]`. A `Range` or an
     `Interval` keeps its arithmetic test (`Element(0.5, Range(1, 10^6))` is
     `False` with no walk), and an infinite source is not walked
     (`Element(0, Map(h, Range(1, +oo)))` stays unevaluated). A `List` or

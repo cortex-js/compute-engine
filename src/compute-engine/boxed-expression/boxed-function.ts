@@ -11343,7 +11343,9 @@ export class BoxedFunction
       {
         const resolved = resolveHeldEagerSources(this, def, options);
         if (resolved !== undefined) {
-          if ('error' in resolved) return resolved.error;
+          if ('value' in resolved) return resolved.value;
+          if ('view' in resolved)
+            return materializeLazyResult(resolved.view, options);
           return this._withParseScope(() =>
             this.engine.function(this._operator, resolved.ops)
           ).evaluate(options);
@@ -12872,7 +12874,9 @@ export class BoxedFunction
       {
         const resolved = await resolveHeldEagerSourcesAsync(this, def, options);
         if (resolved !== undefined) {
-          if ('error' in resolved) return resolved.error;
+          if ('value' in resolved) return resolved.value;
+          if ('view' in resolved)
+            return await materializeLazyResultAsync(resolved.view, options);
           // As above: the call is rebuilt after an `await`.
           return await this.engine
             .withEvaluationContext(options, () =>
@@ -26520,11 +26524,34 @@ function heldEagerSources(
   return sources;
 }
 
+/** The outcome of `settleHeldEagerSources()`: the operands to evaluate the
+ * operator over, the value of the node (an error, or the elements that a
+ * `Dedup` keeps), or a lazy view that is the value of the node once it is
+ * materialized as the options ask. */
+type SettledSources =
+  | { ops: ReadonlyArray<Expression> }
+  | { value: Expression }
+  | { view: Expression };
+
+/** Whether `xs` is finite, with a known count of at most
+ * `maxCollectionSize` elements. */
+function isListable(xs: Expression): boolean {
+  if (xs.isFiniteCollection !== true) return false;
+  const count = xs.count;
+  return count !== undefined && count <= xs.engine.maxCollectionSize;
+}
+
+/** The elements of the finite collection `xs`, as a list, or as a set when
+ * `xs` has no positions. */
+function listedElements(xs: Expression): Expression {
+  return xs.engine._fn(xs.isIndexedCollection ? 'List' : 'Set', [...xs.each()]);
+}
+
 /**
  * The result of evaluating the held sources of a lazy operator once
  * (`heldEagerSources()`): the operands with each source replaced by its
- * value, an error that is the value of the node, or `undefined` when no
- * source has a value that settles anything.
+ * value, the value of the node, or `undefined` when no source has a value
+ * that settles anything.
  *
  * - A value that is an error is the value of the node, with a breadcrumb that
  *   names the operator and the position of the operand.
@@ -26543,8 +26570,9 @@ function heldEagerSources(
 function settleHeldEagerSources(
   expr: BoxedFunction,
   sources: ReadonlyArray<HeldEagerSource>,
-  values: ReadonlyArray<Expression>
-): { ops: ReadonlyArray<Expression> } | { error: Expression } | undefined {
+  values: ReadonlyArray<Expression>,
+  options: Partial<EvaluateOptions> | undefined
+): SettledSources | undefined {
   const ce = expr.engine;
   let ops: Expression[] | undefined;
   for (let k = 0; k < sources.length; k++) {
@@ -26553,23 +26581,44 @@ function settleHeldEagerSources(
     const frame = { operator: expr.operator, index: index + 1 };
     if (!value.isValid) {
       const error = errorValue(value, frame);
-      if (error !== undefined) return { error };
+      if (error !== undefined) return { value: error };
+      // `Dedup` checks for a failed cell only a source that holds one as
+      // written or that computes its elements (`mayHoldFailedElement()`). A
+      // view that keeps the elements of a literal (`Reverse([Tail(u),
+      // bad(1)])`) is not checked: the failed cell stays an element. Its
+      // value holds the cell, and `Dedup` evaluated over that value would
+      // give the error, so the node is settled here. Unless the options ask
+      // for a materialization, its elements are listed: a lazy `Dedup` over
+      // the value would give the error when it is evaluated again.
+      if (
+        isLibraryOperator(expr, 'Dedup') &&
+        isViewOverSequenceLiteral(source) &&
+        !mayHoldFailedElement(source)
+      ) {
+        // Under a numeric request, `Dedup` compares the numeric values. An
+        // element that a call gives through a `Sequence` is still exact, and
+        // a second evaluation of the view over the values makes it numeric.
+        if (options?.numericApproximation)
+          value = value.evaluate(operandOptions(options));
+        const view = ce._fn('Dedup', [value]);
+        return isListable(value) &&
+          (options?.materialization ?? false) === false
+          ? { value: listedElements(view) }
+          : { view };
+      }
       // A literal with a failed cell (`errorValue()` finds no error in it)
       // is not an error: the operator reads the cell as an element, as it
       // reads the cell of a literal written with it. A view over such a
-      // literal does not replace the source, because the type of an invalid
-      // view does not give the type of its elements (`Reverse([1, <error>])`
-      // is typed `string`): the operator walks the view as written.
+      // literal is read cell by cell too.
       if (!isIterableWithFailedCells(value) && !isFunction(value, 'Tuple')) {
-        if (!isViewOverSequenceLiteral(source)) return { error: value };
-        // The walk of a source that is not pure would run its elements a
-        // second time, so it is replaced: by the elements of its value, or
-        // by its value when that has no end.
-        if (isTransitivelyPure(source)) continue;
-        if (value.isFiniteCollection === true)
-          value = ce._fn(value.isIndexedCollection ? 'List' : 'Set', [
-            ...value.each(),
-          ]);
+        if (!isViewOverSequenceLiteral(source)) return { value };
+        // The walk of the value of a source that is not pure can run the
+        // effects of its functions a second time, so the source is replaced
+        // by the elements of its value. They stay exact under a numeric
+        // request, because the operator reads them (`Floor(w * w)`). A pure
+        // source stays lazy, and so does a source with too many elements.
+        if (!isTransitivelyPure(source) && isListable(value))
+          value = listedElements(value);
       }
     }
     // A slot that reads its source by position (`ArgMax`, `Differences`)
@@ -26584,7 +26633,7 @@ function settleHeldEagerSources(
       !value.isIndexedCollection
     ) {
       const error = ce.typeError(expected, value.type, value);
-      return { error: errorValue(error, frame) ?? error };
+      return { value: errorValue(error, frame) ?? error };
     }
     if (value === source || value.isSame(source)) continue;
     if (value.isCollection || isAbsentScalarSymbol(value)) {
@@ -26605,7 +26654,7 @@ function settleHeldEagerSources(
       value.type.isDisjointFrom(COLLECTION_SHAPE_TYPE)
     ) {
       const error = ce.typeError(expected, value.type, value);
-      return { error: errorValue(error, frame) ?? error };
+      return { value: errorValue(error, frame) ?? error };
     }
   }
   return ops === undefined ? undefined : { ops };
@@ -26620,13 +26669,14 @@ function resolveHeldEagerSources(
   expr: BoxedFunction,
   def: BoxedOperatorDefinition,
   options: Partial<EvaluateOptions> | undefined
-): { ops: ReadonlyArray<Expression> } | { error: Expression } | undefined {
+): SettledSources | undefined {
   const sources = heldEagerSources(expr, def, options);
   if (sources.length === 0) return undefined;
   return settleHeldEagerSources(
     expr,
     sources,
-    sources.map(({ source }) => source.evaluate(operandOptions(options)))
+    sources.map(({ source }) => source.evaluate(operandOptions(options))),
+    options
   );
 }
 
@@ -26645,9 +26695,7 @@ async function resolveHeldEagerSourcesAsync(
   expr: BoxedFunction,
   def: BoxedOperatorDefinition,
   options: Partial<EvaluateOptions> | undefined
-): Promise<
-  { ops: ReadonlyArray<Expression> } | { error: Expression } | undefined
-> {
+): Promise<SettledSources | undefined> {
   const ce = expr.engine;
   const sources = ce.withEvaluationContext(options, () =>
     heldEagerSources(expr, def, options)
@@ -26657,7 +26705,7 @@ async function resolveHeldEagerSourcesAsync(
   for (const { source } of sources)
     values.push(await source.evaluateAsync(operandOptions(options)));
   return ce.withEvaluationContext(options, () =>
-    settleHeldEagerSources(expr, sources, values)
+    settleHeldEagerSources(expr, sources, values, options)
   );
 }
 

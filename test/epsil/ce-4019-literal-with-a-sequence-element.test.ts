@@ -387,6 +387,233 @@ print([...v], length([...v, 4]))`)
     }
   });
 
+  test('CE-4029: a view of a literal with a sequence and a failed cell', () => {
+    const run = (source: string): string[] => {
+      const ce = new ComputeEngine();
+      ce.declare('bad', {
+        signature: '(number) -> collection',
+        evaluate: () => ce.error('no'),
+      });
+      const lines: string[] = [];
+      ce.effects = {
+        console: {
+          log: (line) => void lines.push(line),
+          readLine: () => undefined,
+        },
+      };
+      executeEpsil(
+        ce,
+        `let u = x^2 + sin(z) + 3
+function ops(e) { tail(e) }
+${source}`
+      );
+      return lines;
+    };
+    // The witness of the issue, as written.
+    expect(run('print(map(w => w * 2, reverse([ops(u), bad(1)])))')).toEqual([
+      '[Error("no"),6,2sin(z),2x^2]',
+    ]);
+    expect(
+      run(`print(map(w => w * 2, rest([ops(u), bad(1)])))
+print(map(w => w * 2, take([bad(1), ops(u)], 3)))
+print(filter(reverse([ops(u), bad(1)]), w => true))
+print(map(w => w * 2, map(w => w + 1, [ops(u), bad(1)])))`)
+    ).toEqual([
+      '[2sin(z),6,Error("no")]',
+      '[Error("no"),2x^2,2sin(z)]',
+      '[Error("no"),3,sin(z),x^2]',
+      '[2(x^2 + 1),2(sin(z) + 1),8,Error("no")]',
+    ]);
+  });
+
+  test('CE-4029: `Dedup` over such a view keeps the failed cell', async () => {
+    const failed = ['Error', "'no'"];
+    const double = ['Function', ['Multiply', 'w', 2], 'w'];
+    for (const pure of [true, false]) {
+      const ce = new ComputeEngine();
+      let runs = 0;
+      ce.declare('several', {
+        signature: '(number) -> collection',
+        pure,
+        evaluate: () => {
+          runs += 1;
+          return ce.function('Sequence', [4, 2, 2, 7]);
+        },
+      });
+      ce.declare('bad', {
+        signature: '(number) -> collection',
+        evaluate: () => ce.error('no'),
+      });
+      const view = ['Reverse', ['List', ['several', 1], ['bad', 1]]];
+      const options = { materialization: true };
+      for (const [input, expected] of [
+        [
+          ['Dedup', view],
+          ['List', failed, 7, 2, 4],
+        ],
+        [
+          ['Map', double, ['Dedup', view]],
+          ['List', failed, 14, 4, 8],
+        ],
+        [
+          ['Dedup', ['Dedup', view]],
+          ['List', failed, 7, 2, 4],
+        ],
+        [
+          ['Dedup', ['Cycle', (view as any)[1]]],
+          ['List', 4, 2, 7, failed, 4, 'ContinuationPlaceholder'],
+        ],
+        // These views compute their elements, so a failed cell is compared.
+        [['Dedup', ['Map', double, (view as any)[1]]], failed],
+        [['Dedup', ['Filter', view, ['Function', 'True', 'w']]], failed],
+      ]) {
+        runs = 0;
+        expect(ce.box(input as any).evaluate(options).json).toEqual(expected);
+        if (!pure) expect(runs).toBe(1);
+        expect(
+          (await ce.box(input as any).evaluateAsync(options)).json
+        ).toEqual(expected);
+      }
+      // The value does not change when it is evaluated again.
+      const value = ce.box(['Dedup', view] as any).evaluate();
+      expect(value.evaluate().json).toEqual(['List', failed, 7, 2, 4]);
+      // A list is not a view: its failed cell is compared.
+      expect(ce.box(['Dedup', view[1]] as any).evaluate().json).toEqual(failed);
+    }
+  });
+
+  test('CE-4029: `Dedup` over such a view under a numeric request', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('roots', {
+      signature: '(number) -> collection',
+      evaluate: () =>
+        ce.function('Sequence', [
+          // `1/2` and `0.5` are the same number under a numeric request.
+          ['Rational', 1, 2],
+          0.5,
+          ['Sqrt', 2],
+          ['Sqrt', 3],
+        ]),
+    });
+    ce.declare('bad', {
+      signature: '(number) -> collection',
+      evaluate: () => ce.error('no'),
+    });
+    const expr = ce.box([
+      'Dedup',
+      ['Reverse', ['List', ['roots', 1], ['bad', 1]]],
+    ]);
+    for (const materialization of [false, true]) {
+      const options = { numericApproximation: true, materialization };
+      for (const value of [
+        expr.evaluate(options),
+        await expr.evaluateAsync(options),
+      ]) {
+        const [first, ...rest] = [...value.each()];
+        expect(first.isValid).toBe(false);
+        // Each element is a number, not `Sqrt(3)`.
+        expect(rest.some((x) => Array.isArray(x.json))).toBe(false);
+        expect(rest.map((x) => x.re)).toEqual([
+          expect.closeTo(Math.sqrt(3)),
+          expect.closeTo(Math.sqrt(2)),
+          0.5,
+        ]);
+      }
+    }
+    // The same comparison over an infinite source.
+    const endless = ce.box([
+      'Dedup',
+      ['Cycle', ['List', ['roots', 1], ['bad', 1]]],
+    ]);
+    for (const materialization of [false, true]) {
+      const options = { numericApproximation: true, materialization };
+      for (const value of [
+        endless.evaluate(options),
+        await endless.evaluateAsync(options),
+      ]) {
+        expect(value.at(1)?.re).toBe(0.5);
+        expect(value.at(2)?.re).toBeCloseTo(Math.sqrt(2));
+        expect(value.at(3)?.re).toBeCloseTo(Math.sqrt(3));
+      }
+    }
+  });
+
+  test('CE-4029: a source with an effect gives exact elements, and has a size bound', () => {
+    const ce = new ComputeEngine();
+    ce.declare('roots', {
+      signature: '(number) -> collection',
+      pure: false,
+      evaluate: () =>
+        ce.function('Sequence', [
+          ['Sqrt', 3],
+          ['Sqrt', 6],
+        ]),
+    });
+    ce.declare('bad', {
+      signature: '(number) -> collection',
+      evaluate: () => ce.error('no'),
+    });
+    const failed = ['Error', "'no'"];
+    const literal = ['List', ['roots', 1], ['bad', 1]];
+    const square = ['Function', ['Floor', ['Multiply', 'w', 'w']], 'w'];
+    const value = ce
+      .box(['Map', square, ['Reverse', literal]] as any)
+      .evaluate({ numericApproximation: true, materialization: true });
+    const elements = [...value.each()];
+    expect(elements[0].isValid).toBe(false);
+    expect(elements.slice(1).map((x) => x.re)).toEqual([6, 3]);
+    // The elements of the long view are not all listed.
+    expect(
+      ce.box(['Dedup', ['Join', literal, ['Range', 1, 1e9]]] as any).evaluate()
+        .json
+    ).toEqual(failed);
+  });
+
+  test('CE-4029: a long or infinite view stays lazy', () => {
+    const ce = new ComputeEngine();
+    ce.declare('several', {
+      signature: '(number) -> collection',
+      evaluate: () => ce.function('Sequence', [4, 2]),
+    });
+    ce.declare('bad', {
+      signature: '(number) -> collection',
+      evaluate: () => ce.error('no'),
+    });
+    const failed = ['Error', "'no'"];
+    const literal = ['List', ['several', 1], ['bad', 1]];
+    const double = ['Function', ['Multiply', 'w', 2], 'w'];
+    const long = ['Join', literal, ['Range', 1, 1e9]];
+    const first = (x: unknown, n: number) => {
+      const value = ce.box(x as any).evaluate();
+      return Array.from({ length: n }, (_, i) => value.at(i + 1)?.json);
+    };
+    expect(first(['Map', double, long], 5)).toEqual([8, 4, failed, 2, 4]);
+    expect(
+      first(['Dedup', ['Rest', ['Take', ['Cycle', literal], 1e9]]], 4)
+    ).toEqual([2, failed, 4, 2]);
+    expect(first(['Map', double, ['Cycle', literal]], 5)).toEqual([
+      8,
+      4,
+      failed,
+      8,
+      4,
+    ]);
+  });
+
+  test('a view over a literal with an error has the type of a list', () => {
+    const ce = new ComputeEngine();
+    const failed = ['Error', "'no'"];
+    const reversed = ['Reverse', ['List', 1, 2, failed]];
+    // `Reverse` keeps the type of a list. It was typed `string`.
+    expect(ce.box(reversed as any).type.matches('list')).toBe(true);
+    const double = ['Function', ['Multiply', 'w', 2], 'w'];
+    expect(
+      ce.box(['Map', double, reversed] as any).evaluate({
+        materialization: true,
+      }).json
+    ).toEqual(['List', failed, 4, 2]);
+  });
+
   test('an element with an effect runs once beside a failed cell', () => {
     const ce = new ComputeEngine();
     let runs = 0;

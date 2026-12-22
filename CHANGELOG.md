@@ -610,6 +610,16 @@
   or a record (`[fs[1](u)]`), is read the same way (CE-4023): each element of
   such a list is evaluated, also when the read needs only the first one.
 
+- **A view of a list literal reads each value of a call that gives several, also
+  when another element is an error** (CE-4029). With `u = x^2 + sin(z) + 3`,
+  `function ops(e) { tail(e) }` and a function `bad` that returns an error,
+  `map(w => w * 2, reverse([ops(u), bad(1)]))` gave
+  `[Error("no"), 6sin(z)x^2]` and now gives
+  `[Error("no"), 6, 2sin(z), 2x^2]`. A `dedup` of such a view keeps the error as
+  an element. `Reverse` of a list that holds an error is typed as a list; it was
+  typed `string`, and `map(w => w * 2, reverse([4, 2, Error("no")]))` stayed
+  unevaluated.
+
 - **`map` and `filter` over a `zip` of a list literal read each value of a call
   that gives several** (CE-4027, CE-4025). With `u = x^2 + sin(z) + 3` and
   `function ops(e) { tail(e) }`, `map(w => first(w), zip([ops(u)], [1, 2]))` was
