@@ -396,6 +396,7 @@ export function planFormulas(
     }
     const fn = functions.get(id(n));
     if (fn) {
+      if (!immutable(n)) reject(n);
       const [body, ...params] = operands(fn);
       if (
         args.length !== params.length ||
@@ -478,7 +479,7 @@ export function planFormulas(
     return { kernel };
   }
   function depends(n: Node): boolean {
-    if (replacements.has(n)) return false;
+    if (replacements.has(n) || consumers.has(id(n))) return false;
     return (
       variables.includes(id(n)) ||
       (values.has(id(n)) && !literal.has(id(n))) ||
@@ -503,6 +504,53 @@ export function planFormulas(
       functions.delete(index);
     } else if (!overloaded.has(index)) functions.set(index, fn);
   }
+  // A substitution helper consumes a formula but returns an ordinary
+  // runtime value. Stop dependency propagation at its calls, including
+  // when the result is stored or used in arithmetic.
+  const consumers = new Set<number>();
+  const inputs = new Map<number, { fn: Node; calls: Node[]; position: number }>();
+  for (const [n, [target]] of replacements) {
+    if (partialSubstitutions.has(n) || !symbol(target)) continue;
+    const index = id(target);
+    if (bindings[index]?.form !== 'parameter') continue;
+    if (!immutable(target)) reject(target);
+    for (const [i, fn] of functions) {
+      const position = operands(fn).slice(1).findIndex((p) => id(p) === index);
+      if (position < 0) continue;
+      const def = facts.definition(i) ?? reject(target);
+      const name = operands(def)[0];
+      const calls = facts.completeUses(name) ?? reject(target);
+      if (!immutable(name)) reject(name);
+      for (const use of facts.matched(index))
+        if (use !== target && parents.get(use) !== fn) reject(use);
+      consumers.add(i);
+      inputs.set(index, { fn, calls, position });
+    }
+  }
+  // Use the same preparation boundary whether a formula is named or
+  // supplied directly to a substitution helper. A call can contribute
+  // only through its unique immutable definition. lower() checks its body
+  // and every argument, including ones absent from the simplified result.
+  function formulaRoot(n: Node): boolean {
+    return (
+      modelFunctions.has(id(n)) ||
+      (depends(n) &&
+        ((!!operator(n) && functions.has(id(n)) && immutable(n)) ||
+          [
+            'List',
+            'JacobianMatrix',
+            'Comprehension',
+            'Integrate',
+            'Add',
+            'Subtract',
+            'Multiply',
+            'Power',
+            'Negate',
+            'Divide',
+            'D',
+          ].includes(operator(n))))
+    );
+  }
   for (const n of statements) {
     const [name] = operands(n);
     if (operator(n) !== 'Declare' || !immutable(name)) continue;
@@ -511,23 +559,7 @@ export function planFormulas(
     if (numericData(init)) {
       literal.add(id(name));
       values.set(id(name), lower(init));
-    } else if (
-      modelFunctions.has(id(init)) ||
-      (depends(init) &&
-        [
-          'List',
-          'JacobianMatrix',
-          'Comprehension',
-          'Integrate',
-          'Add',
-          'Subtract',
-          'Multiply',
-          'Power',
-          'Negate',
-          'Divide',
-          'D',
-        ].includes(operator(init)))
-    ) {
+    } else if (formulaRoot(init)) {
       const x = lower(init);
       values.set(id(name), x);
       slices.set(init, emit(x, init));
@@ -561,39 +593,25 @@ export function planFormulas(
     } else if (op(target) === 'D' || depends(target))
       slices.set(target, emit(lower(target), n, slots));
     else {
-      if (!symbol(target) || bindings[id(target)]?.form !== 'parameter')
-        reject(n);
-      // A parameter can carry a formula only from known direct calls.
-      let owner: Node | undefined;
-      let position = -1;
-      for (const [i, fn] of functions) {
-        const k = operands(fn)
-          .slice(1)
-          .findIndex((p) => id(p) === id(target));
-        if (k < 0) continue;
-        owner = fn;
-        position = k;
-        for (const use of facts.matched(i)) {
-          if (
-            operator(parents.get(use)!) === 'DefineFunction' &&
-            !operator(use)
-          )
-            continue;
-          const arg = operands(use)[position];
-          if (
-            !arg ||
-            !symbol(arg) ||
-            !values.has(id(arg)) ||
-            literal.has(id(arg))
-          )
-            reject(use);
-          slices.set(arg, emit(values.get(id(arg))!, arg, slots));
-          consumed.add(arg);
-        }
+      const { fn, calls, position } = inputs.get(id(target)) ?? reject(n);
+      for (const use of calls) {
+        const args = operands(use);
+        const arg = args[position];
+        if (
+          arg === undefined ||
+          args.length !== operands(fn).length - 1 ||
+          args.some((x) => operator(x) === 'Spread')
+        )
+          reject(use);
+        const value = formulaRoot(arg)
+          ? lower(arg)
+          : symbol(arg) && !literal.has(id(arg))
+            ? values.get(id(arg))
+            : undefined;
+        if (value === undefined) return reject(use);
+        slices.set(arg, emit(value, arg, slots));
+        consumed.add(arg);
       }
-      if (!owner || position < 0 || !immutable(target)) reject(target);
-      for (const use of facts.matched(id(target)))
-        if (use !== target && parents.get(use) !== owner) reject(use);
     }
   }
   // Keep symbolic handles private. Besides substitutions, allow closed

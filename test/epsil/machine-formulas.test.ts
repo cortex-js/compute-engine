@@ -4,6 +4,21 @@ import { compileEpsil } from '../../src/epsil/compile-program.js';
 describe('Closed substitutions in machine programs', () => {
   test.each([
     {
+      source: `price(t,u)=t^3*u+2*t
+let g=price(x,y)
+atPoint(e)=replaceAll(evaluate(e),Rule(y,5),Rule(x,3))
+let d=D(evaluate(g),x)
+let r=atPoint(D(evaluate(g),x))+1
+[atPoint(g),atPoint(d),r,atPoint(-D(evaluate(g),x)),atPoint(D(evaluate(g),x,x)),atPoint(D(evaluate(g),y,x))]`,
+      expected: [141, 137, 138, -137, 90, 27],
+    },
+    {
+      source: `const g=x^2*y
+function sample(t,e){replaceAll(evaluate(e),Rule(x,t),Rule(y,2))}
+[sample(3,g+1),sample(4,D(evaluate(g),x)),sample(5,D(evaluate(g),y))]`,
+      expected: [19, 16, 25],
+    },
+    {
       source: `const ys = [a+b, 2*a-b]
 function p(e){ replaceAll(evaluate(e), Rule(a,2), Rule(b,3)) }
 function q(e){ replaceAll(evaluate(e), [Rule(b,4), Rule(a,1)]) }
@@ -83,3 +98,21 @@ let v = replaceAll(evaluate(a-b), Rule(b,tick(2)), Rule(a,tick(3)))
     expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
   }
 );
+
+describe('symbolic arguments to substitution helpers', () => {
+  const header = `print(1)
+const g=x^3
+atPoint(e)=replaceAll(evaluate(e),Rule(x,3))
+`;
+  test.each([
+    'let alias=atPoint\nalias(D(evaluate(g),x))',
+    'function tick() scope console {print(2)\n1}\natPoint(g+tick())',
+    'function drop(t,u){t}\natPoint(drop(g,print(2)))',
+    'let t=1\nt=2\natPoint(g+t)',
+    'atPoint(D(evaluate(g),x))\nprint(g)',
+    'function leak(e){[replaceAll(evaluate(e),Rule(x,3)),e]}\nleak(g+1)',
+    'atPoint(g+y)\nreplaceAll(evaluate(y),Rule(y,1))',
+  ])('declines before output for %s', (body) => {
+    expect(compileEpsil(header + body, { structured: true }).kind).toBe('declined');
+  });
+});

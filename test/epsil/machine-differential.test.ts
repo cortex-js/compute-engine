@@ -332,3 +332,12 @@ describe('integer matrix powers', () => {
       .toBe('declined');
   });
 });
+
+test('a substitution helper samples an inline derivative at each call', () => {
+  compare(`let g=x^3+2*x
+function sample(e,t) scope console {
+  print(t)
+  N(replaceAll(evaluate(e),Rule(x,t)))
+}
+[sample(D(evaluate(g),x),3),sample(D(evaluate(g),x),4)]`);
+});
