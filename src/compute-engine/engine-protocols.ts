@@ -159,6 +159,7 @@ import {
 import {
   describeEffects,
   inferFunctionLiteralEffects,
+  mayHaveEffectContracts,
 } from './boxed-expression/effects-inference.js';
 import {
   isOperatorDef,
@@ -2777,6 +2778,8 @@ export function conformanceWideningViolations(
   ce: IComputeEngine,
   options?: { skipTrusted?: boolean }
 ): WideningViolation[] {
+  // Check on each side of the assignment: it can install the first contract.
+  if (options?.skipTrusted && !mayHaveEffectContracts(ce)) return [];
   const violations: WideningViolation[] = [];
   const seenNames = new Set<string>();
   const seenDefs = new Set<BoxedDefinition>();

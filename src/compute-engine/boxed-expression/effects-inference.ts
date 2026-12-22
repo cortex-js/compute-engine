@@ -195,6 +195,23 @@ export interface InferredLiteralEffects {
   consultsRegistry: boolean;
 }
 
+/** An assignment can widen a declared contract only through a literal.
+ * A value with a contract can receive a literal later. For an operator
+ * both the declaration and the body must be present. A deferred library
+ * body counts until the definition is built.
+ *
+ * Never clear this flag. A popped scope can be pushed again and a
+ * rollback can reinstate a definition. A stale positive costs a scan. */
+const enginesWithContracts = new WeakSet<object>();
+
+export function noteEffectContract(ce: object): void {
+  enginesWithContracts.add(ce);
+}
+
+export function mayHaveEffectContracts(ce: object): boolean {
+  return enginesWithContracts.has(ce);
+}
+
 /**
  * Raised when a definition's EXPLICIT effect annotation is violated by the
  * inference over its body (`inferred ⊄ declared`). The definition is not

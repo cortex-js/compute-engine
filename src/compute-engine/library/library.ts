@@ -578,7 +578,7 @@ function deferredOperatorBinding(
       settle(operator);
     },
   });
-  noteDeferredLibraryEntry(binding, entry);
+  noteDeferredLibraryEntry(engine, binding, entry);
   return binding;
 }
 
