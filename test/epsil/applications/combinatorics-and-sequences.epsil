@@ -854,9 +854,9 @@ check(
 // rSolve: the closed form of the Fibonacci recurrence is Binet's formula.
 let binet = rSolve([a(n + 2) == a(n + 1) + a(n), a(0) == 0, a(1) == 1], a, n)
 // An equation is not a collection: `tail` lists its two sides.
-// workaround (CE-3824): `tail(binet[1])` lists the operands of the index
-// expression `At(binet, 1)` (the list and 1), not those of the equation, so
-// the equation is named first.
+// `tail` reads its argument as written: `tail(binet[1])` lists the operands of
+// the index expression `At(binet, 1)` (the list and 1), not those of the
+// equation, so the equation is named first.
 let binetEq = binet[1]
 let binetRhs = [tail(binetEq)][2]
 check(

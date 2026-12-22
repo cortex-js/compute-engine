@@ -213,8 +213,8 @@ check("harmonic diverges", sum(1 / k, (k, 1, oo)), oo)
 
 // The geometric series needs |y| < 1. Without the assumption the value is
 // a conditional; with it the condition is settled.
-// workaround (CE-3824): `head(evaluate(sum(...)))` is `Evaluate`; `head` holds
-// its argument and `evaluate` is no escape there. The value goes in a `let`.
+// `head` reads its argument as written, so `head(evaluate(sum(...)))` is
+// `Evaluate`. The value goes in a `let`.
 let geometricInX = sum(x^k, (k, 0, oo))
 check("geometric, no assumption", head(geometricInX), If)
 assume(abs(y) < 1)

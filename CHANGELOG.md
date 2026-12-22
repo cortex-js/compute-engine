@@ -113,6 +113,12 @@
   `lgamma` and `log1p` are corrected in the same way. The call is still
   symbolic. `ce.suggestOperatorName()` gives the same names.
 
+- **The documentation of `head` and `tail` says which form of the argument they
+  read** (CE-3824). Both read the argument as written, for a call and an
+  indexing too, and a variable stands for the value it holds. After
+  `let eqs = [y == 2x]`, `head(eqs[1])` is `At`; after `let eq = eqs[1]`,
+  `head(eq)` is `Equal`. The results do not change.
+
 - **`evaluateAt` accepts a variable that holds an expression** (CE-3788). After
   `let e = n^2 + 1`, `evaluateAt(e, 3)` is 10, as `evaluateAt(n^2 + 1, 3)` is; it
   was the error "Expected a function, got `number`". The same holds for two

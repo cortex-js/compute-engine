@@ -87,7 +87,7 @@ The [Core reference](/epsil/reference/core/) has the full description and the ex
 | `findRoot` | `FindRoot` | `(equations: any, params: list<symbol \| tuple> \| symbol \| tuple, options: dictionary?) -> dictionary` | FindRoot(equations, params): numerically find parameter values that zero the residuals. |
 | — | `Function` | `(expression, (function \| symbol)*) -> function` | Function(body, param1, param2, …): a function literal. |
 | `graphemeClusters` | `GraphemeClusters` | `(broadcastable<character \| string>) -> list<character>` | A collection of grapheme clusters from a string. |
-| `head` | `Head` | `(any) -> symbol` | Return the head of an expression, the name of the operator |
+| `head` | `Head` | `(any) -> symbol` | Return the head of an expression, the name of the operator. |
 | — | `Hold` | `(any) -> unknown` | Quote an expression as written. |
 | — | `HoldValues` | `(any, any?) -> expression` | HoldValues(body): evaluate `body` with its assigned free symbols shielded — each such symbol becomes a pure symbol (its declared type and in-scope assumptions apply, its assigned value does NOT) for the duration. |
 | — | `HorizontalSpacing` | `(number) -> nothing` | Horizontal spacing annotation. |
@@ -149,7 +149,7 @@ The [Core reference](/epsil/reference/core/) has the full description and the ex
 | — | `Subscript` | `(collection<any>, any) -> any` | Subscript notation for indexing or compound symbols. |
 | — | `Subtype` | `(subtype: string \| type, supertype: string \| type) -> boolean` | True iff the FIRST operand is a subtype of the second — `Subtype("integer", "number")` is `True`, `Subtype("number", "integer")` is `False`. |
 | `symbol` | `Symbol` | `(broadcastable<any>*) -> unknown` | Construct a new symbol with a name formed by concatenating the arguments: the text of a string, the digits of an integer. |
-| `tail` | `Tail` | `(any) -> collection` | Return the tail of an expression, the operands of the expression |
+| `tail` | `Tail` | `(any) -> collection` | Return the tail of an expression, the operands of the expression. |
 | — | `Text` | `(any*) -> string` | A sequence of strings, annotated expressions and other Text expressions |
 | `timing` | `Timing` | `(value, repeat: integer?) -> tuple<number, value>` | `timing(expr)` evaluates `expr` and returns a pair: the time the evaluation took, in microseconds, then the value; read them as `timing(expr)[1]` and `timing(expr)[2]`. |
 | `to` | `To` | `(any, any) -> nothing` | Action arrow / mapping (`a \to b`) — opaque typed head. |

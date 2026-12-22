@@ -132,6 +132,26 @@ head(x^2)
 // ➔ [1, x]
 ```
 
+This is so for every argument, also a call of a library function or an element
+of a list: `head` gives the name of the call, and `tail` gives its arguments,
+each one evaluated.
+
+```epsil
+(head(max(1, 2)), [tail(max(1 + 1, 5))], [tail(max(1, 2) + x)])
+// ➔ (max, [2, 5], [2, x])
+```
+
+A variable stands for the value it holds. To inspect the value of a call or an
+element of a list, store it in a variable first. `evaluate` does not help here,
+because it is a call too: `head(evaluate(e))` is `Evaluate`.
+
+```epsil
+let equations = [y == 2x]
+let eq = equations[1]
+(head(equations[1]), head(eq), [tail(eq)])
+// ➔ (At, Equal, [y, 2x])
+```
+
 `Hold` quotes the written expression. Ordinary calls inside it stay
 unevaluated until you release the quotation.
 
@@ -934,9 +954,11 @@ graphemeClusters("héllo")
 
 MathJSON `Head` · `(any) -> symbol`
 
-- argument 1 — The expression; a number gives its kind (`Integer`, `Real`, `Rational`, …), a symbol `Symbol`. Sample: `x^2`.
+- argument 1 — The expression; a number gives its kind (`Integer`, `Real`, `Rational`, …), a symbol with no value `Symbol`. Sample: `x^2`.
 
-Return the head of an expression, the name of the operator
+Return the head of an expression, the name of the operator.
+
+The expression is read as written, without evaluating it: the head of a call is the name of the function called, and the head of `xs[1]` is `At`. A variable stands for the value it holds. To read the head of the value of a call, store the value in a variable first.
 
 ```epsil
 head(x^2)
@@ -1890,7 +1912,9 @@ MathJSON `Tail` · `(any) -> collection`
 
 - argument 1 — The expression whose operands are returned; an expression with no operands gives `Nothing`. Sample: `max(a, b, c)`.
 
-Return the tail of an expression, the operands of the expression
+Return the tail of an expression, the operands of the expression.
+
+The expression is read as written, without evaluating it: the tail of a call is its arguments, not the operands of its value. Each operand is then evaluated, as an argument of a call is. A variable stands for the value it holds. To read the operands of the value of a call, store the value in a variable first.
 
 ```epsil
 [tail(max(a, b, c))]

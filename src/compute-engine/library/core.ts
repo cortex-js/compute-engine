@@ -9462,13 +9462,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     },
 
     Head: {
-      description: 'Return the head of an expression, the name of the operator',
+      description: [
+        'Return the head of an expression, the name of the operator.',
+        'The expression is read as written, without evaluating it: the head of a call is the name of the function called, and the head of `xs[1]` is `At`. A variable stands for the value it holds. To read the head of the value of a call, store the value in a variable first.',
+      ],
       lazy: true,
       signature: '(any) -> symbol',
       parameters: [
         {
           description:
-            'The expression; a number gives its kind (`Integer`, `Real`, `Rational`, …), a symbol `Symbol`.',
+            'The expression; a number gives its kind (`Integer`, `Real`, `Rational`, …), a symbol with no value `Symbol`.',
           sample: 'x^2',
         },
       ],
@@ -9493,8 +9496,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     },
 
     Tail: {
-      description:
-        'Return the tail of an expression, the operands of the expression',
+      description: [
+        'Return the tail of an expression, the operands of the expression.',
+        'The expression is read as written, without evaluating it: the tail of a call is its arguments, not the operands of its value. Each operand is then evaluated, as an argument of a call is. A variable stands for the value it holds. To read the operands of the value of a call, store the value in a variable first.',
+      ],
       lazy: true,
       signature: '(any) -> collection',
       parameters: [

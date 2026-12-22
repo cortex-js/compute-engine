@@ -549,8 +549,8 @@ check("primes of the cyclic function", length(primes3), 6)
 check("primeImplicants agrees", length(primeImplicants(g3)), 6)
 let cover3 = minCover(primes3, ones3)
 check("minimal cover of the cyclic function", length(cover3), 3)
-// workaround (CE-3824): `[tail(minimalDNF(g3))]` lists the operands of the
-// call before it is evaluated, `[g3]`; the result is stored first.
+// `tail` reads its argument as written: `[tail(minimalDNF(g3))]` lists the
+// argument of the call, `[g3]`, so the result is stored first.
 let min3 = minimalDNF(g3)
 check("minimalDNF has as many terms", length([tail(min3)]), 3)
 check(

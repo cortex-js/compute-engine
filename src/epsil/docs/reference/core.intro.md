@@ -118,6 +118,26 @@ head(x^2)
 // ➔ [1, x]
 ```
 
+This is so for every argument, also a call of a library function or an element
+of a list: `head` gives the name of the call, and `tail` gives its arguments,
+each one evaluated.
+
+```epsil
+(head(max(1, 2)), [tail(max(1 + 1, 5))], [tail(max(1, 2) + x)])
+// ➔ (max, [2, 5], [2, x])
+```
+
+A variable stands for the value it holds. To inspect the value of a call or an
+element of a list, store it in a variable first. `evaluate` does not help here,
+because it is a call too: `head(evaluate(e))` is `Evaluate`.
+
+```epsil
+let equations = [y == 2x]
+let eq = equations[1]
+(head(equations[1]), head(eq), [tail(eq)])
+// ➔ (At, Equal, [y, 2x])
+```
+
 `Hold` quotes the written expression. Ordinary calls inside it stay
 unevaluated until you release the quotation.
 
