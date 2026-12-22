@@ -604,6 +604,50 @@ function listedLazyOperand(ce: ComputeEngine, xs: Expression): Expression {
 }
 
 /**
+ * The operand `xs` with every lazy indexed collection in it listed, the
+ * operand itself (`listedLazyOperand()`) and then its rows
+ * (`listedLazyRows()`): the comprehension `[[i * j for j in 1..2] for i in
+ * 1..2]` gives `[[1, 2], [2, 4]]`. The elements that are listed, those of a
+ * lazy operand (its rows) and those of the lazy rows, are at most
+ * `MAX_LAZY_SHAPE_ELEMENTS` in all; the elements of an eager list are not
+ * counted.
+ *
+ * It is for a handler whose parameter is typed `value`, so that
+ * `withRangeRowsListed()` does not list its operand. No shape is required: a
+ * ragged list is returned as a ragged list. The result is `undefined` when a
+ * row cannot be listed, as for `listedLazyRows()`, and when `xs` has too many
+ * elements to list and they may be rows: a handler that read `xs` as it is
+ * would take its rows for the cells of a vector.
+ */
+function listedLazyMatrix(
+  ce: ComputeEngine,
+  xs: Expression
+): Expression | undefined {
+  const listed = listedLazyOperand(ce, xs);
+  if (listed === xs) {
+    if (
+      !isFunction(xs, 'List') &&
+      xs.isLazyCollection &&
+      xs.isIndexedCollection === true
+    ) {
+      const count = smallCount(xs);
+      const cell = collectionElementType(xs.type.type);
+      if (
+        count !== undefined &&
+        Number.isFinite(count) &&
+        count > MAX_LAZY_SHAPE_ELEMENTS &&
+        (cell === undefined || !isSubtype(cell, NUMERIC_OR_OMITTED_TYPE))
+      )
+        return undefined;
+    }
+    return listedLazyRows(ce, xs);
+  }
+  return listedLazyRows(ce, listed, {
+    remaining: MAX_LAZY_SHAPE_ELEMENTS - (smallCount(listed) ?? 0),
+  });
+}
+
+/**
  * The operator definition `def` with an evaluate handler that reads a list
  * of `Range` rows at a matrix parameter as the matrix of its integers.
  *
@@ -3430,8 +3474,8 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
       },
       evaluate: (ops, { engine: ce }): Expression | undefined => {
         let op1 = ops[0];
-        // A `Range` row is a row of its integers (`listedLazyRows`).
-        const listed = listedLazyRows(ce, op1);
+        // A lazy matrix or a `Range` row is listed (`listedLazyMatrix`).
+        const listed = listedLazyMatrix(ce, op1);
         if (listed === undefined) return undefined;
         op1 = listed;
         // Each extent must be a non-negative integer literal after
@@ -4573,8 +4617,8 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         );
         if (modular !== undefined && 'value' in modular) return modular.value;
 
-        // A `Range` row is a row of its integers (`listedLazyRows`).
-        const op = listedLazyRows(ce, modular?.matrix ?? ops[0]);
+        // A lazy matrix or a `Range` row is listed (`listedLazyMatrix`).
+        const op = listedLazyMatrix(ce, modular?.matrix ?? ops[0]);
         if (op === undefined) return undefined;
 
         if (modular !== undefined) {
@@ -4694,15 +4738,18 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
             : ce._fn('Dimension', [basis]);
         }
 
-        // A `Range` row is a row of its integers (`listedLazyRows`).
-        const op = listedLazyRows(ce, object);
+        // A lazy matrix or a `Range` row is listed (`listedLazyMatrix`).
+        const op = listedLazyMatrix(ce, object);
         if (op === undefined) return undefined;
 
         // dim(Hom(V, W)) = dim(V) * dim(W) for finite-dimensional objects.
         // `Hom` evaluates to a `Hom`, so the evaluated operand shows it.
         if (isFunction(object, 'Hom') && object.ops.length >= 2) {
-          const domainDim = finiteDimension(object.ops[0]);
-          const codomainDim = finiteDimension(object.ops[1]);
+          const domain = listedLazyMatrix(ce, object.ops[0]);
+          const codomain = listedLazyMatrix(ce, object.ops[1]);
+          if (domain === undefined || codomain === undefined) return undefined;
+          const domainDim = finiteDimension(domain);
+          const codomainDim = finiteDimension(codomain);
           if (domainDim !== undefined && codomainDim !== undefined)
             return ce.number(domainDim * codomainDim);
         }
@@ -5482,8 +5529,8 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         );
         if (modular !== undefined && 'value' in modular) return modular.value;
 
-        // A `Range` row is a row of its integers (`listedLazyRows`).
-        const op = listedLazyRows(ce, modular?.matrix ?? ops[0]);
+        // A lazy matrix or a `Range` row is listed (`listedLazyMatrix`).
+        const op = listedLazyMatrix(ce, modular?.matrix ?? ops[0]);
         if (op === undefined) return undefined;
 
         if (modular !== undefined) {
@@ -5578,8 +5625,8 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       evaluate: ([m], { engine: ce }) => {
-        // A `Range` row is a row of its integers (`listedLazyRows`).
-        const op = listedLazyRows(ce, m);
+        // A lazy matrix or a `Range` row is listed (`listedLazyMatrix`).
+        const op = listedLazyMatrix(ce, m);
         if (op === undefined) return undefined;
         // Structural predicate (no numeric kernel): packStructural admits
         // any shape-regular list — a square color matrix IS square.
@@ -5602,8 +5649,8 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       evaluate: ([m], { engine: ce }) => {
-        // A `Range` row is a row of its integers (`listedLazyRows`).
-        const op = listedLazyRows(ce, m);
+        // A lazy matrix or a `Range` row is listed (`listedLazyMatrix`).
+        const op = listedLazyMatrix(ce, m);
         if (op === undefined) return undefined;
         // Structural predicate (no numeric kernel): packStructural admits
         // any shape-regular list — a square color matrix IS square.
@@ -5627,8 +5674,8 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         },
       ],
       evaluate: ([m], { engine: ce }) => {
-        // A `Range` row is a row of its integers (`listedLazyRows`).
-        const op = listedLazyRows(ce, m);
+        // A lazy matrix or a `Range` row is listed (`listedLazyMatrix`).
+        const op = listedLazyMatrix(ce, m);
         if (op === undefined) return undefined;
         // Structural predicate (no numeric kernel): packStructural admits
         // any shape-regular list — a square color matrix IS square.

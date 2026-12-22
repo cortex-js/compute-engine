@@ -219,12 +219,9 @@ check(
   trace(outer(uu, ww)),
   dot(uu, ww),
 )
-// workaround (CE-3930): `matrixRank(outer(…))` stays unevaluated on the
-// comprehension that `outer` returns; `determinant`, `trace` and `transpose`
-// read it. `listFrom` makes it a list literal.
 check(
   "an outer product of vectors has rank 1",
-  matrixRank(listFrom(outer([1, 2, 3], [4, 5, 6]))),
+  matrixRank(outer([1, 2, 3], [4, 5, 6])),
   1,
 )
 let T3 = [[[i + 2j + 3k for k in 1..3] for j in 1..3] for i in 1..3]

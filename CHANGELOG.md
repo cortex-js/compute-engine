@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **`MatrixRank`, `Kernel`, `Dimension`, `Reshape`, `IsSquareMatrix`,
+  `IsSymmetric` and `IsDiagonal` read a matrix that is a lazy collection**
+  (CE-3930), such as a comprehension or a `reverse(…)`, as `Determinant` and
+  `RowReduce` do. With `P = [[i * j for j in 1..3] for i in 1..3]`,
+  `matrixRank(P)` and `reshape(P, (1, 9))` stayed unevaluated,
+  `isSymmetric(P)` was `false` and `dimension(P)` was 3; they are now `1`,
+  `[[1, 2, 3, 2, 4, 6, 3, 6, 9]]`, `true` and `9`. The application stays
+  unevaluated when the rows and the computed cells are more than 100,000 in all.
+
 - **In an Epsil program, a variable that holds a number or a quantity is a factor
   before a parenthesis in a `$…$` LaTeX island** (CE-3704). After `let A = 2` and
   `let sigma = 5`, `$\sigma A (2+1)$` is 30; it was the error "expected a
