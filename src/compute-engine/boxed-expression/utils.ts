@@ -1760,7 +1760,7 @@ const MAX_LAMBDA_INLINE = 1000;
  * inlined body keeps as its name (`betaReduceLambda()`). */
 type InlineBudget = { n: number; avoid?: ReadonlySet<string> };
 
-function inlineLambdaApplications(
+export function inlineLambdaApplications(
   expr: Expression,
   budget: InlineBudget = { n: MAX_LAMBDA_INLINE },
   enclosing: ReadonlySet<string> = EMPTY_NAME_SET

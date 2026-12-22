@@ -2,6 +2,17 @@
 
 ### Resolved Issues
 
+- **A bound of an integral that calls a function on the variable of an outer
+  limit has the right value when the function reads a global variable of the
+  same name** (CE-3917). With `x := 5` and `h := t ↦ x + t`,
+  `Integrate(Function(1, x, y), Limits(x, 0, 1), Limits(y, 0, h(x)))` gave `1`,
+  and `N()` left it unevaluated; both now give `11/2` (`5.5`). A sum in the
+  bound is right too: `Sum(x + h(k), Limits(k, 1, 2))` gave `5` and now gives
+  `14`. Also, in a bound with an effect, such as `x + Random()`, the `x` of an
+  outer limit that names no variable is the variable of that limit, not the
+  global `x`. When the global `x` has no value, `evaluate()` still reads both
+  `x` of the bound `h(x)` as the variable (CE-4139).
+
 - **Epsil: `print` of a `flatMap` over an infinite collection prints its first
   elements** (CE-3903). `print(flatMap(1..oo, k => [k, -k]))` printed the
   program text, `FlatMap(1..oo, (k) => [k,-k])`. It now prints

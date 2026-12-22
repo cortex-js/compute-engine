@@ -57,9 +57,11 @@ import {
   resolveToList,
   collectBinderNames,
   inlineCallsReadingNames,
+  inlineLambdaApplications,
   readValuesAndCalls,
   holdsLiteralReadingTwice,
   namesReadByCalledFunctions,
+  userFunctionLiteral,
   valueDefinitionOfOccurrence,
   withValueShield,
   shieldedNumericValues,
@@ -136,6 +138,7 @@ import {
   boundVariableNamesInOperand,
   calledParameterValue,
   callableBindingInContext,
+  markBinderVariable,
   ownBindingRewriteCount,
   parameterActivationValue,
   parameterValueVariesWith,
@@ -311,6 +314,7 @@ import {
 import { evalDenseRows } from '../numerics/differential-equations.js';
 import { hasNonRealConstant, symbolicLimit } from '../symbolic/limit.js';
 import { residue } from '../symbolic/residue.js';
+import { freshSymbolName } from '../symbolic/solver-utils.js';
 import {
   computeSeries,
   normalStrip,
@@ -648,11 +652,7 @@ function* prepareIntegralInputs(
     let parts: Expression[] | undefined;
     for (let j = 1; j < limit.nops; j++) {
       const bound = limit.ops[j];
-      if (hasDefinedEffect(bound)) {
-        (parts ??= [...limit.ops])[j] = yield bound.canonical;
-        continue;
-      }
-      const value = yield* callsReadingVariables(bound.canonical, variables);
+      const value = yield* boundValueInCaller(ops, i - 1, bound, variables);
       if (value !== bound.canonical) (parts ??= [...limit.ops])[j] = value;
     }
     if (parts) (prepared ??= [...ops])[i] = limit.engine._fn('Limits', parts);
@@ -677,6 +677,179 @@ function integrationVariableNames(ops: readonly Expression[]): string[] {
   return names;
 }
 
+/**
+ * The bound `bound` of the limit at index `k` of `Integrate(...ops)`, with
+ * the integration variables `variables`, where a call of a user function
+ * whose body reads the name of a variable is computed in the caller
+ * (`callsReadingVariables()`). A bound with an effect is evaluated there as a
+ * whole, once.
+ *
+ * A call can also have an integration variable in its arguments: with
+ * `x := 5` and `h := t ↦ x + t`, the bound `h(x)` of `Limits(y, 0, h(x))`
+ * after `Limits(x, 0, 1)` is `5 + x`, where `5` is the global `x` and `x` is
+ * the variable. The two are told apart by name here: the occurrences of the
+ * variable in the bound are renamed to a fresh symbol, the bound is computed,
+ * and the fresh symbol is renamed back.
+ *
+ * The fresh symbol is bound in a scope that is never pushed. The evaluation
+ * of a request can throw or be asynchronous, and no context is then left on
+ * the stack.
+ */
+function* boundValueInCaller(
+  ops: readonly Expression[],
+  k: number,
+  bound: Expression,
+  variables: ReadonlyArray<string>
+): Generator<Expression, Expression, Expression> {
+  const written = bound.canonical;
+  const effectful = hasDefinedEffect(bound);
+  const read = namesReadByCalledFunctions(written);
+  if (!effectful && !variables.some((v) => read.has(v))) return written;
+  const ce = written.engine;
+  const [integrand, ...limits] = ops;
+
+  // A symbol of the bound is a variable of the integral when it has the
+  // binding of a variable that a limit names, or the name of a variable that
+  // an outer limit leaves implicit. Another symbol of the same name (the
+  // upper bound of `∫₀ᵏ k dk`) is read in the caller.
+  const implicit = implicitVariablesRead(integrand, limits, k, written);
+  const named = new Map<string, Expression['valueDefinition']>();
+  for (const l of limits)
+    if (isFunction(l) && isSymbol(l.op1))
+      named.set(l.op1.symbol, l.op1.valueDefinition);
+
+  const scope: Scope = {
+    parent: ce.context.lexicalScope,
+    bindings: new Map(),
+  };
+  const fresh = new Map<string, Expression>();
+  const original = new Map<string, Expression>();
+  const used = new Set([
+    ...written.symbols,
+    ...namesReadByCalledFunctions(written, true),
+  ]);
+  const freshFor = (s: Expression & { symbol: string }): Expression => {
+    const known = fresh.get(s.symbol);
+    if (known) return known;
+    let name = freshSymbolName(`${s.symbol}_1`, used);
+    while (ce.lookupDefinition(name) !== undefined) {
+      used.add(name);
+      name = freshSymbolName(`${s.symbol}_1`, used);
+    }
+    used.add(name);
+    // The value of the variable is not known: only its type is given.
+    ce._inScope(scope, () => ce.declare(name, s.type.type));
+    markBinderVariable(scope, name);
+    const symbol = ce._bindingSymbol(name, scope)!;
+    fresh.set(s.symbol, symbol);
+    original.set(name, s);
+    return symbol;
+  };
+  const renamed = rewriteWithBinders(written, (s, shadowed) => {
+    if (shadowed?.has(s.symbol) || !variables.includes(s.symbol)) return s;
+    if (implicit.includes(s.symbol)) return freshFor(s);
+    // An effect can show its operand (a print, a host function): a variable
+    // keeps its name there unless a called function reads that name.
+    if (effectful && !read.has(s.symbol)) return s;
+    const def = s.valueDefinition;
+    return def !== undefined && sameBindingDef(def, named.get(s.symbol))
+      ? freshFor(s)
+      : s;
+  });
+
+  let value = effectful
+    ? yield renamed
+    : yield* callsReadingVariables(renamed, variables);
+  // With no variable renamed, a symbol of that name in the bound is one of
+  // the caller, and the caller of this function evaluates the bound.
+  if (fresh.size === 0 && (effectful || holdsFreeSymbol(written, variables)))
+    return value;
+
+  // A call in a branch that the evaluation did not select (the condition
+  // reads the variable) is still there. Its body is inlined, and the globals
+  // that the body reads are replaced by their values. Nothing is evaluated:
+  // the branch may never be selected.
+  const readsVariable = (e: Expression) => {
+    const names = namesReadByCalledFunctions(e);
+    return variables.some((v) => names.has(v));
+  };
+  if (readsVariable(value))
+    value = withCallerValues(inlineLambdaApplications(value), variables);
+  // A function with several statements is not inlined: the literal, with the
+  // values of the globals in place, is applied instead of the name.
+  if (readsVariable(value))
+    value = rewriteWithBinders(
+      value,
+      (s) => s,
+      undefined,
+      false,
+      undefined,
+      (app, args) => {
+        const literal = userFunctionLiteral(app);
+        // The inner call of a recursive function would still read the global.
+        if (literal === undefined || literal.has(app.operator))
+          return undefined;
+        const closed = withCallerValues(literal, variables);
+        return closed === literal || readsVariable(closed)
+          ? undefined
+          : ce.function('Apply', [closed, ...args]);
+      }
+    );
+  // A global with no value stays a symbol, and the integral would take it for
+  // its variable of the same name. The bound is then left as written, except
+  // when it has an effect, which must not run again.
+  if (!effectful && variables.some((v) => value.freeVariables.includes(v)))
+    return written;
+
+  const restore = (s: Expression & { symbol: string }) =>
+    original.get(s.symbol);
+  return rewriteWithBinders(
+    value,
+    (s) => restore(s) ?? s,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    // A function that the bound calls can bind the name of the variable
+    // (the index of a `Sum`): that binder is renamed first.
+    (node, shadowed) => renameBinderCapturingValues(node, shadowed, restore)
+  );
+}
+
+/**
+ * `expr`, a value computed in the caller that holds no variable of the
+ * integral, with each free symbol that has the name of one of the
+ * `variables` replaced by its value. Such a symbol comes from the body of a
+ * called function, in a branch that the evaluation did not select: with
+ * `x := 5` and `f := t ↦ If(t > 0, x + t, 1)`, `f(u)` is
+ * `If(u > 0, x + u, 1)`, where `x` is `5`. A symbol with no value stays.
+ */
+function withCallerValues(
+  expr: Expression,
+  variables: ReadonlyArray<string>
+): Expression {
+  return rewriteWithBinders(expr, (s, shadowed) =>
+    shadowed?.has(s.symbol) || !variables.includes(s.symbol)
+      ? s
+      : (s.value ?? s)
+  );
+}
+
+/** Whether `expr` holds a symbol with one of the `names` that no binder of
+ * `expr` binds. */
+function holdsFreeSymbol(
+  expr: Expression,
+  names: ReadonlyArray<string>
+): boolean {
+  if (!expr.symbols.some((s) => names.includes(s))) return false;
+  let found = false;
+  rewriteWithBinders(expr, (s, shadowed) => {
+    if (names.includes(s.symbol) && !shadowed?.has(s.symbol)) found = true;
+    return s;
+  });
+  return found;
+}
+
 /** The lazy operators that evaluate each of their operands
  * (`callsReadingVariables()`). */
 const EAGER_LAZY_OPERATORS: ReadonlySet<string> = new Set(['Add', 'Multiply']);
@@ -692,11 +865,12 @@ const EAGER_LAZY_OPERATORS: ReadonlySet<string> = new Set(['Add', 'Multiply']);
  * the global `x` that the body of `g` reads, so the bound was `0`. The
  * subexpression is evaluated here, before the shield.
  *
- * The outermost subexpression that holds no symbol with the name of a
- * variable is replaced: in `x + g(0)` the `x` stays the variable, and `g(0)`
+ * The outermost subexpression that holds no free symbol with the name of a
+ * variable is replaced (`Sum(g(x), Limits(x, 1, 2))` binds its own `x`): in `x + g(0)` the `x` stays the variable, and `g(0)`
  * becomes `5`. The walk does not enter a node that binds a name or the
- * operands of a lazy operator that it evaluates only when it needs them. A
- * call such as `g(x)` stays as written. `bound` itself is returned
+ * operands of a lazy operator that it evaluates only when it needs them.
+ * `boundValueInCaller()` renames the variables of the integral first, so
+ * that a call such as `g(x)` is replaced too. `bound` itself is returned
  * when nothing is replaced.
  */
 function* callsReadingVariables(
@@ -715,7 +889,7 @@ function* callsReadingVariables(
     if (!isFunction(node) || visited.has(node)) return;
     visited.add(node);
     if (
-      !node.symbols.some((s) => variables.includes(s)) &&
+      !holdsFreeSymbol(node, variables) &&
       [...namesReadByCalledFunctions(node)].some((n) => variables.includes(n))
     ) {
       parts.push(node);
@@ -737,7 +911,8 @@ function* callsReadingVariables(
   collect(bound);
   if (parts.length === 0) return bound;
   const values = new Map<Expression, Expression>();
-  for (const part of parts) values.set(part, yield part);
+  for (const part of parts)
+    values.set(part, withCallerValues(yield part, variables));
   return rewriteWithBinders(
     bound,
     (s) => s,
