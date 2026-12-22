@@ -343,6 +343,23 @@ With `let p = x^2`, `D(p, x)` gives `2x` and `D(2*p, x)` gives `0`.
 In `function f(v) { D(2*v, x) }`, the call `f(x^2)` gives `4x` when
 `x` is unassigned. If `x` is 5, the function receives 25 and gives 0.
 
+`nIntegrate`, `nLimit` and `nd` also read the argument in their variable, during
+the call and in a list or a function that the call returns:
+
+```epsil
+function g(p) { [nIntegrate(t => k*p, 0, 1) for k in 1..2] }
+g(t^3)
+// ➔ [0.25, 0.5]
+```
+
+The parameter of any other function is separate from the names in the argument:
+
+```epsil
+function h(p) { map(t => p + t, [1, 2]) }
+h(t^2)
+// ➔ [t^2 + 1, t^2 + 2]
+```
+
 Here the first derivative keeps both symbols,
 the second uses the value of the coefficient, and the third differentiates
 the number `75`.

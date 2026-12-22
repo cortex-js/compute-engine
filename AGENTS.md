@@ -30,6 +30,30 @@ reviewing, or staging. They own worktrees, worker limits, locks, review
 requirements, staging, and handoffs. If a session-start notice reports a failed
 nightly run, tell the user; do not take over that investigation unless asked.
 
+## What a call does with its arguments
+
+This rule decides many scoping questions. Read it before you call a result with
+a formula argument right or wrong, and before you change a substitution.
+
+1. An argument is evaluated in the caller, before the call. With `x = 5`,
+   `f(x^2)` passes 25. Only a `hold` parameter receives the argument as written.
+2. An argument that still has a name with no value is a formula. The parameter
+   stands for that formula everywhere in the body, as if it were written there:
+   with `f(p) = D(2p, x)`, `f(x^2)` is `4x`.
+3. In the operand of a calculus operator or a solver (`D`, `Integrate`, `Limit`,
+   `Series`, `Solve`, `NIntegrate`, `NLimit`, `ND`, …), a name of the formula
+   that is the variable of the operator **is** that variable. Do not rename the
+   variable to keep the two apart.
+4. Everywhere else, a name of the formula stays the name of the caller. It is
+   never the parameter of an ordinary function, a local or a loop variable with
+   the same spelling: with `g(p) = (x => p + x)`, `g(x^2)(3)` is `x^2 + 3`.
+5. The result does not depend on when the body runs. An element of a list, a
+   `map` or a function that the call returns has the value it has during the
+   call.
+
+The cases, with examples and the functions that implement them, are in
+[docs/SCOPING-MODEL.md](docs/SCOPING-MODEL.md), "The arguments of a call".
+
 ## Working rules
 
 - Preserve other sessions' edits. Do not commit or publish without explicit user

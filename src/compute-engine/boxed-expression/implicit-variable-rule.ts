@@ -715,12 +715,28 @@ export function implicitLiteralRecord(literal: Expression):
   return IMPLICIT_LITERALS.get(literal);
 }
 
-/** Give `copy`, a literal rebuilt from `literal`, the record of `literal`
- * (`noteImplicitLiteral()`) when only the bindings of its names changed. */
+/** The function literals that are written in the operand of `NIntegrate`,
+ * `NLimit` or `ND`. A function that a parameter or a variable supplies is not in
+ * it, also after the parameter is replaced by its value. */
+const WRITTEN_OPERANDS = new WeakSet<Expression>();
+
+export function noteWrittenOperand(literal: Expression): void {
+  WRITTEN_OPERANDS.add(literal);
+}
+
+export function isWrittenOperand(literal: Expression): boolean {
+  return WRITTEN_OPERANDS.has(literal);
+}
+
+/** Give `copy`, a literal rebuilt from `literal`, the record of `literal`: that
+ * it is written in a numerical operand (`noteWrittenOperand()`), and how its
+ * variable was chosen (`noteImplicitLiteral()`) when only the bindings of its
+ * names changed. */
 export function carryImplicitLiteral(
   literal: Expression,
   copy: Expression
 ): void {
+  if (WRITTEN_OPERANDS.has(literal)) WRITTEN_OPERANDS.add(copy);
   const known = IMPLICIT_LITERALS.get(literal);
   if (known === undefined || IMPLICIT_LITERALS.has(copy)) return;
   if (JSON.stringify(literal.json) === JSON.stringify(copy.json))

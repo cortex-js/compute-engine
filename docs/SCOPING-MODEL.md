@@ -184,6 +184,51 @@ The setters `value` and `type` of a free name are host writes: they declare
 the name in its home scope, as `ce.assign()` and `ce.declare()` do
 (`ce.box('w').value = 3` declares `w`).
 
+## The arguments of a call
+
+The rule is in `AGENTS.md`, "What a call does with its arguments". This section
+gives the cases. In each row, the caller passes `x^2` and `x` has no value.
+
+| Body of `g(p)`                                  | `g(x^2)`                | The `x` of the formula is        |
+| ----------------------------------------------- | ----------------------- | -------------------------------- |
+| `D(2p, x)`                                      | `4x`                    | the variable of `D`              |
+| `integrate(p, (x, 0, 1))`                       | `1/3`                   | the variable of the integral     |
+| `limit(p, x, 3)`                                | `9`                     | the variable of the limit        |
+| `solve(p == 4, x)`                              | `[2, -2]`               | the unknown                      |
+| `nIntegrate(x => p, 0, 1)`                      | `0.333…`                | the written variable             |
+| `[nIntegrate(x => k*p, 0, 1) for k in 1..2]`    | `[0.333…, 0.666…]`      | the written variable             |
+| `x => p + x`, applied to 3                      | `x^2 + 3`               | the name of the caller           |
+| `map(x => p + x, [1, 2])`                       | `[x^2 + 1, x^2 + 2]`    | the name of the caller           |
+| `[p + x for x in 1..2]`                         | `[x^2 + 1, x^2 + 2]`    | the name of the caller           |
+| `sum(p, (x, 1, 3))`                             | `3x^2`                  | the name of the caller           |
+| `let x = 3; p + x`                              | `x^2 + 3`               | the name of the caller           |
+
+- With `x = 5`, the argument is 25 before the call, and `D(2p, x)` is 0.
+- A name belongs to the nearest operator that binds it: in
+  `nIntegrate(x => integrate(p, (x, 0, x)), 0, 1)`, the `x` of the formula is the
+  variable of the inner integral.
+- The literal `x => …` is the operand of the numerical operator only when it is
+  written there. In `let f = x => p; nIntegrate(f, 0, 1)`, `f` is an ordinary
+  function, and the integral is `NaN`.
+- An argument that is a function, or a list, a tuple or a dictionary that holds
+  one, is not a formula. Its free names are names of the caller: with `f(g) = D(g(x)*x, x)`, the `x` of `t => t + x` in
+  `f(t => t + x)` is not the variable.
+
+**When the substitution runs.** During the call, a parameter reads its value from
+the frame of the call. When a value leaves the call, `bindingKeyedSubs()`
+(`function-utils.ts`) puts the values in it, because the frame is gone. Both
+must give the same result. The substitution renames a binder that would capture
+a name of a value, except where the name is the variable of an operator of the
+first group: `closeFormula()` does this for the symbolic operators, and
+`openNumericalOperands()` (`library/calculus.ts`) for `NIntegrate`, `NLimit` and
+`ND`. To test a change, compare the element of a returned list, of a `map` and of
+a returned function with the same body evaluated during the call.
+
+Where the engine does not follow the rule, that is a defect, not an exception:
+CE-4188, CE-4190, CE-4192, CE-4194, CE-4196 (`limit` in a returned value),
+CE-4198 (a numerical operand whose variable has a type, or with several
+statements), CE-4200 and CE-4202 (a formula and a function in one operand).
+
 ## Macros
 
 A macro (`ce.declare(name, { macro: body })`, `boxed-expression/macro.ts`)

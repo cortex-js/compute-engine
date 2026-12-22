@@ -2,6 +2,14 @@
 
 ### Resolved Issues
 
+- **`nIntegrate`, `nLimit` and `nd` with a written variable read a formula
+  argument in that variable, also in a list, a `map` or a function that a
+  function returns** (CE-4052). With
+  `function g(p) { [nIntegrate(t => k*p, 0, 1) for k in 1..2] }`, `g(t^3)` is now
+  `[0.25,0.5]`, the values that the integral has outside a list; it was
+  `[NaN,NaN]`. With `t => D(k*p, t)`, the result is `[1,2]`; the call stayed
+  unevaluated.
+
 - **Numeric limits check for a later change in scale and for cancellation**
   (CE-4097, CE-4143, CE-4179). The limit of `x/(1e15+x) + 2x/(1e4+x)` at
   infinity is now `3` instead of `2.00000015`. When rounding erases a term and

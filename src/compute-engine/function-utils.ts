@@ -475,7 +475,16 @@ export type OpenNumericalOperandsFn = (
   usedNames: ReadonlyArray<Expression>,
   binds: (node: Expression, names: readonly string[]) => readonly string[]
 ) =>
-  | { opened: Expression; close: (substituted: Expression) => Expression }
+  | {
+      opened: Expression;
+      close: (substituted: Expression) => Expression;
+      /** Whether the substitution must not rename the variable that `node`
+       * binds: the written variable of a numerical operator. */
+      keepsVariable: (node: Expression) => boolean;
+      /** `after` is `before` in a copy of a node around it, made to rename the
+       * variable of that node. */
+      copied: (before: Expression, after: Expression) => void;
+    }
   | undefined;
 
 let _openNumericalOperands: OpenNumericalOperandsFn | undefined;
@@ -6549,12 +6558,16 @@ function bindingKeyedSubs(
                 closed
               );
           if (closing === 'captured') throw new UnavoidableCapture();
+          if (numerical?.keepsVariable(node)) return undefined;
           const renamed = closing ?? avoidCapture(node, shadowed);
           if (renamed !== undefined)
             keepPendingFormulas(
               node,
               renamed,
-              (before, after) => renamedFrom.set(after, before),
+              (before, after) => {
+                renamedFrom.set(after, before);
+                numerical?.copied(before, after);
+              },
               renamedNodes
             );
           return renamed;
