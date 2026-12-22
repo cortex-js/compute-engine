@@ -3,7 +3,6 @@ import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { ComputeEngine } from '../../src/compute-engine';
 import { ComputeEngine as ComputeEngineImpl } from '../../src/compute-engine/index';
 import { MathJsonExpression } from '../../src/math-json/types';
-import { islandParser } from '../../src/epsil/latex-islands';
 import {
   checkEpsil,
   epsilCompletions,
@@ -12,6 +11,7 @@ import {
   epsilSignatureHelp,
   executeEpsil,
   executeEpsilAsync,
+  islandParser,
 } from '../../src/epsil';
 
 //
@@ -136,9 +136,42 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
     const ce = new ComputeEngine();
     ce.declare('f', 'function');
     // `ce.latexSyntax.parse('f(x)')` alone gives a product of `f` and `(x)`.
-    expect(islandParser(ce, undefined)!('f(x)')).toEqual(['f', 'x']);
+    expect(islandParser(ce)!('f(x)')).toEqual(['f', 'x']);
     // The raw parse declares nothing on the engine.
     expect(ce.lookupDefinition('x')).toBeUndefined();
+  });
+
+  // CE-4218
+  test.each([
+    ['let θ = 0.5\n$2\\theta$', ['InvisibleOperator', 2, 'θ']],
+    [
+      'let sigma = 2\nlet A = 5\n$\\sigma A (2+1)$',
+      ['InvisibleOperator', 'sigma', 'A', ['Delimiter', ['Add', 2, 1]]],
+    ],
+  ])(
+    'parseEpsil with islandParser(ce) knows the names of %j',
+    (source, island) => {
+      const parseLatex = islandParser(new ComputeEngine());
+      const [program, diagnostics] = parseEpsil(source, undefined, {
+        parseLatex,
+      });
+      expect(diagnostics).toEqual([]);
+      expect(bare(program).at(-1)).toEqual(island);
+    }
+  );
+
+  test('parseEpsil with islandParser(ce) uses the base of a bare \\log', () => {
+    const ce = new ComputeEngine();
+    const tree = () =>
+      bare(
+        parseEpsil('$\\log 100$', undefined, {
+          parseLatex: islandParser(ce),
+        })[0]
+      ).at(-1);
+    const base10 = tree();
+    ce.latexOptions = { ...ce.latexOptions, bareLogBase: 'e' };
+    expect(tree()).not.toEqual(base10);
+    expect(tree()).toEqual(['Ln', 100]);
   });
 
   test('an island cannot replace a library function', () => {

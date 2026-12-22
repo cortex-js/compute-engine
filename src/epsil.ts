@@ -22,6 +22,8 @@ export type {
   HostProgramSite,
 } from './epsil/host-program.js';
 export { parseEpsil } from './epsil/parse-epsil.js';
+export { islandParser } from './epsil/latex-islands.js';
+export type { IslandParser } from './epsil/latex-islands.js';
 export { serializeEpsil } from './epsil/serialize-epsil.js';
 export { formatEpsil } from './epsil/format-epsil.js';
 export type {

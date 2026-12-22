@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### New Features
+
+- **`islandParser(ce)` gives `parseEpsil` the LaTeX parser of a run** (CE-4218).
+  The function is exported from `@cortex-js/compute-engine/epsil`. With
+  `parseLatex: islandParser(ce)`, the tree of `let θ = 0.5` then `$2\theta$`
+  reads `θ`, as `executeEpsil` does. A `parseLatex` that calls `ce.parse()`
+  reads `theta`, which the program does not define.
+
 ### Resolved Issues
 
 - **A derivative, an integral, a limit or a solution in a function or a list
