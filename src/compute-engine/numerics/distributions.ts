@@ -673,7 +673,12 @@ export function hypergeometricQuantile(
   const [lo, hi] = hypergeometricSupport(n, K, N);
   if (prob <= 0 || lo === hi) return lo;
   if (prob >= 1) return hi;
-  const { first, weights, total, mode } = hypergeometricWeights(n, K, N, deadline);
+  const { first, weights, total, mode } = hypergeometricWeights(
+    n,
+    K,
+    N,
+    deadline
+  );
   // A weight `d` steps from the mode is a product of `d` ratios, each with
   // about 4 roundings: the tolerance grows with `d`.
   const tolerance = (i: number): number =>

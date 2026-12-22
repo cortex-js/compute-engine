@@ -136,7 +136,8 @@ function polynomialOperands(
   // `x := Missing`, `PolynomialDegree(x + 1, x)` is not evaluated.
   const variable = resolved?.variable;
   const absentVariable =
-    variable !== undefined && ops[0].engine.box(variable).type.is('missing');
+    variable !== undefined &&
+    ops[0].engine.box({ sym: variable }).type.is('missing');
   let holdsAbsentVariable = false;
   for (const [i, target] of targets.entries()) {
     if (absentVariable && target.symbols.includes(variable)) {
@@ -261,7 +262,7 @@ function storedValueVariable(ops: Expression[]): string | undefined {
     const source = value !== undefined && !isSymbol(value) ? value : op;
     for (const name of source.symbols) {
       if (name === '_') continue;
-      if (source.engine.box(name).valueDefinition?.isConstant === true)
+      if (source.engine.box({ sym: name }).valueDefinition?.isConstant === true)
         continue;
       names.add(name);
     }

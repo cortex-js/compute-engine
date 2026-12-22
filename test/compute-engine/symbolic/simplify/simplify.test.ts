@@ -2777,6 +2777,41 @@ print(simplify(sqrt(y^4)), " ", simplify(sqrt(y^(-4))))`
     ).toEqual(['sin(t)', '|cos(t)|']);
   });
 
+  test('an impure term is not a constant, and simplify does not evaluate it', () => {
+    const ce = new ComputeEngine();
+    expect(ce.assume(ce.parse('0<t<\\pi'))).toBe('ok');
+    const expr = ce.expr(['Abs', ['Sin', ['Add', 't', ['Random']]]]);
+    // `Random()` draws its samples from `Math.random()`
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      expect(expr.simplify().operator).toBe('Abs');
+      expect(random).not.toHaveBeenCalled();
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  test('a constant whose value is impure is not read either', () => {
+    const ce = new ComputeEngine();
+    ce.declare('c', { isConstant: true, value: ce.expr(['Random']) });
+    expect(ce.assume(ce.parse('0<t<3'))).toBe('ok');
+    const expr = ce.expr(['Abs', ['Sin', ['Add', 't', 'c']]]);
+    // With the sample 0.1, `t + c` is in (0.1, 3.1), where the sine is
+    // positive; with 0.9 it is not.
+    const random = jest.spyOn(Math, 'random').mockReturnValue(0.1);
+    try {
+      expect(expr.simplify().operator).toBe('Abs');
+      expect(random).not.toHaveBeenCalled();
+    } finally {
+      random.mockRestore();
+    }
+    // A constant with a pure value is still read
+    expect(
+      ce.expr(['Abs', ['Sin', ['Add', 't', ['Divide', 'Pi', 100]]]]).simplify()
+        .operator
+    ).toBe('Sin');
+  });
+
   test('a difference of two ordered symbols', () => {
     expect(simplified(['c>r', 'a>c'], ['|r-c|', '|a-r|', '|a-b|'])).toEqual([
       'c - r',
@@ -2831,6 +2866,40 @@ print(simplify(sqrt(y^4)), " ", simplify(sqrt(y^(-4))))`
     ).toEqual(['w^(-2)', '1 / |w|', 'sqrt(z^(-2))']);
   });
 
+  test('the square root of a product with a negative even power', () => {
+    expect(
+      simplified(
+        [],
+        [
+          '\\sqrt{3w^{-4}}',
+          '\\sqrt{5w^{-2}}',
+          '\\sqrt{v^{-4}w^{-2}}',
+          '\\sqrt{3z^{-2}}',
+        ],
+        (ce) => {
+          ce.declare('z', 'complex');
+        }
+      )
+    ).toEqual([
+      'sqrt(3) / w^2',
+      'sqrt(5) / |w|',
+      '1 / (|w| * v^2)',
+      'sqrt(3z^(-2))',
+    ]);
+  });
+
+  test('an even function of the absolute value of a complex symbol', () => {
+    expect(
+      simplified(
+        [],
+        ['\\cos(|z|)', '\\cosh(|z|)', '|2+\\cos(|z|)|', '\\cos(|x|)'],
+        (ce) => {
+          ce.declare('z', 'complex');
+        }
+      )
+    ).toEqual(['cos(|z|)', 'cosh(|z|)', 'cos(|z|) + 2', 'cos(x)']);
+  });
+
   test('an expression with a non-real constant is not read as real', () => {
     const ce = new ComputeEngine();
     for (const latex of [
@@ -2844,6 +2913,7 @@ print(simplify(sqrt(y^4)), " ", simplify(sqrt(y^(-4))))`
       '|(x+i)^2|',
       '|x+i|^2',
       '|\\sinh(x+i)|',
+      '\\cos(|x+i|)',
       '\\ln((x+i)^3)',
       '\\sqrt{(x+\\sin(i))^{-2}}',
       '|x+\\sin(i)|^2',

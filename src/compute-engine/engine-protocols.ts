@@ -7492,8 +7492,8 @@ export function protocolMemberValue(
   const required = shape.args?.length ?? 0;
   const declared = params.map((name, i) => {
     const p = parameters[i]!;
-    if (i < required || p.default === undefined) return name;
-    return ['Optional', name, PROTOCOL_DEFAULT];
+    if (i < required || p.default === undefined) return { sym: name };
+    return ['Optional', { sym: name }, PROTOCOL_DEFAULT];
   });
   // Boxed in the scope of the dispatchers of the protocol, the scope that
   // declares it or the global scope, so that a local of the caller cannot
@@ -7512,7 +7512,7 @@ export function protocolMemberValue(
           'ProtocolMember',
           { str: qualifiedProtocolKey(ce, record) },
           { str: member },
-          ...params,
+          ...params.map((name) => ({ sym: name })),
         ] as unknown as Parameters<IComputeEngine['box']>[0],
         ...declared,
       ] as unknown as Parameters<IComputeEngine['box']>[0])

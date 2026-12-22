@@ -9,6 +9,7 @@ import {
 } from '../math-json/utils.js';
 import type { HostPlan } from './machine-host.js';
 import type { verifyMachinePlan } from './machine-plan.js';
+import { finiteLiteral, simpleInitializer } from './machine-kernels.js';
 import { scalarCode } from './machine-math.js';
 
 type Plan = ReturnType<typeof verifyMachinePlan>;
@@ -52,12 +53,12 @@ export function numericalSlice(
   function value(n: Node): Node {
     const op = operator(n);
     if (!op) {
-      const literal = machineValue(n);
-      if (literal !== null && Number.isFinite(literal)) return literal;
+      const literal = finiteLiteral(n);
+      if (literal !== undefined) return literal;
       const i = binding(n);
       if (locals.has(i)) return local(n);
       const b = plan.bindings[i];
-      if (b.storage !== 'real' || b.mutable) refuse();
+      if (!plan.kernels.scalarInput(i)) refuse();
       inputs.set(name(i), env.get(plan.key(n, b.name)) ?? refuse());
       return name(i);
     }
@@ -100,11 +101,8 @@ export function numericalSlice(
   function step(n: Node): Node {
     const [a, b, ...rest] = operands(n);
     if (operator(n) === 'Declare') {
-      if (rest.length || !symbol(a) || operator(b) !== 'Dictionary') refuse();
-      const attrs = operands(b);
-      if (attrs.length !== 1 || symbol(operands(attrs[0])[0]) !== 'value')
-        refuse();
-      const rhs = value(operands(attrs[0])[1]);
+      if (!symbol(a)) refuse();
+      const rhs = value(simpleInitializer(n) ?? refuse());
       const index = binding(a);
       if (locals.has(index)) refuse();
       locals.add(index);
@@ -160,7 +158,7 @@ export function numericalSlice(
       charges += 'H.charge(' + host.id(n, 'loop') + ',' + count + '),';
     }
     const index = binding(variable);
-    if (locals.has(index) || plan.bindings[index].mutable) refuse();
+    if (locals.has(index) || !plan.kernels.immutable(variable)) refuse();
     locals.add(index);
     const body = update(a);
     locals.delete(index);

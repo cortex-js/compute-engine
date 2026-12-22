@@ -1197,6 +1197,16 @@ match 3 * b * c {
 // ➔ 3c
 ```
 
+The search tries at most 10,000 matches, of the whole pattern or of a part of
+it. When it reaches this limit, the case does not apply and the next case is
+tried, also when the guard is true for a match that was not tried. A set of 30
+numbers matched with `Set(a, b, c, ...r)` can reach the limit: it has 24,360
+choices for `a`, `b` and `c`.
+
+In a pattern that contains a dictionary, the guard is asked for one match only:
+`{x: k * ...m} if k == b` does not apply to `{x: 3 * b * c}`. Match the value of
+the key in a second `match` instead.
+
 The case arrow `=>` is the same arrow that builds a function literal, so a
 guard ends at the first `=>` written at the case's own level: in
 `n if valid => n` the guard is `valid` and the body is `n`, never the function literal

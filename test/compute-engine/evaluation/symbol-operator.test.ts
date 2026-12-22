@@ -64,6 +64,28 @@ describe('Symbol with a name written out as text', () => {
   test('an invalid name is an error', () => {
     expect(new ComputeEngine().expr(symbolCall('a b')).isValid).toBe(false);
   });
+
+  test('CE-3980: an integer of any size is a part of a written-out name', () => {
+    const ce = new ComputeEngine();
+    const name = 'x12345678901234567890';
+    const derivative = ce.expr([
+      'D',
+      ['Power', ['Symbol', { str: 'x' }, { num: '12345678901234567890' }], 2],
+      name,
+    ]);
+    expect(derivative.evaluate().json).toEqual(['Multiply', 2, name]);
+
+    // On each side of the limit of a small integer and of a safe integer.
+    for (const digits of ['1000000', '1000001', '9007199254740993'])
+      expect(ce.expr(['Symbol', "'x'", { num: digits }]).json).toBe(
+        `x${digits}`
+      );
+    // A number that is not an integer is not a part of a name.
+    expect(ce.expr(['Symbol', "'x'", 1.5]).operator).toBe('Symbol');
+    expect(run(`integrate(symbol("x", 1000001), (x1000001, 0, 1))`)).toBe(
+      '1/2'
+    );
+  });
 });
 
 describe('CE-3501: Symbol with a name that the program computes', () => {

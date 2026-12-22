@@ -349,6 +349,15 @@ describe('NIntegrate of a lone symbol that holds a number', () => {
     ).toBe('+oo');
   });
 
+  test('a user symbol whose name is not ASCII', () => {
+    // CE-4141: the bare string `'λ'` is a string literal in MathJSON.
+    const ce = new ComputeEngine();
+    ce.assign('λ', 5);
+    expect(
+      ce.box(['NIntegrate', { sym: 'λ' }, 0, 2]).evaluate().re
+    ).toBeCloseTo(10, 12);
+  });
+
   test('the value is read at evaluation', () => {
     const ce = new ComputeEngine();
     const expr = ce.box(['NIntegrate', 'w', 0, 3]);

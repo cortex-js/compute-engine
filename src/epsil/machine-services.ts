@@ -68,7 +68,7 @@ accepts(
   ContainsSequence UnitConvert Element BesselI Equal NotEqual Less Greater
   LessEqual GreaterEqual IndexOf Intersection SetMinus Complement
   SymmetricDifference SubsetEqual Subset Combinations KroneckerDelta Implies
-  Equivalent MatrixMultiply Dot Cross LinearSolve`
+  Equivalent MatrixMultiply MatrixPower Dot Cross LinearSolve`
 );
 accepts(
   1,
@@ -165,6 +165,7 @@ function acceptsArity(name: string, arity: number | 'dynamic') {
 type Context = {
   evaluation: ReadonlyMap<Node, 'forward' | 'reverse'>;
   checked: ReadonlyMap<Node, Expression>;
+  integerExponent: (x: Node) => boolean;
   references: ReadonlyMap<Node, number>;
   key: (node: Node, name: string) => string | number;
   derivatives: ReadonlyMap<Node, unknown>;
@@ -195,8 +196,17 @@ function refusal(
   node: Node,
   name: string,
   arity: number | 'dynamic',
-  { references, derivatives, key }: Context
+  { references, derivatives, key, checked, integerExponent }: Context
 ) {
+  if (name === 'MatrixPower') {
+    const exponent = operands(node)[1];
+    if (
+      !checked.has(node) ||
+      exponent === undefined ||
+      !integerExponent(exponent)
+    )
+      return 'Expected an integer matrix exponent.';
+  }
   if (name === 'ND' && !derivatives.has(node))
     return 'Expected a checked derivative.';
   if (signatures.get(name)?.shape?.arguments[0] === 'repeated-pure-callback') {

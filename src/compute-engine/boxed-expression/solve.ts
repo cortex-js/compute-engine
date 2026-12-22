@@ -2165,7 +2165,7 @@ function solveNestedSqrtEquation(
   // Substitute √x → u and x → u² in the outer sqrt argument
   // IMPORTANT: Must replace √x first, THEN x, otherwise √x becomes √(u²)
   const step1 = outerArg.replace(
-    { match: ['Sqrt', variable], replace: uSymbol },
+    { match: ['Sqrt', { sym: variable }], replace: uSymbol },
     { recursive: true }
   );
   const substitutedArg = step1?.subs({

@@ -270,10 +270,9 @@ describe('ANNOTATED WITH A DICTIONARY IN THE OPERATOR FORM', () => {
     const result = ce
       .box(['Latex', ['Hold', annotated('Pi', 'color', "'blue'")]])
       .evaluate();
-    expect(result.json).toEqual([
-      'LatexString',
-      "'\\operatorname{Hold}(\\textcolor{blue}{\\pi})'",
-    ]);
+    expect(result.json).toEqual(
+      "'\\operatorname{Hold}(\\textcolor{blue}{\\pi})'"
+    );
   });
 });
 

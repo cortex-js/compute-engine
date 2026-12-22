@@ -11,6 +11,7 @@ import { compile, type ComputeEngine } from '../compute-engine.js';
 
 export const tensors = new Set([
   'MatrixMultiply',
+  'MatrixPower',
   'Transpose',
   'ConjugateTranspose',
   'Trace',
@@ -85,7 +86,7 @@ export function machineTensors(
       if (right) ce.declare('yy', right);
       const expr = ce.box(right ? [op, 'xx', 'yy'] : [op, 'xx']);
       const { run } = compile(expr, { fallback: false, constantFold: false });
-      return (xx: number[] | number[][], yy?: number[] | number[][]) =>
+      return (xx: RealTensor, yy?: RealTensor | number) =>
         run(yy === undefined ? { xx } : { xx, yy });
     } finally {
       ce.popScope();
@@ -161,7 +162,28 @@ export function machineTensors(
       return run(x as RealTensor, y as RealTensor);
     };
   }
-  return services;
+  if (!required.has('MatrixPower')) return services;
+  const power = kernel('MatrixPower', matrix, 'integer');
+  return Object.assign(services, {
+    MatrixPower(a: Tensor, exponent: number) {
+      if (!Number.isInteger(exponent))
+        throw new TypeError('Expected an integer matrix exponent.');
+      if (!hasComplex(a)) return power(square(a as number[][]), exponent);
+      // Represent A+iB by its action on stacked real and imaginary parts.
+      // The first block column of the result recovers both components.
+      const re = square(plane(a, false) as number[][]);
+      const im = plane(a, true) as number[][];
+      const block = [
+        ...re.map((row, i) => row.concat(im[i].map((x) => -x))),
+        ...im.map((row, i) => row.concat(re[i])),
+      ];
+      const rows = power(block, exponent) as number[][];
+      const n = re.length;
+      return re.map((row, i) =>
+        row.map((_, j) => complex(rows[i][j], rows[i + n][j]))
+      );
+    },
+  });
 }
 
 function rows(matrix: number[][], options: { modulus: number }) {

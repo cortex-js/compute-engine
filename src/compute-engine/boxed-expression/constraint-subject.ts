@@ -26,7 +26,12 @@ import {
   withoutStaticTypingView,
 } from '../static-typing-view.js';
 import { nextDown, nextUp } from '../numerics/numeric.js';
-import { isFunction, isSymbol, isNumber } from './type-guards.js';
+import {
+  hasInferredType,
+  isFunction,
+  isSymbol,
+  isNumber,
+} from './type-guards.js';
 import { restrictionParts } from './conditional-value.js';
 import {
   type LinearForm,
@@ -1171,10 +1176,14 @@ const EMPTY_FACT_INDEX: FactIndex = Object.freeze({
   definitionsByName: new Map<string, Set<BoxedValueDefinition>>(),
 });
 
-/** The type available to a proof about this expression in the current context. */
-export function typeWithFacts(expr: Expression): BoxedType {
+/** The type available to a proof about this expression in the current context.
+ * `symbolType` gives the type of each symbol that the expression reads. */
+export function typeWithFacts(
+  expr: Expression,
+  symbolType: (symbol: Expression) => BoxedType = symbolTypeWithFacts
+): BoxedType {
   if (!hasAssumptions(expr.engine)) return expr.type;
-  if (isSymbol(expr)) return symbolTypeWithFacts(expr);
+  if (isSymbol(expr)) return symbolType(expr);
   if (!isFunction(expr)) return expr.type;
 
   // A shared operand can occur on many paths through one expression. Keep
@@ -1184,7 +1193,7 @@ export function typeWithFacts(expr: Expression): BoxedType {
     const prior = types.get(node);
     if (prior) return prior;
     let result: BoxedType;
-    if (isSymbol(node)) result = symbolTypeWithFacts(node);
+    if (isSymbol(node)) result = symbolType(node);
     else if (isFunction(node)) {
       const call = node as Expression & {
         _typeForProof?(read: (operand: Expression) => BoxedType): BoxedType;
@@ -2267,8 +2276,9 @@ export function relationFromChains(
   return undefined;
 }
 
-/** The linear form of each stored inequality that a query has read. */
-const inequalityForms = new WeakMap<Expression, LinearForm>();
+/** The linear form of each stored inequality that a query has read, or
+ * `undefined` for an inequality that holds a float. */
+const inequalityForms = new WeakMap<Expression, LinearForm | undefined>();
 
 /**
  * The sign of `lhs - rhs` that one assumed inequality proves, whatever the
@@ -2276,9 +2286,13 @@ const inequalityForms = new WeakMap<Expression, LinearForm>();
  * `-p` and `-1`, or `2` and `2p` give `'negative'`. See
  * `signFromLinearFacts()`.
  *
- * `undefined` when an operand is complex or is not a number (a list, a
+ * `undefined` when an operand can be complex or is not a number (a list, a
  * tuple): it has no order, also when the difference is a real number, as in
- * `L + y < L - 1`.
+ * `L + y < L - 1`, or in `a < 3 - b` for `a = 1 + i` and `b = 1 - i`. A
+ * symbol that is not declared is read as a real number in this test.
+ *
+ * `undefined` too when an operand holds a float, and an inequality that holds
+ * a float is not used (`linearForm()`).
  */
 export function signFromInequalities(
   lhs: Expression,
@@ -2296,27 +2310,49 @@ export function signFromInequalities(
     return undefined;
 
   const form = linearForm(lhs, rhs);
-  if (form.terms.length === 0) return undefined;
-  // The other terms are in the assumption, which makes their sum a finite real
-  // number. A term that cancels, in whole or in part, can be infinite or
-  // complex, unless its type or a fact about it says that it is not:
-  // `w + y < w` is false for an infinite `w`.
+  if (form === undefined || form.terms.length === 0) return undefined;
+  // A term that cancels, in whole or in part, can be infinite or complex,
+  // unless its type or a fact about it says that it is not: `w + y < w` is
+  // false for an infinite `w`.
   const maybeNotReal = (x: Expression): boolean => {
     const t = typeWithFacts(x);
     return !t.isUnknown && !t.matches('real');
   };
   if (form.cancelled.some(maybeNotReal)) return undefined;
+  // The other terms are in the assumption, which makes their sum real, but not
+  // each term: `a + b < 3` is true for `a = 1 + i` and `b = 1 - i`. So when
+  // two or more terms can be complex, they must all be on one side. The same
+  // holds for terms that can be infinite: `a <= b` is true for `a = b = +∞`,
+  // and `a < b + 1` is then false.
+  const notFiniteReal = form.terms.filter(({ term }) => {
+    const t = typeWithFacts(term, realUnlessDeclared);
+    return !t.isUnknown && !t.matches('real');
+  });
+  if (notFiniteReal.length > 1) {
+    const hasSuchTerm = (side: Expression): boolean =>
+      linearForm(side)!.terms.some((t) =>
+        notFiniteReal.some(({ term }) => term.isSame(t.term))
+      );
+    if (hasSuchTerm(lhs) && hasSuchTerm(rhs)) return undefined;
+  }
   return signFromLinearFacts(
     form,
-    inequalities.map((fact) => {
-      let f = inequalityForms.get(fact);
-      if (f === undefined) {
-        f = linearForm(fact.op1);
-        inequalityForms.set(fact, f);
-      }
-      return { form: f, strict: fact.operator === 'Less' };
+    inequalities.flatMap((fact) => {
+      if (!inequalityForms.has(fact))
+        inequalityForms.set(fact, linearForm(fact.op1));
+      const f = inequalityForms.get(fact);
+      if (f === undefined) return [];
+      return [{ form: f, strict: fact.operator === 'Less' }];
     })
   );
+}
+
+/** The type of a symbol, with `real` for a symbol that is not declared and
+ * whose type admits the real numbers: `2t` infers `number` for `t`. */
+function realUnlessDeclared(symbol: Expression): BoxedType {
+  const t = symbolTypeWithFacts(symbol);
+  const real = symbol.engine.type('real');
+  return hasInferredType(symbol) && (t.isUnknown || real.matches(t)) ? real : t;
 }
 
 /** True when the type of `x` is a numeric type that is not complex only, or

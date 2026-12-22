@@ -5019,13 +5019,13 @@ The depth is bounded by the JavaScript stack: with
 `s(x, n) := Which(n = 1, Sin(x), True, Sin(s(x, n − 1)))`, `s(x, 2.5)` throws a
 `RangeError`, where the interpreter throws a `CancellationError` at its
 `recursionLimit` (256 calls), or before it when the JavaScript stack is nearly
-full (about 140 levels of `s` in a new Node process); a depth between the
-two (`s(x, 200)`) is a value in compiled code. An input of the compilation that
-the body reads (a free name with no value, or a name of `symbolic` or `inputs`)
-is a parameter after the function's own, in the order of its first read in the
-body (lambda lifting; a scalar, a list of reals or integers of a stated length,
-or a tuple of them, which stays a tuple; on GLSL, which copies an array argument
-at each call, a list of more than 4 elements that is not in storage declines,
+full (about 140 levels of `s` in a new Node process); a depth between the two
+(`s(x, 200)`) is a value in compiled code. An input of the compilation that the
+body reads (a free name with no value, or a name of `symbolic` or `inputs`) is a
+parameter after the function's own, in the order of its first read in the body
+(lambda lifting; a scalar, a list of reals or integers of a stated length, or a
+tuple of them, which stays a tuple; on GLSL, which copies an array argument at
+each call, a list of more than 4 elements that is not in storage declines,
 `IRFunction.lifted`): each call passes the caller's value of the name, an input
 of the entry or, in another function, a parameter of the same kind, so the input
 is in `freeSymbols` and a chain of calls passes it down. At the entry the input

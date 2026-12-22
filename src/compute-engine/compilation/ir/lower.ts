@@ -4860,7 +4860,7 @@ function lowerOnce(
             x,
             `the variable \`${name}\` of a derivative is not declared`
           );
-        const point = scalar(lookup(name) ? x : ce.box(name));
+        const point = scalar(lookup(name) ? x : ce.box({ sym: name }));
         if (!isSubLane(type(point).lane, 'real'))
           decline(e, 'the point of a derivative is not real');
         return numericDerivative(e, point, name, body);
@@ -7184,7 +7184,7 @@ function lowerOnce(
       (!CONSTANTS.has(s) &&
         s !== 'True' &&
         s !== 'False' &&
-        resolvedValueDefinition(ce.box(s))?.value !== undefined);
+        resolvedValueDefinition(ce.box({ sym: s }))?.value !== undefined);
     if ([...f.names].some(valued)) return undefined;
     let n: Expression;
     // The interval mode: the value of `evaluate()` when it is an exact

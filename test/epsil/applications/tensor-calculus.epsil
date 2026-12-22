@@ -1350,20 +1350,16 @@ check("LaTeX of the curvature of the sphere", Latex(2 / R^2), #"\frac{2}{R^2}"#)
 // The LaTeX of a result reads back as the same expression. The torus
 // curvature prints as `\frac{\cos(u)}{\rho\times(c+\rho\cos(u))}`: a name
 // before a parenthesis would read back as a call (CE-3704).
-// workaround (CE-3950): `parse(LatexString(Latex(e)))` in one expression is
-// `nothing`; the LaTeX text goes in a variable first.
 for e in [
   sphericalGamma[2][3][3],
   torusK,
   cos(u) / (rho * (c + rho * cos(u))),
 ] {
-  let text = Latex(e)
-  check("LaTeX round trip of {text}", parse(LatexString(text)), e)
+  check("LaTeX round trip of {Latex(e)}", parse(LatexString(Latex(e))), e)
 }
-let flrwText = Latex(flrwScalar)
 checkFlrw(
   "LaTeX round trip of the FLRW scalar curvature",
-  parse(LatexString(flrwText)) - flrwScalar,
+  parse(LatexString(Latex(flrwScalar))) - flrwScalar,
 )
 
 "{passed} passed, {length(failures)} failed"

@@ -84,6 +84,7 @@ import {
   exactRealValueOf,
   readsApproximatedParameter,
 } from '../boxed-expression/constraint-subject.js';
+import { hasExactSourceEntries } from '../boxed-expression/exact-argument-source.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { getInequalityBoundsFromAssumptions } from '../boxed-expression/inequality-bounds.js';
 import {
@@ -131,7 +132,8 @@ function kindPairOptions(
  * `Real/Imaginary/Abs/Argument` of one — and the other side is numeric, the
  * bounds of the subject are read first. Then the sign of `rhs - lhs` is
  * looked for in the chains of symbols (`signFromChains()`) and in each
- * inequality (`signFromInequalities()`).
+ * inequality (`signFromInequalities()`), but not in each inequality when the
+ * operands can be approximations (`.N()`).
  * The bounds are read directly from the fact index (never via `ask()`), so
  * this also works inside `verify()` where `_isVerifying` suppresses the
  * `ask()` fallbacks.
@@ -142,11 +144,21 @@ function kindPairOptions(
 function compareFromAssumedBounds(
   lhs: Expression,
   rhs: Expression,
-  strict: boolean
+  strict: boolean,
+  numericApproximation: boolean | undefined
 ): boolean | undefined {
   const ce = lhs.engine;
   // Fast gate: engines with no assumptions do no subject or index work.
   if (!hasAssumptions(ce)) return undefined;
+
+  // A rounded operand proves nothing at a bound: `x + z < 1` does not prove
+  // `x + z < tanh(100)`, whose float is `1`. Under `.N()`, a statement of a
+  // function that runs with no numeric request reads the rounded arguments
+  // too: the call then has recorded arguments (`exact-argument-source.ts`).
+  const fromInequalities = (): boolean | undefined =>
+    numericApproximation || hasExactSourceEntries(ce.context.lexicalScope)
+      ? undefined
+      : compareFromInequalities(lhs, rhs, strict);
 
   // The comparison constant is handed over as the exact expression, never
   // as its machine projection: `u ≥ 1` does not entail `u ≥ 1 + 10⁻³⁰`,
@@ -165,7 +177,7 @@ function compareFromAssumedBounds(
       rhs,
       strict ? 'less' : 'lessEqual'
     );
-    return verdict ?? compareFromInequalities(lhs, rhs, strict);
+    return verdict ?? fromInequalities();
   }
 
   // k < subject / k ≤ subject ⇔ subject > k / subject ≥ k
@@ -177,7 +189,7 @@ function compareFromAssumedBounds(
       lhs,
       strict ? 'greater' : 'greaterEqual'
     );
-    return verdict ?? compareFromInequalities(lhs, rhs, strict);
+    return verdict ?? fromInequalities();
   }
 
   // Symbol/expression comparison via assumed inequality chains and the sign of
@@ -185,7 +197,7 @@ function compareFromAssumedBounds(
   // monotonicity such as x > y > 0 ⇒ 2x² > 2y²).
   return (
     verdictOfDifference(signFromChains(ce, rhs.sub(lhs)), strict) ??
-    compareFromInequalities(lhs, rhs, strict)
+    fromInequalities()
   );
 }
 
@@ -659,7 +671,9 @@ const CHAIN_PAIR_IS_FALSE = {
       if (unorderedChainPair(a, b, false)) return true;
       const o = exactLiteralOrder(a, b);
       if (o !== undefined) return o >= 0;
-      const cmp = a.isLess(b) ?? compareFromAssumedBounds(a, b, true);
+      const cmp =
+        a.isLess(b) ??
+        compareFromAssumedBounds(a, b, true, numericApproximation);
       if (cmp === undefined) return unorderedChainPair(a, b, true);
       return cmp === false;
     },
@@ -679,7 +693,9 @@ const CHAIN_PAIR_IS_FALSE = {
       if (unorderedChainPair(a, b, false)) return true;
       const o = exactLiteralOrder(a, b);
       if (o !== undefined) return o > 0;
-      const cmp = a.isLessEqual(b) ?? compareFromAssumedBounds(a, b, false);
+      const cmp =
+        a.isLessEqual(b) ??
+        compareFromAssumedBounds(a, b, false, numericApproximation);
       // A `true` can come from a zero difference of two values with no order
       // (`Ln(-1) ≤ Ln(-1)`): see `trueOrderedRelation()`.
       if (cmp === false) return true;
@@ -1232,9 +1248,10 @@ function decideNotEqual(
       // (This replaced the earlier pragmatic collapse-to-True in normal
       // evaluation mode — Tycho 0.72.0 report, item 8.)
       if (test === undefined) {
+        const n = numericApproximation;
         const distinct =
-          compareFromAssumedBounds(lhs, arg, true) === true ||
-          compareFromAssumedBounds(arg, lhs, true) === true;
+          compareFromAssumedBounds(lhs, arg, true, n) === true ||
+          compareFromAssumedBounds(arg, lhs, true, n) === true;
         if (!distinct) return inertRelation(ce, 'NotEqual', rawOps, ops);
       }
       // Continue the loop - if all comparisons are not equal, return True
@@ -1311,7 +1328,8 @@ function decideLess(
     const cmp =
       order !== undefined
         ? order < 0
-        : (lhs.isLess(rhs) ?? compareFromAssumedBounds(lhs, rhs, true));
+        : (lhs.isLess(rhs) ??
+          compareFromAssumedBounds(lhs, rhs, true, numericApproximation));
     if (cmp === undefined || (cmp && pairMayBeAbsent(lhs, rhs)))
       return undecidedOrderedRelation(ce, 'Less', rawOps, ops);
     return cmp ? ce.True : ce.False;
@@ -1338,7 +1356,8 @@ function decideLess(
         const cmp =
           order !== undefined
             ? order < 0
-            : (lhs.isLess(arg) ?? compareFromAssumedBounds(lhs, arg, true));
+            : (lhs.isLess(arg) ??
+              compareFromAssumedBounds(lhs, arg, true, numericApproximation));
         if (cmp === undefined || (cmp && pairMayBeAbsent(lhs, arg)))
           return undecidedOrderedRelation(ce, 'Less', rawOps, ops);
         if (cmp === false) return ce.False;
@@ -1397,7 +1416,8 @@ function decideLessEqual(
     const cmp =
       order !== undefined
         ? order <= 0
-        : (lhs.isLessEqual(rhs) ?? compareFromAssumedBounds(lhs, rhs, false));
+        : (lhs.isLessEqual(rhs) ??
+          compareFromAssumedBounds(lhs, rhs, false, numericApproximation));
     if (cmp === undefined || (cmp && pairMayBeAbsent(lhs, rhs)))
       return undecidedOrderedRelation(ce, 'LessEqual', rawOps, ops);
     return cmp ? trueOrderedRelation(ce, ops) : ce.False;
@@ -1425,7 +1445,7 @@ function decideLessEqual(
           order !== undefined
             ? order <= 0
             : (lhs.isLessEqual(arg) ??
-              compareFromAssumedBounds(lhs, arg, false));
+              compareFromAssumedBounds(lhs, arg, false, numericApproximation));
         if (cmp === undefined || (cmp && pairMayBeAbsent(lhs, arg)))
           return undecidedOrderedRelation(ce, 'LessEqual', rawOps, ops);
         if (cmp === false) return ce.False;

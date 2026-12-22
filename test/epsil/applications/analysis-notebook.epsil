@@ -665,4 +665,4 @@ check(
 )
 
 "{passed} passed, {length(failures)} failed"
-// ➔ "122 passed, 0 failed"
+// ➔ "123 passed, 0 failed"

@@ -21,6 +21,11 @@ describe('Head/Tail on a symbol operand', () => {
     ]);
   });
 
+  test('the head of a call of a function whose name is not ASCII', () => {
+    // CE-4141: the head is the symbol `ψ`, not the string `'ψ'`.
+    expect(ce.box(['Head', ['ψ', 1]]).json).toEqual({ sym: 'ψ' });
+  });
+
   test('a symbol operand stays symbolic at canonicalization', () => {
     expect(ce.box(['Head', 'hdSym']).json).toEqual(['Head', 'hdSym']);
     expect(ce.box(['Tail', 'hdSym']).json).toEqual(['Tail', 'hdSym']);

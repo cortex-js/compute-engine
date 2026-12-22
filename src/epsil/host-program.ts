@@ -29,9 +29,9 @@ export type HostProgramCompilation =
         readonly sites: readonly HostProgramSite[];
         readonly inputs: readonly string[];
         readonly valueRange: readonly [number, number];
-        link(env?: HostProgramEnvironment):
-          | Failure
-          | { kind: 'linked'; run(): HostProgramOutcome };
+        link(
+          env?: HostProgramEnvironment
+        ): Failure | { kind: 'linked'; run(): HostProgramOutcome };
       };
     };
 
@@ -73,8 +73,12 @@ export function compileHostProgram(
     // Project only public services, including on subsequent stale-link
     // checks. A host object may have inherited, non-enumerable methods.
     const linked = program.link({
-      get inputs() { return env.inputs; },
-      get signal() { return env.signal; },
+      get inputs() {
+        return env.inputs;
+      },
+      get signal() {
+        return env.signal;
+      },
     });
     if (linked.kind !== 'linked') return linked;
     const { run } = linked;

@@ -479,6 +479,12 @@ iterationLimit: number;
 recursionLimit: number;
 ```
 
+The largest depth of nested calls of user functions (256 by default).
+Past it, a `CancellationError` with the cause `recursion-depth-exceeded`
+is thrown. The same error is thrown when the JavaScript stack is nearly
+full before the depth reaches the limit: a nested call uses several
+kilobytes of stack, and the size of the stack depends on the host.
+
 </MemberCard>
 
 <MemberCard>
@@ -3165,13 +3171,15 @@ operator name — a "did you mean" suggestion — or `undefined` when nothing
 is close enough. Powers the Epsil `unknown-function` diagnostic.
 
 Matching is conservative and applied in priority order (first match wins):
-case-insensitive exact match, singular/plural, Damerau–Levenshtein
-distance (≤ 2 for names of length ≥ 6, ≤ 1 for length 5, never for
-shorter names), then a prefix match against exactly one operator. Ties
-prefer the candidate sharing the longest prefix with the query.
+case-insensitive exact match, the usual name of the function in another
+language, singular/plural, Damerau–Levenshtein distance (≤ 2 for names of
+length ≥ 6, ≤ 1 for length 5, never for shorter names), then a prefix
+match against exactly one operator. Ties prefer the candidate sharing the
+longest prefix with the query.
 
 ```ts
 ce.suggestOperatorName('Quartile'); // → 'Quartiles'
+ce.suggestOperatorName('atan');     // → 'Arctan'
 ce.suggestOperatorName('foo');      // → undefined
 ```
 
@@ -14726,6 +14734,12 @@ iterationLimit: number;
 recursionLimit: number;
 ```
 
+The largest depth of nested calls of user functions (256 by default).
+Past it, a `CancellationError` with the cause `recursion-depth-exceeded`
+is thrown. The same error is thrown when the JavaScript stack is nearly
+full before the depth reaches the limit: a nested call uses several
+kilobytes of stack, and the size of the stack depends on the host.
+
 </MemberCard>
 
 <MemberCard>
@@ -17412,13 +17426,15 @@ operator name — a "did you mean" suggestion — or `undefined` when nothing
 is close enough. Powers the Epsil `unknown-function` diagnostic.
 
 Matching is conservative and applied in priority order (first match wins):
-case-insensitive exact match, singular/plural, Damerau–Levenshtein
-distance (≤ 2 for names of length ≥ 6, ≤ 1 for length 5, never for
-shorter names), then a prefix match against exactly one operator. Ties
-prefer the candidate sharing the longest prefix with the query.
+case-insensitive exact match, the usual name of the function in another
+language, singular/plural, Damerau–Levenshtein distance (≤ 2 for names of
+length ≥ 6, ≤ 1 for length 5, never for shorter names), then a prefix
+match against exactly one operator. Ties prefer the candidate sharing the
+longest prefix with the query.
 
 ```ts
 ce.suggestOperatorName('Quartile'); // → 'Quartiles'
+ce.suggestOperatorName('atan');     // → 'Arctan'
 ce.suggestOperatorName('foo');      // → undefined
 ```
 
@@ -19189,10 +19205,22 @@ When neither `form` nor `canonical` is specified, the form of each
 replacement is determined as follows:
 1. the form of the replacement produced by the rule, if it has a
    non-`'raw'` form;
-2. otherwise, the form of the expression being replaced;
+2. otherwise, the form of the expression being replaced. A symbol or a
+   number that stands alone gives a canonical replacement: `x` replaced
+   by `["Add", 1, 1]` is `2`. An operand of a raw or structural
+   expression gives a structural one;
 3. otherwise, the replacement is left in its raw form.
 
-While the form applies directly to replaced sub-expressions only, a
+With `recursive: true`, a canonical expression gives a canonical result:
+the canonical form of the expression with the replacement written in.
+An operand that the operator keeps as written stays as written:
+`["Hold", "x"]` with `x` replaced by `["Add", 1, 1]` is
+`["Hold", ["Add", 1, 1]]`. One exception: when a `replace` function
+returns a function expression in the structural form, the expression
+that holds it is structural.
+
+In the other cases (a raw or structural expression, or a `form` option),
+the form applies directly to replaced sub-expressions only, and a
 non-`'raw'` form also propagates 'opportunistically' up the expression
 tree: an expression whose operands all share a form after replacement
 assumes that form as well. (Specifying `form: 'raw'` disables this
@@ -20557,11 +20585,13 @@ isEqual(other): boolean | undefined
 Mathematical equality (strong equality), that is the value
 of this expression and the value of `other` are numerically equal.
 
-An expression without free variables is evaluated numerically, and the
-two values are compared. Numbers whose difference is less than
-`engine.tolerance` are considered equal. This tolerance is set when the
-`engine.precision` is changed to be such that the last two digits are
-ignored.
+An expression without free variables is evaluated, and the two values
+are compared with no tolerance: two exact numbers by their exact values,
+and a floating point number and another number by their values at the
+working precision (`engine.precision`). Two expressions with the same
+`.N()` value are equal, although the `Equal` operator, which compares the
+results of `.evaluate()`, can find a difference in the last digit. Use
+`expr.is(other)` to compare within `engine.tolerance`.
 
 Evaluating the expressions may be expensive. Other options to consider
 to compare two expressions include:
@@ -20621,7 +20651,7 @@ expensive — of the three equality tiers:
 | Method | Semantics |
 | --- | --- |
 | `expr.isSame(other)` | **Structural**: syntactic equality of the canonical forms. Always decidable, no evaluation. |
-| `expr.isEqual(other)` | **Arithmetic**: the values are equal (within `engine.tolerance`). |
+| `expr.isEqual(other)` | **Arithmetic**: the values are equal, with no tolerance. |
 | `expr.isIdenticallyEqual(other)` | **Identity**: the two expressions are equal for every value of their free variables. |
 
 Three-valued: `true` when identity could be established, `false` when the

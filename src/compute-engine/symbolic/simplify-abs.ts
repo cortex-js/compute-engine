@@ -337,6 +337,10 @@ export function simplifyEvenFunctionAbs(x: Expression): RuleStep | undefined {
   const innerArg = arg.op1;
   if (!innerArg) return undefined;
 
+  // The identity holds on the real axis only: with `z: complex`, `cos(|3i|)`
+  // is cos(3), and `cos(3i)` is cosh(3).
+  if (!isEligibleRealRewrite(innerArg)) return undefined;
+
   return {
     value: x.engine._fn(op, [innerArg]),
     because: `${op}(|x|) -> ${op}(x) (even function)`,

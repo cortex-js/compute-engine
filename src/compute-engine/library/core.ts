@@ -2487,7 +2487,7 @@ function subscriptedTerm(
   if (!isSymbol(indexName)) return undefined;
   const index = indexName.evaluate();
   if (!isNumber(index) || index.isInteger !== true) return undefined;
-  const name = engine.box(['Subscript', head.op1.symbol, index.json]);
+  const name = engine.box(['Subscript', { sym: head.op1.symbol }, index.json]);
   if (!isSymbol(name)) return undefined;
   const list: MathJsonExpression =
     args.length === 0
@@ -2495,7 +2495,7 @@ function subscriptedTerm(
       : args.length === 1
         ? ['Delimiter', args[0].json]
         : ['Delimiter', ['Sequence', ...args.map((x) => x.json)], "'(,)'"];
-  const term = engine.box(['InvisibleOperator', name.symbol, list]);
+  const term = engine.box(['InvisibleOperator', { sym: name.symbol }, list]);
   return term.operator === name.symbol ? undefined : term;
 }
 
@@ -8310,7 +8310,7 @@ function symbolNameOf(ops: ReadonlyArray<Expression>): string {
       (x) =>
         sym(x) ??
         (isString(x) ? x.string : undefined) ??
-        asSmallInteger(x)?.toString() ??
+        asBigint(x)?.toString() ??
         ''
     )
     .join('');
@@ -9564,7 +9564,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // definition time. Only an unbound symbol has head `Symbol`, and only
         // evaluation can tell.
         if (isSymbol(op1)) return ce._fn('Head', canonical(ce, args));
-        return ce.expr(op1.operator);
+        return ce.expr({ sym: op1.operator });
       },
       evaluate: ([x], { engine: ce }) => {
         if (x === undefined) return ce.Missing;
@@ -13181,7 +13181,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'not decided (`x > 0` for an unknown `x`) does not replace.',
         'When a sum or a product matches in several ways, `ReplaceAll` tries',
         'them until the predicate gives `True`: `_k * __v` matches `3 * b * c`',
-        'with `3`, `b` or `c` for `_k`.',
+        'with `3`, `b` or `c` for `_k`. It tries at most 10,000 matches, of the',
+        'whole pattern or of a part of it: when it reaches this limit, the',
+        'rule does not replace.',
       ],
       lazy: true,
       signature:
@@ -14687,7 +14689,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // call is the symbol. If the call stayed, the operators that look for
         // a variable by its name (`D`, `Integrate`) and the inlining of a
         // function body would read it as a constant: the name is in a string.
-        if (ops.every((x) => isString(x) || asSmallInteger(x) !== null))
+        // An integer of any size is accepted, as in `isComputedNameCall()`:
+        // a call that neither of them recognizes is read as a constant.
+        if (ops.every((x) => isString(x) || asBigint(x) !== null))
           return ce.symbol(symbolNameOf(ops));
 
         // Do not canonicalize any symbol, i.e.
@@ -14876,21 +14880,21 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         ops.map((x) =>
           heldArgumentOf(x) === undefined ? VALUE_ROLE : HELD_ROLE
         ),
+      // The value is a string, as the signature says, not a `LatexString`
+      // call: the value of an operand is not evaluated again, so an operator
+      // that reads a string (`Parse`, `Length`) would not find one.
       evaluate: (ops, { engine: ce }) =>
-        ce.expr([
-          'LatexString',
-          ce.string(
-            joinLatex(
-              // An operand after the parameter can assign another value to it
-              // before this handler runs: the argument is still the operand.
-              ops.map((x) =>
-                serializeLatex(
-                  (heldArgumentOf(x) ?? lastHeldArgument(x) ?? x).json
-                )
+        ce.string(
+          joinLatex(
+            // An operand after the parameter can assign another value to it
+            // before this handler runs: the argument is still the operand.
+            ops.map((x) =>
+              serializeLatex(
+                (heldArgumentOf(x) ?? lastHeldArgument(x) ?? x).json
               )
             )
-          ),
-        ]),
+          )
+        ),
     },
 
     Parse: {
@@ -14910,16 +14914,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // The value is the evaluated parsed expression, as for a symbol that
       // holds it: `Parse("1 + x")` with `x := 2` gives 3. An operator that
       // holds its operand reads the parsed expression without evaluating
-      // it (`reduceParseHeads()`).
+      // it (`reduceParseHeads()`). An operand that is not a string yet (a
+      // symbol with no value) leaves the call unevaluated.
       evaluate: ([s], options) =>
-        parseLatexString(options.engine, isString(s) ? s.string : '').evaluate(
-          options
-        ),
-      evaluateAsync: ([s], options) =>
-        parseLatexString(
-          options.engine,
-          isString(s) ? s.string : ''
-        ).evaluateAsync(awaitedOperandOptions(options)),
+        isString(s)
+          ? parseLatexString(options.engine, s.string).evaluate(options)
+          : undefined,
+      evaluateAsync: async ([s], options) =>
+        isString(s)
+          ? parseLatexString(options.engine, s.string).evaluateAsync(
+              awaitedOperandOptions(options)
+            )
+          : undefined,
     },
   },
 
@@ -18975,7 +18981,9 @@ function invalidSequenceSubscript(
   base: string,
   variable: string
 ): Expression {
-  const bare = ce.box(['Subscript', base, variable], { form: 'raw' }).latex;
+  const bare = ce.box(['Subscript', { sym: base }, { sym: variable }], {
+    form: 'raw',
+  }).latex;
   return ce.error([
     'invalid-sequence-subscript',
     `The subscript of \`${target.latex}\` is neither an index variable nor ` +
