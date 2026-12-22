@@ -78,7 +78,11 @@ export function lowerMachineProgram(
   };
   const id = (node: Node) => symbol(node) || fail(node);
   const prelude: string[] = [];
-  const { formulas } = plan;
+  const { formulas, analytic } = plan;
+  if (analytic.sites.size) {
+    if (host) fail(analytic.sites.keys().next().value!);
+    prelude.push('const derivatives=[' + analytic.kernels.join(',') + '];');
+  }
   if (formulas.kernels.length)
     prelude.push('const formula=[' + formulas.kernels.join(',') + '];');
   function formula(slice: Slice, bound = ''): string {
@@ -245,9 +249,14 @@ export function lowerMachineProgram(
         fail(node, 'Missing capture of `' + binding.name + '`.');
     }
     const local = new Map(env);
-    const args = params.map((p) =>
-      pattern(plan.erased.get(p) ?? p, local, true)
-    );
+    const args = params.map((p) => {
+      const formal = plan.erased.get(p) ?? p;
+      const value = pattern(formal, local, true);
+      const derivative = analytic.parameters.get(
+        operator(formal) === 'Typed' ? operands(formal)[0] : formal
+      );
+      return derivative ? '[' + value + ',' + derivative + ']' : value;
+    });
     if (!params.length && hasPlaceholder(body)) {
       const implicit = fresh();
       local.set('_', implicit);
@@ -417,6 +426,17 @@ export function lowerMachineProgram(
       );
     }
     if (plan.typeTests.has(node)) return String(plan.typeTests.get(node));
+    const derivative = analytic.sites.get(node);
+    if (derivative) {
+      if (typeof derivative === 'string') return derivative;
+      const target = 'derivatives[' + derivative.index + ']';
+      return derivative.captures.length
+        ? target +
+            '.bind(null,' +
+            derivative.captures.map((x) => expr(x, env)).join(',') +
+            ')'
+        : target;
+    }
     const table = formulas.integrals.kernels.get(node);
     if (table) return '[' + table.join(',') + ']';
     const site = formulas.integrals.sites.get(node);
@@ -468,8 +488,12 @@ export function lowerMachineProgram(
     const args = operands(node);
     const [a, b, c] = args;
     const read = (n: Node) => expr(n, env);
-    const argument = (x: Node) =>
-      operator(x) === 'Spread' ? '...' + read(operands(x)[0]) : read(x);
+    const argument = (x: Node) => {
+      const derivative = analytic.pairs.get(x);
+      if (derivative)
+        return '[' + read(x) + ',derivatives[' + derivative.index + ']]';
+      return operator(x) === 'Spread' ? '...' + read(operands(x)[0]) : read(x);
+    };
     if (env.has(key(node, head)) && !layouts.has(head) && head !== 'Function')
       return (
         env.get(key(node, head)) + '(' + args.map(argument).join(',') + ')'

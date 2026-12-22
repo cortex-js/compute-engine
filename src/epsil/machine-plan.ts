@@ -1,3 +1,4 @@
+import { planDerivatives } from './machine-derivative.js';
 import { COLLECTION_SHAPE_TYPE } from '../common/type/primitive.js';
 import { kernelFacts, type KernelShape } from './machine-kernels.js';
 import { initializer, machineFacts } from './machine-facts.js';
@@ -1216,6 +1217,7 @@ export function verifyMachinePlan(
     selectors,
     cycles,
     kernels,
+    analytic: planDerivatives(kernels, layouts),
     formulas: planFormulas(replacements, statements, kernels, layouts),
     layouts,
     erased,

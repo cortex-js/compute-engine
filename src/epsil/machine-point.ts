@@ -49,8 +49,9 @@ function requiresList(
 // A match can extract an untyped payload from a solver result. Follow
 // this particular producer's exits. Other calls of the same projection
 // can return a different shape.
-function projectedPoint(
+function projectedRank(
   n: Node,
+  expected: 0 | 1,
   facts: KernelFacts,
   layouts: PointLayouts,
   points: ReadonlySet<Node>,
@@ -95,12 +96,23 @@ function projectedPoint(
       return false;
     const slot = args.findIndex((x) => id(x) === id(value));
     if (slot < 0) {
-      if (!Number.isNaN(machineValue(value)) || !requiresList(n, facts, points))
+      if (
+        !Number.isNaN(machineValue(value)) ||
+        (expected === 1 && !requiresList(n, facts, points))
+      )
         return false;
     } else if (!symbol(value)) return false;
     slots.set(tag, slot);
   }
-  const producer = direct(operands(n)[0]);
+  let input = operands(n)[0];
+  if (expected === 0 && symbol(input) && facts.immutable(input)) {
+    const def = facts.definition(id(input));
+    if (!def || operator(def) !== 'Declare') return false;
+    const value = initializer(def);
+    if (value === undefined) return false;
+    input = value;
+  }
+  const producer = direct(input);
   if (!producer) return false;
   let success = false;
   function exit(x: Node): boolean {
@@ -117,23 +129,26 @@ function projectedPoint(
       args.some((a) => operator(a) === 'Spread')
     )
       return false;
-    if (slot < 0) return true;
+    if (slot < 0) return expected === 1;
     success = true;
-    return rank(args[slot]) === 1;
+    return rank(args[slot]) === expected;
   }
   return exit(operands(producer)[0]) && success;
 }
 
 // Propagate real tensor rank through a numerical iteration. Seed a local
 // from its initializer, then require every back edge to preserve that rank.
-export function verifyPoints(
-  points: ReadonlySet<Node>,
-  results: ReadonlyMap<number, number>,
+export function verifyRanks(
   facts: KernelFacts,
-  scalars: Iterable<Node>,
-  calls: ReadonlyMap<Node, number>,
-  layouts: PointLayouts
+  layouts: PointLayouts,
+  demands: {
+    scalars: Iterable<Node>;
+    calls: ReadonlyMap<Node, number>;
+    results?: ReadonlyMap<number, number>;
+    points?: ReadonlySet<Node>;
+  }
 ) {
+  const { scalars, calls, results, points = new Set<Node>() } = demands;
   const { id, op, checked } = facts;
   const ranks = new Map<number, number>();
   const pending = new Set<number>();
@@ -141,10 +156,20 @@ export function verifyPoints(
   function reject(n: Node): never {
     throw new UnsupportedProgram(
       n,
-      'Expected a real list of substitution values.'
+      demands.points
+        ? 'Expected a real list of substitution values.'
+        : 'Expected real scalar derivative inputs.'
     );
   }
+  const active = new Set<Node>();
   function rank(n: Node): number {
+    if (active.has(n)) return reject(n);
+    active.add(n);
+    const r = infer(n);
+    active.delete(n);
+    return r;
+  }
+  function infer(n: Node): number {
     if (finiteLiteral(n) !== undefined) return 0;
     const index = id(n);
     if (symbol(n)) {
@@ -179,7 +204,7 @@ export function verifyPoints(
       ranks.set(index, result);
       return result;
     }
-    const result = calls.get(n) ?? results.get(index);
+    const result = calls.get(n) ?? results?.get(index);
     if (result !== undefined) return result;
     const args = operands(n);
     const h = op(n);
@@ -214,6 +239,9 @@ export function verifyPoints(
       if (a && b && a !== b) return reject(n);
       return Math.max(a, b);
     }
+    if (!demands.points && h === 'N' && args.length === 1) return rank(args[0]);
+    if (!demands.points && projectedRank(n, 0, facts, layouts, points, rank))
+      return 0;
     const type = checked.get(n)?.type;
     if (type?.matches('list<real>')) return 1;
     if (type?.matches('list<list<real>>')) return 2;
@@ -225,7 +253,7 @@ export function verifyPoints(
   for (const [update, expected] of updates)
     if (
       !(
-        expected === 1 && projectedPoint(update, facts, layouts, points, rank)
+        expected === 1 && projectedRank(update, 1, facts, layouts, points, rank)
       ) &&
       rank(update) !== expected
     )

@@ -2,7 +2,7 @@ import {
   formulaRecords,
   type FormulaRecord,
 } from './machine-formula-records.js';
-import { verifyPoints, type PointLayouts } from './machine-point.js';
+import { verifyRanks, type PointLayouts } from './machine-point.js';
 import { initializer } from './machine-facts.js';
 import { ComputeEngine, type Expression, isNumber } from '../compute-engine.js';
 import {
@@ -791,7 +791,12 @@ export function planFormulas(
   }
   records.inputs.verify();
   for (const n of records.inputs.erased) slices.set(n, 0);
-  verifyPoints(records.points, ranks, facts, scalars, resultRanks, layouts);
+  verifyRanks(facts, layouts, {
+    points: records.points,
+    results: ranks,
+    scalars,
+    calls: resultRanks,
+  });
   // Keep symbolic handles private. Besides substitutions, allow closed
   // equalities, including through direct comparison procedures. The
   // operands must have identical normalized scalar kernels. An unequal
