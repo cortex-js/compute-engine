@@ -1851,14 +1851,20 @@ function* executeEpsilSteps(
       });
     }
 
+    const rangeOf = (name: string): [number, number] =>
+      callRange(
+        stmt,
+        name,
+        names?.unbound[index].get(name) ?? names?.reads[index].get(name),
+        source
+      );
     walkValue(walkFailure, () =>
       scanUnknownFunctions(
         ce,
         diagnosticCallTree(value),
         reportedUnknowns,
         diagnostics,
-        stmt,
-        source,
+        rangeOf,
         undefined,
         programNames,
         moduleCallHeads(value)
@@ -1871,8 +1877,7 @@ function* executeEpsilSteps(
           diagnosticCallTree(boxedStmt),
           reportedUnknowns,
           diagnostics,
-          stmt,
-          source,
+          rangeOf,
           programNames,
           undefined,
           moduleCallHeads(boxedStmt)
@@ -3988,6 +3993,9 @@ type StatementNames = {
   /** The names that the statement reads, in a function body too, each with
    * the range of its first read. */
   reads: Map<string, [number, number]>[];
+  /** The names that the statement reads and that the program does not bind
+   * at the place of the read, each with the range of its first such read. */
+  unbound: Map<string, [number, number]>[];
   /** The statements that define each function of the program. */
   functionStatements: Map<string, number[]>;
   /** The names that a function body of the program assigns. */
@@ -4001,11 +4009,22 @@ function statementNames(sites: EpsilProgramSites): StatementNames {
     { length: count },
     () => new Map<string, [number, number]>()
   );
+  const unbound = Array.from(
+    { length: count },
+    () => new Map<string, [number, number]>()
+  );
   const functionStatements = new Map<string, number[]>();
   const volatile = new Set<string>();
   for (const site of sites.sites) {
     const s = site.statement;
     const binding = sites.bindings[site.binding];
+    if (
+      s >= 0 &&
+      site.role === 'read' &&
+      (binding.kind === 'unresolved' || binding.kind === 'external') &&
+      !unbound[s].has(binding.name)
+    )
+      unbound[s].set(binding.name, [site.start, site.end]);
     if (s < 0 || (binding.kind !== 'program' && binding.kind !== 'external'))
       continue;
     const name = binding.name;
@@ -4027,7 +4046,7 @@ function statementNames(sites: EpsilProgramSites): StatementNames {
       functionStatements.set(name, definers);
     }
   }
-  return { written, reads, functionStatements, volatile };
+  return { written, reads, unbound, functionStatements, volatile };
 }
 
 /** The operators of the top-level statements whose route is
@@ -4049,6 +4068,37 @@ function statementRange(
   source: string
 ): [number, number] {
   return sourceOffsetsOf(stmt) ?? [0, source.length];
+}
+
+/**
+ * The source range of the call of `name` in the statement `stmt`, where
+ * `read` is the range of the first read of the name in the statement
+ * (`StatementNames`), found by scope: a call of a local binding of the same
+ * name is not such a read. It is the range of the name alone when that first
+ * read is not the head of a call (`xs |> name`, `map(xs, name)`), also when
+ * the statement calls `name` further on. It is the range of the statement when
+ * the statement does not read the name: the call comes from a value or a
+ * function made elsewhere.
+ *
+ * The walk is not recursive, so a deep statement does not overflow the stack.
+ */
+function callRange(
+  stmt: MathJsonExpression,
+  name: string,
+  read: [number, number] | undefined,
+  source: string
+): [number, number] {
+  if (read === undefined) return statementRange(stmt, source);
+  const pending: MathJsonExpression[] = [stmt];
+  while (pending.length > 0) {
+    const e = pending.pop()!;
+    if (operator(e) === name) {
+      const offsets = sourceOffsetsOf(e);
+      if (offsets?.[0] === read[0]) return offsets;
+    }
+    for (const op of operands(e)) pending.push(op);
+  }
+  return read;
 }
 
 // Unresolved print-like names that get a did-you-mean toward the real
@@ -4111,7 +4161,7 @@ function scanConstantShadowingParams(
         diagnostics.push({
           severity: 'warning',
           message: ['parameter-shadows-constant', name],
-          range: statementRange(stmt, source),
+          range: sourceOffsetsOf(p) ?? statementRange(stmt, source),
         });
       }
     }
@@ -4147,6 +4197,10 @@ function diagnosticCallTree(expr: Expression): MathJsonExpression {
  * Two names get a dedicated diagnostic instead of the did-you-mean path: a
  * print-like name, and a name that is a DECLARED TYPE (`type-not-callable`).
  *
+ * `expr` carries no source ranges, so `rangeOf` gives the place of the
+ * warning for a name: the call in the source of the statement
+ * (`callRange()`).
+ *
  * With `bound`, `expr` is the CANONICAL form of the statement, not its
  * result. That form holds calls of functions that the program binds as values
  * (`let f = (y) => y + 1; f(2)`), of parameters (`function g(h) { h(1) }`)
@@ -4179,8 +4233,7 @@ function scanUnknownFunctions(
   expr: MathJsonExpression,
   reported: Set<string>,
   diagnostics: ParsingDiagnostic[],
-  stmt: MathJsonExpression,
-  source: string,
+  rangeOf: (name: string) => [number, number],
   bound?: ReadonlySet<string>,
   literalNames?: ReadonlySet<string>,
   moduleHeads?: () => ReadonlySet<string>,
@@ -4224,7 +4277,7 @@ function scanUnknownFunctions(
       diagnostics.push({
         severity: 'warning',
         message: ['type-not-callable', head],
-        range: statementRange(stmt, source),
+        range: rangeOf(head),
       });
     } else if (PRINT_LIKE.has(head.toLowerCase())) {
       // A print-like name deserves better than a fuzzy suggestion: the one
@@ -4233,7 +4286,7 @@ function scanUnknownFunctions(
       diagnostics.push({
         severity: 'warning',
         message: ['print-not-available', head],
-        range: statementRange(stmt, source),
+        range: rangeOf(head),
       });
     } else {
       const suggestion = ce.suggestOperatorName(head);
@@ -4250,7 +4303,7 @@ function scanUnknownFunctions(
         diagnostics.push({
           severity: 'warning',
           message: ['unknown-function', head, spelled],
-          range: statementRange(stmt, source),
+          range: rangeOf(head),
         });
       }
     }
@@ -4270,8 +4323,7 @@ function scanUnknownFunctions(
       op,
       reported,
       diagnostics,
-      stmt,
-      source,
+      rangeOf,
       bound,
       literalNames,
       moduleHeads,

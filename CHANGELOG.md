@@ -39,6 +39,14 @@
   for a constant such as `cot(1)` in the integrand. As for `sin` and `cos`, the
   argument must be linear in the variable, with real coefficients.
 
+- **The Epsil warning for an unknown function underlines the call, not the whole
+  statement that holds it** (CE-3752). For `first(select(v, p))` on the third
+  line of a program, inside a function that starts on the second line, the
+  warning is at `select(v, p)` on line 3; it was at line 2. The same holds for
+  the warnings `print-not-available`, `type-not-callable` and
+  `parameter-shadows-constant` (at the parameter). When the statement does not
+  write the call, the warning is still at the statement.
+
 - **The warning for an unknown function names the library function for the usual
   names of other languages** (CE-3874). `atan(0)` gives ``Unknown function
   `atan`. Did you mean `arctan`?``; it gave no warning. The same holds for
