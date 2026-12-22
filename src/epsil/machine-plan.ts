@@ -294,11 +294,16 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
       case 'MatrixPower':
       case 'Multiply':
         if (!isLibraryOperator(node)) break;
-        if (node.operator === 'MatrixPower')
-          throw new UnsupportedProgram(
-            statement,
-            'Cannot lower matrix powers.'
-          );
+        if (node.operator === 'MatrixPower') {
+          // Power can canonicalize to MatrixPower. The source Power still
+          // uses broadcasting and loses the exponent's exactness at runtime.
+          if (!raw || operator(raw) !== 'MatrixPower')
+            throw new UnsupportedProgram(
+              statement,
+              'Cannot lower matrix powers.'
+            );
+          break;
+        }
         if (
           node.ops.filter(isCollectionShaped).length > 1 &&
           node.ops.some((x) => isMatrixTyped(x) || x.type.matches('list<list>'))
@@ -1198,6 +1203,7 @@ export function verifyMachinePlan(
   const calls = planServices([tree, ...parents.keys()], {
     evaluation: sites.evaluation,
     checked: sites.checked,
+    integerExponent: kernels.integerExpression,
     references,
     derivatives,
     key,

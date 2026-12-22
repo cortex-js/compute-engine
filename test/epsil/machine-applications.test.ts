@@ -271,3 +271,34 @@ test.each(Object.entries(differences))('%s reports each strict difference twice'
     box.mockRestore();
   }
 });
+
+test('state-space controls use integer powers of the system matrix', () => {
+  const source = readFileSync(
+    join(__dirname, 'applications', 'circuits-and-control.epsil'),
+    'utf8'
+  );
+  const section = (start: string, end: string) =>
+    source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+  const program = [
+    section('function polyMul', '/// Sum of two'),
+    section('type ss =', '/// Controllable'),
+    section('function ctrb', 'const P = toSS'),
+    section('function acker', 'let Kfb'),
+    'let P=ss([[0,1,0],[0,0,1],[0,-5,-6]],[[0],[0],[1]],[[1,0,0]])',
+    '[ctrb(P),acker(P,[-2,-3,-4])]',
+  ].join('\n');
+  const result = compileEpsil(program, { structured: true });
+  if (result.kind !== 'compiled') throw Error(result.message);
+  const entry = result.program.link();
+  const box = jest.spyOn(ComputeEngine.prototype, 'box');
+  try {
+    for (let i = 0; i < 2; i++)
+      expect(entry.run()).toEqual([
+        [[0, 0, 1], [0, 1, -6], [1, -6, 31]],
+        [24, 21, 3],
+      ]);
+    expect(box).not.toHaveBeenCalled();
+  } finally {
+    box.mockRestore();
+  }
+});

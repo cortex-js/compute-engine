@@ -3,10 +3,18 @@ import {
   machineValue,
   operands,
   operator,
+  stringValue,
   symbol,
 } from '../math-json/utils.js';
 import type { EpsilSiteBinding } from './program-sites.js';
 import { initializer, type MachineFacts } from './machine-facts.js';
+
+export function integerLiteral(n: Node) {
+  const spelling = typeof n === 'object' && 'num' in n ? n.num : n;
+  return (
+    Number.isSafeInteger(machineValue(n)) && /^-?\d+$/.test(String(spelling))
+  );
+}
 
 export function finiteLiteral(n: Node) {
   const x = machineValue(n);
@@ -73,6 +81,81 @@ export function kernelFacts(
     return known === 'list' || known === 'collection';
   }
 
+  // An exact simplification can erase a division that the machine still
+  // evaluates. Prove integrality on the emitted source, including callers
+  // of a typed parameter. A recursive obligation cannot prove itself.
+  const integers = new Map<number, boolean>();
+  function integerExpression(n: Node): boolean {
+    if (integerLiteral(n)) return true;
+    if (symbol(n) && immutable(n)) {
+      const index = id(n);
+      if (integers.has(index)) return integers.get(index)!;
+      integers.set(index, false);
+      const result = integerBinding(index);
+      integers.set(index, result);
+      return result;
+    }
+    switch (op(n)) {
+      case 'Length':
+        return true;
+      case 'Add':
+      case 'Subtract':
+      case 'Negate':
+        return operands(n).every(integerExpression);
+      default:
+        return false;
+    }
+  }
+  function integerBinding(index: number): boolean {
+    const declaration = facts.definition(index);
+    if (declaration && operator(declaration) === 'Declare') {
+      const value = initializer(declaration);
+      return value !== undefined && integerExpression(value);
+    }
+    for (const name of facts.matched(index)) {
+      const parent = facts.parents.get(name);
+      if (!parent || operands(parent)[0] !== name) continue;
+      const arg = operands(parent)[1];
+      if (arg === undefined) continue;
+      if (bindings[index].form === 'loop' && op(parent) === 'Element') {
+        // Membership tests in the body also read as Element(index, range).
+        // Only a clause after the body introduces the loop variable.
+        const loop = facts.parents.get(parent);
+        if (
+          !loop ||
+          (op(loop) !== 'Loop' && op(loop) !== 'Comprehension') ||
+          !operands(loop).slice(1).includes(parent)
+        )
+          continue;
+        return op(arg) === 'Range' && operands(arg).every(integerExpression);
+      }
+      if (
+        bindings[index].form !== 'parameter' ||
+        operator(parent) !== 'Typed' ||
+        stringValue(arg) !== 'integer'
+      )
+        continue;
+      const fn = facts.parents.get(parent);
+      const def = fn && facts.parents.get(fn);
+      if (!fn || !def || operator(def) !== 'DefineFunction') return false;
+      const position = operands(fn).indexOf(parent) - 1;
+      const target = operands(def)[0];
+      const uses = facts.completeUses(target);
+      if (position < 0 || !uses?.length || facts.definition(id(target)) !== def)
+        return false;
+      return uses.every((call) => {
+        const args = operands(call);
+        return (
+          operator(call) === symbol(target) &&
+          args.length === operands(fn).length - 1 &&
+          !args.some((x) => operator(x) === 'Spread') &&
+          integerExpression(args[position])
+        );
+      });
+    }
+    return false;
+  }
+
   // A lazy substitution can sample only a passive read. An untyped
   // parameter projection still needs the formula boundary's scalar check.
   function passiveRule(n: Node) {
@@ -99,6 +182,7 @@ export function kernelFacts(
     key,
     immutable,
     scalarInput,
+    integerExpression,
     collection,
     shape,
     passiveRule,

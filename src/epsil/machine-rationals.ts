@@ -10,6 +10,7 @@ import {
   operator,
   symbol,
 } from '../math-json/utils.js';
+import { integerLiteral } from './machine-kernels.js';
 import { initializer, type MachineFacts } from './machine-facts.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
@@ -166,13 +167,6 @@ export function planRationalTests(
     result.set(test, 'finite');
   }
   return result;
-}
-
-function integerLiteral(n: Node) {
-  const spelling = typeof n === 'object' && 'num' in n ? n.num : n;
-  return (
-    Number.isSafeInteger(machineValue(n)) && /^-?\d+$/.test(String(spelling))
-  );
 }
 
 function integerInput(n: Node): boolean {
