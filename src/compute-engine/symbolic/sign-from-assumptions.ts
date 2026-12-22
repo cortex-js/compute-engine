@@ -344,11 +344,22 @@ function isRealLiteral(x: Expression): boolean {
 }
 
 /** True for an expression without a variable, such as `π/2`. A variable with
- * a value is not a constant: `simplify()` does not read its value. */
+ * a value is not a constant: `simplify()` does not read its value. An impure
+ * function such as `Random()` is not a constant: `N()` would draw a sample. */
 function isRealConstant(x: Expression): boolean {
-  if (isSymbol(x)) return x.valueDefinition?.isConstant === true && isReal(x);
+  if (isSymbol(x))
+    return (
+      x.valueDefinition?.isConstant === true &&
+      x.value?.isPure !== false &&
+      isReal(x)
+    );
   if (isNumber(x)) return isReal(x);
-  return isFunction(x) && x.ops.every(isRealConstant) && isReal(x);
+  return (
+    isFunction(x) &&
+    x.isPure === true &&
+    x.ops.every(isRealConstant) &&
+    isReal(x)
+  );
 }
 
 function isReal(x: Expression): boolean {

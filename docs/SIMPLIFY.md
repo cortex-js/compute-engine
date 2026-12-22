@@ -107,6 +107,9 @@ optimistic generic-real convention.
 
 An expression that holds a non-real constant is not a generic real:
 `sqrt((x + i)^2)`, `ln((x + i)^3)` and `abs(x + i)^2` stay as they are.
+A product or a sum of an expression and its conjugate, such as
+`z * Conjugate(z)` with a complex `z`, is not recognized as real, so such an
+expression is simplified less.
 
 ### The sign of the operand of an absolute value
 
