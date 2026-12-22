@@ -239,6 +239,17 @@
   `epsil format` now also formats a protocol member whose first parameter is
   `self` with no type when its parameters are on several lines.
 
+- **`implies`, `nand` and `nor` evaluate the calls in their operands when no
+  operand decides the result** (CE-3826). With
+  `function lit(k: integer) { symbol("x", k) }`, `implies(lit(1), lit(2))` is
+  `Implies(x1, x2)`; it was `Implies(lit(1), lit(2))`. The same holds for `N()`:
+  the operands of the result have their numeric values. `and`, `or`, `xor` and
+  `equivalent` already gave this form. The operands after one that decides the
+  result are still not evaluated. For these three operators, an operand of type
+  `any` whose value is not a boolean now gives the `incompatible-type` error, as
+  for `xor`, and an absent operand of a `nor` that has no value is written
+  `False`.
+
 ### New Features
 
 - **In Epsil, a type declaration can start with `|` on the line after `=`**

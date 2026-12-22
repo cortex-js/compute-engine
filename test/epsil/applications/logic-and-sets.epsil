@@ -147,15 +147,7 @@ function toExpr(f: formula, names: list<string>) {
     neg(a) => not toExpr(a, names)
     conj(a, b) => toExpr(a, names) and toExpr(b, names)
     disj(a, b) => toExpr(a, names) or toExpr(b, names)
-    imp(a, b) => {
-      // workaround (CE-3826): `implies(toExpr(a, names), toExpr(b, names))`
-      // gives `Implies(toExpr(…), toExpr(…))`: the calls in its operands stay
-      // unevaluated when the first one is not True or False. The operands are
-      // evaluated first.
-      let lhs = toExpr(a, names)
-      let rhs = toExpr(b, names)
-      implies(lhs, rhs)
-    }
+    imp(a, b) => implies(toExpr(a, names), toExpr(b, names))
     xr(a, b) => xor(toExpr(a, names), toExpr(b, names))
     konst(v) => v
   }
