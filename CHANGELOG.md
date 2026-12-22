@@ -27,6 +27,16 @@
   `lgamma` and `log1p` are corrected in the same way. The call is still
   symbolic. `ce.suggestOperatorName()` gives the same names.
 
+- **`evaluateAt` accepts a variable that holds an expression** (CE-3788). After
+  `let e = n^2 + 1`, `evaluateAt(e, 3)` is 10, as `evaluateAt(n^2 + 1, 3)` is; it
+  was the error "Expected a function, got `number`". The same holds for two
+  bounds, for a parameter of a function (`function g(v) { evaluateAt(v, 3) }`)
+  and for a variable that holds a list, a number or a constant:
+  `evaluateAt(pi, 3)` is `pi`. When the first argument is a name, the type of
+  the result is read from its definition; it was always `number`. So an element
+  of a list result can be read: after `let e = [n, n^2]`, `evaluateAt(e, 3)[2]`
+  is 9; it was an error.
+
 - **`expand`, `factor` and the polynomial operators read an orthogonal
   polynomial with a literal degree as its polynomial** (CE-3770).
   `expand(hermiteH(2, x) * x)` is `4x^3 - 2x`; it was `x * HermiteH(2, x)`,

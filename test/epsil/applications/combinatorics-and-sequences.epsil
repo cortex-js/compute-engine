@@ -859,18 +859,14 @@ let binet = rSolve([a(n + 2) == a(n + 1) + a(n), a(0) == 0, a(1) == 1], a, n)
 // the equation is named first.
 let binetEq = binet[1]
 let binetRhs = [tail(binetEq)][2]
-// workaround (CE-3788): `evaluateAt(binetRhs, k)` is the error "Expected a
-// function, got number" although an expression of its free variables is
-// documented; `evaluateAt(n^2 + 1, 3)` written out works. A rule replaces
-// `n` instead.
 check(
   "Binet at n = 0..15",
-  [simplify(replaceAll(evaluate(binetRhs), Rule(n, k))) for k in 0..15],
+  [simplify(evaluateAt(binetRhs, k)) for k in 0..15],
   [fibonacci(k) for k in 0..15],
 )
 check(
   "Binet at n = 50, numerically",
-  round(N(replaceAll(evaluate(binetRhs), Rule(n, 50)))),
+  round(N(evaluateAt(binetRhs, 50))),
   fibonacci(50),
 )
 

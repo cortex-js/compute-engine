@@ -886,6 +886,52 @@ function evaluateAtWaitsForPoint(
   return takesXAmongSeveral(fn) && point.type.couldMatch('tuple');
 }
 
+/**
+ * The first operand that `EvaluateAt` reads in place of the symbol `callee`,
+ * when the symbol holds an expression and not a function: `n^2 + 1` for `e`
+ * after `e := n^2 + 1`. `undefined` when the symbol names a function, has no
+ * value, or holds a string, which is never a function body.
+ *
+ * The stored expression is read, not its value, because its free variables
+ * are the parameters. As for an expression that is written in place, a
+ * variable that has a value when the expression is read is not a parameter.
+ * A value that is itself a symbol (`G := H`) is read again, up to a cycle,
+ * which has no expression. When the last symbol has no value and is not a
+ * function (`G := t`), it is its own variable: the function is `t ↦ t`, as
+ * for `NIntegrate(G, 0, 1)`.
+ *
+ * A symbol that holds a number (`c := 5`, `Pi`) is a constant: a function
+ * literal with no parameter whose body is the symbol, so that `Pi` stays
+ * exact.
+ */
+function heldExpression(
+  ce: ComputeEngine,
+  callee: Expression
+): Expression | undefined {
+  const seen = new Set<Expression>();
+  let current = callee.canonical;
+  while (isSymbol(current)) {
+    const isCallee =
+      current.operatorDefinition !== undefined ||
+      current.type.matches('function');
+    if (isCallee) return seen.size === 0 ? undefined : current;
+    const value = current.value;
+    if (value === undefined)
+      return seen.size === 0
+        ? undefined
+        : ce.function('Function', [
+            current,
+            ce.symbol(current.symbol, { canonical: false }),
+          ]);
+    if (seen.has(value)) return undefined;
+    seen.add(value);
+    if (isString(value) || value.type.matches('function')) return undefined;
+    if (isNumber(value)) return ce.function('Function', [current]);
+    current = value;
+  }
+  return current;
+}
+
 /** The simplification of the evaluated operand `x` of `Simplify`, under the
  * assumptions `assumptions` when given. */
 function simplifyUnder(
@@ -12623,11 +12669,23 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         },
       },
       examples: ['EvaluateAt(x => x^2, 1, 3)'],
-      type: ([x], context) =>
-        BoxedType.forResult(
-          functionResult(x.type) ?? 'number',
+      // A name is held unbound: its descriptor has the type `unknown`, and
+      // its type is read from its definition. A name with no definition yet,
+      // or that holds a list, gives a value that is not known to be a number.
+      type: ([x], context) => {
+        const s = x.structureOf?.();
+        const def =
+          s?.kind === 'symbol' && s.lookupByName !== false
+            ? context.engine.lookupDefinition(s.name)
+            : undefined;
+        const type =
+          def?.operator?.signature.type ?? def?.value?.type.type ?? x.type;
+        return BoxedType.forResult(
+          functionResult(type) ??
+            (isSubtype(type, 'number') ? 'number' : 'unknown'),
           context.engine._typeResolver
-        ),
+        );
+      },
       canonical: (ops, { engine: ce }) => {
         if (ops.length === 0) return null;
         const all = canonicalFunctionLiteral(ops[0]);
@@ -12658,37 +12716,45 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       // EvaluateAt(F, a, b) = F(b) - F(a); it is how a definite integral applies
       // its limits. See ../latex-syntax/dictionary/README.md (integral subsystem).
       evaluate: (ops, options) => {
-        const [callee, lower, upper] = ops;
+        const [written, lower, upper] = ops;
         const ce = options.engine;
         // The operator is `lazy`, so its arguments are not validated against
         // the signature: `EvaluateAt(f)` with no point arrives here, and
         // applying `f` to a missing argument threw a TypeError. It stays
         // unevaluated.
-        if (callee === undefined || lower === undefined) return undefined;
+        if (written === undefined || lower === undefined) return undefined;
         // Three or more points (`\left.\left(f\right)\right|_{1, 2, 3}`) are
         // neither a point nor two bounds: the form stays unevaluated, as the
         // compiled form refuses it. Reading the first two as bounds dropped
         // the third point.
         if (ops.length > 3) return undefined;
+        // A variable that holds an expression (`e := n^2 + 1`): the
+        // expression is evaluated at the points as if it were written in
+        // place.
+        const held = isSymbol(written)
+          ? heldExpression(ce, written)
+          : undefined;
+        const callee = held ?? written;
         // An expression whose parameters wait for the value of the point
         // (`evaluateAtWaitsForPoint()`, see `canonical` above): the point is
         // evaluated, and its number of coordinates chooses the parameters.
-        // With `p := Tuple(2, 3)`, `(x·y)|_{p}` is `6`.
+        // With `p := Tuple(2, 3)`, `(x·y)|_{p}` is `6`. The parameters of a
+        // held expression are chosen here too, also for two bounds.
         let pointValue: Expression | undefined;
         let fn = callee;
         if (
-          upper === undefined &&
+          (upper === undefined || held !== undefined) &&
           !isSymbol(callee) &&
           !isFunction(callee, 'Function')
         ) {
           const all = canonicalFunctionLiteral(callee);
           if (isFunction(all, 'Function')) {
-            pointValue = lower.evaluate();
+            if (upper === undefined) pointValue = lower.evaluate();
             fn =
               evaluateAtCallee(
                 ce,
                 callee,
-                1,
+                ops.length - 1,
                 isFunction(pointValue, 'Tuple') ? pointValue.nops : 1,
                 all
               ) ?? all;
@@ -12701,6 +12767,23 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // canonical form gives the definitions.
         const f = isSymbol(fn) ? fn.canonical : fn;
         const arity = calleeArity(f);
+        // The value of `f` at `args`. A held expression keeps the variables
+        // that it was written with: with `g(v, k) := EvaluateAt(v, 3) + k`,
+        // the `k` of `g(k·x, 10)` is not the parameter `k`.
+        const application = (args: ReadonlyArray<Expression>): Expression =>
+          held === undefined
+            ? apply(f, args)
+            : evaluateInOwnBindings(ce, ce._fn('Apply', [f, ...args]));
+        // The form when it has no value. With a held expression, it has the
+        // expression and the values of the points, because the variable can
+        // be a parameter, which has no meaning outside the call.
+        const unevaluated = (
+          points: () => ReadonlyArray<Expression>
+        ): Expression =>
+          ce._fn(
+            'EvaluateAt',
+            held === undefined ? [...ops] : [f, ...points()]
+          );
         // A lazy callee (`Hold`, a lazy operator) receives the points as
         // written, as a direct call does. Any other callee receives their
         // values, as the arguments of `Apply`, evaluated once, here, in the
@@ -12793,13 +12876,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         const valueAtPoint = (
           points: ReadonlyArray<Expression>
         ): Expression | undefined => {
-          if (constantCallee) return requested(apply(f, []));
+          if (constantCallee) return requested(application([]));
           // A callee that does not take as many arguments as there are
           // points stays unevaluated. Fewer points than its required
           // parameters would be a partial application (`u(x, y) := x + 10y`
           // at `2` is `_ ↦ 10_ + 2`).
           if (!admitsPoints(points.length)) return undefined;
-          const result = apply(f, points);
+          const result = application(points);
           if (!result) return undefined;
           // A lazy callee returns the value of its application as it is, as
           // a direct call does: with a lazy `p` whose handler returns its
@@ -12851,7 +12934,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           isFunction(point, 'Tuple') &&
           acceptsCount(arity, point.nops)
         )
-          return valueAtPoint(point.ops) ?? ce._fn('EvaluateAt', [...ops]);
+          return valueAtPoint(point.ops) ?? unevaluated(() => [point]);
         // Defense in depth (see CORRECTNESS_FINDINGS P0-1): never beta-reduce
         // a function whose body still contains an inert `Integrate` (an
         // unresolved antiderivative). Substituting a bound for the parameter
@@ -12870,14 +12953,14 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // integration variable is not captured. An integral with no closed
         // form gives back an `Integrate`, and the form stays symbolic.
         if (upper !== undefined && f.has('Integrate'))
-          return ce._fn('EvaluateAt', [...ops]);
+          return unevaluated(() => [valueOf(lower), valueOf(upper)]);
         // A callee that takes no argument is a constant: its difference is
         // `0` (see `constantCallee`).
         if (upper !== undefined && constantCallee) {
           // Applied once per bound, the lower one first: a body with an
           // effect (a counter, a random draw) runs two times.
-          const atLower = apply(f, []);
-          const atUpper = apply(f, []);
+          const atLower = application([]);
+          const atUpper = application([]);
           return ce.function('Subtract', [atUpper, atLower]).evaluate(options);
         }
         // The bounds of a difference are for a function of one variable: a
@@ -12885,13 +12968,13 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // requires more, stays unevaluated (its variable is not known). A rest parameter takes no argument or
         // more: `(x, ...rest) ↦ …` takes one.
         if (upper !== undefined && !admitsPoints(1))
-          return ce._fn('EvaluateAt', [...ops]);
+          return unevaluated(() => [valueOf(lower), valueOf(upper)]);
 
         if (upper === undefined) {
           //
           // f|_a
           //
-          return valueAtPoint([point!]) ?? ce._fn('EvaluateAt', [...ops]);
+          return valueAtPoint([point!]) ?? unevaluated(() => [point!]);
         }
 
         //
@@ -12900,9 +12983,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // Let's try to evaluate the function. The bounds are evaluated once,
         // the lower one first, as the point of `f|_a` is (`valueOf`).
         const lowerValue = valueOf(lower);
-        const fLower = apply(f, [lowerValue]);
+        const fLower = application([lowerValue]);
         const upperValue = valueOf(upper);
-        const fUpper = apply(f, [upperValue]);
+        const fUpper = application([upperValue]);
         // Reduce to `f(b) - f(a)` whenever both applications succeed and
         // neither stalled on an unresolved antiderivative. The result may be
         // symbolic — e.g. `7/2·k` when integrating `k·x`, or the outer
@@ -12937,7 +13020,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return ce.function('Subtract', [fUpper, fLower]).evaluate(options);
         }
         // Fallback: return unevaluated symbolic form
-        return ce._fn('EvaluateAt', [...ops]);
+        return unevaluated(() => [lowerValue, upperValue]);
       },
     },
 
