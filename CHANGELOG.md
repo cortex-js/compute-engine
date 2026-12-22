@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.232.1 _2026-12-21_
+
 ### Resolved Issues
 
 - **In a Document, `callSiteTypes` holds only the calls of the rows without an
