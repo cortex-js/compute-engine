@@ -1826,11 +1826,11 @@ is real or complex is on the integer lane, and keeps the shape of its argument
 stated type (`xs: list`, `untypedElements()`), whose list of numbers is a list
 of integers, while `list<number>` keeps its lane and declines; an inferred union
 of a parameter, as `collection<any> | value`, is a parameter of no stated type,
-as on JavaScript. An inferred scalar result of a real or complex lane is an
-integer, which a recursive call takes and which the body must give, and the
-first recursive call of a function of no result type assumes an integer
-(`fn.guess`). A declared `real`, `number`, `rational` or `complex` keeps its
-lane, and declines.
+as on JavaScript. An inferred result of a real or complex lane, a scalar or a
+list, is an integer or a list of integers, which a recursive call takes and
+which the body must give, and the first recursive call of a function of no
+result type assumes an integer (`fn.guess`). A declared `real`, `number`,
+`rational` or `complex` keeps its lane, and declines.
 
 The absent value of a number, where the interpreter gives `NaN` or `Missing` (an
 `If` with no else and a `Which` with no `True` clause of an integer arm,
@@ -3655,18 +3655,15 @@ interpreter's value for every length, also 0:
   does the same, and `Set()` is the empty integer list. Only `Element` and
   `NotElement` of a needle on the integer lane (a search for an equal element,
   `lists.integerElement()`), `Length`, `ListFrom` and `Union` read it.
-  `ListFrom` is the only read of the order, and compiles only where the
-  interpreter lists the set in ascending order (`listedAscending()`): a `Set`,
-  or a `Union` of `Set`s of at most 100 operands in all. The interpreter holds a
-  larger `Union` as written and lists its elements in the order of its operands
-  (CE-3975), and a local that a loop writes can be one. A declaration of no
-  stated type whose value is a `Set` or a `Union` makes such a local when
-  `integerSetUses()` finds every later read of the name in one of those places
-  and every write an `Assign` of another set; a written local is a list local
-  written whole (`wholeLocal()`), which a loop carries, and `assign()` writes it
-  with `integerSet()` of the new value. `nameValue()` declines every other read
-  of the local. A real needle declines: the interpreter can hold it exactly
-  where the double equals an integer.
+  `ListFrom` is the only read of the order: the interpreter evaluates each of
+  these sets to a `Set`, which lists its elements in ascending order. A
+  declaration of no stated type whose value is a `Set` or a `Union` makes such a
+  local when `integerSetUses()` finds every later read of the name in one of
+  those places and every write an `Assign` of another set; a written local is a
+  list local written whole (`wholeLocal()`), which a loop carries, and
+  `assign()` writes it with `integerSet()` of the new value. `nameValue()`
+  declines every other read of the local. A real needle declines: the
+  interpreter can hold it exactly where the double equals an integer.
 - `Variance(L1, …)`, `PopulationVariance`, `StandardDeviation` and
   `PopulationStandardDeviation` read the elements and the scalars of `Mean` in
   two passes: the mean, as `Mean`, then, of the deviations `d` from it, the

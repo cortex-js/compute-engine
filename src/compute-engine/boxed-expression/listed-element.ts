@@ -40,6 +40,7 @@ import {
   objectDepsValid,
   type ObjectDeps,
 } from './object-deps.js';
+import { isSubtype } from '../../common/type/subtype.js';
 import {
   BARE_SET_STRUCTURAL_TYPE,
   DICTIONARY_SHAPE_TYPE,
@@ -818,7 +819,10 @@ export function hasListingEffect(x: Expression): boolean {
 function enlist(xs: ReadonlyArray<Expression>): Expression[] {
   const result: Expression[] = [];
   for (const x of xs) {
-    if (isFunction(x, 'Sequence')) result.push(...enlist([...x.ops]));
+    // One push per operand: a spread of a long sequence would pass more
+    // arguments than a call accepts.
+    if (isFunction(x, 'Sequence'))
+      for (const y of enlist(x.ops)) result.push(y);
     else result.push(x);
   }
   return result;
@@ -866,7 +870,9 @@ export function evaluatedListLiteral(
     }
   };
   const compute = (): Expression => {
-    if (materialization) return ce._fn('List', enlist(ops).map(value));
+    // An element can evaluate to a `Sequence` (`Tail(u)`), which is spliced
+    // too.
+    if (materialization) return ce._fn('List', enlist(enlist(ops).map(value)));
     const elements = ops.map(value);
     // A literal is a value: each finite lazy element is listed.
     return ce.function(
@@ -1096,7 +1102,7 @@ export async function evaluatedListLiteralAsync(
     return result;
   };
   if (options.materialization)
-    return ce._fn('List', await evaluated(enlist(ops)));
+    return ce._fn('List', enlist(await evaluated(enlist(ops))));
   // As on the sync route, each finite lazy element is listed.
   const elements = await evaluated(ops);
   // The listing runs after the `await` above, and it evaluates with the
@@ -1133,6 +1139,59 @@ export function mayBeSetComprehension(ops: ReadonlyArray<Expression>): boolean {
     ops.length === 2 &&
     (isFunction(ops[1], 'Element') || isFunction(ops[1], 'Condition'))
   );
+}
+
+/**
+ * Whether `x` is a list, set or tuple literal with an element that can
+ * evaluate to a `Sequence`: `[Tail(u)]`, or `[g(u)]` with a function `g`
+ * that returns `Tail(e)`.
+ *
+ * The evaluation of the literal splices a `Sequence` element, so the literal
+ * has one element for each operand of the sequence. The collection handlers
+ * read the operands as written, and a lazy operator over the literal read
+ * the call as one element: `Map(w ↦ 2w, [g(u)])` gave the product of the
+ * operands of `u`. So the literal is evaluated once before it is walked, as
+ * an eager source is.
+ *
+ * A call can give a `Sequence` when its type admits any collection (`Tail`
+ * is typed `collection`). A call with a more precise type (a number, a list)
+ * is one element, and the literal is then read as written. So is a literal
+ * whose only such calls have a type that says nothing (`any`, `unknown`):
+ * its evaluation would run every element for a read of the first one
+ * (`First(Map(f, [g(1), g(2)]))`). A symbol gives a `Sequence` when it holds
+ * one (`s := Tail(u)`). The operands of a set comprehension are not elements.
+ *
+ * A `ListJoin` is the canonical form of a list literal with a spread, and
+ * `[...Tail(u)]` spreads the operands of the sequence.
+ */
+export function isLiteralWithSequenceElement(x: Expression): boolean {
+  if (
+    !isFunction(x) ||
+    !['List', 'Set', 'Tuple', 'ListJoin'].includes(x.operator)
+  )
+    return false;
+  if (x._numericStore !== undefined) return false;
+  if (x.operator === 'Set' && mayBeSetComprehension(x.ops)) {
+    // `Set(body, Element(k, S))` with no `k` in the body is a literal of two
+    // elements, as in `parseSetComprehension()`.
+    const [body, spec] = x.ops;
+    const isLiteral =
+      isFunction(spec, 'Element') &&
+      !(isSymbol(spec.op1) && body.has(spec.op1.symbol));
+    if (!isLiteral) return false;
+  }
+  return x.ops.some((op) => {
+    if (isSymbol(op)) {
+      const value = op.value;
+      return value !== undefined && isFunction(value, 'Sequence');
+    }
+    return (
+      isFunction(op) &&
+      !op.isCollection &&
+      !isSubtype('any', op.type.type) &&
+      isSubtype('collection', op.type.type)
+    );
+  });
 }
 
 /**

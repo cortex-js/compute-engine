@@ -7303,69 +7303,72 @@ export function collectionSubset(
   return true;
 }
 
-/** The literals that hold a `Tail` element, by `hasTailElement()`. */
-const TAIL_ELEMENT_MEMO = new WeakMap<Expression, boolean>();
+/** Whether a literal has a `Tail` element, by literal: a read at one index
+ * would otherwise scan the operands. */
+const HAS_TAIL_ELEMENT = new WeakMap<Expression, boolean>();
 
-/** True when `x` is a `Tail(u)` call that stays a call in the canonical
- * form: its operand is not a call, so its operands are known only at
- * evaluation. */
-function isTailElement(x: Expression): boolean {
+/**
+ * The literal that a direct read of `expr` reads (`.count`, `.at()`,
+ * `.each()` of a literal that is not evaluated), when `expr` has a `Tail`
+ * element (`[Tail(u)]`): the literal with the operands of `u` in its place. The canonical `Tail` has a symbol or a value as its operand,
+ * so its evaluation runs no function. Any other call that can give a
+ * `Sequence` is read as written here: a direct read must not run it. The
+ * evaluation of a lazy operator does not depend on this function
+ * (`isLiteralWithSequenceElement()`).
+ */
+function literalWithTailOperands(expr: Expression): Expression {
+  if (!isFunction(expr)) return expr;
+  return expr.engine.function(
+    expr.operator,
+    expr.ops.map((x) => (isTailCall(x) ? x.evaluate() : x))
+  );
+}
+
+function isTailCall(x: Expression): boolean {
   return isFunction(x, 'Tail') && x.nops === 1 && isLibraryOperator(x, 'Tail');
 }
 
-/** True when an operand of the literal `expr` is a `Tail` call
- * (`isTailElement()`). The answer is kept, because a read at one index
- * would otherwise scan the operands. */
-export function hasTailElement(expr: Expression): boolean {
-  if (!isFunction(expr) || expr._numericStore !== undefined) return false;
-  let result = TAIL_ELEMENT_MEMO.get(expr);
-  if (result === undefined) {
-    result = expr.ops.some(isTailElement);
-    TAIL_ELEMENT_MEMO.set(expr, result);
-  }
-  return result;
-}
-
-/**
- * The elements of a literal with a `Tail` element (`[Tail(u)]`,
- * `hasTailElement()`), read now.
- *
- * `Tail(u)` gives the operands of the value of `u` as a `Sequence`, and the
- * evaluation of the literal splices them, so the literal has one element for
- * each of them. A `Tail` that gives `Nothing` (`u` has no operands) is one
- * `Nothing` element, as in the evaluated literal. The handlers of a lazy
- * operator read their source without an evaluation (`Map(f, [Tail(u)])`),
- * and with the operands of the literal they read one element, the `Tail`
- * call, in place of the operands of `u`.
- *
- * The walk stops when it has `limit` elements, so that a read at one index
- * evaluates only the `Tail` elements before it.
- */
-export function splicedTailElements(
-  expr: Expression,
-  limit = Infinity
-): Expression[] {
-  const result: Expression[] = [];
-  if (!isFunction(expr)) return result;
-  for (const op of expr.ops) {
-    if (result.length >= limit) break;
-    if (!isTailElement(op)) {
-      result.push(op);
-      continue;
+/** `handlers`, the handlers of a literal, with each read of the elements
+ * made on `literalWithTailOperands()`. `holdsElements` is false for an
+ * application whose operands are not its elements (a set comprehension). */
+export function readingTailOperands(
+  handlers: CollectionHandlers,
+  holdsElements: (expr: Expression) => boolean = () => true
+): CollectionHandlers {
+  const { count, isEmpty, contains, iterator, at, indexWhere, elttype } =
+    handlers;
+  const hasTail = (x: Expression): boolean => {
+    if (!isFunction(x) || x._numericStore !== undefined) return false;
+    let result = HAS_TAIL_ELEMENT.get(x);
+    if (result === undefined) {
+      result = x.ops.some(isTailCall) && holdsElements(x);
+      HAS_TAIL_ELEMENT.set(x, result);
     }
-    const value = op.evaluate();
-    if (!isFunction(value, 'Sequence')) {
-      result.push(value);
-      continue;
-    }
-    // One push per operand: a spread of a large expression would pass more
-    // arguments than a call accepts.
-    for (const x of value.ops) {
-      if (result.length >= limit) break;
-      result.push(x);
-    }
-  }
-  return result;
+    return result;
+  };
+  const read = (x: Expression) => (hasTail(x) ? literalWithTailOperands(x) : x);
+  return {
+    ...handlers,
+    // The types of the operands of `u` are not known before the evaluation.
+    elttype: elttype && ((x) => (hasTail(x) ? 'unknown' : elttype(x))),
+    count: (x) => count(read(x)),
+    isEmpty: isEmpty && ((x) => isEmpty(read(x))),
+    contains: contains && ((x, target) => contains(read(x), target)),
+    iterator: iterator && ((x) => iterator(read(x))),
+    // An element before the first `Tail` does not need the operands of `u`.
+    at:
+      at &&
+      ((x, index) =>
+        !hasTail(x) ||
+        (typeof index === 'number' &&
+          index > 0 &&
+          isFunction(x) &&
+          index <= x.nops &&
+          !x.ops.slice(0, index).some(isTailCall))
+          ? at(x, index)
+          : at(read(x), index)),
+    indexWhere: indexWhere && ((x, test) => indexWhere(read(x), test)),
+  };
 }
 
 function basicCollectionIndexWhere(
@@ -7373,12 +7376,6 @@ function basicCollectionIndexWhere(
   predicate: (element: Expression) => boolean
 ): number | undefined {
   if (!isFunction(expr)) return undefined;
-  if (hasTailElement(expr)) {
-    const elements = splicedTailElements(expr);
-    for (let i = 0; i !== elements.length; i += 1)
-      if (predicate(elements[i]!)) return i + 1;
-    return undefined;
-  }
   const store = expr._numericStore;
   if (store !== undefined) {
     for (let i = 0; i !== store.length; i += 1)
@@ -7476,20 +7473,18 @@ export function basicIndexedCollectionHandlers(): CollectionHandlers {
   // `Set` and `Tuple` definitions that share this factory never take these
   // branches. `nops` itself is store-aware on `BoxedFunction`.
   //
-  // A literal with a `Tail` element (`[Tail(u)]`) has the elements that the
-  // spliced operands of `u` give (`splicedTailElements()`): every handler
-  // reads them. The `Set` handlers read such a literal through its
-  // evaluation instead, which also removes the repeated elements.
+  // The handlers read the operands as written. A literal with an element that
+  // can evaluate to a `Sequence` (`[Tail(u)]`) has the elements of the
+  // sequence only in its value: a lazy operator evaluates such a source once
+  // before it reads it (`isLiteralWithSequenceElement()`).
   return {
     isLazy: (_expr) => false,
 
     count: (expr) => {
-      if (hasTailElement(expr)) return splicedTailElements(expr).length;
       return isFunction(expr) ? expr.nops : 0;
     },
 
     isEmpty: (expr) => {
-      if (hasTailElement(expr)) return splicedTailElements(expr).length === 0;
       return !isFunction(expr) || expr.nops === 0;
     },
 
@@ -7497,8 +7492,6 @@ export function basicIndexedCollectionHandlers(): CollectionHandlers {
 
     contains: (expr, target) => {
       if (!isFunction(expr)) return false;
-      if (hasTailElement(expr))
-        return splicedTailElements(expr).some((x) => isSameValue(x, target));
       const store = expr._numericStore;
       if (store !== undefined) {
         const x = machineNumberOf(target);
@@ -7516,8 +7509,6 @@ export function basicIndexedCollectionHandlers(): CollectionHandlers {
     iterator: (expr) => {
       if (!isFunction(expr))
         return { next: () => ({ value: undefined, done: true as const }) };
-      if (hasTailElement(expr))
-        return splicedTailElements(expr)[Symbol.iterator]();
       let index = 1;
       const last = expr.nops;
       const store = expr._numericStore;
@@ -7555,16 +7546,6 @@ export function basicIndexedCollectionHandlers(): CollectionHandlers {
         !isFunction(expr)
       )
         return undefined;
-      if (hasTailElement(expr)) {
-        // A negative index counts from the end, which only the whole walk
-        // gives.
-        const elements = splicedTailElements(
-          expr,
-          index > 0 ? index : Infinity
-        );
-        if (index < 0) index = elements.length + index + 1;
-        return index < 1 ? undefined : elements[index - 1];
-      }
       if (index < 0) index = expr.nops + index + 1;
       if (index < 1 || index > expr.nops) return undefined;
       const store = expr._numericStore;
@@ -7583,8 +7564,6 @@ export function basicIndexedCollectionHandlers(): CollectionHandlers {
 
     elttype: (expr) => {
       if (!isFunction(expr) || expr.nops === 0) return 'unknown';
-      // The element type of `Tail` is not known before the evaluation.
-      if (hasTailElement(expr)) return 'unknown';
       if (expr.operator === 'Tuple')
         return collectionElementType(expr.type.type) ?? 'unknown';
       const store = expr._numericStore;

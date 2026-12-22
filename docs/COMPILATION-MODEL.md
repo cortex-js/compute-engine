@@ -241,7 +241,6 @@ interpreter's value. A line is removed when the case declines or is fixed.
 
 - `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
 - `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
-- `javascript`, `bigint` mode (crafted): `listFrom(set(k, k + 2, k + 1))` at `k = 2^60` gives `[k, k + 1, k + 2]`, and so does `ListFrom` of a `Union` of such `Set`s. The interpreter gives `[k + 2, k, k + 1]`: its `Set` does not put integers that are one machine number in ascending order (CE-3977).
 - `javascript` (crafted): `do { let t = dropWhile(1..oo, n => n % 7 < 9); if k > 0 { first(t) } else { 5 } }` at `k = 0` does not end (a time limit stops it): the search of a `Drop` or a `DropWhile` of an endless list runs at the declaration. The interpreter gives 5.
 - `javascript`: `listFrom(takeWhile(1..oo, n => n^2 < 50))` gives `[1, 2, 3, 4, 5, 6, 7]`, and so does every operator that reads the whole of a `TakeWhile` of an endless list (`Sum`, `Length`, `Last`) give its value; the interpreter leaves the form unevaluated (CE-3792).
 - `javascript`, `bigint` mode (crafted): an integer past the engine's BigInt
@@ -2357,12 +2356,9 @@ f(n: integer) = do {
 }
 ```
 
-`ListFrom(S)` compiles for a `Set`, and for a `Union` of `Set`s of at most
-100 operands in all: the interpreter evaluates those to a `Set`, which
-lists its elements in ascending order. It holds a larger `Union` as
-written and lists its elements in the order of its operands (CE-3975), and
-a local that a loop writes can be one, so `ListFrom` of a local and of any
-other `Union` declines.
+`ListFrom(S)` gives the elements in ascending order: the interpreter
+evaluates each of these sets to a `Set`, which lists its elements in that
+order.
 
 Every other read of such a local declines (`sum(s)`, `for x in s`, the
 set as the value of the program), and so does a set with an element that
@@ -4686,7 +4682,9 @@ integers; a parameter of no
 declared type also takes the shape of its argument, as in the other modes
 (`h(x) = 2x` maps over `h([1, 2])`). So `isLeap(y) = y % 4 == 0 and (y % 100
 != 0 or y % 400 == 0)`, `f(n) = n * (n + 1) / 2` and the recursive
-`fact(n) = 1 if n <= 1 else n * fact(n - 1)` compile, and the free name `n`
+`fact(n) = 1 if n <= 1 else n * fact(n - 1)` compile, as does a recursive
+function whose list result has no declared type, such as a quicksort of
+`xs: list<integer>` (a list of integers), and the free name `n`
 of `n * (n + 1) / 2` is an integer input (`BigInt(_.n)`), which
 `freeSymbolTypes` reports as `integer`, `provenance: 'inferred'`. A use that
 is not an integer still declines (`h(x) = sqrt(x)`, `x + 1.5`), and a body

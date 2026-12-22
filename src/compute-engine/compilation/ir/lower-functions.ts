@@ -3214,9 +3214,23 @@ export function functionLowering(
       stated?.shape[0] === 'run-time'
         ? resultLengths.get(key)?.get(lane)
         : undefined;
+    // The bigint mode computes integers: an inferred result that is a list
+    // of numbers is a list of integers, which a recursive call takes, and
+    // which the body must give (below), as for a scalar (`fn.result`).
+    const ofIntegers =
+      cx.bigint &&
+      sig.inferredResult &&
+      (stated?.lane === 'real' || stated?.lane === 'complex');
     const list =
-      stated !== undefined && settledLength !== undefined
-        ? { ...stated, shape: [settledLength, ...stated.shape.slice(1)] }
+      stated !== undefined && (settledLength !== undefined || ofIntegers)
+        ? {
+            ...stated,
+            lane: ofIntegers ? ('integer' as const) : stated.lane,
+            shape:
+              settledLength === undefined
+                ? stated.shape
+                : [settledLength, ...stated.shape.slice(1)],
+          }
         : stated;
     // The variables of the engine that the body reads or writes (CE-1776).
     const state = cx.stateOf(key);

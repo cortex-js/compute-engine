@@ -11,6 +11,7 @@ import {
 } from '../symbolic/logic-utils.js';
 import { isSymbol, isFunction, sym } from '../boxed-expression/type-guards.js';
 import { rewriteWithBinders } from '../boxed-expression/binders.js';
+import { isLiteralWithSequenceElement } from '../boxed-expression/listed-element.js';
 import {
   isPairList,
   readDomainsByElements,
@@ -206,7 +207,14 @@ export function extractFiniteDomainWithReason(
 
   // Handle explicit sets: ["Set", 1, 2, 3]
   if (domain.operator === 'Set' || domain.operator === 'List') {
-    const values = isFunction(domain) ? domain.ops : undefined;
+    // A literal with an element that can evaluate to a `Sequence`
+    // (`[Tail(u)]`) has its elements only in its value. An impure literal is
+    // read as written, for the reason given below for an impure call.
+    const literal =
+      evaluateCalls && domain.isPure && isLiteralWithSequenceElement(domain)
+        ? domain.evaluate()
+        : domain;
+    const values = isFunction(literal) ? literal.ops : undefined;
     if (values && values.length <= 1000) {
       // EL-1: Special case for 2-element Lists with integer values
       // Treat [a, b] as Range(a, b) in Element context for Sum/Product
@@ -214,7 +222,11 @@ export function extractFiniteDomainWithReason(
       // A bound that is not an integer literal is evaluated, as in the
       // `Range` branch, so `[1, n]` with `n := 3` is the range 1..3, as
       // `[1, 3]` is.
-      if (domain.operator === 'List' && values.length === 2) {
+      if (
+        literal === domain &&
+        domain.operator === 'List' &&
+        values.length === 2
+      ) {
         const smallInteger = (x: Expression): number | null =>
           asSmallInteger(x) ?? asSmallInteger(x.evaluate());
         const start = smallInteger(values[0]);

@@ -614,8 +614,9 @@ export function sortSetElements(
   return [...xs].sort(setElementOrder);
 }
 
-/** `order()`, with its ties broken by `setElementTieOrder()`. */
-function setElementOrder(a: Expression, b: Expression): number {
+/** The order of `sortSetElements()`: `order()`, with its ties broken by
+ * `setElementTieOrder()`. */
+export function setElementOrder(a: Expression, b: Expression): number {
   return order(a, b) || setElementTieOrder(a, b);
 }
 
@@ -623,8 +624,9 @@ function setElementOrder(a: Expression, b: Expression): number {
  * The order of two elements that `order()` ties. A function application
  * comes after any other element. Two applications compare by operator name,
  * then operand by operand (with `setElementOrder()`), then by operand count,
- * so `[1, 2]` comes before `[3, 4]`. Anything else compares by `digest`, a
- * key of the MathJSON tree. Each step is a total order, so their sequence is
+ * so `[1, 2]` comes before `[3, 4]`. Two numbers compare by their exact
+ * value: `order()` ties two integers above 2^53 that are one machine number.
+ * Anything else compares by `digest`, a key of the MathJSON tree. Each step is a total order, so their sequence is
  * a total order too: the result does not depend on the written order.
  */
 function setElementTieOrder(a: Expression, b: Expression): number {
@@ -639,6 +641,10 @@ function setElementTieOrder(a: Expression, b: Expression): number {
       if (r !== 0) return r;
     }
     if (a.nops !== b.nops) return a.nops - b.nops;
+  }
+  if (isNumber(a) && isNumber(b)) {
+    if (a.isLess(b) === true) return -1;
+    if (a.isGreater(b) === true) return 1;
   }
   const da = a.digest;
   const db = b.digest;

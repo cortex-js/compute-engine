@@ -6,9 +6,60 @@
   `symbol` or `list<symbol>`** (CE-3985). With `function one(x: symbol) { x }`,
   `one(r)` after `r^2` gives `r`; before, the static check reported "expected
   `symbol`, got `number`". The same holds for `dims([r, theta])` with
-  `function dims(xs: list<symbol>)`, and for a variable: `let c: list<symbol> =
-  [r, theta]` was an error when the program ran. A symbol with a value or a
-  declared type, and a constant such as `pi`, are still refused.
+  `function dims(xs: list<symbol>)`, and for a variable:
+  `let c: list<symbol> = [r, theta]` was an error when the program ran. A symbol
+  with a value or a declared type, and a constant such as `pi`, are still
+  refused.
+
+### New Features
+
+- **JavaScript compiles `listFrom` of a set of integers held in a local**, in
+  the default mode and in the `bigint` mode, and of a `union` of `set(…)`
+  operands of any size.
+
+- **In the `bigint` mode, a recursive function whose list result has no declared
+  type gives a list of integers**, as one with a scalar result gives an integer.
+  A quicksort of `xs: list<integer>` compiles with no declared result; it
+  declined with "a real value".
+
+### Behavior Changes
+
+- **A union of sets whose elements are stored is a `Set` at any size.** Above
+  100 elements in all it stayed a `Union`. A union of more than 100 elements
+  with a range or a list still does, and its value is now flat, with its `Set`
+  operands joined and its empty operands left out:
+  `union(union(1..150, set(200)), set(3))` is `Union(1..150, Set(3, 200))`.
+
+### Bug Fixes
+
+- **A union of more than 100 elements lists its elements in the canonical
+  order**, as a smaller one does (CE-3975).
+  `listFrom(union(setFrom(51..101), setFrom(1..50)))` gives `[1, 2, …, 101]`; it
+  gave `[51, …, 101, 1, …, 50]`. A `for` loop over such a union, and an
+  `intersection` that walks a list of more than 100 elements, have the same
+  order.
+
+- **A set lists integers above 2^53 in ascending order** when two of them are
+  one machine number (CE-3977). `listFrom(set(2^60, 2^60 + 2, 2^60 + 1))` listed
+  `2^60 + 2` first.
+
+- **A set that a loop builds one element at a time no longer takes a time that
+  explodes above 100 elements.** `s = union(s, set(m))` under `for m in 1..250`
+  did not end in 20 seconds; it now takes less than one.
+
+- **`map`, `filter` and `sum` over a list literal read each value of a call that
+  gives several** (CE-4019). With `u = x^2 + sin(y) + 3` and
+  `function ops(e) { tail(e) }`, `map(w => w * 2, [ops(u)])` now gives
+  `[2x^2, 2sin(y), 6]`, as `[tail(u)]` written in the call does; it gave
+  `[6sin(y)x^2]`. The same holds for the other operations that read a list
+  without evaluating it, for a set, and for `Sum` and `ForAll` with an index
+  over the list.
+
+- **A list literal that spreads `tail(u)` has one element for each operand**
+  (CE-4021). `[...tail(u)]` had the length 1; it is now `[x^2, sin(y), 3]`.
+
+- **`rest` of a `rest`, and other views of a view, of a list with an error
+  element give a list**, not a set, so repeated elements and the order are kept.
 
 ## 0.232.1 _2026-12-21_
 
@@ -32,8 +83,7 @@
   literals, `std::` names, LaTeX and the computations of the library keep the
   library definition: after `function Add(a, b) { a * b }`, `Add(2, 3)` is 6,
   `2 + 3` is 5, `mean([1, 2, 3])` is 2 and `D(x^2 + x, x)` is `2x + 1`. Before,
-  `+` called the function of the program, and these gave 6, an error and
-  `3x^2`.
+  `+` called the function of the program, and these gave 6, an error and `3x^2`.
 
   A program that defined `Add` or `Multiply` to give `+` or `*` a meaning for
   its own types must call functions instead (`add(u, v)`). A definition made
@@ -67,8 +117,8 @@
 - **In a Document, `callSiteTypes` reports a call that a stated parameter type
   refuses** (CE-4026). With `q` stated `number` in `s(q) = 2q`, the formula or
   the value row `s((1, 2))` now gives `tuple<real, real>`, as `s(C)` with
-  `C = (1, 2)` does; it gave `undefined`. The call is still an error. A row
-  with any other error still gives no type.
+  `C = (1, 2)` does; it gave `undefined`. The call is still an error. A row with
+  any other error still gives no type.
 
 - **A matrix row keeps its empty last entry** (CE-3964).
   `\begin{bmatrix}1&\\3&4\end{bmatrix}` has the rows `[1, Nothing]` and
@@ -81,52 +131,50 @@
 
 ### New Features
 
-- **JavaScript compiles more readers of a range with no end.**
-  `any`, `all` and `indexWhere` with a predicate compile, as a loop that
-  stops at the element that decides:
-  `indexWhere(filter(1..oo, isPrime), p => p > 20)` gives 9.
+- **JavaScript compiles more readers of a range with no end.** `any`, `all` and
+  `indexWhere` with a predicate compile, as a loop that stops at the element
+  that decides: `indexWhere(filter(1..oo, isPrime), p => p > 20)` gives 9.
 
-- **JavaScript compiles `IsHappy`, `IsPerfect`, `IsAbundant`,
-  `IsPerfectPower`, `IsSquareFree`, `IsOctahedral` and `IsCenteredSquare`**, in
-  the default mode and in the `bigint` mode, where they are exact at any size.
-  In the default mode an operand beyond the safe integer range throws a
-  `RangeError`, as for `IsSquare`.
+- **JavaScript compiles `IsHappy`, `IsPerfect`, `IsAbundant`, `IsPerfectPower`,
+  `IsSquareFree`, `IsOctahedral` and `IsCenteredSquare`**, in the default mode
+  and in the `bigint` mode, where they are exact at any size. In the default
+  mode an operand beyond the safe integer range throws a `RangeError`, as for
+  `IsSquare`.
 
 - **A pipe of a value whose type is a union of lists compiles** when its stage
   is used in the same way for each: after `let m = n` with an `n` of no stated
   type, `integerDigits(m) |> _^2 |> sum` compiles. With this and `isHappy`,
   `rosetta/happy-numbers` of the Epsil corpus compiles in the `bigint` mode.
 
-- **JavaScript compiles a set of integers held in a local**, in the default
-  mode and in the `bigint` mode. `set(…)` of integers (also `set()`), `union`
-  of such sets, `in` and `not in` for an integer, and `length` compile, and a
-  loop can rewrite the local: `seen = union(seen, set(m))` under
-  `while m not in seen`. `exercism/sieve` of the Epsil corpus now compiles in
-  both modes. `listFrom(set(3, 1, 2))` gives `[1, 2, 3]`; `listFrom` of a local
-  set declines (CE-3975), and so do a set with an element that is not an
-  integer, a tested value whose type is not `integer` (state the type of a
-  parameter: `n: integer`), and the other set operations.
+- **JavaScript compiles a set of integers held in a local**, in the default mode
+  and in the `bigint` mode. `set(…)` of integers (also `set()`), `union` of such
+  sets, `in` and `not in` for an integer, and `length` compile, and a loop can
+  rewrite the local: `seen = union(seen, set(m))` under `while m not in seen`.
+  `exercism/sieve` of the Epsil corpus now compiles in both modes.
+  `listFrom(set(3, 1, 2))` gives `[1, 2, 3]`; `listFrom` of a local set declines
+  (CE-3975), and so do a set with an element that is not an integer, a tested
+  value whose type is not `integer` (state the type of a parameter:
+  `n: integer`), and the other set operations.
 
 ### Behavior Changes
 
 - **A pipe of a value whose type is a union has the type of the `Map`, the
   `Filter` or the call that every member of the union selects.** With `W`
-  declared `list<integer> | list<list<any>>`, `W |> _^2` has a list type; it
-  had the type `unknown`. Its value is the same.
+  declared `list<integer> | list<list<any>>`, `W |> _^2` has a list type; it had
+  the type `unknown`. Its value is the same.
 
 - **`IsPerfectPower` of a large integer ends.** `IsPerfectPower(2^1024)` is
-  `True`; the search of the root did not end, and a time limit did not stop
-  it.
+  `True`; the search of the root did not end, and a time limit did not stop it.
 
 - **Above machine precision, a machine float is always compared by its binary
-  value** (CE-3904). In 0.231.1 this held only beside an exact number: beside
-  a float, a machine float was read as its printed digits. The machine float
+  value** (CE-3904). In 0.231.1 this held only beside an exact number: beside a
+  float, a machine float was read as its printed digits. The machine float
   `0.1`, such as an endpoint of `N(enclosure(…))`, was equal to the literal
   `0.1` and is now greater, as it is greater than `1/10`; this also holds in a
   tuple, a list or an enclosure. With `h` the upper endpoint of
   `N(enclosure(14/15))`, `14/15 in enclosure(h, 1)` is `false`. A decimal
-  literal and a JavaScript number given to the engine are still read as
-  written: `0.1` is equal to `1/10`.
+  literal and a JavaScript number given to the engine are still read as written:
+  `0.1` is equal to `1/10`.
 
 ### Bug Fixes
 
@@ -135,62 +183,58 @@
   `function point(a) { enclosure(a, a) }`, `sin(enclosure(1, 2) / 2)` was
   refused with "Expected `complex | quantity`, got `enclosure | nan`"; it now
   gives `Enclosure(sin(1/2), sin(1))`. The same holds for the other numeric
-  functions (`cos`, `abs`, `gamma`, `floor`, …), as it did for a number that
-  may be `NaN`. The type of `Sin(x)` with `x` declared `enclosure | nan` is
+  functions (`cos`, `abs`, `gamma`, `floor`, …), as it did for a number that may
+  be `NaN`. The type of `Sin(x)` with `x` declared `enclosure | nan` is
   `enclosure | nan`.
 
 - **`Conjugate`, `BaseForm` and `Remainder` of a symbol declared `enclosure`
   have a type.** Reading the type threw `Maximum call stack size exceeded`.
 
 - **A protocol property read in a function body has its declared type**
-  (CE-3890). With `protocol P { readonly primal: real }` and a type `node`
-  that conforms to it in the same program, the static check of
+  (CE-3890). With `protocol P { readonly primal: real }` and a type `node` that
+  conforms to it in the same program, the static check of
   `function f(y: node) { g((1, y.primal)) }` reported "expected
   `tuple<integer, real>`, got `tuple<integer, error>`", and on a record type
-  "`primal` is not a field"; both are now accepted. A property of the wrong
-  type is now reported with its type: "expected `string`, got `real`". A call
-  of a protocol function in a function body is no longer refused with
-  `protocol-implementation-missing` when another type conforms to the
-  protocol in an earlier program.
+  "`primal` is not a field"; both are now accepted. A property of the wrong type
+  is now reported with its type: "expected `string`, got `real`". A call of a
+  protocol function in a function body is no longer refused with
+  `protocol-implementation-missing` when another type conforms to the protocol
+  in an earlier program.
 
-- **A call selects its clause between two types declared with `type` that
-  have the same definition** (CE-3892). With
-  `type box = tuple<a: real, b: real>`, `type node = tuple<id: integer, val: real>`
-  and a clause of `kind` for each, `(kind(box(1, 2)), kind(node(1, 2)))` gives
-  `("box", "node")`; before, both calls stayed unevaluated. The same holds for
-  a clause on a type and a clause on its definition (`box` and
-  `tuple<a: real, b: real>`). `about(kind)` no longer reports that such clauses
-  overlap.
+- **A call selects its clause between two types declared with `type` that have
+  the same definition** (CE-3892). With `type box = tuple<a: real, b: real>`,
+  `type node = tuple<id: integer, val: real>` and a clause of `kind` for each,
+  `(kind(box(1, 2)), kind(node(1, 2)))` gives `("box", "node")`; before, both
+  calls stayed unevaluated. The same holds for a clause on a type and a clause
+  on its definition (`box` and `tuple<a: real, b: real>`). `about(kind)` no
+  longer reports that such clauses overlap.
 
-- **A list of free symbols is accepted at a parameter declared
-  `list<symbol>`** (CE-3926). With `function dims(xs: list<symbol>)`,
-  `dims([r, theta])` gives 2; before, the static check reported "Expected
-  `list<symbol>`, got `vector<2>`". A list of another length than a
-  `vector<symbol^2>` parameter, or with an element that is not a symbol, is
-  still refused. A symbol that the program uses in arithmetic first (`r^2`)
-  is typed `number` and is still refused at `symbol` and in a list at
-  `list<symbol>` (CE-3985).
+- **A list of free symbols is accepted at a parameter declared `list<symbol>`**
+  (CE-3926). With `function dims(xs: list<symbol>)`, `dims([r, theta])` gives 2;
+  before, the static check reported "Expected `list<symbol>`, got `vector<2>`".
+  A list of another length than a `vector<symbol^2>` parameter, or with an
+  element that is not a symbol, is still refused. A symbol that the program uses
+  in arithmetic first (`r^2`) is typed `number` and is still refused at `symbol`
+  and in a list at `list<symbol>` (CE-3985).
 
-- **At machine precision, an endpoint of a numeric enclosure compares
-  correctly with an exact number** (CE-3973). The lower endpoint
-  `0.9333333333333332` of `N(enclosure(14/15))` was greater than `14/15` and
-  is now less. At machine precision and at 16 digits, a machine float and
-  another number are compared as two machine floats. So the exact number `1/3`
-  is equal to the float nearest to it, and is no longer also less than it. At
-  machine precision, `1/3 > 0.333333333333333` (15 digits) was `false` and is
-  now `true`.
+- **At machine precision, an endpoint of a numeric enclosure compares correctly
+  with an exact number** (CE-3973). The lower endpoint `0.9333333333333332` of
+  `N(enclosure(14/15))` was greater than `14/15` and is now less. At machine
+  precision and at 16 digits, a machine float and another number are compared as
+  two machine floats. So the exact number `1/3` is equal to the float nearest to
+  it, and is no longer also less than it. At machine precision,
+  `1/3 > 0.333333333333333` (15 digits) was `false` and is now `true`.
 
 - **`isLess(NaN)` and the other order methods given the JavaScript `NaN` return
   `undefined`.** They threw `Maximum call stack size exceeded`.
 
-- The opt-in standalone Epsil compiler distinguishes characters from
-  strings in type tests and protocol dispatch, honors defaults for empty
-  collections in `first` and `last`, and declines unsupported call
-  signatures and uncertain operand order before execution (CE-4012).
+- The opt-in standalone Epsil compiler distinguishes characters from strings in
+  type tests and protocol dispatch, honors defaults for empty collections in
+  `first` and `last`, and declines unsupported call signatures and uncertain
+  operand order before execution (CE-4012).
 - The opt-in standalone Epsil compiler preserves tuple and list output,
-  broadcasts string interpolation over lists, and declines discarded
-  calls that can return an unreported error through a direct call chain
-  (CE-3988, CE-3990).
+  broadcasts string interpolation over lists, and declines discarded calls that
+  can return an unreported error through a direct call chain (CE-3988, CE-3990).
 
 ## 0.231.1 _2026-12-21_
 
@@ -198,138 +242,135 @@
 
 - **Compiled JavaScript reads more of a range with no end.** `drop` and
   `dropWhile` of a range that ends at `oo` compile, and so do a span
-  (`S[lo..hi]`) and a local that holds the list, in the default mode and in
-  the `bigint` mode: `first(drop(filter(1..oo, isPrime), 3))` gives 7,
+  (`S[lo..hi]`) and a local that holds the list, in the default mode and in the
+  `bigint` mode: `first(drop(filter(1..oo, isPrime), 3))` gives 7,
   `filter(1..oo, isPrime)[3..6]` gives `[5, 7, 11, 13]`, and after
-  `let primes = filter(1..oo, isPrime)`, `primes[10]` gives 29. A `takeWhile`
-  of such a range compiles under an operator that reads every element (`sum`,
-  `product`, `reduce`, `length`, `listFrom`, `last`, `max`, `min`), also
-  through a `map` or a `filter`:
-  `sum(takeWhile(filter(1..oo, isPrime), p => p < 100))` gives 1060. Under
-  any other read a `takeWhile` of a range with no end declines, and so do a
-  span with no end (`S[3..]`) and a local that is assigned twice.
+  `let primes = filter(1..oo, isPrime)`, `primes[10]` gives 29. A `takeWhile` of
+  such a range compiles under an operator that reads every element (`sum`,
+  `product`, `reduce`, `length`, `listFrom`, `last`, `max`, `min`), also through
+  a `map` or a `filter`: `sum(takeWhile(filter(1..oo, isPrime), p => p < 100))`
+  gives 1060. Under any other read a `takeWhile` of a range with no end
+  declines, and so do a span with no end (`S[3..]`) and a local that is assigned
+  twice.
 
-- Default JavaScript compilation accepts the Soundex example. A
-  character can supply a dictionary key or change case, and a loop
-  can append strings to a list that starts with a string.
+- Default JavaScript compilation accepts the Soundex example. A character can
+  supply a dictionary key or change case, and a loop can append strings to a
+  list that starts with a string.
 
-- **JavaScript can return a fitted vector function.** A direct call to a
-  factory such as `standardScaler` or `minMaxScaler` can return a native
-  function from `run()`. Each call keeps its own numeric values. These
-  functions run locally and cannot be loaded from stored code.
-- JavaScript can build text by prepending characters and strings to an
-  empty list and joining it. A local table can allocate a fresh array
-  of bounded integers for each row. The longest common subsequence and
-  sequence alignment examples use these forms.
+- **JavaScript can return a fitted vector function.** A direct call to a factory
+  such as `standardScaler` or `minMaxScaler` can return a native function from
+  `run()`. Each call keeps its own numeric values. These functions run locally
+  and cannot be loaded from stored code.
+- JavaScript can build text by prepending characters and strings to an empty
+  list and joining it. A local table can allocate a fresh array of bounded
+  integers for each row. The longest common subsequence and sequence alignment
+  examples use these forms.
 
 ### Behavior Changes
 
-- `Element(EmptySet, PowerSet(Set(1, 2)))` now returns `True`, consistent
-  with the empty subset already included when enumerating a power set.
+- `Element(EmptySet, PowerSet(Set(1, 2)))` now returns `True`, consistent with
+  the empty subset already included when enumerating a power set.
 
-- Default JavaScript compilation accepts a final `if` whose failure
-  arm returns `RuntimeError` with a literal string. Selecting that
-  arm throws with the given message. A caller that needs the error
-  as a value still declines.
+- Default JavaScript compilation accepts a final `if` whose failure arm returns
+  `RuntimeError` with a literal string. Selecting that arm throws with the given
+  message. A caller that needs the error as a value still declines.
 
-- Default JavaScript compilation now accepts the Householder QR and
-  least squares examples with a matrix input of run-time size. Two
-  range indices, as in `R[1..n, 1..n]`, select a submatrix. An absent
-  row in this result becomes an empty row, as in a map of row reads.
-- JavaScript can compile inverse iteration when a local holds the LU
-  factors and a pattern extracts the solution vector from a tagged sum.
+- Default JavaScript compilation now accepts the Householder QR and least
+  squares examples with a matrix input of run-time size. Two range indices, as
+  in `R[1..n, 1..n]`, select a submatrix. An absent row in this result becomes
+  an empty row, as in a map of row reads.
+- JavaScript can compile inverse iteration when a local holds the LU factors and
+  a pattern extracts the solution vector from a tagged sum.
 
 - **The derivative of a name with no value and no declared shape has the type
-  `number | tuple`** (CE-3862). `D(x, t)` for an undeclared `x`, also
-  `\dot{x}` and `\frac{d}{dt}x`, had the type `number`; so did a name declared
-  `any` or `expression`. An equation or a comparison of it is still `boolean`,
-  and its value is still `0`.
+  `number | tuple`** (CE-3862). `D(x, t)` for an undeclared `x`, also `\dot{x}`
+  and `\frac{d}{dt}x`, had the type `number`; so did a name declared `any` or
+  `expression`. An equation or a comparison of it is still `boolean`, and its
+  value is still `0`.
 
 - **`IntegerString` with a length keeps the sign of a negative integer**
-  (CE-3864), as its reference says. The digits of |n| are padded or cut to
-  the length, and the minus sign comes before them; the length does not count
-  the sign. `IntegerString(-5, 10, 2)` was `"05"` and is now `"-05"`, and
-  `IntegerString(-42, 10, 5)` was `"00042"` and is now `"-00042"`. Compiled
-  code and the Epsil runtime give the same text. For the digits with no sign,
-  write `IntegerString(Abs(n), base, length)`.
+  (CE-3864), as its reference says. The digits of |n| are padded or cut to the
+  length, and the minus sign comes before them; the length does not count the
+  sign. `IntegerString(-5, 10, 2)` was `"05"` and is now `"-05"`, and
+  `IntegerString(-42, 10, 5)` was `"00042"` and is now `"-00042"`. Compiled code
+  and the Epsil runtime give the same text. For the digits with no sign, write
+  `IntegerString(Abs(n), base, length)`.
 
 ### Performance
 
 - **In `mode: 'bigint'`, a test of a remainder against 0 calls no helper.**
   `Mod(n, 3) == 0` and `Mod(n, 3) != 0`, with a constant divisor other than 0,
-  compile to the `%` of JavaScript (`(n % 3n) === 0n`), and so does the `Mod`
-  of a dividend that the code knows to be `>= 0` by a constant divisor `> 0`.
-  A compiled sum of 1,000,000 such tests took 16 ms to 17.5 ms and now takes
-  about 13 ms.
+  compile to the `%` of JavaScript (`(n % 3n) === 0n`), and so does the `Mod` of
+  a dividend that the code knows to be `>= 0` by a constant divisor `> 0`. A
+  compiled sum of 1,000,000 such tests took 16 ms to 17.5 ms and now takes about
+  13 ms.
 
-- Compiled JavaScript can update a private matrix in place in loops
-  such as the Cholesky factorization. The input and earlier values
-  saved by the program stay unchanged.
+- Compiled JavaScript can update a private matrix in place in loops such as the
+  Cholesky factorization. The input and earlier values saved by the program stay
+  unchanged.
 
 ### Resolved Issues
 
 - **Epsil: a string stage of a pipe that interpolates the topic is not reported
   as a unit stage.** `42 |> "value: {_}"` printed `value: 42` and also got the
-  error `invalid-pipe-unit`. The check now uses the rule of the pipe itself
-  for a free `_`, so `42 |> "{(x => _)(0)}"` is accepted too, and
-  `q |> "{u}"`, which interpolates a name and not the topic, is still the
-  error.
+  error `invalid-pipe-unit`. The check now uses the rule of the pipe itself for
+  a free `_`, so `42 |> "{(x => _)(0)}"` is accepted too, and `q |> "{u}"`,
+  which interpolates a name and not the topic, is still the error.
 
-- **Epsil: `q |> N` does not warn.** The warning `function-named-unit` said
-  that `|> N` calls the function `N` and suggested the unit `"N"`. Numeric
-  evaluation is what `|> N` is written for, so `N` no longer gets the warning;
-  `|> min` and the other functions named like a unit still do.
+- **Epsil: `q |> N` does not warn.** The warning `function-named-unit` said that
+  `|> N` calls the function `N` and suggested the unit `"N"`. Numeric evaluation
+  is what `|> N` is written for, so `N` no longer gets the warning; `|> min` and
+  the other functions named like a unit still do.
 
 - **Under `N`, `Element`, `NotElement` and `DecimalString` do not evaluate an
   operand a second time beside an effect.** To decide exactly, these operators
   read an exact operand again after the approximation. With `x` set to `0`,
-  `Element(x, Block(Assign(x, 2), Enclosure(0, 1))).N()` was `False`: the
-  second reading of `x` saw `2`. It is now `True`. With `x` set to `1/3`,
+  `Element(x, Block(Assign(x, 2), Enclosure(0, 1))).N()` was `False`: the second
+  reading of `x` saw `2`. It is now `True`. With `x` set to `1/3`,
   `DecimalString(x, Block(Assign(x, 2), 2)).N()` was `"2.00"` and is now
-  `"0.33"`. An operand is read again only when no operand has an effect, or
-  when it reads no variable (a number, `Pi`, a library function of those).
+  `"0.33"`. An operand is read again only when no operand has an effect, or when
+  it reads no variable (a number, `Pi`, a library function of those).
 
-- **An enclosure whose exact endpoints are in the other order than their
-  doubles is read in the order of the exact values.** `Math.PI` is below π, so
+- **An enclosure whose exact endpoints are in the other order than their doubles
+  is read in the order of the exact values.** `Math.PI` is below π, so
   `Enclosure(3.141592653589793, Pi)` is a valid enclosure. `EnclosureLower` of
   it gave `3.1415926535897927` and is now `3.141592653589793`, and
-  `Element(100, Enclosure(3.141592653589793, Pi))` stayed unevaluated and is
-  now `False`.
+  `Element(100, Enclosure(3.141592653589793, Pi))` stayed unevaluated and is now
+  `False`.
 
-- **`EnclosureLower`, `EnclosureUpper`, `EnclosureMidpoint` and
-  `EnclosureWidth` give a type error for an operand that is neither a number
-  nor an enclosure.** `EnclosureWidth(s)` with `s` holding the string `"ab"`
-  stayed unevaluated. An operand with no value or of unknown type still stays
-  unevaluated.
+- **`EnclosureLower`, `EnclosureUpper`, `EnclosureMidpoint` and `EnclosureWidth`
+  give a type error for an operand that is neither a number nor an enclosure.**
+  `EnclosureWidth(s)` with `s` holding the string `"ab"` stayed unevaluated. An
+  operand with no value or of unknown type still stays unevaluated.
 
 - **Above machine precision, a machine double is compared with an exact number
   by its binary value** (CE-3904). This holds in `=`, `<`, `>`, in the methods
   `isEqual`, `isLess` and `isGreater`, and in `Max`, `Min` and `Sort`; it also
   holds when the double is the value of a symbol or of an expression such as
-  `EnclosureUpper(X)`. The upper endpoint of `N(Enclosure(14/15))`, taken out
-  by `match` or `EnclosureUpper`, is the double above 14/15, and `hi >= 14/15`
-  is now `True`. It was `False`: the endpoint was read as its shortest decimal
+  `EnclosureUpper(X)`. The upper endpoint of `N(Enclosure(14/15))`, taken out by
+  `match` or `EnclosureUpper`, is the double above 14/15, and `hi >= 14/15` is
+  now `True`. It was `False`: the endpoint was read as its shortest decimal
   `0.9333333333333333`, which is below 14/15. The lower endpoint of
   `N(Enclosure(3π))` is now less than `3π`, though it prints as
   `9.42477796076938`, and the endpoints of `N(Enclosure(1/10))` now differ by
-  exactly `2^-56` under `==`. Against a float, a machine double is still read
-  as its printed digits, so it equals the literal of those digits. At machine
+  exactly `2^-56` under `==`. Against a float, a machine double is still read as
+  its printed digits, so it equals the literal of those digits. At machine
   precision, a float literal is still the decimal it spells: `0.1 = 1/10` is
   `True`.
 
-- **A call qualified with a module name reaches the module's function when
-  the function has the name of a library operator** (CE-3958). With a module
-  `V` that exports its own `Add` for a `vec` type, `V::Add(u, u)` called the
-  library `Add` and was a type error, while `V::plus(u, u)`, whose body is
-  `a + b`, gave `vec(2, 4)`. Both now give `vec(2, 4)`.
+- **A call qualified with a module name reaches the module's function when the
+  function has the name of a library operator** (CE-3958). With a module `V`
+  that exports its own `Add` for a `vec` type, `V::Add(u, u)` called the library
+  `Add` and was a type error, while `V::plus(u, u)`, whose body is `a + b`, gave
+  `vec(2, 4)`. Both now give `vec(2, 4)`.
 
 - **`std::Name(...xs)` with a spread argument calls the library function inside
   a program function of the same name** (CE-3960). With
-  `function Sin(...xs) { std::Sin(...xs) }`, `sin(1.0)` was the error
-  "Recursion limit exceeded": after the spread was expanded, the call was
-  bound again by name and found the program's `Sin`. It now gives
-  `0.841470984807896…`. The same holds for `Add` and for named parameters
-  before the rest, as in `function Add(a, b, ...xs) { std::Add(a, b, ...xs) }`.
+  `function Sin(...xs) { std::Sin(...xs) }`, `sin(1.0)` was the error "Recursion
+  limit exceeded": after the spread was expanded, the call was bound again by
+  name and found the program's `Sin`. It now gives `0.841470984807896…`. The
+  same holds for `Add` and for named parameters before the rest, as in
+  `function Add(a, b, ...xs) { std::Add(a, b, ...xs) }`.
 
 - **The derivative of a library function stays unevaluated when a user function
   of the same name is defined** (CE-3881). With a `Zeta(x)` made before the
@@ -345,10 +386,10 @@
   parameter** (CE-3862). With `f` and `s` declared on
   `broadcastable<tuple<number, number, number>>` and `p` not declared,
   `["Equal", ["f", "p"], ["s", "p", ["D", "p", "u"]]]` was an
-  `incompatible-type` error at `D(p, u)`, and `["s", "p", ["D", "p", "u"]]`
-  too; both are valid, in each order of the operands. The type of `D(p, u)`
-  for a name `p` of type `unknown` is `number | tuple`, not `number`. A number
-  at a point parameter is still an error.
+  `incompatible-type` error at `D(p, u)`, and `["s", "p", ["D", "p", "u"]]` too;
+  both are valid, in each order of the operands. The type of `D(p, u)` for a
+  name `p` of type `unknown` is `number | tuple`, not `number`. A number at a
+  point parameter is still an error.
 
 - **A numeric integral from `-oo` to `oo` of an integrand that oscillates on
   both tails is accurate** (CE-3776). `NIntegrate`, `Integrate(…).N()` and
@@ -356,35 +397,33 @@
   they do on a half line. `NIntegrate(x => cos(x)/(x^2 + 1), -oo, oo)` gave
   `1.1557239`; it now gives `1.1557273497909213` (`π/e`).
   `NIntegrate(x => sin(x)/x, -oo, oo)` gave `21` and now gives
-  `3.141592653589792`, and `NIntegrate(x => cos(x^2), -oo, oo)` gave
-  `-14213387` and now gives `1.2533141373155015`. An integrand that oscillates
-  but does not change sign is not fixed:
-  `NIntegrate(t => 2 * BesselJ(1, t)^2 / t, 0, oo)` still gives `1.0000006`
-  (CE-3919).
+  `3.141592653589792`, and `NIntegrate(x => cos(x^2), -oo, oo)` gave `-14213387`
+  and now gives `1.2533141373155015`. An integrand that oscillates but does not
+  change sign is not fixed: `NIntegrate(t => 2 * BesselJ(1, t)^2 / t, 0, oo)`
+  still gives `1.0000006` (CE-3919).
 
 - **`RSolve` solves a recurrence with a subtraction** (CE-3784).
-  `rSolve([a(n+2) == 4*a(n+1) - 4*a(n), a(0) == 1, a(1) == 4], a, n)` gave
-  the error "Not canonical"; it now gives `[a(n) == n * 2^n + 2^n]`. A value
-  of the index in the program is no longer read: after `let n = 3`,
-  `rSolve([a(n+1) == 2*a(n), a(0) == 3], a, n)` gave `[a(n) == 3]`; it now
-  gives `[a(n) == 3 * 2^n]`.
+  `rSolve([a(n+2) == 4*a(n+1) - 4*a(n), a(0) == 1, a(1) == 4], a, n)` gave the
+  error "Not canonical"; it now gives `[a(n) == n * 2^n + 2^n]`. A value of the
+  index in the program is no longer read: after `let n = 3`,
+  `rSolve([a(n+1) == 2*a(n), a(0) == 3], a, n)` gave `[a(n) == 3]`; it now gives
+  `[a(n) == 3 * 2^n]`.
 
 - **`simplify` moves a square root to the denominator when its radicand is a
-  factor of the denominator** (CE-3768). `√(a·t)/(a·t²)` is now
-  `1/(t·√(a·t))`, and `√(a·t)/(a·t)` is `1/√(a·t)`. A term of a sum gets the
-  same rewrite, so `simplify(sqrt(a*t)/(a*t^2) - 1/(t*sqrt(a*t)))` and
+  factor of the denominator** (CE-3768). `√(a·t)/(a·t²)` is now `1/(t·√(a·t))`,
+  and `√(a·t)/(a·t)` is `1/√(a·t)`. A term of a sum gets the same rewrite, so
+  `simplify(sqrt(a*t)/(a*t^2) - 1/(t*sqrt(a*t)))` and
   `simplify(sqrt(x)/x - 1/sqrt(x))` are now `0`; they stayed as written.
 
 - **A sum whose float terms cancel no longer ends with `+ 0`** (CE-3738). The
-  determinant of `[[-0.4 sin(a) - 0.3 sin(a + b), -0.3 sin(a + b)],
-  [0.4 cos(a) + 0.3 cos(a + b), 0.3 cos(a + b)]]` was
-  `0.12 sin(a + b) cos(a) - 0.12 sin(a) cos(a + b) + 0`, also after
-  `simplify`; the `+ 0` is now left out. The float `0` of like terms that
-  cancel is left out when another term of the sum has a float coefficient.
-  Beside exact terms only it stays (`0.5x - 0.5x + y` is `y + 0.0`), and
-  beside a number or a constant it is added to it: `0.5x - 0.5x + 1` is `1.0`
-  and `0.5x - 0.5x + 2π` is `6.283…`, where `evaluate()` gave the sums
-  `0.0 + 1` and `0.0 + 2π`.
+  determinant of
+  `[[-0.4 sin(a) - 0.3 sin(a + b), -0.3 sin(a + b)], [0.4 cos(a) + 0.3 cos(a + b), 0.3 cos(a + b)]]`
+  was `0.12 sin(a + b) cos(a) - 0.12 sin(a) cos(a + b) + 0`, also after
+  `simplify`; the `+ 0` is now left out. The float `0` of like terms that cancel
+  is left out when another term of the sum has a float coefficient. Beside exact
+  terms only it stays (`0.5x - 0.5x + y` is `y + 0.0`), and beside a number or a
+  constant it is added to it: `0.5x - 0.5x + 1` is `1.0` and `0.5x - 0.5x + 2π`
+  is `6.283…`, where `evaluate()` gave the sums `0.0 + 1` and `0.0 + 2π`.
 
 ## 0.231.0 _2026-12-21_
 
@@ -394,65 +433,62 @@
   element at an index (`[i]`) and the first elements (`take`, `[..m]`) of a
   range that ends at `oo`, also under `map`, `filter` and a comprehension,
   compile in the default mode and in the `bigint` mode.
-  `find(map(triangle, 1..oo), t => sigma0(t) > 100)`,
-  `(1..oo)[isHarshad][..20]` and `filter(1..oo, isPrime)[10]` declined; they
-  now run as loops that stop at the element found. A search that finds no
-  element does not end, as in the interpreter, and a time limit stops it. Every
-  other read of such a range (`sum`, `length`, `last`, `takeWhile`) still
-  declines. In the `bigint` mode `Take`, `At` and `First` of an `Iterate`
-  compile too: `take(iterate(x => 2 * x, 1), 70)` gives the 70 powers of 2,
-  exactly.
+  `find(map(triangle, 1..oo), t => sigma0(t) > 100)`, `(1..oo)[isHarshad][..20]`
+  and `filter(1..oo, isPrime)[10]` declined; they now run as loops that stop at
+  the element found. A search that finds no element does not end, as in the
+  interpreter, and a time limit stops it. Every other read of such a range
+  (`sum`, `length`, `last`, `takeWhile`) still declines. In the `bigint` mode
+  `Take`, `At` and `First` of an `Iterate` compile too:
+  `take(iterate(x => 2 * x, 1), 70)` gives the 70 powers of 2, exactly.
 
-- **JavaScript compiles recursive functions that return lists of a
-  declared sum type.** A parser returning `list<node>` can build nested
-  syntax trees, return an empty list or clear a partial list on an error.
+- **JavaScript compiles recursive functions that return lists of a declared sum
+  type.** A parser returning `list<node>` can build nested syntax trees, return
+  an empty list or clear a partial list on an error.
 
 - **JavaScript can replace a numeric matrix cell.** Both `ReplaceAt(A, i, j, x)`
   and a local update such as `G[i, j] = x` keep the other cells intact. Negative
   indices count from the end of each axis.
 
-- **JavaScript can compile numeric approximation of more vectors.**
-  The heat equation example can use `N(sin(pi * x))` when the compiler
-  proves the grid produces a flat list of real numbers.
+- **JavaScript can compile numeric approximation of more vectors.** The heat
+  equation example can use `N(sin(pi * x))` when the compiler proves the grid
+  produces a flat list of real numbers.
 
 - **JavaScript can replace and swap numeric matrix rows.** A swap such as
-  `(M[i], M[j]) := (M[j], M[i])` reads both rows before writing either.
-  The linear algebra application's Bareiss determinant now compiles.
+  `(M[i], M[j]) := (M[j], M[i])` reads both rows before writing either. The
+  linear algebra application's Bareiss determinant now compiles.
 
 - **JavaScript can discard either member of a numeric pair in a comprehension.**
-  An indexed clause can bind a pair from `[xs[i]]` when the preceding
-  clause visits `1..length(xs)`. The compression example uses both forms
-  to build symbol intervals.
+  An indexed clause can bind a pair from `[xs[i]]` when the preceding clause
+  visits `1..length(xs)`. The compression example uses both forms to build
+  symbol intervals.
 
-- **JavaScript compiles the full LU factorization example.** Cell writes and
-  row swaps preserve a matrix's common width through loops. A result record
-  can hold numeric rows alongside a permutation and a sign.
+- **JavaScript compiles the full LU factorization example.** Cell writes and row
+  swaps preserve a matrix's common width through loops. A result record can hold
+  numeric rows alongside a permutation and a sign.
 
-- **JavaScript keeps numeric rows together at untyped parameters.**
-  The linear algebra examples for triangular substitution, Cholesky,
-  row reduction and Gauss-Jordan inversion compile as written with
-  a matrix input.
-  The LU solver also compiles with a permuted right-hand side and
-  returns either the solution vector or the singular column.
-  `Diagonal` can read numeric table fields, so the determinant helper
-  can use the upper triangular factor.
-  The same helpers can take fixed-size matrices. For a fixed row
-  count, a loop can read rows up to a helper’s constant result.
+- **JavaScript keeps numeric rows together at untyped parameters.** The linear
+  algebra examples for triangular substitution, Cholesky, row reduction and
+  Gauss-Jordan inversion compile as written with a matrix input. The LU solver
+  also compiles with a permuted right-hand side and returns either the solution
+  vector or the singular column. `Diagonal` can read numeric table fields, so
+  the determinant helper can use the upper triangular factor. The same helpers
+  can take fixed-size matrices. For a fixed row count, a loop can read rows up
+  to a helper’s constant result.
 
 - **JavaScript can compile sets of average ranks.** The statistics application's
   Mann-Whitney test can count tied ranks and gives U = 6.5 for its two samples.
 
-- **JavaScript compiles text transformations in Epsil pipes.** A stage
-  such as `s |> stringReplace(_, "&", "&amp;")` takes the piped text
-  in its first slot and literal options after it.
+- **JavaScript compiles text transformations in Epsil pipes.** A stage such as
+  `s |> stringReplace(_, "&", "&amp;")` takes the piped text in its first slot
+  and literal options after it.
 
 - **JavaScript compiles assignments to Epsil locals that hold a declared sum.**
   A branch or loop can replace one syntax tree with another. Declare the local
   with the sum type when the constructor can change.
 
-- **JavaScript can slice strings by grapheme cluster.** `Take`, `Drop`,
-  `Rest` and `Most` return text when given a string. Negative counts
-  select or remove characters from the end.
+- **JavaScript can slice strings by grapheme cluster.** `Take`, `Drop`, `Rest`
+  and `Most` return text when given a string. Negative counts select or remove
+  characters from the end.
 
 - **JavaScript compiles literal alternatives in Epsil `match` cases.** A case
   such as `"!" | "-"` shares one body. An explicit base in
@@ -473,29 +509,27 @@
   at run time and throw a `RangeError`. A row of reals, `Inverse`,
   `LinearSolve`, `Norm` and the numeric kernels still decline.
 
-- **A JavaScript result can be a string or flat list that may be missing.**
-  When a direct call returns a value on one branch and `missing` on the
-  other, JavaScript can return `undefined` for the missing branch.
+- **A JavaScript result can be a string or flat list that may be missing.** When
+  a direct call returns a value on one branch and `missing` on the other,
+  JavaScript can return `undefined` for the missing branch.
 
 - **JavaScript can assign a helper’s numeric tuple to several Epsil locals at
   once.** In the default mode, `(n, j) := readCount(cs, j, 1)` calls the helper
   once with the old position and assigns both results.
 
-- **JavaScript can invert a fixed Huffman codebook.** A dictionary
-  comprehension over `keys(codes)` compiles in the default mode when
-  the source and output keys are known at compile time. Decimal digit
-  strings in the safe integer range can supply integer symbols through
-  `numberFrom`.
+- **JavaScript can invert a fixed Huffman codebook.** A dictionary comprehension
+  over `keys(codes)` compiles in the default mode when the source and output
+  keys are known at compile time. Decimal digit strings in the safe integer
+  range can supply integer symbols through `numberFrom`.
 
-- **JavaScript can build a declared list of strings in a loop.** Start
-  with `let lines: list<string> = []` and append strings with a spread.
-  The Monkey disassembler can format integer offsets and operands this way.
+- **JavaScript can build a declared list of strings in a loop.** Start with
+  `let lines: list<string> = []` and append strings with a spread. The Monkey
+  disassembler can format integer offsets and operands this way.
 
-- **JavaScript compiles more indexed string reads.** A maze can read
-  a row of a literal grid after checking both bounds. A comprehension
-  can collect indexed text for a single join or a second indexed read.
-  Compiled code keeps `StringCompare` and `StringJoin` inside the branch
-  guarding their inputs.
+- **JavaScript compiles more indexed string reads.** A maze can read a row of a
+  literal grid after checking both bounds. A comprehension can collect indexed
+  text for a single join or a second indexed read. Compiled code keeps
+  `StringCompare` and `StringJoin` inside the branch guarding their inputs.
 
 - **`MatrixRank`, `Kernel` and `RowReduce` compute over the integers modulo a
   prime.** With the option `{modulus: p}`, the rank, the reduced row echelon
@@ -571,26 +605,27 @@
 
 ### Behavior Changes
 
-- **A numeric limit `0` of a function that is very large near the start of
-  the extrapolation now has no value** (CE-3577). `limit((x) => 1e300 / x,
-  Infinity)` and `limit((x) => 2 ** 1000 * x, 0)` from
-  `@cortex-js/compute-engine/numerics` gave `0`; they now give `NaN`. Within
-  the 60 steps of the extrapolation, the rounding error of each sample is
-  larger than the tolerance of the estimate, so the samples cannot tell `0`
-  from `1` (`1 + 2 ** 1000 * x` gave `0` too).
+- **A numeric limit `0` of a function that is very large near the start of the
+  extrapolation now has no value** (CE-3577).
+  `limit((x) => 1e300 / x, Infinity)` and `limit((x) => 2 ** 1000 * x, 0)` from
+  `@cortex-js/compute-engine/numerics` gave `0`; they now give `NaN`. Within the
+  60 steps of the extrapolation, the rounding error of each sample is larger
+  than the tolerance of the estimate, so the samples cannot tell `0` from `1`
+  (`1 + 2 ** 1000 * x` gave `0` too).
 
-- **A function mapped over several collections at once refuses a dictionary or
-  a set, as `zip` does** (CE-3697). `map(f, xs, ys)` pairs the elements by
+- **A function mapped over several collections at once refuses a dictionary or a
+  set, as `zip` does** (CE-3697). `map(f, xs, ys)` pairs the elements by
   position, and a dictionary or a set has no positions. With
   `let d = {a: 1, b: 6, e: 8}`, `take(map((k, v) => v, d, d), 1)` gave `[]`,
   with no error. Now `map` with two or more collections gives the
   `incompatible-type` error that `zip(d, [1, 2, 3])` gives ("Expected
   `indexed_collection`, got `dictionary<number>`") when one of them is a
-  dictionary, a record or a set. Before, `map((k, v) => v, d, d)` gave the list of the
-  entries, and `map((a, b) => a, set(1, 2, 3), [1, 2, 3])` gave the elements
-  of the set in the order that it stores them. List such a collection first
-  with `listFrom(…)`. A `map` over one dictionary or one set is not changed.
-  A set held by a variable of type `collection` is not refused yet (CE-3895).
+  dictionary, a record or a set. Before, `map((k, v) => v, d, d)` gave the list
+  of the entries, and `map((a, b) => a, set(1, 2, 3), [1, 2, 3])` gave the
+  elements of the set in the order that it stores them. List such a collection
+  first with `listFrom(…)`. A `map` over one dictionary or one set is not
+  changed. A set held by a variable of type `collection` is not refused yet
+  (CE-3895).
 - **More reads by position of a function mapped over a dictionary or a set are
   an error** (CE-3843). With `let d = {a: 1, b: 6, e: 8}`,
   `startsWith(map((e) => e[2], d), [1])` was `True`,
@@ -599,78 +634,75 @@
   `startsWith`, `endsWith`, `containsSequence`, `rangeOf`, `indexOf`,
   `indexWhere` and `randomSample` of such a `map`, and a read by position of a
   `join` or a `dedup` of it, give the `incompatible-type` error that
-  `take(map((e) => e[2], d), 1)` gives. So does a set held by a variable of
-  type `collection<integer>`: `startsWith(c, [3])` with
+  `take(map((e) => e[2], d), 1)` gives. So does a set held by a variable of type
+  `collection<integer>`: `startsWith(c, [3])` with
   `let c: collection<integer> = set(3, 1, 5)` was `False`, from the order in
-  which the set stores its elements. A view over the call
-  of a function that returns such a `map` gives the error also inside another
-  call: with `function g(x) { map((e) => e[2], x) }`, `length(rest(g(d)))` is
-  the error, where it was `length(rest(g(d)))`, unevaluated. List the
-  collection first with `listFrom(…)`.
-- **Epsil: the printing of a finite view that asks for more elements than
-  exist does not end again** (CE-3853). In 0.230.3 and 0.230.4,
+  which the set stores its elements. A view over the call of a function that
+  returns such a `map` gives the error also inside another call: with
+  `function g(x) { map((e) => e[2], x) }`, `length(rest(g(d)))` is the error,
+  where it was `length(rest(g(d)))`, unevaluated. List the collection first with
+  `listFrom(…)`.
+- **Epsil: the printing of a finite view that asks for more elements than exist
+  does not end again** (CE-3853). In 0.230.3 and 0.230.4,
   `print(take(filter(1..oo, x => x < 5), 6))` printed
-  `Take(Filter(1..oo, (x) => x < 5), 6)`; now, as before 0.230.3, it looks
-  for a fifth element and does not end. A collection that is known to be
-  finite is read with no bound, so that
-  `print(take(filter(1..oo, x => x > 2000), 3))` prints its elements. Use a
-  time budget to stop such a program.
+  `Take(Filter(1..oo, (x) => x < 5), 6)`; now, as before 0.230.3, it looks for a
+  fifth element and does not end. A collection that is known to be finite is
+  read with no bound, so that `print(take(filter(1..oo, x => x > 2000), 3))`
+  prints its elements. Use a time budget to stop such a program.
 
 ### Resolved Issues
 
 - **A function that a bound of an integral calls reads a global variable with
   the name of an integration variable** (CE-3657). With `x := 5` and
   `g := t ↦ x`,
-  `Integrate(Function(1, x, y), Limits(x, 0, [1, 2]), Limits(y, 0, g(0)))`
-  gave `[1/2, 2]`; it now gives `[5, 10]`. With the bound `x + g(0)`, it
-  gave `[1, 4]` and now gives `[11/2, 12]`, under `evaluate()` and `N()`.
-  A call in the integrand still reads `x` as the variable. A call whose
-  argument holds the integration variable, such as the bound `h(x)` with
-  `h := t ↦ x + t`, is not fixed (CE-3917).
+  `Integrate(Function(1, x, y), Limits(x, 0, [1, 2]), Limits(y, 0, g(0)))` gave
+  `[1/2, 2]`; it now gives `[5, 10]`. With the bound `x + g(0)`, it gave
+  `[1, 4]` and now gives `[11/2, 12]`, under `evaluate()` and `N()`. A call in
+  the integrand still reads `x` as the variable. A call whose argument holds the
+  integration variable, such as the bound `h(x)` with `h := t ↦ x + t`, is not
+  fixed (CE-3917).
 
 - **A temperature reading in `degC` or `degF` multiplied or divided by a
   quantity with a dimensionless unit stays a reading** (CE-3836). The
-  dimensionless quantity is a plain number: `100 degC * 50 percent` is
-  `50 degC` (was `5000 degC⋅percent`), and `100 degC / (50 percent)` is
-  `200 degC`. With `t = 100 degC * 50 percent`, `t * 2 J/K` is `646.3 J`, the
-  value for the reading 323.15 K (was `10000 J⋅percent`, which is `100 J`). A
-  level such as `dB` is not a plain number and is unchanged.
+  dimensionless quantity is a plain number: `100 degC * 50 percent` is `50 degC`
+  (was `5000 degC⋅percent`), and `100 degC / (50 percent)` is `200 degC`. With
+  `t = 100 degC * 50 percent`, `t * 2 J/K` is `646.3 J`, the value for the
+  reading 323.15 K (was `10000 J⋅percent`, which is `100 J`). A level such as
+  `dB` is not a plain number and is unchanged.
 
 - **`LinearRegression`, `PolynomialFit`, `Covariance`, `PopulationCovariance`
   and `Correlation` take data that holds an exact constant** (CE-3780).
   `linearRegression([1, 2, 3], [ln(2), ln(3), ln(5)])` gave the error
   "Unexpected argument"; it now gives the exact
   `(1/3 (4 ln(2) + ln(3) - 2 ln(5)), (ln(5) - ln(2))/2)`, and `N()` gives
-  `(0.21744…, 0.45815…)`. `covariance([0, 1], [0, pi])` is `pi/2`. Not fixed:
-  a fit with such a constant as an x value stays unevaluated, because its
-  exact coefficients are too large to use;
+  `(0.21744…, 0.45815…)`. `covariance([0, 1], [0, pi])` is `pi/2`. Not fixed: a
+  fit with such a constant as an x value stays unevaluated, because its exact
+  coefficients are too large to use;
   `N(polynomialFit([erfInv(1/5), 1, 2, 3], [1, 2, 3, 5], 2))` gives its value.
 
 - **`findRoot` takes one parameter spec written as a tuple** (CE-3764).
-  `findRoot(x^2 - 2, (x, 1))` stayed unevaluated, although the signature
-  accepts a tuple; it now gives the same record as
-  `findRoot(x^2 - 2, [(x, 1)])`, with `x` ≈ `1.41421356`. A tuple is one spec,
-  so `(x, 1, 0, 2)` sets bounds, and `(x, y)` is a malformed spec (an error),
-  not two parameters. `FindFit` reads its parameter operand the same way.
+  `findRoot(x^2 - 2, (x, 1))` stayed unevaluated, although the signature accepts
+  a tuple; it now gives the same record as `findRoot(x^2 - 2, [(x, 1)])`, with
+  `x` ≈ `1.41421356`. A tuple is one spec, so `(x, 1, 0, 2)` sets bounds, and
+  `(x, y)` is a malformed spec (an error), not two parameters. `FindFit` reads
+  its parameter operand the same way.
 
 - **A quantity whose magnitude mixes a decimal number and a constant has an
-  order** (CE-3710). The magnitude of `quantity(2.5 / pi, m)` stays
-  `2.5 / pi`, and its comparisons stayed unevaluated:
-  `quantity(2.5 / pi, m) < 1 m` gave itself, and
-  `sort([quantity(2.5 / pi, m), 0.5 m, 2 m])` stayed unevaluated. The numeric
-  value of the magnitude now decides: the first gives `true` and the second
-  gives `[0.5 m, 2.5 / pi m, 2 m]`. `Max`, `Min` and the comparison of a
+  order** (CE-3710). The magnitude of `quantity(2.5 / pi, m)` stays `2.5 / pi`,
+  and its comparisons stayed unevaluated: `quantity(2.5 / pi, m) < 1 m` gave
+  itself, and `sort([quantity(2.5 / pi, m), 0.5 m, 2 m])` stayed unevaluated.
+  The numeric value of the magnitude now decides: the first gives `true` and the
+  second gives `[0.5 m, 2.5 / pi m, 2 m]`. `Max`, `Min` and the comparison of a
   dimensionless quantity with such a number (`30 deg < 2.5 / pi`) are decided
   too. Two such values that are equal to about 16 digits
-  (`quantity(2.5 / pi, m)` and `quantity(250 / pi, cm)`) still have no
-  order: their comparison stays unevaluated.
+  (`quantity(2.5 / pi, m)` and `quantity(250 / pi, cm)`) still have no order:
+  their comparison stays unevaluated.
 
 - **A bound of an integral reads the global value of a symbol with the name of
   the variable of its limit** (CE-3655). The bounds of a limit are outside the
   scope of its variable. With `x := 5`,
-  `Integrate(Function(1, x), Limits(Nothing, 0, x))` gave `x` with
-  `evaluate()`, and
-  `Integrate(Function(1, x, y), Limits(x, 0, x), Limits(y, 0, 1))` stayed
+  `Integrate(Function(1, x), Limits(Nothing, 0, x))` gave `x` with `evaluate()`,
+  and `Integrate(Function(1, x, y), Limits(x, 0, x), Limits(y, 0, 1))` stayed
   unevaluated with `N()`. Both now give `5`.
 
 - **A multiple integral of a list of constants whose outer limit names no
@@ -681,61 +713,59 @@
   over the variable `x` that the outer limit binds. The same integral of the
   tuple `(1, 2)` gave `(x, 2x)` and now gives `(1/2, 1)`.
 
-- **A numeric limit at infinity no longer hides a small oscillation of a
-  longer period** (CE-3649). With `j = (x) => (Math.floor(x / 16) % 2 === 0
-  ? 1 : -1)`, `limit((x) => 1 + 1e-5 * j(x) + x ** -0.25, Infinity)` from
+- **A numeric limit at infinity no longer hides a small oscillation of a longer
+  period** (CE-3649). With `j = (x) => (Math.floor(x / 16) % 2 === 0 ? 1 : -1)`,
+  `limit((x) => 1 + 1e-5 * j(x) + x ** -0.25, Infinity)` from
   `@cortex-js/compute-engine/numerics` gave `1.00001`, but the function
-  oscillates and has no limit. It now gives `NaN`. The test of the
-  oscillation, at about 2^18.5, 2^32 and 2^48, now also compares the values
-  at x, x + s/2, x + s and x + 2s for the steps s = 4, 8, 16, … up to
-  |x|/4096. It sees a jump of a period that is a power of 2 up to 2^36, and
-  most jumps of other periods. An oscillation of a longer period can still be
-  hidden. A sample of this test with no finite value no longer lets an
-  oscillation pass it.
+  oscillates and has no limit. It now gives `NaN`. The test of the oscillation,
+  at about 2^18.5, 2^32 and 2^48, now also compares the values at x, x + s/2,
+  x + s and x + 2s for the steps s = 4, 8, 16, … up to |x|/4096. It sees a jump
+  of a period that is a power of 2 up to 2^36, and most jumps of other periods.
+  An oscillation of a longer period can still be hidden. A sample of this test
+  with no finite value no longer lets an oscillation pass it.
 
-- **A numeric limit that is small next to the first samples is no longer
-  `0`** (CE-3577). `limit((x) => 1 + 2 ** 60 / x, Infinity)` from
-  `@cortex-js/compute-engine/numerics` gave `0`: at x = 1, 8, 64, … the
-  rounding removes the `1` from the samples. It now gives `1`, and
-  `limit((x) => 1e20 * x + 1, 0)` gives `1`. The extrapolation now counts
-  the rounding error of its samples, and starts closer to the target when
-  that error is larger than the tolerance of the estimate. When no start
-  within the 60 steps of the extrapolation is close enough
+- **A numeric limit that is small next to the first samples is no longer `0`**
+  (CE-3577). `limit((x) => 1 + 2 ** 60 / x, Infinity)` from
+  `@cortex-js/compute-engine/numerics` gave `0`: at x = 1, 8, 64, … the rounding
+  removes the `1` from the samples. It now gives `1`, and
+  `limit((x) => 1e20 * x + 1, 0)` gives `1`. The extrapolation now counts the
+  rounding error of its samples, and starts closer to the target when that error
+  is larger than the tolerance of the estimate. When no start within the 60
+  steps of the extrapolation is close enough
   (`limit((x) => 1 + 2 ** 1000 * x, 0)`), the limit has no value (`NaN`).
 
-- **Epsil: `print` of the first elements of a filtered infinite range prints
-  the elements again** (CE-3853). In 0.230.3,
+- **Epsil: `print` of the first elements of a filtered infinite range prints the
+  elements again** (CE-3853). In 0.230.3,
   `print(take(filter(1..oo, x => x > 2000), 3))` printed
-  `Take(Filter(1..oo, (x) => 2000 < x), 3)` and its value was the `Print`
-  call, unevaluated; it now prints `[2001,2002,2003]` and its value is
-  `nothing`, as before 0.230.3. The bound of a preview on an engine with no
-  iteration limit (1024 rejected elements in a row) no longer applies to a
-  collection that is known to be finite, such as a `take(…, n)`, and
-  `evaluate({ materialization: true })` of such a collection gives its
-  elements also with `ce.iterationLimit = 0`. A `print` whose preview stops
-  at the bound now gives `nothing`:
-  `print(join(take(filter(1..oo, x => x > 2000), 3), 1..oo))` prints the
-  `Join` as written. A `flatMap` of a finite collection whose function gives
-  a range of positive integers is now known to be finite:
+  `Take(Filter(1..oo, (x) => 2000 < x), 3)` and its value was the `Print` call,
+  unevaluated; it now prints `[2001,2002,2003]` and its value is `nothing`, as
+  before 0.230.3. The bound of a preview on an engine with no iteration limit
+  (1024 rejected elements in a row) no longer applies to a collection that is
+  known to be finite, such as a `take(…, n)`, and
+  `evaluate({ materialization: true })` of such a collection gives its elements
+  also with `ce.iterationLimit = 0`. A `print` whose preview stops at the bound
+  now gives `nothing`:
+  `print(join(take(filter(1..oo, x => x > 2000), 3), 1..oo))` prints the `Join`
+  as written. A `flatMap` of a finite collection whose function gives a range of
+  positive integers is now known to be finite:
   `print(filter(flatMap([1, 2, 3], x => 1..2000), k => k > 1999))` prints
   `[2000,2000,2000]`, where it printed the `filter` as written.
 - **Epsil: the value of a comprehension whose clause reads an earlier index,
   over an infinite collection, prints** (CE-3847). The value of
-  `[p + q for p in 1..oo, q in 1..p]` or
-  `[j for i in 1..3, j in i..oo]` now prints as written; before, the printing
-  did not end, also with `toString()` after the program. The preview and the
-  listing of the value read the count and the finiteness of the
-  comprehension, and these walked every element, with no iteration limit. On
-  an engine with no iteration limit, these walks now stop after
-  `maxCollectionSize` iterations (10000) in a preview or a listing, and the
-  comprehension then prints as written. A comprehension with fewer elements
+  `[p + q for p in 1..oo, q in 1..p]` or `[j for i in 1..3, j in i..oo]` now
+  prints as written; before, the printing did not end, also with `toString()`
+  after the program. The preview and the listing of the value read the count and
+  the finiteness of the comprehension, and these walked every element, with no
+  iteration limit. On an engine with no iteration limit, these walks now stop
+  after `maxCollectionSize` iterations (10000) in a preview or a listing, and
+  the comprehension then prints as written. A comprehension with fewer elements
   still prints its elements (`[d for n in 1..400, d in divisors(n)]`), and
   outside a preview its count and its finiteness (`length(…)`, `sum(…)`) still
   walk every element. In the count walk of such a comprehension, an element
-  whose later clauses give no element now counts as an iteration, as an
-  element that a guard rejects does. On an engine with an iteration limit,
-  the count of `[q for p in 1..oo, q in 1..p - x]` (`x` with no value) did not
-  end; it is now not known.
+  whose later clauses give no element now counts as an iteration, as an element
+  that a guard rejects does. On an engine with an iteration limit, the count of
+  `[q for p in 1..oo, q in 1..p - x]` (`x` with no value) did not end; it is now
+  not known.
 
 - **A comprehension whose elements are lists prints its elements** (CE-3726).
   With `g` a function that gives a list, `print([g(i) for i in 1..2])` printed
@@ -744,93 +774,92 @@
   conditional conformance printed the same way for a list of lists. They now
   print the list of the elements, `[[11],[22]]`. A body that calls a function
   with a side effect still prints as written.
-- **An element read by position from a filtered dictionary is the entry
-  again** (CE-3841). With `let d = {a: 1, b: 6, e: 8}`,
-  `filter(d, (e) => e[2] > 1)[1]` gave the error "expected
-  `dictionary | indexed_collection | tuple`, got `dictionary<number>`" in
-  0.230.3 and 0.230.4. It gives `("b", 6)` again, and `[-1]` gives `("e", 8)`.
-  The read of a `dedup` of a dictionary, of a `join` of dictionaries, and of a
-  filter of a dictionary held by a variable of type `any` or `collection` gives
-  the entry too. A read by position of a `map` over a dictionary is still the
-  error, and so are `first` and `last` of a filtered dictionary, as
-  `first(d)` is.
+- **An element read by position from a filtered dictionary is the entry again**
+  (CE-3841). With `let d = {a: 1, b: 6, e: 8}`, `filter(d, (e) => e[2] > 1)[1]`
+  gave the error "expected `dictionary | indexed_collection | tuple`, got
+  `dictionary<number>`" in 0.230.3 and 0.230.4. It gives `("b", 6)` again, and
+  `[-1]` gives `("e", 8)`. The read of a `dedup` of a dictionary, of a `join` of
+  dictionaries, and of a filter of a dictionary held by a variable of type `any`
+  or `collection` gives the entry too. A read by position of a `map` over a
+  dictionary is still the error, and so are `first` and `last` of a filtered
+  dictionary, as `first(d)` is.
 - **The membership of a tuple in a set of tuples is `false` when the tuple is
   not in the set.** With `R = set((1, 2), (2, 3))`, `(2, 1) in R` stayed
   `Element((2, 1), Set((1, 2), (2, 3)))`, and `not in` and `contains` stayed
-  unevaluated too. Two tuples are now compared element by element, as two
-  lists are: `(2, 1) in R` is `false`, and
-  `forAll(x in set(1, 2), (x, 1) in set((1, 1), (2, 2)))` is `false`. A tuple
-  is not equal to a list or to a number: `(1, 2) in set([1, 2])` is `false`.
-  The membership of a tuple that holds a name with no value, `(x, 2) in R`,
-  still stays unevaluated.
+  unevaluated too. Two tuples are now compared element by element, as two lists
+  are: `(2, 1) in R` is `false`, and
+  `forAll(x in set(1, 2), (x, 1) in set((1, 1), (2, 2)))` is `false`. A tuple is
+  not equal to a list or to a number: `(1, 2) in set([1, 2])` is `false`. The
+  membership of a tuple that holds a name with no value, `(x, 2) in R`, still
+  stays unevaluated.
 
-- **`x is P` and `conforms(x, "P")` answer when `x` holds the value of `map`,
-  of `filter` or of a comprehension.** With `type list<T> is Plus where T is
-  Plus` and `type integer is Plus`, `let a = map(x => x + 1, [1, 2])` gave
-  `a is Plus` as `Conforms(a, "Plus")`. A finite lazy collection is now
-  listed for the test, so that the type of its elements is exact:
-  `a is Plus` is `true`, and `map(x => x / 2, [1, 2]) is Plus` is `false`.
-  A range conforms when its type `range` or its list conforms. A collection
-  that is infinite, longer than `ce.maxCollectionSize` or of a length with no
-  known bound (a `zip`) is not listed, and the test stays unevaluated unless
-  the type `range` of a range conforms.
+- **`x is P` and `conforms(x, "P")` answer when `x` holds the value of `map`, of
+  `filter` or of a comprehension.** With `type list<T> is Plus where T is Plus`
+  and `type integer is Plus`, `let a = map(x => x + 1, [1, 2])` gave `a is Plus`
+  as `Conforms(a, "Plus")`. A finite lazy collection is now listed for the test,
+  so that the type of its elements is exact: `a is Plus` is `true`, and
+  `map(x => x / 2, [1, 2]) is Plus` is `false`. A range conforms when its type
+  `range` or its list conforms. A collection that is infinite, longer than
+  `ce.maxCollectionSize` or of a length with no known bound (a `zip`) is not
+  listed, and the test stays unevaluated unless the type `range` of a range
+  conforms.
 
 - **A `Map` over a dictionary no longer prints with fewer elements than it
-  has.** With `d = {a: 1, b: 6, e: 8}`, `map((e) => 1, d)` printed as
-  `Set(1)`, although its length is 3 and its list is `[1,1,1]`. A collection
-  without positions that is not a set, and that gives an element more than
-  once, now keeps its lazy form when it is printed or materialized
+  has.** With `d = {a: 1, b: 6, e: 8}`, `map((e) => 1, d)` printed as `Set(1)`,
+  although its length is 3 and its list is `[1,1,1]`. A collection without
+  positions that is not a set, and that gives an element more than once, now
+  keeps its lazy form when it is printed or materialized
   (`evaluate({ materialization: true })`): `Map((e) => 1, d)`. A `Map` over a
   set is still a set: `Map(x ↦ 1, Set(1, 2, 3))` is `Set(1)`.
 
-- **The integral of a function that calls a user function named like a
-  library operator is correct.** With
+- **The integral of a function that calls a user function named like a library
+  operator is correct.** With
   `ce.assign("Add", ce.parse("(a, b) \\mapsto a b"))` and
   `g := t ↦ Add(t^2, t)`, the integral of `g(x)` was
-  `-x^3/6 + x·x^Add(2, 1)/Add(2, 1)`, and its integral from 0 to 1 was
-  `0.3333`. They are now `x^4/4` and `0.25`: the integral is the integral of
-  the body of `g`, as for a direct call of the user `Add`. The series of
-  `g(x)` is still a call of the user `Add` (CE-3889) (CE-3879).
+  `-x^3/6 + x·x^Add(2, 1)/Add(2, 1)`, and its integral from 0 to 1 was `0.3333`.
+  They are now `x^4/4` and `0.25`: the integral is the integral of the body of
+  `g`, as for a direct call of the user `Add`. The series of `g(x)` is still a
+  call of the user `Add` (CE-3889) (CE-3879).
 
-- **A recursive `hold` function with the `scope` effect is accepted.** In
-  Epsil, `hold function noted(u, v) scope { count = count + 1; if count < 3 {
-  noted(u, v) } else { u } }` was refused with "incompatible clause effects":
-  the call of `noted` to itself counted as a call with any effect, and
-  `print(noted(x^2, x), count)` printed `noted(x^2, x) 0`. It now prints
-  `x^2 3`, as the same function with no `hold` does. Two `hold` functions
-  that call each other are also accepted. A body that writes a variable
-  outside the function is still refused when the function states `pure`. A
-  recursive `hold` function that states no effects is now pure when its body
-  is: `function h(x) pure { r(x, 2) }` with
+- **A recursive `hold` function with the `scope` effect is accepted.** In Epsil,
+  `hold function noted(u, v) scope { count = count + 1; if count < 3 { noted(u, v) } else { u } }`
+  was refused with "incompatible clause effects": the call of `noted` to itself
+  counted as a call with any effect, and `print(noted(x^2, x), count)` printed
+  `noted(x^2, x) 0`. It now prints `x^2 3`, as the same function with no `hold`
+  does. Two `hold` functions that call each other are also accepted. A body that
+  writes a variable outside the function is still refused when the function
+  states `pure`. A recursive `hold` function that states no effects is now pure
+  when its body is: `function h(x) pure { r(x, 2) }` with
   `hold function r(u, n) { if n > 0 { r(u, n - 1) } else { u } }` was refused
   with "Expected `pure effects`, got `any effects`", and `h(3)` is now `3`.
 
-- **A derivative, an integral, a limit or a series uses the library
-  operators after a program defines its own function with the name of
-  one.** With a user `Add := (a, b) ↦ a b`, `∫ sin(x)² dx` of an integral
-  made before the definition was `x/2 − sin(2·Add(x, 0))/4`, which calls
-  the user `Add` and is 0.35 at x = 0.7; it is now `x/2 − sin(2x)/4`,
-  0.1036. `∫₀¹ sin(x)² dx` was 1/2 and is now `1/2 − sin(2)/4`, and
-  `D(x^3 + x, x)` of a sum made before the definition stayed unevaluated
-  and is now `3x² + 1`. A call of the user `Add` that the operand holds,
-  also in the body of a function that it calls, still calls the user
-  function; the integral of such a function can still give a wrong value.
+- **A derivative, an integral, a limit or a series uses the library operators
+  after a program defines its own function with the name of one.** With a user
+  `Add := (a, b) ↦ a b`, `∫ sin(x)² dx` of an integral made before the
+  definition was `x/2 − sin(2·Add(x, 0))/4`, which calls the user `Add` and is
+  0.35 at x = 0.7; it is now `x/2 − sin(2x)/4`, 0.1036. `∫₀¹ sin(x)² dx` was 1/2
+  and is now `1/2 − sin(2)/4`, and `D(x^3 + x, x)` of a sum made before the
+  definition stayed unevaluated and is now `3x² + 1`. A call of the user `Add`
+  that the operand holds, also in the body of a function that it calls, still
+  calls the user function; the integral of such a function can still give a
+  wrong value.
 
 - **A call of the library `D`, `Series` or `Integrate` with respect to the
-  parameter of a function gives its value at the argument when a user
-  definition shadows the name of the operator.** With a variable `D` that holds the function `t ↦ 2t`,
-  `["Apply", ["Function", ["Apply", ["Module", "D"], ["Power", "i", 2], "i"],
-  "i"], 3]` gives `6`; it gave `["Multiply", 2, "i"]`. The same holds for a
-  qualified `Series` or `Integrate` under a user `Series` or `Integrate`, and
-  for a document row `D` that holds a function.
+  parameter of a function gives its value at the argument when a user definition
+  shadows the name of the operator.** With a variable `D` that holds the
+  function `t ↦ 2t`,
+  `["Apply", ["Function", ["Apply", ["Module", "D"], ["Power", "i", 2], "i"], "i"], 3]`
+  gives `6`; it gave `["Multiply", 2, "i"]`. The same holds for a qualified
+  `Series` or `Integrate` under a user `Series` or `Integrate`, and for a
+  document row `D` that holds a function.
 
-- **A type variable that appears only as the argument of a declared generic
-  type is a use of the variable.** With `type box<T> = tuple<items: list<T>>`,
+- **A type variable that appears only as the argument of a declared generic type
+  is a use of the variable.** With `type box<T> = tuple<items: list<T>>`,
   `function first(b: box<T>) -> T where T { b.items[1] }` is accepted, and
   `first(box([3]))` gives `3`; it gave the error `unsolvable-type-variable`
   ("The type variable `T` occurs only in the result of its signature"). The
-  members of a conformance can also write `self: box<T>`, with a `where`
-  clause (`type box<T> is Sized where T is Sized`) or without one
+  members of a conformance can also write `self: box<T>`, with a `where` clause
+  (`type box<T> is Sized where T is Sized`) or without one
   (`type box<T> is Sized`), where they gave the same error or
   ``Unknown type `T` ``.
 
@@ -854,21 +883,20 @@
   This covers a `function` statement at the top level of the program. A body
   that writes a constant (`function f() scope { c[1] = 5; 0 }` with
   `const c = 1..3`) gives only the error `constant-assignment`, not a second
-  error about its effects, when the body keeps its effects without that
-  write. `executeEpsil()` reports these errors as
-  `static-type-error` diagnostics, in place of `runtime-error`, and
-  `compileEpsil()` gives the result `invalid`, in place of `declined`, for
-  such a program.
+  error about its effects, when the body keeps its effects without that write.
+  `executeEpsil()` reports these errors as `static-type-error` diagnostics, in
+  place of `runtime-error`, and `compileEpsil()` gives the result `invalid`, in
+  place of `declined`, for such a program.
 
-- **A function defined in a block or in a function body keeps the effects
-  that it declares.** In `do { function bad() pure -> real { random() };
-  bad() }`, and in the same definition in a function body, the call gave a
-  random number, and neither the check nor the run gave an error. The
-  definition is now refused with the error of a top-level definition,
-  "expected `pure effects`, got `random effects`", which `epsil check`, the
-  editor, `checkEpsil()` and `executeEpsil()` report at the definition. A
-  definition that states no effects is not checked, so that a local function
-  can still change a variable of its block.
+- **A function defined in a block or in a function body keeps the effects that
+  it declares.** In `do { function bad() pure -> real { random() }; bad() }`,
+  and in the same definition in a function body, the call gave a random number,
+  and neither the check nor the run gave an error. The definition is now refused
+  with the error of a top-level definition, "expected `pure effects`, got
+  `random effects`", which `epsil check`, the editor, `checkEpsil()` and
+  `executeEpsil()` report at the definition. A definition that states no effects
+  is not checked, so that a local function can still change a variable of its
+  block.
 
 - **JavaScript declines `for k in keys(xs)` when `xs` holds a list of
   dictionaries.** The loop used to visit the fields of the element type.
@@ -1178,11 +1206,10 @@
   `take(d, 1)` gives. Some of these inputs gave a value before:
   `zip(map((e) => e[2], d), [1, 2, 3])` was `[(1, 1),(6, 2),(8, 3)]`, and
   `filter(d, (e) => e[2] > 1)[1]` was `("b", 6)` (the read of a filter, a
-  `dedup` or a `join` of dictionaries gives the entry again in the next
-  release, CE-3841). Over a set held by a variable of type `collection`, they
-  gave elements in the order that the set stores them, and they give the error
-  now too. List the entries first with `listFrom(…)` to read them in their
-  order.
+  `dedup` or a `join` of dictionaries gives the entry again in the next release,
+  CE-3841). Over a set held by a variable of type `collection`, they gave
+  elements in the order that the set stores them, and they give the error now
+  too. List the entries first with `listFrom(…)` to read them in their order.
 
 ### Resolved Issues
 
