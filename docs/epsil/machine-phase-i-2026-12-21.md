@@ -19,9 +19,13 @@ Each artifact links once. Both runs must agree on the summary and log.
 The application suite spies on engine boxing across link and execution.
 Any entry that declines stays out of the totals. The independent reference
 uses a fresh machine engine with JIT off and no compiled statements.
-Each newly admitted source ran unchanged. An earlier, separate formatting
-repair in f4e06c005 affected automatic differentiation and tensor calculus.
-Their parsed trees matched before and after when source offsets were removed.
+No application needed a source edit for compilation. Three admitted files
+changed during the session through formatting or removal of obsolete
+comments. Replaying the original baseline bytes of automatic differentiation,
+data wrangling and probability produced identical summaries and logs.
+Separate formatting repairs affected automatic differentiation, tensor
+calculus and combinatorics. Their parsed trees matched before and after
+when source offsets were removed.
 
 | Newly admitted application | Checks | Compiled passes | JIT-off passes |
 | --- | ---: | ---: | ---: |

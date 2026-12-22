@@ -1044,11 +1044,9 @@ check(
 
 // Triangular numbers under 100 by `takeWhile` on an infinite comprehension.
 let triangular = [k * (k + 1) / 2 for k in 1..oo]
-check(
-  "triangular < 100",
-  listFrom(takeWhile(triangular, t => t < 100)),
-  [1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 66, 78, 91],
-)
+check("triangular < 100", listFrom(takeWhile(triangular, t => t < 100)), [
+  1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 66, 78, 91,
+])
 check(
   "isTriangular agrees",
   all(1..100, m => isTriangular(m) == (m in listFrom(take(triangular, 14)))),
