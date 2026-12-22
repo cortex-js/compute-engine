@@ -56,6 +56,7 @@ import { angularChainFactor } from './symbolic/angular-unit.js';
 import { implicitCompileNumericResult } from './implicit-compile.js';
 import { UnitEnvironment } from './binding-unit.js';
 import {
+  levenbergMarquardt,
   levenbergMarquardtSteps,
   type LMOptions,
   type LMResult,
@@ -167,6 +168,8 @@ interface PhaseShape {
    * as for `PeriodicRate`). */
   rate: number;
 }
+
+type NumericUnit = Pick<FitUnit, 'fn' | 'deriv' | 'varFresh' | 'rows'>;
 
 interface DataRow {
   x: number[];
@@ -1407,7 +1410,7 @@ function undefinedFitStatistics(p: number): FitStatistics {
  * condition number.
  */
 function fitStatistics(
-  units: FitUnit[],
+  units: NumericUnit[],
   specs: ParamSpec[],
   residualNorm: number,
   jacobian: number[][] | undefined
@@ -1548,7 +1551,7 @@ interface SetupContext {
  * a problem scaled that badly).
  */
 function solverToleranceOf(
-  ce: IComputeEngine,
+  ce: Pick<IComputeEngine, 'tolerance'>,
   operator: FitOperator
 ): Pick<LMOptions, 'rootTolerance' | 'fitTolerance'> {
   // The solver runs in doubles: the residual at a root carries the rounding
@@ -1607,7 +1610,7 @@ interface FitCallbacks {
    */
   eachRow: (
     theta: number[],
-    visit: (unit: FitUnit, row: DataRow, record: Record<string, number>) => void
+    visit: (unit: NumericUnit, row: DataRow, record: Record<string, number>) => void
   ) => void;
   residual: (theta: number[]) => number[];
   jacobian: (theta: number[]) => number[][];
@@ -1638,28 +1641,51 @@ function checkAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw new CancellationError({ cause: signal.reason });
 }
 
+/** Unbounded, local numerical solve for an already compiled model. Share
+ * row traversal, Jacobian, convergence criteria and uncertainty estimates
+ * with the expression evaluator. No CE values cross this boundary. */
+export function solveCompiledModel(
+  operator: FitOperator,
+  units: NumericUnit[],
+  paramFresh: string[],
+  starts: number[],
+  tolerance: number
+) {
+  const specs = paramFresh.map((name, i) => ({
+    name, start: starts[i], lo: -Infinity, hi: Infinity,
+  }));
+  const { residual, jacobian } = makeCallbacks(
+    units, specs, () => undefined, undefined, paramFresh
+  );
+  if (!residual(starts).every(Number.isFinite))
+    throw new RangeError('Expected a finite model at the starting point.');
+  const result = levenbergMarquardt(
+    residual, jacobian, starts, solverToleranceOf({ tolerance }, operator)
+  );
+  const statistics = operator === 'FindFit'
+    ? fitStatistics(units, specs, result.residualNorm, jacobian(result.theta))
+    : undefined;
+  return { result, statistics };
+}
+
 /**
  * Assemble the residual/Jacobian callbacks over all units. `deadlineFrame`
- * gives the deadline frame the row walk checks: by default the engine's
- * frame at the time of each check; the asynchronous route
+ * gives the deadline frame the row walk checks. The asynchronous route
  * (`findFitAsync`) gives the frame it captured when it started, since the
  * engine's frame after an `await` is another evaluation's. The row walk also
  * checks `signal`, the abort signal of the asynchronous route, so that an
  * abort stops the fit within a row.
  */
 function makeCallbacks(
-  ce: IComputeEngine,
-  units: FitUnit[],
+  units: NumericUnit[],
   specs: ParamSpec[],
-  deadlineFrame: () => DeadlineFrame | undefined = () => ce._deadlineFrame,
-  signal?: AbortSignal
+  deadlineFrame: () => DeadlineFrame | undefined,
+  signal?: AbortSignal,
+  pFresh = (units[0] as FitUnitWithParams).paramFresh
 ): FitCallbacks {
   const p = specs.length;
   const lo = specs.map((s) => s.lo);
   const hi = specs.map((s) => s.hi);
-
-  // Fresh parameter names are shared across all units by construction.
-  const pFresh = (units[0] as FitUnitWithParams).paramFresh;
 
   const record: Record<string, number> = {};
 
@@ -1691,7 +1717,7 @@ function makeCallbacks(
   // is shared by every walk of this fit.
   const eachRowSteps = function* (
     theta: number[],
-    visit: (unit: FitUnit, row: DataRow, record: Record<string, number>) => void
+    visit: (unit: NumericUnit, row: DataRow, record: Record<string, number>) => void
   ): Steps<void> {
     for (let j = 0; j < p; j++) record[pFresh[j]] = theta[j];
     let n = 0;
@@ -1746,7 +1772,7 @@ function makeCallbacks(
   // `rec`.
   function jacobianRow(
     theta: number[],
-    unit: FitUnit,
+    unit: NumericUnit,
     rec: Record<string, number>
   ): number[] {
     const base = unit.fn(rec);
@@ -1845,7 +1871,7 @@ function* solveSteps(
     return ce.error('unexpected-argument', 'no residual units');
 
   const theta0 = specs.map((s) => s.start);
-  const cb = makeCallbacks(ce, units, specs, deadlineFrame, signal);
+  const cb = makeCallbacks(units, specs, deadlineFrame, signal);
   const { lo, hi, residual, jacobian, residualSteps, jacobianSteps } = cb;
   const solverTolerance = solverToleranceOf(ce, operator);
 
@@ -2621,7 +2647,7 @@ function prepareGlobalSearch(
     return { done: ce.error('unexpected-argument', 'no residual units') };
 
   const p = specs.length;
-  const cb = makeCallbacks(ce, units, specs, deadlineFrame, signal);
+  const cb = makeCallbacks(units, specs, deadlineFrame, signal);
   const solverTolerance = solverToleranceOf(ce, operator);
   const lo = cb.lo.slice();
   const hi = cb.hi.slice();
