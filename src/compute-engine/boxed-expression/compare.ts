@@ -6,6 +6,7 @@ import { MachineNumericValue } from '../numeric-value/machine-numeric-value.js';
 import { MACHINE_PRECISION } from '../numerics/numeric.js';
 import {
   equalAtWorkingPrecision,
+  orderOfDoubleAndDecimal,
   orderOfParts,
   pairsUnequalNumbers,
   valueAtWorkingPrecision,
@@ -1842,11 +1843,11 @@ export function cmp(
   }
 
   // The exact order of `Max`, `Min` and `Sort` (`exactOrder()`): a machine
-  // double beside an exact value is ordered by its binary value, with no
-  // rounding of the exact value. An operand that is a double only once
-  // computed (`EnclosureUpper(X)`) is read in `orderByValue()`.
+  // double beside an exact value or a big decimal is ordered by its binary
+  // value, with no rounding of the other value. An operand that is a double
+  // only once computed (`EnclosureUpper(X)`) is read in `orderByValue()`.
   if (strict) {
-    const order = orderOfMachineDoubleAndExact(a, b);
+    const order = orderOfHeldDouble(a, b) ?? orderOfMachineDoubleAndExact(a, b);
     if (order !== undefined) return order < 0 ? '<' : order > 0 ? '>' : '=';
   }
 
@@ -2496,7 +2497,11 @@ function orderAtWorkingPrecision(
   a: Expression,
   b: Expression
 ): -1 | 0 | 1 | undefined {
-  const order = exactCompareNumbers(a, b);
+  // `exactCompareNumbers()` reads a double by its shortest digits beside a
+  // decimal, and by its binary value beside an exact number. With both
+  // readings the order of a list is not consistent, so the binary value is
+  // used here.
+  const order = orderOfDoubleAndDecimal(a, b) ?? exactCompareNumbers(a, b);
   if (order !== undefined) return order;
   // Some branches of `cmp` decide only one operand order (a number against
   // a symbol with assumed bounds), so both directions are probed.
@@ -4974,22 +4979,48 @@ function orderOfMachineDoubleAndExact(
   return da !== undefined ? exactValueOrder(q, x) : exactValueOrder(x, q);
 }
 
-/** `x`, or the value of the symbol `x`, when it is a finite real machine
- *  double (`MachineNumericValue`), else `undefined`. A constant held until
- *  `N` (`π`) is not read: its value is not a machine double. */
-function machineDouble(x: number | Expression): Expression | undefined {
+/**
+ * The exact order of the numbers that `a` and `b` hold (`heldNumber()`), when
+ * at least one is a machine double, at any precision: the double is read by its
+ * binary value, beside an exact number and beside a decimal. `undefined` when
+ * an operand holds no number. The computed value of an expression is not read
+ * here: it can be a rounding (`π` at machine precision).
+ */
+function orderOfHeldDouble(
+  a: number | Expression,
+  b: number | Expression
+): -1 | 0 | 1 | undefined {
+  const u = heldNumber(a);
+  const v = heldNumber(b);
+  if (u === undefined || v === undefined) return undefined;
+  if (machineDouble(u) === undefined && machineDouble(v) === undefined)
+    return undefined;
+  return orderOfDoubleAndDecimal(u, v) ?? exactCompareNumbers(u, v);
+}
+
+/** The number literal `x`, or the number literal that is the value of the
+ *  symbol `x`, else `undefined`. A constant held until `N` (`π`) is not read:
+ *  its value is a rounding. */
+function heldNumber(x: number | Expression): Expression | undefined {
   if (typeof x === 'number') return undefined;
   if (
     isSymbol(x) &&
     !(x.isConstant === true && x.valueDefinition?.holdUntil === 'N')
   ) {
     const v = x.value;
-    if (v !== undefined) x = v;
+    return v !== undefined && isNumber(v) ? v : undefined;
   }
-  if (!isNumber(x)) return undefined;
-  const nv = x.numericValue;
+  return isNumber(x) ? x : undefined;
+}
+
+/** The number that `x` holds (`heldNumber()`) when it is a finite real machine
+ *  double (`MachineNumericValue`), else `undefined`. */
+function machineDouble(x: number | Expression): Expression | undefined {
+  const v = heldNumber(x);
+  if (v === undefined || !isNumber(v)) return undefined;
+  const nv = v.numericValue;
   if (!(nv instanceof MachineNumericValue) || nv.im !== 0) return undefined;
-  return Number.isFinite(nv.re) ? x : undefined;
+  return Number.isFinite(nv.re) ? v : undefined;
 }
 
 /** The operand `x` as a number literal: `x` itself, or the value of a symbol.

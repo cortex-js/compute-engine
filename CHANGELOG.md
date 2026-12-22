@@ -2,6 +2,16 @@
 
 ### Resolved Issues
 
+- **`Sort`, `Max` and `Min` give one order for a machine float, a fraction and a
+  decimal that are very close** (CE-4015). With `h` the upper endpoint of
+  `N(enclosure(14/15))`, which is the machine float
+  `0.93333333333333334813…`, `Sort([h, 14/15, 0.9333333333333333])` gave
+  `[14/15, h, 0.9333333333333333]`, and another order of the input gave another
+  result. It is now `[0.9333333333333333, 14/15, h]` for every order of the
+  input. A machine float is compared with a decimal by its binary value, as it
+  already was with a fraction. The same holds for `Ordering` and `ArgMin`,
+  and for the order of the two endpoints of `Enclosure`.
+
 - **A name imported with `import all` hides the library function of the same
   name** (CE-3914). When `lib.epsil` exports a function `haversine(a, b)`, the
   program `from "./lib.epsil" import all` followed by `haversine(1, 2)` gave the

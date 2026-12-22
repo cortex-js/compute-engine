@@ -227,6 +227,49 @@ function decimalOfDouble(d: number, prec: number): BigDecimal | undefined {
   return binaryValueOfDouble(d).toPrecision(Math.floor(prec));
 }
 
+/**
+ * The exact order of `x` and `y` when one is a finite real double and the other
+ * a finite real big decimal, at any precision: the double is read by its
+ * binary value, and neither number is rounded. `undefined` for any other pair.
+ *
+ * An exact order compares a double with an exact number by the binary value
+ * of the double. It must read the double in the same way beside a decimal:
+ * the double nearest to `14/15` is above `14/15`, which is above the decimal
+ * of the shortest digits of that double, so the double is above the decimal.
+ */
+export function orderOfDoubleAndDecimal(
+  x: Expression,
+  y: Expression
+): -1 | 0 | 1 | undefined {
+  // The conversion of the double is the costly step, so it is made only when
+  // the other number is a decimal.
+  const u = finiteDoubleOf(x);
+  const decimal = decimalOf(u !== undefined ? y : x);
+  if (decimal === undefined) return undefined;
+  const d = u ?? finiteDoubleOf(y);
+  if (d === undefined) return undefined;
+  const c = binaryValueOfDouble(d).cmp(decimal);
+  if (c === 0) return 0;
+  return c < 0 === (u !== undefined) ? -1 : 1;
+}
+
+/** The value of the number literal `x` when it holds a finite real double,
+ *  else `undefined`. */
+function finiteDoubleOf(x: Expression): number | undefined {
+  if (!isNumber(x) || x.isComplex) return undefined;
+  const d = doublePart(x.numericValue, 're');
+  return d !== undefined && Number.isFinite(d) ? d : undefined;
+}
+
+/** The value of the number literal `x` when it holds a finite real big
+ *  decimal, else `undefined`. */
+function decimalOf(x: Expression): BigDecimal | undefined {
+  if (!isNumber(x) || x.isComplex) return undefined;
+  const v = x.numericValue;
+  if (typeof v === 'number' || v instanceof ExactNumericValue) return undefined;
+  return v.bignumRe?.isFinite() ? v.bignumRe : undefined;
+}
+
 /** True when the numeric value `v` is a double, or a pair of doubles, that
  *  is not made of safe integers: a machine value, or a JavaScript number. */
 function isDouble(v: number | NumericValue): boolean {

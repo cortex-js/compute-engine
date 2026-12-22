@@ -68,7 +68,10 @@ import {
 } from '../boxed-expression/compare.js';
 import { exactCompareNumbers } from '../boxed-expression/constraint-subject.js';
 import { isKindValue } from '../boxed-expression/kind-compare.js';
-import { isSameValueTree } from '../boxed-expression/number-values.js';
+import {
+  isSameValueTree,
+  orderOfDoubleAndDecimal,
+} from '../boxed-expression/number-values.js';
 import { asRational } from '../boxed-expression/numerics.js';
 import { halfTurnAngle } from '../boxed-expression/trigonometry.js';
 import {
@@ -347,13 +350,17 @@ function doublesOf(r: Range): Interval {
 /**
  * The order of the endpoints `x` and `y` (class 1 or 2), or `undefined` when
  * it is not decided. Two number literals are compared exactly
- * (`exactCompareNumbers()`, a float as the rational it holds); two exact
- * values by the engine's exact comparison (`exactConstantOrder()`), where a
- * tie of two values that are not identical (two values closer than the
- * working precision) is not decided; a float and an exact constant by their
- * outward doubles.
+ * (`orderOfDoubleAndDecimal()` and `exactCompareNumbers()`, a float as the
+ * rational it holds); two exact values by the engine's exact comparison
+ * (`exactConstantOrder()`), where a tie of two values that are not identical
+ * (two values closer than the working precision) is not decided; a float and
+ * an exact constant by their outward doubles.
  */
 function endpointOrder(x: Expression, y: Expression): -1 | 0 | 1 | undefined {
+  // Before `isSameValueTree()`, which matches a double and a decimal that agree
+  // to the working precision
+  const order = orderOfDoubleAndDecimal(x, y);
+  if (order !== undefined) return order;
   if (x === y || isSameValueTree(x, y)) return 0;
   const xi = infinitySign(x);
   const yi = infinitySign(y);
