@@ -295,6 +295,13 @@
 - **`rest` of a `rest`, and other views of a view, of a list with an error
   element give a list**, not a set, so repeated elements and the order are kept.
 
+### Performance
+
+- **A derivative, an integral, a limit or a series no longer takes longer when
+  the program declares thousands of names** (CE-3883). With 10,000 declared
+  names, evaluating `D(x^2, x)` took about 200 µs and now takes about 25 µs, as
+  with no declared name.
+
 ## 0.232.1 _2026-12-21_
 
 ### Resolved Issues

@@ -1,4 +1,5 @@
 import { moduleOfName } from './module-registry.js';
+import { ScopeBindings } from './scope-bindings.js';
 
 /**
  * Whether a user binding shadows a standard-library name.
@@ -1100,11 +1101,12 @@ export function isShadowedSymbol(sym: {
  * where the user defines no function with a library name.
  *
  * The search reads only the bindings of the scopes between the current
- * scope and the system scope, and the system scope holds the whole standard
- * library. So the cost is in proportion to the number of user names, not to
- * the size of the library. A function parameter is not included: it is
- * declared in the scope of its function body, which is not in the current
- * scope chain.
+ * scope and the system scope. In a scope that can hold many names
+ * (`ScopeBindings`), it reads only the names that the system scope binds
+ * too, so the cost does not depend on the number of user names. In another
+ * scope (the locals of a block, the frame of a call), it reads each name. A
+ * function parameter is not included: it is declared in the scope of its
+ * function body, which is not in the current scope chain.
  */
 export function shadowedLibraryNames(ce: {
   lookupDefinition(name: string): unknown;
@@ -1128,7 +1130,13 @@ export function shadowedLibraryNames(ce: {
   type ScopeLike = typeof ce.context.lexicalScope;
   let scope = ce.context.lexicalScope as ScopeLike | null;
   while (scope && scope !== (system as unknown)) {
-    for (const name of scope.bindings.keys())
+    const bindings = scope.bindings;
+    const names =
+      bindings instanceof ScopeBindings &&
+      system.bindings instanceof ScopeBindings
+        ? bindings.namesAlsoIn(system.bindings)
+        : bindings.keys();
+    for (const name of names)
       if (!result.has(name) && shadowsLibraryName(ce, name)) result.add(name);
     scope = scope.parent as ScopeLike | null;
   }
