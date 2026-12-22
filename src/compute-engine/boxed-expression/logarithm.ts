@@ -1,5 +1,5 @@
 import type { Expression } from '../global-types.js';
-import { isEligibleRealRewrite } from '../function-properties/index.js';
+import { isEligibleByType } from '../function-properties/index.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
 import { asFloat, hasFloatOperand } from './float-result.js';
 import {
@@ -16,7 +16,7 @@ import {
 export function isRealLogExponent(exponent: Expression): boolean {
   let seen: Set<Expression> | undefined;
   function visit(x: Expression): boolean {
-    if (!isEligibleRealRewrite(x)) return false;
+    if (!isEligibleByType(x)) return false;
     if (!isFunction(x) || x.isExtendedReal === true || seen?.has(x))
       return true;
     seen ??= new Set();

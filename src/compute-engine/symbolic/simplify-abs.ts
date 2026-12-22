@@ -1,6 +1,7 @@
 import type { Expression, RuleStep } from '../global-types.js';
 import { isFunction } from '../boxed-expression/type-guards.js';
 import { isEligibleRealRewrite } from '../function-properties/index.js';
+import { signFromAssumptions } from './sign-from-assumptions.js';
 
 /**
  * Abs simplification rules consolidated from simplify-rules.ts.
@@ -68,13 +69,14 @@ function simplifyAbsCore(x: Expression): RuleStep | undefined {
 
   const ce = x.engine;
 
+  const sign = signFromAssumptions(op);
+
   // |x| -> x when x is non-negative
-  if (op.isNonNegative === true) return { value: op, because: '|x| -> x' };
+  if (sign === 1) return { value: op, because: '|x| -> x' };
 
   // |x| -> -x when x is non-positive (includes x < 0 and x = 0)
   // Note: -0 = 0, so this is mathematically correct
-  if (op.isNonPositive === true)
-    return { value: op.neg(), because: '|x| -> -x' };
+  if (sign === -1) return { value: op.neg(), because: '|x| -> -x' };
 
   // |z| -> exact modulus when z is a constant complex expression whose
   // magnitude reduces to a real number (|3+4i| -> 5, |1+i| -> √2, the Kahan
@@ -100,8 +102,9 @@ function simplifyAbsCore(x: Expression): RuleStep | undefined {
     // Find if any factor has known sign
     for (let i = 0; i < ops.length; i++) {
       const factor = ops[i];
+      const factorSign = signFromAssumptions(factor);
 
-      if (factor.isNonNegative === true) {
+      if (factorSign === 1) {
         // |x * y| -> x * |y| when x is non-negative
         const otherFactors = ops.filter((_, idx) => idx !== i);
         const remaining =
@@ -114,7 +117,7 @@ function simplifyAbsCore(x: Expression): RuleStep | undefined {
         };
       }
 
-      if (factor.isNonPositive === true) {
+      if (factorSign === -1) {
         // |x * y| -> (-x) * |y| when x is non-positive
         const otherFactors = ops.filter((_, idx) => idx !== i);
         const remaining =
@@ -207,8 +210,8 @@ function simplifyAbsCore(x: Expression): RuleStep | undefined {
         };
       }
 
-      // |x^n| -> |x|^n when n is irrational
-      if (exp.isRational === false) {
+      // |x^n| -> |x|^n when n is a real irrational (|e^i| is 1, not e^i)
+      if (exp.isRational === false && exp.isExtendedReal !== false) {
         return {
           value: ce._fn('Abs', [base]).pow(exp),
           because: '|x^n| -> |x|^n when n is irrational',

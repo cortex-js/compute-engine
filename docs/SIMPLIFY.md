@@ -105,6 +105,29 @@ For an unconstrained `x`:
 Even powers use the absolute-value form. Odd and irrational exponents use the
 optimistic generic-real convention.
 
+An expression that holds a non-real constant is not a generic real:
+`sqrt((x + i)^2)`, `ln((x + i)^3)` and `abs(x + i)^2` stay as they are.
+
+### The sign of the operand of an absolute value
+
+`abs(x)` is `x` or `-x` when the sign of `x` is known, from its type or from the
+assumptions (`signFromAssumptions()` in `symbolic/sign-from-assumptions.ts`).
+Besides the sign of a symbol, the assumptions prove:
+
+- the sign of a difference of two symbols: with `c > r`, `abs(r - c)` is
+  `c - r`;
+- the sign of a trigonometric function on an interval of its argument: with
+  `0 < t < π`, `abs(sin(t))` is `sin(t)`. The argument is `a·t + b` with a
+  number `a` and a constant `b`;
+- the sign of a sum that holds a sine or a cosine of a real argument: with
+  `c > r > 0`, `abs(c + r·cos(u))` is `c + r·cos(u)`, because it is at least
+  `c - r`. The bound must have a known sign or be a difference of two ordered
+  symbols: `abs(2c + r·cos(u))` stays. A symbol with no declared type is read
+  as real, as in the table above.
+
+`.sgn` and the comparisons do not use the last two: `sin(t) > 0` stays
+undecided.
+
 ### Combining or splitting logarithms requires non-negative arguments
 
 `ln(a) + ln(b) → ln(ab)` and `ln(a) − ln(b) → ln(a/b)` (and the same for

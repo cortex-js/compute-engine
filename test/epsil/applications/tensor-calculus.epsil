@@ -668,12 +668,7 @@ function orthogonalCurvature(g: matrix, xs: list<symbol>, w) {
 // workaround (CE-3936): `simplify` runs for more than a minute on the
 // component R^v_uuv of the torus, so its curvature comes from the formula
 // for an orthogonal metric.
-// workaround (CE-3928): with c > rho > 0, `sqrt(det g)` simplifies to
-// `rho * |c + rho * cos(u)|`; the absolute value is removed by a rule.
-// workaround: the rule stage applies to a name, not to the call: a stage
-// matches a call as written, before the call runs.
 let torusArea = areaElement(torus)
-torusArea = torusArea |> abs(c + rho * cos(u)) -> c + rho * cos(u)
 check("area element of the torus", torusArea, rho * (c + rho * cos(u)))
 let torusK = orthogonalCurvature(torus, torusCoords, torusArea)
 checkZero(
@@ -877,10 +872,7 @@ function laplacian(f, g: matrix, xs: list<symbol>, volume) {
 
 let hCyl = scaleFactors(cylindrical)
 check("cylindrical scale factors", hCyl, [1, r, 1])
-// workaround (CE-3928): with 0 < theta < pi, `sqrt(r^2 sin(theta)^2)` is
-// `r * |sin(theta)|`; the absolute value is removed by a rule.
 let hSph = scaleFactors(spherical)
-hSph = hSph |> abs(sin(theta)) -> sin(theta)
 check("spherical scale factors", hSph, [1, r, r * sin(theta)])
 
 // Cylindrical coordinates: x x^ + y y^ has divergence 2, the rigid rotation

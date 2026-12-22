@@ -50,6 +50,19 @@
   sums and rational multiples of angles. The coefficients must be exact real
   numbers or symbols: a sum with a decimal coefficient does not change.
 
+- **`simplify` removes an absolute value whose sign follows from the
+  assumptions** (CE-3928). With `0 < t < pi`, `|sin(t)|` is `sin(t)`. With
+  `c > r` and `r > 0`, `|c + r * cos(u)|` is `c + r * cos(u)` and `|r - c|` is
+  `c - r`. These stayed as they were. The same holds for the other trigonometric
+  functions and for `sqrt`: with `r > 0`, `sqrt(r^2 * sin(t)^2)` is
+  `r * sin(t)`. The square root of a negative even power is simplified too:
+  `sqrt(x^(-4))` is `x^(-2)`; it did not change.
+
+- **`simplify` does not read an expression with a non-real constant as a real
+  number** (CE-3928). `sqrt((x + i)^2)` became `|x + i|`, `|x + i|^2` became
+  `(x + i)^2`, `ln((x + i)^3)` became `3ln(x + i)` and `|e^i|` became `e^i`,
+  which have other values. These expressions now stay as they are.
+
 - **A problem in an Epsil module is reported once, at the first import that
   leads to it** (CE-3746). When `arm.epsil` declares `let table = …`,
   `from "./arm.epsil" import rows, cols` gives one `module-mutable-state` error,

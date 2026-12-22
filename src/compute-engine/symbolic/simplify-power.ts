@@ -791,8 +791,8 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
       const exp = arg.op2;
 
       if (base && exp?.isSame(rootIndex)) {
-        // Even root: return |x|
-        if (rootIndex.isEven === true) {
+        // Even root of a real: return |x|
+        if (rootIndex.isEven === true && isEligibleRealRewrite(base)) {
           return {
             value: ce._fn('Abs', [base]),
             because: 'root(x^n, n) -> |x| when n even',
@@ -1052,9 +1052,12 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
             };
           }
 
-          // sqrt(x^{2n}) -> |x|^n for positive integer n (x^n when x >= 0
-          // or n is even)
-          if (exp.isEven === true && exp.isPositive === true) {
+          // sqrt(x^{2n}) -> |x|^n for an integer n that is not 0 (x^n when
+          // x >= 0 or n is even)
+          if (
+            exp.isEven === true &&
+            (exp.isPositive === true || exp.isNegative === true)
+          ) {
             return {
               value: absPower(base, exp.div(2)),
               because: 'sqrt(x^{2n}) -> |x|^n',
