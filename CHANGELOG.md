@@ -23,6 +23,15 @@
   The result of `prepare()` and of `check()` has a new property, `failedImports`:
   the range of each import that a problem prevents.
 
+- **`trigReduce` of an expression with a quotient of trigonometric functions
+  gives a real expression** (CE-3814). `trigReduce(tan(x))` is `tan(x)`, and
+  `trigReduce(tan(x) * cos(x) - sin(x))` is 0; each was a sum of quotients of
+  complex exponentials. The same holds for `sec`, `cot`, `csc` and the
+  hyperbolic functions, for a denominator (`trigReduce(sin(2x) / cos(x))` is
+  `2sin(x)`) and in another function (`trigReduce(sqrt(sin(x)^2))`). A power or
+  a product with a quotient that does not cancel is written with one of these
+  functions: `trigReduce(tan(x)^2)` is `sec(x)^2 - 1`.
+
 - **`epsil doc` explains each protocol error code, and the error of an ambiguous
   protocol call says what to write** (CE-3734). When `integer` conforms to
   `Monoid` and `Scalable`, which both declare `mul`, the error of `mul(3, 4)`

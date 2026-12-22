@@ -155,6 +155,14 @@ trigReduce(cos(x)^3)
 // ➔ 1/4 * cos(3x) + 3/4 * cos(x)
 ```
 
+A quotient such as `tan(x)` or `sec(x)` has no such form. `trigReduce` cancels
+it when it can, and keeps the others:
+
+```epsil
+trigReduce(tan(x) * cos(x) + tan(x) * sin(x))
+// ➔ -cos(x) + sin(x) + sec(x)
+```
+
 `trigToExp` writes the functions with the complex exponential:
 
 ```epsil
