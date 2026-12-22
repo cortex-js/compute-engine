@@ -2,6 +2,13 @@
 
 ### Resolved Issues
 
+- **In Epsil, a loop written as the argument of a call gets a hint that is valid
+  code** (CE-3900). For `timing(for k in 1..3 { s = s + k })`, the hint is
+  `timing(do { for k in 1..3 { s = s + k } })`; it was
+  `timing(for, k in 1..3 { s = s + k })`, which has the same error. `const` or
+  `let` in an argument, as in `f(const x = 3)`, no longer gets a hint to add a
+  comma after it.
+
 - **A recursive function that walks down an expression gives its value**
   (CE-3798). A call that passes a part of its argument to the recursive call (an
   operand, the rest of a sum, the rest of a written-out list) is now evaluated
@@ -242,6 +249,10 @@
   `205/9 degC`, which an Epsil program reads as 205 divided by `9 degC`. This
   changes `toString()` and `print`; the MathJSON and the LaTeX are the same. A
   quantity with an integer or a decimal magnitude still prints as `2.5 m`.
+
+- **An Epsil loop where an expression is expected has its own error code**
+  (CE-3900). For `y = for k in 1..3 { k }`, the code is `loop-in-expression`; it
+  was `reserved-word`. The same holds for a `while` loop.
 
 ### Bug Fixes
 

@@ -1975,6 +1975,17 @@ After an arrow, omit the optional `do`:
 counter => { counter = counter + 1; counter }
 ```
 
+A `for` or `while` loop is a statement. To use one where an expression is
+expected, for example as the argument of a call, put it in a `do` block:
+
+```epsil
+let s = 0
+let (us, _) = timing(do { for k in 1..3 { s = s + k } })
+s      // ➔ 6
+```
+
+Without the `do` block, the loop is a `loop-in-expression` diagnostic.
+
 A `do` **not** followed by `{` is an `opening-bracket-expected` diagnostic.
 
 ## `break` and `continue`

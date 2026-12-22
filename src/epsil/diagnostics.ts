@@ -5,6 +5,7 @@
 export type DiagnosticCode =
   | 'asymmetric-operator-whitespace' // %0 = operator
   | 'reserved-word' // %0 = word
+  | 'loop-in-expression' // %0 = `for` or `while` — a loop, which is a statement, in expression position (`timing(for k in ks { … })`). Carries a fixit that wraps the loop in `do { … }`
   | 'binary-number-expected'
   | 'closing-bracket-expected' // %0 = bracket
   | 'legacy-interpolation'
