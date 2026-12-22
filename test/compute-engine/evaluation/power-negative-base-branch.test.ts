@@ -6,6 +6,7 @@ import {
   realPowerReconstructionDigits,
 } from '../../../src/compute-engine/boxed-expression/arithmetic-power';
 import { isFunction } from '../../../src/compute-engine/boxed-expression/type-guards';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 /**
  * A negative base with an exact rational exponent `p/q` in lowest terms and an
@@ -102,16 +103,12 @@ describe('NEGATIVE BASE: exact-rational branch decision', () => {
       // terms have a ~1e10 denominator, which the coincidence budget declines
       // outright — `undefined` and an even denominator are the same answer to
       // the caller: the principal complex value.)
-      expect(isRealBranch(branchTerms(undefined, 0.3333333333))).toBe(
-        false
-      );
+      expect(isRealBranch(branchTerms(undefined, 0.3333333333))).toBe(false);
       expect(branchTerms(undefined, 0.3)).toEqual([3, 10]);
       expect(branchTerms(undefined, 0.25)).toEqual([1, 4]);
       // ...not even at machine precision, where the tolerance is widest.
       atPrecision(15, () => {
-        expect(
-          isRealBranch(branchTerms(undefined, 0.3333333333))
-        ).toBe(false);
+        expect(isRealBranch(branchTerms(undefined, 0.3333333333))).toBe(false);
         expect(branchTerms(undefined, 0.3)).toEqual([3, 10]);
       });
     });
@@ -164,22 +161,16 @@ describe('NEGATIVE BASE: exact-rational branch decision', () => {
       // MACHINE_PRECISION floor `setPrecision` does — it writes a GLOBAL of 3,
       // a 1%-wide window, which snaps anything to a small rational. The window
       // is clamped at 15 digits, so the branch cannot depend on it.
-      const at3 = atPrecision(3, () =>
-        branchTerms(undefined, 1.234567)
-      );
-      const at15 = atPrecision(15, () =>
-        branchTerms(undefined, 1.234567)
-      );
+      const at3 = atPrecision(3, () => branchTerms(undefined, 1.234567));
+      const at15 = atPrecision(15, () => branchTerms(undefined, 1.234567));
       expect(at3).toEqual(at15);
       expect(isRealBranch(at3)).toBe(false);
       expect(
-        isRealBranch(
-          atPrecision(3, () => branchTerms(undefined, Math.PI))
-        )
+        isRealBranch(atPrecision(3, () => branchTerms(undefined, Math.PI)))
       ).toBe(false);
-      expect(
-        atPrecision(3, () => branchTerms(undefined, 100 / 3))
-      ).toEqual([100, 3]);
+      expect(atPrecision(3, () => branchTerms(undefined, 100 / 3))).toEqual([
+        100, 3,
+      ]);
     });
 
     it('recovers a rational rounded at the WORKING precision, not the ulp', () => {
@@ -196,21 +187,15 @@ describe('NEGATIVE BASE: exact-rational branch decision', () => {
         atPrecision(17, () => branchTerms(undefined, machine100over3))
       ).toBeUndefined();
       atPrecision(15, () => {
-        expect(branchTerms(undefined, machine100over3)).toEqual([
-          100, 3,
-        ]);
+        expect(branchTerms(undefined, machine100over3)).toEqual([100, 3]);
         // Large terms: 1000001/3 numericizes to 333333.666666667, 2.9e-10 from
         // its exact value — past the 1e-12 absolute bound this gate used to
         // carry, and well inside the 3.3e-9 precision-scaled tolerance that
         // replaced it.
-        expect(branchTerms(undefined, 333333.666666667)).toEqual([
-          1000001, 3,
-        ]);
+        expect(branchTerms(undefined, 333333.666666667)).toEqual([1000001, 3]);
         // An EVEN denominator must survive the wider tolerance: 7/6 numericizes
         // to 1.16666666666667 and must stay on the complex branch.
-        expect(branchTerms(undefined, 1.16666666666667)).toEqual([
-          7, 6,
-        ]);
+        expect(branchTerms(undefined, 1.16666666666667)).toEqual([7, 6]);
       });
     });
 
@@ -231,18 +216,14 @@ describe('NEGATIVE BASE: exact-rational branch decision', () => {
     it('measures faithfulness at the same width the budget is charged for', () => {
       // Admitted through the old 1e-12 floor; its own tolerance is ~2.2e-17.
       expect(
-        atPrecision(17, () =>
-          branchTerms(undefined, 0.02490069718328337)
-        )
+        atPrecision(17, () => branchTerms(undefined, 0.02490069718328337))
       ).toBeUndefined();
       // The floor was never load-bearing for a genuine rounding: a p/q rounded
       // at the working precision lands well inside `tol` (worst case ~0.47·tol
       // over the terms exercised here), so tightening cannot cost a legitimate
       // reconstruction — the rows above still resolve.
       expect(
-        atPrecision(16, () =>
-          branchTerms(undefined, 11.44444444444444)
-        )
+        atPrecision(16, () => branchTerms(undefined, 11.44444444444444))
       ).toEqual([103, 9]);
     });
 
@@ -1054,5 +1035,208 @@ describe('evaluate handler receives the canonical expression', () => {
         numericApproximation: true,
       });
     expect(raw).toBe('1/3');
+  });
+});
+
+/**
+ * A power of a negative base is the real root when the denominator of the
+ * exponent is odd, and the principal value when it is even. A product, a
+ * quotient or a power of such powers is rewritten only when the value at a
+ * negative base stays the same.
+ */
+describe('NEGATIVE BASE: exponents that cannot be added (CE-4074)', () => {
+  const EXPONENTS: [number, number][] = [
+    [1, 2],
+    [-1, 2],
+    [3, 2],
+    [1, 6],
+    [5, 6],
+    [3, 4],
+    [1, 3],
+    [-2, 3],
+    [2, 3],
+    [1, 1],
+    [-1, 1],
+  ];
+  const power = ([p, q]: [number, number]): any =>
+    q === 1 ? ['Power', 'x', p] : ['Power', 'x', ['Rational', p, q]];
+
+  function expectSameValue(e: any, rewritten: any) {
+    for (const x of [-8, 2.3]) {
+      const a = parts(e.subs({ x }));
+      const b = parts(rewritten.subs({ x }));
+      const size = 1 + Math.hypot(a.re, a.im);
+      const label = `${e} => ${rewritten} at ${x}`;
+      expect(
+        `${label}: ${Math.hypot(a.re - b.re, a.im - b.im) / size < 1e-9}`
+      ).toBe(`${label}: true`);
+    }
+  }
+
+  it('the program of the issue gives the value of `g` for `f`', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `let f = x^(1/2) * x^(2/3)
+function g(x) { x^(1/2) * x^(2/3) }
+function h(x) { x^(7/6) }
+[f, N(g(-8)), N(h(-8))]`
+    );
+    if (!isFunction(r.value)) throw new Error('expected a list');
+    const [f, g, h] = r.value.ops;
+    expect(f.toString()).toBe('x^(2/3) * sqrt(x)');
+    expect(g.im).toBeCloseTo(8 * Math.SQRT2, 10);
+    expect(g.re).toBeCloseTo(0, 10);
+    expect(h.re).toBeCloseTo(-9.797958971132712, 10);
+    const atMinus8 = f.subs({ x: -8 }).N();
+    expect([atMinus8.re, atMinus8.im]).toEqual([g.re, g.im]);
+  });
+
+  it('the TypeScript expressions of the issue keep their value', () => {
+    const engine = new ComputeEngine();
+    const u = engine.box([
+      'Multiply',
+      ['Sqrt', 'x'],
+      ['Power', 'x', ['Rational', 2, 3]],
+    ]);
+    expect(u.subs({ x: -8 }).N().im).toBeCloseTo(8 * Math.SQRT2, 10);
+    expect(u.evaluate().subs({ x: -8 }).N().im).toBeCloseTo(8 * Math.SQRT2, 10);
+    engine.declare('t', 'real');
+    const v = engine.box([
+      'Multiply',
+      ['Sqrt', 't'],
+      ['Power', 't', ['Rational', 4, 3]],
+    ]);
+    const direct = v.subs({ t: -8 }).N();
+    const after = v.evaluate().subs({ t: -8 }).N();
+    expect(after.im).toBeCloseTo(direct.im, 8);
+    expect(after.re).toBeCloseTo(direct.re, 8);
+  });
+
+  for (const operation of ['evaluate', 'simplify', 'Together', 'Factor'])
+    it(`products and quotients keep their value: ${operation}`, () => {
+      const engine = new ComputeEngine();
+      const apply = (e: any) =>
+        operation === 'evaluate'
+          ? e.evaluate()
+          : operation === 'simplify'
+            ? e.simplify()
+            : engine.function(operation, [e]).evaluate();
+      for (const a of EXPONENTS)
+        for (const b of EXPONENTS)
+          for (const e of [
+            ['Multiply', power(a), power(b)],
+            ['Divide', power(a), power(b)],
+          ]) {
+            const expr = engine.box(e as any);
+            expectSameValue(expr, apply(expr));
+          }
+    });
+
+  it('the form does not depend on the order or the grouping', () => {
+    const engine = new ComputeEngine();
+    const form = (...es: [number, number][]) =>
+      engine.box(['Multiply', ...es.map(power)] as any).evaluate();
+    for (const a of EXPONENTS)
+      for (const b of EXPONENTS)
+        for (const c of [
+          [1, 1],
+          [1, 2],
+          [1, 6],
+          [2, 3],
+        ] as [number, number][]) {
+          const abc = form(a, b, c);
+          expect(form(c, b, a).toString()).toBe(abc.toString());
+          expect(
+            form(b, c)
+              .mul(engine.box(power(a)))
+              .toString()
+          ).toBe(abc.toString());
+          expect(abc.evaluate().toString()).toBe(abc.toString());
+        }
+  });
+
+  it('exponents are added when the value is the same', () => {
+    const engine = new ComputeEngine();
+    const form = (...es: [number, number][]) =>
+      engine
+        .box(['Multiply', ...es.map(power)] as any)
+        .evaluate()
+        .toString();
+    expect(form([1, 2], [1, 2])).toBe('x');
+    expect(form([1, 2], [1, 1])).toBe('x^(3/2)');
+    expect(form([1, 3], [2, 3])).toBe('x');
+    expect(form([1, 6], [1, 6], [1, 6])).toBe('sqrt(x)');
+    expect(form([1, 2], [2, 3], [-2, 3])).toBe('sqrt(x)');
+    expect(form([1, 2], [2, 3], [-1, 2])).toBe('x^(2/3)');
+  });
+
+  it('exponents are added for a base that is not negative', () => {
+    const engine = new ComputeEngine();
+    engine.declare('p', 'real<0..>');
+    expect(
+      engine
+        .box(['Multiply', ['Sqrt', 'p'], ['Power', 'p', ['Rational', 2, 3]]])
+        .evaluate()
+        .toString()
+    ).toBe('p^(7/6)');
+    // A value that the variable holds can change, so it is not read
+    engine.assign('w', 8);
+    const held = engine.box([
+      'HoldValues',
+      ['Multiply', ['Sqrt', 'w'], ['Power', 'w', ['Rational', 2, 3]]],
+    ]);
+    expect(held.evaluate().toString()).toBe('w^(2/3) * sqrt(w)');
+  });
+
+  it('powers and roots of powers keep their value', () => {
+    const engine = new ComputeEngine();
+    const r = (p: number, q: number) => ['Rational', p, q];
+    for (const e of [
+      ['Power', ['Power', 'x', r(5, 6)], 2],
+      ['Power', ['Root', 'x', 6], 2],
+      ['Power', ['Root', 'x', 6], -2],
+      ['Power', ['Root', 'x', 6], 3],
+      ['Power', ['Multiply', ['Sqrt', 'x'], ['Power', 'x', r(2, 3)]], 2],
+      ['Multiply', 3, ['Power', ['Root', 'x', 6], 2]],
+      ['Multiply', 3, ['Power', ['Sqrt', 'x'], r(2, 3)]],
+      ['Multiply', 3, ['Sqrt', ['Root', 'x', 3]]],
+      ['Sqrt', ['Root', 'x', 3]],
+      ['Root', ['Sqrt', 'x'], 3],
+      ['Root', ['Root', 'x', 3], 4],
+    ]) {
+      const expr = engine.box(e as any);
+      expectSameValue(expr, expr.evaluate());
+      expectSameValue(expr, expr.simplify());
+    }
+  });
+
+  it('the approximate exponents of N() are combined in the same way', () => {
+    const engine = new ComputeEngine();
+    for (const latex of ['(x^{5/6})^2', 'x^{5/6}x^{5/6}', '\\sqrt{x}x^{2/3}']) {
+      const expr = engine.parse(latex);
+      expectSameValue(expr, expr.N());
+    }
+    expect(engine.parse('(x^{3/4})^2').N().toString()).toBe('x^(1.5)');
+  });
+
+  it('a base with an effect is evaluated once', () => {
+    const engine = new ComputeEngine();
+    let calls = 0;
+    engine.declare('draw', {
+      signature: '() -> real',
+      pure: false,
+      evaluate: () => engine.number(-2 - ++calls),
+    });
+    const square = ['Power', ['Power', ['draw'], ['Rational', 5, 6]], 2];
+    for (const e of [
+      square,
+      ['Multiply', square, 'y'],
+      ['Divide', 'y', square],
+      ['Multiply', ['Power', ['Root', ['draw'], 6], 4], 'y'],
+    ]) {
+      calls = 0;
+      engine.box(e as any).evaluate();
+      expect(calls).toBe(1);
+    }
   });
 });

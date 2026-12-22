@@ -46,6 +46,7 @@ import { simplifyInfinity } from './simplify-infinity.js';
 import { simplifyLog } from './simplify-log.js';
 import { simplifyPower, canCombineSameBase } from './simplify-power.js';
 import { sameBasePowers } from '../boxed-expression/same-base-powers.js';
+import { canAddExponents } from '../boxed-expression/branch-exponents.js';
 import { negatedArgument, oddEvenStep, simplifyTrig } from './simplify-trig.js';
 import { simplifyHyperbolic } from './simplify-hyperbolic.js';
 import { simplifyTrigSum } from './simplify-trig-sum.js';
@@ -1597,8 +1598,23 @@ export const SIMPLIFY_RULES: Rule[] = [
       }
     }
 
-    // Any group with two or more terms is combined: a term that cannot be
-    // combined was put in `otherTerms`, or in a group of one term, by the
+    // The powers of a base that can be negative are kept when the sum of
+    // their exponents has another value (`canAddExponents()`)
+    for (const [key, { base, terms }] of baseGroups) {
+      if (
+        terms.length > 1 &&
+        !canAddExponents(
+          base,
+          terms.map((t) => t.exp)
+        )
+      ) {
+        otherTerms.push(...terms.map((t) => t.term));
+        baseGroups.delete(key);
+      }
+    }
+
+    // Any other group with two or more terms is combined: a term that cannot
+    // be combined was put in `otherTerms`, or in a group of one term, by the
     // first pass. Adding the exponents
     // assumes that they commute (ab = ba), which is true for every scalar
     // exponent (see `canCombineSameBase()`).

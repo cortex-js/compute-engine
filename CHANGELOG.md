@@ -18,7 +18,28 @@
   and `KroneckerDelta(1)` as `\delta_{1}`, so this LaTeX reads back as your
   variable where you declare one. A bare `\pi` is always the constant.
 
+- **A product, a quotient or a power of fractional powers of a variable that
+  can be negative keeps more than one power** (CE-4074), where it gave one:
+  `sqrt(x) * root(3)(x)` was `x^(5/6)` and is now `root(3)(x) * sqrt(x)`, and
+  `expand((sqrt(x) + root(3)(x))^2)` was `x + 2x^(5/6) + x^(2/3)` and is now
+  `x + x^(2/3) + 2root(3)(x) * sqrt(x)`. Declare the variable
+  `real<0..>`, or assume `x >= 0`, to get one power.
+
 ### Resolved Issues
+
+- **The exponents of two powers of `x` are added only when the value at a
+  negative `x` stays the same** (CE-4074). `x^(2/3)` is the real root at a
+  negative `x`, and `x^(1/2)` is the principal complex value, so
+  `x^(1/2) * x^(2/3)` is no longer `x^(7/6)`: `evaluate()` gives
+  `x^(2/3) * sqrt(x)`, which is `11.31i` at `x = -8`, as the product is. The
+  same holds for `sqrt(x) * x^(1/6)`, for a quotient such as
+  `sqrt(x) / root(3)(x)`, for `(x^(5/6))^2`, which stays as it is, and for
+  `simplify()`. The exponents are still added when the value is the same
+  (`x^(1/3) * x^(2/3)` is `x`), and when `x` is declared or assumed to be
+  nonnegative. The integral of such a product keeps both powers and is right
+  for a negative `x` too: that of `sqrt(x) * x^(2/3)` is
+  `6/13 * x^(5/3) * sqrt(x)`. The integral of `sqrt(x) / root(3)(x)`, which
+  stayed unevaluated, is `6/7 * x^(2/3) * sqrt(x)`.
 
 - **Small oscillations in numeric limits are easier to distinguish from
   convergence.** The numeric limit of `1 + sin(x)/10^9` at infinity now

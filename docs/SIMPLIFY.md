@@ -279,6 +279,14 @@ and in `.simplify()`: `∛(x³) → x`, `∛(xy) → ∛x·∛y`, `∛(−x) →
 `(x³)^(2/3) → x²` for an unconstrained `x`, while `∛(z³)`, `∛(zw)`, `∛(−z)` and
 `(z³)^(2/3)` stay as written for `z` and `w` declared `complex`.
 
+A power with a rational exponent of even denominator is the principal value.
+Exact rational exponents of one base are therefore added or multiplied only
+when the value at a negative base stays the same, or when the base is known to
+be nonnegative (`boxed-expression/branch-exponents.ts`), by `evaluate()` and by
+`.simplify()`: `x^(1/3)·x^(2/3) → x`, while `√x·x^(2/3)`, `√x·x^(1/6)` and
+`(x^(5/6))^2` keep their powers. A symbolic exponent is combined with no such
+test (`x^a·x^b → x^(a+b)`).
+
 ## Recursion and ordering constraints
 
 - Do not call `.simplify()` from inside a simplification rule or from a helper

@@ -33,7 +33,17 @@ import { expand, expandAll } from '../boxed-expression/expand.js';
 import { contextAssumptions } from '../boxed-expression/constraint-subject.js';
 import { rationalPartsAsWritten } from '../boxed-expression/rational-body.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
-import { asExactSmallInteger } from '../boxed-expression/numerics.js';
+import {
+  asExactSmallInteger,
+  exactRationalExponent,
+} from '../boxed-expression/numerics.js';
+import {
+  combinedExponents,
+  nestedExponents,
+} from '../boxed-expression/branch-exponents.js';
+import { add as rationalAdd } from '../numerics/rationals.js';
+import { lcm } from '../numerics/numeric-bigint.js';
+import type { Rational } from '../numerics/types.js';
 import {
   limit as numericLimit,
   LIMIT_PROBE_ITERATION_BUDGET,
@@ -1398,6 +1408,7 @@ function signNearFromParts(
     }
     return sign;
   }
+  if (op === 'Add') return signOfRadicalSumNear(d, x, a, dir, ce);
   const power = asPower(d, ce);
   if (
     power !== undefined &&
@@ -1441,6 +1452,234 @@ function asPower(
   if (e.operator === 'Root')
     return { base: o1(e), exponent: ce.function('Divide', [ce.One, o2(e)]) };
   return undefined;
+}
+
+/**
+ * The sign near `a`, on the side `dir` (±1), of a sum with fractional powers
+ * of the distance to `a`, such as `x − x^(3/2)`, which has no Laurent
+ * expansion in `x`. With `x = a + dir·t^n`, for `n` a common denominator of
+ * the exponents, the sum has an expansion in `t` at 0, from above.
+ */
+function signOfRadicalSumNear(
+  d: Expression,
+  x: string,
+  a: Expression,
+  dir: number,
+  ce: ComputeEngine
+): 1 | -1 | undefined {
+  if (!callsOnlyPureLibraryOperators(d)) return undefined;
+  // The denominators of nested powers are multiplied: `√(x + √x)` is
+  // `t·√(1 + t²)` with `x = t⁴`
+  const denominator = (u: Expression): bigint => {
+    if (!isFunction(u) || !u.has(x)) return 1n;
+    const n = u.ops.map(denominator).reduce(lcm, 1n);
+    const power = asPower(u, ce);
+    const r = power && exactRationalExponent(power.exponent);
+    return r ? n * BigInt(r[1]) : n;
+  };
+  const n = denominator(d);
+  if (n <= 1n || n > 100n) return undefined;
+
+  // `x` is the name of `t` in the result
+  const t = ce.symbol(x);
+  const point = exactAnchor(a, ce).add(t.pow(ce.number(n)).mul(ce.number(dir)));
+  // The exponent of `u`, a multiple of an integer power of `t`
+  const degree = (u: Expression): number | undefined => {
+    if (!u.has(x)) return 0;
+    if (isSymbol(u)) return 1;
+    if (u.operator === 'Negate') return degree(o1(u));
+    if (u.operator === 'Power' && isSymbol(o1(u), x))
+      return asExactSmallInteger(o2(u)) ?? undefined;
+    if (u.operator !== 'Multiply') return undefined;
+    const factors = oo(u).filter((v) => v.has(x));
+    return factors.length === 1 ? degree(factors[0]) : undefined;
+  };
+  // `u` as `t^k·rest`, where `rest` does not go to 0 with a power of `t`
+  const factorT = (u: Expression): { k: number; rest: Expression } => {
+    const terms = u.operator === 'Add' ? oo(u) : [u];
+    const degrees = terms.map(degree);
+    if (degrees.some((k) => k === undefined)) return { k: 0, rest: u };
+    const k = Math.min(...(degrees as number[]));
+    if (k === 0) return { k, rest: u };
+    const scale = t.pow(-k);
+    const rest = ce.function(
+      'Add',
+      terms.map((v) => v.mul(scale))
+    );
+    return { k, rest: rest.evaluate() };
+  };
+  const inT = (u: Expression): Expression => {
+    if (!u.has(x)) return u;
+    if (isSymbol(u)) return point;
+    if (!isFunction(u)) return u;
+    const power = asPower(u, ce);
+    const r = power && exactRationalExponent(power.exponent);
+    if (power && r) {
+      // `(t^k·rest)^r` is `t^(k·r)·rest^r`, because `t` is positive
+      const { k, rest } = factorT(inT(power.base).evaluate());
+      return t
+        .pow(ce.number(k).mul(ce.number(r)))
+        .mul(ce.function('Power', [rest, power.exponent]));
+    }
+    return ce.function(u.operator, u.ops.map(inT));
+  };
+  const { rest } = factorT(inT(d).evaluate());
+  if (!rest.has(x)) return laurentSignNear({ v: 0, coeff: () => rest }, 1);
+  const L = laurentDataNear(rest, x, ce.Zero, 1, ce, 8);
+  return L ? laurentSignNear(L, 1) : undefined;
+}
+
+/**
+ * Whether `e` is known to be real at each point near `a` on the side `dir`
+ * (±1): `isRealWherever()`, and also a logarithm or a power of a base that is
+ * positive there, and a power of a real base whose exponent has an odd
+ * denominator, such as `∛x`.
+ */
+function isRealNear(
+  e: Expression,
+  x: string,
+  a: Expression,
+  dir: number,
+  ce: ComputeEngine,
+  depth: number
+): boolean {
+  if (isRealWherever(e, x)) return true;
+  if (!isFunction(e) || !isLibraryOperator(e)) return false;
+  const power = asPower(e, ce);
+  const r = power && exactRationalExponent(power.exponent);
+  if (r && BigInt(r[1]) % 2n === 1n)
+    return isRealNear(o1(e), x, a, dir, ce, depth);
+  if (power || (e.operator === 'Ln' && e.nops === 1))
+    return (
+      (power === undefined || isRealWherever(power.exponent, x)) &&
+      signNear(o1(e), x, a, dir, ce, depth + 1) === 1 &&
+      isRealNear(o1(e), x, a, dir, ce, depth)
+    );
+  return (
+    REAL_CLOSED_FNS.has(e.operator) &&
+    e.ops.every((u) => isRealNear(u, x, a, dir, ce, depth))
+  );
+}
+
+/**
+ * `e` with one power in place of the powers of one base in each product and
+ * quotient whose exponents cannot be added for a base of unknown sign:
+ * `√x/∛x` (`combinedExponents()`). Near `a`, on the side `dir` (±1), the sign
+ * of the base can be known: for a positive `u` the power is `u^(1/6)`, and for
+ * a negative one it is a constant times `(-u)^(1/6)`. Without this step, the
+ * quotient is a form `0/0` that a derivative does not resolve. Return `e`
+ * when there is no such product, or when the sign of the base is not known.
+ */
+function combinePowersNear(
+  e: Expression,
+  x: string,
+  a: Expression,
+  dir: number,
+  ce: ComputeEngine,
+  depth: number
+): Expression {
+  if (!isFunction(e) || !isLibraryOperator(e) || !e.has(x)) return e;
+  // The variable of a binder is not a point near `a`. A comparison has the
+  // value near `a`, not the one of the limits of its operands.
+  if (e.operator === 'Function' || e.operatorDefinition?.scoped) return e;
+  if (e.type.matches('boolean')) return e;
+  const ops = e.ops.map((op) => combinePowersNear(op, x, a, dir, ce, depth));
+  const f = ops.every((op, i) => op === e.ops[i])
+    ? e
+    : ce.function(e.operator, ops);
+  if (f.operator !== 'Multiply' && f.operator !== 'Divide') return f;
+
+  // The terms of `(√x − ∛x)/∛x` are combined one by one. Their operands are
+  // combined already, so only the factors of each quotient are read.
+  if (f.operator === 'Divide' && o1(f).operator === 'Add') {
+    const terms = oo(o1(f)).map((t) => ce.function('Divide', [t, o2(f)]));
+    const combined = terms.map((t) =>
+      combineFactorsNear(t, x, a, dir, ce, depth)
+    );
+    if (combined.some((t, i) => t !== terms[i]))
+      return ce.function('Add', combined).evaluate();
+  }
+  return combineFactorsNear(f, x, a, dir, ce, depth);
+}
+
+/** `combinePowersNear()` for the factors of the product or quotient `f`. The
+ * operands of the factors are not changed. */
+function combineFactorsNear(
+  f: Expression,
+  x: string,
+  a: Expression,
+  dir: number,
+  ce: ComputeEngine,
+  depth: number
+): Expression {
+  // The factors `(base^inner)^outer` of `f`, with an integer `outer`
+  type Factor = { base: Expression; inner: Rational; outer: number };
+  const groups: Factor[][] = [];
+  const others: Expression[] = [];
+  const visit = (u: Expression, outer: number): void => {
+    if (u.operator === 'Multiply') oo(u).forEach((v) => visit(v, outer));
+    else if (u.operator === 'Divide') {
+      visit(o1(u), outer);
+      visit(o2(u), -outer);
+    } else {
+      const power = u.has(x) ? asPower(u, ce) : undefined;
+      const n = power && asExactSmallInteger(power.exponent);
+      if (power && typeof n === 'number' && asPower(power.base, ce)) {
+        visit(power.base, outer * n);
+        return;
+      }
+      const inner = power && exactRationalExponent(power.exponent);
+      const factor: Factor =
+        power && inner
+          ? { base: power.base, inner, outer }
+          : { base: u, inner: [1, 1], outer };
+      if (!u.has(x)) {
+        others.push(outer === 1 ? u : u.pow(outer));
+        return;
+      }
+      const group = groups.find((g) => g[0].base.isSame(factor.base));
+      if (group) group.push(factor);
+      else groups.push([factor]);
+    }
+  };
+  visit(f, 1);
+
+  let changed = false;
+  for (const group of groups) {
+    const { base } = group[0];
+    const exponents = group.flatMap(
+      ({ inner, outer }) => nestedExponents(inner, [outer, 1]) ?? []
+    );
+    const side =
+      combinedExponents(exponents).length === 1
+        ? undefined
+        : signNear(base, x, a, dir, ce, depth);
+    // A base that is not real has the principal value for each power, also
+    // when its limit is on the negative axis
+    if (
+      side === undefined ||
+      (side === -1 && !isRealNear(base, x, a, dir, ce, depth))
+    ) {
+      for (const { inner, outer } of group)
+        others.push(base.pow(ce.number(inner)).pow(outer));
+      // The derivatives of these powers do not become simpler
+      if (lHopitalStepsLeft !== undefined)
+        lHopitalStepsLeft = Math.min(lHopitalStepsLeft, 4);
+      continue;
+    }
+    changed = true;
+    const sum = ce.number(exponents.reduce((r, s) => rationalAdd(r, s)));
+    others.push((side === 1 ? base : base.neg()).pow(sum));
+    if (side === -1)
+      for (const { inner, outer } of group)
+        others.push(
+          ce.function('Power', [
+            ce.function('Power', [ce.NegativeOne, ce.number(inner)]),
+            ce.number(outer),
+          ])
+        );
+  }
+  return changed ? ce.function('Multiply', others).evaluate() : f;
 }
 
 /** The heads whose value is real, where it is defined, when their operands
@@ -1811,6 +2050,24 @@ function limitAtFinite(
   //    would give the value AT the point.
   const piecewise = piecewiseLimitAtFinite(e, x, a, dir, ce, depth);
   if (piecewise !== 'none') return piecewise;
+
+  // 0'. Two powers of one base whose exponents cannot be added, as in `√x/∛x`:
+  //     one power on each side of the point. A two-sided limit is the common
+  //     limit of the two sides. The steps below do not read the sign of the
+  //     base, so they are not used when the combined form has no answer:
+  //     `√x·∛x/x^(5/6)` is 1 above 0 and `(-1 + i√3)/2` below 0.
+  if (callsOnlyPureLibraryOperators(e)) {
+    const sides = dir === 0 ? [1, -1] : [dir];
+    const forms = sides.map((side) =>
+      combinePowersNear(e, x, a, side, ce, depth)
+    );
+    if (forms.every((form) => form !== e)) {
+      const [r, below] = forms.map((form, i) =>
+        limitDispatch(form, x, a, sides[i], ce, depth + 1)
+      );
+      return dir !== 0 || (r && below?.isSame(r)) ? r : undefined;
+    }
+  }
 
   // The dominant term alone cannot justify crossing a branch cut. For
   // example, exp(-1/x^2) * sqrt(x) has no real values to the left of 0.

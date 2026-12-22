@@ -141,6 +141,7 @@ import {
   isExactTupleCompanion,
 } from './numeric-tuple-source.js';
 import { staticFact, staticallyTrue } from './static-fact.js';
+import { combinedExponents, nestedExponents } from './branch-exponents.js';
 import {
   isConstantThatMayBeZero,
   isProvablyNonZeroNumerator,
@@ -305,12 +306,12 @@ export class Product {
   }
 
   /** The entries of `terms` whose `term` has a given hash, in the order of
-   * `terms`. `findTerm` reads only the entries with the hash of its
+   * `terms`. `findTerms` reads only the entries with the hash of its
    * argument, so finding the term of a factor does not scan all the terms:
    * the scan made a product of n distinct symbols take a time of the order
    * of n². This is correct because two expressions that are `isSame` have
    * the same hash. Entries with the same hash that are not `isSame` (a hash
-   * collision) are told apart by the `isSame` test in `findTerm`. Every
+   * collision) are told apart by the `isSame` test in `findTerms`. Every
    * change to `terms` goes through `addTerm` and `removeTermAt`, which keep
    * this index up to date. */
   private termIndex = new Map<number, ProductTerm[]>();
@@ -871,12 +872,21 @@ export class Product {
         // quotient that `asNumeratorDenominator()` makes, and
         // `(A·A)/g(x)^2` is a different value.
         const product = rationalMul(exponent, r);
+
         if (
           foldIsSound &&
           (!baseIsNumeric || expIsInteger) &&
           (!collectionShaped || expIsInteger) &&
           !(isNeg(product) && this.isNoncommutingTerm(term.op1))
         ) {
+          // `(x^(1/6))^2` is not `x^(1/3)` for a negative `x`: it is the
+          // product of two powers of `x`.
+          if (!expIsInteger && isIntegerRational(outer)) {
+            if (!this.mulNestedPower(term.op1, r, exponent, inversePower))
+              this.tallyInOrder(term, exponent, inversePower);
+            return;
+          }
+
           // A negative integer power of a base that can be a matrix is
           // tallied as a power, not as a quotient (see `quotient`)
           this.mul(
@@ -898,10 +908,12 @@ export class Product {
       // Don't extract non-integer exponents for numeric bases
       // This keeps √2 symbolic instead of evaluating to 1.414...
       const baseIsNumeric = isNumber(term.op1);
-      if (!baseIsNumeric && !collectionShaped) {
-        this.mul(term.op1, rationalMul(exponent, [1, 2]));
+      if (
+        !baseIsNumeric &&
+        !collectionShaped &&
+        this.mulNestedPower(term.op1, [1, 2], exponent)
+      )
         return;
-      }
       // Otherwise, keep the Sqrt expression as a single term
     }
 
@@ -912,10 +924,12 @@ export class Product {
         // Don't extract non-integer exponents for numeric bases
         // This keeps ∛2 symbolic instead of evaluating to 1.259...
         const baseIsNumeric = isNumber(term.op1);
-        if (!baseIsNumeric && !collectionShaped) {
-          this.mul(term.op1, rationalMul(exponent, inverse(r)));
+        if (
+          !baseIsNumeric &&
+          !collectionShaped &&
+          this.mulNestedPower(term.op1, inverse(r), exponent)
+        )
           return;
-        }
         // Otherwise, keep the Root expression as a single term
       }
     }
@@ -971,6 +985,28 @@ export class Product {
   }
 
   /**
+   * Multiply the product by `(base^inner)^outer`, as one or two powers of
+   * `base`. Return `false`, with no change, when it is not a product of
+   * powers of `base` for a negative `base` (see `nestedExponents()`), or when
+   * it is two powers of a base that draws: `(Random() - 2)^(5/6)` is squared
+   * with one draw.
+   */
+  private mulNestedPower(
+    base: Expression,
+    inner: Rational,
+    outer: Rational,
+    inversePower = false
+  ): boolean {
+    const exponents = staticallyTrue(base, (x) => x.isNonNegative)
+      ? [rationalMul(outer, inner)]
+      : nestedExponents(inner, outer);
+    if (exponents === undefined) return false;
+    if (exponents.length > 1 && !isMergeable(base)) return false;
+    for (const e of exponents) this.mul(base, e, inversePower);
+    return true;
+  }
+
+  /**
    * Look for the base `tallyTerm`, and add `tallyExp` to its exponent if it
    * is already in the list of terms. Otherwise, add it as a new term.
    *
@@ -1006,31 +1042,13 @@ export class Product {
     // the same base, found from the index. A term that does not commute
     // reads the terms between the two, so it scans the list.
     if (!noncommuting) {
-      const x = this.findTerm(tallyTerm);
-      // A constant whose value may be zero is not divided out
-      // (`isConstantThatMayBeZero()`): with `z` a constant of value 0,
-      // `z·z^{-1}` is `0·(1/0)`, not `1`.
-      if (
-        x &&
-        !(
-          isNeg(x.exponent) !== isNeg(tallyExp) &&
-          isConstantThatMayBeZero(tallyTerm)
-        )
-      ) {
-        x.exponent = rationalAdd(x.exponent, tallyExp);
-        if (quotient) x.quotient = true;
-      } else
-        this.addTerm(
-          quotient
-            ? { term: tallyTerm, exponent: tallyExp, quotient }
-            : { term: tallyTerm, exponent: tallyExp }
-        );
+      this.tally(tallyTerm, tallyExp, quotient);
       return;
     }
     let found = false;
     for (const [i, x] of this.terms.entries()) {
       if (!x.term.isSame(tallyTerm)) continue;
-      // A term that draws is never merged (see `findTerm`).
+      // A term that draws is never merged (see `findTerms`).
       if (!isMergeable(tallyTerm)) break;
       // A different term between the two that does not commute with them
       if (
@@ -1047,7 +1065,10 @@ export class Product {
       // One exponent is positive and the other is negative: when the term
       // is a matrix, the two powers do not cancel in general
       if (isNeg(x.exponent) !== isNeg(tallyExp)) continue;
-      x.exponent = rationalAdd(x.exponent, tallyExp);
+      // The sum has another value for a negative term (`tally()`)
+      const sum = combinedExponents([x.exponent, tallyExp]);
+      if (sum.length > 1) continue;
+      x.exponent = sum[0];
       if (quotient) x.quotient = true;
       found = true;
       break;
@@ -1155,24 +1176,69 @@ export class Product {
     this.tally(power, negative ? [-1, 1] : [1, 1]);
   }
 
-  /** Add `exponent` to the exponent of `term`, or add `term` as a new term. */
-  private tally(term: Expression, exponent: Rational): void {
-    const x = this.findTerm(term);
-    if (x) x.exponent = rationalAdd(x.exponent, exponent);
-    else this.addTerm({ term, exponent });
+  /**
+   * Multiply the product by `term^exponent`, for a term that commutes with
+   * the other terms.
+   *
+   * The exponent is added to the one of an earlier entry with the same term
+   * when that keeps the value for a negative term. When it does not
+   * (`x^(1/2)·x^(2/3)` is not `x^(7/6)`), the term has two or three entries,
+   * with the exponents that `combinedExponents()` gives.
+   *
+   * A constant whose value may be zero is not divided out
+   * (`isConstantThatMayBeZero()`): with `z` a constant of value 0,
+   * `z·z^{-1}` is `0·(1/0)`, not `1`. Only its exponents of the same sign are
+   * added.
+   */
+  private tally(term: Expression, exponent: Rational, quotient = false): void {
+    let entries = this.findTerms(term);
+    if (
+      entries.some((x) => isNeg(x.exponent) !== isNeg(exponent)) &&
+      isConstantThatMayBeZero(term)
+    )
+      entries = entries.filter((x) => isNeg(x.exponent) === isNeg(exponent));
+
+    quotient ||= entries.some((x) => x.quotient === true);
+    const entry = (e: Rational): ProductTerm =>
+      quotient ? { term, exponent: e, quotient } : { term, exponent: e };
+
+    if (entries.length === 0) {
+      this.addTerm(entry(exponent));
+      return;
+    }
+
+    const exponents = [...entries.map((x) => x.exponent), exponent];
+    const sum =
+      exponents.every((e) => isIntegerRational(reducedRational(e))) ||
+      staticallyTrue(term, (x) => x.isNonNegative)
+        ? [exponents.reduce(rationalAdd)]
+        : combinedExponents(exponents);
+
+    // The entries keep their positions
+    sum.forEach((e, i) => {
+      if (i >= entries.length) this.addTerm(entry(e));
+      else {
+        entries[i].exponent = e;
+        if (quotient) entries[i].quotient = true;
+      }
+    });
+    for (const x of entries.slice(sum.length))
+      this.removeTermAt(this._terms.indexOf(x));
   }
 
-  /** The first entry of `terms` whose `term` is the same as `term`, read
-   * from `termIndex`.
+  /** The entries of `terms` whose `term` is the same as `term`, in the order
+   * of `terms`, read from `termIndex`.
    *
    * A term that draws (`Random()`, a call of a function with the `random`
    * effect) has no like term: two draws are two independent values, and
    * `Random()·Random()` is not `Random()²`. The test is made only when an
    * entry was found, so a product with no repeated term does not pay for it.
    */
-  private findTerm(term: Expression): ProductTerm | undefined {
-    const x = this.termIndex.get(term.hash)?.find((x) => x.term.isSame(term));
-    return x !== undefined && isMergeable(term) ? x : undefined;
+  private findTerms(term: Expression): ProductTerm[] {
+    const xs = this.termIndex
+      .get(term.hash)
+      ?.filter((x) => x.term.isSame(term));
+    return xs !== undefined && xs.length > 0 && isMergeable(term) ? xs : [];
   }
 
   /** Add `entry` at the end of `terms`, and to `termIndex`. */
@@ -1579,15 +1645,27 @@ export function commonTerms(
   //
 
   const xs: Expression[] = [];
+  // The entries of `rhs` that are used: an entry divides only once
+  const matched = new Set<ProductTerm>();
 
   for (const x of lhs.terms) {
     // A factor that draws is never common: the draw on each side is
     // independent, so dividing both sides by it would add a new draw to
     // each side rather than cancel one (`x·e^Random() = y·e^Random()`).
     if (!isMergeable(x.term)) continue;
-    // Find the term in the rhs product
-    const y = rhs.terms.find((y) => x.term.isSame(y.term));
+    // Find the term in the rhs product. The product can have several entries
+    // with the same term (`Product.tally()`): the common power must divide
+    // an entry of each side with no change of value for a negative term.
+    const divides = (e: Rational, by: Rational): boolean =>
+      combinedExponents([e, neg(by)]).length === 1 ||
+      staticallyTrue(x.term, (x) => x.isNonNegative);
+    const y = rhs.terms.find((y) => {
+      if (matched.has(y) || !x.term.isSame(y.term)) return false;
+      const common = rationalGcd(x.exponent, y.exponent);
+      return divides(x.exponent, common) && divides(y.exponent, common);
+    });
     if (!y) continue;
+    matched.add(y);
     const exponent = rationalGcd(x.exponent, y.exponent);
     if (isOne(exponent)) xs.push(x.term);
     else {

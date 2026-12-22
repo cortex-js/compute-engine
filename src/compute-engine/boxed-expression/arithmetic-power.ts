@@ -7,7 +7,7 @@ import {
   bigintMaximalPerfectPower,
   integerDigitCount,
 } from '../numerics/bigint.js';
-import { reduceRationalRoot } from '../numerics/rationals.js';
+import { inverse, reduceRationalRoot } from '../numerics/rationals.js';
 import type { Rational } from '../numerics/types.js';
 import {
   COINCIDENCE_BUDGET,
@@ -22,7 +22,8 @@ export {
   realPowerReconstructionDigits,
 };
 
-import { asRational } from './numerics.js';
+import { asRational, exactRationalExponent } from './numerics.js';
+import { branchExponent, canMultiplyExponents } from './branch-exponents.js';
 import { bignumPreferred, getImaginaryFactor } from './utils.js';
 import {
   exactUnitCircle,
@@ -460,7 +461,12 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
     // through to the `MatrixPower` rewrite.
     const elementWiseMatrix = !isExactInteger(aPow) && isMatrixTyped(a);
 
-    if ((baseNonNeg || outerIsInteger) && !elementWiseMatrix) {
+    // An integer m is not safe for a non-integer n whose convention for a
+    // negative base differs from the one of n·m: (a^{5/6})^2 is not a^{5/3}
+    const keepsBranch =
+      baseNonNeg || canMultiplyExponents(base, branchExponent(aPow), b);
+
+    if ((baseNonNeg || outerIsInteger) && keepsBranch && !elementWiseMatrix) {
       const exponent = ce.expr(['Multiply', aPow, b], {
         form: fullyCanonical ? 'canonical' : 'Power',
       });
@@ -2132,7 +2138,11 @@ export function pow(
       typeof exp === 'number' ? Number.isInteger(exp) : exp.isInteger === true;
     const baseNonNeg = base.isNonNegative === true;
 
-    if (baseNonNeg || outerIsInteger) {
+    if (
+      baseNonNeg ||
+      (outerIsInteger &&
+        canMultiplyExponents(base, branchExponent(power), expExpr))
+    ) {
       return pow(base, power.mul(expExpr), { numericApproximation });
     }
   }
@@ -2246,6 +2256,15 @@ export function pow(
       // (`1009` and `1013`): they are folded by the canonical `Multiply`.
       if (ops.filter((op) => isNumber(op)).length > 1)
         return libraryFunction(ce, 'Multiply', ops);
+      // Two factors with the same base (`√x·x^(2/3)`, see
+      // `combinedExponents()`) can have powers whose exponents can be added
+      const bases = x.ops.map((t) =>
+        isFunction(t, 'Power') || isFunction(t, 'Root') || isFunction(t, 'Sqrt')
+          ? t.op1
+          : t
+      );
+      if (new Set(bases.map((b) => b.hash)).size < bases.length)
+        return ops.reduce((a, b) => a.mul(b));
       // return mul(...ops);  // don't call: infinite recursion
       return libraryFn(ce, 'Multiply', ops);
     }
@@ -2267,7 +2286,12 @@ export function pow(
     const [base, rootIdx] = x.ops;
     const expIsInteger =
       typeof exp === 'number' ? Number.isInteger(exp) : exp.isInteger === true;
-    if (base.isNonNegative === true || expIsInteger)
+    const index = exactRationalExponent(rootIdx);
+    if (
+      base.isNonNegative === true ||
+      (expIsInteger &&
+        canMultiplyExponents(base, index && inverse(index), ce.expr(exp)))
+    )
       return pow(base, ce.expr(exp).div(rootIdx), { numericApproximation });
   }
 

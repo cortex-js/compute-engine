@@ -454,8 +454,16 @@ describe('Rules: Nested Roots', () => {
     checkSimplify('\\sqrt{\\sqrt{x}}', '\\sqrt[4]{x}'));
   test('cbrt(sqrt(x)) = x^{1/6}', () =>
     checkSimplify('\\sqrt[3]{\\sqrt{x}}', '\\sqrt[6]{x}'));
-  test('sqrt(cbrt(x)) = x^{1/6}', () =>
-    checkSimplify('\\sqrt{\\sqrt[3]{x}}', '\\sqrt[6]{x}'));
+  // At -8, sqrt(cbrt(x)) is √2·i and x^{1/6} is 1.22 + 0.71i (CE-4074)
+  test('sqrt(cbrt(x)) stays for an x that can be negative', () =>
+    checkSimplify('\\sqrt{\\sqrt[3]{x}}', '\\sqrt{\\sqrt[3]{x}}'));
+  test('sqrt(cbrt(p)) = p^{1/6} for p > 0', () => {
+    const engine = new ComputeEngine();
+    engine.assume(engine.parse('p > 0'));
+    expect(engine.parse('\\sqrt{\\sqrt[3]{p}}').simplify().toString()).toBe(
+      'root(6)(p)'
+    );
+  });
   test('root3(root4(x)) = x^{1/12}', () =>
     checkSimplify('\\sqrt[3]{\\sqrt[4]{x}}', '\\sqrt[12]{x}'));
   test('root4(root4(x)) = x^{1/16}', () =>

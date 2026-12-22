@@ -1,6 +1,12 @@
 import type { Expression, RuleStep } from '../global-types.js';
 import { asRational, numericValueOf } from '../boxed-expression/numerics.js';
 import {
+  branchExponent,
+  canAddExponents,
+  canMultiplyExponents,
+  canNestRoots,
+} from '../boxed-expression/branch-exponents.js';
+import {
   factorPerfectSquare,
   factorDifferenceOfSquares,
 } from '../boxed-expression/factor.js';
@@ -623,6 +629,9 @@ function rationalizeQuadraticQuotient(x: Expression): Expression | undefined {
  * An operand whose type is `unknown` (an undeclared function call `f(x)`) is
  * not collection-shaped, and is treated as a scalar.
  *
+ * Rational exponents are not tested here. The caller tests them with
+ * `canAddExponents()`: `x^{1/2}·x^{2/3}` is not `x^{7/6}` for a negative `x`.
+ *
  * The combination also assumes that the exponents commute (ab = ba). That is
  * true for every scalar exponent. If an operator that gives a non-commuting
  * scalar-typed exponent is added (quaternions), this check must also require
@@ -780,11 +789,13 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
     if (isFunction(arg, 'Root') && arg.op1 && arg.op2) {
       const innerBase = arg.op1;
       const innerRootIndex = arg.op2;
-      // root(root(x, m), n) = x^{1/(m*n)}
-      return {
-        value: innerBase.pow(ce.One.div(innerRootIndex.mul(rootIndex))),
-        because: 'root(root(x, m), n) -> x^{1/(m*n)}',
-      };
+      // root(root(x, m), n) = x^{1/(m*n)}, but not for a base that can be
+      // negative, an odd m and an even n
+      if (canNestRoots(innerBase, innerRootIndex, rootIndex))
+        return {
+          value: innerBase.pow(ce.One.div(innerRootIndex.mul(rootIndex))),
+          because: 'root(root(x, m), n) -> x^{1/(m*n)}',
+        };
     }
 
     // Root(x^n, n) -> |x| or x depending on n
@@ -1018,11 +1029,13 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
     if (isFunction(arg, 'Root') && arg.op1 && arg.op2) {
       const innerBase = arg.op1;
       const rootIndex = arg.op2;
-      // sqrt(root(x, n)) = x^{1/(2n)}
-      return {
-        value: innerBase.pow(ce.One.div(ce.number(2).mul(rootIndex))),
-        because: 'sqrt(root(x, n)) -> x^{1/(2n)}',
-      };
+      // sqrt(root(x, n)) = x^{1/(2n)}, but not for a base that can be negative
+      // and an odd n: at -8, sqrt(root(x, 3)) is √2·i
+      if (canNestRoots(innerBase, rootIndex, ce.number(2)))
+        return {
+          value: innerBase.pow(ce.One.div(ce.number(2).mul(rootIndex))),
+          because: 'sqrt(root(x, n)) -> x^{1/(2n)}',
+        };
     }
 
     if (isFunction(arg, 'Power')) {
@@ -1406,7 +1419,9 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
         // non-integer (e.g. (x^3)^{1/2} = √(x^3), not x^{3/2}). See the note
         // in canonicalPower (arithmetic-power.ts).
         const baseNonNeg = innerBase.isNonNegative === true;
-        const outerIsInteger = exp.isInteger === true;
+        const outerIsInteger =
+          exp.isInteger === true &&
+          canMultiplyExponents(innerBase, branchExponent(innerExp), exp);
 
         if (baseNonNeg || outerIsInteger) {
           return {
@@ -1478,6 +1493,7 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
         baseNum?.isSame(baseDenom) &&
         expNum &&
         expDenom &&
+        canAddExponents(baseNum, [expNum, expDenom.neg()]) &&
         canCombineSameBase(
           baseNum,
           [expNum, expDenom],
@@ -1536,6 +1552,10 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
     const combined = combineSameBasePowers(
       x,
       ({ base, exponents, factors, inDenominator }) =>
+        canAddExponents(
+          base,
+          exponents.map((e, i) => (inDenominator[i] ? e.neg() : e))
+        ) &&
         canCombineSameBase(
           base,
           exponents,
@@ -1649,6 +1669,7 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
           baseA?.isSame(baseB) &&
           expA &&
           expB &&
+          canAddExponents(baseA, [expA, expB]) &&
           canCombineSameBase(baseA, [expA, expB], [a, b], 'product')
         ) {
           // Use symbolic Add to preserve exact forms (e.g., 1 + sqrt(2))
