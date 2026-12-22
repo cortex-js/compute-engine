@@ -23,6 +23,7 @@ import {
 import { implicitCompile } from '../implicit-compile.js';
 import {
   callsOnlyPureLibraryOperators,
+  zeroVerdict,
   laurentData,
   laurentDataNear,
 } from './series.js';
@@ -56,6 +57,7 @@ import {
 import {
   exactlyEqual,
   exactZeroVerdict,
+  expandedTermCount,
   hasIrrationalAlgebraic,
   isUnfoldedZero,
 } from './contour.js';
@@ -428,23 +430,6 @@ let allowGenericParameters = false;
  * expands. A larger power of a sum takes seconds. */
 const MAX_RATIONAL_LIMIT_TERMS = 1024;
 
-/** An upper bound of the number of terms of the expansion of `e`. */
-function expandedTermCount(e: Expression): number {
-  if (e.operator === 'Add')
-    return oo(e).reduce((acc, t) => acc + expandedTermCount(t), 0);
-  if (['Multiply', 'Divide', 'Negate'].includes(e.operator))
-    return oo(e).reduce((acc, t) => acc * expandedTermCount(t), 1);
-  if (e.operator !== 'Power') return 1;
-  // `(t₁ + … + tₙ)^k` has `C(n + k − 1, n − 1)` terms.
-  const n = expandedTermCount(o1(e));
-  const k = asExactSmallInteger(o2(e));
-  if (n === 1 || k === null) return 1;
-  let count = 1;
-  for (let i = 1; i < n && count <= MAX_RATIONAL_LIMIT_TERMS; i++)
-    count = (count * (Math.abs(k) + i)) / i;
-  return count;
-}
-
 /**
  * The limit as x → +∞ of a rational function of `x` whose coefficients hold
  * a parameter, from its leading terms `a·x^n / (b·x^d)`: 0 when `n < d`,
@@ -510,20 +495,44 @@ function isIdenticallyZero(c: Expression): boolean | undefined {
   if (c.unknowns.length === 0) return exactZeroVerdict(c);
   const v = expandAll(c).evaluate().simplify();
   if (isNumber(v)) return v.isSame(0);
+  if (v.isPositive === true || v.isNegative === true) return false;
   // The unknowns must be independent: with `a + b = 1` assumed, `a + b − 1`
-  // is 0. Strict inequalities and one inequality that is not strict keep an
-  // interval of values. Two of the latter can be an equality (`a + b ≤ 1` and
-  // `a + b ≥ 1`).
-  let nonStrict = 0;
-  for (const [fact] of contextAssumptions(c.engine).entries()) {
-    if (['Less', 'Greater', 'NotEqual'].includes(fact.operator)) continue;
-    if (!v.unknowns.some((name) => fact.has(name))) continue;
-    if (!['LessEqual', 'GreaterEqual'].includes(fact.operator))
-      return undefined;
-    nonStrict += 1;
-    if (nonStrict > 1) return undefined;
+  // is 0. Strict inequalities keep an interval of real values, but can leave
+  // one integer (`0 < a < 2`). An inequality that is not strict can be an
+  // equality, with another one, with the declared type (`a ≤ 1` for a
+  // `real<1..>`) or alone (`a² ≤ 0`). A single bound such as `a ≥ 0` keeps a
+  // half-line of values.
+  const hasInteger = v.unknowns.some((name) =>
+    c.engine.symbol(name).type.matches('integer')
+  );
+  const facts = [...contextAssumptions(c.engine).entries()].map(([f]) => f);
+  for (const fact of facts) {
+    if (fact.operator === 'NotEqual' || isSingleBound(fact, facts)) continue;
+    if (!hasInteger && ['Less', 'Greater'].includes(fact.operator)) continue;
+    if (v.unknowns.some((name) => fact.has(name))) return undefined;
   }
   return isGenericallyNonzero(v) ? false : undefined;
+}
+
+/** Whether `fact` is a bound of one unknown, linear in it (`2a − 3 ≤ 0`), that
+ * no other fact names and whose declared type has no bound. */
+function isSingleBound(
+  fact: Expression,
+  facts: ReadonlyArray<Expression>
+): boolean {
+  if (!['Less', 'LessEqual', 'Greater', 'GreaterEqual'].includes(fact.operator))
+    return false;
+  if (fact.unknowns.length !== 1) return false;
+  const name = fact.unknowns[0];
+  const { type } = fact.engine.symbol(name);
+  return (
+    (type.isUnknown || typeof type.type === 'string') &&
+    oo(fact).every((side) => {
+      const degree = polynomialDegree(side, name);
+      return degree === 0 || degree === 1;
+    }) &&
+    facts.every((f) => f === fact || !f.has(name))
+  );
 }
 
 /**
@@ -1293,7 +1302,7 @@ function withoutAbs(
   depth: number
 ): Expression {
   if (!isFunction(e) || !e.has(x) || !e.has('Abs')) return e;
-  if (e.operator === 'Abs') {
+  if (isLibraryOperator(e, 'Abs')) {
     const sign = signNear(e.op1, x, a, dir, ce, depth);
     if (sign !== undefined) return sign === 1 ? e.op1 : e.op1.neg();
   }
@@ -1303,11 +1312,13 @@ function withoutAbs(
 }
 
 /** `e` read as a power: `√u` is `u^{1/2}` and `Root(u, n)` is `u^{1/n}`.
- * `undefined` for any other expression. */
+ * `undefined` for any other expression, also a call of a host function that
+ * has one of these names. */
 function asPower(
   e: Expression,
   ce: ComputeEngine
 ): { base: Expression; exponent: Expression } | undefined {
+  if (!isLibraryOperator(e)) return undefined;
   if (e.operator === 'Power') return { base: o1(e), exponent: o2(e) };
   if (e.operator === 'Sqrt') return { base: o1(e), exponent: ce.Half };
   if (e.operator === 'Root')
@@ -2119,8 +2130,15 @@ function limitOfQuotientAtFinite(
   depth: number,
   expandFirst = true
 ): Expression | undefined {
-  const n0 = limitDispatch(num, x, a, dir, ce, depth + 1);
-  const d0 = limitDispatch(den, x, a, dir, ce, depth + 1);
+  // A limit with a parameter can be 0 and not fold to 0: `c² − 4 + (2 + c)(2 − c)`.
+  // One that is not decided is not used.
+  const foldZero = (v: Expression | undefined): Expression | undefined => {
+    if (!v || v.unknowns.length === 0) return v;
+    const zero = zeroVerdict(v);
+    return zero === true ? ce.Zero : zero === false ? v : undefined;
+  };
+  const n0 = foldZero(limitDispatch(num, x, a, dir, ce, depth + 1));
+  const d0 = foldZero(limitDispatch(den, x, a, dir, ce, depth + 1));
   if (n0 && d0 && isIndeterminateRatio(n0, d0)) {
     // The Laurent expansion first: L'Hôpital does not end for a root of a
     // function that is 0 at the point (the quotient of the derivatives of
@@ -4109,7 +4127,10 @@ function hasPowerOfZeroAt(e: Expression, x: string, a: Expression): boolean {
 /**
  * Whether `e` holds a `Divide` that is `0/0` at `x = a`. The substitution
  * `x = 1` into `(x − 1)/(c·x − c)` gives `0/(c − c)`, which folds to 0 before
- * the divisor does, and the limit is `1/c`. A divisor of 0 with another
+ * the divisor does, and the limit is `1/c`. The evaluation does not expand a
+ * product: at `x = k`, the divisor of `(x − k)/(x² − (3 + k)·x + 3k)` is
+ * `k² − (3 + k)·k + 3k`, which is 0. A part whose zero is not decided counts
+ * as 0 (`zeroVerdict()`). A divisor of 0 with another
  * numerator is not a reason to decline: `1/(1 + 1/x)` at 0 is 0.
  */
 function hasZeroOverZeroAt(e: Expression, x: string, a: Expression): boolean {
@@ -4126,7 +4147,7 @@ function hasZeroOverZeroAt(e: Expression, x: string, a: Expression): boolean {
   ) {
     const isZeroAt = (u: Expression): boolean => {
       const v = u.subs({ [x]: a }).evaluate();
-      return isNumber(v) && v.isSame(0);
+      return zeroVerdict(v) !== false;
     };
     if (
       isZeroAt(e.op2) &&

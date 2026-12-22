@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **A quotient whose denominator has a parameter and expands to 0 at the point
+  has the right limit, series and residue.**
+  `limit((x - k)/(x^2 - (3 + k)*x + 3k), x, k)` was 0 and is now `1/(k - 3)`,
+  and the residue of `1/((x + c)*(x - c) - 4 + c^2)` at 2 was 0 and is now
+  `1/4`: the value of the denominator at the point, such as
+  `k^2 - k*(k + 3) + 3k`, was read as not 0. Also, a one-sided limit reads
+  `Sqrt`, `Root`, `Power` and `Abs` as the library functions only when the host
+  has not declared its own function with that name.
+
 - **`NLimit`, and `N()` of a `Limit`, give `NaN` for a function that keeps
   jumping between values near the point** (CE-4010). In Epsil,
   `nLimit(1 + 0.001 * (-1)^ceil(x) + 1/x, oo)` gave `1.001` and now gives
@@ -174,7 +183,10 @@
   The result holds for generic values of the parameters. An infinite limit needs
   the sign of the leading coefficient: with `a > 0` assumed,
   `limit((a * r^2 + 1) / (r + b), r, oo)` is `+oo`, and it stays unevaluated
-  when the sign of `a` is not known. A parameter with a value is not generic:
+  when the sign of `a` is not known. It also stays unevaluated when the
+  assumptions can leave one value of a coefficient, as `a <= 1` and `a >= 1` do
+  for `a - 1`.
+  A parameter with a value is not generic:
   after `let m = 3`, the first limit is `3`, as before.
 
 - **Above machine precision, a set and `Unique` keep a machine float and the

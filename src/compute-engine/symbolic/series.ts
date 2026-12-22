@@ -18,7 +18,11 @@ import {
   removablePointSlot,
 } from './removable-points.js';
 import { getFunctionProperties } from '../function-properties/index.js';
-import { exactComplexParts, exactZeroVerdict } from './contour.js';
+import {
+  exactComplexParts,
+  exactZeroVerdict,
+  genericZeroVerdict,
+} from './contour.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { expandOrthogonalPolynomials } from './orthogonal-expansion.js';
@@ -128,10 +132,12 @@ function factorialBig(k: number): bigint {
  * a pole look like a regular point, and a zero of order m look like a zero
  * of lower order.
  *
- * A number literal is decided by its value. A symbol, or a function of an
- * unknown (a parameter such as `a`), is read as not 0: an expansion in a
- * parameter is valid for its generic values. A constant is decided by
- * `exactZeroVerdict()`.
+ * A number literal is decided by its value. A symbol is read as not 0. A
+ * function of an unknown (a parameter such as `a`) is decided for generic
+ * values of the unknown (`genericZeroVerdict()`), for which an expansion in a
+ * parameter is valid. At x0 = 2, the constant coefficient of
+ * `(x + c)·(x − c) − 4 + c²` is `(2 + c)·(2 − c) − 4 + c²`, which is 0. A
+ * constant is decided by `exactZeroVerdict()`.
  *
  * During a call of `computeSeries()`, the verdicts are kept in the state of
  * that call (`ZeroTests`). A constant that calls only operators of the
@@ -144,10 +150,16 @@ function factorialBig(k: number): bigint {
  * default (`isPure`) although its value can change between two calls
  * (`host-handler-changes.ts`), and a draw must be made at each test.
  */
-function zeroVerdict(c: Expression): boolean | undefined {
+export function zeroVerdict(c: Expression): boolean | undefined {
   if (isNumber(c)) return c.isSame(0);
-  if (!isFunction(c) || c.unknowns.length > 0) return false;
+  if (!isFunction(c)) return false;
   const tests = activeZeroTests;
+  if (c.unknowns.length > 0) {
+    if (!callsOnlyPureLibraryOperators(c, new Set())) return false;
+    return tests
+      ? cachedByStructure(tests.verdicts, c, () => genericZeroVerdict(c))
+      : genericZeroVerdict(c);
+  }
   if (!tests || !c.isPure || !callsOnlyPureLibraryOperators(c, new Set()))
     return exactZeroVerdict(c);
   return cachedByStructure(tests.verdicts, c, () =>

@@ -117,10 +117,38 @@ describe('CE-3946 a rational function with a parameter at infinity', () => {
     expect(limit('z')).not.toBe('0');
     expect(limit('f+g-1')).toMatch(/^lim_/);
     expect(limit('h-1')).toBe('0');
-    engine.assume(engine.parse('c+d\\le 1'));
     expect(limit('c+d-1')).toBe('0');
+    // An inequality that is not strict can be an equality (`a² ≤ 0`). Only a
+    // bound of one unknown is known to keep an interval of values.
+    engine.assume(engine.parse('c+d\\le 1'));
+    expect(limit('c+d-1')).toMatch(/^lim_/);
     engine.assume(engine.parse('c+d\\ge 1'));
     expect(limit('c+d-1')).toMatch(/^lim_/);
+  });
+
+  test('an assumption that leaves one value of the coefficient', () => {
+    const limit = (
+      type: string,
+      facts: string[],
+      coefficient: string
+    ): string => {
+      const engine = new ComputeEngine();
+      engine.declare('a', type);
+      for (const fact of facts) engine.assume(engine.parse(fact));
+      return engine
+        .parse(`\\lim_{x\\to\\infty}\\frac{x}{(${coefficient})x^2+x+1}`)
+        .evaluate()
+        .toString();
+    };
+    // `a` is 1 or 0, and the limit is 1.
+    expect(limit('integer', ['a>0', 'a<2'], 'a-1')).toMatch(/^lim_/);
+    expect(limit('real<1..>', ['a\\le 1'], 'a-1')).toMatch(/^lim_/);
+    expect(limit('real', ['a^2\\le 0'], 'a')).toMatch(/^lim_/);
+    // An interval of values, or a known sign.
+    expect(limit('real', ['a>0', 'a<2'], 'a-1')).toBe('0');
+    expect(limit('integer', ['a>0'], 'a')).toBe('0');
+    expect(limit('real', ['a\\ge 1'], 'a')).toBe('0');
+    expect(limit('real', ['a\\ge 0'], 'a-1')).toBe('0');
   });
 
   test('a power with a large expansion or degree is not expanded', () => {
