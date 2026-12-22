@@ -2825,4 +2825,24 @@ describe('NAMESPACE IMPORTS', () => {
       );
     }
   );
+
+  test('a spread in a call of a name that the module does not define (CE-3972)', () => {
+    const { host } = memoryHost({
+      '/m.epsil': 'export function k(...zs) { zork(...zs) }',
+    });
+    const main = 'import "./m.epsil" as M\nM::k(1, 2)';
+    const prep = createEpsilModuleSession(ce, host).prepare(main, {
+      url: '/main.epsil',
+    });
+    const result = executeEpsil(ce, main, {
+      url: '/main.epsil',
+      resolveImport: prep.resolveImport,
+    });
+    expect(result.value.json).toEqual([
+      'Apply',
+      ['Module', 'zork', "'/m.epsil'"],
+      1,
+      2,
+    ]);
+  });
 });

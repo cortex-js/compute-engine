@@ -174,6 +174,14 @@
   a product: `expand(3(n * (n + 1))^2)` is `3n^4 + 6n^3 + 3n^2`. The power
   of a product of two factors that may be matrices or vectors is left as it is.
 
+- **A spread argument in a call of a function that has no definition gives its
+  elements as arguments** (CE-3972). With `let xs = [1, 2]`, `f(...xs)` is
+  `f(1, 2)`, and `f(...xs) === f(1, 2)` is `true`; the call was `f(1 2)`, with
+  one `Sequence` argument, and the comparison was `false`. A range is spread
+  too: `f(...(1..3))` is `f(1, 2, 3)`. As in a call of a defined function, a
+  spread of a value that is not a tuple or a list, such as `f(...5)`, is an
+  `incompatible-type` error; the call stayed symbolic.
+
 - **In an Epsil program, `nIntegrate`, `nLimit` and `nd` of an expression that
   names a formula give its value** (CE-4007). After `let F = t^3`,
   `nIntegrate(D(F, t), 0, 1)` is 1, `nLimit(D(F, t), 1)` is 3 and
