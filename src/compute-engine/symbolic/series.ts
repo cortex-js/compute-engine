@@ -217,9 +217,9 @@ interface ZeroTests {
 let activeZeroTests: ZeroTests | undefined;
 
 /** Whether the expansion that runs must hold on both sides of the point: a
- * `Series` at a finite point. The expansion at ±∞ (in `s` at `s = 0⁺`) and
- * `laurentData()` keep the expansion for `t > 0` (`puiseuxPower()`,
- * `lnLaurent()`). */
+ * `Series` at a finite point, and `laurentData()` with `below` set. The
+ * expansion at ±∞ (in `s` at `s = 0⁺`) and `laurentData()` without `below`
+ * keep the expansion for `t > 0` (`puiseuxPower()`, `lnLaurent()`). */
 let bothSides = false;
 
 /** The value in `cache` for the constant `e`. When there is none, it is
@@ -424,9 +424,9 @@ function enclosureOf(e: Expression, tests: ZeroTests): Enclosure | undefined {
  * it. `seen` holds the nodes and symbols already visited, so a node that the
  * expression uses at several places is visited once, and a value that reads
  * its own symbol ends the walk. */
-function callsOnlyPureLibraryOperators(
+export function callsOnlyPureLibraryOperators(
   e: Expression,
-  seen: Set<Expression>
+  seen: Set<Expression> = new Set()
 ): boolean {
   if (seen.has(e)) return true;
   seen.add(e);
@@ -1051,7 +1051,9 @@ function powerSeries(
 
   // The exponent depends on x: base^{expo} = exp(expo·ln base). For base = e
   // this is just exp(expo) — use it directly, since `ln(e)` does not reduce to
-  // 1 in the engine and would pollute the coefficients.
+  // 1 in the engine and would pollute the coefficients. The base 0 has no
+  // logarithm.
+  if (!baseHasX && zeroVerdict(base) === true) return null;
   const g0 = base.isSame(ce.E)
     ? expo
     : ce.function('Multiply', [expo, ce.function('Ln', [base])]);
@@ -2138,7 +2140,9 @@ function powerSeriesLaurent(
   }
 
   // Exponent depends on x: base^{expo} = exp(expo·ln base). A pole in the
-  // exponent is an essential singularity (e.g. e^{1/x}) — defer.
+  // exponent is an essential singularity (e.g. e^{1/x}) — defer. The base 0 has
+  // no logarithm: `0^x` is 0 for `x > 0`, and not `1 − ∞·x + …`.
+  if (!baseHasX && zeroVerdict(base) === true) return null;
   const g0 = base.isSame(ce.E)
     ? expo
     : ce.function('Multiply', [expo, ce.function('Ln', [base])]);
@@ -2418,13 +2422,20 @@ export interface LaurentData {
  * operator) or when the reliable window is exhausted (every retained
  * coefficient is zero — cancellation past `hi` cannot be distinguished from
  * an exact zero). `null` always means "defer", never "zero".
+ *
+ * The expansion of a root or a logarithm is the one for `x > x0`, unless
+ * `below` is set: then an expansion that does not hold for `x < x0` too
+ * declines. The kernel reads `|u|`, `sgn u` and a step at their value at
+ * `x0`, also on a kink or a jump. A caller that needs the values of `f` near
+ * the point uses `laurentDataNear()`.
  */
 export function laurentData(
   f: Expression,
   x: string,
   x0: Expression,
   ce: ComputeEngine,
-  W = 6
+  W = 6,
+  below = false
 ): LaurentData | null {
   // `isFinite` is not known for some finite constants (`1 + ln 2`). A
   // constant whose exact real and imaginary parts can be computed has a
@@ -2435,7 +2446,7 @@ export function laurentData(
   )
     return null;
   const outerSides = bothSides;
-  bothSides = false;
+  bothSides = below;
   let L: Laurent | null;
   try {
     L = expandLaurent(f, x, x0, ce, Math.min(W, MAX_SERIES_ORDER));
@@ -2465,6 +2476,27 @@ export function laurentData(
   }
 
   return { v, hi: L.hi, coeff: (p: number) => coeffAt(ce, L, p) };
+}
+
+/**
+ * `laurentData()` of `f` when it gives the values of `f` near `x0` on the
+ * side `dir`: above the point (`1`), below it (`-1`) or on both sides (`0`).
+ * `null` when `f` has a kink, a jump or a cut at the point, and when the
+ * expansion of a root or a logarithm does not hold on that side:
+ * `√(x² + x³)/x` is `1 + x/2 + …` for `x > 0` only. The guards are those of
+ * `computeSeries()` at a finite point.
+ */
+export function laurentDataNear(
+  f: Expression,
+  x: string,
+  x0: Expression,
+  dir: number,
+  ce: ComputeEngine,
+  W = 6
+): LaurentData | null {
+  if (!isSmoothAt(f, x, x0) || crossesCutAt(f, x, x0)) return null;
+  if (holdsHypergeometricOnCut(f, x, x0)) return null;
+  return laurentData(f, x, x0, ce, W, dir !== 1);
 }
 
 /**

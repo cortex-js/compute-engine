@@ -2,6 +2,19 @@
 
 ### Resolved Issues
 
+- **`Limit` finds the limit of a sum whose terms have poles that cancel**
+  (CE-3766). `limit(1/sin(x) - 1/x, x, 0)` stayed unevaluated and is now 0;
+  `limit(1/x - 1/(e^x - 1), x, 0)` is `1/2` and
+  `limit(1/x^2 - 1/sin(x)^2, x, 0)` is `-1/3`.
+  Also fixed: some limits used, on both sides of the point, an expansion that
+  holds only above it. From below 0, the limit of `floor(sqrt(x^2 + x^3))` was
+  `-1` and is 0, and the limit of `gamma(x) * sqrt(x^2 + x^3)` was 1 and is -1.
+  `evaluate()` now leaves such a limit unevaluated, and `N()` gives its value.
+  The limit of a quotient whose denominator has a parameter and is 0 at the
+  point was sometimes 0: `limit((x - 1)/(a*x - a), x, 1)` is now `1/a`, and
+  `limit(x^2/(a - a*cos(x)), x, 0)` is `2/a`. `series(0^x, x, 0)` had infinite
+  coefficients and now stays unevaluated.
+
 - **`isLess()`, `isGreater()`, `isLessEqual()` and `isGreaterEqual()` read a
   JavaScript integer beyond 2^53 as `isEqual()` does** (CE-3981). The engine
   reads such a number by its shortest digits: `2 ** 60` is
@@ -233,6 +246,13 @@
   declined with "a real value".
 
 ### Behavior Changes
+
+- **Some limits at a point where an absolute value is 0 stay unevaluated**
+  (CE-3766). `limit(gamma(x) - 1/x + abs(x), x, 0)` was `-EulerGamma`, and
+  `limit(ln(x^2 + abs(x)^3), x, 0)` was `-oo`: both were correct, but the same
+  computation gave 1 for `limit(gamma(x)*(abs(x) + x), x, 0)`, which has no
+  value (2 from above, 0 from below). It affects the limit of a logarithm, a
+  root, a step or a special function that holds such an absolute value.
 
 - **A function mapped over several collections at once refuses a set or a
   dictionary held by a variable of a wider type** (CE-3895), such as

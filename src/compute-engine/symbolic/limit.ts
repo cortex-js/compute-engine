@@ -20,7 +20,11 @@ import {
   withValueShield,
 } from '../boxed-expression/utils.js';
 import { implicitCompile } from '../implicit-compile.js';
-import { laurentData } from './series.js';
+import {
+  callsOnlyPureLibraryOperators,
+  laurentData,
+  laurentDataNear,
+} from './series.js';
 import { boundVariableNamesInOperand } from '../boxed-expression/binders.js';
 import { expand } from '../boxed-expression/expand.js';
 import { asExactSmallInteger } from '../boxed-expression/numerics.js';
@@ -165,22 +169,13 @@ function symbolicLimitUncached(
           if (at.isNaN === true || at.isFinite !== true) {
             // W = 3: only the constant term is consulted, and the kernel
             // deepens internally where a denominator demands it.
-            const L = laurentData(b, x, point, ce, 3);
-            if (L && L.v > 0) return ce.Zero;
-            if (L && L.v === 0) {
-              const c0 = L.coeff(0).evaluate();
-              if (c0.isValid && c0.isNaN !== true) return c0;
-            }
             // Negative valuation: a genuine pole — resolve to a signed
             // infinity when the direction/parity allows (see
             // signedPoleInfinity); otherwise defer as before. Never fall
             // through to the structural strategies: direct substitution
             // does not model these poles (that is this guard's purpose).
-            if (L && L.v < 0) {
-              const inf = signedPoleInfinity(L, dir ?? 0, ce);
-              if (inf) return inf;
-            }
-            return undefined;
+            const L = laurentDataNear(b, x, point, dir ?? 0, ce, 3);
+            return L ? limitOfLaurent(L, x, dir ?? 0, ce) : undefined;
           }
         }
       }
@@ -477,6 +472,26 @@ function signedPoleInfinity(
 }
 
 /**
+ * The limit of a function from its Laurent expansion about the point: 0 for a
+ * positive valuation, the constant term for the valuation 0, and the signed
+ * infinity of a pole (`signedPoleInfinity`) for a negative one. The poles of
+ * the terms of a sum cancel in the expansion: `1/sin x − 1/x` is `x/6 + …`,
+ * with the limit 0. `L` must hold on the side `dir` (`laurentDataNear`).
+ */
+function limitOfLaurent(
+  L: { v: number; coeff: (p: number) => Expression },
+  x: string,
+  dir: number,
+  ce: ComputeEngine
+): Expression | undefined {
+  if (L.v < 0) return signedPoleInfinity(L, dir, ce);
+  // The leading coefficient can be infinite: `∞·x` has the valuation 1.
+  const c = L.coeff(L.v).evaluate();
+  if (!c.isValid || !isDefiniteValue(c, x)) return undefined;
+  return L.v > 0 ? ce.Zero : c;
+}
+
+/**
  * Operator heads with JUMP discontinuities: piecewise-constant-like
  * functions whose value changes discontinuously as their argument crosses a
  * threshold. Direct substitution is unsound for a subterm of one of these
@@ -612,7 +627,8 @@ function substituteAtFinitePoint(
   // (see `hasPowerOfZeroAt`). The check runs before the evaluation, which
   // folds `0 · 0^m` to 0 and would hide the term.
   const substituteAndCheck = (expr: Expression): Expression | undefined => {
-    if (hasPowerOfZeroAt(expr, x, a)) return undefined;
+    if (hasPowerOfZeroAt(expr, x, a) || hasZeroOverZeroAt(expr, x, a))
+      return undefined;
     const at = replaceExactZeros(expr, x, a, ce)
       .subs({ [x]: a })
       .evaluate();
@@ -641,7 +657,7 @@ function substituteAtFinitePoint(
     }
     if (jump === undefined) return substituteAndCheck(current);
     if (dir === 0) return undefined;
-    const L = laurentData(offset!, x, exactAnchor(a, ce), ce, 3);
+    const L = laurentDataNear(offset!, x, exactAnchor(a, ce), dir, ce, 3);
     if (!L) return undefined;
     const s = laurentSignNear(L, dir);
     if (s === undefined) return undefined;
@@ -948,7 +964,7 @@ function signNear(
   if (l.isPositive === true) s = 1;
   else if (l.isNegative === true) s = -1;
   else if (l.is(0) === true) {
-    const L = laurentData(d, x, exactAnchor(a, ce), ce, 3);
+    const L = laurentDataNear(d, x, exactAnchor(a, ce), dir, ce, 3);
     s = L ? laurentSignNear(L, dir) : undefined;
   }
   return s;
@@ -1313,7 +1329,8 @@ function limitAtFinite(
   a: Expression,
   dir: number,
   ce: ComputeEngine,
-  depth: number
+  depth: number,
+  expandFirst = true
 ): Expression | undefined {
   // 0. A `Which`, an `If` or a `Boole` whose condition reads `x`: the
   //    branch that holds on each side of the point
@@ -1366,7 +1383,8 @@ function limitAtFinite(
       a,
       dir,
       ce,
-      depth
+      depth,
+      expandFirst
     );
     if (r !== undefined) return r;
   }
@@ -1435,7 +1453,7 @@ function limitAtFinite(
       eOps.length < 2 ||
       (!eOps[1].has(x) && eOps[1].isGreater(1) === true);
     if (baseOk && eOps[0]) {
-      const Li = laurentData(eOps[0], x, a, ce, 3);
+      const Li = laurentDataNear(eOps[0], x, a, dir, ce, 3);
       if (Li && laurentSignNear(Li, dir) === 1) {
         if (Li.v > 0) return ce.NegativeInfinity; // argument → 0⁺
         if (Li.v < 0) return ce.PositiveInfinity; // argument → +∞
@@ -1444,14 +1462,13 @@ function limitAtFinite(
     return undefined;
   }
 
-  // 3b. Meromorphic pole: the leading Laurent term decides the signed
-  //     infinity (elementary poles like 1/x² reach here after direct
-  //     substitution and L'Hôpital decline; special-function poles are
-  //     intercepted earlier by the soundness guard in `symbolicLimit`).
-  const L = laurentData(e, x, a, ce, 3);
-  if (L) return signedPoleInfinity(L, dir, ce);
-
-  return undefined;
+  // 3b. The Laurent expansion about the point: the signed infinity of a pole
+  //     (elementary poles like 1/x² reach here after direct substitution and
+  //     L'Hôpital decline; special-function poles are intercepted earlier by
+  //     the soundness guard in `symbolicLimit`), or the constant term when
+  //     the poles of the terms cancel (`1/sin x − 1/x`).
+  const L = laurentDataNear(e, x, a, dir, ce, 3);
+  return L ? limitOfLaurent(L, x, dir, ce) : undefined;
 }
 
 /**
@@ -1546,11 +1563,16 @@ function combineLimitsOfParts(
 }
 
 /**
- * The limit of the quotient `num / den` at the finite point `a`: L'Hôpital
- * when the limits of the parts are `0/0` or `∞/∞` (differentiate both and
- * take the limit of the new quotient, through `limitAtFinite`, which can
- * apply the rule again); the quotient of the limits when both are definite
- * values and the denominator's is not 0. `undefined` otherwise.
+ * The limit of the quotient `num / den` at the finite point `a`: when the
+ * limits of the parts are `0/0` or `∞/∞`, the Laurent expansion of the
+ * quotient, then L'Hôpital (differentiate both and take the limit of the new
+ * quotient, through `limitAtFinite`, which can apply the rule again); the
+ * quotient of the limits when both are definite values and the denominator's
+ * is not 0. `undefined` otherwise.
+ *
+ * `expandFirst` is false for a quotient of derivatives: when the first
+ * quotient of the chain has no expansion, trying each longer one costs much
+ * and rarely succeeds.
  */
 function limitOfQuotientAtFinite(
   num: Expression,
@@ -1559,16 +1581,29 @@ function limitOfQuotientAtFinite(
   a: Expression,
   dir: number,
   ce: ComputeEngine,
-  depth: number
+  depth: number,
+  expandFirst = true
 ): Expression | undefined {
   const n0 = limitDispatch(num, x, a, dir, ce, depth + 1);
   const d0 = limitDispatch(den, x, a, dir, ce, depth + 1);
   if (n0 && d0 && isIndeterminateRatio(n0, d0)) {
+    // The Laurent expansion first: L'Hôpital does not end for a root of a
+    // function that is 0 at the point (the quotient of the derivatives of
+    // `√(x² + x³)` and `x` is again `0/0`, with a longer numerator).
+    if (expandFirst) {
+      const quotient = ce.function('Divide', [num, den]);
+      const L = laurentDataNear(quotient, x, a, dir, ce, 3);
+      const r = L ? limitOfLaurent(L, x, dir, ce) : undefined;
+      if (r !== undefined) return r;
+      // A denominator that is 0 everywhere: the quotient has no value, and
+      // each quotient of derivatives is `0/0` again.
+      if (den.evaluate().isSame(0)) return undefined;
+    }
     const dn = differentiate(num, x);
     const dd = differentiate(den, x);
     if (dn && dd) {
       const next = ce.function('Divide', [dn, dd]);
-      return limitAtFinite(next, x, a, dir, ce, depth + 1);
+      return limitAtFinite(next, x, a, dir, ce, depth + 1, false);
     }
   }
   // Determinate quotient: n0 / d0 when d0 ≠ 0 and both finite.
@@ -1643,7 +1678,7 @@ function rootSignNear(
     const r = o2(e);
     if (!isNumber(r) || r.isComplex || !(r.re > 0)) return undefined;
   } else if (op !== 'Sqrt' && op !== 'Root') return undefined;
-  const L = laurentData(o1(e), x, a, ce, 3);
+  const L = laurentDataNear(o1(e), x, a, dir, ce, 3);
   if (L === null || L.v <= 0) return undefined;
   return laurentSignNear(L, dir) === 1 ? 1 : undefined;
 }
@@ -3523,6 +3558,37 @@ function hasPowerOfZeroAt(e: Expression, x: string, a: Expression): boolean {
     }
   }
   return e.ops.some((op) => hasPowerOfZeroAt(op, x, a));
+}
+
+/**
+ * Whether `e` holds a `Divide` that is `0/0` at `x = a`. The substitution
+ * `x = 1` into `(x − 1)/(c·x − c)` gives `0/(c − c)`, which folds to 0 before
+ * the divisor does, and the limit is `1/c`. A divisor of 0 with another
+ * numerator is not a reason to decline: `1/(1 + 1/x)` at 0 is 0.
+ */
+function hasZeroOverZeroAt(e: Expression, x: string, a: Expression): boolean {
+  if (!isFunction(e) || !e.has(x)) return false;
+  // Only a divisor with a parameter folds too late. An operand that calls a
+  // host function or `Random()` is not evaluated here: the substitution
+  // evaluates it again, and the second value can be another one. Such a
+  // numerator over a divisor of 0 counts as 0.
+  if (
+    e.operator === 'Divide' &&
+    e.op2.has(x) &&
+    e.op2.unknowns.some((name) => name !== x) &&
+    callsOnlyPureLibraryOperators(e.op2)
+  ) {
+    const isZeroAt = (u: Expression): boolean => {
+      const v = u.subs({ [x]: a }).evaluate();
+      return isNumber(v) && v.isSame(0);
+    };
+    if (
+      isZeroAt(e.op2) &&
+      (!callsOnlyPureLibraryOperators(e.op1) || isZeroAt(e.op1))
+    )
+      return true;
+  }
+  return e.ops.some((op) => hasZeroOverZeroAt(op, x, a));
 }
 
 /** Whether `e` holds a `Divide` whose divisor is the number 0. */

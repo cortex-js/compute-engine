@@ -794,9 +794,7 @@ check(
   1 / x + x / 6 + 7x^3 / 360 + bigO(x^5),
 )
 check("residue of 1/sin^3", residue(1 / sin(z)^3, z, 0), 1 / 2)
-// workaround (CE-3766): `limit(1/sin(x) - 1/x, x, 0)` stays unevaluated; the
-// difference over a common denominator has the limit 0.
-check("limit at the pole", limit((x - sin(x)) / (x * sin(x)), x, 0), 0)
+check("limit at the pole", limit(1 / sin(x) - 1 / x, x, 0), 0)
 checkNear("nLimit at the pole", nLimit(1 / sin(x) - 1 / x, 0), 0, 1e-10)
 // The residue of π cot(πz) / z² at 0 gives ζ(2): Σ 1/n² = -½ Res = π²/6.
 check(
