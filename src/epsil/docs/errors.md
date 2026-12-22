@@ -564,7 +564,7 @@ A host that calls `ce.assign()` on a constant gets a thrown error with the same 
 
 ## `read-only-import`
 
-A name that the program imports was assigned. An `import` makes the name a read-only view of a definition of another program: a read gives the current value of the definition, and a call of an imported function runs in the scope where it was defined. So `scale = 3`, `scale := 3`, `scale += 1` and a `function scale(…)` statement of the program are refused.
+A name that the program imports was assigned. An `import` makes the name a read-only view of a definition of another program: a read gives the current value of the definition, and a call of an imported function runs in the scope where it was defined. So `scale = 3`, `scale := 3` and `scale += 1` are refused. A second declaration of the name (`function scale(…)`, `const scale = 3`) is the error `import-conflict`.
 
 `epsil check` reports an assignment to an imported name before anything runs, at the assignment, wherever it is: at the top level, in a block, a loop body or a function body. A `let`, a parameter or a loop variable of the same name in a block or a function makes a new binding that shadows the import, and an assignment to it is valid.
 
@@ -598,7 +598,7 @@ Check the spelling of the name, and that the program that defines it exports it 
 
 ## `import-conflict`
 
-A name of an `import` is declared a second time in the same program: by a second import of the same local name, or by a `let` or a `const` at the top level of the program. The program does not run.
+A name of an `import` is declared a second time in the same program: by a second import of the same local name, or by a declaration at the top level of the program (a `function`, a `let`, a `const`, a `type` or a `protocol`). A `function` statement does not add a clause to an imported function. The program does not run. The error is reported at the second import or at the declaration.
 
 Rename the import with `as`: `import scale as scaleOf`. A `let` in a block or a function body can shadow an imported name: it makes a new local.
 

@@ -345,7 +345,9 @@ resolver is set), `unsupported-import-all` (the item `All` with no specifier,
 or a resolver that does not answer `{names}`),
 `invalid-export`, `duplicate-export`. The static check of an Epsil program
 (`src/epsil/static-diagnostics.ts`) reports these at the item, and reports an
-assignment to an imported name as `read-only-import` at the assignment. Outside a `Program`, or below
+assignment to an imported name as `read-only-import` at the assignment. An
+`import-conflict` with a declaration of the program is reported at the first
+declaration of the name, with a note at the item. Outside a `Program`, or below
 its top level, the statements are `misplaced-import` and `misplaced-export`.
 A `Program` with an `Import` or an `Export` does not compile; it falls back
 to the interpreter. The views themselves are in `docs/SCOPING-MODEL.md`,

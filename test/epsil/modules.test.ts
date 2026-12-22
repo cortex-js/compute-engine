@@ -221,6 +221,33 @@ two`
     expect(value).toContain('import-conflict');
   });
 
+  test('a declaration of an imported function is a conflict, at the declaration (CE-3744)', () => {
+    const files = {
+      '/vec.epsil': 'export function angle(a, b, c) { a + b + c }',
+    };
+    for (const declaration of [
+      'function angle(a, b, c) { 0 }',
+      'const angle = 1',
+    ]) {
+      const main = `from "./vec.epsil" import angle\n${declaration}\n`;
+      const { resolveImport } = createEpsilModuleSession(
+        ce,
+        memoryHost(files).host
+      ).prepare(main, { url: '/main.epsil' });
+      const { value, diagnostics } = executeEpsil(ce, main, {
+        url: '/main.epsil',
+        resolveImport,
+      });
+      expect(value.toString()).toBe(
+        'Error(ErrorCode("import-conflict", "angle"))'
+      );
+      const at = main.lastIndexOf('angle');
+      expect(diagnostics.map((d) => [d.code, d.range])).toEqual([
+        ['import-conflict', [at, at + 'angle'.length, at]],
+      ]);
+    }
+  });
+
   test('the names that the host supplies go to its resolver', () => {
     const files = { '/g.epsil': 'export const two = 2' };
     const session = createEpsilModuleSession(ce, memoryHost(files).host);

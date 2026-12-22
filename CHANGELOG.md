@@ -148,6 +148,14 @@
   `lgamma` and `log1p` are corrected in the same way. The call is still
   symbolic. `ce.suggestOperatorName()` gives the same names.
 
+- **The error for a second declaration of an imported name is `import-conflict`
+  for a function too, and it is at the declaration** (CE-3744). After
+  `from "./vec.epsil" import angle`, `function angle(a, b, c) { 0 }` was the
+  static error `read-only-import`. For `const angle = 1`, the error
+  `import-conflict` was at the `import` statement. Now both give
+  `import-conflict` at the name `angle` of the declaration, with a note at the
+  import. Each imported name that the program declares gets its error.
+
 - **The documentation of `head` and `tail` says which form of the argument they
   read** (CE-3824). Both read the argument as written, for a call and an
   indexing too, and a variable stands for the value it holds. After

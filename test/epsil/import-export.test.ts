@@ -774,7 +774,6 @@ describe('the static diagnostic read-only-import', () => {
       'threshold = 2',
     ],
     ['import threshold\nif true { threshold += 1 }', 'threshold += 1'],
-    ['import scale\nfunction scale(x) { x }', 'function scale(x) { x }'],
   ])('%j', (source, at) => {
     expect(writes(source)).toEqual([
       {
@@ -832,13 +831,132 @@ describe('the static diagnostic read-only-import', () => {
       ).map((d) => [d.code, d.at])
     ).toEqual([['read-only-import', 'threshold = 3']]);
   });
+});
 
-  test('a function statement of an imported name is reported once', () => {
+describe('the static diagnostic import-conflict', () => {
+  const SOURCE = [
+    'export function scale(x) { 2x }',
+    'export const threshold = 5',
+    'export type Point = tuple<x: real, y: real>',
+    'export protocol Shape { function area(self) -> real }',
+    'export function Mean(x) { x }',
+  ].join('\n');
+
+  /** The diagnostics of `source`, checked with the exports of `SOURCE`: the
+   * text before the range on its line and the text at the range, joined by
+   * `|`, and the text of each note. */
+  function conflicts(source: string) {
+    const exporter = cell();
+    runIn(exporter, SOURCE);
+    const one = resolverOf(SOURCE, exporter);
+    const names = programInterface(SOURCE).exports.map((e) => e.name);
+    const { diagnostics } = checkEpsil(ce, source, {
+      resolveImport: (request) => (request.all ? { names } : one(request)),
+    });
+    return diagnostics.map((d) => {
+      const lineStart = source.lastIndexOf('\n', d.range[0] - 1) + 1;
+      return [
+        d.code,
+        `${source.slice(lineStart, d.range[0])}|${source.slice(d.range[0], d.range[1])}`,
+        ...(d.notes ?? []).map(
+          (n) => `${n.message} @ ${source.slice(n.range![0], n.range![1])}`
+        ),
+      ];
+    });
+  }
+
+  test.each([
+    ['function scale(x) { x }', 'scale', 'function |scale'],
+    ['scale(x) = 3x', 'scale', '|scale'],
+    ['export function scale(x) { x }', 'scale', 'export function |scale'],
+    ['let threshold = 1', 'threshold', 'let |threshold'],
+    ['const threshold = 1', 'threshold', 'const |threshold'],
+    ['let (a, threshold) = (1, 2)', 'threshold', 'let (a, |threshold'],
+    ['type Point = tuple<a: real>', 'Point', 'type |Point'],
+    // Library operators have these names too.
+    [
+      'protocol Shape { function side(self) -> real }',
+      'Shape',
+      'protocol |Shape',
+    ],
+    ['function Mean(x) { 1 }', 'Mean', 'function |Mean'],
+  ])('%j is reported at the name', (declaration, name, at) => {
+    const note = `\`${name}\` is imported here @ `;
+    expect(conflicts(`from "m" import ${name}\n${declaration}`)).toEqual([
+      ['import-conflict', at, note + name],
+    ]);
+    expect(conflicts(`from "m" import all\n${declaration}`)).toEqual([
+      ['import-conflict', at, `${note}all`],
+    ]);
+  });
+
+  test('each imported name is reported once, at its first declaration', () => {
+    expect(
+      conflicts(
+        [
+          'from "m" import scale, threshold as t',
+          'function scale(x) { x }',
+          'function scale(x, y) { x + y }',
+          'const t = 1',
+        ].join('\n')
+      )
+    ).toEqual([
+      [
+        'import-conflict',
+        'function |scale',
+        '`scale` is imported here @ scale',
+      ],
+      ['import-conflict', 'const |t', '`t` is imported here @ threshold as t'],
+    ]);
+  });
+
+  test('each name of `import all` that the program declares is reported', () => {
+    expect(
+      conflicts(
+        'from "m" import all\nfunction scale(x) { x }\nconst threshold = 1'
+      )
+    ).toEqual([
+      ['import-conflict', 'function |scale', '`scale` is imported here @ all'],
+      [
+        'import-conflict',
+        'const |threshold',
+        '`threshold` is imported here @ all',
+      ],
+    ]);
+  });
+
+  test('a variant of a sum type is reported at the statement', () => {
+    expect(
+      conflicts('from "m" import scale as A\ntype E = A(r: real) | B')
+    ).toEqual([
+      [
+        'import-conflict',
+        '|type E = A(r: real) | B',
+        '`A` is imported here @ scale as A',
+      ],
+    ]);
+  });
+
+  test('the wildcard of a pattern is not a declaration', () => {
+    expect(
+      conflicts('from "m" import missing as _\nlet (_, x) = (1, 2)\nx').map(
+        ([code]) => code
+      )
+    ).toEqual(['unresolved-import']);
+  });
+
+  test('a conflict of two imports is reported at the second import', () => {
+    expect(conflicts('from "m" import scale, threshold as scale\n1')).toEqual([
+      ['import-conflict', 'from "m" import scale, |threshold as scale'],
+    ]);
+  });
+
+  test('the run reports a function statement of an imported name once', () => {
     const source = 'import scale\nfunction scale(x) { x }';
     const result = runIn(cell(), source, {
       resolveImport: resolverOf(CELL_A, cellA),
     });
-    expect(result.diagnostics.map((d) => d.code)).toEqual(['read-only-import']);
+    expect(result.diagnostics.map((d) => d.code)).toEqual(['import-conflict']);
     expect(result.value.json).toEqual([
       'Error',
       ['ErrorCode', "'import-conflict'", "'scale'"],
