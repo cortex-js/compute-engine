@@ -736,7 +736,7 @@ bimp(p, q) = 1 + p + p * q
 const idempotent = [Rule(_v^_n, _v, (v, n) => n is integer and n >= 2)]
 
 const coefficientMod2 =
-  Rule(_k * __m, Mod(_k, 2) * Multiply(__m), (k, m) => k is integer)
+  Rule(_k * __m, _k % 2 * Multiply(__m), (k, m) => k is integer)
 function reduceCoefficient(term) {
   match term {
     k: integer => k % 2
