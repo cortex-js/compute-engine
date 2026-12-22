@@ -241,6 +241,8 @@ export function lowerMachineProgram(
     if (params.length === 1 && stringValue(params[0]) === '() -> unknown')
       params.pop();
     for (const index of plan.captures.get(node) ?? []) {
+      // A closed integral binds its own dummy variable.
+      if (formulas.integrals.dummies.has(index)) continue;
       const binding = plan.bindings[index];
       if (
         !env.has(index) &&
@@ -411,6 +413,14 @@ export function lowerMachineProgram(
       return (
         '(' + param + ')=>' + expr(node, new Map(env).set('_', param), true)
       );
+    }
+    const table = formulas.integrals.kernels.get(node);
+    if (table) return '[' + table.join(',') + ']';
+    const site = formulas.integrals.sites.get(node);
+    if (site) {
+      const callback = env.get(site.callback) ?? fail(node);
+      const index = env.get(site.index) ?? fail(node);
+      return callback + '[' + site.slot + '](' + index + ')';
     }
     const closed = formulas.slices.get(node);
     if (closed !== undefined) return formula(closed);
@@ -1149,6 +1159,7 @@ export function lowerMachineProgram(
           )
         )
           fail(attributes, 'Cannot preserve these function attributes.');
+        if (formulas.specialized.has(definition)) continue;
         const key = id(name);
         const first = functions.get(key);
         if (first && plan.overloads.get(first[1])?.includes(definition))

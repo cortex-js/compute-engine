@@ -701,6 +701,8 @@ export function machineRuntime(
     String: (...args: unknown[]) => args.reduce(concatenate, ''),
     // Apply a verified tree of scalar kernels. No boxed operations.
     substitute(x: unknown, ...args: number[]) {
+      if (!args.every((arg) => typeof arg === 'number'))
+        throw new TypeError('Expected real substitution values.');
       function apply(v: unknown): unknown {
         if (Array.isArray(v)) return v.map(apply);
         if (typeof v === 'number') return v;

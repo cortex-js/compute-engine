@@ -1028,6 +1028,7 @@ export function verifyMachinePlan(
     overloads.set(group[0], group);
   }
   const listValues = new Set<number>();
+  const realValues = new Set<number>();
   for (const [i, node] of program.ops.entries()) {
     // A top-level write reports an error in its value even though the
     // statement itself returns Nothing. NumberFrom can fail dynamically.
@@ -1039,10 +1040,11 @@ export function verifyMachinePlan(
       if (
         index !== undefined &&
         !bindings[index].mutable &&
-        replacements.length &&
-        value.type.matches('list')
-      )
-        listValues.add(index);
+        replacements.length
+      ) {
+        if (value.type.matches('list')) listValues.add(index);
+        if (value.type.matches('real')) realValues.add(index);
+      }
     } else if (isFunction(node, 'Assign')) value = node.op2;
     if (
       !(reportDirectErrors && operator(statements[i]) === 'RuntimeError') &&
@@ -1306,7 +1308,8 @@ export function verifyMachinePlan(
       references,
       bindings,
       key,
-      listValues
+      listValues,
+      realValues
     ),
     required,
     tensorOps,
