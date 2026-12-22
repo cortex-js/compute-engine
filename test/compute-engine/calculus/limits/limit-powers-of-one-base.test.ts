@@ -6,7 +6,48 @@
  * powers. On one side of the limit point the sign of the base is known, and
  * the limit code combines the powers there.
  */
-import { ComputeEngine } from '../../../../src/compute-engine';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import { executeEpsil } from '../../../../src/epsil.js';
+
+describe('Limits that need more than four derivatives (CE-4074)', () => {
+  test.each([
+    ['x^6*ln(x)/x^5', '0'],
+    ['x^7*ln(x)/x^6', '0'],
+    ['sin(x)^5/x^(9/2)', '0'],
+    ['x^5/sin(x)^(9/2)', '0'],
+    ['sin(x)^6/x^(11/2)', '0'],
+    ['x^6*ln(x)/x^6', '-oo'],
+  ])('%s from the right', (body, expected) => {
+    const source = `limit(${body},x,0,1)`;
+    expect(executeEpsil(new ComputeEngine(), source).value.toString()).toBe(
+      expected
+    );
+  });
+});
+
+describe('Roots near the negative real axis (CE-4195)', () => {
+  test.each([
+    ['root(-1+i*x,3)', 1, '1/2 + sqrt(3)/2i'],
+    ['root(-1+i*x,3)', -1, '1/2 - sqrt(3)/2i'],
+    ['root(-1+i*x^2,3)', 0, '1/2 + sqrt(3)/2i'],
+    ['root(-1+x,3)', 0, '-1'],
+    ['root(-8+i*x,3)+1', 1, '2 + sqrt(3)i'],
+    ['(-1+i*x)^(2/3)', 1, '-1/2 + sqrt(3)/2i'],
+    ['sqrt(-1+i*x)', -1, '-i'],
+  ])('%s with direction %s', (body, dir, expected) => {
+    const source = `limit(${body},x,0,${dir})`;
+    expect(executeEpsil(new ComputeEngine(), source).value.toString()).toBe(
+      expected
+    );
+  });
+
+  test.each([
+    'limit(root(-1+i*x,3),x,0)',
+    'limit(root(-1+i*x*sin(1/x),3),x,0,1)',
+  ])('%s has no unique approach', (source) => {
+    expect(executeEpsil(new ComputeEngine(), source).value.operator).toBe('Limit');
+  });
+});
 
 describe('Limits of fractional powers of one base (CE-4074)', () => {
   test.each([

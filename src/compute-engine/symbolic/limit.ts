@@ -1569,6 +1569,8 @@ function isRealNear(
  * a negative one it is a constant times `(-u)^(1/6)`. Without this step, the
  * quotient is a form `0/0` that a derivative does not resolve. Return `e`
  * when there is no such product, or when the sign of the base is not known.
+ * A power approaching the negative real axis from off the axis also
+ * needs its phase preserved. Decline if the side cannot be determined.
  */
 function combinePowersNear(
   e: Expression,
@@ -1577,16 +1579,45 @@ function combinePowersNear(
   dir: number,
   ce: ComputeEngine,
   depth: number
-): Expression {
+): Expression | undefined {
   if (!isFunction(e) || !isLibraryOperator(e) || !e.has(x)) return e;
   // The variable of a binder is not a point near `a`. A comparison has the
   // value near `a`, not the one of the limits of its operands.
   if (e.operator === 'Function' || e.operatorDefinition?.scoped) return e;
   if (e.type.matches('boolean')) return e;
-  const ops = e.ops.map((op) => combinePowersNear(op, x, a, dir, ce, depth));
+  const ops: Expression[] = [];
+  for (const op of e.ops) {
+    const part = combinePowersNear(op, x, a, dir, ce, depth);
+    if (part === undefined) return undefined;
+    ops.push(part);
+  }
   const f = ops.every((op, i) => op === e.ops[i])
     ? e
     : ce.function(e.operator, ops);
+  // At a negative real point an odd root takes the real value, whereas
+  // off the axis all roots use the principal argument. In either open
+  // half-plane z^r = exp(+/- i pi r) * (-z)^r. Keep the variable in -z
+  // so the identity holds inside a larger expression, including a quotient.
+  const power = asPower(f, ce);
+  if (power && a.type.matches('real') && power.base.has(x)) {
+    const { base, exponent } = power;
+    const r = exactRationalExponent(exponent);
+    if (
+      r &&
+      BigInt(r[1]) > 1n &&
+      !isRealWherever(base, x) &&
+      base.subs({ [x]: a }).evaluate().isNegative === true &&
+      !isRealNear(base, x, a, dir, ce, depth)
+    ) {
+      const parts = realAndImaginaryParts(base, x, ce, depth);
+      if (!parts || !parts.every((p) => isRealNear(p, x, a, dir, ce, depth)))
+        return undefined;
+      const side = signNear(parts[1], x, a, dir, ce, depth);
+      if (!side) return undefined;
+      const phase = ce.E.pow(ce.I.mul(ce.Pi).mul(exponent).mul(side));
+      return phase.mul(base.neg().pow(exponent));
+    }
+  }
   if (f.operator !== 'Multiply' && f.operator !== 'Divide') return f;
 
   // The terms of `(√x − ∛x)/∛x` are combined one by one. Their operands are
@@ -1650,10 +1681,8 @@ function combineFactorsNear(
     const exponents = group.flatMap(
       ({ inner, outer }) => nestedExponents(inner, [outer, 1]) ?? []
     );
-    const side =
-      combinedExponents(exponents).length === 1
-        ? undefined
-        : signNear(base, x, a, dir, ce, depth);
+    const needsSign = combinedExponents(exponents).length > 1;
+    const side = needsSign ? signNear(base, x, a, dir, ce, depth) : undefined;
     // A base that is not real has the principal value for each power, also
     // when its limit is on the negative axis
     if (
@@ -1662,8 +1691,9 @@ function combineFactorsNear(
     ) {
       for (const { inner, outer } of group)
         others.push(base.pow(ce.number(inner)).pow(outer));
-      // The derivatives of these powers do not become simpler
-      if (lHopitalStepsLeft !== undefined)
+      // Only unresolved mixed powers warrant a shorter chain. Ordinary
+      // factors also reach this path, even in x^6 * ln(x) / x^5.
+      if (needsSign && lHopitalStepsLeft !== undefined)
         lHopitalStepsLeft = Math.min(lHopitalStepsLeft, 4);
       continue;
     }
@@ -2061,7 +2091,8 @@ function limitAtFinite(
     const forms = sides.map((side) =>
       combinePowersNear(e, x, a, side, ce, depth)
     );
-    if (forms.every((form) => form !== e)) {
+    if (!forms.every((form) => form !== undefined)) return undefined;
+    if (forms.some((form) => form !== e)) {
       const [r, below] = forms.map((form, i) =>
         limitDispatch(form, x, a, sides[i], ce, depth + 1)
       );

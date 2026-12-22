@@ -27,6 +27,13 @@
 
 ### Resolved Issues
 
+- **Limits of roots account for the side of the negative real axis**
+  (CE-4195). As `x` approaches zero from the right, `root(-1+i*x,3)` tends to
+  `1/2 + i*sqrt(3)/2`. From the left it tends to the conjugate. Both limits
+  previously gave `-1`.
+- **Limits that need more than four applications of L'Hôpital's rule work
+  again** (CE-4074). For example, `limit(x^6*ln(x)/x^5,x,0,1)` gives `0`.
+
 - **A dictionary pattern that repeats a name matches only when the values are
   the same** (CE-4172), as a list pattern does.
   `match {x: 1, y: 2} { {x: a, y: a} => a; _ => "no" }` gave `2` and now gives
