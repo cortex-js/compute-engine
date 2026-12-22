@@ -27,6 +27,15 @@
 
 ### Resolved Issues
 
+- **A function that stores a `map` or a comprehension with the derivative of a
+  parameter gives the value of each call** (CE-4156). With
+  `function g(w) { let dg = map(k => D(w^2, w), 1..2); dg[1] }`, `g(3)` and then
+  `g(4)` gave `6` and `6`, and now give `6` and `8`. A derivative of a
+  derivative had the same defect with no collection: with
+  `g(u, w) = D(D(u^2 * w^2, u), w)`, `g(1, 3)` and then `g(2, 3)` gave `12` and
+  `12`, and now give `12` and `24`. A `Filter` whose condition reads such a
+  derivative is computed again when the variable is assigned.
+
 - **A comparison with the bound of an assumption no longer depends on how the
   bound is rounded** (CE-4128). After `assume(x <= 2/3)`, `x == 2/3` was
   `False` and `x != 2/3` and `N(x < 2/3)` were `True`; all three now stay

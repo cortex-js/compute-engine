@@ -24,6 +24,7 @@ import {
 import { isLibraryOperator } from '../library-shadowing.js';
 import { matchPatternReferences } from './pattern-utils.js';
 import { bindingInContext } from './binders.js';
+import { pointVariableNames } from './binding-sites.js';
 import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
 import { CACHE_STATS, recordCache } from '../../common/cache-stats.js';
 import {
@@ -446,14 +447,16 @@ function snapshotDeps(
   rawOperands = false,
   bindingSites = false,
   dictionaryValues = rawOperands,
-  rawStatements = rawOperands
+  rawStatements = rawOperands,
+  exceptOwnVariables = false
 ): ElementMemoDep[] | undefined {
   const deps = snapshotDepsUnderChain(
     expr,
     rawOperands,
     bindingSites,
     dictionaryValues,
-    rawStatements
+    rawStatements,
+    exceptOwnVariables
   );
   // A definition whose value an activation holds has a value for each
   // evaluation of its node: the record read now is a dependency too.
@@ -498,13 +501,18 @@ function snapshotDeps(
  * element memo asks for it, and the stored-value memo does for a lazy
  * collection: without it, each read of a variable that holds a `Map` made a
  * new instance of the `Map`, whose element memo is empty.
+ *
+ * `exceptOwnVariables`: whether the variables that `expr` itself is a
+ * function of (`visitPointVariables`) are left out. The derivative memo asks
+ * for it: its record is the value before those variables get their values.
  */
 function snapshotDepsUnderChain(
   expr: Expression,
   rawOperands: boolean,
   bindingSites: boolean,
   dictionaryValues: boolean,
-  rawStatements: boolean
+  rawStatements: boolean,
+  exceptOwnVariables: boolean
 ): ElementMemoDep[] | undefined {
   const ce = expr.engine;
   const depScope = depResolutionScope(expr);
@@ -1130,6 +1138,30 @@ function snapshotDepsUnderChain(
    * (`isTransitivelyPure()`): a value that several dictionaries hold is
    * checked once. */
   const pureValuesSeen = new Set<unknown>();
+  /** Record the variables of `e` that its value is a function of
+   * (`pointVariableNames()`), such as the `w` of `D(w^2, w)`. The node binds
+   * `w`, and its value `2w` is an expression in the `w` of the scope around
+   * the node: in a call with the parameter `w` at 3, the value is 6. Every
+   * `w` in the tree is bound by the node, so none is a dependency by itself.
+   * The symbol visited here is the one that `w` denotes around the node. */
+  const visitPointVariables = (
+    e: Expression,
+    skipNames: ReadonlySet<string> | undefined
+  ): void => {
+    const around = e.localScope?.parent;
+    if (!around) return;
+    for (const name of pointVariableNames(e) ?? []) {
+      let scope: Scope | null | undefined = around;
+      while (scope && !scope.bindings.has(name)) scope = scope.parent;
+      // In a function that the operand of `expr` calls, a name with no
+      // definition resolves to the variable of `expr`, which each evaluation
+      // of `expr` writes: recorded, it would make the snapshot never valid.
+      // The name has no value, so the value of `e` holds the name.
+      if (exceptOwnVariables && !scope && pointVariableNames(expr)?.has(name))
+        continue;
+      visit(ce._moduleSymbol(name, scope ?? around), skipNames);
+    }
+  };
   const visit = (e: Expression, skipNames?: ReadonlySet<string>): void => {
     if (!eligible) return;
     // A dictionary of a stored value (`dictionaryValues`) is recorded as a
@@ -1310,6 +1342,7 @@ function snapshotDepsUnderChain(
     // canonical (`visitRawHead`).
     if (rawStatements && e.isCanonical === false)
       visitRawHead(e, e.operator, skipNames);
+    if (!exceptOwnVariables || e !== expr) visitPointVariables(e, skipNames);
     if (!eligible) return;
     // The bindings this node declares — a literal's parameters, a binder's
     // indices — are excluded for the walk of ITS subtree only, and released
@@ -1423,6 +1456,10 @@ function snapshotDepsUnderChain(
  * memo of a symbol asks for it: a variable that holds a record is read at
  * each use of one of its fields.
  *
+ * `exceptOwnVariables`: leave out the variables that `expr` itself is a
+ * function of, such as the `w` of `D(w^2, w)`. For a memo of the closed form
+ * of `expr`, before the value of `w` is put in it.
+ *
  * Many memos call this function: the collection-facet memo, the sequence
  * term memo (`sequence.ts`), the application memo (`function-utils.ts`), the
  * stored-value memo of a symbol (`boxed-symbol.ts`), the type memo of a
@@ -1438,6 +1475,7 @@ export function snapshotMemoDeps(
     bindingSites?: boolean;
     dictionaryValues?: boolean;
     rawStatements?: boolean;
+    exceptOwnVariables?: boolean;
   }
 ): MemoDeps | undefined {
   return snapshotDeps(
@@ -1445,7 +1483,8 @@ export function snapshotMemoDeps(
     false,
     options?.bindingSites === true,
     options?.dictionaryValues === true,
-    options?.rawStatements === true
+    options?.rawStatements === true,
+    options?.exceptOwnVariables === true
   );
 }
 

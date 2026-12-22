@@ -227,6 +227,57 @@ describe('a D node in the body of a function', () => {
     expect(ce.box(['g', 3]).evaluate().json).toBe(6);
   });
 
+  test('a parameter that is the variable of a nested derivative answers per call (CE-4156)', () => {
+    // The value of the nested `D` holds the value of `u` in the call.
+    const ce = new ComputeEngine();
+    const square = (x: string) => ['Power', x, 2];
+    ce.declare('g', 'function');
+    ce.assign(
+      'g',
+      ce.box([
+        'Function',
+        ['D', ['D', ['Multiply', square('u'), square('w')], 'u'], 'w'],
+        'u',
+        'w',
+      ])
+    );
+    for (const [u, w] of [
+      [1, 3],
+      [2, 3],
+      [2, 4],
+      [1, 4],
+    ])
+      expect(ce.box(['g', u, w]).evaluate().json).toBe(4 * u * w);
+  });
+
+  test.each([
+    ['a derivative', ['D', ['Power', 'w', 3], 'w']],
+    ['an integral', ['Integrate', ['Power', 'w', 3], 'w']],
+  ])(
+    'the operand calls a function that is %s in the same variable: the record is used (CE-4156)',
+    (_, body) => {
+      const ce = new ComputeEngine();
+      ce.declare('f', 'function');
+      ce.assign('f', ce.box(['Function', body, 't']));
+      const d = ce.box(['D', ['Multiply', ['f', 1], 'w'], 'w']);
+      let first = d;
+      expect(attempts(() => (first = d.evaluate()))).toBeGreaterThan(0);
+      let again = d;
+      expect(attempts(() => (again = d.evaluate()))).toBe(0);
+      expect(again.isSame(first)).toBe(true);
+    }
+  );
+
+  test('the operand calls a function that reads the variable by name: its first declaration changes the value', () => {
+    const ce = new ComputeEngine();
+    ce.declare('f', 'function');
+    ce.assign('f', ce.box(['Function', ['Multiply', 't', ['Abs', 'w']], 't']));
+    const d = ce.box(['D', ['f', 1], 'w']);
+    expect(d.evaluate().json).toEqual(['Sign', 'w']);
+    ce.declare('w', 'complex');
+    expect(d.evaluate().json).toEqual(['D', ['f', 1], 'w']);
+  });
+
   test('an operand that reads a parameter answers per call', () => {
     // Each call binds `t` to a new activation, so the record of one call is
     // not used in the next one.
@@ -236,7 +287,11 @@ describe('a D node in the body of a function', () => {
       'S',
       ce.box([
         'Function',
-        ['D', ['Multiply', ['Sign', ['Evaluate', 't']], ['Power', 'u', 3]], 'u'],
+        [
+          'D',
+          ['Multiply', ['Sign', ['Evaluate', 't']], ['Power', 'u', 3]],
+          'u',
+        ],
         't',
       ])
     );

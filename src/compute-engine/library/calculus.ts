@@ -7798,8 +7798,9 @@ function foldDerivativeResult(f: Expression): Expression {
  *   (`snapshotMemoDeps()`). A value write, a type write and a new
  *   declaration that shadows the name each invalidate it;
  * - `variables`: for each differentiation variable of the node, its
- *   definition and its type. The variables are bound by the node itself, so
- *   `snapshotMemoDeps()` leaves them out, but the rules read their types:
+ *   definition and its type. `value` does not hold their values, so
+ *   `deps` leaves them out (`exceptOwnVariables`), but the rules read their
+ *   types:
  *   `D(|x|, x)` declines for an `x` typed as a tuple and is `sgn(x)` for a
  *   real `x`, and a type write to such a definition does not advance the
  *   `world` axis. The `_writeVersion` of the definition cannot be used: the
@@ -8027,7 +8028,10 @@ function withDerivativeMemo(
   // The dependencies are read AFTER the attempt: an inference that the
   // attempt made (a symbol narrowed by a use) is then part of the state the
   // record describes.
-  const deps = snapshotMemoDeps(expression);
+  // The value of a variable of this node is put in the closed form after the
+  // record is read, so it is not a dependency. The value of a variable of a
+  // `D` nested in the operand is in the closed form.
+  const deps = snapshotMemoDeps(expression, { exceptOwnVariables: true });
   if (deps === undefined) return result;
   const slots = DERIVATIVE_RECORDS.get(expression) ?? [undefined, undefined];
   slots[numeric ? 1 : 0] = {
@@ -8813,7 +8817,9 @@ function openNumericalOperands(
           ...literal.referencedFunctions,
         ]);
         const capturing = [...names]
-          .map((name) => valueOf(name, scopeOf(literal, name)?.bindings.get(name)))
+          .map((name) =>
+            valueOf(name, scopeOf(literal, name)?.bindings.get(name))
+          )
           .filter((value) => value !== undefined)
           .filter((value) => value.unknowns.includes(variable));
         if (
@@ -9285,7 +9291,11 @@ function numericLimitValue(
     let value = limit(sampled, target, direction, engine._deadline);
     if (Number.isNaN(value) && (target === 0 || !Number.isFinite(target)))
       value = accurateLimit(engine, f, sampled, at, target, direction);
-    else if (!Number.isFinite(target) && f.has('ExponentialE') && f.has('Add')) {
+    else if (
+      !Number.isFinite(target) &&
+      f.has('ExponentialE') &&
+      f.has('Add')
+    ) {
       const checked = accurateLimit(engine, f, sampled, at, target, direction);
       if (Number.isFinite(checked)) value = checked;
     }
@@ -9304,7 +9314,10 @@ function numericLimitValue(
       const body = liftIntegrand(f);
       if (variable && body.unknowns.every((name) => name === variable)) {
         const expanded = limitByExpansionAtInfinity(
-          body, variable, engine.PositiveInfinity, engine
+          body,
+          variable,
+          engine.PositiveInfinity,
+          engine
         )?.N();
         if (
           expanded &&
