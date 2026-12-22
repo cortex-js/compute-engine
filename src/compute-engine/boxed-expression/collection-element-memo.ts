@@ -1390,13 +1390,13 @@ function snapshotDepsUnderChain(
     if (rawStatements && e.isCanonical === false)
       visitRawHead(e, e.operator, skipNames);
     if (!eligible) return;
+    if (!(formulaOnly && e === expr)) visitPointVariables(e, skipNames);
+    if (!eligible) return;
     // The bindings this node declares — a literal's parameters, a binder's
     // indices — are excluded for the walk of ITS subtree only, and released
     // when the walk leaves it: the same binding outside this node is a
     // dependency (see `boundDefsOf`). A binding an enclosing node already
     // excluded stays excluded after this one is left.
-    if (!(formulaOnly && e === expr)) visitPointVariables(e, skipNames);
-    if (!eligible) return;
     const entered: BoxedValueDefinition[] = [];
     const blockScope =
       e.operator === 'Block' ? (e.localScope ?? undefined) : undefined;
