@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Resolved Issues
+
+- **In a Document, `callSiteTypes` holds only the calls of the rows without an
+  error, and the new `refusedCallSiteTypes` holds the calls that a parameter
+  type refuses** (CE-4028). With `q` stated `tuple<real, real>` in `s(q) = 2q`,
+  the row `A = s((1, 2))` and the refused row `g(x) = s(x)` with `x` stated
+  `number`, `callSiteTypes` of `s` is `tuple<real, real>` and
+  `refusedCallSiteTypes` is `number`. In 0.232.0, `callSiteTypes` was the union
+  of the two. The valid calls of a row that is an error are in neither field.
+
 ## 0.232.0 _2026-12-21_
 
 ### Behavior Changes

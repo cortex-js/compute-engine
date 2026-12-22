@@ -106,11 +106,10 @@ export interface PreparedDocumentDefinition {
    * join of the static types of the arguments at that position in every call
    * of the function from the bodies of the revision's definition rows (value
    * rows and function rows) and from the formula rows. A row that is an
-   * error gives no evidence, except when its only errors are arguments that
-   * calls of functions of the document refuse for their type: such an
-   * argument gives its own type. With `q` stated `number` in `s(q) = 2q`,
-   * the call `s((1, 2))` is an error and gives `tuple<real, real>`, so that
-   * a host can see that the stated type is too narrow.
+   * error gives no evidence: `refusedCallSiteTypes` has the calls that made
+   * it one. A row can be no error and still hold a call of type `error`: with
+   * `q` stated `number` in `s(q) = 2q` and `C = (1, 2)`, the call `s(C)`
+   * boxes without an error and gives `tuple<real, real>` here.
    * In a formula row and in a value row that reads a field axis (a field
    * definition such as `c = l(a, a + b, t)`), an argument that reads a field
    * axis (such as the plot axis `t`) or a field value is open, and the other
@@ -173,6 +172,26 @@ export interface PreparedDocumentDefinition {
    * (`docs/BROADCAST-MODEL.md`).
    */
   readonly callSiteTypes?: readonly (string | undefined)[];
+  /**
+   * Advisory argument types of the calls of a function row that are an error
+   * because the type of a parameter refuses an argument, one entry per
+   * parameter. With `q` stated `number` in `s(q) = 2q`, the call `s((1, 2))`
+   * gives `tuple<real, real>` here and nothing in `callSiteTypes`. The entry
+   * shows that the stated type and the argument are in conflict, not which
+   * of the two is wrong: in `g(x) = s(x)`, the argument has the type that is
+   * stated for `x`.
+   *
+   * Each argument of a refused call gives its type, also one that its
+   * parameter takes. The types are widened and joined as in `callSiteTypes`,
+   * and an open argument gives none. An entry is `undefined` when no refused
+   * call gives a type at that position, or when an argument of one is itself
+   * an error. A read of the function's name as a value does not change the
+   * entries.
+   *
+   * A row gives its refused calls only when they are its only errors. Its
+   * other calls are in neither field.
+   */
+  readonly refusedCallSiteTypes?: readonly (string | undefined)[];
 }
 
 export interface PreparedDocumentValuePass {
@@ -255,7 +274,8 @@ export interface DocumentSyntax {
    * value `a = (u, v, 3)`, the formula `f(a)` gives `tuple<real, real,
    * real>`. By default such an argument is open. An axis that only the body
    * of a called function row reads is not checked, with or without the
-   * option. The option changes only `callSiteTypes`. */
+   * option. The option changes only `callSiteTypes` and
+   * `refusedCallSiteTypes`. */
   fieldSamples?: 'scalar';
   /** Names in the import scope that take precedence over row declarations. */
   reservedImportNames?: ReadonlySet<string>;
@@ -790,17 +810,22 @@ function hasOnlyRefusedArguments(
  * before the scope is disposed. A call of a function under a `Function`
  * literal one of whose parameters has the function's name is not a call of
  * it. A function whose name is read as a value (`Map(L, d)`, `f(d)`) has no
- * evidence. The operands of `Hold` and `Quote` are not walked. An argument
- * that the call refuses for its type gives its own type, not `error`. An
+ * evidence. The operands of `Hold` and `Quote` are not walked. An
  * argument that `isOpen` accepts is open, as an argument of an open type;
  * `bound` holds the names that a binder around the argument binds
  * (`boundNames`).
+ *
+ * With `calls` set to `'refused'`, for the body of a row that is an error,
+ * only the calls that refuse an argument for its type are read
+ * (`refusedArgument()`): such an argument gives its own type, not `error`.
+ * A read of a function as a value is then ignored.
  */
 function readCallSites(
   ce: IComputeEngine,
   bodies: readonly Expression[],
   arities: ReadonlyMap<string, number>,
   evidence: CallSiteEvidence,
+  calls: 'all' | 'refused',
   isOpen?: (arg: Expression, bound: ReadonlySet<string>) => boolean
 ): void {
   const pending: {
@@ -821,7 +846,11 @@ function readCallSites(
     }
     if (isSymbol(expr)) {
       // A function read as a value can be called with any argument.
-      if (arities.has(expr.symbol) && !shadowed.has(expr.symbol))
+      if (
+        calls === 'all' &&
+        arities.has(expr.symbol) &&
+        !shadowed.has(expr.symbol)
+      )
         evidence.set(expr.symbol, null);
       continue;
     }
@@ -842,17 +871,15 @@ function readCallSites(
       if (params.some((name) => arities.has(name)))
         inner = new Set([...shadowed, ...params]);
     }
-    let slots = shadowed.has(expr.operator)
-      ? undefined
-      : evidence.get(expr.operator);
+    const isRead =
+      !shadowed.has(expr.operator) &&
+      (calls === 'all' ||
+        expr.ops.some((op) => refusedArgument(op) !== undefined));
+    let slots = isRead ? evidence.get(expr.operator) : undefined;
     // `evidence` can start empty: the entry of a function is made at its
     // first call.
     const arity = arities.get(expr.operator);
-    if (
-      slots === undefined &&
-      arity !== undefined &&
-      !shadowed.has(expr.operator)
-    ) {
+    if (slots === undefined && arity !== undefined && isRead) {
       slots = Array.from({ length: arity }, () => []);
       evidence.set(expr.operator, slots);
     }
@@ -886,7 +913,8 @@ function readCallSites(
   }
 }
 
-/** The `callSiteTypes` of each function in `arities`, from `evidence`. */
+/** The `callSiteTypes` of each function in `arities`, from `evidence`, or its
+ * `refusedCallSiteTypes`, from the evidence of the refused calls. */
 function callSiteTypes(
   ce: IComputeEngine,
   arities: ReadonlyMap<string, number>,
@@ -2450,18 +2478,21 @@ export function prepareDocument(
           .map(([name, { head }]) => [name, head.params.length])
       );
       const evidence = emptyCallSiteEvidence(arities);
+      // The evidence of the refused calls, from the rows that are an error.
+      const refusedEvidence = emptyCallSiteEvidence(arities);
       // The evidence of each body is read alone, so that a later revision
       // that reuses the row reuses it too. It holds the functions that the
       // body calls.
       const bodyEvidence = new Map<string, CallSiteEvidence>();
       for (const [name, { row }] of declarations) {
         if (fieldBodies.has(name)) continue;
+        const isRejected = rowErrors.has(row.id);
         let read = reusedRows.has(name)
           ? candidates.get(name)!.evidence
           : undefined;
         if (read === undefined) {
           let body = bodies.get(name)!;
-          if (rowErrors.has(row.id)) {
+          if (isRejected) {
             const rejected = rejectedBodies.get(name);
             if (
               rejected === undefined ||
@@ -2471,10 +2502,16 @@ export function prepareDocument(
             body = rejected;
           }
           read = new Map();
-          readCallSites(ce, [body], arities, read);
+          readCallSites(
+            ce,
+            [body],
+            arities,
+            read,
+            isRejected ? 'refused' : 'all'
+          );
         }
         bodyEvidence.set(name, read);
-        mergeCallSiteEvidence(evidence, read);
+        mergeCallSiteEvidence(isRejected ? refusedEvidence : evidence, read);
       }
       // A formula row that calls a function of the document is boxed only
       // to read the types of its arguments, in a scope of its own: a free
@@ -2538,14 +2575,18 @@ export function prepareDocument(
       // A field definition gives evidence as a formula row does: an argument
       // that reads an axis or a field value is open, and the others are read.
       for (const [name, body] of fieldBodies) {
-        if (
-          rowErrors.has(declarations.get(name)!.row.id) &&
-          !hasOnlyRefusedArguments(body, arities)
-        )
-          continue;
+        const isRejected = rowErrors.has(declarations.get(name)!.row.id);
+        if (isRejected && !hasOnlyRefusedArguments(body, arities)) continue;
         const read: CallSiteEvidence = new Map();
-        readCallSites(ce, [body], arities, read, isOpenArgument);
-        mergeCallSiteEvidence(evidence, read);
+        readCallSites(
+          ce,
+          [body],
+          arities,
+          read,
+          isRejected ? 'refused' : 'all',
+          isOpenArgument
+        );
+        mergeCallSiteEvidence(isRejected ? refusedEvidence : evidence, read);
       }
       for (const row of rows) {
         if (row.role !== 'formula') continue;
@@ -2573,8 +2614,15 @@ export function prepareDocument(
             if (!readsCallable) return;
             // A row adds its evidence only when its walk finishes.
             const read: CallSiteEvidence = new Map();
-            readCallSites(ce, [expr], arities, read, isOpenArgument);
-            mergeCallSiteEvidence(evidence, read);
+            readCallSites(
+              ce,
+              [expr],
+              arities,
+              read,
+              isValid ? 'all' : 'refused',
+              isOpenArgument
+            );
+            mergeCallSiteEvidence(isValid ? evidence : refusedEvidence, read);
           });
         } catch (error) {
           // This advisory step must not make prepare throw: a defect of the
@@ -2587,6 +2635,7 @@ export function prepareDocument(
         }
       }
       const callSites = callSiteTypes(ce, arities, evidence);
+      const refusedCallSites = callSiteTypes(ce, arities, refusedEvidence);
       const preparedDefinitions: PreparedDocumentDefinition[] = [
         ...declarations,
       ].map(([name, item]) => ({
@@ -2599,7 +2648,10 @@ export function prepareDocument(
         references: references.get(name)!,
         ...fields.get(name),
         ...(item.row.role === 'function'
-          ? { callSiteTypes: callSites.get(name)! }
+          ? {
+              callSiteTypes: callSites.get(name)!,
+              refusedCallSiteTypes: refusedCallSites.get(name)!,
+            }
           : {}),
       }));
       function isWritableRow(name: string): boolean {
