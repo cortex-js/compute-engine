@@ -20,7 +20,7 @@ import {
 import { getFunctionProperties } from '../function-properties/index.js';
 import { exactComplexParts, exactZeroVerdict } from './contour.js';
 import { BigDecimal } from '../../big-decimal/index.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
 import { expandOrthogonalPolynomials } from './orthogonal-expansion.js';
 import {
   isExactConstantExpression,
@@ -1673,25 +1673,44 @@ function composeSpecial(
 //  Laurent structural expansion
 // ─────────────────────────────────────────────────────────────────────────
 
-/** Rewrites of pole-carrying trig/hyperbolic functions into a quotient the
- * Laurent divide path can expand (e.g. `cot a → cos a / sin a`). */
-const POLE_QUOTIENT: Record<
+/** The numerator (`undefined` for 1) and the denominator of the quotient of
+ * entire functions that each pole-carrying trig/hyperbolic function is equal
+ * to (`cot a = cos a / sin a`). */
+const POLE_QUOTIENT: ReadonlyMap<
   string,
-  (ce: ComputeEngine, a: Expression) => Expression
-> = {
-  Tan: (ce, a) =>
-    ce.function('Divide', [ce.function('Sin', [a]), ce.function('Cos', [a])]),
-  Cot: (ce, a) =>
-    ce.function('Divide', [ce.function('Cos', [a]), ce.function('Sin', [a])]),
-  Sec: (ce, a) => ce.function('Divide', [ce.One, ce.function('Cos', [a])]),
-  Csc: (ce, a) => ce.function('Divide', [ce.One, ce.function('Sin', [a])]),
-  Tanh: (ce, a) =>
-    ce.function('Divide', [ce.function('Sinh', [a]), ce.function('Cosh', [a])]),
-  Coth: (ce, a) =>
-    ce.function('Divide', [ce.function('Cosh', [a]), ce.function('Sinh', [a])]),
-  Sech: (ce, a) => ce.function('Divide', [ce.One, ce.function('Cosh', [a])]),
-  Csch: (ce, a) => ce.function('Divide', [ce.One, ce.function('Sinh', [a])]),
-};
+  readonly [numerator: string | undefined, denominator: string]
+> = new Map([
+  ['Tan', ['Sin', 'Cos']],
+  ['Cot', ['Cos', 'Sin']],
+  ['Sec', [undefined, 'Cos']],
+  ['Csc', [undefined, 'Sin']],
+  ['Tanh', ['Sinh', 'Cosh']],
+  ['Coth', ['Cosh', 'Sinh']],
+  ['Sech', [undefined, 'Cosh']],
+  ['Csch', [undefined, 'Sinh']],
+]);
+
+/** A call of the library operator `Tan`, `Cot`, `Sec`, `Csc`, or of one of
+ * their hyperbolic counterparts, as a quotient of entire functions, whose
+ * poles are the zeros of the denominator. `undefined` for another expression,
+ * and when the current scope gives one of the names of the quotient another
+ * definition: `unaryTaylor()` expands a call by its name in that scope. */
+export function asPoleQuotient(e: Expression): Expression | undefined {
+  if (!isFunction(e) || e.nops !== 1) return undefined;
+  const quotient = POLE_QUOTIENT.get(e.operator);
+  if (!quotient || !isLibraryOperator(e, e.operator, { calculus: true }))
+    return undefined;
+  const ce = e.engine;
+  const [numerator, denominator] = quotient;
+  const shadowed = (name: string) =>
+    shadowsLibraryName(ce, name, { calculus: true });
+  if (shadowed('Divide') || shadowed(denominator)) return undefined;
+  if (numerator && shadowed(numerator)) return undefined;
+  return ce.function('Divide', [
+    numerator ? ce.function(numerator, [e.op1]) : ce.One,
+    ce.function(denominator, [e.op1]),
+  ]);
+}
 
 /** `1/subExpr` as a Laurent value. Detects the denominator's valuation `m`; for
  * a pole (`m > 0`) it re-expands the denominator to order `W + 2m` so the unit
@@ -2385,10 +2404,8 @@ function expandLaurent(
       // Pole-carrying trig/hyperbolic: rewrite to a quotient and retry. The
       // quotient's reciprocal path is denominator-aware, so a Puiseux argument
       // (`csc(√x)` → `1/√x + √x/6 + …`) works too.
-      const rewrite = library ? POLE_QUOTIENT[op] : undefined;
-      if (rewrite) return expandLaurent(rewrite(ce, ops[0]), x, x0, ce, W);
-
-      return null;
+      const quotient = asPoleQuotient(expr);
+      return quotient ? expandLaurent(quotient, x, x0, ce, W) : null;
     }
   }
 }

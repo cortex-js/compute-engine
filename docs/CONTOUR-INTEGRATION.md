@@ -193,6 +193,12 @@ against the actual circle or polygon. An unbounded or oversized enumeration
 returns unsupported, never a partial integral. Nonlinear arguments, complex
 slopes/shifts, and sums of trigonometric denominator terms are not yet supported.
 
+`tan(u)`, `cot(u)`, `sec(u)` and `csc(u)` are read as quotients of `sin(u)` and
+`cos(u)`, in a numerator or a denominator, so the same limits apply:
+`cot(z)` on the unit circle gives `2 Pi i`. The hyperbolic counterparts are
+written the same way, but the zeros of `sinh` and `cosh` are not enumerated,
+so `coth(z)` and `1/sinh(z)` stay unsupported.
+
 Recognized entire numerators include polynomials, exponentials,
 sine/cosine, and hyperbolic sine/cosine. Complex roots are obtained from
 linear/quadratic formulas, factored denominators, and the existing solver.

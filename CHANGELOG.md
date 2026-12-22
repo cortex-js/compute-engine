@@ -2,6 +2,13 @@
 
 ### Resolved Issues
 
+- **`contourIntegrate` finds the poles of `tan`, `cot`, `sec` and `csc`**
+  (CE-3774). `contourIntegrate(cot(z), z, circleContour(0, 1))` is `2i * pi`; it
+  stayed unevaluated, although the integral of `cos(z) / sin(z)` had a value.
+  The same holds for a power, a product or a reciprocal of these functions, and
+  for a constant such as `cot(1)` in the integrand. As for `sin` and `cos`, the
+  argument must be linear in the variable, with real coefficients.
+
 - **The warning for an unknown function names the library function for the usual
   names of other languages** (CE-3874). `atan(0)` gives ``Unknown function
   `atan`. Did you mean `arctan`?``; it gave no warning. The same holds for

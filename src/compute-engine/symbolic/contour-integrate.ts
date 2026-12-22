@@ -24,7 +24,12 @@ import {
   checkDeadline,
   throwIfCallerCancellation,
 } from '../../common/interruptible.js';
-import { laurentData } from './series.js';
+import {
+  isLibraryOperator,
+  libraryFunction,
+  shadowsLibraryName,
+} from '../library-shadowing.js';
+import { asPoleQuotient, laurentData } from './series.js';
 import { differentiate } from './derivative.js';
 import { polynomialExponentialSingularity } from './essential-residue.js';
 import {
@@ -44,6 +49,28 @@ import { BigDecimal } from '../../big-decimal/index.js';
 
 const MAX_DEGREE = 64;
 
+/** The operators that the pole and residue code builds by name. */
+const POLE_ARITHMETIC = [
+  'Add',
+  'Subtract',
+  'Negate',
+  'Multiply',
+  'Divide',
+  'Power',
+  'Sqrt',
+];
+
+/** `asPoleQuotient(e)`, or `undefined` when the current scope gives an
+ * operator of `POLE_ARITHMETIC` another definition: the poles and the
+ * residues of the quotient would be computed with that definition. */
+function poleQuotient(e: Expression): Expression | undefined {
+  const quotient = asPoleQuotient(e);
+  return quotient &&
+    !POLE_ARITHMETIC.some((name) => shadowsLibraryName(e.engine, name))
+    ? quotient
+    : undefined;
+}
+
 function finiteValue(e: Expression): boolean {
   if (!e.isPure || !e.isValid) return false;
   if (sym(e) === 'ExponentialE' || sym(e) === 'Pi') return true;
@@ -61,7 +88,9 @@ function finiteValue(e: Expression): boolean {
     if ((integerExponent(e) ?? -1) >= 0) return finiteValue(e.op1);
   }
   if (e.operator === 'Divide') return finiteValue(e.op1) && nonzero(e.op2);
-  return false;
+  // cot(1) is finite because sin(1) is not 0.
+  const quotient = poleQuotient(e);
+  return quotient !== undefined && finiteValue(quotient);
 }
 
 function nonzero(e: Expression): boolean {
@@ -401,6 +430,9 @@ function poleCandidates(
     if (--budget < 0) return false;
     if (polynomialDegree(p, variable) > MAX_DEGREE) return false;
     if (isFunction(p, 'Multiply')) return p.ops.every(addZeros);
+    // The poles of 1/(n/d) = d/n are the zeros of n and the poles of d.
+    if (isFunction(p, 'Divide') && p.op2.has(variable))
+      return addZeros(p.op1) && visit(p.op2);
     const exponent = integerExponent(p) ?? 0;
     if (isFunction(p, 'Power') && exponent > 0)
       return exponent <= MAX_DEGREE && addZeros(p.op1);
@@ -619,9 +651,10 @@ function contourIntegrateUnbounded(
   ce.pushScope();
   try {
     ce.declare(v, 'complex');
-    const body = (exact?.value ?? original).subs({
-      [variable]: ce.symbol(v),
-    });
+    const body = withPoleQuotients(
+      (exact?.value ?? original).subs({ [variable]: ce.symbol(v) }),
+      v
+    );
     if (ce.angularUnit !== 'rad' && (body.has('Sin') || body.has('Cos')))
       return {
         ...report,
@@ -722,6 +755,22 @@ function contourIntegrateUnbounded(
   } finally {
     ce.popScope();
   }
+}
+
+/** Write each call of `Tan`, `Cot`, `Sec`, `Csc` and of their hyperbolic
+ * counterparts that depends on `variable` as a quotient of entire functions:
+ * `poleCandidates()` finds poles only as zeros of a denominator. The operands
+ * of a call that is not a library call are not read: the rebuilt call could
+ * get another definition. */
+function withPoleQuotients(e: Expression, variable: string): Expression {
+  if (!isFunction(e) || !e.has(variable)) return e;
+  if (!isLibraryOperator(e, e.operator, { calculus: true })) return e;
+  checkDeadline(e.engine._deadlineFrame);
+  const ops = e.ops.map((op) => withPoleQuotients(op, variable));
+  const rebuilt = ops.every((op, i) => op === e.ops[i])
+    ? e
+    : libraryFunction(e.engine, e.operator, ops);
+  return poleQuotient(rebuilt) ?? rebuilt;
 }
 
 /** Replace each finite float literal of `e` by the exact rational value that
