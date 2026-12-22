@@ -40,12 +40,7 @@ function check(name: string, actual, expected) scope console {
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
-function checkNear(
-  name: string,
-  actual,
-  expected,
-  tol = 1e-9,
-) scope console {
+function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   if isTrue(abs(N(actual) - N(expected)) <= tol) {
     passed = passed + 1
   } else {
@@ -179,10 +174,7 @@ function mul(x: real, y: dual<any>) { dual(mul(x, y.v), mul(x, y.d)) }
 function mul(x: dual<any>, y: real) { dual(mul(x.v, y), mul(x.d, y)) }
 
 function div(x: dual<any>, y: dual<any>) {
-  dual(
-    div(x.v, y.v),
-    div(sub(mul(x.d, y.v), mul(x.v, y.d)), mul(y.v, y.v)),
-  )
+  dual(div(x.v, y.v), div(sub(mul(x.d, y.v), mul(x.v, y.d)), mul(y.v, y.v)))
 }
 function div(x: real, y: dual<any>) {
   dual(div(x, y.v), div(mul(-x, y.d), mul(y.v, y.v)))
@@ -445,11 +437,23 @@ check("(sin x e^x)' at 0", deriv(x => mul(sin(x), exp(x)), 0), 1)
 check("(sin x e^x)'' at 0", deriv2(x => mul(sin(x), exp(x)), 0), 2)
 
 // sympy: (ln x / x)' at 2 = 1/4 - ln(2)/4
-checkNear("(ln x / x)' at 2", deriv(x => div(ln(x), x), 2), 1 / 4 - std::ln(2) / 4)
+checkNear(
+  "(ln x / x)' at 2",
+  deriv(x => div(ln(x), x), 2),
+  1 / 4 - std::ln(2) / 4,
+)
 
 // sympy: sqrt(1 + x^2)' = 3/5 and '' = 64/125 at 3/4
-check("sqrt(1 + x^2)' at 3/4", deriv(x => sqrt(add(1, pow(x, 2))), 3 / 4), 3 / 5)
-checkNear("sqrt(1 + x^2)'' at 3/4", deriv2(x => sqrt(add(1, pow(x, 2))), 3 / 4), 64 / 125)
+check(
+  "sqrt(1 + x^2)' at 3/4",
+  deriv(x => sqrt(add(1, pow(x, 2))), 3 / 4),
+  3 / 5,
+)
+checkNear(
+  "sqrt(1 + x^2)'' at 3/4",
+  deriv2(x => sqrt(add(1, pow(x, 2))), 3 / 4),
+  64 / 125,
+)
 
 // sympy: (x^x)' at 2 = 4 ln(2) + 4; mpmath diff: 6.77258872223978123767
 checkNear("(x^x)' at 2", deriv(x => pow(x, x), 2), 6.772588722239781)
@@ -546,19 +550,14 @@ checkNear(
 )
 
 // sympy: the Jacobian of (x^2 y, 5x + sin y, x e^y) at (2, 0)
-F(p) = [
-  mul(pow(p[1], 2), p[2]),
-  add(mul(5, p[1]), sin(p[2])),
-  mul(p[1], exp(p[2])),
-]
+F(p) =
+  [mul(pow(p[1], 2), p[2]), add(mul(5, p[1]), sin(p[2])), mul(p[1], exp(p[2]))]
 check("Jacobian 3x2", jacobian(F, [2, 0]), [[0, 4], [5, 1], [1, 2]])
 
 // The polar map (r cos θ, r sin θ): its Jacobian has the determinant r.
 polar(p) = [mul(p[1], cos(p[2])), mul(p[1], sin(p[2]))]
 let jp = jacobian(polar, [2, pi / 6])
-check("polar Jacobian", jp, [
-  [std::sqrt(3) / 2, -1], [1 / 2, std::sqrt(3)],
-])
+check("polar Jacobian", jp, [[std::sqrt(3) / 2, -1], [1 / 2, std::sqrt(3)]])
 check("determinant of the polar Jacobian is r", simplify(det(jp)), 2)
 
 // ---------------------------------------------------------------------------
@@ -595,7 +594,9 @@ check("gradient of the Rosenbrock function", gradient(rosen, [-6 / 5, 1]), [
 check(
   "forward and reverse mode agree",
   gradient(F2 => add(div(F2[1], F2[2]), sqrt(mul(F2[1], F2[2]))), [4, 9]),
-  gradientForward(F2 => add(div(F2[1], F2[2]), sqrt(mul(F2[1], F2[2]))), [4, 9]),
+  gradientForward(F2 => add(div(F2[1], F2[2]), sqrt(mul(F2[1], F2[2]))), [
+    4, 9,
+  ]),
 )
 
 // The tape of x * y + sin(x): two variables, a product, a sine and a sum.
@@ -759,7 +760,12 @@ checkNear(
   nd(x => div(ln(x), x), 2),
   1e-7,
 )
-checkNear("(x^x)' against nd", deriv(x => pow(x, x), 2), nd(x => pow(x, x), 2), 1e-6)
+checkNear(
+  "(x^x)' against nd",
+  deriv(x => pow(x, x), 2),
+  nd(x => pow(x, x), 2),
+  1e-6,
+)
 // workaround (CE-3894): `nd(tanh, 0.5)` stays unevaluated in this program
 // (a short program with the same clauses of `tanh` gives the number).
 checkNear("tanh' against nd", deriv(tanh, 0.5), nd(x => tanh(x), 0.5), 1e-7)

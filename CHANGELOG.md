@@ -41,6 +41,13 @@
 
 ### New Features
 
+- **Compile an isolated numerical Epsil script once and run it with different
+  inputs.** The experimental `compileHostProgram` export from
+  `@cortex-js/compute-engine/epsil` accepts finite real inputs, runs with
+  machine precision and returns a number or boolean. Each run starts with
+  fresh local variables. The host can set iteration, recursion and time
+  limits. Unsupported scripts decline before execution.
+
 - **JavaScript compiles `listFrom` of a set of integers held in a local**, in
   the default mode and in the `bigint` mode, and of a `union` of `set(…)`
   operands of any size.
