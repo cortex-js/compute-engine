@@ -11,6 +11,19 @@
   (CE-3876). For example, `limit(x*sqrt(x)*ln(sin(x)), x, 0, 1)` is 0.
   The two-sided real limit stays unevaluated.
 
+- **`N()` of the determinant of a small matrix of real constants is `0` when only
+  an identity shows that it is 0** (CE-4057). The determinant of
+  `[[sin(1), sin(2), sin(3)], [sin(4), sin(5), sin(6)], [sin(7), sin(8), sin(9)]]`
+  gave `1.53056620326460333071e-22` and now gives `0`. A small determinant that
+  is not 0 has its last digits right: that of the 4×4 matrix of `ln(2)` to
+  `ln(17)` gave `-0.00000478353030231296208292` and now gives
+  `-0.00000478353030231296232803`. This applies when the cells are
+  sums, products, powers and elementary functions of real constants and the
+  expanded determinant is small: up to order 5 for a matrix with no zero cell
+  and one term in each cell. Otherwise, as for the 6×6 matrix of `sin(1)` to
+  `sin(36)` or for complex cells, the determinant is computed from rounded cells
+  as before.
+
 - **Numeric limits check for a later change in scale and for cancellation**
   (CE-4097, CE-4143, CE-4179). The limit of `x/(1e15+x) + 2x/(1e4+x)` at
   infinity is now `3` instead of `2.00000015`. When rounding erases a term and

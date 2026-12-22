@@ -538,11 +538,7 @@ describe('N() OF A DETERMINANT THAT CANCELS (CE-4000)', () => {
       'Determinant',
       [
         'List',
-        [
-          'List',
-          ['Divide', 'Pi', 3],
-          ['Divide', ['Multiply', 2, 'Pi'], 7],
-        ],
+        ['List', ['Divide', 'Pi', 3], ['Divide', ['Multiply', 2, 'Pi'], 7]],
         [
           'List',
           ['Divide', ['Multiply', 2, 'Pi'], 3],
@@ -609,6 +605,62 @@ describe('N() OF A DETERMINANT THAT CANCELS (CE-4000)', () => {
     // The elimination of the rounded cells has about 7 right digits.
     const value = N(['MatrixMultiply', H4, H4], machine).re;
     expect(value / 2.73386103412558439013e-14).toBeCloseTo(1, 13);
+  });
+
+  test('a determinant that is 0 only by an identity (CE-4057)', () => {
+    // `sin(x − 1) + sin(x + 1) = 2 cos(1) sin(x)`: the columns are dependent.
+    const witness = ce.box([
+      'Determinant',
+      [
+        'List',
+        ['List', ['Sin', 1], ['Sin', 2], ['Sin', 3]],
+        ['List', ['Sin', 4], ['Sin', 5], ['Sin', 6]],
+        ['List', ['Sin', 7], ['Sin', 8], ['Sin', 9]],
+      ],
+    ]);
+    expect(witness.N().json).toBe(0);
+    expect(ce.box(['N', witness, 50]).evaluate().toString()).toBe('0');
+
+    const machine = new ComputeEngine();
+    machine.precision = 'machine';
+    const sines = (n: number) => matrix(n, (i, j) => ['Sin', n * i + j + 1]);
+    expect(N(sines(3), machine).json).toBe(0);
+    expect(N(sines(5)).json).toBe(0);
+    expect(N(['MatrixMultiply', sines(3), sines(3)]).json).toBe(0);
+
+    // Large cells: a value is 0 relative to the size of the terms.
+    const large = matrix(3, (i, j) => [
+      'Multiply',
+      ['Sin', 3 * i + j + 1],
+      ['Power', 10, 20 + i],
+    ]);
+    const sinh = matrix(3, (i, j) => ['Sinh', 46 + 3 * i + j]);
+    for (const m of [large, sinh])
+      for (const digits of [21, 40, 50])
+        expect(
+          ce
+            .box(['N', ['Determinant', m], digits])
+            .evaluate()
+            .toString()
+        ).toBe('0');
+  });
+
+  test('the last digits of a small determinant of constants (CE-4057)', () => {
+    // The reference value was computed with 90 digits (Python `decimal`).
+    const logs = (scale: any) =>
+      matrix(4, (i, j) => ['Multiply', scale, ['Ln', 4 * i + j + 2]]);
+    expect(N(logs(1)).toString()).toBe('-0.00000478353030231296232803');
+    expect(
+      ce
+        .box(['N', ['Determinant', logs(1)], 50])
+        .evaluate()
+        .toString()
+    ).toBe('-0.0000047835303023129623280310453748596495340351656761082');
+    // A value far below the absolute width of an enclosure that is taken to
+    // be 0 stays a number.
+    expect(N(logs(['Power', 10, -40])).toString()).toBe(
+      '-4.78353030231296232803e-166'
+    );
   });
 
   test('an operand whose exact value is too large keeps its float', () => {

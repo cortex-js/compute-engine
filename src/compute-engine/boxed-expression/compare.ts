@@ -3129,11 +3129,16 @@ function isExactConstantPair(a: Expression, b: Expression): boolean {
  * (`π·10³⁰ − 3141592653589793238462643383279`) is correct.
  *
  * `0` when, at the last precision, the enclosure contains 0 and is
- * narrower than `10^−(working + NARROW_MARGIN_DIGITS)` (see
- * `refineExactConstants`): the value is taken to be 0. `undefined` when no
- * enclosure is narrow enough: the caller keeps its own answer.
+ * narrower than `10^−(working + NARROW_MARGIN_DIGITS)·scale` (see
+ * `refineExactConstants`): the value is taken to be 0. `scale` (1 when
+ * omitted) is the size of the terms of a sum that can be large and cancel.
+ * `undefined` when no enclosure is narrow enough: the caller keeps its own
+ * answer.
  */
-export function exactConstantValue(x: Expression): BigDecimal | undefined {
+export function exactConstantValue(
+  x: Expression,
+  scale?: BigDecimal
+): BigDecimal | undefined {
   const working = Math.max(x.engine.precision, MACHINE_PRECISION);
   const relative = new BigDecimal(`1e${-working}`);
   const u = exactFormOfConstant(x);
@@ -3144,7 +3149,7 @@ export function exactConstantValue(x: Expression): BigDecimal | undefined {
     const middle = lo.add(hi, prec).div(2, prec);
     if (!middle.isZero() && hi.sub(lo, prec).lte(middle.abs().mul(relative)))
       return middle;
-    if (!lo.isPositive() && !hi.isNegative() && narrowAtLimit(lo, hi))
+    if (!lo.isPositive() && !hi.isNegative() && narrowAtLimit(lo, hi, scale))
       return BigDecimal.ZERO;
     return undefined;
   });

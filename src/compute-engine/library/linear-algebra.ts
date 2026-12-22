@@ -131,7 +131,11 @@ import { isPrimeBigint } from '../numerics/primes.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { float64HoldsNumber } from '../boxed-expression/constraint-subject.js';
-import { exactOrder } from '../boxed-expression/compare.js';
+import {
+  exactConstantValue,
+  exactOrder,
+  isExactConstantExpression,
+} from '../boxed-expression/compare.js';
 import { smallCount } from '../boxed-expression/collection-count.js';
 import { hasInexactLiteral } from '../boxed-expression/rational-body.js';
 import { isLibraryOperator, libraryFunction } from '../library-shadowing.js';
@@ -10454,15 +10458,25 @@ function lostDigits(
   if (!isNumber(det)) return true;
   if (det.isFinite !== true) return false;
   if (!cells.every((x) => isNumber(x))) return true;
+  const bound = logHadamardBound(cells, n);
+  // A row outside the range of a machine number gives no usable bound.
+  if (!Number.isFinite(bound)) return true;
+  return Math.log10(Math.hypot(det.re, det.im)) < bound - 3;
+}
+
+/**
+ * The base-10 logarithm of the product of the lengths of the rows of the n×n
+ * matrix of numbers `cells`, the largest value of its determinant (Hadamard).
+ * Not finite when a row is outside the range of a machine number.
+ */
+function logHadamardBound(cells: readonly Expression[], n: number): number {
   // The sum of the logarithms: the product can overflow a machine number.
   let bound = 0;
   for (let i = 0; i < n; i++) {
     const row = cells.slice(i * n, (i + 1) * n);
     bound += Math.log10(Math.hypot(...row.flatMap((x) => [x.re, x.im])));
   }
-  // A row outside the range of a machine number gives no usable bound.
-  if (!Number.isFinite(bound)) return true;
-  return Math.log10(Math.hypot(det.re, det.im)) < bound - 3;
+  return bound;
 }
 
 /**
@@ -10631,8 +10645,29 @@ function symbolicCellsDeterminant(
   if (value === undefined) return undefined;
   if (tensor.field.isZero(value)) return ce.Zero;
   const det = tensor.field.expression(value);
-  // The terms of a sum of constants cancel when they are rounded, as in the
-  // elimination, which has fewer of them: its value is kept.
+  if (isExactConstantExpression(det)) {
+    // The terms of a sum of constants cancel when they are rounded, and can
+    // be 0 by an identity that no exact fold applies (`sin 1 … sin 9`): the
+    // value is computed at a raised precision, and a value that stays at 0
+    // there, for the size of its terms, is taken to be 0.
+    const size = logHadamardBound(
+      cells.map((x) => x.N()),
+      n
+    );
+    const constant = exactConstantValue(
+      det,
+      Number.isFinite(size) && size > 0
+        ? new BigDecimal(`1e${Math.ceil(size)}`)
+        : undefined
+    );
+    if (constant !== undefined)
+      return constant.isZero()
+        ? ce.Zero
+        : ce.number(ce._numericValue(constant));
+  }
+  // When a constant sum has no value here (it is complex, or an operator has
+  // no error bound), the value of the elimination is kept: it has fewer terms
+  // than the sum.
   if (isFunction(det, 'Add') && det.unknowns.length === 0) return undefined;
   return det.N();
 }
