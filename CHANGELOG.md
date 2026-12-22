@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Resolved Issues
+
+- **A function or a variable whose name is not ASCII, such as `ψ` or `λ`, is
+  read as a symbol in five more places** (CE-4141). In Epsil, after `let λ = 5`,
+  `nIntegrate(λ, 0, 2)` gave `NaN` and now gives `10`. `head(ψ(1))` gave the
+  string `"ψ"` and now gives the symbol `ψ`, and a pattern such as
+  `['_f', '_a']` matched against `ψ(1)` captures the symbol for `_f`.
+  `conjugate(ζ => ζ * i)(2)` gave an error and now gives `-2i`. With `θ`
+  declared `real`, `D(Zeta(θ), θ)` did not compile and now does.
+
 ## 0.233.0 _2026-12-22_
 
 ### Resolved Issues

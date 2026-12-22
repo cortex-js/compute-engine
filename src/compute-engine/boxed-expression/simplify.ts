@@ -500,7 +500,7 @@ export function simplifyValueBlind(
   // `q := ResidueClass(2, 4)` simplifies to 1, and `1/q` has no value. The
   // barrier then keeps every arithmetic expression with `q` as it is.
   const shadow = assignedVariableNames(expr).filter(
-    (n) => !holdsKindValue(ce.box(n))
+    (n) => !holdsKindValue(ce.box({ sym: n }))
   );
   if (shadow.length === 0)
     return withSimplifyMemo(() => simplify(expr, options));

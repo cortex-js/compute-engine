@@ -238,7 +238,7 @@ export function* quotationRequests(
       node.isCanonical &&
       !stack.at(-1)?.call.isCanonical
     )
-      node = node.engine.expr(node.symbol, { form: 'raw' });
+      node = node.engine.expr({ sym: node.symbol }, { form: 'raw' });
     else if (
       isFunction(node) &&
       !constructed.has(node) &&

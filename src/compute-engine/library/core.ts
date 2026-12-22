@@ -2487,7 +2487,7 @@ function subscriptedTerm(
   if (!isSymbol(indexName)) return undefined;
   const index = indexName.evaluate();
   if (!isNumber(index) || index.isInteger !== true) return undefined;
-  const name = engine.box(['Subscript', head.op1.symbol, index.json]);
+  const name = engine.box(['Subscript', { sym: head.op1.symbol }, index.json]);
   if (!isSymbol(name)) return undefined;
   const list: MathJsonExpression =
     args.length === 0
@@ -2495,7 +2495,7 @@ function subscriptedTerm(
       : args.length === 1
         ? ['Delimiter', args[0].json]
         : ['Delimiter', ['Sequence', ...args.map((x) => x.json)], "'(,)'"];
-  const term = engine.box(['InvisibleOperator', name.symbol, list]);
+  const term = engine.box(['InvisibleOperator', { sym: name.symbol }, list]);
   return term.operator === name.symbol ? undefined : term;
 }
 
@@ -9564,7 +9564,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // definition time. Only an unbound symbol has head `Symbol`, and only
         // evaluation can tell.
         if (isSymbol(op1)) return ce._fn('Head', canonical(ce, args));
-        return ce.expr(op1.operator);
+        return ce.expr({ sym: op1.operator });
       },
       evaluate: ([x], { engine: ce }) => {
         if (x === undefined) return ce.Missing;
@@ -18981,7 +18981,9 @@ function invalidSequenceSubscript(
   base: string,
   variable: string
 ): Expression {
-  const bare = ce.box(['Subscript', base, variable], { form: 'raw' }).latex;
+  const bare = ce.box(['Subscript', { sym: base }, { sym: variable }], {
+    form: 'raw',
+  }).latex;
   return ce.error([
     'invalid-sequence-subscript',
     `The subscript of \`${target.latex}\` is neither an index variable nor ` +

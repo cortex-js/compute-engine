@@ -90,6 +90,12 @@ describe('Examples from Patterns and Rules guide', () => {
         _f: Add,
       }
     `));
+
+  test('Capture a function name that is not ASCII', () => {
+    // CE-4141: the captured name is the symbol `ψ`, not the string `'ψ'`.
+    const result = match(['_f', '_a'], ce.expr(['ψ', 1]));
+    expect(result?._f.json).toEqual({ sym: 'ψ' });
+  });
 });
 
 // Should match *single expr.* only

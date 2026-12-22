@@ -135,6 +135,18 @@ describe('Conjugate of a function', () => {
     ]);
     expect(expr.isValid).toBe(true);
   });
+
+  it('keeps a parameter of a literal whose name is not ASCII', () => {
+    // CE-4141: the bare string `'ζ'` is a string literal in MathJSON.
+    const ce = new ComputeEngine();
+    const zeta = { sym: 'ζ' };
+    const f = ['Function', ['Multiply', zeta, ['Complex', 0, 1]], zeta];
+    expect(ce.box(['Apply', ['Conjugate', f], 2]).evaluate().json).toEqual([
+      'Complex',
+      0,
+      -2,
+    ]);
+  });
 });
 
 describe('Conjugate of a number is unchanged', () => {

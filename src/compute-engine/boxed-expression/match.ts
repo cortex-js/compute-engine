@@ -678,7 +678,11 @@ function matchOnce(
       //
       // 1. The pattern operator is a wildcard
       //
-      result = captureWildcard(operator, ce.expr(expr.operator), substitution);
+      result = captureWildcard(
+        operator,
+        ce.expr({ sym: expr.operator }),
+        substitution
+      );
       if (result !== null)
         result = matchArguments(expr, pattern.ops, result, options);
     } else if (

@@ -479,7 +479,7 @@ function pointwiseConjugate(ce: ComputeEngine, f: Expression): Expression {
       params = own.map((p) => p.json);
       args = own.map((p) => {
         const name = functionLiteralParameterName(p);
-        return isRestParameter(p) ? ['Spread', name] : name;
+        return isRestParameter(p) ? ['Spread', { sym: name }] : { sym: name };
       });
     }
   }

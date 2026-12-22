@@ -1157,7 +1157,7 @@ function classifyLeaf(
     // `Pi`; resolve the symbol's binding in isolation to query its constness.
     // This is a metadata lookup on a single symbol, not a re-canonicalization
     // of the pattern (which would mangle wildcards).
-    if (ce.box(p.symbol).isConstant)
+    if (ce.box({ sym: p.symbol }).isConstant)
       return {
         dispatch: { key: 'sym:' + p.symbol, value: p },
         test: { kind: 'literal', value: p },

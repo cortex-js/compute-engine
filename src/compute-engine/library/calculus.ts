@@ -3723,7 +3723,7 @@ function constantLiteralOfNumberSymbol(
   if (!isValueDef(def)) return undefined;
   const value = def.value.value;
   if (value === undefined || !value.type.matches('number')) return undefined;
-  return ce.expr(['Function', f.symbol, NINTEGRATE_VARIABLE]);
+  return ce.expr(['Function', { sym: f.symbol }, NINTEGRATE_VARIABLE]);
 }
 
 /**
@@ -7868,7 +7868,7 @@ function subscriptVariableAsSymbol(variable: Expression): Expression {
   if (!isNumber(index) || index.isInteger !== true) return variable;
   const joined = variable.engine.box([
     'Subscript',
-    variable.op1.symbol,
+    { sym: variable.op1.symbol },
     index.json,
   ]);
   return isSymbol(joined) ? joined : variable;
