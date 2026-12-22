@@ -666,11 +666,13 @@ import {
 import {
   eachInLazyViewContext,
   hasLazyViewRecord,
+  inContext,
   inLazyViewContext,
   isLazyCallbackView,
   lazyViewContextStack,
   noteLazyViewCanonicalized,
   noteNodeScope,
+  readContext,
   recordLazyViewContext,
 } from './lazy-view-context.js';
 import { isInferredTypedParameter } from './inferred-annotations.js';
@@ -1293,6 +1295,25 @@ function holdsUnboundedElementMemo(
   else holds = expr.ops.some((op) => holdsUnboundedElementMemo(op, generation));
   UNBOUNDED_ELEMENT_MEMO.set(expr, { generation, holds });
   return holds;
+}
+
+/** What `BoxedFunction._prepareHandlerCall()` computed for the call of the
+ * `evaluate` handler of a node. */
+class PreparedHandlerCall {
+  constructor(
+    readonly def: BoxedOperatorDefinition,
+    /** The evaluated operands (the operands as written for a lazy
+     * operator). */
+    readonly tail: ReadonlyArray<Expression>,
+    /** The operands that the handler receives: `tail`, or a copy with the
+     * lazy collections listed. */
+    readonly handlerOperands: ReadonlyArray<Expression>,
+    /** The value of `EvaluateHandlerOptions.expression`. */
+    readonly handlerExpression: Expression,
+    readonly tupleSources: (NumericTupleCoordinate | undefined)[] | undefined,
+    readonly numericApproximation: boolean,
+    readonly materialization: boolean | number | readonly [number, number]
+  ) {}
 }
 
 export class BoxedFunction
@@ -3726,21 +3747,26 @@ export class BoxedFunction
    * handler, are not covered: they still build their result by name.
    */
   private _inOwnBinding<T>(call: () => T): T {
+    if (!this._borrowsOwnBinding()) return call();
+    return withBorrowedBinding(this.engine, this._operator, this._def!, call);
+  }
+
+  /** Does the handler of this node run in a borrowed scope
+   * (`_inOwnBinding()`)? */
+  private _borrowsOwnBinding(): boolean {
     const def = this._def;
-    if (
-      !def ||
-      !isOperatorDef(def) ||
-      !hidesLibraryBindingInContext(
+    return (
+      !!def &&
+      isOperatorDef(def) &&
+      hidesLibraryBindingInContext(
         this.engine,
         this._operator,
         def,
         isApplicableDef
-      ) ||
-      def.operator.pure === false ||
-      (def.operator.lazy && !this.isPure)
-    )
-      return call();
-    return withBorrowedBinding(this.engine, this._operator, def, call);
+      ) &&
+      def.operator.pure !== false &&
+      !(def.operator.lazy && !this.isPure)
+    );
   }
 
   get isStructural(): boolean {
@@ -6192,7 +6218,11 @@ export class BoxedFunction
       // A lazy collection is evaluated again in the activation it was made
       // in, as it is read there (`lazy-view-context.ts`). The result takes
       // the record of this node (`recordLazyViewContext` below).
-      const result = inLazyViewContext(this, evaluateHere);
+      const context = readContext(this, engine._evalContextStack);
+      const result =
+        context === undefined
+          ? evaluateHere()
+          : inContext(engine, context, evaluateHere);
       // An evaluation whose result is a value takes back the incomplete
       // walks that it recorded: a read in it that met an inner collection
       // that it cannot walk stayed unevaluated, which is a correct result,
@@ -10860,9 +10890,33 @@ export class BoxedFunction
     return this._resultError(result, since);
   }
 
+  /**
+   * The evaluation of this node, before the absorption of an error result
+   * (`_computeValue()`).
+   *
+   * The steps are in three methods, called one after the other, and not in
+   * one: the frame of `_prepareHandlerCall()` is large, and it has left the
+   * JavaScript stack when the handler runs. A recursion of a user function
+   * goes through several handlers at each level, and the size of their frames
+   * decides how deep it can go (`EngineRuntimeState.enterRecursion()`).
+   */
   private _computeValueUnabsorbed(
     options?: Partial<EvaluateOptions>
   ): () => Expression {
+    const prepare = this._prepareHandlerCall(options);
+    return () => {
+      const call = prepare();
+      if (!(call instanceof PreparedHandlerCall)) return call;
+      return this._handlerResultValue(call, this._callHandler(call), options);
+    };
+  }
+
+  /** Steps 0 to 4 of `_computeValueUnabsorbed()`: a function that gives the
+   * value of this node when a step before the call of the handler decides it,
+   * and otherwise the prepared call of the handler. */
+  private _prepareHandlerCall(
+    options?: Partial<EvaluateOptions>
+  ): () => Expression | PreparedHandlerCall {
     return () => {
       // Cooperative deadline checkpoint on the per-node evaluation path.
       // Specialized loops (collection enumeration, polynomial GCD, Rubi
@@ -12009,224 +12063,262 @@ export class BoxedFunction
           return this._withSameBinding(tail);
       }
 
-      //
-      // 5/ Create a scope if needed
-      //
-      const isScoped = this._localScope !== undefined;
-
-      // Each evaluation of a scoped node is made in an activation of its
-      // scope (`scopeActivation()`).
-      if (isScoped)
-        this.engine._pushEvalContext(
-          scopeActivation(this.engine.context?.lexicalScope, this._localScope!)
-        );
-
-      //
-      // 6/ Call the `evaluate` handler
-      //
-      const handlerOperands = hostOperands;
-      const walksBefore = walksMeasuredBy(def, handlerOperands);
-      const failuresBefore = failedWalksMeasuredBy(def);
-      // A handler of a host operator that states `pure: true` can still
-      // change state that the rest of the expression reads (`ce.assign` of
-      // an outer symbol): the memos of evaluated results are told when the
-      // persistent evaluation version moved during the call
-      // (`endHostHandlerCall`, `shared-evaluation-memo.ts`). A host operator
-      // that does not state its purity is never cached
-      // (`_isUncachedHostOperator`).
-      const versionBefore = this._hasHostHandler(def)
-        ? beginHostHandlerCall(this.engine)
-        : undefined;
-      let evalResult: Expression | undefined;
-      try {
-        // 6-kind/ At an APPLY SITE of a value kind (`applySiteOperands()`),
-        // the `apply` hook of the kind of a value among the operands is
-        // called in place of the handler (`kindApply()`). A threadable
-        // operator has mapped its collection operands above; the elements of
-        // an operand at a collection parameter are enumerated once.
-        const kindAnswer = this._kindApplyAnswer(
-          def,
-          handlerOperands,
-          tail,
-          numericApproximation
-        );
-        if (kindAnswer === 'unevaluated') evalResult = undefined;
-        else if (kindAnswer !== undefined && 'value' in kindAnswer)
-          evalResult = kindAnswer.value;
-        else {
-          const handlerOptions = {
-            numericApproximation,
-            engine: this.engine,
-            materialization: materialization,
-            // The node itself, so a handler can reach its RAW (pre-numericized)
-            // operands — `tail` has already been evaluated. See
-            // `EvaluateHandlerOptions.expression`. For a root of an impure
-            // matrix, a node that holds the exact value of the matrix
-            // (`_evaluatesRootedMatrixExactly()`).
-            expression: handlerExpression ?? this,
-            // The digits requested by an enclosing `N(x, p)`, else the
-            // precision of the engine. Only for a numeric approximation: an
-            // exact evaluation has no precision.
-            precision: numericApproximation
-              ? (this.engine._requestedPrecision ?? this.engine.precision)
-              : undefined,
-            // Set by the enclosing `evaluate()`; the fallback covers a caller
-            // that reaches this step without going through it.
-            effects: this.engine._evaluationEffects ?? this.engine.effects,
-          };
-          const ops = kindAnswer?.operands ?? handlerOperands;
-          // The `FlatMap` views that the handler lists are kept for its
-          // second call (`ListingMemo`, `collection-utils.ts`).
-          pushListingMemo();
-          try {
-            // The handler builds its result by name in a scope where the
-            // name denotes the binding of this node (`_inOwnBinding()`).
-            evalResult = this._inOwnBinding(() => {
-              const answer = def.evaluate?.(ops, handlerOptions);
-              // A first call that read a walk that missed elements, or a
-              // walk that failed, keeps its decline, as on the asynchronous
-              // route: the handler is not called again.
-              if (
-                answer === undefined &&
-                def.evaluate !== undefined &&
-                !handlerWalkMissedElements(walksBefore) &&
-                handlerWalkFailure(failuresBefore) === undefined
-              )
-                return declinedOverListedFlatMaps(
-                  this,
-                  def,
-                  ops,
-                  handlerOptions,
-                  def.evaluate
-                );
-              return answer;
-            });
-          } finally {
-            popListingMemo();
-          }
-          // A copy of a library definition under another name keeps its head
-          // (`withOwnHead()`): the library handler of `Sin` returns `Sin(x)`
-          // for `MySin(x)`, and the nodes that the handler builds with the
-          // name `Sin` get the name `MySin`.
-          evalResult = withOwnHead(
-            this.engine,
-            this._operator,
-            'evaluate',
-            def.evaluate,
-            evalResult,
-            () => tail
-          );
-          // A type error for an operand that the handler received names
-          // the position of that operand (`_handlerOperandTypeError()`).
-          evalResult =
-            this._handlerOperandTypeError(def, evalResult, ops) ?? evalResult;
-        }
-      } catch (e) {
-        // An assignment to a constant keeps the source range of the
-        // `Assign` or `AddTo` node that made it, so that Epsil can match it
-        // to the static report of the same assignment.
-        noteConstantAssignmentSite(e, this._operator, this.sourceOffsets);
-        evalResult = handlerThrowToErrorValue(
-          this.engine,
-          e,
-          def,
-          this._operator
-        );
-      } finally {
-        if (isScoped) this.engine._popEvalContext();
-        if (versionBefore !== undefined)
-          endHostHandlerCall(this.engine, versionBefore);
-      }
-      // A handler that read a walk which missed elements stays unevaluated.
-      // When the walk FAILED (a comprehension over a domain that is an
-      // error value, `noteFailedWalk()`), that error is the result.
-      if (handlerWalkMissedElements(walksBefore))
-        evalResult = handlerWalkFailure(walksBefore);
-      else evalResult ??= handlerWalkFailure(failuresBefore);
-
-      // Fallback to a symbolic result if we could not evaluate. For a SCOPED
-      // operator with NO evaluate handler (a lazy scoped collection —
-      // `Comprehension`), whose operands did not change (all held), return
-      // THIS instance rather than re-boxing: re-canonicalizing would create a
-      // FRESH local scope with fresh bindings while the already-canonical
-      // children keep their bindings into the original scope — a split that
-      // makes the children blind to any value later installed in the new
-      // scope (a comprehension walk's index values).
-      //
-      // An IMPURE lazy view with an element memo and NO evaluate handler
-      // (`Map`, `Filter`, `Tabulate`) whose operands did not change is also
-      // THIS instance. The element memo is kept per instance
-      // (`collection-element-memo.ts`), and one instance of a collection has
-      // one set of random draws (`docs/RANDOMNESS-MODEL.md` §6, "One
-      // instance, one draw set"). A re-box of the same operands is a new
-      // instance with an empty memo, so each evaluation of a symbol that
-      // holds a `Map` with a random body gave a view that drew again:
-      // `(v[2], v[2], v)` gave three different second elements (CE-1125).
-      // A PURE view is also THIS instance when an evaluation made it
-      // (`_keepsInstance()`). Otherwise it keeps the re-box: its elements do
-      // not depend on the instance, and the re-canonicalization folds an
-      // application that was built without its canonical handler. The
-      // conditional-value lift builds `Join([1, 2], [3])` with `_fn()` inside
-      // `If(c, …)`, and only the re-box makes it the list `[1, 2, 3]` that
-      // the canonical form of `Join([1, 2], [3])` is.
-      //
-      // All other operators must keep re-boxing: the re-canonicalization of
-      // the tail is essential both for non-scoped operators (e.g. the
-      // broadcast/tensor contraction of `Multiply` on operands that became
-      // collections) and for scoped operators WITH a handler that declined
-      // (e.g. a symbolic `Sum`, whose re-canonicalization performs big-op
-      // cleanups the rubi pipeline depends on).
-      //
-      // The re-box keeps the binding of this node (`withCallableBinding()`):
-      // a lookup of the name in the current scope can find another
-      // definition (a head declared again in an inner scope, or a scope
-      // that was popped), and the result must denote the definition this
-      // node was bound to (`docs/SCOPING-MODEL.md`, "Callable resolution").
-      // The hooks of a value kind are read from that definition: `GF8(1)`
-      // made before a scope that declares another `GF8` keeps the hooks of
-      // the first `GF8` when it is evaluated in that scope.
-      const result =
-        evalResult ??
-        ((isScoped || this._keepsInstance(def)) &&
-        def.evaluate === undefined &&
-        this.isCanonical &&
-        tail.every((x, i) => x === this._ops[i])
-          ? this
-          : this._withParseScope(() =>
-              withCallableBinding(this, () =>
-                this.engine.function(this._operator, tail)
-              )
-            ));
-
-      // 6a/ String preservation, re-checked on the RESULT. Step 2d could only
-      // see the node as authored, whose type may be a union that resolves to
-      // `string` only once the operands are evaluated (see
-      // `evaluateStringPreservingResult`). Declines leave `result` untouched.
-      const preservedResult = evaluateStringPreservingResult(result);
-      if (preservedResult !== result) return preservedResult;
-
-      // 6b/ A lazy collection answered by the handler is materialized as
-      // asked (`materializeLazyResult`).
-      const materializedResult = materializeLazyResult(
-        result,
-        options,
-        handlerMaterializedElements(def, this._operator, result)
+      return new PreparedHandlerCall(
+        def,
+        tail,
+        hostOperands,
+        handlerExpression ?? this,
+        tupleSources,
+        numericApproximation,
+        materialization
       );
-      if (materializedResult !== result) return materializedResult;
-      if (tupleSources)
-        recordNumericTupleSources(
-          result,
-          tupleSources,
-          tail,
-          evalResult === undefined
-        );
-
-      // 6c/ Pole-aware numeric evaluation: at a known pole, N() yields
-      // ComplexInfinity rather than NaN/garbage (analytic-property store).
-      if (numericApproximation)
-        return applyPoleOverride(this.engine, this._operator, tail, result);
-      return result;
     };
+  }
+
+  /**
+   * Steps 5 and 6 of `_computeValueUnabsorbed()`: call the `evaluate` handler
+   * of the operator on the operands that `_prepareHandlerCall()` prepared.
+   * The result is `undefined` when the handler declines.
+   *
+   * A handler that evaluates an operand (`If`, `Block`, `Add`, a user
+   * function) runs a recursion from here, so the frame of this method is on
+   * the JavaScript stack at each level. Keep its local variables few: they
+   * decide how deep a recursion can go before the stack is full
+   * (`EngineRuntimeState.enterRecursion()`).
+   */
+  private _callHandler(call: PreparedHandlerCall): Expression | undefined {
+    const { def, tail, handlerOperands, numericApproximation } = call;
+
+    //
+    // 5/ Create a scope if needed
+    //
+    const isScoped = this._localScope !== undefined;
+
+    // Each evaluation of a scoped node is made in an activation of its
+    // scope (`scopeActivation()`).
+    if (isScoped)
+      this.engine._pushEvalContext(
+        scopeActivation(this.engine.context?.lexicalScope, this._localScope!)
+      );
+
+    //
+    // 6/ Call the `evaluate` handler
+    //
+    const walksBefore = walksMeasuredBy(def, handlerOperands);
+    const failuresBefore = failedWalksMeasuredBy(def);
+    // A handler of a host operator that states `pure: true` can still
+    // change state that the rest of the expression reads (`ce.assign` of
+    // an outer symbol): the memos of evaluated results are told when the
+    // persistent evaluation version moved during the call
+    // (`endHostHandlerCall`, `shared-evaluation-memo.ts`). A host operator
+    // that does not state its purity is never cached
+    // (`_isUncachedHostOperator`).
+    const versionBefore = this._hasHostHandler(def)
+      ? beginHostHandlerCall(this.engine)
+      : undefined;
+    let evalResult: Expression | undefined;
+    try {
+      // 6-kind/ At an APPLY SITE of a value kind (`applySiteOperands()`),
+      // the `apply` hook of the kind of a value among the operands is
+      // called in place of the handler (`kindApply()`). A threadable
+      // operator has mapped its collection operands above; the elements of
+      // an operand at a collection parameter are enumerated once.
+      const kindAnswer = this._kindApplyAnswer(
+        def,
+        handlerOperands,
+        tail,
+        numericApproximation
+      );
+      if (kindAnswer === 'unevaluated') evalResult = undefined;
+      else if (kindAnswer !== undefined && 'value' in kindAnswer)
+        evalResult = kindAnswer.value;
+      else {
+        const handlerOptions = {
+          numericApproximation,
+          engine: this.engine,
+          materialization: call.materialization,
+          // The node itself, so a handler can reach its RAW (pre-numericized)
+          // operands — `tail` has already been evaluated. See
+          // `EvaluateHandlerOptions.expression`. For a root of an impure
+          // matrix, a node that holds the exact value of the matrix
+          // (`_evaluatesRootedMatrixExactly()`).
+          expression: call.handlerExpression,
+          // The digits requested by an enclosing `N(x, p)`, else the
+          // precision of the engine. Only for a numeric approximation: an
+          // exact evaluation has no precision.
+          precision: numericApproximation
+            ? (this.engine._requestedPrecision ?? this.engine.precision)
+            : undefined,
+          // Set by the enclosing `evaluate()`; the fallback covers a caller
+          // that reaches this step without going through it.
+          effects: this.engine._evaluationEffects ?? this.engine.effects,
+        };
+        const ops = kindAnswer?.operands ?? handlerOperands;
+        // The `FlatMap` views that the handler lists are kept for its
+        // second call (`ListingMemo`, `collection-utils.ts`).
+        pushListingMemo();
+        try {
+          // The handler builds its result by name in a scope where the
+          // name denotes the binding of this node (`_inOwnBinding()`). The
+          // common case calls the handler from this frame, so that a
+          // recursion has no stack frame for the scope.
+          evalResult = this._borrowsOwnBinding()
+            ? this._inOwnBinding(() => def.evaluate?.(ops, handlerOptions))
+            : def.evaluate?.(ops, handlerOptions);
+          // A first call that read a walk that missed elements, or a
+          // walk that failed, keeps its decline, as on the asynchronous
+          // route: the handler is not called again.
+          const handler = def.evaluate;
+          if (
+            evalResult === undefined &&
+            handler !== undefined &&
+            !handlerWalkMissedElements(walksBefore) &&
+            handlerWalkFailure(failuresBefore) === undefined
+          )
+            evalResult = this._inOwnBinding(() =>
+              declinedOverListedFlatMaps(
+                this,
+                def,
+                ops,
+                handlerOptions,
+                handler
+              )
+            );
+        } finally {
+          popListingMemo();
+        }
+        // A copy of a library definition under another name keeps its head
+        // (`withOwnHead()`): the library handler of `Sin` returns `Sin(x)`
+        // for `MySin(x)`, and the nodes that the handler builds with the
+        // name `Sin` get the name `MySin`.
+        evalResult = withOwnHead(
+          this.engine,
+          this._operator,
+          'evaluate',
+          def.evaluate,
+          evalResult,
+          () => tail
+        );
+        // A type error for an operand that the handler received names
+        // the position of that operand (`_handlerOperandTypeError()`).
+        evalResult =
+          this._handlerOperandTypeError(def, evalResult, ops) ?? evalResult;
+      }
+    } catch (e) {
+      // An assignment to a constant keeps the source range of the
+      // `Assign` or `AddTo` node that made it, so that Epsil can match it
+      // to the static report of the same assignment.
+      noteConstantAssignmentSite(e, this._operator, this.sourceOffsets);
+      evalResult = handlerThrowToErrorValue(
+        this.engine,
+        e,
+        def,
+        this._operator
+      );
+    } finally {
+      if (isScoped) this.engine._popEvalContext();
+      if (versionBefore !== undefined)
+        endHostHandlerCall(this.engine, versionBefore);
+    }
+    // A handler that read a walk which missed elements stays unevaluated.
+    // When the walk FAILED (a comprehension over a domain that is an
+    // error value, `noteFailedWalk()`), that error is the result.
+    if (handlerWalkMissedElements(walksBefore))
+      return handlerWalkFailure(walksBefore);
+    return evalResult ?? handlerWalkFailure(failuresBefore);
+  }
+
+  /** The value of this node, from the result `evalResult` of its handler
+   * (`_callHandler()`): the last steps of `_computeValueUnabsorbed()`. */
+  private _handlerResultValue(
+    call: PreparedHandlerCall,
+    evalResult: Expression | undefined,
+    options: Partial<EvaluateOptions> | undefined
+  ): Expression {
+    const { def, tail, tupleSources, numericApproximation } = call;
+
+    // Fallback to a symbolic result if we could not evaluate. For a SCOPED
+    // operator with NO evaluate handler (a lazy scoped collection —
+    // `Comprehension`), whose operands did not change (all held), return
+    // THIS instance rather than re-boxing: re-canonicalizing would create a
+    // FRESH local scope with fresh bindings while the already-canonical
+    // children keep their bindings into the original scope — a split that
+    // makes the children blind to any value later installed in the new
+    // scope (a comprehension walk's index values).
+    //
+    // An IMPURE lazy view with an element memo and NO evaluate handler
+    // (`Map`, `Filter`, `Tabulate`) whose operands did not change is also
+    // THIS instance. The element memo is kept per instance
+    // (`collection-element-memo.ts`), and one instance of a collection has
+    // one set of random draws (`docs/RANDOMNESS-MODEL.md` §6, "One
+    // instance, one draw set"). A re-box of the same operands is a new
+    // instance with an empty memo, so each evaluation of a symbol that
+    // holds a `Map` with a random body gave a view that drew again:
+    // `(v[2], v[2], v)` gave three different second elements (CE-1125).
+    // A PURE view is also THIS instance when an evaluation made it
+    // (`_keepsInstance()`). Otherwise it keeps the re-box: its elements do
+    // not depend on the instance, and the re-canonicalization folds an
+    // application that was built without its canonical handler. The
+    // conditional-value lift builds `Join([1, 2], [3])` with `_fn()` inside
+    // `If(c, …)`, and only the re-box makes it the list `[1, 2, 3]` that
+    // the canonical form of `Join([1, 2], [3])` is.
+    //
+    // All other operators must keep re-boxing: the re-canonicalization of
+    // the tail is essential both for non-scoped operators (e.g. the
+    // broadcast/tensor contraction of `Multiply` on operands that became
+    // collections) and for scoped operators WITH a handler that declined
+    // (e.g. a symbolic `Sum`, whose re-canonicalization performs big-op
+    // cleanups the rubi pipeline depends on).
+    //
+    // The re-box keeps the binding of this node (`withCallableBinding()`):
+    // a lookup of the name in the current scope can find another
+    // definition (a head declared again in an inner scope, or a scope
+    // that was popped), and the result must denote the definition this
+    // node was bound to (`docs/SCOPING-MODEL.md`, "Callable resolution").
+    // The hooks of a value kind are read from that definition: `GF8(1)`
+    // made before a scope that declares another `GF8` keeps the hooks of
+    // the first `GF8` when it is evaluated in that scope.
+    const result =
+      evalResult ??
+      ((this._localScope !== undefined || this._keepsInstance(def)) &&
+      def.evaluate === undefined &&
+      this.isCanonical &&
+      tail.every((x, i) => x === this._ops[i])
+        ? this
+        : this._withParseScope(() =>
+            withCallableBinding(this, () =>
+              this.engine.function(this._operator, tail)
+            )
+          ));
+
+    // 6a/ String preservation, re-checked on the RESULT. Step 2d could only
+    // see the node as authored, whose type may be a union that resolves to
+    // `string` only once the operands are evaluated (see
+    // `evaluateStringPreservingResult`). Declines leave `result` untouched.
+    const preservedResult = evaluateStringPreservingResult(result);
+    if (preservedResult !== result) return preservedResult;
+
+    // 6b/ A lazy collection answered by the handler is materialized as
+    // asked (`materializeLazyResult`).
+    const materializedResult = materializeLazyResult(
+      result,
+      options,
+      handlerMaterializedElements(def, this._operator, result)
+    );
+    if (materializedResult !== result) return materializedResult;
+    if (tupleSources)
+      recordNumericTupleSources(
+        result,
+        tupleSources,
+        tail,
+        evalResult === undefined
+      );
+
+    // 6c/ Pole-aware numeric evaluation: at a known pole, N() yields
+    // ComplexInfinity rather than NaN/garbage (analytic-property store).
+    if (numericApproximation)
+      return applyPoleOverride(this.engine, this._operator, tail, result);
+    return result;
   }
 
   /**

@@ -5018,7 +5018,8 @@ before its body is lowered has that result, and another the type of its body.
 The depth is bounded by the JavaScript stack: with
 `s(x, n) := Which(n = 1, Sin(x), True, Sin(s(x, n − 1)))`, `s(x, 2.5)` throws a
 `RangeError`, where the interpreter throws a `CancellationError` at its
-`recursionLimit` (256 frames, fewer than 100 levels of `s`); a depth between the
+`recursionLimit` (256 calls), or before it when the JavaScript stack is nearly
+full (about 140 levels of `s` in a new Node process); a depth between the
 two (`s(x, 200)`) is a value in compiled code. An input of the compilation that
 the body reads (a free name with no value, or a name of `symbolic` or `inputs`)
 is a parameter after the function's own, in the order of its first read in the

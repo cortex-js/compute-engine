@@ -829,12 +829,9 @@ function fibIter(n: integer, a: integer = 0, b: integer = 1) -> integer {
 // sympy fibonacci(300), 63 digits.
 let f300 = 222232244629420445529739893461909967206666939096499764990979600
 check("fibonacci(300)", fibonacci(300), f300)
-// workaround (CE-3786): the recursion limit is documented as 256 nested calls
-// of user functions (evaluation.md), but a function that calls itself fails
-// with "Recursion limit exceeded" from about 80 calls deep, so
-// `fibIter(300)` fails. The recursion stops at F(70) and a fold walks to
-// F(300).
-check("fibIter(70)", fibIter(70), fibonacci(70))
+// `fibIter(300)` is deeper than the recursion limit of 256 nested calls, so
+// the recursion stops at F(100) and a fold walks to F(300).
+check("fibIter(100)", fibIter(100), fibonacci(100))
 check(
   "F(300) by a fold over pairs",
   fold((pair, k) => (pair[2], pair[1] + pair[2]), (0, 1), 1..300)[1],
@@ -1044,11 +1041,9 @@ check(
 
 // Triangular numbers under 100 by `takeWhile` on an infinite comprehension.
 let triangular = [k * (k + 1) / 2 for k in 1..oo]
-check(
-  "triangular < 100",
-  listFrom(takeWhile(triangular, t => t < 100)),
-  [1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 66, 78, 91],
-)
+check("triangular < 100", listFrom(takeWhile(triangular, t => t < 100)), [
+  1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 66, 78, 91,
+])
 check(
   "isTriangular agrees",
   all(1..100, m => isTriangular(m) == (m in listFrom(take(triangular, 14)))),

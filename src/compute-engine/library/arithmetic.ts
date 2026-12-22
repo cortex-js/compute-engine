@@ -9673,7 +9673,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // across the elided terms.
         if (ops.some((x) => isContinuationOperand(x))) return undefined;
         // `Add` is `lazy`, so the driver did NOT evaluate the operands —
-        // this map is the (single) operand evaluation, not a re-evaluation.
+        // this loop is the (single) operand evaluation, not a re-evaluation.
         // Under a numeric approximation the operands are evaluated
         // numerically too: the numeric branch below gives `addNEvaluated`
         // this numeric value (or the raw operand, for a number literal or a
@@ -9687,13 +9687,21 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // (`ReadAgainForms`, CE-2068).
         const again = readOnceForms(ops, numericApproximation);
         const notNumber = again !== undefined && hasOperandNotTypedNumber(ops);
-        const evaluated = ops.map((x, i) => {
-          if (!numericApproximation) return x.evaluate();
+        // A loop, not `ops.map()`: the frame of the callback and the frame of
+        // `map()` would be on the JavaScript stack at each level of a
+        // recursion (`f(n) := 1 + f(n-1)`).
+        const evaluated: Expression[] = [];
+        for (let i = 0; i < ops.length; i++) {
+          const x = ops[i];
+          if (!numericApproximation) {
+            evaluated.push(x.evaluate());
+            continue;
+          }
           const value = x.evaluate({ numericApproximation: true });
           if (recordReadOnceForm(again, ops, i, value, notNumber))
             again![i] = x.evaluate();
-          return value;
-        });
+          evaluated.push(value);
+        }
         // A type error that names the value of an operand records that
         // operand, for the frame of the error (`recordRefusedOperand()`).
         return recordRefusedOperand(
@@ -14425,7 +14433,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // unchanged rather than multiplying across the elided terms.
         if (ops.some((x) => isContinuationOperand(x))) return undefined;
         // `Multiply` is `lazy`, so the driver did NOT evaluate the operands —
-        // this map is the (single) operand evaluation, not a re-evaluation.
+        // this loop is the (single) operand evaluation, not a re-evaluation.
         // Under a numeric approximation the operands are evaluated
         // numerically, for the reasons given in `Add`. A factor of a cell
         // product of a tensor that is already a value (a cell of the
@@ -14435,14 +14443,21 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
         // recorded at its turn (`ReadAgainForms`, CE-2068).
         const again = readOnceForms(ops, numericApproximation);
         const notNumber = again !== undefined && hasOperandNotTypedNumber(ops);
-        const evaluated = ops.map((x, i) => {
-          if (!numericApproximation)
-            return cellProductOperandIsValue(expression, x) ? x : x.evaluate();
+        // A loop, not `ops.map()`, for the reason given in `Add`.
+        const evaluated: Expression[] = [];
+        for (let i = 0; i < ops.length; i++) {
+          const x = ops[i];
+          if (!numericApproximation) {
+            evaluated.push(
+              cellProductOperandIsValue(expression, x) ? x : x.evaluate()
+            );
+            continue;
+          }
           const value = x.evaluate({ numericApproximation: true });
           if (recordReadOnceForm(again, ops, i, value, notNumber))
             again![i] = x.evaluate();
-          return value;
-        });
+          evaluated.push(value);
+        }
         if (evaluated.some((x) => containsContinuationOperand(x)))
           return mulAroundFoldBarriers(ops, evaluated, {
             numericApproximation,

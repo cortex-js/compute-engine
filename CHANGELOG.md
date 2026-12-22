@@ -2,6 +2,16 @@
 
 ### Resolved Issues
 
+- **A recursive function can make more nested calls before it stops with
+  "Recursion limit exceeded"** (CE-3786). With
+  `cnt(n: integer) = if n == 0 { 0 } else { 1 + cnt(n - 1) }`, `print(cnt(100))`
+  as the first call of a program was that error, and is now `100`. The
+  JavaScript stack was full before the depth reached `ce.recursionLimit` (256).
+  A nested call now uses about a third less of the stack: with the default stack
+  of Node.js, the first call of `cnt` reaches a depth of about 140, where it
+  stopped at about 85. The stack can still be full before the limit of 256, and
+  the documentation now says so.
+
 - **A comprehension with an effect that a function returns is listed when its
   domain is computed from an argument or a local variable** (CE-3952). The
   effects of `replaceAll` are not known when a variable holds the rules, so with
