@@ -882,8 +882,16 @@ function simplifySumRules(x: Expression): RuleStep | undefined {
     const a = lower.re;
     const pattern =
       a === 1
-        ? ce.box(['Divide', 1, ['Multiply', index, ['Add', index, 1]]])
-        : ce.box(['Divide', 1, ['Multiply', index, ['Add', index, -1]]]);
+        ? ce.box([
+            'Divide',
+            1,
+            ['Multiply', ce.symbol(index), ['Add', ce.symbol(index), 1]],
+          ])
+        : ce.box([
+            'Divide',
+            1,
+            ['Multiply', ce.symbol(index), ['Add', ce.symbol(index), -1]],
+          ]);
     if (matchesRationalPattern(body, pattern, index, a)) {
       const n = upper;
       const infinite = n.isInfinity === true && n.isPositive === true;

@@ -26870,7 +26870,7 @@ function previewRunsEffect(expr: BoxedFunction): boolean {
     ...[
       ...[...verdicts].filter(([, pure]) => pure).map(([index]) => index),
       ...blockLocalParameters(expr, new Set(verdicts.keys())),
-    ].map((name) => ce.box(name, { form: 'raw' })),
+    ].map((name) => ce.box({ sym: name }, { form: 'raw' })),
   ]);
   return !isPureEffectSet(inferFunctionLiteralEffects(ce, literal).effects);
 }
@@ -26894,7 +26894,7 @@ function isPreviewPureLiteral(f: Expression): boolean {
   if (locals.length === 0) return false;
   const literal = ce._fn('Function', [
     ...f.ops,
-    ...locals.map((name) => ce.box(name, { form: 'raw' })),
+    ...locals.map((name) => ce.box({ sym: name }, { form: 'raw' })),
   ]);
   return isPureEffectSet(inferFunctionLiteralEffects(ce, literal).effects);
 }

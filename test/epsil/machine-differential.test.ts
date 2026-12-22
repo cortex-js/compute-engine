@@ -305,3 +305,39 @@ describe('Unsupported semantics decline before entry', () => {
     expect(result.kind).toBe('declined');
   });
 });
+
+describe('integer matrix powers', () => {
+  test.each([
+    'let a=[[1,1],[1,0]]\n[matrixPower(a,k) for k in 0..7]',
+    'function f(a:matrix,k:integer){matrixPower(a,k)}\nf([[1,2],[1,3]],-2)',
+    'let a=[[i,0],[0,i]]\nmatrixPower(a,2)',
+    'let a=[[i,1],[0,i]]\nmatrixPower(a,-1)==[[-i,1],[0,-i]]',
+    'let a=[[i,1],[0,i]]\nmatrixPower(a,3)==[[-i,-3],[0,-i]]',
+    'function m() scope console {print(1)\n[[2,1],[0,2]]}\nmatrixPower(m(),3)',
+  ])('matches execution with JIT disabled for %s', compare);
+
+  test.each([
+    'matrixPower([[4,0],[0,9]],1/2)',
+    '[(k ∈ (1..2),matrixPower([[4,0],[0,9]],k)) for k in [1/2,2]]',
+    'matrixPower([[4,0],[0,9]],1/10+2/10-3/10)',
+    'let n=length([1,2])\nmatrixPower([[4,0],[0,9]],(n/49)*49)',
+    'let n=(1/49)*49\nmatrixPower([[4,0],[0,9]],n)',
+    'function f(k:integer){matrixPower([[4,0],[0,9]],k)}\nf(2)\nf(1/10+2/10-3/10)',
+    'function f(k:real){matrixPower([[4,0],[0,9]],k)}\nf(0.5)',
+    'let n=length([1,2])\nn=0.5\nmatrixPower([[4,0],[0,9]],n)',
+    '[[1,2],[0,1]]^2',
+    'matrixPower([[4,0],[0,9]],2)\nmatrixPower([[4,0],[0,9]],1/2)',
+  ])('declines before prior effects for %s', (source) => {
+    expect(compileEpsil('print(1)\n' + source, { structured: true }).kind)
+      .toBe('declined');
+  });
+});
+
+test('a substitution helper samples an inline derivative at each call', () => {
+  compare(`let g=x^3+2*x
+function sample(e,t) scope console {
+  print(t)
+  N(replaceAll(evaluate(e),Rule(x,t)))
+}
+[sample(D(evaluate(g),x),3),sample(D(evaluate(g),x),4)]`);
+});

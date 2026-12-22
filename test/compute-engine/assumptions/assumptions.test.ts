@@ -1099,6 +1099,20 @@ describe('AN ASSUMPTION DOES NOT APPLY TO A BOUND VARIABLE OF THE SAME NAME', ()
     expect(ce.ask(ce.expr(['Greater', 'k', '_b']))).toHaveLength(1);
   });
 
+  test('ask() gives a symbol whose name is not ASCII as a symbol', () => {
+    // CE-4141: the bare string `'θ'` is a string literal in MathJSON.
+    const ce = new ComputeEngine();
+    const theta = ce.symbol('θ');
+    ce.assume(ce.expr(['Greater', theta, 4]));
+    const facts = ce.ask(['Greater', '_a', '_b']);
+    expect(facts.map((f) => [f._a.json, f._b.json])).toEqual([
+      [{ sym: 'θ' }, 4],
+    ]);
+    expect(ce.ask(ce.expr(['Element', theta, '_T']))[0]?._T.json).toEqual(
+      "'real<4<..>'"
+    );
+  });
+
   test('a symbol declared after its assumption keeps the assumption', () => {
     // The declaration replaces the definition that `assume()` made.
     const ce = positive('x');

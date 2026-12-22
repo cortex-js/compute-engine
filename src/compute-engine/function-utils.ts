@@ -9492,10 +9492,19 @@ const callFrameLiterals = new WeakMap<Scope, number>();
 const symbolicReentryFrames = new WeakSet<Scope>();
 
 /**
+ * The arguments of a user-function application, and those of the application
+ * of the same literal that makes it, when `walksDownArgument()` can need them.
+ */
+interface FrameArguments {
+  readonly args: ReadonlyArray<Expression>;
+  readonly caller: FrameArguments | undefined;
+}
+
+/**
  * The arguments of the user-function application of each call frame, when one
  * of them can have a part (`isProperPart()`). `callerArguments()` reads them.
  */
-const callFrameArguments = new WeakMap<Scope, ReadonlyArray<Expression>>();
+const callFrameArguments = new WeakMap<Scope, FrameArguments>();
 
 /**
  * The arguments of the innermost running application of the literal whose
@@ -9507,7 +9516,7 @@ const callFrameArguments = new WeakMap<Scope, ReadonlyArray<Expression>>();
 function callerArguments(
   literal: number,
   contexts: ReadonlyArray<{ lexicalScope: Scope; name?: string }>
-): ReadonlyArray<Expression> | undefined {
+): FrameArguments | undefined {
   const suspended = suspendedFramesOf(contexts);
   for (let i = contexts.length - 1; i >= 0; i -= 1) {
     const { lexicalScope, name } = contexts[i];
@@ -10033,15 +10042,34 @@ function isProperPart(value: Expression, whole: Expression): boolean {
  * integer, or whose list has a spread element, is given back as it is.
  */
 function sliceAsList(expr: Expression): Expression {
-  if (!isFunction(expr) || expr.nops === 0) return expr;
+  if (isFunction(expr, 'List')) return expr;
+  const window = sliceWindow(expr);
+  if (window === undefined) return expr;
+  const { xs, from, to } = window;
+  return expr.engine._fn('List', xs.slice(from, to));
+}
+
+/**
+ * The elements of the list or the slice `expr` (`sliceAsList()`): those of the
+ * written-out list `xs` from the index `from` to the index `to`, excluded. The
+ * lists between a slice of a slice and `xs` are not made: a walk with
+ * `rest(xs)` has a slice as deep as the walk at each level.
+ */
+function sliceWindow(
+  expr: Expression
+): { xs: ReadonlyArray<Expression>; from: number; to: number } | undefined {
+  if (!isFunction(expr)) return undefined;
   const { operator } = expr;
+  if (operator === 'List')
+    return expr.ops.some((x) => isFunction(x, 'Spread'))
+      ? undefined
+      : { xs: expr.ops, from: 0, to: expr.nops };
+  if (expr.nops === 0) return undefined;
   if (!['Rest', 'Most', 'Take', 'Drop', 'Slice'].includes(operator))
-    return expr;
-  if (!isLibraryOperator(expr, operator)) return expr;
-  const list = sliceAsList(expr.op1);
-  if (!isFunction(list, 'List')) return expr;
-  const xs = list.ops;
-  if (xs.some((x) => isFunction(x, 'Spread'))) return expr;
+    return undefined;
+  if (!isLibraryOperator(expr, operator)) return undefined;
+  const list = sliceWindow(expr.op1);
+  if (list === undefined) return undefined;
   // `Slice(xs, 2..3)` is `Slice(xs, 2, 3)`. The value of `2..3` is
   // `Range(2, 3, 1)`, with its step.
   const span = operator === 'Slice' && expr.nops === 2 ? expr.op2 : undefined;
@@ -10053,29 +10081,32 @@ function sliceAsList(expr: Expression): Expression {
       ? span.ops.slice(0, 2)
       : expr.ops.slice(1);
   const bounds = written.map((x) => (isNumber(x) ? x.re : NaN));
-  if (!bounds.every((k) => Number.isInteger(k))) return expr;
+  if (!bounds.every((k) => Number.isInteger(k))) return undefined;
 
-  const n = xs.length;
+  const n = list.to - list.from;
   let start = 0;
   let end = n;
   if (operator === 'Rest') start = 1;
   else if (operator === 'Most') end = Math.max(n - 1, 0);
   else if (operator === 'Slice') {
-    if (bounds.length !== 2) return expr;
+    if (bounds.length !== 2) return undefined;
     // The bounds are 1-based and inclusive, and a negative one counts from
     // the end.
     const [first, last] = bounds.map((k) => (k < 0 ? n + 1 + k : k));
     start = Math.max(first - 1, 0);
     end = Math.max(last, 0);
   } else {
-    if (bounds.length !== 1) return expr;
+    if (bounds.length !== 1) return undefined;
     // A negative count takes or drops from the end.
     const [k] = bounds;
     const m = Math.min(Math.abs(k), n);
     if (operator === 'Take') [start, end] = k >= 0 ? [0, m] : [n - m, n];
     else [start, end] = k >= 0 ? [m, n] : [0, n - m];
   }
-  return expr.engine._fn('List', xs.slice(start, end));
+  // The bounds are clamped as `Array.prototype.slice()` clamps them.
+  end = Math.min(end, n);
+  start = Math.min(start, end);
+  return { xs: list.xs, from: list.from + start, to: list.from + end };
 }
 
 /** Are the expressions `xs` operands of `expr`, in any order? An expression
@@ -10102,14 +10133,26 @@ function hasOperands(
 
 /**
  * Does an application with the arguments `args` walk down an argument of
- * `callerArgs`, the arguments of the application of the same literal that
+ * `caller`, the arguments of the application of the same literal that
  * makes it: is one of its arguments a proper part (`isProperPart()`) of the
  * argument of the caller at the same position?
  *
  * A recursion where one position gives a proper part at each call ends, and
  * the size of the first argument at that position bounds its depth. Its value
  * can still be large: a body that makes the same recursive call twice, such as
- * `r(rest(l), x) + sin(r(rest(l), x))`, doubles it at each level.
+ * `r(rest(l), x) + sin(r(rest(l), x))`, doubles it at each level, and doubles
+ * the time too, because the application memo accepts number arguments only. The
+ * workaround in a program is to make the call once: `let q = r(rest(l), x)`,
+ * then `q + sin(q)`.
+ *
+ * The arguments are compared as lists (`sliceAsList()`), and also as they are:
+ * an operand of a held `Rest([p, q])` is `[p, q]`, which is not a part of
+ * `[q]`. The two comparisons together could go round for ever, from `[p, q]` to
+ * `Rest([p, q])` and back. So an argument compared as it is must be a proper
+ * part of the argument of every caller in the chain, not of the nearest one
+ * only: each such step gives fewer nodes than all the steps before it. The
+ * chain stops at an application whose arguments hold no free symbol, which is
+ * never declined.
  *
  * A part of the argument at another position is not enough: with
  * `f(a, b) = f(part of b, b)`, each call has a part of an argument of its
@@ -10119,14 +10162,22 @@ function hasOperands(
  */
 function walksDownArgument(
   args: ReadonlyArray<Expression>,
-  callerArgs: ReadonlyArray<Expression> | undefined
+  caller: FrameArguments | undefined
 ): boolean {
-  if (callerArgs === undefined) return false;
-  return args.some(
-    (arg, i) =>
-      i < callerArgs.length &&
-      isProperPart(sliceAsList(arg), sliceAsList(callerArgs[i]))
-  );
+  if (caller === undefined) return false;
+  return args.some((arg, i) => {
+    const callerArg = caller.args[i];
+    // An argument passed on unchanged is not a proper part of itself.
+    if (callerArg === undefined || arg === callerArg) return false;
+    const list = sliceAsList(arg);
+    const callerList = sliceAsList(callerArg);
+    if (isProperPart(list, callerList)) return true;
+    if (list === arg && callerList === callerArg) return false;
+    for (let c: FrameArguments | undefined = caller; c; c = c.caller)
+      if (c.args[i] === undefined || !isProperPart(arg, c.args[i]))
+        return false;
+    return true;
+  });
 }
 
 /**
@@ -13699,7 +13750,10 @@ function makeLambda(
     // `cleanup` removes the entry: a function value that the body returns can
     // keep the frame, which must not keep the arguments too.
     if (evaluatedArgs.some((a) => isFunction(a) || isDictionary(a)))
-      callFrameArguments.set(freshScope, evaluatedArgs);
+      callFrameArguments.set(freshScope, {
+        args: evaluatedArgs,
+        caller: callerArgs,
+      });
     ce.pushScope(freshScope, 'call');
     // The scope holds the values of the parameters: its pop must advance the
     // cache version (see `_bindsValues`).

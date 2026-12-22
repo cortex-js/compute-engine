@@ -1113,9 +1113,12 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
           if (exp.isSame(2)) {
             perfectSquares.push(absPower(base, ce.One));
           }
-          // x^{2n} -> |x|^n outside (x^n when x >= 0 or n is even), nothing
-          // inside
-          else if (exp.isEven === true && exp.isPositive === true) {
+          // x^{2n} -> |x|^n outside for an integer n that is not 0 (x^n when
+          // x >= 0 or n is even), nothing inside
+          else if (
+            exp.isEven === true &&
+            (exp.isPositive === true || exp.isNegative === true)
+          ) {
             perfectSquares.push(absPower(base, exp.div(2)));
           }
           // x^{2n+1} -> |x|^n outside, x inside (for positive even part)

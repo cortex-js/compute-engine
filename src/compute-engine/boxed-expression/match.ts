@@ -5,6 +5,7 @@ import type {
   Expression,
 } from '../global-types.js';
 
+import { checkDeadline } from '../../common/interruptible.js';
 import { permutations } from '../../common/utils.js';
 
 import {
@@ -74,7 +75,11 @@ export type InternalMatchOptions = PatternMatchOptions & {
 type MatchOptions = InternalMatchOptions & {
   acceptVariants?: boolean;
   signedTerm?: boolean;
-  search?: { steps: number; opposites: Map<Expression, Expression> };
+  search?: {
+    engine: Expression['engine'];
+    steps: number;
+    opposites: Map<Expression, Expression>;
+  };
 };
 
 /**
@@ -96,9 +101,18 @@ function accepted(
   options: MatchOptions
 ): BoxedSubstitution | null {
   if (options.accept === undefined) return sub;
-  if (options.search && ++options.search.steps > MAX_ACCEPT_STEPS)
-    throw new SearchLimitError();
+  countStep(options);
   return options.accept(sub) ? sub : null;
+}
+
+/** Count a step of a search with `accept`, and stop the search at
+ * `MAX_ACCEPT_STEPS` or at the time limit of the engine. */
+function countStep(options: MatchOptions): void {
+  const search = options.search;
+  if (!search) return;
+  if (++search.steps > MAX_ACCEPT_STEPS) throw new SearchLimitError();
+  // A test can cost much more than a step of the matcher.
+  if ((search.steps & 0x3f) === 0) checkDeadline(search.engine._deadlineFrame);
 }
 
 /**
@@ -186,6 +200,19 @@ function hasWildcards(expr: string | Expression): boolean {
     return hasWildcards(expr.operator) || expr.ops.some(hasWildcards);
 
   return false;
+}
+
+/**
+ * True when an operand matches `pattern` in one way at most: a pattern with
+ * no wildcard, a wildcard for one operand, or a list or a tuple of such
+ * patterns, which matches by position. The rest of the search is then not
+ * needed to choose a match of the operand.
+ */
+function hasOneMatch(pattern: Expression): boolean {
+  if (wildcardType(pattern) === 'Wildcard') return true;
+  if (isFunction(pattern, 'List') || isFunction(pattern, 'Tuple'))
+    return pattern.ops.every(hasOneMatch);
+  return !hasWildcards(pattern);
 }
 
 /**
@@ -651,7 +678,11 @@ function matchOnce(
       //
       // 1. The pattern operator is a wildcard
       //
-      result = captureWildcard(operator, ce.expr(expr.operator), substitution);
+      result = captureWildcard(
+        operator,
+        ce.expr({ sym: expr.operator }),
+        substitution
+      );
       if (result !== null)
         result = matchArguments(expr, pattern.ops, result, options);
     } else if (
@@ -1841,7 +1872,7 @@ function matchArguments(
 
   // We're going to consume the ops array, so make a copy
   if (!isFunction(expr)) return null;
-  const ops = [...expr.ops];
+  let ops = [...expr.ops];
 
   return matchRemaining(patterns, substitution);
 
@@ -1989,6 +2020,13 @@ function matchArguments(
                   continue;
                 }
 
+                // The match of the next operand counts no step when it has
+                // one match (a wildcard, or see below), so this attempt does:
+                // several sequences separated by such operands have a number
+                // of splits that grows as a power of the number of operands.
+                if (options.accept !== undefined && hasOneMatch(nextAppPattern))
+                  countStep(options);
+
                 // Snapshot the FULL remaining ops: the recursive `matchRemaining`
                 // below consumes from this same shared array (`captureOps`
                 // splices it, single wildcards shift it), so a failed attempt
@@ -2018,8 +2056,7 @@ function matchArguments(
 
                 // No match: restore the shared ops array to its exact
                 // pre-attempt state.
-                ops.length = 0;
-                ops.push(...savedOps);
+                ops = savedOps;
 
                 j++;
               }
@@ -2044,15 +2081,16 @@ function matchArguments(
       } else {
         const arg = ops.shift();
         if (!arg) return null;
-        if (options.accept !== undefined) {
-          const rest = [...ops];
+        // An operand with one match needs no call for the rest of the
+        // pattern: a list pattern can have thousands of them.
+        if (options.accept !== undefined && !hasOneMatch(pat)) {
+          const rest = ops;
           return matchThen(arg, pat, result, options, (captures) => {
-            ops.length = 0;
-            ops.push(...rest);
+            ops = [...rest];
             return matchRemaining(patterns.slice(i + 1), captures);
           });
         }
-        result = matchOnce(arg, pat, result, options);
+        result = matchOnce(arg, pat, result, operandOptions);
       }
 
       if (result === null) return null;
@@ -2380,7 +2418,7 @@ export function match(
   };
   if (options?.accept !== undefined) {
     opts.accept = acceptOnce(options.accept);
-    opts.search = { steps: 0, opposites: new Map() };
+    opts.search = { engine: ce, steps: 0, opposites: new Map() };
   }
 
   // For string patterns, accept unprefixed keys in substitution

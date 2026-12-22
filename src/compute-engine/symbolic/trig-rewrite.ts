@@ -512,11 +512,27 @@ function isNegativeLeaning(e: Expression): boolean {
   return false;
 }
 
-/** Remove a coefficient 1 written as a decimal number (`1.0·x`), so that equal
- * angles get the same key. */
-function dropUnitCoefficients(angle: Expression): Expression {
-  if (isFunction(angle, 'Add')) return mapOperands(angle, dropUnitCoefficients);
+/** Remove a coefficient 1 or -1 written as a decimal number (`1.0·x`, `-1.0·x`)
+ * and a zero term (`x + 0.0·y`), so that equal angles get the same key. */
+function normalizeAngle(angle: Expression): Expression {
+  if (isFunction(angle, 'List')) return mapOperands(angle, normalizeAngle);
+  if (isFunction(angle, 'Negate')) {
+    const op = normalizeAngle(angle.op1);
+    return op === angle.op1 ? angle : op.neg();
+  }
+  if (isFunction(angle, 'Add')) {
+    const sum = mapOperands(angle, normalizeAngle);
+    if (!isFunction(sum, 'Add')) return sum;
+    const terms = sum.ops.filter((x) => !x.isSame(0));
+    if (terms.length === 0) return angle.engine.Zero;
+    return terms.length === sum.nops ? sum : add(...terms);
+  }
   if (!isFunction(angle, 'Multiply')) return angle;
+  // The product of 0 and a list is a list.
+  if (angle.op1.isSame(0) && angle.type.matches('number'))
+    return angle.engine.Zero;
+  if (angle.op1.isSame(-1) && angle.nops > 1)
+    return mul(...angle.ops.slice(1)).neg();
   // `neg()` of `-1.0·x` is a product with one operand (CE-4126).
   const ops = angle.op1.isSame(1) ? angle.ops.slice(1) : angle.ops;
   if (ops.length === 1) return ops[0];
@@ -530,10 +546,10 @@ function dropUnitCoefficients(angle: Expression): Expression {
  * `cos(-2x)`). Returns the chosen angle and whether the input `phi` equals it.
  */
 function chooseRep(angle: Expression): { rep: Expression; positive: boolean } {
-  const phi = dropUnitCoefficients(angle);
+  const phi = normalizeAngle(angle);
   // The negation of a list literal is the list of the negated elements, so that
   // the two lists have the same representative.
-  const neg = dropUnitCoefficients(
+  const neg = normalizeAngle(
     isFunction(phi, 'List')
       ? phi.engine.function(
           'List',
@@ -607,9 +623,15 @@ type AngleFactor = {
 
 /** A limit on the total degree of a product, in powers of the sine and the
  * cosine of one angle, that `reduceQuotients()` rewrites. It bounds the number
- * of terms, and keeps the coefficients exact machine integers: they are below
- * `2^32` for the multiple angles, times 2 for each of the 16 or so steps. */
+ * of terms for one angle, and keeps the coefficients exact machine integers:
+ * they are below `2^32` for the multiple angles, times 2 for each of the 16 or
+ * so steps. */
 const MAX_QUOTIENT_DEGREE = 32;
+
+/** A limit on the number of terms that `reduceQuotients()` makes from one
+ * product. The sums of the different angles are multiplied: `sec(u)·csc(u)` is
+ * `tan(u) + cot(u)`, so a product of `k` such factors has `2^k` terms. */
+const MAX_QUOTIENT_TERMS = 64;
 
 /** A limit on the passes of the loops that repeat a rewrite until its result
  * does not change. Two or three passes are usual. */
@@ -814,8 +836,16 @@ function multipleAngleSum(
 
 /** The integer `n` such that `a` is `n·b`, or `null`. */
 function integerRatio(a: Expression, b: Expression): number | null {
-  const n = asSmallInteger(a.div(b));
+  const ratio = a.div(b);
+  const n = asSmallInteger(ratio);
   if (n !== null) return n;
+  // The quotient `3x/(1.5x)` is rounded to 2.000000000000000000001.
+  if (isNumber(ratio) && !ratio.isExact && !ratio.isComplex) {
+    const r = asSmallInteger(Math.round(ratio.re));
+    if (r !== null && normalizeAngle(b.mul(r)).isSame(normalizeAngle(a)))
+      return r;
+    return null;
+  }
   // The quotient `(2 - 2x)/(x - 1)` is not simplified to -2.
   const m = asSmallInteger(a.neg().div(b));
   return m === null ? null : -m;
@@ -896,16 +926,26 @@ function reduceQuotientsOfTerm(term: Expression): Expression {
   const poles = [...angles.values()].filter((f) => f.sin < 0 || f.cos < 0);
   // The sums of the poles are multiplied, so the limit is for all of them.
   let degree = 0;
+  let termCount = 1;
+  const reductions: { pole: AngleFactor; used: string[]; sum: SinCosSum }[] =
+    [];
+  const usedKeys = new Set<string>();
   for (const pole of poles) {
     const poleDegree = Math.abs(pole.sin) + Math.abs(pole.cos);
-    if (degree + poleDegree > MAX_QUOTIENT_DEGREE) continue;
+    if (degree + poleDegree > MAX_QUOTIENT_DEGREE) {
+      termCount = Infinity;
+      continue;
+    }
     degree += poleDegree;
     let sum = new SinCosSum([[pole.sin, pole.cos, 1]]);
 
     // A sine or a cosine of a multiple of the angle can cancel the pole:
     // `sin(2x)/cos(x)` is `2·sin(x)`. Write it in powers of this angle.
+    const used: string[] = [];
     for (const [key, f] of angles) {
       if (f.hyperbolic !== pole.hyperbolic || f.sin < 0 || f.cos < 0) continue;
+      // The exponents canceled (`sec(9x)·cos(9x)`): the factor is 1.
+      if ((f.sin === 0 && f.cos === 0) || usedKeys.has(key)) continue;
       const n = integerRatio(f.angle, pole.angle);
       if (n === null || Math.abs(n) < 2) continue;
       // Another pole that is a better match gets this factor.
@@ -915,10 +955,21 @@ function reduceQuotientsOfTerm(term: Expression): Expression {
       if (degree + d > MAX_QUOTIENT_DEGREE) continue;
       degree += d;
       sum = sum.times(multipleAngleSum(n, f.sin, f.cos, f.hyperbolic));
-      angles.delete(key);
+      used.push(key);
+      usedKeys.add(key);
     }
 
-    const terms = [...reduceSinCosSum(sum, pole.hyperbolic).terms.values()];
+    sum = reduceSinCosSum(sum, pole.hyperbolic);
+    termCount *= Math.max(1, sum.terms.size);
+    reductions.push({ pole, used, sum });
+  }
+
+  for (const { pole, used, sum } of reductions) {
+    const terms = [...sum.terms.values()];
+    // Above a limit, no angle is expanded to a sum: `trigReduce()` repeats
+    // this rewrite, and would expand the other angles in the next pass.
+    if (termCount > MAX_QUOTIENT_TERMS && terms.length > 1) continue;
+    for (const key of used) angles.delete(key);
     factors.push(
       add(
         ...terms.map(([sin, cos, k]) =>
@@ -1007,7 +1058,8 @@ function sumOfProductsToExp(expr: Expression): Expression {
         reduceNested(expr.op2),
       ]);
     case 'Power': {
-      const n = asSmallInteger(expr.op2);
+      // `expandAll()` does not expand a power with a decimal exponent.
+      const n = asExactSmallInteger(expr.op2);
       if (n === null || n < 0) break;
       return ce.function('Power', [sumOfProductsToExp(expr.op1), expr.op2]);
     }
@@ -1111,6 +1163,8 @@ function productsToSum(sum: Expression): Expression {
     }
 
     const R = rest.length === 0 ? ce.One : mul(...rest);
+    // With decimal coefficients, a canceled exponent is `0.0·x + 0.0·y`.
+    theta = normalizeAngle(theta);
 
     if (theta.isSame(0)) {
       constant = add(constant, R);

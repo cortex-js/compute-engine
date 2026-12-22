@@ -373,6 +373,50 @@ describe('EPSIL MATCH — execute (end-to-end)', () => {
     ]);
   });
 
+  test.each([
+    // CE-4170: the guard does not ask for the match with `k` as `b`.
+    ['match {x: 3 * b * c} { {x: k * ...m} if k == b => m; _ => 0 }', '0'],
+    ['match {x: 1, y: 1} { {x: a, y: a} => a; _ => "no" }', '1'],
+    ['match {x: "s", y: "t"} { {x: _, y: _} => 1; _ => 0 }', '1'],
+  ])('CE-3808: a dictionary pattern: %s', (source, expected) => {
+    expect(run(source).value.toString()).toBe(expected);
+  });
+
+  test('CE-3808: a guarded list pattern with thousands of operands', () => {
+    const ce = new ComputeEngine();
+    const numbers = Array.from({ length: 5000 }, (_, i) => i);
+    const matchList = (
+      subject: (i: number) => MathJsonExpression,
+      pattern: (i: number) => MathJsonExpression
+    ) =>
+      ce
+        .expr([
+          'Match',
+          ['List', ['Multiply', 3, 'b'], ...numbers.map(subject)],
+          [
+            'MatchCase',
+            ['List', ['Multiply', '_k', '_m'], ...numbers.map(pattern)],
+            ['Equal', 'k', 'b'],
+            'm',
+          ],
+          ['MatchCase', '_', { str: 'none' }],
+        ])
+        .evaluate()
+        .toString();
+    expect(
+      matchList(
+        (i) => i,
+        (i) => i
+      )
+    ).toBe('3');
+    expect(
+      matchList(
+        (i) => ['Tuple', 1, i],
+        (i) => ['Tuple', '_', i]
+      )
+    ).toBe('3');
+  });
+
   test('pin of a runtime variable matches its value', () => {
     const { value, diagnostics } = run(
       'let limit = 5\nmatch 5 {\n  == limit => "hit"\n  _ => "miss"\n}'

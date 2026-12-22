@@ -32,11 +32,7 @@ const PROGRAMS: [name: string, source: string, value: unknown][] = [
     'let y = 5\nsolve(parse("y^2 = 1"), y)',
     ['List', 1, -1],
   ],
-  [
-    'D of parse',
-    'D(parse("y^3"), y)',
-    ['Multiply', 3, ['Power', 'y', 2]],
-  ],
+  ['D of parse', 'D(parse("y^3"), y)', ['Multiply', 3, ['Power', 'y', 2]]],
   [
     'D of parse of a string symbol',
     'let s = "y^3"\nD(parse(s), y)',
@@ -86,6 +82,21 @@ const PROGRAMS: [name: string, source: string, value: unknown][] = [
     2,
   ],
   ['parse of a string that does not parse', 'parse("")', 'Nothing'],
+  // The value of `Latex` is a string (CE-3950).
+  [
+    'parse of the LaTeX of an expression',
+    'parse(Latex(-sin(2theta) / 2))',
+    ['Multiply', ['Rational', -1, 2], ['Sin', ['Multiply', 2, 'theta']]],
+  ],
+  [
+    'D of parse of the LaTeX of an expression',
+    'D(parse(LatexString(Latex(y^3))), y)',
+    ['Multiply', 3, ['Power', 'y', 2]],
+  ],
+  ['length of the LaTeX of an expression', 'length(Latex(x + 1))', 3],
+  ['the LaTeX of an expression in a string', '"f = {Latex(x)}"', "'f = x'"],
+  // The string can be known later.
+  ['parse of a symbol with no value', 'parse(s)', ['Parse', 's']],
 ];
 
 describe('PARSE AS AN OPERAND', () => {
@@ -97,6 +108,21 @@ describe('PARSE AS AN OPERAND', () => {
   test.each(PROGRAMS)('%s, asynchronously', async (_name, source, value) => {
     const result = await executeEpsilAsync(new ComputeEngine(), source);
     expect(result.value.json).toEqual(value);
+  });
+
+  test('CE-3950: parse of the LaTeX of an expression, in one expression or through a variable', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: { log: (line) => void lines.push(line), readLine: () => '' },
+    };
+    executeEpsil(
+      ce,
+      `print(parse(LatexString(Latex(-sin(2theta) / 2))))
+let l = Latex(-sin(2theta) / 2)
+print(parse(LatexString(l)))`
+    );
+    expect(lines).toEqual(['-1/2 * sin(2theta)', '-1/2 * sin(2theta)']);
   });
 
   test('N of parse gives a numeric approximation', () => {

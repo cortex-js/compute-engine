@@ -90,6 +90,12 @@ describe('Examples from Patterns and Rules guide', () => {
         _f: Add,
       }
     `));
+
+  test('Capture a function name that is not ASCII', () => {
+    // CE-4141: the captured name is the symbol `ψ`, not the string `'ψ'`.
+    const result = match(['_f', '_a'], ce.expr(['ψ', 1]));
+    expect(result?._f.json).toEqual({ sym: 'ψ' });
+  });
 });
 
 // Should match *single expr.* only
@@ -2247,6 +2253,72 @@ describe('CE-3808: the condition of a rule is asked for each match', () => {
         })
         ?.toString()
     ).toBe('g([1,2,3])');
+  });
+
+  test('a time limit stops the search', () => {
+    // The condition reads no deadline itself. The search asks it for 10,000
+    // matches without a time limit.
+    const ce = new ComputeEngine();
+    const factors = Array.from({ length: 30 }, (_, i) => `x_${i}`);
+    const subject = ce.box(['Multiply', ...factors]);
+    let calls = 0;
+    const condition = () => {
+      calls += 1;
+      const end = Date.now() + 1;
+      while (Date.now() < end);
+      return false;
+    };
+    const match: ExpressionInput = ['Multiply', '_a', '_b', '_c', '___r'];
+    let cause: unknown;
+    try {
+      ce.withTimeLimit({ ms: 200 }, () =>
+        subject.replace({ match, replace: '_a', condition })
+      );
+    } catch (e) {
+      cause = (e as Error).cause;
+    }
+    expect(cause).toBe('timeout');
+    expect(calls).toBeLessThan(500);
+  });
+
+  test.each([
+    ['numbers', [0, 0, 0, 0]],
+    ['wildcards', ['_x', '_y', '_z', '_w']],
+  ])(
+    'sequences separated by %s reach the limit',
+    (_, separators: ExpressionInput[]) => {
+      // The pattern does not match, and the splits of the 100 operands
+      // between the five sequences number about 4 million: without the
+      // limit, 30 s.
+      const zeros = Array.from({ length: 100 }, () => 0);
+      const match: ExpressionInput = [
+        'f',
+        ...separators.flatMap((x, i): ExpressionInput[] => [`___s${i}`, x]),
+        '___e',
+        1,
+      ];
+      const start = Date.now();
+      expect(
+        new ComputeEngine()
+          .box(['f', ...zeros])
+          .replace({ match, replace: 'hit', condition: () => true })
+      ).toBeNull();
+      expect(Date.now() - start).toBeLessThan(5000);
+    }
+  );
+
+  test('a list pattern with thousands of operands', () => {
+    const numbers = Array.from({ length: 5000 }, (_, i) => i);
+    expect(
+      new ComputeEngine()
+        .box(['f', ['Multiply', 3, 'b'], ...numbers])
+        .replace({
+          match: ['f', ['Multiply', '_k', '_m'], ...numbers],
+          replace: '_m',
+          condition: is('_k', 'b'),
+        })
+        ?.toString()
+    ).toBe('3');
   });
 
   test('each set of captures is given once', () => {

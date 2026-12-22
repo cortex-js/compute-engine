@@ -32,6 +32,33 @@
   when the original samples reveal a distant peak** (CE-3919). This avoids
   reporting a small error from extrapolating only the earlier oscillations.
 
+- **A function or a variable whose name is not ASCII, such as `ψ` or `λ`, is
+  read as a symbol in five more places** (CE-4141). In Epsil, after `let λ = 5`,
+  `nIntegrate(λ, 0, 2)` gave `NaN` and now gives `10`. `head(ψ(1))` gave the
+  string `"ψ"` and now gives the symbol `ψ`, and a pattern such as
+  `['_f', '_a']` matched against `ψ(1)` captures the symbol for `_f`.
+  `conjugate(ζ => ζ * i)(2)` gave an error and now gives `-2i`. With `θ`
+  declared `real`, `D(Zeta(θ), θ)` did not compile and now does.
+
+## 0.233.0 _2026-12-22_
+
+### Resolved Issues
+
+- **An integral, a sum or a product over a variable whose name is not ASCII,
+  such as `θ`, has the value it has over `x`** (CE-4141). In Epsil,
+  `integrate(cos(θ)^2 * sin(θ), (θ, 0, π))` gave the error "Expected
+  `complex | quantity`, got `string` at `θ`" and now gives `2/3`;
+  `integrate(sin(θ), θ)` gave the same error and now gives `-cos(θ)`.
+  `integrate(1 / θ, θ)` gave `0` and now gives `ln(|θ|)`.
+  `polynomialQuotient(θ^3 - 1, θ - 1, θ)` gave an error and now gives
+  `θ^2 + θ + 1`. `sum(1 / (κ * (κ + 1)), (κ, 1, ∞))`,
+  `product(1 - 1 / κ^2, (κ, 2, ∞))` and
+  `contourIntegrate(1 / ζ, ζ, circleContour(0, 1))` stayed unevaluated and now
+  give `1`, `1/2` and `2i * pi`. After
+  `ce.assume(ce.expr(['Greater', {sym: 'θ'}, 4]))`,
+  `ce.ask(['Greater', '_a', '_b'])` gave two answers, one of them with the
+  string `'θ'` for `_a`, and now gives one, with the symbol.
+
 - **A quotient whose denominator has a parameter and expands to 0 at the point
   has the right limit, series and residue.**
   `limit((x - k)/(x^2 - (3 + k)*x + 3k), x, k)` was 0 and is now `-1/(3 - k)`,
@@ -336,7 +363,9 @@
   no value (`NaN`) and now gives `1`. The same holds for a limit at 0
   (`x / (1e-10 + x)`). When the scale is above about `1e18` (`x / (1e20 + x)`),
   the limit has no value. A small function with no limit, such as `1e-9 * x`,
-  now also gives `NaN`. It gave `9e-9`.
+  now also gives `NaN`; it gave `9e-9`. Not fixed: a function whose first values
+  settle near another number, such as `1e17 / (1e17 + x)`, still gives that
+  number (CE-4097).
 
 - **The decimal value of a square root of a 2×2 matrix evaluates a host function
   or `Random()` in the matrix once** (CE-4002). With a host function `tick` that
@@ -559,14 +588,17 @@
   assumptions** (CE-3928). With `0 < t < pi`, `|sin(t)|` is `sin(t)`. With
   `c > r` and `r > 0`, `|c + r * cos(u)|` is `c + r * cos(u)` and `|r - c|` is
   `c - r`. These stayed as they were. The same holds for the other trigonometric
-  functions and for `sqrt`: with `r > 0`, `sqrt(r^2 * sin(t)^2)` is
-  `r * sin(t)`. The square root of a negative even power is simplified too:
-  `sqrt(x^(-4))` is `x^(-2)`; it did not change.
+  functions and for `sqrt`: with `r > 0` and `0 < t < pi`,
+  `sqrt(r^2 * sin(t)^2)` is `r * sin(t)`. The square root of a negative even
+  power is simplified too: `sqrt(x^(-4))` is `x^(-2)`; it did not change.
 
 - **`simplify` does not read an expression with a non-real constant as a real
   number** (CE-3928). `sqrt((x + i)^2)` became `|x + i|`, `|x + i|^2` became
   `(x + i)^2`, `ln((x + i)^3)` became `3ln(x + i)` and `|e^i|` became `e^i`,
-  which have other values. These expressions now stay as they are.
+  which have other values. These expressions now stay as they are. In the same
+  way, `cos(|x + i|)` became `cos(x + i)`, and `cos(|z|)` with `z` declared
+  complex became `cos(z)`; they now stay, as do `sec`, `cosh` and `sech` of
+  such an absolute value.
 
 - **A problem in an Epsil module is reported once, at the first import that
   leads to it** (CE-3746). When `arm.epsil` declares `let table = …`,
@@ -594,7 +626,10 @@
   `x < 3 - z` is `true`. A condition of a result is settled in the same way:
   after `assume(p > 1)`, `integrate(x^(-p), (x, 1, oo))` is `1 / (p - 1)`; it
   was `If(1 - p < 0, -1 / (1 - p))`. Each comparison is decided from one
-  assumption: two assumptions are not added.
+  assumption: two assumptions are not added. The numbers in the comparison and
+  in the assumption must be exact (integers, fractions, roots): with a decimal,
+  or under `.N()`, a comparison that needs its terms moved or scaled to match
+  the assumption can stay undecided.
 
 - **`trigReduce` of an expression with a quotient of trigonometric functions
   gives a real expression** (CE-3814). `trigReduce(tan(x))` is `tan(x)`, and
@@ -603,7 +638,9 @@
   hyperbolic functions, for a denominator (`trigReduce(sin(2x) / cos(x))` is
   `2sin(x)`) and in another function (`trigReduce(sqrt(sin(x)^2))`). A power or
   a product with a quotient that does not cancel is written with one of these
-  functions: `trigReduce(tan(x)^2)` is `sec(x)^2 - 1`.
+  functions: `trigReduce(tan(x)^2)` is `sec(x)^2 - 1`. A product with a constant
+  angle that is not a special value, such as `trigReduce(tan(1) * cos(1)^2)`,
+  can still give a result with imaginary coefficients.
 
 - **The value of a `hold` function with a `bind` parameter is an expression in
   the variable of the caller** (CE-3812). With `hold same(e, bind v) = e`,
@@ -644,7 +681,7 @@
   `expr.replace()` and for the guard of a `match` case:
   `match 3 * b * c { k * ...m if k == b => m; _ => 0 }` is `3c`; it was 0. The
   search stops after 10,000 matches, and the rule or the case then does not
-  apply.
+  apply. It also stops at the time limit of the engine.
 
 - **A pattern matches in two cases where it gave no match** (CE-3808). A
   wildcard that has a value already can take any factor of a product:
@@ -682,6 +719,11 @@
   `let n: number = v`, and for an assignment in an `if` branch or a loop body,
   which no longer has a note about the signature of `If`. The `valueRange` of
   the result of `executeEpsil()` is the range of the assignment.
+
+- **`Symbol` with an integer larger than 1,000,000 gives the symbol that it
+  names** (CE-3980), as with a smaller integer. `D(symbol("x", 1000001)^2,
+  x1000001)` is `2 * x1000001`; it was 0. The same holds for `integrate` and
+  `polynomialDegree`.
 
 - **In a function of an Epsil module, a derivative cancels with the same symbol
   of the module** (CE-3736). With
@@ -871,6 +913,12 @@
   `epsil format` now also formats a protocol member whose first parameter is
   `self` with no type when its parameters are on several lines.
 
+- **`Latex(e)` evaluates to a string, so an operator that reads a string accepts
+  it directly** (CE-3950). `parse(LatexString(Latex(sin(x))))` and
+  `parse(Latex(sin(x)))` are `sin(x)`; they were `nothing`. `length(Latex(x))`
+  is 1; it stayed unevaluated. `"f = {Latex(x)}"` is `"f = x"`; the LaTeX had
+  quotes around it.
+
 - **`implies`, `nand` and `nor` evaluate the calls in their operands when no
   operand decides the result** (CE-3826). With
   `function lit(k: integer) { symbol("x", k) }`, `implies(lit(1), lit(2))` is
@@ -1008,6 +1056,14 @@
   `205/9 degC`, which an Epsil program reads as 205 divided by `9 degC`. This
   changes `toString()` and `print`; the MathJSON and the LaTeX are the same. A
   quantity with an integer or a decimal magnitude still prints as `2.5 m`.
+
+- **The MathJSON of the value of `Latex(e)` is a string** (CE-3950).
+  `["Latex", ["Sin", "x"]]` evaluates to `"'\\sin(x)'"`; it was
+  `["LatexString", "'\\sin(x)'"]`. Epsil shows the value as it shows any string,
+  with its backslashes and braces escaped; `print` writes the LaTeX itself.
+
+- **`parse` of a symbol with no value stays unevaluated.** `parse(s)` stays
+  `Parse(s)` until `s` holds a string; it was `nothing`.
 
 - **An Epsil loop where an expression is expected has its own error code**
   (CE-3900). For `y = for k in 1..3 { k }`, the code is `loop-in-expression`; it

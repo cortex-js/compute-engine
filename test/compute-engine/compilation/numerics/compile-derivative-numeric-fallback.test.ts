@@ -73,3 +73,17 @@ describe('CE-1292: a parameter inferred `complex` reads the number it receives',
     expect(interpreted).toBeCloseTo(slope, 8);
   });
 });
+
+describe('the numeric derivative at a declared variable', () => {
+  // CE-4141: a variable whose name is not ASCII is read as a symbol; as the
+  // string `'θ'`, its type was not `real` and the compilation declined.
+  test.each(['x', 'θ'])('the variable %s', (name) => {
+    const ce = new ComputeEngine();
+    ce.declare(name, 'real');
+    const v = { sym: name };
+    const result = compile(ce.box(['D', ['Zeta', v], v]));
+    expect(result.success).toBe(true);
+    // ζ′(3)
+    expect(result.run!({ [name]: 3 })).toBeCloseTo(-0.198126242885637, 6);
+  });
+});

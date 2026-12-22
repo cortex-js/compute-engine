@@ -145,6 +145,13 @@ its [implementation conventions](ARCHITECTURE.md#implementation-conventions).
   created with `{ __proto__: null }`. A symbol name is any string, so a name
   such as `toString` or `constructor` reads the inherited member of a plain
   object.
+- A symbol name held in a string goes into an expression as `{ sym: name }` or
+  `ce.symbol(name)`, never bare: `ce.expr(['Sin', name])` and `ce.box(name)`
+  read a string as a symbol only when it is ASCII letters, digits and `_`
+  (`matchesSymbol()` in `src/math-json/utils.ts`), and as a string literal
+  otherwise, so the result is wrong for a name such as `θ`. For a parameter of a
+  `Function` literal, use `{ sym: name }`: `ce.symbol(name)` binds the name in
+  the current scope, where `i` is the imaginary unit.
 - Code that makes an object for each node in a hot route uses a class, with
   getters on the prototype, not an object literal that defines a getter. V8
   creates such a literal on a slow route, about 150 ns against about 10 ns for a

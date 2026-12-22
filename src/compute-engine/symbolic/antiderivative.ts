@@ -278,9 +278,9 @@ function antiderivativeSimple(
 
   // Basic trig
   if (isFunction(fn, 'Sin') && sym(fn.op1) === index)
-    return ce.expr(['Negate', ['Cos', index]]);
+    return ce.expr(['Negate', ['Cos', ce.symbol(index)]]);
   if (isFunction(fn, 'Cos') && sym(fn.op1) === index)
-    return ce.expr(['Sin', index]);
+    return ce.expr(['Sin', ce.symbol(index)]);
   // Basic trig with a linear argument: ∫sin(a·x+b) dx = −cos(a·x+b)/a and
   // ∫cos(a·x+b) dx = sin(a·x+b)/a. Without this, integration by parts could
   // not take `dv = sin(−x)` or `dv = sin(2x)`, and `∫ x·sin(−x) dx` stayed
@@ -315,7 +315,7 @@ function antiderivativeSimple(
       return ce
         .expr([
           'Divide',
-          ['Power', index, ['Add', exponent, 1]],
+          ['Power', ce.symbol(index), ['Add', exponent, 1]],
           ['Add', exponent, 1],
         ])
         .simplify();
@@ -701,8 +701,8 @@ function tryCyclicExpTrigIntegral(
         .expr([
           'Multiply',
           ['Rational', 1, 2],
-          ['Exp', index],
-          ['Subtract', ['Sin', index], ['Cos', index]],
+          ['Exp', ce.symbol(index)],
+          ['Subtract', ['Sin', ce.symbol(index)], ['Cos', ce.symbol(index)]],
         ])
         .simplify();
     } else {
@@ -711,8 +711,8 @@ function tryCyclicExpTrigIntegral(
         .expr([
           'Multiply',
           ['Rational', 1, 2],
-          ['Exp', index],
-          ['Add', ['Sin', index], ['Cos', index]],
+          ['Exp', ce.symbol(index)],
+          ['Add', ['Sin', ce.symbol(index)], ['Cos', ce.symbol(index)]],
         ])
         .simplify();
     }
@@ -735,7 +735,7 @@ function tryCyclicExpTrigIntegral(
     if (hasIndex && coefficient) {
       const a = coefficient;
       // Coefficient: e^x / (a² + 1)
-      const expX = ce.expr(['Exp', index]);
+      const expX = ce.expr(['Exp', ce.symbol(index)]);
       const denominator = ce.expr(['Add', ['Power', a.json, 2], 1]);
       const coeff = expX.div(denominator);
 
@@ -760,7 +760,7 @@ function tryCyclicExpTrigIntegral(
   if (linearCoeffs) {
     const { a } = linearCoeffs;
     // Coefficient: e^x / (a² + 1)
-    const expX = ce.expr(['Exp', index]);
+    const expX = ce.expr(['Exp', ce.symbol(index)]);
     const denominator = ce.expr(['Add', ['Power', a.json, 2], 1]);
     const coeff = expX.div(denominator);
 
@@ -4309,11 +4309,11 @@ function establishedAntiderivativeInRadians(
     }
     // Handle ∫ 1/x dx = ln|x|
     if (fn.op1.isSame(1) && sym(fn.op2) === index) {
-      return ce.expr(['Ln', ['Abs', index]]);
+      return ce.expr(['Ln', ['Abs', ce.symbol(index)]]);
     }
     // Handle ∫ c/x dx = c * ln|x|
     if (!fn.op1.has(index) && sym(fn.op2) === index) {
-      return ce.expr(['Multiply', fn.op1, ['Ln', ['Abs', index]]]);
+      return ce.expr(['Multiply', fn.op1, ['Ln', ['Abs', ce.symbol(index)]]]);
     }
     // Handle ∫ c/(1+x²) dx = c * arctan(x)
     // Canonical form: ['Divide', c, ['Add', ['Power', 'x', 2], 1]]
@@ -4331,7 +4331,7 @@ function establishedAntiderivativeInRadians(
       );
       const oneTerm = addOps.find((op) => op.isSame(1));
       if (powerTerm && oneTerm) {
-        const arctan = ce.expr(['Arctan', index]);
+        const arctan = ce.expr(['Arctan', ce.symbol(index)]);
         if (fn.op1.isSame(1)) {
           return arctan;
         }
@@ -4363,7 +4363,7 @@ function establishedAntiderivativeInRadians(
           );
           const negOneTerm = innerOps.find((op) => op.isSame(-1));
           if (powerTerm && negOneTerm) {
-            return ce.expr(['Arcsec', index]);
+            return ce.expr(['Arcsec', ce.symbol(index)]);
           }
         }
       }
@@ -4393,8 +4393,8 @@ function establishedAntiderivativeInRadians(
             isFunction(op, 'Power') && sym(op.op1) === index && op.op2.isSame(2)
         );
         const negOneTerm = qOps.find((op) => op.isSame(-1));
-        if (oneTerm && negX2Term) return ce.expr(['Arcsin', index]);
-        if (oneTerm && x2Term) return ce.expr(['Arsinh', index]);
+        if (oneTerm && negX2Term) return ce.expr(['Arcsin', ce.symbol(index)]);
+        if (oneTerm && x2Term) return ce.expr(['Arsinh', ce.symbol(index)]);
         if (negOneTerm && x2Term)
           return ce.function('Ln', [ce.symbol(index).add(fn.op2)]);
       }
@@ -4970,7 +4970,7 @@ function establishedAntiderivativeInRadians(
             op.op1.op2.isSame(2)
         );
         if (oneTerm && negPowerTerm) {
-          return ce.expr(['Arcsin', index]);
+          return ce.expr(['Arcsin', ce.symbol(index)]);
         }
 
         // Check for x²+1 form: ['Add', ['Power', 'x', 2], 1]
@@ -4980,7 +4980,7 @@ function establishedAntiderivativeInRadians(
             isFunction(op, 'Power') && sym(op.op1) === index && op.op2.isSame(2)
         );
         if (oneTerm && powerTerm) {
-          return ce.expr(['Arsinh', index]);
+          return ce.expr(['Arsinh', ce.symbol(index)]);
         }
 
         // Check for x²-1 form: ['Add', ['Power', 'x', 2], -1]
@@ -5033,10 +5033,14 @@ function establishedAntiderivativeInRadians(
             const a = ce.expr(['Sqrt', a2]).simplify();
             const sqrtExpr = fn; // √(a² - x²)
             // Result: (1/2) * (x * sqrt + a² * arcsin(x/a))
-            const xTimesRoot = ce.expr(['Multiply', index, sqrtExpr]);
+            const xTimesRoot = ce.expr([
+              'Multiply',
+              ce.symbol(index),
+              sqrtExpr,
+            ]);
             const arcsinPart = a.isSame(1)
-              ? ce.expr(['Arcsin', index])
-              : ce.expr(['Arcsin', ['Divide', index, a]]);
+              ? ce.expr(['Arcsin', ce.symbol(index)])
+              : ce.expr(['Arcsin', ['Divide', ce.symbol(index), a]]);
             const a2ArcsinPart = a2.mul(arcsinPart);
             return ce.expr([
               'Multiply',
@@ -5050,10 +5054,14 @@ function establishedAntiderivativeInRadians(
             const a2 = constTerm;
             const a = ce.expr(['Sqrt', a2]).simplify();
             const sqrtExpr = fn; // √(x² + a²)
-            const xTimesRoot = ce.expr(['Multiply', index, sqrtExpr]);
+            const xTimesRoot = ce.expr([
+              'Multiply',
+              ce.symbol(index),
+              sqrtExpr,
+            ]);
             const arcsinhPart = a.isSame(1)
-              ? ce.expr(['Arsinh', index])
-              : ce.expr(['Arsinh', ['Divide', index, a]]);
+              ? ce.expr(['Arsinh', ce.symbol(index)])
+              : ce.expr(['Arsinh', ['Divide', ce.symbol(index), a]]);
             const a2ArcsinhPart = a2.mul(arcsinhPart);
             return ce.expr([
               'Multiply',
@@ -5067,7 +5075,11 @@ function establishedAntiderivativeInRadians(
             // x > a only: see `integrateInvSqrtQuadratic`.
             const a2 = constTerm.neg(); // Convert -a² to a²
             const sqrtExpr = fn; // √(x² - a²)
-            const xTimesRoot = ce.expr(['Multiply', index, sqrtExpr]);
+            const xTimesRoot = ce.expr([
+              'Multiply',
+              ce.symbol(index),
+              sqrtExpr,
+            ]);
             const lnPart = ce.function('Ln', [ce.symbol(index).add(sqrtExpr)]);
             const a2LnPart = a2.mul(lnPart);
             return ce.expr([
@@ -5094,17 +5106,21 @@ function establishedAntiderivativeInRadians(
 
   if (isFunction(fn, 'Sin') && sym(fn.op1) === index) {
     // ∫sin(x) dx = -cos(x)
-    return ce.expr(['Negate', ['Cos', index]]);
+    return ce.expr(['Negate', ['Cos', ce.symbol(index)]]);
   }
 
   if (isFunction(fn, 'Cos') && sym(fn.op1) === index) {
     // ∫cos(x) dx = sin(x)
-    return ce.expr(['Sin', index]);
+    return ce.expr(['Sin', ce.symbol(index)]);
   }
 
   if (isFunction(fn, 'Ln') && sym(fn.op1) === index) {
     // ∫ln(x) dx = x*ln(x) - x
-    return ce.expr(['Subtract', ['Multiply', index, ['Ln', index]], index]);
+    return ce.expr([
+      'Subtract',
+      ['Multiply', ce.symbol(index), ['Ln', ce.symbol(index)]],
+      ce.symbol(index),
+    ]);
   }
 
   if (isFunction(fn, 'Power')) {
@@ -5153,12 +5169,12 @@ function establishedAntiderivativeInRadians(
       if (isNumber(exponent)) {
         if (exponent.isSame(-1)) {
           // ∫1/x dx = ln|x|
-          return ce.expr(['Ln', ['Abs', index]]);
+          return ce.expr(['Ln', ['Abs', ce.symbol(index)]]);
         }
         // ∫x^n dx = x^(n+1)/(n+1)
         return ce.expr([
           'Divide',
-          ['Power', index, ['Add', exponent, 1]],
+          ['Power', ce.symbol(index), ['Add', exponent, 1]],
           ['Add', exponent, 1],
         ]);
       }
@@ -5244,7 +5260,7 @@ function establishedAntiderivativeInRadians(
     ce.popScope();
   }
 
-  if (result && result[0]) return result[0].subs({ _x: index });
+  if (result && result[0]) return result[0].subs({ _x: ce.symbol(index) });
 
   // Reverse power-chain rule for products the strategies above left
   // unevaluated (e.g. ∫ u'·uⁿ forms not caught by u-substitution).

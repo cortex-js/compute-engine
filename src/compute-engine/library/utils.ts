@@ -663,7 +663,7 @@ function shiftIndex(
   index: string,
   ce: ComputeEngine
 ): Expression {
-  return expr.subs({ [index]: ce.box(['Add', index, 1]) });
+  return expr.subs({ [index]: ce.box(['Add', ce.symbol(index), 1]) });
 }
 
 /**
@@ -1351,8 +1351,8 @@ export function symbolicProductClosedForm(
   if (from >= 1) {
     const wallis = ce.box([
       'Divide',
-      ['Subtract', ['Square', index], 1],
-      ['Square', index],
+      ['Subtract', ['Square', ce.symbol(index)], 1],
+      ['Square', ce.symbol(index)],
     ]);
     if (matchesRationalPattern(body, wallis, index, from)) {
       // From a = 1 the first factor is 0 (the folded form `0·(n+1)/n` would
@@ -1782,7 +1782,7 @@ function decomposeSeriesBody(
     // `Γ(k + 1)` is `k!`.
     if (isFunction(f, 'Gamma')) {
       if (!inDen || factorialDen) return false;
-      if (!ce.box(['Add', index, 1]).isSame(f.op1)) return false;
+      if (!ce.box(['Add', ce.symbol(index), 1]).isSame(f.op1)) return false;
       factorialDen = true;
       return true;
     }
@@ -2607,12 +2607,20 @@ function rationalSumClosedForm(
     value: () => Expression;
   }[] = [
     {
-      pattern: ce.box(['Divide', 1, ['Multiply', index, ['Add', index, 1]]]),
+      pattern: ce.box([
+        'Divide',
+        1,
+        ['Multiply', ce.symbol(index), ['Add', ce.symbol(index), 1]],
+      ]),
       minLower: 1,
       value: () => ce.function('Divide', [ce.One, ce.number(a)]),
     },
     {
-      pattern: ce.box(['Divide', 1, ['Multiply', index, ['Add', index, -1]]]),
+      pattern: ce.box([
+        'Divide',
+        1,
+        ['Multiply', ce.symbol(index), ['Add', ce.symbol(index), -1]],
+      ]),
       minLower: 2,
       value: () => ce.function('Divide', [ce.One, ce.number(a - 1)]),
     },
@@ -2694,15 +2702,20 @@ function normalizedSeriesBody(
         shift = -r;
         normalized = ce.function('Divide', [
           num,
-          ce.function('Multiply', [c, ce.box(['Power', index, s])]),
+          ce.function('Multiply', [c, ce.box(['Power', ce.symbol(index), s])]),
         ]);
-        if (rest) rest = rest.subs({ [index]: ce.box(['Add', index, r]) });
+        if (rest)
+          rest = rest.subs({ [index]: ce.box(['Add', ce.symbol(index), r]) });
       } else {
         normalized = ce.function('Divide', [
           num,
           ce.function('Multiply', [
             ce.function('Divide', [c, ce.number(2 ** s)]),
-            ce.box(['Power', ['Add', ['Multiply', 2, index], -2 * r], s]),
+            ce.box([
+              'Power',
+              ['Add', ['Multiply', 2, ce.symbol(index)], -2 * r],
+              s,
+            ]),
           ]),
         ]);
       }
@@ -2771,7 +2784,11 @@ export function infiniteProductClosedForm(
     // a = 3 → 2/3). From a = 1 the first factor is 0, so the family does
     // not apply there: that product is 0, handled before the table.
     {
-      pattern: ce.box(['Subtract', 1, ['Divide', 1, ['Power', index, 2]]]),
+      pattern: ce.box([
+        'Subtract',
+        1,
+        ['Divide', 1, ['Power', ce.symbol(index), 2]],
+      ]),
       lowerBound: { atLeast: 2 },
       value: () => ce.function('Divide', [ce.number(a - 1), ce.number(a)]),
       inverse: () => ce.function('Divide', [ce.number(a), ce.number(a - 1)]),
@@ -2780,7 +2797,7 @@ export function infiniteProductClosedForm(
       pattern: ce.box([
         'Subtract',
         1,
-        ['Divide', 1, ['Power', ['Multiply', 2, index], 2]],
+        ['Divide', 1, ['Power', ['Multiply', 2, ce.symbol(index)], 2]],
       ]),
       lowerBound: { exactly: 1 },
       value: () => ce.function('Divide', [ce.number(2), ce.Pi]),
@@ -2790,7 +2807,11 @@ export function infiniteProductClosedForm(
       pattern: ce.box([
         'Subtract',
         1,
-        ['Divide', 1, ['Power', ['Add', ['Multiply', 2, index], 1], 2]],
+        [
+          'Divide',
+          1,
+          ['Power', ['Add', ['Multiply', 2, ce.symbol(index)], 1], 2],
+        ],
       ]),
       lowerBound: { exactly: 1 },
       value: () => ce.function('Divide', [ce.Pi, ce.number(4)]),
@@ -2798,7 +2819,11 @@ export function infiniteProductClosedForm(
     },
     // From the sine product formula at z = i.
     {
-      pattern: ce.box(['Add', 1, ['Divide', 1, ['Power', index, 2]]]),
+      pattern: ce.box([
+        'Add',
+        1,
+        ['Divide', 1, ['Power', ce.symbol(index), 2]],
+      ]),
       lowerBound: { exactly: 1 },
       value: () => ce.function('Divide', [ce.function('Sinh', [ce.Pi]), ce.Pi]),
       inverse: () =>
@@ -2811,7 +2836,11 @@ export function infiniteProductClosedForm(
   // The reciprocal, Π k²/(k² − 1), has a pole at k = 1 and is declined by
   // the pole check of `reducedRationalBody` below.
   if (a === 1) {
-    const wallis = ce.box(['Subtract', 1, ['Divide', 1, ['Power', index, 2]]]);
+    const wallis = ce.box([
+      'Subtract',
+      1,
+      ['Divide', 1, ['Power', ce.symbol(index), 2]],
+    ]);
     if (matchesRationalPattern(body, wallis, index, 1))
       return hasInexactLiteral(body) ? asFloat(ce.Zero.N()) : ce.Zero;
   }

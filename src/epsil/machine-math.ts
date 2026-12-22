@@ -151,6 +151,19 @@ export function scalarArities(head: string): readonly number[] {
 
 export const mathHeads = new Set([...UNARY, ...BINARY]);
 
+// Generated symbolic models may refer only to their declared scalar
+// arguments. A formula can have a smaller parameter set than its module.
+// Raw numerical blocks instead check lexical locals as they are lowered.
+export function closedScalarCode(
+  expr: Expression,
+  vars: Record<string, string>,
+  parameters: readonly string[] = Object.keys(vars)
+) {
+  if (!expr.isValid || expr.freeVariables.some((v) => !parameters.includes(v)))
+    return;
+  return scalarCode(expr, vars);
+}
+
 /** Both structured slices and broadcast kernels must be closed over
  * their scalar inputs. No callbacks or hidden host dependencies. */
 export function scalarCode(expr: Expression, vars: Record<string, string>) {

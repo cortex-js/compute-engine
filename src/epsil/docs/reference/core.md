@@ -396,8 +396,18 @@ LaTeX string to an expression. In an extended string literal (`#"…"#`), a
 backslash is an ordinary character, so LaTeX commands need no escapes:
 
 ```epsil
-Latex(x^2 / 2)
-// ➔ "\frac{x^2}{2}"
+Latex(x^2 / 2) == #"\frac{x^2}{2}"#
+// ➔ true
+```
+
+A string value is shown as a string literal, with its backslashes and braces
+escaped. `print` writes the LaTeX itself:
+
+```epsil
+let formula = Latex(x^2 / 2)
+print(formula) // prints: \frac{x^2}{2}
+formula
+// ➔ "\\frac\{x^2\}\{2\}"
 ```
 
 ```epsil
@@ -1122,7 +1132,7 @@ The expression is evaluated first. An operand that is only the name of a paramet
 
 ```epsil
 Latex(sqrt(x) / 2)
-// ➔ "\frac{\sqrt{x}}{2}"
+// ➔ "\\frac\{\\sqrt\{x\}\}\{2\}"
 ```
 
 ### LatexString
@@ -1621,7 +1631,7 @@ Inside the pattern, `evaluate` inserts a value and `ReleaseHold` splices syntax 
 
 With a predicate, `replaceAll` replaces a match only when the predicate gives `True`. The predicate receives one argument for each named wildcard of `match`, in the order of their first occurrence; the capture of a sequence wildcard (`__x`) is a list. A predicate that is not decided (`x > 0` for an unknown `x`) does not replace.
 
-When a sum or a product matches in several ways, `replaceAll` tries them until the predicate gives `True`: `_k * __v` matches `3 * b * c` with `3`, `b` or `c` for `_k`.
+When a sum or a product matches in several ways, `replaceAll` tries them until the predicate gives `True`: `_k * __v` matches `3 * b * c` with `3`, `b` or `c` for `_k`. It tries at most 10,000 matches, of the whole pattern or of a part of it: when it reaches this limit, the rule does not replace.
 
 ```epsil
 replaceAll(x + y, Rule(x, 2))

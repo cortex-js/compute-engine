@@ -11,27 +11,21 @@ import {
   operands,
   symbol,
 } from '../math-json/utils.js';
-import type { EpsilSiteBinding } from './program-sites.js';
-import { scalarCode } from './machine-math.js';
+import { simpleInitializer, type KernelFacts } from './machine-kernels.js';
+import { closedScalarCode } from './machine-math.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
 // Specialize a first-order function parameter used only in definite
 // integrals. At each direct call the literal lambda supplies a table of
 // scalar kernels, one per integral. The loop and its index stay dynamic.
-export function planIntegrals(
-  parents: Map<Node, Node>,
-  refs: Map<Node, number>,
-  bindings: (EpsilSiteBinding & { mutable: boolean })[],
-  key: (n: Node, name: string) => number | string
-) {
+export function planIntegrals(facts: KernelFacts) {
   const sites = new Map<
     Node,
     { callback: number; slot: number; index: number }
   >();
   const kernels = new Map<Node, string[]>();
   const dummies = new Set<number>();
-  const id = (n: Node) => refs.get(n) ?? -1;
-  const op = (n: Node) => key(n, operator(n));
+  const { parents, references: refs, bindings, id, op, immutable } = facts;
   const reject = (n: Node): never => {
     throw new UnsupportedProgram(
       n,
@@ -66,10 +60,8 @@ export function planIntegrals(
     const param = params[position];
     if (
       !symbol(param) ||
-      !bindings[callback] ||
-      bindings[callback].mutable ||
-      !bindings[id(binder)] ||
-      bindings[id(binder)].mutable ||
+      !immutable(param) ||
+      !immutable(binder) ||
       operands(n).length !== 2 ||
       op(bounds) !== 'Tuple' ||
       operands(bounds).length !== 3
@@ -90,7 +82,7 @@ export function planIntegrals(
     if (
       op(block) !== 'Block' ||
       parents.get(declaration) !== block ||
-      bindings[id(operands(declaration)[0])]?.mutable
+      !immutable(operands(declaration)[0])
     )
       reject(n);
     const [, element] = operands(comprehension);
@@ -101,11 +93,7 @@ export function planIntegrals(
     )
       reject(n);
     const [index, domain] = operands(element);
-    if (
-      !symbol(index) ||
-      op(domain) !== 'Range' ||
-      bindings[id(index)]?.mutable
-    )
+    if (!symbol(index) || op(domain) !== 'Range' || !immutable(index))
       reject(n);
     const slot = sites.size;
     sites.set(n, { callback, index: id(index), slot });
@@ -114,8 +102,8 @@ export function planIntegrals(
     ce.jit = 'off';
     const names = ['epsilIndex', 'epsilDummy'];
     if (slot === 0) for (const name of names) ce.declare(name, 'real');
-    for (const [call, i] of refs) {
-      if (i !== id(binder) || call === binder) continue;
+    for (const call of facts.matched(id(binder))) {
+      if (call === binder) continue;
       if (--remainingKernels < 0) reject(call);
       const args = operands(call);
       if (
@@ -129,7 +117,7 @@ export function planIntegrals(
       if (op(lambda) !== 'Function' || operands(lambda).length !== 2)
         reject(call);
       const [expression, formal] = operands(lambda);
-      if (!symbol(formal) || bindings[id(formal)]?.mutable) reject(lambda);
+      if (!symbol(formal) || !immutable(formal)) reject(lambda);
       const values = new Map<number, Expression>();
       values.set(id(index), ce.symbol(names[0]));
       values.set(id(x), ce.symbol(names[1]));
@@ -141,7 +129,7 @@ export function planIntegrals(
           actual === null ||
           !Number.isSafeInteger(actual) ||
           !symbol(target) ||
-          bindings[id(target)]?.mutable
+          !immutable(target)
         )
           return reject(call);
         values.set(id(target), ce.number(actual));
@@ -211,13 +199,10 @@ export function planIntegrals(
       for (const entry of operands(block)) {
         if (entry === declaration) break;
         if (op(entry) !== 'Declare') continue;
-        const [name, options] = operands(entry);
-        if (!symbol(name) || bindings[id(name)]?.mutable) continue;
+        const [name] = operands(entry);
+        if (!symbol(name) || !immutable(name)) continue;
         if (!terms.some((use) => id(use) === id(name))) continue;
-        const pairs = operands(options);
-        if (pairs.length !== 1 || symbol(operands(pairs[0])[0]) !== 'value')
-          reject(entry);
-        values.set(id(name), read(operands(pairs[0])[1]));
+        values.set(id(name), read(simpleInitializer(entry) ?? reject(entry)));
       }
       const formula = read(integrand);
       if (polynomialDegree(formula, names[1]) > 16) return reject(n);
@@ -225,12 +210,8 @@ export function planIntegrals(
       const at = (v: Node) =>
         primitive.subs({ [names[1]]: ce.number(machineValue(v)!) });
       const result = at(b).sub(at(a)).simplify();
-      if (
-        result.freeVariables.some((v) => v !== names[0]) ||
-        result.has('Integrate')
-      )
-        reject(n);
-      const code = scalarCode(result, { [names[0]]: 'k' }) ?? reject(n);
+      if (result.has('Integrate')) reject(n);
+      const code = closedScalarCode(result, { [names[0]]: 'k' }) ?? reject(n);
       if (code.preambleOnce) reject(n);
       const table = kernels.get(lambda) ?? [];
       table[slot] = '(k)=>(' + code.code + ')';
@@ -239,8 +220,8 @@ export function planIntegrals(
   }
   for (const [n, { callback }] of sites) {
     const owner = ancestor(n, 'Function') ?? reject(n);
-    for (const [use, i] of refs) {
-      if (i !== callback || operands(owner).slice(1).includes(use)) continue;
+    for (const use of facts.matched(callback)) {
+      if (operands(owner).slice(1).includes(use)) continue;
       const integral = ancestor(use, 'Integrate');
       if (
         !operator(use) ||

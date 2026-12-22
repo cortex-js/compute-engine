@@ -3737,7 +3737,7 @@ function constantLiteralOfNumberSymbol(
   if (!isValueDef(def)) return undefined;
   const value = def.value.value;
   if (value === undefined || !value.type.matches('number')) return undefined;
-  return ce.expr(['Function', f.symbol, NINTEGRATE_VARIABLE]);
+  return ce.expr(['Function', { sym: f.symbol }, NINTEGRATE_VARIABLE]);
 }
 
 /**
@@ -4142,7 +4142,7 @@ function endpointHalves(
       const shifted = distributeSums(ce, body.subs({ [variable]: at }));
       return integrandPartsOf(
         ce,
-        ce.expr(['Function', shifted, variable]),
+        ce.expr(['Function', shifted, { sym: variable }]),
         shield
       );
     };
@@ -4273,7 +4273,7 @@ function trigProductParts(
     if (trig === null) return null;
     const parts = integrandPartsOf(
       ce,
-      ce.expr(['Function', product.envelope, variable]),
+      ce.expr(['Function', product.envelope, { sym: variable }]),
       shield
     );
     if (!parts.compiled) return null;
@@ -7882,7 +7882,7 @@ function subscriptVariableAsSymbol(variable: Expression): Expression {
   if (!isNumber(index) || index.isInteger !== true) return variable;
   const joined = variable.engine.box([
     'Subscript',
-    variable.op1.symbol,
+    { sym: variable.op1.symbol },
     index.json,
   ]);
   return isSymbol(joined) ? joined : variable;
@@ -11953,7 +11953,7 @@ volumes
                 const fnExpr =
                   f.operator === 'Function'
                     ? f
-                    : ce.expr(['Function', f, variable]);
+                    : ce.expr(['Function', f, { sym: variable }]);
 
                 // A user-supplied `Function` literal may declare parameters the
                 // single limit does not supply — `Integrate(Function(x+q, x, q),
@@ -12618,7 +12618,7 @@ volumes
                     const candidate = ce
                       .expr([
                         'EvaluateAt',
-                        ['Function', antideriv, variable],
+                        ['Function', antideriv, { sym: variable }],
                         lower,
                         upper,
                       ])
@@ -12676,7 +12676,7 @@ volumes
                           ? ce
                               .expr([
                                 'EvaluateAt',
-                                ['Function', alternative, variable],
+                                ['Function', alternative, { sym: variable }],
                                 lower,
                                 upper,
                               ])
@@ -12883,7 +12883,11 @@ volumes
                     // via `EvaluateAt`, which also supports symbolic bounds
                     // (∫₀^a x dx → a²/2; see commit 9b818ec8).
                     isIndefinite = false;
-                    const F = ce.expr(['Function', antideriv, variable]);
+                    const F = ce.expr([
+                      'Function',
+                      antideriv,
+                      { sym: variable },
+                    ]);
                     const at = ce.expr(['EvaluateAt', F, lower, upper]);
                     // Resolve any parameter-dependent endpoint indeterminate left by
                     // FTC at a limit-point bound (0, ±∞): emit a convergence-guarded

@@ -218,7 +218,7 @@ export function ask(
       const typeWildcard = wildcardName(patOp2);
       if (typeWildcard && !typeWildcard.startsWith('__')) {
         const symbolType = typeWithFacts(
-          factsAreAbout(patOp1) ? ce.expr(patOp1.symbol) : patOp1
+          factsAreAbout(patOp1) ? ce.expr({ sym: patOp1.symbol }) : patOp1
         );
         if (!symbolType.isUnknown) {
           pushResult({
@@ -352,7 +352,7 @@ export function ask(
             if (bound === undefined || (isStrict && strictOk !== true))
               continue;
             pushResult({
-              [symbolWildcard]: ce.expr(s, { form: 'canonical' }),
+              [symbolWildcard]: ce.expr({ sym: s }, { form: 'canonical' }),
               [boundWildcard]: bound,
             });
           }
