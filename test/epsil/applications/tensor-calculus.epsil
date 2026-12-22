@@ -666,10 +666,6 @@ areaElement(g: matrix) = simplify(sqrt(determinant(g)))
 /// The Gaussian curvature of an orthogonal metric E du^2 + G dv^2, without
 /// the Riemann tensor (do Carmo, section 4-3, exercise 1):
 /// K = -(d_u(G_u / w) + d_v(E_v / w)) / (2w), with w = sqrt(EG).
-// workaround (CE-3938): the natural form is a hold function of E and G with
-// `bind` parameters for u and v; called with `torus[1][1]`, it prints
-// "Assertion failed" and its value is the error "Function body must be a
-// scoped Block expression".
 function orthogonalCurvature(g: matrix, xs: list<symbol>, w) {
   let (p, q) = (xs[1], xs[2])
   let Gu = D(evaluate(g[2][2]), evaluate(p))

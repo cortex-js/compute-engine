@@ -364,7 +364,11 @@ function foldConstants(expr: Expression): Expression {
   if (expr.operator === 'Hold') return expr;
   const folded = foldedConstant(expr);
   if (folded !== undefined) return folded;
-  const newOps = expr.ops.map((op) => foldConstants(op));
+  const newOps = expr.ops.map((op, i) =>
+    i === 0 && expr.operator === 'Function'
+      ? asLiteralBody(op, foldConstants(op))
+      : foldConstants(op)
+  );
   if (newOps.every((op, i) => op === expr.ops[i])) return expr;
   const ce = expr.engine;
   if (
@@ -375,6 +379,28 @@ function foldConstants(expr: Expression): Expression {
   )
     return ce._fn(expr.operator, newOps, { scope: expr.localScope });
   return ce.function(expr.operator, newOps);
+}
+
+/**
+ * The body of a function literal whose body `body` was simplified to
+ * `simplified`.
+ *
+ * The body of a canonical function literal is a `Block` whose scope holds the
+ * parameters, and a literal with another body cannot be applied. The
+ * simplification of a block with a constant value gives the bare constant, so
+ * the block is put back around it, with its scope: `x ↦ ln(e)` becomes `x ↦ 1`
+ * with the body `Block(1)`. Returns `body` when the result is the same
+ * expression.
+ */
+function asLiteralBody(body: Expression, simplified: Expression): Expression {
+  if (simplified === body || !isFunction(body, 'Block')) return simplified;
+  if (
+    isFunction(simplified, 'Block') &&
+    simplified.localScope === body.localScope
+  )
+    return simplified;
+  if (body.nops === 1 && sameSyntactic(body.op1, simplified)) return body;
+  return body.engine._fn('Block', [simplified], { scope: body.localScope });
 }
 
 /**
@@ -1141,7 +1167,7 @@ function simplifyBinderBodies(
       // defeat the pass exactly where it is needed: a lambda's body is a
       // `Block`, which is ITSELF a withheld-body operator, so disabling the
       // pass one level down left `∫(x+x)dx` untouched.
-      const r = simplify(inner, options).at(-1)!.value;
+      const r = asLiteralBody(inner, simplify(inner, options).at(-1)!.value);
       if (sameSyntactic(r, inner)) return undefined;
       return ce._fn('Function', [r, ...body.ops.slice(1)], {
         scope: body.localScope,

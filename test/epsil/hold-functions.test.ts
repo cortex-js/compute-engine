@@ -610,6 +610,44 @@ print(r, r[2] - 6x^2)`)
       ])
     ).toBe(src);
   });
+
+  // The Gaussian curvature of a torus (CE-3938). `torus[2][2]` in the formula
+  // of `D` keeps the name `torus`, so its derivative is 0, as `D(2p, x)` is
+  // with `p = x^2` (`src/epsil/docs/evaluation.md`). `evaluate` inserts the
+  // element.
+  const curvature = (E: string, G: string) => `assume(rho > 0)
+assume(c > rho)
+assume(-pi < u <= pi)
+hold function orthogonalCurvature(E, G, bind p, bind q) {
+  let w = simplify(sqrt(E * G))
+  simplify(-(D(evaluate(D(${G}, p) / w), p) + D(evaluate(D(${E}, q) / w), q)) / (2w))
+}
+let torus = [[rho^2, 0], [0, (c + rho * cos(u))^2]]
+let K1 = orthogonalCurvature(torus[1][1], torus[2][2], u, v)
+`;
+
+  test('two `bind` parameters and indexed arguments give a value', () => {
+    const { ce, run } = fresh();
+    const lines: string[] = [];
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = run(`${curvature('E', 'G')}print(K1)`);
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual(['0']);
+  });
+
+  test('`evaluate` of the held arguments gives the curvature', () => {
+    const { value } = fresh();
+    const at = '[Rule(u, 0.7), Rule(rho, 1.3), Rule(c, 2.9)]';
+    expect(
+      value(`${curvature('evaluate(E)', 'evaluate(G)')}
+abs(N(replaceAll(evaluate(K1), ${at})) - N(cos(0.7) / (1.3 * (2.9 + 1.3 * cos(0.7))))) < 1e-12`)
+    ).toBe('True');
+  });
 });
 
 // A `hold` marker on a parameter holds only that parameter (CE-2530). The

@@ -20,6 +20,12 @@
   `function wrap(k: integer, x) { if k == 0 { x } else { [wrap(k - 1, x)] } }`,
   `wrap(2, p)` stays `wrap(2, p)`.
 
+- **`simplify` keeps a function literal whose body is a constant usable**
+  (CE-3938). With `let t = [u^2, 3]`, evaluating the stored value of
+  `simplify(D(t[1], u))` printed "Assertion failed" and gave the error "Function
+  body must be a scoped Block expression". It now gives 0: a name inside a
+  larger formula stays symbolic. Write `D(evaluate(t[1]), u)` for `2u`.
+
 - **`simplify` reduces a sum of trigonometric functions whose value does not
   depend on the angles** (CE-3816). `simplify(cos(2x) - (1 - 2sin(x)^2))`,
   `simplify(tan(x) * cos(x) - sin(x))` and

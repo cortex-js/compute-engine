@@ -291,6 +291,42 @@ describe('Canonicalization: Ln', () => {
     checkSimplify('\\frac{y\\ln(2)}{x}', '\\frac{y\\ln(2)}{x}'));
 });
 
+// A function literal whose body is a constant keeps the block that holds its
+// parameters, so that it can still be applied (CE-3938).
+describe('A function literal with a constant body', () => {
+  const lnE = ['Ln', 'ExponentialE'] as Expression;
+
+  test.each<[string, Expression, Expression]>([
+    [
+      'an operand of an accessor',
+      ['At', ['Map', ['Function', 0, 'x'], 't'], 1],
+      ['At', ['Map', ['Function', ['Block', 0], 'x'], 't'], 1],
+    ],
+    [
+      'a body that folds to a constant',
+      ['Reduce', 't', ['Function', lnE, 'a', 'b'], 0],
+      ['Reduce', 't', ['Function', ['Block', 1], 'a', 'b'], 0],
+    ],
+    [
+      'the integrand of an integral',
+      ['Integrate', ['Function', lnE, 'x'], ['Limits', 'x', 0, 't']],
+      ['Integrate', ['Function', ['Block', 1], 'x'], ['Limits', 'x', 0, 't']],
+    ],
+  ])('%s', (_name, input, expected) => {
+    const engine = new ComputeEngine();
+    expect(engine.box(input).simplify().json).toEqual(expected);
+  });
+
+  test('the simplified expression can be evaluated', () => {
+    const engine = new ComputeEngine();
+    const expr = engine
+      .box(['Add', ['At', ['Map', ['Function', lnE, 'x'], 't'], 1], 'y'])
+      .simplify();
+    engine.assign('t', engine.box(['List', 5, 7]));
+    expect(expr.evaluate().json).toEqual(['Add', 'y', 1]);
+  });
+});
+
 describe('Canonicalization: Log', () => {
   test('log_c(1) = 0', () => checkSimplify('\\log_c(1)', 0));
   test('log_2(1/x) stays: x is not known non-negative', () =>
