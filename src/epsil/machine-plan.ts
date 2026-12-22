@@ -5,6 +5,7 @@ import { applyTypeReference } from '../common/type/reference.js';
 import type { Type } from '../common/type/types.js';
 import { protocolEdges } from '../compute-engine/conformance-store.js';
 import { lookupRecord } from '../compute-engine/scoped-registry.js';
+import { planRationalTests } from './machine-rationals.js';
 import { planFormulas } from './machine-formulas.js';
 import { mathHeads, scalarArities } from './machine-math.js';
 import { tensors } from './machine-tensors.js';
@@ -18,6 +19,7 @@ import {
 import { isMatrixTyped } from '../compute-engine/boxed-expression/arithmetic-power.js';
 import { isCollectionShaped } from '../compute-engine/collection-utils.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
+import { isLiteralParamName } from '../math-json/symbols.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
   machineValue,
@@ -609,9 +611,16 @@ export function verifyMachinePlan(
   const fanout = new Map<Node, [Node, Node][]>();
   const selectors = new Set<Node>();
   const cycles = new Map<Node, Node[]>();
+  const rationalQueries: Node[] = [];
   const predicates = new Map<
     Node,
-    { name: string; negate: boolean; tag?: string; tags?: string[] }
+    {
+      name: string;
+      negate: boolean;
+      tag?: string;
+      tags?: string[];
+      literal?: number;
+    }
   >();
   function selectPredicate(site: Node, type: string) {
     if (type === 'real' || type === 'list') {
@@ -709,7 +718,8 @@ export function verifyMachinePlan(
       if (!name) throw new UnsupportedProgram(n);
       if (name === 'string' || name === 'character')
         distinguishCharacters = true;
-      selectPredicate(n, name);
+      if (name === 'rational') rationalQueries.push(n);
+      else selectPredicate(n, name);
     }
     if (head === 'Print' && key(n, head) === head) registerLog(n);
     if (head === 'Function') {
@@ -929,11 +939,60 @@ export function verifyMachinePlan(
     const body = bodies.get(index);
     return !!body && mayReturnError(body, seen.add(index));
   }
+  // Integer base cases precede the general clause in either source order.
+  // Require the same literal positions in every base case so they cannot
+  // overlap or require further specificity comparisons.
+  function literalParameter(p: Node) {
+    return (
+      operator(p) === 'Typed' &&
+      isLiteralParamName(symbol(operands(p)[0]) ?? '')
+    );
+  }
+  function integerClauses(group: Node[]): Node[] {
+    const arity = operands(group[0]).length - 1;
+    const cases = new Map<string, Node>();
+    let positions: string | undefined;
+    let fallback: Node | undefined;
+    for (const fn of group) {
+      const [body, ...params] = operands(fn);
+      if (params.length !== arity || mayReturnError(body)) fail(fn);
+      const literals: number[] = [];
+      const axes: number[] = [];
+      for (const [i, p] of params.entries()) {
+        const [target, annotation] = operands(p);
+        if (operator(p) !== 'Typed' || !symbol(target)) fail(p);
+        const type = stringValue(annotation) || fail(p);
+        if (literalParameter(p)) {
+          const value = Number(type);
+          if (!Number.isSafeInteger(value) || String(value) !== type) fail(p);
+          predicates.set(p, { name: 'literal', negate: false, literal: value });
+          axes.push(i);
+          literals.push(value);
+        } else {
+          if (type !== 'integer') fail(p);
+          selectPredicate(p, type);
+        }
+      }
+      if (!axes.length) {
+        if (fallback) fail(fn);
+        fallback = fn;
+      } else {
+        positions ??= axes.join();
+        if (positions !== axes.join() || cases.has(literals.join())) fail(fn);
+        cases.set(literals.join(), fn);
+      }
+    }
+    return [...cases.values(), fallback ?? fail(group[0])];
+  }
   // Overload order is irrelevant only for pairwise disjoint signatures.
   // Real and number overlap, and generic arguments must be wildcards.
   const overloads = new Map<Node, Node[]>();
   for (const group of groups.values()) {
     if (group.length < 2) continue;
+    if (group.some((fn) => operands(fn).slice(1).some(literalParameter))) {
+      overloads.set(group[0], integerClauses(group));
+      continue;
+    }
     const seen: string[][] = [];
     for (const fn of group) {
       if (mayReturnError(operands(fn)[0])) fail(fn);
@@ -1261,6 +1320,14 @@ export function verifyMachinePlan(
     propositions,
     symbolic,
     rationals,
+    rationalTests: planRationalTests(
+      rationalQueries,
+      sites.checked,
+      parents,
+      references,
+      resolution,
+      groups
+    ),
     statements,
     sourceStatements: raw,
     methods,

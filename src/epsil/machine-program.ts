@@ -109,7 +109,9 @@ export function lowerMachineProgram(
   for (const name of plan.methods.keys()) dispatch.set(name, fresh());
 
   function predicate(node: Node, value: string) {
-    const { name, negate, tag, tags } = plan.predicates.get(node) ?? fail(node);
+    const { name, negate, tag, tags, literal } =
+      plan.predicates.get(node) ?? fail(node);
+    if (literal !== undefined) return '(' + value + '===' + literal + ')';
     const test = 'R.' + name + '(' + value + ')';
     if (tags) return JSON.stringify(tags) + '.includes(' + test + ')';
     return tag
@@ -742,8 +744,12 @@ export function lowerMachineProgram(
       case 'Module':
         if (symbol(a) === 'Quantity') return 'R.quantity';
         return fail(node);
-      case 'MatchesType':
+      case 'MatchesType': {
+        const proof = plan.rationalTests.get(node);
+        if (proof === 'finite') return 'Number.isFinite(' + read(a) + ')';
+        if (proof !== undefined) return String(proof);
         return predicate(node, read(a));
+      }
       case 'Quantity':
       case 'UnitConvert': {
         const unit = symbol(b);
