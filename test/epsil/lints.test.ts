@@ -294,6 +294,62 @@ describe('curated did-you-mean synonyms', () => {
       ['unknown-function', 'Ceiling', 'ceil'],
     ]);
   });
+
+  test('the math names of C, Python and JavaScript suggest the library function', () => {
+    const ce = new ComputeEngine();
+    for (const [name, suggestion] of [
+      ['asin', 'Arcsin'],
+      ['acos', 'Arccos'],
+      ['atan', 'Arctan'],
+      ['acot', 'Arccot'],
+      ['asec', 'Arcsec'],
+      ['acsc', 'Arccsc'],
+      ['atan2', 'Arctan2'],
+      ['arcsinh', 'Arsinh'],
+      ['ArcSinh', 'Arsinh'],
+      ['arccosh', 'Arcosh'],
+      ['arctanh', 'Artanh'],
+      ['arccoth', 'Arcoth'],
+      ['arcsech', 'Arsech'],
+      ['arccsch', 'Arcsch'],
+      ['cbrt', 'Root'],
+      ['expm1', 'Exp'],
+      ['fabs', 'Abs'],
+      ['lgamma', 'GammaLn'],
+      ['log1p', 'Ln'],
+      ['pow', 'Power'],
+      // Found by the edit distance.
+      ['asinh', 'Arsinh'],
+    ])
+      expect([name, ce.suggestOperatorName(name)]).toEqual([name, suggestion]);
+  });
+
+  test('each inverse function of the CE-3874 program gets its library name', () => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      '[atan(0), asin(1/2), acos(0), asinh(0), arcsinh(0)]\nseries(atan(x), x, 0, 3)'
+    );
+    expect(diagnostics.map((d) => d.message)).toEqual([
+      ['unknown-function', 'atan', 'arctan'],
+      ['unknown-function', 'asin', 'arcsin'],
+      ['unknown-function', 'acos', 'arccos'],
+      ['unknown-function', 'asinh', 'arsinh'],
+      ['unknown-function', 'arcsinh', 'arsinh'],
+    ]);
+    // The warning does not change the value: `atan` is still a symbolic
+    // function.
+    expect(value.has('atan')).toBe(true);
+    expect(execDiagnostics('series(atan(x), x, 0, 3)')).toEqual([
+      ['unknown-function', 'atan', 'arctan'],
+    ]);
+  });
+
+  test('a function of the program or the host comes before a synonym', () => {
+    expect(execDiagnostics('atan(x) = x + 1\natan(3)')).toEqual([]);
+    const ce = new ComputeEngine();
+    ce.declare('Atan', { signature: '(number) -> number' });
+    expect(ce.suggestOperatorName('atan')).toBe('Atan');
+  });
 });
 
 describe('curated did-you-mean synonyms — Wolfram Language names', () => {

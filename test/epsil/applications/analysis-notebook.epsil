@@ -530,9 +530,6 @@ let arcsinByReversion = invertSine(7)
 let arcsinSeries = $x+\frac{x^3}{6}+\frac{3x^5}{40}+\frac{5x^7}{112}$
 checkSym("reversion of sine", arcsinByReversion, arcsinSeries)
 checkSym("arcsin series", normal(series(arcsin(x), x, 0, 7)), arcsinSeries)
-// workaround (CE-3874): `atan` and `asin` are not library names (the library
-// writes `arctan` and `arcsin`), but they get no unknown-function warning, and
-// `series(atan(x), x)` gives derivatives of an unknown function.
 // sympy: atan x = x - x^3/3 + x^5/5 - x^7/7
 checkSym(
   "arctan series",

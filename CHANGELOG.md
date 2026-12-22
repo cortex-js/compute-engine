@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **The warning for an unknown function names the library function for the usual
+  names of other languages** (CE-3874). `atan(0)` gives ``Unknown function
+  `atan`. Did you mean `arctan`?``; it gave no warning. The same holds for
+  `asin`, `acos`, `acot`, `asec`, `acsc`, `atan2`, `cbrt`, `expm1`, `fabs` and
+  `pow`. For `arcsinh`, the suggestion is `arsinh`; it was `arcsin`. The
+  suggestions for `arccosh`, `arctanh`, `arccoth`, `arcsech`, `arccsch`,
+  `lgamma` and `log1p` are corrected in the same way. The call is still
+  symbolic. `ce.suggestOperatorName()` gives the same names.
+
 - **An Epsil program can declare a variable with the name of a unit after it
   wrote a quantity with that unit** (CE-3698). `let a = 2 m; let m = 3; a` is
   `2 m`; it was the error `read-before-declaration`. The same holds for the unit
