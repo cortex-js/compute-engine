@@ -1,6 +1,6 @@
-import { ComputeEngine } from '../../../src/compute-engine';
-import { executeEpsil } from '../../../src/epsil';
-import type { MathJsonExpression } from '../../../src/math-json/types';
+import { ComputeEngine } from '../../../src/compute-engine.js';
+import { executeEpsil } from '../../../src/epsil.js';
+import type { MathJsonExpression } from '../../../src/math-json/types.js';
 
 //
 // CE-3806: the first operand of `NIntegrate`, `NLimit` and `ND` that holds a
@@ -25,6 +25,24 @@ function printed(source: string): string[] {
 }
 
 describe('CE-3806: a request in the operand of a numerical operator', () => {
+  test.each(['NLimit', 'ND', 'NIntegrate'])('CE-3851: %s runs a request before folding', (head) => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('tick', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        calls++;
+        return ce.One;
+      },
+    });
+    const body: MathJsonExpression = ['Multiply', 0, 2, ['Evaluate', ['tick']]];
+    const expr = ce.box([head, body, 0, ...(head === 'NIntegrate' ? [1] : [])]);
+    expect(calls).toBe(0);
+    expect(expr.evaluate().re).toBe(0);
+    expect(calls).toBe(1);
+  });
+
   test('the witness', () => {
     const [bare, evaluated, product, infinite] = printed(`let F = exp(-t)
 print(nIntegrate(F, 0, 1))
@@ -95,7 +113,7 @@ print(g(x^2))`).map(Number);
       ['Multiply', 2, ['Evaluate', 'V']],
       ['List', ['Evaluate', 'F'], 't'],
       ['Tuple', ['Evaluate', 'F'], 't'],
-    ]) {
+    ] satisfies MathJsonExpression[]) {
       const nd = ce.box(['ND', operand, 0]);
       expect(nd.type.toString()).toBe('list<number> | number | tuple');
       const value = nd.evaluate();

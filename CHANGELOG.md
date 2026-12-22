@@ -2,6 +2,36 @@
 
 ### Resolved Issues
 
+- **Numeric limits check for a later change in scale and for cancellation**
+  (CE-4097, CE-4143, CE-4179). The limit of `x/(1e15+x) + 2x/(1e4+x)` at
+  infinity is now `3` instead of `2.00000015`. When rounding erases a term and
+  the samples no longer support an answer, the result is `NaN`.
+  `nLimit(exp(x + exp(-x)) - exp(x), oo)` now gives `1`, as does
+  `nLimit(x/(x-1000), oo)`.
+
+- **Limits at infinity account for bounded jumps and zero coefficients**
+  (CE-4127, CE-4129, CE-4167, CE-4169, CE-4171, CE-4173).
+  `limit((a*x + sin(x))/x, x, oo)` gives `a`, and both the symbolic and
+  numeric limits of `floor(x^2)/x^2` give `1`. Alternation can stop when an
+  exponent reaches a cap (CE-4010). A compiled sample outside the safe
+  integer range can now be declined without throwing.
+
+- **Limits use expansions when large terms cancel** (CE-4101, CE-4105,
+  CE-4163). The third derivative of `1/(exp(-1/x)+1)` tends to zero from
+  the right at zero. The limit of `(1+1/n)^(n^2)/exp(n)` at infinity is
+  `sqrt(1/e)`. At complex infinity, `exp(-n)` stays unevaluated and
+  `1/n` gives zero (CE-4165).
+
+- **Calculus operators preserve evaluation requests and variable names**
+  (CE-2136, CE-3851, CE-4088, CE-4142). An integral can reduce an inner
+  limit. A stored expression in `evaluateAt` works under `D`, `Limit` and
+  `Series`, and `symbol("x")` can name the variable. `ND`, `NIntegrate` and
+  `NLimit` run a requested evaluation even in a product with zero.
+
+- **An oscillatory integral of one sign keeps the adaptive error estimate
+  when the original samples reveal a distant peak** (CE-3919). This avoids
+  reporting a small error from extrapolating only the earlier oscillations.
+
 - **A quotient whose denominator has a parameter and expands to 0 at the point
   has the right limit, series and residue.**
   `limit((x - k)/(x^2 - (3 + k)*x + 3k), x, k)` was 0 and is now `-1/(3 - k)`,
@@ -306,9 +336,7 @@
   no value (`NaN`) and now gives `1`. The same holds for a limit at 0
   (`x / (1e-10 + x)`). When the scale is above about `1e18` (`x / (1e20 + x)`),
   the limit has no value. A small function with no limit, such as `1e-9 * x`,
-  now also gives `NaN`; it gave `9e-9`. Not fixed: a function whose first values
-  settle near another number, such as `1e17 / (1e17 + x)`, still gives that
-  number (CE-4097).
+  now also gives `NaN`. It gave `9e-9`.
 
 - **The decimal value of a square root of a 2×2 matrix evaluates a host function
   or `Random()` in the matrix once** (CE-4002). With a host function `tick` that

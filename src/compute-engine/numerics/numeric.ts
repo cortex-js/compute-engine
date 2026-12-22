@@ -1067,6 +1067,9 @@ export const LIMIT_PROBE_ITERATION_BUDGET = 1e6;
  */
 const LIMIT_STARTS = 21;
 
+/** A compiled integer operation cannot read its argument exactly. */
+export class UnsafeIntegerError extends RangeError {}
+
 /**
  * The limit of `f` at `x`, from above (`dir` > 0), from below (`dir` < 0) or
  * from both sides (0), or `NaN` when the samples do not give one.
@@ -1419,15 +1422,61 @@ function isConfirmed(
     // variation.
     const near = horizon ? 2e-2 * variation : Math.min(1e-3 * variation, close);
     nearCount = error <= Math.max(near, rounding) ? nearCount + 1 : 0;
-    if (nearCount === CONFIRMATION_RUN)
+    if (nearCount === CONFIRMATION_RUN) {
+      if (!horizon && (x === 0 || !Number.isFinite(x))) {
+        // A plateau can end well after the first run. A gradual departure
+        // across several scales distinguishes a second transition from an
+        // abrupt loss of precision such as (1 + 1/x)^x at the integer horizon.
+        const deviation = (j: number) => {
+          checkDeadline(deadline);
+          const h = CONFIRMATION_FACTOR ** j;
+          return f(x === 0 ? side / h : side * h) - value;
+        };
+        // Cover the remaining ladder sparsely. Fill in the intervening
+        // samples only if the function has moved away from the estimate.
+        const stride = 8;
+        for (let j = k + stride; j < SAMPLES; j += stride) {
+          const far = deviation(j);
+          if (!Number.isFinite(far)) break;
+          if (Math.abs(far) <= 100 * close) continue;
+          let rising = 0;
+          const start = Math.max(k, j - stride - CONFIRMATION_RUN);
+          let previous = deviation(start);
+          for (let i = start + 1; i <= j; i++) {
+            const delta = deviation(i);
+            const ratio = delta / previous;
+            rising = ratio > 1 && ratio <= 3 ? rising + 1 : 0;
+            if (Math.abs(delta) > 100 * close) {
+              if (rising >= CONFIRMATION_RUN) return false;
+              break;
+            }
+            previous = delta;
+          }
+          break;
+        }
+      }
       return (
         Number.isFinite(x) ||
         distance < INTEGER_HORIZON ||
         settlesBelowIntegerHorizon(f, side, value, deadline)
       );
+    }
   }
 
   if (!hasCloseSample && !horizon) return false;
+  // When the first samples are tiny, two unrelated extrapolations can
+  // agree within the absolute tolerance. Require support on the tail.
+  if (!horizon && (x === 0 || !Number.isFinite(x)) && Math.abs(value) < 1e-6) {
+    checkDeadline(deadline);
+    const distance = CONFIRMATION_FACTOR ** (SAMPLES - 1);
+    const tail = f(x === 0 ? side / distance : side * distance);
+    if (
+      Number.isFinite(tail) &&
+      variation <= 2 * Math.max(1e-5, Math.min(1, Math.abs(tail))) &&
+      Math.abs(tail - value) > Math.max(1e-12, 1e-3 * Math.abs(value))
+    )
+      return false;
+  }
   return shiftedStartAgrees(f, x, dir, scale, value, deadline);
 }
 
@@ -1522,9 +1571,9 @@ function approachesGradually(
  *    error on the 40 samples before (a factor of 25 in the distance). For a
  *    smooth function the change is smaller: at most `p/50` for `1/(1 + x^p)`,
  *    and 7% for `exp(-x²)`;
- *  - after which the largest error on 24 samples is less than half of the one on
- *    the 3 samples before. A damped oscillation also changes by large steps,
- *    but some of the 24 samples keep a large error.
+ *  - after which the largest error on 24 samples is below 55% of the
+ *    largest error on the preceding 3. A damped oscillation also changes
+ *    by large steps, but some of the 24 samples keep a large error.
  */
 function hasNoSuddenDrop(
   f: (x: number) => number,
@@ -1549,13 +1598,25 @@ function hasNoSuddenDrop(
   }
   const largest = (from: number, to: number): number =>
     Math.max(...errors.slice(Math.max(0, from), to).map(Math.abs));
+  // A second scale can take the function away from an apparent limit.
+  // The last samples must still support the estimate.
+  if (largest(errors.length - 24, errors.length) > 1e-4 * Math.max(1, Math.abs(value)))
+    return false;
   for (let i = PER_FACTOR; i < errors.length; i++) {
     const change = Math.abs(errors[i] - errors[i - 1]);
-    if (
-      change > rounding &&
-      change > largest(i - WINDOW, i) / 4 &&
-      largest(i, i + 24) < largest(i - 3, i) / 2
-    )
+    if (change <= rounding) continue;
+    // A pole away from the target gives a narrow peak with opposite
+    // signs on its two sides. Rounding loses a term without such a peak.
+    const peak = largest(i - 3, i + 2);
+    if (i + PER_FACTOR < errors.length &&
+        errors[i - PER_FACTOR] * errors[i + PER_FACTOR] < 0 &&
+        peak > 3 * Math.max(Math.abs(errors[i - PER_FACTOR]), Math.abs(errors[i + PER_FACTOR])))
+      continue;
+    const before = largest(i - 3, i);
+    const after = largest(i, i + 24);
+    // A large earlier term can mask the last step into an exact plateau.
+    if (after <= rounding && change > before / 2) return false;
+    if (change > largest(i - WINDOW, i) / 4 && after < 0.55 * before)
       return false;
   }
   return true;

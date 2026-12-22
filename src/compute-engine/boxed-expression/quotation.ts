@@ -1070,8 +1070,21 @@ export function requestComputedNames(
 
   // `x` as a request when it is a `Symbol` call that computes its name. The
   // request reads the name, not the value of the symbol (`syntaxRequests()`).
-  const request = (x: Expression): Expression | undefined => {
-    if (!isComputedNameCall(x)) return undefined;
+  const request = (
+    x: Expression,
+    variablePosition = false
+  ): Expression | undefined => {
+    if (!isComputedNameCall(x)) {
+      if (
+        variablePosition &&
+        isFunction(x, 'Symbol') &&
+        isLibraryOperator(x) &&
+        x.nops > 0 &&
+        isSymbol(x.canonical)
+      )
+        return x.canonical;
+      return undefined;
+    }
     const wrapped = ce.function('Evaluate', [x], { form: 'raw' });
     return quotationOperator(wrapped) === 'Evaluate' ? wrapped : x;
   };
@@ -1083,8 +1096,9 @@ export function requestComputedNames(
   const args = [...ops];
   const variables = new Set<string>();
   const variable = (x: Expression): Expression => {
-    if (isSymbol(x)) variables.add(x.symbol);
-    return request(x) ?? x;
+    const name = request(x, true) ?? x;
+    if (isSymbol(name)) variables.add(name.symbol);
+    return name;
   };
   const rebuild = (x: Expression & FunctionInterface, items: Expression[]) =>
     items.every((item, i) => item === x.ops[i])
@@ -1109,7 +1123,7 @@ export function requestComputedNames(
     // request (the variable of a `Limit`, the bounds after a flat variable
     // of an `Integrate`): read them with each computed name as a request.
     // The operands at the other positions stay as written.
-    const requested = ops.map((op, i) => (i > 0 && request(op)) || op);
+    const requested = ops.map((op, i) => (i > 0 && request(op, true)) || op);
     for (const i of formulaSpecs(head, requested)) {
       const spec = requested[i];
       args[i] = isFormulaClause(head, spec)
@@ -1158,6 +1172,19 @@ export function requestComputedNames(
     // A function literal has its own lexical environment and is applied
     // by the operator. Its free variables keep their original bindings.
     if (node.operator === 'Function') return node;
+    // EvaluateAt reads a stored formula before its surrounding operator
+    // shields the coefficients. Its point stays in the mathematical scope.
+    if ((head === 'D' || head === 'Limit' || head === 'Series') &&
+        isFunction(node, 'EvaluateAt') && isLibraryOperator(node) &&
+        isSymbol(node.op1) && !bound.has(node.op1.symbol)) {
+      const def = ce.lookupDefinition(node.op1.symbol);
+      if (def && 'value' in def && !def.value.isConstant &&
+          !def.value.type.matches('function'))
+        return rebuild(node, [
+          ce.function('Evaluate', [node.op1], { form: 'raw' }),
+          ...node.ops.slice(1),
+        ]);
+    }
     const wrapped = request(node);
     if (wrapped) return reads(node, bound) ? node : wrapped;
     // A request already runs in the caller, and the operand of a quotation

@@ -8,6 +8,7 @@ import {
   centeredDiffHigherOrder,
   centeredDiffHigherOrderVector,
   isBeyondSafeInteger,
+  UnsafeIntegerError,
 } from '../numerics/numeric.js';
 import { modularInverse } from '../numerics/numeric-bigint.js';
 import { isPrime as isPrimeNumber } from '../numerics/primes.js';
@@ -173,12 +174,12 @@ import {
 } from '../numerics/numeric-complex.js';
 import { logGammaComplex } from '../numerics/log-gamma.js';
 import {
-  adaptiveQuadrature,
   insideQuadrature,
   quadratureBeatsMonteCarlo,
 } from '../numerics/gauss-kronrod.js';
 import {
   integrateOneSignOscillatory,
+  quadratureWithTailPeaks,
   integrateSemiInfiniteOscillatory,
   integrateTrigProduct,
   trigSumOfPlan,
@@ -634,7 +635,7 @@ function isMask(i: unknown[]): boolean {
  */
 function integerOperand(operator: string, x: number): number {
   if (isBeyondSafeInteger(x))
-    throw new RangeError(
+    throw new UnsafeIntegerError(
       `\`${operator}\`: ${String(x)} is beyond the safe integer range of ` +
         `compiled code (±${Number.MAX_SAFE_INTEGER}); evaluate with the ` +
         `interpreter for the exact result`
@@ -1068,7 +1069,7 @@ export const SYS_HELPERS = {
       // `singularEndpoints`: a slowly integrable singularity at a bound is
       // resolved by extrapolating the endpoint shells, as in the interpreter
       // (`integrateRealPart`, library/calculus.ts).
-      const r = adaptiveQuadrature(f, a, b, {
+      const r = quadratureWithTailPeaks(f, a, b, {
         initialPanels,
         singularEndpoints: true,
       });

@@ -165,7 +165,8 @@ describe('CE-3946 a rational function with a parameter at infinity', () => {
     expect(atPosInf('(a x+b)^{100}/(c x+d)^{100}')).toBe('a^(100) / c^(100)');
   });
 
-  test('a function that is not rational stays unevaluated', () => {
-    expect(atPosInf('(a x+\\sin(x))/x')).toMatch(/^lim_/);
+  test('CE-4127: only an oscillation of vanishing amplitude drops out', () => {
+    expect(atPosInf('(a x+\\sin(x))/x')).toBe('a');
+    expect(atPosInf('(a x+x\\sin(x))/x')).toMatch(/^lim_/);
   });
 });
