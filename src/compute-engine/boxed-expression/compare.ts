@@ -27,6 +27,7 @@ import {
   exactRealValueOf,
   factsAreAbout,
   isExactRealLiteral,
+  isNonRealComplex,
   mergeTightestBounds,
   readsRecordedParameter,
   relationFromChains,
@@ -4146,15 +4147,6 @@ function logDerivativeBound(
 /** True for `+∞` and `−∞`. */
 function isSignedInfinity(x: number): boolean {
   return x === Infinity || x === -Infinity;
-}
-
-/** True when the type of `x` is complex and excludes every real value
- *  (for example `π + i`, or a symbol declared `complex`). An unknown type,
- *  a real type and the `number` type (which includes the reals) give
- *  `false`. */
-function isNonRealComplex(x: Expression): boolean {
-  const t = x.type;
-  return t.matches('complex') && !t.matches('real | signed_infinity');
 }
 
 /** True when any leaf of a (possibly nested) structure is a NaN number

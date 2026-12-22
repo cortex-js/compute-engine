@@ -220,11 +220,7 @@ const GUARDS: GuardCase[] = [
     guard: [
       'And',
       ['Element', 'z', 'ComplexNumbers'],
-      [
-        'NotElement',
-        'z',
-        ['Interval', ['Open', 'NegativeInfinity'], 0],
-      ],
+      ['NotElement', 'z', ['Interval', ['Open', 'NegativeInfinity'], 0]],
       ['Element', 'n', 'PositiveIntegers'],
     ],
     assume: ['ok', 'ok', 'ok'],
@@ -292,6 +288,21 @@ const GUARDS: GuardCase[] = [
     dischargeable: true,
   },
 
+  {
+    // |z| < 2π: the bound is symbolic (2π), so the fact index holds no
+    // numeric bound for |z|. The guard is decided by its linear form, in
+    // which |z| and π are terms.
+    entry: 'bernoulli_numbers/522b04',
+    guard: [
+      'And',
+      ['Element', 'z', 'ComplexNumbers'],
+      ['Less', ['Abs', 'z'], ['Multiply', 2, 'Pi']],
+      ['NotEqual', 'z', 0],
+    ],
+    assume: ['ok', 'ok', 'ok'],
+    dischargeable: true,
+  },
+
   //
   // ── Not dischargeable: the §7.4 residue, pinned with reasons ────────────
   //
@@ -349,24 +360,6 @@ const GUARDS: GuardCase[] = [
     reason:
       'Element(Imaginary(z), Interval(...)) — membership of a part term is ' +
       'not assumable (only part *inequalities* are, §4.2)',
-  },
-  {
-    // |z| < 2π: the bound is symbolic (2π), not a numeric literal. The
-    // part-bound path stores the fact opaquely (no numeric bound in the
-    // index), so the query side cannot decide it (§7 non-goal 3: no
-    // numeric/interval-arithmetic discharge).
-    entry: 'bernoulli_numbers/522b04',
-    guard: [
-      'And',
-      ['Element', 'z', 'ComplexNumbers'],
-      ['Less', ['Abs', 'z'], ['Multiply', 2, 'Pi']],
-      ['NotEqual', 'z', 0],
-    ],
-    assume: ['ok', 'ok', 'ok'],
-    dischargeable: false,
-    reason:
-      'Abs(z) < 2π has a symbolic (non-literal) bound; the fact index ' +
-      'only carries numeric bounds (§7 non-goal 3)',
   },
 ];
 
@@ -491,9 +484,7 @@ describe('ask() inequality-bound queries over subjects', () => {
   it('does not answer for non-subject compound lhs (Real(z + w))', () => {
     const ce = new ComputeEngine();
     ce.assume(ce.expr(['Greater', ['Real', 's'], 1], { canonical: false }));
-    expect(ce.ask(['Greater', ['Real', ['Add', 'z', 'w']], '_v'])).toEqual(
-      []
-    );
+    expect(ce.ask(['Greater', ['Real', ['Add', 'z', 'w']], '_v'])).toEqual([]);
   });
 
   it('bare-symbol queries behave exactly as before', () => {

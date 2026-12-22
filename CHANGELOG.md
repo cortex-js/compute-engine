@@ -60,6 +60,15 @@
   The result of `prepare()` and of `check()` has a new property, `failedImports`:
   the range of each import that a problem prevents.
 
+- **A comparison that follows from an assumption is decided whatever the side on
+  which its terms are written** (CE-3882). After `assume(y < -1)`, `y + 1 < 0`,
+  `-y > 1`, `2y + 2 < 0` and `y + 1 != 0` are `true`; they stayed undecided. The
+  same holds for an assumption with several unknowns: after `assume(x + z < 3)`,
+  `x < 3 - z` is `true`. A condition of a result is settled in the same way:
+  after `assume(p > 1)`, `integrate(x^(-p), (x, 1, oo))` is `1 / (p - 1)`; it
+  was `If(1 - p < 0, -1 / (1 - p))`. Each comparison is decided from one
+  assumption: two assumptions are not added.
+
 - **`trigReduce` of an expression with a quotient of trigonometric functions
   gives a real expression** (CE-3814). `trigReduce(tan(x))` is `tan(x)`, and
   `trigReduce(tan(x) * cos(x) - sin(x))` is 0; each was a sum of quotients of

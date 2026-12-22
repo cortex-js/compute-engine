@@ -349,11 +349,8 @@ check("H_10", harmonicNumber(10), 7381 / 2520)
 
 // The p-series test: the integral of x^(-p) from 1 is 1/(p - 1) for p > 1.
 assume(p > 1)
-// workaround (CE-3882): with `p > 1` assumed, the integral is still the
-// conditional `If(1 - p < 0, -1/(1 - p))`: `isTrue(1 - p < 0)` is false
-// while `isTrue(p > 1)` is true. The test puts values of p in.
 let pIntegral = $\int_1^{\infty} x^{-p}\,dx$
-check("p-series integral is a conditional", head(pIntegral), If)
+check("p-series integral", pIntegral, 1 / (p - 1))
 check(
   "p-series integral at p = 3",
   replaceAll(evaluate(pIntegral), Rule(p, 3)),

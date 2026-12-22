@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import { order } from '../../../src/compute-engine/boxed-expression/order';
+import { executeEpsil } from '../../../src/epsil/execute-epsil';
 
 /**
  * Regression tests for the comparison / assumptions-plumbing P0 cluster
@@ -28,8 +29,8 @@ describe('WP-2.4 P0-28: NaN does not corrupt canonical ordering', () => {
 
   test('Multiply with NaN is permutation-invariant', () => {
     const ops = [NaN, 0.5, 'x', 3.7];
-    const forms = permutations(ops).map(
-      (p) => ce.box(['Multiply', ...p] as any)
+    const forms = permutations(ops).map((p) =>
+      ce.box(['Multiply', ...p] as any)
     );
     expect(forms.every((f) => f.isSame(forms[0]))).toBe(true);
   });
@@ -65,7 +66,8 @@ describe('WP-2.4 P0-28: NaN does not corrupt canonical ordering', () => {
     function shuffle<T>(a: T[], seed: number): T[] {
       const arr = [...a];
       let s = seed;
-      const rnd = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+      const rnd = () =>
+        (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
       for (let i = arr.length - 1; i > 0; i--) {
         const j = Math.floor(rnd() * (i + 1));
         [arr[i], arr[j]] = [arr[j], arr[i]];
@@ -160,8 +162,7 @@ describe('WP-2.4 P0-31: .is() is symmetric for expression-valued bindings', () =
       ce.symbol('unbound'), // unbound
       ce.number(3),
     ];
-    for (const a of exprs)
-      for (const b of exprs) expect(a.is(b)).toBe(b.is(a));
+    for (const a of exprs) for (const b of exprs) expect(a.is(b)).toBe(b.is(a));
   });
 });
 
@@ -208,12 +209,16 @@ describe('multi-symbol inequalities entail no numeric bound', () => {
     ce.declare('h', 'real');
     ce.assume(ce.box(['Less', 0, 'h', ['Rational', 1, 2]]));
     expect(ce.box('h').isLess(0.5)).toBe(true);
-    expect(ce.box(['Artanh', 'h']).type.toString()).toBe('complex | signed_infinity');
+    expect(ce.box(['Artanh', 'h']).type.toString()).toBe(
+      'complex | signed_infinity'
+    );
     const ce2 = new ComputeEngine();
     ce2.declare('t', 'real');
     ce2.assume(ce2.box(['Less', 0, 't', ['Rational', 1, 3]]));
     expect(ce2.box('t').isLess(0.5)).toBe(true);
-    expect(ce2.box(['Artanh', 't']).type.toString()).toBe('complex | signed_infinity');
+    expect(ce2.box(['Artanh', 't']).type.toString()).toBe(
+      'complex | signed_infinity'
+    );
   });
 });
 
@@ -297,6 +302,172 @@ describe('COMPARISON CHAINS IN ASSUMPTIONS', () => {
     const xy = ['Multiply', 'x', 'y'];
     ce.assume(ce.box(['Less', 0, xy, 5]));
     expect(ce.verify(ce.box(['Less', 0, xy, 5])).value).toBe(true);
+  });
+});
+
+describe('CE-3882: A COMPARISON THAT FOLLOWS FROM AN ASSUMPTION WITH ITS TERMS MOVED', () => {
+  const run = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value!.toString();
+
+  test('the witness: the condition of an integral is the assumption', () => {
+    expect(
+      run(`assume(p > 1)
+let r = integrate(x^(-p), (x, 1, oo))
+[r, simplify(r), isTrue(1 - p < 0), isTrue(p > 1)]`)
+    ).toBe('[1 / (p - 1),1 / (p - 1),"True","True"]');
+  });
+
+  test('the witness: each assumption asked with its terms on the other side', () => {
+    expect(
+      run(`assume(t >= 0)
+assume(t <= 1)
+assume(y < -1)
+[t - 1 <= 0, 1 - t >= 0, y + 1 < 0, assume(y + 1 < 0), -y > 1]`)
+    ).toBe('["True","True","True","tautology","True"]');
+  });
+
+  /** The value of each comparison, after the assumptions. */
+  const values = (
+    assumptions: string[],
+    queries: string[],
+    declarations: Record<string, string> = {}
+  ) => {
+    const ce = new ComputeEngine();
+    for (const [name, type] of Object.entries(declarations))
+      ce.declare(name, type);
+    for (const a of assumptions) expect(ce.assume(ce.parse(a))).toBe('ok');
+    return queries.map((q) => ce.parse(q).evaluate().toString());
+  };
+  const TRUE = '"True"';
+  const FALSE = '"False"';
+
+  test('a multiple of the assumption, and a refuted comparison', () => {
+    expect(
+      values(
+        ['y < -1'],
+        ['2y + 2 < 0', '\\frac{y+1}{3} < 0', '3y + 1 < 2y', 'y + 1 \\ge 0']
+      )
+    ).toEqual([TRUE, TRUE, TRUE, FALSE]);
+    expect(values(['2g > 3'], ['g > \\frac32', 'g \\le 1'])).toEqual([
+      TRUE,
+      FALSE,
+    ]);
+  });
+
+  test('a comparison that the assumption does not entail stays undecided', () => {
+    expect(
+      values(['y < -1'], ['y + 2 < 0', '-y > 2', 'y + x + 1 < 0'])
+    ).toEqual(['y + 2 < 0', '2 < -y', 'x + y + 1 < 0']);
+    // The bound itself is reached: `t - 1 < 0` is false at `t = 1`.
+    expect(values(['t \\le 1'], ['t - 1 < 0', 't - 1 > 0'])).toEqual([
+      't - 1 < 0',
+      FALSE,
+    ]);
+  });
+
+  test('two assumptions that meet at one value', () => {
+    expect(
+      values(
+        ['2t + v \\le 2', '2t + v \\ge 2'],
+        ['2t + v - 2 < 0', '2t \\le 2 - v']
+      )
+    ).toEqual([FALSE, TRUE]);
+  });
+
+  test('two sides that an assumption separates are not equal', () => {
+    // The equation stays an equation, so that `Solve` can read it.
+    expect(values(['y < -1'], ['y + 1 \\ne 0', 'y + 1 = 0'])).toEqual([
+      TRUE,
+      'y + 1 == 0',
+    ]);
+  });
+
+  test('a constant that .N() rounds does not decide at the bound', () => {
+    const ce = new ComputeEngine();
+    ce.assume(ce.parse('x + z \\le \\frac23'));
+    ce.assume(ce.parse('r \\ge \\frac13'));
+    const N = (s: string) => ce.parse(s).N().toString();
+    expect(N('x + z < \\frac23')).toBe('x + z < 2/3');
+    expect(N('r - \\frac13 > 0')).toBe('0 < r - 1/3');
+    expect(N('x + z < \\frac34')).toBe(TRUE);
+  });
+
+  test('a term that cancels must be a finite real number', () => {
+    expect(
+      values(['y < -1'], ['o + y < o - 1', 'v + y < v - 1', 'w + y < w'], {
+        o: 'real',
+        v: 'real | signed_infinity',
+        w: 'number',
+      })
+    ).toEqual([TRUE, 'v + y < v - 1', 'w + y < w']);
+  });
+
+  test('a term that cancels in part must be a finite real number', () => {
+    const query = ['2b + a < b + 3'];
+    const facts = ['a + b < 3'];
+    expect(values(facts, query, { a: 'real', b: 'real' })).toEqual([TRUE]);
+    expect(
+      values(facts, query, { a: 'real', b: 'real | signed_infinity' })
+    ).toEqual(['a + 2b < b + 3']);
+    // A bound proves that the symbol is a finite real number.
+    expect(
+      values(['w < 1', 'y < -1'], ['2w < w + 1', '3y + 1 < 2y'], {
+        w: 'real | signed_infinity',
+      })
+    ).toEqual([TRUE, TRUE]);
+  });
+
+  test('an assumption with several unknowns, and with a part of a value', () => {
+    expect(
+      values(
+        ['x + z < 3', '|w| < 2', '\\Re(s) > 1'],
+        ['x < 3 - z', '2x + 2z < 7', '|w| - 2 < 0', '1 - \\Re(s) < 0']
+      )
+    ).toEqual([TRUE, TRUE, TRUE, TRUE]);
+  });
+
+  test('the constants are compared exactly', () => {
+    const ce = new ComputeEngine();
+    const tiny = ['Rational', 1, { num: '1' + '0'.repeat(30) }];
+    ce.assume(ce.box(['Greater', 'v', 1]));
+    const query = (json: any) => ce.box(json).evaluate().toString();
+    // `v > 1` does not give `v > 1 + 10^(-30)`, and gives `v > 1 - 10^(-30)`
+    expect(query(['Less', ['Add', 1, tiny, ['Negate', 'v']], 0])).not.toBe(
+      TRUE
+    );
+    expect(
+      query(['Less', ['Add', 1, ['Negate', tiny], ['Negate', 'v']], 0])
+    ).toBe(TRUE);
+  });
+
+  test('a term that is a reciprocal, and a radical constant', () => {
+    expect(
+      values(
+        ['\\frac{1}{v} > 2', 'x < \\sqrt2'],
+        ['\\frac{2}{v} > 4', '\\frac{1}{v} - 2 > 0', 'x + \\sqrt2 < 2\\sqrt2']
+      )
+    ).toEqual([TRUE, TRUE, TRUE]);
+  });
+
+  test('a complex operand or a list has no order, also when the difference is real', () => {
+    expect(
+      values(['y < -1'], ['u + y < u - 1', 'L + y < L - 1', 'L + y = L - 1'], {
+        u: 'complex',
+        L: 'list<real>',
+      })
+    ).toEqual(['u + y < u - 1', 'L + y < L - 1', 'L + y == L - 1']);
+  });
+
+  test('a variable declared again in a scope does not read the assumption', () => {
+    const ce = new ComputeEngine();
+    ce.assume(ce.parse('p > 1'));
+    ce.pushScope();
+    ce.declare('p', 'real');
+    expect(ce.parse('1 - p < 0').evaluate().toString()).toBe('1 - p < 0');
+    ce.popScope();
+    expect(ce.parse('1 - p < 0').evaluate().toString()).toBe(TRUE);
+    ce.forget('p');
+    expect(ce.parse('1 - p < 0').evaluate().toString()).toBe('1 - p < 0');
   });
 });
 

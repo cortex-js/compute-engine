@@ -678,10 +678,8 @@ assume(s < -1)
 check("s is negative", s < 0, true)
 check("sign of s", sign(s), -1)
 check("abs(s)", abs(s), -s)
-// workaround (CE-3882): `s + 1 < 0` stays undecided under `assume(s < -1)`,
-// though `assume(s + 1 < 0)` reports "tautology"; the program asks the
-// assumption as it was written.
 check("s < -1 is known", s < -1, true)
+check("the shifted bound is known", s + 1 < 0, true)
 check("the shifted bound is a tautology", assume(s + 1 < 0), "tautology")
 // A variable in [0, 1], the domain of the quadrature of section 6.
 assume(t >= 0)
@@ -776,4 +774,4 @@ let singularSystem = if let S: !error =
 check("singular system", singularSystem, "singular")
 
 "{passed} passed, {length(failures)} failed"
-// ➔ "114 passed, 0 failed"
+// ➔ "115 passed, 0 failed"

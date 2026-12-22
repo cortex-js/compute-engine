@@ -161,6 +161,7 @@ import {
   type ObjectDeps,
 } from '../boxed-expression/object-deps.js';
 import { containsObject } from '../boxed-expression/object-walk.js';
+import { negatedArgument } from '../boxed-expression/negated-argument.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
 
@@ -1796,6 +1797,22 @@ function passesInfinityThrough(
   if (operator === 'Power' || LIMIT_AT_INFINITY_FUNCTIONS.has(operator))
     return !ops.slice(1).some(holdsInfinity);
   return !ops.some(holdsInfinity);
+}
+
+/**
+ * A quotient with a minus sign in its numerator and a difference as its
+ * denominator, written without the sign: `-1/(1 - p)` gives `1/(p - 1)`. Any
+ * other expression is returned as it is, and so is a quotient whose
+ * denominator would get more signs (`-1/(p + 1)`, `-1/(a + b - c)`).
+ */
+function withoutNegativeNumerator(expr: Expression): Expression {
+  if (!isFunction(expr, 'Divide') || !isFunction(expr.op2, 'Add')) return expr;
+  const numerator = negatedArgument(expr.op1);
+  if (numerator === undefined) return expr;
+  const terms = expr.op2.ops;
+  const signs = terms.filter((x) => negatedArgument(x) !== undefined).length;
+  if (2 * signs < terms.length) return expr;
+  return numerator.inner.div(expr.op2.neg());
 }
 
 /**
@@ -12667,16 +12684,19 @@ volumes
                                 }),
                               resolved.guard
                             );
+                      // A value with no condition left: the convergence condition
+                      // `1 - p < 0` holds, and `-1/(1 - p)` is `1/(p - 1)`.
                       expr =
-                        guarded ??
-                        ce.function('Integrate', [
-                          expr,
-                          ce.function('Limits', [
-                            ce.symbol(variable),
-                            lower,
-                            upper,
-                          ]),
-                        ]);
+                        guarded !== null
+                          ? withoutNegativeNumerator(guarded)
+                          : ce.function('Integrate', [
+                              expr,
+                              ce.function('Limits', [
+                                ce.symbol(variable),
+                                lower,
+                                upper,
+                              ]),
+                            ]);
                     }
                   }
                 }
