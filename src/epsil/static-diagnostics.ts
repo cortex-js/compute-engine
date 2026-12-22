@@ -133,7 +133,7 @@ import {
   protocolFunctionMembers,
   type BindingGroup,
 } from './occurrences.js';
-import { binderSitesOf } from './resolve-library-names.js';
+import { binderSitesOf, exportedNames } from './resolve-library-names.js';
 import { canonicalLibraryName, epsilNameOf } from './library-names.js';
 import { unusedBindingDiagnostics } from './unused-bindings.js';
 import { DefinitionRestorePoint } from '../compute-engine/boxed-expression/definition-restore-point.js';
@@ -1703,6 +1703,7 @@ function canonicalizationDiagnostics(
       },
       binderSites: (node, isBound, declarationOf) =>
         binderSitesOf(ce, node, source, members, isBound, declarationOf),
+      exportedNames: exportedNames(ce.importResolver),
     });
     diagnostics.push(...absenceMarkerBindingDiagnostics(bindings));
     diagnostics.push(...equationBodyDiagnostics(ast, source, bindings));
@@ -3987,6 +3988,7 @@ function constantWritesOf(
   for (const group of documentBindings(ast, source, {
     binderSites: (node, isBound, declarationOf) =>
       binderSitesOf(ce, node, source, members, isBound, declarationOf),
+    exportedNames: exportedNames(ce.importResolver),
   })) {
     const named = byName.get(group.name);
     if (named === undefined) byName.set(group.name, [group]);
@@ -4516,10 +4518,11 @@ function moduleItemRange(
  * or `const` of the name is left to `import-conflict`.
  *
  * The scope-aware walk of the program (`documentBindings()`) binds the local
- * name of each item of an `import` statement in the whole program, and each
- * write of that binding is an occurrence of its group, as for a constant
- * (`registerConstant()`). A store of a cell of an array (`writeSites()`)
- * does not change the binding, and is not reported.
+ * name of each item of an `import` statement, and each name that `import all`
+ * brings, in the whole program, and each write of that binding is an
+ * occurrence of its group, as for a constant (`registerConstant()`). A store
+ * of a cell of an array (`writeSites()`) does not change the binding, and is
+ * not reported.
  *
  * Each diagnostic is a `static-type-error` that carries the engine code
  * `read-only-import`, at the assignment, with a note on the item of the
@@ -4538,22 +4541,37 @@ function importWriteDiagnostics(
 } {
   const byStatement = new Map<number, ParsingDiagnostic[]>();
   const reportedClauses = new Set<string>();
-  const items = statements
-    .filter((statement) => operator(statement) === 'Import')
-    .flatMap(moduleItems)
-    .filter((item) => !item.all && item.localRange !== undefined);
-  if (items.length === 0) return { byStatement, reportedClauses };
+  const imports = statements.filter((s) => operator(s) === 'Import');
+  if (imports.length === 0) return { byStatement, reportedClauses };
 
   const writes = constantWritesOf(ce, ast, source, statements, program);
-  for (const item of items) {
-    const local = item.second;
-    const start = item.localRange![0];
+  // The binding of each imported name, with the item that imports it. The
+  // listed names come first: a name that `import all` brings too has the
+  // group of the listed item.
+  const imported = new Map<BindingGroup, ModuleItem>();
+  for (const item of imports.flatMap(moduleItems)) {
+    if (item.all || item.localRange === undefined) continue;
+    const start = item.localRange[0];
     const group = writes.byName
-      .get(local)
+      .get(item.second)
       ?.find((g) =>
         g.occurrences.some((o) => o.role === 'definition' && o.start === start)
       );
-    if (group === undefined) continue;
+    if (group !== undefined) imported.set(group, item);
+  }
+  const namesOf = exportedNames(ce.importResolver);
+  for (const statement of imports) {
+    const all = moduleItems(statement).find((item) => item.all);
+    const specifier = stringValue(operand(statement, 1));
+    if (all === undefined || specifier === null) continue;
+    for (const name of namesOf(specifier)) {
+      const group = writes.byName.get(name)?.find((g) => g.kind === 'import');
+      if (group !== undefined && !imported.has(group)) imported.set(group, all);
+    }
+  }
+  for (const [group, item] of imported) {
+    const local = group.name;
+    const start = item.localRange?.[0];
     const named = writes.byName.get(local) ?? [];
     const reportedSites = new Set<MathJsonExpression>();
     for (const occurrence of group.occurrences) {

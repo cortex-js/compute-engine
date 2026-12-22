@@ -19,6 +19,7 @@ import { parseEpsil } from './parse-epsil.js';
 import {
   binderSitesOf,
   definedOutsideProgram,
+  exportedNames,
   isUnownedLibraryFunction,
   programOwnership,
 } from './resolve-library-names.js';
@@ -50,7 +51,10 @@ export type EpsilSiteBinding = {
   name: string;
   /**
    * - `program`: a declaration at the top level of the program (a `let`, a
-   *   `const`, a `function`, a `type` or a `protocol` statement).
+   *   `const`, a `function`, a `type` or a `protocol` statement), or a name
+   *   that an `import` statement binds. A name that `import all` binds has no
+   *   `definition` site, and is found only when `ce.importResolver` lists the
+   *   names of the source.
    * - `local`: a binding of a nested scope (a parameter, a loop or
    *   comprehension variable, a `match` binder, a `let` or a `function` of
    *   a block, a variable that a library call binds).
@@ -396,6 +400,7 @@ export function programTreeSites(
     binderSites: (node, isBound, declarationOf) =>
       binderSitesOf(ce, node, source, members, isBound, declarationOf),
     engineRules: { defined: definedOutsideProgram(ce) },
+    exportedNames: exportedNames(ce.importResolver),
   });
 
   const statements = operator(ast) === 'Program' ? [...operands(ast)] : [ast];
@@ -411,7 +416,7 @@ export function programTreeSites(
   }
   const facts = treeFacts(ast, source);
 
-  const owns = programOwnership(ce, ast, groups);
+  const owns = programOwnership(ce, ast);
   // The binding of a name that the program does not bind, for one site.
   const outside = new Map<string, number>();
   const system = ce.contextStack[0]?.lexicalScope;

@@ -2,6 +2,17 @@
 
 ### Resolved Issues
 
+- **A name imported with `import all` hides the library function of the same
+  name** (CE-3914). When `lib.epsil` exports a function `haversine(a, b)`, the
+  program `from "./lib.epsil" import all` followed by `haversine(1, 2)` gave the
+  error "Unexpected argument", because the call was checked against the library
+  function. It now calls the imported function, as it does after
+  `from "./lib.epsil" import haversine`. Also, the check of a program reports an
+  assignment to a name of `import all` (`read-only-import`), which was an error
+  only when the program ran, and `epsilProgramSites()` gives a name that
+  `import all` binds as a `program` binding of the form `import`, not as
+  `unresolved` or `library`, when `ce.importResolver` lists the names.
+
 - **A function of a real number refuses an operand typed
   `enclosure | imaginary`, as it refuses one typed `imaginary`** (CE-4009). With
   `y` declared `enclosure | imaginary`, `Floor(y)` was accepted, with the type

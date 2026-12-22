@@ -806,6 +806,25 @@ export function definedOutsideProgram(
 }
 
 /**
+ * The `exportedNames` callback of `documentBindings()`: the names that
+ * `resolver` lists for `from specifier import all`, and none when it does not
+ * list them.
+ */
+export function exportedNames(
+  resolver: ImportResolver | undefined
+): (specifier: string) => readonly string[] {
+  return (specifier) => {
+    try {
+      const found = resolver?.({ specifier, name: '*', all: true });
+      return found !== undefined && 'names' in found ? found.names : [];
+    } catch {
+      // The binding of the import asks again, and reports the failure.
+      return [];
+    }
+  };
+}
+
+/**
  * The operands that the unit functions read as a unit: by position, and by
  * the name of the parameter for a named argument (`quantity(2, unit: min)`).
  * A unit symbol there keeps its name, also when it is a library spelling
@@ -919,52 +938,17 @@ const UNBINDABLE: ReadonlySet<string> = new Set([
 
 /**
  * The function that tells whether a binding of the program `ast` is its own
- * definition of a library name ({@link ownsLibraryName}), also for the free
- * names that `import all` binds. A variant of a sum type of the program is not
- * a binding: its name keeps the constructor. `groups` are the bindings of
- * `ast`, `resolver` the one of its `import` statements.
+ * definition of a library name ({@link ownsLibraryName}). A variant of a sum
+ * type of the program is not a binding: its name keeps the constructor.
  */
 export function programOwnership(
   ce: ComputeEngine,
-  ast: MathJsonExpression,
-  groups: ReadonlyArray<BindingGroup>,
-  resolver: ImportResolver | undefined = ce.importResolver
+  ast: MathJsonExpression
 ): (group: Pick<BindingGroup, 'name' | 'kind' | 'topLevel'>) => boolean {
   const variants = sumTypeVariantNames(ast);
-  const imported = new Set<string>();
-  const isImportable = (name: string): boolean =>
-    ownsLibraryName(ce, { name, kind: 'import', topLevel: true });
-  // The resolver is asked only when the program reads such a name.
-  if (
-    resolver !== undefined &&
-    operator(ast) === 'Program' &&
-    groups.some((g) => g.kind === 'free' && isImportable(g.name))
-  )
-    for (const statement of operands(ast)) {
-      if (operator(statement) !== 'Import') continue;
-      const [from, ...items] = operands(statement);
-      const specifier = stringValue(from);
-      if (!items.some((item) => symbol(item) === 'All')) continue;
-      let found: ReturnType<ImportResolver>;
-      try {
-        found = resolver({
-          ...(specifier === null ? {} : { specifier }),
-          name: '*',
-          all: true,
-        });
-      } catch {
-        // The binding of the import asks again, and reports the failure.
-        continue;
-      }
-      if (found === undefined || !('names' in found)) continue;
-      for (const name of found.names)
-        if (isImportable(name)) imported.add(name);
-    }
   return (group) =>
-    group.kind === 'free' && variants.has(group.name)
-      ? false
-      : ownsLibraryName(ce, group) ||
-        (group.kind === 'free' && imported.has(group.name));
+    !(group.kind === 'free' && variants.has(group.name)) &&
+    ownsLibraryName(ce, group);
 }
 
 /** Whether `name` is a function of a library that no earlier program defined
@@ -1000,6 +984,7 @@ export function resolveLibraryNames(
     // The rules of the interpreter: a `let` binds its name in its whole
     // block, so a function body above the statement names the variable.
     engineRules: { defined: definedOutsideProgram(ce) },
+    exportedNames: exportedNames(resolver),
   });
 
   // The occurrences to rewrite, keyed by the start offset AND the name of the
@@ -1018,7 +1003,7 @@ export function resolveLibraryNames(
   const unitFunction = (name: string): boolean =>
     UNIT_OPERANDS.has(name) && !shadowsLibraryName(ce, name);
   const variants = sumTypeVariantNames(ast);
-  const owns = programOwnership(ce, ast, groups, resolver);
+  const owns = programOwnership(ce, ast);
   for (const group of groups) {
     if (owns(group))
       for (const occurrence of group.occurrences)

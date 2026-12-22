@@ -157,6 +157,93 @@ let hidden = 0
     expect(value).toBe('[1,2,0]');
   });
 
+  test('a name of `import all` hides the library function (CE-3914)', () => {
+    const files = {
+      '/w1/lib.epsil':
+        'export function haversine(a: real, b: real) -> real { a + b }\n',
+    };
+    const main = `from "./w1/lib.epsil" import all
+haversine(1, 2)
+`;
+    expect(runProgram(files, main)).toEqual({
+      problems: [],
+      value: '3',
+      diagnostics: [],
+    });
+    const { resolveImport } = createEpsilModuleChecker(
+      ce,
+      memoryHost(files).host
+    ).check(main, { url: '/main.epsil' });
+    expect(checkEpsil(ce, main, { resolveImport }).diagnostics).toEqual([]);
+  });
+
+  // The library `Solve`, `Sum` and `Limit` bind a variable of the call, and
+  // `solve(x)` after a pipe has a lint: an imported function has neither.
+  test.each([
+    ['let x = 3\nsolve(x + 1, x)', '[4,3]'],
+    ['let k = 3\nsum(k^2, k)', '27'],
+    ['let h = 3\nlimit(h + 1, 1)', '5'],
+    ['let x = 2\nx + 1 |> solve(x)', '[2,3]'],
+    ['let x = 2\nisSame(x, 3)', '7'],
+    ['quantity(2, 3)', '6'],
+    ['map(haversine, [1, 2], [3, 4])', '[4,6]'],
+    ['do { let mean = mean([1]); mean }', '42'],
+    ['function f(y) { haversine(y, 1) }\nf(4)', '5'],
+    ['[haversine(1, 2), Haversine(0)]', '[3,0]'],
+    ['[Sin(1), sin(0)]', '[99,0]'],
+  ])('`import all` reads %j as a named import does', (program, expected) => {
+    const files = {
+      '/m.epsil': `export function haversine(a: real, b: real) -> real { a + b }
+export function solve(a, b) { [a, b] }
+export function sum(a, b) { a * b }
+export function limit(a, b) { a + b }
+export function isSame(a, b) { 7 }
+export function quantity(a, b) { a * b }
+export function mean(xs) { 42 }
+export function Sin(x) { 99 }`,
+    };
+    const names = 'haversine, solve, sum, limit, isSame, quantity, mean, Sin';
+    for (const items of ['all', names]) {
+      ce = new ComputeEngine();
+      expect(
+        runProgram(files, `from "./m.epsil" import ${items}\n${program}`)
+      ).toEqual({ problems: [], value: expected, diagnostics: [] });
+    }
+  });
+
+  test.each([
+    ['k = 9', ['k = 9']],
+    ['k += 1\nk', ['k += 1']],
+    ['max = 3', ['max = 3']],
+    ['function f() scope { k = 2 }\nf()', ['k = 2']],
+    ['function area(x) { x }\narea(1)', ['function area(x) { x }']],
+    ['do { let k = 1; k = 2; k }', []],
+    ['function f(k) { k = 2; k }\nf(1)', []],
+    ['k + max(1, 2)', []],
+  ])('the check of a write %j after `import all`', (program, expected) => {
+    const { host } = memoryHost({
+      '/m.epsil': `export const k = 3
+export function max(a, b) { a + b }
+export function area(x) { 2 * x }`,
+    });
+    for (const items of ['all', 'k, max, area']) {
+      ce = new ComputeEngine();
+      const source = `from "./m.epsil" import ${items}\n${program}`;
+      const { resolveImport } = createEpsilModuleChecker(ce, host).check(
+        source,
+        { url: '/main.epsil' }
+      );
+      const { diagnostics } = checkEpsil(ce, source, { resolveImport });
+      expect(
+        diagnostics
+          .filter((d) => d.severity === 'error')
+          .map((d) => [d.code, source.slice(d.range[0], d.range[1])])
+      ).toEqual(expected.map((text) => ['read-only-import', text]));
+      for (const { notes } of diagnostics.filter((d) => d.severity === 'error'))
+        expect(items).toContain(source.slice(...notes![0].range!.slice(0, 2)));
+    }
+  });
+
   test('`import all` and a declaration of an exported name conflict', () => {
     const { value } = runProgram(
       { '/g.epsil': 'export const two = 2' },

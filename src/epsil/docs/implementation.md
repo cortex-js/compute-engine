@@ -182,13 +182,16 @@ ce.popScope();
 The result has four fields:
 
 - `bindings`: what the sites resolve to. The `kind` of a binding is
-  `program` (a declaration at the top level of the program), `local` (a
+  `program` (a declaration at the top level of the program, or a name that
+  an `import` binds; the names of `import all` are known only when
+  `ce.importResolver` lists them, and have no `definition` site), `local` (a
   parameter, a loop or comprehension variable, a `match` binder, a `let` of
   a block, a variable that a library call binds), `external` (a binding of
   the engine that the program does not make), `library` (a definition of
   the standard library; `name` is the library name, `Sum` for a site that
   spells `sum`) or `unresolved`. A `program` or `local` binding has a
-  `form` (`variable`, `function`, `parameter`, `loop`, `pattern`, `type`).
+  `form` (`variable`, `function`, `parameter`, `loop`, `pattern`, `type`,
+  `import`).
   An `external` binding has a `scopeDepth`: 0 for the scope the function
   is called in, 1 for the scope around it. The indexes are those of one
   result only.
