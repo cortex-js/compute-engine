@@ -1216,7 +1216,7 @@ export function verifyMachinePlan(
     selectors,
     cycles,
     kernels,
-    formulas: planFormulas(replacements, statements, kernels),
+    formulas: planFormulas(replacements, statements, kernels, layouts),
     layouts,
     erased,
     predicates,

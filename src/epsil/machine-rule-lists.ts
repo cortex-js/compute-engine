@@ -125,6 +125,16 @@ export function indexedRules(
         orders.set(model.call, model.variables.map(id));
       continue;
     }
+    const forwarded = records.inputs.order(arg);
+    if (forwarded) {
+      records.inputs.formula(args[ids.indexOf(id(target))]);
+      if (size && size !== forwarded.length) reject(arg);
+      size = forwarded.length;
+      lists.push(arg);
+      orders.set(call, forwarded.map(id));
+      records.points.add(args[coordinates]);
+      continue;
+    }
     if (!facts.realListArgument(call, coordinates))
       throw new UnsupportedProgram(
         args[coordinates],

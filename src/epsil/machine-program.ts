@@ -81,11 +81,12 @@ export function lowerMachineProgram(
   const { formulas } = plan;
   if (formulas.kernels.length)
     prelude.push('const formula=[' + formulas.kernels.join(',') + '];');
-  function formula(slice: Slice): string {
-    if (Array.isArray(slice)) return '[' + slice.map(formula).join(',') + ']';
+  function formula(slice: Slice, bound = ''): string {
+    if (Array.isArray(slice))
+      return '[' + slice.map((s) => formula(s, bound)).join(',') + ']';
     return typeof slice === 'number'
       ? String(slice)
-      : 'formula[' + slice.kernel + ']';
+      : 'formula[' + slice.kernel + ']' + bound;
   }
   for (const name of names) {
     const local = fresh();
@@ -425,14 +426,19 @@ export function lowerMachineProgram(
       return callback + '[' + site.slot + '](' + index + ')';
     }
     const record = formulas.prepared.get(node);
-    if (record)
+    if (record) {
+      const captures = formulas.captures.get(node);
+      const bound = captures
+        ? '.bind(null,' + captures.map((n) => expr(n, env)).join(',') + ')'
+        : '';
       return (
         '({__proto__:null,' +
         [...record]
-          .map(([key, v]) => '[' + quote(key) + ']:' + formula(v))
+          .map(([key, v]) => '[' + quote(key) + ']:' + formula(v, bound))
           .join(',') +
         '})'
       );
+    }
     const closed = formulas.slices.get(node);
     if (closed !== undefined) return formula(closed);
     const replacement = formulas.replacements.get(node);

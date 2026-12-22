@@ -1,5 +1,6 @@
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import { operands, operator, symbol, stringValue } from '../math-json/utils.js';
+import { formulaInputs } from './machine-formula-inputs.js';
 import { initializer } from './machine-facts.js';
 import type { KernelFacts } from './machine-kernels.js';
 import { UnsupportedProgram } from './machine-patterns.js';
@@ -21,6 +22,7 @@ function fail(n: Node): never {
 
 export function formulaRecords(facts: KernelFacts) {
   const { id, parents, op, immutable, bindings } = facts;
+  const inputs = formulaInputs(facts);
   const roots = new Map<number, FormulaRecord>();
   const factoryCalls = new Set<Node>();
   const forwarded = new Set<Node>();
@@ -68,9 +70,9 @@ export function formulaRecords(facts: KernelFacts) {
     if (!symbol(order) || k < 0 || ids.some((i) => i < 0) || ids[0] === ids[1])
       fail(order);
     const list = args[k];
-    const variables = operands(list);
+    const variables = inputs.order(list) ?? operands(list);
     if (
-      op(list) !== 'List' ||
+      (!symbol(list) && op(list) !== 'List') ||
       !variables.length ||
       variables.length > 64 ||
       variables.some(
@@ -101,7 +103,7 @@ export function formulaRecords(facts: KernelFacts) {
   ): FormulaRecord[] {
     const index = id(n);
     if (!symbol(n) || !immutable(n) || path.has(index)) fail(n);
-    if (bindings[index].kind === 'program') {
+    if (bindings[index].form !== 'parameter') {
       const def = facts.definition(index) ?? fail(n);
       if (operator(def) !== 'Declare') fail(def);
       const root =
@@ -186,6 +188,7 @@ export function formulaRecords(facts: KernelFacts) {
       const def = facts.definition(index)!;
       for (const n of facts.completeUses(operands(def)[0]) ?? fail(def)) {
         if (forwarded.has(n) || projections.has(n)) continue;
+        if (bindings[index].kind !== 'program') fail(n);
         const field = parents.get(n) ?? fail(n);
         if (op(field) !== 'Field' || operands(field)[0] !== n) fail(n);
         fields.set(field, model);
@@ -209,5 +212,5 @@ export function formulaRecords(facts: KernelFacts) {
         if (!forwarded.has(use) && !projections.has(use)) fail(use);
     }
   }
-  return { roots, fields, read, verify, wrappers, points, projections };
+  return { inputs, roots, fields, read, verify, wrappers, points, projections };
 }

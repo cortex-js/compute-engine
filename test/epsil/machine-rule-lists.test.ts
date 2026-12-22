@@ -84,6 +84,10 @@ let z=evalAt(g,vars,pt())
   );
 });
 
+test('all direct callers supply one variable order', () => {
+  compare(helper + 'function f(order){evalAt(u-v,order,[3,2])}\nf([u,v])', 1);
+});
+
 test('read only the requested coordinates', () => {
   compare(helper + 'evalAt(u-v,[u,v],[3,2,1])', 1);
   const short = compileEpsil(helper + 'evalAt(u-v,[u,v],[3])', {
@@ -105,7 +109,7 @@ test.each([
   'evalAt(u-v,[u,1],[3,2])',
   'evalAt(u-v,[u,v],[3,2])\nevalAt(u,[u],[2])',
   'let order=[u,v]\norder=[v,u]\nevalAt(u-v,order,[3,2])',
-  'function f(order){evalAt(u-v,order,[3,2])}\nf([u,v])',
+  'function f(order){evalAt(u-v,order,[3,2])}\nf([u,v])\nf([v,u])',
   'let alias=evalAt\nalias(u-v,[u,v],[3,2])',
   'let order=[u,v]\nlet x=evalAt(u-v,order,[3,2])\nprint(order)',
   'let f=u-v\nlet order=[u,v]\nlet g=jacobianMatrix([evaluate(f)],order)[1]\nevalAt(g,order,[3,2])',

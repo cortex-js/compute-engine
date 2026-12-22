@@ -1,15 +1,138 @@
 import type { MathJsonExpression as Node } from '../math-json/types.js';
-import { operands, operator, symbol } from '../math-json/utils.js';
+import {
+  machineValue,
+  operands,
+  operator,
+  stringValue,
+  symbol,
+} from '../math-json/utils.js';
 import { initializer } from './machine-facts.js';
 import { finiteLiteral, type KernelFacts } from './machine-kernels.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 
+export type PointLayouts = ReadonlyMap<
+  string,
+  { kind: string; fields: string[] }
+>;
+
+// A failed solve can return NaN. Only discard that path from a rank
+// proof if the very next statement consumes the result as a required
+// list. The call and its original failure remain in the emitted code.
+function requiresList(
+  update: Node,
+  facts: KernelFacts,
+  points: ReadonlySet<Node>
+) {
+  const { parents, id, op } = facts;
+  const assignment = parents.get(update);
+  const block = assignment && parents.get(assignment);
+  if (!assignment || !block || op(block) !== 'Block') return false;
+  const body = operands(block);
+  const next = body[body.indexOf(assignment) + 1];
+  if (!next || operator(next) !== 'Declare') return false;
+  const call = initializer(next);
+  if (!call) return false;
+  const target = id(operands(assignment)[0]);
+  const actual = operands(call);
+  if (!actual.every((a) => symbol(a))) return false;
+  const position = actual.findIndex((a) => points.has(a) && id(a) === target);
+  const def = facts.definition(id(call));
+  if (position < 0 || !def || operator(def) !== 'DefineFunction') return false;
+  const param = operands(operands(def)[1])[position + 1];
+  return (
+    !!param &&
+    operator(param) === 'Typed' &&
+    stringValue(operands(param)[1]) === 'list'
+  );
+}
+
+// A match can extract an untyped payload from a solver result. Follow
+// this particular producer's exits. Other calls of the same projection
+// can return a different shape.
+function projectedPoint(
+  n: Node,
+  facts: KernelFacts,
+  layouts: PointLayouts,
+  points: ReadonlySet<Node>,
+  rank: (x: Node) => number
+) {
+  const { id, op, bindings } = facts;
+  function direct(call: Node) {
+    const def = facts.definition(id(call));
+    if (
+      !def ||
+      operator(def) !== 'DefineFunction' ||
+      !facts.immutable(call) ||
+      !operator(call) ||
+      operator(call) !== symbol(operands(def)[0])
+    )
+      return;
+    return operands(def)[1];
+  }
+  if (operands(n).length !== 1) return false;
+  const fn = direct(n);
+  if (!fn || operands(fn).length !== 2) return false;
+  const [match, param] = operands(fn);
+  if (op(match) !== 'Match') return false;
+  const [subject, ...cases] = operands(match);
+  const formal = op(param) === 'Typed' ? operands(param)[0] : param;
+  if (!symbol(subject) || id(subject) < 0 || id(subject) !== id(formal))
+    return false;
+  const slots = new Map<string, number>();
+  for (const c of cases) {
+    if (op(c) !== 'MatchCase' || operands(c).length !== 2) return false;
+    const [pattern, value] = operands(c);
+    const tag = operator(pattern);
+    const layout = layouts.get(tag);
+    const args = operands(pattern);
+    if (
+      !layout ||
+      layout.kind !== 'variant' ||
+      layout.fields.length !== args.length ||
+      slots.has(tag) ||
+      args.some((x) => !symbol(x) || bindings[id(x)]?.form !== 'pattern')
+    )
+      return false;
+    const slot = args.findIndex((x) => id(x) === id(value));
+    if (slot < 0) {
+      if (!Number.isNaN(machineValue(value)) || !requiresList(n, facts, points))
+        return false;
+    } else if (!symbol(value)) return false;
+    slots.set(tag, slot);
+  }
+  const producer = direct(operands(n)[0]);
+  if (!producer) return false;
+  let success = false;
+  function exit(x: Node): boolean {
+    const h = op(x),
+      args = operands(x);
+    if (h === 'Typed' && args.length) return exit(args[0]);
+    if (h === 'Block' && args.length) return exit(args.at(-1)!);
+    if (h === 'If' && args.length === 3) return exit(args[1]) && exit(args[2]);
+    const slot = slots.get(operator(x));
+    if (
+      slot === undefined ||
+      bindings[id(x)]?.kind !== 'unresolved' ||
+      layouts.get(operator(x))?.fields.length !== args.length ||
+      args.some((a) => operator(a) === 'Spread')
+    )
+      return false;
+    if (slot < 0) return true;
+    success = true;
+    return rank(args[slot]) === 1;
+  }
+  return exit(operands(producer)[0]) && success;
+}
+
 // Propagate real tensor rank through a numerical iteration. Seed a local
 // from its initializer, then require every back edge to preserve that rank.
 export function verifyPoints(
-  points: Iterable<Node>,
+  points: ReadonlySet<Node>,
   results: ReadonlyMap<number, number>,
-  facts: KernelFacts
+  facts: KernelFacts,
+  scalars: Iterable<Node>,
+  calls: ReadonlyMap<Node, number>,
+  layouts: PointLayouts
 ) {
   const { id, op, checked } = facts;
   const ranks = new Map<number, number>();
@@ -56,10 +179,17 @@ export function verifyPoints(
       ranks.set(index, result);
       return result;
     }
-    const result = results.get(index);
+    const result = calls.get(n) ?? results.get(index);
     if (result !== undefined) return result;
     const args = operands(n);
     const h = op(n);
+    if (
+      h === 'LinearSolve' &&
+      args.length === 2 &&
+      rank(args[0]) === 2 &&
+      rank(args[1]) === 1
+    )
+      return 1;
     if (h === 'Negate' || h === 'Transpose') {
       if (args.length !== 1) return reject(n);
       const r = rank(args[0]);
@@ -91,6 +221,13 @@ export function verifyPoints(
     return reject(n);
   }
   for (const p of points) if (rank(p) !== 1) reject(p);
+  for (const n of scalars) if (rank(n) !== 0) reject(n);
   for (const [update, expected] of updates)
-    if (rank(update) !== expected) reject(update);
+    if (
+      !(
+        expected === 1 && projectedPoint(update, facts, layouts, points, rank)
+      ) &&
+      rank(update) !== expected
+    )
+      reject(update);
 }
