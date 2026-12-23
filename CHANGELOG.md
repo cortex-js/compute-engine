@@ -151,6 +151,16 @@
 
 ### Resolved Issues
 
+- **A `Map` whose function draws a random number and holds an integral has one
+  set of elements** (CE-4224). Each read of a list such as
+  `["Map", ["Function", ["Add", ["Random"], ["Integrate", "x", ["Limits", "x",
+  0, 1]]], "k"], ["Range", 1, 2]]` made new draws, so two readers of the list
+  could see different numbers. All the reads now give the same elements, until
+  a variable that the function reads changes. The same applies to a function
+  that draws and holds a `PolynomialDegree` or a `Match`. One case is not fixed
+  (CE-4437): with such a list in `L`, each `.N()` of `[L[2], sum(L)]` can make
+  new draws.
+
 - **A `match` pattern that uses one name for an element and for a rest matches
   only when the two are the same** (CE-4219).
   `match [1, 2] { [r, ...r] => [r]; _ => "no" }` gave `[1]` and now gives

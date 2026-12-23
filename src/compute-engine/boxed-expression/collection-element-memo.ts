@@ -24,6 +24,7 @@ import {
 import { isLibraryOperator } from '../library-shadowing.js';
 import { matchPatternReferences } from './pattern-utils.js';
 import { bindingInContext, pointDefinition } from './binders.js';
+import { WalkUnitWrites } from '../binding-unit.js';
 import { pointVariableNames } from './binding-sites.js';
 import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
 import { CACHE_STATS, recordCache } from '../../common/cache-stats.js';
@@ -550,10 +551,12 @@ function snapshotDepsUnderChain(
     const savedDictionaryWalk = dictionaryWalk;
     const savedBlockScopes = blockScopes;
     const savedHomeScope = homeScope;
+    const savedInWriter = inWriter;
     excluded = new Set();
     dictionaryWalk = dictionaries;
     blockScopes = [];
     homeScope = undefined;
+    inWriter = false;
     try {
       visit(e, skipNames);
     } finally {
@@ -561,6 +564,7 @@ function snapshotDepsUnderChain(
       dictionaryWalk = savedDictionaryWalk;
       blockScopes = savedBlockScopes;
       homeScope = savedHomeScope;
+      inWriter = savedInWriter;
     }
   };
 
@@ -941,11 +945,19 @@ function snapshotDepsUnderChain(
    * outside of which every dependency is now recorded. The empty set is
    * shared, not copied: most nodes are walked under no exclusion at all. */
   const visited = new Map<Expression, Map<object, Set<BoxedValueDefinition>>>();
+  /** The same record for the nodes walked in the operands of an operator that
+   * can write a variable (`inWriter`), where a raw name can make the instance
+   * ineligible: a visit outside such an operator does not cover one in it. */
+  const visitedInWriter: typeof visited = new Map();
   const NO_SKIP = {};
   const NO_EXCLUSION: Set<BoxedValueDefinition> = new Set();
   /** The local scopes of the `Block` nodes of the current definition that the
    * walk is inside, innermost last (see `isBlockLocalName`). */
   let blockScopes: Scope[] = [];
+  /** True while the walk is in the operands of an operator that can write a
+   * variable of an enclosing scope (`canWriteVariable()`): a raw name there
+   * can be the target of the write. */
+  let inWriter = false;
   /** The scope that the walk is in outside every block: the scope of the
    * instance when it has one (a comprehension), and no known scope in the
    * definition of another name. */
@@ -1009,21 +1021,45 @@ function snapshotDepsUnderChain(
     e: Expression & { readonly ops: ReadonlyArray<Expression> },
     skipNames: ReadonlySet<string> | undefined
   ): void => {
-    // A raw tree can write a variable (`n = n + 1`), and no test below finds
-    // the write.
-    if (!expr.isPure) {
-      if (DEBUG_DEPS) console.log('[deps] ineligible: impure `Match`');
-      eligible = false;
-      return;
-    }
     const captures = new Set(matchPatternReferences(e.ops[0]).captures);
-    const walk = (x: Expression, bound?: ReadonlySet<string>): void => {
+    /** `locals`: the names that the raw blocks around `x` declared before it.
+     * A write of one of them stays in the case. */
+    const walk = (
+      x: Expression,
+      bound?: ReadonlySet<string>,
+      locals?: ReadonlySet<string>
+    ): void => {
       if (!eligible) return;
       if (isSymbol(x) && !x.isCanonical) {
-        if (!bound?.has(x.symbol)) visitRawName(x, x.symbol, skipNames);
+        if (!bound?.has(x.symbol)) visitRawTreeName(x, x.symbol, skipNames);
       } else if (isFunction(x) && !x.isCanonical) {
-        if (!bound?.has(x.operator)) visitRawName(x, x.operator, skipNames);
-        for (const op of x.ops) walk(op, bound);
+        if (x.operator === 'Assign' && isRawNameIn(x.ops[0], locals)) {
+          visitRawName(x, x.operator, skipNames);
+          for (const op of x.ops.slice(1)) walk(op, bound, locals);
+          return;
+        }
+        // A head that can write a variable makes an impure instance
+        // ineligible here, so its operands need no `inWriter`.
+        if (!bound?.has(x.operator)) visitRawTreeName(x, x.operator, skipNames);
+        if (x.operator !== 'Block') {
+          for (const op of x.ops) walk(op, bound, locals);
+          return;
+        }
+        const inner = new Set(locals);
+        for (const op of x.ops) {
+          if (!isFunction(op, 'Declare') || op.isCanonical) {
+            walk(op, bound, inner);
+            continue;
+          }
+          const target = op.ops[0];
+          if (!isSymbol(target)) {
+            walk(op, bound, inner);
+            continue;
+          }
+          visitRawName(op, 'Declare', skipNames);
+          for (const operand of op.ops.slice(1)) walk(operand, bound, inner);
+          inner.add(target.symbol);
+        }
       } else visit(x, skipNames);
     };
     // The captures are bound in the guard and the body. A `Pin` in the
@@ -1031,6 +1067,12 @@ function snapshotDepsUnderChain(
     walk(e.ops[0]);
     for (const op of e.ops.slice(1)) walk(op, captures);
   };
+  /** Whether `x` is a raw symbol whose name is in `names`. */
+  const isRawNameIn = (
+    x: Expression | undefined,
+    names: ReadonlySet<string> | undefined
+  ): boolean =>
+    isSymbol(x) && x.isCanonical === false && names?.has(x.symbol) === true;
   /** Record what the name `name` of a raw tree is bound to when the tree is
    * made canonical: the tree of a `Match` case, or an operand that an
    * operator holds as written (the `x` of `PolynomialDegree(x^n, x)`), which
@@ -1082,21 +1124,55 @@ function snapshotDepsUnderChain(
     } else if (isValueDef(resolved) && !seen.has(resolved.value))
       visitValueDef(occurrence, resolved.value, true);
   };
-  /** `visitRawName` for a name of a raw operand that an operator holds. A
-   * raw tree can write a variable when its handler evaluates it, and no test
-   * finds the write, so an impure instance is ineligible, as in
-   * `visitMatchCase`. */
+  /** Whether an application of the operator `def` can write a variable of an
+   * enclosing scope: its effects hold `scope` (`Assign`, `Declare`,
+   * `Assume`, a user function that assigns a global), or are not known. */
+  const canWriteVariable = (
+    def: BoxedOperatorDefinition | undefined
+  ): boolean =>
+    def?.effects === 'any' || (def?.effects?.includes('scope') ?? false);
+  /** `visitRawName` for a name of a raw tree: an operand that an operator
+   * holds as written, or a `Match` case.
+   *
+   * In an impure instance, the tree must not write a variable: the walk
+   * finds a write of a variable by the raw name of its target, and the
+   * instance is then ineligible. A raw name that is not in the operands of
+   * an operator that can write (`inWriter`), and that does not name such an
+   * operator, is only read, so the instance keeps its elements: the `x` of
+   * `Random() + Integrate(x, Limits(x, 0, 1))`. The effects of the instance
+   * do not tell the two apart, because a random draw is an effect too. */
   const visitRawTreeName = (
     occurrence: Expression,
     name: string,
     skipNames: ReadonlySet<string> | undefined
   ): void => {
     if (!expr.isPure) {
-      if (DEBUG_DEPS) console.log(`[deps] ineligible: raw '${name}', impure`);
-      eligible = false;
-      return;
+      const resolved = resolveDepBinding(ce, depScope, name);
+      if (
+        inWriter ||
+        (isOperatorDef(resolved) && canWriteVariable(resolved.operator))
+      ) {
+        if (DEBUG_DEPS)
+          console.log(`[deps] ineligible: raw '${name}' in a write`);
+        eligible = false;
+        return;
+      }
     }
     visitRawName(occurrence, name, skipNames);
+  };
+  /** Whether the application `e`, with the operands `ops`, can write a
+   * variable that is not a local of an enclosing block. The head of a raw
+   * application is the operator that its name resolves to now. */
+  const writesOuterVariable = (
+    e: Expression,
+    ops: ReadonlyArray<Expression>
+  ): boolean => {
+    let def = e.operatorDefinition;
+    if (def === undefined && e.isCanonical === false) {
+      const resolved = resolveDepBinding(ce, depScope, e.operator);
+      if (isOperatorDef(resolved)) def = resolved.operator;
+    }
+    return canWriteVariable(def) && !isBlockLocalName(e, ops, 0);
   };
   /** Record the head `name` of a raw application in an operand that an
    * operator holds as written. The handler makes the tree canonical when it
@@ -1192,10 +1268,11 @@ function snapshotDepsUnderChain(
     // later visit of the same node skip the purity check of its values.
     if (isFunction(e) || (dictionaryWalk === 'pure' && isDictionary(e))) {
       const skipKey: object = skipNames ?? NO_SKIP;
-      let under = visited.get(e);
+      const walked = inWriter ? visitedInWriter : visited;
+      let under = walked.get(e);
       if (under === undefined) {
         under = new Map();
-        visited.set(e, under);
+        walked.set(e, under);
       }
       const walkedUnder = under.get(skipKey);
       if (walkedUnder !== undefined) {
@@ -1372,6 +1449,7 @@ function snapshotDepsUnderChain(
     // dependency (see `boundDefsOf`). A binding an enclosing node already
     // excluded stays excluded after this one is left.
     const entered: BoxedValueDefinition[] = [];
+    const outerInWriter = inWriter;
     const blockScope =
       e.operator === 'Block' ? (e.localScope ?? undefined) : undefined;
     if (blockScope !== undefined) blockScopes.push(blockScope);
@@ -1440,9 +1518,13 @@ function snapshotDepsUnderChain(
         return;
       }
       const ops = e.ops;
+      // The operands of a statement that writes a local of an enclosing
+      // block are not in a write of an outer variable.
+      if (!inWriter && writesOuterVariable(e, ops)) inWriter = true;
       for (let i = 0; i < ops.length; i++)
         if (!isBlockLocalName(e, ops, i)) visit(ops[i], skipNames);
     } finally {
+      inWriter = outerInWriter;
       for (const def of entered) excluded.delete(def);
       if (blockScope !== undefined) blockScopes.pop();
     }
@@ -1947,6 +2029,7 @@ export function elementMemoRecordingStream(
     semanticVersion: ce._semanticVersion,
     worldVersion: ce._worldVersion,
     scope: ce.context?.lexicalScope,
+    unitWrites: new WalkUnitWrites(ce._boxingState),
   });
 }
 
@@ -1959,9 +2042,11 @@ function* recordingStream(
     semanticVersion: number;
     worldVersion: number;
     scope: unknown;
+    unitWrites: WalkUnitWrites;
   }
 ): Generator<Expression> {
   const ce = expr.engine;
+  const unitWrites = boundary.unitWrites;
   const startDeps = boundary.deps;
   const buffer: Expression[] = [];
   let overflow = false;
@@ -2004,9 +2089,9 @@ function* recordingStream(
    * order by any collector the consumer opens. */
   let objectDeps: ObjectDeps | undefined;
   const pull = (): IteratorResult<Expression, undefined> => {
-    beginObjectDeps();
+    beginObjectDeps(unitWrites.owns);
     try {
-      return iter.next();
+      return unitWrites.step(() => iter.next());
     } finally {
       const read = endObjectDeps();
       // An element that runs a `Match` case writes the types that the case
@@ -2014,7 +2099,7 @@ function* recordingStream(
       // that state, as the later elements of this one do, so the entry is
       // valid there. The state is recorded at the end of each pull: what the
       // consumer writes between two pulls is not a write of the elements.
-      stampObjectDepsAtEnd(read);
+      stampObjectDepsAtEnd(read, unitWrites.owns);
       objectDeps = accumulateObjectDeps(objectDeps, read);
     }
   };
@@ -2432,6 +2517,7 @@ function* recordingAsyncWalk(
   let refused = false;
   let ended = false;
   let objectDeps: ObjectDeps | undefined;
+  const unitWrites = new WalkUnitWrites(ce._boxingState);
   let across = made;
   let scope: unknown;
   let scoped = false;
@@ -2459,9 +2545,9 @@ function* recordingAsyncWalk(
       scoped = true;
     } else if (current !== scope) refused = transient = true;
     const guard = beginStoreGuard();
-    beginObjectDeps();
+    beginObjectDeps(unitWrites.owns);
     try {
-      return fn();
+      return unitWrites.step(fn);
     } finally {
       objectDeps = accumulateObjectDeps(objectDeps, endObjectDeps());
       if (!guard.movedOnly(...ELEMENT_MEMO_ACCEPTED)) refused = true;
