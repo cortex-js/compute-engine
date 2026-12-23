@@ -2,6 +2,7 @@ import { operand } from '../../src/math-json/utils';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { ComputeEngine } from '../../src/compute-engine';
 import { ComputeEngine as ComputeEngineImpl } from '../../src/compute-engine/index';
+import { compile } from '../../src/compile';
 import { MathJsonExpression } from '../../src/math-json/types';
 import {
   checkEpsil,
@@ -415,6 +416,286 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
         expect(values()).toEqual(['6', '6']);
         run('f = (x) => x + 10', ce);
         expect(values()).toEqual(['12', '12']);
+      });
+    });
+
+    // CE-4189
+    describe('a name of type `any` whose value only the evaluation tells', () => {
+      const inc = '(x) => x + 1';
+      const square = '(x) => x^2';
+      /** The value of `body` for the parameter `f`, with a function and with
+       * a number. */
+      const both = (body: string, fn: string, n: string, type = 'any') =>
+        run(`function g(f: ${type}) { ${body} }\n[g(${fn}), g(${n})]`);
+
+      test('a parameter that receives a function', () => {
+        expect(run('function g(f: any) { $f(2)$ }\ng((x) => x + 1)')).toBe('3');
+      });
+
+      test('a variable that changes from a number to a function', () => {
+        expect(run('let k: any = 3\nk = (x) => x + 1\n$k(2)$')).toBe('3');
+        expect(run('let k: any = 3\nk = 4\n$k(2)$')).toBe('8');
+      });
+
+      test('a variable of an earlier program that the program changes', () => {
+        const ce = new ComputeEngine();
+        run('let f: any = (x) => x + 1', ce);
+        expect(run('f = 3\n$f(2)$', ce)).toBe('6');
+        expect(run(`f = ${inc}\n$f(2)$`, ce)).toBe('3');
+      });
+
+      test('a closure that calls itself by the name of its variable', () => {
+        expect(
+          run(
+            'function mk(n) { (x) => if x <= 0 { n } else { x + $f(x-1)$ } }\nlet f: any = mk(1)\nf(3)'
+          )
+        ).toBe('7');
+        expect(
+          run(
+            'let f: any = 0\ndo { let c = 10; f = (n) => if n <= 0 { c } else { 1 + $f(n-1)$ } }\nf(3)'
+          )
+        ).toBe('13');
+      });
+
+      test('a closure follows a later program', () => {
+        const ce = new ComputeEngine();
+        run(
+          `let f: any = ${inc}\nfunction mk(n) { (x) => $f(x)$ + n }\nlet h = mk(10)`,
+          ce
+        );
+        expect(run('h(1)', ce)).toBe('12');
+        run('f = 3', ce);
+        expect(run('h(1)', ce)).toBe('13');
+      });
+
+      test('a function literal that follows the write', () => {
+        for (const h of ['let h = (t) => $f(t)$', 'function h(t) { $f(t)$ }']) {
+          expect(run(`let f: any = 3\nf = ${inc}\n${h}\nh(5)`)).toBe('6');
+          expect(run(`let f: any = ${inc}\nf = 3\n${h}\nh(5)`)).toBe('15');
+          expect(run(`let f: any = 3\n${h}\nf = ${inc}\nh(5)`)).toBe('6');
+        }
+      });
+
+      test('a function literal in a list or a dictionary', () => {
+        const session = (...programs: string[]) => {
+          const ce = new ComputeEngine();
+          return programs.map((source) => run(source, ce)).at(-1);
+        };
+        expect(
+          session(
+            'let f: any = 3',
+            'let hs = [(t) => $f(t)$]',
+            `f = ${inc}`,
+            'hs[1](5)'
+          )
+        ).toBe('6');
+        expect(
+          session(
+            `let f: any = ${inc}`,
+            'let d = {"run": (t) => $f(t)$}',
+            'f = 3',
+            'd["run"](5)'
+          )
+        ).toBe('15');
+      });
+
+      test('a function assigned by the call of another function', () => {
+        expect(
+          run(`let f: any = 3\nfunction s() scope { f = ${inc} }\ns()\n$f(2)$`)
+        ).toBe('3');
+      });
+
+      test('the element of a list of functions and numbers', () => {
+        expect(
+          run(`let fs: list<any> = [Sin, 3, ${inc}]\n[$f(0)$ for f in fs]`)
+        ).toBe('[0,0,1]');
+      });
+
+      test('the types `expression` and `any`, and a name in parentheses', () => {
+        expect(both('$f(2)$', inc, '3', 'expression')).toBe('[3,6]');
+        expect(both('$(f)(2)$', inc, '3')).toBe('[3,6]');
+        expect(both('$f(2)$', 'Sqrt', 'a')).toBe('[sqrt(2),2a]');
+      });
+
+      test('a power and a factorial apply to the call or to the factor', () => {
+        expect(both('$f(2)^2$', inc, '3')).toBe('[9,12]');
+        expect(both('$3f(2)^2$', inc, '3')).toBe('[27,36]');
+        expect(both('$f(2)!$', inc, '3')).toBe('[6,6]');
+        expect(both('$f(3)!^2$', inc, '4')).toBe('[576,144]');
+      });
+
+      test('a nested call, a sum of calls, no argument and a list', () => {
+        expect(both('$f(f(2))$', inc, '3')).toBe('[4,18]');
+        expect(both('$1 + f(2)f(3)$', inc, '3')).toBe('[13,55]');
+        expect(both('$f([1,2])$', inc, '3')).toBe('[[2,3],[3,6]]');
+        expect(run('function g(f: any) { $f()$ }\ng(() => 5)')).toBe('5');
+      });
+
+      test('the operand of a calculus operator', () => {
+        expect(both('D($f(x)$, x)', square, '3')).toBe('[2x,3]');
+        expect(both('$\\frac{d}{dx} f(x)$', square, '3')).toBe('[2x,3]');
+        expect(both('Integrate($f(x)$, (x, 0, 1))', square, '3')).toBe(
+          '[1/3,3/2]'
+        );
+        expect(both('Limit($f(x)$, x, 2)', square, '3')).toBe('[4,6]');
+        expect(both('$\\sum_{n=1}^{3} f(n)$', square, '3')).toBe('[14,18]');
+        const f = `let f: any = 3\nf = ${square}\n`;
+        expect(run(`${f}D($f(x)$, x)`)).toBe('2x');
+        expect(run(`${f}Integrate($f(x)$, x)`)).toBe('1/3 * x^3');
+        expect(run(`${f}Solve($f(x) = 9$, x)`)).toBe('[3,-3]');
+      });
+
+      test('a formula operator reads the bodies of the functions', () => {
+        const ce = new ComputeEngine();
+        run('let a: any = 3', ce);
+        run('let h = (x) => $a(x)$', ce);
+        const formulas =
+          "[D(h(x), x), D(h, x), Integrate(h(x), (x, 0, 1)), $h'(2)$, Limit(h(x), x, 2), Factor(h(x) + 3), Expand(h(x + 1)), $\\sum_{n=1}^{3} h(n)$]";
+        expect(run(formulas, ce)).toBe('[3,3,3/2,3,6,3(x + 1),3x + 3,18]');
+        run(`a = ${square}`, ce);
+        expect(run(formulas, ce)).toBe(
+          '[2x,2x,1/3,4,4,x^2 + 3,x^2 + 2x + 1,14]'
+        );
+      });
+
+      test('a formula operator gives its variable to an `any` parameter', () => {
+        const g = 'function g(a: any) { $a(2)$ }\n';
+        expect(
+          run(
+            `${g}[D(g(x), x), Integrate(g(x), x), Solve(g(x) == 6, x), Factor(g(x) + 2), Cancel(g(x)/x), PolynomialDegree(g(x), x)]`
+          )
+        ).toBe('[2,x^2,[3],2(x + 1),2,1]');
+        expect(
+          run(`${g}[DSolve($y'(x) = g(x)$, y, x), $\\sum_{n=1}^{3} g(n)$]`)
+        ).toBe('[[y(x) == x^2 + ArbitraryConstant(1)],12]');
+      });
+
+      test('a formula operator gives the variables of a body their values', () => {
+        const formulas =
+          "[D(h(x), x), D(h, x), $h'(2)$, $h''(2)$, Integrate(h(x), (x, 0, 1)), Solve(h(x) = 8, x)[1]]";
+        const f = (value: string) =>
+          `let a: any = 3\na = ${value}\nlet h = (x) => $a(x)$\n${formulas}`;
+        expect(run(f('4'))).toBe('[4,4,4,0,2,2]');
+        expect(run(f('(x) => x^3'))).toBe('[3x^2,3x^2,12,12,1/4,2]');
+        expect(
+          run(
+            "let a: any = 3\na = 5\nfunction mk(n) { (x) => $a(x)$ + n*x }\nlet h = mk(1)\n[$h'(2)$, D(h(x), x)]"
+          )
+        ).toBe('[6,6]');
+      });
+
+      test('a local that gets only numbers leaves the function pure', () => {
+        const { value, diagnostics } = executeEpsil(
+          new ComputeEngine(),
+          'function t() pure { let f: any = 3; f = 4; $f(2)$ }\nt()'
+        );
+        expect(value.toString()).toBe('8');
+        expect(diagnostics).toEqual([]);
+      });
+
+      test('a value computed before a later write keeps its reading', () => {
+        expect(
+          run(
+            'let f: any = (n) => if n <= 0 { 0 } else { n + $f(n-1)$ }\nlet a = f(3)\nf = 3\n[a, $f(2)$]'
+          )
+        ).toBe('[6,6]');
+        expect(
+          run(
+            `let a: any = 3\nfunction g(x) { $a(x)$ }\nfunction w() scope { a = ${square} }\nlet b = g(3)\nw()\n[b, g(3), $a(3)$, D(g(x), x)]`
+          )
+        ).toBe('[9,9,9,2x]');
+      });
+
+      test('a head that reads the index of a sum', () => {
+        const source =
+          'function pick(n) -> any { if n > 1 { (x) => x + 1 } else { 3 } }\nlet h = (g: any, x) => $g(x)$\n';
+        expect(
+          run(
+            `${source}[Sum(h(pick(i), 5), (i, 1, 3)), Product(h(pick(i), 5), (i, 1, 3)), Sum(map((i) => h(pick(i), 5), [1, 2, 3]))]`
+          )
+        ).toBe('[27,540,27]');
+        expect(
+          run(
+            'let fs: list<any> = [(x) => x + 1, 4]\nlet h = (g: any, x) => $g(x)$\nSum(h(fs[i], 3), (i, 1, 2))'
+          )
+        ).toBe('16');
+      });
+
+      test('a computed head is evaluated once, before the decision', async () => {
+        const ce = new ComputeEngine();
+        let calls = 0;
+        ce.declare('pick', {
+          signature: '(any) -> any',
+          evaluate: ([x]) => {
+            calls += 1;
+            return x;
+          },
+        });
+        // The type of the head can be a union, and the head can have effects.
+        ce.declare('draw', {
+          signature: '(any) random -> function | integer',
+          evaluate: ([x]) => x,
+        });
+        const pair = (head: any) =>
+          ce.box(['CallOrMultiply', ['pick', head], 2]);
+        const fn = ['Function', ['Add', 't', 1], 't'];
+        expect(pair(fn).evaluate().toString()).toBe('3');
+        expect(pair(3).evaluate().toString()).toBe('6');
+        expect(calls).toBe(2);
+        expect((await pair(fn).evaluateAsync()).toString()).toBe('3');
+        expect(calls).toBe(3);
+        const drawn = (head: any) => ['CallOrMultiply', ['draw', head], 2];
+        expect(ce.box(drawn(fn)).evaluate().toString()).toBe('3');
+        expect(ce.box(drawn(3)).evaluate().toString()).toBe('6');
+        const total = ce.box(['Sum', ['List', drawn(fn), drawn(3)]]);
+        expect(total.evaluate().toString()).toBe('9');
+      });
+
+      test('the effects are those of the call', () => {
+        const f = 'let f: any = 3\nf = (x) => Random() + x\n';
+        expect(run(`${f}Length(Unique([$f(0)$ for i in 1..3]))`)).toBe('3');
+        const ce = new ComputeEngine();
+        run(`${f}let h = (t) => $f(t)$`, ce);
+        expect(ce.box(['h', 1]).isPure).toBe(false);
+      });
+
+      test('the asynchronous evaluation gives the same value', async () => {
+        for (const [source, value] of [
+          [`function g(f: any) { $f(2)$ }\ng(${inc})`, '3'],
+          [`function g(f: any) { D($f(x)$, x) }\ng(${square})`, '2x'],
+        ]) {
+          const result = await executeEpsilAsync(new ComputeEngine(), source);
+          expect(result.value.toString()).toBe(value);
+        }
+      });
+
+      test('the LaTeX is the one of the juxtaposition', () => {
+        const ce = new ComputeEngine();
+        const latex = (...postfixes: any[]) =>
+          ce.box(['CallOrMultiply', 'f', 'x', ...postfixes]).latex;
+        expect(latex()).toBe('f(x)');
+        expect(latex(2)).toBe('f(x)^2');
+        expect(latex('Factorial', 2)).toBe('f(x)!^2');
+      });
+
+      test('the compiled code of a function that reads a variable', () => {
+        const ce = new ComputeEngine();
+        ce.declare('x', 'real');
+        run(
+          `let k: any = 3\nk = ${inc}\nlet w: any = 3\nw = 4\nfunction p(t: real) { $k(t)$ }\nfunction q(t: real) { $w(t)$ }\nfunction r(f: any) { $f(2)$ }`,
+          ce
+        );
+        const value = (name: string, arg: any = 'x') =>
+          (compile(ce.box([name, arg]), { fallback: false }) as any).run({
+            x: 2,
+          });
+        expect(value('p')).toBe(3);
+        expect(value('q')).toBe(8);
+        expect(value('r')).toBe(4);
+        // The value of the parameter is a function: the compilation declines.
+        expect(() => value('r', ['Function', ['Add', 't', 1], 't'])).toThrow(
+          'Could not compile'
+        );
       });
     });
 

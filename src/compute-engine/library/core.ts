@@ -265,6 +265,11 @@ import { typeToString } from '../../common/type/serialize.js';
 import { randomExpression } from './random-expression.js';
 import { canonicalInvisibleOperator } from '../boxed-expression/invisible-operator.js';
 import {
+  canonicalCallOrMultiply,
+  decidedJuxtaposition,
+  withHeadValue,
+} from '../boxed-expression/undecided-juxtaposition.js';
+import {
   collectionElementType,
   functionResult,
   isValidType,
@@ -422,6 +427,7 @@ import {
   reduceParseHeads,
   callsImpureHostOperator,
   formulaSymbols,
+  withDecidedJuxtapositions,
 } from '../boxed-expression/utils.js';
 import {
   checkTypeConstructorNamespace,
@@ -8473,6 +8479,46 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return canonicalMultiply(engine, y.ops);
         }
         return y;
+      },
+    },
+
+    // Engine-internal: the canonical form of the juxtaposition `f(x)` when
+    // `f` is a name of type `any` whose value is known only at evaluation
+    // (`undecidedJuxtaposition()`, `boxed-expression/invisible-operator.ts`).
+    CallOrMultiply: {
+      description:
+        'The call `f(x)` when `f` is a function, and the product `f * x` when it is not (engine-internal). It is the form of `f(x)` in a LaTeX island when only the evaluation tells what `f` is.',
+      lazy: true,
+      signature: '(head: any, argument: any, postfixes: any*) -> unknown',
+      parameters: [
+        { description: 'A function or a factor.', sample: 'x => x + 1' },
+        { description: 'The argument, or the other factor.', sample: '2' },
+        {
+          description:
+            'An exponent or the symbol `Factorial`, which applies to the call or to the other factor.',
+          sample: '3',
+        },
+      ],
+      examples: ['CallOrMultiply(3, 2)', 'CallOrMultiply(x => x + 1, 2)'],
+      canonical: (ops, { engine }) =>
+        ops.length < 2
+          ? engine._fn('CallOrMultiply', checkArity(engine, ops, 2))
+          : canonicalCallOrMultiply(engine, ops),
+      evaluate: (ops, { engine, numericApproximation }) =>
+        decidedJuxtaposition(engine, withHeadValue(ops)).evaluate({
+          numericApproximation,
+        }),
+      evaluateAsync: async (ops, options) => {
+        const { engine } = options;
+        const input = awaitedOperandOptions(options);
+        const valued = isSymbol(ops[0])
+          ? ops
+          : [await ops[0].evaluateAsync(input), ...ops.slice(1)];
+        return engine.withEvaluationContext(options, () =>
+          decidedJuxtaposition(engine, valued).evaluateAsync(
+            awaitedOperandOptions(options)
+          )
+        );
       },
     },
 
@@ -20860,6 +20906,8 @@ function solvePrepared(
       return ce._fn(numeric ? 'NSolve' : 'Solve', [input, ...specs]);
     eq = reduceParseHeads(input);
   }
+  // Decided before the shield below hides the values of the coefficients.
+  eq = withDecidedJuxtapositions(eq, specs);
   const unknowns = solveUnknownNames(eq, []);
   for (const spec of specs)
     for (const name of (isFunction(spec, 'Element') ? spec.op1 : spec).symbols)

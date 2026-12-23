@@ -41,8 +41,10 @@ import {
 } from '../boxed-expression/async-only-descendants.js';
 import { withCallableBinding } from '../boxed-expression/binders.js';
 import { holdsIndexReadTuple } from '../boxed-expression/index-read-tuple.js';
+import { decidedFormula } from '../boxed-expression/prepare-quotation.js';
 import {
   assignedVariableNames,
+  awaitedOperandOptions,
   bignumPreferred,
   boxBignumResult,
   numericFromExactValue,
@@ -17907,6 +17909,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
 
       evaluate: (ops, options) => {
         const ce = options.engine;
+        const decided = decidedFormula(ops, options.expression);
+        if (decided !== undefined) return decided.evaluate(options);
         // One-operand form over an operand that can be absent as a whole
         // (`missing | list<…>`, a restricted list or a row read): as in
         // `Sum.evaluate`. The product of an absent collection is `Missing`,
@@ -18066,6 +18070,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
 
       evaluateAsync: async (ops, options) => {
         const ce = options.engine;
+        const decided = decidedFormula(ops, options.expression);
+        if (decided !== undefined)
+          return decided.evaluateAsync(awaitedOperandOptions(options));
         // As in the synchronous handler: a one-operand form over an operand
         // that can be absent as a whole. The operand is awaited, and it is
         // evaluated exactly, as in the synchronous handler.
@@ -18363,6 +18370,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           _contextStack,
           _precisionWindow,
         } = options;
+        const decided = decidedFormula(ops, expression);
+        if (decided !== undefined) return decided.evaluate(options);
         // Arity-1 form over an operand that can be absent as a whole (typed
         // `missing | list<…>`: a lazy view over a row read of a list of
         // lists, `Sum(Map(f, At(x, 1)))`, or over a restricted list). `Sum`
@@ -18626,6 +18635,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           _contextStack,
           _precisionWindow,
         } = options;
+        const decided = decidedFormula(ops, expression);
+        if (decided !== undefined)
+          return decided.evaluateAsync(awaitedOperandOptions(options));
         // Arity-1 form over an operand that can be absent as a whole: as in
         // the synchronous handler. The operand is awaited, and it is
         // evaluated exactly, as in the synchronous handler.

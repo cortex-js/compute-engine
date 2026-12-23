@@ -296,6 +296,7 @@ core	Assume	name:assume	lazy	unlisted	untested	(any) scope -> string
 core	BaseForm	name:baseForm	eager	unlisted	untested	(x: T, base: (number | string)?) -> T where T: number
 core	Block	grammar	roles	unlisted	untested	(unknown*) -> unknown
 core	BuiltinFunction	internal	lazy	unlisted	untested	(string | symbol) -> symbol
+core	CallOrMultiply	name:callOrMultiply	lazy	unlisted	untested	(head: any, argument: any, postfixes: any*) -> unknown
 core	CanonicalForm	name:canonicalForm	lazy	unlisted	untested	(any, (string | symbol)*) -> any
 core	CaseFold	name:caseFold	eager	service	untested	(character | string) -> string
 core	CharacterFrom	name:characterFrom	eager	service	untested	(character | string) -> character

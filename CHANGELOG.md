@@ -59,6 +59,14 @@
 
 ### Resolved Issues
 
+- **In a `$…$` formula of an Epsil program, a name declared `any` before a
+  parenthesis is a call or a product according to its value** (CE-4189). With
+  `function g(f: any) { $f(2)$ }`, `g((x) => x + 1)` is now `3`; it was
+  `2(x) => x + 1`, the product of the function and 2. `g(3)` is still `6`. The
+  same holds for a variable that changes from a number to a function, or from a
+  function to a number: after `let k: any = 3` and `k = (x) => x + 1`, `$k(2)$`
+  is now `3`.
+
 - **An Epsil program reads the printed value of a quantity with a product of
   units** (CE-4068). `3 N * 2 m` prints `6 N⋅m`, and `6 N⋅m` in a program was a
   syntax error; it is now the same quantity as `6 N*m`. The dot is also read in
@@ -354,9 +362,7 @@
   product of the function and 2. The same holds for the types `unknown` and
   `expression`, and for a variable of a function or of a `do` block. A function
   body that reads such a variable follows its value: after `f = 3`, it gives the
-  product 6. A parameter declared `any` is still a factor. In a statement that
-  is not in a function, so is a variable to which the same program gives both a
-  number and a function. Declare the type `function` for them.
+  product 6.
 
 - **An oscillatory integral of one sign keeps the adaptive error estimate when
   the original samples reveal a distant peak** (CE-3919). This avoids reporting

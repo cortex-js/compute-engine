@@ -1,0 +1,135 @@
+import type {
+  Expression,
+  IComputeEngine as ComputeEngine,
+} from '../global-types.js';
+import { BoxedType } from '../../common/type/boxed-type.js';
+import { isLibraryOperator } from '../library-shadowing.js';
+import { holdsFunction, isOperatorDef } from './definition-guards.js';
+import { isFunction, isSymbol } from './type-guards.js';
+
+// The juxtaposition `f(x)` whose reading is not known before the evaluation:
+// a call when `f` is a function, a product when it is not. It is kept as
+// `CallOrMultiply(f, x, …postfixes)`. `undecidedJuxtaposition()`
+// (`invisible-operator.ts`) makes it.
+
+const FUNCTION_TYPE = new BoxedType('function');
+
+/** Whether an undecided juxtaposition was made since the module was loaded.
+ * Until then, no expression has to be searched for one. */
+let wasMade = false;
+
+export function mayHoldUndecidedJuxtaposition(): boolean {
+  return wasMade;
+}
+
+/** The undecided juxtaposition of the canonical operands `ops`: the head, the
+ * argument and the postfixes. */
+export function heldJuxtaposition(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): Expression {
+  wasMade = true;
+  return ce._fn('CallOrMultiply', ops);
+}
+
+/** Whether `x` is an undecided juxtaposition. */
+export function isUndecidedJuxtaposition(x: Expression): boolean {
+  return (
+    isFunction(x, 'CallOrMultiply') &&
+    x.isCanonical &&
+    x.nops >= 2 &&
+    isLibraryOperator(x, 'CallOrMultiply')
+  );
+}
+
+/** Whether `head` is a function now. A name is read in the current scope, as
+ * the call of the name is. */
+function isFunctionNow(head: Expression): boolean {
+  if (isSymbol(head)) {
+    const def = head.engine.lookupDefinition(head.symbol);
+    if (isOperatorDef(def) || holdsFunction(def)) return true;
+  }
+  const { type } = head;
+  return (
+    !type.isUnknown && type.type !== 'never' && type.matches(FUNCTION_TYPE)
+  );
+}
+
+/**
+ * The call or the product that the operands `ops` of an undecided
+ * juxtaposition stand for now: a call when the head is a function (`isCall`),
+ * and a product otherwise.
+ */
+export function decidedJuxtaposition(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  isCall: boolean = isFunctionNow(ops[0])
+): Expression {
+  const [head, arg, ...postfixes] = ops;
+  const withPostfixes = (x: Expression): Expression =>
+    postfixes.reduce(
+      (y, postfix) =>
+        isSymbol(postfix, 'Factorial')
+          ? ce.function('Factorial', [y])
+          : ce.function('Power', [y, postfix]),
+      x
+    );
+  if (!isCall) return ce.function('Multiply', [head, withPostfixes(arg)]);
+  return withPostfixes(
+    isSymbol(head)
+      ? ce.function(head.symbol, [arg])
+      : ce.function('Apply', [head, arg])
+  );
+}
+
+/** The operands `ops` with the value of the head in place of a computed head.
+ * A name stays a name: `decidedJuxtaposition()` reads its definition. */
+export function withHeadValue(
+  ops: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  return isSymbol(ops[0]) ? ops : [ops[0].evaluate(), ...ops.slice(1)];
+}
+
+/** Whether the type of the computed head `head` admits a function and another
+ * value. */
+function isUndecidedValue(head: Expression): boolean {
+  const { type } = head;
+  if (type.isUnknown) return true;
+  return (
+    type.type !== 'never' &&
+    !type.matches(FUNCTION_TYPE) &&
+    type.couldMatch(FUNCTION_TYPE)
+  );
+}
+
+/** The decision for a formula, which is not evaluated: a computed head whose
+ * value is not a function stays as written in the product. `undefined` when
+ * only the evaluation can decide: the head has an effect, or it reads the
+ * index of a binder, which has no value yet (`readsIndex`). */
+export function decidedInFormula(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>,
+  readsIndex: boolean
+): Expression | undefined {
+  if (!isSymbol(ops[0]) && isUndecidedValue(ops[0])) {
+    if (readsIndex || !ops[0].isPure) return undefined;
+    const valued = withHeadValue(ops);
+    if (isFunctionNow(valued[0])) return decidedJuxtaposition(ce, valued);
+  }
+  return decidedJuxtaposition(ce, ops);
+}
+
+/** The canonical form of `CallOrMultiply(…ops)`. It is decided when the head
+ * is the name of a function definition, or an expression (a value that
+ * replaced a parameter) whose type tells whether it is a function. */
+export function canonicalCallOrMultiply(
+  ce: ComputeEngine,
+  ops: ReadonlyArray<Expression>
+): Expression {
+  const xs = ops.map((x) => x.canonical);
+  const [head] = xs;
+  const isUndecided = isSymbol(head)
+    ? head.operatorDefinition === undefined
+    : isUndecidedValue(head);
+  return isUndecided ? heldJuxtaposition(ce, xs) : decidedJuxtaposition(ce, xs);
+}

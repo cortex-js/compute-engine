@@ -2418,6 +2418,16 @@ variable whose value the island cannot tell, such as `let A = L |> m` (a unit
 conversion) or the result of a `match`. To multiply one of them, write
 `$A \cdot (2+1)$`, or give the variable a type: `let A: quantity = L |> m`.
 
+A variable or a parameter declared `any` can hold a function or a number. When
+the program does not show which one, the evaluation reads the value: `f(2)` is
+a call for a function, and a product for a number.
+
+```epsil
+function g(f: any) { $f(2)$ }
+[g((x) => x + 1), g(3)]
+// ➔ [3, 6]
+```
+
 A subscript on a list, a tuple or a string of the program is an index, and a
 subscript on a function of the program is its argument:
 

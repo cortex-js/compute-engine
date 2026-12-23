@@ -53,6 +53,35 @@ export function exitFunctionBody(): void {
   branchDepth = savedBranchDepths.pop() ?? 0;
 }
 
+/** For each function literal whose body is canonicalized now, the outermost
+ * first, the number of blocks that enclose it (`bodyDepth`). */
+const literalBodyDepths: number[] = [];
+
+/** `enterFunctionBody()`, for the body of a function literal. */
+export function enterLiteralBody(): void {
+  enterFunctionBody();
+  literalBodyDepths.push(bodyDepth);
+}
+
+/** See `enterLiteralBody()`. */
+export function exitLiteralBody(): void {
+  literalBodyDepths.pop();
+  exitFunctionBody();
+}
+
+/**
+ * True while the body of a function literal that can be a closure is
+ * canonicalized: a literal inside another literal, or inside a block of the
+ * program. The function that it gives can read parameters and locals.
+ */
+export function isInClosure(): boolean {
+  const [programDepth, , , literals] = programPosition ?? [0, 0, 0, 0];
+  return (
+    literalBodyDepths.length > literals + 1 ||
+    literalBodyDepths[literals] > programDepth
+  );
+}
+
 /**
  * Call when the canonicalization of the statements of a block starts, and
  * call `exitBody()` when it ends, also when it throws. A statement of the
@@ -111,14 +140,63 @@ export function isInBodyOrBranch(): boolean {
 
 /** The syntactic position of a direct Program statement during boxing. */
 let programPosition: readonly number[] | undefined;
-export function withProgramStatement<T>(fn: () => T): T {
+/** What `withProgramStatement()` tells of a statement. */
+type ProgramStatement = {
+  /** Whether it is the first statement of the program. */
+  isFirst: boolean;
+  /** Whether it gives a function literal to a name before any statement of
+   * the program writes a variable: a write derives the literal again
+   * (`provisional-application.ts`) only when the definition exists. */
+  isDerivedAgain: boolean;
+  /** The name that it declares. */
+  declares: string | undefined;
+};
+let programStatement: ProgramStatement | undefined;
+export function withProgramStatement<T>(
+  fn: () => T,
+  statement: ProgramStatement
+): T {
   const saved = programPosition;
-  programPosition = [bodyDepth, branchDepth, savedBranchDepths.length];
+  const savedStatement = programStatement;
+  programPosition = [
+    bodyDepth,
+    branchDepth,
+    savedBranchDepths.length,
+    literalBodyDepths.length,
+  ];
+  programStatement = statement;
   try {
     return fn();
   } finally {
     programPosition = saved;
+    programStatement = savedStatement;
   }
+}
+/**
+ * True while the part of a program that is canonicalized now reads the
+ * variable `name` as it is now, whatever the statements before it do:
+ *
+ * - a part of the first statement, outside the blocks, the branches and the
+ *   function literals that the statement holds;
+ * - the function literal that the statement gives to a name, when it is
+ *   derived again after each write of `name`. The initial value of `name`
+ *   itself is not.
+ */
+export function readsPresentValue(name: string): boolean {
+  if (programPosition === undefined || programStatement === undefined)
+    return false;
+  const isInLiteral = literalBodyDepths.length > programPosition[3];
+  if (isInLiteral)
+    return (
+      programStatement.isDerivedAgain && programStatement.declares !== name
+    );
+  return programStatement.isFirst && isProgramStatement();
+}
+/** True while a statement of a program, or a part of one at any depth, is
+ * canonicalized. A statement that runs before it can still change the
+ * variables that it reads. */
+export function isInProgramStatement(): boolean {
+  return programPosition !== undefined;
 }
 export function isProgramStatement(): boolean {
   return (

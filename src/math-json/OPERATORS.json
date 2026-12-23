@@ -1384,6 +1384,22 @@
       ]
     },
     {
+      "name": "CallOrMultiply",
+      "category": "Core",
+      "arity": "variadic",
+      "signature": "(head: any, argument: any, postfixes: any*) -> unknown",
+      "associative": false,
+      "commutative": false,
+      "idempotent": false,
+      "lazy": true,
+      "broadcastable": false,
+      "description": "The call `f(x)` when `f` is a function, and the product `f * x` when it is not (engine-internal). It is the form of `f(x)` in a LaTeX island when only the evaluation tells what `f` is.",
+      "examples": [
+        "CallOrMultiply(3, 2)",
+        "CallOrMultiply(x => x + 1, 2)"
+      ]
+    },
+    {
       "name": "Cancel",
       "category": "Polynomials",
       "arity": "optional",

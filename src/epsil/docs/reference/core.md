@@ -594,6 +594,26 @@ BuiltinFunction("Sqrt")(16)
 // ➔ 4
 ```
 
+### callOrMultiply
+
+MathJSON `CallOrMultiply` · `(head: any, argument: any, postfixes: any*) -> unknown`
+
+- `head` — A function or a factor. Sample: `x => x + 1`.
+- `argument` — The argument, or the other factor. Sample: `2`.
+- `postfixes` — An exponent or the symbol `Factorial`, which applies to the call or to the other factor. Sample: `3`.
+
+The call `f(x)` when `f` is a function, and the product `f * x` when it is not (engine-internal). It is the form of `f(x)` in a LaTeX island when only the evaluation tells what `f` is.
+
+```epsil
+callOrMultiply(3, 2)
+// ➔ 6
+```
+
+```epsil
+callOrMultiply(x => x + 1, 2)
+// ➔ 3
+```
+
 ### canonicalForm
 
 MathJSON `CanonicalForm` · `(any, (string | symbol)*) -> any`

@@ -101,6 +101,10 @@ import {
 } from '../../boxed-expression/quotation.js';
 import { referenceTypeOf, referencesInForce } from '../references.js';
 import { readsActivationHalf } from '../../boxed-expression/binders.js';
+import {
+  decidedJuxtaposition,
+  isUndecidedJuxtaposition,
+} from '../../boxed-expression/undecided-juxtaposition.js';
 import { typeTextBindingsKey } from '../../boxed-expression/type-value-bindings.js';
 import {
   isLibraryLowering,
@@ -3805,6 +3809,26 @@ function lowerOnce(
       )
         decline(e, 'a local call that changes when boxed as Apply');
       return node(call, want, entryResult, expected, helper.captures);
+    }
+    // `f(x)` whose head is a name of type `any`: the product when the
+    // argument of the parameter `f` is a number, and the call or the product
+    // that the value of the variable `f` makes now.
+    if (isUndecidedJuxtaposition(e) && isSymbol(e.op1)) {
+      const head = bound(e.op1.symbol);
+      if (
+        head !== undefined
+          ? widensTo(type(head).lane, 'complex')
+          : e.op1.value !== undefined
+      )
+        return node(
+          head === undefined
+            ? decidedJuxtaposition(ce, e.ops)
+            : decidedJuxtaposition(ce, e.ops, false),
+          want,
+          entryResult,
+          expected,
+          captures
+        );
     }
     const direct = namedCall(e);
     if (direct !== undefined) return node(direct, want, entryResult, expected);

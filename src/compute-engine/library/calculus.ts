@@ -73,6 +73,7 @@ import {
   callsImpureHostOperator,
   holdsComputedName,
   formulaSymbols,
+  withDecidedJuxtapositions,
 } from '../boxed-expression/utils.js';
 import {
   isAbsentArithmeticOperand,
@@ -9733,6 +9734,17 @@ volumes
         const keyed =
           isSymbol(op) && op.operatorDefinition?.derivative !== undefined;
         const literal = isSymbol(op) ? functionLiteralOf(ce, op.symbol) : op;
+        // The rules read the calls and the products of the body. The node
+        // stays on the name of the function when they give no derivative.
+        if (literal !== undefined) {
+          const decided = withDecidedJuxtapositions(literal);
+          if (decided !== literal && !decided.has('CallOrMultiply')) {
+            const result = ce
+              ._fn('Derivative', [decided, ...orderValues])
+              .evaluate();
+            return isFunction(result, 'Derivative') ? undefined : result;
+          }
+        }
         let arity: number | undefined;
         if (isFunction(literal, 'Function')) arity = literal.nops - 1;
         else if (isSymbol(op)) {
@@ -13534,7 +13546,11 @@ volumes
         ]);
       },
       evaluate: ([equation, dependent, independent]) =>
-        dSolve(equation, dependent, independent),
+        dSolve(
+          withDecidedJuxtapositions(equation, [dependent, independent]),
+          dependent,
+          independent
+        ),
     },
 
     RSolve: {

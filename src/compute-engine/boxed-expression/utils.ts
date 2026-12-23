@@ -63,6 +63,11 @@ import { isIterationLimitCancellation } from '../../common/interruptible.js';
 import { parse as parseLatex } from '../latex-syntax/latex-syntax.js';
 import { isTransitivelyPure } from './transitive-purity.js';
 import { isLibraryOperator, isShadowedSymbol } from '../library-shadowing.js';
+import {
+  decidedInFormula,
+  isUndecidedJuxtaposition,
+  mayHoldUndecidedJuxtaposition,
+} from './undecided-juxtaposition.js';
 import { isImaginaryUnitValue, isRealPartZero } from './imaginary-part.js';
 import { functionLiteralParameterName } from './function-literal.js';
 import {
@@ -1829,9 +1834,78 @@ const MAX_LAMBDA_INLINE = 1000;
 
 /** The budget of `inlineLambdaApplications()`, and the variables of the
  * formula operator that asks for the inlining, which no binder of an
- * inlined body keeps as its name (`betaReduceLambda()`). */
-type InlineBudget = { n: number; avoid?: ReadonlySet<string> };
+ * inlined body keeps as its name (`betaReduceLambda()`). With `only`, the
+ * other calls are kept. `indexes` are the names that the operator of the
+ * whole expression binds (the index of a `Sum`). */
+type InlineBudget = {
+  n: number;
+  avoid?: ReadonlySet<string>;
+  only?: (call: Expression) => boolean;
+  indexes?: ReadonlySet<string>;
+};
 
+/** Whether `expr` holds an undecided juxtaposition, or calls a user function
+ * whose body does, at any depth. */
+function reachesUndecidedJuxtaposition(
+  expr: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
+  if (!isFunction(expr) || seen.has(expr)) return false;
+  // A numeric store holds only numbers, and `ops` would box each of them.
+  if (expr._numericStore !== undefined) return false;
+  seen.add(expr);
+  if (isUndecidedJuxtaposition(expr)) return true;
+  const literal = userFunctionLiteral(expr);
+  return (
+    (literal !== undefined && reachesUndecidedJuxtaposition(literal, seen)) ||
+    expr.ops.some((op) => reachesUndecidedJuxtaposition(op, seen))
+  );
+}
+
+/**
+ * `expr` with each undecided juxtaposition replaced by the call or the product
+ * that it stands for now, and with each call of a user function whose body has
+ * one replaced by that body. An operator that holds a formula (`D`,
+ * `Integrate`, `Solve`, `Sum`) reads this form: its rules read the bodies, and
+ * they know the calls and the products.
+ *
+ * A variable that only a body reads has its value there, as in the call: with
+ * `a = 5`, `D(h(x), x)` for `h(x) = a(x)` is 5. The names of `expr` and of
+ * `formula`, the other operands of the operator, stay names. `indexes` are the
+ * names that the operator gives a value for each evaluation of `expr`.
+ */
+export function withDecidedJuxtapositions(
+  expr: Expression,
+  formula: readonly Expression[] = [],
+  indexes?: ReadonlySet<string>
+): Expression {
+  if (!mayHoldUndecidedJuxtaposition()) return expr;
+  // The calls of an operand held as written have no definition yet.
+  const written = expr.canonical;
+  if (!reachesUndecidedJuxtaposition(written)) return expr;
+  const decided = inlineLambdaApplications(written, {
+    n: MAX_LAMBDA_INLINE,
+    only: (call) => reachesUndecidedJuxtaposition(call),
+    indexes,
+  });
+  const names = freeSymbolNames(written);
+  for (const x of formula) freeSymbolNames(x, names);
+  const values: Record<string, Expression> = {};
+  for (const name of freeSymbolNames(decided)) {
+    if (names.has(name)) continue;
+    const def = expr.engine.lookupDefinition(name);
+    if (!isValueDef(def) || def.value.isConstant) continue;
+    const { value } = def.value;
+    if (isNumber(value)) values[name] = value;
+  }
+  return Object.keys(values).length === 0
+    ? decided
+    : decided.subs(values, { canonical: true });
+}
+
+/** `expr` with each application of a user function replaced by the body of the
+ * function, and with each undecided juxtaposition decided
+ * (`decidedInFormula()`). */
 export function inlineLambdaApplications(
   expr: Expression,
   budget: InlineBudget = { n: MAX_LAMBDA_INLINE },
@@ -1839,7 +1913,22 @@ export function inlineLambdaApplications(
 ): Expression {
   if (!isFunction(expr)) return expr;
 
-  if (budget.n > 0) {
+  // The value of a head that an enclosing binder binds is not known here.
+  if (
+    isUndecidedJuxtaposition(expr) &&
+    !(isSymbol(expr.op1) && enclosing.has(expr.op1.symbol))
+  ) {
+    const readsIndex =
+      !isSymbol(expr.op1) &&
+      [...freeSymbolNames(expr.op1)].some(
+        (name) => enclosing.has(name) || budget.indexes?.has(name) === true
+      );
+    const decided = decidedInFormula(expr.engine, expr.ops, readsIndex);
+    if (decided !== undefined)
+      return inlineLambdaApplications(decided, budget, enclosing);
+  }
+
+  if (budget.n > 0 && budget.only?.(expr) !== false) {
     const reduced = betaReduceLambda(expr, enclosing, budget.avoid);
     if (reduced !== undefined) {
       budget.n -= 1;

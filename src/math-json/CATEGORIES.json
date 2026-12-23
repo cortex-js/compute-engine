@@ -370,6 +370,7 @@
       "BaseForm",
       "Block",
       "BuiltinFunction",
+      "CallOrMultiply",
       "CanonicalForm",
       "CaseFold",
       "CharacterFrom",
