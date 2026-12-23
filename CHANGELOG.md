@@ -258,6 +258,17 @@
   error in the first statement that fails or before it, a run now gives the
   same error as `epsil check`.
 
+- **A function mapped over a variable reads the new elements after the variable
+  is assigned elements of another type** (CE-4085). With `L` holding `[1, 2]`,
+  `s = ce.box(["Sum", ["Map", ["Function", "x", "x"], "L"]])` and then
+  `L` assigned `[1.5, 2.5]`, `s.evaluate()` was an `incompatible-type` error.
+  It is now `4`. The `count`, `each()`, `at()` and `contains()` of a `Map`, a
+  `Filter` or a `FlatMap` had the same error: `Map(x => 1, t)` had a count of
+  `3` and not `1` after `t`, which held a dictionary, was assigned
+  `Set(1, 2, 3)`. When the function cannot take the first elements at all, as
+  `x => x + 1` over strings, the expression stays an error after the
+  assignment: box it again.
+
 ## 0.234.0 _2026-12-22_
 
 ### New Features

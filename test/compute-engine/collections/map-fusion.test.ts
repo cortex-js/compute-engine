@@ -1148,22 +1148,40 @@ describe('Map fusion: Error elements bubble, they are not laundered', () => {
    * it — fused ≡ unfused is the fusion contract, and the drift was silent.
    */
 
-  /** `Map(z ↦ z * 2, Map(y ↦ y + 1, cs))` — both levels lower. The parameters
-   * are AUTO-STAMPED from `cs`'s element type at box time, so reassigning `cs`
-   * to a list with a `real` element makes the inner level error on it. */
-  const stack = (ce: ComputeEngine, outerBody: any): any =>
+  /** `Map(z ↦ z * 2, Map(y ↦ y + 1, cs))`: both levels lower. `y` is the
+   * parameter of the inner level. An annotation that the author writes is a
+   * contract: after `cs` is assigned a list with a `real` element, the inner
+   * level gives an error for that element. */
+  const stack = (ce: ComputeEngine, outerBody: any, y: any): any =>
     ce.box([
       'Map',
       ['Function', outerBody, 'z'],
-      ['Map', ['Function', ['Add', 'y', 1], 'y'], 'cs'],
+      ['Map', ['Function', ['Add', 'y', 1], y], 'cs'],
     ] as any);
 
-  test('the auto-stamped shape propagates the error on each() and at()', () => {
+  test('the inferred shape follows the new element type on each() and at() (CE-4085)', () => {
     const ce = new ComputeEngine();
     ce.assign('cs', ce.box(['List', 1, 2, 3] as any));
-    const fused = stack(ce, ['Multiply', 'z', 2]);
+    const fused = stack(ce, ['Multiply', 'z', 2], 'y');
+    const general = stack(ce, ['Block', 0, ['Multiply', 'z', 2]], 'y');
+    expect(lowerMapSpine(fused)).toBeDefined();
+    expect(lowerMapSpine(general)).toBeUndefined();
+    expect(drainRe(fused)).toEqual([4, 6, 8]);
+
+    ce.assign('cs', ce.box(['List', 1, 2.5, 3] as any));
+    expect(drainRe(fused)).toEqual([4, 7, 8]);
+    expect(drainRe(general)).toEqual([4, 7, 8]);
+    expect(fused.at(2)!.toString()).toBe('7');
+    expect(general.at(2)!.toString()).toBe('7');
+  });
+
+  test('the annotated shape propagates the error on each() and at()', () => {
+    const ce = new ComputeEngine();
+    const y = ['Typed', 'y', 'integer'];
+    ce.assign('cs', ce.box(['List', 1, 2, 3] as any));
+    const fused = stack(ce, ['Multiply', 'z', 2], y);
     // The declining spelling of the same outer level (two-statement Block).
-    const general = stack(ce, ['Block', 0, ['Multiply', 'z', 2]]);
+    const general = stack(ce, ['Block', 0, ['Multiply', 'z', 2]], y);
     expect(lowerMapSpine(fused)).toBeDefined();
     expect(lowerMapSpine(general)).toBeUndefined();
     expect([...fused.each()].map((x: any) => x.toString())).toEqual([

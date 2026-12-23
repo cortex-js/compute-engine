@@ -676,6 +676,7 @@ import {
   noteNodeScope,
   readContext,
   recordLazyViewContext,
+  shareLazyViewRecord,
   lazyViewActivationOf,
 } from './lazy-view-context.js';
 import { isInferredTypedParameter } from './inferred-annotations.js';
@@ -1834,6 +1835,31 @@ export class BoxedFunction
     }
     stamp.rechecked = { half, version, call: fresh };
     return fresh;
+  }
+
+  /** The call that gives the elements of this collection now: this call
+   * boxed again when what its record compares changed
+   * (`_reboxedForCallee()`), else this call. The type and the value of this
+   * call are those of the same call.
+   *
+   * Example: with `L := [1, 2]`, `Map(x ↦ x, L)` gives its parameter the type
+   * `integer`. After `L := [1.5, 2.5]`, a walk that keeps this type gives two
+   * `incompatible-type` errors, where the evaluation gives `[1.5, 2.5]`. The
+   * count of a set of results would be wrong too, because the errors are
+   * distinct elements.
+   *
+   * The types that the record compares are read in the activation that this
+   * collection keeps, and the new call keeps the same activation
+   * (`lazy-view-context.ts`). An invalid call stays as it is, except a
+   * collection whose only errors are failed cells of its source
+   * (`isInvalidNonCollection()`), as in `_canonicalToEvaluate()`. */
+  private _currentCall(): BoxedFunction {
+    if (this.#calleeStamp === undefined || isInvalidNonCollection(this))
+      return this;
+    const call = inLazyViewContext(this, () => this._reboxedForCallee());
+    if (!(call instanceof BoxedFunction)) return this;
+    shareLazyViewRecord(this, call);
+    return call;
   }
 
   /** The memo of `_reboxedForFreeHead()`: the definition half the name
@@ -8134,12 +8160,14 @@ export class BoxedFunction
     if (!this.isValid) {
       const rechecked = this._recheckedTree();
       if (rechecked !== this) return rechecked;
-    } else {
+    }
+    if (!isInvalidNonCollection(this)) {
       // A call that its callee accepted, when the definition of the name
       // changed after the call was boxed, is evaluated as the same call
       // boxed against the definition as it is now (`_reboxedForCallee()`):
       // the new function can refuse the operands, or give other parameter
-      // names to the named arguments.
+      // names to the named arguments. A collection whose only errors are
+      // failed cells of its source is such a call too.
       const reboxed = this._reboxedForCallee();
       if (reboxed !== undefined) return reboxed;
     }
@@ -8351,6 +8379,8 @@ export class BoxedFunction
   }
 
   get isCollection(): boolean {
+    const call = this._currentCall();
+    if (call !== this) return call.isCollection;
     // An invalid tree is not a collection, except a `List` or `Set` literal
     // that holds a failed cell, and a collection operator whose only errors
     // sit in the cells of such literals (`isInvalidNonCollection()`): a walk
@@ -8389,6 +8419,8 @@ export class BoxedFunction
   }
 
   get isIndexedCollection(): boolean {
+    const call = this._currentCall();
+    if (call !== this) return call.isIndexedCollection;
     if (isInvalidNonCollection(this)) return false;
     // A tuple is a value, not a collection (see `isCollection`).
     if (this._operator === 'Tuple') return false;
@@ -8464,12 +8496,16 @@ export class BoxedFunction
   }
 
   get isLazyCollection(): boolean {
+    const call = this._currentCall();
+    if (call !== this) return call.isLazyCollection;
     if (isInvalidNonCollection(this)) return false;
     if (this._optedOutOfCollection) return false;
     return this.baseDefinition?.collection?.isLazy?.(this) ?? false;
   }
 
   contains(rhs: Expression): boolean | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.contains(rhs);
     if (this._optedOutOfCollection) return undefined;
     // A handler that walks the collection (the `contains` of `Take` or
     // `Filter`) can meet an inner collection that it cannot walk: its
@@ -8675,6 +8711,8 @@ export class BoxedFunction
   }
 
   get count(): number | bigint | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.count;
     if (this._optedOutOfCollection) return undefined;
     // A call whose canonical handler refused its operands has no count:
     // `Interval("'bad'", 1)` does not take the count `Infinity` of a valid
@@ -9050,6 +9088,8 @@ export class BoxedFunction
   }
 
   get isEmptyCollection(): boolean | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.isEmptyCollection;
     if (!this.isCollection) return undefined;
     const handler = this.operatorDefinition?.collection?.isEmpty;
     if (handler === undefined) return undefined;
@@ -9057,6 +9097,8 @@ export class BoxedFunction
   }
 
   get isFiniteCollection(): boolean | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.isFiniteCollection;
     if (!this.isCollection) return undefined;
     // Written-out data (`_isLiteralData()`) is a `List` or a `Tuple` of the
     // library, whose `isFinite` handler always answers `true`. The memo
@@ -9069,6 +9111,8 @@ export class BoxedFunction
   }
 
   get isEnumerableCollection(): boolean | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.isEnumerableCollection;
     if (isInvalidNonCollection(this)) return false;
     if (this.baseDefinition?.collection !== undefined) {
       // Handlers present: they own the answer. An instance that opted out of
@@ -9206,6 +9250,8 @@ export class BoxedFunction
    * @internal
    */
   _eachSteps(route: ApplyOptions): ElementSteps | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call._eachSteps(route);
     const handlers = this.operatorDefinition?.collection;
     const handler = handlers?.walkSteps;
     const asyncIterator =
@@ -9333,6 +9379,8 @@ export class BoxedFunction
   }
 
   private _eachInReadingContext(): Generator<Expression> {
+    const call = this._currentCall();
+    if (call !== this) return call._eachInReadingContext();
     // An operator that opted out of being a collection for THIS instance has
     // inert handlers: enumerate nothing rather than iterate a scalar.
     if (this._optedOutOfCollection) return (function* () {})();
@@ -9508,6 +9556,8 @@ export class BoxedFunction
   ):
     | Generator<PromiseLike<unknown>, Expression | undefined, unknown>
     | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call._atSteps(index, route);
     const handlers = this.operatorDefinition?.collection;
     const handler = handlers?.atSteps;
     const atAsync = handler === undefined ? handlers?.atAsync : undefined;
@@ -9615,6 +9665,8 @@ export class BoxedFunction
   ):
     | Generator<PromiseLike<unknown>, Expression | undefined | null, unknown>
     | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call._impureAtFromCompleteWalk(index, route);
     if (
       this.operatorDefinition?.collection?.elementMemo !== true ||
       this._optedOutOfCollection
@@ -9727,6 +9779,8 @@ export class BoxedFunction
   }
 
   private _atInReadingContext(index: number): Expression | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call._atInReadingContext(index);
     if (this._optedOutOfCollection) return undefined;
     const handler = this.operatorDefinition?.collection?.at;
     if (!handler) {
@@ -9981,6 +10035,8 @@ export class BoxedFunction
   }
 
   get(index: Expression | string): Expression | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.get(index);
     if (this._optedOutOfCollection) return undefined;
     const at = this.operatorDefinition?.collection?.at;
     if (at === undefined) return undefined;
@@ -9991,6 +10047,8 @@ export class BoxedFunction
   }
 
   indexWhere(predicate: (element: Expression) => boolean): number | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.indexWhere(predicate);
     if (this._optedOutOfCollection) return undefined;
     const indexWhere = this.operatorDefinition?.collection?.indexWhere;
     if (indexWhere)
@@ -10007,6 +10065,8 @@ export class BoxedFunction
   }
 
   subsetOf(rhs: Expression, strict: boolean): boolean | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.subsetOf(rhs, strict);
     // Not a collection: it has no elements to be contained in `rhs`.
     if (this._optedOutOfCollection) return false;
     // A missing handler means "cannot say", not "no" — a hard `false` here
