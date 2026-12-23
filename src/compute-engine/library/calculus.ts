@@ -93,6 +93,7 @@ import {
 } from '../boxed-expression/type-guards.js';
 import {
   ANONYMOUS_SLOT_NAMES,
+  freeAnonymousSlots,
   functionLiteralParameterName,
   functionLiteralParameterNames,
   isFunctionLiteralParameter,
@@ -9437,6 +9438,36 @@ function loneFormulaLiteral(
 }
 
 /**
+ * The integrand of `Integrate` when the limits name the variables `vars` and
+ * `integrand` has a slot (`_`, `_1`, …), or `undefined` for any other
+ * integrand.
+ *
+ * The limits give the parameters of the integrand, so the slot is a parameter
+ * of the function around the integral: in `3 |> integrate(_*t, t)` it is the
+ * piped value, and the integrand is `t ↦ _*t`, as the operand of
+ * `Limit(_*t, t, 2)` is. The slot must stay free in the integral.
+ * `canonicalFunctionLiteral()` would make it the parameter of the integrand,
+ * and the stage of the pipe would have no slot.
+ *
+ * An integrand that is only a slot is not made into a literal, because its
+ * value can be a function.
+ */
+function integrandWithOuterSlots(
+  ce: ComputeEngine,
+  integrand: Expression,
+  vars: ReadonlyArray<Expression>
+): Expression | undefined {
+  if (vars.length === 0) return undefined;
+  const body = withoutParentheses(integrand);
+  if (body === undefined || isFunction(body, 'Function')) return undefined;
+  if (freeAnonymousSlots(body).size === 0) return undefined;
+  if (isSymbol(body)) return body.canonical;
+  return canonicalFunctionLiteralArguments(ce, [body, ...vars], {
+    liftedBody: true,
+  });
+}
+
+/**
  * The function literal of the integrand of `Integrate` when no limit names
  * a variable (`Integrate(√x, Limits(Nothing, 0, 1))`), or `undefined` to
  * keep `fn`, the literal that `canonicalFunctionLiteral()` made from the
@@ -11636,10 +11667,17 @@ volumes
         if (isSymbol(integrand))
           integrand = devolveValueElements(ce, [integrand])[0];
 
-        let f = canonicalFunctionLiteral(
-          integrand,
-          vars.length > 0 ? { params: vars } : undefined
-        );
+        let f =
+          integrandWithOuterSlots(ce, integrand, vars) ??
+          canonicalFunctionLiteral(
+            integrand,
+            vars.length > 0
+              ? { params: vars }
+              : isFunction(withoutParentheses(integrand), 'Function')
+                ? undefined
+                : // With no named variable, a slot is a bound variable.
+                  { liftedBody: true }
+          );
         if (!f) return null;
 
         // When no limit names a variable (`\int_0^1 \sqrt{x}`, with no

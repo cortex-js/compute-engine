@@ -3070,6 +3070,22 @@ function* pipeContainerSteps(
     : ce._fn('Tuple', results);
 }
 
+/** Whether `expr` holds a call of a calculus operator or a solver with a free
+ * slot (`_`, `_1`, …) in its operands. A list stored as numbers holds none,
+ * and reading its `ops` would box every element. */
+function hasSlotInFormula(expr: Expression): boolean {
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): boolean => {
+    if (!isFunction(e) || e._numericStore !== undefined || seen.has(e))
+      return false;
+    seen.add(e);
+    if (isFormulaHead(e.operator) && freeAnonymousSlots(e).size > 0)
+      return true;
+    return e.ops.some(visit);
+  };
+  return visit(expr);
+}
+
 function pipeStep(
   ce: ComputeEngine,
   x: Expression,
@@ -3169,12 +3185,29 @@ function pipeStep(
   // Canonicalization can lift a bare formula to a Function, hiding
   // the placeholder. Place the request while the slot is still visible.
   let f = canonicalWithFreshPlaceholders(stageForMap);
+  let directSlot = false;
   if (isFormulaHead(f.operator) && isFunction(stageForMap)) {
     const index = stageForMap.operator === 'Apply' ? 1 : 0;
     const slot = stageForMap.ops[index];
-    if (isSymbol(slot, '_') || isSymbol(slot, '_1'))
+    directSlot = isSymbol(slot, '_') || isSymbol(slot, '_1');
+    if (directSlot)
       f = pipeCompletedCall(ce, index, { call: f, written: stageForMap });
   }
+  // A slot inside the formula of a calculus operator or a solver, as in
+  // `t^2 |> D(_*t, t)`: the stage is `_ ↦ D(_*t, t)`, made from the stage as
+  // written. The variable of the operator is then also the variable of the
+  // piped formula. A literal made below from the canonical stage would
+  // substitute the piped value without that rule.
+  // A direct slot of `ReplaceAll` or `IsSame` is prepared below, and must
+  // still be visible there.
+  if (
+    !directSlot &&
+    f.operator !== 'ReplaceAll' &&
+    f.operator !== 'IsSame' &&
+    freeAnonymousSlots(f).size > 0 &&
+    hasSlotInFormula(f)
+  )
+    f = canonicalFunctionLiteral(stageForMap) ?? f;
   // A direct pipe slot supplies the topic value just as an implicit slot
   // does. Make that request here before the slot becomes a parameter.
   if (isFunction(f, 'ReplaceAll') || isFunction(f, 'IsSame')) {

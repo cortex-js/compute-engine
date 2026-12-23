@@ -2,6 +2,14 @@
 
 ### Resolved Issues
 
+- **A value piped into an integral with a slot takes the place of the slot**
+  (CE-4421). `3 |> integrate(_*t, t)` was `9/2 * _1` and is now `3/2 * t^2`, and
+  `3 |> integrate(_*t, (t, 0, 1))` was an error and is now `3/2`. A formula given
+  to a slot in `D`, `integrate`, `limit`, `series` or `solve` is also read in the
+  variable of the operator, as for a written function: `t^2 |> D(_*t, t)` was
+  `t^2` and is now `3t^2`, and `map(limit(_*t, t, 2), [t^2])` was `[2t^2]` and is
+  now `[8]`.
+
 - **A list with several `for` clauses puts the value of an earlier index in a
   derivative, an integral, a limit or a solution of a later clause** (CE-4419).
   `[m for k in 1..2, m in [D(k*z^2, z)]]` was `[2k * z,2k * z]` and is now

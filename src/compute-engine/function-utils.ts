@@ -919,6 +919,9 @@ export function canonicalFunctionLiteral(
 
   const ce = expr.engine;
   let [body, params] = anonymousParameters(expr);
+  // The slots of an operand that the caller names a lifted body (`ND(_^2, 1)`)
+  // are bound variables. Any other slot receives an argument.
+  const argumentSlots = params.length > 0 && options?.liftedBody !== true;
 
   if (params.length === 0) {
     // There are no wildcards
@@ -982,6 +985,7 @@ export function canonicalFunctionLiteral(
 
   return canonicalFunctionLiteralArguments(ce, [body, ...params], {
     liftedBody: true,
+    argumentSlots,
   });
 }
 
@@ -1487,6 +1491,10 @@ export function canonicalFunctionLiteralArguments(
      * stays the product `2x`, as it does for the index of a `Sum`
      * (`_isLiftedBodyParameter`). */
     liftedBody?: boolean;
+    /** True when the parameters of a lifted body are the slots of a shorthand
+     * function, which receive the arguments of a call
+     * (`_isArgumentParameter`). */
+    argumentSlots?: boolean;
     /** True for the second boxing of a body (see `typesToBoxAgain()`): the
      * body is not boxed a third time. */
     secondBoxing?: boolean;
@@ -1853,7 +1861,8 @@ export function canonicalFunctionLiteralArguments(
     undefined,
     true,
     options?.liftedBody === true,
-    declaredHints
+    declaredHints,
+    options?.argumentSlots === true
   );
   // A rest parameter is a finite `List`: `Count` and `Length` of it are
   // typed `integer` (`markRestParameter()`, D11 of
