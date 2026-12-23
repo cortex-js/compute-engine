@@ -1385,6 +1385,14 @@
   `D(symbol("x", 1000001)^2, x1000001)` is `2 * x1000001`; it was 0. The same
   holds for `integrate` and `polynomialDegree`.
 
+- **A `Subscript` with an integer larger than 1,000,000 is the symbol that it
+  names** (CE-4140), as with a smaller integer.
+  `["D", ["Power", ["Subscript", "x", 1000001], 2], "x_1000001"]` is
+  `2 * x_1000001`; it was 0. With `x_1000001` equal to 5,
+  `["Add", ["Subscript", "x", 1000001], 1]` is 6; it stayed unevaluated. The
+  symbols of LaTeX (`x_{1000001}`) were not affected. A sequence can also be
+  defined with such a shift: `s_{n+1000001} := 2 s_n` was an error.
+
 - **In a function of an Epsil module, a derivative cancels with the same symbol
   of the module** (CE-3736). With
   `export function f() { cos(q) - D(sin(q), q) }` in a module, `f()` is 0 in the

@@ -124,6 +124,7 @@ import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { readsNoVariable } from '../boxed-expression/kind-compare.js';
 import {
   asBigint,
+  asIndexInteger,
   asSmallInteger,
   toInteger,
 } from '../boxed-expression/numerics.js';
@@ -5808,8 +5809,7 @@ function isRingConstantOperand(d: OperandDescriptor | undefined): boolean {
 /**
  * The small non-negative integer an operand's handler-visible type carries,
  * or `null`. The bound mirrors `asSmallInteger`, the value reader of the
- * expression shape: a value outside it names no numeral base and no compound
- * symbol part.
+ * expression shape: a value outside it names no numeral base.
  */
 function smallIntegerOperandValue(
   d: OperandDescriptor | undefined
@@ -5819,25 +5819,35 @@ function smallIntegerOperandValue(
   return v >= -SMALL_INTEGER && v <= SMALL_INTEGER ? v : null;
 }
 
-/** A symbol's name, or a small integer's decimal spelling — the two operand
- * shapes that fold into a compound symbol name. */
-function nameOrSmallInteger(
-  d: OperandDescriptor | undefined
-): string | undefined {
+/**
+ * Is this operand a symbol or a non-negative integer literal — the two
+ * operand shapes that fold into a compound symbol name?
+ *
+ * The descriptor twin of `sym(x) ?? compoundIndexDigits(x)`. An exact integer
+ * is read from its fraction, because a literal's type carries no value past
+ * 2^53. A big decimal past 2^53 has neither, and the answer is `false`: its
+ * exponent, which `asIndexInteger()` limits, is not in the descriptor.
+ */
+function isNameOrIndexOperand(d: OperandDescriptor | undefined): boolean {
   const s = d?.structureOf?.();
-  if (s?.kind === 'symbol') return s.name;
-  return compoundIndexDigits(smallIntegerOperandValue(d));
+  if (s?.kind === 'symbol') return true;
+  if (s?.kind !== 'number') return false;
+  if (s.rational) return s.rational[1] === 1n && s.rational[0] >= 0n;
+  const v = operandLiteralValue(d!);
+  return v !== undefined && Number.isInteger(v) && v >= 0;
 }
 
 /**
- * The digits a small-integer subscript contributes to a compound symbol name,
- * or `undefined` for a negative one: `x_{-2}` cannot fold, because `x_-2` is
- * not a valid symbol name (the `-` is refused), and folding it produced an
- * `Error` node where a symbolic `Subscript(x, -2)` is the right answer.
+ * The digits an integer subscript contributes to a compound symbol name, or
+ * `undefined` for any other subscript. An integer of any size is accepted: an
+ * index left in a `Subscript` call is read as a constant by the operators that
+ * look for a variable by its name (`D`, `Integrate`). A negative integer is
+ * not: `x_-2` is not a valid symbol name (the `-` is refused), so `x_{-2}`
+ * stays the symbolic `Subscript(x, -2)`.
  */
-function compoundIndexDigits(n: number | null | undefined): string | undefined {
-  if (n === null || n === undefined || n < 0) return undefined;
-  return n.toString();
+function compoundIndexDigits(x: Expression): string | undefined {
+  const n = asIndexInteger(x);
+  return n === null || n < 0n ? undefined : n.toString();
 }
 
 /**
@@ -5867,15 +5877,12 @@ function writtenBaseName(expr: Parameters<typeof sym>[0]): string | undefined {
   return writtenSymbolName(expr);
 }
 
-/** The text a subscript operand contributes to a compound symbol name: a
- * string literal's text (which may be empty), a symbol's name, or a small
- * integer's spelling. */
-function compoundSymbolPart(
-  d: OperandDescriptor | undefined
-): string | undefined {
+/** Does this subscript operand fold into a compound symbol name: a string
+ * literal that is not empty, a symbol, or a non-negative integer? */
+function isCompoundSymbolPart(d: OperandDescriptor | undefined): boolean {
   const s = d?.structureOf?.();
-  if (s?.kind === 'string') return s.text;
-  return nameOrSmallInteger(d);
+  if (s?.kind === 'string') return s.text !== '';
+  return isNameOrIndexOperand(d);
 }
 
 /**
@@ -14454,18 +14461,16 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           if (symbolDef?.value?.subscriptEvaluate)
             return BoxedType.forResult('number', ce._typeResolver);
           // Check if this would become a compound symbol (simple subscript)
-          const sub = compoundSymbolPart(op2);
-          if (sub) return BoxedType.forResult('symbol', ce._typeResolver);
+          if (isCompoundSymbolPart(op2))
+            return BoxedType.forResult('symbol', ce._typeResolver);
           // Check for InvisibleOperator of symbols/numbers (also becomes compound symbol)
           const sub2 = op2?.structureOf?.();
           if (
             sub2?.kind === 'application' &&
-            sub2.head === 'InvisibleOperator'
-          ) {
-            const parts = sub2.children.map((x) => nameOrSmallInteger(x));
-            if (parts.every((p) => p !== undefined && p !== null))
-              return BoxedType.forResult('symbol', ce._typeResolver);
-          }
+            sub2.head === 'InvisibleOperator' &&
+            sub2.children.every(isNameOrIndexOperand)
+          )
+            return BoxedType.forResult('symbol', ce._typeResolver);
           // Complex subscript - return 'unknown' to allow numeric inference
           return BoxedType.forResult('unknown', ce._typeResolver);
         }
@@ -14638,7 +14643,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           const subStr =
             (isString(op2) ? op2.string : undefined) ??
             (isWrittenName ? sym(op2) : undefined) ??
-            compoundIndexDigits(asSmallInteger(op2));
+            compoundIndexDigits(op2);
 
           if (subStr) return ce.symbol(baseName + '_' + subStr);
 
@@ -14647,10 +14652,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // e.g., `A_{CD}` -> `A_CD`, `x_{ij}` -> `x_ij`, `T_{max}` -> `T_max`
           // Use parentheses for expressions: `A_{(CD)}` remains as subscript expression.
           if (isFunction(op2, 'InvisibleOperator')) {
-            const parts = op2.ops.map(
-              (x) => sym(x) ?? compoundIndexDigits(asSmallInteger(x))
-            );
-            if (parts.every((p) => p !== undefined && p !== null)) {
+            const parts = op2.ops.map((x) => sym(x) ?? compoundIndexDigits(x));
+            if (parts.every((p) => p !== undefined)) {
               return ce.symbol(baseName + '_' + parts.join(''));
             }
           }
@@ -14683,7 +14686,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // name that the literal gives: `A_{(3)}` and `A_{3+0}` are `A_3`.
           const part =
             (isString(index) ? index.string : undefined) ??
-            compoundIndexDigits(asSmallInteger(index));
+            compoundIndexDigits(index);
           if (part) return ce.symbol(baseName + '_' + part);
         }
 
@@ -14728,8 +14731,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // names: once the index is known, `x_{k+1}` with `k := 3` IS the
           // symbol `x_4`, exactly as the written `x_4` would have
           // canonicalized. So the index is evaluated, and an index that
-          // comes out as a string, a symbol or a non-negative small integer
-          // (the three spellings the canonical handler folds into a compound
+          // comes out as a string, a symbol or a non-negative integer (the
+          // three spellings the canonical handler folds into a compound
           // name) resolves to that compound symbol, which then evaluates to
           // its value if one is assigned. The base and a symbol index use
           // their WRITTEN names (`writtenBaseName`, `writtenSymbolName`). Any
@@ -14750,7 +14753,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           const part =
             (isString(evaluated) ? evaluated.string : undefined) ??
             writtenSymbolName(evaluated) ??
-            compoundIndexDigits(asSmallInteger(evaluated));
+            compoundIndexDigits(evaluated);
           if (part !== undefined && part !== '')
             return ce
               .symbol(`${baseName}_${part}`)
@@ -19020,7 +19023,7 @@ function subscriptedName(
     if (isString(x)) return x.string;
     const name = writtenSymbolName(x);
     if (name !== undefined) return name;
-    return isNumber(x) ? compoundIndexDigits(asSmallInteger(x)) : undefined;
+    return compoundIndexDigits(x);
   };
   const name = part(subscript);
   if (name !== undefined && name !== '') return `${base}_${name}`;
@@ -19040,15 +19043,15 @@ function subscriptedName(
  */
 function shiftedIndex(
   subscript: Expression
-): { variable: string; shift: number } | undefined {
+): { variable: string; shift: bigint } | undefined {
   const isAdd = isFunction(subscript, 'Add');
   if (!isAdd && !isFunction(subscript, 'Subtract')) return undefined;
   if (subscript.nops !== 2) return undefined;
   const [a, b] = subscript.ops;
   const [n, k] = isAdd && !isSymbol(a) ? [b, a] : [a, b];
   const variable = isSymbol(n) ? writtenSymbolName(n) : undefined;
-  if (variable === undefined || !isNumber(k)) return undefined;
-  const shift = asSmallInteger(k);
+  if (variable === undefined) return undefined;
+  const shift = asIndexInteger(k);
   if (shift === null) return undefined;
   return { variable, shift: isAdd ? shift : -shift };
 }
@@ -19062,7 +19065,7 @@ function shiftedIndex(
 function shiftedValue(
   ce: ComputeEngine,
   base: string,
-  { variable, shift }: { variable: string; shift: number },
+  { variable, shift }: { variable: string; shift: bigint },
   value: Expression
 ): Expression {
   const index = ce.function('Add', [ce.symbol(variable), ce.number(-shift)]);

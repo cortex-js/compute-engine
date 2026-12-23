@@ -53,7 +53,7 @@ import { isValidSymbol, validateSymbol } from '../../math-json/symbols.js';
 import { checkDeadline } from '../../common/interruptible.js';
 
 import { isOne } from '../numerics/rationals.js';
-import { asBigint, asSmallInteger } from './numerics.js';
+import { asBigint, asIndexInteger } from './numerics.js';
 
 import { canonicalAdd } from './arithmetic-add.js';
 import { canonicalMultiply } from './arithmetic-mul-div.js';
@@ -2385,7 +2385,7 @@ function compoundSymbolPolicies(
   if (isSymbol(index)) return ['name', 'name'];
   if (
     isFunction(index, 'InvisibleOperator') &&
-    index.ops.every((x) => isSymbol(x) || (asSmallInteger(x) ?? -1) >= 0)
+    index.ops.every((x) => isSymbol(x) || (asIndexInteger(x) ?? -1n) >= 0n)
   )
     return ['name', 'names'];
   return undefined;

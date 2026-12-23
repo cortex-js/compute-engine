@@ -68,15 +68,18 @@ describe('an expression index of a subscript is canonical', () => {
 describe('an index read by value that is a bare symbol keeps a marker', () => {
   const marked: MathJsonExpression = ['Subscript', 'A', ['Delimiter', 'n']];
 
-  test.each(['A_{(n)}', 'A_{((n))}', 'A_{n+0}', 'A_{1\\cdot n}', 'A_{\\frac{n}{1}}'])(
-    '%s has the marker',
-    (latex) => {
-      const e = new ComputeEngine().parse(latex);
-      expect(e.json).toEqual(marked);
-      expect(e.latex).toBe('A_{(n)}');
-      expect(e.isCanonical).toBe(true);
-    }
-  );
+  test.each([
+    'A_{(n)}',
+    'A_{((n))}',
+    'A_{n+0}',
+    'A_{1\\cdot n}',
+    'A_{\\frac{n}{1}}',
+  ])('%s has the marker', (latex) => {
+    const e = new ComputeEngine().parse(latex);
+    expect(e.json).toEqual(marked);
+    expect(e.latex).toBe('A_{(n)}');
+    expect(e.isCanonical).toBe(true);
+  });
 
   test('a plain name stays a compound symbol', () => {
     expect(json('A_n')).toBe('A_n');
@@ -122,7 +125,11 @@ describe('an index read by value that is a bare symbol keeps a marker', () => {
     expect(ce.parse('A_{(n)}').evaluate().json).toBe(42);
     expect(ce.parse('A_{(n)}').N().json).toBe(42);
     ce.assign('n', 2.5);
-    expect(ce.parse('A_{(n)}').evaluate().json).toEqual(['Subscript', 'A', 2.5]);
+    expect(ce.parse('A_{(n)}').evaluate().json).toEqual([
+      'Subscript',
+      'A',
+      2.5,
+    ]);
   });
 
   describe('saving and restoring keeps the value', () => {
@@ -167,9 +174,12 @@ describe('an index read by value that is a bare symbol keeps a marker', () => {
     test.each([
       ['A_{n+m}', { m: 0 }],
       ['A_{k\\cdot n}', { k: 1 }],
-    ])('a rewrite that reduces %s to the symbol n adds the marker', (latex, sub) => {
-      expect(ce.parse(latex).subs(sub).json).toEqual(marked);
-    });
+    ])(
+      'a rewrite that reduces %s to the symbol n adds the marker',
+      (latex, sub) => {
+        expect(ce.parse(latex).subs(sub).json).toEqual(marked);
+      }
+    );
     test('a rewrite that reduces the index in a sum still reads its value', () => {
       const sum = ce.parse('\\sum_{n=1}^{3} A_{n+m}');
       const values = ['Add', 'A_1', 'A_2', 'A_3'];
@@ -195,7 +205,9 @@ describe('an index read by value that is a bare symbol keeps a marker', () => {
         ['List', 1, 2, 3],
         'n',
       ]);
-      expect(e.subs({ A: 'Integers' }).isSame(ce.parse('\\Z_{(n)}'))).toBe(true);
+      expect(e.subs({ A: 'Integers' }).isSame(ce.parse('\\Z_{(n)}'))).toBe(
+        true
+      );
     });
     test('map() keeps the marker', () => {
       expect(
@@ -226,9 +238,9 @@ describe('an index read by value that is a bare symbol keeps a marker', () => {
 
   test('a symbol passed as a canonical expression is a value', () => {
     const ce = new ComputeEngine();
-    expect(ce.function('Subscript', [ce.symbol('A'), ce.symbol('n')]).json).toEqual(
-      marked
-    );
+    expect(
+      ce.function('Subscript', [ce.symbol('A'), ce.symbol('n')]).json
+    ).toEqual(marked);
   });
 
   test('a written name stays a name in each partial form', () => {
@@ -280,7 +292,9 @@ describe('an index read by value that is a bare symbol keeps a marker', () => {
     expect(ce.parse('(x)').json).toBe('x');
     expect(ce.parse('(x)+1').json).toEqual(['Add', 'x', 1]);
     expect(ce.box(['Delimiter', 'x']).json).toBe('x');
-    expect(ce.box(['Delimiter', 'x'], { form: 'raw' }).canonical.json).toBe('x');
+    expect(ce.box(['Delimiter', 'x'], { form: 'raw' }).canonical.json).toBe(
+      'x'
+    );
     expect(
       ce.box(['Add', ['Delimiter', 'x'], 1], { form: 'structural' }).canonical
         .json
@@ -289,14 +303,19 @@ describe('an index read by value that is a bare symbol keeps a marker', () => {
     expect(ce.function('Delimiter', [ce.symbol('x')]).json).toBe('x');
     expect(ce.box(['Delimiter', ce.symbol('x')]).json).toBe('x');
     expect(
-      ce.parse('(\\pi)^2', { form: 'structural' }).canonical.isSame(ce.parse('\\pi^2'))
+      ce
+        .parse('(\\pi)^2', { form: 'structural' })
+        .canonical.isSame(ce.parse('\\pi^2'))
     ).toBe(true);
     expect(
-      ce.box(['Power', ['Delimiter', 'x'], 2], { form: ['Number'] }).canonical.json
+      ce.box(['Power', ['Delimiter', 'x'], 2], { form: ['Number'] }).canonical
+        .json
     ).toEqual(['Power', 'x', 2]);
     expect(
-      ce.parse('(x)-x', { form: 'raw' }).subs({ x: ce.symbol('y') }).canonical.simplify()
-        .json
+      ce
+        .parse('(x)-x', { form: 'raw' })
+        .subs({ x: ce.symbol('y') })
+        .canonical.simplify().json
     ).toBe(0);
   });
 });
@@ -340,6 +359,108 @@ describe('the written name of a base survives a rebuild', () => {
     expect(ce.box(e.json).isSame(e)).toBe(true);
     expect(ce.parse(e.latex).isSame(e)).toBe(true);
     expect(e.simplify().isSame(e)).toBe(true);
+  });
+});
+
+describe('CE-4140: an integer index of any size is a part of a name', () => {
+  test('the derivative by the symbol that the subscript names', () => {
+    const ce = new ComputeEngine();
+    const derivative = ce.box([
+      'D',
+      ['Power', ['Subscript', 'x', 1000001], 2],
+      'x_1000001',
+    ]);
+    expect(derivative.evaluate().json).toEqual(['Multiply', 2, 'x_1000001']);
+  });
+
+  test('the value of the symbol is read', () => {
+    const ce = new ComputeEngine();
+    ce.assign('x_1000001', 5);
+    const sum = ce.box(['Add', ['Subscript', 'x', 1000001], 1]);
+    expect(sum.evaluate().json).toBe(6);
+  });
+
+  // On each side of the limit of a small integer and of a safe integer.
+  test.each(['1000000', '1000001', '9007199254740993', '12345678901234567890'])(
+    'the index %s',
+    (digits) => {
+      const ce = new ComputeEngine();
+      const index = { num: digits };
+      const json = (x: MathJsonExpression) => ce.box(x).json;
+      expect(json(['Subscript', 'x', index])).toBe(`x_${digits}`);
+      expect(json(['Subscript', 'x', ['Delimiter', index]])).toBe(
+        `x_${digits}`
+      );
+      expect(json(['Subscript', 'x', ['InvisibleOperator', 'a', index]])).toBe(
+        `x_a${digits}`
+      );
+      // A node that did not go through the canonical handler has the type of
+      // the symbol that it names.
+      const node = ce._fn('Subscript', [ce.symbol('x'), ce.box(index)]);
+      expect(String(node.type)).toBe('symbol');
+    }
+  );
+
+  test('an index that evaluates to a large integer', () => {
+    const ce = new ComputeEngine();
+    ce.assign('k', 1000000);
+    ce.assign('x_1000001', 5);
+    expect(ce.box(['Subscript', 'x', ['Add', 'k', 1]]).evaluate().json).toBe(5);
+  });
+
+  test('an assignment to a large index defines the name', () => {
+    const ce = new ComputeEngine();
+    ce.box(['Assign', ['Subscript', 'y', 1000001], 7]).evaluate();
+    expect(ce.box('y_1000001').evaluate().json).toBe(7);
+  });
+
+  test('a name with a value wins over a list and over a function', () => {
+    const ce = new ComputeEngine();
+    ce.assign('v', ce.box(['List', 1, 2]));
+    ce.assign('v_1000001', 9);
+    expect(ce.box(['Subscript', 'v', 1000001]).evaluate().json).toBe(9);
+
+    ce.assign('f', ce.box(['Function', ['Multiply', 2, 'n'], 'n']));
+    expect(ce.box(['Subscript', 'f', 1000001]).evaluate().json).toBe(2000002);
+    ce.assign('f_1000001', 3);
+    expect(ce.box(['Subscript', 'f', 1000001]).evaluate().json).toBe(3);
+  });
+
+  test('the letters of a joined name are not expanded as macros', () => {
+    const ce = new ComputeEngine();
+    ce.declare('a', { macro: ['Add', 'b', 1] });
+    expect(
+      ce.box(['Subscript', 'x', ['InvisibleOperator', 'a', 1000001]]).json
+    ).toBe('x_a1000001');
+  });
+
+  test.each([[-1000001], [1000001.5]])('the index %s makes no name', (n) => {
+    const e = new ComputeEngine().box(['Subscript', 'x', n]);
+    expect(e.json).toEqual(['Subscript', 'x', n]);
+  });
+
+  test('an index too large to write out as digits stays symbolic', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box(['Subscript', 'x', ['Power', 10, 600000000]]);
+    const value = e.evaluate({ numericApproximation: true });
+    expect(value.operator).toBe('Subscript');
+    expect(String(value.type)).toBe('unknown');
+
+    // A declared macro makes the boxing read the parts of a joined index.
+    ce.declare('a', { macro: ['Add', 'b', 1] });
+    const joined = ['InvisibleOperator', 'a', { num: '1e+600000000' }];
+    expect(
+      ce.box(['Subscript', 'x', joined] as MathJsonExpression).operator
+    ).toBe('Subscript');
+  });
+
+  test('a sequence is defined with a shift of any size', () => {
+    const ce = new ComputeEngine();
+    const shifted = ['Subscript', 's', ['Add', 'n', 1000001]];
+    const value = ['Multiply', 2, ['Subscript', 's', 'n']];
+    ce.box(['Assign', shifted, value] as MathJsonExpression).evaluate();
+    ce.box(['Assign', ['Subscript', 's', 1], 5]).evaluate();
+    expect(ce.box(['Subscript', 's', 1000002]).evaluate().json).toBe(10);
   });
 });
 
