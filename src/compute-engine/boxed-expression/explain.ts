@@ -10,15 +10,8 @@ import type {
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
 import { simplifyFromOutside } from './simplify.js';
-import { findUnivariateRoots, rootsAsEquations } from './solve.js';
-import {
-  emptyRootsAnswer,
-  filterPeriodicRootsByAssumptions,
-  filterRootsByAssumptions,
-  guardedRealPolynomialRoots,
-  partialRootListReason,
-  withoutPeriodicDuplicates,
-} from './solve-domain.js';
+import { rootsAsEquations } from './solve.js';
+import { rootsOfEquation, type IncompleteReason } from './solve-domain.js';
 import { solveSystem } from './solve-system.js';
 import { withArbitraryIndexes } from './arbitrary-constants.js';
 import { normalizedUnknownsForSolve, liftIntegrand } from './utils.js';
@@ -167,7 +160,7 @@ function explainSolveWithIndexes(
 }
 
 /**
- * Univariate solve: the same steps as the plain `solve()` (`tracedRoots()`),
+ * Univariate solve: the roots of the plain `solve()` (`rootsOfEquation()`),
  * with the trace accumulator attached.
  * Step values are *equations* — the state of the equation after each phase —
  * ending with the candidate roots, rejected candidates (if any), and the
@@ -185,7 +178,7 @@ function explainSolveUnivariate(
     : ce.function('Equal', [canonical, ce.Zero]);
 
   const trace: RuleSteps = [];
-  const roots = tracedRoots(ce, canonical, x, trace);
+  const roots = rootsOfEquation(ce, canonical, x, trace);
   if (typeof roots === 'string')
     return incompleteSolveExplanation(ce, initial, x, trace, roots, verbosity);
 
@@ -201,74 +194,6 @@ function explainSolveUnivariate(
     result: ce.function('List', [...roots]),
     steps: curateChain(initial, trace, verbosity),
   };
-}
-
-/** Why `solve()` has no answer for an equation: see
- * `incompleteSolveExplanation()`. */
-type IncompleteReason = 'factor' | 'non-invertible' | 'undecided' | 'no-roots';
-
-/**
- * The list of roots that `solve()` gives for the single equation `equation`
- * in `x`, or the reason why `solve()` returns `null`. The steps of the root
- * finder, and a step for each group of roots that is removed, are added to
- * `trace`; the step that names the solutions is left to the caller.
- */
-function tracedRoots(
-  ce: ComputeEngine,
-  equation: Expression,
-  x: string,
-  trace: RuleSteps
-): ReadonlyArray<Expression> | IncompleteReason {
-  const stats = { candidates: false, undecided: false };
-  const roots = findUnivariateRoots(equation, x, 0, trace, stats);
-  // For an unknown declared `real`, the polynomial roots with their
-  // conditions, as `solve()` gives them (`guardedRealPolynomialRoots()`).
-  // An assumption on the unknown that is not decided at a root gives no
-  // answer.
-  const realRoots = stats.undecided
-    ? guardedRealPolynomialRoots(ce, equation, x, undefined, false)
-    : undefined;
-  if (realRoots !== undefined)
-    return filterRootsByAssumptions(ce, realRoots, x) ?? 'undecided';
-  // A list that is only a part of the roots: `solve()` returns `null`
-  const reason = partialRootListReason(equation, x, roots, stats);
-  if (reason !== undefined) return reason;
-  // An assumption that removes a root of a periodic equation, whose family
-  // can hold other roots, gives no answer, as in `solve()`
-  // (`filterPeriodicRootsByAssumptions()`).
-  const filtered = filterPeriodicRootsByAssumptions(ce, equation, x, roots);
-  if (filtered === undefined) return 'undecided';
-
-  if (filtered.length < roots.length) {
-    const dropped = roots.filter((r) => !filtered.some((f) => f.isSame(r)));
-    trace.push({
-      value: rootsAsEquations(ce, x, dropped),
-      because: 'solve.filter-domain',
-    });
-  }
-
-  // An empty list is the answer only when `solve()` gives it too
-  // (`emptyRootsAnswer()`): else `solve()` returns `null`. When a test of a
-  // candidate was not decided (the type `real` at `±√a`), the reason is
-  // `undecided`.
-  if (filtered.length === 0) {
-    const answer = emptyRootsAnswer(ce, equation, x, stats, false);
-    if (answer === undefined) return stats.undecided ? 'undecided' : 'no-roots';
-    return isFunction(answer) ? answer.ops : [];
-  }
-
-  // The same list as `solve()`: one root of each family of a periodic
-  // equation (`withoutPeriodicDuplicates()`). A step names the roots that
-  // are removed.
-  const unique = withoutPeriodicDuplicates(ce, equation, x, filtered);
-  if (unique.length < filtered.length) {
-    const dropped = filtered.filter((r) => !unique.some((u) => u.isSame(r)));
-    trace.push({
-      value: rootsAsEquations(ce, x, dropped),
-      because: 'solve.periodic-duplicate',
-    });
-  }
-  return unique;
 }
 
 /**
@@ -414,7 +339,7 @@ function incompleteSolveExplanation(
 
 /**
  * Alternatives (`Or`) of univariate equations: solve each operand as a
- * single equation (`tracedRoots()`), then merge the roots with the same
+ * single equation (`rootsOfEquation()`), then merge the roots with the same
  * JSON-key dedup as the plain `solveOr()`. A per-operand `'solve.case'` step
  * frames each branch; a final `'solve.roots'` step holds the merged union.
  */
@@ -443,7 +368,7 @@ function explainSolveOr(
 
     // A case with no answer can have roots that are not in the other lists:
     // `solve()` returns `null` for the alternatives.
-    const roots = tracedRoots(ce, op, x, trace);
+    const roots = rootsOfEquation(ce, op, x, trace);
     if (typeof roots === 'string')
       return incompleteSolveExplanation(
         ce,

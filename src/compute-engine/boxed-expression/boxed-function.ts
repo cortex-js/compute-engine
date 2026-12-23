@@ -488,15 +488,7 @@ import { NumericValue } from '../numeric-value/types.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 import type { BigDecimal } from '../../big-decimal/index.js';
 
-import { findUnivariateRoots } from './solve.js';
-import {
-  emptyRootsAnswer,
-  filterPeriodicRootsByAssumptions,
-  filterRootsByAssumptions,
-  partialRootListReason,
-  guardedRealPolynomialRoots,
-  withoutPeriodicDuplicates,
-} from './solve-domain.js';
+import { filterRootsByAssumptions, rootsOfEquation } from './solve-domain.js';
 import { solveSystem, solveOr } from './solve-system.js';
 import { solveCongruence } from './solve-congruence.js';
 import { withArbitraryIndexes } from './arbitrary-constants.js';
@@ -8358,66 +8350,9 @@ export class BoxedFunction
         );
     }
 
-    // A list of roots that is only a part of the roots is not an answer:
-    // `null`, as for an equation the solver cannot solve. This is the case
-    // when the unknown is in a function that the root finder cannot invert
-    // and that is not periodic (`(x - 1)·BesselJ(0, x) = 0` gives only `1`),
-    // and when a factor of a product gives no root and is not shown to have
-    // none (`(x - 2)(x + e^x) = 0` gives only `2`). A root template that the
-    // host added to `ce.solveRules` is accepted. See
-    // `partialRootListReason()`.
-    const stats = { candidates: false, undecided: false };
-    const roots = findUnivariateRoots(this, varNames[0], 0, undefined, stats);
-    if (roots === null) return null;
-    // For an unknown declared `real`, a polynomial root that is real for
-    // some values of a parameter only is kept with its condition, as the
-    // `Solve` operator does (`guardedRealPolynomialRoots()`).
-    if (stats.undecided) {
-      const realRoots = guardedRealPolynomialRoots(
-        this.engine,
-        this,
-        varNames[0],
-        undefined,
-        false
-      );
-      if (realRoots !== undefined)
-        return (
-          filterRootsByAssumptions(this.engine, realRoots, varNames[0]) ?? null
-        );
-    }
-    if (partialRootListReason(this, varNames[0], roots, stats) !== undefined)
-      return null;
-    // Route in-scope bound assumptions on the unknown through the same root
-    // filter the domain pipeline uses: `assume(n > 0)` should drop the negative
-    // root of `n^2 = 16`. Applied at this OUTER boundary (not inside the
-    // recursive `findUnivariateRoots`, which re-enters with substituted
-    // variables) so both `expr.solve('n')` and the `Solve` operator benefit.
-    // An assumption that is not decided at a root gives no answer: `null`.
-    // So does an assumption that removes a root of a periodic equation,
-    // whose family can hold other roots (`filterPeriodicRootsByAssumptions()`).
-    const kept = filterPeriodicRootsByAssumptions(
-      this.engine,
-      this,
-      varNames[0],
-      roots
-    );
-    if (kept === undefined) return null;
-    // One root of each family of a periodic equation: `sin(x) = -1` gives
-    // `-π/2` and not also `3π/2` (`withoutPeriodicDuplicates()`).
-    if (kept.length > 0)
-      return withoutPeriodicDuplicates(this.engine, this, varNames[0], kept);
-    // An empty list states that there is no root. It is the answer only when
-    // the `Solve` operator gives it too (`emptyRootsAnswer()`): `e^x = x + 2`
-    // has roots that the root finder cannot find, and the answer is `null`.
-    // An identity (`x = x`) gives a list with one free parameter.
-    const answer = emptyRootsAnswer(
-      this.engine,
-      this,
-      varNames[0],
-      stats,
-      false
-    );
-    return answer === undefined ? null : isFunction(answer) ? answer.ops : [];
+    // A reason (a string) means that there is no answer: `null`.
+    const roots = rootsOfEquation(this.engine, this, varNames[0]);
+    return typeof roots === 'string' ? null : roots;
   }
 
   get isCollection(): boolean {

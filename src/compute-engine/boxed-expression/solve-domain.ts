@@ -14,6 +14,7 @@ import {
 import type {
   IComputeEngine as ComputeEngine,
   Expression,
+  RuleSteps,
 } from '../global-types.js';
 import { isFunction, isNumber, isSymbol, sym } from './type-guards.js';
 import {
@@ -45,6 +46,7 @@ import {
   hasHostSolveRules,
   lambertWForm,
   realRootGuard,
+  rootsAsEquations,
   temporaryUnknownName,
   unknownType,
   withExactIntegerExponents,
@@ -6069,6 +6071,86 @@ export function guardedRealPolynomialRoots(
     condition,
     hasSideConditions
   );
+}
+
+/**
+ * Why there is no answer for an equation (`rootsOfEquation()`): a reason of
+ * `partialRootListReason()`, or `'no-roots'` when the root finder gave no
+ * root and the equation is not shown to have none (`emptyRootsAnswer()`).
+ */
+export type IncompleteReason =
+  'factor' | 'non-invertible' | 'undecided' | 'no-roots';
+
+/**
+ * The roots of the single equation `equation` in `x`, or the reason why there
+ * is no answer. An `equation` that is not an `Equal` is read as
+ * `equation = 0`.
+ *
+ * `expr.solve()` and `expr.explain('solve')` both use this function, so that
+ * an explanation has the roots that `solve()` gives. When there is a `trace`,
+ * the steps of the root finder and a step for each group of removed roots are
+ * added to it. The step that names the solutions is left to the caller.
+ */
+export function rootsOfEquation(
+  ce: ComputeEngine,
+  equation: Expression,
+  x: string,
+  trace?: RuleSteps
+): ReadonlyArray<Expression> | IncompleteReason {
+  const traceRemoved = (
+    because: string,
+    before: ReadonlyArray<Expression>,
+    after: ReadonlyArray<Expression>
+  ) => {
+    if (!trace || after.length >= before.length) return;
+    const removed = before.filter((r) => !after.some((a) => a.isSame(r)));
+    trace.push({ value: rootsAsEquations(ce, x, removed), because });
+  };
+
+  const stats = { candidates: false, undecided: false };
+  const roots = findUnivariateRoots(equation, x, 0, trace, stats);
+
+  // For an unknown declared `real`, a polynomial root that is real for some
+  // values of a parameter only is kept with its condition, as the `Solve`
+  // operator does (`guardedRealPolynomialRoots()`).
+  const realRoots = stats.undecided
+    ? guardedRealPolynomialRoots(ce, equation, x, undefined, false)
+    : undefined;
+  if (realRoots !== undefined)
+    return filterRootsByAssumptions(ce, realRoots, x) ?? 'undecided';
+
+  // A list that is only a part of the roots is not an answer:
+  // `(x - 1)·BesselJ(0, x) = 0` gives only `1`, and `(x - 2)(x + e^x) = 0`
+  // gives only `2` (`partialRootListReason()`).
+  const reason = partialRootListReason(equation, x, roots, stats);
+  if (reason !== undefined) return reason;
+
+  // The assumptions on the unknown: `n > 0` removes the negative root of
+  // `n^2 = 16`. They are applied here and not in `findUnivariateRoots()`,
+  // which calls itself with other variables. There is no answer when an
+  // assumption is not decided at a root, or when it removes a root of a
+  // periodic equation whose family can hold other roots
+  // (`filterPeriodicRootsByAssumptions()`).
+  const kept = filterPeriodicRootsByAssumptions(ce, equation, x, roots);
+  if (kept === undefined) return 'undecided';
+  traceRemoved('solve.filter-domain', roots, kept);
+
+  // An empty list states that there is no root. It is the answer only when
+  // the `Solve` operator gives it too (`emptyRootsAnswer()`): `e^x = x + 2`
+  // has roots that the root finder cannot find. An identity (`x = x`) gives
+  // a list with one free parameter. When a test of a candidate was not
+  // decided (the type `real` at `±√a`), the reason is `'undecided'`.
+  if (kept.length === 0) {
+    const answer = emptyRootsAnswer(ce, equation, x, stats, false);
+    if (answer === undefined) return stats.undecided ? 'undecided' : 'no-roots';
+    return isFunction(answer) ? answer.ops : [];
+  }
+
+  // One root of each family of a periodic equation: `sin(x) = -1` gives
+  // `-π/2` and not also `3π/2` (`withoutPeriodicDuplicates()`).
+  const unique = withoutPeriodicDuplicates(ce, equation, x, kept);
+  traceRemoved('solve.periodic-duplicate', kept, unique);
+  return unique;
 }
 
 /**
