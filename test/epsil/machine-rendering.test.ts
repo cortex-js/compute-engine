@@ -193,6 +193,169 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// The interpreter keeps these results as views when they come from more than
+// 100 elements (CE-4295).
+const long = 'let xs = listFrom(1..110)\n';
+const ends = '[1,5,2,3,4,...,106,107,108,109,110]';
+test('a list computed from a long list prints its two ends', () => {
+  expect(printed(long + 'print(insert(xs, 2, 5))\n42')).toEqual({
+    interpreted: [ends],
+    compiled: [ends],
+    value: 42,
+  });
+});
+
+test.each([
+  ['arithmetic on a range', 'print((1..110) + 1)'],
+  ['a comparison', 'print(xs > 3)'],
+  ['deleteAt', 'print(deleteAt(xs, 2))'],
+  ['replaceAt', 'print(replaceAt(xs, 2, 7))'],
+  ['partition', 'print(partition(1..110, 10))'],
+  ['slidingWindow', 'print(slidingWindow(xs, 2))'],
+  ['chunkBy', 'print(chunkBy(xs, x => x))'],
+  // The number of elements of the source decides, not of the result.
+  [
+    'a source of 100 elements',
+    'print(insert(1..100, 2, 5), deleteAt(1..100, 2), (1..100) + 1)\n' +
+      'print(slidingWindow(1..100, 2, 2), chunkBy(1..100, x => x))',
+  ],
+  [
+    'a source of 101 elements',
+    'print(insert(1..101, 2, 5), deleteAt(1..101, 2), (1..101) + 1)\n' +
+      'print(slidingWindow(1..101, 2, 2), chunkBy(1..101, x => x))',
+  ],
+  ['arithmetic on a list of numbers', 'print(xs + 1, xs * 0.5, -xs)'],
+  ['other operators', 'print(!(xs > 3), 3 < xs < 5, bitAnd(xs, 1), "{xs}")'],
+  ['an operand that is a view', 'print(insert(xs, 1, 2) + 1, xs + (1..110))'],
+  ['a list of points', 'print(listFrom([[i, i] for i in 1..110]) + 1)'],
+  ['a pipe', 'print(xs |> insert(_, 2, 5))\nprint(xs |> partition(_, 10))'],
+  [
+    'an appended view',
+    'print(append(insert(xs, 1, 2), 3), join([3], xs > 4), append(xs, 3))',
+  ],
+  [
+    'a list of the elements',
+    'print(listFrom(insert(xs, 2, 5)), sort(insert(xs, 2, 5)))',
+  ],
+  ['a computed operand', 'let a = -xs > -3\nprint(a)'],
+  // An assignment lists a view that names a list.
+  [
+    'a variable',
+    'let a = xs > 3\nlet b = insert(xs, 2, 5)\nlet c = (1..110) + 1\n' +
+      'let d = b + 1\nprint(a, b, c, d)\nprint(insert(a, 1, true))',
+  ],
+  [
+    'a scalar variable',
+    'let n = 3\nlet a = (1..110) > n\nprint(a)\n' +
+      'function f(k) { let b = (1..110) > k\nprint(b) }\nf(3)',
+  ],
+  ['a literal', 'let a = insert(xs, 2, 5)\nprint([a, 1], (a, 1), {a: a})'],
+  ['an assigned element', 'xs[2] = 7\nprint(xs)'],
+  ['assigned elements', 'xs[1..2] = [7, 8]\nprint(xs)'],
+  // The interpreter lists a view of more than 32 changes.
+  ['32 changes', 'for i in 1..32 { xs[i] = 0 }\nprint(xs)'],
+  ['33 changes', 'for i in 1..33 { xs[i] = 0 }\nprint(xs)'],
+  [
+    'a list that grows',
+    'let a = [1]\nfor i in 1..105 { a = insert(a, 1, i)\n' +
+      'if i % 35 == 0 { print(a) } }',
+  ],
+  [
+    'views in a view',
+    'print([insert(xs, 2, k) for k in 1..2], [xs > k for k in 1..2])',
+  ],
+  [
+    'a branch',
+    'print(if xs[1] > 0 { insert(xs, 2, 5) } else { xs })\n' +
+      'print(if xs[1] > 1 { insert(xs, 2, 5) } else { xs })',
+  ],
+  [
+    'a printed parameter',
+    'function show(s, z) { print(s, z) }\nlet a = xs > 3\n' +
+      'show("a", insert(xs, 2, 5))\nshow("b", xs)\nshow("c", a)\n' +
+      'show("d", xs > 3)\nshow("e", 1..110)\nshow("f", [insert(xs, 2, 5)])',
+  ],
+  [
+    'the result of a function',
+    'function f(z) { let q = insert(z, 1, 2)\nprint(q)\nq }\n' +
+      'let a = f(xs)\nprint(a)\nprint(f([1]))',
+  ],
+  // The length of the result decides for arithmetic on a view.
+  [
+    'arithmetic on a view of 100 elements',
+    'let a = deleteAt(1..101, 2)\nprint(a + 1)',
+  ],
+  // Only the run time knows whether the view keeps the name of a list.
+  [
+    'a variable with a value from two branches',
+    'let a = if xs[1] > 0 { xs > 3 } else { (1..110) > 3 }\nprint(a)\n' +
+      'let b = if xs[1] > 1 { xs > 3 } else { (1..110) > 3 }\nprint(b)',
+  ],
+  [
+    'a parameter with two kinds of view',
+    'function g(z) { let q = insert(z, 1, true)\nprint(q)\nlet w = z\n' +
+      'print(z, w) }\ng(xs > 3)\ng((1..110) > 3)',
+  ],
+  [
+    'a loop variable that holds a list',
+    'for r in [listFrom(1..110), listFrom(2..111)] { let a = r > 2\n' +
+      'print(a, r > 3) }\nfor k in 1..2 { let a = (1..110) > k\nprint(a) }',
+  ],
+  [
+    'a short row in a callback',
+    'print([[1, 2], [3, 4]] |> map(r => { let a = r > 2\na }))',
+  ],
+  [
+    'an incremented element',
+    'xs[3] += xs[4]\nprint(xs)\nlet m = listFrom([listFrom([0, 0]) for i in 1..120])\n' +
+      'm[2, 1] += 5\nprint(m)\nlet s = [1, 2]\ns[1] += 1\nprint(s)',
+  ],
+  [
+    'an index with an effect',
+    'let k = 0\nfunction next() scope { k = k + 1\nk }\nxs[next()] += 5\n' +
+      'print(k, xs)',
+  ],
+  [
+    'a list increased by a view that names a list',
+    'let a = zeros(110)\na += xs |> map(x => x * 2)\na += xs + (1..110)\n' +
+      'let b = xs\nb += xs\nprint(a, b)',
+  ],
+  [
+    'arithmetic on arithmetic on a list that can be a view',
+    'if xs[1] > 5 { xs[1] += 1 }\nprint(xs * 2 + 1)\n' +
+      'let b = insert(1..100, 1, 0)\nprint(2 * b + 1, insert(1..100, 1, 0) + 1)\n' +
+      'xs[1] += 1\nprint(xs * 2 + 1, insert(xs, 1, 1) * 2 + 1)',
+  ],
+  [
+    'a short variable that is increased',
+    'let a = deleteAt(1..101, 2)\na += 1\nlet t = 0\nfor k in 1..3 { t += k }\n' +
+      'let v = [1, 2, 3]\nv += 1..3\nprint(a, t, v, v + 1)',
+  ],
+  [
+    'a function called with two kinds of view',
+    'function g(z) { let q = insert(z, 1, true)\nq }\n' +
+      'print(g((1..110) > 3), g(xs > 3))\nprint(g(xs > 3), g((1..110) > 3))',
+  ],
+  [
+    'a changed list in the branch of a nested list',
+    'let a = [1, 2]\nlet b = [3, 4]\na[1] += 1\n(a[1], a[2]) := (a[2], a[1])\n' +
+      'print(if a[1] > 0 { [a for i in 1..2] } else { [b for i in 1..2] })',
+  ],
+  [
+    'a pipe into the name of a function',
+    'let a = insert(xs, 2, 5)\nprint(a |> abs, xs |> abs)',
+  ],
+  [
+    'swapped elements',
+    'for i in 1..16 { (xs[i], xs[i + 1]) := (xs[i + 1], xs[i]) }\nprint(xs)\n' +
+      'xs[1] += 1\nprint(xs)',
+  ],
+])('a long computed list matches the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(long + source + '\n42');
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
 test.each([
   // One variable holds a list and a view at different times.
   `let xs = ${literal}\nprint(xs)\nxs = reverse(xs)`,

@@ -68,6 +68,15 @@
 
 ### Behavior Changes
 
+- **A structured compiled program prints a list computed from more than 100
+  elements as the interpreter does** (CE-4295): the first five elements, `...`,
+  and the last five. With `xs` a list of the integers from 1 to 110,
+  `print(insert(xs, 2, 5))` wrote every element in a program compiled with
+  `structured: true`, and now writes `[1,5,2,3,4,...,106,107,108,109,110]`. The
+  same applies to `deleteAt`, `replaceAt`, `partition`, `slidingWindow` and
+  `chunkBy`, to `xs[1] += 1`, to a comparison (`xs > 3`), and to arithmetic on a
+  range. Use `print(listFrom(…))` to write every element.
+
 - **`a(3)!!` with `a` not declared is the double factorial of the call `a(3)`**
   (CE-4245), as `a(3)!` is its factorial. It was the product of `a` and `3!!`.
 

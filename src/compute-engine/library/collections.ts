@@ -5537,7 +5537,7 @@ function eagerElementsOf(xs: Expression): Expression[] | undefined {
  * uses about ten JavaScript frames for each level, so this depth uses a
  * small part of the call stack.
  */
-const MAX_REBUILD_VIEW_DEPTH = 32;
+export const MAX_REBUILD_VIEW_DEPTH = 32;
 
 /** True when `node` is a lazy view of `Insert`, `DeleteAt` or `ReplaceAt`
  * (with one position) of the library. A node of a user operator with one of

@@ -1,6 +1,8 @@
 import { Complex } from 'complex.js';
 import { besselI, sinc } from '../compute-engine/numerics/special-functions.js';
 import { DISPLAY_MATERIALIZATION } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
+import { MAX_SIZE_EAGER_COLLECTION } from '../compute-engine/collection-utils.js';
+import { MAX_REBUILD_VIEW_DEPTH } from '../compute-engine/library/collections.js';
 import { MAX_DISPLAYED_ARRAY_CELLS } from '../compute-engine/boxed-expression/object-walk.js';
 import { Proposition } from '../compute-engine/symbolic/logic-utils.js';
 import { machineRendering } from './machine-rendering.js';
@@ -27,6 +29,7 @@ import {
   orthogonalPolynomial,
   orthogonalPolynomialComplex,
 } from '../compute-engine/numerics/orthogonal-polynomials.js';
+import type { Origin } from './machine-previews.js';
 import { machineText } from './machine-text.js';
 import { unitText } from './machine-unit-text.js';
 import {
@@ -329,28 +332,61 @@ function nestedText(x: unknown) {
   return typeof x === 'string' ? JSON.stringify(x) : text(x);
 }
 
-// The number of nested views in a list that a function prints
-// (`planPreviews()`). Only the copy that the call passes has an entry.
-const viewDepths = new WeakMap<unknown[], number>();
+// The arrays that are lazy views in the interpreter because their source is
+// long. `rebuilds` is the number of nested rebuilds (`insert`, `deleteAt`,
+// `replaceAt`) at the start of the view. A view that keeps the name of a
+// variable with a list is `named`: an assignment makes it a list.
+const longViews = new WeakMap<
+  unknown[],
+  { rebuilds: number; named: boolean }
+>();
 
-function markViews(x: unknown, depth: number): unknown {
-  if (!list(x) || (!depth && !viewDepths.has(x))) return x;
+/** Record that an array is a long view when an operator maps over more
+ * elements than the interpreter computes at once. */
+function longCells(x: unknown, named: boolean): unknown {
+  if (list(x) && x.length > MAX_SIZE_EAGER_COLLECTION)
+    longViews.set(x, { rebuilds: 0, named });
+  return x;
+}
+
+/** The array of a value that the interpreter keeps as a list. A copy, because
+ * another name can hold the same array as a view. */
+function listed(x: unknown): unknown {
+  return list(x) && longViews.has(x) ? x.slice() : x;
+}
+
+/** The array that a variable holds after an assignment. */
+function stored(x: unknown): unknown {
+  return list(x) && longViews.get(x)?.named ? x.slice() : x;
+}
+
+// The nested views of a list that a function prints (`planPreviews()`). Only
+// the copy that the call passes has an entry.
+const viewLevels = new WeakMap<unknown[], readonly boolean[]>();
+
+function markViews(x: unknown, levels: readonly boolean[]): unknown {
+  if (!list(x) || (!levels.length && !viewLevels.has(x))) return x;
   const copy = x.slice();
-  if (depth) viewDepths.set(copy, depth);
+  if (levels.length) viewLevels.set(copy, levels);
+  const view = longViews.get(x);
+  if (view) longViews.set(copy, view);
   return copy;
 }
 
-/** The text of a value whose `depth` outer lists are lazy views in the
- * interpreter, which shows the two ends of a long view. */
+/** The text of a value whose outer lists are lazy views in the interpreter,
+ * which shows the two ends of a long view. A level that is false is a view
+ * only when `longViews` holds the array. */
 function preview(
   x: unknown,
-  depth = Array.isArray(x) ? viewDepths.get(x) : undefined
+  levels = Array.isArray(x) ? viewLevels.get(x) : undefined
 ): string {
-  if (!depth || !list(x)) return text(x);
+  if (!levels?.length || !list(x)) return text(x);
+  const [always, ...inner] = levels;
+  if (!always && !longViews.has(x)) return text(x);
   const [head, tail] = DISPLAY_MATERIALIZATION;
   const cells = (xs: unknown[]) =>
     xs.map((v) =>
-      depth > 1 && list(v) ? preview(v, depth - 1) : nestedText(v)
+      inner.length && list(v) ? preview(v, inner) : nestedText(v)
     );
   const shown =
     x.length > head + tail
@@ -508,6 +544,35 @@ export function machineRuntime(
             (_, i) => items.slice(i * step, i * step + n)
           );
     return typeof xs === 'string' ? rows.map((row) => row.join('')) : rows;
+  }
+  /** Call `fn`, and record that its result is a long view. */
+  function viewOf(
+    origin: Exclude<Origin, 'cells'>,
+    named: boolean,
+    fn: (...args: unknown[]) => unknown,
+    ...args: unknown[]
+  ) {
+    const result = fn(...args);
+    if (!list(result)) return result;
+    const views = args.map((x) => (list(x) ? longViews.get(x) : undefined));
+    named ||= views.some((v) => v?.named);
+    if (origin === 'mapped' || origin === 'parts') {
+      if (views.some((v) => v))
+        if (origin === 'parts') longViews.set(result, { rebuilds: 0, named });
+        else longCells(result, named);
+      return result;
+    }
+    const [source, index] = args as [string | unknown[], unknown];
+    if (elements(source).length <= MAX_SIZE_EAGER_COLLECTION) return result;
+    // The interpreter computes a list when several positions change at once,
+    // and when the source already has the maximum number of nested rebuilds.
+    const rebuilds = origin === 'windows' ? 0 : (views[0]?.rebuilds ?? 0) + 1;
+    if (
+      origin === 'windows' ||
+      (typeof index === 'number' && rebuilds <= MAX_REBUILD_VIEW_DEPTH)
+    )
+      longViews.set(result, { rebuilds, named });
+    return result;
   }
   const add = (x: unknown, y: unknown) =>
     x instanceof Quantity && y instanceof Quantity
@@ -881,6 +946,10 @@ export function machineRuntime(
       const old = machineLists.At(xs, ...indices);
       return assignAt(xs, ...indices, math.Add(old, rhs()));
     },
+    longCells,
+    viewOf,
+    listed,
+    stored,
     markViews,
     preview,
     line: (...args: unknown[]) => args.map(text).join(' '),

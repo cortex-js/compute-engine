@@ -436,6 +436,22 @@ export function lowerMachineProgram(
   }
 
   function expr(node: Node, env: Scope, selector = false): string {
+    let code = value(node, env, selector);
+    const view = plan.previews.origins.get(node);
+    if (view?.origin === 'cells')
+      code = 'R.longCells(' + code + ',' + named(view.named, env) + ')';
+    const list = plan.previews.lists.get(node);
+    return list ? 'R.' + list + '(' + code + ')' : code;
+  }
+
+  /** Whether a long view keeps the name of a variable that holds a list. */
+  function named(names: boolean | readonly Node[], env: Scope): string {
+    return typeof names === 'boolean'
+      ? String(names)
+      : names.map((x) => 'R.isList(' + expr(x, env) + ')').join('||');
+  }
+
+  function value(node: Node, env: Scope, selector: boolean): string {
     const constant = core?.constants.get(node);
     if (constant !== undefined) {
       selection?.record(node, 'prepared-core');
@@ -540,7 +556,7 @@ export function lowerMachineProgram(
         return '[' + read(x) + ',derivatives[' + derivative.index + ']]';
       const views = plan.previews.marks.get(x);
       if (views !== undefined)
-        return 'R.markViews(' + read(x) + ',' + views + ')';
+        return 'R.markViews(' + read(x) + ',' + JSON.stringify(views) + ')';
       return operator(x) === 'Spread' ? '...' + read(operands(x)[0]) : read(x);
     };
     if (env.has(key(node, head)) && !layouts.has(head) && head !== 'Function')
@@ -890,9 +906,11 @@ export function lowerMachineProgram(
             return fail(a, 'Write a list, `[…]`, around the matched elements.');
           selection?.record(node, 'helper', { helper: 'pipe', name: route });
           const stage = route === 'Sort' ? operands(b)[0] : b;
-          return (
-            'R.pipe(' + quote(route) + ',' + read(a) + ',' + read(stage) + ')'
-          );
+          const values = read(a) + ',' + read(stage);
+          const view = plan.previews.origins.get(node);
+          return view && view.origin !== 'cells'
+            ? call(node, env, `(x,f)=>R.pipe(${quote(route)},x,f)`, values)
+            : 'R.pipe(' + quote(route) + ',' + values + ')';
         }
         const cycle = plan.cycles.get(node);
         if (cycle) return 'R.cyclePrefix(' + cycle.map(read).join(',') + ')';
@@ -979,7 +997,7 @@ export function lowerMachineProgram(
             (operator(x) === 'Spread' && symbol(operands(x)[0]) === '_')
         )
           ? expr(b, local)
-          : '(' + read(b) + ')(' + input + ')';
+          : call(node, env, '(' + read(b) + ')', input);
         return '((' + input + ')=>' + stage + ')(' + read(a) + ')';
       }
       case 'WithRandomSeed':
@@ -1004,8 +1022,9 @@ export function lowerMachineProgram(
                   'Cannot tell whether `print` shows every element of this ' +
                     'list. Print `listFrom(…)` to show them all.'
                 );
-              const depth = views === 'marked' ? '' : ',' + views;
-              return 'R.preview(' + value + depth + ')';
+              const levels =
+                views === 'marked' ? '' : ',' + JSON.stringify(views);
+              return 'R.preview(' + value + levels + ')';
             })
             .join(',') +
           ')),null)'
@@ -1056,7 +1075,15 @@ export function lowerMachineProgram(
     if (sites.evaluation.get(node) === 'reverse') {
       // Evaluate right first but preserve argument positions for subtraction
       // and ordered comparisons. Each operand is evaluated exactly once.
-      return '((r,l)=>' + callee + '(l,r))(' + read(b) + ',' + read(a) + ')';
+      return (
+        '((r,l)=>' +
+        call(node, env, callee, 'l,r') +
+        ')(' +
+        read(b) +
+        ',' +
+        read(a) +
+        ')'
+      );
     }
     if (args.some((x) => operator(x) === 'NamedArgument')) {
       const layout = layouts.get(head);
@@ -1079,7 +1106,16 @@ export function lowerMachineProgram(
         '])'
       );
     }
-    return callee + '(' + args.map(argument).join(',') + ')';
+    return call(node, env, callee, args.map(argument).join(','));
+  }
+
+  /** A call that can record that its result is a long lazy view in the
+   * interpreter (`planPreviews()`). */
+  function call(node: Node, env: Scope, callee: string, args: string): string {
+    const view = plan.previews.origins.get(node);
+    if (!view || view.origin === 'cells') return callee + '(' + args + ')';
+    const first = [quote(view.origin), named(view.named, env), callee];
+    return 'R.viewOf(' + first.join(',') + ',' + args + ')';
   }
 
   function statement(
@@ -1153,17 +1189,9 @@ export function lowerMachineProgram(
               return pattern(target, env, false) + '=' + rhs + '[' + i + '];';
             selection?.record(target, 'helper', { helper: 'store' });
             const [root, ...ix] = operands(target);
-            const call =
-              'R.store(' +
-              read(root) +
-              ',' +
-              ix.map(read).join(',') +
-              ',' +
-              rhs +
-              '[' +
-              i +
-              ']);';
-            return symbol(root) ? pattern(root, env, false) + '=' + call : call;
+            const values = [read(root), ...ix.map(read), rhs + '[' + i + ']'];
+            const code = call(target, env, 'R.store', values.join(',')) + ';';
+            return symbol(root) ? pattern(root, env, false) + '=' + code : code;
           });
           return (
             '{const ' + rhs + '=' + read(b) + ';' + writes.join('') + '}' + done
@@ -1186,7 +1214,7 @@ export function lowerMachineProgram(
           symbol(a) === symbol(operands(b)[0]);
         if (store) selection?.record(b, 'helper', { helper: 'store' });
         const rhs = store
-          ? 'R.store(' + operands(b).map(read).join(',') + ')'
+          ? call(b, env, 'R.store', operands(b).map(read).join(','))
           : read(b);
         return (
           written('(' + pattern(a, env, false) + '=' + rhs + ')') + ';' + done
@@ -1196,16 +1224,16 @@ export function lowerMachineProgram(
         if (operator(a) === 'At') {
           helper(node, 'increment');
           const [root, ...indices] = operands(a);
+          const target = prefix + pattern(root, env, false) + '=';
+          const cells = indices.map(read).join(',');
+          if (!plan.previews.origins.has(node))
+            return (
+              target + `R.increment(${read(root)},[${cells}],()=>${read(b)});`
+            );
+          const [xs, ix] = [fresh(), fresh()];
+          const callee = `(${xs},...${ix})=>R.increment(${xs},${ix},()=>${read(b)})`;
           return (
-            prefix +
-            pattern(root, env, false) +
-            '=R.increment(' +
-            read(root) +
-            ',[' +
-            indices.map(read).join(',') +
-            '],()=>' +
-            read(b) +
-            ');'
+            target + call(node, env, callee, read(root) + ',' + cells) + ';'
           );
         }
         helper(node, 'Add');
