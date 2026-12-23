@@ -5280,9 +5280,12 @@ export function snapshotRunVariables(
     // A variable whose value names the variable itself (`t := t + 1` with
     // `t` given no value first: its value is `t + 1`) is a symbol in that
     // value, and the stored value already reads it as one: replacing it
-    // would add its value once more (`t + 2` would become `t + 3`).
+    // would add its value once more (`t + 2` would become `t + 3`). A symbol
+    // of the caller with the same name is another variable: with `let k = c`
+    // and `c = k + 1`, the local `k` of a result is replaced.
     const held = def.storedValue;
-    if (held === undefined || held.has(name)) return undefined;
+    if (held === undefined || readsDefinition(held, name, def))
+      return undefined;
     return held;
   };
   const current = (s: Expression & { symbol: string }): Expression => {
@@ -5321,6 +5324,17 @@ export function snapshotRunVariables(
         binding === undefined ||
         !('value' in binding) ||
         !sameBindingDef(binding.value, own))
+    )
+      return s;
+    // Without `only`, an occurrence bound to an outer variable is not a read
+    // of the local that its name resolves to here: the outer `k` in the value
+    // `k + 1` of `let k = k + 1` stays when `k = k + 1` stores `k + 2`.
+    if (
+      own !== undefined &&
+      !isFreeName(s) &&
+      binding !== undefined &&
+      'value' in binding &&
+      !sameBindingDef(binding.value, own)
     )
       return s;
     return runValue(s.symbol, binding) ?? s;
@@ -7019,7 +7033,7 @@ function overSavedValues(
       const value = binding.value.storedValue;
       // A symbol with no value stays a symbol, and so does one whose value
       // names it (`t := t + 1` with `t` given no value first).
-      if (value === undefined || namesVariable(value, name)) {
+      if (value === undefined || readsDefinition(value, name, def)) {
         complete = false;
         return;
       }
@@ -7115,22 +7129,30 @@ function overSavedValues(
   }
 }
 
-/** Whether `value` names `name`, other than in a read that
- * `neverInitializedSymbol()` replaced. */
-function namesVariable(value: Expression, name: string): boolean {
+/** Whether an occurrence of `name` in `value` reads the definition `def`. An
+ * occurrence with no definition that is not a free name or a free call head can
+ * read it. */
+function readsDefinition(
+  value: Expression,
+  name: string,
+  def: BoxedValueDefinition
+): boolean {
   if (!value.has(name)) return false;
   const visited = new Set<Expression>();
+  const reads = (e: Expression): boolean => {
+    const own = e.valueDefinition;
+    if (own !== undefined) return sameBindingDef(own, def);
+    return (
+      e.operatorDefinition === undefined && !isFreeName(e) && !isFreeCallHead(e)
+    );
+  };
   const visit = (e: Expression): boolean => {
     if (visited.has(e)) return false;
     visited.add(e);
-    if (isSymbol(e)) {
-      const def = e.valueDefinition;
-      return (
-        e.symbol === name && (def === undefined || !NEVER_INITIALIZED.has(def))
-      );
-    }
+    if (isSymbol(e)) return e.symbol === name && reads(e);
     if (isDictionary(e)) return e.values.some(visit);
-    return isFunction(e) && (e.operator === name || e.ops.some(visit));
+    if (!isFunction(e)) return false;
+    return (e.operator === name && reads(e)) || e.ops.some(visit);
   };
   return visit(value);
 }

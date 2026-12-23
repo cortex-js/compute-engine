@@ -10,6 +10,13 @@
   had the same defect. An endless list that is stored, such as
   `let L = map(j => D(t^3, t), 1..oo)`, keeps the value that `t` has at that
   statement, as it does for `t^3`.
+- **A local variable whose value has a symbol with the same name keeps its value
+  in a calculus operator** (CE-4228). With
+  `function g(c) { let t = c; D(t^2, t) }`, `g(t + 1)` is now `2(t + 1)`; it was
+  `2t`. `integrate`, `limit`, `series`, `solve`, the branches of an undecided
+  `if` and a stored result had the same defect: with
+  `function g(c) { let k = c; solve(k*u == 2, u) }`, `g(k + 1)` is now
+  `[2 / (k + 1)]`; it was `[2 / k]`.
 
 ## 0.234.0 _2026-12-22_
 
