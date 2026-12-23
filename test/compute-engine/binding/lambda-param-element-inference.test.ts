@@ -1240,3 +1240,95 @@ describe('a wrong-arity literal takes no partial stamp', () => {
     ).not.toContain('Typed');
   });
 });
+
+describe('the elements follow a new element type of the variable (CE-4085)', () => {
+  const identity = ['Function', 'x', 'x'];
+  const elements = (e: Expression) => [...e.each()].map(String);
+
+  test('a name that held a dictionary is assigned a set', () => {
+    const ce = new ComputeEngine();
+    ce.declare('t', 'collection');
+    ce.assign('t', ce.box({ dict: { a: 1, b: 6 } }));
+    const m = ce.box(['Map', ['Function', 1, 'x'], 't']);
+    const n = ce.box(['Map', ['Function', 'x', 'x'], 't']);
+    ce.assign('t', ce.box(['Set', 1, 2, 3]));
+    expect(m.count).toBe(1);
+    expect(m.evaluate().toString()).toBe('Set(1)');
+    expect([...n.each()].join()).toBe('1,2,3');
+    expect(ce.box(['Sum', n]).evaluate().toString()).toBe('6');
+  });
+
+  test('a name that held a dictionary is assigned a list', () => {
+    const ce = new ComputeEngine();
+    ce.declare('t', 'collection');
+    ce.assign('t', ce.box({ dict: { a: 1, b: 6 } }));
+    const n = ce.box(['Map', identity, 't']);
+    ce.assign('t', ce.box(['List', 1, 2, 3]));
+    expect(n.isIndexedCollection).toBe(true);
+    expect(n.count).toBe(3);
+    expect(elements(n)).toEqual(['1', '2', '3']);
+    expect(n.at(-1)?.toString()).toBe('3');
+  });
+
+  // The same call boxed after the assignment is the reference.
+  test.each([
+    ['Map', ['Map', ['Function', ['Add', 'x', 1], 'x'], 'L']],
+    ['Filter', ['Filter', 'L', ['Function', ['Greater', 'x', 2], 'x']]],
+    ['FlatMap', ['FlatMap', 'L', ['Function', ['List', 'x', 'x'], 'x']]],
+    ['a nested Map', ['Map', identity, ['Map', identity, 'L']]],
+    ['Reverse of a Map', ['Reverse', ['Map', identity, 'L']]],
+    ['Join of a Map', ['Join', ['Map', identity, 'L'], ['List', 1]]],
+  ])('%s over integers, then over reals', async (_, form) => {
+    const ce = new ComputeEngine();
+    ce.declare('L', 'list');
+    ce.assign('L', ce.box(['List', 1, 2]));
+    const e = ce.box(form as any);
+    const sum = ce.box(['Sum', form] as any);
+    // The elements of the first list are kept by the element memo.
+    expect(elements(e).join()).not.toContain('Error');
+    ce.assign('L', ce.box(['List', 1.5, 2.5]));
+    const fresh = ce.box(form as any);
+    expect(elements(e)).toEqual(elements(fresh));
+    expect(elements(e).join()).not.toContain('Error');
+    expect(e.count).toBe(fresh.count);
+    expect(e.at(1)?.toString()).toBe(fresh.at(1)?.toString());
+    expect(e.contains(ce.number(2.5))).toBe(fresh.contains(ce.number(2.5)));
+    expect(e.evaluate().toString()).toBe(fresh.evaluate().toString());
+    const total = ce
+      .box(['Sum', form] as any)
+      .evaluate()
+      .toString();
+    expect(sum.evaluate().toString()).toBe(total);
+    expect((await sum.evaluateAsync()).toString()).toBe(total);
+  });
+
+  test('a failed cell of the source does not keep the first element type', () => {
+    const ce = new ComputeEngine();
+    ce.declare('L', 'list');
+    ce.assign('L', ce.box(['List', 1, 2]));
+    const failed = ['Error', "'failed-cell'"];
+    const form = ['Map', identity, ['Join', 'L', ['List', 1, failed]]];
+    const e = ce.box(form as any);
+    expect(e.isValid).toBe(false);
+    ce.assign('L', ce.box(['List', 1.5, 2.5]));
+    const fresh = ce.box(form as any);
+    expect(elements(e).slice(0, 3)).toEqual(['1.5', '2.5', '1']);
+    expect(elements(e)).toEqual(elements(fresh));
+    expect(e.evaluate().toString()).toBe(fresh.evaluate().toString());
+  });
+
+  test('the count of an impure Filter is the number of its elements', () => {
+    const ce = new ComputeEngine();
+    ce.declare('L', 'collection');
+    ce.assign('L', ce.box({ dict: { a: 1, b: 6 } }));
+    const e = ce.box([
+      'Filter',
+      'L',
+      ['Function', ['Greater', ['Random'], 0.5], 'x'],
+    ]);
+    ce.assign('L', ce.box(['Range', 1, 40]));
+    const count = e.count;
+    expect(elements(e).length).toBe(count);
+    expect(e.count).toBe(count);
+  });
+});

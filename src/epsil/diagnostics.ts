@@ -238,8 +238,9 @@ export type ParsingDiagnostic = {
    * parse as a type). A host reads them to write its own message
    * without reading the source at `range` or the description in the message. A
    * diagnostic whose engine error has no operand after its code does not have
-   * the field, nor do `invalid-clause-definition` and `add-of-strings` (a sum
-   * of strings stands for several engine errors).
+   * the field, nor do `invalid-clause-definition`,
+   * `generic-clause-unsupported` and `add-of-strings` (a sum of strings stands
+   * for several engine errors).
    */
   args?: string[];
   range: [start: number, end: number, position?: number];

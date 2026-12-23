@@ -1,6 +1,7 @@
 import type { Expression } from '../global-types.js';
 import { asBigint } from './numerics.js';
 import { nameReadingStack } from './evaluation-epoch.js';
+import { heldConstantValue } from './held-constants.js';
 import { isFunction, isString, isSymbol, sym } from './type-guards.js';
 
 /**
@@ -74,7 +75,9 @@ export function symbolOfNameCall(ops: readonly Expression[]): Expression {
       continue;
     }
     // The stored value can be another symbol, whose value is the text.
-    const value = ce._getSymbolValue(name)?.evaluate();
+    const value = (
+      heldConstantValue(x) ?? ce._getSymbolValue(name)
+    )?.evaluate();
     const text =
       value === undefined
         ? undefined

@@ -319,9 +319,10 @@ export function documentBindings(
      * The names that the source `specifier` exports, which
      * `from specifier import all` binds as an import that lists them does
      * (`exportedNames()`). The group of such a name has no `definition`
-     * occurrence and no `declaration`, and a name that the document does not
-     * use has no group. Without this option, or for a source whose names are
-     * not known, the names are free.
+     * occurrence and no `declaration`. A name that the document does not use
+     * has no group, except with `visibleAt`, where its group has no
+     * occurrence: a completion offers it. Without this option, or for a
+     * source whose names are not known, the names are free.
      */
     exportedNames?: (specifier: string) => readonly string[];
     /**
@@ -1825,11 +1826,13 @@ export function documentBindings(
     resolveTypeRegions();
   }
 
-  // A name of `import all` that the document does not use has no group. The
-  // array is changed in place: the records of the walk are keyed by it.
-  for (let i = groups.length - 1; i >= 0; i--)
-    if (groups[i].kind === 'import' && groups[i].occurrences.length === 0)
-      groups.splice(i, 1);
+  // A name of `import all` that the document does not use has no group, except
+  // for a completion (`visibleAt`). The array is changed in place: the records
+  // of the walk are keyed by it.
+  if (options?.visibleAt === undefined)
+    for (let i = groups.length - 1; i >= 0; i--)
+      if (groups[i].kind === 'import' && groups[i].occurrences.length === 0)
+        groups.splice(i, 1);
 
   for (const group of groups) {
     group.occurrences.sort(

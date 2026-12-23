@@ -537,3 +537,69 @@ ff(x => x + 1).a`)
     ).toEqual({ value: '3', diagnostics: [] });
   });
 });
+
+describe('A name that is not ASCII in a type (CE-4184)', () => {
+  const run = (source: string): { value: string; diagnostics: unknown[] } => {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    return {
+      value: value.toString(),
+      diagnostics: diagnostics.map((d) => d.message),
+    };
+  };
+
+  test('a parameter of a protocol member', () => {
+    expect(
+      run(`protocol P {
+  function m(self: Self, θ: real) -> real
+}
+1`)
+    ).toEqual({ value: '1', diagnostics: [] });
+  });
+
+  test('a parameter of a function type', () => {
+    expect(
+      run(`function ap(f: (θ: real) -> real, x: real) -> real { f(x) }
+ap(t => t + 1, 2)`)
+    ).toEqual({ value: '3', diagnostics: [] });
+  });
+
+  test('a call of a protocol member', () => {
+    expect(
+      run(`protocol P {
+  function m(σ, θ: real) -> real
+}
+type C = object{r: real}
+type C is P { function m(σ, θ: real) -> real { σ.r + θ } }
+C(r: 2).m(3)`)
+    ).toEqual({ value: '5', diagnostics: [] });
+  });
+
+  // `π` in a program is the name `Pi`, and `x₁` is `x_1`: a type gives a
+  // parameter or a field the same name, so that the program can use it.
+  test.each(['θ', 'π', 'ⅈ', 'ⅇ', 'ℝ', 'ℂ', 'ℕ', 'ℤ', 'ℚ', 'x₁', 'Δx', '直径'])(
+    'the name %s',
+    (name) => {
+      expect(
+        run(`function ap(f: (${name}: real) -> real) -> real { f(${name}: 2) }
+ap(t => t + 1)`)
+      ).toEqual({ value: '3', diagnostics: [] });
+      expect(
+        run(`type C = object{${name}: real}
+C(${name}: 3).${name}`)
+      ).toEqual({ value: '3', diagnostics: [] });
+      expect(
+        run(`type S = circ(${name}: real) | sq(s: real)
+match circ(${name}: 2) { circ(a) => a; sq(b) => 0 }`)
+      ).toEqual({ value: '2', diagnostics: [] });
+    }
+  );
+
+  test('a character that is not in a name is the error', () => {
+    expect(
+      run(`protocol P {
+  function m(self: Self, #: real) -> real
+}
+1`).diagnostics
+    ).toEqual([['type-annotation-error', 'Unexpected character `#`']]);
+  });
+});

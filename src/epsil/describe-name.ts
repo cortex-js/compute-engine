@@ -13,6 +13,7 @@ import { epsilDescription, epsilExamples } from './example-spelling.js';
 import { canonicalLibraryName, epsilNameOf } from './library-names.js';
 import { printedSignatureOf } from '../compute-engine/boxed-expression/callback-broadcast-admission.js';
 import { recordKindOf } from '../compute-engine/import-views.js';
+import { exportedNames } from './resolve-library-names.js';
 import type { MathJsonExpression } from '../math-json/types.js';
 import {
   operand,
@@ -232,7 +233,41 @@ export function importedDefinition(
 }
 
 /**
- * The local names of the import items of `ast` whose source is a type or a
+ * The names that the `import all` statements of `ast` bring, each with the
+ * request that resolves it. A name has no item in the source, so it has no
+ * offset. A name that an item of an `import` binds too is not in the result:
+ * its item gives the request. Empty with no resolver, and for a source whose
+ * names the resolver does not list.
+ */
+export function importAllRequests(
+  ast: MathJsonExpression | null,
+  resolveImport: ImportResolver | undefined
+): Map<string, ImportRequest> {
+  const result = new Map<string, ImportRequest>();
+  if (resolveImport === undefined) return result;
+  const namesOf = exportedNames(resolveImport);
+  const listed = new Set<string | null>();
+  const statements = operator(ast) === 'Program' ? operands(ast) : [ast];
+  for (const statement of statements) {
+    if (statement === null || operator(statement) !== 'Import') continue;
+    const specifier = stringValue(operand(statement, 1));
+    for (const item of operands(statement).slice(1)) {
+      // `import all` is the symbol `All`; a name `All` is `Tuple(All, All)`.
+      if (symbol(item) !== 'All')
+        listed.add(
+          symbol(operator(item) === 'Tuple' ? operand(item, 2) : item)
+        );
+      else if (specifier !== null)
+        for (const name of namesOf(specifier))
+          if (!result.has(name)) result.set(name, { specifier, name });
+    }
+  }
+  for (const name of listed) if (name !== null) result.delete(name);
+  return result;
+}
+
+/**
+ * The local names that the `import` statements of `ast` bind to a type or a
  * protocol (`recordKindOf()`, `import-views.ts`), each with its namespace:
  * the names that an annotation or a type test of the program reads.
  */
@@ -243,6 +278,20 @@ export function importedRecordNames(
 ): Map<string, 'type' | 'protocol'> {
   const result = new Map<string, 'type' | 'protocol'>();
   if (resolveImport === undefined) return result;
+  const add = (local: string, request: ImportRequest) => {
+    try {
+      const found = resolveImport(request);
+      if (found === undefined || !('scope' in found)) return;
+      const kind = recordKindOf(
+        engine as unknown as Parameters<typeof recordKindOf>[0],
+        found.scope,
+        found.name ?? request.name
+      );
+      if (kind !== undefined) result.set(local, kind);
+    } catch {
+      // A resolver that throws gives no name.
+    }
+  };
   for (const statement of operands(ast)) {
     if (operator(statement) !== 'Import') continue;
     const specifier = stringValue(operand(statement, 1)) ?? undefined;
@@ -252,23 +301,14 @@ export function importedRecordNames(
       const name = symbol(pair ? operand(item, 1) : item);
       const local = symbol(pair ? operand(item, 2) : item);
       if (name === null || local === null) continue;
-      try {
-        const found = resolveImport({
-          ...(specifier === undefined ? {} : { specifier }),
-          name,
-        });
-        if (found === undefined || !('scope' in found)) continue;
-        const kind = recordKindOf(
-          engine as unknown as Parameters<typeof recordKindOf>[0],
-          found.scope,
-          found.name ?? name
-        );
-        if (kind !== undefined) result.set(local, kind);
-      } catch {
-        // A resolver that throws gives no name.
-      }
+      add(local, {
+        ...(specifier === undefined ? {} : { specifier }),
+        name,
+      });
     }
   }
+  for (const [name, request] of importAllRequests(ast, resolveImport))
+    add(name, request);
   return result;
 }
 

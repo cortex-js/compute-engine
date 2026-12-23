@@ -1416,3 +1416,357 @@ describe('CE-4059: A CONSTANT THAT HOLDS A FUNCTION IS DECLARED AGAIN', () => {
     }
   );
 });
+
+describe('CE-4223: A HELD OPERAND READS A CONSTANT THAT IS DECLARED AGAIN', () => {
+  // A function keeps the value of a constant that it read when it was made,
+  // also in the operand of an operator that holds it (`Simplify`, `Expand`).
+  const run = (ce: ComputeEngine, program: string): string => {
+    const { diagnostics, value } = executeEpsil(ce, program);
+    expect(diagnostics).toEqual([]);
+    return value.toString();
+  };
+
+  test('the witness', () => {
+    const ce = new ComputeEngine();
+    expect(
+      run(ce, 'const c = 1\nfunction g() { Simplify(x + c + 1) }\ng()')
+    ).toBe('x + 2');
+    expect(run(ce, 'const c = 100\ng()')).toBe('x + 2');
+  });
+
+  test.each([
+    ['Expand((x + c) * x)', 'x^2 + x'],
+    ['Factor(x * c + c)', 'x + 1'],
+    ['Together(1/x + c)', '(x + 1) / x'],
+    ['x + c |> Simplify', 'x + 1'],
+    ['CoefficientList(c * x + 1, x)', '[1,1]'],
+    ['ReleaseHold(Hold(x + c))', 'x + 1'],
+    ['ReplaceAll(x + y, Rule(x, c))', 'y + 1'],
+    ['x + y |> x -> c + z', 'y + z + 1'],
+    ['Symbol("x", c)', '"x1"'],
+    ['let h = (t) => Simplify(t * x + c + 1); h(2)', '2x + 2'],
+    // An operator that holds its argument in the argument of another one.
+    ['Expand(Simplify(x * c) + c)', 'x + 1'],
+    ['Factor(Simplify(x * c) + 1)', 'x + 1'],
+    ['Together(Expand(x * c) / x)', '1'],
+    ['Simplify(Expand((x + c) * x))', 'x^2 + x'],
+    ['Expand(ReplaceAll(x * y, Rule(y, c + 1)))', '2x'],
+  ])('a number constant: %s', async (body, expected) => {
+    const ce = new ComputeEngine();
+    const first = `const c = 1\nfunction g() { ${body} }\ng()`;
+    expect(run(ce, first)).toBe(expected);
+    for (const c of ['100', '200', '[1, 2]'])
+      expect(run(ce, `const c = ${c}\ng()`)).toBe(expected);
+    expect((await ce.box(['g']).evaluateAsync()).toString()).toBe(expected);
+  });
+
+  test.each([
+    ['Simplify(f(x) + 1)', 'x + 2'],
+    ['Expand(f(x) * x)', 'x^2 + x'],
+    ['Solve(f(x) == 0, x)', '[-1]'],
+    ['NSolve(f(x) == 0, x)', '[-1]'],
+    ['ReplaceAll(x + y, Rule(x, f(3)))', 'y + 4'],
+  ])('a constant that holds a function: %s', (body, expected) => {
+    const ce = new ComputeEngine();
+    const first = `const f = (x) => x + 1\nfunction g() { ${body} }\ng()`;
+    expect(run(ce, first)).toBe(expected);
+    expect(run(ce, 'const f = (x) => x + 100\ng()')).toBe(expected);
+  });
+
+  test('JacobianMatrix keeps a constant that holds a function', () => {
+    const ce = new ComputeEngine();
+    const body = 'JacobianMatrix([f(x)], [x])';
+    run(ce, `const f = (x) => 2x\nfunction g() { ${body} }`);
+    expect(run(ce, 'const f = (x) => 5x\ng()')).toBe('[[2]]');
+  });
+
+  test.each([
+    ['NIntegrate(c * x, 0, 1)', 1],
+    ['ND(c * x, 1)', 2],
+    ['NLimit((1 + c/x)^x, Infinity)', Math.exp(2)],
+  ])('a numeric operator: %s', (body, expected) => {
+    const ce = new ComputeEngine();
+    run(ce, `const c = 2\nfunction g() { ${body} }\ng()`);
+    run(ce, 'const c = 38');
+    expect(ce.box(['g']).N().re).toBeCloseTo(expected, 6);
+  });
+
+  test('a name that is not the constant is not bound to it', () => {
+    const ce = new ComputeEngine();
+    run(
+      ce,
+      `const c = 1
+function p(c) { Simplify(x + c) }
+function q() { let c = 7; Simplify(x + c) }
+function s() { Simplify(x + sum(c, c in 1..3)) }`
+    );
+    run(ce, 'const c = 100');
+    expect(run(ce, 'p(7)')).toBe('x + 7');
+    expect(run(ce, 'q()')).toBe('x + 7');
+    expect(run(ce, 's()')).toBe('x + 6');
+  });
+
+  test.each([
+    'Simplify(x + c)',
+    'Simplify(Expand(x + c))',
+    'ReplaceAll(x + y, Rule(y, c))',
+    'map(Expand, [Simplify(x + c)])[1]',
+  ])('a variable is read when the function is called: %s', (body) => {
+    const ce = new ComputeEngine();
+    const first = `let c = 1\nfunction g() { ${body} }\ng()`;
+    expect(run(ce, first)).toBe('x + 1');
+    expect(run(ce, 'c = 5\ng()')).toBe('x + 5');
+    expect(run(ce, 'const c = 100\ng()')).toBe('x + 100');
+    expect(run(ce, 'const c = 200\ng()')).toBe('x + 200');
+    expect(run(ce, 'let c = 300\ng()')).toBe('x + 300');
+    expect(run(ce, 'c = 400\ng()')).toBe('x + 400');
+  });
+
+  test('a new definition of the function reads the new constant', () => {
+    const ce = new ComputeEngine();
+    const g = 'function g() { Simplify(x + c) }\ng()';
+    expect(run(ce, `const c = 1\n${g}`)).toBe('x + 1');
+    expect(run(ce, `const c = 100\n${g}`)).toBe('x + 100');
+  });
+
+  test('a raw expression that a host boxes again reads the new constant', () => {
+    const ce = new ComputeEngine();
+    const raw = ce.box(['Add', 'x', 'c'], { canonical: false });
+    run(ce, 'const c = 1');
+    const before = ce.function('Simplify', [raw]);
+    expect(before.evaluate().toString()).toBe('x + 1');
+    run(ce, 'const c = 100');
+    const after = ce.function('Simplify', [raw]);
+    expect(after.evaluate().toString()).toBe('x + 100');
+    expect(before.evaluate().toString()).toBe('x + 1');
+  });
+
+  test('two calls that a host makes from one raw expression are independent', () => {
+    const ce = new ComputeEngine();
+    const raw = ce.box(['Add', 'x', 'a', 'b'], { canonical: false });
+    const values = (calls: Expression[]): string[] =>
+      calls.map((call) => call.evaluate().toString());
+
+    run(ce, 'let a = 1\nlet b = 2');
+    const variables = ce.function('Simplify', [raw]);
+    run(ce, 'const a = 10');
+    const first = ce.function('Simplify', [raw]);
+    run(ce, 'const b = 20');
+    const both = ce.function('Simplify', [raw]);
+    const calls = [variables, first, both];
+    expect(values(calls)).toEqual(['x + 30', 'x + 30', 'x + 30']);
+    run(ce, 'const b = 200');
+    expect(values(calls)).toEqual(['x + 210', 'x + 210', 'x + 30']);
+    run(ce, 'const a = 100');
+    expect(values(calls)).toEqual(['x + 300', 'x + 210', 'x + 30']);
+  });
+
+  test('a call that holds an operand of another call is independent', () => {
+    const ce = new ComputeEngine();
+    const raw = ce.box(['Add', 'x', 'c'], { canonical: false });
+    run(ce, 'let c = 1');
+    const first = ce.function('Simplify', [raw]);
+    run(ce, 'const c = 10');
+    const twice = ce._fn('Multiply', [ce.number(2), raw], { canonical: false });
+    const second = ce.function('Expand', [twice]);
+    expect(second.evaluate().toString()).toBe('2x + 20');
+    run(ce, 'const c = 100');
+    expect(first.evaluate().toString()).toBe('x + 100');
+    expect(second.evaluate().toString()).toBe('2x + 20');
+  });
+
+  test('a call that holds a part of an operand of another call is independent', () => {
+    const ce = new ComputeEngine();
+    const raw = ce.box(['Add', 'x', 'c'], { canonical: false });
+    const twice = ce._fn('Multiply', [ce.number(2), raw], { canonical: false });
+    run(ce, 'let c = 1');
+    const first = ce.function('Expand', [twice]);
+    run(ce, 'const c = 10');
+    const second = ce.function('Simplify', [raw]);
+    run(ce, 'const c = 100');
+    expect(first.evaluate().toString()).toBe('2x + 200');
+    expect(second.evaluate().toString()).toBe('x + 10');
+  });
+
+  test('an operand made of parts of two other operands records both', () => {
+    const ce = new ComputeEngine();
+    const raw = (name: string) =>
+      ce.box(['Add', 'x', name], { canonical: false });
+    const [a, b] = [raw('a'), raw('b')];
+    run(ce, 'const a = 1\nlet b = 2');
+    ce.function('Simplify', [a]);
+    ce.function('Simplify', [b]);
+    run(ce, 'const b = 20');
+    const sum = ce._fn('Add', [b, a], { canonical: false });
+    const call = ce.function('Simplify', [sum]);
+    run(ce, 'const a = 100\nconst b = 200');
+    expect(call.evaluate().toString()).toBe('2x + 21');
+  });
+});
+
+describe('CE-4061: A BOXED LITERAL GIVEN TO ROWS AFTER A CONSTANT IS DECLARED AGAIN', () => {
+  // For elements that are not numbers, and for a declared matrix type, the
+  // body is canonicalized again from its written form. The names must keep the
+  // definitions that the literal read when it was boxed.
+  const ROWS = ['List', ['List', 1, 2], ['List', 3, 4]];
+  const box = (ce: ComputeEngine, x: unknown): Expression =>
+    ce.box(x as Parameters<ComputeEngine['box']>[0]);
+  const run = (ce: ComputeEngine, program: string): void =>
+    expect(executeEpsil(ce, program).diagnostics).toEqual([]);
+
+  test('the witness', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'const c = 1');
+    const f = ce.box(['Function', ['Add', 'a', 't', 'c'], 'a', 't']);
+    const scan = () =>
+      ce
+        .box(['Scan', ['List', ['List', 1, 2], ['List', 3, 4]], f, 0])
+        .evaluate();
+    expect(scan().toString()).toBe('[[2,3],[6,8]]');
+    executeEpsil(ce, 'const c = 10');
+    expect(ce.box(['Apply', f, 1, 2]).evaluate().toString()).toBe('4');
+    expect(scan().toString()).toBe('[[2,3],[6,8]]');
+    expect(scan().type.toString()).toBe('matrix<2x2>');
+  });
+
+  test.each([
+    ['a number', 'const c = 1', 'const c = 10', ['Add', 'a', 'c']],
+    ['another type', 'const c = 1', 'const c = "s"', ['Add', 'a', 'c']],
+    ['a variable', 'const c = 1', 'let c = 10', ['Add', 'a', 'c']],
+    [
+      'a function',
+      'const c = (x) => x + 1',
+      'const c = (x) => x + 100',
+      ['c', 'a'],
+    ],
+    [
+      'a name that the canonical body does not hold',
+      'const c = 1',
+      'const c = [10, 20, 30]',
+      ['Add', 'a', ['Subtract', 'c', 'c'], 1],
+    ],
+    [
+      'an operand that is held',
+      'const c = 1',
+      'const c = 10',
+      ['Add', 'a', ['Simplify', ['Subtract', ['Add', 'c', 'c'], 1]]],
+    ],
+    [
+      'a nested literal with a parameter of the same name',
+      'const c = 1',
+      'const c = 10',
+      ['Add', 'a', 'c', ['Apply', ['Function', ['Multiply', 'c', 0], 'c'], 3]],
+    ],
+  ])('Map over rows: %s', (_name, first, second, body) => {
+    const ce = new ComputeEngine();
+    run(ce, first);
+    const f = box(ce, ['Function', body, 'a']);
+    const map = () => box(ce, ['Map', f, ROWS]);
+    expect(map().evaluate().toString()).toBe('[[2,3],[4,5]]');
+    run(ce, second);
+    expect(map().evaluate().toString()).toBe('[[2,3],[4,5]]');
+    expect(map().type.matches('matrix<2x2>')).toBe(true);
+  });
+
+  test('a variable replaced by a constant is still read as a variable', () => {
+    const ce = new ComputeEngine();
+    run(ce, 'let c = 1');
+    const f = box(ce, ['Function', ['Add', 'a', 'c'], 'a']);
+    run(ce, 'const c = 10');
+    const map = box(ce, ['Map', f, ROWS]);
+    expect(map.evaluate().toString()).toBe('[[11,12],[13,14]]');
+    run(ce, 'let c = 100');
+    expect(map.evaluate().toString()).toBe('[[101,102],[103,104]]');
+  });
+
+  test('a parameter with the name of the constant does not change the type', () => {
+    const ce = new ComputeEngine();
+    run(ce, 'const c = 1');
+    const f = box(ce, ['Function', ['Append', 'c', 't'], 'c', 't']);
+    const classes = ['List', ['ResidueClass', 2, 5], ['ResidueClass', 3, 5]];
+    const reduce = () => box(ce, ['Reduce', classes, f, ['List']]);
+    expect(reduce().type.toString()).toBe('list<residue>');
+    run(ce, 'const c = 10');
+    expect(reduce().type.toString()).toBe('list<residue>');
+    expect(reduce().evaluate().toString()).toBe(
+      '[ResidueClass(2, 5),ResidueClass(3, 5)]'
+    );
+  });
+
+  test('residue classes', () => {
+    const ce = new ComputeEngine();
+    run(ce, 'const c = 1');
+    const f = box(ce, ['Function', ['Multiply', 'c', 'a'], 'a']);
+    run(ce, 'const c = 2');
+    const classes = ['List', ['ResidueClass', 2, 5], ['ResidueClass', 3, 5]];
+    expect(box(ce, ['Map', f, classes]).evaluate().toString()).toBe(
+      '[ResidueClass(2, 5),ResidueClass(3, 5)]'
+    );
+  });
+
+  test.each(['declare', 'assign'])('ce.%s() with a matrix type', (route) => {
+    const ce = new ComputeEngine();
+    run(ce, 'const c = 1');
+    const f = box(ce, [
+      'Function',
+      ['Add', ['Multiply', 'a', 'b'], ['Multiply', 'c', 'a']],
+      'a',
+      'b',
+    ]);
+    run(ce, 'const c = 10');
+    const signature = '(matrix, matrix) -> matrix';
+    if (route === 'declare') ce.declare('g', { signature, evaluate: f });
+    else {
+      ce.declare('g', signature);
+      ce.assign('g', f);
+    }
+    expect(box(ce, ['g', ROWS, ROWS]).evaluate().toString()).toBe(
+      '[[8,12],[18,26]]'
+    );
+    // The program still reads the new constant.
+    expect(executeEpsil(ce, 'c').value.toString()).toBe('10');
+  });
+});
+
+describe('CE-3659: THE TYPE OF A CONSTANT THAT IS DECLARED AGAIN', () => {
+  test('the check types the result with the constant that g read', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      'const x = 3\nlet g = (n: integer) => if n == 1 { x } else { 0 }'
+    );
+    executeEpsil(ce, 'let x = [1, 2]');
+    const { diagnostics } = checkEpsil(ce, 'let z = [1]\nz = g(1)\nz');
+    expect(diagnostics.map((d) => d.message)).toEqual([
+      expect.arrayContaining([
+        'static-type-error',
+        '`z` has the type `list<number>`, and the value has the type `integer`',
+      ]),
+    ]);
+  });
+
+  test('CE-4071: a later variable does not change the type of the constant', () => {
+    const ce = new ComputeEngine();
+    const values = [
+      'const c = 1\nlet v = 1\nfunction h() { 2 }\nfunction g() { c + v + h() }\ng()',
+      'const c = [10, 20]\ng()',
+      'let v = 5\ng()',
+      'let z = 1\nz = g()\nz',
+    ].map((program) => {
+      const { diagnostics, value } = executeEpsil(ce, program);
+      expect(diagnostics).toEqual([]);
+      return value.json;
+    });
+    expect(values).toEqual([4, 4, 8, 8]);
+    expect(ce.symbol('g').type.toString()).toBe('() -> number');
+  });
+
+  test('a call of the kept function checks its arguments', () => {
+    const ce = new ComputeEngine();
+    const values = [
+      'const f = (x: real) => x + 1\nfunction g() { iterate(f, 1)[3] }\ng()',
+      'const f = 3\ng()',
+    ].map((program) => executeEpsil(ce, program).value.json);
+    expect(values).toEqual([4, 4]);
+  });
+});

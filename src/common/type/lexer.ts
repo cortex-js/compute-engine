@@ -1,8 +1,17 @@
+import { EMOJIS_AT, isValidSymbol } from '../../math-json/symbols.js';
+import {
+  isSubscript,
+  isSuperscript,
+  SUBSCRIPT_UNICODE,
+} from '../script-characters.js';
+
 export type TokenType =
   // Literals
   | 'IDENTIFIER'
   | 'STRING_LITERAL'
   | 'NUMBER_LITERAL'
+  // A name between backticks, or a bare name with a character that is not
+  // ASCII (`θ`). It names a parameter, a field or a symbol, never a type.
   | 'VERBATIM_STRING'
   // Keywords
   | 'TRUE'
@@ -46,6 +55,9 @@ export interface Token {
   type: TokenType;
   value: string;
   position: number;
+  /** The offset just past the token. The `value` of a name or of a string can
+   * be shorter or longer than its source. */
+  end: number;
   line: number;
   column: number;
 }
@@ -67,6 +79,46 @@ export function isDoubleStruckTypeGlyph(char: string): boolean {
   return (
     char === 'ℝ' || char === 'ℤ' || char === 'ℚ' || char === 'ℂ' || char === 'ℕ'
   );
+}
+
+/**
+ * The glyphs that an Epsil program reads as the name of a constant
+ * (`fancySymbolAlias()` in `src/epsil/lexer.ts`), and that can name a
+ * parameter or a field. A type gives them the same name, so that `p.π` reads
+ * the field that `tuple<π: real>` declares.
+ */
+const NAME_ALIASES = new Map([
+  ['π', 'Pi'],
+  ['ⅈ', 'ImaginaryUnit'],
+  ['ⅇ', 'ExponentialE'],
+  ['ℂ', 'ComplexNumbers'],
+  ['ℝ', 'RealNumbers'],
+  ['ℕ', 'NonNegativeIntegers'],
+  ['ℤ', 'Integers'],
+  ['ℚ', 'RationalNumbers'],
+]);
+
+/**
+ * The name that an `IDENTIFIER` or `VERBATIM_STRING` token gives to a
+ * parameter, a field or a symbol. A bare double-struck letter is an
+ * `IDENTIFIER` with the glyph as its value, because it can also be a type.
+ */
+export function nameOfToken(token: Token): string {
+  if (token.type !== 'IDENTIFIER') return token.value;
+  return NAME_ALIASES.get(token.value) ?? token.value;
+}
+
+/**
+ * When `source` starts with `name:`, the label of a parameter or of a field,
+ * the offset just past the `:`. Otherwise `undefined`.
+ */
+export function labelEnd(source: string): number | undefined {
+  const lexer = new Lexer(source, { tolerant: true });
+  const name = lexer.consumeToken();
+  if (name.type !== 'IDENTIFIER' && name.type !== 'VERBATIM_STRING')
+    return undefined;
+  const colon = lexer.consumeToken();
+  return colon.type === ':' ? colon.end : undefined;
 }
 
 export class Lexer {
@@ -253,6 +305,61 @@ export class Lexer {
     return value;
   }
 
+  /**
+   * Read the name at the current position when it has a character that is not
+   * ASCII: a valid symbol name (`θ`, `Δx`, `直径`, an emoji), read as an Epsil
+   * program reads it. A subscript is a part of the name (`x₁` is `x_1`), a
+   * superscript ends it, and `π` is `Pi`.
+   *
+   * Returns `undefined`, and reads nothing, for an ASCII name and for
+   * characters that are not a name.
+   */
+  private readNonAsciiName(): string | undefined {
+    const { input, pos: start } = this;
+    let end = start;
+    while (/[a-zA-Z0-9_]/.test(input.charAt(end))) end += 1;
+    // Most names are ASCII: they stop here.
+    if (end >= input.length || input.charCodeAt(end) < 0x80) return undefined;
+
+    while (end < input.length) {
+      const c = input.codePointAt(end)!;
+      const char = String.fromCodePoint(c);
+      if (isSubscript(c) || isSuperscript(c) || !/^\p{XIDC}$/u.test(char))
+        break;
+      end += char.length;
+    }
+
+    if (end === start) {
+      EMOJIS_AT.lastIndex = start;
+      end += EMOJIS_AT.exec(input)?.[0].length ?? 0;
+      if (end === start) return undefined;
+    }
+
+    let name = input.slice(start, end).normalize('NFC');
+    // A number-set glyph with no subscript stays a glyph: it can be a type.
+    if (!isDoubleStruckTypeGlyph(name) || isSubscript(input.charCodeAt(end)))
+      name = NAME_ALIASES.get(name) ?? name;
+
+    let subscript = '';
+    let subscriptEnd = end;
+    while (isSubscript(input.charCodeAt(subscriptEnd))) {
+      subscript += SUBSCRIPT_UNICODE.get(input.charCodeAt(subscriptEnd))!;
+      subscriptEnd += 1;
+    }
+    // A run with a sign or a parenthesis (`xₖ₊₁`) is not a part of a name.
+    if (/^[a-z0-9]+$/i.test(subscript)) {
+      name += '_' + subscript;
+      end = subscriptEnd;
+    }
+
+    // An ASCII name before a character that is not a part of it (`real²`).
+    if (/^[a-zA-Z0-9_]*$/.test(input.slice(start, end))) return undefined;
+    if (!isValidSymbol(name)) return undefined;
+
+    while (this.pos < end) this.advance();
+    return name;
+  }
+
   private readVerbatimString(): string {
     if (!this.match('`')) return '';
 
@@ -353,13 +460,20 @@ export class Lexer {
     return value;
   }
 
-  private createToken(type: TokenType, value: string): Token {
+  /** A token that ends at the current position. `length` is the number of
+   * source characters that it covers. */
+  private createToken(
+    type: TokenType,
+    value: string,
+    length: number = value.length
+  ): Token {
     return {
       type,
       value,
-      position: this.pos - value.length,
+      position: this.pos - length,
+      end: this.pos,
       line: this.line,
-      column: this.column - value.length,
+      column: this.column - length,
     };
   }
 
@@ -450,27 +564,26 @@ export class Lexer {
       );
     }
 
-    // A double-struck letter that names a number set is an IDENTIFIER whose
-    // value is the glyph itself; the parser maps it to the primitive it spells
-    // (`ℝ` → `real`, see `GLYPH_TYPE_ALIASES` in `parser.ts`). The value is
-    // kept as the one-character glyph, not the primitive's name, because a
-    // token's `value.length` is the number of source characters it covers —
-    // `endOffset` and every error position are computed from it.
-    //
-    // The glyph names a type only at an identifier boundary: `ℝfoo` and `ℝ2`
-    // are not `real` followed by `foo` or `2`. Without the check, a prefix
-    // parse of `ℝfoo = 3` ends after one character, and the Epsil parser,
-    // which resumes just past the type, skips the rest of its `ℝfoo` token
-    // without a diagnostic — the annotation silently reads `real`. Left
-    // untaken, the glyph falls through to the unexpected-character path, so
-    // the type is diagnosed (or, in tolerant mode, ends) at the glyph.
-    if (isDoubleStruckTypeGlyph(char) && !/[a-zA-Z0-9_]/.test(this.peek(1))) {
-      this.advance();
-      return this.createToken('IDENTIFIER', char);
+    // Names and keywords (check this before single character tokens)
+    const isAsciiName = /[a-zA-Z_]/.test(char);
+    if (isAsciiName || char > '\x7f') {
+      const name = this.readNonAsciiName();
+      // A double-struck letter that names a number set is an IDENTIFIER whose
+      // value is the glyph itself; the parser maps it to the primitive it
+      // spells (`ℝ` → `real`, see `GLYPH_TYPE_ALIASES` in `parser.ts`).
+      //
+      // The glyph names a type only when it is the whole name: `ℝfoo` and
+      // `ℝ2` are not `real` followed by `foo` or `2`. Otherwise, a prefix
+      // parse of `ℝfoo = 3` would end after one character, and the Epsil
+      // parser, which resumes just past the type, would skip the rest of its
+      // `ℝfoo` token without a diagnostic.
+      if (name !== undefined && isDoubleStruckTypeGlyph(name))
+        return this.createToken('IDENTIFIER', name);
+      if (name !== undefined)
+        return this.createToken('VERBATIM_STRING', name, this.pos - start);
     }
 
-    // Identifiers and keywords (check this before single character tokens)
-    if (/[a-zA-Z_]/.test(char)) {
+    if (isAsciiName) {
       const value = this.readIdentifier();
 
       // Check for keywords
@@ -594,12 +707,14 @@ export class Lexer {
 
     // String literals
     if (char === '"' || char === "'") {
-      return this.createToken('STRING_LITERAL', this.readStringLiteral());
+      const value = this.readStringLiteral();
+      return this.createToken('STRING_LITERAL', value, this.pos - start);
     }
 
     // Verbatim strings
     if (char === '`') {
-      return this.createToken('VERBATIM_STRING', this.readVerbatimString());
+      const value = this.readVerbatimString();
+      return this.createToken('VERBATIM_STRING', value, this.pos - start);
     }
 
     // Numbers

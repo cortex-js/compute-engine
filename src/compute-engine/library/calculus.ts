@@ -187,6 +187,7 @@ import {
   canonicalFunctionLiteralArguments,
   exactArgumentSources,
   isApplicableDef,
+  holdsFunction,
   renameBinderCapturingValues,
   withWrittenScope,
   valueBinderNames,
@@ -424,6 +425,28 @@ const MAX_NESTED_PARTIAL_ORDER = 64;
 //
 
 /**
+ * The `result` of a binder, an open expression in its `variables`, re-bound
+ * to the enclosing scope (`rebindEscapingCurrentScope()`).
+ *
+ * `undefined` when the result holds a variable whose name is a constant that
+ * boxing replaces by its value in the enclosing scope, such as `i` or `e`: the
+ * antiderivative `i^2` of `2i` would become `-1`. The binder then stays
+ * unevaluated. A result that does not hold the variable has a value:
+ * `D(2i, i)` is `2`.
+ */
+function rebindVariablesOfResult(
+  ce: ComputeEngine,
+  result: Expression,
+  variables: readonly string[]
+): Expression | undefined {
+  let isReplaced = false;
+  const rebound = rebindEscapingCurrentScope(ce, result, (name) => {
+    if (variables.includes(name)) isReplaced = true;
+  });
+  return isReplaced ? undefined : rebound;
+}
+
+/**
  * The result of a binder whose value is an open expression in its variables
  * (`D`, `Series`, an indefinite `Integrate`), re-bound to the enclosing
  * scope (`rebindEscapingCurrentScope`), with each occurrence of one of the
@@ -451,6 +474,9 @@ const MAX_NESTED_PARTIAL_ORDER = 64;
  * parent scope: `x` in the system scope, where it reads as a library
  * definition that the global `x` hides, so the result would be written
  * `["Cos", ["Module", "x"]]`.
+ *
+ * `undefined` when no expression of the enclosing scope can stand for the
+ * result (`rebindVariablesOfResult()`).
  */
 function rebindEscapingBinderResult(
   ce: ComputeEngine,
@@ -459,11 +485,12 @@ function rebindEscapingBinderResult(
   numericApproximation: boolean | undefined,
   expression: Expression | undefined,
   coordinate?: Expression
-): Expression {
+): Expression | undefined {
   const rebound =
     expression?.localScope === undefined
       ? result
-      : rebindEscapingCurrentScope(ce, result);
+      : rebindVariablesOfResult(ce, result, variables);
+  if (rebound === undefined) return undefined;
   if (variables.length === 0) return rebound;
   // At a point, fold all coordinates together so lists broadcast once.
   // Only the running function's parameters can supply coordinates. The
@@ -1021,7 +1048,9 @@ function withSymbolicIntegrand(
           () => {
             const result = integrate(prepared);
             return result && expression?.localScope
-              ? rebindEscapingCurrentScope(ce, result)
+              ? rebindVariablesOfResult(ce, result, [
+                  ...(indefiniteIntegralVariables(expression) ?? []),
+                ])
               : result;
           },
           'formula'
@@ -1183,7 +1212,7 @@ function rebindIntegralResult(
   expression: Expression | undefined,
   numericApproximation: boolean | undefined,
   coordinate?: Expression
-): Expression {
+): Expression | undefined {
   return rebindEscapingBinderResult(
     ce,
     value,
@@ -8825,22 +8854,6 @@ function isNumericalOperator(node: Expression): boolean {
     isLibraryOperator(node, 'NIntegrate') ||
     isLibraryOperator(node, 'NLimit') ||
     isLibraryOperator(node, 'ND')
-  );
-}
-
-/** Whether `value` is a function, or a list, a tuple or a dictionary that holds
- * one. A function in an operation (the integrand of an `Integrate`) is a part of
- * a formula and does not count. */
-function holdsFunction(value: Expression): boolean {
-  if (isDictionary(value))
-    return value.keys.some((key) => holdsFunction(value.get(key)!));
-  if (value.operator === 'Function' || value.type.matches('function'))
-    return true;
-  return (
-    isFunction(value) &&
-    (value.operator === 'List' || value.operator === 'Tuple') &&
-    !value._isLiteralData() &&
-    value.ops.some(holdsFunction)
   );
 }
 

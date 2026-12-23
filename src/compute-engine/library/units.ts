@@ -146,18 +146,8 @@ function decodeUnitExpression(expr: Expression): UnitExpression | null {
 
   if (op === 'Power') {
     const base = decodeUnitExpression(expr.op1);
-    let exp = expr.op2?.re;
-    // A raw exponent (a string unit, `unitOperand()`) holds a fraction as
-    // `Rational(1, 2)`, which has a numeric value once it is canonical.
-    if (
-      exp !== undefined &&
-      Number.isNaN(exp) &&
-      !expr.op2.isCanonical &&
-      expr.op2.symbols.length === 0
-    )
-      exp = expr.op2.canonical.re;
-    // A symbolic exponent (`m^n`) has no numeric value: `.re` is `NaN`.
-    if (!base || exp === undefined || Number.isNaN(exp)) return null;
+    const exp = decodeUnitExponent(expr.op2);
+    if (!base || Number.isNaN(exp)) return null;
     return ['Power', base, exp];
   }
 
@@ -170,13 +160,28 @@ function decodeUnitExpression(expr: Expression): UnitExpression | null {
 
   if (op === 'Root') {
     const base = decodeUnitExpression(expr.op1);
-    const n = expr.op2?.re;
-    if (!base || n === undefined || !Number.isInteger(n) || n === 0)
-      return null;
+    const n = decodeUnitExponent(expr.op2);
+    if (!base || !Number.isInteger(n) || n === 0) return null;
     return ['Power', base, 1 / n];
   }
 
   return null;
+}
+
+/**
+ * The value of the exponent of a `Power` unit or of the index of a `Root`
+ * unit, or `NaN` when it is not a number.
+ *
+ * An exponent with a symbol (`m^n`) is not a number, also when the symbol has
+ * a value: a unit does not read the variables around it
+ * (`isLiteralUnitOperand()`), and the `.re` of a symbol is its current value,
+ * which can change after the unit is decoded.
+ */
+function decodeUnitExponent(x: Expression | undefined): number {
+  if (!x || x.symbols.length > 0) return NaN;
+  // A raw exponent (a string unit, `unitOperand()`) holds a fraction as
+  // `Rational(1, 2)`, which has a numeric value once it is canonical.
+  return Number.isNaN(x.re) && !x.isCanonical ? x.canonical.re : x.re;
 }
 
 /**

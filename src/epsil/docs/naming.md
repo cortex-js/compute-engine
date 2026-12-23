@@ -312,9 +312,10 @@ In a **type annotation** the number-set glyphs name the type, not the set
 constant: `c: ℝ` is `c: real`, `n: ℕ` is `n: integer<0..>`. See
 [Types](/epsil/types/#glyph-type-names).
 
-The other Greek letters are ordinary names: `θ` and `theta` are two variables. In
-a LaTeX island, `\theta` reads either one; see
-[Variables](/epsil/literals/#variables).
+The other Greek letters are ordinary names: `θ` and `theta` are two variables.
+They can also name a parameter or a field in a type, as in `(θ: real) -> real`
+and `tuple<θ: real>`, but not the type itself. In a LaTeX island, `\theta` reads
+either one; see [Variables](/epsil/literals/#variables).
 
 ## Subscripts
 

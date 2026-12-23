@@ -1773,6 +1773,207 @@ await scenario('inlay hints', undefined, async (c) => {
       JSON.stringify(edited)
     );
   });
+  writeFileSync(
+    join(folder, 'lib.epsil'),
+    '/// The area.\nexport function area(a: real) -> real { a }\nexport function haversine(a: real, b: real) -> real { a + b }\n'
+  );
+  await scenario('file module `import all`', undefined, async (c) => {
+    const text =
+      'from "./lib.epsil" import all\nlet x = 3\nhaversine(1, 2) + area(x)\n';
+    await c.open(main, text);
+    const hoverText = async (line, character) =>
+      (await c.hover(main, line, character))?.contents.value ?? '';
+    const haversine = await hoverText(2, 2);
+    check(
+      'the hover shows the imported function, not the library function',
+      haversine.includes('haversine: (a: real, b: real) -> real') &&
+        !haversine.includes('Haversine function'),
+      haversine
+    );
+    const area = await hoverText(2, 19);
+    check(
+      'the hover shows the type and the comment of the module',
+      area.includes('area: (a: real) -> real') && area.includes('The area.'),
+      area
+    );
+    const rename = (line, character, newName) =>
+      c.requestRaw('textDocument/rename', {
+        textDocument: { uri: main },
+        position: { line, character },
+        newName,
+      });
+    const refused = await rename(2, 19, 'surface');
+    check(
+      'a name that `import all` brings cannot be renamed',
+      refused.error?.message.includes('`import all` brings it') === true,
+      JSON.stringify(refused)
+    );
+    const captured = await rename(1, 4, 'area');
+    check(
+      'a rename to a name that `import all` brings is refused',
+      captured.error !== undefined,
+      JSON.stringify(captured)
+    );
+    const allowed = await rename(1, 4, 'y');
+    check(
+      'a variable of the program is renamed',
+      allowed.result?.changes?.[main]?.length === 2,
+      JSON.stringify(allowed)
+    );
+    // The declaration of an imported name is an error, and a rename of the
+    // declaration ends it.
+    const conflict = pathToFileURL(join(folder, 'conflict.epsil')).href;
+    await c.open(
+      conflict,
+      'from "./lib.epsil" import all\nfunction area(x) { x }\narea(1)\n'
+    );
+    const symbols = await c.request('textDocument/documentSymbol', {
+      textDocument: { uri: conflict },
+    });
+    check(
+      'the outline lists a function with the name of an import',
+      symbols?.some((s) => s.name === 'area') === true,
+      JSON.stringify(symbols)
+    );
+    const ended = await c.requestRaw('textDocument/rename', {
+      textDocument: { uri: conflict },
+      position: { line: 1, character: 10 },
+      newName: 'surface',
+    });
+    check(
+      'a function that conflicts with an import can be renamed',
+      ended.result?.changes?.[conflict]?.length === 2,
+      JSON.stringify(ended)
+    );
+    writeFileSync(
+      join(folder, 'types.epsil'),
+      'export type Point = tuple<x: real, y: real>\n'
+    );
+    writeFileSync(join(folder, 'private.epsil'), 'const hidden = 1\n');
+    // [name, source, line and character of the name, new name, edits]
+    for (const [name, source, line, character, newName, edits] of [
+      [
+        'a variable that conflicts with an import',
+        'from "./lib.epsil" import all\nlet area = 3\narea + 1\n',
+        1,
+        5,
+        'surface',
+        2,
+      ],
+      [
+        'a type that conflicts with an import, with its annotations,',
+        'from "./types.epsil" import all\ntype Point = tuple<x: real, y: real>\nlet p: Point = Point(1, 2)\n',
+        1,
+        6,
+        'Place',
+        3,
+      ],
+      [
+        'a type that conflicts with an import, from an annotation,',
+        'from "./types.epsil" import all\ntype Point = tuple<x: real, y: real>\nlet p: Point = Point(1, 2)\n',
+        2,
+        8,
+        'Location',
+        3,
+      ],
+      [
+        'an undeclared name next to a module with no exports',
+        'from "./private.epsil" import all\nunknown + 1\n',
+        1,
+        1,
+        'other',
+        1,
+      ],
+    ]) {
+      const uri = pathToFileURL(join(folder, `rename-${newName}.epsil`)).href;
+      await c.open(uri, source);
+      const done = await c.requestRaw('textDocument/rename', {
+        textDocument: { uri },
+        position: { line, character },
+        newName,
+      });
+      check(
+        `${name} can be renamed`,
+        done.result?.changes?.[uri]?.length === edits,
+        JSON.stringify(done)
+      );
+    }
+    // The initializer reads the imported function, not the variable.
+    const initializer = pathToFileURL(join(folder, 'initializer.epsil')).href;
+    await c.open(
+      initializer,
+      'from "./lib.epsil" import all\nlet haversine = haversine(1, 2)\n'
+    );
+    const read = (await c.hover(initializer, 1, 18))?.contents.value ?? '';
+    check(
+      'the hover of a read in the initializer of a conflicting variable shows the import',
+      read.includes('haversine: (a: real, b: real) -> real') &&
+        !read.includes('Haversine function'),
+      read
+    );
+    const alone = await c.requestRaw('textDocument/rename', {
+      textDocument: { uri: initializer },
+      position: { line: 1, character: 18 },
+      newName: 'surface',
+    });
+    check(
+      'a read in the initializer of a conflicting variable is not renamed',
+      alone.error?.message.includes('`import all` brings it') === true,
+      JSON.stringify(alone)
+    );
+    // `area` is not used, so only the list of the exports has it.
+    const alias = pathToFileURL(join(folder, 'alias.epsil')).href;
+    await c.open(
+      alias,
+      'from "./lib.epsil" import all\nfrom "./geometry.epsil" import k as local\nlocal + 1\n'
+    );
+    const renameAlias = (newName) =>
+      c.requestRaw('textDocument/rename', {
+        textDocument: { uri: alias },
+        position: { line: 2, character: 1 },
+        newName,
+      });
+    const second = await renameAlias('area');
+    check(
+      'an alias is not renamed to an unused name that `import all` brings',
+      second.error?.message.includes('already in use') === true,
+      JSON.stringify(second)
+    );
+    const free = await renameAlias('other');
+    check(
+      'an alias is renamed to a name that no import brings',
+      free.result?.changes?.[alias]?.length === 2,
+      JSON.stringify(free)
+    );
+    // The names of a module that does not resolve are not known.
+    const missing = pathToFileURL(join(folder, 'missing.epsil')).href;
+    await c.open(
+      missing,
+      'from "./nope.epsil" import all\nlet x = 3\narea(x)\n'
+    );
+    for (const method of ['prepareRename', 'rename']) {
+      const unknown = await c.requestRaw(`textDocument/${method}`, {
+        textDocument: { uri: missing },
+        position: { line: 2, character: 1 },
+        ...(method === 'rename' ? { newName: 'surface' } : {}),
+      });
+      check(
+        `${method} refuses a name that a missing module can export`,
+        unknown.error?.message.includes('./nope.epsil') === true,
+        JSON.stringify(unknown)
+      );
+    }
+    const declared = await c.requestRaw('textDocument/rename', {
+      textDocument: { uri: missing },
+      position: { line: 1, character: 4 },
+      newName: 'y',
+    });
+    check(
+      'a variable is renamed when a module does not resolve',
+      declared.result?.changes?.[missing]?.length === 2,
+      JSON.stringify(declared)
+    );
+  });
   await scenario('file module problems', undefined, async (c) => {
     const diagnostics = await c.open(
       main,

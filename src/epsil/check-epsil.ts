@@ -78,22 +78,25 @@ export function inferredDeclarationTypes(
 }
 
 /**
- * The scope of the static pass of `checkEpsil()` on `source`: the top-level
- * definitions of the program, each with the type that the pass gives it and
- * no value, or `undefined` when the parse throws or the pass fails. The
- * scope is a child of the lexical scope of `ce` when the check starts. The
- * interface of a file module in an editor (`createEpsilModuleChecker()`):
- * the types and the protocols that the program declares or imports stay
- * visible in the scope, and in no other (`keepScopeRecords()`).
+ * The diagnostics of `checkEpsil()` on `source`, with the scope of the static
+ * pass: the top-level definitions of the program, each with the type that the
+ * pass gives it and no value. There is no scope when the parse throws or the
+ * pass fails. The scope is a child of the lexical scope of `ce` when the check
+ * starts. The interface of a file module in an editor
+ * (`createEpsilModuleChecker()`): the types and the protocols that the program
+ * declares or imports stay visible in the scope, and in no other
+ * (`keepScopeRecords()`).
  */
 export function checkedProgramScope(
   ce: ComputeEngine,
   source: string,
   options?: ExecuteEpsilOptions
-): Scope | undefined {
+): { scope: Scope | undefined; diagnostics: ParsingDiagnostic[] } {
   let scope: Scope | undefined;
-  checkProgram(ce, source, options, undefined, (s) => (scope = s), true);
-  return scope;
+  const diagnostics = writtenValue(
+    checkProgram(ce, source, options, undefined, (s) => (scope = s), true)
+  );
+  return { scope, diagnostics };
 }
 
 /** The diagnostics of `checkEpsil()`. With `declarationTypes`, the static

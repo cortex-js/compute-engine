@@ -209,7 +209,10 @@ import {
   producesKeyed,
   producesSet,
 } from '../boxed-expression/listed-element.js';
-import { withConstantDeclaration } from '../boxed-expression/literal-reads.js';
+import {
+  heldConstantValue,
+  withConstantDeclaration,
+} from '../boxed-expression/held-constants.js';
 import { setStoredValueHook } from '../boxed-expression/stored-value-hook.js';
 
 import { fromDigits } from '../numerics/strings.js';
@@ -7937,6 +7940,43 @@ export function installSkippedGenericClause(
 }
 
 /**
+ * Install the clause of `statement`, a canonical `DefineFunction`, in the
+ * current scope, as its evaluation does. `installed` tells whether the clause
+ * is installed: when it is not, the name keeps the definition that it had.
+ * `error` is the error value that the evaluation gives when a rule of the
+ * clauses of a function refuses the clause; another failure has no `error`.
+ *
+ * For the static check of an Epsil program, which runs no statement
+ * (`genericClauseDiagnostics()`, `static-diagnostics.ts`).
+ */
+export function installClauseForCheck(
+  ce: ComputeEngine,
+  statement: Expression
+): { installed: boolean; error?: Expression } {
+  if (!isFunction(statement, 'DefineFunction')) return { installed: false };
+  const [target, literal, attrs] = statement.ops;
+  const name = sym(target);
+  if (name === undefined) return { installed: false };
+  try {
+    defineFunctionClause(
+      ce,
+      name,
+      literal,
+      undefined,
+      definitionAttributes(attrs)
+    );
+  } catch (e) {
+    if (e instanceof CancellationError) throw e;
+    if (!(e instanceof ClauseDefinitionError)) return { installed: false };
+    return {
+      installed: false,
+      error: ce._fn('Error', [ce.string(e.code), ce.string(e.message)]),
+    };
+  }
+  return { installed: true };
+}
+
+/**
  * The expression a held operand of `Head`/`Tail` stands for.
  *
  * Both operators are structural, but they are NOT value-blind: a symbol
@@ -14793,9 +14833,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // Its first read already has the result in that case. A second
         // read would repeat any effect in its definition.
         if (ops.length === 1 && isSymbol(ops[0])) {
-          const value = ce
-            .symbol(ops[0].symbol)
-            .evaluate({ numericApproximation });
+          const value = (
+            heldConstantValue(ops[0]) ?? ce.symbol(ops[0].symbol)
+          ).evaluate({ numericApproximation });
           if (!isString(value)) return value;
           return ce.symbol(value.string).evaluate({ numericApproximation });
         }
@@ -14811,7 +14851,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return symbolOfNameCall(ops);
         const input = awaitedOperandOptions(options);
         if (ops.length === 1 && isSymbol(ops[0])) {
-          const value = await ce.symbol(ops[0].symbol).evaluateAsync(input);
+          const value = await (
+            heldConstantValue(ops[0]) ?? ce.symbol(ops[0].symbol)
+          ).evaluateAsync(input);
           if (!isString(value)) return value;
           return ce.withEvaluationContext(options, () =>
             ce.symbol(value.string).evaluateAsync(input)
@@ -20446,7 +20488,7 @@ function* declareValueSteps(
         if (initializes) flags._isConstant = false;
         try {
           if (initializes && local._programVariable)
-            withConstantDeclaration(symbolName, assign);
+            withConstantDeclaration(ce, symbolName, assign);
           else assign();
         } finally {
           if (initializes) flags._isConstant = true;
@@ -20468,7 +20510,7 @@ function* declareValueSteps(
           ) {
             const store = (): void =>
               ce._setSymbolValue(symbolName, boundValue);
-            if (constant) withConstantDeclaration(symbolName, store);
+            if (constant) withConstantDeclaration(ce, symbolName, store);
             else store();
           } else local.value = boundValue;
         } finally {

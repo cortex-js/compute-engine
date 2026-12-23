@@ -70,6 +70,7 @@ import {
 } from './undecided-juxtaposition.js';
 import { isImaginaryUnitValue, isRealPartZero } from './imaginary-part.js';
 import { functionLiteralParameterName } from './function-literal.js';
+import { heldConstantDefinition } from './held-constants.js';
 import {
   hasProvisionalDependents,
   registerProvisionalDependents,
@@ -2039,13 +2040,16 @@ function inlineInFunctionBody(
  * whose value is the value of the activation of the evaluation in progress.
  * `homeResolution()` (`effects-of.ts`) reads a symbol the same way.
  *
- * A symbol that is not canonical has no binding: it is read by its name in
- * the current scope.
+ * A symbol that is not canonical has no binding: it reads the constant that
+ * its operand holds (`heldConstantDefinition()`), or its name in the current
+ * scope.
  */
 export function valueDefinitionOfOccurrence(
   sym: Expression & { symbol: string }
 ): BoxedValueDefinition | undefined {
   if (!sym.isCanonical) {
+    const constant = heldConstantDefinition(sym);
+    if (constant !== undefined) return constant;
     const named = sym.engine.lookupDefinition(sym.symbol);
     return isValueDef(named) ? named.value : undefined;
   }
@@ -3563,16 +3567,25 @@ export function symbolAround(
  * A scope that lends a definition (`isBorrowedBindingScope()`) is not the
  * frame: the handler of a library call whose name a user definition shadows
  * runs in such a scope, on top of the frame (`BoxedFunction._inOwnBinding()`).
+ *
+ * `onReplacedName` is called with each re-bound name that is not a symbol of
+ * that name in the enclosing scope: a library constant that boxing replaces
+ * by its value (`holdUntil: 'never'`), such as `i` or `e`.
  */
 export function rebindEscapingCurrentScope(
   ce: ComputeEngine,
-  expr: Expression
+  expr: Expression,
+  onReplacedName?: (name: string) => void
 ): Expression {
   let scope = ce.context.lexicalScope;
   while (isBorrowedBindingScope(scope) && scope.parent) scope = scope.parent;
   if (scope.bindings.size === 0) return expr;
   return ce._inScope(scope.parent ?? undefined, () =>
-    rebindEscaping(expr, scope, (name) => symbolAround(ce, scope, name))
+    rebindEscaping(expr, scope, (name) => {
+      const outer = symbolAround(ce, scope, name);
+      if (!isSymbol(outer, name)) onReplacedName?.(name);
+      return outer;
+    })
   );
 }
 

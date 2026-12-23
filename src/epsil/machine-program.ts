@@ -523,6 +523,9 @@ export function lowerMachineProgram(
       const derivative = analytic.pairs.get(x);
       if (derivative)
         return '[' + read(x) + ',derivatives[' + derivative.index + ']]';
+      const views = plan.previews.marks.get(x);
+      if (views !== undefined)
+        return 'R.markViews(' + read(x) + ',' + views + ')';
       return operator(x) === 'Spread' ? '...' + read(operands(x)[0]) : read(x);
     };
     if (env.has(key(node, head)) && !layouts.has(head) && head !== 'Function')
@@ -928,7 +931,21 @@ export function lowerMachineProgram(
             ? host.id(node, 'print')
             : (plan.logSites.get(node) ?? fail(node))) +
           ',R.line(' +
-          args.map(read).join(',') +
+          args
+            .map((x) => {
+              const views = plan.previews.arguments.get(x);
+              const value = read(x);
+              if (views === undefined) return value;
+              if (views === 'unknown')
+                return fail(
+                  x,
+                  'Cannot tell whether `print` shows every element of this ' +
+                    'list. Print `listFrom(…)` to show them all.'
+                );
+              const depth = views === 'marked' ? '' : ',' + views;
+              return 'R.preview(' + value + depth + ')';
+            })
+            .join(',') +
           ')),null)'
         );
     }

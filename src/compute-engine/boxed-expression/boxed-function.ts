@@ -676,6 +676,7 @@ import {
   noteNodeScope,
   readContext,
   recordLazyViewContext,
+  shareLazyViewRecord,
   lazyViewActivationOf,
 } from './lazy-view-context.js';
 import { isInferredTypedParameter } from './inferred-annotations.js';
@@ -1849,6 +1850,31 @@ export class BoxedFunction
     }
     stamp.rechecked = { half, version, call: fresh };
     return fresh;
+  }
+
+  /** The call that gives the elements of this collection now: this call
+   * boxed again when what its record compares changed
+   * (`_reboxedForCallee()`), else this call. The type and the value of this
+   * call are those of the same call.
+   *
+   * Example: with `L := [1, 2]`, `Map(x ↦ x, L)` gives its parameter the type
+   * `integer`. After `L := [1.5, 2.5]`, a walk that keeps this type gives two
+   * `incompatible-type` errors, where the evaluation gives `[1.5, 2.5]`. The
+   * count of a set of results would be wrong too, because the errors are
+   * distinct elements.
+   *
+   * The types that the record compares are read in the activation that this
+   * collection keeps, and the new call keeps the same activation
+   * (`lazy-view-context.ts`). An invalid call stays as it is, except a
+   * collection whose only errors are failed cells of its source
+   * (`isInvalidNonCollection()`), as in `_canonicalToEvaluate()`. */
+  private _currentCall(): BoxedFunction {
+    if (this.#calleeStamp === undefined || isInvalidNonCollection(this))
+      return this;
+    const call = inLazyViewContext(this, () => this._reboxedForCallee());
+    if (!(call instanceof BoxedFunction)) return this;
+    shareLazyViewRecord(this, call);
+    return call;
   }
 
   /** The memo of `_reboxedForFreeHead()`: the definition half the name
@@ -8149,12 +8175,14 @@ export class BoxedFunction
     if (!this.isValid) {
       const rechecked = this._recheckedTree();
       if (rechecked !== this) return rechecked;
-    } else {
+    }
+    if (!isInvalidNonCollection(this)) {
       // A call that its callee accepted, when the definition of the name
       // changed after the call was boxed, is evaluated as the same call
       // boxed against the definition as it is now (`_reboxedForCallee()`):
       // the new function can refuse the operands, or give other parameter
-      // names to the named arguments.
+      // names to the named arguments. A collection whose only errors are
+      // failed cells of its source is such a call too.
       const reboxed = this._reboxedForCallee();
       if (reboxed !== undefined) return reboxed;
     }
@@ -8366,6 +8394,8 @@ export class BoxedFunction
   }
 
   get isCollection(): boolean {
+    const call = this._currentCall();
+    if (call !== this) return call.isCollection;
     // An invalid tree is not a collection, except a `List` or `Set` literal
     // that holds a failed cell, and a collection operator whose only errors
     // sit in the cells of such literals (`isInvalidNonCollection()`): a walk
@@ -8404,6 +8434,8 @@ export class BoxedFunction
   }
 
   get isIndexedCollection(): boolean {
+    const call = this._currentCall();
+    if (call !== this) return call.isIndexedCollection;
     if (isInvalidNonCollection(this)) return false;
     // A tuple is a value, not a collection (see `isCollection`).
     if (this._operator === 'Tuple') return false;
@@ -8479,12 +8511,16 @@ export class BoxedFunction
   }
 
   get isLazyCollection(): boolean {
+    const call = this._currentCall();
+    if (call !== this) return call.isLazyCollection;
     if (isInvalidNonCollection(this)) return false;
     if (this._optedOutOfCollection) return false;
     return this.baseDefinition?.collection?.isLazy?.(this) ?? false;
   }
 
   contains(rhs: Expression): boolean | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.contains(rhs);
     if (this._optedOutOfCollection) return undefined;
     // A handler that walks the collection (the `contains` of `Take` or
     // `Filter`) can meet an inner collection that it cannot walk: its
@@ -8690,6 +8726,8 @@ export class BoxedFunction
   }
 
   get count(): number | bigint | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.count;
     if (this._optedOutOfCollection) return undefined;
     // A call whose canonical handler refused its operands has no count:
     // `Interval("'bad'", 1)` does not take the count `Infinity` of a valid
@@ -9065,6 +9103,8 @@ export class BoxedFunction
   }
 
   get isEmptyCollection(): boolean | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.isEmptyCollection;
     if (!this.isCollection) return undefined;
     const handler = this.operatorDefinition?.collection?.isEmpty;
     if (handler === undefined) return undefined;
@@ -9072,6 +9112,8 @@ export class BoxedFunction
   }
 
   get isFiniteCollection(): boolean | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.isFiniteCollection;
     if (!this.isCollection) return undefined;
     // Written-out data (`_isLiteralData()`) is a `List` or a `Tuple` of the
     // library, whose `isFinite` handler always answers `true`. The memo
@@ -9084,6 +9126,8 @@ export class BoxedFunction
   }
 
   get isEnumerableCollection(): boolean | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.isEnumerableCollection;
     if (isInvalidNonCollection(this)) return false;
     if (this.baseDefinition?.collection !== undefined) {
       // Handlers present: they own the answer. An instance that opted out of
@@ -9221,6 +9265,8 @@ export class BoxedFunction
    * @internal
    */
   _eachSteps(route: ApplyOptions): ElementSteps | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call._eachSteps(route);
     const handlers = this.operatorDefinition?.collection;
     const handler = handlers?.walkSteps;
     const asyncIterator =
@@ -9348,6 +9394,8 @@ export class BoxedFunction
   }
 
   private _eachInReadingContext(): Generator<Expression> {
+    const call = this._currentCall();
+    if (call !== this) return call._eachInReadingContext();
     // An operator that opted out of being a collection for THIS instance has
     // inert handlers: enumerate nothing rather than iterate a scalar.
     if (this._optedOutOfCollection) return (function* () {})();
@@ -9523,6 +9571,8 @@ export class BoxedFunction
   ):
     | Generator<PromiseLike<unknown>, Expression | undefined, unknown>
     | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call._atSteps(index, route);
     const handlers = this.operatorDefinition?.collection;
     const handler = handlers?.atSteps;
     const atAsync = handler === undefined ? handlers?.atAsync : undefined;
@@ -9630,6 +9680,8 @@ export class BoxedFunction
   ):
     | Generator<PromiseLike<unknown>, Expression | undefined | null, unknown>
     | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call._impureAtFromCompleteWalk(index, route);
     if (
       this.operatorDefinition?.collection?.elementMemo !== true ||
       this._optedOutOfCollection
@@ -9742,6 +9794,8 @@ export class BoxedFunction
   }
 
   private _atInReadingContext(index: number): Expression | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call._atInReadingContext(index);
     if (this._optedOutOfCollection) return undefined;
     const handler = this.operatorDefinition?.collection?.at;
     if (!handler) {
@@ -9996,6 +10050,8 @@ export class BoxedFunction
   }
 
   get(index: Expression | string): Expression | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.get(index);
     if (this._optedOutOfCollection) return undefined;
     const at = this.operatorDefinition?.collection?.at;
     if (at === undefined) return undefined;
@@ -10006,6 +10062,8 @@ export class BoxedFunction
   }
 
   indexWhere(predicate: (element: Expression) => boolean): number | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.indexWhere(predicate);
     if (this._optedOutOfCollection) return undefined;
     const indexWhere = this.operatorDefinition?.collection?.indexWhere;
     if (indexWhere)
@@ -10022,6 +10080,8 @@ export class BoxedFunction
   }
 
   subsetOf(rhs: Expression, strict: boolean): boolean | undefined {
+    const call = this._currentCall();
+    if (call !== this) return call.subsetOf(rhs, strict);
     // Not a collection: it has no elements to be contained in `rhs`.
     if (this._optedOutOfCollection) return false;
     // A missing handler means "cannot say", not "no" — a hard `false` here
@@ -25873,6 +25933,13 @@ function isSelectedCollectionSource(x: Expression): boolean {
  * the view. (CE-2844) So is a literal with an element that can evaluate to a
  * `Sequence` (`isLiteralWithSequenceElement()`): the walk of the view reads
  * that element as one.
+ *
+ * A view that pairs its sources by position (a `Map` with several sources, a
+ * `Zip`) is selected too, whatever its finiteness, when only the evaluation
+ * of a source tells whether it has positions (`positionsNeedEvaluation()`):
+ * the evaluation of the view refuses a set or a dictionary with an
+ * `incompatible-type` error, which is then the answer of the reducer, and the
+ * walk of the view can only decline. (CE-4083)
  */
 export function isViewOverHeldEagerSource(
   x: Expression,
@@ -25880,8 +25947,12 @@ export function isViewOverHeldEagerSource(
   untypedOnly = false
 ): boolean {
   if (depth > 8 || !isFunction(x) || x.isLazyCollection !== true) return false;
-  // The scan covers every depth, so the nested calls do not repeat it.
-  if (depth === 0 && hasImpureHeldEagerSource(x, 0)) return true;
+  // The scans cover every depth, so the nested calls do not repeat them.
+  if (
+    depth === 0 &&
+    (hasImpureHeldEagerSource(x, 0) || pairsSourceOfUnknownPositions(x, 0))
+  )
+    return true;
   const narrow = untypedOnly || x.isFiniteCollection !== undefined;
   return x.ops.some(
     (op, index) =>
@@ -25893,6 +25964,81 @@ export function isViewOverHeldEagerSource(
           !isLiteralWithSequenceElement(op)
         )) ||
       isViewOverHeldEagerSource(op, depth + 1, narrow)
+  );
+}
+
+/**
+ * Whether only the evaluation of `x`, a source of a view that pairs its
+ * sources by position, tells whether `x` has positions: `x` is not a
+ * collection value yet (`isHeldEagerSource()`: a call, an element read) and
+ * its type does not say that its value is an indexed collection, or `x` is a
+ * lazy view with such a source at any depth (`Filter(h(1), p)`). With `h`
+ * declared to return a `collection<integer>`, `h(1)` can be a list or a set.
+ * `hasNoPositionsByValue()` answers `false` for such a source, and it must be
+ * read on the value of the source.
+ *
+ * The type of a view does not decide: `TakeWhile(h(1), p)` is typed as a
+ * list, because its evaluation refuses a set, but its walk reads the set that
+ * the call gives.
+ *
+ * Reads the types and the values of symbols, and evaluates nothing.
+ */
+export function positionsNeedEvaluation(x: Expression, depth = 0): boolean {
+  if (isHeldEagerSource(x)) {
+    const t = stripMissingFromType(x.type.type);
+    return (
+      t === 'never' ||
+      t === 'unknown' ||
+      t === 'any' ||
+      !isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE)
+    );
+  }
+  if (depth >= 8 || x.valueDefinition?.isSelfReferential) return false;
+  const value = isSymbol(x) ? x.value : x;
+  if (value === undefined) return false;
+  if (value !== x && isSymbol(value))
+    return positionsNeedEvaluation(value, depth + 1);
+  if (!isFunction(value) || value.isLazyCollection !== true) return false;
+  const signature = value.operatorDefinition?.signature.type;
+  if (signature === undefined) return false;
+  return value.ops.some(
+    (op, index) =>
+      // An operand at another slot is a scalar (the count of a `Take`) or an
+      // element of the view (`Repeat(h(1))`), which can be a set. The slots of
+      // `Join` also accept a tuple, and the slot of `Reverse` an ordering, so
+      // `viewSourceSlot()` does not see them.
+      (viewSourceSlot(signature, index) ||
+        value.operator === 'Join' ||
+        value.operator === 'Reverse') &&
+      positionsNeedEvaluation(op, depth + 1)
+  );
+}
+
+/**
+ * Whether the lazy view `x`, or a view nested in it, pairs its sources by
+ * position (a `Map` with several sources, a `Zip`) and has a source for which
+ * only the evaluation tells whether it has positions
+ * (`positionsNeedEvaluation()`).
+ */
+function pairsSourceOfUnknownPositions(
+  x: Expression & FunctionInterface,
+  depth: number
+): boolean {
+  const paired =
+    x.operator === 'Zip'
+      ? x.ops
+      : x.operator === 'Map' && x.nops > 2
+        ? x.ops.slice(1)
+        : [];
+  if (paired.some((op) => positionsNeedEvaluation(op))) return true;
+  return (
+    depth < 8 &&
+    x.ops.some(
+      (op) =>
+        isFunction(op) &&
+        op.isLazyCollection === true &&
+        pairsSourceOfUnknownPositions(op, depth + 1)
+    )
   );
 }
 
@@ -26161,7 +26307,13 @@ function heldEagerSources(
       const held =
         isHeldEagerSource(x) ||
         heldWiderStringSource(expr, x) ||
-        isViewOverHeldEagerSource(x);
+        isViewOverHeldEagerSource(x) ||
+        // A `Map` with several sources refuses one whose value has no
+        // positions: `Filter(h(1), p)` is evaluated to know it.
+        (expr.operator === 'Map' &&
+          expr.nops > 2 &&
+          index > 0 &&
+          positionsNeedEvaluation(x));
       // A collection without positions (a set held by a symbol of a wider
       // declared type) at a slot that reads its source by position is a
       // source too: its value is refused by `settleHeldEagerSources()`.

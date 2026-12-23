@@ -454,11 +454,11 @@ describe('M2 SUGARED GENERICS — G2 multi-clause rejection (§2.6)', () => {
     expect(r.value).toContain('generic-clause-unsupported');
   });
 
-  test('a non-final rejection surfaces as a runtime-error diagnostic', () => {
+  test('a non-final rejection is reported once, by the static check', () => {
     const r = run(
       'function f<T>(x: T) -> T { x }\nfunction f(x: string) -> string { x }\nf(2)'
     );
-    expect(r.diagnostics.map((d) => d[0])).toEqual(['runtime-error']);
+    expect(r.diagnostics.map((d) => d[0])).toEqual(['static-type-error']);
     expect(String(r.diagnostics[0][1])).toContain('generic clause unsupported');
     // The first (generic) definition survives.
     expect(r.value).toBe('2');

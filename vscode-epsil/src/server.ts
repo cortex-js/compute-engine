@@ -62,7 +62,13 @@ import {
   type EpsilCompletionItem,
 } from '../../src/epsil.js';
 import type { MathJsonExpression } from '../../src/math-json/types.js';
-import { operator, operands, symbol } from '../../src/math-json/utils.js';
+import {
+  operand,
+  operands,
+  operator,
+  stringValue,
+  symbol,
+} from '../../src/math-json/utils.js';
 import { parseType } from '../../src/common/type/parse.js';
 import { isValidTypeName } from '../../src/common/type/utils.js';
 import { isReservedTypeName } from '../../src/common/type/instantiate.js';
@@ -85,12 +91,14 @@ import {
 import {
   binderSitesOf,
   definedOutsideProgram,
+  namesOfSource,
 } from '../../src/epsil/resolve-library-names.js';
 import { canonicalLibraryName } from '../../src/epsil/library-names.js';
 import { ERROR_EXPLANATIONS } from '../../src/epsil/error-explanations.js';
 import { HARD_RESERVED_WORDS } from '../../src/epsil/reserved-words.js';
 import type { ParsingDiagnostic } from '../../src/epsil/diagnostics.js';
 import { tokenize } from '../../src/epsil/lexer.js';
+import { epsilHover } from '../../src/epsil/hover.js';
 import { epsilInlayHints } from '../../src/epsil/inlay-hints.js';
 import type { Token } from '../../src/epsil/tokens.js';
 
@@ -292,6 +300,7 @@ connection.onHover(({ textDocument, position }) => {
       : describeSymbol(
           word.name,
           text,
+          textDocument.uri,
           binding?.group,
           effectsFor(textDocument.uri, document.version),
           word.start
@@ -1008,7 +1017,9 @@ let hoverCache: {
     engine: ComputeEngine;
   };
   sites?: Map<number, DefinitionSite>;
-  bindings?: BindingGroup[];
+  /** Keyed by the names that `import all` brings, which an edit of a module
+   * changes while the text stays the same. */
+  bindings?: Map<string, BindingGroup[]>;
   protocolMembers?: Map<string, ProtocolFunctionMember>;
   latexReferences?: { names: Set<string>; complete: boolean };
 } = { text: '' };
@@ -1074,19 +1085,58 @@ function sitesOf(text: string): Map<number, DefinitionSite> {
 /** Every symbol occurrence in the document, resolved to its binding —
  * computed on the raw AST, which is the only tree carrying source offsets on
  * each written symbol. Best-effort on a recovered parse: what parsed,
- * resolves. */
-function bindingsOf(text: string): BindingGroup[] {
+ * resolves. `imported` has the names that `import all` brings
+ * (`importAllNames()`); without it, those names are free. */
+function bindingsOf(text: string, imported?: ImportAllNames): BindingGroup[] {
   const cache = cacheFor(text);
-  if (cache.bindings === undefined) {
+  cache.bindings ??= new Map();
+  const key = JSON.stringify([...(imported ?? [])]);
+  let bindings = cache.bindings.get(key);
+  if (bindings === undefined) {
     const { ast, engine } = parseOf(text);
-    cache.bindings = resolveBindings(
+    bindings = resolveBindings(
       ast,
       engine,
       text,
-      protocolMembersOf(text)
+      protocolMembersOf(text),
+      imported
     );
+    cache.bindings.set(key, bindings);
   }
-  return cache.bindings;
+  return bindings;
+}
+
+/** The names that each source of an `import all` exports, by specifier:
+ * `undefined` for a source that does not resolve. */
+type ImportAllNames = ReadonlyMap<string, readonly string[] | undefined>;
+
+/** Whether an `import all` brings `name`. */
+function bringsName(imported: ImportAllNames, name: string): boolean {
+  return [...imported.values()].some((names) => names?.includes(name));
+}
+
+/** The names that the `import all` statements of `text`, the document `uri`,
+ * bring. The modules are checked only when the document has such a
+ * statement. */
+function importAllNames(text: string, uri: string): ImportAllNames {
+  const names = new Map<string, readonly string[] | undefined>();
+  const { ast } = parseOf(text);
+  if (ast === null) return names;
+  const statements = operator(ast) === 'Program' ? operands(ast) : [ast];
+  const specifiers = statements
+    .filter(
+      (statement) =>
+        operator(statement) === 'Import' &&
+        operands(statement).some((item) => symbol(item) === 'All')
+    )
+    .map((statement) => stringValue(operand(statement, 1)));
+  if (specifiers.length === 0) return names;
+  hoverEngine ??= new ComputeEngine();
+  const resolver = importResolverOf(hoverEngine, text, uri);
+  for (const specifier of specifiers)
+    if (specifier !== null)
+      names.set(specifier, namesOfSource(resolver, specifier));
+  return names;
 }
 
 /**
@@ -1107,11 +1157,13 @@ function resolveBindings(
   ast: MathJsonExpression | null,
   engine: ComputeEngine,
   text: string,
-  members: ReadonlyMap<string, ProtocolFunctionMember>
+  members: ReadonlyMap<string, ProtocolFunctionMember>,
+  imported?: ImportAllNames
 ): BindingGroup[] {
   return documentBindings(ast, text, {
     lexicalTargets: true,
     defined: definedOutsideProgram(engine),
+    exportedNames: (specifier) => imported?.get(specifier) ?? [],
     binderSites: (node, isBound, declarationOf) =>
       binderSitesOf(engine, node, text, members, isBound, declarationOf),
   });
@@ -1167,17 +1219,22 @@ function identifierAt(
  * file that declares its own would describe something the reader is not
  * looking at. A free name at `start` that calls a protocol function member
  * of the document (see `protocolMemberAt()`) shows that member, for the
- * same reason, and the library function the call falls back to.
+ * same reason, and the library function the call falls back to. A name that
+ * `import all` brings has no declaration in the document `uri`: the hover
+ * shows its definition in the module.
  */
 function describeSymbol(
   name: string,
   text: string,
+  uri: string,
   group?: BindingGroup,
   effects?: Map<number, EffectSummary>,
   start?: number
 ): string | undefined {
   const declared = declarationHover(group, text, effects);
   if (declared !== undefined) return declared;
+  if (group?.kind === 'import' && start !== undefined)
+    return importHover(text, uri, start);
   if (group?.kind === 'free' && start !== undefined) {
     const members = protocolMemberAt(text, name, start);
     if (members !== undefined) {
@@ -1205,6 +1262,30 @@ function describeSymbol(
     }
   }
   return libraryHover(name);
+}
+
+/** The hover of the imported name at `offset`: its type and its `///` comment
+ * in the module, from `epsilHover()`. */
+function importHover(
+  text: string,
+  uri: string,
+  offset: number
+): string | undefined {
+  hoverEngine ??= new ComputeEngine();
+  const hover = epsilHover(hoverEngine, text, offset, {
+    resolveImport: importResolverOf(hoverEngine, text, uri),
+  });
+  if (hover === null) return undefined;
+  const { name, kind, detail, description } = hover;
+  const code =
+    kind === 'type'
+      ? (detail ?? `type ${name}`)
+      : detail === undefined
+        ? name
+        : `${name}: ${detail}`;
+  return [codeBlock(clip(code)), `*${kind}*`, ...(description ?? [])].join(
+    '\n\n'
+  );
 }
 
 /**
@@ -1356,6 +1437,7 @@ function bindingAt(
       word: { name: string; start: number; end: number };
       groups: BindingGroup[];
       group: BindingGroup;
+      imported: ImportAllNames;
     }
   | undefined {
   const document = documents.get(uri);
@@ -1363,10 +1445,37 @@ function bindingAt(
   const text = document.getText();
   const word = identifierAt(text, document.offsetAt(position));
   if (word === undefined) return undefined;
-  const groups = bindingsOf(text);
-  const found = occurrenceAt(groups, word.start);
+  let imported = importAllNames(text, uri);
+  let groups = bindingsOf(text, imported);
+  let found = occurrenceAt(groups, word.start);
+  // A declaration of a name that `import all` brings is the error
+  // `import-conflict`, and joins the group of the import. Without that name in
+  // the import, the group has the kind and the uses of the declaration, those
+  // in type annotations included.
+  if (
+    bringsName(imported, word.name) &&
+    groups.some(
+      (group) =>
+        group.kind === 'import' &&
+        group.name === word.name &&
+        group.occurrences.some((o) => o.role === 'definition')
+    )
+  ) {
+    imported = new Map(
+      [...imported].map(([specifier, names]) => [
+        specifier,
+        names?.filter((name) => name !== word.name),
+      ])
+    );
+    groups = bindingsOf(text, imported);
+    found = occurrenceAt(groups, word.start);
+    // A use that the declaration does not bind, as in `let area = area(2)`,
+    // reads the imported name.
+    if (found?.group.kind === 'free')
+      found = { ...found, group: { ...found.group, kind: 'import' } };
+  }
   if (found === undefined || found.group.name !== word.name) return undefined;
-  return { document, text, word, groups, group: found.group };
+  return { document, text, word, groups, group: found.group, imported };
 }
 
 function rangeOf(document: TextDocument, span: Occurrence): Range {
@@ -1590,7 +1699,25 @@ function latexReferences(text: string): {
 }
 
 /** Why this binding cannot be renamed, or `undefined` when it can. */
-function renameRefusal(group: BindingGroup, text: string): string | undefined {
+function renameRefusal({
+  group,
+  groups,
+  text,
+  imported,
+}: {
+  group: BindingGroup;
+  groups: BindingGroup[];
+  text: string;
+  imported: ImportAllNames;
+}): string | undefined {
+  if (
+    group.kind === 'import' &&
+    !group.occurrences.some((o) => o.role === 'definition')
+  )
+    return (
+      `Cannot rename \`${group.name}\`: \`import all\` brings it from a ` +
+      'module, and this file does not declare it.'
+    );
   const latex = latexReferences(text);
   if (!latex.complete)
     return 'Cannot rename while a LaTeX island cannot be analyzed safely.';
@@ -1607,7 +1734,7 @@ function renameRefusal(group: BindingGroup, text: string): string | undefined {
     // resolver gave to NO binding — a position in the type grammar it does
     // not know, a sum-type variant spelled like the type — refuses the
     // rename rather than leaving that spelling behind.
-    const stray = unaccountedSpelling(group.name, text);
+    const stray = unaccountedSpelling(group.name, text, groups);
     if (stray !== undefined)
       return (
         `Cannot rename the type \`${group.name}\`: the use of that name on ` +
@@ -1629,6 +1756,15 @@ function renameRefusal(group: BindingGroup, text: string): string | undefined {
     hoverEngine ??= new ComputeEngine();
     if (describeName(hoverEngine, group.name) !== undefined)
       return `Cannot rename \`${group.name}\`: it is defined by the library, not by this file.`;
+    // The names of a module that does not resolve are not known, so a free
+    // name can be one of them.
+    for (const [specifier, names] of imported)
+      if (names === undefined)
+        return (
+          `Cannot rename \`${group.name}\`: this file does not declare it, ` +
+          `and it can be a name of \`"${specifier}"\`, whose names could ` +
+          'not be read.'
+        );
   }
   // A named-argument label the resolver tied to its parameter is one of the
   // group's occurrences and is renamed with it. A label it could NOT tie to
@@ -1638,7 +1774,7 @@ function renameRefusal(group: BindingGroup, text: string): string | undefined {
   // them. A label of a library or undeclared callee names nothing here.
   if (
     group.kind === 'parameter' &&
-    unresolvedLabels(parseOf(text).ast, bindingsOf(text)).some(
+    unresolvedLabels(parseOf(text).ast, groups).some(
       (label) =>
         label.name === group.name &&
         (label.candidates === 'any' || label.candidates.includes(group))
@@ -1653,13 +1789,17 @@ function renameRefusal(group: BindingGroup, text: string): string | undefined {
   return undefined;
 }
 
-/** The offset of a token spelling `name` that no binding group owns, or
- * `undefined` when every spelling is accounted for. A name followed by `:`
- * is skipped: it is a label — a tuple field, a record key, a named argument
- * — and never a use of a type. */
-function unaccountedSpelling(name: string, text: string): number | undefined {
+/** The offset of a token spelling `name` that no binding group of `groups`
+ * owns, or `undefined` when every spelling is accounted for. A name followed
+ * by `:` is skipped: it is a label — a tuple field, a record key, a named
+ * argument — and never a use of a type. */
+function unaccountedSpelling(
+  name: string,
+  text: string,
+  groups: readonly BindingGroup[]
+): number | undefined {
   const owned = new Set<number>();
-  for (const group of bindingsOf(text))
+  for (const group of groups)
     for (const o of group.occurrences) owned.add(o.start);
   const tokens = tokensOf(text);
   for (let i = 0; i < tokens.length; i++) {
@@ -1677,7 +1817,7 @@ function unaccountedSpelling(name: string, text: string): number | undefined {
 connection.onPrepareRename(({ textDocument, position }) => {
   const at = bindingAt(textDocument.uri, position);
   if (at === undefined) return null;
-  const refusal = renameRefusal(at.group, at.text);
+  const refusal = renameRefusal(at);
   if (refusal !== undefined)
     throw new ResponseError(LSPErrorCodes.RequestFailed, refusal);
   // Same gate as the rename itself: on a broken parse the occurrence list is
@@ -1723,6 +1863,7 @@ function renameKeepsBindings(
     text: string;
     groups: BindingGroup[];
     group: BindingGroup;
+    imported: ImportAllNames;
   },
   spelling: string,
   cooked: string
@@ -1793,7 +1934,8 @@ function renameKeepsBindings(
     ast,
     engine,
     text,
-    protocolFunctionMembers(ast)
+    protocolFunctionMembers(ast),
+    at.imported
   )
     .map((group) =>
       signature(
@@ -1815,7 +1957,7 @@ connection.onRenameRequest(
   ({ textDocument, position, newName }): WorkspaceEdit | null => {
     const at = bindingAt(textDocument.uri, position);
     if (at === undefined) return null;
-    const refusal = renameRefusal(at.group, at.text);
+    const refusal = renameRefusal(at);
     if (refusal !== undefined)
       throw new ResponseError(LSPErrorCodes.RequestFailed, refusal);
 
@@ -1893,7 +2035,7 @@ connection.onRenameRequest(
         builtin = false;
       }
       if (builtin) refuseType('it is the name of a builtin type');
-      if (unaccountedSpelling(cooked, at.text) !== undefined)
+      if (unaccountedSpelling(cooked, at.text, at.groups) !== undefined)
         refuseType(
           'this file already uses that name as a type parameter or a type, ' +
             'and the renamed uses would refer to it'
@@ -1934,6 +2076,12 @@ connection.onRenameRequest(
     );
     for (const o of at.group.occurrences)
       if (isNameVisibleAt(at.groups, cooked, o.start)) throw conflict;
+    // A second import of a name is the error `import-conflict`. A name that
+    // `import all` brings and that the file does not use has no group, and
+    // the renamed alias would have the kind of that import, so neither the
+    // test above nor `renameKeepsBindings()` finds it.
+    if (at.group.kind === 'import' && bringsName(at.imported, cooked))
+      throw conflict;
     const visibleFrom = Math.max(at.group.scope[0], at.group.visibleFrom);
     for (const other of at.groups)
       if (other !== at.group && other.name === cooked)

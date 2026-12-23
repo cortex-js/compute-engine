@@ -1,5 +1,6 @@
 import { Complex } from 'complex.js';
 import { besselI, sinc } from '../compute-engine/numerics/special-functions.js';
+import { DISPLAY_MATERIALIZATION } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
 import { Proposition } from '../compute-engine/symbolic/logic-utils.js';
 import { machineRendering } from './machine-rendering.js';
 import { machineColors, MachineColor, colorMatches } from './machine-colors.js';
@@ -268,6 +269,36 @@ function text(x: unknown): string {
 function nestedText(x: unknown) {
   x = plain(x);
   return typeof x === 'string' ? JSON.stringify(x) : text(x);
+}
+
+// The number of nested views in a list that a function prints
+// (`planPreviews()`). Only the copy that the call passes has an entry.
+const viewDepths = new WeakMap<unknown[], number>();
+
+function markViews(x: unknown, depth: number): unknown {
+  if (!list(x) || (!depth && !viewDepths.has(x))) return x;
+  const copy = x.slice();
+  if (depth) viewDepths.set(copy, depth);
+  return copy;
+}
+
+/** The text of a value whose `depth` outer lists are lazy views in the
+ * interpreter, which shows the two ends of a long view. */
+function preview(
+  x: unknown,
+  depth = Array.isArray(x) ? viewDepths.get(x) : undefined
+): string {
+  if (!depth || !list(x)) return text(x);
+  const [head, tail] = DISPLAY_MATERIALIZATION;
+  const cells = (xs: unknown[]) =>
+    xs.map((v) =>
+      depth > 1 && list(v) ? preview(v, depth - 1) : nestedText(v)
+    );
+  const shown =
+    x.length > head + tail
+      ? [...cells(x.slice(0, head)), '...', ...cells(x.slice(-tail))]
+      : cells(x);
+  return '[' + shown.join(',') + ']';
 }
 
 function concatenate(x: unknown, y: unknown): unknown {
@@ -789,6 +820,8 @@ export function machineRuntime(
       const old = machineLists.At(xs, ...indices);
       return assignAt(xs, ...indices, math.Add(old, rhs()));
     },
+    markViews,
+    preview,
     line: (...args: unknown[]) => args.map(text).join(' '),
     String: (...args: unknown[]) => args.reduce(concatenate, ''),
     // Apply a verified tree of scalar kernels. No boxed operations.

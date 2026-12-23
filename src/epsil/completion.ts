@@ -65,6 +65,7 @@ import {
   definitionSourceExamples,
   definitionTypeText,
   describeName,
+  importAllRequests,
   importedDefinition,
   importedRecordNames,
 } from './describe-name.js';
@@ -83,7 +84,10 @@ import { UNIT_ALIASES } from '../compute-engine/numerics/unit-aliases.js';
 import { unitRegistrySymbols } from '../compute-engine/numerics/unit-data.js';
 import { isUnitProduct, isUnitToken, unitName } from './unit-literal.js';
 import { tokenize } from './lexer.js';
-import { definedOutsideProgram } from './resolve-library-names.js';
+import {
+  definedOutsideProgram,
+  exportedNames,
+} from './resolve-library-names.js';
 import {
   canonicalLibraryName,
   epsilLibraryNames,
@@ -344,6 +348,11 @@ export type Declaration =
    * number or a string literal: a function that maps over a list then has
    * the result of its signature. */
   | { kind: 'call'; callee: string; scalarArguments: boolean };
+
+/** The declarations of a source (`collectDeclarations()`), keyed by the
+ * offset of the declared name, or by the name for one that `import all`
+ * brings, which the source does not write in a declaration. */
+export type Declarations = ReadonlyMap<number | string, Declaration>;
 
 /** How a candidate name fits the expected type (`EpsilCompletionItem.fit`). */
 type Fit = 'match' | 'maybe' | 'never';
@@ -616,6 +625,7 @@ export function epsilCompletions(
   const groups = documentBindings(ast, text, {
     visibleAt: start,
     defined: definedOutsideProgram(ce),
+    exportedNames: exportedNames(options?.resolveImport),
   });
   const declarations = collectDeclarations(ast, options?.resolveImport);
   const sourceTypes = collectSourceTypes(ast, options?.sumVariants);
@@ -1579,6 +1589,7 @@ export function contextAt(
       documentBindings(ast, text, {
         visibleAt: start,
         defined: definedOutsideProgram(ce),
+        exportedNames: exportedNames(options?.resolveImport),
       }),
       placeholder,
       start
@@ -3073,7 +3084,7 @@ export type Context = {
   indices: number[];
   ast: MathJsonExpression | null;
   visible: ReadonlyMap<string, BindingGroup>;
-  declarations: ReadonlyMap<number, Declaration>;
+  declarations: Declarations;
   sourceTypes: ReadonlyMap<string, SourceType>;
   /** The source with the hole, that the tree was parsed from. */
   text: string;
@@ -6000,7 +6011,7 @@ function libraryParameters(entry: LibraryEntry): Parameter[] | undefined {
 function sourceParameters(
   ce: ComputeEngine,
   group: BindingGroup,
-  declarations: ReadonlyMap<number, Declaration>,
+  declarations: Declarations,
   text: string,
   typeNames: ReadonlySet<string>
 ): Parameter[] | undefined {
@@ -6155,11 +6166,17 @@ export function declarationDetail(
 }
 
 /** The declaration of a binding: the one recorded at its first definition
- * occurrence. */
+ * occurrence, or under its name for a name that `import all` brings. */
 export function declarationOf(
   group: BindingGroup,
-  declarations: ReadonlyMap<number, Declaration>
+  declarations: Declarations
 ): Declaration | undefined {
+  // Read before the definition: a declaration of the imported name in the
+  // program is the error `import-conflict`, and joins the group.
+  if (group.kind === 'import') {
+    const imported = declarations.get(group.name);
+    if (imported !== undefined) return imported;
+  }
   const definition = group.occurrences.find((o) => o.role === 'definition');
   return definition === undefined
     ? undefined
@@ -6171,12 +6188,18 @@ export function declarationOf(
  * literal value of a `let` with no type, the parameter and result types of a
  * `function`, the body of a `type`, and the type of the local name of an
  * `import` item, when `resolveImport` resolves it (`importedDefinition()`;
- * the item is then a `value` declaration of that type). */
+ * the item is then a `value` declaration of that type). A name that `import
+ * all` brings has no offset: its declaration is keyed by the name. */
 export function collectDeclarations(
   ast: MathJsonExpression | null,
   resolveImport?: ImportResolver
-): Map<number, Declaration> {
-  const result = new Map<number, Declaration>();
+): Declarations {
+  const result = new Map<number | string, Declaration>();
+  for (const [name, request] of importAllRequests(ast, resolveImport)) {
+    const def = importedDefinition(resolveImport, request);
+    if (def !== undefined)
+      result.set(name, { kind: 'value', type: definitionTypeText(def) });
+  }
   const record = (name: MathJsonExpression | null, d: Declaration) => {
     const span = symbol(name) === null ? undefined : spanOf(name);
     if (span !== undefined && !result.has(span[0])) result.set(span[0], d);
@@ -6270,7 +6293,7 @@ export function collectDeclarations(
       if (resolveImport === undefined) return;
       const specifier = stringValue(operand(node, 1)) ?? undefined;
       for (const item of operands(node).slice(1)) {
-        // `import all` is the symbol `All`; a name `All` is `Tuple(All, All)`.
+        // `import all`, read above; a name `All` is `Tuple(All, All)`.
         if (symbol(item) === 'All') continue;
         const pair = operator(item) === 'Tuple';
         const name = symbol(pair ? operand(item, 1) : item);

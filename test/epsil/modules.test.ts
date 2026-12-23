@@ -11,7 +11,12 @@ import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 import { checkEpsil } from '../../src/epsil/check-epsil';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
-import { epsilCompletions, epsilHover } from '../../src/epsil';
+import {
+  epsilCompletions,
+  epsilHover,
+  epsilInlayHints,
+  epsilSignatureHelp,
+} from '../../src/epsil';
 import { epsilDiagnosticMessage } from '../../src/epsil/diagnostic-message';
 import type { MathJsonExpression } from '../../src/math-json/types';
 import type { Expression } from '../../src/compute-engine/global-types';
@@ -812,6 +817,79 @@ describe('the restrictions of a module', () => {
       'from "./e.epsil" import k\nk'
     );
     expect(problems.map((p) => p.code)).toEqual(['module-failed']);
+  });
+
+  describe('M6: the error of the static check of the module (CE-4106)', () => {
+    /** The text and the notes of the problem of `/m.epsil`, in a run and in
+     * the check of an editor. */
+    const problemsOfModule = (source: string) => {
+      const main = 'from "./m.epsil" import z';
+      const files = { '/m.epsil': source };
+      const checker = createEpsilModuleChecker(ce, memoryHost(files).host);
+      return {
+        run: runProgram(files, main).problems.map((p) => [p.text, p.notes]),
+        check: checker
+          .check(main, { url: '/main.epsil' })
+          .diagnostics.map((d) => [
+            epsilDiagnosticMessage(d),
+            d.notes!.map((n) => n.message),
+          ]),
+      };
+    };
+    const WRITE =
+      'The module `/m.epsil` cannot be loaded: cannot assign a value to the constant `k`';
+
+    test('the witness: the error names the write, and its place', () => {
+      const { run } = problemsOfModule(
+        'const k = [1, 2]\nfunction w() { k[1] = 5; 1.0 }\nexport const z = 1\n'
+      );
+      expect(run).toEqual([[WRITE, ['in `/m.epsil`, line 2, column 16']]]);
+    });
+
+    test.each([
+      [
+        'a write in a local function',
+        'const k = [1, 2]\nfunction o() { function w() { k[1] = 5; 1.0 }; w() }\nexport const z = o()',
+        WRITE,
+        'line 2, column 31',
+      ],
+      [
+        'a write in a function that no statement refuses',
+        'const k = 1\nfunction w() scope { k = 2 }\nexport const z = 1',
+        WRITE,
+        'line 2, column 22',
+      ],
+      [
+        'an error of the check before the statement that fails first',
+        'const a = ln("a")\nconst k = 1\nfunction w() { k = 3; 1.0 }\nexport const z = 1',
+        'The module `/m.epsil` cannot be loaded: expected `number`, got `string` at `a`',
+        'line 1, column 14',
+      ],
+      [
+        'a write in a function after the statement that fails first',
+        'const k = 1\nconst a = ln("a")\nfunction w() scope { k = 2 }\nexport const z = 1',
+        WRITE,
+        'line 3, column 22',
+      ],
+    ])('the run gives the error of the check: %s', (_, source, text, place) => {
+      const expected = [[text, [`in \`/m.epsil\`, ${place}`]]];
+      expect(problemsOfModule(source)).toEqual({
+        run: expected,
+        check: expected,
+      });
+    });
+
+    test('an error of the run before an error of the check comes first', () => {
+      const { run } = problemsOfModule(
+        'const a = RuntimeError("boom")\nconst k = 1\nk = 2\nexport const z = 1'
+      );
+      expect(run).toEqual([
+        [
+          'The module `/m.epsil` cannot be loaded: boom',
+          ['in `/m.epsil`, line 1, column 1'],
+        ],
+      ]);
+    });
   });
 
   test('M1: a typed constant is allowed', () => {
@@ -2633,6 +2711,86 @@ describe('THE CHECK OF AN EDITOR', () => {
     });
   });
 
+  describe('an error of the static check of a module (CE-4082)', () => {
+    const TWO =
+      'function id(x: T) -> T where T { x }\nfunction id(x: integer) { 3 }\n';
+    const REFUSED =
+      'generic clause unsupported — `id` is defined by a generic function; it cannot be extended with clauses';
+
+    test('the witness: the check gives the error of the run', () => {
+      const modules = { '/two.epsil': `${TWO}export id` };
+      const main = 'from "./two.epsil" import id\nid(4)\n';
+      const { diagnostics } = checkSource(main, '/main.epsil', {
+        moduleHost: memoryHost(modules).host,
+      });
+      const text = `The module \`/two.epsil\` cannot be loaded: ${REFUSED}`;
+      expect(diagnostics.map((d) => epsilDiagnosticMessage(d))).toEqual([text]);
+      expect(diagnostics[0].notes!.map((n) => n.message)).toEqual([
+        'in `/two.epsil`, line 2, column 1',
+      ]);
+      expect(runProgram(modules, main).problems.map((p) => p.text)).toEqual([
+        text,
+      ]);
+    });
+
+    test('one report for two imports, and through another module', () => {
+      const modules = {
+        '/two.epsil': `${TWO}export const k = 1\nexport id`,
+        '/via.epsil': 'from "./two.epsil" import k\nexport k as m',
+      };
+      const main =
+        'from "./via.epsil" import m\nfrom "./two.epsil" import k, id\nm + k';
+      const checker = createEpsilModuleChecker(ce, memoryHost(modules).host);
+      // The second check reads the interfaces that the first one kept.
+      for (const _ of [1, 2]) {
+        const { diagnostics, failedImports } = checker.check(main, {
+          url: '/main.epsil',
+        });
+        expect(diagnostics.map((d) => epsilDiagnosticMessage(d))).toEqual([
+          `The module \`/two.epsil\` cannot be loaded: ${REFUSED}`,
+        ]);
+        expect(diagnostics[0].notes!.map((n) => n.message)).toEqual([
+          'in `/two.epsil`, line 2, column 1',
+          'in `/via.epsil`, line 1, column 27',
+        ]);
+        expect(failedImports).toHaveLength(3);
+      }
+      expect(runProgram(modules, main).problems.map((p) => p.text)).toEqual([
+        `The module \`/two.epsil\` cannot be loaded: ${REFUSED}`,
+      ]);
+    });
+
+    test('another static error, and the names keep their types', () => {
+      const modules = {
+        '/bad.epsil':
+          'export function f(x: real) -> real { x }\nexport const k = f("a")',
+      };
+      const main = 'from "./bad.epsil" import f\nf("b")';
+      const checked = check(
+        main,
+        createEpsilModuleChecker(ce, memoryHost(modules).host)
+      );
+      const text =
+        'The module `/bad.epsil` cannot be loaded: expected `real`, got `string` at `a`';
+      expect(checked).toEqual({
+        modules: [text],
+        statics: ['Expected `real`, got `string`'],
+      });
+      expect(runProgram(modules, main).problems.map((p) => p.text)).toEqual([
+        text,
+      ]);
+    });
+
+    test('a corrected module has no error at the next check', () => {
+      const edited = { '/two.epsil': `${TWO}export id` };
+      const checker = createEpsilModuleChecker(ce, memoryHost(edited).host);
+      const main = 'from "./two.epsil" import id\nid(4)';
+      expect(check(main, checker).modules).toHaveLength(1);
+      edited['/two.epsil'] = 'export function id(x: T) -> T where T { x }';
+      expect(check(main, checker)).toEqual({ modules: [], statics: [] });
+    });
+  });
+
   test('the records of an interface stay out of the engine', () => {
     const names = Object.keys(ce._typeRegistry).length;
     const protocols = Object.keys(ce._protocolRegistry).length;
@@ -3100,5 +3258,145 @@ describe('NAMESPACE IMPORTS', () => {
       1,
       2,
     ]);
+  });
+});
+
+describe('the editor functions after `import all` (CE-4119)', () => {
+  const files = {
+    '/lib.epsil': `export function haversine(a: real, b: real) -> real { a + b }
+export function area(a: real) -> real { a }`,
+    '/m.epsil': `/// The number of steps.
+export function length(a: real) -> string { "a" }
+export const pi = "three"
+export const kk = 5
+export type Point = tuple<x: real, y: real>
+export protocol Shape { function size(self: Self) -> real }`,
+  };
+  /** The resolver of the imports of `source`, for an editor. */
+  const editor = (source: string) => ({
+    resolveImport: createEpsilModuleChecker(ce, memoryHost(files).host).check(
+      source,
+      { url: '/main.epsil' }
+    ).resolveImport,
+  });
+  const hover = (source: string, name: string) =>
+    epsilHover(ce, source, source.lastIndexOf(name) + 1, editor(source));
+  const labelled = (source: string, label: string) =>
+    epsilCompletions(ce, source, source.length, editor(source)).items.filter(
+      (item) => item.label === label
+    );
+
+  test('hover describes each name from the module', () => {
+    const source = `from "./lib.epsil" import all
+haversine(1, 2) + area(3)
+`;
+    expect(hover(source, 'haversine')).toEqual({
+      range: [30, 39],
+      name: 'haversine',
+      kind: 'function',
+      detail: '(a: real, b: real) -> real',
+    });
+    expect(hover(source, 'area')).toEqual({
+      range: [48, 52],
+      name: 'area',
+      kind: 'function',
+      detail: '(a: real) -> real',
+    });
+  });
+
+  test('completion offers a name that the program does not use yet', () => {
+    for (const items of ['all', 'haversine, area'])
+      expect(
+        labelled(`from "./lib.epsil" import ${items}\nare`, 'area')
+      ).toEqual([
+        expect.objectContaining({
+          kind: 'function',
+          detail: '(a: real) -> real',
+        }),
+      ]);
+  });
+
+  test('completion offers one item for a name of the library', () => {
+    expect(
+      labelled('from "./lib.epsil" import all\nhaver', 'haversine')
+    ).toEqual([
+      expect.objectContaining({
+        kind: 'function',
+        detail: '(a: real, b: real) -> real',
+      }),
+    ]);
+  });
+
+  // The hover, the signature help and the completion at each offset of the
+  // program, and its inlay hints.
+  test.each([
+    'length(2) + kk',
+    '3 |> length',
+    'function f(xs) { const n = length(2); n }\nf(1)',
+    'let p: Point = Point(1, 2)\np.x',
+    'function g(s: Shape) { s }',
+    'do { let kk = "a"; kk }\nkk',
+    '"{length(2)}" ++ pi',
+    'cos(2)',
+  ])('the answers for %j are those of a named import', (program) => {
+    const answers = (items: string) => {
+      const head = `from "./m.epsil" import ${items}\n`;
+      const source = head + program;
+      const options = editor(source);
+      const result: unknown[] = [];
+      for (let i = head.length; i <= source.length; i++) {
+        const found = epsilHover(ce, source, i, options);
+        const { items } = epsilCompletions(ce, source, i, options);
+        result.push(
+          found === null ? null : { ...found, range: undefined },
+          epsilSignatureHelp(ce, source, i, options),
+          items
+        );
+      }
+      result.push(
+        epsilInlayHints(ce, source, options).map(({ name, type }) => [
+          name,
+          type,
+        ])
+      );
+      return result;
+    };
+    expect(answers('all')).toEqual(answers('length, pi, kk, Point, Shape'));
+  });
+
+  test('a type annotation completes an imported type', () => {
+    expect(
+      labelled('from "./m.epsil" import all\nlet p: Poi', 'Point')
+    ).toEqual([expect.objectContaining({ kind: 'type' })]);
+  });
+
+  test('the documentation comment of the module is shown', () => {
+    expect(
+      hover('from "./m.epsil" import all\nlength(2)', 'length')
+    ).toMatchObject({ description: ['The number of steps.'] });
+  });
+
+  test('a listed item gives the meaning of a name that `import all` has too', () => {
+    const source =
+      'from "./m.epsil" import kk as area\nfrom "./lib.epsil" import all\narea';
+    expect(hover(source, 'area')).toMatchObject({ detail: 'integer' });
+    expect(labelled(source, 'area')).toEqual([
+      expect.objectContaining({ detail: 'integer' }),
+    ]);
+  });
+
+  test('a declaration that conflicts with the import does not describe the name', () => {
+    const source =
+      'from "./lib.epsil" import all\nfunction area(s: string) { s }\narea';
+    const detail = '(a: real) -> real';
+    expect(hover(source, 'area')).toMatchObject({ kind: 'function', detail });
+    expect(labelled(source, 'area')).toEqual([
+      expect.objectContaining({ kind: 'function', detail }),
+    ]);
+  });
+
+  test('a name of a source that does not resolve has no help', () => {
+    const source = 'from "./nope.epsil" import all\narea(3)';
+    expect(hover(source, 'area')).toBeNull();
   });
 });

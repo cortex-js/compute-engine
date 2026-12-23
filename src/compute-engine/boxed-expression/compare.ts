@@ -2976,19 +2976,23 @@ export type NarrowAtLimit = (
  * A call made while another one runs for the same engine (an operator in
  * `xs` that calls this function when it is evaluated) gives `undefined`:
  * this stops a recursion with no end.
+ *
+ * `extraDigits` replaces `MAX_EXTRA_DIGITS` for a computation that can lose
+ * more digits than that (the determinant of a matrix of close values).
  */
 export function refineExactConstants<T>(
   xs: ReadonlyArray<Expression>,
   decide: (
     enclosures: [BigDecimal, BigDecimal][],
     narrowAtLimit: NarrowAtLimit
-  ) => T | undefined
+  ) => T | undefined,
+  extraDigits = MAX_EXTRA_DIGITS
 ): T | undefined {
   if (xs.length === 0) return undefined;
   const ce = xs[0].engine;
   if (refiningConstants.has(ce)) return undefined;
   const working = Math.max(ce.precision, MACHINE_PRECISION);
-  let limit = working + MAX_EXTRA_DIGITS;
+  let limit = working + extraDigits;
   const narrowWidth = new BigDecimal(`1e${-(working + NARROW_MARGIN_DIGITS)}`);
   refiningConstants.add(ce);
   try {

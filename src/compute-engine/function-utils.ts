@@ -125,6 +125,8 @@ import {
   sym,
   isFreeName,
   isFreeCallHead,
+  isObject,
+  isMutableArray,
   isObjectOrArray,
   freeBinding,
   readBinding,
@@ -203,6 +205,7 @@ import {
   registerFunctionValueScope,
   scopeActivation,
   scopeActivationTemplate,
+  writtenScopeOf,
 } from './boxed-expression/ambient-chain.js';
 import { isErrorTypedOperand } from './boxed-expression/error-typed-operand.js';
 import { assignedNamesOf } from './boxed-expression/type-test-narrowing.js';
@@ -247,7 +250,13 @@ import {
   setProvisionalLiteral,
   type ProvisionalCapture,
 } from './boxed-expression/provisional-application.js';
-import { valueReadsOf } from './boxed-expression/literal-reads.js';
+import { heldConstantValue } from './boxed-expression/held-constants.js';
+import {
+  hasReplacedReads,
+  valueReadsOf,
+  withValueReads,
+} from './boxed-expression/literal-reads.js';
+import type { ValueReads } from './boxed-expression/literal-reads.js';
 import {
   isLibraryOperator,
   isShadowOf,
@@ -679,11 +688,13 @@ export function order(
  * form must be canonicalized again in that scope, not in the scope of the
  * caller: a free name of the body (`k` in `x ↦ k·x`) is then bound to the
  * definition that `x` reads, also when the scope of the caller declares
- * another `k`.
+ * another `k`. `reads` holds the definitions that the names of the written
+ * form had in that scope: a constant that is declared again there has
+ * another definition now. `bindWrittenLiteral()` applies both rules.
  */
 export function writtenUntypedFunctionLiteral(
   x: Expression
-): { literal: Expression; scope: Scope } | undefined {
+): WrittenLiteral | undefined {
   // The map keeps only the written operands. The non-canonical `Function`
   // expression is built here, when a caller asks for it, because few
   // literals boxed before a call are applied to elements that are not
@@ -693,13 +704,66 @@ export function writtenUntypedFunctionLiteral(
   return {
     literal: x.engine._fn('Function', [...written.ops], { canonical: false }),
     scope: written.scope,
+    reads: written.reads,
   };
 }
 
+/** The result of `writtenUntypedFunctionLiteral()`. */
+export type WrittenLiteral = {
+  readonly literal: Expression;
+  readonly scope: Scope;
+  readonly reads: ValueReads | undefined;
+};
+
 const WRITTEN_UNTYPED_LITERALS = new WeakMap<
   Expression,
-  { ops: ReadonlyArray<Expression>; scope: Scope }
+  {
+    ops: ReadonlyArray<Expression>;
+    scope: Scope;
+    reads: ValueReads | undefined;
+  }
 >();
+
+/**
+ * `annotated`, the written form `written` of the canonical literal `x` with
+ * types given to its parameters, with each name bound as in `x`.
+ *
+ * It is returned not canonical, for the caller to canonicalize in the
+ * current scope, when each name binds there as in `x`. Otherwise it is
+ * canonicalized here, in the scope where `x` was boxed and with the constants
+ * that `x` read (`withValueReads()`), as `Apply` of `x` reads them:
+ * - the current scope is another scope, and a name can bind in another way
+ *   (`bindsAsInCurrentScope()`): `x ↦ k·x` boxed where `k = 1`, and used in a
+ *   scope that declares another `k = 2`, reads `k = 1`;
+ * - a constant was declared again in the scope where `x` was boxed: `x ↦ c·x`
+ *   boxed after `const c = 1` reads 1 after a later `const c = 10`.
+ */
+export function bindWrittenLiteral(
+  ce: ComputeEngine,
+  x: Expression,
+  written: WrittenLiteral,
+  annotated: Expression
+): Expression {
+  const { literal, scope, reads } = written;
+  if (
+    !hasReplacedReads(ce, scope, reads) &&
+    (scope === ce.context.lexicalScope || bindsAsInCurrentScope(ce, x, literal))
+  )
+    return annotated;
+  return withValueReads(
+    ce,
+    scope,
+    reads,
+    () => false,
+    () => {
+      const result = ce._inScope(scope, () => annotated.canonical);
+      // The type of a symbol is resolved by name: derive the signature while
+      // the names are bound as `x` reads them.
+      void result.type;
+      return result;
+    }
+  );
+}
 
 export function canonicalFunctionLiteral(
   expr: Expression | undefined,
@@ -1005,11 +1069,10 @@ export function annotateFunctionLiteralParams(
  * (`ce.declare('g', { signature, evaluate: literal })`) or of an assignment
  * to a symbol declared with a function type. A canonical literal is read
  * from its written form (`writtenUntypedFunctionLiteral()`). The result is
- * not canonical, except for a canonical literal boxed in another scope
- * whose names do not all bind there as in the current scope
- * (`bindsAsInCurrentScope()`): the result is then canonicalized in the
- * scope where the literal was boxed, so that a free name of its body keeps
- * the binding of the boxed literal.
+ * not canonical, except for a canonical literal whose names do not all bind
+ * in the current scope as in the literal (`bindWrittenLiteral()`): the result
+ * is then canonicalized in the scope where the literal was boxed, so that a
+ * free name of its body keeps the binding of the boxed literal.
  *
  * The body of an untyped parameter is canonicalized with the parameter
  * `unknown`, which folds `x/x` to `1` before a call can pass a kind value.
@@ -1037,22 +1100,16 @@ export function declarationTypedFunctionLiteral(
   declared: Type
 ): Expression | undefined {
   let input: ExpressionInput;
-  // For a canonical literal boxed in another scope, the scope in which its
-  // written form is canonicalized again (see below).
-  let boxedIn: Scope | undefined = undefined;
+  // The written form of a canonical literal.
+  let written: WrittenLiteral | undefined = undefined;
   if (Array.isArray(literal) && literal[0] === 'Function')
     input = literal as unknown as ExpressionInput;
   else if (isExpression(literal) && isFunction(literal, 'Function')) {
     const x = literal as Expression;
     if (x.isCanonical) {
-      const written = writtenUntypedFunctionLiteral(x);
+      written = writtenUntypedFunctionLiteral(x);
       if (written === undefined) return undefined;
       input = written.literal;
-      if (
-        written.scope !== ce.context.lexicalScope &&
-        !bindsAsInCurrentScope(ce, x, written.literal)
-      )
-        boxedIn = written.scope;
     } else input = x;
   } else return undefined;
   const arms = signatureArms(declared);
@@ -1077,14 +1134,10 @@ export function declarationTypedFunctionLiteral(
   }
   if (types.every((t) => t === undefined)) return undefined;
   const annotated = annotateFunctionLiteralParams(ce, input, types);
-  // A free name of the body binds as it did when the literal was boxed:
-  // `x ↦ k·x` boxed where `k = 1`, and declared or assigned with the type
-  // `(residue) -> residue` in a scope that declares another `k = 2`, reads
-  // `k = 1`, as `Apply` of the boxed literal does. The literal is then
-  // canonicalized here, in the scope where it was boxed, as a callback is
-  // (`annotateCallbacksFromContextualSolve()` in `box.ts`).
-  if (annotated === undefined || boxedIn === undefined) return annotated;
-  return ce._inScope(boxedIn, () => annotated.canonical);
+  // A free name of the body binds as it did when the literal was boxed, as
+  // for a callback (`annotateCallbacksFromContextualSolve()` in `box.ts`).
+  if (annotated === undefined || written === undefined) return annotated;
+  return bindWrittenLiteral(ce, literal as Expression, written, annotated);
 }
 
 /**
@@ -1097,7 +1150,8 @@ export function declarationTypedFunctionLiteral(
  * (`annotateCallbacksFromContextualSolve()` in `box.ts`,
  * `declarationTypedFunctionLiteral()`) when that scope is the one where the
  * literal was boxed, or when this function returns `true`; otherwise it is
- * canonicalized again in the scope where it was boxed. Two tests, with the
+ * canonicalized again in the scope where it was boxed
+ * (`bindWrittenLiteral()`). Two tests, with the
  * parameters of `fn` left out:
  * - each symbol of the body of `fn`, and the operator of each application,
  *   is bound in `fn` to the definition that a lookup of its name in the
@@ -1114,7 +1168,7 @@ export function declarationTypedFunctionLiteral(
  * cannot be compared: both give `false`, so the caller canonicalizes the
  * literal again in the scope where it was boxed.
  */
-export function bindsAsInCurrentScope(
+function bindsAsInCurrentScope(
   ce: ComputeEngine,
   fn: Expression,
   written: Expression
@@ -1241,6 +1295,11 @@ export function canonicalFunctionLiteralOperands(
     WRITTEN_UNTYPED_LITERALS.set(result, {
       ops,
       scope: ce.context.lexicalScope,
+      reads: valueReadsOf(
+        ce,
+        [ops[0]],
+        new Set(ops.slice(1).map((x) => sym(x)!))
+      ),
     });
   return result;
 }
@@ -5227,12 +5286,19 @@ export function resolveEscapingLambda(
  *
  * With `only`, the variables replaced are the locals of `only.scope`, the
  * names of `only.locals` (`resultOverRunLocals()`), and a function literal
- * that is not a function value is walked too.
+ * that is not a function value is walked too. A function value that a call which
+ * was not made applies or reads (the function of an `Apply`) has the variables
+ * `only.captured` of `only.scope` replaced with their values
+ * (`functionOverScope()`).
  */
 export function snapshotRunVariables(
   ce: ComputeEngine,
   value: Expression,
-  only?: { scope: Scope; locals: ReadonlyArray<string> }
+  only?: {
+    scope: Scope;
+    locals: ReadonlyArray<string>;
+    captured: ReadonlyArray<string>;
+  }
 ): Expression {
   // A list with a numeric store holds numbers only, and a read of its
   // operands would box each one.
@@ -5268,7 +5334,8 @@ export function snapshotRunVariables(
   // same name that is not the one the call was bound to cannot shadow.
   const runValue = (
     name: string,
-    binding: BoxedDefinition | undefined
+    binding: BoxedDefinition | undefined,
+    over: (held: Expression) => Expression
   ): Expression | undefined => {
     if (binding === undefined || !('value' in binding)) return undefined;
     const def = binding.value;
@@ -5289,13 +5356,51 @@ export function snapshotRunVariables(
     // value, and the stored value already reads it as one: replacing it
     // would add its value once more (`t + 2` would become `t + 3`). A symbol
     // of the caller with the same name is another variable: with `let k = c`
-    // and `c = k + 1`, the local `k` of a result is replaced.
+    // and `c = k + 1`, the local `k` of a result is replaced. A function value
+    // that calls itself reads its own name in the activation that it keeps, so
+    // it is put in place of the name as any other function value.
     const held = def.storedValue;
-    if (held === undefined || readsDefinition(held, name, def))
+    if (held === undefined) return undefined;
+    if (!keepsActivation(held) && readsDefinition(held, name, def))
       return undefined;
-    return held;
+    return over(held);
   };
-  const current = (s: Expression & { symbol: string }): Expression => {
+  // `held` with the variables `only.captured` replaced in its functions.
+  const closing: ScopeClosing | undefined = only && {
+    scope: only.scope,
+    names: only.captured,
+    full: new Map(),
+    withoutFormulas: new Map(),
+    sizes: new Map(),
+  };
+  const overScope = (held: Expression): Expression =>
+    closing === undefined ? held : functionOverScope(held, closing);
+  // `overScope()` with only the variables that hold a function replaced. In
+  // the operand of a calculus operator, a name of a formula that is the variable
+  // of the operator is that variable, and a name of a function is not
+  // (`docs/SCOPING-MODEL.md`, "The arguments of a call"). The free names of
+  // this function are the ones that the operator must not capture.
+  const overScopeWithoutFormulas = (held: Expression): Expression =>
+    closing === undefined ? held : functionOverScope(held, closing, false);
+  // True while the walk is in a call that was not made: the application of a
+  // function value, or an operation whose value is a scalar. A function in it
+  // is used by the call. A function elsewhere (an element of a list, the value
+  // of a branch) can be the value itself: it keeps its variables, which another
+  // function can write.
+  let inCall = false;
+  // The variables of the calculus operators around the node of the walk, less
+  // the ones that a binder of another kind below the operator hides.
+  let formulaVariables: ReadonlySet<string> = NO_NAMES;
+  // The function literals that are the formula of a calculus operator.
+  const formulaLiterals = new Set<Expression>();
+  const current = (
+    s: Expression & { symbol: string },
+    over: (held: Expression) => Expression
+  ): Expression => {
+    if (only === undefined) {
+      const constant = heldConstantValue(s);
+      if (constant !== undefined) return over(constant);
+    }
     // A free name (`isFreeName()`, `binding-unit.ts`) reads the binding
     // that its name resolves to, which is never a parameter of a call or the
     // variable of a binder (`freeBinding()`).
@@ -5344,13 +5449,18 @@ export function snapshotRunVariables(
       !sameBindingDef(binding.value, own)
     )
       return s;
-    return runValue(s.symbol, binding) ?? s;
+    return runValue(s.symbol, binding, over) ?? s;
   };
   // The function value that the head of the call `e` reads now, or
   // `undefined` when the head is not a variable of the run.
   const headValue = (
-    e: Expression & FunctionInterface
+    e: Expression & FunctionInterface,
+    over = overScope
   ): Expression | undefined => {
+    if (only === undefined) {
+      const constant = heldConstantValue(e);
+      if (constant !== undefined) return over(constant);
+    }
     const headLocal =
       only === undefined ? undefined : only.scope.bindings.get(e.operator);
     if (
@@ -5372,7 +5482,8 @@ export function snapshotRunVariables(
             ? { operator: e.operatorDefinition }
             : undefined,
         e
-      )
+      ),
+      over
     );
   };
   // One memo entry per node and set of shadowed names: a subexpression
@@ -5388,7 +5499,10 @@ export function snapshotRunVariables(
     // its formula: it is not a function value.
     isFormula = false
   ): Expression => {
-    if (isSymbol(e)) return shadowed?.has(e.symbol) ? e : current(e);
+    if (isSymbol(e))
+      return shadowed?.has(e.symbol)
+        ? e
+        : current(e, inCall ? overScope : (held) => held);
     if (!isFunction(e) && !isDictionary(e)) return e;
     // With `only`, the names that a `HoldValues` shielded stay symbols in
     // its value, wherever the value is in the result (`noteShieldedResult`).
@@ -5403,26 +5517,65 @@ export function snapshotRunVariables(
         e.operator === 'Function' &&
         !isFormula &&
         (only === undefined || keepsActivation(e))
-      )
-        return e;
+      ) {
+        if (!inCall) return e;
+        const own = overScope(e);
+        // A binder around the function would capture a name of a value: the
+        // function keeps its variables, and reads them in its activation.
+        if (own !== e && shadowed !== undefined) {
+          const before = freeNamesOf(e);
+          const closedNames = freeNamesOf(overScopeWithoutFormulas(e));
+          for (const name of freeNamesOf(own))
+            if (
+              shadowed.has(name) &&
+              !before.has(name) &&
+              (!formulaVariables.has(name) || closedNames.has(name))
+            )
+              return e;
+        }
+        return own;
+      }
       // An error is not evaluated again: the expression it holds says
       // where it failed, with the names the program wrote (`i <= m`).
       if (only !== undefined && e.operator === 'Error') return e;
       if (isConstructedQuotation(e) || e.isLazyCollection) return e;
       if (e._numericStore !== undefined) return e;
     }
-    const key = keyOf(shadowed);
+    const inherited = inCall;
+    const variablesAround = formulaVariables;
+    const key = `${inherited ? '1' : '0'}${keyOf(variablesAround)}\u001e${keyOf(shadowed)}`;
     const hit = memo.get(e)?.get(key);
     if (hit !== undefined) return hit;
+    const isCalculus =
+      only !== undefined &&
+      isFunction(e) &&
+      isFormulaHead(e.operator) &&
+      isLibraryOperator(e, e.operator);
+    if (isCalculus && isFunction(e.op1, 'Function')) formulaLiterals.add(e.op1);
+    const holdsFormula = isCalculus || formulaLiterals.has(e);
+    const ownVariables: ReadonlySet<string> = holdsFormula
+      ? new Set([
+          ...boundVariableNames(e),
+          ...(isCalculus ? formulaVariableNames(e.operator, e.ops) : []),
+        ])
+      : NO_NAMES;
+    // The function that decides whether a variable of `e` is renamed.
+    const over = (held: Expression): Expression => {
+      const next = overScope(held);
+      if (ownVariables.size === 0 || next === held) return next;
+      for (const name of freeNamesOf(next))
+        if (ownVariables.has(name)) return overScopeWithoutFormulas(held);
+      return next;
+    };
     const renamed = atCapturingPoint(
       e,
       shadowed,
       (sym) => {
-        const value = current(sym);
+        const value = current(sym, over);
         return value === sym ? undefined : value;
       },
       (app) => {
-        const value = isFunction(app) ? headValue(app) : undefined;
+        const value = isFunction(app) ? headValue(app, over) : undefined;
         return value?.type.matches('function') ? value : undefined;
       },
       closed
@@ -5557,7 +5710,31 @@ export function snapshotRunVariables(
         form: t.isCanonical ? 'canonical' : 'raw',
       });
     };
+    // A call whose HEAD reads a variable of the run that holds a function
+    // value (`f(1)` with `f` a parameter) is part of the plain value: the
+    // function held now is applied, `Apply(<value of f>, 1)`, so assigning
+    // another function to `f` later does not change the stored value. A
+    // head bound by an enclosing binder is that binder's variable.
+    // With `only`, the head must be bound to the local itself: a call of a
+    // function of an enclosing scope that a local declared later shadows
+    // (`Deferred(h(b))` before `Declare(h, …)`) keeps its head.
+    const head = shadowed?.has(e.operator) ? undefined : headValue(e);
+    const isCall =
+      inherited ||
+      (only !== undefined &&
+        (head !== undefined ||
+          e.operator === 'Apply' ||
+          e.type.matches('scalar')));
+    let variablesBelow = variablesAround;
+    if (holdsFormula)
+      variablesBelow = new Set([...variablesAround, ...ownVariables]);
+    else if (binds.some((name) => variablesAround.has(name)))
+      variablesBelow = new Set(
+        [...variablesAround].filter((name) => !binds.includes(name))
+      );
     const next = ops.map((op, i) => {
+      inCall = isCall;
+      formulaVariables = variablesBelow;
       if (isLiteralUnitOperand(e, i, op)) return op;
       // Pending formulas store raw syntax. Resolve an active operand in
       // the caller before its locals disappear, without running it.
@@ -5622,20 +5799,13 @@ export function snapshotRunVariables(
           (isQuotationPosition(e, 0) || isLibraryOperator(e, 'EvaluateAt'))
       );
     });
+    inCall = inherited;
+    formulaVariables = variablesAround;
     const form = e.isCanonical
       ? 'canonical'
       : e.isStructural
         ? 'structural'
         : 'raw';
-    // A call whose HEAD reads a variable of the run that holds a function
-    // value (`f(1)` with `f` a parameter) is part of the plain value: the
-    // function held now is applied, `Apply(<value of f>, 1)`, so assigning
-    // another function to `f` later does not change the stored value. A
-    // head bound by an enclosing binder is that binder's variable.
-    // With `only`, the head must be bound to the local itself: a call of a
-    // function of an enclosing scope that a local declared later shadows
-    // (`Deferred(h(b))` before `Declare(h, …)`) keeps its head.
-    const head = shadowed?.has(e.operator) ? undefined : headValue(e);
     const result =
       head !== undefined && head.type.matches('function')
         ? ce.function('Apply', [head, ...next], { form })
@@ -5658,6 +5828,175 @@ export function snapshotRunVariables(
     return result;
   };
   return walk(value, undefined);
+}
+
+/** The variables `names` of the activation `scope` that `functionOverScope()`
+ * replaces, and the functions that it made: with all the variables replaced
+ * (`full`), and with only the ones that hold a function (`withoutFormulas`). A
+ * function in progress has the value `undefined`. */
+type ScopeClosing = {
+  scope: Scope;
+  names: ReadonlyArray<string>;
+  full: Map<Expression, Expression | undefined>;
+  withoutFormulas: Map<Expression, Expression | undefined>;
+  /** `writtenSize()` of each node. */
+  sizes: Map<Expression, number>;
+};
+
+/** The largest function (`writtenSize()`) that `functionOverScope()` makes.
+ * Each call of a function holds a copy of it, so with functions that each call
+ * the previous one twice, the size doubles at each function. */
+const MAX_CLOSED_FUNCTION_SIZE = 5_000;
+
+/** The number of nodes of `expr` as it is written: a shared node counts once
+ * for each place. */
+function writtenSize(expr: Expression, sizes: Map<Expression, number>): number {
+  const known = sizes.get(expr);
+  if (known !== undefined) return known;
+  let size = 1;
+  if (isDictionary(expr))
+    for (const v of expr.values) size += writtenSize(v, sizes);
+  else if (isFunction(expr) && expr._numericStore === undefined)
+    for (const op of expr.ops) size += writtenSize(op, sizes);
+  sizes.set(expr, size);
+  return size;
+}
+
+/** The variables of the calculus operators in `expr`, also of the numerical
+ * ones, which take a function literal. */
+function calculusVariablesIn(expr: Expression): ReadonlySet<string> {
+  const names = new Set<string>();
+  const add = (more: Iterable<string>): void => {
+    for (const name of more) names.add(name);
+  };
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): void => {
+    if (seen.has(e)) return;
+    seen.add(e);
+    if (isDictionary(e)) {
+      e.values.forEach(visit);
+      return;
+    }
+    if (!isFunction(e) || e._numericStore !== undefined) return;
+    const isFormula = isFormulaHead(e.operator);
+    if (
+      (isFormula || NUMERICAL_CALCULUS.has(e.operator)) &&
+      isLibraryOperator(e, e.operator)
+    ) {
+      if (isFormula) add(formulaVariableNames(e.operator, e.ops));
+      add(boundVariableNames(e));
+      if (isFunction(e.op1, 'Function')) add(boundVariableNames(e.op1));
+    }
+    e.ops.forEach(visit);
+  };
+  visit(expr);
+  return names;
+}
+
+const NUMERICAL_CALCULUS: ReadonlySet<string> = new Set([
+  'NIntegrate',
+  'NLimit',
+  'ND',
+]);
+
+/**
+ * `value`, a function value or a list, a tuple or a dictionary that holds some,
+ * with each read of a variable of `closing` replaced with the value that the
+ * variable holds. A function that does not reach the activation belongs to
+ * another run and is kept.
+ *
+ * A variable stays when it has no value or when a binder would capture a name of
+ * its value. So does the name of a function that calls itself, directly or
+ * through another one: the function reads it in the activation that it keeps.
+ * A function whose result would be larger than `MAX_CLOSED_FUNCTION_SIZE` is
+ * kept.
+ *
+ * With `formulas` false, only the variables that hold a function, or a list, a
+ * tuple or a dictionary of functions, are replaced.
+ */
+function functionOverScope(
+  value: Expression,
+  closing: ScopeClosing,
+  formulas = true
+): Expression {
+  const { scope, names } = closing;
+  const done = formulas ? closing.full : closing.withoutFormulas;
+  if (done.has(value)) return done.get(value) ?? value;
+  const closeOver = (v: Expression) => functionOverScope(v, closing, formulas);
+  const ce = value.engine;
+  if (isDictionary(value)) {
+    const keys = value.keys;
+    const values = keys.map((k) => value.get(k)!);
+    const next = values.map(closeOver);
+    const result = next.every((v, i) => v === values[i])
+      ? value
+      : ce.function(
+          'Dictionary',
+          keys.map((k, i) =>
+            ce.function('KeyValuePair', [ce.string(k), next[i]])
+          )
+        );
+    done.set(value, result);
+    return result;
+  }
+  if (isFunction(value, 'List') || isFunction(value, 'Tuple')) {
+    if (value._numericStore !== undefined || value._isValueData()) return value;
+    const next = value.ops.map(closeOver);
+    const result = next.every((v, i) => v === value.ops[i])
+      ? value
+      : ce._fn(value.operator, next);
+    done.set(value, result);
+    return result;
+  }
+  if (!isFunction(value, 'Function') || !keepsActivation(value)) return value;
+  if (!chainContains(value.op1.localScope?.parent, scope)) return value;
+
+  done.set(value, undefined);
+  const subs: ParameterSub[] = [];
+  let variables: ReadonlySet<string> | undefined;
+  for (const name of names) {
+    const binding = scope.bindings.get(name);
+    if (binding === undefined || !('value' in binding)) continue;
+    if (!hasReferencedName(value, name)) continue;
+    const def = binding.value;
+    const held = def.storedValue;
+    if (held === undefined) continue;
+    // A function in progress.
+    if (done.has(held) && done.get(held) === undefined) continue;
+    if (!keepsActivation(held) && readsDefinition(held, name, def)) continue;
+    const isFunctionValue = holdsFunction(held);
+    if (!formulas && !isFunctionValue) continue;
+    const own = closeOver(held);
+    // A calculus operator in the body reads a formula in its variable, also a
+    // formula that a function called by its name holds. A function literal in
+    // the operand has the names of the caller, so the substitution would rename
+    // the variable of the operator. The name of the function stays when the
+    // function names the variable, or still reads a variable of the activation.
+    if (isFunctionValue) {
+      variables ??= calculusVariablesIn(value);
+      if (
+        variables.size > 0 &&
+        (hasReferencedName(own, [...variables]) ||
+          hasReferencedName(own, [...scope.bindings.keys()]))
+      )
+        continue;
+    }
+    subs.push([def, name, own, hasReferencedName(own, name)]);
+  }
+  let result: Expression = value;
+  if (subs.length > 0) {
+    const kept = new Set<Expression>();
+    recordNodesOfOtherCalls(value, scope, writtenScopeOf(scope) ?? scope, kept);
+    try {
+      result = bindingKeyedSubs(value, subs, kept);
+    } catch (e) {
+      if (!(e instanceof UnavoidableCapture)) throw e;
+    }
+    if (writtenSize(result, closing.sizes) > MAX_CLOSED_FUNCTION_SIZE)
+      result = value;
+  }
+  done.set(value, result);
+  return result;
 }
 
 type CalculusState = 'evaluated' | 'held' | 'unknown';
@@ -5917,10 +6256,17 @@ function isCalculusNodeWithVariable(e: Expression): boolean {
  * occurrences are replaced too: `If(c, x ↦ k + x, 0)` gives
  * `If(c, x ↦ 25 + x, 0)`.
  *
+ * The function of a call that was not made names the values too, also the values
+ * of the parameters: with `function g(c) { let f = z => z + c;
+ * if t > 0 { f(1) } else { 0 } }`, `g(5)` is `If(0 < t, Apply(z ↦ z + 5, 1),
+ * 0)`. The names of `keptInFunctions` are left alone in it, and so is a variable
+ * that a function writes (`variablesWrittenByFunctions()`): the call reads the
+ * value that the variable has when the call runs.
+ *
  * Left alone:
- * - A function value and a lazy collection: a closure reads the last value
- *   of a local that another closure writes, and a lazy collection keeps the
- *   activation it was made in.
+ * - Any other function value and a lazy collection: a closure reads the last
+ *   value of a local that another closure writes, and a lazy collection keeps
+ *   the activation it was made in.
  * - A local that the result can write (`mayWriteLocal()`):
  *   `If(c, Block(k += 1, k), 0)`, or a branch that calls a closure that
  *   writes `k`. Replacing the reads and not the write would give the old
@@ -5933,7 +6279,8 @@ export function resultOverRunLocals(
   ce: ComputeEngine,
   result: Expression,
   except: ReadonlyArray<string> = [],
-  scope: Scope = ce.context.lexicalScope
+  scope: Scope = ce.context.lexicalScope,
+  keptInFunctions: ReadonlyArray<string> = []
 ): Expression {
   // The symbolic result of a calculus operator can be a local itself: with
   // the local `p`, `Integrate(p, (x, 0, 1))` is `p`.
@@ -5969,12 +6316,107 @@ export function resultOverRunLocals(
       shielded?.includes(name) !== true
     )
       names.push(name);
-  if (names.length === 0 || !hasReferencedName(result, names)) return result;
+  const parameters = except.filter(
+    (name) =>
+      !keptInFunctions.includes(name) && shielded?.includes(name) !== true
+  );
+  const read = [...names, ...parameters];
+  if (read.length === 0 || !hasReferencedName(result, read)) return result;
   const locals = mayWriteLocal(result, scope, names)
     ? names.filter((name) => !mayWriteLocal(result, scope, [name]))
     : names;
-  if (locals.length === 0) return result;
-  return snapshotRunVariables(ce, result, { scope, locals });
+  const written = variablesWrittenByFunctions(result, scope, read);
+  const captured = read.filter((name) => !written.has(name));
+  if (locals.length === 0 && captured.length === 0) return result;
+  return snapshotRunVariables(ce, result, { scope, locals, captured });
+}
+
+/**
+ * The names of `names`, variables of `scope`, that an assignment in `result`
+ * writes, or an assignment in a function that a variable in reach holds: a
+ * variable of `scope`, of a scope around it (a global can hold a writer), or of
+ * the activation that a function in reach keeps. A function that reads such a
+ * variable shares it with the writer. A function that keeps an activation
+ * outside `scope` cannot write the variables of `scope`. In the others the test
+ * is syntactic: an assignment to another variable of the same name counts. A
+ * `Declare` makes its own variable and does not count.
+ */
+function variablesWrittenByFunctions(
+  result: Expression,
+  scope: Scope,
+  names: ReadonlyArray<string>
+): ReadonlySet<string> {
+  const written = new Set<string>();
+  const seen = new Set<Expression>();
+  const seenOutside = new Set<Expression>();
+  // The nodes to visit, and for each whether its code can write the variables of
+  // `scope`. A worklist: each wrapper of a function adds an activation to the
+  // chain, and a long chain would exhaust the stack of a recursive walk.
+  const pending: [e: Expression, reaches: boolean][] = [];
+  const add = (e: Expression, reaches: boolean): void => {
+    const done = reaches ? seen : seenOutside;
+    if (done.has(e)) return;
+    done.add(e);
+    pending.push([e, reaches]);
+  };
+  const visit = (e: Expression, reaches: boolean): void => {
+    if (isDictionary(e)) {
+      for (const v of e.values) add(v, reaches);
+      return;
+    }
+    if (isMutableArray(e)) {
+      // A typed array holds numbers.
+      const cells = e.cells;
+      if (Array.isArray(cells))
+        for (const cell of cells as ReadonlyArray<Expression>)
+          add(cell, reaches);
+      return;
+    }
+    if (isObject(e)) {
+      for (const field of e._slots.values()) add(field, reaches);
+      return;
+    }
+    if (!isFunction(e) || isConstructedQuotation(e)) return;
+    if (e._numericStore !== undefined || e._isValueData()) return;
+    if (keepsActivation(e)) {
+      const parent = e.op1.localScope?.parent;
+      addScopes(parent);
+      reaches = chainContains(parent, scope);
+    }
+    if (reaches && (e.operator === 'Assign' || e.operator === 'AddTo'))
+      for (const name of names) if (e.op1?.has(name)) written.add(name);
+    for (const op of e.ops) add(op, reaches);
+  };
+  const seenScopes = new Set<Scope>();
+  const addScopes = (from: Scope | null | undefined): void => {
+    // The outermost scope is the library: it holds no function of a program.
+    for (let s = from; s?.parent && !seenScopes.has(s); s = s.parent) {
+      seenScopes.add(s);
+      // `storedValue` reads the activation of the call in progress. The record
+      // of `s` has the values of `s`, also when its call has ended.
+      const values = activationValuesOf(s);
+      for (const held of values?.values() ?? [])
+        if (held !== undefined) add(held as Expression, true);
+      const isActivation = s === scope || values !== undefined;
+      for (const binding of s.bindings.values()) {
+        if ('value' in binding) {
+          // The walk reads no type: a global list can be large, and the types
+          // of its elements are computed again after each assignment.
+          const held = binding.value.storedValue;
+          if (held !== undefined) add(held, isActivation);
+        } else if (isActivation) {
+          const literal = (binding.operator as { _lambdaLiteral?: Expression })
+            ._lambdaLiteral;
+          if (literal !== undefined) add(literal, true);
+        }
+      }
+    }
+  };
+  add(result, true);
+  addScopes(scope);
+  for (let next = pending.pop(); next !== undefined; next = pending.pop())
+    visit(next[0], next[1]);
+  return written;
 }
 
 /**
@@ -6023,7 +6465,9 @@ export function resultOverKeptLocals(
           (isBinderVariable(binding.value) && readable))
       )
         kept.push(name);
-    result = resultOverRunLocals(ce, result, kept, scope);
+    // The parameters of a call that has ended have no later replacement.
+    const keptInFunctions = running ? kept : [];
+    result = resultOverRunLocals(ce, result, kept, scope, keptInFunctions);
   }
   return result;
 }
@@ -7236,6 +7680,26 @@ function readsVariableValue(
     return call && e.ops.some(visit);
   };
   return inBodyScope(ce, literal, () => visit(literal));
+}
+
+/** Whether `value` is a function, or a list, a tuple or a dictionary that holds
+ * one. A function in an operation (the integrand of an `Integrate`) is a part of
+ * a formula and does not count. */
+export function holdsFunction(value: Expression): boolean {
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): boolean => {
+    if (seen.has(e)) return false;
+    seen.add(e);
+    if (isDictionary(e)) return e.values.some(visit);
+    if (e.operator === 'Function' || e.type.matches('function')) return true;
+    return (
+      isFunction(e) &&
+      (e.operator === 'List' || e.operator === 'Tuple') &&
+      !e._isLiteralData() &&
+      e.ops.some(visit)
+    );
+  };
+  return visit(value);
 }
 
 /** Whether `value` is or holds an object or an array, whose content a later

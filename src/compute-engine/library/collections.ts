@@ -268,6 +268,7 @@ import {
   eachSteps,
   facetsApplyAsyncOnlyOperator,
   positionalViewWalks,
+  positionsNeedEvaluation,
   refusedLiteralArgumentError,
 } from '../boxed-expression/boxed-function.js';
 import {
@@ -5070,6 +5071,105 @@ function* walkedSourceValue(
 ): Generator<PromiseLike<unknown>, Expression, unknown> {
   if (isFunction(xs, 'If') || !walkedByValue(xs)) return walkedSource(xs);
   return (yield xs.evaluateAsync(route)) as Expression;
+}
+
+/**
+ * Open the walks of the sources `xs` of a view that pairs their elements by
+ * position (a `Map` with several sources, a `Zip`), and add them to `walks`.
+ * The answer is `false` when a source has no positions by its value
+ * (`hasNoPositionsByValue()`), or when its evaluation is an error. The view
+ * then has no elements, and this function records that its walk misses them
+ * (`noteIncompleteWalk()`), so that its reader does not read an empty
+ * collection.
+ *
+ * The `collection` handlers of the view refuse such a source before the walk,
+ * but they do not evaluate it, so they cannot refuse the set that a call or
+ * an element read gives (`positionsNeedEvaluation()`). The walk evaluates
+ * such a source once, here, and reads its value.
+ *
+ * Each source is evaluated and opened before the next one, because both can
+ * run a function with an effect. `prepare` gives the collection to walk for a
+ * source (`walkedSource()` for a `Map`). This function steps so that the
+ * asynchronous walk awaits the values; on the synchronous route it yields
+ * nothing.
+ */
+function* openPairedWalks(
+  xs: ReadonlyArray<Expression>,
+  route: CallbackRoute,
+  walks: ElementSteps[],
+  prepare?: (
+    x: Expression
+  ) => Generator<PromiseLike<unknown>, Expression, unknown>
+): Generator<PromiseLike<unknown>, boolean, unknown> {
+  for (const x of xs) {
+    let source = x;
+    if (positionsNeedEvaluation(x)) {
+      source =
+        route === undefined
+          ? x.evaluate()
+          : ((yield x.evaluateAsync(route)) as Expression);
+      if (!source.isCollection && !source.isValid) {
+        noteIncompleteWalk();
+        return false;
+      }
+    }
+    if (hasNoPositionsByValue(source)) {
+      noteIncompleteWalk();
+      return false;
+    }
+    if (prepare !== undefined) source = yield* prepare(source);
+    walks.push(route === undefined ? source.each() : eachSteps(source, route));
+  }
+  return true;
+}
+
+/** The walks of the sources `xs` of a `Map` with several sources on the
+ * synchronous route, or `undefined` when one is refused
+ * (`openPairedWalks()`). */
+function pairedMapWalks(
+  xs: ReadonlyArray<Expression>
+): Iterator<Expression, undefined>[] | undefined {
+  const walks: ElementSteps[] = [];
+  const opened = runUnyielding(
+    openPairedWalks(xs, undefined, walks, function* (x) {
+      return walkedSource(x);
+    })
+  );
+  return opened ? (walks as Iterator<Expression, undefined>[]) : undefined;
+}
+
+/**
+ * The source `xs` of a view that pairs its sources by position, for a read of
+ * the element at one position, or `undefined` when it has no positions by its
+ * value. A view over a call (`Filter(h(1), p)`) gives an element at a position
+ * also over the set that the call returns, so its value is read
+ * (`positionsNeedEvaluation()`).
+ */
+function pairedReadSource(xs: Expression): Expression | undefined {
+  const source =
+    xs.isCollection && positionsNeedEvaluation(xs)
+      ? evaluateEagerSource(xs)
+      : mapSource(xs);
+  return hasNoPositionsByValue(source) ? undefined : source;
+}
+
+/**
+ * The source `x` of a `Map` with several sources, resolved with
+ * `mapSource()`, for a facet of the `Map` (its count, its finiteness), or
+ * `undefined` when its value has no positions. The facet is then not known,
+ * as the evaluation of the `Map` is an error.
+ *
+ * A facet resolves the sources one at a time and stops at the first one that
+ * decides, because a source can be a call with an effect:
+ * `Map(f, [1, 2, 3], h(1))` is finite without a call of `h`. A view over a
+ * call (`Join([n], F(n + 1))`) is not evaluated for a facet: the rest of a
+ * recursive list would be evaluated once more for each level.
+ */
+function pairedFacetSource(x: Expression): Expression | undefined {
+  const source = mapSource(x);
+  // The handlers of the `Map` tested the source as written
+  // (`pairsUnindexedSource()`).
+  return source !== x && hasNoPositionsByValue(source) ? undefined : source;
 }
 
 /**
@@ -18061,7 +18161,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           if (expr.nops <= 2) return mapSource(expr.op2).isEnumerableCollection;
           let unknown = false;
           for (const x of expr.ops.slice(1)) {
-            const e = mapSource(x).isEnumerableCollection;
+            const source = pairedFacetSource(x);
+            if (source === undefined) return false;
+            const e = source.isEnumerableCollection;
             if (e === false) return false;
             if (e === undefined) unknown = true;
           }
@@ -18073,10 +18175,17 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         count: (expr) => {
           if (!isFunction(expr)) return undefined;
           // The count of each source passes through unchanged, a `bigint` too.
-          const sourceCount =
-            expr.nops > 2
-              ? minCount(expr.ops.slice(1).map((c) => mapSource(c).count))
-              : mapSource(expr.op2).count;
+          let sourceCount: ReturnType<typeof minCount>;
+          if (expr.nops > 2) {
+            const counts: Expression['count'][] = [];
+            for (const c of expr.ops.slice(1)) {
+              const source = pairedFacetSource(c);
+              // After a refused source, the later sources are not evaluated.
+              if (source === undefined) return undefined;
+              counts.push(source.count);
+            }
+            sourceCount = minCount(counts);
+          } else sourceCount = mapSource(expr.op2).count;
           // A set-kind result counts DISTINCT results: the source's length is
           // only an upper bound once the callback can map two elements onto one
           // value (see the `iterator` handler).
@@ -18092,7 +18201,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             // Empty as soon as *any* source is empty (mirrors Zip).
             let anyUnknown = false;
             for (const x of expr.ops.slice(1)) {
-              const e = mapSource(x).isEmptyCollection;
+              const source = pairedFacetSource(x);
+              if (source === undefined) return undefined;
+              const e = source.isEmptyCollection;
               if (e === true) return true;
               if (e === undefined) anyUnknown = true;
             }
@@ -18114,7 +18225,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
             // Finite as soon as *any* source is finite (mirrors Zip).
             let anyUnknown = false;
             for (const x of expr.ops.slice(1)) {
-              const f = mapSource(x).isFiniteCollection;
+              const source = pairedFacetSource(x);
+              if (source === undefined) return undefined;
+              const f = source.isFiniteCollection;
               if (f === true) return true;
               if (f === undefined) anyUnknown = true;
             }
@@ -31376,7 +31489,7 @@ function* mapAtCell(
     let items: Expression[];
     if (levels[0].arity > 1) {
       if (index < 1) return undefined;
-      const xs = spine.bases.map((c) => mapSource(c).at(index));
+      const xs = spine.bases.map((c) => pairedReadSource(c)?.at(index));
       if (xs.some((x) => x === undefined)) return undefined;
       items = xs as Expression[];
     } else {
@@ -31403,12 +31516,15 @@ function* mapAtCell(
     const collections = expr.ops.slice(1);
     if (index < 1) return undefined;
     const read: (Expression | undefined)[] = [];
-    for (const c of collections)
+    for (const c of collections) {
+      const source = pairedReadSource(c);
+      if (source === undefined) return undefined;
       read.push(
         route === undefined
-          ? mapSource(c).at(index)
-          : yield* atSteps(mapSource(c), index, route)
+          ? source.at(index)
+          : yield* atSteps(source, index, route)
       );
+    }
     if (read.some((x) => x === undefined)) return undefined;
     const items = read as Expression[];
     if (row !== undefined) row.items = items;
@@ -32260,13 +32376,10 @@ function mapCells(
       // The spine reads the bases of a nested `Map` without its handlers,
       // which refuse a base without positions (`pairsUnindexedSource()`), so
       // it is refused here: the walk misses its elements.
-      if (spine.bases.some((c) => hasNoPositionsByValue(c))) {
-        noteIncompleteWalk();
-        return noSteps();
-      }
+      const sources = pairedMapWalks(spine.bases);
+      if (sources === undefined) return noSteps();
       // Variadic bottom level: advance every base lockstep, ending as
       // soon as any source ends (mirrors the zipWith form below).
-      const sources = spine.bases.map((c) => walkedSource(c).each());
       return (function* () {
         for (;;) {
           const items: Expression[] = [];
@@ -32313,7 +32426,8 @@ function mapCells(
     // as any source ends.
     const f = walkInvariantApplicable(expr.op1, applicable(expr.op1));
     if (!f) return noSteps();
-    const sources = expr.ops.slice(1).map((c) => walkedSource(c).each());
+    const sources = pairedMapWalks(expr.ops.slice(1));
+    if (sources === undefined) return noSteps();
     return (function* () {
       for (;;) {
         const items: Expression[] = [];
@@ -32392,8 +32506,12 @@ function mapCellsAsync(
     // source is opened, as on the synchronous route.
     const sources: ElementSteps[] = [];
     try {
-      for (const c of expr.ops.slice(1))
-        sources.push(eachSteps(yield* walkedSourceValue(c, route), route));
+      const prepare = (x: Expression) => walkedSourceValue(x, route);
+      if (expr.nops > 2) {
+        const xs = expr.ops.slice(1);
+        if (!(yield* openPairedWalks(xs, route, sources, prepare)))
+          return undefined;
+      } else sources.push(eachSteps(yield* prepare(expr.op2), route));
       for (;;) {
         const items: Expression[] = [];
         for (const source of sources) {
@@ -36424,13 +36542,17 @@ function zipCells(expr: Expression, route: CallbackRoute): ElementSteps {
   const ops = expr.ops;
   // The synchronous iterator opens its sources when it is made: see
   // `takeCells`.
-  const syncSources =
-    route === undefined ? ops.map((op) => op.each()) : undefined;
+  const sources: ElementSteps[] = [];
+  if (
+    route === undefined &&
+    !runUnyielding(openPairedWalks(ops, undefined, sources))
+  )
+    return noSteps();
   const ce = expr.engine;
   return (function* () {
-    const sources: ElementSteps[] =
-      syncSources ?? ops.map((op) => eachSteps(op, route));
     try {
+      if (route !== undefined && !(yield* openPairedWalks(ops, route, sources)))
+        return undefined;
       for (;;) {
         const items: Expression[] = [];
         for (const source of sources) {
@@ -36466,10 +36588,15 @@ function* zipAtSteps(
   if (typeof index !== 'number' || index < 1) return undefined;
   if (!isFunction(expr) || expr.nops === 0) return undefined;
   const items: (Expression | undefined)[] = [];
-  for (const op of expr.ops)
+  for (const op of expr.ops) {
+    const source = op.isCollection ? pairedReadSource(op) : op;
+    if (source === undefined) return undefined;
     items.push(
-      route === undefined ? op.at(index) : yield* atSteps(op, index, route)
+      route === undefined
+        ? source.at(index)
+        : yield* atSteps(source, index, route)
     );
+  }
   if (items.some((x) => x === undefined)) return undefined;
   return zipElement(expr.engine, items as Expression[]);
 }

@@ -1595,6 +1595,59 @@ describe('Epsil CLI --compile', () => {
     }
   );
 
+  // A function that calls a function that is written later (CE-4079).
+  const G = 'function g(x: real) -> real { h(x) + 1 }\n';
+  const H = 'function h(x: real) -> real { 2 * x }\n';
+  test.each([
+    // The program of the issue.
+    [
+      'function g(x: real) -> real { h(x) + 1 }\nfunction h(x: real) -> real { 2 * x }\ng(1)\n',
+      '3',
+    ],
+    // The call of `g` is before the definition of `h`.
+    [`${G}let a = g(1)\n${H}a`, '3'],
+    // The parameters have no type, and `h` gives a list.
+    ['g(x) = h(x)\nh(x) = [x, x + 1]\ng(1)', '[1,2]'],
+    // The later function calls a later one, or calls the first.
+    ['g(x) = h(x) + h(x + 1)\nh(x) = k(x) * x\nk(x) = x + 3\ng(2)', '28'],
+    [
+      'function ev(n: integer) -> boolean { if n == 0 { true } else { od(n - 1) } }\nfunction od(n: integer) -> boolean { if n == 0 { false } else { ev(n - 1) } }\nev(7)',
+      'false',
+    ],
+    // The later function reads a variable of the program.
+    ['g(x: real) = h(x)\nh(x: real) = x * E\nconst E = 3\ng(5)', '15'],
+    // Another binding of the name `h` in the program.
+    [`${G}${H}do { let h = 5; g(1) + h }`, '8'],
+    // A documentation comment.
+    [`/// The first.\n${G}/// Twice x.\n${H}g(1)`, '3'],
+    ['do {\n/// Twice x.\nfunction h(x) { 2 * x }\nh(1)\n}', '2'],
+  ])(
+    'a function is called before the statement that defines it: %j',
+    async (source, value) => {
+      const interpreted = makeIo();
+      expect(await main(['-e', source], interpreted.io)).toBe(0);
+      const compiled = makeIo();
+      expect(await main(['--compile', '-e', source], compiled.io)).toBe(0);
+      expect(compiled.stderr()).toBe('');
+      expect(compiled.stdout().trim()).toBe(value);
+      expect(interpreted.stdout().trim()).toBe(value);
+    }
+  );
+
+  test.each([
+    // The later function has two clauses.
+    'g(x) = h(x) + 1\nh(0) = 5\nh(x) = 2x\ng(0) + g(1)',
+    // A hold function receives its argument as written.
+    'hold h(e) = e\nh(1 + 1)',
+  ])('a definition with no single literal declines: %j', async (source) => {
+    const { io, stdout, stderr } = makeIo();
+    expect(await main(['--compile', '-e', source], io)).toBe(1);
+    expect(stdout()).toBe('');
+    expect(stderr()).toContain(
+      'a function definition that is not the binding of its calls'
+    );
+  });
+
   // Two equal calls can have two values: the compilation gives no value.
   test.each([
     `let E = 2\n${F}let r = f(1)\nE = 5\nr + f(1)`,

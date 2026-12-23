@@ -111,6 +111,8 @@ const ZWJ_ELEMENT = `(?:${EMOJI_NOT_SYMBOL}${EMOJI_MOD}*|\\p{Emoji}${EMOJI_MOD}+
 const POSSIBLE_EMOJI = `(?:${ZWJ_ELEMENT})(${ZWJ}${ZWJ_ELEMENT})*`;
 const SOME_EMOJI = new RegExp(`(?:${POSSIBLE_EMOJI})+`, 'u');
 export const EMOJIS = new RegExp(`^(?:${POSSIBLE_EMOJI})+$`, 'u');
+/** A run of emojis at `lastIndex`: set it before each `exec()`. */
+export const EMOJIS_AT = new RegExp(`(?:${POSSIBLE_EMOJI})+`, 'uy');
 
 // Examine the string and return a string indicating if it's a valid symbol,
 // and if not, why not.

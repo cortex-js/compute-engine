@@ -2178,7 +2178,10 @@ function powerSeriesLaurent(
     ? expo
     : ce.function('Multiply', [expo, ce.function('Ln', [base])]);
   const inner = expandLaurent(g0, x, x0, ce, W);
-  if (!inner || inner.v < 0) return null;
+  if (!inner || inner.hi < 0) return null;
+  // The stored window of (1/x)*ln(1+x) starts at -1, but its pole
+  // coefficient vanishes. Require proof that no negative powers remain.
+  if (inner.v < 0 && (trueVal(inner) ?? -1) < 0) return null;
   const b0 = coeffAt(ce, inner, 0);
   // The exp is composed at the constant term `b0`; a log-carrying `b0` has no
   // elementary composition (e.g. `x^{ln x}`) — defer. (For `x^x` the constant

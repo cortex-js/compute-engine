@@ -22,6 +22,7 @@ import {
 } from '../boxed-expression/compare.js';
 import { expandAll } from '../boxed-expression/expand.js';
 import { asExactSmallInteger } from '../boxed-expression/numerics.js';
+import { angularChainFactor } from './angular-unit.js';
 
 type Point = { x: Expression; y: Expression };
 type Location = ContourPole['location'];
@@ -485,6 +486,43 @@ function computeExactComplexParts(z: Expression): Point | undefined {
       return {
         x: mul(modulus, ce.function('Cos', [w.y])),
         y: mul(modulus, ce.function('Sin', [w.y])),
+      };
+    }
+  }
+  // b^(c + id) = b^c·(cos(d·ln b) + i sin(d·ln b)) for a real base b > 0 and
+  // d ≠ 0, with the angle converted to the engine's angular unit. A real
+  // exponent is handled below.
+  if (isFunction(z, 'Power')) {
+    const w = exactComplexParts(z.op2);
+    if (w && exactSign(w.y) !== 0) {
+      const base = exactComplexParts(z.op1);
+      if (!base || !base.y.isSame(0) || sign(base.x) !== 1) return undefined;
+      const modulus = ce.function('Power', [base.x, w.x]);
+      const angle = ce.function('Divide', [
+        mul(w.y, ce.function('Ln', [base.x])),
+        angularChainFactor(ce),
+      ]);
+      return {
+        x: mul(modulus, ce.function('Cos', [angle])),
+        y: mul(modulus, ce.function('Sin', [angle])),
+      };
+    }
+  }
+  // ln x = ln(−x) + iπ for a real x < 0, divided by ln b for the logarithm
+  // in a real base b > 0, b ≠ 1.
+  if (isFunction(z, 'Ln') || isFunction(z, 'Log')) {
+    const w = exactComplexParts(z.op1);
+    if (w && w.y.isSame(0) && sign(w.x) === -1) {
+      const x = ce.function('Ln', [w.x.neg()]);
+      if (z.nops === 1 && z.operator === 'Ln') return { x, y: ce.Pi };
+      const base = z.nops === 1 ? ce.number(10) : z.op2;
+      const b = exactComplexParts(base);
+      if (!b || !b.y.isSame(0) || sign(b.x) !== 1) return undefined;
+      const lnBase = ce.function('Ln', [b.x]);
+      if (!sign(lnBase)) return undefined;
+      return {
+        x: ce.function('Divide', [x, lnBase]),
+        y: ce.function('Divide', [ce.Pi, lnBase]),
       };
     }
   }

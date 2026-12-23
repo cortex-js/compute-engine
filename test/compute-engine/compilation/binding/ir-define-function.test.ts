@@ -54,6 +54,34 @@ describe('IR profile: a function defined in the program', () => {
     expect(compiled).toBe(20);
   });
 
+  test('a function that calls a function defined after it', () => {
+    const g = define('g', ['Multiply', 2, ['f', 'u']], 'u');
+    // Each engine compiles a program that it did not evaluate: an evaluation
+    // defines `f`, and a call of `f` boxed after it has a definition.
+    const compiled = (to: string): unknown => {
+      const ce = new ComputeEngine();
+      ce.declare('y', 'real');
+      const e = ce.box(['Program', g, F, ['g', 'y']] as never);
+      const r = compile(e, { to, fallback: false } as never);
+      return (r as { run: (x: object) => unknown }).run({ y: 3 });
+    };
+    expect(compiled('javascript')).toBe(20);
+    expect(compiled('interval-js')).toEqual({
+      kind: 'interval',
+      value: { lo: 20, hi: 20 },
+    });
+  });
+
+  test('a program compiled after its function was defined again declines', () => {
+    const ce = new ComputeEngine();
+    const g = define('g', ['Multiply', 2, ['f', 'u']], 'u');
+    const first = ce.box(['Program', g, F, ['g', 3]] as never);
+    ce.box(['Program', define('f', 'x', 'x')] as never).evaluate();
+    expect(() => compile(first, { fallback: false } as never)).toThrow(
+      /a function definition that is not the binding of its calls/
+    );
+  });
+
   test('a recursive function', () => {
     // prettier-ignore
     const fact = define('fact', ['If', ['LessEqual', 'n', 0], 1, ['Multiply', 'n', ['fact', ['Subtract', 'n', 1]]]], 'n');

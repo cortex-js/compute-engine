@@ -282,7 +282,7 @@ import { MAX_ACCEPT_STEPS } from '../boxed-expression/match.js';
 import { recordCaseBody } from '../boxed-expression/match-case-types.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { hasListingEffect } from '../boxed-expression/listed-element.js';
-import { withConstantDeclaration } from '../boxed-expression/literal-reads.js';
+import { withConstantDeclaration } from '../boxed-expression/held-constants.js';
 import { readsApproximatedParameter } from '../boxed-expression/constraint-subject.js';
 import {
   evaluateChainForCondition,
@@ -6640,7 +6640,7 @@ function canonicalSequence(
         scope
       );
     const hoisted = isConstant
-      ? withConstantDeclaration(name, declare)
+      ? withConstantDeclaration(ce, name, declare)
       : declare();
     standInDeclared(scope, name, hoisted);
     // A block local, not a free symbol: see `_blockLocal`.

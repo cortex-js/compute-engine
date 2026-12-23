@@ -231,3 +231,27 @@ describe('the empty `object{}` layout', () => {
     expect(code).toBe('object-type-not-inline');
   });
 });
+
+describe('parseTypePrefix: names that are not ASCII (CE-4184)', () => {
+  // The value of the last token does not have the length of its source.
+  test.each([
+    ['tuple<x₁: real> = 5', 15],
+    ['(k: real = π) -> real, y', 21],
+    ['"ab" = 5', 4],
+    ['real²', 4],
+    ['real θ', 4],
+  ])('%s', (source, end) => {
+    expect(parseTypePrefix(source).end).toBe(end);
+  });
+
+  test('names the character that is not part of a parameter list', () => {
+    let error: { position?: number; rawMessage?: string } = {};
+    try {
+      parseTypePrefix('(θ: real, #: real) -> real');
+    } catch (e) {
+      error = e as typeof error;
+    }
+    expect(error.rawMessage).toBe('Unexpected character `#`');
+    expect(error.position).toBe(10);
+  });
+});

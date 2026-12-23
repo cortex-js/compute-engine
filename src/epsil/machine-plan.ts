@@ -14,6 +14,7 @@ import { planRationalTests } from './machine-rationals.js';
 import { planFormulas } from './machine-formulas.js';
 import { mathHeads } from './machine-math.js';
 import type { ScalarCatalog } from './machine-catalog.js';
+import { planPreviews } from './machine-previews.js';
 import { planServices } from './machine-services.js';
 import type { Expression } from '../compute-engine.js';
 import {
@@ -1374,6 +1375,14 @@ export function verifyMachinePlan(
     predicates,
     distinguishCharacters,
     logSites,
+    previews: planPreviews({
+      facts,
+      bindings,
+      checked: sites.checked,
+      origins: sites.origins,
+      layouts,
+      prints: logSites.keys(),
+    }),
     propositions,
     symbolic,
     rationals,

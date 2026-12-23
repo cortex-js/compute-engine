@@ -5571,6 +5571,14 @@ binds another literal (a second clause, a function of several clauses), and in a
 nested block, where the function is a local whose value the statement writes. A
 program whose last statement is a definition is `Nothing` and declines.
 
+A function `g` written before `f` can call `f` (CE-4079). The literal in the
+statement of `g` keeps that call with no definition, but no code is made from
+it: a call of `g` compiles the literal that the engine installed, which it bound
+again when `f` was defined. The check of the statement of `f` compares such a
+call with the installed `f`. A statement with attributes declines, unless its
+only attribute is the description that a documentation comment gives
+(`isPlainDefinition()`).
+
 A variable that a `Declare` of the root `Program` makes and that the body of `f`
 reads is an input of the function of `f` (`capture()`), as a free name is. At a
 call in the program, `programVariable()` of `lower.ts` gives the value of its

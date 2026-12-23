@@ -12,6 +12,7 @@ import {
 import {
   boundVariableNames,
   callableBindingInContext,
+  replacedProgramConstant,
 } from './boxed-expression/binders.js';
 
 /**
@@ -182,6 +183,11 @@ function withCapturedCallBindings<T>(
       // name that is also a call of another function is not put in the
       // scope (`dataNames` below).
       if (isSymbol(node)) {
+        // The interpreter reads the constant that the symbol is bound to.
+        if (replacedProgramConstant(node) !== undefined)
+          throw new Error(
+            `Could not compile \`${name}\`: it is a constant that a later program declared again.`
+          );
         dataNames.add(name);
         // The compiler reads the value of a symbol by its name and can
         // compile that value in place of the symbol (a constant fold). The

@@ -453,14 +453,12 @@ describe('Collection Type Parser', () => {
   });
 
   it('serializes an exotic key back in backticks', () => {
-    // The type lexer reads only `[a-zA-Z_][a-zA-Z0-9_]*` as a bare key, so a
-    // key (or a tuple/argument label) outside that set has to be quoted for
-    // the serialization to parse back. It used to be emitted bare, which broke
-    // the round trip.
+    // A key (or a tuple/argument label) outside `[a-zA-Z_][a-zA-Z0-9_]*` is
+    // quoted, so that the serialization parses back.
     for (const s of [
       'record{`直径`: string, x: integer}',
       'record{`true`: integer, `NaN`: real, `oo`: string}',
-      'object{`my field`: integer}',
+      'object{`my field`: integer, `true`: integer}',
       'tuple<`my x`: integer>',
     ]) {
       const once = typeToString(
@@ -473,6 +471,57 @@ describe('Collection Type Parser', () => {
         )
       ).toEqual(s);
     }
+  });
+
+  describe('a name that is not ASCII (CE-4184)', () => {
+    const roundTrip = (s: string): string => {
+      const once = typeToString(parseType(s));
+      expect(typeToString(parseType(once))).toBe(once);
+      return once;
+    };
+
+    it.each([
+      ['(θ: real) -> real', '(`θ`: real) -> real'],
+      ['(θ: real, φ: real?) -> real', '(`θ`: real, `φ`: real?) -> real'],
+      ['tuple<θ: real>', 'tuple<`θ`: real>'],
+      ['record{θ: real, Δx: real}', 'record{`θ`: real, `Δx`: real}'],
+      ['(x_θ: real, a: real) -> real', '(`x_θ`: real, a: real) -> real'],
+      ['(直径: real, 😀: real) -> real', '(`直径`: real, `😀`: real) -> real'],
+      ['(k: real = θ) -> real', '(k: real = `θ`) -> real'],
+      ['symbol<θ>', 'symbol<`θ`>'],
+      ['expression<θ>', 'expression<`θ`>'],
+      // The name of a symbol is in Unicode Normalization Form C.
+      ['(e\u0301: real) -> real', '(`\u00e9`: real) -> real'],
+      // A name between backticks can be the key of a dictionary, which is any
+      // string: it is kept as written.
+      ['record{`e\u0301`: real}', 'record{`e\u0301`: real}'],
+      ['symbol<`true`>', 'symbol<`true`>'],
+      ['expression<`NaN`>', 'expression<`NaN`>'],
+      [
+        '(ℝ: ℝ, ℤ₁: ℤ) -> ℝ',
+        '(RealNumbers: real, Integers_1: integer) -> real',
+      ],
+      // The names that an Epsil program gives to these spellings.
+      ['(x₁: real, xₙ: real) -> real', '(x_1: real, x_n: real) -> real'],
+      ['(θ₀: real) -> real', '(`θ_0`: real) -> real'],
+      ['tuple<π: real>', 'tuple<Pi: real>'],
+      ['tuple<`π`: real>', 'tuple<`π`: real>'],
+    ])('%s', (source, expected) => {
+      expect(roundTrip(source)).toBe(expected);
+    });
+
+    it('does not name a type', () => {
+      const message = 'Expected a type, got the name `θ`';
+      for (const s of ['θ', 'list<θ>', '(x: θ) -> real'])
+        expect(() => parseType(s)).toThrow(message);
+      expect(() => parseType('realθ')).toThrow('the name `realθ`');
+      expect(() => parseType('(Θ) -> Θ where Θ')).toThrow();
+    });
+
+    it('refuses characters that are not in a name', () => {
+      for (const s of ['x²', 'xⁿ', 'xₖ₊₁', '∞', '×'])
+        expect(() => parseType(`(${s}: real) -> real`)).toThrow();
+    });
   });
 
   it('escapes a backtick or a backslash inside a backticked key', () => {

@@ -79,6 +79,7 @@ import { expectsCharacterNotString } from '../compute-engine/boxed-expression/va
 import { isSingleGraphemeCluster } from '../compute-engine/boxed-expression/boxed-character.js';
 import {
   declarationRefusalSite,
+  isFunctionDeclarationStatement,
   programSourceOrder,
   programInterruption,
 } from '../compute-engine/library/control-structures.js';
@@ -119,7 +120,15 @@ import {
   resolvedValueDefinition,
 } from '../compute-engine/boxed-expression/type-guards.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
-import { installSkippedGenericClause } from '../compute-engine/library/core.js';
+import {
+  installClauseForCheck,
+  installSkippedGenericClause,
+} from '../compute-engine/library/core.js';
+import {
+  holdsDefinition,
+  isGenericClauseLiteral,
+  isGenericTarget,
+} from '../compute-engine/multi-clause.js';
 import { isLibraryDefinition } from '../compute-engine/boxed-expression/implicit-variable-rule.js';
 import {
   getUnitDimension,
@@ -1761,6 +1770,13 @@ function canonicalizationDiagnostics(
       if (name !== undefined) lastFunctionStatement.set(name, index);
     });
 
+    const genericClauses = genericClauseDiagnostics(
+      ce,
+      statements,
+      boxedStatements,
+      source
+    );
+
     let statementIndex = -1;
     for (const statement of statements) {
       statementIndex += 1;
@@ -1875,15 +1891,31 @@ function canonicalizationDiagnostics(
       // in that order.
       forgetReplacedClauses(statement, clausesInThisUnit);
 
-      const clauseRedefinition = clauseRedefinitionDiagnostic(
-        ce,
-        statement,
-        boxed,
-        source,
-        clausesInThisUnit
-      );
+      // A second definition of a generic function. A statement that the run
+      // refuses for another reason, reported above, is passed over.
+      const genericClause =
+        redefinition === undefined &&
+        constantClause === undefined &&
+        !importConflicts.byStatement.has(order[statementIndex])
+          ? genericClauses.get(statementIndex)
+          : undefined;
+
+      // A clause refused because of a generic function is no redefinition, and
+      // is not recorded: a later clause does not replace it.
+      const clauseRedefinition =
+        genericClause === undefined
+          ? clauseRedefinitionDiagnostic(
+              ce,
+              statement,
+              boxed,
+              source,
+              clausesInThisUnit
+            )
+          : undefined;
       if (clauseRedefinition !== undefined)
         diagnostics.push(clauseRedefinition);
+
+      if (genericClause !== undefined) diagnostics.push(genericClause);
 
       // The effect summary is read now, while the definition the statement
       // installed is still in the pass scope (the pass rolls it back on exit),
@@ -1892,7 +1924,8 @@ function canonicalizationDiagnostics(
       if (
         effects !== undefined &&
         redefinition === undefined &&
-        clauseRedefinition === undefined
+        clauseRedefinition === undefined &&
+        genericClause === undefined
       )
         recordEffectSummary(ce, statement, boxed, effects);
       if (declarationTypes !== undefined && redefinition === undefined)
@@ -3870,7 +3903,8 @@ function forgetReplacedClauses(
  * problem the run reports differently:
  * - a GENERIC clause, or one landing on a generic definition. Rule G2 makes
  *   generic functions single-clause, so a second one is refused as
- *   `generic-clause-unsupported`, which names the real constraint.
+ *   `generic-clause-unsupported`, which names the real constraint:
+ *   `genericClauseDiagnostics()` reports it.
  * - anything whose canonical form is not the expected `DefineFunction(name,
  *   Function(…))` — a malformed definition the run diagnoses on its own terms.
  *
@@ -3936,6 +3970,87 @@ function clauseRedefinitionDiagnostic(
       },
     ],
   };
+}
+
+/**
+ * The top-level `function` statements that the run refuses with
+ * `generic-clause-unsupported`, by their index in `statements`: a generic
+ * function has one clause (rule G2, `defineFunctionClause()`), so a second
+ * definition of a name is refused when one of the two is generic.
+ *
+ * The canonical route of `DefineFunction` skips the install of each clause of
+ * a generic function, so it does not find the refusal. Here the statements of
+ * each such name are installed in the order of the run, in the scope of the
+ * pass, and the refusal is the one of the install. So a first definition that
+ * the run refuses for another reason (an attribute, its effects, a signature
+ * that it does not fit) does not count as a definition. That other error is
+ * not reported here.
+ *
+ * Only the names that can have such a refusal are installed: those with two
+ * definitions in the program, and those that an earlier program on the same
+ * engine defined.
+ */
+function genericClauseDiagnostics(
+  ce: ComputeEngine,
+  statements: readonly MathJsonExpression[],
+  boxedStatements: readonly ReturnType<ComputeEngine['box']>[],
+  source: string
+): Map<number, ParsingDiagnostic> {
+  const result = new Map<number, ParsingDiagnostic>();
+  const byName = new Map<string, number[]>();
+  boxedStatements.forEach((boxed, index) => {
+    if (!isFunction(boxed, 'DefineFunction')) return;
+    // A definition of the constructor of a type has its own rules, and a
+    // statement that holds an error has that error as its value.
+    if (!isFunctionDeclarationStatement(ce, boxed) || !boxed.ops[1].isValid)
+      return;
+    const name = declarationName(operand(statements[index], 1));
+    if (name === undefined) return;
+    const indices = byName.get(name);
+    if (indices === undefined) byName.set(name, [index]);
+    else indices.push(index);
+  });
+  for (const [name, indices] of byName) {
+    // A definition of the library is shadowed, not extended.
+    const found = ce.lookupDefinition(name);
+    const def = isLibraryDefinition(ce, name, found) ? undefined : found;
+    if (indices.length === 1 && !holdsDefinition(def)) continue;
+    const generic = indices.some((index) => {
+      const boxed = boxedStatements[index];
+      return isFunction(boxed) && isGenericClauseLiteral(boxed.ops[1]);
+    });
+    if (!generic && !isGenericTarget(def)) continue;
+
+    let first: [number, number] | undefined;
+    for (const index of indices) {
+      const statement = statements[index];
+      const range = statementRange(statement, source);
+      const install = installClauseForCheck(ce, boxedStatements[index]);
+      if (install.installed) first ??= range;
+      const error = install.error?.json;
+      if (error === undefined) continue;
+      if (errorCode(error) !== 'generic-clause-unsupported') continue;
+      result.set(index, {
+        severity: 'error',
+        message: [
+          'static-type-error',
+          describeError(error),
+          epsilSnippet(statement),
+          'generic-clause-unsupported',
+        ],
+        code: 'generic-clause-unsupported',
+        range: [range[0], range[1], range[0]],
+        ...(first === undefined
+          ? {}
+          : {
+              notes: [
+                { message: `\`${name}\` is first defined here`, range: first },
+              ],
+            }),
+      });
+    }
+  }
+  return result;
 }
 
 /**

@@ -292,6 +292,18 @@ export interface ExecuteEpsilOptions {
   elementLimit?: number;
 }
 
+/** The options of the run of a file module (`modules.ts`), which are not part
+ * of the public API. */
+export interface ExecuteEpsilModuleOptions extends ExecuteEpsilOptions {
+  /** Called once, before the first statement runs, with the errors of the
+   * static check of the program, in the order of the check. Not called when
+   * the parse has an error. When the time budget expires during the check,
+   * the list has the errors found so far, and no statement runs. The loader
+   * stops the run of a module with an exception (`onStatement`), so it has no
+   * result to read them from. */
+  onStaticErrors?: (errors: readonly ParsingDiagnostic[]) => void;
+}
+
 export interface ExecuteEpsilAsyncOptions extends ExecuteEpsilOptions {
   /** An abort of this signal stops the program: the promise of
    * `executeEpsilAsync` rejects with a `CancellationError` whose `cause` is
@@ -1318,6 +1330,9 @@ function* executeEpsilSteps(
     if (!isTimeoutCancellation(e)) throw e;
     budgetExpired = e;
   }
+  (options as ExecuteEpsilModuleOptions | undefined)?.onStaticErrors?.(
+    writtenValue(diagnostics.filter((x) => x.severity === 'error'))
+  );
 
   // Parameters that shadow an engine constant — `f(Pi) = Pi + 1` declares a
   // parameter NAMED `Pi` (the uniform binding convention, shared with match
@@ -1637,6 +1652,7 @@ function* executeEpsilSteps(
               'variable-redeclaration',
               'function-redefinition',
               'invalid-clause-definition',
+              'generic-clause-unsupported',
             ].includes(refusalCode ?? '') ||
               (isFunction(boxedStmt, 'Declare') &&
                 isDeclarationTypeErrorValue(markerError, boxedStmt.op1))) &&

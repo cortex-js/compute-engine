@@ -536,7 +536,20 @@ holds when the call is evaluated. When the function is canonicalized again
 from its written body, `withValueReads()` (`boxed-expression/literal-reads.ts`)
 keeps this difference: a name that was a variable or a `function`
 definition, or had no definition, when the function was made is still read as a variable after a program declares it
-as a constant.
+as a constant. A function literal that a host boxed is canonicalized again for
+elements that are not numbers, or for a declared matrix type, by the same rule
+(`bindWrittenLiteral()`, `function-utils.ts`).
+
+The operand of a lazy operator (`Simplify(x + c)`, `Expand((x + c) * x)`) is
+raw: it has no binding, and is canonicalized when the operator is evaluated.
+The constants of a program that it reads are recorded when the call is boxed
+(`noteHeldConstants()`, `boxed-expression/held-constants.ts`), and are bound to
+their names while an evaluation canonicalizes the operand
+(`withHeldConstants()`). So `function g() { Simplify(x + c + 1) }` keeps the
+`c` that it read. A handler that takes the value of a raw name from the current
+scope must read `heldConstantValue()` first (`Rule(x, c)`, `Symbol("x", c)`). A
+raw expression that a host canonicalizes outside an evaluation reads the names
+of the current scope.
 
 Ordinary data-symbol lookup keeps the compatibility behavior below. This
 callable rule changes function application, not every symbol read.
@@ -892,6 +905,18 @@ A parameter of a written function literal can have the name of a constant
 writes the name in the limit, `Limits(i, 0, 2)`, so that the scope of the
 integral binds it (`canonicalIntegralLimits()` in `library/calculus.ts`).
 Outside that scope, `i` is the imaginary unit.
+
+The value of `D`, of `Series` and of an indefinite `Integrate` is an expression
+in the variable, in the scope of the caller. When that scope reads the name as a
+constant that boxing replaces by its value (`holdUntil: 'never'`: `i`, `e`), no
+expression of the caller can hold the variable: `i^2` is `-1` there. The
+operator then stays unevaluated (`rebindVariablesOfResult()` in
+`library/calculus.ts`): `Integrate(2i, i)` and `D(i^3, i)` are their own values.
+A value that does not hold the variable is computed (`D(2i, i)` is `2`), and so
+is a value in a scope that binds the name: `(i ↦ D(i^3, i))(2)` is `12`. A call
+of a function with a `bind` parameter follows the same rule
+(`leavingBindScope()` in `multi-clause.ts`): with `hold h(e, bind v) = D(e, v)`,
+`h(i^3, i)` stays unevaluated.
 
 - `Limit`, `NLimit`, `NIntegrate` and `ND` take the first candidate in sorted
   order (code-unit order: `y` for `y·z`, `a` for `a·x`). For `NLimit`,
@@ -1297,7 +1322,14 @@ frames are shared. A host that wants to re-enter a specific iteration saves
 
 A function value keeps the activation it was made in. With
 `add(a) := x ↦ x + a`, `g := add(2)` and `h := add(10)`, `g(1)` is `3` and
-`h(1)` is `11`. A closure made in an iteration keeps that iteration:
+`h(1)` is `11`. When a call or a block ends, a call that was not made (in a
+branch of an undecided `If`, in a symbolic integral) has no later run of the
+scope to read: the function that it applies gets the values of the parameters
+and the locals in place of their names (`functionOverScope()`), except for a
+variable that a function writes, which the two functions share. With
+`function g(c) { let f = z => z + c; if q > 0 { f(1) } else { 0 } }`, `g(5)`
+holds `Apply(z ↦ z + 5, 1)`. A function that is the value itself
+(`if q > 0 { f } else { 0 }`) keeps the activation, and its names. A closure made in an iteration keeps that iteration:
 `for d in [3, 6] { if d == 3 { h = (x => x + d) } }; h(1)` is `4`. A call of
 a hold function with a `bind` parameter substitutes each held argument, as
 the caller boxed it, into the body: `mySum(k^2, k, 3)` is `14`.

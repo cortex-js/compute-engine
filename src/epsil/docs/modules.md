@@ -171,7 +171,8 @@ MCP server runs self-contained programs and does not read files.
 
 `epsil check` and the VS Code extension read the modules that a program
 imports and run none of them. A problem of a module is reported at the
-`import`, and an imported name has the type that the module gives it: after
+`import`, also an error that the check of the module alone gives, such as a
+wrong call in it. An imported name has the type that the module gives it: after
 `from "./geometry.epsil" import area`, where `area` is declared
 `function area(r: real) -> real`, the call `area("x")` is an error, and the
 editor shows the signature of `area` as you type a call. The editor reads a
@@ -478,9 +479,10 @@ An editor checks a program without running its modules:
 modules, checks them, and returns their problems and a resolver that answers
 each imported name with its type and no value. Pass the resolver to
 `checkEpsil()` and to the editor services (`epsilCompletions()`,
-`epsilSignatureHelp()`, `epsilInlayHints()`) as `resolveImport`. Each check
-reads the sources again; the checker keeps the interface of a module while
-its source and the interfaces of the modules that it imports are the same.
+`epsilHover()`, `epsilSignatureHelp()`, `epsilInlayHints()`) as
+`resolveImport`. Each check reads the sources again; the checker keeps the
+interface of a module while its source and the interfaces of the modules that
+it imports are the same.
 
 `prepare()` and `check()` report a problem of a module once, at the first
 import item that leads to it. `failedImports` holds the range of each import

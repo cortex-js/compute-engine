@@ -444,6 +444,12 @@ interpreter's value. A line is removed when the case declines or is fixed.
   `x + 10000` (the outer `x`, which `k` reads, has no value). The compiled
   code passes one input per name; so does a call inside a function whose
   parameter is `x` (`u(x) := k(0) + g(0) + 100x`, CE-1502).
+- `javascript`, `interval-js` and `glsl` (crafted): an expression that a host
+  keeps after an Epsil program declares a constant of it again. With
+  `const c = 1`, then `f = ce.box(['Function', ['Add', 'a', 'c'], 'a'])`, then
+  a program with `const c = 10`, `Map` of `f` over `[1, 2]` gives `[11, 12]`,
+  and `c + x` boxed with `f` gives `11` at `x = 1`; the interpreter gives
+  `[2, 3]` and `2`. The compiler reads the value of a constant by its name.
 
 - `plausible?` — `javascript`, `t: real`: a real-lane argument at a `real`
   parameter of a function, whose static type is `complex`.

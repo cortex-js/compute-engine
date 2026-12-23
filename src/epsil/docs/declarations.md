@@ -587,7 +587,9 @@ return `[1, 2]`, and a subsequent `let x = 5` makes it return `5`. A
 function keeps the value of a `const` that it read when it was made, also
 when that value is a function that it calls: after `const f = (x) => x + 1` and
 `function g() { f(1) }`, a later `const f = (x) => x + 100` leaves `g()` at
-`2`. To make `g` call the new `f`, run the definition of `g` again.
+`2`. The same is true in a formula: after `const c = 1` and
+`function h() { Simplify(x + c + 1) }`, a later `const c = 100` leaves `h()` at
+`x + 2`. To make `g` call the new `f`, run the definition of `g` again.
 
 [Type declarations](/epsil/types/) are the exception: types (and their
 constructors) are **global** — a `type` statement is only allowed at the top
