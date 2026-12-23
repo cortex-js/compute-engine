@@ -1,9 +1,10 @@
 # One evaluation core for `evaluate()` and `evaluateAsync()`
 
-Status: stages 0 to 2 are written (`_evaluatedOperandsAnswer()`,
-`_broadcastsOperands()`, `_lazyCollectionAnswer()`,
-`test/compute-engine/evaluation/evaluation-routes-agree.test.ts`). Stages 3 and 4
-are not started. The numbers below were measured before stage 1, at
+Status: stages 0 to 3 are written (`_evaluatedOperandsAnswer()`,
+`_broadcastsOperands()`, `_lazyCollectionAnswer()`, `_broadcastStep()`,
+`_evaluatedBroadcastStep()`,
+`test/compute-engine/evaluation/evaluation-routes-agree.test.ts`). Stage 4 is not
+started. The numbers below were measured before stage 1, at
 `4d1614c6d5eaeaa0ff928f81c01363284928e362`.
 
 ## The problem
@@ -72,7 +73,9 @@ Stage 1 comes first because it has the largest block of statements with no
 `await` in either version.
 
 Stages 1 to 4 keep every value. A difference between the routes that a stage
-meets is fixed in a commit of its own.
+meets is fixed in a commit of its own, except when the shared code cannot keep
+it: stage 3 fixes the binding of the operator in the cells of an asynchronous
+broadcast over evaluated operands.
 
 ## Checks for each stage
 

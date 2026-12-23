@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### Resolved Issues
+
+- **`evaluateAsync()` keeps the operator of an expression when an operand
+  becomes a list.** The function that the expression was made with is applied to
+  each element, as `evaluate()` does. Before, its name was looked up again in the
+  current scope: an operator declared in a scope that is no longer current was
+  not applied, and another operator with the same name could be applied in its
+  place.
+
 ## 0.235.0 _2026-12-22_
 
 - **A Document `typePolicy` settles the types of the calls in fewer steps, and

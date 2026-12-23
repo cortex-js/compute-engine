@@ -11050,20 +11050,8 @@ export class BoxedFunction
       const broadcasts = this._broadcastsOperands(def);
       if (typeof broadcasts !== 'boolean') return broadcasts;
       if (broadcasts) {
-        // Hybrid laziness: past the eager threshold — or for a provably-finite
-        // collection of unknown size (`Sin(Filter(…))`, whose count is
-        // `undefined`; the eager zip would truncate it to one element) — return
-        // the lazy `Map` form (e.g. `Sin(Range(1,1e8))` → `Map(Sin,
-        // Range(1,1e8))`) instead of materializing every element. Operands whose
-        // collection-ness or size only resolves at evaluation (a symbolic-length
-        // `Range`, an infinite `Cycle`) are not finite-reported here and are left
-        // to the post-evaluation broadcast (step 4b) once their count is known.
-        // Broadcast rulings (2026-07-24): operands lifted into every cell are
-        // evaluated ONCE, and a length mismatch is an error, not a truncation.
-        // Both run BEFORE the lazy form is built: the lazy `Map` zips to the
-        // shortest source, so deferring them would make the SIZE of a
-        // collection decide the semantics — a mismatch erroring under the eager
-        // threshold and silently truncating above it.
+        // Broadcast ruling (2026-07-24): operands lifted into every cell are
+        // evaluated ONCE. The rest of the step is in `_broadcastStep()`.
         // An operand that is not a `value` (a `held` operand) is not
         // evaluated (`operandRoles()`).
         const roles = def.operandRoles(this._ops!);
@@ -11087,102 +11075,10 @@ export class BoxedFunction
               this.operator,
               roles
             );
-        const liftError = this._liftedOperandError(bops);
-        if (liftError !== undefined) return liftError;
-        if (comparesWithNothing(def, bops))
-          return this._withSameBinding(bops).evaluate(options);
-        // An integer power of a square matrix is the matrix power, not the
-        // element-wise power. See `squareMatrixPower()`.
-        if (this.operator === 'Power' && this._isBoundToLibraryDefinition()) {
-          const matrixPower = squareMatrixPower(
-            this.engine,
-            bops,
-            options,
-            this._ops![1]
-          );
-          if (matrixPower !== undefined)
-            return finishMatrixPower(matrixPower, options);
-        }
-        const mismatch = broadcastLengthMismatch(this.engine, bops);
-        if (mismatch) return mismatch;
-        // A lift can be a set only when it is evaluated: `At([Set(1, 2), 3],
-        // 1)` has the type `integer | set<integer>`. Decide again on the
-        // evaluated operands. For a `'veto'`, apply the operator to them
-        // without a broadcast: the gate above then declines for the set, as
-        // it does for a set that is an operand as written.
-        const unindexed = unindexedOperandBroadcast(def, bops);
-        if (unindexed === 'veto')
-          return this._withSameBinding(bops).evaluate(options);
-
-        // Under `.N()`, a lazy `Map` operand is read through its numeric
-        // callback (`lazyMapNumericApproximation`), as `Map(f, xs).N()`
-        // reads it. The cells are built from the elements of the operand,
-        // and the exact callback computes each element exactly first: with
-        // `H = Sum(1/k, k, 1, 6000)`, `Sin(Map(Sin, [H])).N()` computed the
-        // exact `H`, a rational with thousands of digits, where
-        // `Map(Sin, [H]).N()` reads `H` numerically. A jump operator keeps
-        // the exact elements: its handler reads the exact value of an
-        // exact operand near the jump (`Floor(Map(x ↦ x, [(25! − 1)/24!]))`
-        // is `[24]`, where the float of the element is 25).
-        const cellOps =
-          numericApproximation && !JUMP_BROADCAST_OPERATORS.has(this.operator)
-            ? bops.map(
-                (op) =>
-                  (op.isLazyCollection &&
-                    lazyMapNumericApproximation(this.engine, op)) ||
-                  op
-              )
-            : bops;
-
-        // A held literal list keeps its elements unevaluated in the cells
-        // only in the eager zip (`zipsHeldListCells()`).
-        const lazy = zipsHeldListCells(cellOps, roles)
-          ? undefined
-          : withCallableBinding(this, () =>
-              lazyBroadcastMapIfNeeded(
-                this.engine,
-                this.operator,
-                cellOps,
-                isBroadcastableCollection,
-                numericApproximation
-              )
-            );
-        if (lazy) return lazy;
-
-        // A walk of an operand that misses elements leaves the application
-        // unevaluated (`zipRows()`).
-        const rows = zipRows(cellOps, unindexed === 'lift');
-        if (rows === undefined) return this._withSameBinding(bops);
-
-        const results: Expression[] = [];
-        while (true) {
-          const step = rows.next();
-          if (step === undefined) return this._withSameBinding(bops);
-          if (step.done) break;
-          results.push(this._withSameBinding(step.value).evaluate(options));
-        }
-
-        // Always wrap in a `List` — even a single-element broadcast — so the
-        // value matches the `list<E>` broadcast type (the type handler never
-        // unwraps a singleton). Mirrors the lambda broadcast in step 4b.
-        //
-        // A broadcast over a lone EMPTY collection operand answers the EMPTY
-        // LIST, not the erasure marker `Nothing`: `Sin([])` is `[]`, as
-        // `2·[]` and a user function applied to an empty source already were
-        // (rule of 2026-09-21, `docs/BROADCAST-MODEL.md`). An empty operand
-        // beside a NON-empty one is a length mismatch instead, and the check
-        // above has already answered `incompatible-dimensions` for it.
-        //
-        // An absent cell of a list of POINTS (`Sin([Missing, (3, 4)])`)
-        // reaches the cell application as the bare `Missing` symbol, and the
-        // numeric operator answers `NaN` for it. The type of this application
-        // says the cell is `missing | tuple<…>`, so an absent point, which is
-        // `Missing`. `markAbsentPointCells()` makes that correction, the same
-        // one the `Add` and `Multiply` handlers make.
-        return markAbsentPointCells(
-          this.engine,
-          this,
-          this.engine._fn('List', results)
+        const step = this._broadcastStep(def, bops, roles, options);
+        if (!('rows' in step)) return finishAnswer(step, options);
+        return (
+          this._evaluateCells(step.rows, options) ?? this._withSameBinding(bops)
         );
       }
 
@@ -11222,14 +11118,9 @@ export class BoxedFunction
       // The rank of the map (one rank when `T` can hold a list, the cells
       // otherwise) lives in `declaredBroadcastElement`.
       //
-      const {
-        plan: declaredPlan,
-        literal: declaredLiteral,
-        declared: declaredSignature,
-      } = declaredMapOf(this, def);
+      const declaredMap = declaredMapOf(this, def);
       if (
-        declaredPlan &&
-        declaredLiteral &&
+        declaredMap !== undefined &&
         // Enter only when a MAPPABLE slot actually holds a collection. Testing
         // "any operand is a collection" instead would evaluate the scalar
         // lifts below for a broadcast `setupDeclaredBroadcast` then declines
@@ -11243,8 +11134,10 @@ export class BoxedFunction
         // `isFiniteIndexedCollection` gate lets a STRING through, while
         // `isFiniteBroadcastParticipant` treats a string as broadcast-atomic)
         // enters the branch for operands the broadcast will then decline.
-        someMappableCollection(this.ops!, declaredPlan, (x) =>
-          isFiniteBroadcastParticipant(x)
+        someMappableCollection(
+          this.ops!,
+          declaredMap.plan,
+          isFiniteBroadcastParticipant
         )
       ) {
         // Broadcast rulings (2026-07-24), as in steps 2/2b: lifted operands are
@@ -11259,15 +11152,10 @@ export class BoxedFunction
         const liftError = this._liftedOperandError(declaredOps);
         if (liftError !== undefined) return liftError;
         const mapped = declaredBroadcast(
-          this.engine,
-          this.operator,
-          declaredLiteral,
-          declaredSignature,
-          declaredPlan,
+          declaredMap,
+          isFiniteBroadcastParticipant,
           declaredOps,
-          (x) => isFiniteBroadcastParticipant(x),
           options,
-          this,
           this.ops
         );
         if (mapped) return mapped;
@@ -11401,134 +11289,11 @@ export class BoxedFunction
       // they have dedicated tensor handling (addTensors/mulTensors). This reuses
       // the already-evaluated `tail`, so scalar calls (`Sin(x)`) pay only a
       // cheap collection test.
-      //
-      // For a LAZY operator the `tail` may still hold RAW operands whose
-      // finiteness is unresolved (`Equal(Characters(s), Reverse(Characters(s)))`):
-      // those must fold whole-collection, so the gate stays on the strict
-      // `isKnownFinitenessBroadcast` (excludes `isFiniteCollection ===
-      // undefined`). For a NON-lazy operator the operands reaching this gate are
-      // already evaluated, so unknown finiteness is a genuinely-unresolved source
-      // (a symbolic-length `Range`) — admit it too via `isUnknownLengthBroadcast`
-      // so `Sin(Range(1,n))` lazifies into a `Map` like `Add(Range(1,n),1)` does.
-      const isPostEvalBroadcastOperand = (x: Expression): boolean =>
-        isKnownFinitenessBroadcast(x) ||
-        (def.lazy !== true && isUnknownLengthBroadcast(x));
-      const postEvalBroadcast =
-        // An `'evaluated-operands'` exemption means the operator's own
-        // evaluate handler maps operands that only became collections at
-        // evaluation; this generic post-evaluation arm must not re-map them.
-        mapsSuppliedOperands(this, def, tail) &&
-        !def.broadcastExemptions.includes('evaluated-operands') &&
-        // A call with an operand past the declared arity is refused whole by
-        // its handler, never fanned over a surplus collection operand
-        // (`hasSurplusOperands`, as in step 2).
-        !hasSurplusOperands(def, tail) &&
-        // A set has no positions, so it cannot supply cells. At a number
-        // parameter the operator is not broadcast, and the handler gets the
-        // whole set. At another parameter the set is used whole in every cell
-        // (`unindexedOperandBroadcast`).
-        unindexedOperandBroadcast(def, tail) !== 'veto' &&
-        // A necessary condition of `isPostEvalBroadcastOperand`, tested
-        // before `skipBroadcastForVectorOps`: an operand that is not an
-        // indexed collection answers it without its type, and
-        // `skipBroadcastForVectorOps` reads the type of each operand
-        // (`isTextAtom`) for an operator with broadcast exemptions
-        // (`Equal`, `Less`, ...).
-        // A function body evaluates these applications at each call, and
-        // the type of an application in the body is derived again at each
-        // call.
-        tail.some(isBroadcastableCollection) &&
-        !skipBroadcastForVectorOps(def, false, tail) &&
-        !pointIsOneLegOf(def, tail) &&
-        tail.some(isPostEvalBroadcastOperand);
-      // The same veto as the pre-evaluation steps, decided here on the
-      // EVALUATED `tail`: an operand that is collection-typed but still
-      // valueless (a declared-but-unassigned `list<number>` symbol) must not
-      // be spliced into every cell as a scalar
-      // (`hasUnresolvedCollectionOperand`) — except when the operands that DO
-      // have values already disagree in length, which no later assignment can
-      // reconcile, and which is reported as the error it would be without the
-      // unresolved operand.
-      const unresolvedTailOperand =
-        postEvalBroadcast &&
-        hasUnresolvedCollectionOperand(tail, isBroadcastableCollection);
-      if (unresolvedTailOperand) {
-        const mismatch = broadcastLengthMismatch(this.engine, tail);
-        if (mismatch) return mismatch;
-      }
-      if (postEvalBroadcast && !unresolvedTailOperand) {
-        // An operand that only became a square matrix at evaluation
-        // (`Power(Add(B, B), 2)`) takes the matrix power, as in step 2. See
-        // `squareMatrixPower()`.
-        if (this.operator === 'Power' && this._isBoundToLibraryDefinition()) {
-          const matrixPower = squareMatrixPower(
-            this.engine,
-            tail,
-            options,
-            this._ops![1]
-          );
-          if (matrixPower !== undefined)
-            return finishMatrixPower(matrixPower, options);
-        }
-        // Hybrid laziness: past the eager threshold — and for a materialized
-        // infinite (`Cycle`) or uncountable-finite (`Filter`) source, gated by
-        // `isKnownFinitenessBroadcast` so a not-yet-resolved operand held raw by
-        // a lazy operator is left to fold — return the lazy `Map` form over the
-        // already-evaluated `tail`.
-        // Length-mismatch ruling (2026-07-24), before the lazy form so size
-        // does not decide the semantics. `tail` is already evaluated, so the
-        // purity half (evaluate lifted operands once) does not apply here.
-        const mismatch = broadcastLengthMismatch(this.engine, tail);
-        if (mismatch) return mismatch;
-
-        // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) maps over the
-        // exact sources (`exactJumpLazyBroadcastOperands()`).
-        const lazy = withCallableBinding(this, () =>
-          lazyBroadcastMapIfNeeded(
-            this.engine,
-            this.operator,
-            exactJumpLazyBroadcastOperands(this, tail, numericApproximation) ??
-              tail,
-            isBroadcastableCollection,
-            numericApproximation
-          )
-        );
-        if (lazy) return lazy;
-
-        // A tuple (a point) is repeated whole in every cell by `zip`
-        // (`liftsTuples`).
-        // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) builds its
-        // cells from the exact elements when a float is near a jump
-        // (`exactJumpBroadcastOperands()`).
-        // A set at a parameter that is not a number type is used whole in
-        // every cell (`unindexedOperandBroadcast`).
-        const items = (
-          unindexedOperandBroadcast(def, tail) === 'lift'
-            ? zipLiftingUnindexed
-            : zip
-        )(exactJumpBroadcastOperands(this, tail, numericApproximation) ?? tail);
-        if (items) {
-          const results: Expression[] = [];
-          while (true) {
-            const { done, value } = items.next();
-            if (done) break;
-            results.push(this._withSameBinding(value).evaluate(options));
-          }
-          // A broadcast always yields a `List`, even for a single-element
-          // collection, so the value matches the `list<E>` broadcast type.
-          // An operand that became the EMPTY collection only at evaluation
-          // — `Sin(f())` with `f` answering `[]` — yields the empty list, the
-          // same answer a literal `[]` gets in step 2 (rule of 2026-09-21,
-          // `docs/BROADCAST-MODEL.md`). A computed empty source and a literal
-          // one must not answer differently.
-          // An absent point cell answers `Missing`, not `NaN` (see step 2).
-          return markAbsentPointCells(
-            this.engine,
-            this,
-            this.engine._fn('List', results),
-            tail
-          );
-        }
+      const mapped = this._evaluatedBroadcastStep(def, tail, options);
+      if (mapped !== undefined) {
+        if (!('rows' in mapped)) return finishAnswer(mapped, options);
+        const list = this._evaluateCells(mapped.rows, options, tail);
+        if (list !== undefined) return list;
       }
 
       //
@@ -11548,17 +11313,12 @@ export class BoxedFunction
       // collection after evaluation (`f(lst(3))`). `tail` is already evaluated,
       // so the purity half of the broadcast ruling does not apply here.
       //
-      if (declaredPlan && declaredLiteral) {
+      if (declaredMap !== undefined) {
         const mapped = declaredBroadcast(
-          this.engine,
-          this.operator,
-          declaredLiteral,
-          declaredSignature,
-          declaredPlan,
+          declaredMap,
+          (x) => isEvaluatedBroadcastOperand(def, x),
           tail,
-          isPostEvalBroadcastOperand,
           options,
-          this,
           tail.length === this.ops.length ? this.ops : undefined
         );
         if (mapped) return mapped;
@@ -11759,6 +11519,295 @@ export class BoxedFunction
     if (unresolvedBroadcastOperand)
       return broadcastLengthMismatch(this.engine, this.ops!) ?? false;
     return operatorBroadcast;
+  }
+
+  /**
+   * Step 2 of the evaluation, after the operands lifted into every cell are
+   * evaluated: the answer of this node, or the rows of the cells to evaluate.
+   * `bops` are the operands with the evaluated lifts, `roles` their roles, and
+   * `matrixPowerBase` the value of the base of a matrix power when the caller
+   * has evaluated it (the asynchronous route).
+   */
+  private _broadcastStep(
+    def: BoxedOperatorDefinition,
+    bops: ReadonlyArray<Expression>,
+    roles: ReadonlyArray<string> | undefined,
+    options: Partial<EvaluateOptions> | undefined,
+    matrixPowerBase?: Expression
+  ): PreparedAnswer | { rows: BroadcastRows } {
+    const numericApproximation = options?.numericApproximation ?? false;
+    const liftError = this._liftedOperandError(bops);
+    if (liftError !== undefined) return { result: liftError, evaluate: false };
+    if (comparesWithNothing(def, bops))
+      return { result: this._withSameBinding(bops), evaluate: true };
+    // An integer power of a square matrix is the matrix power, not the
+    // element-wise power. See `squareMatrixPower()`.
+    if (this.operator === 'Power' && this._isBoundToLibraryDefinition()) {
+      const matrixPower = squareMatrixPower(
+        this.engine,
+        bops,
+        options,
+        this._ops![1],
+        matrixPowerBase
+      );
+      if (matrixPower !== undefined) return matrixPower;
+    }
+    // A length mismatch is an error, not a truncation (2026-07-24). The check
+    // runs BEFORE the lazy form is built: the lazy `Map` zips to the shortest
+    // source, so deferring it would make the SIZE of a collection decide the
+    // semantics — a mismatch erroring under the eager threshold and silently
+    // truncating above it.
+    const mismatch = broadcastLengthMismatch(this.engine, bops);
+    if (mismatch) return { result: mismatch, evaluate: false };
+    // A lift can be a set only when it is evaluated: `At([Set(1, 2), 3],
+    // 1)` has the type `integer | set<integer>`. Decide again on the
+    // evaluated operands. For a `'veto'`, apply the operator to them
+    // without a broadcast: the gate of step 2 then declines for the set, as
+    // it does for a set that is an operand as written.
+    const unindexed = unindexedOperandBroadcast(def, bops);
+    if (unindexed === 'veto')
+      return { result: this._withSameBinding(bops), evaluate: true };
+
+    // Under `.N()`, a lazy `Map` operand is read through its numeric
+    // callback (`lazyMapNumericApproximation`), as `Map(f, xs).N()`
+    // reads it. The cells are built from the elements of the operand,
+    // and the exact callback computes each element exactly first: with
+    // `H = Sum(1/k, k, 1, 6000)`, `Sin(Map(Sin, [H])).N()` computed the
+    // exact `H`, a rational with thousands of digits, where
+    // `Map(Sin, [H]).N()` reads `H` numerically. A jump operator keeps
+    // the exact elements: its handler reads the exact value of an
+    // exact operand near the jump (`Floor(Map(x ↦ x, [(25! − 1)/24!]))`
+    // is `[24]`, where the float of the element is 25).
+    const cellOps =
+      numericApproximation && !JUMP_BROADCAST_OPERATORS.has(this.operator)
+        ? bops.map(
+            (op) =>
+              (op.isLazyCollection &&
+                lazyMapNumericApproximation(this.engine, op)) ||
+              op
+          )
+        : bops;
+
+    // Hybrid laziness: past the eager threshold — or for a provably-finite
+    // collection of unknown size (`Filter(…) + [1, 2]`, where the count of the
+    // filter is `undefined`; the eager zip would read one element) — return
+    // the lazy `Map` form (e.g. `Sin(Range(1,1e8))` → `Map(Sin,
+    // Range(1,1e8))`) instead of materializing every element. Operands whose
+    // collection-ness or size only resolves at evaluation (a symbolic-length
+    // `Range`, an infinite `Cycle`) are not finite-reported here and are left
+    // to the post-evaluation broadcast (step 4b) once their count is known.
+    // A held literal list keeps its elements unevaluated in the cells
+    // only in the eager zip (`zipsHeldListCells()`).
+    const lazy = zipsHeldListCells(cellOps, roles)
+      ? undefined
+      : withCallableBinding(this, () =>
+          lazyBroadcastMapIfNeeded(
+            this.engine,
+            this.operator,
+            cellOps,
+            isBroadcastableCollection,
+            numericApproximation
+          )
+        );
+    if (lazy) return { result: lazy, evaluate: false };
+
+    // A walk of an operand that misses elements leaves the application
+    // unevaluated (`zipRows()`).
+    const rows = zipRows(cellOps, unindexed === 'lift');
+    return rows === undefined
+      ? { result: this._withSameBinding(bops), evaluate: false }
+      : { rows };
+  }
+
+  /**
+   * Step 4b of the evaluation, the broadcast over the evaluated operands
+   * `tail`: the answer of this node, the rows of the cells to evaluate, or
+   * `undefined` when the step does not apply.
+   *
+   * An operator with only an `evaluateAsync` handler is broadcast here too:
+   * the cells of `AsyncOnly([1, 2] {0<t})` with `t = 1` are the values of
+   * `AsyncOnly(1)` and `AsyncOnly(2)`, as those of `AsyncOnly([1, 2])` are.
+   */
+  private _evaluatedBroadcastStep(
+    def: BoxedOperatorDefinition,
+    tail: ReadonlyArray<Expression>,
+    options: Partial<EvaluateOptions> | undefined
+  ): PreparedAnswer | { rows: BroadcastRows } | undefined {
+    const postEvalBroadcast =
+      // An `'evaluated-operands'` exemption means the operator's own
+      // evaluate handler maps operands that only became collections at
+      // evaluation; this generic post-evaluation arm must not re-map them.
+      mapsSuppliedOperands(this, def, tail) &&
+      !def.broadcastExemptions.includes('evaluated-operands') &&
+      // A call with an operand past the declared arity is refused whole by
+      // its handler, never fanned over a surplus collection operand
+      // (`hasSurplusOperands`, as in step 2).
+      !hasSurplusOperands(def, tail) &&
+      // A set has no positions, so it cannot supply cells. At a number
+      // parameter the operator is not broadcast, and the handler gets the
+      // whole set. At another parameter the set is used whole in every cell
+      // (`unindexedOperandBroadcast`).
+      unindexedOperandBroadcast(def, tail) !== 'veto' &&
+      // A necessary condition of `isEvaluatedBroadcastOperand()`, tested
+      // before `skipBroadcastForVectorOps`: an operand that is not an
+      // indexed collection answers it without its type, and
+      // `skipBroadcastForVectorOps` reads the type of each operand
+      // (`isTextAtom`) for an operator with broadcast exemptions
+      // (`Equal`, `Less`, ...).
+      // A function body evaluates these applications at each call, and
+      // the type of an application in the body is derived again at each
+      // call.
+      tail.some(isBroadcastableCollection) &&
+      !skipBroadcastForVectorOps(def, false, tail) &&
+      !pointIsOneLegOf(def, tail) &&
+      tail.some((x) => isEvaluatedBroadcastOperand(def, x));
+    // The same veto as the pre-evaluation steps, decided here on the
+    // EVALUATED `tail`: an operand that is collection-typed but still
+    // valueless (a declared-but-unassigned `list<number>` symbol) must not
+    // be spliced into every cell as a scalar
+    // (`hasUnresolvedCollectionOperand`) — except when the operands that DO
+    // have values already disagree in length, which no later assignment can
+    // reconcile, and which is reported as the error it would be without the
+    // unresolved operand.
+    const unresolvedTailOperand =
+      postEvalBroadcast &&
+      hasUnresolvedCollectionOperand(tail, isBroadcastableCollection);
+    if (unresolvedTailOperand) {
+      const mismatch = broadcastLengthMismatch(this.engine, tail);
+      if (mismatch) return { result: mismatch, evaluate: false };
+    }
+    if (!postEvalBroadcast || unresolvedTailOperand) return undefined;
+
+    const numericApproximation = options?.numericApproximation ?? false;
+    // An operand that only became a square matrix at evaluation
+    // (`Power(Add(B, B), 2)`) takes the matrix power, as in step 2. See
+    // `squareMatrixPower()`.
+    if (this.operator === 'Power' && this._isBoundToLibraryDefinition()) {
+      const matrixPower = squareMatrixPower(
+        this.engine,
+        tail,
+        options,
+        this._ops![1]
+      );
+      if (matrixPower !== undefined) return matrixPower;
+    }
+    // Before the lazy form, as in step 2, so size does not decide the
+    // semantics.
+    const mismatch = broadcastLengthMismatch(this.engine, tail);
+    if (mismatch) return { result: mismatch, evaluate: false };
+
+    // Hybrid laziness: past the eager threshold — and for a materialized
+    // infinite (`Cycle`) or uncountable-finite (`Filter`) source, gated by
+    // `isKnownFinitenessBroadcast` so a not-yet-resolved operand held raw by
+    // a lazy operator is left to fold — return the lazy `Map` form over the
+    // already-evaluated `tail`.
+    // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) maps over the
+    // exact sources (`exactJumpLazyBroadcastOperands()`).
+    const lazy = withCallableBinding(this, () =>
+      lazyBroadcastMapIfNeeded(
+        this.engine,
+        this.operator,
+        exactJumpLazyBroadcastOperands(this, tail, numericApproximation) ??
+          tail,
+        isBroadcastableCollection,
+        numericApproximation
+      )
+    );
+    if (lazy) return { result: lazy, evaluate: false };
+
+    // A tuple (a point) is repeated whole in every cell by `zip`
+    // (`liftsTuples`).
+    // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) builds its
+    // cells from the exact elements when a float is near a jump
+    // (`exactJumpBroadcastOperands()`).
+    // A set at a parameter that is not a number type is used whole in
+    // every cell (`unindexedOperandBroadcast`).
+    const cellOps =
+      exactJumpBroadcastOperands(this, tail, numericApproximation) ?? tail;
+    return {
+      rows:
+        unindexedOperandBroadcast(def, tail) === 'lift'
+          ? zipLiftingUnindexed(cellOps)
+          : zip(cellOps),
+    };
+  }
+
+  /** The list of the values of this operator on each row of `rows`, evaluated
+   * one after the other, or `undefined` when a pull of a row missed elements
+   * (`zipRows()`). For `tail`, see `_broadcastList()`. */
+  private _evaluateCells(
+    rows: BroadcastRows,
+    options: Partial<EvaluateOptions> | undefined,
+    tail?: ReadonlyArray<Expression>
+  ): Expression | undefined {
+    const results: Expression[] = [];
+    while (true) {
+      const step = rows.next();
+      if (step === undefined) return undefined;
+      if (step.done) return this._broadcastList(results, tail);
+      results.push(this._withSameBinding(step.value).evaluate(options));
+    }
+  }
+
+  /** The asynchronous twin of `_evaluateCells()`: the cells are evaluated
+   * together. Every row is pulled before a cell starts: a cell started before
+   * a later pull misses elements would be dropped with its promise, and its
+   * rejection would not be handled. */
+  private _evaluateCellsAsync(
+    rows: BroadcastRows,
+    options: Partial<EvaluateOptions> | undefined,
+    tail?: ReadonlyArray<Expression>
+  ): Promise<Expression> | undefined {
+    const cells: Expression[][] = [];
+    while (true) {
+      const step = rows.next();
+      if (step === undefined) return undefined;
+      if (step.done) break;
+      cells.push(step.value);
+    }
+    // The list is built after an `await`, so in the context of this
+    // evaluation.
+    return Promise.all(
+      cells.map((cell) => this._withSameBinding(cell).evaluateAsync(options))
+    ).then((results) =>
+      this.engine.withEvaluationContext(options, () =>
+        this._broadcastList(results, tail)
+      )
+    );
+  }
+
+  /**
+   * The value of a broadcast of this application whose cells have the values
+   * `results`. `tail` are the evaluated operands in step 4b. Step 2 does not
+   * give them: only the type of the application then marks the absent cells.
+   *
+   * Always a `List` — even a single-element broadcast — so the value matches
+   * the `list<E>` broadcast type (the type handler never unwraps a singleton).
+   *
+   * A broadcast over a lone EMPTY collection operand answers the EMPTY LIST,
+   * not the erasure marker `Nothing`: `Sin([])` is `[]`, as `2·[]` and a user
+   * function applied to an empty source are (rule of 2026-09-21,
+   * `docs/BROADCAST-MODEL.md`), and so does an operand that became the empty
+   * collection only at evaluation (`Sin(f())` with `f` answering `[]`). An
+   * empty operand beside a NON-empty one is a length mismatch instead.
+   *
+   * An absent cell of a list of POINTS (`Sin([Missing, (3, 4)])`) reaches the
+   * cell application as the bare `Missing` symbol, and the numeric operator
+   * answers `NaN` for it. The type of this application says the cell is
+   * `missing | tuple<…>`, so an absent point, which is `Missing`.
+   * `markAbsentPointCells()` makes that correction, the same one the `Add` and
+   * `Multiply` handlers make.
+   */
+  private _broadcastList(
+    results: ReadonlyArray<Expression>,
+    tail?: ReadonlyArray<Expression>
+  ): Expression {
+    return markAbsentPointCells(
+      this.engine,
+      this,
+      this.engine._fn('List', results),
+      tail
+    );
   }
 
   /** The error of a call held at step 2b (`valuelessAtMappedSlot()`), when the
@@ -12666,13 +12715,8 @@ export class BoxedFunction
         : this._broadcastsOperands(def);
       if (typeof broadcasts !== 'boolean') return broadcasts;
       if (broadcasts) {
-        // Hybrid laziness: past the eager threshold — or for a provably-finite
-        // collection of unknown size (`Filter`) — return the lazy `Map` form.
-        // Symbolic-length/infinite sources are deferred to the post-evaluation
-        // broadcast (mirrors the sync path).
-        // Broadcast rulings (2026-07-24) — mirrors the sync path in step 2,
-        // including running before the lazy form, and leaving an operand
-        // that is not a `value` unevaluated.
+        // The operands lifted into every cell are evaluated once, and an operand
+        // that is not a `value` is not evaluated, as on the sync route.
         const roles = def.operandRoles(this._ops!);
         const bops = this._evaluatesExponentExactly(options)
           ? [
@@ -12698,10 +12742,10 @@ export class BoxedFunction
         // through its value (a symbol, a call) is evaluated here, with
         // `evaluateAsync()`, so that an entry with only an asynchronous
         // handler gets its value.
-        const isMatrixPowerHead =
-          this.operator === 'Power' && this._isBoundToLibraryDefinition();
         const matrixPowerBase =
-          isMatrixPowerHead && matrixPowerReadsBaseValue(bops, this._ops![1])
+          this.operator === 'Power' &&
+          this._isBoundToLibraryDefinition() &&
+          matrixPowerReadsBaseValue(bops, this._ops![1])
             ? await bops[0].evaluateAsync(operandOptions(options))
             : undefined;
         // The rest of this step runs synchronously after the `await` above,
@@ -12715,90 +12759,17 @@ export class BoxedFunction
         return this.engine.withEvaluationContext(
           options,
           (): Expression | Promise<Expression> => {
-            const liftError = this._liftedOperandError(bops);
-            if (liftError !== undefined) return liftError;
-            if (comparesWithNothing(def, bops))
-              return this._withSameBinding(bops).evaluateAsync(options);
-            // The matrix power of a square matrix (mirrors the sync path).
-            if (isMatrixPowerHead) {
-              const matrixPower = squareMatrixPower(
-                this.engine,
-                bops,
-                options,
-                this._ops![1],
-                matrixPowerBase
-              );
-              if (matrixPower !== undefined)
-                return finishMatrixPowerAsync(matrixPower, options);
-            }
-            const mismatch = broadcastLengthMismatch(this.engine, bops);
-            if (mismatch) return mismatch;
-            // A lift can be a set only when it is evaluated (mirrors the
-            // sync path).
-            const unindexed = unindexedOperandBroadcast(def, bops);
-            if (unindexed === 'veto')
-              return this._withSameBinding(bops).evaluateAsync(options);
-
-            // A lazy `Map` operand is read through its numeric callback
-            // under `.N()`, except by a jump operator (mirrors the sync
-            // path).
-            const cellOps =
-              numericApproximation &&
-              !JUMP_BROADCAST_OPERATORS.has(this.operator)
-                ? bops.map(
-                    (op) =>
-                      (op.isLazyCollection &&
-                        lazyMapNumericApproximation(this.engine, op)) ||
-                      op
-                  )
-                : bops;
-
-            // A held literal list zips at once (mirrors the sync path).
-            const lazy = zipsHeldListCells(cellOps, roles)
-              ? undefined
-              : withCallableBinding(this, () =>
-                  lazyBroadcastMapIfNeeded(
-                    this.engine,
-                    this.operator,
-                    cellOps,
-                    isBroadcastableCollection,
-                    numericApproximation
-                  )
-                );
-            if (lazy) return lazy;
-
-            // A walk that misses elements (mirrors the sync path). Every row
-            // is pulled before a cell starts: a cell started before a later
-            // pull misses elements would be dropped with its promise, and
-            // its rejection would not be handled.
-            const rows = zipRows(cellOps, unindexed === 'lift');
-            if (rows === undefined) return this._withSameBinding(bops);
-
-            const cells: Expression[][] = [];
-            while (true) {
-              const step = rows.next();
-              if (step === undefined) return this._withSameBinding(bops);
-              if (step.done) break;
-              cells.push(step.value);
-            }
-            const results = cells.map((cell) =>
-              this._withSameBinding(cell).evaluateAsync(options)
+            const step = this._broadcastStep(
+              def,
+              bops,
+              roles,
+              options,
+              matrixPowerBase
             );
-
-            // Always wrap in a `List` — even a single-element broadcast — so
-            // the value matches the `list<E>` broadcast type, and a lone
-            // empty operand answers the empty list (mirrors the sync path).
-            // An absent point cell answers `Missing`, not `NaN` (mirrors the
-            // sync path). The list is built after an `await`, so in the
-            // context of this evaluation too.
-            return Promise.all(results).then((resolved) =>
-              this.engine.withEvaluationContext(options, () =>
-                markAbsentPointCells(
-                  this.engine,
-                  this,
-                  this.engine._fn('List', resolved)
-                )
-              )
+            if (!('rows' in step)) return finishAnswerAsync(step, options);
+            return (
+              this._evaluateCellsAsync(step.rows, options) ??
+              this._withSameBinding(bops)
             );
           }
         );
@@ -12835,18 +12806,15 @@ export class BoxedFunction
       // 2c/ Broadcast over the slots a DECLARED `broadcastable<T>`
       // signature marks elementwise — mirrors the sync step 2c.
       //
-      const {
-        plan: declaredPlan,
-        literal: declaredLiteral,
-        declared: declaredSignature,
-      } = declaredMapOf(this, def);
+      const declaredMap = declaredMapOf(this, def);
       if (
-        declaredPlan &&
-        declaredLiteral &&
+        declaredMap !== undefined &&
         // Evaluate-once, and the same predicate as the broadcast below, as in
         // the sync step 2c — see the note there.
-        someMappableCollection(this.ops!, declaredPlan, (x) =>
-          isFiniteBroadcastParticipant(x)
+        someMappableCollection(
+          this.ops!,
+          declaredMap.plan,
+          isFiniteBroadcastParticipant
         )
       ) {
         const declaredOps = await evaluateBroadcastLiftsOnceAsync(
@@ -12858,15 +12826,10 @@ export class BoxedFunction
         const liftError = this._liftedOperandError(declaredOps);
         if (liftError !== undefined) return liftError;
         const mapped = await declaredBroadcastAsync(
-          this.engine,
-          this.operator,
-          declaredLiteral,
-          declaredSignature,
-          declaredPlan,
+          declaredMap,
+          isFiniteBroadcastParticipant,
           declaredOps,
-          (x) => isFiniteBroadcastParticipant(x),
           options,
-          this,
           this.ops
         );
         if (mapped) return mapped;
@@ -13055,12 +13018,6 @@ export class BoxedFunction
       // 4b/ Broadcast over operands that only became collections after
       // evaluation (mirrors `_computeValue` step 4b).
       //
-      // Same post-eval finiteness refinement as the sync path (finding 3):
-      // a lazy operator keeps the strict gate; a non-lazy one also admits an
-      // unresolved-finiteness source (symbolic-length `Range`).
-      const isPostEvalBroadcastOperand = (x: Expression): boolean =>
-        isKnownFinitenessBroadcast(x) ||
-        (def.lazy !== true && isUnknownLengthBroadcast(x));
       // The rest of this step runs after the `await` of the operands, when
       // the engine no longer has the context stack of this evaluation in
       // place. Its tests and its zip read the values of the operands, and an
@@ -13073,118 +13030,11 @@ export class BoxedFunction
       // `n` and gives `[False, True]`. The result is the answer of the step, or
       // `undefined` when the step does not apply.
       const postEvalAnswer = this.engine.withEvaluationContext(options, () => {
-        // An operator with ONLY an `evaluateAsync` handler is broadcast here
-        // too, as in the pre-evaluation step 2a: each cell is evaluated with
-        // `evaluateAsync()`. Before, this step did not run for such an
-        // operator, and its handler received the whole list:
-        // `AsyncOnly([1, 2] {0<t})` with `t = 1` gave `NaN`, where
-        // `AsyncOnly([1, 2])` gave `[AsyncOnly(1), AsyncOnly(2)]` evaluated
-        // cell by cell. Past the eager threshold the value is the lazy `Map`
-        // that step 2a gives for the same collection: its mapping applies
-        // synchronously on `at`, and `materialization` evaluates each element
-        // with `evaluateAsync()` (`materializeAsync()`).
-        const postEvalBroadcast =
-          // As on the sync path: an `'evaluated-operands'` exemption means
-          // the operator's own evaluate handler owns this case.
-          mapsSuppliedOperands(this, def, tail) &&
-          !def.broadcastExemptions.includes('evaluated-operands') &&
-          // A surplus operand keeps the call whole (mirrors the sync path).
-          !hasSurplusOperands(def, tail) &&
-          // A set has no positions (mirrors the sync path).
-          unindexedOperandBroadcast(def, tail) !== 'veto' &&
-          // A necessary condition, tested first (as on the sync path).
-          tail.some(isBroadcastableCollection) &&
-          !skipBroadcastForVectorOps(def, false, tail) &&
-          !pointIsOneLegOf(def, tail) &&
-          tail.some(isPostEvalBroadcastOperand);
-        // The veto and the definite-mismatch exception of the sync step 4b,
-        // unchanged: a collection-typed but still valueless operand must not
-        // be spliced into every cell as a scalar, while a length disagreement
-        // among the operands that DO have values is an error no later
-        // assignment can reconcile.
-        const unresolvedTailOperand =
-          postEvalBroadcast &&
-          hasUnresolvedCollectionOperand(tail, isBroadcastableCollection);
-        if (unresolvedTailOperand) {
-          const mismatch = broadcastLengthMismatch(this.engine, tail);
-          if (mismatch) return mismatch;
-        }
-        if (postEvalBroadcast && !unresolvedTailOperand) {
-          // The matrix power of a square matrix (mirrors the sync step 4b).
-          if (this.operator === 'Power' && this._isBoundToLibraryDefinition()) {
-            const matrixPower = squareMatrixPower(
-              this.engine,
-              tail,
-              options,
-              this._ops![1]
-            );
-            if (matrixPower !== undefined)
-              return finishMatrixPowerAsync(matrixPower, options);
-          }
-          // Hybrid laziness: past the eager threshold — and always for an
-          // unknown/infinite-length source — return the lazy `Map` form over
-          // the already-evaluated `tail` (mirrors the sync path).
-          // Length-mismatch ruling (2026-07-24) — mirrors the sync step 4b,
-          // before the lazy form; `tail` is already evaluated, so the purity
-          // half does not apply.
-          const mismatch = broadcastLengthMismatch(this.engine, tail);
-          if (mismatch) return mismatch;
-
-          // Under `.N()`, a jump operator (`Floor`, `Sign`, ...) maps over the
-          // exact sources (`exactJumpLazyBroadcastOperands()`).
-          const lazy = withCallableBinding(this, () =>
-            lazyBroadcastMapIfNeeded(
-              this.engine,
-              this.operator,
-              exactJumpLazyBroadcastOperands(
-                this,
-                tail,
-                numericApproximation
-              ) ?? tail,
-              isBroadcastableCollection,
-              numericApproximation
-            )
-          );
-          if (lazy) return lazy;
-
-          // A tuple (a point) is repeated whole in every cell (mirrors the
-          // sync step 4b).
-          // The async twin of the exact cells of a jump operator in the sync
-          // step 4b (`exactJumpBroadcastOperands()`).
-          // A set at a parameter that is not a number type is used whole in
-          // every cell (`unindexedOperandBroadcast`).
-          const items = (
-            unindexedOperandBroadcast(def, tail) === 'lift'
-              ? zipLiftingUnindexed
-              : zip
-          )(
-            exactJumpBroadcastOperands(this, tail, numericApproximation) ?? tail
-          );
-          if (items) {
-            const results: Promise<Expression>[] = [];
-            while (true) {
-              const { done, value } = items.next();
-              if (done) break;
-              results.push(
-                this.engine._fn(this.operator, value).evaluateAsync(options)
-              );
-            }
-            // An operand that became the EMPTY collection only at evaluation
-            // yields the empty list, the same answer a literal `[]` gets
-            // (rule of 2026-09-21, `docs/BROADCAST-MODEL.md`; mirrors the sync
-            // path's step 4b). An absent point cell answers `Missing`, not
-            // `NaN` (mirrors the sync path).
-            return Promise.all(results).then((resolved) =>
-              markAbsentPointCells(
-                this.engine,
-                this,
-                this.engine._fn('List', resolved),
-                tail
-              )
-            );
-          }
-        }
-        return undefined;
+        const mapped = this._evaluatedBroadcastStep(def, tail, options);
+        if (mapped === undefined) return undefined;
+        return 'rows' in mapped
+          ? this._evaluateCellsAsync(mapped.rows, options, tail)
+          : finishAnswerAsync(mapped, options);
       });
       if (postEvalAnswer !== undefined) return postEvalAnswer;
 
@@ -13201,17 +13051,12 @@ export class BoxedFunction
       // 4b-decl/ The post-evaluation twin of step 2c — mirrors the sync
       // step 4b-decl.
       //
-      if (declaredPlan && declaredLiteral) {
+      if (declaredMap !== undefined) {
         const mapped = await declaredBroadcastAsync(
-          this.engine,
-          this.operator,
-          declaredLiteral,
-          declaredSignature,
-          declaredPlan,
+          declaredMap,
+          (x) => isEvaluatedBroadcastOperand(def, x),
           tail,
-          isPostEvalBroadcastOperand,
           options,
-          this,
           tail.length === this.ops.length ? this.ops : undefined
         );
         if (mapped) return mapped;
@@ -14507,15 +14352,17 @@ function withBroadcastThrowContext(
   return e;
 }
 
-/** The result of `squareMatrixPower()`. */
-type MatrixPowerResult = {
+/** An answer that a broadcast step prepared: `result` is the value (`evaluate`
+ * is false), the application to evaluate (true), or a `Power` whose base only
+ * is to be evaluated (`'base'`, see `squareMatrixPower()`). */
+type PreparedAnswer = {
   result: Expression;
   evaluate: boolean | 'base';
 };
 
-/** The value of a `MatrixPowerResult` (`squareMatrixPower()`). */
-function finishMatrixPower(
-  { result, evaluate }: MatrixPowerResult,
+/** The value of a `PreparedAnswer`. */
+function finishAnswer(
+  { result, evaluate }: PreparedAnswer,
   options: Partial<EvaluateOptions> | undefined
 ): Expression {
   if (evaluate === true) return result.evaluate(options);
@@ -14526,9 +14373,9 @@ function finishMatrixPower(
   ]);
 }
 
-/** The value of a `MatrixPowerResult`, evaluated asynchronously. */
-async function finishMatrixPowerAsync(
-  { result, evaluate }: MatrixPowerResult,
+/** The value of a `PreparedAnswer`, evaluated asynchronously. */
+async function finishAnswerAsync(
+  { result, evaluate }: PreparedAnswer,
   options: Partial<EvaluateOptions> | undefined
 ): Promise<Expression> {
   if (evaluate === true) return result.evaluateAsync(options);
@@ -14622,7 +14469,7 @@ function matrixPowerReadsBaseValue(
 /**
  * The result of `Power(base, exponent)` when the base is a matrix value and
  * the broadcast must not apply, with `evaluate` telling what the caller
- * evaluates (`finishMatrixPower()`):
+ * evaluates (`finishAnswer()`):
  * - for a square matrix and an integer exponent, an unevaluated
  *   `MatrixPower` call (`evaluate: true`);
  * - for a matrix that is not square and an integer exponent, the
@@ -14691,7 +14538,7 @@ function squareMatrixPower(
   options: Partial<EvaluateOptions> | undefined,
   written: Expression | undefined,
   baseValue?: Expression
-): MatrixPowerResult | undefined {
+): PreparedAnswer | undefined {
   if (ops.length !== 2) return undefined;
   const [base, exponent] = ops;
   const kind = matrixPowerExponentKind(exponent, written);
@@ -14702,7 +14549,7 @@ function squareMatrixPower(
     : base;
   // The broadcast applies. The rows of a `List` literal that were evaluated
   // here are not evaluated again: the broadcast reads their values.
-  const elementWise = (): MatrixPowerResult | undefined =>
+  const elementWise = (): PreparedAnswer | undefined =>
     isFunction(base, 'List') && value !== base && !value.isSame(base)
       ? { result: libraryFn(ce, 'Power', [value, exponent]), evaluate: true }
       : undefined;
@@ -21703,34 +21550,25 @@ function applyFunctionLiteralWith(
     // (`Sum(n, Limits(n, 1, i))`) would give an error at the bound.
     const mapsOver = (x: Expression): boolean =>
       isFiniteBroadcastParticipant(x) || isUnknownLengthBroadcast(x);
+    const map: DeclaredMap = {
+      call: expr,
+      plan: declaredPlan,
+      literal: value,
+      declared: declaredSignature,
+    };
+    const canonicalOps = ops.length === expr.ops.length ? expr.ops : undefined;
     if (awaitBody)
       return declaredBroadcastAsync(
-        expr.engine,
-        expr.operator,
-        value,
-        declaredSignature,
-        declaredPlan,
-        ops,
+        map,
         mapsOver,
+        ops,
         options,
-        expr,
-        ops.length === expr.ops.length ? expr.ops : undefined
+        canonicalOps
       ).then(
         (mapped) =>
           mapped ?? expr.engine.withEvaluationContext(options, applyWhole)
       );
-    const mapped = declaredBroadcast(
-      expr.engine,
-      expr.operator,
-      value,
-      declaredSignature,
-      declaredPlan,
-      ops,
-      mapsOver,
-      options,
-      expr,
-      ops.length === expr.ops.length ? expr.ops : undefined
-    );
+    const mapped = declaredBroadcast(map, mapsOver, ops, options, canonicalOps);
     if (mapped) return mapped;
   }
   return applyWhole();
@@ -23337,7 +23175,8 @@ function broadcastResultCell(t: Type): Type {
  * (Option A). Returns:
  * - `undefined` when NO slot maps — a scalar argument binds directly (rule 4)
  *   and the caller falls through to ordinary application;
- * - `{ value }` for a terminal result: the strict length-mismatch error
+ * - `{ value }` for a terminal result: `Missing` for an operand that is absent
+ *   as a whole (`declaredWholeAbsence`), the strict length-mismatch error
  *   (`docs/BROADCAST-MODEL.md`), the lazy `Map` form, or the held application
  *   for a mappable slot whose operand is collection-typed but valueless;
  * - `{ rows, mapped, mask }` for the eager loop — `rows` yields full argument
@@ -23345,16 +23184,11 @@ function broadcastResultCell(t: Type): Type {
  *   i.e. lifted), `mapped` is the participating operands, for error context.
  */
 function setupDeclaredBroadcast(
-  ce: Expression['engine'],
-  operator: string,
-  literal: Expression,
-  declared: Type | undefined,
-  plan: BroadcastSlotPlan,
+  map: DeclaredMap,
+  isBroadcastOperand: (x: Expression) => boolean,
   ops: ReadonlyArray<Expression>,
-  isBroadcastOperand: (x: Expression, i: number) => boolean,
   numericApproximation: boolean,
-  /** The call that is mapped (`declaredBroadcastElement`). */
-  call: BoxedFunction
+  canonicalOps: ReadonlyArray<Expression> | undefined
 ):
   | { value: Expression; rows?: undefined }
   | {
@@ -23364,9 +23198,12 @@ function setupDeclaredBroadcast(
       mask: boolean[];
     }
   | undefined {
-  const mask = ops.map(
-    (x, i) => plan.at(i).mappable && isBroadcastOperand(x, i)
-  );
+  const { call, plan, literal, declared } = map;
+  const ce = call.engine;
+  const operator = call.operator;
+  if (declaredWholeAbsence(plan, ops, canonicalOps))
+    return { value: ce.Missing };
+  const mask = ops.map((x, i) => plan.at(i).mappable && isBroadcastOperand(x));
   if (!mask.some((m) => m)) return undefined;
 
   // An argument bound whole at a parameter that the call declares (the
@@ -23445,14 +23282,10 @@ function setupDeclaredBroadcast(
         operator,
         refusal: (items) =>
           declaredRowRefusal(
-            ce,
-            operator,
-            literal,
-            plan,
-            declaredRow(ops, mask, items),
-            mask,
+            map,
             isBroadcastOperand,
-            call
+            declaredRow(ops, mask, items),
+            mask
           ),
       },
     }
@@ -23494,35 +23327,77 @@ function declaredRow(
  * takes this error (`LazyBroadcastOrigin.refusal`).
  */
 function declaredRowRefusal(
-  ce: Expression['engine'],
-  operator: string,
-  literal: Expression,
-  plan: BroadcastSlotPlan,
+  map: DeclaredMap,
+  isBroadcastOperand: (x: Expression) => boolean,
   row: ReadonlyArray<Expression>,
-  mask: ReadonlyArray<boolean>,
-  isBroadcastOperand: (x: Expression, i: number) => boolean,
-  call: BoxedFunction
+  mask: ReadonlyArray<boolean>
 ): Expression | undefined {
-  if (hasAbsentPoint(plan, row, mask)) return undefined;
-  if (mapsToCells(plan, row, mask, isBroadcastOperand))
-    return declaredElementError(
+  const cell =
+    declaredRowAnswer(map, isBroadcastOperand, row, mask) ??
+    declaredRowApplication(map, row, mask);
+  return cell !== 'map' && isFunction(cell, 'Error') ? cell : undefined;
+}
+
+/**
+ * What a declared map gives for the row `row`, before the function is applied:
+ * `Missing` for an absent point (`hasAbsentPoint`), the error of a refused
+ * element (`declaredElementError`), `'map'` when the row is mapped again
+ * (`mapsToCells`), or `undefined` when the function is applied to it
+ * (`declaredRowApplication`).
+ */
+function declaredRowAnswer(
+  { call, plan }: DeclaredMap,
+  isBroadcastOperand: (x: Expression) => boolean,
+  row: ReadonlyArray<Expression>,
+  mask: ReadonlyArray<boolean>
+): Expression | 'map' | undefined {
+  const ce = call.engine;
+  if (hasAbsentPoint(plan, row, mask)) return ce.Missing;
+  if (!mapsToCells(plan, row, mask, isBroadcastOperand)) return undefined;
+  return (
+    declaredElementError(
       ce,
-      operator,
+      call.operator,
       plan,
       row,
       mask,
       isBroadcastOperand
-    );
-  const cell = declaredBroadcastElement(
-    ce,
-    operator,
+    ) ?? 'map'
+  );
+}
+
+/** The expression to evaluate for the row `row` of a declared map
+ * (`declaredBroadcastElement`). */
+function declaredRowApplication(
+  { call, plan, literal }: DeclaredMap,
+  row: ReadonlyArray<Expression>,
+  mask: ReadonlyArray<boolean>
+): Expression {
+  return declaredBroadcastElement(
+    call.engine,
+    call.operator,
     literal,
     plan,
     row,
     mask,
     call
   );
-  return isFunction(cell, 'Error') ? cell : undefined;
+}
+
+/** The list of the values `cells` of a declared map. */
+function declaredList(
+  { call }: DeclaredMap,
+  cells: Expression[],
+  options: Partial<EvaluateOptions> | undefined
+): Expression {
+  const ce = call.engine;
+  return ce._fn(
+    'List',
+    annotateBroadcastErrors(
+      call.operator,
+      listedBroadcastCells(ce, cells, options?.numericApproximation)
+    )
+  );
 }
 
 /** The options of the lazy map of `setupDeclaredBroadcast`: its element
@@ -23643,30 +23518,18 @@ function absentPointGuard(
  * and which finiteness predicate admits them.
  */
 function declaredBroadcast(
-  ce: Expression['engine'],
-  operator: string,
-  literal: Expression,
-  declared: Type | undefined,
-  plan: BroadcastSlotPlan,
+  map: DeclaredMap,
+  isBroadcastOperand: (x: Expression) => boolean,
   ops: ReadonlyArray<Expression>,
-  isBroadcastOperand: (x: Expression, i: number) => boolean,
   options: Partial<EvaluateOptions> | undefined,
-  /** The call that is mapped: a cell that is a call of the function keeps
-   * its binding (`declaredBroadcastElement`). */
-  call: BoxedFunction,
   canonicalOps?: ReadonlyArray<Expression>
 ): Expression | undefined {
-  if (declaredWholeAbsence(plan, ops, canonicalOps)) return ce.Missing;
   const setup = setupDeclaredBroadcast(
-    ce,
-    operator,
-    literal,
-    declared,
-    plan,
-    ops,
+    map,
     isBroadcastOperand,
+    ops,
     options?.numericApproximation ?? false,
-    call
+    canonicalOps
   );
   if (!setup) return undefined;
   if (setup.value) return setup.value;
@@ -23676,76 +23539,24 @@ function declaredBroadcast(
   // breadcrumb — its message is enriched instead (as in step 2b).
   try {
     while (true) {
-      const { done, value } = setup.rows.next();
+      const { done, value: row } = setup.rows.next();
       if (done) break;
-      if (hasAbsentPoint(plan, value, setup.mask)) {
-        results.push(ce.Missing);
-        continue;
-      }
-      if (mapsToCells(plan, value, setup.mask, isBroadcastOperand)) {
-        const error = declaredElementError(
-          ce,
-          operator,
-          plan,
-          value,
-          setup.mask,
-          isBroadcastOperand
-        );
-        if (error !== undefined) {
-          results.push(error);
-          continue;
-        }
-        results.push(
-          declaredBroadcast(
-            ce,
-            operator,
-            literal,
-            declared,
-            plan,
-            value,
-            isBroadcastOperand,
-            options,
-            call
-          ) ??
-            declaredBroadcastElement(
-              ce,
-              operator,
-              literal,
-              plan,
-              value,
-              setup.mask,
-              call
-            ).evaluate(options)
-        );
-        continue;
-      }
+      let cell = declaredRowAnswer(map, isBroadcastOperand, row, setup.mask);
+      if (cell === 'map')
+        cell = declaredBroadcast(map, isBroadcastOperand, row, options);
       results.push(
-        declaredBroadcastElement(
-          ce,
-          operator,
-          literal,
-          plan,
-          value,
-          setup.mask,
-          call
-        ).evaluate(options)
+        cell ?? declaredRowApplication(map, row, setup.mask).evaluate(options)
       );
     }
   } catch (e) {
     throw withBroadcastThrowContext(
       e,
-      operator,
+      map.call.operator,
       setup.mapped,
       results.length + 1
     );
   }
-  return ce._fn(
-    'List',
-    annotateBroadcastErrors(
-      operator,
-      listedBroadcastCells(ce, results, options?.numericApproximation)
-    )
-  );
+  return declaredList(map, results, options);
 }
 
 /**
@@ -24000,18 +23811,14 @@ function withMissingAtDepths(
 
 /** The asynchronous twin of {@link declaredBroadcast}. */
 async function declaredBroadcastAsync(
-  ce: Expression['engine'],
-  operator: string,
-  literal: Expression,
-  declared: Type | undefined,
-  plan: BroadcastSlotPlan,
+  map: DeclaredMap,
+  isBroadcastOperand: (x: Expression) => boolean,
   ops: ReadonlyArray<Expression>,
-  isBroadcastOperand: (x: Expression, i: number) => boolean,
   options: Partial<EvaluateOptions> | undefined,
-  /** The call that is mapped, as for `declaredBroadcast`. */
-  call: BoxedFunction,
   canonicalOps?: ReadonlyArray<Expression>
 ): Promise<Expression | undefined> {
+  const ce = map.call.engine;
+  const operator = map.call.operator;
   // The caller awaits the evaluation of the operands first, so this runs
   // when the engine no longer has the context stack of the evaluation
   // installed. The setup and the rows read the operands in that stack: a
@@ -24023,104 +23830,52 @@ async function declaredBroadcastAsync(
     options,
     ():
       | { value: Expression | undefined }
-      | {
-          mapped: Expression[];
-          results: Promise<Expression>[];
-        } => {
-      if (declaredWholeAbsence(plan, ops, canonicalOps))
-        return { value: ce.Missing };
+      | { mapped: Expression[]; results: Promise<Expression>[] } => {
       const setup = setupDeclaredBroadcast(
-        ce,
-        operator,
-        literal,
-        declared,
-        plan,
-        ops,
+        map,
         isBroadcastOperand,
+        ops,
         options?.numericApproximation ?? false,
-        call
+        canonicalOps
       );
       if (!setup) return { value: undefined };
       if (setup.value) return { value: setup.value };
 
+      const { rows, mask, mapped } = setup;
+      const apply = (row: Expression[]) =>
+        declaredRowApplication(map, row, mask).evaluateAsync(options);
       const results: Promise<Expression>[] = [];
       while (true) {
-        const { done, value } = setup.rows.next();
+        const { done, value: row } = rows.next();
         if (done) break;
         // As in the async step 2b: `Promise.all` cannot attribute a
         // rejection to a slot, but each promise is created in a KNOWN one.
         const index = results.length + 1;
-        if (hasAbsentPoint(plan, value, setup.mask)) {
-          results.push(Promise.resolve(ce.Missing));
+        const answer = declaredRowAnswer(map, isBroadcastOperand, row, mask);
+        if (answer !== undefined && answer !== 'map') {
+          results.push(Promise.resolve(answer));
           continue;
         }
-        const toCells = mapsToCells(
-          plan,
-          value,
-          setup.mask,
-          isBroadcastOperand
-        );
-        const error = toCells
-          ? declaredElementError(
-              ce,
-              operator,
-              plan,
-              value,
-              setup.mask,
-              isBroadcastOperand
-            )
-          : undefined;
-        if (error !== undefined) {
-          results.push(Promise.resolve(error));
-          continue;
-        }
-        const cells = toCells
-          ? declaredBroadcastAsync(
-              ce,
-              operator,
-              literal,
-              declared,
-              plan,
-              value,
-              isBroadcastOperand,
-              options,
-              call
-            )
-          : undefined;
-        results.push(
-          (cells !== undefined
-            ? cells.then(
+        const cell =
+          answer === 'map'
+            ? declaredBroadcastAsync(
+                map,
+                isBroadcastOperand,
+                row,
+                options
+              ).then(
                 // The element is built after an `await`, so in the context
                 // of this evaluation too.
-                (x) =>
-                  x ??
-                  ce.withEvaluationContext(options, () =>
-                    declaredBroadcastElement(
-                      ce,
-                      operator,
-                      literal,
-                      plan,
-                      value,
-                      setup.mask,
-                      call
-                    ).evaluateAsync(options)
-                  )
+                (x) => x ?? ce.withEvaluationContext(options, () => apply(row))
               )
-            : declaredBroadcastElement(
-                ce,
-                operator,
-                literal,
-                plan,
-                value,
-                setup.mask,
-                call
-              ).evaluateAsync(options)
-          ).catch((e) => {
-            throw withBroadcastThrowContext(e, operator, setup.mapped, index);
+            : apply(row);
+        results.push(
+          cell.catch((e) => {
+            throw withBroadcastThrowContext(e, operator, mapped, index);
           })
         );
       }
-      return { mapped: setup.mapped, results };
+      return { mapped, results };
     }
   );
   if ('value' in prepared) return prepared.value;
@@ -24131,13 +23886,7 @@ async function declaredBroadcastAsync(
   return Promise.all(results).then(
     (resolved) =>
       ce.withEvaluationContext(options, () =>
-        ce._fn(
-          'List',
-          annotateBroadcastErrors(
-            operator,
-            listedBroadcastCells(ce, resolved, options?.numericApproximation)
-          )
-        )
+        declaredList(map, resolved, options)
       ),
     (e) => {
       throw withBroadcastThrowContext(e, operator, mapped);
@@ -24664,33 +24413,50 @@ export function handlerBroadcastPlan(
  * (`applyOperatorWhole`). */
 const WHOLE_BOUND_CALLS = new WeakSet<object>();
 
+/** The map of the call `call` over the slots that `plan` declares: each cell
+ * applies `literal`, a function literal or the name of an operator
+ * (`declaredMapOf`), and `declared` is the signature of the call as its author
+ * wrote it (`declaredOperatorSignature`). A cell that is a call of the function
+ * keeps the binding of `call` (`declaredBroadcastElement`). */
+type DeclaredMap = {
+  call: BoxedFunction;
+  plan: BroadcastSlotPlan;
+  literal: Expression;
+  declared: Type | undefined;
+};
+
 /**
  * The declared map of the application `expr` of the definition `def`: the
  * per-position plan, and the function each element is applied to. For a
  * user function, its declared plan (`broadcastableParamSlots`) and its
  * literal; for an operator with a handler plan (`handlerBroadcastPlan`),
  * that plan and the operator's name, which `ApplyWhole` applies with each
- * argument bound whole (`applyOperatorWhole`). `{}` when there is no map,
+ * argument bound whole (`applyOperatorWhole`). `undefined` when there is no map,
  * and for an element application of such a map, and for a partial
  * application of a user function (`isPartialLambdaCall`).
  */
 function declaredMapOf(
-  expr: Expression,
+  expr: BoxedFunction,
   def: BoxedOperatorDefinition
-): { plan?: BroadcastSlotPlan; literal?: Expression; declared?: Type } {
+): DeclaredMap | undefined {
   const plan = broadcastableParamSlots(def);
   const literal = plan && lambdaLiteralOf(def);
-  if (literal && isFunction(expr) && isPartialLambdaCall(literal, expr.ops))
-    return {};
+  if (literal && isPartialLambdaCall(literal, expr.ops)) return undefined;
   if (plan && literal)
-    return { plan, literal, declared: declaredOperatorSignature(def) };
-  if (WHOLE_BOUND_CALLS.has(expr)) return {};
+    return {
+      call: expr,
+      plan,
+      literal,
+      declared: declaredOperatorSignature(def),
+    };
+  if (WHOLE_BOUND_CALLS.has(expr)) return undefined;
   // The ordinary broadcast handles this application, including a veto
   // for a set and the exact operands of a rounding operation under N().
-  if (isFunction(expr) && mapsSuppliedOperands(expr, def, expr.ops)) return {};
+  if (mapsSuppliedOperands(expr, def, expr.ops)) return undefined;
   const handlerPlan = handlerBroadcastPlan(def);
-  if (handlerPlan === undefined || !isFunction(expr)) return {};
+  if (handlerPlan === undefined) return undefined;
   return {
+    call: expr,
     plan: handlerPlan,
     literal: expr.engine.symbol(expr.operator),
     declared: declaredOperatorSignature(def),
@@ -24978,6 +24744,35 @@ function declinedWithElements(expr: BoxedFunction, position: number): boolean {
   return count !== undefined && Number.isFinite(count) && position <= count;
 }
 
+/** The rows of the cells of a broadcast. `next()` answers `undefined` when the
+ * pull missed elements (`zipRows()`). */
+type BroadcastRows = {
+  next: () => IteratorResult<Expression[], unknown> | undefined;
+};
+
+/**
+ * Whether the evaluated operand `x` of an operator with the definition `def`
+ * supplies cells to the broadcast of step 4b.
+ *
+ * For a LAZY operator the operands may still be RAW, with a finiteness that is
+ * unresolved (`Equal(Characters(s), Reverse(Characters(s)))`): those must fold
+ * whole-collection, so the gate stays on the strict
+ * `isKnownFinitenessBroadcast` (excludes `isFiniteCollection === undefined`).
+ * For a NON-lazy operator the operands are already evaluated, so unknown
+ * finiteness is a genuinely-unresolved source (a symbolic-length `Range`):
+ * admit it too via `isUnknownLengthBroadcast`, so `Sin(Range(1,n))` lazifies
+ * into a `Map` like `Add(Range(1,n),1)` does.
+ */
+function isEvaluatedBroadcastOperand(
+  def: BoxedOperatorDefinition,
+  x: Expression
+): boolean {
+  return (
+    isKnownFinitenessBroadcast(x) ||
+    (def.lazy !== true && isUnknownLengthBroadcast(x))
+  );
+}
+
 /**
  * The rows of the eager zip of an element-wise broadcast over `ops`
  * (`zipLiftingUnindexed()` when `liftUnindexed`, otherwise `zip()`), with
@@ -24994,9 +24789,7 @@ function declinedWithElements(expr: BoxedFunction, position: number): boolean {
 function zipRows(
   ops: ReadonlyArray<Expression>,
   liftUnindexed: boolean
-):
-  | { next: () => IteratorResult<Expression[], unknown> | undefined }
-  | undefined {
+): BroadcastRows | undefined {
   const started = incompleteWalkCount();
   const items = liftUnindexed ? zipLiftingUnindexed(ops) : zip(ops);
   if (incompleteWalkCount() !== started) return undefined;

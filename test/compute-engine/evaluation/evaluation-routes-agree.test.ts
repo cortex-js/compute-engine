@@ -151,6 +151,54 @@ describe('evaluate() and evaluateAsync() give the same value', () => {
     expect(await differences(expressions)).toEqual([]);
   });
 
+  // The operand becomes a list only when it is evaluated. The cells are calls of
+  // the operator that the expression is bound to, not of the operator that its
+  // name has in the current scope.
+  test('the cells of a computed list keep the binding of the operator', async () => {
+    const evaluated = async (
+      make: (ce: ComputeEngine) => ReturnType<ComputeEngine['box']>
+    ) => {
+      const ce = new ComputeEngine();
+      ce.declare('items', {
+        signature: '() -> any',
+        evaluate: () => ce.box(['List', 1, 2, 3]),
+      });
+      const expr = make(ce);
+      return [expr.evaluate().json, (await expr.evaluateAsync()).json];
+    };
+    const declareTimes = (ce: ComputeEngine, factor: number) =>
+      ce.declare('times', {
+        signature: '(broadcastable<number>) -> number',
+        evaluate: ([x]) => x.mul(factor),
+      });
+
+    // The scope that declares the operator is no longer current.
+    const outOfScope = await evaluated((ce) => {
+      ce.pushScope();
+      declareTimes(ce, 2);
+      const expr = ce.box(['times', ['items']]);
+      ce.popScope();
+      return expr;
+    });
+    expect(outOfScope).toEqual([
+      ['List', 2, 4, 6],
+      ['List', 2, 4, 6],
+    ]);
+
+    // The current scope declares another operator with the same name.
+    const shadowed = await evaluated((ce) => {
+      declareTimes(ce, 2);
+      const expr = ce.box(['times', ['items']]);
+      ce.pushScope();
+      declareTimes(ce, 100);
+      return expr;
+    });
+    expect(shadowed).toEqual([
+      ['List', 2, 4, 6],
+      ['List', 2, 4, 6],
+    ]);
+  });
+
   // Known differences. A test here fails when the two values become equal:
   // move its expression to the tests above.
   const restricted: MathJsonExpression = [
