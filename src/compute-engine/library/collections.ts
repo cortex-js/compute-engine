@@ -27108,6 +27108,9 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
 
 registerListTransport(COLLECTIONS_LIBRARY);
 registerResultStorage([COLLECTIONS_LIBRARY], {
+  IsEmpty: 'boolean',
+  StartsWith: 'boolean',
+  EndsWith: 'boolean',
   Rest: 'subsequence',
   Most: 'subsequence',
   Reverse: 'subsequence',

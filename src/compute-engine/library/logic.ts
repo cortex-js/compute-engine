@@ -1,4 +1,4 @@
-import { registerValueFamily } from './machine-alternatives.js';
+import { registerResultStorage, registerValueFamily } from './machine-alternatives.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import type { Type } from '../../common/type/types.js';
 import type {
@@ -1590,6 +1590,8 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
     },
   },
 };
+
+registerResultStorage([LOGIC_LIBRARY], { IsTrue: 'boolean' });
 
 // Exhaust the concrete boolean domain. Symbolic propositions and lists
 // have different representations and cannot use this value contract.

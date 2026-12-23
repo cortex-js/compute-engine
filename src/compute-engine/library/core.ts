@@ -16808,6 +16808,10 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
 ];
 
 registerResultStorage(CORE_LIBRARY, {
+  IsMissing: 'boolean',
+  IsError: 'boolean',
+  StringRepeat: 'string',
+  StringReplace: 'string',
   IntegerString: 'string',
   StringSplit: 'list<string>',
 });

@@ -85,7 +85,7 @@ export function kernelFacts(
           return;
         args.push(actual[position]);
       }
-      return { name, args };
+      return { name, args, calls, position };
     }
   }
 

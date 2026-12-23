@@ -625,12 +625,27 @@ A new implementation or a new kind of evidence still needs support
 in the corresponding runtime or analysis.
 
 The [text definitions](../../src/compute-engine/library/core.ts) attach
-`string` to IntegerString and `list<string>` to StringSplit. Both
-guarantee normalized text on success. In the
+`string` to IntegerString, StringReplace and StringRepeat, and
+`list<string>` to StringSplit. All guarantee normalized text on success. In the
 [collection definitions](../../src/compute-engine/library/collections.ts),
 Rest, Most, Reverse, Take and Drop use `subsequence` to preserve element
 evidence for an already proven list. Map uses `map` to require separate
 source and callback proofs.
+
+The `boolean` result guarantee means a concrete truth value on every
+successful machine return. IsTrue, IsError, IsMissing, IsEmpty, StartsWith,
+EndsWith and IsMatch carry this guarantee. For example, the planner can
+pass the result of IsTrue to Not without proving anything about the
+representation of the value inspected by IsTrue.
+
+For immutable string and boolean parameters, the planner uses the shared
+[caller analysis](../../src/epsil/machine-kernels.ts). It checks every
+direct call of a unique named function, pairing the source argument with
+the checked operand at the same position. Forwarding and immutable aliases
+can preserve evidence. An omitted argument, a spread, an escaping function,
+a cycle in the proof or one unproven actual prevents selection. This is
+a proof about storage only. Arguments still run once at their original
+call sites, including when the function reads a parameter repeatedly.
 
 For a single-source Map the planner requires a numeric list established
 by the shared kernel analysis, directly or at every call supplying an
@@ -676,6 +691,28 @@ with Core preferred. These comprised 217 Not sites, 16 trim sites and
 IsTrue result, trimming a function argument and reasoning about a
 symbolic proposition. The focused tests exercise the new registrations.
 The applications establish compatibility, with no increase in coverage.
+
+### Propagating Boolean and string evidence
+
+After adding producer and parameter evidence, the same 42 applications
+retained their ordinary selections, results, diagnostics and logs in
+both arithmetic profiles. With Core preferred, nine applications selected
+22 sites. Counting invocations at the linked provider gave the same totals
+on the first run and replay in each profile.
+
+| Operator | Sites | Calls per corpus run |
+| --- | ---: | ---: |
+| Not | 20 | 1,726 |
+| StringJoin | 2 | 5 |
+
+This moved 20 of the 259 sites above to the test route. None of the
+16 trim sites had sufficient evidence. For example, data-wrangling
+passes indexed fields to parseDate alongside literal strings. Proving
+the storage of those fields requires evidence about both the list and
+the index. The focused fixtures cover the successful parameter proofs.
+Application pass counts stayed unchanged. The call counts measure
+exercised paths only. They give no reason to change the priority of
+cheap Boolean operations.
 
 ## Review decisions
 

@@ -120,6 +120,24 @@ export function valueBoundary(
     const id = facts.id(x);
     if (locals.has(id)) return locals.get(id) === codec;
     if (!facts.immutable(x) || facts.writeCount(id)) return false;
+    locals.set(id, null);
+    // A formal can carry a concrete value even when its type admits
+    // symbolic expressions. Pair every actual with its own checked call.
+    if (codec === 'boolean' || codec === 'string') {
+      const sources = facts.parameterSources(id);
+      if (sources) {
+        const { calls, args, position } = sources;
+        for (const [i, call] of calls.entries()) {
+          const checked = facts.checked.get(call);
+          if (!checked || !isFunction(checked, operator(call)) ||
+              checked.nops !== operands(call).length ||
+              !matches(args[i], checked.ops[position], codec))
+            return false;
+        }
+        locals.set(id, codec);
+        return true;
+      }
+    }
     const def = facts.definition(id);
     if (!def || operator(def) !== 'Declare') return false;
     const init = initializer(def);
@@ -127,7 +145,6 @@ export function valueBoundary(
     if (init === undefined || !isFunction(declaration, 'Declare')) return false;
     const attrs = declaration.ops.at(-1);
     const value = attrs && isDictionary(attrs) ? attrs.get('value') : undefined;
-    locals.set(id, null);
     if (!value || !matches(init, value, codec)) return false;
     locals.set(id, codec);
     return true;

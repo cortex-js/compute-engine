@@ -103,6 +103,9 @@ test('inventory separates scalar eligibility, installed providers and call evide
 test('storage evidence is independent of eager Core authorization', () => {
   const rows = new Map(inventory.operators.map((row) => [row.name, row]));
   for (const [name, storage] of Object.entries({
+    IsTrue: 'boolean', IsError: 'boolean', IsMissing: 'boolean',
+    IsEmpty: 'boolean', StartsWith: 'boolean', EndsWith: 'boolean',
+    IsMatch: 'boolean', StringReplace: 'string', StringRepeat: 'string',
     IntegerString: 'string', StringSplit: 'list<string>', Map: 'map',
     Rest: 'subsequence', Most: 'subsequence', Reverse: 'subsequence',
     Take: 'subsequence', Drop: 'subsequence',

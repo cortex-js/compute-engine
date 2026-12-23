@@ -439,3 +439,74 @@ test.each([
   const unit = program(source, family());
   expect(unit.selection!.entries.some((e) => e.route === 'injected-core')).toBe(false);
 });
+
+test.each([
+  ['isTrue(false)', true],
+  ['isMissing(1)', true],
+  ['isError(1)', true],
+  ['isEmpty([])', false],
+  ['isMatch("abc",regExp("b"))', false],
+  ['startsWith("abc","x")', true],
+  ['endsWith("abc","bc")', false],
+] as const)('a concrete predicate supplies a boolean through an alias in %s', (expr, expected) => {
+  const source = 'let flag=' + expr + '\nnot flag';
+  const catalog = family();
+  const ce = catalog.engine();
+  ce.jit = 'off';
+  const reference = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(reference.diagnostics).toEqual([]);
+  expect(reference.value).toBe(expected ? ce.True : ce.False);
+  const unit = program(source, catalog);
+  expect(unit.selection!.entries.filter((e) => e.route === 'injected-core')
+    .map((e) => e.name)).toEqual(['Not']);
+  const linked = unit.link({ scalars: catalog.provider() });
+  for (const x of [1, 2]) expect(linked.run({ x })).toBe(expected);
+});
+
+test('prove text from every call through two positional parameters', () => {
+  const catalog = family();
+  const source = `function clean(position,s:string) {trim(s)}
+    function pass(s) {clean(2,s)}
+    [pass(" a "),pass(stringRepeat(" b ",1)),pass(stringReplace(" c ","c","d"))]`;
+  const ce = catalog.engine();
+  ce.jit = 'off';
+  const reference = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(reference.diagnostics).toEqual([]);
+  expect(reference.value.toString()).toBe('["a","b","d"]');
+  const unit = program(source, catalog);
+  expect(unit.selection!.entries).toContainEqual(
+    expect.objectContaining({ name: 'Trim', route: 'injected-core' })
+  );
+  const linked = unit.link({ scalars: catalog.provider() });
+  for (const x of [1, 2]) expect(linked.run({ x })).toEqual(['a','b','d']);
+});
+
+test('arguments run once in caller order even with repeated formal reads', () => {
+  const catalog = family();
+  const source = `let n=0
+    function tick(v) scope {n=n*10+v
+      v}
+    function use(a,b) {[not b,not a,not b]}
+    let result=use(isTrue(tick(1)==1),isTrue(tick(2)==0))
+    [n,result]`;
+  const unit = program(source, catalog);
+  expect(unit.selection!.entries.filter((e) => e.route === 'injected-core'))
+    .toHaveLength(3);
+  const linked = unit.link({ scalars: catalog.provider() });
+  for (const x of [1, 2]) expect(linked.run({ x })).toEqual([12,[true,false,true]]);
+});
+
+test.each([
+  'function f(p){not p}\nf(true)\nf([false])',
+  'function f(p){p=[false]\nnot p}\nf(true)',
+  'function f(p=false){not p}\nf(true)\nf()',
+  'function f(p){if true {not p} else {f(p)}}\nf(true)',
+  'function f(p){not p}\nlet alias=f\nalias([false])',
+  'function f(s){trim(s)}\nf("a")\nf("e\u0301")',
+  'function f(s){trim(s)}\nf("a")\nf("abc"[1])',
+  'function f(s){trim(s)}\nmap(f,[" a "])',
+  'function isTrue(z){[true]}\nnot isTrue(0)',
+])('keep uncertain calls on the existing route in %s', (source) => {
+  const unit = program(source, family());
+  expect(unit.selection!.entries.some((e) => e.route === 'injected-core')).toBe(false);
+});

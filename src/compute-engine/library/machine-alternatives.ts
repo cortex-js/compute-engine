@@ -50,7 +50,7 @@ export function snapshotCases(samples: readonly ValueCase[]) {
 // is available. Strings are normalized. A subsequence preserves the
 // first list's cell representation. A map needs separate evidence for
 // the source order and the callback's result.
-type ResultStorage = 'string' | 'list<string>' | 'subsequence' | 'map';
+type ResultStorage = 'boolean' | 'string' | 'list<string>' | 'subsequence' | 'map';
 
 type Registration = {
   storage?: ResultStorage;
