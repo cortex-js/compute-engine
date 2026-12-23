@@ -64,6 +64,151 @@ test.each([
   }
 });
 
+function printed(source: string) {
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const interpreted: string[] = [];
+  ce.effects = {
+    console: {
+      log: (line) => void interpreted.push(line),
+      readLine: () => undefined,
+    },
+  };
+  const ref = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(ref.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  const compilation = compileEpsil(source, { structured: true });
+  if (compilation.kind !== 'compiled') throw Error(compilation.message);
+  const compiled: string[] = [];
+  const value = compilation.program
+    .link({ log: (line) => compiled.push(line) })
+    .run();
+  return { interpreted, compiled, value };
+}
+
+// The interpreter keeps the result of a generator as a lazy view, and the
+// text of a view with more than ten elements shows its two ends (CE-4064).
+test('a long comprehension prints its two ends', () => {
+  const text = ['[1,2,3,4,5,...,7,8,9,10,11]'];
+  expect(printed('print([i for i in 1..11])\n42')).toEqual({
+    interpreted: text,
+    compiled: text,
+    value: 42,
+  });
+});
+
+const literal = '[1,2,3,4,5,6,7,8,9,10,11]';
+test.each([
+  // A list, or a view of at most ten elements, prints in full.
+  ['a literal', `print(${literal})`],
+  ['a view of ten elements', 'print([i for i in 1..10])'],
+  ['an eager function', 'print(sort(1..11), (1..11) + 1, listFrom(1..11))'],
+  // Each generator is a view.
+  ['a range', 'print(1..11)'],
+  ['library views', `print(map(x => x + 1, ${literal}), reverse(${literal}))`],
+  ['a filter in a pipe', 'print(1..30 |> filter(x => x > 5))'],
+  ['pairs', 'print(zip(1..11, 1..11), [(x, x^2) for x in 1..12])'],
+  ['views of views', 'print([[i * j for j in 1..12] for i in 1..12])'],
+  ['a row of a view', 'print([[j for j in 1..11] for i in 1..2][1])'],
+  ['an appended view', 'print(append(1..11, 1), join([1], 2..12))'],
+  // A literal, an assignment and an effect can turn a view into a list.
+  ['a view in a literal', 'print([[i for i in 1..11]], {a: reverse(1..11)})'],
+  ['a variable', 'let xs = [i for i in 1..11]\nprint(xs)'],
+  [
+    'a variable, from a view that reads a variable',
+    'let n = 11\nlet xs = [i for i in 1..n]\nprint(xs)\nlet ys = 1..n\nprint(ys)',
+  ],
+  [
+    'a variable, from a view that reads a constant',
+    'const n = 11\nlet xs = [i for i in 1..n]\nprint(xs)',
+  ],
+  [
+    'a view whose parameter has the name of a later variable',
+    'let xs = [i for i in 1..11]\nlet i = 5\nprint(xs)',
+  ],
+  ['an effect', 'print([random() < 2 for i in 1..11])'],
+  [
+    'a list grown in a loop',
+    'let xs = []\nfor i in 1..11 { xs = append(xs, i) }\nprint(xs)',
+  ],
+  ['a short branch', 'let c = 1\nprint(if c > 0 { 1..11 } else { [1] })'],
+  ['a destructured view', 'let (a, b) = (reverse(1..11), 2)\nprint(a, b)'],
+  // A function gives the view that its body makes.
+  [
+    'the result of a function',
+    'function f(xs) { filter(xs, x => x > 1) }\nprint(f(1..13))\n' +
+      'let ys = f(1..13)\nprint(ys)',
+  ],
+  [
+    'a recursive function',
+    'function f(n) { if n == 0 { [] } else { [...f(n - 1), n] } }\nprint(f(12))',
+  ],
+  [
+    'a local of a function',
+    'function f(xs, k) { let q = map(x => x + k, xs)\nprint(q)\n' +
+      'let r = reverse(xs)\nprint(r) }\nf(1..11, 2)',
+  ],
+  // A parameter prints as the argument of the call does.
+  [
+    'a printed parameter',
+    `function show(s, xs = 1) { print(s, xs) }\nshow("a", 1..11)\nshow("b", ${literal})`,
+  ],
+  [
+    'a parameter that is passed on',
+    `function show(xs) { print(xs) }\nfunction twice(xs) { show(xs)\nshow(xs) }\ntwice(1..11)\ntwice(${literal})`,
+  ],
+  [
+    'a view that shares the array of a list',
+    `function show(xs) { print(xs) }\nlet xs = ${literal}\nshow(takeWhile(xs, x => x > 0))\nshow(xs)`,
+  ],
+  [
+    'a view that a function prints and returns, stored as a list',
+    'function show(xs) { print(xs)\nxs }\nlet n = 11\n' +
+      'let ys = show([i for i in 1..n])\nshow(ys)',
+  ],
+  [
+    'a printed list that grows from a short one',
+    'function show(xs) { print(xs) }\nlet xs = []\n' +
+      'for i in 1..12 { xs = append(xs, i) }\nshow(xs)\nshow(1..11)',
+  ],
+  [
+    'a view of a parameter with another value at each call',
+    'function show(xs) { print(xs)\nif length(xs) > 9 { show(rest(xs)) } }\n' +
+      'show([1,2,3,4,5,6,7,8,9,10,11,12,13])',
+  ],
+  [
+    'a view of a list whose effect is done',
+    'print(reverse([random() < 2,2,3,4,5,6,7,8,9,10,11]))',
+  ],
+])('the text of a list matches the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(source + '\n42');
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
+test.each([
+  // One variable holds a list and a view at different times.
+  `let xs = ${literal}\nprint(xs)\nxs = reverse(xs)`,
+  // The interpreter writes a range inside a literal as `1..11`.
+  'print((1..11, 2))',
+  'print(listFrom([1..11]))',
+  // The canonical form of the sum is the range.
+  'print((1..11) + 0)',
+  // The calls of a function value, or of a pipe stage, are not known.
+  'let f = xs => print(xs)\nf(1..11)',
+  'function show(xs) { print(xs) }\n1..11 |> show(_)',
+  // An effect in the elements of the function result lists the view.
+  'function roll(n) { [floor(random()) for i in 1..n] }\nprint(reverse(roll(12)))',
+  // A recursive call with another argument has another result.
+  `function f(xs, n) { if n == 0 { xs } else { f(reverse(xs), n - 1) } }\nprint(f(${literal}, 1))`,
+])('an undetermined list declines before an effect: %s', (source) => {
+  expect(
+    compileEpsil('print(1)\n' + source, { structured: true })
+  ).toMatchObject({
+    kind: 'declined',
+    message: expect.stringContaining('Cannot tell whether `print` shows'),
+  });
+});
+
 test('parallel passes may execute in clause order, with fresh reductions', () => {
   const result = compileEpsil(
     'let bins = zeros(2)\nparallel for x in [1,2,2] { bins[x] += 1 }\n' +

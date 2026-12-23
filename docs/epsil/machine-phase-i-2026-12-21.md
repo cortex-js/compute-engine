@@ -201,4 +201,5 @@ Independent review covered operand and shape guards, symbolic effects,
 solver input layouts, distribution broadcasting and color comparisons.
 The review also found that nested strings in nominal tuples and sum
 constructors needed quotes. This was fixed with a console regression test.
-The independent long-comprehension formatting discrepancy is CE-4064.
+The independent long-comprehension formatting discrepancy was CE-4064, now
+fixed by `planPreviews()` in `src/epsil/machine-previews.ts`.
