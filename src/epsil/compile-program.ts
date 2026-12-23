@@ -56,6 +56,7 @@ import {
 import { linkMachineLog, verifyMachinePlan } from './machine-plan.js';
 import type { NumericalSolve } from './machine-core-calls.js';
 import { planWords } from './machine-words.js';
+import type { MachineSelection } from './machine-selection.js';
 import { lowerMachineProgram, UnsupportedProgram } from './machine-program.js';
 import { installConstants } from './program-constants.js';
 import { lowerEffects, UnsupportedEffect } from './program-effects.js';
@@ -86,6 +87,7 @@ type Compilation<T = ProgramValue> =
       program: {
         code: string;
         services: readonly string[];
+        selection?: MachineSelection;
         link(runtime?: Runtime): { run(values?: Values): T };
       };
     }
@@ -153,9 +155,14 @@ type ProgramOptions = {
   checkpoints?: boolean;
 };
 
+type StructuredOptions = {
+  experimentalWords?: boolean;
+  inspectSelection?: boolean;
+};
+
 export function compileEpsil(
   source: string,
-  options: ProgramOptions & { structured: true; experimentalWords?: boolean }
+  options: ProgramOptions & StructuredOptions & { structured: true }
 ): Compilation<unknown>;
 export function compileEpsil(
   source: string,
@@ -178,7 +185,8 @@ function compileProgram(
     checkpoints = false,
     structured = false,
     experimentalWords = false,
-  }: ProgramOptions & { structured?: boolean; experimentalWords?: boolean } = {}
+    inspectSelection = false,
+  }: ProgramOptions & StructuredOptions & { structured?: boolean } = {}
 ): Compilation<unknown> {
   return compileUnit(
     source,
@@ -187,7 +195,7 @@ function compileProgram(
     undefined,
     structured,
     undefined,
-    experimentalWords
+    { experimentalWords, inspectSelection }
   );
 }
 
@@ -250,7 +258,7 @@ function compileUnit(
   cell: Cell | undefined,
   structured: boolean,
   host?: undefined,
-  experimentalWords?: boolean
+  options?: StructuredOptions
 ): Compilation<unknown>;
 function compileUnit(
   source: string,
@@ -259,7 +267,7 @@ function compileUnit(
   cell: Cell | undefined,
   structured: boolean,
   host?: HostOptions,
-  experimentalWords = false
+  { experimentalWords, inspectSelection }: StructuredOptions = {}
 ): Compilation<unknown> | HostCompilation {
   // Program canonicalization installs definitions even if lowering later
   // declines. Never box in the host's engine.
@@ -343,7 +351,9 @@ function compileUnit(
                 if (host) observation = hostPlan(plan, host);
                 const words =
                   experimentalWords && !host ? planWords(plan) : undefined;
-                machine = lowerMachineProgram(names, plan, observation, words);
+                machine = lowerMachineProgram(
+                  names, plan, observation, words, inspectSelection
+                );
               }
             : undefined,
       });
@@ -390,6 +400,7 @@ function compileUnit(
         kind: 'compiled',
         program: {
           code,
+          ...(machine.selection ? { selection: machine.selection } : {}),
           services: [
             ...(logs.length ? ['log'] : []),
             ...(needsNSolve ? ['nSolve'] : []),

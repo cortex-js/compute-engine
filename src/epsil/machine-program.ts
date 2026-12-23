@@ -20,6 +20,7 @@ import type { WordPlan } from './machine-words.js';
 import type { HostPlan } from './machine-host.js';
 import { numericalSlice } from './machine-slices.js';
 import { serviceSelection } from './machine-services.js';
+import { machineSelection } from './machine-selection.js';
 import { machineRandom } from './machine-random.js';
 import {
   prepareSolverCall,
@@ -56,7 +57,8 @@ export function lowerMachineProgram(
   names: string[],
   plan: ReturnType<typeof verifyMachinePlan>,
   host?: HostPlan,
-  words?: WordPlan
+  words?: WordPlan,
+  inspect = false
 ) {
   const { statements, sites, key, layouts, symbolic, distinguishCharacters } =
     plan;
@@ -66,9 +68,11 @@ export function lowerMachineProgram(
   const math: ReturnType<typeof machineMath> = Object.create(null);
   const solvers: ReturnType<typeof prepareMachineSolver>[] = [];
   const runtime = machineRuntime(math, distinguishCharacters);
+  const selection = inspect ? machineSelection() : undefined;
   const { reference, helper, required, tensorOps, link } = serviceSelection(
     plan.calls,
-    sites.products
+    sites.products,
+    selection
   );
   const globals: Scope = new Map();
   let next = 0;
@@ -269,7 +273,7 @@ export function lowerMachineProgram(
     const slice =
       operator(value) === 'Block' &&
       !words?.parents.has(value) &&
-      numericalSlice(engine, plan, value, local, host);
+      numericalSlice(engine, plan, value, local, host, selection);
     const code = slice
       ? 'return ' + slice + ';'
       : operator(value) === 'Block'
@@ -416,9 +420,13 @@ export function lowerMachineProgram(
 
   function expr(node: Node, env: Scope, selector = false): string {
     const constant = core?.constants.get(node);
-    if (constant !== undefined) return String(constant);
+    if (constant !== undefined) {
+      selection?.record(node, 'prepared-core');
+      return String(constant);
+    }
     const equation = core?.sites.get(node);
     if (equation) {
+      selection?.record(node, equation.input ? 'injected-core' : 'prepared-core');
       const args = equation.input
         ? 'R.nSolve,' + expr(equation.input, env)
         : '';
@@ -426,6 +434,7 @@ export function lowerMachineProgram(
     }
     const word = words?.sites.get(node);
     if (word) {
+      selection?.record(node, 'words');
       const inputs = word.inputs.map((x) =>
         typeof x === 'number' ? (env.get(x) ?? fail(node)) : expr(x, env)
       );
@@ -440,6 +449,7 @@ export function lowerMachineProgram(
     if (plan.typeTests.has(node)) return String(plan.typeTests.get(node));
     const derivative = analytic.sites.get(node);
     if (derivative) {
+      selection?.record(node, 'formula');
       if (typeof derivative === 'string') return derivative;
       const target = 'derivatives[' + derivative.index + ']';
       return derivative.captures.length
@@ -472,9 +482,13 @@ export function lowerMachineProgram(
       );
     }
     const closed = formulas.slices.get(node);
-    if (closed !== undefined) return formula(closed);
+    if (closed !== undefined) {
+      selection?.record(node, 'formula');
+      return formula(closed);
+    }
     const replacement = formulas.replacements.get(node);
     if (replacement) {
+      selection?.record(node, 'helper', { helper: 'substitute' });
       const args = replacement.map((n) => expr(n, env));
       const indexed = formulas.indexed.get(node);
       if (indexed) {
@@ -495,7 +509,7 @@ export function lowerMachineProgram(
     }
     const slice =
       !words?.parents.has(node) &&
-      numericalSlice(engine, plan, node, env, host);
+      numericalSlice(engine, plan, node, env, host, selection);
     if (slice) return slice;
     const args = operands(node);
     const [a, b, c] = args;
@@ -514,6 +528,7 @@ export function lowerMachineProgram(
       case 'FindRoot':
       case 'FindFit': {
         if (host) return fail(node);
+        selection?.record(node, 'solver');
         const { solver, starts, captures } = prepareSolverCall(
           engine(),
           node,
@@ -540,6 +555,7 @@ export function lowerMachineProgram(
       case 'Block':
         return '(()=>{' + block(args, new Map(env), true) + '})()';
       case 'If':
+        selection?.record(node, 'control');
         return (
           '(' +
           condition(a, env) +
@@ -551,6 +567,8 @@ export function lowerMachineProgram(
         );
       case 'And':
       case 'Or':
+        if (symbolic) selection?.record(node, 'helper', { helper: 'logical' });
+        else selection?.record(node, 'control');
         if (
           symbolic &&
           args.length > 1 &&
@@ -640,6 +658,7 @@ export function lowerMachineProgram(
       }
       case 'List':
         if (args.length === 1 && operator(a) === 'Tail') return read(a);
+        selection?.record(node, 'literal');
         return (
           '[' +
           args
@@ -721,6 +740,7 @@ export function lowerMachineProgram(
       case 'Conforms':
         return '(' + read(a) + ',' + plan.conformanceTests.get(node) + ')';
       case 'Dictionary':
+        selection?.record(node, 'literal');
         return (
           '({__proto__:null,' +
           args
@@ -763,6 +783,7 @@ export function lowerMachineProgram(
         );
       }
       case 'Coalesce': {
+        selection?.record(node, 'helper', { helper: 'IsMissing' });
         const value = fresh();
         return (
           '((' +
@@ -791,6 +812,7 @@ export function lowerMachineProgram(
         );
       }
       case 'Timing':
+        selection?.record(node, 'helper', { helper: 'Timing' });
         return 'R.Timing(()=>' + read(a) + ')';
       case 'Module':
         if (symbol(a) === 'Quantity') return 'R.quantity';
@@ -825,6 +847,7 @@ export function lowerMachineProgram(
       case 'Pipe': {
         const route = sites.pipeRoutes.get(node);
         if (route) {
+          selection?.record(node, 'helper', { helper: 'pipe', name: route });
           const stage = route === 'Sort' ? operands(b)[0] : b;
           return (
             'R.pipe(' + quote(route) + ',' + read(a) + ',' + read(stage) + ')'
@@ -890,8 +913,10 @@ export function lowerMachineProgram(
         return '((' + input + ')=>' + stage + ')(' + read(a) + ')';
       }
       case 'WithRandomSeed':
+        selection?.record(node, 'helper', { helper: 'seed' });
         return 'R.seed(' + read(a) + ',()=>' + read(b) + ')';
       case 'Print':
+        selection?.record(node, 'log');
         return (
           (host ? '(H.log(' : '(_log(') +
           (host
@@ -939,8 +964,10 @@ export function lowerMachineProgram(
       relation &&
       sites.scalar.has(node) &&
       sites.evaluation.get(node) !== 'reverse'
-    )
+    ) {
+      selection?.record(node, 'native');
       return '(' + read(a) + relation + read(b) + ')';
+    }
     const callee = resolve(node, head, env);
     if (sites.evaluation.get(node) === 'reverse') {
       // Evaluate right first but preserve argument positions for subtraction
@@ -1040,6 +1067,7 @@ export function lowerMachineProgram(
           const writes = operands(a).map((target, i) => {
             if (operator(target) !== 'At')
               return pattern(target, env, false) + '=' + rhs + '[' + i + '];';
+            selection?.record(target, 'helper', { helper: 'store' });
             const [root, ...ix] = operands(target);
             const call =
               'R.store(' +
@@ -1057,7 +1085,8 @@ export function lowerMachineProgram(
             '{const ' + rhs + '=' + read(b) + ';' + writes.join('') + '}' + done
           );
         }
-        if (operator(a) === 'At')
+        if (operator(a) === 'At') {
+          selection?.record(a, 'helper', { helper: 'store' });
           return (
             'R.store(' +
             operands(a).map(read).join(',') +
@@ -1066,19 +1095,22 @@ export function lowerMachineProgram(
             ');' +
             done
           );
-        const rhs =
+        }
+        const store =
           operator(b) === 'ReplaceAt' &&
           symbol(a) &&
-          symbol(a) === symbol(operands(b)[0])
-            ? 'R.store(' + operands(b).map(read).join(',') + ')'
-            : read(b);
+          symbol(a) === symbol(operands(b)[0]);
+        if (store) selection?.record(b, 'helper', { helper: 'store' });
+        const rhs = store
+          ? 'R.store(' + operands(b).map(read).join(',') + ')'
+          : read(b);
         return (
           written('(' + pattern(a, env, false) + '=' + rhs + ')') + ';' + done
         );
       }
       case 'AddTo': {
-        helper(node, 'increment');
         if (operator(a) === 'At') {
+          helper(node, 'increment');
           const [root, ...indices] = operands(a);
           return (
             prefix +
@@ -1092,6 +1124,7 @@ export function lowerMachineProgram(
             ');'
           );
         }
+        helper(node, 'Add');
         const name = pattern(a, env, false);
         return (
           prefix + written(name + '=R.Add(' + name + ',' + read(b) + ')') + ';'
@@ -1255,6 +1288,7 @@ export function lowerMachineProgram(
     );
   const ops = link(math, runtime, kernels);
   return {
+    selection: selection?.finish(required, tensorOps),
     code,
     logs: plan.logs,
     needsNSolve: core?.dynamic,

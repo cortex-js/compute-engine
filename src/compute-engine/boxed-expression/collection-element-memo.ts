@@ -23,7 +23,7 @@ import {
 } from './definition-guards.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { matchPatternReferences } from './pattern-utils.js';
-import { bindingInContext, readsActivationHalf } from './binders.js';
+import { bindingInContext, pointDefinition } from './binders.js';
 import { pointVariableNames } from './binding-sites.js';
 import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
 import { CACHE_STATS, recordCache } from '../../common/cache-stats.js';
@@ -434,32 +434,6 @@ function resolveDepBinding(
     s = s.parent ?? undefined;
   }
   return undefined;
-}
-
-/**
- * The definition that `name` reads in the scope `home`. The scope of a
- * function literal can hold a definition of a name that its body only reads,
- * which has no value and is not a parameter or a local: the definition is
- * then the one of an enclosing scope.
- */
-function pointDefinition(
-  home: Scope,
-  name: string
-): BoxedValueDefinition | BoxedOperatorDefinition | undefined {
-  let last: BoxedValueDefinition | undefined;
-  for (let s: Scope | null = home; s; s = s.parent) {
-    const binding = s.bindings.get(name);
-    if (binding === undefined) continue;
-    if (!isValueDef(binding)) return binding.operator;
-    last = binding.value;
-    if (
-      readsActivationHalf(last) ||
-      last.isConstant ||
-      last.value !== undefined
-    )
-      return last;
-  }
-  return last;
 }
 
 /**

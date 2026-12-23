@@ -21,6 +21,7 @@ import {
 import type {
   BoxedBaseDefinition,
   BoxedDefinition,
+  BoxedOperatorDefinition,
   BoxedValueDefinition,
   Expression,
   EvaluateOptions,
@@ -640,6 +641,34 @@ export function readsActivationHalf(def: BoxedBaseDefinition): boolean {
   return (
     isBinderVariable(own) || (own._blockLocal === true && !own._programVariable)
   );
+}
+
+/**
+ * The definition that `name` reads in the scope `home`, the scope around a
+ * node whose value is a function of `name` although the node binds it
+ * (`pointVariableNames()`): the `w` around `D(w^2, w)`. The scope of a
+ * function literal can hold a definition of a name that its body only reads,
+ * which has no value and is not a parameter or a local: the definition is
+ * then the one of an enclosing scope.
+ */
+export function pointDefinition(
+  home: Scope,
+  name: string
+): BoxedValueDefinition | BoxedOperatorDefinition | undefined {
+  let last: BoxedValueDefinition | undefined;
+  for (let s: Scope | null = home; s; s = s.parent) {
+    const binding = s.bindings.get(name);
+    if (binding === undefined) continue;
+    if (!('value' in binding)) return binding.operator;
+    last = binding.value;
+    if (
+      readsActivationHalf(last) ||
+      last.isConstant ||
+      last.value !== undefined
+    )
+      return last;
+  }
+  return last;
 }
 
 // A block initializer reads the outer name in a temporary frame. A

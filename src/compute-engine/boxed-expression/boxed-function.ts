@@ -657,6 +657,7 @@ import {
   lookupApplicable,
   renameCapturingBinder,
   withCallerCapturedCheck,
+  resultOverKeptLocals,
 } from '../function-utils.js';
 import {
   SUBS_CAPTURE,
@@ -675,6 +676,7 @@ import {
   noteNodeScope,
   readContext,
   recordLazyViewContext,
+  lazyViewActivationOf,
 } from './lazy-view-context.js';
 import { isInferredTypedParameter } from './inferred-annotations.js';
 import {
@@ -9171,7 +9173,11 @@ export class BoxedFunction
         }
       })();
     }
-    return eachInLazyViewContext(this, () => this._eachInReadingContext());
+    return eachInLazyViewContext(
+      this,
+      () => this._eachInReadingContext(),
+      (element) => this._elementForReader(element)
+    );
   }
 
   /**
@@ -9701,7 +9707,23 @@ export class BoxedFunction
   at(index: number): Expression | undefined {
     if (this.engine._opensOperation(false))
       return this.engine._withOperation(this, () => this.at(index));
-    return inLazyViewContext(this, () => this._atInReadingContext(index));
+    return inLazyViewContext(this, () => {
+      const element = this._atInReadingContext(index);
+      return element && this._elementForReader(element);
+    });
+  }
+
+  /** The element `element` of this collection with the values of the locals
+   * and the indexes of the activation that the collection keeps
+   * (`resultOverKeptLocals()`): the reader can keep the element after the
+   * activation has ended. The derivative in `map(k => k*D(w^2, w), 1..2)` is
+   * `2w` in the activation that holds `w`. Must be called in the activation.
+   * The asynchronous walk applies each callback as a call, which does this. */
+  private _elementForReader(element: Expression): Expression {
+    const scope = lazyViewActivationOf(this);
+    return scope === undefined
+      ? element
+      : resultOverKeptLocals(this.engine, element, scope, true);
   }
 
   private _atInReadingContext(index: number): Expression | undefined {

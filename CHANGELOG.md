@@ -6,10 +6,28 @@
   `1` to `2^29`,
   `match s { Set(a, b, c, ...r) if a + b + c == 7*2^15 => "found"; _ => "none" }`
   was `"none"`, although the guard is true for three elements. It is now
-  `Error("match-search-limit", s)`. A type in a pattern, `Set(a: integer, ...r)`,
-  is a guard too. A case without a guard is not affected, and neither is a
-  subject with a part that the pattern excludes. The type of a `match` that can
-  give this error is `unknown`.
+  `Error("match-search-limit", s)`. A type in a pattern,
+  `Set(a: integer, ...r)`, is a guard too. A case without a guard is not
+  affected, and neither is a subject with a part that the pattern excludes. The
+  type of a `match` that can give this error is `unknown`.
+
+### Resolved Issues
+
+- **A list of derivatives has the value of an outer index or of a local
+  variable** (CE-4215, CE-4220). `[[D(w^2, w) for k in 1..2] for w in 1..3]` is
+  now `[[2,2],[4,4],[6,6]]`; each element was `2w`. With
+  `function g(x) { let t = 2; [D(t^3, t) for j in 1..1] }`, `g(3)` is now
+  `[12]`; it was `[3t^2]`. A `map`, a `series` and an indefinite `integrate` in
+  a list had the same defect. An endless list that is stored, such as
+  `let L = map(j => D(t^3, t), 1..oo)`, keeps the value that `t` has at that
+  statement, as it does for `t^3`.
+- **A local variable whose value has a symbol with the same name keeps its value
+  in a calculus operator** (CE-4228). With
+  `function g(c) { let t = c; D(t^2, t) }`, `g(t + 1)` is now `2(t + 1)`; it was
+  `2t`. `integrate`, `limit`, `series`, `solve`, the branches of an undecided
+  `if` and a stored result had the same defect: with
+  `function g(c) { let k = c; solve(k*u == 2, u) }`, `g(k + 1)` is now
+  `[2 / (k + 1)]`; it was `[2 / k]`.
 
 - **A function keeps calling the constant function that it read when it was
   made** (CE-4059), as it keeps the value of any other constant. After
@@ -26,9 +44,9 @@
   `1/2 + i*sqrt(3)/2`. From the left it tends to the conjugate. Both limits
   previously gave `-1`.
 - **Logarithms and non-rational powers also account for the direction of
-  approach.** At zero, `ln(-1+i*x)` tends to `i*pi` from the right and
-  `-i*pi` from the left. The same holds for `ln(-sin(x)/x+i*x)`, even though
-  the argument is undefined at zero.
+  approach.** At zero, `ln(-1+i*x)` tends to `i*pi` from the right and `-i*pi`
+  from the left. The same holds for `ln(-sin(x)/x+i*x)`, even though the
+  argument is undefined at zero.
 - **Limits that need more than four applications of L'Hôpital's rule work
   again** (CE-4074). For example, `limit(x^6*ln(x)/x^5,x,0,1)` gives `0`.
 
@@ -73,15 +91,15 @@
 
 ### Resolved Issues
 
-- **In a function, a `hold` function with a `bind` parameter gives the value
-  for the argument of the function** (CE-4120), when it differentiates or
-  integrates in that parameter, calls another `hold` function with it, or
-  returns a function or a collection. With `hold dd(e, bind v) = D(e, v)` and
+- **In a function, a `hold` function with a `bind` parameter gives the value for
+  the argument of the function** (CE-4120), when it differentiates or integrates
+  in that parameter, calls another `hold` function with it, or returns a
+  function or a collection. With `hold dd(e, bind v) = D(e, v)` and
   `function g(x) { dd(x^3, x) }`, `g(3)` gave `3x^2` and now gives `27`. With
-  `hold h(e, bind v) = y => e + y` and `function k(x) { h(x^2, x) }`,
-  `k(3)(1)` gave `x^2 + 1` and now gives `10`. When a global `x` had a value,
-  `g(3)` could give a wrong number, computed with the global. An assignment
-  to a `bind` parameter in the body no longer changes the caller's variable.
+  `hold h(e, bind v) = y => e + y` and `function k(x) { h(x^2, x) }`, `k(3)(1)`
+  gave `x^2 + 1` and now gives `10`. When a global `x` had a value, `g(3)` could
+  give a wrong number, computed with the global. An assignment to a `bind`
+  parameter in the body no longer changes the caller's variable.
 
 - **A derivative, an integral, a limit or a solution in a function or a list
   that a function returns has the values of the local variables** (CE-4194).
