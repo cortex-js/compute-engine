@@ -164,6 +164,7 @@ import {
   type ApplyOptions,
   type SavedView,
 } from '../function-utils.js';
+import { assignedToCallVariable } from '../call-variables.js';
 import {
   activationRecordOf,
   markValueFreeScope,
@@ -6037,10 +6038,12 @@ function assignedValue(
     uninitialized: new Set(),
     undeclared: new Set(),
   };
+  const names = isFunction(target, 'Tuple')
+    ? tuplePatternNames(target)
+    : [sym(target)];
+  if (isFunction(value) || isSymbol(value) || isDictionaryNode(value))
+    value = assignedToCallVariable(ce, value, names);
   if (isFunction(value) || isDictionaryNode(value)) {
-    const names = isFunction(target, 'Tuple')
-      ? tuplePatternNames(target)
-      : [sym(target)];
     for (const name of names) {
       if (name === undefined) continue;
       const binding = ce.lookupDefinition(name);

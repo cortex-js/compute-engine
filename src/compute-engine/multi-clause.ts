@@ -40,6 +40,7 @@ import { isPolymorphicType } from '../common/type/instantiate.js';
 
 import type {
   BoxedDefinition,
+  BoxedValueDefinition,
   Expression,
   IComputeEngine,
   OperatorDefinition,
@@ -59,7 +60,8 @@ import {
   isMoreSpecific,
   triStateSelect,
 } from './boxed-expression/overload.js';
-import { parameterActivationValue } from './boxed-expression/binders.js';
+import { callVariables } from './call-variables.js';
+import { endCallVariables } from './boxed-expression/ambient-chain.js';
 import { carryLazyViewContexts } from './boxed-expression/lazy-view-context.js';
 import { hasValueComponent } from './boxed-expression/value-membership.js';
 import { typeToString } from '../common/type/serialize.js';
@@ -84,6 +86,7 @@ import {
   exactArgumentSources,
   lookup,
   recordsWrittenArguments,
+  withVariableValues,
   type ApplyOptions,
 } from './function-utils.js';
 import { runWithEvaluationEffects } from './effects-registry.js';
@@ -1731,11 +1734,13 @@ function selectAndApply(
  * an expression in the variable of the caller: with `hold same(e, bind v) = e`,
  * `same(x^2, x) - x^2` is 0.
  *
- * When that variable is a parameter of a running function, the value is
- * evaluated again around the call, which puts the argument in it. The end of
+ * When that variable is a parameter of a running function, its argument is put
+ * in the value, and the value is evaluated again around the call. The end of
  * the running function also replaces its parameters, but it does not evaluate
- * the result (`sin(x)` at 0 stays `sin(0)`), and it keeps an occurrence that
- * can come from an argument with the same name (`x + 1`). This evaluation is
+ * the result (`sin(x)` at 0 stays `sin(0)`), it keeps an occurrence that can
+ * come from an argument with the same name (`x + 1`), and it keeps a function
+ * value or a lazy collection that another function made, such as the value
+ * `y => e + y` of a function with a `bind` parameter. This evaluation is
  * synchronous on the asynchronous route too, as for the value of a `D`: an
  * operator that has only an `evaluateAsync` handler stays unevaluated in it.
  *
@@ -1756,27 +1761,45 @@ function leavingBindScope(
     call?.localScope === undefined
   )
     return value;
-  const rebound = rebindEscapingCurrentScope(ce, value);
+  const activation = ce.context.lexicalScope;
+  const around = activation.parent ?? undefined;
+  // The variables of the call that hold a value: the body assigned it, or the
+  // variable is a parameter of a running function, which holds it.
+  const parameters: {
+    name: string;
+    definition: BoxedValueDefinition;
+    value: Expression;
+  }[] = [];
+  const meanings = new Map<object, Expression>();
+  for (const variable of callVariables(
+    ce,
+    activation,
+    call.localScope.bindings
+  )) {
+    const { name, definition, assigned, held, outer } = variable;
+    const value = assigned ?? held;
+    if (value !== undefined) parameters.push({ name, definition, value });
+    meanings.set(definition, assigned ?? outer);
+  }
+  endCallVariables(activation, meanings);
+  const substituted = withVariableValues(value, parameters);
+  const rebound = rebindEscapingCurrentScope(ce, substituted);
   if (rebound === value) return value;
   // A lazy collection of the value keeps the activation it was made in: its
   // elements read the locals of the function there.
   carryLazyViewContexts(value, rebound);
-  const variables = [...call.localScope.bindings.keys()];
-  return ce._inScope(ce.context.lexicalScope.parent ?? undefined, () => {
-    const readsParameter = variables.some((name) => {
-      const variable = ce.symbol(name);
-      return (
-        isSymbol(variable) &&
-        rebound.has(name) &&
-        parameterActivationValue(ce, variable) !== undefined
-      );
-    });
-    return readsParameter
-      ? rebound.evaluate({
-          numericApproximation: choice.options.numericApproximation,
-        })
-      : rebound;
-  });
+  // A value that reads none of these variables stays as it is. One that still
+  // names a variable is a value where the substitution would capture a name.
+  if (
+    substituted === value &&
+    !parameters.some(({ name }) => rebound.has(name))
+  )
+    return rebound;
+  return ce._inScope(around, () =>
+    rebound.evaluate({
+      numericApproximation: choice.options.numericApproximation,
+    })
+  );
 }
 
 /**

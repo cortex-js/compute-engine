@@ -290,9 +290,7 @@ describe('hold: Latex reads a held argument as written (CE-3872)', () => {
   });
 
   test('a parameter that the body assigns', () => {
-    expect(
-      latex('hold function f(e) { e = 7; Latex(e) }; f(a + 1)')
-    ).toBe('7');
+    expect(latex('hold function f(e) { e = 7; Latex(e) }; f(a + 1)')).toBe('7');
     // The operands are read from left to right.
     expect(
       latex('hold function f(e) { Latex(e, do { e = 7; 0 }) }; f(a + 1)')
@@ -475,9 +473,9 @@ print(part(x^2, x, 1 + 1) - x^2)`)
     test('a parameter, a local or an index of the caller gets its value', () => {
       const { value } = fresh();
       expect(value(`${SAME} function f(x) { same(x^2, x) }; f(3)`)).toBe(9);
-      expect(
-        value('function g(t) { let x = 7; same(x^2, x) + t }; g(3)')
-      ).toBe(52);
+      expect(value('function g(t) { let x = 7; same(x^2, x) + t }; g(3)')).toBe(
+        52
+      );
       expect(value('sum(same(k^2, k), (k, 1, 3))')).toBe(14);
     });
 
@@ -514,6 +512,206 @@ print(r, r[2] - 6x^2)`)
       expect(call.evaluate().isSame(square)).toBe(true);
       expect((await call.evaluateAsync()).isSame(square)).toBe(true);
       expect(call.N().isSame(square)).toBe(true);
+    });
+
+    // CE-4120: the variable of an operator of the body is the variable of the
+    // call, also after the value leaves the operator.
+    describe('in a function, the value holds the value of the parameter', () => {
+      test('the witnesses of the issue', () => {
+        expect(
+          lines(`hold dd(e, bind v) = D(e, v)
+function f(x) { D(x^3, x) }
+function g(x) { dd(x^3, x) }
+print(f(3), g(3))`)
+        ).toEqual(['27 27']);
+        expect(
+          lines(`hold ii(e, bind v) = Integrate(e, v)
+function g(x) { ii(x^2, x) }
+print(g(3))`)
+        ).toEqual(['9']);
+        expect(
+          lines(`hold same(e, bind v) = e
+hold outer(e, bind u) = same(e, u)
+function g(x) { outer(sin(x), x) }
+print(g(0))`)
+        ).toEqual(['0']);
+        expect(
+          lines(`hold h(e, bind v) = y => e + y
+function g(x) { h(x^2, x) }
+print(g(3), g(3)(1), g(y)(1))`)
+        ).toEqual(['(y) => y + 9 10 y^2 + 1']);
+        expect(
+          lines(`hold h(e, bind v) = [e * t for t in 1..2]
+function g(x) { h(x^2, x) }
+print(g(3), g(t))`)
+        ).toEqual(['[9,18] [t^2,2t^2]']);
+      });
+
+      test('the asynchronous route', async () => {
+        const { ce, run } = fresh();
+        run(`hold dd(e, bind v) = D(e, v)
+function g(x) { dd(x^3, x) }
+hold h(e, bind v) = y => D(e, v) + y
+function k(x) { h(x^2, x)(1) }`);
+        expect((await ce.box(['g', 3]).evaluateAsync()).re).toBe(27);
+        expect((await ce.box(['k', 3]).evaluateAsync()).re).toBe(7);
+      });
+
+      test('an argument with the name of the parameter, a local, an index, several variables', () => {
+        expect(
+          lines(`hold dd(e, bind v) = D(e, v)
+function g(x) { dd(x^3, x) }
+print(g(x + 1), g(x^2), map(g, [1, 2]))
+function local(t) { let x = 3; dd(x^3, x) + t }
+print(local(1), sum(dd(k^3, k), (k, 1, 2)))
+hold two(e, bind u, bind v) = D(e, u) + v
+function s(x, y) { two(x^2 * y^3, y, x) }
+print(s(2, 3))
+hold r(e, bind v, n) = if n == 0 { e } else { r(D(e, v), v, n - 1) }
+function t(x) { r(x^4, x, 2) }
+print(t(3))`)
+        ).toEqual(['3(x + 1)^2 3x^4 [3,12]', '28 15', '110', '108']);
+      });
+
+      test('a name that the body reads stays the name of the scope of the function', () => {
+        expect(
+          lines(`hold a(e, bind v) = D(e, v) + x
+function g(x) { a(x^3, x) }
+print(g(3))
+hold b(e, bind v) = D(x^2, x) + e
+function h(x) { b(x^3, x) }
+print(h(3))
+hold c(e, bind v) = factor(x^2 + 2x + 1) + e
+function k(x) { c(x^3, x) }
+print(k(3))`)
+        ).toEqual(['x + 27', '2x + 27', '(x + 1)^2 + 27']);
+        expect(
+          lines(`let x = 10
+hold function a(e, bind v) {
+  let r = [D(e, v), x]
+  let f = t => D(e, v) + x + t
+  [f(1), r[1], r[2]]
+}
+function g(x) { a(x^3, x) }
+print(g(3), a(w^2, w))`)
+        ).toEqual(['[38,27,10] [2w + 11,2w,10]']);
+      });
+
+      test('a function of the body that binds the `bind` parameter again', () => {
+        expect(
+          lines(`hold h(e, bind v) = v => D(e, v)
+function g(x) { h(x^3, x) }
+print(h(w^3, w)(2), h(x^3, x)(2), g(3)(2))
+hold ii(e, bind v) = v => Integrate(e, v)
+function k(x) { ii(x^2, x) }
+print(ii(w^2, w)(3), k(6)(3))
+hold m(e, bind v) = map(v => D(e, v), [1, 2])
+function l(x) { m(x^3, x) }
+print(m(w^3, w), l(3))
+hold function f(e, bind v, a) { let f = v => D(e, v); f(a) }
+function n(x) { f(x^3, x, 2) }
+print(f(w^3, w, 2), n(3))
+hold s(e, bind v) = v => sum(D(e, v) * k, (k, 1, 2))
+print(s(w^3, w)(2))`)
+        ).toEqual(['12 12 12', '9 9', '[3,12] [3,12]', '12 12', '36']);
+      });
+
+      test('a `bind` parameter that the body assigns, and one that it does not use', () => {
+        expect(
+          lines(`hold function a(e, bind v) { v = 5; [e, D(e, v)] }
+function g(x) { let r = a(x^2, x); [r, x] }
+let w = 2
+print(g(3), a(w^2, w), w)`)
+        ).toEqual(['[[25,10],3] [25,10] 2']);
+        // The assigned value names the variable: it is the one of the caller.
+        expect(
+          lines(`hold function a(e, bind v) { v = v + 1; [v, e, D(e, v)] }
+function g(x) { a(x^2, x) }
+print(a(w^2, w), g(3))
+hold function b(e, bind v) { v = v + 1; v = 2v; [v, integrate(2e, v)] }
+function k(x) { b(x, x) }
+print(b(w, w), k(3))
+hold function c(e, bind v) { v = v + 1; [y => e + y, z => D(e, v) + z] }
+function l(x) { c(x^2, x) }
+let p = c(w^2, w)
+let q = l(3)
+print(p[1](0), p[2](0), q[1](0), q[2](0))
+hold function d(e, bind v) { v = v + 1; map(y => e + y, [0, 1]) }
+function m(x) { d(x^2, x) }
+print(d(w^2, w), m(3))`)
+        ).toEqual([
+          '[w + 1,(w + 1)^2,2(w + 1)] [4,16,8]',
+          '[2(w + 1),4(w + 1)^2] [8,64]',
+          '(w + 1)^2 2w + 2 16 8',
+          '[(w + 1)^2,(w + 1)^2 + 1] [16,17]',
+        ]);
+        // The assigned value goes everywhere in the value of the call.
+        expect(
+          lines(`hold dd(e, bind v) = D(e, v)
+hold function a(e, bind v) { v = 5; [dd(e, v), e] }
+function g(x) { a(x^3, x) }
+print(a(w^3, w), g(3))
+hold function b(e, bind v) { v = v + 1; [dd(e, v), e] }
+function k(x) { b(x^3, x) }
+print(b(w^3, w), k(3))
+hold function c(e, bind v) { v = 5; Series(e, v, 0, 3) }
+function l(x) { c(sin(x), x) }
+print(c(sin(w), w), l(3))
+hold function d(e, bind v) { v = 5; {a: e, b: (y => D(e, v) + e + y)} }
+function m(x) { d(x^2, x) }
+let p = d(w^2, w)
+let q = m(3)
+print(p.a, p.b(0), q.a, q.b(0))
+hold function f(e, bind u, bind v) {
+  u = v
+  v = 2
+  [e, D(e, u), D(e, v), y => D(e, u) + y]
+}
+function n(x, y) { let r = f(x^2 * y^3, x, y); [r[1], r[2], r[3], r[4](0)] }
+print(n(3, 4))
+hold function h(e, bind v) { v = 5; if c > 0 { 1 } else { e } }
+function o(x) { h(x^2, x) }
+print(o(3))`)
+        ).toEqual([
+          '[75,125] [75,125]',
+          '[3(w + 1)^2,(w + 1)^3] [48,64]',
+          '-95/6 + BigO(3125) -95/6 + BigO(3125)',
+          '25 35 25 35',
+          '[128,64,192,64]',
+          'If(0 < c, {1}, {25})',
+        ]);
+        const { value } = fresh();
+        expect(
+          value(`let z = 5
+hold first(e, bind u, bind v) = e
+function g(x) { first(z^2, z, x) }
+g(3)`)
+        ).toEqual(value('first(z^2, z, y)'));
+      });
+
+      test('a function, a lazy collection or an undecided branch that differentiates later', () => {
+        expect(
+          lines(`hold h(e, bind v) = y => D(e, v) + y
+hold o(e, bind u) = h(e, u)
+function g(x) { o(x^2, x) }
+print(g(3)(1), g(y)(1), (o(x^2, x))(1) - 2x)
+hold m(e, bind v) = map(t => D(e, v) + t, [1, 2])
+function k(x) { m(x^2, x) }
+print(k(3), k(3)[1], m(x^2, x)[1] - 2x)
+hold function r(e, bind v) { let s = [D(e, v), 5]; y => s[1] + y }
+function l(x) { r(x^2, x) }
+print(l(3)(1), (r(x^2, x))(1) - 2x)
+hold function f(e, bind v) { let f = t => D(e, v) + t; f(1) + f(2) }
+function n(x) { f(x^2, x) }
+print(n(3), f(t^2, t))`)
+        ).toEqual(['7 2y + 1 1', '[7,8] 7 1', '7 1', '15 4t + 3']);
+        const { ce, run } = fresh();
+        run(`hold h(e, bind v) = If(u > 0, D(e, v), 0)
+function g(x) { h(x^2, x) }`);
+        const undecided = ce.box(['g', 3]).evaluate();
+        ce.assign('u', 1);
+        expect(undecided.evaluate().re).toBe(6);
+      });
     });
   });
 
@@ -1760,7 +1958,9 @@ describe('hold: a caller local in a nested held call', () => {
     // call: in `x/x · p · y^2` it is `y`, not `x`, and the derivative is not
     // 0, the derivative in `x`.
     expect(
-      value('hold id(e) = e; function f(p) { id(id(D(x/x * evaluate(p) * y^2))) }; f(2)')
+      value(
+        'hold id(e) = e; function f(p) { id(id(D(x/x * evaluate(p) * y^2))) }; f(2)'
+      )
     ).toEqual(['Multiply', 4, 'y']);
     // In a held block, a node that does not mention a local of the block is
     // read. One that mentions it is not: the local `x` is the variable,
@@ -1815,7 +2015,8 @@ describe('hold: a caller local in a nested held call', () => {
     ).toEqual(value('D(18)'));
     expect(
       value(
-        H + 'function f(p) { id(id(do { let x = 3; Integrate(x => evaluate(p) * x) })) }; f(2)'
+        H +
+          'function f(p) { id(id(do { let x = 3; Integrate(x => evaluate(p) * x) })) }; f(2)'
       )
     ).toEqual([
       'Integrate',
@@ -1865,14 +2066,18 @@ describe('hold: a caller local in a nested held call', () => {
         value(`${H}function f(${params}) { id(${body}) }; f(${arg})`)
       );
     }
-    expect(value(H + 'function f(p) { id(id(D(evaluate(p) * y))) }; f(2)')).toBe(2);
     expect(
-      value(H + 'function f(p) { id(id(D(evaluate(p) * t^2 + Length("ab")))) }; f(2)')
+      value(H + 'function f(p) { id(id(D(evaluate(p) * y))) }; f(2)')
+    ).toBe(2);
+    expect(
+      value(
+        H +
+          'function f(p) { id(id(D(evaluate(p) * t^2 + Length("ab")))) }; f(2)'
+      )
     ).toEqual(['Multiply', 4, 't']);
-    expect(value(H + 'function f(p) { id(id(D(evaluate(p) * y * z))) }; f(2)')).toEqual([
-      'D',
-      ['Multiply', 2, 'y', 'z'],
-    ]);
+    expect(
+      value(H + 'function f(p) { id(id(D(evaluate(p) * y * z))) }; f(2)')
+    ).toEqual(['D', ['Multiply', 2, 'y', 'z']]);
   });
 
   // CE-2479: an integrand with no limit infers its parameters from the
@@ -1948,7 +2153,9 @@ describe('hold: a caller local in a nested held call', () => {
       );
     }
     expect(
-      value(H + 'function f(p) { id(id(Integrate(evaluate(p(x))))) }; f((t) => t^2)')
+      value(
+        H + 'function f(p) { id(id(Integrate(evaluate(p(x))))) }; f((t) => t^2)'
+      )
     ).toEqual(['Integrate', ['Function', ['Block', ['Power', 'x', 2]], 'x']]);
     expect(
       value(
@@ -2333,8 +2540,10 @@ describe('hold: a caller local below a node that is not a read', () => {
     'D(x^3, [evaluate(variable()), evaluate(bound())])',
     'limit(x, evaluate(variable()), evaluate(bound()))',
     'series(x, evaluate(variable()), 0, evaluate(bound()))',
-  ])('Hold leaves the computed name in %s for the inner binder', async (body) => {
-    const source = `
+  ])(
+    'Hold leaves the computed name in %s for the inner binder',
+    async (body) => {
+      const source = `
       let n = 0
       function variable() scope { n = n + 10; x }
       function bound() scope { n = n + 1; n }
@@ -2343,11 +2552,12 @@ describe('hold: a caller local below a node that is not a read', () => {
       ReleaseHold(h)
       (before, n)
     `;
-    expect(fresh().value(source)).toEqual(['Tuple', 1, 11]);
-    expect(
-      (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
-    ).toEqual(['Tuple', 1, 11]);
-  });
+      expect(fresh().value(source)).toEqual(['Tuple', 1, 11]);
+      expect(
+        (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
+      ).toEqual(['Tuple', 1, 11]);
+    }
+  );
 
   test.each([
     ['id(id(D(x^3, [evaluate(v), p])))', ['Multiply', 6, 'x']],
@@ -2357,13 +2567,16 @@ describe('hold: a caller local below a node that is not a read', () => {
     ['id(id(Integrate(evaluate(p)*x, x, 0, p)))', 4],
     ['id(id(Limit(evaluate(p)*x, evaluate(v), p)))', 4],
     ['id(id(Series(evaluate(p)*x, evaluate(v), 0, p)))', ['Multiply', 2, 'x']],
-  ] as const)('formula names, orders and bounds in %s', async (body, expected) => {
-    const source = `${H}function f(p, v) { ${body} }; f(2, x)`;
-    expect(fresh().value(source)).toEqual(expected);
-    expect(
-      (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
-    ).toEqual(expected);
-  });
+  ] as const)(
+    'formula names, orders and bounds in %s',
+    async (body, expected) => {
+      const source = `${H}function f(p, v) { ${body} }; f(2, x)`;
+      expect(fresh().value(source)).toEqual(expected);
+      expect(
+        (await executeEpsilAsync(new ComputeEngine(), source)).value?.json
+      ).toEqual(expected);
+    }
+  );
 
   test.each([
     ['id(Hold(evaluate(p) + p))', ['Hold', ['Add', 2, 'p']]],

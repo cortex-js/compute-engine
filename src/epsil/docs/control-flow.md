@@ -597,6 +597,16 @@ plusOne(x^2, x) - x^2
 // ➔ 1
 ```
 
+In a function, that symbol can be a parameter, and the value then has the
+argument in its place:
+
+```epsil
+hold slope(e, bind v) = D(e, v)
+function g(x) { slope(x^3, x) }
+g(3)
+// ➔ 27
+```
+
 The substitution is by **name**, and deliberately reaches inside the body's
 own binders (that is what ties `sum`'s index to the caller's variable), so it
 also reaches any *other* use of that name in the body: do not reuse a `bind`

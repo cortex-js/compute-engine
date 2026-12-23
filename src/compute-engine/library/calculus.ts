@@ -1,4 +1,3 @@
-import { isActivatedDefinition } from '../boxed-expression/ambient-chain.js';
 import {
   formulaEvaluation,
   prepareQuotation,
@@ -155,6 +154,10 @@ import {
   sameBindingDef,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
+import {
+  endedCallVariable,
+  isActivatedDefinition,
+} from '../boxed-expression/ambient-chain.js';
 import {
   memoDepsStillValid,
   snapshotMemoDeps,
@@ -475,10 +478,19 @@ function rebindEscapingBinderResult(
   const inlined = rewriteWithBinders(rebound, (s, shadowed) => {
     if (shadowed?.has(s.symbol) || (!point && !variables.includes(s.symbol)))
       return s;
-    const value =
+    let value =
       coordinate && variables.includes(s.symbol)
         ? coordinate
         : parameterActivationValue(ce, s);
+    if (value === undefined) {
+      value = endedCallVariableValue(ce, s, expression?.localScope?.parent);
+      // The symbol of the caller: the result stays a formula in it, as the
+      // value of a `D` does when its variable has a value.
+      if (isSymbol(value)) {
+        safeToFold = false;
+        return value;
+      }
+    }
     if (value === undefined) return s;
     if (
       value.freeVariables.some(
@@ -500,6 +512,27 @@ function rebindEscapingBinderResult(
   return inlined !== rebound && safeToFold
     ? inlined.evaluate({ numericApproximation })
     : inlined;
+}
+
+/** What `sym` stands for when it is the variable of a call that has ended
+ * (`endCallVariables()`): with `hold h(e, bind v) = y => D(e, v) + y`, the
+ * function that `h(x^2, x)` returns evaluates the `D` after the call.
+ * `around` is the static scope around the node that is evaluated. */
+function endedCallVariableValue(
+  ce: ComputeEngine,
+  sym: Expression & { symbol: string },
+  around: Scope | null | undefined
+): Expression | undefined {
+  let result: Expression | undefined;
+  // The variable can stand for the variable of a call around the call.
+  for (let def = sym.valueDefinition; def !== undefined;) {
+    const value = (endedCallVariable(def, ce.context.lexicalScope) ??
+      endedCallVariable(def, around)) as Expression | undefined;
+    if (value === undefined) break;
+    result = value;
+    def = isSymbol(value) ? value.valueDefinition : undefined;
+  }
+  return result;
 }
 
 /**

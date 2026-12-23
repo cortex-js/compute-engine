@@ -193,6 +193,8 @@ import {
   activationOnLinks,
   activationRecordOf,
   activationValuesOf,
+  activationView,
+  isCallVariablesScope,
   definingActivation,
   functionValueTemplateOf,
   isValueFreeScope,
@@ -4964,14 +4966,19 @@ export function markCaseClosure<T extends Expression | undefined>(
  * value of each in this call. A parameter has the value of its argument
  * (`parameters`, with the value of each), a local starts with no value, and
  * the `Declare` statement of the local writes its value there.
+ *
+ * `own` is the scope of the body that is applied, which stands for
+ * `bodyScope` (`registerFunctionValueScope()`). Its locals can have other
+ * names than those of `bodyScope` (`renameCapturingBinder()`).
  */
 function holdBodyLocals(
   frame: Scope,
   bodyScope: Scope,
+  own: Scope,
   parameters: ReadonlyMap<BoxedValueDefinition, Expression> = new Map()
 ): void {
   const values = new Map<object, unknown>(parameters);
-  for (const [name, binding] of bodyScope.bindings) {
+  for (const [name, binding] of own.bindings) {
     if (!isValueDefinitionHalf(binding)) continue;
     const def = binding.value as BoxedValueDefinition;
     if (def._blockLocal !== true || def._programVariable) continue;
@@ -5844,10 +5851,13 @@ function isParameterAround(
   name: string,
   binding: BoxedValueDefinition
 ): boolean {
-  for (let s = app.localScope?.parent ?? null; s !== null; s = s.parent) {
+  for (let s = app.localScope?.parent; s != null; s = s.parent) {
     const def = s.bindings.get(name);
-    if (def !== undefined)
-      return 'value' in def && sameBindingDef(def.value, binding);
+    if (def === undefined) continue;
+    if ('value' in def && sameBindingDef(def.value, binding)) return true;
+    // The variable of a call that was made with the variable of the call around
+    // it: both are the same variable of the caller.
+    if (!isCallVariablesScope(s)) return false;
   }
   return false;
 }
@@ -6729,6 +6739,31 @@ function bindingKeyedSubs(
     { setBuilders: true, capture: true }
   );
   return numerical === undefined ? result : numerical.close(result);
+}
+
+/**
+ * `value` with each occurrence of the variables `variables` replaced by its
+ * value, also in a function value and in a lazy collection, or `value` itself
+ * when a binder of it that cannot be renamed would capture a name of a value.
+ */
+export function withVariableValues(
+  value: Expression,
+  variables: ReadonlyArray<{
+    name: string;
+    definition: BoxedValueDefinition;
+    value: Expression;
+  }>
+): Expression {
+  if (variables.length === 0) return value;
+  try {
+    return bindingKeyedSubs(
+      value,
+      variables.map((v) => [v.definition, v.name, v.value, false])
+    );
+  } catch (e) {
+    if (!(e instanceof UnavoidableCapture)) throw e;
+    return value;
+  }
 }
 
 /** A lazy collection with the values of the variables that it reads
@@ -10783,6 +10818,110 @@ function liveScopeOf(ce: ComputeEngine, scope: Scope): Scope {
 }
 
 /**
+ * The names of `symbols`, the arguments at the `bind` parameters of the
+ * function that is being called, that the call binds in its own scope. A host
+ * can apply the literal with no call: then no variable is bound.
+ */
+function callVariableNames(
+  ce: ComputeEngine,
+  symbols: ReadonlyArray<Expression>
+): string[] {
+  const names = new Set<string>();
+  for (const symbol of symbols)
+    if (
+      isSymbol(symbol) &&
+      isBinderVariable(symbol.valueDefinition) &&
+      bindingInContext(ce, symbol.symbol, symbol.valueDefinition) !== undefined
+    )
+      names.add(symbol.symbol);
+  return [...names];
+}
+
+/**
+ * A scope with the parent `parent` where each of `names` is the variable of
+ * the call in progress (`callVariableNames()`).
+ *
+ * The caller's name can be the variable of a call around this one
+ * (`hold outer(e, bind u) = dd(e, u)`), so the scopes above it hold these
+ * variables too, for a function that outlives the calls. The walk ends at the
+ * first binding of the name that is not the variable of a binder.
+ */
+function callVariablesScope(
+  ce: ComputeEngine,
+  parent: Scope | null,
+  names: ReadonlyArray<string>
+): Scope | null {
+  const open = new Set(names);
+  const activations: [activation: Scope, names: string[]][] = [];
+  for (
+    let s: Scope | null | undefined = ce.context.lexicalScope;
+    s && open.size > 0;
+    s = s.parent
+  ) {
+    const own: string[] = [];
+    for (const name of open) {
+      const binding = s.bindings.get(name);
+      if (binding === undefined) continue;
+      if ('value' in binding && isBinderVariable(binding.value)) own.push(name);
+      else open.delete(name);
+    }
+    if (own.length > 0) activations.push([s, own]);
+  }
+  return activations.reduceRight<Scope | null>(
+    (outer, [activation, own]) => activationView(activation, own, outer),
+    parent
+  );
+}
+
+/**
+ * `block`, the body of a function whose `bind` parameters were replaced by
+ * the variables of the call, on a scope whose chain resolves each of `names`
+ * to the variable of the call (`callVariablesScope()`).
+ *
+ * A call frame chains to the scope where the function was defined, not to the
+ * scope of the call. The value of a `D` of the body is an expression in its
+ * variable, bound again by name on that chain when it leaves the `D`
+ * (`rebindEscapingCurrentScope()`): with `hold dd(e, bind v) = D(e, v)`, the
+ * `x` of the value of `dd(x^3, x)` must be the variable of the call, which the
+ * end of the call then gives to the caller (`leavingBindScope()`,
+ * `multi-clause.ts`). Without this scope it is a name of the scope of the
+ * definition of `dd`.
+ *
+ * `names` leaves out the names that the body holds itself. An occurrence
+ * of the body keeps its own binding, but the library makes symbols by name:
+ * with `hold h(e, bind v) = factor(x^2 + 2x + 1) + e`, the `x` of the value of
+ * `factor()` must not be the variable of the call `h(x^3, x)`. The value of a
+ * `D` or of another call of the body then still finds the variable
+ * (`symbolAround()`, `boxed-expression/utils.ts`).
+ *
+ * `template` is the body scope of the function as written: the scopes nested
+ * in the body have it as their parent, so a function that the body makes
+ * reaches the frame of the call, and this scope, through it.
+ */
+function withinCallVariables(
+  ce: ComputeEngine,
+  block: Expression,
+  template: Scope,
+  names: ReadonlyArray<string>
+): Expression {
+  const scope = block.localScope;
+  if (!isFunction(block, 'Block') || scope === undefined || names.length === 0)
+    return block;
+  const parent = callVariablesScope(
+    ce,
+    definingScopeOf(ce, scope) ?? ce.context.lexicalScope,
+    names
+  );
+  const bodyScope: Scope = { ...scope, parent };
+  registerFunctionValueScope(bodyScope, template);
+  return ce._fn('Block', block.ops, {
+    canonical: block.isCanonical,
+    scope: bodyScope,
+    metadata: { sourceOffsets: block.sourceOffsets },
+  });
+}
+
+/**
  * The function value that the evaluation of the function literal `fn`
  * makes when the scope it is written in is a block, a loop or a binder that
  * is being evaluated, or `undefined` when there is none. The value keeps the
@@ -12349,7 +12488,7 @@ function makeLambda(
       // The frame is an activation of the body scope: the `Declare`
       // statements of the body write the values of its locals there, as on
       // the parameterized `invoke` path.
-      holdBodyLocals(freshScope, bodyScope);
+      holdBodyLocals(freshScope, bodyScope, nullaryBody.localScope!);
       noteCallFrame(freshScope, bodyScope);
       // An application whose statements are awaited puts its call frame on
       // its own copy of the evaluation-context stack, as on the
@@ -12800,10 +12939,20 @@ function makeLambda(
       const value = substitutions[name];
       if (value !== undefined && isSymbol(value)) bindTargets.add(value.symbol);
     }
+    const variables = callVariableNames(
+      ce,
+      [...bound].flatMap((name) => substitutions[name] ?? [])
+    );
     const copies = new WeakSet<Expression>();
+    // The names of the symbols that the body itself holds.
+    const writtenNames = new Set<string>();
     const newBody = rewriteWithBinders(
       body,
-      (sym) => substitutions[sym.symbol] ?? sym,
+      (sym) => {
+        const value = substitutions[sym.symbol];
+        if (value === undefined) writtenNames.add(sym.symbol);
+        return value ?? sym;
+      },
       undefined,
       false,
       new Map(),
@@ -12813,7 +12962,7 @@ function makeLambda(
         latexOfWrittenArguments(app, ops, (sym) =>
           shadowed?.has(sym.symbol) ? undefined : substitutions[sym.symbol]
         ),
-      (node) => {
+      (node, shadowed) => {
         if (!isFunction(node) || copies.has(node)) return undefined;
         const held = !(
           node.isCanonical ||
@@ -12868,18 +13017,38 @@ function makeLambda(
             : names.filter(
                 (name) => bindTargets.has(name) && !binds.includes(name)
               );
+        const isReplaced = (name: string) =>
+          bound.has(name) && substitutions[name] !== undefined;
+        // The scope of a `D` or of a `Sum` does not hold the name of the
+        // parameter that is its variable: the name is read from its syntax.
+        const bindsReplaced =
+          node.localScope !== undefined &&
+          [...(declaredBinders(node, 'post')?.visibleFrom.keys() ?? [])].some(
+            isReplaced
+          );
         if (
           node.localScope === undefined ||
-          (stale.length === 0 &&
-            !names.some(
-              (name) => bound.has(name) && substitutions[name] !== undefined
-            ))
+          (stale.length === 0 && !bindsReplaced && !names.some(isReplaced))
         )
           return undefined;
         const bindings = new Map(node.localScope.bindings);
         for (const name of stale) bindings.delete(name);
+        // Around the binder, the name of its variable is the variable of the
+        // call. A `D` that the value of the call holds unevaluated is found
+        // by it to be a derivative in that variable (`isParameterAround()`). A
+        // binder of the body around this one that binds the same `bind`
+        // parameter is nearer: in `v => D(e, v)`, the variable around the `D`
+        // is the parameter of the function.
+        const rebound = [...(shadowed ?? [])]
+          .filter(isReplaced)
+          .map((name) => sym(substitutions[name]));
+        const outer = variables.filter((name) => !rebound.includes(name));
+        const parent =
+          !bindsReplaced || outer.length === 0
+            ? node.localScope.parent
+            : callVariablesScope(ce, node.localScope.parent, outer);
         const copy = ce._fn(node.operator, [...node.ops], {
-          scope: { ...node.localScope, bindings },
+          scope: { ...node.localScope, bindings, parent },
         });
         copies.add(copy);
         return copy;
@@ -12895,7 +13064,15 @@ function makeLambda(
       newBody,
       ascriptionForParameters(ce, lastStatement, keptPositions, restIndex)
     );
-    const reduced = ce.function('Function', [reducedBody, ...keptParams]);
+    const reduced = ce.function('Function', [
+      withinCallVariables(
+        ce,
+        reducedBody,
+        bodyScope,
+        variables.filter((name) => !writtenNames.has(name))
+      ),
+      ...keptParams,
+    ]);
     const result = apply(reduced, keptArgs, {
       ...options,
       bindParameters: undefined,
@@ -13989,7 +14166,7 @@ function makeLambda(
         bodyScope,
         parameterValues
       );
-    holdBodyLocals(freshScope, bodyScope, parameterValues);
+    holdBodyLocals(freshScope, bodyScope, bodyFn.localScope!, parameterValues);
     // The written argument behind a plain parameter's activation, for the
     // exact re-read of a jump in the body (`ApplyOptions.exactSources`,
     // `exact-argument-source.ts`). A destructured leaf has no argument of

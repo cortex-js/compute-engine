@@ -62,6 +62,16 @@
 
 ### Resolved Issues
 
+- **In a function, a `hold` function with a `bind` parameter gives the value
+  for the argument of the function** (CE-4120), when it differentiates or
+  integrates in that parameter, calls another `hold` function with it, or
+  returns a function or a collection. With `hold dd(e, bind v) = D(e, v)` and
+  `function g(x) { dd(x^3, x) }`, `g(3)` gave `3x^2` and now gives `27`. With
+  `hold h(e, bind v) = y => e + y` and `function k(x) { h(x^2, x) }`,
+  `k(3)(1)` gave `x^2 + 1` and now gives `10`. When a global `x` had a value,
+  `g(3)` could give a wrong number, computed with the global. An assignment
+  to a `bind` parameter in the body no longer changes the caller's variable.
+
 - **A derivative, an integral, a limit or a solution in a function or a list
   that a function returns has the values of the local variables** (CE-4194).
   With `function g(x) { let k = 2; z => D(k*t, t) }`, `g(3)(1)` is now 2; it was
