@@ -1849,7 +1849,7 @@ list(values): Expression
 
 A `List` of numbers, built without boxing each element.
 
-The elements are copied into a frozen array of machine numbers that the
+The elements are copied into an array of machine numbers that the
 list keeps as its store: `count`, `at`, `type`, `isSame` and `array`
 answer from it, and the boxed operands are built only if `ops` is read.
 The result is an ordinary canonical `List` in every other respect.
@@ -3525,11 +3525,11 @@ readonly _numericStore: readonly number[] | undefined;
 ```
 
 Internal. The numeric store of a `List` built by `ce.list()`: its
-elements as frozen machine numbers, from which the operands are boxed on
-the first read of `ops`. `undefined` for every other function
+elements as machine numbers, never written, from which the operands are
+boxed on the first read of `ops`. `undefined` for every other function
 expression. A walker that only looks for symbols or effects skips a node
 with a store instead of reading `ops`, which would box every element.
-The public view is `array`.
+The public view is `array`, which gives the same array.
 
 </MemberCard>
 
@@ -11214,6 +11214,7 @@ type ResolvedSerializeLatexOptions = Omit<SerializeLatexOptions,
   | "readsBackAsPointList"
   | "readsAsCardinality"
   | "readsAsMatrixPowerBase"
+  | "readsAsMatrixProduct"
   | "readsAsFunctionSymbol"
   | "readsAsLibraryCall"
   | "declarationOf"> & {
@@ -11221,6 +11222,7 @@ type ResolvedSerializeLatexOptions = Omit<SerializeLatexOptions,
   readsBackAsPointList: ((operands) => boolean | undefined) | undefined;
   readsAsCardinality: ((operand) => boolean | undefined) | undefined;
   readsAsMatrixPowerBase: ((base) => boolean | undefined) | undefined;
+  readsAsMatrixProduct: ((a, b) => boolean | undefined) | undefined;
   readsAsFunctionSymbol: ((name) => boolean | undefined) | undefined;
   readsAsLibraryCall: ((expr) => boolean | undefined) | undefined;
   declarationOf:   | ((name) => SymbolResolution | undefined)
@@ -16107,7 +16109,7 @@ list(values): Expression
 
 A `List` of numbers, built without boxing each element.
 
-The elements are copied into a frozen array of machine numbers that the
+The elements are copied into an array of machine numbers that the
 list keeps as its store: `count`, `at`, `type`, `isSame` and `array`
 answer from it, and the boxed operands are built only if `ops` is read.
 The result is an ordinary canonical `List` in every other respect.
@@ -18528,6 +18530,8 @@ readonly unknowns: readonly string[];
 All the symbols used in the expression that do not have a value
 associated with them, i.e. they are declared but not defined.
 
+`Missing` and `Nothing` are values, not unknowns: they are not listed.
+
 </MemberCard>
 
 <MemberCard>
@@ -19949,16 +19953,17 @@ The elements of a `List` as plain machine numbers, or `undefined`.
 
 Defined for a `List` whose every element is a machine number: an
 integer, a finite double, an infinity or `NaN`. A list built by
-`ce.list()` answers its own frozen array without boxing an element; an
-ordinary list answers a frozen array computed once from its elements.
+`ce.list()` answers the array that holds its numbers, with no copy; an
+ordinary list answers an array computed once from its elements.
 An element that is not a machine number — an exact rational such as
 `1/3`, a radical, a bignum with more digits than a double holds, a
 complex number, a symbol, a nested list — makes the answer `undefined`:
 the value is never approximated. Evaluate with `.N()` first to get the
 floats of an exact list.
 
-The array is frozen. It may be passed as is into a compiled function's
-argument bag.
+The array must not be modified: the expression reads it, and may share
+it with other expressions. It may be frozen, but is not always. It may be
+passed as is into a compiled function's argument bag.
 
 :category: Collections
 
@@ -24074,7 +24079,11 @@ subtyping. The spelling now fails to parse, with a migration hint.)
 
 <collection> ::= ( "collection" | "indexed_collection" ) ( "<" <type> ">" )?
 
-<name> ::= <identifier> ":"
+<name> ::= ( <identifier> | <unicode_name> | <verbatim_string> ) ":"
+
+<unicode_name> ::= a valid symbol name with a character that is not ASCII
+
+<verbatim_string> ::= any characters between backticks
 
 <identifier> ::= [a-zA-Z_][a-zA-Z0-9_]*
 

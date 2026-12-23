@@ -389,6 +389,9 @@ inUnit(2 km, "m")
 // ➔ 2000 m
 ```
 
+The exponent of a unit is a number, and does not read a variable either: with
+`let n = 2`, write `quantity(3, Evaluate(m^n))` for `3 m^2`.
+
 A call in a unit operand does not run either. Write `Evaluate` around it
 to compute the unit, for example to ask if a quantity is an energy:
 

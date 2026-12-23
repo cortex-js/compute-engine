@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.236.0 _2026-12-23_
+
 - **Limits of fractional powers at a pole keep the real sign.** At zero,
   `(1/x)^(2/3)` tends to positive infinity from both sides, while the cube
   root tends to negative infinity from the left and positive infinity from
