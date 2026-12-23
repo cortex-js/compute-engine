@@ -385,7 +385,14 @@ function collections(elements: (value: unknown) => unknown[]) {
     ArrayFrom: (xs: Sequence, type?: string) =>
       Object.defineProperties(elements(xs).slice(), {
         _array: { value: true },
-        _cellType: { value: type },
+        _cellType: {
+          // A copy of an array of any type keeps the type of its cells.
+          value:
+            type ??
+            (isMutableArray(xs) && '_cellType' in xs
+              ? xs._cellType
+              : undefined),
+        },
       }),
     Swap(a: unknown[], b: unknown[]) {
       if (!(

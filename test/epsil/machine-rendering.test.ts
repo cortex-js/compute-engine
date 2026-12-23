@@ -223,6 +223,113 @@ test.each([
   });
 });
 
+// CE-4299
+test('a quantity and a typed array print as in the interpreter', () => {
+  const text = ['3 m', 'arrayFrom([1, 2, 3], "number")'];
+  expect(
+    printed('print(quantity(3, "m"))\nprint(arrayFrom([1,2,3]))\n42')
+  ).toEqual({ interpreted: text, compiled: text, value: 42 });
+});
+
+test.each([
+  // The unit is canonical, and its order is not the order of the source.
+  ['units', 'print(quantity(3, "J/(kg*K)"), quantity(2, "1/s"), 5 km/h)'],
+  [
+    'computed units',
+    'print(quantity(3, "m") * quantity(2, "s"), quantity(3, "m")^2, unitConvert(3 km, "m"))',
+  ],
+  [
+    'roots of a unit',
+    'print(sqrt(quantity(9, "m/s")), quantity(4, "m")^(3/2), quantity(8, "m")^(1/3))',
+  ],
+  [
+    'a number divided by a quantity',
+    'print(4 / quantity(2, "s"), 6 / quantity(2, "m/s"))',
+  ],
+  ['a complex magnitude', 'print(quantity(1 + i, "m"))'],
+  [
+    'quantities in a collection',
+    'print([quantity(3, "m")], (quantity(3, "m"), 1), {a: quantity(3, "m")})',
+  ],
+  ['a view of quantities', 'print([quantity(k, "m") for k in 1..12])'],
+  [
+    'an interpolation',
+    'let s = "{quantity(3, "m")} {arrayFrom([1])}"\nprint(s)',
+  ],
+  ['the keys of `counts`', 'print(counts([quantity(3, "m")]))'],
+  ['infinity', 'print(-infinity, "{infinity}")'],
+  // The interpreter reads the type of the cells from the static type.
+  [
+    'the types of cells',
+    'print(arrayFrom(["a"]), arrayFrom([]), arrayFrom([(1, 2)]), arrayFrom([1, "a"]), arrayFrom([1], "real|string"))',
+  ],
+  ['a string type', 'print(arrayFrom(["a"], "\\"a\\"|\\"b\\""))'],
+  [
+    'a type of the program',
+    'type P = tuple<x: real, y: real>\nprint(arrayFrom([P(1, 2)]))',
+  ],
+  ['a long array', 'print(arrayFrom(1..16), arrayFrom(1..17))'],
+  ['a stored cell', 'let a = arrayFrom([1, 2])\na[1] = 7\nprint([a], (a, 1))'],
+  [
+    'an array that holds itself',
+    'let a = arrayFrom([1, 2], "any")\na[1] = a\nprint(a)\na[1] = [a]\nprint(a)',
+  ],
+  [
+    'an array made from a parameter',
+    'function f(xs) { print(arrayFrom(xs)) }\nf([1, 2])',
+  ],
+  [
+    'a copy of an array with no cell type',
+    'function f(xs: array) { print(arrayFrom(xs)) }\nf(arrayFrom([1, 2], "integer"))',
+  ],
+  [
+    'an array made in a pipe',
+    'print([1, 2] |> arrayFrom(_), [1, 2] |> arrayFrom(_, "real"))',
+  ],
+  [
+    'swapped arrays',
+    'let a = arrayFrom([1])\nlet b = arrayFrom([2], "number")\nswap(a, b)\nprint(a, b)',
+  ],
+  [
+    'an object and a record',
+    'type R = record{n: integer, m: string}\ntype S = object{r: R, n: integer}\n' +
+      'let s = S(r: R(1, "b"), n: 2)\nprint(s, [s])',
+  ],
+  [
+    'an empty dictionary',
+    'type S = object{data: any}\nprint({}, {a: {}}, S(data: {}))',
+  ],
+  [
+    'an object that holds itself',
+    'type S = object{n: any}\nlet s = S(n: 1)\ns.n = s\nprint("{s}")',
+  ],
+])('the text of a value matches the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(source + '\n42');
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
+test.each([
+  'print([1, 2] |> arrayFrom)',
+  'print(arrayFrom([1, 2]) |> x => x)',
+  'let make = arrayFrom\nprint(make([1, 2]))',
+])('an array with an undetermined cell type declines: %s', (source) => {
+  expect(
+    compileEpsil('print(1)\n' + source, { structured: true })
+  ).toMatchObject({
+    kind: 'declined',
+    message: expect.stringContaining('Cannot tell the type of the cells'),
+  });
+});
+
+test('an undetermined cell type compiles when no text shows it', () => {
+  const result = compileEpsil('let a = [1, 2] |> arrayFrom\na[2]', {
+    structured: true,
+  });
+  if (result.kind !== 'compiled') throw Error(result.message);
+  expect(result.program.link({}).run()).toBe(2);
+});
+
 test('parallel passes may execute in clause order, with fresh reductions', () => {
   const result = compileEpsil(
     'let bins = zeros(2)\nparallel for x in [1,2,2] { bins[x] += 1 }\n' +

@@ -7,6 +7,8 @@ import { initializer } from './machine-facts.js';
 import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine } from '../compute-engine.js';
 import { relations, type verifyMachinePlan } from './machine-plan.js';
+import { arrayCellType } from '../common/type/array-storage.js';
+import { typeToString } from '../common/type/serialize.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
   machineValue,
@@ -82,6 +84,20 @@ export function lowerMachineProgram(
     throw new UnsupportedProgram(node, reason);
   };
   const id = (node: Node) => symbol(node) || fail(node);
+  // The text of an array shows the type of its cells, which the interpreter
+  // reads from the static type of the call of `arrayFrom`.
+  const writesText =
+    plan.logSites.size > 0 ||
+    [...plan.calls.values()].some(({ name }) =>
+      ['String', 'Counts'].includes(name)
+    );
+  const unknownCells = (node: Node) =>
+    writesText &&
+    fail(
+      node,
+      'Cannot tell the type of the cells, which the text of an array shows. ' +
+        'Write it as the second argument: `arrayFrom(_, "number")`.'
+    );
   const prelude: string[] = [];
   const { formulas, analytic } = plan;
   const core = host ? undefined : prepareCoreCalls(plan.kernels, engine);
@@ -177,6 +193,7 @@ export function lowerMachineProgram(
       // Host results, observations and snapshots cannot carry live functions.
       if (host && !operator(node))
         return fail(node, 'A runtime function cannot escape the activation.');
+      if (name === 'ArrayFrom' && !operator(node)) unknownCells(node);
       return reference(node);
     }
     if (
@@ -816,6 +833,17 @@ export function lowerMachineProgram(
           (shape ? ',' + quote(shape) : '') +
           ')'
         );
+      }
+      case 'ArrayFrom': {
+        // A copy of an `array` with no cell type takes the type of its source
+        // at run time.
+        const type = plan.arrayType(node);
+        if (type === undefined) unknownCells(node);
+        const cells = type && arrayCellType(type);
+        const values = cells
+          ? [read(a), quote(typeToString(cells))]
+          : args.map(argument);
+        return resolve(node, head, env) + '(' + values.join(',') + ')';
       }
       case 'Timing':
         selection?.record(node, 'helper', { helper: 'Timing' });

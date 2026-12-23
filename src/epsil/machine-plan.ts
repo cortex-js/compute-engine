@@ -1353,7 +1353,24 @@ export function verifyMachinePlan(
     standard,
     callArity,
   });
+  /** The type of the array that a call of `arrayFrom` makes. A call that is
+   * an operand of a pipe has no checked type: its second argument names the
+   * type of the cells, and the interpreter gives the type `any` to the cells
+   * of `arrayFrom(_)`. */
+  function arrayType(n: Node): Type | undefined {
+    const checked = sites.checked.get(n);
+    if (checked) return checked.type.type;
+    const [source, type] = operands(n);
+    const cells = type ? stringValue(type) : symbol(source) === '_' && 'any';
+    if (!cells) return undefined;
+    try {
+      return program.engine.type(`array<${cells}>`).type;
+    } catch {
+      return undefined;
+    }
+  }
   return {
+    arrayType,
     fanout,
     pipes,
     typeTests,

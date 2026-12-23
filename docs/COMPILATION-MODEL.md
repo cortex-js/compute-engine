@@ -239,6 +239,19 @@ once, or an issue file.
 One line each: the target, the program, the compiled value, the
 interpreter's value. A line is removed when the case declines or is fixed.
 
+- structured Epsil program (`compileEpsil(source, { structured: true })`)
+  (crafted): `print(quantity(4, "m")^0.5)` prints `2 sqrt(m)`, and the
+  interpreter prints `2 m^0.5`: the program holds the exponents `1/2` and
+  `0.5` as the same number. A fraction with a denominator above 12 prints as a
+  decimal: `quantity(1, "m")^(5/17)` prints `1 m^0.29411764705882354`, and the
+  interpreter prints `1 m^(5/17)`.
+- structured Epsil program (plausible?): `let u = "km"; print(quantity(3, u))`
+  prints `3 km`, and the interpreter, which reads `u` as the name of a unit,
+  prints `3 u`. Write `quantity(3, Evaluate(u))`.
+- structured Epsil program (crafted): `print(["\u{7}"])` prints the escape
+  `\u0007`, and the interpreter prints the character.
+- structured Epsil program (crafted): `print(regExp("a"))` prints
+  `{"source":"a","flags":"u"}`, and the interpreter prints `RegExp("a")`.
 - `javascript` (crafted): the option `inputs` with a name that the program
   declares: `let k = 2; function p(x: real) = x + k; p(u) * k` with
   `inputs: { u: 'real', k: 'real' }`, run with `u = 4` and `k = 100`, gives

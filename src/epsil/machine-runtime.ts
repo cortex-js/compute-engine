@@ -1,6 +1,7 @@
 import { Complex } from 'complex.js';
 import { besselI, sinc } from '../compute-engine/numerics/special-functions.js';
 import { DISPLAY_MATERIALIZATION } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
+import { MAX_DISPLAYED_ARRAY_CELLS } from '../compute-engine/boxed-expression/object-walk.js';
 import { Proposition } from '../compute-engine/symbolic/logic-utils.js';
 import { machineRendering } from './machine-rendering.js';
 import { machineColors, MachineColor, colorMatches } from './machine-colors.js';
@@ -27,6 +28,7 @@ import {
   orthogonalPolynomialComplex,
 } from '../compute-engine/numerics/orthogonal-polynomials.js';
 import { machineText } from './machine-text.js';
+import { unitText } from './machine-unit-text.js';
 import {
   type UnitExpression,
   cancelUnitFactors,
@@ -231,8 +233,57 @@ function project(x: unknown, part: 'Re' | 'Im' | 'Conjugate'): unknown {
   return part === 'Conjugate' ? x.conjugate() : part === 'Im' ? x.im : x.re;
 }
 
+// The arrays and objects whose text is in progress. Each can hold itself.
+const open = new Set<object>();
+
+function reference(x: object, elided: string, write: () => string): string {
+  if (open.has(x)) return elided;
+  open.add(x);
+  try {
+    return write();
+  } finally {
+    open.delete(x);
+  }
+}
+
+function arrayText(x: unknown[] & { _cellType?: string }): string {
+  const type = x._cellType ?? 'any';
+  const summary = 'array<' + type + '> of ' + x.length;
+  if (x.length > MAX_DISPLAYED_ARRAY_CELLS) return summary;
+  return reference(
+    x,
+    summary,
+    () =>
+      'arrayFrom([' +
+      x.map(nestedText).join(', ') +
+      '], ' +
+      JSON.stringify(type) +
+      ')'
+  );
+}
+
+/** The text of a value of a record or an object type of the program. */
+function nominalText(x: object, name: string): string {
+  if (!(mutable in x))
+    return name + '(' + Object.values(x).map(nestedText).join(', ') + ')';
+  return reference(
+    x,
+    name + '(...)',
+    () =>
+      name +
+      '(' +
+      Object.entries(x)
+        .map(([k, v]) => k + ': ' + nestedText(v))
+        .join(', ') +
+      ')'
+  );
+}
+
 function text(x: unknown): string {
+  if (x === Infinity) return '+oo';
+  if (x === -Infinity) return '-oo';
   if (x instanceof MachineColor) return x.toString();
+  if (x instanceof Quantity) return text(x.value) + ' ' + unitText(x.unit);
   if (x instanceof MachineCharacter) return x.value;
   if (x instanceof Complex) {
     // Complex.toString drops small components. Keep every binary64 digit.
@@ -244,6 +295,7 @@ function text(x: unknown): string {
   }
   if (Array.isArray(x) && kind(x))
     return String(kind(x)) + '(' + x.map(nestedText).join(', ') + ')';
+  if (isMutableArray(x)) return arrayText(x);
   if (Array.isArray(x)) {
     const values = x.map(nestedText);
     if (isSet(x)) return 'Set(' + values.join(', ') + ')';
@@ -253,14 +305,20 @@ function text(x: unknown): string {
   }
   if (x === null) return 'nothing';
   if (x === undefined) return 'missing';
-  if (typeof x === 'object' && Object.getPrototypeOf(x) === null)
+  const name = kind(x);
+  if (typeof x === 'object' && typeof name === 'string')
+    return nominalText(x, name);
+  if (typeof x === 'object' && Object.getPrototypeOf(x) === null) {
+    const entries = Object.entries(x);
+    if (!entries.length) return '{->}';
     return (
       '{' +
-      Object.entries(x)
+      entries
         .map(([k, v]) => JSON.stringify(k) + ' -> ' + nestedText(v))
         .join(', ') +
       '}'
     );
+  }
   if (x instanceof MachineDistribution) return x.toString();
   if (typeof x === 'object' && x) return JSON.stringify(x);
   return String(x);
@@ -784,7 +842,9 @@ export function machineRuntime(
           ])
         : x instanceof Quantity && typeof y === 'number'
           ? new Quantity(x.value / y, x.unit)
-          : math.Divide(x, y),
+          : y instanceof Quantity && typeof x === 'number'
+            ? measured(x / y.value, ['Power', unitOf(y.unit), -1])
+            : math.Divide(x, y),
     Element: (x: unknown, xs: unknown[] | string) =>
       typeof xs === 'string'
         ? machineText.Characters(xs).includes(String(x))
