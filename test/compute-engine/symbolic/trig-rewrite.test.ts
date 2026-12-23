@@ -777,6 +777,114 @@ describe('TrigReduce: products of an exponential and a circular function (CE-412
   });
 });
 
+describe('TrigReduce: products of functions of a constant (CE-4176)', () => {
+  const run = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value!;
+
+  test('the witness programs', () => {
+    expect(run('trigReduce(tan(1) * cos(1)^2)').toString()).toBe(
+      '1/2 * sin(2)'
+    );
+    expect(run('trigReduce(sin(pi/7)^2)').toString()).toBe(
+      '1/2 - 1/2 * cos(2/7 * pi)'
+    );
+    expect(run('trigReduce(sinh(1)^2)').toString()).toBe(
+      '-1/2 + 1/2 * cosh(2)'
+    );
+  });
+
+  test.each([
+    ['sin(1) * cos(1) / x', 'sin(2) / (2x)'],
+    ['(sin(1) + cos(1))^2', '1 + sin(2)'],
+    ['sin(-1) * cos(1)', '-1/2 * sin(2)'],
+    ['cos(x) * cos(1)^2', '1/4 * cos(x - 2) + 1/4 * cos(x + 2) + 1/2 * cos(x)'],
+    // A multiple of one angle is the angle of another factor
+    ['sin(1)^2 * cos(2)', '-1/4 - 1/4 * cos(4) + 1/2 * cos(2)'],
+    ['sinh(1) * cosh(1)', '1/2 * sinh(2)'],
+    ['sinh(x) * sinh(1)', '-1/2 * cosh(x - 1) + 1/2 * cosh(x + 1)'],
+    ['sinh(2) * cosh(1)', '1/2 * sinh(1) + 1/2 * sinh(3)'],
+    ['e * sinh(1)', '-1/2 + 1/2 * sinh(2) + 1/2 * cosh(2)'],
+    // An imaginary angle changes a circular function to a hyperbolic one
+    ['sin(i)^2', '1/2 - 1/2 * cosh(2)'],
+    ['sinh(i)^2', '-1/2 + 1/2 * cos(2)'],
+    // The special values
+    ['sinh(i * pi/4)^2', '-1/2'],
+    ['cos(pi/3)^2', '1/4'],
+    ['sin(pi/8)^4', '3/8 - sqrt(2)/4'],
+    ['cos(x) * cos(pi/3)^2', '1/4 * cos(x)'],
+    // One function of a constant is not a product
+    ['cos(pi)', 'cos(pi)'],
+    ['x * sin(pi/2)', 'x * sin(1/2 * pi)'],
+    // The angles `x(6 - √2)` and `x(√2 - 6)` are opposite
+    [
+      'sin(6x) * cos(sqrt(2) * x)',
+      '1/2 * sin(x * (6 - sqrt(2))) + 1/2 * sin(x * (6 + sqrt(2)))',
+    ],
+    ['sin(x * (sqrt(2) - 1))', 'sin(x * (-1 + sqrt(2)))'],
+    ['cos(x * (1 - sqrt(2)))', 'cos(x * (-1 + sqrt(2)))'],
+    [
+      'sinh(x * (sqrt(2) - 1))^3',
+      '-3/4 * sinh(x * (-1 + sqrt(2))) + 1/4 * sinh(3x * (-1 + sqrt(2)))',
+    ],
+    // A negative power of `e` with nothing to pair with stays as it is
+    ['x * e^(-2)', 'x / e^2'],
+    ['cosh(x) * e^(-2)', 'cosh(x) / e^2'],
+  ])('trigReduce(%s)', (source, expected) => {
+    const e = run(source);
+    const r = run(`trigReduce(${source})`);
+    expect(r.toString()).toBe(expected);
+    expect(JSON.stringify(r.json)).not.toMatch(/Complex|ImaginaryUnit/);
+    const value = (x: Expression) => x.subs({ x: 0.7 }).N().re;
+    expect(value(r)).toBeCloseTo(value(e), 9);
+    expect(run(`trigReduce(${r.toString()})`).toString()).toBe(r.toString());
+  });
+
+  test.each([
+    ['1 / (4e^100)', Math.exp(-100) / 4],
+    ['e^(-100) * sin(1)', Math.exp(-100) * Math.sin(1)],
+    ['sin(1e-10)^2', 1e-20],
+    ['sinh(1e-10)^2', 1e-20],
+    // At x = 0, the other term of the sum is 0
+    ['cosh(x) / e^100 + x * sin(1)', Math.exp(-100)],
+    ['cosh(x) / e^100 + x * sinh(1)', Math.exp(-100)],
+    ['e^(-100) * sin(1) + x * e^100 * cos(1)', Math.exp(-100) * Math.sin(1)],
+  ])('the small value of %s keeps its digits', (source, expected) => {
+    const r = run(`trigReduce(${source})`).subs({ x: 0 }).N().re;
+    expect(r / expected).toBeCloseTo(1, 9);
+  });
+
+  test('equal angles with a constant sum as a factor are collected', () => {
+    const r = run('trigReduce(sin(sqrt(2) * x) * cos(6x) * cos(x))');
+    expect(r.nops).toBe(4);
+    expect(JSON.stringify(r.json)).not.toMatch(/Complex|ImaginaryUnit/);
+    const value = Math.sin(0.7 * Math.SQRT2) * Math.cos(4.2) * Math.cos(0.7);
+    expect(r.subs({ x: 0.7 }).N().re).toBeCloseTo(value, 9);
+    // The pole cancels when the coefficients are `i` and `-i`
+    expect(
+      run(
+        'trigReduce(tan(i * x * (sqrt(2) - 1)) * cos(-i * x * (sqrt(2) - 1)))'
+      ).toString()
+    ).toBe('i * sinh(x * (-1 + sqrt(2)))');
+  });
+
+  test('a high power has one term for each multiple of the angle', () => {
+    const r = run('trigReduce(sin(1)^100)');
+    expect(r.nops).toBe(51);
+    expect(r.N().re).toBeCloseTo(Math.sin(1) ** 100, 9);
+  });
+
+  test('the angles are in the unit of the engine', () => {
+    const ce = new ComputeEngine();
+    ce.angularUnit = 'deg';
+    const reduce = (e: any) => ce.box(['TrigReduce', e]).evaluate().toString();
+    expect(reduce(['Power', ['Sin', 1], 2])).toBe('1/2 - 1/2 * cos(2)');
+    expect(reduce(['Power', ['Sin', 45], 2])).toBe('1/2');
+    expect(reduce(['Multiply', ['Cos', 6], ['Cos', ['Sqrt', 2]]])).toBe(
+      '1/2 * cos(-6 - sqrt(2)) + 1/2 * cos(-6 + sqrt(2))'
+    );
+  });
+});
+
 describe('Trig rewrite: angular units', () => {
   const Z = ['Multiply', ['Complex', 1, 1], 'x'];
   const W = ['Multiply', ['Complex', 1, -1], 'x'];

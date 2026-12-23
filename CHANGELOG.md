@@ -281,6 +281,16 @@
   expression that is not an exact number, such as `Sqrt(1 + 10^-30)`, is still
   equal to `h(1)` (CE-4347).
 
+- **`trigReduce` reduces a product of functions of a constant** (CE-4176).
+  `trigReduce(tan(1) * cos(1)^2)` was a sum of four terms with imaginary
+  coefficients and is now `1/2 * sin(2)`, `trigReduce(sin(pi/7)^2)` is
+  `1/2 - 1/2 * cos(2/7 * pi)`, and `trigReduce(sinh(1)^2)`, which kept the term
+  `1 / (4e^2)`, is `-1/2 + 1/2 * cosh(2)`. In the same way,
+  `trigReduce(sin(6x) * cos(sqrt(2) * x))` no longer has imaginary
+  coefficients. A constant power of `e` with a negative exponent is no longer
+  written with `cosh` and `sinh`, whose difference loses digits:
+  `trigReduce(x * e^(-2))` was `x * cosh(2) - x * sinh(2)` and is now `x / e^2`.
+
 - **`trigReduce` keeps a term that has a constant with no finite value**
   (CE-4178). `trigReduce(sec(pi/2) * cos(pi/2)^2)` was `0`, but `sec(pi/2)` is a
   pole and the product has no value. The term now stays as it is, and its
