@@ -50,6 +50,12 @@ import {
   symbol,
 } from '../../math-json/utils.js';
 import { isValidSymbol, validateSymbol } from '../../math-json/symbols.js';
+import {
+  NUMBER_LIST_MIN_LENGTH,
+  numberListData,
+  numberListOfElements,
+  type NumberListData,
+} from '../../math-json/number-list.js';
 import { checkDeadline } from '../../common/interruptible.js';
 
 import { isOne } from '../numerics/rationals.js';
@@ -2444,6 +2450,28 @@ function serializedOperands(
   );
 }
 
+/** Is `List` the operator of the library in `scope`, or in the current scope?
+ * A user definition of `List` gets the elements as operands. */
+function isLibraryList(ce: ComputeEngine, scope: Scope | undefined): boolean {
+  return scope === undefined
+    ? !shadowsLibraryName(ce, 'List')
+    : ce._inScope(scope, () => !shadowsLibraryName(ce, 'List'));
+}
+
+/** The canonical `List` of the numbers `data`, which it shares. */
+function boxNumberList(
+  ce: ComputeEngine,
+  data: NumberListData,
+  metadata?: Metadata
+): Expression {
+  return new BoxedFunction(ce, 'List', undefined, {
+    canonical: true,
+    metadata,
+    numericStore: data.values,
+    numericStoreFloats: data.floats,
+  });
+}
+
 function boxInternal(
   ce: ComputeEngine,
   expr: null | undefined | NumericValue | ExpressionInput,
@@ -2514,6 +2542,16 @@ function boxInternal(
   //  Box a function
   //
   if (Array.isArray(expr)) {
+    // A long list of numbers is boxed with a numeric store, in every form: as
+    // for a number literal, its raw form is its canonical form.
+    if (
+      expr[0] === 'List' &&
+      expr.length > NUMBER_LIST_MIN_LENGTH &&
+      isLibraryList(ce, options.scope)
+    ) {
+      const numbers = numberListOfElements(expr);
+      if (numbers !== undefined) return boxNumberList(ce, numbers);
+    }
     if (typeof expr[0] !== 'string') {
       // A function-literal head (or any boxed/array expression head) is
       // treated as an application, e.g.
@@ -2630,6 +2668,15 @@ function boxInternal(
       : undefined;
 
     if ('fn' in expr) {
+      const data = numberListData(expr);
+      if (
+        (data !== undefined ||
+          (expr.fn[0] === 'List' && expr.fn.length > NUMBER_LIST_MIN_LENGTH)) &&
+        isLibraryList(ce, options.scope)
+      ) {
+        const numbers = data ?? numberListOfElements(expr.fn);
+        if (numbers !== undefined) return boxNumberList(ce, numbers, metadata);
+      }
       const [fnName, ...ops] = expr.fn;
       boxingDepth += 1;
       const fn = (

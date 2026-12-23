@@ -29,6 +29,12 @@ import {
   matchesString,
   matchesNumber,
 } from '../../math-json/utils.js';
+import {
+  NUMBER_LIST_MIN_LENGTH,
+  numberJson,
+  numberListExpression,
+  plainDouble,
+} from '../../math-json/number-list.js';
 
 import {
   ParseLatexOptions,
@@ -80,6 +86,7 @@ import {
   KEYWORD_PARSE_HANDLERS,
   normalizeKeywordText,
   normalizeContinuationRanges,
+  parseBrackets,
 } from './dictionary/definitions-core.js';
 import { isFunctionArgumentStopSuspended } from './dictionary/definitions-trigonometry.js';
 import {
@@ -88,6 +95,7 @@ import {
   SPACING_PARSE_HANDLERS,
 } from './decoration-handlers.js';
 import { ApplicationPolicy } from './application-policy.js';
+import { NUMBER_LIST_HANDLERS } from './number-list-handlers.js';
 import { continuationRanges } from './range-provenance.js';
 import {
   getSymbolToUnicode,
@@ -4151,6 +4159,156 @@ export class _Parser implements Parser {
     }
   }
 
+  /** Does the default dictionary give the meaning of `-`, of `,` and of the
+   * brackets that `defs`, the entries of an opening bracket, close with `]`? */
+  private hasDefaultListSyntax(
+    defs: readonly IndexedMatchfixEntry[]
+  ): boolean {
+    const isDefault = (x: { parse: unknown }) =>
+      NUMBER_LIST_HANDLERS.has(x.parse as object);
+    const { prefixByTrigger, infixByTrigger } = this._dictionary;
+    return (
+      defs.every(
+        (x) =>
+          isDefault(x) ||
+          !(x.closeTokens.has(']') || x.closeTokens.has('\\rbrack'))
+      ) &&
+      prefixByTrigger.get('-')?.every(isDefault) === true &&
+      infixByTrigger.get(',')?.every(isDefault) === true
+    );
+  }
+
+  /**
+   * Parse a list whose elements all are machine numbers written with digits,
+   * such as `[1, -2.5, 3e-7]`, or return `null` with the parser at the same
+   * position: the list is then read as any other enclosure, with the same
+   * value.
+   *
+   * The sign of an element is part of the number: `[-2, 3]` is
+   * `["List", -2, 3]`, not `["List", ["Negate", 2], 3]`. A list from
+   * `NUMBER_LIST_MIN_LENGTH` numbers keeps them in one array
+   * (`numberListExpression()`).
+   *
+   * The scan reads an element of a sign, digits and a point itself. It reads
+   * any other notation (an exponent, a digit group) with `parseNumber()`. It
+   * is not used with a dictionary that has its own `[`, `-` or `,`
+   * (`hasDefaultListSyntax()`), nor when `.` or `,` groups digits.
+   */
+  private parseNumberList(
+    defs: readonly IndexedMatchfixEntry[]
+  ): MathJsonExpression | null {
+    // The spans and the LaTeX of each element are recorded one by one.
+    if (this._exprSpans !== null || this._exprLatex !== null) return null;
+    const mode = this.options.parseNumbers;
+    if (mode !== 'auto' && mode !== 'decimal') return null;
+    if (!this.options.skipSpace) return null;
+    const format = this._numberFormatTokens;
+    if (
+      format.decimalSeparatorTokens[0] === ',' ||
+      [',', '.'].includes(format.wholeDigitGroupSeparatorTokens[0]) ||
+      [',', '.'].includes(format.fractionalDigitGroupSeparatorTokens[0])
+    )
+      return null;
+    const def = defs.find((x) => x.parse === parseBrackets);
+    if (def === undefined || !this.hasDefaultListSyntax(defs)) return null;
+
+    const start = this.index;
+    if (!this.matchDelimiter(def.openTrigger, def.closeTrigger)) return null;
+    const close = this._boundaries[this._boundaries.length - 1].tokens[0];
+    const fail = () => {
+      this.removeBoundary();
+      this.index = start;
+      return null;
+    };
+
+    const tokens = this._tokens;
+    const values: number[] = [];
+    // The MathJSON of each element, while the list is short.
+    const elements: MathJsonExpression[] = [];
+    // The indexes of the floats with an integer value, and whether there is
+    // an exact integer: one flag tells them apart in a `NumberListData`.
+    const floatIntegers = new Set<number>();
+    let exactInteger = false;
+
+    for (;;) {
+      if (tokens[this.index] === '<space>') this.skipSpaceTokens();
+      let i = this.index;
+      let text = '';
+      if (tokens[i] === '-') {
+        text = '-';
+        i += 1;
+      }
+      let digits = 0;
+      let point = false;
+      for (; i < tokens.length; i++) {
+        const c = tokens[i];
+        if (c.length === 1 && c >= '0' && c <= '9') digits += 1;
+        else if (c === '.' && !point && digits > 0) point = true;
+        else break;
+        text += c;
+      }
+      let value: number;
+      let floatInteger: boolean;
+      if (
+        digits > 0 &&
+        digits <= 15 &&
+        tokens[i - 1] !== '.' &&
+        (tokens[i] === ',' || tokens[i] === close)
+      ) {
+        value = Number(text);
+        floatInteger = point && Number.isInteger(value);
+        this.index = i;
+      } else {
+        const from = this.index;
+        const number = this.parseNumber();
+        if (typeof number === 'number') text = String(number);
+        else if (typeof number === 'object' && number && 'num' in number)
+          text = number.num;
+        else return fail();
+        // Two signs (`--2`) are not the sign of a number.
+        if (/^[\s+-]*[+-]\s*[+-]/.test(this.latex(from, this.index)))
+          return fail();
+        const plain = plainDouble(text);
+        if (plain === undefined) return fail();
+        ({ value, floatInteger } = plain);
+      }
+
+      if (value === 0) {
+        value = 0;
+        if (text.startsWith('-')) text = text.slice(1);
+      }
+      if (floatInteger) floatIntegers.add(values.length);
+      else if (Number.isInteger(value)) exactInteger = true;
+      values.push(value);
+      if (values.length < NUMBER_LIST_MIN_LENGTH)
+        elements.push(
+          Number.isInteger(value) && !floatInteger
+            ? numberJson(value, false)
+            : { num: text }
+        );
+
+      if (this.match(',')) continue;
+      this.skipVisualSpace();
+      if (this.match(',')) continue;
+      if (this.matchBoundary()) break;
+      return fail();
+    }
+
+    if (values.length < NUMBER_LIST_MIN_LENGTH)
+      return ['List', ...elements] as MathJsonExpression;
+    if (exactInteger && floatIntegers.size > 0)
+      return [
+        'List',
+        ...values.map((x, k) => numberJson(x, floatIntegers.has(k))),
+      ] as MathJsonExpression;
+    // `slice()` gives an array of the exact length: one that grew has unused
+    // room, and the list keeps it.
+    return numberListExpression({
+      values: values.slice(),
+      floats: floatIntegers.size > 0,
+    });
+  }
+
   /**
    * An enclosure is an opening matchfix operator, an optional expression,
    * optionally followed multiple times by a separator and another expression,
@@ -4177,6 +4335,9 @@ export class _Parser implements Parser {
     if (defs.length === 0 && !lookupToken) {
       defs = [...this.getDefs('matchfix')] as IndexedMatchfixEntry[];
     }
+
+    const numbers = this.parseNumberList(defs);
+    if (numbers !== null) return numbers;
 
     //
     // Try each potentially matching def

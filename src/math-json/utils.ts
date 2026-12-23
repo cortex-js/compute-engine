@@ -10,6 +10,7 @@ import type {
   MathJsonDictionaryObject,
   DictionaryValue,
 } from './types.js';
+import { numberListData } from './number-list.js';
 
 export const MISSING: MathJsonExpression = ['Error', "'missing'"];
 
@@ -122,6 +123,8 @@ export function operator(
 
   if (expr === null || expr === undefined) return '';
 
+  // Without building the elements of a long list of numbers.
+  if (numberListData(expr) !== undefined) return 'List';
   if (isFunctionObject(expr)) return expr.fn[0];
 
   return '';
@@ -155,6 +158,8 @@ export function operand(
 export function nops(expr: MathJsonExpression | null | undefined): number {
   if (expr === null || expr === undefined) return 0;
   if (Array.isArray(expr)) return Math.max(0, expr.length - 1);
+  const numbers = numberListData(expr);
+  if (numbers !== undefined) return numbers.values.length;
   if (isFunctionObject(expr)) return Math.max(0, expr.fn.length - 1);
   return 0;
 }

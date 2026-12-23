@@ -2751,7 +2751,7 @@ export interface IComputeEngine {
   /**
    * A `List` of numbers, built without boxing each element.
    *
-   * The elements are copied into a frozen array of machine numbers that the
+   * The elements are copied into an array of machine numbers that the
    * list keeps as its store: `count`, `at`, `type`, `isSame` and `array`
    * answer from it, and the boxed operands are built only if `ops` is read.
    * The result is an ordinary canonical `List` in every other respect.

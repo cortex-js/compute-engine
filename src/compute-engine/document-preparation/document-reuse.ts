@@ -1,5 +1,10 @@
 import type { BoxedDefinition, Expression, Scope } from '../global-types.js';
 import type { MathJsonExpression } from '../../math-json/types.js';
+import {
+  numberListData,
+  sameNumberList,
+  type NumberListData,
+} from '../../math-json/number-list.js';
 import type { Type } from '../../common/type/types.js';
 
 /** The key of the record that a revision keeps for a later revision that
@@ -40,8 +45,8 @@ export type ReusedDefinition = {
   readonly head: string;
   /** The names of the component of the row, sorted. */
   readonly group: readonly string[];
-  /** The JSON of the parse of the body of the row. */
-  readonly parsed: string;
+  /** The parse of the body of the row (`parseKey()`). */
+  readonly parsed: ParseKey;
   /** The JSON of the references of the row. */
   readonly references: string;
   /** The binding of the revision scope under each name that the settle of
@@ -74,6 +79,19 @@ export type DocumentReuse = {
 
 export function reuseOf(revision: object): DocumentReuse | undefined {
   return (revision as { [documentReuse]?: DocumentReuse })[documentReuse];
+}
+
+/** What two parses of a body are compared by: the JSON of the parse, or the
+ * shared numbers of a list of numbers, which are not written out. */
+export type ParseKey = string | NumberListData;
+
+export function parseKey(body: MathJsonExpression | undefined): ParseKey {
+  return numberListData(body) ?? JSON.stringify(body);
+}
+
+export function sameParse(a: ParseKey, b: ParseKey): boolean {
+  if (typeof a === 'string' || typeof b === 'string') return a === b;
+  return sameNumberList(a, b);
 }
 
 export function headKey(role: string, params: readonly string[]): string {
@@ -166,6 +184,8 @@ export function mentionedNames(
     expr.forEach((part, i) =>
       mentionedNames(part, mentioned, inBase || (subscript && i === 1))
     );
+  } else if (numberListData(expr) !== undefined) {
+    add('List');
   } else if (typeof expr === 'object' && expr !== null) {
     if ('sym' in expr && typeof expr.sym === 'string') add(expr.sym);
     if ('fn' in expr && Array.isArray(expr.fn))

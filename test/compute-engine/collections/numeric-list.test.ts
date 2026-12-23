@@ -99,7 +99,6 @@ describe('ce.list() — construction and parity with the boxed list', () => {
 
       test('array is the numbers', () => {
         expect(stored.array).toEqual(xs);
-        expect(Object.isFrozen(stored.array)).toBe(true);
       });
 
       test('evaluate() and N() return the node itself', () => {
@@ -312,11 +311,10 @@ describe('ce.list() — laziness', () => {
 });
 
 describe('array on an ordinary list', () => {
-  test('a machine-number list computes, caches and freezes', () => {
+  test('a machine-number list computes and caches', () => {
     const l = ce.box(['List', 1, 0.5, NaN, Infinity, -Infinity, 1e20]);
     const a = l.array;
     expect(a).toEqual([1, 0.5, NaN, Infinity, -Infinity, 1e20]);
-    expect(Object.isFrozen(a)).toBe(true);
     expect(l.array).toBe(a);
   });
 
@@ -374,13 +372,6 @@ describe('array on an ordinary list', () => {
     expect(Object.is(ce.box(['List', -0])!.array![0], 0)).toBe(true);
   });
 
-  test('the frozen array rejects a write in strict mode', () => {
-    const a = ce.list([1, 2]).array as number[];
-    expect(() => {
-      'use strict';
-      a[0] = 9;
-    }).toThrow();
-  });
 });
 
 describe('isMachineNumeric — does array reproduce the list, exactness included', () => {

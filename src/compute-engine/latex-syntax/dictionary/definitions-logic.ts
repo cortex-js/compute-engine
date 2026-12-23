@@ -5,6 +5,7 @@ import type {
   Serializer,
   Terminator,
 } from '../types.js';
+import { numberListHandler } from '../number-list-handlers.js';
 import { COMPARISON_PRECEDENCE, POSTFIX_PRECEDENCE } from '../types.js';
 import {
   getSequence,
@@ -748,12 +749,12 @@ export const DEFINITIONS_LOGIC: LatexDictionary = [
         return joinLatex(['\\lbrack', serializer.serialize(arg), '\\rbrack']);
       return `\\operatorname{Boole}${serializer.wrapArguments(expr)}`;
     },
-    parse: (_parser: Parser, body: MathJsonExpression) => {
+    parse: numberListHandler((_parser: Parser, body: MathJsonExpression) => {
       const h = operator(body);
       if (!h) return null;
       if (!DEFINITIONS_INEQUALITIES.some((x) => x.name === h)) return null;
       return ['Boole', body] as MathJsonExpression;
-    },
+    }),
   },
 
   {

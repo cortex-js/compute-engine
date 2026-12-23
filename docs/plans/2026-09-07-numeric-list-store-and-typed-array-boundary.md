@@ -192,6 +192,11 @@ an object is a `TypeError`), never a silent `NaN`. A getter that throws
 propagates. `-0` is normalized to `+0` in the store, which is what
 `ce.number(-0)` boxes to, so the materialized operands and the store agree.
 
+(Changed by CE-4306: neither the store nor the derived array is frozen,
+because V8 keeps the elements of a frozen array as one object per number,
+three times the memory. `array` gives the store itself, and its contract is
+that nobody writes to it.)
+
 The store is frozen (`Object.freeze`) once at construction. It costs
 nothing measurable, and a caller that writes into the array returned by
 `array` then fails in strict mode instead of silently

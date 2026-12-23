@@ -43,6 +43,34 @@
   another view that refuses its source, such as `sum(reverse(f(1)))` where
   `f(1)` gives a set, can also be that error where it stayed unevaluated.
 
+- **In a list of numbers, the sign is part of the number in the raw form**
+  (CE-4306). `ce.parse("[-2, 3]", { form: "raw" }).json` was
+  `["List", ["Negate", 2], 3]` and is `["List", -2, 3]`. The canonical form is
+  not changed, nor is the raw form of `-2` alone or of a list with another
+  element, such as `[-2, x]`. A list from 64 numbers is one object
+  `{fn: ["List", …]}` in the result of `LatexSyntax.parse()` and in the raw
+  entries of a document, not a JavaScript array: read it with `operator()` and
+  `operands()`, or read `fn`.
+
+- **`expr.array` is not always frozen** (CE-4306). Do not modify the array: the
+  expression reads it, and can share it with other expressions. A write was an
+  error in strict mode, and now changes the list with no error. The type is
+  still `readonly number[]`.
+
+### Performance
+
+- **A long list of numbers is read about 10 times faster and takes 8 bytes for
+  each number** (CE-4306). `ce.parse()` of a list of 20,000 numbers takes about
+  10 ms in place of 100 ms, and the list about 8 bytes for each number in place
+  of 247. The parse, the boxed list and a document row share one array. The
+  memory of a list made with `ce.list()` falls from 24 to 8 bytes for each
+  number, also when its `array` is read.
+  `ce.box()` of a MathJSON list from 64 numbers uses the same array of numbers.
+
+- **A document row can take its numbers from the host** (CE-4306).
+  `DocumentSyntax.recognize()` can give `bodyNumbers`, an array of numbers, in
+  place of a body to parse: the row is the list `ce.list(bodyNumbers)`.
+
 ### Resolved Issues
 
 - **An argument is checked in the same way at a required, an optional and a

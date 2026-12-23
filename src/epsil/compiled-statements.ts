@@ -301,7 +301,7 @@ function jsOfValue(
     case 'tuple': {
       if (!isFunction(value, carrier.kind === 'list' ? 'List' : 'Tuple'))
         return undefined;
-      // A list of machine numbers is passed as its frozen array, which
+      // A list of machine numbers is passed as its own array, which
       // compiled code reads and does not change.
       if (carrier.kind === 'list' && carrier.element.kind === 'number') {
         const array = value.array;

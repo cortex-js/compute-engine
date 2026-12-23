@@ -1,4 +1,5 @@
 import { MathJsonExpression } from '../../../math-json/types.js';
+import { numberListHandler } from '../number-list-handlers.js';
 import {
   machineValue,
   rationalValue,
@@ -3150,6 +3151,40 @@ function serializePlusMinus(
   ]);
 }
 
+/** The parse handler of the prefix `-`. */
+const parseNegate = numberListHandler(
+  (
+    parser: Parser,
+    terminator?: Readonly<Terminator>
+  ): MathJsonExpression | null => {
+    // In the lenient grammar, a prefix `-+` with no white space between
+    // the two signs is a prefix `∓`: `-+x` is `MinusPlus(0, x)`, as `∓x`
+    // is. It is reported as `ambiguous-sign`, as a prefix `∓` is.
+    if (parser.options.strict === false && parser.peek === '+') {
+      const signStart = parser.index - 1;
+      parser.nextToken();
+      return parsePrefixMinusPlus(parser, terminator, signStart);
+    }
+    reportSignAfterSign(parser, parser.index - 1);
+    // Visual space between the sign and its operand is skipped: `-\,b` is
+    // `Negate(b)`. The operand is parsed above the precedence of a
+    // juxtaposition, so the parser would read the spacing command alone
+    // as the operand, `Negate(HorizontalSpacing(3))`, whose canonical
+    // form is an error, and juxtapose `b` to it.
+    parser.skipVisualSpace();
+    const rhs = parser.parseExpression({
+      ...terminator,
+      minPrec: EXPONENTIATION_PRECEDENCE + 3,
+    });
+
+    // If we did not see a valid rhs, this may not be a negate, for example
+    // "->" is not a negate, so return null
+    if (rhs === null) return null;
+
+    return ['Negate', rhs];
+  }
+);
+
 export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
   // Constants
   // Catalan's constant is conventionally written `G`, but a bare `G` is far
@@ -4793,33 +4828,7 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
     latexTrigger: ['-'],
     kind: 'prefix',
     precedence: EXPONENTIATION_PRECEDENCE + 1,
-    parse: (parser, terminator): MathJsonExpression | null => {
-      // In the lenient grammar, a prefix `-+` with no white space between
-      // the two signs is a prefix `∓`: `-+x` is `MinusPlus(0, x)`, as `∓x`
-      // is. It is reported as `ambiguous-sign`, as a prefix `∓` is.
-      if (parser.options.strict === false && parser.peek === '+') {
-        const signStart = parser.index - 1;
-        parser.nextToken();
-        return parsePrefixMinusPlus(parser, terminator, signStart);
-      }
-      reportSignAfterSign(parser, parser.index - 1);
-      // Visual space between the sign and its operand is skipped: `-\,b` is
-      // `Negate(b)`. The operand is parsed above the precedence of a
-      // juxtaposition, so the parser would read the spacing command alone
-      // as the operand, `Negate(HorizontalSpacing(3))`, whose canonical
-      // form is an error, and juxtapose `b` to it.
-      parser.skipVisualSpace();
-      const rhs = parser.parseExpression({
-        ...terminator,
-        minPrec: EXPONENTIATION_PRECEDENCE + 3,
-      });
-
-      // If we did not see a valid rhs, this may not be a negate, for example
-      // "->" is not a negate, so return null
-      if (rhs === null) return null;
-
-      return ['Negate', rhs];
-    },
+    parse: parseNegate,
     // The default prefix serializer parenthesizes any operand whose
     // dictionary precedence is looser than `-`'s, which includes
     // `Divide`/`Rational` (fraction precedence): `-(\frac{3}{4})`. A

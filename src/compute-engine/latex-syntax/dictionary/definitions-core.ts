@@ -2,6 +2,7 @@ import {
   MathJsonExpression,
   MathJsonSymbol,
 } from '../../../math-json/types.js';
+import { numberListHandler } from '../number-list-handlers.js';
 import {
   isNumberExpression,
   machineValue,
@@ -19,6 +20,7 @@ import {
   dictionaryFromEntries,
   isDictionaryObject,
 } from '../../../math-json/utils.js';
+import { numberListData } from '../../../math-json/number-list.js';
 import {
   ADDITION_PRECEDENCE,
   ARROW_PRECEDENCE,
@@ -3453,7 +3455,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
     kind: 'matchfix',
     openTrigger: '[',
     closeTrigger: ']',
-    parse: parseBrackets,
+    parse: numberListHandler(parseBrackets),
     serialize: serializeList,
   },
   {
@@ -3499,7 +3501,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
     // i.e. `1,2,3` -> `["Delimiter", ["List", 1, 2, 3],  ","]`,
     // and `1, (2, 3)` -> `["Delimiter",
     // ["Sequence", 1, ["Delimiter", ["List", 2, 3],  "()", ","]]],
-    parse: (
+    parse: numberListHandler((
       parser: Parser,
       lhs: MathJsonExpression,
       terminator: Readonly<Terminator>
@@ -3512,7 +3514,7 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       if (seq === null) return null;
       if (spelling.trailingEmpty && seq.length > 1) seq.pop();
       return ['Delimiter', ['Sequence', ...seq], { str: ',' }];
-    },
+    }),
   },
   // Entry to handle the case of a single comma
   // with a missing lhs.
@@ -5669,7 +5671,7 @@ function parseParenDelimiter(
  * - a list comprehension, e.g. `[x^2 for x in 1..3 if x > 1]` (not yet supported)
  *
  */
-function parseBrackets(
+export function parseBrackets(
   parser: Parser,
   body: MathJsonExpression | null | undefined
 ): MathJsonExpression {
@@ -5972,6 +5974,7 @@ type ContinuationFrame = {
 /** A frame for `expr` when it is a function node with operands to normalize,
  *  `null` when it normalizes to itself. */
 function continuationFrame(expr: MathJsonExpression): ContinuationFrame | null {
+  if (numberListData(expr) !== undefined) return null;
   const head = operator(expr);
   if (!head) return null;
   const args = operands(expr);

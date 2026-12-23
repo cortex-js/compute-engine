@@ -1,4 +1,5 @@
 import type { MathJsonExpression } from '../../math-json/types.js';
+import { numberListData } from '../../math-json/number-list.js';
 import { getSequence, operator, operands } from '../../math-json/utils.js';
 import type { ApplicationContext, ParseLatexOptions } from './types.js';
 import { continuationRanges } from './range-provenance.js';
@@ -123,6 +124,7 @@ export class ApplicationPolicy {
     ancestors: Ancestors
   ): MathJsonExpression {
     if (typeof expr !== 'object' || expr === null) return expr;
+    if (numberListData(expr) !== undefined) return expr;
     const wrappers: MathJsonExpression[] = [];
     let base = expr;
     let context = ancestors;

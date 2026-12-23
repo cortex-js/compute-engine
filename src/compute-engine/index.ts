@@ -5641,7 +5641,7 @@ export class ComputeEngine implements IComputeEngine {
     }
     return new BoxedFunction(this, 'List', undefined, {
       canonical: true,
-      numericStore: Object.freeze(store),
+      numericStore: store,
       numericStoreFloats: floats,
     });
   }

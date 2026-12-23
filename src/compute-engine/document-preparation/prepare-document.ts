@@ -18,6 +18,10 @@ import type {
   Scope,
 } from '../global-types.js';
 import type { MathJsonExpression } from '../../math-json/types.js';
+import {
+  numberListData,
+  numberListExpression,
+} from '../../math-json/number-list.js';
 import { operands, operator, symbol } from '../../math-json/utils.js';
 import { imaginaryLetterOption } from '../latex-syntax/imaginary-letter.js';
 import { LatexSyntax } from '../latex-syntax/latex-syntax.js';
@@ -68,6 +72,8 @@ import {
   type DocumentReuse,
   type MentionedNames,
   type ReusedDefinition,
+  parseKey,
+  sameParse,
 } from './document-reuse.js';
 
 type Head = { name: string; params: readonly string[] };
@@ -263,6 +269,13 @@ export interface DocumentSyntax {
          * diagnostic. */
         rawEntry?: MathJsonExpression;
         bodyJson?: MathJsonExpression;
+        /** The body of a value row that is a list of numbers, for a host that
+         * has the numbers already, such as a pasted table. The row is then
+         * defined as the list `ce.list(bodyNumbers)`, and its text is not
+         * read. The numbers are copied. Each element must be a JS number, or
+         * `prepare()` throws a `TypeError`. Takes precedence over `body` and
+         * `bodyJson`, also when the call has `raw`. */
+        bodyNumbers?: ArrayLike<number>;
       })
     | undefined;
   normalize(raw: MathJsonExpression): MathJsonExpression;
@@ -303,6 +316,25 @@ function sameHead(
     actual.head.params.length === expected.head.params.length &&
     actual.head.params.every((name, i) => name === expected.head.params[i])
   );
+}
+/** The MathJSON of the list of the numbers `values`, which are copied. */
+function numbersBody(values: ArrayLike<number>): MathJsonExpression {
+  const copy = new Array<number>(values.length);
+  for (let i = 0; i < copy.length; i++) {
+    const x = values[i];
+    if (typeof x !== 'number')
+      throw new TypeError(
+        `bodyNumbers: element ${i} is ${x === undefined ? 'undefined' : typeof x}, not a number`
+      );
+    copy[i] = x === 0 ? 0 : x;
+  }
+  if (copy.length === 0) return ['List'];
+  return numberListExpression({ values: copy, floats: false });
+}
+/** Is `expr` a list that holds its numbers unboxed? It holds no name and no
+ * call, and a walk that read its operands would box each number. */
+function isNumberStore(expr: Expression): boolean {
+  return isFunction(expr) && expr._numericStore !== undefined;
 }
 function invariant(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -547,7 +579,7 @@ function hasCertainCall(
 function isJoinOperandOnly(body: Expression, name: string): boolean {
   let read = false;
   const visit = (expr: Expression): boolean => {
-    if (!isFunction(expr)) return true;
+    if (!isFunction(expr) || isNumberStore(expr)) return true;
     const join =
       (expr.operator === 'Join' || expr.operator === 'ListJoin') &&
       isLibraryOperator(expr);
@@ -588,7 +620,7 @@ function macroAxesRead(
       for (const value of e.values) visit(value, locals);
       return;
     }
-    if (!isFunction(e)) return;
+    if (!isFunction(e) || isNumberStore(e)) return;
     if (e.operator === name) visit(e.engine.symbol(name), locals);
     if (e.operator !== 'Block') {
       for (const op of e.ops) visit(op, locals);
@@ -739,6 +771,7 @@ function mergeCallSiteEvidence(
  * as a call of the library operator of that name.
  */
 function localNames(expr: MathJsonExpression, names = new Set<string>()) {
+  if (numberListData(expr) !== undefined) return names;
   const head = operator(expr);
   if (head === '') return names;
   const ops = operands(expr);
@@ -804,6 +837,7 @@ function hasOnlyRefusedArguments(
       continue;
     }
     if (x.operator === 'Error') return false;
+    if (isNumberStore(x)) continue;
     const isCall = arities.has(x.operator);
     for (const op of x.ops)
       pending.push((isCall ? refusedArgument(op) : undefined) ?? op);
@@ -874,7 +908,7 @@ function readCallSites(
         evidence.set(expr.symbol, null);
       continue;
     }
-    if (!isFunction(expr)) continue;
+    if (!isFunction(expr) || isNumberStore(expr)) continue;
     const library = isLibraryOperator(expr);
     if (library && (expr.operator === 'Hold' || expr.operator === 'Quote'))
       continue;
@@ -1169,7 +1203,16 @@ export function prepareDocument(
               declarations,
               syntax.normalize([state.operator, state.head, 0])
             );
-            if (initial !== undefined) {
+            if (initial?.bodyNumbers !== undefined) {
+              recognized = initial;
+              const body = numbersBody(initial.bodyNumbers);
+              rawRows.set(
+                row.id,
+                initial.rawEntry ??
+                  syntax.normalize([state.operator, state.head, body])
+              );
+              parsed.set(row.id, syntax.lowerBody?.(body, row) ?? body);
+            } else if (initial !== undefined) {
               recognized = initial;
               params = initial.head.params;
               bodyTexts.set(row.id, proposed.body);
@@ -1201,18 +1244,19 @@ export function prepareDocument(
           if (fallback !== undefined) {
             recognized = fallback;
             const body = fallback.body ?? proposed.body;
+            const bodyJson =
+              fallback.bodyNumbers !== undefined
+                ? numbersBody(fallback.bodyNumbers)
+                : fallback.bodyJson;
             sources.set(row.id, body);
-            if (fallback.bodyJson === undefined) bodyTexts.set(row.id, body);
+            if (bodyJson === undefined) bodyTexts.set(row.id, body);
             // Without an entry from the host, the row's own parse is its
             // entry, made once the document is prepared.
             if (fallback.rawEntry !== undefined)
               rawRows.set(row.id, fallback.rawEntry);
             else unparsedEntries.push(row);
-            if (fallback.bodyJson !== undefined)
-              parsed.set(
-                row.id,
-                syntax.lowerBody?.(fallback.bodyJson, row) ?? fallback.bodyJson
-              );
+            if (bodyJson !== undefined)
+              parsed.set(row.id, syntax.lowerBody?.(bodyJson, row) ?? bodyJson);
             // As on the definition path, a blank body is incomplete. The
             // declaration is rejected when its component settles.
             else if (body.trim() === '')
@@ -1708,7 +1752,7 @@ export function prepareDocument(
           if (
             kept.group.length !== sorted.length ||
             kept.group.some((member, i) => member !== sorted[i]) ||
-            kept.parsed !== JSON.stringify(parsed.get(row.id)) ||
+            !sameParse(kept.parsed, parseKey(parsed.get(row.id))) ||
             kept.references !== JSON.stringify(references.get(name))
           )
             return undefined;
@@ -2576,7 +2620,7 @@ export function prepareDocument(
           return expr.values.some((value) =>
             readsField(value, bound, isOpenAxis)
           );
-        if (!isFunction(expr)) return false;
+        if (!isFunction(expr) || isNumberStore(expr)) return false;
         if (!bound.has(expr.operator) && fields.has(expr.operator)) return true;
         const names = boundNames(ce, expr);
         const inner =
@@ -2709,7 +2753,7 @@ export function prepareDocument(
           ...entry,
           row: copySourceRow(row),
           head: headKey(row.role, head.params),
-          parsed: JSON.stringify(parsed.get(row.id)),
+          parsed: parseKey(parsed.get(row.id)),
           references: JSON.stringify(references.get(name)),
           slots: walkSlots.get(name) ?? new Map(),
           body: bodies.get(name)!,

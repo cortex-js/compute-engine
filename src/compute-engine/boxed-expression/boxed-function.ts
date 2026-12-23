@@ -1141,6 +1141,22 @@ function sameComputedEffects(a: ComputedEffects, b: ComputedEffects): boolean {
  *
  */
 
+/** The MathJSON of the element `x` of the numeric store of `list`: that of
+ * the boxed element, which is not made for an exact safe integer or a finite
+ * double with a fraction part. */
+function storeElementJson(
+  list: BoxedFunction,
+  x: number
+): MathJsonExpression {
+  if (
+    Number.isInteger(x)
+      ? !list._numericStoreFloats && Number.isSafeInteger(x)
+      : Number.isFinite(x)
+  )
+    return x;
+  return boxStoreElement(list.engine, x, list._numericStoreFloats).json;
+}
+
 /**
  * The type of a store-backed `List`: `list<T^N>`, where `T` widens the
  * literal tiers present in the store (`numericStoreTiers`) — the same tiers
@@ -1351,7 +1367,10 @@ export class BoxedFunction
 
   /**
    * The numeric store of a `List` built by `ce.list()`: the list's elements
-   * as plain JS numbers, frozen, with `-0` normalized to `+0`. It is the
+   * as plain JS numbers, with `-0` normalized to `+0`. It is never written
+   * after the list is made: `array` gives it to the host, whose contract is
+   * not to write it. It is not frozen, because V8 keeps the elements of a
+   * frozen array as one object per number, three times the memory. It is the
    * ORIGIN of the operands, not a cache derived from them: the operand at
    * position `i` is exactly `engine.number(store[i])` (a float for an
    * integer value when `_numericStoreFloats`), boxed on the first
@@ -2511,8 +2530,6 @@ export class BoxedFunction
         throw new Error(
           'A numeric store replaces the operands: pass one of the two'
         );
-      if (!Object.isFrozen(store))
-        throw new Error('A numeric store must be frozen');
     } else if (ops === undefined) {
       throw new Error(
         `\`${operator}\` has neither operands nor a numeric store`
@@ -3109,8 +3126,11 @@ export class BoxedFunction
   }
 
   private _json(): MathJsonExpression {
-    const s = this.structural;
-    const canonicalOps = isFunction(s) ? s.ops : this._ops;
+    const store = this._numericStore;
+    // The structural form of a list of numbers is the list. The JSON of each
+    // number is written from the store, without boxing the usual ones.
+    const s = store === undefined ? this.structural : undefined;
+    const canonicalOps = isFunction(s) ? s.ops : store ? [] : this._ops;
     const ops =
       this._operator === 'Program'
         ? programSourceOrder(this)
@@ -3140,9 +3160,11 @@ export class BoxedFunction
         ),
       ];
     const jsonOps =
-      scope === undefined
-        ? ops.map((x) => x.json)
-        : inSerializationScope(scope, () => ops.map((x) => x.json));
+      store !== undefined
+        ? store.map((x) => storeElementJson(this, x))
+        : scope === undefined
+          ? ops.map((x) => x.json)
+          : inSerializationScope(scope, () => ops.map((x) => x.json));
     // A call bound to the library definition of its operator, in a scope
     // where the name reads another definition (a user function `Floor`), is
     // written `["Apply", ["Module", "Floor"], …]`: the bare head would call
@@ -3194,14 +3216,15 @@ export class BoxedFunction
   /**
    * The elements of a `List` as plain machine numbers, or `undefined`.
    *
-   * A store-backed list (`ce.list()`) answers its frozen store, without
-   * boxing. An ordinary `List` answers when every operand is a MACHINE
-   * number — a boxed number that is the same as the boxed form of its own
+   * A store-backed list (`ce.list()`) answers its store, without boxing and
+   * without a copy: the result must not be written. An ordinary `List`
+   * answers when every operand is a MACHINE number — a boxed number that is
+   * the same as the boxed form of its own
    * machine value (`engine.number(op.re).isSame(op)`), which admits an
    * integer, a finite double, an infinity and `NaN`, and rejects an exact
    * rational, a radical, a bignum with more digits than a double holds, a
    * complex number, a symbol or a nested list. The answer is computed once
-   * and cached as a frozen DERIVED array; it never becomes a store (the
+   * and cached as a DERIVED array; it never becomes a store (the
    * operands stay the source of truth). It never projects through `.re`
    * alone, so it never returns an approximation of an exact value: a caller
    * that wants floats of an exact list evaluates it with `.N()` first.
@@ -3226,7 +3249,7 @@ export class BoxedFunction
       // `-0 === 0`, so this stores `+0` for both.
       out[i] = x === 0 ? 0 : x;
     }
-    this._derivedArray = Object.freeze(out);
+    this._derivedArray = out;
     const kind = machine ? integerExactnessClass(ops, out) : undefined;
     this._derivedArrayFloats = kind === undefined ? null : kind === 'float';
     // A list with an integer-valued float (`[0.5, 2.0]`) is not reproduced

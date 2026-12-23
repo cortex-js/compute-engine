@@ -3356,16 +3356,17 @@ export interface Expression {
    *
    * Defined for a `List` whose every element is a machine number: an
    * integer, a finite double, an infinity or `NaN`. A list built by
-   * `ce.list()` answers its own frozen array without boxing an element; an
-   * ordinary list answers a frozen array computed once from its elements.
+   * `ce.list()` answers the array that holds its numbers, with no copy; an
+   * ordinary list answers an array computed once from its elements.
    * An element that is not a machine number — an exact rational such as
    * `1/3`, a radical, a bignum with more digits than a double holds, a
    * complex number, a symbol, a nested list — makes the answer `undefined`:
    * the value is never approximated. Evaluate with `.N()` first to get the
    * floats of an exact list.
    *
-   * The array is frozen. It may be passed as is into a compiled function's
-   * argument bag.
+   * The array must not be modified: the expression reads it, and may share
+   * it with other expressions. It may be frozen, but is not always. It may be
+   * passed as is into a compiled function's argument bag.
    *
    * :category: Collections
    */
@@ -3632,11 +3633,11 @@ export interface FunctionInterface {
   readonly nops: number;
   /**
    * Internal. The numeric store of a `List` built by `ce.list()`: its
-   * elements as frozen machine numbers, from which the operands are boxed on
-   * the first read of `ops`. `undefined` for every other function
+   * elements as machine numbers, never written, from which the operands are
+   * boxed on the first read of `ops`. `undefined` for every other function
    * expression. A walker that only looks for symbols or effects skips a node
    * with a store instead of reading `ops`, which would box every element.
-   * The public view is `array`.
+   * The public view is `array`, which gives the same array.
    */
   readonly _numericStore: readonly number[] | undefined;
   /**

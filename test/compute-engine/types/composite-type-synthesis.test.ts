@@ -277,9 +277,19 @@ describe('cost pins (counts, not time)', () => {
   };
 
   test('typing a list of scalars costs one descriptor per element and no per-element subtype walk', () => {
-    const m = measure((i) => i + 0.25);
+    // A list with both `2` and `2.0` holds its elements boxed.
+    const m = measure((i) =>
+      i === 0 ? 2 : i === 1 ? { num: '2.0' } : i + 0.25
+    );
     expect(m.type).toBe(`vector<real^${N}>`);
     expect(m.descriptorsPerElement).toBeCloseTo(1, 2);
+    expect(m.subtypePerElement).toBeLessThan(0.01);
+  });
+
+  test('typing a list of plain numbers, held unboxed, costs nothing per element', () => {
+    const m = measure((i) => i + 0.25);
+    expect(m.type).toBe(`vector<real^${N}>`);
+    expect(m.descriptorsPerElement).toBeLessThan(0.01);
     expect(m.subtypePerElement).toBeLessThan(0.01);
   });
 
