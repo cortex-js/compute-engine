@@ -135,6 +135,7 @@ import {
   canonicalizedLazyViewsIn,
   carryLazyViewContexts,
   hasLazyViewRecord,
+  pointVariables,
   inLazyViewContext,
   inScopeContext,
   isLazyCallbackView,
@@ -7097,6 +7098,8 @@ function overSavedValues(
     }
     if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
       return;
+    for (const { name, def } of pointVariables(e))
+      if (!bound.has(def)) read(name, def, bindingInContext(ce, name, def));
     noteOwnNames(e, bound);
     resolve(e, e.operator, e.valueDefinition ?? e.operatorDefinition);
     e.ops.forEach(visit);
@@ -7149,7 +7152,10 @@ function readsVariableValue(
     if (call && (e._numericStore !== undefined || e._isLiteralData()))
       return false;
     if (!call && !isSymbol(e)) return false;
-    if (call) noteOwnNames(e, bound);
+    if (call) {
+      if (pointVariables(e).some(({ def }) => !bound.has(def))) return true;
+      noteOwnNames(e, bound);
+    }
     const name = call ? e.operator : e.symbol;
     const own = e.valueDefinition ?? e.operatorDefinition;
     if (own === undefined || !bound.has(own)) {

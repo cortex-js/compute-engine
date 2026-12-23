@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+### Resolved Issues
+
+- **A list of derivatives has the value of an outer index or of a local
+  variable** (CE-4215, CE-4220). `[[D(w^2, w) for k in 1..2] for w in 1..3]` is
+  now `[[2,2],[4,4],[6,6]]`; each element was `2w`. With
+  `function g(x) { let t = 2; [D(t^3, t) for j in 1..1] }`, `g(3)` is now `[12]`;
+  it was `[3t^2]`. A `map`, a `series` and an indefinite `integrate` in a list
+  had the same defect. An endless list that is stored, such as
+  `let L = map(j => D(t^3, t), 1..oo)`, keeps the value that `t` has at that
+  statement, as it does for `t^3`.
+
 ## 0.234.0 _2026-12-22_
 
 ### New Features

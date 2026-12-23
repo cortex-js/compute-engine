@@ -12,10 +12,16 @@
  * See docs/SCOPING-MODEL.md, "Lazy view context lifetime".
  */
 
-import type { Expression, IComputeEngine, Scope } from '../global-types.js';
+import type {
+  BoxedValueDefinition,
+  Expression,
+  IComputeEngine,
+  Scope,
+} from '../global-types.js';
 import { isDictionary, isFunction, isSymbol } from './type-guards.js';
 import { holdsActivation, isActivatedDefinition } from './ambient-chain.js';
-import { withSetBuilderNames } from './binding-sites.js';
+import { pointDefinition } from './binders.js';
+import { pointVariableNames, withSetBuilderNames } from './binding-sites.js';
 
 /** One frame of the engine's evaluation-context stack. */
 type EvalContext = IComputeEngine['_evalContextStack'][number];
@@ -224,7 +230,11 @@ const READS_ACTIVATED_NAME = new WeakSet<Expression>();
  * callback, a name that it does not bind itself and whose value an
  * activation holds: a parameter, a binder variable or a block local
  * (`isActivatedDefinition`). A symbol with no definition (held content)
- * may be such a name. A collection that reads none needs no activation. */
+ * may be such a name. A collection that reads none needs no activation.
+ *
+ * The variable of a `D`, a `Series` or an indefinite `Integrate` is read too,
+ * although the node binds it: in `[[D(w^2, w) for k in 1..2] for w in 1..3]`,
+ * an element of the inner list is `2w` at the `w` of the outer one. */
 export function readsActivatedName(expr: Expression): boolean {
   if (READS_ACTIVATED_NAME.has(expr)) return true;
   const visited = new Set<Expression>();
@@ -246,6 +256,12 @@ export function readsActivatedName(expr: Expression): boolean {
     // view over a long list from visiting every element (CE-1831).
     if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
       return false;
+    if (
+      pointVariables(e).some(
+        ({ def }) => isActivatedDefinition(def) && !bound.has(def)
+      )
+    )
+      return true;
     noteOwnNames(e, bound);
     const def = e.valueDefinition;
     if (def !== undefined && isActivatedDefinition(def) && !bound.has(def))
@@ -255,6 +271,24 @@ export function readsActivatedName(expr: Expression): boolean {
   const reads = visit(expr);
   if (reads) READS_ACTIVATED_NAME.add(expr);
   return reads;
+}
+
+type PointVariable = { name: string; def: BoxedValueDefinition };
+
+/** The variables of the program that the node `e` reads
+ * although it binds their name: the `w` around `D(w^2, w)`
+ * (`pointVariableNames()`). */
+export function pointVariables(e: Expression): PointVariable[] {
+  const home = e.localScope?.parent;
+  const names = home && pointVariableNames(e);
+  if (!home || !names) return [];
+  const variables: PointVariable[] = [];
+  for (const name of names) {
+    const def = pointDefinition(home, name);
+    if (def !== undefined && 'value' in def)
+      variables.push({ name, def: def as BoxedValueDefinition });
+  }
+  return variables;
 }
 
 /** Add to `bound` the definitions of the names that the node `e` binds: the
@@ -488,20 +522,25 @@ export function lazyViewContextStack(
  * The elements of the collection `expr`, as `make` enumerates them, with
  * each step of the enumeration run in the activation of `expr` (see
  * `inLazyViewContext`). The activation is in place only while a step runs,
- * not between two steps, when the reader runs.
+ * not between two steps, when the reader runs. `finish` gives the element for
+ * the reader, and runs in the activation too.
  */
 export function eachInLazyViewContext(
   expr: Expression,
-  make: () => Generator<Expression>
+  make: () => Generator<Expression>,
+  finish: (element: Expression) => Expression
 ): Generator<Expression> {
   if (!RECORDS.get(expr)) return make();
   return (function* () {
     const inner = inLazyViewContext(expr, make);
     try {
       while (true) {
-        const step = inLazyViewContext(expr, () => inner.next());
-        if (step.done) return;
-        yield step.value;
+        const element = inLazyViewContext(expr, () => {
+          const step = inner.next();
+          return step.done ? undefined : finish(step.value);
+        });
+        if (element === undefined) return;
+        yield element;
       }
     } finally {
       // A reader that stops early (`break`) closes the inner enumeration

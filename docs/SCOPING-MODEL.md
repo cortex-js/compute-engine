@@ -232,11 +232,10 @@ returned function with the same body evaluated during the call.
 
 Where the engine does not follow the rule, that is a defect, not an exception:
 CE-4188, CE-4204 and CE-4210 (`limit`), CE-4214 (a function literal applied in a
-calculus operator), CE-4216 (the parameter of a local function), CE-4220 (a
-local with the name of the variable, in a list), CE-4208 (the index of a `sum`
-in a calculus operator), CE-4198 (a numerical operand whose variable has a type,
-or with several statements), CE-4200 and CE-4202 (a formula and a function in
-one operand).
+calculus operator), CE-4216 (the parameter of a local function), CE-4208 (the
+index of a `sum` in a calculus operator), CE-4198 (a numerical operand whose
+variable has a type, or with several statements), CE-4200 and CE-4202 (a formula
+and a function in one operand).
 
 ## Macros
 
@@ -1362,6 +1361,15 @@ is not allowed. The effects and cache axes are described in
 `EFFECTS-MODEL.md`.
 
 ## Lazy view context lifetime
+
+A collection keeps the activation when it reads a name of it
+(`readsActivatedName()`, `lazy-view-context.ts`). The variable of a `D`, a
+`Series` or an indefinite `Integrate` counts, although the node binds it: in
+`[[D(w^2, w) for k in 1..2] for w in 1..3]`, the inner list reads the `w` of the
+outer one. An element given to a reader has the values of the locals and the
+indexes of the activation in place of their names
+(`BoxedFunction._elementForReader()`), because the reader can keep it after the
+activation has ended.
 
 A lazy collection (a `Map` or a `Filter` of an endless range, a lazy
 comprehension) keeps the activation it was made in, as a function value
