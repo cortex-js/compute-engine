@@ -151,6 +151,13 @@
 
 ### Resolved Issues
 
+- **A `match` pattern that uses one name for an element and for a rest matches
+  only when the two are the same** (CE-4219).
+  `match [1, 2] { [r, ...r] => [r]; _ => "no" }` gave `[1]` and now gives
+  `"no"`; with `[2, 2]` it gives `[2]`. In MathJSON, the same holds for `_r`,
+  `__r` and `___r` in the pattern of a `MatchCase`. In a rule and in `match()`,
+  they are still separate wildcards.
+
 - **A parameter or a local variable no longer captures a name of the argument of
   the function around it in a calculus operator or `solve`** (CE-4216). With
   `function g(p) { let r = k => D(D(k*u*t*p, u), t); r(1) }`, `g(k*t)` was `2t`
