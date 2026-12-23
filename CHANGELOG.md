@@ -70,6 +70,15 @@
   `angleNormalization: '0...360'`, an angle that rounds to 360° is now written
   `0°0'0"`, not `360°0'0"`.
 
+- **A product of roots is multiplied out on the first evaluation** (#720, #721,
+  contributed by [enumeratio](https://github.com/enumeratio)). `∛2·∛5` gave
+  `Root(Multiply(2, 5), 3)` on the first `evaluate()` and `Root(10, 3)` on the
+  second, and now gives `Root(10, 3)` on the first. `3·∛12·∛18` is `18` on the
+  first. `3·∛2·∛y` alternated between `3·∛(2y)` and `3·∛2·∛y`, and is now always
+  `3·∛2·∛y`.
+- **A root of a product cancels with the product of the roots.**
+  `∛(16y) - 2∛(2y)` stayed a sum and is now `0`, and `∛(2y)/∛2` is now `∛y`.
+
 ## 0.236.0 _2026-12-23_
 
 - **Limits of fractional powers at a pole keep the real sign.** At zero,

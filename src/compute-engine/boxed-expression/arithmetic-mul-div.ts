@@ -1203,15 +1203,23 @@ export class Product {
   }
 
   /**
-   * Add an exact number raised to a fractional power (`2^(2/3)`, `∛2`) as one
-   * symbolic factor, with the exponent `1` or `-1`. Tallied as the number
-   * with the exponent `p/q`, it is grouped with the other terms that have
-   * the same exponent: `2^(1/3)·x^(1/3)` becomes `∛(2x)`, which the inverse
-   * and root operations split again into `∛2·∛x`, and inverting such a
-   * product did not terminate.
+   * Add an exact number raised to a fractional power (`2^(2/3)`, `∛2`).
+   *
+   * A positive number is tallied as the base with the exponent `p/q`, as
+   * `mul()` tallies the factor `∛2`, so that the two cancel in `∛(2x)/∛2`.
+   * `groupedByDegrees()` keeps it apart from a non-number with the same
+   * exponent: `2^(1/3)·x^(1/3)` written as `∛(2x)` is split again by the
+   * inverse and root operations, and inverting such a product did not
+   * terminate.
+   *
+   * Any other number is one symbolic factor, with the exponent `1` or `-1`.
    */
   private tallyNumericPower(base: Expression, exponent: Rational): void {
     const e = reducedRational(exponent);
+    if (base.isPositive === true) {
+      this.tally(base, e);
+      return;
+    }
     const negative = isNeg(e);
     const power = libraryPower(
       this.engine,
@@ -1395,6 +1403,23 @@ export class Product {
     // groups created by a non-mergeable fractional-power term: other
     // terms with the same exponent must not join them
     const sealed = new Set<number>();
+    // A number under a fractional power stays apart from a non-number when
+    // the product has another factor: `3·∛(y/2)` is read as the factors `3`,
+    // `∛(1/2)` and `∛y`, so writing `∛(1/2)·∛y` as one root there would
+    // alternate between the two forms. A product that is only one root
+    // (`∛2·∛π`) is written as that root, which is not split when it is
+    // evaluated again. A divisor stays split: the inverse of `∛(2x)` is made
+    // from its factors, and writing them as `1/∛(2x)` would invert that root
+    // again, without end.
+    const [first] = this.terms;
+    const mergesNumbers =
+      xs.length === 0 &&
+      !isNeg(first.exponent) &&
+      this.terms.every(
+        (t) =>
+          t.exponent[0] == first.exponent[0] &&
+          t.exponent[1] == first.exponent[1]
+      );
     for (const t of this.terms) {
       // Exponent of 0 indicate a term that has been simplified, i.e. `x/x`
       const exponent = reducedRational(t.exponent);
@@ -1435,7 +1460,10 @@ export class Product {
           if (
             !sealed.has(i) &&
             exponent[0] === x.exponent[0] &&
-            exponent[1] === x.exponent[1]
+            exponent[1] === x.exponent[1] &&
+            (mergesNumbers ||
+              isIntegerRational(exponent) ||
+              isNumber(t.term) === isNumber(x.terms[0]))
           ) {
             x.terms.push(t.term);
             found = true;
@@ -1800,13 +1828,31 @@ function termsAsExpression(
     inversePower?: boolean;
   }[]
 ): Expression {
+  // Whether a power of a number was computed: its value can be a number
+  // (`∛2·∛4` is `2`), to multiply with the other numbers of the product
+  let foldedNumbers = false;
   let result = terms.map(({ terms, exponent, inversePower }) => {
     const t = flatten(terms, 'Multiply');
-    const base =
+    let base =
       t.length <= 1
         ? t[0]
         : libraryFn(ce, 'Multiply', sortProductOperands(t, matrixContext));
     if (isOne(exponent)) return base;
+    // Numeric factors that share an exponent (`∛2·∛5`) multiply under it. The
+    // product is folded here, or the result `∛(2·5)` holds an unevaluated
+    // product that the next pass folds to `∛10`: the form would depend on the
+    // number of passes.
+    if (t.length > 1 && t.every((x) => isNumber(x))) {
+      base = base.evaluate();
+      // The product of two numbers can have no exact value (`√1009·√1013`):
+      // each number then stays under its own root.
+      if (!isNumber(base))
+        return libraryFn(
+          ce,
+          'Multiply',
+          t.map((x) => libraryPower(ce, x, ce.number(exponent)).evaluate())
+        );
+    }
     // The divisor of a quotient by an operand that can be a matrix stays a
     // divisor: `1/M^2` is element-wise for a matrix, and `M^{-2}` is a power
     // of its inverse. A call of a function that is not declared is read as a
@@ -1822,8 +1868,10 @@ function termsAsExpression(
     // radical (`2^(5/3) -> 2*2^(2/3)`). Route them through evaluation so
     // same-base tallying produces the canonical exact form, not an improper
     // Power that later terms cannot recognize as like.
-    if (isNumber(base))
+    if (isNumber(base)) {
+      foldedNumbers = true;
       return libraryPower(ce, base, ce.number(exponent)).evaluate();
+    }
     if (isFunction(base))
       return pow(base, ce.number(exponent), {
         numericApproximation: false,
@@ -1833,6 +1881,19 @@ function termsAsExpression(
   });
 
   result = flatten(result, 'Multiply');
+  if (foldedNumbers) {
+    // `3·∛12·∛18` is `18`, not `3·6`
+    const numbers = result.filter((x) => isNumber(x));
+    if (numbers.length > 0) {
+      const product: Expression =
+        numbers.length === 1
+          ? numbers[0]
+          : libraryFunction<Expression>(ce, 'Multiply', numbers).evaluate();
+      result = result.filter((x) => !isNumber(x));
+      if (!isLiteral(product, 1))
+        result.unshift(...flatten([product], 'Multiply'));
+    }
+  }
   if (result.length === 0) return ce.One;
   if (result.length === 1) return result[0];
 
