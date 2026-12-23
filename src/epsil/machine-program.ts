@@ -1,6 +1,7 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
+import type { ScalarCatalog } from './machine-catalog.js';
 import { prepareCoreCalls, type NumericalSolve } from './machine-core-calls.js';
 import { initializer } from './machine-facts.js';
 import { machineTensors } from './machine-tensors.js';
@@ -58,18 +59,19 @@ export function lowerMachineProgram(
   plan: ReturnType<typeof verifyMachinePlan>,
   host?: HostPlan,
   words?: WordPlan,
-  inspect = false
+  inspect = false,
+  catalog?: ScalarCatalog
 ) {
   const { statements, sites, key, layouts, symbolic, distinguishCharacters } =
     plan;
   let scratch: ComputeEngine | undefined;
   const engine = () =>
-    (scratch ??= new ComputeEngine({ precision: 'machine' }));
+    (scratch ??= catalog?.engine() ?? new ComputeEngine({ precision: 'machine' }));
   const math: ReturnType<typeof machineMath> = Object.create(null);
   const solvers: ReturnType<typeof prepareMachineSolver>[] = [];
   const runtime = machineRuntime(math, distinguishCharacters);
   const selection = inspect ? machineSelection() : undefined;
-  const { reference, helper, required, tensorOps, link } = serviceSelection(
+  const { reference, helper, required, tensorOps, link, scalarSites } = serviceSelection(
     plan.calls,
     sites.products,
     selection
@@ -1295,7 +1297,9 @@ export function lowerMachineProgram(
     code,
     logs: plan.logs,
     needsNSolve: core?.dynamic,
-    runtime: (nSolve?: NumericalSolve) => ({
+    scalarSites,
+    runtime: (nSolve?: NumericalSolve, scalars?: readonly unknown[]) => ({
+      scalars,
       equations: core?.calls,
       nSolve,
       ...runtime,

@@ -1,3 +1,4 @@
+import type { ScalarCatalog, ScalarSite } from './machine-catalog.js';
 import type { Expression } from '../compute-engine.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
@@ -164,6 +165,7 @@ function acceptsArity(name: string, arity: number | 'dynamic') {
 }
 
 type Context = {
+  scalar?: ReturnType<ScalarCatalog['planner']>;
   evaluation: ReadonlyMap<Node, 'forward' | 'reverse'>;
   checked: ReadonlyMap<Node, Expression>;
   integerExponent: (x: Node) => boolean;
@@ -178,6 +180,7 @@ type Context = {
 export type ServiceCall = Readonly<{
   name: string;
   implementation: string;
+  scalar?: ScalarSite;
   signature:
     NonNullable<Expression['operatorDefinition']>['signature'] | undefined;
   arity: number | 'dynamic';
@@ -300,10 +303,11 @@ export function planServices(
     if (!module && (!head || context.key(node, head) !== head)) continue;
     const name = module ?? (head === 'Choose' ? 'Binomial' : head);
     if (!name) continue;
+    const scalar = context.scalar?.(node, context.checked.get(node));
     const contract = signatures.get(name);
-    if (!contract && !mathHeads.has(name)) continue;
+    if (!scalar && !contract && !mathHeads.has(name)) continue;
     const arity = module ? operands(node).length - 1 : context.callArity(node);
-    const reason = refusal(node, name, arity, context);
+    const reason = scalar ? undefined : refusal(node, name, arity, context);
     // Bare callbacks and pipes can have a known arity but no operand
     // evidence here. Specialize only the direct, default ordering.
     const numeric =
@@ -311,7 +315,7 @@ export function planServices(
       arity === 1 &&
       operator(node) === 'Sort' &&
       context.numericSort?.(node);
-    const implementation = numeric ? 'Sort.numeric' : name;
+    const implementation = scalar?.implementation ?? (numeric ? 'Sort.numeric' : name);
     const target: ServiceCall['target'] = reason
       ? { kind: 'declined', reason }
       : contract?.activation
@@ -323,6 +327,7 @@ export function planServices(
       Object.freeze({
         name,
         implementation,
+        scalar,
         arity,
         target: Object.freeze(target),
         residue: module || reason ? undefined : residue(node, name, context),
@@ -360,6 +365,7 @@ export function serviceSelection(
     if (!arithmetic.has(name)) arithmetic.set(name, node);
   }
   const retained = new Map<number, { node: Node; name: string }>();
+  const scalarSites: { node: Node; site: ScalarSite }[] = [];
   function reference(node: Node) {
     const call = calls.get(node);
     if (!call) throw new UnsupportedProgram(node);
@@ -369,6 +375,16 @@ export function serviceSelection(
     if (target.kind === 'activation') {
       selection?.record(node, 'activation', { name, arity: call.arity });
       return 'R.' + name;
+    }
+    if (call.scalar) {
+      const index = scalarSites.push({ node, site: call.scalar }) - 1;
+      selection?.record(node, call.scalar.native ? 'native' : 'injected-core', {
+        name,
+        implementation: call.implementation,
+        slot: target.slot,
+        arity: call.arity,
+      });
+      return 'R.scalars[' + index + ']';
     }
     selection?.record(node, 'linked', {
       name,
@@ -418,6 +434,7 @@ export function serviceSelection(
   }
   return {
     reference,
+    scalarSites,
     helper,
     required: required as ReadonlySet<string>,
     tensorOps: tensorOps as ReadonlySet<string>,
