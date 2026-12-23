@@ -173,6 +173,7 @@ import {
   type ObjectDeps,
 } from '../boxed-expression/object-deps.js';
 import { containsObject } from '../boxed-expression/object-walk.js';
+import { inFormulaCaller } from '../boxed-expression/hidden-values.js';
 import { negatedArgument } from '../boxed-expression/negated-argument.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
@@ -231,6 +232,7 @@ import {
   differentiate,
   withScalarVariables,
   derivativeKeyUseCount,
+  hiddenValueReadCount,
   isDifferentiating,
   isEngineAuthoredDefinition,
   blockValue,
@@ -8054,6 +8056,7 @@ function withDerivativeMemo(
   const guard = beginStoreGuard();
   const rewritesBefore = ownBindingRewriteCount();
   const keyUsesBefore = derivativeKeyUseCount();
+  const hiddenReadsBefore = hiddenValueReadCount();
   // The attempt writes the
   // requirements on the variables in the environment of the operation. A
   // later check in the same operation reads the types that the attempt left,
@@ -8088,8 +8091,17 @@ function withDerivativeMemo(
   // record describes.
   // The value of a variable of this node is put in the closed form after the
   // record is read, so it is not a dependency. The value of a variable of a
-  // `D` nested in the operand is in the closed form.
-  const deps = snapshotMemoDeps(expression, { formulaOnly: true });
+  // `D` nested in the operand is in the closed form. The snapshot reads the
+  // values of the coefficients, which the shield of the attempt hides: the
+  // zero of a coefficient can be built from its value (`zeroOfHiddenValue()`
+  // in `derivative.ts`), so the variables that this value reads are
+  // dependencies too. A value that cannot be recorded (a dictionary, a value
+  // that is not pure) prevents a record only when the attempt read a hidden
+  // value.
+  const snapshot = () => snapshotMemoDeps(expression, { formulaOnly: true });
+  const deps =
+    inFormulaCaller(snapshot) ??
+    (hiddenValueReadCount() === hiddenReadsBefore ? snapshot() : undefined);
   if (deps === undefined) return result;
   const slots = DERIVATIVE_RECORDS.get(expression) ?? [undefined, undefined];
   slots[numeric ? 1 : 0] = {

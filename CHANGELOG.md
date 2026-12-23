@@ -59,6 +59,11 @@
 
 ### Resolved Issues
 
+- **A derivative with a coefficient that can be a number or a point is complete**
+  (CE-4232). With `function g(k) { let v = k; let w = v + 1; D(w*u, u) }`, `g(3)`
+  is now `4`; it was `u * D((u) => 4, u) + 4`. With
+  `function h(k) { let v = k; let w = 2*v; D(w + (sin(u), u^2), u) }`,
+  `h((1, 2))` is now `(cos(u), 2u)`; it was an `incompatible-type` error.
 - **In a `$…$` formula of an Epsil program, a name declared `any` before a
   parenthesis is a call or a product according to its value** (CE-4189). With
   `function g(f: any) { $f(2)$ }`, `g((x) => x + 1)` is now `3`; it was

@@ -11,6 +11,7 @@ import {
 } from '../boxed-expression/matrix-operand.js';
 import { restrictionParts } from '../boxed-expression/conditional-value.js';
 import { inFormulaCaller } from '../boxed-expression/hidden-values.js';
+import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { asSmallInteger } from '../boxed-expression/numerics.js';
 import { expandOrthogonalPolynomial } from './orthogonal-expansion.js';
 import type {
@@ -413,6 +414,19 @@ let derivativeKeyUses = 0;
  */
 export function derivativeKeyUseCount(): number {
   return derivativeKeyUses;
+}
+
+let hiddenValueReads = 0;
+
+/**
+ * The number of times a differentiation read the value of a coefficient that
+ * the evaluation of `D` hides (`zeroOfHiddenValue()`), for the process. The
+ * record of a derivative compares the count before and after an attempt: a
+ * result that needed such a value depends on the variables that the value
+ * reads.
+ */
+export function hiddenValueReadCount(): number {
+  return hiddenValueReads;
 }
 
 /**
@@ -2937,10 +2951,12 @@ function withZeroOfShape(op: Expression, d: Expression, v: string): Expression {
  * a list of numbers, a string) is not evaluated, and no zero is built for
  * it: `vector<real^30000>` gives the scalar `0`.
  *
- * `undefined`, and the derivative declines, when the type names a point
- * but gives no zero of one shape (`typeNamesPoint()`):
- * `broadcastable<tuple<real, real>>` is a point or an array of points, and
- * the scalar `0` is a zero for neither.
+ * When the type names a point but gives no zero of one shape
+ * (`typeNamesPoint()`: `number | tuple<real, real>`,
+ * `broadcastable<tuple<real, real>>`), the scalar `0` is not a zero for each
+ * of its values, and the value decides, also when the evaluation of `D`
+ * hides it (`zeroOfHiddenValue()`). `undefined`, and the derivative
+ * declines, when the value does not decide either.
  */
 function zeroOfConstantSymbol(expr: Expression): Expression | undefined {
   const ce = expr.engine;
@@ -2953,7 +2969,32 @@ function zeroOfConstantSymbol(expr: Expression): Expression | undefined {
     (value?.isPure ? zeroOfConstantContainerValue(value) : undefined) ??
     zeroOfConstantValue(expr, true);
   if (zero !== undefined && containsTuple(zero)) return zero;
-  return typeNamesPoint(expr.type.type) ? undefined : ce.Zero;
+  return typeNamesPoint(expr.type.type) ? zeroOfHiddenValue(expr) : ce.Zero;
+}
+
+/**
+ * The zero of the value of the symbol `expr`, read outside the shield that
+ * hides the values of the coefficients of a formula (`inFormulaCaller()`):
+ * the coefficient stays a symbol in the derivative, and only the shape of
+ * its zero is read. A local with the inferred type `number | tuple` that
+ * holds `4` or `m + 1` has the zero `0`, and one that holds `(1, 2)` has the
+ * zero `(0, 0)`.
+ *
+ * `undefined` when the symbol has no value, when the value, or a value that
+ * it reads, is not pure (it is not evaluated here), and when the type of
+ * the value names a point and gives no zero of one shape.
+ */
+function zeroOfHiddenValue(expr: Expression): Expression | undefined {
+  hiddenValueReads += 1;
+  return inFormulaCaller(() => {
+    const value = expr.value;
+    if (value === undefined || !isTransitivelyPure(value)) return undefined;
+    const known = zeroOfConstantContainerValue(value);
+    if (known !== undefined) return known;
+    const zero = zeroOfConstantValue(value, true);
+    if (zero !== undefined && containsTuple(zero)) return zero;
+    return typeNamesPoint(value.type.type) ? undefined : expr.engine.Zero;
+  });
 }
 
 /**

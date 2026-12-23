@@ -914,3 +914,122 @@ describe('An element of a written-out list (CE-3922)', () => {
     expect(d.evaluate().toString()).not.toBe('0');
   });
 });
+
+describe('CE-4232: a coefficient whose type allows a number and a point', () => {
+  // The inferred type of `w` in `let v = k; let w = v + 1` is a union with a
+  // number and a tuple. The zero of `w` is read from its value.
+  const run = (source: string): string => {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics).toEqual([]);
+    return value!.toString();
+  };
+
+  test.each([
+    ['g(3)', '4'],
+    ['g(m)', 'm + 1'],
+  ])('a local computed from a variable of the outer block: %s', (call, value) =>
+    expect(
+      run(
+        `function g(k) { let v = k; do { let w = v + 1; D(w*u, u) } }\n${call}`
+      )
+    ).toBe(value)
+  );
+
+  test.each([
+    ['g(3)', '4'],
+    ['g(m)', 'm + 1'],
+  ])('an inner local with the name of the parameter: %s', (call, value) =>
+    expect(
+      run(
+        `function g(k) { let v = k; do { let k = v + 1; D(k*u, u) } }\n${call}`
+      )
+    ).toBe(value)
+  );
+
+  test.each([
+    ['g(3)', '12u'],
+    ['g(m)', '4m * u'],
+    // The value of the coefficient is not differentiated.
+    ['g(u)', '4u * u'],
+    ['g((1, 2))', '2u * (2, 4)'],
+    ['g((m, 2))', '2u * (2m, 4)'],
+    ['g([(1, 2), (3, 4)])', '2u * [(2, 4),(6, 8)]'],
+  ])('D(w*u^2, u) with `w = 2k` in %s', (call, value) =>
+    expect(
+      run(`function g(k) { let v = k; let w = 2*v; D(w*u^2, u) }\n${call}`)
+    ).toBe(value)
+  );
+
+  test('a constant point is added to a curve', () => {
+    expect(
+      run(
+        `function g(k) { let v = k; let w = 2*v; D(w + (sin(u), u^2), u) }\n[g((1, 2)), g((m, 2))]`
+      )
+    ).toBe('[(cos(u), 2u),(cos(u), 2u)]');
+  });
+
+  test.each([
+    ['w/u', '-[(1, 2),(3, 4)] / u^2'],
+    ['w*u^2', '2u * [(1, 2),(3, 4)]'],
+    ['w + u*w', '[(1, 2),(3, 4)]'],
+  ])('a list of points in a local of type any: D(%s, u)', (body, value) =>
+    expect(
+      run(
+        `function g(k) { let w: any = k; D(${body}, u) }\ng([(1, 2), (3, 4)])`
+      )
+    ).toBe(value)
+  );
+
+  test('the zero follows the value of a variable that is assigned again', () => {
+    const ce = new ComputeEngine();
+    ce.declare('w', 'number | tuple<number, number>');
+    const product = ce.box(['D', ['Multiply', 'w', ['Square', 'u']], 'u']);
+    const sum = ce.box(['D', ['Add', 'w', ['Tuple', ['Sin', 'u'], 'u']], 'u']);
+    // With no value, the zero of `w` is not known.
+    expect(product.evaluate().has('D')).toBe(true);
+    ce.assign('w', 4);
+    expect(product.evaluate().toString()).toBe('2u * w');
+    expect(sum.evaluate().isValid).toBe(false);
+    ce.assign('w', ce.box(['Tuple', 1, 2]));
+    expect(product.evaluate().toString()).toBe('2u * w');
+    expect(sum.evaluate().toString()).toBe('(cos(u), 1)');
+  });
+
+  test('the zero follows a variable that the value reads', () => {
+    const ce = new ComputeEngine();
+    const type = 'number | tuple<number, number> | list<tuple<number, number>>';
+    ce.declare('w', type);
+    ce.declare('p', type);
+    ce.assign('w', ce.symbol('p'));
+    const sum = ce.box(['D', ['Add', 'w', ['Tuple', ['Sin', 'u'], 'u']], 'u']);
+    const point = ce.box(['Tuple', 1, 2]);
+    ce.assign('p', point);
+    expect(sum.evaluate().toString()).toBe('(cos(u), 1)');
+    ce.assign('p', ce.box(['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]));
+    expect(sum.evaluate().toString()).toBe('[(cos(u), 1),(cos(u), 1)]');
+    ce.assign('p', point);
+    expect(sum.evaluate().toString()).toBe('(cos(u), 1)');
+  });
+
+  test('a coefficient whose value has an effect is not evaluated', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('Eff', {
+      signature: '() -> tuple<number, number>',
+      pure: false,
+      evaluate: () => {
+        calls += 1;
+        return ce.box(['Tuple', 1, 2]);
+      },
+    });
+    ce.declare('w', 'number | tuple<number, number>');
+    ce.declare('p', 'number | tuple<number, number>');
+    ce.assign('p', ce.box(['Eff']));
+    ce.assign('w', ce.symbol('p'));
+    calls = 0;
+    const d = ce.box(['D', ['Multiply', 'w', 'u'], 'u']).evaluate();
+    // The zero of `w` is not known.
+    expect(d.has('D')).toBe(true);
+    expect(calls).toBe(0);
+  });
+});
