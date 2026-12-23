@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- **Limits of quotients of high powers are faster.** For example,
+  `limit((exp(2*x)-1)^20/x^20,x,0)` gives `1048576` by comparing the
+  leading terms of the two bases, saving repeated differentiation.
+
 - **A `match` case with a guard gives an error when the search for a match is
   too long** (CE-4168). The case was skipped, and a later case gave its value,
   with no sign that it was wrong. With `s` a set of the 30 powers of two from

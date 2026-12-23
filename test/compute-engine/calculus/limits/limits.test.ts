@@ -15,6 +15,25 @@ describe('Limits at zero and infinity', () => {
   }
 
   test.each([
+    ['limit((exp(2*x)-1)^20/x^20,x,0)', '1048576'],
+    ['limit((exp(x)-1-x)^5/x^10,x,0)', '1/32'],
+    ['limit((exp(x-1)-1)^9/(x-1)^9,x,1)', '1'],
+    ['limit((exp(x)-1)^9/x^8,x,0)', '0'],
+    ['limit((exp(x)-1)^8/x^9,x,0,1)', '+oo'],
+    ['limit((exp(x)-1)^8/x^9,x,0,-1)', '-oo'],
+    ['limit(x^7/(exp(-x)-1)^9,x,0)', '-oo'],
+    // The first nonzero term of the base is beyond order three.
+    ['limit((exp(x)-1-x-x^2/2-x^3/6)^2/x^8,x,0)', '1/576'],
+  ])('quotient of integer powers: %s', (source, expected) => {
+    expect(value(source)).toBe(expected);
+  });
+
+  test('the two sides of an odd pole have opposite signs', () => {
+    const source = 'limit((exp(x)-1)^8/x^9,x,0)';
+    expect(executeEpsil(new ComputeEngine(), source).value.operator).toBe('Limit');
+  });
+
+  test.each([
     ['CE-4101', 'limit(1/(1/x - 1/sin(x)), x, 0, 1)', '-oo'],
     ['CE-4101', 'limit(sin(x)/(sqrt(x+x^2)-sqrt(x)), x, 0, 1)', '+oo'],
     ['CE-4105', 'let g = evaluate(D(1/(e^(-1/x)+1),x,x,x))\nlimit(evaluate(g),x,0,1)', '0'],
