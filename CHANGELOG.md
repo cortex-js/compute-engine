@@ -2,6 +2,19 @@
 
 ### Resolved Issues
 
+- **An exact number is an element of a range only when it is equal to one of its
+  elements** (CE-4315). A number that was very near an element, compared with
+  the step, was also accepted: `Element(1 + 1/10^20, Range(1, 5))` and
+  `Element(1, Range(0, 1.0e20, 10^12))` were `True` and are now `False`. An
+  integer larger than the largest float is now found:
+  `Element(10^400, Range(1, 10^401))` was `False` and is now `True`. When a
+  bound is a float, the elements larger than 2^53 are floats, so
+  `Element(2^60 + 1, Range(0, 1.0e20))` was `True` and is now `False`: write the
+  bound as an exact integer (`10^20`) to have the exact elements. The
+  tolerance stays for a float (`Element(0.3, Range(0, 1, 1/10))` is `True`), and
+  for a range that has a float operand and a lower bound or a step with a
+  fractional part (`Element(3/10, Range(0, 0.3, 0.1))` is `True`).
+
 - **After a function made with `function` is declared again with `let` or
   `const` in a later program, the functions that call it use the new
   definition** (CE-4249), in evaluation and in compiled code. After
