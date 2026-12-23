@@ -1208,10 +1208,20 @@ match 3 * b * c {
 ```
 
 The search tries at most 10,000 matches, of the whole pattern or of a part of
-it. When it reaches this limit, the case does not apply and the next case is
-tried, also when the guard is true for a match that was not tried. A set of 30
-numbers matched with `Set(a, b, c, ...r)` can reach the limit: it has 24,360
-choices for `a`, `b` and `c`.
+it, and it leaves out some ways to share many operands between two rests. When
+no match that it tried makes the guard true, and it did not try them all, the
+`match` evaluates to `Error("match-search-limit", subject)`. The next cases are
+not tried, because the guard can be true for a match that was not tried. A set
+of 30 numbers matched with `Set(a, b, c, ...r)` can reach the limit: it has
+24,360 choices for `a`, `b` and `c`. A smaller set, or a pattern with fewer
+names, needs a shorter search.
+
+A type or a membership in a pattern (`n: integer`, `n in xs`) is a guard too.
+
+A part of the subject that the pattern excludes is not an error, also when
+another part has many matches: with a set of 30 numbers `s`, the patterns
+`(Set(a, b, c, ...r), 8)` and `(Set(a, b, c, ...r), d: string)` do not match
+`(s, 7)`, and the next case is tried.
 
 In a pattern that contains a dictionary, the guard is asked for one match only:
 `{x: k * ...m} if k == b` does not apply to `{x: 3 * b * c}`. Match the value of

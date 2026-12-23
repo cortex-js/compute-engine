@@ -128,11 +128,7 @@ describe('MATCH ladder — tier-2 fixed-shape classification', () => {
     const plan = planOf([
       'Match',
       'x',
-      [
-        'MatchCase',
-        ['Dictionary', ['KeyValuePair', { str: 'k' }, '_v']],
-        'v',
-      ],
+      ['MatchCase', ['Dictionary', ['KeyValuePair', { str: 'k' }, '_v']], 'v'],
     ]);
     expect(plan.segments[0].cases[0].tier).toBe(2);
   });
@@ -246,9 +242,9 @@ describe('MATCH ladder — closures are cached but keep lexical late binding', (
   });
 
   it('constant-name shadowing (`e`) still works through the ladder', () => {
-    expect(ladder(['Match', 5, ['MatchCase', '_e', ['Multiply', 2, 'e']]])).toBe(
-      '10'
-    );
+    expect(
+      ladder(['Match', 5, ['MatchCase', '_e', ['Multiply', 2, 'e']]])
+    ).toBe('10');
   });
 });
 
@@ -390,7 +386,11 @@ describe('MATCH ladder — property: laddered result ≡ tier-3 reference', () =
       ['Add', 'x', 1],
       ['Add', ['Multiply', 2, 'x'], 1],
       ['Dictionary', ['KeyValuePair', { str: 'x' }, 1]],
-      ['Dictionary', ['KeyValuePair', { str: 'x' }, 1], ['KeyValuePair', { str: 'y' }, 2]],
+      [
+        'Dictionary',
+        ['KeyValuePair', { str: 'x' }, 1],
+        ['KeyValuePair', { str: 'y' }, 2],
+      ],
     ];
 
     // Each generator returns [pattern, wantsGuard, bindsN, isCatchAll].
@@ -403,7 +403,10 @@ describe('MATCH ladder — property: laddered result ≡ tier-3 reference', () =
     const gens: Gen[] = [
       // tier 0: integer / string / constant symbol
       () => ({ pattern: pick([0, 1, 2, 3, 5, -2]), body: { str: 'lit' } }),
-      () => ({ pattern: pick([{ str: 'foo' }, { str: 'bar' }]), body: { str: 's' } }),
+      () => ({
+        pattern: pick([{ str: 'foo' }, { str: 'bar' }]),
+        body: { str: 's' },
+      }),
       () => ({ pattern: pick(['Pi', 'ExponentialE']), body: { str: 'const' } }),
       // tier 0/1: alternatives
       () => ({ pattern: ['Alternatives', 1, 2, 3], body: { str: 'alt' } }),
@@ -713,6 +716,56 @@ describe('MATCH in a function body — closures are per evaluation', () => {
     ]).evaluate();
     expect(ce.box(['clfr_g', 20]).evaluate().toString()).toBe('1');
     expect(ce.box(['clfr_g', 5]).evaluate().toString()).toBe('0');
+  });
+});
+
+describe('MATCH ladder — a search that stops at its limit (CE-4168)', () => {
+  const numbers = Array.from({ length: 30 }, (_, i) => 100 + i);
+  // Each operand can match, but `1` and `2` are not side by side in the
+  // subject. The search tries the elements of the set until the limit.
+  const alternative: MathJsonExpression = [
+    'List',
+    ['Set', '_', '_', '_', '___'],
+    '___',
+    1,
+    2,
+    '___',
+  ];
+  const expr = (pattern: MathJsonExpression): MathJsonExpression => [
+    'Match',
+    ['List', ['Set', ...numbers], 1, 5, 2],
+    ['MatchCase', pattern, 'True', 1],
+    ['MatchCase', '_', 0],
+  ];
+  const isLimit = /^Error\("match-search-limit", /;
+
+  it('the next case is not tried', () => {
+    expect(ladder(expr(alternative))).toMatch(isLimit);
+    expect(reference(expr(alternative))).toMatch(isLimit);
+  });
+
+  it('the type admits the error of one alternative', () => {
+    const dictionary: MathJsonExpression = [
+      'Dictionary',
+      ['KeyValuePair', { str: 'x' }, 1],
+    ];
+    const type = (p: MathJsonExpression) => ce.box(expr(p)).type.toString();
+    expect(type(['Alternatives', dictionary, alternative])).toBe('unknown');
+    expect(type(['Alternatives', dictionary, ['List', '_']])).toBe('integer');
+    // An inner `Alternatives` is one pattern, here with two rests.
+    const inner: MathJsonExpression = ['Alternatives', '___', 1, '___'];
+    expect(type(['Alternatives', dictionary, inner])).toBe('unknown');
+  });
+
+  it('the other alternatives of the case are tried', () => {
+    for (const [other, expected] of [
+      [['List', '_', 1, 5, 2], /^1$/],
+      [['List', '_', '_'], isLimit],
+    ] as [MathJsonExpression, RegExp][]) {
+      const e = expr(['Alternatives', alternative, other]);
+      expect(ladder(e)).toMatch(expected);
+      expect(reference(e)).toMatch(expected);
+    }
   });
 });
 

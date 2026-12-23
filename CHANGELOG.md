@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+- **A `match` case with a guard gives an error when the search for a match is
+  too long** (CE-4168). The case was skipped, and a later case gave its value,
+  with no sign that it was wrong. With `s` a set of the 30 powers of two from
+  `1` to `2^29`,
+  `match s { Set(a, b, c, ...r) if a + b + c == 7*2^15 => "found"; _ => "none" }`
+  was `"none"`, although the guard is true for three elements. It is now
+  `Error("match-search-limit", s)`. A type in a pattern, `Set(a: integer, ...r)`,
+  is a guard too. A case without a guard is not affected, and neither is a
+  subject with a part that the pattern excludes. The type of a `match` that can
+  give this error is `unknown`.
+
 - **A function keeps calling the constant function that it read when it was
   made** (CE-4059), as it keeps the value of any other constant. After
   `const f = (x) => x + 1` and `function g() { f(1) }`, a later program with
