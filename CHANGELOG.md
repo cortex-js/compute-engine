@@ -21,6 +21,19 @@
 
 ### Behavior Changes
 
+- **An antiderivative, a derivative or a series in a variable with the name of a
+  constant (`i`, `e`) no longer reads the variable as the constant** (CE-4089).
+  `Integrate(2i, i)` was `-1`, `D(i^3, i)` was `-3`, and `Integrate(2e, e)` was
+  the square of the number `e`. They now stay unevaluated: outside the operator,
+  `i` is the imaginary unit, so the antiderivative `i^2` in the variable `i` is
+  still not given. Declare the variable to have it: after
+  `ce.declare("i", "real")`, `Integrate(2i, i)` is `i^2`. A value that does not
+  hold the variable is computed as before: `D(2i, i)` is `2`. A call of a
+  function with a `bind` parameter follows the same rule: with
+  `hold function h(f, bind v) { D(f, v) }`, `h(i^3, i)` was `-3` and stays
+  unevaluated. `simplify()` of `Expand(D(i^3, i))` was `-3` and keeps the
+  expression. A variable named `ImaginaryUnit` can still be read as the
+  constant.
 - **`match()` of a dictionary gives `{}` when it matches a pattern with no
   wildcard** (CE-4217), as for the other expressions; it gave `null`. For
   example, `ce.expr({dict: {x: 1, y: 2}}).match(ce.expr({dict: {x: 1}}))` is

@@ -8,6 +8,7 @@ import {
 import { replace } from './rules.js';
 import { optionalParameterTarget } from './function-literal.js';
 import { isPatternRule } from './rule-index.js';
+import { declaredBinders } from './binding-sites.js';
 import { sameSyntactic } from './compare.js';
 import { holdMap } from './hold.js';
 import { expToTrig } from './exp-to-trig.js';
@@ -344,6 +345,22 @@ function foldedConstant(expr: Expression): Expression | undefined {
 }
 
 /**
+ * True when `expr`, a node that is not canonical, binds a name that boxing
+ * replaces by the value of a constant in the current scope
+ * (`holdUntil: 'never'`), such as `i` or `e`. An operand of such a node has no
+ * link to the variable yet: evaluated alone, the `i^3` of `D(i^3, i)` is `-i`.
+ */
+function bindsReplacedConstant(expr: Expression): boolean {
+  const binders = declaredBinders(expr);
+  if (binders === undefined) return false;
+  for (const name of binders.visibleFrom.keys()) {
+    const def = expr.engine.lookupDefinition(name);
+    if (isValueDef(def) && def.value.holdUntil === 'never') return true;
+  }
+  return false;
+}
+
+/**
  * Fold every constant subexpression of `expr` (see `foldedConstant()`), top
  * down, and return the result; `expr` itself when nothing folded.
  *
@@ -359,12 +376,16 @@ function foldedConstant(expr: Expression): Expression | undefined {
  * function literal, a block) is rebuilt with `_fn` and its scope carried
  * over, as `simplifyBinderBodies()` does, because its `canonical` handler
  * would re-wrap the body.
+ *
+ * The operands of a node that is not canonical and binds a name such as `i`
+ * are left as they are (`bindsReplacedConstant()`).
  */
 function foldConstants(expr: Expression): Expression {
   if (!isFunction(expr)) return expr;
   if (expr.operator === 'Hold') return expr;
   const folded = foldedConstant(expr);
   if (folded !== undefined) return folded;
+  if (!expr.isCanonical && bindsReplacedConstant(expr)) return expr;
   const newOps = expr.ops.map((op, i) =>
     i === 0 && expr.operator === 'Function'
       ? asLiteralBody(op, foldConstants(op))
@@ -1156,6 +1177,8 @@ function simplifyBinderBodies(
   // Repeat that guard here so this pass cannot reach inside one after the main
   // loop has declined it.
   if (expr.ops.some((x) => isContinuationOperand(x))) return undefined;
+
+  if (!expr.isCanonical && bindsReplacedConstant(expr)) return undefined;
 
   const ce = expr.engine;
 

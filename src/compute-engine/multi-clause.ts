@@ -1746,6 +1746,11 @@ function selectAndApply(
  *
  * Must run in the frame of the call. A declined application is the call as
  * written, which binds its variables again, so it is kept.
+ *
+ * `undefined`, so that the call stays unevaluated, when the value holds a
+ * variable whose name is a constant that boxing replaces by its value around
+ * the call: with `hold h(e, bind v) = D(e, v)`, the value `3i^2` of
+ * `h(i^3, i)` would become `-3`.
  */
 function leavingBindScope(
   ce: IComputeEngine,
@@ -1783,7 +1788,12 @@ function leavingBindScope(
   }
   endCallVariables(activation, meanings);
   const substituted = withVariableValues(value, parameters);
-  const rebound = rebindEscapingCurrentScope(ce, substituted);
+  const callNames = call.localScope.bindings;
+  let isReplaced = false;
+  const rebound = rebindEscapingCurrentScope(ce, substituted, (name) => {
+    if (callNames.has(name)) isReplaced = true;
+  });
+  if (isReplaced) return undefined;
   if (rebound === value) return value;
   // A lazy collection of the value keeps the activation it was made in: its
   // elements read the locals of the function there.

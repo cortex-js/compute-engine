@@ -3567,16 +3567,25 @@ export function symbolAround(
  * A scope that lends a definition (`isBorrowedBindingScope()`) is not the
  * frame: the handler of a library call whose name a user definition shadows
  * runs in such a scope, on top of the frame (`BoxedFunction._inOwnBinding()`).
+ *
+ * `onReplacedName` is called with each re-bound name that is not a symbol of
+ * that name in the enclosing scope: a library constant that boxing replaces
+ * by its value (`holdUntil: 'never'`), such as `i` or `e`.
  */
 export function rebindEscapingCurrentScope(
   ce: ComputeEngine,
-  expr: Expression
+  expr: Expression,
+  onReplacedName?: (name: string) => void
 ): Expression {
   let scope = ce.context.lexicalScope;
   while (isBorrowedBindingScope(scope) && scope.parent) scope = scope.parent;
   if (scope.bindings.size === 0) return expr;
   return ce._inScope(scope.parent ?? undefined, () =>
-    rebindEscaping(expr, scope, (name) => symbolAround(ce, scope, name))
+    rebindEscaping(expr, scope, (name) => {
+      const outer = symbolAround(ce, scope, name);
+      if (!isSymbol(outer, name)) onReplacedName?.(name);
+      return outer;
+    })
   );
 }
 

@@ -906,6 +906,18 @@ writes the name in the limit, `Limits(i, 0, 2)`, so that the scope of the
 integral binds it (`canonicalIntegralLimits()` in `library/calculus.ts`).
 Outside that scope, `i` is the imaginary unit.
 
+The value of `D`, of `Series` and of an indefinite `Integrate` is an expression
+in the variable, in the scope of the caller. When that scope reads the name as a
+constant that boxing replaces by its value (`holdUntil: 'never'`: `i`, `e`), no
+expression of the caller can hold the variable: `i^2` is `-1` there. The
+operator then stays unevaluated (`rebindVariablesOfResult()` in
+`library/calculus.ts`): `Integrate(2i, i)` and `D(i^3, i)` are their own values.
+A value that does not hold the variable is computed (`D(2i, i)` is `2`), and so
+is a value in a scope that binds the name: `(i ↦ D(i^3, i))(2)` is `12`. A call
+of a function with a `bind` parameter follows the same rule
+(`leavingBindScope()` in `multi-clause.ts`): with `hold h(e, bind v) = D(e, v)`,
+`h(i^3, i)` stays unevaluated.
+
 - `Limit`, `NLimit`, `NIntegrate` and `ND` take the first candidate in sorted
   order (code-unit order: `y` for `y·z`, `a` for `a·x`). For `NLimit`,
   `NIntegrate` and `ND`, the names bound around the call (a function parameter,
