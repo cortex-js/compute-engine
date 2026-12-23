@@ -1,5 +1,26 @@
 ## [Unreleased]
 
+### Resolved Issues
+
+- **A factor in parentheses after a subscript on a function is no longer
+  ignored** (CE-4245). With `f` defined as `n \mapsto n+10`, `f_1` is `f(1)`,
+  and `f_1(1+1)` was 11. It is now 22, as `f(1)(1+1)` is. A power, a
+  factorial or a transpose after the group belongs to the factor: `f_1(2)^2`
+  was 121 and is now 44, as `f(1)(2)^2` is. When the value of the call is a
+  function, the group is still its argument: with `P` defined as
+  `n \mapsto (x \mapsto nx)`, `P_2(3)` is 6. The same applies to
+  `["Apply", ["Subscript", "f", 1], 2]` in MathJSON. Not fixed: a group with
+  several arguments, `f_1(2, 3)`, when the type of `f(1)` does not tell whether
+  it is a function.
+
+- **A double factorial after a function call written with a space is no longer an
+  error** (CE-4245). With `q` declared a function, `q (5)!!` is `q(5)!!`.
+
+### Behavior Changes
+
+- **`a(3)!!` with `a` not declared is the double factorial of the call `a(3)`**
+  (CE-4245), as `a(3)!` is its factorial. It was the product of `a` and `3!!`.
+
 ## 0.236.0 _2026-12-23_
 
 - **Limits of fractional powers at a pole keep the real sign.** At zero,

@@ -732,6 +732,204 @@ describe('a symbol that holds a quantity', () => {
   });
 });
 
+describe('a group after a subscript on a function', () => {
+  // CE-4245. `f_1` is the call `f(1)`.
+  const engine = (name: string, value: string) => {
+    const ce = new ComputeEngine();
+    ce.assign(name, ce.parse(value));
+    return ce;
+  };
+  const value = (ce: ComputeEngine, latex: string) =>
+    ce.parse(latex).evaluate().toString();
+
+  test('is a factor when the call gives a number', () => {
+    const ce = new ComputeEngine();
+    ce.assign('f', ce.parse('n \\mapsto n+10'));
+    expect(ce.parse('f_1(1+1)').evaluate().toString()).toBe('22');
+    expect(ce.parse('f(1)(1+1)').evaluate().toString()).toBe('22');
+    expect(ce.parse('f_1(1+1)').json).toEqual(['Multiply', 2, ['f', 1]]);
+  });
+
+  test('reads as the group after the written call, in each position', () => {
+    const ce = engine('f', 'n \\mapsto n+10');
+    for (const [latex, expected] of [
+      ['@(3)', '36'],
+      ['@\\left(3\\right)', '36'],
+      ['@ (3)', '36'],
+      ['-@(3)', '-36'],
+      ['2@(3)x', '72x'],
+      ['@(2)(3)', '72'],
+      ['@(2,3)', '(24, 36)'],
+      ['\\frac{@(3)}{2}', '18'],
+      // A power or a factorial belongs to the factor.
+      ['@(3)^2', '108'],
+      ['-@(3)^2', '-108'],
+      ['@(3)!', '72'],
+      ['@(5)!!', '180'],
+      ['@(3)!^2', '432'],
+      ['(@(3))^2', '1296'],
+    ]) {
+      expect([latex, value(ce, latex.replaceAll('@', 'f_2'))]).toEqual([
+        latex,
+        expected,
+      ]);
+      expect([latex, value(ce, latex.replaceAll('@', 'f(2)'))]).toEqual([
+        latex,
+        expected,
+      ]);
+    }
+  });
+
+  test('is a factor for an index that is an expression', () => {
+    const ce = new ComputeEngine();
+    ce.parse('b_n \\coloneq 2n+1').evaluate();
+    expect(ce.parse('b_{n-1}(n+1)').json).toEqual(ce.parse('b(n-1)(n+1)').json);
+    expect(value(ce, '\\sum_{k=1}^{2} b_k(4)')).toBe('32');
+    const g = engine('g', '(n, x) \\mapsto nx');
+    expect(value(g, 'g_{2,3}(4)')).toBe('24');
+  });
+
+  test('is the argument when the call gives a function', () => {
+    for (const definition of [
+      'n \\mapsto (x \\mapsto nx)',
+      '(n, x) \\mapsto nx',
+    ]) {
+      const ce = engine('P', definition);
+      for (const [latex, expected] of [
+        ['P_2(3)', '6'],
+        ['P_2 (3)', '6'],
+        ['-P_2(3)', '-6'],
+        ['2P_2(3)', '12'],
+        ['P_2(3)(4)', '24'],
+        ['P_2(3)^2', '36'],
+        ['-P_2(3)^2', '-36'],
+        ['P_2(3)!', '720'],
+        ['P_2(3)^2\\text{ a}', '"36 a"'],
+        ['\\sum_{k=1}^{3} P_k(2)', '12'],
+      ])
+        expect([definition, latex, value(ce, latex)]).toEqual([
+          definition,
+          latex,
+          expected,
+        ]);
+    }
+  });
+
+  test('is decided by the evaluation when the type does not tell', () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', '(integer) -> any');
+    ce.assign(
+      'h',
+      ce.parse(
+        'n \\mapsto \\begin{cases} x \\mapsto x+1 & n<2 \\\\ 5 & n>1 \\end{cases}'
+      )
+    );
+    expect(value(ce, 'h_1(3)')).toBe('4');
+    expect(value(ce, 'h_1(3)^2')).toBe('16');
+    expect(value(ce, 'h_2(3)')).toBe('15');
+    expect(value(ce, 'h_2(3)^2')).toBe('45');
+    expect(value(ce, 'h_1(4)!!^2')).toBe('225');
+    expect(value(ce, 'h_2(5)!!')).toBe('75');
+    // The LaTeX of the undecided form keeps the subscript: `h(1)(3)` is a
+    // product.
+    ce.declare('n', 'integer');
+    ce.declare('g', '(integer, integer) -> any');
+    ce.assign(
+      'g',
+      ce.parse(
+        '(a, b) \\mapsto \\begin{cases} x \\mapsto x+b & a<3 \\\\ 5 & a>2 \\end{cases}'
+      )
+    );
+    for (const latex of [
+      'h_1(3)',
+      'h_1(4)!!',
+      'h_2(5)!!',
+      'h_1(3)^2',
+      'h_2(x^2)^3',
+      'h_n(3)',
+      'h_{n+1}(3)',
+      'g_{2,3}(4)',
+      '\\sum_{k=1}^{2} h_k(3)',
+    ]) {
+      const expr = ce.parse(latex);
+      expect([latex, ce.parse(expr.latex).json]).toEqual([latex, expr.json]);
+    }
+    expect(ce.parse('h_2(5)!!').latex).toBe('h_{2}(5)!!');
+    expect(ce.parse('h_2(x^2)^3').latex).toBe('h_{2}(x^2)^3');
+    expect(value(ce, 'g_{2,3}(4)')).toBe('7');
+    // The parser does not read a subscript on a library function as a call.
+    expect(ce.box(['CallOrMultiply', ['First', 'L'], 2]).latex).toBe(
+      '\\operatorname{First}(L)(2)'
+    );
+  });
+
+  // The parser looped forever: `!=` is not a factorial.
+  test('a power or a factorial of the group before `!=`', () => {
+    const f = engine('f', 'n \\mapsto n+10');
+    const P = engine('P', 'n \\mapsto (x \\mapsto nx)');
+    for (const [ce, latex, expected] of [
+      [f, 'f_1(2)^2 != 5', 'True'],
+      [f, 'f_1(2)^2!=44', 'False'],
+      [f, 'f_1(2)! != 22', 'False'],
+      [f, 'f_1(2)!=22', 'False'],
+      [P, 'P_2(3)^2 != 36', 'False'],
+    ] as const)
+      expect([latex, value(ce, latex)]).toEqual([latex, expected]);
+    expect(
+      f.parse('\\sin f_1(2)^2 !').isSame(f.parse('\\sin f(1)(2)^2 !'))
+    ).toBe(true);
+  });
+
+  test('a transpose after the group', () => {
+    const f = engine('f', 'n \\mapsto n+10');
+    const A = '\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}';
+    for (const t of ['^T', '^\\top', '^{T}'])
+      expect([t, value(f, `f_1(${A})${t}`)]).toEqual([
+        t,
+        value(f, `f(1)(${A})${t}`),
+      ]);
+    expect(value(f, `f_1(${A})^T`)).toBe('[[11,33],[22,44]]');
+    const P = engine('P', 'n \\mapsto (x \\mapsto nx)');
+    expect(value(P, `P_2(${A})^T`)).toBe('[[2,6],[4,8]]');
+    f.declare('u', 'function');
+    f.declare('B', 'matrix');
+    expect(f.parse('u_{n+1}(B)^T').operator).toBe('Transpose');
+    // The transpose applies to the factor, not to the product of two matrices.
+    const N = '\\begin{pmatrix}0&1\\\\0&0\\end{pmatrix}';
+    const g = engine('f', `n \\mapsto n${A}`);
+    for (const t of ['^T', '^\\dagger', '^\\star', '^*', '^+'])
+      expect([t, value(g, `f_1(${N})${t}`)]).toEqual([t, '[[2,0],[4,0]]']);
+    // It is kept with a callee whose value is known only at evaluation.
+    const h = new ComputeEngine();
+    h.declare('h', '(integer) -> any');
+    h.assign(
+      'h',
+      h.parse(
+        `n \\mapsto \\begin{cases} x \\mapsto x & n<2 \\\\ ${A} & n>1 \\end{cases}`
+      )
+    );
+    expect(value(h, `h_1(${N})^T`)).toBe('[[0,0],[1,0]]');
+    expect(value(h, `h_2(${N})^T`)).toBe('[[2,0],[4,0]]');
+    expect(value(h, h.parse(`h_2(${N})^T`).latex)).toBe('[[2,0],[4,0]]');
+  });
+
+  test('box route', () => {
+    const f = engine('f', 'n \\mapsto n+10');
+    const P = engine('P', 'n \\mapsto (x \\mapsto nx)');
+    expect(
+      f
+        .box(['Apply', ['Subscript', 'f', 1], 2])
+        .evaluate()
+        .toString()
+    ).toBe('22');
+    expect(
+      P.box(['Apply', ['Subscript', 'P', 2], 3])
+        .evaluate()
+        .toString()
+    ).toBe('6');
+  });
+});
+
 describe('a symbol declared `any` that holds a function', () => {
   // CE-4067. The raw form is boxed, because `ce.parse()` already reads a call.
   const pair = (head: string, arg: string | number): any => [

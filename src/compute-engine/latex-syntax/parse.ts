@@ -49,6 +49,7 @@ import {
   SymbolTable,
   newSymbolIds,
 } from './types.js';
+import { isGroupPostfixOperator } from '../group-postfixes.js';
 import type { ParseDiagnostic } from '../types-kernel-serialization.js';
 import { tokenize, tokensToString } from './tokenizer.js';
 import type { DiscardedComment, Token } from './tokenizer.js';
@@ -78,6 +79,7 @@ import {
   type NumberFormatTokens,
 } from './parse-number.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
+import { signatureArms } from '../../common/type/utils.js';
 import { TypeString } from '../types.js';
 import {
   isIndexedBaseType,
@@ -4682,6 +4684,8 @@ export class _Parser implements Parser {
     // No known operator definition matched.
     //
     let isPredicate = false;
+    // Whether `fn` is a name, not a function of the LaTeX dictionary (`\sin`)
+    const isName = fn === null;
     if (fn === null) {
       this.index = start;
       fn = parseSymbol(this);
@@ -4772,6 +4776,27 @@ export class _Parser implements Parser {
       isBracketCollection(args[0])
     )
       args = [['Delimiter', args[0]]];
+
+    // `f_1` is the call `f(1)` when the scope defines `f`. The group after it
+    // is an argument when `f(1)` is a function, and a factor otherwise, which
+    // the canonical form decides. A power or a factorial that follows belongs
+    // to the factor in the second reading (`f_1(2)^3` is `f(1)·2^3`), so it is
+    // attached to the group, as in `f(1)(2)^3`.
+    const base =
+      isName && operator(fn) === 'Subscript' ? symbol(operand(fn, 1)) : null;
+    if (
+      base !== null &&
+      args.length > 0 &&
+      !this.givesFunction(base, operand(fn, 2)!)
+    ) {
+      const factor = this.parseGroupPostfixes(
+        args.length === 1
+          ? ['Delimiter', args[0]]
+          : ['Delimiter', ['Sequence', ...args], "'(,)'"],
+        until
+      );
+      if (factor !== null) return ['InvisibleOperator', fn!, factor];
+    }
 
     // Predicates are wrapped in ["Predicate", name, ...args] to distinguish
     // them from function applications. This is done only inside quantifier
@@ -8384,6 +8409,57 @@ export class _Parser implements Parser {
     }
     this.index = start;
     return result;
+  }
+
+  /** `group` with the postfixes (`isGroupPostfixOperator()`) that follow it, or
+   * `null` when none follows. */
+  private parseGroupPostfixes(
+    group: MathJsonExpression,
+    until?: Readonly<Terminator>
+  ): MathJsonExpression | null {
+    let result: MathJsonExpression | null = null;
+    for (;;) {
+      const start = this.index;
+      this.skipSpace();
+      const isSuperscript = this.peek === '^';
+      const isPostfix = isSuperscript || this.peek === '!';
+      this.index = start;
+      if (!isPostfix) return result;
+      const base: MathJsonExpression = result ?? group;
+      // As in `parsePrimary()`, the postfix operators come before the powers:
+      // `^T` is a transpose.
+      const next: MathJsonExpression | null =
+        this.parsePostfixOperator(base, until) ??
+        (isSuperscript ? this.parseSupsub(base) : null);
+      // Another reading of `^` (a prime, which is the derivative of a function
+      // and an invalid exponent of a group) or of `!` (`!=`) is left to the
+      // caller. `parseSupsub()` gives `base` itself when it reads nothing.
+      if (
+        next === null ||
+        next === base ||
+        !isGroupPostfixOperator(operator(next)) ||
+        operator(operand(next, 2)) === 'Error'
+      ) {
+        this.index = start;
+        return result;
+      }
+      result = next;
+    }
+  }
+
+  /** Whether the type of the function `name` tells that its call with the
+   * arguments of the subscript `index` gives a function: `P_2` for
+   * `P(n) = (x \mapsto nx)` and for `P(n, x) = nx`. */
+  private givesFunction(name: string, index: MathJsonExpression): boolean {
+    const count = getSequence(index)?.length ?? 1;
+    const arms = signatureArms(this.resolveSymbol(name)?.type.type);
+    return (
+      arms?.every(
+        ({ args, result }) =>
+          (args?.length ?? 0) > count ||
+          new BoxedType(result).matches('function')
+      ) ?? false
+    );
   }
 
   /** True when the next tokens open an index bracket: `[`, `\lbrack`,

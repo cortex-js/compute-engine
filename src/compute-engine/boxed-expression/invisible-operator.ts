@@ -9,6 +9,7 @@ import {
 } from './definition-guards.js';
 import type {
   Expression,
+  FunctionInterface,
   IComputeEngine as ComputeEngine,
   Scope,
   SymbolInterface,
@@ -24,7 +25,11 @@ import { canonicalMultiply } from './arithmetic-mul-div.js';
 import { inferNumericArgs } from './validate.js';
 import { productMayHaveMatrix } from './matrix-operand.js';
 import { shadowsLibraryName } from '../library-shadowing.js';
-import { heldJuxtaposition } from './undecided-juxtaposition.js';
+import {
+  computedHeadReading,
+  heldJuxtaposition,
+  isGroupPostfix,
+} from './undecided-juxtaposition.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
   typeCouldBeNumericTuple,
@@ -500,6 +505,9 @@ function canonicalJuxtaposition(
       if (applied !== undefined) return applied;
     }
 
+    const applied = applySubscriptedFunction(ce, lhs, lhsCanon, rhs);
+    if (applied !== undefined) return applied;
+
     // Is is an index operation, i.e. "v[1,2]"?
     if (
       isSymbol(lhsCanon) &&
@@ -931,31 +939,50 @@ function isIndexDelimiter(delim: Expression): boolean {
  * `Power(Factorial(Delimiter(3)), 2)` — the right side of `(f)(3)!^2` — the
  * result is `Power(Factorial(build([3])), 2)`. A bare argument list is the
  * application itself. An index bracket (`[…]`), or anything that is not a
- * power or factorial over a delimited list, answers `undefined`.
+ * postfix (`isPostfix`) over a delimited list, answers `undefined`.
  */
 function applyThroughPostfix(
   ce: ComputeEngine,
   rhs: Expression,
-  build: (args: ReadonlyArray<Expression>) => Expression | undefined
+  build: (args: ReadonlyArray<Expression>) => Expression | undefined,
+  isPostfix: PostfixTest = isPostfixOperation
 ): Expression | undefined {
   if (isFunction(rhs, 'Delimiter')) {
     if (isIndexDelimiter(rhs)) return undefined;
     return build(delimitedArguments(rhs));
   }
-  if (isFunction(rhs, 'Power') || isFunction(rhs, 'Factorial')) {
-    const inner = applyThroughPostfix(ce, rhs.op1, build);
+  if (isPostfix(rhs)) {
+    const inner = applyThroughPostfix(ce, rhs.op1, build, isPostfix);
     if (inner === undefined) return undefined;
     return ce.function(rhs.operator, [inner, ...rhs.ops.slice(1)]);
   }
   return undefined;
 }
 
-/** Is `rhs` a power or a factorial — possibly a chain of them — over a
+/** Which postfixes of an argument list apply to the call: those of
+ * `isPostfixOperation()`, or also a transpose (`isGroupPostfix()`), when the
+ * head is a subscripted function. */
+type PostfixTest = (x: Expression) => x is Expression & FunctionInterface;
+
+/** Is `x` a power, a factorial or a double factorial? */
+function isPostfixOperation(
+  x: Expression
+): x is Expression & FunctionInterface {
+  return (
+    isFunction(x, 'Power') ||
+    isFunction(x, 'Factorial') ||
+    isFunction(x, 'Factorial2')
+  );
+}
+
+/** Is `rhs` a postfix (`isPostfix`) — possibly a chain of them — over a
  * delimited argument list that is not an index bracket? */
-function isPostfixOverArgumentList(rhs: Expression): boolean {
+function isPostfixOverArgumentList(
+  rhs: Expression,
+  isPostfix: PostfixTest = isPostfixOperation
+): boolean {
   if (isFunction(rhs, 'Delimiter')) return !isIndexDelimiter(rhs);
-  if (isFunction(rhs, 'Power') || isFunction(rhs, 'Factorial'))
-    return isPostfixOverArgumentList(rhs.op1);
+  if (isPostfix(rhs)) return isPostfixOverArgumentList(rhs.op1, isPostfix);
   return false;
 }
 
@@ -1192,10 +1219,10 @@ function isBoundInLiteral(ce: ComputeEngine, name: string): boolean {
 /**
  * The juxtaposition of the name `head` and the argument list `rhs`, kept
  * undecided: `CallOrMultiply(head, argument, …postfixes)`, whose evaluation
- * reads a call or a product (`decidedJuxtaposition()`). The postfixes are the
- * powers and the factorials that the parser attached to the argument list,
- * the innermost first: an exponent, or the symbol `Factorial`. They apply to
- * the call `f(2)^2`, and to the factor in the product `f·2^2`.
+ * reads a call or a product (`decidedJuxtaposition()`). The postfixes are those
+ * that the parser attached to the argument list, the innermost first: an
+ * exponent, or the symbol of an operator (`Factorial`).
+ * They apply to the call `f(2)^2`, and to the factor in the product `f·2^2`.
  *
  * `undefined` when `rhs` is not an argument list, or when the head tells the
  * reading (`isUndecidedHead()`). An argument list with no argument, or with
@@ -1208,18 +1235,73 @@ function undecidedJuxtaposition(
 ): Expression | undefined {
   if (!isPostfixOverArgumentList(rhs) || !isUndecidedHead(ce, head))
     return undefined;
+  return heldWithPostfixes(ce, head, rhs, (args) =>
+    ce.function(head.symbol, args)
+  );
+}
+
+/** `CallOrMultiply(head, argument, …postfixes)` for the argument list `rhs`
+ * and its postfixes, or the call that `call` makes when the list does not have
+ * exactly one argument. */
+function heldWithPostfixes(
+  ce: ComputeEngine,
+  head: Expression,
+  rhs: Expression,
+  call: (args: ReadonlyArray<Expression>) => Expression
+): Expression | undefined {
   const postfixes: Expression[] = [];
   let list = rhs;
   while (isFunction(list) && list.operator !== 'Delimiter') {
     postfixes.unshift(
-      list.operator === 'Power' ? list.op2.canonical : ce.symbol('Factorial')
+      list.operator === 'Power' ? list.op2.canonical : ce.symbol(list.operator)
     );
     list = list.op1;
   }
   const args = delimitedArguments(list);
   if (args.length !== 1)
-    return applyThroughPostfix(ce, rhs, () => ce.function(head.symbol, args));
-  return heldJuxtaposition(ce, [head, args[0], ...postfixes]);
+    return applyThroughPostfix(ce, rhs, call, isGroupPostfix);
+  return heldJuxtaposition(ce, [head, args[0].canonical, ...postfixes]);
+}
+
+/**
+ * The application of a subscript on a function to the argument list `rhs`.
+ * `written` is the subscript as written, and `head` its canonical form.
+ *
+ * `f_1` is the call `f(1)`. When its result is a function
+ * (`P(n) = (x \mapsto nx)`, or `P(n, x) = nx`), `P_2(3)` applies it. When only
+ * the evaluation tells what the result is, the pair is kept undecided. When
+ * the result is another value, the answer is `undefined`: `f_1(2)` is the
+ * product `f(1)(2)`.
+ *
+ * A subscript on a function with no definition (`Subscript(u, n+1)` with `u`
+ * declared `function`) stays a `Subscript`, and is applied.
+ */
+function applySubscriptedFunction(
+  ce: ComputeEngine,
+  written: Expression,
+  head: Expression,
+  rhs: Expression
+): Expression | undefined {
+  if (
+    !isFunction(written, 'Subscript') ||
+    !isSymbol(written.op1) ||
+    !isFunction(head) ||
+    !isPostfixOverArgumentList(rhs, isGroupPostfix)
+  )
+    return undefined;
+  const name = written.op1.symbol;
+  const apply = (args: ReadonlyArray<Expression>) =>
+    ce.function('Apply', [head, ...args]);
+  if (head.operator === 'Subscript')
+    return isDeclaredFunction(ce, name)
+      ? applyThroughPostfix(ce, rhs, apply, isGroupPostfix)
+      : undefined;
+  if (head.operator !== name) return undefined;
+  const reading = computedHeadReading(head);
+  if (reading === 'product') return undefined;
+  return reading === 'call'
+    ? applyThroughPostfix(ce, rhs, apply, isGroupPostfix)
+    : heldWithPostfixes(ce, head, rhs, apply);
 }
 
 /**
@@ -1348,9 +1430,11 @@ function combineFunctionApplications(
     const op = ops[i];
     const literal = i < ops.length - 1 ? functionLiteralOf(op) : undefined;
     const applied =
-      literal === undefined
-        ? undefined
-        : applyLiteralThroughPostfix(ce, literal.canonical, ops[i + 1]);
+      literal !== undefined
+        ? applyLiteralThroughPostfix(ce, literal.canonical, ops[i + 1])
+        : i < ops.length - 1 && isFunction(op, 'Subscript')
+          ? applySubscriptedFunction(ce, op, canonicalOnce(op), ops[i + 1])
+          : undefined;
     if (applied !== undefined) {
       result.push(applied);
       i += 2;

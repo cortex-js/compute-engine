@@ -8585,7 +8585,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         { description: 'The argument, or the other factor.', sample: '2' },
         {
           description:
-            'An exponent or the symbol `Factorial`, which applies to the call or to the other factor.',
+            'An exponent, or the symbol of a postfix operator such as `Factorial` or `Transpose`, which applies to the call or to the other factor.',
           sample: '3',
         },
       ],

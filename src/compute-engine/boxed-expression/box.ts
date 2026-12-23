@@ -75,6 +75,7 @@ import {
 import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
 
 import { noteHeldConstants, readsReplacedConstant } from './held-constants.js';
+import { computedHeadReading } from './undecided-juxtaposition.js';
 import {
   declaredNamesUnavailable,
   firstParameterArgument,
@@ -87,6 +88,7 @@ import {
   moduleQualifiedCallee,
   moduleQualifiedName,
   splitNamedArguments,
+  subscriptedCalleeName,
   valueCalleeSignature,
   withoutParentheses,
   writtenArgumentSlots,
@@ -4414,6 +4416,39 @@ function makeCanonicalFunctionCore(
   // assignment to the receiver (see below).
   let fieldReceiver: BoxedValueDefinition | undefined = undefined;
   if (name === 'Apply') {
+    // `Apply(Subscript(f, 1), x)` is the form that the LaTeX parser gives to
+    // `f_1(x)`. When `f` is a defined function, the subscript is the call
+    // `f(1)`. A result that is not a function makes a product, as the
+    // juxtaposition `f(1)(x)` does.
+    const subscripted = named ? undefined : subscriptedCalleeName(ops[0]);
+    if (subscripted !== undefined && ops.length > 1) {
+      const head = ce.box(ops[0], { scope });
+      if (isFunction(head) && head.operator === subscripted) {
+        const reading = computedHeadReading(head);
+        const args = ops.slice(1);
+        if (reading === 'product')
+          return ce.function(
+            'InvisibleOperator',
+            [
+              head,
+              ce.function(
+                'Delimiter',
+                args.length === 1
+                  ? args
+                  : [ce.function('Sequence', args, { form: 'raw' }), '(,)'],
+                { form: 'raw' }
+              ),
+            ],
+            { metadata, scope }
+          );
+        if (reading === 'undecided' && args.length === 1)
+          return ce.function('CallOrMultiply', [head, args[0]], {
+            metadata,
+            scope,
+          });
+        ops = [head, ...args];
+      }
+    }
     // A qualified callee, `Apply(Module(Floor), …)` (the Epsil
     // `std::floor(…)`), whose name the system scope defines as an operator,
     // is the plain call `Floor(…)`, boxed before any argument is
