@@ -38,6 +38,11 @@ import {
   isDestructuringParameter,
   isScalarType,
 } from '../boxed-expression/function-literal.js';
+import {
+  POINT_ACCESSOR_SLOT,
+  isZippedPointList,
+  selectedOperand,
+} from '../boxed-expression/literal-selection.js';
 import { broadcastableParamSlots } from '../boxed-expression/boxed-function.js';
 import { signatureParamsAreScalar } from '../boxed-expression/callback-broadcast-admission.js';
 import {
@@ -2571,13 +2576,6 @@ function isLibraryExponentialE(base: Expression): boolean {
   );
 }
 
-/** The slot of a point that each point accessor reads. */
-const POINT_ACCESSOR_SLOT: Record<string, number> = {
-  PointX: 0,
-  PointY: 1,
-  PointZ: 2,
-};
-
 /**
  * The operators that select elements of an indexed collection by their
  * positions and do not compute with the values of the elements, with the
@@ -2678,19 +2676,6 @@ function mayBeKeyedCollectionType(
   return false;
 }
 
-/** The containers whose operands are their elements, in order. */
-const LITERAL_CONTAINERS = new Set(['Tuple', 'PointList', 'List']);
-
-/** A `PointList` with a collection component: it zips its components into
- * a list of points (`PointList([a, 2a], 5)` is `[(a, 5), (2a, 5)]`), so its
- * operands are not its elements. */
-function isZippedPointList(expr: Expression): boolean {
-  return (
-    isFunction(expr, 'PointList') &&
-    expr.ops.some((op) => op.type.matches('collection'))
-  );
-}
-
 /** `PointX`, `PointY`, `PointZ` or `At` over a zipped `PointList`. */
 function isAccessorOfZippedPointList(
   expr: Expression
@@ -2700,86 +2685,6 @@ function isAccessorOfZippedPointList(
     (POINT_ACCESSOR_SLOT[expr.operator] !== undefined && expr.nops === 1) ||
     (expr.operator === 'At' && expr.nops === 2);
   return accessor && isZippedPointList(expr.op1);
-}
-
-/** The position that each element selector with no index reads, as `At`
- * reads it: 1-based, and a negative position counts from the end. */
-const SELECTOR_POSITION = new Map<string, number>([
-  ['First', 1],
-  ['Second', 2],
-  ['Third', 3],
-  ['Last', -1],
-]);
-
-/** The operand at the position `position` (1-based, a negative one counts
- * from the end) of a literal container, or `undefined` when `container` is
- * not one or has no such position. */
-function literalContainerElement(
-  container: Expression,
-  position: number
-): Expression | undefined {
-  if (!isFunction(container)) return undefined;
-  if (!LITERAL_CONTAINERS.has(container.operator)) return undefined;
-  if (isZippedPointList(container)) return undefined;
-  const k = position > 0 ? position - 1 : container.nops + position;
-  return position !== 0 && k >= 0 ? container.ops[k] : undefined;
-}
-
-/**
- * The operand that an accessor of a literal container selects, or
- * `undefined` when `expr` is not such an accessor: `PointX`, `PointY` or
- * `PointZ` of a `Tuple` or a `PointList`, or `First`, `Second`, `Third`,
- * `Last`, or `At` with literal integer indexes, of a `Tuple`, a `PointList`
- * or a `List`. An index is 1-based, and a negative index counts from the end
- * as `At` reads it. A slot the container does
- * not have (`PointZ` of a 2-point, an index out of range) is `undefined`
- * too. The accessor of a container that depends on the variable is then
- * the accessor of the derivative of the container (see
- * `accessorOfContainerDerivative()`), which reads the same absent slot and
- * gives the same absence or error as the accessor of the container.
- *
- * The container can itself be such an accessor: `At(At([[x, y], [x, y]], 1),
- * 2)` selects `y`. The element is read here, not from the derivative of the
- * row: when the elements of `[x, y]` have no known type, the `0` in its
- * derivative `[0, 1]` can stand for a number or for a point, and the
- * derivative declines (`withZeroPoints()`).
- *
- * A `PointList` is a single point only when no component is a collection;
- * otherwise it zips its components into a list of points (`PointList([a,
- * 2a], 5)` is `[(a, 5), (2a, 5)]`), whose elements are not its operands,
- * and the `At` reads a point while a coordinate accessor reads a column of
- * the shortest zip. Such a `PointList` is left to the other rules.
- */
-function selectedOperand(expr: Expression): Expression | undefined {
-  if (!isFunction(expr)) return undefined;
-  const slot = POINT_ACCESSOR_SLOT[expr.operator];
-  const position = SELECTOR_POSITION.get(expr.operator);
-  const isAt = expr.operator === 'At' && expr.nops >= 2;
-  if (!isAt && (expr.nops !== 1 || (slot ?? position) === undefined))
-    return undefined;
-
-  // The caller has checked that `expr` calls the library operator; an
-  // accessor inside it can still call a user function of the same name.
-  let selected: Expression | undefined = expr.op1;
-  if (
-    isFunction(selected) &&
-    !shadowsLibraryOperator(selected, { calculus: true })
-  )
-    selected = selectedOperand(selected) ?? selected;
-
-  if (slot !== undefined) {
-    if (isFunction(selected, 'List')) return undefined;
-    return literalContainerElement(selected, slot + 1);
-  }
-  if (position !== undefined)
-    return literalContainerElement(selected, position);
-  for (const index of expr.ops.slice(1)) {
-    if (!isNumber(index) || index.im !== 0 || !Number.isInteger(index.re))
-      return undefined;
-    selected = literalContainerElement(selected, index.re);
-    if (selected === undefined) return undefined;
-  }
-  return selected;
 }
 
 /**
@@ -3852,6 +3757,14 @@ function differentiateNode(
   // 1), …)`, a product of a point and a number that is a type error; the
   // Jacobian of `FindRoot` over `PointX(PointList(2a, 2)) = 4` was then NaN
   // and the solver stopped at its start (Tycho row 415).
+  //
+  // The element is read here, not from the derivative of its container: when
+  // the elements of `[x, y]` have no known type, the `0` in its derivative
+  // `[0, 1]` can stand for a number or for a point, and the derivative
+  // declines (`withZeroPoints()`). The accessor of a slot that a container
+  // does not have is the accessor of the derivative of the container
+  // (`accessorOfContainerDerivative()`), which reads the same absent slot and
+  // gives the same absence or error.
   {
     const selected = selectedOperand(expr);
     if (selected !== undefined) {

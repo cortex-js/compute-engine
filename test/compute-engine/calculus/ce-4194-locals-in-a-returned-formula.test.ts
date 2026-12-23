@@ -190,6 +190,52 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
     expect(lines).toEqual(['[[0,0],[0,2r]]', '[[0,0],[0,2r]]']);
   });
 
+  test.each([
+    ['function f(g) { [D(g[i], r) for i in 1..2] }\nf([1, r^2])', '[0,2r]'],
+    ['function f(g) { let i = 2; D(g[i], r) }\nf([1, r^2])', '2r'],
+    [
+      'function f(g) { [[D(g[i][j], r) for j in 1..2] for i in 1..2] }\nf([[1, 0], [0, r^2]])',
+      '[[0,0],[0,2r]]',
+    ],
+    [
+      'function f(g) { [D(g[i, j], r) for i in 1..2, j in 1..2] }\nf([[1, 0], [0, r^2]])',
+      '[0,0,0,2r]',
+    ],
+    [
+      'function f(g) { [D(first(g[i]), r) for i in 1..2] }\nf([(r, 1), (r^2, 2)])',
+      '[1,2r]',
+    ],
+    // An index that is computed, counts from the end, or is out of range.
+    ['function f(g) { [D(g[i + 1], r) for i in 0..1] }\nf([1, r^2])', '[0,2r]'],
+    ['function f(g) { [D(g[-i], r) for i in 1..2] }\nf([1, r^2])', '[2r,0]'],
+    ['function f(g) { [D(g[i], r) for i in 1..3] }\nf([1, r^2])', '[0,2r,NaN]'],
+    [
+      'function f(g) { [D(g[i], r) for i in 2..3] }\nf([[r, 1], [r^2, 2]])',
+      '[[2r,0],"Missing"]',
+    ],
+    ['let a = [(x => [[1, 2], [3, 4]][i, 1]) for i in 3..3]\na[1](1)', 'NaN'],
+    ['[limit([1, r^2][i], r, 2) for i in 1..2]', '[1,4]'],
+    // The elements of a list in a function are known when the function is
+    // called: an argument can be several elements, a point or a string.
+    ['let a = [(x => [tail(x), 7][i]) for i in 2..2]\na[1]((2, 3, 4))', '3'],
+    [
+      'let a = [(x => pointList(x, 5)[i]) for i in 1..1]\na[1]([3, 4])',
+      '(3, 5)',
+    ],
+    ['let a = [(x => [x, x][i]) for i in 3..3]\na[1](1)', 'NaN'],
+    ['let a = [(x => [1, x][i]) for i in 3..3]\na[1]("s")', '"Missing"'],
+    ['let a = [(x => [x][i]) for i in 2..2]\na[1]((1, 2))', '(NaN, NaN)'],
+    // The element stays a formula: the value of `r` is not read.
+    ['let r = 3\n[D([1, r^2][i], r) for i in 1..2]', '[0,2r]'],
+    // A list whose other elements have an effect is not selected from.
+    [
+      '[(x => [random(), 7][i] + x) for i in 2..2]',
+      '[(x) => x + At([Random(),7], 2)]',
+    ],
+  ])('CE-4239: the element of a list at an index: %s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
   test('the asynchronous route gives the same values', async () => {
     for (const result of ['z => D(k*t, t)', '[D(k*t, t) for j in 1..2]']) {
       const read = result.startsWith('z') ? 'g(3)(1)' : 'g(3)[1]';

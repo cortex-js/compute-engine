@@ -29,6 +29,7 @@ import {
 } from '../../common/type/utils.js';
 import { conditionalValue } from '../boxed-expression/conditional-value.js';
 import { asFloat } from '../boxed-expression/float-result.js';
+import { selectionOverValues } from '../boxed-expression/literal-selection.js';
 import {
   getPolynomialCoefficients,
   polynomialDegree,
@@ -5510,7 +5511,7 @@ export function substituteBinderValues(
       const read = readDomainsByElements(app, ops, isSubstitutedPairList);
       if (read !== undefined) return read;
       const value = calledValue(app);
-      if (value === undefined) return undefined;
+      if (value === undefined) return selectionOverValues(app, ops, shadowed);
       return ce.function('Apply', [value, ...ops], {
         form: app.isCanonical ? 'canonical' : 'raw',
       });

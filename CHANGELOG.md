@@ -116,6 +116,15 @@
 
 ### Resolved Issues
 
+- **A derivative or a limit of an element of a list, in a list or a function
+  that a program gives as its result, is the value of the element** (CE-4239).
+  With `function f(g) { [D(g[i], r) for i in 1..2] }`, `f([1, r^2])` is now
+  `[0,2r]`; it was `[At([0,2r], 1),At([0,2r], 2)]`, whose value is the same. In
+  a branch that is not decided, an element at a known index is also written out:
+  `If(0 < q, {At([1,r^2], 2)}, {0})` is now `If(0 < q, {r^2}, {0})`. An integral
+  or a `solve` of such an element, as in
+  `[integrate([1, r^2][i], r) for i in 1..2]`, is still shown unevaluated.
+
 - **An infinite list compared with an operand whose value is `nothing` is one
   boolean** (CE-4111), as a finite list is. With `q` declared
   `integer | nothing` and holding `nothing`, `Range(1, oo) == q` was the

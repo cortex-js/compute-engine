@@ -257,6 +257,7 @@ import {
   withValueReads,
 } from './boxed-expression/literal-reads.js';
 import type { ValueReads } from './boxed-expression/literal-reads.js';
+import { selectionOverValues } from './boxed-expression/literal-selection.js';
 import {
   isLibraryOperator,
   isShadowOf,
@@ -5806,8 +5807,10 @@ export function snapshotRunVariables(
       : e.isStructural
         ? 'structural'
         : 'raw';
+    const selected = selectionOverValues(e, next, shadowed);
     const result =
-      head !== undefined && head.type.matches('function')
+      selected ??
+      (head !== undefined && head.type.matches('function')
         ? ce.function('Apply', [head, ...next], { form })
         : next.every((op, i) => op === ops[i])
           ? e
@@ -5820,8 +5823,8 @@ export function snapshotRunVariables(
             // different, inner `h` (`withCallableBinding`).
             withCallableBinding(e, () =>
               ce.function(e.operator, next, { form, scope: e.localScope })
-            ));
-    if (result !== e) preserveConstruction(e, result);
+            )));
+    if (result !== e && selected === undefined) preserveConstruction(e, result);
     let entry = memo.get(e);
     if (entry === undefined) memo.set(e, (entry = new Map()));
     entry.set(key, result);
