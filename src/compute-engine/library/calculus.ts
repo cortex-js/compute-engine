@@ -233,6 +233,7 @@ import {
   withScalarVariables,
   derivativeKeyUseCount,
   hiddenValueReadCount,
+  noteHiddenValueRead,
   isDifferentiating,
   isEngineAuthoredDefinition,
   blockValue,
@@ -7867,6 +7868,9 @@ function foldDerivativeResult(f: Expression): Expression {
  *   value shield of each evaluation of the node writes the definition;
  * - `objectDeps`: the versions of the mutable objects whose fields the
  *   attempt read.
+ *
+ * `readsHiddenValue`: the attempt read the value of a coefficient that the
+ * evaluation of `D` hides, so `deps` covers the variables of that value.
  */
 type DerivativeRecord = {
   value: Expression | undefined;
@@ -7875,6 +7879,7 @@ type DerivativeRecord = {
   deps: MemoDeps;
   variables: VariableStamp[];
   objectDeps: ObjectDeps | undefined;
+  readsHiddenValue: boolean;
 };
 
 /** A differentiation variable of a `D` node, the definition it is bound to
@@ -7985,6 +7990,9 @@ function recordedDerivative(
   )
     return undefined;
   mergeObjectDeps(entry.objectDeps);
+  // An enclosing differentiation that uses this result depends on the hidden
+  // values that the result was made from.
+  if (entry.readsHiddenValue) noteHiddenValueRead();
   return entry.value ?? expression;
 }
 
@@ -8091,17 +8099,16 @@ function withDerivativeMemo(
   // record describes.
   // The value of a variable of this node is put in the closed form after the
   // record is read, so it is not a dependency. The value of a variable of a
-  // `D` nested in the operand is in the closed form. The snapshot reads the
-  // values of the coefficients, which the shield of the attempt hides: the
-  // zero of a coefficient can be built from its value (`zeroOfHiddenValue()`
-  // in `derivative.ts`), so the variables that this value reads are
-  // dependencies too. A value that cannot be recorded (a dictionary, a value
-  // that is not pure) prevents a record only when the attempt read a hidden
-  // value.
+  // `D` nested in the operand is in the closed form. The zero of a
+  // coefficient can be built from its value, which the shield of the attempt
+  // hides (`zeroOfHiddenValue()` in `derivative.ts`): the variables that this
+  // value reads are then dependencies too, and the snapshot reads the values
+  // of the coefficients. When the attempt read no hidden value, the snapshot
+  // does not read one either: the read of a constant can call its value
+  // provider, which is host code.
+  const readsHiddenValue = hiddenValueReadCount() !== hiddenReadsBefore;
   const snapshot = () => snapshotMemoDeps(expression, { formulaOnly: true });
-  const deps =
-    inFormulaCaller(snapshot) ??
-    (hiddenValueReadCount() === hiddenReadsBefore ? snapshot() : undefined);
+  const deps = readsHiddenValue ? inFormulaCaller(snapshot) : snapshot();
   if (deps === undefined) return result;
   const slots = DERIVATIVE_RECORDS.get(expression) ?? [undefined, undefined];
   slots[numeric ? 1 : 0] = {
@@ -8111,6 +8118,7 @@ function withDerivativeMemo(
     deps,
     variables: withTypesBefore(variableStamps(expression), variablesBefore),
     objectDeps,
+    readsHiddenValue,
   };
   DERIVATIVE_RECORDS.set(expression, slots);
   return result ?? expression;

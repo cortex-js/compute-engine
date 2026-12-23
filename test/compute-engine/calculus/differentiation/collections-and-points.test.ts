@@ -1011,6 +1011,26 @@ describe('CE-4232: a coefficient whose type allows a number and a point', () => 
     expect(sum.evaluate().toString()).toBe('(cos(u), 1)');
   });
 
+  test('the zero in a nested derivative that was evaluated before follows a variable that the value reads', () => {
+    const ce = new ComputeEngine();
+    const type = 'number | tuple<number, number> | list<tuple<number, number>>';
+    ce.declare('w', type);
+    ce.declare('p', type);
+    ce.assign('w', ce.symbol('p'));
+    const inner = ce.box([
+      'D',
+      ['Add', 'w', ['Tuple', ['Sin', 'u'], ['Square', 'u']]],
+      'u',
+    ]);
+    const outer = ce.function('D', [inner, ce.symbol('u')]);
+    ce.assign('p', ce.box(['Tuple', 1, 2]));
+    // The derivative of `outer` uses the record of `inner`.
+    expect(inner.evaluate().toString()).toBe('(cos(u), 2u)');
+    expect(outer.evaluate().toString()).toBe('(-sin(u), 2)');
+    ce.assign('p', ce.box(['List', ['Tuple', 1, 2], ['Tuple', 3, 4]]));
+    expect(outer.evaluate().toString()).toBe('[(-sin(u), 2),(-sin(u), 2)]');
+  });
+
   test('a coefficient whose value has an effect is not evaluated', () => {
     const ce = new ComputeEngine();
     let calls = 0;
