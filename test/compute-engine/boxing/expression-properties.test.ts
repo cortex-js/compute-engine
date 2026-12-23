@@ -1033,6 +1033,21 @@ describe('APPLIED_NON_FUNCTIONS', () => {
     expect(ce.lookupDefinition('g')).toBeUndefined();
   });
 
+  it.each(['i', 'j'])(
+    'reports the letter %s of the imaginary unit by its name',
+    (letter) => {
+      const ce = new ComputeEngine({
+        latexOptions: { imaginaryUnit: letter },
+      });
+      expect(ce.appliedNonFunctions(`${letter}(x) + g(x)`)).toEqual([
+        'g',
+        letter,
+      ]);
+      ce.declare(letter, 'function');
+      expect(ce.appliedNonFunctions(`${letter}(x)`)).toEqual([]);
+    }
+  );
+
   it('still reports a head whose function-ness was only inferred from an application', () => {
     // Parsing `g(x)` declares `g` an inferred function with no body; that is
     // the engine's guess, not a definition by the host.

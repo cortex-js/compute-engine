@@ -17,6 +17,14 @@
 
 ### Resolved Issues
 
+- **A row of a document can define the letter of the imaginary unit** (CE-4222).
+  With `ce.latexOptions = { imaginaryUnit: "j" }`, the rows `j=5` and `f=j+1`
+  gave `f` the value `1 + i`, because each `j` was read as the imaginary unit.
+  `f` is now `6`. A parameter had the same defect: with `g(j)=2j`, `g(3)` is now
+  `6`; it was `2i`. Without such a definition, `j` is still the unit. The option
+  `imaginaryUnit: "i"` had the same defect for `i`. With either option,
+  `ce.appliedNonFunctions("j(x)")` or `("i(x)")` now gives the letter, not
+  `ImaginaryUnit`.
 - **A list of derivatives has the value of an outer index or of a local
   variable** (CE-4215, CE-4220). `[[D(w^2, w) for k in 1..2] for w in 1..3]` is
   now `[[2,2],[4,4],[6,6]]`; each element was `2w`. With

@@ -115,6 +115,7 @@ import type {
   SymbolResolution,
   SerializeLatexOptions,
 } from './latex-syntax/types.js';
+import { imaginaryLetterOption } from './latex-syntax/imaginary-letter.js';
 import { validateStyleOptions } from './latex-syntax/style-options.js';
 import { validateDisplayDigits } from './numerics/strings.js';
 import {
@@ -5243,9 +5244,7 @@ export class ComputeEngine implements IComputeEngine {
         ...this._latexOptions,
         ...parseOpts,
         // A bare letter must survive parsing until its scope is known.
-        ...(unit === 'j' || unit === 'i'
-          ? { imaginaryUnit: unit === 'j' ? '\\imaginaryJ' : '\\imaginaryI' }
-          : {}),
+        ...imaginaryLetterOption(unit),
         resolveSymbol,
         resolveApplication,
         // Resolved diagnostics wiring wins over both spreads.
@@ -5531,6 +5530,7 @@ export class ComputeEngine implements IComputeEngine {
     const userResolve = this._latexOptions?.resolveSymbol;
     const raw = syntax.parse(latex, {
       ...this._latexOptions,
+      ...imaginaryLetterOption(this._latexOptions.imaginaryUnit),
       resolveSymbol: userResolve
         ? (id) => {
             const scoped = scope(id);

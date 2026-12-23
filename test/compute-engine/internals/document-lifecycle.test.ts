@@ -3688,3 +3688,95 @@ describe('CE-3520: a value row that is another name for an unknown', () => {
     expect(type).toContain('list<any>');
   });
 });
+
+describe('CE-4222: a row can define the letter of the imaginary unit', () => {
+  /** Prepare `lines` with the option `imaginaryUnit: unit`. Return the heads
+   * that `recognize` gets, the raw rows and the values of the value rows. */
+  function prepareLines(unit: string | undefined, lines: string[]) {
+    const ce = new ComputeEngine();
+    if (unit !== undefined)
+      ce.latexOptions = { ...ce.latexOptions, imaginaryUnit: unit };
+    const environment = createDocumentEnvironment(ce, () => {});
+    const imports = environment.createImports(() => {});
+    const heads: unknown[] = [];
+    const revision = imports.prepare(
+      lines.map((latex) => ({ id: latex, latex })),
+      {
+        split: (source) => {
+          const i = source.indexOf('=');
+          return i <= 0
+            ? undefined
+            : { head: source.slice(0, i), body: source.slice(i + 1) };
+        },
+        recognize: (row, _names, raw) => {
+          if (Array.isArray(raw)) heads.push(raw[1]);
+          const head = row.latex.slice(0, row.latex.indexOf('='));
+          const call = /^(\w)\((\w)\)$/.exec(head);
+          return call
+            ? { role: 'function', head: { name: call[1], params: [call[2]] } }
+            : { role: 'value', head: { name: head, params: [] } };
+        },
+        normalize: (raw) => raw,
+      }
+    );
+    try {
+      expect([...revision.rowErrors]).toEqual([]);
+      const values: Record<string, unknown> = {};
+      for (const { name, role } of revision.definitions)
+        if (role === 'value')
+          values[name] = ce
+            .expr(name, { scope: revision.scope })
+            .evaluate().json;
+      return { heads, raw: [...revision.rawRows.values()], values };
+    } finally {
+      revision.dispose();
+      imports.dispose();
+      environment.dispose();
+    }
+  }
+
+  test('the rows `j=5` and `f=j+1` with the unit `j`', () => {
+    const { heads, raw, values } = prepareLines('j', ['j=5', 'f=j+1']);
+    expect(new Set(heads)).toEqual(new Set(['j', 'f']));
+    expect(raw).toEqual([
+      ['Equal', 'j', 5],
+      ['Equal', 'f', ['Add', 'j', 1]],
+    ]);
+    expect(values).toEqual({ j: 5, f: 6 });
+  });
+
+  test.each([
+    ['j', 'j'],
+    ['i', 'i'],
+    [undefined, 'i'],
+  ])('with the option %s, the letter %s follows the scope', (unit, letter) => {
+    const values = (...lines: string[]) =>
+      prepareLines(
+        unit,
+        lines.map((line) => line.replaceAll('#', letter))
+      ).values;
+    // No row defines the letter: it is the unit.
+    expect(values('f=#+1')).toEqual({ f: ['Complex', 1, 1] });
+    // The row that defines it can come later.
+    expect(values('f=#+1', '#=5')).toEqual({ f: 6, [letter]: 5 });
+    // A formal shadows the unit.
+    expect(values('g(#)=2#', 'h=g(3)')).toEqual({ h: 6 });
+    // The letter can be the name of a function row.
+    expect(values('#(x)=2x', 'f=#(3)')).toEqual({ f: 6 });
+    // The commands are the unit, also when a row defines the letter.
+    expect(values('#=5', 'f=2\\imaginaryJ+1', 'k=2\\imaginaryI')).toEqual({
+      [letter]: 5,
+      f: ['Complex', 1, 2],
+      k: ['Complex', 0, 2],
+    });
+  });
+
+  test('a formula row reads the letter that a row defines', () => {
+    const lines = ['j=5', 'j^2+3j'];
+    expect(prepareLines('j', lines).raw[1]).toEqual([
+      'Add',
+      ['Power', 'j', 2],
+      ['InvisibleOperator', 3, 'j'],
+    ]);
+  });
+});

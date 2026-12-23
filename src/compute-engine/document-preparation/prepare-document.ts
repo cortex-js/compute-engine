@@ -19,6 +19,7 @@ import type {
 } from '../global-types.js';
 import type { MathJsonExpression } from '../../math-json/types.js';
 import { operands, operator, symbol } from '../../math-json/utils.js';
+import { imaginaryLetterOption } from '../latex-syntax/imaginary-letter.js';
 import { LatexSyntax } from '../latex-syntax/latex-syntax.js';
 import type { ParseLatexOptions } from '../latex-syntax/types.js';
 import { tokenize } from '../latex-syntax/tokenizer.js';
@@ -976,7 +977,11 @@ export function prepareDocument(
   });
   const writableSlots =
     writableNames === undefined ? undefined : new Set(writableNames);
-  const parseOptions = ce.latexOptions;
+  const parseOptions = {
+    ...ce.latexOptions,
+    // A row, a formal or an index can define the letter of the unit.
+    ...imaginaryLetterOption(ce.latexOptions.imaginaryUnit),
+  };
   const instance = ce.latexSyntax;
   if (!(instance instanceof LatexSyntax))
     throw new Error('Document needs the CE LaTeX parser');
