@@ -3924,6 +3924,14 @@ function mulImpl(
       ]);
   }
 
+  // At machine precision, the evaluation of a product with a float factor
+  // gives the float that `.N()` gives. `mul()` keeps the order of its fold:
+  // it also builds canonical forms.
+  if (!expand && !bignumPreferred(ce)) {
+    xs = foldNumbersAsN(xs);
+    if (xs.length === 1) return xs[0];
+  }
+
   // `expandProducts` does two things: it distributes over sums, and — as a
   // side effect of walking the operands pairwise — it folds the product two at
   // a time. Only the DISTRIBUTION is what `mulFactored` declines, so the fold
@@ -3973,6 +3981,112 @@ function mulImpl(
   }
 
   return new Product(ce, xs).asRationalExpression();
+}
+
+/**
+ * The factors `xs` of a scalar product, with the number literals multiplied
+ * in the order that `mulNEvaluated()` uses, when one of them is a float. For
+ * an engine at machine precision.
+ *
+ * A float product is rounded at each step, so its last digit depends on the
+ * order: `(0.1·3)·√2` is `0.42426406871192857` and `0.1·(3√2)` is
+ * `0.4242640687119285`. With one order, `evaluate()` and `.N()` give the same
+ * float, and the operators `Equal`, `Less`…, which compare the evaluated
+ * operands, agree with `isEqual()`, `isLess()`…, which compare the `.N()`
+ * values. A big decimal product keeps digits below the working precision, so
+ * the comparison, which rounds to the working precision, does not see the
+ * order.
+ *
+ * `xs` is returned unchanged when the number literals are all exact (their
+ * product stays exact), and when one of them is not finite: the caller has its
+ * own rules for these. A zero goes after the other numbers: the caller folds
+ * from the right, and the product of the others can be infinite.
+ */
+function foldNumbersAsN(
+  xs: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  let count = 0;
+  let hasFloat = false;
+  let plain = true;
+  for (const x of xs) {
+    if (!isNumber(x)) continue;
+    if (x.isFinite !== true) return xs;
+    if (x.isSame(0)) {
+      const numbers = xs.filter((x) => isNumber(x));
+      if (numbers.length < 3 || !numbers.every((x) => x.isFinite === true))
+        return xs;
+      return [
+        ...numbers.filter((x) => !x.isSame(0)),
+        ...numbers.filter((x) => x.isSame(0)),
+        ...xs.filter((x) => !isNumber(x)),
+      ];
+    }
+    count += 1;
+    if (!x.isExact) hasFloat = true;
+    else if (!isPlainMachineNumber(x)) plain = false;
+  }
+  if (count < 2 || !hasFloat) return xs;
+  if (plain) {
+    // `Product` and `mulNEvaluated()` both fold these from the left.
+    if (count === 2 || count < xs.length) return xs;
+    const product = foldThroughOutOfRangePartialProduct(
+      xs[0].engine,
+      [...xs].reverse()
+    );
+    return product !== undefined ? [product] : xs;
+  }
+
+  // `mulNEvaluated()` folds the exact numbers first when one of them has a
+  // radical. Beside a symbolic factor, it then folds the numbers from the
+  // left when no rational is among them, as `Product` does, and from the
+  // right otherwise. Each number is rounded before the fold: the product of
+  // a float and an exact `3√2` multiplies by `3`, then by `√2`.
+  let numbers = xs.filter((x) => isNumber(x));
+  const exact = numbers.filter((x) => isNumber(x) && x.isExact);
+  if (exact.length >= 2 && exact.some(isExactIrrationalLiteral)) {
+    const folded = mul(...exact);
+    if (!isNumber(folded)) return xs;
+    numbers = [folded, ...numbers.filter((x) => !exact.includes(x))];
+  }
+  // `Product` keeps the magnitude of an exact number that a double cannot
+  // hold: `10²⁰⁰·10²⁰⁰·(√2/10⁴⁰⁰)·x` is `1.41…·x`.
+  if (
+    exact.some(isExactOutOfDoubleRange) ||
+    numbers.some(isExactOutOfDoubleRange)
+  )
+    return xs;
+  if (count === xs.length) return [mulNEvaluated(xs)];
+  const others = xs.filter((x) => !isNumber(x));
+  if (!numbers.some(isExactGaussianRationalLiteral))
+    return [...numbers.map((x) => x.N()), ...others];
+  return [mulNEvaluated(numbers.reverse()), ...others];
+}
+
+/**
+ * Whether `x` is an exact number literal, real or complex, that a double
+ * cannot hold: a part of its float is infinite, or the float is 0 or
+ * subnormal while `x` is not 0.
+ */
+export function isExactOutOfDoubleRange(x: Expression): boolean {
+  if (!isNumber(x) || !x.isExact || x.isSame(0)) return false;
+  const size = Math.max(Math.abs(x.re), Math.abs(x.im));
+  return isOutsideNormalDoubleRange(size);
+}
+
+/**
+ * Whether `x` is a finite number literal that is not 0 and needs no rounding
+ * at machine precision: a float, or an exact integer that a double holds
+ * exactly. At that precision, a product of such numbers is folded from the
+ * left, in the order that compiled code uses for `a * b * c`. A zero is
+ * excluded: `10²⁰⁰·10²⁰⁰·0` from the left is `∞·0`.
+ */
+function isPlainMachineNumber(x: Expression): boolean {
+  return (
+    isNumber(x) &&
+    x.isFinite === true &&
+    !x.isSame(0) &&
+    (!x.isExact || (Number.isSafeInteger(x.re) && x.isInteger === true))
+  );
 }
 
 /**
@@ -4634,12 +4748,17 @@ export function mulNEvaluated(
   // rounded `1/3`, `N((1/3)·√-2·x)` kept the error of that rounding in the
   // product with the big decimal of `√2` (CE-1747). The coefficient is a
   // float, so `expandProducts` cannot rebuild a `Divide` from it. The
-  // factors go in reverse order: that route folds from the right, so the
+  // factors go in reverse order when that route folds from the right, so the
   // floats are multiplied in the canonical order, as `Product` multiplies
   // them below. In the order of `xs`, `10²⁰⁰·10⁻²⁰⁰·10⁻¹²³·x` went through
   // the subnormal `10⁻³²³` at machine precision.
   if (exactFactors.some((x) => x !== undefined)) {
-    const numberAt = xs.flatMap((x, i) => (isNumber(x) ? [i] : [])).reverse();
+    const numberAt = xs.flatMap((x, i) => (isNumber(x) ? [i] : []));
+    if (
+      bignumPreferred(ce) ||
+      !numberAt.every((i) => isPlainMachineNumber(exactFactors[i] ?? xs[i]))
+    )
+      numberAt.reverse();
     if (numberAt.length >= 2 && numberAt.length < xs.length) {
       const coefficient = mulNEvaluated(
         numberAt.map((i) => exactFactors[i] ?? xs[i]),
@@ -4694,9 +4813,8 @@ export function mulNEvaluated(
   // on the coefficient as in `mulImpl`: for a zero, `NaN` or infinite
   // coefficient the fold gives a different answer, which is kept. A product
   // of number literals only keeps the fold: it has no terms to compare, so
-  // its fold is fast, and the order of its float products is kept (the
-  // fold multiplies from the right, `Product` from the left, and the last
-  // digit of a machine float can differ).
+  // its fold is fast. The fold multiplies from the right and `Product` from
+  // the left, so the last digit of a float can differ.
   if (!factors.every((x) => isNumber(x)) && !expandProductsChanges(factors)) {
     const product = new Product(ce, factors);
     const c = product.coefficient;
@@ -4712,6 +4830,19 @@ export function mulNEvaluated(
     }
   }
   if (factors.length >= 3 && !bignumPreferred(ce)) {
+    // The fold is from the right. Floats and integers are multiplied in the
+    // order as written, as `evaluate()` and compiled code multiply them.
+    // A zero among finite factors is multiplied first: the product of the
+    // others can be infinite, and `∞·0` is NaN.
+    if (factors.every(isPlainMachineNumber)) factors = [...factors].reverse();
+    else if (
+      factors.some((x) => x.isSame(0)) &&
+      factors.every((x) => x.isFinite === true)
+    )
+      factors = [
+        ...factors.filter((x) => !x.isSame(0)),
+        ...factors.filter((x) => x.isSame(0)),
+      ];
     const r = foldThroughOutOfRangePartialProduct(ce, factors);
     if (r !== undefined) return r;
   }

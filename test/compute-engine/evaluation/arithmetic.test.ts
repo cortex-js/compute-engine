@@ -442,8 +442,8 @@ describe('MULTIPLY', () => {
 
   // The decimal 1.1 is exact, so the product is 55/9·√2·π =
   // 27.15095128874557150954… The value at the default precision has all of
-  // its 21 digits correct. At machine precision, `evaluate()` gives the
-  // nearest double and `N()` gives the next double up (1 ulp away).
+  // its 21 digits correct. At machine precision, `evaluate()` and `N()` give
+  // the nearest double.
   test(`Multiply: One inexact`, () =>
     expect(
       check(

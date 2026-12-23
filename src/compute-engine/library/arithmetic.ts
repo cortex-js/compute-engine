@@ -237,6 +237,7 @@ import {
   mulFactoredArray,
   mulNEvaluated,
   mulAroundNotationalProducts,
+  isExactOutOfDoubleRange,
   isOutOfDoubleRangeLiteral,
   cellProductOperandIsValue,
   holdsExactNonInteger,
@@ -22205,8 +22206,22 @@ function mulEvaluatedOperands(
     // The cells that are not exact are those of `evaluated[i]`: the operand
     // is not evaluated again.
     let keptExactCells = false;
+    // At machine precision, a symbol that holds an exact number passes the
+    // number, so that it is folded as an exact literal is. `evaluate()` folds
+    // the exact value, so both evaluations give the same float: with `t := 1/3`,
+    // `6.3·t` was `2.1`, and `2.0999999999999996` under `.N()`.
+    const machine = !bignumPreferred(engine!);
     const factors = ops.map((op, i) => {
-      if (raw[i]) return forms[i]!;
+      if (raw[i]) {
+        const form = forms[i]!;
+        const held = machine && isSymbol(form) ? form.value : undefined;
+        return held !== undefined &&
+          isNumber(held) &&
+          held.isExact &&
+          !isExactOutOfDoubleRange(held)
+          ? held
+          : form;
+      }
       const kept =
         exactNumericTuple(evaluated[i]) ??
         (isFunction(op, 'List')
@@ -22265,7 +22280,26 @@ function mulEvaluatedOperands(
     result.operator === 'Multiply' &&
     result.isConstant &&
     evaluated.some((x) => !isExactNumber(x))
-  )
+  ) {
+    if (bignumPreferred(engine!)) return result.N();
+    // At machine precision, the factors are multiplied in the order of
+    // `.N()`, so that both evaluations give the same float: `result` holds
+    // the float coefficient `0.1·√2` of `0.1·√2·π`, and `.N()` multiplies
+    // `0.1` by `√2`, then by `π`. When the float of a factor or of the product
+    // is out of the range of a double, `result` is used: it can hold a simpler
+    // form (`e^{1000}·e^{-1000}`) or a coefficient that is in the range.
+    const isNumeric = evaluated.map((x) => !isNumber(x));
+    const factors = evaluated.map((x, i) => (isNumeric[i] ? x.N() : x));
+    if (
+      !factors.some((x, i) =>
+        isNumeric[i] ? isOutOfDoubleRangeLiteral(x) : isExactOutOfDoubleRange(x)
+      )
+    ) {
+      const product = mulNEvaluated(factors, isNumeric);
+      if (product.isFinite === true && !isOutOfDoubleRangeLiteral(product))
+        return product;
+    }
     return result.N();
+  }
   return markAbsentPointCells(engine!, expression, result, evaluated);
 }

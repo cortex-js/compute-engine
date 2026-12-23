@@ -4544,8 +4544,9 @@ const activeNearPairs: [Expression, Expression][] = [];
  *
  * When `x` and `y` are equal, the methods answer "equal" with no evaluation,
  * so that `a` is always equal to `a.N()`. The operators can then give another
- * answer: at machine precision, `0.1 · 3√2` and `0.3 · √2` have one `.N()`
- * value, but evaluate to two floats.
+ * answer when an evaluation rounds in another order than `.N()`: at 60
+ * digits, with `t := 1/3`, `0.1 · 2 · √7 · t` and `0.2 · √7 · t` have one
+ * `.N()` value, but evaluate to two floats.
  */
 function orderOfEvaluatedPair(
   a: Expression,

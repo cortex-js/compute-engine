@@ -99,13 +99,18 @@ describe('ARITHMETIC WITH MANY OPERANDS', () => {
     const small = { num: '1e-200' };
     const tiny = { num: '1e-123' };
     expect(engine.box(['Multiply', small, tiny, big]).N().re).toBe(1e-123);
-    expect(
-      engine.box(['Multiply', small, small, big, big, tiny]).N().re
-    ).toBe(1e-123);
+    expect(engine.box(['Multiply', small, small, big, big, tiny]).N().re).toBe(
+      1e-123
+    );
     // An intermediate product above the largest double.
     expect(
       engine
-        .box(['Multiply', { num: '1e300' }, { num: '1e300' }, { num: '1e-300' }])
+        .box([
+          'Multiply',
+          { num: '1e300' },
+          { num: '1e300' },
+          { num: '1e-300' },
+        ])
         .N().re
     ).toBe(1e300);
     // A product built without the canonical form keeps the order of its
@@ -133,9 +138,9 @@ describe('ARITHMETIC WITH MANY OPERANDS', () => {
     expect([v.re, v.im]).toEqual([1e-100, 1e-100]);
     // A true product below the smallest double is 0.
     expect(engine.box(['Multiply', small, small, small]).N().re).toBe(0);
-    // Without an intermediate outside the normal range, the order of the
-    // float products is kept.
-    expect(f(0.1, 0.2, 0.3).N().re).toBe(0.1 * (0.2 * 0.3));
+    // Without an intermediate outside the normal range, the floats are
+    // multiplied from the left, as `evaluate()` multiplies them (CE-4115).
+    expect(f(0.1, 0.2, 0.3).N().re).toBe(0.1 * 0.2 * 0.3);
   });
 
   test('a repeated factor merges with its first occurrence', () => {

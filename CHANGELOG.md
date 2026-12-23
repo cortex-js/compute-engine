@@ -125,6 +125,22 @@
   or a `solve` of such an element, as in
   `[integrate([1, r^2][i], r) for i in 1..2]`, is still shown unevaluated.
 
+- **At machine precision, `evaluate()` and `N()` of a product with a float
+  factor give the same float** (CE-4115), so `Equal`, `Less` and `Greater` agree
+  with `isEqual()`, `isLess()` and `isGreater()`. `0.1 * 3 * sqrt(2)` evaluated
+  to `0.42426406871192857`, and `Equal` said that it is not `0.3 * sqrt(2)`. It
+  is now `0.4242640687119285`, the value of `N()`, and `Equal` is `True`. The
+  last digits of `evaluate()` can change for a product of a float and a root, a
+  fraction or a constant such as `pi`. The last digits of `N()` can change for a
+  product of three or more floats, which are now multiplied from left to right
+  as in `evaluate()` and in compiled code, and for a product with a variable
+  that holds an exact number: with `t` holding `1/3`, `N()` of `6.3 * t` was
+  `2.0999999999999996` and is now `2.1`. Results above machine precision do not
+  change. Not fixed: when a factor is a quotient, as in `3.7 * pi * (e/2.5)`,
+  the last digits of `evaluate()` and `N()` can still differ. Also, a product of
+  a zero and large floats held by variables, such as `0 * 1e200 * 1e200`, was
+  `NaN` when the zero came first, and is now `0`.
+
 - **An infinite list compared with an operand whose value is `nothing` is one
   boolean** (CE-4111), as a finite list is. With `q` declared
   `integer | nothing` and holding `nothing`, `Range(1, oo) == q` was the
@@ -1047,9 +1063,9 @@
   differ. Now `a.isEqual(b)` is `true` and `a.isGreater(b)` is `false`. The same
   holds for two symbols with these values, and for two points with these
   coordinates. There is still no tolerance: use `a.is(b)` to compare within
-  `ce.tolerance`. Not fixed: when `a.N()` and `b.N()` are equal but
-  `a.evaluate()` and `b.evaluate()` differ in the last digit, `a.isEqual(b)` is
-  `true` and `Equal` is `False` (CE-4115).
+  `ce.tolerance`. Not fixed: above machine precision, when `a.N()` and `b.N()`
+  are equal but `a.evaluate()` and `b.evaluate()` differ in the last digit,
+  `a.isEqual(b)` is `true` and `Equal` is `False` (CE-4361).
 
 - **`ND` accepts the name of a function that has several clauses when one of
   them has an effect** (CE-3894). With `function sq(x: number) { x * x }` and a
