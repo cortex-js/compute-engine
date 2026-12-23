@@ -26,6 +26,18 @@ describe('Degrees Function Serialization', () => {
     expect(latex).toBe("-45°30'");
   });
 
+  test('serialize negative Degrees smaller than one degree with DMS', () => {
+    expect(
+      ce._fn('Degrees', [ce.number(-0.5)]).toLatex({ dmsFormat: true })
+    ).toBe("-0°30'");
+    expect(
+      ce._fn('Degrees', [ce.number(-0.0125)]).toLatex({ dmsFormat: true })
+    ).toBe('-0°0\'45"');
+    expect(
+      ce.expr(['Quantity', -0.25, 'deg']).toLatex({ dmsFormat: true })
+    ).toBe("-0°15'");
+  });
+
   test('serialize rational Degrees with DMS format', () => {
     // The parser produces exact rational degrees: 9°30' → Degrees(19/2)
     const expr = ce._fn('Degrees', [ce.number([19, 2])]);

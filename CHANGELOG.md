@@ -45,6 +45,10 @@
 
 ### Resolved Issues
 
+- **`dmsFormat` keeps the minus sign of an angle between -1° and 0°.** An angle
+  of -0.5° was serialized as `0°30'`, which reads back as +0.5°; it is now
+  `-0°30'`.
+
 - **`evaluateAsync()` keeps the operator of an expression when an operand
   becomes a list.** The function that the expression was made with is applied to
   each element, as `evaluate()` does. Before, its name was looked up again in the

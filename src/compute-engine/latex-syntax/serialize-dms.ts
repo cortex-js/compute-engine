@@ -79,7 +79,8 @@ export function degreesToDMS(totalDegrees: number): DMSComponents {
 export function formatDMS(degrees: number): string {
   const { deg, min, sec } = degreesToDMS(degrees);
 
-  let result = `${deg}°`;
+  const sign = deg === 0 && (min < 0 || sec < 0) ? '-' : '';
+  let result = `${sign}${deg}°`;
 
   if (Math.abs(sec) > 0.001) {
     const secStr = sec % 1 === 0 ? sec.toString() : sec.toFixed(2);
