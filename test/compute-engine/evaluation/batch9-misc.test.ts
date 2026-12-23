@@ -87,19 +87,21 @@ describe('LaTeX of a quantity whose unit has a symbolic exponent', () => {
   test('the text form writes the exponent', () => {
     const text = (json: MathJsonExpression) => ce.box(json).toString();
     expect(text(['Quantity', 1, ['Power', 'm', ['Add', 'n', 1]]])).toBe(
-      '1 m^(n + 1)'
+      'quantity(1, m^(n + 1))'
     );
-    expect(text(['Quantity', 1, ['Power', 'm', 'n']])).toBe('1 m^n');
+    expect(text(['Quantity', 1, ['Power', 'm', 'n']])).toBe('quantity(1, m^n)');
     expect(text(['Quantity', 1, ['Power', 'm', 2]])).toBe('1 m^2');
-    expect(text(['Quantity', 1, ['Sqrt', 'm']])).toBe('1 sqrt(m)');
+    expect(text(['Quantity', 1, ['Sqrt', 'm']])).toBe('quantity(1, sqrt(m))');
   });
 
   test('the text form writes a unit root from its parts', () => {
     const text = (json: MathJsonExpression) => ce.box(json).toString();
-    expect(text(['Quantity', 3, ['Sqrt', 'Hz']])).toBe('3 sqrt(Hz)');
-    expect(text(['Quantity', 3, ['Root', 'Hz', 3]])).toBe('3 root(3)(Hz)');
+    expect(text(['Quantity', 3, ['Sqrt', 'Hz']])).toBe('quantity(3, sqrt(Hz))');
+    expect(text(['Quantity', 3, ['Root', 'Hz', 3]])).toBe(
+      'quantity(3, root(Hz, 3))'
+    );
     expect(text(['Quantity', 3, ['Divide', ['Sqrt', 'Hz'], 'm']])).toBe(
-      '3 sqrt(Hz)/m'
+      'quantity(3, sqrt(Hz)/m)'
     );
     expect(text(['Quantity', 9.8, ['Divide', 'm', ['Power', 's', 2]]])).toBe(
       '9.8 m/s^2'
@@ -118,10 +120,10 @@ describe('LaTeX of a quantity whose unit has a symbolic exponent', () => {
       '3 mi^2/h^2'
     );
     expect(text(['Quantity', 3, ['Power', ['Divide', 'mi', 'h'], 'n']])).toBe(
-      '3 (mi/h)^n'
+      'quantity(3, (mi/h)^n)'
     );
     expect(text(['Quantity', 3, ['Power', 'm', ['Rational', 3, 2]]])).toBe(
-      '3 m^(3/2)'
+      'quantity(3, m^(3/2))'
     );
   });
 });

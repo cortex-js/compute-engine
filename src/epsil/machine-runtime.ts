@@ -31,7 +31,7 @@ import {
 } from '../compute-engine/numerics/orthogonal-polynomials.js';
 import type { Origin } from './machine-previews.js';
 import { machineText } from './machine-text.js';
-import { unitText } from './machine-unit-text.js';
+import { quantityText } from './machine-unit-text.js';
 import {
   type UnitExpression,
   cancelUnitFactors,
@@ -286,7 +286,7 @@ function text(x: unknown): string {
   if (x === Infinity) return '+oo';
   if (x === -Infinity) return '-oo';
   if (x instanceof MachineColor) return x.toString();
-  if (x instanceof Quantity) return text(x.value) + ' ' + unitText(x.unit);
+  if (x instanceof Quantity) return quantityText(text(x.value), x.unit);
   if (x instanceof MachineCharacter) return x.value;
   if (x instanceof Complex) {
     // Complex.toString drops small components. Keep every binary64 digit.

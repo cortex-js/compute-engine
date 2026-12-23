@@ -409,6 +409,15 @@ test.each([
     'a number divided by a quantity',
     'print(4 / quantity(2, "s"), 6 / quantity(2, "m/s"))',
   ],
+  // CE-4257
+  [
+    'a reciprocal of a product of units',
+    'print(0.5 / (quantity(2, "m") * quantity(1, "s")), quantity(-2, "1/(m*s^2)"))',
+  ],
+  [
+    'a fractional power of a unit',
+    'print(quantity(-2.5, "m^(3/2)"), 2 / sqrt(quantity(1, "Hz")), quantity(1 + i, "m^(1/2)"))',
+  ],
   ['a complex magnitude', 'print(quantity(1 + i, "m"))'],
   [
     'quantities in a collection',

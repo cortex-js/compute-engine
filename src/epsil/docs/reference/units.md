@@ -49,6 +49,15 @@ write the unit as a string.
 // ➔ [6 N⋅m, true, quantity(3/2, N⋅m/K), 6 N⋅m]
 ```
 
+A unit with integer powers and no numerator is printed with negative powers.
+A power after a number is an integer, so a quantity whose unit has a root or a
+fractional power is printed with `quantity()`.
+
+```epsil
+[0.5 / (2 m * 1 s), sqrt(9 Hz)]
+// ➔ [0.25 m^-1⋅s^-1, quantity(3, sqrt(Hz))]
+```
+
 ## Exact results
 
 A conversion between two units of which one is a whole multiple of the

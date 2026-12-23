@@ -134,12 +134,43 @@ describe('Space-separated quantity literals', () => {
     ['3 N * 2 m / (4 K)', 'quantity(3/2, N⋅m/K)'],
     ['8.314 J/(mol*K)', '8.314 J/(K⋅mol)'],
     ['quantity(3/2, "J/(mol*K)")', 'quantity(3/2, J/(K⋅mol))'],
-    ['1 / (2 m * 2 s)', 'quantity(1/4, 1/(m⋅s))'],
+    ['1 / (2 m * 2 s)', 'quantity(1/4, m^-1⋅s^-1)'],
     ['[2 m^2*s^2/kg, 1/2 * 3 N*m]', '[2 m^2⋅s^2/kg,quantity(3/2, N⋅m)]'],
     ['quantity(1/2, m^(3/2)*s)', 'quantity(1/2, s⋅m^(3/2))'],
     ['quantity(1/2, sqrt(Hz*m))', 'quantity(1/2, sqrt(Hz)⋅sqrt(m))'],
     ['2 Ω * 3 m', '6 m⋅Ω'],
   ])('CE-4068: the printed value of %s reads as that value', (source, text) => {
+    expect(evaluate(source)).toBe(text);
+    const value = (s: string) =>
+      executeEpsil(new ComputeEngine(), s).value.json;
+    expect(value(text)).toEqual(value(source));
+    expect(formatEpsil(text)).toMatchObject({ ok: true });
+  });
+
+  // A reciprocal has negative exponents, because a unit literal starts with a
+  // name. A power in a unit literal is an integer, so a unit with another
+  // power is written in a call.
+  test.each([
+    ['0.5 / (2 m * 1 s)', '0.25 m^-1⋅s^-1'],
+    ['quantity(2, "m^(3/2)")', 'quantity(2, m^(3/2))'],
+    ['quantity(2, sqrt(Hz))', 'quantity(2, sqrt(Hz))'],
+    ['quantity(2, "1/(s*m)^2")', '2 m^-2⋅s^-2'],
+    ['quantity(2, 1/(µm*Ω))', '2 µm^-1⋅Ω^-1'],
+    ['quantity(2, 1/(m*s))^x', '(2 m^-1⋅s^-1)^x'],
+    ['quantity(2, m^0.5)', 'quantity(2, m^0.5)'],
+    ['quantity(2, 1/(m*sqrt(s)))', 'quantity(2, 1/(m⋅sqrt(s)))'],
+    ['quantity(2, m^2/sqrt(s))', 'quantity(2, m^2/sqrt(s))'],
+    ['quantity(1/2, m*root(Hz, 3))', 'quantity(1/2, m⋅root(Hz, 3))'],
+    ['quantity(2, m^i)', 'quantity(2, m^(i))'],
+    ['quantity(2, m^(1+i)*s^(2+i))', 'quantity(2, m^((1 + i))⋅s^((2 + i)))'],
+    ['sqrt(4 inches)', 'quantity(2, sqrt(inch))'],
+    ['quantity(1/2, inch*µm/min)', 'quantity(1/2, inch⋅µm/min)'],
+    ['sqrt(2 m)', 'quantity(sqrt(2), sqrt(m))'],
+    ['quantity(1 + pi, sqrt(m))', 'quantity(1 + pi, sqrt(m))'],
+    ['quantity(2, sqrt(Hz))^x', 'quantity(2, sqrt(Hz))^x'],
+    ['x - quantity(2, sqrt(Hz))', 'x + quantity(-2, sqrt(Hz))'],
+    ['x * quantity(2, sqrt(Hz))', 'quantity(2x, sqrt(Hz))'],
+  ])('CE-4257: the printed value of %s reads as that value', (source, text) => {
     expect(evaluate(source)).toBe(text);
     const value = (s: string) =>
       executeEpsil(new ComputeEngine(), s).value.json;
@@ -161,9 +192,9 @@ describe('Space-separated quantity literals', () => {
     ['2 N⋅m^2/kg^2', '2 N⋅m^2/kg^2'],
     ['quantity(3/2, (N⋅m)^2)', 'quantity(3/2, N^2⋅m^2)'],
     ['quantity(3/2, sqrt(Hz⋅m))', 'quantity(3/2, sqrt(Hz)⋅sqrt(m))'],
-    ['quantity(1, root(m⋅s, 3))', '1 root(3)(m)⋅root(3)(s)'],
-    ['quantity(1, root(m, 3)⋅s)', '1 s⋅root(3)(m)'],
-    ['quantity(1, s⋅root(m, 3))', '1 s⋅root(3)(m)'],
+    ['quantity(1, root(m⋅s, 3))', 'quantity(1, root(m, 3)⋅root(s, 3))'],
+    ['quantity(1, root(m, 3)⋅s)', 'quantity(1, s⋅root(m, 3))'],
+    ['quantity(1, s⋅root(m, 3))', 'quantity(1, s⋅root(m, 3))'],
     ['quantity(2, "N⋅m")', '2 N⋅m'],
     ['quantity(2, "meters⋅s")', '2 m⋅s'],
     ['6 J |> "N⋅m"', '6 N⋅m'],

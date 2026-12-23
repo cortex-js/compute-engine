@@ -202,6 +202,8 @@ export function isUnitDot(tokens: readonly Token[], i: number): boolean {
         !(type === 'COMMA' && isInRoot(tokens, j)) &&
         !(type === 'SYMBOL' && unitName(text)) &&
         !isUnitProduct(text) &&
+        // A sum in a group is an exponent: `m^(n + 1)⋅s`.
+        !(text === '+' && depth > 0) &&
         !['/', '^', '**', '-'].includes(text)
       )
         return false;

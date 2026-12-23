@@ -1,4 +1,4 @@
-/** The text of the unit of a quantity, as the interpreter writes it. */
+/** The text of a quantity, as the interpreter writes it. */
 import { ComputeEngine } from '../compute-engine.js';
 import type { UnitExpression } from '../compute-engine/numerics/unit-data.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
@@ -29,17 +29,27 @@ function node(unit: UnitExpression): Node {
   ];
 }
 
-export function unitText(unit: UnitExpression): string {
+/** The text of the quantity of 1 in the unit `unit`: `1 m`, or
+ * `quantity(1, sqrt(m))` for a unit that cannot follow a number. */
+function oneUnitText(unit: UnitExpression): string {
   const key = JSON.stringify(unit);
   let text = texts.get(key);
   if (text === undefined) {
     engine ??= new ComputeEngine({ precision: 'machine' });
     // A string is a unit as the program writes it: `"m/s^2"`.
     const operand = typeof unit === 'string' ? { str: unit } : node(unit);
-    text = engine.expr(['Quantity', 1, operand]).toString().replace(/^1 /, '');
+    text = engine.expr(['Quantity', 1, operand]).toString();
     // A program can compute any number of units.
     if (texts.size >= 256) texts.clear();
     texts.set(key, text);
   }
   return text;
+}
+
+/** The text of a quantity whose magnitude has the text `magnitude`. */
+export function quantityText(magnitude: string, unit: UnitExpression): string {
+  return oneUnitText(unit).replace(
+    /^(quantity\()?1/,
+    (_, call = '') => call + magnitude
+  );
 }

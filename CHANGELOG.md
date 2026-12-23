@@ -66,6 +66,13 @@
   unevaluated and is now `[3000 m,3000 m]`. The same applies to the units of
   `isCompatibleUnit` and `unitDimension`.
 
+- **An Epsil program reads the printed value of a quantity with a reciprocal of
+  a product of units, or with a fractional power of a unit** (CE-4257). The
+  printed values gave an error when a program read them. `0.5 / (2 m * 1 s)`
+  printed `0.25 1/(m⋅s)` and now prints `0.25 m^-1⋅s^-1`.
+  `quantity(2, sqrt(Hz))` printed `2 sqrt(Hz)` and now prints
+  `quantity(2, sqrt(Hz))`.
+
 ### Behavior Changes
 
 - **A structured compiled program prints a list computed from more than 100
@@ -76,6 +83,13 @@
   same applies to `deleteAt`, `replaceAt`, `partition`, `slidingWindow` and
   `chunkBy`, to `xs[1] += 1`, to a comparison (`xs > 3`), and to arithmetic on a
   range. Use `print(listFrom(…))` to write every element.
+
+- **`toString()` writes some quantities in another form** (CE-4257). The
+  reciprocal of a product of units has negative powers: `0.25 m^-1⋅s^-1`, not
+  `0.25 1/(m⋅s)`. A quantity whose unit has a root, or a power that is not an
+  integer, is a call: `quantity(2, sqrt(Hz))` and `quantity(2, m^(3/2))`, not
+  `2 sqrt(Hz)` and `2 m^(3/2)`. A root in a unit is `root(m, 3)`, not
+  `root(3)(m)`, and the unit `in` in a call is `inch`: `quantity(1/2, inch)`.
 
 - **`a(3)!!` with `a` not declared is the double factorial of the call `a(3)`**
   (CE-4245), as `a(3)!` is its factorial. It was the product of `a` and `3!!`.
