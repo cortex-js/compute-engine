@@ -163,10 +163,10 @@ describe('CE-3146: LIMIT DOES NOT USE 0^0 = 1', () => {
     ]);
     expect(ce.parse('\\lim_{x\\to0} x^0').evaluate().json).toBe(1);
     // The value `0^0 = 1` by substitution is not the limit of `0^x` at 0:
-    // the limit stays unevaluated
-    expect(ce.parse('\\lim_{x\\to0^+} 0^x').evaluate().operator).toBe('Limit');
-    expect(ce.parse('\\lim_{x\\to0} 0^{x^2}').evaluate().operator).toBe(
-      'Limit'
-    );
+    // the limit is 0 where the exponent is positive near the point, and it
+    // stays unevaluated where the exponent is negative on one side
+    expect(ce.parse('\\lim_{x\\to0^+} 0^x').evaluate().json).toBe(0);
+    expect(ce.parse('\\lim_{x\\to0} 0^{x^2}').evaluate().json).toBe(0);
+    expect(ce.parse('\\lim_{x\\to0} 0^x').evaluate().operator).toBe('Limit');
   });
 });
