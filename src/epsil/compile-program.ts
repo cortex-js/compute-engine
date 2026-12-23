@@ -3,6 +3,8 @@
  * Each invocation owns its locals. The host supplies real inputs and
  * links the numerical, console and symbolic services the source needs.
  */
+import type { ScalarCatalog, ScalarProvider } from './machine-catalog.js';
+import { inputSlots } from './machine-scalar-boundary.js';
 import { writtenText } from '../common/program-names.js';
 import { ComputeEngine } from '../compute-engine.js';
 import {
@@ -70,6 +72,7 @@ import {
 type Values = Record<string, number>;
 type ProgramValue = SymbolicValue | string | string[];
 type Runtime = {
+  scalars?: ScalarProvider;
   nSolve?: NumericalSolve;
   symbolic?: Partial<SymbolicServices>;
   print?: (value: number) => void;
@@ -156,6 +159,7 @@ type ProgramOptions = {
 };
 
 type StructuredOptions = {
+  catalog?: ScalarCatalog;
   experimentalWords?: boolean;
   inspectSelection?: boolean;
 };
@@ -186,6 +190,7 @@ function compileProgram(
     structured = false,
     experimentalWords = false,
     inspectSelection = false,
+    catalog,
   }: ProgramOptions & StructuredOptions & { structured?: boolean } = {}
 ): Compilation<unknown> {
   return compileUnit(
@@ -195,7 +200,7 @@ function compileProgram(
     undefined,
     structured,
     undefined,
-    { experimentalWords, inspectSelection }
+    { experimentalWords, inspectSelection, catalog }
   );
 }
 
@@ -267,14 +272,14 @@ function compileUnit(
   cell: Cell | undefined,
   structured: boolean,
   host?: HostOptions,
-  { experimentalWords, inspectSelection }: StructuredOptions = {}
+  { experimentalWords, inspectSelection, catalog }: StructuredOptions = {}
 ): Compilation<unknown> | HostCompilation {
   // Program canonicalization installs definitions even if lowering later
   // declines. Never box in the host's engine.
-  const ce = new ComputeEngine({ precision: 'machine' });
+  const ce = catalog?.engine() ?? new ComputeEngine({ precision: 'machine' });
   const names = Object.keys(inputs);
   for (const name of names) {
-    if (host && ce.lookupDefinition(name))
+    if ((host && ce.lookupDefinition(name)) || catalog?.has(name))
       return {
         kind: 'declined',
         message: 'An input shadows a library name.',
@@ -291,10 +296,11 @@ function compileUnit(
       };
     }
   }
+  const scalar = catalog?.planner(ce, names);
   let temporary: string | undefined;
   try {
     const [parsed, diagnostics] = parseEpsil(source, undefined, {
-      isLibraryFunction: (name) => isUnownedLibraryFunction(ce, name),
+      isLibraryFunction: (name) => catalog?.has(name) || isUnownedLibraryFunction(ce, name),
       typeNames: [...ce._typeResolver.names, ...(cell?.types ?? [])],
     });
     const sites = programTreeSites(ce, parsed, source, true);
@@ -346,7 +352,8 @@ function compileUnit(
                   ast,
                   program,
                   order,
-                  !!host
+                  !!host,
+                  scalar
                 );
                 if (host) observation = hostPlan(plan, host);
                 const words =
@@ -356,7 +363,8 @@ function compileUnit(
                   plan,
                   observation,
                   words,
-                  inspectSelection
+                  inspectSelection,
+                  catalog
                 );
               }
             : undefined,
@@ -386,7 +394,7 @@ function compileUnit(
       if (checkpoints)
         return decline('Structured programs do not support checkpoints.');
       if (!machine) return decline('Cannot prepare the program.');
-      const { code, logs, runtime, needsNSolve } = machine;
+      const { code, logs, runtime, needsNSolve, scalarSites } = machine;
       const run = twoStageRunner(
         createSysRuntime(),
         '',
@@ -408,8 +416,9 @@ function compileUnit(
           services: [
             ...(logs.length ? ['log'] : []),
             ...(needsNSolve ? ['nSolve'] : []),
+            ...(scalarSites.length ? ['scalars'] : []),
           ],
-          link({ log, check, nSolve }: Runtime = {}) {
+          link({ log, check, nSolve, scalars }: Runtime = {}) {
             if (needsNSolve && typeof nSolve !== 'function')
               throw new TypeError('Expected an nSolve service.');
             if (check)
@@ -417,9 +426,14 @@ function compileUnit(
                 'Compile with checkpoints to use this service.'
               );
             const write = linkMachineLog(logs, log);
+            const linked = scalarSites.length
+              ? catalog!.link(scalarSites, scalars)
+              : undefined;
             return {
               run(values = {}) {
-                return run(inputSlots(names, values), write, runtime(nSolve));
+                const slots = inputSlots(names, values, linked?.finite);
+                linked?.check();
+                return run(slots, write, runtime(nSolve, linked?.calls));
               },
             };
           },
@@ -1194,16 +1208,4 @@ function artifact({
       },
     },
   };
-}
-
-function inputSlots(names: string[], values: Values): Values {
-  // A host callback may mutate the original object. Read its
-  // slots once, before the first effect of this invocation.
-  const slots: Values = Object.create(null);
-  for (const name of names) {
-    if (!Object.hasOwn(values, name))
-      throw new TypeError(`Missing program input \`${name}\`.`);
-    slots[name] = values[name];
-  }
-  return slots;
 }

@@ -1,10 +1,11 @@
 # One evaluation core for `evaluate()` and `evaluateAsync()`
 
-Status: stages 0 to 3 are written (`_evaluatedOperandsAnswer()`,
+Status: stages 0 to 4 are written (`_evaluatedOperandsAnswer()`,
 `_broadcastsOperands()`, `_lazyCollectionAnswer()`, `_broadcastStep()`,
-`_evaluatedBroadcastStep()`,
-`test/compute-engine/evaluation/evaluation-routes-agree.test.ts`). Stage 4 is not
-started. The numbers below were measured before stage 1, at
+`_evaluatedBroadcastStep()`, `_resultErrorRule()`, `_absorbedResult()`,
+`_declinedCall()`, `_finishedResult()`,
+`test/compute-engine/evaluation/evaluation-routes-agree.test.ts`). The numbers
+below were measured before stage 1, at
 `4d1614c6d5eaeaa0ff928f81c01363284928e362`.
 
 ## The problem

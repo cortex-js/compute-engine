@@ -278,6 +278,63 @@ diagnostic, and no regressions in value, shape, effect order or replay.
 The current inventory and application counts do not predict how many
 operations qualify. Publish measured coverage before widening the default.
 
+## Gate 0 evidence
+
+The [private scalar boundary](../../src/epsil/machine-scalar-boundary.ts)
+uses Core's `triStateSelect` on fixed, ground positional signatures. It
+requires the installed definition and direct real input bindings by
+identity. Its evidence records the arm index, ordered slots and result
+codec. The planner still needs to pair each original call with its
+checked occurrence and verify catalog membership before using this
+evidence. In particular, a successful proof says nothing about whether
+the handler is trusted.
+
+The [boundary tests](../../test/epsil/machine-scalar-boundary.test.ts)
+exercise Core's existing inexact factory, plain logarithm evaluation,
+overflow and identity checks under lexical shadowing. A finite slot
+requirement is optional on the shared input snapshot. Existing routes
+set none. The tests use direct Core calls to isolate transport from
+dispatch. They do not certify an injected value-call entry, installation
+policy or fusion. Gate 1 must exercise those through the whole compiler
+before enabling a catalog.
+
+## Gate 1 implementation
+
+The private [scalar catalog](../../src/epsil/machine-catalog.ts) installs
+a trusted family through the existing library loader. It accepts fresh
+identifiers using their exact spelling. The catalog instance identifies
+one immutable revision within a worker. Retiring it invalidates existing
+links before the next activation. No public registration API, ambient
+host definitions or Tycho settings participate.
+
+An ordinary member supplies a signature, an evaluate handler and test
+cases. Run `catalog.validate()` in the library's tests. It checks the
+expected results against Core and any native implementation with
+`Object.is`. Compilation and linking never run the conformance cases.
+The family remains responsible for synchronous, pure, terminating
+behavior on its declared domain.
+
+The first contract permits positional calls on direct finite real input
+slots with real or boolean results. Every arm has fixed arity and all
+parameters are real, so name and arity uniquely identify an arm within
+the revision. Registration checks the native result codec and ABI.
+Additional arms can independently use Core. A provider supplies the
+isolated execution engine factory and available native factories at
+link time. A native-only link creates no Core execution engine. The
+[Core entry](../../src/compute-engine/boxed-expression/scalar-value-call.ts)
+binds a template once and uses the shared numeric handler path with
+inexact number atoms. No source tree is supplied by the generated code.
+
+The [integration tests](../../test/epsil/machine-catalog.test.ts) cover
+two fresh names, a mixed implementation on an extended family member,
+shadowing, failure sites and repeated runs. Structured programs decline
+assignments to external inputs before execution. Cancellation checks
+cover entry and scalar service boundaries only. The adapter does not
+interrupt blocking handlers. Built-in replacements, extending an existing
+standard-library definition in place, computed arguments, named arguments
+and automatic spelling aliases remain outside this first contract.
+Sort still uses its Phase W route pending migration.
+
 ## Review decisions
 
 Independent Codex and Claude reviews identified open dispatch and

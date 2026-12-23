@@ -13,6 +13,7 @@ import { lookupRecord } from '../compute-engine/scoped-registry.js';
 import { planRationalTests } from './machine-rationals.js';
 import { planFormulas } from './machine-formulas.js';
 import { mathHeads } from './machine-math.js';
+import type { ScalarCatalog } from './machine-catalog.js';
 import { planPreviews } from './machine-previews.js';
 import { planServices } from './machine-services.js';
 import type { Expression } from '../compute-engine.js';
@@ -440,8 +441,22 @@ export function verifyMachinePlan(
   tree: Node,
   program: Expression,
   order: readonly number[],
-  reportDirectErrors = false
+  reportDirectErrors = false,
+  scalar?: ReturnType<ScalarCatalog['planner']>
 ) {
+  // External inputs are snapshotted into immutable slots. Reject even
+  // deferred writes before lowering any statement that could emit effects.
+  if (resolution.externalWrites.length) {
+    const write = resolution.sites.find(
+      (s) =>
+        (s.role === 'write' || s.role === 'read-write') &&
+        resolution.bindings[s.binding].kind === 'external'
+    );
+    throw new UnsupportedProgram(
+      write ? { sym: resolution.bindings[write.binding].name, sourceOffsets: [write.start, write.end] } : tree,
+      'Cannot assign to a program input.'
+    );
+  }
   const raw = operands(tree);
   if (
     !isFunction(program, 'Program') ||
@@ -1328,6 +1343,7 @@ export function verifyMachinePlan(
       message: 'Expected a scalar comparison operand.',
     });
   const calls = planServices([tree, ...parents.keys()], {
+    scalar,
     evaluation: sites.evaluation,
     checked: sites.checked,
     integerExponent: kernels.integerExpression,
