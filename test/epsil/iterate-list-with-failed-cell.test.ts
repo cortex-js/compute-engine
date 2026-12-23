@@ -106,14 +106,18 @@ describe('EPSIL A FAILED CELL IN A LOOP OR COMPREHENSION HEADER', () => {
     ]);
   });
 
-  test('a failed cell and its refused numeric store are distinct diagnostics', () => {
-    // The failed cell is reported once; fixed numeric admission separately
-    // reports the refused store, at the assignment, and retains the preceding
-    // value.
-    for (const store of ['n = n + x', 'n = h(x) + 1']) {
+  test('a failed cell and its refused numeric store are one diagnostic', () => {
+    // The type of `n` refuses the error of the cell, and the variable keeps
+    // the preceding value. The assignment gives that same error, which is
+    // reported once, at the cell.
+    for (const [store, kept] of [
+      ['n = n + x', '1'],
+      ['n = h(x) + 1', '3'],
+    ]) {
       const body = `function h(y) { y * 2 }\nlet n = 0\nfor x in ${LITERAL} { ${store} }\nn`;
       const r = report(body);
-      expect(r.at).toEqual([LET_XS, atText(body, CELL), atText(body, store)]);
+      expect(r.value).toBe(kept);
+      expect(r.at).toEqual([LET_XS, atText(body, CELL)]);
       expect(r.messages[1]).toEqual(r.messages[0]);
     }
   });
@@ -128,10 +132,9 @@ describe('EPSIL A FAILED CELL IN A LOOP OR COMPREHENSION HEADER', () => {
     const at = result.diagnostics.map(
       (d) => `${String(d.message[0])} ${source.slice(d.range[0], d.range[1])}`
     );
-    expect(at).toEqual([
-      'runtime-error hidden("a")',
-      'runtime-error s = s + x',
-    ]);
+    // The refused store `s = s + x` gives the same error, with no diagnostic
+    // of its own.
+    expect(at).toEqual(['runtime-error hidden("a")']);
   });
 
   test('a header that is a variable is not reported a second time', () => {
