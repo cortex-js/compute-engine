@@ -1863,7 +1863,7 @@ async function selectAndApplyAwaiting(
 /**
  * The `evaluate` handler of a clause list: it selects and applies a clause
  * (`selectAndApply`). The handler carries an `applyAwaiting` property, which
- * the asynchronous route of a call (`boxed-function.ts`, step 5) calls in
+ * the asynchronous route of a call (`boxed-function.ts`, step 6) calls in
  * place of the handler: it selects the same clause and awaits its body
  * (`selectAndApplyAwaiting`). The handler of a single-literal user function
  * has the same property (`boxed-operator-definition.ts`), and this one

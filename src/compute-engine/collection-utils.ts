@@ -2104,7 +2104,7 @@ function lengthMismatch(
  * evaluate.
  *
  * Used to gate the POST-evaluation broadcast (`_computeValue` step 4b /
- * `_computeValueAsync` step 3b), whose `tail` may still hold raw operands for a
+ * `_computeValueAsync` step 4b), whose `tail` may still hold raw operands for a
  * lazy operator. The pre-evaluation sites (step 2/2b) instead gate on
  * `isFiniteIndexedCollection` (settled-finite only); the value-path arithmetic
  * (`add`/`mul`) operates on already-evaluated operands and uses the wider

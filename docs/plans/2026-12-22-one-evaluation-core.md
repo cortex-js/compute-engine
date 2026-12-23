@@ -1,6 +1,8 @@
 # One evaluation core for `evaluate()` and `evaluateAsync()`
 
-Status: proposal, no code written. Measured at
+Status: stages 0 and 1 are written (`_evaluatedOperandsAnswer()`,
+`test/compute-engine/evaluation/evaluation-routes-agree.test.ts`). Stages 2 to 4
+are not started. The numbers below were measured before stage 1, at
 `4d1614c6d5eaeaa0ff928f81c01363284928e362`.
 
 ## The problem
@@ -30,7 +32,7 @@ programs, each evaluated both ways:
 | The two handlers of one library operator differ                    | 2     | `Factorial(1/2)`: `√π/2`, or `Factorial(1/2)`                                              |
 | Generated programs                                                 | 0     |                                                                                            |
 
-The second and third rows are defects of the duplication. In most cases of the
+The second row is CE-4240 and the third is CE-4238. In most cases of the
 second row, `evaluate()` leaves the application in the branch as it is, and
 `evaluateAsync()` evaluates it.
 
