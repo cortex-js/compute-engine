@@ -11534,289 +11534,9 @@ export class BoxedFunction
       });
       if (divisionSources !== undefined) tail = divisionSources.operands(tail);
 
-      //
-      // 4-err/ An operand has now evaluated to an error — either one held
-      // back by the demanded-operands rule whose arm a selection did demand,
-      // or one MINTED by this evaluation (`Sin(Length(5))`, `1 + f(x)` for a
-      // failing user function). Either way the error is that operand's
-      // VALUE, and an error value in an operand position bubbles like any
-      // other (rung 3; `docs/ERROR-MODEL.md` §3 draws no line between the
-      // two). Absorbing it HERE, before the handler, is what keeps a handler
-      // from answering something else about an operand it cannot use —
-      // `Sin(<error>)` must be the error, not `NaN` — and what keeps the
-      // fallback below from re-boxing the operator over the error into an
-      // invalid tree.
-      //
-      // The gate depends on how the node arrived: a node that was invalid at
-      // boxing time uses the late-absorption predicate (which excludes a
-      // selecting operator scanning its OWN operands — `tail` still holds
-      // them unevaluated, and there an error is precisely the arm whose
-      // demand is not decided yet, so the absorption belongs on the result
-      // instead); a node that was valid uses `_absorbsEvaluatedOperandError`,
-      // the same exclusions without the invalid-tree premise. The scan
-      // itself costs one cached `isValid` read per operand.
-      //
-      const absorbsOperandErrors = this.isValid
-        ? this._absorbsEvaluatedOperandError()
-        : this._absorbsErrorAfterHandler() && !this._defersErrorAbsorption();
-      if (absorbsOperandErrors) {
-        for (let i = 0; i < tail.length; i++) {
-          if (tail[i].isValid || this._holdsRefusedOperand(tail, i)) continue;
-          const err = errorValue(tail[i], {
-            operator: this._operator,
-            index: i + 1,
-          });
-          if (err !== undefined) return err;
-        }
-      }
-
-      //
-      // 4-pos/ An operand at a source slot declared `indexed_collection`
-      // that has no positions by its value (`positionalOperandError()`):
-      // the error is the value of the node, before the handler reads the
-      // operand in the order of its walk.
-      //
-      const unindexed = positionalOperandError(this, def, tail);
-      if (unindexed !== undefined) return unindexed;
-
-      // The resolved overload arm for the Contract B gates below, computed
-      // at most once per evaluation: both the NaN-policy gate and the
-      // partiality gate consult it, and re-deriving a cold-path overload
-      // resolution twice in one call is waste.
-      let cbArmCache: Type | undefined;
-      let cbArmComputed = false;
-      const contractBArm = (): Type | undefined => {
-        if (!cbArmComputed) {
-          cbArmComputed = true;
-          cbArmCache =
-            def instanceof _BoxedOperatorDefinition
-              ? resolvedArm(this, def.signature.type)
-              : undefined;
-        }
-        return cbArmCache;
-      };
-      // Explicitly `boolean`: the raw type-predicate result would narrow
-      // `def` to `never` past the negations in the gates below (the
-      // predicate names the whole class).
-      const cbIsUserFn: boolean = isUserFunctionDef(def);
-
-      //
-      // 4a-0/ Contract B NaN-policy gate (`docs/ERROR-MODEL.md` §4). Runs
-      // BEFORE the missing-value gate so the stronger channel wins when both
-      // fire (§4 composition rule step 3: a `reject`-slot `NaN` → `Error`
-      // beats a propagating absence → `NaN`). The gate reads the RESOLVED
-      // per-slot policy: for every operator whose carriers still admit `nan`
-      // the policy is `'inert'` and the gate stands down — `NaN` is an
-      // ordinary domain member there and the handler owns it — so behavior
-      // only binds as signatures migrate to precise Contract B carriers (or
-      // declare `nanBehavior` explicitly). Runs on the EVALUATED tail, so
-      // sibling operands' effects and evaluation counts never change (§4
-      // composition rule step 2). The collection-shape stand-down and the
-      // per-element broadcast re-entry are the missing gate's (4a below);
-      // this test must stay in lockstep with its twin in `evaluateAsync`
-      // (step 3a-0).
-      //
-      if (
-        def instanceof _BoxedOperatorDefinition &&
-        // Lazy operators are a sanctioned opt-out (`docs/ERROR-MODEL.md`
-        // §4): they own their operand handling — a held operand's NaN can
-        // carry operator-specific meaning (`WithRandomSeed` answers its own
-        // structured out-of-range error for a NaN seed) — and the dispatch
-        // conformance check excludes them for the same reason.
-        def.lazy !== true &&
-        // User functions (lambdas, multi-clause definitions) are a
-        // sanctioned opt-out too: their own dispatch owns the NaN — a
-        // clause guarded on `NaN` or `infinity` must SEE the value, and a
-        // wide fallback clause must catch it — exactly why the dispatch
-        // conformance check (`genericRuntimeConformance`) excludes them.
-        !cbIsUserFn &&
-        // An application never answers `isNaN === true` (its getter answers
-        // `false` or `undefined`), but asking it derives the operand's TYPE
-        // — for a symbolic residue that survived evaluation, a derivation
-        // nothing else reads. Only a literal or a symbol can hold the marker.
-        tail.some((x) => !isFunction(x) && x.isNaN === true) &&
-        // The collection stand-down is scoped to BROADCASTABLE operators:
-        // only there does the element-wise broadcast re-enter this gate per
-        // cell. A non-broadcastable operator takes a collection operand as
-        // an ordinary whole value, so the policy on its scalar slots still
-        // applies.
-        !hasMappedCollection(def, tail, true)
-      ) {
-        // Per-overload attachment (`docs/ERROR-MODEL.md` §4): the derived
-        // per-slot policy reads the RESOLVED arm's carriers when the call
-        // resolved an overload set; a plain signature answers `undefined`
-        // here at trivial cost.
-        const nanArm = contractBArm();
-        let sawPropagate = false;
-        for (let i = 0; i < tail.length; i++) {
-          if (tail[i].isNaN !== true) continue;
-          const policy = def.resolvedNanBehaviorAt(i, nanArm);
-          if (policy === 'reject')
-            return this.engine.error([
-              'unexpected-argument',
-              tail[i].toString(),
-            ]);
-          if (policy === 'propagate') sawPropagate = true;
-        }
-        // Across channels the stronger verdict wins (`docs/ERROR-MODEL.md`
-        // §4, composition rule step 3): when the MISSING channel is about
-        // to reject — an absent operand at a `reject` operator, decided by
-        // the missing gate below — that Error beats this quiet NaN, so fall
-        // through instead of answering.
-        // The answer is `NaN`.
-        if (
-          sawPropagate &&
-          !(
-            def.resolvedMissingBehavior === 'reject' &&
-            tail.some(isAbsentScalarSymbol)
-          )
-        )
-          return this.engine.NaN;
-      }
-
-      //
-      // 4a-1/ Contract B partiality channels (`docs/ERROR-MODEL.md` §4;
-      // Phase D of `docs/plans/2026-08-30-error-model-implementation.md`).
-      // `requires` is the contract precondition — provably false → the
-      // Error channel (§2 rule 6). `definedWhen` is the mathematical
-      // domain condition — provably false → the codomain marker (§2 rule
-      // 4): `NaN` into a numeric codomain, `Missing` — the one primitive
-      // quiet datum — into a settled non-numeric or indeterminate one,
-      // read off the RESOLVED arm for an overload set. Runs on the
-      // evaluated tail, after the NaN row (the §4 behavior table orders
-      // the NaN policy first), with the broadcast stand-down of the
-      // sibling gates. An `undefined` verdict (undecidable for these
-      // arguments) falls through to the handler. Lockstep twin:
-      // `evaluateAsync` step 3a-1.
-      //
-      if (
-        def instanceof _BoxedOperatorDefinition &&
-        // Lazy operators and user functions are sanctioned opt-outs — see
-        // the NaN gate above.
-        def.lazy !== true &&
-        !cbIsUserFn &&
-        (def.requires !== undefined || def.definedWhen !== undefined) &&
-        !hasMappedCollection(def, tail, true)
-      ) {
-        // The predicates carry a never-throw purity contract, but a
-        // violation must not crash evaluation: a throw reads as
-        // "undecidable", exactly the fall-through verdict.
-        let requiresVerdict: boolean | undefined;
-        try {
-          requiresVerdict = def.requires?.(tail);
-        } catch {
-          requiresVerdict = undefined;
-        }
-        if (requiresVerdict === false)
-          return this.engine.error([
-            'evaluation-error',
-            `the arguments do not satisfy the precondition of ${this.operator}`,
-          ]);
-        let definedVerdict: boolean | undefined;
-        try {
-          definedVerdict = def.definedWhen?.(tail);
-        } catch {
-          definedVerdict = undefined;
-        }
-        if (definedVerdict === false) {
-          // The codomain marker (`docs/ERROR-MODEL.md` §2 rule 4), read
-          // off the RESOLVED arm for an overload set: into a numeric
-          // codomain, the indeterminate form `NaN` (`Mod(5, 0)`,
-          // `Fract(∞)`: the operands are inside the carrier, and the
-          // operation has no value there); `Missing` — the one
-          // primitive quiet datum — for a settled non-numeric or
-          // indeterminate one.
-          const markerArm = contractBArm();
-          const resultT =
-            functionResult(markerArm ?? def.signature.type) ?? 'unknown';
-          return isSubtype(resultT, 'number')
-            ? this.engine.NaN
-            : this.engine.Missing;
-        }
-      }
-
-      //
-      // 4a/ Missing-value behavior gate (§3.E of the missing-value typing
-      // design). A `propagate` operator with an absent SCALAR operand
-      // (`Missing`) answers `Missing` (`absentScalarMarker`, `validate.ts`):
-      // an operator over `Missing` gives `Missing` (`docs/ERROR-MODEL.md`,
-      // "`Missing` is a result only — user decision of 2026-11-02"). A
-      // boolean predicate and a coordinate accessor give their own marker
-      // there. The gate applies only when NO operand
-      // is a collection: a scalar-vs-collection application
-      // (`Add(Missing, matrix)`) broadcasts the absence per cell through the
-      // operator's own kernel (packing demotion, tensor-view). Under an
-      // element-wise broadcast (step 2 above) the gate re-enters per element
-      // (`Sin([1,Missing,3])` → `[Sin(1), Missing, Sin(3)]`). A `reject` operator
-      // errors at an absent operand in BOTH strict modes (the behavior gate,
-      // not validation).
-      //
-      if (def instanceof _BoxedOperatorDefinition) {
-        const behavior = def.resolvedMissingBehavior;
-        // The gate fires on an absence SYMBOL — `Missing` — and only
-        // when no operand is collection-shaped: both conditions
-        // live in `hasAbsentScalarOperand` (`validate.ts`), which the async
-        // twin (step 3a) and the lazy `Add`/`Multiply` handlers share, so
-        // the three routes decide the same question the same way.
-        // The gate stands aside beside a collection operand for a
-        // BROADCASTABLE operator only, where the absence lands in each cell
-        // (`Add(Missing, matrix)`). A collection operator that is not
-        // broadcastable (`Zip(L, Missing)`, `Dot(P, Missing)`) computes on
-        // the whole operand, so an absent one makes the whole answer absent:
-        // the marker of the codomain (user decision 2026-09-25).
-        if (
-          (behavior === 'propagate' || behavior === 'reject') &&
-          (def._mapsEveryOperand
-            ? hasAbsentScalarOperand(tail)
-            : tail.some(
-                (x, i) =>
-                  // A `propagate` operator answers the marker only for an
-                  // absent operand at a position that strips `missing`
-                  // (`missingStrip`). At any other position the handler
-                  // receives the absent operand and gives its own answer:
-                  // `Contains([1, 2], Missing)` is `False`, because a search
-                  // for an absent value finds nothing (user decision
-                  // 2026-09-26).
-                  (behavior === 'reject' || def.stripsMissingAt(i)) &&
-                  isAbsentScalarSymbol(x)
-              ) && !hasMappedCollection(def, tail))
-        ) {
-          if (behavior === 'reject')
-            return this.engine.error([
-              'unexpected-argument',
-              (
-                tail.find(isAbsentScalarSymbol) ?? this.engine.Missing
-              ).toString(),
-            ]);
-          // An operator over an absent operand gives `Missing` (`p + 1`,
-          // `Sin(p)` and `-p` with `p` absent), except a boolean predicate
-          // and a coordinate accessor, which give their own marker
-          // (`absentScalarMarker`).
-          return absentScalarMarker(this.engine, this);
-        }
-        // The default for an operator with no absence behavior of its own
-        // (`pass-through`): an absent operand at a position whose declared
-        // parameter excludes absence is an `incompatible-type` error naming
-        // that parameter, as a user function answers for the same argument
-        // (`refusesAbsentOperandAt`, `boxed-operator-definition.ts`; user
-        // decision P2, 2026-10-21). The handler no longer sees the marker.
-        if (behavior === 'pass-through') {
-          const k = tail.findIndex(
-            (x, i) => isAbsentScalarSymbol(x) && def.refusesAbsentOperandAt(i)
-          );
-          if (k >= 0)
-            // With the breadcrumb a handler's own refusal carries: the
-            // operator and the 1-based position of the refused operand.
-            return withErrorFrames(
-              this.engine.typeError(
-                def.declaredParameterTypeAt(k) ?? 'value',
-                tail[k].type,
-                tail[k]
-              ),
-              [{ operator: this._operator, index: k + 1 }]
-            );
-        }
-      }
+      // The checks of the evaluated operands (steps 4-err to 4a).
+      const answer = this._evaluatedOperandsAnswer(def, tail);
+      if (answer !== undefined) return answer;
 
       //
       // 4b/ Broadcast over operands that only became collections *after*
@@ -12109,6 +11829,295 @@ export class BoxedFunction
         materialization
       );
     };
+  }
+
+  /**
+   * The value of this node when a check of its evaluated operands decides it
+   * before the handler runs, or `undefined` when the evaluation continues.
+   * These are steps 4-err to 4a of the evaluation, written once for
+   * `evaluate()` and `evaluateAsync()`: they evaluate nothing. `tail` holds
+   * the evaluated operands (the operands as written for a lazy operator).
+   */
+  private _evaluatedOperandsAnswer(
+    def: BoxedOperatorDefinition,
+    tail: ReadonlyArray<Expression>
+  ): Expression | undefined {
+    // 4-err/ An operand has now evaluated to an error — either one held
+    // back by the demanded-operands rule whose arm a selection did demand,
+    // or one MINTED by this evaluation (`Sin(Length(5))`, `1 + f(x)` for a
+    // failing user function). Either way the error is that operand's
+    // VALUE, and an error value in an operand position bubbles like any
+    // other (rung 3; `docs/ERROR-MODEL.md` §3 draws no line between the
+    // two). Absorbing it HERE, before the handler, is what keeps a handler
+    // from answering something else about an operand it cannot use —
+    // `Sin(<error>)` must be the error, not `NaN` — and what keeps the
+    // fallback below from re-boxing the operator over the error into an
+    // invalid tree.
+    //
+    // The gate depends on how the node arrived: a node that was invalid at
+    // boxing time uses the late-absorption predicate (which excludes a
+    // selecting operator scanning its OWN operands — `tail` still holds
+    // them unevaluated, and there an error is precisely the arm whose
+    // demand is not decided yet, so the absorption belongs on the result
+    // instead); a node that was valid uses `_absorbsEvaluatedOperandError`,
+    // the same exclusions without the invalid-tree premise. The scan
+    // itself costs one cached `isValid` read per operand.
+    //
+    const absorbsOperandErrors = this.isValid
+      ? this._absorbsEvaluatedOperandError()
+      : this._absorbsErrorAfterHandler() && !this._defersErrorAbsorption();
+    if (absorbsOperandErrors) {
+      for (let i = 0; i < tail.length; i++) {
+        if (tail[i].isValid || this._holdsRefusedOperand(tail, i)) continue;
+        const err = errorValue(tail[i], {
+          operator: this._operator,
+          index: i + 1,
+        });
+        if (err !== undefined) return err;
+      }
+    }
+
+    //
+    // 4-pos/ An operand at a source slot declared `indexed_collection`
+    // that has no positions by its value (`positionalOperandError()`):
+    // the error is the value of the node, before the handler reads the
+    // operand in the order of its walk.
+    //
+    const unindexed = positionalOperandError(this, def, tail);
+    if (unindexed !== undefined) return unindexed;
+
+    // The resolved overload arm for the Contract B gates below, computed
+    // at most once per evaluation: both the NaN-policy gate and the
+    // partiality gate consult it, and re-deriving a cold-path overload
+    // resolution twice in one call is waste.
+    let cbArmCache: Type | undefined;
+    let cbArmComputed = false;
+    const contractBArm = (): Type | undefined => {
+      if (!cbArmComputed) {
+        cbArmComputed = true;
+        cbArmCache =
+          def instanceof _BoxedOperatorDefinition
+            ? resolvedArm(this, def.signature.type)
+            : undefined;
+      }
+      return cbArmCache;
+    };
+    // Explicitly `boolean`: the raw type-predicate result would narrow
+    // `def` to `never` past the negations in the gates below (the
+    // predicate names the whole class).
+    const cbIsUserFn: boolean = isUserFunctionDef(def);
+
+    //
+    // 4a-0/ Contract B NaN-policy gate (`docs/ERROR-MODEL.md` §4). Runs
+    // BEFORE the missing-value gate so the stronger channel wins when both
+    // fire (§4 composition rule step 3: a `reject`-slot `NaN` → `Error`
+    // beats a propagating absence → `NaN`). The gate reads the RESOLVED
+    // per-slot policy: for every operator whose carriers still admit `nan`
+    // the policy is `'inert'` and the gate stands down — `NaN` is an
+    // ordinary domain member there and the handler owns it — so behavior
+    // only binds as signatures migrate to precise Contract B carriers (or
+    // declare `nanBehavior` explicitly). Runs on the EVALUATED tail, so
+    // sibling operands' effects and evaluation counts never change (§4
+    // composition rule step 2). The collection-shape stand-down and the
+    // per-element broadcast re-entry are the missing gate's (4a below).
+    //
+    if (
+      def instanceof _BoxedOperatorDefinition &&
+      // Lazy operators are a sanctioned opt-out (`docs/ERROR-MODEL.md`
+      // §4): they own their operand handling — a held operand's NaN can
+      // carry operator-specific meaning (`WithRandomSeed` answers its own
+      // structured out-of-range error for a NaN seed) — and the dispatch
+      // conformance check excludes them for the same reason.
+      def.lazy !== true &&
+      // User functions (lambdas, multi-clause definitions) are a
+      // sanctioned opt-out too: their own dispatch owns the NaN — a
+      // clause guarded on `NaN` or `infinity` must SEE the value, and a
+      // wide fallback clause must catch it — exactly why the dispatch
+      // conformance check (`genericRuntimeConformance`) excludes them.
+      !cbIsUserFn &&
+      // An application never answers `isNaN === true` (its getter answers
+      // `false` or `undefined`), but asking it derives the operand's TYPE
+      // — for a symbolic residue that survived evaluation, a derivation
+      // nothing else reads. Only a literal or a symbol can hold the marker.
+      tail.some((x) => !isFunction(x) && x.isNaN === true) &&
+      // The collection stand-down is scoped to BROADCASTABLE operators:
+      // only there does the element-wise broadcast re-enter this gate per
+      // cell. A non-broadcastable operator takes a collection operand as
+      // an ordinary whole value, so the policy on its scalar slots still
+      // applies.
+      !hasMappedCollection(def, tail, true)
+    ) {
+      // Per-overload attachment (`docs/ERROR-MODEL.md` §4): the derived
+      // per-slot policy reads the RESOLVED arm's carriers when the call
+      // resolved an overload set; a plain signature answers `undefined`
+      // here at trivial cost.
+      const nanArm = contractBArm();
+      let sawPropagate = false;
+      for (let i = 0; i < tail.length; i++) {
+        if (tail[i].isNaN !== true) continue;
+        const policy = def.resolvedNanBehaviorAt(i, nanArm);
+        if (policy === 'reject')
+          return this.engine.error(['unexpected-argument', tail[i].toString()]);
+        if (policy === 'propagate') sawPropagate = true;
+      }
+      // Across channels the stronger verdict wins (`docs/ERROR-MODEL.md`
+      // §4, composition rule step 3): when the MISSING channel is about
+      // to reject — an absent operand at a `reject` operator, decided by
+      // the missing gate below — that Error beats this quiet NaN, so fall
+      // through instead of answering.
+      // The answer is `NaN`.
+      if (
+        sawPropagate &&
+        !(
+          def.resolvedMissingBehavior === 'reject' &&
+          tail.some(isAbsentScalarSymbol)
+        )
+      )
+        return this.engine.NaN;
+    }
+
+    //
+    // 4a-1/ Contract B partiality channels (`docs/ERROR-MODEL.md` §4;
+    // Phase D of `docs/plans/2026-08-30-error-model-implementation.md`).
+    // `requires` is the contract precondition — provably false → the
+    // Error channel (§2 rule 6). `definedWhen` is the mathematical
+    // domain condition — provably false → the codomain marker (§2 rule
+    // 4): `NaN` into a numeric codomain, `Missing` — the one primitive
+    // quiet datum — into a settled non-numeric or indeterminate one,
+    // read off the RESOLVED arm for an overload set. Runs on the
+    // evaluated tail, after the NaN row (the §4 behavior table orders
+    // the NaN policy first), with the broadcast stand-down of the
+    // sibling gates. An `undefined` verdict (undecidable for these
+    // arguments) falls through to the handler.
+    //
+    if (
+      def instanceof _BoxedOperatorDefinition &&
+      // Lazy operators and user functions are sanctioned opt-outs — see
+      // the NaN gate above.
+      def.lazy !== true &&
+      !cbIsUserFn &&
+      (def.requires !== undefined || def.definedWhen !== undefined) &&
+      !hasMappedCollection(def, tail, true)
+    ) {
+      // The predicates carry a never-throw purity contract, but a
+      // violation must not crash evaluation: a throw reads as
+      // "undecidable", exactly the fall-through verdict.
+      let requiresVerdict: boolean | undefined;
+      try {
+        requiresVerdict = def.requires?.(tail);
+      } catch {
+        requiresVerdict = undefined;
+      }
+      if (requiresVerdict === false)
+        return this.engine.error([
+          'evaluation-error',
+          `the arguments do not satisfy the precondition of ${this.operator}`,
+        ]);
+      let definedVerdict: boolean | undefined;
+      try {
+        definedVerdict = def.definedWhen?.(tail);
+      } catch {
+        definedVerdict = undefined;
+      }
+      if (definedVerdict === false) {
+        // The codomain marker (`docs/ERROR-MODEL.md` §2 rule 4), read
+        // off the RESOLVED arm for an overload set: into a numeric
+        // codomain, the indeterminate form `NaN` (`Mod(5, 0)`,
+        // `Fract(∞)`: the operands are inside the carrier, and the
+        // operation has no value there); `Missing` — the one
+        // primitive quiet datum — for a settled non-numeric or
+        // indeterminate one.
+        const markerArm = contractBArm();
+        const resultT =
+          functionResult(markerArm ?? def.signature.type) ?? 'unknown';
+        return isSubtype(resultT, 'number')
+          ? this.engine.NaN
+          : this.engine.Missing;
+      }
+    }
+
+    //
+    // 4a/ Missing-value behavior gate (§3.E of the missing-value typing
+    // design). A `propagate` operator with an absent SCALAR operand
+    // (`Missing`) answers `Missing` (`absentScalarMarker`, `validate.ts`):
+    // an operator over `Missing` gives `Missing` (`docs/ERROR-MODEL.md`,
+    // "`Missing` is a result only — user decision of 2026-11-02"). A
+    // boolean predicate and a coordinate accessor give their own marker
+    // there. The gate applies only when NO operand
+    // is a collection: a scalar-vs-collection application
+    // (`Add(Missing, matrix)`) broadcasts the absence per cell through the
+    // operator's own kernel (packing demotion, tensor-view). Under an
+    // element-wise broadcast (step 2 above) the gate re-enters per element
+    // (`Sin([1,Missing,3])` → `[Sin(1), Missing, Sin(3)]`). A `reject` operator
+    // errors at an absent operand in BOTH strict modes (the behavior gate,
+    // not validation).
+    //
+    if (def instanceof _BoxedOperatorDefinition) {
+      const behavior = def.resolvedMissingBehavior;
+      // The gate fires on an absence SYMBOL — `Missing` — and only
+      // when no operand is collection-shaped: both conditions
+      // live in `hasAbsentScalarOperand` (`validate.ts`), which the lazy
+      // `Add`/`Multiply` handlers share, so that they decide the same
+      // question the same way.
+      // The gate stands aside beside a collection operand for a
+      // BROADCASTABLE operator only, where the absence lands in each cell
+      // (`Add(Missing, matrix)`). A collection operator that is not
+      // broadcastable (`Zip(L, Missing)`, `Dot(P, Missing)`) computes on
+      // the whole operand, so an absent one makes the whole answer absent:
+      // the marker of the codomain (user decision 2026-09-25).
+      if (
+        (behavior === 'propagate' || behavior === 'reject') &&
+        (def._mapsEveryOperand
+          ? hasAbsentScalarOperand(tail)
+          : tail.some(
+              (x, i) =>
+                // A `propagate` operator answers the marker only for an
+                // absent operand at a position that strips `missing`
+                // (`missingStrip`). At any other position the handler
+                // receives the absent operand and gives its own answer:
+                // `Contains([1, 2], Missing)` is `False`, because a search
+                // for an absent value finds nothing (user decision
+                // 2026-09-26).
+                (behavior === 'reject' || def.stripsMissingAt(i)) &&
+                isAbsentScalarSymbol(x)
+            ) && !hasMappedCollection(def, tail))
+      ) {
+        if (behavior === 'reject')
+          return this.engine.error([
+            'unexpected-argument',
+            (tail.find(isAbsentScalarSymbol) ?? this.engine.Missing).toString(),
+          ]);
+        // An operator over an absent operand gives `Missing` (`p + 1`,
+        // `Sin(p)` and `-p` with `p` absent), except a boolean predicate
+        // and a coordinate accessor, which give their own marker
+        // (`absentScalarMarker`).
+        return absentScalarMarker(this.engine, this);
+      }
+      // The default for an operator with no absence behavior of its own
+      // (`pass-through`): an absent operand at a position whose declared
+      // parameter excludes absence is an `incompatible-type` error naming
+      // that parameter, as a user function answers for the same argument
+      // (`refusesAbsentOperandAt`, `boxed-operator-definition.ts`; user
+      // decision P2, 2026-10-21). The handler no longer sees the marker.
+      if (behavior === 'pass-through') {
+        const k = tail.findIndex(
+          (x, i) => isAbsentScalarSymbol(x) && def.refusesAbsentOperandAt(i)
+        );
+        if (k >= 0)
+          // With the breadcrumb a handler's own refusal carries: the
+          // operator and the 1-based position of the refused operand.
+          return withErrorFrames(
+            this.engine.typeError(
+              def.declaredParameterTypeAt(k) ?? 'value',
+              tail[k].type,
+              tail[k]
+            ),
+            [{ operator: this._operator, index: k + 1 }]
+          );
+      }
+    }
+
+    return undefined;
   }
 
   /**
@@ -12820,7 +12829,7 @@ export class BoxedFunction
         );
       }
       //
-      // 2b-decl/ Broadcast over the slots a DECLARED `broadcastable<T>`
+      // 2c/ Broadcast over the slots a DECLARED `broadcastable<T>`
       // signature marks elementwise — mirrors the sync step 2c.
       //
       const {
@@ -12861,7 +12870,7 @@ export class BoxedFunction
       }
 
       //
-      // 2c/ Handle evaluation of lazy collections — mirrors the sync path's
+      // 3/ Handle evaluation of lazy collections — mirrors the sync path's
       // step 3 (the "Async" follow-up of
       // `docs/COLLECTIONS-MODEL.md`: the async
       // path had NO materialization step at all, so every `materialization`
@@ -12986,7 +12995,7 @@ export class BoxedFunction
       }
 
       //
-      // 2d/ `.N()` of an already-evaluated lazy `Map` — mirrors the sync
+      // 3b/ `.N()` of an already-evaluated lazy `Map` — mirrors the sync
       // path's step 3b. Runs after the materialization step above, so an
       // explicit materialization still wins.
       //
@@ -13003,7 +13012,7 @@ export class BoxedFunction
         if (nLazy) return nLazy;
       }
 
-      // 2c/ See step 3c of the synchronous route.
+      // 3c/ See the synchronous route.
       if (
         this._operator === 'Mod' &&
         !numericApproximation &&
@@ -13014,7 +13023,7 @@ export class BoxedFunction
       }
 
       //
-      // 3/ Evaluate the applicable operands
+      // 4/ Evaluate the applicable operands
       //
 
       // Resolve all the operand promises. Without `materialization`, as on
@@ -13039,7 +13048,7 @@ export class BoxedFunction
           : undefined;
       // The walk gives the event loop a turn about every 8 ms, and an abort
       // of the signal stops it there (`holdMapAsync`).
-      // The conditional-value lift (step 3b-cond) can replace the held
+      // The conditional-value lift (step 4c) can replace the held
       // operands of a lazy operator by the same operands with their
       // asynchronous-only applications awaited.
       const divisionSources =
@@ -13093,237 +13102,15 @@ export class BoxedFunction
           divisionSources.operands(tail)
         );
 
-      //
-      // 3-err/ Parity with the sync path's step 4-err: an operand that
-      // evaluated to an error is this node's value, before the handler runs.
-      //
-      const absorbsOperandErrors = this.isValid
-        ? this._absorbsEvaluatedOperandError()
-        : this._absorbsErrorAfterHandler() && !this._defersErrorAbsorption();
-      if (absorbsOperandErrors) {
-        for (let i = 0; i < tail.length; i++) {
-          if (tail[i].isValid || this._holdsRefusedOperand(tail, i)) continue;
-          const err = errorValue(tail[i], {
-            operator: this._operator,
-            index: i + 1,
-          });
-          if (err !== undefined) return err;
-        }
-      }
-
-      // Parity with the sync path's step 4-pos (`positionalOperandError()`).
-      const unindexed = this.engine.withEvaluationContext(options, () =>
-        positionalOperandError(this, def, tail)
+      // The checks of the evaluated operands (steps 4-err to 4a), in the
+      // context of this evaluation: they run after an `await`.
+      const operandsAnswer = this.engine.withEvaluationContext(options, () =>
+        this._evaluatedOperandsAnswer(def, tail)
       );
-      if (unindexed !== undefined) return unindexed;
-
-      // The resolved overload arm for the Contract B gates below, computed
-      // at most once per evaluation — see the sync path's twin.
-      let cbArmCache: Type | undefined;
-      let cbArmComputed = false;
-      const contractBArm = (): Type | undefined => {
-        if (!cbArmComputed) {
-          cbArmComputed = true;
-          cbArmCache =
-            def instanceof _BoxedOperatorDefinition
-              ? resolvedArm(this, def.signature.type)
-              : undefined;
-        }
-        return cbArmCache;
-      };
-      // Explicitly `boolean` — see the sync path's twin.
-      const cbIsUserFn: boolean = isUserFunctionDef(def);
+      if (operandsAnswer !== undefined) return operandsAnswer;
 
       //
-      // 3a-0/ Contract B NaN-policy gate — parity with the sync path's step
-      // 4a-0 (the two must stay in lockstep). Before the missing gate so the
-      // stronger channel wins; inert for every wide-carrier operator.
-      //
-      if (
-        def instanceof _BoxedOperatorDefinition &&
-        // Lazy operators are a sanctioned opt-out (`docs/ERROR-MODEL.md`
-        // §4): they own their operand handling — a held operand's NaN can
-        // carry operator-specific meaning (`WithRandomSeed` answers its own
-        // structured out-of-range error for a NaN seed) — and the dispatch
-        // conformance check excludes them for the same reason.
-        def.lazy !== true &&
-        // User functions (lambdas, multi-clause definitions) are a
-        // sanctioned opt-out too: their own dispatch owns the NaN — a
-        // clause guarded on `NaN` or `infinity` must SEE the value, and a
-        // wide fallback clause must catch it — exactly why the dispatch
-        // conformance check (`genericRuntimeConformance`) excludes them.
-        !cbIsUserFn &&
-        // An application never answers `isNaN === true` (its getter answers
-        // `false` or `undefined`), but asking it derives the operand's TYPE
-        // — for a symbolic residue that survived evaluation, a derivation
-        // nothing else reads. Only a literal or a symbol can hold the marker.
-        tail.some((x) => !isFunction(x) && x.isNaN === true) &&
-        // The collection stand-down is scoped to BROADCASTABLE operators:
-        // only there does the element-wise broadcast re-enter this gate per
-        // cell. A non-broadcastable operator takes a collection operand as
-        // an ordinary whole value, so the policy on its scalar slots still
-        // applies.
-        !hasMappedCollection(def, tail, true)
-      ) {
-        // Per-overload attachment (`docs/ERROR-MODEL.md` §4): the derived
-        // per-slot policy reads the RESOLVED arm's carriers when the call
-        // resolved an overload set; a plain signature answers `undefined`
-        // here at trivial cost.
-        const nanArm = contractBArm();
-        let sawPropagate = false;
-        for (let i = 0; i < tail.length; i++) {
-          if (tail[i].isNaN !== true) continue;
-          const policy = def.resolvedNanBehaviorAt(i, nanArm);
-          if (policy === 'reject')
-            return this.engine.error([
-              'unexpected-argument',
-              tail[i].toString(),
-            ]);
-          if (policy === 'propagate') sawPropagate = true;
-        }
-        // Across channels the stronger verdict wins (`docs/ERROR-MODEL.md`
-        // §4, composition rule step 3): when the MISSING channel is about
-        // to reject — an absent operand at a `reject` operator, decided by
-        // the missing gate below — that Error beats this quiet NaN, so fall
-        // through instead of answering.
-        // The answer is `NaN`.
-        if (
-          sawPropagate &&
-          !(
-            def.resolvedMissingBehavior === 'reject' &&
-            tail.some(isAbsentScalarSymbol)
-          )
-        )
-          return this.engine.NaN;
-      }
-
-      //
-      // 3a-1/ Contract B partiality channels — parity with the sync path's
-      // step 4a-1 (the two must stay in lockstep). `requires` false →
-      // Error; `definedWhen` false → the codomain marker: `NaN` for a
-      // numeric codomain, `Missing` otherwise, per the resolved arm.
-      //
-      if (
-        def instanceof _BoxedOperatorDefinition &&
-        // Lazy operators and user functions are sanctioned opt-outs — see
-        // the NaN gate above.
-        def.lazy !== true &&
-        !cbIsUserFn &&
-        (def.requires !== undefined || def.definedWhen !== undefined) &&
-        !hasMappedCollection(def, tail, true)
-      ) {
-        // The predicates carry a never-throw purity contract, but a
-        // violation must not crash evaluation: a throw reads as
-        // "undecidable", exactly the fall-through verdict.
-        let requiresVerdict: boolean | undefined;
-        try {
-          requiresVerdict = def.requires?.(tail);
-        } catch {
-          requiresVerdict = undefined;
-        }
-        if (requiresVerdict === false)
-          return this.engine.error([
-            'evaluation-error',
-            `the arguments do not satisfy the precondition of ${this.operator}`,
-          ]);
-        let definedVerdict: boolean | undefined;
-        try {
-          definedVerdict = def.definedWhen?.(tail);
-        } catch {
-          definedVerdict = undefined;
-        }
-        if (definedVerdict === false) {
-          // The codomain marker (`docs/ERROR-MODEL.md` §2 rule 4), read
-          // off the RESOLVED arm for an overload set: into a numeric
-          // codomain, the indeterminate form `NaN` (`Mod(5, 0)`,
-          // `Fract(∞)`: the operands are inside the carrier, and the
-          // operation has no value there); `Missing` — the one
-          // primitive quiet datum — for a settled non-numeric or
-          // indeterminate one.
-          const markerArm = contractBArm();
-          const resultT =
-            functionResult(markerArm ?? def.signature.type) ?? 'unknown';
-          return isSubtype(resultT, 'number')
-            ? this.engine.NaN
-            : this.engine.Missing;
-        }
-      }
-
-      //
-      // 3a/ Missing-value behavior gate (§3.E) — parity with the sync path's
-      // step 4a. A `propagate` operator with an absent scalar operand — the
-      // `Missing` symbol, no collection operand — yields the
-      // quiet marker of its own codomain
-      // (`absentScalarMarker`): `NaN` into a numeric application type,
-      // `Missing` otherwise. A `reject` operator errors.
-      // "No collection operand" is collection-SHAPED, not the `isCollection`
-      // capability — see the sync gate (step 4a) for why the two must gain
-      // this disjunct together.
-      //
-      if (def instanceof _BoxedOperatorDefinition) {
-        const behavior = def.resolvedMissingBehavior;
-        // The gate stands aside beside a collection operand for a
-        // BROADCASTABLE operator only, where the absence lands in each cell
-        // (`Add(Missing, matrix)`). A collection operator that is not
-        // broadcastable (`Zip(L, Missing)`, `Dot(P, Missing)`) computes on
-        // the whole operand, so an absent one makes the whole answer absent:
-        // the marker of the codomain (user decision 2026-09-25).
-        if (
-          (behavior === 'propagate' || behavior === 'reject') &&
-          (def._mapsEveryOperand
-            ? hasAbsentScalarOperand(tail)
-            : tail.some(
-                (x, i) =>
-                  // A `propagate` operator answers the marker only for an
-                  // absent operand at a position that strips `missing`
-                  // (`missingStrip`). At any other position the handler
-                  // receives the absent operand and gives its own answer:
-                  // `Contains([1, 2], Missing)` is `False`, because a search
-                  // for an absent value finds nothing (user decision
-                  // 2026-09-26).
-                  (behavior === 'reject' || def.stripsMissingAt(i)) &&
-                  isAbsentScalarSymbol(x)
-              ) && !hasMappedCollection(def, tail))
-        ) {
-          if (behavior === 'reject')
-            return this.engine.error([
-              'unexpected-argument',
-              (
-                tail.find(isAbsentScalarSymbol) ?? this.engine.Missing
-              ).toString(),
-            ]);
-          // An operator over an absent operand gives `Missing` (`p + 1`,
-          // `Sin(p)` and `-p` with `p` absent), except a boolean predicate
-          // and a coordinate accessor, which give their own marker
-          // (`absentScalarMarker`).
-          return absentScalarMarker(this.engine, this);
-        }
-        // The default for an operator with no absence behavior of its own
-        // (`pass-through`): an absent operand at a position whose declared
-        // parameter excludes absence is an `incompatible-type` error naming
-        // that parameter, as a user function answers for the same argument
-        // (`refusesAbsentOperandAt`, `boxed-operator-definition.ts`; user
-        // decision P2, 2026-10-21). The handler no longer sees the marker.
-        if (behavior === 'pass-through') {
-          const k = tail.findIndex(
-            (x, i) => isAbsentScalarSymbol(x) && def.refusesAbsentOperandAt(i)
-          );
-          if (k >= 0)
-            // With the breadcrumb a handler's own refusal carries: the
-            // operator and the 1-based position of the refused operand.
-            return withErrorFrames(
-              this.engine.typeError(
-                def.declaredParameterTypeAt(k) ?? 'value',
-                tail[k].type,
-                tail[k]
-              ),
-              [{ operator: this._operator, index: k + 1 }]
-            );
-        }
-      }
-
-      //
-      // 3b/ Broadcast over operands that only became collections after
+      // 4b/ Broadcast over operands that only became collections after
       // evaluation (mirrors `_computeValue` step 4b).
       //
       // Same post-eval finiteness refinement as the sync path (finding 3):
@@ -13460,7 +13247,7 @@ export class BoxedFunction
       if (postEvalAnswer !== undefined) return postEvalAnswer;
 
       //
-      // 3t/ The refusal of a tuple operand — the async twin of the sync
+      // 4t/ The refusal of a tuple operand — the async twin of the sync
       // step 4t.
       //
       if (def) {
@@ -13469,7 +13256,7 @@ export class BoxedFunction
       }
 
       //
-      // 3b-decl/ The post-evaluation twin of step 2b-decl — mirrors the sync
+      // 4b-decl/ The post-evaluation twin of step 2c — mirrors the sync
       // step 4b-decl.
       //
       if (declaredPlan && declaredLiteral) {
@@ -13489,7 +13276,7 @@ export class BoxedFunction
       }
 
       //
-      // 3b-cond/ Thread over conditional values (a restriction `If(c, v)`,
+      // 4c/ Thread over conditional values (a restriction `If(c, v)`,
       // `Which`) — the async twin of the sync step 4c, with the same rules
       // (`threadConditionalOperands`): `Sin(If(c, 3))` is `If(c, Sin(3))`
       // on both routes. On this route each application of the operator to
@@ -13501,15 +13288,15 @@ export class BoxedFunction
       // (the scope of an enclosing `Sum` index, for example) is put in place
       // for each of its steps. A lazy operator's held operands are evaluated
       // by the lift with `evaluate()`, which cannot run an asynchronous-only
-      // descendant: those are awaited first, as for the handler in step 5
+      // descendant: those are awaited first, as for the handler in step 6
       // (`awaitAsyncOnlyDescendants`). An operator that never lifts a
       // conditional operand (`liftsConditionalOperands()`) awaits nothing
-      // here: a `List` awaits its own entries in step 5, each one in its
+      // here: a `List` awaits its own entries in step 6, each one in its
       // turn.
       //
       // An asynchronous-only application runs once. When the lift finds
       // nothing to do, the operands with the awaited values replace `tail`,
-      // so the handler in step 5 receives those values and does not run the
+      // so the handler in step 6 receives those values and does not run the
       // applications again. This holds for a synchronous handler and for an
       // `evaluateAsync` handler (`Add` over a list operand), and for an
       // operator that is rebuilt over its operands because it has no
@@ -13545,7 +13332,7 @@ export class BoxedFunction
       }
 
       //
-      // 3c/ Generic runtime conformance — the async twin of the sync
+      // 4d/ Generic runtime conformance — the async twin of the sync
       // step 4d (see that comment for the rationale and the exclusions).
       //
       // A set at a numeric parameter of a built-in broadcastable operator is
@@ -13558,7 +13345,7 @@ export class BoxedFunction
         );
         if (unindexed !== undefined) return unindexed;
       }
-      // 3d/ A reader of a lazy view that applies an operator with only an
+      // 4e/ A reader of a lazy view that applies an operator with only an
       // `evaluateAsync` handler reads the elements that it needs from the
       // asynchronous walk of the view, with that operator awaited
       // (`awaitedViewRead()`). A read that cannot be completed keeps the
@@ -13634,7 +13421,7 @@ export class BoxedFunction
           return this._withSameBinding(tail);
       }
 
-      // 4/ Create a scope if needed
+      // 5/ Create a scope if needed
       //
       const isScoped = this._localScope !== undefined;
 
@@ -13684,7 +13471,7 @@ export class BoxedFunction
         : undefined;
 
       //
-      // 5/ Call the `evaluate` handler
+      // 6/ Call the `evaluate` handler
       //
       let value: Expression | undefined;
       let handlerMissedElements = false;
@@ -13753,7 +13540,7 @@ export class BoxedFunction
         // their evaluation itself; one that QUOTES them holds data. An
         // `evaluateAsync` handler awaits its own operands; the
         // asynchronous-only applications that the conditional-value lift
-        // (step 3b-cond) awaited are values in `tail` already.
+        // (step 4c) awaited are values in `tail` already.
         const demandsOperands =
           def.lazy === true &&
           def.evaluateAsync === undefined &&
@@ -14038,7 +13825,7 @@ export class BoxedFunction
               ))
       );
 
-      // 5a/ String preservation, re-checked on the RESULT. The step that
+      // 6a/ String preservation, re-checked on the RESULT. The step that
       // ran before evaluation could only see the node as authored, whose
       // type may be a union that resolves to `string` only once the
       // operands are evaluated (see `evaluateStringPreservingResult`).
@@ -14049,7 +13836,7 @@ export class BoxedFunction
       );
       if (preservedResult !== result) return preservedResult;
 
-      // 5b/ A lazy collection answered by the handler is materialized as
+      // 6b/ A lazy collection answered by the handler is materialized as
       // asked (`materializeLazyResult`); twin of step 6b in the sync path.
       // The elements are awaited (`materializeLazyResultAsync`), in the
       // registry and the context stack of this evaluation.
@@ -14075,7 +13862,7 @@ export class BoxedFunction
             value === undefined
           )
         );
-      // 5c/ Pole-aware numeric evaluation (see the sync path).
+      // 6c/ Pole-aware numeric evaluation (see the sync path).
       if (numericApproximation)
         return inContext(() =>
           applyPoleOverride(engine, this._operator, tail, result)
@@ -21236,7 +21023,7 @@ async function applyFunctionLiteralAsync(
   // The body runs its statements with no `materialization` option
   // (`evaluateStatementsAsync()`), so a lazy collection that the call
   // answers is materialized as asked here, with its elements awaited
-  // (`materializeLazyResultAsync`), as the result of a handler is (step 5b
+  // (`materializeLazyResultAsync`), as the result of a handler is (step 6b
   // of `evaluateAsync`). Read as a view, its elements were the
   // synchronous ones (`AsyncOnly(11)` where the awaited element is `16`).
   return await materializeLazyResultAsync(result, carried);
