@@ -23,6 +23,16 @@
   now `{}`. A dictionary that is an operand of the pattern, as in
   `["List", {dict: {x: 1}}, "_a"]`, never matched. It now matches an equal
   dictionary, with the same keys.
+- **In a `$…$` formula of an Epsil program, a subscript on a list or a function
+  of the program is an index or an argument** (CE-4193). After
+  `let x = [5, 6, 7]`, `$x_1$` is now `5`; it was the symbol `x_1`, with no
+  value. After `let delta = [5, 6, 7]`, `$\delta_1$` is now `5`; it was `0`, a
+  Kronecker delta. After `function f(n) { n + 10 }`, `$f_1$` is now `11`. A
+  tuple and a string are read like a list. So with a function `v`, `$v_0$` is no
+  longer a free symbol outside the body of `v`, and with a tuple `v`, neither is
+  `$v_x$`: write `let v_0 = …` or `$v_{\text{x}}$` to have a name. A variable
+  `x_1` of the program still wins, and a subscript on a number or on a parameter
+  with no type annotation is still a part of the name.
 
 ### Resolved Issues
 

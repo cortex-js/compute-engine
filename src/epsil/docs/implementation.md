@@ -2418,6 +2418,36 @@ variable whose value the island cannot tell, such as `let A = L |> m` (a unit
 conversion) or the result of a `match`. To multiply one of them, write
 `$A \cdot (2+1)$`, or give the variable a type: `let A: quantity = L |> m`.
 
+A subscript on a list, a tuple or a string of the program is an index, and a
+subscript on a function of the program is its argument:
+
+```epsil
+let x = [5, 6, 7]
+function f(n) { n + 10 }
+[$x_1$, $x_2^2$, $f_1$]
+// ➔ [5, 36, 11]
+```
+
+The type annotation or the first value of the variable shows what it is: a list,
+a comprehension, an arithmetic expression with a list, or a call whose result is
+a list. When the program binds the name with the subscript (`let x_1 = 9`),
+`$x_1$` is that name. On any other name, a subscript is a part of the name:
+`$x_1$` is the symbol `x_1` when `x` is a number, or a parameter with no type
+annotation. For the first element of such a parameter, write `x[1]` outside the
+island, or give the parameter a type: `x: list<number>`.
+
+A group in parentheses after the subscript is a factor when the value of the
+function is a number, and an argument when it is a function: `$f_1(2)$` is
+`f(1) * 2`, which is 22, and `$P_2(3)$` is 6 after
+`function P(n) { x => n * x }` or `function P(n, x) { n * x }`.
+
+Two subscripts are a part of the name on a list and on a function too:
+
+- a label: `$x_{\text{max}}$`, `$x_{\mathrm{max}}$` and `$x_{\max}$` are the
+  symbol `x_max`. A variable of the program in `\mathrm{}` is an index;
+- a number, in the body of the function itself: `x_0` is a symbol in
+  `function x(t) { $x_0 + 2t$ }`.
+
 Some LaTeX commands read as a name that is not the word of the command:
 `\varepsilon` is the symbol `epsilonSymbol`, `\vartheta` is `thetaSymbol`, and
 `\gamma` is `EulerGamma`. When the program binds the word of the command where
@@ -2425,15 +2455,12 @@ the island is (`let varepsilon = 0.8`, a parameter `gamma`), the command is that
 variable. `$\varepsilon_r$` also reads the variable `varepsilon_r`, and
 `$x_\varepsilon$` reads `x_varepsilon`. The same rule applies to `\varphi`
 (`GoldenRatio`), to `\zeta` (`Zeta`), and to `\delta_1`, which is a Kronecker
-delta unless the program binds `delta_1`. After `let zeta = 0.1`, `$\zeta(2)$`
-is the product 0.2, and the zeta function is `$\operatorname{Zeta}(2)$`. There
-are three exceptions:
+delta unless the program binds `delta_1`, or binds `delta` to a list, a tuple, a
+string or a function. After `let zeta = 0.1`, `$\zeta(2)$` is the product 0.2,
+and the zeta function is `$\operatorname{Zeta}(2)$`. There are two exceptions:
 
 - `\pi` and `\Pi` do not read a variable of the program. `\pi_1` reads the
   variable `pi_1`.
-- A variable or a function `delta` does not change `\delta_1` or `\delta_{ij}`:
-  they are still Kronecker deltas, also when `delta` is a list. Write `delta[1]`
-  outside the island for its first element.
 - `\varepsilon_0` and `\mu_0` are physical constants. With braces,
   `\varepsilon_{0}` reads the variable `varepsilon_0`.
 

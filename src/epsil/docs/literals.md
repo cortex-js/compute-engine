@@ -383,6 +383,16 @@ Give it a type (`A: number`), or write the product with `\cdot`. See
 [Strings and LaTeX islands](/epsil/implementation/#strings-and-latex-islands)
 for the values that an island recognizes.
 
+A subscript on a list is an index, and a subscript on a function is its argument:
+
+```epsil
+let x = [5, 6, 7]
+$x_1 + x_3$
+// ➔ 12
+```
+
+When the program has a variable `x_1`, `$x_1$` is that variable.
+
 A Greek letter that is a variable is written with the command of the same name.
 The program can write the letter as a character or as a word:
 

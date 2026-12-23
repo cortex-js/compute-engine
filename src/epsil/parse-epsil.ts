@@ -258,13 +258,15 @@ export function parseEpsil(
   // parsed: a `for` clause of a comprehension follows the body that reads its
   // variable. So a parse records the islands, and when an island calls a name
   // that the program binds as a variable that can only be a factor (`$A(3)$`
-  // after `let A = 2`), or has a command whose word is a name that the program
+  // after `let A = 2`), has a subscript on a list or a function (`$x_1$` after
+  // `let x = [5, 6]`), or has a command whose word is a name that the program
   // binds (`$\varepsilon$` after `let varepsilon = 0.8`), the program is
   // parsed again with the name known to the island. The program is
   // parsed again, rather than the island replaced in the tree, because the
   // parser can take the node of an island apart. The new reading of an island
-  // can show that another name is a factor: each round adds a name to an
-  // island, or is the last one.
+  // can show that another name is a factor, or that the value of a name is a
+  // list: each round adds a name to an island, or gives a name of type `any`
+  // another type, or is the last one.
   const parseLatex: IslandParser | undefined = options?.parseLatex;
   const withVariables = parseLatex?.withVariables;
   const knownNames = new Map<number, IslandNames>();
@@ -284,10 +286,15 @@ export function parseEpsil(
   while (withVariables && islands.length > 0) {
     let added = false;
     for (const [offset, names] of withVariables.find(value, source, islands)) {
-      const known = knownNames.get(offset);
-      if ([...names.keys()].every((name) => known?.has(name))) continue;
-      knownNames.set(offset, new Map([...names, ...(known ?? [])]));
-      added = true;
+      const known = new Map(knownNames.get(offset));
+      for (const [name, value] of names) {
+        const type = known.get(name)?.type;
+        if (type !== undefined && (type !== 'any' || value.type === 'any'))
+          continue;
+        known.set(name, value);
+        knownNames.set(offset, known);
+        added = true;
+      }
     }
     if (!added) break;
     islands = [];
