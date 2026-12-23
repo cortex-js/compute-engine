@@ -2633,6 +2633,86 @@ describe('THE CHECK OF AN EDITOR', () => {
     });
   });
 
+  describe('an error of the static check of a module (CE-4082)', () => {
+    const TWO =
+      'function id(x: T) -> T where T { x }\nfunction id(x: integer) { 3 }\n';
+    const REFUSED =
+      'generic clause unsupported — `id` is defined by a generic function; it cannot be extended with clauses';
+
+    test('the witness: the check gives the error of the run', () => {
+      const modules = { '/two.epsil': `${TWO}export id` };
+      const main = 'from "./two.epsil" import id\nid(4)\n';
+      const { diagnostics } = checkSource(main, '/main.epsil', {
+        moduleHost: memoryHost(modules).host,
+      });
+      const text = `The module \`/two.epsil\` cannot be loaded: ${REFUSED}`;
+      expect(diagnostics.map((d) => epsilDiagnosticMessage(d))).toEqual([text]);
+      expect(diagnostics[0].notes!.map((n) => n.message)).toEqual([
+        'in `/two.epsil`, line 2, column 1',
+      ]);
+      expect(runProgram(modules, main).problems.map((p) => p.text)).toEqual([
+        text,
+      ]);
+    });
+
+    test('one report for two imports, and through another module', () => {
+      const modules = {
+        '/two.epsil': `${TWO}export const k = 1\nexport id`,
+        '/via.epsil': 'from "./two.epsil" import k\nexport k as m',
+      };
+      const main =
+        'from "./via.epsil" import m\nfrom "./two.epsil" import k, id\nm + k';
+      const checker = createEpsilModuleChecker(ce, memoryHost(modules).host);
+      // The second check reads the interfaces that the first one kept.
+      for (const _ of [1, 2]) {
+        const { diagnostics, failedImports } = checker.check(main, {
+          url: '/main.epsil',
+        });
+        expect(diagnostics.map((d) => epsilDiagnosticMessage(d))).toEqual([
+          `The module \`/two.epsil\` cannot be loaded: ${REFUSED}`,
+        ]);
+        expect(diagnostics[0].notes!.map((n) => n.message)).toEqual([
+          'in `/two.epsil`, line 2, column 1',
+          'in `/via.epsil`, line 1, column 27',
+        ]);
+        expect(failedImports).toHaveLength(3);
+      }
+      expect(runProgram(modules, main).problems.map((p) => p.text)).toEqual([
+        `The module \`/two.epsil\` cannot be loaded: ${REFUSED}`,
+      ]);
+    });
+
+    test('another static error, and the names keep their types', () => {
+      const modules = {
+        '/bad.epsil':
+          'export function f(x: real) -> real { x }\nexport const k = f("a")',
+      };
+      const main = 'from "./bad.epsil" import f\nf("b")';
+      const checked = check(
+        main,
+        createEpsilModuleChecker(ce, memoryHost(modules).host)
+      );
+      const text =
+        'The module `/bad.epsil` cannot be loaded: expected `real`, got `string` at `a`';
+      expect(checked).toEqual({
+        modules: [text],
+        statics: ['Expected `real`, got `string`'],
+      });
+      expect(runProgram(modules, main).problems.map((p) => p.text)).toEqual([
+        text,
+      ]);
+    });
+
+    test('a corrected module has no error at the next check', () => {
+      const edited = { '/two.epsil': `${TWO}export id` };
+      const checker = createEpsilModuleChecker(ce, memoryHost(edited).host);
+      const main = 'from "./two.epsil" import id\nid(4)';
+      expect(check(main, checker).modules).toHaveLength(1);
+      edited['/two.epsil'] = 'export function id(x: T) -> T where T { x }';
+      expect(check(main, checker)).toEqual({ modules: [], statics: [] });
+    });
+  });
+
   test('the records of an interface stay out of the engine', () => {
     const names = Object.keys(ce._typeRegistry).length;
     const protocols = Object.keys(ce._protocolRegistry).length;

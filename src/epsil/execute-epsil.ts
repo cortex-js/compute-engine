@@ -1637,6 +1637,7 @@ function* executeEpsilSteps(
               'variable-redeclaration',
               'function-redefinition',
               'invalid-clause-definition',
+              'generic-clause-unsupported',
             ].includes(refusalCode ?? '') ||
               (isFunction(boxedStmt, 'Declare') &&
                 isDeclarationTypeErrorValue(markerError, boxedStmt.op1))) &&

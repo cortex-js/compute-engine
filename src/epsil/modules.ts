@@ -138,13 +138,15 @@ export interface EpsilModuleSession {
 
 /** The interface scopes of the modules that a checker built, by identity:
  * the source of the module and the interface scopes of the modules that it
- * imports, when the scope was built. */
+ * imports, when the scope was built, and the first error of the static pass
+ * that built it. */
 type InterfaceCache = Map<
   string,
   {
     source: string;
     dependencies: Array<Scope | undefined>;
     scope: Scope | undefined;
+    problem: Problem | undefined;
   }
 >;
 
@@ -192,7 +194,8 @@ export interface EpsilModuleChecker {
   /**
    * Read each module that the program `source` imports, and the modules
    * that they import, and check them with no Epsil code run: the parse,
-   * rule M1, the specifiers, the cycles and the imported names. The
+   * rule M1, the specifiers, the cycles, the imported names and the static
+   * check, whose first error fails the module in a run too. The
    * resolver of the result answers each import of a module that passed
    * with its interface scope: the definitions of the module with the types
    * that the static check gives them, and no value. Give it to
@@ -306,6 +309,10 @@ type ModuleRecord = {
   scope?: Scope;
   /** In a checker: the static pass of the module gave no scope. */
   noInterface?: true;
+  /** In a checker: the first error that the static pass finds in the module,
+   * or in a module that it imports. The module keeps its interface, so that
+   * an editor still has the types of its names. */
+  staticProblem?: Problem;
 };
 
 /**
@@ -781,7 +788,8 @@ function createSession(
    * 8): the scope of the static pass of its source, whose definitions have
    * their types and no values, with the interface scopes of the modules
    * that it imports as the answers to its imports. Kept in `cache` while
-   * the source and the scopes of those modules are the same.
+   * the source and the scopes of those modules are the same. The first error
+   * of the pass is the `staticProblem` of the record.
    */
   const interfaceScope = (
     id: string,
@@ -794,8 +802,20 @@ function createSession(
     for (const item of record.interface!.imports) {
       if (item.specifier === undefined) continue;
       const found = record.resolutions.get(item.specifier);
-      if (found !== undefined && 'id' in found)
-        dependencies.push(interfaceScope(found.id, cache));
+      if (found === undefined || !('id' in found)) continue;
+      dependencies.push(interfaceScope(found.id, cache));
+      // A run loads the imported modules first, in source order, so the
+      // problem of the first one that fails is the problem of this module.
+      const problem = modules.get(found.id)?.staticProblem;
+      if (problem !== undefined)
+        record.staticProblem ??= {
+          message: problem.message,
+          notes: [
+            ...problem.notes,
+            noteAt(record.id, record.source!, item.range),
+          ],
+          origin: problem.origin ?? problem,
+        };
     }
     const cached = cache.get(id);
     if (
@@ -806,6 +826,7 @@ function createSession(
     ) {
       record.scope = cached.scope;
       record.noInterface = cached.scope === undefined || undefined;
+      record.staticProblem ??= cached.problem;
       return cached.scope;
     }
     // The interface that this one replaces no longer holds its types and
@@ -823,14 +844,17 @@ function createSession(
     noteModuleRecordScope(id, passScope);
     ce.pushScope(passScope);
     let scope: Scope | undefined;
+    let staticErrors: ParsingDiagnostic[];
     try {
-      scope = checkedProgramScope(ce, record.source!, {
+      const checked = checkedProgramScope(ce, record.source!, {
         parseLatex: options?.parseLatex,
         url: record.id,
         allowHostPragmas: false,
         resolveImport: (request) =>
           answer(record.resolutions, request, (r) => r.scope),
       });
+      scope = checked.scope;
+      staticErrors = checked.diagnostics.filter((d) => d.severity === 'error');
     } finally {
       ce.popScope();
     }
@@ -840,7 +864,26 @@ function createSession(
       noteModuleScope(id, scope, (name) => isImportView(scope, name));
     // A pass that gives no scope is kept too: the module is not checked
     // again on each path that reaches it.
-    cache.set(id, { source: record.source!, dependencies, scope });
+    // An import of a module that has no interface is not an error of this
+    // module: the pass of that module failed.
+    const failed = dependencies.includes(undefined)
+      ? undefined
+      : staticErrors[0];
+    const problem: Problem | undefined =
+      failed === undefined
+        ? undefined
+        : {
+            message: [
+              'module-failed',
+              record.id,
+              failed.message[0] === 'static-type-error'
+                ? String(failed.message[1])
+                : epsilDiagnosticMessage(failed),
+            ],
+            notes: [noteAt(record.id, record.source!, failed.range)],
+          };
+    cache.set(id, { source: record.source!, dependencies, scope, problem });
+    record.staticProblem ??= problem;
     record.scope = scope;
     record.noInterface = scope === undefined || undefined;
     return scope;
@@ -970,7 +1013,11 @@ function createSession(
         };
         const problem = checkImport(item, found, []);
         if (problem !== undefined) report(item, problem);
-        else if ('id' in found) interfaceScope(found.id, cache);
+        else if ('id' in found) {
+          interfaceScope(found.id, cache);
+          const failure = modules.get(found.id)!.staticProblem;
+          if (failure !== undefined) report(item, failure);
+        }
       }
       const hostResolver = prepareOptions?.resolveImport;
       return {

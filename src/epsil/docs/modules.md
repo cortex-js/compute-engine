@@ -171,7 +171,8 @@ MCP server runs self-contained programs and does not read files.
 
 `epsil check` and the VS Code extension read the modules that a program
 imports and run none of them. A problem of a module is reported at the
-`import`, and an imported name has the type that the module gives it: after
+`import`, also an error that the check of the module alone gives, such as a
+wrong call in it. An imported name has the type that the module gives it: after
 `from "./geometry.epsil" import area`, where `area` is declared
 `function area(r: real) -> real`, the call `area("x")` is an error, and the
 editor shows the signature of `area` as you type a call. The editor reads a

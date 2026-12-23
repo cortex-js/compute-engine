@@ -1022,6 +1022,22 @@
   yet so when the body of the `hold` function calls `D`, `Integrate` or another
   `hold` function with the `bind` parameter.
 
+- **`epsil check` reports a second definition of a generic function** (CE-4082).
+  A generic function has one definition, so after
+  `function id(x: T) -> T where T { x }`, the statement
+  `function id(x: integer) { 3 }` is an error. The check gave no error, and only
+  the run refused the statement. The check now gives the same error, also when
+  the generic definition is the second one. In a run, the code of the diagnostic
+  is `static-type-error`, with `code` set to `generic-clause-unsupported`; it was
+  `runtime-error`.
+
+- **`epsil check` reports at the `import` an error that the check of the imported
+  module finds** (CE-4082). When `m.epsil` holds
+  `export function f(x: real) -> real { x }` and `export const k = f("a")`, a
+  check of a program with `from "./m.epsil" import f` gave no error, although a
+  run could not load the module. It now gives "The module … cannot be loaded:
+  expected `real`, got `string` at `a`". The same holds in an editor.
+
 - **`epsil check` accepts a program that imports a generic function from a
   module** (CE-3748). When `gen.epsil` holds
   `export function id(x: T) -> T where T { x }`, a check of the program

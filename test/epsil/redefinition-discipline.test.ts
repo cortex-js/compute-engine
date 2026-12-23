@@ -217,9 +217,7 @@ describe('SAME-SCOPE RE-DECLARATION — `let`/`const` (ruled 2026-09-05)', () =>
       ).diagnostics
     );
     expect(block).toHaveLength(1);
-    expect(staticCodeOf(block[0].message)).toBe(
-      'variable-redeclaration'
-    );
+    expect(staticCodeOf(block[0].message)).toBe('variable-redeclaration');
   });
 
   test('a re-run `let` that fails keeps the previous bindings', () => {
@@ -581,14 +579,14 @@ describe('REDEFINITION — sum sugar (the generated-name rule)', () => {
           .diagnostics
       )
     ).toEqual([]);
-    expect(ce._typeResolver.resolve('res')!._sumVariants?.map((v) => v.name)).toEqual(
-      ['ok', 'oops']
-    );
+    expect(
+      ce._typeResolver.resolve('res')!._sumVariants?.map((v) => v.name)
+    ).toEqual(['ok', 'oops']);
     ce.popScope();
 
-    expect(ce._typeResolver.resolve('res')!._sumVariants?.map((v) => v.name)).toEqual(
-      ['ok', 'err']
-    );
+    expect(
+      ce._typeResolver.resolve('res')!._sumVariants?.map((v) => v.name)
+    ).toEqual(['ok', 'err']);
     expect(ce._typeResolver.resolve('err')!._sumOf).toBe('res');
     expect(ce._typeResolver.resolve('oops')).toBeUndefined();
   });
@@ -981,8 +979,11 @@ describe('the discipline over function clauses', () => {
 
       const [d] = diagnostics;
       expect(d.message).toEqual([
-        'function-redefinition', 'g',
-        expect.stringContaining('A clause of `g` with this parameter list is already defined'),
+        'function-redefinition',
+        'g',
+        expect.stringContaining(
+          'A clause of `g` with this parameter list is already defined'
+        ),
       ]);
       // The PRIMARY range is the second definition…
       expect(source.slice(d.range[0], d.range[1])).toBe('g(n) = 2');
@@ -1051,11 +1052,14 @@ describe('the discipline over function clauses', () => {
 
     test('a GENERIC function is left to the single-clause rule', () => {
       // Rule G2 refuses a second clause on a generic definition as
-      // `generic-clause-unsupported`; the static tier must not pre-empt it with
-      // a redefinition report naming a different problem.
+      // `generic-clause-unsupported`, and the static tier reports it with that
+      // code, not as a redefinition, which names a different problem.
       const source =
         'function id<T>(x: T) -> T { x }\nfunction id<T>(y: T) -> T { y }\nid(1)';
-      expect(codes(checkSource(source).diagnostics)).toEqual([]);
+      const { diagnostics } = checkSource(source);
+      expect(diagnostics.map((d) => d.code)).toEqual([
+        'generic-clause-unsupported',
+      ]);
     });
 
     test('the SAME diagnostic arrives through the `executeEpsil` pre-pass', () => {
@@ -1082,9 +1086,9 @@ describe('the discipline over function clauses', () => {
       const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
       expect(codes(diagnostics)).toEqual(['function-redefinition']);
       expect(value.toString()).toBe('42');
-      expect(source.slice(diagnostics[0].range[0], diagnostics[0].range[1])).toBe(
-        'f(m) = 2'
-      );
+      expect(
+        source.slice(diagnostics[0].range[0], diagnostics[0].range[1])
+      ).toBe('f(m) = 2');
       const firstSite = diagnostics[0].notes![0].range!;
       expect(source.slice(firstSite[0], firstSite[1])).toBe('f(n) = 1');
       expect(codes(checkSource(source).diagnostics)).toEqual([
@@ -1096,9 +1100,9 @@ describe('the discipline over function clauses', () => {
       const source = 'g(n) = 1\ng = x => 2\ng(n) = 3\ng(9)';
       const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
       expect(codes(diagnostics)).toEqual(['function-redefinition']);
-      expect(source.slice(diagnostics[0].range[0], diagnostics[0].range[1])).toBe(
-        'g(n) = 3'
-      );
+      expect(
+        source.slice(diagnostics[0].range[0], diagnostics[0].range[1])
+      ).toBe('g(n) = 3');
       expect(value.toString()).toBe('2');
     });
 
@@ -1135,7 +1139,8 @@ describe('the discipline over function clauses', () => {
       );
 
     test('a second clause with the same parameters in a body is reported', () => {
-      const source = 'function g(a) {\n  f(y) := y + 1\n  f(x) := x + 3\n  f(a)\n}\n[g(5), g(6)]';
+      const source =
+        'function g(a) {\n  f(y) := y + 1\n  f(x) := x + 3\n  f(a)\n}\n[g(5), g(6)]';
       expect(staticCodes(source)).toEqual(['variable-redeclaration']);
       const r = run(source);
       // The canonical refusal is reported once, before execution.
@@ -1169,8 +1174,14 @@ describe('the discipline over function clauses', () => {
 
     test('clauses with distinct parameter domains are two declarations too', () => {
       const sources: [string, unknown][] = [
-        ['function g() {\n  f(x) = 1\n  f(x, y) = 2\n  f(0) + f(0, 0)\n}\ng()', 3],
-        ['function g() {\n  f(x: integer) = 1\n  f(x: string) = 2\n  f(0) + f("a")\n}\ng()', 3],
+        [
+          'function g() {\n  f(x) = 1\n  f(x, y) = 2\n  f(0) + f(0, 0)\n}\ng()',
+          3,
+        ],
+        [
+          'function g() {\n  f(x: integer) = 1\n  f(x: string) = 2\n  f(0) + f("a")\n}\ng()',
+          3,
+        ],
         [
           'function fib(n) {\n  function f(0) { 0 }\n  function f(1) { 1 }\n  function f(k) { f(k - 1) + f(k - 2) }\n  f(n)\n}\nfib(10)',
           55,
@@ -1198,7 +1209,8 @@ describe('the discipline over function clauses', () => {
         'function g() {\n  f(n) = 1\n  if (true) {\n    f(m) = 2\n    f(0)\n  } else { f(0) }\n}\ng()';
       expect(staticCodes(nested)).toEqual([]);
       expect(run(nested)).toEqual({ value: 2, codes: [] });
-      const outer = 'f(x) = 1\nfunction g() {\n  f(x) = 2\n  f(0)\n}\n[g(), f(0)]';
+      const outer =
+        'f(x) = 1\nfunction g() {\n  f(x) = 2\n  f(0)\n}\n[g(), f(0)]';
       expect(staticCodes(outer)).toEqual([]);
       expect(run(outer)).toEqual({ value: ['List', 2, 1], codes: [] });
     });

@@ -7937,6 +7937,43 @@ export function installSkippedGenericClause(
 }
 
 /**
+ * Install the clause of `statement`, a canonical `DefineFunction`, in the
+ * current scope, as its evaluation does. `installed` tells whether the clause
+ * is installed: when it is not, the name keeps the definition that it had.
+ * `error` is the error value that the evaluation gives when a rule of the
+ * clauses of a function refuses the clause; another failure has no `error`.
+ *
+ * For the static check of an Epsil program, which runs no statement
+ * (`genericClauseDiagnostics()`, `static-diagnostics.ts`).
+ */
+export function installClauseForCheck(
+  ce: ComputeEngine,
+  statement: Expression
+): { installed: boolean; error?: Expression } {
+  if (!isFunction(statement, 'DefineFunction')) return { installed: false };
+  const [target, literal, attrs] = statement.ops;
+  const name = sym(target);
+  if (name === undefined) return { installed: false };
+  try {
+    defineFunctionClause(
+      ce,
+      name,
+      literal,
+      undefined,
+      definitionAttributes(attrs)
+    );
+  } catch (e) {
+    if (e instanceof CancellationError) throw e;
+    if (!(e instanceof ClauseDefinitionError)) return { installed: false };
+    return {
+      installed: false,
+      error: ce._fn('Error', [ce.string(e.code), ce.string(e.message)]),
+    };
+  }
+  return { installed: true };
+}
+
+/**
  * The expression a held operand of `Head`/`Tail` stands for.
  *
  * Both operators are structural, but they are NOT value-blind: a symbol

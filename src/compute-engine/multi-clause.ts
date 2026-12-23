@@ -549,7 +549,7 @@ export function holdsGenericDefinition(
 /** True when `def` already holds a function BODY — clause state, a stored
  * value, or an evaluate handler. An incoming clause onto such a binding is
  * clause 2 (or a replacement of clause 1), i.e. multi-clause territory. */
-function holdsDefinition(def: BoxedDefinition | undefined): boolean {
+export function holdsDefinition(def: BoxedDefinition | undefined): boolean {
   if (def === undefined) return false;
   if (multiClauseState(def) !== undefined) return true;
   if (isValueDef(def)) return def.value.value !== undefined;
