@@ -106,6 +106,14 @@ test.each([
   ['a range', 'print(1..11)'],
   ['library views', `print(map(x => x + 1, ${literal}), reverse(${literal}))`],
   ['a filter in a pipe', 'print(1..30 |> filter(x => x > 5))'],
+  // CE-4293
+  ['a function stage', 'function f(x) { 7 }\nprint([1,2] |> f)'],
+  ['a long function stage', 'function f(x) { 7 }\nprint(1..30 |> f)'],
+  ['a long literal stage', 'print(1..30 |> x => x > 5)'],
+  [
+    'a stage with a missing argument',
+    'function show(s, xs) { print(s, xs) }\n"a" |> show(1..11)',
+  ],
   ['pairs', 'print(zip(1..11, 1..11), [(x, x^2) for x in 1..12])'],
   ['views of views', 'print([[i * j for j in 1..12] for i in 1..12])'],
   ['a row of a view', 'print([[j for j in 1..11] for i in 1..2][1])'],
@@ -196,6 +204,12 @@ test.each([
   // The calls of a function value, or of a pipe stage, are not known.
   'let f = xs => print(xs)\nf(1..11)',
   'function show(xs) { print(xs) }\n1..11 |> show(_)',
+  // Only the value tells whether the pipe gives a list.
+  'function f(x) { 7 }\nfunction g(v) { print(v |> f |> f) }\ng(1..11)',
+  'function f(x) { 7 }\nfunction g(v) { print(v |> f) }\ng(1..11)',
+  'function f(x) { 7 }\nfunction g(v) { let w = v |> f\nprint(w) }\ng(1..11)',
+  'function f(x) { 7 }\nfunction g(v) { v |> f }\nprint(g(1..11))',
+  'function f(x) { 7 }\nfunction g(v) { if true { v |> f } else { 1 } }\nprint(g(1..11))',
   // An effect in the elements of the function result lists the view.
   'function roll(n) { [floor(random()) for i in 1..n] }\nprint(reverse(roll(12)))',
   // A recursive call with another argument has another result.

@@ -473,6 +473,7 @@ export function machineRuntime(
     pipe(route: string, xs: unknown[], fn: (v: unknown) => unknown) {
       if (route === 'whole') return fn(xs);
       if (route === 'project') {
+        if (!list(xs)) return fn(xs);
         const fields = xs.map((v) => fn(v));
         return fields.every((x) => typeof x === 'boolean')
           ? xs.filter((_, i) => fields[i])

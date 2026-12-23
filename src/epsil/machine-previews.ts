@@ -19,6 +19,7 @@ import {
 } from '../math-json/utils.js';
 import { initializer, type MachineFacts } from './machine-facts.js';
 import { mathHeads } from './machine-math.js';
+import type { MachinePipes } from './machine-pipes.js';
 import type { EpsilSiteBinding } from './program-sites.js';
 
 /** One lazy view. An assignment replaces a view that reads a variable with
@@ -90,6 +91,17 @@ function key(views: Views | undefined): string {
   return views === PENDING ? 'pending' : (JSON.stringify(views) ?? 'unknown');
 }
 
+/** The operators that can give the value of an operand unchanged. `Pipe` gives
+ * the value of its stage. */
+const GIVES_OPERAND = new Set([
+  'Block',
+  'Coalesce',
+  'If',
+  'Match',
+  'Pipe',
+  'Typed',
+]);
+
 /** Whether no value of this type holds a list. */
 function isScalar(type: Type | undefined): boolean {
   if (type === undefined || type === 'unknown' || type === 'any') return false;
@@ -110,6 +122,7 @@ type Plan = {
   checked: ReadonlyMap<Node, Expression>;
   origins: ReadonlyMap<readonly number[], Node>;
   layouts: ReadonlyMap<string, unknown>;
+  pipes: MachinePipes;
   prints: Iterable<Node>;
 };
 
@@ -127,6 +140,7 @@ export function planPreviews({
   checked,
   origins,
   layouts,
+  pipes,
   prints,
 }: Plan) {
   const { parents, references } = facts;
@@ -148,7 +162,15 @@ export function planPreviews({
     );
   }
 
+  function isReadByValue(pipe: Node): boolean {
+    const route = pipes.routes.get(pipe);
+    return route === 'scalar' || route === 'project';
+  }
+
   function typeOf(n: Node): Type | undefined {
+    // The type of this pipe takes a value of no known type for one value,
+    // and it can be a list.
+    if (isReadByValue(n)) return;
     return boxed(n)?.type.type;
   }
 
@@ -410,12 +432,13 @@ export function planPreviews({
     const initial = operator(param) === 'Optional' && operands(param)[1];
     const result: { node: Node; given: boolean }[] = [];
     for (const call of uses) {
-      const args = operands(call);
-      if (!operator(call) || args.some((x) => operator(x) === 'Spread')) return;
       // A pipe supplies one of the arguments of its stage.
       const pipe = parents.get(call);
-      if (pipe && operator(pipe) === 'Pipe' && operands(pipe)[0] !== call)
-        return;
+      const isStage =
+        pipe && operator(pipe) === 'Pipe' && operands(pipe)[0] !== call;
+      const args = isStage ? pipes.completed.get(pipe) : operands(call);
+      if (!args) return;
+      if (!operator(call) || args.some((x) => operator(x) === 'Spread')) return;
       const given = args[position] !== undefined;
       const node = given ? args[position] : initial;
       if (!node) return;
@@ -634,9 +657,21 @@ export function planPreviews({
   function piped(n: Node, env: Environment): Views | undefined {
     const [input, stage] = operands(n);
     const head = operator(stage) || symbol(stage);
-    if (head === 'Function') return callback(stage, [valueOf(input, env)], env);
     if (!head) return;
-    if (!isLibrary(stage)) return;
+    const named = symbol(stage) !== null;
+    if (named || head === 'Function') {
+      const route = pipes.routes.get(n);
+      if (route === 'Map') return library(n, 'Map', [stage, input], env);
+      if (route === 'Filter') return library(n, 'Filter', [input, stage], env);
+      if (!named || !isLibrary(stage))
+        return route === 'whole'
+          ? callback(stage, [valueOf(input, env)], env)
+          : undefined;
+    }
+    if (!isLibrary(stage)) {
+      const given = pipes.completed.get(n);
+      return given && called(stage, given, env);
+    }
     const rest = operands(stage);
     const hole = rest.findIndex((x) => symbol(x) === '_');
     const args =
@@ -648,29 +683,56 @@ export function planPreviews({
     return library(n, head, args, env);
   }
 
+  /** The value of the call `n` of a function of the program. */
+  function called(
+    n: Node,
+    args: readonly Node[],
+    env: Environment
+  ): Views | undefined {
+    const target = binding(n)!;
+    const definition = facts.definition(references.get(n)!);
+    const body =
+      definition &&
+      (target.form === 'function'
+        ? operands(definition)[1]
+        : initializer(definition));
+    if (!body || target.mutable) return;
+    if (args.some((x) => operator(x) === 'Spread')) return;
+    const values = args.map((x) => valueOf(x, env));
+    return callback(body, values, new Map());
+  }
+
+  /** Whether the walk met a pipe with no reliable type. */
+  let metPipe = false;
+  const hasPipe = [...pipes.routes.keys()].some(isReadByValue);
+
   function valueOf(n: Node, env: Environment): Views | undefined {
+    if (isReadByValue(n)) metPipe = true;
+    const follows = !isLibrary(n) || GIVES_OPERAND.has(operator(n));
+    if (!hasPipe || !follows || !isScalar(typeOf(n))) return computed(n, env);
+    // The type of a name, a call or a block can come from such a pipe.
+    const outer = metPipe;
+    metPipe = false;
+    const views = computed(n, env, true);
+    const found = metPipe;
+    metPipe ||= outer;
+    return found ? views : FULL;
+  }
+
+  function computed(
+    n: Node,
+    env: Environment,
+    follow = false
+  ): Views | undefined {
     if (fuel-- <= 0) return;
     if (machineValue(n) !== null || stringValue(n) !== null) return FULL;
     const type = typeOf(n);
-    if (isScalar(type)) return FULL;
+    if (!follow && isScalar(type)) return FULL;
     const head = operator(n);
     if (!head) return variable(n, env);
     const args = operands(n);
     if (layouts.has(head)) return literal(args, env);
-    const target = binding(n);
-    if (target && target.kind !== 'library') {
-      const index = references.get(n)!;
-      const definition = facts.definition(index);
-      const body =
-        definition &&
-        (target.form === 'function'
-          ? operands(definition)[1]
-          : initializer(definition));
-      if (!body || target.mutable) return;
-      if (args.some((x) => operator(x) === 'Spread')) return;
-      const values = args.map((x) => valueOf(x, env));
-      return callback(body, values, new Map());
-    }
+    if (!isLibrary(n)) return called(n, args, env);
     switch (head) {
       case 'Typed':
         return valueOf(args[0], env);

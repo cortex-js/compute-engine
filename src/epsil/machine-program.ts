@@ -853,6 +853,13 @@ export function lowerMachineProgram(
       case 'Pipe': {
         const route = sites.pipeRoutes.get(node);
         if (route) {
+          // The name of a sequence pattern stands for several values.
+          if (
+            route !== 'whole' &&
+            symbol(a) &&
+            sequences.has(env.get(key(a, symbol(a)!)) ?? '')
+          )
+            return fail(a, 'Write a list, `[…]`, around the matched elements.');
           selection?.record(node, 'helper', { helper: 'pipe', name: route });
           const stage = route === 'Sort' ? operands(b)[0] : b;
           return (
@@ -909,6 +916,35 @@ export function lowerMachineProgram(
             read(a) +
             ')'
           );
+        if (
+          (symbol(b) || operator(b) === 'Function') &&
+          !plan.pipes.routes.has(node)
+        )
+          return fail(
+            b,
+            'Cannot tell whether the pipe calls this function with the whole ' +
+              'value or with each element. Declare the type of the value, or ' +
+              'write `f(_)`, `map(f)` or `filter(f)`.'
+          );
+        if (
+          plan.pipes.completed.has(node) &&
+          env.has(key(b, operator(b))) &&
+          !layouts.has(operator(b))
+        ) {
+          const all = plan.pipes.completed.get(node);
+          if (!all)
+            return fail(
+              b,
+              'Cannot tell which argument the piped value is, or when it is ' +
+                'computed. Write `_` in its place.'
+            );
+          return (
+            env.get(key(b, operator(b))) +
+            '(' +
+            all.map(argument).join(',') +
+            ')'
+          );
+        }
         const stage = operands(b).some(
           (x) =>
             symbol(x) === '_' ||

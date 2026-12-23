@@ -3547,7 +3547,7 @@ function pipeRoute(
  * text. `undefined` when the type does not decide (`unknown`, a union of a
  * number and a list).
  */
-function isPipeMappableType(t: Type): boolean | undefined {
+export function isPipeMappableType(t: Type): boolean | undefined {
   if (t === 'never' || t === 'nothing' || t === 'error') return false;
   if (isTupleShapedType(t)) return false;
   if (t !== 'unknown' && t !== 'any' && isSubtype(t, 'string')) return false;
