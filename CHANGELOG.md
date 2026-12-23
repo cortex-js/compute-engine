@@ -151,6 +151,15 @@
 
 ### Resolved Issues
 
+- **A bound of an assumption and a constant that are equal only once rounded no
+  longer decide `==`** (CE-4197). `1/10 == 0.1` is `True` at machine precision,
+  but after `assume(y >= 0.1)`, `y == 1/10` was `False` and is now unevaluated.
+  The same holds at the default precision for `assume(y >= 1/3)` and
+  `y == 0.333333333333333333333`. What the assumption proves is still decided:
+  after `assume(y > 0.1)`, `y > 1/10` is `True`. An assumption is no longer
+  refused, or lost, because of such a pair: `y <= 1/10` is accepted after
+  `y >= 0.1`, and `y >= 1/10` is kept beside `y >= 0.1`.
+
 - **`simplify` cancels a common factor of a quotient that holds trigonometric or
   hyperbolic functions of several multiples of an angle** (CE-4150).
   `simplify(sin(2u) / sin(u))` stayed as written and is now `2cos(u)`, and

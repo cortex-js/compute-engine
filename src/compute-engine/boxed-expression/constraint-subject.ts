@@ -26,7 +26,10 @@ import {
   withoutStaticTypingView,
 } from '../static-typing-view.js';
 import { nextDown, nextUp } from '../numerics/numeric.js';
-import { provableOrderOfDoubleAndDecimal } from './number-values.js';
+import {
+  differByRounding,
+  provableOrderOfDoubleAndDecimal,
+} from './number-values.js';
 import {
   hasInferredType,
   isFunction,
@@ -424,8 +427,10 @@ export function exactCompareNumbers(
 /**
  * The exact order of a bound that comes from an assumption and the number `k`:
  * `-1`, `0` or `1`, or `undefined` when either is not a finite real number, or
- * when a double and a decimal are different but too close for the working
- * precision (`provableOrderOfDoubleAndDecimal()`).
+ * when the two are different but too close for the working precision: a double
+ * and a decimal (`provableOrderOfDoubleAndDecimal()`), or an exact number and a
+ * float (`differByRounding()`). For the last pair, a comparison with a constant
+ * can still use the bound: see `boundsBeside()`.
  *
  * Such a bound is a value, not the end of a type range. So beside a decimal, a
  * double is read by its binary value: at 21 digits, the double nearest to
@@ -443,7 +448,64 @@ export function orderOfAssumedBound(
     k = bound.engine.number(k);
   }
   const pair = provableOrderOfDoubleAndDecimal(bound, k);
-  return pair !== undefined ? pair.order : exactCompareNumbers(bound, k);
+  if (pair !== undefined) return pair.order;
+  return differByRounding(bound, k) ? undefined : exactCompareNumbers(bound, k);
+}
+
+/**
+ * What the bounds of an assumption prove beside the number `k`, for a reader
+ * that orders each bound against `k`.
+ *
+ * A bound and `k` that `differByRounding()` are equal for a comparison, but
+ * their exact values are not. Rounding keeps the order of two numbers but can
+ * make them equal, so for a lower bound (an upper bound is the same):
+ * - `y > 0.1` proves `y > 1/10`: the value of `y` at the working precision is
+ *   greater than the value of both. The bound becomes `y > k`.
+ * - `y ≥ 0.1` proves nothing: `y` can be `1/10`, or an exact number just below
+ *   it that rounds to `0.1`. The bound is left out.
+ * - `y ≥ 1/3` and `y > 1/3` prove `y ≥ 0.3333333333333333`, but not that `y` is
+ *   greater, because `y` can round to the float. The bound becomes `y ≥ k`.
+ */
+export function boundsBeside(
+  bounds: IntervalBounds,
+  k: Expression | number
+): IntervalBounds {
+  if (typeof k === 'number') {
+    const ce = (bounds.lower ?? bounds.upper)?.engine;
+    if (ce === undefined) return bounds;
+    k = ce.number(k);
+  }
+  const { lower, upper } = bounds;
+  const nearLower = lower !== undefined && differByRounding(lower, k);
+  const nearUpper = upper !== undefined && differByRounding(upper, k);
+  if (!nearLower && !nearUpper) return bounds;
+
+  const result = { ...bounds };
+  const kIsFloat = !isExactRealLiteral(k);
+  if (nearLower) {
+    result.lower = kIsFloat || bounds.lowerStrict === true ? k : undefined;
+    result.lowerStrict = !kIsFloat && bounds.lowerStrict === true;
+  }
+  if (nearUpper) {
+    result.upper = kIsFloat || bounds.upperStrict === true ? k : undefined;
+    result.upperStrict = !kIsFloat && bounds.upperStrict === true;
+  }
+  return result;
+}
+
+/**
+ * True when the bound `from` of a subject implies its bound `into`, on the same
+ * side, for two bounds that `differByRounding()`: see `boundsBeside()`. For any
+ * two such bounds, one implies the other.
+ */
+function impliesNearBound(
+  from: Expression,
+  fromStrict: boolean | undefined,
+  into: Expression,
+  intoStrict: boolean | undefined
+): boolean {
+  if (!differByRounding(from, into)) return false;
+  return isExactRealLiteral(into) ? fromStrict === true : intoStrict !== true;
 }
 
 /**
@@ -599,7 +661,9 @@ export function boundsFromNormalizedInequality(
  *
  * A candidate replaces the current bound when it is strictly tighter. Two
  * bounds are ordered by `orderOfAssumedBound` when both are finite
- * real numbers, else with `isGreater`/`isLess`. When the two bounds have
+ * real numbers, else with `isGreater`/`isLess`. Of two bounds that are equal
+ * only once rounded, the one that implies the other is kept
+ * (`impliesNearBound()`). When the two bounds have
  * the same value, a strict bound wins: `x ≥ 0` and `x > 0` together give
  * `x > 0`, whatever the order of the two facts. Before, the bound seen
  * first kept its strictness, so `assume(x ≥ 0)` in a scope and
@@ -614,7 +678,15 @@ export function mergeTightestBounds(
       into.lower === undefined
         ? 1
         : (orderOfAssumedBound(from.lower, into.lower) ??
-          (from.lower.isGreater(into.lower) === true ? 1 : undefined));
+          (from.lower.isGreater(into.lower) === true ||
+          impliesNearBound(
+            from.lower,
+            from.lowerStrict,
+            into.lower,
+            into.lowerStrict
+          )
+            ? 1
+            : undefined));
     if (order === 1) {
       into.lower = from.lower;
       into.lowerStrict = from.lowerStrict;
@@ -626,7 +698,15 @@ export function mergeTightestBounds(
       into.upper === undefined
         ? -1
         : (orderOfAssumedBound(from.upper, into.upper) ??
-          (from.upper.isLess(into.upper) === true ? -1 : undefined));
+          (from.upper.isLess(into.upper) === true ||
+          impliesNearBound(
+            from.upper,
+            from.upperStrict,
+            into.upper,
+            into.upperStrict
+          )
+            ? -1
+            : undefined));
     if (order === -1) {
       into.upper = from.upper;
       into.upperStrict = from.upperStrict;
@@ -2123,6 +2203,7 @@ export function decideComparisonFromBounds(
   // query constant that differ by less than a double's spacing (`1 − 10⁻³⁰`
   // against `1`) are DIFFERENT values, and reading them as equal doubles
   // proved comparisons the assumption does not entail.
+  bounds = boundsBeside(bounds, k);
   const lower =
     bounds.lower === undefined
       ? undefined
@@ -2172,6 +2253,11 @@ export function decideComparisonFromBounds(
  *
  * `orderOf` orders two bounds: `orderOfAssumedBound()` when both come from
  * assumptions, `exactCompareNumbers()` when one comes from a type.
+ *
+ * Two bounds that `orderOf` does not order because they `differByRounding()`
+ * separate the values only when the float is strict: `a > 0.1` and `b ≤ 1/10`
+ * prove `a > b`, because the rounded value of `a` is greater. `a ≥ 0.1` and
+ * `b ≤ 1/10` prove nothing.
  */
 export function compareBounds(
   a: IntervalBounds,
@@ -2184,6 +2270,12 @@ export function compareBounds(
     if (order === 1) return '>';
     if (order === 0)
       return a.lowerStrict === true || b.upperStrict === true ? '>' : '>=';
+    if (order === undefined && differByRounding(a.lower, b.upper)) {
+      const floatIsStrict = isExactRealLiteral(a.lower)
+        ? b.upperStrict
+        : a.lowerStrict;
+      if (floatIsStrict === true) return '>';
+    }
   }
 
   // a < b (or a ≤ b): a's upper bound sits at/below b's lower bound.
@@ -2192,6 +2284,12 @@ export function compareBounds(
     if (order === -1) return '<';
     if (order === 0)
       return a.upperStrict === true || b.lowerStrict === true ? '<' : '<=';
+    if (order === undefined && differByRounding(a.upper, b.lower)) {
+      const floatIsStrict = isExactRealLiteral(a.upper)
+        ? b.lowerStrict
+        : a.upperStrict;
+      if (floatIsStrict === true) return '<';
+    }
   }
 
   return undefined;

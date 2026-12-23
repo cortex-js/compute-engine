@@ -38,6 +38,7 @@ import {
   matchesSubject,
   boundsFromNormalizedInequality,
   containsPartTerm,
+  boundsBeside,
   exactCompareNumbers,
   mergeTightestBounds,
   orderOfAssumedBound,
@@ -1436,6 +1437,8 @@ function assumeBound(
  * numbers, an existing strict lower bound `1 − 10⁻³⁰` and a candidate upper
  * bound `1` were the same double, and `v < 1` was refused as a
  * contradiction of `v > 1 − 10⁻³⁰`, which it is not.
+ * An exact number and a float that are equal only once rounded are read as in a
+ * comparison (`boundsBeside()`): `y ≤ 1/10` does not contradict `y ≥ 0.1`.
  */
 function checkBoundsAgainst(
   existing: IntervalBounds,
@@ -1444,22 +1447,23 @@ function checkBoundsAgainst(
   // New lower bound: subject > k (strict) or subject >= k
   if (candidate.lower !== undefined) {
     const strict = candidate.lowerStrict === true;
+    const known = boundsBeside(existing, candidate.lower);
     const upper =
-      existing.upper === undefined
+      known.upper === undefined
         ? undefined
-        : orderOfAssumedBound(existing.upper, candidate.lower);
+        : orderOfAssumedBound(known.upper, candidate.lower);
     if (upper !== undefined) {
       if (upper < 0) return 'contradiction';
-      if (upper === 0 && (strict || existing.upperStrict === true))
+      if (upper === 0 && (strict || known.upperStrict === true))
         return 'contradiction';
     }
     const lower =
-      existing.lower === undefined
+      known.lower === undefined
         ? undefined
-        : orderOfAssumedBound(existing.lower, candidate.lower);
+        : orderOfAssumedBound(known.lower, candidate.lower);
     if (lower !== undefined) {
       if (lower > 0) return 'tautology';
-      if (lower === 0 && (existing.lowerStrict === true || !strict))
+      if (lower === 0 && (known.lowerStrict === true || !strict))
         return 'tautology';
     }
   }
@@ -1467,22 +1471,23 @@ function checkBoundsAgainst(
   // New upper bound: subject < k (strict) or subject <= k
   if (candidate.upper !== undefined) {
     const strict = candidate.upperStrict === true;
+    const known = boundsBeside(existing, candidate.upper);
     const lower =
-      existing.lower === undefined
+      known.lower === undefined
         ? undefined
-        : orderOfAssumedBound(existing.lower, candidate.upper);
+        : orderOfAssumedBound(known.lower, candidate.upper);
     if (lower !== undefined) {
       if (lower > 0) return 'contradiction';
-      if (lower === 0 && (strict || existing.lowerStrict === true))
+      if (lower === 0 && (strict || known.lowerStrict === true))
         return 'contradiction';
     }
     const upper =
-      existing.upper === undefined
+      known.upper === undefined
         ? undefined
-        : orderOfAssumedBound(existing.upper, candidate.upper);
+        : orderOfAssumedBound(known.upper, candidate.upper);
     if (upper !== undefined) {
       if (upper < 0) return 'tautology';
-      if (upper === 0 && (existing.upperStrict === true || !strict))
+      if (upper === 0 && (known.upperStrict === true || !strict))
         return 'tautology';
     }
   }

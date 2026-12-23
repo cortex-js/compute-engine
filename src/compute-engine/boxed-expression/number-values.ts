@@ -6,7 +6,10 @@
 
 import { BigDecimal } from '../../big-decimal/index.js';
 import { fromRaw } from '../../big-decimal/big-decimal.js';
-import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
+import {
+  ExactNumericValue,
+  orderExactAgainstInexact,
+} from '../numeric-value/exact-numeric-value.js';
 import { MachineNumericValue } from '../numeric-value/machine-numeric-value.js';
 import type { NumericValue } from '../numeric-value/types.js';
 import { MACHINE_PRECISION } from '../numerics/numeric.js';
@@ -170,6 +173,48 @@ export function equalAtWorkingPrecision(
     if (order !== 0) return false;
   }
   return true;
+}
+
+/**
+ * True when one of `a` and `b` is an exact real number and the other a float,
+ * with different values that are equal at the working precision, as `eq()` and
+ * `cmp()` compare them: `1/10` and the double `0.1` at machine precision.
+ *
+ * False when one of the two is a safe integer, which is ordered exactly beside
+ * any number (`provableOrderOfDoubleAndDecimal()`): `w ≥ 1` proves
+ * `w > 1 − 10⁻³⁰`.
+ */
+export function differByRounding(a: Expression, b: Expression): boolean {
+  if (!isNumber(a) || !isNumber(b) || a.isExact === b.isExact) return false;
+  if (a.isComplex || b.isComplex) return false;
+  if (isSafeInteger(a) || isSafeInteger(b)) return false;
+  if (equalAtWorkingPrecision(a, b) !== true) return false;
+  const [exact, float] = a.isExact ? [a, b] : [b, a];
+  const x = exact.numericValue;
+  if (!(x instanceof ExactNumericValue)) return false;
+  return orderExactAgainstInexact(x, decimalOf(float) ?? float.re) !== 0;
+}
+
+/** True when the value of `x`, not rounded, is an integer that a double holds
+ *  with no other integer near it. */
+function isSafeInteger(x: Expression): boolean {
+  return x.isInteger === true && Number.isSafeInteger(x.re);
+}
+
+/**
+ * True when `a` and `b` are two inequalities `… + k < 0` (or `≤`) that
+ * `isSame()` matches, with constant terms that `differByRounding()`. They are
+ * different facts: `y ≥ 0.1` does not prove `y ≥ 1/10`.
+ */
+export function areInequalitiesApartByRounding(
+  a: Expression,
+  b: Expression
+): boolean {
+  if (!isFunction(a) || !isFunction(b)) return false;
+  if (a.operator !== 'Less' && a.operator !== 'LessEqual') return false;
+  const [p, q] = [a.ops[0], b.ops[0]];
+  if (!isFunction(p, 'Add') || !isFunction(q, 'Add')) return false;
+  return p.ops.some((x, i) => q.ops[i] && differByRounding(x, q.ops[i]));
 }
 
 /**

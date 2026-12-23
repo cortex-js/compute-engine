@@ -323,6 +323,133 @@ assume(y < 0.1)
   });
 });
 
+// A float and an exact number can be equal for a comparison and have different
+// values: `1/10 = 0.1` is `True` at machine precision, where `0.1` is a double.
+describe('CE-4197: a bound and a constant that are equal only once rounded', () => {
+  test('the witness: y = 1/10 after assume(y >= 0.1) at machine precision', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    ce.assume(ce.parse('y \\ge 0.1'));
+    expect(ce.parse('y = 0.1').evaluate().toString()).toBe('y == 0.1');
+    expect(ce.parse('y = 1/10').evaluate().toString()).toBe('y == 1/10');
+    expect(ce.parse('1/10 = 0.1').evaluate().toString()).toBe('True');
+  });
+
+  // An exact number and a float with an equal value at the precision. The float
+  // is above the exact number in some pairs, and below it in the others.
+  const PAIRS: ['machine' | 21, string, string][] = [
+    ['machine', '1/10', '0.1'],
+    ['machine', '1/3', '0.3333333333333333'],
+    ['machine', '\\sqrt{2}', '1.4142135623730951'],
+    [21, '1/3', '0.333333333333333333333'],
+    [21, '2/3', '0.666666666666666666667'],
+  ];
+  const engine = (precision: 'machine' | 21, ...assumptions: string[]) => {
+    const ce = new ComputeEngine();
+    ce.precision = precision;
+    for (const s of assumptions) expect(ce.assume(ce.parse(s))).toBe('ok');
+    return ce;
+  };
+  /** The verdicts of `=`, `≠`, `<`, `≤`, `>`, `≥` for `y` and `k`. */
+  const verdicts = (ce: ComputeEngine, k: string) => {
+    const letter = (v: Expression) =>
+      v.isSame(true) ? 'T' : v.isSame(false) ? 'F' : '?';
+    const y = ce.symbol('y');
+    const c = ce.parse(k);
+    const result = ['=', '\\ne', '<', '\\le', '>', '\\ge']
+      .map((op) => letter(ce.parse(`y ${op} ${k}`).evaluate()))
+      .join('');
+    const answer = (v: boolean | undefined) =>
+      v === undefined ? '?' : v ? 'T' : 'F';
+    expect(
+      [y.isLess(c), y.isLessEqual(c), y.isGreater(c), y.isGreaterEqual(c)]
+        .map(answer)
+        .join('')
+    ).toBe(result.slice(2));
+    expect(answer(y.isEqual(c))).toBe(result[0]);
+    return result;
+  };
+
+  test.each(PAIRS)('precision %s, %s and %s', (precision, exact, float) => {
+    const given = (op: string, bound: string, k: string) =>
+      verdicts(engine(precision, `y ${op} ${bound}`), k);
+
+    // An exact `y` just past the bound can round to it: nothing is proved.
+    expect(given('\\ge', float, exact)).toBe('??????');
+    expect(given('\\le', float, exact)).toBe('??????');
+    // The rounded value of `y` is past the bound, so `y` is.
+    expect(given('>', float, exact)).toBe('FTFFTT');
+    expect(given('<', float, exact)).toBe('FTTTFF');
+    // The rounded value of `y` can be the float.
+    for (const op of ['\\ge', '>'])
+      expect(given(op, exact, float)).toBe('??F??T');
+    for (const op of ['\\le', '<'])
+      expect(given(op, exact, float)).toBe('???TF?');
+  });
+
+  test.each(PAIRS)(
+    'two assumptions, precision %s, %s and %s',
+    (precision, exact, float) => {
+      // Each of the two is kept, whatever their order.
+      for (const [r, s] of [
+        [`y \\ge ${float}`, `y \\ge ${exact}`],
+        [`y > ${exact}`, `y > ${float}`],
+        [`y \\ge ${exact}`, `y > ${float}`],
+      ]) {
+        const ce = engine(precision, r, s);
+        expect(ce.parse(r).evaluate().toString()).toBe('True');
+        expect(ce.parse(s).evaluate().toString()).toBe('True');
+      }
+      // `y` can be the exact number, or an exact number near it.
+      for (const pair of [
+        [`y \\ge ${float}`, `y \\le ${exact}`],
+        [`y \\le ${float}`, `y \\ge ${exact}`],
+      ]) {
+        const ce = engine(precision, ...pair);
+        const k = ce.parse(exact);
+        expect(ce.box(['Equal', 'y', k]).evaluate().operator).toBe('Equal');
+        expect(ce.box(['NotEqual', 'y', k]).evaluate().operator).toBe(
+          'NotEqual'
+        );
+      }
+      // No value of `y` satisfies the two.
+      const ce = engine(precision, `y < ${float}`);
+      expect(ce.assume(ce.parse(`y \\ge ${exact}`))).toBe('contradiction');
+      // The second follows from the first.
+      expect(ce.assume(ce.parse(`y \\le ${exact}`))).toBe('tautology');
+
+      const two = engine(precision, `a \\ge ${float}`, `b \\le ${exact}`);
+      const other = engine(precision, `a \\ge ${exact}`, `b \\le ${float}`);
+      for (const e of [two, other]) {
+        expect(e.symbol('a').isGreater(e.symbol('b'))).toBeUndefined();
+        expect(e.symbol('a').isGreaterEqual(e.symbol('b'))).toBeUndefined();
+      }
+      // A strict float bound separates the two.
+      for (const pair of [
+        [`a > ${float}`, `b \\le ${exact}`],
+        [`a \\ge ${exact}`, `b < ${float}`],
+      ]) {
+        const e = engine(precision, ...pair);
+        expect(e.symbol('a').isGreater(e.symbol('b'))).toBe(true);
+        expect(e.symbol('b').isLess(e.symbol('a'))).toBe(true);
+      }
+    }
+  );
+
+  test('a constant that is not reduced to a number', () => {
+    const ce = engine('machine', 'y \\ge 0.6666666666666666', 'y \\le 2/3');
+    const k = ce.parse('\\cos(0)\\cdot 2/3');
+    expect(ce.symbol('y').isEqual(k)).toBeUndefined();
+    expect(ce.symbol('y').isLess(k)).toBeUndefined();
+    expect(ce.symbol('y').isLessEqual(k)).toBe(true);
+  });
+
+  test('a part of a symbol', () => {
+    const ce = engine('machine', '|w| \\ge 0.1');
+    expect(ce.parse('|w| > 1/10').evaluate().toString()).toBe('1/10 < |w|');
+  });
+});
+
 // `h` is the double nearest to 14/15, `0.93333333333333334813…`. Its shortest
 // digits are the decimal `L`, which is below. The two numbers are written with
 // the same digits.

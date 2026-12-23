@@ -24,6 +24,7 @@ import type {
 import { getInequalityBoundsFromAssumptions } from './inequality-bounds.js';
 import { beginStoreGuard } from './store-guard.js';
 import {
+  boundsBeside,
   compareBounds,
   contextAssumptions,
   exactCompareNumbers,
@@ -1918,10 +1919,12 @@ function relationFromSymbolBounds(
 ): BoundRelation | undefined {
   const bounds = symbolBounds(x);
   if (admitsNoValue(bounds)) return undefined;
-  return relationWithinBounds(bounds, (bound, source) =>
-    source === 'type'
-      ? exactCompareNumbers(bound, k)
-      : orderOfAssumedBound(bound, k)
+  return relationWithinBounds(
+    { ...bounds, fromFacts: boundsBeside(bounds.fromFacts, k) },
+    (bound, source) =>
+      source === 'type'
+        ? exactCompareNumbers(bound, k)
+        : orderOfAssumedBound(bound, k)
   );
 }
 
@@ -2015,8 +2018,17 @@ function relationAcrossBound(
     crossed = true;
     return order;
   };
-  const relation = relationWithinBounds(bounds, orderOf);
+  let relation = relationWithinBounds(bounds, orderOf);
   if (!crossed) return undefined;
+  // Beside the exact value of `written`, a float bound that is equal to it only
+  // once rounded proves less than beside `value`: with `y ≥ 0.1` and
+  // `y ≤ 1/10`, `y` can be an exact number just below `1/10`.
+  const exact = exactRealValueOf(written);
+  if (exact !== undefined) {
+    const fromFacts = boundsBeside(bounds.fromFacts, exact);
+    if (fromFacts !== bounds.fromFacts)
+      relation = relationWithinBounds({ ...bounds, fromFacts }, orderOf);
+  }
   return { relation: admitsNoValue(bounds) ? undefined : relation };
 }
 
