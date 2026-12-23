@@ -63,6 +63,17 @@
 
 ### Resolved Issues
 
+- **A call of a local function that is not evaluated yet has the values of the
+  variables that the function reads** (CE-4234). With
+  `function g(c) { let f = z => z + c; if q > 0 { f(1) } else { 0 } }`, `g(5)`
+  is now `If(0 < q, {Apply((z) => z + 5, 1)}, {0})`; it named `c` in place of 5,
+  also in its MathJSON. The same holds for a call `f(x)` in an integral, a sum or
+  a limit that stays symbolic. A local function that calls itself is no longer
+  lost: with a recursive `f`, the result was `If(0 < q, {f(4)}, {0})`, and a
+  `read-before-initialization` error once `q` had a value. A list comprehension
+  in the branch, and a function given by name as in `integrate(f, (0, 1))`,
+  still name the local variables. So does a call that a loop or an inner block
+  stores in an outer variable, for the index and the variables of that block.
 - **A derivative with a coefficient that can be a number or a point is complete**
   (CE-4232). With `function g(k) { let v = k; let w = v + 1; D(w*u, u) }`, `g(3)`
   is now `4`; it was `u * D((u) => 4, u) + 4`. With

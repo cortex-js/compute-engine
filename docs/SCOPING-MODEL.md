@@ -1297,7 +1297,14 @@ frames are shared. A host that wants to re-enter a specific iteration saves
 
 A function value keeps the activation it was made in. With
 `add(a) := x ↦ x + a`, `g := add(2)` and `h := add(10)`, `g(1)` is `3` and
-`h(1)` is `11`. A closure made in an iteration keeps that iteration:
+`h(1)` is `11`. When a call or a block ends, a call that was not made (in a
+branch of an undecided `If`, in a symbolic integral) has no later run of the
+scope to read: the function that it applies gets the values of the parameters
+and the locals in place of their names (`functionOverScope()`), except for a
+variable that a function writes, which the two functions share. With
+`function g(c) { let f = z => z + c; if q > 0 { f(1) } else { 0 } }`, `g(5)`
+holds `Apply(z ↦ z + 5, 1)`. A function that is the value itself
+(`if q > 0 { f } else { 0 }`) keeps the activation, and its names. A closure made in an iteration keeps that iteration:
 `for d in [3, 6] { if d == 3 { h = (x => x + d) } }; h(1)` is `4`. A call of
 a hold function with a `bind` parameter substitutes each held argument, as
 the caller boxed it, into the body: `mySum(k^2, k, 3)` is `14`.

@@ -187,6 +187,7 @@ import {
   canonicalFunctionLiteralArguments,
   exactArgumentSources,
   isApplicableDef,
+  holdsFunction,
   renameBinderCapturingValues,
   withWrittenScope,
   valueBinderNames,
@@ -8815,22 +8816,6 @@ function isNumericalOperator(node: Expression): boolean {
     isLibraryOperator(node, 'NIntegrate') ||
     isLibraryOperator(node, 'NLimit') ||
     isLibraryOperator(node, 'ND')
-  );
-}
-
-/** Whether `value` is a function, or a list, a tuple or a dictionary that holds
- * one. A function in an operation (the integrand of an `Integrate`) is a part of
- * a formula and does not count. */
-function holdsFunction(value: Expression): boolean {
-  if (isDictionary(value))
-    return value.keys.some((key) => holdsFunction(value.get(key)!));
-  if (value.operator === 'Function' || value.type.matches('function'))
-    return true;
-  return (
-    isFunction(value) &&
-    (value.operator === 'List' || value.operator === 'Tuple') &&
-    !value._isLiteralData() &&
-    value.ops.some(holdsFunction)
   );
 }
 

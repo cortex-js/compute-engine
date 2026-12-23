@@ -73,6 +73,271 @@ describe('a local named by the result of a call or a block', () => {
     expect(run(`${src}\nlet t = 1\nf(5)(1)`)).toBe('26');
   });
 
+  test('CE-4234: a printed call of a local function names the value of a parameter', () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { diagnostics } = executeEpsil(
+        new ComputeEngine(),
+        'function g(c) { let f = z => z + c; if q > 0 { f(1) } else { 0 } }\nprint(g(5))'
+      );
+      expect(diagnostics).toEqual([]);
+      expect(log.mock.calls).toEqual([
+        ['If(0 < q, {Apply((z) => z + 5, 1)}, {0})'],
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  // The value of the held form once `q` is 1, in the engine that made it and in
+  // another engine that reads its MathJSON, which has no locals.
+  test.each([
+    [
+      'a function that reads a parameter',
+      'function g(c) { let f = z => z + c; if q > 0 { f(1) } else { 0 } }\ng(5)',
+      'If(0 < q, {Apply((z) => z + 5, 1)}, {0})',
+      '6',
+    ],
+    [
+      'a function statement',
+      'function g(c) { function f(z) { z + c }; if q > 0 { f(1) } else { 0 } }\ng(5)',
+      'If(0 < q, {Apply((z) => z + 5, 1)}, {0})',
+      '6',
+    ],
+    [
+      'a function that reads a local',
+      'function g(a) { let c = a; let f = z => z + c; if q > 0 { f(1) } else { 0 } }\ng(5)',
+      'If(0 < q, {Apply((z) => z + 5, 1)}, {0})',
+      '6',
+    ],
+    [
+      'the last value of the variable',
+      'function g(c) { let f = z => z + c; c = 9; if q > 0 { f(1) } else { 0 } }\ng(5)',
+      'If(0 < q, {Apply((z) => z + 9, 1)}, {0})',
+      '10',
+    ],
+    [
+      'a symbolic argument with the name of the parameter of the function',
+      'function g(c) { let f = z => z + c; if q > 0 { f(1) } else { 0 } }\ng(z)',
+      'If(0 < q, {Apply(("z_1") => z + "z_1", 1)}, {0})',
+      'z + 1',
+    ],
+    [
+      'a function that calls another local function',
+      'function g(c) { let f = z => z + c; let h = z => f(z) * c; if q > 0 { h(1) } else { 0 } }\ng(5)',
+      'If(0 < q, {Apply((z) => 5Apply((z) => z + 5, z), 1)}, {0})',
+      '30',
+    ],
+    [
+      'a function in a local list',
+      'function g(c) { let fs = [z => z + c, z => z * c]; if q > 0 { fs[2](7) } else { 0 } }\ng(5)',
+      'If(0 < q, {Apply(At([(z) => z + 5,(z) => 5z], 2), 7)}, {0})',
+      '35',
+    ],
+    [
+      'a function that is an argument',
+      'function g(c) { let f = z => z + c; let t = (h, z) => h(h(z)); if q > 0 { t(f, 1) } else { 0 } }\ng(5)',
+      'If(0 < q, {Apply((h, z) => h(h(z)), (z) => z + 5, 1)}, {0})',
+      '11',
+    ],
+    [
+      'a function of the caller',
+      'function g(h) { if q > 0 { h(1) } else { 0 } }\nfunction m(a) { let n = a; g(z => z + n) }\nm(5)',
+      'If(0 < q, {Apply((z) => z + 5, 1)}, {0})',
+      '6',
+    ],
+    [
+      'a function of a caller with no local',
+      'function h(f) { if q > 0 { f(1) } else { 0 } }\nfunction g(c) { h(z => z + c) }\ng(5)',
+      'If(0 < q, {Apply((z) => z + 5, 1)}, {0})',
+      '6',
+    ],
+    [
+      'a variable of the branch with the name of the parameter',
+      'function g(c) { let f = z => z + c; if q > 0 { let c = 2; f(1) * c } else { 0 } }\ng(5)',
+      undefined,
+      '12',
+    ],
+    [
+      'a function of an outer block',
+      'function g(c) { let f = z => z + c; do { let h = z => f(z) + 1; if q > 0 { h(1) } else { 0 } } }\ng(5)',
+      'If(0 < q, {Apply((z) => Apply((z) => z + 5, z) + 1, 1)}, {0})',
+      '7',
+    ],
+    [
+      'a returned function',
+      'function g(c) { let f = z => z + c; x => if q > 0 { f(x) } else { 0 } }\ng(5)(1)',
+      'If(0 < q, {Apply((z) => z + 5, 1)}, {0})',
+      '6',
+    ],
+    [
+      'a stored result',
+      'function g(c) { let f = z => z + c; let r = if q > 0 { f(1) } else { 0 }; r }\ng(5)',
+      'If(0 < q, {Apply((z) => z + 5, 1)}, {0})',
+      '6',
+    ],
+    [
+      'the index of a sum with the name of the argument',
+      'function g(c) { let f = z => z + c; if q > 0 { sum(f(n), (n, 1, 3)) } else { 0 } }\ng(n)',
+      'If(0 < q, {sum_(n_1=1)^(3)(Apply((z) => n + z, "n_1"))}, {0})',
+      '3n + 6',
+    ],
+  ])('CE-4234: a call that was not made: %s', (_, src, held, expected) => {
+    const ce = new ComputeEngine();
+    const { value, diagnostics } = executeEpsil(ce, src);
+    expect(diagnostics).toEqual([]);
+    if (held !== undefined) expect(value!.toString()).toBe(held);
+    const json = JSON.parse(JSON.stringify(value!.json));
+    ce.assign('q', 1);
+    expect(value!.evaluate().toString()).toBe(expected);
+    const other = new ComputeEngine();
+    other.assign('q', 1);
+    expect(other.box(json).evaluate().toString()).toBe(expected);
+  });
+
+  // A formula is read in the variable of the operator, as when the condition
+  // is decided before the call.
+  test.each([
+    ['integrate(f(x), (x, 0, 1))', 'x', '1'],
+    ['integrate(f(x), (x, 0, 1))', 'y', 'y + 1/2'],
+    ['limit(f(x), x, 2)', 'x', '4'],
+    ['D(f(x) * x, x)', 'x', '4x'],
+    ['D(sum(f(n) * x, (n, 1, 2)), x)', 'x', '4x + 3'],
+    ['sum(integrate(f(x) * n, (x, 0, 1)), (n, 1, 2))', 'x + n', '3n + 3'],
+  ])('CE-4234: %s with the argument %s', (body, argument, expected) => {
+    const src = `function g(a) { let c = a; let f = z => z + c; if q > 0 { ${body} } else { 0 } }\ng(${argument})`;
+    const decided = executeEpsil(new ComputeEngine(), `let q = 1\n${src}`);
+    expect(decided.value!.simplify().toString()).toBe(expected);
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(ce, src);
+    ce.assign('q', 1);
+    expect(value!.evaluate().simplify().toString()).toBe(expected);
+  });
+
+  test.each([
+    [
+      'itself',
+      'function g(n) { let k = 1; let f = m => if m <= 0 { k } else { m * f(m - 1) }; if q > 0 { f(n) } else { 0 } }\ng(4)',
+      '24',
+    ],
+    [
+      'itself, in a stored result',
+      'function g(n) { let f = m => if m <= 0 { 1 } else { m * f(m - 1) }; let r = if q > 0 { f(n) } else { 0 }; r }\ng(4)',
+      '24',
+    ],
+    [
+      'a function that calls it',
+      'function g(c) { let even = n => if n == 0 { c } else { odd(n - 1) }; let odd = n => if n == 0 { 0 } else { even(n - 1) }; if q > 0 { even(4) } else { 0 } }\ng(5)',
+      '5',
+    ],
+  ])('CE-4234: a function that calls %s', (_, src, expected) => {
+    const ce = new ComputeEngine();
+    const { value, diagnostics } = executeEpsil(ce, src);
+    expect(diagnostics).toEqual([]);
+    ce.assign('q', 1);
+    expect(value!.evaluate().toString()).toBe(expected);
+  });
+
+  test('CE-4234: a function shares a local that another function writes', () => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(
+      ce,
+      `function g(a) {
+        let n = a; let get = z => z + n; let inc = () => { n = n + 1; n }; let give = () => get
+        (if q > 0 { get(1) } else { 0 }, if q > 0 { get } else { 0 }, if q > 0 { give() } else { 0 }, inc)
+      }
+      let t = g(5)
+      t[4]()
+      (t[1], t[2], t[3])`
+    );
+    ce.assign('q', 1);
+    const [call, get, given] = (value!.evaluate() as any).ops;
+    expect(call.toString()).toBe('7');
+    for (const f of [get, given])
+      expect(
+        ce
+          .function('Apply', [f, ce.number(1)])
+          .evaluate()
+          .toString()
+      ).toBe('7');
+  });
+
+  test.each([
+    [
+      'the activation of another function',
+      'function wrap(w) { let h = w; () => h() }\nfunction g(a) { let n = a; let get = z => z + n; let inc = wrap(() => { n = n + 1; n }); (if q > 0 { get(1) } else { 0 }, inc) }\nlet t = g(5)\nt[2]()\nt[1]',
+      '7',
+    ],
+    [
+      'the parameter of another function',
+      'function wrap(w) { () => w() }\nfunction g(a) { let n = a; let get = z => z + n; let inc = wrap(() => { n = n + 1; n }); (if q > 0 { get(1) } else { 0 }, inc) }\nlet t = g(5)\nt[2]()\nt[1]',
+      '7',
+    ],
+    [
+      'a global variable',
+      'let r: any = 0\nfunction g(a) scope { let n = a; let get = z => z + n; r = () => { n = n + 1; n }; if q > 0 { get(1) } else { 0 } }\nlet t = g(5)\nr()\nt',
+      '7',
+    ],
+    [
+      'a mutable array in a global variable',
+      'let r: any = 0\nfunction g(a) any { let n = a; let get = z => z + n; r = arrayFrom([() => { n = n + 1; n }], "any"); if q > 0 { get(1) } else { 0 } }\nlet t = g(5)\nr[1]()\nt',
+      '7',
+    ],
+    [
+      'a list in a global variable',
+      'let r: any = 0\nfunction g(a) scope { let n = a; let get = z => z + n; r = [() => { n = n + 1; n }]; if q > 0 { get(1) } else { 0 } }\nlet t = g(5)\nr[1]()\nt',
+      '7',
+    ],
+  ])(
+    'CE-4234: a function shares a local with a writer held by %s',
+    (_, src, expected) => {
+      const ce = new ComputeEngine();
+      const { value } = executeEpsil(ce, src);
+      ce.assign('q', 1);
+      expect(value!.evaluate().toString()).toBe(expected);
+    }
+  );
+
+  test('CE-4234: a global function that writes its own variable of the same name does not count', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      'let n = 0\nfunction inc() scope { n = n + 1; n }\nfunction g(a) { let n = a; let get = z => z + n; if q > 0 { get(1) } else { 0 } }\ng(5)'
+    );
+    expect(value!.toString()).toBe('If(0 < q, {Apply((z) => z + 5, 1)}, {0})');
+  });
+
+  test.each([
+    ['z => D(f(x), x) + z', 'x^2', '3x^2 + 1'],
+    ['z => integrate(f(x), (x, 0, 1)) + z', 'x', '4/3'],
+    ['z => limit(f(x), x, 2) + z', 'x', '5'],
+  ])(
+    'CE-4234: a calculus operator in a second local function: %s',
+    (h, argument, expected) => {
+      const ce = new ComputeEngine();
+      const { value } = executeEpsil(
+        ce,
+        `function g(a) { let v = a; let f = z => z * v; let h = ${h}; if q > 0 { h(1) } else { 0 } }\ng(${argument})`
+      );
+      ce.assign('q', 1);
+      expect(value!.evaluate().simplify().toString()).toBe(expected);
+    }
+  );
+
+  test('CE-4234: the held form does not double in size with each function', () => {
+    let body = 'let f0 = z => z + c; ';
+    // Six calls at each of eight levels: 6^8 copies without a limit.
+    for (let i = 1; i <= 8; i++) {
+      const calls = [0, 1, 2, 3, 4, 5].map((k) => `f${i - 1}(z + ${k})`);
+      body += `let f${i} = z => ${calls.join(' + ')}; `;
+    }
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      `function g(c) { ${body} if q > 0 { f8(1) } else { 0 } }\ng(5)`
+    );
+    expect(value!.operator).toBe('If');
+    expect(value!.toString().length).toBeLessThan(50_000);
+  });
+
   test.each([
     ['an assignment', 'k = k + 1'],
     ['a compound assignment', 'k += 1'],
@@ -412,11 +677,7 @@ describe('a local named by the result of a call or a block', () => {
       'let y = 3; let g = (t, s) => D(y * t^2 * s); g(2, 5)',
       '20',
     ],
-    [
-      'one parameter',
-      'let y = 3; let g = (t) => D(y * t^2); g(2)',
-      '4',
-    ],
+    ['one parameter', 'let y = 3; let g = (t) => D(y * t^2); g(2)', '4'],
   ])(
     'a derivative infers the variable after substitution: %s',
     (_, src, expected) => {
