@@ -1352,15 +1352,7 @@ export function verifyMachinePlan(
     evaluation: sites.evaluation,
     checked: sites.checked,
     integerExponent: kernels.integerExpression,
-    numericSort: (n) => {
-      const checked = sites.checked.get(n);
-      return (
-        !!checked &&
-        isLibraryOperator(checked, 'Sort') &&
-        kernels.realListArgument(n, 0) &&
-        kernels.numericList(operands(n)[0])
-      );
-    },
+    kernels,
     references,
     derivatives,
     key,

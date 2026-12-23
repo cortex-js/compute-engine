@@ -1,3 +1,4 @@
+import { alternativesAtInstall, bindAlternatives } from './machine-alternatives.js';
 import { ALGEBRAIC_NUMBERS_LIBRARY } from './algebraic-numbers.js';
 import { ARITHMETIC_LIBRARY } from './arithmetic.js';
 import { CALCULUS_LIBRARY } from './calculus.js';
@@ -489,6 +490,7 @@ function deferredOperatorBinding(
 ): TaggedOperatorDefinition {
   // Copied at the depth the eager build reads them: `examples` (list), `collection` (handlers), `invokes` (map), `discharges` (map and label lists), `effects` (labels); every other field is kept by reference, as by an eager definition.
   const snapshot = { ...tableEntry } as Record<string, unknown>;
+  const alternatives = alternativesAtInstall(name, tableEntry, snapshot);
   if (Array.isArray(tableEntry.examples))
     snapshot.examples = [...tableEntry.examples];
   if (tableEntry.collection !== undefined)
@@ -539,6 +541,7 @@ function deferredOperatorBinding(
     } finally {
       engine.strict = previousStrict;
     }
+    bindAlternatives(operator!, alternatives);
     return operator!;
   };
   let building = false;
@@ -641,6 +644,8 @@ export function setSymbolDefinitions(
                   operator.arithmetic,
                   { library: true }
                 );
+          if (isInstallingStandardLibrary())
+            bindAlternatives(operator, alternativesAtInstall(name, entry));
           bindings.set(name, { operator });
           if (kind !== undefined)
             commitKindRegistration(engine, operator, kind);

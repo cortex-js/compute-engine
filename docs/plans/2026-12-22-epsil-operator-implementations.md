@@ -333,7 +333,42 @@ cover entry and scalar service boundaries only. The adapter does not
 interrupt blocking handlers. Built-in replacements, extending an existing
 standard-library definition in place, computed arguments, named arguments
 and automatic spelling aliases remain outside this first contract.
-Sort still uses its Phase W route pending migration.
+
+## Gate 2 implementation
+
+The [collections table](../../src/compute-engine/library/collections.ts)
+registers the numeric Sort alternative beside its definitions. The
+[loader](../../src/compute-engine/library/library.ts) captures the
+[registration](../../src/compute-engine/library/machine-alternatives.ts)
+at installation and associates it with the actual operator when that
+operator materializes. A copied definition or a new binding with the
+same spelling cannot inherit the registration.
+
+For a direct positional call, [service planning](../../src/epsil/machine-services.ts)
+checks the supplied arity, the bound library definition and each argument's
+representation. A dense real list requires both a checked element type
+and evidence of dense storage. The [JavaScript provider](../../src/compute-engine/compilation/javascript-list-providers.ts)
+uses the shared IR's stable sorting helper. It accepts only the registered
+contract object. The ordinary Sort service still handles text, tuples,
+callbacks and calls without storage evidence. Qualified module calls
+retain their existing admission rules.
+
+The [integration tests](../../test/epsil/machine-sort.test.ts) install a
+fresh standard operator on the same build, with no general service entry.
+It reuses the numeric implementation and slot. When evidence is missing
+it declines. A semantic refusal still blocks selection even if an
+implementation exists. The provider set currently covers one list
+contract. Gate 3 needs a scalar result contract and a way to supply a
+new provider to an unchanged target.
+
+Compared with `30c37c54a`, both arithmetic profiles selected the same
+five numeric and 60 general Sort services across the application corpus.
+Of 42 single-file programs, 26 compiled, 25 completed twice and ten
+passed all checks. The existing substitution error in optimization
+remained. Twelve declined and four were invalid. Two further applications
+require module linking. Selections, services, diagnostics, results and
+logs matched the baseline. Generated code also matched with the clock
+held fixed for the calendar program's `#time` literal.
 
 ## Review decisions
 

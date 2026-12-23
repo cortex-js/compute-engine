@@ -1,3 +1,4 @@
+import { numericSort, registerAlternatives } from './machine-alternatives.js';
 import {
   PER_ELEMENT_SUPPLY,
   BOOLEAN_PREDICATE,
@@ -27098,6 +27099,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
   },
 };
+
+registerAlternatives(COLLECTIONS_LIBRARY, 'Sort', [numericSort]);
 
 /**
  * The type of the dictionary merge `{...a, k -> v, ...b}`, which the
