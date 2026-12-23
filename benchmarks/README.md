@@ -85,6 +85,7 @@ open-source comparators — against what a mature commercial CAS does.
 | **Program type-work trace** | `program-type-work-instrument.mjs`, `program-type-work-trace.mjs` | Private diagnostic copies only; actual type/signature derivations, guarded operand demands and evidence passes | Passive state observations; raw events private, compact findings in `docs/scratch/program-type-work-2026-11-16` |
 | **Stable batch baseline** | `stable-batch.mjs`, `stable-batch-tycho.mjs`, `stable-batch-document.mjs` | Pinned pre-binding/current CE; contract specifications, controls, timings and V8 diagnostics | [Phase 0 report](../docs/plans/2026-11-15-stable-batch-phase0-report.md) |
 | **Stable batch revision diagnostics** | `stable-batch-revision-child.mjs`, `stable-batch-revision-attribution.mjs` | Exact 5,000 warmup / 100,000 execution CPU or allocation calls; separate time and compiler-route controls; mapped self/inclusive rows; warmed fixed-live-document retention (private phase-1 subset) | Raw JSON and inspector profiles; diagnostic processes only |
+| **Symbolic limits** | `symbolic-limits.ts` | CE source against another checkout | stdout |
 | **Caches of evaluated values** | `evaluation-caches.ts` | CE (self; each cache on and off with `CE_CACHE_OFF`) | stdout |
 | **Pool in a worker (browsers)** | `workers/nested-pool-browser-probe.mjs` | CE bundle in Chromium · Firefox · WebKit (needs a Playwright, `PLAYWRIGHT=`) | stdout |
 | **Finite groups** | `run-group-theory.mjs finite` (`group-theory-finite.ts`) | CE (self; table validation, subgroup structure, automorphisms) | [Group methodology](group-theory.md); local JSON under `build/group-theory-benchmarks/` |
@@ -503,6 +504,27 @@ RUNS=7 ITERS=5000 npx tsx benchmarks/overload-resolution.ts
 ```
 
 ---
+
+## Symbolic limits
+
+Run `npx tsx benchmarks/symbolic-limits.ts --smoke` at the repository root.
+The first two controls give 1 and an unevaluated two-sided pole. The other
+two exercise cancellation and a quotient of logarithms.
+
+For a comparison, hold the box lock and run
+`npx tsx benchmarks/symbolic-limits.ts > limits.json` on each revision,
+using the same harness and input. Each run starts a fresh engine. The 335
+fixed cases include the three audit limits and the CE-3876 review examples
+in their original order, including repeats. Each row gives the LaTeX body
+(or MathJSON array), point and direction. The runner adds 660 powers and
+324 quotients, with braces around multi-digit exponents.
+
+Compare the rows in order, including their inputs. A null value means
+the symbolic limit stayed unevaluated. Check changed values independently:
+a new answer can be wrong, and a two-sided limit may not exist. Times in
+milliseconds include parsing, evaluation and formatting in a single pass
+without warmup. Engine initialization and JSON output are excluded. Repeat
+in separate processes to check timing variation.
 
 ## Caches of evaluated values (`evaluation-caches.ts`)
 
