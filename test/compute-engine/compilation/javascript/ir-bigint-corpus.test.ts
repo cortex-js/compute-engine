@@ -235,6 +235,7 @@ describe('bigint mode: the Epsil corpus', () => {
     'rosetta/harshad-numbers.epsil',
     'rosetta/josephus.epsil',
     'rosetta/kaprekar-numbers.epsil',
+    'rosetta/mutual-recursion.epsil',
     'rosetta/tokenize-string.epsil',
     'rosetta/vector-products.epsil',
     'translated/even-squares.epsil',
