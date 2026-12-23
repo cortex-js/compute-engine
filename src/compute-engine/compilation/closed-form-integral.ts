@@ -6,6 +6,7 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
+import { replacedProgramConstant } from '../boxed-expression/binders.js';
 import { isOperatorDef, isValueDef } from '../boxed-expression/utils.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import type { Type } from '../../common/type/types.js';
@@ -381,6 +382,13 @@ function shadowedOperandSymbols(
   return result;
 }
 
+/** Whether `expr` calls or reads a constant that a later program declared
+ * again (`replacedProgramConstant()`). */
+function readsReplacedConstant(expr: Expression): boolean {
+  if (replacedProgramConstant(expr) !== undefined) return true;
+  return isFunction(expr) && expr.ops.some(readsReplacedConstant);
+}
+
 /**
  * Whether the antiderivative attempt of an integral gets the smaller budget
  * {@link GUARDED_ANTIDERIVATIVE_ATTEMPT_STEPS}: its integrand calls a user
@@ -664,6 +672,11 @@ export function closedFormIntegral(
         bound._infer(() => 'number');
   }
   if (referencesVarsSymbol(args, target)) return undefined;
+
+  // The attempt boxes the operands again by name, so it would read the new
+  // definition of a constant that a later program declared again. The numeric
+  // route calls the constant that the operand is bound to.
+  if (args.some(readsReplacedConstant)) return undefined;
 
   // The attempt evaluates in radian mode (see below), but the value of an
   // assigned symbol and the body of a user function that the integrand

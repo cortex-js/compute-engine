@@ -280,6 +280,7 @@ import {
 import { recordCaseBody } from '../boxed-expression/match-case-types.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { hasListingEffect } from '../boxed-expression/listed-element.js';
+import { withConstantDeclaration } from '../boxed-expression/literal-reads.js';
 import { readsApproximatedParameter } from '../boxed-expression/constraint-subject.js';
 import {
   evaluateChainForCondition,
@@ -6475,18 +6476,23 @@ function canonicalSequence(
       !declaredConstants.has(name)
         ? widenLocalType(ce, knownType)
         : knownType;
-    const hoisted = ce._declareSymbolValue(
-      name,
-      {
-        type: persistentType ?? 'unknown',
-        isConstant: program && declaredConstants.has(name),
-        inferred:
-          program && typeof knownType === 'string' && knownType !== 'unknown'
-            ? false
-            : !explicitlyDeclared.has(name),
-      },
-      scope
-    );
+    const isConstant = program && declaredConstants.has(name);
+    const declare = (): BoxedDefinition =>
+      ce._declareSymbolValue(
+        name,
+        {
+          type: persistentType ?? 'unknown',
+          isConstant,
+          inferred:
+            program && typeof knownType === 'string' && knownType !== 'unknown'
+              ? false
+              : !explicitlyDeclared.has(name),
+        },
+        scope
+      );
+    const hoisted = isConstant
+      ? withConstantDeclaration(name, declare)
+      : declare();
     standInDeclared(scope, name, hoisted);
     // A block local, not a free symbol: see `_blockLocal`.
     if (isValueDef(hoisted)) {

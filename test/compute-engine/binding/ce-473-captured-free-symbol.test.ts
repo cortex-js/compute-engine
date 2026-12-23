@@ -1159,3 +1159,260 @@ g()`;
     expect(ce.box(['g']).evaluate().toString()).toBe('3 + pi');
   });
 });
+
+describe('CE-4059: A CONSTANT THAT HOLDS A FUNCTION IS DECLARED AGAIN', () => {
+  // A function keeps the value of a constant that it read when it was made,
+  // also when that value is a function that it calls.
+  const F = 'const f = (x) => x + 1\n';
+  const F100 = 'const f = (x) => x + 100\n';
+  const G = 'function g() { f(1) }\ng()';
+
+  /** The values of `programs`, run in order on one engine. */
+  function session(programs: string[], ce = new ComputeEngine()): unknown[] {
+    return programs.map((program) => {
+      const { diagnostics, value } = executeEpsil(ce, program);
+      expect(diagnostics).toEqual([]);
+      return value.json;
+    });
+  }
+
+  test('the witness: g calls the constant that it read', () => {
+    const ce = new ComputeEngine();
+    expect(
+      session(
+        [
+          'const f = (x) => x + 1\nfunction g() { f(1) }\ng()',
+          'const f = (x) => x + 100\ng()',
+        ],
+        ce
+      )
+    ).toEqual([2, 2]);
+    // The constant itself, and a function made now, have the new function.
+    expect(session(['f(1)', 'function k() { f(1) }\nk()'], ce)).toEqual([
+      101, 101,
+    ]);
+  });
+
+  test('replaced by a variable', () => {
+    expect(session([F + G, 'let f = (x) => x + 100\ng()'])).toEqual([2, 2]);
+  });
+
+  test('the control: a constant that holds a number', () => {
+    expect(
+      session(['const c = 1\nfunction g() { c }\ng()', 'const c = 100\ng()'])
+    ).toEqual([1, 1]);
+  });
+
+  test.each([
+    ['a callback', 'function g() { map(f, [1, 2]) }\ng()', ['List', 2, 3]],
+    ['a pipe', 'function g() { 1 |> f }\ng()', 2],
+    ['a variable that holds g', 'let g = () => f(1)\ng()', 2],
+    ['a constant that holds g', 'const g = () => f(1)\ng()', 2],
+    [
+      'a nested function',
+      'function g() { let k = (t) => f(t)\n k(1) }\ng()',
+      2,
+    ],
+    [
+      'a caller of a caller',
+      'function k() { f(1) }\nfunction g() { k() }\ng()',
+      2,
+    ],
+  ])('g keeps the constant: %s', (_, definition, expected) => {
+    expect(session([F + definition, F100 + 'g()'])).toEqual([
+      expected,
+      expected,
+    ]);
+  });
+
+  test('a recursive constant calls itself', () => {
+    expect(
+      session([
+        'const f = (n) => if n <= 1 { 1 } else { n * f(n - 1) }\nfunction g() { f(4) }\ng()',
+        F100 + 'g()',
+      ])
+    ).toEqual([24, 24]);
+  });
+
+  test('the result type is the one of the function that g keeps', () => {
+    const ce = new ComputeEngine();
+    session([F + G, 'const f = (x) => [x, x]\nlet z = 1\nz = g()\nz'], ce);
+    expect(session(['g()'], ce)).toEqual([2]);
+    expect(ce.box(['g']).type.matches('number')).toBe(true);
+  });
+
+  test.each([
+    ['a call', 'f(h())', 3, 4],
+    ['a callback', 'map(f, [h()])', ['List', 3], ['List', 4]],
+  ])(
+    'g keeps the constant when a helper is defined again: %s',
+    (_, body, first, last) => {
+      expect(
+        session([
+          `${F}function h() { 2 }\nfunction g() { ${body} }\ng()`,
+          F100 + 'g()',
+          'function h() { 3 }\ng()',
+          'const f = (x) => [x, x]\ng()',
+        ])
+      ).toEqual([first, first, last, last]);
+    }
+  );
+
+  test.each([
+    ['a variable', 'let f = (x) => x + 1'],
+    ['a function definition', 'function f(x) { x + 1 }'],
+  ])('%s replaced by a constant is still read by name', (_, first) => {
+    expect(
+      session([
+        first + '\nfunction h() { 2 }\nfunction g() { f(h()) }\ng()',
+        F100 + 'g()',
+        'function h() { 3 }\ng()',
+        'const f = (x) => x + 1000\ng()',
+      ])
+    ).toEqual([3, 102, 103, 1003]);
+  });
+
+  test.each([
+    ['f', 'const f = '],
+    ['a typed f', 'const f: (number) -> number = '],
+  ])('a function made before %s follows its declarations', (_, declare) => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'function h() { 2 }\nfunction g() { f(h()) }');
+    expect(
+      session(
+        [
+          declare + '(x) => x + 1\ng()',
+          declare + '(x) => x + 100\ng()',
+          'function h() { 3 }\ng()',
+          declare + '(x) => x + 1000\ng()',
+        ],
+        ce
+      )
+    ).toEqual([3, 102, 103, 1003]);
+  });
+
+  test('a program that is only checked changes nothing', () => {
+    const ce = new ComputeEngine();
+    session([F + G], ce);
+    const checked = checkEpsil(
+      ce,
+      'const f = (x) => [x, x]\nlet z = 1\nz = g()'
+    );
+    expect(checked.diagnostics).toEqual([]);
+    expect(session(['g()', 'f(1)'], ce)).toEqual([2, 2]);
+  });
+
+  test('a refused declaration leaves the constant', () => {
+    const ce = new ComputeEngine();
+    session([F + G], ce);
+    executeEpsil(ce, 'const f: string = (x) => x + 100');
+    expect(session(['g()', 'f(1)'], ce)).toEqual([2, 2]);
+  });
+
+  test('evaluateAsync() and compiled code call the same function', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('t', 'real');
+    session(
+      [
+        'const f = (x: real) => x + 1\nfunction g(u: real) { f(u) }\nlet q = (u: real) => f(u)',
+        'const f = (x: real) => x + 100',
+      ],
+      ce
+    );
+    expect((await ce.box(['g', 1]).evaluateAsync()).json).toEqual(2);
+    for (const name of ['g', 'q']) {
+      expect(ce.box([name, 1]).evaluate().json).toEqual(2);
+      const compiled = compile(ce.box([name, 't']), { fallback: false });
+      expect(compiled.run!({ t: 1 })).toBe(2);
+    }
+    const compiled = compile(ce.box(['f', 't']), { fallback: false });
+    expect(compiled.run!({ t: 1 })).toBe(101);
+  });
+
+  // Each body is evaluated, approximated in both ways, and compiled. A reader
+  // of the function that reads it by its name gives the new function.
+  test.each([
+    'f(u)',
+    'map(f, [1, 2])',
+    'map(f, [1, 2])[1]',
+    'map(f, map(f, [1, 2]))',
+    'map((t) => f(t), [1, 2])',
+    'filter([1, 2, 3], p)',
+    'Apply(f, u)',
+    'integrate(f(t), t, 0, u)',
+    'integrate(f(t)^2, t, 0, 1)',
+    'NIntegrate(f, 0, 1)',
+    'NLimit(f, 0)',
+    'ND(f, 1)',
+  ])('every route calls the constant that g read: %s', (body) => {
+    const routes = (programs: string[]): unknown[] => {
+      const ce = new ComputeEngine();
+      ce.declare('v', 'real');
+      session(
+        [
+          `const f = (x: real) => x + 1\nconst p = (x: real) => x > 1\nfunction g(u: real) { ${body} }\ng(1)`,
+          ...programs,
+        ],
+        ce
+      );
+      const call = ce.box(['g', 1]);
+      // `undefined` when the target declines the expression.
+      let compiled: unknown;
+      try {
+        compiled = compile(ce.box(['g', 'v']), { fallback: false }).run!({
+          v: 1,
+        });
+      } catch {
+        compiled = undefined;
+      }
+      return [
+        call.evaluate().toString(),
+        call.N().toString(),
+        ce
+          .box(['N', ['g', 1]])
+          .evaluate()
+          .toString(),
+        compiled,
+      ];
+    };
+    const again = 'const f = (x: real) => x * x + 100\n';
+    const before = routes([]);
+    const after = routes([again + 'const p = (x: real) => x < 1']);
+    expect(after.slice(0, 3)).toEqual(before.slice(0, 3));
+    // The code can decline after the second program, or use a quadrature in
+    // place of a closed form.
+    if (typeof after[3] === 'number')
+      expect(after[3]).toBeCloseTo(before[3] as number, 9);
+    else if (after[3] !== undefined) expect(after[3]).toEqual(before[3]);
+  });
+
+  test.each([
+    ['ND(c, 1)', 0],
+    ['NLimit(c, 1)', 5],
+    ['NIntegrate(c, 0, 2)', 10],
+  ])('a number constant is kept: %s', (body, expected) => {
+    const ce = new ComputeEngine();
+    session([`const c = 5\nfunction g() { ${body} }\ng()`], ce);
+    expect(ce.box(['g']).N().re).toBeCloseTo(expected, 9);
+    session(['const c = 6'], ce);
+    expect(ce.box(['g']).N().re).toBeCloseTo(expected, 9);
+  });
+
+  test('a list constant is kept by ND', () => {
+    const ce = new ComputeEngine();
+    session(['const c = [1, 2]\nfunction g() { ND(c, 1) }', 'const c = 7'], ce);
+    expect(ce.box(['g']).N().operator).toBe('List');
+  });
+
+  test.each(['map(f, [1, 2])', 'filter([1, 2, 3], f)'])(
+    'the constant is replaced by a number: %s',
+    (body) => {
+      const first = 'const f = (x) => x > 1\n';
+      const [before, after] = session([
+        `${first}function g() { ${body} }\ng()`,
+        'const f = 3\ng()',
+      ]);
+      expect(after).toEqual(before);
+    }
+  );
+});

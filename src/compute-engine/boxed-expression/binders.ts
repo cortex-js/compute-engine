@@ -418,6 +418,40 @@ export function unresolvedFreeHome(
   return isFreeName(occurrence) ? o._homeScope : o._freeHeadScope;
 }
 
+/** Whether a call bound to `def` keeps it when its name is declared again:
+ * `def` is a constant of a program that has a value. */
+function keepsProgramConstant(def: BoxedValueDefinition): boolean {
+  return (
+    def.isConstant === true &&
+    def._programVariable &&
+    def.storedValue !== undefined
+  );
+}
+
+/**
+ * The constant of a program that `occurrence`, a symbol or a call, is bound
+ * to, when the name has another definition in the current scope: a later
+ * program declared it again. `undefined` otherwise. A reader that boxes the
+ * occurrence again by its name (from MathJSON) must bind the name to this
+ * definition (`withBorrowedBinding()`), or not do so.
+ */
+export function replacedProgramConstant(
+  occurrence: Expression
+): BoxedDefinition | undefined {
+  const own = occurrence.valueDefinition;
+  if (own === undefined || !keepsProgramConstant(own)) return undefined;
+  const name = isSymbol(occurrence)
+    ? occurrence.symbol
+    : isFunction(occurrence)
+      ? occurrence.operator
+      : undefined;
+  if (name === undefined) return undefined;
+  const current = occurrence.engine.lookupDefinition(name);
+  if (current !== undefined && 'value' in current && current.value === own)
+    return undefined;
+  return { value: own };
+}
+
 /** Callable positions use lexical identity. Runtime activations of that
  * identity supply parameters and block locals; an unrelated shadow cannot.
  *
@@ -427,7 +461,13 @@ export function unresolvedFreeHome(
  * boxed in (`freeBinding()`), not the one of the current scope: the
  * callback `g` of `Map(g, [1, 2])`, boxed before `g` was defined, calls the
  * `g` of that chain under a scope that declares another `g`, as the call
- * `g(1)` boxed there does. */
+ * `g(1)` boxed there does.
+ *
+ * An occurrence bound to a constant of a program calls the function of that
+ * constant, also after a later program declares the name again in the same
+ * scope: a function keeps the value of a constant that it read when it was
+ * made. A constant with no value (its declaration was refused) is read
+ * through its scope, as a variable is. */
 export function callableBindingInContext(
   ce: ComputeEngine,
   name: string,
@@ -439,7 +479,10 @@ export function callableBindingInContext(
       ? freeBinding(occurrence)
       : ce.lookupDefinition(name);
   const half = 'value' in own ? own.value : own.operator;
-  const home = callableHomes.get(half);
+  const home =
+    'value' in own && keepsProgramConstant(own.value)
+      ? undefined
+      : callableHomes.get(half);
   const start = ce.context.lexicalScope;
   // Inside a type computation, the static view of the bindings
   // (`static-typing-view.ts`): a call frame does not answer.

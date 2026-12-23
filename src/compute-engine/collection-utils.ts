@@ -55,6 +55,10 @@ import {
   boxStoreElement,
   machineNumberOf,
 } from './boxed-expression/machine-number.js';
+import {
+  replacedProgramConstant,
+  withBorrowedBinding,
+} from './boxed-expression/binders.js';
 import { machineBroadcast } from './boxed-expression/machine-broadcast.js';
 import {
   isFiniteCount,
@@ -6553,7 +6557,14 @@ export function lazyMapNumericApproximation(
   // element) and broadcasts a collection element as a direct application
   // does. The closure branch is for a callback bound in a frame that the
   // reader of the lazy result does not see (a parameter, a block local).
-  const globalCallback = isSymbol(fn) && isGlobalBinding(ce, fn.symbol);
+  //
+  // The same branch applies to a constant that a later program declared again
+  // (`replacedConstant`): the name is boxed with the constant that the symbol
+  // is bound to.
+  const replacedConstant = replacedProgramConstant(fn);
+  const globalCallback =
+    isSymbol(fn) &&
+    (replacedConstant !== undefined || isGlobalBinding(ce, fn.symbol));
   if (!globalCallback && readsOtherBindings(ce, fn)) {
     // A callback that reads a name that the current scope binds to another
     // definition (a closure, such as `x ↦ x/c` for a `c` local to a `Block`)
@@ -6627,11 +6638,16 @@ export function lazyMapNumericApproximation(
     // parameter per source, so that the elements numericize on access as
     // they do for a function literal callback.
     const params = expr.ops.slice(1).map((_, i) => `_${i + 1}`);
-    wrappedFn = ce.box([
-      'Function',
-      ['NumericApproximation', [fn.symbol, ...params]],
-      ...params,
-    ] as MathJsonExpression);
+    const wrap = (): Expression =>
+      ce.box([
+        'Function',
+        ['NumericApproximation', [fn.symbol, ...params]],
+        ...params,
+      ] as MathJsonExpression);
+    wrappedFn =
+      replacedConstant === undefined
+        ? wrap()
+        : withBorrowedBinding(ce, fn.symbol, replacedConstant, wrap);
   } else {
     // Rebuild the function literal from MathJSON rather than re-hosting the
     // canonical body: a canonical body is bound into the ORIGINAL literal's
