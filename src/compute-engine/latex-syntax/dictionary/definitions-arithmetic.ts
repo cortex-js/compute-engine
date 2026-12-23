@@ -253,10 +253,19 @@ function numeratorDenominator(
   const numerator: MathJsonExpression[] = [];
   const denominator: MathJsonExpression[] = [];
   const powers: MathJsonExpression[] = [];
-  for (const arg of operands(expr)) {
+  const factors = operands(expr);
+  for (const arg of factors) {
     // A negative integer power of a base that can be a matrix stays a
     // factor of the numerator (see `keepsMatrixPower()`)
     if (serializer !== undefined && keepsMatrixPower(serializer, arg)) {
+      numerator.push(arg);
+      continue;
+    }
+    // So does a quotient by a matrix, beside another factor that can be one
+    if (
+      serializer !== undefined &&
+      keepsMatrixQuotient(serializer, arg, factors)
+    ) {
       numerator.push(arg);
       continue;
     }
@@ -338,6 +347,26 @@ function keepsMatrixPower(
     serializer.options.readsAsMatrixPowerBase?.(
       missingIfEmpty(operand(expr, 1))
     ) === true
+  );
+}
+
+/**
+ * True when the factor `expr` of the product of `factors` is a quotient, and
+ * the product of its divisor and another factor can be a product with a
+ * matrix. The quotient is element-wise and the product is the matrix product,
+ * so `B \cdot \frac{1}{A}` is not `\frac{B}{A}`.
+ */
+function keepsMatrixQuotient(
+  serializer: Serializer,
+  expr: MathJsonExpression,
+  factors: ReadonlyArray<MathJsonExpression>
+): boolean {
+  if (operator(expr) !== 'Divide' || factors.length < 2) return false;
+  const { readsAsMatrixProduct } = serializer.options;
+  if (readsAsMatrixProduct === undefined) return false;
+  const divisor = missingIfEmpty(operand(expr, 2));
+  return factors.some(
+    (x) => x !== expr && readsAsMatrixProduct(divisor, x) === true
   );
 }
 

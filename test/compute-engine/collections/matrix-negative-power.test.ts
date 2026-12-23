@@ -263,6 +263,168 @@ describe('A PRODUCT KEEPS A NEGATIVE POWER OF AN OPERAND THAT CAN BE A MATRIX', 
   });
 });
 
+describe('A QUOTIENT BY A POWER OF AN OPERAND THAT CAN BE A MATRIX (CE-4084)', () => {
+  // `A` is `[[2, 1], [1, 3]]`, `A^2` is `[[5, 5], [5, 10]]`, and a quotient by
+  // a matrix divides by each entry. The inverse of `A^2` is
+  // `[[2/5, -1/5], [-1/5, 1/5]]`.
+  const A = ['List', ['List', 2, 1], ['List', 1, 3]];
+  const A2 = ['Power', 'A', 2];
+
+  test('3 / A^2 evaluated before A is a matrix', () => {
+    const ce = new ComputeEngine();
+    ce.declare('A', 'any');
+    const e = ce.box(['Divide', 3, ['Power', 'A', 2]]);
+    const early = e.evaluate();
+    ce.assign('A', ce.box(['List', ['List', 2, 1], ['List', 1, 3]]));
+    expect(str(e.evaluate())).toBe('[[3/5,3/5],[3/5,3/10]]');
+    expect(str(early.evaluate())).toBe('[[3/5,3/5],[3/5,3/10]]');
+  });
+
+  // The values are for `n = 2`
+  const inputs: [unknown, string][] = [
+    [['Divide', 3, A2], '[[3/5,3/5],[3/5,3/10]]'],
+    [['Divide', 1, A2], '[[1/5,1/5],[1/5,1/10]]'],
+    [['Divide', -1, A2], '[[-1/5,-1/5],[-1/5,-1/10]]'],
+    [['Negate', ['Divide', 1, A2]], '[[-1/5,-1/5],[-1/5,-1/10]]'],
+    [['Divide', 1, ['Negate', A2]], '[[-1/5,-1/5],[-1/5,-1/10]]'],
+    [['Add', ['Divide', 3, A2], 1], '[[8/5,8/5],[8/5,13/10]]'],
+    [['Add', ['Divide', 1, A2], ['Divide', 1, A2]], '[[2/5,2/5],[2/5,1/5]]'],
+    [['Multiply', 5, ['Divide', 1, A2]], '[[1,1],[1,1/2]]'],
+    [['Divide', 1, ['Power', 'A', 'n']], '[[1/5,1/5],[1/5,1/10]]'],
+    [['Factor', ['Divide', 3, A2]], '[[3/5,3/5],[3/5,3/10]]'],
+    // The inverse of `A` is `[[3/5, -1/5], [-1/5, 2/5]]`
+    [['Divide', 1, ['Power', 'A', -1]], '[[5/3,-5],[-5,5/2]]'],
+    // A negative power is still the inverse
+    [['Power', 'A', -2], '[[2/5,-1/5],[-1/5,1/5]]'],
+    [['Power', A2, -1], '[[2/5,-1/5],[-1/5,1/5]]'],
+    [
+      ['Subtract', ['Power', 'A', -2], ['Divide', 1, A2]],
+      '[[1/5,-2/5],[-2/5,1/10]]',
+    ],
+  ];
+  test.each(
+    ['any', 'number | matrix', 'tensor<number>'].flatMap((type) =>
+      inputs.map(([input, expected]) => [type, input, expected] as const)
+    )
+  )('with A declared %s: %j', (type, input, expected) => {
+    const ce = new ComputeEngine();
+    ce.declare('A', type);
+    ce.declare('n', 'integer');
+    const e = ce.box(input as any);
+    const forms = [e, e.evaluate(), e.simplify(), ce.parse(e.latex)];
+    ce.assign('A', ce.box(A as any));
+    ce.assign('n', 2);
+    // `Factor` returns its result unevaluated: evaluate it too
+    for (const form of forms)
+      expect(str(form.evaluate().evaluate())).toBe(expected);
+  });
+
+  // `B` is `[[1, 2], [3, 4]]`. The quotients are element-wise, and the products
+  // of two matrices are matrix products.
+  const nested: [unknown, string][] = [
+    [['Divide', ['Divide', 3, 'A'], 'B'], '[[3/2,3/2],[1,1/4]]'],
+    [['Divide', ['Divide', 3, 'A'], 2], '[[3/4,3/2],[3/2,1/2]]'],
+    [['Divide', 'B', ['Divide', 1, A2]], '[[5,10],[15,40]]'],
+    [['Divide', 'B', ['Divide', 3, 'A']], '[[2/3,2/3],[1,4]]'],
+    [['Divide', ['Divide', 2, 'A'], ['Divide', 'B', 3]], '[[3,3],[2,1/2]]'],
+    [['Multiply', 'B', ['Divide', 1, 'A']], '[[5/2,5/3],[11/2,13/3]]'],
+    [['Multiply', ['Divide', 1, A2], 'B'], '[[4/5,6/5],[1/2,4/5]]'],
+  ];
+  test.each(
+    ['any', 'number | matrix', 'matrix<2x2>'].flatMap((type) =>
+      nested.map(([input, expected]) => [type, input, expected] as const)
+    )
+  )('nested, with A and B declared %s: %j', (type, input, expected) => {
+    const ce = new ComputeEngine();
+    ce.declare('A', type);
+    ce.declare('B', type);
+    const e = ce.box(input as any);
+    const forms = [e, e.evaluate(), e.simplify(), ce.parse(e.latex)];
+    ce.assign('A', ce.box(A as any));
+    ce.assign('B', ce.box(['List', ['List', 1, 2], ['List', 3, 4]]));
+    for (const form of forms) expect(str(form.evaluate())).toBe(expected);
+  });
+
+  test('B / (1 / A^n) with n = 1/2', () => {
+    const ce = new ComputeEngine();
+    ce.declare('A', 'any');
+    ce.declare('B', 'any');
+    ce.declare('n', 'number');
+    const e = ce.box(['Divide', 'B', ['Divide', 1, ['Power', 'A', 'n']]]);
+    ce.assign('A', ce.box(['List', ['List', 1, 1], ['List', 1, 1]]));
+    ce.assign('B', ce.box(['List', ['List', 1, 1], ['List', 1, 1]]));
+    ce.assign('n', ce.box(['Rational', 1, 2]));
+    expect(str(e.evaluate())).toBe('[[1,1],[1,1]]');
+  });
+
+  test('the LaTeX of a quotient beside a scalar factor is one fraction', () => {
+    const ce = new ComputeEngine();
+    ce.declare('A', 'any');
+    const latex = (x: unknown) => ce.box(x as any).latex;
+    expect(latex(['Multiply', 'x', ['Divide', 1, 'A']])).toBe('\\frac{x}{A}');
+    expect(latex(['Multiply', 'A', ['Divide', 1, 'A']])).toBe('A\\frac{1}{A}');
+  });
+
+  test.each([
+    // The matrix-vector product and the vector-matrix product
+    [['Multiply', ['Divide', 1, 'A'], 'v'], '[5/2,5/3]'],
+    [['Multiply', 'v', ['Divide', 1, 'A']], '[5/2,5/3]'],
+  ])('the LaTeX beside a vector: %j', (input, expected) => {
+    const ce = new ComputeEngine();
+    ce.declare('A', 'any');
+    ce.declare('v', 'list<number>');
+    const e = ce.box(input as any);
+    const back = ce.parse(e.latex);
+    ce.assign('A', ce.box(A as any));
+    ce.assign('v', ce.box(['List', 1, 2]));
+    expect(str(e.evaluate())).toBe(expected);
+    expect(str(back.evaluate())).toBe(expected);
+  });
+
+  test.each(['any', 'number | matrix', 'unknown'])(
+    'the unknown of an equation, declared %s, is a number',
+    (type) => {
+      const ce = new ComputeEngine();
+      ce.declare('A', type);
+      const roots = (lhs: unknown, rhs: number) =>
+        str(ce.box(['Solve', ['Equal', lhs, rhs], 'A'] as any).evaluate());
+      expect(roots(['Divide', 1, A2], 4)).toBe('[1/2,-1/2]');
+      expect(roots(['Divide', 3, A2], 12)).toBe('[1/2,-1/2]');
+      expect(roots(['Add', ['Divide', 1, A2], 1], 5)).toBe('[1/2,-1/2]');
+      // Two symbolic denominators
+      expect(roots(['Add', ['Divide', 1, 'A'], ['Divide', 1, 'h']], 1)).toBe(
+        '[-h / (1 - h)]'
+      );
+    }
+  );
+
+  test('-(A^(-2)) is not said to be equal to -1 / A^2', () => {
+    const ce = new ComputeEngine();
+    ce.declare('A', 'any');
+    const equal = (a: unknown, b: unknown) =>
+      ce.box(['Equal', a, b] as any).evaluate().operator;
+    const inverse2 = ['Power', 'A', -2];
+    expect(equal(['Negate', inverse2], ['Divide', -1, A2])).toBe('Equal');
+    expect(equal(inverse2, ['Divide', 1, A2])).toBe('Equal');
+  });
+
+  test('the reciprocal of a power of a number is a power', () => {
+    const ce = new ComputeEngine();
+    ce.declare('v', 'list<number>');
+    expect(ce.box(['Divide', 1, ['Power', 'x', 2]]).json).toEqual([
+      'Power',
+      'x',
+      -2,
+    ]);
+    // The power of a list of numbers is element-wise
+    expect(ce.box(['Divide', 1, ['Power', 'v', 2]]).json).toEqual([
+      'Power',
+      'v',
+      -2,
+    ]);
+  });
+});
+
 describe('THE LATEX OF A NEGATIVE POWER OF AN OPERAND THAT CAN BE A MATRIX', () => {
   // The power is written `g(x)^{-1}`, not `\frac{1}{g(x)}`, which reads
   // back as a quotient (element-wise for a matrix)

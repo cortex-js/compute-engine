@@ -244,6 +244,21 @@ export function mayBeMatrixValued(x: Expression): boolean {
 }
 
 /**
+ * Can the product of `a` and `b` be a product with a matrix, where the type
+ * of one of them admits a matrix (`mayBeMatrixValued()`)? A quotient by a
+ * matrix is element-wise, so `(p/a)/b` is then not `p/(a·b)`, and `a/(p/b)`
+ * is not `(a·b)/p`. A scalar factor scales each entry, so a product with a
+ * scalar is `false`.
+ */
+export function mayBeProductWithMatrix(a: Expression, b: Expression): boolean {
+  return (
+    mayBeTensorProductOperand(a) &&
+    mayBeTensorProductOperand(b) &&
+    (mayBeMatrixValued(a) || mayBeMatrixValued(b))
+  );
+}
+
+/**
  * Is the type of `x` a list of tuples (a list of points), `list<tuple<...>>`?
  * A list of points is a list that scales by numbers, not a matrix.
  */

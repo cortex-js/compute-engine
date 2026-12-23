@@ -393,7 +393,7 @@ import {
   resolveOverload,
   triStateSelect,
 } from './overload.js';
-import { typeMayHoldMatrix } from './matrix-operand.js';
+import { mayBeMatrixValued, typeMayHoldMatrix } from './matrix-operand.js';
 import { callCellsShape } from './call-cells.js';
 import {
   candidateShape,
@@ -5177,6 +5177,12 @@ export class BoxedFunction
       return this.op1.inv().sqrt();
     if (this.operator === 'Divide') return this.op2.div(this.op1);
     if (this.operator === 'Power') {
+      // The reciprocal of a matrix is element-wise, and a negative integer
+      // power of a matrix is a power of its inverse: `1/A^2` is not `A^{-2}`
+      // when the value of `A` is a matrix. The call `g(x)` of a function that
+      // was not declared is read as a scalar here (`mayBeMatrixValued()`).
+      if (this.op2.isInteger !== false && mayBeMatrixValued(this.op1))
+        return reciprocal();
       const neg = this.op2.neg();
       if (neg.operator !== 'Negate') return this.op1.pow(neg);
       return libraryFunction(ce, 'Power', [this.op1, neg]);

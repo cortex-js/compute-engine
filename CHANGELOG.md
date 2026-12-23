@@ -72,12 +72,25 @@
   evaluated to `3Y^2 * Z^2`, which has another value when `Y` and `Z` are
   matrices. It now stays `3(Y * Z)^2`. In the same way, `(2 / Z)^2` was
   `4Z^(-2)` and stays `(2 / Z)^2`, and `3 / Z^2` was `3Z^(-2)` and stays
-  `3 / Z^2`. In a sum, `3 / Z^2` is still written `3Z^(-2)`. The power of a
-  product of calls of functions that are not declared is kept too:
-  `(g(x) * h(x))^2` was `g(x)^2 * h(x)^2`, so the difference of the two is no
-  longer `0`, and `(g(x) * h(x))^2 / g(x)` is no longer reduced. Declare `g` and
-  `h` with a numeric result, such as `(number) -> number`, to have the power
-  distributed.
+  `3 / Z^2`. The power of a product of calls of functions that are not declared
+  is kept too: `(g(x) * h(x))^2` was `g(x)^2 * h(x)^2`, so the difference of the
+  two is no longer `0`, and `(g(x) * h(x))^2 / g(x)` is no longer reduced.
+  Declare `g` and `h` with a numeric result, such as `(number) -> number`, to
+  have the power distributed.
+
+- **`1 / A^2` stays a quotient when `A` can be a matrix** (CE-4084). With `A`
+  declared `any` or `number | matrix`, `1 / A^2` was `A^(-2)`, and
+  `3 / A^2 + 1` evaluated to `3A^(-2) + 1`. A quotient by a matrix divides by
+  each entry, and a negative power is the matrix inverse: with
+  `A = [[2, 1], [1, 3]]`, `1 / A^2` was `[[2/5, -1/5], [-1/5, 1/5]]` and is now
+  `[[1/5, 1/5], [1/5, 1/10]]`. So `ln(1 / A^2)` and `sqrt(1 / A^2)` are no
+  longer simplified for such an `A`: declare `A` as a number to simplify them. A
+  nested quotient is kept too: with `B` declared `any`, `B / (1 / A)` was the
+  matrix product `B * A`, and `(3 / A) / B` was `3 / (A * B)`. The LaTeX of
+  `B * (1 / A)` was `\frac{B}{A}`, a quotient, and is now `B\frac{1}{A}`; the
+  same applies when `B` is a vector. A quotient by the power of a call of a
+  function that is not declared is not changed: `3 / g(x)^2` still evaluates to
+  `3g(x)^(-2)`.
 
 ### Resolved Issues
 

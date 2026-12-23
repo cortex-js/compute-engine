@@ -40,7 +40,10 @@ import {
   isListReceivingParameter,
   optionalParameterTarget,
 } from './function-literal.js';
-import { mayBeMatrixPowerBase } from './matrix-operand.js';
+import {
+  mayBeMatrixPowerBase,
+  mayBeProductWithMatrix,
+} from './matrix-operand.js';
 import { isFunctionSymbolName } from './implicit-variable-rule.js';
 
 /**
@@ -188,6 +191,18 @@ export function latexSerializeOptions(
       if (isNumberExpression(base)) return false;
       try {
         return ce._resolveOnly(() => mayBeMatrixPowerBase(ce.box(base)));
+      } catch (e) {
+        // As for `readsAsPointList` above
+        if (e instanceof CancellationError) throw e;
+        return undefined;
+      }
+    },
+    readsAsMatrixProduct: (a: MathJsonExpression, b: MathJsonExpression) => {
+      if (isNumberExpression(a) || isNumberExpression(b)) return false;
+      try {
+        return ce._resolveOnly(() =>
+          mayBeProductWithMatrix(ce.box(a), ce.box(b))
+        );
       } catch (e) {
         // As for `readsAsPointList` above
         if (e instanceof CancellationError) throw e;

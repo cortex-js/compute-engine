@@ -295,8 +295,11 @@ describe('POWER OF A PRODUCT OR A QUOTIENT THAT CAN BE A MATRIX (CE-4076)', () =
     const s = { Y: ce.box(y as any), d: ce.box(2), n: ce.box(2) };
     const power = ['Power', ['Divide', 'Y', 'd'], 'n'];
     const e = ce.box(['Divide', 1, power] as any);
-    // The inverse of `(Y/2)^2`
-    expect(str(e.simplify().subs(s).evaluate())).toBe('[[22,-10],[-15,7]]');
+    // The reciprocal of each entry of `(Y/2)^2`, which is
+    // `[[7/4,5/2],[15/4,11/2]]`: a quotient by a matrix is element-wise
+    expect(str(e.simplify().subs(s).evaluate())).toBe(
+      '[[4/7,2/5],[4/15,2/11]]'
+    );
   });
 
   test('the power of a product or a quotient of numbers is distributed', () => {

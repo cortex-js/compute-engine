@@ -124,6 +124,7 @@ import {
   mayBeMatrixPowerBase,
   mayBeMatrixProduct,
   mayBeMatrixValued,
+  mayBeProductWithMatrix,
   typeMayHoldMatrix,
 } from './matrix-operand.js';
 import {
@@ -1793,15 +1794,30 @@ function libraryPower(
 function termsAsExpression(
   ce: ComputeEngine,
   matrixContext: boolean,
-  terms: { exponent: Rational; terms: ReadonlyArray<Expression> }[]
+  terms: {
+    exponent: Rational;
+    terms: ReadonlyArray<Expression>;
+    inversePower?: boolean;
+  }[]
 ): Expression {
-  let result = terms.map(({ terms, exponent }) => {
+  let result = terms.map(({ terms, exponent, inversePower }) => {
     const t = flatten(terms, 'Multiply');
     const base =
       t.length <= 1
         ? t[0]
         : libraryFn(ce, 'Multiply', sortProductOperands(t, matrixContext));
     if (isOne(exponent)) return base;
+    // The divisor of a quotient by an operand that can be a matrix stays a
+    // divisor: `1/M^2` is element-wise for a matrix, and `M^{-2}` is a power
+    // of its inverse. A call of a function that is not declared is read as a
+    // scalar here, as in `mul()`.
+    if (
+      isNeg(exponent) &&
+      isIntegerRational(exponent) &&
+      inversePower !== true &&
+      mayBeMatrixValued(base)
+    )
+      return canonicalDivide(ce.One, base.pow(ce.number(neg(exponent))));
     // Numeric rational powers may expose an exact coefficient plus a proper
     // radical (`2^(5/3) -> 2*2^(2/3)`). Route them through evaluation so
     // same-base tallying produces the canonical exact form, not an improper
@@ -1819,6 +1835,19 @@ function termsAsExpression(
   result = flatten(result, 'Multiply');
   if (result.length === 0) return ce.One;
   if (result.length === 1) return result[0];
+
+  // A number times the reciprocal of an operand that can be a matrix is
+  // written as one quotient: `3/M^2`, not `3·(1/M^2)`
+  if (result.length === 2 && isNumber(result[0])) {
+    const [coef, x] = result;
+    if (
+      isFunction(x, 'Divide') &&
+      isLibraryOperator(x, 'Divide') &&
+      isLiteral(x.op1, 1) &&
+      mayBeMatrixValued(x.op2)
+    )
+      return canonicalDivide(coef, x.op2);
+  }
 
   return libraryFn(ce, 'Multiply', sortProductOperands(result, matrixContext));
 }
@@ -2272,6 +2301,16 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
       ? op2
       : undefined;
   if (q2 && isLiteral(q2.op2, 0)) return libraryFn(ce, 'Divide', [op1, op2]);
+
+  // The rules below multiply an operand of one quotient by an operand of the
+  // other. The nested quotient is kept when that product can be a matrix
+  // product, because the quotient is element-wise: `(3/A)/B` is not
+  // `3/(A·B)`, and `B/(1/A)` is not `B·A`.
+  if (
+    (q1 && mayBeProductWithMatrix(q1.op2, q2 ? q2.op1 : op2)) ||
+    (q2 && mayBeProductWithMatrix(q1 ? q1.op1 : op1, q2.op2))
+  )
+    return libraryFn(ce, 'Divide', [op1, op2]);
 
   // (a/b)/(c/d) = (a*d)/(b*c)
   if (q1 && q2) {

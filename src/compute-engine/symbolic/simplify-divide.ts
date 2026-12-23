@@ -2,6 +2,7 @@ import type { Expression, RuleStep } from '../global-types.js';
 import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import { asRational } from '../boxed-expression/numerics.js';
 import { matchRadicandInDenominator } from '../boxed-expression/radicand-in-denominator.js';
+import { mayBeProductWithMatrix } from '../boxed-expression/matrix-operand.js';
 import { baseOffset } from './simplify-factorial.js';
 import { isCollectionShaped } from '../collection-utils.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
@@ -87,6 +88,10 @@ export function simplifyDivide(x: Expression): RuleStep | undefined {
     const denomDenom = denom.op2;
 
     if (!denomNum || !denomDenom) return undefined;
+
+    // The quotient by a matrix is element-wise, and the product of two
+    // matrices is not: `a/(1/b)` is not `a*b` when both can be matrices
+    if (mayBeProductWithMatrix(num, denomDenom)) return undefined;
 
     // 1/(1/a) -> a when a ≠ 0
     if (num.isSame(1) && denomNum.isSame(1) && denomDenom.isSame(0) === false) {
