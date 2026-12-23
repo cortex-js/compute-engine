@@ -151,6 +151,13 @@
 
 ### Resolved Issues
 
+- **An endless list of derivatives or integrals that is stored keeps the value of
+  its variable when that value is a symbol with the name of the variable**
+  (CE-4236). With
+  `function g(c) { let t = c; let L = map(j => D(t^2, t), 1..oo); t = 9; L[1] }`,
+  `g(t)` is now `2t`; it was `18`. With `integrate(t, t)` in place of the
+  derivative, it is now `1/2 * t^2`; it was `81/2`.
+
 - **A `Map` whose function draws a random number and holds an integral has one
   set of elements** (CE-4224). Each read of a list such as
   `["Map", ["Function", ["Add", ["Random"], ["Integrate", "x", ["Limits", "x",

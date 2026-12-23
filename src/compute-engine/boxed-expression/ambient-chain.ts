@@ -1,4 +1,4 @@
-import type { BoxedDefinition, Scope } from '../global-types.js';
+import type { BoxedDefinition, Expression, Scope } from '../global-types.js';
 
 // Runtime activations have private bindings but denote their template's
 // lexical level. Both synchronous and asynchronous children need this link
@@ -215,12 +215,21 @@ export function scopeActivationTemplate(scope: Scope): Scope | undefined {
  * The activation of `scope` on the links from `from` (the parents of the
  * scopes, `from` included): an activation of `scope`, the frame of a call
  * that applies it, or `scope` itself, whichever the links reach first;
- * `scope` when they reach none of them.
+ * `scope` when they reach none of them. No evaluation runs in a scope of saved
+ * variables (`savedVariablesScope()`): the result is a copy of it on the
+ * activation of its parent.
  */
 export function activationOnLinks(
   from: Scope | null | undefined,
   scope: Scope
 ): Scope {
+  const saved = savedVariables.get(scope);
+  if (saved !== undefined && scope.parent) {
+    const parent = activationOnLinks(from, scope.parent);
+    return parent === scope.parent
+      ? scope
+      : savedVariablesScope(parent, scope.bindings, saved);
+  }
   if (!activatedTemplates.has(scope)) return scope;
   for (let s = from; s != null; s = s.parent)
     if (
@@ -367,6 +376,39 @@ export function scopeWithoutBindings(
   if (values !== undefined)
     registerScopeActivation(result, scopeTemplates.get(scope), values, true);
   return result;
+}
+
+// For each scope around a calculus node of a stored collection, the symbols
+// that its variables held at the assignment (`savedVariablesScope()`).
+const savedVariables = new WeakMap<Scope, ReadonlyMap<string, Expression>>();
+
+/**
+ * A scope with the parent `parent`, for a calculus node of a lazy collection that
+ * an assignment stores. It binds each name of `values`, a variable of the node, to
+ * the definition of the same name in `bindings`. The value of the node is an
+ * expression in the symbols `values`, which the variables held at the
+ * assignment, and not in the variables of the program (`symbolAround()`).
+ */
+export function savedVariablesScope(
+  parent: Scope,
+  bindings: Map<string, BoxedDefinition>,
+  values: ReadonlyMap<string, Expression>
+): Scope {
+  const scope: Scope = { parent, bindings };
+  savedVariables.set(scope, values);
+  return scope;
+}
+
+/** The symbol that the variable `name` held at the assignment, when the first
+ * scope on the links from `from` that binds `name` is made by
+ * `savedVariablesScope()`, and `undefined` otherwise. */
+export function savedVariable(
+  from: Scope | null | undefined,
+  name: string
+): Expression | undefined {
+  let s = from;
+  while (s && !s.bindings.has(name)) s = s.parent;
+  return s ? savedVariables.get(s)?.get(name) : undefined;
 }
 
 // The scopes that hold variables of a call for the body of the function that

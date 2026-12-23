@@ -1526,6 +1526,14 @@ defined by a `function` statement reads. A function value that is inserted has
 its own variables replaced, read in the scope of its body. An object and an
 array are inserted as references.
 
+When a variable of a `D`, a `Series` or an indefinite `Integrate` in a callback
+holds the symbol of the same name (`t` that holds `t`), no value is put in the
+node: it gets a scope that records the symbol (`savedVariablesScope()`,
+`boxed-expression/ambient-chain.ts`), and its value is a formula in that symbol
+(`symbolAround()`). An application at a point, `EvaluateAt(t ↦ D(x, t), t)`, would
+bind `t`, and the formula that `x` receives later would not be read in the
+variable.
+
 ## Temporary names
 
 `ce.temporaryName(hint, ...avoid)` returns `<hint>_tmp<n>`, with `n` the

@@ -95,6 +95,7 @@ import {
 } from './binders.js';
 import {
   isCallVariablesScope,
+  savedVariable,
   scopeActivationTemplate,
 } from './ambient-chain.js';
 import {
@@ -3556,6 +3557,9 @@ export function rebindEscaping(
  * static scope tells. With `hold h(e, bind v) = D(x^2, x) + D(e, v)`, the
  * value of `h(x^3, x)` in a function with a parameter `x` holds the `x` of the
  * scope of `h` in the first term, and the parameter in the second.
+ *
+ * In a stored lazy collection, it is the symbol that the variable held at the
+ * assignment (`savedVariablesScope()`).
  */
 export function symbolAround(
   ce: ComputeEngine,
@@ -3573,6 +3577,8 @@ export function symbolAround(
     const binding = scope?.bindings.get(name);
     return isValueDef(binding) && isBinderVariable(binding.value);
   };
+  const saved = savedVariable(template.parent, name);
+  if (saved !== undefined) return saved;
   const written = scopeOfName(template.parent);
   let around = scopeOfName(ce.context.lexicalScope);
   // A binder that is being evaluated around the node: `D(D(e, v), v)`.

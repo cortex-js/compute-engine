@@ -203,6 +203,8 @@ import {
   activationValuesOf,
   activationView,
   isCallVariablesScope,
+  savedVariable,
+  savedVariablesScope,
   definingActivation,
   functionValueTemplateOf,
   isValueFreeScope,
@@ -6103,7 +6105,10 @@ type DerivativePoint = {
  * A variable is a parameter when the scope around the `D` binds its name to
  * the parameter (`sameBindingDef`), and no binder between the root of the
  * value and the `D` binds it (`shadowed`). A parameter whose value is the
- * symbol of its own name (`f(t)` for `f(t) = …`) leaves the node as it is.
+ * symbol of its own name (`f(t)` for `f(t) = …`) leaves the node as it is,
+ * except when an assignment saves the value (`overSavedValues()`): the variable
+ * of the program can change before the node is evaluated, so the node gets a
+ * variable of its own (`overSavedVariables()`).
  * A formula that another parameter holds is read in the variable
  * (`closeFormula`): `(t, s) ↦ If(u > 0, D(s·t^2, t), 0)` applied to `2` and
  * `t` gives `EvaluateAt(t ↦ D(t·t^2, t), 2)`, which is `12`. The parameter
@@ -6133,6 +6138,7 @@ function calculusAtArgument(
   const ce = app.engine;
   const params: string[] = [];
   const values: Expression[] = [];
+  let saved: Map<string, Expression> | undefined;
   // Binding renames preserve the order of the variable declarations.
   // For an integral this includes implicit variables of the integrand
   // and excludes the dummy variables of definite limits.
@@ -6145,6 +6151,8 @@ function calculusAtArgument(
     const variable = names.next().value;
     if (variable === undefined) return undefined;
     if (shadowed?.has(name) === true) continue;
+    // An assignment has saved the variable: it is no longer the one of the program.
+    if (savedVariable(written.localScope?.parent, name) !== undefined) continue;
     const sub = subs.find(
       ([binding, param]) =>
         param === name &&
@@ -6164,7 +6172,18 @@ function calculusAtArgument(
       continue;
     }
     const value = sub[2];
-    if (isSymbol(value) && value.symbol === variable) continue;
+    if (isSymbol(value) && value.symbol === variable) {
+      // Only `overSavedValues()` gives the definition of a free name. The
+      // variable that the assignment initializes has no value to save: the
+      // derivative is an expression in it, as in a finite list.
+      const def = value.valueDefinition;
+      if (
+        sub[4] !== undefined &&
+        (def === undefined || !NEVER_INITIALIZED.has(def))
+      )
+        (saved ??= new Map()).set(variable, value);
+      continue;
+    }
     // The point goes below the binders around the node, which the
     // capture-avoiding replacement did not rename for it: a binder that
     // binds a free name of the point would capture it. With `t` free,
@@ -6176,7 +6195,7 @@ function calculusAtArgument(
     params.push(variable);
     values.push(value);
   }
-  if (params.length === 0) return undefined;
+  if (params.length === 0 && saved === undefined) return undefined;
   // Keep overlapping derivatives together. In D(D(s*t^2,t,s),t),
   // applying the inner derivative at s first hides its dependence on t
   // from the outer derivative. Move that point to the complete derivative.
@@ -6193,9 +6212,11 @@ function calculusAtArgument(
     values.push(...inner.values);
     ops = [inner.node, ...ops.slice(1)];
   }
-  const node = ops.every((op, i) => op === app.ops[i])
+  let node = ops.every((op, i) => op === app.ops[i])
     ? app
     : ce.function(app.operator, ops, { scope: app.localScope });
+  if (saved !== undefined) node = overSavedVariables(node, saved);
+  if (params.length === 0) return node;
   // In the literal, the variable of a call (`callVariablesScope()`) is the
   // parameter of the literal, also after the call has ended.
   const around = app.localScope?.parent ?? undefined;
@@ -6207,6 +6228,45 @@ function calculusAtArgument(
   );
   if (app.operator === 'D') points.set(result, { node, params, values });
   return result;
+}
+
+/**
+ * The calculus node `node` in a scope where each name of `values` is a variable
+ * that holds the value, a symbol, and is never assigned
+ * (`savedVariablesScope()`).
+ *
+ * It is used in place of a point (`atPoint()`) for a value that is the symbol of
+ * the same name. A literal at a point binds the name, so a formula that a
+ * parameter of the node receives later would not be read in the variable: the
+ * `x` of `iterate(x => D(x, t), t^5)`.
+ */
+function overSavedVariables(
+  node: Expression,
+  values: ReadonlyMap<string, Expression>
+): Expression {
+  const own = node.localScope;
+  if (!isFunction(node) || !own?.parent) return node;
+  const bindings = new Map<string, BoxedDefinition>();
+  for (const [name, value] of values)
+    bindings.set(name, {
+      value: new _BoxedValueDefinition(node.engine, name, { value }),
+    });
+  const around = savedVariablesScope(own.parent, bindings, values);
+  const scope: Scope = {
+    ...own,
+    parent: around,
+    bindings: new Map(own.bindings),
+  };
+  const memo = new Map<Scope, Map<Expression, Expression>>();
+  const copy = node.engine._fn(
+    node.operator,
+    node.ops.map((op) => rerootScopes(op, scope, memo, undefined, own)),
+    { scope, metadata: { sourceOffsets: node.sourceOffsets } }
+  );
+  const bind = formulaBinder(node);
+  if (bind) deferFormula(copy, (args, written = around) => bind(args, written));
+  carryParameterFormula(node, copy, parameterFormula(node)?.raw, around);
+  return copy;
 }
 
 /**
@@ -7634,7 +7694,11 @@ function overSavedValues(
     if (!isFunction(e) || e._numericStore !== undefined || e._isLiteralData())
       return;
     for (const { name, def } of pointVariables(e))
-      if (!bound.has(def)) read(name, def, bindingInContext(ce, name, def));
+      if (
+        !bound.has(def) &&
+        savedVariable(e.localScope?.parent, name) === undefined
+      )
+        read(name, def, bindingInContext(ce, name, def));
     noteOwnNames(e, bound);
     resolve(e, e.operator, e.valueDefinition ?? e.operatorDefinition);
     e.ops.forEach(visit);
