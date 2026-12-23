@@ -2739,7 +2739,7 @@ describe('hold: a caller local below a node that is not a read', () => {
     // The variable of an order pair of `D`.
     expect(
       value(`${H}function f(x) { id(Expand(D(x^3, [x, 2]))) }; f(5)`)
-    ).toEqual(['D', ['Power', 'x', 3], 'x', 'x']);
+    ).toEqual(['Multiply', 6, 'x']);
   });
 
   test('a capture of a match case hides the name in its guard and body (CE-2547)', () => {

@@ -45,6 +45,16 @@
 
 ### Resolved Issues
 
+- **`Expand`, `Factor` and the polynomial operators read a derivative written in
+  the call** (CE-4072), as they read one that a variable holds.
+  `expand(D((x^2 - 1)^2, x))` stayed `D((x^2 - 1)^2, x)` and is now
+  `4x^3 - 4x`. `polynomialDegree(D(x^3, x), x)` stayed unevaluated and is now
+  `2`, also when `x` has a value. `polynomialGCD(D(x^3, x), x^2 + x, x)` was `1`
+  and is now `x`. A derivative with no closed form stays as it is. A
+  transformer written in a quotation stays as written too:
+  `expand(Hold(expand((x+1)^2)))` was `Hold(x^2 + 2x + 1)` and is now
+  `Hold(expand((x+1)^2))`.
+
 - **`evaluateAsync()` keeps the operator of an expression when an operand
   becomes a list.** The function that the expression was made with is applied to
   each element, as `evaluate()` does. Before, its name was looked up again in the

@@ -208,6 +208,89 @@ describe('transformers reduce a producer head in their operand', () => {
   });
 });
 
+describe('a derivative written in the operand of a transformer (CE-4072)', () => {
+  const run = (source: string) => {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics).toEqual([]);
+    return value.toString();
+  };
+
+  test('it is read as a derivative that a variable holds', () => {
+    expect(
+      run(`let r = D((x^2 - 1)^2, x, x) / 8
+[expand(D((x^2 - 1)^2, x, x) / 8), expand(r), factor(D(x^2 - 1, x) * x), polynomialDegree(D(x^3, x) * x, x)]`)
+    ).toBe('[3/2 * x^2 - 1/2,3/2 * x^2 - 1/2,2x^2,3]');
+  });
+
+  test.each([
+    ['expand(D((x^2 - 1)^2, x))', '4x^3 - 4x'],
+    ['expand(D(D((x^2 - 1)^2, x), x))', '12x^2 - 4'],
+    ['expandAll(sin(D((x + 1)^2, x)))', 'sin(2x + 2)'],
+    ['polynomialGCD(D(x^3, x), x^2 + x, x)', 'x'],
+    ['polynomialDegree(D(x^2 * y^3, x), y)', '3'],
+    ['cancel(D(x^2, x) / x, x)', '2'],
+    ['trigReduce(D(sin(x)^2, x))', 'sin(2x)'],
+    ['let k = 3\nexpand(D((x + k)^2, x))', '2x + 6'],
+    ['f(p) = expand(D(p^2, x))\nf(x + 1)', '2x + 2'],
+    ['let D = (u, v) => u + v\nexpand(D((x + 1)^2, x))', 'x^2 + 3x + 1'],
+  ])('%s is %s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('the variable of the operator keeps no value, and another one does', () => {
+    expect(
+      run(`let x = 5
+[polynomialDegree(D(x^3, x), x), polynomialDegree(D(x^3, x)), factor(D(x^3 - 3x, x), x)]`)
+    ).toBe('[2,2,3(x - 1) * (x + 1)]');
+    // As `expand(x * p)` with `let p = D(x^3, x)`
+    expect(run('let x = 5\n[expand(D(x^3, x)), expand(x * D(x^3, x))]')).toBe(
+      '[75,375]'
+    );
+  });
+
+  // The variable does not occur in the written formula `p`, and it has a value.
+  test('a variable that is a parameter is the variable of the formula', () => {
+    const written = 'function f(p, x) { expand(D(p, x)) }';
+    const named = 'function f(p, x) { let q = D(p, x); expand(q) }';
+    for (const f of [written, named])
+      expect(
+        run(`${f}\n[f(x^3 - x, 2), f(x^3 - x, a), f(t^2, t), f(x^2, t)]`)
+      ).toBe('[11,3a^2 - 1,0,2t]');
+    expect(
+      run(
+        'function f(p, v) { factor(D(p, v)) }\n[f(t^2 - 2t, t), f(v^2 - 2v, t)]'
+      )
+    ).toBe('[0,2(t - 1)]');
+    expect(
+      run('function f(p, x) { expand(D(p, [x, 2])) }\nf(x^3 - x, 2)')
+    ).toBe('12');
+    expect(run('hold f(p) = expand(D(p, x))\nlet x = 5\nf(x^3)')).toBe('75');
+  });
+
+  test('a quoted call stays as written', () => {
+    expect(run('expand(Hold(D(x^2, x)))')).toBe('Hold(D(x^2, x))');
+    expect(run('expand(Hold(expand((x + 1)^2)))')).toBe(
+      'Hold(Expand((x + 1)^2))'
+    );
+  });
+
+  test('a derivative under a binder of its variable has the same value', () => {
+    const sum = 'sum(x * D(x^2, x), x in 1..3)';
+    expect(run(sum)).toBe('28');
+    const expanded = executeEpsil(new ComputeEngine(), `expand(${sum})`).value;
+    expect(expanded.evaluate().toString()).toBe('28');
+    expect(run('[expand(D(k * x^2, x)) for k in 1..3]')).toBe('[2x,4x,6x]');
+    expect(run('[expand(D(x^2, x)) for x in 1..3]')).toBe('[2,4,6]');
+  });
+
+  test('a derivative that has no value stays as it is', () => {
+    expect(run('expand(D(i^3, i) + x)')).toBe('x + D(i^3, i)');
+    expect(run('polynomialDegree(D(f(x), x) * x, x)')).toBe(
+      'PolynomialDegree(D(f(x), x) * x, x)'
+    );
+  });
+});
+
 // `distribute()` recombined the branches of a distributed sum with `f`
 // (`Multiply`) instead of `g` (`Add`), so `(a + b)·c` became `(a·c)·(b·c)`.
 // Every input it acted on came back with a different value. The operator had
