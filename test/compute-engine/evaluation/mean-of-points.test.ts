@@ -174,12 +174,170 @@ describe('Mean of points', () => {
     expect(call.evaluate().toString()).toBe('(2, 3)');
   });
 
+  describe('points that an operator with only an `evaluateAsync` handler computes (CE-4153)', () => {
+    // `slowF(x)` is `x - 1`; `calls` records each `x`.
+    function asyncEngine() {
+      const ce = new ComputeEngine();
+      const calls: number[] = [];
+      ce.declare('slowF', {
+        signature: '(integer) -> integer',
+        evaluateAsync: async (ops, { engine: e }) => {
+          calls.push(ops[0].re);
+          return e.number(ops[0].re - 1);
+        },
+      });
+      return { ce, calls };
+    }
+    const map = (
+      body: MathJsonExpression,
+      ...xs: number[]
+    ): MathJsonExpression => ['Map', ['Function', body, 'x'], ['List', ...xs]];
+    const point: MathJsonExpression = ['Tuple', ['slowF', 'x'], 'x'];
+    // `first` for the element 1, and `rest` for the others.
+    const split = (
+      first: MathJsonExpression,
+      rest: MathJsonExpression
+    ): MathJsonExpression => ['If', ['Less', 'x', 2], first, rest];
+
+    test('the witness of the issue', async () => {
+      const { ce, calls } = asyncEngine();
+      const e = ce.box(['Mean', map(point, 1, 2)]);
+      expect((await e.evaluateAsync()).json).toEqual([
+        'Tuple',
+        ['Rational', 1, 2],
+        ['Rational', 3, 2],
+      ]);
+      expect(calls).toEqual([1, 2]);
+      expect(
+        (await e.evaluateAsync({ numericApproximation: true })).toString()
+      ).toBe('(0.5, 1.5)');
+    });
+
+    test('a view of the points', async () => {
+      const { ce } = asyncEngine();
+      const pts = map(point, 1, 2, 3);
+      for (const [view, value] of [
+        [['Take', pts, 2], '(1/2, 3/2)'],
+        [['Reverse', pts], '(1, 2)'],
+        [['Filter', pts, ['Function', 'True', 'p']], '(1, 2)'],
+      ] as [MathJsonExpression, string][])
+        expect((await ce.box(['Mean', view]).evaluateAsync()).toString()).toBe(
+          value
+        );
+    });
+
+    test('an absent point is an absent datum of each coordinate', async () => {
+      const { ce } = asyncEngine();
+      for (const body of [split(point, 'Missing'), split('Missing', point)])
+        expect(
+          (await ce.box(['Mean', map(body, 1, 2, 3)]).evaluateAsync()).json
+        ).toEqual(['Tuple', 'Missing', 'Missing']);
+    });
+
+    test.each([
+      ['a point and a number', split(point, ['slowF', 'x'])],
+      ['a number and a point', split(['slowF', 'x'], point)],
+      [
+        'points of two dimensions',
+        split(point, ['Tuple', ['slowF', 'x'], 1, 2]),
+      ],
+      ['a point and a string', split(point, ['String', 'x'])],
+      ['a point with a string', ['Tuple', ['slowF', 'x'], "'a'"]],
+    ] as [string, MathJsonExpression][])(
+      '%s: the error of `evaluate()`',
+      async (_name, body) => {
+        const { ce } = asyncEngine();
+        ce.declare('fastF', {
+          signature: '(integer) -> integer',
+          evaluate: (ops, { engine: e }) => e.number(ops[0].re - 1),
+        });
+        const sync = JSON.parse(
+          JSON.stringify(body).replaceAll('slowF', 'fastF')
+        ) as MathJsonExpression;
+        const expected = ce.box(['Mean', map(sync, 1, 2, 3)]).evaluate();
+        expect(expected.toString()).toMatch(
+          /^Error\(ErrorCode\("incompatible-type", "number"/
+        );
+        const value = await ce
+          .box(['Mean', map(body, 1, 2, 3)])
+          .evaluateAsync();
+        expect(value.json).toEqual(expected.json);
+      }
+    );
+
+    test('a coordinate that is not a number: the other mean reads every point', async () => {
+      const { ce } = asyncEngine();
+      // The points are `(1, 0)`, `("a", 1)` and `(3, 2)`.
+      ce.declare('k', {
+        signature: '(integer) -> unknown',
+        evaluate: (ops, { engine: e }) =>
+          ops[0].re === 2 ? e.string('a') : ops[0],
+      });
+      const m = await ce
+        .box(['Mean', map(['Tuple', ['k', 'x'], ['slowF', 'x']], 1, 2, 3)])
+        .evaluateAsync();
+      if (!isFunction(m, 'Tuple')) throw new Error('Expected a tuple');
+      expect(m.ops[0].operator).toBe('Error');
+      expect(m.ops[1].json).toEqual(1);
+    });
+
+    test('a point with no value yet: the unevaluated mean keeps every point', async () => {
+      const { ce } = asyncEngine();
+      ce.declare('P', 'tuple<integer, integer>');
+      ce.declare('c', 'real');
+      const results: string[] = [];
+      const means = [];
+      for (const body of [
+        split('P', point),
+        ['If', ['Equal', 'x', 2], 'P', point],
+        ['If', ['Greater', 'c', 0], point, ['Tuple', 0, ['slowF', 'x']]],
+        ['Add', 'P', point],
+      ] as MathJsonExpression[]) {
+        const m = await ce.box(['Mean', map(body, 1, 2, 3)]).evaluateAsync();
+        expect(m.operator).toBe('Mean');
+        means.push(m);
+      }
+      ce.assign('P', ce.box(['Tuple', 5, 5]));
+      ce.assign('c', 1);
+      for (const m of means) results.push((await m.evaluateAsync()).toString());
+      expect(results).toEqual(['(8/3, 10/3)', '(7/3, 3)', '(1, 2)', '(6, 7)']);
+    });
+
+    test('a statistic that refuses points stops at the first one', async () => {
+      const { ce, calls } = asyncEngine();
+      ce.declare('slowPoint', {
+        signature: '(integer) -> any',
+        evaluateAsync: async (ops, { engine: e }) => {
+          calls.push(ops[0].re);
+          return e.tuple(ops[0], ops[0]);
+        },
+      });
+      for (const name of ['Median', 'Variance', 'StandardDeviation', 'Mode']) {
+        calls.length = 0;
+        const value = await ce
+          .box([name, ['Map', 'slowPoint', ['List', 1, 2, 3]]])
+          .evaluateAsync();
+        expect(value.toString()).toMatch(
+          /^Error\(ErrorCode\("incompatible-type", "number", "tuple/
+        );
+        expect(calls).toEqual([1]);
+      }
+    });
+  });
+
   test('JavaScript averages coordinates, GLSL and interval-js decline', () => {
     const ce = new ComputeEngine();
     ce.declare('M', 'list<tuple<real, real>>');
     for (const expr of [pts([1, 2], [3, 6]), 'M'] as MathJsonExpression[]) {
       const r = compile(ce.box(['Mean', expr]), { fallback: false });
-      expect(r.run!({ M: [[1, 2], [3, 6]] })).toEqual([2, 4]);
+      expect(
+        r.run!({
+          M: [
+            [1, 2],
+            [3, 6],
+          ],
+        })
+      ).toEqual([2, 4]);
       for (const to of ['glsl', 'interval-js'] as const) {
         expect(() =>
           compile(ce.box(['Mean', expr]), { to, fallback: false })

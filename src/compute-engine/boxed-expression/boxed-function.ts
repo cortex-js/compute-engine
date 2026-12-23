@@ -28951,12 +28951,13 @@ type ElementStop = (x: Expression) => boolean | null;
 /** The readers that read every element of their one operand, each mapped
  * to the test of the element after which its handler stops, or to
  * `undefined` when it reads every element: a statistic stops at its first
- * failed or non-numeric datum (`statisticStopsAt()`), an extremum at its
+ * failed or non-numeric datum (`statisticStopsAt()`; `Mean`, which accepts
+ * points, does not stop at one, `meanStopsAt()`), an extremum at its
  * first element that is not ordered and is an error
  * (`extremumStopsAt()`). */
 const ALL_ELEMENT_READERS: ReadonlyMap<string, ElementStop | undefined> =
   new Map([
-    ['Mean', statisticStopsAt],
+    ['Mean', meanStopsAt],
     ['Median', statisticStopsAt],
     ['Mode', statisticStopsAt],
     ['Variance', statisticStopsAt],
@@ -29002,6 +29003,26 @@ function statisticStopsAt(v: Expression): boolean {
   if (isAbsentValue(v) || isNumber(v) || isFunction(v, 'Measurement'))
     return false;
   return !v.type.matches('error') && v.type.isDisjointFrom('number');
+}
+
+/**
+ * Whether `Mean` stops at the datum `v`: as the other statistics
+ * (`statisticStopsAt()`), except at a value that may be a point. The mean
+ * of a list of points reads every point (`pointMean()`,
+ * `library/statistics.ts`), and the mean of a shorter list is another point.
+ * A point with no value yet (a declared symbol, an `If` with an undecided
+ * condition) keeps the mean unevaluated, and the list that it keeps must
+ * hold every element. A coordinate that is not a number does not end the read
+ * either: the mean has an error for that coordinate only, and the means of
+ * the other coordinates read every point.
+ *
+ * When the elements are not all points of one dimension, the handler gives an
+ * `incompatible-type` error for the longer list too, and the callback of the
+ * view is applied to elements that `evaluate()` does not read.
+ */
+function meanStopsAt(v: Expression): boolean {
+  if (v.type.isDisjointFrom('tuple')) return statisticStopsAt(v);
+  return failedCellError(v) !== undefined;
 }
 
 /**
@@ -29068,9 +29089,10 @@ const EAGER_WINDOW_READERS: ReadonlySet<string> = new Set([
  * `iterationLimit`: the application then stays unevaluated.
  *
  * A statistic stops at its first failed or non-numeric datum
- * (`statisticStopsAt()`): the list stops after that element, so no later
- * callback runs, and the handler gives the same answer. The callback of
- * the view is applied to every element before the handler runs.
+ * (`statisticStopsAt()`, and `meanStopsAt()` for `Mean`, which reads on
+ * after a value that may be a point): the list stops after that element, so
+ * no later callback runs, and the handler gives the same answer. The callback
+ * of the view is applied to every element before the handler runs.
  */
 function listedReaderOperands(
   expr: BoxedFunction,

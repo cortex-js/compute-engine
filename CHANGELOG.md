@@ -126,6 +126,11 @@
 
 ### Resolved Issues
 
+- **`evaluateAsync()` gives the mean of all the points of a list that a function
+  with only an `evaluateAsync` handler computes** (CE-4153). With `slowF(x)`
+  such a function that gives `x - 1`, `Mean(Map(x ↦ (slowF(x), x), [1, 2]))`
+  gave the first point, `(0, 1)`, and now gives `(1/2, 3/2)`.
+
 - **An integral stays unevaluated when a bound calls a function that reads a
   global variable with no value and with the name of the variable of an outer
   limit** (CE-4139). With `h := t ↦ x + t` and no value for `x`,
