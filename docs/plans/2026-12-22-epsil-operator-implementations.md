@@ -357,9 +357,8 @@ The [integration tests](../../test/epsil/machine-sort.test.ts) install a
 fresh standard operator on the same build, with no general service entry.
 It reuses the numeric implementation and slot. When evidence is missing
 it declines. A semantic refusal still blocks selection even if an
-implementation exists. The provider set currently covers one list
-contract. Gate 3 needs a scalar result contract and a way to supply a
-new provider to an unchanged target.
+implementation exists. This first registration used one list contract
+and a fixed set of providers.
 
 Compared with `30c37c54a`, both arithmetic profiles selected the same
 five numeric and 60 general Sort services across the application corpus.
@@ -369,6 +368,63 @@ remained. Twelve declined and four were invalid. Two further applications
 require module linking. Selections, services, diagnostics, results and
 logs matched the baseline. Generated code also matched with the clock
 held fixed for the calendar program's `#time` literal.
+
+## Gate 3 implementation
+
+The private structured compiler accepts a [list provider set](../../src/compute-engine/compilation/javascript-list-providers.ts)
+per compilation. It defaults to the standard set, as do the host paths.
+An extension can add a provider to a copy or supply a separate set.
+The selected implementation must share the exact frozen contract object
+installed with the library. Qualified implementation IDs distinguish
+these slots from general services. Selection checks alternatives in
+order. If a provider is absent, another candidate can qualify. If the
+selected factory supplies no function, preparation fails before entry.
+
+List ABI 1 describes synchronous, dependency-free, pure kernels over
+dense real arrays. Each retained factory runs once during artifact
+preparation. All links and runs share its stateless kernel. It must
+neither mutate nor retain inputs. It must return a machine number or
+a fresh dense numeric array, according to the contract. It must handle
+signed zero, infinities and NaN like the operation it replaces. Throws
+are provider faults. Library tests check these promises outside timed
+runs. Each new contract needs conformance coverage. Identity alone
+cannot establish equivalent behavior.
+
+Length reuses the same argument evidence as Sort. The specialized
+kernel reads the array length. Text stays on the grapheme-aware path.
+The [tests](../../test/epsil/machine-length.test.ts) add a fresh standard
+definition and a new provider to the same compiler build. Only the
+compilation given that provider can use it. Three linked runs of
+`length([offset,2,3])` made three calls to the selected implementation
+in each configuration. Neither link nor execution called Core's
+`box` or `expr`.
+
+On 2026-12-23, compare `5ee44ca55` with Gate 3 on `0aa695571` using
+`node --import tsx benchmarks/epsil-sort.mts --length /Users/arno/dev/compute-engine/.claude/worktrees/wt-length-gate3-90d6`
+with the baseline checkout at the last argument. The same command with
+`--smoke` passed first. Node v26.13.0 ran on the shared 18-core machine
+with one-minute load 6.23 to 6.13. Medians below cover 11 alternating
+paired rounds after three warmups. Each round compiles, links, checks
+the first run and times 3,000 replays (300 for the large list).
+
+| Input | Compile ms before → after | Link µs | Replay µs | Body bytes both |
+| --- | --- | --- | --- | --- |
+| Two graphemes | 4.92 → 5.09 | 1.33 → 1.25 | 17.45 → 17.17 | 49 |
+| 8 numbers | 4.45 → 4.77 | 0.83 → 0.96 | 16.48 → 16.11 | 36 |
+| 256 numbers | 5.23 → 5.70 | 0.87 → 0.96 | 17.11 → 17.23 | 934 |
+
+Compilation took longer in all three cases, including the unchanged
+text route. The complete program timings include activation overhead
+and show no consistent replay speedup. These results establish reuse
+and unchanged body size. They do not isolate the cost of the kernel.
+
+In each arithmetic profile, 66 Length sites in 11 applications selected
+the new provider and 556 retained the general service. The 42 single-file
+programs matched Gate 2 on compilation outcomes, services, diagnostics,
+results, logs and replay. Of 26 compiled, 25 completed twice, ten passed
+all checks and optimization still threw on substitution. Emitted bodies
+differed only in service slot numbers and the calendar clock literal.
+The two module applications remain outside this comparison.
 
 ## Review decisions
 

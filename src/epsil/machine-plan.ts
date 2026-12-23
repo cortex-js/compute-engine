@@ -13,6 +13,7 @@ import { lookupRecord } from '../compute-engine/scoped-registry.js';
 import { planRationalTests } from './machine-rationals.js';
 import { planFormulas } from './machine-formulas.js';
 import { mathHeads } from './machine-math.js';
+import { standardListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
 import type { ScalarCatalog } from './machine-catalog.js';
 import { planPreviews } from './machine-previews.js';
 import { planServices } from './machine-services.js';
@@ -442,7 +443,8 @@ export function verifyMachinePlan(
   program: Expression,
   order: readonly number[],
   reportDirectErrors = false,
-  scalar?: ReturnType<ScalarCatalog['planner']>
+  scalar?: ReturnType<ScalarCatalog['planner']>,
+  listProviders = standardListProviders
 ) {
   // External inputs are snapshotted into immutable slots. Reject even
   // deferred writes before lowering any statement that could emit effects.
@@ -1349,6 +1351,7 @@ export function verifyMachinePlan(
     });
   const calls = planServices([tree, ...parents.keys()], {
     scalar,
+    listProviders,
     evaluation: sites.evaluation,
     checked: sites.checked,
     integerExponent: kernels.integerExpression,
@@ -1360,6 +1363,7 @@ export function verifyMachinePlan(
     callArity,
   });
   return {
+    listProviders,
     fanout,
     typeTests,
     selectors,

@@ -2,14 +2,27 @@ import type { SymbolDefinitions } from '../global-types.js';
 
 // A restriction on an existing library signature. A dense real list needs
 // both the checked element type and evidence for its erased representation.
-export type MachineAlternative = Readonly<{
+// List ABI 1 promises a synchronous, pure, total operation on dense
+// binary64 arrays, including signed zero, infinities and NaN. Inputs
+// cannot be mutated or retained. A list result is fresh on every call.
+// A factory has no injected dependencies and its kernel is stateless
+// across all links and runs of an artifact. A throw is a provider fault.
+type Result = 'fresh-real-list' | 'real';
+export type MachineAlternative<R extends Result = Result> = Readonly<{
   id: string;
   abi: 1;
   args: readonly 'dense-real-list'[];
-  result: 'fresh-real-list';
+  result: R;
 }>;
 
-export const numericSort: MachineAlternative = Object.freeze({
+export const denseLength: MachineAlternative<'real'> = Object.freeze({
+  id: 'Length.dense',
+  abi: 1,
+  args: Object.freeze(['dense-real-list'] as const),
+  result: 'real',
+});
+
+export const numericSort: MachineAlternative<'fresh-real-list'> = Object.freeze({
   id: 'Sort.numeric',
   abi: 1,
   args: Object.freeze(['dense-real-list'] as const),

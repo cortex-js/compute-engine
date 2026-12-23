@@ -1299,7 +1299,7 @@ export function lowerMachineProgram(
 
   const code = prelude.join('\n') + '\n' + block(statements, globals, true);
   const kernels: ReturnType<typeof machineTensors> = tensorOps.size
-    ? machineTensors(engine, tensorOps)
+    ? machineTensors(engine, tensorOps, plan.listProviders)
     : {};
   if (required.size)
     Object.assign(

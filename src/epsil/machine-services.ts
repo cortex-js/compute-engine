@@ -1,5 +1,5 @@
 import { machineAlternatives } from '../compute-engine/library/machine-alternatives.js';
-import { supportsListKernel } from '../compute-engine/compilation/javascript-list-providers.js';
+import type { ListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
 import type { KernelFacts } from './machine-kernels.js';
 import type { ScalarCatalog, ScalarSite } from './machine-catalog.js';
@@ -173,6 +173,7 @@ type Context = {
   evaluation: ReadonlyMap<Node, 'forward' | 'reverse'>;
   checked: ReadonlyMap<Node, Expression>;
   integerExponent: (x: Node) => boolean;
+  listProviders?: ListProviders;
   kernels?: Pick<KernelFacts, 'realListArgument' | 'numericList'>;
   references: ReadonlyMap<Node, number>;
   key: (node: Node, name: string) => string | number;
@@ -305,7 +306,7 @@ function listAlternative(node: Node, arity: number | 'dynamic', context: Context
   if (args.length !== arity) return;
   return alternatives.find((candidate) =>
     candidate.args.length === arity &&
-    supportsListKernel(candidate) &&
+    context.listProviders?.supports(candidate) &&
     candidate.args.every((representation, i) =>
       representation === 'dense-real-list' &&
       kernels.realListArgument(node, i) &&

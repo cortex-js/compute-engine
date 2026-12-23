@@ -3,6 +3,7 @@
  * Each invocation owns its locals. The host supplies real inputs and
  * links the numerical, console and symbolic services the source needs.
  */
+import type { ListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
 import type { ScalarCatalog, ScalarProvider } from './machine-catalog.js';
 import { inputSlots } from './machine-scalar-boundary.js';
 import { writtenText } from '../common/program-names.js';
@@ -160,6 +161,7 @@ type ProgramOptions = {
 
 type StructuredOptions = {
   catalog?: ScalarCatalog;
+  listProviders?: ListProviders;
   experimentalWords?: boolean;
   inspectSelection?: boolean;
 };
@@ -191,6 +193,7 @@ function compileProgram(
     experimentalWords = false,
     inspectSelection = false,
     catalog,
+    listProviders,
   }: ProgramOptions & StructuredOptions & { structured?: boolean } = {}
 ): Compilation<unknown> {
   return compileUnit(
@@ -200,7 +203,7 @@ function compileProgram(
     undefined,
     structured,
     undefined,
-    { experimentalWords, inspectSelection, catalog }
+    { experimentalWords, inspectSelection, catalog, listProviders }
   );
 }
 
@@ -272,7 +275,7 @@ function compileUnit(
   cell: Cell | undefined,
   structured: boolean,
   host?: HostOptions,
-  { experimentalWords, inspectSelection, catalog }: StructuredOptions = {}
+  { experimentalWords, inspectSelection, catalog, listProviders }: StructuredOptions = {}
 ): Compilation<unknown> | HostCompilation {
   // Program canonicalization installs definitions even if lowering later
   // declines. Never box in the host's engine.
@@ -354,7 +357,8 @@ function compileUnit(
                   program,
                   order,
                   !!host,
-                  scalar
+                  scalar,
+                  listProviders
                 );
                 if (host) observation = hostPlan(plan, host);
                 const words =

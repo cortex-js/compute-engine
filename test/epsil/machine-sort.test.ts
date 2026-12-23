@@ -5,7 +5,7 @@ import {
   numericSort,
   registerAlternatives,
 } from '../../src/compute-engine/library/machine-alternatives.js';
-import { supportsListKernel } from '../../src/compute-engine/compilation/javascript-list-providers.js';
+import { standardListProviders } from '../../src/compute-engine/compilation/javascript-list-providers.js';
 import { compileEpsil } from '../../src/epsil/compile-program.js';
 import { machineTensors } from '../../src/epsil/machine-tensors.js';
 
@@ -122,8 +122,8 @@ test('the shared provider requires the registered contract, not a matching ID', 
   const alternatives = machineAlternatives(def)!;
   expect(Object.isFrozen(alternatives)).toBe(true);
   expect(alternatives[0]).toBe(numericSort);
-  expect(supportsListKernel(numericSort)).toBe(true);
-  expect(supportsListKernel({ ...numericSort, args: [] })).toBe(false);
+  expect(standardListProviders.supports(numericSort)).toBe(true);
+  expect(standardListProviders.supports({ ...numericSort, args: [] })).toBe(false);
   ce.pushScope();
   try {
     ce.declare('Sort', { signature: '(real) -> real', evaluate: ([x]) => x });

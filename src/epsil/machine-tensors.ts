@@ -6,7 +6,7 @@ import {
   modularNullSpaceBasis,
 } from '../compute-engine/library/linear-algebra.js';
 import { isPrimeBigint } from '../compute-engine/numerics/primes.js';
-import { listKernel } from '../compute-engine/compilation/javascript-list-providers.js';
+import { standardListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
 import { SYS_HELPERS } from '../compute-engine/compilation/javascript-runtime.js';
 import { compile, type ComputeEngine } from '../compute-engine.js';
 
@@ -76,7 +76,8 @@ function rank(value: unknown): number {
  * entries because the result may be a scalar, vector or matrix. */
 export function machineTensors(
   engine: () => ComputeEngine,
-  required: ReadonlySet<string>
+  required: ReadonlySet<string>,
+  providers = standardListProviders
 ) {
   const vector = 'vector<real>';
   const matrix = 'matrix<real>';
@@ -96,7 +97,7 @@ export function machineTensors(
   }
   const services: Record<string, (...args: Tensor[]) => unknown> = {};
   for (const id of required) {
-    const provider = listKernel(id);
+    const provider = providers.create(id);
     if (provider) services[id] = provider;
   }
   if (required.has('MatrixMultiply') || required.has('Dot')) {
