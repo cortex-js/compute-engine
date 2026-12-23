@@ -1030,6 +1030,10 @@ not need to. A pin of a *literal* (`= 5`) simply matches structurally, the
 same as writing the literal directly; `Infinity`/`NaN` are numeric literals in
 Epsil, so `= Infinity` is a literal pin too, with no binding trap to avoid.
 
+A pin of a dictionary compares the whole value: `= {x: 1}` does not match
+`{x: 1, y: 2}`, but the dictionary pattern `{x: 1}` does, because a dictionary
+pattern ignores the other keys.
+
 ### Or-alternatives
 
 `p₁ | p₂ | …` at the **top level** of a case pattern matches if any

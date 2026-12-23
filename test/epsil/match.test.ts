@@ -583,6 +583,60 @@ n`
     expect(value.re).toBe(7);
   });
 
+  describe('CE-4217: a pin of a dictionary', () => {
+    const result = (source: string) => {
+      const { value, diagnostics } = run(source);
+      expect(diagnostics).toEqual([]);
+      return value.toString().replaceAll('"', '');
+    };
+
+    test.each([
+      ['let d = {x: 1}\nmatch d { == d => "yes"; _ => "no" }', 'yes'],
+      ['match {x: 1} { == {x: 1} => "yes"; _ => "no" }', 'yes'],
+      ['let d = {x: 1}\nmatch [d, 2] { [== d, y] => y; _ => "no" }', '2'],
+    ])('the witness %j', (source, expected) => {
+      expect(result(source)).toBe(expected);
+    });
+
+    test.each([
+      ['{x: 1, y: 2}', '{y: 2, x: 1}', 'yes'],
+      ['{x: 1, y: 2}', '{x: 1}', 'no'],
+      ['{x: 1}', '{x: 1, y: 2}', 'no'],
+      ['{x: 2}', '{x: 1}', 'no'],
+      ['{}', '{}', 'yes'],
+      ['{x: 1}', '{}', 'no'],
+      ['5', '{x: 1}', 'no'],
+      ['{x: 0.1 + 0.2}', '{x: 0.3}', 'yes'],
+      ['{x: [1, 2, 3]}', '{x: 1..3}', 'yes'],
+      ['{a: {x: 1}}', '{a: {x: 1}}', 'yes'],
+      ['{a: {x: 1, y: 2}}', '{a: {x: 1}}', 'no'],
+      ['[{x: 1}]', '[{x: 1}]', 'yes'],
+      ['[{x: 1, y: 2}]', '[{x: 1}]', 'no'],
+    ])('%s with the pin %s: %s', (subject, pin, expected) => {
+      expect(result(`match ${subject} { == ${pin} => "yes"; _ => "no" }`)).toBe(
+        expected
+      );
+    });
+
+    test.each([
+      // An element, an entry, an operand and an or-alternative
+      ['(d, 2)', '(== d, y) => y', '2'],
+      ['{a: d, b: 3}', '{a: == d, b: y} => y', '3'],
+      ['{a: {x: 1, y: 2}, b: 3}', '{a: == d, b: y} => y', 'no'],
+      ['foo(d, 2)', 'foo(== d, y) => y', '2'],
+      ['foo({x: 1, y: 1}, 2)', 'foo(== d, y) => y', 'no'],
+      ['d', '1 | == d => "yes"', 'yes'],
+      // A repeated name, alone or with a dictionary pattern
+      ['[d, 2, 2]', '[== d, y, y] => y', '2'],
+      ['[d, 2, {q: 2}]', '[== d, y, {q: y}] => y', '2'],
+      ['[{x: 1, z: 1}, 2, {q: 2}]', '[== d, y, {q: y}] => y', 'no'],
+    ])('match %s { %s }', (subject, matchCase, expected) => {
+      expect(
+        result(`let d = {x: 1}\nmatch ${subject} { ${matchCase}; _ => "no" }`)
+      ).toBe(expected);
+    });
+  });
+
   test('a typed binding gates on the capture type', () => {
     expect(
       run('match 3 {\n  n: integer => "int"\n  _ => "no"\n}').value.toString()

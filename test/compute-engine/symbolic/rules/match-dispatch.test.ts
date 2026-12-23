@@ -769,6 +769,46 @@ describe('MATCH ladder — a search that stops at its limit (CE-4168)', () => {
   });
 });
 
+describe('MATCH ladder — a pin of a dictionary agrees with the reference path', () => {
+  const dict = (...keys: string[]): MathJsonExpression => [
+    'Dictionary',
+    ...keys.map((k) => ['KeyValuePair', { str: k }, 1] as MathJsonExpression),
+  ];
+  const pin: MathJsonExpression = ['Pin', dict('x')];
+  it.each([
+    ['tier 1', dict('x'), dict('x', 'y'), pin],
+    [
+      'tier 2',
+      ['List', dict('x'), 2],
+      ['List', dict('x', 'y'), 2],
+      ['List', pin, '_a'],
+    ],
+    [
+      'tier 3',
+      ['List', dict('x'), 2, 2],
+      ['List', dict('x', 'y'), 2, 2],
+      ['List', pin, '_a', '_a'],
+    ],
+  ] as [string, MathJsonExpression, MathJsonExpression, MathJsonExpression][])(
+    'CE-4217: %s',
+    (_tier, equal, larger, pattern) => {
+      for (const [subject, expected] of [
+        [equal, '1'],
+        [larger, '0'],
+      ] as [MathJsonExpression, string][]) {
+        const expr: MathJsonExpression = [
+          'Match',
+          subject,
+          ['MatchCase', pattern, 1],
+          ['MatchCase', '_', 0],
+        ];
+        expect(ladder(expr)).toBe(expected);
+        expect(reference(expr)).toBe(expected);
+      }
+    }
+  );
+});
+
 describe('MATCH ladder — lazy list subjects agree with the reference path', () => {
   // A fixed-shape pattern over a lazy list value runs the same `matchShape`
   // on both paths, so they cannot disagree; a nested lazy list is read the

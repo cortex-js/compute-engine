@@ -21,6 +21,7 @@ import { sameNamesAndCallHeads, sameSyntactic } from './compare.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { readsActivationHalf, withCallableBinding } from './binders.js';
 import {
+  isDictionary,
   isNumber,
   isFunction,
   isSymbol,
@@ -398,6 +399,37 @@ export function addCapture(
   if (merged === null) return false;
   captures[wildcard] = merged[wildcard];
   return true;
+}
+
+/**
+ * True when `subject` is a dictionary equal to the dictionary `value`: they
+ * are the same (`isSame()`), or they have the same keys, in any order, and
+ * each value is the same or matches. A wildcard in a value of `value` is a
+ * plain symbol: it equals only itself.
+ *
+ * `match()` of a dictionary ignores the keys of the subject that the pattern
+ * does not have. This comparison does not: it is for a dictionary that is a
+ * value and not a pattern, such as the value of a pin. The values are matched
+ * because the matcher compares numbers by value (`numberPatternMatches()`) and
+ * `isSame()` does not: `{x: 1.0}` equals `{x: 1}` here, as `[1.0]` matches
+ * `[1]`.
+ */
+export function matchesDictionaryValue(
+  subject: Expression,
+  value: Expression
+): boolean {
+  if (!isDictionary(subject) || !isDictionary(value)) return false;
+  if (subject.isSame(value)) return true;
+  const keys = value.keys;
+  if (subject.keys.length !== keys.length) return false;
+  return keys.every((key) => {
+    const a = subject.get(key);
+    const b = value.get(key);
+    if (a === undefined || b === undefined) return false;
+    if (isDictionary(b)) return matchesDictionaryValue(a, b);
+    if (a.isSame(b)) return true;
+    return !hasWildcards(b) && a.match(b) !== null;
+  });
 }
 
 /**
@@ -866,6 +898,14 @@ function matchOnce(
 
     return result;
   }
+
+  //
+  // Match a dictionary that is an operand of the pattern: the whole value
+  //
+  if (isDictionary(pattern))
+    return matchesDictionaryValue(expr, pattern)
+      ? accepted(substitution, options)
+      : null;
 
   return null; // no match
 }

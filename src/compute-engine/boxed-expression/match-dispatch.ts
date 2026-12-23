@@ -34,6 +34,7 @@ import {
   addCapture,
   firstAccepted,
   type InternalMatchOptions,
+  matchesDictionaryValue,
 } from './match.js';
 import { scopeChainDeclarationCount } from '../scope-declaration-count.js';
 import { staticScopeOf } from './ambient-chain.js';
@@ -777,7 +778,7 @@ function matchCompiled(
           if (leafEquals(subject, t.value)) return {};
         } else if (t.kind === 'range') {
           if (rangeContains(subject, t.lo, t.hi)) return {};
-        } else if (subject.match(resolvePin(t.expr)) !== null) return {};
+        } else if (matchesPin(subject, t.expr)) return {};
       }
       return null;
     }
@@ -939,7 +940,7 @@ function matchElement(
     case 'literal':
       return leafEquals(op, el.value);
     case 'pin':
-      return op.match(resolvePin(el.expr)) !== null;
+      return matchesPin(op, el.expr);
     case 'shape':
       return matchShape(ce, el.node, op, sub, state);
   }
@@ -1603,6 +1604,15 @@ function matchPattern(
     subject = viewed;
   }
 
+  if (isFunction(raw, 'Pin')) return matchesPin(subject, raw.op1) ? {} : null;
+
+  // `matchInto()` resolves the pins that it reaches: the value of a pin can be
+  // a dictionary, which is compared whole, not as a dictionary pattern.
+  if (patternHasDict(raw)) {
+    const sub: Substitution = {};
+    return matchInto(ce, subject, raw, sub) ? sub : null;
+  }
+
   const pattern = resolvePins(ce, raw);
   // A single wildcard (`_`, `_x`) takes a subject that is its own value (a
   // list of numbers, a tagged value of a nominal type: `_isValueData()`) as
@@ -1617,15 +1627,11 @@ function matchPattern(
     subject._isValueData()
   )
     return pattern.symbol === '_' ? {} : { [pattern.symbol]: subject };
-  if (!patternHasDict(pattern)) {
-    const matchOptions: InternalMatchOptions = { ...guard };
-    return subject.match(pattern, matchOptions) as Substitution | null;
-  }
-  const sub: Substitution = {};
-  return matchInto(ce, subject, pattern, sub) ? sub : null;
+  const matchOptions: InternalMatchOptions = { ...guard };
+  return subject.match(pattern, matchOptions) as Substitution | null;
 }
 
-/** Match `pattern` against `subject`, accumulating captures into `sub`.
+/** Match the raw `pattern` against `subject`, accumulating captures into `sub`.
  * Structurally descends `Dictionary`/`List`/`Tuple` patterns that contain a
  * dictionary; hands every dict-free subtree to the generic matcher.
  *
@@ -1639,8 +1645,9 @@ function matchInto(
   pattern: Expression,
   sub: Substitution
 ): boolean {
+  if (isFunction(pattern, 'Pin')) return matchesPin(subject, pattern.op1);
   if (!patternHasDict(pattern)) {
-    const s = subject.match(pattern, { substitution: sub });
+    const s = subject.match(resolvePins(ce, pattern), { substitution: sub });
     if (s === null) return false;
     for (const k of Object.keys(s)) {
       // An anonymous wildcard captures nothing.
@@ -1725,9 +1732,11 @@ function matchSeqInto(
   return addCapture(sub, restName, wrapRest(ce, rest));
 }
 
-/** True if `expr` contains a `["Dictionary", …]` node anywhere. */
+/** True if the raw pattern `expr` contains a `["Dictionary", …]` pattern
+ * anywhere. The operand of a `Pin` is an expression, not a pattern. */
 function patternHasDict(expr: Expression): boolean {
   if (isFunction(expr, 'Dictionary')) return true;
+  if (isFunction(expr, 'Pin')) return false;
   if (isFunction(expr)) return expr.ops.some(patternHasDict);
   return false;
 }
@@ -1736,6 +1745,15 @@ function patternHasDict(expr: Expression): boolean {
  * its lexical binding) then evaluate in the current scope. */
 function resolvePin(expr: Expression): Expression {
   return expr.canonical.evaluate();
+}
+
+/** True if `subject` matches the value of the pinned expression `expr`. A
+ * dictionary is compared whole: a pin compares a value, and `match()` of a
+ * dictionary ignores the other keys of the subject. */
+function matchesPin(subject: Expression, expr: Expression): boolean {
+  const value = resolvePin(expr);
+  if (isDictionary(value)) return matchesDictionaryValue(subject, value);
+  return subject.match(value) !== null;
 }
 
 /** True if `expr` contains a `["Pin", …]` node anywhere. */

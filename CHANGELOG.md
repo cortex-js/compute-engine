@@ -15,8 +15,23 @@
   affected, and neither is a subject with a part that the pattern excludes. The
   type of a `match` that can give this error is `unknown`.
 
+### Behavior Changes
+
+- **`match()` of a dictionary gives `{}` when it matches a pattern with no
+  wildcard** (CE-4217), as for the other expressions; it gave `null`. For
+  example, `ce.expr({dict: {x: 1, y: 2}}).match(ce.expr({dict: {x: 1}}))` is
+  now `{}`. A dictionary that is an operand of the pattern, as in
+  `["List", {dict: {x: 1}}, "_a"]`, never matched. It now matches an equal
+  dictionary, with the same keys.
+
 ### Resolved Issues
 
+- **A `match` case that pins a dictionary applies when the dictionaries are
+  equal** (CE-4217). With `let d = {x: 1}`,
+  `match d { == d => "yes"; _ => "no" }` is now `"yes"`; it was `"no"`. The same
+  holds for a pin in another pattern, `[== d, y]`, and for a pinned list that
+  holds a dictionary. A pin compares the whole dictionary: `== {x: 1}` does not
+  match `{x: 1, y: 2}`, but the pattern `{x: 1}` does.
 - **A row of a document can define the letter of the imaginary unit** (CE-4222).
   With `ce.latexOptions = { imaginaryUnit: "j" }`, the rows `j=5` and `f=j+1`
   gave `f` the value `1 + i`, because each `j` was read as the imaginary unit.
