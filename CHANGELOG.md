@@ -2,6 +2,14 @@
 
 ### Resolved Issues
 
+- **`isSame` compares a value that `evaluate` inserts with an expression as
+  written by their names** (CE-4379). `isSame(evaluate(x), x)` was `False` when
+  `x` has no value, and is now `True`. The same applies to
+  `isSame(evaluate(2x), 2x)`, `isSame(evaluate(sin(x)), sin(x))` and
+  `isSame(evaluate(pi), pi)`, and to `["IsSame", ["Evaluate", "x"], "x"]` in
+  MathJSON. The answer is still `False` when evaluation gives the expression
+  another structure: `isSame(evaluate(x - 1), x - 1)`.
+
 - **An angle is equal to the same angle converted to or from radians**
   (CE-4309). `15.1 deg == (15.1 deg |> rad)` was `False` and is now `True`, and
   so is `15 deg == quantity(0.2617993877991494, rad)`. The rounding of the
