@@ -4846,6 +4846,16 @@ several clauses), or has another declared type than the first
 an annotated variable are not in its function literal. A constant that holds a
 function is kept (`docs/SCOPING-MODEL.md`).
 
+After a `function` definition of `f`, a later `let` or `const` of `f` needs no
+such step: a call boxed with the first definition has the new one
+(`currentDefinition()`, `boxed-expression/binders.ts`), and is compiled with it.
+The compilation declines when the operands of the call were put in order for
+the first definition and the new one needs others (another default, named
+arguments in another order): with `function f(x: real, k: real = 2) { x * k }`
+and `function g(u: real) { f(u) }`, a later `let f = (x: real) => x + 100`
+declines `g(t)`. The same holds after a second `function` definition. Define
+`g` again to compile it.
+
 A recursive or mutually recursive user function compiles to real recursion on
 the JavaScript target, with no depth guard: a runaway recursion throws a
 `RangeError` from the JavaScript stack, as an unbounded `Loop` already runs

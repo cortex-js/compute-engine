@@ -5416,6 +5416,9 @@ export function snapshotRunVariables(
     s: Expression & { symbol: string },
     over: (held: Expression) => Expression
   ): Expression => {
+    // The value of the name of a function keeps that function: it is not a
+    // read of what the name holds now.
+    if ((s as { _isFunctionValue?: boolean })._isFunctionValue) return s;
     if (only === undefined) {
       const constant = heldConstantValue(s);
       if (constant !== undefined) return over(constant);
@@ -7656,6 +7659,12 @@ function overSavedValues(
     own: BoxedValueDefinition | BoxedOperatorDefinition | undefined
   ): void => {
     if (own !== undefined && bound.has(own)) return;
+    // The value of the name of a function keeps that function.
+    const held = e as {
+      _isFunctionValue?: boolean;
+      _callsFunctionValue?: boolean;
+    };
+    if (held._isFunctionValue || held._callsFunctionValue) return;
     // An occurrence bound to a constant reads its own definition, also under
     // a local of the same name.
     const bindingOfUse = e.valueDefinition;

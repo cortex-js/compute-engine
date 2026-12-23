@@ -21,7 +21,9 @@ import {
   unitCounterOfOperands,
 } from '../binding-unit.js';
 import {
+  anyFunctionReplaced,
   callableBindingInContext,
+  currentDefinition,
   markCallableHome,
   hasCallableHome,
   sameBindingDef,
@@ -1442,9 +1444,21 @@ export class BoxedFunction
   // environment are `#private`, behind an accessor, as `engine` is
   // (`_BoxedExpression`).
   #def: BoxedDefinition | undefined | null;
+  // The definition of a function that a later program declared again is the
+  // new one (`currentDefinition()`). This getter is read many times for each
+  // evaluation, so it tests one flag in the usual case.
   private get _def(): BoxedDefinition | undefined | null {
-    return this.#def;
+    const def = this.#def;
+    if (!anyFunctionReplaced || !def || this._callsFunctionValue) return def;
+    return currentDefinition(this.engine, def);
   }
+
+  /** `true` for a call whose callee is a function value: in the function that
+   * `w(f)` gives with `function w(k) { (x) => k(x) }`, the call `f(x)` is a
+   * call of the value of `k`. It keeps that function when a program declares
+   * the name again (`BoxedSymbol._asFunctionValue()`).
+   * @internal */
+  _callsFunctionValue = false;
   private set _def(def: BoxedDefinition | undefined | null) {
     this.#def = def;
   }

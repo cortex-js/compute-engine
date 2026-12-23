@@ -1356,6 +1356,18 @@ export function userBinding(
     ? od._lambdaLiteral
     : (e.valueDefinition?.value as Expression | undefined);
   if (key === undefined || !isFunction(value, 'Function')) return undefined;
+  // The operands were put in order, with the defaults, for the function that
+  // the name held when the call was boxed. The interpreter boxes the call
+  // again (`_reboxedForCallee()`).
+  if (
+    (
+      e as { _reboxedForCallee?: () => Expression | undefined }
+    )._reboxedForCallee?.() !== undefined
+  )
+    decline(
+      e,
+      `a call of \`${e.operator}\`, whose new definition has other parameters`
+    );
   // A variable that a later program declared again: `withCurrentCallees()`
   // gave the replaced definition the current function, and the key is the
   // current definition, so that a call boxed now names the same function. A

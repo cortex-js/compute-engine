@@ -161,7 +161,9 @@ import { sameBinding } from './compare.js';
 import {
   evaluateInOwnBindings,
   evaluateInOwnBindingsAsync,
+  anyFunctionReplaced,
   bindingInContext,
+  currentDefinition,
   freeNameBindingAndScope,
   homeChainBinding,
   readsActivation,
@@ -169,6 +171,7 @@ import {
   assertLiveRead,
 } from './binders.js';
 import { containsObject } from './object-walk.js';
+import { isLibraryDefinition } from './implicit-variable-rule.js';
 import { isTransitivelyPure } from './transitive-purity.js';
 import { normalizeCount, smallCount } from './collection-count.js';
 import { beginStoreGuard } from './store-guard.js';
@@ -397,8 +400,38 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
   // environment are `#private`, behind an accessor, as `engine` is
   // (`_BoxedExpression`).
   readonly #def: BoxedDefinition | undefined;
+  // The definition of a function that a later program declared again is the
+  // new one (`currentDefinition()`). This getter is read many times for each
+  // evaluation, so it tests one flag in the usual case.
   private get _def(): BoxedDefinition | undefined {
-    return this.#def;
+    const def = this.#def;
+    if (!anyFunctionReplaced || !def || this._isFunctionValue) return def;
+    return currentDefinition(this.engine, def);
+  }
+
+  /** `true` for a name that is the VALUE of an evaluation: the function that
+   * the name held then (`_asFunctionValue()`).
+   * @internal */
+  _isFunctionValue = false;
+
+  /** The value of the name of a function made with `function` (or by the
+   * host) is the name, bound to its definition. The variable, the list or the
+   * parameter that receives it keeps that function when a program declares the
+   * name again: after `let h = f` and `let f = (x) => h(x) + 10`, `h` is the
+   * earlier function. The names of the library cannot be replaced, and their
+   * shared symbols stay as they are. */
+  private _asFunctionValue(): BoxedSymbol {
+    const def = this._def;
+    if (
+      def === undefined ||
+      !('operator' in def) ||
+      this._isFunctionValue ||
+      isLibraryDefinition(this.engine, this._id, def)
+    )
+      return this;
+    const result = this._unshared();
+    result._isFunctionValue = true;
+    return result;
   }
 
   /**
@@ -645,6 +678,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     result._parseScope = this._parseScope;
     // A copy for diagnostics keeps the structural form of its source.
     if (this._structuralForm) result._structuralForm = true;
+    if (this._isFunctionValue) result._isFunctionValue = true;
     if (this._narrowedType !== undefined)
       result._narrowedType = this._narrowedType;
     // A copy of a qualified name (the canonical form of a `Module` node) is
@@ -1638,6 +1672,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
    */
   _readDefinition(): BoxedDefinition | undefined {
     const def = this._def;
+    if (this._isFunctionValue) return def;
     if (def !== undefined)
       return readsActivation(def) ? undefined : this._homeBinding(def);
     if (!this._isFreeName) return undefined;
@@ -2974,7 +3009,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     if (canonical) return canonical.evaluate(options);
 
     const def = this.valueDefinition;
-    if (!def) return this;
+    if (!def) return this._asFunctionValue();
     const uninitialized = this._uninitializedRead();
     if (uninitialized) return uninitialized;
     // Debug invariant (§3 of the binder-mechanism design): a resolution site,
@@ -3198,7 +3233,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     const canonical = this._canonicalToEvaluate();
     if (canonical) return canonical.evaluateAsync(options);
     const def = this.valueDefinition;
-    if (!def) return this;
+    if (!def) return this._asFunctionValue();
     const uninitialized = this._uninitializedRead();
     if (uninitialized) return uninitialized;
     if (this.engine._debugBindings) this._assertLiveRead(def);

@@ -397,6 +397,31 @@ lazy view. Declaring another binding with the same name does not redirect them.
 Parameters, block locals and iterator variables read the activation belonging
 to their invocation; an unrelated invocation cannot intercept the call.
 
+A `let` or a `const` of a later program that declares a function again, in the
+same scope, replaces its binding. A call or a callback that was boxed with a
+`function` definition then has the definition that the scope holds
+(`noteReplacedFunction()`, `currentDefinition()`, `binders.ts`): after
+`function f(x) { x + 1 }` and `function g() { f(1) }`, a later
+`let f = (x) => x + 100` makes `g()` give 101. Until a declaration gives the
+variable its value, an evaluation reads the definition just before it, a
+function or a variable (`definitionBeforeValue()`): in place of that program,
+`let f = g()` stores 2.
+
+A value that was stored before keeps the earlier function. The value of the
+name of a function is the name with its definition
+(`BoxedSymbol._asFunctionValue()`), so after `let h = f`, `h(1)` is 2 and
+`let f = (x) => h(x) + 10` is not recursive. A lazy collection that calls the
+function is listed before the declaration writes its value
+(`listCollectionsOfReplacedFunction()`, `library/core.ts`): after
+`let ys = [f(x) for x in 1..3]`, `ys` stays `[2, 3, 4]`. An infinite collection,
+or one whose source has more than `ce.maxCollectionSize` elements, is not listed:
+`map(f, 1..oo)` keeps the earlier function, and `map(x => f(x), 1..oo)` calls
+the new one. The stored function keeps its own body only: a call in that body, also a recursive
+call, reads the definition that the name has now. The initializer reads
+a record of its own (`detachedDefinition()`): after `let f = f`, `f(1)` is 2.
+When the name is an import view, the record belongs to the module, and the
+calls made with it keep the function of the module.
+
 Assigning a closure to a name that its body reads as another binding does not
 redirect that read. With `h = n ↦ Block(g := z ↦ 0, z ↦ g(z) + n)` and
 `k = n ↦ Block(g := h(n), z ↦ g(z) + n)`, the closure that `h(1)` returns reads

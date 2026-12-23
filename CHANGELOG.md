@@ -2,6 +2,28 @@
 
 ### Resolved Issues
 
+- **After a function made with `function` is declared again with `let` or
+  `const` in a later program, the functions that call it use the new
+  definition** (CE-4249), in evaluation and in compiled code. After
+  `function f(x: real) { x + 1 }` and `function g(u: real) { f(u) }`, a later
+  `let f = (x: real) => x + 100` left `g(1)` at `2`; it is now `101`. The same
+  applies to a callback, `map(f, [1])`, and to an expression made before the new
+  declaration. A value stored before keeps the earlier function: after
+  `let h = f`, `h(1)` is `2`, so `let f = (x: real) => h(x) + 10` extends the
+  earlier `f`, and `let ys = [f(x) for x in 1..3]` stays `[2, 3, 4]`. Before the
+  declaration gives the new value, a call reads the definition just before it,
+  also when `f` was a variable: `let f = g(1)` was an error in that case. And
+  `let f = wrap(f)`, with `function wrap(k) { (x: real) => k(x) * 10 }`, gives a
+  function whose `f(1)` is `20`; it was a recursion error.
+
+- **A compiled call of a function that is defined again with other parameters no
+  longer gives a wrong number** (CE-4249). After
+  `function f(x: real, k: real) { x - k }` and
+  `function g(u: real) { f(k: 3, x: u) }`, a second definition
+  `function f(k: real, x: real) { x - k }` made the compiled `g(1)` return `2`,
+  where the interpreter gives `-2`. The compilation now declines: define `g`
+  again to compile it.
+
 - **A value piped into an integral with a slot takes the place of the slot**
   (CE-4421). `3 |> integrate(_*t, t)` was `9/2 * _1` and is now `3/2 * t^2`, and
   `3 |> integrate(_*t, (t, 0, 1))` was an error and is now `3/2`. A formula given

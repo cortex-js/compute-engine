@@ -69,6 +69,7 @@ type UserFunctionDefinition = BoxedOperatorDefinition & {
     refresh: (literal: Expression) => void,
     recursive?: boolean
   ) => boolean;
+  _followEffectsOfLiteral?: () => boolean;
   _clearRecursiveResult?: () => boolean;
   _restoreClearedResult?: () => boolean;
   _signatureSkeleton?: unknown;
@@ -204,6 +205,9 @@ function rederiveWave(
         typeWrite();
       }
       const changed = new Set<string>();
+      for (const index of members)
+        if (all[index]._followEffectsOfLiteral?.())
+          changed.add(all[index].name);
       for (let round = 0; round <= (cyclic ? all.length : 0); round++) {
         let changedInRound = false;
         for (const index of members) {

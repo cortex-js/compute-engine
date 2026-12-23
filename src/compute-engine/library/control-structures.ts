@@ -36,7 +36,10 @@ import {
 import { isLiteralUnitOperand } from '../boxed-expression/operand-evaluation.js';
 import {
   isBinderVariable,
+  detachedDefinition,
   markCallableHome,
+  notePrecedingDefinition,
+  noteReplacedFunction,
   noteReplacedVariable,
   sameBindingDef,
   withCallableBinding,
@@ -6580,10 +6583,12 @@ function canonicalSequence(
     const earlier = parent.bindings.get(name);
     if (earlier === undefined || earlier === hoisted) return;
     if (isValueDef(earlier) && earlier.value.isConstant) return;
-    initializerOuters!.set(name, earlier);
+    initializerOuters!.set(name, detachedDefinition(earlier));
     standInNames.add(name);
+    const isView = isImportView(parent, name);
     beforeScopeWrite(ce, parent, name);
     parent.bindings.set(name, hoisted);
+    if (!isView) noteReplacedFunction(earlier, parent, name, hoisted);
     noteScopeDeclaration(parent);
     ce._noteStateEvent({
       kind: 'declare',
@@ -6626,9 +6631,13 @@ function canonicalSequence(
       }
       return;
     }
+    // An import view holds the binding record of the module, whose own calls
+    // read it: they must not follow a declaration of this scope.
+    const replaced =
+      program && !isImportView(scope, name) ? existing : undefined;
     if (program && existing !== undefined) {
       previousBindings!.set(name, existing);
-      initializerOuters!.set(name, existing);
+      initializerOuters!.set(name, detachedDefinition(existing));
       noteReplacedVariable(ce);
     }
     // A view left by an earlier program is replaced as any binding of an
@@ -6659,6 +6668,10 @@ function canonicalSequence(
     const hoisted = isConstant
       ? withConstantDeclaration(ce, name, declare)
       : declare();
+    if (program && existing !== undefined && existing !== hoisted)
+      notePrecedingDefinition(hoisted, existing);
+    if (replaced !== undefined && replaced !== hoisted)
+      noteReplacedFunction(replaced, scope, name, hoisted);
     standInDeclared(scope, name, hoisted);
     // A block local, not a free symbol: see `_blockLocal`.
     if (isValueDef(hoisted)) {
