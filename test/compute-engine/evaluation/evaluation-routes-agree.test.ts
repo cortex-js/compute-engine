@@ -15,6 +15,8 @@ import type { MathJsonExpression } from '../../../src/math-json/types';
 const double: MathJsonExpression = ['Function', ['Multiply', 't', 2], 't'];
 const overTwo: MathJsonExpression = ['Function', ['Greater', 't', 2], 't'];
 
+type Options = Parameters<Expression['evaluate']>[0];
+
 const OPERANDS: MathJsonExpression[] = [
   2,
   -3,
@@ -197,6 +199,52 @@ describe('evaluate() and evaluateAsync() give the same value', () => {
       ['List', 2, 4, 6],
       ['List', 2, 4, 6],
     ]);
+  });
+
+  // The steps after the handler: an error in the result, a string that is known
+  // only after the evaluation, a lazy result to materialize, a pole.
+  const boom: MathJsonExpression = ['Error', "'boom'"];
+  test.each<[string, MathJsonExpression, Options, unknown]>([
+    [
+      'the error of an operand that a selection takes',
+      ['Sin', ['If', 'False', 5, boom]],
+      {},
+      [
+        'Error',
+        "'boom'",
+        ['ErrorTrace', ['ErrorFrame', "'If'", 3], ['ErrorFrame', "'Sin'", 1]],
+      ],
+    ],
+    [
+      'an error that a selection does not take',
+      ['Add', 1, ['If', 'True', 5, boom]],
+      {},
+      6,
+    ],
+    ['a string that an operand computes', ['Reverse', ['name']], {}, "'cba'"],
+    [
+      'a lazy result, materialized',
+      ['Insert', ['Range', 1, 200], 2, 99],
+      { materialization: true },
+      ['List', 1, 99, ...Array.from({ length: 199 }, (_, i) => i + 2)],
+    ],
+    [
+      'a pole',
+      ['Digamma', ['Subtract', 1, 3]],
+      { numericApproximation: true },
+      'ComplexInfinity',
+    ],
+  ])('%s', async (_, json, options, expected) => {
+    const boxed = () => {
+      const ce = new ComputeEngine();
+      ce.declare('name', {
+        signature: '() -> any',
+        evaluate: () => ce.string('abc'),
+      });
+      return ce.box(json);
+    };
+    expect(boxed().evaluate(options).json).toEqual(expected);
+    expect((await boxed().evaluateAsync(options)).json).toEqual(expected);
   });
 
   // Known differences. A test here fails when the two values become equal:

@@ -1300,6 +1300,21 @@ function holdsUnboundedElementMemo(
   return holds;
 }
 
+/**
+ * How an error in the result of a node becomes the value of the node
+ * (`BoxedFunction._resultErrorRule()`):
+ *
+ * - `'selecting'`: the node is valid and its operator selects among its
+ *   operands;
+ * - `'operand'`: the node is valid, and its handler demands its operands;
+ * - `'invalid-node'`: the node held an error when it was boxed, and its
+ *   handler runs;
+ * - `'refused-source'`: only the error of a collection operand without
+ *   positions is read (`BoxedFunction._refusedUnindexedSourceError()`).
+ */
+type ResultErrorRule =
+  'selecting' | 'operand' | 'invalid-node' | 'refused-source';
+
 /** What `BoxedFunction._prepareHandlerCall()` computed for the call of the
  * `evaluate` handler of a node. */
 class PreparedHandlerCall {
@@ -10841,38 +10856,80 @@ export class BoxedFunction
 
   _computeValue(options?: Partial<EvaluateOptions>): () => Expression {
     const compute = this._computeValueUnabsorbed(options);
+    const rule = this._resultErrorRule();
+    if (rule === undefined) return compute;
+    // The frame of this function is on the JavaScript stack while the handler
+    // runs, at each level of a recursion. A call with several arguments makes
+    // the frame larger, so `_absorbedResult()` takes one object, which is made
+    // only for a result that holds an error.
+    return () => {
+      // Read before the evaluation, for `_deferredErrorFrame()`.
+      const since = errorRecordCount;
+      const result = compute();
+      return result.isValid
+        ? result
+        : this._absorbedResult({ rule, result, since, options });
+    };
+  }
+
+  /**
+   * How an error in the result of this node becomes the value of the node
+   * (`_absorbedResult()`), or `undefined` when the result is the value as it
+   * is. `evaluate()` and `evaluateAsync()` both read it once, before the
+   * evaluation: it depends on the definition and on the operands as written.
+   *
+   * For a node that was valid at boxing time, step 4-err bubbles an operand
+   * that evaluates to an error, but only an operand that the framework
+   * evaluates. A LAZY operator that demands every operand (`Add`,
+   * `Multiply`) evaluates them inside its handler, so such an error is in
+   * its RESULT instead: `1 + Length(5)` gives the invalid tree
+   * `1 + Error(…)`. `docs/ERROR-MODEL.md` §3 makes that error the value of
+   * the node, under the same exclusions (`_absorbsEvaluatedOperandError()`):
+   * an observer and a collection head keep their result. A SELECTING
+   * operator decides for itself, but the error of the arm that it returns
+   * still needs the frame of this node on its breadcrumb.
+   *
+   * For an invalid node, this is the late half of the demanded-operands rule
+   * (`_absorbsErrorAfterHandler()`): the handler runs on the invalid tree,
+   * and only an error that reached its result, which a selection demanded,
+   * bubbles.
+   */
+  private _resultErrorRule(): ResultErrorRule | undefined {
     if (this.isValid) {
-      // A node valid at boxing time. Step 4-err bubbles an operand that
-      // evaluates to an error — but only for operands the framework
-      // evaluates. A LAZY operator that demands every operand (`Add`,
-      // `Multiply`) evaluates them inside its handler, so such an error
-      // surfaces in its RESULT instead: `1 + Length(5)` came back as the
-      // invalid tree `1 + Error(…)`. `docs/ERROR-MODEL.md` §3 makes that
-      // error the node's value, under the same exclusions
-      // (`_absorbsEvaluatedOperandError`). A SELECTING operator is excluded
-      // there because it decides for itself, but the demanded arm's error it
-      // returns still owes the operator hop on its breadcrumb, which
-      // `_resultError` adds. The predicates depend only on the definition,
-      // so they are read here, once, and an excluded node — an observer, a
-      // collection head — keeps the unwrapped `compute`. A valid result, the
-      // common case, pays one cached `isValid` read; a frozen collection or
-      // an undecided selection in the result is returned as it is
-      // (`errorValue` does not descend into them).
-      const selecting = this._defersErrorAbsorption();
-      if (!selecting && !this._absorbsEvaluatedOperandError()) {
-        if (!this._mayRefuseUnindexedSource()) return compute;
-        return () => {
-          const result = compute();
-          if (result.isValid) return result;
-          return this._refusedUnindexedSourceError(result) ?? result;
-        };
-      }
-      return () => {
-        // Read before the evaluation, for `_deferredErrorFrame()`.
-        const since = errorRecordCount;
-        const result = compute();
-        if (result.isValid) return result;
-        if (selecting) return this._resultError(result, since) ?? result;
+      if (this._defersErrorAbsorption()) return 'selecting';
+      if (this._absorbsEvaluatedOperandError()) return 'operand';
+    } else if (this._absorbsErrorAfterHandler()) return 'invalid-node';
+    return this._mayRefuseUnindexedSource() ? 'refused-source' : undefined;
+  }
+
+  /**
+   * The value of this node, from an invalid result of its evaluation: the
+   * error that `rule` (`_resultErrorRule()`) finds in `result`, or `result`.
+   *
+   * A valid result holds no error, so the callers return it after one cached
+   * `isValid` read. A frozen collection or an undecided selection in the
+   * result is returned as it is (`errorValue()` does not descend into them).
+   * `since` is the value of `errorRecordCount` when the evaluation began.
+   */
+  private _absorbedResult({
+    rule,
+    result,
+    since,
+    options,
+  }: {
+    rule: ResultErrorRule;
+    result: Expression;
+    since: number;
+    options: Partial<EvaluateOptions> | undefined;
+  }): Expression {
+    switch (rule) {
+      case 'selecting':
+        return this._resultError(result, since) ?? result;
+      case 'invalid-node':
+        return this._errorAfterHandler(result, since) ?? result;
+      case 'refused-source':
+        return this._refusedUnindexedSourceError(result) ?? result;
+      case 'operand':
         return (
           this._refusedArgumentError(result) ??
           this._evaluatedOperandResultError(result, since) ??
@@ -10882,24 +10939,7 @@ export class BoxedFunction
           errorValue(result) ??
           result
         );
-      };
     }
-    // The late half of the demanded-operands rule
-    // (`_absorbsErrorAfterHandler`): the handler runs on the invalid tree,
-    // and only an error that reached its RESULT — i.e. one a selection
-    // actually demanded — bubbles.
-    if (!this._absorbsErrorAfterHandler()) {
-      if (!this._mayRefuseUnindexedSource()) return compute;
-      return () => {
-        const result = compute();
-        return this._refusedUnindexedSourceError(result) ?? result;
-      };
-    }
-    return () => {
-      const since = errorRecordCount;
-      const result = compute();
-      return this._errorAfterHandler(result, since) ?? result;
-    };
   }
 
   /** The error that bubbles from the result of the handler of an invalid
@@ -12372,61 +12412,9 @@ export class BoxedFunction
     evalResult: Expression | undefined,
     options: Partial<EvaluateOptions> | undefined
   ): Expression {
-    const { def, tail, tupleSources, numericApproximation } = call;
-
-    // Fallback to a symbolic result if we could not evaluate. For a SCOPED
-    // operator with NO evaluate handler (a lazy scoped collection —
-    // `Comprehension`), whose operands did not change (all held), return
-    // THIS instance rather than re-boxing: re-canonicalizing would create a
-    // FRESH local scope with fresh bindings while the already-canonical
-    // children keep their bindings into the original scope — a split that
-    // makes the children blind to any value later installed in the new
-    // scope (a comprehension walk's index values).
-    //
-    // An IMPURE lazy view with an element memo and NO evaluate handler
-    // (`Map`, `Filter`, `Tabulate`) whose operands did not change is also
-    // THIS instance. The element memo is kept per instance
-    // (`collection-element-memo.ts`), and one instance of a collection has
-    // one set of random draws (`docs/RANDOMNESS-MODEL.md` §6, "One
-    // instance, one draw set"). A re-box of the same operands is a new
-    // instance with an empty memo, so each evaluation of a symbol that
-    // holds a `Map` with a random body gave a view that drew again:
-    // `(v[2], v[2], v)` gave three different second elements (CE-1125).
-    // A PURE view is also THIS instance when an evaluation made it
-    // (`_keepsInstance()`). Otherwise it keeps the re-box: its elements do
-    // not depend on the instance, and the re-canonicalization folds an
-    // application that was built without its canonical handler. The
-    // conditional-value lift builds `Join([1, 2], [3])` with `_fn()` inside
-    // `If(c, …)`, and only the re-box makes it the list `[1, 2, 3]` that
-    // the canonical form of `Join([1, 2], [3])` is.
-    //
-    // All other operators must keep re-boxing: the re-canonicalization of
-    // the tail is essential both for non-scoped operators (e.g. the
-    // broadcast/tensor contraction of `Multiply` on operands that became
-    // collections) and for scoped operators WITH a handler that declined
-    // (e.g. a symbolic `Sum`, whose re-canonicalization performs big-op
-    // cleanups the rubi pipeline depends on).
-    //
-    // The re-box keeps the binding of this node (`withCallableBinding()`):
-    // a lookup of the name in the current scope can find another
-    // definition (a head declared again in an inner scope, or a scope
-    // that was popped), and the result must denote the definition this
-    // node was bound to (`docs/SCOPING-MODEL.md`, "Callable resolution").
-    // The hooks of a value kind are read from that definition: `GF8(1)`
-    // made before a scope that declares another `GF8` keeps the hooks of
-    // the first `GF8` when it is evaluated in that scope.
+    const { def, tail } = call;
     const result =
-      evalResult ??
-      ((this._localScope !== undefined || this._keepsInstance(def)) &&
-      def.evaluate === undefined &&
-      this.isCanonical &&
-      tail.every((x, i) => x === this._ops[i])
-        ? this
-        : this._withParseScope(() =>
-            withCallableBinding(this, () =>
-              this.engine.function(this._operator, tail)
-            )
-          ));
+      evalResult ?? this._declinedCall(def, tail, def.evaluate !== undefined);
 
     // 6a/ String preservation, re-checked on the RESULT. Step 2d could only
     // see the node as authored, whose type may be a union that resolves to
@@ -12443,19 +12431,95 @@ export class BoxedFunction
       handlerMaterializedElements(def, this._operator, result)
     );
     if (materializedResult !== result) return materializedResult;
-    if (tupleSources)
-      recordNumericTupleSources(
-        result,
-        tupleSources,
-        tail,
-        evalResult === undefined
-      );
 
-    // 6c/ Pole-aware numeric evaluation: at a known pole, N() yields
-    // ComplexInfinity rather than NaN/garbage (analytic-property store).
-    if (numericApproximation)
-      return applyPoleOverride(this.engine, this._operator, tail, result);
-    return result;
+    return this._finishedResult(
+      result,
+      tail,
+      call.tupleSources,
+      evalResult === undefined,
+      call.numericApproximation
+    );
+  }
+
+  /**
+   * The result of this node when no handler gave a value: the operator over
+   * the evaluated operands `tail`, or this node. `hasHandler` is true when
+   * the route has a handler to call, which then declined.
+   *
+   * It is this node, not a re-box, in two cases. The first is a SCOPED
+   * operator with NO evaluate handler (a lazy scoped collection,
+   * `Comprehension`) whose operands did not change (all held):
+   * re-canonicalizing would create a FRESH local scope with fresh bindings
+   * while the already-canonical children keep their bindings into the
+   * original scope, a split that makes the children blind to any value
+   * later installed in the new scope (a comprehension walk's index values).
+   *
+   * An IMPURE lazy view with an element memo and NO evaluate handler
+   * (`Map`, `Filter`, `Tabulate`) whose operands did not change is also
+   * THIS instance. The element memo is kept per instance
+   * (`collection-element-memo.ts`), and one instance of a collection has
+   * one set of random draws (`docs/RANDOMNESS-MODEL.md` §6, "One
+   * instance, one draw set"). A re-box of the same operands is a new
+   * instance with an empty memo, so each evaluation of a symbol that
+   * holds a `Map` with a random body gave a view that drew again:
+   * `(v[2], v[2], v)` gave three different second elements (CE-1125).
+   * A PURE finite view with a callback is also THIS instance when an
+   * evaluation made it (`_keepsInstance()`). Otherwise it keeps the re-box: its elements do
+   * not depend on the instance, and the re-canonicalization folds an
+   * application that was built without its canonical handler. The
+   * conditional-value lift builds `Join([1, 2], [3])` with `_fn()` inside
+   * `If(c, …)`, and only the re-box makes it the list `[1, 2, 3]` that
+   * the canonical form of `Join([1, 2], [3])` is.
+   *
+   * All other operators must keep re-boxing: the re-canonicalization of
+   * the tail is essential both for non-scoped operators (e.g. the
+   * broadcast/tensor contraction of `Multiply` on operands that became
+   * collections) and for scoped operators WITH a handler that declined
+   * (e.g. a symbolic `Sum`, whose re-canonicalization performs big-op
+   * cleanups the rubi pipeline depends on).
+   *
+   * The re-box keeps the binding of this node (`withCallableBinding()`):
+   * a lookup of the name in the current scope can find another
+   * definition (a head declared again in an inner scope, or a scope
+   * that was popped), and the result must denote the definition this
+   * node was bound to (`docs/SCOPING-MODEL.md`, "Callable resolution").
+   * The hooks of a value kind are read from that definition: `GF8(1)`
+   * made before a scope that declares another `GF8` keeps the hooks of
+   * the first `GF8` when it is evaluated in that scope.
+   */
+  private _declinedCall(
+    def: BoxedOperatorDefinition,
+    tail: ReadonlyArray<Expression>,
+    hasHandler: boolean
+  ): Expression {
+    return !hasHandler &&
+      (this._localScope !== undefined || this._keepsInstance(def)) &&
+      this.isCanonical &&
+      tail.every((x, i) => x === this._ops[i])
+      ? this
+      : this._withParseScope(() =>
+          withCallableBinding(this, () =>
+            this.engine.function(this._operator, tail)
+          )
+        );
+  }
+
+  /** Step 6c of the evaluation, the last one: the exact coordinates of an
+   * evaluated tuple are recorded, and a numeric evaluation at a known pole
+   * gives `ComplexInfinity` and not `NaN` (`applyPoleOverride()`).
+   * `declined` is true when no handler gave `result` (`_declinedCall()`). */
+  private _finishedResult(
+    result: Expression,
+    tail: ReadonlyArray<Expression>,
+    tupleSources: PreparedHandlerCall['tupleSources'],
+    declined: boolean,
+    numericApproximation: boolean
+  ): Expression {
+    if (tupleSources)
+      recordNumericTupleSources(result, tupleSources, tail, declined);
+    return numericApproximation
+      ? applyPoleOverride(this.engine, this._operator, tail, result)
+      : result;
   }
 
   /**
@@ -12483,8 +12547,6 @@ export class BoxedFunction
     );
   }
 
-  /** `sourceValues` holds the values of eager operands that the finiteness
-   * read of this evaluation computed (`_evaluateAsyncUncounted()`). */
   /**
    * The answer of the `apply` dispatch of the value kinds for this call
    * (`kindApply()`, `kind-dispatch.ts`), or `undefined` when this call is
@@ -12514,49 +12576,21 @@ export class BoxedFunction
     );
   }
 
+  /** `sourceValues` holds the values of eager operands that the finiteness
+   * read of this evaluation computed (`_evaluateAsyncUncounted()`). */
   _computeValueAsync(
     options?: Partial<EvaluateOptions>,
     sourceValues?: EagerSourceValues
   ): () => Promise<Expression> {
     const compute = this._computeValueAsyncUnabsorbed(options, sourceValues);
-    // Late error absorption, mirroring `_computeValue` — both branches.
-    if (this.isValid) {
-      const selecting = this._defersErrorAbsorption();
-      if (!selecting && !this._absorbsEvaluatedOperandError()) {
-        if (!this._mayRefuseUnindexedSource()) return compute;
-        return async () => {
-          const result = await compute();
-          if (result.isValid) return result;
-          return this._refusedUnindexedSourceError(result) ?? result;
-        };
-      }
-      return async () => {
-        const since = errorRecordCount;
-        const result = await compute();
-        if (result.isValid) return result;
-        if (selecting) return this._resultError(result, since) ?? result;
-        return (
-          this._refusedArgumentError(result) ??
-          this._evaluatedOperandResultError(result, since) ??
-          this.engine.withEvaluationContext(options, () =>
-            this._operandValueTypeError(result)
-          ) ??
-          errorValue(result) ??
-          result
-        );
-      };
-    }
-    if (!this._absorbsErrorAfterHandler()) {
-      if (!this._mayRefuseUnindexedSource()) return compute;
-      return async () => {
-        const result = await compute();
-        return this._refusedUnindexedSourceError(result) ?? result;
-      };
-    }
+    const rule = this._resultErrorRule();
+    if (rule === undefined) return compute;
     return async () => {
       const since = errorRecordCount;
       const result = await compute();
-      return this._errorAfterHandler(result, since) ?? result;
+      return result.isValid
+        ? result
+        : this._absorbedResult({ rule, result, since, options });
     };
   }
 
@@ -13580,9 +13614,8 @@ export class BoxedFunction
       }
 
       // The rest runs after the `await` above, so the engine slot is empty
-      // again; the string-preservation check and the pole override evaluate
-      // synchronously and must see this evaluation's registry and context
-      // stack.
+      // again. These steps evaluate synchronously and must see the registry
+      // and the context stack of this evaluation.
       const inContext = <T>(fn: () => T): T =>
         runWithEvaluationEffects(
           engine,
@@ -13591,70 +13624,43 @@ export class BoxedFunction
           contextStack,
           options?._precisionWindow
         );
-      // Handler-less no-operand-change identity: see the matching comment in
-      // the sync path. A scoped operator is not re-canonicalized into a
-      // fresh, split-off local scope, and an impure lazy view with an
-      // element memo keeps its one instance and its one set of draws; every
-      // other operator keeps the essential re-box.
-      const result = inContext(
-        () =>
-          value ??
-          ((isScoped || this._keepsInstance(def)) &&
-          def.evaluate === undefined &&
-          def.evaluateAsync === undefined &&
-          this.isCanonical &&
-          tail.every((x, i) => x === this._ops[i])
-            ? this
-            : this._withParseScope(() =>
-                withCallableBinding(this, () =>
-                  engine.function(this._operator, tail)
-                )
-              ))
-      );
-
-      // 6a/ String preservation, re-checked on the RESULT. The step that
-      // ran before evaluation could only see the node as authored, whose
-      // type may be a union that resolves to `string` only once the
-      // operands are evaluated (see `evaluateStringPreservingResult`).
-      // Declines leave `result` untouched. Twin of step 6a in the sync
-      // path.
-      const preservedResult = inContext(() =>
-        evaluateStringPreservingResult(result)
-      );
-      if (preservedResult !== result) return preservedResult;
-
-      // 6b/ A lazy collection answered by the handler is materialized as
-      // asked (`materializeLazyResult`); twin of step 6b in the sync path.
-      // The elements are awaited (`materializeLazyResultAsync`), in the
-      // registry and the context stack of this evaluation.
-      if ((options?.materialization ?? false) !== false) {
-        const materializedResult = await materializeLazyResultAsync(
+      const finished = (result: Expression): Expression =>
+        this._finishedResult(
           result,
-          {
-            ...options,
-            _effects: effects,
-            _contextStack: contextStack,
-          },
-          handlerMaterializedElements(def, this._operator, result)
+          tail,
+          tupleSources,
+          value === undefined,
+          numericApproximation
         );
-        if (materializedResult !== result) return materializedResult;
-      }
-
-      if (tupleSources)
-        inContext(() =>
-          recordNumericTupleSources(
-            result,
-            tupleSources,
+      const materializes = (options?.materialization ?? false) !== false;
+      // 6a/ String preservation, as on the synchronous route. Without step
+      // 6b, the last step runs in the same slice.
+      const { result, done } = inContext(() => {
+        const result =
+          value ??
+          this._declinedCall(
+            def,
             tail,
-            value === undefined
-          )
-        );
-      // 6c/ Pole-aware numeric evaluation (see the sync path).
-      if (numericApproximation)
-        return inContext(() =>
-          applyPoleOverride(engine, this._operator, tail, result)
-        );
-      return result;
+            def.evaluate !== undefined || def.evaluateAsync !== undefined
+          );
+        const preserved = evaluateStringPreservingResult(result);
+        if (preserved !== result) return { result: preserved, done: true };
+        return materializes
+          ? { result, done: false }
+          : { result: finished(result), done: true };
+      });
+      if (done) return result;
+
+      // 6b/ As on the synchronous route, but the elements are awaited
+      // (`materializeLazyResultAsync`), in the registry and the context
+      // stack of this evaluation.
+      const materializedResult = await materializeLazyResultAsync(
+        result,
+        { ...options, _effects: effects, _contextStack: contextStack },
+        handlerMaterializedElements(def, this._operator, result)
+      );
+      if (materializedResult !== result) return materializedResult;
+      return inContext(() => finished(result));
     };
     return () => compute(false);
   }
