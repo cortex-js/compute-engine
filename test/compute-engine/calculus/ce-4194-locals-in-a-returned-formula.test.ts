@@ -170,6 +170,26 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
     expect(performance.now() - start).toBeLessThan(5000);
   });
 
+  test('CE-4134: a stored table of derivatives has the values of its elements', () => {
+    const f =
+      'function f(g) { [[D(g[i][j], evaluate(r)) for j in 1..2] for i in 1..2] }';
+    const call = 'f([[1, 0], [0, r^2]])';
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      `${f}\nprint(${call})\nlet b = ${call}\nprint(b)`
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual(['[[0,0],[0,2r]]', '[[0,0],[0,2r]]']);
+  });
+
   test('the asynchronous route gives the same values', async () => {
     for (const result of ['z => D(k*t, t)', '[D(k*t, t) for j in 1..2]']) {
       const read = result.startsWith('z') ? 'g(3)(1)' : 'g(3)[1]';

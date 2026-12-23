@@ -8877,15 +8877,40 @@ function atWrittenPoint(node: Expression, renamed: Expression): Expression {
 }
 
 /** The calculus node `node`, a function of its variables `names`, taken at
- * `points`. */
+ * `points`.
+ *
+ * `from`, when given, is the scope where `node` was written; it, or a scope
+ * around it, binds `names`. The scopes of `node` are then copied onto the body
+ * scope of the literal: around the node, a name of `names` is the parameter of
+ * the literal, not that binding. The value of a `D` is bound again on that
+ * chain (`symbolAround()`, `boxed-expression/utils.ts`). */
 function atPoint(
   node: Expression,
   names: readonly string[],
-  points: readonly Expression[]
+  points: readonly Expression[],
+  from?: Scope
 ): Expression {
   const ce = node.engine;
+  const make = () =>
+    ce.function('Function', [node, ...names.map((name) => ce.symbol(name))]);
+  // Made in `from`, the literal keeps the scopes between the renamed binder and
+  // the node: the local `j` of `do { let j = 3; D(k*j*p, k) + p }`.
+  let literal = from ? ce._inScope(from, make) : make();
+  const block = isFunction(literal, 'Function') ? literal.op1 : undefined;
+  const scope = block?.localScope;
+  if (from && scope && isFunction(literal) && isFunction(block)) {
+    const copy = rerootScopes(node, scope, new Map(), undefined, from);
+    const body = ce._fn(
+      'Block',
+      block.ops.map((op) => (op === node ? copy : op)),
+      { scope, metadata: { sourceOffsets: block.sourceOffsets } }
+    );
+    literal = ce._fn('Function', [body, ...literal.ops.slice(1)]);
+    resolveFunctionLiteralTypes(literal);
+    markFunctionLiteralCaptures(body);
+  }
   return ce.function('EvaluateAt', [
-    ce.function('Function', [node, ...names.map((name) => ce.symbol(name))]),
+    literal,
     points.length === 1 ? points[0] : ce.function('Tuple', points),
   ]);
 }
@@ -9295,7 +9320,8 @@ function renameBoundVariables(
           return atPoint(
             node,
             point,
-            point.map((name) => targets.get(name)!.symbol)
+            point.map((name) => targets.get(name)!.symbol),
+            outerScopeOf(node)
           );
         const renamed = renameBoundVariables(node, point, used, chosen);
         if (renamed === undefined) throw new UnavoidableCapture();
@@ -9678,7 +9704,11 @@ function rerootScopes(
     memo.set(parent, byNode);
   }
   byNode.set(expr, result);
-  const formula = result === expr ? undefined : parameterFormula(expr);
+  if (result === expr) return result;
+  // Without its mark, the requests of a pending formula would not run.
+  const bind = formulaBinder(expr);
+  if (bind && !pendingFormula(result)) deferFormula(result, bind);
+  const formula = parameterFormula(expr);
   if (formula) {
     // The formula as written can hold a canonical node, with a scope of its own:
     // the inner derivative of `D(p*D(k*u*p, u), t)`. The parent of that scope is

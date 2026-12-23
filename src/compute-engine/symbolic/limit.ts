@@ -2643,6 +2643,37 @@ function combineLimitsOfParts(
 }
 
 /**
+ * The order-three expansion can miss both powers in (exp(x)-1)^9/x^9.
+ * Expand the bases instead. If u starts with c*t^k, then u^m starts
+ * with c^m*t^(km). Only the leading term is needed for a quotient.
+ */
+function leadingTermOfPowerRatio(
+  num: Expression,
+  den: Expression,
+  x: string,
+  a: Expression,
+  dir: number,
+  ce: ComputeEngine
+): { v: number; coeff: () => Expression } | undefined {
+  if (!isFunction(num, 'Power') || !isFunction(den, 'Power')) return undefined;
+  const m = asExactSmallInteger(num.op2);
+  const n = asExactSmallInteger(den.op2);
+  if (m === null || n === null || m < 1 || n < 1) return undefined;
+  // Bound exact coefficient powers to the range of derivative chains
+  // this shortcut replaces.
+  if (Math.max(m, n) > MAX_LHOPITAL_STEPS) return undefined;
+  const u = laurentDataNear(num.op1, x, a, dir, ce, 3);
+  if (!u || u.v <= 0) return undefined;
+  const w = laurentDataNear(den.op1, x, a, dir, ce, 3);
+  if (!w || w.v <= 0) return undefined;
+  const c = u.coeff(u.v);
+  const d = w.coeff(w.v);
+  if (!isNumber(c) || !c.isExact || !c.isFinite) return undefined;
+  if (!isNumber(d) || !d.isExact || !d.isFinite) return undefined;
+  return { v: m * u.v - n * w.v, coeff: () => c.pow(m).div(d.pow(n)) };
+}
+
+/**
  * The limit of the quotient `num / den` at the finite point `a`: when the
  * limits of the parts are `0/0` or `∞/∞`, the Laurent expansion of the
  * quotient, then L'Hôpital (differentiate both and take the limit of the new
@@ -2680,9 +2711,16 @@ function limitOfQuotientAtFinite(
     // `√(x² + x³)` and `x` is again `0/0`, with a longer numerator).
     if (expandFirst) {
       const quotient = ce.function('Divide', [num, den]);
-      const L = laurentDataNear(quotient, x, a, dir, ce, 3);
-      const r = L ? limitOfLaurent(L, x, dir, ce) : undefined;
-      if (r !== undefined) return r;
+      const L =
+        laurentDataNear(quotient, x, a, dir, ce, 3) ??
+        leadingTermOfPowerRatio(num, den, x, a, dir, ce);
+      if (L) {
+        const r = limitOfLaurent(L, x, dir, ce);
+        if (r !== undefined) return r;
+        // The sides of an odd pole disagree. Differentiating the
+        // quotient repeatedly cannot produce a common limit.
+        if (dir === 0 && L.v < 0 && L.v % 2 !== 0) return undefined;
+      }
       // A denominator that is 0 everywhere: the quotient has no value, and
       // each quotient of derivatives is `0/0` again.
       if (den.evaluate().isSame(0)) return undefined;

@@ -245,6 +245,29 @@ describe('the static type of a Match', () => {
     );
   });
 
+  test.each([
+    // The value can be `Error("match-search-limit", s)`.
+    ['Set(a, b, c, ...r)', 'unknown'],
+    ['k * ...m', 'unknown'],
+    ['[k * ...m, 1]', 'unknown'],
+    // The number of matches does not grow with the subject.
+    ['a + b', 'integer'],
+    ['a - b', 'integer'],
+    ['(a + b) * (c + d)', 'integer'],
+    ['[h, ...t]', 'integer'],
+    // A dictionary pattern makes no search.
+    ['{x: k * ...m}', 'integer'],
+  ])(
+    'the search for a match that a guard accepts: %s (CE-4168)',
+    (pattern, type) => {
+      const f = (guard: string) =>
+        run(`function f(s) { match s { ${pattern}${guard} => 1; _ => 0 } }\nf`)
+          .type;
+      expect(f(' if s == 0')).toBe(`(s: unknown) -> ${type}`);
+      expect(f('')).toBe('(s: unknown) -> integer');
+    }
+  );
+
   test('a call of a function whose result is unknown is not typed nothing', () => {
     // The walk of the body at the call typed each case `nothing`.
     expect(

@@ -80,6 +80,24 @@ describe('CE-4190: an index does not capture a name of a formula in a calculus o
     ['[D(k*t*p, t) + D(k*p, k) for k in 1..2]', '[2k * t + 2t,4k * t + 4t]'],
     ['[D(k*k*p, k) + p for k in 1..2]', '[k * t + 3t,k * t + 12t]'],
     ['[D(p*t*D(k^2, k), t) for k in 1..2]', '[4k * t,8k * t]'],
+    // The value of the operator is in the index, inside another operation.
+    ['[sin(D(k*k*p, k)) for k in 1..2]', '[sin(3t),sin(12t)]'],
+    ['[[D(k*k*p, k), k] for k in 1..2]', '[[3t,1],[12t,2]]'],
+    ['[D(D(k*k*p, k), k) + p for k in 1..2]', '[k * t + 6t,k * t + 12t]'],
+    ['[integrate(k*p, k) - k for k in 1..2]', '[1/3 * t - 1,8/3 * t - 2]'],
+    // A scope between the index and the operator.
+    [
+      '[[D(k*j*p, k) + p for j in 1..2] for k in 1..2]',
+      '[[k * t + 2t,k * t + 4t],[k * t + 4t,k * t + 8t]]',
+    ],
+    [
+      '[do { let j = 3; D(k*j*p, k) + p } for k in 1..2]',
+      '[k * t + 6t,k * t + 12t]',
+    ],
+    [
+      '[(j => D(k*j*p, k) + p)(3) for k in 1..2]',
+      '[k * t + 6t,k * t + 12t]',
+    ],
   ])('%s with k*t', (body, expected) => {
     expect(run(`function g(p) { ${body} }\ng(k*t)`)).toBe(expected);
   });

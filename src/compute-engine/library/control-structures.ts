@@ -277,6 +277,7 @@ import {
   evaluateMatch,
   getMatchPlan,
 } from '../boxed-expression/match-dispatch.js';
+import { MAX_ACCEPT_STEPS } from '../boxed-expression/match.js';
 import { recordCaseBody } from '../boxed-expression/match-case-types.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { hasListingEffect } from '../boxed-expression/listed-element.js';
@@ -923,6 +924,92 @@ function mayBindCollectionHead(pattern: OperandDescriptor): boolean {
     default:
       return false;
   }
+}
+
+/** Whether a pattern holds a dictionary. The guard is then asked for one match,
+ * with no search (`matchInto()`, `match-dispatch.ts`). */
+function holdsDictionary(pattern: OperandDescriptor): boolean {
+  const s = pattern.structureOf?.();
+  if (s?.kind === 'application')
+    return s.head === 'Dictionary' || s.children.some(holdsDictionary);
+  return (
+    (s?.kind === 'tuple' || s?.kind === 'list-literal') &&
+    s.elements.some(holdsDictionary)
+  );
+}
+
+/** Whether the search for a match of `pattern` that a guard accepts can stop at
+ * its limit. Each alternative of `p1 | p2` has a search of its own; an
+ * `Alternatives` inside another pattern is matched as any other call. */
+function guardMayReachSearchLimit(
+  pattern: OperandDescriptor,
+  context: TypeHandlerContext
+): boolean {
+  const s = pattern.structureOf?.();
+  const alternatives =
+    s?.kind === 'application' && s.head === 'Alternatives'
+      ? s.children
+      : [pattern];
+  return alternatives.some(
+    (p) => !holdsDictionary(p) && maxMatches(p, context) > MAX_ACCEPT_STEPS
+  );
+}
+
+/** An upper bound of the number of matches that a search with a guard tries for
+ * `pattern`, for any subject (`MAX_ACCEPT_STEPS`, `match.ts`). A number of
+ * steps, not of different captures: the matcher tries the orders of a sum or a
+ * product by several routes, and counts the matches of its operands too.
+ *
+ * It is `Infinity` when the number grows with the subject: a rest in an
+ * operator whose operands match in any order (`k * ...m`), or two rests in a
+ * list. */
+function maxMatches(
+  pattern: OperandDescriptor,
+  context: TypeHandlerContext
+): number {
+  const s = pattern.structureOf?.();
+  if (s === undefined) return Infinity;
+  const operands =
+    s.kind === 'application'
+      ? s.children
+      : s.kind === 'tuple' || s.kind === 'list-literal'
+        ? s.elements
+        : [];
+  if (operands.length === 0 || isWildcardPattern(pattern)) return 1;
+  const head = s.kind === 'application' ? s.head : undefined;
+
+  const rests = operands.filter((x) => {
+    const p = x.structureOf?.();
+    if (p?.kind === 'symbol') return p.name.startsWith('__');
+    return (
+      p?.kind === 'application' &&
+      (p.head === 'WildcardSequence' || p.head === 'WildcardOptionalSequence')
+    );
+  }).length;
+  const counts = operands.map((x) => maxMatches(x, context));
+  const nested = counts.filter((n) => n > 1).length;
+  const product = counts.reduce((a, b) => a * b, 1);
+
+  // `_a - _b` is read as a sum (`matchSignedSum()`, `match.ts`).
+  const anyOrder =
+    head === 'Subtract' ||
+    (head !== undefined &&
+      context.engine.lookupDefinition(head)?.operator?.commutativeMatch ===
+        true);
+  if (!anyOrder) return rests > 1 ? Infinity : product * (1 + nested);
+  if (rests > 0) return Infinity;
+
+  let orders = 1;
+  for (let i = 2; i <= operands.length; i++) orders *= i;
+  const parts = operands.filter((x) => !isWildcardPattern(x)).length;
+  const steps = 3 * orders * product * (1 + parts);
+  // A product that keeps the order of its matrices has a limit 10 times lower
+  // (`matchOrderedProduct()`).
+  if (head === 'Multiply') return 10 * steps;
+  // A sum with a `Negate` is also read as a sum of signed terms, and so is a
+  // difference, whose second term becomes a `Negate`.
+  if (head === 'Subtract') return 3 * steps;
+  return head === 'Add' && parts > 0 ? 2 * steps : steps;
 }
 
 /** The type of a raw list or tuple of literals (`matchCaseBodyType()`), from
@@ -1844,7 +1931,9 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
         'its body to the captured values. Unlike `Which`, `Match` always ' +
         'decides: a symbolic subject that is not structurally a case still ' +
         'falls through to a wildcard case. No matching case yields ' +
-        '`Error("match-no-case", subject)`.',
+        '`Error("match-no-case", subject)`. A case with a guard whose search ' +
+        'for a match stops at its limit yields ' +
+        '`Error("match-search-limit", subject)`, and no later case is tried.',
       lazy: true,
       // `Match` is the rescue construct (error-propagation design §2, rung 1):
       // it decides on an ERROR subject instead of freezing with it, restoring
@@ -1869,8 +1958,11 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
         // guard), the value can be `Error("match-no-case", subject)`, which
         // no case body gives, so the `Match` is `unknown`:
         // `match n { == 0 => 1 }` is not an `integer` at `n = 3`.
+        // The same holds for `Error("match-search-limit", subject)`, which a
+        // case with a guard can give (`guardMayReachSearchLimit()`).
         const bodyTypes: Type[] = [];
         let takesEveryValue = false;
+        let mayReachSearchLimit = false;
         for (const c of ops.slice(1)) {
           const st = c?.structureOf?.();
           if (
@@ -1889,11 +1981,19 @@ export const CONTROL_STRUCTURES_LIBRARY: SymbolDefinitions[] = [
           );
           if (st.children.length === 2 && isWildcardPattern(st.children[0]))
             takesEveryValue = true;
+          else if (
+            st.children.length > 2 &&
+            !takesEveryValue &&
+            guardMayReachSearchLimit(st.children[0], context)
+          )
+            mayReachSearchLimit = true;
         }
         if (bodyTypes.length === 0)
           return BoxedType.forResult('nothing', context.engine._typeResolver);
         return BoxedType.forResult(
-          !takesEveryValue || bodyTypes.includes('unknown')
+          !takesEveryValue ||
+            mayReachSearchLimit ||
+            bodyTypes.includes('unknown')
             ? 'unknown'
             : widen(...bodyTypes),
           context.engine._typeResolver

@@ -377,12 +377,7 @@ check(
 function metricDerivatives(g: matrix, xs: list<symbol>) -> list {
   let n = length(xs)
   // `evaluate(xs[k])`: the variable of `D` is a name, and `xs[k]` is not one.
-  // workaround (CE-4134): with `D(g[i][j], …)`, the stored list keeps the
-  // names `i` and `j`; `evaluate` gives `D` the entry itself.
-  [
-    [[D(evaluate(g[i][j]), evaluate(xs[k])) for k in 1..n] for j in 1..n]
-    for i in 1..n
-  ]
+  [[[D(g[i][j], evaluate(xs[k])) for k in 1..n] for j in 1..n] for i in 1..n]
 }
 
 /// The Christoffel symbols of the first kind:

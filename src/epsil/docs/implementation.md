@@ -2195,6 +2195,9 @@ projection and the missing direction does not, so a program that distinguishes
 the two must not rely on `compile()` to preserve it.
 
 When no case matches, evaluation produces `Error("match-no-case", subject)`.
+When a case has a guard, and the search for a match that the guard accepts stops
+at its limit, evaluation produces `Error("match-search-limit", subject)` and
+tries no later case.
 
 ### Loops and control transfer
 

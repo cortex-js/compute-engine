@@ -48,10 +48,20 @@ import { parse as parseLatex } from '../latex-syntax/latex-syntax.js';
  * calls it; the other classes of expressions (a string, a dictionary) have
  * one match at most and do not (`firstAccepted()`). It is not combined with
  * `recursive` or `matchMissingTerms`.
+ *
+ * `onSearchLimit`: called when a search with `accept` gives no match, but a
+ * limit stopped it before it tried them all, and no part of the pattern shows
+ * that the subject does not match (`cannotMatch()`). The result of `match()`
+ * is `null`, as for no match.
+ *
+ * `captureTest`: a condition on one capture that `accept` requires, such as the
+ * type of a name. Only `cannotMatch()` reads it, to exclude a subject.
  */
 export type InternalMatchOptions = PatternMatchOptions & {
   calculus?: boolean;
   accept?: (captures: BoxedSubstitution) => boolean;
+  onSearchLimit?: () => void;
+  captureTest?: (name: string, value: Expression) => boolean;
 };
 
 /**
@@ -70,29 +80,68 @@ export type InternalMatchOptions = PatternMatchOptions & {
  *
  * `search`: the state of a search with `accept`, shared by all its steps.
  * `opposites` holds the opposite of each term that a `Negate` pattern was
- * tried on, so that a capture of it is one node (`acceptOnce()`).
+ * tried on, so that a capture of it is one node (`acceptOnce()`). `incomplete`
+ * is `true` when a limit made the search leave out some matches. `settled` is
+ * `true` when `accept` refused the only captures that a match can have.
  */
 type MatchOptions = InternalMatchOptions & {
   acceptVariants?: boolean;
   signedTerm?: boolean;
-  search?: {
-    engine: Expression['engine'];
-    steps: number;
-    opposites: Map<Expression, Expression>;
-  };
+  search?: SearchState;
 };
+
+type SearchState = {
+  engine: Expression['engine'];
+  steps: number;
+  opposites: Map<Expression, Expression>;
+  incomplete: boolean;
+  settled: boolean;
+};
+
+function newSearch(engine: Expression['engine']): SearchState {
+  return {
+    engine,
+    steps: 0,
+    opposites: new Map(),
+    incomplete: false,
+    settled: false,
+  };
+}
 
 /**
  * The number of matches, of the whole pattern or of an operand, that a search
  * with `accept` tries before it gives up. The number of matches of
  * a sum or a product grows as the factorial of the number of its operands. A
- * subject that reaches the limit does not match.
+ * subject that reaches the limit does not match, and `onSearchLimit` tells the
+ * caller that it is not known (`InternalMatchOptions`).
  */
-const MAX_ACCEPT_STEPS = 10_000;
+export const MAX_ACCEPT_STEPS = 10_000;
 
-/** Thrown by a search with `accept` that reaches `MAX_ACCEPT_STEPS`, and
- * caught by `match()`. */
-class SearchLimitError extends Error {}
+/** Thrown to end a search with `accept`, and caught by `matchOrStop()`: the
+ * search reached `MAX_ACCEPT_STEPS`, or it is settled. */
+class SearchStopped extends Error {}
+
+/** `matchOnce()`, or `null` when the search was stopped. */
+function matchOrStop(
+  expr: Expression,
+  pattern: Expression,
+  substitution: BoxedSubstitution,
+  options: MatchOptions
+): BoxedSubstitution | null {
+  try {
+    return matchOnce(expr, pattern, substitution, options);
+  } catch (e) {
+    if (!(e instanceof SearchStopped)) throw e;
+    return null;
+  }
+}
+
+/** Record that a limit makes the search leave out some matches. The result is
+ * `null`, the value of the part of the search that stops. */
+function leftOut(options: MatchOptions): null {
+  if (options.search !== undefined) options.search.incomplete = true;
+  return null;
+}
 
 /** `sub`, the captures of a complete match, or `null` when `options.accept`
  * refuses them. */
@@ -110,7 +159,11 @@ function accepted(
 function countStep(options: MatchOptions): void {
   const search = options.search;
   if (!search) return;
-  if (++search.steps > MAX_ACCEPT_STEPS) throw new SearchLimitError();
+  if (search.settled) throw new SearchStopped();
+  if (++search.steps > MAX_ACCEPT_STEPS) {
+    search.incomplete = true;
+    throw new SearchStopped();
+  }
   // A test can cost much more than a step of the matcher.
   if ((search.steps & 0x3f) === 0) checkDeadline(search.engine._deadlineFrame);
 }
@@ -151,9 +204,13 @@ function matchThen(
  * pattern can give the same captures. A capture that the matcher makes again
  * each time it reads the subject in another form (the numerator of `3/2` read
  * as a quotient) counts as a new one.
+ *
+ * A pattern with no name (`Set(_, _, ___)`) has one set of captures, the empty
+ * one: when it is refused, the search is settled.
  */
 function acceptOnce(
-  accept: (captures: BoxedSubstitution) => boolean
+  accept: (captures: BoxedSubstitution) => boolean,
+  search: SearchState
 ): (captures: BoxedSubstitution) => boolean {
   const ids = new Map<Expression, number>();
   // A capture is a part of the subject, or a call that the matcher made to
@@ -181,6 +238,7 @@ function acceptOnce(
     if (refused.has(key)) return false;
     if (accept(captures)) return true;
     refused.add(key);
+    if (key === '') search.settled = true;
     return false;
   };
 }
@@ -1466,7 +1524,7 @@ function matchCommutativeWithAnchors(
     if (wcType === 'Wildcard') {
       // Universal wildcard - try each remaining element
       for (let i = 0; i < remaining.length; i++) {
-        if (++captureCount > maxCaptures) return null;
+        if (++captureCount > maxCaptures) return leftOut(options);
         const newSub = captureWildcard(wcName, remaining[i], sub);
         if (newSub !== null) {
           const newRemaining = [...remaining];
@@ -1494,10 +1552,10 @@ function matchCommutativeWithAnchors(
 
       for (let count = maxCapture; count >= minCapture; count--) {
         // Try capturing 'count' elements from any positions
-        if (captureCount > maxCaptures) return null;
+        if (captureCount > maxCaptures) return leftOut(options);
         const combinations = getCombinations(remaining.length, count);
         for (const indices of combinations) {
-          if (++captureCount > maxCaptures) return null;
+          if (++captureCount > maxCaptures) return leftOut(options);
           const captured = indices.map((i) => remaining[i]);
           const capturedExpr = wrapCaptured(captured);
           const newSub = captureWildcard(wcName, capturedExpr, sub);
@@ -1539,10 +1597,10 @@ function matchCommutativeWithAnchors(
           if (result !== null) return result;
         }
       } else {
-        if (captureCount > maxCaptures) return null;
+        if (captureCount > maxCaptures) return leftOut(options);
         const combinations = getCombinations(remaining.length, count);
         for (const indices of combinations) {
-          if (++captureCount > maxCaptures) return null;
+          if (++captureCount > maxCaptures) return leftOut(options);
           const captured = indices.map((i) => remaining[i]);
           const capturedExpr = wrapCaptured(captured);
           const newSub = captureWildcard(wcName, capturedExpr, sub);
@@ -1592,7 +1650,10 @@ function matchCommutativeWithAnchors(
       let approxCount = 1;
       for (let i = 0; i < Math.min(k, n - k); i++) {
         approxCount = (approxCount * (n - i)) / (i + 1);
-        if (approxCount > MAX_COMBINATIONS) return [];
+        if (approxCount > MAX_COMBINATIONS) {
+          leftOut(options);
+          return [];
+        }
       }
     }
 
@@ -1601,7 +1662,10 @@ function matchCommutativeWithAnchors(
     const combo: number[] = [];
 
     function backtrack(start: number) {
-      if (result.length >= MAX_COMBINATIONS) return; // Stop if limit reached
+      if (result.length >= MAX_COMBINATIONS) {
+        leftOut(options);
+        return;
+      }
       if (combo.length === k) {
         result.push([...combo]);
         return;
@@ -1791,7 +1855,7 @@ function matchOrderedProduct(
     // Give the scalars from `rest[k]` to the wildcards.
     const share = (k: number): BoxedSubstitution | null => {
       steps += 1;
-      if (steps > MAX_ORDERED_PRODUCT_STEPS) return null;
+      if (steps > MAX_ORDERED_PRODUCT_STEPS) return leftOut(options);
       if (k === rest.length) return capture();
       for (const scalarsOfWildcard of shares) {
         scalarsOfWildcard.push(rest[k]);
@@ -1812,7 +1876,7 @@ function matchOrderedProduct(
     sub: BoxedSubstitution
   ): BoxedSubstitution | null => {
     steps += 1;
-    if (steps > MAX_ORDERED_PRODUCT_STEPS) return null;
+    if (steps > MAX_ORDERED_PRODUCT_STEPS) return leftOut(options);
     if (i === patterns.length)
       return j === tensors.length ? captureSequences(sub) : null;
     const pattern = patterns[i];
@@ -2234,6 +2298,126 @@ function matchWithMissingTerms(
 }
 
 /**
+ * True when it is certain that `expr` does not match `pattern` with captures
+ * that pass `options.captureTest`, whatever `accept` says. For a search that stopped at a limit: with the pattern
+ * `(Set(_a, _b, _c, ___r), 8)` and a pair that ends with `7`, the search tries
+ * the elements of the set until the limit, and the pair never matches.
+ *
+ * The answer is `true` when a complete search finds no match, or when the
+ * number of operands or the operands of the pattern, each tested alone, exclude
+ * every match. It is `false` when that is not known.
+ */
+function cannotMatch(
+  expr: Expression,
+  pattern: Expression,
+  substitution: BoxedSubstitution,
+  options: MatchOptions
+): boolean {
+  const search = newSearch(expr.engine);
+  const test = options.captureTest;
+  const accept = (captures: BoxedSubstitution) =>
+    test === undefined ||
+    Object.keys(captures).every((name) => test(name, captures[name]));
+  const anyMatch = { ...options, accept, search };
+  if (matchOrStop(expr, pattern, substitution, anyMatch) !== null) return false;
+  if (!search.incomplete) return true;
+
+  if (!isFunction(expr) || !isFunction(pattern)) return false;
+  const operator = pattern.operator;
+  if (operator !== expr.operator && !operator.startsWith('_')) return false;
+  // The operands of these patterns are not matched one by one with those of
+  // the subject: `-(_a + _b)` matches a sum of opposites, and `_a - _b` is read
+  // as a sum of signed terms (`matchSignedSum()`).
+  if (
+    operator === 'Negate' ||
+    operator === 'Subtract' ||
+    (operator === 'Add' &&
+      pattern.ops.some((op) => ['Negate', 'Subtract'].includes(op.operator)))
+  )
+    return false;
+
+  const ops = expr.ops;
+  const patterns = pattern.ops;
+  const isSequence = (p: Expression) => {
+    const type = wildcardType(p);
+    return type === 'Sequence' || type === 'OptionalSequence';
+  };
+  const required = patterns.filter(
+    (p) => wildcardType(p) !== 'OptionalSequence'
+  ).length;
+  const first = patterns.findIndex(isSequence);
+  if (first < 0 ? ops.length !== required : ops.length < required) return true;
+
+  let known = substitution;
+  const excludes = (i: number, p: Expression) =>
+    cannotMatch(ops[i], p, known, options);
+
+  if (patternOperatorDefinition(pattern)?.commutativeMatch === true)
+    return !canAssign(
+      patterns.filter((p) => !isSequence(p)),
+      ops.length,
+      (p, i) => !excludes(i, p)
+    );
+
+  // The operands before the first sequence and after the last one have one
+  // position. The others match operands of the subject in their order.
+  let last = patterns.length - 1;
+  while (last >= 0 && !isSequence(patterns[last])) last--;
+  const end = ops.length - (patterns.length - 1 - last);
+  const fixed = patterns.flatMap((p, i): [number, Expression][] =>
+    first < 0 || i < first
+      ? [[i, p]]
+      : i > last
+        ? [[end + i - last - 1, p]]
+        : []
+  );
+  // The name of such an operand has one value, which the other operands that
+  // repeat the name must have too.
+  for (const [i, p] of fixed) {
+    if (!isWildcard(p)) continue;
+    const captures = captureWildcard(wildcardName(p)!, ops[i], known);
+    if (captures === null) return true;
+    known = captures;
+  }
+  if (fixed.some(([i, p]) => excludes(i, p))) return true;
+  if (first < 0) return false;
+  let next = first;
+  for (const p of patterns.slice(first, last)) {
+    if (isSequence(p)) continue;
+    while (next < end && excludes(next, p)) next++;
+    if (next >= end) return true;
+    next++;
+  }
+  return false;
+}
+
+/** True when each of `patterns` can have an operand of its own among `count`
+ * operands, where `admits(p, i)` tells if the operand `i` can match `p`. */
+function canAssign(
+  patterns: ReadonlyArray<Expression>,
+  count: number,
+  admits: (p: Expression, i: number) => boolean
+): boolean {
+  // The pattern that has the operand `i`. A pattern takes an operand that is
+  // free, or whose pattern can move to another operand.
+  const holder: (number | undefined)[] = Array(count).fill(undefined);
+  const table = patterns.map((): (boolean | undefined)[] => []);
+  const assign = (n: number, tried: Set<number>): boolean => {
+    for (let i = 0; i < count; i++) {
+      if (tried.has(i) || !(table[n][i] ??= admits(patterns[n], i))) continue;
+      tried.add(i);
+      const other = holder[i];
+      if (other === undefined || assign(other, tried)) {
+        holder[i] = n;
+        return true;
+      }
+    }
+    return false;
+  };
+  return patterns.every((_, n) => assign(n, new Set()));
+}
+
+/**
  * The first match of `search` that `accept` accepts, or `null`.
  *
  * `search` gives its argument to the matcher (`InternalMatchOptions.accept`),
@@ -2443,8 +2627,8 @@ export function match(
     calculus: options?.calculus,
   };
   if (options?.accept !== undefined) {
-    opts.accept = acceptOnce(options.accept);
-    opts.search = { engine: ce, steps: 0, opposites: new Map() };
+    opts.search = newSearch(ce);
+    opts.accept = acceptOnce(options.accept, opts.search);
   }
 
   // For string patterns, accept unprefixed keys in substitution
@@ -2468,20 +2652,23 @@ export function match(
   // Use 'structural' form, because we want to be able to
   // match the numerator/denominator of a fraction, for example.
 
-  let result: BoxedSubstitution | null;
-  try {
-    result = matchOnce(
-      subject.structural,
-      boxedPattern.structural,
-      substitution,
-      opts
-    );
-  } catch (e) {
-    if (!(e instanceof SearchLimitError)) throw e;
-    result = null;
-  }
+  const expr = subject.structural;
+  boxedPattern = boxedPattern.structural;
+  const result = matchOrStop(expr, boxedPattern, substitution, opts);
 
-  if (!result) return null;
+  if (!result) {
+    if (
+      options?.onSearchLimit !== undefined &&
+      opts.search?.incomplete &&
+      !opts.search.settled &&
+      !cannotMatch(expr, boxedPattern, substitution, {
+        ...opts,
+        captureTest: options.captureTest,
+      })
+    )
+      options.onSearchLimit();
+    return null;
+  }
 
   // For string patterns: return only unprefixed keys, filtering out
   // self-matches (e.g., _x captured symbol x)

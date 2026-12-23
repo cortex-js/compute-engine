@@ -418,6 +418,107 @@ describe('EPSIL MATCH — execute (end-to-end)', () => {
     expect(run(`match ${cases}; _ => "no" }`).value.toString()).toBe(expected);
   });
 
+  describe('CE-4168: the search for a match reaches its limit', () => {
+    const set = (n: number, f: (i: number) => number) =>
+      `Set(${Array.from({ length: n }, (_, i) => f(i)).join(', ')})`;
+    const powers = (n: number) => set(n, (i) => 2 ** i);
+    const S = powers(30);
+    const H = set(30, (i) => 100 + i);
+    const value = (source: string) => run(source).value;
+
+    test('the value is an error, not the value of a later case', () => {
+      const program = (subject: string) => `match ${subject} {
+  Set(a, b, c, ...r) if a + b + c == 7*2^15 => "found"
+  _ => "none"
+}`;
+      const result = value(program(S));
+      expect(result.operator).toBe('Error');
+      expect(result.ops![0].string).toBe('match-search-limit');
+      expect(result.ops![1].isSame(value(S))).toBe(true);
+      expect(value(program(powers(18))).toString()).toBe('"found"');
+    });
+
+    test('a guard that is true before the limit selects the case', () => {
+      expect(
+        value(
+          `match ${S} { Set(a, b, c, ...r) if a == 2 => "hit"; _ => "none" }`
+        ).toString()
+      ).toBe('"hit"');
+    });
+
+    test('a sum shared between two rests leaves out some matches', () => {
+      const result = value(
+        `match ${S} { Set(...r, ...s) if 1 == 2 => "hit"; _ => "none" }`
+      );
+      expect(result.op1.string).toBe('match-search-limit');
+    });
+
+    test.each([
+      // Without a guard, there is no search.
+      [`{x: ${H}, y: 7}`, '{x: Set(a, b, c, ...r), y: 8}', '"none"'],
+      [S, 'Set(a, b, c, ...r)', '"hit"'],
+      // A part of the pattern that cannot match.
+      [`(${H}, 7)`, '(Set(a, b, c, ...r), 8) if a == 100', '"none"'],
+      [`(${H}, 8)`, '(Set(a, b, c, ...r), 8) if a == 100', '"hit"'],
+      [`{x: ${H}, y: 7}`, '{x: Set(a, b, c, ...r), y: 8} if a == 1', '"none"'],
+      [`((${H}, 7), 1)`, '((Set(a, b, c, ...r), 8), d) if a == 1', '"none"'],
+      [`(${H}, 7)`, '(Set(a, b, c, ...r), x^2) if a == 1', '"none"'],
+      [`[${H}, 1, 2]`, '[Set(a, b, c, ...r), ...x, 8] if a == 1', '"none"'],
+      [`[${H}, 1, 2]`, '[Set(a, b, c, ...r), x] if a == 1', '"none"'],
+      [
+        `Set(${H}, [1, 7])`,
+        'Set(Set(a, b, c, ...r), [d, 8], ...s) if a == 1',
+        '"none"',
+      ],
+      [
+        `Set(${H}, [1, 8], 5)`,
+        'Set(Set(a, b, c, ...r), [d, 8], [1, e], ...s) if a == 1',
+        '"none"',
+      ],
+      // A type or a membership that no operand has.
+      [`(${H}, 7)`, '(Set(a, b, c, ...r), d: string)', '"none"'],
+      [`(${H}, 7)`, '(Set(a, b, c, ...r), d in [1, 2])', '"none"'],
+      [S, 'Set(a: string, b, c, ...r)', '"none"'],
+      // A repeated name that has one value.
+      [`(${H}, 7)`, '(Set(a, b, c, ...r), a) if a > 0', '"none"'],
+      // Without a name, the guard has one value.
+      [S, 'Set(_, _, _, ...) if 1 == 2', '"none"'],
+    ])('no error: match %s { %s => … }', (subject, pattern, expected) => {
+      expect(
+        value(
+          `match ${subject} { ${pattern} => "hit"; _ => "none" }`
+        ).toString()
+      ).toBe(expected);
+    });
+
+    test('a guard with an effect is not evaluated in parts', () => {
+      // `a in allowed` can be true only after `enable()`, which the guard
+      // reaches for one match.
+      const result = value(
+        `let allowed = [0]
+function enable() { allowed = [32768, 65536, 131072]; true }
+match ${S} {
+  Set(a, b, c, ...r) if a + b + c == 7*2^15 && enable() && a in allowed => "hit"
+  _ => "none"
+}`
+      );
+      expect(result.op1.string).toBe('match-search-limit');
+    });
+
+    test('a `while let` whose search stops at the limit ends', () => {
+      const r = run(
+        `let n = 0
+while let Set(a: integer<32768..32768>, b: integer<65536..65536>, c: integer<131072..131072>, ...r) = ${S} {
+  n = n + 1
+  if n > 3 { break }
+}
+n`
+      );
+      expect(r.diagnostics.map((d) => d.message[0])).toEqual(['runtime-error']);
+      expect(r.value.toString()).toBe('0');
+    });
+  });
+
   test('CE-3808: a guarded list pattern with thousands of operands', () => {
     const ce = new ComputeEngine();
     const numbers = Array.from({ length: 5000 }, (_, i) => i);
