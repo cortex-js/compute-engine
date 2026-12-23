@@ -47,8 +47,8 @@ export function degreesToDMS(totalDegrees: number): DMSComponents {
   const min = Math.floor(minDecimal);
   const secDecimal = (minDecimal - min) * 60;
 
-  // Round seconds to 3 decimal places to avoid floating point noise
-  let sec = Math.round(secDecimal * 1000) / 1000;
+  // Round seconds to the 2 decimal places that `formatDMS()` writes
+  let sec = Math.round(secDecimal * 100) / 100;
 
   // Handle carry: if seconds round to 60, carry to minutes
   let finalMin = min;
@@ -75,11 +75,19 @@ export function degreesToDMS(totalDegrees: number): DMSComponents {
 /**
  * Format a decimal degree value as a DMS LaTeX string.
  * Used by both Degrees and Quantity serializers.
+ *
+ * `degrees` is already normalized to `mode`. The rounding of the seconds can
+ * carry an angle just below 360° to 360°, which is outside [0, 360).
  */
-export function formatDMS(degrees: number): string {
-  const { deg, min, sec } = degreesToDMS(degrees);
+export function formatDMS(
+  degrees: number,
+  mode: 'none' | '0...360' | '-180...180' = 'none'
+): string {
+  const { deg: roundedDeg, min, sec } = degreesToDMS(degrees);
+  const deg = mode === '0...360' && roundedDeg === 360 ? 0 : roundedDeg;
 
-  let result = `${deg}°`;
+  const sign = deg === 0 && (min < 0 || sec < 0) ? '-' : '';
+  let result = `${sign}${deg}°`;
 
   if (Math.abs(sec) > 0.001) {
     const secStr = sec % 1 === 0 ? sec.toString() : sec.toFixed(2);

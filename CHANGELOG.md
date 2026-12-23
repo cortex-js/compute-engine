@@ -26,6 +26,18 @@
   where the program defines a function with the name of a library function such
   as `Divide`. An equation that holds a residue class gives the unevaluated
   `Solve`, not an empty list.
+- **`digitGroup: 'lakh'` groups the digits of a number in twos after the last
+  three** (#723, contributed by
+  [basil-k-aji-dev](https://github.com/basil-k-aji-dev)). `12345678` was
+  serialized as `12345\,678` and is now `1\,23\,45\,678`.
+- **`dmsFormat` keeps the minus sign of an angle between -1° and 0°** (#724,
+  contributed by [basil-k-aji-dev](https://github.com/basil-k-aji-dev)). An
+  angle of -0.5° was serialized as `0°30'` and is now `-0°30'`.
+- **`dmsFormat` no longer writes 60 seconds** (#725, contributed by
+  [basil-k-aji-dev](https://github.com/basil-k-aji-dev)). An angle of 9.999999°
+  was serialized as `9°59'60"` and is now `10°0'0"`. With
+  `angleNormalization: '0...360'`, an angle that rounds to 360° is now written
+  `0°0'0"`, not `360°0'0"`.
 
 ## 0.236.0 _2026-12-23_
 

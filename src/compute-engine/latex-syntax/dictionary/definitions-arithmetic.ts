@@ -3287,7 +3287,8 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
           )
             degrees = normalizeAngle(degrees, options.angleNormalization);
 
-          if (options.dmsFormat) return formatDMS(degrees);
+          if (options.dmsFormat)
+            return formatDMS(degrees, options.angleNormalization);
           return `${degrees}°`;
         }
       }

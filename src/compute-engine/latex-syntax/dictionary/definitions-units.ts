@@ -904,7 +904,8 @@ export const DEFINITIONS_UNITS: LatexDictionary = [
         if (options.angleNormalization && options.angleNormalization !== 'none')
           degrees = normalizeAngle(degrees, options.angleNormalization);
 
-        if (options.dmsFormat) return formatDMS(degrees);
+        if (options.dmsFormat)
+          return formatDMS(degrees, options.angleNormalization);
         return `${degrees}°`;
       }
 
