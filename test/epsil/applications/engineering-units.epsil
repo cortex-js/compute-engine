@@ -68,9 +68,7 @@ function checkTemp(name: string, actual, expected, tol = 1e-6) scope console {
 const noDimension = [0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 function dimensionOf(x) {
-  // workaround (CE-3702): the natural `unitDimension(quantityUnit(x))` stays
-  // unevaluated, because a unit operand is not evaluated. The documentation
-  // asks for `Evaluate` only around a variable that names a unit.
+  // A unit operand is not evaluated: a call in it needs `Evaluate`.
   if x is quantity {
     unitDimension(evaluate(quantityUnit(x)))
   } else {

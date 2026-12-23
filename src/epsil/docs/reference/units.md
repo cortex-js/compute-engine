@@ -379,6 +379,19 @@ inUnit(2 km, "m")
 // ➔ 2000 m
 ```
 
+A call in a unit operand does not run either. Write `Evaluate` around it
+to compute the unit, for example to ask if a quantity is an energy:
+
+```epsil
+let work = 3 kN * 2 m
+isCompatibleUnit(Evaluate(quantityUnit(work)), "J")
+// ➔ true
+```
+
+Without `Evaluate`, a call gives an `unknown-unit` error, and the message
+says what to write. In `isCompatibleUnit` and `unitDimension`, a name that
+is not a unit gives this error too: `unitDimension(work)`.
+
 A unit is a name such as `m`, `km` or `h`, or a product, quotient or power
 of names. Each unit operand of `quantity`, `unitConvert`, `isCompatibleUnit`
 and `unitDimension` also accepts a string, which is read as a unit:

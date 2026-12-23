@@ -197,6 +197,10 @@ quotation constructs the inner one and calls `tick` once.
 - **Units (CE-3090).** A literal unit is excluded from variable reads,
   substitution, storage and scope exit. A computed unit is a read until
   the handler validates it. The resulting quantity has a literal unit.
+  A call in a literal unit (`quantityUnit(q)`) gives an `unknown-unit`
+  error that names the request to write, `Evaluate(quantityUnit(q))`. In
+  `isCompatibleUnit` and `unitDimension`, any operand that is not a unit
+  gives this error.
 - **[Equality](EPSIL-LANGUAGE-MODEL.md#equality-surfaces) (CE-3120).**
   `Same` / `===` takes values. `IsSame` takes raw expressions, including
   parameters and loop variables, after preparing escapes as above.

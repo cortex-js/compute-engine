@@ -39,9 +39,20 @@
   of a `match` that can give this error is `unknown`: with
   `function f(s) { match s { {x: k * ...m} if k == 2 => 1; _ => 0 } }`, the
   result of `f` was `integer`.
+- **A unit operand that is not a unit gives an `unknown-unit` error**
+  (CE-3702). With `let work = 3 kN * 2 m`, `isCompatibleUnit(work, "J")` and
+  `unitDimension(quantityUnit(work))` stayed unevaluated, with no message. The
+  error now says what to write: `Evaluate(quantityUnit(work))`. A call in the
+  unit operand of `unitConvert` and `quantity` gives the same error:
+  `quantity(2, quantityUnit(work))` was `2 QuantityUnit(work)`. A unit operand
+  is still not evaluated without `Evaluate`.
 
 ### Resolved Issues
 
+- **`IsCompatibleUnit` and `UnitDimension` accept a unit in `\mathrm`, in
+  parentheses, or written as a product with no operator** (CE-3702), as
+  `Quantity` and `UnitConvert` do. `\operatorname{UnitDimension}(\mathrm{km})`
+  is now `[1, 0, 0, 0, 0, 0, 0, 0, 0]`; it stayed unevaluated.
 - **Compiled code calls the current function of a variable that a later program
   declared again** (CE-4225), as evaluation does. After
   `let f = (x: real) => x + 1` and `function g(u: real) { f(u) }`, a later
