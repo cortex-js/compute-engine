@@ -11046,73 +11046,10 @@ export class BoxedFunction
           this.engine.function(this._operator, stringableValues)
         ).evaluate(options);
 
-      //
       // 2/ Broadcast if applicable
-      // Skip broadcasting for Add/Multiply with tensors - they have their own
-      // element-wise handling in addTensors/mulTensors.
-      // Add/Multiply also skip when some operand is a RAW function expression
-      // that is not (yet) a collection: zipping it here would repeat it as a
-      // scalar, and its per-element re-evaluation could expand into a
-      // collection (e.g. `s(p_0)·PointList(…)`) — an N×N cartesian blow-up
-      // instead of the elementwise zip. Those shapes broadcast soundly in
-      // `add()`/`mul()`, which run on EVALUATED operands. (They are already
-      // excluded from the post-evaluation steps 3b/4b for the same reason.)
-      //
-      // O(rank) candidate check (§D4.2 hot-path contract): dispatch must
-      // never pay the O(cells) type computation per broadcast evaluation.
-      // Kernel entries (addTensors/mulTensors) fully qualify + pack, and
-      // DECLINE non-qualified candidates back to the generic broadcast path.
-      // A product of a matrix and another tensor held by SYMBOLS is the
-      // matrix product too (`isMatrixProductOfValues()`): the element-wise
-      // broadcast would multiply each entry.
-      const hasTensors =
-        this.ops!.some((x) => candidateShape(x) !== null) ||
-        (this.operator === 'Multiply' && isMatrixProductOfValues(this.ops!));
-      // An operator whose handlers own evaluated-operand broadcasting defers
-      // an unevaluated function operand to them (the veto described above).
-      const hasRawOperand =
-        def.broadcastExemptions.includes('evaluated-operands') &&
-        this.ops!.some((x) => isFunction(x) && !isFiniteIndexedCollection(x));
-      const operatorBroadcast =
-        mapsSuppliedOperands(this, def, this.ops) &&
-        // A user function — a function literal, or a multi-clause definition
-        // — binds its arguments by its own rules (a `broadcastable<T>`
-        // parameter maps by its plan, step 2c), not by this operator
-        // broadcast.
-        !isUserFunctionDef(def) &&
-        !hasRawOperand &&
-        // A call with an operand past the declared arity is refused whole
-        // by its handler, never fanned over a surplus collection operand.
-        !hasSurplusOperands(def, this.ops!) &&
-        this.ops!.some((x) => isFiniteBroadcastParticipant(x)) &&
-        // A set has no positions, so it cannot supply cells. At a number
-        // parameter the operator is not broadcast, and the handler gets the
-        // whole set, as it does beside a scalar. At another parameter the
-        // set is used whole in every cell (`unindexedOperandBroadcast`).
-        unindexedOperandBroadcast(def, this.ops!) !== 'veto' &&
-        !skipBroadcastForVectorOps(def, hasTensors, this.ops!) &&
-        !pointIsOneLegOf(def, this.ops!);
-      // An operand that is collection-TYPED but carries no collection value
-      // yet would be spliced whole into every cell as a scalar, freezing an
-      // outer product into the result (`hasUnresolvedCollectionOperand`).
-      // Decline, so the application stays symbolic and zips once the operand
-      // resolves. Read from the RAW operands, which can over-decline for one
-      // that only BECOMES a collection when the lifts are evaluated below
-      // (`Divide(Range(0, n), n)`): that costs nothing, because the
-      // post-evaluation broadcast (step 4b) re-decides the same question on
-      // resolved operands.
-      const unresolvedBroadcastOperand =
-        operatorBroadcast === true &&
-        hasUnresolvedCollectionOperand(this.ops!, isBroadcastableCollection);
-      // A length disagreement among the operands that DO have values outranks
-      // the veto: no assignment to the unresolved operand can reconcile 2
-      // elements against 3, so the application is the same error it would be
-      // without that operand rather than an inert form waiting on a value.
-      if (unresolvedBroadcastOperand) {
-        const mismatch = broadcastLengthMismatch(this.engine, this.ops!);
-        if (mismatch) return mismatch;
-      }
-      if (operatorBroadcast && !unresolvedBroadcastOperand) {
+      const broadcasts = this._broadcastsOperands(def);
+      if (typeof broadcasts !== 'boolean') return broadcasts;
+      if (broadcasts) {
         // Hybrid laziness: past the eager threshold — or for a provably-finite
         // collection of unknown size (`Sin(Filter(…))`, whose count is
         // `undefined`; the eager zip would truncate it to one element) — return
@@ -11264,11 +11201,7 @@ export class BoxedFunction
         // elements against 3 — so it is reported instead of held. Only the
         // mappable positions supply cells: an argument bound whole is not
         // compared.
-        const slots = broadcastableParamSlots(def);
-        const mismatch = broadcastLengthMismatch(
-          this.engine,
-          this.ops!.filter((_, i) => slots?.at(i).mappable === true)
-        );
+        const mismatch = this._heldCallLengthMismatch(def);
         if (mismatch) return mismatch;
         // An operand that is not a `value` (a `held` operand) is held as it
         // is (`operandRoles()`).
@@ -11391,91 +11324,13 @@ export class BoxedFunction
       const preserved = evaluateStringPreservingCollection(this, def);
       if (preserved) return preserved;
 
-      //
-      // 3/ Handle evaluation of lazy collections. A view over an operand that
-      // is not a collection value yet is materialized after its operands are
-      // evaluated (`materializesAfterOperands`).
-      //
-      // The display preview of a view over an operand that is not a
-      // collection value yet is the view as written. This test comes before
-      // the test for a node that can be absent: the type of such a view can
-      // include `missing`, and the evaluation of the operands (step 4) then
-      // evaluated the operand for the preview. It applies to a view with an
-      // `evaluate` handler too (`Dedup`): the handler declines for the
-      // preview, and the materialization of its result evaluated the operand.
-      if (previewHoldsEagerOperand(this, options)) return this;
-      // A positional view (`Take`, `Reverse`, `Zip`) whose source has no
-      // positions by its value (`positionalViewSourceError()`) is an error.
-      const refused = this._mayRefuseUnindexedSource()
-        ? positionalViewSourceError(this, def)
-        : undefined;
-      if (refused !== undefined) return refused;
-      // A view over a symbol of a type wider than `string` that holds a
-      // string (`heldWiderStringSource()`) is not materialized here: the
-      // walk of the view over the symbol gives the characters as a list.
-      // The evaluation of the operands (step 4) reads the string, and the
-      // view over the string keeps the kind of its source. With
-      // `c: list<integer> | string := "aab"`, `Reverse(c)` evaluates to
-      // `"baa"`, and its display preview was `["b", "a", "a"]`. (CE-102)
-      if (
-        materialization !== false &&
-        !def.evaluate &&
-        this.isLazyCollection &&
-        !readsWiderStringSource(this)
-      ) {
-        if (
-          !mayBeAbsentAsWhole(this) &&
-          !materializesAfterOperands(this, def, options)
-        )
-          return materialize(this, def, options);
-      }
-
-      //
-      // 3a/ A view that reads its source by a position computed from the
-      // count of the source (`Reverse`, `Most`, `RotateLeft`, `RotateRight`)
-      // cannot be enumerated over a finite source with no count
-      // (`FlatMap([1, 2], x ↦ [x, x])`), so a consumer of its value (`Sum`,
-      // `Max`, `First`) stayed unevaluated. Its evaluation lists the source
-      // ONCE, and the value is the same view over that list
-      // (`viewOverListedSource()`), which a consumer can walk. When the
-      // source cannot be listed, the evaluation continues as before. The
-      // materialization of step 3 does the same listing.
-      //
-      if (
-        materialization === false &&
-        !def.evaluate &&
-        this.isLazyCollection &&
-        !isDisplayPreviewOf(this, options)
-      ) {
-        const listedView = viewOverListedSource(this);
-        if (listedView) return listedView.evaluate(options);
-      }
-
-      //
-      // 3b/ `.N()` of an already-evaluated lazy `Map` (the hybrid-laziness
-      // broadcast form): the `Map` has no `evaluate` handler, so without this
-      // step the `numericApproximation` flag would be dropped and elements
-      // would keep evaluating EXACTLY on access. Rewrap the mapping function
-      // in `N` so elements float on access — laziness preserved. Runs after
-      // step 3 so an explicit materialization still wins.
-      //
-      if (numericApproximation && !def.evaluate && this.isLazyCollection) {
-        const nLazy = lazyMapNumericApproximation(this.engine, this);
-        if (nLazy) return nLazy;
-      }
-
-      //
-      // 3c/ `Mod(x, m)` whose dividend has an `evaluateMod` hook is answered
-      // by the hook, before the dividend is evaluated (`modHookAnswer()`).
-      //
-      if (
-        this._operator === 'Mod' &&
-        !numericApproximation &&
-        def._standardLibrary
-      ) {
-        const hooked = modHookAnswer(this.ops, this.engine);
-        if (hooked !== undefined) return hooked;
-      }
+      // 3/ to 3c/ A lazy collection.
+      const lazyAnswer = this._lazyCollectionAnswer(def, options);
+      if (lazyAnswer === 'materialize') return materialize(this, def, options);
+      if (lazyAnswer !== undefined)
+        return 'view' in lazyAnswer
+          ? lazyAnswer.view.evaluate(options)
+          : lazyAnswer.value;
 
       //
       // 4/ Evaluate the applicable operands in the current scope
@@ -11829,6 +11684,194 @@ export class BoxedFunction
         materialization
       );
     };
+  }
+
+  /**
+   * Step 2 of the evaluation, before the operands are evaluated: true when this
+   * operator maps over its operands as written, false when it does not, or the
+   * error when the lengths of the operands do not agree.
+   */
+  private _broadcastsOperands(
+    def: BoxedOperatorDefinition
+  ): boolean | Expression {
+    //
+    // 2/ Broadcast if applicable
+    // Skip broadcasting for Add/Multiply with tensors - they have their own
+    // element-wise handling in addTensors/mulTensors.
+    // Add/Multiply also skip when some operand is a RAW function expression
+    // that is not (yet) a collection: zipping it here would repeat it as a
+    // scalar, and its per-element re-evaluation could expand into a
+    // collection (e.g. `s(p_0)·PointList(…)`) — an N×N cartesian blow-up
+    // instead of the elementwise zip. Those shapes broadcast soundly in
+    // `add()`/`mul()`, which run on EVALUATED operands. (They are already
+    // excluded from the post-evaluation steps 3b/4b for the same reason.)
+    //
+    // O(rank) candidate check (§D4.2 hot-path contract): dispatch must
+    // never pay the O(cells) type computation per broadcast evaluation.
+    // Kernel entries (addTensors/mulTensors) fully qualify + pack, and
+    // DECLINE non-qualified candidates back to the generic broadcast path.
+    // A product of a matrix and another tensor held by SYMBOLS is the
+    // matrix product too (`isMatrixProductOfValues()`): the element-wise
+    // broadcast would multiply each entry.
+    const hasTensors =
+      this.ops!.some((x) => candidateShape(x) !== null) ||
+      (this.operator === 'Multiply' && isMatrixProductOfValues(this.ops!));
+    // An operator whose handlers own evaluated-operand broadcasting defers
+    // an unevaluated function operand to them (the veto described above).
+    const hasRawOperand =
+      def.broadcastExemptions.includes('evaluated-operands') &&
+      this.ops!.some((x) => isFunction(x) && !isFiniteIndexedCollection(x));
+    const operatorBroadcast =
+      mapsSuppliedOperands(this, def, this.ops) &&
+      // A user function — a function literal, or a multi-clause definition
+      // — binds its arguments by its own rules (a `broadcastable<T>`
+      // parameter maps by its plan, step 2c), not by this operator
+      // broadcast.
+      !isUserFunctionDef(def) &&
+      !hasRawOperand &&
+      // A call with an operand past the declared arity is refused whole
+      // by its handler, never fanned over a surplus collection operand.
+      !hasSurplusOperands(def, this.ops!) &&
+      this.ops!.some((x) => isFiniteBroadcastParticipant(x)) &&
+      // A set has no positions, so it cannot supply cells. At a number
+      // parameter the operator is not broadcast, and the handler gets the
+      // whole set, as it does beside a scalar. At another parameter the
+      // set is used whole in every cell (`unindexedOperandBroadcast`).
+      unindexedOperandBroadcast(def, this.ops!) !== 'veto' &&
+      !skipBroadcastForVectorOps(def, hasTensors, this.ops!) &&
+      !pointIsOneLegOf(def, this.ops!);
+    // An operand that is collection-TYPED but carries no collection value
+    // yet would be spliced whole into every cell as a scalar, freezing an
+    // outer product into the result (`hasUnresolvedCollectionOperand`).
+    // Decline, so the application stays symbolic and zips once the operand
+    // resolves. Read from the RAW operands, which can over-decline for one
+    // that only BECOMES a collection when the lifts are evaluated below
+    // (`Divide(Range(0, n), n)`): that costs nothing, because the
+    // post-evaluation broadcast (step 4b) re-decides the same question on
+    // resolved operands.
+    const unresolvedBroadcastOperand =
+      operatorBroadcast === true &&
+      hasUnresolvedCollectionOperand(this.ops!, isBroadcastableCollection);
+    // A length disagreement among the operands that DO have values outranks
+    // the veto: no assignment to the unresolved operand can reconcile 2
+    // elements against 3, so the application is the same error it would be
+    // without that operand rather than an inert form waiting on a value.
+    if (unresolvedBroadcastOperand)
+      return broadcastLengthMismatch(this.engine, this.ops!) ?? false;
+    return operatorBroadcast;
+  }
+
+  /** The error of a call held at step 2b (`valuelessAtMappedSlot()`), when the
+   * lengths of the operands that have values do not agree. */
+  private _heldCallLengthMismatch(
+    def: BoxedOperatorDefinition
+  ): Expression | undefined {
+    const slots = broadcastableParamSlots(def);
+    return broadcastLengthMismatch(
+      this.engine,
+      this.ops!.filter((_, i) => slots?.at(i).mappable === true)
+    );
+  }
+
+  /**
+   * Steps 3 to 3c of the evaluation, for a lazy collection: the value of this
+   * node, a view to evaluate in its place, `'materialize'` when this node is to
+   * be materialized, or `undefined` when the evaluation continues.
+   */
+  private _lazyCollectionAnswer(
+    def: BoxedOperatorDefinition,
+    options: Partial<EvaluateOptions> | undefined
+  ): { value: Expression } | { view: Expression } | 'materialize' | undefined {
+    const numericApproximation = options?.numericApproximation ?? false;
+    const materialization = options?.materialization ?? false;
+
+    //
+    // 3/ Handle evaluation of lazy collections. A view over an operand that
+    // is not a collection value yet is materialized after its operands are
+    // evaluated (`materializesAfterOperands`).
+    //
+    // The display preview of a view over an operand that is not a
+    // collection value yet is the view as written. This test comes before
+    // the test for a node that can be absent: the type of such a view can
+    // include `missing`, and the evaluation of the operands (step 4) then
+    // evaluated the operand for the preview. It applies to a view with an
+    // `evaluate` handler too (`Dedup`): the handler declines for the
+    // preview, and the materialization of its result evaluated the operand.
+    if (previewHoldsEagerOperand(this, options)) return { value: this };
+    // A positional view (`Take`, `Reverse`, `Zip`) whose source has no
+    // positions by its value (`positionalViewSourceError()`) is an error.
+    const refused = this._mayRefuseUnindexedSource()
+      ? positionalViewSourceError(this, def)
+      : undefined;
+    if (refused !== undefined) return { value: refused };
+    // A view over a symbol of a type wider than `string` that holds a
+    // string (`heldWiderStringSource()`) is not materialized here: the
+    // walk of the view over the symbol gives the characters as a list.
+    // The evaluation of the operands (step 4) reads the string, and the
+    // view over the string keeps the kind of its source. With
+    // `c: list<integer> | string := "aab"`, `Reverse(c)` evaluates to
+    // `"baa"`, and its display preview was `["b", "a", "a"]`. (CE-102)
+    if (
+      materialization !== false &&
+      !def.evaluate &&
+      this.isLazyCollection &&
+      !readsWiderStringSource(this)
+    ) {
+      if (
+        !mayBeAbsentAsWhole(this) &&
+        !materializesAfterOperands(this, def, options)
+      )
+        return 'materialize';
+    }
+
+    //
+    // 3a/ A view that reads its source by a position computed from the
+    // count of the source (`Reverse`, `Most`, `RotateLeft`, `RotateRight`)
+    // cannot be enumerated over a finite source with no count
+    // (`FlatMap([1, 2], x ↦ [x, x])`), so a consumer of its value (`Sum`,
+    // `Max`, `First`) stayed unevaluated. Its evaluation lists the source
+    // ONCE, and the value is the same view over that list
+    // (`viewOverListedSource()`), which a consumer can walk. When the
+    // source cannot be listed, the evaluation continues as before. The
+    // materialization of step 3 does the same listing.
+    //
+    if (
+      materialization === false &&
+      !def.evaluate &&
+      this.isLazyCollection &&
+      !isDisplayPreviewOf(this, options)
+    ) {
+      const listedView = viewOverListedSource(this);
+      if (listedView) return { view: listedView };
+    }
+
+    //
+    // 3b/ `.N()` of an already-evaluated lazy `Map` (the hybrid-laziness
+    // broadcast form): the `Map` has no `evaluate` handler, so without this
+    // step the `numericApproximation` flag would be dropped and elements
+    // would keep evaluating EXACTLY on access. Rewrap the mapping function
+    // in `N` so elements float on access — laziness preserved. Runs after
+    // step 3 so an explicit materialization still wins.
+    //
+    if (numericApproximation && !def.evaluate && this.isLazyCollection) {
+      const nLazy = lazyMapNumericApproximation(this.engine, this);
+      if (nLazy) return { value: nLazy };
+    }
+
+    //
+    // 3c/ `Mod(x, m)` whose dividend has an `evaluateMod` hook is answered
+    // by the hook, before the dividend is evaluated (`modHookAnswer()`).
+    //
+    if (
+      this._operator === 'Mod' &&
+      !numericApproximation &&
+      def._standardLibrary
+    ) {
+      const hooked = modHookAnswer(this.ops, this.engine);
+      if (hooked !== undefined) return { value: hooked };
+    }
+
+    return undefined;
   }
 
   /**
@@ -12589,6 +12632,7 @@ export class BoxedFunction
       }
 
       // 1d/ An operand that can evaluate to a string, as in the sync step 1d.
+      let awaited = false;
       const stringablePlan = stringableSlotPlan(def);
       if (stringablePlan !== undefined) {
         const ops = this.ops!;
@@ -12596,6 +12640,7 @@ export class BoxedFunction
           isStringableParticipant(stringablePlan, ops, i)
         );
         if (stringable.some(Boolean)) {
+          awaited = true;
           const values = await Promise.all(
             ops.map((x, i) =>
               stringable[i] ? x.evaluateAsync(operandOptions(options)) : x
@@ -12612,53 +12657,15 @@ export class BoxedFunction
         }
       }
 
-      //
-      // 2/ Broadcast if applicable
-      // Add/Multiply skip when some operand is a RAW function expression that
-      // is not (yet) a collection — zipping it as a repeated scalar
-      // cartesian-explodes when it evaluates to a collection; `add()`/`mul()`
-      // broadcast those soundly on EVALUATED operands (see the sync path).
-      //
-      // O(rank) candidate check (§D4.2 hot-path contract): dispatch must
-      // never pay the O(cells) type computation per broadcast evaluation.
-      // Kernel entries (addTensors/mulTensors) fully qualify + pack, and
-      // DECLINE non-qualified candidates back to the generic broadcast path.
-      // A product of matrices held by symbols: see the sync path.
-      const hasTensors =
-        this.ops!.some((x) => candidateShape(x) !== null) ||
-        (this.operator === 'Multiply' && isMatrixProductOfValues(this.ops!));
-      // As on the sync path: an operator whose handlers own evaluated-operand
-      // broadcasting defers an unevaluated function operand to them.
-      const hasRawOperand =
-        (def?.broadcastExemptions.includes('evaluated-operands') ?? false) &&
-        this.ops!.some((x) => isFunction(x) && !isFiniteIndexedCollection(x));
-      const operatorBroadcast =
-        def !== undefined &&
-        mapsSuppliedOperands(this, def, this.ops) &&
-        // Mirrors the sync path: a user function (a function literal or a
-        // multi-clause definition) takes its own step-2b arm.
-        !isUserFunctionDef(def) &&
-        !hasRawOperand &&
-        // A surplus operand keeps the call whole (mirrors the sync path).
-        !hasSurplusOperands(def, this.ops!) &&
-        this.ops!.some((x) => isFiniteBroadcastParticipant(x)) &&
-        // A set has no positions (mirrors the sync path).
-        unindexedOperandBroadcast(def, this.ops!) !== 'veto' &&
-        !skipBroadcastForVectorOps(def, hasTensors, this.ops!) &&
-        !pointIsOneLegOf(def, this.ops!);
-      // The veto and the definite-mismatch exception of the sync step 2,
-      // unchanged: an operand that is collection-TYPED but carries no
-      // collection value yet would be spliced whole into every cell as a
-      // scalar, while a length disagreement among the operands that DO have
-      // values is an error no later assignment can reconcile.
-      const unresolvedBroadcastOperand =
-        operatorBroadcast === true &&
-        hasUnresolvedCollectionOperand(this.ops!, isBroadcastableCollection);
-      if (unresolvedBroadcastOperand) {
-        const mismatch = broadcastLengthMismatch(this.engine, this.ops!);
-        if (mismatch) return mismatch;
-      }
-      if (operatorBroadcast && !unresolvedBroadcastOperand) {
+      // 2/ Broadcast if applicable. The context of this evaluation is in place,
+      // except after the `await` of step 1d.
+      const broadcasts = awaited
+        ? this.engine.withEvaluationContext(options, () =>
+            this._broadcastsOperands(def)
+          )
+        : this._broadcastsOperands(def);
+      if (typeof broadcasts !== 'boolean') return broadcasts;
+      if (broadcasts) {
         // Hybrid laziness: past the eager threshold — or for a provably-finite
         // collection of unknown size (`Filter`) — return the lazy `Map` form.
         // Symbolic-length/infinite sources are deferred to the post-evaluation
@@ -12801,11 +12808,7 @@ export class BoxedFunction
       // 2b/ The hold of the sync step 2b (`valuelessAtMappedSlot`).
       //
       if (valuelessAtMappedSlot(this, def, this.ops!)) {
-        const slots = broadcastableParamSlots(def);
-        const mismatch = broadcastLengthMismatch(
-          this.engine,
-          this.ops!.filter((_, i) => slots?.at(i).mappable === true)
-        );
+        const mismatch = this._heldCallLengthMismatch(def);
         if (mismatch) return mismatch;
         // An operand that is not a `value` is held as it is, as on the sync
         // route.
@@ -12946,81 +12949,20 @@ export class BoxedFunction
       const preserved = evaluateStringPreservingCollection(this, def);
       if (preserved) return preserved;
 
-      const materialization = options?.materialization ?? false;
-      // As on the sync route (step 3): a node that can be absent as a whole
-      // is evaluated the ordinary way (`mayBeAbsentAsWhole`), and a view over
-      // an operand that is not a collection value yet is materialized after
-      // its operands are evaluated (`materializesAfterOperands`).
-      // The display preview of a view over an operand that is not a
-      // collection value yet is the view as written. This test comes before
-      // the test for a node that can be absent: the type of such a view can
-      // include `missing`, and the evaluation of the operands (step 4) then
-      // evaluated the operand for the preview. It applies to a view with an
-      // `evaluate` handler too (`Dedup`): the handler declines for the
-      // preview, and the materialization of its result evaluated the operand.
-      if (previewHoldsEagerOperand(this, options)) return this;
-      // As on the sync route: a positional view refuses a source without
-      // positions (`positionalViewSourceError()`).
-      const refusedAsync = this._mayRefuseUnindexedSource()
-        ? positionalViewSourceError(this, def)
-        : undefined;
-      if (refusedAsync !== undefined) return refusedAsync;
-      // A view over a symbol that holds a string is not materialized here,
-      // as on the synchronous route (`readsWiderStringSource()`).
-      if (
-        materialization !== false &&
-        !def.evaluate &&
-        this.isLazyCollection &&
-        !readsWiderStringSource(this)
-      ) {
-        if (
-          !mayBeAbsentAsWhole(this) &&
-          !materializesAfterOperands(this, def, options)
-        )
-          return await materializeAsync(this, def, options);
-      }
-
-      // A view that reads its source by a position computed from the count
-      // of the source, over a finite source with no count: mirrors the sync
-      // path's step 3a. The source is listed once, and the value is the same
-      // view over that list (`viewOverListedSource()`).
-      if (
-        materialization === false &&
-        !def.evaluate &&
-        this.isLazyCollection &&
-        !isDisplayPreviewOf(this, options)
-      ) {
-        const listedView = viewOverListedSource(this);
-        if (listedView) return await listedView.evaluateAsync(options);
-      }
-
-      //
-      // 3b/ `.N()` of an already-evaluated lazy `Map` — mirrors the sync
-      // path's step 3b. Runs after the materialization step above, so an
-      // explicit materialization still wins.
-      //
-      // The new callback is canonicalized, and a parameter default that it
-      // fills (`d` of `f := (x, k = d) => x·k` in `Map(f, xs)`) is bound by
-      // name in the current scope. This step can run after an `await`, when
-      // the engine's stack is not the stack of this evaluation: the
-      // rewrite runs on the stack of this evaluation, which holds the frame
-      // of the function call in progress.
-      if (numericApproximation && !def.evaluate && this.isLazyCollection) {
-        const nLazy = this.engine.withEvaluationContext(options, () =>
-          lazyMapNumericApproximation(this.engine, this)
-        );
-        if (nLazy) return nLazy;
-      }
-
-      // 3c/ See the synchronous route.
-      if (
-        this._operator === 'Mod' &&
-        !numericApproximation &&
-        def._standardLibrary
-      ) {
-        const hooked = modHookAnswer(this.ops, this.engine);
-        if (hooked !== undefined) return hooked;
-      }
+      // 3/ to 3c/ A lazy collection, in the context of this evaluation: these
+      // steps run after an `await`. Another node does not read the context
+      // here, and does not pay for it.
+      const lazyAnswer = this.isLazyCollection
+        ? this.engine.withEvaluationContext(options, () =>
+            this._lazyCollectionAnswer(def, options)
+          )
+        : this._lazyCollectionAnswer(def, options);
+      if (lazyAnswer === 'materialize')
+        return await materializeAsync(this, def, options);
+      if (lazyAnswer !== undefined)
+        return 'view' in lazyAnswer
+          ? await lazyAnswer.view.evaluateAsync(options)
+          : lazyAnswer.value;
 
       //
       // 4/ Evaluate the applicable operands

@@ -1,7 +1,8 @@
 # One evaluation core for `evaluate()` and `evaluateAsync()`
 
-Status: stages 0 and 1 are written (`_evaluatedOperandsAnswer()`,
-`test/compute-engine/evaluation/evaluation-routes-agree.test.ts`). Stages 2 to 4
+Status: stages 0 to 2 are written (`_evaluatedOperandsAnswer()`,
+`_broadcastsOperands()`, `_lazyCollectionAnswer()`,
+`test/compute-engine/evaluation/evaluation-routes-agree.test.ts`). Stages 3 and 4
 are not started. The numbers below were measured before stage 1, at
 `4d1614c6d5eaeaa0ff928f81c01363284928e362`.
 
@@ -89,6 +90,9 @@ down.
   step that reads the scope must run inside `withEvaluationContext()`. Some
   asynchronous steps do this and others do not; each one is checked when it
   moves.
+- `withEvaluationContext()` around a shared step costs about 4% of a small
+  asynchronous evaluation. Use it only after an `await` that ran, or for a node
+  that reads the context.
 - `boxed-function.ts` changes often (182 commits since 2026-12-01). Each stage
   must land quickly, or it conflicts with other sessions.
 
