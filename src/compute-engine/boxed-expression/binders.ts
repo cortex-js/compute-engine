@@ -703,7 +703,9 @@ export function markBlockInitializerFrame(frame: Scope): void {
  * in an ancestor of `home` below the scope of `own`, which hides `own`, or,
  * when no scope of the chain holds `own` any more (a removed declaration), a
  * binding of the name by which `own` was replaced. With no binding of the
- * name on the chain, `own`. The current scope plays no part. The walk skips the
+ * name on the chain, `own`. A constant of a program that was replaced is
+ * `own` too: an occurrence keeps the constant that it was boxed with
+ * (`keepsProgramConstant()`). The current scope plays no part. The walk skips the
  * variable of a binder, a parameter and a call frame's activation, as a free
  * name does (`freeNameBindingAndScope()`), and an operator definition that a
  * temporary scope lends (`markBorrowedOperator()`).
@@ -758,6 +760,8 @@ export function homeChainBinding(
     )
       first = { def: found, scope: s };
   }
+  if ('value' in own && keepsProgramConstant(own.value))
+    return { def: own, scope: undefined };
   return first ?? { def: own, scope: undefined };
 }
 

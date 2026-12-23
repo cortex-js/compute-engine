@@ -39,7 +39,7 @@ export function anyMacroDeclared(ce: ComputeEngine): boolean {
  * (`ce._opensOperation()`). The environment of an Epsil program is one only
  * while the run driver evaluates a statement, so the boxing of the program
  * expands. */
-function evaluationInProgress(ce: ComputeEngine): boolean {
+export function evaluationInProgress(ce: ComputeEngine): boolean {
   const state = ce._boxingState;
   const operation = state.currentOperation();
   return (

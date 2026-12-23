@@ -209,7 +209,10 @@ import {
   producesKeyed,
   producesSet,
 } from '../boxed-expression/listed-element.js';
-import { withConstantDeclaration } from '../boxed-expression/literal-reads.js';
+import {
+  heldConstantValue,
+  withConstantDeclaration,
+} from '../boxed-expression/held-constants.js';
 import { setStoredValueHook } from '../boxed-expression/stored-value-hook.js';
 
 import { fromDigits } from '../numerics/strings.js';
@@ -14830,9 +14833,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         // Its first read already has the result in that case. A second
         // read would repeat any effect in its definition.
         if (ops.length === 1 && isSymbol(ops[0])) {
-          const value = ce
-            .symbol(ops[0].symbol)
-            .evaluate({ numericApproximation });
+          const value = (
+            heldConstantValue(ops[0]) ?? ce.symbol(ops[0].symbol)
+          ).evaluate({ numericApproximation });
           if (!isString(value)) return value;
           return ce.symbol(value.string).evaluate({ numericApproximation });
         }
@@ -14848,7 +14851,9 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           return symbolOfNameCall(ops);
         const input = awaitedOperandOptions(options);
         if (ops.length === 1 && isSymbol(ops[0])) {
-          const value = await ce.symbol(ops[0].symbol).evaluateAsync(input);
+          const value = await (
+            heldConstantValue(ops[0]) ?? ce.symbol(ops[0].symbol)
+          ).evaluateAsync(input);
           if (!isString(value)) return value;
           return ce.withEvaluationContext(options, () =>
             ce.symbol(value.string).evaluateAsync(input)
@@ -20483,7 +20488,7 @@ function* declareValueSteps(
         if (initializes) flags._isConstant = false;
         try {
           if (initializes && local._programVariable)
-            withConstantDeclaration(symbolName, assign);
+            withConstantDeclaration(ce, symbolName, assign);
           else assign();
         } finally {
           if (initializes) flags._isConstant = true;
@@ -20505,7 +20510,7 @@ function* declareValueSteps(
           ) {
             const store = (): void =>
               ce._setSymbolValue(symbolName, boundValue);
-            if (constant) withConstantDeclaration(symbolName, store);
+            if (constant) withConstantDeclaration(ce, symbolName, store);
             else store();
           } else local.value = boundValue;
         } finally {

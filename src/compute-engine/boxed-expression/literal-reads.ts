@@ -8,6 +8,10 @@ import { noteScopeDeclaration } from '../scope-declaration-count.js';
 import { _BoxedValueDefinition } from './boxed-value-definition.js';
 import { markCallableHome } from './binders.js';
 import { holdsFunction, isValueDef } from './definition-guards.js';
+import {
+  isConstantInDeclaration,
+  withFreshHeldConstants,
+} from './held-constants.js';
 import { isDictionary, isFunction, isSymbol } from './type-guards.js';
 
 /** The definition that each symbol and each call head of the raw operands
@@ -48,22 +52,6 @@ export function valueReadsOf(
   return reads;
 }
 
-/** The names of the constants that a program declares or initializes now. */
-const constantsInDeclaration: string[] = [];
-
-/** Run `f`, which declares the constant `name` of a program, or gives it its
- * value. The functions that wait on `name` are canonicalized again in `f`,
- * when the definition is not yet marked as a constant of a program, or can be
- * written: `definitionToRead()` must know that it is one. */
-export function withConstantDeclaration<T>(name: string, f: () => T): T {
-  constantsInDeclaration.push(name);
-  try {
-    return f();
-  } finally {
-    constantsInDeclaration.pop();
-  }
-}
-
 /** The definition that `name` must have while a literal is canonicalized
  * again, when it is not `current`, the one that the scope holds now.
  * `recorded` is the one that the literal read when it was made.
@@ -97,7 +85,7 @@ function definitionToRead(
   if (!isValueDef(current)) return undefined;
   if (
     !(current.value.isConstant && current.value._programVariable) &&
-    !constantsInDeclaration.includes(name)
+    !isConstantInDeclaration(name)
   )
     return undefined;
   const { type, value } = current.value;
@@ -126,7 +114,8 @@ export function withValueReads<T>(
   becameFunction: (name: string) => boolean,
   f: () => T
 ): T {
-  if (reads === undefined || scope === undefined) return f();
+  if (reads === undefined || scope === undefined)
+    return withFreshHeldConstants(f);
 
   const replaced: { scope: Scope; name: string; current: BoxedDefinition }[] =
     [];
@@ -164,7 +153,7 @@ export function withValueReads<T>(
       replaced.push({ scope: home, name, current });
       bind(home, name, def);
     }
-    return f();
+    return withFreshHeldConstants(f);
   } finally {
     for (const { scope: s, name, current } of replaced) bind(s, name, current);
   }

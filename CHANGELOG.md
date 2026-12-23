@@ -218,9 +218,24 @@
   `const f = (x) => x + 100` made `g()` give `101`; it now gives `2`. The same
   holds for a callback, `map(f, [1, 2])`, and when `f` is declared again with
   `let`. Run the definition of `g` again to make it call the new `f`. A function
-  still follows a `let` or a `function` that is declared again. One case is not
-  fixed: `Simplify`, `Expand`, `Factor`, `Solve`, `NSolve` and `JacobianMatrix`
-  in the body of `g` still read the new constant.
+  still follows a `let` or a `function` that is declared again.
+
+- **A function also keeps the value of a constant that it reads in `Simplify`,
+  `Expand`, `Factor` or another operator that holds its argument** (CE-4223).
+  After `const c = 1` and `function g() { Simplify(x + c + 1) }`, a later
+  program with `const c = 100` made `g()` give `x + 101`; it now gives `x + 2`.
+  The same holds for `Solve`, `NSolve`, `JacobianMatrix`, `NIntegrate`,
+  `ReplaceAll` and the other operators of this kind, and when the constant holds
+  a function, as in `Simplify(f(x) + 1)`.
+
+- **The type of a function result follows the constant that the function
+  keeps** (CE-3659, CE-4071). After `const x = 3` and
+  `let g = (n: integer) => if n == 1 { x } else { 0 }`, a later `let x = [1, 2]`
+  made the check read `g(1)` as a list, so `let z = [1]` then `z = g(1)` failed
+  only when it ran. The check now reports it. In the other direction, a function
+  that gives a number was refused where a number is expected, after a constant
+  that it reads was declared again as a list and a variable that it reads was
+  declared again; it is now accepted.
 
 - **Limits of roots account for the side of the negative real axis** (CE-4195).
   As `x` approaches zero from the right, `root(-1+i*x,3)` tends to

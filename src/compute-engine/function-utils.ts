@@ -250,6 +250,7 @@ import {
   setProvisionalLiteral,
   type ProvisionalCapture,
 } from './boxed-expression/provisional-application.js';
+import { heldConstantValue } from './boxed-expression/held-constants.js';
 import { valueReadsOf } from './boxed-expression/literal-reads.js';
 import {
   isLibraryOperator,
@@ -5341,6 +5342,10 @@ export function snapshotRunVariables(
     s: Expression & { symbol: string },
     over: (held: Expression) => Expression
   ): Expression => {
+    if (only === undefined) {
+      const constant = heldConstantValue(s);
+      if (constant !== undefined) return over(constant);
+    }
     // A free name (`isFreeName()`, `binding-unit.ts`) reads the binding
     // that its name resolves to, which is never a parameter of a call or the
     // variable of a binder (`freeBinding()`).
@@ -5397,6 +5402,10 @@ export function snapshotRunVariables(
     e: Expression & FunctionInterface,
     over = overScope
   ): Expression | undefined => {
+    if (only === undefined) {
+      const constant = heldConstantValue(e);
+      if (constant !== undefined) return over(constant);
+    }
     const headLocal =
       only === undefined ? undefined : only.scope.bindings.get(e.operator);
     if (

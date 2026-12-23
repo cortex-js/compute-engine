@@ -90,6 +90,7 @@ import {
   setBuilderVariables,
   type DeclaredBinders,
 } from './binding-sites.js';
+import { withHeldConstants } from './held-constants.js';
 import { extractIntervalBounds } from './inequality-bounds.js';
 import { labelFor } from './explain-labels.js';
 import { latexSerializeOptions } from './latex-serialize-options.js';
@@ -471,8 +472,10 @@ export abstract class _BoxedExpression implements Expression {
     }
   }
 
-  /** Rebuild with the expression's retained bindings. @internal */
-  _withParseScope(f: () => Expression): Expression {
+  /** Rebuild with the expression's retained bindings, and with the constants
+   * recorded for a held operand (`held-constants.ts`). @internal */
+  _withParseScope(rebuild: () => Expression): Expression {
+    const f = (): Expression => withHeldConstants(this, rebuild);
     const captured = this._parseScope;
     if (!captured) return f();
     // A binder created while rebuilding this expression must retain its own

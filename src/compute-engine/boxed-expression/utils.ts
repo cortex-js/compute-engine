@@ -70,6 +70,7 @@ import {
 } from './undecided-juxtaposition.js';
 import { isImaginaryUnitValue, isRealPartZero } from './imaginary-part.js';
 import { functionLiteralParameterName } from './function-literal.js';
+import { heldConstantDefinition } from './held-constants.js';
 import {
   hasProvisionalDependents,
   registerProvisionalDependents,
@@ -2039,13 +2040,16 @@ function inlineInFunctionBody(
  * whose value is the value of the activation of the evaluation in progress.
  * `homeResolution()` (`effects-of.ts`) reads a symbol the same way.
  *
- * A symbol that is not canonical has no binding: it is read by its name in
- * the current scope.
+ * A symbol that is not canonical has no binding: it reads the constant that
+ * its operand holds (`heldConstantDefinition()`), or its name in the current
+ * scope.
  */
 export function valueDefinitionOfOccurrence(
   sym: Expression & { symbol: string }
 ): BoxedValueDefinition | undefined {
   if (!sym.isCanonical) {
+    const constant = heldConstantDefinition(sym);
+    if (constant !== undefined) return constant;
     const named = sym.engine.lookupDefinition(sym.symbol);
     return isValueDef(named) ? named.value : undefined;
   }

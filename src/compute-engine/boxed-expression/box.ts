@@ -68,6 +68,7 @@ import {
 } from './canonical-numeric.js';
 import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
 
+import { noteHeldConstants, readsReplacedConstant } from './held-constants.js';
 import {
   declaredNamesUnavailable,
   firstParameterArgument,
@@ -1398,7 +1399,8 @@ function preboxableNodeOperands(
   if (!fullyCanonical || !(x instanceof _BoxedExpression)) return null;
   const node = x as _BoxedExpression & Expression;
   if (!isFunction(node) || node.isCanonical || !node.isValid) return null;
-  if (node._parseScope !== undefined) return null;
+  if (node._parseScope !== undefined || readsReplacedConstant(node))
+    return null;
   return { name: node.operator, ops: node.ops };
 }
 
@@ -5079,7 +5081,11 @@ function makeCanonicalFunctionCore(
   };
   const raw =
     opDef.lazy && isFormulaHead(name)
-      ? requestComputedNames(name, boxRawOperands(ce, ops), isParameter)
+      ? requestComputedNames(
+          name,
+          noteHeldConstants(ce, boxRawOperands(ce, ops)),
+          isParameter
+        )
       : undefined;
   const nested = raw?.[0] && markNestedFormulas(raw[0], isParameter);
   if (raw && nested) raw[0] = nested;
@@ -5632,7 +5638,9 @@ function applyOperatorDefinition(
 
   if (opDef.lazy) {
     // If we have a lazy function, we don't canonicalize the arguments
-    let xs = rawOps ?? boxRawOperands(ce, ops);
+    // The constants of a program that the raw operands read are recorded: the
+    // operator reads the same ones when it canonicalizes an operand later.
+    let xs = rawOps ?? noteHeldConstants(ce, boxRawOperands(ce, ops));
     // A bare `N` or `D` held at an operand whose role is `value` (the
     // `operands` handler of the definition) is a variable
     // (`devolveAtValuePositions`). The other operands of a lazy operator are

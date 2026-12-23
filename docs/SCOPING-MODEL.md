@@ -538,6 +538,17 @@ keeps this difference: a name that was a variable or a `function`
 definition, or had no definition, when the function was made is still read as a variable after a program declares it
 as a constant.
 
+The operand of a lazy operator (`Simplify(x + c)`, `Expand((x + c) * x)`) is
+raw: it has no binding, and is canonicalized when the operator is evaluated.
+The constants of a program that it reads are recorded when the call is boxed
+(`noteHeldConstants()`, `boxed-expression/held-constants.ts`), and are bound to
+their names while an evaluation canonicalizes the operand
+(`withHeldConstants()`). So `function g() { Simplify(x + c + 1) }` keeps the
+`c` that it read. A handler that takes the value of a raw name from the current
+scope must read `heldConstantValue()` first (`Rule(x, c)`, `Symbol("x", c)`). A
+raw expression that a host canonicalizes outside an evaluation reads the names
+of the current scope.
+
 Ordinary data-symbol lookup keeps the compatibility behavior below. This
 callable rule changes function application, not every symbol read.
 
