@@ -60,6 +60,15 @@
   `RuntimeError(ErrorCode("neg", ln("a")))` is the `incompatible-type` error of
   `ln("a")`. An assignment in a detail is an `assignment-in-operand` error. The
   details of a written `Error(…)` are still kept as written.
+- **The exponent of a unit does not read a variable** (CE-4058), as a unit name
+  does not. After `let n = 2`, `let a = quantity(2, m^n)` and `n = 3`,
+  `unitConvert(a, "cm^3")` was `2000000 cm^3`, a volume, although `a` was made
+  as an area. It now stays unevaluated, as it does when `n` has no value, and
+  `unitDimension(m^n)` is an `unknown-unit` error. A sum or a comparison of such
+  quantities also stays unevaluated: `quantity(2, m^n) + quantity(3, m^n)` was
+  `5 m^n`. To use the value of `n`, write
+  `quantity(2, Evaluate(m^n))`, which is `2 m^2`. The name of a
+  constant is not read either: `unitDimension(m^pi)` is now the same error.
 
 ### Resolved Issues
 
