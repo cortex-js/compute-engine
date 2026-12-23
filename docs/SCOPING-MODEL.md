@@ -1412,7 +1412,19 @@ and the locals in place of their names (`functionOverScope()`), except for a
 variable that a function writes, which the two functions share. With
 `function g(c) { let f = z => z + c; if q > 0 { f(1) } else { 0 } }`, `g(5)`
 holds `Apply(z ↦ z + 5, 1)`. A function that is the value itself
-(`if q > 0 { f } else { 0 }`) keeps the activation, and its names. A closure made in an iteration keeps that iteration:
+(`if q > 0 { f } else { 0 }`) keeps the activation, and its names. The function
+of a call that was not made can keep the activation of another scope that has
+ended: with `function mk(c) { let k = c; z => z + k }` and
+`function g(h) { if q > 0 { h(1) } else { 0 } }`, `g(mk(5))` holds
+`Apply(z ↦ z + 5, 1)`. A variable of that scope is replaced when no function in
+the code of the scope writes it (`fixedVariablesOf()`): such a writer can be
+anywhere, also in a variable of the caller. An assignment does the same, also for
+a scope that is still running when its code never assigns the variable (the index
+of a loop). The name of a function stays under an operator that reads its operand
+as it is written (`acceptsFunctionLiteral()`). The name of a variable stays when the
+code of its scope holds `Parse`, which can write any variable, and when its formula
+would rename the variable of a calculus operator that also holds the argument
+(`renamesReadVariable()`). A closure made in an iteration keeps that iteration:
 `for d in [3, 6] { if d == 3 { h = (x => x + d) } }; h(1)` is `4`. A call of
 a hold function with a `bind` parameter substitutes each held argument, as
 the caller boxed it, into the body: `mySum(k^2, k, 3)` is `14`.

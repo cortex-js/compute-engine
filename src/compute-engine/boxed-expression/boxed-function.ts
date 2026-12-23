@@ -12427,7 +12427,11 @@ export class BoxedFunction
     // scope (`scopeActivation()`).
     if (isScoped)
       this.engine._pushEvalContext(
-        scopeActivation(this.engine.context?.lexicalScope, this._localScope!)
+        scopeActivation(
+          this.engine.context?.lexicalScope,
+          this._localScope!,
+          this
+        )
       );
 
     //
@@ -13451,7 +13455,11 @@ export class BoxedFunction
           effects,
           () =>
             engine._pushEvalContext(
-              scopeActivation(engine.context?.lexicalScope, this._localScope!),
+              scopeActivation(
+                engine.context?.lexicalScope,
+                this._localScope!,
+                this
+              ),
               undefined
             ),
           contextStack,

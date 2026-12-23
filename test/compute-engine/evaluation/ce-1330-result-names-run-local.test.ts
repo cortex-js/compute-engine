@@ -328,6 +328,194 @@ describe('a local named by the result of a call or a block', () => {
     }
   );
 
+  // The first three programs are the witnesses of the issue, as written.
+  test.each([
+    [
+      'a function that another function made',
+      'function mk(c) { let k = c; z => z + k }\nfunction g(h) { if q > 0 { h(1) } else { 0 } }\ng(mk(5))',
+      'If(0 < q, {Apply((z) => z + 5, 1)}, {0})',
+      '6',
+    ],
+    [
+      'the variable of a loop',
+      'function g(c) { let r = 0; for i in 1..3 { let f = z => z * i + c; r = r + (if q > 0 { f(1) } else { 0 }) }; r }\ng(5)',
+      undefined,
+      '21',
+    ],
+    [
+      'a second local function with a calculus operator',
+      'function g(a) { let v = a; let f = z => z * v; let h = z => D(f(x), x) + z; if q > 0 { h(1) } else { 0 } }\ng(x^2)',
+      'If(0 < q, {Apply((z) => z + D(Apply((z) => z * x^2, x), x), 1)}, {0})',
+      '3x^2 + 1',
+    ],
+    [
+      'a local that the function assigned before it ended',
+      'function mk(c) { let k = c; k = k + 1; z => z + k }\nfunction g(h) { if q > 0 { h(1) } else { 0 } }\ng(mk(5))',
+      'If(0 < q, {Apply((z) => z + 6, 1)}, {0})',
+      '7',
+    ],
+    [
+      'a function that calls a function of another ended call',
+      'function mk(c) { let k = c; z => z + k }\nfunction wrap(h) { let w = h; z => w(z) * 2 }\nfunction g(h) { if q > 0 { h(1) } else { 0 } }\ng(wrap(mk(5)))',
+      'If(0 < q, {Apply((z) => 2Apply((z) => z + 5, z), 1)}, {0})',
+      '12',
+    ],
+    [
+      'a function in a list argument',
+      'function mk(c) { let k = c; z => z + k }\nfunction g(hs) { if q > 0 { hs[2](1) } else { 0 } }\ng([mk(5), mk(7)])',
+      'If(0 < q, {Apply((z) => z + 7, 1)}, {0})',
+      '8',
+    ],
+    [
+      'the element of a list',
+      'function mk(c) { let k = c; z => z + k }\nfunction g(h) { map(n => if q > 0 { h(n) } else { 0 }, [1, 2]) }\ng(mk(5))',
+      '[If(0 < q, {Apply((z) => z + 5, 1)}, {0}),If(0 < q, {Apply((z) => z + 5, 2)}, {0})]',
+      '[6,7]',
+    ],
+    [
+      'a value stored in a global variable',
+      'let r = 0\nfunction mk(c) { let k = c; z => z + k }\nfunction g(h) scope { r = if q > 0 { h(1) } else { 0 }; 1 }\ng(mk(5))\nr',
+      'If(0 < q, {Apply((z) => z + 5, 1)}, {0})',
+      '6',
+    ],
+    [
+      'the variable of a loop of the program',
+      'let r = 0; for i in 1..3 { let f = z => z * i; r = r + (if q > 0 { f(1) } else { 0 }) }; r',
+      undefined,
+      '6',
+    ],
+    [
+      'the local of a block of the program',
+      'let r = 0; do { let j = 7; let f = z => z * j; r = if q > 0 { f(1) } else { 0 } }; r',
+      'If(0 < q, {Apply((z) => 7z, 1)}, {0})',
+      '7',
+    ],
+    [
+      'a derivative of a function that another function made',
+      'function mk(c) { let k = c; z => z * k }\nfunction g(h) { if q > 0 { D(h(x), x) } else { 0 } }\ng(mk(x^2))',
+      'If(0 < q, {D(Apply((z) => z * x^2, x), x)}, {0})',
+      '3x^2',
+    ],
+    [
+      'a value with the name of the parameter of the function',
+      'function mk(c) { let k = c; z => z + k }\nfunction g(h) { if q > 0 { h(1) } else { 0 } }\ng(mk(z))',
+      'If(0 < q, {Apply(("z_1") => z + "z_1", 1)}, {0})',
+      'z + 1',
+    ],
+  ])(
+    'CE-4265: the MathJSON of a call that was not made: %s',
+    (_, src, held, expected) => {
+      const ce = new ComputeEngine();
+      const { value, diagnostics } = executeEpsil(ce, src);
+      expect(diagnostics).toEqual([]);
+      if (held !== undefined) expect(value!.toString()).toBe(held);
+      const json = JSON.parse(JSON.stringify(value!.json));
+      ce.assign('q', 1);
+      expect(value!.evaluate().simplify().toString()).toBe(expected);
+      const other = new ComputeEngine();
+      other.assign('q', 1);
+      expect(other.box(json).evaluate().simplify().toString()).toBe(expected);
+    }
+  );
+
+  // Each value differs from the one of a copy made when the call was stored.
+  test.each([
+    [
+      'another function that the ended call returned',
+      'function mk(c) { let k = c; (z => z + k, () => { k = k + 1; k }) }\nfunction g(h) { if q > 0 { h(1) } else { 0 } }\nlet t = mk(5)\nlet r = g(t[1])\nt[2]()\nr',
+      '7',
+    ],
+    [
+      'a function of a block that is still running',
+      'let r = 0; do { let j = 7; let f = z => z * j; let up = () => { j = j + 1; j }; r = if q > 0 { f(1) } else { 0 }; up() }; r',
+      '8',
+    ],
+    [
+      'a later statement of the block',
+      'let r = 0; do { let j = 7; let f = z => z * j; r = if q > 0 { f(1) } else { 0 }; j = 9 }; r',
+      '9',
+    ],
+  ])(
+    'CE-4265: a function shares a variable that %s writes',
+    (_, src, expected) => {
+      const ce = new ComputeEngine();
+      const { value } = executeEpsil(ce, src);
+      ce.assign('q', 1);
+      expect(value!.evaluate().toString()).toBe(expected);
+    }
+  );
+
+  test('CE-4265: a string that the program parses can write a variable', () => {
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(
+      ce,
+      'let r = 0; do { let j = 7; let f = z => z * j; r = if q > 0 { f(1) } else { 0 }; Parse("j := 9") }; r'
+    );
+    ce.assign('q', 1);
+    expect(value!.evaluate().toString()).toBe('9');
+  });
+
+  // The argument of the call is read in the variable of the operator, also when
+  // a local of the function holds a formula in that variable.
+  test.each([
+    [
+      'of another call',
+      'function mk(c) { let k = c; z => D(z * k * x, x) }\nfunction g(h) { if q > 0 { h(x) } else { 0 } }\ng(mk(x))',
+      '2x^2',
+    ],
+    [
+      'of another call, with an integral',
+      'function mk(c) { let k = c; z => integrate(z * k * x, (x, 0, 1)) }\nfunction g(h) { if q > 0 { h(x) } else { 0 } }\ng(mk(x))',
+      '1/3 * x',
+    ],
+    [
+      'of another call, with two derivatives',
+      'function mk(c) { let k = c; z => D(D(z * k * x^3, x), x) }\nfunction g(h) { if q > 0 { h(3) } else { 0 } }\ng(mk(x))',
+      '18x^2',
+    ],
+    [
+      'of an iteration',
+      'let r = 0; for i in 1..2 { let k = i * x; let f = z => D(z * k * x, x); r = r + (if q > 0 { f(x) } else { 0 }) }; r',
+      '6x^2',
+    ],
+    [
+      'of the call itself',
+      'function g(a) { let k = a; let f = z => D(z * k * x, x); if q > 0 { f(x) } else { 0 } }\ng(x)',
+      '2x^2',
+    ],
+    [
+      'of the call itself, with two derivatives',
+      'function g(a) { let k = a; let f = z => D(D(z * k * x^3, x), x); if q > 0 { f(3) } else { 0 } }\ng(x)',
+      '18x^2',
+    ],
+  ])(
+    'CE-4265: a calculus operator reads the argument and a local %s',
+    (_, src, expected) => {
+      const decided = executeEpsil(new ComputeEngine(), `let q = 1\n${src}`);
+      expect(decided.value!.simplify().toString()).toBe(expected);
+      const ce = new ComputeEngine();
+      const { value } = executeEpsil(ce, src);
+      ce.assign('q', 1);
+      expect(value!.evaluate().simplify().toString()).toBe(expected);
+    }
+  );
+
+  // An operator that reads its operand as it is written needs the name of the
+  // function, and so does a parameter with the name of the variable.
+  test.each([
+    ['z => expand(f(x)) + z', '2', '2x + 6'],
+    ['z => polynomialDegree(f(x), x) + z', '2', '2'],
+    ['z => sum(solve(f(x) == 6, x)) + z', '2', '3/2'],
+    ['z => D(f, x) + z', '2', '3'],
+    ['x => D(f(x), x) + x', 'x^2', 'x^2 + 2x + 1'],
+  ])('CE-4265: the value of the local function %s', (h, argument, expected) => {
+    const src = `function mk(a) { let v = a; let f = z => z * v + 5; ${h} }\nfunction g(h) { if q > 0 { h(1) } else { 0 } }\ng(mk(${argument}))`;
+    const ce = new ComputeEngine();
+    const { value } = executeEpsil(ce, src);
+    ce.assign('q', 1);
+    expect(value!.evaluate().simplify().toString()).toBe(expected);
+  });
+
   test('CE-4234: the held form does not double in size with each function', () => {
     let body = 'let f0 = z => z + c; ';
     // Six calls at each of eight levels: 6^8 copies without a limit.

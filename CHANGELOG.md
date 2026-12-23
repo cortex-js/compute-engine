@@ -2,6 +2,24 @@
 
 ### Resolved Issues
 
+- **A call that is not evaluated yet has the values of the variables of another
+  function, a loop or a block that has ended** (CE-4265). With
+  `function mk(c) { let k = c; z => z + k }` and
+  `function g(h) { if q > 0 { h(1) } else { 0 } }`, `g(mk(5))` is now
+  `If(0 < q, {Apply((z) => z + 5, 1)}, {0})`; it named `k` in place of 5, also in
+  its MathJSON. The same holds for the index of a loop, when the loop adds such a
+  call to a variable, and for a local function that a derivative, an integral or
+  a limit in another local function calls. A derivative of the function of
+  another call has a value in such a branch: with `z => z * k` in `mk` and
+  `D(h(x), x)` in `g`, `g(mk(x^2))` gave a `read-before-initialization` error
+  once `q` was 1, and gives `3x^2`. A derivative of a product of the argument and
+  a local has the right value there too: with `let k = a` and
+  `let f = z => D(z * k * x, x)`, the call `f(x)` for `a = x` gave `x^2`, and
+  gives `2x^2`. The names stay when a function can still assign the variable, when
+  a function calls itself, when a derivative, an integral or a limit in the
+  function holds both the argument and a formula in its variable, and under an
+  operator that reads its operand as it is written, such as `expand` or `solve`.
+
 - **An exact number is an element of a range only when it is equal to one of its
   elements** (CE-4315). A number that was very near an element, compared with
   the step, was also accepted: `Element(1 + 1/10^20, Range(1, 5))` and

@@ -9265,7 +9265,9 @@ function* comprehensionStream(
       // has left the ambient chain by this point.
       let subs: Record<string, Expression> | undefined;
       if (scope)
-        ce._pushEvalContext(scopeActivation(ce.context.lexicalScope, scope));
+        ce._pushEvalContext(
+          scopeActivation(ce.context.lexicalScope, scope, expr)
+        );
       frame.install();
       try {
         r = inner.next();

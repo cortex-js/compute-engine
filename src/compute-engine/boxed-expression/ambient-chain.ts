@@ -85,20 +85,38 @@ function registerScopeActivation(
 // (`registerCallFrame()`).
 const frameBodies = new WeakMap<Scope, Scope>();
 
+// The node that each activation evaluates, by the values of the activation
+// (`activationCodeOf()`).
+const activationCode = new WeakMap<Map<object, unknown>, Expression>();
+
 /**
  * Record that `frame` is the call frame of an application of the function
  * literal whose body scope is `bodyScope`: an activation of that scope,
  * whose `values` hold the parameters and the locals of the body in this
- * call. Its parent is the activation that the function value keeps.
+ * call. Its parent is the activation that the function value keeps. `code` is
+ * the body that the call evaluates (`activationCodeOf()`).
  */
 export function registerCallFrame(
   frame: Scope,
   bodyScope: Scope,
-  values: Map<object, unknown>
+  values: Map<object, unknown>,
+  code?: Expression
 ): void {
   frameBodies.set(frame, bodyScope);
   activatedTemplates.add(bodyScope);
   registerScopeActivation(frame, undefined, values);
+  if (code !== undefined) activationCode.set(values, code);
+}
+
+/**
+ * The node that the activation `scope` evaluates (the body of a function, a
+ * block, a loop): every write of a variable of the activation is written in it.
+ * `undefined` when the node is not known, or when the body of another function
+ * can write a variable of the activation (`activationView()`).
+ */
+export function activationCodeOf(scope: Scope): Expression | undefined {
+  const values = activationValues.get(scope);
+  return values && activationCode.get(values);
 }
 
 /** The body scope that the call frame `scope` applies, or `undefined` when
@@ -298,10 +316,13 @@ export function chainContains(
  * The activation of a scope that holds no values (`markValueFreeScope()`)
  * holds none: the value of each of its bindings is read in the activation
  * of the scope that holds it, on the links from `parent`.
+ *
+ * `code` is the node that holds the scope (`activationCodeOf()`).
  */
 export function scopeActivation(
   parent: Scope | null | undefined,
-  scope: Scope
+  scope: Scope,
+  code?: Expression
 ): Scope {
   const result: Scope = {
     ...scope,
@@ -330,6 +351,7 @@ export function scopeActivation(
       values.set(def, undefined);
   }
   registerScopeActivation(result, scope, values);
+  if (code !== undefined) activationCode.set(values, code);
   return result;
 }
 
@@ -355,6 +377,8 @@ export function renewIterationActivation(
   registerScopeActivation(fresh, template, copy, true);
   const runs = activationRuns.get(values);
   if (runs !== undefined) activationRuns.set(copy, runs);
+  const code = activationCode.get(values);
+  if (code !== undefined) activationCode.set(copy, code);
   return fresh;
 }
 
@@ -448,8 +472,11 @@ export function activationView(
   // The source can be a view: the function of a call can call another one.
   callVariableScopes.set(view, callVariableScopes.get(scope) ?? scope);
   const values = activationValues.get(scope);
-  if (values !== undefined)
+  if (values !== undefined) {
     registerScopeActivation(view, undefined, values, true);
+    // The body of the called function can write the variables.
+    activationCode.delete(values);
+  }
   return view;
 }
 
