@@ -26928,8 +26928,8 @@ function callsIndex(expr: Expression, name: string): boolean {
 /**
  * Whether the materialization of the lazy view `expr` must wait until its
  * operands are evaluated: the operator evaluates its operands (it is not
- * `lazy`), and an operand that is typed as a collection is not a collection
- * value yet (`isHeldEagerSource`).
+ * `lazy`), and an operand that can be a collection is not a collection value
+ * yet (`hasUnsettledSource()`).
  *
  * The materialization step (step 3) runs before the operands are evaluated,
  * and the walk of such an operand cannot start, so `materialize()` returned
@@ -26948,10 +26948,44 @@ function materializesAfterOperands(
 ): boolean {
   if (def.lazy === true) return false;
   if (isDisplayPreviewOf(expr, options)) return false;
-  return expr.ops.some(
-    (x) =>
-      (isTypedAsCollection(x) && isHeldEagerSource(x)) ||
-      isViewOverSequenceLiteral(x)
+  return hasUnsettledSource(expr);
+}
+
+/**
+ * Whether the lazy view `view`, or a view nested in its operands, has an
+ * operand that is not a collection value yet (`isHeldEagerSource()`) and
+ * that can be a collection: its type admits one, or it is at a source slot
+ * of the view (`isHeldSourceOfView()`).
+ *
+ * The type does not have to be a collection type. With `q` a function that
+ * gives a list or a number, `q(1)` is typed `integer | vector<integer^3>`, and
+ * the walk of `Reverse(q(1))` cannot start. With `h` declared `() -> any`,
+ * `Join(h(), [9])`, whose operand is not known to be indexed, would be listed
+ * as a set.
+ *
+ * An `If` with an else branch counts whatever its type:
+ * `isHeldEagerSource()` accepts it only when it is typed as a collection, and
+ * `If(c, h(), [4, 5])` is not.
+ *
+ * `visited` holds the views already read, so that a view shared by several
+ * operands is read once.
+ */
+function hasUnsettledSource(
+  view: Expression & FunctionInterface,
+  visited: Set<Expression> = new Set()
+): boolean {
+  if (visited.has(view)) return false;
+  visited.add(view);
+  return view.ops.some(
+    (x, index) =>
+      ((isHeldEagerSource(x) ||
+        (isFunction(x, 'If') && x.nops === 3 && !x.isCollection)) &&
+        (x.type.isUnknown ||
+          typeCouldBeCollection(x.type.type) ||
+          isHeldSourceOfView(view, x, index))) ||
+      (isFunction(x) &&
+        x.isLazyCollection === true &&
+        hasUnsettledSource(x, visited))
   );
 }
 

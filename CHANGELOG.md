@@ -104,6 +104,16 @@
   `==`. `180 deg` is still different from the machine numbers next to
   `3.141592653589793 rad`.
 
+- **With `materialization: true`, a view of a call gives its elements also when
+  the type of the call is `any`, `unknown` or a union such as
+  `integer | list<integer>`** (CE-4262). With `q` a function that gives a list
+  or a number, and `q(1)` the list `[1, 2, 3]`, `Reverse(q(1))` stayed
+  `Reverse(q(1))` and is now `[3, 2, 1]`. The same applies to the other views
+  (`Rest`, `Take`, `Zip`), to a view of a view, and to `evaluateAsync()`. A
+  `Join` or an `Append` of a call of a host function declared `() -> any` could
+  give a set: with `h()` the list `[3, 1, 2]`, `Join(h(), [4])` was
+  `Set(1, 2, 3, 4)` and is now `[3, 1, 2, 4]`.
+
 - **A factor in parentheses after a subscript on a function is no longer
   ignored** (CE-4245). With `f` defined as `n \mapsto n+10`, `f_1` is `f(1)`,
   and `f_1(1+1)` was 11. It is now 22, as `f(1)(1+1)` is. A power, a

@@ -722,6 +722,128 @@ describe('A lazy node inside a Sum', () => {
   });
 });
 
+describe('A MATERIALIZED VIEW OVER A CALL WHOSE TYPE IS NOT A COLLECTION TYPE', () => {
+  // The value of a call typed `any`, `unknown` or a union can be a collection:
+  // the view is materialized after the call is evaluated. (CE-4262)
+  const materialized = { materialization: true } as const;
+
+  test('a user function that gives a list or a number', async () => {
+    const ce = new ComputeEngine();
+    ce.assign(
+      'q',
+      ce.box([
+        'Function',
+        ['If', ['Greater', 'n', 0], ['List', 'n', 2, 3], 5],
+        'n',
+      ])
+    );
+    const e = ce.box(['Reverse', ['q', 1]]);
+    expect(e.evaluate().toString()).toBe('[3,2,1]');
+    expect(json(e.evaluate(materialized))).toBe('["List",3,2,1]');
+    expect(json(await e.evaluateAsync(materialized))).toBe('["List",3,2,1]');
+    // A value that is not a collection is the error of the plain evaluation.
+    const bad = ce.box(['Reverse', ['q', -1]]);
+    expect(json(bad.evaluate(materialized))).toBe(json(bad.evaluate()));
+    expect(bad.evaluate(materialized).isValid).toBe(false);
+  });
+
+  const VALUES: Record<string, unknown> = {
+    list: ['List', 1, 2, 3],
+    range: ['Range', 1, 3],
+    string: "'abc'",
+  };
+  const VIEWS: [unknown, unknown, string][] = [
+    [['Reverse', ['h']], ['List', 3, 2, 1], "'cba'"],
+    [['Rest', ['h']], ['List', 2, 3], "'bc'"],
+    [['Take', ['h'], 2], ['List', 1, 2], "'ab'"],
+    [['Reverse', ['Rest', ['h']]], ['List', 3, 2], "'cb'"],
+    [
+      ['Reverse', ['If', ['Greater', 2, 1], ['h'], ['List', 4, 5]]],
+      ['List', 3, 2, 1],
+      "'cba'",
+    ],
+  ];
+  const cases = ['any', 'unknown', 'list<integer> | string'].flatMap((type) =>
+    Object.keys(VALUES).flatMap((kind) =>
+      VIEWS.map(
+        ([view, list, string]) =>
+          [type, kind, view, kind === 'string' ? string : list] as const
+      )
+    )
+  );
+  test.each(cases)(
+    'a host function () -> %s that gives a %s: %j',
+    async (type, kind, view, expected) => {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('h', {
+        signature: `() -> ${type}`,
+        evaluate: () => {
+          calls += 1;
+          return ce.box(VALUES[kind] as never);
+        },
+      });
+      const e = ce.box(view as never);
+      expect(json(e.evaluate(materialized))).toBe(JSON.stringify(expected));
+      expect(calls).toBe(1);
+      expect(json(await e.evaluateAsync(materialized))).toBe(
+        JSON.stringify(expected)
+      );
+    }
+  );
+
+  test('printing the view does not call the function', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('h', {
+      signature: '() -> any',
+      evaluate: () => {
+        calls += 1;
+        return ce.box(['List', 1, 2, 3]);
+      },
+    });
+    expect(ce.box(['Reverse', ['h']]).toString()).toBe('Reverse(h())');
+    expect(calls).toBe(0);
+  });
+
+  test('a view nested 12 deep', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', {
+      signature: '() -> any',
+      evaluate: () => ce.box(['Range', 1, 14]),
+    });
+    let view: unknown = ['h'];
+    for (let i = 0; i < 12; i++) view = ['Rest', view];
+    const e = ce.box(view as never);
+    expect(json(e.evaluate(materialized))).toBe('["List",13,14]');
+    expect(json(await e.evaluateAsync(materialized))).toBe('["List",13,14]');
+  });
+
+  // Before its operand is evaluated, `Join` is not known to be indexed, and
+  // its elements would be listed as a set.
+  test('Join and Append keep the order and the duplicates of a list', () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', {
+      signature: '() -> any',
+      evaluate: () => ce.box(['List', 3, 1, 3]),
+    });
+    ce.declare('h2', {
+      signature: '() -> any',
+      evaluate: () => ce.box(['List', 9, 2]),
+    });
+    expect(
+      json(ce.box(['Join', ['h'], ['List', 1]]).evaluate(materialized))
+    ).toBe('["List",3,1,3,1]');
+    expect(json(ce.box(['Append', ['h'], 1]).evaluate(materialized))).toBe(
+      '["List",3,1,3,1]'
+    );
+    // No repeated element: the set would have the same count as the list.
+    expect(
+      json(ce.box(['Join', ['h2'], ['List', 1]]).evaluate(materialized))
+    ).toBe('["List",9,2,1]');
+  });
+});
+
 describe('A SLICE IN A FUNCTION BODY READS THE CURRENT ARGUMENT', () => {
   // The bounds of a `Slice` are memoized on the node. The node in the body of
   // a function is the same node for every call, so the memo must be
