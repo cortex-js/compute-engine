@@ -635,23 +635,22 @@ function orthogonalCurvature(g: matrix, xs: list<symbol>, w) {
   let Ev = D(evaluate(g[1][1]), evaluate(q))
   let K = -(D(evaluate(Gu / w), evaluate(p)) + D(evaluate(Ev / w), evaluate(q)))
     / (2w)
-  // workaround (CE-4150): `simplify` alone leaves the torus value as a
-  // quotient with sin(2u) and (c + rho cos(u))^3; `together` before it
-  // reduces it.
-  simplify(together(K))
+  simplify(K)
 }
 
 // The torus: K = cos(u) / (rho (c + rho cos(u))), positive outside, negative
 // inside (do Carmo, section 4-3; ref.py).
-// workaround (CE-4150): `simplify` leaves the component R^v_uuv of the torus
-// as a sum of quotients with sin(2u), so its curvature comes from the formula
-// for an orthogonal metric.
 let torusArea = areaElement(torus)
 check("area element of the torus", torusArea, rho * (c + rho * cos(u)))
 let torusK = orthogonalCurvature(torus, torusCoords, torusArea)
 checkZero(
   "Gaussian curvature of the torus",
   torusK - cos(u) / (rho * (c + rho * cos(u))),
+)
+let torusRiemann = riemann(christoffel2(torus, torusCoords), torusCoords)
+checkZero(
+  "Gaussian curvature of the torus from the Riemann tensor",
+  gaussianCurvature(torus, torusRiemann) - torusK,
 )
 checkZero(
   "the outer equator is curved like a sphere",

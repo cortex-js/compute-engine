@@ -49,7 +49,7 @@ import { sameBasePowers } from '../boxed-expression/same-base-powers.js';
 import { canAddExponents } from '../boxed-expression/branch-exponents.js';
 import { negatedArgument, oddEvenStep, simplifyTrig } from './simplify-trig.js';
 import { simplifyHyperbolic } from './simplify-hyperbolic.js';
-import { simplifyTrigSum } from './simplify-trig-sum.js';
+import { simplifyTrigQuotient, simplifyTrigSum } from './simplify-trig-sum.js';
 import { simplifyOperandFacts } from './simplify-operand-facts.js';
 import { simplifyErfcSum } from './simplify-error-function.js';
 import { simplifyZeroRationalSum } from './simplify-rational-sum.js';
@@ -397,6 +397,11 @@ export const SIMPLIFY_RULES: Rule[] = [
 
     return { value: result, because: 'cancel common polynomial factors' };
   },
+
+  // A common factor of a quotient that shows after the multiples of an angle
+  // are expanded, such as sin(2x)/sin(x) -> 2cos(x). As the rule above, it
+  // must run before expand.
+  simplifyTrigQuotient,
 
   //
   // Auto partial fraction decomposition for Divide with factored denominator

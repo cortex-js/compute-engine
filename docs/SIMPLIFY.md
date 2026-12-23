@@ -215,6 +215,18 @@ a value. A type that only may hold a collection still folds to `0`:
 `sin(f(x)) − sin(f(x))` with `f` undeclared is `0`, and so is `0·S` with `S`
 declared `list<real> | real`.
 
+### Quotients of trigonometric functions
+
+A quotient that holds circular or hyperbolic functions of two or more angles is
+read as a quotient of polynomials in the sines and the cosines of the largest
+common submultiples of the angles, and its common factors cancel:
+`sin(2u)/sin(u)` is `2cos(u)` (`simplifyTrigQuotient()` in
+`symbolic/simplify-trig-sum.ts`). The square of a sine is replaced by
+`1 − cos²` (`sinh²` by `cosh² − 1`), then, in a second attempt, the square of a
+cosine by `1 − sin²` (`cosh²` by `1 + sinh²`), and the result that costs least is kept, when it costs less than the quotient.
+The rule does not find each reduction: `cos(2u)/(cos(u) − sin(u))` stays. The
+coefficients must be exact, and the size is limited.
+
 ### Testing an identity
 
 A sum of circular or hyperbolic functions whose value does not depend on the

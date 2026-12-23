@@ -126,6 +126,12 @@
 
 ### Resolved Issues
 
+- **`simplify` cancels a common factor of a quotient that holds trigonometric or
+  hyperbolic functions of several multiples of an angle** (CE-4150).
+  `simplify(sin(2u) / sin(u))` stayed as written and is now `2cos(u)`, and
+  `simplify((1 - cos(2u)) / sin(u))` is `2sin(u)`. The result is used only when
+  it is simpler than the quotient, and the coefficients must be exact.
+
 - **`evaluateAsync()` gives the mean of all the points of a list that a function
   with only an `evaluateAsync` handler computes** (CE-4153). With `slowF(x)`
   such a function that gives `x - 1`, `Mean(Map(x ↦ (slowF(x), x), [1, 2]))`
