@@ -199,7 +199,8 @@ export function numericalSlice(
       for (const key of inputs.keys()) ce.declare(key, 'real');
       const printed = scalarCode(box(tree), Object.fromEntries(inputs));
       if (printed && !printed.preambleOnce) {
-        if (pending) for (const node of pending) selection?.record(node, 'slice');
+        if (pending)
+          for (const node of pending) selection?.record(node, 'slice');
         return '(' + charges + printed.code + ')';
       }
     } finally {

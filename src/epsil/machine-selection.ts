@@ -63,7 +63,10 @@ export function machineSelection() {
 
   return {
     record,
-    finish(math: ReadonlySet<string>, tensors: ReadonlySet<string>): MachineSelection {
+    finish(
+      math: ReadonlySet<string>,
+      tensors: ReadonlySet<string>
+    ): MachineSelection {
       return Object.freeze({
         entries: Object.freeze(entries),
         math: Object.freeze([...math]),

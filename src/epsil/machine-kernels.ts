@@ -113,7 +113,8 @@ export function kernelFacts(
     const seen = new Set<number>();
     while (symbol(n)) {
       const index = id(n);
-      if (!immutable(n) || seen.has(index) || facts.writeCount(index)) return false;
+      if (!immutable(n) || seen.has(index) || facts.writeCount(index))
+        return false;
       if (bindings[index].storage === 'real-list') return true;
       seen.add(index);
       const def = facts.definition(index);
@@ -123,9 +124,9 @@ export function kernelFacts(
       n = value;
     }
     if (op(n) !== 'List') return false;
-    return operands(n).every((item) =>
-      machineValue(item) !== null ||
-      (!!symbol(item) && scalarInput(id(item)))
+    return operands(n).every(
+      (item) =>
+        machineValue(item) !== null || (!!symbol(item) && scalarInput(id(item)))
     );
   }
 

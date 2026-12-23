@@ -426,7 +426,10 @@ export function lowerMachineProgram(
     }
     const equation = core?.sites.get(node);
     if (equation) {
-      selection?.record(node, equation.input ? 'injected-core' : 'prepared-core');
+      selection?.record(
+        node,
+        equation.input ? 'injected-core' : 'prepared-core'
+      );
       const args = equation.input
         ? 'R.nSolve,' + expr(equation.input, env)
         : '';

@@ -1673,9 +1673,7 @@ function combinePowersNear(
     // at the point. Resolve the inner limit before choosing the branch.
     const at = base.subs({ [x]: a }).evaluate();
     const endpoint =
-      at.isFinite !== true &&
-      at.isNegative !== true &&
-      hasNonRealConstant(base)
+      at.isFinite !== true && at.isNegative !== true && hasNonRealConstant(base)
         ? limitDispatch(base, x, a, dir, ce, depth + 1)
         : at;
     if (
