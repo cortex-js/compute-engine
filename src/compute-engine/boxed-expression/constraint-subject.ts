@@ -26,6 +26,7 @@ import {
   withoutStaticTypingView,
 } from '../static-typing-view.js';
 import { nextDown, nextUp } from '../numerics/numeric.js';
+import { provableOrderOfDoubleAndDecimal } from './number-values.js';
 import {
   hasInferredType,
   isFunction,
@@ -51,11 +52,9 @@ import { domainToType, SIGNED_NUMBER_SETS } from './number-set-types.js';
  * algebra of "subjects": a symbol, or one of the four part-extractors
  * (`Real`, `Imaginary`, `Abs`, `Argument`) applied to exactly a bare symbol.
  *
- * This module is a leaf: it imports types from `global-types`, the runtime
- * type guards, and the `ExpressionMap` class — used only to build the frozen
- * empty store that `contextAssumptions()` answers while facts are suppressed.
- * `expression-map.ts` has no imports of its own, so that edge cannot close a
- * cycle. Do not add imports that could create cycles.
+ * This module is near the bottom of the import graph: `compare.ts` and
+ * `assume.ts` import it, so it imports neither, nor a module that does. Do not
+ * add imports that could create cycles (`npm run check:deps`).
  */
 
 /** The "part" of a symbol that a constraint subject refers to. */
@@ -355,10 +354,11 @@ export function boundValueIsExactSource(
  * orders two numbers within `ce.tolerance` as EQUAL, and a reader that decides
  * whether a bound ENTAILS a comparison must not take `1 + 10⁻¹²` for `1`.
  *
- * This is the comparison every reader of the assumption bounds uses in
- * place of comparing machine projections, which rounded an exact bound to
- * the nearest double in either direction. The operators that order values
- * (`Max`, `Sort`, `Median`) use it too, through `exactOrder`.
+ * The bounds of a type are compared with this function, and the bounds of an
+ * assumption with `orderOfAssumedBound()`, not by their machine projections,
+ * which round an exact bound to the nearest double in either direction. The
+ * operators that order values (`Max`, `Sort`, `Median`) use it too, through
+ * `exactOrder`.
  */
 export function exactCompareNumbers(
   a: Expression,
@@ -422,6 +422,31 @@ export function exactCompareNumbers(
 }
 
 /**
+ * The exact order of a bound that comes from an assumption and the number `k`:
+ * `-1`, `0` or `1`, or `undefined` when either is not a finite real number, or
+ * when a double and a decimal are different but too close for the working
+ * precision (`provableOrderOfDoubleAndDecimal()`).
+ *
+ * Such a bound is a value, not the end of a type range. So beside a decimal, a
+ * double is read by its binary value: at 21 digits, the double nearest to
+ * `14/15` is above the decimal `0.9333333333333333` of its shortest digits,
+ * and `y ≥ 0.9333333333333333` does not prove that `y` is at least that
+ * double. At machine precision, the two are equal. A JavaScript number `k` is
+ * read as `ce.number(k)`.
+ */
+export function orderOfAssumedBound(
+  bound: Expression,
+  k: Expression | number
+): -1 | 0 | 1 | undefined {
+  if (typeof k === 'number') {
+    if (Number.isSafeInteger(k)) return exactCompareNumbers(bound, k);
+    k = bound.engine.number(k);
+  }
+  const pair = provableOrderOfDoubleAndDecimal(bound, k);
+  return pair !== undefined ? pair.order : exactCompareNumbers(bound, k);
+}
+
+/**
  * False when a float64 cannot hold the magnitude of the real part of the
  * number literal `x`: its value is finite and nonzero, but its machine value
  * `x.re` overflows to ±Infinity or underflows to 0 (the exact `10^400` and
@@ -479,7 +504,7 @@ export function float64HoldsNumber(x: Expression): boolean {
  * 1, from which `v > 1` was "proven" — refuted by `v = 1 − 10⁻³¹`. A reader
  * that needs a machine number projects the stored expression itself, in
  * the direction that weakens the bound (`boundRange`), or compares exactly
- * (`exactCompareNumbers`).
+ * (`orderOfAssumedBound`).
  */
 export function boundsFromNormalizedInequality(
   assumption: Expression,
@@ -569,10 +594,11 @@ export function boundsFromNormalizedInequality(
 }
 
 /**
- * Merge `from` into `into`, keeping the tightest bounds.
+ * Merge `from` into `into`, keeping the tightest bounds. Both hold bounds
+ * that come from assumptions, or a zero that comes from a sign.
  *
  * A candidate replaces the current bound when it is strictly tighter. Two
- * bounds are ordered exactly (`exactCompareNumbers`) when both are finite
+ * bounds are ordered by `orderOfAssumedBound` when both are finite
  * real numbers, else with `isGreater`/`isLess`. When the two bounds have
  * the same value, a strict bound wins: `x ≥ 0` and `x > 0` together give
  * `x > 0`, whatever the order of the two facts. Before, the bound seen
@@ -587,7 +613,7 @@ export function mergeTightestBounds(
     const order =
       into.lower === undefined
         ? 1
-        : (exactCompareNumbers(from.lower, into.lower) ??
+        : (orderOfAssumedBound(from.lower, into.lower) ??
           (from.lower.isGreater(into.lower) === true ? 1 : undefined));
     if (order === 1) {
       into.lower = from.lower;
@@ -599,7 +625,7 @@ export function mergeTightestBounds(
     const order =
       into.upper === undefined
         ? -1
-        : (exactCompareNumbers(from.upper, into.upper) ??
+        : (orderOfAssumedBound(from.upper, into.upper) ??
           (from.upper.isLess(into.upper) === true ? -1 : undefined));
     if (order === -1) {
       into.upper = from.upper;
@@ -1628,6 +1654,10 @@ function rangeFromNormalizedInequality(
  * — so that the range still admits every value the assumption admits, and the
  * open flag is demoted to closed: the strict fact was about the original
  * endpoint, and the moved bound is no longer that endpoint.
+ *
+ * The end of a range is the decimal of the shortest digits of `k`, so a bound
+ * that is a double is moved too when its value at the working precision is not
+ * that decimal: `x < h` admits the values between the two.
  */
 function boundRange(
   isLower: boolean,
@@ -1637,7 +1667,7 @@ function boundRange(
   if (bound.im !== 0) return undefined;
   const re = finiteNumericValue(bound);
   if (re === undefined) return undefined;
-  const exact = bound.isSame(bound.engine.number(re));
+  const exact = orderOfAssumedBound(bound, bound.engine.number(re)) === 0;
   const k = exact ? re : isLower ? nextDown(re) : nextUp(re);
   const open = strict && exact;
   return isLower
@@ -2096,11 +2126,11 @@ export function decideComparisonFromBounds(
   const lower =
     bounds.lower === undefined
       ? undefined
-      : exactCompareNumbers(bounds.lower, k);
+      : orderOfAssumedBound(bounds.lower, k);
   const upper =
     bounds.upper === undefined
       ? undefined
-      : exactCompareNumbers(bounds.upper, k);
+      : orderOfAssumedBound(bounds.upper, k);
   const lowerStrict = bounds.lowerStrict === true;
   const upperStrict = bounds.upperStrict === true;
 
@@ -2139,14 +2169,18 @@ export function decideComparisonFromBounds(
  * - `'>'`/`'<'` when the separation is strict,
  * - `'>='`/`'<='` when the values touch at a shared, non-strict endpoint,
  * - `undefined` when the bounds overlap or don't separate.
+ *
+ * `orderOf` orders two bounds: `orderOfAssumedBound()` when both come from
+ * assumptions, `exactCompareNumbers()` when one comes from a type.
  */
 export function compareBounds(
   a: IntervalBounds,
-  b: IntervalBounds
+  b: IntervalBounds,
+  orderOf: (x: Expression, y: Expression) => -1 | 0 | 1 | undefined
 ): '<' | '>' | '<=' | '>=' | undefined {
   // a > b (or a ≥ b): a's lower bound sits at/above b's upper bound.
   if (a.lower !== undefined && b.upper !== undefined) {
-    const order = exactCompareNumbers(a.lower, b.upper);
+    const order = orderOf(a.lower, b.upper);
     if (order === 1) return '>';
     if (order === 0)
       return a.lowerStrict === true || b.upperStrict === true ? '>' : '>=';
@@ -2154,7 +2188,7 @@ export function compareBounds(
 
   // a < b (or a ≤ b): a's upper bound sits at/below b's lower bound.
   if (a.upper !== undefined && b.lower !== undefined) {
-    const order = exactCompareNumbers(a.upper, b.lower);
+    const order = orderOf(a.upper, b.lower);
     if (order === -1) return '<';
     if (order === 0)
       return a.upperStrict === true || b.lowerStrict === true ? '<' : '<=';

@@ -40,6 +40,7 @@ import {
   containsPartTerm,
   exactCompareNumbers,
   mergeTightestBounds,
+  orderOfAssumedBound,
   partBoundSubject,
   signFromBounds,
   getFactIndex,
@@ -1431,7 +1432,7 @@ function assumeBound(
  * Returns `'tautology'` if the new bound is already implied,
  * `'contradiction'` if it is incompatible, `undefined` otherwise (store it).
  *
- * The bounds are compared EXACTLY (`exactCompareNumbers`): read as machine
+ * The bounds are compared EXACTLY (`orderOfAssumedBound`): read as machine
  * numbers, an existing strict lower bound `1 − 10⁻³⁰` and a candidate upper
  * bound `1` were the same double, and `v < 1` was refused as a
  * contradiction of `v > 1 − 10⁻³⁰`, which it is not.
@@ -1446,7 +1447,7 @@ function checkBoundsAgainst(
     const upper =
       existing.upper === undefined
         ? undefined
-        : exactCompareNumbers(existing.upper, candidate.lower);
+        : orderOfAssumedBound(existing.upper, candidate.lower);
     if (upper !== undefined) {
       if (upper < 0) return 'contradiction';
       if (upper === 0 && (strict || existing.upperStrict === true))
@@ -1455,7 +1456,7 @@ function checkBoundsAgainst(
     const lower =
       existing.lower === undefined
         ? undefined
-        : exactCompareNumbers(existing.lower, candidate.lower);
+        : orderOfAssumedBound(existing.lower, candidate.lower);
     if (lower !== undefined) {
       if (lower > 0) return 'tautology';
       if (lower === 0 && (existing.lowerStrict === true || !strict))
@@ -1469,7 +1470,7 @@ function checkBoundsAgainst(
     const lower =
       existing.lower === undefined
         ? undefined
-        : exactCompareNumbers(existing.lower, candidate.upper);
+        : orderOfAssumedBound(existing.lower, candidate.upper);
     if (lower !== undefined) {
       if (lower > 0) return 'contradiction';
       if (lower === 0 && (strict || existing.lowerStrict === true))
@@ -1478,7 +1479,7 @@ function checkBoundsAgainst(
     const upper =
       existing.upper === undefined
         ? undefined
-        : exactCompareNumbers(existing.upper, candidate.upper);
+        : orderOfAssumedBound(existing.upper, candidate.upper);
     if (upper !== undefined) {
       if (upper < 0) return 'tautology';
       if (upper === 0 && (existing.upperStrict === true || !strict))

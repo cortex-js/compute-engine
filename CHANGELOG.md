@@ -149,6 +149,13 @@
   or a `solve` of such an element, as in
   `[integrate([1, r^2][i], r) for i in 1..2]`, is still shown unevaluated.
 
+- **A decimal bound from `assume()` no longer proves a comparison with a machine
+  number that is slightly above it** (CE-4125). With `h` the machine number
+  nearest to `14/15`, `0.93333333333333334813…`, and
+  `y >= 0.9333333333333333` assumed, `y.isGreaterEqual(h)` was `true` and is now
+  `undefined`. After `y > 0.9333333333333333`, `assume()` of `y < h` was
+  `"contradiction"` and is now `"ok"`.
+
 - **`isEqual()`, `isLess()` and `isGreater()` compare an expression that calls
   `N` with no tolerance** (CE-4123), because the value of `N` is a float. With
   `h` the expression `EnclosureUpper(N(Enclosure(14/15)))`, whose value is above

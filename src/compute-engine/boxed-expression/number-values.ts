@@ -351,6 +351,40 @@ export function orderOfDoubleAndDecimal(
   return c < 0 === (u !== undefined) ? -1 : 1;
 }
 
+/**
+ * The order of `x` and `y` that a proof can use, when one is a finite real
+ * double and the other a finite real big decimal. `undefined` for any other
+ * pair.
+ *
+ * It is the exact order (`orderOfDoubleAndDecimal()`), except for two numbers
+ * that are different but equal at the working precision, as `eq()` and `cmp()`
+ * compare them:
+ * - When the decimal is the value of the double at that precision, `order` is
+ *   `0`: every number between the two has this value too.
+ * - Otherwise the decimal has more digits than the precision, and `order` is
+ *   `undefined`. For a decimal `D` just below the double `h`, `y ≥ h` does not
+ *   prove `y > D`, because `h > D` is false at that precision, and `y > D` does
+ *   not prove `y > h`, because `y` can be between the two. A proof of `y ≥ D`
+ *   from `y ≥ h` is missed.
+ *
+ * A double that is a safe integer is ordered exactly, as an exact integer is:
+ * `w ≥ 1` proves `w > 1 − 10⁻³⁰`.
+ */
+export function provableOrderOfDoubleAndDecimal(
+  x: Expression,
+  y: Expression
+): { order: -1 | 0 | 1 | undefined } | undefined {
+  if (!isNumber(x) || !isNumber(y)) return undefined;
+  const order = orderOfDoubleAndDecimal(x, y);
+  if (order === undefined) return undefined;
+  const isInteger = !isDouble(x.numericValue) && !isDouble(y.numericValue);
+  if (isInteger || order === 0 || orderOfParts(x, y, 're') !== 0)
+    return { order };
+  const [double, decimal] = isDouble(x.numericValue) ? [x, y] : [y, x];
+  const value = valueAtWorkingPrecision(double, 're', precisionOfPair(x, y));
+  return { order: value?.cmp(decimalOf(decimal)!) === 0 ? 0 : undefined };
+}
+
 /** The value of the number literal `x` when it holds a finite real double,
  *  else `undefined`. */
 function finiteDoubleOf(x: Expression): number | undefined {
