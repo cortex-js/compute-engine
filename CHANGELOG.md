@@ -65,6 +65,13 @@
   `expand(Hold(expand((x+1)^2)))` was `Hold(x^2 + 2x + 1)` and is now
   `Hold(expand((x+1)^2))`.
 
+- **Two sets that hold equal numbers are equal at a precision of 16 digits**
+  (CE-4075). `1/7` is equal to `N(1/7)`, but `Set(1/7) == Set(N(1/7))` was
+  `False` and is now `True`, as it is for two lists and at the other precisions.
+  The same holds for two machine numbers that agree to 16 digits. `Set(u)`,
+  where `u` has no value, and a set of two numbers that are equal at the working
+  precision are no longer said to be different: their comparison is undecided.
+
 - **`evaluateAsync()` keeps the operator of an expression when an operand
   becomes a list.** The function that the expression was made with is applied to
   each element, as `evaluate()` does. Before, its name was looked up again in the

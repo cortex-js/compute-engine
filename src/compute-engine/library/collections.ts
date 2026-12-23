@@ -15223,16 +15223,21 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           : false;
       if (!isFunction(a) || !isFunction(b)) return false;
       // Two sets with different trees are two values only when each element
-      // is a number or a string literal. A progression with an ellipsis is
-      // compared by its notation: `{1, 2, …, 5}` is not equal to `{1, 2, 3}`,
-      // nor to another notation of the same numbers. Another element
-      // (`cos(0)`, a symbol, a list) can have the value of an element with
-      // another tree, and two elements of one set can have one value: decline,
-      // and `eq()` in compare.ts compares the values of the elements.
+      // is an exact number or a string literal. A progression with an
+      // ellipsis is compared by its notation: `{1, 2, …, 5}` is not equal to
+      // `{1, 2, 3}`, nor to another notation of the same numbers. A number
+      // that is not exact can be equal to a number with another tree (`1/7`
+      // and its `.N()` at 16 digits). Another element (`cos(0)`, a symbol, a
+      // list) can have the value of an element with another tree, and two
+      // elements of one set can have one value: decline, and `eq()` in
+      // compare.ts compares the values of the elements.
       const unmatched = (): false | undefined => {
+        const elements = [...a.ops, ...b.ops];
         const isLiteral = (x: Expression): boolean =>
           isNumber(x) || isString(x) || isContinuationOperand(x);
-        return a.ops.every(isLiteral) && b.ops.every(isLiteral)
+        if (!elements.every(isLiteral)) return undefined;
+        return elements.some(isContinuationOperand) ||
+          elements.every((x) => !isNumber(x) || x.isExact)
           ? false
           : undefined;
       };

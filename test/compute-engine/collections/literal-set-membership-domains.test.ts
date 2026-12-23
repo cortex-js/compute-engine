@@ -246,6 +246,119 @@ describe('a machine double and the rational it is nearest to (CE-4017)', () => {
   });
 });
 
+describe('two sets of equal numbers with different trees (CE-4075)', () => {
+  const at16 = new ComputeEngine();
+  at16.precision = 16;
+  const double = (x: number) => at16.number(new MachineNumericValue(x));
+  const set = (...xs: unknown[]) => at16.box(['Set', ...xs] as any);
+  const seventh = at16.number([1, 7]);
+  const n = seventh.N();
+  // A fraction that differs from 1/7 only after 30 digits
+  const near = at16.number([10n ** 30n + 7n, 7n * 10n ** 30n]);
+  const [d, e] = [double(0.1), double(0.10000000000000002)];
+
+  test('the witness as written', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 16;
+    const x = ce.number([1, 7]);
+    const n = x.N(); // 0.1428571428571429
+    expect(x.isEqual(n)).toBe(true);
+    expect(ce.box(['List', x]).isEqual(ce.box(['List', n]))).toBe(true);
+    expect(ce.box(['Set', x]).isEqual(ce.box(['Set', n]))).toBe(true);
+    expect(ce.box(['Equal', ['Set', x], ['Set', n]]).evaluate().json).toBe(
+      'True'
+    );
+  });
+
+  test.each([
+    ['two machine numbers', set(d), set(e), true],
+    ['two elements equal to one', set(d, e), set(d), true],
+    ['another order', set(seventh, 2, "'a'"), set("'a'", n, 2), true],
+    ['with an unknown', set('u', seventh), set('u', n), true],
+    [
+      'complex numbers',
+      set(['Complex', 0.1, d]),
+      set(['Complex', 0.1, e]),
+      true,
+    ],
+    ['another number', set(seventh, 2), set(n, 3), false],
+    ['two exact numbers', set(seventh), set(near), false],
+    ['NaN and a number', set(NaN, d), set(e), false],
+    ['two infinities', set(Infinity, d), set(-Infinity, d), false],
+    // The value of `u` can be equal to both numbers
+    ['one unknown, two equal numbers', set('u'), set(d, e), undefined],
+    ['one unknown, two numbers', set('u'), set(d, n), false],
+  ])('%s', (_, a, b, expected) => {
+    expect(a.isEqual(b)).toBe(expected);
+    expect(b.isEqual(a)).toBe(expected);
+  });
+
+  test('a progression is compared by its notation', () => {
+    const progression = set(1.5, 2.5, 'ContinuationPlaceholder', 5.5);
+    expect(progression.isEqual(set(1.5, 2.5, 3.5, 4.5, 5.5))).toBe(false);
+  });
+
+  test('numbers of two engines with different precisions', () => {
+    const at30 = new ComputeEngine();
+    at30.precision = 30;
+    // 1/2 + 10^-20, which is 0.5 at 16 digits
+    const r = at16.number([10n ** 20n + 2n, 2n * 10n ** 20n]);
+    const xs = [r, r.N(), seventh, n, double(0.5)];
+    const ys = [
+      at30.number(new MachineNumericValue(0.5)),
+      at30.number(new MachineNumericValue(1 / 7)),
+      at30.box({ num: '0.1428571428571429' }),
+    ];
+    for (const x of xs)
+      for (const y of ys) {
+        const [a, b] = [set(x), at30.box(['Set', y])];
+        const expected = x.isEqual(y);
+        expect([`${x} ${y}`, a.isEqual(b)]).toEqual([`${x} ${y}`, expected]);
+        expect([`${y} ${x}`, b.isEqual(a)]).toEqual([`${y} ${x}`, expected]);
+      }
+    expect(set(r).isEqual(at30.box(['Set', ys[0]]))).toBe(false);
+
+    // `u` can be a double that is equal to both numbers at 16 digits
+    const machine = new ComputeEngine();
+    machine.precision = 'machine';
+    const two = machine.box([
+      'Set',
+      machine.number(new MachineNumericValue(0.1)),
+      machine.number(new MachineNumericValue(0.10000000000000002)),
+    ]);
+    expect(two.isEqual(set('u'))).toBeUndefined();
+    expect(set('u').isEqual(two)).toBeUndefined();
+  });
+
+  test('the sets agree with the numbers they hold, at each precision', () => {
+    for (const precision of ['machine', 16, 17, 21, 30] as const) {
+      const engine = new ComputeEngine();
+      engine.precision = precision;
+      const xs: Expression[] = [];
+      for (const [p, q] of [
+        [1, 7],
+        [2, 3],
+        [1, 10],
+      ]) {
+        const r = engine.number([p, q]);
+        xs.push(r, r.N());
+        for (const x of [p / q, p / q + 2 ** -54, p / q - 2 ** -53])
+          xs.push(
+            engine.number(new MachineNumericValue(x)),
+            engine.box({ num: String(x) })
+          );
+      }
+      for (const x of xs)
+        for (const y of xs)
+          expect([
+            precision,
+            `${x} ${y}`,
+            engine.box(['Set', x]).isEqual(engine.box(['Set', y])),
+          ]).toEqual([precision, `${x} ${y}`, x.isEqual(y)]);
+    }
+  });
+});
+
 describe('the membership in a large literal set', () => {
   // More elements than the size from which the index is used (32).
   const lists: Expression[] = Array.from({ length: 20 }, (_, i) =>

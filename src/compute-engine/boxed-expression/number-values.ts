@@ -173,6 +173,22 @@ export function equalAtWorkingPrecision(
 }
 
 /**
+ * A text that is the same for two numbers of one working precision exactly
+ * when they are equal at that precision (`equalAtWorkingPrecision()`), to look
+ * up a number by its value. It does not tell whether two numbers of engines
+ * with different precisions are equal: the precision at which they are read
+ * then depends on the pair (`precisionOfPair()`). `undefined` when `x` is not
+ * a number, or has a part that is not finite.
+ */
+export function keyAtWorkingPrecision(x: Expression): string | undefined {
+  if (!isNumber(x)) return undefined;
+  const re = valueAtWorkingPrecision(x, 're');
+  const im = valueAtWorkingPrecision(x, 'im');
+  if (re === undefined || im === undefined) return undefined;
+  return `${re} ${im}`;
+}
+
+/**
  * True when `a` and `b`, two trees that `same()` matches, have a double at
  * the position of another number with a different value, at a precision where
  * a double is read by its binary value. `same()` compares a double with an

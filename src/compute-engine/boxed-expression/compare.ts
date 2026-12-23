@@ -6,6 +6,7 @@ import { MachineNumericValue } from '../numeric-value/machine-numeric-value.js';
 import { MACHINE_PRECISION } from '../numerics/numeric.js';
 import {
   equalAtWorkingPrecision,
+  keyAtWorkingPrecision,
   orderOfDoubleAndDecimal,
   orderOfParts,
   pairsUnequalNumbers,
@@ -4821,24 +4822,30 @@ function isSetLiteral(
  *
  * An element is compared first with the elements of the other set that have
  * its hash (`isSameValue()`, as the `eq` handler of `Set` does), and then,
- * when none is the same, with the others. Two literals (numbers or strings)
- * that are not the same are two values, so they are not compared again, also
- * with `withinTolerance`. `NaN` is the same element as `NaN`, in a set, as
- * it is for the `eq` handler.
+ * when none is the same, with the others. Two number literals that are not the
+ * same, and are not both exact, are equal when their values at the working
+ * precision are, as in `equalValues()`: at 16 digits, `1/7` and its `.N()`.
+ * Any other two literals (numbers or strings) that are not the same are two
+ * values, also with `withinTolerance`. `NaN` is the same element as `NaN`, in
+ * a set, as it is for the `eq` handler.
  *
  * An element that is not pure is not evaluated here, since each pair would
  * evaluate it again: its pairs are undecided.
  */
 function eqSetLiterals(
-  a: { readonly ops: ReadonlyArray<Expression> },
-  b: { readonly ops: ReadonlyArray<Expression> },
+  a: Expression & { readonly ops: ReadonlyArray<Expression> },
+  b: Expression & { readonly ops: ReadonlyArray<Expression> },
   prover: boolean,
   withinTolerance: boolean
 ): boolean | undefined {
   const isLiteral = (x: Expression): boolean => isNumber(x) || isString(x);
+  const hasOnePrecision = [b, ...a.ops, ...b.ops].every(
+    (x) => x.engine.precision === a.engine.precision
+  );
   // Two draws with one tree are two values (`isMergeable()`)
   let hasDraw = false;
-  /** The elements of `xs` that are not the same as an element of `ys`. */
+  /** The elements of `xs` that are not the same as an element of `ys`, and are
+   *  not a number equal to a number of `ys`. */
   const notIn = (
     xs: ReadonlyArray<Expression>,
     ys: ReadonlyArray<Expression>
@@ -4849,13 +4856,45 @@ function eqSetLiterals(
       if (bucket === undefined) byHash.set(y.hash, [y]);
       else bucket.push(y);
     }
-    return xs.filter((x) => {
+    const notSame = xs.filter((x) => {
       const same = byHash
         .get(x.hash)
         ?.find((y) => isSameValue(x, y, withinTolerance));
       if (same === undefined) return true;
       if (!isMergeable(x) || !isMergeable(same)) hasDraw = true;
       return false;
+    });
+    if (!notSame.some((x) => isNumber(x))) return notSame;
+
+    // Two exact numbers that are not the same are not equal, although they can
+    // have one value at the working precision.
+    if (!hasOnePrecision)
+      return notSame.filter(
+        (x) =>
+          !isNumber(x) ||
+          !ys.some(
+            (y) =>
+              isNumber(y) &&
+              !(x.isExact && y.isExact) &&
+              equalAtWorkingPrecision(x, y) === true
+          )
+      );
+
+    // The numbers of `ys` are looked up by their value, so that the cost is
+    // linear.
+    const values = new Set<string>();
+    const inexactValues = new Set<string>();
+    for (const y of ys) {
+      const key = keyAtWorkingPrecision(y);
+      if (key === undefined) continue;
+      values.add(key);
+      if (isNumber(y) && !y.isExact) inexactValues.add(key);
+    }
+    return notSame.filter((x) => {
+      if (!isNumber(x)) return true;
+      const key = keyAtWorkingPrecision(x);
+      if (key === undefined) return true;
+      return !(x.isExact ? inexactValues : values).has(key);
     });
   };
   const onlyInA = notIn(a.ops, b.ops);
@@ -4864,11 +4903,18 @@ function eqSetLiterals(
   // A literal of one set that is not in the other must be the value of an
   // element that is not a literal, and an element has one value: `{x, 1}` and
   // `{x, 2}` are not equal, since `x` is not both 1 and 2. A draw can have a
-  // different value in each set, so the count does not apply to it.
-  if (!hasDraw) {
-    const literals = [...onlyInA, ...onlyInB].filter(isLiteral).length;
+  // different value in each set, so the count does not apply to it. Numbers
+  // with one value at the working precision count as one: a float can be equal
+  // to each of them. With two precisions, whether two numbers have one value
+  // depends on the number they are compared with, so they are not counted.
+  if (!hasDraw && hasOnePrecision) {
+    const literals = new Set(
+      [...onlyInA, ...onlyInB]
+        .filter(isLiteral)
+        .map((x) => keyAtWorkingPrecision(x) ?? x)
+    );
     const others = [...a.ops, ...onlyInB].filter((x) => !isLiteral(x)).length;
-    if (literals > others) return false;
+    if (literals.size > others) return false;
   }
 
   // Once a pair is undecided, only an element that differs from every
