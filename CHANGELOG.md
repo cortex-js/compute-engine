@@ -73,6 +73,18 @@
 
 ### Resolved Issues
 
+- **`simplify()` cancels the power of a product in a sum with the product of the
+  powers** (CE-4078). `simplify((x * y)^2 - x^2 * y^2)` stayed
+  `-x^2 * y^2 + (x * y)^2` and is now `0`, and `(x * y)^2 + x^2 * y^2` is now
+  `2x^2 * y^2`. The power is still kept when nothing combines:
+  `(x * y)^2 + 1` is not changed. A power with an exponent above 1000 is also
+  kept.
+
+- **`Expand` keeps the exact exponent of nested powers of products.** An
+  exponent above `2^53` was rounded: in
+  `expand((x * (y * (z * w)^300001)^300001)^300001)`, the exponent of `z` was
+  `27000270000900000` and is now `27000270000900001`.
+
 - **A range, or an interval, is a subset of another one only when the other one
   holds all its elements** (CE-4095). The bounds were rounded to machine numbers
   before the comparison: `SubsetEqual(Range(2^60, 2^60+4), Range(2^60, 2^60+3))`

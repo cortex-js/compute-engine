@@ -3106,6 +3106,53 @@ describe('simplify(): cost-guarded trial expansion', () => {
     expect(ce12.parse('(x+1)(x-1)').simplify().toString()).toBe('x^2 - 1');
   });
 
+  // The witness of CE-4078, as written
+  test('CE-4078: (xy)^2-x^2y^2 is 0', () => {
+    const ce = new ComputeEngine();
+    expect(ce.parse('(xy)^2-x^2y^2').simplify().toString()).toBe('0');
+  });
+
+  test.each([
+    ['x^2y^2-(xy)^2', '0'],
+    ['(xy)^3-x^3y^3', '0'],
+    ['(\\pi x)^2-\\pi^2x^2', '0'],
+    ['(xy)^2+x^2y^2', '2x^2 * y^2'],
+    ['\\sin((xy)^2-x^2y^2)', '0'],
+    // The expansion of the other terms would cost more.
+    ['(xy)^2-x^2y^2+(ab+1)^5', '(a * b + 1)^5'],
+    ['(xy)^2-x^2y^2+(a+b)^{12}', '(a + b)^(12)'],
+    ['(xy)^2-x^2y^2+(x+1)(x-1)', 'x^2 - 1'],
+  ])('CE-4078: the power of a product in the sum %s', (src, expected) => {
+    const ce = new ComputeEngine();
+    expect(ce.parse(src).simplify().toString()).toBe(expected);
+  });
+
+  test.each([
+    // Nothing combines, so the distributed form costs more.
+    ['(xy)^2+1', '(x * y)^2 + 1'],
+    ['(xy)^2-(xz)^2', '(x * y)^2 - (x * z)^2'],
+    // The power of a numeric factor at a large exponent is not computed: that
+    // of `1+i` would be a float.
+    ['((1+i)x)^{60000}+x', '((1 + i) * x)^(60000) + x'],
+    // False for a non-integer `n`: `x = y = -1`, `n = 1/2`
+    ['(xy)^n-x^ny^n', '-x^n * y^n + (x * y)^n'],
+  ])('CE-4078: the sum %s is kept', (src, expected) => {
+    const ce = new ComputeEngine();
+    expect(ce.parse(src).simplify().toString()).toBe(expected);
+  });
+
+  test('CE-4078: the power of a product of matrices is not distributed', () => {
+    const ce = new ComputeEngine();
+    ce.declare('A', 'matrix<2x2>');
+    ce.declare('B', 'matrix<2x2>');
+    const e = ce.box([
+      'Subtract',
+      ['Power', ['Multiply', 'A', 'B'], 2],
+      ['Multiply', ['Power', 'A', 2], ['Power', 'B', 2]],
+    ]);
+    expect(e.simplify().isSame(e)).toBe(true);
+  });
+
   test('terminates (the trial cannot nest or cycle)', () => {
     expect(() =>
       ce12.parse('((x+1)(x+2) + (y+1)(y+2))^2').simplify()

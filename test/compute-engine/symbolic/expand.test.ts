@@ -67,6 +67,16 @@ describe('CE-3794: an integer power of a product or a quotient', () => {
     ],
   ])('%s', (input, result) => expect(expanded(input)).toBe(result));
 
+  test('CE-4078: a product of nested exponents above 2^53 stays exact', () => {
+    const nested = ['x', 'y', 'z'].reduceRight<any>(
+      (inner, name) => ['Power', ['Multiply', name, inner], 300001],
+      'w'
+    );
+    const at = { x: 1, y: 1, z: -1, w: 1 };
+    // 300001^3 is odd
+    expect(expand(ce.box(nested)).subs(at).evaluate().toString()).toBe('-1');
+  });
+
   test('a power of a product with a power of a product', () => {
     const inner = ['Power', ['Multiply', 'y', ['Add', 'n', 1]], 2];
     const expr = ce.box(['Power', ['Multiply', 'x', inner], 2] as any);

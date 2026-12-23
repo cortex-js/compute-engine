@@ -12,6 +12,7 @@ import { declaredBinders } from './binding-sites.js';
 import { sameSyntactic } from './compare.js';
 import { holdMap } from './hold.js';
 import { expToTrig } from './exp-to-trig.js';
+import { add } from './arithmetic-add.js';
 import { expand } from './expand.js';
 import {
   holdsKindValue,
@@ -423,6 +424,69 @@ function asLiteralBody(body: Expression, simplified: Expression): Expression {
     return simplified;
   if (body.nops === 1 && sameSyntactic(body.op1, simplified)) return body;
   return body.engine._fn('Block', [simplified], { scope: body.localScope });
+}
+
+/**
+ * Is the term `x` of a sum an integer power of a product or a quotient, or a
+ * negation, a product or a quotient that `expand()` searches for one?
+ */
+function hasPowerOfProduct(x: Expression): boolean {
+  if (isFunction(x, 'Power')) {
+    const base = x.op1.operator;
+    return (
+      (base === 'Multiply' || base === 'Divide') &&
+      isNumber(x.op2) &&
+      x.op2.isInteger === true
+    );
+  }
+  if (isFunction(x, 'Negate') || isFunction(x, 'Divide'))
+    return hasPowerOfProduct(x.op1);
+  if (isFunction(x, 'Multiply')) return x.ops.some(hasPowerOfProduct);
+  return false;
+}
+
+/** The largest product of nested literal integer exponents in `x`: 6 for
+ * `(x(yz)^2)^3`. */
+function nestedExponent(x: Expression): number {
+  if (!isFunction(x)) return 1;
+  const inner = Math.max(1, ...x.ops.map(nestedExponent));
+  if (x.operator !== 'Power' || !isNumber(x.op2) || !x.op2.isInteger)
+    return inner;
+  return inner * Math.max(1, Math.abs(x.op2.re));
+}
+
+/** The largest exponent (see `nestedExponent()`) for which
+ * `distributePowersOfProducts()` distributes a power. The distribution
+ * computes the power of a numeric factor: that of `17/13` at the exponent
+ * 50000 takes seconds, and that of `1+i` is a float. */
+const MAX_DISTRIBUTED_EXPONENT = 1000;
+
+/**
+ * Distribute the integer powers of products and quotients in the terms of the
+ * sum `expr`: `(xy)^2 - x^2y^2` is `x^2y^2 - x^2y^2`. The other terms are kept
+ * as written. Returns `undefined` when there is no such power.
+ *
+ * The operand pass does not simplify the terms of a sum on their own
+ * (`simplifyOperands()`), so the rule that distributes these powers does not
+ * reach them.
+ */
+function distributePowersOfProducts(expr: Expression): Expression | undefined {
+  if (!isFunction(expr, 'Add')) return undefined;
+  // A sum with an ellipsis is a notational object.
+  if (expr.ops.some((x) => isContinuationOperand(x))) return undefined;
+  let changed = false;
+  let budget = MAX_TRIAL_EXPANSION_TERMS;
+  const ops = expr.ops.map((x) => {
+    if (!hasPowerOfProduct(x) || nestedExponent(x) > MAX_DISTRIBUTED_EXPONENT)
+      return x;
+    const termCount = expandedTermBound(x);
+    if (termCount > budget) return x;
+    budget -= termCount;
+    changed = true;
+    return expand(x);
+  });
+  // `add()` combines the like terms.
+  return changed ? add(...ops) : undefined;
 }
 
 /**
@@ -981,32 +1045,36 @@ function simplifyWithoutMemo(
   // distributed, recombined form costs 27; `Expand(expr).simplify()` found it
   // immediately, `expr.simplify()` could not.
   //
-  // So try it exactly once, at the fixpoint, and keep the result only when the
-  // cost function says it is strictly cheaper. This cannot cycle — it runs
-  // after the loop and the inner call has the trial disabled — and it cannot
+  // So try each expansion exactly once, at the fixpoint, and keep the result
+  // only when the cost function says it is strictly cheaper. This cannot cycle —
+  // it runs after the loop and the inner call has the trial disabled — and it cannot
   // blow up, because the cost gate is the acceptance test.
   //
-  if (
-    !options.noExpansionTrial &&
-    !rulesWereNull &&
-    !holdsKindValue(expr) &&
-    mightExpand(expr) &&
-    expandedTermBound(expr) <= MAX_TRIAL_EXPANSION_TERMS
-  ) {
-    const expanded = expand(expr);
-    if (
-      expanded !== null &&
-      expanded !== undefined &&
-      !sameSyntactic(expanded, expr)
-    ) {
+  // The powers of products in the terms of a sum are tried first, without the
+  // other terms: in `(xy)^2 - x^2y^2 + (a+b)^12`, the first two terms cancel,
+  // and the expansion of the third would make the whole candidate cost more.
+  //
+  if (!options.noExpansionTrial && !rulesWereNull && !holdsKindValue(expr)) {
+    const expansions = [
+      distributePowersOfProducts,
+      (x: Expression) =>
+        mightExpand(x) && expandedTermBound(x) <= MAX_TRIAL_EXPANSION_TERMS
+          ? expand(x)
+          : undefined,
+    ];
+    const costFn =
+      options.costFunction ?? ((e: Expression) => ce.costFunction(e));
+    for (const expansion of expansions) {
+      const expanded = expansion(expr);
+      if (expanded === undefined || sameSyntactic(expanded, expr)) continue;
       const settled = simplify(expanded, {
         ...options,
         noExpansionTrial: true,
       }).at(-1)!.value;
-      const costFn =
-        options.costFunction ?? ((e: Expression) => ce.costFunction(e));
-      if (costFn(settled) < costFn(expr))
+      if (costFn(settled) < costFn(expr)) {
         steps = [...steps, { value: settled, because: 'expanded (cheaper)' }];
+        expr = settled;
+      }
     }
   }
 
