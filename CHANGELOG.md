@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **An angle is equal to the same angle converted to or from radians**
+  (CE-4309). `15.1 deg == (15.1 deg |> rad)` was `False` and is now `True`, and
+  so is `15 deg == quantity(0.2617993877991494, rad)`. The rounding of the
+  conversion made the two values different. The same applies to the other units
+  of angle (`1.1 turn == (1.1 turn |> rad)`), to an angular speed, and to a
+  level in `dB` and in `Np`. The operators `<`, `<=`, `>` and `>=` agree with
+  `==`. `180 deg` is still different from the machine numbers next to
+  `3.141592653589793 rad`.
+
 - **A factor in parentheses after a subscript on a function is no longer
   ignored** (CE-4245). With `f` defined as `n \mapsto n+10`, `f_1` is `f(1)`,
   and `f_1(1+1)` was 11. It is now 22, as `f(1)(1+1)` is. A power, a
