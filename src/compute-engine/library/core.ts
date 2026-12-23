@@ -86,7 +86,6 @@ import {
   everyOperand,
   HELD_ROLE,
   OPAQUE_ROLE,
-  operandRolesFrom,
   RAW_ROLE,
   STATEMENT_ROLE,
   VALUE_ROLE,
@@ -8722,38 +8721,40 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       description: 'Structured error code with optional arguments.',
       complexity: 500,
       lazy: true,
-      // The code is evaluated. The details are kept as written: an assignment
-      // there is valid.
-      operands: operandRolesFrom([VALUE_ROLE], OPAQUE_ROLE),
+      // The code and the details are evaluated.
+      operands: everyOperand(VALUE_ROLE),
       signature: '(string, any*) -> error',
       examples: ['[1, RuntimeError(ErrorCode("out-of-range", 5))]'],
       canonical: (args, { engine: ce }) => {
         const checked = checkType(ce, args[0], 'string');
         const code = isString(checked) ? checked.string : undefined;
         if (code === 'incompatible-type') {
-          return ce._fn('ErrorCode', [ce.string(code), args[1], args[2]]);
+          return ce._fn('ErrorCode', [ce.string(code), ...args.slice(1, 3)]);
         }
         return ce._fn('ErrorCode', args);
       },
-      // The code is a value, so that a variable gives the string it holds. The
-      // details stay as written. The `ErrorCode` of a written `Error` is not
-      // evaluated.
-      evaluate: ([code, ...details], options) =>
-        code === undefined
+      // The code and the details are values, so that a variable gives the value
+      // it holds and an interpolated string gives its text. A detail that is a
+      // sequence (the rest variable of a pattern) gives one detail for each of
+      // its elements. The `ErrorCode` of a written `Error` is not evaluated.
+      evaluate: (ops, options) =>
+        ops.length === 0
           ? undefined
-          : options.engine._fn('ErrorCode', [
-              code.canonical.evaluate(options),
-              ...details,
-            ]),
-      evaluateAsync: async ([code, ...details], options) =>
-        code === undefined
-          ? undefined
-          : options.engine._fn('ErrorCode', [
-              await code.canonical.evaluateAsync(
-                awaitedOperandOptions(options)
-              ),
-              ...details,
-            ]),
+          : options.engine._fn(
+              'ErrorCode',
+              flattenSequence(ops.map((x) => x.canonical.evaluate(options)))
+            ),
+      // The operands are awaited in order. Each one is made canonical before the
+      // first `await`: after it, the scope of the call is not the current scope,
+      // and a local variable would not be found.
+      evaluateAsync: async (ops, options) => {
+        if (ops.length === 0) return undefined;
+        const awaited = awaitedOperandOptions(options);
+        const values: Expression[] = [];
+        for (const x of ops.map((op) => op.canonical))
+          values.push(await x.evaluateAsync(awaited));
+        return options.engine._fn('ErrorCode', flattenSequence(values));
+      },
     },
 
     // The runtime counterpart of a written `Error(…)`. A written `Error` node

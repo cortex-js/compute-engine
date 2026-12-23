@@ -62,6 +62,43 @@ describe('RuntimeError — the boxed application', () => {
     expect(ce.box(written).evaluate().json).toEqual(written);
   });
 
+  test('the details of an ErrorCode are evaluated each time (CE-3720)', async () => {
+    const e = ce.box([
+      'RuntimeError',
+      ['ErrorCode', "'c'", ['Add', 'u', 1], ['String', "'v'", 'u']],
+    ]);
+    ce.assign('u', 5);
+    const first = ['Error', ['ErrorCode', "'c'", 6, "'v5'"]];
+    expect(e.evaluate().json).toEqual(first);
+    expect((await e.evaluateAsync()).json).toEqual(first);
+    expect(e.N().json).toEqual(first);
+    ce.assign('u', 7);
+    expect(e.evaluate().json).toEqual([
+      'Error',
+      ['ErrorCode', "'c'", 8, "'v7'"],
+    ]);
+    // The details of a written `Error` stay as written.
+    const written = ['Error', ['ErrorCode', "'c'", ['Add', 'u', 1]]];
+    expect(ce.box(written).evaluate().json).toEqual(written);
+  });
+
+  test('an `incompatible-type` ErrorCode with one detail evaluates', () => {
+    ce.assign('u', 5);
+    expect(
+      ce.box(['ErrorCode', "'incompatible-type'", 'u']).evaluate().json
+    ).toEqual(['ErrorCode', "'incompatible-type'", 5]);
+  });
+
+  test('an error that holds a list with a failed cell is typed `error`', () => {
+    const list = ['List', 1, ['Error', "'a'"]];
+    for (const json of [
+      ['ErrorCode', "'q'", list],
+      ['Error', ['ErrorCode', "'q'", list]],
+      ['Error', "'q'", list],
+    ])
+      expect(ce.box(json as any).type.toString()).toBe('error');
+  });
+
   test('a failing arm does not reach the result type of a literal', () => {
     const g = ce.box([
       'Function',

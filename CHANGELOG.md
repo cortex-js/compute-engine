@@ -46,6 +46,16 @@
   unit operand of `unitConvert` and `quantity` gives the same error:
   `quantity(2, quantityUnit(work))` was `2 QuantityUnit(work)`. A unit operand
   is still not evaluated without `Evaluate`.
+- **The details of an `ErrorCode` are evaluated** (CE-3720), as its code is. In a
+  function with a parameter `x`,
+  `RuntimeError(ErrorCode("negative", "value {x}"))` called with `-2` is now the
+  error "Negative: value -2"; it was `Negative: "value {-2}"`. After
+  `let at = 7`, the detail of `ErrorCode("not-positive", at)` is `7`; it was the
+  name `at`. A detail is computed once: `ErrorCode("r", random())` holds a
+  number. When a detail gives an error, that error is the result:
+  `RuntimeError(ErrorCode("neg", ln("a")))` is the `incompatible-type` error of
+  `ln("a")`. An assignment in a detail is an `assignment-in-operand` error. The
+  details of a written `Error(…)` are still kept as written.
 
 ### Resolved Issues
 
