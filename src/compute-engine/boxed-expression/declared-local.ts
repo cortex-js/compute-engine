@@ -63,26 +63,28 @@ export function isDeclaredLocal(def: object): boolean {
   return DECLARED_LOCALS.has(def);
 }
 
-/** The variables of a block or a program that are declared with a type, whose
- * initial value is a function and that no `Assign` of the block writes. The
- * declared type can be wider than a function type (`let f: any = (x) => x`),
- * and the variable has no value while the block is made canonical. The first
- * write of a variable of a program removes its entry
+/** The variables of a block or a program that are declared with a type, that
+ * have an initial value and that no `Assign` of the block writes: `true` when
+ * the initial value is a function, `false` when it is not. The declared type
+ * can be wider than a function type (`let f: any = (x) => x`), and the
+ * variable has no value while the block is made canonical. The first write of
+ * a variable of a program removes its entry
  * (`forgetProgramVariableStatements()`): its value, or the absence of one,
  * then answers. A restore point puts an entry back with its definition. */
-const FUNCTION_HOLDERS = new WeakMap<object, true>();
+const FUNCTION_HOLDERS = new WeakMap<object, boolean>();
 registerDefinitionSideTable(FUNCTION_HOLDERS);
 
-/** Record that the variable `def` holds a function in the whole block that
+/** Record whether the variable `def` holds a function in the whole block that
  * declares it (see `FUNCTION_HOLDERS`). */
-export function markFunctionHolder(def: object): void {
+export function markFunctionHolder(def: object, holdsFunction: boolean): void {
   beforeDefinitionWrite(def);
-  FUNCTION_HOLDERS.set(def, true);
+  FUNCTION_HOLDERS.set(def, holdsFunction);
 }
 
-/** Whether `markFunctionHolder()` marked `def`. */
-export function isFunctionHolder(def: object): boolean {
-  return FUNCTION_HOLDERS.has(def);
+/** Whether `def` holds a function in the whole block that declares it, or
+ * `undefined` when the block does not tell it (see `FUNCTION_HOLDERS`). */
+export function isFunctionHolder(def: object): boolean | undefined {
+  return FUNCTION_HOLDERS.get(def);
 }
 
 /**

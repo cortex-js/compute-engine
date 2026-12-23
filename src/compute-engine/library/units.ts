@@ -11,7 +11,12 @@ import {
   bignumPreferred,
 } from '../boxed-expression/utils.js';
 import { asFloat, hasFloatOperand } from '../boxed-expression/float-result.js';
-import { unitToString } from '../boxed-expression/ascii-math.js';
+import {
+  LITERAL_CONSTANT_WORDS,
+  toAsciiMath,
+  unitToString,
+  type AsciiMathOptions,
+} from '../boxed-expression/ascii-math.js';
 import { decodedPayload } from '../boxed-expression/decoded-payload.js';
 import {
   isSymbol,
@@ -21,6 +26,7 @@ import {
 } from '../boxed-expression/type-guards.js';
 import {
   parseUnitDSL,
+  unitSymbols,
   convertUnit,
   exactUnitConversion,
   isTemperatureInterval,
@@ -423,9 +429,9 @@ export function canonicalUnit(ce: ComputeEngine, unit: Expression): Expression {
  * string that the DSL cannot parse (`"kg/("`) gives an
  * `unexpected-argument` error, and a name that is not a valid symbol an
  * `invalid-symbol` error; an unknown unit name (`"foo"`) is a symbol, as a
- * bare unknown name is, and the operators leave it unevaluated or give
- * `incompatible-type`. An operand that is not a string is the unit as it
- * is.
+ * bare unknown name is: `Quantity` keeps it, `UnitConvert` gives an
+ * `incompatible-type` error and the two others an `unknown-unit` error. An
+ * operand that is not a string is the unit as it is.
  */
 export function unitOperand(ce: ComputeEngine, unit: Expression): Expression {
   // Accept the interval spellings in MathJSON too, including rates.
@@ -457,7 +463,7 @@ export function unitOperand(ce: ComputeEngine, unit: Expression): Expression {
   return ce._resolveOnly(() =>
     typeof parsed === 'string'
       ? ce.symbol(parsed)
-      : ce.box(parsed as any, { form: 'raw' })
+      : ce.box(unitSymbols(parsed), { form: 'raw' })
   );
 }
 
@@ -480,8 +486,272 @@ export function computedUnit(ce: ComputeEngine, value: Expression): Expression {
   return unit;
 }
 
+/**
+ * The unit operand `unit` of `UnitConvert`, `IsCompatibleUnit` or
+ * `UnitDimension` as a unit: the value of a request (`Evaluate(u)`), an
+ * `unknown-unit` error for a call that is not a request, or `unit` itself.
+ */
 function unitValue(ce: ComputeEngine, unit: Expression): Expression {
-  return isForcedOperand(unit) ? computedUnit(ce, unit.evaluate()) : unit;
+  if (isForcedOperand(unit)) return computedUnit(ce, unit.evaluate());
+  return unitCallError(ce, unit) ?? unit;
+}
+
+/**
+ * The unit operand of `IsCompatibleUnit` or `UnitDimension`. An operand that
+ * is not a unit as written gets the canonical form that `Quantity` and
+ * `UnitConvert` give it, which reads the `__unit__` marker of
+ * `\mathrm{km}`, parentheses and the product `kg m`. A unit as written is
+ * kept: the canonical form of `m/m` is a number.
+ */
+function comparedUnitArgument(ce: ComputeEngine, unit: Expression): Expression {
+  while (isFunction(unit, '__unit__') || isFunction(unit, 'Delimiter'))
+    unit = unit.op1;
+  const arg = unitArgument(ce, unit);
+  return isForcedOperand(arg) || boxedToUnitExpression(arg)
+    ? arg
+    : canonicalUnit(ce, arg);
+}
+
+/**
+ * The first part of the unit operand `unit` that is a function expression
+ * other than a product, a quotient or a power: `QuantityUnit(q)` in
+ * `QuantityUnit(q)/s`. An exponent is not a part, and an `Error` is not
+ * reported a second time.
+ */
+function callInUnit(unit: Expression): Expression | undefined {
+  if (!isFunction(unit)) return undefined;
+  switch (unit.operator) {
+    case 'Error':
+      return undefined;
+    case 'Multiply':
+    case 'Divide':
+      for (const op of unit.ops) {
+        const call = callInUnit(op);
+        if (call) return call;
+      }
+      return undefined;
+    case 'Power':
+    case 'Sqrt':
+    case 'Root':
+      return callInUnit(unit.op1);
+    default:
+      return unit;
+  }
+}
+
+/** The `unknown-unit` error of a unit operand that is or contains a call
+ * (`QuantityUnit(q)`, `us[1]`), which is not evaluated without a request;
+ * `undefined` for another operand. */
+export function unitCallError(
+  ce: ComputeEngine,
+  unit: Expression
+): Expression | undefined {
+  return callInUnit(unit) && unit.isValid ? unknownUnit(ce, unit) : undefined;
+}
+
+/** The first name in the unit operand `unit` that is not in the unit table. */
+function unknownUnitName(unit: Expression): Expression | undefined {
+  if (isSymbol(unit))
+    return getExpressionDimension(unit.symbol) ? undefined : unit;
+  if (!isFunction(unit)) return undefined;
+  const parts =
+    unit.operator === 'Multiply' || unit.operator === 'Divide'
+      ? unit.ops
+      : [unit.op1];
+  for (const part of parts) {
+    const name = unknownUnitName(part);
+    if (name) return name;
+  }
+  return undefined;
+}
+
+/** Data, and arithmetic that gives no unit: a request on one of these
+ * function expressions fails. */
+const NOT_A_UNIT_OPERATORS: ReadonlySet<string> = new Set([
+  'Add',
+  'Dictionary',
+  'Function',
+  'Hold',
+  'List',
+  'Negate',
+  'Set',
+  'Subtract',
+  'Tuple',
+]);
+
+/**
+ * The dimension of the quantity that is the value of `x`, a unit operand or a
+ * part of one: a quantity, a variable that holds one, a call with that type,
+ * or arithmetic on these and on numbers. `null` when the dimension is not
+ * known, and `undefined` when the value is not known to be a quantity: the
+ * ratio of two lengths is a number.
+ */
+function quantityDimension(
+  ce: ComputeEngine,
+  x: Expression
+): DimensionVector | null | undefined {
+  if (isSymbol(x)) {
+    const value = ce._resolveOnly(() => ce.symbol(x.symbol)).value;
+    return value && isFunction(value, 'Quantity')
+      ? decodedUnit(value.op2).dimension
+      : undefined;
+  }
+  if (!isFunction(x)) return undefined;
+  switch (x.operator) {
+    case 'Quantity':
+      return decodedUnit(x.op2).dimension;
+    case 'UnitConvert':
+      return quantityDimension(ce, x.op1) ?? null;
+    case 'Negate':
+    case 'UnitSimplify':
+      return quantityDimension(ce, x.op1);
+    case 'Power':
+    case 'Root':
+    case 'Sqrt': {
+      const base = quantityDimension(ce, x.op1);
+      if (!base) return base;
+      const n = x.operator === 'Sqrt' ? 2 : x.op2.canonical.re;
+      const exponent = x.operator === 'Power' ? n : 1 / n;
+      return Number.isFinite(exponent)
+        ? (base.map((v) => v * exponent) as DimensionVector)
+        : null;
+    }
+    case 'Add':
+    case 'Subtract': {
+      const terms = x.ops.map((op) => quantityDimension(ce, op));
+      return terms.includes(undefined) ? undefined : terms[0];
+    }
+    case 'Divide':
+    case 'Multiply': {
+      const factors: (DimensionVector | null)[] = [];
+      for (const [i, op] of x.ops.entries()) {
+        if (isNumber(op)) continue;
+        const d = quantityDimension(ce, op);
+        if (d === undefined) return undefined;
+        const inverse = x.operator === 'Divide' && i > 0;
+        factors.push(d && inverse ? (d.map((v) => -v) as DimensionVector) : d);
+      }
+      if (factors.length <= 1) return factors[0];
+      // The units of several factors can cancel.
+      const product = factors.reduce((p, d) =>
+        p && d ? (p.map((v, i) => v + d[i]) as DimensionVector) : null
+      );
+      return product?.some((v) => v !== 0) ? product : undefined;
+    }
+    default:
+      return !x.type.isUnknown && x.type.matches('quantity') ? null : undefined;
+  }
+}
+
+/** True when the value of `x` is known to be a quantity. */
+function isQuantityValued(ce: ComputeEngine, x: Expression): boolean {
+  return quantityDimension(ce, x) !== undefined;
+}
+
+/** True when a part of the product, quotient or power `unit` is a quantity
+ * or a string: its value is then not a unit. */
+function hasValuePart(ce: ComputeEngine, unit: Expression): boolean {
+  if (isString(unit) || isQuantityValued(ce, unit)) return true;
+  if (!isFunction(unit)) return false;
+  switch (unit.operator) {
+    case 'Multiply':
+    case 'Divide':
+      return unit.ops.some((op) => hasValuePart(ce, op));
+    case 'Power':
+    case 'Root':
+    case 'Sqrt':
+      return hasValuePart(ce, unit.op1);
+    default:
+      return !unit.type.isUnknown && unit.type.matches('string');
+  }
+}
+
+/**
+ * The expression to put in `Evaluate(…)` so that the unit operand `unit`,
+ * which is not a unit, can give one, or `undefined` when none is known. For a
+ * quantity it is the unit of the quantity. The value of a variable is read
+ * only to choose this text: it never becomes the unit.
+ */
+function unitRequest(
+  ce: ComputeEngine,
+  unit: Expression
+): Expression | undefined {
+  if (isQuantityValued(ce, unit)) return ce._fn('QuantityUnit', [unit]);
+  if (isString(unit)) return unit;
+  if (isSymbol(unit)) {
+    if (Object.hasOwn(LITERAL_CONSTANT_WORDS, unit.symbol)) return undefined;
+    const variable = ce._resolveOnly(() => ce.symbol(unit.symbol));
+    if (!variable.valueDefinition) return undefined;
+    // A variable with no value yet can hold a unit later.
+    if (!variable.value) return unit;
+    const value = boxedToUnitExpression(unitOperand(ce, variable.value));
+    return value && getExpressionDimension(value) ? unit : undefined;
+  }
+  const call = callInUnit(unit);
+  if (!call || NOT_A_UNIT_OPERATORS.has(call.operator)) return undefined;
+  if (call !== unit && hasValuePart(ce, unit)) return undefined;
+  return unit;
+}
+
+/** The text of a request is code to write: a name has no quotes, which would
+ * make it a string, an element is `us[1]` and a field `d.u`. */
+const REQUEST_TEXT_OPTIONS: Partial<AsciiMathOptions> = {
+  bareSymbols: true,
+  epsilLiterals: true,
+  symbols: LITERAL_CONSTANT_WORDS,
+  functions: {
+    Field: (x, serialize) =>
+      isFunction(x) && isString(x.op2)
+        ? `${serialize(x.op1)}.${x.op2.string}`
+        : '',
+    At: (x, serialize) =>
+      isFunction(x)
+        ? `${serialize(x.op1)}[${x.ops
+            .slice(1)
+            .map((i) => serialize(i))
+            .join(', ')}]`
+        : '',
+  },
+};
+
+/**
+ * The `unknown-unit` error of the unit operand `unit`, which is not a unit.
+ * Its payload is the text of the operand (or of the unknown name in it) and,
+ * when a request can give a unit, the text of the request to write:
+ * `Evaluate(QuantityUnit(q))`. The payload is text, not an expression,
+ * because a stored request would run when the error is boxed again. With
+ * `computed`, `unit` is already the value of a request.
+ */
+export function unknownUnit(
+  ce: ComputeEngine,
+  unit: Expression,
+  computed = false
+): Expression {
+  const code = (x: Expression) => toAsciiMath(x, REQUEST_TEXT_OPTIONS);
+  const request = computed ? undefined : unitRequest(ce, unit);
+  const culprit = callInUnit(unit) ? unit : (unknownUnitName(unit) ?? unit);
+  const payload = [
+    'unknown-unit',
+    isFunction(culprit) ? unitToString(culprit, code) : code(culprit),
+  ];
+  if (request) payload.push(`Evaluate(${code(request)})`);
+  return ce.error(payload);
+}
+
+/** The unit and the dimension of the operand `operand` of `IsCompatibleUnit`
+ * or `UnitDimension`, or the error of an operand that is not a unit. */
+function comparedUnit(
+  ce: ComputeEngine,
+  operand: Expression
+):
+  { unit: UnitExpression; dimension: DimensionVector } | { error: Expression } {
+  const value = unitValue(ce, operand);
+  if (isFunction(value, 'Error')) return { error: value };
+  const unit = boxedToUnitExpression(value);
+  const dimension = unit && getExpressionDimension(unit);
+  if (!unit || !dimension)
+    return { error: unknownUnit(ce, value, isForcedOperand(operand)) };
+  return { unit, dimension };
 }
 
 /**
@@ -852,11 +1122,14 @@ function convertQuantity(
   targetUnitExpr: Expression | undefined,
   numericApproximation: boolean | undefined
 ): Expression | undefined {
+  // A target that is not a unit is an error for any quantity, also for one
+  // that has no value yet. An error in place of the quantity comes first.
+  if (quantity && isFunction(quantity, 'Error')) return undefined;
+  if (targetUnitExpr && isFunction(targetUnitExpr, 'Error'))
+    return targetUnitExpr;
   if (!quantity || !isFunction(quantity) || quantity.operator !== 'Quantity')
     return undefined;
 
-  if (targetUnitExpr && isFunction(targetUnitExpr, 'Error'))
-    return targetUnitExpr;
   if (targetUnitExpr === undefined) {
     const target = preferredMetricUnit(ce, quantity.op2);
     if (target === null) return ce.error('missing', 'unit');
@@ -1084,7 +1357,9 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
           convertQuantity(
             ce,
             quantity,
-            unit ? canonicalUnit(ce, computedUnit(ce, unit)) : ops[1],
+            unit
+              ? canonicalUnit(ce, computedUnit(ce, unit))
+              : ops[1] && unitValue(ce, ops[1]),
             numericApproximation
           ),
         options._contextStack,
@@ -1159,24 +1434,18 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
       if (args.length !== 2) return ce.error('incompatible-type');
       return ce._fn(
         'IsCompatibleUnit',
-        args.map((x) => unitArgument(ce, x))
+        args.map((x) => comparedUnitArgument(ce, x))
       );
     },
     evaluate: (ops, { engine: ce }) => {
-      const a = unitValue(ce, ops[0]);
-      if (isFunction(a, 'Error')) return a;
-      const b = unitValue(ce, ops[1]);
-      if (isFunction(b, 'Error')) return b;
-      const aUE = boxedToUnitExpression(a);
-      const bUE = boxedToUnitExpression(b);
-      if (!aUE || !bUE) return undefined;
-
-      const da = getExpressionDimension(aUE);
-      const db = getExpressionDimension(bUE);
-      if (!da || !db) return undefined;
+      const a = comparedUnit(ce, ops[0]);
+      if ('error' in a) return a.error;
+      const b = comparedUnit(ce, ops[1]);
+      if ('error' in b) return b.error;
 
       return ce.symbol(
-        dimensionsEqual(da, db) && compatibleUnitKinds(aUE, bUE)
+        dimensionsEqual(a.dimension, b.dimension) &&
+          compatibleUnitKinds(a.unit, b.unit)
           ? 'True'
           : 'False'
       );
@@ -1199,20 +1468,15 @@ export const UNITS_LIBRARY: SymbolDefinitions = {
     canonical: (args, { engine: ce }) => {
       if (args.length !== 1) return ce.error('incompatible-type');
       // The unit operand has the form of the operands of IsCompatibleUnit
-      return ce._fn('UnitDimension', [unitArgument(ce, args[0])]);
+      return ce._fn('UnitDimension', [comparedUnitArgument(ce, args[0])]);
     },
     evaluate: (ops, { engine: ce }) => {
-      const unit = unitValue(ce, ops[0]);
-      if (isFunction(unit, 'Error')) return unit;
-      const ue = boxedToUnitExpression(unit);
-      if (!ue) return undefined;
-
-      const dim = getExpressionDimension(ue);
-      if (!dim) return undefined;
+      const unit = comparedUnit(ce, ops[0]);
+      if ('error' in unit) return unit.error;
 
       return ce._fn(
         'List',
-        dim.map((d) => ce.number(d))
+        unit.dimension.map((d) => ce.number(d))
       );
     },
   },

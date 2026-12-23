@@ -77,6 +77,16 @@ so a second division or multiplication there would be ambiguous.
 Use `quantity` with a string for more complex units. Write `2 inches`
 or `quantity(2, "in")` for inches, since `in` is the membership operator.
 
+The dot `⋅` (U+22C5) that the printed form writes between two units is read
+as `*` inside a literal, and in the unit operand of a call written with the
+name of a unit function (`quantity(3/2, N⋅m/K)`). Elsewhere it is an error,
+because `u⋅v` could mean the inner product of two vectors. `isUnitDot()` in
+`src/epsil/unit-literal.ts` decides from the tokens alone. When the callee is
+not the library function (a function of the program named `quantity`, or a
+method), library name resolution replaces the product with an
+`unexpected-symbol` error. The dot is not read in a pipe stage written
+with names, but it is in a unit string (`q |> "N⋅m"`, `parseUnitDSL()`).
+
 The parser normalizes each unit symbol to NFC and expands the input names
 in `src/compute-engine/numerics/unit-aliases.ts`, shared with LaTeX.
 A compound alias used as a factor is grouped before applying the outer

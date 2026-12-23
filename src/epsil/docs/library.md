@@ -11,7 +11,7 @@ date: Last Modified
 ---
 # Epsil Standard Library
 
-The 786 functions and constants of the standard library, by category.
+The 787 functions and constants of the standard library, by category.
 Each row gives a name, its signature (for a function) or its kind and type
 (for a constant or variable), and the first sentence of its description —
 the same description `epsil doc <name>` prints in full and the editor
@@ -22,7 +22,7 @@ To search the library by concept rather than by name, use
 `epsil doc <keywords>` (see the [CLI](/epsil/cli/)); the
 [guide for agents](/epsil/for-agents/) lists the names most often needed.
 
-- [Core](#core) — 122 definitions · [full reference](/epsil/reference/core/)
+- [Core](#core) — 123 definitions · [full reference](/epsil/reference/core/)
 - [Control structures](#control-structures) — 16 definitions · [full reference](/epsil/reference/control-structures/)
 - [Logic](#logic) — 28 definitions · [full reference](/epsil/reference/logic/)
 - [Collections](#collections) — 131 definitions · [full reference](/epsil/reference/collections/)
@@ -62,6 +62,7 @@ The [Core reference](/epsil/reference/core/) has the full description and the ex
 | `baseForm` | `BaseForm` | `(x: T, base: (number \| string)?) -> T where T: number` | BaseForm(x, base): the number `x` unchanged, marked to be written in `base` (10 by default). |
 | — | `Block` | `(unknown*) -> unknown` | Evaluate a sequence of expressions in a local scope, **sequentially**. |
 | — | `BuiltinFunction` | `(string \| symbol) -> symbol` | Return a built-in function symbol by name. |
+| `callOrMultiply` | `CallOrMultiply` | `(head: any, argument: any, postfixes: any*) -> unknown` | The call `f(x)` when `f` is a function, and the product `f * x` when it is not (engine-internal). |
 | `canonicalForm` | `CanonicalForm` | `(any, (string \| symbol)*) -> any` | Return the canonical form of an expression. |
 | `caseFold` | `CaseFold` | `(broadcastable<character \| string>) -> string` | CaseFold(s): a case-folded form of `s`, for case-insensitive comparison — `caseFold(a) == caseFold(b)` tests equality ignoring case. |
 | `characterFrom` | `CharacterFrom` | `(character \| string) -> character` | CharacterFrom(s): the character `s` denotes. |

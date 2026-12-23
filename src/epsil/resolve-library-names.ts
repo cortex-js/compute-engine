@@ -34,6 +34,7 @@ import {
 } from '../compute-engine/numerics/unit-data.js';
 import { shadowsLibraryName } from '../compute-engine/library-shadowing.js';
 
+import { tokenize } from './lexer.js';
 import { canonicalLibraryName } from './library-names.js';
 import { programName } from '../common/program-names.js';
 import {
@@ -45,6 +46,7 @@ import {
   type ProgramDeclaration,
   type ProtocolFunctionMember,
 } from './occurrences.js';
+import { UNIT_DOT, UNIT_OPERANDS, type UnitOperands } from './unit-literal.js';
 
 //
 // The resolution pass: give the Epsil spellings of the standard library
@@ -825,23 +827,6 @@ export function exportedNames(
 }
 
 /**
- * The operands that the unit functions read as a unit: by position, and by
- * the name of the parameter for a named argument (`quantity(2, unit: min)`).
- * A unit symbol there keeps its name, also when it is a library spelling
- * (`min`, `lb`, `arcsec`).
- */
-type UnitOperands = {
-  readonly positions: readonly number[];
-  readonly name?: string;
-};
-const UNIT_OPERANDS: ReadonlyMap<string, UnitOperands> = new Map([
-  ['Quantity', { positions: [2], name: 'unit' }],
-  ['UnitConvert', { positions: [2], name: 'unit' }],
-  ['IsCompatibleUnit', { positions: [1, 2] }],
-  ['UnitDimension', { positions: [1] }],
-]);
-
-/**
  * The operators of a compound unit (`km/min`, `m/s^2`, `sqrt(Hz)`), as the
  * unit decoder of `library/units.ts` reads them.
  */
@@ -852,6 +837,28 @@ const UNIT_ALGEBRA: ReadonlySet<string> = new Set([
   'Sqrt',
   'Root',
 ]);
+
+/** Whether the source has a `⋅` between two operands of the product `node`. The
+ * text between them can also hold comments and the parentheses of a group, so
+ * it is read as tokens. */
+function isWrittenWithUnitDot(
+  node: MathJsonExpression,
+  source: string
+): boolean {
+  const spans = operands(node).map((x) =>
+    x !== null && typeof x === 'object' && 'sourceOffsets' in x
+      ? x.sourceOffsets
+      : undefined
+  );
+  return spans.some((span, i) => {
+    const next = spans[i + 1];
+    if (!span || !next) return false;
+    const gap = source.slice(span[1], next[0]);
+    return (
+      gap.includes(UNIT_DOT) && tokenize(gap).some((t) => t.text === UNIT_DOT)
+    );
+  });
+}
 
 /** The library name of a qualified callee `Module(name)`, if `node` is one. */
 function qualifiedCallee(node: unknown): string | undefined {
@@ -1049,7 +1056,8 @@ export function resolveLibraryNames(
     unitHeads.size === 0 &&
     !source.includes('::') &&
     !source.includes(']') &&
-    !source.includes('|>')
+    !source.includes('|>') &&
+    !source.includes(UNIT_DOT)
   )
     return ast;
 
@@ -1065,7 +1073,7 @@ export function resolveLibraryNames(
     if (!offsets) return value;
     if ('str' in value) {
       const text = value.str.trim();
-      const str = text.replace(/[^*/^()]+/g, (part) =>
+      const str = text.replace(/[^*\u22C5/^()]+/g, (part) =>
         unitSpelling(part.trim(), part !== text)
       );
       return str === text ? value : { ...value, str };
@@ -1142,6 +1150,19 @@ export function resolveLibraryNames(
         if (name !== undefined) fn[0] = name;
       } else rewrite(head);
       const op = typeof fn[0] === 'string' ? fn[0] : undefined;
+      // The parser reads `u⋅v` in a call by the name of the callee. When the
+      // name is not the library function (`quantity` is a function of the
+      // program, or a method), `u⋅v` could mean the inner product.
+      if (op === 'Multiply' && !inUnit && isWrittenWithUnitDot(node, source)) {
+        fn.splice(
+          0,
+          fn.length,
+          'Error',
+          { str: 'unexpected-symbol' },
+          { str: UNIT_DOT }
+        );
+        return;
+      }
       // The items of an import are the names in the source and in the program:
       // `bindProgramImports()` binds the engine names.
       if (op === 'Import') return;

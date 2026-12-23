@@ -15,8 +15,137 @@
   affected, and neither is a subject with a part that the pattern excludes. The
   type of a `match` that can give this error is `unknown`.
 
+### Behavior Changes
+
+- **`match()` of a dictionary gives `{}` when it matches a pattern with no
+  wildcard** (CE-4217), as for the other expressions; it gave `null`. For
+  example, `ce.expr({dict: {x: 1, y: 2}}).match(ce.expr({dict: {x: 1}}))` is
+  now `{}`. A dictionary that is an operand of the pattern, as in
+  `["List", {dict: {x: 1}}, "_a"]`, never matched. It now matches an equal
+  dictionary, with the same keys.
+- **In a `$…$` formula of an Epsil program, a subscript on a list or a function
+  of the program is an index or an argument** (CE-4193). After
+  `let x = [5, 6, 7]`, `$x_1$` is now `5`; it was the symbol `x_1`, with no
+  value. After `let delta = [5, 6, 7]`, `$\delta_1$` is now `5`; it was `0`, a
+  Kronecker delta. After `function f(n) { n + 10 }`, `$f_1$` is now `11`. A
+  tuple and a string are read like a list. So with a function `v`, `$v_0$` is no
+  longer a free symbol outside the body of `v`, and with a tuple `v`, neither is
+  `$v_x$`: write `let v_0 = …` or `$v_{\text{x}}$` to have a name. A variable
+  `x_1` of the program still wins, and a subscript on a number or on a parameter
+  with no type annotation is still a part of the name.
+- **A `match` case with a guard and a pattern that contains a dictionary can
+  give `Error("match-search-limit", subject)`** (CE-4170), when the search for a
+  match that the guard accepts is too long, as for the other patterns. The type
+  of a `match` that can give this error is `unknown`: with
+  `function f(s) { match s { {x: k * ...m} if k == 2 => 1; _ => 0 } }`, the
+  result of `f` was `integer`.
+- **A unit operand that is not a unit gives an `unknown-unit` error**
+  (CE-3702). With `let work = 3 kN * 2 m`, `isCompatibleUnit(work, "J")` and
+  `unitDimension(quantityUnit(work))` stayed unevaluated, with no message. The
+  error now says what to write: `Evaluate(quantityUnit(work))`. A call in the
+  unit operand of `unitConvert` and `quantity` gives the same error:
+  `quantity(2, quantityUnit(work))` was `2 QuantityUnit(work)`. A unit operand
+  is still not evaluated without `Evaluate`.
+- **The details of an `ErrorCode` are evaluated** (CE-3720), as its code is. In a
+  function with a parameter `x`,
+  `RuntimeError(ErrorCode("negative", "value {x}"))` called with `-2` is now the
+  error "Negative: value -2"; it was `Negative: "value {-2}"`. After
+  `let at = 7`, the detail of `ErrorCode("not-positive", at)` is `7`; it was the
+  name `at`. A detail is computed once: `ErrorCode("r", random())` holds a
+  number. When a detail gives an error, that error is the result:
+  `RuntimeError(ErrorCode("neg", ln("a")))` is the `incompatible-type` error of
+  `ln("a")`. An assignment in a detail is an `assignment-in-operand` error. The
+  details of a written `Error(…)` are still kept as written.
+
 ### Resolved Issues
 
+- **A derivative with a coefficient that can be a number or a point is complete**
+  (CE-4232). With `function g(k) { let v = k; let w = v + 1; D(w*u, u) }`, `g(3)`
+  is now `4`; it was `u * D((u) => 4, u) + 4`. With
+  `function h(k) { let v = k; let w = 2*v; D(w + (sin(u), u^2), u) }`,
+  `h((1, 2))` is now `(cos(u), 2u)`; it was an `incompatible-type` error.
+- **In a `$…$` formula of an Epsil program, a name declared `any` before a
+  parenthesis is a call or a product according to its value** (CE-4189). With
+  `function g(f: any) { $f(2)$ }`, `g((x) => x + 1)` is now `3`; it was
+  `2(x) => x + 1`, the product of the function and 2. `g(3)` is still `6`. The
+  same holds for a variable that changes from a number to a function, or from a
+  function to a number: after `let k: any = 3` and `k = (x) => x + 1`, `$k(2)$`
+  is now `3`.
+
+- **An Epsil program reads the printed value of a quantity with a product of
+  units** (CE-4068). `3 N * 2 m` prints `6 N⋅m`, and `6 N⋅m` in a program was a
+  syntax error; it is now the same quantity as `6 N*m`. The dot is also read in
+  the unit operand of `quantity`, `unitConvert`, `isCompatibleUnit` and
+  `unitDimension`, as a name or as a string: `quantity(3/2, N⋅m/K)` and
+  `quantity(2, "N⋅m")`. In another place, as in `a⋅b` or `6 J |> N⋅m`, it is
+  still an error. A printed value with the unit `in` (`2 in`), with a magnitude
+  that is not a number (`pi m`), or with a reciprocal of a product
+  (`0.25 1/(m⋅s)`) is still not a program: write `quantity(2, "in")` or
+  `quantity(pi, m)`.
+- **A compound unit accepts a unit name that is not ASCII** (CE-4068). In an
+  Epsil program, `2 µm/s`, `2 Ω*m` and `6 m/s |> µm/s` were type errors, and so
+  was `["Quantity", 2, "'µm/s'"]` in MathJSON. `2 µm` and `2 ohm*m` were
+  accepted.
+- **`IsCompatibleUnit` and `UnitDimension` accept a unit in `\mathrm`, in
+  parentheses, or written as a product with no operator** (CE-3702), as
+  `Quantity` and `UnitConvert` do. `\operatorname{UnitDimension}(\mathrm{km})`
+  is now `[1, 0, 0, 0, 0, 0, 0, 0, 0]`; it stayed unevaluated.
+- **A parameter that is the whole integrand of an integral hides an outer
+  variable with its name** (CE-4046) in `NIntegrate`, `NLimit`, `ND` and
+  compiled code. After `let F = 3`,
+  `nIntegrate(F => integrate(F, (t, 0, 1)), 0, 1)` is now `0.5`; it was `3`.
+- **Compiled code calls the current function of a variable that a later program
+  declared again** (CE-4225), as evaluation does. After
+  `let f = (x: real) => x + 1` and `function g(u: real) { f(u) }`, a later
+  program with `let f = (x: real) => x + 100` left the compiled `g(1)` at `2`;
+  it is now `101`. An expression that calls `f`, made before the new
+  declaration, is compiled with the new `f` too. When the new `f` is not a
+  function, has more than one clause, or has another type annotation than the
+  earlier `f`, the compilation declines, and the fallback evaluates the
+  expression.
+- **`epsil format` accepts a type with a comment at the end of the line of each
+  argument** (CE-4062). It refused `type p = tuple<`, `real, // a`, `real // b`,
+  `>` on four lines ("the formatted text does not have the same comments"), and
+  moved a single comment to the end of the type. Each argument now stays on a
+  line with its comment, as the fields of a record type do, also in the type of
+  a field, of a parameter, of a variable or of a result. A record type or a
+  function type in these places, and the parameters in `f(x, y) = …`, are laid
+  out in the same way when they hold such comments. A type on several lines with
+  no comment has no space left after `<` or before `>`: it is now
+  `tuple<real, real>`, not `tuple< real, real >`.
+- **The guard of a `match` case is asked for each match of a pattern that
+  contains a dictionary** (CE-4170), as for the other patterns. It was asked for
+  the first match only, so
+  `match {x: 3 * b * c} { {x: k * ...m} if k == b => m; _ => 0 }` gave `0`; it
+  is now `3c`. A name that a dictionary pattern repeats has its value from the
+  key that decides it, in any order of the keys:
+  `match {x: 3 * b * c, y: b} { {x: k * ...m, y: k} => [k, m]; _ => "no" }` is
+  now `[b, 3c]`; it was `"no"`. A range in such a dictionary is read as a list:
+  `match {x: 1..3, y: b * c} { {x: [h, ...t], y: p * q} => h; _ => 0 }` is now
+  `1`; it was `0`.
+- **The LaTeX of a library constant or function no longer reads back as a
+  variable of yours** (CE-4191). After `ce.assign('varphi', 0.3)`,
+  `ce.box('GoldenRatio').latex` is `\operatorname{GoldenRatio}`; it was
+  `\varphi`, which reads back as `0.3`. In the same way, `Zeta(3)` is
+  `\operatorname{Zeta}(3)` when `zeta` is declared, `KroneckerDelta(1)` is
+  `\operatorname{KroneckerDelta}(1)` when `delta_1` is declared, and `Mean(x)`
+  is `\operatorname{Mean}(x)` when `mean` is declared as a function. With no
+  such declaration the LaTeX is unchanged: `\varphi`, `\zeta(3)`,
+  `\delta_{1}`, `\operatorname{mean}(x)`.
+- **A `match` case that pins a dictionary applies when the dictionaries are
+  equal** (CE-4217). With `let d = {x: 1}`,
+  `match d { == d => "yes"; _ => "no" }` is now `"yes"`; it was `"no"`. The same
+  holds for a pin in another pattern, `[== d, y]`, and for a pinned list that
+  holds a dictionary. A pin compares the whole dictionary: `== {x: 1}` does not
+  match `{x: 1, y: 2}`, but the pattern `{x: 1}` does.
+- **A row of a document can define the letter of the imaginary unit** (CE-4222).
+  With `ce.latexOptions = { imaginaryUnit: "j" }`, the rows `j=5` and `f=j+1`
+  gave `f` the value `1 + i`, because each `j` was read as the imaginary unit.
+  `f` is now `6`. A parameter had the same defect: with `g(j)=2j`, `g(3)` is now
+  `6`; it was `2i`. Without such a definition, `j` is still the unit. The option
+  `imaginaryUnit: "i"` had the same defect for `i`. With either option,
+  `ce.appliedNonFunctions("j(x)")` or `("i(x)")` now gives the letter, not
+  `ImaginaryUnit`.
 - **A list of derivatives has the value of an outer index or of a local
   variable** (CE-4215, CE-4220). `[[D(w^2, w) for k in 1..2] for w in 1..3]` is
   now `[[2,2],[4,4],[6,6]]`; each element was `2w`. With
@@ -238,9 +367,7 @@
   product of the function and 2. The same holds for the types `unknown` and
   `expression`, and for a variable of a function or of a `do` block. A function
   body that reads such a variable follows its value: after `f = 3`, it gives the
-  product 6. A parameter declared `any` is still a factor. In a statement that
-  is not in a function, so is a variable to which the same program gives both a
-  number and a function. Declare the type `function` for them.
+  product 6.
 
 - **An oscillatory integral of one sign keeps the adaptive error estimate when
   the original samples reveal a distant peak** (CE-3919). This avoids reporting

@@ -9,15 +9,24 @@ import {
   symbol,
 } from '../math-json/utils.js';
 import { parseType } from '../common/type/parse.js';
+import { INDEXED_COLLECTION_SHAPE_TYPE } from '../common/type/primitive.js';
 import { isSubtype } from '../common/type/subtype.js';
 import type { Type } from '../common/type/types.js';
-import { functionResult, resolveTypeAlias } from '../common/type/utils.js';
+import {
+  functionResult,
+  resolveTypeAlias,
+  signatureArms,
+  unfoldAliasOnDescent,
+  type AliasDescent,
+} from '../common/type/utils.js';
+import { mapsEveryOperand } from '../compute-engine/boxed-expression/definition-guards.js';
 
 import { canonicalLibraryName } from './library-names.js';
 import { isNameVisibleAt, type BindingGroup } from './occurrences.js';
 
 //
-// Which variables of a program can only be a factor.
+// Which variables of a program can only be a factor, and which ones give a
+// meaning to a subscript.
 //
 // The program is not run and not typed here: the answer comes from the
 // annotations, the initializers and the assignments that the program writes,
@@ -105,9 +114,91 @@ const RANK_OF_OPERANDS: ReadonlySet<string> = new Set([
  * result type is wider. */
 const GIVES_FACTOR: ReadonlySet<string> = new Set(['Add', 'UnitConvert']);
 
-/** What the program writes at one declaration or assignment of a name: a type
- * annotation, or a value (`undefined` for a `let` with neither). */
-type Source = { type: string } | { value: MathJsonExpression | undefined };
+/**
+ * What a subscript reads in a value, from the outside in: `['list', 'tuple']`
+ * for a list of points, `['function']` for a function. A subscript on the
+ * value removes the first level. The levels are those that are proved: the
+ * empty array says nothing about the value.
+ */
+type Shape = readonly ('list' | 'tuple' | 'string' | 'function')[];
+
+/** The levels that all of `shapes` have. */
+function commonShape(shapes: readonly Shape[]): Shape {
+  if (shapes.length === 0) return [];
+  const [first, ...others] = shapes;
+  const end = first.findIndex((level, i) => others.some((x) => x[i] !== level));
+  return end < 0 ? first : first.slice(0, end);
+}
+
+/** The shape of the values of the type `t`. A function type is not a
+ * `'function'` level: the type gives no definition to the name. */
+function shapeOfType(t: Type | undefined, descent?: AliasDescent): Shape {
+  if (t === undefined) return [];
+  // An alias can hold itself: `type alias tree = list<tree>`.
+  const unfolded = unfoldAliasOnDescent(t, descent);
+  if (unfolded === undefined) return [];
+  const { type, seen } = unfolded;
+  if (type === 'never') return [];
+  if (typeof type === 'object') {
+    if (type.kind === 'union')
+      return commonShape(type.types.map((x) => shapeOfType(x, seen)));
+    if (type.kind === 'tuple')
+      return [
+        'tuple',
+        ...commonShape(type.elements.map((x) => shapeOfType(x.type, seen))),
+      ];
+    if (type.kind === 'list')
+      return [
+        ...(type.dimensions ?? [0]).map(() => 'list' as const),
+        ...shapeOfType(type.elements, seen),
+      ];
+  }
+  if (type === 'tuple') return ['tuple'];
+  if (isSubtype(type, 'string')) return ['string'];
+  return isSubtype(type, INDEXED_COLLECTION_SHAPE_TYPE) ? ['list'] : [];
+}
+
+/** The library operators that give a list for a list, and whose result type is
+ * wider or depends on the overload. */
+const LIST_OF_LIST: ReadonlySet<string> = new Set([
+  'Append',
+  'Drop',
+  'Filter',
+  'Join',
+  'ReplaceAt',
+  'Rest',
+  'Reverse',
+  'Sort',
+  'Take',
+  'Unique',
+]);
+
+/** The arithmetic operators that give a tuple for a tuple, as they give a list
+ * for a list. */
+const ARITHMETIC: ReadonlySet<string> = new Set([
+  'Add',
+  'Divide',
+  'InvisibleOperator',
+  'Multiply',
+  'Negate',
+  'Subtract',
+]);
+
+/**
+ * What the program writes at one declaration or assignment of a name: a type
+ * annotation, or a value (`undefined` for a `let` with neither).
+ *
+ * `path` leads from the value to the name, when the name gets a part of it: the
+ * position of a name in a tuple of names (from 0), and `undefined` for any
+ * element, as for the variable of a loop. `isUpdate` is set when the value is
+ * not the new value of the name: `x += 1` and `x[1] = 9` keep a list a list.
+ */
+type Source = (
+  | { type: string; initial?: MathJsonExpression }
+  | { value: MathJsonExpression | undefined }
+) & { isDeclaration?: boolean; path?: Path; isUpdate?: boolean };
+
+type Path = readonly (number | undefined)[];
 
 /** The `value` of the attributes of a `Declare` node. */
 function initializer(node: MathJsonExpression): MathJsonExpression | undefined {
@@ -136,17 +227,30 @@ function startOf(node: MathJsonExpression | null): number | undefined {
     ?.sourceOffsets?.[0];
 }
 
+/** What the program proves about its names. */
+export type VariableFacts = {
+  /** Whether the name `name`, read at the source offset `offset`, is a variable
+   * that is proved to be a factor. */
+  isFactor(name: string, offset: number): boolean;
+  /** What a subscript on the value of the binding `group` is: an index of a
+   * list, a tuple or a string, or the argument of a function. `undefined` when
+   * the program does not prove one of them. */
+  subscriptOf(group: BindingGroup): 'index' | 'argument' | undefined;
+  /** The largest number of arguments for which a call of the function `group`
+   * is proved to give a function: `Infinity` when its result is a function, and
+   * 1 for `P(n, x)`, because `P(2)` is a function of `x`. */
+  curriedArguments(group: BindingGroup): number;
+};
+
 /**
- * The function that tells whether the name `name`, read at the source offset
- * `offset` of the program `ast`, is a variable that is proved to be a factor.
- * `groups` are the bindings of `ast` (`documentBindings()` with the rules of
- * the engine).
+ * What the program `ast` proves about the names that it binds. `groups` are the
+ * bindings of `ast` (`documentBindings()` with the rules of the engine).
  */
-export function factorVariables(
+export function variableFacts(
   ce: ComputeEngine,
   ast: MathJsonExpression,
   groups: readonly BindingGroup[]
-): (name: string, offset: number) => boolean {
+): VariableFacts {
   // The sources of each written name, by the offset of the name.
   const sources = new Map<number, Source>();
   const functions = new Map<number, MathJsonExpression>();
@@ -157,10 +261,17 @@ export function factorVariables(
     if (head === 'Typed') {
       const type = stringValue(operand(target, 2));
       record(operand(target, 1), type === null ? source : { type });
-    } else if (head === 'Tuple')
+    } else if (head === 'Tuple') {
       // Each part has at least the rank of the tuple.
-      for (const op of operands(target)) record(op, source);
-    else {
+      const parts = operands(target);
+      const hasRest = parts.some((op) => operator(op) === 'Spread');
+      parts.forEach((op, i) =>
+        record(op, {
+          ...source,
+          path: [...(source.path ?? []), hasRest ? undefined : i],
+        })
+      );
+    } else {
       const start = startOf(target);
       if (symbol(target) !== null && start !== undefined)
         sources.set(start, source);
@@ -174,10 +285,20 @@ export function factorVariables(
     const [target] = ops;
     if (head === 'Declare') {
       const type = stringValue(ops[1]);
-      record(target, type === null ? { value: initializer(node) } : { type });
-    } else if (head === 'Assign' || head === 'AddTo' || head === 'Element')
+      const value = initializer(node);
+      record(
+        target,
+        type === null
+          ? { value, isDeclaration: value !== undefined }
+          : { type, initial: value }
+      );
+    } else if (head === 'Assign' || head === 'AddTo') {
+      const element = assignedElement(target, ops[1]);
+      const isUpdate = head === 'AddTo' || element !== undefined;
+      record(target, { value: element ?? ops[1], isUpdate });
+    } else if (head === 'Element')
       // The variable of a loop is an element of the collection.
-      record(target, { value: assignedElement(target, ops[1]) ?? ops[1] });
+      record(target, { value: ops[1], path: [undefined] });
     else if (head === 'Typed') record(node, { value: undefined });
     else if (head === 'DefineFunction') {
       const start = startOf(target);
@@ -205,17 +326,21 @@ export function factorVariables(
   // depends on itself proves nothing.
   const values = new Map<BindingGroup, Rank>();
   const results = new Map<BindingGroup, Rank>();
-  const memoized = (
-    memo: Map<BindingGroup, Rank>,
+  // The same for the shapes. The empty shape is the one that is not proved.
+  const shapes = new Map<BindingGroup, Shape>();
+  const resultShapes = new Map<BindingGroup, Shape>();
+  const memoized = <T>(
+    memo: Map<BindingGroup, T>,
     group: BindingGroup,
-    compute: () => Rank
-  ): Rank => {
+    unproved: T,
+    compute: () => T
+  ): T => {
     const known = memo.get(group);
     if (known !== undefined) return known;
-    memo.set(group, UNPROVED);
-    const rank = compute();
-    memo.set(group, rank);
-    return rank;
+    memo.set(group, unproved);
+    const result = compute();
+    memo.set(group, result);
+    return result;
   };
 
   /** What the program writes at each declaration and assignment of `group`.
@@ -230,7 +355,7 @@ export function factorVariables(
       .map(({ start }) => ({ start, source: sources.get(start) }));
 
   const rankOfValue = (group: BindingGroup): Rank =>
-    memoized(values, group, () => {
+    memoized(values, group, UNPROVED, () => {
       const writes = writesOf(group);
       // An annotation holds for each value that the name gets.
       for (const { source } of writes)
@@ -249,17 +374,22 @@ export function factorVariables(
       );
     });
 
+  /** The functions that `group` gets, each with its offset. A name that
+   * `function` defines can also be assigned: each of its functions counts. */
+  const literalsOf = (
+    group: BindingGroup
+  ): { start: number; literal: MathJsonExpression | undefined }[] =>
+    writesOf(group).map(({ start, source }) => ({
+      start,
+      literal:
+        functions.get(start) ??
+        (source && 'value' in source ? source.value : undefined),
+    }));
+
   /** The rank of the result of a call of `group`. */
   const rankOfResult = (group: BindingGroup): Rank =>
-    memoized(results, group, () => {
-      // A name that `function` defines can also be assigned: each of the
-      // functions that it gets counts.
-      const literals = writesOf(group).map(({ start, source }) => ({
-        start,
-        literal:
-          functions.get(start) ??
-          (source && 'value' in source ? source.value : undefined),
-      }));
+    memoized(results, group, UNPROVED, () => {
+      const literals = literalsOf(group);
       if (literals.length === 0) return UNPROVED;
       return lowest(literals, ({ start, literal }) => {
         if (!literal || operator(literal) !== 'Function') return UNPROVED;
@@ -350,7 +480,212 @@ export function factorVariables(
     return rankOfCall(head, ops, at);
   };
 
-  return (name, offset) => {
+  const shapeOfValue = (group: BindingGroup): Shape =>
+    memoized(shapes, group, [], () => {
+      if (group.kind === 'function') return ['function'];
+      const writes = writesOf(group);
+      for (const { start, source } of writes)
+        if (source !== undefined && 'type' in source) {
+          const type = typeOfAnnotation(ce, source.type);
+          const shape = shapeOfType(type).slice(source.path?.length);
+          if (shape.length > 0 || source.initial === undefined) return shape;
+          // The type of a function has no definition: its literal gives one.
+          const initial = shapeOfPart(source.initial, start, source.path);
+          return initial[0] === 'function' && isFunctionType(type)
+            ? initial
+            : [];
+        }
+      // The first value of a variable gives its type, which every later value
+      // must have. With no first value, each of the values counts.
+      const declarations = writes.filter((x) => x.source?.isDeclaration);
+      const given = declarations.length > 0 ? declarations : writes;
+      return commonShape(
+        given
+          .filter(
+            ({ source }) =>
+              source === undefined ||
+              (source.isUpdate !== true &&
+                'value' in source &&
+                source.value !== undefined)
+          )
+          .map(({ start, source }) =>
+            source !== undefined && 'value' in source && source.value
+              ? shapeOfPart(source.value, start, source.path)
+              : []
+          )
+      );
+    });
+
+  /** The shape of the result of a call of `group`. */
+  const shapeOfResult = (group: BindingGroup): Shape =>
+    memoized(resultShapes, group, [], () =>
+      commonShape(
+        literalsOf(group).map(({ start, literal }) => {
+          if (!literal || operator(literal) !== 'Function') return [];
+          const body = operand(literal, 1);
+          if (operator(body) === 'Typed') {
+            const type = stringValue(operand(body, 2));
+            if (type !== null) return shapeOfType(typeOfAnnotation(ce, type));
+          }
+          return body === null || hasReturn(body)
+            ? []
+            : shapeOf(body, startOf(body) ?? start);
+        })
+      )
+    );
+
+  const shapeOfLibraryCall = (
+    name: string,
+    ops: readonly MathJsonExpression[],
+    at: number
+  ): Shape => {
+    const operandShapes = () => ops.map((op) => shapeOf(op, at));
+    if (name === 'List' || name === 'Tuple')
+      return [
+        name === 'List' ? 'list' : 'tuple',
+        ...commonShape(operandShapes()),
+      ];
+    if (name === 'Delimiter') return ops[0] ? shapeOf(ops[0], at) : [];
+    if (name === 'Comprehension')
+      return ['list', ...(ops[0] ? shapeOf(ops[0], at) : [])];
+    if (name === 'First' || name === 'Last')
+      return ops[0] ? shapeOf(ops[0], at).slice(1) : [];
+    if (LIST_OF_LIST.has(name)) {
+      const lists = name === 'Join' ? ops : ops.slice(0, 1);
+      return commonShape(lists.map((op) => shapeOf(op, at)))[0] === 'list'
+        ? ['list']
+        : [];
+    }
+    const def = ce.lookupDefinition(name);
+    const operatorDef =
+      def !== undefined && 'operator' in def ? def.operator : undefined;
+    // An equality compares two lists whole, and an arithmetic operator can
+    // remove a level (a matrix by a vector): only the first level is proved.
+    if (
+      ARITHMETIC.has(name) ||
+      (mapsEveryOperand(operatorDef) && name !== 'Equal' && name !== 'NotEqual')
+    ) {
+      const levels = operandShapes().map((shape) => shape[0]);
+      if (levels.includes('list')) return ['list'];
+      return ARITHMETIC.has(name) && levels.includes('tuple') ? ['tuple'] : [];
+    }
+    return operatorDef === undefined
+      ? []
+      : shapeOfType(functionResult(operatorDef.signature.type));
+  };
+
+  const shapeOfCall = (
+    head: string,
+    ops: readonly MathJsonExpression[],
+    at: number
+  ): Shape => {
+    const group = bindingOf(head, at);
+    return group !== undefined
+      ? shapeOfResult(group)
+      : shapeOfLibraryCall(libraryName(ce, head), ops, at);
+  };
+
+  /** Whether `node` is a number, or a variable that gets only numbers. A factor
+   * can also be a list of numbers. */
+  const isOneNumber = (node: MathJsonExpression, at: number): boolean => {
+    if (isNumberExpression(node)) return true;
+    const name = symbol(node);
+    const group = name === null ? undefined : bindingOf(name, at);
+    if (group === undefined) return false;
+    const writes = writesOf(group).map(({ source }) => source);
+    if (writes.length === 0 || writes.some((source) => source?.path))
+      return false;
+    for (const source of writes)
+      if (source !== undefined && 'type' in source) {
+        const type = typeOfAnnotation(ce, source.type);
+        return type !== undefined && isSubtype(type, 'number');
+      }
+    return writes.every(
+      (source) =>
+        source !== undefined &&
+        'value' in source &&
+        source.value !== undefined &&
+        isNumberExpression(source.value)
+    );
+  };
+
+  /** The shape of the value of `node`. `offset` is as for `rankOf()`. */
+  const shapeOf = (node: MathJsonExpression, offset: number): Shape => {
+    if (isNumberExpression(node)) return [];
+    const at = startOf(node) ?? offset;
+    const name = symbol(node);
+    if (name !== null) {
+      const group = bindingOf(name, at);
+      if (group !== undefined) return shapeOfValue(group);
+      const def = ce.lookupDefinition(libraryName(ce, name));
+      return def !== undefined && 'value' in def
+        ? shapeOfType(def.value.type.type)
+        : [];
+    }
+    const head = operator(node);
+    if (head === '') return stringValue(node) !== null ? ['string'] : [];
+    if (typeof head !== 'string') return [];
+    const ops = operands(node);
+    if (head === 'Function') return ['function'];
+    if (head === 'Block')
+      return commonShape(ops.slice(-1).map((op) => shapeOf(op, at)));
+    // An `If` with no `else` can give no value.
+    if (head === 'If')
+      return ops.length < 3
+        ? []
+        : commonShape(ops.slice(1).map((op) => shapeOf(op, at)));
+    if (head === 'At' && ops[0] !== undefined) {
+      let shape = shapeOf(ops[0], at);
+      // A list or a range of indexes selects a list: `x[1..2]`.
+      const selected: ('list' | 'tuple')[] = [];
+      let isCertain = true;
+      for (const index of ops.slice(1)) {
+        const [level] = shape;
+        if (level === undefined) break;
+        if (shapeOf(index, at)[0] === 'list') {
+          if (level !== 'list' && level !== 'tuple') return [];
+          selected.push(level);
+        } else if (!isOneNumber(index, at)) isCertain = false;
+        shape = shape.slice(1);
+      }
+      const result = [...selected, ...shape];
+      // An index with no known value can be a list, and the result is then a
+      // list of functions and not a function.
+      return !isCertain && result[0] === 'function' ? [] : result;
+    }
+    if (head === 'Pipe' && ops.length === 2) {
+      const stage = symbol(ops[1]);
+      return stage === null
+        ? []
+        : shapeOfCall(stage, [ops[0]], startOf(ops[1]) ?? at);
+    }
+    return shapeOfCall(head, ops, at);
+  };
+
+  /** The shape of the part of `node` that `path` gives (see `Source`). */
+  const shapeOfPart = (
+    node: MathJsonExpression,
+    offset: number,
+    path: Path = []
+  ): Shape => {
+    const [position, ...rest] = path;
+    if (
+      path.length > 0 &&
+      operator(node) === (position === undefined ? 'List' : 'Tuple')
+    ) {
+      const parts = operands(node);
+      if (!parts.some((part) => operator(part) === 'Spread'))
+        return commonShape(
+          (position === undefined
+            ? parts
+            : parts.slice(position, position + 1)
+          ).map((part) => shapeOfPart(part, startOf(node) ?? offset, rest))
+        );
+    }
+    return shapeOf(node, offset).slice(path.length);
+  };
+
+  const isFactor = (name: string, offset: number): boolean => {
     // The initializer of a statement reads the name outside the statement
     // (`let A = $A(3)$`), except in a function literal, which reads the name
     // that the statement declares. Both bindings must then be factors.
@@ -362,6 +697,41 @@ export function factorVariables(
     }
     return false;
   };
+
+  return {
+    isFactor,
+    subscriptOf: (group) => {
+      const [level] = shapeOfValue(group);
+      if (level === undefined) return undefined;
+      return level === 'function' ? 'argument' : 'index';
+    },
+    curriedArguments: (group) => {
+      for (const { source } of writesOf(group))
+        if (source !== undefined && 'type' in source)
+          return curriedArgumentsOf(typeOfAnnotation(ce, source.type));
+      if (shapeOfResult(group)[0] === 'function') return Infinity;
+      const counts = literalsOf(group).map(({ literal }) =>
+        literal && operator(literal) === 'Function'
+          ? operands(literal)
+              .slice(1)
+              .filter((x) => !['Optional', 'Spread'].includes(operator(x)))
+              .length - 1
+          : 0
+      );
+      return counts.length === 0 ? 0 : Math.max(0, Math.min(...counts));
+    },
+  };
+}
+
+/** `VariableFacts.curriedArguments()` for a function of the type `type`. */
+export function curriedArgumentsOf(type: Type | undefined): number {
+  const arms = signatureArms(type) ?? [];
+  if (arms.length === 0) return 0;
+  return Math.min(
+    ...arms.map(({ args, result }) =>
+      isFunctionType(result) ? Infinity : Math.max(0, (args?.length ?? 0) - 1)
+    )
+  );
 }
 
 /** The bindings of `name` that are visible at `offset`, the innermost first. */
@@ -383,14 +753,23 @@ function libraryName(ce: ComputeEngine, name: string): string {
   return canonicalLibraryName(name) ?? name;
 }
 
-/** The rank of the values of the type written `text`. A type that does not
- * parse, and a type that the program declares, prove nothing. */
-function rankOfAnnotation(ce: ComputeEngine, text: string): Rank {
+/** The type written `text`. It is `undefined`, which proves nothing, for a type
+ * that does not parse and for a type that the program declares. */
+function typeOfAnnotation(ce: ComputeEngine, text: string): Type | undefined {
   try {
-    return rankOfType(parseType(text.trim(), ce._typeResolver));
+    return parseType(text.trim(), ce._typeResolver);
   } catch {
-    return UNPROVED;
+    return undefined;
   }
+}
+
+/** The rank of the values of the type written `text`. */
+function rankOfAnnotation(ce: ComputeEngine, text: string): Rank {
+  return rankOfType(typeOfAnnotation(ce, text));
+}
+
+function isFunctionType(type: Type | undefined): boolean {
+  return type !== undefined && isSubtype(type, 'function');
 }
 
 function hasReturn(node: MathJsonExpression): boolean {

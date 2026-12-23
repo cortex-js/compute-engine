@@ -961,6 +961,8 @@ A space after a number introduces a unit. Unit symbols are case-sensitive.
 
 Write `2 m` for two metres. To multiply by the value of a variable, write `2m` or `2 * m`. Keep the operators inside a unit together. In `36 km/h` the divisor is hours, while in `36 km / h` it is the variable `h`.
 
+A unit operand of `quantity`, `unitConvert`, `isCompatibleUnit` or `unitDimension` is not evaluated: a name in it is a unit, not a variable, and a call in it does not run. To compute the unit, write `Evaluate(…)`. With `let q = 3 kN * 2 m`, write `isCompatibleUnit(Evaluate(quantityUnit(q)), "J")`, not `isCompatibleUnit(q, "J")`. With `let u = "J"`, write `unitDimension(Evaluate(u))`.
+
 ## `ambiguous-unit`
 
 The unit of a literal belongs to one number. Write `1e3 m` or `quantity(10^3, "m")` for a thousand metres.

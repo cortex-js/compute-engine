@@ -49,6 +49,7 @@ import type { OperatorRow } from './operators.js';
 import { STANDARD_LIBRARIES } from '../../library/library.js';
 import { isActivatedDefinition } from '../../boxed-expression/ambient-chain.js';
 import { referencesInForce } from '../references.js';
+import { literalOfBinding, replacedCallee } from '../replaced-callees.js';
 
 /** `fold: false` (the `constantFold: false` option of the profile `ir`):
  *  no closed sub-expression is evaluated with `N()`. `mode: 'complex'`: a
@@ -1355,6 +1356,24 @@ export function userBinding(
     ? od._lambdaLiteral
     : (e.valueDefinition?.value as Expression | undefined);
   if (key === undefined || !isFunction(value, 'Function')) return undefined;
+  // A variable that a later program declared again: `withCurrentCallees()`
+  // gave the replaced definition the current function, and the key is the
+  // current definition, so that a call boxed now names the same function. A
+  // call that its search did not reach declines.
+  const current = od?._isLambda
+    ? undefined
+    : replacedCallee(e.engine, e.operator, e.valueDefinition);
+  if (current !== undefined) {
+    if (literalOfBinding(current) !== value)
+      decline(
+        e,
+        `a call of \`${e.operator}\`, which was declared again after the function that calls it was defined`
+      );
+    return {
+      key: 'operator' in current ? current.operator : current.value,
+      literal: value as Fn,
+    };
+  }
   // With the option `references` (CE-1988), a function value held by a
   // local of a record is not put in the code: the local can hold another
   // function at the next run.

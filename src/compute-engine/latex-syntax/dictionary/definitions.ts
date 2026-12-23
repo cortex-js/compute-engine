@@ -499,6 +499,20 @@ function operatorNameReadings(
   return result;
 }
 
+/** The entries that yield to a declaration, by the name that they read. */
+function yieldingEntries(
+  defs: ReadonlyArray<IndexedLatexDictionaryEntry>
+): Map<string, IndexedLatexDictionaryEntry[]> {
+  const result = new Map<string, IndexedLatexDictionaryEntry[]>();
+  for (const def of defs) {
+    if (def.reading === undefined) continue;
+    const entries = result.get(def.reading);
+    if (entries) entries.push(def);
+    else result.set(def.reading, [def]);
+  }
+  return result;
+}
+
 export function indexLatexDictionary(
   dic: Readonly<Partial<LatexDictionaryEntry>[]>,
   onError: (sig: ErrorSignal | WarningSignal) => void
@@ -507,6 +521,7 @@ export function indexLatexDictionary(
     lookahead: 1,
     claimedSpellings: claimedSpellings(dic),
     operatorNameReadings: operatorNameReadings(dic),
+    yieldingEntries: new Map(),
     ids: new Map(),
     defs: [],
     matchfixByOpen: new Map(),
@@ -524,6 +539,8 @@ export function indexLatexDictionary(
 
   for (const entry of dic)
     addEntry(result, entry as LatexDictionaryEntry, onError);
+
+  result.yieldingEntries = yieldingEntries(result.defs);
 
   // Precompute the per-kind def lists used by `peekDefinitions()`:
   // - `universalDefs`: defs with an empty `latexTrigger`
@@ -652,17 +669,22 @@ function makeIndexedEntry(
   if (tokensTrigger !== null)
     result.latexTrigger = tokensToString(tokensTrigger);
   if (idTrigger !== null) result.symbolTrigger = idTrigger;
-  if (entry._yieldsTo) result._yieldsTo = entry._yieldsTo;
+  const parseField = (entry as { parse?: unknown }).parse;
+  const reading = typeof parseField === 'string' ? parseField : entry.name;
+  if (entry._yieldsTo) {
+    result._yieldsTo = entry._yieldsTo;
+    result.reading = reading;
+  }
 
   // See `CommonEntry.yieldsToDeclaration`. The keyword words (`if`, `for`,
   // `where`) are prefix and infix entries: they keep their reading.
   if (
     idTrigger !== null &&
-    (result.kind === 'function' || result.kind === 'expression')
+    (result.kind === 'function' || result.kind === 'expression') &&
+    reading !== idTrigger
   ) {
-    const parse = (entry as { parse?: unknown }).parse;
-    const reading = typeof parse === 'string' ? parse : entry.name;
-    if (reading !== idTrigger) result.yieldsToDeclaration = true;
+    result.yieldsToDeclaration = true;
+    result.reading = reading;
   }
 
   //

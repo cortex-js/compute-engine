@@ -321,4 +321,21 @@ describe('a D node in the body of a function', () => {
     expect(ce.box(['G', 'v2']).evaluate().json).toEqual(['Multiply', 2, 'u']);
     expect(ce.box(['G', 'v1']).evaluate().json).toEqual(cube);
   });
+
+  test('a coefficient whose value cannot be a dependency keeps the record', () => {
+    const ce = new ComputeEngine();
+    ce.declare('c', 'any');
+    ce.assign('c', ce.box({ dict: { a: 3 } }));
+    ce.declare('r', 'number');
+    ce.assign('r', ce.box(['Random']));
+    for (const coefficient of [['At', 'c', "'a'"], 'r']) {
+      const d = ce.box([
+        'D',
+        ['Multiply', coefficient, ['Square', 'x']],
+        'x',
+      ] as never);
+      expect(attempts(() => d.evaluate())).toBeGreaterThan(0);
+      expect(attempts(() => d.evaluate())).toBe(0);
+    }
+  });
 });

@@ -39,6 +39,16 @@ unitConvert(36 km/h, "m/s")
 // ➔ 10 m/s
 ```
 
+A printed value has a dot between the factors of a unit. You can also write
+this dot (U+22C5) after a number, in a unit string and in the unit operand of
+a function, between two units with no space: `6 N⋅m` is `6 N*m`. After a pipe,
+write the unit as a string.
+
+```epsil
+[3 N * 2 m, 6 N⋅m == 6 N*m, quantity(3/2, N⋅m/K), 6 J |> "N⋅m"]
+// ➔ [6 N⋅m, true, quantity(3/2, N⋅m/K), 6 N⋅m]
+```
+
 ## Exact results
 
 A conversion between two units of which one is a whole multiple of the
@@ -378,6 +388,19 @@ function inUnit(q, target: string) { unitConvert(q, Evaluate(target)) }
 inUnit(2 km, "m")
 // ➔ 2000 m
 ```
+
+A call in a unit operand does not run either. Write `Evaluate` around it
+to compute the unit, for example to ask if a quantity is an energy:
+
+```epsil
+let work = 3 kN * 2 m
+isCompatibleUnit(Evaluate(quantityUnit(work)), "J")
+// ➔ true
+```
+
+Without `Evaluate`, a call gives an `unknown-unit` error, and the message
+says what to write. In `isCompatibleUnit` and `unitDimension`, a name that
+is not a unit gives this error too: `unitDimension(work)`.
 
 A unit is a name such as `m`, `km` or `h`, or a product, quotient or power
 of names. Each unit operand of `quantity`, `unitConvert`, `isCompatibleUnit`

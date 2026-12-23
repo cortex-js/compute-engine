@@ -1,4 +1,4 @@
-import { parameterActivationValue } from './binders.js';
+import { boundVariableNames, parameterActivationValue } from './binders.js';
 import { activationOnLinks } from './ambient-chain.js';
 import { inFormulaCaller, isEnclosingCoefficient } from './hidden-values.js';
 import { nameReadingStack } from './evaluation-epoch.js';
@@ -8,7 +8,11 @@ import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { CancellationError } from '../../common/interruptible.js';
 import { isFunction, isSymbol } from './type-guards.js';
 import { isVariableRequest, variableNames } from './operand-evaluation.js';
-import { awaitedOperandOptions, holdsComputedName } from './utils.js';
+import {
+  awaitedOperandOptions,
+  holdsComputedName,
+  withDecidedJuxtapositions,
+} from './utils.js';
 import {
   nameCallParts,
   readingNames,
@@ -499,6 +503,29 @@ function opaqueFormula(
   });
 }
 
+/**
+ * The formula operator `expression` on its prepared operands `ops`, with each
+ * undecided juxtaposition replaced by the call or the product that it stands
+ * for now (`withDecidedJuxtapositions()`), or `undefined` when the operands
+ * have none.
+ */
+export function decidedFormula(
+  ops: readonly Expression[],
+  expression: Expression | undefined
+): Expression | undefined {
+  if (expression === undefined) return undefined;
+  // The variable of the other operators is a name of the formula.
+  const indexes =
+    expression.operator === 'Sum' || expression.operator === 'Product'
+      ? new Set(boundVariableNames(expression))
+      : undefined;
+  const decided = ops.map((op) => withDecidedJuxtapositions(op, ops, indexes));
+  if (decided.every((op, i) => op === ops[i])) return undefined;
+  return expression.engine._fn(expression.operator, decided, {
+    scope: expression.localScope,
+  });
+}
+
 export function formulaEvaluation(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
   bounds?: PrepareBounds,
@@ -526,6 +553,8 @@ export function formulaEvaluation(
             );
           return args.evaluate(options);
         }
+        const decided = decidedFormula(args, options.expression);
+        if (decided !== undefined) return decided.evaluate(options);
         const opaque = opaqueFormula(args, ops, options.expression);
         return opaque !== null ? opaque : evaluate(args, options);
       }),
@@ -551,6 +580,11 @@ export function formulaEvaluation(
             );
           return args.evaluateAsync(input);
         }
+        const decided = context(() => decidedFormula(args, options.expression));
+        if (decided !== undefined)
+          return context(() =>
+            decided.evaluateAsync(awaitedOperandOptions(options))
+          );
         return context(() => {
           const opaque = opaqueFormula(args, ops, options.expression);
           return opaque !== null ? opaque : evaluate(args, options);

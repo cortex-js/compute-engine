@@ -65,6 +65,7 @@ import {
   incompatibleUnits,
   computedUnit,
   unitArgument,
+  unitCallError,
 } from './units.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
@@ -685,6 +686,7 @@ export const QUANTITY_LIBRARY: SymbolDefinitions = {
       // A magnitude whose value is an enclosure is refused, as at boxing.
       return (
         refusedEnclosureOperands(ce, 'Quantity', [mag, ops[1]]) ??
+        unitCallError(ce, ops[1]) ??
         ce._fn('Quantity', [mag, ops[1]])
       );
     },
@@ -716,6 +718,7 @@ export const QUANTITY_LIBRARY: SymbolDefinitions = {
       }
       return (
         refusedEnclosureOperands(ce, 'Quantity', [mag, ops[1]]) ??
+        unitCallError(ce, ops[1]) ??
         ce._fn('Quantity', [mag, ops[1]])
       );
     },

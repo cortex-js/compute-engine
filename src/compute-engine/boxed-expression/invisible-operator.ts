@@ -24,6 +24,7 @@ import { canonicalMultiply } from './arithmetic-mul-div.js';
 import { inferNumericArgs } from './validate.js';
 import { productMayHaveMatrix } from './matrix-operand.js';
 import { shadowsLibraryName } from '../library-shadowing.js';
+import { heldJuxtaposition } from './undecided-juxtaposition.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
   typeCouldBeNumericTuple,
@@ -42,6 +43,11 @@ import {
   typeContainsMissing,
 } from '../../common/type/utils.js';
 import { kindTypeNames } from './value-kinds.js';
+import {
+  isInClosure,
+  isInProgramStatement,
+  readsPresentValue,
+} from '../statement-position.js';
 
 const NUMBER_OR_QUANTITY_TYPE = new BoxedType('number | quantity');
 const MATRIX_TYPE = new BoxedType('matrix');
@@ -233,6 +239,12 @@ function canonicalJuxtaposition(
     // to a symbol (f_a). Canonicalize first to handle this case.
     const lhsCanon = canonicalOnce(lhs);
     yieldInferredFunctionToOracle(ce, lhsCanon);
+
+    // A head that can hold a function or a number when the pair is evaluated.
+    if (!bindsOperand && isSymbol(lhsCanon)) {
+      const undecided = undecidedJuxtaposition(ce, lhsCanon, rhs);
+      if (undecided !== undefined) return undecided;
+    }
 
     // A name in parentheses is a factor, never the head of an application:
     // `(k)(x - 1)` is `k·(x - 1)`. The application branches below are
@@ -1117,8 +1129,97 @@ function variableHoldsFunction(
     _presentValue?: Expression;
   };
   return present === undefined && def.value.storedValue === undefined
-    ? isFunctionHolder(def.value)
+    ? isFunctionHolder(def.value) === true
     : holdsFunction(def);
+}
+
+/**
+ * Whether the head `head` of a juxtaposition can hold a function or a number
+ * when the juxtaposition is evaluated, and its type and its block do not tell
+ * which one. The type is `any`, `expression`, or a declared `unknown`, and the
+ * name is one of these:
+ *
+ * - a parameter of a function literal, declared with that type: each call can
+ *   give it another value;
+ * - a variable that a closure reads: a later write does not derive the closure
+ *   again, as it does the literal that a definition holds
+ *   (`provisional-application.ts`);
+ * - a variable that a statement of a program reads, when an `Assign` of its
+ *   block can give it a function, or when an earlier program declared it: a
+ *   statement that runs before can write it (`readsPresentValue()`).
+ */
+function isUndecidedHead(
+  ce: ComputeEngine,
+  head: Expression & SymbolInterface
+): boolean {
+  const name = head.symbol;
+  const type = typeIgnoringAbsence(head);
+  if (!type.isUnknown && type.type !== 'any' && type.type !== 'expression')
+    return false;
+  if (ce._isFunctionLiteralParameter(name)) {
+    if (ce._isLiftedBodyParameter(name) || isBoundInLiteral(ce, name))
+      return false;
+    return ce._shadowedParameterType(name) !== undefined;
+  }
+  const def = ce.lookupDefinition(name);
+  if (!isValueDef(def) || isLibraryDefinition(ce, name, def)) return false;
+  const variable = def.value;
+  if (type.isUnknown && variable.inferredType) return false;
+  const isSettled = isFunctionHolder(variable) !== undefined;
+  if (variable.isConstant)
+    return !isSettled && variable.storedValue === undefined;
+  // A local of a block gets every value in the block.
+  if (variable._blockLocal && !variable._programVariable) return !isSettled;
+  if (isInClosure()) return variable._programVariable || isInProgramStatement();
+  return !isSettled && isInProgramStatement() && !readsPresentValue(name);
+}
+
+/** Whether a binder inside the function literal that binds the parameter
+ * `name` binds the same name (a `Sum` index, a comprehension index), and so
+ * hides the parameter. The same walk as `lookupApplicable()`
+ * (`function-utils.ts`). */
+function isBoundInLiteral(ce: ComputeEngine, name: string): boolean {
+  const boundary = ce._shadowedParameterBoundary(name);
+  for (
+    let s: Scope | null | undefined = ce.context?.lexicalScope;
+    s && s !== boundary;
+    s = s.parent
+  )
+    if (s.binderNames?.has(name) === true) return true;
+  return false;
+}
+
+/**
+ * The juxtaposition of the name `head` and the argument list `rhs`, kept
+ * undecided: `CallOrMultiply(head, argument, …postfixes)`, whose evaluation
+ * reads a call or a product (`decidedJuxtaposition()`). The postfixes are the
+ * powers and the factorials that the parser attached to the argument list,
+ * the innermost first: an exponent, or the symbol `Factorial`. They apply to
+ * the call `f(2)^2`, and to the factor in the product `f·2^2`.
+ *
+ * `undefined` when `rhs` is not an argument list, or when the head tells the
+ * reading (`isUndecidedHead()`). An argument list with no argument, or with
+ * more than one, is always the one of a call.
+ */
+function undecidedJuxtaposition(
+  ce: ComputeEngine,
+  head: Expression & SymbolInterface,
+  rhs: Expression
+): Expression | undefined {
+  if (!isPostfixOverArgumentList(rhs) || !isUndecidedHead(ce, head))
+    return undefined;
+  const postfixes: Expression[] = [];
+  let list = rhs;
+  while (isFunction(list) && list.operator !== 'Delimiter') {
+    postfixes.unshift(
+      list.operator === 'Power' ? list.op2.canonical : ce.symbol('Factorial')
+    );
+    list = list.op1;
+  }
+  const args = delimitedArguments(list);
+  if (args.length !== 1)
+    return applyThroughPostfix(ce, rhs, () => ce.function(head.symbol, args));
+  return heldJuxtaposition(ce, [head, args[0], ...postfixes]);
 }
 
 /**
@@ -1271,6 +1372,14 @@ function combineFunctionApplications(
             ? op.canonical
             : undefined;
       if (head !== undefined) yieldInferredFunctionToOracle(ce, head);
+      if (isSymbol(head)) {
+        const undecided = undecidedJuxtaposition(ce, head, ops[i + 1]);
+        if (undecided !== undefined) {
+          result.push(undecided);
+          i += 2;
+          continue;
+        }
+      }
     }
     const fnName = i < ops.length - 1 ? functionSymbolOf(ce, op) : undefined;
     if (fnName !== undefined) {
@@ -1502,17 +1611,10 @@ function headHasNoTypeInformation(
       ce._shadowedParameterInferredType(name) !== undefined
     )
       return false;
-    // A binder inside the literal that binds the same name (a `Sum` index, a
-    // comprehension index) shadows the parameter in its own scope, and its
-    // index is a value: `q \mapsto \sum_{q=1}^{3} q(2)` is the sum of `2q`.
-    // The same walk as `lookupApplicable()` (`function-utils.ts`).
-    const boundary = ce._shadowedParameterBoundary(name);
-    for (
-      let s: Scope | null | undefined = ce.context?.lexicalScope;
-      s && s !== boundary;
-      s = s.parent
-    )
-      if (s.binderNames?.has(name) === true) return false;
+    // A binder inside the literal that binds the same name shadows the
+    // parameter in its own scope, and its index is a value:
+    // `q \mapsto \sum_{q=1}^{3} q(2)` is the sum of `2q`.
+    if (isBoundInLiteral(ce, name)) return false;
     const own = ce._shadowedParameterDef(name);
     if (own === undefined) return true;
     if (isOperatorDef(own)) return false;

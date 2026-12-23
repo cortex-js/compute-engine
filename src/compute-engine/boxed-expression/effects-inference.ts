@@ -2810,9 +2810,13 @@ function onlyCalledLocalLiterals(body: Expression): ReadonlySet<Expression> {
       for (const op of expr.ops.slice(1)) scan(op, false, owner);
       return;
     }
-    if (isFunction(expr, 'Apply') || isFunction(expr, 'ApplyWhole')) {
+    if (isFunction(expr) && appliesFirstOperand(expr.operator)) {
       const callee = sym(expr.ops[0]);
-      if (callee !== undefined) noteCall(callee, expr.nops - 1);
+      if (callee !== undefined)
+        noteCall(
+          callee,
+          expr.operator === 'CallOrMultiply' ? 1 : expr.nops - 1
+        );
       expr.ops.forEach((op, i) => scan(op, i === 0, owner));
       return;
     }
@@ -3400,8 +3404,9 @@ class Walker {
 
     // ── Applications ─────────────────────────────────────────────────────
     // `ApplyWhole` is `Apply` with its arguments bound whole (engine-internal,
-    // `library/core.ts`): the same effects flow.
-    if (head === 'Apply' || head === 'ApplyWhole') {
+    // `library/core.ts`): the same effects flow. `CallOrMultiply` can be the
+    // call of its first operand.
+    if (appliesFirstOperand(head)) {
       // A derivative `Derivative(f, n…)` evaluates at most `f` (its closed
       // form, or a stencil of `f` near the argument): its call has the
       // effects of a call of `f`, at any order and depth of nesting. A
@@ -5276,6 +5281,12 @@ function scanCalledParameters(
   return walkCalledParameters(ce, literal, start, answers);
 }
 
+/** Whether the operator `head` applies its first operand to the ones that
+ * follow. `CallOrMultiply(f, x)` does when `f` is a function. */
+function appliesFirstOperand(head: string): boolean {
+  return head === 'Apply' || head === 'ApplyWhole' || head === 'CallOrMultiply';
+}
+
 /**
  * Whether the call `node` of the body of a literal whose parameters are
  * `names` is known to invoke its operand `k` (`operandIsCalled()` of
@@ -5290,9 +5301,9 @@ function operandIsCalledBy(
   let name = node.operator;
   let args = node.ops;
   let at = k;
-  if (name === 'Apply' || name === 'ApplyWhole') {
+  if (appliesFirstOperand(name)) {
     const callee = node.ops[0];
-    args = node.ops.slice(1);
+    args = name === 'CallOrMultiply' ? node.ops.slice(1, 2) : node.ops.slice(1);
     at = k - 1;
     // `(h => h(1))(g)`: the literal is applied where it is written.
     if (isFunction(callee, 'Function'))
@@ -5360,7 +5371,7 @@ function walkCalledParameters(
 
     const head = node.operator;
     if (live.has(head)) called.add(head);
-    const apply = head === 'Apply' || head === 'ApplyWhole';
+    const apply = appliesFirstOperand(head);
     if (apply) {
       const callee = node.ops[0];
       const calleeName = sym(callee);

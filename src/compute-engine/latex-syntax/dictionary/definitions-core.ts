@@ -2345,6 +2345,29 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       ),
   },
 
+  // `CallOrMultiply(f, x, …postfixes)` (engine-internal, `library/core.ts`) is
+  // the juxtaposition `f(x)` that it was read from, with its powers and its
+  // factorials: `f(x)^{2}`.
+  {
+    name: 'CallOrMultiply',
+    kind: 'function',
+    serialize: (serializer: Serializer, expr: MathJsonExpression): string => {
+      const [head, arg, ...postfixes] = operands(expr);
+      if (head === undefined || arg === undefined)
+        return serializer.serializeFunction(expr);
+      return postfixes.reduce<string>(
+        (latex, postfix) =>
+          symbol(postfix) === 'Factorial'
+            ? `${latex}!`
+            : supsub('^', latex, serializer.serialize(postfix)),
+        joinLatex([
+          serializer.wrap(head, POSTFIX_PRECEDENCE),
+          serializer.serialize(['Delimiter', arg]),
+        ])
+      );
+    },
+  },
+
   // `Module(Pi)`, the library definition of a name that a local definition
   // shadows, is written as the name (`\pi`): LaTeX has no spelling of the
   // qualifier, so a parse in the scope of the local definition reads the

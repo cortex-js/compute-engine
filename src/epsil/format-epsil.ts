@@ -42,7 +42,12 @@ import {
   postfixOperatorForSymbol,
 } from './operators.js';
 import { parseEpsil } from './parse-epsil.js';
-import { unitEnd, unitFactorsEnd, unitName } from './unit-literal.js';
+import {
+  isUnitDot,
+  unitEnd,
+  unitFactorsEnd,
+  unitName,
+} from './unit-literal.js';
 import type { Token } from './tokens.js';
 
 /** Options of {@link formatEpsil}. */
@@ -571,7 +576,8 @@ type Context = {
   /** Keep the space of the source between tokens (a type, a header). */
   verbatim: boolean;
   dictionary?: boolean;
-  /** Write every bracket group on one line: a type never breaks. */
+  /** Write every bracket group on one line, except a group with a comment
+   * that ends its line: a type does not break where it does not fit. */
   noBreak?: boolean;
   /** Write no comma after the last item of a group that breaks: the style of
    * a type and of a protocol member. */
@@ -589,6 +595,8 @@ const CASE_CONTEXT: Context = { ...DEFAULT_CONTEXT, breakAfterOperators: true };
 class Formatter {
   private pos = 0;
   private nodes: TokNode[] = [];
+  /** The items being parsed are in the brackets of a type declaration. */
+  private inType = false;
   /** The `// epsil-format: …` comments of the source. */
   readonly directives: { text: string; start: number }[] = [];
   /** The offsets of the directives that took effect, or that are in a place
@@ -754,7 +762,8 @@ class Formatter {
           // A comma inside the `<…>` of a type (`x: tuple<real, real>`)
           // separates the arguments of the type, not the items. A `<` that
           // no `>` closes is a comparison (`x: a<b, y: 2`).
-          (typeArgumentDepth(cur) === 0 || !this.closingAngleAhead())) ||
+          (typeArgumentDepth(cur, this.inType) === 0 ||
+            !this.closingAngleAhead())) ||
         type === 'SEMICOLON'
       ) {
         this.pos += 1;
@@ -797,7 +806,23 @@ class Formatter {
           type === 'OPEN_BRACE' &&
           matchAt >= 0 &&
           !cur.slice(matchAt + 1).some((e) => isBlock(e));
-        const inner = this.parseItems(node, matchCases);
+        const outerInType = this.inType;
+        // The braces after a conformance (`is P { … }`) are not a type.
+        this.inType =
+          (outerInType ||
+            isTypeDeclaration(cur) ||
+            (type === 'OPEN_PAREN' &&
+              cur.some((e) => isOperator(e, ':')) &&
+              this.arrowAfterGroup())) &&
+          !cur.some((e) => isWord(e, 'is'));
+        const isRecord =
+          this.inType &&
+          type === 'OPEN_BRACE' &&
+          isRecordWord(cur[cur.length - 1]);
+        const inner = isRecord
+          ? this.parseItemsAs(node, false)
+          : this.parseItems(node, matchCases);
+        this.inType = outerInType;
         const g: GroupNode = {
           kind: 'group',
           open: node,
@@ -855,6 +880,21 @@ class Formatter {
     return false;
   }
 
+  /** Whether `->` follows the group whose first token is the current one: in
+   * an annotation, the group is the parameters of a function type. */
+  private arrowAfterGroup(): boolean {
+    let depth = 0;
+    for (let i = this.pos; i < this.nodes.length; i += 1) {
+      const type = this.nodes[i].tok.type;
+      if (OPEN[type] !== undefined) depth += 1;
+      else if (/^CLOSE_/.test(type)) {
+        if (depth === 0) return this.nodes[i + 1]?.text === '->';
+        depth -= 1;
+      }
+    }
+    return false;
+  }
+
   /** Whether the token after a line break starts a new statement. */
   private startsStatement(
     prev: TokNode | undefined,
@@ -867,6 +907,10 @@ class Formatter {
     if (p.type === 'OPEN_PAREN' || p.type === 'OPEN_BRACKET') return false;
     if (p.type === 'OPEN_BRACE' || p.type === 'SEMICOLON') return true;
     if (p.type === 'COMMA') return false;
+    // A comma or the `>` of a type at the start of a line, or any token
+    // inside the `<…>` of a type declaration.
+    if (next.tok.type === 'COMMA' || closingAngles(next.text) > 0) return false;
+    if (isTypeDeclaration(item) && typeArgumentDepth(item) > 0) return false;
     // The next variant of a sum type: `| square(s: real)`, also after a
     // variant that ends with `>` or `?`.
     if (
@@ -1476,19 +1520,121 @@ class Formatter {
   /** Elements written side by side: a name and its call, a keyword and its
    * operand, a prefix or postfix operator. */
   private run(elems: Elem[], ctx: Context): Doc {
-    const docs: Doc[] = [];
-    elems.forEach((e, i) => {
+    const result: Doc[] = [];
+    let docs = result;
+    // The elements that follow a `<`, and the `>`, of a type written on
+    // several lines: no space replaces the line break before them.
+    const tight = new Set<Elem>();
+    let afterLineComment = false;
+    for (let i = 0; i < elems.length; i += 1) {
+      const e = elems[i];
       const next = elems[i + 1];
-      if (isTypeTrailingComma(elems[i - 1], e, next)) return;
-      if (i > 0) docs.push(this.space(elems[i - 1], e, ctx));
+      if (isTypeTrailingComma(elems[i - 1], e, next)) continue;
+      if (i > 0) {
+        // In a type, the line break after or before a comment stays: two
+        // `//` comments cannot be on one line.
+        const breaks =
+          ctx.noTrailingComma === true &&
+          (afterLineComment || firstTok([e])!.lead.some((c) => !c.inline));
+        if (breaks) {
+          // The lines after the first are indented.
+          if (docs === result) {
+            docs = [];
+            result.push(indent(docs));
+          }
+          docs.push(hardline);
+        } else if (!tight.has(e)) docs.push(this.space(elems[i - 1], e, ctx));
+      }
+      afterLineComment = lastTok([e])!.trail.some(endsLine);
+
+      const end = ctx.verbatim ? typeArgumentsEnd(elems, i) : -1;
+      if (end > i) {
+        const span = elems.slice(i, end + 1);
+        if (hasLineCommentInside(span)) {
+          afterLineComment = lastTok(span)!.trail.some(endsLine);
+          docs.push(this.typeArguments(span, ctx));
+          i = end;
+          continue;
+        }
+        for (let j = i + 1; j <= end; j += 1) {
+          const [prev, cur] = [elems[j - 1], elems[j]];
+          const first = firstTok([cur])!;
+          // A comment keeps its space, and an operator other than `>` could
+          // join the `<` or the `>` into one token.
+          const isTight =
+            first.tok.precededByLinebreak &&
+            first.lead.length === 0 &&
+            lastTok([prev])!.trail.length === 0 &&
+            (j === i + 1
+              ? !isOperator(cur)
+              : first.tok.type === 'COMMA' ||
+                (j === end &&
+                  (!isOperator(prev) ||
+                    closingAngles((prev as TokNode).text) > 0)));
+          if (isTight) tight.add(cur);
+        }
+      }
       // The parameters of a function type (`(real,) -> real`) are not a tuple
-      // of one element, whose comma stays.
-      const elemCtx = isOperator(next, '->')
-        ? { ...ctx, noTrailingComma: true }
-        : ctx;
+      // of one element, whose comma stays. The braces of a record type are a
+      // type also in an annotation.
+      const isType =
+        isOperator(next, '->') ||
+        (ctx.verbatim && isRecordWord(elems[i - 1]) && isBrace(e));
+      const elemCtx = isType ? { ...ctx, noTrailingComma: true } : ctx;
       docs.push(this.elem(e, elemCtx));
+    }
+    return result;
+  }
+
+  /** The `<…>` of a type that holds a comment at the end of a line or on a
+   * line of its own, from its `<` to its `>`: an argument on each line, as
+   * the fields of a record type. A single argument whose comments are all
+   * inside its own brackets stays against the `<` and the `>`:
+   * `list<record{` … `}>`. */
+  private typeArguments(span: Elem[], ctx: Context): Doc {
+    // Each `>` of a `>>` closes the `<…>` of its own level.
+    const elems = span.flatMap(splitClosingAngles);
+    const open = elems[0] as TokNode;
+    const close = elems[elems.length - 1] as TokNode;
+    const items: Elem[][] = [];
+    let cur: Elem[] = [];
+    let depth = 0;
+    for (const e of elems.slice(1, -1)) {
+      if (depth === 0 && e.kind === 'tok' && e.tok.type === 'COMMA') {
+        // The comments of a separator go to the item before it.
+        lastTok(cur)?.trail.push(...e.lead, ...e.trail);
+        items.push(cur);
+        cur = [];
+        continue;
+      }
+      if (isTypeAngle(e)) depth += 1;
+      else if (isOperator(e)) depth -= closingAngles((e as TokNode).text);
+      cur.push(e);
+    }
+    if (cur.length > 0) items.push(cur);
+
+    const itemCtx: Context = { ...ctx, noTrailingComma: true };
+    if (
+      items.length === 1 &&
+      open.trail.length === 0 &&
+      close.lead.length === 0 &&
+      firstTok(items[0])!.lead.length === 0 &&
+      lastTok(items[0])!.trail.length === 0
+    )
+      return [this.tok(open), this.run(items[0], itemCtx), this.tok(close)];
+
+    const closeLead = close.lead.splice(0);
+    const lines = items.map((item, i): Doc => {
+      const [before, after] = trailingComments(lastTok(item)!.trail.splice(0));
+      const comma = i < items.length - 1 ? ',' : '';
+      return [hardline, this.run(item, itemCtx), before, comma, after];
     });
-    return docs;
+    return [
+      this.tok(open),
+      indent([...lines, ...closeLead.flatMap((c) => [hardline, c.text])]),
+      hardline,
+      this.tok(close),
+    ];
   }
 
   /** Continue a run after an element (the rest of a statement after a
@@ -1520,6 +1666,10 @@ class Formatter {
    * dictionary, a parenthesized expression, a body. */
   private group(g: GroupNode, ctx: Context): Doc {
     if (g.isBlock) return group(this.block(g));
+    // On one line, there is no place for a comment that ends its line.
+    const noBreak =
+      ctx.noBreak &&
+      !hasLineCommentInside([g.open, ...g.items.flat(), g.close]);
     const open = this.tok(g.open);
     const closeLead = g.close.lead.splice(0);
     const close = this.tok(g.close);
@@ -1561,12 +1711,12 @@ class Formatter {
       !g.isCall &&
       g.items.length === 1 &&
       g.trailingComma;
-    if (ctx.noBreak) {
+    if (noBreak) {
       return [
         open,
         join(
           [',', ' '],
-          items.map(({ doc, trail }) => [doc, ...trail.map(trailingComment)])
+          items.map(({ doc, trail }) => [doc, ...trailingComments(trail)])
         ),
         keepComma ? ',' : '',
         close,
@@ -1576,6 +1726,7 @@ class Formatter {
       ? ','
       : !comprehension &&
           !ctx.noTrailingComma &&
+          !ctx.noBreak &&
           (g.items.length > 1 || g.trailingComma)
         ? ifBreak(',')
         : '';
@@ -1584,14 +1735,14 @@ class Formatter {
     // trailing comma follows the last item, outside a fill, so that it
     // depends on whether the group breaks, not on the line of the item.
     const parts: Doc[] = [];
-    let lastComments: Doc[] = [];
+    let lastComments: Doc = '';
     items.forEach(({ doc, trail }, i) => {
-      const comments = trail.map(trailingComment);
+      const [before, after] = trailingComments(trail);
       if (i === items.length - 1) {
-        parts.push(doc);
-        lastComments = comments;
+        parts.push([doc, before]);
+        lastComments = after;
       } else {
-        parts.push([doc, ',', ...comments]);
+        parts.push([doc, before, ',', after]);
         parts.push(line);
       }
     });
@@ -1607,7 +1758,7 @@ class Formatter {
     const expanded = group([
       open,
       force,
-      indent([softline, body, trailingComma, ...lastComments, ...closing]),
+      indent([softline, body, trailingComma, lastComments, ...closing]),
       softline,
       close,
     ]);
@@ -1747,10 +1898,13 @@ function pipedUnitEnd(tokens: Token[], i: number): number {
     : i;
 }
 
-/** Keep a quantity literal, a compound unit after a pipe or a tight `!in`
- * together when spacing operators. */
+/** Keep a quantity literal, a compound unit after a pipe or with a `⋅`, or a
+ * tight `!in` together when spacing operators. */
 function mergeTokens(source: string, tokens: Token[]): Token[] {
   const result: Token[] = [];
+  // The last token of a run of tight factors with no `⋅` (`a*b*c`), so that
+  // each run is read once.
+  let noDotEnd = -1;
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
     if (t.type === 'OPERATOR' && (t.text === '|>' || t.text === '~>')) {
@@ -1783,6 +1937,17 @@ function mergeTokens(source: string, tokens: Token[]): Token[] {
         continue;
       }
     }
+    // A `⋅` in a unit operand touches its factors, so the other operators of
+    // the unit do too: `N⋅m/K`, not `N⋅m / K`.
+    if (t.type === 'SYMBOL' && i > noDotEnd) {
+      const last = unitFactorsEnd(tokens, i);
+      if (tokens.slice(i, last).some((_, k) => isUnitDot(tokens, i + k))) {
+        result.push({ ...t, end: tokens[last].end });
+        i = last;
+        continue;
+      }
+      noDotEnd = last;
+    }
     const next = tokens[i + 1];
     if (
       t.type === 'OPERATOR' &&
@@ -1798,10 +1963,46 @@ function mergeTokens(source: string, tokens: Token[]): Token[] {
   return result;
 }
 
+/** Whether no code can follow the comment `c` on its line. */
+function endsLine(c: Comment): boolean {
+  return !c.text.startsWith('/*') || c.text.includes('\n');
+}
+
+/** Whether a comment that ends its line, or that is on a line of its own, is
+ * between the first and the last token of `elems`. */
+function hasLineCommentInside(elems: Elem[]): boolean {
+  const first = firstTok(elems);
+  const last = lastTok(elems);
+  return elems.some((e) =>
+    e.kind === 'tok'
+      ? (e !== first && e.lead.some((c) => !c.inline)) ||
+        (e !== last && e.trail.some(endsLine))
+      : hasLineCommentInside([e.open, ...e.items.flat(), e.close]) ||
+        (e.open !== first && e.open.lead.some((c) => !c.inline)) ||
+        (e.close !== last && e.close.trail.some(endsLine))
+  );
+}
+
 /** A comment at the end of a line. */
 function trailingComment(c: Comment): Doc {
-  if (c.text.startsWith('/*') && !c.text.includes('\n')) return [' ', c.text];
+  if (!endsLine(c)) return [' ', c.text];
   return [{ k: 'suffix', text: ` ${TRAILING_MARK}${c.text}` }, breakParent];
+}
+
+/** The comments after an item, before and after its comma. The block
+ * comments before a comment that ends the line go before the comma: a comment
+ * that follows another one on its line would go to the next item when the text
+ * is read again. After a comment that ends the line, each one is on a line of
+ * its own. */
+function trailingComments(comments: Comment[]): [before: Doc, after: Doc] {
+  const first = comments.findIndex(endsLine);
+  if (first < 0) return ['', comments.map(trailingComment)];
+  return [
+    comments.slice(0, first).map(trailingComment),
+    comments
+      .slice(first)
+      .map((c, i) => (i > 0 ? [hardline, c.text] : trailingComment(c))),
+  ];
 }
 
 /** The statement `elems` without an `export` before its declaration. The
@@ -1825,6 +2026,15 @@ function isTypeDeclaration(elems: Elem[]): boolean {
   return (
     isWord(first, 'type') && name?.kind === 'tok' && name.tok.type === 'SYMBOL'
   );
+}
+
+/** Whether `e` is the word before the braces of a record type. */
+function isRecordWord(e: Elem | undefined): boolean {
+  return isWord(e, 'record') || isWord(e, 'object');
+}
+
+function isBrace(e: Elem): boolean {
+  return e.kind === 'group' && e.open.tok.type === 'OPEN_BRACE';
 }
 
 function isBlock(e: Elem | undefined): boolean {
@@ -1883,15 +2093,92 @@ function closesTypeArgument(item: Elem[]): boolean {
 }
 
 /** The number of `>` of a token that closes type arguments: the lexer
- * reads `>>` and `>?` (`list<real>?`) as one token. */
+ * reads `>>`, `>?` (`list<real>?`) and the `>+` and `>*` of a variadic
+ * parameter as one token. */
 function closingAngles(text: string): number {
-  return /^>+\??$/.test(text) ? text.replace('?', '').length : 0;
+  return /^(>+)[?+*]?$/.exec(text)?.[1].length ?? 0;
+}
+
+/** Whether `e` is a `<` written against the element before it, as the `<`
+ * of a type is. */
+function isTypeAngle(e: Elem): boolean {
+  return isOperator(e, '<') && !precededByWhitespace(e);
+}
+
+/** The index in `elems`, the elements of a type or of a header, of the
+ * token that closes the `<` of a type at `open` (`list<`), or `-1` when
+ * `elems[open]` is not one. A `>` before an operand is a comparison, except
+ * before the parameters of a generic function (`function f<T>(x: T)`). */
+function typeArgumentsEnd(elems: Elem[], open: number): number {
+  const name = elems[open - 1];
+  if (
+    !isTypeAngle(elems[open]) ||
+    name?.kind !== 'tok' ||
+    name.tok.type !== 'SYMBOL'
+  )
+    return -1;
+  let depth = 0;
+  for (let i = open; i < elems.length; i += 1) {
+    const e = elems[i];
+    if (e.kind !== 'tok' || e.tok.type !== 'OPERATOR') continue;
+    if (isTypeAngle(e)) depth += 1;
+    else depth -= closingAngles(e.text);
+    if (depth > 0) continue;
+    const next = elems[i + 1];
+    const isComparison =
+      next?.kind === 'group'
+        ? !isBrace(next) && !isWord(elems[open - 2], 'function')
+        : endsOperand(next) ||
+          // At the end, `+` is the mark of a variadic parameter.
+          (elems[i + 2] !== undefined &&
+            ['-', '+', '!'].some((prefix) => isOperator(next, prefix)));
+    return isComparison ? -1 : i;
+  }
+  return -1;
+}
+
+/** The elements for `e`: one for each `>` when it is a `>>` (or `>>?`), and
+ * `e` otherwise. */
+function splitClosingAngles(e: Elem): Elem[] {
+  if (e.kind !== 'tok') return [e];
+  const tokens = separateAngles([e.tok]);
+  if (tokens.length === 1) return [e];
+  return tokens.map((tok, i) => ({
+    ...e,
+    tok,
+    text: tok.text,
+    lead: i === 0 ? e.lead : [],
+    trail: i === tokens.length - 1 ? e.trail : [],
+  }));
+}
+
+/** The tokens, with a token for each `>` of a `>>` that the lexer reads as
+ * one: `>>` and a `>` on each of two lines close the same types. */
+function separateAngles(tokens: Token[]): Token[] {
+  return tokens.flatMap((t) => {
+    const count = t.type === 'OPERATOR' ? closingAngles(t.text) : 0;
+    if (count < 2) return [t];
+    return Array.from({ length: count }, (_, i) => {
+      const start = t.start + i;
+      const end = i === count - 1 ? t.end : start + 1;
+      const text = t.text.slice(i, end - t.start);
+      return i === 0
+        ? { ...t, text, end }
+        : {
+            ...t,
+            text,
+            start,
+            end,
+            precededByWhitespace: false,
+            precededByLinebreak: false,
+          };
+    });
+  });
 }
 
 /** Whether `e` is the trailing comma of the `<…>` of a type
  * (`tuple<real, real,>`), with no comment attached: it is not written. The
- * comma between two `>` (`tuple<list<real>,>`) is written, because without it
- * they are one token, `>>`, and `mapCursor` pairs the tokens by number. */
+ * comma between two `>` on one line (`tuple<list<real>,>`) is written. */
 function isTypeTrailingComma(
   prev: Elem | undefined,
   e: Elem,
@@ -1911,11 +2198,11 @@ function isTypeTrailingComma(
 
 /** The number of `<` of a type (`tuple<`, written against its name) that
  * are open at the end of `elems`. A `<` counts only in a type: after `:`
- * or `->` or `is`, or in a `type` or `function` statement; elsewhere `a<b` is a
- * comparison. */
-function typeArgumentDepth(elems: Elem[]): number {
+ * or `->` or `is`, in a `type` or `function` statement, or when `inType`;
+ * elsewhere `a<b` is a comparison. */
+function typeArgumentDepth(elems: Elem[], inType = false): number {
   const [first] = withoutExport(elems);
-  let inType =
+  inType ||=
     isWord(first, 'type') ||
     isWord(first, 'function') ||
     isWord(first, 'hold') ||
@@ -2436,6 +2723,13 @@ function printDoc(doc: Doc, width: number): string {
           cmds.push([ind, 'flat', all]);
           break;
         }
+        // The right side follows the last line of a left side on several
+        // lines: its place is chosen after the left side is printed.
+        if (hasHard(d.head)) {
+          cmds.push([ind, mode, { k: 'rhs', head: '', rhs: d.rhs }]);
+          cmds.push([ind, 'break', d.head]);
+          break;
+        }
         if (
           !hasHard(d.rhs) &&
           fits([ind, 'flat', all], cmds, width - pos, true)
@@ -2466,7 +2760,6 @@ function printDoc(doc: Doc, width: number): string {
             : undefined;
         if (
           chain !== undefined &&
-          !hasHard(d.head) &&
           !fits(
             [ind, 'flat', [d.head, ' ', chain.first]],
             [],
@@ -2619,16 +2912,12 @@ function isSourceText(
     return true;
   // The arguments of a variant (`data(a, b)`) are the type `tuple<a, b>`:
   // the tokens between `tuple<` and its `>` are in the source.
-  const last = /^OPERATOR (>+)$/.exec(tokens[tokens.length - 1] ?? '');
-  if (
-    tokens[0] !== 'SYMBOL tuple' ||
-    tokens[1] !== 'OPERATOR <' ||
-    last === null
-  )
-    return false;
-  const inner = tokens.slice(2, -1);
-  if (last[1].length > 1) inner.push(`OPERATOR ${last[1].slice(1)}`);
-  return isRun(inner);
+  return (
+    tokens[0] === 'SYMBOL tuple' &&
+    tokens[1] === 'OPERATOR <' &&
+    tokens[tokens.length - 1] === 'OPERATOR >' &&
+    isRun(tokens.slice(2, -1))
+  );
 }
 
 /** The type and the text of each token of `s`, the text of a type, without
@@ -2636,7 +2925,7 @@ function isSourceText(
  * trailing comma before a `}`, a `)` or a `>`. The formatter removes that
  * comma, and a type is the same with and without it. */
 function tokenTexts(s: string): string[] {
-  const tokens = tokenize(s).filter((t) => t.type !== 'EOF');
+  const tokens = separateAngles(tokenize(s)).filter((t) => t.type !== 'EOF');
   return tokens
     .filter((t, i) => {
       const next = tokens[i + 1];
@@ -2660,7 +2949,9 @@ function sameTexts(a: string[], b: string[]): boolean {
  * and removes, are not counted). */
 function mapCursor(tokens: Token[], text: string, cursor: number): number {
   const significant = (ts: Token[]): Token[] =>
-    ts.filter((t) => t.type !== 'COMMA' && t.type !== 'SEMICOLON');
+    separateAngles(ts).filter(
+      (t) => t.type !== 'COMMA' && t.type !== 'SEMICOLON'
+    );
   const before = significant(tokens);
   const after = significant(tokenize(text));
   let index = -1;

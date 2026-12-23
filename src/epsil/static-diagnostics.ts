@@ -7402,6 +7402,20 @@ export function describeError(error: MathJsonExpression): string {
       return payload.length === 0
         ? code.replaceAll('-', ' ')
         : payload.join(' ');
+    case 'unknown-unit': {
+      // Payload: [unit, request?], the text of a unit operand that is not a
+      // unit and of the request that computes one (`unknownUnit()`,
+      // `compute-engine/library/units.ts`). The error of a LaTeX unit has no
+      // payload: its site is the text of the unit.
+      const [unit, request] = payload.map(withEpsilCallNames);
+      detail =
+        unit === undefined
+          ? 'unknown unit'
+          : request === undefined
+            ? `unknown unit \`${unit}\``
+            : `unknown unit \`${unit}\`. A unit operand is not evaluated: to compute the unit, write \`${request}\``;
+      break;
+    }
     case 'no-product-between-points': {
       // No site: the caret is already on the product. The payload is a
       // machine-readable marker saying whether `Cross` applies, followed by
@@ -7684,6 +7698,18 @@ export function describeError(error: MathJsonExpression): string {
   }
 
   return site === '' ? detail : `${detail} ${site}`;
+}
+
+/** The text `source` of an expression with the Epsil spelling of each library
+ * function that it calls: `quantityUnit(q)` for `QuantityUnit(q)`. `Evaluate`
+ * keeps its capital, as in the documentation of requests. */
+function withEpsilCallNames(source: string): string {
+  return source.replace(/\b[A-Z]\w*(?=\()/g, (name) => {
+    const spelling = name === 'Evaluate' ? undefined : epsilNameOf(name);
+    return spelling !== undefined && canonicalLibraryName(spelling) === name
+      ? spelling
+      : name;
+  });
 }
 
 /** Whether `expr` is the cause operand of a cancellation error value: one

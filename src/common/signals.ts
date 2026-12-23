@@ -126,7 +126,11 @@ export type WarningSignalHandler = (warnings: WarningSignal[]) => void;
  *
  * * `unknown-unit`: the unit argument of a siunitx command (`\qty`, `\SI`,
  * `\unit`, `\si`) is not a known unit, for example `\qty{3}{foo}`. The error
- * holds the text of the argument.
+ * holds the text of the argument. Also a unit operand of `IsCompatibleUnit` or
+ * `UnitDimension` that is not a unit, or a call in the unit operand of
+ * `Quantity` or `UnitConvert`: the `ErrorCode` holds the text of the operand
+ * and, when there is one, the text of the request that computes a unit, for
+ * example `Evaluate(QuantityUnit(q))`.
  *
  * @category Error Handling
  *

@@ -1,11 +1,26 @@
 import type { MathJsonExpression } from '../math-json/types.js';
-import { operands, operator, symbol } from '../math-json/utils.js';
+import {
+  isFunctionObject,
+  machineValue,
+  nops,
+  operand,
+  operands,
+  operator,
+  stringValue,
+  symbol,
+} from '../math-json/utils.js';
+import { INDEXED_COLLECTION_SHAPE_TYPE } from '../common/type/primitive.js';
 // Type-only: `src/epsil` reads the LaTeX syntax of the engine that the host
 // passes, and imports no LaTeX parser itself.
 import type { ComputeEngine } from '../compute-engine.js';
 import type { Scope } from '../compute-engine/global-types.js';
 
-import { bindingsAt, factorVariables } from './factor-variables.js';
+import {
+  bindingsAt,
+  curriedArgumentsOf,
+  variableFacts,
+  type VariableFacts,
+} from './factor-variables.js';
 import {
   COMMAND,
   FALLBACK,
@@ -17,6 +32,7 @@ import {
   separateTexts,
   type WrittenLetters,
 } from './greek-letters.js';
+import { canonicalLibraryName } from './library-names.js';
 import {
   documentBindings,
   protocolFunctionMembers,
@@ -53,13 +69,16 @@ export interface IslandParser {
      * island must know, keyed by the offset of the island:
      *
      * - a name that the island calls although it is a variable that can only
-     *   be a factor (`factorVariables()`);
+     *   be a factor (`VariableFacts.isFactor()`);
      * - a name written with the word of a LaTeX command of the island
      *   (`varepsilon` or `varepsilon_r`, when the island has `\varepsilon`);
      * - the LaTeX name of a name written with the letter of a command of the
      *   island (`theta` for `θ` and `theta_1` for `θ_1`, when the island has
      *   `\theta`). The name is also in the entry when only the engine binds it,
-     *   or when the program uses it with no binding.
+     *   or when the program uses it with no binding;
+     * - a name with a subscript in the island (`x` in `x_1`) that the program
+     *   shows to be a list, a tuple, a string or a function, and the names
+     *   that the program makes with it and a subscript (`x_2`).
      *
      * An island with no such name has no entry. `source` is the text of the
      * program.
@@ -74,18 +93,31 @@ export interface IslandParser {
 
 /**
  * The names that an island knows, each with the type that the LaTeX parser
- * sees. A name that a `function` statement defines is a `function`, and is
- * called. Any other name is `any`, which is neither unknown nor a function:
- * the parser reads a juxtaposition, and the canonical form makes it a product
- * or a call, by the type of the value.
+ * sees:
+ *
+ * - `function`: a name that a `function` statement defines, or a variable that
+ *   holds a function and has a subscript. It is called. When `isDefined` is
+ *   set, a subscript on it is its argument: `f_3` is `f(3)`.
+ * - `list`: a value whose subscript is an index, also a tuple or a string.
+ * - `unknown`: a name with a subscript that the program binds (`x_1`), so that
+ *   it is not an element of `x`.
+ * - `any`: every other name. It is neither unknown nor a function: the parser
+ *   reads a juxtaposition, and the canonical form makes it a product or a call,
+ *   by the type of the value.
  *
  * `letter` is present on a LaTeX name that stands for a name of the program
  * written with a letter: `theta` stands for `θ`.
  */
 export type IslandNames = ReadonlyMap<string, IslandName>;
 
-type IslandName = {
-  type: 'any' | 'function';
+type NameType = {
+  type: 'any' | 'function' | 'list' | 'unknown';
+  isDefined?: boolean;
+  /** See `VariableFacts.curriedArguments()`. */
+  curriedArguments?: number;
+};
+
+type IslandName = NameType & {
   letter?: string;
   /** The value of `letter` is a number or a quantity, and not a function. */
   isFactor?: boolean;
@@ -128,6 +160,10 @@ type IslandName = {
  * `islandParser(ce)` as its `parseLatex` option. The islands of the tree then
  * read the names that they read when `executeEpsil(ce, source)` runs the
  * program.
+ *
+ * A subscript needs what its base is: after `let x = [5, 6]`, `$x_1$` is the
+ * first element of `x`, and not the name `x_1`; and `$\delta_1$` is an element
+ * of `delta` when that is a list, and a Kronecker delta otherwise.
  */
 export function islandParser(
   ce: ComputeEngine,
@@ -143,11 +179,26 @@ export function islandParser(
       parse: (latex: string, names: IslandNames): MathJsonExpression => {
         // The scope is used for this parse only.
         const scope = ce.createScope(
-          Object.fromEntries([...names].map(([name, { type }]) => [name, type]))
+          Object.fromEntries(
+            [...names]
+              .filter(([, { isDefined }]) => !isDefined)
+              .map(([name, { type }]) => [name, type])
+          )
         );
+        // The parser reads only that the function has a definition. The
+        // program gives the definition when it runs.
+        for (const [name, { type, isDefined }] of names)
+          if (isDefined)
+            ce.declare(
+              name,
+              { signature: type, evaluate: () => undefined },
+              scope
+            );
         const formula = separateTexts(latex);
-        const expr =
-          ce.parse(formula.latex, { form: 'raw', scope })?.json ?? 'Nothing';
+        const expr = readSubscripts(
+          ce.parse(formula.latex, { form: 'raw', scope })?.json ?? 'Nothing',
+          names
+        );
         const letters = new Map<string, string>();
         for (const [name, { letter }] of names)
           if (letter !== undefined) letters.set(name, letter);
@@ -170,6 +221,117 @@ export function islandParser(
       ) => variablesOfIslands(ce, ast, source, islands),
     },
   });
+}
+
+/**
+ * `expr` with a call in place of a subscript on a function of `names` that has
+ * a definition: `f(3)` for `Subscript(f, 3)`.
+ *
+ * The canonical form does the same only for a function that the current scope
+ * already defines. The program is canonicalized before a `let` has its value,
+ * and an island can read a function of an enclosing scope. The target of an
+ * assignment is not a call.
+ *
+ * A text subscript on a function or a list is a part of the name: `x_max` for
+ * `x_\text{max}`.
+ */
+function readSubscripts(
+  expr: MathJsonExpression,
+  names: IslandNames
+): MathJsonExpression {
+  if (
+    ![...names.values()].some((x) => x.isDefined === true || x.type === 'list')
+  )
+    return expr;
+  const visit = (node: MathJsonExpression): MathJsonExpression => {
+    const head = operator(node);
+    if (head === '') return node;
+    const ops = operands(node);
+    if ((head === 'Subscript' || head === 'At') && ops.length === 2) {
+      const [base, index] = ops;
+      const name = symbol(base) ?? '';
+      const known = names.get(name);
+      if (
+        (known?.isDefined === true || known?.type === 'list') &&
+        isText(index)
+      ) {
+        const label = nameCharacters(stringValue(index)!);
+        return label === '' ? node : { sym: `${name}_${label}` };
+      }
+      if (head === 'Subscript' && known?.isDefined === true) {
+        // The parser looks for the name `x_0` in `x_0`, but not in `x^2_0`.
+        const suffix = symbol(index) ?? machineValue(index);
+        const joined = `${name}_${suffix}`;
+        if (suffix !== null && names.has(joined)) return { sym: joined };
+        return [name, visit(argumentOf(index))];
+      }
+    }
+    // The parser reads `f_1(2)` as a call of `f(1)`. It is a product, as in
+    // `f(1)(2)`, unless `f(1)` is a function.
+    if (head === 'Apply' && operator(ops[0]) === 'Subscript') {
+      const callee = visit(ops[0]);
+      const name = operator(callee);
+      const args = operands(callee);
+      const count =
+        operator(args[0]) === 'Sequence' ? nops(args[0]) : args.length;
+      if (
+        name !== '' &&
+        name === symbol(operand(ops[0], 1)) &&
+        count > (names.get(name)?.curriedArguments ?? 0)
+      )
+        return [
+          'InvisibleOperator',
+          name,
+          group(args),
+          group(ops.slice(1).map(visit)),
+        ];
+    }
+    const fn = [
+      head,
+      ...ops.flatMap((op, i) => {
+        if (head === 'Assign' && i === 0) return [op];
+        const value = visit(op);
+        // The canonical form reads a call only in one flat juxtaposition.
+        return head === 'InvisibleOperator' &&
+          operator(op) === 'Apply' &&
+          operator(value) === 'InvisibleOperator'
+          ? operands(value)
+          : [value];
+      }),
+    ] as [string, ...MathJsonExpression[]];
+    return isFunctionObject(node) ? { ...node, fn } : fn;
+  };
+  return visit(expr);
+}
+
+/** The argument that the subscript `index` gives. */
+function argumentOf(index: MathJsonExpression): MathJsonExpression {
+  return (
+    (operator(index) === 'Delimiter' ? operand(index, 1) : index) ?? 'Nothing'
+  );
+}
+
+/** The arguments `args` in parentheses, as the LaTeX parser gives them. */
+function group(args: readonly MathJsonExpression[]): MathJsonExpression {
+  if (args.length === 0) return ['Delimiter'];
+  return args.length === 1 && operator(args[0]) !== 'Sequence'
+    ? ['Delimiter', args[0]]
+    : [
+        'Delimiter',
+        args.length === 1 ? args[0] : ['Sequence', ...args],
+        { str: '(,)' },
+      ];
+}
+
+/** The characters of `text` that a symbol name can have: `maxval` for
+ * `max val`, as the LaTeX parser reads `x_{\text{max val}}`. */
+function nameCharacters(text: string): string {
+  return text.replace(/[^\p{XIDC}]/gu, '');
+}
+
+/** Whether `node` is a string, and not the shorthand of a symbol. */
+function isText(node: MathJsonExpression): boolean {
+  return symbol(node) === null && stringValue(node) !== null;
 }
 
 /** The names that `expr`, the MathJSON of an island, calls: the operator of
@@ -217,9 +379,9 @@ function lettersOfEngine(ce: ComputeEngine): Set<string> {
 
 /** What a name is where an island is. The lower `rank` hides the other when
  * two names stand for one LaTeX name: `θ` and `theta` for `\theta`. `isFactor`
- * is set for a number of the engine; `factorVariables()` answers for a name of
- * the program. */
-type Binding = { type: 'any' | 'function'; rank: number; isFactor?: boolean };
+ * is set for a number of the engine; `VariableFacts.isFactor()` answers for a
+ * name of the program. */
+type Binding = NameType & { rank: number; isFactor?: boolean };
 
 /** The ranks of a binding that is not in a scope of the program. The rank of
  * the others is the length of the scope in the source. */
@@ -236,8 +398,17 @@ function engineBindingOf(ce: ComputeEngine, name: string): Binding | undefined {
     if (scope.bindings.has(name)) {
       const info = ce._resolveSymbolFromScope(name);
       if (info === undefined || info.inferred === true) return undefined;
+      const isFunction = info.type.matches('function');
+      const isIndexed =
+        !info.type.isUnknown &&
+        info.type.matches({
+          kind: 'union',
+          types: [INDEXED_COLLECTION_SHAPE_TYPE, 'tuple'],
+        });
       return {
-        type: info.type.matches('function') ? 'function' : 'any',
+        type: isFunction ? 'function' : isIndexed ? 'list' : 'any',
+        isDefined: isFunction && info.definedFunction === true,
+        curriedArguments: isFunction ? curriedArgumentsOf(info.type.type) : 0,
         rank: RANK_ENGINE + depth,
         isFactor: !info.type.isUnknown && info.type.matches('number'),
       };
@@ -247,10 +418,12 @@ function engineBindingOf(ce: ComputeEngine, name: string): Binding | undefined {
   return undefined;
 }
 
-/** The bindings of a program, and the spans of the function literals that each
- * `let` or `const` stores, keyed by the offset of the statement. */
+/** The bindings of a program, what it proves about them, and the spans of the
+ * function literals that each `let` or `const` stores, keyed by the offset of
+ * the statement. */
 type ProgramBindings = {
   groups: readonly BindingGroup[];
+  facts: VariableFacts;
   literals: ReadonlyMap<number, [number, number][]>;
 };
 
@@ -285,37 +458,60 @@ function storedLiterals(
   return result;
 }
 
-/** How `name` is bound at `offset`: by the program, by the engine
- * (`engineBindingOf()`), or as a free name of the program.
- * `undefined` for a name that is none of them, and for a library name. */
-function bindingOf(
-  ce: ComputeEngine,
+/** The binding of the program that `name` reads at `offset`. */
+function programBindingOf(
   { groups, literals }: ProgramBindings,
   name: string,
   offset: number
-): Binding | undefined {
+): BindingGroup | undefined {
   const isIn = ([from, to]: readonly [number, number]) =>
     offset >= from && offset < to;
   // The initializer of a `let` reads the names outside the statement: in
   // `let θ = $\theta / 2$`, `\theta` is an outer `theta` when there is one. A
   // function literal reads the variable that the statement declares.
-  const bindings = bindingsAt(groups, name, offset);
-  const outside = bindings.find(
+  return bindingsAt(groups, name, offset).find(
     ({ kind, declaration }) =>
       kind !== 'variable' ||
       declaration === undefined ||
       !isIn(declaration) ||
       literals.get(declaration[0])?.some(isIn)
   );
+}
+
+/** The type of a name that `group` binds. `other` is the type of a value that
+ * gives no meaning to a subscript. */
+function typeOfBinding(
+  { facts }: ProgramBindings,
+  group: BindingGroup,
+  other: 'any' | 'unknown'
+): NameType {
+  const subscript = facts.subscriptOf(group);
+  if (subscript === 'argument') return { type: 'function', isDefined: true };
+  return { type: subscript === 'index' ? 'list' : other };
+}
+
+/** How `name` is bound at `offset`: by the program, by the engine
+ * (`engineBindingOf()`), or as a free name of the program.
+ * `undefined` for a name that is none of them, and for a library name. */
+function bindingOf(
+  ce: ComputeEngine,
+  program: ProgramBindings,
+  name: string,
+  offset: number
+): Binding | undefined {
+  const { groups } = program;
+  const outside = programBindingOf(program, name, offset);
   if (outside !== undefined)
     return {
       type: outside.kind === 'function' ? 'function' : 'any',
+      isDefined: outside.kind === 'function',
       rank: outside.scope[1] - outside.scope[0],
     };
 
   const engineBinding = engineBindingOf(ce, name);
   if (engineBinding !== undefined) return engineBinding;
-  if (bindings.length > 0) return { type: 'any', rank: RANK_OWN_INITIALIZER };
+  if (bindingsAt(groups, name, offset).length > 0)
+    return { type: 'any', rank: RANK_OWN_INITIALIZER };
 
   return groups.some((group) => group.kind === 'free' && group.name === name)
     ? { type: 'any', rank: RANK_FREE }
@@ -359,8 +555,8 @@ function lettersOfIsland(
       if (strength > bestStrength) continue;
       if (strength === bestStrength && binding.rank >= bestRank) continue;
       best.set(name, [strength, binding.rank]);
-      const { type, isFactor } = binding;
-      result.set(name, { type, letter, isFactor });
+      const { rank: _, ...value } = binding;
+      result.set(name, { ...value, letter });
     }
   }
   return result;
@@ -376,6 +572,106 @@ function writesNamePart(source: string, word: string): boolean {
   ).test(source);
 }
 
+/** The names that can have a subscript in `expr`, the MathJSON of an island:
+ * `x` for `x_1`, which is one name when the island does not know `x`. */
+function subscriptedNames(expr: MathJsonExpression): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: MathJsonExpression): void => {
+    const head = operator(node);
+    // The raw form of the name `x_θ` is a string.
+    const name = symbol(node) ?? stringValue(node) ?? head;
+    for (let i = name.indexOf('_'); i > 0; i = name.indexOf('_', i + 1))
+      names.add(name.slice(0, i));
+    const ops = operands(node);
+    if ((head === 'Subscript' || head === 'At') && ops.length > 0) {
+      const base = symbol(ops[0]);
+      if (base !== null) names.add(base);
+    }
+    for (const op of ops) visit(op);
+  };
+  visit(expr);
+  return names;
+}
+
+/** The words of an island that are a label when they are a subscript, and not an
+ * index: `max` for `\max`, `\mathrm{max}` and `\operatorname{max}`. A variable of
+ * the program in `\mathrm{}` is an index, and so is the command of a letter:
+ * `\beta` is not the function `Beta`. `readSubscripts()` reads a `\text{}`. */
+function labelWords(
+  ce: ComputeEngine,
+  program: ProgramBindings,
+  { latex, offset }: Island
+): string[] {
+  const upright = [
+    ...latex.matchAll(/\\(?:mathrm|operatorname)\{([a-zA-Z]{2,})\}/g),
+  ].map(([, word]) => word);
+  const words = commandWords(latex);
+  const letters = lettersOfLatex(latex, words).commands;
+  return [
+    ...upright.filter(
+      (word) => programBindingOf(program, word, offset) === undefined
+    ),
+    ...[...words].filter((word) => {
+      const name = letters.has(word) ? undefined : canonicalLibraryName(word);
+      return name !== undefined && ce._isLibraryFunction(name);
+    }),
+  ];
+}
+
+/** The numbers that are a subscript in `latex`: `12` for `x_{12}`, and `1` and
+ * `12` for `x_12`, which the two grammars of LaTeX read in two ways. */
+function numberSubscripts(latex: string): string[] {
+  return [...latex.matchAll(/_\s*\{?\s*(\d+)/g)].flatMap(([, digits]) => [
+    digits,
+    digits[0],
+  ]);
+}
+
+/** Give the names of the island at `offset` the types that a subscript needs,
+ * and add the names of `bases` that have such a type. A subscript of `labels`
+ * is a part of the name. So is one of `numbers` in the body of the function
+ * itself: `x_0` in `function x(t) { $x_0 + 2t$ }` is not a call with no end. */
+function addSubscriptTypes(
+  program: ProgramBindings,
+  names: Map<string, IslandName>,
+  bases: Iterable<string>,
+  labels: readonly string[],
+  numbers: readonly string[],
+  offset: number
+): void {
+  for (const base of bases) {
+    if (names.has(base)) continue;
+    const group = programBindingOf(program, base, offset);
+    if (group === undefined) continue;
+    const type = typeOfBinding(program, group, 'any');
+    if (type.type !== 'any') names.set(base, type);
+  }
+  for (const [name, value] of [...names]) {
+    const base = programBindingOf(program, value.letter ?? name, offset);
+    if (base !== undefined)
+      names.set(name, {
+        ...value,
+        ...(value.type === 'any' ? typeOfBinding(program, base, 'any') : {}),
+        curriedArguments: program.facts.curriedArguments(base),
+      });
+    const { type, isDefined } = names.get(name)!;
+    if (type === 'any') continue;
+    // `x_1` is an element of `x` only when the program has no name `x_1`.
+    for (const { name: joined } of program.groups) {
+      if (!joined.startsWith(`${name}_`) || names.has(joined)) continue;
+      const group = programBindingOf(program, joined, offset);
+      if (group !== undefined)
+        names.set(joined, typeOfBinding(program, group, 'unknown'));
+    }
+    const [from, to] = base?.declaration ?? [0, 0];
+    const isInOwnBody = isDefined === true && offset >= from && offset < to;
+    for (const label of isInOwnBody ? [...labels, ...numbers] : labels) {
+      const joined = `${name}_${label}`;
+      if (!names.has(joined)) names.set(joined, { type: 'unknown' });
+    }
+  }
+}
+
 function variablesOfIslands(
   ce: ComputeEngine,
   ast: MathJsonExpression,
@@ -389,8 +685,11 @@ function variablesOfIslands(
     const words = commandWords(island.latex);
     const written = lettersOfLatex(island.latex, words);
     return {
-      offset: island.offset,
+      island,
       calls: calledNames(island.expr),
+      bases: island.latex.includes('_')
+        ? subscriptedNames(island.expr)
+        : undefined,
       commands: [...words].filter((word) => writesNamePart(source, word)),
       written:
         readsLetters && written.commands.size + written.characters.size > 0
@@ -402,10 +701,10 @@ function variablesOfIslands(
   // names the program does not write. The bindings are then not needed.
   if (
     !reads.some(
-      ({ calls, commands, written }) =>
+      ({ calls, bases, commands, written }) =>
         written !== undefined ||
         commands.length > 0 ||
-        [...calls].some((x) => source.includes(x))
+        [...calls, ...(bases ?? [])].some((x) => source.includes(x))
     )
   )
     return result;
@@ -416,8 +715,9 @@ function variablesOfIslands(
       binderSitesOf(ce, node, source, members, isBound, declarationOf),
     engineRules: { defined: definedOutsideProgram(ce) },
   });
-  const isFactor = factorVariables(ce, ast, groups);
-  const program = { groups, literals: storedLiterals(ast) };
+  const facts = variableFacts(ce, ast, groups);
+  const { isFactor } = facts;
+  const program = { groups, facts, literals: storedLiterals(ast) };
   // In the order of the characters, the last first: `ϕ` is before `φ` for
   // `\phi`, and the letter mu before the micro sign.
   const candidates = [
@@ -428,7 +728,8 @@ function variablesOfIslands(
       ...engineLetters,
     ]),
   ].sort((a, b) => (a < b ? 1 : -1));
-  for (const { offset, calls, commands, written } of reads) {
+  for (const { island, calls, bases, commands, written } of reads) {
+    const { offset } = island;
     const names = new Map<string, IslandName>();
     for (const name of calls)
       if (isFactor(name, offset)) names.set(name, { type: 'any' });
@@ -443,6 +744,7 @@ function variablesOfIslands(
         if (binding !== undefined)
           names.set(name, {
             type: binding.kind === 'function' ? 'function' : 'any',
+            isDefined: binding.kind === 'function',
           });
       }
     if (written !== undefined)
@@ -457,6 +759,15 @@ function variablesOfIslands(
           ...value,
           isFactor: value.isFactor || isFactor(value.letter ?? name, offset),
         });
+    if (bases !== undefined)
+      addSubscriptTypes(
+        program,
+        names,
+        bases,
+        labelWords(ce, program, island),
+        numberSubscripts(island.latex),
+        offset
+      );
     if (names.size > 0) result.set(offset, names);
   }
   return result;

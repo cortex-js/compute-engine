@@ -18838,6 +18838,10 @@ function type(expr: BoxedFunction): Type | BoxedType {
     // collection too, typed by its own type handler: it materializes as a
     // list when its source is a list, and not as a set.
     if (expr.operatorDefinition === undefined) return 'error';
+    // An error is typed `error` whatever its details hold: a detail that is a
+    // list with a failed cell is data of the error, not a collection it reads.
+    if (expr.operator === 'Error' || expr.operator === 'ErrorCode')
+      return 'error';
     // Any other operator whose only errors sit in the cells of such
     // literals runs its evaluate handler, which reads the literal as a
     // collection (`_operandErrorDisposition()`). An operator that reads

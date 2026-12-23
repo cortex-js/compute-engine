@@ -645,15 +645,20 @@ export abstract class _BoxedExpression implements Expression {
       _display: true,
     };
     const json = this.toMathJson(jsonOptions);
+    let hasHostFact = false;
     const latex = syntax.serialize(
       json,
-      latexSerializeOptions(ce, undefined, this, jsonOptions)
+      latexSerializeOptions(ce, undefined, this, jsonOptions, () => {
+        hasHostFact = true;
+      })
     );
     // The serialization can itself declare or infer, which advances the
     // generation: the string is then not stored, and the next read
-    // serializes again.
+    // serializes again. The same holds for a string that depends on an
+    // answer of the host's `resolveSymbol` handler, which can change.
     if (
       useCache &&
+      !hasHostFact &&
       ce._cacheGeneration() === generation &&
       !containsObject(this)
     )

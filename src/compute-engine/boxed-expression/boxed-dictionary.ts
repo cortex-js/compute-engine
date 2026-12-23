@@ -858,8 +858,9 @@ export class BoxedDictionary
 
     if (!(pattern instanceof BoxedDictionary)) return null;
 
-    // Match by values of the keys
-    let result: BoxedSubstitution | null = null;
+    // Match by values of the keys. The keys of the subject that the pattern
+    // does not have are ignored (`matchesDictionaryValue()` compares them all).
+    let result: BoxedSubstitution = {};
     // The captures as the matcher makes them, in structural form. A name that
     // the pattern repeats is compared in this form, but `result` gives the
     // value itself for a wildcard.
@@ -878,11 +879,10 @@ export class BoxedDictionary
           : matched[name];
         if (!addCapture(captures, name, capture)) return null;
         if (isWildcard(patternValue)) continue;
-        result ??= {};
         if (!Object.hasOwn(result, name)) result[name] = matched[name];
       }
       if (isWildcard(patternValue))
-        result = { ...(result ?? {}), [wildcardName(patternValue)!]: value };
+        result = { ...result, [wildcardName(patternValue)!]: value };
     }
     return result;
   }

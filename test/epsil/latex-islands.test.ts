@@ -2,6 +2,7 @@ import { operand } from '../../src/math-json/utils';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
 import { ComputeEngine } from '../../src/compute-engine';
 import { ComputeEngine as ComputeEngineImpl } from '../../src/compute-engine/index';
+import { compile } from '../../src/compile';
 import { MathJsonExpression } from '../../src/math-json/types';
 import {
   checkEpsil,
@@ -418,6 +419,286 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
       });
     });
 
+    // CE-4189
+    describe('a name of type `any` whose value only the evaluation tells', () => {
+      const inc = '(x) => x + 1';
+      const square = '(x) => x^2';
+      /** The value of `body` for the parameter `f`, with a function and with
+       * a number. */
+      const both = (body: string, fn: string, n: string, type = 'any') =>
+        run(`function g(f: ${type}) { ${body} }\n[g(${fn}), g(${n})]`);
+
+      test('a parameter that receives a function', () => {
+        expect(run('function g(f: any) { $f(2)$ }\ng((x) => x + 1)')).toBe('3');
+      });
+
+      test('a variable that changes from a number to a function', () => {
+        expect(run('let k: any = 3\nk = (x) => x + 1\n$k(2)$')).toBe('3');
+        expect(run('let k: any = 3\nk = 4\n$k(2)$')).toBe('8');
+      });
+
+      test('a variable of an earlier program that the program changes', () => {
+        const ce = new ComputeEngine();
+        run('let f: any = (x) => x + 1', ce);
+        expect(run('f = 3\n$f(2)$', ce)).toBe('6');
+        expect(run(`f = ${inc}\n$f(2)$`, ce)).toBe('3');
+      });
+
+      test('a closure that calls itself by the name of its variable', () => {
+        expect(
+          run(
+            'function mk(n) { (x) => if x <= 0 { n } else { x + $f(x-1)$ } }\nlet f: any = mk(1)\nf(3)'
+          )
+        ).toBe('7');
+        expect(
+          run(
+            'let f: any = 0\ndo { let c = 10; f = (n) => if n <= 0 { c } else { 1 + $f(n-1)$ } }\nf(3)'
+          )
+        ).toBe('13');
+      });
+
+      test('a closure follows a later program', () => {
+        const ce = new ComputeEngine();
+        run(
+          `let f: any = ${inc}\nfunction mk(n) { (x) => $f(x)$ + n }\nlet h = mk(10)`,
+          ce
+        );
+        expect(run('h(1)', ce)).toBe('12');
+        run('f = 3', ce);
+        expect(run('h(1)', ce)).toBe('13');
+      });
+
+      test('a function literal that follows the write', () => {
+        for (const h of ['let h = (t) => $f(t)$', 'function h(t) { $f(t)$ }']) {
+          expect(run(`let f: any = 3\nf = ${inc}\n${h}\nh(5)`)).toBe('6');
+          expect(run(`let f: any = ${inc}\nf = 3\n${h}\nh(5)`)).toBe('15');
+          expect(run(`let f: any = 3\n${h}\nf = ${inc}\nh(5)`)).toBe('6');
+        }
+      });
+
+      test('a function literal in a list or a dictionary', () => {
+        const session = (...programs: string[]) => {
+          const ce = new ComputeEngine();
+          return programs.map((source) => run(source, ce)).at(-1);
+        };
+        expect(
+          session(
+            'let f: any = 3',
+            'let hs = [(t) => $f(t)$]',
+            `f = ${inc}`,
+            'hs[1](5)'
+          )
+        ).toBe('6');
+        expect(
+          session(
+            `let f: any = ${inc}`,
+            'let d = {"run": (t) => $f(t)$}',
+            'f = 3',
+            'd["run"](5)'
+          )
+        ).toBe('15');
+      });
+
+      test('a function assigned by the call of another function', () => {
+        expect(
+          run(`let f: any = 3\nfunction s() scope { f = ${inc} }\ns()\n$f(2)$`)
+        ).toBe('3');
+      });
+
+      test('the element of a list of functions and numbers', () => {
+        expect(
+          run(`let fs: list<any> = [Sin, 3, ${inc}]\n[$f(0)$ for f in fs]`)
+        ).toBe('[0,0,1]');
+      });
+
+      test('the types `expression` and `any`, and a name in parentheses', () => {
+        expect(both('$f(2)$', inc, '3', 'expression')).toBe('[3,6]');
+        expect(both('$(f)(2)$', inc, '3')).toBe('[3,6]');
+        expect(both('$f(2)$', 'Sqrt', 'a')).toBe('[sqrt(2),2a]');
+      });
+
+      test('a power and a factorial apply to the call or to the factor', () => {
+        expect(both('$f(2)^2$', inc, '3')).toBe('[9,12]');
+        expect(both('$3f(2)^2$', inc, '3')).toBe('[27,36]');
+        expect(both('$f(2)!$', inc, '3')).toBe('[6,6]');
+        expect(both('$f(3)!^2$', inc, '4')).toBe('[576,144]');
+      });
+
+      test('a nested call, a sum of calls, no argument and a list', () => {
+        expect(both('$f(f(2))$', inc, '3')).toBe('[4,18]');
+        expect(both('$1 + f(2)f(3)$', inc, '3')).toBe('[13,55]');
+        expect(both('$f([1,2])$', inc, '3')).toBe('[[2,3],[3,6]]');
+        expect(run('function g(f: any) { $f()$ }\ng(() => 5)')).toBe('5');
+      });
+
+      test('the operand of a calculus operator', () => {
+        expect(both('D($f(x)$, x)', square, '3')).toBe('[2x,3]');
+        expect(both('$\\frac{d}{dx} f(x)$', square, '3')).toBe('[2x,3]');
+        expect(both('Integrate($f(x)$, (x, 0, 1))', square, '3')).toBe(
+          '[1/3,3/2]'
+        );
+        expect(both('Limit($f(x)$, x, 2)', square, '3')).toBe('[4,6]');
+        expect(both('$\\sum_{n=1}^{3} f(n)$', square, '3')).toBe('[14,18]');
+        const f = `let f: any = 3\nf = ${square}\n`;
+        expect(run(`${f}D($f(x)$, x)`)).toBe('2x');
+        expect(run(`${f}Integrate($f(x)$, x)`)).toBe('1/3 * x^3');
+        expect(run(`${f}Solve($f(x) = 9$, x)`)).toBe('[3,-3]');
+      });
+
+      test('a formula operator reads the bodies of the functions', () => {
+        const ce = new ComputeEngine();
+        run('let a: any = 3', ce);
+        run('let h = (x) => $a(x)$', ce);
+        const formulas =
+          "[D(h(x), x), D(h, x), Integrate(h(x), (x, 0, 1)), $h'(2)$, Limit(h(x), x, 2), Factor(h(x) + 3), Expand(h(x + 1)), $\\sum_{n=1}^{3} h(n)$]";
+        expect(run(formulas, ce)).toBe('[3,3,3/2,3,6,3(x + 1),3x + 3,18]');
+        run(`a = ${square}`, ce);
+        expect(run(formulas, ce)).toBe(
+          '[2x,2x,1/3,4,4,x^2 + 3,x^2 + 2x + 1,14]'
+        );
+      });
+
+      test('a formula operator gives its variable to an `any` parameter', () => {
+        const g = 'function g(a: any) { $a(2)$ }\n';
+        expect(
+          run(
+            `${g}[D(g(x), x), Integrate(g(x), x), Solve(g(x) == 6, x), Factor(g(x) + 2), Cancel(g(x)/x), PolynomialDegree(g(x), x)]`
+          )
+        ).toBe('[2,x^2,[3],2(x + 1),2,1]');
+        expect(
+          run(`${g}[DSolve($y'(x) = g(x)$, y, x), $\\sum_{n=1}^{3} g(n)$]`)
+        ).toBe('[[y(x) == x^2 + ArbitraryConstant(1)],12]');
+      });
+
+      test('a formula operator gives the variables of a body their values', () => {
+        const formulas =
+          "[D(h(x), x), D(h, x), $h'(2)$, $h''(2)$, Integrate(h(x), (x, 0, 1)), Solve(h(x) = 8, x)[1]]";
+        const f = (value: string) =>
+          `let a: any = 3\na = ${value}\nlet h = (x) => $a(x)$\n${formulas}`;
+        expect(run(f('4'))).toBe('[4,4,4,0,2,2]');
+        expect(run(f('(x) => x^3'))).toBe('[3x^2,3x^2,12,12,1/4,2]');
+        expect(
+          run(
+            "let a: any = 3\na = 5\nfunction mk(n) { (x) => $a(x)$ + n*x }\nlet h = mk(1)\n[$h'(2)$, D(h(x), x)]"
+          )
+        ).toBe('[6,6]');
+      });
+
+      test('a local that gets only numbers leaves the function pure', () => {
+        const { value, diagnostics } = executeEpsil(
+          new ComputeEngine(),
+          'function t() pure { let f: any = 3; f = 4; $f(2)$ }\nt()'
+        );
+        expect(value.toString()).toBe('8');
+        expect(diagnostics).toEqual([]);
+      });
+
+      test('a value computed before a later write keeps its reading', () => {
+        expect(
+          run(
+            'let f: any = (n) => if n <= 0 { 0 } else { n + $f(n-1)$ }\nlet a = f(3)\nf = 3\n[a, $f(2)$]'
+          )
+        ).toBe('[6,6]');
+        expect(
+          run(
+            `let a: any = 3\nfunction g(x) { $a(x)$ }\nfunction w() scope { a = ${square} }\nlet b = g(3)\nw()\n[b, g(3), $a(3)$, D(g(x), x)]`
+          )
+        ).toBe('[9,9,9,2x]');
+      });
+
+      test('a head that reads the index of a sum', () => {
+        const source =
+          'function pick(n) -> any { if n > 1 { (x) => x + 1 } else { 3 } }\nlet h = (g: any, x) => $g(x)$\n';
+        expect(
+          run(
+            `${source}[Sum(h(pick(i), 5), (i, 1, 3)), Product(h(pick(i), 5), (i, 1, 3)), Sum(map((i) => h(pick(i), 5), [1, 2, 3]))]`
+          )
+        ).toBe('[27,540,27]');
+        expect(
+          run(
+            'let fs: list<any> = [(x) => x + 1, 4]\nlet h = (g: any, x) => $g(x)$\nSum(h(fs[i], 3), (i, 1, 2))'
+          )
+        ).toBe('16');
+      });
+
+      test('a computed head is evaluated once, before the decision', async () => {
+        const ce = new ComputeEngine();
+        let calls = 0;
+        ce.declare('pick', {
+          signature: '(any) -> any',
+          evaluate: ([x]) => {
+            calls += 1;
+            return x;
+          },
+        });
+        // The type of the head can be a union, and the head can have effects.
+        ce.declare('draw', {
+          signature: '(any) random -> function | integer',
+          evaluate: ([x]) => x,
+        });
+        const pair = (head: any) =>
+          ce.box(['CallOrMultiply', ['pick', head], 2]);
+        const fn = ['Function', ['Add', 't', 1], 't'];
+        expect(pair(fn).evaluate().toString()).toBe('3');
+        expect(pair(3).evaluate().toString()).toBe('6');
+        expect(calls).toBe(2);
+        expect((await pair(fn).evaluateAsync()).toString()).toBe('3');
+        expect(calls).toBe(3);
+        const drawn = (head: any) => ['CallOrMultiply', ['draw', head], 2];
+        expect(ce.box(drawn(fn)).evaluate().toString()).toBe('3');
+        expect(ce.box(drawn(3)).evaluate().toString()).toBe('6');
+        const total = ce.box(['Sum', ['List', drawn(fn), drawn(3)]]);
+        expect(total.evaluate().toString()).toBe('9');
+      });
+
+      test('the effects are those of the call', () => {
+        const f = 'let f: any = 3\nf = (x) => Random() + x\n';
+        expect(run(`${f}Length(Unique([$f(0)$ for i in 1..3]))`)).toBe('3');
+        const ce = new ComputeEngine();
+        run(`${f}let h = (t) => $f(t)$`, ce);
+        expect(ce.box(['h', 1]).isPure).toBe(false);
+      });
+
+      test('the asynchronous evaluation gives the same value', async () => {
+        for (const [source, value] of [
+          [`function g(f: any) { $f(2)$ }\ng(${inc})`, '3'],
+          [`function g(f: any) { D($f(x)$, x) }\ng(${square})`, '2x'],
+        ]) {
+          const result = await executeEpsilAsync(new ComputeEngine(), source);
+          expect(result.value.toString()).toBe(value);
+        }
+      });
+
+      test('the LaTeX is the one of the juxtaposition', () => {
+        const ce = new ComputeEngine();
+        const latex = (...postfixes: any[]) =>
+          ce.box(['CallOrMultiply', 'f', 'x', ...postfixes]).latex;
+        expect(latex()).toBe('f(x)');
+        expect(latex(2)).toBe('f(x)^2');
+        expect(latex('Factorial', 2)).toBe('f(x)!^2');
+      });
+
+      test('the compiled code of a function that reads a variable', () => {
+        const ce = new ComputeEngine();
+        ce.declare('x', 'real');
+        run(
+          `let k: any = 3\nk = ${inc}\nlet w: any = 3\nw = 4\nfunction p(t: real) { $k(t)$ }\nfunction q(t: real) { $w(t)$ }\nfunction r(f: any) { $f(2)$ }`,
+          ce
+        );
+        const value = (name: string, arg: any = 'x') =>
+          (compile(ce.box([name, arg]), { fallback: false }) as any).run({
+            x: 2,
+          });
+        expect(value('p')).toBe(3);
+        expect(value('q')).toBe(8);
+        expect(value('r')).toBe(4);
+        // The value of the parameter is a function: the compilation declines.
+        expect(() => value('r', ['Function', ['Add', 't', 1], 't'])).toThrow(
+          'Could not compile'
+        );
+      });
+    });
+
     test('a value computed from data is a factor', () => {
       expect(run('let A = 1\nA = A + 1\n$-A(3)$')).toBe('-6');
       expect(run('let A = sqrt(4)\n$A(3)$')).toBe('6');
@@ -501,6 +782,223 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
       const ce = new ComputeEngine();
       ce.declare('g', 'function');
       expect(run('let g = 5\n$g(3)$', ce)).toBe('15');
+    });
+
+    describe('CE-4193: a subscript on a list or a function of the program', () => {
+      // The witnesses of the issue.
+      test.each([
+        ['let delta = [5,6,7]\n$\\delta_1$', '5'],
+        ['function delta(n) { n + 10 }\n$\\delta_1$', '11'],
+        ['let x = [5,6,7]\n$x_1$', '5'],
+        ['let theta = [5,6,7]\n$\\theta_1$', '5'],
+      ])('%j is %s', (program, value) => {
+        expect(run(program)).toBe(value);
+      });
+
+      test('the values that are indexed', () => {
+        expect(run('let x = (5, 6)\n$x_2$')).toBe('6');
+        expect(run('let x = "abc"\n$x_1$')).toBe('"a"');
+        expect(run('let x: list<number> = [5, 6]\n$x_1$')).toBe('5');
+        expect(run('let x = [5, 6]\nlet y = 2x\n$y_1$')).toBe('10');
+        expect(run('let x = 1..5\n$x_2$')).toBe('2');
+        expect(run('let x = [i^2 for i in 1..3]\n$x_2$')).toBe('4');
+        expect(run('let x = sort([3, 1])\n$x_1$')).toBe('1');
+        expect(run('let x = $[5,6]$\n$x_1$')).toBe('5');
+        expect(run('let x\nx = [5, 6]\n$x_1$')).toBe('5');
+        expect(run('function mk() { [7, 8] }\nlet x = mk()\n$x_2$')).toBe('8');
+        expect(run('let m = [[1,2],[3,4]]\nlet v = m * [5,6]\n$v_1$')).toBe(
+          '17'
+        );
+        // The type of an island can depend on another island.
+        expect(
+          run('let m = [[1,2],[3,4]]\nlet theta = $m_2$\n$\\theta_1$')
+        ).toBe('3');
+      });
+
+      test('an assignment keeps the kind of the variable', () => {
+        expect(run('let x = [5, 6]\nx = [7, 8]\n$x_1$')).toBe('7');
+        expect(run('let x = [5, 6]\nx = x + 1\n$x_1$')).toBe('6');
+        expect(run('let x = [5, 6]\nx += 1\n$x_1$')).toBe('6');
+        expect(run('let x = [5, 6]\nx[1] = 9\n$x_1$')).toBe('9');
+      });
+
+      test('each form of binding', () => {
+        expect(
+          run('function h(x: tuple<number, number>) { $x_1 + x_2$ }\nh((3, 4))')
+        ).toBe('7');
+        expect(run('let (a, b) = ([1, 2], [3, 4])\n$a_1 + b_2$')).toBe('5');
+        expect(run('[$p_2$ for p in [[1, 2], [3, 4]]]')).toBe('[2,4]');
+        expect(run('function g(y) { $x_1 + y$ }\nlet x = [5, 6]\ng(1)')).toBe(
+          '6'
+        );
+      });
+
+      test('each form of subscript', () => {
+        const x = 'let x = [5, 6, 7]\nlet n = 2\n';
+        expect(run(`${x}$x_n$`)).toBe('6');
+        expect(run(`${x}$x_{n+1}$`)).toBe('7');
+        expect(run(`${x}[$x_{1}^2$, $x^2_1$]`)).toBe('[25,25]');
+        expect(run(`${x}$x_1(3+1)$`)).toBe('20');
+        expect(run(`${x}$\\sum_{i=1}^{3} x_i$`)).toBe('18');
+        expect(run('let x = [[1, 2], [3, 4]]\n$x_{1,2}$')).toBe('2');
+        expect(run('let foo = [5, 6]\n$\\operatorname{foo}_1$')).toBe('5');
+      });
+
+      test('a function, also in a variable and in another function', () => {
+        expect(run('let f = (n) => n + 10\n$f_1$')).toBe('11');
+        expect(run('let delta = (n) => n + 10\n$\\delta_1$')).toBe('11');
+        expect(run('let f: (number) -> number = (n) => n + 10\n$f_1$')).toBe(
+          '11'
+        );
+        expect(
+          run('function f(n) { n + 10 }\nfunction g(y) { $f_1 + y$ }\ng(1)')
+        ).toBe('12');
+        expect(run('let f = n => n + 10\n$\\sum_{n=1}^{3} f_n$')).toBe('36');
+        expect(run('function f(n, m) { n + 10m }\n$f_{1,2}$')).toBe('21');
+        expect(run('function f(n) { n }\n$f_{\\text{max}}$')).toBe('"f_max"');
+      });
+
+      test('a group after a subscript on a function', () => {
+        // The value of `f(1)` is a number: the group is a factor.
+        const f = 'function f(n) { n + 10 }\n';
+        expect(run(`${f}[$f_1(1+1)$, $f(1)(1+1)$]`)).toBe('[22,22]');
+        expect(run(`${f}$2f_1(1+1)$`)).toBe('44');
+        expect(run(`${f}$f_1(2)(3)$`)).toBe('66');
+        expect(run(`${f}$-f_1(2) + 1$`)).toBe('-21');
+        expect(run(`${f}let i = 1\n$f_{i+1}(1+1)$`)).toBe('24');
+        expect(run('let f = n => n + 10\n$f_1(1+1)$')).toBe('22');
+        expect(run('function f(n, m) { n + 10m }\n$f_{1,2}(3)$')).toBe('63');
+        expect(
+          run(
+            'function a(n) { if n < 2 { 1 } else { $a_{n-1}(n+1)$ } }\n[a(1), a(2), a(3)]'
+          )
+        ).toBe('[1,3,12]');
+        // It is a function: the group is its argument.
+        expect(run('function P(n) { x => n*x }\n$2P_2(3)$')).toBe('12');
+        expect(run('function P(n, x) { x^n }\n$P_3(2)$')).toBe('8');
+        expect(run('function P(n) { (x, y) => n*x + y }\n$P_2(3, 4)$')).toBe(
+          '10'
+        );
+        expect(
+          run(
+            'let P: (number) -> (number) -> number = n => (x => n*x)\n$P_2(3)$'
+          )
+        ).toBe('6');
+      });
+
+      test('a name with the subscript wins', () => {
+        expect(run('function f(n) { n }\nlet f_null = 9\n$f_{1+1}$')).toBe('2');
+        expect(run('let x = [5, 6]\nlet x_1 = 9\n[$x_1$, $x_2$]')).toBe(
+          '[9,6]'
+        );
+        expect(run('let x = [5, 6]\nfunction g(x_1) { $x_1$ }\ng(3)')).toBe(
+          '3'
+        );
+        expect(run('function v(t) { t }\nlet v_0 = 3\n$v_0 + v(2)$')).toBe('5');
+        expect(run('let δ = [5, 6]\nlet δ_1 = 9\n$\\delta_1$')).toBe('9');
+        expect(run('let x = [5, 6]\nD($x_1^2$, x_1)')).toBe('2 * "x_1"');
+      });
+
+      test('a number in the body of the function itself is a part of the name', () => {
+        expect(run('function x(t) { $x_0 + 2t$ }\n$x(1) - x_0$')).toBe('2');
+        expect(run('function v(t) { $v_0 + 9.8t$ }\nD(v(s), s)')).toBe('9.8');
+        expect(run('let x = t => $x_0 + 2t$\nx(2)')).toBe('"x_0" + 4');
+        // Also before a parenthesis, a prime and after an exponent.
+        expect(run('function x(t) { $-x_0(1+t)$ }\nx(2)')).toBe('-3 * "x_0"');
+        expect(run("function x(t) { $x_0' + t$ }\nx(2)")).toBe(
+          'Prime("x_0") + 2'
+        );
+        expect(run('function x(t) { $x^2_0 + t$ }\nx(2)')).toBe('"x_0"^2 + 2');
+        expect(run('function x(t) { $x_{12} + t$ }\nx(2)')).toBe('"x_12" + 2');
+        // An index that depends on a variable is an argument.
+        expect(
+          run('function a(n) { if n == 0 { 1 } else { $2a_{n-1}$ } }\na(3)')
+        ).toBe('8');
+      });
+
+      test('a label is a part of the name', () => {
+        for (const label of [
+          '{\\text{max}}',
+          '\\text{max}',
+          '{\\mathrm{max}}',
+          '{\\operatorname{max}}',
+          '{\\max}',
+        ]) {
+          expect(run(`let x = [5, 6]\n$x_${label} + x_1$`)).toBe('"x_max" + 5');
+          expect(run(`function x(n) { n }\n$x_${label}$`)).toBe('"x_max"');
+        }
+        // A variable of the program is an index.
+        expect(run('let x = [5, 6]\nlet idx = 2\n$x_{\\mathrm{idx}}$')).toBe(
+          '6'
+        );
+        expect(run('let x = [5, 6]\n$x_{\\text{max val}}$')).toBe('"x_maxval"');
+        // A label on `y` changes nothing for `x`.
+        expect(
+          run(
+            'let x = [5, 6]\nlet y = [7, 8]\nlet n = 2\n$x_n + y_{\\text{n}}$'
+          )
+        ).toBe('"y_n" + 6');
+      });
+
+      test('the command of a letter is an index, not a label', () => {
+        // `Beta`, `Gamma` and `Zeta` are also functions of the library.
+        for (const letter of ['beta', 'gamma', 'zeta', 'alpha']) {
+          expect(
+            run(`let ${letter} = 2\nlet x = [5, 6]\n$x_\\${letter}$`)
+          ).toBe('6');
+          expect(
+            run(`let ${letter} = 2\nfunction f(n) { n + 10 }\n$f_\\${letter}$`)
+          ).toBe('12');
+        }
+        expect(run('let γ = 2\nlet x = [5, 6]\n$x_\\gamma$')).toBe('6');
+        expect(run('let x = [5, 6]\n$\\sum_{\\beta=1}^2 x_\\beta$')).toBe('11');
+      });
+
+      test('a part of a list or of a tuple', () => {
+        expect(run('let x = [5, 6, 7][2..3]\n$x_1$')).toBe('6');
+        expect(run('let m = [[1,2],[3,4]]\nlet c = m[1..2, 1]\n$c_2$')).toBe(
+          '3'
+        );
+        expect(run('let (x, n) = ([5, 6], 2)\n$x_1 + n$')).toBe('7');
+        expect(run('[$p_1$ for (n, p) in [(1, [5, 6]), (2, [7, 8])]]')).toBe(
+          '[5,7]'
+        );
+        const fs = 'let fs = [n => n + 1, n => n + 2]\n';
+        expect(run(`${fs}let g = fs[2]\n$g_1$`)).toBe('3');
+        expect(run(`${fs}let i = 2\nlet g = fs[i]\n$g_1$`)).toBe('3');
+        expect(
+          run(
+            `${fs}let c = true\nlet i = if c { [1, 2] } else { 2 }\nlet g = fs[i]\n$g_1$`
+          )
+        ).toBe('"g_1"');
+        // A list of functions is not a function.
+        expect(run(`${fs}let g = fs[[1, 2]]\n$g_1$`)).toBe('(n) => n + 1');
+      });
+
+      test('a type alias that holds itself', () => {
+        const ce = new ComputeEngine();
+        run('type alias tree = list<tree>', ce);
+        expect(run('let x: tree = [[], [[]]]\n$x_2$', ce)).toBe('[[]]');
+      });
+
+      test('a value that gives no meaning to a subscript', () => {
+        expect(run('let x = 3\n$x_1$')).toBe('"x_1"');
+        expect(run('function h(x) { $x_1$ }\nh([5, 6])')).toBe('"x_1"');
+        // The variable of a function hides the list.
+        expect(run('let x = [5, 6]\n((x: number) => $x_1$)(3)')).toBe('"x_1"');
+        // The norm of a point is a number.
+        expect(run('let v = abs((3, 4))\n$v_1$')).toBe('"v_1"');
+        expect(run('let delta = 4\n$\\delta_1$')).toBe('0');
+      });
+
+      test('a name written with a Greek character', () => {
+        expect(run('let δ = [5, 6]\n$\\delta_1$')).toBe('5');
+        expect(run('function δ(n) { n + 10 }\n$\\delta_1$')).toBe('11');
+        // The list and the function of an earlier program of the session.
+        const ce = new ComputeEngine();
+        run('let δ = [5, 6]\nlet θ = n => n + 10', ce);
+        expect(run('[$\\delta_1$, $\\theta_1$]', ce)).toBe('[5,11]');
+      });
     });
 
     // CE-3706

@@ -131,6 +131,80 @@ RuntimeError(ErrorCode(z := "q", 1))`).value?.toString()
     ).toBe('[Error(ErrorCode("neg-value", 2)),Error(ErrorCode("zero", 0))]');
   });
 
+  // CE-3720: the details are evaluated, as the code is. `evaluateAsync()` is
+  // tested too: a detail after the first `await` must find the local variables.
+  test.each([
+    [
+      'an interpolated string',
+      `function check(x) { if x < 0 { RuntimeError(ErrorCode("negative", "value {x}")) } else { x } }
+check(-2)`,
+      'Error(ErrorCode("negative", "value -2"))',
+      'negative: value -2',
+    ],
+    [
+      'a local variable',
+      `function f() { let at = 7; RuntimeError(ErrorCode("not-positive", at)) }
+f()`,
+      'Error(ErrorCode("not-positive", 7))',
+      'not positive: 7',
+    ],
+    [
+      'a variable that a closure captured',
+      `function mk() { let d = "inner"; () => RuntimeError(ErrorCode("c", d, "is {d}")) }
+let d = "outer"
+let g = mk()
+g()`,
+      'Error(ErrorCode("c", "inner", "is inner"))',
+      'c: inner, is inner',
+    ],
+    [
+      'the rest variable of a pattern',
+      `match [1, 2, 3] { [a, ...r] => RuntimeError(ErrorCode("c", a, r)); _ => 0 }`,
+      'Error(ErrorCode("c", 1, 2, 3))',
+      'c: 1, 2, 3',
+    ],
+    [
+      'an expression that gives an error, which is the result',
+      'RuntimeError(ErrorCode("neg", ln("a")))',
+      'Error(ErrorCode("incompatible-type", "number", "string"), "a")',
+      'expected `number`, got `string` at `a`',
+    ],
+  ])(
+    'a detail of an ErrorCode is evaluated: %s',
+    async (_, source, value, message) => {
+      const sync = run(source);
+      const async = await executeEpsilAsync(new ComputeEngine(), source);
+      for (const r of [sync, async]) {
+        expect(r.diagnostics).toEqual([]);
+        expect(r.value?.toString()).toBe(value);
+        expect(describeError(r.value!.json)).toBe(message);
+      }
+    }
+  );
+
+  test('a detail of an ErrorCode is computed once', async () => {
+    const source = `let n = 0
+function tick() scope { n = n + 1; n }
+let e = ErrorCode("r", tick())
+[e, e, n]`;
+    const value = '[ErrorCode("r", 1),ErrorCode("r", 1),1]';
+    expect(run(source).value?.toString()).toBe(value);
+    const async = await executeEpsilAsync(new ComputeEngine(), source);
+    expect(async.value?.toString()).toBe(value);
+  });
+
+  test('an assignment as a detail of an ErrorCode is refused', () => {
+    expect(
+      run(`let z = 1
+let e = RuntimeError(ErrorCode("q", z := 2))
+z`).value?.toString()
+    ).toBe('1');
+    expect(
+      run(`let z = 1
+RuntimeError(ErrorCode("q", z := 2))`).value?.toString()
+    ).toContain('"assignment-in-operand", "z"');
+  });
+
   // CE-3154: the failing arm made the type of the whole `if` `never`, so a
   // record field computed by such a function was typed `never`, and a
   // callback that captured the record refused it.

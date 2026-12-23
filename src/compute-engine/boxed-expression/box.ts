@@ -1237,8 +1237,8 @@ function boxFunctionInternal(
  * `Error` and `ErrorCode` box their operands raw for the same reason. A node
  * with one of these heads is left to the recursion.
  *
- * The definitions of these operators give their operands the `opaque` role,
- * except the code of an `ErrorCode`, which is a `value`. This set is read by
+ * The definitions of `Hold` and `Error` give their operands the `opaque` role,
+ * and `ErrorCode` gives its operands the `value` role. This set is read by
  * name: a construction that is not fully canonical does not look up the
  * definition of the operator.
  */

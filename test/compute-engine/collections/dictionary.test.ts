@@ -893,6 +893,43 @@ describe('Dictionary match()', () => {
       expect(match(subject, patterns[i])).toBeNull();
   });
 
+  test('CE-4217: a match with no capture gives {}', () => {
+    expect(match({ dict: { x: 1 } }, { dict: { x: 1 } })).toEqual({});
+    expect(match({ dict: { x: 1, y: 2 } }, { dict: { x: 1 } })).toEqual({});
+    expect(match({ dict: { x: 1 } }, { dict: { x: 2 } })).toBeNull();
+    expect(match({ dict: { x: 1 } }, { dict: { x: 1, y: 2 } })).toBeNull();
+  });
+
+  test('CE-4217: a dictionary operand of a pattern is compared whole', () => {
+    const pattern: Expression = ['List', { dict: { x: 1 } }, '_a'];
+    expect(match(['List', { dict: { x: 1 } }, 2], pattern)).toEqual({
+      _a: '2',
+    });
+    expect(match(['List', { dict: { x: 1, y: 2 } }, 2], pattern)).toBeNull();
+  });
+
+  test('CE-4217: a wildcard symbol in a pinned dictionary equals only itself', () => {
+    const run = (subject: Expression, pin: Expression) =>
+      ce
+        .box([
+          'Match',
+          subject,
+          ['MatchCase', ['Pin', pin], 1],
+          ['MatchCase', '_', 0],
+        ] as Expression)
+        .evaluate()
+        .toString();
+    for (const value of [
+      { sym: '_' },
+      { fn: ['Add', 'q', { sym: '_' }] },
+    ] as Expression[]) {
+      const pin = { dict: { x: value } } as Expression;
+      expect(run(pin, pin)).toBe('1');
+      expect(run({ dict: { x: 1 } }, pin)).toBe('0');
+      expect(run({ dict: { x: { fn: ['Add', 'q', 1] } } }, pin)).toBe('0');
+    }
+  });
+
   test('CE-4172: two anonymous wildcards match two different values', () => {
     const pattern = { dict: { x: { sym: '_' }, y: { sym: '_' } } };
     expect(match({ dict: { x: 1, y: 2 } }, pattern)).not.toBeNull();

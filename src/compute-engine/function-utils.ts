@@ -358,8 +358,8 @@ import { _BoxedValueDefinition } from './boxed-expression/boxed-value-definition
 import { recordTypeProvenance } from './boxed-expression/type-provenance.js';
 import { sharedEvaluationStarts } from './boxed-expression/shared-evaluation-memo.js';
 import {
-  enterFunctionBody,
-  exitFunctionBody,
+  enterLiteralBody,
+  exitLiteralBody,
   recordProgramDeclaration,
 } from './statement-position.js';
 
@@ -1824,8 +1824,8 @@ export function canonicalFunctionLiteralArguments(
   let record: ParameterRecord | undefined;
   // The body is not in a branch, also when the literal is written in one:
   // a `Declare` at the own level of the body declares a local of the body
-  // (`enterFunctionBody()`, `statement-position.ts`).
-  enterFunctionBody();
+  // (`enterLiteralBody()`, `statement-position.ts`).
+  enterLiteralBody();
   const build = (): Expression => {
     if (returnTypeOp === undefined) {
       if (isFunction(bodyOp, 'Block')) {
@@ -1881,7 +1881,7 @@ export function canonicalFunctionLiteralArguments(
     if (firstBoxing !== undefined)
       boxAgain = typesToBoxAgain(params, shadowedDefs, record, block);
   } finally {
-    exitFunctionBody();
+    exitLiteralBody();
     captured = endProvisionalCapture(boxAgain === undefined);
     ce._popShadowedParameters();
   }

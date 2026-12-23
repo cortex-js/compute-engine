@@ -156,17 +156,20 @@ const NUMERIC_INTEGRALS: ReadonlySet<string> = new Set(['NIntegrate']);
  * radians, and the
  * lowering scales the trigonometric functions of the closed form again.
  * There is none either when the operands reach an `NIntegrate`, directly
- * or through a definition.
+ * or through a definition. `isLocal`: whether the code being compiled binds
+ * a name (a parameter, a local or an index, not an input).
  */
 export function integralClosedForm(
   args: ReadonlyArray<Expression>,
-  vars: Readonly<Record<string, string>>
+  vars: Readonly<Record<string, string>>,
+  isLocal: (name: string) => boolean
 ): Expression | undefined {
   if (args[0].engine.angularUnit !== 'rad') return undefined;
   const names = Object.keys(vars);
   return closedFormIntegral(args, {
     varsKeys: names.length > 0 ? new Set(names) : undefined,
     var: (name) => vars[name],
+    isLocal,
     // The engine evaluates an `NIntegrate` to a number by quadrature, which
     // the closed form would hold as an exact constant: no closed form when
     // the operands reach one, also through the value of a symbol or the

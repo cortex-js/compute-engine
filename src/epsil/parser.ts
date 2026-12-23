@@ -44,7 +44,7 @@ import {
   type Fixit,
   ParsingDiagnostic,
 } from './diagnostics.js';
-import { unitEnd } from './unit-literal.js';
+import { UNIT_DOT, isUnitDot, isUnitProduct, unitEnd } from './unit-literal.js';
 import { NO_PARAMETER_SIGNATURE } from './utils.js';
 import { unitSpelling } from '../compute-engine/numerics/unit-aliases.js';
 import { getUnitDimension } from '../compute-engine/numerics/unit-data.js';
@@ -443,7 +443,7 @@ function boundInConformanceHead(text: string): string | null {
 //
 // Grammar for operators, calls, indexing, and collections:
 //
-//   quantity   = number horizontal-space+ unit-factor ("*" unit-factor)* ("/" unit-factor)?
+//   quantity   = number horizontal-space+ unit-factor (("*" | "⋅") unit-factor)* ("/" unit-factor)?
 //   primary    = quantity | number | symbol | verbatim-symbol | string | pragma
 //              | parenthesized | tuple | list | set | dictionary
 //   postfix    = primary ( call-clause | index-clause | field-clause )*   // tightest
@@ -9003,7 +9003,9 @@ export class Parser {
       def = infixOperatorForSymbol('!in');
       tokenCount = 2;
     } else {
-      const text = this.operatorText(token);
+      const text = isUnitDot(this.tokens, this.pos)
+        ? '*'
+        : this.operatorText(token);
       if (text !== null) def = infixOperatorForSymbol(text);
     }
 
@@ -10890,8 +10892,10 @@ export class Parser {
     let grouped = false;
     while (this.pos <= last) {
       const t = this.advance();
-      this.harvest(t);
-      const text = this.source.slice(t.start, t.end).normalize('NFC');
+      let text = this.source.slice(t.start, t.end).normalize('NFC');
+      // The lexer reports `⋅` as an unknown character: here it is a product.
+      if (text === UNIT_DOT) text = '*';
+      else this.harvest(t);
       if (t.type === 'OPEN_PAREN') grouped = true;
       // The string grammar groups everything after a slash. Avoid silently
       // reading m/s/s as m/(s/s), or m/s*s as m/(s*s).
@@ -10916,7 +10920,11 @@ export class Parser {
       this.error(['ambiguous-unit', 'power'], next.start, next.end);
     // After a parenthesized denominator, a tight `*` or `/` would read as
     // part of the denominator in the string grammar: `J/(mol*K)*s`.
-    else if (grouped && next.start === end && ['*', '/'].includes(next.text))
+    else if (
+      grouped &&
+      next.start === end &&
+      (isUnitProduct(next.text) || next.text === '/')
+    )
       this.error(['ambiguous-unit'], next.start, next.end);
     const callee = this.wrap(
       ['Module', this.wrap('quantity', from, from)],

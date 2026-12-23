@@ -21,6 +21,7 @@ export {
   getExpressionDimension,
   getExpressionScale,
   parseUnitDSL,
+  unitSymbols,
   convertCompoundUnit,
   findNamedUnit,
   logarithmicExponent,

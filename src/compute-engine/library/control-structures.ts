@@ -37,6 +37,7 @@ import { isLiteralUnitOperand } from '../boxed-expression/operand-evaluation.js'
 import {
   isBinderVariable,
   markCallableHome,
+  noteReplacedVariable,
   sameBindingDef,
 } from '../boxed-expression/binders.js';
 import {
@@ -926,18 +927,6 @@ function mayBindCollectionHead(pattern: OperandDescriptor): boolean {
   }
 }
 
-/** Whether a pattern holds a dictionary. The guard is then asked for one match,
- * with no search (`matchInto()`, `match-dispatch.ts`). */
-function holdsDictionary(pattern: OperandDescriptor): boolean {
-  const s = pattern.structureOf?.();
-  if (s?.kind === 'application')
-    return s.head === 'Dictionary' || s.children.some(holdsDictionary);
-  return (
-    (s?.kind === 'tuple' || s?.kind === 'list-literal') &&
-    s.elements.some(holdsDictionary)
-  );
-}
-
 /** Whether the search for a match of `pattern` that a guard accepts can stop at
  * its limit. Each alternative of `p1 | p2` has a search of its own; an
  * `Alternatives` inside another pattern is matched as any other call. */
@@ -950,9 +939,7 @@ function guardMayReachSearchLimit(
     s?.kind === 'application' && s.head === 'Alternatives'
       ? s.children
       : [pattern];
-  return alternatives.some(
-    (p) => !holdsDictionary(p) && maxMatches(p, context) > MAX_ACCEPT_STEPS
-  );
+  return alternatives.some((p) => maxMatches(p, context) > MAX_ACCEPT_STEPS);
 }
 
 /** An upper bound of the number of matches that a search with a guard tries for
@@ -6028,6 +6015,38 @@ function isUserFunction(def: BoxedDefinition | undefined): boolean {
   );
 }
 
+/** The value that the statement `op` gives to a name. */
+function statementValue(op: Expression): Expression | undefined {
+  if (isFunction(op, 'Declare')) return initialValueOf(op);
+  return isFunction(op, 'Assign') || isFunction(op, 'DefineFunction')
+    ? op.ops[1]
+    : undefined;
+}
+
+/** Whether `x` is written as a number or an arithmetic expression, whose
+ * value is never a function. */
+function isArithmetic(x: Expression): boolean {
+  return (
+    isNumber(x) ||
+    (isFunction(x) &&
+      ['Add', 'Subtract', 'Multiply', 'Divide', 'Power', 'Negate'].includes(
+        x.operator
+      ))
+  );
+}
+
+/** Whether the statement `op` of a program can write a variable that another
+ * statement declares: every statement except a definition of a function and a
+ * declaration whose value is a number or a function literal. */
+function canWriteVariable(ce: ComputeEngine, op: Expression): boolean {
+  if (isFunctionDeclarationStatement(ce, op)) return false;
+  if (!isFunction(op, 'Declare')) return true;
+  const value = initialValueOf(op);
+  return (
+    value !== undefined && !isNumber(value) && !isFunction(value, 'Function')
+  );
+}
+
 function canonicalSequence(
   source: ReadonlyArray<Expression>,
   options: { engine: ComputeEngine; scope: Scope | undefined },
@@ -6073,6 +6092,11 @@ function canonicalSequence(
   const sourceIndex = program
     ? new Map(source.map((statement, i) => [statement, i]))
     : undefined;
+  // The first statement that can write a variable when it runs. The function
+  // declarations are defined before it, wherever they are.
+  const firstWrite = program
+    ? source.findIndex((x) => canWriteVariable(ce, typedStatement(x)))
+    : -1;
   const constantIndexes = program ? new Map<string, number>() : undefined;
   let constantDeclarations: ReadonlySet<string> = new Set();
   // The top-level constants of the program with a literal value, which a
@@ -6112,8 +6136,17 @@ function canonicalSequence(
           earlier,
           () =>
             withProgramInitializerOuters(initializerOuters!, () =>
-              withProgramStatement(() =>
-                withPairedFunctionNames(functions, canonicalize)
+              withProgramStatement(
+                () => withPairedFunctionNames(functions, canonicalize),
+                {
+                  isFirst: sourceIndex!.get(op) === 0,
+                  isDerivedAgain:
+                    isFunction(statementValue(op), 'Function') &&
+                    (isFunctionDeclarationStatement(ce, op) ||
+                      firstWrite < 0 ||
+                      sourceIndex!.get(op)! <= firstWrite),
+                  declares: isFunction(op, 'Declare') ? sym(op.op1) : undefined,
+                }
               )
             ),
           literalConstants
@@ -6397,6 +6430,21 @@ function canonicalSequence(
     }
     return assignedNames.has(name);
   };
+  /** Whether an `Assign` of the block can give a function to `name`: its
+   * value is not a number or an arithmetic expression. */
+  const canBeAssignedFunction = (name: string): boolean => {
+    const canAssign = (e: Expression): boolean => {
+      if (!isFunction(e)) return false;
+      if (
+        e.operator === 'Assign' &&
+        e.op1.has(name) &&
+        !(sym(e.op1) === name && isArithmetic(e.op2))
+      )
+        return true;
+      return e.ops.some(canAssign);
+    };
+    return isAssignedName(name) && ops.some(canAssign);
+  };
   const singleFunctionLocals = new Set<string>();
   if (!program && functionInitialized.size > 0) {
     for (const name of functionInitialized)
@@ -6564,6 +6612,7 @@ function canonicalSequence(
     if (program && existing !== undefined) {
       previousBindings!.set(name, existing);
       initializerOuters!.set(name, existing);
+      noteReplacedVariable(ce);
     }
     // A view left by an earlier program is replaced as any binding of an
     // earlier program: its initializer reads it, and a failed declaration
@@ -6634,7 +6683,7 @@ function canonicalSequence(
           isFunction(initialValueOf(declared), 'Function') &&
           !isAssignedName(name)
         )
-          markFunctionHolder(hoisted.value);
+          markFunctionHolder(hoisted.value, true);
       } else if (
         knownType !== undefined &&
         persistentType !== undefined &&
@@ -6784,8 +6833,9 @@ function canonicalSequence(
   }
   const initializedLater = new Set(laterInitializers.values());
   // A variable declared with a type wider than a function type, whose
-  // canonical `Declare` gives it a function (`let f: any = makeAdder(1)`): the
-  // statements that follow read `f(2)` as a call (`markFunctionHolder()`).
+  // canonical `Declare` gives it a function (`let f: any = makeAdder(1)`) or
+  // another value: the statements that follow read `f(2)` as a call or as a
+  // product (`markFunctionHolder()`).
   const noteFunctionHolder = (statement: Expression): void => {
     const declaration = typedStatement(statement);
     const name = isFunction(declaration, 'Declare')
@@ -6793,10 +6843,17 @@ function canonicalSequence(
       : undefined;
     if (name === undefined || !explicitlyDeclared.has(name)) return;
     const type = initialValueOf(declaration)?.type;
-    if (type === undefined || type.isUnknown || type.type === 'never') return;
-    if (!type.matches('function') || isAssignedName(name)) return;
+    if (type === undefined || type.type === 'never') return;
+    // A value of a wide type (`any`) can be a function.
+    const isFunctionValue = !type.isUnknown && type.matches('function');
+    if (
+      isFunctionValue
+        ? isAssignedName(name)
+        : type.couldMatch('function') || canBeAssignedFunction(name)
+    )
+      return;
     const binding = scope?.bindings.get(name);
-    if (isValueDef(binding)) markFunctionHolder(binding.value);
+    if (isValueDef(binding)) markFunctionHolder(binding.value, isFunctionValue);
   };
   let statements: Expression[];
   const withdrawConformances: (() => void)[] = [];

@@ -49,7 +49,9 @@ command is always the declared name that it makes with its subscript (`\gamma_1`
 is `gamma_1`, and `\gamma^2_1` is `gamma_1^2`). The field `bare` tells whether a
 declaration of the word alone is enough. For `\delta_`, it must give a meaning
 to a subscript (a list, a defined function), so `\delta_{ij}` is a Kronecker
-delta when `delta` is a number. For `\pi`, it is never enough.
+delta when `delta` is a number. For `\pi`, it is never enough; but the parser
+looks for a declared function before it reads a symbol entry, so `\pi` is `pi`
+when `pi` is declared as a function.
 
 A `symbolTrigger` word yields to a declaration without a parselet
 (`Parser.triggerWordYields()` in `parse.ts`). The entry
@@ -80,15 +82,22 @@ limits:
   `\operatorname{log}_2(x)` is the symbol `log_2` applied to `x`, not a
   logarithm (`\log_2(x)` is).
 
+The serializer writes the usual spelling of a library name, and the name itself
+when a declaration takes that spelling: `GoldenRatio` is `\varphi`, and
+`\operatorname{GoldenRatio}` when `varphi` is declared. `Zeta(3)`,
+`KroneckerDelta(1)`, `Mean(x)` and `epsilonSymbol` follow the same rule. The
+option `declarationOf` of the serializer gives the declarations. The engine
+supplies it (`latexSerializeOptions()`): the current scope, the names that the
+expression binds, and the facts of the `resolveSymbol` handler.
+`Serializer.isTakenByDeclaration()` asks the parser (`yieldsInLatex()` in
+`parse.ts`), so an entry that yields to a declaration needs no `serialize`
+handler for this. `LatexSyntax` used without an engine knows no declaration.
+
 Two known limits:
 
-- The serializer has no access to the scope, so it writes a library operator
-  that has no command with its word: `Mean` is `\operatorname{mean}(x)`. In a
-  scope that declares `mean` as a function, that LaTeX reads as a call of the
-  declared `mean`. For the same reason, `GoldenRatio` is written `\varphi`,
-  `Zeta(3)` is `\zeta(3)` and `KroneckerDelta(1)` is `\delta_{1}` also in a
-  scope that declares `varphi`, `zeta` or `delta_1`, where they read as those
-  names.
+- The LaTeX is correct for the scope that is current when it is written. In
+  another scope, which declares `varphi`, a `\varphi` written before is
+  `varphi`.
 - A name that only the LaTeX introduces is read before anything declares it:
   with no declaration of `max`, the parameter of
   `f(\mathrm{max}) := \mathrm{max} + 1` is `Max`.
@@ -106,10 +115,6 @@ Some spellings are fixed on purpose:
   `VacuumPermittivity`. This is intentional (user decision 2026-06-22). The
   braced form `\mu_{0}` is the plain symbol `mu_0`. Known limit: the plain
   symbol `mu_0` serializes as `\mu_0`, which parses back as `Mu0`.
-
-The serializer has no access to the scope: `SerializeLatexOptions` carries no
-`resolveSymbol`. A rule such as "write `\gamma` unless `gamma` is declared"
-needs a change to that interface.
 
 ## The shape of an `Integrate` expression
 

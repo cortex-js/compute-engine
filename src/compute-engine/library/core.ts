@@ -4,7 +4,11 @@ import {
   selectionWrite,
   selectorError,
 } from './selection-write.js';
-import { getUnitDimension, parseUnitDSL } from '../numerics/unit-data.js';
+import {
+  getUnitDimension,
+  parseUnitDSL,
+  unitSymbols,
+} from '../numerics/unit-data.js';
 import { unitSpelling } from '../numerics/unit-aliases.js';
 import {
   activeQuotationOperands,
@@ -86,7 +90,6 @@ import {
   everyOperand,
   HELD_ROLE,
   OPAQUE_ROLE,
-  operandRolesFrom,
   RAW_ROLE,
   STATEMENT_ROLE,
   VALUE_ROLE,
@@ -262,6 +265,11 @@ import { typeToString } from '../../common/type/serialize.js';
 import { randomExpression } from './random-expression.js';
 import { canonicalInvisibleOperator } from '../boxed-expression/invisible-operator.js';
 import {
+  canonicalCallOrMultiply,
+  decidedJuxtaposition,
+  withHeadValue,
+} from '../boxed-expression/undecided-juxtaposition.js';
+import {
   collectionElementType,
   functionResult,
   isValidType,
@@ -419,6 +427,7 @@ import {
   reduceParseHeads,
   callsImpureHostOperator,
   formulaSymbols,
+  withDecidedJuxtapositions,
 } from '../boxed-expression/utils.js';
 import {
   checkTypeConstructorNamespace,
@@ -2767,7 +2776,7 @@ function pipeUnit(
     const unit = parseUnitDSL(unitSpelling(stage.symbol, false));
     if (!unit || (typeof unit === 'string' && !getUnitDimension(unit)))
       return undefined;
-    return ce.box(unit, { form: 'raw' });
+    return ce.box(unitSymbols(unit), { form: 'raw' });
   }
   if (!isFunction(stage)) return undefined;
   if (
@@ -8473,6 +8482,46 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       },
     },
 
+    // Engine-internal: the canonical form of the juxtaposition `f(x)` when
+    // `f` is a name of type `any` whose value is known only at evaluation
+    // (`undecidedJuxtaposition()`, `boxed-expression/invisible-operator.ts`).
+    CallOrMultiply: {
+      description:
+        'The call `f(x)` when `f` is a function, and the product `f * x` when it is not (engine-internal). It is the form of `f(x)` in a LaTeX island when only the evaluation tells what `f` is.',
+      lazy: true,
+      signature: '(head: any, argument: any, postfixes: any*) -> unknown',
+      parameters: [
+        { description: 'A function or a factor.', sample: 'x => x + 1' },
+        { description: 'The argument, or the other factor.', sample: '2' },
+        {
+          description:
+            'An exponent or the symbol `Factorial`, which applies to the call or to the other factor.',
+          sample: '3',
+        },
+      ],
+      examples: ['CallOrMultiply(3, 2)', 'CallOrMultiply(x => x + 1, 2)'],
+      canonical: (ops, { engine }) =>
+        ops.length < 2
+          ? engine._fn('CallOrMultiply', checkArity(engine, ops, 2))
+          : canonicalCallOrMultiply(engine, ops),
+      evaluate: (ops, { engine, numericApproximation }) =>
+        decidedJuxtaposition(engine, withHeadValue(ops)).evaluate({
+          numericApproximation,
+        }),
+      evaluateAsync: async (ops, options) => {
+        const { engine } = options;
+        const input = awaitedOperandOptions(options);
+        const valued = isSymbol(ops[0])
+          ? ops
+          : [await ops[0].evaluateAsync(input), ...ops.slice(1)];
+        return engine.withEvaluationContext(options, () =>
+          decidedJuxtaposition(engine, valued).evaluateAsync(
+            awaitedOperandOptions(options)
+          )
+        );
+      },
+    },
+
     /** See above for a theory of operations */
     Sequence: {
       description: 'Ordered sequence of expressions.',
@@ -8722,38 +8771,40 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
       description: 'Structured error code with optional arguments.',
       complexity: 500,
       lazy: true,
-      // The code is evaluated. The details are kept as written: an assignment
-      // there is valid.
-      operands: operandRolesFrom([VALUE_ROLE], OPAQUE_ROLE),
+      // The code and the details are evaluated.
+      operands: everyOperand(VALUE_ROLE),
       signature: '(string, any*) -> error',
       examples: ['[1, RuntimeError(ErrorCode("out-of-range", 5))]'],
       canonical: (args, { engine: ce }) => {
         const checked = checkType(ce, args[0], 'string');
         const code = isString(checked) ? checked.string : undefined;
         if (code === 'incompatible-type') {
-          return ce._fn('ErrorCode', [ce.string(code), args[1], args[2]]);
+          return ce._fn('ErrorCode', [ce.string(code), ...args.slice(1, 3)]);
         }
         return ce._fn('ErrorCode', args);
       },
-      // The code is a value, so that a variable gives the string it holds. The
-      // details stay as written. The `ErrorCode` of a written `Error` is not
-      // evaluated.
-      evaluate: ([code, ...details], options) =>
-        code === undefined
+      // The code and the details are values, so that a variable gives the value
+      // it holds and an interpolated string gives its text. A detail that is a
+      // sequence (the rest variable of a pattern) gives one detail for each of
+      // its elements. The `ErrorCode` of a written `Error` is not evaluated.
+      evaluate: (ops, options) =>
+        ops.length === 0
           ? undefined
-          : options.engine._fn('ErrorCode', [
-              code.canonical.evaluate(options),
-              ...details,
-            ]),
-      evaluateAsync: async ([code, ...details], options) =>
-        code === undefined
-          ? undefined
-          : options.engine._fn('ErrorCode', [
-              await code.canonical.evaluateAsync(
-                awaitedOperandOptions(options)
-              ),
-              ...details,
-            ]),
+          : options.engine._fn(
+              'ErrorCode',
+              flattenSequence(ops.map((x) => x.canonical.evaluate(options)))
+            ),
+      // The operands are awaited in order. Each one is made canonical before the
+      // first `await`: after it, the scope of the call is not the current scope,
+      // and a local variable would not be found.
+      evaluateAsync: async (ops, options) => {
+        if (ops.length === 0) return undefined;
+        const awaited = awaitedOperandOptions(options);
+        const values: Expression[] = [];
+        for (const x of ops.map((op) => op.canonical))
+          values.push(await x.evaluateAsync(awaited));
+        return options.engine._fn('ErrorCode', flattenSequence(values));
+      },
     },
 
     // The runtime counterpart of a written `Error(…)`. A written `Error` node
@@ -20855,6 +20906,8 @@ function solvePrepared(
       return ce._fn(numeric ? 'NSolve' : 'Solve', [input, ...specs]);
     eq = reduceParseHeads(input);
   }
+  // Decided before the shield below hides the values of the coefficients.
+  eq = withDecidedJuxtapositions(eq, specs);
   const unknowns = solveUnknownNames(eq, []);
   for (const spec of specs)
     for (const name of (isFunction(spec, 'Element') ? spec.op1 : spec).symbols)

@@ -51,6 +51,8 @@ type CalculusContext = {
   divisors(x: Expression, always?: boolean): Expression[];
   numbers(v: V): boolean;
   boundName(name: string): boolean;
+  /** `boundName()`, and the name is not an input. */
+  localName(name: string): boolean;
   libraryName(name: string): boolean;
 };
 
@@ -83,6 +85,7 @@ export function calculusLowering(
     divisors,
     numbers,
     boundName,
+    localName,
     libraryName,
   } = context;
   const ce = cx.root.engine;
@@ -168,7 +171,7 @@ export function calculusLowering(
     ) {
       // The engine would read a draw of the integrand once, at compile time.
       if (!e.isPure) decline(e, 'an integrand with an effect');
-      const c = integralClosedForm(e.ops, options.varsTexts ?? {});
+      const c = integralClosedForm(e.ops, options.varsTexts ?? {}, localName);
       if (c === undefined)
         decline(
           e,
@@ -325,7 +328,9 @@ export function calculusLowering(
     ) {
       const [vars, captures] = [options.varsTexts ?? {}, [...b.captures]];
       const c = closedRegion(() => {
-        const c = closedForm(e, () => integralClosedForm(e.ops, vars));
+        const c = closedForm(e, () =>
+          integralClosedForm(e.ops, vars, localName)
+        );
         const own = (x: Expression) => facts(x).names.has(name);
         const allowed = divisors(e, true);
         // A factor of a number in effect: its names are library constants.
@@ -430,7 +435,7 @@ export function calculusLowering(
       const closed =
         interval && e.operator === 'Integrate' && e.isPure
           ? closedRegion(() =>
-              integralClosedForm(e.ops, options.varsTexts ?? {})
+              integralClosedForm(e.ops, options.varsTexts ?? {}, localName)
             )
           : undefined;
       const integrand = literal?.ops[0] ?? f;

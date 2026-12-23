@@ -986,6 +986,18 @@ apart with [`if let`](/epsil/control-flow/#if-let) or
 [`match`](/epsil/control-flow/#match) like any other error value. The
 argument is a code string, or an `ErrorCode("code", details…)` when the
 error carries data. In both, the code can be a variable that holds the string.
+The details are evaluated when the error is made, so a detail can be a local
+variable or an interpolated string:
+
+```epsil-live
+function check(x) {
+  if x < 0 { RuntimeError(ErrorCode("negative", "value {x}")) } else { x }
+}
+check(-2)
+// ➔ Error(ErrorCode("negative", "value -2"))
+```
+
+When the evaluation of a detail gives an error, that error is the result.
 
 Do not write `Error("…")` for this. A written `Error(…)` is a *static*
 diagnostic — the node the engine itself inserts where a program is wrong,

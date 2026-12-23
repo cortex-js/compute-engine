@@ -354,6 +354,11 @@ function antiderivativeKey(
  * declares it in the isolation scope anyway. Only value bindings are
  * checked; the head of a call is not a symbol operand.
  *
+ * An integrand that is a name alone can be a symbol with no definition of
+ * its own: the `F` of `F ↦ ∫₀¹ F dt`, when `F` had a definition before the
+ * function was boxed. `isLocal` tells whether the code being compiled binds
+ * that name. If it does, the name is included.
+ *
  * The table is keyed by name, and it also holds an index bound inside the
  * operands (the `e` of `\sum_{e=1}^{3} e x`). A free use of the same name in
  * the same integrand then reads as that index while the closed form is
@@ -363,13 +368,15 @@ function antiderivativeKey(
  */
 function shadowedOperandSymbols(
   engine: ComputeEngine,
-  args: ReadonlyArray<Expression>
+  args: ReadonlyArray<Expression>,
+  isLocal: (name: string) => boolean
 ): Map<string, Type> {
   const result = new Map<string, Type>();
   const visit = (e: Expression): void => {
     if (isSymbol(e)) {
+      if (result.has(e.symbol)) return;
       const own = e.valueDefinition;
-      if (own === undefined || result.has(e.symbol)) return;
+      if (own === undefined && !isLocal(e.symbol)) return;
       const def = engine.lookupDefinition(e.symbol);
       if (def === undefined) return;
       if (isValueDef(def) && def.value === own) return;
@@ -460,9 +467,12 @@ type FoldExclusions = {
   foldReachMemo?: Map<string, boolean>;
 };
 
-/** What `closedFormIntegral()` reads of a target: its `vars` rule. */
+/** What `closedFormIntegral()` reads of a target: its `vars` rule, and
+ *  whether the code being compiled binds a name (a parameter, a local or an
+ *  index, not an input). */
 export type ClosedFormTarget = FoldExclusions & {
   var: (id: string) => string | undefined;
+  isLocal: (name: string) => boolean;
 };
 
 /**
@@ -719,7 +729,7 @@ export function closedFormIntegral(
   // An attempt that failed in this engine state is not repeated — see
   // `failedAntiderivatives`.
   const ops = args.map((x) => x.json);
-  const shadowed = shadowedOperandSymbols(engine, args);
+  const shadowed = shadowedOperandSymbols(engine, args, target.isLocal);
   const integral = antiderivativeKey(engine, args, ops, shadowed);
   const timeouts = failedAntiderivatives.get(engine);
   if (timeouts !== undefined) {

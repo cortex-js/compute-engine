@@ -13,6 +13,8 @@
  * `parsePrefixedUnit` rather than stored explicitly.
  */
 
+import type { MathJsonExpression } from '../../math-json/types.js';
+import { matchesSymbol } from '../../math-json/utils.js';
 import { INFORMATION_PREFIXES } from './unit-aliases.js';
 import { gcd } from './numeric-bigint.js';
 
@@ -1520,7 +1522,7 @@ function parseDSLGroup(s: string): UnitExpression | null {
  * MathJSON unit expression.
  *
  * Grammar:
- * - `*` = multiplication
+ * - `*` or `⋅` = multiplication
  * - `/` = division (everything after `/` is in denominator)
  * - `^N` = power (an integer, a decimal number, or a fraction such as
  *   `^(1/2)`)
@@ -1539,13 +1541,28 @@ function parseDSLGroup(s: string): UnitExpression | null {
  * ```
  */
 export function parseUnitDSL(s: string): UnitExpression | null {
-  s = s.trim();
+  // The printed form of a unit has a dot (U+22C5) for a product.
+  s = s.trim().replaceAll('\u22C5', '*');
   if (s.length === 0) return null;
 
   // Fast path: no operators at all
   if (!/[/*^()]/.test(s)) return s;
 
   return parseDSLGroup(s);
+}
+
+/**
+ * The MathJSON of a unit expression of the unit DSL. A unit symbol that is
+ * not an ASCII name (`µm`, `Å`, `Ω`) is written `{ sym: … }`: a bare string
+ * with other characters is a MathJSON string, not a symbol, so `µm/s` would
+ * be the quotient of a string, which is a type error.
+ */
+export function unitSymbols(expr: UnitExpression): MathJsonExpression {
+  if (typeof expr === 'string')
+    return matchesSymbol(expr) ? expr : { sym: expr };
+  if (!Array.isArray(expr)) return expr as MathJsonExpression;
+  const [op, ...args] = expr;
+  return [op, ...args.map((x) => unitSymbols(x))] as MathJsonExpression;
 }
 
 /**

@@ -25,6 +25,7 @@ import {
 
 import {
   LatexString,
+  ParseLatexOptions,
   SerializeLatexOptions,
   ResolvedSerializeLatexOptions,
   DelimiterScale,
@@ -47,6 +48,8 @@ import {
   supsub,
 } from './tokenizer.js';
 import { complexPartShape, serializeNumber } from './serialize-number.js';
+import { commandWordName } from './parse-symbol.js';
+import { yieldsInLatex } from './parse.js';
 import { SYMBOLS } from './dictionary/definitions-symbols.js';
 import {
   DELIMITERS_SHORTHAND,
@@ -205,6 +208,14 @@ export class Serializer {
    * operand of another one.
    */
   depth = -1;
+  /**
+   * The calls whose notation reads back as a declared name (see
+   * `isTakenByDeclaration()`). The operands of such a call are written twice,
+   * in the refused notation and after `\operatorname{Name}`. The second time,
+   * a nested call that is in this set is not tried again: without the set,
+   * the work would double at each level.
+   */
+  private readonly takenCalls = new WeakSet<object>();
   constructor(
     dictionary: IndexedLatexDictionary,
     options: SerializeLatexOptions
@@ -224,6 +235,7 @@ export class Serializer {
       readsAsMatrixPowerBase: undefined,
       readsAsFunctionSymbol: undefined,
       readsAsLibraryCall: undefined,
+      declarationOf: undefined,
       exponentialE: '\\exponentialE',
       ...normalizeStyleOptions(options),
     } as Required<ResolvedSerializeLatexOptions>;
@@ -531,8 +543,12 @@ export class Serializer {
         result.trim() !== '' &&
         (def.standaloneSymbol === true ||
           isNumberSpellingSymbol(symbol(expr) ?? def.name))
-      )
-        return result;
+      ) {
+        const name = symbol(expr);
+        return name !== null && this.isTakenByDeclaration(result, name, def)
+          ? `\\operatorname{${name}}`
+          : result;
+      }
     }
     return this.spellSymbol(symbol(expr));
   }
@@ -555,7 +571,79 @@ export class Serializer {
     // Every claimed name comes from the `SYMBOLS` table, so it is a plain
     // ASCII identifier and needs no escaping inside `\mathrm{}`.
     if (this.dictionary.claimedSpellings.has(name)) return `\\mathrm{${name}}`;
+    if (this.isCommandDeclared(name)) return `\\mathrm{${name}}`;
     return serializeSymbol(name) ?? '';
+  }
+
+  /**
+   * Whether the generic spelling of `name` uses a command that reads back as
+   * a declared name: `\varepsilon`, the spelling of `epsilonSymbol`, is
+   * `varepsilon` when that name is declared (`yieldToCommandWord()`). The
+   * parser reads a name one subscript at a time, so a declaration of
+   * `varepsilon` also takes `\varepsilon_q`, the spelling of
+   * `epsilonSymbol_q`.
+   */
+  private isCommandDeclared(name: string): boolean {
+    const { declarationOf } = this.options;
+    if (declarationOf === undefined || !/^\w+$/.test(name)) return false;
+    if (commandWordName(name) === name) return false;
+    const parts = name.split('_');
+    return parts.some((_part, i) => {
+      const start = parts.slice(0, i + 1).join('_');
+      const read = commandWordName(start);
+      return read !== start && declarationOf(read) !== undefined;
+    });
+  }
+
+  /**
+   * Whether `latex`, which the dictionary entry `def` wrote for the symbol
+   * `name` or for a call of it, starts with a command or a word that reads
+   * back as a declared name and not as `name`: `\zeta(3)` when `zeta` is
+   * declared, `\operatorname{mean}(x)` when `mean` is declared as a function.
+   * The name is then spelled out, `\operatorname{Zeta}(3)`, which no
+   * declaration takes.
+   */
+  private isTakenByDeclaration(
+    latex: LatexString,
+    name: string,
+    def: IndexedLatexDictionaryEntry
+  ): boolean {
+    const { declarationOf } = this.options;
+    if (declarationOf === undefined) return false;
+    // The LaTeX of an infix or a postfix operator starts with its operand
+    if (def.kind === 'infix' || def.kind === 'postfix') return false;
+    // Without a declaration of the word, only an entry whose trigger ends
+    // with `_` (`\delta_`) can yield, to a name with a subscript
+    const entries = this.dictionary.yieldingEntries
+      .get(name)
+      ?.filter(
+        (entry) =>
+          entry._yieldsTo?.bare === 'indexed' ||
+          declarationOf(entry._yieldsTo?.word ?? entry.symbolTrigger!) !==
+            undefined
+      );
+    if (entries === undefined || entries.length === 0) return false;
+
+    return entries.some((entry) => {
+      const starts = entry._yieldsTo
+        ? latex.startsWith(entry.latexTrigger!)
+        : latex.startsWith(`\\operatorname{${entry.symbolTrigger}}`) ||
+          latex.startsWith(`\\mathrm{${entry.symbolTrigger}}`);
+      return (
+        starts &&
+        yieldsInLatex(latex, entry, this.dictionary, {
+          // The number format, and the grammar of the engine when the engine
+          // supplied its options
+          strict: true,
+          skipSpace: true,
+          ...this.options,
+          diagnostics: false,
+          onAmbiguity: undefined,
+          preserveLatex: false,
+          resolveSymbol: declarationOf,
+        } as unknown as ParseLatexOptions)
+      );
+    });
   }
 
   serializeFunction(
@@ -582,9 +670,19 @@ export class Serializer {
     const claimed = this.dictionary.claimedSpellings.get(h);
     if (
       def?.serialize &&
-      (claimed === undefined || def.latexTrigger !== claimed)
-    )
-      return def.serialize(this, expr);
+      (claimed === undefined || def.latexTrigger !== claimed) &&
+      !(this.isCommandDeclared(h) && def.latexTrigger === serializeSymbol(h))
+    ) {
+      if (!this.takenCalls.has(expr as object)) {
+        const latex = def.serialize(this, expr);
+        if (!this.isTakenByDeclaration(latex, h, def)) return latex;
+        this.takenCalls.add(expr as object);
+      }
+      return (
+        functionNameSpelling(`\\mathrm{${h}}`, h, this.dictionary) +
+        this.wrapArguments(expr)
+      );
+    }
 
     // It's a function without a serializer.
     // It may have come from the `resolveSymbol()` handler

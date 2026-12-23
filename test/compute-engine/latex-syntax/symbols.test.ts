@@ -456,6 +456,220 @@ describe('SYMBOLS', () => {
         expect(engine({ pi: 'real' })('\\pi')).toBe('Pi');
       });
     });
+    describe('CE-4191: the LaTeX of a library name does not read back as a declared name', () => {
+      /** The LaTeX of `json`, after checking that it reads back as `json`. */
+      const roundTrip = (
+        ce: ComputeEngine,
+        json: Parameters<ComputeEngine['box']>[0]
+      ): string => {
+        const expr = ce.box(json);
+        const latex = expr.latex;
+        expect(ce.parse(latex).json).toEqual(expr.json);
+        return latex;
+      };
+
+      test('the witnesses', () => {
+        const ce = new ComputeEngine();
+        ce.assign('varphi', 0.3);
+        expect(ce.parse(ce.box('GoldenRatio').latex).N().re).toBeCloseTo(
+          1.618033988749895
+        );
+        ce.assign('zeta', 0.1);
+        expect(ce.parse(ce.box(['Zeta', 3]).latex).N().re).toBeCloseTo(
+          1.2020569031595942
+        );
+        ce.assign('delta_1', 4);
+        expect(ce.parse(ce.box(['KroneckerDelta', 1]).latex).N().json).toBe(0);
+      });
+
+      test('the name is spelled out only when a declaration takes the command', () => {
+        const ce = new ComputeEngine();
+        const golden = ce.box('GoldenRatio');
+        // A use of the names is not a declaration
+        ce.box(['Add', 'varphi', 'zeta', 'delta_1', 1]);
+        expect(golden.latex).toBe('\\varphi');
+        expect(roundTrip(ce, ['Zeta', 3])).toBe('\\zeta(3)');
+        expect(roundTrip(ce, ['KroneckerDelta', 1])).toBe('\\delta_{1}');
+        ce.declare('varphi', 'real');
+        ce.declare('zeta', 'real');
+        ce.declare('delta_1', 'real');
+        ce.declare('delta_nm', 'real');
+        expect(golden.latex).toBe('\\operatorname{GoldenRatio}');
+        expect(roundTrip(ce, ['Power', 'GoldenRatio', 2])).toBe(
+          '\\operatorname{GoldenRatio}^2'
+        );
+        expect(roundTrip(ce, ['Zeta', 3])).toBe('\\operatorname{Zeta}(3)');
+        expect(roundTrip(ce, ['KroneckerDelta', 1])).toBe(
+          '\\operatorname{KroneckerDelta}(1)'
+        );
+        expect(roundTrip(ce, ['KroneckerDelta', 'n', 'm'])).toBe(
+          '\\operatorname{KroneckerDelta}(n, m)'
+        );
+        expect(roundTrip(ce, ['KroneckerDelta', 1, 2])).toBe('\\delta_{1, 2}');
+      });
+
+      test('a declaration of delta counts when it gives a meaning to a subscript', () => {
+        const ce = new ComputeEngine();
+        ce.declare('delta', 'real');
+        expect(roundTrip(ce, ['KroneckerDelta', 1])).toBe('\\delta_{1}');
+        const local = new ComputeEngine();
+        local.declare('delta', 'list<number>');
+        expect(roundTrip(local, ['KroneckerDelta', 1])).toBe(
+          '\\operatorname{KroneckerDelta}(1)'
+        );
+      });
+
+      test('\\pi is spelled out only for a declared function pi', () => {
+        const ce = new ComputeEngine();
+        ce.declare('pi', 'real');
+        expect(roundTrip(ce, 'Pi')).toBe('\\pi');
+        const local = new ComputeEngine();
+        local.declare('pi', 'function');
+        expect(roundTrip(local, 'Pi')).toBe('\\operatorname{Pi}');
+      });
+
+      test('the words of the library functions', () => {
+        const names: [string, string][] = [
+          ['mean', 'Mean'],
+          ['median', 'Median'],
+          ['stddev', 'StandardDeviation'],
+          ['rank', 'MatrixRank'],
+          ['round', 'Round'],
+          ['sgn', 'Sign'],
+          ['lcm', 'LCM'],
+          ['arsinh', 'Arsinh'],
+          ['sech', 'Sech'],
+          ['sinc', 'Sinc'],
+        ];
+        const latexOf = (type: string | null, word: string, name: string) => {
+          const ce = new ComputeEngine();
+          if (type !== null) ce.declare(word, type);
+          const expr = ce.box([name, 'x'], { form: 'raw' });
+          const { latex } = expr;
+          expect(ce.parse(latex, { form: 'raw' }).json).toEqual(expr.json);
+          return latex;
+        };
+        for (const [word, name] of names) {
+          const usual = latexOf(null, word, name);
+          expect(usual).toContain(`{${word}}`);
+          expect(latexOf('function', word, name)).toBe(
+            `\\operatorname{${name}}(x)`
+          );
+          // A number does not take the word before a parenthesis
+          expect(latexOf('real', word, name)).toBe(usual);
+        }
+      });
+
+      test('a letter that is a variant of another', () => {
+        const ce = new ComputeEngine();
+        expect(roundTrip(ce, 'epsilonSymbol')).toBe('\\varepsilon');
+        ce.declare('varepsilon', 'real');
+        ce.declare('varphi_r', 'real');
+        expect(roundTrip(ce, 'epsilonSymbol')).toBe('\\mathrm{epsilonSymbol}');
+        for (const name of [
+          'epsilonSymbol_r',
+          'epsilonSymbol_max',
+          'phiLetter_r',
+          'finalSigma',
+        ])
+          roundTrip(ce, name);
+        roundTrip(ce, ['epsilonSymbol', 'x']);
+      });
+
+      test('a name that the expression binds', () => {
+        for (const json of [
+          ['Function', ['Add', 'varphi', 'GoldenRatio'], 'varphi'],
+          ['Function', ['Add', 'zeta', ['Zeta', 3]], 'zeta'],
+          [
+            'Sum',
+            ['Multiply', 'varphi', 'GoldenRatio'],
+            ['Limits', 'varphi', 1, 3],
+          ],
+        ] as Parameters<ComputeEngine['box']>[0][])
+          roundTrip(new ComputeEngine(), json);
+      });
+
+      test('a fact of the resolveSymbol handler', () => {
+        const resolveSymbol = (name: string) =>
+          name === 'zeta' ? { type: 'function' as const } : undefined;
+        const ce = new ComputeEngine();
+        // A handler of one parse: the expression keeps the fact
+        const expr = ce.parse('\\zeta(x)+\\operatorname{Zeta}(3)', {
+          resolveSymbol,
+        });
+        expect(ce.parse(expr.latex, { resolveSymbol }).json).toEqual(expr.json);
+        // A handler of the engine
+        ce.latexOptions = { resolveSymbol };
+        expect(roundTrip(ce, ['Zeta', 3])).toBe('\\operatorname{Zeta}(3)');
+        // The answer of the handler changes between two reads
+        const facts = new Set<string>();
+        ce.latexOptions = {
+          resolveSymbol: (name) =>
+            facts.has(name) ? { type: 'real' } : undefined,
+        };
+        const zeta = ce.box(['Zeta', 3]);
+        expect(zeta.latex).toBe('\\zeta(3)');
+        facts.add('zeta');
+        expect(zeta.latex).toBe('\\operatorname{Zeta}(3)');
+      });
+
+      test('an index that is a product joins the declared name', () => {
+        const ce = new ComputeEngine();
+        ce.declare('delta_jk', 'real');
+        ce.assign('delta_2n', 4);
+        for (const index of [
+          ['Multiply', 'j', 'k'],
+          ['Multiply', 2, 'n'],
+        ]) {
+          const latex = ce.box(['KroneckerDelta', index]).latex;
+          expect(latex).toMatch(/^\\operatorname\{KroneckerDelta\}\(/);
+          expect(ce.parse(latex).operator).toBe('KroneckerDelta');
+        }
+        expect(ce.box(['KroneckerDelta', ['Multiply', 'm', 'k']]).latex).toBe(
+          '\\delta_{km}'
+        );
+      });
+
+      test('the work for nested calls does not double at each level', () => {
+        // The calls of a host `serialize` handler, with the word declared
+        const calls = (depth: number): number => {
+          let count = 0;
+          const ce = new ComputeEngine();
+          ce.latexSyntax!.addEntries!([
+            {
+              name: 'Probe',
+              kind: 'function',
+              symbolTrigger: 'probe',
+              serialize: (s, expr) => {
+                count += 1;
+                return '\\operatorname{probe}' + s.wrapArguments(expr);
+              },
+            },
+          ]);
+          ce.declare('Probe', '(any) -> any');
+          ce.declare('probe', 'function');
+          let expr = ce.box(['Probe', 'x'], { form: 'raw' });
+          for (let i = 1; i < depth; i++)
+            expr = ce.box(['Probe', expr], { form: 'raw' });
+          expect(expr.latex).toBe(
+            '\\operatorname{Probe}('.repeat(depth) + 'x' + ')'.repeat(depth)
+          );
+          return count;
+        };
+        expect(calls(20)).toBe(2 * calls(10));
+      });
+
+      test('the scope that is current when the LaTeX is read', () => {
+        const ce = new ComputeEngine();
+        const expr = ce.box(['Zeta', 3]);
+        expect(expr.latex).toBe('\\zeta(3)');
+        ce.pushScope();
+        ce.declare('zeta', 'real');
+        expect(expr.latex).toBe('\\operatorname{Zeta}(3)');
+        ce.popScope();
+        expect(expr.latex).toBe('\\zeta(3)');
+      });
+    });
     test('underline', () => {
       expect(parse('\\_')).toMatchInlineSnapshot(`_`);
       expect(parse('\\mathrm{\\_a}')).toMatchInlineSnapshot(`_a`);
@@ -1115,12 +1329,11 @@ describe('A DECLARED NAME THAT IS A WORD OF THE LATEX DICTIONARY', () => {
     expect(read(variables, '\\log_2(8)')).toEqual(['Log', 8, 2]);
   });
 
-  // A limitation: the serializer does not know the scope, so a library
-  // operator that is written with the word is read as the declared function.
+  // The serializer then writes the name of the library operator (CE-4191).
   test('the word form of a library operator is read as the declared function', () => {
     const local = new ComputeEngine();
     local.declare('mean', 'function');
-    expect(local.box(['Mean', 'x']).latex).toBe('\\operatorname{mean}(x)');
+    expect(local.box(['Mean', 'x']).latex).toBe('\\operatorname{Mean}(x)');
     expect(read(local, '\\operatorname{mean}(x)')).toEqual(['mean', 'x']);
   });
 

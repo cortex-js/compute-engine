@@ -56,19 +56,33 @@ export function yieldToCommandWord(
   name: string,
   start: number
 ): string {
-  const words = getCommandWordByName();
-  const parts = name.split('_');
-  if (!parts.some((part) => words.has(part))) return name;
-  const latex = parser.latex(start, parser.index);
-  const candidate = parts
-    .map((part) => {
-      const word = words.get(part);
-      return word === undefined || writesInLetters(latex, part) ? part : word;
-    })
-    .join('_');
+  let latex: string | undefined;
+  const candidate = commandWordName(name, (part) =>
+    writesInLetters((latex ??= parser.latex(start, parser.index)), part)
+  );
   return candidate !== name && isExplicitlyDeclared(parser, candidate)
     ? candidate
     : name;
+}
+
+/**
+ * `name` with each part that has a LaTeX command of another word replaced by
+ * that word: `varepsilon_r` for `epsilonSymbol_r`. A part for which
+ * `inLetters` is true is not written with its command, and is kept.
+ */
+export function commandWordName(
+  name: string,
+  inLetters?: (part: string) => boolean
+): string {
+  const words = getCommandWordByName();
+  const parts = name.split('_');
+  if (!parts.some((part) => words.has(part))) return name;
+  return parts
+    .map((part) => {
+      const word = words.get(part);
+      return word === undefined || inLetters?.(part) ? part : word;
+    })
+    .join('_');
 }
 
 /** Whether `name` has a declaration that is not only inferred from a use. */
