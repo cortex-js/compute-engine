@@ -1,6 +1,7 @@
 import { machineAlternatives } from '../compute-engine/library/machine-alternatives.js';
 import type { ListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
+import type { ValueFlow } from './machine-value-boundary.js';
 import type { KernelFacts } from './machine-kernels.js';
 import type { ScalarCatalog, ScalarSite } from './machine-catalog.js';
 import type { Expression } from '../compute-engine.js';
@@ -36,6 +37,8 @@ const integral = Object.freeze({
 type Contract = {
   min: number;
   max: number;
+  // Guaranteed storage on a successful return, including normalized text.
+  output?: ReturnType<ValueFlow['output']>;
   shape?: typeof integral | typeof quantile;
   activation?: boolean;
   failure?: 'value-or-throw';
@@ -55,7 +58,7 @@ function accepts(
 accepts(
   1,
   1,
-  `ListFrom Length IsEmpty Rest Most Reverse Utf8 UnicodeScalars Characters
+  `ListFrom Length IsEmpty Utf8 UnicodeScalars Characters
   ToUpperCase ToLowerCase Tally IdentityMatrix Eigenvalues GraphemeClusters
   BitCount BitLength NthPrime ChiSquareDistribution _ScalarIndex DictionaryFrom
   Keys Values AssertPresent IsError Timing QuantityMagnitude
@@ -67,7 +70,7 @@ accepts(
 accepts(
   2,
   2,
-  `ND Swap Take Drop DeleteAt Repeat IndexWhere Find MinBy
+  `ND Swap DeleteAt Repeat IndexWhere Find MinBy
   DropWhile StartsWith StringCompare IsMatch StringMatch StringMatchAll
   StringRepeat DecimalString RowReduce Kernel BitShiftLeft BitShiftRight
   BitGet ModularInverse NotElement BinCounts CDF GroupBy CountIf Contains
@@ -126,17 +129,22 @@ accepts(
   1,
   2,
   `Filter ArrayFrom First Last Ordering All Any ArgMin RotateLeft Sort
-  StringSplit Trim Unique MatrixRank Permutations Flatten DigitsFrom
+  Trim Unique MatrixRank Permutations Flatten DigitsFrom
   StringJoin RegExp StringFrom ZeroMatrix FromDigits Count`
 );
-accepts(1, 3, 'IntegerString IntegerDigits Range');
+accepts(1, 3, 'IntegerDigits Range');
+accepts(1, 3, 'IntegerString', { output: 'string' });
+accepts(1, 2, 'StringSplit', { output: 'list<string>' });
+accepts(1, 1, 'Rest Most Reverse', { output: 'subsequence' });
+accepts(2, 2, 'Take Drop', { output: 'subsequence' });
+accepts(1, Infinity, 'Map', { output: 'map' });
 accepts(2, 3, 'Slice Partition PadStart PadEnd Reduce Scan');
 accepts(3, 4, 'StringReplace');
 accepts(0, Infinity, 'Tuple Join String Set Union Xor Nand Nor Max Min');
 accepts(
   1,
   Infinity,
-  'By Map Zip BitXor BitOr BitAnd Mean CartesianProduct ErrorCode Symbol'
+  'By Zip BitXor BitOr BitAnd Mean CartesianProduct ErrorCode Symbol'
 );
 accepts(1, 1, 'Fract Color AsHsl AsHsv AsRgb AsOklch AsOklab GamutMap');
 accepts(1, 2, 'ColorToString');
@@ -174,7 +182,7 @@ type Context = {
   checked: ReadonlyMap<Node, Expression>;
   integerExponent: (x: Node) => boolean;
   listProviders?: ListProviders;
-  kernels?: Pick<KernelFacts, 'realListArgument' | 'numericList'>;
+  kernels?: KernelFacts;
   references: ReadonlyMap<Node, number>;
   key: (node: Node, name: string) => string | number;
   derivatives: ReadonlyMap<Node, unknown>;
@@ -321,6 +329,10 @@ export function planServices(
 ): ReadonlyMap<Node, ServiceCall> {
   const calls = new Map<Node, ServiceCall>();
   const slots = new Map<string, number>();
+  const flow: ValueFlow | undefined = context.scalar && context.kernels && {
+    facts: context.kernels,
+    output(name) { return signatures.get(name)?.output; },
+  };
   // A nested producer must qualify independently, under the same lexical
   // binding and priority rules as the outer call.
   function eligible(node: Node, preferCore: boolean) {
@@ -348,7 +360,7 @@ export function planServices(
         : listAlternative(node, arity, context);
     const scalar = alternative || reason || module
       ? undefined
-      : context.scalar?.(node, context.checked, eligible);
+      : context.scalar?.(node, context.checked, eligible, flow);
     if (!scalar && !alternative && !known) continue;
     const legacy = !scalar && !alternative;
     if (legacy && !reason && !acceptsArity(name, arity))

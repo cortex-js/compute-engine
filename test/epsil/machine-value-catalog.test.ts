@@ -10,11 +10,11 @@ import { executeEpsil } from '../../src/epsil/execute-epsil.js';
 
 const first = ([x]: readonly Expression[]) => x;
 
-function family(evaluate = first) {
+function family(evaluate = first, preferCore = true) {
   return new ScalarCatalog({
     contract: 'value-v1',
     standard: true,
-    preferCore: true,
+    preferCore,
     definitions: {
       echoText: { signature: '(string) -> string', evaluate },
       echoNumbers: { signature: '(list<real>) -> list<real>', evaluate: first },
@@ -226,4 +226,103 @@ test('a replaced list iterator fails before print and leaves text-only links usa
   } finally {
     handlers.iterator = iterator;
   }
+});
+
+test.each([
+  ['let s="straße"\nlet alias=s\ntoUpperCase(alias)', 'STRASSE'],
+  ['let xs=["a","b","c"]\nstringJoin(reverse(take(xs,2)))', 'ba'],
+  [`function title(line) {
+    let words = stringSplit(line, " ")
+    let parts = drop(words, 1)
+    stringJoin(parts, " ")
+  }
+  title("item first second")`, 'first second'],
+  [`hexOfBytes(bs) = stringJoin(map(b => integerString(b, 16, 2), bs))
+  hexOfBytes([1,2,255])`, '0102ff'],
+  ['let xs=[true,false]\nechoFlags(rest(xs))', [false]],
+  ['let xs=["a","b","c"]\nechoWords(most(xs))', ['a','b']],
+  ['let words=echoWords(["x","y"])\nstringJoin(words)', 'xy'],
+] as const)('prove local and computed values in %s', (source, expected) => {
+  const catalog = family();
+  const ce = catalog.engine();
+  ce.jit = 'off';
+  const reference = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(reference.diagnostics).toEqual([]);
+  expect(reference.value.toString()).toBe(
+    JSON.stringify(expected).replace('false', 'False')
+  );
+  const unit = program(source, catalog);
+  const sites = unit.selection!.entries.filter((e) => e.route === 'injected-core');
+  expect(sites.map((e) => e.name)).toContain(
+    source.includes('stringJoin') ? 'StringJoin' :
+    source.includes('echoFlags') ? 'echoFlags' :
+    source.includes('echoWords') ? 'echoWords' : 'ToUpperCase'
+  );
+  const { run } = unit.link({ scalars: catalog.provider() });
+  expect(run({ x: 1 })).toEqual(expected);
+  expect(run({ x: 2 })).toEqual(expected);
+});
+
+test('follow live slots through aliases without re-running a producer', () => {
+  const evaluate = jest.fn(first);
+  const catalog = family(evaluate);
+  const log = jest.fn();
+  const unit = program(`print(1)
+let xs=[x,2]
+let ys=reverse(xs)
+let word=echoText("abc")
+[echoNumbers(ys),echoText(word),echoText(word)]`, catalog);
+  const { run } = unit.link({ scalars: catalog.provider(), log });
+  expect(() => run({ x: Infinity })).toThrow(/finite/);
+  expect(log).not.toHaveBeenCalled();
+  expect(evaluate).not.toHaveBeenCalled();
+  for (const x of [1, 3])
+    expect(run({ x })).toEqual([[2, x], 'abc', 'abc']);
+  expect(evaluate).toHaveBeenCalledTimes(6);
+  expect(log).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  'let xs=["a"]\nxs=["b"]\nechoWords(xs)',
+  'let xs=["a"]\nfunction change() scope {xs=["b"]}\nchange()\nechoWords(xs)',
+  'let text="e\u0301"\nechoText(text)',
+  'function f(xs){echoWords(map(k=>integerString(k),xs))}\nf([1])\nf(set(1,2))',
+
+  'let xs=[x*x]\nechoNumbers(xs)',
+  'function integerString(n) {"X"}\nechoWords(map(k=>integerString(k),[1,2]))',
+  'function reverse(xs) {xs}\nechoWords(reverse(["a"]))',
+])('unproven value declines before output in %s', (source) => {
+  expect(build('print(1)\n' + source, family()).kind).toBe('declined');
+});
+
+test.each([true, false])('standard producer with preferCore=%s', (preferCore) => {
+  const catalog = family(first, preferCore);
+  const unit = program('let s=toUpperCase("a")\nechoText(s)', catalog);
+  const site = unit.selection!.entries.find((e) => e.name === 'ToUpperCase');
+  expect(site?.route).toBe(preferCore ? 'injected-core' : 'linked');
+  expect(unit.link({ scalars: catalog.provider() }).run({ x: 1 })).toBe('A');
+});
+
+test('recursive evidence cannot prove its own result', () => {
+  const unit = build('let a=echoText(b)\nlet b=echoText(a)\na', family());
+  expect(unit.kind).not.toBe('compiled');
+});
+
+test.each(['set(1,2)', '{a:1,b:2}'])('reject unordered Map source %s', (xs) => {
+  const unit = build('print(1)\nechoWords(map(k=>integerString(k),' + xs + '))', family());
+  expect(unit.kind).toBe('invalid');
+});
+
+test('conformance rejects a handler sensitive to literal list storage', () => {
+  const catalog = new ScalarCatalog({
+    contract: 'value-v1',
+    definitions: {
+      literalOnly: {
+        signature: '(list<string>) -> boolean',
+        evaluate: ([xs]) => xs.operator === 'List' ? xs.engine.True : xs.engine.False,
+      },
+    },
+    cases: { literalOnly: [{ args: [['a','b']], expected: true }] },
+  });
+  expect(() => catalog.validate()).toThrow(/view conformance/);
 });

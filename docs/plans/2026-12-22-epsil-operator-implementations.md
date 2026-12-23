@@ -506,9 +506,14 @@ The optional third argument gives ordered native alternatives for the
 same definitions. The library author promises a total, synchronous,
 effect-free value operation with no dependence on the caller's scope,
 evaluation time, exactness of an integer literal or hidden state.
+A list operation must depend only on the ordered elements. A literal
+and a view of the same elements must give the same answer.
 The catalog checks shapes and handlers. Its `validate()` method compares
 examples through ordinary Core evaluation and the machine value adapter,
-including exact integers where available. These examples cannot prove
+including exact integers where available. For each list argument it
+also passes the handler a reversed view of the reversed sample. This
+exercises the view even when ordinary evaluation would list it before
+dispatch. These examples cannot prove
 the author's promise for all operands.
 
 Use a private `ScalarCatalog` with `contract: 'value-v1'` and
@@ -554,6 +559,30 @@ ToLowerCase, CaseFold and StringJoin. No operator-specific compiler
 branches were added or removed. The existing machine implementations
 remain available. No application speedup or wider default is implied.
 
+### Local and computed values
+
+For an immutable local the planner follows its binding to a unique
+checked initializer. It rejects writes even in nested functions and
+stops on cycles. The proof retains the original input checks. It
+neither substitutes expressions nor repeats the producer at a use.
+
+A registered definition can supply result evidence even when the
+existing service wins. Inspecting that evidence does not select a
+different route. Services without a registration can describe storage
+in their existing [service contracts](../../src/epsil/machine-services.ts).
+IntegerString and StringSplit produce normalized text and a list of
+text respectively. Rest, Most, Reverse, Take and Drop preserve the
+element evidence of an already proven list.
+
+For a single-source Map the planner requires a numeric list established
+by the shared kernel analysis, directly or at every call supplying an
+immutable parameter. A single-expression callback must prove the
+result element representation independently. This keeps unordered
+sources out even when the runtime would discard their tags. The wider
+static type of Map can leave a single fixed signature undecided.
+Storage evidence for every operand can settle that case. It cannot
+choose among overloads or override a refutation.
+
 ### Application check
 
 On 2026-12-23, enabling the standard value catalog with ordinary
@@ -569,6 +598,15 @@ Gate 4, 26 compiled, 25 completed twice and ten passed every check.
 Optimization still stopped at the real substitution guard. Twelve
 declined, four were invalid and the two multi-file applications remain
 outside this run.
+
+With Core preferred, two StringJoin sites per profile selected the
+injected provider. Bioinformatics joins the remaining words after
+a split. Error-correcting codes joins the result of mapping IntegerString.
+Two similar sites in hashes-and-ciphers kept their existing services
+because the planner could not prove ordered input storage at every
+caller. Selection counts sites in the plan, including code a run may
+never reach. First results, replay, errors, diagnostics and logs matched
+the disabled catalog in both profiles.
 
 ## Review decisions
 

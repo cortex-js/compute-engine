@@ -14,7 +14,7 @@ import {
   scalarBoundary,
 } from './machine-scalar-boundary.js';
 
-import { valueBoundary } from './machine-value-boundary.js';
+import { valueBoundary, type ValueFlow } from './machine-value-boundary.js';
 import { valueKernel, valueLayouts, validateValues } from './machine-value-contract.js';
 import type { MachineValue } from './machine-value-codec.js';
 import { snapshotCases, valueCases, valueFamilyNames, type ValueCase } from '../compute-engine/library/machine-alternatives.js';
@@ -302,10 +302,13 @@ export class ScalarCatalog {
       names.map((name) => [ce.symbol(name).valueDefinition!, name])
     );
     const planned = new Map<Node, ScalarSite>();
+    const active = new Set<Node>();
     const plan = (
       node: Node,
       pairs: ReadonlyMap<Node, Expression>,
-      eligible: (node: Node, preferCore: boolean) => boolean
+      eligible: (node: Node, preferCore: boolean) => boolean,
+      flow?: ValueFlow,
+      producer = false
     ): ScalarSite | undefined => {
       const saved = planned.get(node);
       if (saved) return saved;
@@ -318,11 +321,20 @@ export class ScalarCatalog {
         return;
       }
       if (this.#values.has(name)) {
-        if (!eligible(node, this.#preferCore)) return;
+        // A standard service can produce a proven value even when it
+        // outranks Core. Never cache a probe as a route selection.
+        const selected = eligible(node, this.#preferCore);
+        if ((!selected && !(producer && eligible(node, true))) || active.has(node))
+          return;
+        active.add(node);
         const evidence = checked && valueBoundary(
           node, checked, installed, inputs,
-          (child, op) => pairs.get(child) === op ? plan(child, pairs, eligible)?.result : undefined
+          (child, op) => pairs.get(child) === op
+            ? plan(child, pairs, eligible, flow, true)?.result
+            : undefined,
+          flow
         );
+        active.delete(node);
         if (!evidence) {
           // Existing standard routes keep their own domain checks.
           if (!this.has(name)) return;
@@ -332,7 +344,8 @@ export class ScalarCatalog {
           ...evidence, name, native: false,
           implementation: 'value/' + name + '/' + evidence.arm + '/' + evidence.args.length,
         });
-        planned.set(node, site);
+        if (selected) planned.set(node, site);
+        else if (site.slots.length) return;
         return site;
       }
       const evidence = checked && scalarBoundary(checked, installed, inputs);

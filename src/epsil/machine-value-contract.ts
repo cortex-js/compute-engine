@@ -92,6 +92,30 @@ export function validateValues(
     if (!layout) throw new TypeError('Unexpected value test case.');
     const result = valueKernel(ce, name, layout)(...args);
     const actuals = layout.args.map((codec, i) => literal(ce, codec, args[i]));
+    // A handler must depend on the ordered elements, even when the
+    // interpreter supplies a view and the adapter supplies a literal.
+    for (const [i, codec] of layout.args.entries()) {
+      if (!codec.startsWith('list<')) continue;
+      const inputs = [...actuals];
+      const reversed = ce._fn('List', [...inputs[i].each()].reverse());
+      inputs[i] = ce._fn('Reverse', [reversed]);
+      // Ordinary evaluation can eagerly list a small view before dispatch.
+      let answer = binding.operator.evaluate?.(inputs, {
+        engine: ce, effects: ce.effects, expression: ce._fn(name, inputs),
+      });
+      if (!answer)
+        throw new TypeError('Value view conformance failed for ' + name + '.');
+      if (layout.result.startsWith('list<') && Array.isArray(expected)) {
+        const items: Expression[] = [];
+        for (const x of answer.each()) {
+          items.push(x);
+          if (items.length > expected.length) break;
+        }
+        answer = ce._fn('List', items);
+      }
+      if (!agrees(readValue(ce, layout.result, answer), expected))
+        throw new TypeError('Value view conformance failed for ' + name + '.');
+    }
     const reference = ce.function(name, actuals).evaluate();
     if (!agrees(result, expected) ||
         !agrees(readValue(ce, layout.result, reference), expected))

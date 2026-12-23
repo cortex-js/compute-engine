@@ -5,6 +5,7 @@ import {
   triStateSelect,
 } from '../compute-engine/boxed-expression/overload.js';
 import {
+  isDictionary,
   isFunction,
   isNumber,
   isString,
@@ -20,7 +21,15 @@ import {
   stringValue,
   symbol,
 } from '../math-json/utils.js';
+import { initializer } from './machine-facts.js';
+import type { KernelFacts } from './machine-kernels.js';
 import { cells, valueCodec, type ValueCodec } from './machine-value-codec.js';
+
+export type ValueFlow = {
+  facts: KernelFacts;
+  output: (name: string) =>
+    'string' | 'list<string>' | 'subsequence' | 'map' | undefined;
+};
 
 type Definition = NonNullable<Expression['operatorDefinition']>;
 type Input = NonNullable<Expression['valueDefinition']>;
@@ -57,7 +66,8 @@ export function valueBoundary(
   call: Expression,
   installed: Definition,
   inputs: ReadonlyMap<Input, string>,
-  knownResult?: (node: Node, checked: Expression) => ValueCodec | undefined
+  knownResult?: (node: Node, checked: Expression) => ValueCodec | undefined,
+  flow?: ValueFlow
 ) {
   if (
     !isFunction(call, operator(node)) ||
@@ -82,8 +92,14 @@ export function valueBoundary(
   )
     return undefined;
   const verdict = triStateSelect(call.ops, arms);
-  if (verdict.kind !== 'selected') return undefined;
-  const arm = arms[verdict.index];
+  // Map can have the wider static type collection<T>. For one fixed
+  // signature the storage proof below can settle an undecided argument.
+  // Never use that proof to choose among overloads or override a refutation.
+  if (verdict.kind !== 'selected' &&
+      !(verdict.kind === 'blocked' && arms.length === 1 && flow))
+    return undefined;
+  const index = verdict.kind === 'selected' ? verdict.index : 0;
+  const arm = arms[index];
   const result = valueCodec(arm.result);
   const raw = operands(node);
   const required = arm.args ?? [];
@@ -97,7 +113,62 @@ export function valueBoundary(
     return undefined;
 
   const slots: string[] = [];
+  // Inspect the initializer without substituting or re-evaluating it.
+  // Follow only unique definitions with no source writes, even in closures.
+  const locals = new Map<number, ValueCodec | null>();
+  function local(x: Node, codec: ValueCodec): boolean {
+    if (!flow) return false;
+    const { facts } = flow;
+    const id = facts.id(x);
+    if (locals.has(id)) return locals.get(id) === codec;
+    if (!facts.immutable(x) || facts.writeCount(id)) return false;
+    const def = facts.definition(id);
+    if (!def || operator(def) !== 'Declare') return false;
+    const init = initializer(def);
+    const declaration = facts.checked.get(def);
+    if (init === undefined || !isFunction(declaration, 'Declare')) return false;
+    const attrs = declaration.ops.at(-1);
+    const value = attrs && isDictionary(attrs) ? attrs.get('value') : undefined;
+    locals.set(id, null);
+    if (!value || !matches(init, value, codec)) return false;
+    locals.set(id, codec);
+    return true;
+  }
+
+  // Follow only the result of a verified producer. Its operands still
+  // execute at the original site, in particular the source of a Map.
+  function computed(x: Node, checked: Expression, codec: ValueCodec) {
+    if (!flow || flow.facts.checked.get(x) !== checked ||
+        flow.facts.op(x) !== checked.operator || !isFunction(checked) ||
+        !isLibraryOperator(checked))
+      return false;
+    const args = operands(x);
+    if (args.length !== checked.nops || args.some((a) => operator(a) === 'Spread'))
+      return false;
+    const output = flow.output(checked.operator);
+    if (output === codec) return true;
+    if (codec === 'real' || codec === 'boolean' || codec === 'string') return false;
+    if (output === 'subsequence' && args.length)
+      return matches(args[0], checked.op1, codec);
+    if (output !== 'map' || args.length !== 2) return false;
+    // Mapping a set can erase its tag. Require an ordered source at
+    // every direct call, independent of the callback's result type.
+    const { facts } = flow;
+    const source = args[1];
+    if (!facts.numericList(source)) {
+      const param = symbol(source) && facts.parameterSources(facts.id(source));
+      if (!param || !param.args.every(facts.numericList)) return false;
+    }
+    const fn = checked.op1;
+    if (!isFunction(fn, 'Function') || operator(args[0]) !== 'Function' ||
+        !isFunction(fn.op1, 'Block') || fn.op1.nops !== 1)
+      return false;
+    return matches(operands(args[0])[0], fn.op1.op1, cells[codec]);
+  }
+
   function matches(x: Node, checked: Expression, codec: ValueCodec): boolean {
+    if (isSymbol(checked) && symbol(x) === checked.symbol && local(x, codec))
+      return true;
     if (codec === 'real') {
       if (isNumber(checked)) {
         const n = machineValue(x);
@@ -121,6 +192,7 @@ export function valueBoundary(
       return stringValue(x) === checked.string;
     if (!isFunction(checked, operator(x))) return false;
     if (checked.operator !== 'List') {
+      if (computed(x, checked, codec)) return true;
       // A nested real result can be nonfinite even with finite inputs.
       return codec !== 'list<real>' && knownResult?.(x, checked) === codec;
     }
@@ -148,7 +220,7 @@ export function valueBoundary(
     args.push(codec);
   }
   return Object.freeze({
-    arm: verdict.index,
+    arm: index,
     slots: Object.freeze(slots),
     args: Object.freeze(args),
     result,
