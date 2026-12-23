@@ -181,6 +181,268 @@ describe('A SET HELD BY A VARIABLE OF TYPE COLLECTION', () => {
   });
 });
 
+// CE-4083: the source is a call or an element read, so it is known to be a set
+// only when it is evaluated. `Sum` walks the unevaluated `Map`, and the walk
+// read the set in the order that it stores its elements.
+describe('A SET GIVEN BY A CALL OR AN ELEMENT READ', () => {
+  const T =
+    'let t: list<collection<integer>> = [set(1, 2, 3), [4, 5]]\n' +
+    'function g(n) -> collection<integer> { if n > 0 { set(1, 2, 3) } else { [4, 5] } }\n';
+  const ERROR = refused('set<integer>', 'Set(1, 2, 3)');
+
+  test('the witness', () => {
+    expect(
+      run(
+        'let t: list<collection<integer>> = [set(1, 2, 3), [4, 5]]\nsum(map((a, b) => a + b, t[1], [1, 2, 3]))'
+      )
+    ).toBe(ERROR);
+  });
+
+  // The values were (6, 6) and 15.
+  test('the witness with zip, and with a nested map', () => {
+    expect(run(T + 'sum(zip(t[1], [1, 2, 3]))')).toBe(ERROR);
+    expect(
+      run(T + 'sum(map((x) => x + 1, map((a, b) => a + b, t[1], [1, 2, 3])))')
+    ).toBe(ERROR);
+  });
+
+  describe.each(['t[1]', 'g(1)'])('%s', (source) => {
+    const M = `map((a, b) => a + b, ${source}, [1, 2, 3])`;
+    test.each([
+      M,
+      `sum(${M})`,
+      `sum(map((a, b) => a + b, [1, 2, 3], ${source}))`,
+      `sum(take(${M}, 2))`,
+      `sum(filter(${M}, (x) => x > 2))`,
+      `sum(join(${M}, [1]))`,
+      `product(${M})`,
+      `reduce(${M}, (a, b) => a + b, 0)`,
+      `any(${M}, (x) => x > 5)`,
+      `max(${M})`,
+      `length(${M})`,
+      `1 + ${M}`,
+    ])('%s', (program) => {
+      expect(run(T + program)).toBe(ERROR);
+    });
+
+    test('a filter of the set', () => {
+      expect(
+        run(
+          T +
+            `sum(map((a, b) => a + b, filter(${source}, (x) => x > 1), [1, 2, 3]))`
+        )
+      ).toContain('Error(ErrorCode("incompatible-type", "indexed_collection"');
+    });
+  });
+
+  test.each([
+    ['sum(map((a, b) => a + b, X, [1, 2, 3]))', '12'],
+    ['sum(zip(X, [1, 2, 3]))', '(9, 3)'],
+    ['sum(map((x) => x + 1, map((a, b) => a + b, X, [1, 2, 3])))', '14'],
+    ['sum(map((a, b) => a + b, filter(X, (x) => x > 4), [1, 2]))', '6'],
+    ['1 + map((a, b) => a + b, X, [1, 2, 3])', '[6,8]'],
+  ])('a list has a value: %s', (program, value) => {
+    expect(run(T + program.replace('X', 't[2]'))).toBe(value);
+    expect(run(T + program.replace('X', 'g(0)'))).toBe(value);
+  });
+
+  describe.each([true, false])('a host function, pure: %s', (pure) => {
+    const add = ['Function', ['Add', 'a', 'b'], 'a', 'b'];
+    const positive = ['Function', ['Greater', 'x', 0], 'x'];
+    const views: [string, any][] = [
+      ['Map', ['Map', add, ['h', 1], ['List', 1, 2, 3]]],
+      ['Zip', ['Zip', ['h', 1], ['List', 1, 2, 3]]],
+      [
+        'Map of a filter',
+        ['Map', add, ['Filter', ['h', 1], positive], ['List', 1, 2, 3]],
+      ],
+      ['Zip of a filter', ['Zip', ['Filter', ['h', 1], positive], ['List', 1]]],
+    ];
+
+    function engine(value: any): { ce: ComputeEngine; calls: () => number } {
+      const ce = new ComputeEngine();
+      let calls = 0;
+      ce.declare('h', {
+        signature: '(number) -> collection<integer>',
+        pure,
+        evaluate: () => {
+          calls += 1;
+          return ce.box(value);
+        },
+      });
+      return { ce, calls: () => calls };
+    }
+
+    test.each(views)(
+      'the sum of a %s is an error on both routes, with one call',
+      async (_name, view) => {
+        const sync = engine(['Set', 1, 2, 3]);
+        const s = sync.ce.box(['Sum', view]).evaluate();
+        expect(s.toString()).toContain('"incompatible-type"');
+        expect(sync.calls()).toBe(1);
+
+        const later = engine(['Set', 1, 2, 3]);
+        const a = await later.ce.box(['Sum', view]).evaluateAsync();
+        expect(a.toString()).toBe(s.toString());
+        expect(later.calls()).toBe(1);
+      }
+    );
+
+    test.each(views)('a %s gives no element to a walk or a read', (_, view) => {
+      const { ce } = engine(['Set', 1, 2, 3]);
+      const v = ce.box(view);
+      expect([...v.each()]).toEqual([]);
+      expect(v.at(1)).toBeUndefined();
+      expect(v.evaluate().toString()).toContain('"incompatible-type"');
+    });
+
+    test('the properties of the unevaluated map', () => {
+      const refusedMap = engine(['Set', 1, 2, 3]).ce.box(views[0][1]);
+      expect(refusedMap.count).toBeUndefined();
+      expect(refusedMap.isEmptyCollection).toBeUndefined();
+      expect(refusedMap.isFiniteCollection).toBeUndefined();
+      expect(refusedMap.isEnumerableCollection).toBe(false);
+
+      const map = engine(['List', 4, 5]).ce.box(views[0][1]);
+      expect(map.count).toBe(2);
+      expect([...map.each()].map(String)).toEqual(['5', '7']);
+      expect(map.at(2)?.toString()).toBe('7');
+    });
+  });
+
+  // The type of such a view is a list, but its walk reads the set. The values
+  // over `t[1]` were numbers.
+  test.each([
+    ['append(X, 4)', '19'],
+    ['takeWhile(X, (x) => x < 9)', '12'],
+    ['dropWhile(X, (x) => x < 2)', '12'],
+    ['scan(X, (a, b) => a + b)', '16'],
+    ['reverse(X)', '12'],
+    ['join(X, [7])', '22'],
+    ['join([7], X)', '22'],
+  ])('a source that is the view %s', (view, value) => {
+    const sum = (x: string) =>
+      run(T + `sum(map((a, b) => a + b, ${view.replace('X', x)}, [1, 2, 3]))`);
+    expect(sum('t[1]')).toContain(
+      'Error(ErrorCode("incompatible-type", "indexed_collection"'
+    );
+    expect(sum('t[2]')).toBe(value);
+  });
+
+  // A facet stops at the first source that decides, and a walk evaluates the
+  // sources in their order: another call of a function with an effect gives
+  // another value.
+  test('the calls of functions with an effect, and their order', async () => {
+    const ce = new ComputeEngine();
+    let calls: string[] = [];
+    ce.declare('h', {
+      signature: '(number) -> collection<integer>',
+      pure: false,
+      evaluate: () => {
+        calls.push('h');
+        return ce.box(['List', 1, 2, 3]);
+      },
+    });
+    ce.declare('next', {
+      signature: '(number) -> integer',
+      pure: false,
+      evaluate: () => {
+        calls.push('next');
+        return ce.One;
+      },
+    });
+    const add = ['Function', ['Add', 'a', 'b'], 'a', 'b'];
+    const list = ['List', 1, 2, 3];
+    const map = ['Map', add, list, ['h', 1]];
+
+    expect(ce.box(map as any).isFiniteCollection).toBe(true);
+    expect(calls).toEqual([]);
+
+    const sum = ce.box(['Sum', ['Join', map, ['List', 1]]] as any);
+    expect(sum.evaluate().toString()).toBe('13');
+    expect(calls).toEqual(['h']);
+    calls = [];
+    expect((await sum.evaluateAsync()).toString()).toBe('13');
+    expect(calls).toEqual(['h']);
+
+    calls = [];
+    const ordered = ce.box([
+      'Map',
+      add,
+      ['List', ['next', 1]],
+      ['h', 1],
+    ] as any);
+    expect([...ordered.each()].map(String)).toEqual(['2']);
+    expect(calls[0]).toBe('next');
+  });
+
+  test('a source after a refused source is not evaluated for the count', () => {
+    const ce = new ComputeEngine();
+    const calls: string[] = [];
+    for (const [name, value] of [
+      ['aSet', ['Set', 1, 2]],
+      ['aList', ['List', 1, 2]],
+    ] as const)
+      ce.declare(name, {
+        signature: '(number) -> collection<integer>',
+        pure: false,
+        evaluate: () => {
+          calls.push(name);
+          return ce.box(value as any);
+        },
+      });
+    const add = ['Function', ['Add', 'a', 'b'], 'a', 'b'];
+    const map = ce.box(['Map', add, ['aSet', 1], ['aList', 1]] as any);
+    expect(map.count).toBeUndefined();
+    expect(calls).toEqual(['aSet']);
+  });
+
+  test('a call that gives the element of a view is not a source', () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', {
+      signature: '(number) -> collection<integer>',
+      evaluate: () => ce.box(['Set', 1, 2]),
+    });
+    const second = ['Function', 'b', 'a', 'b'];
+    const list = ['List', 1, 2, 3];
+    for (const view of [
+      ['Repeat', ['h', 1]],
+      ['Iterate', ['Function', 'x', 'x'], ['h', 1]],
+    ])
+      expect(
+        ce
+          .box(['Sum', ['Map', second, view, list]] as any)
+          .evaluate()
+          .toString()
+      ).toBe('6');
+  });
+
+  test('an asynchronous function', async () => {
+    const ce = new ComputeEngine();
+    ce.declare('Later', {
+      signature: '(number) -> collection<integer>',
+      evaluateAsync: async ([x]) =>
+        ce.box(x.is(1) ? ['Set', 1, 2] : ['List', 4, 5]),
+    });
+    const sum = (n: number) =>
+      ce
+        .box([
+          'Sum',
+          [
+            'Map',
+            ['Function', ['Add', 'a', 'b'], 'a', 'b'],
+            ['Later', n],
+            ['List', 1, 2],
+          ],
+        ])
+        .evaluateAsync();
+    expect((await sum(1)).toString()).toBe(
+      refused('set<integer>', 'Set(1, 2)')
+    );
+    expect((await sum(2)).toString()).toBe('12');
+  });
+});
+
 describe('A MAP THAT KEEPS ITS VALUE', () => {
   test('one dictionary', () => {
     expect(run(D + 'listFrom(map((e) => e, d))')).toBe(

@@ -69,6 +69,18 @@
   `5 m^n`. To use the value of `n`, write
   `quantity(2, Evaluate(m^n))`, which is `2 m^2`. The name of a
   constant is not read either: `unitDimension(m^pi)` is now the same error.
+- **A sum over several collections paired by position refuses a set or a
+  dictionary that a call or an index gives** (CE-4083). With
+  `let t: list<collection<integer>> = [set(1, 2, 3), [4, 5]]`,
+  `sum(map((a, b) => a + b, t[1], [1, 2, 3]))` was `12` and
+  `sum(zip(t[1], [1, 2, 3]))` was `(6, 6)`: they paired the elements of the set
+  in the order that the set stores them. Both are now the `incompatible-type`
+  error that `map((a, b) => a + b, t[1], [1, 2, 3])` gives, and so is
+  `1 + map(…)`. So are `product`, `reduce` and `any` over such a `map` when the
+  set is the result of a function. List the collection first with
+  `listFrom(t[1])`. A sum over `t[2]`, a list, is not changed. The sum of
+  another view that refuses its source, such as `sum(reverse(f(1)))` where
+  `f(1)` gives a set, can also be that error where it stayed unevaluated.
 
 ### Resolved Issues
 

@@ -26132,6 +26132,13 @@ function isSelectedCollectionSource(x: Expression): boolean {
  * the view. (CE-2844) So is a literal with an element that can evaluate to a
  * `Sequence` (`isLiteralWithSequenceElement()`): the walk of the view reads
  * that element as one.
+ *
+ * A view that pairs its sources by position (a `Map` with several sources, a
+ * `Zip`) is selected too, whatever its finiteness, when only the evaluation
+ * of a source tells whether it has positions (`positionsNeedEvaluation()`):
+ * the evaluation of the view refuses a set or a dictionary with an
+ * `incompatible-type` error, which is then the answer of the reducer, and the
+ * walk of the view can only decline. (CE-4083)
  */
 export function isViewOverHeldEagerSource(
   x: Expression,
@@ -26139,8 +26146,12 @@ export function isViewOverHeldEagerSource(
   untypedOnly = false
 ): boolean {
   if (depth > 8 || !isFunction(x) || x.isLazyCollection !== true) return false;
-  // The scan covers every depth, so the nested calls do not repeat it.
-  if (depth === 0 && hasImpureHeldEagerSource(x, 0)) return true;
+  // The scans cover every depth, so the nested calls do not repeat them.
+  if (
+    depth === 0 &&
+    (hasImpureHeldEagerSource(x, 0) || pairsSourceOfUnknownPositions(x, 0))
+  )
+    return true;
   const narrow = untypedOnly || x.isFiniteCollection !== undefined;
   return x.ops.some(
     (op, index) =>
@@ -26152,6 +26163,81 @@ export function isViewOverHeldEagerSource(
           !isLiteralWithSequenceElement(op)
         )) ||
       isViewOverHeldEagerSource(op, depth + 1, narrow)
+  );
+}
+
+/**
+ * Whether only the evaluation of `x`, a source of a view that pairs its
+ * sources by position, tells whether `x` has positions: `x` is not a
+ * collection value yet (`isHeldEagerSource()`: a call, an element read) and
+ * its type does not say that its value is an indexed collection, or `x` is a
+ * lazy view with such a source at any depth (`Filter(h(1), p)`). With `h`
+ * declared to return a `collection<integer>`, `h(1)` can be a list or a set.
+ * `hasNoPositionsByValue()` answers `false` for such a source, and it must be
+ * read on the value of the source.
+ *
+ * The type of a view does not decide: `TakeWhile(h(1), p)` is typed as a
+ * list, because its evaluation refuses a set, but its walk reads the set that
+ * the call gives.
+ *
+ * Reads the types and the values of symbols, and evaluates nothing.
+ */
+export function positionsNeedEvaluation(x: Expression, depth = 0): boolean {
+  if (isHeldEagerSource(x)) {
+    const t = stripMissingFromType(x.type.type);
+    return (
+      t === 'never' ||
+      t === 'unknown' ||
+      t === 'any' ||
+      !isSubtype(t, INDEXED_COLLECTION_SHAPE_TYPE)
+    );
+  }
+  if (depth >= 8 || x.valueDefinition?.isSelfReferential) return false;
+  const value = isSymbol(x) ? x.value : x;
+  if (value === undefined) return false;
+  if (value !== x && isSymbol(value))
+    return positionsNeedEvaluation(value, depth + 1);
+  if (!isFunction(value) || value.isLazyCollection !== true) return false;
+  const signature = value.operatorDefinition?.signature.type;
+  if (signature === undefined) return false;
+  return value.ops.some(
+    (op, index) =>
+      // An operand at another slot is a scalar (the count of a `Take`) or an
+      // element of the view (`Repeat(h(1))`), which can be a set. The slots of
+      // `Join` also accept a tuple, and the slot of `Reverse` an ordering, so
+      // `viewSourceSlot()` does not see them.
+      (viewSourceSlot(signature, index) ||
+        value.operator === 'Join' ||
+        value.operator === 'Reverse') &&
+      positionsNeedEvaluation(op, depth + 1)
+  );
+}
+
+/**
+ * Whether the lazy view `x`, or a view nested in it, pairs its sources by
+ * position (a `Map` with several sources, a `Zip`) and has a source for which
+ * only the evaluation tells whether it has positions
+ * (`positionsNeedEvaluation()`).
+ */
+function pairsSourceOfUnknownPositions(
+  x: Expression & FunctionInterface,
+  depth: number
+): boolean {
+  const paired =
+    x.operator === 'Zip'
+      ? x.ops
+      : x.operator === 'Map' && x.nops > 2
+        ? x.ops.slice(1)
+        : [];
+  if (paired.some((op) => positionsNeedEvaluation(op))) return true;
+  return (
+    depth < 8 &&
+    x.ops.some(
+      (op) =>
+        isFunction(op) &&
+        op.isLazyCollection === true &&
+        pairsSourceOfUnknownPositions(op, depth + 1)
+    )
   );
 }
 
@@ -26420,7 +26506,13 @@ function heldEagerSources(
       const held =
         isHeldEagerSource(x) ||
         heldWiderStringSource(expr, x) ||
-        isViewOverHeldEagerSource(x);
+        isViewOverHeldEagerSource(x) ||
+        // A `Map` with several sources refuses one whose value has no
+        // positions: `Filter(h(1), p)` is evaluated to know it.
+        (expr.operator === 'Map' &&
+          expr.nops > 2 &&
+          index > 0 &&
+          positionsNeedEvaluation(x));
       // A collection without positions (a set held by a symbol of a wider
       // declared type) at a slot that reads its source by position is a
       // source too: its value is refused by `settleHeldEagerSources()`.

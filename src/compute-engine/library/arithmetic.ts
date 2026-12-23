@@ -79,6 +79,7 @@ import { addOrder } from '../boxed-expression/order.js';
 import {
   recordRefusedOperand,
   surplusOperandError,
+  errorValue,
 } from '../boxed-expression/error-value.js';
 import { reduceModulo } from '../boxed-expression/modular-arithmetic.js';
 import {
@@ -18416,8 +18417,13 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           rest.length === 0 &&
           first !== undefined &&
           readsSumOperandValue(first)
-        )
+        ) {
           first = orderIndependentSource(first.evaluate());
+          // The error of a view that refuses its source is the value of the
+          // sum, as it is the value of `Max` or `Reduce` over the view.
+          const refusal = errorValue(first, { operator: 'Sum', index: 1 });
+          if (refusal !== undefined) return refusal;
+        }
         // Arity-1 collection-reducer form: Sum(L).
         if (rest.length === 0 && first?.isCollection) {
           // Non-finite collections stay symbolic — infinite iteration would
@@ -18666,7 +18672,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           rest.length === 0 &&
           first !== undefined &&
           readsSumOperandValue(first)
-        )
+        ) {
           first = orderIndependentSource(
             await first.evaluateAsync({
               signal,
@@ -18675,6 +18681,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               _precisionWindow,
             })
           );
+          const refusal = errorValue(first, { operator: 'Sum', index: 1 });
+          if (refusal !== undefined) return refusal;
+        }
         // Arity-1 collection-reducer form: Sum(L). A literal collection
         // whose elements hold an asynchronous-only application is evaluated
         // first, which awaits them (`List` evaluates its elements); the
