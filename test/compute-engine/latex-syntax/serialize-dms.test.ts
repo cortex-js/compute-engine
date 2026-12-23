@@ -26,6 +26,15 @@ describe('Degrees Function Serialization', () => {
     expect(latex).toBe("-45°30'");
   });
 
+  test('serialize Degrees whose seconds round to 60 with DMS', () => {
+    expect(
+      ce._fn('Degrees', [ce.number(9.999999)]).toLatex({ dmsFormat: true })
+    ).toBe('10°0\'0"');
+    expect(
+      ce.expr(['Quantity', 0.0166655, 'deg']).toLatex({ dmsFormat: true })
+    ).toBe("0°1'");
+  });
+
   test('serialize rational Degrees with DMS format', () => {
     // The parser produces exact rational degrees: 9°30' → Degrees(19/2)
     const expr = ce._fn('Degrees', [ce.number([19, 2])]);
@@ -137,6 +146,11 @@ describe('DMS Formatting', () => {
   test('rounds seconds to avoid floating point noise', () => {
     const result = degreesToDMS(9.504166666666);
     expect(result.sec).toBeCloseTo(15, 2);
+  });
+
+  test('carries seconds that round to 60 when written', () => {
+    expect(degreesToDMS(9.999999)).toEqual({ deg: 10, min: 0, sec: 0 });
+    expect(degreesToDMS(0.0166655)).toEqual({ deg: 0, min: 1, sec: 0 });
   });
 
   test('avoids negative zero in components', () => {

@@ -47,8 +47,8 @@ export function degreesToDMS(totalDegrees: number): DMSComponents {
   const min = Math.floor(minDecimal);
   const secDecimal = (minDecimal - min) * 60;
 
-  // Round seconds to 3 decimal places to avoid floating point noise
-  let sec = Math.round(secDecimal * 1000) / 1000;
+  // Round seconds to the 2 decimal places that `formatDMS()` writes
+  let sec = Math.round(secDecimal * 100) / 100;
 
   // Handle carry: if seconds round to 60, carry to minutes
   let finalMin = min;

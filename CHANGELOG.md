@@ -45,6 +45,10 @@
 
 ### Resolved Issues
 
+- **`dmsFormat` no longer writes 60 seconds.** An angle of 9.999999° was
+  serialized as `9°59'60"`; the seconds now carry into the minutes and it
+  is `10°0'0"`.
+
 - **`evaluateAsync()` keeps the operator of an expression when an operand
   becomes a list.** The function that the expression was made with is applied to
   each element, as `evaluate()` does. Before, its name was looked up again in the
