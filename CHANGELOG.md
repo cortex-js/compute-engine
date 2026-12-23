@@ -126,6 +126,20 @@
 
 ### Resolved Issues
 
+- **A contour integral or a residue uses the library arithmetic after
+  `ce.declare()` or `ce.assign()` defines an operator such as `Power` or
+  `Divide` again** (CE-4118). With `f` the expression `1/sin(z)`, made before
+  the host declares its own `Power`, `ce.contourIntegrate(f, "z", circle)` on
+  the unit circle gave `i * pi` and now gives `2i * pi`. When the integrand or
+  the contour calls a function of the host, and the host defines such an
+  operator again, the integral has no value and `Residue` stays unevaluated,
+  because the result could be wrong. For an integrand that also holds another
+  library function, such as `tan(z)`, this is true for every library operator
+  that the host defines again. It is also true when a library passed to the
+  constructor defines an arithmetic operator. An `Integrate` that is computed
+  from residues can also stay unevaluated in these cases. A function that is a
+  function literal is still replaced by its body.
+
 - **A derivative or a limit of an element of a list, in a list or a function
   that a program gives as its result, is the value of the element** (CE-4239).
   With `function f(g) { [D(g[i], r) for i in 1..2] }`, `f([1, r^2])` is now

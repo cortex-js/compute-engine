@@ -273,7 +273,7 @@ import {
   integrateDefiniteElementary,
   integrateTrigPolynomial,
 } from '../symbolic/definite-integrate.js';
-import { exactSign } from '../symbolic/contour.js';
+import { exactSign, withLibraryArithmetic } from '../symbolic/contour.js';
 import { integrateDiscreteMoments } from '../symbolic/definite-discrete.js';
 import {
   hasHighDegreeReciprocalDenominator,
@@ -7788,10 +7788,32 @@ function contourIntegrand(
   f: Expression,
   variable: string
 ): Expression | undefined {
-  const calls = shadowedCallsIn(ce, f.canonical);
-  if (calls === 'none') return liftIntegrand(f);
-  if (calls === 'local') return undefined;
-  return inlineShadowedCalls(ce, liftIntegrand(f.canonical), [variable]);
+  // The residue computation runs with the library definitions
+  // (`withLibraryArithmetic()`), so a call of a library operator that the
+  // program defined again later is not a call of a local name.
+  return withLibraryBindings(ce, [f], () => {
+    const calls = shadowedCallsIn(ce, f.canonical);
+    if (calls === 'none') return liftIntegrand(f);
+    if (calls === 'local') return undefined;
+    return inlineShadowedCalls(ce, liftIntegrand(f.canonical), [variable]);
+  });
+}
+
+/** The value of `ContourIntegrate` or `CircularIntegrate`, or `undefined`
+ * when the integral stays unevaluated. */
+function contourIntegralValue(
+  ce: ComputeEngine,
+  integrand: Expression,
+  variable: string,
+  contour: Expression,
+  numericApproximation: boolean | undefined
+): Expression | undefined {
+  return withLibraryArithmetic(ce, [integrand, contour], () => {
+    const r = ce.contourIntegrate(integrand, variable, contour);
+    const value =
+      r.status === 'pole-on-contour' ? singularPathValue(ce, r) : r.value;
+    return numericApproximation ? value?.N() : value;
+  });
 }
 
 /**
@@ -11199,10 +11221,13 @@ volumes
         // body.
         const integrand = contourIntegrand(ce, ops[0], variable.symbol);
         if (integrand === undefined) return undefined;
-        const r = ce.contourIntegrate(integrand, variable.symbol, contour);
-        const value =
-          r.status === 'pole-on-contour' ? singularPathValue(ce, r) : r.value;
-        return numericApproximation ? value?.N() : value;
+        return contourIntegralValue(
+          ce,
+          integrand,
+          variable.symbol,
+          contour,
+          numericApproximation
+        );
       },
     },
 
@@ -11317,10 +11342,13 @@ volumes
         if (!variable) return undefined;
         const integrand = contourIntegrand(ce, f, variable);
         if (integrand === undefined) return undefined;
-        const r = ce.contourIntegrate(integrand, variable, contour);
-        const value =
-          r.status === 'pole-on-contour' ? singularPathValue(ce, r) : r.value;
-        return numericApproximation ? value?.N() : value;
+        return contourIntegralValue(
+          ce,
+          integrand,
+          variable,
+          contour,
+          numericApproximation
+        );
       },
     },
 
@@ -14368,9 +14396,19 @@ volumes
         // A name that the formula computes is not known to be the variable
         // (`holdsComputedName()`).
         if (holdsComputedName(f, new Set([varName]))) return undefined;
-        const r = residue(f, varName, a, engine);
-        if (r === undefined) return undefined;
-        return numericApproximation ? r.N() : r;
+        // The body of a function literal of the program replaces a call of
+        // it, so that the arithmetic of the residue can have its name.
+        const body =
+          shadowedCallsIn(engine, f) === 'call'
+            ? (contourIntegrand(engine, f, varName) ?? f)
+            : f;
+        const value = withLibraryArithmetic(engine, [body, x, a], () => {
+          const r = residue(body, varName, a, engine);
+          return numericApproximation ? r?.N() : r;
+        });
+        return value !== undefined && holdsHiddenLibraryDerivative(value)
+          ? undefined
+          : value;
       },
     },
     NLimit: {

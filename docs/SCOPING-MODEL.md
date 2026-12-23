@@ -1559,7 +1559,13 @@ configures the engine.
   `Arctan2`, for a derivative taken outside the `evaluate` handler of `D`. A
   constant (`Pi`, `EulerGamma`) that the program defines again is not bound
   again. With a user `Add` and `g := t ↦ Add(t², t)`, `∫ g(x) dx` still holds
-  calls of the user `Add` (CE-3879).
+  calls of the user `Add` (CE-3879). `ce.contourIntegrate()`,
+  `ContourIntegrate`, `CircularIntegrate` and `Residue` also run with the
+  library definitions, and give no value when an operator that their
+  arithmetic uses is left out (`withLibraryArithmetic()`, `contour.ts`;
+  CE-4118): with a user `Power`, `∮ dz/sin(z)` of an integrand made before the
+  definition is `2πi`, and the integral of a sum with a call of the user
+  `Power` has no value.
 - (crafted, CE-1148) The result of an `evaluateAsync` handler, and of a host
   `evaluate` handler, is bound by name in the scope current when it is built,
   not to the binding of the call ("Callable resolution" above holds for the

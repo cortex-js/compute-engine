@@ -10,6 +10,7 @@ import type {
   NormalizedContour,
 } from '../types-contour.js';
 import {
+  isExpression,
   isFunction,
   isNumber,
   isSymbol,
@@ -24,11 +25,7 @@ import {
   checkDeadline,
   throwIfCallerCancellation,
 } from '../../common/interruptible.js';
-import {
-  isLibraryOperator,
-  libraryFunction,
-  shadowsLibraryName,
-} from '../library-shadowing.js';
+import { isLibraryOperator, libraryFunction } from '../library-shadowing.js';
 import { asPoleQuotient, laurentData } from './series.js';
 import { differentiate } from './derivative.js';
 import { polynomialExponentialSingularity } from './essential-residue.js';
@@ -40,6 +37,7 @@ import {
   exactSign,
   exactValueOfFloat,
   integerExponent,
+  withLibraryArithmetic,
 } from './contour.js';
 import {
   isExactConstantExpression,
@@ -48,28 +46,6 @@ import {
 import { BigDecimal } from '../../big-decimal/index.js';
 
 const MAX_DEGREE = 64;
-
-/** The operators that the pole and residue code builds by name. */
-const POLE_ARITHMETIC = [
-  'Add',
-  'Subtract',
-  'Negate',
-  'Multiply',
-  'Divide',
-  'Power',
-  'Sqrt',
-];
-
-/** `asPoleQuotient(e)`, or `undefined` when the current scope gives an
- * operator of `POLE_ARITHMETIC` another definition: the poles and the
- * residues of the quotient would be computed with that definition. */
-function poleQuotient(e: Expression): Expression | undefined {
-  const quotient = asPoleQuotient(e);
-  return quotient &&
-    !POLE_ARITHMETIC.some((name) => shadowsLibraryName(e.engine, name))
-    ? quotient
-    : undefined;
-}
 
 function finiteValue(e: Expression): boolean {
   if (!e.isPure || !e.isValid) return false;
@@ -89,7 +65,7 @@ function finiteValue(e: Expression): boolean {
   }
   if (e.operator === 'Divide') return finiteValue(e.op1) && nonzero(e.op2);
   // cot(1) is finite because sin(1) is not 0.
-  const quotient = poleQuotient(e);
+  const quotient = asPoleQuotient(e);
   return quotient !== undefined && finiteValue(quotient);
 }
 
@@ -564,7 +540,24 @@ export function contourIntegrate(
         steps: CONTOUR_INTEGRATE_STEP_BUDGET,
         label: 'contour-integrate',
       },
-      () => contourIntegrateUnbounded(ce, integrand, variable, contour)
+      () => {
+        // Box the operands before the library names are bound again: their
+        // MathJSON names the definitions of the program.
+        const f = ce.expr(integrand);
+        const path = boxedContour(ce, contour);
+        return (
+          withLibraryArithmetic(ce, [f, ...contourOperands(path)], () =>
+            contourIntegrateUnbounded(ce, f, variable, path)
+          ) ?? {
+            method: 'residue-theorem',
+            status: 'unsupported',
+            polesComplete: false,
+            poles: [],
+            reason:
+              'The program or a custom library replaces an operator that the residue computation uses, and the computation cannot use the standard operator in its place.',
+          }
+        );
+      }
     );
   } catch (e) {
     throwIfCallerCancellation(e, outer);
@@ -578,6 +571,44 @@ export function contourIntegrate(
         'The step budget or time limit of the residue computation was spent.',
     };
   }
+}
+
+type BoxedContour = Extract<ContourInput, { kind: string }> | Expression;
+
+/** `contour` with its coordinates, or the contour expression, boxed in the
+ * current scope. Each property is read by name, because a spread leaves out a
+ * property that the object of the caller inherits. */
+function boxedContour(ce: IComputeEngine, contour: ContourInput): BoxedContour {
+  if (!(contour !== null && typeof contour === 'object' && 'kind' in contour))
+    return ce.expr(contour);
+  if (contour.kind === 'circle')
+    return {
+      kind: 'circle',
+      center: ce.expr(contour.center),
+      radius: ce.expr(contour.radius),
+      orientation: contour.orientation,
+    };
+  if (contour.kind === 'rectangle')
+    return {
+      kind: 'rectangle',
+      lowerLeft: ce.expr(contour.lowerLeft),
+      upperRight: ce.expr(contour.upperRight),
+      orientation: contour.orientation,
+    };
+  if (contour.kind === 'polygon')
+    return {
+      kind: 'polygon',
+      vertices: contour.vertices.map((z) => ce.expr(z)),
+      orientation: contour.orientation,
+    };
+  return contour;
+}
+
+/** The expressions that a contour returned by `boxedContour()` holds. */
+function contourOperands(contour: BoxedContour): Expression[] {
+  if (!('kind' in contour)) return [contour];
+  const parts: unknown[] = Object.values(contour).flat();
+  return parts.filter(isExpression);
 }
 
 function contourIntegrateUnbounded(
@@ -770,7 +801,7 @@ function withPoleQuotients(e: Expression, variable: string): Expression {
   const rebuilt = ops.every((op, i) => op === e.ops[i])
     ? e
     : libraryFunction(e.engine, e.operator, ops);
-  return poleQuotient(rebuilt) ?? rebuilt;
+  return asPoleQuotient(rebuilt) ?? rebuilt;
 }
 
 /** Replace each finite float literal of `e` by the exact rational value that
