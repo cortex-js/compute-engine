@@ -1,4 +1,4 @@
-import { registerValueFamily } from './machine-alternatives.js';
+import { registerResultStorage, registerValueFamily } from './machine-alternatives.js';
 import { rederiveReadersOfRedeclared } from './redeclaration.js';
 import {
   isMultiPosition,
@@ -16806,6 +16806,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     },
   },
 ];
+
+registerResultStorage(CORE_LIBRARY, {
+  IntegerString: 'string',
+  StringSplit: 'list<string>',
+});
 
 // Total for proven string operands and flat lists of strings. The scalar
 // case mappings require no broadcasting on this restricted domain.

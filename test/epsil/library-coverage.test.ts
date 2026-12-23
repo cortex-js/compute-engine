@@ -100,6 +100,21 @@ test('inventory separates scalar eligibility, installed providers and call evide
   }
 });
 
+test('storage evidence is independent of eager Core authorization', () => {
+  const rows = new Map(inventory.operators.map((row) => [row.name, row]));
+  for (const [name, storage] of Object.entries({
+    IntegerString: 'string', StringSplit: 'list<string>', Map: 'map',
+    Rest: 'subsequence', Most: 'subsequence', Reverse: 'subsequence',
+    Take: 'subsequence', Drop: 'subsequence',
+  })) {
+    expect(rows.get(name)).toMatchObject({
+      resultStorage: storage, valueV1: { attested: false },
+    });
+  }
+  expect(rows.get('StringJoin')?.valueV1.attested).toBe(true);
+  expect(rows.get('StringJoin')?.resultStorage).toBeUndefined();
+});
+
 test('classify the same fixtures by Core arm and compilation policy', () => {
   const report = coverage(inventory);
   const rows = new Map(report.map((row) => [row.name, row]));

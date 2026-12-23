@@ -524,6 +524,7 @@ add operations after compiler import, exercise both routes on a single
 definition and verify repeated execution with live inputs. The
 [inventory](../../scripts/epsil-library.ts) reports the attached
 capability under `valueV1.attested` separately from scalar-v1 eligibility.
+Its `resultStorage` field records an explicit storage rule when present.
 
 ### Selection and transport
 
@@ -568,11 +569,27 @@ neither substitutes expressions nor repeats the producer at a use.
 
 A registered definition can supply result evidence even when the
 existing service wins. Inspecting that evidence does not select a
-different route. Services without a registration can describe storage
-in their existing [service contracts](../../src/epsil/machine-services.ts).
-IntegerString and StringSplit produce normalized text and a list of
-text respectively. Rest, Most, Reverse, Take and Drop preserve the
-element evidence of an already proven list.
+different route. For a new eager value operator the checked signature
+and its validated result codec provide this evidence. The trialWords
+integration test installs a new list producer after compiler import
+and feeds the result to StringJoin through a local binding.
+
+For operations that already have a machine implementation, attach
+`registerResultStorage` to the library definition table. The
+[registration](../../src/compute-engine/library/machine-alternatives.ts)
+binds the guarantee to the exact installed definition. A copied entry
+or one whose handler changed before installation loses that evidence.
+This registration grants no permission to execute an operation.
+A new implementation or a new kind of evidence still needs support
+in the corresponding runtime or analysis.
+
+The [text definitions](../../src/compute-engine/library/core.ts) attach
+`string` to IntegerString and `list<string>` to StringSplit. Both
+guarantee normalized text on success. In the
+[collection definitions](../../src/compute-engine/library/collections.ts),
+Rest, Most, Reverse, Take and Drop use `subsequence` to preserve element
+evidence for an already proven list. Map uses `map` to require separate
+source and callback proofs.
 
 For a single-source Map the planner requires a numeric list established
 by the shared kernel analysis, directly or at every call supplying an

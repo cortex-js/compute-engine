@@ -11,6 +11,7 @@ import {
   isString,
   isSymbol,
 } from '../compute-engine/boxed-expression/type-guards.js';
+import { resultStorage } from '../compute-engine/library/machine-alternatives.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
 import { MACHINE_PRECISION } from '../compute-engine/numerics/numeric.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
@@ -24,12 +25,6 @@ import {
 import { initializer } from './machine-facts.js';
 import type { KernelFacts } from './machine-kernels.js';
 import { cells, valueCodec, type ValueCodec } from './machine-value-codec.js';
-
-export type ValueFlow = {
-  facts: KernelFacts;
-  output: (name: string) =>
-    'string' | 'list<string>' | 'subsequence' | 'map' | undefined;
-};
 
 type Definition = NonNullable<Expression['operatorDefinition']>;
 type Input = NonNullable<Expression['valueDefinition']>;
@@ -67,7 +62,7 @@ export function valueBoundary(
   installed: Definition,
   inputs: ReadonlyMap<Input, string>,
   knownResult?: (node: Node, checked: Expression) => ValueCodec | undefined,
-  flow?: ValueFlow
+  facts?: KernelFacts
 ) {
   if (
     !isFunction(call, operator(node)) ||
@@ -96,7 +91,7 @@ export function valueBoundary(
   // signature the storage proof below can settle an undecided argument.
   // Never use that proof to choose among overloads or override a refutation.
   if (verdict.kind !== 'selected' &&
-      !(verdict.kind === 'blocked' && arms.length === 1 && flow))
+      !(verdict.kind === 'blocked' && arms.length === 1 && facts))
     return undefined;
   const index = verdict.kind === 'selected' ? verdict.index : 0;
   const arm = arms[index];
@@ -117,8 +112,7 @@ export function valueBoundary(
   // Follow only unique definitions with no source writes, even in closures.
   const locals = new Map<number, ValueCodec | null>();
   function local(x: Node, codec: ValueCodec): boolean {
-    if (!flow) return false;
-    const { facts } = flow;
+    if (!facts) return false;
     const id = facts.id(x);
     if (locals.has(id)) return locals.get(id) === codec;
     if (!facts.immutable(x) || facts.writeCount(id)) return false;
@@ -138,14 +132,14 @@ export function valueBoundary(
   // Follow only the result of a verified producer. Its operands still
   // execute at the original site, in particular the source of a Map.
   function computed(x: Node, checked: Expression, codec: ValueCodec) {
-    if (!flow || flow.facts.checked.get(x) !== checked ||
-        flow.facts.op(x) !== checked.operator || !isFunction(checked) ||
+    if (!facts || facts.checked.get(x) !== checked ||
+        facts.op(x) !== checked.operator || !isFunction(checked) ||
         !isLibraryOperator(checked))
       return false;
     const args = operands(x);
     if (args.length !== checked.nops || args.some((a) => operator(a) === 'Spread'))
       return false;
-    const output = flow.output(checked.operator);
+    const output = checked.operatorDefinition && resultStorage(checked.operatorDefinition);
     if (output === codec) return true;
     if (codec === 'real' || codec === 'boolean' || codec === 'string') return false;
     if (output === 'subsequence' && args.length)
@@ -153,7 +147,6 @@ export function valueBoundary(
     if (output !== 'map' || args.length !== 2) return false;
     // Mapping a set can erase its tag. Require an ordered source at
     // every direct call, independent of the callback's result type.
-    const { facts } = flow;
     const source = args[1];
     if (!facts.numericList(source)) {
       const param = symbol(source) && facts.parameterSources(facts.id(source));

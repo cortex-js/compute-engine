@@ -46,7 +46,14 @@ export function snapshotCases(samples: readonly ValueCase[]) {
   ));
 }
 
+// Storage on successful machine return, independent of whether a call
+// is available. Strings are normalized. A subsequence preserves the
+// first list's cell representation. A map needs separate evidence for
+// the source order and the callback's result.
+type ResultStorage = 'string' | 'list<string>' | 'subsequence' | 'map';
+
 type Registration = {
+  storage?: ResultStorage;
   name: string;
   snapshot: object;
   listHandlers?: object;
@@ -99,17 +106,31 @@ export function registerValueFamily(
   }
 }
 
+// Existing runtime services need no new execution route. Attach only
+// their result guarantee to the same private installation snapshot.
+export function registerResultStorage(
+  tables: readonly SymbolDefinitions[],
+  results: Readonly<Record<string, ResultStorage>>
+) {
+  for (const [name, storage] of Object.entries(results)) {
+    const table = tables.find((t) => Object.hasOwn(t, name));
+    if (!table) throw new Error('Missing result storage definition ' + name);
+    registerAlternatives(table, name, [], undefined, storage);
+  }
+}
+
 export function registerAlternatives(
   table: SymbolDefinitions,
   name: string,
   alternatives: readonly MachineAlternative[],
-  cases?: readonly ValueCase[]
+  cases?: readonly ValueCase[],
+  storage?: ResultStorage
 ) {
   const entry = table[name];
   if (
     !Object.hasOwn(table, name) ||
     !entry ||
-    (!alternatives.length && !cases?.length) ||
+    (!alternatives.length && !cases?.length && !storage) ||
     registrations.has(entry) ||
     new Set(alternatives.map((a) => a.id)).size !== alternatives.length
   )
@@ -117,6 +138,7 @@ export function registerAlternatives(
   registrations.set(entry, {
     name,
     snapshot: { ...entry },
+    storage,
     cases: cases && snapshotCases(cases),
     alternatives: Object.freeze([...alternatives]),
   });
@@ -160,4 +182,8 @@ export function machineAlternatives(definition: object) {
 
 export function valueCases(definition: object) {
   return installed.get(definition)?.cases;
+}
+
+export function resultStorage(definition: object) {
+  return installed.get(definition)?.storage;
 }

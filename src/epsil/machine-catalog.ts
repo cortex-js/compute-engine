@@ -14,7 +14,8 @@ import {
   scalarBoundary,
 } from './machine-scalar-boundary.js';
 
-import { valueBoundary, type ValueFlow } from './machine-value-boundary.js';
+import type { KernelFacts } from './machine-kernels.js';
+import { valueBoundary } from './machine-value-boundary.js';
 import { valueKernel, valueLayouts, validateValues } from './machine-value-contract.js';
 import type { MachineValue } from './machine-value-codec.js';
 import { snapshotCases, valueCases, valueFamilyNames, type ValueCase } from '../compute-engine/library/machine-alternatives.js';
@@ -307,7 +308,7 @@ export class ScalarCatalog {
       node: Node,
       pairs: ReadonlyMap<Node, Expression>,
       eligible: (node: Node, preferCore: boolean) => boolean,
-      flow?: ValueFlow,
+      facts?: KernelFacts,
       producer = false
     ): ScalarSite | undefined => {
       const saved = planned.get(node);
@@ -330,9 +331,9 @@ export class ScalarCatalog {
         const evidence = checked && valueBoundary(
           node, checked, installed, inputs,
           (child, op) => pairs.get(child) === op
-            ? plan(child, pairs, eligible, flow, true)?.result
+            ? plan(child, pairs, eligible, facts, true)?.result
             : undefined,
-          flow
+          facts
         );
         active.delete(node);
         if (!evidence) {

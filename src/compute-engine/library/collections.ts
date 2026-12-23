@@ -3,6 +3,7 @@ import {
   numericSort,
   registerAlternatives,
   registerListTransport,
+  registerResultStorage,
 } from './machine-alternatives.js';
 import {
   PER_ELEMENT_SUPPLY,
@@ -27106,6 +27107,14 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
 };
 
 registerListTransport(COLLECTIONS_LIBRARY);
+registerResultStorage([COLLECTIONS_LIBRARY], {
+  Rest: 'subsequence',
+  Most: 'subsequence',
+  Reverse: 'subsequence',
+  Take: 'subsequence',
+  Drop: 'subsequence',
+  Map: 'map',
+});
 registerAlternatives(COLLECTIONS_LIBRARY, 'Length', [denseLength]);
 registerAlternatives(COLLECTIONS_LIBRARY, 'Sort', [numericSort]);
 

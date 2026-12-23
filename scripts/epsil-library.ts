@@ -27,7 +27,7 @@ import {
   triStateSelect,
 } from '../src/compute-engine/boxed-expression/overload.js';
 import { couldBeUnkeyedCollectionOperand } from '../src/compute-engine/collection-utils.js';
-import { machineAlternatives, valueCases } from '../src/compute-engine/library/machine-alternatives.js';
+import { machineAlternatives, resultStorage, valueCases } from '../src/compute-engine/library/machine-alternatives.js';
 import { standardListProviders } from '../src/compute-engine/compilation/javascript-list-providers.js';
 import { scalarArmBarriers, scalarDefinitionBarriers } from '../src/epsil/machine-catalog.js';
 import { isUnownedLibraryFunction, resolveLibraryNames } from '../src/epsil/resolve-library-names.js';
@@ -211,6 +211,7 @@ export function libraryInventory() {
       name,
       form,
       witnesses,
+      resultStorage: resultStorage(def),
       valueV1: { attested: !!valueCases(def) },
       scalarV1: {
         attested: false,

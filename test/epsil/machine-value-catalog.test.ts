@@ -1,7 +1,7 @@
 import { isNumber } from '../../src/compute-engine/boxed-expression/type-guards.js';
 import type { Expression } from '../../src/compute-engine.js';
 import { COLLECTIONS_LIBRARY } from '../../src/compute-engine/library/collections.js';
-import { registerValueFamily, denseLength } from '../../src/compute-engine/library/machine-alternatives.js';
+import { registerResultStorage, registerValueFamily, denseLength } from '../../src/compute-engine/library/machine-alternatives.js';
 import { ListProviders } from '../../src/compute-engine/compilation/javascript-list-providers.js';
 import { CORE_LIBRARY } from '../../src/compute-engine/library/core.js';
 import { compileEpsil } from '../../src/epsil/compile-program.js';
@@ -325,4 +325,63 @@ test('conformance rejects a handler sensitive to literal list storage', () => {
     cases: { literalOnly: [{ args: [['a','b']], expected: true }] },
   });
   expect(() => catalog.validate()).toThrow(/view conformance/);
+});
+
+test('an existing service gains storage evidence only on its registered definition', () => {
+  const table = CORE_LIBRARY.find((t) => t.Trim)!;
+  const original = table.Trim;
+  const entry = { ...original };
+  const source = 'let word=trim("  café ")\nechoText(word)';
+  const catalog = family();
+  expect(build(source, catalog).kind).toBe('declined');
+  try {
+    Reflect.set(table, 'Trim', entry);
+    registerResultStorage([table], { Trim: 'string' });
+    const unit = program(source, catalog);
+    expect(unit.selection!.entries.map((e) => [e.name, e.route])).toEqual([
+      ['Trim', 'linked'], ['echoText', 'injected-core'],
+    ]);
+    expect(unit.link({ scalars: catalog.provider() }).run({ x: 1 })).toBe('café');
+
+    Reflect.set(table, 'Trim', { ...entry });
+    expect(build(source, catalog).kind).toBe('declined');
+    Reflect.set(table, 'Trim', entry);
+    Reflect.set(entry, 'evaluate', first);
+    expect(build(source, catalog).kind).toBe('declined');
+  } finally {
+    Reflect.set(table, 'Trim', original);
+  }
+});
+
+test('a new producer needs execution authority and derives storage from its value contract', () => {
+  const table = CORE_LIBRARY.find((t) => t.Trim)!;
+  const entry = {
+    signature: '(string) -> list<string>',
+    evaluate: ([x]: readonly Expression[]) => x.engine._fn('List', [x, x]),
+  };
+  const name = 'trialWords';
+  const source = 'let words=trialWords("A")\nstringJoin(words, "-")';
+  expect(Object.hasOwn(table, name)).toBe(false);
+  Object.defineProperty(table, name, {
+    value: entry, configurable: true, enumerable: true, writable: true,
+  });
+  try {
+    registerResultStorage([table], { trialWords: 'list<string>' });
+    expect(build('print(1)\n' + source, family()).kind).toBe('declined');
+
+    Reflect.set(table, name, { ...entry });
+    registerValueFamily([table], {
+      trialWords: [{ args: ['A'], expected: ['A', 'A'] }],
+    });
+    const catalog = family();
+    catalog.validate();
+    const unit = program(source, catalog);
+    expect(unit.selection!.entries.map((e) => [e.name, e.route])).toEqual([
+      ['trialWords', 'injected-core'], ['StringJoin', 'injected-core'],
+    ]);
+    const linked = unit.link({ scalars: catalog.provider() });
+    for (const x of [1, 2]) expect(linked.run({ x })).toBe('A-A');
+  } finally {
+    Reflect.deleteProperty(table, name);
+  }
 });
