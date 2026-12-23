@@ -59,6 +59,7 @@ The pattern is **irrefutable in form** — no literals, pins, or guards (use
 [`match`](/epsil/control-flow/) for conditional destructuring). The value is
 evaluated once; it must be a tuple of the same shape, otherwise the
 declaration yields an `incompatible-type` **error value** and binds nothing.
+A value that is itself an error is the value of the declaration.
 A value whose type is a tuple type but that did not evaluate to a tuple, such
 as `svd([[1, 2], [3, 4]])`, which stays unevaluated until `N`, yields the
 error `unevaluated-tuple` instead. With `const`, every bound name is a

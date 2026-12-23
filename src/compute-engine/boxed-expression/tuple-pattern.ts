@@ -210,6 +210,9 @@ export function collectTuplePattern(
     }
     return null;
   }
+  // The value failed: its error is the cause, and "expected `tuple`, got
+  // `error`" would hide it.
+  if (isFunction(v, 'Error')) return v;
   if (!isFunction(v, 'Tuple')) {
     // A value whose type is a tuple type but that is not a `Tuple` did not
     // evaluate: `SVD` of an exact matrix stays `SVD(…)` until `N`. A type

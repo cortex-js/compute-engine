@@ -114,6 +114,16 @@
   function that is not declared is not changed: `3 / g(x)^2` still evaluates to
   `3g(x)^(-2)`.
 
+- **An assignment whose value fails gives the cause of the failure** (CE-4112).
+  With `function f(v) { let n = 0; n = ln(v); n }`, `f("a")` gave "expected
+  `number`, got `error` at `n`". It now gives the error of `ln`: "expected
+  `complex | infinity`, got `string` at `a`". The variable keeps its value. The
+  same holds for a declaration with a type (`let n: number = ln(v)`) and for a
+  tuple pattern, also in a loop or a comprehension (`(a, b) := ln(v)`,
+  `for (a, b) in [(1, 2), ln(v)] { … }`). Not fixed: a declaration at the top
+  level that is refused before the program runs, `let n: number = h("a")` with
+  `function h(v) { ln(v) }`, still names the type `error` (CE-4365).
+
 ### Resolved Issues
 
 - **A derivative or a limit of an element of a list, in a list or a function

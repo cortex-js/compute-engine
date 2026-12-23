@@ -710,3 +710,22 @@ export function typeCompatibilityErrorValue(
     DECLARATION_TYPE_ERRORS.set(result.op1, declarationTarget);
   return result;
 }
+
+/**
+ * The error value of an assignment or a declaration that refused `value` with
+ * the error `e`: `value` itself when it is an `Error`, because the failure of
+ * the value is the cause and its type `error` says nothing about it, and
+ * otherwise the type mismatch (`typeCompatibilityErrorValue()`).
+ *
+ * A write to a constructor is refused for every value, so it keeps its own
+ * error.
+ */
+export function refusedValueError(
+  ce: ComputeEngine,
+  e: TypeCompatibilityError,
+  value: Expression | undefined,
+  declarationTarget?: Expression
+): Expression {
+  if (e.kind !== 'constructor' && isFunction(value, 'Error')) return value;
+  return typeCompatibilityErrorValue(ce, e, declarationTarget);
+}

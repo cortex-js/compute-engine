@@ -524,6 +524,7 @@ import {
   declaredTypeError,
   isDependentRebuildError,
   isTypeCompatibilityError,
+  refusedValueError,
   typeCompatibilityErrorValue,
 } from '../boxed-expression/type-compatibility-error.js';
 import {
@@ -19262,8 +19263,7 @@ function* assignSteps(
         ce.assign(joinedName, val);
       } catch (e) {
         if (isEffectContractError(e)) return effectContractErrorValue(ce, e);
-        if (isTypeCompatibilityError(e))
-          return typeCompatibilityErrorValue(ce, e);
+        if (isTypeCompatibilityError(e)) return refusedValueError(ce, e, val);
         throw e;
       }
       return val;
@@ -19490,8 +19490,7 @@ function* assignSteps(
           ce.assign(name, el);
         } catch (e) {
           if (isEffectContractError(e)) return effectContractErrorValue(ce, e);
-          if (isTypeCompatibilityError(e))
-            return typeCompatibilityErrorValue(ce, e);
+          if (isTypeCompatibilityError(e)) return refusedValueError(ce, e, el);
           throw e;
         }
         return null;
@@ -19501,8 +19500,7 @@ function* assignSteps(
           assertAssignable(ce, name, el);
         } catch (e) {
           if (isEffectContractError(e)) return effectContractErrorValue(ce, e);
-          if (isTypeCompatibilityError(e))
-            return typeCompatibilityErrorValue(ce, e);
+          if (isTypeCompatibilityError(e)) return refusedValueError(ce, e, el);
           // Any other rejection — the `const` target's plain `Error` —
           // propagates exactly as the sequential write's did, but now
           // before any target was written.
@@ -19619,7 +19617,9 @@ function* assignSteps(
   //
   // A declared-TYPE mismatch (and the minted-constructor guard) takes
   // the same channel: errors are values for a program, even though the
-  // host `ce.assign` keeps throwing.
+  // host `ce.assign` keeps throwing. When the refused value is itself an
+  // error, that error is the value of the assignment
+  // (`refusedValueError()`).
   try {
     const binding = ce.lookupDefinition(symbolName);
     // A Function assigned to a fixed arrow still needs ce.assign's
@@ -19655,7 +19655,7 @@ function* assignSteps(
       );
   } catch (e) {
     if (isEffectContractError(e)) return effectContractErrorValue(ce, e);
-    if (isTypeCompatibilityError(e)) return typeCompatibilityErrorValue(ce, e);
+    if (isTypeCompatibilityError(e)) return refusedValueError(ce, e, val);
     // As in `DefineFunction`: the assignment is installed, but a
     // definition that waited on this name could not be rebuilt.
     if (isDependentRebuildError(e)) return e.errorValue;
@@ -20852,9 +20852,10 @@ function* declareValueSteps(
       ) !== 'refuse'
     )
       return null;
-    return typeCompatibilityErrorValue(
+    return refusedValueError(
       ce,
       declaredTypeError(symbolName, boundValue, declaredType),
+      boundValue,
       ops[0]
     );
   };
@@ -20923,13 +20924,14 @@ function* declareValueSteps(
 
   // See the `Assign` handler: a violated definition-annotation contract
   // — or a declared-type mismatch — is not installed and surfaces as an
-  // `incompatible-type` error value.
+  // `incompatible-type` error value, or as the error that the initial value
+  // is.
   try {
     declareOne(symbolName, hasValue ? value : undefined);
   } catch (e) {
     if (isEffectContractError(e)) return effectContractErrorValue(ce, e);
     if (isTypeCompatibilityError(e))
-      return typeCompatibilityErrorValue(ce, e, ops[0]);
+      return refusedValueError(ce, e, value, ops[0]);
     throw e;
   }
   // The exact source of a float initial value computed from recorded
