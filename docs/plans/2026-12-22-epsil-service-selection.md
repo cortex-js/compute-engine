@@ -203,7 +203,8 @@ additional programs from the parity refactor. No further whole-program gain
 is established. Chemistry has both a live equation barrier and a subsequent
 Kernel barrier. Optimization already compiles and fails during execution.
 
-1. **Inventory and parity.** Add private per-site implementation IDs and
+1. **Inventory and parity.** Generate the library inventory below alongside
+   the application census. Add private per-site implementation IDs and
    a diagnostic dump. Compare the old and proposed selections on unchanged
    applications. Count by resolved overload, route and refusal reason.
    Record the first and next independent barrier per file. Keep the two
@@ -218,8 +219,49 @@ Kernel barrier. Optimization already compiles and fails during execution.
    the manifest. Test incompatible or missing providers, bad results,
    mutation across replays, tracing, limits and failure after output.
    Require no new worker privileges or native-only runtime dependencies.
-4. **Broader services.** Use the census to choose the next family.
+4. **Standard-library coverage.** Classify every standard operation. Work
+   through families that share an adapter, including those absent from the
+   applications. Use the applications to check integration and replay.
    Demonstrate symbolic Sort and Simplify together with a handle-aware
    consumer before widening symbolic availability. Compare with independent
    JIT-off runs, including undecided results. Count complete programs,
    passing checks and eliminated handlers separately.
+
+## Library inventory and completion criteria
+
+Generate the inventory from [getStandardLibrary('all')](../../src/compute-engine/library/library.ts).
+Flatten each library's definition tables and apply the engine's own
+`isValidOperatorDef` classification. At `c6a3f26fb` this gives 19 libraries,
+789 distinct names and 737 operator definitions. Of these operators, 609
+appear in [epsilLibraryNames()](../../src/epsil/library-names.ts). The
+remaining 128 include dedicated syntax and internal forms. These counts
+measure the inventory only. Keep constants and other values in a separate
+binding inventory.
+
+1. Record library, canonical definition, source forms and accessibility.
+   Account for syntax, qualified calls and aliases without counting a
+   spelling twice. Give internal or inaccessible entries a reason. Check
+   the resolved Core definition for each callable operation.
+2. Split coverage by overload, relevant representation and host profile.
+   Include default, optional and variadic arguments where selection changes.
+   For generic operations, use representative classes such as numeric,
+   text, symbolic and unknown elements. Mark untested classes explicitly.
+   A passing integer sort establishes only the integer case.
+3. For each case record the selected implementation, required capability,
+   reproducible witness and result, or the specific decline and its reason.
+   Generate simple inputs from signatures where sound. Use curated fixtures
+   for domains, binders, callbacks, state and effects. Compare values, shapes,
+   diagnostics and effect order with JIT-off Core within machine semantics.
+   Check replay and pre-entry refusals separately.
+4. Report inventory completeness, verified support, partial support, policy
+   exclusions, unsupported cases and untested cases separately. Flag new
+   definitions and changed signatures for classification in CI. Keep this
+   report derived from Core and compiler decisions so it cannot become a
+   second dispatch registry.
+
+The first milestone is an explicit disposition for every definition.
+Prioritize implementation by how many cases a shared change unlocks,
+semantic risk and measured cost. Application and notebook usage can break
+ties. Retain justified declines where the target lacks the required semantics.
+Track whole-program outcomes independently so improving library coverage
+cannot hide an application regression.
