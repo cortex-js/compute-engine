@@ -1,5 +1,6 @@
 import type { Expression } from '../../../../src/compute-engine/global-types';
 import { ComputeEngine } from '../../../../src/compute-engine';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 import { engine } from '../../../utils';
 
 function parse(expr: string): Expression {
@@ -2511,5 +2512,35 @@ describe('D over a piecewise definition (Which / If)', () => {
       ])
       .evaluate();
     expect(result.toString()).toEqual('Which(x < 0, 2x, True, 3x^2)');
+  });
+});
+
+describe('D of a call whose arguments are a spread of a literal (CE-4094)', () => {
+  const value = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+
+  it.each([
+    ['D(f(...[x, y]), x)', 'Apply(Derivative(f, 1, 0), x, y)'],
+    ['D(max(...[x, y]), x)', 'Apply(Derivative(max, 1, 0), x, y)'],
+    [
+      'D(f(...[x^2, x^3]), x)',
+      '3Apply(Derivative(f, 0, 1), x^2, x^3) * x^2 + 2x * Apply(Derivative(f, 1, 0), x^2, x^3)',
+    ],
+    ['D(Multiply(...[x, y]), x)', 'y'],
+  ])('%s', (source, expected) => {
+    expect(value(source)).toBe(expected);
+  });
+
+  it.each([
+    ['D(f(...[x, y]), x)', 'D(f(x, y), x)'],
+    ['D(max(...[x, y]), x)', 'D(max(x, y), x)'],
+    ['D(f(...[x^2, x^3]), x)', 'D(f(x^2, x^3), x)'],
+    ['D(f(...[...[x], y]), x)', 'D(f(x, y), x)'],
+    ['D(((a, b) => a * b)(...[x, y]), x)', 'D(x * y, x)'],
+    ['D(((a, b) => a * b)(...(x, y)), x)', 'D(x * y, x)'],
+    ['integrate(Multiply(...[x, 2]), x)', 'integrate(2x, x)'],
+    ['solve(Subtract(...[x, 2]) == 0, x)', 'solve(x - 2 == 0, x)'],
+  ])('%s is %s', (spread, written) => {
+    expect(value(spread)).toBe(value(written));
   });
 });

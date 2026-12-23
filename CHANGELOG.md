@@ -16,6 +16,12 @@
 
 ### Behavior Changes
 
+- **A wrong argument in a spread of a literal list is reported before the program
+  runs** (CE-4094), as for a literal tuple. `sin(...[1, 2])` gave the
+  `unexpected-argument` error only as its value, and now also gives a
+  diagnostic. A missing argument and an argument of the wrong type are reported
+  in the same way.
+
 - **An antiderivative, a derivative or a series in a variable with the name of a
   constant (`i`, `e`) no longer reads the variable as the constant** (CE-4089).
   `Integrate(2i, i)` was `-1`, `D(i^3, i)` was `-3`, and `Integrate(2e, e)` was
@@ -54,6 +60,16 @@
   `f(1)` gives a set, can also be that error where it stayed unevaluated.
 
 ### Resolved Issues
+
+- **A call with a spread of a literal list or tuple is the call with the
+  arguments written out** (CE-4094), also in the formula of `D`, `Integrate` or
+  `Solve` and in the arguments of these operators. `D(max(...[x, y]), x)` was
+  `0` and is now `Apply(Derivative(max, 1, 0), x, y)`, and
+  `D(Multiply(...[x, y]), x)` was an internal error and is now `y`.
+  `((a, b) => a - b)(...(5, 3))` was a function and is now `2`, and
+  `Complex(...(3, 4))` was `12i` and is now `3 + 4i`. A call with a named
+  argument still refuses a spread. The derivative of a call that spreads a
+  computed list, such as `D(max(...take([x, y], 2)), x)`, is still wrong.
 
 - **`Expand`, `Factor` and the polynomial operators read a derivative written in
   the call** (CE-4072), as they read one that a variable holds.

@@ -1025,6 +1025,15 @@ function boxFunctionInternal(
   //
   if (name === 'Number' && ops.length === 1) return box(ce, ops[0], options);
 
+  // Before the number constructors below, which read the number of operands:
+  // `Complex(...[3, 4])` is `Complex(3, 4)`.
+  if (
+    options.canonical === true &&
+    ops.some(isSpreadOperand) &&
+    !hasNamedArguments(ops)
+  )
+    ops = spliceLiteralSpreads(ce, name, ops);
+
   const canonicalNumber = structural === false && options.canonical === true;
 
   // If canonical, handle cases of various expression structures being able to
@@ -3968,6 +3977,74 @@ function selfCallSignature(
     def.value.type.type === 'function'
     ? knot.signature
     : undefined;
+}
+
+/** The heads whose `Spread` operands are not the arguments of a call: a
+ * collection literal has its own rules (a tuple does not splice into a list),
+ * and in a `Function` literal a `Spread` is a rest parameter. */
+const HEADS_WITH_OWN_SPREAD: ReadonlySet<string> = new Set([
+  'List',
+  'Set',
+  'Dictionary',
+  'Function',
+  'Spread',
+]);
+
+/**
+ * `ops`, the operands of a call of `name` as written, where each spread of a
+ * literal tuple or list is replaced by its elements: `f(...[x, y])` is boxed
+ * as `f(x, y)`.
+ *
+ * The evaluation of a call splices the other spreads, but an operator that
+ * holds its formula (`D`, `Integrate`, `Solve`) reads the calls in it before
+ * they are evaluated. The elements are spliced before anything reads an
+ * operand by position, so that a lazy operator and a binder receive them as
+ * written, one operand each.
+ */
+function spliceLiteralSpreads(
+  ce: ComputeEngine,
+  name: string,
+  ops: ReadonlyArray<ExpressionInput>
+): ReadonlyArray<ExpressionInput> {
+  if (HEADS_WITH_OWN_SPREAD.has(name) || shadowsLibraryName(ce, 'Spread'))
+    return ops;
+  const result: ExpressionInput[] = [];
+  for (const op of ops) {
+    const elements = isSpreadOperand(op)
+      ? literalSpreadElements(ce, op)
+      : undefined;
+    if (elements === undefined) result.push(op);
+    else for (const x of elements) result.push(x);
+  }
+  return result;
+}
+
+/** The elements of the literal tuple or list that `spread`, a `Spread`
+ * operand, spreads, or `undefined` when its operand is not such a literal. */
+function literalSpreadElements(
+  ce: ComputeEngine,
+  spread: ExpressionInput
+): ReadonlyArray<Expression> | undefined {
+  const [x] = boxRawOperands(ce, [spread]);
+  if (!isFunction(x, 'Spread') || x.nops !== 1) return undefined;
+  const literal = x.op1;
+  if (!isFunction(literal, 'Tuple') && !isFunction(literal, 'List'))
+    return undefined;
+  if (shadowsLibraryName(ce, literal.operator)) return undefined;
+  // The canonical form of the literal can have other elements than the ones
+  // written when it holds one of these: `[...[x], y]` is `[x, y]`.
+  if (
+    !literal.isCanonical &&
+    literal.ops.some((el) =>
+      ['Spread', 'Sequence', 'Delimiter', 'Matrix'].includes(el.operator)
+    )
+  ) {
+    const canonicalLiteral = literal.canonical;
+    return isFunction(canonicalLiteral, literal.operator)
+      ? canonicalLiteral.ops
+      : undefined;
+  }
+  return literal.ops;
 }
 
 function makeCanonicalFunctionCore(
