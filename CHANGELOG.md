@@ -655,7 +655,9 @@
   comprehension in the branch, and a function given by name as in
   `integrate(f, (0, 1))`, still name the local variables. So does a call that a
   loop or an inner block stores in an outer variable, for the index and the
-  variables of that block.
+  variables of that block. A call that leaves a branch undecided also leaves
+  a numeric array's pending `markStale()` fetch for the first access to its
+  cells (CE-4463).
 
 - **A function also keeps the value of a constant that it reads in `Simplify`,
   `Expand`, `Factor` or another operator that holds its argument** (CE-4223).
@@ -665,7 +667,9 @@
   `ReplaceAll` and the other operators of this kind, and when the constant holds
   a function, as in `Simplify(f(x) + 1)`. Using a saved call in a second
   call after declaring `c` again also leaves the first call's value unchanged,
-  including when the two calls share a dictionary (CE-4459).
+  including when the two calls share a dictionary (CE-4459). Building a call
+  with a deeply nested operand that reads a constant no longer overflows the
+  JavaScript stack while copying the operand (CE-4461).
 
 - **A function literal that a host keeps reads the same constant for every kind
   of element** (CE-4061). With `const c = 1` and

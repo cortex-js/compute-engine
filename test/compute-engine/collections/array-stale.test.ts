@@ -109,6 +109,24 @@ describe('ACCEPTANCE (CE-1893)', () => {
 });
 
 describe('markStale()', () => {
+  test('CE-4463: finding writers of a local leaves a device fetch pending', () => {
+    const board = ce.array(new Uint8Array([10, 20]), BYTE);
+    ce.declare('board', { type: `array<${BYTE}>`, value: board });
+    const fetch = deviceFetch(Uint8Array.of(30, 40));
+    board.markStale(fetch);
+    const result = epsil(`function g(a) any {
+      let n = a
+      let get = z => z + n
+      if q > 0 { get(1) } else { 0 }
+    }
+    g(5)`);
+    expect(result.operator).toBe('If');
+    expect(fetch).not.toHaveBeenCalled();
+    expect(board.stale).toBe(true);
+    expect(epsil('board[1]').json).toBe(30);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   test('the fetch runs once for several accesses, after the mark is cleared', () => {
     const a = ce.array(new Uint8Array([1, 2, 3]), BYTE);
     ce.assign('a', a);

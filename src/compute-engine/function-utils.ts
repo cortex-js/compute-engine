@@ -6447,11 +6447,11 @@ function variablesWrittenByFunctions(
       return;
     }
     if (isMutableArray(e)) {
-      // A typed array holds numbers.
-      const cells = e.cells;
-      if (Array.isArray(cells))
-        for (const cell of cells as ReadonlyArray<Expression>)
-          add(cell, reaches);
+      // Machine cells cannot hold writers. Reading them would run a pending
+      // host fetch even when the program never uses this array.
+      if (e._storage !== 'expression') return;
+      for (const cell of e.cells as ReadonlyArray<Expression>)
+        add(cell, reaches);
       return;
     }
     if (isObject(e)) {

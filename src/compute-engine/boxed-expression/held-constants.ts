@@ -161,28 +161,35 @@ export function heldConstantDefinition(
   return def.value.storedValue === undefined ? undefined : def.value;
 }
 
-/** The raw nodes of `expr`, without those below a node that `skip` accepts. */
+/** The raw nodes and their enclosing dictionaries, children before parents.
+ * This order lets us copy even a deep expression without recursion. */
 function rawNodes(
   expr: Expression,
   skip: (x: Expression) => boolean
 ): Set<Expression> {
   const nodes = new Set<Expression>();
-  const pending = [expr];
+  const pending: (Expression | undefined)[] = [expr];
   while (pending.length > 0) {
-    const x = pending.pop()!;
+    const x = pending.pop();
+    // A marker leaves its parent on the stack until all children are done.
+    if (x === undefined) {
+      nodes.add(pending.pop()!);
+      continue;
+    }
+    if (nodes.has(x)) continue;
     // A dictionary can contain raw values even though it is canonical.
     if (isDictionary(x)) {
+      pending.push(x, undefined);
       for (const value of x.values) pending.push(value);
       continue;
     }
     // A canonical call owns its raw operands. A wrapper shares the call
     // and must leave their bindings alone.
-    if (x.isCanonical || nodes.has(x) || skip(x)) continue;
-    if (isFunction(x)) {
-      if (x._numericStore === undefined)
-        for (const op of x.ops) pending.push(op);
-    } else if (!isSymbol(x)) continue;
-    nodes.add(x);
+    if (x.isCanonical || skip(x)) continue;
+    if (isFunction(x) && x._numericStore === undefined) {
+      pending.push(x, undefined);
+      for (const op of x.ops) pending.push(op);
+    } else if (isSymbol(x)) nodes.add(x);
   }
   return nodes;
 }
@@ -193,38 +200,32 @@ function record(nodes: Iterable<Expression>, held: HeldConstants): void {
       heldConstants.set(x, held);
 }
 
-/** A copy of the raw expression `x`, which has no record. The nodes that
- * `shared` accepts are not copied, and keep their record. `copies` receives the
- * copy of each node, so that a node with two parents is copied once. */
+/** Copy one node using the copies of its children. A skipped child keeps
+ * its original binding, and two parents share one copy of a child. */
 function copyRaw(
   x: Expression,
-  shared: (x: Expression) => boolean,
-  copies: Map<Expression, Expression>
+  copies: ReadonlyMap<Expression, Expression>
 ): Expression {
-  if ((x.isCanonical && !isDictionary(x)) || shared(x)) return x;
-  let copy = copies.get(x);
-  if (copy !== undefined) return copy;
   const ce = x.engine;
   const metadata = { latex: x.verbatimLatex, sourceOffsets: x.sourceOffsets };
-  if (isSymbol(x)) copy = ce.symbol(x.symbol, { canonical: false, metadata });
-  else if (isFunction(x))
-    copy = ce._fn(
+  if (isSymbol(x)) return ce.symbol(x.symbol, { canonical: false, metadata });
+  if (isFunction(x))
+    return ce._fn(
       x.operator,
-      x.ops.map((op) => copyRaw(op, shared, copies)),
+      x.ops.map((op) => copies.get(op) ?? op),
       { canonical: false, metadata }
     );
-  else if (isDictionary(x)) {
+  if (isDictionary(x)) {
     const entries = x.entries;
-    const values = entries.map(([, v]) => copyRaw(v, shared, copies));
+    const values = entries.map(([, v]) => copies.get(v) ?? v);
     if (values.every((v, i) => v === entries[i][1])) return x;
     // The record form accepts boxed values verbatim, though its public type
     // describes JSON only (dictionaryValueToBoxedExpression). The operator
     // form would canonicalize them before their constants are recorded.
     const dict = Object.fromEntries(entries.map(([key], i) => [key, values[i]]));
-    copy = ce.box({ dict } as unknown as ExpressionInput, { form: 'raw' });
-  } else return x;
-  copies.set(x, copy);
-  return copy;
+    return ce.box({ dict } as unknown as ExpressionInput, { form: 'raw' });
+  }
+  return x;
 }
 
 /**
@@ -264,6 +265,7 @@ export function noteHeldConstants(
     let hasName = false;
     const held = new Map<string, { def: BoxedDefinition; home: Scope }>();
     for (const x of nodes) {
+      if (isDictionary(x)) continue;
       const name = isSymbol(x) ? x.symbol : x.operator;
       if (!names.has(name)) continue;
       hasName = true;
@@ -275,7 +277,8 @@ export function noteHeldConstants(
     if (held.size === 0 && !outOfDate) continue;
 
     const copies = new Map<Expression, Expression>();
-    const copy = copyRaw(op, keepsRecord, copies);
+    for (const x of nodes) copies.set(x, copyRaw(x, copies));
+    const copy = copies.get(op)!;
     if (held.size > 0) record(copies.values(), held);
     if (copy === op) continue;
     if (result === ops) result = [...ops];
