@@ -270,10 +270,14 @@ expression in the variable of the call (`symbolAround()`,
 `boxed-expression/utils.ts`), and the end of the call replaces it with the value
 or the symbol of the caller (`leavingBindScope()`, `multi-clause.ts`). These
 scopes share the activation of the call, so a function that outlives the call
-reads the same value there. A name that the body holds itself keeps its own
-binding: with `hold a(e, bind v) = D(e, v) + x`, the `x` is the one of the scope
-of `a`. The scope of the body leaves such a name out, because library code makes
-symbols by name.
+reads the same value there. When the body assigns the parameter, each value that
+a local or a parameter of the body holds first gets the value that the variable
+had until then (`keepStoredValues()`, `call-variables.ts`): with
+`let r = D(e, v); v = 5; r`, `r` is the derivative at the argument. A name that
+the body holds itself keeps its own binding: with
+`hold a(e, bind v) = D(e, v) + x`, the `x` is the one of the scope of `a`. The
+scope of the body leaves such a name out, because library code makes symbols by
+name.
 
 Where the engine does not follow the rule, that is a defect, not an exception:
 CE-4423 (a `limit` in a list of a function literal whose argument has a name of

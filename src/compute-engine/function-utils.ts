@@ -6196,12 +6196,15 @@ function calculusAtArgument(
   const node = ops.every((op, i) => op === app.ops[i])
     ? app
     : ce.function(app.operator, ops, { scope: app.localScope });
-  const literal = ce.function('Function', [
+  // In the literal, the variable of a call (`callVariablesScope()`) is the
+  // parameter of the literal, also after the call has ended.
+  const around = app.localScope?.parent ?? undefined;
+  const result = atPoint(
     node,
-    ...params.map((p) => ce.symbol(p)),
-  ]);
-  const point = values.length === 1 ? values[0] : ce.function('Tuple', values);
-  const result = ce.function('EvaluateAt', [literal, point]);
+    params,
+    values,
+    params.some((name) => isCallVariableIn(around, name)) ? around : undefined
+  );
   if (app.operator === 'D') points.set(result, { node, params, values });
   return result;
 }
@@ -6225,6 +6228,14 @@ function isParameterAround(
     if (!isCallVariablesScope(s)) return false;
   }
   return false;
+}
+
+/** True when the name `name` read in `scope` is the variable of a call
+ * (`callVariablesScope()`). */
+function isCallVariableIn(scope: Scope | undefined, name: string): boolean {
+  let s: Scope | null | undefined = scope;
+  while (s && !s.bindings.has(name)) s = s.parent;
+  return s != null && isCallVariablesScope(s);
 }
 
 /** A pending derivative or series chooses its variable after its requests run.
@@ -11429,6 +11440,13 @@ function keepsActivation(expr: Expression): boolean {
   if (!isFunction(expr, 'Function')) return false;
   const scope = expr.op1.localScope;
   return scope !== undefined && functionValueTemplateOf(scope) !== undefined;
+}
+
+/** The activation that the function value `expr` keeps (`keepsActivation()`),
+ * or `undefined` for another expression. */
+export function capturedActivationOf(expr: Expression): Scope | undefined {
+  if (!isFunction(expr, 'Function') || !keepsActivation(expr)) return undefined;
+  return expr.op1.localScope?.parent ?? undefined;
 }
 
 /** The body scope of the literal that `scope` stands for: the body scope

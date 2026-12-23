@@ -6061,8 +6061,15 @@ function assignedValue(
   const names = isFunction(target, 'Tuple')
     ? tuplePatternNames(target)
     : [sym(target)];
-  if (isFunction(value) || isSymbol(value) || isDictionaryNode(value))
-    value = assignedToCallVariable(ce, value, names);
+  value = assignedToCallVariable(ce, value, names, (held) =>
+    snapshotRunVariables(
+      ce,
+      listedAssignedValue(ce, held, {
+        uninitialized: new Set(),
+        undeclared: new Set(),
+      })
+    )
+  );
   if (isFunction(value) || isDictionaryNode(value)) {
     for (const name of names) {
       if (name === undefined) continue;

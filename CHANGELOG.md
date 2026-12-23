@@ -867,6 +867,12 @@
   give a wrong number, computed with the global. An assignment to a `bind`
   parameter in the body no longer changes the caller's variable.
 
+- **A local of a `hold` function keeps its value when the body assigns a `bind`
+  parameter later** (CE-4227). With
+  `hold function h(e, bind v) { let r = D(e, v); v = 5; r }` and
+  `function g(x) { h(x^2, x) }`, `g(3)` gave `10`, the derivative at 5, and now
+  gives `6`. In the same way, `h(w^2, w)` gave `10` and now gives `2w`.
+
 - **A derivative, an integral, a limit or a solution in a function or a list
   that a function returns has the values of the local variables** (CE-4194).
   With `function g(x) { let k = 2; z => D(k*t, t) }`, `g(3)(1)` is now 2; it was
