@@ -221,6 +221,16 @@
 - **Limits that need more than four applications of L'Hôpital's rule work
   again** (CE-4074). For example, `limit(x^6*ln(x)/x^5,x,0,1)` gives `0`.
 
+- **The import of a module that writes a constant in a function names the write**
+  (CE-4106). When `m.epsil` holds `const k = [1, 2]` and
+  `function w() { k[1] = 5; 1.0 }`, a run of a program that imports the module
+  gave "The module … cannot be loaded: `w` changes a variable outside it or
+  makes an assumption: declare the `scope` effect", which does not correct the
+  module. It now gives "cannot assign a value to the constant `k`", with the
+  line and the column of the assignment. When the check of a module finds an
+  error in the first statement that fails or before it, a run now gives the
+  same error as `epsil check`.
+
 ## 0.234.0 _2026-12-22_
 
 ### New Features

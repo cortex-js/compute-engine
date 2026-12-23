@@ -33,7 +33,11 @@ import {
   type ParsingDiagnostic,
 } from './diagnostics.js';
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
-import { executeEpsil, type ExecuteEpsilOptions } from './execute-epsil.js';
+import {
+  executeEpsil,
+  type ExecuteEpsilModuleOptions,
+  type ExecuteEpsilOptions,
+} from './execute-epsil.js';
 import { checkedProgramScope } from './check-epsil.js';
 import { provisionalRegistryRollbackPoint } from '../compute-engine/boxed-expression/provisional-application.js';
 import { islandParser } from './latex-islands.js';
@@ -638,25 +642,40 @@ function createSession(
     const deny = Object.fromEntries(
       Object.keys(ce.effects).map((key) => [key, null])
     );
+    let staticErrors: readonly ParsingDiagnostic[] = [];
+    const runOptions: ExecuteEpsilModuleOptions = {
+      ...options,
+      url: record.id,
+      resolveImport: (request) => answer(record.resolutions, request),
+      containWrites: true,
+      allowHostPragmas: false,
+      onStaticErrors: (errors) => {
+        staticErrors = errors;
+      },
+      // Rule M6: the first statement whose value is an error stops the
+      // run. The run puts the state of the engine back as it unwinds.
+      onStatement: ({ value, range }) => {
+        if (!value.isValid) throw new ModuleStatementFailure(value, range);
+      },
+    };
     ce.pushScope(scope);
     let result;
     try {
       result = ce.withEffects(deny, () =>
-        executeEpsil(ce, record.source!, {
-          ...options,
-          url: record.id,
-          resolveImport: (request) => answer(record.resolutions, request),
-          containWrites: true,
-          allowHostPragmas: false,
-          // Rule M6: the first statement whose value is an error stops the
-          // run. The run puts the state of the engine back as it unwinds.
-          onStatement: ({ value, range }) => {
-            if (!value.isValid) throw new ModuleStatementFailure(value, range);
-          },
-        })
+        executeEpsil(ce, record.source!, runOptions)
       );
     } catch (e) {
       if (!(e instanceof ModuleStatementFailure)) throw e;
+      // When the static check has an error in the failed statement or before
+      // it, the problem is the first error of the check, as in an editor. The
+      // error value can be a consequence of it: the run refuses
+      // `function w() { k[1] = 5; 1.0 }`, with `k` a constant, for its
+      // effects, and the check names the write. The first error can be
+      // written after the failed statement: a `function` statement is checked
+      // and run before the statements around it.
+      const end = e.range[1];
+      if (staticErrors.some((d) => d.range[0] < end))
+        return staticProblemOf(record, staticErrors[0]);
       const error = e.value.errors[0] ?? e.value;
       return {
         message: ['module-failed', record.id, describeError(error.json)],
@@ -666,11 +685,7 @@ function createSession(
       ce.popScope();
     }
     const failed = result.diagnostics.find((d) => d.severity === 'error');
-    if (failed !== undefined)
-      return {
-        message: ['module-failed', record.id, epsilDiagnosticMessage(failed)],
-        notes: [noteAt(record.id, record.source!, failed.range)],
-      };
+    if (failed !== undefined) return staticProblemOf(record, failed);
     if (!result.value.isValid)
       return {
         message: ['module-failed', record.id, result.value.toString()],
@@ -870,18 +885,7 @@ function createSession(
       ? undefined
       : staticErrors[0];
     const problem: Problem | undefined =
-      failed === undefined
-        ? undefined
-        : {
-            message: [
-              'module-failed',
-              record.id,
-              failed.message[0] === 'static-type-error'
-                ? String(failed.message[1])
-                : epsilDiagnosticMessage(failed),
-            ],
-            notes: [noteAt(record.id, record.source!, failed.range)],
-          };
+      failed === undefined ? undefined : staticProblemOf(record, failed);
     cache.set(id, { source: record.source!, dependencies, scope, problem });
     record.staticProblem ??= problem;
     record.scope = scope;
@@ -1152,6 +1156,25 @@ function declaredNames(target: MathJsonExpression | null): string {
     .map((op) => declaredNames(op))
     .filter((names) => names !== '' && names !== '_')
     .join(', ');
+}
+
+/** The problem of the module of `record` whose first error is the diagnostic
+ * `failed` of its static check or of its run. The check of an editor and the
+ * run of the module both make it, so they give the same text. */
+function staticProblemOf(
+  record: ModuleRecord,
+  failed: ParsingDiagnostic
+): Problem {
+  return {
+    message: [
+      'module-failed',
+      record.id,
+      failed.message[0] === 'static-type-error'
+        ? String(failed.message[1])
+        : epsilDiagnosticMessage(failed),
+    ],
+    notes: [noteAt(record.id, record.source!, failed.range)],
+  };
 }
 
 /** Thrown by the run of a module at its first statement whose value is an

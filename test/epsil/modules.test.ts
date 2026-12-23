@@ -814,6 +814,79 @@ describe('the restrictions of a module', () => {
     expect(problems.map((p) => p.code)).toEqual(['module-failed']);
   });
 
+  describe('M6: the error of the static check of the module (CE-4106)', () => {
+    /** The text and the notes of the problem of `/m.epsil`, in a run and in
+     * the check of an editor. */
+    const problemsOfModule = (source: string) => {
+      const main = 'from "./m.epsil" import z';
+      const files = { '/m.epsil': source };
+      const checker = createEpsilModuleChecker(ce, memoryHost(files).host);
+      return {
+        run: runProgram(files, main).problems.map((p) => [p.text, p.notes]),
+        check: checker
+          .check(main, { url: '/main.epsil' })
+          .diagnostics.map((d) => [
+            epsilDiagnosticMessage(d),
+            d.notes!.map((n) => n.message),
+          ]),
+      };
+    };
+    const WRITE =
+      'The module `/m.epsil` cannot be loaded: cannot assign a value to the constant `k`';
+
+    test('the witness: the error names the write, and its place', () => {
+      const { run } = problemsOfModule(
+        'const k = [1, 2]\nfunction w() { k[1] = 5; 1.0 }\nexport const z = 1\n'
+      );
+      expect(run).toEqual([[WRITE, ['in `/m.epsil`, line 2, column 16']]]);
+    });
+
+    test.each([
+      [
+        'a write in a local function',
+        'const k = [1, 2]\nfunction o() { function w() { k[1] = 5; 1.0 }; w() }\nexport const z = o()',
+        WRITE,
+        'line 2, column 31',
+      ],
+      [
+        'a write in a function that no statement refuses',
+        'const k = 1\nfunction w() scope { k = 2 }\nexport const z = 1',
+        WRITE,
+        'line 2, column 22',
+      ],
+      [
+        'an error of the check before the statement that fails first',
+        'const a = ln("a")\nconst k = 1\nfunction w() { k = 3; 1.0 }\nexport const z = 1',
+        'The module `/m.epsil` cannot be loaded: expected `number`, got `string` at `a`',
+        'line 1, column 14',
+      ],
+      [
+        'a write in a function after the statement that fails first',
+        'const k = 1\nconst a = ln("a")\nfunction w() scope { k = 2 }\nexport const z = 1',
+        WRITE,
+        'line 3, column 22',
+      ],
+    ])('the run gives the error of the check: %s', (_, source, text, place) => {
+      const expected = [[text, [`in \`/m.epsil\`, ${place}`]]];
+      expect(problemsOfModule(source)).toEqual({
+        run: expected,
+        check: expected,
+      });
+    });
+
+    test('an error of the run before an error of the check comes first', () => {
+      const { run } = problemsOfModule(
+        'const a = RuntimeError("boom")\nconst k = 1\nk = 2\nexport const z = 1'
+      );
+      expect(run).toEqual([
+        [
+          'The module `/m.epsil` cannot be loaded: boom',
+          ['in `/m.epsil`, line 1, column 1'],
+        ],
+      ]);
+    });
+  });
+
   test('M1: a typed constant is allowed', () => {
     const { problems, value } = runProgram(
       { '/c.epsil': 'export const k: real = 2' },
