@@ -1,0 +1,790 @@
+library	name	form	evaluation	candidate	standaloneCases	signature
+arithmetic	Abs	name:abs	eager	math	real	(complex | infinity | quantity | tuple) -> number
+arithmetic	AbsArg	name:absArg	eager	unlisted	untested	(complex | infinity) -> tuple<+oo | real, real>
+arithmetic	Add	operator:+	lazy	math	untested	(value+) -> value
+arithmetic	AiryAi	name:airyAi	eager	unlisted	untested	(complex | infinity) -> number
+arithmetic	AiryAiPrime	name:airyAiPrime	eager	unlisted	untested	(complex | infinity) -> number
+arithmetic	AiryBi	name:airyBi	eager	unlisted	untested	(complex | infinity) -> number
+arithmetic	AiryBiPrime	name:airyBiPrime	eager	unlisted	untested	(complex | infinity) -> number
+arithmetic	Arg	name:arg	eager	unlisted	untested	(complex | infinity) -> number
+arithmetic	Argument	name:argument	eager	unlisted	untested	(complex | infinity) -> number
+arithmetic	BesselI	name:besselI	eager	service	untested	(order: complex, z: complex | infinity) -> number
+arithmetic	BesselJ	name:besselJ	eager	unlisted	untested	(order: complex, z: complex | infinity) -> number
+arithmetic	BesselK	name:besselK	eager	unlisted	untested	(order: complex, z: complex | infinity) -> number
+arithmetic	BesselY	name:besselY	eager	unlisted	untested	(order: complex, z: complex | infinity) -> number
+arithmetic	Beta	name:beta	eager	unlisted	untested	(complex | infinity, complex | infinity, (complex | infinity)?, (complex | infinity)?) -> number
+arithmetic	Ceil	name:ceil	eager	math	real	(x: broadcastable<real | signed_infinity | ~oo>, step: real?) -> real | signed_infinity | ~oo
+arithmetic	Chop	name:chop	eager	unlisted	untested	(x: broadcastable<T>, tolerance: real<0..>?) -> T where T: number
+arithmetic	Clamp	name:clamp	eager	service	untested	(x: real | signed_infinity, lower: real | signed_infinity, upper: real | signed_infinity) -> real | signed_infinity
+arithmetic	Complex	name:complex	eager	unlisted	untested	(real: nan | real | signed_infinity, imaginary: nan | real | signed_infinity) -> number
+arithmetic	ComplexRoots	name:complexRoots	eager	unlisted	untested	(broadcastable<complex>, integer) -> list<number>
+arithmetic	Conjugate	name:conjugate	eager	service	untested	(T) -> T where T: number
+arithmetic	Denominator	name:denominator	lazy	unlisted	untested	(number) -> nothing | number
+arithmetic	Digamma	name:digamma	eager	unlisted	untested	(complex | infinity) -> number
+arithmetic	DirichletBeta	name:dirichletBeta	eager	unlisted	untested	(complex | infinity) -> number
+arithmetic	DirichletEta	name:dirichletEta	eager	unlisted	untested	(complex | infinity) -> number
+arithmetic	Distance	name:distance	eager	service	untested	(list<list<number>> | list<number> | list<tuple> | tuple, list<list<number>> | list<number> | list<tuple> | tuple) -> number
+arithmetic	Divide	operator:/	eager	math	untested	(complex | infinity, (complex | infinity)+) -> number
+arithmetic	ElementMax	name:elementMax	eager	unlisted	untested	(real | signed_infinity, (real | signed_infinity)+) -> real | signed_infinity
+arithmetic	ElementMin	name:elementMin	eager	unlisted	untested	(real | signed_infinity, (real | signed_infinity)+) -> real | signed_infinity
+arithmetic	Enclosure	name:enclosure	lazy	unlisted	untested	(nan | real | set<real> | signed_infinity, (nan | real | signed_infinity)?) -> enclosure | nan
+arithmetic	EnclosureHull	name:enclosureHull	roles	unlisted	untested	(enclosure | nan | real | signed_infinity, (enclosure | nan | real | signed_infinity)*) -> enclosure | nan
+arithmetic	EnclosureIntersection	name:enclosureIntersection	roles	unlisted	untested	(enclosure | nan | real | signed_infinity, (enclosure | nan | real | signed_infinity)*) -> enclosure | nan
+arithmetic	EnclosureLower	name:enclosureLower	roles	unlisted	untested	(enclosure | nan | real | signed_infinity) -> nan | real | signed_infinity
+arithmetic	EnclosureMidpoint	name:enclosureMidpoint	roles	unlisted	untested	(enclosure | nan | real | signed_infinity) -> nan | real
+arithmetic	EnclosureUpper	name:enclosureUpper	roles	unlisted	untested	(enclosure | nan | real | signed_infinity) -> nan | real | signed_infinity
+arithmetic	EnclosureWidth	name:enclosureWidth	roles	unlisted	untested	(enclosure | nan | real | signed_infinity) -> +oo | nan | real<0..>
+arithmetic	Exp	name:exp	eager	math	real	(number) -> number
+arithmetic	Exp2	name:exp2	eager	unlisted	untested	(number) -> number
+arithmetic	Factorial	operator:!	eager	math	untested	(complex | infinity) -> number
+arithmetic	Factorial2	name:factorial2	eager	unlisted	untested	(complex | infinity) -> number
+arithmetic	Floor	name:floor	eager	math	real	(x: broadcastable<real | signed_infinity | ~oo>, step: real?) -> real | signed_infinity | ~oo
+arithmetic	Fract	name:fract	eager	service	untested	(real | signed_infinity | ~oo) -> real<0..1>
+arithmetic	GCD	name:gcd	eager	unlisted	untested	(any*) -> number
+arithmetic	Gamma	name:gamma	eager	math	real	(complex | infinity, (complex | infinity)?, (complex | infinity)?) -> number
+arithmetic	GammaLn	name:gammaLn	eager	math	real	(complex | infinity) -> number
+arithmetic	HarmonicNumber	name:harmonicNumber	eager	unlisted	untested	(complex | infinity, (complex | infinity)?) -> number
+arithmetic	Heaviside	name:heaviside	eager	unlisted	untested	(real | signed_infinity) -> rational<0..1>
+arithmetic	HurwitzZeta	name:hurwitzZeta	eager	unlisted	untested	(broadcastable<complex | infinity>, broadcastable<complex | infinity>, integer?) -> number
+arithmetic	Im	name:im	eager	service	untested	(complex | infinity) -> number
+arithmetic	Imaginary	name:imaginary	eager	unlisted	untested	(complex | infinity) -> number
+arithmetic	Infimum	name:infimum	eager	unlisted	untested	(value*) -> number
+arithmetic	Interpret	name:interpret	lazy	unlisted	untested	(any) -> any
+arithmetic	IsComposite	name:isComposite	eager	unlisted	untested	(number) -> boolean
+arithmetic	IsEven	name:isEven	eager	unlisted	untested	(number) -> boolean
+arithmetic	IsOdd	name:isOdd	eager	unlisted	untested	(number) -> boolean
+arithmetic	IsPrime	name:isPrime	eager	unlisted	untested	(number) -> boolean
+arithmetic	LCM	name:lcm	eager	unlisted	untested	(any*) -> number
+arithmetic	LambertW	name:lambertW	eager	unlisted	untested	(z: broadcastable<complex | infinity>, branch: integer?) -> number
+arithmetic	Lb	name:lb	eager	unlisted	untested	(number) -> number
+arithmetic	LerchPhi	name:lerchPhi	eager	unlisted	untested	(z: complex, s: complex, a: complex) -> number
+arithmetic	Lg	name:lg	eager	unlisted	untested	(number) -> number
+arithmetic	Ln	name:ln	eager	math	real	(complex | infinity, base: (complex | infinity)?) -> complex | infinity
+arithmetic	Log	name:log	eager	math	real	(complex | infinity, base: (complex | infinity)?) -> number
+arithmetic	Log10	name:log10	eager	unlisted	untested	(number) -> number
+arithmetic	Log2	name:log2	eager	math	real	(number) -> number
+arithmetic	Max	name:max	eager	service	untested	(value*) -> number
+arithmetic	Measurement	name:measurement	lazy	unlisted	untested	(value: value, uncertainty: value) -> measurement
+arithmetic	Min	name:min	eager	service	untested	(value*) -> number
+arithmetic	Mod	operator:%	eager	math	untested	(broadcastable<real>, broadcastable<real>, real?) -> real
+arithmetic	Multiply	operator:*	lazy	math	untested	(number*) -> number
+arithmetic	Negate	operator:-	eager	math	untested	(complex | infinity) -> number
+arithmetic	Numerator	name:numerator	lazy	unlisted	untested	(number) -> nothing | number
+arithmetic	NumeratorDenominator	name:numeratorDenominator	lazy	unlisted	untested	(number) -> nothing | tuple<number, number>
+arithmetic	PlusMinus	relation	eager	unlisted	untested	(value, value) -> list
+arithmetic	PolyGamma	name:polyGamma	eager	unlisted	untested	(order: integer, complex | infinity) -> number
+arithmetic	Power	operator:^,**	eager	math	untested	(complex | infinity, complex | signed_infinity) -> number
+arithmetic	PreDecrement	grammar	eager	unlisted	untested	(number) -> number
+arithmetic	PreIncrement	grammar	eager	unlisted	untested	(number) -> number
+arithmetic	Product	name:product	roles	math	untested	(any, tuple*) -> number
+arithmetic	Rational	name:rational	eager	unlisted	untested	((integer, integer) -> rational) | ((real) -> rational)
+arithmetic	Rationalize	name:rationalize	eager	unlisted	untested	(x: broadcastable<real>, tolerance: real<0..>?) -> rational
+arithmetic	Re	name:re	eager	service	untested	(complex | infinity) -> number
+arithmetic	Real	name:real	eager	service	untested	(complex | infinity) -> number
+arithmetic	Remainder	name:remainder	eager	unlisted	untested	(T, T) -> T where T: number
+arithmetic	Root	name:root	eager	unlisted	untested	(complex | infinity, complex | infinity) -> number
+arithmetic	Round	name:round	eager	math	real	(x: broadcastable<real | signed_infinity | ~oo>, step: real?) -> real | signed_infinity | ~oo
+arithmetic	Sign	name:sign	eager	math	real	(complex | signed_infinity | ~oo) -> complex
+arithmetic	Smoothstep	name:smoothstep	eager	service	untested	(edge0: real | signed_infinity, edge1: real | signed_infinity, x: real | signed_infinity) -> nan | real
+arithmetic	Sqrt	name:sqrt	eager	math	real	(complex | infinity) -> complex | infinity
+arithmetic	Square	grammar	eager	unlisted	untested	(number) -> number
+arithmetic	Subtract	operator:-	eager	math	untested	(number+) -> number
+arithmetic	Sum	name:sum	roles	math	untested	(any, tuple*) -> number
+arithmetic	Supremum	name:supremum	eager	unlisted	untested	(value*) -> number
+arithmetic	Trigamma	name:trigamma	eager	unlisted	untested	(complex | infinity) -> number
+arithmetic	Truncate	name:truncate	eager	math	real	(x: broadcastable<real | signed_infinity | ~oo>, step: real?) -> real | signed_infinity | ~oo
+arithmetic	Zeta	name:zeta	eager	unlisted	untested	(s: complex | infinity, a: (complex | infinity)?) -> number
+calculus	BigO	name:bigO	eager	unlisted	untested	(value) -> number
+calculus	CircleContour	name:circleContour	eager	unlisted	untested	(center: complex, radius: real, orientation: integer?) -> expression
+calculus	CircularIntegrate	name:circularIntegrate	roles	unlisted	untested	(function, limits+) -> number
+calculus	ContourIntegrate	name:contourIntegrate	roles	unlisted	untested	(expression, variable: symbol, contour: expression) -> number
+calculus	D	canonical:D	roles	unlisted	untested	(expression, variables: symbol*) -> expression
+calculus	DSolve	name:dSolve	lazy	unlisted	untested	(equation: expression, dependent: symbol, variable: symbol) -> expression
+calculus	Derivative	name:derivative	lazy	unlisted	untested	(function, order: integer<0..>*) -> function
+calculus	Integrate	name:integrate	roles	unlisted	untested	(function, limits+) -> list<tuple> | number | tensor | tuple
+calculus	InterpolatingFunction	name:interpolatingFunction	lazy	unlisted	untested	(list<any>, number?) -> number
+calculus	JacobianMatrix	name:jacobianMatrix	lazy	unlisted	untested	(fs: any, variables: any?) -> value
+calculus	Limit	name:limit	lazy	unlisted	untested	(function, point: number, direction: number?) -> number
+calculus	Limits	engine-bound:limits	lazy	unlisted	untested	(index: symbol, lower: value, upper: value, step: value?) -> tuple
+calculus	ND	name:nd	lazy	service	untested	(function, at: number) -> list<number> | number | tuple
+calculus	NDSolve	name:ndSolve	lazy	unlisted	untested	(equation: expression, dependent: symbol, limits: symbol | tuple, initial: number, steps: number?) -> list
+calculus	NDSolveFunction	name:ndSolveFunction	roles	unlisted	untested	(equation: expression, dependent: symbol, limits: symbol | tuple, initial: number) -> function
+calculus	NIntegrate	name:nIntegrate	lazy	service	untested	(function, lower: number, upper: number) -> number
+calculus	NLimit	name:nLimit	lazy	unlisted	untested	(function, point: number, direction: number?) -> number
+calculus	Normal	name:normal	lazy	unlisted	untested	(value) -> value
+calculus	PolygonContour	name:polygonContour	eager	unlisted	untested	(vertices: list<complex>, orientation: integer?) -> expression
+calculus	RSolve	name:rSolve	lazy	unlisted	untested	(equation: expression, dependent: symbol, index: symbol) -> expression
+calculus	RealLineContour	name:realLineContour	eager	unlisted	untested	(principalValue: boolean?) -> expression
+calculus	RectangleContour	name:rectangleContour	eager	unlisted	untested	(lowerLeft: complex, upperRight: complex, orientation: integer?) -> expression
+calculus	Residue	name:residue	lazy	unlisted	untested	(expression, variable: symbol, point: value) -> number
+calculus	Series	name:series	roles	unlisted	untested	(expression, variable: symbol?, point: value?, order: number?) -> number
+collections	Adjoin	name:adjoin	eager	unlisted	untested	(set<any>, any+) -> set
+collections	All	name:all	lazy	service	untested	(xs: collection<T>, predicate: ((T) any -> boolean)?) -> boolean where T
+collections	Any	name:any	lazy	service	untested	(xs: collection<T>, predicate: ((T) any -> boolean)?) -> boolean where T
+collections	Append	name:append	eager	service	untested	(collection<any>, any+) -> collection
+collections	ArgMax	name:argMax	lazy	tensor	untested	(xs: indexed_collection<T>, key: ((T) any -> unknown)?) -> integer where T
+collections	ArgMin	name:argMin	lazy	service	untested	(xs: indexed_collection<T>, key: ((T) any -> unknown)?) -> integer where T
+collections	ArrayFrom	name:arrayFrom	roles	service	untested	(value, string?) state -> array
+collections	At	grammar	eager	service	untested	(value: any, index: (boolean | character | expression<By> | function | indexed_collection<any> | number | set | string)+) -> unknown
+collections	By	name:by	lazy	service	untested	((expression<By> | function)+) -> expression<By>
+collections	Chunk	name:chunk	eager	service	untested	((xs: S, count: integer) -> list<string> where S: string) & ((xs: indexed_collection, count: integer) -> list<list>)
+collections	ChunkBy	name:chunkBy	eager	service	untested	((xs: S, key: (character) any -> unknown) -> list<string> where S: string) & ((xs: indexed_collection<T>, key: (T) any -> unknown) -> list<list<T>> where T: any)
+collections	Closed	name:closed	eager	unlisted	untested	(number) -> number
+collections	Complement	name:complement	eager	service	untested	(set<any>+) -> set
+collections	Contains	name:contains	eager	service	untested	(xs: collection<any>, element: any) -> boolean
+collections	ContainsSequence	name:containsSequence	eager	service	untested	(xs: indexed_collection<T>, needle: indexed_collection<T>) -> boolean where T
+collections	Count	name:count	eager	service	untested	(xs: collection<any>, element: any?, levels: (+oo | integer<1..> | list<+oo | integer<0..>^1> | list<+oo | integer<0..>^2>)?) -> infinity | integer
+collections	CountIf	name:countIf	eager	service	untested	(xs: collection<T>, predicate: (T) any -> boolean) -> integer where T
+collections	Counts	name:counts	eager	service	untested	(xs: collection) -> dictionary<integer>
+collections	Cycle	name:cycle	eager	unlisted	untested	(list<any>) -> list
+collections	Dedup	name:dedup	lazy	service	untested	(collection<any>) -> collection
+collections	DeleteAt	name:deleteAt	eager	service	untested	((xs: T, index: integer) -> T where T: string) & ((xs: indexed_collection<T>, index: integer) -> list<T> where T: any) & ((xs: dictionary<V>, key: string) -> dictionary<V> where V: any)
+collections	Dictionary	literal	lazy	unlisted	untested	(tuple<string, unknown>*) -> dictionary
+collections	DictionaryFrom	name:dictionaryFrom	eager	service	untested	(collection<any>) -> dictionary
+collections	Differences	name:differences	lazy	math	untested	(indexed_collection<any>) -> indexed_collection
+collections	Drop	name:drop	eager	service	untested	((xs: T, count: number) -> T where T: string) & ((xs: indexed_collection<T>, count: number) -> list<T> where T: any)
+collections	DropWhile	name:dropWhile	lazy	service	untested	(xs: indexed_collection<T>, predicate: (T) any -> boolean) -> indexed_collection where T
+collections	Element	operator:in	eager	service	untested	(any, any, boolean?) -> boolean
+collections	EndsWith	name:endsWith	eager	service	untested	(xs: indexed_collection<T>, suffix: indexed_collection<T>) -> boolean where T
+collections	Field	name:field	eager	unlisted	untested	(value: any, field: string) -> unknown
+collections	Filter	name:filter	lazy	service	untested	(xs: collection<T>, predicate: (T) any -> boolean) -> collection where T
+collections	Find	name:find	eager	service	untested	(xs: indexed_collection<T>, predicate: (T) any -> boolean) -> any where T: any
+collections	First	name:first	eager	service	untested	(xs: indexed_collection<any> | tuple, default: any?) -> any
+collections	FlatMap	name:flatMap	lazy	service	untested	(xs: collection<T>, mapping: (T) any -> U) -> list where T, U
+collections	Fold	name:fold	lazy	service	untested	(reducer: (unknown, T) any -> unknown, initial: value, xs: collection<T>) -> value where T
+collections	GroupBy	name:groupBy	eager	service	untested	(xs: collection<T>, key: (T) any -> unknown) -> dictionary<list> where T
+collections	IndexOf	name:indexOf	eager	service	untested	(xs: indexed_collection<any>, element: any) -> integer
+collections	IndexWhere	name:indexWhere	eager	service	untested	(xs: indexed_collection<T>, predicate: (T) any -> boolean) -> integer where T
+collections	Insert	name:insert	eager	service	untested	(xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any
+collections	Intersection	name:intersection	eager	service	untested	(any+) -> set
+collections	Interval	name:interval	lazy	unlisted	untested	(start: number, end: number) -> set<real>
+collections	IsEmpty	name:isEmpty	eager	service	untested	(collection<any>) -> boolean
+collections	Iterate	name:iterate	roles	unlisted	untested	(f: function, initial: any?) -> list
+collections	Join	name:join	eager	service	untested	((T+) -> T where T: string) & (((collection<any> | tuple)*) -> collection) & (((character | collection<any> | tuple)*) -> collection)
+collections	KeyValuePair	operator:->	eager	unlisted	untested	(key: string, value: T) -> tuple<string, T> where T
+collections	Keys	name:keys	eager	service	untested	(dictionary<any>) -> list<string>
+collections	Last	name:last	eager	service	untested	(xs: indexed_collection<any> | tuple, default: any?) -> any
+collections	Length	name:length	eager	service	replay	(any) -> infinity | integer
+collections	Linspace	name:linspace	eager	service	untested	(start: number, end: number?, count: number?) -> list<number>
+collections	List	literal	roles	unlisted	untested	(any*) -> list
+collections	ListFrom	name:listFrom	eager	service	untested	(value*) -> list
+collections	ListJoin	grammar	eager	unlisted	untested	(((collection<any> | tuple)*) -> list) & (((character | collection<any> | tuple)*) -> list)
+collections	Map	name:map	lazy	service	untested	(mapping: (T) any -> U, collection<T>+) -> indexed_collection where T, U
+collections	MatrixSpace	name:matrixSpace	eager	unlisted	untested	(set<number>, integer<1..>, integer<1..>) -> set
+collections	MaxBy	name:maxBy	lazy	service	untested	(xs: collection<T>, key: (T) any -> unknown) -> value where T
+collections	MemberCall	grammar	lazy	unlisted	untested	(receiver: any, member: string, arguments: any*) -> unknown
+collections	MinBy	name:minBy	lazy	service	untested	(xs: collection<T>, key: (T) any -> unknown) -> value where T
+collections	Most	name:most	eager	service	untested	((T) -> T where T: string) & ((indexed_collection<T>) -> list<T> where T: any)
+collections	NotElement	operator:not in,!in	eager	service	untested	(any, any) -> boolean
+collections	NotSubset	relation	eager	unlisted	untested	(lhs: any, rhs: any) -> boolean
+collections	NotSuperset	relation	eager	unlisted	untested	(lhs: any, rhs: any) -> boolean
+collections	NotSupersetEqual	relation	eager	unlisted	untested	(lhs: any, rhs: any) -> boolean
+collections	Open	name:open	eager	unlisted	untested	(number) -> number
+collections	Ordering	name:ordering	eager	service	untested	((xs: indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> boolean | number))?) -> list<integer> where T: any) & ((xs: indexed_collection<T>, order: expression<By>) -> list<integer> where T: any)
+collections	Pair	grammar	eager	unlisted	untested	(first: T, second: U) -> tuple<T, U> where T, U
+collections	Partition	name:partition	eager	service	untested	(xs: indexed_collection<T>, count: ((T) any -> boolean) | integer, step: integer?) -> list<list<T>> where T: any
+collections	PointList	name:pointList	eager	unlisted	untested	(any+) -> any
+collections	PointX	name:pointX	eager	unlisted	untested	(xs: collection<any> | tuple) -> any
+collections	PointY	name:pointY	eager	unlisted	untested	(xs: collection<any> | tuple) -> any
+collections	PointZ	name:pointZ	eager	unlisted	untested	(xs: collection<any> | tuple) -> any
+collections	Position	name:position	eager	unlisted	untested	(xs: indexed_collection<T>, predicate: (T) any -> boolean) -> list<integer> where T: any
+collections	QuotientRing	name:quotientRing	eager	unlisted	untested	(set<any>, any) -> set
+collections	RandomShuffle	name:randomShuffle	eager	service	untested	((T) random -> T where T: string) & ((indexed_collection<T>) random -> list<T> where T: any)
+collections	Range	operator:..	eager	service	untested	(number, number?, step: number?) -> list<number>
+collections	RangeOf	name:rangeOf	eager	unlisted	untested	(xs: indexed_collection<T>, needle: indexed_collection<T>, from: integer?) -> missing | range where T
+collections	Reduce	name:reduce	lazy	service	untested	(xs: collection<T>, reducer: (unknown, T) any -> unknown, initial: value?) -> value where T
+collections	Repeat	name:repeat	roles	service	untested	(value: any, count: integer?) -> list
+collections	ReplaceAt	name:replaceAt	eager	service	untested	((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>) & ((xs: dictionary<any>, key: string, element: any) -> dictionary<any>) & ((xs: list<any>, index: function | list<any> | set, any+) -> list<any>) & ((xs: list<any>, index: integer, function | list<any> | set, any+) -> list<any>)
+collections	ResidueClass	name:residueClass	lazy	unlisted	untested	(k: any, n: any) -> residue
+collections	Rest	name:rest	eager	service	untested	((T) -> T where T: string) & ((indexed_collection<T>) -> list<T> where T: any)
+collections	Reverse	name:reverse	eager	service	untested	((T) -> T where T: string) & ((T) -> T where T: list) & ((indexed_collection<T>) -> list<T> where T: any) & ((O) -> O where O: expression<By>)
+collections	RotateLeft	name:rotateLeft	eager	service	untested	((xs: T, n: integer?) -> T where T: string) & ((xs: T, n: integer?) -> T where T: list) & ((xs: indexed_collection<T>, n: integer?) -> list<T> where T: any)
+collections	RotateRight	name:rotateRight	eager	unlisted	untested	((xs: T, n: integer?) -> T where T: string) & ((xs: T, n: integer?) -> T where T: list) & ((xs: indexed_collection<T>, n: integer?) -> list<T> where T: any)
+collections	Scan	name:scan	lazy	service	untested	(xs: indexed_collection<T>, reducer: (unknown, T) any -> unknown, initial: value?) -> indexed_collection where T
+collections	Second	name:second	eager	service	untested	(xs: indexed_collection<any> | tuple) -> any
+collections	Set	name:set	roles	service	untested	(any*) -> set
+collections	SetFrom	name:setFrom	roles	service	untested	(value*) -> set
+collections	SetMinus	name:setMinus	eager	service	untested	(set<any>, value*) -> set
+collections	Single	grammar	eager	unlisted	untested	(value: T) -> tuple<T> where T
+collections	Slice	name:slice	eager	service	untested	((value: T, span: range) -> T where T: string) & ((value: T, start: number, end: number) -> T where T: string) & ((value: indexed_collection<T>, span: range) -> list<T> where T: any) & ((value: indexed_collection<T>, start: number, end: number) -> list<T> where T: any)
+collections	Sort	name:sort	eager	service	replay,replay,replay,replay,decline,decline,decline,decline	((T, order: (((character) any -> unknown) | ((character, character) any -> boolean | number))?) -> T where T: string) & ((indexed_collection<T>, order: (((T) any -> unknown) | ((any, any) any -> boolean | number))?) -> list<T> where T: any) & ((T, order: expression<By>) -> T where T: string) & ((indexed_collection<T>, order: expression<By>) -> list<T> where T: any)
+collections	StartsWith	name:startsWith	eager	service	untested	(xs: indexed_collection<T>, prefix: indexed_collection<T>) -> boolean where T
+collections	Subset	name:subset	eager	service	untested	(any, any*) -> boolean
+collections	SubsetEqual	name:subsetEqual	eager	service	untested	(any, any*) -> boolean
+collections	Superset	name:superset	eager	unlisted	untested	(any, any*) -> boolean
+collections	SupersetEqual	name:supersetEqual	eager	unlisted	untested	(any, any*) -> boolean
+collections	Swap	name:swap	eager	service	untested	(array, array) state -> nothing
+collections	SymmetricDifference	name:symmetricDifference	eager	service	untested	(set<any>, set<any>) -> set
+collections	Table	name:table	lazy	unlisted	untested	(function, integer+) -> collection
+collections	Tabulate	name:tabulate	lazy	service	untested	(generator: function, integer+) -> list
+collections	Take	name:take	eager	service	untested	((xs: T, count: number) -> T where T: string) & ((xs: indexed_collection<T>, count: number) -> list<T> where T: any)
+collections	TakeWhile	name:takeWhile	lazy	service	untested	(xs: indexed_collection<T>, predicate: (T) any -> boolean) -> indexed_collection where T
+collections	Tally	name:tally	eager	service	untested	(collection<T>) -> tuple<list<T>, list<integer>> where T
+collections	Third	name:third	eager	unlisted	untested	(xs: indexed_collection<any> | tuple) -> any
+collections	Triple	grammar	eager	unlisted	untested	(first: T, second: U, third: V) -> tuple<T, U, V> where T, U, V
+collections	Tuple	literal	eager	service	untested	(any*) -> tuple
+collections	TupleFrom	name:tupleFrom	eager	unlisted	untested	(value*) -> tuple
+collections	Union	name:union	eager	service	untested	(any+) -> set
+collections	Unique	name:unique	eager	service	untested	((xs: T) -> T where T: string) & ((xs: T, test: (character, character) any -> boolean) -> T where T: string) & ((xs: collection<T>) -> list<T> where T: any) & ((xs: collection<T>, test: (T, T) any -> boolean) -> list<T> where T: any)
+collections	Values	name:values	eager	service	untested	(dictionary<any>) -> list
+collections	VectorSpace	name:vectorSpace	eager	unlisted	untested	(set<number>, integer<1..>) -> set
+collections	Zip	name:zip	eager	service	untested	(indexed_collection<any>+) -> list
+collections	_IndexSpan	internal	eager	service	untested	(any, any, any) -> list<integer>
+collections	_ScalarIndex	internal	eager	service	untested	(integer) -> integer
+colors	AsHsl	name:asHsl	eager	service	untested	(color | string | tuple) -> color
+colors	AsHsv	name:asHsv	eager	service	untested	(color | string | tuple) -> color
+colors	AsOklab	name:asOklab	eager	service	untested	(color | string | tuple) -> color
+colors	AsOklch	name:asOklch	eager	service	untested	(color | string | tuple) -> color
+colors	AsRgb	name:asRgb	eager	service	untested	(color | string | tuple) -> color
+colors	Color	name:color	eager	service	untested	(string) -> color
+colors	ColorContrast	name:colorContrast	eager	service	untested	(background: color | string | tuple, foreground: color | string | tuple) -> number
+colors	ColorDelta	name:colorDelta	eager	service	untested	(color | string | tuple, color | string | tuple) -> number
+colors	ColorFromColorspace	name:colorFromColorspace	eager	service	untested	(channels: color | tuple, space: string) -> color
+colors	ColorMatches	name:colorMatches	eager	service	untested	(color: color, other: color, tolerance: number) -> boolean
+colors	ColorMix	name:colorMix	eager	service	untested	(a: color | string | tuple, b: color | string | tuple, ratio: number?) -> color
+colors	ColorToColorspace	name:colorToColorspace	eager	service	untested	(color: color | string | tuple, space: string) -> tuple
+colors	ColorToString	name:colorToString	eager	service	untested	(color: color | string | tuple, format: string?) -> string
+colors	ColorUpdate	name:colorUpdate	eager	service	untested	(color: color, channels: dictionary) -> color
+colors	Colormap	name:colormap	eager	service	untested	(string, number?) -> color | list<color>
+colors	ContrastingColor	name:contrastingColor	eager	service	untested	(background: color | string | tuple, a: (color | string | tuple)?, b: (color | string | tuple)?) -> color
+colors	GamutMap	name:gamutMap	eager	service	untested	(color: color | string | tuple, gamut: string?) -> color
+colors	Hsl	name:hsl	eager	service	untested	(h: nan | real | signed_infinity, s: nan | real | signed_infinity, l: nan | real | signed_infinity, alpha: (nan | real | signed_infinity)?) -> color
+colors	Hsv	name:hsv	eager	service	untested	(h: nan | real | signed_infinity, s: nan | real | signed_infinity, v: nan | real | signed_infinity, alpha: (nan | real | signed_infinity)?) -> color
+colors	Oklab	name:oklab	eager	service	untested	(l: nan | real | signed_infinity, a: nan | real | signed_infinity, b: nan | real | signed_infinity, alpha: (nan | real | signed_infinity)?) -> color
+colors	Oklch	name:oklch	eager	service	untested	(l: nan | real | signed_infinity, c: nan | real | signed_infinity, h: nan | real | signed_infinity, alpha: (nan | real | signed_infinity)?) -> color
+colors	Rgb	name:rgb	eager	service	untested	(r: nan | real | signed_infinity, g: nan | real | signed_infinity, b: nan | real | signed_infinity, alpha: (nan | real | signed_infinity)?) -> color
+colors	Rgb255	name:rgb255	eager	service	untested	(r: nan | real | signed_infinity, g: nan | real | signed_infinity, b: nan | real | signed_infinity, alpha: (nan | real | signed_infinity)?) -> color
+combinatorics	BellNumber	name:bellNumber	eager	service	untested	(n: integer, x: number?) -> number
+combinatorics	Binomial	name:binomial	eager	math	untested	(n: complex | infinity, k: complex | infinity) -> number
+combinatorics	CartesianProduct	name:cartesianProduct	eager	service	untested	(set<any>+) -> set
+combinatorics	Choose	name:choose	eager	math	untested	(n: complex | infinity, m: complex | infinity) -> number
+combinatorics	Combinations	name:combinations	eager	service	untested	((xs: S, k: integer) -> list<string> where S: string) & ((xs: collection, k: integer) -> list<list>)
+combinatorics	Fibonacci	name:fibonacci	eager	unlisted	untested	(n: integer, x: number?) -> number
+combinatorics	IntegerPartitions	name:integerPartitions	eager	unlisted	untested	(n: integer, k: (+oo | integer | list<+oo | integer> | symbol<All>)?, parts: list<integer>?, count: integer?) -> list<list<integer>>
+combinatorics	Multinomial	name:multinomial	eager	unlisted	untested	(integer+) -> integer
+combinatorics	Permutations	name:permutations	eager	service	untested	((xs: S, k: integer?) -> list<string> where S: string) & ((n: integer<0..>, k: integer?) -> list<list<integer>>) & ((xs: collection, k: integer?) -> list<list>)
+combinatorics	Pochhammer	name:pochhammer	eager	unlisted	untested	(x: complex | infinity, n: complex | infinity) -> number
+combinatorics	PowerSet	name:powerSet	eager	service	untested	(set<any>) -> set
+combinatorics	Subfactorial	name:subfactorial	eager	service	untested	(integer) -> integer
+control-structures	AddTo	operator:+=	lazy	unlisted	untested	(expression, any) scope -> any
+control-structures	Alternatives	grammar	lazy	unlisted	untested	(expression+) -> nothing
+control-structures	Break	keyword:break	eager	unlisted	untested	(value: any?) -> nothing
+control-structures	Comprehension	grammar	roles	unlisted	untested	(body: expression, iterators: expression+) -> list
+control-structures	Condition	grammar	lazy	unlisted	untested	(expression, symbol?) -> boolean
+control-structures	Continue	keyword:continue	eager	unlisted	untested	() -> nothing
+control-structures	FixedPoint	name:fixedPoint	eager	unlisted	untested	(f: function, initial: any, maxIterations: integer?) -> unknown
+control-structures	If	keyword:if	roles	unlisted	untested	(expression, expression, expression?) -> any
+control-structures	Loop	grammar	roles	unlisted	untested	(body: expression, iterators: expression*) -> any
+control-structures	Match	keyword:match	lazy	unlisted	untested	(expression, expression+) -> unknown
+control-structures	MatchCase	grammar	roles	unlisted	untested	(expression, expression, expression?) -> nothing
+control-structures	ParallelComprehension	grammar	roles	unlisted	untested	(body: expression, iterators: expression+) random -> list
+control-structures	ParallelDomain	name:parallelDomain	eager	unlisted	untested	(collection: any) random -> any
+control-structures	ParallelLoop	grammar	roles	unlisted	untested	(body: expression, iterators: expression+) random -> any
+control-structures	Pin	internal	lazy	unlisted	untested	(expression) -> nothing
+control-structures	Which	grammar	roles	unlisted	untested	(expression+) -> unknown
+core	About	name:about	lazy	unlisted	untested	(any) -> dictionary<any>
+core	Angle	name:angle	eager	unlisted	untested	(any+) -> number
+core	Annotated	grammar	lazy	unlisted	untested	(expression, dictionary<any>) -> expression
+core	Apply	name:apply	eager	unlisted	untested	(name: any, arguments: any*) -> unknown
+core	ApplyWhole	name:applyWhole	eager	unlisted	untested	(name: any, arguments: any*) -> unknown
+core	ArbitraryConstant	name:arbitraryConstant	eager	unlisted	untested	(integer) -> number
+core	ArbitraryInteger	name:arbitraryInteger	eager	unlisted	untested	(integer) -> integer
+core	Arc	name:arc	eager	unlisted	untested	(any+) -> number
+core	AssertPresent	operator:?!	lazy	service	untested	(any) -> unknown
+core	Assign	operator::=	lazy	unlisted	untested	(expression | symbol, any) scope -> any
+core	Assume	name:assume	lazy	unlisted	untested	(any) scope -> string
+core	BaseForm	name:baseForm	eager	unlisted	untested	(x: T, base: (number | string)?) -> T where T: number
+core	Block	grammar	roles	unlisted	untested	(unknown*) -> unknown
+core	BuiltinFunction	internal	lazy	unlisted	untested	(string | symbol) -> symbol
+core	CanonicalForm	name:canonicalForm	lazy	unlisted	untested	(any, (string | symbol)*) -> any
+core	CaseFold	name:caseFold	eager	service	untested	(character | string) -> string
+core	CharacterFrom	name:characterFrom	eager	service	untested	(character | string) -> character
+core	Characters	name:characters	eager	service	untested	(character | string) -> list<character>
+core	Coalesce	operator:??	lazy	unlisted	untested	(any+) -> unknown
+core	Colon	grammar	eager	unlisted	untested	(any, any) -> expression
+core	Composition	name:composition	eager	unlisted	untested	(function*) -> function
+core	Conforms	name:conforms	lazy	unlisted	untested	(subject: any, protocols: string+) -> boolean
+core	DecimalString	name:decimalString	eager	service	untested	(x: broadcastable<real>, digits: integer) -> string
+core	Declare	grammar	lazy	unlisted	untested	(symbol, type: (string | symbol)?, value: any?, attributes: dictionary<any>?) scope -> any
+core	DeclareConformance	grammar	lazy	unlisted	untested	(target: string | symbol, protocols: any, whereClauseOrImplementation: any?, implementation: dictionary<any>?) scope -> nothing
+core	DeclareProtocol	grammar	lazy	unlisted	untested	(string | symbol, members: dictionary<any>?, parents: any?, attributes: dictionary<any>?) scope -> nothing
+core	DeclareSumType	grammar	lazy	unlisted	untested	(string | symbol, any*) scope -> nothing
+core	DeclareType	grammar	lazy	unlisted	untested	(string | symbol, type: string | symbol | type, attributes: dictionary<any>?) scope -> nothing
+core	DefineFunction	grammar	lazy	unlisted	untested	(symbol, function, dictionary<any>?) scope -> nothing
+core	Delimiter	grammar	lazy	unlisted	untested	(any, string?) -> any
+core	DigitsFrom	name:digitsFrom	eager	service	untested	(s: character | string, base: (character | integer | string)?) -> integer
+core	Error	name:error	roles	unlisted	untested	(expression<ErrorCode> | string, expression?) -> nothing
+core	ErrorCode	internal	roles	service	untested	(string, any*) -> error
+core	Evaluate	name:evaluate	lazy	unlisted	untested	(any) -> unknown
+core	EvaluateAt	name:evaluateAt	lazy	unlisted	untested	(f: function, lower: expression, upper: expression?) -> unknown
+core	Export	keyword:export	lazy	unlisted	untested	(any*) -> nothing
+core	FindRoot	name:findRoot	lazy	unlisted	untested	(equations: any, params: list<symbol | tuple> | symbol | tuple, options: dictionary?) -> dictionary
+core	Function	keyword:function	lazy	unlisted	untested	(expression, (function | symbol)*) -> function
+core	GraphemeClusters	name:graphemeClusters	eager	service	untested	(character | string) -> list<character>
+core	Head	name:head	lazy	unlisted	untested	(any) -> symbol
+core	Hold	grammar	roles	unlisted	untested	(any) -> unknown
+core	HoldValues	grammar	lazy	unlisted	untested	(any, any?) -> expression
+core	HorizontalSpacing	grammar	eager	unlisted	untested	(number) -> nothing
+core	Identity	name:identity	eager	unlisted	untested	(T) -> T where T
+core	Import	keyword:import	lazy	unlisted	untested	(any*) -> nothing
+core	IndexedSequence	grammar	lazy	unlisted	untested	(any, symbol, any, any?) -> expression
+core	Input	name:input	eager	unlisted	untested	(prompt: string?) console -> nothing | string
+core	IntegerString	name:integerString	eager	service	untested	(n: broadcastable<integer>, base: integer?, length: integer?) -> string
+core	InvisibleOperator	grammar	lazy	unlisted	untested	function
+core	IsError	name:isError	lazy	service	untested	(any) -> boolean
+core	IsMissing	name:isMissing	eager	service	untested	(any) -> boolean
+core	Latex	grammar	roles	unlisted	untested	(any+) -> string
+core	LatexString	grammar	eager	unlisted	untested	(string) -> string
+core	MatchesType	grammar	lazy	unlisted	untested	(subject: any, type: string | type) -> boolean
+core	Module	grammar	lazy	unlisted	untested	(symbol, string?) -> unknown
+core	N	canonical:N	lazy	service	untested	(any, (real | tuple<+oo | real<1..>, +oo | real>)?) -> unknown
+core	NSolve	name:nSolve	lazy	unlisted	untested	(any, any*) -> list
+core	NamedArgument	grammar	lazy	unlisted	untested	(string, any) -> nothing
+core	NumberFrom	name:numberFrom	eager	service	untested	(s: character | string, base: (character | integer | string)?) -> number
+core	NumericApproximation	name:numericApproximation	lazy	unlisted	untested	(any) -> unknown
+core	Object	internal	eager	unlisted	untested	(any, string?) -> unknown
+core	Optional	grammar	lazy	unlisted	untested	(any, any) -> nothing
+core	OverParen	grammar	eager	unlisted	untested	(any+) -> expression
+core	PadEnd	name:padEnd	eager	service	untested	(s: character | string, n: integer, pad: (character | string)?) -> string
+core	PadStart	name:padStart	eager	service	untested	(s: character | string, n: integer, pad: (character | string)?) -> string
+core	Parallel	name:parallel	eager	unlisted	untested	(any, any) -> expression
+core	Parse	name:parse	eager	unlisted	untested	(string) any -> any
+core	Perpendicular	name:perpendicular	eager	unlisted	untested	(any, any) -> expression
+core	Pipe	operator:|>,~>	lazy	unlisted	untested	(value, collection<expression<Rule>> | dictionary | expression<By> | expression<Rule> | function | set | tuple) -> unknown
+core	Prescript	name:prescript	eager	unlisted	untested	(T, any, any) -> T where T
+core	Prime	name:prime	eager	unlisted	untested	(T, integer?) -> T where T
+core	Print	name:print	eager	unlisted	untested	(any*) console -> nothing
+core	Program	name:program	roles	unlisted	untested	(unknown*) -> unknown
+core	ProtocolMember	internal	eager	unlisted	untested	(protocol: string, member: string, arguments: any*) -> unknown
+core	ProtocolProperty	internal	eager	unlisted	untested	(protocol: string, property: string, receiver: any, value: any?) -> unknown
+core	Quadrilateral	name:quadrilateral	eager	unlisted	untested	(any+) -> expression
+core	Random	name:random	eager	service	untested	((collection<any> | set<real>)?) random -> any
+core	RandomChoice	name:randomChoice	eager	service	untested	((T, k: number) random -> T where T: string) & ((collection<any> | set<real>, k: number) random -> list<any>)
+core	RandomExpression	name:randomExpression	eager	unlisted	untested	() entropy -> expression
+core	ReleaseHold	grammar	lazy	unlisted	untested	(any) -> unknown
+core	ReplaceAll	name:replaceAll	lazy	unlisted	untested	(any, (collection<expression<Rule> | nothing> | expression<Rule> | nothing)+) -> any
+core	Rule	grammar	lazy	unlisted	untested	(match: expression, replace: expression, predicate: function?) -> expression<Rule>
+core	RuntimeError	internal	eager	service	untested	(expression<ErrorCode> | string) -> never
+core	Sequence	grammar	lazy	unlisted	untested	function
+core	Signature	internal	lazy	unlisted	untested	(symbol) -> nothing | string
+core	Simplify	name:simplify	lazy	service	untested	(any, assumptions: any?) -> expression
+core	Solve	name:solve	lazy	unlisted	untested	(any, any*) -> list
+core	Spread	grammar	lazy	unlisted	untested	(any) -> unknown
+core	String	literal	eager	service	untested	(any*) -> string
+core	StringCompare	name:stringCompare	eager	service	untested	(character | string, character | string) -> integer
+core	StringFrom	name:stringFrom	eager	service	untested	(any, format: string?) -> string
+core	StringJoin	name:stringJoin	eager	service	untested	(list<character | string>, separator: (character | string)?) -> string
+core	StringRepeat	name:stringRepeat	eager	service	untested	(character | string, n: integer) -> string
+core	StringReplace	name:stringReplace	eager	service	untested	((character | string, character | string, character | string, count: integer?) -> string) & ((character | string, regexp, character | string, count: integer?) -> string) & ((character | string, regexp, function, count: integer?) -> string)
+core	StringSplit	name:stringSplit	eager	service	untested	((character | string, (character | string)?) -> list<string>) & ((character | string, regexp) -> list<string>)
+core	Subscript	grammar	lazy	unlisted	untested	(collection<any>, any) -> any
+core	Subtype	internal	eager	unlisted	untested	(subtype: string | type, supertype: string | type) -> boolean
+core	Symbol	name:symbol	lazy	service	untested	(any*) -> unknown
+core	Tail	name:tail	lazy	service	untested	(any) -> collection
+core	Text	grammar	eager	unlisted	untested	(any*) -> string
+core	Timing	name:timing	lazy	service	untested	(value, repeat: integer?) -> tuple<number, value>
+core	To	name:to	eager	unlisted	untested	(any, any) -> nothing
+core	ToLowerCase	name:toLowerCase	eager	service	untested	(character | string) -> string
+core	ToUpperCase	name:toUpperCase	eager	service	replay	(character | string) -> string
+core	Triangle	name:triangle	eager	unlisted	untested	(any+) -> expression
+core	Trim	name:trim	eager	service	untested	(broadcastable<character | string>, chars: (character | collection<character | string> | string)?) -> string
+core	TrimEnd	name:trimEnd	eager	service	untested	(broadcastable<character | string>, chars: (character | collection<character | string> | string)?) -> string
+core	TrimStart	name:trimStart	eager	service	untested	(broadcastable<character | string>, chars: (character | collection<character | string> | string)?) -> string
+core	Type	name:type	lazy	unlisted	untested	(any) -> type
+core	TypeFrom	name:typeFrom	eager	unlisted	untested	(text: string) -> type
+core	Typed	grammar	roles	unlisted	untested	(any, string | symbol) -> unknown
+core	Unevaluated	grammar	lazy	unlisted	untested	(any) -> unknown
+core	UnicodeScalars	name:unicodeScalars	eager	service	untested	(character | string) -> list<integer>
+core	Utf16	name:utf16	eager	unlisted	untested	(character | string) -> list<integer>
+core	Utf8	name:utf8	eager	service	untested	(character | string) -> list<integer>
+core	Wildcard	grammar	eager	unlisted	untested	(symbol) -> symbol
+core	WildcardOptionalSequence	grammar	eager	unlisted	untested	(symbol) -> symbol
+core	WildcardSequence	grammar	eager	unlisted	untested	(symbol) -> symbol
+core	WithRandomSeed	name:withRandomSeed	lazy	unlisted	untested	(seed: real | string, body: any) -> expression
+fractals	Julia	name:julia	eager	service	untested	(z: complex, c: complex, maxIterations: integer) -> real
+fractals	Mandelbrot	name:mandelbrot	eager	service	untested	(c: complex, maxIterations: integer) -> real
+linear-algebra	AdjugateMatrix	name:adjugateMatrix	eager	unlisted	untested	(matrix) -> matrix
+linear-algebra	CharacteristicPolynomial	name:characteristicPolynomial	eager	unlisted	untested	(matrix, variable: any?) -> expression
+linear-algebra	CholeskyDecomposition	name:choleskyDecomposition	eager	unlisted	untested	(matrix) -> matrix
+linear-algebra	ConjugateTranspose	name:conjugateTranspose	eager	tensor	untested	(value, axis1: integer?, axis2: integer?) -> value
+linear-algebra	Cross	name:cross	eager	tensor	untested	(tuple | vector, tuple | vector) -> tuple | vector
+linear-algebra	Degree	name:degree	eager	unlisted	untested	(value) -> integer
+linear-algebra	Det	name:det	eager	service	untested	(matrix) -> number
+linear-algebra	Determinant	name:determinant	eager	service	untested	(matrix) -> number
+linear-algebra	Diagonal	name:diagonal	eager	unlisted	untested	(value) -> value
+linear-algebra	Dimension	name:dimension	roles	unlisted	untested	(value) -> integer
+linear-algebra	Dot	name:dot	eager	tensor	untested	(list<tuple> | matrix | tuple | vector, list<tuple> | matrix | tuple | vector) -> value
+linear-algebra	Eigen	name:eigen	eager	unlisted	untested	(matrix) -> tuple
+linear-algebra	Eigenvalues	name:eigenvalues	eager	service	untested	(matrix) -> list
+linear-algebra	Eigenvectors	name:eigenvectors	eager	unlisted	untested	(matrix) -> list
+linear-algebra	Fill	name:fill	eager	service	untested	(value: any, integer+) -> list
+linear-algebra	Flatten	name:flatten	eager	service	untested	(value, depth: (+oo | integer)?) -> list
+linear-algebra	Fourier	name:fourier	eager	unlisted	untested	(data: matrix | vector, options: dictionary?) -> list
+linear-algebra	HadamardProduct	name:hadamardProduct	eager	unlisted	untested	(matrix | vector, matrix | vector) -> matrix | vector
+linear-algebra	Hom	name:hom	eager	unlisted	untested	(value*) -> value
+linear-algebra	IdentityMatrix	name:identityMatrix	eager	service	untested	(integer) -> matrix
+linear-algebra	Inverse	name:inverse	eager	service	untested	(matrix) -> matrix
+linear-algebra	InverseFourier	name:inverseFourier	eager	unlisted	untested	(data: matrix | vector, options: dictionary?) -> list
+linear-algebra	IsDiagonal	name:isDiagonal	eager	unlisted	untested	(value) -> boolean
+linear-algebra	IsSquareMatrix	name:isSquareMatrix	eager	unlisted	untested	(value) -> boolean
+linear-algebra	IsSymmetric	name:isSymmetric	eager	unlisted	untested	(value) -> boolean
+linear-algebra	Kernel	name:kernel	eager	service	untested	(value, options: dictionary?) -> list
+linear-algebra	LUDecomposition	name:luDecomposition	eager	unlisted	untested	(matrix) -> tuple
+linear-algebra	LinearSolve	name:linearSolve	eager	tensor	untested	(matrix, matrix | vector) -> matrix | vector
+linear-algebra	Matrix	name:matrix	lazy	unlisted	untested	(matrix, delimiters: string?, format: string?) -> matrix
+linear-algebra	MatrixExp	name:matrixExp	eager	unlisted	untested	(matrix) -> matrix
+linear-algebra	MatrixMultiply	name:matrixMultiply	eager	tensor	untested	(matrix | vector, matrix | vector) -> matrix | number | vector
+linear-algebra	MatrixPower	name:matrixPower	eager	tensor	untested	(matrix, real) -> matrix
+linear-algebra	MatrixRank	name:matrixRank	eager	service	untested	(value, options: dictionary?) -> integer
+linear-algebra	Norm	name:norm	eager	tensor	untested	(list<tuple> | number | tensor | tuple, (+oo | real | string)?) -> +oo | nan | real
+linear-algebra	Ones	name:ones	eager	unlisted	untested	(integer+) -> list
+linear-algebra	OnesMatrix	name:onesMatrix	eager	unlisted	untested	(rows: integer, columns: integer?) -> matrix
+linear-algebra	PseudoInverse	name:pseudoInverse	eager	unlisted	untested	(matrix) -> matrix
+linear-algebra	QRDecomposition	name:qrDecomposition	eager	unlisted	untested	(matrix) -> tuple
+linear-algebra	Rank	name:rank	eager	unlisted	untested	(value) -> integer
+linear-algebra	Reshape	name:reshape	eager	service	untested	(value, tuple) -> value
+linear-algebra	RowReduce	name:rowReduce	eager	service	untested	(matrix, options: dictionary?) -> matrix
+linear-algebra	SVD	name:svd	eager	unlisted	untested	(matrix) -> tuple
+linear-algebra	Shape	name:shape	eager	service	untested	(value) -> tuple
+linear-algebra	SingularValues	name:singularValues	eager	unlisted	untested	(matrix) -> list
+linear-algebra	Trace	name:trace	eager	tensor	untested	(number | tensor, axis1: integer?, axis2: integer?) -> number | tensor
+linear-algebra	Transpose	name:transpose	eager	tensor	untested	(value, axis1: integer?, axis2: integer?) -> value
+linear-algebra	Vector	name:vector	lazy	unlisted	untested	(any+) -> vector
+linear-algebra	ZeroMatrix	name:zeroMatrix	eager	service	untested	(rows: integer, columns: integer?) -> matrix
+linear-algebra	Zeros	name:zeros	eager	service	untested	(integer+) -> list
+logic	And	operator:and,&&	lazy	unlisted	replay,decline	(boolean+) -> boolean
+logic	Boole	name:boole	eager	service	untested	(boolean) -> integer
+logic	Equivalent	name:equivalent	eager	service	untested	(boolean, boolean) -> boolean
+logic	Exists	name:exists	roles	unlisted	untested	(value, boolean) -> boolean
+logic	ExistsUnique	name:existsUnique	roles	unlisted	untested	(value, boolean) -> boolean
+logic	ForAll	name:forAll	roles	unlisted	untested	(value, boolean) -> boolean
+logic	Implies	name:implies	lazy	service	untested	(antecedent: boolean, consequent: boolean) -> boolean
+logic	IsSatisfiable	name:isSatisfiable	eager	service	untested	(boolean) -> boolean
+logic	IsTautology	name:isTautology	eager	service	untested	(boolean) -> boolean
+logic	IsTrue	name:isTrue	eager	service	untested	(any) -> boolean
+logic	KroneckerDelta	name:kroneckerDelta	eager	service	untested	(value+) -> integer
+logic	MinimalCNF	name:minimalCNF	eager	service	untested	(boolean) -> boolean
+logic	MinimalDNF	name:minimalDNF	eager	service	untested	(boolean) -> boolean
+logic	Nand	name:nand	lazy	service	untested	(boolean+) -> boolean
+logic	Nor	name:nor	lazy	service	untested	(boolean+) -> boolean
+logic	Not	operator:not,!	eager	service	untested	(boolean) -> boolean
+logic	NotExists	name:notExists	roles	unlisted	untested	(value, boolean) -> boolean
+logic	NotForAll	name:notForAll	roles	unlisted	untested	(value, boolean) -> boolean
+logic	Or	operator:or,||	lazy	unlisted	untested	(boolean+) -> boolean
+logic	Predicate	internal	lazy	unlisted	untested	(symbol, value+) -> boolean
+logic	PrimeImplicants	name:primeImplicants	eager	service	untested	(boolean) -> list
+logic	PrimeImplicates	name:primeImplicates	eager	service	untested	(boolean) -> list
+logic	ToCNF	name:toCNF	eager	service	untested	(boolean) -> boolean
+logic	ToDNF	name:toDNF	eager	service	untested	(boolean) -> boolean
+logic	TruthTable	name:truthTable	eager	service	untested	(boolean) -> list
+logic	Xor	name:xor	eager	service	untested	(boolean+) -> boolean
+number-theory	AlgebraicNumberNorm	name:algebraicNumberNorm	roles	unlisted	untested	(number) -> number
+number-theory	AlgebraicNumberTrace	name:algebraicNumberTrace	roles	unlisted	untested	(number) -> number
+number-theory	BernoulliB	name:bernoulliB	eager	unlisted	untested	(integer) -> rational
+number-theory	BitAnd	name:bitAnd	eager	service	untested	(integer, integer+) -> integer
+number-theory	BitCount	name:bitCount	eager	service	untested	(integer) -> integer<0..>
+number-theory	BitGet	name:bitGet	eager	service	untested	(n: integer, k: integer) -> integer<0..1>
+number-theory	BitLength	name:bitLength	eager	service	untested	(integer) -> integer<0..>
+number-theory	BitNot	name:bitNot	eager	unlisted	untested	(integer) -> integer
+number-theory	BitOr	name:bitOr	eager	service	untested	(integer, integer+) -> integer
+number-theory	BitRotateLeft	name:bitRotateLeft	eager	service	untested	(n: broadcastable<integer>, k: broadcastable<integer>, width: integer) -> integer<0..>
+number-theory	BitRotateRight	name:bitRotateRight	eager	service	untested	(n: broadcastable<integer>, k: broadcastable<integer>, width: integer) -> integer<0..>
+number-theory	BitShiftLeft	name:bitShiftLeft	eager	service	untested	(n: integer, k: integer) -> integer
+number-theory	BitShiftRight	name:bitShiftRight	eager	service	untested	(n: integer, k: integer) -> integer
+number-theory	BitXor	name:bitXor	eager	service	untested	(integer, integer+) -> integer
+number-theory	CarmichaelLambda	name:carmichaelLambda	eager	unlisted	untested	(integer) -> integer
+number-theory	CatalanNumber	name:catalanNumber	eager	unlisted	untested	(real) -> number
+number-theory	ChineseRemainder	name:chineseRemainder	eager	unlisted	untested	(residues: collection<integer>, moduli: collection<integer>, lower: integer?) -> integer
+number-theory	ContinuedFraction	name:continuedFraction	eager	unlisted	untested	(x: broadcastable<real>, count: integer?) -> list<integer | list<integer>>
+number-theory	DigitCount	name:digitCount	eager	unlisted	untested	(n: broadcastable<integer>, base: integer?, digit: broadcastable<integer>?, length: integer?) -> integer | list<integer>
+number-theory	DigitSum	name:digitSum	eager	unlisted	untested	(n: broadcastable<integer>, base: integer?, count: broadcastable<integer>?) -> integer
+number-theory	DirichletCharacter	name:dirichletCharacter	eager	unlisted	untested	(k: integer, j: integer, n: broadcastable<integer>) -> number
+number-theory	DirichletL	name:dirichletL	eager	unlisted	untested	(k: integer, j: integer, s: broadcastable<number>) -> number
+number-theory	Divides	name:divides	eager	unlisted	untested	(integer, integer) -> boolean
+number-theory	DivisorSigma	name:divisorSigma	eager	unlisted	untested	(k: integer, n: integer) -> rational
+number-theory	Divisors	name:divisors	eager	unlisted	untested	(integer) -> list<integer>
+number-theory	EulerE	name:eulerE	eager	unlisted	untested	(n: integer, x: number?) -> number
+number-theory	EulerPhi	name:eulerPhi	eager	unlisted	untested	(integer) -> integer
+number-theory	Eulerian	name:eulerian	eager	unlisted	untested	(n: integer, m: integer) -> integer
+number-theory	ExtendedGCD	name:extendedGCD	eager	unlisted	untested	(integer, integer*) -> tuple
+number-theory	FactorInteger	name:factorInteger	eager	unlisted	untested	(rational) -> list<tuple<integer, integer>>
+number-theory	FromContinuedFraction	name:fromContinuedFraction	eager	unlisted	untested	(collection<any>) -> number
+number-theory	FromDigits	name:fromDigits	eager	service	untested	(digits: collection<any>, base: number?) -> number
+number-theory	IntegerDigits	name:integerDigits	eager	service	untested	(n: broadcastable<integer>, base: integer?, length: integer?) -> list<integer>
+number-theory	IntegerSqrt	name:integerSqrt	eager	unlisted	untested	(integer) -> integer
+number-theory	IsAbundant	name:isAbundant	eager	unlisted	untested	(integer) -> boolean
+number-theory	IsAlgebraicInteger	name:isAlgebraicInteger	roles	unlisted	untested	(number) -> boolean
+number-theory	IsCenteredSquare	name:isCenteredSquare	eager	unlisted	untested	(integer) -> boolean
+number-theory	IsHappy	name:isHappy	eager	unlisted	untested	(integer) -> boolean
+number-theory	IsOctahedral	name:isOctahedral	eager	unlisted	untested	(integer) -> boolean
+number-theory	IsPerfect	name:isPerfect	eager	unlisted	untested	(integer) -> boolean
+number-theory	IsPerfectPower	name:isPerfectPower	eager	unlisted	untested	(integer) -> boolean
+number-theory	IsSquare	name:isSquare	eager	unlisted	untested	(integer) -> boolean
+number-theory	IsSquareFree	name:isSquareFree	eager	unlisted	untested	(rational) -> boolean
+number-theory	IsTriangular	name:isTriangular	eager	unlisted	untested	(integer) -> boolean
+number-theory	JacobiSymbol	name:jacobiSymbol	eager	unlisted	untested	(a: integer, n: integer) -> integer
+number-theory	LegendreSymbol	name:legendreSymbol	eager	unlisted	untested	(a: integer, p: integer) -> integer
+number-theory	Lucas	name:lucas	eager	unlisted	untested	(integer) -> integer
+number-theory	LucasL	name:lucasL	eager	unlisted	untested	(integer) -> integer
+number-theory	MinimalPolynomial	name:minimalPolynomial	roles	unlisted	untested	(a: number, variable: any) -> expression
+number-theory	ModularInverse	name:modularInverse	eager	service	untested	(a: integer, modulus: integer) -> integer
+number-theory	MoebiusMu	name:moebiusMu	eager	unlisted	untested	(integer) -> integer
+number-theory	MultiplicativeOrder	name:multiplicativeOrder	eager	unlisted	untested	(a: integer, modulus: integer, residues: list<integer>?) -> integer
+number-theory	NPartition	name:nPartition	eager	unlisted	untested	(integer) -> integer
+number-theory	NextPrime	name:nextPrime	eager	unlisted	untested	(n: real, k: integer?) -> integer
+number-theory	NotDivides	name:notDivides	eager	unlisted	untested	(integer, integer) -> boolean
+number-theory	NthPrime	name:nthPrime	eager	service	untested	(integer) -> integer
+number-theory	NumberFieldDiscriminant	name:numberFieldDiscriminant	roles	unlisted	untested	(number) -> integer
+number-theory	NumberFieldIntegralBasis	name:numberFieldIntegralBasis	roles	unlisted	untested	(number) -> list<number>
+number-theory	NumberFieldSignature	name:numberFieldSignature	roles	unlisted	untested	(number) -> list<integer>
+number-theory	PartitionsP	name:partitionsP	eager	unlisted	untested	(integer) -> integer
+number-theory	PartitionsQ	name:partitionsQ	eager	unlisted	untested	(integer) -> integer
+number-theory	PolynomialRoot	name:polynomialRoot	roles	unlisted	untested	(polynomial: any, variable: any, index: integer?) -> number
+number-theory	PowerMod	name:powerMod	lazy	unlisted	untested	(base: list<rational> | rational, exponent: list<rational> | rational, modulus: integer | list<integer>) -> integer | list<integer>
+number-theory	PowerModList	name:powerModList	lazy	unlisted	untested	(base: list<rational> | rational, exponent: list<rational> | rational, modulus: integer | list<integer>) -> list<integer> | list<list<integer>>
+number-theory	PrimeFactors	name:primeFactors	eager	unlisted	untested	(integer) -> list<integer>
+number-theory	PrimeNu	name:primeNu	eager	unlisted	untested	(integer) -> integer
+number-theory	PrimeNumber	name:primeNumber	eager	unlisted	untested	(integer) -> integer
+number-theory	PrimeOmega	name:primeOmega	eager	unlisted	untested	(integer) -> integer
+number-theory	PrimePi	name:primePi	eager	unlisted	untested	(real) -> integer
+number-theory	PrimitiveRoot	name:primitiveRoot	eager	unlisted	untested	(integer) -> integer
+number-theory	PrimitiveRootList	name:primitiveRootList	eager	unlisted	untested	(integer) -> list<integer>
+number-theory	Radical	name:radical	eager	unlisted	untested	(integer) -> integer
+number-theory	RandomPrime	name:randomPrime	eager	unlisted	untested	(integer, integer?) random -> integer
+number-theory	RationalReconstruction	name:rationalReconstruction	eager	unlisted	untested	(a: integer, modulus: integer) -> rational
+number-theory	Sigma0	name:sigma0	eager	unlisted	untested	(integer) -> integer
+number-theory	Sigma1	name:sigma1	eager	unlisted	untested	(integer) -> integer
+number-theory	SigmaMinus1	name:sigmaMinus1	eager	unlisted	untested	(integer) -> rational
+number-theory	Stirling	name:stirling	eager	unlisted	untested	(n: integer, m: integer) -> integer
+number-theory	StirlingS1	name:stirlingS1	eager	unlisted	untested	(n: integer, m: integer) -> integer
+number-theory	StirlingS2	name:stirlingS2	eager	unlisted	untested	(n: integer, m: integer) -> integer
+number-theory	Totient	name:totient	eager	unlisted	untested	(integer) -> integer
+polynomials	AlgebraicGenerator	name:algebraicGenerator	lazy	unlisted	untested	(list<number>) -> number
+polynomials	Apart	name:apart	lazy	unlisted	untested	(expr: value, variable: symbol?) -> value
+polynomials	Cancel	name:cancel	lazy	unlisted	untested	(expr: value, variable: symbol?) -> value
+polynomials	CoefficientList	name:coefficientList	lazy	unlisted	untested	(polynomial: value, variable: symbol?) -> list<value>
+polynomials	Discriminant	name:discriminant	lazy	unlisted	untested	(polynomial: value, variable: symbol?) -> value
+polynomials	Distribute	name:distribute	lazy	unlisted	untested	(value) -> value
+polynomials	Expand	name:expand	lazy	unlisted	untested	(value) -> value
+polynomials	ExpandAll	name:expandAll	lazy	unlisted	untested	(value) -> value
+polynomials	Factor	name:factor	lazy	unlisted	untested	(expr: value, variable: symbol?, generator: value?) -> value
+polynomials	GroebnerBasis	name:groebnerBasis	lazy	unlisted	untested	(polynomials: value, variables: value, options: value?) -> list
+polynomials	IsCollected	name:isCollected	lazy	unlisted	untested	(any) -> boolean
+polynomials	IsExpanded	name:isExpanded	lazy	unlisted	untested	(any) -> boolean
+polynomials	IsFactored	name:isFactored	lazy	unlisted	untested	(any) -> boolean
+polynomials	IsLowestTerms	name:isLowestTerms	lazy	unlisted	untested	(any) -> boolean
+polynomials	PartialFraction	name:partialFraction	lazy	unlisted	untested	(expr: value, variable: symbol?) -> value
+polynomials	PiecewiseExpand	name:piecewiseExpand	lazy	unlisted	untested	(value) -> value
+polynomials	Polynomial	name:polynomial	lazy	unlisted	untested	(coefficients: list<value>, variable: symbol) -> value
+polynomials	PolynomialDegree	name:polynomialDegree	lazy	unlisted	untested	(polynomial: value, variable: symbol?) -> integer
+polynomials	PolynomialGCD	name:polynomialGCD	lazy	unlisted	untested	(a: value, b: value, variable: symbol?) -> value
+polynomials	PolynomialQuotient	name:polynomialQuotient	lazy	unlisted	untested	(dividend: value, divisor: value, variable: symbol?) -> value
+polynomials	PolynomialRemainder	name:polynomialRemainder	lazy	unlisted	untested	(dividend: value, divisor: value, variable: symbol?) -> value
+polynomials	PolynomialRoots	name:polynomialRoots	lazy	unlisted	untested	(polynomial: value, variable: symbol?) -> set<value>
+polynomials	Resultant	name:resultant	lazy	unlisted	untested	(a: value, b: value, variable: symbol?) -> value
+polynomials	Together	name:together	lazy	unlisted	untested	(value) -> value
+regexp	IsMatch	name:isMatch	eager	service	untested	(subject: character | string, pattern: regexp) -> boolean
+regexp	RegExp	name:regExp	eager	service	untested	(pattern: string, flags: string?) -> regexp
+regexp	StringMatch	name:stringMatch	eager	service	untested	(subject: character | string, pattern: regexp) -> nothing | record
+regexp	StringMatchAll	name:stringMatchAll	eager	service	untested	(subject: character | string, pattern: regexp) -> list<record>
+relop	Approx	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	ApproxEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	ApproxNotEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	Congruent	name:congruent	eager	unlisted	untested	(number, number, modulo: number) -> boolean
+relop	Equal	operator:==	roles	service	untested	(any, any, any*) -> boolean
+relop	Greater	operator:>	roles	service	untested	(any, any*) -> boolean
+relop	GreaterEqual	operator:>=	roles	service	untested	(any, any*) -> boolean
+relop	IdenticallyEqual	name:identicallyEqual	roles	unlisted	untested	(any, any) -> boolean
+relop	IsSame	name:isSame	lazy	unlisted	untested	(any, any) -> boolean
+relop	Less	operator:<	roles	service	untested	(any, any*) -> boolean
+relop	LessEqual	operator:<=	roles	service	untested	(any, any*) -> boolean
+relop	NotApprox	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	NotApproxEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	NotApproxNotEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	NotEqual	operator:!=	roles	service	untested	(any, any*) -> boolean
+relop	NotGreater	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	NotGreaterNotEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	NotLess	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	NotLessNotEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	NotPrecedes	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	NotSucceeds	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	NotTilde	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	NotTildeEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	NotTildeFullEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	Precedes	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	Same	operator:===	eager	unlisted	untested	(any, any*) -> boolean
+relop	Succeeds	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	Tilde	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	TildeEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	TildeFullEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
+special-functions	AGM	name:agm	eager	unlisted	untested	(complex | infinity, (complex | infinity)?) -> number
+special-functions	AppellF1	name:appellF1	eager	unlisted	untested	(a: complex | infinity, b1: complex | infinity, b2: complex | infinity, c: complex | infinity, x: complex | infinity, y: complex | infinity) -> number
+special-functions	BarnesG	name:barnesG	eager	unlisted	untested	(complex | infinity) -> number
+special-functions	ChebyshevT	name:chebyshevT	eager	unlisted	untested	(degree: real, x: complex) -> number
+special-functions	ChebyshevU	name:chebyshevU	eager	unlisted	untested	(degree: real, x: complex) -> number
+special-functions	ClausenCl	name:clausenCl	eager	unlisted	untested	(n: integer, theta: real) -> number
+special-functions	DedekindEta	name:dedekindEta	eager	unlisted	untested	(complex | infinity) -> number
+special-functions	EisensteinE	name:eisensteinE	eager	unlisted	untested	(s: number, tau: complex | infinity) -> number
+special-functions	EllipticE	name:ellipticE	eager	unlisted	untested	(complex | infinity, (complex | infinity)?) -> number
+special-functions	EllipticF	name:ellipticF	eager	unlisted	untested	(phi: complex | infinity, m: complex | infinity) -> number
+special-functions	EllipticK	name:ellipticK	eager	unlisted	untested	(complex | infinity) -> number
+special-functions	EllipticPi	name:ellipticPi	eager	unlisted	untested	(complex | infinity, complex | infinity, (complex | infinity)?) -> number
+special-functions	ExpIntegralE	name:expIntegralE	eager	unlisted	untested	(n: complex | infinity, z: complex | infinity) -> number
+special-functions	ExpIntegralEi	name:expIntegralEi	eager	unlisted	untested	(complex | infinity) -> number
+special-functions	HermiteH	name:hermiteH	eager	unlisted	untested	(degree: real, x: complex) -> number
+special-functions	Hypergeometric1F1	name:hypergeometric1F1	eager	unlisted	untested	(a: complex | infinity, b: complex | infinity, z: complex | infinity) -> number
+special-functions	Hypergeometric2F1	name:hypergeometric2F1	eager	unlisted	untested	(a: complex | infinity, b: complex | infinity, c: complex | infinity, z: complex | infinity) -> number
+special-functions	HypergeometricPFQ	name:hypergeometricPFQ	eager	unlisted	untested	(upper: list<complex>, lower: list<complex>, z: complex) -> number
+special-functions	JacobiTheta	name:jacobiTheta	eager	unlisted	untested	(j: number, z: broadcastable<complex | infinity>, tau: broadcastable<complex | infinity>, r: number?) -> number
+special-functions	LaguerreL	name:laguerreL	eager	unlisted	untested	(degree: real, complex, complex?) -> number
+special-functions	LegendreP	name:legendreP	eager	service	untested	(degree: real, complex, complex?) -> number
+special-functions	LogBarnesG	name:logBarnesG	eager	unlisted	untested	(complex | infinity) -> number
+special-functions	LogGamma	name:logGamma	eager	unlisted	untested	(complex | infinity) -> number
+special-functions	LogIntegral	name:logIntegral	eager	unlisted	untested	(complex | infinity) -> number
+special-functions	PolyLog	name:polyLog	eager	unlisted	untested	(s: complex | infinity, z: complex | infinity) -> number
+special-functions	SphericalHarmonicY	name:sphericalHarmonicY	eager	unlisted	untested	(l: real, m: real, theta: complex, phi: complex) -> number
+special-functions	StieltjesGamma	name:stieltjesGamma	eager	unlisted	untested	(n: integer, a: number?) -> number
+statistics	BetaDistribution	name:betaDistribution	eager	service	untested	(real<0<..>, real<0<..>) -> expression<BetaDistribution>
+statistics	BetaRegularized	name:betaRegularized	eager	service	untested	(complex | infinity, complex | infinity, complex | infinity, (complex | infinity)?) -> number
+statistics	BinCounts	name:binCounts	eager	service	untested	(xs: collection<number>, bins: list<number> | number) -> list<number>
+statistics	BinomialDistribution	name:binomialDistribution	eager	service	untested	(n: integer<0..>, p: real<0..1>) -> expression<BinomialDistribution>
+statistics	CDF	name:cdf	eager	service	untested	(distribution, real | signed_infinity) -> nan | real<0..1>
+statistics	ChiSquareDistribution	name:chiSquareDistribution	eager	service	untested	(real<0<..>) -> expression<ChiSquareDistribution>
+statistics	Correlation	name:correlation	eager	service	untested	(xs: collection<number | tuple>, ys: collection<number>?) -> nan | real<-1..1>
+statistics	Covariance	name:covariance	eager	service	untested	(xs: collection<number | tuple>, ys: collection<number>?) -> nan | real
+statistics	Erf	name:erf	eager	math	real	(complex | signed_infinity, (complex | signed_infinity)?) -> complex
+statistics	ErfInv	name:erfInv	eager	service	untested	(complex | infinity, (complex | infinity)?) -> number
+statistics	Erfc	name:erfc	eager	math	real	(complex | signed_infinity) -> complex
+statistics	Erfi	name:erfi	eager	unlisted	untested	(complex | signed_infinity) -> complex | signed_infinity
+statistics	ExponentialDistribution	name:exponentialDistribution	eager	service	untested	(real<0<..>) -> expression<ExponentialDistribution>
+statistics	FRatioDistribution	name:fRatioDistribution	eager	service	untested	(real<0<..>, real<0<..>) -> expression<FRatioDistribution>
+statistics	FindFit	name:findFit	lazy	unlisted	untested	(data: any, model: any, params: any, vars: any, options: dictionary?) -> dictionary
+statistics	GammaDistribution	name:gammaDistribution	eager	service	untested	(shape: real<0<..>, scale: real<0<..>) -> expression<GammaDistribution>
+statistics	GammaRegularized	name:gammaRegularized	eager	service	untested	(complex | infinity, complex | infinity, (complex | infinity)?) -> number
+statistics	GeometricDistribution	name:geometricDistribution	eager	service	untested	(real<0..1>) -> expression<GeometricDistribution>
+statistics	Histogram	name:histogram	eager	service	untested	(xs: collection<number>, bins: list<number> | number) -> list<tuple<number, integer>>
+statistics	HypergeometricDistribution	name:hypergeometricDistribution	eager	service	untested	(draws: integer<0..>, successes: integer<0..>, population: integer<0..>) -> expression<HypergeometricDistribution>
+statistics	InterquartileRange	name:interquartileRange	eager	service	untested	((collection<number> | number)+) -> +oo | nan | real<0..>
+statistics	Kurtosis	name:kurtosis	eager	service	untested	((collection<number> | number)+) -> nan | real
+statistics	LinearRegression	name:linearRegression	eager	service	untested	((points: collection<collection<number> | tuple<number, number>>) -> tuple<number, number>) & ((xs: collection<number>, ys: collection<number>) -> tuple<number, number>) & ((points: collection<collection<number> | tuple<number, number>>, variable: number) -> number) & ((xs: collection<number>, ys: collection<number>, variable: number) -> number)
+statistics	Mean	name:mean	eager	service	untested	((collection<number> | collection<tuple> | distribution | number)+) -> number | tuple
+statistics	Median	name:median	eager	service	untested	((collection<number> | number)+) -> nan | real | signed_infinity
+statistics	Mode	name:mode	eager	service	untested	((collection<number> | number)+) -> nan | real | signed_infinity
+statistics	NegativeBinomialDistribution	name:negativeBinomialDistribution	eager	service	untested	(n: integer<1..>, p: real<0..1>) -> expression<NegativeBinomialDistribution>
+statistics	NormalDistribution	name:normalDistribution	eager	service	untested	(mu: real, sigma: real<0<..>) -> expression<NormalDistribution>
+statistics	PDF	name:pdf	eager	service	untested	(distribution, real | signed_infinity) -> nan | real<0..>
+statistics	PoissonDistribution	name:poissonDistribution	eager	service	untested	(real<0<..>) -> expression<PoissonDistribution>
+statistics	PolynomialFit	name:polynomialFit	eager	service	untested	((points: collection<collection<number> | tuple<number, number>>, degree: integer) -> list<number>) & ((xs: collection<number>, ys: collection<number>, degree: integer) -> list<number>) & ((points: collection<collection<number> | tuple<number, number>>, degree: integer, variable: number) -> number) & ((xs: collection<number>, ys: collection<number>, degree: integer, variable: number) -> number)
+statistics	PopulationCovariance	name:populationCovariance	eager	unlisted	untested	(xs: collection<number | tuple>, ys: collection<number>?) -> nan | real
+statistics	PopulationStandardDeviation	name:populationStandardDeviation	eager	unlisted	untested	((collection<number> | number)+) -> nan | real<0..>
+statistics	PopulationVariance	name:populationVariance	eager	tensor	untested	((collection<number> | number)+) -> nan | real<0..>
+statistics	Quantile	name:quantile	eager	service	untested	(collection<number> | distribution, broadcastable<real<0..1>>) -> nan | real | signed_infinity
+statistics	Quartiles	name:quartiles	eager	service	untested	((collection<number> | number)+) -> tuple<lower: nan | real | signed_infinity, mid: nan | real | signed_infinity, upper: nan | real | signed_infinity>
+statistics	RandomSample	name:randomSample	eager	service	untested	((xs: T, count: number) random -> T where T: string) & ((xs: indexed_collection, count: number) random -> list)
+statistics	Skewness	name:skewness	eager	service	untested	((collection<number> | number)+) -> nan | real
+statistics	SlidingWindow	name:slidingWindow	eager	service	untested	((xs: S, count: integer, step: integer?) -> list<string> where S: string) & ((xs: collection, count: integer, step: integer?) -> list<list>)
+statistics	StandardDeviation	name:standardDeviation	eager	service	untested	((collection<number> | distribution | number)+) -> nan | real<0..>
+statistics	StudentTDistribution	name:studentTDistribution	eager	service	untested	(real<0<..>) -> expression<StudentTDistribution>
+statistics	UniformDistribution	name:uniformDistribution	eager	service	untested	(lower: real, upper: real) -> expression<UniformDistribution>
+statistics	Variance	name:variance	eager	service	untested	((collection<number> | distribution | number)+) -> nan | real<0..>
+trigonometry	Arccos	name:arccos	eager	math	real	(complex | quantity) -> number
+trigonometry	Arccot	name:arccot	eager	unlisted	untested	(complex | quantity | signed_infinity) -> number
+trigonometry	Arccsc	name:arccsc	eager	unlisted	untested	(complex | infinity | quantity) -> number
+trigonometry	Arcosh	name:arcosh	eager	unlisted	untested	(complex | quantity | signed_infinity) -> number
+trigonometry	Arcoth	name:arcoth	eager	unlisted	untested	(complex | infinity | quantity) -> number
+trigonometry	Arcsch	name:arcsch	eager	unlisted	untested	(complex | infinity | quantity) -> number
+trigonometry	Arcsec	name:arcsec	eager	unlisted	untested	(complex | infinity | quantity) -> number
+trigonometry	Arcsin	name:arcsin	eager	math	real	(complex | quantity) -> number
+trigonometry	Arctan	name:arctan	eager	math	real	(complex | quantity | signed_infinity) -> number
+trigonometry	Arctan2	name:arctan2	eager	math	untested	(y: real | signed_infinity, x: real | signed_infinity) -> real
+trigonometry	Arsech	name:arsech	eager	unlisted	untested	(complex | quantity | signed_infinity) -> number
+trigonometry	Arsinh	name:arsinh	eager	math	real	(complex | quantity | signed_infinity) -> number
+trigonometry	Artanh	name:artanh	eager	unlisted	untested	(complex | quantity | signed_infinity) -> number
+trigonometry	Cos	name:cos	eager	math	real	(complex | quantity) -> number
+trigonometry	CosIntegral	name:cosIntegral	eager	unlisted	untested	(complex | infinity) -> number
+trigonometry	Cosh	name:cosh	eager	math	real	(complex | quantity | signed_infinity) -> number
+trigonometry	CoshIntegral	name:coshIntegral	eager	unlisted	untested	(complex | infinity) -> number
+trigonometry	Cot	name:cot	eager	unlisted	untested	(complex | quantity) -> number
+trigonometry	Coth	name:coth	eager	unlisted	untested	(complex | quantity | signed_infinity) -> number
+trigonometry	Csc	name:csc	eager	unlisted	untested	(complex | quantity) -> number
+trigonometry	Csch	name:csch	eager	unlisted	untested	(complex | quantity | signed_infinity) -> number
+trigonometry	DMS	name:dms	eager	unlisted	untested	(degrees: number, minutes: number?, seconds: number?) -> number
+trigonometry	Degrees	name:degrees	eager	unlisted	untested	(real) -> real
+trigonometry	FresnelC	name:fresnelC	eager	unlisted	untested	(complex | signed_infinity) -> complex
+trigonometry	FresnelS	name:fresnelS	eager	unlisted	untested	(complex | signed_infinity) -> complex
+trigonometry	Haversine	name:haversine	eager	unlisted	untested	(real) -> number
+trigonometry	Hypot	name:hypot	eager	service	untested	(infinity | real | tuple, infinity | real | tuple) -> +oo | nan | real
+trigonometry	InverseFunction	name:inverseFunction	lazy	unlisted	untested	(function) -> function
+trigonometry	InverseHaversine	name:inverseHaversine	eager	unlisted	untested	(real) -> number
+trigonometry	Sec	name:sec	eager	unlisted	untested	(complex | quantity) -> number
+trigonometry	Sech	name:sech	eager	unlisted	untested	(complex | quantity | signed_infinity) -> number
+trigonometry	Sin	name:sin	eager	math	real	(complex | quantity) -> number
+trigonometry	SinIntegral	name:sinIntegral	eager	unlisted	untested	(complex | infinity) -> number
+trigonometry	Sinc	name:sinc	eager	service	untested	(complex | signed_infinity) -> complex
+trigonometry	Sinh	name:sinh	eager	math	real	(complex | quantity | signed_infinity) -> number
+trigonometry	SinhIntegral	name:sinhIntegral	eager	unlisted	untested	(complex | infinity) -> number
+trigonometry	Tan	name:tan	eager	math	real	(complex | quantity) -> number
+trigonometry	Tanh	name:tanh	eager	math	real	(complex | quantity | signed_infinity) -> number
+trigonometry	TrigExpand	name:trigExpand	lazy	unlisted	untested	(value) -> value
+trigonometry	TrigReduce	name:trigReduce	lazy	unlisted	untested	(value) -> value
+trigonometry	TrigToExp	name:trigToExp	lazy	unlisted	untested	(value) -> value
+units	IsCompatibleUnit	name:isCompatibleUnit	lazy	unlisted	untested	(value, value) -> value
+units	Quantity	name:quantity	lazy	unlisted	untested	(magnitude: value, unit: value) -> quantity
+units	QuantityMagnitude	name:quantityMagnitude	eager	service	untested	(value) -> value
+units	QuantityUnit	name:quantityUnit	eager	unlisted	untested	(value) -> value
+units	UnitConvert	name:unitConvert	lazy	service	untested	(quantity: value, unit: value?) -> value
+units	UnitDimension	name:unitDimension	lazy	unlisted	untested	(value) -> value
+units	UnitSimplify	name:unitSimplify	eager	unlisted	untested	(value) -> value
+units	__unit__	internal	eager	unlisted	untested	(value, value?) -> value
+arithmetic	CatalanConstant	value	-	-	-	-
+arithmetic	ComplexInfinity	value	-	-	-	-
+arithmetic	ContinuationPlaceholder	value	-	-	-	-
+arithmetic	EulerGamma	value	-	-	-	-
+arithmetic	ExponentialE	value	-	-	-	-
+arithmetic	GoldenRatio	value	-	-	-	-
+arithmetic	Half	value	-	-	-	-
+arithmetic	ImaginaryUnit	value	-	-	-	-
+arithmetic	Indeterminate	value	-	-	-	-
+arithmetic	MachineEpsilon	value	-	-	-	-
+arithmetic	NaN	value	-	-	-	-
+arithmetic	NegativeInfinity	value	-	-	-	-
+arithmetic	PositiveInfinity	value	-	-	-	-
+arithmetic	e	value	-	-	-	-
+arithmetic	i	value	-	-	-	-
+collections	ComplexNumbers	value	-	-	-	-
+collections	EmptySet	value	-	-	-	-
+collections	ExtendedComplexNumbers	value	-	-	-	-
+collections	ExtendedIntegers	value	-	-	-	-
+collections	ExtendedRationalNumbers	value	-	-	-	-
+collections	ExtendedRealNumbers	value	-	-	-	-
+collections	ImaginaryNumbers	value	-	-	-	-
+collections	Integers	value	-	-	-	-
+collections	NegativeIntegers	value	-	-	-	-
+collections	NegativeNumbers	value	-	-	-	-
+collections	NonNegativeIntegers	value	-	-	-	-
+collections	NonNegativeNumbers	value	-	-	-	-
+collections	NonPositiveIntegers	value	-	-	-	-
+collections	NonPositiveNumbers	value	-	-	-	-
+collections	Numbers	value	-	-	-	-
+collections	PositiveIntegers	value	-	-	-	-
+collections	PositiveNumbers	value	-	-	-	-
+collections	Primes	value	-	-	-	-
+collections	RationalNumbers	value	-	-	-	-
+collections	RealNumbers	value	-	-	-	-
+core	Missing	value	-	-	-	-
+core	Nothing	value	-	-	-	-
+core	ProtocolDefault	value	-	-	-	-
+logic	False	value	-	-	-	-
+logic	True	value	-	-	-	-
+physics	AvogadroConstant	value	-	-	-	-
+physics	BoltzmannConstant	value	-	-	-	-
+physics	ElementaryCharge	value	-	-	-	-
+physics	GasConstant	value	-	-	-	-
+physics	GravitationalConstant	value	-	-	-	-
+physics	Mu0	value	-	-	-	-
+physics	PlanckConstant	value	-	-	-	-
+physics	SpeedOfLight	value	-	-	-	-
+physics	StandardGravity	value	-	-	-	-
+physics	StefanBoltzmannConstant	value	-	-	-	-
+physics	VacuumPermittivity	value	-	-	-	-
+trigonometry	Pi	value	-	-	-	-
