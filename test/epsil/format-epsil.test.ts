@@ -1304,9 +1304,103 @@ describe('formatEpsil: a type written on several lines', () => {
       'type event = data(record{alpha: real, beta: real, gamma: real, delta: real, epsilon: real}) | empty\n',
       'type event = data(\n  record{alpha: real, beta: real, gamma: real, delta: real, epsilon: real}\n)\n  | empty\n',
     ],
+    [
+      'a tuple type with a comment after each element (CE-4062)',
+      'type p = tuple<\n  real, // a\n  real // b\n>\n',
+      'type p = tuple<\n  real, // a\n  real  // b\n>\n',
+    ],
+    [
+      'a tuple type with one comment (CE-4062)',
+      'type p = tuple<\n  real, // a\n  real\n>',
+      'type p = tuple<\n  real, // a\n  real\n>\n',
+    ],
+    [
+      'a tuple type with comments on lines of their own',
+      'type p = tuple< // open\n  // first\n  real // a\n  // b\n  , real\n  // last\n> // end\n',
+      'type p = tuple< // open\n  // first\n  real, // a\n  // b\n  real\n  // last\n> // end\n',
+    ],
+    [
+      'each `>` of a `>>` closes the lines of its own type',
+      'type p = tuple<integer, tuple<\n  list<list<real>>, // a\n  real, // b\n>>\ntype q = real\n',
+      'type p = tuple<\n  integer,\n  tuple<\n    list<list<real>>, // a\n    real              // b\n  >\n>\ntype q = real\n',
+    ],
+    [
+      'a single argument stays against the `<` and the `>`',
+      'type p = list<record{\n  x: real, // a\n  y: real // b\n}>\ntype q = list<tuple<\n  real, // a\n  real // b\n>>\n',
+      'type p = list<record{\n  x: real, // a\n  y: real  // b\n}>\ntype q = list<tuple<\n  real, // a\n  real  // b\n>>\n',
+    ],
+    [
+      'comments in the types of the fields of a record type',
+      'type o = record{\n  p: tuple<\n    real, // a\n    real // b\n  >,\n  q: record{\n    x: real, // c\n    y: real // d\n  }\n}\n',
+      'type o = record{\n  p: tuple<\n    real, // a\n    real  // b\n  >,\n  q: record{\n    x: real, // c\n    y: real  // d\n  }\n}\n',
+    ],
+    [
+      'comments in the arguments of a variant',
+      'type s = data(tuple<\n  real, // a\n  real // b\n>, integer) | empty\n',
+      'type s = data(\n  tuple<\n    real, // a\n    real  // b\n  >,\n  integer\n)\n  | empty\n',
+    ],
+    [
+      'comments between the members of a union in a type argument or a field',
+      'type p = list<\n  real // a\n  | string // b\n>\ntype q = record{\n  x: real // a\n  | string, // b\n  y: real\n}\n',
+      'type p = list<\n  real       // a\n    | string // b\n>\ntype q = record{\n  x: real     // a\n    | string, // b\n  y: real\n}\n',
+    ],
+    [
+      'comments in the `<…>` of an annotation, a parameter and a result type',
+      'let v: tuple<\n  real, // a\n  real // b\n> = (1, 2)\nfunction f(p: tuple<\n  real, // a\n  real // b\n>) -> list<\n  real // c\n> { p }\n',
+      'let v: tuple<\n  real, // a\n  real  // b\n> = (1, 2)\nfunction f(\n  p: tuple<\n    real, // a\n    real  // b\n  >\n) -> list<\n  real // c\n> {\n  p\n}\n',
+    ],
+    [
+      'a type on several lines with no comment is written on one line',
+      'type p = tuple<\n  list<\n    real\n  >\n  , real\n>\ntype q = list<\n  list<real>\n>\n',
+      'type p = tuple<list<real>, real>\ntype q = list<list<real>>\n',
+    ],
+    [
+      'comparisons in named arguments are not a type',
+      'f(x: a<b && // c\n  c>d)\nf(x: a<b, // c\n  y: c>(d))\nf(x: a<b, // c\n  y: c>[1])\nlet d = {small: x<y, // c\n  big: x>-1}\n',
+      'f(\n  x: a<b && c>d // c\n)\nf(\n  x: a<b, y: c>(d) // c\n)\nf(\n  x: a<b, y: c>[1] // c\n)\nlet d = {\n  small: x<y, big: x>-1 // c\n}\n',
+    ],
+    [
+      'a block comment inside the `<…>` of a type keeps its spaces',
+      'type p = tuple<\n  /* a */ real,\n  /* b */ real\n>\ntype q = tuple<\n  real\n  /* c */ , real /* d */\n>\n',
+      'type p = tuple< /* a */ real, /* b */ real>\ntype q = tuple<real /* c */ , real /* d */ >\n',
+    ],
+    [
+      'a block comment and a line comment after an item',
+      'type p = tuple<\n  real /* a */, // b\n  real\n>\nlet xs = [\n  1 /* a */, // b\n  2 /* c */, // d\n]\n',
+      'type p = tuple<\n  real /* a */, // b\n  real\n>\nlet xs = [\n  1 /* a */, // b\n  2 /* c */, // d\n]\n',
+    ],
+    [
+      'comments in the arguments of a function type in an annotation',
+      'let g: (tuple<\n  real, // a\n  real // b\n>, real) -> real = h\n',
+      'let g: (\n  tuple<\n    real, // a\n    real  // b\n  >,\n  real\n) -> real = h\n',
+    ],
+    [
+      'comments in the type of a variadic parameter',
+      'type alias F = (tuple<\n  real, // a\n  real // b\n>+) -> real\n',
+      'type alias F = (\n  tuple<\n    real, // a\n    real  // b\n  >+\n) -> real\n',
+    ],
+    [
+      'comments in a record type or a function type of an annotation',
+      'let v: record{\n  x: real, // a\n  y: real // b\n} = {x: 1, y: 2}\nfunction f(p: record{\n  x: real, // a\n  y: real // b\n}, g: (\n  real, // c\n  real // d\n) -> real) { p }\n',
+      'let v: record{\n  x: real, // a\n  y: real  // b\n} = {x: 1, y: 2}\nfunction f(\n  p: record{\n    x: real, // a\n    y: real  // b\n  },\n  g: (\n    real, // c\n    real  // d\n  ) -> real,\n) {\n  p\n}\n',
+    ],
   ])('%s', (_, source, expected) => {
     expect(format(source)).toBe(expected);
     expect(format(expected)).toBe(expected);
+  });
+
+  test('the parameters and the index of an assignment target keep their comments', () => {
+    const source =
+      'f(\n  x, // a\n  y  // b\n) = x + y\nL[\n  1, // a\n  2  // b\n] = 3\n';
+    expect(format(source)).toBe(source);
+  });
+
+  test('the cursor stays on its token after a `>>` written on two lines', () => {
+    const source =
+      'type p = tuple<integer, tuple<\n  real, // a\n  real // b\n>>\nlet answer = 42\n';
+    const result = formatEpsil(source, { cursor: source.indexOf('answer') });
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    expect(result.cursor).toBe(result.text.indexOf('answer'));
   });
 
   test('a long record type has a field on each line, with no comma after the last', () => {

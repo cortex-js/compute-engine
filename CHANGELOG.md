@@ -72,6 +72,16 @@
   function, has more than one clause, or has another type annotation than the
   earlier `f`, the compilation declines, and the fallback evaluates the
   expression.
+- **`epsil format` accepts a type with a comment at the end of the line of each
+  argument** (CE-4062). It refused `type p = tuple<`, `real, // a`, `real // b`,
+  `>` on four lines ("the formatted text does not have the same comments"), and
+  moved a single comment to the end of the type. Each argument now stays on a
+  line with its comment, as the fields of a record type do, also in the type of
+  a field, of a parameter, of a variable or of a result. A record type or a
+  function type in these places, and the parameters in `f(x, y) = …`, are laid
+  out in the same way when they hold such comments. A type on several lines with
+  no comment has no space left after `<` or before `>`: it is now
+  `tuple<real, real>`, not `tuple< real, real >`.
 - **The guard of a `match` case is asked for each match of a pattern that
   contains a dictionary** (CE-4170), as for the other patterns. It was asked for
   the first match only, so
