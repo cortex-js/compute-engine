@@ -145,6 +145,13 @@
   for `y` and `m := t ↦ x + y + t`, the bound `m(x)` gave `y + 1` and now gives
   `y + 11/2`.
 
+- **`simplify` reduces to 0 a sum of quotients that is 0 because the square of
+  `sqrt(u)` is `u`** (CE-4148).
+  `simplify(1 / (sqrt(x + 1) - 1) - (sqrt(x + 1) + 1) / x)` stayed as written
+  and is now `0`, as is
+  `simplify(-(s^2) / (s^2 + 1)^(3/2) + 1 / sqrt(s^2 + 1) - sqrt(s^2 + 1) / (s^4 + 2s^2 + 1))`.
+  The result of `together` for such a sum also simplifies to `0`.
+
 - **A contour integral or a residue uses the library arithmetic after
   `ce.declare()` or `ce.assign()` defines an operator such as `Power` or
   `Divide` again** (CE-4118). With `f` the expression `1/sin(z)`, made before

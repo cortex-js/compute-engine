@@ -244,8 +244,14 @@ call to the next.
 A sum of quotients is `0` when its numerator over one denominator is the zero
 polynomial: `(2m/r − 1)/(1 − 2m/r) + 1` is `0` (`simplifyZeroRationalSum()` in
 `symbolic/simplify-rational-sum.ts`). A function such as `cos(u)` is an unknown
-of the polynomial, so no identity of the function is used. The sum must have
-exact rational coefficients and a limited size.
+of the polynomial, so no identity of the function is used. A square root is the
+exception: the square of `√u` is `u`, and `u^(3/2)` is the cube of `√u`, so
+`1/(√(x + 1) − 1) − (√(x + 1) + 1)/x` is `0`. This applies to a sum
+with at most four square roots, whose radicands are sums, products, quotients
+and powers with exact rational coefficients; otherwise each square root is an
+unknown, as `cos(u)` is. With this replacement, a sum stays as it is when
+a denominator is 0 for one sign of a square root, as `√(x²) − x` is. The sum
+must have exact rational coefficients and a limited size.
 
 ### When a real-only rewrite must decline
 

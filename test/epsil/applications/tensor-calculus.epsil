@@ -1184,16 +1184,11 @@ check(
 )
 // The plane in polar coordinates: the line x = 1 is r = sqrt(1 + s^2),
 // theta = arctan(s).
-// workaround (CE-4148): `simplify` leaves the residual
-// `-(s^2) / (s^2 + 1)^(3/2) + 1 / sqrt(s^2 + 1) - sqrt(s^2 + 1) / (s^4 + 2s^2 + 1)`,
-// which is 0; the check evaluates it at sample points.
-let lineResidual =
-  geodesicResidual(polarGamma, polarCoords, [sqrt(1 + s^2), arctan(s)], s)
-checkVanishes("a straight line in polar coordinates", sum(lineResidual^2), [
-  [Rule(s, -2)],
-  [Rule(s, 0.5)],
-  [Rule(s, 3)],
-])
+check(
+  "a straight line in polar coordinates",
+  geodesicResidual(polarGamma, polarCoords, [sqrt(1 + s^2), arctan(s)], s),
+  [0, 0],
+)
 // A tilted great circle through (pi/2, 0), at the angle alpha = pi/6 to the
 // equator: cos(theta) = sin(alpha) sin(s), tan(phi) = cos(alpha) tan(s).
 let tilted = [arccos(sin(pi / 6) * sin(s)), arctan(cos(pi / 6) * tan(s))]

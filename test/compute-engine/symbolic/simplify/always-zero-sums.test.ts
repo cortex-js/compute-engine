@@ -1,6 +1,8 @@
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { together } from '../../../../src/compute-engine/boxed-expression/factor';
 import { cancelCommonFactors } from '../../../../src/compute-engine/boxed-expression/polynomials';
+import type { Expression } from '../../../../src/compute-engine/global-types';
+import { simplifyZeroRationalSum } from '../../../../src/compute-engine/symbolic/simplify-rational-sum';
 import { simplifyTrigSum } from '../../../../src/compute-engine/symbolic/simplify-trig-sum';
 import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 import type { MathJsonExpression } from '../../../../src/math-json/types';
@@ -222,6 +224,167 @@ let G = 2s * (s^2 - 3) / (s^2 + 1)^3
       ]);
       expect(e.simplify().json).not.toEqual(0);
     }
+  });
+});
+
+describe('CE-4148: a sum of quotients that is 0 because the square of √u is u', () => {
+  const engine = new ComputeEngine();
+  /** The expression as written: `ce.box()` would replace `√(x²)` by `|x|`. */
+  const asWritten = (json: MathJsonExpression): Expression => {
+    if (Array.isArray(json)) {
+      const [operator, ...ops] = json as [string, ...MathJsonExpression[]];
+      return engine._fn(operator, ops.map(asWritten));
+    }
+    return typeof json === 'number'
+      ? engine.number(json)
+      : engine.symbol(json as string);
+  };
+
+  test('the Epsil program of the issue', () => {
+    const printed: string[] = [];
+    const log = jest
+      .spyOn(console, 'log')
+      .mockImplementation((...args) => void printed.push(args.join(' ')));
+    try {
+      executeEpsil(
+        new ComputeEngine(),
+        `print(simplify(-(s^2) / (s^2 + 1)^(3/2) + 1 / sqrt(s^2 + 1) - sqrt(s^2 + 1) / (s^4 + 2s^2 + 1)))`
+      );
+    } finally {
+      log.mockRestore();
+    }
+    expect(printed).toEqual(['0']);
+  });
+
+  test('the same sum over one denominator', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      `simplify(together(-(s^2) / (s^2 + 1)^(3/2) + 1 / sqrt(s^2 + 1) - sqrt(s^2 + 1) / (s^4 + 2s^2 + 1)))`
+    );
+    expect(value?.json).toEqual(0);
+  });
+
+  test.each([
+    String.raw`\frac{x}{\sqrt{x}}-\sqrt{x}`,
+    // A square root in a sum of a denominator
+    String.raw`\frac{1}{\sqrt{x+1}-1}-\frac{\sqrt{x+1}+1}{x}`,
+    String.raw`\frac{1}{\sqrt{x}+\sqrt{y}}-\frac{\sqrt{x}-\sqrt{y}}{x-y}`,
+    // A square root in a radicand
+    String.raw`\frac{1}{\sqrt{1+\sqrt{x}}}-\frac{\sqrt{1+\sqrt{x}}(1-\sqrt{x})}{1-x}`,
+    // A quotient in a radicand
+    String.raw`\frac{x+1}{x\sqrt{\frac{1}{x}+1}}-\sqrt{\frac{1}{x}+1}`,
+    // A negative exponent
+    String.raw`(x+1)^{-3/2}-\frac{\sqrt{x+1}}{x^2+2x+1}`,
+    // A function in a radicand
+    String.raw`\frac{\cos(u)+1}{\sqrt{\cos(u)+1}}-\sqrt{\cos(u)+1}`,
+    // A radicand with an irrational coefficient: the root is an unknown
+    String.raw`\frac{1}{\sqrt{\sqrt{2}x+1}-1}-\frac{\sqrt{\sqrt{2}x+1}+1}{(\sqrt{\sqrt{2}x+1}-1)(\sqrt{\sqrt{2}x+1}+1)}`,
+  ])('%s is 0', (input) => {
+    expect(simplify(input)).toEqual(0);
+  });
+
+  test.each([
+    String.raw`\frac{x}{\sqrt{x}}+\sqrt{x}`,
+    String.raw`\frac{1}{\sqrt{x+1}-1}-\frac{\sqrt{x+1}+1}{x+1}`,
+    String.raw`\frac{x}{\sqrt{x}}-\sqrt{y}`,
+  ])('%s is not 0', (input) => {
+    expect(simplify(input)).not.toEqual(0);
+  });
+
+  test('a denominator that is 0 for one sign of a square root is kept', () => {
+    // `x²/(√(x²) − x) − (√(x²))²/(√(x²) − x)` is `0/0` for each positive x.
+    const root: MathJsonExpression = ['Sqrt', ['Power', 'x', 2]];
+    const sum = (sign: MathJsonExpression) =>
+      asWritten([
+        'Add',
+        ['Divide', ['Power', 'x', 2], ['Add', root, sign]],
+        ['Negate', ['Divide', ['Power', root, 2], ['Add', root, sign]]],
+      ]);
+    expect(simplifyZeroRationalSum(sum(['Negate', 'x']))).toBeUndefined();
+    expect(simplifyZeroRationalSum(sum(1))?.value.json).toEqual(0);
+  });
+
+  test('a denominator with a square root that cannot be read is kept', () => {
+    // `(x − (√x)²)/(√(y^66) − y^33)` is `0/0` for each positive y. The
+    // exponent 66 is larger than the rule reads.
+    const numerator: MathJsonExpression = [
+      'Add',
+      'x',
+      ['Negate', ['Power', ['Sqrt', 'x'], 2]],
+    ];
+    const quotient = (den: MathJsonExpression) =>
+      simplifyZeroRationalSum(asWritten(['Divide', numerator, den]));
+    expect(
+      quotient([
+        'Add',
+        ['Sqrt', ['Power', 'y', 66]],
+        ['Negate', ['Power', 'y', 33]],
+      ])
+    ).toBeUndefined();
+    // The fifth square root of the sum
+    const roots = ['a', 'b', 'c'].map((v): MathJsonExpression => ['Sqrt', v]);
+    expect(
+      quotient([
+        'Multiply',
+        ...roots,
+        ['Add', ['Sqrt', ['Power', 'y', 2]], ['Negate', 'y']],
+      ])
+    ).toBeUndefined();
+    expect(quotient(['Add', ['Sqrt', 'y'], 1])?.value.json).toEqual(0);
+  });
+
+  test('nested powers of a square root are bounded', () => {
+    // The numerator has the degree 64^5 in √x.
+    const nested = (base: MathJsonExpression, first: number) =>
+      [first, 64, 64, 64, 64].reduce<MathJsonExpression>(
+        (b, n) => ['Power', b, n],
+        base
+      );
+    const e = asWritten([
+      'Add',
+      ['Divide', nested(['Sqrt', 'x'], 64), 'y'],
+      ['Negate', ['Divide', nested('x', 32), 'y']],
+    ]);
+    expect(simplifyZeroRationalSum(e)).toBeUndefined();
+  });
+
+  test('a sum with many square roots is 0 when no square is replaced', () => {
+    // A/y − A·z/(y·z), with A the sum of √(xᵢ + 1) for 410 unknowns
+    const A: MathJsonExpression = [
+      'Add',
+      ...Array.from(
+        { length: 410 },
+        (_, i): MathJsonExpression => ['Sqrt', ['Add', `x_${i}`, 1]]
+      ),
+    ];
+    const e = asWritten([
+      'Add',
+      ['Divide', A, 'y'],
+      [
+        'Negate',
+        ['Divide', ['Multiply', A, 'z'], ['Multiply', 'y', 'z']],
+      ],
+    ]);
+    expect(simplifyZeroRationalSum(e)?.value.json).toEqual(0);
+  });
+
+  test('an operator that the user defines again has no identity', () => {
+    const me = new ComputeEngine();
+    me.declare('Power', {
+      signature: '(number, number) -> number',
+      evaluate: ([a, b]) => a.add(b),
+    });
+    // (x² + 2x + 1)/(x + 1) − (x + 1), with `Power(x, 2)` equal to `x + 2`
+    const e = me.box([
+      'Subtract',
+      [
+        'Divide',
+        ['Add', ['Power', 'x', 2], ['Multiply', 2, 'x'], 1],
+        ['Add', 'x', 1],
+      ],
+      ['Add', 'x', 1],
+    ]);
+    expect(simplifyZeroRationalSum(e)).toBeUndefined();
   });
 });
 
