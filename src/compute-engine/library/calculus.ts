@@ -710,10 +710,18 @@ function* prepareSeriesInputs(
   return [body, variable, at, n];
 }
 
-/** Prepare inputs that the symbolic reductions and quadrature can revisit. */
+/** Prepare inputs that the symbolic reductions and quadrature can revisit.
+ * The integral stays unevaluated when the value of a bound cannot be told
+ * apart from an integration variable (`boundValueInCaller()`). That bound is
+ * then left as written, so its effects run again when the result is
+ * evaluated. The other bounds with an effect keep their values. */
 function* prepareIntegralInputs(
   ops: readonly Expression[]
-): Generator<Expression, readonly Expression[] | Expression, Expression> {
+): Generator<
+  Expression,
+  readonly Expression[] | { unevaluated: readonly Expression[] },
+  Expression
+> {
   let prepared: Expression[] | undefined;
   // A derivative that still awaits a formula can give a list even though
   // its result type is scalar until the requests are resolved. When it is
@@ -736,18 +744,28 @@ function* prepareIntegralInputs(
   // Give the reductions each effectful bound once in source order.
   // An unresolved mathematical function can remain part of the bound.
   const variables = integrationVariableNames(ops);
+  // After an ambiguous bound, the others are still evaluated: each effect
+  // runs once. `unevaluated` holds the values of the bounds with an effect.
+  let ambiguous = false;
+  const unevaluated = [...(prepared ?? ops)];
   for (let i = 1; i < ops.length; i++) {
     const limit = ops[i];
     if (!isFunction(limit, 'Limits')) continue;
     let parts: Expression[] | undefined;
+    let kept: Expression[] | undefined;
     for (let j = 1; j < limit.nops; j++) {
       const bound = limit.ops[j];
       const value = yield* boundValueInCaller(ops, i - 1, bound, variables);
-      if (value !== bound.canonical) (parts ??= [...limit.ops])[j] = value;
+      if (value === undefined) ambiguous = true;
+      else if (value !== bound.canonical) {
+        (parts ??= [...limit.ops])[j] = value;
+        if (hasDefinedEffect(bound)) (kept ??= [...limit.ops])[j] = value;
+      }
     }
     if (parts) (prepared ??= [...ops])[i] = limit.engine._fn('Limits', parts);
+    if (kept) unevaluated[i] = limit.engine._fn('Limits', kept);
   }
-  return prepared ?? ops;
+  return ambiguous ? { unevaluated } : (prepared ?? ops);
 }
 
 /** The names of the integration variables of `Integrate(...ops)`: the
@@ -784,13 +802,18 @@ function integrationVariableNames(ops: readonly Expression[]): string[] {
  * The fresh symbol is bound in a scope that is never pushed. The evaluation
  * of a request can throw or be asynchronous, and no context is then left on
  * the stack.
+ *
+ * `undefined` when the value holds a global with no value that has the name
+ * of the variable of an enclosing limit (one before the index `k`): with no
+ * value for `x` in the example above, the value is `x + x`, where only one `x`
+ * is the variable.
  */
 function* boundValueInCaller(
   ops: readonly Expression[],
   k: number,
   bound: Expression,
   variables: ReadonlyArray<string>
-): Generator<Expression, Expression, Expression> {
+): Generator<Expression, Expression | undefined, Expression> {
   const written = bound.canonical;
   const effectful = hasDefinedEffect(bound);
   const read = namesReadByCalledFunctions(written);
@@ -850,9 +873,32 @@ function* boundValueInCaller(
   let value = effectful
     ? yield renamed
     : yield* callsReadingVariables(renamed, variables);
+  // The names of the enclosing variables, without one that keeps its name in
+  // a bound with an effect. Each occurrence of the others was renamed, so one
+  // of these names in `value` is the symbol of the caller, and it has no
+  // value. It comes from the body of a called function, or from an argument:
+  // with `a := x`, `k(a)` holds the global `x`.
+  const outer = [...limits.keys()]
+    .slice(0, k)
+    .map((i) => limitVariable(integrand, limits, i))
+    .filter(
+      (v): v is string =>
+        v !== undefined &&
+        (!effectful || read.has(v) || !holdsFreeSymbol(written, [v]))
+    );
+  const readsOuter = (e: Expression) => {
+    if (outer.length === 0) return false;
+    if (holdsFreeSymbol(e, outer)) return true;
+    const names = namesReadByCalledFunctions(e);
+    return outer.some((v) => names.has(v));
+  };
   // With no variable renamed, a symbol of that name in the bound is one of
   // the caller, and the caller of this function evaluates the bound.
-  if (fresh.size === 0 && (effectful || holdsFreeSymbol(written, variables)))
+  if (
+    fresh.size === 0 &&
+    (effectful || holdsFreeSymbol(written, variables)) &&
+    !readsOuter(value)
+  )
     return value;
 
   // A call in a branch that the evaluation did not select (the condition
@@ -886,9 +932,30 @@ function* boundValueInCaller(
       }
     );
   // A global with no value stays a symbol, and the integral would take it for
-  // its variable of the same name. The bound is then left as written, except
-  // when it has an effect, which must not run again.
-  if (!effectful && variables.some((v) => value.freeVariables.includes(v)))
+  // the enclosing variable of the same name. A symbol with the name of the
+  // variable of this limit, or of a later one, is not taken for it: the
+  // integral over that variable is computed before the bound is put in.
+  if (readsOuter(value)) return undefined;
+  // The bound is then left as written, so that an integral that stays
+  // unevaluated reads the global when it has a value. A bound with an effect
+  // must not run again, and a function that reads another global that has a
+  // value must not run while the integral hides it: they keep the value.
+  // All the scopes are searched: the innermost one can be the scope of the
+  // integral, where the name is the variable, which has no value.
+  const readsValue = (v: string) => {
+    if (!read.has(v)) return false;
+    let s: Scope | null = ce.context.lexicalScope;
+    for (; s; s = s.parent) {
+      const def = s.bindings.get(v);
+      if (isValueDef(def) && def.value.value !== undefined) return true;
+    }
+    return false;
+  };
+  if (
+    !effectful &&
+    holdsFreeSymbol(value, variables) &&
+    !variables.some(readsValue)
+  )
     return written;
 
   const restore = (s: Expression & { symbol: string }) =>

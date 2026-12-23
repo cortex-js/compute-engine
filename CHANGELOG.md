@@ -126,6 +126,20 @@
 
 ### Resolved Issues
 
+- **An integral stays unevaluated when a bound calls a function that reads a
+  global variable with no value and with the name of the variable of an outer
+  limit** (CE-4139). With `h := t ↦ x + t` and no value for `x`,
+  `Integrate(Function(1, x, y), Limits(x, 0, 1), Limits(y, 0, h(x)))` gave `1`,
+  because the global `x` was read as the variable. It now stays unevaluated
+  under `evaluate()`, as it does under `N()`, and gives `11/2` after `x := 5`.
+  The same holds for a bound with an effect, such as `h(x) + Random()`: that
+  bound stays as written, so a later evaluation runs its effect again. Such a
+  bound also makes the integral stay unevaluated when the call is in a branch
+  that is not selected, such as `If(x >= 0, 1, h(x))`. When the function also
+  reads a variable that has a value, the value is right: with `x := 5`, no value
+  for `y` and `m := t ↦ x + y + t`, the bound `m(x)` gave `y + 1` and now gives
+  `y + 11/2`.
+
 - **A contour integral or a residue uses the library arithmetic after
   `ce.declare()` or `ce.assign()` defines an operator such as `Power` or
   `Divide` again** (CE-4118). With `f` the expression `1/sin(z)`, made before

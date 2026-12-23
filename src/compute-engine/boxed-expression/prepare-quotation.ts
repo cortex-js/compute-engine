@@ -104,7 +104,11 @@ export function prepareQuotationAsync(
 }
 
 type Parts = Requests<readonly Expression[] | Expression>;
-type PrepareBounds = (ops: readonly Expression[]) => Parts;
+/** `Parts`, or the operands on which the operator stays unevaluated. */
+type BoundParts = Requests<
+  readonly Expression[] | Expression | { unevaluated: readonly Expression[] }
+>;
+type PrepareBounds = (ops: readonly Expression[]) => BoundParts;
 
 // A pending formula stores raw operands. Resolve their names in the
 // activation of the scope where the call was written, before binding.
@@ -284,7 +288,7 @@ function* formulaParts(
   ops: readonly Expression[],
   call: Expression | undefined,
   bounds?: PrepareBounds
-): Parts {
+): BoundParts {
   const template = call && parameterFormula(call);
   const bind = call && (template?.bind ?? formulaBinder(call));
   if (!call || !bind) return bounds ? yield* bounds(ops) : ops;
@@ -475,6 +479,23 @@ export function bindNestedIntegral(
   return 'engine' in result.value ? result.value : call;
 }
 
+/** The formula operator `expression`, left unevaluated on its prepared
+ * operands `args`, or `undefined` when they are its operands `ops`. */
+function unevaluatedOn(
+  args: readonly Expression[],
+  ops: readonly Expression[],
+  expression: Expression | undefined
+): Expression | undefined {
+  if (
+    expression === undefined ||
+    (args.length === ops.length && args.every((arg, i) => arg === ops[i]))
+  )
+    return undefined;
+  return expression.engine._fn(expression.operator, [...args], {
+    scope: expression.localScope,
+  });
+}
+
 /**
  * The value of the formula operator `expression` when the formula of its
  * prepared operands `args` holds a `Symbol` call that computes its name
@@ -493,14 +514,7 @@ function opaqueFormula(
     !holdsComputedName(args[0], formulaVariableNames(head, args))
   )
     return null;
-  if (
-    expression === undefined ||
-    (args.length === ops.length && args.every((arg, i) => arg === ops[i]))
-  )
-    return undefined;
-  return expression.engine._fn(head, [...args], {
-    scope: expression.localScope,
-  });
+  return unevaluatedOn(args, ops, expression);
 }
 
 /**
@@ -543,6 +557,8 @@ export function formulaEvaluation(
         const result = prepare(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
+        if ('unevaluated' in args)
+          return unevaluatedOn(args.unevaluated, ops, options.expression);
         if ('engine' in args) {
           // A template already has a binder. Evaluate the prepared call
           // outside that binder so its point reads the caller's argument.
@@ -569,6 +585,12 @@ export function formulaEvaluation(
         const result = await prepareAsync(parts, inputs(options));
         if ('error' in result) return result.error;
         const args = result.value;
+        if ('unevaluated' in args) {
+          const { unevaluated } = args;
+          return context(() =>
+            unevaluatedOn(unevaluated, ops, options.expression)
+          );
+        }
         if ('engine' in args) {
           const input = awaitedOperandOptions(options);
           if (options.expression && parameterFormula(options.expression))
