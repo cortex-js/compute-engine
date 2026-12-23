@@ -2,6 +2,17 @@
 
 ### Resolved Issues
 
+- **A calculus operator reads the arguments of a call that spreads a computed
+  list, or a parameter that holds a list** (CE-4313).
+  `D(max(...take([x, y], 2)), x)` was `0` and is now
+  `Apply(Derivative(max, 1, 0), x, y)`, and `D(Multiply(...take([x, y], 2)), x)`
+  was an internal error and is now `y`. With
+  `g(p) = integrate(Multiply(...p), x)`, `g([x, 2])` was `2x * x` and is now
+  `x^2`. The same applies to `Series`, `Solve` and `JacobianMatrix`. `D`,
+  `Integrate` and `Series` stay unevaluated when the elements are not known:
+  `D(max(x, ...xs), x)` with no value for `xs` was a derivative of `max` with two
+  arguments.
+
 - **A `match` case that pins a value holding a symbol whose name starts with
   `_` compares the value, and no longer reads the symbol as a wildcard**
   (CE-4241). `["Match", ["List", 1], ["MatchCase", ["Pin", ["List", "_"]],

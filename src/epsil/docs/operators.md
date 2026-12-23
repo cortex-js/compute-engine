@@ -729,7 +729,10 @@ which holds a list, forwards its arguments: `(...args) => g(...args)`.
 Another value (a number, a string, a set, a dictionary) is an
 `incompatible-type` error: spread a set with `...listFrom(s)`. A
 literal tuple or list splices immediately: `f(...[x, y])` is the call `f(x, y)`,
-also in a formula, as in `D(f(...[x, y]), x)`. A symbolic argument is spliced when the call evaluates,
+also in a formula, as in `D(f(...[x, y]), x)`. `D`, `Integrate`, `Series` and
+`Solve` also write out a list that is computed or that a name holds, when its
+elements are known: `D(Multiply(...take([x, y], 2)), x)` is `y`. In another call, a
+symbolic argument is spliced when the call evaluates,
 and until then the call stays symbolic (the spread never binds positionally
 to a single parameter). A call with a named argument does not accept a spread.
 

@@ -13,6 +13,10 @@ import {
   checkDeadline,
   throwIfCallerCancellation,
 } from '../../common/interruptible.js';
+import {
+  holdsUnreadableSpread,
+  withSpreadsWrittenOut,
+} from '../boxed-expression/computed-spread.js';
 import { mul, Product } from '../boxed-expression/arithmetic-mul-div.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
 import { matchAnyRules } from '../boxed-expression/rules.js';
@@ -4062,6 +4066,13 @@ function establishedAntiderivativeInRadians(
   // `Simplify` node.
   const reduced = reduceTransformerHead(fn);
   if (reduced !== fn) return antiderivative(reduced, index);
+
+  // The rules read the arguments of a call by position, so a spread argument
+  // is written out first. The body of a called function can hold one:
+  // `h(x)` with `h(t) = Multiply(...take([t, y], 2))`.
+  const written = withSpreadsWrittenOut(fn, [index]);
+  if (written !== fn) return antiderivative(written, index);
+  if (holdsUnreadableSpread(fn, [index])) return integrate(fn, index);
 
   // Is it the index?
   if (sym(fn) === index) return ce.expr(['Divide', ['Power', fn, 2], 2]);

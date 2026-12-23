@@ -179,6 +179,7 @@ import {
 } from '../../common/type/instantiate.js';
 import type { FunctionSignature, Type } from '../../common/type/types.js';
 import { flatten } from './flatten.js';
+import { HEADS_WITH_OWN_SPREAD } from './computed-spread.js';
 import {
   fillParameterDefaults,
   parameterDefaultOperands,
@@ -4050,17 +4051,6 @@ function selfCallSignature(
     ? knot.signature
     : undefined;
 }
-
-/** The heads whose `Spread` operands are not the arguments of a call: a
- * collection literal has its own rules (a tuple does not splice into a list),
- * and in a `Function` literal a `Spread` is a rest parameter. */
-const HEADS_WITH_OWN_SPREAD: ReadonlySet<string> = new Set([
-  'List',
-  'Set',
-  'Dictionary',
-  'Function',
-  'Spread',
-]);
 
 /**
  * `ops`, the operands of a call of `name` as written, where each spread of a

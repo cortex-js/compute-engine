@@ -11,6 +11,12 @@ import {
 } from '../boxed-expression/matrix-operand.js';
 import { restrictionParts } from '../boxed-expression/conditional-value.js';
 import { inFormulaCaller } from '../boxed-expression/hidden-values.js';
+import {
+  holdsSpreadArgument,
+  holdsSpreadInBinder,
+  isSpreadArithmetic,
+  withSpreadsWrittenOut,
+} from '../boxed-expression/computed-spread.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { asSmallInteger } from '../boxed-expression/numerics.js';
 import { expandOrthogonalPolynomial } from './orthogonal-expansion.js';
@@ -3483,6 +3489,15 @@ function accessorOfContainerDerivative(
   return accessed.isValid ? accessed : undefined;
 }
 
+/** The operators whose derivative rule multiplies their operands, and so merges
+ * the factors of a product among them. */
+const MERGES_FACTORS: ReadonlySet<string> = new Set([
+  'Multiply',
+  'Divide',
+  'Negate',
+  'Power',
+]);
+
 /** The differentiation rules themselves. Always reached through
  * `differentiate()`, which applies the depth and size guards. */
 function differentiateNode(
@@ -3545,6 +3560,39 @@ function differentiateNode(
   // test the rules below took `f(x)` as a constant and returned 0: `D(f(x),
   // f)` was 0, and `Derivative(Apply, 1, 0)` was `(x_1, x_2) ↦ 0`.
   if (expr.operator === v) return undefined;
+
+  // The rules read the arguments of a call by position, so a spread argument is
+  // written out first. The elements can depend on values that the
+  // dependencies of `expr` do not record (the count of `take(xs, n)`).
+  // An operand is read too, because a product merges the factors of a product
+  // in it.
+  const inBinder = holdsSpreadInBinder(expr);
+  if (
+    inBinder ||
+    holdsSpreadArgument(expr) ||
+    expr.ops.some(holdsSpreadArgument)
+  ) {
+    noteHiddenValueRead();
+    noteStateReads(undefined);
+    const written = withSpreadsWrittenOut(expr, [v]);
+    if (written !== expr) {
+      recordD(trace, expr, v, 'derivative.rewrite', () =>
+        dPlaceholder(written, v)
+      );
+      return differentiate(written, v, depth + 1, trace);
+    }
+    if (
+      inBinder ||
+      holdsSpreadArgument(expr) ||
+      (MERGES_FACTORS.has(expr.operator) && expr.ops.some(isSpreadArithmetic))
+    )
+      // The derivative of a point has as many components as the point.
+      return expr.operator === 'Tuple' ||
+        expr.operator === 'PointList' ||
+        dependsOnVariable(expr, v)
+        ? undefined
+        : ce.Zero;
+  }
 
   // The rules below select an operator by its NAME. A user definition that
   // shadows a library operator (`Sinh(x) := 3x`), or a caller library that

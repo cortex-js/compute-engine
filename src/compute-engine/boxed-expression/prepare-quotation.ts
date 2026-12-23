@@ -14,6 +14,10 @@ import {
   withDecidedJuxtapositions,
 } from './utils.js';
 import {
+  holdsUnreadableSpread,
+  withSpreadsWrittenOut,
+} from './computed-spread.js';
+import {
   nameCallParts,
   readingNames,
   symbolOfNameCall,
@@ -580,6 +584,43 @@ export function decidedFormula(
   });
 }
 
+/**
+ * The value of the formula operator `expression` when its formula, in the
+ * prepared operands `args`, has a call with a spread argument that is not a
+ * literal (`f(...take([x, y], 2))`): the operator on the formula with the
+ * arguments written out, still to be evaluated, or `null` when nothing can be
+ * written out and the operator reads the formula as it is.
+ *
+ * `Integrate` and `Series` read the arguments of a call by position, so they
+ * stay unevaluated when a spread that they cannot read is left. A
+ * quadrature evaluates the call at each point, and needs no arguments written
+ * out. `D` declines in its own rules, and the other operators evaluate the
+ * call at a point.
+ */
+function spreadFormula(
+  args: readonly Expression[],
+  expression: Expression | undefined,
+  numericApproximation: boolean | undefined
+): { evaluate: Expression } | { unevaluated: true } | null {
+  if (expression === undefined || !args[0]?.has('Spread')) return null;
+  const head = expression.operator;
+  const written = formulaReadNames(head, args);
+  const variables = written.size > 0 ? written : new Set(args[0].unknowns);
+  const formula = withSpreadsWrittenOut(args[0], variables);
+  if (formula !== args[0])
+    return {
+      evaluate: expression.engine._fn(head, [formula, ...args.slice(1)], {
+        scope: expression.localScope,
+      }),
+    };
+  const quadrature =
+    numericApproximation && args.slice(1).some((x) => isFunction(x, 'Limits'));
+  return (head === 'Series' || (head === 'Integrate' && !quadrature)) &&
+    holdsUnreadableSpread(formula, variables)
+    ? { unevaluated: true }
+    : null;
+}
+
 export function formulaEvaluation(
   evaluate: NonNullable<EvaluateHandlerOptions['inherited']>,
   bounds?: PrepareBounds,
@@ -611,6 +652,15 @@ export function formulaEvaluation(
         }
         const decided = decidedFormula(args, options.expression);
         if (decided !== undefined) return decided.evaluate(options);
+        const spread = spreadFormula(
+          args,
+          options.expression,
+          options.numericApproximation
+        );
+        if (spread)
+          return 'evaluate' in spread
+            ? spread.evaluate.evaluate(options)
+            : unevaluatedOn(args, ops, options.expression);
         const opaque = opaqueFormula(args, ops, options.expression);
         return opaque !== null ? opaque : evaluate(args, options);
       }),
@@ -646,6 +696,15 @@ export function formulaEvaluation(
         if (decided !== undefined)
           return context(() =>
             decided.evaluateAsync(awaitedOperandOptions(options))
+          );
+        const spread = context(() =>
+          spreadFormula(args, options.expression, options.numericApproximation)
+        );
+        if (spread)
+          return context(() =>
+            'evaluate' in spread
+              ? spread.evaluate.evaluateAsync(awaitedOperandOptions(options))
+              : unevaluatedOn(args, ops, options.expression)
           );
         return context(() => {
           const opaque = opaqueFormula(args, ops, options.expression);

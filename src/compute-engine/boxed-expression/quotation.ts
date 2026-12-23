@@ -1827,6 +1827,7 @@ const BINDS_NO_NAME: ReadonlySet<string> = new Set([
   'Or',
   'Not',
   'NamedArgument',
+  'Spread',
 ]);
 
 /**

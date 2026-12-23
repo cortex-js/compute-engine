@@ -2544,3 +2544,168 @@ describe('D of a call whose arguments are a spread of a literal (CE-4094)', () =
     expect(value(spread)).toBe(value(written));
   });
 });
+
+describe('A calculus operator over a call with a computed spread (CE-4313)', () => {
+  const value = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+
+  // The witnesses of the issue, with the value of the call with the elements
+  // written out.
+  it.each([
+    [
+      'D(max(...take([x, y], 2)), x)',
+      'Apply(Derivative(max, 1, 0), x, y)',
+      'D(max(x, y), x)',
+    ],
+    ['D(Multiply(...take([x, y], 2)), x)', 'y', 'D(x * y, x)'],
+    [
+      'D(f(...[k*x for k in 1..2]), x)',
+      '2Apply(Derivative(f, 0, 1), x, 2x) + Apply(Derivative(f, 1, 0), x, 2x)',
+      'D(f(x, 2x), x)',
+    ],
+    [
+      'g(p) = D(max(...p), x)\ng([x, y])',
+      'Apply(Derivative(max, 1, 0), x, y)',
+      'D(max(x, y), x)',
+    ],
+    ['g(p) = D(Multiply(...p), x)\ng([x, y])', 'y', 'D(x * y, x)'],
+    [
+      'g(p) = integrate(Multiply(...p), x)\ng([x, 2])',
+      'x^2',
+      'integrate(2x, x)',
+    ],
+  ])('%s is %s', (source, expected, written) => {
+    expect(value(source)).toBe(expected);
+    expect(value(written)).toBe(expected);
+  });
+
+  it.each([
+    ['g(p) = limit(Multiply(...p), x, 3)\ng([x, 2])', '6'],
+    ['g(p) = solve(Subtract(...p) == 0, x)\ng([x, 2])', '[2]'],
+    ['g(p) = series(Multiply(...p), x)\ng([x, x])', 'x^2'],
+    ['g(p) = [D(Multiply(...p), x) for k in 1..2]\ng([x, y])', '[y,y]'],
+    ['g(p, n) = D(Multiply(...take(p, n)), x)\ng([x, x, x], 3)', '3x^2'],
+    ['solve(Subtract(...take([x, 2], 2)) == 0, x)', '[2]'],
+    ['integrate(Multiply(...take([x, 2], 2)), (x, 0, 1))', '1'],
+    ['series(Multiply(...take([x, x], 2)), x)', 'x^2'],
+    [
+      'jacobianMatrix([Multiply(...take([x, y], 2)), x], [x, y])',
+      '[[y,x],[1,0]]',
+    ],
+  ])('in the other operators: %s', (source, expected) => {
+    expect(value(source)).toBe(expected);
+  });
+
+  it.each([
+    ['h(t) = Multiply(...take([t, y], 2))\nD(h(x), x)', 'y'],
+    ['h(t) = Multiply(t, ...take([t, t], 2))\nintegrate(h(x), x)', '1/4 * x^4'],
+    ['let xs = [3, 4]\nh(t) = t * Multiply(...xs)\nD(h(x), x)', '12'],
+  ])('in the body of a called function: %s', (source, expected) => {
+    expect(value(source)).toBe(expected);
+  });
+
+  it('reads the variables as symbols, and the other names as values', () => {
+    expect(
+      value('let x = 5\nlet n = 2\nD(Multiply(...take([x, y, x], n)), x)')
+    ).toBe('y');
+    // `y` is a coefficient of the formula as written.
+    expect(value('let y = x^2\nD(f(...take([x, y], 2)), x)')).toBe(
+      'Apply(Derivative(f, 1, 0), x, y)'
+    );
+    expect(value('let xs = [x, y]\nD(f(...xs), x)')).toBe('0');
+    expect(value('let xs = [x, 4]\nD(f(x, ...xs), x)')).toBe(
+      'Apply(Derivative(f, 1, 0, 0), x, At("xs", 1), At("xs", 2))'
+    );
+    expect(value('let xs = [3, 4]\nD(Multiply(x, ...xs), x)')).toBe('12');
+  });
+
+  // The index or the parameter has a value of the same name outside its binder.
+  it.each([
+    ['let k = 5\nD(sum(Multiply(...take([k, x], 2)), k in 1..3), x)', '6'],
+    [
+      'let k = 5\nintegrate(sum(Multiply(...take([k, x], 2)), k in 1..3), x)',
+      '3x^2',
+    ],
+    [
+      'let k = 5\nlimit(sum(Multiply(...take([k, x], 2)), k in 1..3), x, 1)',
+      '6',
+    ],
+    ['let t = 5\nD((t => Multiply(...take([t, x], 2)))(x), x)', '2x'],
+    [
+      'let t = 5\nD(integrate(Multiply(...take([t, x], 2)), (t, 0, 1)), x)',
+      '1/2',
+    ],
+  ])(
+    'keeps the name that a binder in the formula binds: %s',
+    (source, expected) => {
+      expect(value(source)).toBe(expected);
+    }
+  );
+
+  it('keeps a coefficient that has a value as a symbol', () => {
+    expect(value('let a = 3\nD(Multiply(...take([x, a], 2)), x)')).toBe('a');
+    expect(value('let a = 3\nlet n = 2\nD(f(...take([x, a, y], n)), x)')).toBe(
+      'Apply(Derivative(f, 1, 0), x, a)'
+    );
+  });
+
+  it.each([
+    ['D(Add(...[j*x for j in 1..4 if j < a]), x)', '3'],
+    ['integrate(Add(...[j*x for j in 1..4 if j < a]), x)', '3/2 * x^2'],
+    ['D(Add(...filter([x, 2x], t => a > 2)), x)', '3'],
+    ['D(Multiply(x, ...unique([a, 3])), x)', '3'],
+  ])('reads a value that selects the elements: %s', (source, expected) => {
+    expect(value(`let a = 3\n${source}`)).toBe(expected);
+  });
+
+  it('reads a product that spreads a list that holds the variable as written', () => {
+    const xs = 'let xs = [x, 3]\n';
+    expect(value(`${xs}D(Multiply(x, ...xs), x)`)).toBe(
+      value(`${xs}D(x * xs[1] * xs[2], x)`)
+    );
+    expect(value(`${xs}integrate(Multiply(x, ...xs), x)`)).toBe(
+      '1/2 * At("xs", 1) * At("xs", 2) * x^2'
+    );
+  });
+
+  it.each([
+    ['D(Multiply(...xs), x)', '0'],
+    ['D(x + Multiply(...xs), x)', '1'],
+    ['D(sin(Multiply(...xs)), x)', '0'],
+    ['D([Multiply(...xs), 2], x)', '[0,0]'],
+    ['D((Multiply(...xs), x), x)', '(0, 1)'],
+  ])('a spread with no value is constant: %s', (source, expected) => {
+    expect(value(source)).toBe(expected);
+  });
+
+  it('computes the derivative again when the number of elements changes', () => {
+    const q = 'q() = D(Multiply(...take([x, y, x], n)), x)';
+    const h = 'h(t) = Multiply(...take([t, y, t], n))';
+    expect(value(`let n = 2\n${q}\nlet r = q()\nn = 3\n[r, q()]`)).toBe(
+      '[y,2x * y]'
+    );
+    expect(
+      value(`let n = 2\n${h}\nlet r = D(h(x), x)\nn = 3\n[r, D(h(x), x)]`)
+    ).toBe('[y,2x * y]');
+  });
+
+  it.each([
+    'D(max(x, ...xs), x)',
+    'D(max(...h(x)), x)',
+    'D(Tuple(1, ...xs), x)',
+    'D(x * Multiply(...xs), x)',
+    'D(Multiply(...take([x * random(), y], 2)), x)',
+    'let k = 2\nD(sum(Multiply(...take([x, x, x], k)), k in 1..3), x)',
+    'let k = 2\nD(sum(x * max(...take([1, 2, 3], k)), k in 1..3), x)',
+    'r() = random()\nD(max(...take([x * r(), y], 2)), x)',
+  ])('stays unevaluated when the elements are not known: %s', (source) => {
+    expect(executeEpsil(new ComputeEngine(), source).value.operator).toBe('D');
+  });
+
+  it('gives the same value with evaluateAsync()', async () => {
+    const ce = new ComputeEngine();
+    const spread = ['Spread', ['Take', ['List', 'x', 2], 2]];
+    const integral = ce.box(['Integrate', ['Multiply', spread], 'x'] as never);
+    expect((await integral.evaluateAsync()).toString()).toBe('x^2');
+  });
+});
