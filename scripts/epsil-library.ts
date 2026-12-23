@@ -1,5 +1,5 @@
 // Generate the reviewable catalog from a fresh Core and the standalone
-// planner. Run with node --import tsx scripts/epsil-library.ts [--json].
+// planner. Run with node --import tsx scripts/epsil-library.ts [--json|--selection].
 import { basename } from 'node:path';
 import { ComputeEngine } from '../src/epsil.js';
 import { typeToString } from '../src/common/type/serialize.js';
@@ -18,6 +18,7 @@ import { OPERATORS } from '../src/epsil/operators.js';
 import { HARD_RESERVED_WORDS } from '../src/epsil/reserved-words.js';
 import { scalarArities } from '../src/epsil/machine-math.js';
 import { planServices } from '../src/epsil/machine-services.js';
+import { compileEpsil } from '../src/epsil/compile-program.js';
 
 function sourceForm(name: string) {
   const spelling = epsilNameOf(name);
@@ -194,9 +195,34 @@ export function catalog(inventory: ReturnType<typeof libraryInventory>) {
   ].join('\n') + '\n';
 }
 
+// Keep observed selections separate from the signature baseline. Each
+// witness can involve other calls and more than one implementation.
+export function selections(inventory: ReturnType<typeof libraryInventory>) {
+  return inventory.operators.flatMap(({ name, witnesses }) =>
+    witnesses.map(({ source, kind }) => {
+      const result = compileEpsil(source, {
+        structured: true,
+        inspectSelection: true,
+        inputs: kind === 'real' ? { offset: 'real' } : {},
+      });
+      return result.kind === 'compiled'
+        ? {
+            name,
+            source,
+            kind: result.kind,
+            services: result.program.services,
+            selection: result.program.selection,
+          }
+        : { name, source, ...result };
+    })
+  );
+}
+
 if (basename(process.argv[1] ?? '') === 'epsil-library.ts') {
   const inventory = libraryInventory();
-  process.stdout.write(process.argv.includes('--json')
-    ? JSON.stringify(inventory, null, 2) + '\n'
-    : catalog(inventory));
+  if (process.argv.includes('--selection'))
+    process.stdout.write(JSON.stringify(selections(inventory), null, 2) + '\n');
+  else if (process.argv.includes('--json'))
+    process.stdout.write(JSON.stringify(inventory, null, 2) + '\n');
+  else process.stdout.write(catalog(inventory));
 }

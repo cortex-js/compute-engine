@@ -8,6 +8,7 @@ import {
   symbol,
 } from '../math-json/utils.js';
 import type { HostPlan } from './machine-host.js';
+import type { machineSelection } from './machine-selection.js';
 import type { verifyMachinePlan } from './machine-plan.js';
 import { finiteLiteral, simpleInitializer } from './machine-kernels.js';
 import { scalarCode } from './machine-math.js';
@@ -24,13 +25,17 @@ export function numericalSlice(
   plan: Plan,
   root: Node,
   env: ReadonlyMap<string | number, string>,
-  host?: HostPlan
+  host?: HostPlan,
+  selection?: ReturnType<typeof machineSelection>
 ): string | undefined {
   const head = operator(root);
   if (head !== 'Block' && !unary.has(head) && !binary.has(head)) return;
   // An observed write must stay at the assignment. A pure slice with
   // fixed trip counts can charge each loop once, in statement order.
   if (head === 'Block' && host?.writes) return;
+  // A refused outer slice can still contain a smaller successful one.
+  // Publish only the operations that reach a successful IR emission.
+  const pending: Node[] | undefined = selection ? [] : undefined;
   let charges = '';
   let passes = 0;
   const inputs = new Map<string, string>();
@@ -71,12 +76,14 @@ export function numericalSlice(
       )
     )
       refuse();
+    pending?.push(n);
     if (op === 'N') return value(args[0]);
     operations++;
     return [op, ...args.map(value)];
   }
 
   function condition(n: Node): Node {
+    pending?.push(n);
     const op = operator(n);
     const args = operands(n);
     if (env.has(plan.key(n, op))) refuse();
@@ -94,6 +101,7 @@ export function numericalSlice(
     const args = operands(n);
     if (op === 'Block') return ['Block', ...args.map(update)];
     if ((op !== 'Assign' && op !== 'AddTo') || args.length !== 2) refuse();
+    pending?.push(n);
     operations++;
     return [op, local(args[0]), value(args[1])];
   }
@@ -109,6 +117,7 @@ export function numericalSlice(
       return ['Declare', name(index), { str: 'real' }, rhs];
     }
     if (operator(n) !== 'Loop') return update(n);
+    pending?.push(n);
     if (!b) {
       if (host?.loops) refuse();
       // The parser spells while as an initial guarded break.
@@ -189,8 +198,10 @@ export function numericalSlice(
     try {
       for (const key of inputs.keys()) ce.declare(key, 'real');
       const printed = scalarCode(box(tree), Object.fromEntries(inputs));
-      if (printed && !printed.preambleOnce)
+      if (printed && !printed.preambleOnce) {
+        if (pending) for (const node of pending) selection?.record(node, 'slice');
         return '(' + charges + printed.code + ')';
+      }
     } finally {
       ce.popScope();
     }

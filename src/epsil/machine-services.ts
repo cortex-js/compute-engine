@@ -9,6 +9,7 @@ import {
 import { mathHeads, scalarArities } from './machine-math.js';
 import { tensors } from './machine-tensors.js';
 import { UnsupportedProgram } from './machine-patterns.js';
+import type { machineSelection } from './machine-selection.js';
 
 // Epsil accepts overloads that the standalone runtime cannot implement.
 // Describe the target here, including defaults and variadic families.
@@ -334,7 +335,8 @@ export function planServices(
 // fused operation leaves a hole, and different arities can share one slot.
 export function serviceSelection(
   calls: ReadonlyMap<Node, ServiceCall>,
-  products: ReadonlySet<Node>
+  products: ReadonlySet<Node>,
+  selection?: ReturnType<typeof machineSelection>
 ) {
   const required = new Set<string>();
   const arithmetic = new Map<string, Node>();
@@ -353,14 +355,25 @@ export function serviceSelection(
     const { name, target } = call;
     if (target.kind === 'declined')
       throw new UnsupportedProgram(node, target.reason);
-    if (target.kind === 'activation') return 'R.' + name;
+    if (target.kind === 'activation') {
+      selection?.record(node, 'activation', { name, arity: call.arity });
+      return 'R.' + name;
+    }
+    selection?.record(node, 'linked', {
+      name,
+      arity: call.arity,
+      slot: target.slot,
+      math: call.math,
+      tensor: call.tensor,
+    });
     if (call.math)
       requireKernel(node, call.math, mathHeads.has(name) ? name : call.math);
     if (call.tensor) tensorOps.add(call.tensor);
     if (!retained.has(target.slot)) retained.set(target.slot, { node, name });
     return 'R.ops[' + target.slot + ']';
   }
-  function helper(node: Node, name: 'increment' | 'residue') {
+  function helper(node: Node, name: 'Add' | 'increment' | 'residue') {
+    selection?.record(node, 'helper', { helper: name });
     requireKernel(node, 'Add');
     if (name === 'residue') {
       requireKernel(node, 'Multiply');
