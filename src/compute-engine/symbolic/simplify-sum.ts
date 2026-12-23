@@ -511,14 +511,14 @@ function simplifySumRules(x: Expression): RuleStep | undefined {
         coefficient = coefficient ? coefficient.add(ce.One) : ce.One;
       } else if (
         isFunction(term, 'Multiply') &&
+        term.ops.filter(dependsOnIndex).length === 1 &&
         term.ops.some((op) => sym(op) === index)
       ) {
-        // c * n form - extract coefficient
+        // c * n form - extract coefficient. The index is the only factor that
+        // depends on the index: `n * 2^n` is not linear in `n`.
         const coef = term.ops.filter((op) => sym(op) !== index);
-        if (coef.length === term.ops.length - 1) {
-          const c = coef.length === 1 ? coef[0] : ce.function('Multiply', coef);
-          coefficient = coefficient ? coefficient.add(c) : c;
-        }
+        const c = coef.length === 1 ? coef[0] : ce.function('Multiply', coef);
+        coefficient = coefficient ? coefficient.add(c) : c;
       } else {
         // More complex term - can't simplify as arithmetic progression
         constant = null;

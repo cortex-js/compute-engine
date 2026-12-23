@@ -8,7 +8,17 @@ import {
 import { replace } from './rules.js';
 import { optionalParameterTarget } from './function-literal.js';
 import { isPatternRule } from './rule-index.js';
-import { declaredBinders } from './binding-sites.js';
+import {
+  binderBoundAt,
+  declaredBinders,
+  ownIndexClauseAt,
+  pointVariableNames,
+} from './binding-sites.js';
+import {
+  deferFormula,
+  formulaBinder,
+  pendingFormula,
+} from './operand-evaluation.js';
 import { sameSyntactic } from './compare.js';
 import { holdMap } from './hold.js';
 import { expToTrig } from './exp-to-trig.js';
@@ -1329,6 +1339,10 @@ function simplifyOperands(
 
   // For scoped functions (Sum, Product, D), use holdMap but simplify non-body operands
   if (def?.scoped === true) {
+    // The operands of a formula that is not bound yet (`Integrate(y, i)`,
+    // whose integrand is a symbol) are raw: simplified alone, its variable `i`
+    // is the imaginary unit.
+    if (pendingFormula(expr) && bindsReplacedConstant(expr)) return expr;
     // Use _fn() to bypass canonicalization - operands are already canonical.
     // This avoids triggering handlers like D's canonicalFunctionLiteralArguments
     // which would add extra Function wrappers.
@@ -1337,7 +1351,10 @@ function simplifyOperands(
     // without it the index in the body is read as a free symbol. With
     // `g(0) = 0.5`, `Sum(k, Limits(k, g(0), 3))` gave `4k`, not 6.
     const build = (o: Expression[]) =>
-      expr.engine._fn(expr.operator, o, { scope: expr.localScope });
+      carryPendingFormula(
+        expr,
+        expr.engine._fn(expr.operator, o, { scope: expr.localScope })
+      );
     const simplifiedOps: Expression[] = [];
     for (let i = 0; i < expr.ops.length; i++) {
       const x = expr.ops[i];
@@ -2106,7 +2123,20 @@ function isBindingOperand(expr: Expression, i: number): boolean {
  * call of the library `Sqrt`.
  */
 function withOperands(expr: Expression, ops: Expression[]): Expression {
-  return withCallableBinding(expr, () => rebuildWithOperands(expr, ops));
+  return carryPendingFormula(
+    expr,
+    withCallableBinding(expr, () => rebuildWithOperands(expr, ops))
+  );
+}
+
+/** Give `copy`, a node rebuilt from `expr`, the record that binds a pending
+ * formula (`deferFormula()`), and return it. A formula such as
+ * `Integrate(y, i)`, whose integrand is a symbol, is bound when it is
+ * evaluated, by the record of its node. */
+function carryPendingFormula(expr: Expression, copy: Expression): Expression {
+  const bind = formulaBinder(expr);
+  if (bind !== undefined && !pendingFormula(copy)) deferFormula(copy, bind);
+  return copy;
 }
 
 function rebuildWithOperands(expr: Expression, ops: Expression[]): Expression {
@@ -2122,6 +2152,35 @@ function rebuildWithOperands(expr: Expression, ops: Expression[]): Expression {
     });
   if (expr.isCanonical) return ce.function(expr.operator, ops);
   return ce.function(expr.operator, ops, { form: 'structural' });
+}
+
+/**
+ * The local binding of an occurrence, in the walk of
+ * `mapShadowedOccurrences()`.
+ *
+ * `scope` is the innermost local scope that binds the name. `variable`
+ * identifies the variable that the occurrence denotes: two occurrences of a
+ * name with the same `variable` are the same variable for a rule. It is
+ * `scope`, except in a node whose value is a function of the variable that it
+ * binds (`pointVariableNames()`): a `D`, a `Series`, and an `Integrate` with
+ * no bounds. In `Sum(D(i^2, i), Limits(i, 1, 3))`, the `D` has a scope of its
+ * own for `i`, but each term is the derivative at the index `i`, so the
+ * variable of the `D` is the index of the sum.
+ */
+type LocalBinder = {
+  scope: NonNullable<Expression['localScope']>;
+  variable: NonNullable<Expression['localScope']>;
+};
+
+/** Whether `name`, which a node binds, is in scope in its operand `i`.
+ * `sites` are the binding sites of the node. A name that is not at a site (a
+ * local of a `Block`) is in scope in each operand. */
+function isBoundInOperand(
+  sites: ReturnType<typeof declaredBinders>,
+  name: string,
+  i: number
+): boolean {
+  return !sites?.visibleFrom.has(name) || binderBoundAt(sites, name, i);
 }
 
 /**
@@ -2156,28 +2215,33 @@ function rebuildWithOperands(expr: Expression, ops: Expression[]): Expression {
  * node.
  *
  * `f` also receives the innermost local scope that contains the occurrence,
- * and the local scope in `expr` that binds its name (`undefined` when no local
- * scope in `expr` binds it). A nested scope that does not bind the name reads
- * the same binding as the scope around it: in
+ * and the local binding in `expr` of its name (`LocalBinder`, `undefined`
+ * when no local scope in `expr` binds it). A nested scope that does not bind
+ * the name reads the same binding as the scope around it: in
  * `Sum(Sin(Sum(k, Limits(k, 1, i))), Limits(i, 0, n))`, the `i` in the inner
- * bound is the index of the outer sum.
+ * bound is the index of the outer sum. An operand that is outside the scope
+ * of a name that `expr` binds also reads the binding around `expr`
+ * (`isBoundInOperand()`): in `Sum(Sum(i, Limits(i, 1, i)), Limits(i, 0, n))`,
+ * the upper bound of the inner sum is the index of the outer sum.
  *
- * A limit of this binder test: a bound of a sum that binds the name itself is
- * read as that binding, although the interpreter reads it from the enclosing
- * binding. So in `Sum(Sin(Sum(i, Limits(i, 1, i))), Limits(i, 0, n))`, the
- * simplification treats the inner bound as separate from the outer index.
+ * `points` is set when `expr` is the function literal that holds the
+ * integrand of an integral with no bounds, or the block that is the body of
+ * this literal (the scope of the block binds the parameters). It holds the
+ * variables of the integral, which the literal does not bind again
+ * (`LocalBinder`). Only this function sets it.
  */
 function mapShadowedOccurrences(
   expr: Expression,
   locals: ReadonlySet<string>,
   scope: Expression['localScope'],
-  binders: ReadonlyMap<string, Expression['localScope']>,
+  binders: ReadonlyMap<string, LocalBinder>,
   f: (
     x: Expression,
     scope: Expression['localScope'],
-    binder: Expression['localScope'],
+    binder: LocalBinder | undefined,
     ops?: Expression[]
-  ) => Expression | undefined
+  ) => Expression | undefined,
+  points?: ReadonlySet<string>
 ): Expression {
   const ce = expr.engine;
   if (isSymbol(expr)) {
@@ -2188,17 +2252,24 @@ function mapShadowedOccurrences(
   const isCall = isShadowedOccurrence(expr, locals);
 
   const local = expr.localScope;
+  const pointNames = points ?? pointVariableNames(expr);
   let inner = locals;
   let innerBinders = binders;
+  const added = new Set<string>();
   const add = (name: string) => {
     if (libraryDefinition(ce, name) === undefined) return;
+    added.add(name);
     if (!inner.has(name)) {
       if (inner === locals) inner = new Set(locals);
       (inner as Set<string>).add(name);
     }
     if (local === undefined) return;
     if (innerBinders === binders) innerBinders = new Map(binders);
-    (innerBinders as Map<string, Expression['localScope']>).set(name, local);
+    const outer = pointNames?.has(name) ? binders.get(name) : undefined;
+    (innerBinders as Map<string, LocalBinder>).set(name, {
+      scope: local,
+      variable: outer?.variable ?? local,
+    });
   };
   if (expr.operator === 'Function')
     for (const operand of expr.ops.slice(1)) {
@@ -2209,16 +2280,63 @@ function mapShadowedOccurrences(
   if (local !== undefined)
     for (const name of libraryNamesShadowedIn(ce, local)) add(name);
 
+  // The walk of an operand `op`, or of an operand of a clause, that is
+  // outside the scope of the names `outside`: these names have the meaning
+  // that they have around `expr`.
+  const walk = (op: Expression, outside: readonly string[]): Expression => {
+    let names = inner;
+    let opBinders = innerBinders;
+    if (outside.length > 0) {
+      names = new Set(inner);
+      opBinders = new Map(innerBinders);
+      for (const name of outside) {
+        if (!locals.has(name)) (names as Set<string>).delete(name);
+        const binder = binders.get(name);
+        if (binder === undefined)
+          (opBinders as Map<string, LocalBinder>).delete(name);
+        else (opBinders as Map<string, LocalBinder>).set(name, binder);
+      }
+    }
+    // The literal of an integrand, then the block that is its body
+    const isIntegrand =
+      (expr.operator === 'Integrate' && op.operator === 'Function') ||
+      (expr.operator === 'Function' && op.operator === 'Block');
+    return mapShadowedOccurrences(
+      op,
+      names,
+      local ?? scope,
+      opBinders,
+      f,
+      isIntegrand ? pointNames : undefined
+    );
+  };
+
+  const sites = added.size === 0 ? undefined : declaredBinders(expr, 'post');
   let changed = false;
   const ops = expr.ops.map((op, i) => {
     if (isBindingOperand(expr, i)) return op;
-    const r = mapShadowedOccurrences(
-      op,
-      inner,
-      local ?? scope,
-      innerBinders,
-      f
+    const outside = [...added].filter(
+      (name) => !isBoundInOperand(sites, name, i)
     );
+    const own = ownIndexClauseAt(expr, i, sites);
+    let r: Expression;
+    if (
+      own !== undefined &&
+      isFunction(op) &&
+      !isShadowedOccurrence(op, inner)
+    ) {
+      const clauseOps = op.ops.map((x, j) =>
+        walk(
+          x,
+          own.outside(j)
+            ? [...outside, ...own.names.filter((name) => added.has(name))]
+            : outside
+        )
+      );
+      r = clauseOps.every((x, j) => x === op.ops[j])
+        ? op
+        : withOperands(op, clauseOps);
+    } else r = walk(op, outside);
     if (r !== op) changed = true;
     return r;
   });
@@ -2271,7 +2389,12 @@ function hasShadowedOccurrence(
  * The calls of a name with the same binding get the same operator, and the
  * constants of a name with the same binding get the same symbol, so the rules
  * see that they are equal, and that a factor depends on the index of a sum also
- * when it reads the index in a nested scope. An occurrence with another binding
+ * when it reads the index in a nested scope. The variable of a `D`, of a
+ * `Series` or of an integral with no bounds, inside a node that binds the same
+ * name, is the variable of that node, and gets its symbol (`LocalBinder`):
+ * `Sum(D(i^2, i), Limits(i, 1, 3))` is not the sum of a constant. During the
+ * simplification, a scope that binds the constant also binds its opaque symbol,
+ * to the same definition. An occurrence with another binding
  * gets another name (a parameter `Sin` and a global user function `Sin`). The
  * result type of an operator is the type of its calls (`unknown` when the calls
  * have different types), and each symbol has the type of its constant, so a rule
@@ -2318,7 +2441,7 @@ function simplifyShadowedCallsMasked(
     name: string;
     isCall: boolean;
     def: object | undefined;
-    binder: Expression['localScope'];
+    binder: LocalBinder | undefined;
     /** The innermost local scope of the first occurrence: the name has the
      * same definition there as in each other occurrence. */
     scope: Expression['localScope'];
@@ -2331,14 +2454,19 @@ function simplifyShadowedCallsMasked(
     /** For a constant, the opaque symbol */
     symbol?: Expression;
   };
+  const isUnbound = (x: Expression): boolean =>
+    isSymbol(x) && x.valueDefinition === undefined;
   const found: Occurrence[] = [];
-  const indexOf = (x: Expression, binder: Expression['localScope']) => {
+  const indexOf = (x: Expression, binder: LocalBinder | undefined) => {
     const isCall = isFunction(x);
     const name = isCall ? x.operator : isSymbol(x) ? x.symbol : '';
     const def = occurrenceDefinition(x);
     return found.findIndex(
       (o) =>
-        o.binder === binder &&
+        o.binder?.scope === binder?.scope &&
+        // One node can be an operand of two sums, with the index of each
+        // as its variable.
+        o.binder?.variable === binder?.variable &&
         o.isCall === isCall &&
         o.name === name &&
         o.def === def
@@ -2367,13 +2495,36 @@ function simplifyShadowedCallsMasked(
   );
   if (found.length === 0 && borrowed.length === 0) return undefined;
 
+  // The occurrences that get one opaque name. The constants of a name that
+  // denote the same variable (`LocalBinder.variable`) are one group, also when
+  // each reads the variable in a scope of its own: the two `i` of
+  // `Sum(D(i^2, i), Limits(i, 1, 3))`, in the body and in the clause. A rule
+  // finds by name that the body depends on the index.
+  const groups: Occurrence[][] = [];
+  for (const o of found) {
+    const group =
+      o.isCall || o.binder === undefined
+        ? undefined
+        : groups.find(
+            ([x]) =>
+              !x.isCall &&
+              x.name === o.name &&
+              x.binder?.variable === o.binder!.variable
+          );
+    if (group === undefined) groups.push([o]);
+    else group.push(o);
+  }
+
   // The name of each opaque operator or symbol is not used in `expr` and has
-  // no definition in the current scope chain.
+  // no definition in the current scope chain. The name of a symbol starts with
+  // the name of its constant (`prefix`), not with `_`: `subs()` reads a symbol
+  // that starts with `_` as a wildcard, and replaces it in `D(_x^2, _x)`, where
+  // a variable is replaced at a point (`pointEntries()`, `boxed-function.ts`).
   const used = new Set(expr.symbols);
   let count = 0;
-  const freshName = () => {
+  const freshName = (prefix: string) => {
     for (;;) {
-      const name = `_shadowed${++count}`;
+      const name = `${prefix}_shadowed${++count}`;
       if (!used.has(name) && ce.lookupDefinition(name) === undefined)
         return name;
     }
@@ -2385,29 +2536,56 @@ function simplifyShadowedCallsMasked(
       ? ce._fn(name, ops)
       : ce.function(name, ops, { form: 'structural' });
 
-  const occurrences = new Map<string, Occurrence>();
+  const occurrences = new Map<string, Occurrence[]>();
+  // The local scopes of `expr` that bind an opaque name during the
+  // simplification
+  const aliases: [LocalBinder['scope'], string][] = [];
   let inner: RuleSteps | undefined;
   ce.pushScope();
   const maskScope = ce.context.lexicalScope;
   try {
-    for (const o of found) {
+    for (const group of groups) {
+      const isCall = group[0].isCall;
+      const types = new Set(group.flatMap((o) => [...o.types]));
       // A type that `declare` does not accept, or that makes a function
       // definition for a constant, is replaced by `unknown`.
-      const type = o.types.size === 1 ? [...o.types][0] : 'unknown';
+      const type = types.size === 1 ? [...types][0] : 'unknown';
       for (const t of [type, 'unknown']) {
-        const name = freshName();
+        const name = freshName(isCall ? '' : group[0].name);
         try {
-          if (o.isCall) ce.declare(name, { signature: `(any*) -> ${t}` });
+          if (isCall) ce.declare(name, { signature: `(any*) -> ${t}` });
           else ce.declare(name, { type: t });
         } catch {
           continue;
         }
-        if (!o.isCall) {
-          o.symbol = ce._bindingSymbol(name, maskScope);
-          if (o.symbol === undefined) continue;
+        let symbol: Expression | undefined;
+        if (!isCall) {
+          symbol = ce._bindingSymbol(name, maskScope);
+          if (symbol === undefined) continue;
         }
-        o.mask = name;
-        occurrences.set(name, o);
+        for (const o of group) {
+          o.mask = name;
+          o.symbol = symbol;
+          // An occurrence that is not bound (an operand of `Hold`, the
+          // variable of `Integrate(y, i)`) gets a symbol that is not bound, so
+          // that `constantIn()` can tell the two apart.
+          if (!isCall && isUnbound(o.value)) {
+            o.symbol = ce.symbol(name, { canonical: false });
+            continue;
+          }
+          // The scope that binds the constant binds the opaque name to the
+          // same definition, so that a rule that evaluates the masked
+          // expression sets the opaque index of a sum in the scope of the sum.
+          // Without this binding, the value was set in `maskScope`, and the
+          // index kept it after the sum.
+          const scope = o.binder?.scope;
+          const def = scope?.bindings.get(o.name);
+          if (scope === undefined || !isValueDef(def)) continue;
+          scope.bindings.set(name, def);
+          aliases.push([scope, name]);
+          o.symbol = ce._bindingSymbol(name, scope) ?? symbol;
+        }
+        occurrences.set(name, group);
         break;
       }
     }
@@ -2447,6 +2625,7 @@ function simplifyShadowedCallsMasked(
       });
     }
   } finally {
+    for (const [scope, name] of aliases) scope.bindings.delete(name);
     // The scope borrows the library definitions: popping it must not
     // dispose them.
     for (const [name] of borrowed) maskScope.bindings.delete(name);
@@ -2460,22 +2639,77 @@ function simplifyShadowedCallsMasked(
   // definition that the current scope does not read (a user `Sqrt` of a
   // scope that was popped) is bound to that definition again
   // (`withCallableBinding()`).
-  const unmask = (x: Expression): Expression => {
+  //
+  // `scopes` are the local scopes around `x`, the innermost last. The
+  // constants of a group can be bound in different scopes: in
+  // `Sum(D(i^2, i), Limits(i, 1, 3))`, a symbol in the `D` gets the constant
+  // bound in the scope of the `D`, and a symbol outside it the index of the
+  // sum. When no scope around `x` binds a constant of the group (a rule
+  // removed the scope), the symbol gets the outermost constant.
+  //
+  // A rule can also make a binder during the simplification, whose scope binds
+  // the opaque name: a sum of one term puts its index in the bound of
+  // `Sum(i^3 + y, Limits(i, 1, i))`, and makes the inner sum again. This scope
+  // gets the name of the constant in place of the opaque name.
+  //
+  // A symbol that is not bound gets a constant that is not bound, and a bound
+  // symbol a bound constant, when the group has one.
+  const rebound = new Map<string, Map<LocalBinder['scope'], Expression>>();
+  const constantIn = (
+    x: Expression & { symbol: string },
+    group: Occurrence[],
+    scopes: readonly LocalBinder['scope'][]
+  ): Expression => {
+    const mask = x.symbol;
+    const { name } = group[0];
+    const unbound = isUnbound(x);
+    const find = (f: (o: Occurrence) => boolean): Occurrence | undefined =>
+      group.find((o) => f(o) && isUnbound(o.value) === unbound) ??
+      group.find(f);
+    for (let i = scopes.length - 1; i >= 0; i--) {
+      const scope = scopes[i];
+      const o = find((o) => o.binder?.scope === scope);
+      if (o !== undefined) return o.value;
+      let made = rebound.get(mask)?.get(scope);
+      const def = scope.bindings.get(mask);
+      if (made === undefined && def !== undefined) {
+        scope.bindings.delete(mask);
+        scope.bindings.set(name, def);
+        made = ce._bindingSymbol(name, scope);
+        if (made !== undefined) {
+          if (!rebound.has(mask)) rebound.set(mask, new Map());
+          rebound.get(mask)!.set(scope, made);
+        }
+      }
+      if (made !== undefined) return made;
+    }
+    // The parameter of a function literal is not an occurrence, so the group
+    // of `(i) => D(i^2, i)` has no outermost constant.
+    const outermost = find((o) => o.binder?.scope === o.binder?.variable);
+    return (outermost ?? group[0]).value;
+  };
+  const unmask = (
+    x: Expression,
+    scopes: readonly LocalBinder['scope'][] = []
+  ): Expression => {
     if (isSymbol(x)) {
-      const o = occurrences.get(x.symbol);
-      if (o === undefined) return x;
-      if (!o.isCall) return o.value;
+      const group = occurrences.get(x.symbol);
+      if (group === undefined) return x;
+      const o = group[0];
+      if (!o.isCall) return constantIn(x, group, scopes);
       // The name of an opaque operator as an operand (`Derivative(_shadowed1)`)
       return ce._inScope(o.scope, () => ce.symbol(o.name));
     }
     if (!isFunction(x)) return x;
+    const local = x.localScope;
+    const inner = local === undefined ? scopes : [...scopes, local];
     let changed = false;
     const ops = x.ops.map((op) => {
-      const r = unmask(op);
+      const r = unmask(op, inner);
       if (r !== op) changed = true;
       return r;
     });
-    const o = occurrences.get(x.operator);
+    const o = occurrences.get(x.operator)?.[0];
     if (o !== undefined && o.isCall)
       return ce._inScope(o.scope, () =>
         withCallableBinding(o.value, () => call(o.name, ops, x))

@@ -9,6 +9,19 @@
   `["Pin", "_a"]` no longer matches `5`, and it now matches the symbol `_a`. The
   same applies to a pin inside another pattern and to a pinned dictionary.
 
+- **`simplify` no longer takes a derivative or an integral in `i` out of a sum
+  over `i`** (CE-4305). The simplified form of the sum of `D(i^2, i)` for `i`
+  from 1 to 3 was `3D(i^2, i)`, and is now the sum, whose value is 12. The same
+  applies to `e` and to the name of any other constant, to a product, to a
+  series, and to an inner sum, product or integral whose bound is the index of
+  the outer sum. `simplify` also keeps the variable of the integral of a symbol:
+  the simplified form of `["Integrate", "y", "i"]` had the imaginary unit as its
+  variable.
+
+- **`simplify` no longer reads a term such as `k * 2^k` as linear in `k`.** The
+  simplified form of the sum of `k * 2^k + 1` for `k` from 1 to 3 was
+  `6 * 2^k + 3`, and is now the sum, whose value is 37.
+
 - **The derivative of a function whose parameter has the name of a constant
   (`i`, `e`) is no longer 0** (CE-4301). `Derivative(i |-> i^3)` was
   `(i) |-> 0` and is now `(i) |-> 3i^2`, so its value at 2 is 12. The same
