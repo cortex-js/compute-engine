@@ -1980,7 +1980,7 @@ function isVariable(t: Type): t is { kind: 'variable'; name: string } {
  * then an optional one, then the variadic parameter (which absorbs every
  * remaining position). `undefined` when the arm has no slot at that index.
  *
- * Mirrors the consumption order of `validateArguments`' three loops — and is
+ * Mirrors the order in which `validateArguments` reads the parameters — and is
  * the SINGLE definition of that order: {@linkcode parameterPositions} is this
  * function tabulated, and `overload.ts` re-exports it as `paramAt`. Two
  * independent transcriptions of the required→optional→variadic model had drifted

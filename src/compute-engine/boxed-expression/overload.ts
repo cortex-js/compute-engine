@@ -211,8 +211,8 @@ export function overloadArms(
 }
 
 /**
- * The parameter an arm would bind to operand `index` — the consumption order of
- * `validateArguments`' three loops.
+ * The parameter an arm would bind to operand `index` — the order in which
+ * `validateArguments` reads the parameters.
  *
  * Re-exported from `instantiate.ts`, which owns the single definition shared
  * with `parameterPositions` (the tabulated form the generic solver and Design
@@ -637,9 +637,10 @@ export type ArmTrialFn = (
 /**
  * True when this arm's trial is PROVABLY a pass, so the trial — a full
  * `validateArguments` run in trial mode — can be skipped without
- * changing the verdict. This is a proof, not a mirror: `op.type.matches
- * (param)` is validation's own unconditional first admit at every position
- * (required, optional and variadic loops alike), so an arity-admitted GROUND
+ * changing the verdict. This is a proof, not a mirror: validation admits
+ * an operand whose type matches the parameter at every position, except for the
+ * two cases tested below (an operand typed `error` that holds no error, a
+ * callback that no arm of the slot can apply). So an arity-admitted GROUND
  * instance whose valid operands all plainly match cannot fail validation —
  * and a LAZY operator's validation pushes every operand through untouched,
  * so its trial cannot fail either. Anything short of the proof (an invalid

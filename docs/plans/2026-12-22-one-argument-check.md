@@ -1,6 +1,7 @@
 # One check of the arguments of a call
 
-Status: proposed. Nothing is written. The measurements were made at
+Status: stages 0 and 1 are written. Stages 2 to 4 are not started. "The problem"
+and the table of the checks describe the code before stage 1, at
 `c3b4dcf13a40aef1c20fc6a68c1d701e7ae32b07`.
 
 ## The problem
@@ -21,7 +22,7 @@ A new rule is written three times. The file had 57 commits from 2026-12-01 to
 
 ## The three loops do not agree today
 
-A line by line comparison, with the names of the variables made equal, finds six
+A line by line comparison, with the names of the variables made equal, finds seven
 checks that are not in all three loops:
 
 | Check                                                        | Is in    | Effect                                                             |
@@ -30,6 +31,7 @@ checks that are not in all three loops:
 | A literal symbol (`symbol<All>`) that has a value            | optional | refused at a required or repeated parameter (CE-4264)                |
 | A tuple at a parameter of an operator with scalar controls   | optional | none seen: `Clamp(5, q, 9)` and `Round(2.5, q)` accept a tuple `q` |
 | The record given to a constructor function                   | required | none: that function has one parameter, a required one              |
+| A possibly absent operand (`refusesAbsentArgument()`)        | required, optional | none seen: `string \| missing` at `string*` gives the same answers |
 | `Abs` of a symbol that holds a string; an inferred signature | required | none: `Abs` has one parameter; the second check decides nothing   |
 
 The first two are defects of the copies: nothing in the documents says that these
@@ -64,7 +66,7 @@ Each stage is one commit that can ship alone. The line counts are estimates.
 | ----- | ------------------------------------------------------------------------------------------------------------- | ------------- |
 | 0     | A test that puts each type and operand at the three kinds of positions, with the two known differences listed | 0             |
 | 1     | One loop. The checks that only one loop has keep a test of the kind of the parameter. Every value stays        | 550           |
-| 2     | The two defects: these checks apply at every position, and the tests of the kind are removed. Closes CE-4264  | 10            |
+| 2     | The two defects: these checks apply at every position, and the tests of the kind are removed, after a decision on each of the other three. Closes CE-4264  | 10            |
 | 3     | One loop, in place of three, that writes the inferred types                                                   | 30            |
 | 4     | The phases become functions, with the state that they share in one object                                      | 0             |
 
@@ -77,17 +79,35 @@ Only stage 2 changes results: calls that are refused today are accepted.
 
 - The test of stage 0, and the 1,800 cases before and after.
 - The full suite.
-- The time to box an expression: `benchmarks/boxing-build.mjs`, and small calls
-  with required, optional and repeated parameters, timed in pairs.
+- The time to box small calls with required, optional and repeated parameters,
+  the old code and the new code in turn in one process. (`benchmarks/boxing-build.mjs`
+  counts constructor calls, which this plan does not change.)
 
 Stop and report when boxing is more than 3% slower.
+
+## Results
+
+| Stage | Lines of `validate.ts` | Results that changed                                    | Time to box a small call              |
+| ----- | ---------------------- | ------------------------------------------------------- | ------------------------------------- |
+| 1     | 8,535 before, 7,962 after | 0 of 5,400 at the three positions; 0 of 82,121 values; 0 of 60,000 random calls   | about 1% less (mean of 14 calls) |
+
+After stage 1, five checks still test the kind of the parameter: the index reads,
+the literal symbol, the tuple at a scalar control, the possibly absent operand and
+`Abs` of a symbol that holds a string. The last one matters only when a host
+declares `Abs` again with an optional or a repeated parameter: the call is refused
+there. The check of the record runs at every position, and the check of an inferred
+signature is removed.
+
+The test of stage 0 does not cover every check: when each of 37 conditions was
+limited to required parameters, one at a time, it found 17. In some of the others
+a later check gives the same result.
 
 ## Risks
 
 - The loops count positions in different ways (`idx`, `i` before its increment,
   `i - 1`). An error of one position changes which operand maps over a list or
-  accepts `NaN`. The test of stage 0 also uses calls with parameters of all three
-  kinds.
+  accepts `NaN`. The test of stage 0 also checks the position of the operand
+  that is refused. A signature cannot have both optional and repeated parameters.
 - The comments differ: many in the last two loops only refer to the first. Those
   are removed; a comment that states a fact of its own is kept.
 - `validate.ts` changes often, so stage 1 must land quickly.

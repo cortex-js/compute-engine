@@ -7054,17 +7054,36 @@ export function validateArguments(
     if (d !== undefined) distributeLiteralElementInference(op, d);
   };
 
-  let i = 0;
-
-  // Iterate over any required parameters
-  for (const param of params) {
-    const idx = i;
-    let op = ops[i++];
-    if (!op) {
-      result.push(ce.error('missing'));
+  // Check each operand against its parameter: a required one, then an optional
+  // one, then the repeated one. The order of the checks matters: the first one
+  // that applies decides. The rules are the same for the three kinds of
+  // parameters, except where a test of `isRequired`, `isOptional` or
+  // `isRepeated` says so. Two of these differences are defects: the types of
+  // the index reads and the literal symbols (CE-4264).
+  const requiredCount = params.length;
+  const fixedCount = requiredCount + optParams.length;
+  for (let idx = 0; idx < ops.length; idx++) {
+    let op = ops[idx];
+    const isRequired = idx < requiredCount;
+    const isRepeated = idx >= fixedCount;
+    const isOptional = !isRequired && !isRepeated;
+    const param = isRepeated
+      ? varParam
+      : isOptional
+        ? optParams[idx - requiredCount]
+        : params[idx];
+    if (param === undefined) {
+      // The signature has no parameter for this operand
+      result.push(ce.error('unexpected-argument', op.toString()));
       isValid = false;
       continue;
     }
+    // The parameter as an error message shows it
+    const shownParam = isRepeated
+      ? displayVarParam
+      : isOptional
+        ? displayOptParams[idx - requiredCount]
+        : displayParams[idx];
     if (lazy) {
       result.push(op);
       continue;
@@ -7091,7 +7110,7 @@ export function validateArguments(
       continue;
     }
     if (strictTrialRefusesUnheldError(op, param, internals)) {
-      result.push(ce.typeError(displayParams[idx] ?? param, op.type, op));
+      result.push(ce.typeError(shownParam ?? param, op.type, op));
       isValid = false;
       continue;
     }
@@ -7119,7 +7138,15 @@ export function validateArguments(
       deferredIdx.add(result.length - 1);
       continue;
     }
-    if (inferredTupleDeferred(op, threadable, idx)) {
+    // An optional scalar control refuses a tuple too, but a symbol whose type
+    // comes from its current value can still be assigned a number.
+    const checkTuple =
+      isOptional &&
+      internals?.operatorDefinition &&
+      hasScalarControls(internals.operatorDefinition)
+        ? true
+        : threadable;
+    if (inferredTupleDeferred(op, checkTuple, idx)) {
       result.push(op);
       deferredIdx.add(result.length - 1);
       continue;
@@ -7132,7 +7159,7 @@ export function validateArguments(
         ce,
         op,
         param,
-        displayParams[idx],
+        shownParam,
         internals,
         idx
       );
@@ -7184,6 +7211,7 @@ export function validateArguments(
     // collection slot admitted, and the function literal was an error
     // (issue #448).
     if (
+      isRequired &&
       !paramStillOpen &&
       hasInferredType(op) &&
       resolvedValueDefinition(op)?.value === undefined
@@ -7263,15 +7291,23 @@ export function validateArguments(
       continue;
     }
 
-    if (op.operatorDefinition?.inferredSignature && op.type.matches(param)) {
-      result.push(op);
-      continue;
-    }
-
     // A broadcastable operand whose scalar base matches the parameter could
     // be a plain scalar at runtime: admit it (see broadcastableBaseMatches).
     if (broadcastableBaseMatches(op.type.type, param)) {
       result.push(op);
+      continue;
+    }
+
+    // A literal symbol can also name a library function. Its function
+    // type does not describe the literal All in IntegerPartitions(n, All).
+    if (
+      isOptional &&
+      isSymbol(op) &&
+      typeof param !== 'string' &&
+      literalSymbolNames(param).includes(op.symbol)
+    ) {
+      result.push(op);
+      deferredIdx.add(result.length - 1);
       continue;
     }
 
@@ -7287,7 +7323,7 @@ export function validateArguments(
       // `|n|` of a symbol whose type is inferred from a string value: boxing
       // keeps `Abs` (`makeCanonicalFunctionCore`, `box.ts`), and the `Abs`
       // evaluate handler gives the count of the value it reads.
-      if (isCountedAbsOperand(op, ops.length, internals)) {
+      if (isRequired && isCountedAbsOperand(op, ops.length, internals)) {
         result.push(op);
         deferredIdx.add(result.length - 1);
         continue;
@@ -7295,8 +7331,8 @@ export function validateArguments(
       // An absent argument at an annotated parameter of a function literal
       // is refused before any provisional admission — see
       // `refusesAbsentArgument`.
-      if (refusesAbsentArgument(ce, op, param, internals, idx)) {
-        result.push(ce.typeError(displayParams[idx] ?? param, op.type, op));
+      if (!isRepeated && refusesAbsentArgument(ce, op, param, internals, idx)) {
+        result.push(ce.typeError(shownParam ?? param, op.type, op));
         isValid = false;
         continue;
       }
@@ -7307,7 +7343,7 @@ export function validateArguments(
       // `argumentListElementVerdict`.
       const listVerdict = argumentListElementVerdict(op, param, internals, idx);
       if (listVerdict === 'refuted') {
-        result.push(ce.typeError(displayParams[idx] ?? param, op.type, op));
+        result.push(ce.typeError(shownParam ?? param, op.type, op));
         isValid = false;
         continue;
       }
@@ -7334,7 +7370,7 @@ export function validateArguments(
       // (it is a per-call supply, not the operand's own contract), so they
       // are excluded from the final `_infer(param)` narrowing via
       // `deferredIdx`, exactly like the other provisional admissions.
-      const compat = arrowSlotAdmission(ce, op, param, displayParams[idx]);
+      const compat = arrowSlotAdmission(ce, op, param, shownParam);
       if (compat === 'admit') {
         result.push(op);
         deferredIdx.add(result.length - 1);
@@ -7359,10 +7395,9 @@ export function validateArguments(
       // symbolic operand that is not provably disjoint is UNDECIDABLE and
       // is provisionally admitted (the call could be fine — dispatch stays
       // open until the value is known); only proven refutation errors.
-      // Mirrored in `paramMatches` (overload.ts). Deferred like the other
-      // provisional admissions: the final `_infer(param)` pass must not
-      // narrow a symbol's type to the VALUE type (`k := 0; g(k)` would
-      // otherwise pin `k: 0`).
+      // Deferred like the other provisional admissions: the final
+      // `_infer(param)` pass must not narrow a symbol's type to the VALUE
+      // type (`k := 0; g(k)` would otherwise pin `k: 0`).
       if (hasValueComponent(param) && admissionOf(op, param) !== 'refute') {
         result.push(op);
         deferredIdx.add(result.length - 1);
@@ -7482,630 +7517,22 @@ export function validateArguments(
         deferredIdx.add(result.length - 1);
         continue;
       }
-      result.push(ce.typeError(displayParams[idx] ?? param, op.type, op));
+      result.push(ce.typeError(shownParam ?? param, op.type, op));
       isValid = false;
       continue;
     }
     result.push(op);
   }
 
-  // Iterate over any optional parameters
-  for (const param of optParams) {
-    let op = ops[i];
-    if (!op) {
-      // No more ops, we're done
-      break;
-    }
-    if (lazy) {
-      result.push(op);
-      i += 1;
-      continue;
-    }
-    if (!op.isValid) {
-      result.push(op);
-      isValid = false;
-      i += 1;
-      continue;
-    }
-    // An operand typed `error` passes through — see the required
-    // parameters above.
-    if (isErrorTypedOperand(op)) {
-      result.push(op);
-      deferredIdx.add(result.length - 1);
-      i += 1;
-      continue;
-    }
-    if (strictTrialRefusesUnheldError(op, param, internals)) {
-      result.push(
-        ce.typeError(displayOptParams[i - params.length] ?? param, op.type, op)
-      );
-      isValid = false;
-      i += 1;
-      continue;
-    }
-    if (op.type.isUnknown || op.type.type === 'any') {
-      // An expression with an unknown or any type is assumed to be valid,
-      // we'll infer the type later
-      result.push(op);
-      i += 1;
-      continue;
-    }
-    // A kind value — see the required parameters above.
-    if (
-      kindOperandAdmitted(ce, op, param, i, threadable, stripMissing, internals)
-    ) {
-      result.push(op);
-      deferredIdx.add(result.length - 1);
-      i += 1;
-      continue;
-    }
-    // A scalar control refuses a tuple too, but a symbol whose type
-    // comes from its current value can still be assigned a number.
-    const checkTuple =
-      internals?.operatorDefinition &&
-      hasScalarControls(internals.operatorDefinition)
-        ? true
-        : threadable;
-    if (inferredTupleDeferred(op, checkTuple, i)) {
-      result.push(op);
-      deferredIdx.add(result.length - 1);
-      i += 1;
-      continue;
-    }
-    if (isThreadableAt(threadable, i) && couldBeUnkeyedCollectionOperand(op)) {
-      const checked = checkThreadableOperand(
-        ce,
-        op,
-        param,
-        displayOptParams[i - params.length],
-        internals,
-        i
-      );
-      result.push(checked);
-      if (!checked.isValid) isValid = false;
-      i += 1;
-      continue;
-    }
-    // D8 provisional admission (see `provisionalIdx`).
-    if (provisionalIdx.has(i)) {
-      result.push(op);
-      deferredIdx.add(result.length - 1);
-      i += 1;
-      continue;
-    }
-    // Rule 2 (arity) ahead of every `matches(param)` admission — see the
-    // required-param gate.
-    const optArityError = arrowSlotArityRejection(
-      op,
-      param,
-      internals?.operatorName
-    );
-    if (optArityError !== undefined) {
-      result.push(optArityError);
-      isValid = false;
-      i += 1;
-      continue;
-    }
-    if (hasInferredType(op) && op.type.matches(param)) {
-      // There was an inferred type, and it is contravariant with `number`
-      // e.g. "any". We'll narrow it down to `number` when we infer later.
-      result.push(op);
-      i += 1;
-      continue;
-    }
-    // Inferred (not declared) symbol type, and the required type is a subtype
-    // of the current inferred type: narrow rather than error. NOT on the
-    // effect axis (`narrowingPreservesEffects`); NOT to a value-component
-    // type; NOT to an arrow slot's arrow (Design E — see the required-param
-    // gate).
-    //
-    // Evidence-beats-requirement — see `evidenceGuardedNarrow`. Decision and
-    // write are fact-blind for the reason given at the required-parameter
-    // gate above.
-    const optNarrowVerdict = ce._withoutFacts(() => {
-      const target = inferredNarrowTarget(op.type.type, param);
-      if (!(
-        !paramStillOpen &&
-        hasInferredType(op) &&
-        target !== undefined &&
-        !hasValueComponent(param) &&
-        paramArrowArms(param) === undefined &&
-        narrowingPreservesEffects(op.type.type, target)
-      ))
-        return 'fall-through';
-      return evidenceGuardedNarrow(ce, op, target, internals?.noInference);
-    });
-    if (optNarrowVerdict !== 'fall-through') {
-      result.push(op);
-      i += 1;
-      continue;
-    }
-    // Broadcastable operand: could be a plain scalar at runtime, admit it.
-    if (broadcastableBaseMatches(op.type.type, param)) {
-      result.push(op);
-      i += 1;
-      continue;
-    }
-    // A literal symbol can also name a library function. Its function
-    // type does not describe the literal All in IntegerPartitions(n, All).
-    if (
-      isSymbol(op) &&
-      typeof param !== 'string' &&
-      literalSymbolNames(param).includes(op.symbol)
-    ) {
-      result.push(op);
-      deferredIdx.add(result.length - 1);
-      i += 1;
-      continue;
-    }
-    if (!op.type.matches(param)) {
-      // A `NaN` argument at a numeric parameter of a user function — see
-      // the required-param gate.
-      if (acceptsNaNArgument(op, param, internals)) {
-        result.push(op);
-        deferredIdx.add(result.length - 1);
-        i += 1;
-        continue;
-      }
-      // An absent argument at an annotated parameter of a function literal —
-      // see the required-param gate. A list with a refused element, or a
-      // view passed as the `List` of its elements — see the required-param
-      // gate.
-      const listVerdict = refusesAbsentArgument(ce, op, param, internals, i)
-        ? 'refuted'
-        : argumentListElementVerdict(op, param, internals, i);
-      if (listVerdict !== undefined && listVerdict !== 'refuted') {
-        op = listVerdict;
-        substituted = true;
-        if (op.type.matches(param)) {
-          result.push(op);
-          deferredIdx.add(result.length - 1);
-          i += 1;
-          continue;
-        }
-      }
-      if (listVerdict === 'refuted') {
-        result.push(
-          ce.typeError(
-            displayOptParams[i - params.length] ?? param,
-            op.type,
-            op
-          )
-        );
-        isValid = false;
-        i += 1;
-        continue;
-      }
-      // A list that the parameter holds by its elements — see the
-      // required-param gate.
-      if (checksListElements(internals) && listElementsAdmitted(op, param)) {
-        result.push(op);
-        deferredIdx.add(result.length - 1);
-        i += 1;
-        continue;
-      }
-      // Design E §3 compatibility admission — see the required-param gate.
-      const compat = arrowSlotAdmission(
-        ce,
-        op,
-        param,
-        displayOptParams[i - params.length]
-      );
-      if (compat === 'admit') {
-        result.push(op);
-        deferredIdx.add(result.length - 1);
-        i += 1;
-        continue;
-      }
-      if (compat !== undefined) {
-        result.push(compat);
-        isValid = false;
-        i += 1;
-        continue;
-      }
-      // Literal narrowing at a `character` parameter — see the required-param
-      // gate.
-      const asCharacter = narrowCharacterLiteral(ce, op, param);
-      if (asCharacter !== undefined) {
-        result.push(asCharacter);
-        substituted = true;
-        i += 1;
-        continue;
-      }
-      // Value-component tri-state admission — see the required-param gate
-      // (deferred: the final inference pass must not narrow a symbol to the
-      // value type).
-      if (hasValueComponent(param) && admissionOf(op, param) !== 'refute') {
-        result.push(op);
-        deferredIdx.add(result.length - 1);
-        i += 1;
-        continue;
-      }
-      // Strip-before-validate (§3.B) — see the required-param gate.
-      if (strippedMatchesParam(op, param, i, stripMissing)) {
-        result.push(op);
-        deferredIdx.add(result.length - 1);
-        i += 1;
-        continue;
-      }
-      // Contract B NaN admission — see the required-param gate.
-      if (nanPolicyAdmitsParam(op, i, internals?.nanPolicyAt)) {
-        result.push(op);
-        deferredIdx.add(result.length - 1);
-        i += 1;
-        continue;
-      }
-      // `Range(1, N)` must devolve the bare builtin `N` in an optional
-      // slot just as `Range(N)` does in a required slot.
-      if (!op.type.isUnknown && isUntypedAtCollectionSlot(op, param)) {
-        result.push(op);
-        i += 1;
-        continue;
-      }
-      // A mapping operator over an untyped operand — see the required-param
-      // gate.
-      if (admitsMappingOverUntypedOperand(op, param)) {
-        result.push(op);
-        deferredIdx.add(result.length - 1);
-        i += 1;
-        continue;
-      }
-      if (internals?.trial) {
-        if (isRepairableOperatorSymbol(ce, op)) {
-          result.push(op);
-          i += 1;
-          continue;
-        }
-      } else {
-        const devolved = devolveUnappliedOperator(ce, op);
-        if (devolved !== null) {
-          result.push(devolved);
-          substituted = true;
-          i += 1;
-          continue;
-        }
-      }
-      // Overlap-deferred validation (§D6.2) — see the required-param gate.
-      if (
-        admittedByDeferredOverlap(
-          op,
-          param,
-          checksDictionaryEntries(internals, i),
-          recordFieldsMayOverlap(internals, i)
-        ) ||
-        admitsRangeRowsAsMatrix(op, param, internals) ||
-        admitsCallCells(op, param, internals)
-      ) {
-        result.push(op);
-        deferredIdx.add(result.length - 1);
-        i += 1;
-        continue;
-      }
-      // Lazy collection without its `nan` arm — see the required-param gate.
-      if (lazyCollectionMatchesWithoutNan(op, param)) {
-        result.push(op);
-        deferredIdx.add(result.length - 1);
-        i += 1;
-        continue;
-      }
-      // Placeholder-signature reconciliation — see the required-param gate.
-      if (admitsPlaceholderSignature(op, param)) {
-        result.push(op);
-        i += 1;
-        continue;
-      }
-      // R1 overlap admission and the free symbols — never in a
-      // first-pass trial (see the required-param gate).
-      if (
-        (!internals?.trial || internals?.overlapTrial) &&
-        (overlapAdmission(op, param) || freeSymbolsAdmitted(op, param))
-      ) {
-        result.push(op);
-        deferredIdx.add(result.length - 1);
-        i += 1;
-        continue;
-      }
-      result.push(
-        ce.typeError(displayOptParams[i - params.length] ?? param, op.type, op)
-      );
-      isValid = false;
-      i += 1;
-      continue;
-    }
-    result.push(op);
-    i += 1;
+  // A required parameter with no operand, then a repeated parameter with fewer
+  // operands than its minimum
+  for (let idx = ops.length; idx < requiredCount; idx++) {
+    result.push(ce.error('missing'));
+    isValid = false;
   }
-
-  // Iterate over any remaining ops
-  if (varParam) {
-    let additionalParam = 0;
-    for (let op of ops.slice(i)) {
-      i += 1;
-      additionalParam += 1;
-      if (lazy) {
-        result.push(op);
-        continue;
-      }
-      if (!op.isValid) {
-        result.push(op);
-        isValid = false;
-        continue;
-      }
-      // An operand typed `error` passes through — see the required
-      // parameters above.
-      if (isErrorTypedOperand(op)) {
-        result.push(op);
-        deferredIdx.add(result.length - 1);
-        continue;
-      }
-      if (strictTrialRefusesUnheldError(op, varParam, internals)) {
-        result.push(ce.typeError(displayVarParam ?? varParam, op.type, op));
-        isValid = false;
-        continue;
-      }
-      if (op.type.isUnknown || op.type.type === 'any') {
-        // An expression with an unknown or any type is assumed to be valid,
-        // we'll infer the type later
-        result.push(op);
-        continue;
-      }
-      // A kind value — see the required parameters above.
-      if (
-        kindOperandAdmitted(
-          ce,
-          op,
-          varParam,
-          i - 1,
-          threadable,
-          stripMissing,
-          internals
-        )
-      ) {
-        result.push(op);
-        deferredIdx.add(result.length - 1);
-        continue;
-      }
-      // The operand index is `i - 1` (already incremented at the loop top).
-      if (inferredTupleDeferred(op, threadable, i - 1)) {
-        result.push(op);
-        deferredIdx.add(result.length - 1);
-        continue;
-      }
-      if (
-        isThreadableAt(threadable, i - 1) &&
-        couldBeUnkeyedCollectionOperand(op)
-      ) {
-        const checked = checkThreadableOperand(
-          ce,
-          op,
-          varParam,
-          displayVarParam,
-          internals,
-          i - 1
-        );
-        result.push(checked);
-        if (!checked.isValid) isValid = false;
-        continue;
-      }
-      // D8 provisional admission (see `provisionalIdx`).
-      if (provisionalIdx.has(i - 1)) {
-        result.push(op);
-        deferredIdx.add(result.length - 1);
-        continue;
-      }
-      // Rule 2 (arity) ahead of every `matches(varParam)` admission — see the
-      // required-param gate.
-      const varArityError = arrowSlotArityRejection(
-        op,
-        varParam,
-        internals?.operatorName
-      );
-      if (varArityError !== undefined) {
-        result.push(varArityError);
-        isValid = false;
-        continue;
-      }
-      if (hasInferredType(op) && op.type.matches(varParam)) {
-        // There was an inferred type, and it is contravariant with `number`
-        // e.g. "any". We'll narrow it down `number` to  when we infer later.
-        result.push(op);
-        continue;
-      }
-      // Inferred (not declared) symbol type, and the required variadic type is
-      // a subtype of the current inferred type: narrow rather than error. NOT
-      // on the effect axis (`narrowingPreservesEffects`); NOT to a
-      // value-component type (see the required-param gate).
-      //
-      // Evidence-beats-requirement — see `evidenceGuardedNarrow`. Decision
-      // and write are fact-blind for the reason given at the
-      // required-parameter gate above.
-      const varNarrowVerdict = ce._withoutFacts(() => {
-        const target = inferredNarrowTarget(op.type.type, varParam);
-        if (!(
-          !paramStillOpen &&
-          hasInferredType(op) &&
-          target !== undefined &&
-          !hasValueComponent(varParam) &&
-          paramArrowArms(varParam) === undefined &&
-          narrowingPreservesEffects(op.type.type, target)
-        ))
-          return 'fall-through';
-        return evidenceGuardedNarrow(ce, op, target, internals?.noInference);
-      });
-      if (varNarrowVerdict !== 'fall-through') {
-        result.push(op);
-        continue;
-      }
-      // Broadcastable operand: could be a plain scalar at runtime, admit it.
-      if (broadcastableBaseMatches(op.type.type, varParam)) {
-        result.push(op);
-        continue;
-      }
-      if (!op.type.matches(varParam)) {
-        // A `NaN` argument at a numeric parameter of a user function — see
-        // the required-param gate.
-        if (acceptsNaNArgument(op, varParam, internals)) {
-          result.push(op);
-          deferredIdx.add(result.length - 1);
-          continue;
-        }
-        // A list with a refused element, or a view passed as the `List` of
-        // its elements — see the required-param gate.
-        const listVerdict = argumentListElementVerdict(
-          op,
-          varParam,
-          internals,
-          i - 1
-        );
-        if (listVerdict === 'refuted') {
-          result.push(ce.typeError(displayVarParam ?? varParam, op.type, op));
-          isValid = false;
-          continue;
-        }
-        if (listVerdict !== undefined) {
-          op = listVerdict;
-          substituted = true;
-          if (op.type.matches(varParam)) {
-            result.push(op);
-            deferredIdx.add(result.length - 1);
-            continue;
-          }
-        }
-        // A list that the parameter holds by its elements — see the
-        // required-param gate.
-        if (
-          checksListElements(internals) &&
-          listElementsAdmitted(op, varParam)
-        ) {
-          result.push(op);
-          deferredIdx.add(result.length - 1);
-          continue;
-        }
-        // Design E §3 compatibility admission — see the required-param gate.
-        const compat = arrowSlotAdmission(ce, op, varParam, displayVarParam);
-        if (compat === 'admit') {
-          result.push(op);
-          deferredIdx.add(result.length - 1);
-          continue;
-        }
-        if (compat !== undefined) {
-          result.push(compat);
-          isValid = false;
-          continue;
-        }
-        // Literal narrowing at a `character` parameter — see the
-        // required-param gate.
-        const asCharacter = narrowCharacterLiteral(ce, op, varParam);
-        if (asCharacter !== undefined) {
-          result.push(asCharacter);
-          substituted = true;
-          continue;
-        }
-        // Value-component tri-state admission — see the required-param gate
-        // (deferred: the final inference pass must not narrow a symbol to
-        // the value type).
-        if (
-          hasValueComponent(varParam) &&
-          admissionOf(op, varParam) !== 'refute'
-        ) {
-          result.push(op);
-          deferredIdx.add(result.length - 1);
-          continue;
-        }
-        // Strip-before-validate (§3.B) — see the required-param gate. The
-        // operand index is `i - 1` (already incremented at the loop top).
-        if (strippedMatchesParam(op, varParam, i - 1, stripMissing)) {
-          result.push(op);
-          deferredIdx.add(result.length - 1);
-          continue;
-        }
-        // Contract B NaN admission — see the required-param gate.
-        if (nanPolicyAdmitsParam(op, i - 1, internals?.nanPolicyAt)) {
-          result.push(op);
-          deferredIdx.add(result.length - 1);
-          continue;
-        }
-        // `Max(1, N)` places the bare builtin `N` in a variadic slot.
-        if (!op.type.isUnknown && isUntypedAtCollectionSlot(op, varParam)) {
-          result.push(op);
-          continue;
-        }
-        // A mapping operator over an untyped operand — see the
-        // required-param gate.
-        if (admitsMappingOverUntypedOperand(op, varParam)) {
-          result.push(op);
-          deferredIdx.add(result.length - 1);
-          continue;
-        }
-        if (internals?.trial) {
-          if (isRepairableOperatorSymbol(ce, op)) {
-            result.push(op);
-            continue;
-          }
-        } else {
-          const devolved = devolveUnappliedOperator(ce, op);
-          if (devolved !== null) {
-            result.push(devolved);
-            substituted = true;
-            continue;
-          }
-        }
-        // Overlap-deferred validation (§D6.2) — see the required-param gate.
-        if (
-          admittedByDeferredOverlap(
-            op,
-            varParam,
-            checksDictionaryEntries(internals, i - 1),
-            recordFieldsMayOverlap(internals, i - 1)
-          ) ||
-          admitsRangeRowsAsMatrix(op, varParam, internals) ||
-          admitsCallCells(op, varParam, internals)
-        ) {
-          result.push(op);
-          deferredIdx.add(result.length - 1);
-          continue;
-        }
-        // Lazy collection without its `nan` arm — see the required-param
-        // gate.
-        if (lazyCollectionMatchesWithoutNan(op, varParam)) {
-          result.push(op);
-          deferredIdx.add(result.length - 1);
-          continue;
-        }
-        // Placeholder-signature reconciliation — see the required-param gate.
-        if (admitsPlaceholderSignature(op, varParam)) {
-          result.push(op);
-          continue;
-        }
-        // R1 overlap admission and the free symbols — never in a
-        // first-pass trial (see the required-param gate).
-        if (
-          (!internals?.trial || internals?.overlapTrial) &&
-          (overlapAdmission(op, varParam) || freeSymbolsAdmitted(op, varParam))
-        ) {
-          result.push(op);
-          deferredIdx.add(result.length - 1);
-          continue;
-        }
-        result.push(ce.typeError(displayVarParam ?? varParam, op.type, op));
-        isValid = false;
-        continue;
-      }
-      result.push(op);
-    }
-    if (additionalParam < varParamCount) {
-      // We didn't get enough parameters for the variadic argument
-      result.push(ce.error('missing'));
-      isValid = false;
-    }
-  }
-
-  // Are there any remaining parameters?
-  if (i < ops.length) {
-    for (const op of ops.slice(i)) {
-      result.push(ce.error('unexpected-argument', op.toString()));
-      isValid = false;
-    }
+  if (varParam && Math.max(0, ops.length - fixedCount) < varParamCount) {
+    result.push(ce.error('missing'));
+    isValid = false;
   }
 
   // An operand of type `error` that does not hold an error value, at a
@@ -8396,7 +7823,7 @@ export function validateArguments(
   if (internals?.noInference || internals?.trial)
     return substituted ? result : null;
   ce._withoutFacts(() => {
-    i = 0;
+    let i = 0;
     for (const param of params) {
       const t0 = inferenceTypeAt(i, param);
       const t = t0 === undefined ? t0 : inferenceTypeFor(finalOps[i], t0, i);
