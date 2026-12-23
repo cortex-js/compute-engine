@@ -49,6 +49,7 @@ import {
   collectBinderNames,
   namesReadByCalledFunctions,
   isOperatorDef,
+  isValueDef,
   liftIntegrand,
   rebindEscaping,
   isClosedFormCandidate,
@@ -6933,10 +6934,24 @@ function partialFromFunctionLiteral(
 }
 
 /**
+ * True when `name` is, in the current scope, a constant that boxing replaces by
+ * its value (`holdUntil: 'never'`), such as `i` or `e`: `ce.symbol(name)` is
+ * then the value, not a symbol.
+ */
+function isReplacedConstantName(
+  ce: Expression['engine'],
+  name: string
+): boolean {
+  const def = ce.lookupDefinition(name);
+  return isValueDef(def) && def.value.holdUntil === 'never';
+}
+
+/**
  * The body of the function literal `literal`, with the symbol named `holes[i]`
  * in place of its parameter `i`, when a function that the body calls reads a
- * free name equal to the name of a parameter. Otherwise `undefined`. The holes
- * must be declared in the current scope.
+ * free name equal to the name of a parameter, or when the name of a parameter
+ * is a constant in the current scope (`isReplacedConstantName()`). Otherwise
+ * `undefined`. The holes must be declared in the current scope.
  *
  * `differentiate()` expands the body of a called function and finds the
  * variable by its name. A parameter of a literal is another variable than a
@@ -6949,20 +6964,29 @@ function partialFromFunctionLiteral(
  * and a parameter other than the variable would bind a free `a` of its result
  * too.
  *
+ * `differentiate()` also makes the symbol of the variable by its name. For the
+ * parameter of `i ↦ i^3`, that gives the imaginary unit, and the derivative
+ * would be 0.
+ *
  * The variable of `D` is not replaced: `D(h(k), x)` follows the name `x` into
  * the body of `h` (`userFunctionBody()`).
  *
  * Also `undefined`, so that the caller differentiates in the parameter names,
  * when a parameter is not a symbol or a typed symbol, or when the body cannot
- * be reduced to one expression (`partialFromFunctionLiteral()`).
+ * be reduced to one expression (`partialFromFunctionLiteral()`). The result is
+ * `'decline'` instead when the name of a parameter is a constant in the current
+ * scope: differentiated in that name, the body would have the derivative 0.
  *
  * The name of a parameter can still be written in the body after the
  * replacement, because the body binds that name itself: the index of a `Sum`,
  * or the variable of a nested `D`, which `subs()` keeps in
- * `EvaluateAt(Function(D(…, a), a), _)`. Such a body is not differentiated in
- * terms of holes. The result is `undefined` when no called function reads the
- * name, and otherwise `'decline'`: no name separates the three variables, and
- * the caller leaves the derivative unevaluated.
+ * `EvaluateAt(Function(D(…, a), a), _)`. When a called function reads the name
+ * too, the result is `'decline'`: no name separates the three variables, and
+ * the caller leaves the derivative unevaluated. Otherwise such a body is
+ * differentiated in terms of holes only when the name of a parameter is a
+ * constant in the current scope. Declaring that name as a variable instead
+ * would capture the constant where a called function gives it when the
+ * derivative is computed (a `derivative` key that holds `i`).
  */
 export function literalBodyOverHoles(
   literal: Expression,
@@ -6971,20 +6995,27 @@ export function literalBodyOverHoles(
   if (!isFunction(literal, 'Function')) return undefined;
   const ce = literal.engine;
   const params = literal.ops.slice(1);
+  const names = params.map((p) => functionLiteralParameterName(p));
+  const hasReplacedName = names.some((name) =>
+    isReplacedConstantName(ce, name)
+  );
+  const noHoles = hasReplacedName ? 'decline' : undefined;
   if (params.some((p) => !isSymbol(p) && !isFunction(p, 'Typed')))
-    return undefined;
+    return noHoles;
   const body = partialFromFunctionLiteral(
     ce,
     literal,
     holes.map((hole) => ce.symbol(hole))
   );
-  if (body === undefined) return undefined;
-  const names = params.map((p) => functionLiteralParameterName(p));
-  if (names.some((name) => body.has(name)))
-    return names.some((name) => dependsOnVariable(body, name, true))
-      ? 'decline'
-      : undefined;
-  return names.some((name) => dependsOnVariable(body, name)) ? body : undefined;
+  if (body === undefined) return noHoles;
+  if (names.some((name) => body.has(name))) {
+    if (names.some((name) => dependsOnVariable(body, name, true)))
+      return 'decline';
+    return hasReplacedName ? body : undefined;
+  }
+  return hasReplacedName || names.some((name) => dependsOnVariable(body, name))
+    ? body
+    : undefined;
 }
 
 /**
@@ -7218,7 +7249,10 @@ function valueHasDeclaredType(
  * Only the BOUND occurrences are renamed (the binding site and the uses that
  * the binder shadows): a free occurrence of the same name keeps its meaning.
  * The renamed expression is boxed again from its MathJSON form, so that each
- * binder gets a scope that binds the new name.
+ * binder gets a scope that binds the new name. A free symbol whose name is a
+ * constant in the current scope (`isReplacedConstantName()`), such as the
+ * parameter `i` of the function whose body is renamed, would be boxed as the
+ * value of the constant: a temporary name stands for it meanwhile.
  */
 function renameCapturingBinders(
   ce: Expression['engine'],
@@ -7246,5 +7280,35 @@ function renameCapturingBinders(
       : s
   );
   if (renamed === body) return body;
-  return ce.box(renamed.json);
+
+  const temporary = new Map<string, string>();
+  const originals: Record<string, Expression> = Object.create(null);
+  const keepFree = (s: Expression & { symbol: string }): Expression => {
+    let name = temporary.get(s.symbol);
+    if (name === undefined) {
+      let i = 1;
+      while (used.has(`${s.symbol}_${i}`)) i += 1;
+      name = `${s.symbol}_${i}`;
+      used.add(name);
+      temporary.set(s.symbol, name);
+      originals[name] = s;
+    }
+    return ce.symbol(name, { canonical: false });
+  };
+  const boxable = rewriteWithBinders(renamed, (s, shadowed) =>
+    !shadowed?.has(s.symbol) && isReplacedConstantName(ce, s.symbol)
+      ? keepFree(s)
+      : s
+  );
+  if (temporary.size === 0) return ce.box(renamed.json);
+  // The temporary names are declared in a scope that is discarded. Any other
+  // name that boxing declares goes to the scope around it.
+  ce.pushScope();
+  try {
+    for (const name of temporary.values()) ce.declare(name, 'unknown');
+    ce.context.lexicalScope.noAutoDeclare = true;
+    return ce.box(boxable.json).subs(originals);
+  } finally {
+    ce.popScope();
+  }
 }

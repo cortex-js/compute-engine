@@ -10113,7 +10113,8 @@ volumes
         // A called function can read a free name equal to a parameter
         // (`a ↦ h(a)` with `h := x ↦ a·x`). The shield cannot separate the
         // two, because it works by name, so that body is differentiated in
-        // terms of holes (`literalBodyOverHoles()`).
+        // terms of holes (`literalBodyOverHoles()`). So is a body with a
+        // parameter whose name is a constant here, such as `i`.
         const boundParams = isFunction(literal, 'Function')
           ? literal.ops
               .slice(1)

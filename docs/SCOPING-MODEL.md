@@ -964,6 +964,11 @@ of a function with a `bind` parameter follows the same rule
 (`leavingBindScope()` in `multi-clause.ts`): with `hold h(e, bind v) = D(e, v)`,
 `h(i^3, i)` stays unevaluated.
 
+The value of `Derivative` is a function literal, which binds its parameters, so
+it has a value for these names too: `Derivative(i ↦ i^3)` is `i ↦ 3i^2`. The body
+is differentiated in terms of holes (`literalBodyOverHoles()` in
+`symbolic/derivative.ts`).
+
 - `Limit`, `NLimit`, `NIntegrate` and `ND` take the first candidate in sorted
   order (code-unit order: `y` for `y·z`, `a` for `a·x`). For `NLimit`,
   `NIntegrate` and `ND`, the names bound around the call (a function parameter,

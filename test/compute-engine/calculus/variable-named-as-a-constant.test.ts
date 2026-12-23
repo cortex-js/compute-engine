@@ -44,6 +44,22 @@ describe('a variable with the name of a constant (CE-4089)', () => {
     ).toBe(true);
   });
 
+  test('the witness of CE-4301, as written', () => {
+    const ce = new ComputeEngine();
+    expect(
+      ce
+        .box(['Derivative', ['Function', ['Power', 'i', 3], 'i']])
+        .evaluate()
+        .toString()
+    ).toBe('(i) => 3i^2');
+    expect(
+      ce
+        .box(['Apply', ['Derivative', ['Function', ['Power', 'i', 3], 'i']], 2])
+        .evaluate()
+        .toString()
+    ).toBe('12');
+  });
+
   test('the controls of CE-4089: `x` and `Pi`', () => {
     expect(evaluated(['Integrate', double('x'), 'x'])).toBe('x^2');
     expect(evaluated(['Integrate', double('Pi'), 'Pi'])).toBe('pi^2');
@@ -128,6 +144,131 @@ describe('a variable with the name of a constant (CE-4089)', () => {
         }
       }
     );
+
+    test.each<[string, unknown, string]>([
+      ['a power', ['Derivative', fn(cube(v), v)], `(${v}) => 3${v}^2`],
+      ['a product', ['Derivative', fn(double(v), v)], `(${v}) => 2`],
+      ['a sine', ['Derivative', fn(['Sin', v], v)], `(${v}) => cos(${v})`],
+      ['the order 2', ['Derivative', fn(cube(v), v), 2], `(${v}) => 6${v}`],
+      [
+        'the first of two parameters',
+        ['Derivative', fn(['Multiply', cube(v), 'y'], v, 'y')],
+        `(${v}, y) => 3y * ${v}^2`,
+      ],
+      [
+        'a mixed partial derivative',
+        ['Derivative', fn(['Multiply', cube(v), cube('y')], 'y', v), 1, 1],
+        `(y, ${v}) => 9${v}^2 * y^2`,
+      ],
+      [
+        'a derivative in the body, in the same name',
+        ['Derivative', fn(['D', cube(v), v], v)],
+        `(${v}) => 6${v}`,
+      ],
+      [
+        'a sum in the body, with an index of the same name',
+        [
+          'Derivative',
+          fn(['Multiply', v, ['Sum', cube(v), ['Limits', v, 1, 'n']]], v),
+        ],
+        // The index keeps its name, and the parameter gets a new one.
+        `("${v}_1") => sum_(${v}=1)^(n)(${v}^3)`,
+      ],
+      [
+        'a partial derivative with such a sum',
+        [
+          'Derivative',
+          fn(
+            ['Multiply', 'y', cube(v), ['Sum', v, ['Limits', v, 1, 3]]],
+            v,
+            'y'
+          ),
+          2,
+          1,
+        ],
+        `("${v}_1", y) => 6 * "${v}_1" * sum_(${v}=1)^(3)(${v})`,
+      ],
+    ])('the derivative of a function of it: %s (CE-4301)', (_, json, value) => {
+      expect(evaluated(json)).toBe(value);
+    });
+
+    test('the derivative of a function of it, at a point (CE-4301)', () => {
+      const at = (f: unknown, x: number, setup?: (ce: ComputeEngine) => void) =>
+        evaluated(['Apply', ['Derivative', f], x], setup);
+      expect(at(fn(cube(v), v), 2)).toBe('12');
+      expect(at(fn(double(v), v), 2)).toBe('2');
+      // The constant and the parameter of the same name stay apart.
+      const square = ['Power', v, 2];
+      expect(at(fn(['Multiply', 'ImaginaryUnit', square], v), 3)).toBe('6i');
+      expect(at(fn(['Multiply', 'ExponentialE', square], v), 3)).toBe('6e');
+    });
+
+    test('a function given as MathJSON keeps its constant (CE-4301)', () => {
+      const ce = new ComputeEngine();
+      ce.declare('h', {
+        signature: '(number) -> number',
+        evaluate: ['Function', ['Multiply', v, 'y'], 'y'],
+      });
+      const f = fn(['h', ['Power', v, 2]], v);
+      const value = ce.box(['Apply', ['Derivative', f], 3] as any).N();
+      const expected = ce.box(['Multiply', 6, v]).N();
+      expect(value.isEqual(expected)).toBe(true);
+    });
+
+    test('the derivative of a function with a local (CE-4301)', () => {
+      const f = (local: unknown, index: string) =>
+        fn(
+          [
+            'Block',
+            ['Declare', 't'],
+            ['Assign', 't', local],
+            ['Multiply', 't', v, ['Sum', index, ['Limits', index, 1, 3]]],
+          ],
+          v
+        );
+      const square = ['Power', v, 2];
+      const at2 = (g: unknown) => evaluated(['Apply', ['Derivative', g], 2]);
+      expect(at2(f(square, 'k'))).toBe('72');
+      // The index has the name of a symbol of the local, and is renamed.
+      expect(at2(f(square, v))).toBe('72');
+      expect(at2(f(['Multiply', 'k', v], 'k'))).toBe('24k');
+      const setup = (ce: ComputeEngine) =>
+        ce.assign('g', ce.box(f(square, v) as any));
+      expect(evaluated(['D', ['g', 'z'], 'z'], setup)).toBe('18z^2');
+    });
+
+    test('with a rest parameter, it stays unevaluated (CE-4301)', () => {
+      const e = new ComputeEngine().box([
+        'Derivative',
+        ['Function', ['Multiply', v, v], v, ['Spread', 'r']],
+      ] as any);
+      expect(e.evaluate().isSame(e)).toBe(true);
+    });
+
+    test('a `derivative` key keeps its constant (CE-4301)', () => {
+      const ce = new ComputeEngine();
+      ce.declare('q', {
+        signature: '(number) -> number',
+        derivative: [['Function', ['Multiply', v, 't'], 't']],
+      });
+      const sum = ['Sum', v, ['Limits', v, 1, 3]];
+      const expected = ce.box(['Multiply', 12, v]).N();
+      for (const call of [
+        ['Apply', ['Derivative', fn(['Multiply', ['q', v], sum], v)], 2],
+        [
+          'Apply',
+          ['Derivative', fn(['Multiply', ['q', 'y'], sum], 'y', v), 1, 0],
+          2,
+          9,
+        ],
+      ])
+        expect(
+          ce
+            .box(call as any)
+            .N()
+            .isEqual(expected)
+        ).toBe(true);
+    });
 
     test('the value at a point', () => {
       const ce = new ComputeEngine();

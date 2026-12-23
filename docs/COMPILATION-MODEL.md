@@ -260,6 +260,10 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
 - `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
 - `javascript` (crafted): `do { let t = dropWhile(1..oo, n => n % 7 < 9); if k > 0 { first(t) } else { 5 } }` at `k = 0` does not end (a time limit stops it): the search of a `Drop` or a `DropWhile` of an endless list runs at the declaration. The interpreter gives 5.
+- `javascript` (crafted): the derivative, with no closed form, of a function
+  whose parameter is named `e`: `Apply(Derivative(e ↦ e·D(e^3, e)), 2)` gives
+  `-1.9e-14`. The numerical derivative reads `e` as the constant. The `N()` of
+  the interpreter gives 36.
 - `javascript`, `bigint` mode (crafted): an integer past the engine's BigInt
   size limit (V8: about 2^30 bits). Every operation there throws a
   `RangeError`, also `+`, `*` and `Lcm`, which the passes treat as unable to

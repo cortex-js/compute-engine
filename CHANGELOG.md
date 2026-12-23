@@ -2,6 +2,13 @@
 
 ### Resolved Issues
 
+- **The derivative of a function whose parameter has the name of a constant
+  (`i`, `e`) is no longer 0** (CE-4301). `Derivative(i |-> i^3)` was
+  `(i) |-> 0` and is now `(i) |-> 3i^2`, so its value at 2 is 12. The same
+  applies to a higher order, to a function of several parameters and to a
+  partial derivative. The derivative stays unevaluated when the function also
+  has a rest parameter.
+
 - **`isSame` compares a value that `evaluate` inserts with an expression as
   written by their names** (CE-4379). `isSame(evaluate(x), x)` was `False` when
   `x` has no value, and is now `True`. The same applies to
