@@ -506,7 +506,7 @@ function collections(elements: (value: unknown) => unknown[]) {
     TakeWhile(xs: Sequence, fn: Callback) {
       const items = elements(xs);
       const i = items.findIndex((x) => fn(x) !== true);
-      return rebuild(xs, i < 0 ? items : items.slice(0, i));
+      return rebuild(xs, items.slice(0, i < 0 ? items.length : i));
     },
     MinBy: (xs: Sequence, key: Callback) => extremeBy(xs, key, false),
     ArgMin: (xs: Sequence, key: Callback = identity) =>

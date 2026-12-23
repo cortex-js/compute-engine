@@ -249,7 +249,10 @@ function reference(x: object, elided: string, write: () => string): string {
   }
 }
 
-function arrayText(x: unknown[] & { _cellType?: string }): string {
+function arrayText(
+  x: unknown[] & { _cellType?: string },
+  nested: (v: unknown) => string
+): string {
   const type = x._cellType ?? 'any';
   const summary = 'array<' + type + '> of ' + x.length;
   if (x.length > MAX_DISPLAYED_ARRAY_CELLS) return summary;
@@ -258,7 +261,7 @@ function arrayText(x: unknown[] & { _cellType?: string }): string {
     summary,
     () =>
       'arrayFrom([' +
-      x.map(nestedText).join(', ') +
+      x.map(nested).join(', ') +
       '], ' +
       JSON.stringify(type) +
       ')'
@@ -266,9 +269,13 @@ function arrayText(x: unknown[] & { _cellType?: string }): string {
 }
 
 /** The text of a value of a record or an object type of the program. */
-function nominalText(x: object, name: string): string {
+function nominalText(
+  x: object,
+  name: string,
+  nested: (v: unknown) => string
+): string {
   if (!(mutable in x))
-    return name + '(' + Object.values(x).map(nestedText).join(', ') + ')';
+    return name + '(' + Object.values(x).map(nested).join(', ') + ')';
   return reference(
     x,
     name + '(...)',
@@ -276,13 +283,15 @@ function nominalText(x: object, name: string): string {
       name +
       '(' +
       Object.entries(x)
-        .map(([k, v]) => k + ': ' + nestedText(v))
+        .map(([k, v]) => k + ': ' + nested(v))
         .join(', ') +
       ')'
   );
 }
 
-function text(x: unknown): string {
+/** The text of a value. `inView` tells that a lazy view holds the value. */
+function text(x: unknown, inView = false): string {
+  const nested = (v: unknown) => nestedText(v, inView);
   if (x === Infinity) return '+oo';
   if (x === -Infinity) return '-oo';
   if (x instanceof MachineColor) return x.toString();
@@ -297,10 +306,10 @@ function text(x: unknown): string {
       : '(' + x.re + (x.im < 0 ? ' - ' : ' + ') + imag + ')';
   }
   if (Array.isArray(x) && kind(x))
-    return String(kind(x)) + '(' + x.map(nestedText).join(', ') + ')';
-  if (isMutableArray(x)) return arrayText(x);
+    return String(kind(x)) + '(' + x.map(nested).join(', ') + ')';
+  if (isMutableArray(x)) return arrayText(x, nested);
   if (Array.isArray(x)) {
-    const values = x.map(nestedText);
+    const values = x.map(nested);
     if (isSet(x)) return 'Set(' + values.join(', ') + ')';
     return isTuple(x)
       ? '(' + values.join(', ') + ')'
@@ -310,14 +319,14 @@ function text(x: unknown): string {
   if (x === undefined) return 'missing';
   const name = kind(x);
   if (typeof x === 'object' && typeof name === 'string')
-    return nominalText(x, name);
+    return nominalText(x, name, nested);
   if (typeof x === 'object' && Object.getPrototypeOf(x) === null) {
     const entries = Object.entries(x);
     if (!entries.length) return '{->}';
     return (
       '{' +
       entries
-        .map(([k, v]) => JSON.stringify(k) + ' -> ' + nestedText(v))
+        .map(([k, v]) => JSON.stringify(k) + ' -> ' + nested(v))
         .join(', ') +
       '}'
     );
@@ -327,9 +336,30 @@ function text(x: unknown): string {
   return String(x);
 }
 
-function nestedText(x: unknown) {
+function nestedText(x: unknown, inView: boolean): string {
   x = plain(x);
-  return typeof x === 'string' ? JSON.stringify(x) : text(x);
+  if (typeof x === 'string') return JSON.stringify(x);
+  const bounds = Array.isArray(x) && ranges.get(x);
+  if (!bounds) return text(x, inView);
+  if (inView) return preview(x, [true]);
+  const [start, end, step] = bounds;
+  if (step !== 1) return 'Range(' + bounds.map((v) => text(v)).join(', ') + ')';
+  return text(start) + '..' + (end < 0 ? '(' + text(end) + ')' : text(end));
+}
+
+// The arrays that are ranges in the interpreter, with the two bounds and the
+// step that the program gives. The text of a list, a tuple or a record that
+// holds a range shows `1..11`. A lazy view computes the elements of a range
+// that it holds.
+const ranges = new WeakMap<unknown[], readonly number[]>();
+
+/** The array of a range, recorded as a range. */
+function rangeOf(...args: number[]): unknown[] {
+  if (args.length === 1) args.unshift(1);
+  const [start, end, step] = args;
+  const xs = ordinaryCollections.machineLists.Range(start, end, step);
+  ranges.set(xs, args);
+  return xs;
 }
 
 // The arrays that are lazy views in the interpreter because their source is
@@ -361,32 +391,40 @@ function stored(x: unknown): unknown {
 }
 
 // The nested views of a list that a function prints (`planPreviews()`). Only
-// the copy that the call passes has an entry.
-const viewLevels = new WeakMap<unknown[], readonly boolean[]>();
+// the copy that the call passes has an entry. The entry is null when the program
+// does not know whether the list is a view.
+const viewLevels = new WeakMap<unknown[], readonly boolean[] | null>();
 
-function markViews(x: unknown, levels: readonly boolean[]): unknown {
-  if (!list(x) || (!levels.length && !viewLevels.has(x))) return x;
+function markViews(x: unknown, levels: readonly boolean[] | null): unknown {
+  if (!list(x) || (levels?.length === 0 && !viewLevels.has(x))) return x;
   const copy = x.slice();
-  if (levels.length) viewLevels.set(copy, levels);
+  if (levels?.length !== 0) viewLevels.set(copy, levels);
   const view = longViews.get(x);
   if (view) longViews.set(copy, view);
+  const bounds = ranges.get(x);
+  if (bounds) ranges.set(copy, bounds);
   return copy;
 }
 
 /** The text of a value whose outer lists are lazy views in the interpreter,
  * which shows the two ends of a long view. A level that is false is a view
- * only when `longViews` holds the array. */
+ * only when `longViews` or `ranges` holds the array. With no levels, the list
+ * can be a view, so the ranges that it holds show their elements. */
 function preview(
   x: unknown,
-  levels = Array.isArray(x) ? viewLevels.get(x) : undefined
+  levels: readonly boolean[] | null | undefined = Array.isArray(x)
+    ? viewLevels.get(x)
+    : [],
+  inView = levels === null
 ): string {
-  if (!levels?.length || !list(x)) return text(x);
-  const [always, ...inner] = levels;
-  if (!always && !longViews.has(x)) return text(x);
+  if (!list(x)) return text(x, inView);
+  const [always, ...inner] = levels ?? [];
+  const isLong = always === false && longViews.has(x);
+  if (!always && !isLong && !ranges.has(x)) return text(x, inView);
   const [head, tail] = DISPLAY_MATERIALIZATION;
   const cells = (xs: unknown[]) =>
     xs.map((v) =>
-      inner.length && list(v) ? preview(v, inner) : nestedText(v)
+      inner.length && list(v) ? preview(v, inner, true) : nestedText(v, true)
     );
   const shown =
     x.length > head + tail
@@ -557,7 +595,10 @@ export function machineRuntime(
     const views = args.map((x) => (list(x) ? longViews.get(x) : undefined));
     named ||= views.some((v) => v?.named);
     if (origin === 'mapped' || origin === 'parts') {
-      if (views.some((v) => v))
+      // `r[1] + 1` is a view when `r[1]` is a range.
+      const onRange =
+        origin === 'mapped' && args.some((x) => list(x) && ranges.has(x));
+      if (onRange || views.some((v) => v))
         if (origin === 'parts') longViews.set(result, { rebuilds: 0, named });
         else longCells(result, named);
       return result;
@@ -952,7 +993,8 @@ export function machineRuntime(
     stored,
     markViews,
     preview,
-    line: (...args: unknown[]) => args.map(text).join(' '),
+    rangeOf,
+    line: (...args: unknown[]) => args.map((x) => preview(x, [])).join(' '),
     String: (...args: unknown[]) => args.reduce(concatenate, ''),
     // Apply a verified tree of scalar kernels. No boxed operations.
     substitute(x: unknown, ...args: number[]) {

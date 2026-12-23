@@ -1109,9 +1109,10 @@ export function lowerMachineProgram(
     return call(node, env, callee, args.map(argument).join(','));
   }
 
-  /** A call that can record that its result is a long lazy view in the
-   * interpreter (`planPreviews()`). */
+  /** A call that can record that its result is a range or a long lazy view in
+   * the interpreter (`planPreviews()`). */
   function call(node: Node, env: Scope, callee: string, args: string): string {
+    if (plan.previews.recordsRange(node)) return 'R.rangeOf(' + args + ')';
     const view = plan.previews.origins.get(node);
     if (!view || view.origin === 'cells') return callee + '(' + args + ')';
     const first = [quote(view.origin), named(view.named, env), callee];

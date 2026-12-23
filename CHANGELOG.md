@@ -120,6 +120,15 @@
   `chunkBy`, to `xs[1] += 1`, to a comparison (`xs > 3`), and to arithmetic on a
   range. Use `print(listFrom(…))` to write every element.
 
+- **A structured compiled program prints a range inside a list, a tuple or a
+  record as `1..11`, as the interpreter does** (CE-4297). With
+  `function show(xs) { print(xs) }` and `let z = 1..11`, `show([z, z])` wrote
+  every element of both ranges in a program compiled with `structured: true`,
+  and now writes `[1..11,1..11]`. A range that a function reads from a list or a
+  record (`show(r[1])`) now prints its first and last elements. `print([z, z])`
+  and `print((1..11, 2))` did not compile, and now do. Not fixed: a `map` or a
+  `reverse` that comes from a function in a record still prints every element.
+
 - **`toString()` writes some quantities in another form** (CE-4257). The
   reciprocal of a product of units has negative powers: `0.25 m^-1⋅s^-1`, not
   `0.25 1/(m⋅s)`. A quantity whose unit has a root, or a power that is not an

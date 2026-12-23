@@ -120,6 +120,7 @@ test.each([
   ['an appended view', 'print(append(1..11, 1), join([1], 2..12))'],
   // A literal, an assignment and an effect can turn a view into a list.
   ['a view in a literal', 'print([[i for i in 1..11]], {a: reverse(1..11)})'],
+  ['a range in a literal', 'print((1..11, 2), listFrom([1..11]))'],
   ['a variable', 'let xs = [i for i in 1..11]\nprint(xs)'],
   [
     'a variable, from a view that reads a variable',
@@ -356,14 +357,115 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// The text of a list, a tuple or a record writes a range that it holds as
+// `1..11` (CE-4297).
+test('a function prints the ranges of its argument as ranges', () => {
+  const source = `function show(xs) { print(xs) }
+let z = 1..11
+show([z, z])
+42`;
+  expect(printed(source)).toEqual({
+    interpreted: ['[1..11,1..11]'],
+    compiled: ['[1..11,1..11]'],
+    value: 42,
+  });
+});
+
+const show = 'function show(xs) { print(xs) }\n';
+test.each([
+  ['a printed literal', 'let z = 1..11\nprint([z, z], (z, 2), {a: z}, z)'],
+  ['nested literals', 'print([[1..11, 1..2], [1..3]], {b: {c: [2..5]}})'],
+  [
+    'the bounds',
+    'let n = 11\nprint([1..n, n..1, 1..n + 1, -3..3, 2..-3, 1.5..4, 0..0])',
+  ],
+  ['a list of ranges', 'let r = [1..11, 2..12]\nprint(r, r[1], [r[1]], [r])'],
+  [
+    'a field',
+    show + 'let r = {a: 1..11, b: 2}\nshow(r)\nshow(r.a)\nshow([r.a])',
+  ],
+  ['a function result', show + 'function f(n) { [1..n, 2..n] }\nshow(f(11))'],
+  [
+    'a failed check',
+    'function check(name, actual, expected) {\n' +
+      'if actual != expected { print(name, actual, expected) } }\n' +
+      'check("a", [1..3], [1..14])\ncheck("b", 1..3, 1..14)\n' +
+      'check("c", {a: 1..3}, {a: 1..14})',
+  ],
+  // An operator that gives a list keeps the ranges that it holds.
+  [
+    'a list that keeps its ranges',
+    'let r = [1..12, 1..11]\nprint(append(r, 1..3), insert(r, 1, 1..3))\n' +
+      'print(listFrom(r), [...r, 3..4], values({a: 1..3}), fill(1..3, 2))',
+  ],
+  [
+    'a list that grows',
+    'let r = []\nfor i in 1..3 { r = append(r, 1..i) }\nprint(r, r[2])',
+  ],
+  // A lazy view computes the ranges that it holds, at each level.
+  [
+    'ranges in a view',
+    'let r = [1..12, 1..11]\nprint(reverse(r), map(x => x, r), [x for x in r])\n' +
+      'print([[1..n] for n in 1..2], map(x => (x, 1..x), [2, 12]))',
+  ],
+  [
+    'ranges in a view that a list holds',
+    'let r = [1..12, 1..11]\nprint([reverse(r), map(x => 1..x, [3, 12])])\n' +
+      'let n = 12\nlet s = [1..k for k in 11..n]\nprint(s, s[1], [s])',
+  ],
+  // The elements of a range are not a range.
+  [
+    'a list computed from a range',
+    'print([takeWhile(1..11, x => true), take(1..11, 11), listFrom(1..11), (1..11) + 1])',
+  ],
+  [
+    'arithmetic on a range from a list',
+    'let r = [1..110, listFrom(1..110)]\nprint(r[1] + 1, r[1] * 2 + 1)\n' +
+      'print(r[2] + 1, r[1] > 3)\nlet a = r[1] + 1\nprint(a)',
+  ],
+  [
+    'a range with a step',
+    show +
+      'let z = Range(1, 21, 2)\nshow([z, z])\nshow(z)\n' +
+      'print([Range(1, 5), Range(5, 1), Range(4), Range(5, 1, -2), Range(1, 3, 1)])',
+  ],
+  ['a selection', 'let r = [1..12, 1..11, 3..4]\nprint(r[1..2], [r[1..1]])'],
+  // The argument can be a view, so its ranges show their elements.
+  [
+    'an argument that is not known',
+    show +
+      'let r = {f: xs => map(k => 1..k, xs), g: n => 1..n}\nshow(r.f([2, 13]))\n' +
+      'show(r.g(13))\nshow(permutations([1..2, 1..3]))\nlet c = 1\n' +
+      'show(if c > 0 { map(k => 1..k, [2, 3]) } else { [[1, 2]] })',
+  ],
+  [
+    'a literal with a view that a variable holds',
+    show + 'let r = [i for i in 1..11]\nshow([r, 1..11])',
+  ],
+  ['a loop', 'for r in [1..3, 2..12] { print(r, [r], (r, 1)) }'],
+  ['destructuring', 'let (a, b) = (1..12, 5)\nprint(a, [a])'],
+  ['branches', 'let c = 1\nprint(if c > 0 { [1..11] } else { [[1, 2]] })'],
+  [
+    'a function in a parameter',
+    show +
+      'function app(f, x) { f(x) }\nshow(app(x => map(y => y, x), 1..11))\n' +
+      'show(app(x => map(y => y + 1, x), 1..12))',
+  ],
+])('the text of a range matches the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(source + '\n42');
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
 test.each([
   // One variable holds a list and a view at different times.
   `let xs = ${literal}\nprint(xs)\nxs = reverse(xs)`,
-  // The interpreter writes a range inside a literal as `1..11`.
-  'print((1..11, 2))',
-  'print(listFrom([1..11]))',
   // The canonical form of the sum is the range.
   'print((1..11) + 0)',
+  // The element can be a range, and then the result is a view.
+  'let r = [1..12, 1..3]\nfunction g(i) { append(r[i], 4) }\nprint(g(1))',
+  // The program cannot compute the elements.
+  'print([1..oo])',
   // The calls of a function value, or of a pipe stage, are not known.
   'let f = xs => print(xs)\nf(1..11)',
   'function show(xs) { print(xs) }\n1..11 |> show(_)',

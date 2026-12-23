@@ -24,15 +24,19 @@ import type { EpsilSiteBinding } from './program-sites.js';
 
 /** One lazy view. An assignment replaces a view that reads a variable with
  * the list of its elements. `reads` is undefined when that is not known. A
- * range inside a list literal stays a range. A `mixed` view is a short list
- * in another branch of the program. A `long` view is a list, unless the
- * interpreter made it from more than 100 elements. Only the run time knows
- * that number, so the call that makes the value records it (`Origin`). */
+ * range inside a list literal stays a range; `some` tells that the value is a
+ * range in one branch of the program and another view in another branch. A
+ * `mixed` view is a short list in another branch. A `long` view is a list,
+ * unless the interpreter made it from more than 100 elements. Only the run
+ * time knows that number, so the call that makes the value records it
+ * (`Origin`). The elements of the last view of a value are `ITEM` when it
+ * `holds` ranges. */
 type View = {
   reads?: boolean;
-  range?: boolean;
+  range?: boolean | 'some';
   mixed?: boolean;
   long?: boolean;
+  holds?: boolean;
 };
 
 /** How the runtime decides that the value of a call is a `long` view:
@@ -57,6 +61,33 @@ const FULL: Views = [];
 const PENDING: Views = [];
 /** A list that both forms show in full. */
 const SHORT: Views = [];
+/** A list, a tuple or a record that is not a view, and that can hold a range.
+ * The text of a range inside it is `1..11`. The runtime knows each range. */
+const HOLDS: Views = [];
+/** An item of `HOLDS`: a range, another value, or a list with ranges. */
+const ITEM: Views = [];
+
+function canHoldRange(views: Views | undefined): boolean {
+  return views === HOLDS || views === ITEM;
+}
+
+function isFull(views: Views | undefined): boolean {
+  return views?.length === 0 && !canHoldRange(views);
+}
+
+/** The elements of a value. */
+function inner(views: Views | undefined): Views | undefined {
+  if (canHoldRange(views)) return ITEM;
+  return views?.length === 1 && views[0].holds ? ITEM : views?.slice(1);
+}
+
+/** The list that holds the elements of a value, when it shows no view. */
+function listOf(views: Views | undefined): Views | undefined {
+  const items = inner(views);
+  if (!items || items === ITEM) return items && HOLDS;
+  if (!items.length) return FULL;
+  return isRange(items) ? HOLDS : undefined;
+}
 
 type Environment = ReadonlyMap<number, Views | undefined>;
 
@@ -82,6 +113,12 @@ const TENSORS = new Set([
   'Flatten',
   'MatrixMultiply',
   'Inverse',
+]);
+// The result is not an operand. It holds no range that is an operand.
+const READS_ELEMENTS = new Set([
+  ...SOURCE_VIEWS,
+  ...`Map Scan FlatMap Zip Join ListFrom Sort Length Sum Product Mean Max Min
+  Contains Element Count CountIf All Any`.split(/\s+/),
 ]);
 const COMPARISONS = new Set(
   `Less LessEqual Greater GreaterEqual Equal NotEqual Not And Or`.split(' ')
@@ -109,9 +146,15 @@ const TRANSPARENT = new Set(
   MemberCall Conforms`.split(/\s+/)
 );
 
-/** Whether each view of a value can also be a list. */
+/** Whether each view of a value can also be a list, and it holds no range. */
 function isListOrLong(views: Views | undefined): boolean {
+  if (canHoldRange(views)) return false;
   return views !== undefined && views.every((v) => v.long);
+}
+
+/** Whether a value is a range in each branch of the program. */
+function isRange(views: Views | undefined): boolean {
+  return views?.length === 1 && views[0].range === true;
 }
 
 /** For each nested view, whether it shows its ends at any origin (`true`), or
@@ -123,6 +166,8 @@ function levelsOf(views: Views): boolean[] {
 /** A text that tells two values apart, the empty ones included. */
 function key(views: Views | undefined): string {
   if (views === SHORT) return 'short';
+  if (views === HOLDS) return 'holds';
+  if (views === ITEM) return 'item';
   return views === PENDING ? 'pending' : (JSON.stringify(views) ?? 'unknown');
 }
 
@@ -171,7 +216,8 @@ export type MachinePreviews = ReturnType<typeof planPreviews>;
  * - `origins`: the calls that can make a `long` view;
  * - `lists`: the expressions whose `long` view the interpreter replaces with
  *   the list of its elements: each view in a list literal (`listed`), and a
- *   view that keeps a name in an assignment (`stored`).
+ *   view that keeps a name in an assignment (`stored`);
+ * - `recordsRange`: tells whether a `Range` records its bounds at run time.
  */
 export function planPreviews({
   facts,
@@ -228,8 +274,16 @@ export function planPreviews({
     const short = items.includes(SHORT);
     if (!known.length) return short ? SHORT : PENDING;
     if (known.some((v) => !v)) return;
+    // The runtime tells a range from a list.
+    if (known.some(canHoldRange)) {
+      if (known.every((v) => v === HOLDS || (!v!.length && v !== ITEM)))
+        return HOLDS;
+      return known.every((v) => !v!.length || isRange(v)) ? ITEM : undefined;
+    }
     const deepest = known.reduce((x, y) => (y!.length > x!.length ? y : x))!;
     if (!deepest.length) return FULL;
+    if (known.some((v) => v!.length < deepest.length && v!.at(-1)?.holds))
+      return;
     // The runtime tells a long view from a list.
     if (
       deepest.some((view, i) =>
@@ -244,8 +298,11 @@ export function planPreviews({
         reads: views.every((v) => v.reads === view.reads)
           ? view.reads
           : undefined,
-        range: views.some((v) => v.range),
+        range:
+          views.every((v) => v.range === true) ||
+          (views.some((v) => v.range) && 'some'),
         mixed: !view.long && (short || views.some((v) => v.mixed)),
+        holds: views.some((v) => v.holds),
       };
     });
   }
@@ -287,10 +344,12 @@ export function planPreviews({
     if (reads === false) return views;
     if (long) {
       lists.set(n, 'stored');
-      return reads ? FULL : [{ reads: false, long }];
+      return reads ? listOf(views) : [{ ...views[0], reads: false }];
     }
     if (!reads) return;
-    return views.slice(1).some((v) => v.range) ? undefined : FULL;
+    const list = listOf(views);
+    if (list || views.some((v) => v.range || v.holds)) return list;
+    return FULL;
   }
 
   function binding(n: Node) {
@@ -373,7 +432,34 @@ export function planPreviews({
     if (type !== undefined && isSubtype(type, 'set')) return;
     if (type !== undefined && isScalar(collectionElementType(type)))
       return FULL;
-    return valueOf(n, env)?.slice(1);
+    return inner(valueOf(n, env));
+  }
+
+  // The parameters whose functions `resultOf()` follows.
+  const following = new Set<number>();
+
+  /** The value of a call of the function that a name of the program holds. */
+  function resultOf(
+    index: number,
+    args: (Views | undefined)[]
+  ): Views | undefined {
+    const { form, kind, mutable } = bindings[index];
+    if (kind === 'library' || mutable) return;
+    if (form === 'parameter') {
+      // The parameter can receive itself in a recursive call.
+      const values = following.has(index) ? undefined : received(index);
+      if (!values?.length) return;
+      following.add(index);
+      const results = values.map((x) => callback(x.node, args, new Map()));
+      following.delete(index);
+      return join(results);
+    }
+    const definition = facts.definition(index);
+    if (!definition) return;
+    const body =
+      form === 'function' ? operands(definition)[1] : initializer(definition);
+    // The body reads the names of its own definition only.
+    return body === undefined ? undefined : callback(body, args, new Map());
   }
 
   function callback(
@@ -382,16 +468,7 @@ export function planPreviews({
     env: Environment
   ): Views | undefined {
     const index = references.get(fn);
-    if (index !== undefined && !operator(fn)) {
-      const { form, kind, mutable } = bindings[index];
-      if (kind === 'library' || mutable) return;
-      const definition = facts.definition(index);
-      if (!definition) return;
-      const body =
-        form === 'function' ? operands(definition)[1] : initializer(definition);
-      // The body reads the names of its own definition only.
-      return body === undefined ? undefined : callback(body, args, new Map());
-    }
+    if (index !== undefined && !operator(fn)) return resultOf(index, args);
     if (operator(fn) !== 'Function') return;
     const [body, ...params] = operands(fn);
     if (params.length > args.length) return;
@@ -440,7 +517,7 @@ export function planPreviews({
           writes++;
           value = stored(operands(parent)[1], env);
           // `(xs[1], xs[2]) := (1, 2)` makes a copy for each cell.
-          if (part && cell && value?.length === 0) {
+          if (part && cell && isFull(value)) {
             values.push(longView(parents.get(name)!, 'rebuilt', false));
             continue;
           }
@@ -454,6 +531,7 @@ export function planPreviews({
         } else if (head === 'Element')
           value = elementsOf(operands(parent)[1], env);
         else continue;
+        if (part && value === HOLDS) value = ITEM;
         values.push((part || cell) && value?.length ? undefined : value);
       }
       return writes === facts.writeCount(index) ? join(values) : undefined;
@@ -529,24 +607,37 @@ export function planPreviews({
     );
   }
 
-  /** A list literal computes each view that it holds into a list. */
-  function literal(items: readonly Node[], env: Environment) {
+  /** A list literal computes each view that it holds into a list, but keeps a
+   * range. */
+  function literal(
+    items: readonly Node[],
+    env: Environment
+  ): Views | undefined {
+    let result = FULL;
     for (const item of items) {
       if (['KeyValuePair', 'NamedArgument'].includes(operator(item))) {
-        if (!literal([operands(item)[1]], env)) return;
+        const value = literal([operands(item)[1]], env);
+        if (!value) return;
+        if (value === HOLDS) result = HOLDS;
         continue;
       }
       const spread = operator(item) === 'Spread';
       const views = valueOf(spread ? operands(item)[0] : item, env);
-      if (!views || views.length > 1) return;
-      if (views[0]?.long) {
+      if (!spread && (canHoldRange(views) || isRange(views))) {
+        result = HOLDS;
+        continue;
+      }
+      const list = listOf(views);
+      if (!list) return;
+      if (list === HOLDS) result = HOLDS;
+      if (views![0]?.long) {
         lists.set(item, 'listed');
         continue;
       }
       const direct = operator(item) && isLibrary(item);
-      if (views.length && !spread && (views[0].range || !direct)) return;
+      if (views!.length && !spread && (views![0].range || !direct)) return;
     }
-    return FULL;
+    return result;
   }
 
   function view(
@@ -560,9 +651,12 @@ export function planPreviews({
     if (hasListingEffect(node)) {
       const kept = keepsEffect(n);
       if (kept === undefined || elements.some((v) => v.range)) return;
-      if (kept) return FULL;
+      if (kept)
+        return canHoldRange(elements) || elements.some((v) => v.holds)
+          ? HOLDS
+          : FULL;
     }
-    return [{ reads }, ...elements];
+    return [{ reads, holds: canHoldRange(elements) }, ...elements];
   }
 
   /** The value of a call that gives a long view or a list. The runtime adds
@@ -571,10 +665,11 @@ export function planPreviews({
     n: Node,
     origin: Origin,
     reads: boolean | undefined,
-    named: LongOrigin['named'] = reads === true
+    named: LongOrigin['named'] = reads === true,
+    holds = false
   ): Views {
     longOrigins.set(maker(n), { origin, named });
-    return [{ reads, long: true }];
+    return [{ reads, long: true, holds }];
   }
 
   /** The node of the call that makes the value of `n`: for a pipe, its stage,
@@ -660,7 +755,7 @@ export function planPreviews({
       const type = typeOf(n);
       const element = type && collectionElementType(type);
       if (element === undefined || isScalar(element)) {
-        if (!values.some((v) => v?.length)) return FULL;
+        if (!values.some((v) => v?.length || v === ITEM)) return FULL;
         // Only the run time knows whether the value of a variable, a function
         // or an inner arithmetic operator is such a list. Arithmetic on a
         // call such as `insert(1..100, 1, 0)` is a view of its own.
@@ -668,7 +763,11 @@ export function planPreviews({
           const inner = longOrigins.get(maker(x))?.origin;
           return inner !== undefined && inner !== 'mapped';
         };
-        if (values.every(isListOrLong) && !args.some(isView)) origin = 'mapped';
+        if (
+          values.every((v) => canHoldRange(v) || isListOrLong(v)) &&
+          !args.some(isView)
+        )
+          origin = 'mapped';
       }
     }
     const named = anyKeepsName(args, env);
@@ -741,7 +840,11 @@ export function planPreviews({
     env: Environment
   ): Views | undefined {
     const [a, b] = args;
-    if (head === 'Range') return [{ reads: false, range: true }];
+    if (head === 'Range') {
+      // The program cannot compute the elements of `1..oo`.
+      if (args.some((x) => Math.abs(machineValue(x) ?? 0) === Infinity)) return;
+      return [{ reads: false, range: true }];
+    }
     if (head === 'Linspace') return [{ reads: false }];
     if (PLAIN_VIEWS.has(head)) {
       const source = valueOf(a, env);
@@ -763,22 +866,29 @@ export function planPreviews({
           : undefined;
       case 'Zip': {
         const values = args.map((x) => valueOf(x, env));
-        if (args.some((x) => elementsOf(x, env)?.length !== 0)) return;
-        return view(n, anyReads(values), FULL);
+        const items = args.map((x) => elementsOf(x, env));
+        if (items.some((v) => v?.length !== 0)) return;
+        return view(n, anyReads(values), items.includes(ITEM) ? HOLDS : FULL);
       }
       case 'Append':
       case 'Join': {
         const sources = head === 'Append' ? [a] : args;
-        if (head === 'Append' && !literal(args.slice(1), env)) return;
+        const added = literal(head === 'Append' ? args.slice(1) : [], env);
         const values = sources.map((x) => valueOf(x, env));
-        if (values.some((v) => !v || v.length > 1)) return;
+        const lists = [added, ...values.map(listOf)];
+        // A range gives a view, and a list gives a list.
+        if (lists.includes(undefined) || values.includes(ITEM)) return;
         const views = values.filter((v) => v!.length);
-        if (!views.length) return values.includes(PENDING) ? PENDING : FULL;
-        if (views.every(isListOrLong))
-          return longView(n, 'parts', anyReads(views));
+        const list = lists.includes(HOLDS) ? HOLDS : FULL;
+        if (!views.length)
+          return list === FULL && values.includes(PENDING) ? PENDING : list;
+        if (views.every(isListOrLong)) {
+          const reads = anyReads(views);
+          return longView(n, 'parts', reads, reads === true, list === HOLDS);
+        }
         // A short list gives a list, and a view gives a view.
         if (views.some((v) => v![0].mixed)) return;
-        return view(n, anyReads(views), FULL);
+        return view(n, anyReads(views), list);
       }
       case 'Fill':
       case 'Repeat':
@@ -791,10 +901,10 @@ export function planPreviews({
       case 'Fold':
         return isListOrLong(valueOf(b, env)) ? FULL : undefined;
       case 'Reduce':
-        return elementsOf(a, env)?.length === 0 ? FULL : undefined;
+        return isFull(elementsOf(a, env)) ? FULL : undefined;
       case 'Permutations':
       case 'Combinations':
-        return elementsOf(a, env)?.length === 0
+        return isFull(elementsOf(a, env))
           ? view(n, anyReads([valueOf(a, env)]), FULL)
           : undefined;
       // A string shows the elements of a list, one string for each. It writes
@@ -814,14 +924,14 @@ export function planPreviews({
           const single =
             machineValue(index) !== null ||
             (type !== undefined && isScalar(type));
-          if (!views || (!single && list)) return;
+          if (!views || (!single && (list || views === ITEM))) return;
           list ||= !single;
-          views = views.slice(1);
+          views = inner(views);
         }
         return list && views?.length ? undefined : views;
       }
     }
-    if (ELEMENTS.has(head)) return valueOf(a, env)?.slice(1);
+    if (ELEMENTS.has(head)) return inner(valueOf(a, env));
     if (mapsCells(n, head)) return cellsOf(n, head, args, env);
     const node = boxed(n);
     if (TENSORS.has(head))
@@ -834,16 +944,25 @@ export function planPreviews({
     if (TRANSPARENT.has(head)) return;
     if (!LISTS.has(head) && node?.isLazyCollection !== false) return;
     const type = node?.type.type;
-    if (
-      !isScalar(type && collectionElementType(type)) &&
-      !args.every((x) => isFunction(x) || (valueOf(x, env)?.length ?? 2) < 2)
-    )
-      return;
+    let list = FULL;
+    if (!isScalar(type && collectionElementType(type)))
+      for (const [i, x] of args.entries()) {
+        if (isFunction(x)) continue;
+        const views = valueOf(x, env);
+        // `insert(xs, 1, 1..3)` puts the range in the list.
+        const isCell = REBUILDS.has(head) && i > 0;
+        const items =
+          isCell && (canHoldRange(views) || isRange(views))
+            ? HOLDS
+            : listOf(views);
+        if (!items) return;
+        if (items === HOLDS) list = HOLDS;
+      }
     const windows =
       WINDOWS.has(head) && !(head === 'Partition' && isFunction(b));
-    if (!windows && !REBUILDS.has(head)) return FULL;
+    if (!windows && !REBUILDS.has(head)) return list;
     const source = valueOf(a, env);
-    if (source === SHORT || keepsEffect(a) === true) return FULL;
+    if (source === SHORT || keepsEffect(a) === true) return list;
     // The operands are computed first. A view of the source keeps its names,
     // and so does the function of `chunkBy`. The runtime knows the names that a
     // long view keeps.
@@ -853,7 +972,8 @@ export function planPreviews({
       (held?.long ? held.reads : (held?.reads ?? false));
     // Another call of the same function can give another long view.
     const named = reads === true && !(held?.long && head !== 'ChunkBy');
-    return longView(n, windows ? 'windows' : 'rebuilt', reads, named);
+    const origin = windows ? 'windows' : 'rebuilt';
+    return longView(n, origin, reads, named, list === HOLDS);
   }
 
   function piped(n: Node, env: Environment): Views | undefined {
@@ -891,17 +1011,9 @@ export function planPreviews({
     args: readonly Node[],
     env: Environment
   ): Views | undefined {
-    const target = binding(n)!;
-    const definition = facts.definition(references.get(n)!);
-    const body =
-      definition &&
-      (target.form === 'function'
-        ? operands(definition)[1]
-        : initializer(definition));
-    if (!body || target.mutable) return;
     if (args.some((x) => operator(x) === 'Spread')) return;
     const values = args.map((x) => valueOf(x, env));
-    return callback(body, values, new Map());
+    return resultOf(references.get(n)!, values);
   }
 
   /** Whether the walk met a pipe with no reliable type. */
@@ -960,8 +1072,10 @@ export function planPreviews({
       case 'Dictionary':
       case 'Set':
         return literal(args, env);
-      case 'Field':
-        return valueOf(args[0], env)?.length === 0 ? FULL : undefined;
+      case 'Field': {
+        const record = valueOf(args[0], env);
+        return record?.length === 0 ? inner(record) : undefined;
+      }
       case 'ParallelComprehension':
         return isScalar(type && collectionElementType(type)) ||
           isListOrLong(valueOf(args[0], env))
@@ -997,10 +1111,28 @@ export function planPreviews({
     return form === 'parameter' && !mutable ? index : undefined;
   }
 
+  /** Whether the program must record that the value of `n` is a range. Most
+   * operators read the elements only, and give another value. */
+  let printsValue = false;
+  function recordsRange(n: Node): boolean {
+    if (!printsValue || operator(n) !== 'Range') return false;
+    let parent = parents.get(n);
+    if (!parent) return true;
+    if (operator(parent) === 'Element') return false;
+    if (operator(parent) === 'Pipe' && operands(parent)[0] === n)
+      parent = operands(parent)[1];
+    const head = operator(parent);
+    return !(
+      isLibrary(parent) &&
+      (READS_ELEMENTS.has(head) || PLAIN_VIEWS.has(head) || mathHeads.has(head))
+    );
+  }
+
   const shown = new Map<Node, boolean[] | 'marked' | 'unknown'>();
   const printed = new Map<Node, number>();
   for (const print of prints)
     for (const n of operands(print)) {
+      printsValue ||= machineValue(n) === null && stringValue(n) === null;
       const known = views(n);
       const index = known ? undefined : parameter(n);
       if (index !== undefined) printed.set(n, index);
@@ -1008,10 +1140,14 @@ export function planPreviews({
       else if (known.length) shown.set(n, levelsOf(known));
     }
 
+  const hasRange = [...parents.keys()].some(recordsRange);
+
   /** The views of an argument whose elements are not known. Most programs
    * have a function that prints any value when a check fails, so an unknown
-   * argument does not decline: its inner views print in full. */
-  function outerView(n: Node): boolean[] {
+   * argument does not decline: its inner views print in full. The result is
+   * null when the runtime must not write a range of the argument as `1..11`,
+   * because the argument can be a view. */
+  function outerView(n: Node): boolean[] | null {
     const stage = operator(n) === 'Pipe' ? operands(n)[1] : n;
     const head = operator(stage) || symbol(stage) || '';
     const node = boxed(n);
@@ -1022,12 +1158,14 @@ export function planPreviews({
       head === 'Zip';
     return generator && isLibrary(stage) && node && !hasListingEffect(node)
       ? [true]
-      : [];
+      : hasRange && !(head === 'List' && isLibrary(stage))
+        ? null
+        : [];
   }
 
   // Each call of a function that prints a parameter gives the views, or
   // passes on a parameter of its own that carries them.
-  const marks = new Map<Node, boolean[]>();
+  const marks = new Map<Node, boolean[] | null>();
   const carried = new Set(printed.values());
   const unknown = new Set<number>();
   const passed: [source: number, index: number][] = [];
@@ -1058,6 +1196,6 @@ export function planPreviews({
   }
   for (const [n, index] of printed)
     shown.set(n, unknown.has(index) ? 'unknown' : 'marked');
-  if (![...marks.values()].some((x) => x.length)) marks.clear();
-  return { arguments: shown, marks, origins: longOrigins, lists };
+  if ([...marks.values()].every((x) => x?.length === 0)) marks.clear();
+  return { arguments: shown, marks, origins: longOrigins, lists, recordsRange };
 }
