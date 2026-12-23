@@ -81,6 +81,13 @@
 
 ### Resolved Issues
 
+- **`ND` of a function that returns a point is a point when the declared result of
+  the function does not say so** (CE-4113). With
+  `function f(t: number) -> number | tuple<number, number> { (t, t^2) }`,
+  `nd(f, 3)` was a list of about `1` and `6`, and is now the point with these
+  coordinates. The same applies to a result declared `any`, and to the numeric
+  value of a derivative with no closed form.
+
 - **`simplify()` cancels the power of a product in a sum with the product of the
   powers** (CE-4078). `simplify((x * y)^2 - x^2 * y^2)` stayed
   `-x^2 * y^2 + (x * y)^2` and is now `0`, and `(x * y)^2 + x^2 * y^2` is now

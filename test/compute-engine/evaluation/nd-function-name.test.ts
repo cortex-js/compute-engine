@@ -117,6 +117,61 @@ function p(t: string) { 0 }
     }
   });
 
+  test('a point when the declared result is a number or a point (CE-4113)', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      `function u3(t: number) -> number | tuple<number, number> { (t, t^2) }
+(nd(u3, 3), u3(3))`
+    );
+    expect(r.diagnostics).toEqual([]);
+    expect(r.value.json).toEqual([
+      'Tuple',
+      ['Tuple', expect.closeTo(1, 9), expect.closeTo(6, 9)],
+      ['Tuple', 3, 9],
+    ]);
+  });
+
+  test.each(['auto', 'off'] as const)(
+    'the kind of the value when the declared result does not give it, jit %s',
+    (jit) => {
+      const ce = new ComputeEngine();
+      if (jit === 'off') ce.jit = 'off';
+      const r = executeEpsil(
+        ce,
+        `function point(t: number) -> any { (t, t^2) }
+function list(t: number) -> any { [t, t^2] }
+function either(t: number) -> list<number> | tuple<number, number> {
+  if t > 0 { (t, t^2) } else { [t, t^2] }
+}
+function scalar(t: number) -> number | tuple<number, number> { t^2 }
+[nd(point, 3), nd(list, 3), nd(either, 3), nd(either, -3),
+  nd(either, 0.05), nd(either, -0.05), nd(scalar, 3)]`
+      );
+      expect(r.diagnostics).toEqual([]);
+      // Near 0, the samples of `either` have both kinds: the value at the
+      // point where the derivative is taken gives the kind.
+      expect(r.value.ops!.map((x) => x.operator)).toEqual([
+        'Tuple',
+        'List',
+        'Tuple',
+        'List',
+        'Tuple',
+        'List',
+        'Real',
+      ]);
+    }
+  );
+
+  test('a higher derivative with no closed form is a point (CE-4113)', () => {
+    const ce = new ComputeEngine();
+    const type = 'number | tuple<number, number>';
+    const body = ['Tuple', ['Gamma', ['Gamma', 't']], ['Zeta', 't']];
+    const f = ['Function', ['Typed', body, { str: type }], 't'];
+    const at3 = ce.box(['Apply', ['Derivative', f, 2], 3] as any).N();
+    expect(at3.operator).toBe('Tuple');
+    expect(at3.nops).toBe(2);
+  });
+
   test('a function with no clause for a number stays unevaluated', () => {
     const r = executeEpsil(
       new ComputeEngine(),

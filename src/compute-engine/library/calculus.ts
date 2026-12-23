@@ -8328,17 +8328,20 @@ export function seriesDerivativeOfApply(
  * point- or list-valued function is differentiated component by component
  * through the vector form of the stencil (`centeredDiffHigherOrderVector`,
  * one evaluation per sample) and answers a point (`Tuple`) when the
- * literal's result type is a point or an interpreted sample is one (a
- * compiled sample does not say), a `List` otherwise, a component that
- * the stencil cannot compute being `NaN` in place — the value the compiled
- * route emits. `undefined` — the expression stays symbolic — when a scalar
- * stencil answers NaN, or when the function does not answer a vector of one
- * length at every sample.
+ * literal's result type is a point, or when the type says nothing and the
+ * value at `x` is a point, a `List` otherwise, a component that the stencil
+ * cannot compute being `NaN` in place — the value the compiled route emits.
+ * `undefined` — the expression stays symbolic — when a scalar stencil answers
+ * NaN, or when the function does not answer a vector of one length at every
+ * sample.
  *
  * Which stencil runs is decided from the literal's result type
  * (`derivativeValueShape`); only a function whose type says nothing is
  * probed at `x` once, so the common typed scalar case costs no extra
- * evaluation. The evaluation vehicle is the compiled literal where JIT is
+ * evaluation. A compiled sample is an array for a point and for a list: when
+ * the type says nothing and the sample at `x` was compiled, the function is
+ * interpreted once at `x` to read the kind of its value. The evaluation
+ * vehicle is the compiled literal where JIT is
  * available and the interpreted application otherwise (`numericApplier`).
  * The values are machine arithmetic throughout, so they are boxed as machine
  * numbers rather than wrapped in a `BigDecimal` at a higher engine
@@ -8352,10 +8355,7 @@ function stencilDerivativeAt(
 ): Expression | undefined {
   const result = functionResult(lit.type.type);
   const shape = derivativeValueShape(result);
-  let isPoint = isPointElementType(result);
-  const fn = numericApplier(ce, lit, () => {
-    isPoint = true;
-  });
+  const { sample: fn, isPointAt } = numericApplier(ce, lit);
   const vector =
     shape === 'vector' || (shape === undefined && Array.isArray(fn(x)));
   if (!vector) {
@@ -8384,6 +8384,8 @@ function stencilDerivativeAt(
   const boxed = components.map((c) =>
     ce.number(ce._inexactNumericValue(c + 0))
   );
+  const isPoint =
+    shape === undefined ? isPointAt(x) : isPointElementType(result);
   return ce.function(isPoint ? 'Tuple' : 'List', boxed);
 }
 
@@ -8439,34 +8441,43 @@ function holdsUnresolvedD(e: Expression): boolean {
  * A machine-number applier for a univariate function literal: the compiled
  * literal where JIT is available, the interpreted application otherwise. A
  * point- or list-valued function answers an array of its components, a
- * scalar one a number. `onPoint` is called when an interpreted value is a
- * point, which the array of its components does not show.
+ * scalar one a number. The array does not show whether the value is a point:
+ * `isPointAt(x)` answers it from the interpreted sample at `x`, and interprets
+ * the function at `x` when there is none.
  */
 function numericApplier(
   ce: ComputeEngine,
-  lit: Expression,
-  onPoint: () => void
-): (x: number) => number | number[] {
+  lit: Expression
+): {
+  sample: (x: number) => number | number[];
+  isPointAt: (x: number) => boolean;
+} {
+  // Whether the first interpreted value at each sampled argument is a point.
+  // The kind of the value can change between two samples.
+  const pointAt = new Map<number, boolean>();
   // The application is NUMERICIZED (`N()`), not merely evaluated: an exact
   // constant inside the value — `sin(1)` in `t ↦ [sin(1), t]` — would
   // otherwise stay symbolic at every sample and read as NaN.
   const interpreted = (x: number): number | number[] => {
     const value = ce.function('Apply', [lit, ce.number(x)]).N();
+    if (!pointAt.has(x)) pointAt.set(x, isFunction(value, 'Tuple'));
     if (isNumber(value)) return realPart(value);
     // A point is not a collection.
-    if (isFunction(value, 'Tuple')) {
-      onPoint();
+    if (isFunction(value, 'Tuple'))
       return value.ops.map((c) => (isNumber(c) ? realPart(c) : NaN));
-    }
     // `each` is absent on a collection whose elements cannot be enumerated.
     if (value.isCollection && typeof value.each === 'function')
       return [...value.each()].map((c) => (isNumber(c) ? realPart(c) : NaN));
     return NaN;
   };
+  const isPointAt = (x: number): boolean => {
+    if (!pointAt.has(x)) interpreted(x);
+    return pointAt.get(x) === true;
+  };
   const run = implicitCompile(ce, lit, 'nd')?.run as
     ((x: number) => unknown) | undefined;
-  if (run === undefined) return interpreted;
-  return (x) => {
+  if (run === undefined) return { sample: interpreted, isPointAt };
+  const sample = (x: number): number | number[] => {
     const value = integerSafeSample(run, x);
     // A compiled SYMBOL (a function name the caller did not resolve to its
     // literal) answers `undefined` for a positional argument; the
@@ -8474,6 +8485,7 @@ function numericApplier(
     if (value === undefined) return interpreted(x);
     return Array.isArray(value) ? value.map(machineReal) : machineReal(value);
   };
+  return { sample, isPointAt };
 }
 
 /**

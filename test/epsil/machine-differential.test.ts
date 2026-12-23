@@ -112,6 +112,10 @@ describe('Structured execution against the interpreter', () => {
     'function Sin(x:number)->number{std::Cos(x)}\nsin(0)',
     'nd(x=>x^2,3)',
     'nd(x=>[x,x*x],2)',
+    // The declared result does not say whether the value is a point (CE-4113).
+    'function f(t: number) -> number | tuple<number, number> {(t,t*t)}\n(nd(f,2),f(2))',
+    'function f(t: number) -> any {[t,t*t]}\n(nd(f,2),f(2))',
+    'function f(t: number) -> any {if t>0 {(t,t*t)} else {[t,t*t]}}\n(nd(f,0.05),nd(f,-0.05))',
     'let n=0\nfunction f(x) scope {n=n+1\nx*x}\nlet y=nd(f,2)\n[n,y]',
     'tanh(0.5)',
     'real(conjugate([1+2i,3-4i]))',

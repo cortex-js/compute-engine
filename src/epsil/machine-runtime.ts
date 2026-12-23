@@ -851,8 +851,18 @@ export function machineRuntime(
     },
 
     N: (x: unknown) => x,
-    ND: (f: (x: number) => unknown, x: number, shape?: 'scalar' | 'vector') =>
-      SYS_HELPERS.nd(f, 1, shape)(x),
+    ND(f: (x: number) => unknown, x: number, shape?: 'scalar' | 'vector') {
+      // The stencil answers a plain array for a point and for a list. With no
+      // `shape`, it samples `f` at `x` first: that value says which one it is.
+      let point: boolean | undefined;
+      const sample = (t: number) => {
+        const value = f(t);
+        if (t === x) point ??= isTuple(value) && kind(value) === undefined;
+        return value;
+      };
+      const value = SYS_HELPERS.nd(sample, 1, shape)(x);
+      return point && Array.isArray(value) ? tuple(...value) : value;
+    },
     property: (x: object, k: string, get: (x: object) => unknown) =>
       Object.hasOwn(x, k) ? Reflect.get(x, k) : get(x),
     isReal: (x: unknown) => typeof x === 'number',
