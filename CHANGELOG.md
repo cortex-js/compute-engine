@@ -45,6 +45,9 @@
 
 ### Resolved Issues
 
+- **`digitGroup: 'lakh'` groups the digits of a number correctly.** `12345678`
+  was serialized as `12345\,678`; it is now `1\,23\,45\,678`.
+
 - **`evaluateAsync()` keeps the operator of an expression when an operand
   becomes a list.** The function that the expression was made with is applied to
   each element, as `evaluate()` does. Before, its name was looked up again in the

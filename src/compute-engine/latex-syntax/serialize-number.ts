@@ -715,17 +715,11 @@ function insertSeparatorEveryNDigitsFromRight(
 }
 
 function insertIndianNumberingSystem(numberString: string, separator: string) {
-  const reverseString = numberString.split('').reverse().join('');
-  const reversedSeparator = separator.split('').reverse().join('');
-  let formattedString = reverseString.replace(
-    /(\d{3})(?=\d)/,
-    `$1${reversedSeparator}`
+  const m = numberString.match(/^(\d+)(\d{3})$/);
+  if (!m) return numberString;
+  return (
+    insertSeparatorEveryNDigitsFromRight(m[1], 2, separator) + separator + m[2]
   );
-  formattedString = formattedString.replace(
-    /(\d{2})(?=(\d{2})+,)/g,
-    `$1${reversedSeparator}`
-  );
-  return formattedString.split('').reverse().join('');
 }
 
 function insertGroupSeparator(

@@ -554,10 +554,17 @@ describe('SERIALIZATION OF NUMBERS', () => {
     const format = (num: string) =>
       ce.expr({ num }).toLatex({ digitGroup: 'lakh' });
 
-    expect(format('12345678')).toMatchInlineSnapshot(`12345\\,678`);
+    expect(format('12345678')).toMatchInlineSnapshot(`1\\,23\\,45\\,678`);
     expect(format('12345678.12345678')).toMatchInlineSnapshot(
-      `12345\\,678.123\\,456\\,78`
+      `1\\,23\\,45\\,678.123\\,456\\,78`
     );
+    expect(format('1234')).toMatchInlineSnapshot(`1\\,234`);
+    expect(format('123')).toMatchInlineSnapshot(`123`);
+    expect(
+      ce
+        .expr({ num: '-123456789' })
+        .toLatex({ digitGroup: 'lakh', digitGroupSeparator: ',' })
+    ).toMatchInlineSnapshot(`-12,34,56,789`);
   });
 
   test('scientific notation within avoidExponentsInRange', () => {
