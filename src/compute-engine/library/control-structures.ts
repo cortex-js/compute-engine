@@ -50,6 +50,7 @@ import {
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
   applicable,
+  capturedActivationOf,
   evaluateStatements,
   evaluateStatementsAsync,
   resolveEscapingLambda,
@@ -10224,6 +10225,44 @@ function clauseIndexNames(elem: Expression): string[] {
 }
 
 /**
+ * The values that the indexes of `earlier`, the clauses before the current
+ * one, have in the current activation, or `undefined` when there is none.
+ */
+function earlierIndexValues(
+  ce: ComputeEngine,
+  earlier: ReadonlyArray<Expression>
+): Record<string, Expression> | undefined {
+  const scope = ce.context.lexicalScope;
+  let values: Record<string, Expression> | undefined;
+  for (const elem of earlier)
+    for (const name of clauseIndexNames(elem)) {
+      const def = scope.bindings.get(name);
+      if (!isValueDef(def) || def.value.isConstant) continue;
+      const value = def.value.value;
+      if (value !== undefined)
+        (values ??= { __proto__: null } as unknown as Record<
+          string,
+          Expression
+        >)[name] = value;
+    }
+  return values;
+}
+
+/**
+ * Whether `node`, in an element of a clause, reads the earlier indexes in the
+ * activation that it keeps, and must keep their names: a function value, or a
+ * lazy collection that assigns a variable. It can assign an index, as in
+ * `[m(5) for s in [0, 100], m in [x => { s += x; s }]]`, or share the index
+ * with a function that does.
+ */
+function readsIndexesInActivation(node: Expression): boolean {
+  return (
+    capturedActivationOf(node) !== undefined ||
+    (node.isLazyCollection && containsAssignment(node))
+  );
+}
+
+/**
  * Recursive nested iteration over Element clauses. At each leaf, the body is
  * evaluated and handed to `onLeaf`, which may stop the walk by setting
  * `state.stopped`. `yield`s once per body evaluation for interruptibility.
@@ -10357,10 +10396,32 @@ function* runNested(
   const incompleteBefore = incompleteWalkCount();
   // The passes of a parallel loop are the elements of its FIRST clause.
   const passes = index === 0 && state.parallel === true;
-  for (const value of passes
+  // An element can still hold the name of an earlier index: the value of `D`,
+  // `Integrate`, `Limit` or `Solve` keeps the coefficients of its formula as
+  // symbols. The index of this clause gets the element with the values of the
+  // earlier indexes in it. Otherwise the name `k` would stay in the elements of
+  // `[m for k in 1..2, m in [D(k*z^2, z)]]`: `comprehensionStream()` replaces
+  // `m` by its value, and does not replace the names in that value. The values
+  // are read before the walk, because this clause can bind the same name again.
+  // A function value keeps the names (`readsIndexesInActivation()`).
+  const earlierValues =
+    index > 0 ? earlierIndexValues(ce, elements.slice(0, index)) : undefined;
+  const earlierNames = earlierValues ? Object.keys(earlierValues) : [];
+  const loopScope = ce.context.lexicalScope;
+  for (const element of passes
     ? parallelPassValues(ce, collection.each())
     : collection.each()) {
     walked = true;
+    let value = element;
+    if (earlierValues !== undefined && element.has(earlierNames)) {
+      value = substituteBinderValues(
+        element,
+        earlierValues,
+        () => loopScope,
+        readsIndexesInActivation
+      );
+      carryLazyViewContexts(element, value);
+    }
     if (pattern !== undefined) {
       // A DESTRUCTURING loop variable (`for (p, q) in pairs { … }`): match the
       // element against the pattern and bind one leaf at a time. An element

@@ -1172,11 +1172,15 @@ export function rewriteWithBinders(
     // quotations. Structural rewrites still reach all syntax.
     capture?: boolean;
     copied?: CopiedNode;
+    // True for a function node that the walk returns as it is.
+    keep?: (node: Expression) => boolean;
   }
 ): Expression {
   if (isSymbol(expr)) return visit(expr, shadowed);
 
   if (!isFunction(expr) && !isDictionary(expr)) return expr;
+  if (options?.keep !== undefined && isFunction(expr) && options.keep(expr))
+    return expr;
 
   // Written-out data (`_isLiteralData()`, decided once per node) holds no
   // symbol and binds nothing, so only `visitApplication` could change it.

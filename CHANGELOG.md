@@ -2,6 +2,13 @@
 
 ### Resolved Issues
 
+- **A list with several `for` clauses puts the value of an earlier index in a
+  derivative, an integral, a limit or a solution of a later clause** (CE-4419).
+  `[m for k in 1..2, m in [D(k*z^2, z)]]` was `[2k * z,2k * z]` and is now
+  `[2z,4z]`, and `[m for k in 1..2, m in [limit(k*z, z, 2)]]` was `[2k,2k]` and
+  is now `[2,4]`. The same applies to `ParallelComprehension` and to a `Loop`
+  with several `Element` clauses.
+
 - **A calculus operator reads the value of a parameter that a local function
   uses** (CE-4269). With
   `function g(c) { let f = z => z + c; integrate(f(x), (x, 0, 1)) }`, `g(x)` was

@@ -1,5 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
-import { executeEpsil } from '../../../src/epsil';
+import { executeEpsil, executeEpsilAsync } from '../../../src/epsil';
 
 function run(source: string): string {
   const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
@@ -872,5 +872,118 @@ describe('CE-4216: a parameter or a local does not capture a name of the formula
     const local = 'let r = k => D(D(k*u*t*p, u), t)';
     expect(run(`function g(p) { ${local}; r(q) }\ng(k*t)`)).toBe('2k * q * t');
     expect(run(`function g(p) { ${local}; r(u) }\ng(k*t)`)).toBe('4k * t * u');
+  });
+});
+
+describe('CE-4419: an element of a later clause has the values of the earlier indexes', () => {
+  test('the witness', () => {
+    const printed: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: { log: (line) => void printed.push(line), readLine: () => '' },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'print([m for k in 1..2, m in [D(k*z^2, z)]])',
+        'print([m for k in 1..2, m in [integrate(k*z, (z, 0, 1))]])',
+        'print([m for k in 1..2, m in [limit(k*z, z, 2)]])',
+        'print([m for k in 1..2, m in [solve(z == k, z)]])',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(printed).toEqual(['[2z,4z]', '[1/2,1]', '[2,4]', '[[1],[2]]']);
+  });
+
+  const lists: [list: string, expected: string][] = [
+    ['[m for k in 1..2, m in [D(k*z^2, z)]]', '[2z,4z]'],
+    ['[m + k for k in 1..2, m in [D(k*z^2, z)]]', '[2z + 1,4z + 2]'],
+    [
+      '[(a, b) for k in 1..2, (a, b) in [(D(k*z^2, z), k)]]',
+      '[(2z, 1),(4z, 2)]',
+    ],
+    ['[m for (k, j) in [(1, 2), (3, 4)], m in [D(k*z^j, z)]]', '[2z,12z^3]'],
+    ['[m for k in 1..2, m in {a: D(k*z^2, z)}]', '[("a", 2z),("a", 4z)]'],
+    [
+      '[m for k in 1..2, m in map(t => D(k*t*z^2, z), [1, 2])]',
+      '[2z,4z,4z,8z]',
+    ],
+    // The guard and a third clause read the element.
+    ['[m for k in 1..2, m in [limit(k*z, z, 2)] if m > 2]', '[4]'],
+    ['[n for k in 1..2, m in [D(k*z^2, z)], n in [m, m*k]]', '[2z,2z,4z,8z]'],
+    // The later clause binds the name of the earlier index again.
+    ['[k for k in 1..2, k in [D(k*z^2, z), D(k*z^3, z)]]', '[2z,3z^2,4z,6z^2]'],
+    // The value of the index has the variable of the operator.
+    ['[m for k in [z, 2z], m in [D(k*z^2, z)]]', '[2z^2,4z^2]'],
+    // A function keeps the value of the index.
+    ['[m(3) for k in 1..2, m in [x => D(k*t^2, t) + x]]', '[2t + 3,4t + 3]'],
+  ];
+  test.each(lists)('%s', (list, expected) => {
+    expect(run(list)).toBe(expected);
+    expect(run(`let k = 11\n${list}`)).toBe(expected);
+  });
+
+  test('the asynchronous route', async () => {
+    const { value } = await executeEpsilAsync(new ComputeEngine(), lists[0][0]);
+    expect(value!.toString()).toBe(lists[0][1]);
+  });
+
+  test('a `k` of the caller is not the index', () => {
+    expect(run('function g(p) { [m for k in 1..2, m in [p]] }\ng(k)')).toBe(
+      '[k,k]'
+    );
+    expect(
+      run('function g(p) { [m for k in 1..2, m in [D(k*p, z)]] }\ng(k*z)')
+    ).toBe('[k,2k]');
+  });
+
+  // A function of a later clause shares the index with the body, and can
+  // assign it.
+  test.each([
+    ['[m(5) for s in [0, 100], m in [x => { s += x; s }]]', '[5,105]'],
+    [
+      '[(m(), m(), k) for k in 1..2, m in [() => { k = k + 1; k }]]',
+      '[(2, 3, 1),(3, 4, 2)]',
+    ],
+    ['[m[1](5) for s in [0, 100], m in [[x => { s += x; s }]]]', '[5,105]'],
+    [
+      '[(m[1](0), m[2](0)) for k in 1..2, m in [(x => { k = k + 1; k }, x => k)]]',
+      '[(2, 2),(3, 3)]',
+    ],
+    [
+      '[(m[1](0), m[2]) for k in 1..2, m in [(x => { k = k + 1; k }, D(k*z^2, z))]]',
+      '[(2, 2z),(3, 4z)]',
+    ],
+  ])('%s', (list, expected) => {
+    expect(run(`listFrom(${list})`)).toBe(expected);
+  });
+
+  test('a loop and a parallel comprehension', () => {
+    const ce = new ComputeEngine();
+    const clauses = [
+      ['Element', 'k', ['Range', 1, 2]],
+      [
+        'Element',
+        'm',
+        ['List', ['D', ['Multiply', 'k', ['Square', 'z']], 'z']],
+      ],
+    ];
+    expect(
+      ce
+        .expr(['ParallelComprehension', 'm', ...clauses] as any)
+        .evaluate()
+        .toString()
+    ).toBe('[2z,4z]');
+    const isLast = ['Equal', 'm', ['Multiply', 4, 'z']];
+    expect(
+      ce
+        .expr([
+          'Loop',
+          ['If', isLast, ['Break', 'm'], 'Nothing'],
+          ...clauses,
+        ] as any)
+        .evaluate()
+        .toString()
+    ).toBe('4z');
   });
 });
