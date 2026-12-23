@@ -37,7 +37,7 @@ import {
   hasOneMatch,
   hasWildcards,
   type InternalMatchOptions,
-  matchesDictionaryValue,
+  matchesValue,
   patternOperatorDefinition,
 } from './match.js';
 import { scopeChainDeclarationCount } from '../scope-declaration-count.js';
@@ -1669,7 +1669,7 @@ function matchPattern(
     subject._isValueData()
   )
     return pattern.symbol === '_' ? {} : { [pattern.symbol]: subject };
-  const matchOptions: InternalMatchOptions = { ...guard };
+  const matchOptions: InternalMatchOptions = { ...guard, pins: true };
   return subject.match(pattern, matchOptions) as Substitution | null;
 }
 
@@ -1730,12 +1730,20 @@ function isPositional(pattern: Expression): boolean {
   );
 }
 
+/** True when `pattern` holds a wildcard outside a pinned value, where it is a
+ * plain symbol (`resolvePins()`). */
+function hasOpenWildcard(pattern: Expression): boolean {
+  if (isWildcard(pattern)) return true;
+  if (!isFunction(pattern) || pattern.operator === 'Pin') return false;
+  return pattern.operator.startsWith('_') || pattern.ops.some(hasOpenWildcard);
+}
+
 /** True when the form of `pattern` leaves no choice between the operands of a
  * subject: `k^2`, `sin(k)` and `2 * k`, but not `k * m`. It only gives the
  * order of the parts: the matcher also reads some subjects in several forms. */
 function leavesNoChoice(pattern: Expression): boolean {
   if (isWildcard(pattern) || !isFunction(pattern)) return true;
-  const open = pattern.ops.filter(hasWildcards);
+  const open = pattern.ops.filter(hasOpenWildcard);
   if (!open.every(leavesNoChoice)) return false;
   const anyOrder =
     pattern.operator === 'Subtract' ||
@@ -1748,7 +1756,8 @@ function leavesNoChoice(pattern: Expression): boolean {
  * The matcher gets the captures of the previous parts, so that a product
  * matches with the factor that a repeated name already has. */
 function matchPart(part: PatternPart, sub: Substitution): boolean {
-  const captures = part.subject.match(part.pattern, { substitution: sub });
+  const options: InternalMatchOptions = { substitution: sub, pins: true };
+  const captures = part.subject.match(part.pattern, options);
   return captures !== null && addCaptures(sub, captures);
 }
 
@@ -1803,6 +1812,7 @@ function matchDeferred(
     let isOpen = false;
     const options: InternalMatchOptions = {
       substitution: sub,
+      pins: true,
       accept: (x) => {
         if (first !== undefined) return (isOpen = true);
         first = x;
@@ -1855,6 +1865,7 @@ function matchDeferred(
   const options: InternalMatchOptions = {
     ...guard,
     substitution: sub,
+    pins: true,
     onSearchLimit,
   };
   const result = subject.match(pattern, options) as Substitution | null;
@@ -1953,13 +1964,11 @@ function resolvePin(expr: Expression): Expression {
   return expr.canonical.evaluate();
 }
 
-/** True if `subject` matches the value of the pinned expression `expr`. A
- * dictionary is compared whole: a pin compares a value, and `match()` of a
- * dictionary ignores the other keys of the subject. */
+/** True if `subject` matches the value of the pinned expression `expr`. A pin
+ * compares a value, not a pattern: a dictionary is compared whole, and a symbol
+ * whose name starts with `_` equals only itself (`matchesValue()`). */
 function matchesPin(subject: Expression, expr: Expression): boolean {
-  const value = resolvePin(expr);
-  if (isDictionary(value)) return matchesDictionaryValue(subject, value);
-  return subject.match(value) !== null;
+  return matchesValue(subject, resolvePin(expr));
 }
 
 /** True if `expr` contains a `["Pin", …]` node anywhere. */
@@ -1974,10 +1983,19 @@ function hasPin(expr: Expression): boolean {
  * evaluated in the current lexical scope. The rest of the pattern (wildcards,
  * literals, operators) is preserved verbatim (raw, non-canonical) so the
  * matcher is not fed a canonicalized pattern.
+ *
+ * A value that the matcher could read as a pattern stays in a `Pin` node, which
+ * the matcher compares as a value with the option `pins`: a value that holds a
+ * wildcard, or a call of `Pin`.
  */
 function resolvePins(ce: ComputeEngine, pattern: Expression): Expression {
   if (!hasPin(pattern)) return pattern;
-  if (isFunction(pattern, 'Pin')) return resolvePin(pattern.op1);
+  if (isFunction(pattern, 'Pin')) {
+    const value = resolvePin(pattern.op1);
+    return hasWildcards(value) || hasPin(value)
+      ? ce._fn('Pin', [value], { canonical: false })
+      : value;
+  }
   if (isFunction(pattern))
     return ce._fn(
       pattern.operator,

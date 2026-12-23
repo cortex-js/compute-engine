@@ -2,6 +2,13 @@
 
 ### Resolved Issues
 
+- **A `match` case that pins a value holding a symbol whose name starts with
+  `_` compares the value, and no longer reads the symbol as a wildcard**
+  (CE-4241). `["Match", ["List", 1], ["MatchCase", ["Pin", ["List", "_"]],
+  "'yes'"], ["MatchCase", "_", "'no'"]]` was `"yes"` and is now `"no"`. The pin
+  `["Pin", "_a"]` no longer matches `5`, and it now matches the symbol `_a`. The
+  same applies to a pin inside another pattern and to a pinned dictionary.
+
 - **The derivative of a function whose parameter has the name of a constant
   (`i`, `e`) is no longer 0** (CE-4301). `Derivative(i |-> i^3)` was
   `(i) |-> 0` and is now `(i) |-> 3i^2`, so its value at 2 is 12. The same
