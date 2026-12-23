@@ -228,6 +228,15 @@
   `ReplaceAll` and the other operators of this kind, and when the constant holds
   a function, as in `Simplify(f(x) + 1)`.
 
+- **A function literal that a host keeps reads the same constant for every kind
+  of element** (CE-4061). With `const c = 1` and
+  `f = ce.box(['Function', ['Add', 'a', 't', 'c'], 'a', 't'])`, a later program
+  with `const c = 10` made `Scan` of `f` over the rows `[[1, 2], [3, 4]]` give
+  `[[11,12],[24,26]]`, although `f` applied to numbers still read 1. It now
+  gives `[[2,3],[6,8]]`. The same holds for `Map` and `Filter` over rows or
+  residue classes, and for `f` given to `ce.declare()` or `ce.assign()` with a
+  matrix signature.
+
 - **The type of a function result follows the constant that the function
   keeps** (CE-3659, CE-4071). After `const x = 3` and
   `let g = (n: integer) => if n == 1 { x } else { 0 }`, a later `let x = [1, 2]`

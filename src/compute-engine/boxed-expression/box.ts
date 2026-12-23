@@ -182,11 +182,12 @@ import {
 } from '../collection-utils.js';
 import {
   annotateFunctionLiteralParams,
-  bindsAsInCurrentScope,
+  bindWrittenLiteral,
   lookupApplicable,
   shadowsQualifiedName,
   writtenUntypedFunctionLiteral,
 } from '../function-utils.js';
+import type { WrittenLiteral } from '../function-utils.js';
 import {
   canonical,
   COMPLEX_COMPONENT_TYPE,
@@ -3040,9 +3041,9 @@ function annotateCallbacksFromContextualSolve(
   const stampable: {
     slot: CallbackSlot;
     raw: Expression;
-    /** For a literal boxed before the call, the lexical scope in which it
-     * was boxed; `undefined` for an inline literal. */
-    boxedIn: Scope | undefined;
+    /** For a literal boxed before the call, its written form, with the scope
+     * in which it was boxed; `undefined` for an inline literal. */
+    written: WrittenLiteral | undefined;
   }[] = [];
   for (const slot of plan.callbacks) {
     const op = ops[slot.index];
@@ -3052,7 +3053,7 @@ function annotateCallbacksFromContextualSolve(
     // work every multi-collection `Map` would otherwise pay.
     if (!mayBeInlineFunctionLiteral(op)) continue;
     const raw = inlineLiteral(ce, op);
-    if (raw !== undefined) stampable.push({ slot, raw, boxedIn: undefined });
+    if (raw !== undefined) stampable.push({ slot, raw, written: undefined });
     else {
       // A function literal boxed before the call, with no annotated
       // parameter, is stamped too, from its written form, but only with a
@@ -3062,11 +3063,7 @@ function annotateCallbacksFromContextualSolve(
           ? writtenUntypedFunctionLiteral(op)
           : undefined;
       if (written !== undefined)
-        stampable.push({
-          slot,
-          raw: written.literal,
-          boxedIn: written.scope,
-        });
+        stampable.push({ slot, raw: written.literal, written });
     }
   }
   if (stampable.length === 0) return ops;
@@ -3100,7 +3097,7 @@ function annotateCallbacksFromContextualSolve(
 
   // §5 step 2 + step 3.
   const instantiated = instantiateCallbackSlots(arm, plan, actuals);
-  for (const { slot, raw, boxedIn } of stampable) {
+  for (const { slot, raw, written } of stampable) {
     const s = instantiated.get(slot.index);
     if (s === undefined) continue;
     // A VARIADIC contextual arrow (`(T+) any -> U` as a SLOT) would pair one
@@ -3155,56 +3152,53 @@ function annotateCallbacksFromContextualSolve(
     // per row, where the inline literal gives `[[1, 1], [1, 1]]`.
     //
     // Each name of the written form must bind as it did when the literal
-    // was boxed, in the lexical scope `boxedIn`. When the call is in another
-    // scope and a name can bind in another way (`bindsAsInCurrentScope()`
-    // returns `false`), the literal is canonicalized here, in `boxedIn`:
-    // `x ↦ k·x` boxed where `k = 1`, and mapped over rows or residue classes
-    // in a scope that declares another `k = 2`, reads `k = 1`, as `Apply` of
-    // the boxed literal does. The test also returns `false` for a body with
-    // a `Block` local or a nested literal, because it cannot compare them;
-    // canonicalization in `boxedIn` is then correct too. Otherwise the
+    // was boxed. When a name can bind in another way in the scope of the call,
+    // or is a constant that was declared again, `bindWrittenLiteral()`
+    // canonicalizes the literal here, in the scope where it was boxed. It does
+    // so too for a body with a `Block` local or a nested literal when the call
+    // is in another scope, because it cannot compare them. Otherwise the
     // literal is left raw, as an inline literal is, and the call
     // canonicalizes it in its own scope, because the canonical handler of a
     // fold re-canonicalizes a raw literal to refine the type of its
     // accumulator (`bareAccumulatorName()`, `library/collections.ts`). A
     // literal canonicalized here does not get that refinement: a fold that
-    // builds a list of residue classes in another scope is typed
-    // `collection<any>`, not `list<residue>`; its value is the same. A name
-    // that `boxedIn` declares after the literal was boxed is read in
-    // `boxedIn` as it is now.
-    let canonicalIn: Scope | undefined = undefined;
-    if (boxedIn !== undefined) {
-      if (
-        !paramTypes.some(
-          (x) =>
-            x !== undefined &&
-            (isKindElementType(x) || !isSubtype(resolveType(x), 'number'))
-        )
+    // builds a list of residue classes in another scope, or with a constant
+    // that was declared again, is typed `collection<any>`, not
+    // `list<residue>`; its value is the same. A `Block` local or a parameter
+    // of a nested literal with the name of that constant has the same effect.
+    // A name that was not a constant when the literal was boxed is read as it
+    // is now.
+    if (
+      written !== undefined &&
+      !paramTypes.some(
+        (x) =>
+          x !== undefined &&
+          (isKindElementType(x) || !isSubtype(resolveType(x), 'number'))
       )
-        continue;
-      if (
-        boxedIn !== ce.context.lexicalScope &&
-        !bindsAsInCurrentScope(ce, ops[slot.index] as Expression, raw)
-      )
-        canonicalIn = boxedIn;
-    }
+    )
+      continue;
     const annotated = annotateFunctionLiteralParams(ce, raw, paramTypes);
     if (annotated === undefined) continue;
     const literal =
-      canonicalIn === undefined
+      written === undefined
         ? annotated
-        : ce._inScope(canonicalIn, () => annotated.canonical);
+        : bindWrittenLiteral(
+            ce,
+            ops[slot.index] as Expression,
+            written,
+            annotated
+          );
     result ??= [...ops];
     result[slot.index] = literal;
     // The record keeps the literal that the call received. For a literal
     // boxed before the call, that is the boxed literal, not its written
     // form: the call boxed again for a new source type then takes this
-    // branch again, and `bindsAsInCurrentScope()` reads the scope as it is
+    // branch again, and `bindWrittenLiteral()` reads the scopes as they are
     // at that time, which can declare a name of the body after this call.
     if (out !== undefined)
       (literals ??= new Map()).set(
         slot.index,
-        boxedIn !== undefined ? (ops[slot.index] as Expression) : raw
+        written !== undefined ? (ops[slot.index] as Expression) : raw
       );
   }
 

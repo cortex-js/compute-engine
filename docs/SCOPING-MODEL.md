@@ -536,7 +536,9 @@ holds when the call is evaluated. When the function is canonicalized again
 from its written body, `withValueReads()` (`boxed-expression/literal-reads.ts`)
 keeps this difference: a name that was a variable or a `function`
 definition, or had no definition, when the function was made is still read as a variable after a program declares it
-as a constant.
+as a constant. A function literal that a host boxed is canonicalized again for
+elements that are not numbers, or for a declared matrix type, by the same rule
+(`bindWrittenLiteral()`, `function-utils.ts`).
 
 The operand of a lazy operator (`Simplify(x + c)`, `Expand((x + c) * x)`) is
 raw: it has no binding, and is canonicalized when the operator is evaluated.

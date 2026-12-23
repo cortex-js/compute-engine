@@ -251,7 +251,12 @@ import {
   type ProvisionalCapture,
 } from './boxed-expression/provisional-application.js';
 import { heldConstantValue } from './boxed-expression/held-constants.js';
-import { valueReadsOf } from './boxed-expression/literal-reads.js';
+import {
+  hasReplacedReads,
+  valueReadsOf,
+  withValueReads,
+} from './boxed-expression/literal-reads.js';
+import type { ValueReads } from './boxed-expression/literal-reads.js';
 import {
   isLibraryOperator,
   isShadowOf,
@@ -683,11 +688,13 @@ export function order(
  * form must be canonicalized again in that scope, not in the scope of the
  * caller: a free name of the body (`k` in `x ↦ k·x`) is then bound to the
  * definition that `x` reads, also when the scope of the caller declares
- * another `k`.
+ * another `k`. `reads` holds the definitions that the names of the written
+ * form had in that scope: a constant that is declared again there has
+ * another definition now. `bindWrittenLiteral()` applies both rules.
  */
 export function writtenUntypedFunctionLiteral(
   x: Expression
-): { literal: Expression; scope: Scope } | undefined {
+): WrittenLiteral | undefined {
   // The map keeps only the written operands. The non-canonical `Function`
   // expression is built here, when a caller asks for it, because few
   // literals boxed before a call are applied to elements that are not
@@ -697,13 +704,66 @@ export function writtenUntypedFunctionLiteral(
   return {
     literal: x.engine._fn('Function', [...written.ops], { canonical: false }),
     scope: written.scope,
+    reads: written.reads,
   };
 }
 
+/** The result of `writtenUntypedFunctionLiteral()`. */
+export type WrittenLiteral = {
+  readonly literal: Expression;
+  readonly scope: Scope;
+  readonly reads: ValueReads | undefined;
+};
+
 const WRITTEN_UNTYPED_LITERALS = new WeakMap<
   Expression,
-  { ops: ReadonlyArray<Expression>; scope: Scope }
+  {
+    ops: ReadonlyArray<Expression>;
+    scope: Scope;
+    reads: ValueReads | undefined;
+  }
 >();
+
+/**
+ * `annotated`, the written form `written` of the canonical literal `x` with
+ * types given to its parameters, with each name bound as in `x`.
+ *
+ * It is returned not canonical, for the caller to canonicalize in the
+ * current scope, when each name binds there as in `x`. Otherwise it is
+ * canonicalized here, in the scope where `x` was boxed and with the constants
+ * that `x` read (`withValueReads()`), as `Apply` of `x` reads them:
+ * - the current scope is another scope, and a name can bind in another way
+ *   (`bindsAsInCurrentScope()`): `x ↦ k·x` boxed where `k = 1`, and used in a
+ *   scope that declares another `k = 2`, reads `k = 1`;
+ * - a constant was declared again in the scope where `x` was boxed: `x ↦ c·x`
+ *   boxed after `const c = 1` reads 1 after a later `const c = 10`.
+ */
+export function bindWrittenLiteral(
+  ce: ComputeEngine,
+  x: Expression,
+  written: WrittenLiteral,
+  annotated: Expression
+): Expression {
+  const { literal, scope, reads } = written;
+  if (
+    !hasReplacedReads(ce, scope, reads) &&
+    (scope === ce.context.lexicalScope || bindsAsInCurrentScope(ce, x, literal))
+  )
+    return annotated;
+  return withValueReads(
+    ce,
+    scope,
+    reads,
+    () => false,
+    () => {
+      const result = ce._inScope(scope, () => annotated.canonical);
+      // The type of a symbol is resolved by name: derive the signature while
+      // the names are bound as `x` reads them.
+      void result.type;
+      return result;
+    }
+  );
+}
 
 export function canonicalFunctionLiteral(
   expr: Expression | undefined,
@@ -1009,11 +1069,10 @@ export function annotateFunctionLiteralParams(
  * (`ce.declare('g', { signature, evaluate: literal })`) or of an assignment
  * to a symbol declared with a function type. A canonical literal is read
  * from its written form (`writtenUntypedFunctionLiteral()`). The result is
- * not canonical, except for a canonical literal boxed in another scope
- * whose names do not all bind there as in the current scope
- * (`bindsAsInCurrentScope()`): the result is then canonicalized in the
- * scope where the literal was boxed, so that a free name of its body keeps
- * the binding of the boxed literal.
+ * not canonical, except for a canonical literal whose names do not all bind
+ * in the current scope as in the literal (`bindWrittenLiteral()`): the result
+ * is then canonicalized in the scope where the literal was boxed, so that a
+ * free name of its body keeps the binding of the boxed literal.
  *
  * The body of an untyped parameter is canonicalized with the parameter
  * `unknown`, which folds `x/x` to `1` before a call can pass a kind value.
@@ -1041,22 +1100,16 @@ export function declarationTypedFunctionLiteral(
   declared: Type
 ): Expression | undefined {
   let input: ExpressionInput;
-  // For a canonical literal boxed in another scope, the scope in which its
-  // written form is canonicalized again (see below).
-  let boxedIn: Scope | undefined = undefined;
+  // The written form of a canonical literal.
+  let written: WrittenLiteral | undefined = undefined;
   if (Array.isArray(literal) && literal[0] === 'Function')
     input = literal as unknown as ExpressionInput;
   else if (isExpression(literal) && isFunction(literal, 'Function')) {
     const x = literal as Expression;
     if (x.isCanonical) {
-      const written = writtenUntypedFunctionLiteral(x);
+      written = writtenUntypedFunctionLiteral(x);
       if (written === undefined) return undefined;
       input = written.literal;
-      if (
-        written.scope !== ce.context.lexicalScope &&
-        !bindsAsInCurrentScope(ce, x, written.literal)
-      )
-        boxedIn = written.scope;
     } else input = x;
   } else return undefined;
   const arms = signatureArms(declared);
@@ -1081,14 +1134,10 @@ export function declarationTypedFunctionLiteral(
   }
   if (types.every((t) => t === undefined)) return undefined;
   const annotated = annotateFunctionLiteralParams(ce, input, types);
-  // A free name of the body binds as it did when the literal was boxed:
-  // `x ↦ k·x` boxed where `k = 1`, and declared or assigned with the type
-  // `(residue) -> residue` in a scope that declares another `k = 2`, reads
-  // `k = 1`, as `Apply` of the boxed literal does. The literal is then
-  // canonicalized here, in the scope where it was boxed, as a callback is
-  // (`annotateCallbacksFromContextualSolve()` in `box.ts`).
-  if (annotated === undefined || boxedIn === undefined) return annotated;
-  return ce._inScope(boxedIn, () => annotated.canonical);
+  // A free name of the body binds as it did when the literal was boxed, as
+  // for a callback (`annotateCallbacksFromContextualSolve()` in `box.ts`).
+  if (annotated === undefined || written === undefined) return annotated;
+  return bindWrittenLiteral(ce, literal as Expression, written, annotated);
 }
 
 /**
@@ -1101,7 +1150,8 @@ export function declarationTypedFunctionLiteral(
  * (`annotateCallbacksFromContextualSolve()` in `box.ts`,
  * `declarationTypedFunctionLiteral()`) when that scope is the one where the
  * literal was boxed, or when this function returns `true`; otherwise it is
- * canonicalized again in the scope where it was boxed. Two tests, with the
+ * canonicalized again in the scope where it was boxed
+ * (`bindWrittenLiteral()`). Two tests, with the
  * parameters of `fn` left out:
  * - each symbol of the body of `fn`, and the operator of each application,
  *   is bound in `fn` to the definition that a lookup of its name in the
@@ -1118,7 +1168,7 @@ export function declarationTypedFunctionLiteral(
  * cannot be compared: both give `false`, so the caller canonicalizes the
  * literal again in the scope where it was boxed.
  */
-export function bindsAsInCurrentScope(
+function bindsAsInCurrentScope(
   ce: ComputeEngine,
   fn: Expression,
   written: Expression
@@ -1245,6 +1295,11 @@ export function canonicalFunctionLiteralOperands(
     WRITTEN_UNTYPED_LITERALS.set(result, {
       ops,
       scope: ce.context.lexicalScope,
+      reads: valueReadsOf(
+        ce,
+        [ops[0]],
+        new Set(ops.slice(1).map((x) => sym(x)!))
+      ),
     });
   return result;
 }

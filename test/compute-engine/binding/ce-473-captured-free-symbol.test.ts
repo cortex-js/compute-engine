@@ -1604,6 +1604,130 @@ function s() { Simplify(x + sum(c, c in 1..3)) }`
   });
 });
 
+describe('CE-4061: A BOXED LITERAL GIVEN TO ROWS AFTER A CONSTANT IS DECLARED AGAIN', () => {
+  // For elements that are not numbers, and for a declared matrix type, the
+  // body is canonicalized again from its written form. The names must keep the
+  // definitions that the literal read when it was boxed.
+  const ROWS = ['List', ['List', 1, 2], ['List', 3, 4]];
+  const box = (ce: ComputeEngine, x: unknown): Expression =>
+    ce.box(x as Parameters<ComputeEngine['box']>[0]);
+  const run = (ce: ComputeEngine, program: string): void =>
+    expect(executeEpsil(ce, program).diagnostics).toEqual([]);
+
+  test('the witness', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(ce, 'const c = 1');
+    const f = ce.box(['Function', ['Add', 'a', 't', 'c'], 'a', 't']);
+    const scan = () =>
+      ce
+        .box(['Scan', ['List', ['List', 1, 2], ['List', 3, 4]], f, 0])
+        .evaluate();
+    expect(scan().toString()).toBe('[[2,3],[6,8]]');
+    executeEpsil(ce, 'const c = 10');
+    expect(ce.box(['Apply', f, 1, 2]).evaluate().toString()).toBe('4');
+    expect(scan().toString()).toBe('[[2,3],[6,8]]');
+    expect(scan().type.toString()).toBe('matrix<2x2>');
+  });
+
+  test.each([
+    ['a number', 'const c = 1', 'const c = 10', ['Add', 'a', 'c']],
+    ['another type', 'const c = 1', 'const c = "s"', ['Add', 'a', 'c']],
+    ['a variable', 'const c = 1', 'let c = 10', ['Add', 'a', 'c']],
+    [
+      'a function',
+      'const c = (x) => x + 1',
+      'const c = (x) => x + 100',
+      ['c', 'a'],
+    ],
+    [
+      'a name that the canonical body does not hold',
+      'const c = 1',
+      'const c = [10, 20, 30]',
+      ['Add', 'a', ['Subtract', 'c', 'c'], 1],
+    ],
+    [
+      'an operand that is held',
+      'const c = 1',
+      'const c = 10',
+      ['Add', 'a', ['Simplify', ['Subtract', ['Add', 'c', 'c'], 1]]],
+    ],
+    [
+      'a nested literal with a parameter of the same name',
+      'const c = 1',
+      'const c = 10',
+      ['Add', 'a', 'c', ['Apply', ['Function', ['Multiply', 'c', 0], 'c'], 3]],
+    ],
+  ])('Map over rows: %s', (_name, first, second, body) => {
+    const ce = new ComputeEngine();
+    run(ce, first);
+    const f = box(ce, ['Function', body, 'a']);
+    const map = () => box(ce, ['Map', f, ROWS]);
+    expect(map().evaluate().toString()).toBe('[[2,3],[4,5]]');
+    run(ce, second);
+    expect(map().evaluate().toString()).toBe('[[2,3],[4,5]]');
+    expect(map().type.matches('matrix<2x2>')).toBe(true);
+  });
+
+  test('a variable replaced by a constant is still read as a variable', () => {
+    const ce = new ComputeEngine();
+    run(ce, 'let c = 1');
+    const f = box(ce, ['Function', ['Add', 'a', 'c'], 'a']);
+    run(ce, 'const c = 10');
+    const map = box(ce, ['Map', f, ROWS]);
+    expect(map.evaluate().toString()).toBe('[[11,12],[13,14]]');
+    run(ce, 'let c = 100');
+    expect(map.evaluate().toString()).toBe('[[101,102],[103,104]]');
+  });
+
+  test('a parameter with the name of the constant does not change the type', () => {
+    const ce = new ComputeEngine();
+    run(ce, 'const c = 1');
+    const f = box(ce, ['Function', ['Append', 'c', 't'], 'c', 't']);
+    const classes = ['List', ['ResidueClass', 2, 5], ['ResidueClass', 3, 5]];
+    const reduce = () => box(ce, ['Reduce', classes, f, ['List']]);
+    expect(reduce().type.toString()).toBe('list<residue>');
+    run(ce, 'const c = 10');
+    expect(reduce().type.toString()).toBe('list<residue>');
+    expect(reduce().evaluate().toString()).toBe(
+      '[ResidueClass(2, 5),ResidueClass(3, 5)]'
+    );
+  });
+
+  test('residue classes', () => {
+    const ce = new ComputeEngine();
+    run(ce, 'const c = 1');
+    const f = box(ce, ['Function', ['Multiply', 'c', 'a'], 'a']);
+    run(ce, 'const c = 2');
+    const classes = ['List', ['ResidueClass', 2, 5], ['ResidueClass', 3, 5]];
+    expect(box(ce, ['Map', f, classes]).evaluate().toString()).toBe(
+      '[ResidueClass(2, 5),ResidueClass(3, 5)]'
+    );
+  });
+
+  test.each(['declare', 'assign'])('ce.%s() with a matrix type', (route) => {
+    const ce = new ComputeEngine();
+    run(ce, 'const c = 1');
+    const f = box(ce, [
+      'Function',
+      ['Add', ['Multiply', 'a', 'b'], ['Multiply', 'c', 'a']],
+      'a',
+      'b',
+    ]);
+    run(ce, 'const c = 10');
+    const signature = '(matrix, matrix) -> matrix';
+    if (route === 'declare') ce.declare('g', { signature, evaluate: f });
+    else {
+      ce.declare('g', signature);
+      ce.assign('g', f);
+    }
+    expect(box(ce, ['g', ROWS, ROWS]).evaluate().toString()).toBe(
+      '[[8,12],[18,26]]'
+    );
+    // The program still reads the new constant.
+    expect(executeEpsil(ce, 'c').value.toString()).toBe('10');
+  });
+});
+
 describe('CE-3659: THE TYPE OF A CONSTANT THAT IS DECLARED AGAIN', () => {
   test('the check types the result with the constant that g read', () => {
     const ce = new ComputeEngine();

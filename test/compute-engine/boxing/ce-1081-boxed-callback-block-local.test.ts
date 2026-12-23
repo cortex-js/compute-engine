@@ -9,7 +9,7 @@
  * canonicalized again from its written form with the type of a row. Before
  * this fix, that was done only when each name of the body binds in the
  * scope of the call as it did where the literal was boxed
- * (`bindsAsInCurrentScope()`, `boxed-expression/box.ts`). That test cannot
+ * (`bindsAsInCurrentScope()`, `function-utils.ts`). That test cannot
  * compare a `Block` local or the parameter of a nested literal, so such a
  * literal kept its boxed body and gave `[1, 1]` for
  * `Map(row ↦ (q ≔ 1; q·row/row), [[1, 2], [3, 4]])`.
