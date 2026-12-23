@@ -254,8 +254,8 @@ Where the engine does not follow the rule, that is a defect, not an exception:
 CE-4204 and CE-4210 (`limit`), CE-4214 (a function literal applied in a
 calculus operator), CE-4216 (the parameter of a local function), CE-4208 (the
 index of a `sum` in a calculus operator), CE-4198 (a numerical operand whose
-variable has a type, or with several statements), CE-4200 and CE-4202 (a formula
-and a function in one operand).
+variable has a type, or with several statements), CE-4202 (a formula and a
+function in one operand).
 
 ## Macros
 

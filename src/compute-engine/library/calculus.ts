@@ -9134,7 +9134,8 @@ function openNumericalOperands(
   expr: Expression,
   valueOf: Parameters<OpenNumericalOperandsFn>[1],
   values: Parameters<OpenNumericalOperandsFn>[2],
-  binds: Parameters<OpenNumericalOperandsFn>[3]
+  binds: Parameters<OpenNumericalOperandsFn>[3],
+  heldValues: Parameters<OpenNumericalOperandsFn>[4]
 ): ReturnType<OpenNumericalOperandsFn> {
   const ce = expr.engine;
   // The variables that nothing reads, with the names in the point or the bounds
@@ -9169,12 +9170,17 @@ function openNumericalOperands(
             valueOf(name, scopeOf(literal, name)?.bindings.get(name))
           )
           .filter((value) => value !== undefined)
-          .filter((value) => value.unknowns.includes(variable));
-        if (
-          capturing.length === 0 ||
-          !capturing.every((v) => isFormulaValue(v) && !holdsFunction(v))
-        )
-          continue;
+          // The argument of a `hold` parameter is as written: the variable can
+          // have a value in the caller, also a list, and is then not an
+          // unknown. Any other argument was evaluated in the caller: the `t`
+          // that a lazy `map(x => x*t, L)` still reads is the one of the
+          // caller.
+          .filter(
+            (value) =>
+              value.unknowns.includes(variable) ||
+              (heldValues.has(value) && value.references.includes(variable))
+          );
+        if (capturing.length === 0 || capturing.some(holdsFunction)) continue;
         writtenLiterals.add(literal);
         writtenScopes.add(scope);
       }

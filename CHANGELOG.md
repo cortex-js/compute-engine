@@ -151,6 +151,13 @@
 
 ### Resolved Issues
 
+- **`nIntegrate`, `nLimit` and `nd` in a list or a function that a `hold`
+  function returns read the argument in their written variable, also when that
+  variable has a value in the caller** (CE-4200). With `let t = 5` and
+  `hold h(e) = [nIntegrate(t => k*e, 0, 1) for k in 1..2]`, `h(t^2)` is now
+  `[1/3,2/3]` as numbers, the values that the integral has outside a list; it
+  was `[25,50]`.
+
 - **A bound of an assumption and a constant that are equal only once rounded no
   longer decide `==`** (CE-4197). `1/10 == 0.1` is `True` at machine precision,
   but after `assume(y >= 0.1)`, `y == 1/10` was `False` and is now unevaluated.

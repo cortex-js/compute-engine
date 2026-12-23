@@ -74,6 +74,7 @@ import {
   withCallableBinding,
 } from './boxed-expression/binders.js';
 import {
+  holdsArgumentAsWritten,
   isHeldParameter,
   markHeldParameter,
   registerHeldArgument,
@@ -491,7 +492,9 @@ export type OpenNumericalOperandsFn = (
     def: BoxedDefinition | undefined
   ) => Expression | undefined,
   usedNames: ReadonlyArray<Expression>,
-  binds: (node: Expression, names: readonly string[]) => readonly string[]
+  binds: (node: Expression, names: readonly string[]) => readonly string[],
+  /** The values that are the arguments, as written, of `hold` parameters. */
+  heldValues: ReadonlySet<Expression>
 ) =>
   | {
       opened: Expression;
@@ -6920,8 +6923,20 @@ function openedNumericalOperands(
 ): ReturnType<OpenNumericalOperandsFn> {
   if (
     _openNumericalOperands === undefined ||
-    !subs.some(([, , value]) => isFormulaValue(value)) ||
     !expr.has(['NIntegrate', 'NLimit', 'ND'])
+  )
+    return undefined;
+  const heldValues = new Set(
+    subs
+      .filter(
+        ([binding, , value]) =>
+          binding !== undefined && holdsArgumentAsWritten(binding, value)
+      )
+      .map(([, , value]) => value)
+  );
+  if (
+    heldValues.size === 0 &&
+    !subs.some(([, , value]) => isFormulaValue(value))
   )
     return undefined;
   return _openNumericalOperands(
@@ -6936,7 +6951,8 @@ function openedNumericalOperands(
           sameBindingDef(def.value, binding)
       )?.[2],
     subs.map(([, , value]) => value),
-    parameterSubBinds(subs, kept)
+    parameterSubBinds(subs, kept),
+    heldValues
   );
 }
 
