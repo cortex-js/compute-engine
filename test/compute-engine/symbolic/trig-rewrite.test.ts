@@ -618,6 +618,10 @@ describe('TrigReduce: a term with a constant pole (CE-4178)', () => {
     'cos(pi/2)^2 / sqrt(x * cos(pi/2))',
     'abs(x * sec(pi/2)) * cos(pi/2)^2',
     'ln(x * cos(pi/2)) * cos(pi/2)^2',
+    // CE-4345
+    'log(x * sec(pi/2), 3) * cos(pi/2)^2',
+    'root(x * sec(pi/2), 3) * cos(pi/2)^2',
+    'cos(pi/2)^2 / root(x * cos(pi/2), 3)',
   ])('trigReduce(%s) has no value', (source) => {
     expect(run(source).isNaN).toBe(true);
     expect(run(`trigReduce(${source})`).evaluate().isNaN).toBe(true);
@@ -653,6 +657,13 @@ describe('TrigReduce: a term with a constant pole (CE-4178)', () => {
     const e = ce.box(['Multiply', nested, ['Sin', 'x'], ['Cos', 'x']]);
     const r = ce.function('TrigReduce', [e]).evaluate();
     expect(r.toString()).toContain('1/2 * sin(2x)');
+  });
+
+  // The cube root of 0 is 0, not a pole.
+  test('a root of 0 does not stop the reduction', () => {
+    expect(
+      run('trigReduce(root(x * cos(pi/2), 3) * sin(y) * cos(y))').toString()
+    ).toContain('1/2 * sin(2y)');
   });
 
   test('a constant with a finite value does not stop the reduction', () => {

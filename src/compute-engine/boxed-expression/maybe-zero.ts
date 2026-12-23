@@ -177,3 +177,49 @@ function holdsFactor(
   }
   return false;
 }
+
+/**
+ * Whether the scalar `x` has no finite value for any value of its variables,
+ * because it holds an infinite number literal or a quotient by the number 0:
+ * `∞·x` is infinite, or `NaN` when `x` is 0, and so are `ln(∞·x)`, `∛(∞·x)`,
+ * `∞·x + 1` and `x/0`. A product of 0 and such a factor is `NaN`. Only number
+ * literals are read, not the values of symbols.
+ *
+ * The answer is `false` where the value can be finite: a divisor
+ * (`1/(∞·x)`), the base of a logarithm, an exponent, a negative power or
+ * root, and every function not listed here (`arctan(∞·x)`).
+ */
+export function isNeverFinite(
+  x: Expression,
+  visited: Set<Expression> = new Set()
+): boolean {
+  if (isNumber(x)) return x.isFinite === false || x.isNaN === true;
+  if (!isFunction(x) || !isLibraryOperator(x)) return false;
+  // A subexpression that several operands share is read once: the search ends
+  // at the first `true`, so one that was read before gave `false`.
+  if (visited.has(x)) return false;
+  visited.add(x);
+  switch (x.operator) {
+    case 'Add':
+    case 'Multiply':
+      return x.ops.some((op) => isNeverFinite(op, visited));
+    case 'Negate':
+    case 'Abs':
+    case 'Sqrt':
+    case 'Ln':
+    case 'Log':
+      return isNeverFinite(x.op1, visited);
+    case 'Divide':
+      return (
+        (isNumber(x.op2) && x.op2.isSame(0)) || isNeverFinite(x.op1, visited)
+      );
+    case 'Power':
+    case 'Root':
+      return (
+        isNumber(x.op2) &&
+        x.op2.isPositive === true &&
+        isNeverFinite(x.op1, visited)
+      );
+  }
+  return false;
+}

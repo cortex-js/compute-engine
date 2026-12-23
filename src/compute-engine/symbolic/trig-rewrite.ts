@@ -993,8 +993,9 @@ function hasConstantZero(expr: Expression): boolean {
 
 /** True if a factor of `expr^exponent`, or a term of a factor that is a sum, is
  * a constant pole, as `isConstantPole()` defines it. The operand of a function
- * of one operand, and those of a power, are read too, but not those of other
- * functions: an infinite bound of an integral is not a pole of the integral.
+ * of one operand, those of a power, and the first operand of a logarithm or a
+ * root are read too, but not those of other functions: an infinite bound of an
+ * integral is not a pole of the integral.
  * Each operand is read once, so that the cost does not double at each level. */
 function hasConstantPole(expr: Expression, exponent = 1): boolean {
   const powers: [Expression, number][] = [];
@@ -1007,6 +1008,10 @@ function hasConstantPole(expr: Expression, exponent = 1): boolean {
     // The function can have a pole where its operand is infinite or 0 (`ln`).
     if (base.nops === 1 || base.operator === 'Power')
       return base.ops.some((x) => hasConstantPole(x, 0));
+    if (base.operator === 'Log') return hasConstantPole(base.op1, 0);
+    // A root with a positive index is 0, not a pole, where its radicand is 0.
+    if (base.operator === 'Root')
+      return hasConstantPole(base.op1, base.op2.isPositive === true ? n : 0);
     if (base.operator !== 'Add') return false;
     return (
       base.ops.some((x) => hasConstantPole(x)) ||

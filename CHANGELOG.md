@@ -2,6 +2,13 @@
 
 ### Resolved Issues
 
+- **A product of 0 and a logarithm, a root or a sum of an infinite value is
+  `NaN` when the infinite value is multiplied by a variable** (CE-4345).
+  `0 * ln(oo * x)`, `log(x * sec(pi/2), 3) * cos(pi/2)^2` and the same product
+  with `root(x * sec(pi/2), 3)` were `0`, and are now `NaN`, as they are when `x`
+  has a value. `trigReduce` of the last two was `0`, and now gives the product as
+  it is.
+
 - **`ND` of a function that returns a value of a declared point type is a point**
   (CE-4333). With `type P = tuple<number, number>` and
   `function f(t: number) -> P { P(t, t^2) }`, `nd(f, 3)` was a list of about `1`
