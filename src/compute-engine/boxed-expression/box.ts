@@ -204,6 +204,7 @@ import {
   isAbsentSymbol,
   adoptsForeignEngineObject,
   hasInferredType,
+  isFreeName,
   resolvedValueDefinition,
 } from './type-guards.js';
 import {
@@ -5156,6 +5157,9 @@ function makeCanonicalFunctionCore(
   // A `Symbol` call that computes its name is such an escape
   // (`requestComputedNames()`).
   const isParameter = (op: Expression & { symbol: string }): boolean => {
+    // A value of the caller that is already in the formula can have a free name
+    // with the spelling of a parameter. A free name never denotes a parameter.
+    if (isFreeName(op)) return false;
     // A delayed operand (e.g. inside Hold(Evaluate(...))) can be
     // boxed after the parameter declaration frame has gone away.
     const binding = ce.lookupDefinition(op.symbol);

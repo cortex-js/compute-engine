@@ -6,7 +6,7 @@ import type { Expression } from '../global-types.js';
 import type { EvaluateHandlerOptions } from '../types-definitions.js';
 import { EventLoopPacer } from '../../common/cooperative-steps.js';
 import { CancellationError } from '../../common/interruptible.js';
-import { isFunction, isSymbol } from './type-guards.js';
+import { isFreeName, isFunction, isString, isSymbol } from './type-guards.js';
 import { isVariableRequest, variableNames } from './operand-evaluation.js';
 import {
   awaitedOperandOptions,
@@ -33,6 +33,7 @@ import {
   formulaVariableNames,
   solverDomain,
   spliceNestedFormulas,
+  withValuesOfSharedNames,
   variableItems,
   quotationArgument,
   quotationRequests,
@@ -301,6 +302,22 @@ function* formulaParts(
       ? parameterActivationValue(call.engine, name)
       : undefined;
   };
+  // The value of a parameter or of a variable that a symbol of the formula
+  // names, except a function, which the formula calls by its name, and a list,
+  // which stays paired with a list value of the variable.
+  const valueOfName = (symbol: Expression & { symbol: string }) => {
+    if (isFreeName(symbol)) return undefined;
+    const name = requestOperand(call, symbol);
+    const def = isSymbol(name) ? name.valueDefinition : undefined;
+    if (!def || def.isConstant || def.holdUntil === 'N') return undefined;
+    const value = name.value;
+    return value === undefined ||
+      isFunction(value, 'Unevaluated') ||
+      (value.isCollection && !isString(value)) ||
+      value.type.matches('function')
+      ? undefined
+      : value;
+  };
   // The operands `operands`, with another name for each index of the formula
   // that would capture a name of the value of a parameter. A name of the
   // formula that is its variable is not the parameter.
@@ -386,6 +403,8 @@ function* formulaParts(
       ).next().value as Expression;
     }
     args[0] = spliceNestedFormulas(call.operator, args, valueOfParameter);
+    if (args[0] !== ops[0])
+      args[0] = withValuesOfSharedNames(call.operator, args, valueOfName);
     // The variable was explicit before insertion. A stored list or
     // tuple need not mention it, so the positional Limit overload could
     // otherwise reinterpret the variable as the point.

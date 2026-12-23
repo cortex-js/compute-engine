@@ -627,3 +627,122 @@ describe('CE-4210: an index with the name of a program variable', () => {
     ).toBe('6');
   });
 });
+
+describe('CE-4216: a parameter or a local does not capture a name of the formula', () => {
+  test('the witness', () => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      [
+        'function g(p) { let r = k => D(D(k*u*t*p, u), t); r(1) }',
+        '[g(k*t), g(m*t)]',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value!.toString()).toBe('[2k * t,2m * t]');
+  });
+
+  // `k` is 3 in the body, and the `k` of the argument is the name of the caller.
+  test.each([
+    ['D(D(k*u*t*p, u), t)', 'k*t', '6k * t'],
+    ['D(D(k*u*t*p, t), u)', 'k*t', '6k * t'],
+    ['D(D(k^2*u*t*p, u), t)', 'k*t', '18k * t'],
+    ['D(D(D(k*u*t*w*p, w), u), t)', 'k*t', '6k * t'],
+    ['D(D(p*u/k, u), t)', 'k*t', '1/3 * k'],
+    ['D(D(k*u*t*p, [u, 1]), t)', 'k*t', '6k * t'],
+    ['D(sum(D(k*u*t*p, u), (x, 1, 2)), t)', 'k*t*x', '12k * t * x'],
+    ['D(D((i => i*k*u*t*p)(2), u), t)', 'k*t', '12k * t'],
+    ['integrate(D(k*u*t*p, u), t)', 'k*t', 'k * t^3'],
+    ['limit(integrate(k*u*t*p, u), t, 2)', 'k*t', '6k * u^2'],
+    ['integrate(p/k, t)', 'k*t', '1/6 * k * t^2'],
+    ['solve(p == k, t)', 'k*t', '[3 / k]'],
+    // The inner index is not the parameter.
+    ['D(sum(k*t*p, (k, 1, 2))*k, t)', 'k*t', '18k * t'],
+  ])('%s with %s', (body, argument, expected) => {
+    const call = `g(${argument})`;
+    expect(run(`function g(p) { let r = k => ${body}; r(3) }\n${call}`)).toBe(
+      expected
+    );
+    expect(run(`function g(p) { let k = 3; ${body} }\n${call}`)).toBe(expected);
+    expect(run(`function f(p, k) { ${body} }\nf(${argument}, 3)`)).toBe(
+      expected
+    );
+  });
+
+  // The local is read after the operator got the formula: in a list or a function
+  // that leaves the call.
+  test.each([
+    ['[D(D(k*u*t*p, u), t) for i in 1..2]', '', '[6k * t,6k * t]'],
+    ['map(i => D(D(i*k*u*t*p, u), t), [1, 2])', '', '[6k * t,12k * t]'],
+    ['i => D(D(i*k*u*t*p, u), t)', '(2)', '12k * t'],
+  ])('a local read in %s', (body, call, expected) => {
+    expect(run(`function g(p) { let k = 3; ${body} }\ng(k*t)${call}`)).toBe(
+      expected
+    );
+  });
+
+  // A local whose value has the variable is a constant for the operator.
+  test('a local whose value has the variable', () => {
+    expect(run('function g(p) { let k = t^2; D(k*t*p, t) }\ng(k*t)')).toBe(
+      '2k * t * t^2'
+    );
+  });
+
+  // A list stays paired with the list of points.
+  test.each([
+    ['function f(t, k, p) { D(k*p*t^2, t) }\nf([1, 2], [3, 4], k*s)'],
+    ['function f(p, t) { let k = [3, 4]; D(k*p*t^2, t) }\nf(k*s, [1, 2])'],
+  ])('a list: %s', (program) => {
+    expect(run(program)).toBe('[6k * s,16k * s]');
+  });
+
+  // The name that a block declares is not the local around the operator.
+  test.each([
+    ['p*(do { let k = 4; k*t })'],
+    ['p*(if t > 0 { let k = 4; k*t } else { 1 })'],
+  ])('a block that declares the name: %s', (operand) => {
+    const value = (name: string) =>
+      run(`function g(p) { let k = 3; D(${operand}, t) }\ng(${name}*t)`);
+    expect(value('k')).not.toContain('Error');
+    expect(value('k')).toContain('k * t');
+  });
+
+  test('a very deep operand', () => {
+    let body: any = ['Multiply', 'k', 't', 'p'];
+    for (let i = 0; i < 2000; i++) body = ['Negate', body];
+    const g = ['Function', ['D', body, 't'], 'p', 'k'];
+    expect(
+      new ComputeEngine()
+        .expr(['Apply', g, ['Multiply', 'k', 't'], 3] as any)
+        .evaluate()
+        .toString()
+    ).toBe('6k * t');
+  });
+
+  test('a local that is deep in the operand, with a parameter that is not', () => {
+    let deep: any = 'k';
+    for (let i = 0; i < 600; i++) deep = ['Negate', deep];
+    const inner = ['D', ['Divide', ['Multiply', 'u', 'p'], deep], 'u'];
+    const block = [
+      'Block',
+      ['Declare', 'k'],
+      ['Assign', 'k', 3],
+      ['D', inner, 't'],
+    ];
+    expect(
+      new ComputeEngine()
+        .expr([
+          'Apply',
+          ['Function', block, 'p'],
+          ['Multiply', 'k', 't'],
+        ] as any)
+        .evaluate()
+        .toString()
+    ).toBe('1/3 * k');
+  });
+
+  test('the argument of the local function is a formula', () => {
+    const local = 'let r = k => D(D(k*u*t*p, u), t)';
+    expect(run(`function g(p) { ${local}; r(q) }\ng(k*t)`)).toBe('2k * q * t');
+    expect(run(`function g(p) { ${local}; r(u) }\ng(k*t)`)).toBe('4k * t * u');
+  });
+});

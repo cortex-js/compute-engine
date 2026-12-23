@@ -151,6 +151,18 @@
 
 ### Resolved Issues
 
+- **A parameter or a local variable no longer captures a name of the argument of
+  the function around it in a calculus operator or `solve`** (CE-4216). With
+  `function g(p) { let r = k => D(D(k*u*t*p, u), t); r(1) }`, `g(k*t)` was `2t`
+  and is now `2k * t`: the `k` of the argument is not the parameter of `r`. With
+  `function f(p) { let k = 3; integrate(p/k, t) }`, `f(k*t)` was `1/2 * t^2` and
+  is now `1/6 * k * t^2`. `simplify()` no longer combines the powers of two
+  variables that have the same name and are not the same variable. Not fixed: a
+  quotient by a local whose value has a variable of the operator, or in a list
+  or a function that is returned, and an integral at a list of points with a
+  parameter that is a list (CE-4431), and a `limit` that has no value, such as
+  `limit((p^2 - 9)/(t - 1), t, 1)` with a local `k` (CE-4433).
+
 - **A function literal that the operand of a calculus operator applies reads the
   argument of the function around it in the variable of the operator**
   (CE-4214). With `function g(p) { D((j => j*t*p)(3), t) }`, `g(t)` was `3t` and

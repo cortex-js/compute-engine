@@ -249,7 +249,14 @@ outside its scope: in `D(sum(t, (p, 1, p)), t)`, the last `p` is the parameter. 
 function literal that the formula applies, `(j => j*t*p)(3)` or
 `3 |> (j => j*t*p)`, is a part of the formula (`appliedLiteral()`,
 `boxed-expression/quotation.ts`), and its parameter gets another name in the same
-way: with `g(p) = D((j => j*t*p)(3), t)`, `g(t*j)` is `6j*t`. To
+way: with `g(p) = D((j => j*t*p)(3), t)`, `g(t*j)` is `6j*t`. A parameter or a
+local of the body can have a name of the formula too: with
+`g(p) = { let r = k => D(D(k*u*t*p, u), t); r(3) }`, `g(k*t)` is `6k*t`. The
+symbolic rules tell variables apart by their names, so
+`withValuesOfSharedNames()` (`boxed-expression/quotation.ts`) puts the value 3 in
+place of the `k` of the body. A name stays when its value has a variable of the
+operator or is a list, in a block that declares or assigns a name, and in a value
+that leaves the call. To
 test a change, compare the element of a returned list, of a `map` and of a
 returned function with the same body evaluated during the call.
 
@@ -273,7 +280,9 @@ CE-4423 (a `limit` in a list of a function literal whose argument has a name of
 the operand, or is a function), CE-4425 (an indefinite integral in a stored list,
 or in a list of a function literal), CE-4427 (the function given to `map`, `reduce`
 or another literal in a calculus operator), CE-4429 (a derivative of an applied
-literal and the parameter of a function given to `map`), CE-4216 (the parameter of a local function), CE-4417 (a
+literal and the parameter of a function given to `map`), CE-4431 (a quotient by a
+local that keeps its name), CE-4433 (a `limit` reads the value of a local that has
+the name of the caller), CE-4417 (a
 written `evaluate` below an index or in an applied literal, in a calculus operator), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4202 (a formula and a
 function in one operand), CE-4407 (a literal with several statements in a

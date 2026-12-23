@@ -1389,6 +1389,92 @@ export function renameCapturingIndexes(
   );
 }
 
+/**
+ * The first of the operands `operands` of the calculus operator `operator`,
+ * where the formula of a caller was put, with the value of each name that would
+ * have two meanings in it. With `k` a parameter of value 3, and the value `k*t`
+ * of `p`, `D(k*t*p, t)` has become `D(k*t*(k*t), t)`: the first `k` is replaced
+ * by 3, and the second one is the name of the caller. The rules of the symbolic
+ * operators (a common factor, the powers of one base) tell variables apart by
+ * their names only.
+ *
+ * `valueOf` gives the value of a symbol of the operand, or `undefined` for a
+ * symbol that has none, as a name of the caller. A value that has the name of a
+ * variable or of an index around the symbol is not put in: the operator reads
+ * the symbol as a constant. The symbols of a block that can declare or assign a
+ * name are kept too. The result is the operand when no name has two meanings.
+ */
+export function withValuesOfSharedNames(
+  operator: string,
+  operands: readonly Expression[],
+  valueOf: (symbol: Expression & { symbol: string }) => Expression | undefined
+): Expression {
+  const formula = formulaLiteral(operator, operands)?.body ?? operands[0];
+  const free = new Set<string>();
+  const valued = new Set<string>();
+  for (const symbol of symbolsOf(formula)) {
+    if (valueOf(symbol) !== undefined) valued.add(symbol.symbol);
+    else if (symbol.isCanonical) free.add(symbol.symbol);
+  }
+  const shared = new Set([...valued].filter((name) => free.has(name)));
+  if (shared.size === 0) return operands[0];
+
+  type Memo = Map<Expression, Expression>;
+  const visit = (
+    node: Expression,
+    hidden: ReadonlySet<string>,
+    memo: Memo
+  ): Expression => {
+    if (isSymbol(node)) {
+      if (!shared.has(node.symbol) || hidden.has(node.symbol)) return node;
+      const value = valueOf(node);
+      return value === undefined || value.has([...hidden]) ? node : value;
+    }
+    if (!isFunction(node) || node._numericStore !== undefined) return node;
+    if (quotationOperator(node) === 'Hold') return node;
+    if (
+      (node.operator === 'Block' && node.nops !== 1) ||
+      ['Declare', 'Assign', 'DefineFunction'].includes(node.operator)
+    )
+      return node;
+    let result = memo.get(node);
+    if (!result) {
+      result = replace(node, hidden, memo);
+      memo.set(node, result);
+    }
+    return result;
+  };
+  const replace = (
+    node: Call,
+    hidden: ReadonlySet<string>,
+    memo: Memo
+  ): Expression => {
+    const below = byNames(
+      { hidden, memo },
+      (names: ReadonlySet<string>): { hidden: Set<string>; memo: Memo } => ({
+        hidden: new Set([...hidden, ...names]),
+        memo: new Map(),
+      })
+    );
+    const visitBelow = (part: Expression, names: ReadonlySet<string>) => {
+      const inner = below(names);
+      return visit(part, inner.hidden, inner.memo);
+    };
+    const raw = writtenFormula(node);
+    if (!raw) return rebuildRaw(node, mapScopedOperands(node, visitBelow));
+    const own = formulaReadNames(node.operator, raw);
+    const ops = mapFormulaOperands(node.operator, raw, (part, inFormula) =>
+      visitBelow(part, inFormula ? own : NO_NAMES)
+    );
+    if (ops.every((op, i) => op === raw[i])) return node;
+    const result = node.engine.function(node.operator, ops, { form: 'raw' });
+    carryParameterPath(node, result);
+    return result;
+  };
+  const own = formulaReadNames(operator, operands);
+  return rewriteFormula(operator, operands, (x) => visit(x, own, new Map()));
+}
+
 /** The raw calculus node `node`, a function of its variables `names`, taken at
  * the indexes `indexes`. */
 function atIndexes(
