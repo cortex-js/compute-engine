@@ -318,6 +318,41 @@ export function isTransitivelyPure(
   visited?: Set<unknown>,
   knownPure?: (e: Expression) => boolean
 ): boolean {
+  return readsOnly(expr, visited, knownPure);
+}
+
+/**
+ * True when an evaluation of `expr` writes no variable that outlives it. It
+ * can have another effect, such as `random` or `network`. Unknown effects
+ * (`any`) can write a variable (`docs/EFFECTS-MODEL.md`): so can a host
+ * function declared `pure: false`, which states no effect.
+ *
+ * The walk is that of `isTransitivelyPure()`. A call with unknown effects is
+ * accepted when they are not those of its operator: they come from its
+ * operands, which the walk reads too. It does not test the effects in an
+ * operand that the operator discharges (`WithRandomSeed`), so that call is
+ * refused.
+ */
+export function writesNoVariable(expr: Expression): boolean {
+  return readsOnly(expr, undefined, undefined, (e, confined) => {
+    const effects = e.effects;
+    if (effects !== 'any') return confined || !effects?.includes('scope');
+    if (!isFunction(e) || e.valueDefinition !== undefined) return false;
+    const def = e.operatorDefinition;
+    if (def?.discharges !== undefined) return false;
+    return def?.effects !== 'any' && !def?.effects?.includes('scope');
+  });
+}
+
+/** The walk of `isTransitivelyPure()`. `accepts` tells whether an expression
+ * that is not pure is accepted; `confined` is true for one in the body of a
+ * function whose writes stay in the call. */
+function readsOnly(
+  expr: Expression,
+  visited?: Set<unknown>,
+  knownPure?: (e: Expression) => boolean,
+  accepts: (e: Expression, confined: boolean) => boolean = () => false
+): boolean {
   if (!isFunction(expr)) {
     if (!isSymbol(expr)) return expr.isPure === true;
     if (visited === undefined) {
@@ -388,7 +423,11 @@ export function isTransitivelyPure(
         writesStayInside(e)
       )
         confined.add(e);
-      if (e.isPure !== true && !(confined.has(e) && writesOnlyScope(e)))
+      if (
+        e.isPure !== true &&
+        !(confined.has(e) && writesOnlyScope(e)) &&
+        !accepts(e, confined.has(e))
+      )
         return false;
     }
     // An expression below the root that the caller already found

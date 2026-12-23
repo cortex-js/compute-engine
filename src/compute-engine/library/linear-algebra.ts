@@ -128,7 +128,10 @@ import {
 } from '../numerics/matrix-decompositions.js';
 import { matrixExponential } from '../numerics/matrix-exponential.js';
 import { isPrimeBigint } from '../numerics/primes.js';
-import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import {
+  exactOperandSource,
+  exactOperandUnderN,
+} from '../boxed-expression/exact-operand.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { float64HoldsNumber } from '../boxed-expression/constraint-subject.js';
 import {
@@ -3964,9 +3967,7 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           if (numericApproximation && hasInexactLiteral(op1)) {
             const power = matrixPowerDeterminant(
               ce,
-              isFunction(expression) && expression.nops === 1
-                ? expression.op1
-                : undefined,
+              exactOperandSource(expression, 1, 0),
               precision ?? ce.precision
             );
             if (power !== undefined) return power;
@@ -3990,18 +3991,16 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           // matrix, `Matrix(…)`, `Transpose(…)`, a symbol) and has no side
           // effect.
           let exactMatrix: Expression | undefined = op1;
-          const source =
-            isFunction(expression) && expression.nops === 1
-              ? expression.op1
-              : undefined;
+          const source = numericApproximation
+            ? exactOperandSource(expression, 1, 0)
+            : undefined;
           if (numericApproximation) {
             exactMatrix =
               source !== undefined &&
               (isSymbol(source) ||
                 (isFunction(source) &&
-                  ['List', 'Matrix', 'Transpose'].includes(source.operator))) &&
-              isTransitivelyPure(source)
-                ? source.evaluate()
+                  ['List', 'Matrix', 'Transpose'].includes(source.operator)))
+                ? exactOperandUnderN(expression, 1, 0)
                 : undefined;
           }
           const n = shape[0];
@@ -4086,7 +4085,9 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           )
             return (
               (exactMatrix === undefined
-                ? computedMatrixDeterminant(ce, source, n)
+                ? computedMatrixDeterminant(ce, source, n, () =>
+                    exactOperandUnderN(expression, 1, 0)
+                  )
                 : symbolicCellsDeterminant(ce, exactMatrix, n)) ?? result
             );
           return result;
@@ -4266,18 +4267,13 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         // then numeric. Under `N()` the operand has been rounded, and a
         // matrix of full rank can round to one of lower rank
         // (`[[1, 1], [1, 1 + 10^-30]]`): the rank is that of the exact value
-        // of the operand as written. It is evaluated again only when that
-        // has no side effect (`Random()`, an assignment): otherwise no value.
+        // of the operand as written. There is no value when it cannot be
+        // evaluated again (`Random()`, an assignment; `exactOperandUnderN()`).
         let exact: Expression = op1;
         if (numericApproximation) {
-          if (
-            expression === undefined ||
-            !isFunction(expression) ||
-            expression.nops !== 1 ||
-            !isTransitivelyPure(expression.op1)
-          )
-            return undefined;
-          exact = expression.op1.evaluate();
+          const value = exactOperandUnderN(expression, 1, 0);
+          if (value === undefined) return undefined;
+          exact = value;
         }
         if (!isTensorValue(exact) || exact.shape.length !== 2) return undefined;
         const [m, n] = exact.shape;
@@ -6029,25 +6025,17 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
           // (`EvaluateHandlerOptions.expression`): re-evaluate its matrix
           // operand EXACTLY, compute the root from that, and float the
           // result at the end. The exact re-evaluation is what unwraps a
-          // `Matrix(…)` node into the plain `List` of lists this needs. The
-          // operand count is checked first because `expression.ops[i]` is
-          // the provenance of `ops[i]` only when nothing reindexed the
-          // operands. Only a pure operand is evaluated again
-          // (`isTransitivelyPure()`): a second evaluation of `Random()` or
-          // of a host function could give another matrix. For a written
+          // `Matrix(…)` node into the plain `List` of lists this needs. It
+          // is not evaluated again when that could give another matrix
+          // (`Random()`, a host function; `exactOperandUnderN()`). For a written
           // operand that is not pure, `expression` already holds its exact
           // value. That value is pure, except when a call in it stayed
           // unevaluated: there is then no root.
           let root = matrixSqrt2x2Exact(A, ce);
-          if (
-            root === undefined &&
-            numericApproximation &&
-            expression !== undefined &&
-            isFunction(expression) &&
-            expression.nops === 2 &&
-            isTransitivelyPure(expression.op1)
-          )
-            root = matrixSqrt2x2Exact(expression.op1.evaluate(), ce);
+          if (root === undefined && numericApproximation) {
+            const exact = exactOperandUnderN(expression, 2, 0);
+            if (exact !== undefined) root = matrixSqrt2x2Exact(exact, ce);
+          }
           if (root === undefined) return undefined;
           if (p === 1) return numericApproximation ? root.N() : root;
           // (√A)^p reuses the integer branch (including the negative case).
@@ -6171,29 +6159,19 @@ export const LINEAR_ALGEBRA_LIBRARY: SymbolDefinitions[] = [
         // for the square root of `MatrixPower`, the operand is evaluated
         // again exactly from the un-numericized node, and the exact value
         // is approximated at the end: it has the working precision, where
-        // the numeric route has machine precision. The operand count is
-        // checked first because `expression.ops[0]` is the provenance of
-        // `ops[0]` only when nothing reindexed the operands. Only a pure
-        // operand is evaluated again, through the values of its symbols
-        // (`isTransitivelyPure()`): a second evaluation of `Random()`, of
-        // an assignment or of a host function would run it a second time,
-        // and could give another matrix.
+        // the numeric route has machine precision. It is not evaluated
+        // again when that could give another matrix (`Random()`, a host
+        // function; `exactOperandUnderN()`).
+        const exact = exactOperandUnderN(expression, 1, 0);
         if (
-          expression !== undefined &&
-          isFunction(expression) &&
-          expression.nops === 1 &&
-          isTransitivelyPure(expression.op1)
+          exact !== undefined &&
+          isTensorValue(exact) &&
+          exact.shape.length === 2 &&
+          exact.shape[0] === n &&
+          exact.shape[1] === n
         ) {
-          const exact = expression.op1.evaluate();
-          if (
-            isTensorValue(exact) &&
-            exact.shape.length === 2 &&
-            exact.shape[0] === n &&
-            exact.shape[1] === n
-          ) {
-            const result = exactMatrixExp(ce, exact, n);
-            if (result !== undefined) return result.N();
-          }
+          const result = exactMatrixExp(ce, exact, n);
+          if (result !== undefined) return result.N();
         }
         return numericMatrixExp(ce, mat, n, numericApproximation);
       },
@@ -10344,7 +10322,7 @@ function exactRealCells(
 
 /**
  * Under `N()`, the determinant of `source` when it is `MatrixPower(A, k)`
- * with an exact integer `k` and no side effect: `det(A)ᵏ`, with `det(A)`
+ * with an exact integer `k`: `det(A)ᵏ`, with `det(A)`
  * computed with `log₁₀|k| + 2` guard digits, because the power multiplies
  * its relative error by `|k|`. `undefined` when `source` is not such a
  * power, or when `det(A)` is not a finite number (or is 0 for a negative
@@ -10375,7 +10353,7 @@ function matrixPowerDeterminant(
   )
     return undefined;
   const k = exponent.re;
-  if (!Number.isSafeInteger(k) || !isTransitivelyPure(source)) return undefined;
+  if (!Number.isSafeInteger(k)) return undefined;
   const guard = String(Math.abs(k)).length + 2;
   const det = libraryFunction(ce, 'N', [
     libraryFunction(ce, 'Determinant', [base]),
@@ -10567,17 +10545,18 @@ function isExactFraction(x: Expression): boolean {
 /**
  * Under `N()`, the determinant of the exact value of `source`, an operand
  * that is computed (`MatrixMultiply(A, B)`, `Inverse(A)`, a sum), rounded.
- * `undefined` when `source` has a side effect or no exact value of order `n`,
- * when its exact value can be too large (`exactOperandSize()`), or when that
- * determinant has no value.
+ * `source` can be evaluated again (`exactOperandSource()`), and `exactValue`
+ * gives its value. `undefined` when there is no `source`, when its exact value
+ * is not a matrix of order `n` or can be too large (`exactOperandSize()`), or
+ * when that determinant has no value.
  */
 function computedMatrixDeterminant(
   ce: ComputeEngine,
   source: Expression | undefined,
-  n: number
+  n: number,
+  exactValue: () => Expression | undefined
 ): Expression | undefined {
   if (source === undefined || n > MAX_EXACT_DETERMINANT_ORDER) return undefined;
-  if (!isTransitivelyPure(source)) return undefined;
   const size = exactOperandSize(source);
   if (size === undefined) return undefined;
   if (size.fractions) {
@@ -10587,7 +10566,7 @@ function computedMatrixDeterminant(
     n ** (size.degree + 1) > MAX_SYMBOLIC_OPERAND_PRODUCTS
   )
     return undefined;
-  const value: Expression = source.evaluate();
+  const value = exactValue();
   // Only a `List` of rows: `Determinant` reads its cells directly, so this
   // function does not call itself.
   if (!isFunction(value, 'List') || !isTensorValue(value)) return undefined;
@@ -11152,8 +11131,8 @@ function exactRationalInverse(matrix: BigRat[][]): BigRat[][] | undefined {
  *
  * Under `N()` the operand has been rounded, and a regular matrix can round
  * to a singular one (`[[1, 1], [1, 1 + 10^-30]]`): the test is then on the
- * exact value of the first operand of `expression`, which is evaluated
- * again only when that has no side effect, as in `PseudoInverse`.
+ * exact value of the first operand of `expression`
+ * (`exactOperandUnderN()`), as in `PseudoInverse`.
  */
 function singularMatrixError(
   ce: ComputeEngine,
@@ -11163,14 +11142,12 @@ function singularMatrixError(
 ): Expression | undefined {
   let exact = matrix;
   if (numericApproximation) {
-    if (
-      expression === undefined ||
-      !isFunction(expression) ||
-      expression.nops < 1 ||
-      !isTransitivelyPure(expression.op1)
-    )
-      return undefined;
-    exact = expression.op1.evaluate();
+    // `Inverse` has one operand, `LinearSolve` and `MatrixPower` have two.
+    const value =
+      exactOperandUnderN(expression, 1, 0) ??
+      exactOperandUnderN(expression, 2, 0);
+    if (value === undefined) return undefined;
+    exact = value;
   }
   if (!isTensorValue(exact) || exact.shape.length !== 2) return undefined;
   const [m, n] = exact.shape;
@@ -11324,11 +11301,11 @@ function matrixModulus(
  * Under `N()` the operands have been approximated before the handler runs,
  * and the computation modulo `p` needs the exact entries and the exact
  * prime (`1/2` is `0.5`, `2^61 - 1` is a float). The operands as written are
- * then evaluated again, exactly, when no operand of the call has a side
- * effect (`isTransitivelyPure()`), as `singularMatrixError()` does. The
+ * then evaluated again, exactly, when that is possible for both
+ * (`exactOperandUnderN()`), as `singularMatrixError()` does. The
  * result is the same exact integers as under `evaluate()`, and a matrix
- * written with a float entry still has a float entry. When an operand has
- * an effect, the call is not computed under `N()`: the approximated
+ * written with a float entry still has a float entry. Otherwise (an
+ * operand has an effect) the call is not computed under `N()`: the approximated
  * operands are used, so a rational entry, or a prime that became a float,
  * leaves the call unevaluated.
  */
@@ -11343,27 +11320,22 @@ function modularOperands(
   | { value: Expression | undefined }
   | undefined {
   if (options === undefined) return undefined;
-  // Every operand must be pure, the options included: an options operand
-  // that assigns the symbol of the matrix would otherwise change the value
-  // that the second evaluation of the matrix reads.
-  const written =
-    numericApproximation &&
-    isFunction(expression) &&
-    expression.ops.every((op) => isTransitivelyPure(op))
-      ? expression.ops
-      : undefined;
-  const exact = (index: number, value: Expression): Expression =>
-    written?.[index]?.evaluate() ?? value;
+  const source = (i: number) =>
+    numericApproximation ? exactOperandSource(expression, 2, i) : undefined;
+  const [matrixSource, optionsSource] = [source(0), source(1)];
+  // Both operands are read again, or neither.
+  const again = matrixSource !== undefined && optionsSource !== undefined;
   const modulus = matrixModulus(
     ce,
     operator,
-    exact(1, options),
-    numericApproximation === true && written === undefined
+    again ? optionsSource.evaluate() : options,
+    numericApproximation === true && !again
   );
   if (modulus === undefined) return undefined;
   if (modulus === null) return { value: undefined };
   if (typeof modulus !== 'bigint') return { value: modulus };
-  return { matrix: exact(0, matrix), modulus };
+  const exact = again ? exactOperandUnderN(expression, 2, 0) : undefined;
+  return { matrix: exact ?? matrix, modulus };
 }
 
 /** The inverse of `a` modulo `p`, or `undefined` when they share a factor. */

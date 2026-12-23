@@ -43,17 +43,16 @@ import { isExpression, isFunction, isSymbol } from './type-guards.js';
  * the body, the argument `a/200` evaluated again is not the argument that the
  * caller passed.
  */
-const EXACT_ARGUMENT_SOURCES = new WeakMap<
-  Scope,
-  Map<
-    object,
-    {
-      source: Expression;
-      bound: unknown;
-      reads: ReadonlyArray<VariableRead> | undefined;
-    }
-  >
->();
+const EXACT_ARGUMENT_SOURCES = new WeakMap<Scope, Map<object, Entry>>();
+
+type Entry = {
+  source: Expression;
+  bound: unknown;
+  reads: ReadonlyArray<VariableRead> | undefined;
+  /** The exact value of `source`, once `exactArgumentValueOf()` computed it,
+   * and the precision of the engine at that time. */
+  exact?: { value: Expression; precision: number };
+};
 
 type VariableRead = [
   def: { readonly value: Expression | undefined },
@@ -153,6 +152,28 @@ export function exactArgumentSourceOf(
   def: object | undefined,
   from: Scope | null | undefined
 ): Expression | undefined {
+  return entryOf(def, from)?.source;
+}
+
+/** The exact value of `exactArgumentSourceOf()`, or `undefined` when there is
+ * no source. It is computed at the first read and kept in the entry: a
+ * function that reads its argument in a loop evaluates it once. */
+export function exactArgumentValueOf(
+  def: object | undefined,
+  from: Scope | null | undefined
+): Expression | undefined {
+  const entry = entryOf(def, from);
+  if (entry === undefined) return undefined;
+  const precision = entry.source.engine.precision;
+  if (entry.exact?.precision !== precision)
+    entry.exact = { value: entry.source.evaluate(), precision };
+  return entry.exact.value;
+}
+
+function entryOf(
+  def: object | undefined,
+  from: Scope | null | undefined
+): Entry | undefined {
   if (def === undefined) return undefined;
   for (let s = from; s != null; s = s.parent) {
     const values = activationValuesOf(s);
@@ -162,7 +183,7 @@ export function exactArgumentSourceOf(
         values.get(def) === entry.bound &&
         (entry.reads === undefined ||
           entry.reads.every(([read, value]) => read.value === value))
-        ? entry.source
+        ? entry
         : undefined;
     }
   }

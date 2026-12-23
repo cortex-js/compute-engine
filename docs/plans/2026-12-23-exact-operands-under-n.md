@@ -1,7 +1,7 @@
 # One function that reads an operand exactly under `N()`
 
-Status: stages 0 and 1 are written; stage 2 is not. "The problem" and "What
-disagrees today" describe the code before stage 1, at
+Status: all the stages are written. "The problem" and "What disagrees today"
+describe the code before stage 1, at
 `0aa695571576129ad0a5a0c3ee531f9595955a6e`.
 
 ## The problem
@@ -137,8 +137,9 @@ comments (an estimate). The gain is that a new handler cannot omit a condition.
 
 Two limits:
 
-- CE-4466 is not fixed completely. When another operand has an effect, the
-  function gives no value and the approximation is used. `LCM` then gives
+- CE-4466 is not fixed completely. When a later operand can write a variable
+  (the effect `scope`, or unknown effects, as those of a host function declared
+  `pure: false`), the function gives no value and the approximation is used. `LCM` then gives
   `NaN` and not `9`, but `Mod` and `<` next to a jump can still be
   wrong. To fix these, each operand must be recorded at its turn, as sums do.
   The programs are made up, so this plan does not propose it.

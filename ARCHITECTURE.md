@@ -1009,14 +1009,12 @@ A handler that evaluates a written operand again, exactly, uses
 `exactOperandUnderN()`, `exactOperandSource()` or `exactRealOperand()`
 (`boxed-expression/exact-operand.ts`). They test the conditions for a second
 evaluation to give the value of the first: the written and the received operands
-match one for one, the operand has no effect, no later operand has an effect
-that can change what it reads, and a parameter of a user function is replaced
-by the argument that the call recorded. The handler decides when to read, since
+match one for one, the operand has no effect, no later operand can write a
+variable that it reads (the effect `scope`, or unknown effects), and a parameter
+of a user function is replaced by the argument that the call recorded. The handler decides when to read, since
 an exact evaluation can cost much more, and what to do when there is no exact
 value. A handler that receives the written operands without the call uses
-`readsSameAgain()` with `exactRealValueOf()`. The matrix operations
-(`library/linear-algebra.ts`) and `exactJumpBroadcastOperands()` still make
-their own tests (CE-4462).
+`readsSameAgain()` with `exactRealValueOf()`.
 
 The same rule applies when one of these functions is applied element-wise to a
 list or a tuple (`Floor(Range(1, 3)/3).N()` is `[0, 0, 1]`, although at 21

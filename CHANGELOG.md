@@ -27,10 +27,18 @@
   as `Divide`. An equation that holds a residue class gives the unevaluated
   `Solve`, not an empty list.
 - **Under `N()`, the mean, the variance and the standard deviation of a range
-  passed to a user function have every digit** (part of CE-4462). With
+  passed to a user function have every digit** (CE-4462). With
   `f(p) = Mean(p)`, `f(Range(-17, 0, 1/3)).N()` gave `-8.50000000000000060577`
   and now gives `-8.5`. `Congruent` in a function whose body is a block
   also reads the exact argument: it stayed unevaluated for a large integer.
+- **Under `N()`, a matrix or a list passed to a user function gives the result of
+  the operation written without the function** (CE-4462). With
+  `f(p) = Inverse(p)`, `f([[1/3, 2/3], [1/7, 2/7]]).N()` stayed unevaluated and
+  now gives the error `singular-matrix`. `LinearSolve`, `PseudoInverse`,
+  `Determinant`, `MatrixExp`, fractional powers with `MatrixPower`, and
+  `MatrixRank`, `Kernel` and `RowReduce` with a modulus also read the exact
+  matrix. `Floor`, `Mod` and the other functions with a jump read the exact
+  elements of the list.
 - **A variable that holds a call with an effect is evaluated once** (CE-4464) by
   `Mean`, `Variance`, `StandardDeviation` and `Quantile` under `N()`, and by the
   inverse trigonometric functions under `evaluate()`. The call (`Random()`, a
@@ -39,7 +47,12 @@
   of its variables** (part of CE-4466). With `x = 2^100`,
   `LCM(x, Block(Assign(x, 9), 3)).N()` gave `9` and now gives `NaN`, as the
   rounded value of `x` has no units digit. `ContinuedFraction` had the same
-  defect and now gives the terms of the first value.
+  defect and now gives the terms of the first value, and `MatrixPower` with an
+  exponent of 1/2 no longer gives the root of the assigned matrix. A host
+  function declared `pure: false` can assign any variable, so a variable before
+  it in the same call is not read exactly: `LinearSolve(A, measure()).N()` with a
+  singular `A` stays unevaluated. A function that states its effects
+  (`() network -> list<number>`) does not have this limit.
 - **Under `N()`, a function reads its argument as it was before the body assigned
   a variable of the argument.** With `f(p) = Block(Assign(a, 4), Floor(p))` and
   `a = 3`, `f(a - 10^(-30)).N()` gave `3` and now gives `2`, as `evaluate()`

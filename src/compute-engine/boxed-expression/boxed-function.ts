@@ -2,7 +2,17 @@ import { isSolverHead, preserveConstruction } from './quotation.js';
 import { readingNames } from './computed-name.js';
 import { isLiteralUnitOperand } from './operand-evaluation.js';
 import { joinedSliceCount, staticSliceCount } from './static-slice-count.js';
-import { isExactRealLiteral, typeWithFacts } from './constraint-subject.js';
+import {
+  isExactRealLiteral,
+  readsRecordedParameter,
+  rereadSourceOf,
+  typeWithFacts,
+} from './constraint-subject.js';
+import {
+  exactOperandSource,
+  exactOperandUnderN,
+  readsSameAgainTest,
+} from './exact-operand.js';
 import { sameTypeTextBindings } from './type-value-bindings.js';
 import { hiddenValuesKey, valueIsHidden } from './hidden-values.js';
 import { modHookAnswer } from './evaluate-mod.js';
@@ -11529,16 +11539,19 @@ export class BoxedFunction
     // `Map(Sin, [H]).N()` reads `H` numerically. A jump operator keeps
     // the exact elements: its handler reads the exact value of an
     // exact operand near the jump (`Floor(Map(x ↦ x, [(25! − 1)/24!]))`
-    // is `[24]`, where the float of the element is 25).
-    const cellOps =
-      numericApproximation && !JUMP_BROADCAST_OPERATORS.has(this.operator)
-        ? bops.map(
+    // is `[24]`, where the float of the element is 25), also for a list
+    // that is an argument of a user function
+    // (`exactJumpParameterOperands()`).
+    const cellOps = !numericApproximation
+      ? bops
+      : JUMP_BROADCAST_OPERATORS.has(this.operator)
+        ? exactJumpParameterOperands(this, bops)
+        : bops.map(
             (op) =>
               (op.isLazyCollection &&
                 lazyMapNumericApproximation(this.engine, op)) ||
               op
-          )
-        : bops;
+          );
 
     // Hybrid laziness: past the eager threshold — or for a provably-finite
     // collection of unknown size (`Filter(…) + [1, 2]`, where the count of the
@@ -14116,27 +14129,65 @@ function exactJumpBroadcastOperands(
   let changed = false;
   const result = tail.map((x, i) => {
     if (!isCellCollection(x) || !isFunction(x)) return x;
-    const original = ops[i];
-    // `isTransitivelyPure()`, not `isPure`: a symbol whose stored value is
-    // impure (`L` holds `Range(1, 300) + Random()`) is pure by `isPure`, but
-    // its exact evaluation below would evaluate the stored value again.
-    if (original === x || !isTransitivelyPure(original)) return x;
+    const original = exactOperandSource(expr, tail.length, i);
+    if (original === undefined || original === x) return x;
     const sameShape = (y: Expression) =>
       isFunction(y) && y.operator === x.operator && y.nops === x.nops;
-    if (sameShape(original)) {
+    // The elements of a list as written are evaluated in their cells. Those of
+    // a parameter are evaluated once for the call (`exactOperandUnderN()`).
+    if (!isSymbol(ops[i]) && sameShape(original)) {
       changed = true;
       return original;
     }
     // A float literal in `original` does not make every element a float:
     // the first element of `Abs([q, 1.5])` stays the exact `q`. So the exact
     // value is used when it has an element that is not a float.
-    const exact = original.evaluate();
-    if (!sameShape(exact)) return x;
+    const exact = exactOperandUnderN(expr, tail.length, i);
+    if (exact === undefined || !sameShape(exact)) return x;
     if (hasInexactNumberLiteral(original) && !hasExactElement(exact)) return x;
     changed = true;
     return exact;
   });
   return changed ? withExactScalarOperands(result, ops) : undefined;
+}
+
+/**
+ * Under `.N()`, the operands `bops` of a broadcast of a jump operator, before
+ * their evaluation, with the exact elements of each collection operand that
+ * reads a parameter of a user function bound to the float of its argument.
+ *
+ * The elements of such an operand are floats, and the handler of a cell has no
+ * exact operand to read: with `f := p ↦ Block(…, Floor(p))`,
+ * `f([(25! − 1)/24!]).N()` was `[25]`, where the floor is 24. The argument that
+ * the call recorded is read as `exactJumpBroadcastOperands()` and
+ * `exactJumpLazyBroadcastOperands()` read an operand as written: near a jump,
+ * and for a lazy broadcast always.
+ */
+function exactJumpParameterOperands(
+  expr: Expression,
+  bops: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  if (!isFunction(expr) || expr.nops !== bops.length) return bops;
+  let reads = false;
+  const values = bops.map((x, i) => {
+    // An operand lifted into every cell is not an operand as written.
+    if (x !== expr.ops[i] || !readsRecordedParameter(x)) return x;
+    reads = true;
+    if (isSymbol(x)) return x.value ?? x;
+    const n = x.count;
+    // The elements are examined for a jump: the operand is approximated.
+    return n !== undefined &&
+      n <= MAX_SIZE_EAGER_COLLECTION &&
+      isTransitivelyPure(x)
+      ? x.N()
+      : x;
+  });
+  if (!reads) return bops;
+  return (
+    exactJumpLazyBroadcastOperands(expr, values, true) ??
+    exactJumpBroadcastOperands(expr, values, true) ??
+    bops
+  );
 }
 
 /**
@@ -14160,18 +14211,27 @@ function hasExactElement(expr: Expression): boolean {
  * approximated with the list, and `Floor(1, 0.333…)` is `0.999…`, not `1`.
  * The exact value is an exact number literal, or the exact value of a pure
  * expression with no float in it (a symbol that holds `1/3`).
+ *
+ * `wasEvaluated` is false for an operand whose cells are evaluated later: in
+ * `Mod(x, [1, 1 + Random()])`, `x` is read again before the call of `Random()`,
+ * which cannot change it.
  */
 function withExactScalarOperands(
   operands: ReadonlyArray<Expression>,
-  originals: ReadonlyArray<Expression>
+  originals: ReadonlyArray<Expression>,
+  wasEvaluated: (op: Expression) => boolean = () => true
 ): ReadonlyArray<Expression> {
+  // An operand that is not evaluated yet had no effect: a number replaces it.
+  const readsSame = readsSameAgainTest(
+    originals.map((op) => (wasEvaluated(op) ? op : op.engine.Zero))
+  );
   return operands.map((x, i) => {
     const original = originals[i];
     if (!isNumber(x) || original === undefined) return x;
     if (isNumber(original)) return original.isExact ? original : x;
-    if (!isTransitivelyPure(original) || hasInexactNumberLiteral(original))
-      return x;
-    const exact = original.evaluate();
+    const source = readsSame(i) ? rereadSourceOf(original) : undefined;
+    if (source === undefined || hasInexactNumberLiteral(source)) return x;
+    const exact = source.evaluate();
     return isNumber(exact) && exact.isExact ? exact : x;
   });
 }
@@ -14243,17 +14303,18 @@ function exactJumpLazyBroadcastOperands(
   let changed = false;
   const result = tail.map((x, i) => {
     if (!isBroadcastableCollection(x)) return x;
-    const original = ops[i];
-    // `isTransitivelyPure()`, not `isPure`: a symbol whose stored value is
-    // impure (`L` holds `Range(1, 300) + Random()`) is pure by `isPure`, but
-    // its exact evaluation below would evaluate the stored value again.
+    if (ops[i] === x) return x;
     // A float literal in `original` is not a reason to keep `x`: it does not
     // make every element a float (the first element of
     // `Abs(Join([q], Range(1, 300), [1.5]))` stays the exact `q`), and the
     // elements of a lazy source are not examined.
-    if (original === x || !isTransitivelyPure(original)) return x;
-    const exact = original.evaluate();
-    if (!isBroadcastableCollection(exact) || exact.count !== x.count) return x;
+    const exact = exactOperandUnderN(expr, tail.length, i);
+    if (
+      exact === undefined ||
+      !isBroadcastableCollection(exact) ||
+      exact.count !== x.count
+    )
+      return x;
     changed = true;
     return exact;
   });
@@ -14810,7 +14871,11 @@ function evaluateBroadcastLiftsOnce(
   // `Floor([1], 1/3).N()` was `[0.999…]` where `Floor(1, 1/3).N()` is `1`,
   // and `Mod([1], 1/3).N()` was `[1e-21]` where `Mod(1, 1/3).N()` is `0`.
   if (isExactJumpLift(options, operator))
-    return withExactScalarOperands(lifted, ops);
+    return withExactScalarOperands(
+      lifted,
+      ops,
+      (op) => !suppliesCells(op) || isRestriction(op)
+    );
   if (isExactComparisonLift(options, operator))
     return withExactComparisonOperands(lifted, ops);
   return isExactProductLift(options, operator)
@@ -15595,14 +15660,23 @@ async function evaluateBroadcastLiftsOnceAsync(
     )
   );
   // The exact scalar lifts of a jump operator and of a comparison, and the
-  // exact literal lifts of a product, as in the sync mirror.
-  if (isExactJumpLift(options, operator))
-    return withExactScalarOperands(lifted, ops);
-  if (isExactComparisonLift(options, operator))
-    return withExactComparisonOperands(lifted, ops);
-  return isExactProductLift(options, operator)
-    ? withExactLiteralOperands(lifted, ops)
-    : lifted;
+  // exact literal lifts of a product, as in the sync mirror. They read the
+  // variables of the operands as written, so the context stack of this
+  // evaluation, which the `await` above removed, is put in place again: a
+  // parameter of a function (`p` in `Floor([1, 2], p)`) is in its frame.
+  return ops[0].engine.withEvaluationContext(options, () => {
+    if (isExactJumpLift(options, operator))
+      return withExactScalarOperands(
+        lifted,
+        ops,
+        (op) => !suppliesCells(op) || isRestriction(op)
+      );
+    if (isExactComparisonLift(options, operator))
+      return withExactComparisonOperands(lifted, ops);
+    return isExactProductLift(options, operator)
+      ? withExactLiteralOperands(lifted, ops)
+      : lifted;
+  });
 }
 
 /**

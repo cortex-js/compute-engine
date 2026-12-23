@@ -45,7 +45,10 @@ import {
 import { ExpressionMap } from './expression-map.js';
 import { scopeChainDeclarationCount } from '../scope-declaration-count.js';
 import { isTransitivelyPure } from './transitive-purity.js';
-import { exactArgumentSourceOf } from './exact-argument-source.js';
+import {
+  exactArgumentSourceOf,
+  exactArgumentValueOf,
+} from './exact-argument-source.js';
 import { domainToType, SIGNED_NUMBER_SETS } from './number-set-types.js';
 
 /**
@@ -234,6 +237,25 @@ export function rereadSourceOf(written: Expression): Expression | undefined {
   );
 }
 
+/** The exact value of `rereadSourceOf()`. The exact value of a recorded
+ * argument is computed once for each call (`exactArgumentValueOf()`). */
+export function rereadValueOf(written: Expression): Expression | undefined {
+  if (isSymbol(written)) {
+    const ce = written.engine;
+    const def = ce.lookupDefinition(written.symbol);
+    const value =
+      def !== undefined && 'value' in def
+        ? exactArgumentValueOf(def.value, ce.context.lexicalScope)
+        : undefined;
+    if (value !== undefined) return value;
+  }
+  if (!isTransitivelyPure(written)) return undefined;
+  const source = readsRecordedParameter(written)
+    ? withRecordedArguments(written, true)
+    : undefined;
+  return (source ?? written).evaluate();
+}
+
 /**
  * `expr` with each parameter that `readsRecordedParameter()` counts
  * replaced by the argument its activation records, for an exact evaluation
@@ -257,8 +279,14 @@ export function rereadSourceOf(written: Expression): Expression | undefined {
  * value in the current scope, as in `expr`. A recorded argument has no free
  * symbol (`exactArgumentSources` in `function-utils.ts`), so it reads the
  * same in the body as in the caller.
+ *
+ * With `values`, the exact value of the argument is used in place of the
+ * argument, when it has no free symbol: it is computed once for each call.
  */
-function withRecordedArguments(expr: Expression): Expression | undefined {
+function withRecordedArguments(
+  expr: Expression,
+  values = false
+): Expression | undefined {
   const ce = expr.engine;
   const scope = ce.context.lexicalScope;
   // With no prototype, a parameter named `constructor` is not already a key.
@@ -277,7 +305,11 @@ function withRecordedArguments(expr: Expression): Expression | undefined {
         source !== undefined &&
         !boundValueIsExactSource(def.value.value, source)
       ) {
-        substitution[node.symbol] = source;
+        const value = values
+          ? exactArgumentValueOf(def.value, scope)
+          : undefined;
+        substitution[node.symbol] =
+          value !== undefined && value.symbols.length === 0 ? value : source;
         continue;
       }
       const value = def.value.value;
