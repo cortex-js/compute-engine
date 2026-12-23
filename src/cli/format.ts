@@ -182,8 +182,11 @@ export function epsilValueText(value: Expression): string {
           symbols[name] = word;
           return;
         }
-        if (!toAsciiMath(node).startsWith('"')) return;
-        symbols[name] = serializeEpsil(name, spelling);
+        // A name of one character is not quoted, but it can need backticks
+        // (`ⁿ`).
+        if (name.length > 1 && !toAsciiMath(node).startsWith('"')) return;
+        // A bare string is a symbol only when it is ASCII.
+        symbols[name] = serializeEpsil({ sym: name }, spelling);
       } else if (isFunction(node)) node.ops.forEach(collect);
       else if (isDictionary(node)) node.values.forEach(collect);
       else if (isObject(node)) node._slots.forEach(collect);

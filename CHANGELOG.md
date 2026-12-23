@@ -16,6 +16,18 @@
 
 ### Behavior Changes
 
+- **A product of a number and a variable is written without a sign when the name
+  of the variable is not ASCII** (CE-4186), as for an ASCII name. `2θ + 3` was
+  written `2 * θ + 3`, and `expand((θ + 1)^3)`, which is now
+  `θ^3 + 3θ^2 + 3θ + 1`, was `θ^3 + 3 * θ^2 + 3 * θ + 1`. `serializeEpsil()`
+  follows the same rule. The text of a value in the Epsil command line also
+  reads back as the value in two more cases: `2 * e3` was written `2e3`, the
+  number 2000, and the variable `θ₁` was written as the string `"θ_1"` and is
+  now `θ_1`. In the same way, `serializeEpsil(["Multiply", 2, "p3"])` was `2p3`,
+  the number 16, and is now `2 * p3`. A name that holds a superscript or a
+  subscript character is written in backticks: `` `θⁿ` ``, because `θⁿ` is a
+  power.
+
 - **An operator over a computed list that holds an error evaluates**
   (CE-4175). In Epsil, `dedup(reverse([4, 2, 7, Error("no")]))` gave the
   reversed list, `sum(reverse([4, 2, 7, Error("no")]))` stayed unevaluated, and

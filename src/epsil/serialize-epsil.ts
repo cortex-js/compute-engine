@@ -27,8 +27,13 @@ import {
   ESCAPED_CHARS,
   isBreak,
   isInvisible,
+  isSubscript,
+  isSuperscript,
 } from './characters.js';
-import { isLiteralParamName } from '../math-json/symbols.js';
+import {
+  isLiteralParamName,
+  startsNameAfterNumber,
+} from '../math-json/symbols.js';
 import { parseType } from '../common/type/parse.js';
 import type {
   Type,
@@ -3827,15 +3832,13 @@ function negateNumberString(n: string): string {
 // Can `numStr` and `symName` be juxtaposed (`2` + `x` → `2x`) and re-lex as a
 // number followed by a symbol? Conservative: the number must be a plain
 // non-negative decimal (no sign, exponent, `NaN`/`Infinity`), and the symbol a
-// bare inline identifier that starts neither an exponent (`2e5`) nor a base
-// prefix (`0b…`/`0x…`).
+// bare inline identifier that starts neither with `e` nor with an exponent
+// (`2p5`) or a base prefix (`0b…`/`0x…`).
 function canJuxtapose(numStr: string, symName: string): boolean {
   if (!/^\d[\d_]*(\.\d[\d_]*)?$/.test(numStr)) return false;
   if (escapeSymbol(symName) !== symName) return false;
-  if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(symName)) return false;
   if (/^[eE]/.test(symName)) return false;
-  if (numStr === '0' && /^[bBxX]/.test(symName)) return false;
-  return true;
+  return startsNameAfterNumber(numStr, symName);
 }
 
 function escapeInvisibleCharacter(code: number): string {
@@ -4108,7 +4111,13 @@ export function escapeSymbol(s: string): string {
   let i = 0;
   while (!needVerbatim && i < graphemes.length) {
     const c = graphemes[i].codePointAt(0)!;
-    needVerbatim = ESCAPED_CHARS.has(c) || isInvisible(c) || isBreak(c);
+    // A superscript or a subscript ends a plain name: `θⁿ` reads as a power.
+    needVerbatim =
+      ESCAPED_CHARS.has(c) ||
+      isInvisible(c) ||
+      isBreak(c) ||
+      isSuperscript(c) ||
+      isSubscript(c);
     i += 1;
   }
 
