@@ -195,6 +195,7 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
 | `integrate(p, (x, 0, 1))`                       | `1/3`                   | the variable of the integral     |
 | `limit(p, x, 3)`                                | `9`                     | the variable of the limit        |
 | `limit(x => p, 3)`                              | `9`                     | the written variable             |
+| `D((j => j*p)(3), x)`                           | `6x`                    | the variable of `D`              |
 | `D(x => 2p, x)`                                 | `4x`                    | the variable of `D`              |
 | `solve(p == 4, x)`                              | `[2, -2]`               | the unknown                      |
 | `nIntegrate(x => p, 0, 1)`                      | `0.333…`                | the written variable             |
@@ -244,7 +245,11 @@ variable of the operator: before the values are put in,
 `renameCapturingIndexes()` (`boxed-expression/quotation.ts`) gives another name to
 an index that has a name of a value below it, so with
 `g(p) = D(sum(t*p, (x, 1, 2)), t)`, `g(t*x)` is `4t*x`. The bounds of an index are
-outside its scope: in `D(sum(t, (p, 1, p)), t)`, the last `p` is the parameter. To
+outside its scope: in `D(sum(t, (p, 1, p)), t)`, the last `p` is the parameter. A
+function literal that the formula applies, `(j => j*t*p)(3)` or
+`3 |> (j => j*t*p)`, is a part of the formula (`appliedLiteral()`,
+`boxed-expression/quotation.ts`), and its parameter gets another name in the same
+way: with `g(p) = D((j => j*t*p)(3), t)`, `g(t*j)` is `6j*t`. To
 test a change, compare the element of a returned list, of a `map` and of a
 returned function with the same body evaluated during the call.
 
@@ -266,9 +271,10 @@ symbols by name.
 Where the engine does not follow the rule, that is a defect, not an exception:
 CE-4423 (a `limit` in a list of a function literal whose argument has a name of
 the operand, or is a function), CE-4425 (an indefinite integral in a stored list,
-or in a list of a function literal), CE-4214 (a
-function literal applied in a calculus operator), CE-4216 (the parameter of a local function), CE-4417 (a
-written `evaluate` below an index in a calculus operator), CE-4198 (a numerical operand whose
+or in a list of a function literal), CE-4427 (the function given to `map`, `reduce`
+or another literal in a calculus operator), CE-4429 (a derivative of an applied
+literal and the parameter of a function given to `map`), CE-4216 (the parameter of a local function), CE-4417 (a
+written `evaluate` below an index or in an applied literal, in a calculus operator), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4202 (a formula and a
 function in one operand), CE-4407 (a literal with several statements in a
 symbolic operator), CE-4409 (a literal whose parameter is not the variable),

@@ -151,6 +151,19 @@
 
 ### Resolved Issues
 
+- **A function literal that the operand of a calculus operator applies reads the
+  argument of the function around it in the variable of the operator**
+  (CE-4214). With `function g(p) { D((j => j*t*p)(3), t) }`, `g(t)` was `3t` and
+  is now `6t`, as with `D(3*t*p, t)`. With
+  `function f(p) { limit(3 |> (j => j*t*p), t, 2) }`, `f(t)` was `6t` and is now
+  12. The parameter of the literal does not capture a name of the argument:
+  `g(t*j)` is `6j * t`. Not fixed: a literal with several statements (CE-4407),
+  the function given to `map`, to `reduce` or to another literal (CE-4427), a
+  derivative in a function given to `map` whose operand applies a literal and
+  reads the parameter of that function outside it, when the argument has the
+  name of that parameter (CE-4429), and a written `evaluate(p)` in the literal
+  (CE-4417).
+
 - **A `limit`, a derivative or an integral of a function literal reads the
   argument of the function around it in the parameter of the literal**
   (CE-4204). With `function g(p) { limit(j => p*j, 2) }`, `g(j)` was `2j` and is

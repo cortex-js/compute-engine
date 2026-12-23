@@ -421,6 +421,94 @@ describe('a calculus operator in another one reads the formula in both variables
   });
 });
 
+describe('CE-4214: a function literal that the operand of a calculus operator applies', () => {
+  test('the witness', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function g(p) { D((j => j*t*p)(3), t) }',
+        'print(g(t))',
+        'print(D((j => j*t*t)(3), t))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual(['6t', '6t']);
+  });
+
+  test.each([
+    ['limit((j => j*t*p)(3), t, 2)', 't', '12'],
+    ['limit((j => { j*t*p })(3), t, 2)', 't', '12'],
+    ['integrate((j => j*t*p)(3), (t, 0, 1))', 't*j', 'j'],
+    ['D((j => j*t*p)(3), [t, 2])', 't^2', '18t'],
+    ['D(j => (k => k*j*p)(3), j)', 'j', '6j'],
+    ['nIntegrate(t => (j => j*t*p)(3), 0, 1)', 't', '1'],
+    // The literal is a stage of a pipe.
+    ['limit(3 |> (j => j*t*p), t, 2)', 't*j', '12j'],
+    ['limit(p |> (j => j*t*p), t, 2)', 't', '8'],
+    ['limit(3 |> (j => j*t) |> (k => k*p), t, 2)', 't*k', '12k'],
+    // A parameter of the literal does not capture a name of the argument.
+    ['D((j => j*t*p)(3), t)', 't*j', '6j * t'],
+    ['D((j => j*t*p)(3), t)', 'j', '3j'],
+    ['D((j => j*t*p)(j: 3), t)', 't*j', '6j * t'],
+    ['D((t => t*p)(3*t), t)', 't', '6t'],
+    ['D((j => (i => i*j*t*p)(2))(3), t)', 't*i*j', '12i * j * t'],
+    ['limit((((i, j)) => i*j*t*p)((3, 2)), t, 2)', 't*j', '24j'],
+    ['limit(((...j) => length(j)*t*p)(3, 2), t, 2)', 't*j', '8j'],
+    ['limit(((j, k = 2) => k*j*t*p)(3), t, 2)', 't*j*k', '24j * k'],
+    ['limit((j => sum(x*j*t*p, (x, 1, 2)))(3), t, 2)', 't*x*j', '36j * x'],
+    ['limit(sum((j => x*j*t*p)(3), (x, 1, 2)), t, 2)', 't*x*j', '36j * x'],
+    // A parameter of the literal hides a parameter of the function.
+    ['limit((p => p*t)(3), t, 2)', 't', '6'],
+    ['limit((p => p*t)(p), t, 2)', 't', '4'],
+    // An operator in the literal, and the literal in an inner operator.
+    ['D((j => D(j*u*t*p, u))(3), t)', 't*u', '12t * u'],
+    ['D((j => D(j^2*t*p, j))(3), t)', 't*j', '54t'],
+    ['D(D((j => j*u*t*p)(3), u), t)', 't*u', '12t * u'],
+    ['limit((j => j*integrate(u*t*p, (u, 0, j)))(3), t, 2)', 't*u*j', '108j'],
+    // The value leaves the call.
+    ['[limit((j => k*j*t*p)(3), t, 2) for k in 1..2]', 't*k', '[12k,24k]'],
+    ['[D((j => k*j*t*p)(3), t) for k in 1..2]', 't', '[6t,12t]'],
+    ['map(k => D((j => k*j*t*p)(3), t), [1, 2])', 't', '[6t,12t]'],
+    // A function argument is not a formula, and other values do not change.
+    ['D((j => p(j)*t)(3), t)', 'x => x*j', '3j'],
+    ['limit((j => j*t*p)(3), t, 2)', '[t, 1]', '[12,6]'],
+    ['limit((j => j*t*p)(3), t, 2)', '5', '30'],
+    // A renamed parameter that the literal calls.
+    ['D((f => f(t)*p)(x => x^2), t)', 'f(3)', '2t * f(3)'],
+    ['limit((f => f(t)*p)(sin), t, 2)', 'f', 'f * sin(2)'],
+    ['limit(sin |> (f => f(t)*p), t, 2)', 'f', 'f * sin(2)'],
+    // The argument of the literal reads the parameter of the function.
+    ['limit((j => j*t*p)(p), t, 2)', 't', '8'],
+    ['limit((j => j*t*p)(j: p), t, 2)', 't', '8'],
+    // The argument has only the variable of the inner operator.
+    ['D((j => integrate(j*u*p, (u, 0, t)))(3), t)', 'u', '3t^2'],
+    ['D((j => integrate(j*u*p, (u, 0, 1))*t)(3), t)', 'u', '1'],
+    ['D((() => integrate(u*p, (u, 0, t)))(), t)', 'u', 't^2'],
+    // A stage that calls a literal with a placeholder.
+    ['limit(3 |> ((i, j) => i*j*t*p)(_, 2), t, 2)', 't*i*j', '24i * j'],
+    // An escape in the literal can read its parameter.
+    ['limit((j => j*t*p*evaluate(j))(3), t, 2)', 't', '36'],
+    ['limit(3 |> (j => j*t*p*evaluate(j)), t, 2)', 't', '36'],
+    ['limit(3 |> (j => j*t*evaluate(p)), t, 2)', 't', '12'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+  });
+
+  test('in a returned function', () => {
+    expect(
+      run('function g(p) { k => limit((j => k*j*t*p)(3), t, 2) }\ng(t*j)(5)')
+    ).toBe('60j');
+  });
+});
+
 describe('CE-4210: an index with the name of a program variable', () => {
   test('the witness', () => {
     const { value, diagnostics } = executeEpsil(

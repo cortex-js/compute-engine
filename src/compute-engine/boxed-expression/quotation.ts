@@ -16,7 +16,10 @@ import {
   pointVariableNames,
 } from './binding-sites.js';
 import { isOperatorDef } from './definition-guards.js';
-import { functionLiteralParameterName } from './function-literal.js';
+import {
+  functionLiteralParameterName,
+  functionLiteralParameterNames,
+} from './function-literal.js';
 import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 import {
   formulaBinder,
@@ -176,7 +179,10 @@ function childPositions(call: Call): Visit | undefined {
     ) {
       return libraryPositions(call, callee.op1.symbol, 1);
     }
-    if (isFunction(callee, 'Function')) return (i) => i !== 0;
+    if (isFunction(callee, 'Function')) {
+      const literal = appliedLiteral(call);
+      return (i) => i !== 0 || literal !== undefined;
+    }
     if (!isSymbol(callee)) return undefined;
     const name = callee.symbol;
     if (!call.engine.lookupDefinition(name)) return undefined;
@@ -190,6 +196,67 @@ function childPositions(call: Call): Visit | undefined {
   return undefined;
 }
 
+/**
+ * The function literal that the raw node `node` applies: `(j => j*t)(3)` is
+ * `Apply(Function(j*t, j), 3)`, and `3 |> (j => j*t)` is
+ * `Pipe(3, Function(j*t, j))`. A formula of the caller is read in the body of
+ * such a literal as in the rest of the formula, except that the parameters of
+ * the literal are not its names. `undefined` for a literal with several
+ * statements, which can declare a name that the next ones read.
+ *
+ * A literal that is the operand of another operator is not one: that operator
+ * can read a formula of the caller in the parameter (`nIntegrate(x => p, 0, 1)`).
+ */
+function appliedLiteral(node: Expression): Call | undefined {
+  if (!isFunction(node) || node.isCanonical) return undefined;
+  const literal =
+    node.operator === 'Apply'
+      ? node.op1
+      : node.operator === 'Pipe' && node.nops === 2 && isLibraryOperator(node)
+        ? node.op2
+        : undefined;
+  if (!literal || !isFunction(literal, 'Function') || literal.isCanonical)
+    return undefined;
+  return isFunction(literalFormula(literal), 'Block') ? undefined : literal;
+}
+
+/** The body of the function literal `literal`: the statement of a block that
+ * has only one. */
+function literalFormula(literal: Call): Expression {
+  let body = literal.op1;
+  while (isFunction(body, 'Block') && !body.isCanonical && body.nops === 1)
+    body = body.op1;
+  return body;
+}
+
+/** The names that the parameters of the function literal `literal` bind. */
+function literalParameters(literal: Call): readonly string[] {
+  return literal.ops.slice(1).flatMap(functionLiteralParameterNames);
+}
+
+/**
+ * `copy`, a copy of `node` where a parameter of the literal that `node` applies
+ * (`appliedLiteral()`) can have another name, with that name for the argument
+ * too: `(j => j*t)(j: 3)` becomes `(j_1 => j_1*t)(j_1: 3)`.
+ */
+function withArgumentNames(node: Call, copy: Expression): Expression {
+  const before = appliedLiteral(node);
+  const after = before && appliedLiteral(copy);
+  if (!after || after === before || !isFunction(copy)) return copy;
+  const from = before.ops.slice(1).map(functionLiteralParameterName);
+  const to = after.ops.slice(1).map(functionLiteralParameterName);
+  return rebuildRaw(
+    copy,
+    copy.ops.map((op) => {
+      if (!isFunction(op, 'NamedArgument') || !isString(op.op1)) return op;
+      const i = from.indexOf(op.op1.string);
+      return i < 0 || from[i] === to[i]
+        ? op
+        : rebuildRaw(op, [op.engine.string(to[i]), ...op.ops.slice(1)]);
+    })
+  );
+}
+
 function parameterPositions(call: Call): Visit | undefined {
   return parameterPaths.has(call)
     ? (i) => parameterPaths.has(call.ops[i])
@@ -200,6 +267,12 @@ type Frame = {
   call: Call;
   visit?: Visit;
   active: boolean;
+  /** For a node in a function literal that the formula applies
+   * (`appliedLiteral()`), the names for which a written escape is not a request
+   * and runs when the literal is applied: `'all'` in the literal of an `Apply`,
+   * and the parameters in the literal of a `Pipe`. The reads of the parameters
+   * of the enclosing function are requests in both. */
+  notRequested: ReadonlySet<string> | 'all';
   next: number;
   requests: number;
   changed?: Expression[];
@@ -228,6 +301,7 @@ export function* quotationRequests(
   let requests = 0;
   let node = body;
   let active = true;
+  let notRequested: Frame['notRequested'] = NO_NAMES;
   for (;;) {
     const copy = (active ? copies : inert)?.get(node);
     const implicit = active && isSymbol(node) && parameterReads.get(node);
@@ -255,7 +329,12 @@ export function* quotationRequests(
     ) {
       if (mode === 'scan') seen.add(node);
       const op = active ? quotationOperator(node) : undefined;
-      if (op === 'Evaluate' || op === 'ReleaseHold') {
+      if (
+        (op === 'Evaluate' || op === 'ReleaseHold') &&
+        (parameterPaths.has(node) ||
+          (notRequested !== 'all' &&
+            (notRequested.size === 0 || !node.has([...notRequested]))))
+      ) {
         requests++;
         if (rewrite) node = rewrite(node);
         else {
@@ -270,11 +349,18 @@ export function* quotationRequests(
         }
       } else if (node.nops > 0) {
         const visit =
-          active && op !== 'Hold'
+          active && op === undefined
             ? (childPositions(node) ?? parameterPositions(node))
             : undefined;
         if (visit || (storing && !node.isCanonical))
-          stack.push({ call: node, visit, active, next: 0, requests });
+          stack.push({
+            call: node,
+            visit,
+            active,
+            notRequested,
+            next: 0,
+            requests,
+          });
       }
     }
     for (;;) {
@@ -297,16 +383,25 @@ export function* quotationRequests(
             call: node,
             visit: bounds,
             active: true,
+            notRequested: frame.notRequested,
             next: 0,
             requests,
           });
           continue;
         }
         active = position === true;
+        notRequested = frame.notRequested;
+        const literal = appliedLiteral(call);
+        if (literal && node === literal && notRequested !== 'all')
+          notRequested =
+            call.operator === 'Apply'
+              ? 'all'
+              : new Set([...notRequested, ...literalParameters(literal)]);
         break;
       }
       stack.pop();
       active = frame.active;
+      notRequested = frame.notRequested;
       const reusable =
         frame.visit !== bounds && (frame.requests === requests || rewrite);
       if (active && reusable) seen.add(call);
@@ -712,10 +807,7 @@ function formulaLiteral(
     variables = new Set(parameters);
   if (!parameters.every((name) => name !== '' && variables.has(name)))
     return undefined;
-  let body = literal.op1;
-  while (isFunction(body, 'Block') && !body.isCanonical && body.nops === 1)
-    body = body.op1;
-  return { body, variables };
+  return { body: literalFormula(literal), variables };
 }
 
 /** The variables in which the operator `head` reads its formula: those that it
@@ -837,8 +929,8 @@ export function carryParameterPath(node: Expression, copy: Expression): void {
  * operator that is deeper reads a formula of the caller alone. */
 const MAX_NESTED_FORMULA_DEPTH = 500;
 
-/** Whether `formula` holds a calculus operator, outside a function literal. An
- * explicit stack handles a very deep operand. */
+/** Whether `formula` holds a calculus operator, outside a function literal that
+ * the formula does not apply. An explicit stack handles a very deep operand. */
 function holdsFormulaHead(formula: Expression): boolean {
   const seen = new Set<Expression>();
   const pending = [formula];
@@ -848,7 +940,9 @@ function holdsFormulaHead(formula: Expression): boolean {
     if (node._numericStore !== undefined || seen.has(node)) continue;
     if (isFormulaHead(node.operator)) return true;
     seen.add(node);
-    for (const op of node.ops) if (isFunction(op)) pending.push(op);
+    const literal = appliedLiteral(node);
+    for (const op of node.ops)
+      if (isFunction(op)) pending.push(op === literal ? literal.op1 : op);
   }
   return false;
 }
@@ -871,8 +965,9 @@ function byNames<T>(
 }
 
 /** The indexes of the sums and of the other operators with indexes in
- * `formula`. The variable of a calculus operator and the parameter of a
- * function literal are not indexes. */
+ * `formula`, and the parameters of the function literals that it applies. The
+ * variable of a calculus operator and the parameter of another function literal
+ * are not indexes. */
 function formulaIndexes(formula: Expression): ReadonlySet<string> {
   const names = new Set<string>();
   const seen = new Set<Expression>();
@@ -882,6 +977,8 @@ function formulaIndexes(formula: Expression): ReadonlySet<string> {
     if (node._numericStore !== undefined) continue;
     seen.add(node);
     for (const name of renamableIndexes(node)) names.add(name);
+    const literal = appliedLiteral(node);
+    if (literal) for (const name of literalParameters(literal)) names.add(name);
     for (const op of node.ops) if (isFunction(op)) pending.push(op);
   }
   return names;
@@ -1026,10 +1123,15 @@ export function requestedParameters(
   return names;
 }
 
-/** `node` with the operands `ops`, as a raw expression. */
-function rebuildRaw(node: Call, ops: readonly Expression[]): Expression {
-  if (ops.every((op, i) => op === node.ops[i])) return node;
-  const result = node.engine.function(node.operator, ops, { form: 'raw' });
+/** `node` with the operands `ops`, as a raw expression, a call of `operator`. */
+function rebuildRaw(
+  node: Call,
+  ops: readonly Expression[],
+  operator = node.operator
+): Expression {
+  if (operator === node.operator && ops.every((op, i) => op === node.ops[i]))
+    return node;
+  const result = node.engine.function(operator, ops, { form: 'raw' });
   carryParameterPath(node, result);
   return result;
 }
@@ -1040,7 +1142,9 @@ function rebuildRaw(node: Call, ops: readonly Expression[]): Expression {
  * value of a parameter below it: with the value `t*x` of `p`,
  * `D(sum(t*p, (x, 1, 2)), t)` becomes `D(sum(t*p, (x_1, 1, 2)), t)`. The values
  * are not put in the formula here. The result is the operand when no index
- * gets another name.
+ * gets another name. The parameters of a function literal that the formula
+ * applies are indexes here: with the value `t*j`, `D((j => j*p)(3), t)` becomes
+ * `D((j_1 => j_1*p)(3), t)`.
  *
  * `valueOf` gives the value of a parameter. A name of the value that is the
  * variable of a calculus operator between the index and the parameter is that
@@ -1100,13 +1204,15 @@ export function renameCapturingIndexes(
     return written;
   const captured = new Map<Expression, ReadonlySet<string>>();
   const known = new Map<Expression, Reads>();
-  const readsOf = (node: Expression): Reads => {
+  const readsOf = (node: Expression, applied = false): Reads => {
     if (isSymbol(node)) {
       const names = namesOfValue(node);
       return names.size > 0 ? new Map([[node.symbol, names]]) : noReads;
     }
-    // No value is put in a function literal or in a quotation.
-    if (!isFunction(node) || node.operator === 'Function') return noReads;
+    // No value is put in a quotation, or in a function literal that the formula
+    // does not apply.
+    if (!isFunction(node)) return noReads;
+    if (node.operator === 'Function' && !applied) return noReads;
     if (node._numericStore !== undefined) return noReads;
     if (quotationOperator(node) !== undefined) return noReads;
     const done = known.get(node);
@@ -1122,10 +1228,11 @@ export function renameCapturingIndexes(
         return part;
       });
     } else {
-      const own = renamableIndexes(node);
+      const own = applied ? literalParameters(node) : renamableIndexes(node);
+      const literal = appliedLiteral(node);
       const capturing = new Set<string>();
       mapScopedOperands(node, (part, names) => {
-        const reads = without(readsOf(part), names, NO_NAMES);
+        const reads = without(readsOf(part, part === literal), names, NO_NAMES);
         for (const found of reads.values())
           for (const name of own)
             if (names.has(name) && found.has(name)) capturing.add(name);
@@ -1243,9 +1350,12 @@ export function renameCapturingIndexes(
       [...(captured.get(node) ?? [])].map((name) => [name, freshName(name)])
     );
     if (names.size === 0 && chosen.size === 0)
-      return rebuildRaw(
+      return withArgumentNames(
         node,
-        node.ops.map((op) => below(op, names))
+        rebuildRaw(
+          node,
+          node.ops.map((op) => below(op, names))
+        )
       );
     // An index can be written as `Hold(x)` in its clause.
     const heldIndexes = new Set(
@@ -1253,20 +1363,25 @@ export function renameCapturingIndexes(
         isFunction(op, 'Hold') || !isFunction(op) ? op : op.op1
       )
     );
-    return rebuildRaw(
+    return withArgumentNames(
       node,
-      mapScopedOperands(node, (part, bound) => {
-        const outer = hide(names, bound);
-        const own = [...chosen].filter(([name]) => bound.has(name));
-        const inner = own.length > 0 ? new Map([...outer, ...own]) : outer;
-        return isFunction(part, 'Hold') &&
-          part !== node.op1 &&
-          heldIndexes.has(part) &&
-          isSymbol(part.op1) &&
-          chosen.has(part.op1.symbol)
-          ? renameHeld(part, inner)
-          : below(part, inner);
-      })
+      rebuildRaw(
+        node,
+        mapScopedOperands(node, (part, bound) => {
+          const outer = hide(names, bound);
+          const own = [...chosen].filter(([name]) => bound.has(name));
+          const inner = own.length > 0 ? new Map([...outer, ...own]) : outer;
+          return isFunction(part, 'Hold') &&
+            part !== node.op1 &&
+            heldIndexes.has(part) &&
+            isSymbol(part.op1) &&
+            chosen.has(part.op1.symbol)
+            ? renameHeld(part, inner)
+            : below(part, inner);
+        }),
+        // An index or a parameter can hold a function that the node calls.
+        names.get(node.operator)
+      )
     );
   };
   return rewriteFormula(operator, operands, (x) =>
@@ -1314,8 +1429,9 @@ function isFormulaAtPoint(node: Expression): node is Call {
  * The first of the operands `operands` of the calculus operator `operator`, as
  * written, with the reads of parameters marked (`requestComputedNames()`) in
  * the calculus operators below it, outside a quotation and a function literal
- * that is not the formula of an operator. `undefined` when no operator below it
- * reads a parameter. An index with the name of a parameter hides it.
+ * that is not the formula of an operator and that the formula does not apply.
+ * `undefined` when no operator below it reads a parameter. An index with the
+ * name of a parameter hides it.
  */
 export function markNestedFormulas(
   operator: string,
@@ -1330,15 +1446,16 @@ export function markNestedFormulas(
   const visit = (
     node: Expression,
     hidden: ReadonlySet<string>,
-    marked: Marked
+    marked: Marked,
+    applied = false
   ): Expression => {
     if (!isFunction(node)) return node;
     if (node.isCanonical) {
       if (parameterFormulas.has(node)) found = true;
       return node;
     }
-    if (node.operator === 'Function' || quotationOperator(node) !== undefined)
-      return node;
+    if (node.operator === 'Function' && !applied) return node;
+    if (quotationOperator(node) !== undefined) return node;
     const known = marked.get(node);
     if (known) return known;
     if (depth >= MAX_NESTED_FORMULA_DEPTH) return node;
@@ -1369,11 +1486,13 @@ export function markNestedFormulas(
       );
     } else {
       const below = byNames(marked, () => new Map());
+      const literal = appliedLiteral(node);
       ops = mapScopedOperands(node, (part, names) =>
         visit(
           part,
           names.size > 0 ? new Set([...hidden, ...names]) : hidden,
-          below(names)
+          below(names),
+          part === literal
         )
       );
     }
@@ -1412,16 +1531,26 @@ export function spliceNestedFormulas(
   const formula = formulaLiteral(operator, operands)?.body ?? operands[0];
   if (!holdsFormulaHead(formula)) return operands[0];
   // `outer`: the variables of the operators around a node. `hidden`: the
-  // indexes around it, which hide a parameter of the same name.
+  // indexes and the parameters of the applied literals around it, which hide a
+  // parameter of the same name.
+  // `inLiteral`: whether the node is in an applied literal. The evaluation of
+  // the literal does not keep the written formula of an operator in it, so that
+  // operator does not read the values itself.
   type Context = {
     outer: ReadonlySet<string>;
     hidden: ReadonlySet<string>;
+    inLiteral: boolean;
     memo: Map<Expression, Expression>;
   };
   let depth = 0;
-  const visit = (node: Expression, context: Context): Expression => {
+  const visit = (
+    node: Expression,
+    context: Context,
+    applied = false
+  ): Expression => {
     if (!isFunction(node)) return node;
-    if (node.operator === 'Function' && !isFormulaAtPoint(node)) return node;
+    if (node.operator === 'Function' && !applied && !isFormulaAtPoint(node))
+      return node;
     if (node._numericStore !== undefined) return node;
     if (quotationOperator(node) !== undefined) return node;
     const known = context.memo.get(node);
@@ -1434,7 +1563,7 @@ export function spliceNestedFormulas(
     return result;
   };
   const splice = (node: Call, context: Context): Expression => {
-    const { outer, hidden } = context;
+    const { outer, hidden, inLiteral } = context;
     const head = node.operator;
     const raw = writtenFormula(node);
     if (raw && isFormulaHead(head)) {
@@ -1451,7 +1580,7 @@ export function spliceNestedFormulas(
         // An index around the operator that `renameCapturingIndexes()` did not
         // rename would capture this name of the value.
         if (indexes.length > 0 && value.has(indexes)) return undefined;
-        if (value.has([...outer])) reads = true;
+        if (inLiteral || value.has([...outer])) reads = true;
         return value;
       };
       const body = readsFormulaName(head, raw)
@@ -1462,7 +1591,7 @@ export function spliceNestedFormulas(
               : request
           ).next().value as Expression);
       const inner = rewriteFormula(head, [body, ...raw.slice(1)], (x) =>
-        visit(x, { outer: all, hidden, memo: new Map() })
+        visit(x, { outer: all, hidden, inLiteral, memo: new Map() })
       );
       // A bound or a point is a value outside the operator.
       const specs = new Set(formulaSpecs(head, raw));
@@ -1483,17 +1612,24 @@ export function spliceNestedFormulas(
     const below = byNames<Context>(context, (names) => ({
       outer: new Set([...outer].filter((x) => !names.has(x))),
       hidden: new Set([...hidden, ...names]),
+      inLiteral,
       memo: new Map(),
     }));
+    const literal = appliedLiteral(node);
     return rebuildRaw(
       node,
-      mapScopedOperands(node, (part, names) => visit(part, below(names)))
+      mapScopedOperands(node, (part, names) =>
+        part === literal
+          ? visit(part, { ...context, inLiteral: true, memo: new Map() }, true)
+          : visit(part, below(names))
+      )
     );
   };
   return rewriteFormula(operator, operands, (x) =>
     visit(x, {
       outer: formulaReadNames(operator, operands),
       hidden: new Set(),
+      inLiteral: false,
       memo: new Map(),
     })
   );
@@ -1604,6 +1740,7 @@ const BINDS_NO_NAME: ReadonlySet<string> = new Set([
   'And',
   'Or',
   'Not',
+  'NamedArgument',
 ]);
 
 /**
@@ -1940,9 +2077,15 @@ export function requestComputedNames(
   // The replacement of `node` when it is a leaf of the walk: a request, or
   // `node` itself when the walk does not go into it. When the walk visits
   // its operands, the names bound around it and those that it binds.
+  // `entered` is true for a function literal that the formula applies, and for
+  // the block of one statement that is its body. In such a literal
+  // (`inLiteral`), only the reads of parameters are requests: a computed name
+  // can read a parameter of the literal.
   const leaf = (
     node: Expression,
-    bound: ReadonlySet<string>
+    bound: ReadonlySet<string>,
+    entered: boolean,
+    inLiteral: boolean
   ): Expression | { bound: ReadonlySet<string>; binders?: DeclaredBinders } => {
     if (
       node !== ops[0] &&
@@ -1963,12 +2106,14 @@ export function requestComputedNames(
       return symbol;
     }
     if (!isFunction(node) || constructed.has(node)) return node;
-    // A function literal below the formula has its own lexical environment.
-    // Its free variables keep their original bindings.
+    if (entered) return { bound, binders: declaredBinders(node) };
+    // Another function literal below the formula has its own lexical
+    // environment. Its free variables keep their original bindings.
     if (node.operator === 'Function') return node;
     // EvaluateAt reads a stored formula before its surrounding operator
     // shields the coefficients. Its point stays in the mathematical scope.
     if (
+      !inLiteral &&
       (head === 'D' || head === 'Limit' || head === 'Series') &&
       isFunction(node, 'EvaluateAt') &&
       isLibraryOperator(node) &&
@@ -1988,7 +2133,7 @@ export function requestComputedNames(
         ]);
     }
     const wrapped = request(node);
-    if (wrapped) return reads(node, bound) ? node : wrapped;
+    if (wrapped) return inLiteral || reads(node, bound) ? node : wrapped;
     // A request already runs in the caller, and the operand of a quotation
     // is not a formula of this operator.
     if (quotationOperator(node) !== undefined) return node;
@@ -2019,11 +2164,14 @@ export function requestComputedNames(
     // A lazy operator holds its operands as written, and its canonical form
     // can bind a name that they read: `Table(Symbol("x{k}"), (k, 1, 2))` is
     // a comprehension over `k`. The walk goes only into the lazy operators
-    // known to bind no name.
+    // known to bind no name, and into a pipe that applies a function literal,
+    // also with placeholders: `3 |> ((i, j) => i*j)(_, 2)`.
     if (
       isOperatorDef(def) &&
       def.operator.lazy &&
-      !BINDS_NO_NAME.has(node.operator)
+      !BINDS_NO_NAME.has(node.operator) &&
+      !appliedLiteral(node) &&
+      !(node.operator === 'Pipe' && node.nops === 2 && appliedLiteral(node.op2))
     )
       return node;
     return { bound };
@@ -2037,6 +2185,7 @@ export function requestComputedNames(
     // For the operand `i` that is the clause of an index, whose bounds are
     // outside the scope of the index: the names bound in its operands.
     clause: (i: number) => BoundIn | undefined;
+    inLiteral: boolean;
     next: number;
     changed?: Expression[];
   };
@@ -2044,13 +2193,26 @@ export function requestComputedNames(
   // The terms that the sums of the formula may still write out.
   const budget = { terms: MAX_EXPANDED_TERMS };
   let result: Expression | undefined;
-  let start:
-    | { node: Expression; bound: ReadonlySet<string>; boundIn?: BoundIn }
-    | undefined = { node: formula, bound: variables };
+  type Start = {
+    node: Expression;
+    bound: ReadonlySet<string>;
+    boundIn?: BoundIn;
+    entered: boolean;
+    inLiteral: boolean;
+  };
+  let start: Start | undefined = {
+    node: formula,
+    bound: variables,
+    entered: false,
+    inLiteral: false,
+  };
   for (;;) {
     if (start) {
-      const node = expandedFiniteSum(start.node, budget) ?? start.node;
-      const visit = leaf(node, start.bound);
+      const { entered, inLiteral } = start;
+      const node =
+        (inLiteral ? undefined : expandedFiniteSum(start.node, budget)) ??
+        start.node;
+      const visit = leaf(node, start.bound, entered, inLiteral);
       if ('engine' in visit) result = visit;
       else {
         const call = node as Expression & FunctionInterface;
@@ -2067,6 +2229,7 @@ export function requestComputedNames(
             const inner = boundIn(i);
             return (j) => clauseOperandShadow(bound, inner, own, j) ?? NO_NAMES;
           },
+          inLiteral,
           next: 0,
         });
       }
@@ -2084,6 +2247,7 @@ export function requestComputedNames(
     while (
       frame.next < frame.node.nops &&
       (isQuotedOperand(frame.node.operator, frame.next) ||
+        (frame.node.operator === 'Function' && frame.next > 0) ||
         (frame.node.operator === 'Apply' &&
           frame.next === 0 &&
           isSymbol(frame.node.op1)))
@@ -2091,10 +2255,19 @@ export function requestComputedNames(
       frame.next++;
     if (frame.next < frame.node.nops) {
       const i = frame.next++;
+      const node = frame.node.ops[i];
+      // The walk goes into a `Function` only when it is an applied literal, and
+      // into a `Block` only when it is the body of one, with one statement.
+      const entered =
+        node === appliedLiteral(frame.node) ||
+        (isFunction(node, 'Block') &&
+          ['Function', 'Block'].includes(frame.node.operator));
       start = {
-        node: frame.node.ops[i],
+        node,
         bound: frame.boundIn(i),
         boundIn: frame.clause(i),
+        entered,
+        inLiteral: entered || frame.inLiteral,
       };
       continue;
     }
