@@ -27,7 +27,6 @@ import {
   sameBindingDef,
   withBorrowedBinding,
   withCallableBinding,
-  withLibraryBindings,
   readsActivation,
 } from './binders.js';
 import { isScratchBinding } from '../scratch-scopes.js';
@@ -488,10 +487,7 @@ import { NumericValue } from '../numeric-value/types.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 import type { BigDecimal } from '../../big-decimal/index.js';
 
-import { filterRootsByAssumptions, rootsOfEquation } from './solve-domain.js';
-import { solveSystem, solveOr } from './solve-system.js';
-import { solveCongruence } from './solve-congruence.js';
-import { withArbitraryIndexes } from './arbitrary-constants.js';
+import { solveExpression, type Solution } from './solve-method.js';
 import { replace } from './rules.js';
 import { negate } from './negate.js';
 import { simplifyValueBlind } from './simplify.js';
@@ -553,9 +549,6 @@ import {
   markVolatileDigest,
   isOperatorDef,
   isValueDef,
-  normalizedUnknownsForSolve,
-  readValuesAndCalls,
-  renameBindersOfUnknowns,
   withOwnHead,
 } from './utils.js';
 import {
@@ -8234,125 +8227,8 @@ export class BoxedFunction
 
   solve(
     vars?: Iterable<string> | string | Expression | Iterable<Expression>
-  ):
-    | null
-    | ReadonlyArray<Expression>
-    | Record<string, Expression>
-    | Array<Record<string, Expression>> {
-    // An operation runs in an operation environment of its own (rule 8 of
-    // `docs/plans/2026-11-09-binding-units-slice-1-spec.md`, see
-    // `ce._opensOperation()`).
-    if (this.engine._opensOperation(false))
-      return this.engine._withOperation(this, () => this.solve(vars));
-    // The arbitrary constants of the result are numbered for this operation
-    // (`arbitrary-constants.ts`). `vars` is read once: an iterator is
-    // exhausted after one pass.
-    const names =
-      vars === undefined || vars === null
-        ? undefined
-        : normalizedUnknownsForSolve(vars);
-    // The solver builds its roots by name (`Divide(3, 2)` for `2x = 3`): in
-    // a scope where a user function `Divide` shadows the library operator,
-    // it runs where each shadowed library name that the equation and the
-    // unknowns do not name reads the library definition again
-    // (`withLibraryBindings()`).
-    return withArbitraryIndexes(
-      this.engine,
-      [this],
-      () =>
-        withLibraryBindings(this.engine, [this], names ?? [], () =>
-          this._solveWithIndexes(names)
-        ),
-      { unknowns: names ?? [] }
-    );
-  }
-
-  /** @internal The body of `solve()`. */
-  _solveWithIndexes(
-    vars?: Iterable<string> | string | Expression | Iterable<Expression>
-  ):
-    | null
-    | ReadonlyArray<Expression>
-    | Record<string, Expression>
-    | Array<Record<string, Expression>> {
-    const varNames = normalizedUnknownsForSolve(vars ?? this.unknowns);
-
-    // The body of a called user function is read by name, as by the `Solve`
-    // operator: a free symbol of the body with the name of an unknown is the
-    // unknown (`docs/SCOPING-MODEL.md`, "The variable of a formula"). With
-    // `g := a ↦ a·x²`, `g(2) = 8` solved for `x` is `[2, −2]`. A call that
-    // is not inlined and whose body can read an unknown is opaque: `null`
-    // (`inlineCallsReadingNames()`).
-    //
-    // A symbol whose value reads an unknown, as a symbol or through a
-    // called body, is replaced by its value, and the calls of the value are
-    // inlined in the same way: with `G := g(2)`, `G + x = 3` is
-    // `2x² + x = 3`. The solver would otherwise take the symbol for a
-    // constant, and the evaluation of a root would then read its value
-    // (`3 − G` would give `3 − 2x²`). Another symbol keeps its name. The
-    // values of an inlined body are read in turn (`readValuesAndCalls()`).
-    //
-    // The index of a binder of the equation with the name of an unknown is
-    // renamed: the solver reads the unknowns by name, and took the `k` of
-    // `Σ_{k=1}^{3} k` for the unknown `k` (`renameBindersOfUnknowns()`). It
-    // is renamed before the values are read, so that a value of the
-    // equation is not read into a binder of an unknown, and after, for a
-    // binder that a value brings in (`S := Σ_{k=1}^{n} sin(k)`).
-    const read = readValuesAndCalls(
-      renameBindersOfUnknowns(this, varNames),
-      varNames,
-      'method'
-    );
-    if (read === null) return null;
-    const renamed = renameBindersOfUnknowns(read, varNames);
-    return renamed instanceof BoxedFunction
-      ? renamed._solveWithValuesRead(varNames)
-      : null;
-  }
-
-  /** @internal The body of `_solveWithIndexes()`, with the calls inlined and
-   * the values of the symbols read (`varNames` are the unknowns). */
-  _solveWithValuesRead(
-    varNames: string[]
-  ):
-    | null
-    | ReadonlyArray<Expression>
-    | Record<string, Expression>
-    | Array<Record<string, Expression>> {
-    // An equation that holds a residue class is not solved (see
-    // `evaluateSolve()`): `null`, as for any equation the solver cannot
-    // solve, and not an empty list of roots.
-    if (holdsKindValue(this)) return null;
-
-    // Handle List or And of equations (system of equations)
-    if (this.operator === 'List' || this.operator === 'And') {
-      const result = solveSystem(this.engine, this.ops, varNames);
-      if (result !== null) return result;
-    }
-
-    // Handle Or: solve each operand independently, merge results
-    if (this.operator === 'Or') {
-      return solveOr(this.ops, varNames);
-    }
-
-    // Existing univariate solving
-    if (varNames.length !== 1) return null;
-
-    // Linear congruence `Congruent(lhs, rhs, m)` in one unknown: emit the
-    // parametric residue family. Decline (undefined) falls through to the
-    // ordinary root finder.
-    if (this.operator === 'Congruent') {
-      const congruenceRoots = solveCongruence(this.engine, this, varNames[0]);
-      if (congruenceRoots !== undefined)
-        return (
-          filterRootsByAssumptions(this.engine, congruenceRoots, varNames[0]) ??
-          null
-        );
-    }
-
-    // A reason (a string) means that there is no answer: `null`.
-    const roots = rootsOfEquation(this.engine, this, varNames[0]);
-    return typeof roots === 'string' ? null : roots;
+  ): Solution {
+    return solveExpression(this, vars);
   }
 
   get isCollection(): boolean {

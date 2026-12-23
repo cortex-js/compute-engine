@@ -33,6 +33,7 @@ import {
 import { replace, type InternalReplaceOptions } from './rules.js';
 import { simplifyFromOutside } from './simplify.js';
 import { explainExpression } from './explain.js';
+import { solveExpression, type Solution } from './solve-method.js';
 
 import { _BoxedExpression } from './abstract-boxed-expression.js';
 import { inBroadcastCell } from './broadcast-cell-widening.js';
@@ -1787,6 +1788,13 @@ export class BoxedNumber
   explain(operation?: ExplainOperation, options?: ExplainOptions): Explanation {
     // Mirror `simplify()`: it runs on the structural form
     return explainExpression(this.structural, operation, options);
+  }
+
+  /** The equation `this = 0`, which has no unknown. */
+  solve(
+    vars?: Iterable<string> | string | Expression | Iterable<Expression>
+  ): Solution {
+    return solveExpression(this, vars);
   }
 
   evaluate(options?: Partial<EvaluateOptions>): Expression {

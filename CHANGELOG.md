@@ -1,5 +1,32 @@
 ## [Unreleased]
 
+### Behavior Changes
+
+- **`solve()` of a number or a symbol `f` solves `f = 0`**, as the `Solve`
+  operator does. It was `null` for each expression other than the unknown.
+  `ce.number(3).solve('x')` and `ce.symbol('Pi').solve('x')` are now `[]`,
+  because `3 = 0` has no solution, and so is the solution for a symbol whose
+  value is not zero. `ce.number(0).solve('x')` gives one arbitrary constant.
+  With `c := x - 2`, `ce.symbol('c').solve('x')` is `[2]`. A symbol with no
+  value still gives `null`. With no argument, `ce.symbol('x').solve()` is `[0]`.
+
+### Resolved Issues
+
+- **An alternative that is a system of equations keeps its solution**
+  (CE-4308). `x = 1 ∨ (x = 2 ∧ 2x = 4)` solved for `x` gave `[1]` and now gives
+  `[1, 2]`, with `solve()` and with the `Solve` operator.
+- **Solving the expression `x` reads the type of `x` and the assumptions on it**
+  (CE-4310). With `x > 0` assumed, `ce.parse('x').solve('x')` gave `[0]` and now
+  gives `[]`, as `x = 0` does.
+- **The explanation of a solution has the roots that `solve()` gives.**
+  `explain('solve')` now reads the symbols and the functions whose value holds
+  the unknown (CE-4098): with `G := 2x^2`, the explanation of `G + x = 3` gave
+  `-2x^2 + 3` and now gives `1` and `-3/2`, with a step that shows
+  `2x^2 + x = 3`. It also explains congruences (CE-4100), and works
+  where the program defines a function with the name of a library function such
+  as `Divide`. An equation that holds a residue class gives the unevaluated
+  `Solve`, not an empty list.
+
 ## 0.236.0 _2026-12-23_
 
 - **Limits of fractional powers at a pole keep the real sign.** At zero,

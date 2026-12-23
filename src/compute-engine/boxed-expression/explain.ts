@@ -11,7 +11,14 @@ import type {
 } from '../global-types.js';
 import { simplifyFromOutside } from './simplify.js';
 import { rootsAsEquations } from './solve.js';
-import { rootsOfEquation, type IncompleteReason } from './solve-domain.js';
+import { rootsOfEquation } from './solve-domain.js';
+import {
+  asStatement,
+  equationForSolve,
+  rootsOfAlternatives,
+  withSolverBindings,
+  type NoAnswerReason,
+} from './solve-method.js';
 import { solveSystem } from './solve-system.js';
 import { withArbitraryIndexes } from './arbitrary-constants.js';
 import { normalizedUnknownsForSolve, liftIntegrand } from './utils.js';
@@ -100,12 +107,17 @@ function explainSolve(expr: Expression, options?: ExplainOptions): Explanation {
   // The arbitrary constants are numbered for this operation, as in `solve()`
   // (`arbitrary-constants.ts`): the indexes of the result first, so that it
   // is the result of `solve()`, then those that occur only in a step.
+  const canonical = expr.canonical;
+  const unknowns = normalizedUnknownsForSolve(options?.variable);
   return withArbitraryIndexes(
     expr.engine,
     [expr],
-    () => explainSolveWithIndexes(expr, options),
+    () =>
+      withSolverBindings(canonical, unknowns, () =>
+        explainSolveWithIndexes(canonical, options)
+      ),
     {
-      unknowns: normalizedUnknownsForSolve(options?.variable),
+      unknowns,
       primary: (explanation) => [explanation.result],
       map: (explanation, f) => ({
         ...explanation,
@@ -121,12 +133,10 @@ function explainSolve(expr: Expression, options?: ExplainOptions): Explanation {
 }
 
 function explainSolveWithIndexes(
-  expr: Expression,
+  canonical: Expression,
   options?: ExplainOptions
 ): Explanation {
-  const ce = expr.engine;
-  const canonical = expr.canonical;
-  const operator = canonical.operator;
+  const ce = canonical.engine;
   const verbosity = options?.verbosity ?? 'default';
 
   const varNames = normalizedUnknownsForSolve(
@@ -137,52 +147,62 @@ function explainSolveWithIndexes(
       'explain("solve") requires at least one unknown: specify it with options.variable'
     );
 
+  // The equation as `solve()` reads it. A step shows it when it holds a value
+  // that is not written in `canonical`: with `G := 2x²`, `G + x = 3` is
+  // `2x² + x = 3`.
+  const read = equationForSolve(canonical, varNames);
+  const equation = typeof read === 'string' ? canonical : read.equation;
+  const trace: RuleSteps = [];
+  if (typeof read !== 'string' && read.valuesRead)
+    trace.push({ value: asStatement(equation), because: 'solve.read-values' });
+
+  const isSystem = isFunction(equation, 'List') || isFunction(equation, 'And');
+
   // Systems of equations. Mirror the plain `solve()` dispatch: try the system
   // path, then fall through to univariate when it declines (`solveSystem`
   // returns null) and there is exactly one unknown.
-  if (operator === 'List' || operator === 'And') {
-    const systemEx = explainSolveSystem(ce, canonical, varNames, verbosity);
+  if (isSystem && typeof read !== 'string') {
+    const systemEx = explainSolveSystem(
+      ce,
+      canonical,
+      equation,
+      varNames,
+      trace,
+      verbosity
+    );
     if (systemEx !== null) return systemEx;
   }
 
-  // Alternatives: solve each operand's univariate pipeline, merge the roots.
-  if (operator === 'Or')
-    return explainSolveOr(ce, canonical, varNames, verbosity);
-
   if (varNames.length !== 1)
     throw new Error(
-      operator === 'List' || operator === 'And'
+      isSystem
         ? '`explain("solve")` could not solve this system of equations'
-        : 'explain("solve") requires exactly one unknown: specify it with options.variable'
+        : isFunction(equation, 'Or')
+          ? '`explain("solve")` does not support multivariate alternatives (Or): explain one case at a time'
+          : 'explain("solve") requires exactly one unknown: specify it with options.variable'
     );
 
-  return explainSolveUnivariate(ce, canonical, varNames[0], verbosity);
-}
-
-/**
- * Univariate solve: the roots of the plain `solve()` (`rootsOfEquation()`),
- * with the trace accumulator attached.
- * Step values are *equations* — the state of the equation after each phase —
- * ending with the candidate roots, rejected candidates (if any), and the
- * solution set.
- */
-function explainSolveUnivariate(
-  ce: ComputeEngine,
-  canonical: Expression,
-  x: string,
-  verbosity: 'default' | 'all'
-): Explanation {
-  // Step 0: the equation being solved (an expression `f` reads as `f = 0`)
-  const initial = isFunction(canonical, 'Equal')
-    ? canonical
-    : ce.function('Equal', [canonical, ce.Zero]);
-
-  const trace: RuleSteps = [];
-  const roots = rootsOfEquation(ce, canonical, x, trace);
+  // One equation, or alternatives: the roots of the plain `solve()`. The step
+  // values are *equations*, the state of the equation after each phase, and
+  // end with the candidate roots, the rejected candidates (if any), and the
+  // solution set.
+  const x = varNames[0];
+  // When a value gives the whole statement (`G := (x = 2)`), the symbol or the
+  // call is what is solved, and not `G = 0`.
+  const initial =
+    asStatement(equation) === equation ? canonical : asStatement(canonical);
+  const roots =
+    typeof read === 'string'
+      ? read
+      : isFunction(equation, 'Or')
+        ? rootsOfAlternatives(ce, equation.ops, x, trace)
+        : rootsOfEquation(ce, equation, x, trace);
   if (typeof roots === 'string')
     return incompleteSolveExplanation(ce, initial, x, trace, roots, verbosity);
 
-  if (roots.length > 0)
+  // The empty union of alternatives is shown: its last step is otherwise a
+  // step of the last alternative.
+  if (roots.length > 0 || isFunction(equation, 'Or'))
     trace.push({
       value: rootsAsEquations(ce, x, roots),
       because: 'solve.roots',
@@ -199,7 +219,9 @@ function explainSolveUnivariate(
 /**
  * System of (in)equalities (a `List`/`And` of `Equal` / `Less` / `LessEqual`
  * / `Greater` / `GreaterEqual`): the same `solveSystem` dispatch the plain
- * `solve()` runs, with the trace attached.
+ * `solve()` runs, with the trace attached. `system` is `canonical` as the
+ * solver reads it (`equationForSolve()`), and `before` holds the steps that
+ * lead to it.
  *
  * - Pure-equality systems: the Gaussian-elimination / back-substitution
  *   phases, ending with the solution(s) as `List(Equal(x, …), Equal(y, …))`.
@@ -212,15 +234,17 @@ function explainSolveUnivariate(
  * caller then falls through to the univariate path; for systems that contain
  * an inequality, this throws a precise error instead (so the caller never
  * reaches the confusing "requires exactly one unknown" univariate error).
- * `Congruent` systems are not traced: they decline via `return null`.
+ * A system of congruences has its solution, with no step for the method.
  */
 function explainSolveSystem(
   ce: ComputeEngine,
   canonical: Expression,
+  system: Expression,
   varNames: string[],
+  before: RuleSteps,
   verbosity: 'default' | 'all'
 ): Explanation | null {
-  const equations = isFunction(canonical) ? canonical.ops : [];
+  const equations = isFunction(system) ? system.ops : [];
   const relationalOps = [
     'Equal',
     'Less',
@@ -230,11 +254,12 @@ function explainSolveSystem(
   ];
   const inequalityOps = ['Less', 'LessEqual', 'Greater', 'GreaterEqual'];
 
-  // Only systems whose operands are all (in)equalities are traced; anything
-  // else (e.g. `Congruent`) declines and falls through untraced.
+  // Only systems whose operands are all (in)equalities, or all congruences,
+  // are explained; anything else declines and falls through.
   if (
     equations.length === 0 ||
-    !equations.every((eq) => relationalOps.includes(eq.operator ?? ''))
+    (!equations.every((eq) => relationalOps.includes(eq.operator ?? '')) &&
+      !equations.every((eq) => eq.operator === 'Congruent'))
   )
     return null;
 
@@ -242,7 +267,7 @@ function explainSolveSystem(
     inequalityOps.includes(eq.operator ?? '')
   );
 
-  const trace: RuleSteps = [];
+  const trace: RuleSteps = [...before];
   const solution = solveSystem(ce, equations, varNames, trace);
   if (solution === null) {
     if (hasInequality) {
@@ -262,7 +287,11 @@ function explainSolveSystem(
   const result = systemSolutionToExpression(ce, varNames, solution);
   trace.push({ value: result, because: 'solve.roots' });
 
-  const initial = ce.function('List', [...equations]);
+  // A symbol or a call whose value is a system is kept as written.
+  const initial =
+    isFunction(canonical, 'List') || isFunction(canonical, 'And')
+      ? ce.function('List', [...canonical.ops])
+      : canonical;
 
   return {
     operation: 'solve',
@@ -313,7 +342,9 @@ function systemSolutionToExpression(
  * on the unknown is not decided at a root (`filterRootsByAssumptions()`)
  * (`'solve.incomplete-undecided'`),
  * or the root finder gave no root and cannot show that there is none
- * (`'solve.incomplete-no-roots'`, see `emptyRootsAnswer()`).
+ * (`'solve.incomplete-no-roots'`, see `emptyRootsAnswer()`). The equation can
+ * also be one that the solver does not read (`equationForSolve()`):
+ * `'solve.incomplete-unread-value'` or `'solve.incomplete-residue-class'`.
  * `result` is the unevaluated `Solve(initial, x)`.
  */
 function incompleteSolveExplanation(
@@ -321,7 +352,7 @@ function incompleteSolveExplanation(
   initial: Expression,
   x: string,
   trace: RuleSteps,
-  reason: IncompleteReason,
+  reason: NoAnswerReason,
   verbosity: 'default' | 'all'
 ): Explanation {
   const result = ce.function('Solve', [initial, ce.symbol(x)]);
@@ -334,71 +365,6 @@ function incompleteSolveExplanation(
     initial,
     result,
     steps: curateChain(initial, trace, verbosity),
-  };
-}
-
-/**
- * Alternatives (`Or`) of univariate equations: solve each operand as a
- * single equation (`rootsOfEquation()`), then merge the roots with the same
- * JSON-key dedup as the plain `solveOr()`. A per-operand `'solve.case'` step
- * frames each branch; a final `'solve.roots'` step holds the merged union.
- */
-function explainSolveOr(
-  ce: ComputeEngine,
-  canonical: Expression,
-  varNames: string[],
-  verbosity: 'default' | 'all'
-): Explanation {
-  if (varNames.length !== 1)
-    throw new Error(
-      '`explain("solve")` does not support multivariate alternatives (Or): explain one case at a time'
-    );
-  const x = varNames[0];
-  const operands = isFunction(canonical) ? canonical.ops : [];
-
-  const trace: RuleSteps = [];
-  const seen = new Set<string>();
-  const merged: Expression[] = [];
-
-  for (const op of operands) {
-    trace.push({
-      value: isFunction(op, 'Equal') ? op : ce.function('Equal', [op, ce.Zero]),
-      because: 'solve.case',
-    });
-
-    // A case with no answer can have roots that are not in the other lists:
-    // `solve()` returns `null` for the alternatives.
-    const roots = rootsOfEquation(ce, op, x, trace);
-    if (typeof roots === 'string')
-      return incompleteSolveExplanation(
-        ce,
-        canonical,
-        x,
-        trace,
-        roots,
-        verbosity
-      );
-
-    for (const r of roots) {
-      const key = JSON.stringify(r.json);
-      if (!seen.has(key)) {
-        seen.add(key);
-        merged.push(r);
-      }
-    }
-  }
-
-  const result = ce.function('List', [...merged]);
-  trace.push({
-    value: rootsAsEquations(ce, x, merged),
-    because: 'solve.roots',
-  });
-
-  return {
-    operation: 'solve',
-    initial: canonical,
-    result,
-    steps: curateChain(canonical, trace, verbosity),
   };
 }
 

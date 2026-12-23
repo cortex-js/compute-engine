@@ -356,39 +356,15 @@ function satisfiesInequalities(
   });
 }
 
-/** Solve an Or expression by solving each operand independently and merging
- * results. For univariate: collects Expression[], deduplicates via JSON.
- * For multivariate: collects Record[], deduplicates similarly. */
+/**
+ * Solve the alternatives of an `Or` in several unknowns: solve each operand
+ * independently, and merge the records, each one once. The alternatives in
+ * one unknown are solved by `rootsOfAlternatives()` (`solve-method.ts`).
+ */
 export function solveOr(
   operands: ReadonlyArray<Expression>,
   varNames: string[]
-): null | ReadonlyArray<Expression> | Array<Record<string, Expression>> {
-  if (varNames.length === 1) {
-    // Univariate: collect all roots, deduplicate
-    const seen = new Set<string>();
-    const results: Expression[] = [];
-    for (const op of operands) {
-      const sol = op.solve(varNames) as ReadonlyArray<Expression> | null;
-      // An alternative with no answer (the solver cannot solve it, or finds
-      // only a part of its roots) can have roots that are not in the other
-      // lists: the union is not an answer.
-      if (sol === null) return null;
-      if (!Array.isArray(sol)) continue;
-      for (const s of sol) {
-        const key = JSON.stringify(s.json);
-        if (!seen.has(key)) {
-          seen.add(key);
-          results.push(s);
-        }
-      }
-    }
-    // Each alternative gave all its roots (`op.solve()` returns `null`
-    // otherwise, see `emptyRootsAnswer()`), thus the union is the answer,
-    // also when it is empty: `e^x = -1 ∨ e^x = -2` has no root.
-    return results;
-  }
-
-  // Multivariate: collect Record solutions, deduplicate
+): null | Array<Record<string, Expression>> {
   const seen = new Set<string>();
   const results: Array<Record<string, Expression>> = [];
   for (const op of operands) {

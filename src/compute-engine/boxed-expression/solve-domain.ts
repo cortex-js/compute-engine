@@ -66,6 +66,7 @@ import {
   withArbitraryIndexes,
 } from './arbitrary-constants.js';
 import { holdsKindValue } from './residue-class.js';
+import { congruenceResidue, solveCongruence } from './solve-congruence.js';
 import {
   isLibraryOperator,
   shadowsLibraryName,
@@ -383,7 +384,7 @@ function isRestrictedUnknown(ce: ComputeEngine, x: string): boolean {
  * (`x: integer`).
  *
  * `expr.solve()`, `expr.explain('solve')` and the alternatives of an `Or`
- * (`solveOr()`) use the same answer: `undefined` there gives `null` (or an
+ * (`rootsOfAlternatives()`) use the same answer: `undefined` there gives `null` (or an
  * explanation with no answer), not an empty list.
  */
 export function emptyRootsAnswer(
@@ -1186,16 +1187,8 @@ function solveForSpecs(
         const sol = ceq.solve(names[0]);
         if (sol === null) roots = null;
         else {
-          const items = Array.isArray(sol) ? sol : [sol];
-          const values: Expression[] = [];
-          for (const item of items) {
-            if (isExpression(item)) values.push(item);
-            else {
-              const value = (item as Record<string, Expression>)[names[0]];
-              if (value === undefined) return undefined;
-              values.push(value);
-            }
-          }
+          const values = valuesOfUnknown(sol, names[0]);
+          if (values === undefined) return undefined;
           roots = values;
         }
       }
@@ -4257,7 +4250,7 @@ function periodicCommonRoots(
  * `sin(x) = 0 ∨ x = 2` gives `[2, πt]`.
  *
  * Each alternative must be an equation whose roots are all known, as in
- * `solveOr()`. Returns `undefined` when there is no such answer.
+ * `rootsOfAlternatives()`. Returns `undefined` when there is no such answer.
  */
 function alternativeRootFamilies(
   ce: ComputeEngine,
@@ -6074,6 +6067,30 @@ export function guardedRealPolynomialRoots(
 }
 
 /**
+ * The values of the one unknown `x` in a solution: the roots themselves, or
+ * the value of `x` in each record of a system (`{x: 1}` for
+ * `[x = 1, 2x = 2]`). A record without `x` leaves it free, which a list of
+ * roots cannot show: the result is then `undefined`.
+ */
+export function valuesOfUnknown(
+  solution:
+    | ReadonlyArray<Expression>
+    | Record<string, Expression>
+    | Array<Record<string, Expression>>,
+  x: string
+): Expression[] | undefined {
+  const values: Expression[] = [];
+  for (const item of Array.isArray(solution) ? solution : [solution]) {
+    const value = isExpression(item)
+      ? item
+      : (item as Record<string, Expression>)[x];
+    if (value === undefined) return undefined;
+    values.push(value);
+  }
+  return values;
+}
+
+/**
  * Why there is no answer for an equation (`rootsOfEquation()`): a reason of
  * `partialRootListReason()`, or `'no-roots'` when the root finder gave no
  * root and the equation is not shown to have none (`emptyRootsAnswer()`).
@@ -6083,8 +6100,8 @@ export type IncompleteReason =
 
 /**
  * The roots of the single equation `equation` in `x`, or the reason why there
- * is no answer. An `equation` that is not an `Equal` is read as
- * `equation = 0`.
+ * is no answer. A `Congruent` is a congruence, and another `equation` that
+ * is not an `Equal` is read as `equation = 0`.
  *
  * `expr.solve()` and `expr.explain('solve')` both use this function, so that
  * an explanation has the roots that `solve()` gives. When there is a `trace`,
@@ -6106,6 +6123,39 @@ export function rootsOfEquation(
     const removed = before.filter((r) => !after.some((a) => a.isSame(r)));
     trace.push({ value: rootsAsEquations(ce, x, removed), because });
   };
+
+  // A symbol or a literal that is not a number (`True`, a string) is not an
+  // equation.
+  if (
+    !isFunction(equation) &&
+    !isSymbol(equation, x) &&
+    !equation.type.isUnknown &&
+    !equation.type.matches('number')
+  )
+    return 'no-roots';
+
+  // A linear congruence gives one family of roots: `3x ≡ 2 (mod 7)` is
+  // `x ≡ 3 (mod 7)`, thus `3 + 7k`. A congruence that is not linear goes to
+  // the root finder, which gives no answer.
+  const residues = solveCongruence(ce, equation, x);
+  if (residues !== undefined) {
+    const residue = trace ? congruenceResidue(equation, x) : undefined;
+    if (residue === 'none')
+      trace!.push({
+        value: rootsAsEquations(ce, x, []),
+        because: 'solve.congruence-none',
+      });
+    else if (residue !== undefined)
+      trace!.push({
+        value: ce.function('Congruent', [
+          ce.symbol(x),
+          ce.number(residue.r),
+          ce.number(residue.m),
+        ]),
+        because: 'solve.congruence',
+      });
+    return filterRootsByAssumptions(ce, residues, x) ?? 'undecided';
+  }
 
   const stats = { candidates: false, undecided: false };
   const roots = findUnivariateRoots(equation, x, 0, trace, stats);

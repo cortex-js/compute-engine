@@ -2761,7 +2761,8 @@ export interface Expression {
    * `options.variable`. Step values are *equations* — the state after each
    * phase (`2x+1=5` → `2x-4=0` → `x=2`), including candidate roots and
    * rejected extraneous candidates — and `result` is a `List` of the same
-   * roots `solve()` returns. Systems of equations are not supported yet.
+   * roots `solve()` returns. For a system of equations, `result` is a `List`
+   * of equations, one for each unknown.
    *
    * For `'D'`, steps are whole-expression states in traversal order: each
    * textbook rule (sum, product, quotient, power, chain, …) first appears

@@ -1,6 +1,7 @@
 # One root check for `solve()` and its explanation
 
-Status: stages 0 and 1 are written. Stages 2 and 3 are not started. "The
+Status: all the stages are written. The shared functions are in
+`boxed-expression/solve-method.ts` and `solve-domain.ts`. "The
 problem" and "What disagrees today" describe the code before stage 1, at
 `8e49e5543163731ff88c309bf2c5efd3a3640d31`.
 
