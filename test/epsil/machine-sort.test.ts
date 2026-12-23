@@ -65,8 +65,9 @@ test('numeric copies preserve aliases across indexed writes and replay', () => {
 });
 
 test('shared kernel is stable with NaNs, infinities and signed zero', () => {
-  const ce = new ComputeEngine({ precision: 'machine' });
-  const kernel = machineTensors(ce, new Set(['Sort.numeric']))['Sort.numeric'];
+  const engine = jest.fn(() => new ComputeEngine({ precision: 'machine' }));
+  const kernel = machineTensors(engine, new Set(['Sort.numeric']))['Sort.numeric'];
+  expect(engine).not.toHaveBeenCalled();
   const xs = [NaN, 0, -Infinity, -0, Infinity, NaN, 0];
   const sorted = kernel(xs);
   expect(sorted).toEqual([-Infinity, 0, -0, 0, Infinity, NaN, NaN]);
