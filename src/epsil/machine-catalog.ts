@@ -5,6 +5,7 @@ import type { MathJsonExpression as Node } from '../math-json/types.js';
 import { operands, operator, symbol } from '../math-json/utils.js';
 import { canonicalLibraryName, GRAMMAR_CONSTRUCTS } from './library-names.js';
 import { HARD_RESERVED_WORDS } from './reserved-words.js';
+import type { FunctionSignature } from '../common/type/types.js';
 import { overloadArms } from '../compute-engine/boxed-expression/overload.js';
 import { UnsupportedProgram } from './machine-patterns.js';
 import {
@@ -46,6 +47,30 @@ export type ScalarProvider = {
   readonly native?: Readonly<Record<string, () => Scalar>>;
   readonly signal?: AbortSignal;
 };
+
+// Shared with the inventory. Passing these shape checks is necessary
+// for scalar-v1. Only the catalog can attest a family and verify its cases.
+export function scalarDefinitionBarriers(def: Definition) {
+  const reasons: string[] = [];
+  if (def.scoped) reasons.push('scope');
+  if (def.lazy) reasons.push('lazy');
+  if (def._mapsEveryOperand) reasons.push('threading');
+  if (def.threadsConditionals) reasons.push('conditional-threading');
+  if (def.effects?.length) reasons.push('effects');
+  return reasons;
+}
+
+export function scalarArmBarriers(arm: FunctionSignature) {
+  const reasons: string[] = [];
+  if (arm.effects?.length) reasons.push('arm-effects');
+  if (arm.optArgs || arm.variadicArg) reasons.push('variable-arity');
+  if (arm.typeParams) reasons.push('generic');
+  if (!arm.args?.length || arm.args.some((arg) => arg.type !== 'real'))
+    reasons.push('input-codec');
+  if (arm.result !== 'real' && arm.result !== 'boolean')
+    reasons.push('result-codec');
+  return reasons;
+}
 
 // A private build-time capability. Only audited, synchronous, pure families
 // whose handlers are total on finite reals may use this loader. Arbitrary
@@ -114,21 +139,11 @@ export class ScalarCatalog {
       const arms =
         typeof t !== 'string' && t.kind === 'signature' ? [t] : overloadArms(t);
       if (
-        def.scoped ||
-        def.lazy ||
-        def._mapsEveryOperand ||
-        def.threadsConditionals ||
-        def.effects?.length ||
+        scalarDefinitionBarriers(def).length ||
         !arms ||
         arms.some(
           (arm) =>
-            arm.effects?.length ||
-            arm.optArgs ||
-            arm.variadicArg ||
-            arm.typeParams ||
-            !arm.args?.length ||
-            arm.args.some((arg) => arg.type !== 'real') ||
-            (arm.result !== 'real' && arm.result !== 'boolean') ||
+            scalarArmBarriers(arm).length ||
             !cases[name].some(({ args }) => args.length === arm.args?.length)
         )
       )

@@ -426,6 +426,68 @@ all checks and optimization still threw on substitution. Emitted bodies
 differed only in service slot numbers and the calendar clock literal.
 The two module applications remain outside this comparison.
 
+## Gate 4 inventory
+
+Run `node --import tsx scripts/epsil-library.ts --coverage` to generate
+the JSON report. The original TSV remains the signature baseline.
+`--json` adds static evidence without compiling examples. The coverage
+command compiles each example separately for each policy and never
+enters the program. The [coverage tests](../../test/epsil/library-coverage.test.ts)
+check standalone results against JIT-off machine Core and replay the
+linked programs. Random examples run inside the same seed frame on
+both sides. Host observations in this inventory cover preparation only.
+
+On 2026-12-23 the 19 installed libraries supplied 738 operators and
+52 values. The 787 signature entries include two alternatives of
+Rational's union, which Core does not treat as an overload set.
+For each definition, `scalarV1` lists definition and arm barriers.
+The shared catalog checks cover operand and result representations,
+arity, generics, threading, scope and effects. The report also flags
+special handlers and operand roles for review. Only a trusted private
+catalog can attest the family and its cases. None is installed by the
+standard loader. No standard definition clears this initial screen.
+Only Degrees has the required scalar signature, and it has both a
+canonical handler and elementwise threading. This finding concerns
+scalar-v1 alone. The ordinary planner already lists 304 candidates,
+and the installed providers for Sort and Length are available. Their
+use still requires argument evidence at each call.
+
+The 95 example programs include 53 additional probes for overloads.
+Core attributed 86 examples to 79 signature entries, including 53 of
+the 77 entries of multi-signature definitions. Evidence distinguishes
+a single declared signature, a validated overload, Core's result typing
+and a decided value dispatch. Three examples changed head during
+canonicalization and six had undecided operand types. The report
+retains these nine with their results outside the arm totals.
+
+| Profile | Examples compiled / declined | Arms compiled only | Declined only | Mixed | Untested |
+| --- | --- | --- | --- | --- | --- |
+| Standalone | 82 / 13 | 73 | 4 | 2 | 708 |
+| Scalar host | 7 / 88 | 6 | 72 | 1 | 708 |
+| Script | 7 / 88 | 6 | 72 | 1 | 708 |
+| Prelude | 1 / 94 | 0 | 78 | 1 | 708 |
+
+Each status summarizes only the observed sources. A refusal can come
+from another operand or the host policy. For example, 25 prelude
+examples supply a live input and fail the self-contained rule. Use
+the recorded diagnostic and range to identify the actual barrier.
+Untested entries make no claim about implementation support.
+
+This gate removed zero operator-specific compiler branches and added
+zero provider registrations. Execution checks exposed a missing string
+conversion in the existing arrangements service. Permutations and
+Combinations now split text into graphemes and rejoin each row from
+Core's existing generators, including the single empty string at size
+zero. The list and integer forms keep their original representations.
+
+Compared with `84823f742`, all 42 unmodified single-file applications
+matched in each arithmetic profile on admission, diagnostics, service
+selection, first results, replay and logs. Generated code differed
+only in the calendar's clock literal. In each profile 26 compiled,
+25 completed twice and ten passed every check. The existing substitution
+error in optimization remained. Twelve declined and four were invalid.
+The two multi-file examples still need module linking.
+
 ## Review decisions
 
 Independent Codex and Claude reviews identified open dispatch and

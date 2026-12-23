@@ -164,7 +164,7 @@ collections	Join	name:join	eager	service	untested	((T+) -> T where T: string) & 
 collections	KeyValuePair	operator:->	eager	unlisted	untested	(key: string, value: T) -> tuple<string, T> where T
 collections	Keys	name:keys	eager	service	untested	(dictionary<any>) -> list<string>
 collections	Last	name:last	eager	service	untested	(xs: indexed_collection<any> | tuple, default: any?) -> any
-collections	Length	name:length	eager	service	replay	(any) -> infinity | integer
+collections	Length	name:length	eager	service	replay,replay	(any) -> infinity | integer
 collections	Linspace	name:linspace	eager	service	untested	(start: number, end: number?, count: number?) -> list<number>
 collections	List	literal	roles	unlisted	untested	(any*) -> list
 collections	ListFrom	name:listFrom	eager	service	untested	(value*) -> list
@@ -196,7 +196,7 @@ collections	Reduce	name:reduce	lazy	service	untested	(xs: collection<T>, reducer
 collections	Repeat	name:repeat	roles	service	untested	(value: any, count: integer?) -> list
 collections	ReplaceAt	name:replaceAt	eager	service	untested	((xs: indexed_collection<T>, index: integer, element: T) -> list<T> where T: any) & ((xs: indexed_collection<any>, index: integer, integer, any+) -> list<any>) & ((xs: dictionary<any>, key: string, element: any) -> dictionary<any>) & ((xs: list<any>, index: function | list<any> | set, any+) -> list<any>) & ((xs: list<any>, index: integer, function | list<any> | set, any+) -> list<any>)
 collections	ResidueClass	name:residueClass	lazy	unlisted	untested	(k: any, n: any) -> residue
-collections	Rest	name:rest	eager	service	untested	((T) -> T where T: string) & ((indexed_collection<T>) -> list<T> where T: any)
+collections	Rest	name:rest	eager	service	replay,replay	((T) -> T where T: string) & ((indexed_collection<T>) -> list<T> where T: any)
 collections	Reverse	name:reverse	eager	service	untested	((T) -> T where T: string) & ((T) -> T where T: list) & ((indexed_collection<T>) -> list<T> where T: any) & ((O) -> O where O: expression<By>)
 collections	RotateLeft	name:rotateLeft	eager	service	untested	((xs: T, n: integer?) -> T where T: string) & ((xs: T, n: integer?) -> T where T: list) & ((xs: indexed_collection<T>, n: integer?) -> list<T> where T: any)
 collections	RotateRight	name:rotateRight	eager	unlisted	untested	((xs: T, n: integer?) -> T where T: string) & ((xs: T, n: integer?) -> T where T: list) & ((xs: indexed_collection<T>, n: integer?) -> list<T> where T: any)
@@ -217,7 +217,7 @@ collections	Swap	name:swap	eager	service	untested	(array, array) state -> nothin
 collections	SymmetricDifference	name:symmetricDifference	eager	service	untested	(set<any>, set<any>) -> set
 collections	Table	name:table	lazy	unlisted	untested	(function, integer+) -> collection
 collections	Tabulate	name:tabulate	lazy	service	untested	(generator: function, integer+) -> list
-collections	Take	name:take	eager	service	untested	((xs: T, count: number) -> T where T: string) & ((xs: indexed_collection<T>, count: number) -> list<T> where T: any)
+collections	Take	name:take	eager	service	replay,replay	((xs: T, count: number) -> T where T: string) & ((xs: indexed_collection<T>, count: number) -> list<T> where T: any)
 collections	TakeWhile	name:takeWhile	lazy	service	untested	(xs: indexed_collection<T>, predicate: (T) any -> boolean) -> indexed_collection where T
 collections	Tally	name:tally	eager	service	untested	(collection<T>) -> tuple<list<T>, list<integer>> where T
 collections	Third	name:third	eager	unlisted	untested	(xs: indexed_collection<any> | tuple) -> any
