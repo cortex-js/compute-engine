@@ -8091,17 +8091,15 @@ function withDerivativeMemo(
   // record describes.
   // The value of a variable of this node is put in the closed form after the
   // record is read, so it is not a dependency. The value of a variable of a
-  // `D` nested in the operand is in the closed form. The snapshot reads the
-  // values of the coefficients, which the shield of the attempt hides: the
-  // zero of a coefficient can be built from its value (`zeroOfHiddenValue()`
-  // in `derivative.ts`), so the variables that this value reads are
-  // dependencies too. A value that cannot be recorded (a dictionary, a value
-  // that is not pure) prevents a record only when the attempt read a hidden
-  // value.
+  // `D` nested in the operand is in the closed form. Only an attempt that
+  // read a hidden coefficient to determine the shape of its zero needs
+  // the dependencies of that value. Otherwise keep the shield in place:
+  // reading a hidden constant can call its host function again.
   const snapshot = () => snapshotMemoDeps(expression, { formulaOnly: true });
   const deps =
-    inFormulaCaller(snapshot) ??
-    (hiddenValueReadCount() === hiddenReadsBefore ? snapshot() : undefined);
+    hiddenValueReadCount() === hiddenReadsBefore
+      ? snapshot()
+      : inFormulaCaller(snapshot);
   if (deps === undefined) return result;
   const slots = DERIVATIVE_RECORDS.get(expression) ?? [undefined, undefined];
   slots[numeric ? 1 : 0] = {
