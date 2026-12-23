@@ -62,7 +62,11 @@ import {
 import { isIterationLimitCancellation } from '../../common/interruptible.js';
 import { parse as parseLatex } from '../latex-syntax/latex-syntax.js';
 import { isTransitivelyPure } from './transitive-purity.js';
-import { isLibraryOperator, isShadowedSymbol } from '../library-shadowing.js';
+import {
+  isLibraryConstant,
+  isLibraryOperator,
+  isShadowedSymbol,
+} from '../library-shadowing.js';
 import {
   decidedInFormula,
   isUndecidedJuxtaposition,
@@ -2908,7 +2912,7 @@ export function getImaginaryFactor(
 ): Expression | undefined {
   if (typeof expr === 'number') return undefined;
   const ce = expr.engine;
-  if (isSymbol(expr, 'ImaginaryUnit')) return ce.One;
+  if (isLibraryConstant(expr, 'ImaginaryUnit')) return ce.One;
 
   // The structure is read first, and the numeric value of the expression
   // only at the end: an exact factor (`π/3` in `e^{iπ/3}`) stays exact, and
@@ -2937,7 +2941,7 @@ export function getImaginaryFactor(
     let imaginary: Expression | undefined;
     const rest: Expression[] = [];
     for (const op of expr.ops) {
-      const im = isSymbol(op, 'ImaginaryUnit')
+      const im = isLibraryConstant(op, 'ImaginaryUnit')
         ? ce.One
         : isNumber(op) && isRealPartZero(op.numericValue) && op.isComplex
           ? imaginaryPart(op)

@@ -59,7 +59,7 @@ import {
   isSymbol,
   sym,
 } from '../boxed-expression/type-guards.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import { isLibraryConstant, isLibraryOperator } from '../library-shadowing.js';
 import {
   type UnitEnvironment,
   sameUnitEnvironmentStamp,
@@ -2409,7 +2409,12 @@ function limitAtFinite(
 
   // An even numerator over an odd denominator can turn opposite poles
   // into a common limit, as in (1/x)^(2/3).
-  if (power && dir === 0 && !partLimits[0] && callsOnlyPureLibraryOperators(e)) {
+  if (
+    power &&
+    dir === 0 &&
+    !partLimits[0] &&
+    callsOnlyPureLibraryOperators(e)
+  ) {
     const r = exactRationalExponent(power.exponent);
     if (
       r &&
@@ -2580,7 +2585,14 @@ function limitAtFinite(
           isPositiveNear(arg, undefined, x, a, dir, ce, depth)
         ) {
           const ln = (v: Expression) => ce.function('Ln', [v]);
-          return limitDispatch(ln(arg).div(ln(radix)), x, a, dir, ce, depth + 1);
+          return limitDispatch(
+            ln(arg).div(ln(radix)),
+            x,
+            a,
+            dir,
+            ce,
+            depth + 1
+          );
         }
       } else if (radix.isPositive === true && radix.isLess(1) === true) {
         const inverse = ce.function('Log', [arg, ce.One.div(radix)]);
@@ -3587,12 +3599,12 @@ function limitProductAtPosInf(
 
 /**
  * True when `e` contains a number literal with a non-zero imaginary part, or
- * the symbol `ImaginaryUnit`. Such an expression can take complex values for
+ * the constant `ImaginaryUnit`. Such an expression can take complex values for
  * a real argument, so the sign-based strategies do not apply to it.
  */
 export function hasNonRealConstant(e: Expression): boolean {
   if (isNumber(e)) return e.im !== 0;
-  if (isSymbol(e, 'ImaginaryUnit')) return true;
+  if (isLibraryConstant(e, 'ImaginaryUnit')) return true;
   return oo(e).some((op) => hasNonRealConstant(op));
 }
 

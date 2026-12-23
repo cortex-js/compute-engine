@@ -1,3 +1,4 @@
+import { compile } from '../../../src/compile';
 import { ComputeEngine } from '../../../src/compute-engine';
 import { Expression } from '../../../src/math-json/types.ts';
 
@@ -71,11 +72,7 @@ describe('A GLOBAL DECLARATION OF A LIBRARY CONSTANT', () => {
     ).toBe('6');
     expect(
       ce
-        .box([
-          'Block',
-          ['Declare', 'Pi', "'real'", 3],
-          ['Add', 'Pi', 1],
-        ])
+        .box(['Block', ['Declare', 'Pi', "'real'", 3], ['Add', 'Pi', 1]])
         .evaluate()
         .toString()
     ).toBe('4');
@@ -264,7 +261,10 @@ describe('A USER BINDING OF Pi', () => {
     expect(ce.expr(['ComplexRoots', 1, 7]).isEnumerableCollection).toBe(false);
     expect(ce.expr(['ComplexRoots', -1, 7]).isEnumerableCollection).toBe(false);
     expect(
-      ce.expr(['At', ['ComplexRoots', 1, 7], 1]).evaluate().toString()
+      ce
+        .expr(['At', ['ComplexRoots', 1, 7], 1])
+        .evaluate()
+        .toString()
     ).toBe('At(ComplexRoots(1, 7), 1)');
     // Roots with no π: enumerable, and returned
     for (const [z, n] of [
@@ -465,6 +465,119 @@ describe('A USER BINDING OF Pi IN SPECIAL VALUES AND SOLVE', () => {
   });
 });
 
+// CE-4087. `ImaginaryUnit`, `NaN` and the infinities are read as numbers only
+// when the symbol is bound to the library constant: a variable of that name is
+// computed as any other variable.
+describe('A VARIABLE NAMED ImaginaryUnit, NaN OR AN INFINITY', () => {
+  const names = [
+    'ImaginaryUnit',
+    'NaN',
+    'PositiveInfinity',
+    'NegativeInfinity',
+    'ComplexInfinity',
+  ];
+
+  test.each(names)('the parameter %s', (v) => {
+    const ce = new ComputeEngine();
+    const at = (body: Expression, x: Expression) =>
+      ce
+        .box(['Apply', ['Function', body, v], x])
+        .evaluate()
+        .toString();
+    expect(at(['Exp', ['Multiply', 'Pi', v]], 1)).toBe('e^(pi)');
+    expect(at(['Add', ['Multiply', 3, v], v], 2)).toBe('8');
+    expect(
+      at(['Determinant', ['List', ['List', v, 1], ['List', 2, 3]]], 7)
+    ).toBe('19');
+  });
+
+  // The value of each expression is that of the same expression in `x`.
+  test.each(names)('the declared variable %s', (v) => {
+    const values = (name: string) => {
+      const ce = new ComputeEngine();
+      ce.declare(name, 'real');
+      const matrix: Expression = ['List', ['List', name, 1], ['List', 2, 3]];
+      const free = (
+        [
+          ['Add', ['Multiply', 3, name], name],
+          ['Determinant', matrix],
+          ['Transpose', matrix],
+          ['Factor', ['Subtract', ['Power', name, 2], 1]],
+          ['Sqrt', name],
+          ['Exp', ['Multiply', 'Pi', name]],
+        ] as Expression[]
+      ).map((x) =>
+        ce
+          .box(x)
+          .evaluate()
+          .subs({ [name]: 5 })
+          .N()
+          .toString()
+      );
+      ce.assign(name, 5);
+      return [...free, ce.symbol(name).valueOf()];
+    };
+    expect(values(v)).toEqual(values('x'));
+    expect(values(v).at(-1)).toBe(5);
+  });
+
+  test('an engine without the library that defines the constant', () => {
+    const ce = new ComputeEngine({ libraries: ['core'] });
+    expect(ce.box(['Multiply', 2, 'NaN']).operator).toBe('Multiply');
+    expect(ce.symbol('NaN').valueOf()).toBe(NaN);
+    ce.declare('NaN', 'real');
+    ce.assign('NaN', 5);
+    expect(ce.symbol('NaN').valueOf()).toBe(5);
+  });
+
+  test('a bound named PositiveInfinity of the integral of a Boole', () => {
+    const ce = new ComputeEngine();
+    const e: Expression = [
+      'Integrate',
+      ['Function', ['Boole', ['Less', 'y', 'x']], 'x', 'y'],
+      ['Limits', 'x', 0, 1],
+      ['Limits', 'y', 0, 'PositiveInfinity'],
+    ];
+    expect(ce.box(e).evaluate().toString()).toBe('1/2');
+    ce.declare('PositiveInfinity', 'real');
+    expect(ce.box(e).evaluate().operator).toBe('Integrate');
+  });
+
+  // Compiled code declines an order or a depth that is not a constant, as it
+  // does for a variable of any other name.
+  test.each(['Norm', 'Flatten'])('the compiled %s of a variable', (op) => {
+    const ce = new ComputeEngine();
+    const e: Expression = [
+      op,
+      ['List', ['List', 1, 2], ['List', 3, 4]],
+      'PositiveInfinity',
+    ];
+    if (op === 'Norm') e[1] = ['List', 3, 4];
+    expect(compile(ce.box(e), { fallback: false }).run!({})).toEqual(
+      op === 'Norm' ? 4 : [1, 2, 3, 4]
+    );
+    ce.declare('PositiveInfinity', 'integer');
+    expect(() => compile(ce.box(e), { fallback: false })).toThrow(
+      `Could not compile: ${op}`
+    );
+  });
+
+  test('without a user binding, the names are the constants', () => {
+    const ce = new ComputeEngine();
+    const cases: [Expression, string][] = [
+      [['Power', 'ImaginaryUnit', 2], '-1'],
+      [['Exp', ['Multiply', 'ImaginaryUnit', 'Pi']], '-1'],
+      [['Multiply', 2, 'NaN'], 'NaN'],
+      [['Multiply', 2, 'NegativeInfinity'], '-oo'],
+      [['Exp', 'NegativeInfinity'], '0'],
+    ];
+    for (const [input, expected] of cases)
+      expect(ce.box(input).evaluate().toString()).toBe(expected);
+    expect(ce.symbol('NaN').valueOf()).toBe(NaN);
+    expect(ce.symbol('PositiveInfinity').valueOf()).toBe(Infinity);
+  });
+});
+
 // A `Declare` in a block stores its value with each symbol that reads a
 // local of the block replaced by the value of that local. A result that the
 // engine built with the library π holds a symbol bound to the library constant, and
@@ -476,9 +589,7 @@ describe('CE-103: A BLOCK LOCAL NAMED Pi AND A RESULT BUILT WITH π', () => {
     ['Divide', 1, ['Power', 'n', 2]],
     ['Limits', 'n', 1, 'PositiveInfinity'],
   ];
-  const localPi: Expression[] = [
-    ['Declare', 'Pi', "'real'", 3],
-  ];
+  const localPi: Expression[] = [['Declare', 'Pi', "'real'", 3]];
 
   test('an assigned closed form keeps the library π', () => {
     const ce = new ComputeEngine();

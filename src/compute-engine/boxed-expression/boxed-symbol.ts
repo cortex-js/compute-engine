@@ -16,6 +16,7 @@ import type {
 import { isValidSymbol, validateSymbol } from '../../math-json/symbols.js';
 import {
   hidesLibraryBinding,
+  isLibraryConstant,
   isQualifiedName,
   libraryFn,
   libraryFunction,
@@ -811,19 +812,21 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     console.assert(this.isCanonical || this.isStructural);
     const ce = this.engine;
 
-    if (this.symbol === 'ImaginaryUnit')
+    // A parameter with the name of one of these constants is not the constant
+    // (`isLibraryConstant()`).
+    if (isLibraryConstant(this, 'ImaginaryUnit'))
       return [ce._numericValue({ re: 0, im: 1 }), ce.One];
     if (
-      this.symbol === 'PositiveInfinity' ||
+      isLibraryConstant(this, 'PositiveInfinity') ||
       (this.isInfinity && this.isPositive)
     )
       return [ce._numericValue(Infinity), ce.One];
     if (
-      this.symbol === 'NegativeInfinity' ||
+      isLibraryConstant(this, 'NegativeInfinity') ||
       (this.isInfinity && this.isNegative)
     )
       return [ce._numericValue(-Infinity), ce.One];
-    if (this.symbol === 'NaN') return [ce._numericValue(NaN), ce.One];
+    if (isLibraryConstant(this, 'NaN')) return [ce._numericValue(NaN), ce.One];
 
     return [ce._numericValue(1), this];
   }
@@ -921,7 +924,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
             : undefined;
 
     const ce = this.engine;
-    if (this.symbol === 'ComplexInfinity') return ce.NaN;
+    if (isLibraryConstant(this, 'ComplexInfinity')) return ce.NaN;
     if (e === 0) return ce.NaN;
     if (e === 1) return this;
     if (e === 2) return this.sqrt();
@@ -937,7 +940,7 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
 
   sqrt(): Expression {
     const ce = this.engine;
-    if (this.symbol === 'ComplexInfinity') return ce.NaN;
+    if (isLibraryConstant(this, 'ComplexInfinity')) return ce.NaN;
     // No value-following folds here (`.isSame(0|1|-1)` on a symbol follows
     // its value binding): a mutable symbol's transient value must not leak
     // into the structure this method builds. A number-valued symbol reduces

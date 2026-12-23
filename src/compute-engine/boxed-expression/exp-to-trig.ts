@@ -1,11 +1,12 @@
 import type { Expression } from '../global-types.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
 import { canonicalAngle } from './utils.js';
 
 /** True if the expression carries the imaginary unit anywhere. */
 function containsImaginary(e: Expression): boolean {
   if (isNumber(e)) return e.isComplex;
-  if (isSymbol(e, 'ImaginaryUnit')) return true;
+  if (isLibraryConstant(e, 'ImaginaryUnit')) return true;
   if (isFunction(e)) return e.ops.some(containsImaginary);
   return false;
 }

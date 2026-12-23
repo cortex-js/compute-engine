@@ -41,8 +41,7 @@
   function with a `bind` parameter follows the same rule: with
   `hold function h(f, bind v) { D(f, v) }`, `h(i^3, i)` was `-3` and stays
   unevaluated. `simplify()` of `Expand(D(i^3, i))` was `-3` and keeps the
-  expression. A variable named `ImaginaryUnit` can still be read as the
-  constant.
+  expression.
 
 - **The exponent of a unit does not read a variable** (CE-4058), as a unit name
   does not. After `let n = 2`, `let a = quantity(2, m^n)` and `n = 3`,
@@ -93,6 +92,16 @@
   `3g(x)^(-2)`.
 
 ### Resolved Issues
+
+- **A variable named `ImaginaryUnit`, `NaN` or `PositiveInfinity` is no longer
+  read as the constant** (CE-4087). The integral of
+  `(ImaginaryUnit) => 2 * ImaginaryUnit` from 0 to 2 was `0` and is now `4`, and
+  the function `(ImaginaryUnit) => Exp(Pi * ImaginaryUnit)` gave `-1` at 1 and
+  now gives `e^pi`. After `ce.declare("NaN", "real")`, `3 * NaN + NaN` was `NaN`
+  and is now 4 times the variable. The same applies to `NegativeInfinity` and
+  `ComplexInfinity`. `D(ImaginaryUnit^3, ImaginaryUnit)`, where no declaration
+  makes the name a variable, was `-3` and stays unevaluated, as `D(i^3, i)`
+  does.
 
 - **`trigReduce` of a product of a real exponential or a hyperbolic function with
   a sine or a cosine gives a real expression** (CE-4124). The result had cosines

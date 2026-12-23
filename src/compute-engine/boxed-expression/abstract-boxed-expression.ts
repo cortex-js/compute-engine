@@ -95,6 +95,7 @@ import { extractIntervalBounds } from './inequality-bounds.js';
 import { labelFor } from './explain-labels.js';
 import { latexSerializeOptions } from './latex-serialize-options.js';
 import { isFiniteCount } from './collection-count.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 import { recordObjectRead } from './object-deps.js';
 import {
   containsObject,
@@ -513,12 +514,12 @@ export abstract class _BoxedExpression implements Expression {
    */
   valueOf(): number | number[] | number[][] | number[][][] | string | boolean {
     try {
-      if (this.symbol === 'True') return true;
-      if (this.symbol === 'False') return false;
-      if (this.symbol === 'NaN') return NaN;
-      if (this.symbol === 'PositiveInfinity') return Infinity;
-      if (this.symbol === 'NegativeInfinity') return -Infinity;
-      if (this.symbol === 'ComplexInfinity') return '~oo';
+      if (isLibraryConstant(this, 'True')) return true;
+      if (isLibraryConstant(this, 'False')) return false;
+      if (isLibraryConstant(this, 'NaN')) return NaN;
+      if (isLibraryConstant(this, 'PositiveInfinity')) return Infinity;
+      if (isLibraryConstant(this, 'NegativeInfinity')) return -Infinity;
+      if (isLibraryConstant(this, 'ComplexInfinity')) return '~oo';
       if (this.isInfinity) {
         // Project only a *proven* direction. For an infinity, non-negative
         // implies `+∞` and non-positive implies `-∞` (an infinity cannot be

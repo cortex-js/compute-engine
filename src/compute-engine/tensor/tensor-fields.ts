@@ -15,6 +15,7 @@ import {
 } from '../boxed-expression/type-guards.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 import { float64HoldsNumber } from '../boxed-expression/constraint-subject.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 import { BigDecimal } from '../../big-decimal/index.js';
 import { stripNumericRanges } from '../../common/type/utils.js';
 import { isComplexInfinityValue } from '../../common/type/types.js';
@@ -683,16 +684,19 @@ export function getExpressionDatatype(expr: Expression): TensorDataType {
   // Depending on whether the expr is a literal number, a string, etc,
   // return the appropriate datatype.
 
+  // A variable with the name of one of these constants is read as any other
+  // symbol, below.
   if (isSymbol(expr)) {
-    if (expr.symbol === 'True' || expr.symbol === 'False') return 'bool';
-    if (expr.symbol === 'NaN') return 'float64';
-    if (expr.symbol === 'PositiveInfinity') return 'float64';
-    if (expr.symbol === 'NegativeInfinity') return 'float64';
-    if (expr.symbol === 'ComplexInfinity') return 'complex128';
+    if (isLibraryConstant(expr, 'True') || isLibraryConstant(expr, 'False'))
+      return 'bool';
+    if (isLibraryConstant(expr, 'NaN')) return 'float64';
+    if (isLibraryConstant(expr, 'PositiveInfinity')) return 'float64';
+    if (isLibraryConstant(expr, 'NegativeInfinity')) return 'float64';
+    if (isLibraryConstant(expr, 'ComplexInfinity')) return 'complex128';
     // The imaginary unit is an exact value. A `complex128` cell would read
     // back as a float (`TensorFieldComplex.expression()`), so it
     // uses the `expression` dtype (see the `complex` tier below).
-    if (expr.symbol === 'ImaginaryUnit') return 'expression';
+    if (isLibraryConstant(expr, 'ImaginaryUnit')) return 'expression';
   }
 
   if (isNumber(expr)) {

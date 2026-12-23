@@ -2,6 +2,7 @@ import type { Expression, RuleStep } from '../global-types.js';
 import { isFunction, isSymbol } from '../boxed-expression/type-guards.js';
 import { asFloat, hasFloatOperand } from '../boxed-expression/float-result.js';
 import { isConstantThatMayBeZero } from '../boxed-expression/maybe-zero.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 
 /**
  * Infinity simplification rules consolidated from simplify-rules.ts.
@@ -169,11 +170,11 @@ export function simplifyInfinity(x: Expression): RuleStep | undefined {
     const arg = x.op1;
     if (arg) {
       // exp(+inf) -> +inf
-      if (isSymbol(arg, 'PositiveInfinity')) {
+      if (isLibraryConstant(arg, 'PositiveInfinity')) {
         return { value: ce.PositiveInfinity, because: 'exp(+inf) -> +inf' };
       }
       // exp(-inf) -> 0
-      if (isSymbol(arg, 'NegativeInfinity')) {
+      if (isLibraryConstant(arg, 'NegativeInfinity')) {
         return { value: ce.Zero, because: 'exp(-inf) -> 0' };
       }
     }

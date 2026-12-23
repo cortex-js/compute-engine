@@ -22,6 +22,7 @@ import {
 } from '../boxed-expression/compare.js';
 import { expandAll } from '../boxed-expression/expand.js';
 import { asExactSmallInteger } from '../boxed-expression/numerics.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 import { angularChainFactor } from './angular-unit.js';
 
 type Point = { x: Expression; y: Expression };
@@ -396,7 +397,7 @@ export function genericZeroVerdict(c: Expression): boolean | undefined {
  */
 export function hasIrrationalAlgebraic(e: Expression): boolean {
   if (isNumber(e)) return e.isExact && e.isRational !== true;
-  if (isSymbol(e)) return e.symbol === 'ImaginaryUnit';
+  if (isSymbol(e)) return isLibraryConstant(e, 'ImaginaryUnit');
   if (!isFunction(e)) return false;
   const op = e.operator;
   if (op === 'Sqrt' || op === 'Root') return true;

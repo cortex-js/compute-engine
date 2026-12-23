@@ -62,9 +62,9 @@ describe('numberLiteralOf: the .unknowns gate', () => {
   });
 
   test('a partially-numericizable symbolic identity also declines — do NOT gate a numeric probe', () => {
-    // `(⁴√b/⁴√a)² − √b/√a` is identically zero for all a, b. `simplify()`
-    // cannot see it, but `.N()` can: partial numericization floats the
-    // exponents, both terms become `b^0.5·a^-0.5`, and Add folds them.
+    // `(⁴√b/⁴√a)² − √b/√a` is identically zero for all a, b, and `.N()`
+    // sees it: partial numericization floats the exponents, both terms become
+    // `b^0.5·a^-0.5`, and Add folds them.
     //
     // This is why the gate must NOT be pushed into a site that exists to probe
     // a symbolic expression numerically. Gating Rubi's `zeroQ` on it lost a
@@ -75,8 +75,8 @@ describe('numberLiteralOf: the .unknowns gate', () => {
       '\\left(\\frac{\\sqrt[4]{b}}{\\sqrt[4]{a}}\\right)^2 - \\frac{\\sqrt{b}}{\\sqrt{a}}'
     );
     expect(s.unknowns).toEqual(['a', 'b']);
-    expect(s.simplify().isSame(0)).toBe(false); // simplify cannot see it
-    expect(s.N().isSame(0)).toBe(true); // an ungated probe can
+    expect(s.simplify().isSame(0)).toBe(true);
+    expect(s.N().isSame(0)).toBe(true); // an ungated probe sees it too
     expect(numberLiteralOf(s)).toBeUndefined(); // the gate declines it
   });
 
