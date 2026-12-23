@@ -429,6 +429,12 @@ export function hiddenValueReadCount(): number {
   return hiddenValueReads;
 }
 
+/** Count a read of a hidden value: `zeroOfHiddenValue()` made one, or a
+ * recorded derivative that needed one is used again. */
+export function noteHiddenValueRead(): void {
+  hiddenValueReads += 1;
+}
+
 /**
  * Is the operator definition of `opSym` the one of the standard library of
  * the engine: the binding of the system scope, by identity, and not one of a
@@ -2985,7 +2991,7 @@ function zeroOfConstantSymbol(expr: Expression): Expression | undefined {
  * the value names a point and gives no zero of one shape.
  */
 function zeroOfHiddenValue(expr: Expression): Expression | undefined {
-  hiddenValueReads += 1;
+  noteHiddenValueRead();
   return inFormulaCaller(() => {
     const value = expr.value;
     if (value === undefined || !isTransitivelyPure(value)) return undefined;

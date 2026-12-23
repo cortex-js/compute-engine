@@ -29,7 +29,8 @@ export interface DocumentEnvironment {
 export interface DocumentImports {
   /** Prepare a revision using these imports. If supplied, the type policy
    * proposes additional row contracts from this preparation's evidence. The
-   * revision reports the accepted proposals in `promotedContracts`.
+   * revision reports the accepted proposals in `promotedContracts` and the
+   * others in `rejectedContracts`.
    *
    * With `previous`, an open revision prepared by these imports, a
    * definition row is not checked again when its source (its LaTeX and its

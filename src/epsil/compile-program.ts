@@ -352,7 +352,11 @@ function compileUnit(
                 const words =
                   experimentalWords && !host ? planWords(plan) : undefined;
                 machine = lowerMachineProgram(
-                  names, plan, observation, words, inspectSelection
+                  names,
+                  plan,
+                  observation,
+                  words,
+                  inspectSelection
                 );
               }
             : undefined,

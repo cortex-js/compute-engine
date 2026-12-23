@@ -21,6 +21,7 @@ type Entry = {
   route: Route;
   range?: readonly [number, number];
   slot?: number;
+  implementation?: string;
   arity?: number | 'dynamic';
   math?: string;
   tensor?: string;
@@ -62,7 +63,10 @@ export function machineSelection() {
 
   return {
     record,
-    finish(math: ReadonlySet<string>, tensors: ReadonlySet<string>): MachineSelection {
+    finish(
+      math: ReadonlySet<string>,
+      tensors: ReadonlySet<string>
+    ): MachineSelection {
       return Object.freeze({
         entries: Object.freeze(entries),
         math: Object.freeze([...math]),

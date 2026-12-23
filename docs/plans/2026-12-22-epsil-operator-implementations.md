@@ -1,0 +1,289 @@
+# Definition-driven implementations for compiled Epsil
+
+Reviewed design proposal, based on `5db4d05b3`. This extends the
+[selection design](2026-12-22-epsil-service-selection.md) and
+[Phase W measurements](../epsil/machine-phase-w.md). Start in the private
+structured standalone compiler. Public APIs, Tycho profiles, precision
+defaults and other targets stay unchanged.
+
+## The promise to a library author
+
+A new ordinary standard-library operation in an attested family within
+the supported eager value contract works in a compiled unit with a Core
+provider. Its author supplies
+the usual definition and tests. No compiler edit, entry in a second name
+table, target-specific implementation or new spelling rule is required.
+An optional registration can make the same operation faster. A genuinely
+new evaluation convention, representation or IR primitive may require
+compiler work.
+
+Measure this by adding a previously unknown operation after the compiler
+has been built. The test must pass through parsing, checking, compilation,
+linking and two executions with changing data. Calling a dispatch helper
+directly would miss the principal integration risk.
+
+## What changes
+
+Today [planServices](../../src/epsil/machine-services.ts) skips names outside
+its signature table and math set. It recognizes numeric Sort explicitly,
+[the verifier](../../src/epsil/machine-plan.ts) supplies a Sort predicate,
+and the tensor builder knows the implementation ID. The slot split works,
+but each new specialization would repeat these edits. Qualified names have
+a separate math-only path. The inventory's synthetic head queries have no
+typed operands.
+
+Make the resolved **definition and overload** the unit of eligibility.
+Keep a generic selector and reusable evidence predicates in the compiler.
+Keep optimization choices beside the library definition. Keep executable
+kernels in the target or provider. Reuse the existing service plan,
+numerical IR, diagnostic report and linker. There is no additional optimizer.
+
+The [compile hook](../../src/compute-engine/types-expression.ts) can return
+an expression rewrite or defer with `undefined`. Returning target code
+as text is unsupported. Preserve precedence and recursion rules inside
+shared IR lowering. A successful rewrite retains the dependencies of
+its lowered result. Never run a hook to enumerate capabilities. A throw
+or unsupported legacy result declines. The hook cannot certify a service.
+
+## Registration and identity
+
+Install a private immutable catalog through the library loader. Only the
+trusted build configuration can supply it. Ordinary custom libraries and
+host code cannot opt themselves in. Each audited family table declares
+a versioned value-call contract and any exclusions. For example, a table
+with `valueCalls: { contract: 'scalar-v1', exclude: [...] }` promises the
+domain, effects, termination and transport guarantees below for every
+mechanically eligible member outside its exclusions. A new member inherits
+that promise. Require declared conformance cases covering domain edges
+and result representation for each eligible member before accepting an
+attested catalog. Run them in library validation. These cases exercise
+the author's guarantee and cannot establish totality. Missing attestation
+has its own refusal reason. Neither standard-library origin nor implicit
+purity suffices.
+
+Optional data beside that table describes exceptions and optimizations.
+Associate it with the actual installed definition after deferred loading,
+and where relevant a Core-resolved signature arm. Keep the association
+in engine-owned state. This keeps target imports out of the library and
+leaves public definition types unchanged.
+
+The following is illustrative data for the library loader. The fields
+are proposed internal contracts.
+
+```ts
+{
+  definition: sortDefinition,
+  alternatives: [{
+    target: 'javascript-machine',
+    args: [{ type: 'list<real>', storage: 'dense-real-list' }],
+    result: 'fresh-real-list',
+    implementation: 'js-tensor/Sort.numeric',
+    abi: 1
+  }]
+}
+```
+
+The argument vector describes the exact supplied arity after Core's
+resolution. Here it excludes keys, comparators, spread and callable
+references. It restricts an existing signature and cannot add an overload.
+For generic arms, use Core's instantiated types. For several alternatives
+use explicit declaration order, first proven match wins. Reject duplicate
+or malformed registrations, unavailable predicate vocabulary and incompatible
+provider contracts at installation. Optional targets absent from a build
+are ineligible. A missing implementation **after selection** fails linking.
+
+An existing kernel can be referenced by ID alone. A new unboxed helper
+also needs a provider factory registration declaring its version,
+argument and result representations, effects, failure convention,
+dependencies and lifetime. This is executable library/target work outside
+the selector. Reject duplicate provider-qualified IDs before merging
+tables. Instantiate retained factories only, in dependency order. Reject
+cycles, missing dependencies and incompatible versions before entry.
+An IR alternative must lower through an existing supported
+IR operation and its verifier. Data cannot inject source code.
+
+For a standard library use an immutable catalog snapshot with stable
+library, definition and overload IDs and a revision covering semantics,
+registrations and policy. Link across fresh engines using that snapshot,
+never object identity across engines or name equality. Locally associate
+the installed objects with those IDs. An extension gets a new
+identity. Initially reject replacements of built-ins at installation.
+A revised family can add an arm under a fresh catalog revision. Revalidate
+all affected routes, including legacy ones. Pin provider and catalog
+generation at link and check freshness before each run. Include both
+identities in cache keys. Never resolve by name again after entry.
+
+## The default Core call
+
+Pass the same catalog to [compileUnit](../../src/epsil/compile-program.ts),
+every scratch engine used for preparation or fusion and the isolated
+machine-precision provider. The acceptance fixture adds a trusted table
+through this loader. Build the [Epsil name view](../../src/epsil/resolve-library-names.ts)
+per catalog revision instead of relying on the process-wide standard
+cache. Preserve reserved words, aliases, lexical ownership and module
+resolution. Exclude ambient notebook definitions and arbitrary host code.
+
+First support a deliberately small contract.
+
+- Trusted installed library definition, synchronous value handler,
+  effect-free call with no state reads, capabilities, draws, callbacks,
+  hidden binders or scope changes. A user declaration, an assigned JS
+  function or the default value of a purity flag cannot prove trust.
+- One resolved fixed-arity call, ordinary eager value operands and a
+  lossless machine boundary. Start with finite real scalars and booleans.
+  No optional, named, spread, lazy, threaded, conditional, missing,
+  unit-bearing, symbolic or collection operands in the first adapter.
+  Exclude a case if result representation, domain or failure behavior is
+  unknown. Expressions with static errors remain invalid.
+- The library must guarantee the indicated value contract. For new
+  trusted libraries adopt this as a documented family-level invariant
+  with conformance tests. Existing libraries with incomplete metadata
+  migrate by audited family. Mere presence of an evaluate handler or a
+  real return annotation cannot prove totality. Unattested families
+  stay closed. An ordinary new member of a conforming family inherits
+  the guarantee, subject to the checks above.
+
+For scalar-v1, snapshot each required live input once before entry.
+Check finiteness on that copy for real slots used by this contract.
+Reject a failed check before any statement. Require static evidence for
+intermediate operands. Even finite x does not justify passing x*x to a
+finite-only service. Decline during preparation unless another route
+covers the full domain. A real result contract must specify how to carry
+overflow, infinities and NaN when possible. Never treat a valid machine
+NaN as a provider failure.
+
+A new internal Core value-call entry is a prerequisite. Factor it from
+the shared machinery in [Core evaluation](2026-12-22-one-evaluation-core.md).
+That project alone does not supply this interface. Prepare an immutable
+descriptor at link. Execute it with already evaluated values once each
+in verified order, in machine numerical approximation mode. Share Core
+validation, handler dispatch and result processing. Skip expression
+construction, canonical rewrites and operand evaluation at execution.
+Exclude definitions that depend on these steps unless preparation
+proves equivalent semantics. No raw handler calls from generated code,
+arbitrary AST, caller scope or interpreter retry.
+
+Preparation returns a callable or a decline. Execution returns a value
+or a site error. An unevaluated result or unexpected redispatch violates
+the contract. Internal boxing is allowed only with a codec preserving
+binary64, signed zero and machine provenance even for integral doubles.
+Ordinary number construction can intern zero and exact integers. Prove
+the codec separately or keep real calls disabled and start with booleans.
+Future contracts may cover complex values, copied lists and scoped
+symbolic handles. An undecided symbolic Sort cannot satisfy a list demand.
+
+A provider contract violation, cancellation or runtime error reports the
+originating site once and terminates that activation. No replay after
+effects. Ordinary machine caveats follow the
+[compilation model](../COMPILATION-MODEL.md). Enforce budget and blocking
+policy before selection. A native-only unit needs no live Core provider.
+A linked artifact can share immutable descriptors. Give each execution
+fresh mutable state and prevent a handler from changing the catalog
+seen by an active call.
+
+## Planning and linking
+
+1. Check the complete source and host policy before fusion. Have Core
+   record the raw occurrence, installed definition, declared arm,
+   instantiated types, dispatch finality, evaluation order, site and
+   result demand. Preserve qualified identity and rewrite provenance.
+   A matching head or whole signature cannot supply this evidence.
+   Require a Core verdict that dispatch is invariant across all allowed
+   values and codec conversions. A currently selected arm can still be
+   open. Initially decline open calls on the new routes, even when result
+   codecs agree. An arm ID describes evidence and cannot force handler
+   dispatch. Gate **every** shortcut, including spelling-based reboxing,
+   closed preparation, fusion and legacy services, on verified definition
+   identity and applicable semantics. Missing evidence disables that
+   shortcut. Preserve independently verified general routes.
+
+2. Classify control, held arguments, binders and callbacks before eager
+   selection. Keep their existing planners. Preserve the caller's formula
+   bindings, including calculus variables, and the timing of captures.
+   NSolve remains a prepared or injected equation service. Its numerical
+   result does not turn its held operands into eager values.
+3. Apply legal closed preparation, then shared IR lowering with its
+   existing hook precedence and fusion. For residual eager calls try
+   registered alternatives in order, then verified legacy services,
+   then the default Core contract. Match checked types, representation,
+   effects, policy and capabilities before erasure. A missing name or
+   arity in a legacy table is a miss and selection continues. A semantic
+   refusal such as unsafe evaluation order ends selection before effects.
+   Record a precise reason. Never switch providers after entry.
+
+4. Validate every occurrence before sharing. Intern retained slots by
+   implementation ID, ABI, compatible argument and result codecs,
+   failure and lifetime contract and provider identity. Include the
+   resolved definition and arm in a generic Core slot. Share a native
+   slot across compatible arities only when its contract supports them.
+   Keep per-site order, diagnostics and bindings separate. Preserve
+   implicit math and tensor dependencies and activation-local state.
+5. Report candidate, selected route, implementation, proof or refusal,
+   dependencies and source range in the private diagnostics. Retain
+   only selected requirements after host-aware lowering. Validate all
+   external requirements and backing kernels before any user statement.
+
+## Migration and acceptance
+
+0. **Prove resolution and transport.** For literal-zero and general real
+   overloads with distinct boolean answers, exercise 0 and 2 on one link
+   through a verified general route or require pre-entry decline. Reject
+   built-in replacements of Sin and Length before they can affect sin(x),
+   sin(x)+1 or length(xs). Test real identity with Object.is on -0,
+   a subnormal and a large double. Check machine provenance at 2 and 2.5
+   with a numerical logarithm, overflow results, and refusal of unproved
+   `x*x` inputs. Verify one read per live slot. Boolean-only experiments
+   may proceed independently. Gate 1 requires the real codec to pass.
+1. **Prove the default path first.** Add a test-only trusted eager
+   definition with signature `(real) -> boolean` implementing a finite
+   threshold predicate. Use a fresh canonical name, an external real
+   input and two different inputs on one link. Verify JIT-off parity,
+   one provider call per reached occurrence, no calls during compilation,
+   no calls on a skipped branch and no evaluation of a whole AST. Repeat
+   with a second name without touching compiler or adapter code. Test
+   absent provider before print, stale links, local shadowing, overrides,
+   bad result, throwing provider, cancellation and non-finite inputs.
+   Register an unboxed provider for the first new name on the same
+   build. Toggle registration and assert equal values and effects, a
+   route change, zero Core calls or boxing on a native-only link and
+   failure before print when the selected implementation is missing.
+   Add an eligible arity to an existing family operator under a new
+   revision and verify that the old signature table cannot block it.
+2. **Move Sort.** Replace the Sort-specific selector and verifier callback
+   with definition data and generic representation evidence. Reuse the
+   current JS helper as a registered provider. Preserve the general Sort
+   contract for text, tuples, unknown inputs and callbacks. Test mixed
+   slot orders, source aliases, a qualified call, signed zero, NaNs,
+   stable ordering, mutation and replay. A qualified spelling that
+   previously declined is a separate admission change. Remove displaced
+   compiler branches in the same increment.
+3. **Prove reuse.** Add a second specialization using only existing
+   predicates and a provider registration. Use Length on proven dense
+   lists as the candidate. Preserve grapheme semantics for strings.
+   Verify an unchanged compiler build accepts the registration. Measure
+   compile, link, replay, code size, provider calls and boxing. Compare
+   the unboxed path against the current implementation.
+4. **Classify all libraries.** Extend the generated
+   [inventory](../../scripts/epsil-library.ts) with default eligibility,
+   alternatives, missing evidence and per-profile refusals. Exercise
+   individual signature arms and distinguish untested from unsupported.
+   Compare full application results, logs, diagnostics and repeated runs
+   in both arithmetic profiles. Report compiler branches removed and
+   new registrations separately. Keep Tycho, exact arithmetic and public
+   extension APIs outside this rollout.
+
+The release criterion for each migrated family is a new ordinary operation
+working without a compiler edit, a rejected unsafe operation with a source
+diagnostic, and no regressions in value, shape, effect order or replay.
+The current inventory and application counts do not predict how many
+operations qualify. Publish measured coverage before widening the default.
+
+## Review decisions
+
+Independent Codex and Claude reviews identified open dispatch and
+numeric transport as prerequisites. This design puts both in gate 0.
+Codex also prompted the override and new-name specialization tests.
+Claude prompted explicit family trust, catalog-scoped names, provider
+factories and the legacy arity test. The first adapter accepts checked
+finite real inputs to limit the promise made by existing handlers.
+Supporting exceptional inputs requires a contract that covers them.

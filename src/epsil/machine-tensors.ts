@@ -6,7 +6,12 @@ import {
   modularNullSpaceBasis,
 } from '../compute-engine/library/linear-algebra.js';
 import { isPrimeBigint } from '../compute-engine/numerics/primes.js';
-import { SYS_HELPERS } from '../compute-engine/compilation/javascript-runtime.js';
+import { JS } from '../compute-engine/compilation/ir/print-js.js';
+import {
+  SYS_HELPERS,
+  createSysRuntime,
+  twoStageRunner,
+} from '../compute-engine/compilation/javascript-runtime.js';
 import { compile, type ComputeEngine } from '../compute-engine.js';
 
 export const tensors = new Set([
@@ -74,12 +79,13 @@ function rank(value: unknown): number {
 /** The shared IR checks inner dimensions. Dynamic ranks require separate
  * entries because the result may be a scalar, vector or matrix. */
 export function machineTensors(
-  ce: ComputeEngine,
+  engine: () => ComputeEngine,
   required: ReadonlySet<string>
 ) {
   const vector = 'vector<real>';
   const matrix = 'matrix<real>';
   function kernel(op: string, left: string, right?: string) {
+    const ce = engine();
     ce.pushScope();
     try {
       ce.declare('xx', left);
@@ -93,6 +99,16 @@ export function machineTensors(
     }
   }
   const services: Record<string, (...args: Tensor[]) => unknown> = {};
+  if (required.has('Sort.numeric')) {
+    // Integer and real vectors use the same self-contained JS helper.
+    // Link it once without building a scratch engine for a fixed call.
+    services['Sort.numeric'] = twoStageRunner(
+      createSysRuntime(),
+      JS.helpers._sort,
+      ['xs'],
+      'return _sort(xs);'
+    );
+  }
   if (required.has('MatrixMultiply') || required.has('Dot')) {
     const products = [
       kernel('Dot', vector, vector),

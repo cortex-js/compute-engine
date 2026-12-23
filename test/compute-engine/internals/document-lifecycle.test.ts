@@ -1670,8 +1670,16 @@ describe('Document type policy', () => {
     );
     try {
       expect(revision.rowErrors.size).toBe(0);
+      // Each type is accepted or rejected alone: `r` keeps the type of `q`.
       expect([...revision.promotedContracts!]).toEqual([
         ['h', { formalTypes: { p: 'real' } }],
+        ['r', { formalTypes: { q: 'real' } }],
+      ]);
+      // `k` states the type of `q`, so the policy cannot propose one.
+      expect([...revision.rejectedContracts!]).toEqual([
+        ['f', { formalTypes: { p: 'tuple<real, real>' } }],
+        ['g', { formalTypes: { p: 'tuple<real, real>' } }],
+        ['r', { resultType: 'string' }],
       ]);
       const scope = revision.scope;
       expect(doc.ce.parse('f(2)', { scope }).evaluate().json).toBe(2);
@@ -1748,6 +1756,273 @@ describe('Document type policy', () => {
       }
     } finally {
       doc.dispose();
+    }
+  });
+
+  test('the type of a call passes through a chain of functions', () => {
+    const doc = document();
+    const names = ['a', 'b', 'c', 'd', 'g', 'h'];
+    const revision = doc.prepare([
+      { id: 'v', latex: 'v=a((1,2))' },
+      ...names.map((name, i) => ({
+        id: name,
+        latex: `${name}(p)=${i < 5 ? names[i + 1] + '(p)' : 'p+p'}`,
+      })),
+    ]);
+    try {
+      expect(revision.rowErrors.size).toBe(0);
+      expect([...revision.promotedContracts!]).toEqual(
+        names.map((name) => [name, { formalTypes: { p: 'tuple<real, real>' } }])
+      );
+      expect(revision.rejectedContracts!.size).toBe(0);
+      expect(
+        doc.ce.expr('v', { scope: revision.scope }).evaluate().json
+      ).toEqual(['Tuple', 2, 4]);
+    } finally {
+      revision.dispose();
+      doc.dispose();
+    }
+  });
+
+  test('the policy sees a rejected type and can propose another', () => {
+    const doc = document();
+    const seen: unknown[] = [];
+    const revision = doc.prepare(
+      [
+        { id: 'f', latex: 'f(p)=p+1' },
+        { id: 'v', latex: 'v=f(2)' },
+      ],
+      ({ promotedContracts, rejectedContracts }) => {
+        seen.push([[...promotedContracts!], [...rejectedContracts!]]);
+        const p = rejectedContracts!.has('f') ? 'real' : 'string';
+        return new Map([['f', { formalTypes: { p } }]]);
+      }
+    );
+    try {
+      expect(seen).toEqual([
+        [[], []],
+        [[], [['f', { formalTypes: { p: 'string' } }]]],
+        [[['f', { formalTypes: { p: 'real' } }]], []],
+      ]);
+      expect(revision.rowErrors.size).toBe(0);
+      expect(revision.rejectedContracts!.size).toBe(0);
+    } finally {
+      revision.dispose();
+      doc.dispose();
+    }
+  });
+
+  test('an accepted type that refuses a call typed later is withdrawn', () => {
+    const doc = document();
+    // `b` gets a number from `w` in the first round, and the point of `v`,
+    // through `z` and `a`, in the third.
+    const revision = doc.prepare([
+      { id: 'b', latex: 'b(p)=p+p' },
+      { id: 'w', latex: 'w=b(2)' },
+      { id: 'a', latex: 'a(p)=b(p)' },
+      { id: 'z', latex: 'z(p)=a(p)' },
+      { id: 'v', latex: 'v=z((3,4))' },
+    ]);
+    try {
+      expect(revision.rowErrors.size).toBe(0);
+      const point = { formalTypes: { p: 'tuple<real, real>' } };
+      expect(revision.promotedContracts!.get('z')).toEqual(point);
+      expect(revision.promotedContracts!.get('a')).toEqual(point);
+      // The first type of `b`, `real`, refuses the call in `a`.
+      expect(revision.promotedContracts!.get('b')).toEqual({
+        formalTypes: { p: 'real | tuple<real, real>' },
+      });
+      expect(revision.rejectedContracts!.size).toBe(0);
+      const { scope } = revision;
+      expect(doc.ce.expr('w', { scope }).evaluate().json).toBe(4);
+      expect(doc.ce.expr('v', { scope }).evaluate().json).toEqual([
+        'Tuple',
+        6,
+        8,
+      ]);
+    } finally {
+      revision.dispose();
+      doc.dispose();
+    }
+  });
+
+  test.each([
+    ['alone', undefined, []],
+    // The evidence of the refused calls of `b` is the same before and after
+    // the call in `a` is refused.
+    [
+      'beside a call that is refused from the start',
+      { q: 'real' },
+      [{ id: 'k', latex: 'k=b((1,2),(3,4))' }],
+    ],
+  ])(
+    'only the parameter that refuses is withdrawn, %s',
+    (_label, stated, others) => {
+      const { ce, dispose } = document();
+      const environment = createDocumentEnvironment(ce, () => {});
+      const imports = environment.createImports(() => {});
+      const base = latexSyntax(ce);
+      // `b` has two parameters, which `latexSyntax()` does not read.
+      const syntax: DocumentSyntax = {
+        ...base,
+        recognize: (row, ...rest) =>
+          row.id === 'b'
+            ? { role: 'function', head: { name: 'b', params: ['p', 'q'] } }
+            : base.recognize(row, ...rest),
+      };
+      const revision = imports.prepare(
+        [
+          { id: 'b', latex: 'b(p,q)=p q', formalTypes: stated },
+          { id: 'w', latex: 'w=b(2,2)' },
+          { id: 'a', latex: 'a(p)=b(p,3)' },
+          { id: 'z', latex: 'z(p)=a(p)' },
+          { id: 'v', latex: 'v=z((3,4))' },
+          ...others,
+        ],
+        syntax,
+        undefined,
+        {
+          typePolicy: ({ definitions }) =>
+            new Map(
+              definitions.map((row) => [
+                row.id,
+                {
+                  formalTypes: Object.fromEntries(
+                    row.params.flatMap((param, i) => {
+                      const type = row.callSiteTypes?.[i];
+                      return type === undefined ? [] : [[param, type]];
+                    })
+                  ),
+                },
+              ])
+            ),
+        }
+      );
+      try {
+        expect(revision.promotedContracts!.get('a')).toEqual({
+          formalTypes: { p: 'tuple<real, real>' },
+        });
+        expect(revision.promotedContracts!.get('b')).toEqual({
+          formalTypes: {
+            p: 'real | tuple<real, real>',
+            ...(stated === undefined ? { q: 'real' } : {}),
+          },
+        });
+        expect(revision.rejectedContracts!.has('b')).toBe(false);
+      } finally {
+        revision.dispose();
+        imports.dispose();
+        environment.dispose();
+        dispose();
+      }
+    }
+  );
+
+  test('a withdrawal that shows another refusal withdraws that type too', () => {
+    const doc = document();
+    // With the point type of `h`, `f` refuses its argument. `k` reads `h`, so
+    // the refusal of `g` shows only once the type of `f` is withdrawn.
+    const revision = doc.prepare([
+      { id: 'f', latex: 'f(t)=t' },
+      { id: 'g', latex: 'g(t)=t' },
+      { id: 'w', latex: 'w=f(2)' },
+      { id: 'u', latex: 'u=g(2)' },
+      { id: 'h', latex: 'h(t)=f(t)' },
+      { id: 'k', latex: 'k(t)=g(h(t))' },
+      { id: 'z', latex: 'z(t)=h(t)' },
+      { id: 'v', latex: 'v=z((3,4))' },
+    ]);
+    try {
+      expect(revision.rowErrors.size).toBe(0);
+      const point = { formalTypes: { t: 'tuple<real, real>' } };
+      const both = { formalTypes: { t: 'real | tuple<real, real>' } };
+      expect([...revision.promotedContracts!]).toEqual([
+        ['f', both],
+        ['g', both],
+        ['h', point],
+        ['z', point],
+      ]);
+    } finally {
+      revision.dispose();
+      doc.dispose();
+    }
+  });
+
+  test('a policy that never stops proposing rejected types ends', () => {
+    const doc = document();
+    let calls = 0;
+    const revision = doc.prepare(
+      [
+        { id: 'f', latex: 'f(p)=p' },
+        { id: 'v', latex: 'v=f(2)' },
+      ],
+      () => {
+        const type = 'tuple<' + Array(++calls).fill('string').join(', ') + '>';
+        return new Map([['f', { formalTypes: { p: type } }]]);
+      }
+    );
+    try {
+      expect(calls).toBe(4);
+      expect(revision.promotedContracts!.size).toBe(0);
+      expect(revision.rejectedContracts!.has('f')).toBe(true);
+      expect(revision.rowErrors.size).toBe(0);
+    } finally {
+      revision.dispose();
+      doc.dispose();
+    }
+  });
+
+  test.each([
+    // The type refuses the argument of the call in `v7`.
+    ['tuple<real, real>', 'v7=f_7(2)', ''],
+    // The type makes the body of `f_7` an error.
+    ['string', 'v7=2', ''],
+    // The row is an error with or without the type.
+    ['real', 'v7=2', 'f_{7}(p)=p+\\sin((1,2),3)'],
+  ])('one bad type of many (%s) costs one more draft', (bad, call, body) => {
+    const { ce, dispose } = document();
+    const environment = createDocumentEnvironment(ce, () => {});
+    const imports = environment.createImports(() => {});
+    const syntax = latexSyntax(ce);
+    let drafts = 0;
+    const rows = Array.from({ length: 16 }, (_, i) => [
+      { id: 'f' + i, latex: (i === 7 && body) || `f_{${i}}(p)=p+1` },
+      { id: 'v' + i, latex: i === 7 ? call : `v${i}=f_{${i}}(2)` },
+    ]).flat();
+    const revision = imports.prepare(
+      rows,
+      {
+        ...syntax,
+        split(source) {
+          if (source === rows[0].latex) drafts += 1;
+          return syntax.split(source);
+        },
+      },
+      undefined,
+      {
+        typePolicy: ({ definitions }) =>
+          new Map(
+            definitions
+              .filter(({ role }) => role === 'function')
+              .map(({ id }) => [
+                id,
+                { formalTypes: { p: id === 'f7' ? bad : 'real' } },
+              ])
+          ),
+      }
+    );
+    try {
+      expect(revision.promotedContracts!.size).toBe(15);
+      expect([...revision.rejectedContracts!]).toEqual([
+        ['f7', { formalTypes: { p: bad } }],
+      ]);
+      // No type, every type, and every type but the bad one.
+      expect(drafts).toBe(3);
+    } finally {
+      revision.dispose();
+      imports.dispose();
+      environment.dispose();
+      dispose();
     }
   });
 });

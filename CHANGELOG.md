@@ -4,6 +4,191 @@
   `((1+x)^(1/x)-e)/x` tends to `-e/2`. From the right,
   `ln(sin(x)*ln(1/x))/ln(x)` tends to `1`. Both stayed unevaluated.
 
+### Behavior Changes
+
+- **An antiderivative, a derivative or a series in a variable with the name of a
+  constant (`i`, `e`) no longer reads the variable as the constant** (CE-4089).
+  `Integrate(2i, i)` was `-1`, `D(i^3, i)` was `-3`, and `Integrate(2e, e)` was
+  the square of the number `e`. They now stay unevaluated: outside the operator,
+  `i` is the imaginary unit, so the antiderivative `i^2` in the variable `i` is
+  still not given. Declare the variable to have it: after
+  `ce.declare("i", "real")`, `Integrate(2i, i)` is `i^2`. A value that does not
+  hold the variable is computed as before: `D(2i, i)` is `2`. A call of a
+  function with a `bind` parameter follows the same rule: with
+  `hold function h(f, bind v) { D(f, v) }`, `h(i^3, i)` was `-3` and stays
+  unevaluated. `simplify()` of `Expand(D(i^3, i))` was `-3` and keeps the
+  expression. A variable named `ImaginaryUnit` can still be read as the
+  constant.
+
+- **The exponent of a unit does not read a variable** (CE-4058), as a unit name
+  does not. After `let n = 2`, `let a = quantity(2, m^n)` and `n = 3`,
+  `unitConvert(a, "cm^3")` was `2000000 cm^3`, a volume, although `a` was made
+  as an area. It now stays unevaluated, as it does when `n` has no value, and
+  `unitDimension(m^n)` is an `unknown-unit` error. A sum or a comparison of such
+  quantities also stays unevaluated: `quantity(2, m^n) + quantity(3, m^n)` was
+  `5 m^n`. To use the value of `n`, write `quantity(2, Evaluate(m^n))`, which is
+  `2 m^2`. The name of a constant is not read either: `unitDimension(m^pi)` is
+  now the same error.
+
+- **A sum over several collections paired by position refuses a set or a
+  dictionary that a call or an index gives** (CE-4083). With
+  `let t: list<collection<integer>> = [set(1, 2, 3), [4, 5]]`,
+  `sum(map((a, b) => a + b, t[1], [1, 2, 3]))` was `12` and
+  `sum(zip(t[1], [1, 2, 3]))` was `(6, 6)`: they paired the elements of the set
+  in the order that the set stores them. Both are now the `incompatible-type`
+  error that `map((a, b) => a + b, t[1], [1, 2, 3])` gives, and so is
+  `1 + map(…)`. So are `product`, `reduce` and `any` over such a `map` when the
+  set is the result of a function. List the collection first with
+  `listFrom(t[1])`. A sum over `t[2]`, a list, is not changed. The sum of
+  another view that refuses its source, such as `sum(reverse(f(1)))` where
+  `f(1)` gives a set, can also be that error where it stayed unevaluated.
+
+### Resolved Issues
+
+- **`evaluateAsync()` keeps the operator of an expression when an operand
+  becomes a list.** The function that the expression was made with is applied to
+  each element, as `evaluate()` does. Before, its name was looked up again in the
+  current scope: an operator declared in a scope that is no longer current was
+  not applied, and another operator with the same name could be applied in its
+  place.
+
+- **An angle in degrees and an angle in radians that differ only after the 16th
+  digit are different** (CE-4093).
+  `180 deg == quantity(3.14159265358979323849, rad)` gave `true`; it now gives
+  `false`, and `<` gives `true`. `Max`, `Min` and `Sort` use the same order.
+  Also, at the default precision, `30 deg` is now equal to `N(pi/6)` radians; it
+  was less. A number with no more digits than a machine number is still compared
+  as one: `180 deg` is equal to `3.141592653589793 rad`, so `Sort` can leave
+  `pi rad`, `180 deg` and `3.141592653589793 rad` in their input order.
+
+- **The editor describes and offers the names that `import all` brings**
+  (CE-4119). When `lib.epsil` exports two functions, `haversine(a, b)` and
+  `area(a)`, after `from "./lib.epsil" import all`, `epsilHover()` described
+  `haversine` as the library function and gave `null` for `area`, and
+  `epsilCompletions()` did not offer `area`. Both now give the type of the
+  module, `(a: real) -> real` for `area`, as after
+  `from "./lib.epsil" import haversine, area`, and the hover also gives the
+  documentation comment. `epsilSignatureHelp()` and `epsilInlayHints()` also
+  read the types of the module, and a type annotation completes its types. In
+  the VS Code extension, a rename of such a name is refused, because it changed
+  the program and not the module.
+
+- **A compiled program can call a function that is written later** (CE-4079), as
+  the interpreter does. `epsil --compile` refused
+  `function g(x: real) -> real { h(x) + 1 }`, then
+  `function h(x: real) -> real { 2 * x }`, then `g(1)`: `h` had to be written
+  before `g`. The value is now `3`. It also refused each function with a `///`
+  documentation comment, and now compiles it.
+
+- **A type can name a parameter or a field with a letter that is not ASCII**
+  (CE-4184), without backticks. `ce.type('(θ: real) -> real')` threw an error,
+  and an Epsil protocol with the member
+  `function m(self: Self, θ: real) -> real` gave "Unknown type `self`". The
+  names are those of an Epsil program: `x₁` is `x_1` and `π` is `Pi`. A type is
+  still written with backticks, ``(`θ`: real) -> real``, and the name of a type
+  is still ASCII. A character that cannot be in a parameter list is now named in
+  the message: "Unexpected character `#`".
+
+- **A call of a local function that is not evaluated yet has the values of the
+  variables that the function reads** (CE-4234). With
+  `function g(c) { let f = z => z + c; if q > 0 { f(1) } else { 0 } }`, `g(5)`
+  is now `If(0 < q, {Apply((z) => z + 5, 1)}, {0})`; it named `c` in place of 5,
+  also in its MathJSON. The same holds for a call `f(x)` in an integral, a sum
+  or a limit that stays symbolic. A local function that calls itself is no
+  longer lost: with a recursive `f`, the result was `If(0 < q, {f(4)}, {0})`,
+  and a `read-before-initialization` error once `q` had a value. A list
+  comprehension in the branch, and a function given by name as in
+  `integrate(f, (0, 1))`, still name the local variables. So does a call that a
+  loop or an inner block stores in an outer variable, for the index and the
+  variables of that block.
+
+- **A function also keeps the value of a constant that it reads in `Simplify`,
+  `Expand`, `Factor` or another operator that holds its argument** (CE-4223).
+  After `const c = 1` and `function g() { Simplify(x + c + 1) }`, a later
+  program with `const c = 100` made `g()` give `x + 101`; it now gives `x + 2`.
+  The same holds for `Solve`, `NSolve`, `JacobianMatrix`, `NIntegrate`,
+  `ReplaceAll` and the other operators of this kind, and when the constant holds
+  a function, as in `Simplify(f(x) + 1)`.
+
+- **A function literal that a host keeps reads the same constant for every kind
+  of element** (CE-4061). With `const c = 1` and
+  `f = ce.box(['Function', ['Add', 'a', 't', 'c'], 'a', 't'])`, a later program
+  with `const c = 10` made `Scan` of `f` over the rows `[[1, 2], [3, 4]]` give
+  `[[11,12],[24,26]]`, although `f` applied to numbers still read 1. It now
+  gives `[[2,3],[6,8]]`. The same holds for `Map` and `Filter` over rows or
+  residue classes, and for `f` given to `ce.declare()` or `ce.assign()` with a
+  matrix signature.
+
+- **The type of a function result follows the constant that the function keeps**
+  (CE-3659, CE-4071). After `const x = 3` and
+  `let g = (n: integer) => if n == 1 { x } else { 0 }`, a later `let x = [1, 2]`
+  made the check read `g(1)` as a list, so `let z = [1]` then `z = g(1)` failed
+  only when it ran. The check now reports it. In the other direction, a function
+  that gives a number was refused where a number is expected, after a constant
+  that it reads was declared again as a list and a variable that it reads was
+  declared again; it is now accepted.
+
+- **The import of a module that writes a constant in a function names the
+  write** (CE-4106). When `m.epsil` holds `const k = [1, 2]` and
+  `function w() { k[1] = 5; 1.0 }`, a run of a program that imports the module
+  gave "The module … cannot be loaded: `w` changes a variable outside it or
+  makes an assumption: declare the `scope` effect", which does not correct the
+  module. It now gives "cannot assign a value to the constant `k`", with the
+  line and the column of the assignment. When the check of a module finds an
+  error in the first statement that fails or before it, a run now gives the same
+  error as `epsil check`.
+
+- **A function mapped over a variable reads the new elements after the variable
+  is assigned elements of another type** (CE-4085). With `L` holding `[1, 2]`,
+  `s = ce.box(["Sum", ["Map", ["Function", "x", "x"], "L"]])` and then `L`
+  assigned `[1.5, 2.5]`, `s.evaluate()` was an `incompatible-type` error. It is
+  now `4`. The `count`, `each()`, `at()` and `contains()` of a `Map`, a `Filter`
+  or a `FlatMap` had the same error: `Map(x => 1, t)` had a count of `3` and not
+  `1` after `t`, which held a dictionary, was assigned `Set(1, 2, 3)`. When the
+  function cannot take the first elements at all, as `x => x + 1` over strings,
+  the expression stays an error after the assignment: box it again.
+
+- **`N()` of the determinant of a large or complex singular matrix is `0` when
+  only an identity shows that it is 0** (CE-4187). The determinant of the 6×6
+  matrix of `sin(1)` to `sin(36)` gave `9.79077934879480551765e-86`, and that of
+  `[[e^(i), e^(2i), e^(3i)], [e^(2i), e^(3i), e^(4i)], [e^(3i), e^(4i), e^(5i)]]`
+  gave `2.28261616205579368748e-42 - 3.429540279169367333e-44i`. Both now give
+  `0`. A determinant that is very small but not 0 has its digits right: that of
+  the 6×6 matrix of `ln(2)` to `ln(37)` is `-2.63351260754627266621e-17`. This
+  applies up to order 32. A matrix with a cell that has no error bound, such as
+  `BesselJ(0, 1)`, is computed from rounded cells as before.
+
+- **A contour integral accepts a point such as `2^i` or `ln(-2)`** (CE-4187).
+  The integral of `1/(z-1)` on the circle of center `2^i` and radius `7/10` was
+  not computed; it is now `2i * pi`.
+
+- **`epsil check` reports a second definition of a generic function** (CE-4082).
+  A generic function has one definition, so after
+  `function id(x: T) -> T where T { x }`, the statement
+  `function id(x: integer) { 3 }` is an error. The check gave no error, and only
+  the run refused the statement. The check now gives the same error, also when
+  the generic definition is the second one. In a run, the code of the diagnostic
+  is `static-type-error`, with `code` set to `generic-clause-unsupported`; it
+  was `runtime-error`.
+
+- **`epsil check` reports at the `import` an error that the check of the
+  imported module finds** (CE-4082). When `m.epsil` holds
+  `export function f(x: real) -> real { x }` and `export const k = f("a")`, a
+  check of a program with `from "./m.epsil" import f` gave no error, although a
+  run could not load the module. It now gives "The module … cannot be loaded:
+  expected `real`, got `string` at `a`". The same holds in an editor.
+
+## 0.235.0 _2026-12-22_
+
+- **A Document `typePolicy` settles the types of the calls in fewer steps, and
+  the revision lists the types that it left out** (CE-4226). When a proposed
+  type makes a valid row an error, CE finds it from the refused argument or from
+  the rows that the failed row reads, before it tries smaller groups. A document
+  of 113 rows is checked 7 times in one `prepare()`; it was 14. The new field
+  `rejectedContracts` of the revision holds each type that was left out. The
+  policy receives it too, with `promotedContracts`, and can propose another type
+  for the same parameter.
+
 - **Limits of quotients of high powers are faster.** For example,
   `limit((exp(2*x)-1)^20/x^20,x,0)` gives `1048576` by comparing the
   leading terms of the two bases, saving repeated differentiation.
@@ -21,19 +206,14 @@
 
 ### Behavior Changes
 
-- **An antiderivative, a derivative or a series in a variable with the name of a
-  constant (`i`, `e`) no longer reads the variable as the constant** (CE-4089).
-  `Integrate(2i, i)` was `-1`, `D(i^3, i)` was `-3`, and `Integrate(2e, e)` was
-  the square of the number `e`. They now stay unevaluated: outside the operator,
-  `i` is the imaginary unit, so the antiderivative `i^2` in the variable `i` is
-  still not given. Declare the variable to have it: after
-  `ce.declare("i", "real")`, `Integrate(2i, i)` is `i^2`. A value that does not
-  hold the variable is computed as before: `D(2i, i)` is `2`. A call of a
-  function with a `bind` parameter follows the same rule: with
-  `hold function h(f, bind v) { D(f, v) }`, `h(i^3, i)` was `-3` and stays
-  unevaluated. `simplify()` of `Expand(D(i^3, i))` was `-3` and keeps the
-  expression. A variable named `ImaginaryUnit` can still be read as the
-  constant.
+- **A Document accepts or rejects each type of a `typePolicy` alone**
+  (CE-4226). When a policy proposed `real` for a parameter and `string` for the
+  result of a row, and only `string` made the row an error, both were left out.
+  The parameter now keeps `real`. An accepted type is also withdrawn, at most
+  once, when it refuses the argument of a call that got its type later in the
+  same `prepare()`: with `w=b(2)`, `a(p)=b(p)`, `z(p)=a(p)` and `v=z((3,4))`, the
+  type `real` of `b` no longer keeps `a` without a type, and the policy can
+  propose `real | tuple<real, real>` for `b`.
 - **`match()` of a dictionary gives `{}` when it matches a pattern with no
   wildcard** (CE-4217), as for the other expressions; it gave `null`. For
   example, `ce.expr({dict: {x: 1, y: 2}}).match(ce.expr({dict: {x: 1}}))` is
@@ -73,66 +253,9 @@
   `RuntimeError(ErrorCode("neg", ln("a")))` is the `incompatible-type` error of
   `ln("a")`. An assignment in a detail is an `assignment-in-operand` error. The
   details of a written `Error(…)` are still kept as written.
-- **The exponent of a unit does not read a variable** (CE-4058), as a unit name
-  does not. After `let n = 2`, `let a = quantity(2, m^n)` and `n = 3`,
-  `unitConvert(a, "cm^3")` was `2000000 cm^3`, a volume, although `a` was made
-  as an area. It now stays unevaluated, as it does when `n` has no value, and
-  `unitDimension(m^n)` is an `unknown-unit` error. A sum or a comparison of such
-  quantities also stays unevaluated: `quantity(2, m^n) + quantity(3, m^n)` was
-  `5 m^n`. To use the value of `n`, write
-  `quantity(2, Evaluate(m^n))`, which is `2 m^2`. The name of a
-  constant is not read either: `unitDimension(m^pi)` is now the same error.
-- **A sum over several collections paired by position refuses a set or a
-  dictionary that a call or an index gives** (CE-4083). With
-  `let t: list<collection<integer>> = [set(1, 2, 3), [4, 5]]`,
-  `sum(map((a, b) => a + b, t[1], [1, 2, 3]))` was `12` and
-  `sum(zip(t[1], [1, 2, 3]))` was `(6, 6)`: they paired the elements of the set
-  in the order that the set stores them. Both are now the `incompatible-type`
-  error that `map((a, b) => a + b, t[1], [1, 2, 3])` gives, and so is
-  `1 + map(…)`. So are `product`, `reduce` and `any` over such a `map` when the
-  set is the result of a function. List the collection first with
-  `listFrom(t[1])`. A sum over `t[2]`, a list, is not changed. The sum of
-  another view that refuses its source, such as `sum(reverse(f(1)))` where
-  `f(1)` gives a set, can also be that error where it stayed unevaluated.
 
 ### Resolved Issues
 
-- **The editor describes and offers the names that `import all` brings**
-  (CE-4119). When `lib.epsil` exports two functions, `haversine(a, b)` and
-  `area(a)`, after `from "./lib.epsil" import all`, `epsilHover()` described
-  `haversine` as the library function and gave `null` for `area`, and
-  `epsilCompletions()` did not offer `area`. Both now give the type of the
-  module, `(a: real) -> real` for `area`, as after
-  `from "./lib.epsil" import haversine, area`, and the hover also gives the
-  documentation comment. `epsilSignatureHelp()` and `epsilInlayHints()` also
-  read the types of the module, and a type annotation completes its types. In
-  the VS Code extension, a rename of such a name is refused, because it changed
-  the program and not the module.
-- **A compiled program can call a function that is written later** (CE-4079), as
-  the interpreter does. `epsil --compile` refused
-  `function g(x: real) -> real { h(x) + 1 }`, then
-  `function h(x: real) -> real { 2 * x }`, then `g(1)`: `h` had to be written
-  before `g`. The value is now `3`. It also refused each function with a `///`
-  documentation comment, and now compiles it.
-- **A type can name a parameter or a field with a letter that is not ASCII**
-  (CE-4184), without backticks. `ce.type('(θ: real) -> real')` threw an error,
-  and an Epsil protocol with the member `function m(self: Self, θ: real) -> real`
-  gave "Unknown type `self`". The names are those of an Epsil program: `x₁` is
-  `x_1` and `π` is `Pi`. A type is still written with backticks,
-  `` (`θ`: real) -> real ``, and the name of a type is still ASCII. A character
-  that cannot be in a parameter list is now named in the message: "Unexpected
-  character `#`".
-- **A call of a local function that is not evaluated yet has the values of the
-  variables that the function reads** (CE-4234). With
-  `function g(c) { let f = z => z + c; if q > 0 { f(1) } else { 0 } }`, `g(5)`
-  is now `If(0 < q, {Apply((z) => z + 5, 1)}, {0})`; it named `c` in place of 5,
-  also in its MathJSON. The same holds for a call `f(x)` in an integral, a sum or
-  a limit that stays symbolic. A local function that calls itself is no longer
-  lost: with a recursive `f`, the result was `If(0 < q, {f(4)}, {0})`, and a
-  `read-before-initialization` error once `q` had a value. A list comprehension
-  in the branch, and a function given by name as in `integrate(f, (0, 1))`,
-  still name the local variables. So does a call that a loop or an inner block
-  stores in an outer variable, for the index and the variables of that block.
 - **A derivative with a coefficient that can be a number or a point is complete**
   (CE-4232). With `function g(k) { let v = k; let w = v + 1; D(w*u, u) }`, `g(3)`
   is now `4`; it was `u * D((u) => 4, u) + 4`. With
@@ -242,33 +365,9 @@
   `const f = (x) => x + 100` made `g()` give `101`; it now gives `2`. The same
   holds for a callback, `map(f, [1, 2])`, and when `f` is declared again with
   `let`. Run the definition of `g` again to make it call the new `f`. A function
-  still follows a `let` or a `function` that is declared again.
-
-- **A function also keeps the value of a constant that it reads in `Simplify`,
-  `Expand`, `Factor` or another operator that holds its argument** (CE-4223).
-  After `const c = 1` and `function g() { Simplify(x + c + 1) }`, a later
-  program with `const c = 100` made `g()` give `x + 101`; it now gives `x + 2`.
-  The same holds for `Solve`, `NSolve`, `JacobianMatrix`, `NIntegrate`,
-  `ReplaceAll` and the other operators of this kind, and when the constant holds
-  a function, as in `Simplify(f(x) + 1)`.
-
-- **A function literal that a host keeps reads the same constant for every kind
-  of element** (CE-4061). With `const c = 1` and
-  `f = ce.box(['Function', ['Add', 'a', 't', 'c'], 'a', 't'])`, a later program
-  with `const c = 10` made `Scan` of `f` over the rows `[[1, 2], [3, 4]]` give
-  `[[11,12],[24,26]]`, although `f` applied to numbers still read 1. It now
-  gives `[[2,3],[6,8]]`. The same holds for `Map` and `Filter` over rows or
-  residue classes, and for `f` given to `ce.declare()` or `ce.assign()` with a
-  matrix signature.
-
-- **The type of a function result follows the constant that the function
-  keeps** (CE-3659, CE-4071). After `const x = 3` and
-  `let g = (n: integer) => if n == 1 { x } else { 0 }`, a later `let x = [1, 2]`
-  made the check read `g(1)` as a list, so `let z = [1]` then `z = g(1)` failed
-  only when it ran. The check now reports it. In the other direction, a function
-  that gives a number was refused where a number is expected, after a constant
-  that it reads was declared again as a list and a variable that it reads was
-  declared again; it is now accepted.
+  still follows a `let` or a `function` that is declared again. One case is not
+  fixed: `Simplify`, `Expand`, `Factor`, `Solve`, `NSolve` and `JacobianMatrix`
+  in the body of `g` still read the new constant.
 
 - **Limits of roots account for the side of the negative real axis** (CE-4195).
   As `x` approaches zero from the right, `root(-1+i*x,3)` tends to
@@ -280,27 +379,6 @@
   argument is undefined at zero.
 - **Limits that need more than four applications of L'Hôpital's rule work
   again** (CE-4074). For example, `limit(x^6*ln(x)/x^5,x,0,1)` gives `0`.
-
-- **The import of a module that writes a constant in a function names the write**
-  (CE-4106). When `m.epsil` holds `const k = [1, 2]` and
-  `function w() { k[1] = 5; 1.0 }`, a run of a program that imports the module
-  gave "The module … cannot be loaded: `w` changes a variable outside it or
-  makes an assumption: declare the `scope` effect", which does not correct the
-  module. It now gives "cannot assign a value to the constant `k`", with the
-  line and the column of the assignment. When the check of a module finds an
-  error in the first statement that fails or before it, a run now gives the
-  same error as `epsil check`.
-
-- **A function mapped over a variable reads the new elements after the variable
-  is assigned elements of another type** (CE-4085). With `L` holding `[1, 2]`,
-  `s = ce.box(["Sum", ["Map", ["Function", "x", "x"], "L"]])` and then
-  `L` assigned `[1.5, 2.5]`, `s.evaluate()` was an `incompatible-type` error.
-  It is now `4`. The `count`, `each()`, `at()` and `contains()` of a `Map`, a
-  `Filter` or a `FlatMap` had the same error: `Map(x => 1, t)` had a count of
-  `3` and not `1` after `t`, which held a dictionary, was assigned
-  `Set(1, 2, 3)`. When the function cannot take the first elements at all, as
-  `x => x + 1` over strings, the expression stays an error after the
-  assignment: box it again.
 
 ## 0.234.0 _2026-12-22_
 
@@ -428,21 +506,11 @@
   is not 0 has its last digits right: that of the 4×4 matrix of `ln(2)` to
   `ln(17)` gave `-0.00000478353030231296208292` and now gives
   `-0.00000478353030231296232803`. This applies when the cells are sums,
-  products, powers and elementary functions of real constants.
-
-- **`N()` of the determinant of a large or complex singular matrix is `0` when
-  only an identity shows that it is 0** (CE-4187). The determinant of the 6×6
-  matrix of `sin(1)` to `sin(36)` gave `9.79077934879480551765e-86`, and that of
-  `[[e^(i), e^(2i), e^(3i)], [e^(2i), e^(3i), e^(4i)], [e^(3i), e^(4i), e^(5i)]]`
-  gave `2.28261616205579368748e-42 - 3.429540279169367333e-44i`. Both now give
-  `0`. A determinant that is very small but not 0 has its digits right: that of
-  the 6×6 matrix of `ln(2)` to `ln(37)` is `-2.63351260754627266621e-17`. This
-  applies up to order 32. A matrix with a cell that has no error bound, such as
-  `BesselJ(0, 1)`, is computed from rounded cells as before.
-
-- **A contour integral accepts a point such as `2^i` or `ln(-2)`** (CE-4187).
-  The integral of `1/(z-1)` on the circle of center `2^i` and radius `7/10` was
-  not computed; it is now `2i * pi`.
+  products, powers and elementary functions of real constants and the expanded
+  determinant is small: up to order 5 for a matrix with no zero cell and one
+  term in each cell. Otherwise, as for the 6×6 matrix of `sin(1)` to `sin(36)`
+  or for complex cells, the determinant is computed from rounded cells as
+  before.
 
 - **The index of a list comprehension does not capture a name of the formula
   that a call gives to a parameter** (CE-4192, CE-4190). With
@@ -1117,22 +1185,6 @@
   `function f(x) { same(sin(x), x) }`, `f(0)` is 0; it was `sin(x)`. This is not
   yet so when the body of the `hold` function calls `D`, `Integrate` or another
   `hold` function with the `bind` parameter.
-
-- **`epsil check` reports a second definition of a generic function** (CE-4082).
-  A generic function has one definition, so after
-  `function id(x: T) -> T where T { x }`, the statement
-  `function id(x: integer) { 3 }` is an error. The check gave no error, and only
-  the run refused the statement. The check now gives the same error, also when
-  the generic definition is the second one. In a run, the code of the diagnostic
-  is `static-type-error`, with `code` set to `generic-clause-unsupported`; it was
-  `runtime-error`.
-
-- **`epsil check` reports at the `import` an error that the check of the imported
-  module finds** (CE-4082). When `m.epsil` holds
-  `export function f(x: real) -> real { x }` and `export const k = f("a")`, a
-  check of a program with `from "./m.epsil" import f` gave no error, although a
-  run could not load the module. It now gives "The module … cannot be loaded:
-  expected `real`, got `string` at `a`". The same holds in an editor.
 
 - **`epsil check` accepts a program that imports a generic function from a
   module** (CE-3748). When `gen.epsil` holds
