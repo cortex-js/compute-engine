@@ -63,6 +63,12 @@
 
 ### Resolved Issues
 
+- **A compiled program can call a function that is written later** (CE-4079), as
+  the interpreter does. `epsil --compile` refused
+  `function g(x: real) -> real { h(x) + 1 }`, then
+  `function h(x: real) -> real { 2 * x }`, then `g(1)`: `h` had to be written
+  before `g`. The value is now `3`. It also refused each function with a `///`
+  documentation comment, and now compiles it.
 - **A type can name a parameter or a field with a letter that is not ASCII**
   (CE-4184), without backticks. `ce.type('(θ: real) -> real')` threw an error,
   and an Epsil protocol with the member `function m(self: Self, θ: real) -> real`

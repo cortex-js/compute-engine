@@ -282,6 +282,7 @@ import {
   isSymbolicCompileInput,
   withVarsValuesHidden,
 } from '../vars-inputs.js';
+import { literalOfBinding } from '../replaced-callees.js';
 import { prefersJetDerivative } from '../jet-derivative.js';
 import {
   COLOR_INPUT,
@@ -878,6 +879,20 @@ function literalNumber(
   if (pq === undefined) return undefined;
   const n = x.engine.number(pq);
   return isNumber(n) ? n : undefined;
+}
+
+/** Whether the `DefineFunction` `s` has no attribute that changes a call of
+ *  its function (`hold`, `bind`, `commutative`, …): it has no attributes, or
+ *  only the description that a documentation comment gives. */
+function isPlainDefinition(s: Expression): boolean {
+  if (!isFunction(s, 'DefineFunction')) return false;
+  if (s.nops === 2) return true;
+  const attributes = s.ops[2];
+  return (
+    s.nops === 3 &&
+    isDictionary(attributes) &&
+    attributes.keys.every((key) => key === 'description')
+  );
 }
 
 /** `lower()` with the list locals of the declarations `wide` on the real
@@ -10864,8 +10879,8 @@ function lowerOnce(
     s: Expression
   ): { name: string; definition: object; literal: Fn } | undefined => {
     const scope = block.localScope;
-    if (!scope || !isFunction(s) || s.nops !== 2 || !isSymbol(s.op1))
-      return undefined;
+    if (!scope || !isFunction(s) || !isSymbol(s.op1)) return undefined;
+    if (s.nops !== 2 && !isPlainDefinition(s)) return undefined;
     const literal =
       s.operator === 'DefineFunction'
         ? s.op2
@@ -11921,25 +11936,40 @@ function lowerOnce(
           if (
             javascript &&
             cx.wide !== 'complex' &&
-            s.nops === 2 &&
+            isPlainDefinition(s) &&
             isSymbol(name) &&
             isFunction(literal, 'Function') &&
             loopTest(e, frame, i, name.symbol, literal)
           )
             return void (result = undefined);
           if (bindHelper(e, frame, s)) return void (result = undefined);
-          const calls = (x: Expression): Fn[] =>
-            isFunction(x) && x !== literal
-              ? [
-                  ...(isSymbol(name) && x.operator === name.symbol ? [x] : []),
-                  ...x.ops.flatMap(calls),
-                ]
-              : [];
+          // The body of an earlier function statement keeps a call with no
+          // definition when `f` is defined after it. That body is not
+          // compiled: a call of the earlier function compiles the literal
+          // that the engine installed, which was bound again when `f` was
+          // defined. Such a call is a call of the installed `f`.
+          const installed = isSymbol(name)
+            ? literalOfBinding(ce.lookupDefinition(name.symbol))
+            : undefined;
+          const callsLiteral = (x: Expression, inBody: boolean): boolean => {
+            if (!isFunction(x) || x === literal) return true;
+            if (isSymbol(name) && x.operator === name.symbol) {
+              const unbound =
+                x.operatorDefinition === undefined &&
+                x.valueDefinition === undefined;
+              const called =
+                inBody && unbound ? installed : userBinding(x)?.literal;
+              if (!called?.isSame(literal)) return false;
+            }
+            return x.ops.every((y) => callsLiteral(y, inBody));
+          };
           if (
-            s.nops !== 2 ||
+            !isPlainDefinition(s) ||
             !isSymbol(name) ||
             !isFunction(literal, 'Function') ||
-            calls(e).some((c) => !userBinding(c)?.literal.isSame(literal))
+            !e.ops.every((x) =>
+              callsLiteral(x, isFunction(x, 'DefineFunction'))
+            )
           )
             decline(
               s,
