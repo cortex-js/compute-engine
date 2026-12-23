@@ -41,6 +41,7 @@ import {
   wordAt,
   type Context,
   type Declaration,
+  type Declarations,
   type SourceType,
 } from './completion.js';
 import { callAt } from './call-at.js';
@@ -699,7 +700,7 @@ function signaturesOf(
   visible?: { has(name: string): boolean },
   /** The declarations of the source (`collectDeclarations()`), with the
    * types of its imported names. */
-  known?: ReadonlyMap<number, Declaration>,
+  known?: Declarations,
   /** The call is by the qualified name (`std::sin(…)`). */
   qualified = false
 ): (Candidate[] & { callee: string }) | undefined {

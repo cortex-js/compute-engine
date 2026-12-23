@@ -41,6 +41,7 @@ import {
 import { definitionSitesByOffset } from './definition-sites.js';
 import {
   describeImportedName,
+  importAllRequests,
   importedRecordNames,
   describeLibraryName,
   definitionExamples,
@@ -65,6 +66,7 @@ import { HARD_RESERVED_WORDS } from './reserved-words.js';
 import {
   binderSitesOf,
   definedOutsideProgram,
+  exportedNames,
 } from './resolve-library-names.js';
 import type { SourceSpan, Token } from './tokens.js';
 
@@ -175,6 +177,9 @@ type NameAt = {
   members: ReadonlyMap<string, ProtocolFunctionMember>;
   /** The bindings of the source. */
   groups: readonly BindingGroup[];
+  /** The names that `import all` brings (`importAllRequests()`). `groups` has
+   * only those that the source uses. */
+  importedAll: ReadonlyMap<string, ImportRequest>;
   engine: ComputeEngine;
 };
 
@@ -354,7 +359,7 @@ export function epsilHover(
  * `null` when the source does not declare the name at that place: a library
  * name, a name that only the engine defines, a keyword, an unknown name, the
  * variable of a library call (`sum(k^2, k, 1, 3)` has no declaration of
- * `k`), and an offset that is not on a name.
+ * `k`), a name that `import all` brings, and an offset that is not on a name.
  *
  * The source is parsed and not evaluated. The options are those of
  * `epsilCompletions()`.
@@ -425,6 +430,7 @@ function nameAt(
   const groups = documentBindings(ast, source, {
     lexicalTargets: true,
     defined: definedOutsideProgram(ce),
+    exportedNames: exportedNames(options?.resolveImport),
     binderSites: (node, isBound, declaration) =>
       binderSitesOf(ce, node, source, members, isBound, declaration),
   });
@@ -455,6 +461,7 @@ function nameAt(
     group,
     members,
     groups,
+    importedAll: importAllRequests(ast, options?.resolveImport),
     engine: ce,
   };
 }
@@ -554,10 +561,13 @@ function importHover(
 ): EpsilHover {
   const { range, written } = at;
   const definition = group.occurrences.find((o) => o.role === 'definition');
+  // A name that `import all` brings has no item. A definition of its group is
+  // then a declaration of the program that conflicts with the import.
   const request =
-    definition === undefined
+    (definition === undefined
       ? undefined
-      : importRequestAt(at.ast, definition.start);
+      : importRequestAt(at.ast, definition.start)) ??
+    at.importedAll.get(at.name);
   const entry =
     request === undefined
       ? undefined
@@ -791,7 +801,11 @@ function entryHover(
           examples: definitionExamples(
             at.engine,
             entry.id,
-            { has: (name) => isNameVisibleAt(at.groups, name, at.range[0]) },
+            {
+              has: (name) =>
+                at.importedAll.has(name) ||
+                isNameVisibleAt(at.groups, name, at.range[0]),
+            },
             at.qualified
           ),
         }),

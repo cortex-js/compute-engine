@@ -808,6 +808,23 @@ export function definedOutsideProgram(
 }
 
 /**
+ * The names that `resolver` lists for `from specifier import all`, or
+ * `undefined` when it does not list them.
+ */
+export function namesOfSource(
+  resolver: ImportResolver | undefined,
+  specifier: string
+): readonly string[] | undefined {
+  try {
+    const found = resolver?.({ specifier, name: '*', all: true });
+    return found !== undefined && 'names' in found ? found.names : undefined;
+  } catch {
+    // The binding of the import asks again, and reports the failure.
+    return undefined;
+  }
+}
+
+/**
  * The `exportedNames` callback of `documentBindings()`: the names that
  * `resolver` lists for `from specifier import all`, and none when it does not
  * list them.
@@ -815,15 +832,7 @@ export function definedOutsideProgram(
 export function exportedNames(
   resolver: ImportResolver | undefined
 ): (specifier: string) => readonly string[] {
-  return (specifier) => {
-    try {
-      const found = resolver?.({ specifier, name: '*', all: true });
-      return found !== undefined && 'names' in found ? found.names : [];
-    } catch {
-      // The binding of the import asks again, and reports the failure.
-      return [];
-    }
-  };
+  return (specifier) => namesOfSource(resolver, specifier) ?? [];
 }
 
 /**

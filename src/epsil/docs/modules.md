@@ -479,9 +479,10 @@ An editor checks a program without running its modules:
 modules, checks them, and returns their problems and a resolver that answers
 each imported name with its type and no value. Pass the resolver to
 `checkEpsil()` and to the editor services (`epsilCompletions()`,
-`epsilSignatureHelp()`, `epsilInlayHints()`) as `resolveImport`. Each check
-reads the sources again; the checker keeps the interface of a module while
-its source and the interfaces of the modules that it imports are the same.
+`epsilHover()`, `epsilSignatureHelp()`, `epsilInlayHints()`) as
+`resolveImport`. Each check reads the sources again; the checker keeps the
+interface of a module while its source and the interfaces of the modules that
+it imports are the same.
 
 `prepare()` and `check()` report a problem of a module once, at the first
 import item that leads to it. `failedImports` holds the range of each import

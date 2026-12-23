@@ -84,6 +84,17 @@
 
 ### Resolved Issues
 
+- **The editor describes and offers the names that `import all` brings**
+  (CE-4119). When `lib.epsil` exports two functions, `haversine(a, b)` and
+  `area(a)`, after `from "./lib.epsil" import all`, `epsilHover()` described
+  `haversine` as the library function and gave `null` for `area`, and
+  `epsilCompletions()` did not offer `area`. Both now give the type of the
+  module, `(a: real) -> real` for `area`, as after
+  `from "./lib.epsil" import haversine, area`, and the hover also gives the
+  documentation comment. `epsilSignatureHelp()` and `epsilInlayHints()` also
+  read the types of the module, and a type annotation completes its types. In
+  the VS Code extension, a rename of such a name is refused, because it changed
+  the program and not the module.
 - **A compiled program can call a function that is written later** (CE-4079), as
   the interpreter does. `epsil --compile` refused
   `function g(x: real) -> real { h(x) + 1 }`, then

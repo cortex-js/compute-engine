@@ -25,7 +25,10 @@ import { inferredDeclarationTypes } from './check-epsil.js';
 import { islandParser } from './latex-islands.js';
 import { documentBindings } from './occurrences.js';
 import { parseEpsil } from './parse-epsil.js';
-import { definedOutsideProgram } from './resolve-library-names.js';
+import {
+  definedOutsideProgram,
+  exportedNames,
+} from './resolve-library-names.js';
 
 //
 // The types of the `let` and `const` declarations that write no type, for
@@ -138,6 +141,7 @@ export function epsilInlayHints(
   const declarations = collectDeclarations(ast, options?.resolveImport);
   const groups = documentBindings(ast, source, {
     defined: definedOutsideProgram(ce),
+    exportedNames: exportedNames(options?.resolveImport),
   });
   const typeNames = new Set([
     ...(options?.typeNames ?? []),

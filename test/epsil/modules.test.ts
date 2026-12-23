@@ -11,7 +11,12 @@ import { ComputeEngine } from '../../src/compute-engine';
 import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 import { checkEpsil } from '../../src/epsil/check-epsil';
 import { parseEpsil } from '../../src/epsil/parse-epsil';
-import { epsilCompletions, epsilHover } from '../../src/epsil';
+import {
+  epsilCompletions,
+  epsilHover,
+  epsilInlayHints,
+  epsilSignatureHelp,
+} from '../../src/epsil';
 import { epsilDiagnosticMessage } from '../../src/epsil/diagnostic-message';
 import type { MathJsonExpression } from '../../src/math-json/types';
 import type { Expression } from '../../src/compute-engine/global-types';
@@ -3253,5 +3258,145 @@ describe('NAMESPACE IMPORTS', () => {
       1,
       2,
     ]);
+  });
+});
+
+describe('the editor functions after `import all` (CE-4119)', () => {
+  const files = {
+    '/lib.epsil': `export function haversine(a: real, b: real) -> real { a + b }
+export function area(a: real) -> real { a }`,
+    '/m.epsil': `/// The number of steps.
+export function length(a: real) -> string { "a" }
+export const pi = "three"
+export const kk = 5
+export type Point = tuple<x: real, y: real>
+export protocol Shape { function size(self: Self) -> real }`,
+  };
+  /** The resolver of the imports of `source`, for an editor. */
+  const editor = (source: string) => ({
+    resolveImport: createEpsilModuleChecker(ce, memoryHost(files).host).check(
+      source,
+      { url: '/main.epsil' }
+    ).resolveImport,
+  });
+  const hover = (source: string, name: string) =>
+    epsilHover(ce, source, source.lastIndexOf(name) + 1, editor(source));
+  const labelled = (source: string, label: string) =>
+    epsilCompletions(ce, source, source.length, editor(source)).items.filter(
+      (item) => item.label === label
+    );
+
+  test('hover describes each name from the module', () => {
+    const source = `from "./lib.epsil" import all
+haversine(1, 2) + area(3)
+`;
+    expect(hover(source, 'haversine')).toEqual({
+      range: [30, 39],
+      name: 'haversine',
+      kind: 'function',
+      detail: '(a: real, b: real) -> real',
+    });
+    expect(hover(source, 'area')).toEqual({
+      range: [48, 52],
+      name: 'area',
+      kind: 'function',
+      detail: '(a: real) -> real',
+    });
+  });
+
+  test('completion offers a name that the program does not use yet', () => {
+    for (const items of ['all', 'haversine, area'])
+      expect(
+        labelled(`from "./lib.epsil" import ${items}\nare`, 'area')
+      ).toEqual([
+        expect.objectContaining({
+          kind: 'function',
+          detail: '(a: real) -> real',
+        }),
+      ]);
+  });
+
+  test('completion offers one item for a name of the library', () => {
+    expect(
+      labelled('from "./lib.epsil" import all\nhaver', 'haversine')
+    ).toEqual([
+      expect.objectContaining({
+        kind: 'function',
+        detail: '(a: real, b: real) -> real',
+      }),
+    ]);
+  });
+
+  // The hover, the signature help and the completion at each offset of the
+  // program, and its inlay hints.
+  test.each([
+    'length(2) + kk',
+    '3 |> length',
+    'function f(xs) { const n = length(2); n }\nf(1)',
+    'let p: Point = Point(1, 2)\np.x',
+    'function g(s: Shape) { s }',
+    'do { let kk = "a"; kk }\nkk',
+    '"{length(2)}" ++ pi',
+    'cos(2)',
+  ])('the answers for %j are those of a named import', (program) => {
+    const answers = (items: string) => {
+      const head = `from "./m.epsil" import ${items}\n`;
+      const source = head + program;
+      const options = editor(source);
+      const result: unknown[] = [];
+      for (let i = head.length; i <= source.length; i++) {
+        const found = epsilHover(ce, source, i, options);
+        const { items } = epsilCompletions(ce, source, i, options);
+        result.push(
+          found === null ? null : { ...found, range: undefined },
+          epsilSignatureHelp(ce, source, i, options),
+          items
+        );
+      }
+      result.push(
+        epsilInlayHints(ce, source, options).map(({ name, type }) => [
+          name,
+          type,
+        ])
+      );
+      return result;
+    };
+    expect(answers('all')).toEqual(answers('length, pi, kk, Point, Shape'));
+  });
+
+  test('a type annotation completes an imported type', () => {
+    expect(
+      labelled('from "./m.epsil" import all\nlet p: Poi', 'Point')
+    ).toEqual([expect.objectContaining({ kind: 'type' })]);
+  });
+
+  test('the documentation comment of the module is shown', () => {
+    expect(
+      hover('from "./m.epsil" import all\nlength(2)', 'length')
+    ).toMatchObject({ description: ['The number of steps.'] });
+  });
+
+  test('a listed item gives the meaning of a name that `import all` has too', () => {
+    const source =
+      'from "./m.epsil" import kk as area\nfrom "./lib.epsil" import all\narea';
+    expect(hover(source, 'area')).toMatchObject({ detail: 'integer' });
+    expect(labelled(source, 'area')).toEqual([
+      expect.objectContaining({ detail: 'integer' }),
+    ]);
+  });
+
+  test('a declaration that conflicts with the import does not describe the name', () => {
+    const source =
+      'from "./lib.epsil" import all\nfunction area(s: string) { s }\narea';
+    const detail = '(a: real) -> real';
+    expect(hover(source, 'area')).toMatchObject({ kind: 'function', detail });
+    expect(labelled(source, 'area')).toEqual([
+      expect.objectContaining({ kind: 'function', detail }),
+    ]);
+  });
+
+  test('a name of a source that does not resolve has no help', () => {
+    const source = 'from "./nope.epsil" import all\narea(3)';
+    expect(hover(source, 'area')).toBeNull();
   });
 });
