@@ -92,8 +92,16 @@ describe('Symbolic contour integration', () => {
     // general driver's answer, never 2πi.
     const rr = ['Power', 10, -323] as MathJsonExpression;
     const r = result(
-      ['Divide', ['Power', 'z', 2], ['Subtract', ['Power', 'z', 3], ['Power', rr, 3]]],
-      { kind: 'circle', center: rr, radius: ['Multiply', ['Rational', 173, 100], rr] } as ContourInput
+      [
+        'Divide',
+        ['Power', 'z', 2],
+        ['Subtract', ['Power', 'z', 3], ['Power', rr, 3]],
+      ],
+      {
+        kind: 'circle',
+        center: rr,
+        radius: ['Multiply', ['Rational', 173, 100], rr],
+      } as ContourInput
     );
     if (r.status === 'success')
       expect(r.value?.N().im).toBeCloseTo((2 * Math.PI) / 3, 10);
@@ -829,14 +837,20 @@ describe('Inputs that must not give a wrong value', () => {
     });
 
   test('a complex exponent is not read as an integer exponent', () => {
-    // 2^i is 0.769 + 0.639i, not 1: the pole at 1 is outside the circle.
-    expect(
-      ce.contourIntegrate(ce.parse('\\frac{1}{z-1}'), 'z', {
+    // 2^i is 0.769 + 0.639i, not 1: the pole at 1 is at the distance 0.679
+    // of the center. ln(−2) is 0.693 + πi, at the distance 3.157.
+    const around = (center: string, radius: [number, number]) => {
+      const r = ce.contourIntegrate(ce.parse('\\frac{1}{z-1}'), 'z', {
         kind: 'circle',
-        center: ce.parse('2^{i}'),
-        radius: ['Rational', 1, 2],
-      }).status
-    ).not.toBe('success');
+        center: ce.parse(center),
+        radius: ['Rational', ...radius],
+      });
+      return r.status === 'success' ? r.value.toString() : r.status;
+    };
+    expect(around('2^{i}', [1, 2])).toBe('0');
+    expect(around('2^{i}', [7, 10])).toBe('2i * pi');
+    expect(around('\\ln(-2)', [3, 1])).toBe('0');
+    expect(around('\\ln(-2)', [4, 1])).toBe('2i * pi');
     // z^i and z^{2i} have a branch point at 0: the residue theorem does not
     // apply.
     expect(result(ce.parse('z^{2i}').json).status).toBe('unsupported');
@@ -935,9 +949,7 @@ describe('Inputs that must not give a wrong value', () => {
       '-oo'
     );
     // cos x has simple zeros: the integrand changes sign at each of them.
-    expect(value('\\int_0^{2\\pi}\\frac{1}{\\cos x}dx').toString()).toBe(
-      'NaN'
-    );
+    expect(value('\\int_0^{2\\pi}\\frac{1}{\\cos x}dx').toString()).toBe('NaN');
     expect(ce.parse('\\int_0^{2\\pi}\\frac{1}{\\cos x}dx').N().isNaN).toBe(
       true
     );

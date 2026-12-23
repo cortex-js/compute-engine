@@ -663,6 +663,97 @@ describe('N() OF A DETERMINANT THAT CANCELS (CE-4000)', () => {
     );
   });
 
+  test('a singular matrix with complex cells, or a large one (CE-4187)', () => {
+    // The witness: the rows are multiples of each other.
+    const i = 'ImaginaryUnit';
+    const witness = ce.box([
+      'Determinant',
+      [
+        'List',
+        [
+          'List',
+          ['Exp', i],
+          ['Exp', ['Multiply', 2, i]],
+          ['Exp', ['Multiply', 3, i]],
+        ],
+        [
+          'List',
+          ['Exp', ['Multiply', 2, i]],
+          ['Exp', ['Multiply', 3, i]],
+          ['Exp', ['Multiply', 4, i]],
+        ],
+        [
+          'List',
+          ['Exp', ['Multiply', 3, i]],
+          ['Exp', ['Multiply', 4, i]],
+          ['Exp', ['Multiply', 5, i]],
+        ],
+      ],
+    ]);
+    expect(witness.N().json).toBe(0);
+    expect(ce.box(['N', witness, 50]).evaluate().toString()).toBe('0');
+
+    const sines = (n: number) => matrix(n, (i, j) => ['Sin', n * i + j + 1]);
+    for (const n of [6, 8, 20]) expect(N(sines(n)).json).toBe(0);
+    const machine = new ComputeEngine();
+    machine.precision = 'machine';
+    expect(N(sines(8), machine).json).toBe(0);
+    expect(N(witness.op1.json, machine).json).toBe(0);
+
+    // `2^(ki)` and `ln(−2^k) = k ln 2 + iπ`
+    const powers = matrix(3, (j, k) => ['Power', 2, ['Multiply', j + k, i]]);
+    expect(N(powers).json).toBe(0);
+    for (const base of [[], [2], [['Rational', 1, 2]]])
+      for (const op of ['Ln', 'Log'])
+        expect(
+          N(matrix(3, (j, k) => [op, -(3 ** (j + k)), ...base])).json
+        ).toBe(0);
+    const degrees = new ComputeEngine();
+    degrees.angularUnit = 'deg';
+    expect(N(powers, degrees).json).toBe(0);
+  });
+
+  test('a small determinant that is not 0 (CE-4187)', () => {
+    // The reference values were computed with 700 digits (mpmath).
+    const logs = (n: number, first: number) =>
+      matrix(n, (i, j) => ['Ln', first + n * i + j]);
+    expect(N(logs(6, 2)).toString()).toBe('-2.63351260754627266621e-17');
+    expect(N(logs(8, 1009)).toString()).toBe('-6.28929223259169317321e-125');
+    const e = (n: number) =>
+      matrix(n, (j, k) => [
+        'Exp',
+        ['Multiply', ['Rational', (j + 1) * (k + 1), 50], 'ImaginaryUnit'],
+      ]);
+    expect(N(e(3)).toString()).toBe(
+      '(0.00000380286171384449600421 - 0.000015539853519036942938i)'
+    );
+    expect(N(e(7)).toString()).toBe(
+      '(-4.07951361803594685728e-29 - 3.22672734719757046864e-29i)'
+    );
+    // More than 121 digits show that these are not 0: the determinants are
+    // `ln 2` and `10⁻¹²⁵·e^i`.
+    const powers = [40, 40, 40, 40, -160];
+    const ln2 = matrix(6, (i, j) =>
+      i === j && i < 5
+        ? ['Add', ['Ln', 2], ['Power', 10, powers[i]]]
+        : ['Ln', 2]
+    );
+    expect(N(ln2).toString()).toBe('0.693147180559945309417');
+    const ei = ['Exp', 'ImaginaryUnit'];
+    const near = matrix(2, (i, j) =>
+      i * j === 1 ? ['Add', ei, ['Power', 10, -125]] : ei
+    );
+    expect(N(near).toString()).toBe(
+      '(5.40302305868139717401e-126 + 8.41470984807896506653e-126i)'
+    );
+    // One part is 0.
+    const row = matrix(6, (j, k) => {
+      const x = ['Ln', 6 * j + k + 2];
+      return j === 2 ? ['Multiply', 'ImaginaryUnit', x] : x;
+    });
+    expect(N(row).toString()).toBe('-2.63351260754627266621e-17i');
+  });
+
   test('an operand whose exact value is too large keeps its float', () => {
     // The exact inverse of this matrix of `√2 … √17` takes more than
     // 50 s, so the test ends in time only when it is not computed.

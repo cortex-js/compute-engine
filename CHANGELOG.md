@@ -332,11 +332,21 @@
   is not 0 has its last digits right: that of the 4×4 matrix of `ln(2)` to
   `ln(17)` gave `-0.00000478353030231296208292` and now gives
   `-0.00000478353030231296232803`. This applies when the cells are sums,
-  products, powers and elementary functions of real constants and the expanded
-  determinant is small: up to order 5 for a matrix with no zero cell and one
-  term in each cell. Otherwise, as for the 6×6 matrix of `sin(1)` to `sin(36)`
-  or for complex cells, the determinant is computed from rounded cells as
-  before.
+  products, powers and elementary functions of real constants.
+
+- **`N()` of the determinant of a large or complex singular matrix is `0` when
+  only an identity shows that it is 0** (CE-4187). The determinant of the 6×6
+  matrix of `sin(1)` to `sin(36)` gave `9.79077934879480551765e-86`, and that of
+  `[[e^(i), e^(2i), e^(3i)], [e^(2i), e^(3i), e^(4i)], [e^(3i), e^(4i), e^(5i)]]`
+  gave `2.28261616205579368748e-42 - 3.429540279169367333e-44i`. Both now give
+  `0`. A determinant that is very small but not 0 has its digits right: that of
+  the 6×6 matrix of `ln(2)` to `ln(37)` is `-2.63351260754627266621e-17`. This
+  applies up to order 32. A matrix with a cell that has no error bound, such as
+  `BesselJ(0, 1)`, is computed from rounded cells as before.
+
+- **A contour integral accepts a point such as `2^i` or `ln(-2)`** (CE-4187).
+  The integral of `1/(z-1)` on the circle of center `2^i` and radius `7/10` was
+  not computed; it is now `2i * pi`.
 
 - **The index of a list comprehension does not capture a name of the formula
   that a call gives to a parameter** (CE-4192, CE-4190). With

@@ -135,6 +135,7 @@ import {
   exactConstantValue,
   exactOrder,
   isExactConstantExpression,
+  refineExactConstants,
 } from '../boxed-expression/compare.js';
 import { smallCount } from '../boxed-expression/collection-count.js';
 import { hasInexactLiteral } from '../boxed-expression/rational-body.js';
@@ -149,6 +150,14 @@ import {
   radicalDeterminant,
   rationalDeterminant,
 } from '../numerics/radical-determinant.js';
+import { between, exact as exactBall } from '../numerics/ball.js';
+import { MACHINE_PRECISION } from '../numerics/numeric.js';
+import {
+  ballValue,
+  enclosedDeterminant,
+  middle,
+} from '../numerics/enclosed-determinant.js';
+import { exactComplexParts } from '../symbolic/contour.js';
 
 /**
  * A determinant computed with a float entry holds exact and float constants
@@ -10385,6 +10394,10 @@ function matrixPowerDeterminant(
  */
 const MAX_EXACT_DETERMINANT_ORDER = 16;
 
+/** The largest order of a matrix of constants whose enclosures are eliminated
+ * under `N()` (`constantCellsDeterminant()`). */
+const MAX_ENCLOSED_DETERMINANT_ORDER = 32;
+
 /**
  * The most products of terms, before like terms are collected, in the exact
  * determinant of a matrix of symbolic cells that is expanded under `N()`. A
@@ -10608,7 +10621,7 @@ function symbolicCellsDeterminant(
   matrix: Expression,
   n: number
 ): Expression | undefined {
-  if (n > MAX_EXACT_DETERMINANT_ORDER || !isTensorValue(matrix))
+  if (n > MAX_ENCLOSED_DETERMINANT_ORDER || !isTensorValue(matrix))
     return undefined;
   if (matrix.shape.length !== 2 || matrix.shape.some((x) => x !== n))
     return undefined;
@@ -10616,6 +10629,8 @@ function symbolicCellsDeterminant(
   const tensor = packTensor(ce, matrix);
   if (tensor?.dtype !== 'expression') return undefined;
   const cells = tensor.data as Expression[];
+  if (n > MAX_EXACT_DETERMINANT_ORDER)
+    return constantCellsDeterminant(ce, cells, n);
 
   // `det(s·M) = sⁿ·det(M)`, with no expansion of `s`: every cell of
   // `[[π/3, 2π/7], [2π/3, 4π/7]]` is a rational multiple of `π`.
@@ -10640,7 +10655,8 @@ function symbolicCellsDeterminant(
     products *= cells
       .slice(i * n, (i + 1) * n)
       .reduce((sum, x) => sum + expandedTermCount(x), 0);
-  if (products > MAX_SYMBOLIC_DETERMINANT_PRODUCTS) return undefined;
+  if (products > MAX_SYMBOLIC_DETERMINANT_PRODUCTS)
+    return constantCellsDeterminant(ce, cells, n);
   const value = tensor.determinant();
   if (value === undefined) return undefined;
   if (tensor.field.isZero(value)) return ce.Zero;
@@ -10665,11 +10681,85 @@ function symbolicCellsDeterminant(
         ? ce.Zero
         : ce.number(ce._numericValue(constant));
   }
-  // When a constant sum has no value here (it is complex, or an operator has
-  // no error bound), the value of the elimination is kept: it has fewer terms
-  // than the sum.
-  if (isFunction(det, 'Add') && det.unknowns.length === 0) return undefined;
+  if (!isNumber(det) && det.unknowns.length === 0) {
+    // The constant is complex, or `exactConstantValue()` does not decide it.
+    const constant = constantCellsDeterminant(ce, cells, n);
+    if (constant !== undefined) return constant;
+    // When a constant sum has no value here (an operator has no error
+    // bound), the value of the elimination is kept: it has fewer terms than
+    // the sum.
+    if (isFunction(det, 'Add')) return undefined;
+  }
   return det.N();
+}
+
+/**
+ * The most digits that `constantCellsDeterminant()` adds to the working
+ * precision. The determinant of the 8×8 matrix of `ln 1009` to `ln 1072`
+ * is about 10⁻¹³⁰ times the product of the lengths of its rows, and needs
+ * more than the 100 digits that a comparison of constants adds.
+ */
+const MAX_DETERMINANT_EXTRA_DIGITS = 400;
+
+/**
+ * The determinant of the n×n matrix of `cells` (row-major), rounded, when
+ * each cell is an exact real or complex constant. The real and the imaginary
+ * part of each cell are enclosed at a raised precision
+ * (`refineExactConstants()`), and the enclosures are eliminated
+ * (`enclosedDeterminant()`), which takes about n³ operations: the expanded
+ * determinant has up to n! products. A determinant, or one of its two parts,
+ * that can still be 0 at the last precision, and is narrow there, is taken to
+ * be 0 (`narrowAtLimit` of `refineExactConstants()`). `undefined` when a cell
+ * has no enclosure, or when the enclosures are still too wide at the last
+ * precision.
+ */
+function constantCellsDeterminant(
+  ce: ComputeEngine,
+  cells: readonly Expression[],
+  n: number
+): Expression | undefined {
+  // The parts that are not the exact number 0, and the index of the two
+  // parts of each cell in that list (`-1` for 0).
+  const parts: Expression[] = [];
+  const indexes: [number, number][] = [];
+  const indexOf = (x: Expression): number =>
+    isExactZero(x) ? -1 : parts.push(x) - 1;
+  for (const cell of cells) {
+    const p = exactComplexParts(cell);
+    if (p === undefined) return undefined;
+    indexes.push([indexOf(p.x), indexOf(p.y)]);
+  }
+  const digits = Math.max(ce.precision, MACHINE_PRECISION);
+  const value = refineExactConstants(
+    parts,
+    (enclosures, narrowAtLimit) => {
+      const prec = ce.precision;
+      const isNegligible = (bound: BigDecimal, scale: BigDecimal) =>
+        narrowAtLimit(bound.neg(), bound, scale);
+      const ball = (i: number) =>
+        i < 0 ? exactBall(0) : between(...enclosures[i], prec);
+      const det = enclosedDeterminant(
+        indexes.map(([re, im]) => ({ re: ball(re), im: ball(im) })),
+        n,
+        prec,
+        isNegligible
+      );
+      if (det === undefined) return undefined;
+      if (det === 'zero') return { re: BigDecimal.ZERO, im: BigDecimal.ZERO };
+      // Two more digits than the result, so that its last digit is right.
+      const part = (x: typeof det.re) =>
+        ballValue(x, prec, digits + 2, isNegligible, middle(det));
+      const re = part(det.re);
+      const im = part(det.im);
+      return re === undefined || im === undefined ? undefined : { re, im };
+    },
+    MAX_DETERMINANT_EXTRA_DIGITS
+  );
+  if (value === undefined) return undefined;
+  if (value.re.isZero() && value.im.isZero()) return ce.Zero;
+  return ce.number(
+    ce._numericValue(value.im.isZero() ? value.re : { ...value })
+  );
 }
 
 /**

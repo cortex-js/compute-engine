@@ -158,12 +158,12 @@ function hull(x: Ball, y: Ball, prec: number): Ball {
   const greatest = upper(x, prec).gt(upper(y, prec))
     ? upper(x, prec)
     : upper(y, prec);
-  return settle(
-    least.add(greatest, prec).mul(HALF),
-    greatest.sub(least, prec).mul(HALF),
-    prec
-  );
+  return between(least, greatest, prec);
 }
+
+/** The ball that holds the interval `[lo, hi]`. */
+export const between = (lo: BigDecimal, hi: BigDecimal, prec: number): Ball =>
+  settle(lo.add(hi, prec).mul(HALF), hi.sub(lo, prec).mul(HALF), prec);
 
 /** eˣ. */
 export function exp(x: Ball, prec: number): Ball {
