@@ -2193,25 +2193,32 @@ function limitAtFinite(
     );
   // With x = 1/t or -1/t the expansion at infinity compares an exponential
   // with every power of t at once. Differentiating exp(-1/x)/x^k only
-  // increases the pole order. Logarithmic products use the same expansion.
+  // increases the pole order. The expansion also compares logarithmic
+  // factors in products and quotients such as ln(sin(x)*ln(1/x))/ln(x).
   if (
     a.isSame(0) &&
     (e.operator === 'Divide' || e.operator === 'Multiply') &&
     callsOnlyPureLibraryOperators(e) &&
-    ((e.has('ExponentialE') && hasEssentialSingularity(e, x, a)) ||
-      (e.operator === 'Multiply' && e.has('Ln')))
+    (e.has('Ln') || (e.has('ExponentialE') && hasEssentialSingularity(e, x, a)))
   ) {
-    if (!realBranches()) return undefined;
-    const side = (sign: number) =>
-      limitByExpansionAtInfinity(
-        e.subs({ [x]: ce.number(sign).div(ce.symbol(x)) }),
-        x,
-        ce.PositiveInfinity,
-        ce
-      );
-    const r = side(dir || 1);
-    if (r && (dir !== 0 || (r.isFinite === true && side(-1)?.isSame(r))))
-      return r;
+    if (realBranches()) {
+      const side = (sign: number) =>
+        limitByExpansionAtInfinity(
+          e.subs({ [x]: ce.number(sign).div(ce.symbol(x)) }),
+          x,
+          ce.PositiveInfinity,
+          ce
+        );
+      const r = side(dir || 1);
+      if (r && (dir !== 0 || (r.isFinite === true && side(-1)?.isSame(r))))
+        return r;
+    } else if (
+      e.operator === 'Multiply' ||
+      (e.has('ExponentialE') && hasEssentialSingularity(e, x, a))
+    ) {
+      // A quotient with a regular denominator can still use substitution.
+      return undefined;
+    }
   }
 
   // A difference of square roots at zero can lose its leading term.

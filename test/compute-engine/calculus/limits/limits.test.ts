@@ -15,6 +15,31 @@ describe('Limits at zero and infinity', () => {
   }
 
   test.each([
+    ['limit(((1+x)^(1/x)-e)/x,x,0)', '-1/2 * e'],
+    ['limit(((1+x)^(1/x)-e+e*x/2)/x^2,x,0)', '11/24 * e'],
+    ['limit(((1+x^2)^(1/x^2)-e)/x^2,x,0)', '-1/2 * e'],
+    ['limit((1+x)^(1/x^2),x,0,-1)', '0'],
+    ['limit((1+x)^(1/x^2),x,0,1)', '+oo'],
+    ['limit(ln(sin(x)*ln(1/x))/ln(x),x,0,1)', '1'],
+    ['limit(ln(sin(x)*ln(1/x))/ln(x^2),x,0,1)', '1/2'],
+    ['limit((sin(x)*ln(1/x))^(1/ln(x)),x,0,1)', 'e'],
+    ['limit(ln(ln(1/x)/x)/ln(x),x,0,1)', '-1'],
+    ['limit(x^9*ln(x)/x^10,x,0,1)', '-oo'],
+    ['limit(ln(x-1)/(1+x),x,0)', 'ln(-1)'],
+  ])('powers and logarithmic quotients: %s', (source, expected) => {
+    expect(value(source)).toBe(expected);
+  });
+
+  test.each([
+    'limit((1+x)^(1/x^2),x,0)',
+    'limit(ln(sin(x)*ln(1/x))/ln(x),x,0)',
+    'limit(ln(-sin(x)*ln(1/x))/ln(x),x,0,1)',
+  ])('no common real limit: %s', (source) => {
+    const { value } = executeEpsil(new ComputeEngine(), source);
+    expect(value.operator).toBe('Limit');
+  });
+
+  test.each([
     ['limit((exp(2*x)-1)^20/x^20,x,0)', '1048576'],
     ['limit((exp(x)-1-x)^5/x^10,x,0)', '1/32'],
     ['limit((exp(x-1)-1)^9/(x-1)^9,x,1)', '1'],

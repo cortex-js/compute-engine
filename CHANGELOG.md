@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- **Limits keep the next term when the constant terms cancel.** At zero,
+  `((1+x)^(1/x)-e)/x` tends to `-e/2`. From the right,
+  `ln(sin(x)*ln(1/x))/ln(x)` tends to `1`. Both stayed unevaluated.
+
 - **Limits of quotients of high powers are faster.** For example,
   `limit((exp(2*x)-1)^20/x^20,x,0)` gives `1048576` by comparing the
   leading terms of the two bases, saving repeated differentiation.
