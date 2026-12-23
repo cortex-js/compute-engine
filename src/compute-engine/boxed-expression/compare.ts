@@ -1254,7 +1254,10 @@ function eqImpl(
   // below. `aExact` and `bExact` are the operands before `.N()`, with an
   // integral replaced by its exact value (`operandForComparison()`).
   const aWritten = a;
-  const { exact: aExact, value: aValue } = operandForComparison(a);
+  const { exact, value: aValue } = operandForComparison(a);
+  // The number that a symbol holds is read before `inputB` is evaluated,
+  // because the evaluation of an impure operand can assign the symbol.
+  const aExact = heldNumber(exact) ?? exact;
   a = aValue;
   let b: Expression;
   let bWritten: Expression;
@@ -3539,6 +3542,9 @@ function orderByValue(
     return orderFromDifference(diff0.N(), tolerance);
   }
 
+  // The number that the symbol `a` holds is read before `b` is evaluated,
+  // because the evaluation of an impure operand can assign the symbol.
+  a = heldNumber(a) ?? a;
   const aN = a.N();
   const bN = b.N();
   if (!isNumber(aN) || !isNumber(bN)) return undefined;
@@ -4720,6 +4726,10 @@ function orderOfDoubles(
  * True when the values `x` and `y` (the operands `a` and `b` after `.N()`)
  * are equal.
  *
+ * - Two exact numbers, real or complex, with no tolerance: their exact values
+ *   are equal, as `orderOfNumbers()` orders two real ones. The value of a call
+ *   of an impure function can be an exact number, and the call is not
+ *   evaluated again to examine a tie.
  * - Two exact operands (`isExactOperand()`), and a caller that compares
  *   within the tolerance (`eqWithinTolerance()`): the difference is zero
  *   within the engine tolerance. `eq()` reaches this test for two exact
@@ -4740,6 +4750,10 @@ function equalValues(
   withinTolerance: boolean
 ): boolean {
   const ce = x.engine;
+  const p = numberBeforeN(a, x);
+  const q = numberBeforeN(b, y);
+  if (!withinTolerance && isNumber(p) && isNumber(q) && p.isExact && q.isExact)
+    return p.isSame(q) || exactCompareNumbers(p, q) === 0;
   if (withinTolerance || (isExactOperand(a) && isExactOperand(b))) {
     const diff = x.sub(y).N();
     if (!isNumber(diff)) return false;
@@ -4748,10 +4762,7 @@ function equalValues(
     // The exact big-decimal tolerance: see `cmpWithTolerance`.
     return n.isZeroWithTolerance(ce._bignumTolerance);
   }
-  const equal = equalAtWorkingPrecision(
-    numberBeforeN(a, x),
-    numberBeforeN(b, y)
-  );
+  const equal = equalAtWorkingPrecision(p, q);
   if (equal !== undefined) return equal;
   const diff = x.sub(y).N();
   if (!isNumber(diff)) return false;

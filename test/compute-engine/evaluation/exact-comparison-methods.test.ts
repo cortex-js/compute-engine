@@ -312,6 +312,104 @@ describe('EXACT COMPARISON METHODS', () => {
     expect(calls).toBe(1);
   });
 
+  test('an impure call that returns 1 is less than 1 + 10^-30, not equal to it (CE-4103)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', {
+      signature: '(number) -> number',
+      pure: false,
+      evaluate: () => ce.number(1),
+    });
+    const h = ce.box(['h', 1]);
+    const y = ce.number([10n ** 30n + 1n, 10n ** 30n]); // 1 + 10^-30
+    expect([h.isLess(y), h.isEqual(y), h.isGreater(y)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  test.each(['machine', 16, 21, 40] as const)(
+    'an exact number that an impure call returns is compared exactly, at precision %s (CE-4103)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const above = ce.number([10n ** 60n + 1n, 10n ** 60n]); // 1 + 10^-60
+      let calls = 0;
+      const host = (name: string, value: Expression) => {
+        ce.declare(name, {
+          signature: '() -> number',
+          pure: false,
+          evaluate: () => {
+            calls += 1;
+            return value;
+          },
+        });
+        return ce.box([name]);
+      };
+      const relations = (x: Expression, y: Expression) => [
+        x.isLess(y),
+        x.isEqual(y),
+        x.isGreater(y),
+      ];
+      const one = host('one', ce.One);
+      const next = host('next', above);
+      ce.assign('v', above);
+      for (const y of [above, ce.box('v'), next]) {
+        expect(relations(one, y)).toEqual([true, false, false]);
+        expect(relations(y, one)).toEqual([false, false, true]);
+      }
+      expect(relations(one, ce.One)).toEqual([false, true, false]);
+      expect(relations(next, above)).toEqual([false, true, false]);
+      // A float is still compared at the working precision
+      const float = host('float', ce.box({ num: '1.0' }));
+      expect(relations(float, above)).toEqual([false, true, false]);
+
+      calls = 0;
+      one.isEqual(above);
+      expect(calls).toBe(1);
+    }
+  );
+
+  test('a symbol is compared by the number it holds before an impure call assigns it (CE-4103)', () => {
+    const ce = new ComputeEngine();
+    const half = ce.number([1n, 2n]);
+    const near = ce.number([10n ** 60n + 2n, 2n * 10n ** 60n]); // 1/2 + 10^-60
+    ce.assign('v', half);
+    ce.declare('h', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        ce.assign('v', near);
+        return half;
+      },
+    });
+    const v = ce.box('v');
+    const h = ce.box(['h']);
+    const verdicts = [
+      () => v.isLess(h),
+      () => v.isEqual(h),
+      () => v.isGreater(h),
+    ].map((compare) => {
+      ce.assign('v', half);
+      return compare();
+    });
+    expect(verdicts).toEqual([false, true, false]);
+  });
+
+  test('two exact complex numbers are compared with no tolerance (CE-4103)', () => {
+    const ce = new ComputeEngine();
+    const z = ce.parse('1+i').evaluate();
+    for (const w of ['1+i+10^{-30}', '1+i+10^{-30}i', '1+i+10^{-12}i']) {
+      const y = ce.parse(w).evaluate();
+      expect(y.isExact).toBe(true);
+      expect(z.isEqual(y)).toBe(false);
+      expect(ce.box(['Equal', z, y]).evaluate().symbol).toBe('False');
+      expect(z.is(y)).toBe(true);
+    }
+    expect(z.isEqual(ce.parse('1+i').evaluate())).toBe(true);
+    expect(z.isEqual(z.N())).toBe(true);
+  });
+
   test('a float keeps the tolerance', () => {
     const tenth = ce.box(['Rational', 1, 10]);
     expect(tenth.isEqual(0.1)).toBe(true);

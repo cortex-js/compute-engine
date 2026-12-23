@@ -16,6 +16,11 @@
 
 ### Behavior Changes
 
+- **`Equal` and `isEqual()` compare two exact complex numbers with no
+  tolerance** (CE-4103), as they compare two exact real numbers. `1 + i` was
+  equal to `1 + i + 10^-12 i`, and is not equal to it now. For a comparison
+  within the tolerance, use `is()`.
+
 - **`And`, `Or` and `Implies` give an error for an operand whose value is not a
   boolean** (CE-4096), as `Xor` does. With `g` declared `(any) -> any` and
   returning its argument, `And(p, g(5))` was `p && 5` and `And(True, g(5))` was
@@ -92,6 +97,13 @@
   `3g(x)^(-2)`.
 
 ### Resolved Issues
+
+- **`isEqual()` compares an exact number that an impure function returns with no
+  tolerance** (CE-4103). With `h` declared `pure: false` and returning 1, and
+  `y` the exact number 1 + 10^-30, `h(1).isLess(y)` and `h(1).isEqual(y)` were
+  both `true`. `h(1).isEqual(y)` is now `false`. Not fixed: `y` written as an
+  expression that is not an exact number, such as `Sqrt(1 + 10^-30)`, is still
+  equal to `h(1)` (CE-4347).
 
 - **`trigReduce` keeps a term that has a constant with no finite value**
   (CE-4178). `trigReduce(sec(pi/2) * cos(pi/2)^2)` was `0`, but `sec(pi/2)` is a
