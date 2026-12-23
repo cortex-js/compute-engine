@@ -17,6 +17,7 @@
 
 import { ComputeEngine } from '../../../../src/compute-engine';
 import { compile } from '../../../../src/compute-engine/compilation/compile-expression';
+import type { MathJsonExpression } from '../../../../src/math-json/types';
 
 function compiledValue(
   ce: ComputeEngine,
@@ -84,6 +85,78 @@ describe('CE-623: a compiled closed-form integral keeps a parameter named like a
     const expr = ce.parse(String.raw`\int_0^1 e x\,dx`);
     expect(expr.N().re).toBeCloseTo(Math.E / 2, 12);
     expect(compiledValue(ce, expr)).toBeCloseTo(Math.E / 2, 12);
+  });
+});
+
+/**
+ * An integrand that is a name alone has no definition of its own when the
+ * name had a definition before the function was boxed. The parameter still
+ * hides the outer value, in the closed form of the integral too.
+ */
+describe('CE-4046: a parameter that is the whole integrand hides an outer value', () => {
+  const inner: MathJsonExpression = ['Integrate', 'F', ['Limits', 't', 0, 1]];
+  const over = (
+    body: MathJsonExpression,
+    param: MathJsonExpression = 'F'
+  ): MathJsonExpression => ['NIntegrate', ['Function', body, param], 0, 1];
+
+  const cases: [string, MathJsonExpression, number][] = [
+    // The program of the issue, as written.
+    [
+      'NIntegrate',
+      [
+        'NIntegrate',
+        ['Function', ['Integrate', 'F', ['Limits', 't', 0, 1]], 'F'],
+        0,
+        1,
+      ],
+      0.5,
+    ],
+    ['NLimit', ['NLimit', ['Function', inner, 'F'], 2], 2],
+    ['ND', ['ND', ['Function', inner, 'F'], 2], 1],
+    ['a typed parameter', over(inner, ['Typed', 'F', { str: 'real' }]), 0.5],
+    ['F before the integral', over(['Add', 'F', inner]), 1],
+    ['F after the integral', over(['Add', inner, 'F']), 1],
+    [
+      'two integrals',
+      over(['Add', inner, ['Integrate', 'F', ['Limits', 'u', 0, 2]]]),
+      1.5,
+    ],
+    [
+      'two nested integrals',
+      over(['Integrate', inner, ['Limits', 'u', 0, 1]]),
+      0.5,
+    ],
+    [
+      'the name of the inner variable',
+      over(['Integrate', 'F', ['Limits', 'F', 0, 1]]),
+      0.5,
+    ],
+  ];
+
+  test.each(cases)('%s, assigned before boxing', (_name, json, expected) => {
+    const ce = new ComputeEngine();
+    ce.assign('F', 3);
+    expect(ce.box(json).evaluate().re).toBeCloseTo(expected, 7);
+  });
+
+  test.each(cases)('%s, assigned after boxing', (_name, json, expected) => {
+    const ce = new ComputeEngine();
+    const expr = ce.box(json);
+    ce.assign('F', 3);
+    expect(expr.evaluate().re).toBeCloseTo(expected, 7);
+  });
+
+  test('compiled code', () => {
+    const ce = new ComputeEngine();
+    ce.assign('F', 3);
+    expect(compiledValue(ce, ce.box(over(inner)))).toBeCloseTo(0.5, 12);
+  });
+
+  test('control: a name that is not a parameter keeps the outer value', () => {
+    const ce = new ComputeEngine();
+    ce.assign('F', 3);
+    expect(ce.box(over(inner, 'x')).evaluate().re).toBeCloseTo(3, 12);
   });
 });
 

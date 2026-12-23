@@ -63,6 +63,10 @@
   parentheses, or written as a product with no operator** (CE-3702), as
   `Quantity` and `UnitConvert` do. `\operatorname{UnitDimension}(\mathrm{km})`
   is now `[1, 0, 0, 0, 0, 0, 0, 0, 0]`; it stayed unevaluated.
+- **A parameter that is the whole integrand of an integral hides an outer
+  variable with its name** (CE-4046) in `NIntegrate`, `NLimit`, `ND` and
+  compiled code. After `let F = 3`,
+  `nIntegrate(F => integrate(F, (t, 0, 1)), 0, 1)` is now `0.5`; it was `3`.
 - **Compiled code calls the current function of a variable that a later program
   declared again** (CE-4225), as evaluation does. After
   `let f = (x: real) => x + 1` and `function g(u: real) { f(u) }`, a later

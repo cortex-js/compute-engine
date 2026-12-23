@@ -13004,6 +13004,7 @@ function lowerOnce(
       numbers,
       inputShape: (t) => inputIR(t)?.shape,
       boundName: (n) => lookup(n) !== undefined,
+      localName: (n) => (lookup(n)?.binding.role ?? 'input') !== 'input',
       libraryName: (n) => held(n)?.library === true,
     }
   );
