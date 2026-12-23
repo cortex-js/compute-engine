@@ -59,6 +59,18 @@
   another view that refuses its source, such as `sum(reverse(f(1)))` where
   `f(1)` gives a set, can also be that error where it stayed unevaluated.
 
+- **The power of a product or a quotient that can be a matrix is not
+  distributed** (CE-4076). With `Y` and `Z` declared `any`, `3(Y * Z)^2`
+  evaluated to `3Y^2 * Z^2`, which has another value when `Y` and `Z` are
+  matrices. It now stays `3(Y * Z)^2`. In the same way, `(2 / Z)^2` was
+  `4Z^(-2)` and stays `(2 / Z)^2`, and `3 / Z^2` was `3Z^(-2)` and stays
+  `3 / Z^2`. In a sum, `3 / Z^2` is still written `3Z^(-2)`. The power of a
+  product of calls of functions that are not declared is kept too:
+  `(g(x) * h(x))^2` was `g(x)^2 * h(x)^2`, so the difference of the two is no
+  longer `0`, and `(g(x) * h(x))^2 / g(x)` is no longer reduced. Declare `g` and
+  `h` with a numeric result, such as `(number) -> number`, to have the power
+  distributed.
+
 ### Resolved Issues
 
 - **A call with a spread of a literal list or tuple is the call with the

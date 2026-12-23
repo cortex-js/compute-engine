@@ -65,7 +65,9 @@ import { reduceAlgebraicGeneratorPower } from './algebraic-generator.js';
 import {
   isProvablyScalar,
   isSquareMatrixTyped,
+  mayBeElementwiseMatrixQuotient,
   mayBeMatrixPowerBase,
+  mayBeMatrixProduct,
   mayBeMatrixValued,
 } from './matrix-operand.js';
 import {
@@ -498,11 +500,14 @@ export function canonicalPower(a: Expression, b: Expression): Expression {
   // (a/b)^{-n} -> a^{-n} / b^{-n} = b^n / a^n
   // Only distribute when exponent is negative to normalize negative exponents on fractions
   // e.g., (a/b)^{-2} -> b^2 / a^2
+  // A quotient that can be a matrix keeps its power: the quotient is
+  // element-wise, and the power is the matrix power.
   // A call of a user function `Divide` is a value, not a quotient.
   if (
     isFunction(a, 'Divide') &&
     isLibraryOperator(a, 'Divide') &&
-    b.isNegative === true
+    b.isNegative === true &&
+    !mayBeElementwiseMatrixQuotient(a.op1, a.op2)
   ) {
     const num = a.op1;
     const denom = a.op2;
@@ -2160,10 +2165,13 @@ export function pow(
   // (a/b)^c -> a^c / b^c
   // Only distribute when exponent is integer or both operands are non-negative
   // A call of a user function `Divide` is a value, not a quotient.
+  // A quotient that can be a matrix is element-wise and its power is the
+  // matrix power: `(2/M)^2` is not `4/M^2`.
   if (
     !zeroExponent &&
     isFunction(x, 'Divide') &&
-    isLibraryOperator(x, 'Divide')
+    isLibraryOperator(x, 'Divide') &&
+    !mayBeElementwiseMatrixQuotient(x.op1, x.op2)
   ) {
     const [num, denom] = x.ops;
     const expIsInteger =
@@ -2244,7 +2252,8 @@ export function pow(
     // `unknown`) may be a matrix too: it is moved with the matrices, never
     // out of the product.
     const matrixFactors =
-      expIsInteger && x.ops.some(mayBeMatrixValued)
+      expIsInteger &&
+      (x.ops.some(mayBeMatrixValued) || mayBeMatrixProduct(x.ops))
         ? x.ops.filter((t) => !isProvablyScalar(t))
         : [];
     if (matrixFactors.length >= 2) {

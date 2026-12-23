@@ -119,7 +119,13 @@ import {
   isMatrixTyped,
   pow,
 } from './arithmetic-power.js';
-import { mayBeMatrixPowerBase, typeMayHoldMatrix } from './matrix-operand.js';
+import {
+  mayBeElementwiseMatrixQuotient,
+  mayBeMatrixPowerBase,
+  mayBeMatrixProduct,
+  mayBeMatrixValued,
+  typeMayHoldMatrix,
+} from './matrix-operand.js';
 import {
   flatten,
   flattenHoldingBarriers,
@@ -474,6 +480,26 @@ export class Product {
       ) {
         this.tally(term, e);
         return;
+      }
+      // Two factors that can be matrices do not commute: `(p·q)^2` is
+      // `p·q·p·q`, not `p^2·q^2`. Their product is tallied as one term with
+      // the exponent, and the power is distributed over the scalar factors
+      // only: `(2x·p·q)^2` is `4x^2·(p·q)^2`. The divisor `p·q` (the exponent
+      // -1 of a quotient) is not a power. It is split, unless `p·q` is
+      // already a term: `(g(x)·h(x))^2/(g(x)·h(x))` is `g(x)·h(x)`.
+      if (!isOne(e) && mayBeMatrixProduct(term.ops)) {
+        const factors = term.ops.filter(mayBeTensorProductOperand);
+        const product =
+          factors.length === term.ops.length
+            ? term
+            : libraryFn(this.engine, 'Multiply', factors);
+        const isDivisor = isOne(neg(e)) && !inversePower;
+        if (!isDivisor || this.findTerms(product).length > 0) {
+          for (const t of term.ops)
+            if (!factors.includes(t)) this.mul(t, exp, inversePower);
+          this.tallyInOrder(product, e, inversePower);
+          return;
+        }
       }
       for (const t of term.ops) this.mul(t, exp, inversePower);
       return;
@@ -874,8 +900,18 @@ export class Product {
         // `(A·A)/g(x)^2` is a different value.
         const product = rationalMul(exponent, r);
 
+        // A divisor that is a negative power of a base that can be a matrix
+        // is kept too: `3/M^{-1}` divides by each entry of the inverse of
+        // `M`, and it is not `3M`.
+        const isInverseDivisor =
+          isNeg(r) &&
+          isNeg(exponent) &&
+          !inversePower &&
+          mayBeMatrixValued(term.op1);
+
         if (
           foldIsSound &&
+          !isInverseDivisor &&
           (!baseIsNumeric || expIsInteger) &&
           (!collectionShaped || expIsInteger) &&
           !(isNeg(product) && this.isNoncommutingTerm(term.op1))
@@ -889,12 +925,15 @@ export class Product {
           }
 
           // A negative integer power of a base that can be a matrix is
-          // tallied as a power, not as a quotient (see `quotient`)
+          // tallied as a power, not as a quotient (see `quotient`). The
+          // divisor `M^2` is a quotient: `3/M^2` is not `3M^{-2}`. A call
+          // of a function that is not declared is read as a scalar there.
           this.mul(
             term.op1,
             product,
             inversePower ||
-              (isNeg(product) &&
+              ((isNeg(r) || !mayBeMatrixValued(term.op1)) &&
+                isNeg(product) &&
                 isIntegerRational(product) &&
                 mayBeMatrixPowerBase(term.op1))
           );
@@ -950,7 +989,8 @@ export class Product {
       // not split either. The quotient of two matrices is element-wise, and
       // so is `1/M`: it is not the inverse of `M`. So `A/M` is not `A·M^{-1}`,
       // and `(A/g(x))·A` is not `(A·A)/g(x)`. The quotient is tallied as one
-      // term, which keeps its position in the product.
+      // term, which keeps its position in the product. Nor is a power of a
+      // quotient that can be a matrix split: `(2/M)^2` is not `4/M^2`.
       //
       // A quotient by the number 0 is not split either. `canonicalDivide`
       // keeps `x/0` when `x` may be zero, and its value is `0/0` or a pole
@@ -960,7 +1000,10 @@ export class Product {
       if (
         (isIntegerRational(e) || term.op2.isNonNegative === true) &&
         !this.isNoncommutingTerm(term.op2) &&
-        !isLiteral(term.op2, 0)
+        !isLiteral(term.op2, 0) &&
+        (isOne(e) ||
+          (isOne(neg(e)) && !inversePower) ||
+          !mayBeElementwiseMatrixQuotient(term.op1, term.op2))
       ) {
         this.mul(term.op1, exponent);
         this.mul(term.op2, neg(exponent));
@@ -1373,7 +1416,14 @@ export class Product {
       // power of that term, which is the matrix inverse when the term is a
       // matrix (`asNumeratorDenominator()` keeps it in the numerator).
       const inversePower = isMatrixInversePower(t, exponent);
-      const shaped = this.isNoncommutingTerm(t.term) || inversePower;
+      // Any other power of a term that can be a matrix is not grouped either:
+      // `g(x)^2·h(x)^2` is not `(g(x)·h(x))^2`.
+      const matrixPower =
+        !isOne(exponent) &&
+        !isOne(neg(exponent)) &&
+        mayBeMatrixPowerBase(t.term);
+      const shaped =
+        this.isNoncommutingTerm(t.term) || inversePower || matrixPower;
       const mergeable =
         !shaped &&
         (isIntegerRational(exponent) || t.term.isNonNegative === true);
@@ -3309,12 +3359,13 @@ function hasNonFiniteFactor(x: Expression): boolean {
 
 /**
  * Is the factor `x` a matrix (or another collection), or does it have one as
- * a term or a factor? A `Negate` and the numerator of a `Divide` are read, as
- * `hasDistributableSum()` reads them.
+ * a term or a factor? A `Negate` and the operands of a `Divide` are read. The
+ * quotient by a matrix is element-wise, so `(2/B)·(2/B)` is not `4/B^2`.
  */
 function hasMatrixPart(x: Expression): boolean {
   if (isFunction(x, 'Negate')) return hasMatrixPart(x.op1);
-  if (isFunction(x, 'Divide')) return hasMatrixPart(x.op1);
+  if (isFunction(x, 'Divide'))
+    return hasMatrixPart(x.op1) || hasMatrixPart(x.op2);
   if (hasCollectionShape(x) || typeMayHoldMatrix(x)) return true;
   return (
     (isFunction(x, 'Add') || isFunction(x, 'Multiply')) &&

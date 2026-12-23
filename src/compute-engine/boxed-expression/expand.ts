@@ -211,6 +211,9 @@ function expandPower(
 ): Expression | null {
   const ce = base.engine;
   if (exp < 0) {
+    // The negative power of a matrix is its inverse, not the element-wise
+    // quotient that `inv()` makes: `(p·q)^(-1)` is not `1/(p·q)`.
+    if (mayBeMatrixValued(base)) return null;
     const expr = expandPower(base, -exp, powersOfProducts);
     return expr ? expr.inv() : null;
   }
