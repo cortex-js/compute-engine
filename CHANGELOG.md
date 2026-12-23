@@ -14,6 +14,10 @@
   As `x` approaches zero from the right, `root(-1+i*x,3)` tends to
   `1/2 + i*sqrt(3)/2`. From the left it tends to the conjugate. Both limits
   previously gave `-1`.
+- **Logarithms and non-rational powers also account for the direction of
+  approach.** At zero, `ln(-1+i*x)` tends to `i*pi` from the right and
+  `-i*pi` from the left. The same holds for `ln(-sin(x)/x+i*x)`, even though
+  the argument is undefined at zero.
 - **Limits that need more than four applications of L'Hôpital's rule work
   again** (CE-4074). For example, `limit(x^6*ln(x)/x^5,x,0,1)` gives `0`.
 

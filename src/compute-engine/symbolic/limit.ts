@@ -1629,8 +1629,8 @@ function isRealNear(
  * a negative one it is a constant times `(-u)^(1/6)`. Without this step, the
  * quotient is a form `0/0` that a derivative does not resolve. Return `e`
  * when there is no such product, or when the sign of the base is not known.
- * A power approaching the negative real axis from off the axis also
- * needs its phase preserved. Decline if the side cannot be determined.
+ * Powers and logarithms approaching the negative real axis also need
+ * the argument on that side. Decline if the side cannot be determined.
  */
 function combinePowersNear(
   e: Expression,
@@ -1654,19 +1654,32 @@ function combinePowersNear(
   const f = ops.every((op, i) => op === e.ops[i])
     ? e
     : ce.function(e.operator, ops);
-  // At a negative real point an odd root takes the real value, whereas
-  // off the axis all roots use the principal argument. In either open
-  // half-plane z^r = exp(+/- i pi r) * (-z)^r. Keep the variable in -z
-  // so the identity holds inside a larger expression, including a quotient.
+  // In an open half-plane ln(z) = ln(-z) +/- i*pi. Keep the variable
+  // in -z so the identity also holds inside a difference quotient.
   const power = asPower(f, ce);
-  if (power && a.type.matches('real') && power.base.has(x)) {
-    const { base, exponent } = power;
-    const r = exactRationalExponent(exponent);
+  const log = f.operator === 'Ln' || f.operator === 'Log';
+  // A varying logarithm base can cross the cut independently.
+  const radix = log ? oo(f)[1] : undefined;
+  if (radix?.has(x) && hasNonRealConstant(radix))
+    return ce.function('Ln', [o1(f)]).div(ce.function('Ln', [radix]));
+  const base = log ? o1(f) : power?.base;
+  if (
+    base?.has(x) &&
+    power?.exponent.isInteger !== true &&
+    a.type.matches('real') &&
+    !isRealWherever(base, x)
+  ) {
+    // A removable singularity such as -sin(x)/x + i*x has no value
+    // at the point. Resolve the inner limit before choosing the branch.
+    const at = base.subs({ [x]: a }).evaluate();
+    const endpoint =
+      at.isFinite !== true &&
+      at.isNegative !== true &&
+      hasNonRealConstant(base)
+        ? limitDispatch(base, x, a, dir, ce, depth + 1)
+        : at;
     if (
-      r &&
-      BigInt(r[1]) > 1n &&
-      !isRealWherever(base, x) &&
-      base.subs({ [x]: a }).evaluate().isNegative === true &&
+      endpoint?.isNegative === true &&
       !isRealNear(base, x, a, dir, ce, depth)
     ) {
       const parts = realAndImaginaryParts(base, x, ce, depth);
@@ -1674,8 +1687,14 @@ function combinePowersNear(
         return undefined;
       const side = signNear(parts[1], x, a, dir, ce, depth);
       if (!side) return undefined;
-      const phase = ce.E.pow(ce.I.mul(ce.Pi).mul(exponent).mul(side));
-      return phase.mul(base.neg().pow(exponent));
+      const offset = ce.I.mul(ce.Pi).mul(side);
+      if (power) {
+        const phase = ce.E.pow(offset.mul(power.exponent));
+        return phase.mul(base.neg().pow(power.exponent));
+      }
+      const natural = ce.function('Ln', [base.neg()]).add(offset);
+      if (f.operator === 'Ln' && !radix) return natural;
+      return natural.div(ce.function('Ln', [radix ?? ce.number(10)]));
     }
   }
   if (f.operator !== 'Multiply' && f.operator !== 'Divide') return f;
