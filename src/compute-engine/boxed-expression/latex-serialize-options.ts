@@ -2,13 +2,17 @@ import type { MathJsonExpression } from '../../math-json/types.js';
 import type {
   ParseLatexOptions,
   SerializeLatexOptions,
+  SymbolResolution,
 } from '../latex-syntax/types.js';
 import type {
+  BoxedValueDefinition,
   Expression,
   IComputeEngine as ComputeEngine,
   JsonSerializationOptions,
 } from '../global-types.js';
 import { CancellationError } from '../../common/interruptible.js';
+import { BoxedType } from '../../common/type/boxed-type.js';
+import { boundVariableNames } from './binders.js';
 import {
   shadowsLibraryName,
   callsProgramDefinitionOfLibraryName,
@@ -25,6 +29,10 @@ import {
   stringValue,
   symbol,
 } from '../../math-json/utils.js';
+import {
+  isDefinedOperator,
+  isInferredDefinition,
+} from './definition-guards.js';
 import { isDictionary, isFunction, isSymbol } from './type-guards.js';
 import { containsObject } from './object-walk.js';
 import {
@@ -80,12 +88,17 @@ import { isFunctionSymbolName } from './implicit-variable-rule.js';
  * is never a list. The operands are boxed inside `ce._resolveOnly()`:
  * serialization is a read, and it must not declare a symbol or infer a type
  * in the current scope.
+ *
+ * `onHostFact` is called when the LaTeX depends on an answer of the host's
+ * `resolveSymbol` handler. The handler can give another answer later, and the
+ * engine is not told, so the LaTeX must not be kept.
  */
 export function latexSerializeOptions(
   ce: ComputeEngine,
   options?: Partial<SerializeLatexOptions>,
   source?: Expression,
-  sourceJson?: Readonly<Partial<JsonSerializationOptions>>
+  sourceJson?: Readonly<Partial<JsonSerializationOptions>>,
+  onHostFact?: () => void
 ): Partial<ParseLatexOptions & SerializeLatexOptions> {
   // Computed when the serializer first meets a tuple, and only once.
   let known: Map<string, boolean> | undefined;
@@ -96,6 +109,9 @@ export function latexSerializeOptions(
   let sourceBindsAbs: boolean | undefined;
   // Computed when the serializer first meets a call, and only once.
   let userCalls: ReturnType<typeof userCallSpellings> | undefined;
+  // Computed when the serializer first meets a command or a word that a
+  // declaration can take, and only once.
+  let sourceDeclarations: ReadonlyMap<string, DeclaredName> | undefined;
   return {
     ...ce.latexOptions,
     ...options,
@@ -197,7 +213,93 @@ export function latexSerializeOptions(
         return undefined;
       }
     },
+    declarationOf: (name: string) => {
+      // The answer of the parser's oracle (`ce.parse()`): an explicit
+      // declaration in scope, else a fact of the host's handler. A name whose
+      // type is only inferred takes no command.
+      const scoped = ce._resolveSymbolFromScope(name);
+      if (scoped !== undefined && scoped.inferred !== true) return scoped;
+      if (source !== undefined) {
+        sourceDeclarations ??= declarationsInSource(source);
+        const local = sourceDeclarations.get(name);
+        if (local !== undefined) return local;
+      }
+      try {
+        const host = (options as Partial<ParseLatexOptions> | undefined)
+          ?.resolveSymbol;
+        const handler = host ?? ce.latexOptions.resolveSymbol;
+        if (handler === undefined) return undefined;
+        onHostFact?.();
+        const fact = handler(name);
+        if (!fact) return undefined;
+        // A type string that is not valid is reported when the LaTeX is
+        // parsed. Here an error would remove the expression from the output.
+        return typeof fact.type === 'string'
+          ? { ...fact, type: new BoxedType(fact.type) }
+          : fact;
+      } catch (e) {
+        if (e instanceof CancellationError) throw e;
+        return undefined;
+      }
+    },
   };
+}
+
+/** What the parser knows about a declared name (`Parser.resolveSymbol()`). */
+type DeclaredName = SymbolResolution & { definedFunction?: boolean };
+
+/**
+ * The names that `expr` itself declares for its LaTeX: a name that it binds
+ * (a parameter, the index of a sum, a local of a block, the target of an
+ * assignment), which the parser declares when it reads the binder, and a name
+ * that it uses with an explicit declaration of a scope that is not current (a
+ * declaration in the `scope` option of `ce.parse()`, a fact of its
+ * `resolveSymbol` handler).
+ */
+function declarationsInSource(
+  expr: Expression
+): ReadonlyMap<string, DeclaredName> {
+  const result = new Map<string, DeclaredName>();
+  const bound = new Set<string>();
+  const use = (name: string, def: BoxedValueDefinition | undefined): void => {
+    if (def === undefined) return;
+    if (isInferredDefinition({ value: def }) && !bound.has(name)) return;
+    result.set(name, {
+      type: def.type,
+      subscriptEvaluate: !!def.subscriptEvaluate,
+      definedFunction: def.value?.operator === 'Function',
+    });
+  };
+  const visit = (e: Expression): void => {
+    if (isDictionary(e)) {
+      for (const v of e.values) visit(v);
+      return;
+    }
+    if (isSymbol(e)) {
+      use(e.symbol, e.valueDefinition);
+      return;
+    }
+    if (!isFunction(e)) return;
+    if (e.operatorDefinition !== undefined)
+      result.set(e.operator, {
+        type: e.operatorDefinition.signature,
+        definedFunction: isDefinedOperator({ operator: e.operatorDefinition }),
+      });
+    else use(e.operator, e.valueDefinition);
+    const names = [...boundVariableNames(e)];
+    if (
+      (e.operator === 'Assign' || e.operator === 'Declare') &&
+      isSymbol(e.op1)
+    )
+      names.push(e.op1.symbol);
+    for (const name of names) {
+      bound.add(name);
+      if (!result.has(name)) result.set(name, { type: BoxedType.unknown });
+    }
+    for (const op of e.ops) visit(op);
+  };
+  visit(expr);
+  return result;
 }
 
 /**

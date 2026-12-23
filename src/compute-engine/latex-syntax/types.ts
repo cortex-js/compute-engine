@@ -431,7 +431,8 @@ export type BaseEntry = {
  * - `'indexed'`: a declaration that gives a meaning to a subscript (a list, a
  *   function with a definition). `\delta_{ij}` is a Kronecker delta also when
  *   `delta` is a number;
- * - `'none'`: no declaration. A bare `\pi` is always the constant.
+ * - `'none'`: no declaration. A bare `\pi` is the constant, unless `pi` is a
+ *   declared function, which the parser reads before it looks at the entry.
  *
  * Only an explicit declaration counts, as in `yieldToCommandWord()`.
  *
@@ -2409,6 +2410,19 @@ export type SerializeLatexOptions = NumberSerializationFormat & {
    * @internal
    */
   readsAsLibraryCall?: (expr: MathJsonExpression) => boolean | undefined;
+
+  /**
+   * How `name` is declared where the LaTeX is read back: the answer that
+   * `ParseLatexOptions.resolveSymbol` gives to the parser there. A command or
+   * a word that the parser reads as a library name yields to a declaration:
+   * `\varphi` is `GoldenRatio`, and `varphi` when `varphi` is declared. The
+   * serializer then writes `\operatorname{GoldenRatio}`. The compute engine
+   * supplies this function when it serializes an expression. When it is not
+   * supplied, no name is declared.
+   *
+   * @internal
+   */
+  declarationOf?: (name: MathJsonSymbol) => SymbolResolution | undefined;
 };
 
 /** The serialization options as seen by the serializer: the style options
@@ -2439,6 +2453,7 @@ export type ResolvedSerializeLatexOptions = Omit<
   | 'readsAsMatrixPowerBase'
   | 'readsAsFunctionSymbol'
   | 'readsAsLibraryCall'
+  | 'declarationOf'
 > & {
   readsAsPointList:
     | ((operands: ReadonlyArray<MathJsonExpression>) => boolean | undefined)
@@ -2453,6 +2468,8 @@ export type ResolvedSerializeLatexOptions = Omit<
   readsAsFunctionSymbol: ((name: string) => boolean | undefined) | undefined;
   readsAsLibraryCall:
     ((expr: MathJsonExpression) => boolean | undefined) | undefined;
+  declarationOf:
+    ((name: MathJsonSymbol) => SymbolResolution | undefined) | undefined;
   applyFunctionStyle: (
     expr: MathJsonExpression,
     level: number

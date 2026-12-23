@@ -26,6 +26,15 @@
 
 ### Resolved Issues
 
+- **The LaTeX of a library constant or function no longer reads back as a
+  variable of yours** (CE-4191). After `ce.assign('varphi', 0.3)`,
+  `ce.box('GoldenRatio').latex` is `\operatorname{GoldenRatio}`; it was
+  `\varphi`, which reads back as `0.3`. In the same way, `Zeta(3)` is
+  `\operatorname{Zeta}(3)` when `zeta` is declared, `KroneckerDelta(1)` is
+  `\operatorname{KroneckerDelta}(1)` when `delta_1` is declared, and `Mean(x)`
+  is `\operatorname{Mean}(x)` when `mean` is declared as a function. With no
+  such declaration the LaTeX is unchanged: `\varphi`, `\zeta(3)`,
+  `\delta_{1}`, `\operatorname{mean}(x)`.
 - **A `match` case that pins a dictionary applies when the dictionaries are
   equal** (CE-4217). With `let d = {x: 1}`,
   `match d { == d => "yes"; _ => "no" }` is now `"yes"`; it was `"no"`. The same

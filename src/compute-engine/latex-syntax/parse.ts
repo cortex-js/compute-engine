@@ -1899,9 +1899,7 @@ export class _Parser implements Parser {
    * a later one is read. A macro is a value: the parser does not read a
    * macro as a function.
    */
-  private triggerWordDeclaration(
-    word: string
-  ): 'function' | 'value' | undefined {
+  triggerWordDeclaration(word: string): 'function' | 'value' | undefined {
     const info = this.resolveSymbol(word);
     if (info === undefined || info.inferred === true) return undefined;
     return info.type.matches('function') ? 'function' : 'value';
@@ -1923,7 +1921,7 @@ export class _Parser implements Parser {
    * `\operatorname{log}_2(x)` is not a logarithm. The command (`\gcd`,
    * `\max`, `\log_2`) is not a trigger word and is not affected.
    */
-  private triggerWordYields(word: string, next: number): boolean {
+  triggerWordYields(word: string, next: number): boolean {
     const declared = this.triggerWordDeclaration(word);
     if (declared !== 'value') return declared === 'function';
     let i = next;
@@ -8998,6 +8996,35 @@ export function startDefinitionRow(
       }
     },
   };
+}
+
+/**
+ * Whether the parser reads the command or the word at the start of `latex` as
+ * a declared name, and not with `def`, a dictionary entry that yields to a
+ * declaration and whose trigger starts `latex`. `\zeta(3)` is not `Zeta(3)`
+ * when `zeta` is declared. The serializer uses the test of the parser, so
+ * that it writes another spelling exactly when the usual one is taken.
+ */
+export function yieldsInLatex(
+  latex: string,
+  def: IndexedLatexDictionaryEntry,
+  dictionary: IndexedLatexDictionary,
+  options: Readonly<ParseLatexOptions>
+): boolean {
+  const parser = new _Parser(tokenize(latex), dictionary, options);
+  // The trigger is a command, one token, or a word in a command with a
+  // braced argument: `\operatorname{mean}`.
+  if (def._yieldsTo) {
+    if (commandYields(parser, def._yieldsTo, 1)) return true;
+    // The entry of `\pi` never yields to `pi`, but the parser looks for a
+    // declared function before it reads a symbol entry
+    const { word, bare } = def._yieldsTo;
+    return (
+      bare === 'none' && parser.triggerWordDeclaration(word) === 'function'
+    );
+  }
+  const word = def.symbolTrigger;
+  return word !== undefined && parser.triggerWordYields(word, word.length + 3);
 }
 
 /**

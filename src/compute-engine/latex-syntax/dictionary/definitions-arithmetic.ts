@@ -3877,8 +3877,7 @@ export const DEFINITIONS_ARITHMETIC: LatexDictionary = [
   // keeps the Lagrange derivative reading of `\psi^{(m)}(z)` and a declared
   // variable keeps its own reading. For the same reason `PolyGamma`
   // serializes as `\mathrm{PolyGamma}(m, z)`: `\psi^{(m)}(z)` would read
-  // back as another expression in an engine where `psi` is declared, and
-  // the serializer does not know the declarations.
+  // back as another expression in an engine where `psi` is declared.
   {
     latexTrigger: ['\\psi'],
     kind: 'function',

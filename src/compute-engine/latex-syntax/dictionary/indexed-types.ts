@@ -53,6 +53,11 @@ export type CommonEntry = {
   /** The declarations that take the command of `latexTrigger` from this
    * entry (see `BaseEntry._yieldsTo`). */
   _yieldsTo?: CommandWord;
+
+  /** For an entry that yields to a declaration (`yieldsToDeclaration` or
+   * `_yieldsTo`), the name that it reads: its `parse` when that is a name,
+   * else its `name`. */
+  reading?: string;
 };
 
 export type IndexedSymbolEntry = CommonEntry & {
@@ -171,6 +176,14 @@ export type IndexedLatexDictionary = {
   // read as another name keeps `\mathrm{…}` (see `functionNameSpelling()`).
   // Computed at indexing time by `operatorNameReadings()`.
   operatorNameReadings: Map<string, (string | undefined)[]>;
+
+  // For each name, the entries that read a command or a word as that name and
+  // yield to a declaration (`_yieldsTo`, `yieldsToDeclaration`): the entry of
+  // `\zeta` for `Zeta`, the entry of the word `mean` for `Mean`. The
+  // serializer spells the name out when a declaration takes the spelling that
+  // it would write (see `Serializer.isTakenByDeclaration()`).
+  // Computed at indexing time by `yieldingEntries()`.
+  yieldingEntries: Map<string, IndexedLatexDictionaryEntry[]>;
 
   defs: IndexedLatexDictionaryEntry[];
 
