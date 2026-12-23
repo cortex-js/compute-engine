@@ -3,6 +3,7 @@
  * Each invocation owns its locals. The host supplies real inputs and
  * links the numerical, console and symbolic services the source needs.
  */
+import { inputSlots } from './machine-scalar-boundary.js';
 import { writtenText } from '../common/program-names.js';
 import { ComputeEngine } from '../compute-engine.js';
 import {
@@ -1194,16 +1195,4 @@ function artifact({
       },
     },
   };
-}
-
-function inputSlots(names: string[], values: Values): Values {
-  // A host callback may mutate the original object. Read its
-  // slots once, before the first effect of this invocation.
-  const slots: Values = Object.create(null);
-  for (const name of names) {
-    if (!Object.hasOwn(values, name))
-      throw new TypeError(`Missing program input \`${name}\`.`);
-    slots[name] = values[name];
-  }
-  return slots;
 }

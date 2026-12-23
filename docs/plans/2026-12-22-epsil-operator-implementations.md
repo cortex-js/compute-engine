@@ -278,6 +278,26 @@ diagnostic, and no regressions in value, shape, effect order or replay.
 The current inventory and application counts do not predict how many
 operations qualify. Publish measured coverage before widening the default.
 
+## Gate 0 evidence
+
+The [private scalar boundary](../../src/epsil/machine-scalar-boundary.ts)
+uses Core's `triStateSelect` on fixed, ground positional signatures. It
+requires the installed definition and direct real input bindings by
+identity. Its evidence records the arm index, ordered slots and result
+codec. The planner still needs to pair each original call with its
+checked occurrence and verify catalog membership before using this
+evidence. In particular, a successful proof says nothing about whether
+the handler is trusted.
+
+The [boundary tests](../../test/epsil/machine-scalar-boundary.test.ts)
+exercise Core's existing inexact factory, plain logarithm evaluation,
+overflow and identity checks under lexical shadowing. A finite slot
+requirement is optional on the shared input snapshot. Existing routes
+set none. The tests use direct Core calls to isolate transport from
+dispatch. They do not certify an injected value-call entry, installation
+policy or fusion. Gate 1 must exercise those through the whole compiler
+before enabling a catalog.
+
 ## Review decisions
 
 Independent Codex and Claude reviews identified open dispatch and
