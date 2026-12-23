@@ -15,6 +15,7 @@ import type {
   BoxedDefinition,
   BoxedValueDefinition,
   Expression,
+  ExpressionInput,
   IComputeEngine as ComputeEngine,
   Scope,
 } from '../global-types.js';
@@ -169,18 +170,14 @@ function rawNodes(
   const pending = [expr];
   while (pending.length > 0) {
     const x = pending.pop()!;
-    if (nodes.has(x)) continue;
+    // A dictionary can contain raw values even though it is canonical.
     if (isDictionary(x)) {
       for (const value of x.values) pending.push(value);
       continue;
     }
-    if (x.isCanonical) {
-      // A canonical call can hold a raw operand (`ErrorCode("a", c)`).
-      if (isFunction(x) && x._numericStore === undefined)
-        for (const op of x.ops) if (!op.isCanonical) pending.push(op);
-      continue;
-    }
-    if (skip(x)) continue;
+    // A canonical call owns its raw operands. A wrapper shares the call
+    // and must leave their bindings alone.
+    if (x.isCanonical || nodes.has(x) || skip(x)) continue;
     if (isFunction(x)) {
       if (x._numericStore === undefined)
         for (const op of x.ops) pending.push(op);
@@ -204,7 +201,7 @@ function copyRaw(
   shared: (x: Expression) => boolean,
   copies: Map<Expression, Expression>
 ): Expression {
-  if (x.isCanonical || shared(x)) return x;
+  if ((x.isCanonical && !isDictionary(x)) || shared(x)) return x;
   let copy = copies.get(x);
   if (copy !== undefined) return copy;
   const ce = x.engine;
@@ -216,7 +213,16 @@ function copyRaw(
       x.ops.map((op) => copyRaw(op, shared, copies)),
       { canonical: false, metadata }
     );
-  else return x;
+  else if (isDictionary(x)) {
+    const entries = x.entries;
+    const values = entries.map(([, v]) => copyRaw(v, shared, copies));
+    if (values.every((v, i) => v === entries[i][1])) return x;
+    // The record form accepts boxed values verbatim, though its public type
+    // describes JSON only (dictionaryValueToBoxedExpression). The operator
+    // form would canonicalize them before their constants are recorded.
+    const dict = Object.fromEntries(entries.map(([key], i) => [key, values[i]]));
+    copy = ce.box({ dict } as unknown as ExpressionInput, { form: 'raw' });
+  } else return x;
   copies.set(x, copy);
   return copy;
 }
@@ -270,15 +276,7 @@ export function noteHeldConstants(
 
     const copies = new Map<Expression, Expression>();
     const copy = copyRaw(op, keepsRecord, copies);
-    if (held.size > 0) {
-      record(copies.values(), held);
-      // The raw operands of a canonical call and the values of a dictionary
-      // are not copied. An evaluation records them when it evaluates the call.
-      if (!evaluating) {
-        for (const x of copies.keys()) nodes.delete(x);
-        record(nodes, held);
-      }
-    }
+    if (held.size > 0) record(copies.values(), held);
     if (copy === op) continue;
     if (result === ops) result = [...ops];
     result[i] = copy;

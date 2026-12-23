@@ -1432,11 +1432,14 @@ export function trigReduce(expr: Expression): Expression {
   // A term with a constant pole stays as it is: `sec(π/2)·cos(π/2)²` has no
   // value, but `cos(π/2)²` reduces to 0, and the product would be 0.
   const terms = isFunction(canonical, 'Add') ? canonical.ops : [canonical];
-  const isKept = (x: Expression) => containsTrig(x) && hasConstantPole(x);
-  const kept = terms.filter(isKept);
+  const kept: Expression[] = [];
+  const others: Expression[] = [];
+  for (const term of terms) {
+    if (containsTrig(term) && hasConstantPole(term)) kept.push(term);
+    else others.push(term);
+  }
   if (kept.length === terms.length) return canonical;
   if (kept.length > 0) {
-    const others = terms.filter((x) => !kept.includes(x));
     return ce.function('Add', [
       ...kept,
       trigReduce(ce.function('Add', others)),

@@ -279,6 +279,11 @@ describe('a local named by the result of a call or a block', () => {
       '7',
     ],
     [
+      'a field of a mutable object in a global variable',
+      'type Holder = object{act: any}\nlet r: any = 0\nfunction g(a) any { let n = a; let get = z => z + n; r = Holder(act: () => { n = n + 1; n }); if q > 0 { get(1) } else { 0 } }\nlet t = g(5)\nr.act()\nt',
+      '7',
+    ],
+    [
       'a mutable array in a global variable',
       'let r: any = 0\nfunction g(a) any { let n = a; let get = z => z + n; r = arrayFrom([() => { n = n + 1; n }], "any"); if q > 0 { get(1) } else { 0 } }\nlet t = g(5)\nr[1]()\nt',
       '7',

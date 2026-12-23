@@ -641,7 +641,9 @@
   program with `const c = 100` made `g()` give `x + 101`; it now gives `x + 2`.
   The same holds for `Solve`, `NSolve`, `JacobianMatrix`, `NIntegrate`,
   `ReplaceAll` and the other operators of this kind, and when the constant holds
-  a function, as in `Simplify(f(x) + 1)`.
+  a function, as in `Simplify(f(x) + 1)`. Using a saved call in a second
+  call after declaring `c` again also leaves the first call's value unchanged,
+  including when the two calls share a dictionary (CE-4459).
 
 - **A function literal that a host keeps reads the same constant for every kind
   of element** (CE-4061). With `const c = 1` and
