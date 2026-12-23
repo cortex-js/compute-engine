@@ -16,6 +16,14 @@
 
 ### Behavior Changes
 
+- **A comparison or a logic operator evaluates once the operand that it pairs
+  with each element of an infinite list** (CE-4111), as for a finite list.
+  `Range(1, oo) < Random()` drew one number for each element and now draws one
+  number. When the value of the operand is a list, its elements are now paired
+  with those of the infinite list: with `g()` returning `[1, 2, 3]` and declared
+  `() -> any`, `Range(1, oo) < g()` was an infinite list of lists and is now the
+  `incompatible-dimensions` error.
+
 - **`unknowns` and `freeVariables` no longer list `Missing`** (CE-4109), as they
   do not list `Nothing`. `ce.box(["Add", "x", "Missing"]).unknowns` was
   `["Missing", "x"]` and is now `["x"]`. An expression that holds `Missing` and
@@ -107,6 +115,11 @@
   `3g(x)^(-2)`.
 
 ### Resolved Issues
+
+- **An infinite list compared with an operand whose value is `nothing` is one
+  boolean** (CE-4111), as a finite list is. With `q` declared
+  `integer | nothing` and holding `nothing`, `Range(1, oo) == q` was the
+  infinite list `[false, false, ...]` and is now `false`.
 
 - **A calculus operator reads a formula argument correctly when a name of the
   formula is also another parameter of the function** (CE-4188). With
