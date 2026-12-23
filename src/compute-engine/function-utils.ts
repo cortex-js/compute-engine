@@ -4,6 +4,7 @@ import {
   deferFormula,
   formulaBinder,
   parameterFormula,
+  requestedParameters,
   formulaReadNames,
   formulaVariableNames,
   captureFormulaRequest,
@@ -74,6 +75,7 @@ import {
   boundVariableNamesInOperand,
   shadowedKey,
   withCallableBinding,
+  type CopiedNode,
 } from './boxed-expression/binders.js';
 import {
   holdsArgumentAsWritten,
@@ -7217,7 +7219,14 @@ function bindingKeyedSubs(
     visitCall,
     visitBinder,
     binds,
-    { setBuilders: true, capture: true }
+    {
+      setBuilders: true,
+      capture: true,
+      copied: keepWrittenFormulas(
+        substituted.map(([, name]) => name),
+        (sym) => symbolValue(sym, undefined)
+      ),
+    }
   );
   return numerical === undefined ? result : numerical.close(result);
 }
@@ -8815,6 +8824,86 @@ function renameInFormula(
       ? op
       : op.engine._fn(op.operator, ops, { canonical: op.isCanonical });
   });
+}
+
+/**
+ * The option `copied` of `rebindToBindings()` for a binder whose variables are
+ * `bound`, each with the symbol bound to it. A copy of a calculus node keeps the
+ * formula as written (`carryParameterFormula()`), with the variables bound too:
+ * with `let k = 11`, the body of `[limit(k*t*p, t, 2) for k in 1..2]` is made
+ * with the `k` of the program, then copied with the index. `accept` restricts a
+ * name to part of the tree, as in `rebindToBindings()`.
+ */
+export function rebindWrittenFormulas(
+  bound: ReadonlyMap<string, Expression>,
+  accept?: (name: string) => boolean
+): CopiedNode {
+  return (node, copy, shadowed) => {
+    const formula = parameterFormula(node);
+    if (!formula) return;
+    const names = new Map(
+      [...bound].filter(
+        ([name]) => !shadowed?.has(name) && accept?.(name) !== false
+      )
+    );
+    const raw = renameInFormula(node.operator, formula.raw, names);
+    carryParameterFormula(node, copy, raw);
+  };
+}
+
+/**
+ * The option `copied` of `rewriteWithBinders()` for a rewrite that replaces the
+ * names `names` by values: `valueOf` gives the value of a bound symbol. A copy of
+ * a calculus node keeps the formula as written (`carryParameterFormula()`), with
+ * the same values in it: with `g(p) = (m => [limit(k*m*t*p, t, 2) for k in 1..2])(3)`,
+ * the call of the literal puts 3 in the formula, which still waits for `p`.
+ *
+ * The copy gets no formula when every parameter of the formula has its value,
+ * when the formula has a free name of a value, which a variable or an index of the
+ * formula could capture, when a value is a function,
+ * and when the value of a name of the formula is not known. The value of an
+ * indefinite integral is a function of its variable: the copy gets no formula,
+ * because the index of a stored list would then capture a name of an argument
+ * (CE-4425).
+ */
+export function keepWrittenFormulas(
+  names: readonly string[],
+  valueOf: (sym: Expression & { symbol: string }) => Expression | undefined
+): CopiedNode {
+  return (node, copy, shadowed) => {
+    const formula = parameterFormula(node);
+    if (!formula || pointVariableNames(node) !== undefined) return;
+    const written = namesIn(formula.raw);
+    const waiting = new Set(
+      names.filter((name) => written.has(name) && !shadowed?.has(name))
+    );
+    // The free symbols of the node have the bindings that the rewrite replaces.
+    const values = new Map<string, Expression>();
+    if (waiting.size > 0)
+      freeNamesOf(node, false, false, (sym) => {
+        if (!waiting.has(sym.symbol)) return;
+        const value = valueOf(sym);
+        if (value !== undefined) values.set(sym.symbol, value);
+      });
+    for (const name of waiting) {
+      if (values.has(name)) continue;
+      // A slot of a pipe stage is `_` in the formula and `_1` in the node.
+      const symbol = formulaNameSymbol(node, name);
+      const value = symbol && valueOf(symbol);
+      if (value === undefined) return;
+      values.set(name, value);
+    }
+    for (const value of values.values()) {
+      if (value.type.matches('function')) return;
+      for (const free of freeNamesOf(value, false))
+        if (written.has(free)) return;
+    }
+    // With no parameter left to wait for, the copy is complete.
+    if ([...requestedParameters(formula.raw)].every((x) => values.has(x)))
+      return;
+    const raw = renameInFormula(node.operator, formula.raw, values);
+    carryParameterFormula(node, copy, raw, writtenScope(copy));
+  };
 }
 
 /**

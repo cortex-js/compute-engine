@@ -1067,6 +1067,15 @@ function isLiftedPipeStage(stage: Expression): boolean {
   return !isSymbol(stage) && !isFunction(stage, 'Function');
 }
 
+/** Called by `rewriteWithBinders()` with each function node that the walk
+ * copied, its copy, and the names shadowed at the node. It is not called for a
+ * node that `visitBinder` replaced. */
+export type CopiedNode = (
+  node: Expression,
+  copy: Expression,
+  shadowed: ReadonlySet<string> | undefined
+) => void;
+
 /**
  * Rewrite the symbols of `expr`, tracking which names are shadowed by binders
  * along the way — the shared skeleton of every "re-point some symbols at a
@@ -1162,14 +1171,7 @@ export function rewriteWithBinders(
     // Closing a value over a frame substitutes only active reads in
     // quotations. Structural rewrites still reach all syntax.
     capture?: boolean;
-    // Called with each function node that the walk copied, its copy, and the
-    // names shadowed at the node. It is not called for a node that
-    // `visitBinder` replaced.
-    copied?: (
-      node: Expression,
-      copy: Expression,
-      shadowed: ReadonlySet<string> | undefined
-    ) => void;
+    copied?: CopiedNode;
   }
 ): Expression {
   if (isSymbol(expr)) return visit(expr, shadowed);
@@ -1567,6 +1569,8 @@ export function shadowedKey(shadowed: ReadonlySet<string> | undefined): string {
  * With `calls`, a canonical application whose operator is a name of
  * `replacements` is boxed again in the current scope, which must be `scope`,
  * so that its operator is bound to the definition of that name in `scope`.
+ * `copied` is the option of `rewriteWithBinders`: `rebindWrittenFormulas()`
+ * (`function-utils.ts`), so that a copy of a calculus node keeps its formula.
  */
 export function rebindToBindings(
   expr: Expression,
@@ -1576,6 +1580,7 @@ export function rebindToBindings(
     skipRootBinds?: boolean;
     accept?: (name: string) => boolean;
     calls?: boolean;
+    copied?: CopiedNode;
   }
 ): Expression {
   if (replacements.size === 0) return expr;
@@ -1617,7 +1622,10 @@ export function rebindToBindings(
             scope: app.localScope,
           });
         }
-      : undefined
+      : undefined,
+    undefined,
+    undefined,
+    { copied: options?.copied }
   );
 }
 

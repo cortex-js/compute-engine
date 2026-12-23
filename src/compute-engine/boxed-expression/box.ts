@@ -185,6 +185,7 @@ import {
   annotateFunctionLiteralParams,
   bindWrittenLiteral,
   lookupApplicable,
+  rebindWrittenFormulas,
   shadowsQualifiedName,
   writtenUntypedFunctionLiteral,
 } from '../function-utils.js';
@@ -6722,7 +6723,10 @@ function bindBindingSites(
       m >= firstClause ? ownIndexClause(name, op, m, boundAt) : undefined;
     const rewritten =
       own === undefined
-        ? rebindToBindings(op, scope, bound, { accept })
+        ? rebindToBindings(op, scope, bound, {
+            accept,
+            copied: rebindWrittenFormulas(bound, accept),
+          })
         : withOwnBoundsUnbound(ce, op, own, scope, bound, accept);
     if (rewritten !== op) changed = true;
     return rewritten;
@@ -6804,22 +6808,42 @@ function withOwnBoundsUnbound(
   let changed = false;
   const ops = op.ops.map((b, j) => {
     if (!own.outside(j)) {
-      const rebound = rebindToBindings(b, scope, bound, { accept });
+      const rebound = rebindToBindings(b, scope, bound, {
+        accept,
+        copied: rebindWrittenFormulas(bound, accept),
+      });
       if (rebound !== b) changed = true;
       return rebound;
     }
+    const isEarlier = (n: string) => !names.includes(n) && accept(n);
     const rebound = rebindToBindings(b, scope, bound, {
-      accept: (n) => !names.includes(n) && accept(n),
+      accept: isEarlier,
+      copied: rebindWrittenFormulas(bound, isEarlier),
     });
-    const result = rewriteWithBinders(rebound, (s, shadowed) => {
-      const name = s.symbol;
-      if (shadowed?.has(name)) return s;
-      if (!names.includes(name)) return outsideBinder(s);
-      const def = s.valueDefinition;
-      if (def !== undefined && def !== bound.get(name)?.valueDefinition)
-        return outsideBinder(s);
-      return enclosingSymbol(name);
-    });
+    const result = rewriteWithBinders(
+      rebound,
+      (s, shadowed) => {
+        const name = s.symbol;
+        if (shadowed?.has(name)) return s;
+        if (!names.includes(name)) return outsideBinder(s);
+        const def = s.valueDefinition;
+        if (def !== undefined && def !== bound.get(name)?.valueDefinition)
+          return outsideBinder(s);
+        return enclosingSymbol(name);
+      },
+      undefined,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        copied: (node, copy, shadowed) =>
+          rebindWrittenFormulas(
+            new Map(names.map((name) => [name, enclosingSymbol(name)]))
+          )(node, copy, shadowed),
+      }
+    );
     if (result !== b) changed = true;
     return result;
   });

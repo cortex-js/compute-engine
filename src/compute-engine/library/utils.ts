@@ -52,7 +52,7 @@ import {
   boundIsNotInteger,
   limitsHaveInfinitelyManyTerms,
 } from '../symbolic/simplify-sum.js';
-import { atCapturingPoint } from '../function-utils.js';
+import { atCapturingPoint, keepWrittenFormulas } from '../function-utils.js';
 import { isFormulaHead } from '../boxed-expression/quotation.js';
 import { implicitCompileNumeric } from '../implicit-compile.js';
 import {
@@ -5530,7 +5530,13 @@ export function substituteBinderValues(
           )
         : undefined,
     undefined,
-    { capture: true }
+    {
+      capture: true,
+      copied: keepWrittenFormulas(Object.keys(subs), (sym) => {
+        const value = replace(sym, undefined);
+        return value === sym ? undefined : value;
+      }),
+    }
   );
 }
 

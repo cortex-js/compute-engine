@@ -799,14 +799,30 @@ export function parameterFormula(call: Expression) {
  * (`parameterFormula()`), with the operands `raw` when names of the formula
  * were replaced. Without it, a formula of the caller that is put in `copy`
  * would not be read in the variable of the node.
+ *
+ * `written`, when given, is the scope where `copy` is: its formula is bound there,
+ * and not where `call` was written. The parameters that have their value in `raw`
+ * are then no longer read.
  */
 export function carryParameterFormula(
   call: Expression,
   copy: Expression,
-  raw?: readonly Expression[]
+  raw?: readonly Expression[],
+  written?: Scope
 ): void {
   const formula = parameterFormulas.get(call);
   if (!formula || parameterFormulas.has(copy)) return;
+  if (raw && written) {
+    const requested = requestedParameters(raw);
+    parameterFormulas.set(copy, {
+      raw,
+      bind: (args, scope = written) => formula.bind(args, scope),
+      symbols: formula.symbols.filter(
+        (x) => isSymbol(x) && requested.has(x.symbol)
+      ),
+    });
+    return;
+  }
   parameterFormulas.set(copy, raw ? { ...formula, raw } : formula);
 }
 
@@ -984,6 +1000,30 @@ function symbolsOf(
     pending.push(...node.ops, ...(parameterFormulas.get(node)?.raw ?? []));
   }
   return symbols;
+}
+
+/** The parameters that the operands as written `raw` of a calculus operator
+ * read, also in the calculus operators below it. An explicit stack handles a very
+ * deep operand. */
+export function requestedParameters(
+  raw: readonly Expression[]
+): ReadonlySet<string> {
+  const names = new Set<string>();
+  const seen = new Set<Expression>();
+  const pending = [...raw];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    // An implicit read of a parameter is its symbol, marked.
+    if (isSymbol(node) && parameterReads.has(node)) names.add(node.symbol);
+    if (!isFunction(node) || seen.has(node)) continue;
+    if (node._numericStore !== undefined) continue;
+    seen.add(node);
+    if (isParameterRequest(node)) {
+      const param = quotationArgument(node);
+      if (isSymbol(param)) names.add(param.symbol);
+    }
+    pending.push(...node.ops, ...(parameterFormulas.get(node)?.raw ?? []));
+  }
+  return names;
 }
 
 /** `node` with the operands `ops`, as a raw expression. */

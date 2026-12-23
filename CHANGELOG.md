@@ -161,6 +161,19 @@
   `f(x)` was 3 and is now `2x`. Not fixed: a literal with several statements
   (CE-4407).
 
+- **A `limit` or an `integrate` in a list, a `sum` or a `product` reads the
+  argument of the function around it in its variable, also when the index has the
+  name of a variable of the program** (CE-4210). With `let k = 11` and
+  `function g(p) { [limit(k*t*p, t, 2) for k in 1..2] }`, `g(t)` was `[2t,4t]`
+  and is now `[4,8]`, as without `let k = 11`. With `integrate(k*t*p, (t, 0, 1))`
+  in the list, it was `[1/2 * t,t]` and is now `[1/3,2/3]`. The same holds for
+  a list in a function literal or a local function that the function calls, for a
+  list that is a stage of a pipe, and for a bound of an inner sum: with
+  `function f(p) { (m => [limit(k*m*t*p, t, 2) for k in 1..2])(3) }`, `f(t)` was
+  `[6t,12t]` and is now `[12,24]`. Not fixed: such a function literal whose own
+  argument has a name of the operand, or is a function (CE-4423), and an
+  `integrate` with no bounds in it (CE-4425).
+
 - **The index of a `sum` or a `product` inside a calculus operator no longer
   captures a name of the argument of the function around it** (CE-4208). With
   `function g(p) { D(sum(t*p, (x, 1, 2)), t) }`, `g(t*x)` was `6t` and is now

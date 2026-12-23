@@ -231,7 +231,9 @@ must give the same result. The substitution renames a binder that would capture
 a name of a value, except where the name is the variable of an operator of the
 first group: `closeFormula()` does this for the symbolic operators, and
 `openNumericalOperands()` (`library/calculus.ts`) for `NIntegrate`, `NLimit` and
-`ND`. A copy of a calculus node, made to rename an index around it, must keep
+`ND`. A copy of a calculus node, made to rename an index around it, to bind an
+index that has the name of a variable of the program, or to put a value of an
+index or of a parameter in it (`keepWrittenFormulas()`), must keep
 the formula as written (`carryParameterFormula()`,
 `boxed-expression/quotation.ts`): `closeFormula()` reads it. An operator inside
 another one reads the formula in the variables of both: the outer operator puts
@@ -262,8 +264,10 @@ of `a`. The scope of the body leaves such a name out, because library code makes
 symbols by name.
 
 Where the engine does not follow the rule, that is a defect, not an exception:
-CE-4210 (`limit`), CE-4214 (a function literal applied in a
-calculus operator), CE-4216 (the parameter of a local function), CE-4417 (a
+CE-4423 (a `limit` in a list of a function literal whose argument has a name of
+the operand, or is a function), CE-4425 (an indefinite integral in a stored list,
+or in a list of a function literal), CE-4214 (a
+function literal applied in a calculus operator), CE-4216 (the parameter of a local function), CE-4417 (a
 written `evaluate` below an index in a calculus operator), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4202 (a formula and a
 function in one operand), CE-4407 (a literal with several statements in a
