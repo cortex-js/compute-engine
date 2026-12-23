@@ -300,7 +300,8 @@ function compileUnit(
   let temporary: string | undefined;
   try {
     const [parsed, diagnostics] = parseEpsil(source, undefined, {
-      isLibraryFunction: (name) => catalog?.has(name) || isUnownedLibraryFunction(ce, name),
+      isLibraryFunction: (name) =>
+        catalog?.has(name) || isUnownedLibraryFunction(ce, name),
       typeNames: [...ce._typeResolver.names, ...(cell?.types ?? [])],
     });
     const sites = programTreeSites(ce, parsed, source, true);

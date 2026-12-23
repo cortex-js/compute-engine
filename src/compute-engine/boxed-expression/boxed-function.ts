@@ -1145,10 +1145,7 @@ function sameComputedEffects(a: ComputedEffects, b: ComputedEffects): boolean {
 /** The MathJSON of the element `x` of the numeric store of `list`: that of
  * the boxed element, which is not made for an exact safe integer or a finite
  * double with a fraction part. */
-function storeElementJson(
-  list: BoxedFunction,
-  x: number
-): MathJsonExpression {
+function storeElementJson(list: BoxedFunction, x: number): MathJsonExpression {
   if (
     Number.isInteger(x)
       ? !list._numericStoreFloats && Number.isSafeInteger(x)

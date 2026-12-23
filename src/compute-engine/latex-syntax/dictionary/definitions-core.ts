@@ -3501,20 +3501,22 @@ export const DEFINITIONS_CORE: LatexDictionary = [
     // i.e. `1,2,3` -> `["Delimiter", ["List", 1, 2, 3],  ","]`,
     // and `1, (2, 3)` -> `["Delimiter",
     // ["Sequence", 1, ["Delimiter", ["List", 2, 3],  "()", ","]]],
-    parse: numberListHandler((
-      parser: Parser,
-      lhs: MathJsonExpression,
-      terminator: Readonly<Terminator>
-    ): MathJsonExpression | null => {
-      // An empty slot (`(3,,4)`) is the parse error `missing`. A trailing
-      // comma (`[1, 2,]`, `(3,)`) is dropped: `(3,)` is a singleton tuple.
-      // An authored `\mathrm{Nothing}` remains an actual element.
-      const spelling = { trailingEmpty: false, emptyIsError: true };
-      const seq = parseSequence(parser, terminator, lhs, 20, ',', spelling);
-      if (seq === null) return null;
-      if (spelling.trailingEmpty && seq.length > 1) seq.pop();
-      return ['Delimiter', ['Sequence', ...seq], { str: ',' }];
-    }),
+    parse: numberListHandler(
+      (
+        parser: Parser,
+        lhs: MathJsonExpression,
+        terminator: Readonly<Terminator>
+      ): MathJsonExpression | null => {
+        // An empty slot (`(3,,4)`) is the parse error `missing`. A trailing
+        // comma (`[1, 2,]`, `(3,)`) is dropped: `(3,)` is a singleton tuple.
+        // An authored `\mathrm{Nothing}` remains an actual element.
+        const spelling = { trailingEmpty: false, emptyIsError: true };
+        const seq = parseSequence(parser, terminator, lhs, 20, ',', spelling);
+        if (seq === null) return null;
+        if (spelling.trailingEmpty && seq.length > 1) seq.pop();
+        return ['Delimiter', ['Sequence', ...seq], { str: ',' }];
+      }
+    ),
   },
   // Entry to handle the case of a single comma
   // with a missing lhs.

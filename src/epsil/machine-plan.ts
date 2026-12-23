@@ -453,7 +453,12 @@ export function verifyMachinePlan(
         resolution.bindings[s.binding].kind === 'external'
     );
     throw new UnsupportedProgram(
-      write ? { sym: resolution.bindings[write.binding].name, sourceOffsets: [write.start, write.end] } : tree,
+      write
+        ? {
+            sym: resolution.bindings[write.binding].name,
+            sourceOffsets: [write.start, write.end],
+          }
+        : tree,
       'Cannot assign to a program input.'
     );
   }

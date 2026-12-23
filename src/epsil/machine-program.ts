@@ -66,16 +66,14 @@ export function lowerMachineProgram(
     plan;
   let scratch: ComputeEngine | undefined;
   const engine = () =>
-    (scratch ??= catalog?.engine() ?? new ComputeEngine({ precision: 'machine' }));
+    (scratch ??=
+      catalog?.engine() ?? new ComputeEngine({ precision: 'machine' }));
   const math: ReturnType<typeof machineMath> = Object.create(null);
   const solvers: ReturnType<typeof prepareMachineSolver>[] = [];
   const runtime = machineRuntime(math, distinguishCharacters);
   const selection = inspect ? machineSelection() : undefined;
-  const { reference, helper, required, tensorOps, link, scalarSites } = serviceSelection(
-    plan.calls,
-    sites.products,
-    selection
-  );
+  const { reference, helper, required, tensorOps, link, scalarSites } =
+    serviceSelection(plan.calls, sites.products, selection);
   const globals: Scope = new Map();
   let next = 0;
   const sequences = new Set<string>();

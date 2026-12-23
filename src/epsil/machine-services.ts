@@ -315,7 +315,8 @@ export function planServices(
       arity === 1 &&
       operator(node) === 'Sort' &&
       context.numericSort?.(node);
-    const implementation = scalar?.implementation ?? (numeric ? 'Sort.numeric' : name);
+    const implementation =
+      scalar?.implementation ?? (numeric ? 'Sort.numeric' : name);
     const target: ServiceCall['target'] = reason
       ? { kind: 'declined', reason }
       : contract?.activation

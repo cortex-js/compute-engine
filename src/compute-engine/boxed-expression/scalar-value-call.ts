@@ -21,13 +21,20 @@ export function prepareScalarValueCall(
     if (
       values.length !== arity ||
       values.some(
-        (x) => x.engine !== ce || !isNumber(x) || x.isExact ||
-          x.im !== 0 || !Number.isFinite(x.re)
+        (x) =>
+          x.engine !== ce ||
+          !isNumber(x) ||
+          x.isExact ||
+          x.im !== 0 ||
+          !Number.isFinite(x.re)
       )
     )
       throw new TypeError('Expected machine float operands.');
     const call = template._withSameBinding(values, true);
-    if (!(call instanceof BoxedFunction) || call.operatorDefinition !== definition)
+    if (
+      !(call instanceof BoxedFunction) ||
+      call.operatorDefinition !== definition
+    )
       throw new TypeError('The Core definition changed.');
     return ce.withEvaluationContext(options, call._computeValue(options));
   };

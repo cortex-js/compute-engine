@@ -4161,9 +4161,7 @@ export class _Parser implements Parser {
 
   /** Does the default dictionary give the meaning of `-`, of `,` and of the
    * brackets that `defs`, the entries of an opening bracket, close with `]`? */
-  private hasDefaultListSyntax(
-    defs: readonly IndexedMatchfixEntry[]
-  ): boolean {
+  private hasDefaultListSyntax(defs: readonly IndexedMatchfixEntry[]): boolean {
     const isDefault = (x: { parse: unknown }) =>
       NUMBER_LIST_HANDLERS.has(x.parse as object);
     const { prefixByTrigger, infixByTrigger } = this._dictionary;

@@ -90,11 +90,14 @@ export class ScalarCatalog {
     for (const { name, arity, result, abi, create } of native) {
       const key = name + '/' + arity;
       if (
-        !Object.hasOwn(table, name) || Object.hasOwn(factories, key) ||
-        abi !== 1 || typeof create !== 'function' ||
-        !cases[name].some(({ args, expected }) =>
-          args.length === arity &&
-          result === (typeof expected === 'boolean' ? 'boolean' : 'real')
+        !Object.hasOwn(table, name) ||
+        Object.hasOwn(factories, key) ||
+        abi !== 1 ||
+        typeof create !== 'function' ||
+        !cases[name].some(
+          ({ args, expected }) =>
+            args.length === arity &&
+            result === (typeof expected === 'boolean' ? 'boolean' : 'real')
         )
       )
         throw new TypeError('Invalid native scalar registration.');
@@ -111,27 +114,39 @@ export class ScalarCatalog {
       const arms =
         typeof t !== 'string' && t.kind === 'signature' ? [t] : overloadArms(t);
       if (
-        def.scoped || def.lazy || def._mapsEveryOperand ||
-        def.threadsConditionals || def.effects?.length ||
+        def.scoped ||
+        def.lazy ||
+        def._mapsEveryOperand ||
+        def.threadsConditionals ||
+        def.effects?.length ||
         !arms ||
-        arms.some((arm) =>
-          arm.effects?.length || arm.optArgs || arm.variadicArg ||
-          arm.typeParams || !arm.args?.length ||
-          arm.args.some((arg) => arg.type !== 'real') ||
-          (arm.result !== 'real' && arm.result !== 'boolean') ||
-          !cases[name].some(({ args }) => args.length === arm.args?.length)
+        arms.some(
+          (arm) =>
+            arm.effects?.length ||
+            arm.optArgs ||
+            arm.variadicArg ||
+            arm.typeParams ||
+            !arm.args?.length ||
+            arm.args.some((arg) => arg.type !== 'real') ||
+            (arm.result !== 'real' && arm.result !== 'boolean') ||
+            !cases[name].some(({ args }) => args.length === arm.args?.length)
         )
       )
         throw new TypeError('Expected tested, pure, fixed real signatures.');
       // Every supported argument is real. Arity uniquely identifies the
       // declared arm in this ABI, even when a later revision reorders it.
-      const results = new Map(arms.map((arm) => [arm.args!.length, arm.result]));
+      const results = new Map(
+        arms.map((arm) => [arm.args!.length, arm.result])
+      );
       if (results.size !== arms.length)
         throw new TypeError('Ambiguous scalar signature.');
       for (const { args, expected } of cases[name]) {
         const result = typeof expected === 'boolean' ? 'boolean' : 'real';
         const values = [...args];
-        if (results.get(values.length) !== result || !values.every(Number.isFinite))
+        if (
+          results.get(values.length) !== result ||
+          !values.every(Number.isFinite)
+        )
           throw new TypeError('Unexpected scalar test case.');
         this.#samples.push({ name, sample: { args: values, expected } });
       }
@@ -142,14 +157,20 @@ export class ScalarCatalog {
   /** Run as part of library validation, never during compilation or link. */
   validate() {
     const ce = this.engine();
-    for (const { name, sample: { args, expected } } of this.#samples) {
+    for (const {
+      name,
+      sample: { args, expected },
+    } of this.#samples) {
       const call = prepareScalarValueCall(ce, name, args.length);
       const value = readMachineScalar(
         call(args.map((x) => boxMachineReal(ce, x))),
         typeof expected === 'boolean' ? 'boolean' : 'real'
       );
       const native = this.#native[name + '/' + args.length];
-      if (!Object.is(value, expected) || (native && !Object.is(native()(...args), value)))
+      if (
+        !Object.is(value, expected) ||
+        (native && !Object.is(native()(...args), value))
+      )
         throw new TypeError('Scalar conformance failed for ' + name + '.');
     }
   }
@@ -172,13 +193,15 @@ export class ScalarCatalog {
     this.#current = false;
   }
 
-  provider(
-    { core = true, native = true, signal }: {
-      core?: boolean;
-      native?: boolean;
-      signal?: AbortSignal;
-    } = {}
-  ): ScalarProvider {
+  provider({
+    core = true,
+    native = true,
+    signal,
+  }: {
+    core?: boolean;
+    native?: boolean;
+    signal?: AbortSignal;
+  } = {}): ScalarProvider {
     const provider = Object.freeze({
       catalog: this,
       core: core ? () => this.engine() : undefined,
@@ -200,7 +223,10 @@ export class ScalarCatalog {
     const inputs = new Map(
       names.map((name) => [ce.symbol(name).valueDefinition!, name])
     );
-    return (node: Node, checked: Expression | undefined): ScalarSite | undefined => {
+    return (
+      node: Node,
+      checked: Expression | undefined
+    ): ScalarSite | undefined => {
       const name = operator(node);
       const installed = definitions.get(name);
       if (!installed) return;
@@ -211,15 +237,24 @@ export class ScalarCatalog {
         evidence.slots.length !== raw.length ||
         raw.some((op, i) => symbol(op) !== evidence.slots[i])
       )
-        throw new UnsupportedProgram(node, 'Expected a fixed scalar call on real inputs.');
-      const native = Object.hasOwn(this.#native, name + '/' + evidence.slots.length);
+        throw new UnsupportedProgram(
+          node,
+          'Expected a fixed scalar call on real inputs.'
+        );
+      const native = Object.hasOwn(
+        this.#native,
+        name + '/' + evidence.slots.length
+      );
       const implementation =
         (native ? 'native/' : 'core/') + name + '/' + evidence.arm;
       return Object.freeze({ ...evidence, name, implementation, native });
     };
   }
 
-  link(sites: readonly { node: Node; site: ScalarSite }[], provider?: ScalarProvider) {
+  link(
+    sites: readonly { node: Node; site: ScalarSite }[],
+    provider?: ScalarProvider
+  ) {
     if (!provider || !this.#providers.has(provider) || !this.#current)
       throw new TypeError('Expected a current scalar provider.');
     const { signal } = provider;
@@ -238,17 +273,21 @@ export class ScalarCatalog {
           if (!provider.core) throw new TypeError('Missing Core provider.');
           const ce = (engine ??= provider.core());
           const call = prepareScalarValueCall(ce, name, site.slots.length);
-          fn = (...args) => readMachineScalar(
-            call(args.map((x) => boxMachineReal(ce, x))),
-            result
-          );
+          fn = (...args) =>
+            readMachineScalar(
+              call(args.map((x) => boxMachineReal(ce, x))),
+              result
+            );
         }
-        if (typeof fn !== 'function') throw new TypeError('Missing scalar service.');
+        if (typeof fn !== 'function')
+          throw new TypeError('Missing scalar service.');
         slots.set(implementation, fn);
       }
       const execute = fn;
-      const range = typeof node === 'object' && 'sourceOffsets' in node
-        ? node.sourceOffsets : undefined;
+      const range =
+        typeof node === 'object' && 'sourceOffsets' in node
+          ? node.sourceOffsets
+          : undefined;
       return (...args: number[]) => {
         try {
           signal?.throwIfAborted();
@@ -258,9 +297,12 @@ export class ScalarCatalog {
             throw new TypeError('Unexpected scalar result.');
           return value;
         } catch (cause) {
-          throw Object.assign(new Error('Scalar service failed: ' + name, { cause }), {
-            range: range && [...range],
-          });
+          throw Object.assign(
+            new Error('Scalar service failed: ' + name, { cause }),
+            {
+              range: range && [...range],
+            }
+          );
         }
       };
     });
