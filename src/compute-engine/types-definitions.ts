@@ -1118,6 +1118,14 @@ export type OperatorDefinition = Partial<BaseDefinition> &
      */
     _isMultiClause?: boolean;
 
+    /** The walk of the bodies of the clause set saw a draw from the random
+     * stream. The definition keeps it apart from its effects, because `any`
+     * does not name `random`; see `drawsRandom`.
+     *
+     * @internal
+     */
+    _observedDraws?: boolean;
+
     /** Return the sign of the function expression.
      *
      * If the sign cannot be determined, return `undefined`.

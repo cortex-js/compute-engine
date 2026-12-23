@@ -1810,6 +1810,11 @@ surface):
   set on the arrow. On the inferred track — `effectsDeclared` false —
   there is nothing to check, and the re-assignment simply re-stamps the
   newly inferred set, in either direction.
+  Each clause of a function with several clauses is checked in the same way
+  against the effects that the declaration of the name states, together with
+  the effects of the clause's own specifier, which can be narrower
+  (`defineFunctionClause()`, `multi-clause.ts`). The installed signature
+  keeps the declared set.
 - **Annotation provenance** *(v5, finding 11; the inferred-effects model
   ruled 2026-08-01)*. Effects are a **second axis of the mechanism the
   type system already has for types**. A declaration's type axes carry

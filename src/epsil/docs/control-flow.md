@@ -348,6 +348,18 @@ result of `g` as an integer gives an error when it runs. A plain
 assignment (`f = x => …`) still replaces the whole binding, clauses and
 all.
 
+When a declaration of the name states effects, they are a contract for every
+clause. A clause can have fewer effects, and a clause with an effect that the
+declaration does not state is an `incompatible-type` error:
+
+```epsil
+let w: (number) random -> number
+function w(0) { 1 }
+function w(n) { n * random() }
+w(0)
+// ➔ 1
+```
+
 A literal parameter behaves as an anonymous parameter constrained to that exact
 value — the clause is selected only when the argument *is* that value.
 

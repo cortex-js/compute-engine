@@ -93,6 +93,16 @@
 
 ### Resolved Issues
 
+- **A clause of a function can have fewer effects than the declaration of the
+  function states** (CE-4108). After `let w: (number) random -> number`, the
+  definition `function w(0) { 1 }` gave an error about the fields of an operator
+  definition, and `w(0)` did not use the clause. The clause is now accepted, and
+  so is one with a narrower specifier, `function w(0) pure { 1 }`. A clause with
+  an effect that the declaration does not state, `function w(0) { print(1); 1 }`,
+  is an `incompatible-type` error, and `epsil check` reports it. A definition
+  that breaks its own specifier, `function w(n) pure { random() }`, was accepted
+  after the same declaration, and is now an `incompatible-clause-effects` error.
+
 - **A variable named `ImaginaryUnit`, `NaN` or `PositiveInfinity` is no longer
   read as the constant** (CE-4087). The integral of
   `(ImaginaryUnit) => 2 * ImaginaryUnit` from 0 to 2 was `0` and is now `4`, and

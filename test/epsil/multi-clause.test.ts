@@ -642,6 +642,189 @@ f(0)`);
   });
 });
 
+// The effects that a declaration states bound the effects of each clause: a
+// clause can have fewer effects, and one that has more is refused with the
+// error of a function with one definition.
+describe('EPSIL MULTI-CLAUSE — a declaration that states effects (CE-4108)', () => {
+  /** The value of a run, and the errors of the static check and of the run. */
+  function outcome(source: string) {
+    const errors = (
+      diagnostics: ReturnType<typeof run>['diagnostics']
+    ): string[] => diagnostics.map((d) => `${d.message[3]}: ${d.message[1]}`);
+    const { text, diagnostics } = run(source);
+    return {
+      value: text,
+      check: errors(checkSource(source).diagnostics),
+      run: errors(diagnostics),
+    };
+  }
+  const clean = (value: string) => ({ value, check: [], run: [] });
+  const RANDOM = 'let w: (number) random -> number';
+
+  test('the clauses have fewer effects than the declaration', () => {
+    const source = `let w: (number) random -> number
+function w(0) { 1 }
+function w(n) { n }
+w(0)`;
+    expect(outcome(source)).toEqual(clean('1'));
+
+    const ce = new ComputeEngine();
+    executeEpsil(ce, source);
+    expect(ce.symbol('w').type.toString()).toBe('(number) random -> number');
+  });
+
+  test('a clause that has an effect outside the declaration is refused', () => {
+    const error =
+      'incompatible-type: expected `random effects`, got `console effects`';
+    expect(
+      outcome(`let w: (number) random -> number
+function w(0) { print(1); 1 }
+function w(n) { n }
+w(0)`)
+    ).toEqual({ value: '0', check: [error], run: [error] });
+    // Also when it is not the first clause.
+    expect(
+      outcome(`${RANDOM}
+function w(n) { n }
+function w(0) { print(1); 1 }
+w(0)`)
+    ).toEqual({ value: '0', check: [error], run: [error] });
+    // Also when its specifier states the effect.
+    expect(
+      outcome(`${RANDOM}
+function w(0) console { 1 }
+function w(n) { n }
+w(0)`)
+    ).toEqual({ value: '0', check: [error], run: [error] });
+  });
+
+  test.each([
+    ['pure', 'random', 'w(0) + w(4)', '5'],
+    ['random', 'pure', 'w(0) + w(4)', '5'],
+    ['pure', '', 'w(0) + w(4)', '5'],
+  ])(
+    'the specifier of each clause can be narrower: `%s`, `%s`',
+    (first, second, call, value) => {
+      expect(
+        outcome(`${RANDOM}
+function w(0) ${first} { 1 }
+function w(n) ${second} { n }
+${call}`)
+      ).toEqual(clean(value));
+    }
+  );
+
+  test('a clause that breaks its own specifier is refused', () => {
+    const { check } = outcome(`${RANDOM}
+function w(0) pure { random() }
+function w(n) { n }`);
+    expect(check).toHaveLength(1);
+    expect(check[0]).toMatch(/^incompatible-clause-effects/);
+  });
+
+  test.each([
+    // The clause covers the declared domain, alone and before another clause.
+    ['function w(n) pure { random() }'],
+    ['function w(n) pure { random() }\nfunction w(0) { 1 }'],
+    // A call of the function can select a clause that draws.
+    ['function w(0) { random() }\nfunction w(n) pure { w(0) }'],
+    ['function w(n) pure { w(0) }\nfunction w(0) { random() }'],
+  ])('a specifier that the body breaks is refused: %s', (clauses) => {
+    const { check, run } = outcome(`${RANDOM}\n${clauses}\n1`);
+    expect(check).toHaveLength(1);
+    expect(check[0]).toMatch(/^incompatible-clause-effects/);
+    expect(run[0]).toBe(check[0]);
+  });
+
+  test('a draw is known when the declared effects are `any`', () => {
+    const drawsRandom = (clauses: string) => {
+      const ce = new ComputeEngine();
+      executeEpsil(ce, `let w: (number) any -> number\n${clauses}`);
+      return ce.lookupDefinition('w')!['operator'].drawsRandom;
+    };
+    expect(
+      drawsRandom('function w(0) { random() }\nfunction w(n) { n }')
+    ).toBe(true);
+    expect(drawsRandom('function w(0) { 1 }\nfunction w(n) { n }')).toBe(false);
+  });
+
+  test('a `pure: false` flag of the host is not an effect declaration', () => {
+    const ce = new ComputeEngine();
+    ce.declare('w', {
+      signature: '(number) -> number',
+      pure: false,
+      evaluate: ce.box(['Function', 'n', 'n']),
+    });
+    const { diagnostics } = executeEpsil(
+      ce,
+      'let c = 0\nfunction w(0) { c = c + 1; 1 }'
+    );
+    expect(diagnostics.map((d) => d.message[3])).toEqual([
+      'scope-not-declared',
+    ]);
+  });
+
+  test('a recursive clause and a call of a later function', () => {
+    expect(
+      outcome(`${RANDOM}
+function w(0) { 1 }
+function w(n) { n * w(n - 1) }
+w(4)`)
+    ).toEqual(clean('24'));
+    expect(
+      outcome(`${RANDOM}
+function w(0) { h(1) }
+function h(n) { n }
+function w(n) { n }
+w(0)`)
+    ).toEqual(clean('1'));
+  });
+
+  test('declared `any` and several declared effects', () => {
+    expect(
+      outcome(`let w: (number) any -> number
+function w(0) { 1 }
+function w(n) { n }
+w(0)`)
+    ).toEqual(clean('1'));
+    expect(
+      outcome(`let w: (number) random console -> number
+function w(0) { print(1); 1 }
+function w(n) { n }
+w(3)`)
+    ).toEqual(clean('3'));
+  });
+
+  test('a definition with one clause in clause storage', () => {
+    expect(
+      outcome(`let w: (number, number) random -> number
+function w(a, b) commutative { a + b }
+w(3, 4)`)
+    ).toEqual(clean('7'));
+    expect(
+      outcome(`${RANDOM}
+hold function w(n) { n }
+w(3)`)
+    ).toEqual(clean('3'));
+  });
+
+  test('the effects of a host literal do not bound the clauses', () => {
+    // The declaration states no effect: `random` is the effect of the literal.
+    const ce = new ComputeEngine();
+    ce.declare('w', {
+      signature: '(number) -> number',
+      evaluate: ce.box(['Function', ['Random'], 'n']),
+    });
+    expect(executeEpsil(ce, 'function w(0) { print(1); 1 }').diagnostics).toEqual(
+      []
+    );
+    expect(ce.symbol('w').type.toString()).toBe(
+      '(number) console random -> number'
+    );
+    expect(executeEpsil(ce, 'w(0)').value.toString()).toBe('1');
+  });
+});
+
 describe('EPSIL MULTI-CLAUSE — About clause listing (§4.6)', () => {
   test('clauses list in declaration order, literal params by their spelling', () => {
     const { text, diagnostics } = run(`
