@@ -73,6 +73,18 @@
 
 ### Resolved Issues
 
+- **A range, or an interval, is a subset of another one only when the other one
+  holds all its elements** (CE-4095). The bounds were rounded to machine numbers
+  before the comparison: `SubsetEqual(Range(2^60, 2^60+4), Range(2^60, 2^60+3))`
+  and `SubsetEqual(Interval(2^60, 2^61), Interval(2^60+1, 2^61))` were `True`
+  and are now `False`. The emptiness of an interval had the same error:
+  `IsEmpty(Interval(Open(2^60), 2^60+1))` was `True` and is now `False`. Also
+  fixed: an infinite end point is never an element of an interval, so
+  `Interval(0, oo) == Interval(0, Open(oo))` and `IsEmpty(Interval(oo, oo))`
+  were `False` and are now `True`. A subset test of two long ranges whose float
+  bounds are larger than 2^53 can now stay unevaluated, because their elements
+  are rounded: write the bounds as exact integers to have an answer.
+
 - **A call with a spread of a literal list or tuple is the call with the
   arguments written out** (CE-4094), also in the formula of `D`, `Integrate` or
   `Solve` and in the arguments of these operators. `D(max(...[x, y]), x)` was

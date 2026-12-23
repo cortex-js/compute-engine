@@ -1,17 +1,18 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil';
 import { engine as ce } from '../../utils';
 
 describe('ELEMENT', () => {
   test(`literal`, () => {
-    expect(ce.expr(['Element', 2, 'Integers']).evaluate()).toMatchInlineSnapshot(
-      `True`
-    );
+    expect(
+      ce.expr(['Element', 2, 'Integers']).evaluate()
+    ).toMatchInlineSnapshot(`True`);
     expect(ce.expr(['Element', 2, 'Numbers']).evaluate()).toMatchInlineSnapshot(
       `True`
     );
-    expect(ce.expr(['Element', 2, 'Booleans']).evaluate()).toMatchInlineSnapshot(
-      `["Element", 2, "Booleans"]`
-    );
+    expect(
+      ce.expr(['Element', 2, 'Booleans']).evaluate()
+    ).toMatchInlineSnapshot(`["Element", 2, "Booleans"]`);
   });
 
   test('List', () => {
@@ -64,20 +65,20 @@ describe('ELEMENT', () => {
   // Element supports checking if a value belongs to a type, not just a set
   test('Type-style membership with mathematical sets', () => {
     // Mathematical sets with type names work
-    expect(ce.expr(['Element', 2, 'Integers']).evaluate()).toMatchInlineSnapshot(
-      `True`
-    );
-    expect(ce.expr(['Element', 2, 'RealNumbers']).evaluate()).toMatchInlineSnapshot(
-      `True`
-    );
-    expect(ce.expr(['Element', 2, 'ComplexNumbers']).evaluate()).toMatchInlineSnapshot(
-      `True`
-    );
+    expect(
+      ce.expr(['Element', 2, 'Integers']).evaluate()
+    ).toMatchInlineSnapshot(`True`);
+    expect(
+      ce.expr(['Element', 2, 'RealNumbers']).evaluate()
+    ).toMatchInlineSnapshot(`True`);
+    expect(
+      ce.expr(['Element', 2, 'ComplexNumbers']).evaluate()
+    ).toMatchInlineSnapshot(`True`);
 
     // Non-integer in Integers
-    expect(ce.expr(['Element', 2.5, 'Integers']).evaluate()).toMatchInlineSnapshot(
-      `False`
-    );
+    expect(
+      ce.expr(['Element', 2.5, 'Integers']).evaluate()
+    ).toMatchInlineSnapshot(`False`);
   });
 
   test('Type-style membership with type names', () => {
@@ -101,33 +102,35 @@ describe('ELEMENT', () => {
     );
 
     // Non-integer values
-    expect(ce.expr(['Element', 2.5, 'integer']).evaluate()).toMatchInlineSnapshot(
-      `False`
-    );
+    expect(
+      ce.expr(['Element', 2.5, 'integer']).evaluate()
+    ).toMatchInlineSnapshot(`False`);
   });
 
   test('Type-style membership with invalid type names', () => {
     // Invalid type names (like 'Booleans') remain unevaluated
-    expect(ce.expr(['Element', 2, 'Booleans']).evaluate()).toMatchInlineSnapshot(
-      `["Element", 2, "Booleans"]`
-    );
+    expect(
+      ce.expr(['Element', 2, 'Booleans']).evaluate()
+    ).toMatchInlineSnapshot(`["Element", 2, "Booleans"]`);
 
     // Misspelled or non-existent types remain unevaluated
-    expect(ce.expr(['Element', 2, 'IntegerZ']).evaluate()).toMatchInlineSnapshot(
-      `["Element", 2, "IntegerZ"]`
-    );
+    expect(
+      ce.expr(['Element', 2, 'IntegerZ']).evaluate()
+    ).toMatchInlineSnapshot(`["Element", 2, "IntegerZ"]`);
   });
 
   test('Type-style membership with symbolic values', () => {
     // When the value is symbolic, Element checks the declared type
     ce.declare('x', 'integer');
-    expect(ce.expr(['Element', 'x', 'integer']).evaluate()).toMatchInlineSnapshot(
-      `True`
-    );
+    expect(
+      ce.expr(['Element', 'x', 'integer']).evaluate()
+    ).toMatchInlineSnapshot(`True`);
     expect(ce.expr(['Element', 'x', 'real']).evaluate()).toMatchInlineSnapshot(
       `True` // integer is a subtype of real
     );
-    expect(ce.expr(['Element', 'x', 'string']).evaluate()).toMatchInlineSnapshot(
+    expect(
+      ce.expr(['Element', 'x', 'string']).evaluate()
+    ).toMatchInlineSnapshot(
       `False` // integer is not a string
     );
 
@@ -136,9 +139,9 @@ describe('ELEMENT', () => {
 
   test('Type-style membership distinguishes sets from primitive types', () => {
     // Mathematical sets (have collection definitions)
-    expect(ce.expr(['Element', 2, 'Integers']).evaluate()).toMatchInlineSnapshot(
-      `True`
-    );
+    expect(
+      ce.expr(['Element', 2, 'Integers']).evaluate()
+    ).toMatchInlineSnapshot(`True`);
 
     // Type names (mathematical types)
     expect(ce.expr(['Element', 2, 'integer']).evaluate()).toMatchInlineSnapshot(
@@ -174,9 +177,9 @@ describe('ELEMENT', () => {
 
   test('Element of concrete values remains decidable', () => {
     // Concrete number literals keep an exact (definitive) membership answer.
-    expect(ce.expr(['Element', 3, 'Integers']).evaluate()).toMatchInlineSnapshot(
-      `True`
-    );
+    expect(
+      ce.expr(['Element', 3, 'Integers']).evaluate()
+    ).toMatchInlineSnapshot(`True`);
     expect(
       ce.expr(['Element', 2.5, 'Integers']).evaluate()
     ).toMatchInlineSnapshot(`False`);
@@ -353,9 +356,9 @@ describe('SUBSET', () => {
     // Only the two SIGNED points: the extended real line is the two-point
     // compactification, so the unsigned `~oo` of the Riemann sphere belongs
     // to the extended COMPLEX plane alone. NaN belongs to none of them.
-    expect(ce.box('ExtendedRealNumbers').contains(ce.box('ComplexInfinity'))).toBe(
-      false
-    );
+    expect(
+      ce.box('ExtendedRealNumbers').contains(ce.box('ComplexInfinity'))
+    ).toBe(false);
     expect(ce.box('ExtendedRealNumbers').contains(ce.box(NaN))).toBe(false);
     expect(
       ce.box('ExtendedComplexNumbers').contains(ce.box('ComplexInfinity'))
@@ -379,9 +382,9 @@ describe('SUBSET', () => {
     expect(
       nfEngine.box(['Element', 'nf', 'ExtendedIntegers']).evaluate().json
     ).toBe('True');
-    expect(
-      nfEngine.box(['Element', 'nf', 'RealNumbers']).evaluate().json
-    ).toBe('False');
+    expect(nfEngine.box(['Element', 'nf', 'RealNumbers']).evaluate().json).toBe(
+      'False'
+    );
     // The element types stay honest about their own membership.
     expect(ce.box('ExtendedIntegers').contains(ce.box(2.5))).toBe(false);
 
@@ -456,6 +459,110 @@ describe('SUBSET', () => {
         .expr(['SubsetEqual', ['Range', 10, 1, -3], ['Range', 1, 10]])
         .evaluate()
     ).toMatchInlineSnapshot(`True`);
+  });
+
+  // The bounds are compared by their values, not by the machine numbers
+  // nearest to them (CE-4095).
+  test.each([
+    // The witnesses of the issue
+    ['SubsetEqual(Range(2^60, 2^60+4), Range(2^60, 2^60+3))', 'False'],
+    ['Subset(Range(2^60, 2^60+3), Range(2^60, 2^60+4))', 'True'],
+    ['SubsetEqual(Interval(2^60, 2^61), Interval(2^60+1, 2^61))', 'False'],
+    // The grid of a range past the safe integers, and of a rational range
+    ['SubsetEqual(Range(2^60+1, 2^60+5, 2), Range(2^60, 2^60+6, 2))', 'False'],
+    ['SubsetEqual(Range(2^60+2, 2^60+6, 4), Range(2^60, 2^60+6, 2))', 'True'],
+    ['Subset(Range(2^60+3, 2^60, -1), Range(2^60, 2^60+3))', 'False'],
+    ['SubsetEqual(Range(1+1/10^20, 5), Range(1, 5))', 'False'],
+    ['SubsetEqual(Range(0, 1, 1/3), Range(0, 1, 1/6))', 'True'],
+    ['SubsetEqual(Range(1, 10^400), Range(1, 10^400-1))', 'False'],
+    // An empty range
+    ['SubsetEqual(Range(2^60+1, 2^60, 1), Range(7, 9))', 'True'],
+    ['SubsetEqual(Range(7, 9), Range(2^60+1, 2^60, 1))', 'False'],
+    ['Subset(Range(5, 1, 1), Range(7, 2, 1))', 'False'],
+    // A float upper bound only says where the elements stop (`1.0e20` is a
+    // float, `1e20` is an exact integer)
+    ['Subset(Range(1, 10^6+0.5), Range(1, 1.0e20))', 'True'],
+    ['SubsetEqual(Range(1, 3), Range(0, 1.0e20, 10^12))', 'False'],
+    ['SubsetEqual(Range(1, 3), Range(0, 1.0e20, 1.0e18))', 'False'],
+    ['SubsetEqual(Range(-3, -1.5), Range(-3, -2))', 'True'],
+    // Float bounds past the safe integers: the elements are rounded, and the
+    // second element of the last range is -2^53
+    ['SubsetEqual(Range(1.0e16, 2.0e16), Range(1.0e16, 2.0e16))', 'True'],
+    ['Subset(Range(1.0e16, 2.0e16), Range(1.0e16, 2.0e16))', 'False'],
+    ['SubsetEqual(Range(2.0e16, 1.0e16, 1), Range(1, 2))', 'True'],
+    ['SubsetEqual(Range(1.0e16, 2.0e16), Range(2, 1, 1))', 'False'],
+    ['Subset(Range(0, 1.0e18, 1.0e17), Range(0, 1.0e18, 5.0e16))', 'True'],
+    ['SubsetEqual(Range(-2^53, -2^53), Range(1-2^53, -1.0e20, -2))', 'True'],
+    // The end points of an interval
+    ['Subset(Interval(2^60+1, 2^61), Interval(2^60, 2^61))', 'True'],
+    ['Subset(Interval(2^60, 2^61), Interval(2^60, 2^61))', 'False'],
+    ['SubsetEqual(Interval(0, 2^60+1), Interval(0, 2^60))', 'False'],
+    ['SubsetEqual(Interval(2^60, 2^61), Interval(Open(2^60), 2^61))', 'False'],
+    ['SubsetEqual(Interval(0, oo), Interval(0, 10^400))', 'False'],
+    ['SubsetEqual(Interval(1/10, 1), Interval(0.1, 1))', 'True'],
+    // Emptiness, which decides a subset
+    ['SubsetEqual(Interval(Open(2^60), 2^60+1), Interval(1, 2))', 'False'],
+    ['SubsetEqual(Interval(2^60+1, 2^60), Interval(1, 2))', 'True'],
+    ['IsEmpty(Interval(Open(2^60), 2^60+1))', 'False'],
+    ['IsEmpty(Interval(2^60+1, 2^60))', 'True'],
+    // An interval excludes an infinite end point, with or without `Open`
+    ['SubsetEqual(Interval(0, oo), Interval(0, Open(oo)))', 'True'],
+    ['Subset(Interval(Open(-oo), Open(oo)), RealNumbers)', 'False'],
+    ['Interval(0, oo) == Interval(0, Open(oo))', 'True'],
+    ['IsEmpty(Interval(oo, oo))', 'True'],
+  ])('%s', (source, expected) => {
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.json).toEqual(expected);
+  });
+
+  // The elements of these two ranges are 10^20 and 10^20 + 16384, each one
+  // repeated: the steps 1 and 2 are smaller than the distance between two
+  // floats. The grids differ, and the ranges are too large to walk.
+  test('ranges of rounded elements that are too large to walk are undecided', () => {
+    const engine = new ComputeEngine();
+    const [a, b] = [1, 2].map((step) =>
+      engine.function('Range', [
+        engine.number(1e20),
+        engine.number(1e20 + 16384),
+        engine.number(step),
+      ])
+    );
+    expect(a.subsetOf(b, false)).toBe(undefined);
+    expect(b.subsetOf(a, true)).toBe(undefined);
+  });
+
+  // The count of the first range is rounded up: its elements are -2^54 and 0,
+  // and the only element of the second one is -2^54.
+  test('ranges with one grid and two counts are not the same set', () => {
+    const engine = new ComputeEngine();
+    const m = 2 ** 54;
+    const [a, b] = [-0.5, -1000000.5].map((upper) =>
+      engine.function(
+        'Range',
+        [-m, upper, m].map((x) => engine.number(x))
+      )
+    );
+    expect([a.count, b.count]).toEqual([2, 1]);
+    expect(a.subsetOf(b, false)).toBe(false);
+    expect(b.subsetOf(a, true)).toBe(true);
+  });
+
+  test('a subset test evaluates an end point of an interval once', () => {
+    const engine = new ComputeEngine();
+    let calls = 0;
+    engine.declare('tick', {
+      signature: '() -> integer',
+      pure: false,
+      evaluate: () => engine.number(++calls),
+    });
+    const a = engine.box(['Interval', ['tick'], 10]);
+    expect(a.subsetOf(engine.box(['Interval', 1, 10]), true)).toBe(false);
+    expect(calls).toBe(1);
+    // The second draw is 2, and `Interval(2, 2)` holds 2
+    const b = engine.box(['Interval', ['tick'], 2]);
+    expect(b.isEmptyCollection).toBe(false);
+    expect(calls).toBe(2);
   });
 
   // Strictness asks whether the SUPERSET has an element the subset lacks.
@@ -571,9 +678,7 @@ describe('SUBSET', () => {
       ce.expr(['Subset', 'Integers', 'Integers', 'RealNumbers']).evaluate()
     ).toMatchInlineSnapshot(`False`);
     expect(
-      ce
-        .expr(['SubsetEqual', 'Integers', 'Integers', 'RealNumbers'])
-        .evaluate()
+      ce.expr(['SubsetEqual', 'Integers', 'Integers', 'RealNumbers']).evaluate()
     ).toMatchInlineSnapshot(`True`);
     // `Superset` tests each pair the other way round.
     expect(
@@ -625,7 +730,9 @@ describe('UPPER HALF-PLANE (\\mathbb{C}^+)', () => {
       ce.parse('\\imaginaryI \\in \\mathbb{C}^+').evaluate()
     ).toMatchInlineSnapshot(`True`);
     expect(
-      ce.expr(['Element', ['Negate', 'ImaginaryUnit'], 'UpperHalfPlane']).evaluate()
+      ce
+        .expr(['Element', ['Negate', 'ImaginaryUnit'], 'UpperHalfPlane'])
+        .evaluate()
     ).toMatchInlineSnapshot(`False`);
     // The real axis (Im = 0) is excluded from the OPEN upper half-plane
     expect(
@@ -634,7 +741,9 @@ describe('UPPER HALF-PLANE (\\mathbb{C}^+)', () => {
   });
 
   test('the symbol serializes back to \\mathbb{C}^+', () => {
-    expect(ce.expr('UpperHalfPlane').latex).toMatchInlineSnapshot(`\\mathbb{C}^+`);
+    expect(ce.expr('UpperHalfPlane').latex).toMatchInlineSnapshot(
+      `\\mathbb{C}^+`
+    );
   });
 });
 
@@ -793,13 +902,19 @@ describe('ELEMENT — tuple/list of symbols distributes over membership', () => 
     // No longer the surprising `False`; the universal idiom "a, b ∈ ℤ".
     expect(
       r.isSame(
-        ce.box(['And', ['Element', 'a', 'Integers'], ['Element', 'b', 'Integers']])
+        ce.box([
+          'And',
+          ['Element', 'a', 'Integers'],
+          ['Element', 'b', 'Integers'],
+        ])
       )
     ).toBe(true);
   });
 
   test('(a, b) ∈ ℝ distributes as well', () => {
-    const r = ce.expr(['Element', ['Tuple', 'a', 'b'], 'RealNumbers']).evaluate();
+    const r = ce
+      .expr(['Element', ['Tuple', 'a', 'b'], 'RealNumbers'])
+      .evaluate();
     expect(
       r.isSame(
         ce.box([
@@ -813,7 +928,9 @@ describe('ELEMENT — tuple/list of symbols distributes over membership', () => 
 
   test('a tuple of VALUES is not distributed (product-set membership)', () => {
     // (1, 2) is not a scalar integer, so membership stays a plain (false) test.
-    expect(ce.expr(['Element', ['Tuple', 1, 2], 'Integers']).evaluate().symbol).toBe('False');
+    expect(
+      ce.expr(['Element', ['Tuple', 1, 2], 'Integers']).evaluate().symbol
+    ).toBe('False');
   });
 
   test('scalar membership is unchanged', () => {

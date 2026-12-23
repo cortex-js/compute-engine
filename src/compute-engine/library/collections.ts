@@ -355,11 +355,7 @@ import {
   signatureMapsEveryPositionToCells,
   unwrapBroadcastableParams,
 } from '../boxed-expression/callback-broadcast-admission.js';
-import {
-  interval,
-  intervalContains,
-  type Interval,
-} from '../numerics/interval.js';
+import { interval, intervalContains } from '../numerics/interval.js';
 import { MAX_RANDOM_ELEMENT_COUNT } from '../numerics/random.js';
 import { MAX_CHUNK_COUNT } from '../numerics/value-scaled-caps.js';
 import { rangeCount } from '../numerics/range-count.js';
@@ -16509,55 +16505,26 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           // Symbolic bounds on either side: indeterminate
           if (hasSymbolicRangeBounds(expr) || hasSymbolicRangeBounds(target))
             return undefined;
-          const a = range(expr);
-          const b = range(target);
-          const [al, , as] = a;
-          const [bl, , bs] = b;
-          // Ascending integer grids only. The `%` arithmetic below is exact
-          // only on integers (over floats it accumulates representation error,
-          // and `Range.contains` compares decimal steps with a tolerance this
-          // would contradict), and a descending range does not enumerate as
-          // `al, al + as, …`. Everything else takes the elementwise walk.
-          // The last elements come from the counts of the `count` handler
-          // (`rangeElementCount()`): `Range(0, 9999999999999/10^12, 1)` ends
-          // at 9, where the machine count would end it at 10.
-          const aLast = rangeLast(a, rangeElementCount(expr, ...a));
-          const bLast = rangeLast(b, rangeElementCount(target, ...b));
-          if (
-            as <= 0 ||
-            bs <= 0 ||
-            ![al, as, aLast, bl, bs, bLast].every(Number.isInteger)
-          )
-            return collectionSubset(expr, target, strict);
-
-          // Work from the ELEMENT COUNT, not the declared upper bound: a
-          // range stops at the last grid point at or before `upper`, so
-          // `Range(1, 5, 3)` and `Range(1, 4, 3)` both enumerate {1, 4} and
-          // comparing `upper` would call the first no subset of the second.
-          const aCount = rangeCount(al, aLast, as);
-          const bCount = rangeCount(bl, bLast, bs);
-          // An empty range is a subset of every range, strictly so unless the
-          // other is empty too.
-          if (aCount <= 0) return strict ? bCount > 0 : true;
-          if (bCount <= 0) return false;
-
-          // Every element of `expr` is `al + k·as`, and lies in `target` when
-          // it is within `target`'s span AND on its grid. Being on the grid
-          // takes two conditions, not one: the same PHASE
-          // (`(al - bl) % bs === 0`) and a step that is a multiple of
-          // `target`'s. Without the phase check `Range(2, 4, 2)` = {2, 4}
-          // would count as a subset of `Range(1, 5, 2)` = {1, 3, 5}. The step
-          // condition is vacuous for a single element, which has no second
-          // point for the step to place — `Range(1, 1, 1)` and
-          // `Range(1, 1, 5)` are both {1}.
-          const inSpan = al >= bl && aLast <= bLast;
-          const inPhase = (al - bl) % bs === 0;
-          const onGrid = aCount === 1 || as % bs === 0;
-          if (!(inSpan && inPhase && onGrid)) return false;
-          if (!strict) return true;
-          // `expr ⊆ target` with the same number of elements means the same
-          // elements.
-          return aCount !== bCount;
+          // Two grids are compared in `bigint` arithmetic. Any other range (a
+          // decimal step, an infinite bound) takes the elementwise walk:
+          // `Range.contains` compares decimal steps with a tolerance, which
+          // an exact comparison would contradict.
+          const a = rangeGrid(expr);
+          const b = a && rangeGrid(target);
+          if (a !== undefined && b !== undefined) {
+            if (
+              b.n === 0n ||
+              (hasExactElementsNear(a, a) && hasExactElementsNear(b, a))
+            )
+              return isGridSubset(a, b, strict);
+            // Two ranges of rounded sums with the same operands have the same
+            // elements.
+            if (a.isMachine && b.isMachine) {
+              const operands = range(target);
+              if (range(expr).every((x, i) => x === operands[i]))
+                return !strict;
+            }
+          }
         }
 
         // Any other target: the generic elementwise/type-based test.
@@ -16697,28 +16664,19 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     eq: (a: Expression, b: Expression) => {
       a = evaluateIntervalEndpoints(a);
       b = evaluateIntervalEndpoints(b);
-      const intervalA = interval(a);
-      const intervalB = interval(b);
+      const endsA = intervalEnds(a);
+      const endsB = intervalEnds(b);
       // `b` may be an unevaluated set-valued expression (a symbol assigned
       // an interval, a set operation…): decline so `eq()` in compare.ts can
       // evaluate both sides and re-consult. An interval with a symbolic end
       // point, on either side, is undecided too (`Interval(0, k)`).
-      if (!intervalA || !intervalB)
+      if (!endsA || !endsB)
         return b.type.matches('set<any>') ? undefined : false;
-      if (
-        intervalA.openStart !== intervalB.openStart ||
-        intervalA.openEnd !== intervalB.openEnd
-      )
-        return false;
-      // The end points as written, not their machine numbers: `2^60` and
-      // `2^60 + 1` are two end points. The end points of a named set
-      // (`PositiveNumbers`) are 0 or infinite.
-      const endpoints = (x: Expression, int: Interval) =>
-        intervalEndpointExpressions(x) ?? [
-          x.engine.number(int.start),
-          x.engine.number(int.end),
-        ];
-      return equalNumberLists(endpoints(a, intervalA), endpoints(b, intervalB));
+      if (endsA.some((end, i) => end.open !== endsB[i].open)) return false;
+      return equalNumberLists(
+        endsA.map((end) => end.value),
+        endsB.map((end) => end.value)
+      );
     },
     collection: {
       count: (_expr) => Infinity,
@@ -16762,27 +16720,34 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         };
       },
       isEmpty: (_expr) => {
-        const int = interval(_expr);
+        // An end point with an effect (a random draw) is evaluated once.
+        const ends = intervalEnds(evaluateIntervalEndpoints(_expr));
         // Symbolic endpoints: emptiness is indeterminate
-        if (!int) return undefined;
+        if (!ends) return undefined;
+        const [start, end] = ends;
+        const order = compareIntervalEnds(start, end);
+        if (order === undefined) return undefined;
         // Bounds that cross contain nothing, whatever the endpoint markers
         // say: `(2, 1)` and `[2, 1]` are both empty. The previous form
         // answered this case from the marker pair alone and reported a
         // doubly-open reversed interval NON-empty.
-        if (int.start > int.end) return true;
+        if (order > 0) return true;
         // Bounds that coincide contain their single point only when BOTH
         // endpoints are closed: `[1, 1]` is {1} — and `contains(1)` says so —
         // while `(1, 1)`, `[1, 1)` and `(1, 1]` all exclude the only
         // candidate. The previous form reported `[1, 1]` empty, contradicting
         // its own `contains` handler.
-        if (int.start === int.end) return int.openStart || int.openEnd;
+        if (order === 0) return start.open || end.open;
         return false;
       },
       isFinite: (_expr) => false,
       // Per the handler contract (`types-definitions.ts`) the receiver is the
       // candidate SUBSET: this answers `expr` ⊆ `other`.
       subsetOf: (expr, other, strict) => {
-        const a = interval(expr);
+        // The end points are read several times below: one with an effect (a
+        // random draw) must be evaluated once.
+        expr = evaluateIntervalEndpoints(expr);
+        const a = intervalEnds(expr);
         // Symbolic endpoints: indeterminate
         if (a === undefined) return undefined;
 
@@ -16800,7 +16765,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           return !other.isEmptyCollection;
         }
 
-        const b = interval(other);
+        other = evaluateIntervalEndpoints(other);
+        const b = intervalEnds(other);
         // `other` is not an interval: fall back to the generic test, which
         // still decides an interval against a set that contains every value
         // of its element type (`Interval(1, 2)` ⊆ `RealNumbers`).
@@ -16810,19 +16776,20 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // when it lies strictly outside it, or coincides with it and is no
         // more exclusive (a closed bound admits an open one, not the
         // reverse). Endpoints may be ±Infinity, which compares correctly.
-        const lowerFits =
-          b.start < a.start ||
-          (b.start === a.start && (!b.openStart || a.openStart));
-        const upperFits =
-          b.end > a.end || (b.end === a.end && (!b.openEnd || a.openEnd));
-        if (!lowerFits || !upperFits) return false;
-        if (!strict) return true;
+        const lower = compareIntervalEnds(b[0], a[0]);
+        const upper = compareIntervalEnds(a[1], b[1]);
+        const fits = (order: number | undefined, i: 0 | 1) =>
+          order === undefined
+            ? undefined
+            : order < 0 || (order === 0 && (!b[i].open || a[i].open));
+        const included = kleeneAnd([fits(lower, 0), fits(upper, 1)]);
+        if (!included || !strict) return included;
         // Proper unless the two intervals are the same set of reals.
         return !(
-          a.start === b.start &&
-          a.end === b.end &&
-          a.openStart === b.openStart &&
-          a.openEnd === b.openEnd
+          lower === 0 &&
+          upper === 0 &&
+          a[0].open === b[0].open &&
+          a[1].open === b[1].open
         );
       },
       // Three-valued membership: `true` only when both bound checks are
@@ -28979,6 +28946,114 @@ function rangeElementCount(
   return rangeCount(lower, upper, step);
 }
 
+/** The grid of a `Range` (`rangeGrid()`). When `isMachine` is true, the
+ * elements are machine sums, and `a` and `d` are integers. */
+type RangeGrid = ArithmeticRange & { isMachine: boolean };
+
+/**
+ * The grid of a finite `Range` as an arithmetic progression, for the `subsetOf`
+ * handler, or `undefined` when the lower bound or the step is not an integer
+ * or an exact rational.
+ *
+ * A range of exact rationals has the values of its operands, which `range()`
+ * rounds: `2^60 + 3` and `2^60 + 4` are two bounds. The upper bound of any
+ * other range only says where the elements stop, so it can be any finite
+ * number (`Range(1, 2.5)`). The elements of such a range are the machine sums
+ * `lower + step·k` (`isMachine`), which are not all on the grid when a sum is
+ * rounded: see `hasExactElementsNear()`.
+ *
+ * The caller must check `hasSymbolicRangeBounds()` first.
+ */
+function rangeGrid(expr: Expression): RangeGrid | undefined {
+  const exact = exactArithmeticRange(expr);
+  if (exact !== undefined) return { ...exact, isMachine: false };
+  const [lower, upper, step] = range(expr);
+  if (
+    !Number.isInteger(lower) ||
+    !Number.isInteger(step) ||
+    step === 0 ||
+    !Number.isFinite(upper)
+  )
+    return undefined;
+  const a = BigInt(lower);
+  const d = BigInt(step);
+  // The count of the `count` handler says which elements the range has. A
+  // count that is not a safe integer is rounded: compute it in `bigint` from
+  // the last integer that the upper bound admits.
+  const count = rangeCount(lower, upper, step);
+  const n = Number.isSafeInteger(count)
+    ? BigInt(count)
+    : (BigInt(step > 0 ? Math.floor(upper) : Math.ceil(upper)) - a) / d + 1n;
+  return { a: [a, 1n], d: [d, 1n], n, isMachine: true };
+}
+
+/**
+ * Whether a number between the first and the last element of `x` is an element
+ * of `y` exactly when it is on the grid of `y`. The elements of a range of
+ * machine sums can be rounded.
+ *
+ * The sum `lower + step·k` is not rounded when `lower`, the product and the
+ * sum are safe integers. A sum with a larger product cannot be an element of
+ * `x`, because the distance from `lower` to each element of `x` is at most
+ * `Number.MAX_SAFE_INTEGER`. The elements of `x` are between its two ends, so
+ * the two ends decide.
+ */
+function hasExactElementsNear(y: RangeGrid, x: RangeGrid): boolean {
+  if (!y.isMachine || x.n === 0n) return true;
+  const limit = BigInt(Number.MAX_SAFE_INTEGER);
+  const isWithinLimit = (num: bigint, den: bigint): boolean =>
+    num <= limit * den && num >= -limit * den;
+  const lower = y.a[0];
+  if (!isWithinLimit(lower, 1n)) return false;
+  // The first and the last element of `x`, over the denominator `den`
+  const den = x.a[1] * x.d[1];
+  const first = x.a[0] * x.d[1];
+  const last = first + x.d[0] * x.a[1] * (x.n - 1n);
+  return [first, last].every(
+    (end) => isWithinLimit(end, den) && isWithinLimit(end - lower * den, den)
+  );
+}
+
+/**
+ * Whether every element of the progression `x` is an element of the
+ * progression `y` and, when `strict` is true, `y` has another element.
+ */
+function isGridSubset(
+  x: ArithmeticRange,
+  y: ArithmeticRange,
+  strict: boolean
+): boolean {
+  // An empty range is a subset of every range, strictly so unless the other
+  // is empty too.
+  if (x.n === 0n) return strict ? y.n > 0n : true;
+  if (y.n === 0n) return false;
+
+  // The first elements and the steps, over a common denominator.
+  const den = x.a[1] * x.d[1] * y.a[1] * y.d[1];
+  const scaled = ([p, q]: [bigint, bigint]): bigint => p * (den / q);
+  const [xFirst, xStep] = [scaled(x.a), scaled(x.d)];
+  const [yFirst, yStep] = [scaled(y.a), scaled(y.d)];
+  const isElementOfY = (value: bigint): boolean => {
+    const offset = value - yFirst;
+    if (offset % yStep !== 0n) return false;
+    const k = offset / yStep;
+    return k >= 0n && k < y.n;
+  };
+
+  // The elements of `x` are between its first and its last one, so they are
+  // in `y` when these two are and the step of `x` is a multiple of the step
+  // of `y`. A single element has no second element for the step to place:
+  // `Range(1, 1, 1)` and `Range(1, 1, 5)` are both {1}.
+  if (!isElementOfY(xFirst)) return false;
+  if (x.n > 1n) {
+    if (xStep % yStep !== 0n) return false;
+    if (!isElementOfY(xFirst + xStep * (x.n - 1n))) return false;
+  }
+  // The elements of a range are distinct, so a subset with the same number of
+  // elements is the same set.
+  return !strict || x.n !== y.n;
+}
+
 /** Return the last value in the range
  * - could be less that lower if step is negative
  * - could be less than upper if step is positive, for
@@ -29898,6 +29973,63 @@ function intervalEndpointExpressions(
   const unwrap = (x: Expression): Expression =>
     isFunction(x, 'Open') || isFunction(x, 'Closed') ? x.op1 : x;
   return [unwrap(expr.op1), unwrap(expr.op2)];
+}
+
+/** An end point of an interval: its value as written, the machine number
+ *  nearest to it, and whether the interval excludes it. */
+type IntervalEnd = { value: Expression; machine: number; open: boolean };
+
+/**
+ * The end points of an `Interval`, or of a named set that is an interval
+ * (`PositiveNumbers`), or `undefined` for another expression and for an
+ * interval with a symbolic end point.
+ *
+ * An interval is a set of real numbers, so it excludes an infinite end point,
+ * with or without the `Open` marker: `Interval(0, oo)` and
+ * `Interval(0, Open(oo))` are the same set.
+ */
+function intervalEnds(
+  expr: Expression
+): [start: IntervalEnd, end: IntervalEnd] | undefined {
+  const int = interval(expr);
+  if (int === undefined) return undefined;
+  const ce = expr.engine;
+  const [start, end] = intervalEndpointExpressions(expr) ?? [
+    ce.number(int.start),
+    ce.number(int.end),
+  ];
+  return [
+    {
+      value: start,
+      machine: int.start,
+      open: int.openStart || start.isInfinity === true,
+    },
+    {
+      value: end,
+      machine: int.end,
+      open: int.openEnd || end.isInfinity === true,
+    },
+  ];
+}
+
+/**
+ * The order of two end points: negative when `x` is less than `y`, 0 when
+ * they are equal, positive when `x` is greater, NaN when one of them is NaN,
+ * and `undefined` when the order is not decided.
+ *
+ * Two different machine numbers have the order of the values they are nearest
+ * to. When the machine numbers are the same, the values as written decide:
+ * `2^60` is less than `2^60 + 1`.
+ */
+function compareIntervalEnds(
+  x: IntervalEnd,
+  y: IntervalEnd
+): number | undefined {
+  if (x.machine !== y.machine) return x.machine - y.machine;
+  if (x.value.isEqual(y.value) === true) return 0;
+  if (x.value.isLess(y.value) === true) return -1;
+  if (x.value.isGreater(y.value) === true) return 1;
+  return undefined;
 }
 
 /**
