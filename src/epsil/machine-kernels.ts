@@ -107,6 +107,28 @@ export function kernelFacts(
     );
   }
 
+  // A checked element type alone does not establish array storage. Follow
+  // simple immutable aliases to a declared vector or a dense list literal.
+  function numericList(n: Node): boolean {
+    const seen = new Set<number>();
+    while (symbol(n)) {
+      const index = id(n);
+      if (!immutable(n) || seen.has(index) || facts.writeCount(index)) return false;
+      if (bindings[index].storage === 'real-list') return true;
+      seen.add(index);
+      const def = facts.definition(index);
+      if (!def || operator(def) !== 'Declare') return false;
+      const value = initializer(def);
+      if (value === undefined) return false;
+      n = value;
+    }
+    if (op(n) !== 'List') return false;
+    return operands(n).every((item) =>
+      machineValue(item) !== null ||
+      (!!symbol(item) && scalarInput(id(item)))
+    );
+  }
+
   function shape(n: Node) {
     const index = id(n);
     if (bindings[index]?.storage === 'real') return 'real';
@@ -241,6 +263,7 @@ export function kernelFacts(
     parameterSources,
     checked,
     realListArgument,
+    numericList,
     integerExpression,
     collection,
     shape,

@@ -167,6 +167,7 @@ type Context = {
   evaluation: ReadonlyMap<Node, 'forward' | 'reverse'>;
   checked: ReadonlyMap<Node, Expression>;
   integerExponent: (x: Node) => boolean;
+  numericSort?: (node: Node) => boolean;
   references: ReadonlyMap<Node, number>;
   key: (node: Node, name: string) => string | number;
   derivatives: ReadonlyMap<Node, unknown>;
@@ -176,6 +177,7 @@ type Context = {
 
 export type ServiceCall = Readonly<{
   name: string;
+  implementation: string;
   signature:
     NonNullable<Expression['operatorDefinition']>['signature'] | undefined;
   arity: number | 'dynamic';
@@ -302,16 +304,25 @@ export function planServices(
     if (!contract && !mathHeads.has(name)) continue;
     const arity = module ? operands(node).length - 1 : context.callArity(node);
     const reason = refusal(node, name, arity, context);
+    // Bare callbacks and pipes can have a known arity but no operand
+    // evidence here. Specialize only the direct, default ordering.
+    const numeric =
+      !reason &&
+      arity === 1 &&
+      operator(node) === 'Sort' &&
+      context.numericSort?.(node);
+    const implementation = numeric ? 'Sort.numeric' : name;
     const target: ServiceCall['target'] = reason
       ? { kind: 'declined', reason }
       : contract?.activation
         ? { kind: 'activation' }
-        : { kind: 'linked', slot: slots.get(name) ?? slots.size };
-    if (target.kind === 'linked') slots.set(name, target.slot);
+        : { kind: 'linked', slot: slots.get(implementation) ?? slots.size };
+    if (target.kind === 'linked') slots.set(implementation, target.slot);
     calls.set(
       node,
       Object.freeze({
         name,
+        implementation,
         arity,
         target: Object.freeze(target),
         residue: module || reason ? undefined : residue(node, name, context),
@@ -323,7 +334,7 @@ export function planServices(
             ? name + '/' + arity
             : name
           : contract?.math,
-        tensor: tensors.has(name) ? name : undefined,
+        tensor: numeric || tensors.has(name) ? implementation : undefined,
       })
     );
   }
@@ -361,6 +372,7 @@ export function serviceSelection(
     }
     selection?.record(node, 'linked', {
       name,
+      implementation: call.implementation,
       arity: call.arity,
       slot: target.slot,
       math: call.math,
@@ -369,7 +381,8 @@ export function serviceSelection(
     if (call.math)
       requireKernel(node, call.math, mathHeads.has(name) ? name : call.math);
     if (call.tensor) tensorOps.add(call.tensor);
-    if (!retained.has(target.slot)) retained.set(target.slot, { node, name });
+    if (!retained.has(target.slot))
+      retained.set(target.slot, { node, name: call.implementation });
     return 'R.ops[' + target.slot + ']';
   }
   function helper(node: Node, name: 'Add' | 'increment' | 'residue') {

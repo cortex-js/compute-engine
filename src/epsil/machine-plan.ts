@@ -917,8 +917,12 @@ export function verifyMachinePlan(
       if (index === undefined || bindings[index].form !== 'parameter') continue;
       if (annotation === 'real' || annotation === 'integer')
         bindings[index].storage = 'real';
-      else if (needsShapes && annotation && collectionAnnotation(annotation))
-        declarations.set(index, 'collection');
+      else if (annotation) {
+        if (annotation === 'list<real>' || annotation === 'list<integer>')
+          bindings[index].storage = 'real-list';
+        if (needsShapes && collectionAnnotation(annotation))
+          declarations.set(index, 'collection');
+      }
     }
   }
   for (const [owner, index] of uses) {
@@ -1326,6 +1330,12 @@ export function verifyMachinePlan(
     evaluation: sites.evaluation,
     checked: sites.checked,
     integerExponent: kernels.integerExpression,
+    numericSort: (n) => {
+      const checked = sites.checked.get(n);
+      return !!checked && isLibraryOperator(checked, 'Sort') &&
+        kernels.realListArgument(n, 0) &&
+        kernels.numericList(operands(n)[0]);
+    },
     references,
     derivatives,
     key,

@@ -93,6 +93,10 @@ export function machineTensors(
     }
   }
   const services: Record<string, (...args: Tensor[]) => unknown> = {};
+  if (required.has('Sort.numeric')) {
+    const sort = kernel('Sort', vector);
+    services['Sort.numeric'] = (xs) => sort(xs as number[]);
+  }
   if (required.has('MatrixMultiply') || required.has('Dot')) {
     const products = [
       kernel('Dot', vector, vector),
