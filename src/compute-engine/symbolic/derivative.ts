@@ -7213,8 +7213,9 @@ export function literalBodyOverHoles(
   const ce = literal.engine;
   const params = literal.ops.slice(1);
   const names = params.map((p) => functionLiteralParameterName(p));
-  const hasReplacedName = names.some((name) =>
-    isReplacedConstantName(ce, name)
+  // A parameter that is a tuple pattern has no name.
+  const hasReplacedName = names.some(
+    (name) => name !== '' && isReplacedConstantName(ce, name)
   );
   const noHoles = hasReplacedName ? 'decline' : undefined;
   if (params.some((p) => !isSymbol(p) && !isFunction(p, 'Typed')))

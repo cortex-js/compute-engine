@@ -2,6 +2,15 @@
 
 ### Resolved Issues
 
+- **`ND` of a function that returns a value of a declared point type is a point**
+  (CE-4333). With `type P = tuple<number, number>` and
+  `function f(t: number) -> P { P(t, t^2) }`, `nd(f, 3)` was a list of about `1`
+  and `6`, and stayed unevaluated with `ce.jit = "off"` or when the fields of `P`
+  have names. It is now the point with these coordinates in each case. The point
+  is a plain tuple, not a value of `P`, because the derivative of a position is
+  not a position. With `ce.jit = "off"`, `ND` of a function that returns a record
+  was a list of `NaN`, and now stays unevaluated, as with compilation.
+
 - **A call that is not evaluated yet has the values of the variables of another
   function, a loop or a block that has ended** (CE-4265). With
   `function mk(c) { let k = c; z => z + k }` and

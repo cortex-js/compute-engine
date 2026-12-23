@@ -35,12 +35,15 @@ import type { Type } from '../../common/type/types.js';
 import type { MathJsonExpression } from '../../math-json/types.js';
 import {
   functionResult,
+  isNominalType,
   isPointElementType,
+  resolveTypeAlias,
   stripMissingFromType,
 } from '../../common/type/utils.js';
 import {
   cannotHoldAList,
   isSubtype,
+  resolveTypeReference,
   widen,
 } from '../../common/type/subtype.js';
 import { parseType } from '../../common/type/parse.js';
@@ -8569,7 +8572,8 @@ export function seriesDerivativeOfApply(
  * point- or list-valued function is differentiated component by component
  * through the vector form of the stencil (`centeredDiffHigherOrderVector`,
  * one evaluation per sample) and answers a point (`Tuple`) when the
- * literal's result type is a point, or when the type says nothing and the
+ * literal's result type is a point or a nominal type defined as one
+ * (`declaredPointDerivativeType()`), or when the type says nothing and the
  * value at `x` is a point, a `List` otherwise, a component that the stencil
  * cannot compute being `NaN` in place — the value the compiled route emits.
  * `undefined` — the expression stays symbolic — when a scalar stencil answers
@@ -8595,10 +8599,15 @@ function stencilDerivativeAt(
   order: number
 ): Expression | undefined {
   const result = functionResult(lit.type.type);
+  const declaredPoint = declaredPointDerivativeType(result) !== undefined;
   const shape = derivativeValueShape(result);
-  const { sample: fn, isPointAt } = numericApplier(ce, lit);
+  const { sample: fn, isPointAt } = numericApplier(ce, lit, shape);
+  // The function is applied at `x` also when its result is a declared point:
+  // a structured compiled program does so (`ND` of `machine-runtime.ts`), and
+  // the number of applications is visible when the function has an effect.
   const vector =
-    shape === 'vector' || (shape === undefined && Array.isArray(fn(x)));
+    shape === 'vector' ||
+    (shape === undefined && (Array.isArray(fn(x)) || declaredPoint));
   if (!vector) {
     const v = centeredDiffHigherOrder(
       (t) => {
@@ -8626,8 +8635,58 @@ function stencilDerivativeAt(
     ce.number(ce._inexactNumericValue(c + 0))
   );
   const isPoint =
-    shape === undefined ? isPointAt(x) : isPointElementType(result);
+    declaredPoint ||
+    (shape === undefined ? isPointAt(x) : isPointElementType(result));
   return ce.function(isPoint ? 'Tuple' : 'List', boxed);
+}
+
+/**
+ * The type of the numeric derivative of a function whose result type is
+ * `result`, when `result` is a nominal type defined as a tuple
+ * (`type P = tuple<number, number>`): a plain tuple of numbers. The
+ * derivative of a position is not a position, and the fields of `P` can have
+ * types that a derivative does not have (`integer`). `undefined` for every
+ * other type.
+ */
+function declaredPointDerivativeType(
+  result: Type | undefined
+): Type | undefined {
+  if (result === undefined) return undefined;
+  if (!isNominalType(resolveTypeAlias(result))) return undefined;
+  const body = resolveTypeReference(result);
+  if (body === 'tuple') return 'tuple';
+  if (typeof body !== 'object' || body.kind !== 'tuple') return undefined;
+  return {
+    kind: 'tuple',
+    elements: body.elements.map(() => ({ type: 'number' })),
+  };
+}
+
+/**
+ * The coordinates of a point: the operands of a `Tuple`, or the fields of a
+ * value of a nominal type defined as a tuple (`P(3, 9)`), also through
+ * another nominal type (`Q(P(3, 9))` with `type Q = P`) or an alias
+ * (`P((3, 9))` with `type P = A` and `type alias A = tuple<number, number>`).
+ * `undefined` for any other value. A value of a nominal type is neither a
+ * `Tuple` nor a collection: it is an application of its constructor.
+ */
+function pointCoordinates(
+  value: Expression
+): ReadonlyArray<Expression> | undefined {
+  while (isFunction(value)) {
+    if (value.operator === 'Tuple') return value.ops;
+    const type = value.type.type;
+    if (!isNominalType(type) || value.operator !== type.name) return undefined;
+    const { def } = type;
+    if (typeof def === 'object' && def.kind === 'tuple')
+      return value.nops === def.elements.length ? value.ops : undefined;
+    // A type defined by the name of a type, or as the bare `tuple`, has one
+    // field: the value of that type.
+    const named = typeof def === 'object' && def.kind === 'reference';
+    if ((!named && def !== 'tuple') || value.nops !== 1) return undefined;
+    value = value.ops[0];
+  }
+  return undefined;
 }
 
 /**
@@ -8684,11 +8743,13 @@ function holdsUnresolvedD(e: Expression): boolean {
  * point- or list-valued function answers an array of its components, a
  * scalar one a number. The array does not show whether the value is a point:
  * `isPointAt(x)` answers it from the interpreted sample at `x`, and interprets
- * the function at `x` when there is none.
+ * the function at `x` when there is none. `shape` is what the result type of
+ * the function says of its value (`derivativeValueShape()`).
  */
 function numericApplier(
   ce: ComputeEngine,
-  lit: Expression
+  lit: Expression,
+  shape: 'vector' | 'scalar' | undefined
 ): {
   sample: (x: number) => number | number[];
   isPointAt: (x: number) => boolean;
@@ -8701,11 +8762,14 @@ function numericApplier(
   // otherwise stay symbolic at every sample and read as NaN.
   const interpreted = (x: number): number | number[] => {
     const value = ce.function('Apply', [lit, ce.number(x)]).N();
-    if (!pointAt.has(x)) pointAt.set(x, isFunction(value, 'Tuple'));
-    if (isNumber(value)) return realPart(value);
     // A point is not a collection.
-    if (isFunction(value, 'Tuple'))
-      return value.ops.map((c) => (isNumber(c) ? realPart(c) : NaN));
+    const coordinates = pointCoordinates(value);
+    if (!pointAt.has(x)) pointAt.set(x, coordinates !== undefined);
+    if (isNumber(value)) return realPart(value);
+    if (coordinates !== undefined)
+      return coordinates.map((c) => (isNumber(c) ? realPart(c) : NaN));
+    // A record is a collection of key and value pairs, not of numbers.
+    if (isDictionary(value)) return NaN;
     // `each` is absent on a collection whose elements cannot be enumerated.
     if (value.isCollection && typeof value.each === 'function')
       return [...value.each()].map((c) => (isNumber(c) ? realPart(c) : NaN));
@@ -8724,6 +8788,17 @@ function numericApplier(
     // literal) answers `undefined` for a positional argument; the
     // interpreted application still answers it.
     if (value === undefined) return interpreted(x);
+    // A value of a type with named fields (`type P = tuple<x: number,
+    // y: number>`) is compiled to an object, `{ x, y }`, as a record is. With
+    // the fields `re` and `im`, it has the form of a complex number too: only
+    // a function whose result is a number has no such value.
+    if (
+      shape !== 'scalar' &&
+      typeof value === 'object' &&
+      value !== null &&
+      !Array.isArray(value)
+    )
+      return interpreted(x);
     return Array.isArray(value) ? value.map(machineReal) : machineReal(value);
   };
   return { sample, isPointAt };
@@ -10946,7 +11021,7 @@ volumes
         const type =
           result !== undefined && derivativeValueShape(result) === 'vector'
             ? result
-            : 'number';
+            : (declaredPointDerivativeType(result) ?? 'number');
         return BoxedType.forResult(engine.type(type), engine._typeResolver);
       },
       canonical: (ops, { engine }) => {

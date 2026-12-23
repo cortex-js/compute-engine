@@ -156,6 +156,10 @@ describe('Structured execution against the interpreter', () => {
     'function f(t: number) -> number | tuple<number, number> {(t,t*t)}\n(nd(f,2),f(2))',
     'function f(t: number) -> any {[t,t*t]}\n(nd(f,2),f(2))',
     'function f(t: number) -> any {if t>0 {(t,t*t)} else {[t,t*t]}}\n(nd(f,0.05),nd(f,-0.05))',
+    // The derivative of a value of a declared type is a plain tuple (CE-4333).
+    'type P=tuple<x: number,y: number>\nfunction f(t: number) -> P {P(t,t*t)}\nnd(f,2)',
+    'type P=tuple<x: number,y: number>\nfunction f(t: number) -> any {P(t,t*t)}\nnd(f,2)',
+    'type P=tuple<x: number,y: number>\nlet n=0\nfunction f(t: number) scope -> P {n=n+1\nP(t,t*t)}\nlet y=nd(f,2)\n(n,y)',
     'let n=0\nfunction f(x) scope {n=n+1\nx*x}\nlet y=nd(f,2)\n[n,y]',
     'tanh(0.5)',
     'real(conjugate([1+2i,3-4i]))',

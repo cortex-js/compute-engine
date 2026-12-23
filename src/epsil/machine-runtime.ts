@@ -1029,7 +1029,9 @@ export function machineRuntime(
       let point: boolean | undefined;
       const sample = (t: number) => {
         const value = f(t);
-        if (t === x) point ??= isTuple(value) && kind(value) === undefined;
+        // A value of a declared type (`P(3, 9)`) is a point too: the
+        // derivative is a plain tuple, without the name of the type.
+        if (t === x) point ??= isTuple(value);
         return value;
       };
       const value = SYS_HELPERS.nd(sample, 1, shape)(x);
