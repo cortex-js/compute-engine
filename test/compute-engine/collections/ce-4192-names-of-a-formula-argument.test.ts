@@ -43,6 +43,55 @@ describe('CE-4196: a limit in a returned value reads the formula in its variable
   });
 });
 
+describe('CE-4188: the variable of a calculus operator has the name of a parameter', () => {
+  // The value during the call, and in a list, a `map` and a function that the
+  // call returns.
+  test.each([
+    ['limit(p*j, j, 2)', '(j, 7)', '4'],
+    ['limit(p, j, 2)', '(j^2, 7)', '4'],
+    ['limit(p*j, j, j)', '(j, 7)', '49'],
+    ['limit(p*j, j, 2)', '(m, 7)', '2m'],
+    ['limit(p*j, j, 2)', '(j, j)', '4'],
+    ['integrate(p*j, (j, 0, 1))', '(j, 7)', '1/3'],
+    ['integrate(p*j, (j, 0, j))', '(j, 2)', '8/3'],
+    // The value is a function of the variable, taken at the argument.
+    ['integrate(p*j, j)', '(j, 7)', '343/3'],
+    ['D(p*j, j)', '(j, 7)', '14'],
+    ['D(p*j, j)', '(j, z)', '2z'],
+    ['D(p*j, j)', '(j, j^2)', '2j^2'],
+    ['D(p*j, j)', '(x, 7)', 'x'],
+    ['D(D(u*j*p, u), j)', '(j, 7)', '14'],
+    ['D(integrate(p*t, (t, 0, j)), j)', '(j, 5)', '75/2'],
+    ['series(p*j, j, 0, 3)', '(j, 7)', '49'],
+  ])('%s with %s', (body, args, expected) => {
+    expect(run(`function g(p, j) { ${body} }\ng${args}`)).toBe(expected);
+    expect(run(`function g(p, j) { [${body} for k in 1..2] }\ng${args}`)).toBe(
+      `[${expected},${expected}]`
+    );
+    expect(run(`function g(p, j) { map(k => ${body}, [1]) }\ng${args}`)).toBe(
+      `[${expected}]`
+    );
+    expect(run(`function g(p, j) { k => ${body} }\ng${args}(1)`)).toBe(
+      expected
+    );
+  });
+
+  test('a derivative in a branch that is chosen after the call', () => {
+    const ce = new ComputeEngine();
+    const branch = [
+      'If',
+      ['Greater', 'u', 0],
+      ['D', ['Multiply', 's', ['Power', 't', 2]], 't'],
+      0,
+    ];
+    const value = ce
+      .expr(['Apply', ['Function', branch, 't', 's'], 2, 't'] as any)
+      .evaluate();
+    ce.assign('u', 1);
+    expect(value.evaluate().toString()).toBe('12');
+  });
+});
+
 describe('CE-4190: an index does not capture a name of a formula in a calculus operator', () => {
   test.each([
     ['[D(k*t*p, t) for k in 1..2]', 'k*t', '[2k * t,4k * t]'],
@@ -94,10 +143,7 @@ describe('CE-4190: an index does not capture a name of a formula in a calculus o
       '[do { let j = 3; D(k*j*p, k) + p } for k in 1..2]',
       '[k * t + 6t,k * t + 12t]',
     ],
-    [
-      '[(j => D(k*j*p, k) + p)(3) for k in 1..2]',
-      '[k * t + 6t,k * t + 12t]',
-    ],
+    ['[(j => D(k*j*p, k) + p)(3) for k in 1..2]', '[k * t + 6t,k * t + 12t]'],
   ])('%s with k*t', (body, expected) => {
     expect(run(`function g(p) { ${body} }\ng(k*t)`)).toBe(expected);
   });

@@ -108,6 +108,18 @@
 
 ### Resolved Issues
 
+- **A calculus operator reads a formula argument correctly when a name of the
+  formula is also another parameter of the function** (CE-4188). With
+  `function g(p, q) { nIntegrate(t => p, 0, 1) }`, `g(q*t, 3)` is now `NaN`,
+  because the `q` of the caller has no value; it was `1.5`. `nLimit` and `nd`
+  had the same error. The variable of the operator can also have the name of a
+  parameter: with `function g(p, x) { nIntegrate(x => p, 0, 1) }`, `g(x^2, 5)`
+  is now 1/3; it was `NaN`. In a list, a `map` or a function that a function
+  returns, `limit`, `integrate`, `D` and `series` now give the value that they
+  have outside it: with `function g(p, j) { [limit(p*j, j, 2) for k in 1..2] }`,
+  `g(j, 7)` is `[4,4]`; it was `[2j,2j]`. With `D(p*j, j)` it is `[14,14]`; it
+  was `[j,j]`.
+
 - **`isEqual()` compares an exact number that an impure function returns with no
   tolerance** (CE-4103). With `h` declared `pure: false` and returning 1, and
   `y` the exact number 1 + 10^-30, `h(1).isLess(y)` and `h(1).isEqual(y)` were

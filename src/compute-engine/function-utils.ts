@@ -6094,12 +6094,13 @@ type DerivativePoint = {
  * the parameter (`sameBindingDef`), and no binder between the root of the
  * value and the `D` binds it (`shadowed`). A parameter whose value is the
  * symbol of its own name (`f(t)` for `f(t) = …`) leaves the node as it is.
- * The parameter of the literal is the variable of `ops`, renamed when the
- * value of another parameter holds its name: `(t, s) ↦ If(u > 0, D(s·t^2,
- * t), 0)` applied to `2` and `t` gives `EvaluateAt(t_1 ↦ D(t·t_1^2, t_1),
- * 2)`, which is `4t`. A renamed variable that is not a parameter is taken at
- * its old name: `a ↦ If(u > 0, D(a·h(x), x), 0)` applied to `x` gives
- * `EvaluateAt(x_1 ↦ D(x·h(x_1), x_1), x)`.
+ * A formula that another parameter holds is read in the variable
+ * (`closeFormula`): `(t, s) ↦ If(u > 0, D(s·t^2, t), 0)` applied to `2` and
+ * `t` gives `EvaluateAt(t ↦ D(t·t^2, t), 2)`, which is `12`. The parameter
+ * of the literal is the variable of `ops`, renamed when a function that
+ * another parameter holds has its name: `D(s(t)·t^2, t)`, with `z ↦ t·z` for
+ * `s`, is a derivative in `t_1`. A renamed variable that is not a parameter
+ * is taken at its old name (`atWrittenPoint`).
  */
 function calculusAtArgument(
   points: Map<Expression, DerivativePoint>,
@@ -8942,10 +8943,6 @@ function closeFormula(
   const template = parameterFormula(node);
   if (template) {
     const variables = formulaVariableNames(head, template.raw);
-    for (const name of variables) {
-      const point = formulaNameSymbol(node, name);
-      if (point && valueAt(point) !== undefined) return undefined;
-    }
     let changed = false;
     const body = quotationRequests(template.raw[0], 'construct', (request) => {
       const param = quotationArgument(request);

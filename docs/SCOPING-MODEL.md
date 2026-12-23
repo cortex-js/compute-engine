@@ -210,6 +210,11 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
 - The literal `x => …` is the operand of the numerical operator only when it is
   written there. In `let f = x => p; nIntegrate(f, 0, 1)`, `f` is an ordinary
   function, and the integral is `NaN`.
+- The variable of the operator can have the name of another parameter. The
+  formula is still read in it, and a value that is a function of the variable is
+  taken at the argument: with `f(p, x) = D(p*x, x)`, `f(x, 7)` is 14, and with
+  `f(p, x) = limit(p*x, x, 2)`, it is 4. Every other name of the formula is not
+  the parameter: with `f(p, q) = nIntegrate(t => p, 0, 1)`, `f(q*t, 3)` is `NaN`.
 - An argument that is a function, or a list, a tuple or a dictionary that holds
   one, is not a formula. Its free names are names of the caller: with `f(g) = D(g(x)*x, x)`, the `x` of `t => t + x` in
   `f(t => t + x)` is not the variable.
@@ -246,7 +251,7 @@ of `a`. The scope of the body leaves such a name out, because library code makes
 symbols by name.
 
 Where the engine does not follow the rule, that is a defect, not an exception:
-CE-4188, CE-4204 and CE-4210 (`limit`), CE-4214 (a function literal applied in a
+CE-4204 and CE-4210 (`limit`), CE-4214 (a function literal applied in a
 calculus operator), CE-4216 (the parameter of a local function), CE-4208 (the
 index of a `sum` in a calculus operator), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4200 and CE-4202 (a formula
@@ -952,7 +957,7 @@ of a function with a `bind` parameter follows the same rule
   name of the operand is the parameter only when it has the definition of the
   parameter: the `p` of a list or a callback that is given to `g(p)` is another
   variable. The samples of a numerical operator read a free name of the caller
-  by its own definition (`withOwnFreeNames()`), not by the parameter with the
+  by its own definition (`ownNameValue()`), not by the parameter with the
   same name.
 - `Integrate` gives each limit that names no variable the next candidate in
   sorted order, when no limit names a variable. A candidate that no limit takes
