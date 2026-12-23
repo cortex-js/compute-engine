@@ -1058,3 +1058,67 @@ describe('CE-3421: two points are compared by their exact coordinates', () => {
     }
   });
 });
+
+// The value of `N` is a float, also when its operand is exact, so the engine
+// tolerance does not apply to an expression that calls it.
+describe('a call of N is not an exact operand (CE-4123)', () => {
+  test('the width and the upper endpoint of a numeric enclosure', () => {
+    const ce = new ComputeEngine();
+    const R = ce.box(['Rational', 14, 15]);
+    const w = ce.box(['EnclosureWidth', ['N', ['Enclosure', R]]]);
+    expect(w.evaluate().re).toBe(1.1102230246251565e-16);
+    expect([w.isEqual(0), w.isGreater(0)]).toEqual([false, true]);
+    expect(ce.function('Greater', [w, ce.Zero]).evaluate().symbol).toBe('True');
+    const h = ce.box(['EnclosureUpper', ['N', ['Enclosure', R]]]);
+    expect([h.isEqual(R), h.isGreater(R)]).toEqual([false, true]);
+    expect([R.isEqual(h), R.isLess(h)]).toEqual([false, true]);
+    expect(ce.function('Greater', [h, R]).evaluate().symbol).toBe('True');
+    expect(ce.function('Equal', [h, R]).evaluate().symbol).toBe('False');
+  });
+
+  test.each(['N', 'NumericApproximation'])(
+    '%s(1/3) + 10^-15 is greater than 1/3',
+    (head) => {
+      const ce = new ComputeEngine();
+      const third = ce.box(['Rational', 1, 3]);
+      const x = ce.box(['Add', [head, third], ['Power', 10, -15]]);
+      expect([x.isEqual(third), x.isGreater(third)]).toEqual([false, true]);
+      expect(ce.function('Equal', [x, third]).evaluate().symbol).toBe('False');
+    }
+  );
+
+  test('the operators under .N(), and a symbol that holds the call', () => {
+    const ce = new ComputeEngine();
+    const R = ce.box(['Rational', 14, 15]);
+    const h = ce.box(['EnclosureUpper', ['N', ['Enclosure', R]]]);
+    expect(ce.function('Equal', [h, R]).N().symbol).toBe('False');
+    expect(ce.function('Greater', [h, R]).N().symbol).toBe('True');
+    ce.assign('s', h);
+    const s = ce.symbol('s');
+    expect([s.isEqual(R), s.isGreater(R)]).toEqual([false, true]);
+  });
+
+  // The magnitude `N(30)` is multiplied by the exact factor `π/180`.
+  test('the sine of an angle whose magnitude calls N', () => {
+    const ce = new ComputeEngine();
+    const x = ce.box(['Sin', ['Quantity', ['N', 30], 'deg']]);
+    expect(x.evaluate().isSame(0.5)).toBe(true);
+  });
+
+  test('the float of an exact number is equal to that number', () => {
+    const ce = new ComputeEngine();
+    for (const x of [['Rational', 1, 7], 'Pi', ['Sqrt', 2], 3]) {
+      const exact = ce.box(x as MathJsonExpression);
+      const float = ce.box(['N', exact]);
+      expect([float.isEqual(exact), exact.isEqual(float)]).toEqual([
+        true,
+        true,
+      ]);
+      expect([float.isLess(exact), float.isGreater(exact)]).toEqual([
+        false,
+        false,
+      ]);
+    }
+    expect(ce.box(['Floor', ['N', ['Rational', 5, 2]]]).isEqual(2)).toBe(true);
+  });
+});

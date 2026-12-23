@@ -135,6 +135,15 @@
   or a `solve` of such an element, as in
   `[integrate([1, r^2][i], r) for i in 1..2]`, is still shown unevaluated.
 
+- **`isEqual()`, `isLess()` and `isGreater()` compare an expression that calls
+  `N` with no tolerance** (CE-4123), because the value of `N` is a float. With
+  `h` the expression `EnclosureUpper(N(Enclosure(14/15)))`, whose value is above
+  `14/15`, `h.isEqual(14/15)` was `true` and `h.isGreater(14/15)` was `false`.
+  They are now `false` and `true`, as the operators `Equal` and `Greater` say.
+  The operators had the same error under `N()`: `N(h > 14/15)` was `False` and
+  is now `True`. Not fixed: two quantities, when a magnitude calls `N`
+  (CE-4367).
+
 - **At machine precision, `evaluate()` and `N()` of a product with a float
   factor give the same float** (CE-4115), so `Equal`, `Less` and `Greater` agree
   with `isEqual()`, `isLess()` and `isGreater()`. `0.1 * 3 * sqrt(2)` evaluated
