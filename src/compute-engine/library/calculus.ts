@@ -7823,7 +7823,7 @@ function foldDerivativeResult(f: Expression): Expression {
  *   declaration that shadows the name each invalidate it;
  * - `variables`: for each differentiation variable of the node, its
  *   definition and its type. `value` does not hold their values, so
- *   `deps` leaves them out (`exceptOwnVariables`), but the rules read their
+ *   `deps` leaves them out (`formulaOnly`), but the rules read their
  *   types:
  *   `D(|x|, x)` declines for an `x` typed as a tuple and is `sgn(x)` for a
  *   real `x`, and a type write to such a definition does not advance the
@@ -8055,7 +8055,7 @@ function withDerivativeMemo(
   // The value of a variable of this node is put in the closed form after the
   // record is read, so it is not a dependency. The value of a variable of a
   // `D` nested in the operand is in the closed form.
-  const deps = snapshotMemoDeps(expression, { exceptOwnVariables: true });
+  const deps = snapshotMemoDeps(expression, { formulaOnly: true });
   if (deps === undefined) return result;
   const slots = DERIVATIVE_RECORDS.get(expression) ?? [undefined, undefined];
   slots[numeric ? 1 : 0] = {

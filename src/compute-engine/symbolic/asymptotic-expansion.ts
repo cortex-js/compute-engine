@@ -219,7 +219,8 @@ class AsymptoticExpansion {
       case 'Cos': {
         // compose requires a negative leading power. In particular, it
         // refuses sin(x) at infinity but expands sin(1/x) inside a log.
-        if (ce.angularUnit !== 'rad' || ops.length !== 1) throw new NoExpansion();
+        if (ce.angularUnit !== 'rad' || ops.length !== 1)
+          throw new NoExpansion();
         const u = this.plain(arg(0));
         let factorial = 1n;
         const odd = e.operator === 'Sin' ? 1 : 0;

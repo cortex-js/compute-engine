@@ -1,5 +1,32 @@
 ## [Unreleased]
 
+- **A function keeps calling the constant function that it read when it was
+  made** (CE-4059), as it keeps the value of any other constant. After
+  `const f = (x) => x + 1` and `function g() { f(1) }`, a later program with
+  `const f = (x) => x + 100` made `g()` give `101`; it now gives `2`. The same
+  holds for a callback, `map(f, [1, 2])`, and when `f` is declared again with
+  `let`. Run the definition of `g` again to make it call the new `f`. A function
+  still follows a `let` or a `function` that is declared again. One case is not
+  fixed: `Simplify`, `Expand`, `Factor`, `Solve`, `NSolve` and `JacobianMatrix`
+  in the body of `g` still read the new constant.
+
+- **Limits of roots account for the side of the negative real axis** (CE-4195).
+  As `x` approaches zero from the right, `root(-1+i*x,3)` tends to
+  `1/2 + i*sqrt(3)/2`. From the left it tends to the conjugate. Both limits
+  previously gave `-1`.
+- **Limits that need more than four applications of L'Hôpital's rule work
+  again** (CE-4074). For example, `limit(x^6*ln(x)/x^5,x,0,1)` gives `0`.
+
+## 0.234.0 _2026-12-22_
+
+### New Features
+
+- **`islandParser(ce)` gives `parseEpsil` the LaTeX parser of a run** (CE-4218).
+  The function is exported from `@cortex-js/compute-engine/epsil`. With
+  `parseLatex: islandParser(ce)`, the tree of `let θ = 0.5` then `$2\theta$`
+  reads `θ`, as `executeEpsil` does. A `parseLatex` that calls `ce.parse()`
+  reads `theta`, which the program does not define.
+
 ### Behavior Changes
 
 - **`\varphi`, `\zeta`, `\delta_1` and `\gamma_1` read the variables `varphi`,
@@ -18,31 +45,33 @@
   and `KroneckerDelta(1)` as `\delta_{1}`, so this LaTeX reads back as your
   variable where you declare one. A bare `\pi` is always the constant.
 
-- **A product, a quotient or a power of fractional powers of a variable that
-  can be negative keeps more than one power** (CE-4074), where it gave one:
+- **A product, a quotient or a power of fractional powers of a variable that can
+  be negative keeps more than one power** (CE-4074), where it gave one:
   `sqrt(x) * root(3)(x)` was `x^(5/6)` and is now `root(3)(x) * sqrt(x)`, and
   `expand((sqrt(x) + root(3)(x))^2)` was `x + 2x^(5/6) + x^(2/3)` and is now
-  `x + x^(2/3) + 2root(3)(x) * sqrt(x)`. Declare the variable
-  `real<0..>`, or assume `x >= 0`, to get one power.
+  `x + x^(2/3) + 2root(3)(x) * sqrt(x)`. Declare the variable `real<0..>`, or
+  assume `x >= 0`, to get one power.
+
+- **Equality chains accept more than two operands.** Epsil's `1 == 1 == 2` and
+  MathJSON's `["Equal", 1, 1, 2]` now return false without an
+  unexpected-argument diagnostic on the last operand.
 
 ### Resolved Issues
 
-- **A function keeps calling the constant function that it read when it was
-  made** (CE-4059), as it keeps the value of any other constant. After
-  `const f = (x) => x + 1` and `function g() { f(1) }`, a later program with
-  `const f = (x) => x + 100` made `g()` give `101`; it now gives `2`. The same
-  holds for a callback, `map(f, [1, 2])`, and when `f` is declared again with
-  `let`. Run the definition of `g` again to make it call the new `f`. A
-  function still follows a `let` or a `function` that is declared again. One
-  case is not fixed: `Simplify`, `Expand`, `Factor`, `Solve`, `NSolve` and
-  `JacobianMatrix` in the body of `g` still read the new constant.
+- **A derivative, an integral, a limit or a solution in a function or a list
+  that a function returns has the values of the local variables** (CE-4194).
+  With `function g(x) { let k = 2; z => D(k*t, t) }`, `g(3)(1)` is now 2; it was
+  `k`. An element of `[integrate(k*t, (t, 0, 1)) for j in 1..2]` read after the
+  call was the error `read-before-initialization`. A conditional that is not
+  decided, such as `z => if q > 0 { k + z } else { 0 }`, no longer shows the
+  name `k`. The value of `let a = D(k*t, t)` is 2 as well: it was the name `k`,
+  which read a later value of `k`.
 
-- **Limits of roots account for the side of the negative real axis**
-  (CE-4195). As `x` approaches zero from the right, `root(-1+i*x,3)` tends to
-  `1/2 + i*sqrt(3)/2`. From the left it tends to the conjugate. Both limits
-  previously gave `-1`.
-- **Limits that need more than four applications of L'Hôpital's rule work
-  again** (CE-4074). For example, `limit(x^6*ln(x)/x^5,x,0,1)` gives `0`.
+- **A calculus operator or `solve` with another one of these inside it reads a
+  formula argument in the variables of both** (CE-4212, CE-4206). With
+  `function g(p) { D(D(2*u*t*p, u), t) }`, `g(t)` is now `4t`; it was `2t`. With
+  `integrate(integrate(2*u*t*p, (u, 0, 1)), (t, 0, 1))`, it is `1/3`; it was
+  `1/2 * t`.
 
 - **A dictionary pattern that repeats a name matches only when the values are
   the same** (CE-4172), as a list pattern does.
@@ -60,17 +89,18 @@
   derivative had the same defect with no collection: with
   `g(u, w) = D(D(u^2 * w^2, u), w)`, `g(1, 3)` and then `g(2, 3)` gave `12` and
   `12`, and now give `12` and `24`. A `Filter` whose condition reads such a
-  derivative is computed again when the variable is assigned.
+  derivative is computed again when the variable is assigned. `filter`, `reduce`
+  and a `series` over a local variable had the same defect.
 
 - **A comparison with the bound of an assumption no longer depends on how the
-  bound is rounded** (CE-4128). After `assume(x <= 2/3)`, `x == 2/3` was
-  `False` and `x != 2/3` and `N(x < 2/3)` were `True`; all three now stay
-  unevaluated, because `x` can be `2/3`. In the other direction, `N(x <= 1/3)`
-  after `assume(x <= 1/3)` stayed unevaluated and is now `True`. The same holds
-  for a bound such as `sqrt(2)`, for `isEqual()` and `isLess()`, and for a
-  comparison of a list with a number, `N([x, 5] < 2/3)`. Two cases are not fixed:
-  under `N()`, a computed list such as `Range(1, 2)/3`, and the equality of two
-  lists or tuples (`N([x, 1] == [2/3, 1])`), are still rounded before they are
+  bound is rounded** (CE-4128). After `assume(x <= 2/3)`, `x == 2/3` was `False`
+  and `x != 2/3` and `N(x < 2/3)` were `True`; all three now stay unevaluated,
+  because `x` can be `2/3`. In the other direction, `N(x <= 1/3)` after
+  `assume(x <= 1/3)` stayed unevaluated and is now `True`. The same holds for a
+  bound such as `sqrt(2)`, for `isEqual()` and `isLess()`, and for a comparison
+  of a list with a number, `N([x, 5] < 2/3)`. Two cases are not fixed: under
+  `N()`, a computed list such as `Range(1, 2)/3`, and the equality of two lists
+  or tuples (`N([x, 1] == [2/3, 1])`), are still rounded before they are
   compared.
 
 - **The exponents of two powers of `x` are added only when the value at a
@@ -82,51 +112,51 @@
   `sqrt(x) / root(3)(x)`, for `(x^(5/6))^2`, which stays as it is, and for
   `simplify()`. The exponents are still added when the value is the same
   (`x^(1/3) * x^(2/3)` is `x`), and when `x` is declared or assumed to be
-  nonnegative. The integral of such a product keeps both powers and is right
-  for a negative `x` too: that of `sqrt(x) * x^(2/3)` is
-  `6/13 * x^(5/3) * sqrt(x)`. The integral of `sqrt(x) / root(3)(x)`, which
-  stayed unevaluated, is `6/7 * x^(2/3) * sqrt(x)`.
+  nonnegative. The integral of such a product keeps both powers and is right for
+  a negative `x` too: that of `sqrt(x) * x^(2/3)` is `6/13 * x^(5/3) * sqrt(x)`.
+  The integral of `sqrt(x) / root(3)(x)`, which stayed unevaluated, is
+  `6/7 * x^(2/3) * sqrt(x)`.
 
 - **Small oscillations in numeric limits are easier to distinguish from
-  convergence.** The numeric limit of `1 + sin(x)/10^9` at infinity now
-  gives `NaN`. The limit of `floor(sqrt(x))/(sqrt(x)+1)` is 1, including
-  under symbolic evaluation (CE-4010).
+  convergence.** The numeric limit of `1 + sin(x)/10^9` at infinity now gives
+  `NaN`. The limit of `floor(sqrt(x))/(sqrt(x)+1)` is 1, including under
+  symbolic evaluation (CE-4010).
 
 - **Right-hand limits at zero can expand the sine inside a logarithm**
-  (CE-3876). For example, `limit(x*sqrt(x)*ln(sin(x)), x, 0, 1)` is 0.
-  The two-sided real limit stays unevaluated.
+  (CE-3876). For example, `limit(x*sqrt(x)*ln(sin(x)), x, 0, 1)` is 0. The
+  two-sided real limit stays unevaluated.
 
-- **`N()` of the determinant of a small matrix of real constants is `0` when only
-  an identity shows that it is 0** (CE-4057). The determinant of
+- **`N()` of the determinant of a small matrix of real constants is `0` when
+  only an identity shows that it is 0** (CE-4057). The determinant of
   `[[sin(1), sin(2), sin(3)], [sin(4), sin(5), sin(6)], [sin(7), sin(8), sin(9)]]`
   gave `1.53056620326460333071e-22` and now gives `0`. A small determinant that
   is not 0 has its last digits right: that of the 4×4 matrix of `ln(2)` to
   `ln(17)` gave `-0.00000478353030231296208292` and now gives
-  `-0.00000478353030231296232803`. This applies when the cells are
-  sums, products, powers and elementary functions of real constants and the
-  expanded determinant is small: up to order 5 for a matrix with no zero cell
-  and one term in each cell. Otherwise, as for the 6×6 matrix of `sin(1)` to
-  `sin(36)` or for complex cells, the determinant is computed from rounded cells
-  as before.
+  `-0.00000478353030231296232803`. This applies when the cells are sums,
+  products, powers and elementary functions of real constants and the expanded
+  determinant is small: up to order 5 for a matrix with no zero cell and one
+  term in each cell. Otherwise, as for the 6×6 matrix of `sin(1)` to `sin(36)`
+  or for complex cells, the determinant is computed from rounded cells as
+  before.
 
 - **The index of a list comprehension does not capture a name of the formula
   that a call gives to a parameter** (CE-4192, CE-4190). With
   `function g(p) { [p for x in 1..3] }`, `g(x^2)` is now `[x^2,x^2,x^2]`; it was
-  `[1,4,9]`. With `function g(p) { [D(k*t*p, t) for k in 1..2] }`, `g(k*t)` is now
-  `[2k * t,4k * t]`; it was `[2t,8t]`. An index can also have the name of the
-  variable: with `[integrate(p, (t, 0, 1)) for t in 1..2]`, `g(k*t)` is now
+  `[1,4,9]`. With `function g(p) { [D(k*t*p, t) for k in 1..2] }`, `g(k*t)` is
+  now `[2k * t,4k * t]`; it was `[2t,8t]`. An index can also have the name of
+  the variable: with `[integrate(p, (t, 0, 1)) for t in 1..2]`, `g(k*t)` is now
   `[1/2 * k,1/2 * k]`; it was `[k * t,k * t]`.
 
 - **A `limit` in a list, a `map` or a function that a function returns reads a
   formula argument in its variable** (CE-4196). With
-  `function g(p) { [limit(p*j, j, 2) for k in 1..2] }`, `g(j)` is now `[4,4]`, the
-  value that the limit has outside a list; it was `[2j,2j]`.
+  `function g(p) { [limit(p*j, j, 2) for k in 1..2] }`, `g(j)` is now `[4,4]`,
+  the value that the limit has outside a list; it was `[2j,2j]`.
 
 - **`nIntegrate`, `nLimit` and `nd` with a written variable read a formula
   argument in that variable, also in a list, a `map` or a function that a
   function returns** (CE-4052). With
-  `function g(p) { [nIntegrate(t => k*p, 0, 1) for k in 1..2] }`, `g(t^3)` is now
-  `[0.25,0.5]`, the values that the integral has outside a list; it was
+  `function g(p) { [nIntegrate(t => k*p, 0, 1) for k in 1..2] }`, `g(t^3)` is
+  now `[0.25,0.5]`, the values that the integral has outside a list; it was
   `[NaN,NaN]`. With `t => D(k*p, t)`, the result is `[1,2]`; the call stayed
   unevaluated.
 
@@ -139,37 +169,35 @@
 
 - **Limits at infinity account for bounded jumps and zero coefficients**
   (CE-4127, CE-4129, CE-4167, CE-4169, CE-4171, CE-4173).
-  `limit((a*x + sin(x))/x, x, oo)` gives `a`, and both the symbolic and
-  numeric limits of `floor(x^2)/x^2` give `1`. Alternation can stop when an
-  exponent reaches a cap (CE-4010). A compiled sample outside the safe
-  integer range can now be declined without throwing.
+  `limit((a*x + sin(x))/x, x, oo)` gives `a`, and both the symbolic and numeric
+  limits of `floor(x^2)/x^2` give `1`. Alternation can stop when an exponent
+  reaches a cap (CE-4010). A compiled sample outside the safe integer range can
+  now be declined without throwing.
 
-- **Limits use expansions when large terms cancel** (CE-4101, CE-4105,
-  CE-4163). The third derivative of `1/(exp(-1/x)+1)` tends to zero from
-  the right at zero. The limit of `(1+1/n)^(n^2)/exp(n)` at infinity is
-  `sqrt(1/e)`. At complex infinity, `exp(-n)` stays unevaluated and
-  `1/n` gives zero (CE-4165).
+- **Limits use expansions when large terms cancel** (CE-4101, CE-4105, CE-4163).
+  The third derivative of `1/(exp(-1/x)+1)` tends to zero from the right at
+  zero. The limit of `(1+1/n)^(n^2)/exp(n)` at infinity is `sqrt(1/e)`. At
+  complex infinity, `exp(-n)` stays unevaluated and `1/n` gives zero (CE-4165).
 
 - **Calculus operators preserve evaluation requests and variable names**
-  (CE-2136, CE-3851, CE-4088, CE-4142). An integral can reduce an inner
-  limit. A stored expression in `evaluateAt` works under `D`, `Limit` and
-  `Series`, and `symbol("x")` can name the variable. `ND`, `NIntegrate` and
-  `NLimit` run a requested evaluation even in a product with zero.
+  (CE-2136, CE-3851, CE-4088, CE-4142). An integral can reduce an inner limit. A
+  stored expression in `evaluateAt` works under `D`, `Limit` and `Series`, and
+  `symbol("x")` can name the variable. `ND`, `NIntegrate` and `NLimit` run a
+  requested evaluation even in a product with zero.
 
 - **A variable declared `any` that holds a function is called before a
   parenthesis in a `$…$` LaTeX island** (CE-4067). After
   `let f: any = (x) => x + 1`, `$f(2)$` is 3; it was `2(x) => x + 1`, the
   product of the function and 2. The same holds for the types `unknown` and
-  `expression`, and for a variable of a function or of a `do` block. A
-  function body that reads such a variable follows its value: after `f = 3`,
-  it gives the product 6. A parameter declared `any` is still a factor. In a
-  statement that is not in a function, so is a variable to which the same
-  program gives both a number and a function. Declare the type `function` for
-  them.
+  `expression`, and for a variable of a function or of a `do` block. A function
+  body that reads such a variable follows its value: after `f = 3`, it gives the
+  product 6. A parameter declared `any` is still a factor. In a statement that
+  is not in a function, so is a variable to which the same program gives both a
+  number and a function. Declare the type `function` for them.
 
-- **An oscillatory integral of one sign keeps the adaptive error estimate
-  when the original samples reveal a distant peak** (CE-3919). This avoids
-  reporting a small error from extrapolating only the earlier oscillations.
+- **An oscillatory integral of one sign keeps the adaptive error estimate when
+  the original samples reveal a distant peak** (CE-3919). This avoids reporting
+  a small error from extrapolating only the earlier oscillations.
 
 - **A function or a variable whose name is not ASCII, such as `ψ` or `λ`, is
   read as a symbol in five more places** (CE-4141). In Epsil, after `let λ = 5`,
@@ -209,23 +237,23 @@
 
 - **`NLimit`, and `N()` of a `Limit`, give `NaN` for a function that keeps
   jumping between values near the point** (CE-4010). In Epsil,
-  `nLimit(1 + 0.001 * (-1)^ceil(x) + 1/x, oo)` gave `1.001` and now gives
-  `NaN`: the function takes values near `0.999` and `1.001` for every large
-  `x`. This applies to the terms `Floor`, `Ceil`, `Round`, `Truncate`, `Fract`,
-  `Mod`, `Remainder`, `Sign`, `Heaviside` and to comparisons, such as
-  `sign(sin(2x))`. A limit that the jumps do not change keeps its value
-  (`(-1)^floor(x) / x` is `0`), and `nLimit(floor(pi * x) / x, oo)` is now
-  `3.14159265358…`, where it was `3.14159284…`.
+  `nLimit(1 + 0.001 * (-1)^ceil(x) + 1/x, oo)` gave `1.001` and now gives `NaN`:
+  the function takes values near `0.999` and `1.001` for every large `x`. This
+  applies to the terms `Floor`, `Ceil`, `Round`, `Truncate`, `Fract`, `Mod`,
+  `Remainder`, `Sign`, `Heaviside` and to comparisons, such as `sign(sin(2x))`.
+  A limit that the jumps do not change keeps its value (`(-1)^floor(x) / x` is
+  `0`), and `nLimit(floor(pi * x) / x, oo)` is now `3.14159265358…`, where it
+  was `3.14159284…`.
 
 - **A limit at infinity where the largest terms cancel has a value** (CE-3878).
   The limits of the ratio test, of the root test, of Stirling's formula and of
   the definition of the exponential stayed unevaluated.
-  `limit((n!)^(1/n) / n, n, oo)` is now `1 / e`, `limit((1 + x/n)^n, n, oo)`
-  is `e^x`, and `limit(harmonicNumber(n) - ln(n), n, oo)` is `EulerGamma`.
-  This applies to the expressions made of sums, products, powers, roots,
-  exponentials and logarithms, and of `Factorial`, `Gamma`, `GammaLn`,
-  `Digamma` and `HarmonicNumber`. A sum whose divergence depends on such a
-  limit has a value too: the sum of `n!` from 1 to infinity is now `+oo`.
+  `limit((n!)^(1/n) / n, n, oo)` is now `1 / e`, `limit((1 + x/n)^n, n, oo)` is
+  `e^x`, and `limit(harmonicNumber(n) - ln(n), n, oo)` is `EulerGamma`. This
+  applies to the expressions made of sums, products, powers, roots, exponentials
+  and logarithms, and of `Factorial`, `Gamma`, `GammaLn`, `Digamma` and
+  `HarmonicNumber`. A sum whose divergence depends on such a limit has a value
+  too: the sum of `n!` from 1 to infinity is now `+oo`.
 
 - **`e` to the power of a function named `Ln` that a program defines is not the
   argument of that function** (CE-3878). With `Ln` declared by the program,
@@ -244,13 +272,13 @@
 - **`evaluateAsync()` merges the equal values of a function mapped over a set
   when the function has only an `evaluateAsync` handler** (CE-3907). With
   `slowF` such a function that returns `0`, `Count(Map(slowF, Set(1, 2)))` gave
-  `2` and now gives `1`, `ListFrom` of the same map gave
-  `[slowF(1), slowF(2)]` and now gives `[0]`, and the map itself gives
-  `Set(0)`. This also applies to a `Join` of such a map with a set, and to the
-  `Sum`, `Unique` and `SetFrom` of either one. The `Count` of an `Append`, a
-  `Dedup` or a `ListJoin` of such a map compared the calls and not their
-  values, and now stays unevaluated. `Contains` of such a map, or of a `Join`
-  with it, compared the calls too, and now stays unevaluated.
+  `2` and now gives `1`, `ListFrom` of the same map gave `[slowF(1), slowF(2)]`
+  and now gives `[0]`, and the map itself gives `Set(0)`. This also applies to a
+  `Join` of such a map with a set, and to the `Sum`, `Unique` and `SetFrom` of
+  either one. The `Count` of an `Append`, a `Dedup` or a `ListJoin` of such a
+  map compared the calls and not their values, and now stays unevaluated.
+  `Contains` of such a map, or of a `Join` with it, compared the calls too, and
+  now stays unevaluated.
 
 - **The matrix operators accept a matrix with an element that applies an
   undeclared function, such as `a(t)`** (CE-3934). `determinant`, `inverse`,
@@ -262,24 +290,24 @@
   exact** (CE-3920). `unitConvert(180 deg, rad)` gave `3.141592653589793 rad`
   and now gives `pi rad`, and `quantity(pi / 4, rad) |> deg` gave
   `44.9999999999999993114 deg` and now gives `45 deg`. This also applies to a
-  sum, a product and a ratio: `quantity(pi, rad) / (1 deg)` is `180`. The
-  result can hold π: `unitConvert(1 rad, deg)` was `57.29577951308232 deg` and
-  is now `180 / pi deg`. `N()` gives the decimal number. A number of
-  degrees or radians with a decimal point or an uncertainty (`0.5 rad`) still
-  converts to a decimal number.
+  sum, a product and a ratio: `quantity(pi, rad) / (1 deg)` is `180`. The result
+  can hold π: `unitConvert(1 rad, deg)` was `57.29577951308232 deg` and is now
+  `180 / pi deg`. `N()` gives the decimal number. A number of degrees or radians
+  with a decimal point or an uncertainty (`0.5 rad`) still converts to a decimal
+  number.
 
 - **A list compared with `==` or `!=` can be the condition of an `if` when the
   other operand is a parameter with no type** (CE-3912). A name that a `match`
   pattern binds is such a parameter. With `c` a list of integers, the case
-  `good(data) => if data == c { ok = false }` was the error "expected
-  `boolean`, got `list<boolean>`", and now compares the two lists. The same
-  holds for `function f(v) { if v == [1, 2] { "yes" } else { "no" } }`, whose
-  strings were refused, for `while`, and for `Which`. When the parameter
-  receives a number, the comparison is a list: a branch with an assignment or a
-  string is then an error at evaluation, and branches that are numbers are
-  selected at each position. Still refused: a comparison that a local holds
-  before the `if` (`let t = v == c`), one that is the result of a `filter`
-  function, and such an `if` of strings where a `string` is declared
+  `good(data) => if data == c { ok = false }` was the error "expected `boolean`,
+  got `list<boolean>`", and now compares the two lists. The same holds for
+  `function f(v) { if v == [1, 2] { "yes" } else { "no" } }`, whose strings were
+  refused, for `while`, and for `Which`. When the parameter receives a number,
+  the comparison is a list: a branch with an assignment or a string is then an
+  error at evaluation, and branches that are numbers are selected at each
+  position. Still refused: a comparison that a local holds before the `if`
+  (`let t = v == c`), one that is the result of a `filter` function, and such an
+  `if` of strings where a `string` is declared
   (`let s: string = if v == c { "yes" } else { "no" }`) (CE-4145). Also,
   `If(Not(And(v = [1, 2], False)), 1, 2)` in a function called with `[1, 2]`
   gave `2` and now gives `1`, and in the condition of an `if`, an operand of
@@ -303,13 +331,13 @@
 
 - **A conversion, a sum and a ratio of exact quantities are exact when one unit
   is a whole multiple of the other** (CE-3866). `(165 min) / (1 h)` gave
-  `2.74999999999999989` and now gives `11/4`. `2 h + 5 min` is `quantity(25/12, h)`, and
-  its conversion to minutes is `125 min`, where it was
-  `124.9999999999999998 min`. When the factor has a finite decimal form (`cm`
-  to `m`) or neither unit is a multiple of the other (`mi` to `km`), a
-  conversion and a sum still give a decimal number: `2 m + 30 cm` is `2.3 m`. A
-  ratio of such units no longer has the rounding error of the factor:
-  `(3 mL) / (1 dL)` gave `0.029999999999999994` and now gives `0.03`.
+  `2.74999999999999989` and now gives `11/4`. `2 h + 5 min` is
+  `quantity(25/12, h)`, and its conversion to minutes is `125 min`, where it was
+  `124.9999999999999998 min`. When the factor has a finite decimal form (`cm` to
+  `m`) or neither unit is a multiple of the other (`mi` to `km`), a conversion
+  and a sum still give a decimal number: `2 m + 30 cm` is `2.3 m`. A ratio of
+  such units no longer has the rounding error of the factor: `(3 mL) / (1 dL)`
+  gave `0.029999999999999994` and now gives `0.03`.
 
 - **A numeric integral over an infinite range is accurate for an integrand that
   oscillates but does not change sign** (CE-3919).
@@ -381,9 +409,8 @@
   `limit((a * r^2 + 1) / (r + b), r, oo)` is `+oo`, and it stays unevaluated
   when the sign of `a` is not known. It also stays unevaluated when the
   assumptions can leave one value of a coefficient, as `a <= 1` and `a >= 1` do
-  for `a - 1`.
-  A parameter with a value is not generic:
-  after `let m = 3`, the first limit is `3`, as before.
+  for `a - 1`. A parameter with a value is not generic: after `let m = 3`, the
+  first limit is `3`, as before.
 
 - **Above machine precision, a set and `Unique` keep a machine float and the
   fraction it is nearest to as two elements** (CE-4017). The two numbers are not
@@ -396,18 +423,18 @@
   change. `Equal` and `isEqual()` of `x + h` and `x + 14/15` said that they are
   equal, and are now undecided. After the assumption `q ≠ h`,
   `Element(q, SetMinus(RealNumbers, 14/15))` was `True` and is now undecided.
-  Also, `isEqual()` of two lists that hold one list at many places no
-  longer takes a time that doubles with each level.
+  Also, `isEqual()` of two lists that hold one list at many places no longer
+  takes a time that doubles with each level.
 
 - **`Sort`, `Max` and `Min` give one order for a machine float, a fraction and a
   decimal that are very close** (CE-4015). With `h` the upper endpoint of
-  `N(enclosure(14/15))`, which is the machine float
-  `0.93333333333333334813…`, `Sort([h, 14/15, 0.9333333333333333])` gave
-  `[14/15, h, 0.9333333333333333]`, and another order of the input gave another
-  result. It is now `[0.9333333333333333, 14/15, h]` for every order of the
-  input. A machine float is compared with a decimal by its binary value, as it
-  already was with a fraction. The same holds for `Ordering` and `ArgMin`,
-  and for the order of the two endpoints of `Enclosure`.
+  `N(enclosure(14/15))`, which is the machine float `0.93333333333333334813…`,
+  `Sort([h, 14/15, 0.9333333333333333])` gave `[14/15, h, 0.9333333333333333]`,
+  and another order of the input gave another result. It is now
+  `[0.9333333333333333, 14/15, h]` for every order of the input. A machine float
+  is compared with a decimal by its binary value, as it already was with a
+  fraction. The same holds for `Ordering` and `ArgMin`, and for the order of the
+  two endpoints of `Enclosure`.
 
 - **A name imported with `import all` hides the library function of the same
   name** (CE-3914). When `lib.epsil` exports a function `haversine(a, b)`, the
@@ -423,9 +450,9 @@
 - **A function of a real number refuses an operand typed
   `enclosure | imaginary`, as it refuses one typed `imaginary`** (CE-4009). With
   `y` declared `enclosure | imaginary`, `Floor(y)` was accepted, with the type
-  `enclosure | integer | nan | signed_infinity`, and is now an error. An
-  operand whose other values can be a real number (`enclosure | complex`), or
-  are only `NaN` or an infinity (`enclosure | nan`), is still accepted.
+  `enclosure | integer | nan | signed_infinity`, and is now an error. An operand
+  whose other values can be a real number (`enclosure | complex`), or are only
+  `NaN` or an infinity (`enclosure | nan`), is still accepted.
 
 - **`isEqual()`, `isLess()` and `isGreater()` give the answer of `Equal`, `Less`
   and `Greater` for two forms of one value that are rounded differently**
@@ -460,22 +487,21 @@
   `limit(cos(x)^(1/x^2), x, 0)` is `sqrt(1/e)`. The limit stays unevaluated when
   the base is not known to be positive near the point, as for `x^x` at 0 with no
   direction. Also new: the limit of a logarithm such as `ln(sqrt(x))` or
-  `ln(-ln(x))` at 0 from above.
-  Also fixed: some limits of the forms `∞/∞`, `0·∞` and `1^∞` had a wrong value.
-  `limit(ln(1/x)/ln(x), x, 0, 1)` gave 0 and is now -1, `limit(1 - 2x*cot(x), x,
-  0)` gave 1 and is now -1, and `limit((1 + x)^cot(x), x, 0)` gave 1 and is now
-  `e`.
+  `ln(-ln(x))` at 0 from above. Also fixed: some limits of the forms `∞/∞`,
+  `0·∞` and `1^∞` had a wrong value. `limit(ln(1/x)/ln(x), x, 0, 1)` gave 0 and
+  is now -1, `limit(1 - 2x*cot(x), x, 0)` gave 1 and is now -1, and
+  `limit((1 + x)^cot(x), x, 0)` gave 1 and is now `e`.
 
 - **`Limit` finds the limit of a sum whose terms have poles that cancel**
   (CE-3766). `limit(1/sin(x) - 1/x, x, 0)` stayed unevaluated and is now 0;
   `limit(1/x - 1/(e^x - 1), x, 0)` is `1/2` and
-  `limit(1/x^2 - 1/sin(x)^2, x, 0)` is `-1/3`.
-  Also fixed: some limits used, on both sides of the point, an expansion that
-  holds only above it. From below 0, the limit of `floor(sqrt(x^2 + x^3))` was
-  `-1` and is 0, and the limit of `gamma(x) * sqrt(x^2 + x^3)` was 1 and is -1.
-  `evaluate()` now leaves such a limit unevaluated, and `N()` gives its value.
-  The limit of a quotient whose denominator has a parameter and is 0 at the
-  point was sometimes 0: `limit((x - 1)/(a*x - a), x, 1)` is now `1/a`, and
+  `limit(1/x^2 - 1/sin(x)^2, x, 0)` is `-1/3`. Also fixed: some limits used, on
+  both sides of the point, an expansion that holds only above it. From below 0,
+  the limit of `floor(sqrt(x^2 + x^3))` was `-1` and is 0, and the limit of
+  `gamma(x) * sqrt(x^2 + x^3)` was 1 and is -1. `evaluate()` now leaves such a
+  limit unevaluated, and `N()` gives its value. The limit of a quotient whose
+  denominator has a parameter and is 0 at the point was sometimes 0:
+  `limit((x - 1)/(a*x - a), x, 1)` is now `1/a`, and
   `limit(x^2/(a - a*cos(x)), x, 0)` is `2/a`. `series(0^x, x, 0)` had infinite
   coefficients and now stays unevaluated.
 
@@ -510,9 +536,9 @@
   or `Random()` in the matrix once** (CE-4002). With a host function `tick` that
   returns 1/9 at its first call,
   `MatrixPower([[tick(), 1/3], [1/3, 1]], 1/2).N()` called `tick` twice, and had
-  no value when the second call returned another number. It now calls `tick` once
-  and gives `[[0.105…, 0.316…], [0.316…, 0.948…]]`, the decimal value of the
-  result of `evaluate()`. The same holds for the exponents 3/2 and -1/2.
+  no value when the second call returned another number. It now calls `tick`
+  once and gives `[[0.105…, 0.316…], [0.316…, 0.948…]]`, the decimal value of
+  the result of `evaluate()`. The same holds for the exponents 3/2 and -1/2.
   `ContinuedFraction(tick()).N()` also called `tick` twice, and expanded the
   second number; it now calls `tick` once.
 
@@ -529,11 +555,10 @@
   gives `false`, and `>` gives `true`, as for the two numbers without a unit.
   `Max`, `Min` and `Sort` use the same order. The machine number
   `3.141592653589793` is also less than `pi` now when both have the unit `m`.
-  Not fixed: `180 deg` is still equal to `3.14159265358979323849 rad`, so
-  `Sort` of a list that mixes `deg` and `rad` can leave two such close values
-  in their input order (CE-4093). Also fixed: a comparison of `degC` and `K`
-  whose values differ only in the last digits no longer depends on which
-  operand comes first.
+  Not fixed: `180 deg` is still equal to `3.14159265358979323849 rad`, so `Sort`
+  of a list that mixes `deg` and `rad` can leave two such close values in their
+  input order (CE-4093). Also fixed: a comparison of `degC` and `K` whose values
+  differ only in the last digits no longer depends on which operand comes first.
 
 - **In a `$…$` LaTeX island of an Epsil program, `\theta` reads a variable or a
   parameter named `θ`** (CE-3762). After `let θ = 0.5`, `$2\theta$` is 1; it was
@@ -542,9 +567,8 @@
   (`\theta_0` reads `θ₀`). When the program declares both `θ` and `theta`,
   `\theta` is the one of the innermost scope, and `theta` in the same scope.
   `\varphi` is still the golden ratio and `\zeta` the zeta function: write
-  `\phi` for a variable `φ`. `\gamma_1`, `\delta_1`, `\mu_0` and
-  `\varepsilon_0` also keep their readings, and do not read `γ₁`, `δ₁`, `μ₀`
-  and `ε₀`.
+  `\phi` for a variable `φ`. `\gamma_1`, `\delta_1`, `\mu_0` and `\varepsilon_0`
+  also keep their readings, and do not read `γ₁`, `δ₁`, `μ₀` and `ε₀`.
 
 - **A `Map` over a dictionary held by a name declared `collection` or `any` has
   one element for each entry** (CE-3893), as a `Map` over the dictionary itself
@@ -552,9 +576,9 @@
   `Sum(Map(x ↦ 1, t))` were 1 and are now 3, `ListFrom` of it was `[1]` and is
   `[1, 1, 1]`, and its value was `Set(1)` and is the `Map`. The same holds for a
   `Map`, a `Join` or an `Append` over such a `Map`, also with a written
-  dictionary: `Length(Map(x ↦ 2, Map(x ↦ 1, {a: 1, b: 6, e: 8})))` was 1 and is
-  3. The comparison `Map(x ↦ 1, t) == Set(1)` was `True` and stays unevaluated,
-  as it does with a written dictionary.
+  dictionary: `Length(Map(x ↦ 2, Map(x ↦ 1, {a: 1, b: 6, e: 8})))` was 1 and
+  is 3. The comparison `Map(x ↦ 1, t) == Set(1)` was `True` and stays
+  unevaluated, as it does with a written dictionary.
 
 - **A read by position of a `Map` over a set or a dictionary is an error also
   when the name holds another name** (CE-3893). With `t` holding the symbol `u`
@@ -567,9 +591,10 @@
   `Integrate(Function(2i, i), Limits(Nothing, 0, 2))` gave `0` with
   `evaluate()`, and `Integrate(Function([1, i], i), Limits(Nothing, 0, 2))` gave
   `[2, 2i]`. They now give `4` and `[2, 2]`. The bounds of the later limits read
-  the variable too: `Integrate(Function(1, i, y), Limits(Nothing, 0, 1),
-  Limits(y, 0, i))` gave `0` and now gives `1/2`. The canonical form of such an
-  integral names the variable: `Limits(i, 0, 2)`.
+  the variable too:
+  `Integrate(Function(1, i, y), Limits(Nothing, 0, 1), Limits(y, 0, i))` gave
+  `0` and now gives `1/2`. The canonical form of such an integral names the
+  variable: `Limits(i, 0, 2)`.
 
 - **A compiled Epsil program can call a function that reads a top-level `const`
   or `let`** (CE-3754). With `const EPS = 1e-4` and
@@ -584,8 +609,8 @@
   `IsSymmetric` and `IsDiagonal` read a matrix that is a lazy collection**
   (CE-3930), such as a comprehension or a `reverse(…)`, as `Determinant` and
   `RowReduce` do. With `P = [[i * j for j in 1..3] for i in 1..3]`,
-  `matrixRank(P)` and `reshape(P, (1, 9))` stayed unevaluated,
-  `isSymmetric(P)` was `false` and `dimension(P)` was 3; they are now `1`,
+  `matrixRank(P)` and `reshape(P, (1, 9))` stayed unevaluated, `isSymmetric(P)`
+  was `false` and `dimension(P)` was 3; they are now `1`,
   `[[1, 2, 3, 2, 4, 6, 3, 6, 9]]`, `true` and `9`. The application stays
   unevaluated when the rows and the computed cells are more than 100,000 in all.
 
@@ -604,21 +629,21 @@
   minus sign in a LaTeX island.** With `function sigma(x) { x + 1 }`,
   `$-\sigma(3)$` is -4; it was an error.
 
-- **In a `$…$` LaTeX island of an Epsil program, `\gamma` is the variable `gamma`
-  when the program has one.** After `let gamma = 1.4`, `$\gamma - 1$` is 0.4; it
-  was Euler's constant minus 1. In a program with no variable `gamma`, `\gamma`
-  is still Euler's constant.
+- **In a `$…$` LaTeX island of an Epsil program, `\gamma` is the variable
+  `gamma` when the program has one.** After `let gamma = 1.4`, `$\gamma - 1$` is
+  0.4; it was Euler's constant minus 1. In a program with no variable `gamma`,
+  `\gamma` is still Euler's constant.
 
-- **In an Epsil program, a variable that holds a number or a quantity is a factor
-  before a parenthesis in a `$…$` LaTeX island** (CE-3704). After `let A = 2` and
-  `let sigma = 5`, `$\sigma A (2+1)$` is 30; it was the error "expected a
-  function, got `number`". The same holds for a parameter with a type
-  (`A: number`), the variable of a loop over numbers, and a variable with the
-  name of a function that the host declared. A variable that holds a function,
-  a parameter with no type, and a variable whose value the program does not show
-  to be a number or a quantity are still called: give them a type, or write
-  `\cdot`. A host that gives its own `parseLatex` option does not get this
-  reading: leave the option out to read the islands with the engine, as the
+- **In an Epsil program, a variable that holds a number or a quantity is a
+  factor before a parenthesis in a `$…$` LaTeX island** (CE-3704). After
+  `let A = 2` and `let sigma = 5`, `$\sigma A (2+1)$` is 30; it was the error
+  "expected a function, got `number`". The same holds for a parameter with a
+  type (`A: number`), the variable of a loop over numbers, and a variable with
+  the name of a function that the host declared. A variable that holds a
+  function, a parameter with no type, and a variable whose value the program
+  does not show to be a number or a quantity are still called: give them a type,
+  or write `\cdot`. A host that gives its own `parseLatex` option does not get
+  this reading: leave the option out to read the islands with the engine, as the
   `epsil` command line now does.
 
 - **A symbol that holds a quantity is a factor before a parenthesis.** When `a`
@@ -685,10 +710,11 @@
   `function wrap(k: integer, x) { if k == 0 { x } else { [wrap(k - 1, x)] } }`,
   `wrap(2, p)` stays `wrap(2, p)`.
 
-- **`simplify` cancels a common factor of a quotient in several unknowns whatever
-  their names are** (CE-3942). `simplify((b - b * k * r^2) / (1 - k * r^2)^2)`
-  is `-b / (k * r^2 - 1)`; it stayed as it was, although the same quotient with
-  `q` in place of `b` simplified. More common factors cancel too:
+- **`simplify` cancels a common factor of a quotient in several unknowns
+  whatever their names are** (CE-3942).
+  `simplify((b - b * k * r^2) / (1 - k * r^2)^2)` is `-b / (k * r^2 - 1)`; it
+  stayed as it was, although the same quotient with `q` in place of `b`
+  simplified. More common factors cancel too:
   `simplify((a * x - a * y) / (x^2 - y^2))` is `a / (x + y)`; it was
   `a * (x - y) / (x^2 - y^2)`. The same holds for `cancel` and `together`. The
   result can still depend on the names when a coefficient holds a float, a root,
@@ -702,11 +728,11 @@
 
 - **`simplify` reduces a sum of quotients to 0 when it is always 0, also when
   the sum is large, has only one quotient, or holds functions** (CE-3820). With
-  `let F = D(s / (s^2 + 1), s, s)`,
-  `simplify(F - 2s * (s^2 - 3) / (s^2 + 1)^3)` is 0; it stayed a sum of two
-  quotients, although `together` gave 0. `simplify((2m/r - 1) / (1 - 2m/r) + 1)`
-  is 0 too. A function such as `cos(u)` or `sqrt(x)` is read as an unknown, so a
-  sum that is 0 only by an identity of the function can stay as it is.
+  `let F = D(s / (s^2 + 1), s, s)`, `simplify(F - 2s * (s^2 - 3) / (s^2 + 1)^3)`
+  is 0; it stayed a sum of two quotients, although `together` gave 0.
+  `simplify((2m/r - 1) / (1 - 2m/r) + 1)` is 0 too. A function such as `cos(u)`
+  or `sqrt(x)` is read as an unknown, so a sum that is 0 only by an identity of
+  the function can stay as it is.
 
 - **`simplify` keeps a function literal whose body is a constant usable**
   (CE-3938). With `let t = [u^2, 3]`, evaluating the stored value of
@@ -736,8 +762,8 @@
   `(x + i)^2`, `ln((x + i)^3)` became `3ln(x + i)` and `|e^i|` became `e^i`,
   which have other values. These expressions now stay as they are. In the same
   way, `cos(|x + i|)` became `cos(x + i)`, and `cos(|z|)` with `z` declared
-  complex became `cos(z)`; they now stay, as do `sec`, `cosh` and `sech` of
-  such an absolute value.
+  complex became `cos(z)`; they now stay, as do `sec`, `cosh` and `sech` of such
+  an absolute value.
 
 - **A problem in an Epsil module is reported once, at the first import that
   leads to it** (CE-3746). When `arm.epsil` declares `let table = …`,
@@ -746,17 +772,17 @@
   file that does not exist, and for two modules that import the module with the
   problem. A name that a module does not export is still an error at each import
   of it, and a path that leads to no file is one for each module that writes it.
-  The result of `prepare()` and of `check()` has a new property, `failedImports`:
-  the range of each import that a problem prevents.
+  The result of `prepare()` and of `check()` has a new property,
+  `failedImports`: the range of each import that a problem prevents.
 
 - **`D` differentiates an element of a written-out matrix or nested list**
-  (CE-3922). With `function f(g) { D(g[1][2], y) }`, `f([[x, y], [x, y]])` is
-  1; it stayed unevaluated. The same holds for `g[1, 2]` and for `first`,
-  `second`, `third` and `last` of a written-out list: `D(last([x, y]), y)`
-  is 1. The derivative of a constant element that is a list is a list of zeros:
-  with `let v = [1, 2]`, `D([v, [x, 1]][1], x)` is `[0, 0]`; it was 0.
-  An element at a symbolic index, or one read through `take`, `rest` or
-  `reverse`, can still stay unevaluated.
+  (CE-3922). With `function f(g) { D(g[1][2], y) }`, `f([[x, y], [x, y]])` is 1;
+  it stayed unevaluated. The same holds for `g[1, 2]` and for `first`, `second`,
+  `third` and `last` of a written-out list: `D(last([x, y]), y)` is 1. The
+  derivative of a constant element that is a list is a list of zeros: with
+  `let v = [1, 2]`, `D([v, [x, 1]][1], x)` is `[0, 0]`; it was 0. An element at
+  a symbolic index, or one read through `take`, `rest` or `reverse`, can still
+  stay unevaluated.
 
 - **A comparison that follows from an assumption is decided whatever the side on
   which its terms are written** (CE-3882). After `assume(y < -1)`, `y + 1 < 0`,
@@ -833,9 +859,9 @@
   it stayed as written, although `simplify(r^n / r^2)` was `r^(n - 2)`.
   `simplify(2r^n / r^2)` is `2r^(n - 2)`. When the base is known to be positive,
   `==` and `isEqual()` combine the powers too: after `assume(r > 0)`,
-  `r^n / r^2 == r^(n - 2)` is `true`; it stayed undecided.
-  When two exponents are symbolic, they must be known to be finite too:
-  `r^n * r^m == r^(n + m)` is `true` for `n` and `m` declared `real`.
+  `r^n / r^2 == r^(n - 2)` is `true`; it stayed undecided. When two exponents
+  are symbolic, they must be known to be finite too: `r^n * r^m == r^(n + m)` is
+  `true` for `n` and `m` declared `real`.
 
 - **`==` and `isEqual()` find that the negation of a reciprocal is equal to the
   quotient of -1 by the same divisor** (CE-3940). `-(y^(-2)) == -1 / y^2` is
@@ -860,9 +886,9 @@
   the result of `executeEpsil()` is the range of the assignment.
 
 - **`Symbol` with an integer larger than 1,000,000 gives the symbol that it
-  names** (CE-3980), as with a smaller integer. `D(symbol("x", 1000001)^2,
-  x1000001)` is `2 * x1000001`; it was 0. The same holds for `integrate` and
-  `polynomialDegree`.
+  names** (CE-3980), as with a smaller integer.
+  `D(symbol("x", 1000001)^2, x1000001)` is `2 * x1000001`; it was 0. The same
+  holds for `integrate` and `polynomialDegree`.
 
 - **In a function of an Epsil module, a derivative cancels with the same symbol
   of the module** (CE-3736). With
@@ -881,13 +907,13 @@
   value.
 
 - **The warning for an unknown function names the library function for the usual
-  names of other languages** (CE-3874). `atan(0)` gives ``Unknown function
-  `atan`. Did you mean `arctan`?``; it gave no warning. The same holds for
-  `asin`, `acos`, `acot`, `asec`, `acsc`, `atan2`, `cbrt`, `expm1`, `fabs` and
-  `pow`. For `arcsinh`, the suggestion is `arsinh`; it was `arcsin`. The
-  suggestions for `arccosh`, `arctanh`, `arccoth`, `arcsech`, `arccsch`,
-  `lgamma` and `log1p` are corrected in the same way. The call is still
-  symbolic. `ce.suggestOperatorName()` gives the same names.
+  names of other languages** (CE-3874). `atan(0)` gives
+  ``Unknown function `atan`. Did you mean `arctan`?``; it gave no warning. The
+  same holds for `asin`, `acos`, `acot`, `asec`, `acsc`, `atan2`, `cbrt`,
+  `expm1`, `fabs` and `pow`. For `arcsinh`, the suggestion is `arsinh`; it was
+  `arcsin`. The suggestions for `arccosh`, `arctanh`, `arccoth`, `arcsech`,
+  `arccsch`, `lgamma` and `log1p` are corrected in the same way. The call is
+  still symbolic. `ce.suggestOperatorName()` gives the same names.
 
 - **The error for a second declaration of an imported name is `import-conflict`
   for a function too, and it is at the declaration** (CE-3744). After
@@ -904,8 +930,8 @@
   `head(eq)` is `Equal`. The results do not change.
 
 - **`evaluateAt` accepts a variable that holds an expression** (CE-3788). After
-  `let e = n^2 + 1`, `evaluateAt(e, 3)` is 10, as `evaluateAt(n^2 + 1, 3)` is; it
-  was the error "Expected a function, got `number`". The same holds for two
+  `let e = n^2 + 1`, `evaluateAt(e, 3)` is 10, as `evaluateAt(n^2 + 1, 3)` is;
+  it was the error "Expected a function, got `number`". The same holds for two
   bounds, for a parameter of a function (`function g(v) { evaluateAt(v, 3) }`)
   and for a variable that holds a list, a number or a constant:
   `evaluateAt(pi, 3)` is `pi`. When the first argument is a name, the type of
@@ -942,10 +968,10 @@
 - **`expand` expands an integer power of a product or a quotient** (CE-3794).
   `expand((n * (n + 1) / 2)^2)` is `1/4 * n^4 + 1/2 * n^3 + 1/4 * n^2`; it was
   `(1/2 * n * (n + 1))^2`. The power of a product with no sum is distributed
-  too: `expand((x * y)^2)` is `x^2 * y^2`, so
-  `expand((x * y)^2 - x^2 * y^2)` is 0. The same holds for `expandAll`, and in
-  a product: `expand(3(n * (n + 1))^2)` is `3n^4 + 6n^3 + 3n^2`. The power
-  of a product of two factors that may be matrices or vectors is left as it is.
+  too: `expand((x * y)^2)` is `x^2 * y^2`, so `expand((x * y)^2 - x^2 * y^2)`
+  is 0. The same holds for `expandAll`, and in a product:
+  `expand(3(n * (n + 1))^2)` is `3n^4 + 6n^3 + 3n^2`. The power of a product of
+  two factors that may be matrices or vectors is left as it is.
 
 - **A spread argument in a call of a function that has no definition gives its
   elements as arguments** (CE-3972). With `let xs = [1, 2]`, `f(...xs)` is
@@ -958,15 +984,15 @@
 - **In an Epsil program, a call of a function with several clauses is checked
   against all of them when the caller is written between two clauses**
   (CE-3886). After `function neg(x: string) { "s" }`,
-  `function f(y: real) { neg(y) }` and `function neg(x: number) { -x }`,
-  `f(2)` is `-2` with no diagnostic; the check reported "Expected `string`, got
-  `real`" at `neg(y)`, although the program gave `-2`. The functions that call
-  `f` are checked with its correct result type too. The same holds when the
-  first clause is in an earlier program of the same engine. Not corrected: when
-  the parameter of `f` has no declared type, and `f` also calls a function
-  defined after it or the first clause is in an earlier program, `f` can keep
-  the result type of the first clause. Then a declared type in `f`
-  (`let q: number = neg(y)`) or a function that calls `f` can still be reported.
+  `function f(y: real) { neg(y) }` and `function neg(x: number) { -x }`, `f(2)`
+  is `-2` with no diagnostic; the check reported "Expected `string`, got `real`"
+  at `neg(y)`, although the program gave `-2`. The functions that call `f` are
+  checked with its correct result type too. The same holds when the first clause
+  is in an earlier program of the same engine. Not corrected: when the parameter
+  of `f` has no declared type, and `f` also calls a function defined after it or
+  the first clause is in an earlier program, `f` can keep the result type of the
+  first clause. Then a declared type in `f` (`let q: number = neg(y)`) or a
+  function that calls `f` can still be reported.
 
 - **In an Epsil program, `nIntegrate`, `nLimit` and `nd` of an expression that
   names a formula give its value** (CE-4007). After `let F = t^3`,
@@ -1003,9 +1029,10 @@
   `g(t^2)` are 2/3; they were 1. The same holds for a `map` in the function, and
   with `nIntegrate(a*p, 0, 1)` the elements are 1/3 and 2/3; they were `NaN`. A
   list that the function reads and that has its own `p` keeps it: with
-  `let w = [nIntegrate(k*p, 0, 1) for k in 1..2]` and `function v(p) { (w, p) }`,
-  the list in `v(3t)` is `[0.5,1]`; it was `[1.5,3]`. An operator with a written
-  variable no longer reads a name of the caller as a parameter: with
+  `let w = [nIntegrate(k*p, 0, 1) for k in 1..2]` and
+  `function v(p) { (w, p) }`, the list in `v(3t)` is `[0.5,1]`; it was
+  `[1.5,3]`. An operator with a written variable no longer reads a name of the
+  caller as a parameter: with
   `function g(p, x) { [nIntegrate(u => p*u, 0, 1) for z in 1..1] }`, `g(x^2, 3)`
   is `[NaN]`, as without the list; it was `[4.5]`.
 
@@ -1017,10 +1044,11 @@
   `sum(nIntegrate(a*x, 0, 1), (a, 1, 2))` is 1.5 and
   `[nIntegrate(a*x, 0, 1) for a in 1..2]` is `[0.5,1]`. A parameter or an index
   that is also written in the point or in a bound is chosen as before:
-  `function slope(x) { nd(x^2*y, x) }` is the derivative in `x`. A value that was
-  not `NaN` can change: with `let y = 5`,
-  `[nIntegrate(k^2*y, 0, 1) for k in 1..2]` is an integral over `y`, `[0.5,2]`; it
-  was an integral over `k`. To choose the variable, write it: `nIntegrate(x => a*x, 0, 1)`.
+  `function slope(x) { nd(x^2*y, x) }` is the derivative in `x`. A value that
+  was not `NaN` can change: with `let y = 5`,
+  `[nIntegrate(k^2*y, 0, 1) for k in 1..2]` is an integral over `y`, `[0.5,2]`;
+  it was an integral over `k`. To choose the variable, write it:
+  `nIntegrate(x => a*x, 0, 1)`.
 
 - **The code of an `ErrorCode` can be a variable or a computed string**
   (CE-3910). After `let code = "not-positive"`,
@@ -1040,17 +1068,17 @@
 - **`floor`, `ceil`, `round`, `truncate` and `fract` of a decimal number divided
   by π, or of another constant expression with a decimal number, give a value**
   (CE-3916). `floor(1629.5 / Pi)` is 518, and `floor(Pi^2.5)` is 17; both stayed
-  unevaluated. The forms with a step do the same: `floor(1629.5 / Pi, 10)` is
-  510. `%` (`Mod`), `remainder` and `chop` do too: `7.5 % Pi` is `1.2168…` and
-  `chop(2.5 / Pi)` is `0.7957…`; both stayed unevaluated.
+  unevaluated. The forms with a step do the same: `floor(1629.5 / Pi, 10)`
+  is 510. `%` (`Mod`), `remainder` and `chop` do too: `7.5 % Pi` is `1.2168…`
+  and `chop(2.5 / Pi)` is `0.7957…`; both stayed unevaluated.
 
 - **A trailing comma is accepted in a record, object, tuple or function type**
   (CE-3716) and in the arguments of a generic type, as in a dictionary literal:
   `record{id: integer, email: string,}` is `record{id: integer, email: string}`,
   also when the type is written on several lines. It was an error, followed by
-  one error for each field.
-  `epsil format` now also formats a protocol member whose first parameter is
-  `self` with no type when its parameters are on several lines.
+  one error for each field. `epsil format` now also formats a protocol member
+  whose first parameter is `self` with no type when its parameters are on
+  several lines.
 
 - **`Latex(e)` evaluates to a string, so an operator that reads a string accepts
   it directly** (CE-3950). `parse(LatexString(Latex(sin(x))))` and
@@ -1094,9 +1122,9 @@
 - **Compile an isolated numerical Epsil script once and run it with different
   inputs.** The experimental `compileHostProgram` export from
   `@cortex-js/compute-engine/epsil` accepts finite real inputs, runs with
-  machine precision and returns a number or boolean. Each run starts with
-  fresh local variables. The host can set iteration, recursion and time
-  limits. Unsupported scripts decline before execution.
+  machine precision and returns a number or boolean. Each run starts with fresh
+  local variables. The host can set iteration, recursion and time limits.
+  Unsupported scripts decline before execution.
 
 - **JavaScript compiles `listFrom` of a set of integers held in a local**, in
   the default mode and in the `bigint` mode, and of a `union` of `set(…)`
@@ -1114,20 +1142,20 @@
   as for a matrix of symbols. They were computed entry by entry:
   `[[a(t), 2], [3, 1]]^2` was `[[a(t)^2,4],[9,1]]` and is now
   `[[a(t)^2 + 6,2a(t) + 2],[3a(t) + 3,7]]`, and `[[a(t), 2], [3, 1]] * [1, 2]`
-  was `[[a(t),2],[6,2]]` and is now `[a(t) + 4,5]`. The product of each entry
-  is `hadamardProduct`.
+  was `[[a(t),2],[6,2]]` and is now `[a(t) + 4,5]`. The product of each entry is
+  `hadamardProduct`.
 
 - **The conversion of an exact quantity can give a fraction where it gave a
   decimal number** (CE-3866), when one unit is a whole multiple of the other.
-  `90 s` converted to minutes was `1.5 min` and is now `quantity(3/2, min)`, `90 deg`
-  converted to `turn` is `quantity(1/4, turn)`, and `unitSimplify(5 J/min)` is `quantity(1/12, W)`.
-  `N()` gives the decimal number.
+  `90 s` converted to minutes was `1.5 min` and is now `quantity(3/2, min)`,
+  `90 deg` converted to `turn` is `quantity(1/4, turn)`, and
+  `unitSimplify(5 J/min)` is `quantity(1/12, W)`. `N()` gives the decimal
+  number.
 
 - **A comparison of a list with `nothing` is one boolean** (CE-3918).
   `[1, 2] == nothing` was `[false, false]` and is now `false`, and
   `[1, nothing] == nothing` was `[false, true]` and is now `false`. `!=` gives
-  `true` for both. To compare each element, write
-  `map(x => x == nothing, xs)`.
+  `true` for both. To compare each element, write `map(x => x == nothing, xs)`.
 
 - **A record that holds `NaN` is not equal to itself**, as a list is not
   (CE-3918). `{a: NaN} == {a: NaN}` was `true` and is now `false`.
@@ -1187,8 +1215,8 @@
 - **`toString()` writes the symbols `True` and `False` without quotes**
   (CE-3645), so that a boolean does not read as a string.
   `ce.box(['Tuple', 'False', 1]).toString()` was `("False", 1)` and is now
-  `(False, 1)`; `ce.box('True').toString()` was `"True"` and is now `True`.
-  The string `'True'` still prints as `"True"`.
+  `(False, 1)`; `ce.box('True').toString()` was `"True"` and is now `True`. The
+  string `'True'` still prints as `"True"`.
 
 - **A quantity whose magnitude is a fraction prints as a call of `quantity`**
   (CE-3714). `20 degC + 5 deltaF` prints `quantity(205/9, degC)`; it printed
@@ -1268,11 +1296,10 @@
 - **A view of a list literal reads each value of a call that gives several, also
   when another element is an error** (CE-4029). With `u = x^2 + sin(z) + 3`,
   `function ops(e) { tail(e) }` and a function `bad` that returns an error,
-  `map(w => w * 2, reverse([ops(u), bad(1)]))` gave
-  `[Error("no"), 6sin(z)x^2]` and now gives
-  `[Error("no"), 6, 2sin(z), 2x^2]`. A `dedup` of such a view keeps the error as
-  an element. `Reverse` of a list that holds an error is typed as a list; it was
-  typed `string`.
+  `map(w => w * 2, reverse([ops(u), bad(1)]))` gave `[Error("no"), 6sin(z)x^2]`
+  and now gives `[Error("no"), 6, 2sin(z), 2x^2]`. A `dedup` of such a view
+  keeps the error as an element. `Reverse` of a list that holds an error is
+  typed as a list; it was typed `string`.
 
 - **`map` and `filter` over a `zip` of a list literal read each value of a call
   that gives several** (CE-4027, CE-4025). With `u = x^2 + sin(z) + 3` and
@@ -2537,11 +2564,11 @@
   the structural form of a number: `√2` with `Sqrt(_a) → _a + 1` is `3`. A
   replacement inside a canonical call (`f(x)` with `recursive: true`) is
   canonical too; inside a raw or structural call, and in an operand that a call
-  keeps as written (`Hold(x)`), it is not made canonical. Two results change:
-  a replacement whose canonical form is the subject gives `null`
+  keeps as written (`Hold(x)`), it is not made canonical. Two results change: a
+  replacement whose canonical form is the subject gives `null`
   (`ce.box(3).replace({ match: 3, replace: ['Add', 1, 2] })`), and a later rule
-  of the same call reads the canonical form (`x → 1 + 1`, then
-  `_a + _a → 2 _a`, applied to `x`, gives `2`).
+  of the same call reads the canonical form (`x → 1 + 1`, then `_a + _a → 2 _a`,
+  applied to `x`, gives `2`).
 - **`solve` of a system removes a solution that an assumption on two of its
   unknowns excludes** (CE-3623). After `ce.assume(ce.parse('x > y'))`, the
   system `x + y = 1, x - y = -3` gave `{x: -1, y: 2}`; it gives `[]` now. A

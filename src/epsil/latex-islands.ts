@@ -123,10 +123,15 @@ type IslandName = {
  * The LaTeX parser always gives the name `theta` for `\theta`. After
  * `let θ = 0.5`, the island is read with `theta` in place of `θ`, and each
  * `theta` of the result is then renamed to `θ`.
+ *
+ * A host that calls `parseEpsil()`, which takes no engine, passes
+ * `islandParser(ce)` as its `parseLatex` option. The islands of the tree then
+ * read the names that they read when `executeEpsil(ce, source)` runs the
+ * program.
  */
 export function islandParser(
   ce: ComputeEngine,
-  parseLatex: ((latex: string) => MathJsonExpression) | undefined
+  parseLatex?: (latex: string) => MathJsonExpression
 ): IslandParser | undefined {
   if (parseLatex) return parseLatex;
   if (!ce.latexSyntax) return undefined;

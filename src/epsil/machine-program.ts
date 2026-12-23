@@ -1,6 +1,7 @@
 /** Structured closed programs. Names become lexical slots, types become
  * constructor layouts, and numerical operations use the shared target.
  * Only compiler-owned identifiers and quoted data enter generated code. */
+import { prepareCoreCalls, type NumericalSolve } from './machine-core-calls.js';
 import { initializer } from './machine-facts.js';
 import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine } from '../compute-engine.js';
@@ -79,6 +80,7 @@ export function lowerMachineProgram(
   const id = (node: Node) => symbol(node) || fail(node);
   const prelude: string[] = [];
   const { formulas, analytic } = plan;
+  const core = host ? undefined : prepareCoreCalls(plan.kernels, engine);
   if (analytic.sites.size) {
     if (host) fail(analytic.sites.keys().next().value!);
     prelude.push('const derivatives=[' + analytic.kernels.join(',') + '];');
@@ -239,8 +241,9 @@ export function lowerMachineProgram(
     if (params.length === 1 && stringValue(params[0]) === '() -> unknown')
       params.pop();
     for (const index of plan.captures.get(node) ?? []) {
-      // A closed integral binds its own dummy variable.
-      if (formulas.integrals.dummies.has(index)) continue;
+      // A closed integral or equation binds its own dummy variable.
+      if (formulas.integrals.dummies.has(index) || core?.dummies.has(index))
+        continue;
       const binding = plan.bindings[index];
       if (
         !env.has(index) &&
@@ -412,6 +415,15 @@ export function lowerMachineProgram(
   }
 
   function expr(node: Node, env: Scope, selector = false): string {
+    const constant = core?.constants.get(node);
+    if (constant !== undefined) return String(constant);
+    const equation = core?.sites.get(node);
+    if (equation) {
+      const args = equation.input
+        ? 'R.nSolve,' + expr(equation.input, env)
+        : '';
+      return 'R.equations[' + equation.slot + '](' + args + ')';
+    }
     const word = words?.sites.get(node);
     if (word) {
       const inputs = word.inputs.map((x) =>
@@ -893,33 +905,32 @@ export function lowerMachineProgram(
     // A comparison chain can stop before evaluating a later argument.
     const relation = relations.get(head);
     if (relation) {
-      if (
-        head === 'LessEqual' &&
-        args.length === 3 &&
-        (operator(b) || symbol(b)) &&
-        !args.some((x) => operator(x) === 'Spread')
-      ) {
-        const middle = fresh();
-        const left = fresh();
-        return (
-          '((' +
-          left +
-          ',' +
-          middle +
-          ')=>R.condition(R.LessEqual(' +
-          left +
-          ',' +
-          middle +
-          '))&&R.condition(R.LessEqual(' +
-          middle +
-          ',' +
-          read(c) +
-          ')))(' +
-          read(a) +
-          ',' +
-          read(b) +
-          ')'
-        );
+      const chain = sites.chains.get(node);
+      if (chain) {
+        const compare = reference(node);
+        const terms = chain.reverse ? [...args].reverse() : args;
+        const result = fresh();
+        let left = fresh();
+        let code = '(()=>{const ' + left + '=' + read(terms[0]) + ';';
+        for (let i = 1; i < terms.length; i++) {
+          const right = fresh();
+          code += 'const ' + right + '=' + read(terms[i]) + ';';
+          const pair = chain.reverse ? right + ',' + left : left + ',' + right;
+          const link = compare + '(' + pair + ')';
+          if (i === 1) code += 'let ' + result + '=' + link + ';';
+          else if (chain.broadcast) {
+            // After a false scalar link only the shape of a held
+            // operand matters. chainAnd short-circuits each cell.
+            const next = chain.eager
+              ? result + '===false?' + right + ':' + link
+              : link;
+            code += result + '=R.chainAnd(' + result + ',' + next + ');';
+          } else code += result + '=' + link + ';';
+          if (!chain.eager && i + 1 < terms.length)
+            code += 'if(' + result + '===false)return false;';
+          left = right;
+        }
+        return code + 'return ' + result + ';})()';
       }
       if (args.length !== 2 || args.some((x) => operator(x) === 'Spread'))
         return fail(node, 'Cannot lower a comparison chain.');
@@ -1246,7 +1257,10 @@ export function lowerMachineProgram(
   return {
     code,
     logs: plan.logs,
-    runtime: () => ({
+    needsNSolve: core?.dynamic,
+    runtime: (nSolve?: NumericalSolve) => ({
+      equations: core?.calls,
+      nSolve,
       ...runtime,
       solvers,
       ops,

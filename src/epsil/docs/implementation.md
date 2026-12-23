@@ -2457,8 +2457,23 @@ letter: `\theta` is `θ` after `let θ = 0.5`. `\theta_0` reads `θ₀`, and
   subscript, the character is a part of the name: `x_θ` is the variable `x_θ`.
   For the element `θ` of a list `x`, write `x_\theta`.
 
-A `parseLatex` option gets the text of the island only, and does not know the
-variables: leave the option out to read the islands with the engine.
+A `parseLatex` function that a host writes gets the text of the island only, and
+does not know the variables: leave the option out to read the islands with the
+engine. `parseEpsil` takes no engine. To get a tree whose islands read the same
+names as a run of the program, pass `islandParser(ce)`:
+
+```ts
+import { islandParser, parseEpsil } from "@cortex-js/compute-engine/epsil";
+
+const source = "let θ = 0.5\n$2\\theta$";
+const [program] = parseEpsil(source, undefined, {
+  parseLatex: islandParser(ce),
+});
+// The island is ["InvisibleOperator", 2, "θ"]: it reads θ, and not theta
+```
+
+`islandParser(ce)` is `undefined` for an engine of the core-only entry, which
+has no LaTeX syntax.
 
 Without a parser (`parseEpsil` with no `parseLatex`, or an engine of the
 core-only entry), an island produces a `latex-parsing-unavailable` diagnostic

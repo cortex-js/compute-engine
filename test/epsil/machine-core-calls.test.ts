@@ -1,0 +1,211 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Complex } from 'complex.js';
+import {
+  ComputeEngine,
+  executeEpsil,
+  compileHostProgram as publicHost,
+} from '../../src/epsil.js';
+import {
+  compileEpsil,
+  compileHostProgram,
+} from '../../src/epsil/compile-program.js';
+import { coreNSolve } from '../../src/epsil/machine-core-calls.js';
+
+function program(source: string, inputs: Record<string, 'real'> = {}) {
+  const result = compileEpsil(source, { structured: true, inputs });
+  if (result.kind !== 'compiled') throw Error(result.message);
+  return result.program;
+}
+function reference(source: string) {
+  const ce = new ComputeEngine({ precision: 'machine' });
+  ce.jit = 'off';
+  const result = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  return result.value;
+}
+function line(file: string, prefix: string) {
+  const source = readFileSync(
+    join(__dirname, 'applications', file + '.epsil'),
+    'utf8'
+  );
+  const value = source.split('\n').find((x) => x.trim().startsWith(prefix));
+  if (!value) throw Error(prefix);
+  return value.trim();
+}
+const stationary =
+  line('optimization', 'quartic(x) =') +
+  '\n' +
+  line('optimization', 'check("stationary point')
+    .split('", ')[1]
+    .split(', [')[0];
+const cubic = line('optimization', 'N(solve(2 * w').slice(0, -1);
+const quintic = line('polynomial-algebra', 'let libraryReal').split(' = ')[1];
+
+test.each([
+  [stationary, [0, 2.25]],
+  [cubic, 1.1653730430624147],
+  [quintic, [-1.518512152784912, 0.5084994846573329, 1.2435963905735432]],
+  ['solve(x^2==x^2+1,x)', []],
+  ['nSolve(x^2==evaluate(4),x)', [2, -2]],
+  ['N(goldenRatio)', 1.618033988749895],
+  ['im([1,i])', [0, 1]],
+] as const)('prepares %s once through Core', (source, expected) => {
+  const ref = reference(source).N();
+  expect(ref.operator === 'List' ? ref.ops!.map((v) => v.re) : ref.re).toEqual(
+    expected
+  );
+  const unit = program(source);
+  expect(unit.services).toEqual([]);
+  const solve = jest.fn(coreNSolve);
+  const entry = unit.link({ nSolve: solve });
+  const box = jest.spyOn(ComputeEngine.prototype, 'box');
+  try {
+    expect(entry.run()).toEqual(expected);
+    expect(entry.run()).toEqual(expected);
+    expect(solve).not.toHaveBeenCalled();
+    expect(box).not.toHaveBeenCalled();
+  } finally {
+    box.mockRestore();
+  }
+});
+
+test('unrestricted roots preserve order and complex values without sharing storage', () => {
+  const raw = quintic.split('[im(')[0];
+  const expected = reference(raw).ops!.map((v) => [v.re, v.im]);
+  expect(expected).toHaveLength(5);
+  const run = program(raw).link().run;
+  const roots = run() as (number | Complex)[];
+  expect(
+    roots.map((x) => (typeof x === 'number' ? [x, 0] : [x.re, x.im]))
+  ).toEqual(expected);
+  const z = roots[3] as Complex;
+  z.im = 0;
+  roots.length = 0;
+  const replay = run() as Complex[];
+  expect(replay).toHaveLength(5);
+  expect(replay[3].im).toBe(expected[3][1]);
+});
+
+const dynamic = 'nSolve(x^2==evaluate(a),x)';
+test('linked calls read the current coefficient once at each reached site', () => {
+  const source = 'function roots(a){' + dynamic + '}\n[roots(4),roots(9)]';
+  expect(reference(source).toString()).toBe('[[2,-2],[3,-3]]');
+  const unit = program(source);
+  expect(unit.services).toEqual(['nSolve']);
+  const solve = jest.fn(coreNSolve);
+  const entry = unit.link({ nSolve: solve });
+  expect(solve).not.toHaveBeenCalled();
+  expect(entry.run()).toEqual([
+    [2, -2],
+    [3, -3],
+  ]);
+  expect(entry.run()).toEqual([
+    [2, -2],
+    [3, -3],
+  ]);
+  expect(solve.mock.calls).toEqual([
+    [2, 4],
+    [2, 9],
+    [2, 4],
+    [2, 9],
+  ]);
+});
+
+test('changing the input reuses the artifact and skipped branches do no work', () => {
+  const unit = program('if a==1 {[]} else {' + dynamic + '}', { a: 'real' });
+  const solve = jest.fn(coreNSolve);
+  const entry = unit.link({ nSolve: solve });
+  expect(entry.run({ a: 1 })).toEqual([]);
+  expect(solve).not.toHaveBeenCalled();
+  expect(entry.run({ a: 0 })).toEqual([0]);
+  expect(entry.run({ a: -4 })).toEqual([new Complex(0, 2), new Complex(0, -2)]);
+  expect(entry.run({ a: 4 })).toEqual([2, -2]);
+  expect(solve).toHaveBeenCalledTimes(3);
+});
+
+test('link failure precedes effects and service failure preserves one prefix and the site', () => {
+  const source = 'print(1)\n' + dynamic;
+  const unit = program(source, { a: 'real' });
+  const log = jest.fn();
+  expect(() => unit.link({ log })).toThrow(/nSolve/);
+  expect(log).not.toHaveBeenCalled();
+  const cause = Error('failed');
+  const nSolve = jest.fn(() => {
+    throw cause;
+  });
+  const entry = unit.link({ log, nSolve });
+  expect(() => entry.run({ a: 4 })).toThrow(
+    expect.objectContaining({
+      cause,
+      range: [source.indexOf(dynamic), source.length],
+    })
+  );
+  expect(nSolve).toHaveBeenCalledTimes(1);
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(unit.link({ log, nSolve: coreNSolve }).run({ a: 9 })).toEqual([3, -3]);
+});
+
+test.each([
+  'nSolve(sin(x)==x,x)',
+  'nSolve(i^2+1==0,i)',
+  'do {let u:real=1\nnSolve(u^2+1==0,u)}',
+  '[nSolve(u^2+1==0,u) for u in 1..2]',
+  'function roots(x:real){nSolve(x^2+1==0,x)}\nroots(1)',
+  'function roots(){let u: real = 1\nnSolve(u^2+1==0,u)}\nroots()',
+  'nSolve(x^2+1==0,x ∈ realNumbers)',
+  'let x=3\nnSolve(x^2+1==0,x)',
+  'let a=2\nnSolve(x^2==a,x)',
+  'nSolve(x^6==1,x)',
+  'let a=i\n' + dynamic,
+  'function roots(a){' + dynamic + '+x}\nroots(4)',
+  'function f(t) console {print(t)\nt^2}\nsolve(D(f(x),x)==0,x)',
+  'solve(D(f(x),x)==0,x)\nf(t)=t^2+u',
+])('declines unproven equation before execution: %s', (source) => {
+  expect(compileEpsil('print(1)\n' + source, { structured: true }).kind).toBe(
+    'declined'
+  );
+});
+
+test.each(['solve(x^2==4,x)[1]', 'nSolve(x^2==4,x)[1]'])(
+  'keeps %s outside the host profiles',
+  (source) => {
+    expect(publicHost(source).kind).toBe('declined');
+    for (const policy of ['script', 'prelude'] as const)
+      expect(compileHostProgram('print(1)\n' + source, { policy }).kind).toBe(
+        'declined'
+      );
+  }
+);
+
+test('imaginary projection preserves NaN in a mask', () => {
+  const source = 'im([NaN,i])==0';
+  expect(reference(source).toString()).toBe('[False,False]');
+  expect(program(source).link().run()).toEqual([false, false]);
+});
+
+test('a malformed service result fails with an independent source range on each run', () => {
+  const bad = Array<number>(2);
+  const entry = program(dynamic, { a: 'real' }).link({ nSolve: () => bad });
+  for (let i = 0; i < 2; i++) {
+    try {
+      entry.run({ a: 4 });
+      throw Error('Expected a failure');
+    } catch (error) {
+      const range = (error as { range: number[] }).range;
+      expect(range).toEqual([0, dynamic.length]);
+      range[0] = 3;
+    }
+  }
+});
+test('copies numerical service results without invoking their methods', () => {
+  const roots = [2, -2];
+  roots.map = jest.fn(() => {
+    throw Error('called map');
+  });
+  const entry = program(dynamic, { a: 'real' }).link({ nSolve: () => roots });
+  const result = entry.run({ a: 4 }) as number[];
+  expect(result).toEqual([2, -2]);
+  result[0] = 10;
+  expect(entry.run({ a: 4 })).toEqual([2, -2]);
+});

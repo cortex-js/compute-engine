@@ -50,6 +50,7 @@ import {
   evaluateStatements,
   evaluateStatementsAsync,
   resolveEscapingLambda,
+  resultOverKeptLocals,
   resultOverRunLocals,
 } from '../function-utils.js';
 import { hasDeferredEffect } from '../boxed-expression/effects-inference.js';
@@ -9101,6 +9102,7 @@ function* comprehensionStream(
         subs !== undefined && r.value.has(indexNames)
           ? substituteBinderValues(r.value, subs, () => scope)
           : r.value;
+      value = resultOverKeptLocals(ce, value, ce.context.lexicalScope, true);
       // A body that is a lazy collection with an effect, and that reads no
       // index (`[[bump(i) for i in 1..2] for j in 1..2]`), evaluates to
       // itself: the same instance for each element, with one element memo

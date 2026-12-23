@@ -26,6 +26,7 @@ import {
   readsFormulaName,
   formulaVariableNames,
   solverDomain,
+  spliceNestedFormulas,
   variableItems,
   quotationArgument,
   quotationRequests,
@@ -284,6 +285,12 @@ function* formulaParts(
   const bind = call && (template?.bind ?? formulaBinder(call));
   if (!call || !bind) return bounds ? yield* bounds(ops) : ops;
   const paired = new Set<Expression>();
+  const valueOfParameter = (symbol: Expression) => {
+    const name = requestOperand(call, symbol);
+    return isSymbol(name) && name.valueDefinition
+      ? parameterActivationValue(call.engine, name)
+      : undefined;
+  };
   if (template) {
     const variables = formulaVariableNames(call.operator, template.raw);
     let insert = false;
@@ -303,6 +310,9 @@ function* formulaParts(
         paired.add(symbol);
       else insert = true;
     }
+    insert ||=
+      spliceNestedFormulas(template.raw[0], variables, valueOfParameter) !==
+      template.raw[0];
     if (!insert) return bounds ? yield* bounds(ops) : ops;
     ops = template.raw;
   }
@@ -346,6 +356,7 @@ function* formulaParts(
         (request) => parameters.get(request) ?? request
       ).next().value as Expression;
     }
+    args[0] = spliceNestedFormulas(args[0], names, valueOfParameter);
     // The variable was explicit before insertion. A stored list or
     // tuple need not mention it, so the positional Limit overload could
     // otherwise reinterpret the variable as the point.

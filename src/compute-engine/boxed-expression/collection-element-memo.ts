@@ -23,7 +23,7 @@ import {
 } from './definition-guards.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { matchPatternReferences } from './pattern-utils.js';
-import { bindingInContext } from './binders.js';
+import { bindingInContext, readsActivationHalf } from './binders.js';
 import { pointVariableNames } from './binding-sites.js';
 import { activationRecordOf, isActivatedDefinition } from './ambient-chain.js';
 import { CACHE_STATS, recordCache } from '../../common/cache-stats.js';
@@ -177,6 +177,14 @@ interface ElementMemoDep {
    * parameter, an inference that narrows it, a loop-index write) changes
    * the type of the instance. */
   siteVersion?: number;
+  /** Set on the dependency on a variable that the value of a node is a
+   * function of, although the node binds it (`pointVariableNames()`). In
+   * `D(w^2, w)` each `w` has the definition that the scope of the `D` holds,
+   * which has no value, and the value of the node is `2w` with the `w` of the
+   * caller. `def` is the definition of the name in `home`, the scope around
+   * the node (`pointDefinition()`); validated by the same look-up, and
+   * `valueDef`, `version` and `record` are those of `def`. */
+  point?: { home: Scope; def: object | undefined };
   /** `resolvedOperator._writeVersion` at fill time, recorded only for a
    * snapshot taken with `bindingSites`. A write of the signature of an
    * operator (the public `signature` setter, which any operator definition
@@ -429,6 +437,32 @@ function resolveDepBinding(
 }
 
 /**
+ * The definition that `name` reads in the scope `home`. The scope of a
+ * function literal can hold a definition of a name that its body only reads,
+ * which has no value and is not a parameter or a local: the definition is
+ * then the one of an enclosing scope.
+ */
+function pointDefinition(
+  home: Scope,
+  name: string
+): BoxedValueDefinition | BoxedOperatorDefinition | undefined {
+  let last: BoxedValueDefinition | undefined;
+  for (let s: Scope | null = home; s; s = s.parent) {
+    const binding = s.bindings.get(name);
+    if (binding === undefined) continue;
+    if (!isValueDef(binding)) return binding.operator;
+    last = binding.value;
+    if (
+      readsActivationHalf(last) ||
+      last.isConstant ||
+      last.value !== undefined
+    )
+      return last;
+  }
+  return last;
+}
+
+/**
  * Snapshot the instance's dependencies: one entry per distinct value
  * definition (version-tracked via `_writeVersion`), plus one per walked
  * user-lambda operator head. Operator entries exist because the world axis
@@ -448,7 +482,7 @@ function snapshotDeps(
   bindingSites = false,
   dictionaryValues = rawOperands,
   rawStatements = rawOperands,
-  exceptOwnVariables = false
+  formulaOnly = false
 ): ElementMemoDep[] | undefined {
   const deps = snapshotDepsUnderChain(
     expr,
@@ -456,7 +490,7 @@ function snapshotDeps(
     bindingSites,
     dictionaryValues,
     rawStatements,
-    exceptOwnVariables
+    formulaOnly
   );
   // A definition whose value an activation holds has a value for each
   // evaluation of its node: the record read now is a dependency too.
@@ -501,10 +535,6 @@ function snapshotDeps(
  * element memo asks for it, and the stored-value memo does for a lazy
  * collection: without it, each read of a variable that holds a `Map` made a
  * new instance of the `Map`, whose element memo is empty.
- *
- * `exceptOwnVariables`: whether the variables that `expr` itself is a
- * function of (`visitPointVariables`) are left out. The derivative memo asks
- * for it: its record is the value before those variables get their values.
  */
 function snapshotDepsUnderChain(
   expr: Expression,
@@ -512,7 +542,7 @@ function snapshotDepsUnderChain(
   bindingSites: boolean,
   dictionaryValues: boolean,
   rawStatements: boolean,
-  exceptOwnVariables: boolean
+  formulaOnly: boolean
 ): ElementMemoDep[] | undefined {
   const ce = expr.engine;
   const depScope = depResolutionScope(expr);
@@ -1134,34 +1164,51 @@ function snapshotDepsUnderChain(
       });
     }
   };
-  /** What the purity checks of the dictionary values have read
-   * (`isTransitivelyPure()`): a value that several dictionaries hold is
-   * checked once. */
-  const pureValuesSeen = new Set<unknown>();
-  /** Record the variables of `e` that its value is a function of
-   * (`pointVariableNames()`), such as the `w` of `D(w^2, w)`. The node binds
-   * `w`, and its value `2w` is an expression in the `w` of the scope around
-   * the node: in a call with the parameter `w` at 3, the value is 6. Every
-   * `w` in the tree is bound by the node, so none is a dependency by itself.
-   * The symbol visited here is the one that `w` denotes around the node. */
+  /** The names already recorded by `visitPointVariables`, by scope. */
+  const seenPoints = new Map<Scope, Set<string>>();
+  /** Record what the variables of the node `e` that its value is a function
+   * of (`pointVariableNames()`) are outside the node (see
+   * `ElementMemoDep.point`). Must be called before the bindings of `e` are
+   * excluded. */
   const visitPointVariables = (
     e: Expression,
     skipNames: ReadonlySet<string> | undefined
   ): void => {
-    const around = e.localScope?.parent;
-    if (!around) return;
+    const home = isFunction(e) ? e.localScope?.parent : undefined;
+    if (!home) return;
     for (const name of pointVariableNames(e) ?? []) {
-      let scope: Scope | null | undefined = around;
-      while (scope && !scope.bindings.has(name)) scope = scope.parent;
-      // In a function that the operand of `expr` calls, a name with no
-      // definition resolves to the variable of `expr`, which each evaluation
-      // of `expr` writes: recorded, it would make the snapshot never valid.
-      // The name has no value, so the value of `e` holds the name.
-      if (exceptOwnVariables && !scope && pointVariableNames(expr)?.has(name))
-        continue;
-      visit(ce._moduleSymbol(name, scope ?? around), skipNames);
+      if (skipNames?.has(name)) continue;
+      const seenHere = seenPoints.get(home) ?? new Set();
+      if (seenHere.has(name)) continue;
+      const def = pointDefinition(home, name);
+      const valueDef = def !== undefined && 'value' in def ? def : undefined;
+      if (valueDef !== undefined && excluded.has(valueDef)) continue;
+      seenPoints.set(home, seenHere.add(name));
+      deps.push({
+        occurrence: e,
+        name,
+        resolved: undefined,
+        point: { home, def },
+        ...(valueDef !== undefined
+          ? { valueDef, version: valueDef._writeVersion }
+          : {}),
+      });
+      // As for the stored value of a symbol (`visitValueDef()`).
+      const stored = valueDef?.value;
+      if (stored === undefined) continue;
+      if (!stored.isPure) {
+        if (DEBUG_DEPS)
+          console.log(`[deps] ineligible: '${name}' holds an impure value`);
+        eligible = false;
+        return;
+      }
+      visitAcrossDefinitionBoundary(stored, undefined);
     }
   };
+  /** What the purity checks of the dictionary values have read
+   * (`isTransitivelyPure()`): a value that several dictionaries hold is
+   * checked once. */
+  const pureValuesSeen = new Set<unknown>();
   const visit = (e: Expression, skipNames?: ReadonlySet<string>): void => {
     if (!eligible) return;
     // A dictionary of a stored value (`dictionaryValues`) is recorded as a
@@ -1342,7 +1389,8 @@ function snapshotDepsUnderChain(
     // canonical (`visitRawHead`).
     if (rawStatements && e.isCanonical === false)
       visitRawHead(e, e.operator, skipNames);
-    if (!exceptOwnVariables || e !== expr) visitPointVariables(e, skipNames);
+    if (!eligible) return;
+    if (!(formulaOnly && e === expr)) visitPointVariables(e, skipNames);
     if (!eligible) return;
     // The bindings this node declares — a literal's parameters, a binder's
     // indices — are excluded for the walk of ITS subtree only, and released
@@ -1456,9 +1504,9 @@ function snapshotDepsUnderChain(
  * memo of a symbol asks for it: a variable that holds a record is read at
  * each use of one of its fields.
  *
- * `exceptOwnVariables`: leave out the variables that `expr` itself is a
- * function of, such as the `w` of `D(w^2, w)`. For a memo of the closed form
- * of `expr`, before the value of `w` is put in it.
+ * `formulaOnly`: `expr` is a node whose value is a function of its variable
+ * (`D(w^2, w)`), and the memo keeps the formula, `2w`, before the value of the
+ * variable is put in it: the variable of the node is not a dependency.
  *
  * Many memos call this function: the collection-facet memo, the sequence
  * term memo (`sequence.ts`), the application memo (`function-utils.ts`), the
@@ -1475,7 +1523,7 @@ export function snapshotMemoDeps(
     bindingSites?: boolean;
     dictionaryValues?: boolean;
     rawStatements?: boolean;
-    exceptOwnVariables?: boolean;
+    formulaOnly?: boolean;
   }
 ): MemoDeps | undefined {
   return snapshotDeps(
@@ -1484,7 +1532,7 @@ export function snapshotMemoDeps(
     options?.bindingSites === true,
     options?.dictionaryValues === true,
     options?.rawStatements === true,
-    options?.exceptOwnVariables === true
+    options?.formulaOnly === true
   );
 }
 
@@ -1523,6 +1571,12 @@ function memoDepsStillValidUnderChain(
       activationRecordOf(d.valueDef, from) !== d.record
     )
       return false;
+    if (d.point !== undefined) {
+      if (pointDefinition(d.point.home, d.name) !== d.point.def) return false;
+      if (d.valueDef !== undefined && d.valueDef._writeVersion !== d.version)
+        return false;
+      continue;
+    }
     if (d.site !== undefined) {
       // A binding-site dependency: the name of the bound variable must
       // resolve from the current scope to the same binding as at fill time,
@@ -1694,14 +1748,31 @@ function validEntryOf(expr: Expression): ElementMemoCache | undefined {
 }
 
 /**
+ * The entry of the snapshot `deps` for the dependency that `d` records in
+ * another snapshot of the same instance: the same definition, operator and
+ * name, read in the same way. A callback can read a variable both directly and
+ * as the variable of a `D` (`w + D(w^2, w)`): these are two entries, and the
+ * scope around the `D` (`ElementMemoDep.point`) tells them apart.
+ */
+function sameDependency(
+  deps: ElementMemoDep[],
+  d: ElementMemoDep
+): ElementMemoDep | undefined {
+  return deps.find(
+    (x) =>
+      x.valueDef === d.valueDef &&
+      x.resolvedOperator === d.resolvedOperator &&
+      x.name === d.name &&
+      x.point?.home === d.point?.home &&
+      x.point?.def === d.point?.def
+  );
+}
+
+/**
  * Did none of `endDeps` move relative to `startDeps`? Requires a start
- * snapshot, the same dependency count, and — for every end dependency — a
- * start dependency on the SAME `valueDef`/`resolvedOperator`/`name` triple
- * with an equal `version` and an identical resolved binding. (Value
- * dependencies are one per distinct value definition and operator
- * dependencies one per distinct operator definition, so the triple is
- * unambiguous — `valueDef` alone no longer is, since operator-only entries
- * all carry `valueDef: undefined`.)
+ * snapshot, the same dependency count, and, for every end dependency, a start
+ * entry for the same dependency (`sameDependency()`) with an equal `version`
+ * and an identical resolved binding.
  */
 function depsUnmoved(
   startDeps: ElementMemoDep[] | undefined,
@@ -1710,12 +1781,7 @@ function depsUnmoved(
   if (startDeps === undefined) return false;
   if (startDeps.length !== endDeps.length) return false;
   for (const d of endDeps) {
-    const s = startDeps.find(
-      (x) =>
-        x.valueDef === d.valueDef &&
-        x.resolvedOperator === d.resolvedOperator &&
-        x.name === d.name
-    );
+    const s = sameDependency(startDeps, d);
     if (s === undefined) return false;
     if (s.version !== d.version) return false;
     if (s.resolved !== d.resolved) return false;
@@ -2375,12 +2441,7 @@ function sameResolutions(
 ): boolean {
   if (start.length !== end.length) return false;
   for (const d of end) {
-    const s = start.find(
-      (x) =>
-        x.valueDef === d.valueDef &&
-        x.resolvedOperator === d.resolvedOperator &&
-        x.name === d.name
-    );
+    const s = sameDependency(start, d);
     if (s === undefined || s.resolved !== d.resolved) return false;
   }
   return true;

@@ -37,6 +37,7 @@ export type KernelFacts = ReturnType<typeof kernelFacts>;
 export function kernelFacts(
   facts: MachineFacts,
   bindings: readonly (EpsilSiteBinding & {
+    owner: Node;
     mutable: boolean;
     storage: string;
   })[],
@@ -92,14 +93,18 @@ export function kernelFacts(
   // Inspect the initializer only when no write can replace that value.
   function realListArgument(call: Node, position: number) {
     const fn = checked.get(call);
-    if (!fn || !isFunction(fn) || fn.nops !== operands(call).length) return false;
+    if (!fn || !isFunction(fn) || fn.nops !== operands(call).length)
+      return false;
     if (fn.ops[position].type.matches('list<real>')) return true;
     const arg = operands(call)[position];
     if (!symbol(arg) || !immutable(arg)) return false;
     const def = facts.definition(id(arg));
     if (!def || operator(def) !== 'Declare') return false;
     const value = initializer(def);
-    return value !== undefined && checked.get(value)?.type.matches('list<real>') === true;
+    return (
+      value !== undefined &&
+      checked.get(value)?.type.matches('list<real>') === true
+    );
   }
 
   function shape(n: Node) {

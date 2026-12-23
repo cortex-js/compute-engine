@@ -11,6 +11,7 @@ import {
 import { isOperatorDef } from './definition-guards.js';
 import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 import {
+  formulaBinder,
   isForcedOperand,
   isVariableRequest,
   pendingFormula,
@@ -743,6 +744,225 @@ export function carryParameterPath(node: Expression, copy: Expression): void {
   if (parameterPaths.has(node)) parameterPaths.add(copy);
 }
 
+/** The largest depth at which `markNestedFormulas()` and
+ * `spliceNestedFormulas()`, which are recursive, look for an operator. An
+ * operator that is deeper reads a formula of the caller alone. */
+const MAX_NESTED_FORMULA_DEPTH = 500;
+
+/** Whether `formula` holds a calculus operator, outside a function literal. An
+ * explicit stack handles a very deep operand. */
+function holdsFormulaHead(formula: Expression): boolean {
+  const seen = new Set<Expression>();
+  const pending = [formula];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (!isFunction(node) || node.operator === 'Function') continue;
+    if (node._numericStore !== undefined || seen.has(node)) continue;
+    if (isFormulaHead(node.operator)) return true;
+    seen.add(node);
+    for (const op of node.ops) if (isFunction(op)) pending.push(op);
+  }
+  return false;
+}
+
+/** The names that a sum or another operator with indexes binds. */
+function indexNames(node: Expression): readonly string[] {
+  return [...(declaredBinders(node)?.visibleFrom.keys() ?? [])];
+}
+
+/**
+ * `formula`, the formula of a calculus operator as written, with the reads of
+ * parameters marked (`requestComputedNames()`) in the calculus operators below
+ * it, outside a function literal and a quotation. `undefined` when no operator
+ * below it reads a parameter. An index with the name of a parameter hides it.
+ */
+export function markNestedFormulas(
+  formula: Expression,
+  isParameter: (symbol: Expression & { symbol: string }) => boolean
+): Expression | undefined {
+  if (!holdsFormulaHead(formula)) return undefined;
+  let found = false;
+  let depth = 0;
+  type Marked = Map<Expression, Expression>;
+  const visit = (
+    node: Expression,
+    hidden: ReadonlySet<string>,
+    marked: Marked
+  ): Expression => {
+    if (!isFunction(node)) return node;
+    if (node.isCanonical) {
+      if (parameterFormulas.has(node)) found = true;
+      return node;
+    }
+    if (node.operator === 'Function' || quotationOperator(node) !== undefined)
+      return node;
+    const known = marked.get(node);
+    if (known) return known;
+    if (depth >= MAX_NESTED_FORMULA_DEPTH) return node;
+    const head = node.operator;
+    let ops: readonly Expression[] = node.ops;
+    let below = hidden;
+    let memo = marked;
+    if (isFormulaHead(head) && isLibraryOperator(node)) {
+      const visible = (x: Expression & { symbol: string }) =>
+        !hidden.has(x.symbol) && isParameter(x);
+      ops = requestComputedNames(head, [...ops], visible);
+      const root = ops[0];
+      if (
+        root !== undefined &&
+        (parameterPaths.has(root) ||
+          (isSymbol(root) &&
+            visible(root) &&
+            !formulaVariableNames(head, ops).has(root.symbol)))
+      )
+        found = true;
+    } else {
+      const indexes = indexNames(node);
+      if (indexes.length > 0) {
+        below = new Set([...hidden, ...indexes]);
+        memo = new Map();
+      }
+    }
+    depth += 1;
+    ops = ops.map((op) => visit(op, below, memo));
+    depth -= 1;
+    let result: Expression = node;
+    if (ops.some((op, i) => op !== node.ops[i])) {
+      result = node.engine.function(head, ops, { form: 'raw' });
+      if (parameterPaths.has(node) || ops.some((op) => parameterPaths.has(op)))
+        parameterPaths.add(result);
+    }
+    marked.set(node, result);
+    return result;
+  };
+  const result = visit(formula, new Set(), new Map());
+  return found ? result : undefined;
+}
+
+/**
+ * `formula`, the formula of a calculus operator in `variables`, with the values
+ * of the parameters put in the calculus operators below it. A formula of the
+ * caller is read in the variables of every operator around it: with
+ * `g(p) = D(D(u*t*p, u), t)`, `g(t)` is `D(D(u*t*t, u), t)`. An inner operator
+ * alone would take the `t` of the caller for a constant.
+ *
+ * `valueOf` gives the value of a parameter, read where the outer operator is
+ * written. An inner operator whose values have no name of `variables` is kept:
+ * it reads them itself. The result is `formula` when nothing changes.
+ */
+export function spliceNestedFormulas(
+  formula: Expression,
+  variables: ReadonlySet<string>,
+  valueOf: (symbol: Expression) => Expression | undefined
+): Expression {
+  if (!holdsFormulaHead(formula)) return formula;
+  // `outer`: the variables of the operators around a node. `hidden`: the
+  // indexes around it, which hide a parameter of the same name.
+  type Context = {
+    outer: ReadonlySet<string>;
+    hidden: ReadonlySet<string>;
+    memo: Map<Expression, Expression>;
+  };
+  let depth = 0;
+  const visit = (node: Expression, context: Context): Expression => {
+    if (!isFunction(node) || node.operator === 'Function') return node;
+    if (node._numericStore !== undefined) return node;
+    if (quotationOperator(node) !== undefined) return node;
+    const known = context.memo.get(node);
+    if (known) return known;
+    if (depth >= MAX_NESTED_FORMULA_DEPTH) return node;
+    depth += 1;
+    const result = splice(node, context);
+    depth -= 1;
+    context.memo.set(node, result);
+    return result;
+  };
+  const rebuild = (node: Call, ops: readonly Expression[]): Expression => {
+    if (ops.every((op, i) => op === node.ops[i])) return node;
+    const result = node.engine.function(node.operator, ops, { form: 'raw' });
+    carryParameterPath(node, result);
+    return result;
+  };
+  const splice = (node: Call, context: Context): Expression => {
+    const { outer, hidden } = context;
+    const head = node.operator;
+    const raw =
+      parameterFormulas.get(node)?.raw ??
+      (isFormulaHead(head) &&
+      isLibraryOperator(node) &&
+      (!node.isCanonical || formulaBinder(node))
+        ? node.ops
+        : undefined);
+    if (raw && isFormulaHead(head)) {
+      const all = new Set([...outer, ...formulaVariableNames(head, raw)]);
+      let reads = false;
+      const read = (symbol: Expression): Expression | undefined => {
+        if (!isSymbol(symbol)) return undefined;
+        if (all.has(symbol.symbol) || hidden.has(symbol.symbol))
+          return undefined;
+        const value = valueOf(symbol);
+        if (!value || isFunction(value, 'Function') || !value.has([...all]))
+          return undefined;
+        // An index around the operator would capture this name of the value.
+        if (hidden.size > 0 && value.has([...hidden])) return undefined;
+        if (value.has([...outer])) reads = true;
+        return value;
+      };
+      const body = readsFormulaName(head, raw)
+        ? (read(raw[0]) ?? raw[0])
+        : (quotationRequests(raw[0], 'construct', (request) =>
+            isParameterRequest(request)
+              ? (read(quotationArgument(request)) ?? request)
+              : request
+          ).next().value as Expression);
+      const inner = visit(body, { outer: all, hidden, memo: new Map() });
+      // A bound or a point is a value outside the operator.
+      const specs = new Set(formulaSpecs(head, raw));
+      const rest = raw.slice(1).map((op, i) => {
+        if (!specs.has(i + 1)) return visit(op, context);
+        if (!isFormulaClause(head, op)) return op;
+        return rebuild(
+          op,
+          op.ops.map((x, j) => (j === 0 ? x : visit(x, context)))
+        );
+      });
+      if (!reads && inner === body && rest.every((x, i) => x === raw[i + 1]))
+        return node;
+      return node.engine.function(head, [inner, ...rest], { form: 'raw' });
+    }
+    // The occurrences in a node with a scope are bound to it.
+    if (node.isCanonical && node.localScope) return node;
+    const indexes = indexNames(node);
+    const below =
+      indexes.length === 0
+        ? context
+        : {
+            outer: new Set([...outer].filter((x) => !indexes.includes(x))),
+            hidden: new Set([...hidden, ...indexes]),
+            memo: new Map<Expression, Expression>(),
+          };
+    return rebuild(
+      node,
+      node.ops.map((op) => visit(op, below))
+    );
+  };
+  return visit(formula, {
+    outer: variables,
+    hidden: new Set(),
+    memo: new Map(),
+  });
+}
+
+/** Give the calculus node `call` its formula as written: an operator below it
+ * waits for a formula of the caller (`markNestedFormulas()`). */
+export function noteNestedFormula(
+  call: Expression,
+  raw: readonly Expression[],
+  bind: (args: readonly Expression[], written?: Scope) => Expression
+): void {
+  if (isFunction(call) && !parameterFormulas.has(call))
+    parameterFormulas.set(call, { raw, bind, symbols: [] });
+}
+
 export function canonicalParameterFormula(
   head: string,
   raw: readonly Expression[],
@@ -1197,12 +1417,20 @@ export function requestComputedNames(
     if (node.operator === 'Function') return node;
     // EvaluateAt reads a stored formula before its surrounding operator
     // shields the coefficients. Its point stays in the mathematical scope.
-    if ((head === 'D' || head === 'Limit' || head === 'Series') &&
-        isFunction(node, 'EvaluateAt') && isLibraryOperator(node) &&
-        isSymbol(node.op1) && !bound.has(node.op1.symbol)) {
+    if (
+      (head === 'D' || head === 'Limit' || head === 'Series') &&
+      isFunction(node, 'EvaluateAt') &&
+      isLibraryOperator(node) &&
+      isSymbol(node.op1) &&
+      !bound.has(node.op1.symbol)
+    ) {
       const def = ce.lookupDefinition(node.op1.symbol);
-      if (def && 'value' in def && !def.value.isConstant &&
-          !def.value.type.matches('function'))
+      if (
+        def &&
+        'value' in def &&
+        !def.value.isConstant &&
+        !def.value.type.matches('function')
+      )
         return rebuild(node, [
           ce.function('Evaluate', [node.op1], { form: 'raw' }),
           ...node.ops.slice(1),

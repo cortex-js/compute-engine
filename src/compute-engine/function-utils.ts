@@ -14,6 +14,7 @@ import {
   readsFormulaName,
   quotationRequests,
   solverDomain,
+  spliceNestedFormulas,
   solverVariables,
   unscopedFormulaVariables,
   variableItems,
@@ -191,6 +192,7 @@ import {
   chainContains,
   activationOnLinks,
   activationRecordOf,
+  activationValuesOf,
   definingActivation,
   functionValueTemplateOf,
   isValueFreeScope,
@@ -5227,7 +5229,7 @@ export function snapshotRunVariables(
   // A list with a numeric store holds numbers only, and a read of its
   // operands would box each one.
   if (
-    (!isFunction(value) && !isDictionary(value)) ||
+    (!isSymbol(value) && !isFunction(value) && !isDictionary(value)) ||
     isConstructedQuotation(value) ||
     value.isLazyCollection ||
     (isFunction(value) && value._numericStore !== undefined)
@@ -5894,7 +5896,7 @@ function isCalculusNodeWithVariable(e: Expression): boolean {
  * - A function value and a lazy collection: a closure reads the last value
  *   of a local that another closure writes, and a lazy collection keeps the
  *   activation it was made in.
- * - A result that can write a local (`mayWriteLocal()`):
+ * - A local that the result can write (`mayWriteLocal()`):
  *   `If(c, Block(k += 1, k), 0)`, or a branch that calls a closure that
  *   writes `k`. Replacing the reads and not the write would give the old
  *   value of the local after the write.
@@ -5905,9 +5907,9 @@ function isCalculusNodeWithVariable(e: Expression): boolean {
 export function resultOverRunLocals(
   ce: ComputeEngine,
   result: Expression,
-  except: ReadonlyArray<string> = []
+  except: ReadonlyArray<string> = [],
+  scope: Scope = ce.context.lexicalScope
 ): Expression {
-  const scope = ce.context.lexicalScope;
   // The symbolic result of a calculus operator can be a local itself: with
   // the local `p`, `Integrate(p, (x, 0, 1))` is `p`.
   if (isSymbol(result)) {
@@ -5943,8 +5945,87 @@ export function resultOverRunLocals(
     )
       names.push(name);
   if (names.length === 0 || !hasReferencedName(result, names)) return result;
-  if (mayWriteLocal(result, scope, names)) return result;
-  return snapshotRunVariables(ce, result, { scope, locals: names });
+  const locals = mayWriteLocal(result, scope, names)
+    ? names.filter((name) => !mayWriteLocal(result, scope, [name]))
+    : names;
+  if (locals.length === 0) return result;
+  return snapshotRunVariables(ce, result, { scope, locals });
+}
+
+/**
+ * The value `result` of the application of a function value, or of an element
+ * of a lazy collection (`isElement`), with the locals of the calls and the
+ * blocks that made the function or the collection replaced with their values.
+ * `from` is the activation that it keeps. With
+ * `function g(x) { let k = 2; z => D(k*t, t) }`, the derivative is `k` in the
+ * activation of `g`, and `g(3)(1)` is 2.
+ *
+ * A name stays when the reader of the value can resolve it: the call that
+ * holds it is running, and the reader is evaluated in its scope. The
+ * evaluation can read a local again (it pairs a list that a local holds with
+ * the list of a bound), and the end of the call replaces it. An element can be
+ * kept and read after the call, so its locals are always replaced. The end of
+ * the call puts the arguments in place of the parameters
+ * (`bindingKeyedSubs()`), where a formula of the caller is read in the variable
+ * of a calculus operator, and an iteration replaces its index in the complete
+ * element.
+ *
+ * Must be called while `from` is on the links from the current lexical scope.
+ */
+export function resultOverKeptLocals(
+  ce: ComputeEngine,
+  result: Expression,
+  from: Scope | null | undefined,
+  isElement = false
+): Expression {
+  for (let scope = from; scope; scope = scope.parent) {
+    if (!isSymbol(result) && !isFunction(result) && !isDictionary(result))
+      break;
+    if (activationValuesOf(scope) === undefined) continue;
+    const names: string[] = [];
+    for (const [name, binding] of scope.bindings)
+      if ('value' in binding) names.push(name);
+    if (names.length === 0 || !hasReferencedName(result, names)) continue;
+    const running = isRunning(ce, scope);
+    const readable = running && isReadByCaller(ce, scope, isElement);
+    if (readable && !isElement) continue;
+    const kept: string[] = [];
+    for (const [name, binding] of scope.bindings)
+      if (
+        'value' in binding &&
+        ((isFunctionLiteralParameter(binding.value) &&
+          (readable || !running)) ||
+          (isBinderVariable(binding.value) && readable))
+      )
+        kept.push(name);
+    result = resultOverRunLocals(ce, result, kept, scope);
+  }
+  return result;
+}
+
+/** True when the call, the block or the iteration of the activation `scope` is
+ * running. A read of a lazy collection is not a run of the scope that the
+ * collection keeps. */
+function isRunning(ce: ComputeEngine, scope: Scope): boolean {
+  return ce._evalContextStack.some(
+    (x) => x.lexicalScope === scope && x.name !== 'lazy-view'
+  );
+}
+
+/** True when `scope` is on the links from the scope that reads the value of
+ * the call on top of the evaluation-context stack, or that reads an element
+ * (`isElement`). */
+function isReadByCaller(
+  ce: ComputeEngine,
+  scope: Scope,
+  isElement: boolean
+): boolean {
+  const stack = ce._evalContextStack;
+  let i = stack.length - (isElement ? 1 : 2);
+  while (i > 0 && stack[i].name === 'lazy-view') i -= 1;
+  for (let s: Scope | null = stack[i]?.lexicalScope; s; s = s.parent)
+    if (s === scope) return true;
+  return false;
 }
 
 /** The values of a `HoldValues`, with the names it shielded
@@ -5990,6 +6071,10 @@ const STORING_OPERATORS: ReadonlySet<string> = new Set([
  * this one except through such a function value. The test is syntactic and
  * errs on the side of `true`: a nested literal that writes a local of its
  * own of the same name counts.
+ *
+ * A function value that is `expr`, or an element of a list, a tuple or a
+ * dictionary that is `expr`, does not count: evaluating `expr` does not call
+ * it.
  */
 function mayWriteLocal(
   expr: Expression,
@@ -6016,7 +6101,16 @@ function mayWriteLocal(
       return true;
     return visit(held(e.operator)) || e.ops.some(visit);
   };
-  return visit(expr);
+  const seenData = new Set<Expression>();
+  const visitData = (e: Expression): boolean => {
+    if (seenData.has(e) || keepsActivation(e)) return false;
+    seenData.add(e);
+    if (isDictionary(e)) return e.keys.some((k) => visitData(e.get(k)!));
+    if (isFunction(e, 'List') || isFunction(e, 'Tuple'))
+      return e._numericStore === undefined && e.ops.some(visitData);
+    return visit(e);
+  };
+  return visitData(expr);
 }
 
 /** The operators that evaluate each operand at most once, in order. */
@@ -8310,6 +8404,14 @@ function closeFormula(
   // The canonical form can keep scalar coefficients for list pairing.
   // A symbolic argument that contributes the mathematical variable must
   // be spliced before the ordinary capture-avoiding substitution runs.
+  const nestedValue = (param: Expression) => {
+    if (!isSymbol(param) || shadowed?.has(param.symbol)) return undefined;
+    const bound =
+      param.valueDefinition !== undefined
+        ? param
+        : formulaNameSymbol(node, param.symbol);
+    return bound && valueAt(bound);
+  };
   const template = parameterFormula(node);
   if (template) {
     const variables = formulaVariableNames(head, template.raw);
@@ -8326,12 +8428,27 @@ function closeFormula(
         return request;
       changed = true;
       return value;
-    }).next().value;
-    if (changed)
+    }).next().value as Expression;
+    const spliced = spliceNestedFormulas(body, variables, nestedValue);
+    if (changed || spliced !== body)
       return template.bind(
-        [body, ...template.raw.slice(1)],
+        [spliced, ...template.raw.slice(1)],
         writtenScope(node)
       );
+  }
+  // A pending formula: the values go in the operators below it first.
+  if (bind) {
+    const names = formulaVariableNames(head, node.ops);
+    const spliced = spliceNestedFormulas(node.op1, names, nestedValue);
+    if (spliced !== node.op1) {
+      const copy = deferFormula(
+        ce._fn(head, [spliced, ...node.ops.slice(1)], {
+          scope: node.localScope,
+        }),
+        bind
+      );
+      return closeFormula(copy, shadowed, valueAt, callValueAt, closed) ?? copy;
+    }
   }
   // The variable that a request supplies is known when its operand is a name
   // whose value is a symbol, as in `D(a·x^5, evaluate(v))` with `v` replaced
@@ -12268,6 +12385,7 @@ function makeLambda(
         // The locals of the body that the result names get their values:
         // they have none once the call has ended.
         result = resultOverRunLocals(ce, result);
+        result = resultOverKeptLocals(ce, result, freshScope.parent);
         if (options?.numericApproximation)
           result = result.evaluate({ numericApproximation: true });
       };
@@ -14051,6 +14169,7 @@ function makeLambda(
       // The locals of the body that the result names get their values
       // too: they have none once the call has ended.
       result = resultOverRunLocals(ce, result, paramNames);
+      result = resultOverKeptLocals(ce, result, freshScope.parent);
 
       // Honor a numeric-approximation request (`N(f(2))`) by approximating
       // the (exactly-evaluated) result HERE, while the function's scope

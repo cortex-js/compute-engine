@@ -54,6 +54,7 @@ import {
   type HostCompilation,
 } from './machine-host.js';
 import { linkMachineLog, verifyMachinePlan } from './machine-plan.js';
+import type { NumericalSolve } from './machine-core-calls.js';
 import { planWords } from './machine-words.js';
 import { lowerMachineProgram, UnsupportedProgram } from './machine-program.js';
 import { installConstants } from './program-constants.js';
@@ -68,6 +69,7 @@ import {
 type Values = Record<string, number>;
 type ProgramValue = SymbolicValue | string | string[];
 type Runtime = {
+  nSolve?: NumericalSolve;
   symbolic?: Partial<SymbolicServices>;
   print?: (value: number) => void;
   /** One formatted console line from a procedure. */
@@ -370,7 +372,7 @@ function compileUnit(
       if (checkpoints)
         return decline('Structured programs do not support checkpoints.');
       if (!machine) return decline('Cannot prepare the program.');
-      const { code, logs, runtime } = machine;
+      const { code, logs, runtime, needsNSolve } = machine;
       const run = twoStageRunner(
         createSysRuntime(),
         '',
@@ -388,8 +390,13 @@ function compileUnit(
         kind: 'compiled',
         program: {
           code,
-          services: logs.length ? ['log'] : [],
-          link({ log, check }: Runtime = {}) {
+          services: [
+            ...(logs.length ? ['log'] : []),
+            ...(needsNSolve ? ['nSolve'] : []),
+          ],
+          link({ log, check, nSolve }: Runtime = {}) {
+            if (needsNSolve && typeof nSolve !== 'function')
+              throw new TypeError('Expected an nSolve service.');
             if (check)
               throw new TypeError(
                 'Compile with checkpoints to use this service.'
@@ -397,7 +404,7 @@ function compileUnit(
             const write = linkMachineLog(logs, log);
             return {
               run(values = {}) {
-                return run(inputSlots(names, values), write, runtime());
+                return run(inputSlots(names, values), write, runtime(nSolve));
               },
             };
           },

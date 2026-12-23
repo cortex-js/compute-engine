@@ -418,7 +418,7 @@ The [Relations reference](/epsil/reference/relop/) has the full description and 
 | — | `ApproxEqual` | `(any, any*) -> boolean` | Approximately-equal relation. |
 | — | `ApproxNotEqual` | `(any, any*) -> boolean` | Approximately-not-equal relation. |
 | `congruent` | `Congruent` | `(number, number, modulo: number) -> boolean` | Indicate that two expressions are congruent modulo a number |
-| — | `Equal` | `(broadcastable<any>, broadcastable<any>) -> boolean` | Equality comparison (equal to). |
+| — | `Equal` | `(broadcastable<any>, broadcastable<any>, broadcastable<any>*) -> boolean` | Equality comparison (equal to). |
 | — | `Greater` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Greater-than comparison (strictly greater than). |
 | — | `GreaterEqual` | `(broadcastable<any>, broadcastable<any>*) -> boolean` | Greater-than-or-equal comparison (greater than or equal to). |
 | `identicallyEqual` | `IdenticallyEqual` | `(any, any) -> boolean` | Identity comparison (`\equiv`). |

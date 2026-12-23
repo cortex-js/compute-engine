@@ -171,6 +171,10 @@ export function analyzeErrors(
  * An explicitly supplied evaluation `deadline` is also allowed to throw its
  * cancellation so an execution host can stop parsing immediately.
  *
+ * `options.parseLatex` reads the `$…$` islands. `islandParser(ce)` reads them
+ * as `executeEpsil(ce, source)` does, with the names of the program. Without
+ * the option, an island is the diagnostic `latex-parsing-unavailable`.
+ *
  * `options.allowHostPragmas` (default `false`) gates the host-state pragmas
  * `#env`/`#navigator`: when off they emit a `host-pragma-disabled` diagnostic
  * instead of reading the host environment.

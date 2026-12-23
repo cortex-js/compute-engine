@@ -223,15 +223,20 @@ first group: `closeFormula()` does this for the symbolic operators, and
 `openNumericalOperands()` (`library/calculus.ts`) for `NIntegrate`, `NLimit` and
 `ND`. A copy of a calculus node, made to rename an index around it, must keep
 the formula as written (`carryParameterFormula()`,
-`boxed-expression/quotation.ts`): `closeFormula()` reads it. To test a change,
-compare the element of a returned list, of a `map` and of a returned function
-with the same body evaluated during the call.
+`boxed-expression/quotation.ts`): `closeFormula()` reads it. An operator inside
+another one reads the formula in the variables of both: the outer operator puts
+the values in the inner one (`spliceNestedFormulas()`,
+`boxed-expression/quotation.ts`), during the call and when a value leaves it. To
+test a change, compare the element of a returned list, of a `map` and of a
+returned function with the same body evaluated during the call.
 
 Where the engine does not follow the rule, that is a defect, not an exception:
-CE-4188, CE-4194, CE-4204, CE-4206 and CE-4210 (`limit`), CE-4212 (a calculus
-operator in another one), CE-4208 (the index of a `sum` in a calculus operator),
-CE-4198 (a numerical operand whose variable has a type, or with several
-statements), CE-4200 and CE-4202 (a formula and a function in one operand).
+CE-4188, CE-4204 and CE-4210 (`limit`), CE-4214 (a function literal applied in a
+calculus operator), CE-4216 (the parameter of a local function), CE-4220 (a
+local with the name of the variable, in a list), CE-4208 (the index of a `sum`
+in a calculus operator), CE-4198 (a numerical operand whose variable has a type,
+or with several statements), CE-4200 and CE-4202 (a formula and a function in
+one operand).
 
 ## Macros
 
@@ -587,15 +592,20 @@ requests. Orders, bounds, point applications and numerical callbacks
 are value computations. Applying the result at a point or evaluating
 it later can therefore read assignments.
 
-A formula that stays symbolic takes the values of the parameters, the
-locals and the index of the scope it leaves (`bindsWrittenVariable()`,
-`boxed-expression/quotation.ts`): these names have no meaning outside it.
-The replacement renames the variable of the formula when a value holds
-its name. This applies to values still local at scope exit. An ordinary
-argument already inserted into the formula participates in binding.
-An assignment stores the values in the same way. After `k = 3; r = integrate(max(k, sin(x*w)), (x, 0,
-1)); k = 5`, `r` holds 3. An assignment in a loop stores the value of the loop
-variable.
+A formula that stays symbolic takes the values of the parameters, the locals and
+the index of the scope it leaves (`bindsWrittenVariable()`,
+`boxed-expression/quotation.ts`): these names have no meaning outside it. The
+value of a returned function, and an element of a returned list, takes the
+values of the locals of the calls that made the function or the list in the same
+way (`resultOverKeptLocals()`, `function-utils.ts`): with `function g(x) { let k
+= 2; z => D(k*t, t) }`, `g(3)(1)` is 2. The replacement is made when the reader
+of the value cannot resolve the name: the call that made the function has ended,
+or another function applies it. The replacement renames the variable of the
+formula when a value holds its name. This applies to values still local at scope
+exit. An ordinary argument already inserted into the formula participates in
+binding. An assignment stores the values in the same way. After `k = 3; r =
+integrate(max(k, sin(x*w)), (x, 0, 1)); k = 5`, `r` holds 3. An assignment in a
+loop stores the value of the loop variable.
 
 The unknowns of `Solve` and `NSolve`, the variables of `JacobianMatrix` and the
 variable of a formula that still has a request to run have no scope that binds

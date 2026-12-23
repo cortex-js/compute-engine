@@ -165,6 +165,8 @@ function comparison(
 function ordered(value: unknown) {
   value = plain(value);
   if (typeof value === 'number' || typeof value === 'string') return value;
+  // Non-real values are unordered. NaN makes all four relations false.
+  if (value instanceof Complex) return value.im === 0 ? value.re : NaN;
   if (value instanceof Quantity) return value.valueOf();
   if (value === undefined) return NaN;
   throw new TypeError('Expected an ordered value.');
@@ -221,11 +223,11 @@ function concrete(x: unknown): unknown {
   return x;
 }
 
-function project(x: unknown, conjugate: boolean): unknown {
-  if (list(x)) return x.map((v) => project(v, conjugate));
-  if (typeof x === 'number') return x;
+function project(x: unknown, part: 'Re' | 'Im' | 'Conjugate'): unknown {
+  if (list(x)) return x.map((v) => project(v, part));
+  if (typeof x === 'number') return part === 'Im' && !Number.isNaN(x) ? 0 : x;
   if (!(x instanceof Complex)) throw new TypeError('Expected a number.');
-  return conjugate ? x.conjugate() : x.re;
+  return part === 'Conjugate' ? x.conjugate() : part === 'Im' ? x.im : x.re;
 }
 
 function text(x: unknown): string {
@@ -803,9 +805,10 @@ export function machineRuntime(
     },
     Simplify: concrete,
     imaginary: () => new Complex(0, 1),
-    Conjugate: (x: unknown) => project(x, true),
-    Re: (x: unknown) => project(x, false),
-    Real: (x: unknown) => project(x, false),
+    Conjugate: (x: unknown) => project(x, 'Conjugate'),
+    Im: (x: unknown) => project(x, 'Im'),
+    Re: (x: unknown) => project(x, 'Re'),
+    Real: (x: unknown) => project(x, 'Re'),
     Sinc: unary(sinc),
     BesselI: binary(besselI),
     Zeros(n: number) {
@@ -837,6 +840,7 @@ export function machineRuntime(
     condition,
     Not: negate,
     same: equal,
+    chainAnd: comparison((x, y) => condition(x) && condition(y)),
     Equal: comparison(equal, true),
     NotEqual: comparison((x, y) => !equal(x, y), true),
     Less: comparison((x, y) => ordered(x) < ordered(y)),
