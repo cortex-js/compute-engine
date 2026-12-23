@@ -11,6 +11,7 @@ import {
   parseTypeParameterClause,
   parseTypePrefix,
 } from '../common/type/parse.js';
+import { labelEnd } from '../common/type/lexer.js';
 import { EFFECT_LABELS } from '../common/type/effects.js';
 import type {
   FunctionSignature,
@@ -4336,14 +4337,10 @@ export class Parser {
       const elementStart = pos;
       // `name: type` — contextual, so a positional element whose type happens
       // to be an identifier (`pair(integer, string)`) is not mistaken for one.
-      const m = TYPE_IDENTIFIER.exec(src.slice(pos, to));
-      if (m !== null) {
-        let after = pos + m[0].length;
-        while (after < to && /\s/.test(src[after])) after += 1;
-        if (src[after] === ':' && src[after + 1] !== ':') {
-          named = true;
-          pos = after + 1;
-        }
+      const label = labelEnd(src.slice(pos, to));
+      if (label !== undefined) {
+        named = true;
+        pos += label;
       }
       skipSpace();
       try {

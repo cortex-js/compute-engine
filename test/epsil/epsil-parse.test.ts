@@ -84,7 +84,9 @@ describe('EPSIL PARSING DIRECTIVES', () => {
     });
     expect(diags).toHaveLength(0);
     const symbol =
-      typeof operand(ua, 1) === 'string' ? operand(ua, 1) : ((operand(ua, 1) as { sym?: string }).sym ?? '');
+      typeof operand(ua, 1) === 'string'
+        ? operand(ua, 1)
+        : ((operand(ua, 1) as { sym?: string }).sym ?? '');
     const validUa =
       symbol === 'Nothing' ||
       symbol === 'Undefined' ||
@@ -633,14 +635,17 @@ describe('EPSIL PARSING FANCY SYMBOLS', () => {
     // A glyph names a type only at an identifier boundary: `ℝfoo` is not
     // `real` with a stray `foo` (the annotation used to read `real` and
     // drop `foo` silently).
-    expect(invalidEpsil('let x: ℝfoo = 3')).toStrictEqual([
-      'Error',
-      ['String', ['type-annotation-error', 'Expected a type']],
-    ]);
-    expect(invalidEpsil('let x: ℝ2 = 3')).toStrictEqual([
-      'Error',
-      ['String', ['type-annotation-error', 'Expected a type']],
-    ]);
+    for (const name of ['ℝfoo', 'ℝ2'])
+      expect(invalidEpsil(`let x: ${name} = 3`)).toStrictEqual([
+        'Error',
+        [
+          'String',
+          [
+            'type-annotation-error',
+            `Expected a type, got the name \`${name}\``,
+          ],
+        ],
+      ]);
   });
 
   test('Radical signs are prefix operators', () => {
@@ -878,7 +883,11 @@ describe('EPSIL PARSING SINGLE-LINE STRINGS', () => {
   });
 
   test('Brace interpolation accepts nested expressions and preserves escaped text', () => {
-    expect(validEpsil('"hello {name}"')).toEqual(['String', { str: 'hello ' }, 'name']);
+    expect(validEpsil('"hello {name}"')).toEqual([
+      'String',
+      { str: 'hello ' },
+      'name',
+    ]);
     expect(validEpsil('"hello {do { 1; 2 }}"')).toEqual([
       'String',
       { str: 'hello ' },
@@ -910,7 +919,9 @@ describe('EPSIL PARSING SINGLE-LINE STRINGS', () => {
       { str: 'hello ' },
       'world',
     ]);
-    expect(parseEpsil('"hello {}"')[1][0].message).toEqual(['expression-expected']);
+    expect(parseEpsil('"hello {}"')[1][0].message).toEqual([
+      'expression-expected',
+    ]);
 
     expect(validEpsil('"hello{3.1456}"')).toStrictEqual([
       'String',
@@ -2582,23 +2593,36 @@ describe('EPSIL PARSING LIST SPREAD', () => {
 describe('Logical words', () => {
   test('not negates a comparison, while ! and ¬ bind to its operand', () => {
     expect(validEpsil('not x == 1 and y or z')).toStrictEqual([
-      'Or', ['And', ['Not', ['Equal', 'x', 1]], 'y'], 'z',
+      'Or',
+      ['And', ['Not', ['Equal', 'x', 1]], 'y'],
+      'z',
     ]);
-    expect(validEpsil('not(x) = y')).toStrictEqual(['Not', ['Equal', 'x', 'y']]);
+    expect(validEpsil('not(x) = y')).toStrictEqual([
+      'Not',
+      ['Equal', 'x', 'y'],
+    ]);
     expect(validEpsil('!x == y')).toStrictEqual(['Equal', ['Not', 'x'], 'y']);
     expect(validEpsil('¬x == y')).toStrictEqual(validEpsil('!x == y'));
-    expect(validEpsil('not x in xs')).toStrictEqual(['Not', ['Element', 'x', 'xs']]);
+    expect(validEpsil('not x in xs')).toStrictEqual([
+      'Not',
+      ['Element', 'x', 'xs'],
+    ]);
   });
 
   test('the word, ASCII and Unicode forms agree', () => {
     const expected = validEpsil('x not in xs or y and not z');
-    for (const source of ['x !in xs || y && !z', 'x ∉ xs ∨ y ∧ ¬z', 'x ∉ xs ⋁ y ⋀ ¬z'])
+    for (const source of [
+      'x !in xs || y && !z',
+      'x ∉ xs ∨ y ∧ ¬z',
+      'x ∉ xs ⋁ y ⋀ ¬z',
+    ])
       expect(validEpsil(source)).toStrictEqual(expected);
   });
 
   test('is not accepts compound types, and a number before a logical word stays a number', () => {
     expect(validEpsil('x > 0 and y is not list<integer>')).toStrictEqual([
-      'And', ['Greater', 'x', 0],
+      'And',
+      ['Greater', 'x', 0],
       ['Not', ['MatchesType', 'y', ['TypeFrom', { str: 'list<integer>' }]]],
     ]);
     expect(validEpsil('x is not integer | string')).toStrictEqual(
@@ -2734,17 +2758,23 @@ describe('EPSIL DICTIONARY ENTRIES', () => {
     expect(validEpsil('{color, ...more, width, opacity: 0.5}')).toEqual(
       validEpsil('{color: color, ...more, width: width, opacity: 0.5}')
     );
-    expect(validEpsil('{`my key`}')).toEqual(validEpsil('{"my key": `my key`}'));
+    expect(validEpsil('{`my key`}')).toEqual(
+      validEpsil('{"my key": `my key`}')
+    );
     expect(parseEpsil('{color, color: 1}')[1][0].message).toEqual([
-      'duplicate-dictionary-key', 'color',
+      'duplicate-dictionary-key',
+      'color',
     ]);
   });
 
-  test.each(['[]', '[a, b]', '[...xs]'])('rejects %s as a computed key', (key) => {
-    expect(parseEpsil(`{${key}: 1}`)[1][0].message).toEqual([
-      'computed-key-expression-expected',
-    ]);
-  });
+  test.each(['[]', '[a, b]', '[...xs]'])(
+    'rejects %s as a computed key',
+    (key) => {
+      expect(parseEpsil(`{${key}: 1}`)[1][0].message).toEqual([
+        'computed-key-expression-expected',
+      ]);
+    }
+  );
 
   test('computed keys survive a serialization round trip', () => {
     const source = '{[join(prefix, name)]: 2, width}';

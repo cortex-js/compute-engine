@@ -63,6 +63,14 @@
 
 ### Resolved Issues
 
+- **A type can name a parameter or a field with a letter that is not ASCII**
+  (CE-4184), without backticks. `ce.type('(θ: real) -> real')` threw an error,
+  and an Epsil protocol with the member `function m(self: Self, θ: real) -> real`
+  gave "Unknown type `self`". The names are those of an Epsil program: `x₁` is
+  `x_1` and `π` is `Pi`. A type is still written with backticks,
+  `` (`θ`: real) -> real ``, and the name of a type is still ASCII. A character
+  that cannot be in a parameter list is now named in the message: "Unexpected
+  character `#`".
 - **A call of a local function that is not evaluated yet has the values of the
   variables that the function reads** (CE-4234). With
   `function g(c) { let f = z => z + c; if q > 0 { f(1) } else { 0 } }`, `g(5)`

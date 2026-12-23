@@ -1,4 +1,4 @@
-import { Lexer, Token, TokenType } from './lexer.js';
+import { Lexer, nameOfToken, Token, TokenType } from './lexer.js';
 import {
   ASTNode,
   TypeNode,
@@ -213,11 +213,11 @@ function normalizedTypeName(value: string): string {
    not a type name; `True` and `False` are the booleans. `Nothing`,
    `Missing` and `~oo` are refused. A `=` is allowed only in
    the argument list of a function signature, not in a tuple type. *)
-<default_value> ::= <value> | <identifier> | <verbatim_string> | "[" "]" | "{" "}"
+<default_value> ::= <value> | <name> | "[" "]" | "{" "}"
 
 <named_element> ::= ( <name> ":" )? <type>
 
-<name> ::= <identifier> | <verbatim_string>
+<name> ::= <identifier> | <unicode_name> | <verbatim_string>
 
 
 (* --- Collection-like Types --- *)
@@ -253,7 +253,7 @@ function normalizedTypeName(value: string): string {
    (* A "?" after the field type makes the field optional:
       `record{a: integer, b: string?}`. Only a record field can be optional. *)
 
-<key> ::= <identifier> | <verbatim_string>
+<key> ::= <name>
 
 <dictionary_type> ::= "dictionary"
                     | "dictionary<" <type> ">"
@@ -270,9 +270,9 @@ function normalizedTypeName(value: string): string {
 
 (* --- Other Constructed Types --- *)
 
-<expression_type> ::= "expression<" <identifier> ">"
+<expression_type> ::= "expression<" <name> ">"
 
-<symbol_type> ::= "symbol<" <identifier> ">"
+<symbol_type> ::= "symbol<" <name> ">"
 
 <numeric_type> ::= <numeric_primitive> "<" <bound> ".." <bound> ">"
 
@@ -326,6 +326,8 @@ function normalizedTypeName(value: string): string {
 (* --- Terminals (Lexical Tokens) --- *)
 
 <identifier> ::= [a-zA-Z_][a-zA-Z0-9_]*
+
+<unicode_name> ::= (* A valid symbol name with a character that is not ASCII: `θ`, `Δx`, `x₁` (the name `x_1`). It never names a type. *)
 
 <verbatim_string> ::= "`" ( [^`] | "\`" | "\\" )* "`"
 
@@ -530,8 +532,7 @@ export class Parser {
     // In prefix mode, scope the displayed source (and the `set(`/`list(` … "did
     // you mean" heuristics that scan `input`) to the range consumed so far, so
     // trailing Epsil source after the type does not leak into the message.
-    if (this.allowTrailing)
-      input = input.slice(0, token.position + token.value.length);
+    if (this.allowTrailing) input = input.slice(0, token.end);
     const lines = input.split('\n');
     const currentLine = lines[token.line - 1] || input;
     const column = token.column;
@@ -571,7 +572,7 @@ export class Parser {
 
   private advance(): Token {
     const prev = this.current;
-    this._end = prev.position + prev.value.length;
+    this._end = prev.end;
     this.current = this.lexer.consumeToken();
     return prev;
   }
@@ -595,6 +596,13 @@ export class Parser {
       this.error(`Expected ${type}, got ${this.current.type}`);
     }
     return this.advance();
+  }
+
+  /** Consume the name of a symbol or of an operator, between backticks or
+   * bare. */
+  private expectName(): string {
+    if (this.current.type === 'VERBATIM_STRING') return this.advance().value;
+    return nameOfToken(this.expect('IDENTIFIER'));
   }
 
   private createNode<T extends ASTNode>(
@@ -1277,6 +1285,22 @@ export class Parser {
       this.advance();
     }
 
+    // In prefix mode, a character that starts no token ends the type. Inside
+    // the parentheses the type cannot end, so that character is the error:
+    // read as a group, `(self: Self, #)` would report the name `self`.
+    const last = this.current as Token;
+    if (
+      depth > 0 &&
+      last.type === 'EOF' &&
+      last.position < this.lexer.input.length
+    ) {
+      const c = this.lexer.input.codePointAt(last.position)!;
+      this.errorAtToken(
+        last,
+        `Unexpected character \`${String.fromCodePoint(c)}\``
+      );
+    }
+
     // After exiting, we've consumed the matching ')'. Skip over an effect
     // specifier slot (bare identifiers, or a reserved `!`) before checking for
     // '->'. The slot's contents are validated in `parseEffectSpecifiers()`;
@@ -1602,7 +1626,7 @@ export class Parser {
         );
       case 'IDENTIFIER':
       case 'VERBATIM_STRING': {
-        const name = token.value;
+        const name = nameOfToken(token);
         if (name === 'Nothing' || name === 'Missing')
           this.error(
             `\`${name}\` is not a default value; leave the parameter optional instead`,
@@ -1699,7 +1723,7 @@ export class Parser {
       // Check if next token is colon
       if (nextToken.type === ':') {
         // This is a named element
-        name = nameToken.value;
+        name = nameOfToken(nameToken);
         this.advance(); // consume identifier
         this.advance(); // consume colon
 
@@ -2515,10 +2539,11 @@ export class Parser {
   private parseRecordEntry(): RecordEntryNode | undefined {
     let key: string;
 
-    if (this.current.type === 'IDENTIFIER') {
-      key = this.advance().value;
-    } else if (this.current.type === 'VERBATIM_STRING') {
-      key = this.advance().value;
+    if (
+      this.current.type === 'IDENTIFIER' ||
+      this.current.type === 'VERBATIM_STRING'
+    ) {
+      key = nameOfToken(this.advance());
     } else {
       return undefined;
     }
@@ -2692,8 +2717,7 @@ export class Parser {
       this.advance(); // consume 'expression'
       this.expect('<');
 
-      const operatorToken = this.expect('IDENTIFIER');
-      const operator = operatorToken.value;
+      const operator = this.expectName();
 
       this.expect('>');
 
@@ -2714,8 +2738,7 @@ export class Parser {
       this.advance(); // consume 'symbol'
       this.expect('<');
 
-      const nameToken = this.expect('IDENTIFIER');
-      const name = nameToken.value;
+      const name = this.expectName();
 
       this.expect('>');
 
@@ -2996,6 +3019,9 @@ export class Parser {
         args,
       });
     }
+
+    if (this.current.type === 'VERBATIM_STRING')
+      this.error(`Expected a type, got the name \`${this.current.value}\``);
 
     return undefined;
   }

@@ -1022,7 +1022,11 @@ export type Type =
  *
  * <collection> ::= ( "collection" | "indexed_collection" ) ( "<" <type> ">" )?
  *
- * <name> ::= <identifier> ":"
+ * <name> ::= ( <identifier> | <unicode_name> | <verbatim_string> ) ":"
+ *
+ * <unicode_name> ::= a valid symbol name with a character that is not ASCII
+ *
+ * <verbatim_string> ::= any characters between backticks
  *
  * <identifier> ::= [a-zA-Z_][a-zA-Z0-9_]*
  *

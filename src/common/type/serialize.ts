@@ -225,11 +225,11 @@ export function typeToString(type: Type, precedence = 0): string {
       break;
 
     case 'expression':
-      result = `expression<${symbolName(type.operator)}>`;
+      result = `expression<${fieldName(type.operator)}>`;
       break;
 
     case 'symbol':
-      result = `symbol<${symbolName(type.name)}>`;
+      result = `symbol<${fieldName(type.name)}>`;
       break;
 
     case 'numeric': {
@@ -346,9 +346,10 @@ export function typeToString(type: Type, precedence = 0): string {
 
     case 'record':
       // Serialize record types. A key that is not a plain identifier is
-      // wrapped in backticks by `fieldName()`: the type lexer reads only
-      // `[a-zA-Z_][a-zA-Z0-9_]*` bare, and reads `true` or `NaN` as a value
-      // token, so such a key unquoted would not parse back.
+      // wrapped in backticks by `fieldName()`: the type lexer does not read
+      // `my x` as a name, and reads `true` or `NaN` as a value token, so such
+      // a key unquoted would not parse back. A name that is not ASCII (`θ`)
+      // is always in backticks, although the lexer reads most of them bare.
       // An optional field is written with a `?` after its type
       // (`b: string?`), the marker of an optional function argument. The
       // parser reads the field type with `parseUnionType()` before it looks
@@ -369,7 +370,7 @@ export function typeToString(type: Type, precedence = 0): string {
       // The stored-field layout of an object type: the same surface form as a
       // record, with the `object` head naming the mutable/nominal category.
       result = `object{${Object.entries(type.elements)
-        .map(([key, value]) => `${symbolName(key)}: ${typeToString(value)}`)
+        .map(([key, value]) => `${fieldName(key)}: ${typeToString(value)}`)
         .join(', ')}}`;
       break;
 
@@ -505,8 +506,7 @@ export function typeToString(type: Type, precedence = 0): string {
  */
 function namedElement(el: NamedElement, precedence = 0): string {
   // A label that is not a plain identifier is backticked, for the same reason
-  // a record key is: the type lexer reads only `[a-zA-Z_][a-zA-Z0-9_]*` bare,
-  // so `tuple<my x: integer>` would not parse back.
+  // a record key is: `tuple<my x: integer>` would not parse back.
   // A label that the lexer reads as a keyword or a value token (`true`,
   // `NaN`) is backticked too: it would not parse back as a name.
   if (el.name)
