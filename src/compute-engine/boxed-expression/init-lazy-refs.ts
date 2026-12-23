@@ -27,7 +27,7 @@ import { declaredArgumentUndecided } from './boxed-function.js';
 import {
   _setDeclaredArgumentUndecided,
   _setValidateArguments,
-  freeNamesForSubs,
+  namesReadIn,
   renameCapturingBinder,
 } from '../function-utils.js';
 import { repairProvisionalDependents } from './provisional-repair.js';
@@ -62,7 +62,7 @@ _setValidateArguments(validateArguments);
 _setDeclaredArgumentUndecided(declaredArgumentUndecided);
 _setFieldAddN(add);
 _setProvisionalRepair(repairProvisionalDependents);
-_setFreeNames((expr, onFree) => freeNamesForSubs(expr, false, onFree));
+_setFreeNames(namesReadIn);
 _setMemberLiterals(memberImplementationLiterals);
 _setRenameBinder((node, names, values = []) =>
   renameCapturingBinder(node, names, values, false)

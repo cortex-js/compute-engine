@@ -244,6 +244,8 @@ import {
   memoizedDerivativeResult,
   memoizedPartialDerivative,
   substituteParameters,
+  withEvaluatedCalls,
+  withEvaluatedCallsInDerivatives,
   constantSymbolDerivativeType,
   stripNumericRangesThroughAliases,
 } from '../symbolic/derivative.js';
@@ -14884,7 +14886,16 @@ function expandFormulaCalls(
     derivative ? 'derivative' : 'values'
   );
   if (names.some((name) => hidden.has(name))) {
-    const expanded = readValuesAndCalls(expr, names, 'calculus');
+    let expanded = readValuesAndCalls(expr, names, 'calculus');
+    // A body of several statements cannot be written in place of its call.
+    // For a derivative, the value of the call can.
+    if (expanded === null) {
+      const evaluated = derivative
+        ? withEvaluatedCalls(expr, names)
+        : withEvaluatedCallsInDerivatives(expr, names);
+      if (evaluated !== expr)
+        expanded = readValuesAndCalls(evaluated, names, 'calculus');
+    }
     // A call that binds the point variable as a parameter can remain
     // unchanged: fp(x) with fp := x ↦ D(x³, x). Renaming the inner x
     // before the substitution would give the derivative zero.

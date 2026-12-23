@@ -8555,7 +8555,8 @@ function freeNamesOf(
   expr: Expression,
   operators = true,
   pointVariables = false,
-  onFree?: (sym: Expression & { symbol: string }) => void
+  onFree?: (sym: Expression & { symbol: string }) => void,
+  bindsNames?: typeof valueBinderNames
 ): ReadonlySet<string> {
   const names = new Set<string>();
   const placeholders = placeholderBindings(expr);
@@ -8591,7 +8592,8 @@ function freeNamesOf(
             if (shadowed?.has(name) !== true) names.add(name);
           return undefined;
         }
-      : undefined
+      : undefined,
+    bindsNames
   );
   return names;
 }
@@ -9654,6 +9656,23 @@ export function freeNamesForSubs(
   onFree?: (sym: Expression & { symbol: string }) => void
 ): ReadonlySet<string> {
   return freeNamesOf(expr, operators, true, onFree);
+}
+
+/**
+ * The names that the body of the function literal `expr` reads, or those of an
+ * expression, without the operators of the calls. `onFree` is called with each
+ * occurrence.
+ *
+ * A parameter of an enclosing literal is such a name, although the scope of the
+ * body holds its binding (`valueBinderNames()`): with
+ * `g(c) = { let f = z => z + c; … }`, `f` reads `c`. `freeNamesForSubs()` does
+ * not give this `c`.
+ */
+export function namesReadIn(
+  expr: Expression,
+  onFree?: (sym: Expression & { symbol: string }) => void
+): ReadonlySet<string> {
+  return freeNamesOf(expr, false, true, onFree, valueBinderNames);
 }
 
 /**

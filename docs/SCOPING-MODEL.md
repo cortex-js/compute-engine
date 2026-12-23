@@ -748,7 +748,14 @@ A name that the body binds (a parameter, a `Block` local, the index of a
 same way: with `f := () ↦ 3x²`, `∫ f() dx` is `x³`. The variable of a `D`, an
 `Integrate` or a `Limit` in the operand reads the body by name too:
 `∫_0^1 ∫_0^1 g(2)·y dx dy` with `g(2)·y` written as a call of
-`a ↦ a·x·y` is `1/2`.
+`a ↦ a·x·y` is `1/2`. The body of a local function also gives the value of a
+parameter of the function around it: with
+`g(c) = { let f = z => z + c; integrate(f(x), (x, 0, 1)) }`, `g(x)` is the
+integral of `x + x`. The scope of the body of `f`, and of each block in it, can
+hold the binding of `c`, but does not bind it (`namesReadIn()`,
+`function-utils.ts`, and `ownBoundNames()`, `boxed-expression/utils.ts`). `D`
+uses the value of the called function when its body has several statements
+(`withEvaluatedCalls()`, `symbolic/derivative.ts`).
 
 `Integrate`, `Limit` and `Solve` read a body by inlining it
 (`inlineCallsReadingNames()` and `reduceTransformerHead()`,

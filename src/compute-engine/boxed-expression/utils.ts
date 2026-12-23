@@ -73,7 +73,10 @@ import {
   mayHoldUndecidedJuxtaposition,
 } from './undecided-juxtaposition.js';
 import { isImaginaryUnitValue, isRealPartZero } from './imaginary-part.js';
-import { functionLiteralParameterName } from './function-literal.js';
+import {
+  functionLiteralParameterName,
+  isFunctionLiteralParameter,
+} from './function-literal.js';
 import { heldConstantDefinition } from './held-constants.js';
 import {
   hasProvisionalDependents,
@@ -1409,7 +1412,7 @@ function callsFunction(expr: Expression, name: string): boolean {
   return false;
 }
 
-// Lazy reference to break a circular dependency: `freeNamesForSubs()` is in
+// Lazy reference to break a circular dependency: `namesReadIn()` is in
 // `function-utils.ts`, which imports this module
 // (`utils.ts → boxed-operator-definition.ts → function-utils.ts`).
 type FreeNamesFn = (
@@ -1469,8 +1472,8 @@ function protocolMemberLiterals(call: Expression): Expression[] {
  *
  * A name that the body binds where it reads it (a parameter, a local of a
  * `Block`, the index of a `Sum` in its summand, the parameter of a nested
- * function literal) is not read (`freeNamesForSubs()`,
- * `function-utils.ts`). The variable of a `D` or of an indefinite
+ * function literal) is not read. A parameter of an enclosing function literal
+ * is read (`namesReadIn()`, `function-utils.ts`). The variable of a `D` or of an indefinite
  * `Integrate` in the body is read: the value of the node is a function of
  * it. With `binders` set, the names that the bodies bind are in the set
  * too. With `indirect`, count only names reached through a stored value
@@ -1979,8 +1982,8 @@ export function inlineLambdaApplications(
  * calls inline to `k_1·k·x`. A binder that is not renamed keeps its calls
  * opaque (`betaReduceLambda()`).
  */
-function renameBinderCapturingCalls(expr: Expression): Expression {
-  const bound = boundVariableNames(expr);
+export function renameBinderCapturingCalls(expr: Expression): Expression {
+  const bound = ownBoundNames(expr);
   if (bound.length === 0) return expr;
   const read = namesReadByCalledFunctions(expr);
   const captured = bound.filter((name) => read.has(name));
@@ -2186,6 +2189,24 @@ function withDerivativeVariables(
 }
 
 /**
+ * The names that `expr` binds (`boundVariableNames()`). The scope of a `Block`
+ * can also hold the binding of a parameter of an enclosing function literal,
+ * which the block does not bind: with
+ * `g(c) = { let f = z => if z > 0 { z*c } else { c }; … }`, the `c` of each
+ * branch is the parameter of `g`, and its value can be read there.
+ */
+export function ownBoundNames(expr: Expression): readonly string[] {
+  const names = boundVariableNames(expr);
+  const bindings = expr.localScope?.bindings;
+  if (names.length === 0 || !bindings || expr.operator === 'Function')
+    return names;
+  return names.filter((name) => {
+    const def = bindings.get(name);
+    return !isValueDef(def) || !isFunctionLiteralParameter(def.value);
+  });
+}
+
+/**
  * Apply `f` to each operand of `expr`, with the names of the variables of
  * the binders that enclose the operand: `binderNames` (those of the binders
  * that enclose `expr`) and, when `expr` is a binder, its own variables in the
@@ -2196,7 +2217,7 @@ function mapOperandsUnderBinders(
   binderNames: ReadonlySet<string>,
   f: (op: Expression, binderNames: ReadonlySet<string>) => Expression
 ): Expression[] {
-  const bound = boundVariableNames(expr);
+  const bound = ownBoundNames(expr);
   // The clause ordering is read once per node, not once per operand.
   const binders = bound.length ? declaredBinders(expr, 'post') : undefined;
   const bindersIn = (i: number): ReadonlySet<string> => {
@@ -2204,7 +2225,9 @@ function mapOperandsUnderBinders(
     const here =
       binders === undefined
         ? bound
-        : boundVariableNamesInOperand(expr, i, binders);
+        : boundVariableNamesInOperand(expr, i, binders).filter((name) =>
+            bound.includes(name)
+          );
     return here.length ? new Set([...binderNames, ...here]) : binderNames;
   };
 

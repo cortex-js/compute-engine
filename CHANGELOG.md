@@ -2,6 +2,16 @@
 
 ### Resolved Issues
 
+- **A calculus operator reads the value of a parameter that a local function
+  uses** (CE-4269). With
+  `function g(c) { let f = z => z + c; integrate(f(x), (x, 0, 1)) }`, `g(x)` was
+  `3/2` and is now `1`, the integral of `x + x`. The same applies to `D` and
+  `limit`: with `D(f(x), x)`, `g(x^2)` was `1` and is now `2x + 1`. `D` of a
+  local function of several statements that uses a local variable of the function
+  around it now has a value: with
+  `function g(a) { let c = a; let f = z => { let w = z; w + c }; D(f(x), x) }`,
+  `g(x)` stayed unevaluated and is now `2`.
+
 - **A calculus operator reads the arguments of a call that spreads a computed
   list, or a parameter that holds a list** (CE-4313).
   `D(max(...take([x, y], 2)), x)` was `0` and is now
