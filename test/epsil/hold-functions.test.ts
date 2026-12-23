@@ -641,7 +641,10 @@ function m(x) { d(x^2, x) }
 print(d(w^2, w), m(3))`)
         ).toEqual([
           '[w + 1,(w + 1)^2,2(w + 1)] [4,16,8]',
-          '[2(w + 1),4(w + 1)^2] [8,64]',
+          // The value of `v` is put in the integral `v^2` as it is, as for a
+          // value that names another variable: `v = 2(u + 1)` gives
+          // `(2(u + 1))^2`.
+          '[2(w + 1),(2(w + 1))^2] [8,64]',
           '(w + 1)^2 2w + 2 16 8',
           '[(w + 1)^2,(w + 1)^2 + 1] [16,17]',
         ]);
