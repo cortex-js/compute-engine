@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## 0.235.0 _2026-12-22_
+
 - **A Document `typePolicy` settles the types of the calls in fewer steps, and
   the revision lists the types that it left out** (CE-4226). When a proposed
   type makes a valid row an error, CE finds it from the refused argument or from

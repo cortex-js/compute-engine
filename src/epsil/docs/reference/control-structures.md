@@ -137,7 +137,7 @@ Imperative loop, evaluated **for effect**. `Loop(body)` repeatedly evaluates `bo
 
 `(expression, expression+) -> unknown`
 
-Structural pattern match. `Match(subject, MatchCase(pattern, body), …)` evaluates `subject` once, then selects the first case whose pattern matches (structurally, `isSame`-like) and whose guard holds, applying its body to the captured values. Unlike `Which`, `Match` always decides: a symbolic subject that is not structurally a case still falls through to a wildcard case. No matching case yields `error("match-no-case", subject)`.
+Structural pattern match. `Match(subject, MatchCase(pattern, body), …)` evaluates `subject` once, then selects the first case whose pattern matches (structurally, `isSame`-like) and whose guard holds, applying its body to the captured values. Unlike `Which`, `Match` always decides: a symbolic subject that is not structurally a case still falls through to a wildcard case. No matching case yields `error("match-no-case", subject)`. A case with a guard whose search for a match stops at its limit yields `error("match-search-limit", subject)`, and no later case is tried.
 
 ### MatchCase
 

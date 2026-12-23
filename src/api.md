@@ -11215,13 +11215,16 @@ type ResolvedSerializeLatexOptions = Omit<SerializeLatexOptions,
   | "readsAsCardinality"
   | "readsAsMatrixPowerBase"
   | "readsAsFunctionSymbol"
-  | "readsAsLibraryCall"> & {
+  | "readsAsLibraryCall"
+  | "declarationOf"> & {
   readsAsPointList: ((operands) => boolean | undefined) | undefined;
   readsBackAsPointList: ((operands) => boolean | undefined) | undefined;
   readsAsCardinality: ((operand) => boolean | undefined) | undefined;
   readsAsMatrixPowerBase: ((base) => boolean | undefined) | undefined;
   readsAsFunctionSymbol: ((name) => boolean | undefined) | undefined;
   readsAsLibraryCall: ((expr) => boolean | undefined) | undefined;
+  declarationOf:   | ((name) => SymbolResolution | undefined)
+     | undefined;
   applyFunctionStyle: (expr, level) => DelimiterScale;
   groupStyle: (expr, level) => DelimiterScale;
   rootStyle: (expr, level) => RootStyle;
