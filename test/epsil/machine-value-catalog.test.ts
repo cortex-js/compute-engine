@@ -1,0 +1,229 @@
+import { isNumber } from '../../src/compute-engine/boxed-expression/type-guards.js';
+import type { Expression } from '../../src/compute-engine.js';
+import { COLLECTIONS_LIBRARY } from '../../src/compute-engine/library/collections.js';
+import { registerValueFamily, denseLength } from '../../src/compute-engine/library/machine-alternatives.js';
+import { ListProviders } from '../../src/compute-engine/compilation/javascript-list-providers.js';
+import { CORE_LIBRARY } from '../../src/compute-engine/library/core.js';
+import { compileEpsil } from '../../src/epsil/compile-program.js';
+import { ScalarCatalog } from '../../src/epsil/machine-catalog.js';
+import { executeEpsil } from '../../src/epsil/execute-epsil.js';
+
+const first = ([x]: readonly Expression[]) => x;
+
+function family(evaluate = first) {
+  return new ScalarCatalog({
+    contract: 'value-v1',
+    standard: true,
+    preferCore: true,
+    definitions: {
+      echoText: { signature: '(string) -> string', evaluate },
+      echoNumbers: { signature: '(list<real>) -> list<real>', evaluate: first },
+      echoFlags: { signature: '(list<boolean>) -> list<boolean>', evaluate: first },
+      echoWords: { signature: '(list<string>) -> list<string>', evaluate: first },
+      invertFlag: {
+        signature: '(boolean) -> boolean',
+        evaluate: ([x]) => x === x.engine.True ? x.engine.False : x.engine.True,
+      },
+    },
+    cases: {
+      echoText: [{ args: ['été'], expected: 'été' }],
+      echoNumbers: [{ args: [[-0, 2]], expected: [-0, 2] }],
+      echoFlags: [{ args: [[true]], expected: [true] }],
+      echoWords: [{ args: [['a', 'b']], expected: ['a', 'b'] }],
+      invertFlag: [{ args: [false], expected: true }],
+    },
+  });
+}
+
+function build(source: string, catalog?: ScalarCatalog) {
+  return compileEpsil(source, {
+    catalog, structured: true, inspectSelection: true, inputs: { x: 'real' },
+  });
+}
+
+function program(source: string, catalog?: ScalarCatalog) {
+  const result = build(source, catalog);
+  if (result.kind !== 'compiled') throw Error(result.message);
+  return result.program;
+}
+
+test('a new family composes with standard operations on the same build', () => {
+  const catalog = family();
+  catalog.validate();
+  const source = `[echoText(toUpperCase("straße")),toLowerCase("ΟΣ"),caseFold("ΟΣ"),
+    stringJoin(echoWords(["a","b"])),stringJoin(["a","b"],"-"),
+    invertFlag(false),echoFlags([true,false])]`;
+  const ce = catalog.engine();
+  ce.jit = 'off';
+  const reference = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(reference.diagnostics).toEqual([]);
+  const unit = program(source, catalog);
+  const sites = unit.selection!.entries.filter((e) => e.route === 'injected-core');
+  expect(sites).toHaveLength(9);
+  expect(new Set(sites.filter((e) => e.name === 'StringJoin').map((e) => e.slot)).size)
+    .toBe(2);
+  const { run } = unit.link({ scalars: catalog.provider() });
+  for (let i = 0; i < 2; i++) {
+    const values = run({ x: 1 });
+    expect(values).toEqual(['STRASSE', 'ος', 'οσ', 'ab', 'a-b', true, [true, false]]);
+    expect(ce.box(['List', ...['STRASSE', 'ος', 'οσ', 'ab', 'a-b'].map((str) => ({ str })),
+      'True', ['List', 'True', 'False']]).toString()).toBe(reference.value.toString());
+  }
+  const normal = new ScalarCatalog({
+    contract: 'value-v1', standard: true, definitions: {}, cases: {},
+  });
+  expect(program('toUpperCase("straße")', normal).services).toEqual([]);
+  expect(program('toUpperCase("straße")').services).toEqual([]);
+  expect(build('echoText("x")').kind).toBe('declined');
+});
+
+test('live list cells are read once before effects and copied on replay', () => {
+  const catalog = family();
+  const log = jest.fn();
+  const unit = program('print(1)\nechoNumbers([x,2,x])', catalog);
+  const { run } = unit.link({ log, scalars: catalog.provider() });
+  expect(() => run({ x: Infinity })).toThrow(/finite/);
+  expect(log).not.toHaveBeenCalled();
+  const read = jest.fn(() => -0);
+  const result = run({ get x() { return read(); } }) as number[];
+  expect(result).toEqual([-0, 2, -0]);
+  expect(read).toHaveBeenCalledTimes(1);
+  result[1] = 0;
+  expect(run({ x: 4 })).toEqual([4, 2, 4]);
+});
+
+test('link checks identity before output and faults never replay', () => {
+  const evaluate = jest.fn(first);
+  const catalog = family(evaluate);
+  const unit = program('print(1)\nechoText("abc")', catalog);
+  const log = jest.fn();
+  for (const scalars of [family().provider(), catalog.provider({ core: false })])
+    expect(() => unit.link({ log, scalars })).toThrow();
+  expect(log).not.toHaveBeenCalled();
+  const { run } = unit.link({ log, scalars: catalog.provider() });
+  expect(evaluate).not.toHaveBeenCalled();
+  evaluate.mockImplementationOnce(([x]) => x.engine.True);
+  expect(() => run({ x: 1 })).toThrow(/service failed/);
+  expect(evaluate).toHaveBeenCalledTimes(1);
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(run({ x: 1 })).toBe('abc');
+  catalog.retire();
+  expect(() => run({ x: 1 })).toThrow(/Stale/);
+});
+
+test('replacing a standard table entry invalidates a new link', () => {
+  const catalog = family();
+  const unit = program('print(1)\ntoUpperCase("x")', catalog);
+  const table = CORE_LIBRARY.find((t) => t.ToUpperCase)!;
+  const previous = table.ToUpperCase;
+  const log = jest.fn();
+  try {
+    Reflect.set(table, 'ToUpperCase', { ...previous });
+    expect(() => unit.link({ log, scalars: catalog.provider() })).toThrow(/Stale/);
+    expect(build('toUpperCase("abc")', catalog).kind).toBe('declined');
+    const independent = program('toLowerCase("ABC")', catalog);
+    expect(independent.link({ scalars: catalog.provider() }).run({ x: 1 })).toBe('abc');
+  } finally {
+    Reflect.set(table, 'ToUpperCase', previous);
+  }
+  expect(log).not.toHaveBeenCalled();
+});
+
+test('the catalog cannot authorize local bindings or unproved arguments', () => {
+  const catalog = family();
+  expect(compileEpsil('ToUpperCase', {
+    structured: true, inputs: { ToUpperCase: 'real' }, catalog,
+  }).kind).toBe('declined');
+  for (const arg of ['echoNumbers([x*x])', 'echoText("e\u0301")', 'echoText([1])'])
+    expect(build('print(1)\n' + arg, catalog).kind).not.toBe('compiled');
+  const local = program('function echoText(t){t+2}\nechoText(x)', catalog);
+  expect(local.services).toEqual([]);
+  expect(local.link().run({ x: 3 })).toBe(5);
+});
+
+test('validation owns its samples and rejects unsafe signatures', () => {
+  const args = [[true]];
+  const expected = [true];
+  const make = (signature: string) => new ScalarCatalog({
+    contract: 'value-v1',
+    definitions: { testFlags: { signature, evaluate: first } },
+    cases: { testFlags: [{ args, expected }] },
+  });
+  const catalog = make('(list<boolean>) -> list<boolean>');
+  args[0][0] = false;
+  expected.length = 0;
+  catalog.validate();
+  for (const sig of ['(any) -> string', '(real) console -> real', '(list<list<real>>) -> string'])
+    expect(() => make(sig)).toThrow();
+});
+
+test('the same definition selects a retained native kernel or a Core value call', () => {
+  const name = 'trialSize';
+  const entry = {
+    signature: '(list<real>) -> real',
+    evaluate: COLLECTIONS_LIBRARY.Length.evaluate,
+  };
+  registerValueFamily(
+    [{ [name]: entry }],
+    { [name]: [{ args: [[1, 2]], expected: 2 }] },
+    { [name]: [denseLength] }
+  );
+  expect(Object.hasOwn(COLLECTIONS_LIBRARY, name)).toBe(false);
+  Object.defineProperty(COLLECTIONS_LIBRARY, name, {
+    value: entry, enumerable: true, configurable: true,
+  });
+  try {
+    const catalog = family();
+    catalog.validate();
+    const source = 'trialSize([x,2,3])';
+    const native = program(source, catalog);
+    expect(native.services).toEqual([]);
+    expect(native.selection?.tensors).toEqual(['Length.dense']);
+    const core = compileEpsil(source, {
+      structured: true, inspectSelection: true, catalog,
+      inputs: { x: 'real' }, listProviders: new ListProviders([]),
+    });
+    if (core.kind !== 'compiled') throw Error(core.message);
+    expect(core.program.selection!.entries[0].route).toBe('injected-core');
+    const linked = core.program.link({ scalars: catalog.provider() });
+    for (const x of [1, 4]) {
+      expect(native.link().run({ x })).toBe(3);
+      expect(linked.run({ x })).toBe(3);
+    }
+  } finally {
+    Reflect.deleteProperty(COLLECTIONS_LIBRARY, name);
+  }
+});
+
+test('conformance checks exact literals against the inexact value route', () => {
+  const catalog = new ScalarCatalog({
+    contract: 'value-v1',
+    definitions: {
+      exactTrial: {
+        signature: '(real) -> boolean',
+        evaluate: ([x]) => isNumber(x) && x.isExact ? x.engine.True : x.engine.False,
+      },
+    },
+    cases: { exactTrial: [{ args: [2], expected: false }] },
+  });
+  expect(() => catalog.validate()).toThrow(/conformance/);
+});
+
+test('a replaced list iterator fails before print and leaves text-only links usable', () => {
+  const catalog = family();
+  const unit = program('print(1)\nstringJoin(["a","b"])', catalog);
+  const other = program('toUpperCase("a")', catalog);
+  const log = jest.fn();
+  const previous = COLLECTIONS_LIBRARY.List;
+  const handlers = Reflect.get(previous, 'collection')!;
+  const iterator = handlers.iterator;
+  try {
+    handlers.iterator = jest.fn();
+    expect(() => unit.link({ log, scalars: catalog.provider() })).toThrow(/list transport/);
+    expect(log).not.toHaveBeenCalled();
+    expect(other.link({ scalars: catalog.provider() }).run({ x: 0 })).toBe('A');
+    expect(handlers.iterator).not.toHaveBeenCalled();
+  } finally {
+    handlers.iterator = iterator;
+  }
+});

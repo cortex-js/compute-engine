@@ -1,3 +1,4 @@
+import { registerValueFamily } from './machine-alternatives.js';
 import { rederiveReadersOfRedeclared } from './redeclaration.js';
 import {
   isMultiPosition,
@@ -16805,6 +16806,18 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
     },
   },
 ];
+
+// Total for proven string operands and flat lists of strings. The scalar
+// case mappings require no broadcasting on this restricted domain.
+registerValueFamily(CORE_LIBRARY, {
+  ToUpperCase: [{ args: ['straße'], expected: 'STRASSE' }],
+  ToLowerCase: [{ args: ['ΟΣ'], expected: 'ος' }],
+  CaseFold: [{ args: ['ΟΣ'], expected: 'οσ' }],
+  StringJoin: [
+    { args: [['a', 'b']], expected: 'ab' },
+    { args: [['a', 'b'], '-'], expected: 'a-b' },
+  ],
+});
 
 /**
  * Make the exact number literals in a result of `N` inexact.

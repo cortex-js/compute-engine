@@ -31,25 +31,85 @@ export const numericSort: MachineAlternative<'fresh-real-list'> = Object.freeze(
 
 // Keep registration private. In particular a host copying a public
 // definition table does not copy a capability to use a native kernel.
+export type ValueCase = { args: readonly unknown[]; expected: unknown };
+// Each catalog revision owns its examples. Valid lists are flat and
+// contain only primitive cells. Preserve holes for the codec to reject.
+export function snapshotCases(samples: readonly ValueCase[]) {
+  function copy(x: unknown) {
+    if (!Array.isArray(x)) return x;
+    if ('_tuple' in x || '_array' in x || '_set' in x)
+      throw new TypeError('Expected a plain list in a value case.');
+    return Object.freeze(x.slice());
+  }
+  return Object.freeze(samples.map(({ args, expected }) =>
+    Object.freeze({ args: Object.freeze(args.map(copy)), expected: copy(expected) })
+  ));
+}
+
 type Registration = {
   name: string;
   snapshot: object;
+  listHandlers?: object;
+  cases?: readonly ValueCase[];
   alternatives: readonly MachineAlternative[];
 };
 
 const registrations = new WeakMap<object, Registration>();
-const installed = new WeakMap<object, readonly MachineAlternative[]>();
+const installed = new WeakMap<object, Registration>();
+
+// List-valued calls depend on the installed collection handlers as well
+// as the operator itself. A public table can replace either before link.
+export function registerListTransport(table: SymbolDefinitions) {
+  const entry = table.List;
+  const handlers = Reflect.get(entry, 'collection');
+  registrations.set(entry, {
+    name: 'List',
+    snapshot: { ...entry },
+    listHandlers: { ...handlers },
+    alternatives: Object.freeze([]),
+  });
+}
+
+export function hasListTransport(definition: object) {
+  return !!installed.get(definition)?.listHandlers;
+}
+
+// Scan table entries without materializing every lazy operator. The
+// installed definition must still present the same registration.
+export function* valueFamilyNames(tables: readonly SymbolDefinitions[]) {
+  for (const table of tables)
+    for (const [name, entry] of Object.entries(table)) {
+      const registration = registrations.get(entry);
+      if (registration?.cases && registration.name === name) yield name;
+    }
+}
+
+// Attest a family at its definition site. Only these exact installed
+// definitions may use the eager value ABI. Keep the cases with the
+// registration so a new member needs no entry in the compiler.
+export function registerValueFamily(
+  tables: readonly SymbolDefinitions[],
+  cases: Readonly<Record<string, readonly ValueCase[]>>,
+  alternatives: Readonly<Record<string, readonly MachineAlternative[]>> = {}
+) {
+  for (const [name, samples] of Object.entries(cases)) {
+    const table = tables.find((t) => Object.hasOwn(t, name));
+    if (!table || !samples.length) throw new Error('Missing value family member ' + name);
+    registerAlternatives(table, name, alternatives[name] ?? [], samples);
+  }
+}
 
 export function registerAlternatives(
   table: SymbolDefinitions,
   name: string,
-  alternatives: readonly MachineAlternative[]
+  alternatives: readonly MachineAlternative[],
+  cases?: readonly ValueCase[]
 ) {
   const entry = table[name];
   if (
     !Object.hasOwn(table, name) ||
     !entry ||
-    !alternatives.length ||
+    (!alternatives.length && !cases?.length) ||
     registrations.has(entry) ||
     new Set(alternatives.map((a) => a.id)).size !== alternatives.length
   )
@@ -57,6 +117,7 @@ export function registerAlternatives(
   registrations.set(entry, {
     name,
     snapshot: { ...entry },
+    cases: cases && snapshotCases(cases),
     alternatives: Object.freeze([...alternatives]),
   });
 }
@@ -70,22 +131,33 @@ export function alternativesAtInstall(
 ) {
   const registration = registrations.get(entry);
   if (!registration || registration.name !== name) return;
-  const { snapshot, alternatives } = registration;
+  const { snapshot, listHandlers } = registration;
+  if (listHandlers) {
+    const handlers = Reflect.get(installedEntry, 'collection');
+    if (!handlers || !matches(handlers, listHandlers)) return;
+  }
+  if (matches(installedEntry, snapshot)) return registration;
+}
+
+function matches(installedEntry: object, snapshot: object) {
   const keys = Object.keys(snapshot);
-  if (
+  return (
     Object.keys(installedEntry).length === keys.length &&
     keys.every((k) => Object.is(Reflect.get(installedEntry, k), Reflect.get(snapshot, k)))
-  )
-    return alternatives;
+  );
 }
 
 export function bindAlternatives(
   definition: object,
-  alternatives: readonly MachineAlternative[] | undefined
+  alternatives: Registration | undefined
 ) {
   if (alternatives) installed.set(definition, alternatives);
 }
 
 export function machineAlternatives(definition: object) {
-  return installed.get(definition);
+  return installed.get(definition)?.alternatives;
+}
+
+export function valueCases(definition: object) {
+  return installed.get(definition)?.cases;
 }

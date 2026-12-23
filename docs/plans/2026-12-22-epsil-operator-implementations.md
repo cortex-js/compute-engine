@@ -488,6 +488,88 @@ only in the calendar's clock literal. In each profile 26 compiled,
 error in optimization remained. Twelve declined and four were invalid.
 The two multi-file examples still need module linking.
 
+## Eager values after Gate 4
+
+The private standalone catalog accepts a second contract, `value-v1`.
+It is opt-in. The public compiler, host policies, precision settings
+and the original `scalar-v1` restrictions stay unchanged. The existing
+`scalars` link slot carries the provider for either contract. There is
+one selection plan, one site table and one runtime call per reached
+occurrence. Preparation and linking never run conformance examples.
+
+### Adding a member
+
+For a standard family, attach `registerValueFamily` to its definition
+tables, as in the [text library](../../src/compute-engine/library/core.ts).
+Supply input and expected output examples for every supported arity.
+The optional third argument gives ordered native alternatives for the
+same definitions. The library author promises a total, synchronous,
+effect-free value operation with no dependence on the caller's scope,
+evaluation time, exactness of an integer literal or hidden state.
+The catalog checks shapes and handlers. Its `validate()` method compares
+examples through ordinary Core evaluation and the machine value adapter,
+including exact integers where available. These examples cannot prove
+the author's promise for all operands.
+
+Use a private `ScalarCatalog` with `contract: 'value-v1'` and
+`standard: true` to include those families. New private definitions
+can also be supplied as a table with matching cases. The
+[integration tests](../../test/epsil/machine-value-catalog.test.ts)
+add operations after compiler import, exercise both routes on a single
+definition and verify repeated execution with live inputs. The
+[inventory](../../scripts/epsil-library.ts) reports the attached
+capability under `valueV1.attested` separately from scalar-v1 eligibility.
+
+### Selection and transport
+
+Semantic refusals precede selection. A proven native alternative wins,
+then an existing service of the right arity, then the Core value call.
+For differential testing only, `preferCore: true` moves a proven value
+call ahead of the existing service. Native alternatives keep priority.
+Missing providers fail at link. A stale standard definition declines
+when used and a replacement between preparation and link invalidates
+that link. A list call also checks the installed List handlers.
+Unrelated retained sites stay usable. There is no retry after entry.
+
+Core selects a signature before erasure. Arity must identify one
+layout, including an optional tail on a single signature. The slot key
+includes the supplied arity. An elementwise handler can participate
+only with proven scalar operands. Held expressions, callbacks, generics,
+variadic calls and uncertain representations remain outside this ABI.
+
+The [boundary proof](../../src/epsil/machine-value-boundary.ts) pairs
+source operands with checked expressions. It accepts finite machine
+reals from literals or snapshotted real inputs, boolean and string
+literals, and flat dense homogeneous lists of those values. A text
+parameter accepting either a character or a string can receive a proven
+string. Character identity, tagged arrays, tuples and sets cannot cross
+as ordinary values. Text that Core would change during normalization or
+surrogate repair lacks lossless input evidence. Nested calls require
+independent evidence for the same checked occurrence. Numeric results
+can be nonfinite, so nested real and real-list producers do not supply
+finite input evidence. List results are copied on every call.
+
+Four existing operators carry registrations for this trial, ToUpperCase,
+ToLowerCase, CaseFold and StringJoin. No operator-specific compiler
+branches were added or removed. The existing machine implementations
+remain available. No application speedup or wider default is implied.
+
+### Application check
+
+On 2026-12-23, enabling the standard value catalog with ordinary
+priority preserved every selection in both arithmetic profiles on
+42 single-file applications. Each profile retained 86 StringJoin,
+seven CaseFold, five ToUpperCase and three ToLowerCase sites on their
+existing services. The comparison tests compatibility. The focused
+fixtures separately exercise the injected route and provider selection.
+
+Results, diagnostics, logs and replay matched with the catalog disabled.
+Generated code matched apart from the calendar clock literal. As at
+Gate 4, 26 compiled, 25 completed twice and ten passed every check.
+Optimization still stopped at the real substitution guard. Twelve
+declined, four were invalid and the two multi-file applications remain
+outside this run.
+
 ## Review decisions
 
 Independent Codex and Claude reviews identified open dispatch and

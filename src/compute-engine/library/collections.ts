@@ -1,4 +1,9 @@
-import { denseLength, numericSort, registerAlternatives } from './machine-alternatives.js';
+import {
+  denseLength,
+  numericSort,
+  registerAlternatives,
+  registerListTransport,
+} from './machine-alternatives.js';
 import {
   PER_ELEMENT_SUPPLY,
   BOOLEAN_PREDICATE,
@@ -27100,6 +27105,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
   },
 };
 
+registerListTransport(COLLECTIONS_LIBRARY);
 registerAlternatives(COLLECTIONS_LIBRARY, 'Length', [denseLength]);
 registerAlternatives(COLLECTIONS_LIBRARY, 'Sort', [numericSort]);
 

@@ -282,7 +282,7 @@ function compileUnit(
   const ce = catalog?.engine() ?? new ComputeEngine({ precision: 'machine' });
   const names = Object.keys(inputs);
   for (const name of names) {
-    if ((host && ce.lookupDefinition(name)) || catalog?.has(name))
+    if ((host && ce.lookupDefinition(name)) || catalog?.reservesInput(name))
       return {
         kind: 'declined',
         message: 'An input shadows a library name.',

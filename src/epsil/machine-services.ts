@@ -321,24 +321,34 @@ export function planServices(
 ): ReadonlyMap<Node, ServiceCall> {
   const calls = new Map<Node, ServiceCall>();
   const slots = new Map<string, number>();
+  // A nested producer must qualify independently, under the same lexical
+  // binding and priority rules as the outer call.
+  function eligible(node: Node, preferCore: boolean) {
+    const name = operator(node);
+    return !!name && !context.standard.has(node) &&
+      context.key(node, name) === name &&
+      (preferCore || !acceptsArity(name, context.callArity(node)));
+  }
   for (const node of nodes) {
     const module = context.standard.get(node);
     const head = operator(node) || symbol(node);
     if (!module && (!head || context.key(node, head) !== head)) continue;
     const name = module ?? (head === 'Choose' ? 'Binomial' : head);
     if (!name) continue;
-    const scalar = context.scalar?.(node, context.checked.get(node));
     const general = signatures.get(name);
     const known = general || mathHeads.has(name);
-    if (!scalar && !known && !operator(node)) continue;
+    if (!known && !operator(node)) continue;
     const arity = module ? operands(node).length - 1 : context.callArity(node);
     // A semantic refusal applies to every route. A missing general service
     // or arity says nothing about a definition's registered alternatives.
     let reason = known ? semanticRefusal(node, name, context) : undefined;
     const alternative =
-      reason || scalar || module
+      reason || module
         ? undefined
         : listAlternative(node, arity, context);
+    const scalar = alternative || reason || module
+      ? undefined
+      : context.scalar?.(node, context.checked, eligible);
     if (!scalar && !alternative && !known) continue;
     const legacy = !scalar && !alternative;
     if (legacy && !reason && !acceptsArity(name, arity))
