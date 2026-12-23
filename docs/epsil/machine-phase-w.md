@@ -66,7 +66,91 @@ although Core orders one and preserves an unevaluated Sort for the other.
 The remaining decline is a list-valued And. These cases pinpoint the
 first barrier without implying how later stages would behave.
 
-Next, record the retained implementation and dependencies per occurrence,
-including calls eliminated by fusion. Compare the result against current
-emission before changing selection. Keep the application census separate
-from these small tests.
+## Inspect the selected implementations
+
+The private structured compiler accepts `inspectSelection: true`. The
+[report](../../src/epsil/machine-selection.ts) is available on a successful
+compilation as `program.selection`. Ordinary compilation omits that property.
+There is no change to the public scalar host. Run the first command for
+the library examples. Run the other two under the shared box lock for the
+applications.
+
+```sh
+node --import tsx scripts/epsil-library.ts --selection
+node --import tsx scripts/epsil-structured.mts --selection
+node --import tsx scripts/epsil-structured.mts --selection --words
+```
+
+All three commands compile without running the resulting programs. The
+library command writes one JSON array. The application commands write one
+JSON object per entry. For each single-file application they also compile
+with inspection disabled and compare emitted JavaScript and external
+requirements or the complete failure diagnostic. A discrepancy fails the
+command. Multi-file entries still need module linking.
+
+Read `entries` as decisions made during lowering. A loop can execute one
+entry many times. A conditional can skip it altogether. A single source
+operation can also require multiple decisions. Each entry carries the
+operator or implementation name and a copy of its source range when
+available. The entries and dependency arrays are frozen.
+
+| Route | Interpretation |
+| --- | --- |
+| `linked` | A retained reference to a runtime slot. Check arity and backing math or tensor kernels separately. |
+| `activation` | The runtime supplies the operation for each run. |
+| `slice`, `words` | The shared IR accepted a numerical slice or the private bounded integer path selected a kernel. Only successful slices publish their operations. |
+| `native`, `control`, `literal` | Direct scalar comparison, conditional or logical control, list or dictionary construction. |
+| `helper` | A direct helper such as residue, incremental update or substitution. |
+| `prepared-core`, `injected-core` | A Core result prepared once or a call requiring the live solver at link time. |
+| `solver`, `formula` | A prepared numerical model or a symbolic kernel. |
+| `log` | A console output site. |
+
+The top-level `services` list describes the host's obligations. The
+selection's `math` and `tensors` lists give the retained kernel requirements,
+including implicit dependencies. Slot numbers can have gaps after fusion.
+In `[log(100),log(8,2),log(100)]` all three calls use slot zero, but both
+`Log/1` and `Log/2` are required. The
+[selection tests](../../test/epsil/machine-selection.test.ts) check this
+and compare execution with the expected values.
+
+The 37 library examples produce 32 compiled programs and five declines.
+The compiled examples contain 32 linked references, three list literals
+and one control decision. The inline sort key accounts for a second
+reference in one program. Even integer Sort uses a linked service here.
+
+The report covers retained service references and selected specialized
+paths. It omits some structural operations, direct helpers, user function
+calls and the interiors of prepared templates. Absence from the trace
+cannot establish lack of support. Treat the report as evidence for
+designing the manifest. The linker still uses the existing service plan.
+
+## Application baseline
+
+Both arithmetic profiles matched their uninspected controls on all 42
+single-file programs at `52d165a4d` with inspection added. Each profile
+compiled 26, declined 12 and reported four invalid inputs. Two further
+entries require module linking. This comparison checks compilation only.
+
+| Recorded decisions across 26 compiled programs | Ordinary | Bounded integers |
+| --- | ---: | ---: |
+| Linked references | 15,254 | 15,244 |
+| Distinct slots summed per unit | 1,427 | 1,424 |
+| Distinct linked names across units | 290 | 290 |
+| Direct helpers recorded | 417 | 415 |
+| Operations accepted in numerical slices | 120 | 120 |
+| Bounded integer kernels | 0 | 6 |
+| Prepared Core results | 3 | 3 |
+| Numerical solver sites | 5 | 5 |
+
+In ordinary mode the most frequent linked name is At with 2,119 references.
+Length has 622. Sort has 65 across 18 programs, with 39 unary and 26 binary
+references. These counts describe emitted references, so they cannot
+establish where execution spends time. They exclude specialized routes
+such as a pipe with a Sort stage. Helper names can denote pipe modes and
+formula names can be local bindings. The 114 linked references without a
+source range all refer to Not.
+
+Use Sort to test sharing a slot across calls with compatible contracts
+and separating slots when argument representations require different
+implementations. Keep At and Length as controls for frequent operations
+where adding a per-access type test would be expensive.

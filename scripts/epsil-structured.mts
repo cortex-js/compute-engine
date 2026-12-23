@@ -1,6 +1,8 @@
 /** Closed machine programs only. Run the corpus under the shared box lock.
  * Pass --words after --json or --compare to select the private integer pilot.
- * With explicit application names require every one to pass. */
+ * --selection [--words] emits compile-only JSON lines with a parity check.
+ * For execution with explicit names require every application to pass. */
+import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { ComputeEngine, isString } from '../src/compute-engine.js';
 import { executeEpsil } from '../src/epsil/execute-epsil.js';
@@ -8,7 +10,8 @@ import { compileEpsil } from '../src/epsil/compile-program.js';
 
 const root = 'test/epsil/applications/';
 const args = process.argv.slice(2);
-const json = args[0] === '--json';
+const inspectSelection = args[0] === '--selection';
+const json = inspectSelection || args[0] === '--json';
 if (json) args.shift();
 const compare = !json && args[0] === '--compare';
 if (compare) args.shift();
@@ -45,7 +48,21 @@ for (const file of selected) {
     const result = compileEpsil(source, {
       structured: true,
       experimentalWords,
+      inspectSelection,
     });
+    if (inspectSelection) {
+      const baseline = compileEpsil(source, { structured: true, experimentalWords });
+      if (result.kind === 'compiled') {
+        assert(baseline.kind === 'compiled', 'Selection changed admission.');
+        const { selection, code, services } = result.program;
+        assert(selection, 'Missing selection.');
+        assert.equal(code, baseline.program.code, 'Selection changed emission.');
+        assert.deepEqual(services, baseline.program.services);
+        console.log(JSON.stringify({ name, kind: result.kind, services, selection }));
+        continue;
+      }
+      assert.deepEqual(result, baseline, 'Selection changed diagnostics.');
+    }
     if (result.kind !== 'compiled') {
       const [a, b] = result.range;
       const site = source.slice(a, Math.min(a + 58, b)).replaceAll('\n', ' ');
@@ -119,7 +136,7 @@ for (const file of selected) {
       );
     }
   } catch (e) {
-    if (compare) differences++;
+    if (compare || inspectSelection) differences++;
     if (json)
       console.log(
         JSON.stringify({
@@ -133,5 +150,5 @@ for (const file of selected) {
   }
 }
 if (!json) console.log(passed + '/' + selected.length + ' passed twice');
-if (differences || (args.length && passed !== selected.length))
+if (differences || (!inspectSelection && args.length && passed !== selected.length))
   process.exitCode = 1;
