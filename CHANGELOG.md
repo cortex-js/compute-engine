@@ -16,6 +16,14 @@
 
 ### Behavior Changes
 
+- **`And`, `Or` and `Implies` give an error for an operand whose value is not a
+  boolean** (CE-4096), as `Xor` does. With `g` declared `(any) -> any` and
+  returning its argument, `And(p, g(5))` was `p && 5` and `And(True, g(5))` was
+  `5`: both are now the `incompatible-type` error of the operand. An operand
+  that decides the result still decides it: `And(g(5), False)` is `False`. The
+  condition of an `If` or a `Which` gives the same error:
+  `If(And(p, g(5)), 1, 2)` stayed unevaluated.
+
 - **A wrong argument in a spread of a literal list is reported before the program
   runs** (CE-4094), as for a literal tuple. `sin(...[1, 2])` gave the
   `unexpected-argument` error only as its value, and now also gives a

@@ -1572,29 +1572,6 @@ describe('And/Or are SHORT-CIRCUIT forms (fixed 2026-08-15)', () => {
       expect(e.N().has('Pi')).toBe(false);
     });
 
-    it.each(['Nand', 'Nor', 'Implies'])(
-      '%s: an operand whose value is not a boolean gives the error of that operand',
-      async (head) => {
-        const ce = new ComputeEngine();
-        ce.declare('g', {
-          signature: '(any) -> any',
-          evaluate: ([x]: any) => x,
-        });
-        ce.declare('p', 'boolean');
-        const e = ce.expr([head, 'p', ['g', 5]]);
-        const value = e.evaluate();
-        // One frame, that of the connective, with the failed operand.
-        expect(value.json).toEqual([
-          'Error',
-          ['ErrorCode', "'incompatible-type'", "'boolean'", "'5'"],
-          5,
-          ['ErrorTrace', ['ErrorFrame', `'${head}'`, 2]],
-        ]);
-        expect(value.evaluate().isSame(value)).toBe(true);
-        expect((await e.evaluateAsync()).isSame(value)).toBe(true);
-      }
-    );
-
     it('an absent operand of a held Nor is written False', () => {
       const ce = new ComputeEngine();
       ce.declare('h', {
@@ -1636,6 +1613,182 @@ describe('And/Or are SHORT-CIRCUIT forms (fixed 2026-08-15)', () => {
         expect(e.evaluate().evaluate().json).toEqual(held);
         const value = await e.evaluateAsync();
         expect(value.evaluate().json).toEqual(held);
+      }
+    );
+  });
+
+  describe('an operand whose value is not a boolean is a failed operand (CE-4096)', () => {
+    const newEngine = () => {
+      const ce = new ComputeEngine();
+      ce.declare('p', 'boolean');
+      ce.declare('g', {
+        signature: '(any) -> any',
+        evaluate: ([x]: any) => x,
+      });
+      return ce;
+    };
+    /** The error for the value 5, with the breadcrumb `frames`. */
+    const five = (...frames: [string, number][]) => [
+      'Error',
+      ['ErrorCode', "'incompatible-type'", "'boolean'", "'5'"],
+      5,
+      ['ErrorTrace', ...frames.map(([op, i]) => ['ErrorFrame', `'${op}'`, i])],
+    ];
+    /** The value of `expr`, which both routes must give. */
+    const both = async (expr: any) => {
+      const value = newEngine().expr(expr).evaluate();
+      const asyncValue = await newEngine().expr(expr).evaluateAsync();
+      expect(asyncValue.json).toEqual(value.json);
+      return value.json;
+    };
+
+    it('the program of the issue gives the error', () => {
+      const ce = new ComputeEngine();
+      ce.declare('p', 'boolean');
+      ce.declare('g', { signature: '(any) -> any', evaluate: ([x]) => x });
+      const value = (e: any) => ce.expr(e).evaluate().json;
+      expect(value(['And', 'p', ['g', 5]])).toEqual(five(['And', 2]));
+      expect(value(['Or', 'p', ['g', 5]])).toEqual(five(['Or', 2]));
+      expect(value(['And', 'True', ['g', 5]])).toEqual(five(['And', 2]));
+      expect(value(['Implies', 'True', ['g', 5]])).toEqual(
+        five(['Implies', 2])
+      );
+      expect(value(['Xor', 'p', ['g', 5]])).toEqual(five(['Xor', 2]));
+    });
+
+    it.each(['And', 'Or', 'Nand', 'Nor', 'Implies'])(
+      '%s: the error has one frame, at the position of the operand',
+      async (head) => {
+        expect(await both([head, 'p', ['g', 5]])).toEqual(five([head, 2]));
+        expect(await both([head, ['g', 5], 'p'])).toEqual(five([head, 1]));
+        // Equal operands are not reduced to one, or to `True`.
+        expect(await both([head, ['g', 5], ['g', 5]])).toEqual(five([head, 1]));
+      }
+    );
+
+    it.each(['And', 'Or', 'Nand', 'Nor', 'Implies'])(
+      '%s: the condition of If and Which gives the same error',
+      async (head) => {
+        expect(await both(['If', [head, 'p', ['g', 5]], 1, 2])).toEqual(
+          five([head, 2], ['If', 1])
+        );
+        expect(await both(['If', [head, ['g', 5], 'p'], 1, 2])).toEqual(
+          five([head, 1], ['If', 1])
+        );
+        expect(
+          await both(['Which', [head, 'p', ['g', 5]], 1, 'True', 2])
+        ).toEqual(five([head, 2], ['Which', 1]));
+      }
+    );
+
+    it('an operand that decides wins, before or after the failed operand', async () => {
+      for (const [expr, expected] of [
+        [['And', ['g', 5], 'False'], 'False'],
+        [['And', ['g', 5], ['g', 'Missing']], 'False'],
+        [['Or', ['g', 5], 'True'], 'True'],
+        [['Nand', ['g', 5], 'False'], 'True'],
+        [['Nor', ['g', 5], 'True'], 'False'],
+        [['Implies', ['g', 5], 'True'], 'True'],
+        [['Implies', 'False', ['g', 5]], 'True'],
+      ] as [any, string][]) {
+        expect(await both(expr)).toBe(expected);
+        expect(await both(['If', expr, 1, 2])).toBe(
+          expected === 'True' ? 1 : 2
+        );
+      }
+    });
+
+    it('the error is the one of the first failed operand', async () => {
+      const failed = ['g', ['Error', "'x'"]];
+      expect(await both(['And', ['g', 5], failed])).toEqual(five(['And', 1]));
+      expect(JSON.stringify(await both(['And', failed, ['g', 5]]))).toContain(
+        "'x'"
+      );
+      expect(await both(['If', ['And', ['g', 5], failed], 1, 2])).toEqual(
+        five(['And', 1], ['If', 1])
+      );
+    });
+
+    it('a list operand has the error only in the cells that are not decided', async () => {
+      const list = ['List', 'True', 'False'];
+      const cells = ['List', five(['And', 2]), 'False'];
+      expect(await both(['And', list, ['g', 5]])).toEqual(cells);
+      expect(await both(['And', ['g', list], ['g', 5]])).toEqual(cells);
+    });
+
+    it('a list operand with no value does not hide the error', () => {
+      const ce = newEngine();
+      ce.declare('L', 'list<boolean>');
+      expect(ce.expr(['And', 'L', ['g', 5]]).evaluate().json).toEqual(
+        five(['And', 2])
+      );
+      expect(ce.expr(['And', 'L', ['g', 5], 'False']).evaluate().json).toBe(
+        'False'
+      );
+    });
+
+    it.each(['And', 'Or', 'Nand', 'Nor', 'Implies'])(
+      '%s: a condition with a list operand names the connective as written',
+      (head) => {
+        const ce = newEngine();
+        ce.declare('L', 'list<boolean>');
+        const value = (e: any) => ce.expr(e).evaluate().json;
+        expect(value(['If', [head, 'L', ['g', 5]], 1, 2])).toEqual(
+          five([head, 2], ['If', 1])
+        );
+        // The condition is the list that the connective gives.
+        const call = [head, ['List', 'True', 'False'], ['g', 5]];
+        expect(value(['If', call, 1, 2])).toEqual(['If', value(call), 1, 2]);
+        // The first failed operand gives the error, also beside a list.
+        const failed = ['g', ['Error', "'x'"]];
+        if (head !== 'Implies')
+          expect(value(['If', [head, ['g', 5], 'L', failed], 1, 2])).toEqual(
+            five([head, 1], ['If', 1])
+          );
+        // A list of booleans selects at each position.
+        for (const q of ['True', 'False']) {
+          const mask = [head, ['List', 'True', 'False'], ['g', q]];
+          expect(value(['If', mask, 1, 2])).toEqual([
+            'List',
+            ...(value(mask) as any[])
+              .slice(1)
+              .map((x) => (x === 'True' ? 1 : 2)),
+          ]);
+        }
+      }
+    );
+
+    it('a value that can still be a boolean is kept', () => {
+      const ce = newEngine();
+      ce.declare('w', 'any');
+      const held = ce.expr(['And', 'p', ['g', 'w']]).evaluate();
+      expect(held.json).toEqual(['And', 'p', 'w']);
+      ce.assign('w', 5);
+      expect(held.evaluate().json).toEqual(five(['And', 2]));
+      ce.assign('w', true);
+      expect(held.evaluate().json).toBe('p');
+    });
+
+    it.each([
+      'real',
+      'string',
+      'boolean',
+      'boolean | real',
+      'any',
+      'error',
+      'never',
+      'list<real>',
+      'set<real>',
+      'tuple<real, real>',
+      'nothing',
+    ])(
+      'a symbol of type %s is refused as a value when it is refused as written',
+      (type) => {
+        const ce = newEngine();
+        ce.declare('v', type);
+        const written = ce.expr(['And', 'p', 'v']).evaluate();
+        const value = ce.expr(['And', 'p', ['g', 'v']]).evaluate();
+        expect(value.json).toEqual(written.json);
       }
     );
   });

@@ -31,12 +31,12 @@ import {
   sym,
 } from '../boxed-expression/type-guards.js';
 import { CLAUSE_ROLE, RAW_ROLE, operandRolesFrom } from './operand-roles.js';
-import { validateArguments } from '../boxed-expression/validate.js';
-import { flatten } from '../boxed-expression/flatten.js';
 import {
-  markErrorFramedByNode,
-  withErrorFrames,
-} from '../boxed-expression/error-value.js';
+  nonBooleanOperandError,
+  validateArguments,
+} from '../boxed-expression/validate.js';
+import { flatten } from '../boxed-expression/flatten.js';
+import { markErrorFramedByNode } from '../boxed-expression/error-value.js';
 import { canonicalOperandsAfterTests } from '../boxed-expression/type-test-narrowing.js';
 import { withCallableBinding } from '../boxed-expression/binders.js';
 import { isOperatorDef } from '../boxed-expression/utils.js';
@@ -44,7 +44,6 @@ import { runWithEvaluationEffects } from '../effects-registry.js';
 import {
   isCollectionShaped,
   isFiniteBroadcastParticipant,
-  isTuple,
   isUnresolvedCollectionOperand,
 } from '../collection-utils.js';
 import {
@@ -232,7 +231,8 @@ function narrowedShortCircuitOperands(
  * SCALAR application (no operand is collection-shaped, see
  * `isElementwiseOperand`): evaluate the operands left to right and stop at
  * the first `decider` (`False` for `And`, `True` for `Or`). An operand that
- * evaluates to an error does NOT stop the walk: the result does not depend on
+ * evaluates to an error, or to a value that is not a boolean (`g(5)` with
+ * `g: (any) -> any`), does NOT stop the walk: the result does not depend on
  * the order of the operands (three-valued, Kleene logic), so a decider after
  * the failed operand still decides (`Or(err, True)` is `True`, as
  * `Or(True, err)` is). When no operand decides, the result is the error of
@@ -274,32 +274,18 @@ function evaluateShortCircuit(
     const evalOptions = evaluateOptionsOf(options);
     const elementwise = ops.some(isCollectionShaped);
     const values: Expression[] = [];
-    let failed: Expression | undefined = undefined;
     for (let i = 0; i < ops.length; i++) {
-      const v = refuseTuple(
-        ce,
-        ops[i].evaluate(evalOptions),
-        elementwise,
-        name,
-        i,
-        options.expression
-      );
-      if (!elementwise) {
-        const decided = decide(ce, v, i);
-        if (decided) return decided;
-        if (!v.isValid) {
-          failed ??= v;
-          continue;
-        }
-      }
+      const v = ops[i].evaluate(evalOptions);
+      const decided = elementwise ? undefined : decide(ce, v, i);
+      if (decided) return decided;
       values.push(v);
     }
-    if (failed) return failed;
     return finishShortCircuit(
       ce,
       name,
       ops,
       values,
+      elementwise,
       decide,
       reduce,
       evalOptions,
@@ -322,32 +308,18 @@ function evaluateShortCircuitAsync(
     const evalOptions = evaluateOptionsOf(options);
     const elementwise = ops.some(isCollectionShaped);
     const values: Expression[] = [];
-    let failed: Expression | undefined = undefined;
     for (let i = 0; i < ops.length; i++) {
-      const v = refuseTuple(
-        ce,
-        await ops[i].evaluateAsync(evalOptions),
-        elementwise,
-        name,
-        i,
-        options.expression
-      );
-      if (!elementwise) {
-        const decided = decide(ce, v, i);
-        if (decided) return decided;
-        if (!v.isValid) {
-          failed ??= v;
-          continue;
-        }
-      }
+      const v = await ops[i].evaluateAsync(evalOptions);
+      const decided = elementwise ? undefined : decide(ce, v, i);
+      if (decided) return decided;
       values.push(v);
     }
-    if (failed) return failed;
     return finishShortCircuit(
       ce,
       name,
       ops,
       values,
+      elementwise,
       decide,
       reduce,
       evalOptions,
@@ -357,33 +329,28 @@ function evaluateShortCircuitAsync(
 }
 
 /**
- * The evaluated operand `v` of a short-circuit connective, or the
- * `incompatible-type` error when it is a tuple: a tuple is one value, never
- * a boolean, and no connective maps over its components
- * (`docs/plans/2026-12-10-tuple-is-a-point.md`). The error is a failed
- * operand, so a decisive operand still decides (`And(False, (1, 2))` is
- * `False`). Over a list operand (`elementwise`) the cells are read by the
- * element-wise route instead. The error has the frame of `operator` at the
- * position `index` of the operand, as a refusal of the evaluation has
- * (`evaluatedTupleRefusal`, `boxed-function.ts`). `node` is the connective
- * that is evaluated (the `expression` option of the handler).
+ * The error of the first operand, in the written order, that failed, or
+ * `undefined` when none did. `values` are the evaluated operands. An operand
+ * failed when `isFailed` accepts its value, which is then the answer, or when
+ * its value cannot be a boolean (`nonBooleanOperandError`). `node` is the
+ * connective that is evaluated (the `expression` option of the handler).
  */
-function refuseTuple(
-  ce: ComputeEngine,
-  v: Expression,
-  elementwise: boolean,
-  operator: string,
-  index: number,
+function firstFailure(
+  name: ShortCircuitOperator,
+  values: ReadonlyArray<Expression>,
+  isFailed: (v: Expression) => boolean,
   node: Expression | undefined
-): Expression {
-  if (elementwise || !isTuple(v)) return v;
-  const err = withErrorFrames(ce.typeError('boolean', v.type, v), [
-    { operator, index: index + 1 },
-  ]);
-  // The evaluation of the connective, a selecting operator, then adds no
-  // second frame (`markErrorFramedByNode`).
-  if (node !== undefined) markErrorFramedByNode(err, node);
-  return err;
+): Expression | undefined {
+  for (let i = 0; i < values.length; i++) {
+    if (isFailed(values[i])) return values[i];
+    const err = nonBooleanOperandError(values[i], name, i);
+    if (err === undefined) continue;
+    // The error has the frame of the connective, a selecting operator, so its
+    // evaluation adds no second frame.
+    if (node !== undefined) markErrorFramedByNode(err, node);
+    return err;
+  }
+  return undefined;
 }
 
 type ShortCircuitOperator = 'And' | 'Or' | 'Nand' | 'Nor' | 'Implies';
@@ -454,35 +421,41 @@ function evaluateOptionsOf(
 }
 
 /**
- * Shared tail of the sync/async short-circuit handlers, once every surviving
- * operand has been evaluated into `values` (on the scalar path, a decider has
- * already returned early, and a failed operand has already been returned when
- * no operand decided). A collection produced by evaluation is
+ * Shared tail of the sync/async short-circuit handlers, once every operand has
+ * been evaluated into `values` (on the scalar path, `elementwise` is false and
+ * a decider has already returned early). When an operand failed and none
+ * decides, the result is the error of the first one that failed
+ * (`firstFailure`). A collection produced by evaluation is
  * handed back to the driver's broadcast by rebuilding the call over the
- * values (see the element-wise paragraph of `evaluateShortCircuit`); anything
- * else goes to the symbolic reducer. When the reducer has no answer, the result
- * is the connective over the values. `node` is the connective that is evaluated
- * (the `expression` option of the handler).
+ * values (see the element-wise paragraph of `evaluateShortCircuit`); a value
+ * that is not a boolean is then refused in each cell that no operand decides,
+ * not for the whole list. Anything else goes to the symbolic reducer. When the
+ * reducer has no answer, the result is the connective over the values. `node`
+ * is the connective that is evaluated (the `expression` option of the handler).
  */
 function finishShortCircuit(
   ce: ComputeEngine,
   name: ShortCircuitOperator,
   ops: ReadonlyArray<Expression>,
   values: ReadonlyArray<Expression>,
+  elementwise: boolean,
   decide: Decider,
   reduce: Reducer,
   evalOptions: Partial<EvaluateOptions>,
   node: Expression | undefined
 ): Expression | undefined {
-  // On the element-wise path, an operand that evaluates to an error VALUE
+  // On the element-wise path, only an operand that evaluates to an error VALUE
   // (an `Error` node, not a list with error cells) is the answer, unless an
   // operand decides the result by itself (`And(False, e)` is `False`, as
   // the symbolic reducer absorbs it). Broadcast, the one error was copied
   // into every cell: `Or(Sin(P) < [1, 2], Sin(P) > 0)` with `P = [5, 6, 7]`
   // was a list of three `incompatible-dimensions` errors.
-  const error = values.find((v) => v.operator === 'Error');
-  if (error && !values.some((v, i) => decide(ce, v, i) !== undefined))
-    return error;
+  const isFailed = (v: Expression) =>
+    elementwise ? v.operator === 'Error' : !v.isValid;
+  const decided =
+    elementwise && values.some((v, i) => decide(ce, v, i) !== undefined);
+  if (!decided && values.some(isFailed))
+    return firstFailure(name, values, isFailed, node);
   // On the asynchronous path this function runs after an `await`, so a
   // rebuild of the call must be given the registry and the context stack of
   // its evaluation explicitly: the engine does not keep them installed.
@@ -529,6 +502,10 @@ function finishShortCircuit(
     );
   }
   return inEvaluation(() => {
+    if (!decided) {
+      const refused = firstFailure(name, values, isFailed, node);
+      if (refused !== undefined) return refused;
+    }
     const reduced = withBinding(() => reduce(values, { engine: ce }));
     if (reduced !== undefined) return reduced;
     // No operand decides, and the reducer keeps the connective. The operator
@@ -539,19 +516,7 @@ function finishShortCircuit(
     // `Equivalent`.
     const operands = values.map((v) => (isAbsentSymbol(v) ? ce.False : v));
     if (operands.every((v, i) => v === ops[i])) return undefined;
-    const held = withBinding(() => ce.function(name, operands));
-    // A value that is not a boolean, from an operand of type `any`, is replaced
-    // with an error when the connective is built. The evaluation of that node
-    // gives the error of the first failed operand. No operand of `values` is
-    // an error, so this does not repeat.
-    if (!isFunction(held) || !held.ops.some((x) => x.operator === 'Error'))
-      return held;
-    const err = held.evaluate(evalOptions);
-    // The error has the frame of `held`, which stands for `node`: the
-    // evaluation of `node` adds no second frame.
-    if (node !== undefined && err.operator === 'Error')
-      markErrorFramedByNode(err, node);
-    return err;
+    return withBinding(() => ce.function(name, operands));
   });
 }
 

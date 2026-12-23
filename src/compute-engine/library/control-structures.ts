@@ -39,11 +39,13 @@ import {
   markCallableHome,
   noteReplacedVariable,
   sameBindingDef,
+  withCallableBinding,
 } from '../boxed-expression/binders.js';
 import {
   canonicalValueOperand,
   isAbsentScalarSymbol,
   isUntypedAtCollectionSlot,
+  nonBooleanOperandError,
 } from '../boxed-expression/validate.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
@@ -2837,9 +2839,10 @@ function twoValued(value: Expression): Expression {
  *   that contract).
  * - `And`/`Or` keep their short-circuit contract (`evaluateShortCircuit`,
  *   `library/logic.ts`): operands are evaluated left to right and the walk
- *   stops at the first decider (`False` for `And`, `True` for `Or`) or the
- *   first error, so an operand a decided one guards is never evaluated. A
- *   survivor that is still symbolic (a relation with a free variable) keeps
+ *   stops at the first decider (`False` for `And`, `True` for `Or`), so an
+ *   operand a decided one guards is never evaluated. When no operand decides,
+ *   the result is the error of the first operand that failed or whose value is
+ *   not a boolean. A survivor that is still symbolic (a relation with a free variable) keeps
  *   the whole connective inert; a collection-shaped survivor hands the
  *   connective to its ordinary element-wise evaluation. `Nand`, `Nor` and
  *   `Implies` are the same walk through their `And`/`Or` spelling, and `Not`
@@ -2948,23 +2951,13 @@ function evaluateCondition(
     return twoValued(value);
   }
 
-  if (op === 'And' || op === 'Or')
+  if (
+    op === 'And' ||
+    op === 'Or' ||
+    ((op === 'Nand' || op === 'Nor') && c.nops >= 1) ||
+    (op === 'Implies' && c.nops === 2)
+  )
     return evaluateConnective(c, op, c.ops, numericApproximation);
-  if (op === 'Nand' && c.nops >= 1)
-    return negateCondition(
-      evaluateConnective(c, 'And', c.ops, numericApproximation)
-    );
-  if (op === 'Nor' && c.nops >= 1)
-    return negateCondition(
-      evaluateConnective(c, 'Or', c.ops, numericApproximation)
-    );
-  if (op === 'Implies' && c.nops === 2)
-    return evaluateConnective(
-      c,
-      'Or',
-      [ce.function('Not', [c.op1]), c.op2],
-      numericApproximation
-    );
   if (op === 'Not' && c.nops === 1)
     return negateCondition(evaluateCondition(c.op1, numericApproximation));
 
@@ -2984,20 +2977,24 @@ function negateCondition(inner: Expression): Expression {
 }
 
 /**
- * The short-circuiting walk of an `And`/`Or` branch condition — see
- * `evaluateCondition`. `node` is the connective as written; `ops` are the
- * operands to walk, which differ from `node.ops` only for the `Implies`
- * spelling. `numericApproximation` is the numeric request of the walk (see
+ * The short-circuiting walk of the connective of a branch condition — see
+ * `evaluateCondition`. `node` is the connective, `name` its operator and `ops`
+ * its operands. `Nand` is walked as `And` and `Nor` as `Or`, and the result is
+ * negated. `Implies(p, q)` is walked as `Or(Not(p), q)`.
+ * `numericApproximation` is the numeric request of the walk (see
  * `evaluateCondition`).
  */
 function evaluateConnective(
   node: Expression,
-  op: 'And' | 'Or',
+  name: 'And' | 'Or' | 'Nand' | 'Nor' | 'Implies',
   ops: ReadonlyArray<Expression>,
   numericApproximation?: boolean
 ): Expression {
   const ce = node.engine;
+  const op = name === 'And' || name === 'Nand' ? 'And' : 'Or';
   const decider = op === 'And' ? 'False' : 'True';
+  const result = (r: Expression) =>
+    name === 'Nand' || name === 'Nor' ? negateCondition(r) : r;
   // An operand of collection shape makes the connective element-wise: a
   // scalar decider (an absent operand read as `False`) must not collapse
   // the list, as in the ordinary connective (`evaluateShortCircuit()` in
@@ -3013,6 +3010,9 @@ function evaluateConnective(
   });
   let listSurvivor = false;
   let decided = false;
+  // The values of the operands as written, and the operands of `op`: they
+  // differ for the first operand of `Implies`, which is negated.
+  const values: Expression[] = [];
   const survivors: Expression[] = [];
   // The first failed operand. As in the ordinary connective
   // (`evaluateShortCircuit()` in `library/logic.ts`), a failed operand does
@@ -3022,33 +3022,49 @@ function evaluateConnective(
   // no later operand decides. An operand after a deciding one is not
   // evaluated, so `If(And(False, <error>), 5, 7)` is `7`.
   let failed: Expression | undefined = undefined;
+  // The error of the first operand whose value is not a boolean, when no
+  // operand before it failed. It names the connective as written, so that the
+  // error is the one of the ordinary connective. Beside a list the operand is
+  // refused in the cells instead, by the element-wise evaluation.
+  let refused: Expression | undefined = undefined;
   for (let i = 0; i < ops.length; i++) {
-    const r = evaluateCondition(ops[i], numericApproximation);
-    if (errorValue(r) !== undefined) {
-      if (listSurvivor || i <= lastList) return r;
-      failed ??= r;
+    const value = evaluateCondition(ops[i], numericApproximation);
+    if (errorValue(value) !== undefined) {
+      if (listSurvivor || i <= lastList) return refused ?? value;
+      failed ??= value;
       continue;
     }
+    values.push(value);
+    const refusal = nonBooleanOperandError(value, name, i);
+    if (refusal !== undefined) {
+      if (failed === undefined) refused ??= refusal;
+      continue;
+    }
+    if (isCollectionShaped(value)) {
+      listSurvivor = true;
+      continue;
+    }
+    const r = name === 'Implies' && i === 0 ? negateCondition(value) : value;
     survivors.push(r);
-    if (isCollectionShaped(r)) listSurvivor = true;
-    else if (sym(r) === decider) decided = true;
-    if (decided && !listSurvivor && i >= lastList) return ce.symbol(decider);
+    if (sym(r) === decider) decided = true;
+    if (decided && !listSurvivor && i >= lastList)
+      return result(ce.symbol(decider));
   }
-  if (failed) return failed;
-  // A collection-shaped survivor: the element-wise contract of the
-  // connective, over the evaluated values.
+  if (failed) return refused ?? failed;
+  // A collection-shaped value: the element-wise contract of the connective as
+  // written, over the evaluated values. The call is bound to the definition of
+  // `node`, also where the program shadows its name.
   if (listSurvivor)
-    return ce
-      .function(op, survivors)
-      .evaluate(
-        numericApproximation ? { numericApproximation: true } : undefined
-      );
+    return withCallableBinding(node, () => ce.function(name, values)).evaluate(
+      numericApproximation ? { numericApproximation: true } : undefined
+    );
+  if (refused) return refused;
   // A symbolic survivor keeps the connective inert.
   if (survivors.some((r) => sym(r) !== 'True' && sym(r) !== 'False'))
-    return ce.function(op, survivors);
+    return result(ce.function(op, survivors));
   // Every survivor is the non-deciding value (`True` for `And`, `False`
   // for `Or`).
-  return ce.symbol(op === 'And' ? 'True' : 'False');
+  return result(ce.symbol(op === 'And' ? 'True' : 'False'));
 }
 
 /**

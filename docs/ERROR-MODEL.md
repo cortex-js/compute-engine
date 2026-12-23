@@ -1387,7 +1387,12 @@ first three in `_invalidValue()`,
   `Or(err, Missing)` and `Implies(True, err)` are the error. An operand that
   is not a boolean is such a failed operand, since canonicalization replaces
   it with an `incompatible-type` error: `And(1, False)` and `And(False, 1)`
-  are `False`, and `And(1, True)` is the error. Evaluation still goes left
+  are `False`, and `And(1, True)` is the error. A value that only the
+  evaluation shows is not a boolean is refused in the same way, with the same
+  error: `And(A, g(5))` with `g: (any) -> any` that returns its argument
+  (`nonBooleanOperandError`, `src/compute-engine/boxed-expression/validate.ts`).
+  Beside a list operand, the cells are refused, not the list. The condition of
+  an `If` or a `Which` gives the same answer. Evaluation still goes left
   to right and stops at the first operand that decides, so the operands
   after it do not run; a failed operand does not stop it, so the operands
   after a failed one run, with their side effects. Symbolic operands keep
