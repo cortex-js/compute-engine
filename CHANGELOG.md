@@ -33,9 +33,25 @@
   `$v_x$`: write `let v_0 = …` or `$v_{\text{x}}$` to have a name. A variable
   `x_1` of the program still wins, and a subscript on a number or on a parameter
   with no type annotation is still a part of the name.
+- **A `match` case with a guard and a pattern that contains a dictionary can
+  give `Error("match-search-limit", subject)`** (CE-4170), when the search for a
+  match that the guard accepts is too long, as for the other patterns. The type
+  of a `match` that can give this error is `unknown`: with
+  `function f(s) { match s { {x: k * ...m} if k == 2 => 1; _ => 0 } }`, the
+  result of `f` was `integer`.
 
 ### Resolved Issues
 
+- **The guard of a `match` case is asked for each match of a pattern that
+  contains a dictionary** (CE-4170), as for the other patterns. It was asked for
+  the first match only, so
+  `match {x: 3 * b * c} { {x: k * ...m} if k == b => m; _ => 0 }` gave `0`; it
+  is now `3c`. A name that a dictionary pattern repeats has its value from the
+  key that decides it, in any order of the keys:
+  `match {x: 3 * b * c, y: b} { {x: k * ...m, y: k} => [k, m]; _ => "no" }` is
+  now `[b, 3c]`; it was `"no"`. A range in such a dictionary is read as a list:
+  `match {x: 1..3, y: b * c} { {x: [h, ...t], y: p * q} => h; _ => 0 }` is now
+  `1`; it was `0`.
 - **The LaTeX of a library constant or function no longer reads back as a
   variable of yours** (CE-4191). After `ce.assign('varphi', 0.3)`,
   `ce.box('GoldenRatio').latex` is `\operatorname{GoldenRatio}`; it was

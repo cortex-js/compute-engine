@@ -33,8 +33,11 @@ import {
 import {
   addCapture,
   firstAccepted,
+  hasOneMatch,
+  hasWildcards,
   type InternalMatchOptions,
   matchesDictionaryValue,
+  patternOperatorDefinition,
 } from './match.js';
 import { scopeChainDeclarationCount } from '../scope-declaration-count.js';
 import { staticScopeOf } from './ambient-chain.js';
@@ -1610,7 +1613,9 @@ function matchPattern(
   // a dictionary, which is compared whole, not as a dictionary pattern.
   if (patternHasDict(raw)) {
     const sub: Substitution = {};
-    return matchInto(ce, subject, raw, sub) ? sub : null;
+    const deferred: PatternPart[] = [];
+    if (!matchInto(ce, subject, raw, sub, deferred)) return null;
+    return matchDeferred(ce, deferred, sub, guard);
   }
 
   const pattern = resolvePins(ce, raw);
@@ -1631,37 +1636,193 @@ function matchPattern(
   return subject.match(pattern, matchOptions) as Substitution | null;
 }
 
+/** A part of a pattern that contains a dictionary: a pattern without a
+ * dictionary, and the part of the subject at its position. */
+type PatternPart = { subject: Expression; pattern: Expression };
+
+/** The largest number of parts that `matchDeferred()` searches together. The
+ * matcher calls itself for each part, so this bounds the depth of the stack.
+ * A search of more parts, each with two matches or more, would reach
+ * `MAX_ACCEPT_STEPS` before it changed the match of the first ones. */
+const MAX_SEARCHED_PARTS = 20;
+
 /** Match the raw `pattern` against `subject`, accumulating captures into `sub`.
  * Structurally descends `Dictionary`/`List`/`Tuple` patterns that contain a
  * dictionary; hands every dict-free subtree to the generic matcher.
  *
- * The matcher gets the captures of the previous parts, so that a product
- * matches with the factor that a repeated name already has. `match()` of a
- * string, a dictionary or an object does not read them, so each capture is
- * also compared here (`addCapture()`). */
+ * A subtree that can match in several ways is not matched here, but added to
+ * `deferred` (`matchDeferred()`): the captures of the other parts can decide
+ * which match is the right one, and a part that cannot match ends the case
+ * before a search. */
 function matchInto(
   ce: ComputeEngine,
   subject: Expression,
   pattern: Expression,
-  sub: Substitution
+  sub: Substitution,
+  deferred: PatternPart[]
 ): boolean {
   if (isFunction(pattern, 'Pin')) return matchesPin(subject, pattern.op1);
   if (!patternHasDict(pattern)) {
-    const s = subject.match(resolvePins(ce, pattern), { substitution: sub });
-    if (s === null) return false;
-    for (const k of Object.keys(s)) {
-      // An anonymous wildcard captures nothing.
-      if (k === '_' || k === '__' || k === '___') continue;
-      if (!addCapture(sub, k, s[k])) return false;
+    const oneMatch = isWildcard(pattern) || hasOneMatch(pattern);
+    // The elements of a list are parts of their own: in `[k, p * q]`, only the
+    // product is deferred. Each pin is resolved once, with its part.
+    if (oneMatch || !isPositional(pattern)) {
+      const part = { subject, pattern: resolvePins(ce, pattern) };
+      if (oneMatch) return matchPart(part, sub);
+      deferred.push(part);
+      return true;
     }
-    return true;
   }
   if (isFunction(pattern, 'Dictionary'))
-    return matchDictInto(ce, subject, pattern, sub);
+    return matchDictInto(ce, subject, pattern, sub, deferred);
   if (isFunction(pattern, 'List') || isFunction(pattern, 'Tuple'))
-    return matchSeqInto(ce, subject, pattern, sub);
+    return matchSeqInto(ce, subject, pattern, sub, deferred);
   // A dictionary nested under an operator we do not structurally descend.
   return false;
+}
+
+/** True for a list or a tuple pattern that `matchSeqInto()` can read: one
+ * `___rest` at most, and no `__rest`. */
+function isPositional(pattern: Expression): boolean {
+  if (!isFunction(pattern, 'List') && !isFunction(pattern, 'Tuple'))
+    return false;
+  const types = pattern.ops.map((op) => wildcardType(op));
+  return (
+    !types.includes('Sequence') &&
+    types.filter((type) => type === 'OptionalSequence').length <= 1
+  );
+}
+
+/** True when the form of `pattern` leaves no choice between the operands of a
+ * subject: `k^2`, `sin(k)` and `2 * k`, but not `k * m`. It only gives the
+ * order of the parts: the matcher also reads some subjects in several forms. */
+function leavesNoChoice(pattern: Expression): boolean {
+  if (isWildcard(pattern) || !isFunction(pattern)) return true;
+  const open = pattern.ops.filter(hasWildcards);
+  if (!open.every(leavesNoChoice)) return false;
+  const anyOrder =
+    pattern.operator === 'Subtract' ||
+    patternOperatorDefinition(pattern)?.commutativeMatch === true;
+  return (anyOrder ? open : open.filter(isRestWildcard)).length <= 1;
+}
+
+/** Add the captures of the first match of `part` to `sub`, or return `false`.
+ *
+ * The matcher gets the captures of the previous parts, so that a product
+ * matches with the factor that a repeated name already has. */
+function matchPart(part: PatternPart, sub: Substitution): boolean {
+  const captures = part.subject.match(part.pattern, { substitution: sub });
+  return captures !== null && addCaptures(sub, captures);
+}
+
+/** Add `captures` to `sub`, or return `false` when a name has another value in
+ * `sub`. `match()` of a string, a dictionary or an object does not read the
+ * captures that it is given, so each one is compared here. */
+function addCaptures(sub: Substitution, captures: Substitution): boolean {
+  for (const k of Object.keys(captures)) {
+    // An anonymous wildcard captures nothing.
+    if (k === '_' || k === '__' || k === '___') continue;
+    if (!addCapture(sub, k, captures[k])) return false;
+  }
+  return true;
+}
+
+/**
+ * Match the parts that can match in several ways, after the others, whose
+ * captures are `sub`. The result is the captures of the whole pattern, or
+ * `null`.
+ *
+ * The parts that leave no choice (`leavesNoChoice()`) come first: the value
+ * that they give to a repeated name decides the match of the others.
+ *
+ * Without a guard, each part has its first match. With a guard, the generic
+ * matcher searches for the matches that the guard accepts. It reads the parts
+ * as the elements of one tuple, so the names, the limit and the exclusion of a
+ * part follow the same rules as in a pattern without a dictionary.
+ *
+ * A part that has only one match, or that adds no name (`_ * _`), is left out
+ * of the search. When more than `MAX_SEARCHED_PARTS` parts are left, the first
+ * ones keep their first match, and a search that finds nothing has reached its
+ * limit.
+ */
+function matchDeferred(
+  ce: ComputeEngine,
+  parts: ReadonlyArray<PatternPart>,
+  sub: Substitution,
+  guard: GuardSearch | undefined
+): Substitution | null {
+  const ordered = [
+    ...parts.filter((part) => leavesNoChoice(part.pattern)),
+    ...parts.filter((part) => !leavesNoChoice(part.pattern)),
+  ];
+  if (guard === undefined)
+    return ordered.every((part) => matchPart(part, sub)) ? sub : null;
+
+  const open: PatternPart[] = [];
+  for (const part of ordered) {
+    // Ask for a second match, unless the first one adds no name: the guard has
+    // then the same value for all of them.
+    let first: Substitution | undefined;
+    let isOpen = false;
+    const options: InternalMatchOptions = {
+      substitution: sub,
+      accept: (x) => {
+        if (first !== undefined) return (isOpen = true);
+        first = x;
+        return Object.keys(x).every((name) => Object.hasOwn(sub, name));
+      },
+      onSearchLimit: () => (isOpen = true),
+    };
+    const captures = part.subject.match(part.pattern, options);
+    if (isOpen) {
+      open.push(part);
+      continue;
+    }
+    // `match()` of a string, a dictionary or an object has one match at most
+    // and does not call `accept`.
+    const only = captures ?? first;
+    if (only === undefined || !addCaptures(sub, only)) return null;
+  }
+  if (open.length === 0) return sub;
+
+  // The search does not decide the captures that `sub` has now. When one of
+  // them does not have the type that the pattern gives to its name, the case
+  // does not apply, whatever the search leaves out.
+  const known = Object.entries(sub);
+  const onSearchLimit = () => {
+    if (known.every(([key, value]) => guard.captureTest?.(key, value) ?? true))
+      guard.onSearchLimit?.();
+  };
+
+  const fixed = open.slice(0, -MAX_SEARCHED_PARTS);
+  const searched = open.slice(-MAX_SEARCHED_PARTS);
+  if (!fixed.every((part) => matchPart(part, sub))) {
+    onSearchLimit();
+    return null;
+  }
+
+  const { subject, pattern } =
+    searched.length === 1
+      ? searched[0]
+      : {
+          subject: ce._fn(
+            'Tuple',
+            searched.map((x) => x.subject)
+          ),
+          pattern: ce._fn(
+            'Tuple',
+            searched.map((x) => x.pattern),
+            { canonical: false }
+          ),
+        };
+  const options: InternalMatchOptions = {
+    ...guard,
+    substitution: sub,
+    onSearchLimit,
+  };
+  const result = subject.match(pattern, options) as Substitution | null;
+  if (result === null && fixed.length > 0) onSearchLimit();
+  return result;
 }
 
 /** Open dict match against a native dictionary subject (reference path). */
@@ -1669,15 +1830,21 @@ function matchDictInto(
   ce: ComputeEngine,
   subject: Expression,
   pattern: Expression,
-  sub: Substitution
+  sub: Substitution,
+  deferred: PatternPart[]
 ): boolean {
   if (!isDictionary(subject) || !isFunction(pattern)) return false;
   for (const kv of pattern.ops) {
     const entry = dictEntry(kv);
     if (entry === undefined) return false;
-    const v = subject.get(entry.key);
-    if (v === undefined) return false; // missing key → no match
-    if (!matchInto(ce, v, entry.value, sub)) return false;
+    const value = subject.get(entry.key);
+    if (value === undefined) return false; // missing key → no match
+    // `matchPattern()` does this for the lists that are not in a dictionary.
+    const v = hasLazyListAt(value, entry.value)
+      ? lazyListView(ce, value, entry.value)
+      : value;
+    if (v === null || !matchInto(ce, v, entry.value, sub, deferred))
+      return false;
   }
   return true;
 }
@@ -1688,7 +1855,8 @@ function matchSeqInto(
   ce: ComputeEngine,
   subject: Expression,
   pattern: Expression,
-  sub: Substitution
+  sub: Substitution,
+  deferred: PatternPart[]
 ): boolean {
   if (!isFunction(pattern) || !isFunction(subject)) return false;
   if (subject.operator !== pattern.operator) return false;
@@ -1708,7 +1876,7 @@ function matchSeqInto(
   if (restIdx === -1) {
     if (sOps.length !== els.length) return false;
     for (let i = 0; i < els.length; i++)
-      if (!matchInto(ce, sOps[i], els[i], sub)) return false;
+      if (!matchInto(ce, sOps[i], els[i], sub, deferred)) return false;
     return true;
   }
 
@@ -1716,9 +1884,10 @@ function matchSeqInto(
   const suffix = els.slice(restIdx + 1);
   if (sOps.length < prefix.length + suffix.length) return false;
   for (let i = 0; i < prefix.length; i++)
-    if (!matchInto(ce, sOps[i], prefix[i], sub)) return false;
+    if (!matchInto(ce, sOps[i], prefix[i], sub, deferred)) return false;
+  const suffixStart = sOps.length - suffix.length;
   for (let j = 0; j < suffix.length; j++)
-    if (!matchInto(ce, sOps[sOps.length - suffix.length + j], suffix[j], sub))
+    if (!matchInto(ce, sOps[suffixStart + j], suffix[j], sub, deferred))
       return false;
 
   const restName = wildcardName(els[restIdx])!;

@@ -250,7 +250,7 @@ function holdsNegate(expr: Expression): boolean {
   return expr.operator === 'Negate' || expr.ops.some(holdsNegate);
 }
 
-function hasWildcards(expr: string | Expression): boolean {
+export function hasWildcards(expr: string | Expression): boolean {
   if (typeof expr === 'string') return expr.startsWith('_');
 
   if (isWildcard(expr)) return true;
@@ -267,7 +267,7 @@ function hasWildcards(expr: string | Expression): boolean {
  * patterns, which matches by position. The rest of the search is then not
  * needed to choose a match of the operand.
  */
-function hasOneMatch(pattern: Expression): boolean {
+export function hasOneMatch(pattern: Expression): boolean {
   if (wildcardType(pattern) === 'Wildcard') return true;
   if (isFunction(pattern, 'List') || isFunction(pattern, 'Tuple'))
     return pattern.ops.every(hasOneMatch);
@@ -563,7 +563,7 @@ function sameLiteral(
  * function of the same name. For another name, it is the definition of the
  * pattern head (a user function declared in the scope of the caller).
  */
-function patternOperatorDefinition(
+export function patternOperatorDefinition(
   pattern: Expression
 ): OperatorDefinitionLike | undefined {
   return (

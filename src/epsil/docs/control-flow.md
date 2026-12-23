@@ -1227,9 +1227,19 @@ another part has many matches: with a set of 30 numbers `s`, the patterns
 `(Set(a, b, c, ...r), 8)` and `(Set(a, b, c, ...r), d: string)` do not match
 `(s, 7)`, and the next case is tried.
 
-In a pattern that contains a dictionary, the guard is asked for one match only:
-`{x: k * ...m} if k == b` does not apply to `{x: 3 * b * c}`. Match the value of
-the key in a second `match` instead.
+The same search is made in a pattern that contains a dictionary:
+
+```epsil
+match {x: 3 * b * c, y: 5 * b * d} {
+  {x: k * ...m, y: k * ...n} if k == b => (m, n)
+  _ => "no common factor b"
+}
+// ➔ (3c, 5d)
+```
+
+The guard is asked for the other matches of 20 of the values at most. When more
+values have several matches and no match makes the guard true, the `match`
+evaluates to the same error.
 
 The case arrow `=>` is the same arrow that builds a function literal, so a
 guard ends at the first `=>` written at the case's own level: in

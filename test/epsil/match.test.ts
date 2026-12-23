@@ -374,8 +374,6 @@ describe('EPSIL MATCH — execute (end-to-end)', () => {
   });
 
   test.each([
-    // CE-4170: the guard does not ask for the match with `k` as `b`.
-    ['match {x: 3 * b * c} { {x: k * ...m} if k == b => m; _ => 0 }', '0'],
     ['match {x: 1, y: 1} { {x: a, y: a} => a; _ => "no" }', '1'],
     ['match {x: "s", y: "t"} { {x: _, y: _} => 1; _ => 0 }', '1'],
   ])('CE-3808: a dictionary pattern: %s', (source, expected) => {
@@ -418,6 +416,108 @@ describe('EPSIL MATCH — execute (end-to-end)', () => {
     expect(run(`match ${cases}; _ => "no" }`).value.toString()).toBe(expected);
   });
 
+  test.each([
+    ['match {x: 3 * b * c} { {x: k * ...m} if k == b => m; _ => 0 }', '3c'],
+    // The key that decides the repeated name is after the product.
+    [
+      'match {x: 3 * b * c, y: b} { {x: k * ...m, y: k} => [k, m]; _ => "no" }',
+      '[b,3c]',
+    ],
+    [
+      'match {x: 3 * b * c, y: [b, 7]} { {x: k * ...m, y: [k, ...t]} => [m, t]; _ => "no" }',
+      '[3c,7]',
+    ],
+    ...['', ' if true'].flatMap((guard) =>
+      [
+        ['b^2', 'k^2'],
+        ['sin(b)', 'sin(k)'],
+        ['2 * b', '2 * k'],
+        ['[b, 5 * d]', '[k, p * q]'],
+        ['[b, d^2]', '[k, p^2]'],
+      ].map(([value, pattern]) => [
+        `match {x: 3 * b * c, y: ${value}} { {x: k * ...m, y: ${pattern}}${guard} => [k, m]; _ => "no" }`,
+        '[b,3c]',
+      ])
+    ),
+    // The guard decides the matches of several values.
+    [
+      'match {x: 3*b*c, y: 5*b*d} { {x: k * ...m, y: k * ...n} if k == b => [m, n]; _ => 0 }',
+      '[3c,5d]',
+    ],
+    [
+      'match {x: 3*b*c, y: 5*b*d} { {x: k * ...m, y: j * ...n} if k == c && j == d => [m, n]; _ => 0 }',
+      '[3b,5b]',
+    ],
+    [
+      'match [{x: 3*b*c}, 5*b*d] { [{x: k * ...m}, k * ...n] if k == b => [m, n]; _ => 0 }',
+      '[3c,5d]',
+    ],
+    ['match {x: 3 * b * c} { {x: k * ...m} if k == d => m; _ => 0 }', '0'],
+    // The guard is asked once for each match of the pattern, and a pin is
+    // evaluated once.
+    [
+      'let n = 0\nfunction g(k) scope { n = n + 1; k == b }\nlet r = match {x: 3*b*c, y: 5*b*c} { {x: k * ...m, y: _ * ...} if g(k) => m; _ => 0 }\n(r, n)',
+      '(3c, 3)',
+    ],
+    [
+      'let n = 0\nfunction g(k) scope { n = n + 1; k }\nlet r = match {x: [2, 3*b]} { {x: [== g(2), k * ...m]} if k == b => m; _ => 0 }\n(r, n)',
+      '(3, 1)',
+    ],
+    // A range is read as a list.
+    [
+      'match {x: 1..3, y: b * c} { {x: [h, ...t], y: p * q} => [h, t]; _ => 0 }',
+      '[1,2,3]',
+    ],
+    [
+      'match {x: [1..3, 5], y: 3 * b} { {x: [[h, ...], n], y: k * m} if k == b => [h, n, m]; _ => 0 }',
+      '[1,5,3]',
+    ],
+    // The names of a function of the program are not those of the matcher.
+    [
+      'function Tuple(a, b) { 0 }\nmatch {x: 3*b, y: 5*b} { {x: k * m, y: k * n} if k == b => [m, n]; _ => 0 }',
+      '[3,5]',
+    ],
+  ])('CE-4170: a guard on a dictionary pattern: %s', (source, expected) => {
+    expect(run(source).value.toString()).toBe(expected);
+  });
+
+  test('CE-4170: a wide list of dictionaries with products', () => {
+    const matchWide = (
+      n: number,
+      pattern: (i: number) => MathJsonExpression,
+      guard: MathJsonExpression
+    ) => {
+      const items = (value: (i: number) => MathJsonExpression) =>
+        Array.from({ length: n }, (_, i): MathJsonExpression => [
+          'Dictionary',
+          ['KeyValuePair', { str: 'x' }, value(i)],
+        ]);
+      return new ComputeEngine()
+        .expr([
+          'Match',
+          ['List', ...items(() => ['Multiply', 'b', 'c'])],
+          ['MatchCase', ['List', ...items(pattern)], guard, { str: 'hit' }],
+          ['MatchCase', '_', { str: 'none' }],
+        ])
+        .evaluate();
+    };
+    // No name: one match for each product, and no search.
+    const unnamed = (): MathJsonExpression => ['Multiply', '_', '_'];
+    expect(matchWide(1000, unnamed, 'True').string).toBe('hit');
+    expect(matchWide(1000, unnamed, 'False').string).toBe('none');
+    // More products than the search changes.
+    const named = (i: number): MathJsonExpression => [
+      'Multiply',
+      `_p${i}`,
+      `_q${i}`,
+    ];
+    expect(matchWide(500, named, 'True').string).toBe('hit');
+    expect(matchWide(500, named, ['Equal', 'p499', 'c']).string).toBe('hit');
+    expect(matchWide(500, named, ['Equal', 'p0', 'c']).op1.string).toBe(
+      'match-search-limit'
+    );
+  });
+
   describe('CE-4168: the search for a match reaches its limit', () => {
     const set = (n: number, f: (i: number) => number) =>
       `Set(${Array.from({ length: n }, (_, i) => f(i)).join(', ')})`;
@@ -446,6 +546,16 @@ describe('EPSIL MATCH — execute (end-to-end)', () => {
       ).toBe('"hit"');
     });
 
+    test.each([
+      [`{x: ${H}, y: 7}`, '{x: Set(a, b, c, ...r)}'],
+      [`{x: ${H}, y: 3*u*v}`, '{x: Set(a, b, c, ...r), y: k * ...m}'],
+    ])('a dictionary pattern: match %s { %s if … }', (subject, pattern) => {
+      const result = value(
+        `match ${subject} { ${pattern} if a == 1 => "hit"; _ => "none" }`
+      );
+      expect(result.op1.string).toBe('match-search-limit');
+    });
+
     test('a sum shared between two rests leaves out some matches', () => {
       const result = value(
         `match ${S} { Set(...r, ...s) if 1 == 2 => "hit"; _ => "none" }`
@@ -461,6 +571,14 @@ describe('EPSIL MATCH — execute (end-to-end)', () => {
       [`(${H}, 7)`, '(Set(a, b, c, ...r), 8) if a == 100', '"none"'],
       [`(${H}, 8)`, '(Set(a, b, c, ...r), 8) if a == 100', '"hit"'],
       [`{x: ${H}, y: 7}`, '{x: Set(a, b, c, ...r), y: 8} if a == 1', '"none"'],
+      [
+        `{x: ${H}, y: 7}`,
+        '{x: Set(a, b, c, ...r), y: u^2} if a == 1',
+        '"none"',
+      ],
+      [`{x: ${H}, y: 7}`, '{x: Set(a, b, c, ...r), y: d: string}', '"none"'],
+      [`{x: ${H}}`, '{x: Set(_, _, _, ...)} if 1 == 2', '"none"'],
+      [`{x: ${H}, y: 7}`, '{x: Set(_, _, _, ...), y: d} if d == 8', '"none"'],
       [`((${H}, 7), 1)`, '((Set(a, b, c, ...r), 8), d) if a == 1', '"none"'],
       [`(${H}, 7)`, '(Set(a, b, c, ...r), x^2) if a == 1', '"none"'],
       [`[${H}, 1, 2]`, '[Set(a, b, c, ...r), ...x, 8] if a == 1', '"none"'],

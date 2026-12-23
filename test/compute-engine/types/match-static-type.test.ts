@@ -255,8 +255,9 @@ describe('the static type of a Match', () => {
     ['a - b', 'integer'],
     ['(a + b) * (c + d)', 'integer'],
     ['[h, ...t]', 'integer'],
-    // A dictionary pattern makes no search.
-    ['{x: k * ...m}', 'integer'],
+    // A dictionary pattern (CE-4170).
+    ['{x: k * ...m}', 'unknown'],
+    ['{x: a + b, y: [h, ...t]}', 'integer'],
   ])(
     'the search for a match that a guard accepts: %s (CE-4168)',
     (pattern, type) => {

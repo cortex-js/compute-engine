@@ -926,18 +926,6 @@ function mayBindCollectionHead(pattern: OperandDescriptor): boolean {
   }
 }
 
-/** Whether a pattern holds a dictionary. The guard is then asked for one match,
- * with no search (`matchInto()`, `match-dispatch.ts`). */
-function holdsDictionary(pattern: OperandDescriptor): boolean {
-  const s = pattern.structureOf?.();
-  if (s?.kind === 'application')
-    return s.head === 'Dictionary' || s.children.some(holdsDictionary);
-  return (
-    (s?.kind === 'tuple' || s?.kind === 'list-literal') &&
-    s.elements.some(holdsDictionary)
-  );
-}
-
 /** Whether the search for a match of `pattern` that a guard accepts can stop at
  * its limit. Each alternative of `p1 | p2` has a search of its own; an
  * `Alternatives` inside another pattern is matched as any other call. */
@@ -950,9 +938,7 @@ function guardMayReachSearchLimit(
     s?.kind === 'application' && s.head === 'Alternatives'
       ? s.children
       : [pattern];
-  return alternatives.some(
-    (p) => !holdsDictionary(p) && maxMatches(p, context) > MAX_ACCEPT_STEPS
-  );
+  return alternatives.some((p) => maxMatches(p, context) > MAX_ACCEPT_STEPS);
 }
 
 /** An upper bound of the number of matches that a search with a guard tries for
