@@ -2,6 +2,8 @@ import { ComputeEngine } from '../../../../src/compute-engine';
 import type { MathJsonExpression } from '../../../../src/math-json/types';
 import type { IComputeEngine } from '../../../../src/compute-engine/global-types';
 import { validateArguments } from '../../../../src/compute-engine/boxed-expression/validate';
+import { checkEpsil } from '../../../../src/epsil/check-epsil';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 import { parseType } from '../../../../src/common/type/parse';
 
 /**
@@ -214,25 +216,73 @@ describe('each operand is checked against the parameter at its position', () => 
   });
 });
 
-describe('the known differences between the kinds of parameters (CE-4264)', () => {
+describe('checks that once depended on the kind of the parameter (CE-4264)', () => {
   test('a parameter typed by its index reads, at a collection parameter', () => {
-    const accepted = KINDS.filter((kind) => {
+    const types = KINDS.map((kind) => {
       const ce = engineWith(parameter(kind, 'indexed_collection'));
-      return ce.box([
-        'Function',
-        ['Block', ['Add', ['At', 'p', 1], 1], ['F', 'p']],
-        'p',
-      ]).isValid;
+      return ce
+        .box([
+          'Function',
+          ['Block', ['Add', ['At', 'p', 1], 1], ['F', 'p']],
+          'p',
+        ])
+        .type.toString();
     });
-    expect(accepted).toEqual(['required']);
+    expect(types).toEqual(
+      KINDS.map(() => '(p: indexed_collection<number>) -> number')
+    );
   });
 
-  test('a literal symbol that has a value', () => {
-    const accepted = KINDS.filter((kind) => {
+  test.each([
+    ['zip(p, [7, 8])', '[(1, 7),(2, 8)]'],
+    ['drop(p, 1)', '[2]'],
+  ])('a parameter that is read at an index is given to %s', (use, value) => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      `function f(p) { let a = p[1] + 1; ${use} }\nf([1, 2])`
+    );
+    expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual(
+      []
+    );
+    expect(result.value.evaluate({ materialization: true }).toString()).toBe(
+      value
+    );
+  });
+
+  // `All`, `Sin` and `Integers` have a type of their own, and no value that the
+  // evaluation puts in their place.
+  test.each(['abc', 'All', 'Sin', 'Integers'])(
+    'the literal symbol %s is accepted, and the handler receives it',
+    (name) => {
+      for (const kind of KINDS) {
+        const ce = new ComputeEngine();
+        const signature = parameter(kind, `symbol<${name}>`);
+        ce.declare('F', {
+          signature,
+          evaluate: ([x]) => ce.string(JSON.stringify(x.json)),
+        });
+        expect(ce.box(['F', name]).isValid).toBe(true);
+        expect(ce.box(['F', name]).evaluate().toString()).toContain(name);
+      }
+    }
+  );
+
+  // An argument is evaluated before the call, so the call receives the value.
+  test('a symbol that has a value is not a literal symbol', () => {
+    for (const kind of KINDS) {
       const ce = engineWith(parameter(kind, 'symbol<abc>'));
       ce.assign('abc', true);
-      return ce.box(['F', 'abc']).isValid;
-    });
-    expect(accepted).toEqual(['optional']);
+      expect(ce.box(['F', 'abc']).isValid).toBe(false);
+    }
+  });
+
+  test.each([
+    'function f(p) { [p[1] + 1, decimalString(2, p)] }',
+    'function f(p) { [p[1] + 1, round(2.5, p)] }',
+    'let q = (1, 2)\nfunction g() { decimalString(2, q) }',
+    'let q = (1, 2)\nfunction g() { round(2.5, -q) }',
+  ])('the static check refuses the tuple at the control in %j', (source) => {
+    const { diagnostics } = checkEpsil(new ComputeEngine(), source);
+    expect(diagnostics.map((d) => d.message[0])).toContain('static-type-error');
   });
 });

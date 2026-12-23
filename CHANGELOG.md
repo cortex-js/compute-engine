@@ -45,6 +45,18 @@
 
 ### Resolved Issues
 
+- **An argument is checked in the same way at a required, an optional and a
+  repeated parameter** (CE-4264). `function f(p) { let a = p[1] + 1; zip(p, [7, 8]) }`
+  is accepted, and `f([1, 2])` is `[(1, 7), (2, 8)]`; it was the error
+  ``expected `indexed_collection`, got `tuple<number>` ``. `drop(p, 1)` was already
+  accepted. A literal symbol that is also the name of a function or of a set is
+  accepted at every parameter: with `F` declared `(symbol<All>) -> number`, `F(All)`
+  was refused, and `(symbol<All>?) -> number` accepted it. A symbol that has a value
+  is refused at each of them when the expression is created, because the call
+  receives the value; at an optional parameter it was refused when it was evaluated.
+  The static check of Epsil now also reports a tuple at an optional parameter that
+  takes one number: `function f(p) { [p[1] + 1, round(2.5, p)] }`.
+
 - **`evaluateAsync()` keeps the operator of an expression when an operand
   becomes a list.** The function that the expression was made with is applied to
   each element, as `evaluate()` does. Before, its name was looked up again in the

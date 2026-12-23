@@ -6795,8 +6795,13 @@ export function validateArguments(
     });
   }
 
-  const params = sig.args?.map((x) => groundParam(x.type)) ?? [];
-  const optParams = sig.optArgs?.map((x) => groundParam(x.type)) ?? [];
+  // The required parameters, then the optional ones. The operand `idx` is
+  // checked against `params[idx]`, or against `varParam` past the end.
+  const requiredCount = sig.args?.length ?? 0;
+  const fixedArgs = sig.optArgs
+    ? [...(sig.args ?? []), ...sig.optArgs]
+    : (sig.args ?? []);
+  const params = fixedArgs.map((x) => groundParam(x.type));
   // One instantiation for the whole variadic tail: the solver folds every
   // matching actual into the same variable's bound set (§4.3), so the tail's
   // instantiated pattern is position-independent.
@@ -6811,12 +6816,7 @@ export function validateArguments(
   // types only (`isProvisionalCollectionOperand`).
   if (admitsProvisionalCollectionOperands(internals)) {
     ops.forEach((op, k) => {
-      const param =
-        k < params.length
-          ? params[k]
-          : k - params.length < optParams.length
-            ? optParams[k - params.length]
-            : varParam;
+      const param = k < params.length ? params[k] : varParam;
       if (param !== undefined && isProvisionalCollectionOperand(op, param))
         provisionalIdx.add(k);
     });
@@ -6844,10 +6844,9 @@ export function validateArguments(
     const t = substituteTypeVariables(param, displayBindings);
     return freeTypeVariables(t).size === 0 ? reduceType(t) : t;
   };
-  const displayParams =
-    sig.args?.map((x, k) => displayParam(x.type, params[k])) ?? [];
-  const displayOptParams =
-    sig.optArgs?.map((x, k) => displayParam(x.type, optParams[k])) ?? [];
+  const displayParams = fixedArgs.map((x, k) =>
+    displayParam(x.type, params[k])
+  );
   const displayVarParam =
     sig.variadicArg === undefined || varParam === undefined
       ? undefined
@@ -7054,24 +7053,19 @@ export function validateArguments(
     if (d !== undefined) distributeLiteralElementInference(op, d);
   };
 
-  // Check each operand against its parameter: a required one, then an optional
-  // one, then the repeated one. The order of the checks matters: the first one
-  // that applies decides. The rules are the same for the three kinds of
-  // parameters, except where a test of `isRequired`, `isOptional` or
-  // `isRepeated` says so. Two of these differences are defects: the types of
-  // the index reads and the literal symbols (CE-4264).
-  const requiredCount = params.length;
-  const fixedCount = requiredCount + optParams.length;
+  // Whether a parameter that does not map over a list leaves the decision on a
+  // tuple with an inferred type to the evaluation, as one that maps does
+  // (`inferredTupleDeferred()`).
+  const controlsDeferTuples =
+    internals?.operatorDefinition !== undefined &&
+    hasScalarControls(internals.operatorDefinition);
+
+  // Check each operand against its parameter. The order of the checks matters:
+  // the first one that applies decides. The rules do not depend on the kind of
+  // the parameter (required, optional or repeated).
   for (let idx = 0; idx < ops.length; idx++) {
     let op = ops[idx];
-    const isRequired = idx < requiredCount;
-    const isRepeated = idx >= fixedCount;
-    const isOptional = !isRequired && !isRepeated;
-    const param = isRepeated
-      ? varParam
-      : isOptional
-        ? optParams[idx - requiredCount]
-        : params[idx];
+    const param = idx < params.length ? params[idx] : varParam;
     if (param === undefined) {
       // The signature has no parameter for this operand
       result.push(ce.error('unexpected-argument', op.toString()));
@@ -7079,11 +7073,8 @@ export function validateArguments(
       continue;
     }
     // The parameter as an error message shows it
-    const shownParam = isRepeated
-      ? displayVarParam
-      : isOptional
-        ? displayOptParams[idx - requiredCount]
-        : displayParams[idx];
+    const shownParam =
+      idx < params.length ? displayParams[idx] : displayVarParam;
     if (lazy) {
       result.push(op);
       continue;
@@ -7138,15 +7129,15 @@ export function validateArguments(
       deferredIdx.add(result.length - 1);
       continue;
     }
-    // An optional scalar control refuses a tuple too, but a symbol whose type
-    // comes from its current value can still be assigned a number.
-    const checkTuple =
-      isOptional &&
-      internals?.operatorDefinition &&
-      hasScalarControls(internals.operatorDefinition)
-        ? true
-        : threadable;
-    if (inferredTupleDeferred(op, checkTuple, idx)) {
+    // At a scalar control, an operand with a symbol that has no value is not
+    // deferred: a parameter of a function that is read at an index (`p[1]`) is
+    // refused here, and the static check reports it.
+    if (
+      inferredTupleDeferred(op, threadable, idx) ||
+      (controlsDeferTuples &&
+        inferredTupleDeferred(op, true, idx) &&
+        op.unknowns.length === 0)
+    ) {
       result.push(op);
       deferredIdx.add(result.length - 1);
       continue;
@@ -7211,7 +7202,6 @@ export function validateArguments(
     // collection slot admitted, and the function literal was an error
     // (issue #448).
     if (
-      isRequired &&
       !paramStillOpen &&
       hasInferredType(op) &&
       resolvedValueDefinition(op)?.value === undefined
@@ -7300,11 +7290,13 @@ export function validateArguments(
 
     // A literal symbol can also name a library function. Its function
     // type does not describe the literal All in IntegerPartitions(n, All).
+    // Not a symbol that has a value, a constant included: the evaluation of
+    // the call checks the value, or the type of the constant, and refuses it.
     if (
-      isOptional &&
-      isSymbol(op) &&
       typeof param !== 'string' &&
-      literalSymbolNames(param).includes(op.symbol)
+      isSymbol(op) &&
+      literalSymbolNames(param).includes(op.symbol) &&
+      resolvedValueDefinition(op)?.value === undefined
     ) {
       result.push(op);
       deferredIdx.add(result.length - 1);
@@ -7323,7 +7315,7 @@ export function validateArguments(
       // `|n|` of a symbol whose type is inferred from a string value: boxing
       // keeps `Abs` (`makeCanonicalFunctionCore`, `box.ts`), and the `Abs`
       // evaluate handler gives the count of the value it reads.
-      if (isRequired && isCountedAbsOperand(op, ops.length, internals)) {
+      if (isCountedAbsOperand(op, ops.length, internals)) {
         result.push(op);
         deferredIdx.add(result.length - 1);
         continue;
@@ -7331,7 +7323,7 @@ export function validateArguments(
       // An absent argument at an annotated parameter of a function literal
       // is refused before any provisional admission — see
       // `refusesAbsentArgument`.
-      if (!isRepeated && refusesAbsentArgument(ce, op, param, internals, idx)) {
+      if (refusesAbsentArgument(ce, op, param, internals, idx)) {
         result.push(ce.typeError(shownParam ?? param, op.type, op));
         isValid = false;
         continue;
@@ -7530,7 +7522,7 @@ export function validateArguments(
     result.push(ce.error('missing'));
     isValid = false;
   }
-  if (varParam && Math.max(0, ops.length - fixedCount) < varParamCount) {
+  if (varParam && Math.max(0, ops.length - params.length) < varParamCount) {
     result.push(ce.error('missing'));
     isValid = false;
   }
@@ -7822,50 +7814,24 @@ export function validateArguments(
   // no definition: the winning arm validates again, and makes this write.
   if (internals?.noInference || internals?.trial)
     return substituted ? result : null;
+  // An operator that holds its operands writes nothing on them.
+  if (lazy) return substituted ? result : null;
   ce._withoutFacts(() => {
-    let i = 0;
-    for (const param of params) {
-      const t0 = inferenceTypeAt(i, param);
-      const t = t0 === undefined ? t0 : inferenceTypeFor(finalOps[i], t0, i);
-      if (t !== undefined && !lazy && !deferredIdx.has(i))
-        if (
-          !isThreadableAt(threadable, i) ||
-          !couldBeUnkeyedCollectionOperand(finalOps[i])
-        ) {
-          inferOperand(finalOps[i], t, t0!);
-          distribute(finalOps[i], i, t);
-        }
-      i += 1;
-    }
-    for (const param of optParams) {
-      if (!finalOps[i]) break;
-      const t0 = inferenceTypeAt(i, param);
-      const t = t0 === undefined ? t0 : inferenceTypeFor(finalOps[i], t0, i);
-      if (t !== undefined && !lazy && !deferredIdx.has(i))
-        if (
-          !isThreadableAt(threadable, i) ||
-          !couldBeUnkeyedCollectionOperand(finalOps[i])
-        ) {
-          inferOperand(finalOps[i], t, t0!);
-          distribute(finalOps[i], i, t);
-        }
-      i += 1;
-    }
-    if (varParam) {
-      for (const op of finalOps.slice(i)) {
-        const t0 = inferenceTypeAt(i, varParam);
-        const t = t0 === undefined ? t0 : inferenceTypeFor(op, t0, i);
-        if (t !== undefined && !lazy && !deferredIdx.has(i))
-          if (
-            !isThreadableAt(threadable, i) ||
-            !couldBeUnkeyedCollectionOperand(op)
-          ) {
-            inferOperand(op, t, t0!);
-            distribute(op, i, t);
-          }
-        i += 1;
-      }
-    }
+    finalOps.forEach((op, idx) => {
+      const param = idx < params.length ? params[idx] : varParam;
+      if (param === undefined || deferredIdx.has(idx)) return;
+      const t0 = inferenceTypeAt(idx, param);
+      if (t0 === undefined) return;
+      const t = inferenceTypeFor(op, t0, idx);
+      if (t === undefined) return;
+      if (
+        isThreadableAt(threadable, idx) &&
+        couldBeUnkeyedCollectionOperand(op)
+      )
+        return;
+      inferOperand(op, t, t0);
+      distribute(op, idx, t);
+    });
   });
   return substituted ? result : null;
 }

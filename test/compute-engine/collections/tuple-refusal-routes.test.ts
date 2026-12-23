@@ -39,6 +39,7 @@ describe('A TUPLE WHOSE TYPE WAS INFERRED FROM A VALUE', () => {
 
   test.each([
     ['an optional parameter', ['Round', 5, 'p'], '5'],
+    ['a required control', ['ComplexRoots', 8, 'p'], '[8]'],
     ['a variadic parameter', ['ExtendedGCD', 6, 'p'], '(1, [0,1])'],
   ])('at %s, the call is decided when it is evaluated', (_, json, value) => {
     const ce = withPoint();

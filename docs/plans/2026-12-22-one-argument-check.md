@@ -1,6 +1,6 @@
 # One check of the arguments of a call
 
-Status: stages 0 and 1 are written. Stages 2 to 4 are not started. "The problem"
+Status: stages 0 to 3 are written. Stage 4 is not started. "The problem"
 and the table of the checks describe the code before stage 1, at
 `c3b4dcf13a40aef1c20fc6a68c1d701e7ae32b07`.
 
@@ -90,13 +90,31 @@ Stop and report when boxing is more than 3% slower.
 | Stage | Lines of `validate.ts` | Results that changed                                    | Time to box a small call              |
 | ----- | ---------------------- | ------------------------------------------------------- | ------------------------------------- |
 | 1     | 8,535 before, 7,962 after | 0 of 5,400 at the three positions; 0 of 82,121 values; 0 of 60,000 random calls   | about 1% less (mean of 14 calls) |
+| 2, 3  | 7,928 after | 0 of the 5,400 and 0 of the 82,121; 98 of the 60,000 random calls, as intended (below) | no change (mean of 14 calls) |
 
-After stage 1, five checks still test the kind of the parameter: the index reads,
-the literal symbol, the tuple at a scalar control, the possibly absent operand and
-`Abs` of a symbol that holds a string. The last one matters only when a host
-declares `Abs` again with an optional or a repeated parameter: the call is refused
-there. The check of the record runs at every position, and the check of an inferred
-signature is removed.
+After stage 1, five checks still tested the kind of the parameter. In stage 2 each
+one applies at every position:
+
+- **The index reads**: the first defect of CE-4264.
+- **The literal symbols**: the second case of CE-4264 was wrong. With `abc := True`,
+  `F(abc)` receives `True`, so it must be refused, and only the optional parameter
+  accepted it, to fail when it was evaluated. The defect was the other way: `All`,
+  `Sin` or `Integers`, which have a type and no value, were refused at a required or
+  repeated parameter. The check now accepts a literal symbol that has no value.
+- **A tuple whose type was inferred from a value**, at a parameter of an operator
+  with scalar controls: refused when the call is evaluated, as
+  `docs/BROADCAST-MODEL.md` says. This changes seven operators with a required
+  control (`DecimalString`, `ComplexRoots`, `BitRotateLeft`, `BitRotateRight`,
+  `DirichletCharacter`, `DirichletL`, `JacobiTheta`): the expression is valid, and
+  its value is the same error as before. An operand with a symbol that has no value
+  (a parameter `p` that is read as `p[1]`) is refused before the evaluation, so that
+  the static check of Epsil reports it, now also at an optional control.
+- **A possibly absent operand**: no program was found where it matters.
+- **`Abs` of a symbol that holds a string**: matters only when a host declares `Abs`
+  again with an optional or a repeated parameter; the call then gives the count.
+
+The required and the optional parameters are now one list, so the parameter of an
+operand is found by one expression in the three places that need it.
 
 The test of stage 0 does not cover every check: when each of 37 conditions was
 limited to required parameters, one at a time, it found 17. In some of the others
