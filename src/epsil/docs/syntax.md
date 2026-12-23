@@ -168,7 +168,7 @@ _match-expression_ → **`match`** _expression_ **`{`** _match-case_+ **`}`**
 
 _quantity_ → (_binary-number_ | _hexadecimal-number_ | _decimal-number_)
 _horizontal-space_+ _unit-factor_
-(**`*`** _unit-factor_)\* \[**`/`** _unit-factor_\]
+((**`*`** | **`⋅`**) _unit-factor_)\* \[**`/`** _unit-factor_\]
 
 _unit-factor_ → _unit-name_ \[(**`^`** | **`**`**) \[**`-`**\] (_digit_)+ | _superscript-integer_\]
 

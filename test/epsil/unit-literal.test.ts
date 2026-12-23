@@ -129,6 +129,138 @@ describe('Space-separated quantity literals', () => {
     expect(value(text)).toEqual(value(source));
   });
 
+  test.each([
+    ['3 N * 2 m', '6 N⋅m'],
+    ['3 N * 2 m / (4 K)', 'quantity(3/2, N⋅m/K)'],
+    ['8.314 J/(mol*K)', '8.314 J/(K⋅mol)'],
+    ['quantity(3/2, "J/(mol*K)")', 'quantity(3/2, J/(K⋅mol))'],
+    ['1 / (2 m * 2 s)', 'quantity(1/4, 1/(m⋅s))'],
+    ['[2 m^2*s^2/kg, 1/2 * 3 N*m]', '[2 m^2⋅s^2/kg,quantity(3/2, N⋅m)]'],
+    ['quantity(1/2, m^(3/2)*s)', 'quantity(1/2, s⋅m^(3/2))'],
+    ['quantity(1/2, sqrt(Hz*m))', 'quantity(1/2, sqrt(Hz)⋅sqrt(m))'],
+    ['2 Ω * 3 m', '6 m⋅Ω'],
+  ])('CE-4068: the printed value of %s reads as that value', (source, text) => {
+    expect(evaluate(source)).toBe(text);
+    const value = (s: string) =>
+      executeEpsil(new ComputeEngine(), s).value.json;
+    expect(value(text)).toEqual(value(source));
+    expect(formatEpsil(text)).toMatchObject({ ok: true });
+  });
+
+  // Easy to read, and not a literal: the magnitude is not a number, and `in`
+  // is the membership operator.
+  test.each([
+    ['quantity(2, "in")', '2 in'],
+    ['quantity(pi, m)', 'pi m'],
+    ['quantity(1 + pi, m)', '(1 + pi) m'],
+  ])('CE-4068: %s keeps its printed form', (source, text) => {
+    expect(evaluate(source)).toBe(text);
+  });
+
+  test.each([
+    ['2 N⋅m^2/kg^2', '2 N⋅m^2/kg^2'],
+    ['quantity(3/2, (N⋅m)^2)', 'quantity(3/2, N^2⋅m^2)'],
+    ['quantity(3/2, sqrt(Hz⋅m))', 'quantity(3/2, sqrt(Hz)⋅sqrt(m))'],
+    ['quantity(1, root(m⋅s, 3))', '1 root(3)(m)⋅root(3)(s)'],
+    ['quantity(1, root(m, 3)⋅s)', '1 s⋅root(3)(m)'],
+    ['quantity(1, s⋅root(m, 3))', '1 s⋅root(3)(m)'],
+    ['quantity(2, "N⋅m")', '2 N⋅m'],
+    ['quantity(2, "meters⋅s")', '2 m⋅s'],
+    ['6 J |> "N⋅m"', '6 N⋅m'],
+    ['std::quantity(3/2, N⋅m)', 'quantity(3/2, N⋅m)'],
+    ['unitConvert(6 J, N⋅m)', '6 N⋅m'],
+    ['unitConvert(quantity: 6 J, unit: N⋅m)', '6 N⋅m'],
+    ['isCompatibleUnit(N⋅m, J)', 'true'],
+    ['unitDimension(N⋅m)', '[2,1,-2,0,0,0,0,0,0]'],
+  ])('CE-4068: a dot between two units is a product in %s', (source, text) =>
+    expect(evaluate(source)).toBe(text)
+  );
+
+  // `[1, 2]⋅[3, 4]` could mean the inner product, which `*` does not give.
+  test.each([
+    'let N = 2\nlet m = 3\nN⋅m',
+    '[1, 2]⋅[3, 4]',
+    'quantity(a⋅b, m)',
+    'quantity((a⋅b), m)',
+    'quantity(2, f(a⋅b))',
+    'quantity(2, [m⋅s])',
+    'quantity(2, [1,2]⋅[3,4])',
+    'quantity(2, (m, s)⋅(m, s))',
+    'quantity(2, m)⋅m',
+    'f(N⋅m)',
+    '2 N ⋅ m',
+    '2 N⋅',
+    '6 J |> N⋅m',
+  ])('CE-4068: a dot in another place is an error in %s', (source) => {
+    const [, errors] = parseEpsil(source);
+    expect(errors.map((d) => d.message)).toContainEqual([
+      'unexpected-symbol',
+      '⋅',
+    ]);
+  });
+
+  test('CE-4068: a dot in a call of a function of the program is an error', () => {
+    const vectors = 'let N = [1, 2]\nlet m = [3, 4]\n';
+    const run = (call: string) =>
+      executeEpsil(
+        new ComputeEngine(),
+        `${vectors}function quantity(a, b) { b }\n${call}`
+      );
+    expect(run('quantity(2, N*m)').value.toString()).toBe('[3,8]');
+    for (const call of [
+      'quantity(2, N⋅m)',
+      'quantity(2, (N)⋅(m))',
+      'quantity(2, (N /* factor */)⋅m)',
+    ])
+      expect(run(call).value.toString()).toBe(
+        'Error("unexpected-symbol", "⋅")'
+      );
+    expect(
+      executeEpsil(new ComputeEngine(), 'x.quantity(3, a⋅b)').value.toString()
+    ).toContain('unexpected-symbol');
+    // A dot in a comment is not an operator.
+    expect(evaluate('let c = 2\nquantity(c /* ⋅ */ * 2, m)')).toBe('4 m');
+  });
+
+  test('CE-4068: diagnostics, formatting and editor support of a dot', () => {
+    expect(parseEpsil('2 N⋅zz')[1]).toMatchObject([
+      { message: ['unknown-unit', 'zz'], range: [4, 6] },
+    ]);
+    for (const [source, start] of [
+      ['2 m/s⋅s', 5],
+      ['2 J/(mol⋅K)⋅s', 11],
+    ] as const)
+      expect(parseEpsil(source)[1]).toMatchObject([
+        { message: ['ambiguous-unit'], range: [start, start + 1] },
+      ]);
+    expect(formatEpsil('[3 N⋅m+1 N⋅m,quantity(3/2,N⋅m/K)]')).toMatchObject({
+      ok: true,
+      text: '[3 N⋅m + 1 N⋅m, quantity(3 / 2, N⋅m/K)]\n',
+    });
+    const dotStyles = (source: string) =>
+      epsilHighlightTokens(source)
+        .filter((t) => source.slice(t.start, t.end) === '⋅')
+        .map((t) => t.style);
+    expect(dotStyles('2 N⋅m + quantity(3/2, N⋅m)')).toEqual([
+      'operator',
+      'operator',
+    ]);
+    expect(dotStyles('  N⋅m/K)')).toEqual(['operator']);
+    expect(
+      epsilCompletions(new ComputeEngine(), '36 N⋅', 5).items
+    ).toContainEqual(expect.objectContaining({ label: 'm', detail: 'unit' }));
+  });
+
+  test.each([
+    ['2 µm/s', '2 µm/s'],
+    ['2 V/Ω', '2 V/Ω'],
+    ['quantity(2, "Ω*m")', '2 m⋅Ω'],
+    ['6 m/s |> µm/s', '6000000 µm/s'],
+    ['unitConvert(6 m/s, "µm/s")', '6000000 µm/s'],
+  ])('a compound unit can hold a name that is not ASCII: %s', (source, text) =>
+    expect(evaluate(source)).toBe(text)
+  );
+
   // The name of a unit is not a use of a variable that a later statement
   // declares.
   test.each([

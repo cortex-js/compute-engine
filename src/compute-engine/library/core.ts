@@ -4,7 +4,11 @@ import {
   selectionWrite,
   selectorError,
 } from './selection-write.js';
-import { getUnitDimension, parseUnitDSL } from '../numerics/unit-data.js';
+import {
+  getUnitDimension,
+  parseUnitDSL,
+  unitSymbols,
+} from '../numerics/unit-data.js';
 import { unitSpelling } from '../numerics/unit-aliases.js';
 import {
   activeQuotationOperands,
@@ -2766,7 +2770,7 @@ function pipeUnit(
     const unit = parseUnitDSL(unitSpelling(stage.symbol, false));
     if (!unit || (typeof unit === 'string' && !getUnitDimension(unit)))
       return undefined;
-    return ce.box(unit, { form: 'raw' });
+    return ce.box(unitSymbols(unit), { form: 'raw' });
   }
   if (!isFunction(stage)) return undefined;
   if (

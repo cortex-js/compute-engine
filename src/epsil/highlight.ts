@@ -5,7 +5,7 @@ import {
   ROOT_SIGN_UNICODE,
   isLinebreak,
 } from './characters.js';
-import { unitEnd } from './unit-literal.js';
+import { UNIT_DOT, unitEnd } from './unit-literal.js';
 import { Lexer, tokenize } from './lexer.js';
 import { ACTIVE_WORDS, LITERAL_WORDS } from './reserved-words.js';
 import type { Token } from './tokens.js';
@@ -304,10 +304,12 @@ function highlightCode(
           push(out, start, end, isDoc ? 'docComment' : 'comment');
           st.commentDepth = r.depth;
           st.docComment = isDoc;
-        } else if (isGlyphOperator(tok.text)) {
+        } else if (isGlyphOperator(tok.text) || tok.text === UNIT_DOT) {
           // `×`, `¬`, `√`, …: a glyph the lexer does not know arrives as an
           // `ERROR` token, and the parser reads it as an operator
-          // (`operatorText` and `rootSignDegree` in `parser.ts`).
+          // (`operatorText` and `rootSignDegree` in `parser.ts`). The parser reads a
+          // `⋅` only between two units; the call that decides it can be on an
+          // earlier line, which this line does not show.
           push(out, start, end, 'operator');
         } else push(out, start, end, 'invalid');
         break;

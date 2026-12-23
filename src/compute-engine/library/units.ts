@@ -26,6 +26,7 @@ import {
 } from '../boxed-expression/type-guards.js';
 import {
   parseUnitDSL,
+  unitSymbols,
   convertUnit,
   exactUnitConversion,
   isTemperatureInterval,
@@ -462,7 +463,7 @@ export function unitOperand(ce: ComputeEngine, unit: Expression): Expression {
   return ce._resolveOnly(() =>
     typeof parsed === 'string'
       ? ce.symbol(parsed)
-      : ce.box(parsed as any, { form: 'raw' })
+      : ce.box(unitSymbols(parsed), { form: 'raw' })
   );
 }
 

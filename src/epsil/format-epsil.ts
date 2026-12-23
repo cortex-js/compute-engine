@@ -42,7 +42,12 @@ import {
   postfixOperatorForSymbol,
 } from './operators.js';
 import { parseEpsil } from './parse-epsil.js';
-import { unitEnd, unitFactorsEnd, unitName } from './unit-literal.js';
+import {
+  isUnitDot,
+  unitEnd,
+  unitFactorsEnd,
+  unitName,
+} from './unit-literal.js';
 import type { Token } from './tokens.js';
 
 /** Options of {@link formatEpsil}. */
@@ -1893,10 +1898,13 @@ function pipedUnitEnd(tokens: Token[], i: number): number {
     : i;
 }
 
-/** Keep a quantity literal, a compound unit after a pipe or a tight `!in`
- * together when spacing operators. */
+/** Keep a quantity literal, a compound unit after a pipe or with a `⋅`, or a
+ * tight `!in` together when spacing operators. */
 function mergeTokens(source: string, tokens: Token[]): Token[] {
   const result: Token[] = [];
+  // The last token of a run of tight factors with no `⋅` (`a*b*c`), so that
+  // each run is read once.
+  let noDotEnd = -1;
   for (let i = 0; i < tokens.length; i += 1) {
     const t = tokens[i];
     if (t.type === 'OPERATOR' && (t.text === '|>' || t.text === '~>')) {
@@ -1928,6 +1936,17 @@ function mergeTokens(source: string, tokens: Token[]): Token[] {
         i = last;
         continue;
       }
+    }
+    // A `⋅` in a unit operand touches its factors, so the other operators of
+    // the unit do too: `N⋅m/K`, not `N⋅m / K`.
+    if (t.type === 'SYMBOL' && i > noDotEnd) {
+      const last = unitFactorsEnd(tokens, i);
+      if (tokens.slice(i, last).some((_, k) => isUnitDot(tokens, i + k))) {
+        result.push({ ...t, end: tokens[last].end });
+        i = last;
+        continue;
+      }
+      noDotEnd = last;
     }
     const next = tokens[i + 1];
     if (

@@ -81,7 +81,7 @@ import {
 } from './doc-tags.js';
 import { UNIT_ALIASES } from '../compute-engine/numerics/unit-aliases.js';
 import { unitRegistrySymbols } from '../compute-engine/numerics/unit-data.js';
-import { isUnitToken, unitName } from './unit-literal.js';
+import { isUnitProduct, isUnitToken, unitName } from './unit-literal.js';
 import { tokenize } from './lexer.js';
 import { definedOutsideProgram } from './resolve-library-names.js';
 import {
@@ -572,7 +572,7 @@ export function epsilCompletions(
   const afterUnitOperator =
     start === end &&
     prev?.end === start &&
-    (prev.text === '/' || prev.text === '*') &&
+    (prev.text === '/' || isUnitProduct(prev.text)) &&
     before[i - 2]?.end === prev.start &&
     isUnitToken(source, before, i - 2);
   if (inUnit || afterUnitOperator) {

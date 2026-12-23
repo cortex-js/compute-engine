@@ -59,6 +59,20 @@
 
 ### Resolved Issues
 
+- **An Epsil program reads the printed value of a quantity with a product of
+  units** (CE-4068). `3 N * 2 m` prints `6 N⋅m`, and `6 N⋅m` in a program was a
+  syntax error; it is now the same quantity as `6 N*m`. The dot is also read in
+  the unit operand of `quantity`, `unitConvert`, `isCompatibleUnit` and
+  `unitDimension`, as a name or as a string: `quantity(3/2, N⋅m/K)` and
+  `quantity(2, "N⋅m")`. In another place, as in `a⋅b` or `6 J |> N⋅m`, it is
+  still an error. A printed value with the unit `in` (`2 in`), with a magnitude
+  that is not a number (`pi m`), or with a reciprocal of a product
+  (`0.25 1/(m⋅s)`) is still not a program: write `quantity(2, "in")` or
+  `quantity(pi, m)`.
+- **A compound unit accepts a unit name that is not ASCII** (CE-4068). In an
+  Epsil program, `2 µm/s`, `2 Ω*m` and `6 m/s |> µm/s` were type errors, and so
+  was `["Quantity", 2, "'µm/s'"]` in MathJSON. `2 µm` and `2 ohm*m` were
+  accepted.
 - **`IsCompatibleUnit` and `UnitDimension` accept a unit in `\mathrm`, in
   parentheses, or written as a product with no operator** (CE-3702), as
   `Quantity` and `UnitConvert` do. `\operatorname{UnitDimension}(\mathrm{km})`

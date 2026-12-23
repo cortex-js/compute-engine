@@ -27,7 +27,6 @@ import {
   symbol,
   machineValue,
   rationalValue,
-  matchesSymbol,
   isNumberExpression,
   isNumberObject,
 } from '../../../math-json/utils.js';
@@ -43,6 +42,7 @@ import { parseTextRun } from './definitions-core.js';
 import {
   getUnitDimension,
   parseUnitDSL,
+  unitSymbols,
   type UnitExpression,
 } from '../../numerics/unit-data.js';
 import { unitSpelling } from '../../numerics/unit-aliases.js';
@@ -322,20 +322,6 @@ export function resolveUnitText(text: string): MathJsonExpression | null {
   }
 
   return null;
-}
-
-/**
- * The MathJSON of a unit expression of the unit DSL. A unit symbol that is
- * not an ASCII name (`µm`, `Å`, `Ω`) is written `{ sym: … }`: a bare string
- * with other characters is a MathJSON string, not a symbol, so
- * `\mathrm{µm}` gave the string `'µm'` and `\mathrm{µm/s}` a type error.
- */
-function unitSymbols(expr: UnitExpression): MathJsonExpression {
-  if (typeof expr === 'string')
-    return matchesSymbol(expr) ? expr : { sym: expr };
-  if (!Array.isArray(expr)) return expr as MathJsonExpression;
-  const [op, ...args] = expr;
-  return [op, ...args.map((x) => unitSymbols(x))] as MathJsonExpression;
 }
 
 /**

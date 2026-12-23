@@ -25,6 +25,16 @@ unitConvert(36 km/h, "m/s")
 // ➔ 10 m/s
 ```
 
+A printed value has a dot between the factors of a unit. You can also write
+this dot (U+22C5) after a number, in a unit string and in the unit operand of
+a function, between two units with no space: `6 N⋅m` is `6 N*m`. After a pipe,
+write the unit as a string.
+
+```epsil
+[3 N * 2 m, 6 N⋅m == 6 N*m, quantity(3/2, N⋅m/K), 6 J |> "N⋅m"]
+// ➔ [6 N⋅m, true, quantity(3/2, N⋅m/K), 6 N⋅m]
+```
+
 ## Exact results
 
 A conversion between two units of which one is a whole multiple of the

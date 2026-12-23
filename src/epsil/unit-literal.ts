@@ -1,6 +1,34 @@
 import { HARD_RESERVED_WORDS } from './reserved-words.js';
 import type { Token } from './tokens.js';
 
+/** The dot (U+22C5) that the printed form of a quantity writes between the
+ * factors of a unit (`6 N⋅m`). It is a product only between two units: in
+ * another place `u⋅v` could mean the inner product of two vectors, which `*`
+ * does not give. */
+export const UNIT_DOT = '\u22C5';
+
+/** `true` for the text of an operator that multiplies two units. */
+export function isUnitProduct(text: string): boolean {
+  return text === '*' || text === UNIT_DOT;
+}
+
+/**
+ * The operands that the unit functions read as a unit: by position, and by
+ * the name of the parameter for a named argument (`quantity(2, unit: min)`).
+ * A unit symbol there keeps its name, also when it is a library spelling
+ * (`min`, `lb`, `arcsec`).
+ */
+export type UnitOperands = {
+  readonly positions: readonly number[];
+  readonly name?: string;
+};
+export const UNIT_OPERANDS: ReadonlyMap<string, UnitOperands> = new Map([
+  ['Quantity', { positions: [2], name: 'unit' }],
+  ['UnitConvert', { positions: [2], name: 'unit' }],
+  ['IsCompatibleUnit', { positions: [1, 2] }],
+  ['UnitDimension', { positions: [1] }],
+]);
+
 /** A unit starts after horizontal space. Keep the words that continue
  * expressions and clauses available to the enclosing grammar. */
 export function unitName(name: string): boolean {
@@ -47,7 +75,7 @@ export function unitFactorsEnd(tokens: readonly Token[], i: number): number {
     }
     if (
       op?.start !== tokens[i].end ||
-      (op.text !== '*' && op.text !== '/') ||
+      (!isUnitProduct(op.text) && op.text !== '/') ||
       factor?.start !== op.end ||
       factor.type !== 'SYMBOL' ||
       !unitName(factor.text)
@@ -77,7 +105,7 @@ function integerPowerEnd(tokens: readonly Token[], i: number): number {
 }
 
 /** The index of the `)` that closes a tight group of unit names joined by
- * `*`, each with an optional integer power (`(mol*K)`, `(m*s^2)`), that
+ * `*` or `⋅`, each with an optional integer power (`(mol*K)`, `(m*s^2)`), that
  * starts at `tokens[i]`, at the offset `at`; otherwise `undefined`. */
 function groupedUnitEnd(
   tokens: readonly Token[],
@@ -99,9 +127,87 @@ function groupedUnitEnd(
     const next = tokens[i + 1];
     if (next?.start !== tokens[i].end) return undefined;
     if (next.type === 'CLOSE_PAREN') return i + 1;
-    if (next.text !== '*') return undefined;
+    if (!isUnitProduct(next.text)) return undefined;
     i++;
   }
+}
+
+/** `true` when the group that holds `tokens[i]` is the operands of a call of
+ * `root`. */
+function isInRoot(tokens: readonly Token[], i: number): boolean {
+  let depth = 0;
+  for (let j = i - 1; j > 0; j--) {
+    const { type, start } = tokens[j];
+    if (/^CLOSE_(?:PAREN|BRACKET|BRACE)$/.test(type)) depth++;
+    else if (/^OPEN_(?:PAREN|BRACKET|BRACE)$/.test(type) && depth-- === 0)
+      return (
+        type === 'OPEN_PAREN' &&
+        tokens[j - 1].end === start &&
+        /^root$/i.test(tokens[j - 1].text)
+      );
+  }
+  return false;
+}
+
+/** `true` when `tokens[i]` is a `⋅` written tight between two factors in the
+ * unit operand of a call written with the name of a unit function:
+ * `quantity(3/2, N⋅m/K)`. The tokens do not tell what the name is bound to:
+ * `resolveLibraryNames()` refuses the dot in a call of another function. The
+ * dot in a quantity literal is part of the literal (`unitEnd()`). */
+export function isUnitDot(tokens: readonly Token[], i: number): boolean {
+  const dot = tokens[i];
+  if (
+    dot.text !== UNIT_DOT ||
+    tokens[i - 1]?.end !== dot.start ||
+    tokens[i + 1]?.start !== dot.end
+  )
+    return false;
+  // Read back to the parenthesis of the call. `position` counts the operands
+  // from the one that holds the dot, which has only unit names, numbers and
+  // the operators of a unit. `depth` counts the groups that are closed
+  // between the dot and `tokens[j]`.
+  let position = 1;
+  let name: string | undefined;
+  let depth = 0;
+  for (let j = i - 1; j >= 0; j--) {
+    const { type, text, start } = tokens[j];
+    const inOperand = position === 1 && name === undefined;
+    if (/^CLOSE_(?:PAREN|BRACKET|BRACE)$/.test(type)) depth++;
+    else if (/^OPEN_(?:PAREN|BRACKET|BRACE)$/.test(type)) {
+      if (depth > 0) {
+        depth--;
+        continue;
+      }
+      if (type !== 'OPEN_PAREN') return false;
+      const callee = tokens[j - 1];
+      const isCall = callee?.type === 'SYMBOL' && callee.end === start;
+      // A group in the operand (`J/(K⋅mol)`), or a root of a unit
+      if (inOperand && (!isCall || /^(?:sqrt|root)$/i.test(callee.text)))
+        continue;
+      if (!isCall) return false;
+      const operands = UNIT_OPERANDS.get(
+        callee.text[0].toUpperCase() + callee.text.slice(1)
+      );
+      if (operands === undefined) return false;
+      return name === undefined
+        ? operands.positions.includes(position)
+        : operands.name === name;
+    } else if (depth === 0 && type === 'COMMA') position++;
+    else if (inOperand) {
+      if (depth === 0 && text === ':') name = tokens[j - 1]?.text;
+      else if (
+        type !== 'NUMBER' &&
+        type !== 'SUPERSCRIPT' &&
+        // The comma of `root(m, 3)`; one outside a group is counted above.
+        !(type === 'COMMA' && isInRoot(tokens, j)) &&
+        !(type === 'SYMBOL' && unitName(text)) &&
+        !isUnitProduct(text) &&
+        !['/', '^', '**', '-'].includes(text)
+      )
+        return false;
+    }
+  }
+  return false;
 }
 
 /** A name in a unit is never a reference to a binding, even for `min`. */
