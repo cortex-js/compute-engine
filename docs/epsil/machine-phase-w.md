@@ -113,7 +113,7 @@ In `[log(100),log(8,2),log(100)]` all three calls use slot zero, but both
 [selection tests](../../test/epsil/machine-selection.test.ts) check this
 and compare execution with the expected values.
 
-The 37 library examples produce 32 compiled programs and five declines.
+At the inspection baseline the 37 library examples produced 32 compiled programs and five declines.
 The compiled examples contain 32 linked references, three list literals
 and one control decision. The inline sort key accounts for a second
 reference in one program. Even integer Sort uses a linked service here.
@@ -154,3 +154,56 @@ Use Sort to test sharing a slot across calls with compatible contracts
 and separating slots when argument representations require different
 implementations. Keep At and Length as controls for frequent operations
 where adding a per-access type test would be expensive.
+
+## Type-directed Sort
+
+At `4f20f2c60` the private service plan interns slots by implementation
+identity. The selection report keeps both the library name and the linked
+implementation. A direct unary Sort can use `Sort.numeric` when the checked
+library call and storage proof agree. The proof accepts dense numeric
+literals including immutable real inputs, declared numeric list parameters
+and immutable aliases with sufficient type information. Uncertain inputs,
+callbacks, bare function values and strings keep the general Sort service.
+Lexical definitions take precedence over both. No runtime type scan is needed.
+
+Both numeric lanes use the shared JavaScript IR's stable, NaN-last copy.
+The first implementation compiled a separate vector expression. That
+required a scratch engine even for a program consisting solely of a sort.
+At `6ce864dd5` the linker uses the same JavaScript helper directly and
+requests the scratch engine only for kernels that need one. The
+[tests](../../test/epsil/machine-sort.test.ts) cover both slot orders,
+repeated numeric calls, signed zeros, empty inputs, fresh copies and replay.
+
+Of the 65 linked Sort references, four in statistics and one in probability
+and simulation select the numeric kernel. Probability and simulation also
+retains four general calls. In ordinary mode the JSON lines from
+`node --import tsx scripts/epsil-structured.mts --json` matched the
+`cd6486326` baseline byte for byte across 44 entries, including diagnostics,
+summaries and logs. Ten passed all checks, 15 completed with failed checks,
+and optimization still stopped at the existing substitution error. The
+other 18 entries did not compile.
+
+### Paired measurement
+
+Run from the final checkout with a sibling checkout at `cd6486326`.
+
+```sh
+node --import tsx benchmarks/epsil-sort.mts ../wt-sort-selection-baseline
+```
+
+Node v26.13.0, TypeScript sources via tsx, standalone machine precision,
+three warmups and eleven alternating paired rounds. Each replay batch
+followed a checked first run. Batches used 3,000 runs except for the
+256-element list, which used 300. Each column gives baseline → final
+medians. Body sizes exclude linked services.
+
+| Case | Compile ms | Link µs | Replay µs | Body bytes, both |
+| --- | ---: | ---: | ---: | ---: |
+| String control | 7.26 → 7.02 | 1.50 → 1.29 | 21.23 → 21.77 | 25 |
+| 8 integers | 6.60 → 6.00 | 0.92 → 0.83 | 18.45 → 17.96 | 36 |
+| 256 integers | 6.23 → 6.26 | 0.87 → 0.92 | 31.68 → 28.05 | 934 |
+
+All route and output checks passed. One-minute system load was 18.9
+at the start and 18.5 at the end on 18 cores. Treat these timings as
+preliminary. The string control moved about as much as the small integer
+case, and these measurements establish no whole-application speedup.
