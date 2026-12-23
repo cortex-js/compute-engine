@@ -597,6 +597,72 @@ describe('TrigReduce: quotients (CE-3814)', () => {
   });
 });
 
+describe('TrigReduce: a term with a constant pole (CE-4178)', () => {
+  const run = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value!;
+
+  test.each([
+    'sec(pi/2) * cos(pi/2)^2',
+    'tan(pi/2) * cos(pi/2)^2',
+    'csc(pi) * sin(pi)^2',
+    'cos(pi/2)^3 / cos(pi/2)',
+    'coth(0) * sinh(0)^2',
+    'ln(0) * cos(pi/2)^2',
+    'x * sec(pi/2) * cos(pi/2)^2',
+    'sec(x - x + pi/2) * cos(pi/2)^2',
+    '(sin(x) + sec(pi/2)) * cos(pi/2)^2',
+    'sqrt(sec(pi/2) * cos(pi/2)^2)',
+    'sin(x)^2 + sec(pi/2) * cos(pi/2)^2',
+    'cos(pi/2)^2 / (x * cos(pi/2) + cos(pi/2))',
+    'cos(pi/2)^2 / (y * (x * cos(pi/2) + cos(pi/2)) + cos(pi/2))',
+    'cos(pi/2)^2 / sqrt(x * cos(pi/2))',
+    'abs(x * sec(pi/2)) * cos(pi/2)^2',
+    'ln(x * cos(pi/2)) * cos(pi/2)^2',
+  ])('trigReduce(%s) has no value', (source) => {
+    expect(run(source).isNaN).toBe(true);
+    expect(run(`trigReduce(${source})`).evaluate().isNaN).toBe(true);
+  });
+
+  test('the term stays as it is, and the other terms are reduced', () => {
+    expect(run('trigReduce(sec(pi/2) * cos(pi/2)^2)').toString()).toBe(
+      'sec(1/2 * pi) * cos(1/2 * pi)^2'
+    );
+    expect(
+      run('trigReduce(sin(x)^2 + sec(pi/2) * cos(pi/2)^2)').toString()
+    ).toBe('-1/2 * cos(2x) + 1/2 + sec(1/2 * pi) * cos(1/2 * pi)^2');
+  });
+
+  test.each([
+    ['\\int_0^\\infty e^{-xt^2} dt'],
+    ['\\sum_{n=1}^{\\infty} \\frac{x^n}{n^2}'],
+    ['\\lim_{n\\to\\infty} (1+\\frac{x}{n})^n'],
+  ])('the infinite bound of %s is not a pole', (factor) => {
+    const r = apply('TrigReduce', `\\sin(x)\\cos(x)${factor}`);
+    expect(r.toString()).toContain('1/2 * sin(2x)');
+  });
+
+  test('an integrand with an infinite bound is reduced', () => {
+    const r = apply('TrigReduce', '\\int_0^\\infty \\sin(t)^2 e^{-xt} dt');
+    expect(r.toString()).toContain('cos(2t)');
+  });
+
+  // With a cost that doubles at each level, this test does not end.
+  test('the cost of nested functions does not double at each level', () => {
+    let nested: any = 'x';
+    for (let i = 0; i < 40; i++) nested = ['Ln', ['Add', nested, 1]];
+    const e = ce.box(['Multiply', nested, ['Sin', 'x'], ['Cos', 'x']]);
+    const r = ce.function('TrigReduce', [e]).evaluate();
+    expect(r.toString()).toContain('1/2 * sin(2x)');
+  });
+
+  test('a constant with a finite value does not stop the reduction', () => {
+    expect(run('trigReduce(tan(1) * cos(pi/2)^2)').json).toBe(0);
+    expect(run('trigReduce(ln(2) * sin(x) * cos(x))').toString()).toBe(
+      '1/2 * sin(2x) * ln(2)'
+    );
+  });
+});
+
 describe('TrigReduce: products of an exponential and a circular function (CE-4124)', () => {
   test('the witness programs', () => {
     const run = (source: string) =>

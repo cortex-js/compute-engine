@@ -93,6 +93,11 @@
 
 ### Resolved Issues
 
+- **`trigReduce` keeps a term that has a constant with no finite value**
+  (CE-4178). `trigReduce(sec(pi/2) * cos(pi/2)^2)` was `0`, but `sec(pi/2)` is a
+  pole and the product has no value. The term now stays as it is, and its
+  evaluation gives `NaN`. The other terms of a sum are still reduced.
+
 - **A clause of a function can have fewer effects than the declaration of the
   function states** (CE-4108). After `let w: (number) random -> number`, the
   definition `function w(0) { 1 }` gave an error about the fields of an operator

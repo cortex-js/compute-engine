@@ -884,16 +884,50 @@ function isScalarAngle(angle: Expression): boolean {
   return isMergeable(angle) && angle.type.matches('number');
 }
 
-/** True if `op(angle)^exponent` is at a pole for a constant angle:
- * `tan(π/2)·cos(π/2)` has no value, so the pole does not cancel. */
-function isConstantPole(
-  op: string,
-  angle: Expression,
-  exponent: number
-): boolean {
-  if (!isConstantAngle(angle)) return false;
-  const value = angle.engine.function(op, [angle]).evaluate();
-  return value.isFinite === false || (exponent < 0 && value.isSame(0));
+/** True if `base^exponent` is a constant with no finite value (`tan(π/2)`,
+ * `1/cos(π/2)`, `ln(0)`). With the exponent 0, a constant that is 0 or has no
+ * finite value. */
+function isConstantPole(base: Expression, exponent: number): boolean {
+  if (!isConstantAngle(base) || !isMergeable(base)) return false;
+  const value = base.evaluate();
+  return value.isFinite === false || (exponent <= 0 && value.isSame(0));
+}
+
+/** True if a factor of the product `expr` is a constant that is 0, or a sum
+ * where each term has such a factor. */
+function hasConstantZero(expr: Expression): boolean {
+  const powers: [Expression, number][] = [];
+  collectPowers(expr, 1, powers);
+  return powers.some(
+    ([base, n]) =>
+      isConstantPole(base, -n) ||
+      (n > 0 && isFunction(base, 'Add') && base.ops.every(hasConstantZero))
+  );
+}
+
+/** True if a factor of `expr^exponent`, or a term of a factor that is a sum, is
+ * a constant pole, as `isConstantPole()` defines it. The operand of a function
+ * of one operand, and those of a power, are read too, but not those of other
+ * functions: an infinite bound of an integral is not a pole of the integral.
+ * Each operand is read once, so that the cost does not double at each level. */
+function hasConstantPole(expr: Expression, exponent = 1): boolean {
+  const powers: [Expression, number][] = [];
+  collectPowers(expr, exponent, powers);
+  return powers.some(([base, n]) => {
+    // The angle `x - x + π/2` is a constant only when it is expanded.
+    if (SIN_COS_EXPONENTS.has(base.operator)) base = expandAll(base);
+    if (isConstantAngle(base)) return isConstantPole(base, n);
+    if (!isFunction(base)) return false;
+    // The function can have a pole where its operand is infinite or 0 (`ln`).
+    if (base.nops === 1 || base.operator === 'Power')
+      return base.ops.some((x) => hasConstantPole(x, 0));
+    if (base.operator !== 'Add') return false;
+    return (
+      base.ops.some((x) => hasConstantPole(x)) ||
+      // The denominator `x·cos(π/2) + cos(π/2)` is 0: each term is 0.
+      (n <= 0 && base.ops.every(hasConstantZero))
+    );
+  });
 }
 
 /**
@@ -932,7 +966,7 @@ function reduceQuotientsOfTerm(term: Expression): Expression {
       !isFunction(base) ||
       base.nops !== 1 ||
       !isScalarAngle(base.op1) ||
-      isConstantPole(base.operator, base.op1, n)
+      isConstantPole(base, n)
     ) {
       factors.push(base.pow(n));
       continue;
@@ -1107,7 +1141,8 @@ function sumOfProductsToExp(expr: Expression, unit: Expression): Expression {
  *
  * A pole that does not cancel has no form as a linear combination: it stays in
  * the coefficients as `tan`, `sec`, `cot` or `csc` (`trigReduce(tan(x))` is
- * `tan(x)`).
+ * `tan(x)`). A term with a constant that has no finite value, such as
+ * `sec(π/2)`, is not reduced.
  */
 export function trigReduce(expr: Expression): Expression {
   const ce = expr.engine;
@@ -1125,6 +1160,20 @@ export function trigReduce(expr: Expression): Expression {
     (canonical.isCollection || TRIG_REDUCE_PASS_THROUGH.has(canonical.operator))
   )
     return ce.function(canonical.operator, canonical.ops.map(trigReduce));
+
+  // A term with a constant pole stays as it is: `sec(π/2)·cos(π/2)²` has no
+  // value, but `cos(π/2)²` reduces to 0, and the product would be 0.
+  const terms = isFunction(canonical, 'Add') ? canonical.ops : [canonical];
+  const isKept = (x: Expression) => containsTrig(x) && hasConstantPole(x);
+  const kept = terms.filter(isKept);
+  if (kept.length === terms.length) return canonical;
+  if (kept.length > 0) {
+    const others = terms.filter((x) => !kept.includes(x));
+    return ce.function('Add', [
+      ...kept,
+      trigReduce(ce.function('Add', others)),
+    ]);
+  }
 
   // The product-to-sum formulas can give the sine or the cosine of an angle
   // that has a pole: `sec(3x)·sin(x)·cos(2x)` has the term
