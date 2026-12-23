@@ -1313,10 +1313,13 @@ first three in `_invalidValue()`,
   A `Map` cell whose argument is such a tuple is the tuple's error:
   `Map(u ↦ 1, [(2, err)])` is `[err]`, not the absence marker `NaN`.
   A lazy operator holds its operands as written: a held `List` or `Set`
-  literal with a failed cell is bound when the operator reads it (the
-  `canonical` getter binds such a literal, while it keeps any other invalid
-  tree as it is), so `ce.box(["Sum", ["List", 1, ["Error", "'oops'"], 3]])`
-  is the error on the box route as on the parse route.
+  literal with a failed cell is bound when the operator reads it, and so is an
+  application whose only errors sit in the cells of such literals
+  (`failedCellsAreIterable()`: `Reverse([1, err])`, `Sin([1, err])`,
+  `f([1, err])`). The `canonical` getter binds these, while it keeps any other
+  invalid tree as it is. So `ce.box(["Sum", ["List", 1, ["Error", "'oops'"], 3]])`
+  is the error on the box route as on the parse route, and
+  `Sum(Reverse([1, err]))` is the error too.
   Compilation is unchanged: a tree that holds a failed cell does not compile.
   The predicates are `isIterableWithFailedCells` and
   `isInvalidNonCollection` (`boxed-expression/error-value.ts`).

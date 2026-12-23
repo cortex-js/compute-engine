@@ -16,6 +16,19 @@
 
 ### Behavior Changes
 
+- **An operator over a computed list that holds an error evaluates**
+  (CE-4175). In Epsil, `dedup(reverse([4, 2, 7, Error("no")]))` gave the
+  reversed list, `sum(reverse([4, 2, 7, Error("no")]))` stayed unevaluated, and
+  both now give the error. `map(w => w * 2, reverse([4, 2, 7, Error("no")]))`
+  gave the reversed list and is now `[Error("no"), 14, 4, 8]`. The same applies
+  to `scan`, `filter`, `reduce`, `length` and `max`, to a list that `rest`,
+  `take`, `sin` or a function of the program gives, and in MathJSON to `Dedup`,
+  `Sum`, `ArgMax` and `Differences`. `Dedup` of a variable that holds such a
+  computed list is now the error too. Comparisons and loops change with it:
+  `reverse([1, Error("no")]) == reverse([1, Error("no")])` was `True` and is now
+  the error, as for the list itself, and a `for` loop over such a reversed list
+  ran no turn and now runs one for each element.
+
 - **A comparison or a logic operator evaluates once the operand that it pairs
   with each element of an infinite list** (CE-4111), as for a finite list.
   `Range(1, oo) < Random()` drew one number for each element and now draws one

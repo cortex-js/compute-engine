@@ -1,6 +1,6 @@
 import type { Expression, FunctionInterface } from '../global-types.js';
 import { CancellationError } from '../../common/interruptible.js';
-import { isFunction, isNumber, isString } from './type-guards.js';
+import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 
 /**
  * Structural containers whose contents are DATA, not the structure of a
@@ -115,22 +115,44 @@ export function isInvalidNonCanonical(expr: Expression): boolean {
  * operator. When one of them is inside a `Tuple`, a `Dictionary` or a
  * `KeyValuePair` literal instead, the answer is `false`, and the node keeps
  * the failed value frozen in place.
+ *
+ * The walk uses an explicit stack and visits a shared operand once: the
+ * `canonical` getter calls it on any invalid tree, which can be as deep as the
+ * input is long.
  */
 export function failedCellsAreIterable(expr: Expression): boolean {
-  if (!isFunction(expr)) return false;
-  let found = false;
-  for (const op of expr.ops) {
-    if (op.isValid) continue;
-    if (isIterableWithFailedCells(op) || defersErrorAbsorption(op)) {
+  const seen = new Set<Expression>([expr]);
+  const stack: Expression[] = [expr];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (!isFunction(node)) return false;
+    let found = false;
+    for (const op of node.ops) {
+      if (op.isValid) continue;
       found = true;
-      continue;
+      if (isIterableWithFailedCells(op) || defersErrorAbsorption(op)) continue;
+      if (isFunction(op, 'Error') || COLLECTION_OPERATORS.has(op.operator))
+        return false;
+      if (seen.has(op)) continue;
+      seen.add(op);
+      stack.push(op);
     }
-    if (isFunction(op, 'Error') || COLLECTION_OPERATORS.has(op.operator))
-      return false;
-    if (!failedCellsAreIterable(op)) return false;
-    found = true;
+    // An invalid node with no invalid operand has an error of its own.
+    if (!found) return false;
   }
-  return found;
+  return true;
+}
+
+/**
+ * True when the `canonical` getter binds the invalid tree `expr`, as it binds
+ * a valid one: `expr` is a `List` or `Set` literal that holds a failed cell,
+ * or an application whose only errors sit in the cells of such literals. The
+ * getter returns any other invalid tree as it is, except a `Program`: it binds
+ * an invalid one whatever its errors are, because a statement that fails does
+ * not stop the next one.
+ */
+export function isBoundWithFailedCells(expr: Expression): boolean {
+  return isIterableWithFailedCells(expr) || failedCellsAreIterable(expr);
 }
 
 /**
@@ -207,19 +229,29 @@ function countsCellsWithoutValues(
  * `boxed-function.ts` types it `unknown`, or, for a broadcastable operator
  * whose result is a list (`Sin([1, <error>])`), as the list over the valid
  * cells.
+ *
+ * The walk uses an explicit stack and visits a shared operand once, as in
+ * `failedCellsAreIterable()`: `type` reads it for a tree of any depth.
  */
 export function answersWithoutFailedCells(expr: Expression): boolean {
-  if (!isFunction(expr)) return false;
-  const countsCells =
-    expr.nops === 1 && CELL_COUNT_OPERATORS.has(expr.operator);
-  for (const op of expr.ops) {
-    if (op.isValid) continue;
-    if (!isInvalidNonCollection(op)) {
-      if (!countsCells || !countsCellsWithoutValues(op)) return false;
-      continue;
+  const seen = new Set<Expression>([expr]);
+  const stack: Expression[] = [expr];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (!isFunction(node)) return false;
+    const countsCells =
+      node.nops === 1 && CELL_COUNT_OPERATORS.has(node.operator);
+    for (const op of node.ops) {
+      if (op.isValid) continue;
+      if (!isInvalidNonCollection(op)) {
+        if (!countsCells || !countsCellsWithoutValues(op)) return false;
+        continue;
+      }
+      if (isFunction(op, 'Error') || defersErrorAbsorption(op)) return false;
+      if (seen.has(op)) continue;
+      seen.add(op);
+      stack.push(op);
     }
-    if (isFunction(op, 'Error') || defersErrorAbsorption(op)) return false;
-    if (!answersWithoutFailedCells(op)) return false;
   }
   return true;
 }
@@ -306,7 +338,11 @@ export function firstFailedElementError(
  *   for each element (`Map`, `Filter`, a comprehension: the operators that
  *   set the `elementMemo` flag of their collection handlers), or a view
  *   over one (`Take(Map(h, xs), 2)`). With `h(2)` an error, `Map(h, [1, 2])`
- *   is valid but its second element is that error.
+ *   is valid but its second element is that error;
+ * - `xs` is a symbol whose value is one of these, or a view over such a
+ *   symbol or over a literal that has such a symbol as a cell
+ *   (`Reverse([1, s])` with `s` an error): the symbol itself is valid,
+ *   whatever its value holds.
  *
  * A view that only reads the elements of valid sources (`Range`,
  * `Interval`, `Take`, `Reverse` over a valid list) cannot. A second walk of
@@ -314,11 +350,28 @@ export function firstFailedElementError(
  * function again.
  */
 export function mayHoldFailedElement(xs: Expression): boolean {
+  return canHoldFailedElement(xs, new Set());
+}
+
+/** `mayHoldFailedElement()`. `seen` holds the symbols whose value is being
+ * read, so that a value that names its own symbol ends the walk. */
+function canHoldFailedElement(xs: Expression, seen: Set<string>): boolean {
   if (!xs.isValid) return true;
+  if (isSymbol(xs)) {
+    const value = xs.value;
+    if (value === undefined || seen.has(xs.symbol)) return false;
+    seen.add(xs.symbol);
+    return canHoldFailedElement(value, seen);
+  }
   if (!isFunction(xs)) return false;
   if (xs.baseDefinition?.collection?.elementMemo === true) return true;
   return xs.ops.some(
-    (op) => op.isLazyCollection === true && mayHoldFailedElement(op)
+    (op) =>
+      ((op.isLazyCollection === true || isSymbol(op)) &&
+        canHoldFailedElement(op, seen)) ||
+      ((isFunction(op, 'List') || isFunction(op, 'Set')) &&
+        op._numericStore === undefined &&
+        op.ops.some((x) => isSymbol(x) && canHoldFailedElement(x, seen)))
   );
 }
 

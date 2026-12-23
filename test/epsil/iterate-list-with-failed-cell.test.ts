@@ -1,5 +1,5 @@
 import { ComputeEngine } from '../../src/compute-engine';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
+import { executeEpsil, executeEpsilAsync } from '../../src/epsil/execute-epsil';
 import { declareHidden, withoutUnreadLocals } from '../utils';
 
 //
@@ -457,5 +457,61 @@ describe('EPSIL A MAP OR FILTER VIEW OVER A LITERAL WITH A FAILED CELL', () => {
         source.slice(d.range[0], d.range[1]),
       ])
     ).toEqual([['evaluation-canceled', 'step-budget', stmt]]);
+  });
+});
+
+describe('EPSIL AN OPERATOR OVER A COMPUTED LIST WITH A FAILED CELL (CE-4175)', () => {
+  const value = (source: string): string =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+  const L = '[4, 2, 7, Error("no")]';
+
+  test.each([
+    ['dedup(reverse([4, 2, 7, Error("no")]))', 'Error("no")'],
+    [
+      'scan(reverse([4, 2, 7, Error("no")]), (a, b) => a + b)',
+      '[Error("no"),Error("no"),Error("no"),Error("no")]',
+    ],
+    ['sum(reverse([4, 2, 7, Error("no")]))', 'Error("no")'],
+    [
+      'map(w => w * 2, reverse([4, 2, 7, Error("no")]))',
+      '[Error("no"),14,4,8]',
+    ],
+  ])('%s', async (source, expected) => {
+    expect(value(source)).toBe(expected);
+    const result = await executeEpsilAsync(new ComputeEngine(), source);
+    expect(result.value.toString()).toBe(expected);
+  });
+
+  test.each([
+    [`filter(reverse(${L}), w => w > 3)`, '[Error("no"),7,4]'],
+    [`reduce(reverse(${L}), (a, b) => a + b)`, 'Error("no")'],
+    [`argMax(reverse(${L}))`, 'Error("no")'],
+    [`differences(reverse(${L}))`, '[Error("no"),-5,2]'],
+    [`length(reverse(${L}))`, '4'],
+    [`sum(rest(${L}))`, 'Error("no")'],
+    [`dedup(take(${L}, 4))`, 'Error("no")'],
+    [`map(w => w * 2, drop(${L}, 1))`, '[4,14,Error("no")]'],
+    // The view leaves the failed cell out.
+    [`sum(most(${L}))`, '13'],
+    [`dedup(most(${L}))`, '[4,2,7]'],
+  ])('a view: %s', (source, expected) => {
+    expect(value(source)).toBe(expected);
+  });
+
+  test.each([
+    [`sum(sin(${L}))`, 'Error("no")'],
+    [`sin(sum(reverse(${L})))`, 'Error("no")'],
+    [`[sum(reverse(${L})), 1]`, '[Error("no"),1]'],
+    [`function reverse(x) { 5 }\nsum(reverse(${L}))`, '5'],
+    [`do { let f = xs => sum(reverse(xs)); f(${L}) }`, 'Error("no")'],
+  ])('another application: %s', (source, expected) => {
+    expect(value(source)).toBe(expected);
+  });
+
+  test('an operand that is an error, or a tuple that holds one, stays', () => {
+    expect(value('sum(reverse(Error("no")))')).toBe('Error("no")');
+    expect(value('sum(reverse((4, Error("no"))))')).toBe(
+      'sum(Reverse((4, Error("no"))))'
+    );
   });
 });

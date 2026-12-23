@@ -119,6 +119,7 @@ import {
 import { BoxedString } from './boxed-string.js';
 import { BoxedDictionary } from './boxed-dictionary.js';
 import { canonicalForm } from './canonical.js';
+import { isBoundWithFailedCells } from './error-value.js';
 import { sortOperands } from './order.js';
 import {
   validateArguments,
@@ -1390,7 +1391,8 @@ function numericRouteBoxesOperands(
  * canonical yet qualifies only for a fully canonical construction, where the
  * construction would ask it for `.canonical` — a rebuild from its operands —
  * and only when that getter's answer IS that plain rebuild: it answers with
- * the node itself for an invalid node, and rebuilds inside the scope the node
+ * the node itself for an invalid node that it does not bind
+ * (`isBoundWithFailedCells()`), and rebuilds inside the scope the node
  * was parsed in when it retained one.
  *
  * The MathJSON object form (`{ fn: […] }`) is deliberately not included: it
@@ -1408,7 +1410,8 @@ function preboxableNodeOperands(
   }
   if (!fullyCanonical || !(x instanceof _BoxedExpression)) return null;
   const node = x as _BoxedExpression & Expression;
-  if (!isFunction(node) || node.isCanonical || !node.isValid) return null;
+  if (!isFunction(node) || node.isCanonical) return null;
+  if (!node.isValid && !isBoundWithFailedCells(node)) return null;
   if (node._parseScope !== undefined || readsReplacedConstant(node))
     return null;
   return { name: node.operator, ops: node.ops };
@@ -1561,6 +1564,12 @@ function preboxDeepOperands(
     },
   ];
 
+  // The canonical form of each boxed node that the walk built. A node that the
+  // tree shares is built once, as the `canonical` getter does
+  // (`canonicalReadMemo()`): built once per path, the work doubles at each
+  // level of `Foo(x, x)`. The walk enters no scope, so one scope applies.
+  const built = new Map<ExpressionInput, Expression>();
+
   const previousCause = ce._inferenceCause;
   try {
     if (fullyCanonical) ce._inferenceCause = stack[0].cause;
@@ -1568,6 +1577,12 @@ function preboxDeepOperands(
       const frame = stack[stack.length - 1];
       if (frame.index < frame.ops.length) {
         const op = frame.ops[frame.index];
+        const known = built.get(op);
+        if (known !== undefined) {
+          frame.boxed.push(known);
+          frame.index += 1;
+          continue;
+        }
         const node = preboxableNodeOperands(op, fullyCanonical);
         if (
           node !== null &&
@@ -1644,9 +1659,15 @@ function preboxDeepOperands(
       if (stack.length === 0) return frame.boxed;
       const parent = stack[stack.length - 1];
       if (fullyCanonical) ce._inferenceCause = parent.cause;
-      parent.boxed.push(
-        buildPreboxedNode(ce, frame.source!, frame.boxed, parent.options)
+      const result = buildPreboxedNode(
+        ce,
+        frame.source!,
+        frame.boxed,
+        parent.options
       );
+      if (fullyCanonical && frame.source instanceof _BoxedExpression)
+        built.set(frame.source, result);
+      parent.boxed.push(result);
       parent.index += 1;
     }
   } finally {

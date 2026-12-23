@@ -578,6 +578,7 @@ import {
   failedCellError,
   failedCellsAreIterable,
   mayHoldFailedElement,
+  isBoundWithFailedCells,
   isCollectionHead,
   isErrorFramedByNode,
   isInvalidNonCollection,
@@ -3348,25 +3349,25 @@ export class BoxedFunction
    * version of the expression in the current lexical scope.
    */
   get canonical(): Expression {
-    // An invalid tree stays as it is, except a `List` or `Set` literal that
-    // holds a failed cell: it is a collection value that an operator reads
-    // cell by cell (`isIterableWithFailedCells()`), so it is bound like a
-    // valid literal. A lazy operator holds its operands raw and reads them
-    // through this getter: without it, `Sum([1, Error(…), 3])` boxed from
-    // MathJSON got an unbound list, which is not a collection, and an inner
-    // list of `[[1, Error(…)], 2] + 1` stayed raw in the broadcast.
-    // A `Tuple` whose only errors sit in the cells of such literals
-    // (`failedCellsAreIterable()`) is bound too: `([1, Error(…)], 2)` is a
-    // point whose first coordinate is a list with a failed cell. The box
-    // route binds it when it is boxed alone, so this getter must bind it
-    // when it is an element of a list literal. Otherwise its type is a tuple
-    // type in one place and `error` in the other.
+    // An invalid tree stays as it is, with two exceptions:
+    // - a `List` or `Set` literal that holds a failed cell: it is a
+    //   collection value that an operator reads cell by cell
+    //   (`isIterableWithFailedCells()`), so it is bound like a valid literal;
+    // - an application whose only errors sit in the cells of such literals
+    //   (`failedCellsAreIterable()`): `Reverse([1, Error(…)])`,
+    //   `Sin([1, Error(…)])`, `f([1, Error(…)])`, `([1, Error(…)], 2)`. It
+    //   has a value, which the evaluation finds with the rules for a failed
+    //   cell.
+    // A lazy operator holds its operands raw and reads them through this
+    // getter. An operand left unbound has no definition: it is not a
+    // collection, and nothing evaluates it. The box route binds the same
+    // operand when it is boxed alone, so its type and its value must not
+    // depend on where it is written.
     if (
       this.isCanonical ||
       (!this.isValid &&
         this._operator !== 'Program' &&
-        !isIterableWithFailedCells(this) &&
-        !(this._operator === 'Tuple' && failedCellsAreIterable(this)))
+        !isBoundWithFailedCells(this))
     )
       return this;
     // Thread the source position through (a raw statement's `.canonical` is
