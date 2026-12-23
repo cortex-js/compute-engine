@@ -30,6 +30,7 @@ import {
 } from '../boxed-expression/float-result.js';
 import { isSubtype } from '../../common/type/subtype.js';
 import { exactOrder } from '../boxed-expression/compare.js';
+import { exactOperandUnderN } from '../boxed-expression/exact-operand.js';
 import { nonNegativeSign, positiveSign } from '../boxed-expression/sgn.js';
 import {
   infinitePoint,
@@ -1541,25 +1542,17 @@ export const DISTRIBUTIONS_LIBRARY: SymbolDefinitions[] = [
         const initialP = p;
         // At machine precision the approximation may already be 1. Only
         // read the original probability again when it has no effects.
-        if (numericApproximation && pv === 1 && isFunction(expression)) {
+        if (numericApproximation && pv === 1) {
           // Keep a rational parameter such as 1/3. Its approximation has
           // a large denominator that can exhaust the exact search budget.
-          const source = expression.op1;
-          if (
-            isDiscrete(dist) &&
-            source.operator === dist.operator &&
-            source.isPure === true
-          ) {
-            const exact = source.evaluate();
-            if (exact.operator === dist.operator) dist = exact;
+          if (isDiscrete(dist)) {
+            const exact = exactOperandUnderN(expression, 2, 0);
+            if (exact?.operator === dist.operator) dist = exact;
           }
-          const original = expression.op2;
-          if (original.isPure === true) {
-            const exact = original.evaluate();
-            if (isFiniteRealLiteral(exact)) {
-              p = exact;
-              pv = litVal(p);
-            }
+          const exact = exactOperandUnderN(expression, 2, 1);
+          if (exact !== undefined && isFiniteRealLiteral(exact)) {
+            p = exact;
+            pv = litVal(p);
           }
         }
         const r = distributionQuantile(ce, dist, p, pv, numeric);

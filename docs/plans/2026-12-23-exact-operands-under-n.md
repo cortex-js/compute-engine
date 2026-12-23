@@ -1,6 +1,7 @@
 # One function that reads an operand exactly under `N()`
 
-Status: proposed. No code is written. The code described here is that of
+Status: stages 0 and 1 are written; stage 2 is not. "The problem" and "What
+disagrees today" describe the code before stage 1, at
 `0aa695571576129ad0a5a0c3ee531f9595955a6e`.
 
 ## The problem
@@ -63,22 +64,26 @@ of the other two are made up to show the defect.
 
 ## The design
 
-One function, beside `exactRealValueOf()` in
-`boxed-expression/constraint-subject.ts`:
+The module `boxed-expression/exact-operand.ts`. Its main function:
 
 ```ts
-/** The exact value of the operand `i` of a call evaluated under `N()`, from
- * the operand as written; `undefined` when it cannot be evaluated again. */
+/** The exact value of the operand `i` of `expression`, a call with `count`
+ * evaluated operands; `undefined` when it cannot be evaluated again. */
 function exactOperandUnderN(
-  options: EvaluateHandlerOptions,
-  ops: ReadonlyArray<Expression>,
+  expression: Expression | undefined,
+  count: number,
   i: number
 ): Expression | undefined;
 ```
 
-It tests the four conditions in one place. For condition 3, an operand that
-reads no variable (`readsNoVariable()`) is still read beside an operand with an
-effect. For condition 4, it uses the code of `exactRealValueOf()`, which then
+`exactOperandSource()` gives the expression without evaluating it, for a caller
+that reads the bounds of a range. `exactRealOperand()` gives the value only when
+it is an exact real number.
+
+It tests the four conditions in one place. For condition 3, only the
+operands after this one are tested: the operands are evaluated in order, so an
+effect of an earlier operand happened before the first evaluation. An operand
+that reads no variable (`readsNoVariable()`) is always read. For condition 4, it uses the code of `exactRealValueOf()`, which then
 becomes this function plus a test that the value is an exact real number.
 
 The caller keeps what is particular to it:
@@ -133,8 +138,8 @@ comments (an estimate). The gain is that a new handler cannot omit a condition.
 Two limits:
 
 - CE-4466 is not fixed completely. When another operand has an effect, the
-  function gives no value and the approximation is used. `LCM` then no longer
-  reads the assigned value, but `Mod` and `<` next to a jump can still be
+  function gives no value and the approximation is used. `LCM` then gives
+  `NaN` and not `9`, but `Mod` and `<` next to a jump can still be
   wrong. To fix these, each operand must be recorded at its turn, as sums do.
   The programs are made up, so this plan does not propose it.
 - A matrix operation in a user function does more work under `N()`: it evaluates

@@ -489,6 +489,12 @@ import {
 } from '../boxed-expression/kind-dispatch.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import {
+  exactOperandSource,
+  exactRealOperand,
+  readsSameAgain,
+  readsSameAgainTest,
+} from '../boxed-expression/exact-operand.js';
+import {
   MEASUREMENT_ARITHMETIC,
   measurementEq,
 } from './measurement-arithmetic.js';
@@ -566,10 +572,9 @@ import {
 import {
   isExactRealLiteral,
   exactRealValueOf,
+  exactSourceOf,
   readsApproximatedParameter,
-  readsRecordedParameter,
 } from '../boxed-expression/constraint-subject.js';
-import { exactArgumentSourceOf } from '../boxed-expression/exact-argument-source.js';
 import {
   canonical,
   COMPLEX_COMPONENT_SIGNATURE,
@@ -1041,8 +1046,8 @@ function exactModUnderN(
     if (isExactRealLiteral(x)) return x;
     const original = originalOperand(expression, index);
     if (original === undefined) return undefined;
-    if (isNumber(original) || near) return exactRealValueOf(original);
-    return undefined;
+    if (isNumber(original)) return exactRealValueOf(original);
+    return near ? exactRealOperand(operandsOf(expression), index) : undefined;
   };
   // An exact constant expression that is not a number (`π·10³⁰`) has no
   // exact number value: `Mod(a, m) = a − m·k` is built with `k` decided
@@ -1358,8 +1363,8 @@ function exactRemainderUnderN(
     if (isExactRealLiteral(x)) return x;
     const original = originalOperand(expression, index);
     if (original === undefined) return undefined;
-    if (isNumber(original) || near) return exactRealValueOf(original);
-    return undefined;
+    if (isNumber(original)) return exactRealValueOf(original);
+    return near ? exactRealOperand(operandsOf(expression), index) : undefined;
   };
   const ea = exactOf(a, 0);
   if (ea === undefined) return undefined;
@@ -1716,6 +1721,13 @@ function originalOperand(
 ): Expression | undefined {
   if (expression === undefined || !isFunction(expression)) return undefined;
   return expression.ops[index];
+}
+
+/** The operands of `expression` as written, before their evaluation. */
+function operandsOf(
+  expression: Expression | undefined
+): ReadonlyArray<Expression> {
+  return isFunction(expression) ? expression.ops : [];
 }
 
 /** True when an operand of `expression`, whose evaluated operands are
@@ -2165,7 +2177,9 @@ function roundToStep(
     const exactX = isExactRealLiteral(x)
       ? x
       : originalX !== undefined &&
-          (isNumber(originalX) || isNearRoundingJump(quotient, mode))
+          (isNumber(originalX) || isNearRoundingJump(quotient, mode)) &&
+          (originalStep === undefined ||
+            readsSameAgain([originalX, originalStep], 0))
         ? exactRealValueOf(originalX)
         : undefined;
     let n =
@@ -13045,9 +13059,9 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
               // handed to the two-operand `Mod` in its pure original form,
               // which it reduces exactly (`reduceModulo()`)
               if (!Number.isFinite(q))
-                return isTransitivelyPure(original) ? original : x;
+                return exactOperandSource(expression, 3, i) ?? x;
               if (!isNumber(original) && !near) return x;
-              return exactRealValueOf(original) ?? x;
+              return exactRealOperand(operandsOf(expression), i) ?? x;
             });
           }
           if (
@@ -21166,35 +21180,15 @@ function exactIntegerOriginals(
     if (x.isIndexedCollection !== true) return undefined;
     return [...x.each()];
   };
-  // The exact evaluation of a written operand that is not a literal `List`,
-  // or `undefined`. As in `exactRealValueOf()`, a parameter bound to the
-  // floats of its argument is read from the argument the caller wrote, and
-  // any other operand is evaluated only when it is pure. The evaluation is
-  // returned as a function, so that it runs only when there is a float to
-  // replace.
-  const exactEvaluation = (
-    written: Expression
-  ): (() => Expression) | undefined => {
-    if (isSymbol(written)) {
-      const ce = written.engine;
-      const def = ce.lookupDefinition(written.symbol);
-      const source =
-        def !== undefined && 'value' in def
-          ? exactArgumentSourceOf(def.value, ce.context.lexicalScope)
-          : undefined;
-      if (source !== undefined) return () => source.evaluate();
-    }
-    if (!isTransitivelyPure(written) || readsRecordedParameter(written))
-      return undefined;
-    return () => written.evaluate();
-  };
   let replaced: Expression[] | undefined;
+  const readsSame = readsSameAgainTest(expression.ops);
   xs.forEach((x, i) => {
     const written = expression.ops[i];
     let els: ReadonlyArray<Expression> | undefined;
     let writtenEls: ReadonlyArray<Expression> | undefined;
     if (isFunction(x, 'List') && isFunction(written, 'List')) {
       // The operands of a literal `List` are in the order of `x`.
+      if (!x.ops.some(isFloat) || !readsSame(i)) return;
       els = x.ops;
       writtenEls = written.ops;
     } else if (
@@ -21205,11 +21199,11 @@ function exactIntegerOriginals(
       // A list held by a symbol, or a lazy collection: the elements of the
       // exact value of the written operand. The checks that cost no walk
       // and no evaluation come first.
-      const evaluate = exactEvaluation(written);
-      if (evaluate === undefined) return;
+      const source = readsSame(i) ? exactSourceOf(written) : undefined;
+      if (source === undefined) return;
       els = elementsOf(x);
       if (els === undefined || !els.some(isFloat)) return;
-      writtenEls = elementsOf(evaluate());
+      writtenEls = elementsOf(source.evaluate());
       if (writtenEls === undefined || writtenEls.length !== els.length) return;
       // A walk that the collection declined gives no element, so it has
       // no float and is not replaced.
@@ -21224,7 +21218,9 @@ function exactIntegerOriginals(
       const xEls = els;
       const wEls = writtenEls;
       let elements: Expression[] | undefined;
+      const elementReadsSame = readsSameAgainTest(wEls);
       xEls.forEach((el, j) => {
+        if (!isFloat(el) || !elementReadsSame(j)) return;
         const exact = exactInteger(el, wEls[j]);
         if (exact === undefined) return;
         elements ??= [...xEls];
@@ -21235,6 +21231,7 @@ function exactIntegerOriginals(
       replaced[i] = x.engine._fn('List', elements);
       return;
     }
+    if (!isFloat(x) || !readsSame(i)) return;
     const exact = exactInteger(x, written);
     if (exact === undefined) return;
     replaced ??= [...xs];

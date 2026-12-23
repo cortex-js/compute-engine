@@ -26,6 +26,24 @@
   where the program defines a function with the name of a library function such
   as `Divide`. An equation that holds a residue class gives the unevaluated
   `Solve`, not an empty list.
+- **Under `N()`, the mean, the variance and the standard deviation of a range
+  passed to a user function have every digit** (part of CE-4462). With
+  `f(p) = Mean(p)`, `f(Range(-17, 0, 1/3)).N()` gave `-8.50000000000000060577`
+  and now gives `-8.5`. `Congruent` in a function whose body is a block
+  also reads the exact argument: it stayed unevaluated for a large integer.
+- **A variable that holds a call with an effect is evaluated once** (CE-4464) by
+  `Mean`, `Variance`, `StandardDeviation` and `Quantile` under `N()`, and by the
+  inverse trigonometric functions under `evaluate()`. The call (`Random()`, a
+  function of the host) ran twice.
+- **Under `N()`, an operand is not read again after a later operand assigned one
+  of its variables** (part of CE-4466). With `x = 2^100`,
+  `LCM(x, Block(Assign(x, 9), 3)).N()` gave `9` and now gives `NaN`, as the
+  rounded value of `x` has no units digit. `ContinuedFraction` had the same
+  defect and now gives the terms of the first value.
+- **Under `N()`, a function reads its argument as it was before the body assigned
+  a variable of the argument.** With `f(p) = Block(Assign(a, 4), Floor(p))` and
+  `a = 3`, `f(a - 10^(-30)).N()` gave `3` and now gives `2`, as `evaluate()`
+  does.
 - **`digitGroup: 'lakh'` groups the digits of a number in twos after the last
   three** (#723, contributed by
   [basil-k-aji-dev](https://github.com/basil-k-aji-dev)). `12345678` was

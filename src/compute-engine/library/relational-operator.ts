@@ -87,6 +87,10 @@ import {
 } from '../boxed-expression/constraint-subject.js';
 import { hasExactSourceEntries } from '../boxed-expression/exact-argument-source.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import {
+  exactOperandUnderN,
+  readsSameAgain,
+} from '../boxed-expression/exact-operand.js';
 import { getInequalityBoundsFromAssumptions } from '../boxed-expression/inequality-bounds.js';
 import {
   isKindValue,
@@ -536,7 +540,13 @@ function exactPairAtNearTie(
   // An operand that is already an exact real number is its own exact value:
   // in a chain `a < b < c`, the middle operand is replaced by its exact
   // value for the first pair, and it is not evaluated again for the second.
-  const exactA = isExactRealLiteral(a) ? a : exactValueOrConstant(rawA);
+  // The first operand is not evaluated again when the second one has an
+  // effect that can change what it reads (`readsSameAgain()`).
+  const exactA = isExactRealLiteral(a)
+    ? a
+    : readsSameAgain([rawA, rawB], 0)
+      ? exactValueOrConstant(rawA)
+      : undefined;
   if (exactA === undefined) return undefined;
   const exactB = isExactRealLiteral(b) ? b : exactValueOrConstant(rawB);
   if (exactB === undefined) return undefined;
@@ -1515,19 +1525,12 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
       // Under `.N()` the operands arrive as floats, whose digits after the
       // working precision are rounded, so their residues are not those of
       // the integers: `Congruent(2^2000, 4, 7).N()` gave False, and
-      // `Congruent(2^(3^20), 2, 7).N()` an internal error. When the three
-      // original operands are transitively pure, an inexact operand is
-      // read in its original form instead, as `.evaluate()` reads it. All
-      // three must be pure, because an operand that assigns a symbol
-      // (`Congruent(x, Assign(x, 1), 7)`) changes the value of its sibling
-      // between the first evaluation and a second one.
-      const originals =
-        numericApproximation &&
-        isFunction(expression) &&
-        expression.ops.length === ops.length &&
-        expression.ops.every((x) => isTransitivelyPure(x))
-          ? expression.ops
-          : undefined;
+      // `Congruent(2^(3^20), 2, 7).N()` an internal error. So an
+      // inexact operand is read in its original form, as `.evaluate()` reads
+      // it, when that gives the same value (`exactOperandUnderN()`): not when
+      // a later operand assigns a symbol that it reads
+      // (`Congruent(x, Assign(x, 1), 7)`).
+      //
       // The residue of `x` modulo `mAbs`, or the integer value of `x` when
       // `mAbs` is undefined. `toBigint` reads a concrete integer literal;
       // when it declines (e.g. `2^(3^20)`, whose value can't be
@@ -1552,10 +1555,10 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
       // fallback when the exact value gives no residue.
       const readOperand = (i: number, mAbs?: bigint): bigint | null => {
         const x = ops[i];
-        const original = originals?.[i];
-        if (original === undefined || (isNumber(x) && x.isExact))
+        if (!numericApproximation || (isNumber(x) && x.isExact))
           return read(x, mAbs);
-        const exact = original.evaluate();
+        const exact = exactOperandUnderN(expression, ops.length, i);
+        if (exact === undefined) return read(x, mAbs);
         if (exact.isInteger === false) return null;
         const v = exact.isInteger === true ? read(exact, mAbs) : null;
         return v ?? read(x, mAbs);

@@ -80,11 +80,7 @@ import {
 } from '../collection-utils.js';
 import { isPrime as isPrimeNumber } from '../numerics/primes.js';
 import { enclosureContains, isEnclosure } from './enclosure-arithmetic.js';
-import {
-  exactValue,
-  readsNoVariable,
-} from '../boxed-expression/kind-compare.js';
-import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
+import { exactOperandUnderN } from '../boxed-expression/exact-operand.js';
 import { isPrime as isPrimeExpression } from '../boxed-expression/predicates.js';
 import type { TypeSaturatedSet } from '../collection-utils.js';
 import type {
@@ -2643,12 +2639,9 @@ function boundKleene(
  * `.N()`, each operand is read by its exact value, as the comparisons of a
  * kind read theirs (`exactValue()`, `kind-compare.ts`): the operand as
  * written (`expression.ops`) is evaluated again without the approximation
- * when it reads no variable (`readsNoVariable()`: a literal, `Pi`), or
- * when no operand can run a side effect (`isTransitivelyPure()`); else its
- * approximated value is used: an effect in one operand
- * (`Block(Assign(x, 2), …)`) would change what the other one reads again.
- * So a variable beside an operand with an effect is read at the precision
- * of the approximation.
+ * when that gives the same value (`exactOperandUnderN()`); else its
+ * approximated value is used: an effect in the second operand
+ * (`Block(Assign(x, 2), …)`) would change what the first one reads again.
  * So `Element(Pi, Enclosure(0, 3.141592653589793)).N()` is `False`, as
  * without `.N()`, where the approximated operands would widen the upper
  * endpoint above π. An `N(...)` written inside an operand keeps its
@@ -2660,17 +2653,10 @@ function enclosureMembership(
   expression: Expression | undefined
 ): boolean | undefined {
   let [value, set] = ops;
-  if (
-    numericApproximation === true &&
-    expression !== undefined &&
-    isFunction(expression) &&
-    expression.nops === ops.length
-  ) {
-    const pure = expression.ops.every((op) => isTransitivelyPure(op));
-    const [v, s] = expression.ops;
-    if (pure || readsNoVariable(v)) value = exactValue(value, v, true);
-    const exact = pure || readsNoVariable(s) ? exactValue(set, s, true) : set;
-    if (isEnclosure(exact)) set = exact;
+  if (numericApproximation === true) {
+    value = exactOperandUnderN(expression, ops.length, 0) ?? value;
+    const exact = exactOperandUnderN(expression, ops.length, 1);
+    if (exact !== undefined && isEnclosure(exact)) set = exact;
   }
   return enclosureContains(value, set);
 }

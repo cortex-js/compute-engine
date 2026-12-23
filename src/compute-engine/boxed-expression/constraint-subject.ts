@@ -185,24 +185,53 @@ export function exactRealValueOf(
   if (original === undefined) return undefined;
   if (isNumber(original))
     return isExactRealLiteral(original) ? original : undefined;
-  if (isSymbol(original)) {
-    const def = original.engine.lookupDefinition(original.symbol);
+  const value = exactSourceOf(original)?.evaluate();
+  return value !== undefined && isExactRealLiteral(value) ? value : undefined;
+}
+
+/**
+ * The expression whose exact evaluation gives the exact value of `written`,
+ * an operand before its numeric approximation; `undefined` when `written`
+ * cannot be evaluated again.
+ *
+ * It is `written` itself when it is pure (`isTransitivelyPure()`), with the
+ * recorded argument in place of each parameter that is bound to the float of
+ * its argument (`withRecordedArguments()`). It is `undefined` too when that
+ * replacement is not possible: the evaluation of `written` can then give an
+ * exact number that comes from the float of the argument. The value can be of
+ * any type: the caller tests it.
+ */
+export function exactSourceOf(written: Expression): Expression | undefined {
+  if (isSymbol(written)) {
+    const ce = written.engine;
+    const def = ce.lookupDefinition(written.symbol);
     const source =
       def !== undefined && 'value' in def
-        ? exactArgumentSourceOf(def.value, original.engine.context.lexicalScope)
+        ? exactArgumentSourceOf(def.value, ce.context.lexicalScope)
         : undefined;
-    if (source !== undefined) {
-      const value = source.evaluate();
-      return isExactRealLiteral(value) ? value : undefined;
-    }
+    if (source !== undefined) return source;
   }
-  if (!isTransitivelyPure(original)) return undefined;
-  const operand = readsRecordedParameter(original)
-    ? withRecordedArguments(original)
-    : original;
-  if (operand === undefined) return undefined;
-  const value = operand.evaluate();
-  return isExactRealLiteral(value) ? value : undefined;
+  if (!isTransitivelyPure(written)) return undefined;
+  return readsRecordedParameter(written)
+    ? withRecordedArguments(written)
+    : written;
+}
+
+/**
+ * `exactSourceOf()`, and `written` itself when it is pure but a parameter in
+ * it cannot be replaced by the recorded argument (`Range(L[1], h(p), 1/3)`
+ * for a user function `h`).
+ *
+ * The evaluation then reads the float of the argument. It is at least as
+ * precise as the approximation that the caller already has, since the rest of
+ * the operand is exact. A caller whose result jumps next to an exact number
+ * uses `exactSourceOf()`.
+ */
+export function rereadSourceOf(written: Expression): Expression | undefined {
+  return (
+    exactSourceOf(written) ??
+    (isTransitivelyPure(written) ? written : undefined)
+  );
 }
 
 /**
