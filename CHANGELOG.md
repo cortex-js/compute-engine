@@ -375,6 +375,16 @@
   is `static-type-error`, with `code` set to `generic-clause-unsupported`; it
   was `runtime-error`.
 
+- **`epsil check` reports the effects that a generic function breaks**
+  (CE-4102), as it does for a function with no type parameter. After
+  `let d = 1`, the statement `function w<T>(x: T) -> T { d = 5; x }` is the
+  `scope-not-declared` error, and `function w<T>(x: T) pure -> T { print(1); x }`
+  is "expected `pure effects`, got `console effects`". The check gave no error,
+  and only the run refused the function. The check also reports each clause of a
+  function that breaks its effects; it could report the first one only. A run of
+  a generic function that writes a constant gives `constant-assignment` only,
+  with no second error.
+
 - **`epsil check` reports at the `import` an error that the check of the
   imported module finds** (CE-4082). When `m.epsil` holds
   `export function f(x: real) -> real { x }` and `export const k = f("a")`, a

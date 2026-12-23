@@ -7947,14 +7947,46 @@ export function installSkippedGenericClause(
 }
 
 /**
+ * The refusal of a clause whose body breaks the effects that the definition
+ * allows, from the exception `e` of `defineFunctionClause()`: the error value
+ * that the evaluation of the statement gives, and the contract that the body
+ * breaks (`noteEffectContractRefusal()`). `undefined` for another exception.
+ */
+function clauseEffectRefusal(
+  ce: ComputeEngine,
+  e: unknown
+): { error: Expression; contract?: EffectContract } | undefined {
+  if (isEffectContractError(e))
+    return {
+      error: effectContractErrorValue(ce, e),
+      contract: {
+        declared: e.declared,
+        scopeDefault: e.scopeDefault === true,
+      },
+    };
+  if (
+    e instanceof ClauseDefinitionError &&
+    e.code === 'incompatible-clause-effects'
+  )
+    return {
+      error: ce._fn('Error', [ce.string(e.code), ce.string(e.message)]),
+    };
+  return undefined;
+}
+
+/**
  * Install the clause of `statement`, a canonical `DefineFunction`, in the
  * current scope, as its evaluation does. `installed` tells whether the clause
  * is installed: when it is not, the name keeps the definition that it had.
  * `error` is the error value that the evaluation gives when a rule of the
  * clauses of a function refuses the clause; another failure has no `error`.
  *
+ * A refusal for the effects of the body is recorded on the statement, as the
+ * canonical route records it for a clause that it installs
+ * (`effectContractRefusal()`).
+ *
  * For the static check of an Epsil program, which runs no statement
- * (`genericClauseDiagnostics()`, `static-diagnostics.ts`).
+ * (`tryClausesOfSkippedNames()`, `static-diagnostics.ts`).
  */
 export function installClauseForCheck(
   ce: ComputeEngine,
@@ -7969,11 +8001,14 @@ export function installClauseForCheck(
       ce,
       name,
       literal,
-      undefined,
+      statementOrigin(ce, target),
       definitionAttributes(attrs)
     );
   } catch (e) {
     if (e instanceof CancellationError) throw e;
+    const refusal = clauseEffectRefusal(ce, e);
+    if (refusal !== undefined)
+      noteEffectContractRefusal(statement, refusal.error, refusal.contract);
     if (!(e instanceof ClauseDefinitionError)) return { installed: false };
     return {
       installed: false,
@@ -11211,8 +11246,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
           // evaluated; closing that needs the two routes to agree on which one
           // owns the install, which is a larger change than this one.
           let clauseInstalled = false;
-          let contractRefusal: Expression | undefined;
-          let refusedContract: EffectContract | undefined;
+          let effectRefusal: ReturnType<typeof clauseEffectRefusal>;
           if (
             !isCtorTarget &&
             !isAliasTarget &&
@@ -11299,20 +11333,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
                 // evaluate route returns this error value, and the Epsil
                 // static check reads it from the statement
                 // (`effectContractRefusal()`).
-                if (isEffectContractError(e)) {
-                  contractRefusal = effectContractErrorValue(ce, e);
-                  refusedContract = {
-                    declared: e.declared,
-                    scopeDefault: e.scopeDefault === true,
-                  };
-                } else if (
-                  e instanceof ClauseDefinitionError &&
-                  e.code === 'incompatible-clause-effects'
-                )
-                  contractRefusal = ce._fn('Error', [
-                    ce.string(e.code),
-                    ce.string(e.message),
-                  ]);
+                effectRefusal = clauseEffectRefusal(ce, e);
               }
             }
           }
@@ -11321,11 +11342,11 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
             canonFn,
             ...attrs,
           ]);
-          if (contractRefusal !== undefined)
+          if (effectRefusal !== undefined)
             noteEffectContractRefusal(
               statement,
-              contractRefusal,
-              refusedContract
+              effectRefusal.error,
+              effectRefusal.contract
             );
           // Under the knot, a call of the function in the body was typed
           // `unknown`, and with or without the knot, so was a call of a

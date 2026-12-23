@@ -314,6 +314,16 @@ describe('RUN: ONE REPORT, WITH THE CODE', () => {
       'w()',
     ],
     [
+      'a function with a type parameter (CE-4102)',
+      'const k = [1, 2]\nfunction w<T>(x: T) -> T { k[1] = 5; x }\n2',
+      '2',
+    ],
+    [
+      'a pure function with a type parameter (CE-4102)',
+      'const k = [1, 2]\nfunction w<T>(x: T) pure -> T { k[1] = 5; x }\n2',
+      '2',
+    ],
+    [
       'a function that defines such a local function',
       'const k = [1, 2]\nfunction outer() { function w() { k[1] = 5; 1.0 }; w() }\nouter()',
       'outer()',
