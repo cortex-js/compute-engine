@@ -163,6 +163,16 @@
   or a `solve` of such an element, as in
   `[integrate([1, r^2][i], r) for i in 1..2]`, is still shown unevaluated.
 
+- **The order of two expressions with the same unknown no longer rounds a number
+  to a machine number** (CE-4131). With `h` the machine number nearest to
+  `14/15`, `0.93333333333333334813…`, `x + h > x + 14/15` was `False` and is now
+  `True`, and `x + h <= x + 14/15` was `True` and is now `False`, as for `h` and
+  `14/15`. `sin(x + h) <= sin(x + 14/15)` was `True` and is now undecided. An
+  order is also undecided when an evaluation rounds a machine coefficient of one
+  operand only: with `c` the machine number `0.7`, `sqrt(c * x) + 1 > sqrt(c * x)`
+  was `True`. A number written as `0.7` is not a machine number at the default
+  precision, and is not affected.
+
 - **A decimal bound from `assume()` no longer proves a comparison with a machine
   number that is slightly above it** (CE-4125). With `h` the machine number
   nearest to `14/15`, `0.93333333333333334813…`, and

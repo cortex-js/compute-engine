@@ -3,6 +3,8 @@ import { compile } from '../../../src/compute-engine/compilation/compile-express
 import { exactOrder } from '../../../src/compute-engine/boxed-expression/compare';
 import { MachineNumericValue } from '../../../src/compute-engine/numeric-value/machine-numeric-value';
 import { BigDecimal } from '../../../src/big-decimal';
+import type { Expression } from '../../../src/compute-engine';
+import type { MathJsonExpression } from '../../../src/math-json/types';
 
 // The operators that order values (`Max`, `Min`, `Supremum`, `Infimum`,
 // `Clamp`, `ElementMax`, `ElementMin`, `Sort`, `MaxBy`, `MinBy`, `ArgMax`,
@@ -395,5 +397,176 @@ describe('A DOUBLE, A RATIONAL AND A DECIMAL HAVE ONE ORDER (CE-4015)', () => {
         expect(exactOrder(e.ops![1], h)).toBe(0);
       }
     }
+  });
+});
+
+// Above machine precision, a double is read by its binary value, also when
+// the order comes from the difference of two expressions with an unknown: the
+// arithmetic of a double and another number rounds the other number.
+describe('A DOUBLE BESIDE AN UNKNOWN (CE-4131)', () => {
+  const RELATIONS = ['Less', 'LessEqual', 'GreaterEqual', 'Greater'];
+  const GREATER = ['False', 'False', 'True', 'True'];
+  const LESS = ['True', 'True', 'False', 'False'];
+  const relations = (
+    ce: ComputeEngine,
+    a: MathJsonExpression | Expression,
+    b: MathJsonExpression | Expression
+  ) => RELATIONS.map((op) => ce.function(op, [a, b]).evaluate().toString());
+
+  test('the witness as written', () => {
+    const ce = new ComputeEngine(); // 21 digits
+    const h = ce.number(new MachineNumericValue(14 / 15)); // 0.93333333333333334813…
+    const R = ce.box(['Rational', 14, 15]);
+    expect(ce.box(['Greater', h, R]).evaluate().json).toBe('True');
+    const [a, b] = [ce.box(['Add', 'x', h]), ce.box(['Add', 'x', R])];
+    expect(ce.box(['LessEqual', a, b]).evaluate().json).toBe('False');
+    expect(ce.box(['Greater', a, b]).evaluate().json).toBe('True');
+    expect(a.sub(b).isSame(0)).toBe(true);
+    expect(h.sub(R).isSame(0)).toBe(true);
+  });
+
+  test.each([21, 60])('the order of the constants, at %d digits', (digits) => {
+    const ce = new ComputeEngine();
+    ce.precision = digits;
+    const double = (x: number) => ce.number(new MachineNumericValue(x));
+    const h = double(14 / 15);
+    const R: MathJsonExpression = ['Rational', 14, 15];
+    const pairs: [any, any][] = [
+      [
+        ['Multiply', 2, ['Add', 'x', h]],
+        ['Add', ['Multiply', 2, 'x'], ['Rational', 28, 15]],
+      ],
+      [
+        ['Add', 'x', 'Pi', h],
+        ['Add', 'x', 'Pi', R],
+      ],
+      [
+        ['Add', 'x', h],
+        ['Add', 'x', { num: '0.93333333333333334333' }],
+      ],
+      [
+        ['Add', 'x', double(Math.SQRT2)],
+        ['Add', 'x', ['Sqrt', 2]],
+      ],
+      [
+        ['Add', 'x', 'Pi'],
+        ['Add', 'x', double(Math.PI)],
+      ],
+    ];
+    for (const [x, y] of pairs) {
+      const [a, b] = [ce.box(x), ce.box(y)];
+      expect(relations(ce, a, b)).toEqual(GREATER);
+      expect(relations(ce, b, a)).toEqual(LESS);
+      expect([exactOrder(a, b), exactOrder(b, a)]).toEqual([1, -1]);
+    }
+  });
+
+  test('a symbol that holds the double', () => {
+    const ce = new ComputeEngine();
+    ce.assign('s', ce.number(new MachineNumericValue(14 / 15)));
+    ce.assign('r', ce.box(['Rational', 14, 15]));
+    const [a, b] = [ce.box(['Add', 'x', 's']), ce.box(['Add', 'x', 'r'])];
+    expect([a.isGreater(b), a.isLessEqual(b)]).toEqual([true, false]);
+    expect([exactOrder(a, b), exactOrder(b, a)]).toEqual([1, -1]);
+  });
+
+  test('a double with the value of the other number is a tie', () => {
+    const ce = new ComputeEngine();
+    const a = ce.box(['Add', 'x', ce.number(new MachineNumericValue(0.5))]);
+    const b = ce.box(['Add', 'x', ['Rational', 1, 2]]);
+    expect(relations(ce, a, b)).toEqual(['False', 'True', 'True', 'False']);
+    expect(a.isEqual(b)).toBe(true);
+  });
+
+  test('the parts of a complex machine number', () => {
+    const ce = new ComputeEngine();
+    const h = 14 / 15;
+    const add = (z: any) => ce.box(['Add', 'x', z]);
+    const complex = (re: number, im: number) =>
+      add(ce.number(new MachineNumericValue({ re, im })));
+    const R: MathJsonExpression = ['Rational', 14, 15];
+    expect(complex(h, 2).isLessEqual(add(['Complex', R, 2]))).toBe(false);
+    // The difference is not real
+    expect(complex(1, h).isLessEqual(add(['Complex', 1, R]))).toBeUndefined();
+  });
+
+  test('terms that hold two different numbers do not cancel', () => {
+    const ce = new ComputeEngine();
+    const h = ce.number(new MachineNumericValue(14 / 15));
+    const R = ce.box(['Rational', 14, 15]);
+    for (const f of [
+      (c: Expression) => ce.box(['Sin', ['Add', 'x', c]]),
+      (c: Expression) => ce.box(['Add', ['Multiply', c, 'x'], 1]),
+    ]) {
+      expect(f(h).isLessEqual(f(R))).toBeUndefined();
+      expect(f(h).isGreaterEqual(f(R))).toBeUndefined();
+    }
+  });
+
+  // The sum of the two doubles, rounded to 21 digits, is on the other side of
+  // the fraction. The exact order was computed with bigint rationals.
+  test('the sum of two doubles is not rounded', () => {
+    const ce = new ComputeEngine();
+    const double = (x: number) => ce.number(new MachineNumericValue(x));
+    const a = ce.box(['Add', 'x', double(94 / 610), double(1003.5)]);
+    const b = ce.box([
+      'Add',
+      'x',
+      ['Rational', 94, 610],
+      ['Rational', 2007, 2],
+    ]);
+    expect([exactOrder(a, b), exactOrder(b, a)]).toEqual([-1, 1]);
+  });
+
+  test('a term with a machine coefficient cancels', () => {
+    const ce = new ComputeEngine();
+    const c = ce.number(new MachineNumericValue(0.7));
+    const greater = (a: any, b: any) =>
+      ce.box(['Greater', a, b]).evaluate().operator;
+    const cx: any = ['Multiply', c, 'x'];
+    expect(
+      ce
+        .box([
+          'Greater',
+          ['Multiply', 2, ['Add', cx, 1]],
+          ['Multiply', 2, c, 'x'],
+        ])
+        .evaluate().json
+    ).toBe('True');
+    // The evaluation of the first operand rounds `√0.7` to a double, so the
+    // two coefficients of `√x` differ.
+    expect(greater(['Add', ['Sqrt', cx], 1], ['Sqrt', cx])).toBe('Less');
+  });
+
+  test('structural operands', () => {
+    const ce = new ComputeEngine();
+    const h = ce.number(new MachineNumericValue(14 / 15));
+    const add = (c: any) => ce.box(['Add', 'x', c], { form: 'structural' });
+    expect(add(1).isLess(add(2))).toBe(true);
+    expect(add(h).isGreater(add(['Rational', 14, 15]))).toBe(true);
+  });
+
+  // The number of paths to `x` is 2^60: a walk of each path does not end.
+  test('an expression that holds one node at many places', () => {
+    const ce = new ComputeEngine();
+    let t = ce.symbol('x');
+    for (let i = 0; i < 60; i++)
+      t = ce.function('Multiply', [
+        ce.function('Sin', [t]),
+        ce.function('Cos', [t]),
+      ]);
+    const h = ce.number(new MachineNumericValue(14 / 15));
+    const a = ce.function('Add', [t, h]);
+    const b = ce.function('Add', [t, ce.box(['Rational', 14, 15])]);
+    expect([a.isGreater(b), b.isGreater(a)]).toEqual([true, false]);
+  });
+
+  test('at machine precision, the double is equal to the fraction', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 15;
+    const h = ce.number(new MachineNumericValue(14 / 15));
+    const a = ce.box(['Add', 'x', h]);
+    const b = ce.box(['Add', 'x', ['Rational', 14, 15]]);
+    expect(relations(ce, a, b)).toEqual(['False', 'True', 'True', 'False']);
   });
 });

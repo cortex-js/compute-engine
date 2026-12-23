@@ -6,6 +6,7 @@ import { MachineNumericValue } from '../numeric-value/machine-numeric-value.js';
 import { MACHINE_PRECISION } from '../numerics/numeric.js';
 import {
   equalAtWorkingPrecision,
+  isSameValueTree,
   keyAtWorkingPrecision,
   orderOfDoubleAndDecimal,
   orderOfParts,
@@ -3595,15 +3596,34 @@ function orderByValue(
   )
     return undefined;
 
-  const diff0 = a.sub(b);
+  let diff0 = a.sub(b);
   if (diff0.unknowns.length > 0) return undefined;
+  // `a.sub(b)` rounds a number beside a double to a double: the difference of
+  // `x + h` and `x + 14/15` is 0 for `h` the double nearest to `14/15`, which
+  // is above `14/15`. The difference is computed again with each double read
+  // by its exact value. Its unknowns may no longer cancel: `isSame()` matches
+  // `sin(x + h)` and `sin(x + 14/15)`. Two operands that `eq()` takes for one
+  // tree stay equal.
+  let [u, v] = [a, b];
+  if (
+    a.unknowns.length > 0 &&
+    b.unknowns.length > 0 &&
+    (strict || !isSameValueTree(a, b))
+  ) {
+    u = withExactDoubles(a.canonical);
+    v = withExactDoubles(b.canonical);
+    if (u !== a || v !== b) {
+      diff0 = u.sub(v);
+      if (diff0.unknowns.length > 0) return undefined;
+    }
+  }
   // `a.sub(b)` folds two exact radicals into one float: `√(2 + 10⁻³⁰) − √2`
   // is `−1.7·10⁻²¹` at 21 digits, with the wrong sign. The error of that
   // float is not the error of its rounding, so its sign is not used.
   const roundedDifference =
     containsInexactLiteral(diff0) &&
-    !containsInexactLiteral(a) &&
-    !containsInexactLiteral(b);
+    !containsInexactLiteral(u) &&
+    !containsInexactLiteral(v);
 
   // An exact difference has an exact sign (`(x + 1) − (x + 2)` is `−1`).
   if (strict && isNumber(diff0) && diff0.isExact && !diff0.isComplex) {
@@ -3695,11 +3715,16 @@ function orderByValue(
 }
 
 /** True when a number literal of `x`, at any depth, is not exact (a
- *  float). The value of a symbol is not read. */
-function containsInexactLiteral(x: Expression): boolean {
+ *  float). The value of a symbol is not read. `seen` holds the nodes that the
+ *  walk met, because an expression can hold one node at many places. */
+function containsInexactLiteral(
+  x: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
   if (isNumber(x)) return !x.isExact;
-  if (isFunction(x)) return x.ops.some((op) => containsInexactLiteral(op));
-  return false;
+  if (!isFunction(x) || seen.has(x)) return false;
+  seen.add(x);
+  return x.ops.some((op) => containsInexactLiteral(op, seen));
 }
 
 /**
@@ -5352,6 +5377,47 @@ function machineDouble(x: number | Expression): Expression | undefined {
   const nv = v.numericValue;
   if (!(nv instanceof MachineNumericValue) || nv.im !== 0) return undefined;
   return Number.isFinite(nv.re) ? v : undefined;
+}
+
+/**
+ * The canonical expression `x` with each finite machine number
+ * (`MachineNumericValue`, real or complex), a literal or the value of a
+ * symbol, replaced by its binary value, an exact rational, so that the
+ * arithmetic of the engine does not round the other numbers to doubles. `x`
+ * itself when it holds no machine number, and at machine precision, where
+ * every number is read as a double.
+ *
+ * `seen` keeps the result for each function expression: an expression can hold
+ * one node at many places, and the number of paths to it can grow as 2^depth.
+ */
+function withExactDoubles(
+  x: Expression,
+  seen: Map<Expression, Expression> = new Map()
+): Expression {
+  const ce = x.engine;
+  if (ce.precision <= MACHINE_PRECISION) return x;
+  if (!isFunction(x)) {
+    const v = heldNumber(x);
+    if (v === undefined || !isNumber(v)) return x;
+    const nv = v.numericValue;
+    if (!(nv instanceof MachineNumericValue)) return x;
+    if (!Number.isFinite(nv.re) || !Number.isFinite(nv.im)) return x;
+    const re = exactNumber(ce, nv.re);
+    return nv.im === 0 ? re : re.add(exactNumber(ce, nv.im).mul(ce.I));
+  }
+  const known = seen.get(x);
+  if (known !== undefined) return known;
+  const operands = new Map(x.ops.map((y) => [y, withExactDoubles(y, seen)]));
+  let result: Expression = x;
+  // `map()` calls the function for each operand, then for the rebuilt node,
+  // which is not an operand and is kept.
+  if ([...operands].some(([y, z]) => y !== z))
+    result = x.map((y) => operands.get(y) ?? y, {
+      canonical: x.isCanonical,
+      recursive: false,
+    });
+  seen.set(x, result);
+  return result;
 }
 
 /** The operand `x` as a number literal: `x` itself, or the value of a symbol.
