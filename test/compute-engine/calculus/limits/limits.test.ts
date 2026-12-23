@@ -15,6 +15,71 @@ describe('Limits at zero and infinity', () => {
   }
 
   test.each([
+    ['(1/x)^(1/3)', -1, '-oo'],
+    ['(1/x)^(2/3)', -1, '+oo'],
+    ['(1/x)^(2/3)', 0, '+oo'],
+    ['(x+1/x)^(1/3)', -1, '-oo'],
+    ['(x+1/x)^(2/3)', -1, '+oo'],
+    ['(x+1/x)^(2/3)', 0, '+oo'],
+    ['(-1/x)^(3/5)', 1, '-oo'],
+    ['(-1/x)^(4/5)', 1, '+oo'],
+    ['(1/x)^pi', 1, '+oo'],
+    ['(x+1/x)^pi', 1, '+oo'],
+    ['0^x', 1, '0'],
+    ['sin(x*ln(x))', 1, '0'],
+    ['sin(x^x)', 1, 'sin(1)'],
+    ['cos(x^x)', 1, 'cos(1)'],
+    ['abs(ln(x))^x', 1, '1'],
+    ['abs(ln(x))^(1/ln(x))', 1, '1'],
+    ['ln(abs(x))', 0, '-oo'],
+    ['ln(x)+1/x', 1, '+oo'],
+    ['log(sqrt(x),1/2)', 1, '+oo'],
+    ['log(-ln(x),1/2)', 1, '-oo'],
+    ['log(-ln(x),x)', 1, '0'],
+    ['(1/(x*sqrt(x)))^(1/ln(x))', 1, 'e^(-3/2)'],
+    ['(-sin(x*ln(x)))^(1/ln(x))', 1, 'e'],
+    ['arctan(1/x)', -1, '-1/2 * pi'],
+    ['arctan(1/x)^(1/x)', 1, '+oo'],
+    ['(2/pi*arctan(1/x))^(1/x)', 1, 'e^(-2 / pi)'],
+    ['(2+sin(1/x))^x', 1, '1'],
+    ['x^(x*sin(1/x))', 1, '1'],
+    ['x*cos(1/x)', 0, '0'],
+  ])('limit of %s at zero with direction %s', (body, dir, expected) => {
+    expect(value(`limit(${body},x,0,${dir})`)).toBe(expected);
+  });
+
+  test('a real pole can have a complex remainder inside Abs', () => {
+    // For x > 0 the modulus is sqrt(1+x^4)/x.
+    expect(value('limit((abs(1/x+i*x)-1/x)/x,x,0,1)')).toBe('0');
+    expect(value('limit((abs(1/x+i*x)-1/x)/x^3,x,0,1)')).toBe('1/2');
+  });
+
+  test('the limiting arctangent respects the angle unit', () => {
+    const ce = new ComputeEngine();
+    ce.angularUnit = 'deg';
+    expect(executeEpsil(ce, 'limit(arctan(1/x),x,0,-1)').value.re).toBe(-90);
+  });
+
+  test.each([
+    ['(1/x)^(1/3)', 0],
+    ['(1/x)^pi', -1],
+    ['sqrt(1/x)', -1],
+    ['(1/x)^0.6666666666666666', -1],
+    ['(1/x+i*x)^(2/3)', -1],
+    ['sin(x^x)', 0],
+    ['arctan(1/x)', 0],
+    ['0^x', -1],
+    ['(1+sin(1/x))^x', 1],
+    ['(2+sin(i/x))^x', 1],
+    ['x^sin(1/x)', 1],
+  ])('decline %s at zero with direction %s', (body, dir) => {
+    const source = `limit(${body},x,0,${dir})`;
+    const result = executeEpsil(new ComputeEngine(), source);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.value.operator).toBe('Limit');
+  });
+
+  test.each([
     ['limit(((1+x)^(1/x)-e)/x,x,0)', '-1/2 * e'],
     ['limit(((1+x)^(1/x)-e+e*x/2)/x^2,x,0)', '11/24 * e'],
     ['limit(((1+x^2)^(1/x^2)-e)/x^2,x,0)', '-1/2 * e'],

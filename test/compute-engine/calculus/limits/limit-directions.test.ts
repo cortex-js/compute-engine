@@ -1,5 +1,5 @@
-import { ComputeEngine } from '../../../../src/compute-engine';
-import type { ExpressionInput } from '../../../../src/compute-engine/global-types';
+import { ComputeEngine } from '../../../../src/compute-engine.js';
+import type { ExpressionInput } from '../../../../src/compute-engine/global-types.js';
 
 const ce = new ComputeEngine();
 
@@ -25,10 +25,22 @@ describe('CE-1852 the numeric value of a Limit with no direction is two-sided', 
     expect(numeric(['Limit', ABS_OVER_X, 0, -1]).re).toBe(-1);
   });
 
-  test('one-sided limits that agree give their value', () => {
-    // The symbolic limit gives no value for x·sin(1/x), so the value comes
-    // from the samples on both sides.
+  test('a bounded sine times x has symbolic limit zero', () => {
     const f: ExpressionInput = ['Multiply', 'x', ['Sin', ['Divide', 1, 'x']]];
+    expect(ce.expr(['Limit', f, 0]).evaluate().isSame(0)).toBe(true);
+    expect(numeric(['Limit', f, 0]).re).toBe(0);
+  });
+
+  // The phase of the outer sine oscillates and has no Laurent expansion.
+  // The symbolic solver declines, so the numeric path samples both sides.
+  const oscillation: ExpressionInput = [
+    'Multiply',
+    'x',
+    ['Sin', ['Sin', ['Divide', 1, 'x']]],
+  ];
+
+  test('one-sided limits that agree give their value', () => {
+    const f = oscillation;
     expect(ce.expr(['Limit', f, 0]).evaluate().operator).toBe('Limit');
     expect(numeric(['Limit', f, 0]).re).toBeCloseTo(0, 6);
   });
@@ -62,11 +74,8 @@ describe('CE-1852 the numeric value of a Limit with no direction is two-sided', 
   });
 
   test('the two sides of a large limit agree within a relative tolerance', () => {
-    const f: ExpressionInput = [
-      'Add',
-      1e7,
-      ['Multiply', 'x', ['Sin', ['Divide', 1, 'x']]],
-    ];
+    const f: ExpressionInput = ['Add', 1e7, oscillation];
+    expect(ce.expr(['Limit', f, 0]).evaluate().operator).toBe('Limit');
     expect(numeric(['Limit', f, 0]).re).toBeCloseTo(1e7, 1);
   });
 

@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+- **Limits of fractional powers at a pole keep the real sign.** At zero,
+  `(1/x)^(2/3)` tends to positive infinity from both sides, while the cube
+  root tends to negative infinity from the left and positive infinity from
+  the right. More nested functions and logarithmic limits also evaluate.
+  From the right, `sin(x^x)` tends to `sin(1)` and `(2+sin(1/x))^x` tends
+  to `1`.
+- **The modulus of a complex expression keeps its imaginary part when
+  computing limits.** From the right at zero, `(abs(1/x+i*x)-1/x)/x`
+  tends to `0`. It previously gave `i`.
+
 - **Limits keep the next term when the constant terms cancel.** At zero,
   `((1+x)^(1/x)-e)/x` tends to `-e/2`. From the right,
   `ln(sin(x)*ln(1/x))/ln(x)` tends to `1`. Both stayed unevaluated.
