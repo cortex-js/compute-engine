@@ -2222,8 +2222,9 @@ function hasUnindexedOperand(expr: Expression): boolean {
 
 /**
  * Whether the value of `x` is a dictionary or a record: its type says so, or
- * it is a `Filter` or a `Dedup`, which keep the kind of their source, of such
- * a value (`Filter(d, p)` with `d` declared `any` and holding a dictionary).
+ * it is a `Filter`, a `Dedup` or an `Append`, which keep the kind of their
+ * source, of such a value (`Filter(d, p)` with `d` declared `any` and holding a
+ * dictionary).
  * `At` with an index reads the entries of such a view in the order of its
  * walk, and does not refuse it as it refuses a `Map` of a dictionary.
  *
@@ -2239,8 +2240,12 @@ function isDictionaryByValue(
   if (t !== 'never' && isSubtype(t, DICTIONARY_SHAPE_TYPE)) return true;
   if (seen.has(value)) return false;
   seen.add(value);
+  // A symbol can hold another symbol (`t := u`), whose value is read in turn.
+  if (value !== x && isSymbol(value)) return isDictionaryByValue(value, seen);
   if (
-    (isFunction(value, 'Filter') || isFunction(value, 'Dedup')) &&
+    (isFunction(value, 'Filter') ||
+      isFunction(value, 'Dedup') ||
+      isFunction(value, 'Append')) &&
     value.nops >= 1
   )
     return isDictionaryByValue(value.op1, seen);
@@ -21656,8 +21661,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           // `Set(3, 1, 5)`, `At(Map(x ↦ x, c), 1)` was `1`, an element of an
           // order the user did not choose. An absent or infinite index and a
           // filter selector were handled above: they read no position.
-          // A view whose value is a dictionary or a record (a `Filter` or a
-          // `Dedup` of a dictionary, a `Join` of dictionaries,
+          // A view whose value is a dictionary or a record (a `Filter`, a
+          // `Dedup` or an `Append` of a dictionary, a `Join` of dictionaries,
           // `isDictionaryByValue()`) is not refused: `AT_BASE_TYPE` admits a
           // dictionary, and an index reads the entries of the view in the
           // order of its walk, so `At(Filter(d, p), 1)` is the first kept

@@ -11,6 +11,17 @@
   not a position. With `ce.jit = "off"`, `ND` of a function that returns a record
   was a list of `NaN`, and now stays unevaluated, as with compilation.
 
+- **A function mapped over a list and over a set with an added element is an
+  error when a variable of a wider type holds the set** (CE-4281), as `zip` and
+  `take` are. With `let c: collection<integer> = set(3, 1, 2)`,
+  `map((a, b) => a + b, append(c, 4), [10, 20, 30])` was `[11, 22, 33]`: it
+  paired the elements of the set in the order that the set stores them. It is
+  now the `incompatible-type` error that `zip(append(c, 4), [1, 2])` gives, and
+  a `sum` of it stays unevaluated. A read by position of a filter and an
+  `append`, such as `append(filter(c, x => x > 1), 4)[1]`, was `2` and is an
+  error too. List the collection first with `append(listFrom(c), 4)`. An
+  `append` to a list or to a dictionary keeps its reads by position.
+
 - **A call that is not evaluated yet has the values of the variables of another
   function, a loop or a block that has ended** (CE-4265). With
   `function mk(c) { let k = c; z => z + k }` and
