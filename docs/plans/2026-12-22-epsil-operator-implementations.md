@@ -555,10 +555,51 @@ independent evidence for the same checked occurrence. Numeric results
 can be nonfinite, so nested real and real-list producers do not supply
 finite input evidence. List results are copied on every call.
 
-Four existing operators carry registrations for this trial, ToUpperCase,
-ToLowerCase, CaseFold and StringJoin. No operator-specific compiler
-branches were added or removed. The existing machine implementations
-remain available. No application speedup or wider default is implied.
+### Standard library inventory
+
+Run `node --import tsx scripts/epsil-library.ts --json` for one record
+per installed definition. The inventory and the loader share the
+[contract check](../../src/epsil/machine-value-contract.ts). For each
+operator, `valueV1` shows the first incompatible property, or the
+argument and result representations for every supported arity. The
+latter still require the author's registration, conformance examples
+and evidence at the call. A compatible signature alone grants no
+execution rights.
+
+On 2026-12-23 the inventory covered 738 operators and 52 separate
+value definitions. The 14 registered operators all have existing
+machine services. LatexString is the one compatible unregistered
+operator. Epsil reserves it for syntax. The other 723 operators fail
+at least one check. These counts describe the eager interface only.
+Many operators have other compilation routes.
+
+| First barrier in the contract check | Operators |
+| --- | ---: |
+| Operand roles or lazy evaluation | 199 |
+| Effects or asynchronous handler | 29 |
+| Conditional threading | 50 |
+| Canonical handler | 119 |
+| No evaluation handler | 37 |
+| Generic, variadic or overloaded optional arguments | 34 |
+| Unsupported result representation | 220 |
+| Unsupported operand representation | 35 |
+
+The initial text registrations cover ToUpperCase, ToLowerCase, CaseFold
+and StringJoin. Trim, TrimStart and TrimEnd also accept a proven string
+for each supplied argument. Their signatures allow wider domains, so
+the planner must prove that neither broadcasting nor a collection of
+trim characters is needed. The restricted route preserves grapheme
+clusters. The existing machine service still has a collection limitation
+(CE-4478).
+
+The [logic registrations](../../src/compute-engine/library/logic.ts)
+cover Not, ToCNF, ToDNF, MinimalCNF, MinimalDNF, IsSatisfiable and
+IsTautology. Their examples exhaust both concrete truth values.
+A symbolic proposition can have static type boolean and still require
+the separate formula route. Only proven boolean values can cross
+this interface. As with other registered names, the opt-in catalog
+declines external input slots named after these operators, such as
+`Not` and `Trim`. No default priority or host policy changed.
 
 ### Local and computed values
 
@@ -624,6 +665,17 @@ because the planner could not prove ordered input storage at every
 caller. Selection counts sites in the plan, including code a run may
 never reach. First results, replay, errors, diagnostics and logs matched
 the disabled catalog in both profiles.
+
+Repeating the comparison after the logic and trim registrations
+preserved these results. Counting calls at the linked provider showed
+three StringJoin calls from bioinformatics and two from error-correcting
+codes on each run in each profile. The ten new operators accounted for
+259 selected sites per profile, all on their existing services even
+with Core preferred. These comprised 217 Not sites, 16 trim sites and
+26 logic analysis or normal form sites. Examples include negating an
+IsTrue result, trimming a function argument and reasoning about a
+symbolic proposition. The focused tests exercise the new registrations.
+The applications establish compatibility, with no increase in coverage.
 
 ## Review decisions
 

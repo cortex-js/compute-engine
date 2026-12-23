@@ -1,3 +1,4 @@
+import { registerValueFamily } from './machine-alternatives.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import type { Type } from '../../common/type/types.js';
 import type {
@@ -1589,3 +1590,22 @@ export const LOGIC_FUNCTION_LIBRARY: SymbolDefinitions = {
     },
   },
 };
+
+// Exhaust the concrete boolean domain. Symbolic propositions and lists
+// have different representations and cannot use this value contract.
+const truthCases = [
+  { args: [false], expected: false },
+  { args: [true], expected: true },
+];
+registerValueFamily([LOGIC_LIBRARY, LOGIC_FUNCTION_LIBRARY], {
+  Not: [
+    { args: [false], expected: true },
+    { args: [true], expected: false },
+  ],
+  ToCNF: truthCases,
+  ToDNF: truthCases,
+  IsSatisfiable: truthCases,
+  IsTautology: truthCases,
+  MinimalCNF: truthCases,
+  MinimalDNF: truthCases,
+});

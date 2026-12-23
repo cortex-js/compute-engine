@@ -33,7 +33,6 @@ function acceptsText(type: Type) {
   return (
     typeof type !== 'string' &&
     type.kind === 'union' &&
-    type.types.length === 2 &&
     type.types.includes('string') &&
     type.types.includes('character')
   );
@@ -42,7 +41,12 @@ function acceptsText(type: Type) {
 // A text parameter can take a proven string. A text result could be a
 // character, whose identity a JavaScript string would erase.
 export function operandCodec(type: Type): ValueCodec | undefined {
-  if (acceptsText(type)) return 'string';
+  // A wider text domain can admit a collection or broadcast over one.
+  // Restrict the adapter to the string member. Each actual must still
+  // prove scalar string storage before erasure.
+  const scalar = typeof type !== 'string' && type.kind === 'broadcastable'
+    ? type.elements : type;
+  if (acceptsText(scalar)) return 'string';
   if (
     typeof type !== 'string' &&
     type.kind === 'list' &&

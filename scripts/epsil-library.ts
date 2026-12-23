@@ -29,6 +29,7 @@ import {
 import { couldBeUnkeyedCollectionOperand } from '../src/compute-engine/collection-utils.js';
 import { machineAlternatives, resultStorage, valueCases } from '../src/compute-engine/library/machine-alternatives.js';
 import { standardListProviders } from '../src/compute-engine/compilation/javascript-list-providers.js';
+import { valueContract } from '../src/epsil/machine-value-contract.js';
 import { scalarArmBarriers, scalarDefinitionBarriers } from '../src/epsil/machine-catalog.js';
 import { isUnownedLibraryFunction, resolveLibraryNames } from '../src/epsil/resolve-library-names.js';
 import {
@@ -206,13 +207,21 @@ export function libraryInventory() {
       ...contract,
       available: standardListProviders.supports(contract),
     }));
+    const contract = valueContract(def);
+    const attested = !!valueCases(def);
+    const barrier = typeof contract === 'string' ? contract : undefined;
     operators.push({
       library,
       name,
       form,
       witnesses,
       resultStorage: resultStorage(def),
-      valueV1: { attested: !!valueCases(def) },
+      valueV1: {
+        attested,
+        status: barrier ? 'incompatible' : attested ? 'attested' : 'unattested',
+        barrier,
+        layouts: typeof contract === 'string' ? [] : [...contract.values()],
+      },
       scalarV1: {
         attested: false,
         status: compatible ? 'unattested' : 'incompatible',

@@ -8,39 +8,56 @@ import { boxValue, readValue, valueCodec, type ValueCodec } from './machine-valu
 type Definition = NonNullable<Expression['operatorDefinition']>;
 type Layout = { args: readonly ValueCodec[]; result: ValueCodec };
 
-// A family attests purity and totality. Every admitted arity still needs
-// a unique fixed layout, a matching conformance case and no hidden work.
-export function valueLayouts(def: Definition, samples: readonly ValueCase[]) {
+// The inventory and registration must reject exactly the same shapes.
+// A layout establishes transport only. It cannot promise a total handler.
+export function valueContract(def: Definition) {
+  if (def.operands) return 'operand-roles';
+  if (def.lazy) return 'lazy';
+  if (def.scoped) return 'scoped';
+  if (def.effects?.length) return 'effects';
+  if (def.readsRandomFrame) return 'random-frame';
+  if (def.evaluateAsync) return 'async-handler';
+  if (def.threadsConditionals) return 'conditional-threading';
+  if (def.canonical) return 'canonical';
+  if (!def.evaluate) return 'no-handler';
+
   const t = def.signature.type;
   const arms =
     typeof t !== 'string' && t.kind === 'signature' ? [t] : overloadArms(t);
-  if (
-    !arms || !def.evaluate || def.evaluateAsync || def.operands ||
-    def.readsRandomFrame || def.scoped || def.effects?.length ||
-    def.lazy || def.threadsConditionals || def.canonical
-  )
-    throw new TypeError('Expected an eager value definition.');
+  if (!arms?.length) return 'not-signature';
   const layouts = new Map<number, Layout>();
   for (const arm of arms) {
-    const result = valueCodec(arm.result);
+    if (arm.effects?.length) return 'effects';
+    if (arm.typeParams) return 'generic';
+    if (arm.variadicArg) return 'variadic';
+    if (arms.length > 1 && arm.optArgs) return 'optional-overload';
     const required = arm.args?.length ?? 0;
-    if (
-      !result || !required || arm.effects?.length || arm.typeParams ||
-      arm.variadicArg || (arms.length > 1 && arm.optArgs)
-    )
-      throw new TypeError('Unsupported value signature.');
-    const args = [...(arm.args ?? []), ...(arm.optArgs ?? [])].map((p) => {
+    if (!required) return 'no-required-operand';
+    const result = valueCodec(arm.result);
+    if (!result) return 'result-codec';
+    const args: ValueCodec[] = [];
+    for (const p of [...(arm.args ?? []), ...(arm.optArgs ?? [])]) {
       const codec = operandCodec(p.type);
-      if (!codec || (def._mapsEveryOperand && codec.startsWith('list<')))
-        throw new TypeError('Unsupported value operand.');
-      return codec;
-    });
+      if (!codec) return 'operand-codec';
+      if (def._mapsEveryOperand && codec.startsWith('list<'))
+        return 'list-threading';
+      args.push(codec);
+    }
     for (let n = required; n <= args.length; n++) {
-      if (layouts.has(n) || !samples.some((s) => s.args.length === n))
-        throw new TypeError('Expected distinct tested value arities.');
+      if (layouts.has(n)) return 'overlapping-arity';
       layouts.set(n, { args: args.slice(0, n), result });
     }
   }
+  return layouts;
+}
+
+export function valueLayouts(def: Definition, samples: readonly ValueCase[]) {
+  const layouts = valueContract(def);
+  if (typeof layouts === 'string')
+    throw new TypeError('Unsupported value contract (' + layouts + ').');
+  for (const n of layouts.keys())
+    if (!samples.some((s) => s.args.length === n))
+      throw new TypeError('Expected tested value arities.');
   return layouts;
 }
 

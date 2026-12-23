@@ -328,28 +328,28 @@ test('conformance rejects a handler sensitive to literal list storage', () => {
 });
 
 test('an existing service gains storage evidence only on its registered definition', () => {
-  const table = CORE_LIBRARY.find((t) => t.Trim)!;
-  const original = table.Trim;
+  const table = CORE_LIBRARY.find((t) => t.PadStart)!;
+  const original = table.PadStart;
   const entry = { ...original };
-  const source = 'let word=trim("  café ")\nechoText(word)';
+  const source = 'let word=padStart("café", 5, ".")\nechoText(word)';
   const catalog = family();
   expect(build(source, catalog).kind).toBe('declined');
   try {
-    Reflect.set(table, 'Trim', entry);
-    registerResultStorage([table], { Trim: 'string' });
+    Reflect.set(table, 'PadStart', entry);
+    registerResultStorage([table], { PadStart: 'string' });
     const unit = program(source, catalog);
     expect(unit.selection!.entries.map((e) => [e.name, e.route])).toEqual([
-      ['Trim', 'linked'], ['echoText', 'injected-core'],
+      ['PadStart', 'linked'], ['echoText', 'injected-core'],
     ]);
-    expect(unit.link({ scalars: catalog.provider() }).run({ x: 1 })).toBe('café');
+    expect(unit.link({ scalars: catalog.provider() }).run({ x: 1 })).toBe('.café');
 
-    Reflect.set(table, 'Trim', { ...entry });
+    Reflect.set(table, 'PadStart', { ...entry });
     expect(build(source, catalog).kind).toBe('declined');
-    Reflect.set(table, 'Trim', entry);
+    Reflect.set(table, 'PadStart', entry);
     Reflect.set(entry, 'evaluate', first);
     expect(build(source, catalog).kind).toBe('declined');
   } finally {
-    Reflect.set(table, 'Trim', original);
+    Reflect.set(table, 'PadStart', original);
   }
 });
 
@@ -384,4 +384,58 @@ test('a new producer needs execution authority and derives storage from its valu
   } finally {
     Reflect.deleteProperty(table, name);
   }
+});
+
+test.each([
+  ['Not', 'not flag'],
+  ['ToCNF', 'toCNF(flag)'],
+  ['ToDNF', 'toDNF(flag)'],
+  ['IsSatisfiable', 'isSatisfiable(flag)'],
+  ['IsTautology', 'isTautology(flag)'],
+  ['MinimalCNF', 'minimalCNF(flag)'],
+  ['MinimalDNF', 'minimalDNF(flag)'],
+])('exhaust the concrete domain of %s', (name, expression) => {
+  const catalog = family();
+  for (const flag of [false, true]) {
+    const source = 'let flag=' + flag + '\n' + expression;
+    const ce = catalog.engine();
+    ce.jit = 'off';
+    const reference = executeEpsil(ce, source, { mode: 'interpret' });
+    expect(reference.diagnostics).toEqual([]);
+    const expected = name === 'Not' ? !flag : flag;
+    expect(reference.value).toBe(expected ? ce.True : ce.False);
+    const unit = program(source, catalog);
+    expect(unit.selection!.entries).toContainEqual(
+      expect.objectContaining({ name, route: 'injected-core' })
+    );
+    const linked = unit.link({ scalars: catalog.provider() });
+    for (const x of [1, 2]) expect(linked.run({ x })).toBe(expected);
+  }
+});
+
+test.each([true, false])('scalar trim with preferCore=%s', (preferCore) => {
+  const catalog = family(first, preferCore);
+  const source = `let s="  café  "
+    [trim(s), trimStart(s), trimEnd(s), trim("👩‍🔬a👩‍🔬","👩‍🔬"),
+     trimStart("--a--","-"), trimEnd("--a--","-")]`;
+  const ce = catalog.engine();
+  ce.jit = 'off';
+  const reference = executeEpsil(ce, source, { mode: 'interpret' });
+  expect(reference.diagnostics).toEqual([]);
+  const expected = ['café', 'café  ', '  café', 'a', 'a--', '--a'];
+  expect(reference.value.toString()).toBe(JSON.stringify(expected));
+  const unit = program(source, catalog);
+  const calls = unit.selection!.entries.filter((e) => e.name.startsWith('Trim'));
+  expect(calls).toHaveLength(6);
+  expect(calls.every((e) => e.route === (preferCore ? 'injected-core' : 'linked'))).toBe(true);
+  const linked = unit.link({ scalars: catalog.provider() });
+  for (const x of [1, 2]) expect(linked.run({ x })).toEqual(expected);
+});
+
+test.each([
+  'isTautology(p or not p)', 'not [true,false]', 'trim([" a "," b "])',
+  'trim("aba",["a"])', 'trim("aba","ax"[1])',
+])('keep non-scalar or symbolic operands outside the value route in %s', (source) => {
+  const unit = program(source, family());
+  expect(unit.selection!.entries.some((e) => e.route === 'injected-core')).toBe(false);
 });

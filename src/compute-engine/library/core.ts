@@ -16815,6 +16815,18 @@ registerResultStorage(CORE_LIBRARY, {
 // Total for proven string operands and flat lists of strings. The scalar
 // case mappings require no broadcasting on this restricted domain.
 registerValueFamily(CORE_LIBRARY, {
+  Trim: [
+    { args: ['  café  '], expected: 'café' },
+    { args: ['👩‍🔬a👩‍🔬', '👩‍🔬'], expected: 'a' },
+  ],
+  TrimStart: [
+    { args: ['  café  '], expected: 'café  ' },
+    { args: ['--a--', '-'], expected: 'a--' },
+  ],
+  TrimEnd: [
+    { args: ['  café  '], expected: '  café' },
+    { args: ['--a--', '-'], expected: '--a' },
+  ],
   ToUpperCase: [{ args: ['straße'], expected: 'STRASSE' }],
   ToLowerCase: [{ args: ['ΟΣ'], expected: 'ος' }],
   CaseFold: [{ args: ['ΟΣ'], expected: 'οσ' }],

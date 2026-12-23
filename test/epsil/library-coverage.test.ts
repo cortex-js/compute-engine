@@ -188,3 +188,26 @@ test.each([
   expect(JSON.stringify(entry.run())).toBe(expected);
   expect(JSON.stringify(entry.run())).toBe(expected);
 });
+
+test('every installed operator has a value contract status and evidence', () => {
+  const rows = new Map(inventory.operators.map((row) => [row.name, row.valueV1]));
+  for (const row of rows.values()) {
+    if (row.status === 'incompatible') {
+      expect(row.barrier).toBeTruthy();
+      expect(row.attested).toBe(false);
+      expect(row.layouts).toEqual([]);
+    } else {
+      expect(row.barrier).toBeUndefined();
+      expect(row.layouts.length).toBeGreaterThan(0);
+      expect(row.status).toBe(row.attested ? 'attested' : 'unattested');
+    }
+  }
+  expect(rows.get('LatexString')?.status).toBe('unattested');
+  expect(rows.get('Implies')?.barrier).toBe('lazy');
+  expect(rows.get('Equivalent')?.barrier).toBe('canonical');
+  expect(rows.get('Not')?.layouts).toEqual([{ args: ['boolean'], result: 'boolean' }]);
+  expect(rows.get('Trim')?.layouts).toEqual([
+    { args: ['string'], result: 'string' },
+    { args: ['string', 'string'], result: 'string' },
+  ]);
+});
