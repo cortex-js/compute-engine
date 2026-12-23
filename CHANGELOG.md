@@ -94,6 +94,23 @@
 
 ### Resolved Issues
 
+- **`trigReduce` of a product of a real exponential or a hyperbolic function with
+  a sine or a cosine gives a real expression** (CE-4124). The result had cosines
+  and sines of complex angles. `trigReduce(sinh(x) * sin(x))` was
+  `-1/2i * cos((1 - i) * x) + 1/2i * cos((1 + i) * x)` and is now
+  `sin(x) * sinh(x)`. In `trigReduce(e^x * sin(x)^2)`, `e^x` is written
+  `sinh(x) + cosh(x)`, as in `trigReduce(e^x)`: the result is
+  `1/2 * sinh(x) + 1/2 * cosh(x) - 1/2 * cos(2x) * sinh(x) - 1/2 * cos(2x) * cosh(x)`.
+  A function of one complex angle, such as `sin((1 + i) * x)`, stays as it is.
+  `trigReduce(sin(NaN))` was `0` and also stays as it is.
+
+- **`trigToExp` and `trigReduce` follow the angular unit of the engine**
+  (CE-4124). With `ce.angularUnit = "deg"`, `trigToExp(sin(x))` gave the
+  exponentials of an angle in radians, `e^(i * x)`. It now gives
+  `e^(1/180i * pi * x)`. In the same way, `trigReduce(e^(i * x))` was
+  `i * sin(x) + cos(x)` and is now `i * sin((180x) / pi) + cos((180x) / pi)`.
+  The value of `trigReduce(cos(60)^2)` was wrong and is now `1/4`.
+
 - **`ND` of a function that returns a point is a point when the declared result of
   the function does not say so** (CE-4113). With
   `function f(t: number) -> number | tuple<number, number> { (t, t^2) }`,
