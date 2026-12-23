@@ -159,8 +159,15 @@
   `1/3`. The index of a sum in the operand no longer captures an argument that
   does not have the variable: with `function f(p) { D(sum(j*p, (x, 1, 2)), j) }`,
   `f(x)` was 3 and is now `2x`. Not fixed: a literal with several statements
-  (CE-4407), and an argument that has both the variable and the index
-  (CE-4208).
+  (CE-4407).
+
+- **The index of a `sum` or a `product` inside a calculus operator no longer
+  captures a name of the argument of the function around it** (CE-4208). With
+  `function g(p) { D(sum(t*p, (x, 1, 2)), t) }`, `g(t*x)` was `6t` and is now
+  `4t * x`. The same holds for `integrate`, `limit`, `series`, `solve` and
+  `jacobianMatrix`. In the bounds of an index with the name of a parameter, the
+  name is the parameter: with `function f(p) { D(sum(t, (p, 1, p)), t) }`,
+  `f(3)` was the unevaluated `sum(1, (p, 1, 3))` and is now 3.
 
 - **`nIntegrate`, `nLimit` and `nd` in a list or a function that a `hold`
   function returns read the argument in their written variable, also when that

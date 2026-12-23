@@ -20,7 +20,6 @@ import {
 } from './computed-name.js';
 import {
   formulaBinder,
-  formulaIndexes,
   parameterFormula,
   isComputedNameCall,
   formulaNameRequest,
@@ -30,6 +29,7 @@ import {
   isParameterRequest,
   isSolverHead,
   readsFormulaName,
+  renameCapturingIndexes,
   formulaVariableNames,
   solverDomain,
   spliceNestedFormulas,
@@ -301,9 +301,22 @@ function* formulaParts(
       ? parameterActivationValue(call.engine, name)
       : undefined;
   };
+  // The operands `operands`, with another name for each index of the formula
+  // that would capture a name of the value of a parameter. A name of the
+  // formula that is its variable is not the parameter.
+  const withFreeIndexes = (
+    operands: readonly Expression[]
+  ): readonly Expression[] => {
+    const variables = formulaReadNames(call.operator, operands);
+    const opened = renameCapturingIndexes(call.operator, operands, (symbol) =>
+      isSymbol(symbol) && variables.has(symbol.symbol)
+        ? undefined
+        : valueOfParameter(symbol)
+    );
+    return opened === operands[0] ? operands : [opened, ...operands.slice(1)];
+  };
   if (template) {
     const variables = formulaReadNames(call.operator, template.raw);
-    const indexes = [...formulaIndexes(template.raw[0])];
     let insert = false;
     for (const symbol of template.symbols) {
       const arg = requestOperand(call, symbol);
@@ -311,12 +324,9 @@ function* formulaParts(
       if (!value || isFunction(value, 'Function')) continue;
       // Insert even scalar coefficients before a surrounding Hold can
       // capture the result. A list independent of the variable stays
-      // paired with the point by the canonical evaluation path. A value that
-      // has the name of an index of the formula stays bound to the parameter:
-      // the index would capture that name.
+      // paired with the point by the canonical evaluation path.
       if (
         (isFunction(value, 'List') ||
-          indexes.some((name) => value.has(name)) ||
           (arg.valueDefinition &&
             isEnclosingCoefficient(arg.valueDefinition))) &&
         ![...variables].some((v) => value.has(v))
@@ -324,9 +334,13 @@ function* formulaParts(
         paired.add(symbol);
       else insert = true;
     }
+    // An operator below the formula puts the value in its own formula, below the
+    // index too, so a new name for an index is a change also when no value is
+    // put in here.
     insert ||=
+      withFreeIndexes(template.raw) !== template.raw ||
       spliceNestedFormulas(call.operator, template.raw, valueOfParameter) !==
-      template.raw[0];
+        template.raw[0];
     if (!insert) return bounds ? yield* bounds(ops) : ops;
     ops = template.raw;
   }
@@ -340,6 +354,7 @@ function* formulaParts(
     args[0] = yield* syntaxRequests(ops[0], 'construct', call, parameters);
   const finish = function* (): Requests<Expression> {
     const names = formulaReadNames(call.operator, args);
+    if (!named) args[0] = withFreeIndexes(args)[0];
     if (named && isSymbol(ops[0]) && !names.has(ops[0].symbol)) {
       const value = yield* storedFormula(call, ops[0]);
       // A list coefficient is paired with list arguments at the point

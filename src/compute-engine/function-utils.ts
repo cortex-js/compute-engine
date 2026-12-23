@@ -16,6 +16,7 @@ import {
   quotationRequests,
   solverDomain,
   spliceNestedFormulas,
+  renameCapturingIndexes,
   solverVariables,
   unscopedFormulaVariables,
   variableItems,
@@ -8964,11 +8965,20 @@ function closeFormula(
         : formulaNameSymbol(node, param.symbol);
     return bound && valueAt(bound);
   };
+  // The formula of the operands `raw`, with another name for each index that
+  // would capture a name of a value put below it.
+  const withFreeIndexes = (raw: readonly Expression[]): Expression => {
+    const own = formulaReadNames(head, raw);
+    return renameCapturingIndexes(head, raw, (param) =>
+      isSymbol(param) && own.has(param.symbol) ? undefined : nestedValue(param)
+    );
+  };
   const template = parameterFormula(node);
   if (template) {
     const variables = formulaReadNames(head, template.raw);
     let changed = false;
-    const body = quotationRequests(template.raw[0], 'construct', (request) => {
+    const opened = withFreeIndexes(template.raw);
+    const body = quotationRequests(opened, 'construct', (request) => {
       const param = quotationArgument(request);
       if (!isSymbol(param) || shadowed?.has(param.symbol)) return request;
       const value = valueOf(param);
@@ -8982,14 +8992,16 @@ function closeFormula(
     if (changed || spliced !== body)
       return template.bind([spliced, ...rest], writtenScope(node));
   }
-  // A pending formula: the values go in the operators below it first.
+  // A pending formula: the values go in the operators below it first. The walk
+  // of the caller puts the other values in it by name, so an index that would
+  // capture a name of one gets another name here.
   if (bind) {
-    const spliced = spliceNestedFormulas(head, node.ops, nestedValue);
+    const rest = node.ops.slice(1);
+    const opened = withFreeIndexes(node.ops);
+    const spliced = spliceNestedFormulas(head, [opened, ...rest], nestedValue);
     if (spliced !== node.op1) {
       const copy = deferFormula(
-        ce._fn(head, [spliced, ...node.ops.slice(1)], {
-          scope: node.localScope,
-        }),
+        ce._fn(head, [spliced, ...rest], { scope: node.localScope }),
         bind
       );
       return closeFormula(copy, shadowed, valueAt, callValueAt, closed) ?? copy;

@@ -236,7 +236,13 @@ the formula as written (`carryParameterFormula()`,
 `boxed-expression/quotation.ts`): `closeFormula()` reads it. An operator inside
 another one reads the formula in the variables of both: the outer operator puts
 the values in the inner one (`spliceNestedFormulas()`,
-`boxed-expression/quotation.ts`), during the call and when a value leaves it. To
+`boxed-expression/quotation.ts`), during the call and when a value leaves it. The
+index of a `Sum` or of another operator with indexes in the formula is not a
+variable of the operator: before the values are put in,
+`renameCapturingIndexes()` (`boxed-expression/quotation.ts`) gives another name to
+an index that has a name of a value below it, so with
+`g(p) = D(sum(t*p, (x, 1, 2)), t)`, `g(t*x)` is `4t*x`. The bounds of an index are
+outside its scope: in `D(sum(t, (p, 1, p)), t)`, the last `p` is the parameter. To
 test a change, compare the element of a returned list, of a `map` and of a
 returned function with the same body evaluated during the call.
 
@@ -257,8 +263,8 @@ symbols by name.
 
 Where the engine does not follow the rule, that is a defect, not an exception:
 CE-4210 (`limit`), CE-4214 (a function literal applied in a
-calculus operator), CE-4216 (the parameter of a local function), CE-4208 (the
-index of a `sum` in a calculus operator), CE-4198 (a numerical operand whose
+calculus operator), CE-4216 (the parameter of a local function), CE-4417 (a
+written `evaluate` below an index in a calculus operator), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4202 (a formula and a
 function in one operand), CE-4407 (a literal with several statements in a
 symbolic operator), CE-4409 (a literal whose parameter is not the variable),

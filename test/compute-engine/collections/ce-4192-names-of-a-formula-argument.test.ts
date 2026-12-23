@@ -138,6 +138,143 @@ describe('CE-4204: a formula is read in the parameter of a function literal', ()
   });
 });
 
+describe('CE-4208: an index inside a calculus operator does not capture a name of a formula argument', () => {
+  // The programs of the issue, as written.
+  test.each([
+    [
+      'function g(p) { D(sum(t*p, (x, 1, 2)), t) }\nlet a = g(t*x)\nfunction h(p) { sum(t*p, (x, 1, 2)) }\n[a, h(t*x), g(x)]',
+      '[4t * x,2x * t^2,2x]',
+    ],
+    ['function g(p) { [D(sum(t*p, (x, 1, 2)), t)] }\ng(t*x)', '[4t * x]'],
+    [
+      'function g(p) { jacobianMatrix(j => sum(j*p, (x, 1, 2)), [j]) }\ng(x)',
+      '[2x]',
+    ],
+    ['function g(p) { limit(j => sum(j*p, (x, 1, 2)), 3) }\ng(x*j)', '18x'],
+    ['function g(p) { D(sum(1, (p, 1, D(v*p, v))), t) }\ng(v)', '0'],
+    [
+      'function g(p) { integrate(sum(p*q, (q, 1, 2)), (q, 0, 1)) }\ng(q)',
+      '3/2',
+    ],
+  ])('%s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  // The value during the call, and in a list and a function that the call
+  // returns.
+  test.each([
+    ['D(sum(t*p, x in 1..2), t)', 't*x', '4t * x'],
+    ['D(product(t*p, (x, 1, 2)), t)', 't*x', '4t^3 * x^2'],
+    ['D(sum(t*p, (x, 1, 2)), t, t)', 't*x', '4x'],
+    ['integrate(sum(t*p, (x, 1, 2)), t)', 't*x', '2/3 * x * t^3'],
+    ['jacobianMatrix([sum(j*p, (x, 1, 2))], [j])', 'x*j', '[[4j * x]]'],
+    // Several indexes, and an index that its body reads.
+    ['D(sum(x*t*p, (x, 1, 2), (y, 1, x)), t)', 't*x*y', '10t * x * y'],
+    ['D(sum(sum(t*p, (x, 1, 2)), (x, 1, 3)), t)', 't*x', '12t * x'],
+    ['D(sum(sum(t*p*x, (y, 1, x)), (x, 1, 3)), t)', 't*x*y', '28t * x * y'],
+    ['D(sum(t*p, (x, 1, 2)) + sum(p*x, (x, 1, 3)), t)', 't*x', '4t * x + 6x'],
+    ['D(sum(t*p*i, (i, 1, 2)), t)', 't*x', '6t * x'],
+    // An operator below the index.
+    ['D(sum(D(u*t*p, u), (x, 1, 2)), t)', 't*x', '4t * x'],
+    ['D(sum(D(u*t*p, u), (x, 1, 2)), t)', 'u*x', '4u * x'],
+    // The variable of the inner operator is the `x` of the argument, and its
+    // value is taken at the index.
+    ['D(sum(t*D(x^2*p, x), (x, 1, 2)), t)', 't*x', '30t'],
+    ['D(sum(p*D(x^2*p, x), (x, 1, 2)), t)', 't*x', '30t * x'],
+    ['D(sum(integrate(t*x*p, x), (x, 1, 2)), t)', 't*x', '6t'],
+    // The new name of an index is not a name of the formula.
+    ['D(sum(t*p*x_1, (x, 1, 2)), t)', 't*x', '4t * x * "x_1"'],
+    // An argument without the name of the index.
+    ['D(sum(t*p, (x, 1, 2)), t)', 't*y', '4t * y'],
+    ['D(sum(t*p*x, (x, 1, 2)), t)', '5', '15'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+    expect(
+      run(`function g(p) { [${body} for k in 1..1] }\ng(${argument})`)
+    ).toBe(`[${expected}]`);
+    expect(run(`function g(p) { z => ${body} }\ng(${argument})(1)`)).toBe(
+      expected
+    );
+  });
+
+  test('the new name of an index is not a name of another argument', () => {
+    expect(
+      run('function g(p, q) { D(sum(t*p*q, (x, 1, 2)), t) }\ng(t*x, t*x_1)')
+    ).toBe('6x * "x_1" * t^2');
+  });
+
+  // A request reads the index, also after the index gets another name.
+  test.each([
+    ['D(sum(p*evaluate(x), (x, 1, 2)), t)', 't*x', '3x'],
+    ['D(sum(p*evaluate(x^2), (x, 1, 2)), t)', 't*x', '5x'],
+    ['D(sum(p*ReleaseHold(Hold(x)), (x, 1, 2)), t)', 't*x', '3x'],
+    ['D(sum(p*std::ReleaseHold(Hold(x)), (x, 1, 2)), t)', 't*x', '3x'],
+    ['D(sum(p*ReleaseHold(std::Hold(x)), (x, 1, 2)), t)', 't*x', '3x'],
+    ['D(sum(D(u*p*evaluate(x), u), (x, 1, 2)), t)', 't*x', '3x'],
+    ['limit(j => sum(p*evaluate(x), (x, 1, 2)), 3)', 'x*j', '9x'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+    expect(
+      run(`function g(p) { [${body} for k in 1..1] }\ng(${argument})`)
+    ).toBe(`[${expected}]`);
+  });
+
+  test('stored syntax keeps the name of the index', () => {
+    expect(
+      run('function g(p) { D(sum(p*r(Hold(x)), (x, 1, n)), t) }\ng(t*x)')
+    ).toBe('sum_(x_1=1)^(n)(x * r(Hold(x)))');
+  });
+
+  test('an index written with Hold', () => {
+    const body = [
+      'Sum',
+      ['Multiply', 't', 'p'],
+      ['Tuple', ['Hold', 'x'], 1, 2],
+    ];
+    const g = ['Function', ['D', body, 't'], 'p'];
+    const call = ['Apply', g, ['Multiply', 't', 'x']];
+    expect(
+      new ComputeEngine()
+        .expr(call as any)
+        .evaluate()
+        .toString()
+    ).toBe('4t * x');
+  });
+
+  test('a deep formula whose indexes capture nothing', () => {
+    let body: any = ['Sum', ['Multiply', 't', 'p'], ['Limits', 'x', 1, 2]];
+    for (let i = 0; i < 2000; i++) body = ['Negate', body];
+    const g = ['Function', ['D', body, 't'], 'p'];
+    expect(
+      new ComputeEngine()
+        .expr(['Apply', g, 'y'] as any)
+        .evaluate()
+        .toString()
+    ).toBe('2y');
+  });
+
+  test('the equation of a solve', () => {
+    const equation = 'solve(sum(j*p, (x, 1, 2)) == 4, j)';
+    const expected = 'Solve(sum_(x_1=1)^(2)(j * x) == 4, j)';
+    expect(run(`function g(p) { ${equation} }\ng(x)`)).toBe(expected);
+    expect(run(`function g(p) { [${equation} for k in 1..1] }\ng(x)[1]`)).toBe(
+      expected
+    );
+  });
+
+  // The bounds of an index are outside its scope: `p` is the parameter there.
+  test.each([
+    ['D(sum(t, (p, 1, p)), t)', '3', '3'],
+    ['integrate(sum(t, (p, 1, p)), (t, 0, 1))', '3', '3/2'],
+    ['D(sum(t, (p, 1, p)), t)', 't', 'D(sum_(p=1)^(t)(t), t)'],
+    ['D(sum(t, (p, 1, D(v*p, v))), t)', 'v', 'sum_(p=1)^(D(v * v, v))(1)'],
+    ['D(sum(t*p, (p, 1, 2)), t)', 't*x', '3'],
+  ])('an index with the name of the parameter: %s with %s', (...args) => {
+    const [body, argument, expected] = args;
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+  });
+});
+
 describe('CE-4188: the variable of a calculus operator has the name of a parameter', () => {
   // The value during the call, and in a list, a `map` and a function that the
   // call returns.
