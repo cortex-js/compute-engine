@@ -4,6 +4,7 @@ import {
   deferFormula,
   formulaBinder,
   parameterFormula,
+  formulaReadNames,
   formulaVariableNames,
   captureFormulaRequest,
   formulaSpecs,
@@ -8422,7 +8423,7 @@ function substitutesIn(
         if (
           !formula ||
           (!mathematical &&
-            !formulaVariableNames(inner.operator, formula.raw).has(capture))
+            !formulaReadNames(inner.operator, formula.raw).has(capture))
         )
           return undefined;
         const result = closeFormula(
@@ -8852,10 +8853,14 @@ function keepPendingFormulas(
   );
 }
 
-/** The scope where the calculus node `node` was written. A `Limit` has no scope:
- * its variable is the parameter of its operand, a function literal. */
+/** The scope where the calculus node `node` was written. A `Limit`, and an
+ * `Integrate` whose limits name no variable, have no scope: the variable is the
+ * parameter of the operand, a function literal. */
 function writtenScope(node: Expression): Scope | undefined {
-  const literal = isFunction(node, 'Limit') ? node.op1 : undefined;
+  const literal =
+    isFunction(node, 'Limit') || isFunction(node, 'Integrate')
+      ? node.op1
+      : undefined;
   const scope =
     node.localScope ??
     (isFunction(literal, 'Function') ? literal.op1.localScope : undefined);
@@ -8961,7 +8966,7 @@ function closeFormula(
   };
   const template = parameterFormula(node);
   if (template) {
-    const variables = formulaVariableNames(head, template.raw);
+    const variables = formulaReadNames(head, template.raw);
     let changed = false;
     const body = quotationRequests(template.raw[0], 'construct', (request) => {
       const param = quotationArgument(request);
@@ -8972,17 +8977,14 @@ function closeFormula(
       changed = true;
       return value;
     }).next().value as Expression;
-    const spliced = spliceNestedFormulas(body, variables, nestedValue);
+    const rest = template.raw.slice(1);
+    const spliced = spliceNestedFormulas(head, [body, ...rest], nestedValue);
     if (changed || spliced !== body)
-      return template.bind(
-        [spliced, ...template.raw.slice(1)],
-        writtenScope(node)
-      );
+      return template.bind([spliced, ...rest], writtenScope(node));
   }
   // A pending formula: the values go in the operators below it first.
   if (bind) {
-    const names = formulaVariableNames(head, node.ops);
-    const spliced = spliceNestedFormulas(node.op1, names, nestedValue);
+    const spliced = spliceNestedFormulas(head, node.ops, nestedValue);
     if (spliced !== node.op1) {
       const copy = deferFormula(
         ce._fn(head, [spliced, ...node.ops.slice(1)], {

@@ -9,6 +9,7 @@ import {
   parenthesizedTupleOperands,
 } from './binding-sites.js';
 import { isOperatorDef } from './definition-guards.js';
+import { functionLiteralParameterName } from './function-literal.js';
 import { isFunction, isNumber, isString, isSymbol } from './type-guards.js';
 import {
   formulaBinder,
@@ -680,6 +681,70 @@ export function formulaVariableNames(
   return names;
 }
 
+/**
+ * The function literal written as the formula of the operator `head`, when its
+ * parameters are variables of the operator: `Limit(j => p*j, 2)`, where the
+ * operator names no variable, or `D(j => p*j, j)`. `undefined` when a parameter
+ * is not a variable that the operator names, and for a literal with several
+ * parameters when it names none. `undefined` also for a solver, which does not
+ * solve a function literal.
+ *
+ * `body` is the formula: the statement of a block that has only one.
+ */
+function formulaLiteral(
+  head: string,
+  ops: readonly Expression[]
+): { body: Expression; variables: Set<string> } | undefined {
+  const literal = ops[0];
+  if (!literal || !isFunction(literal, 'Function') || literal.nops < 2)
+    return undefined;
+  if (isSolverHead(head)) return undefined;
+  const parameters = literal.ops.slice(1).map(functionLiteralParameterName);
+  let variables = formulaVariableNames(head, ops);
+  if (variables.size === 0 && parameters.length === 1)
+    variables = new Set(parameters);
+  if (!parameters.every((name) => name !== '' && variables.has(name)))
+    return undefined;
+  let body = literal.op1;
+  while (isFunction(body, 'Block') && !body.isCanonical && body.nops === 1)
+    body = body.op1;
+  return { body, variables };
+}
+
+/** The variables in which the operator `head` reads its formula: those that it
+ * names (`formulaVariableNames()`), or the parameter of a function literal
+ * written as the formula. */
+export function formulaReadNames(
+  head: string,
+  ops: readonly Expression[]
+): Set<string> {
+  return (
+    formulaLiteral(head, ops)?.variables ?? formulaVariableNames(head, ops)
+  );
+}
+
+/** The first of the operands `ops` of the operator `head`, with `rewrite`
+ * applied to the formula: the operand, or the body of a function literal. */
+function rewriteFormula(
+  head: string,
+  ops: readonly Expression[],
+  rewrite: (formula: Expression) => Expression
+): Expression {
+  const literal = formulaLiteral(head, ops);
+  if (!literal) return rewrite(ops[0]);
+  const body = rewrite(literal.body);
+  if (body === literal.body) return ops[0];
+  const written = ops[0] as Call;
+  const result = written.engine.function(
+    'Function',
+    [body, ...written.ops.slice(1)],
+    { form: 'raw' }
+  );
+  if (parameterPaths.has(written) || parameterPaths.has(body))
+    parameterPaths.add(result);
+  return result;
+}
+
 /** A named formula reads its value in the caller. A written variable
  * belongs to the operator, and a named function uses its own call path. */
 export function readsFormulaName(
@@ -769,17 +834,38 @@ function indexNames(node: Expression): readonly string[] {
   return [...(declaredBinders(node)?.visibleFrom.keys() ?? [])];
 }
 
+/** The indexes of the sums and of the other operators with indexes in
+ * `formula`. The variable of a calculus operator and the parameter of a
+ * function literal are not indexes. */
+export function formulaIndexes(formula: Expression): ReadonlySet<string> {
+  const names = new Set<string>();
+  const seen = new Set<Expression>();
+  const pending = [formula];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (!isFunction(node) || seen.has(node)) continue;
+    if (node._numericStore !== undefined) continue;
+    seen.add(node);
+    if (node.operator !== 'Function' && !isFormulaHead(node.operator))
+      for (const name of indexNames(node)) names.add(name);
+    for (const op of node.ops) if (isFunction(op)) pending.push(op);
+  }
+  return names;
+}
+
 /**
- * `formula`, the formula of a calculus operator as written, with the reads of
- * parameters marked (`requestComputedNames()`) in the calculus operators below
- * it, outside a function literal and a quotation. `undefined` when no operator
- * below it reads a parameter. An index with the name of a parameter hides it.
+ * The first of the operands `operands` of the calculus operator `operator`, as
+ * written, with the reads of parameters marked (`requestComputedNames()`) in
+ * the calculus operators below it, outside a quotation and a function literal
+ * that is not the formula of an operator. `undefined` when no operator below it
+ * reads a parameter. An index with the name of a parameter hides it.
  */
 export function markNestedFormulas(
-  formula: Expression,
+  operator: string,
+  operands: readonly Expression[],
   isParameter: (symbol: Expression & { symbol: string }) => boolean
 ): Expression | undefined {
-  if (!holdsFormulaHead(formula)) return undefined;
+  const formula = formulaLiteral(operator, operands)?.body ?? operands[0];
+  if (!formula || !holdsFormulaHead(formula)) return undefined;
   let found = false;
   let depth = 0;
   type Marked = Map<Expression, Expression>;
@@ -823,7 +909,12 @@ export function markNestedFormulas(
       }
     }
     depth += 1;
-    ops = ops.map((op) => visit(op, below, memo));
+    const written = ops;
+    ops = ops.map((op, i) =>
+      i === 0 && isFormulaHead(head)
+        ? rewriteFormula(head, written, (x) => visit(x, below, memo))
+        : visit(op, below, memo)
+    );
     depth -= 1;
     let result: Expression = node;
     if (ops.some((op, i) => op !== node.ops[i])) {
@@ -834,27 +925,30 @@ export function markNestedFormulas(
     marked.set(node, result);
     return result;
   };
-  const result = visit(formula, new Set(), new Map());
+  const result = rewriteFormula(operator, operands, (x) =>
+    visit(x, new Set(), new Map())
+  );
   return found ? result : undefined;
 }
 
 /**
- * `formula`, the formula of a calculus operator in `variables`, with the values
- * of the parameters put in the calculus operators below it. A formula of the
- * caller is read in the variables of every operator around it: with
- * `g(p) = D(D(u*t*p, u), t)`, `g(t)` is `D(D(u*t*t, u), t)`. An inner operator
- * alone would take the `t` of the caller for a constant.
+ * The first of the operands `operands` of the calculus operator `operator`,
+ * with the values of the parameters put in the calculus operators below it. A
+ * formula of the caller is read in the variables of every operator around it:
+ * with `g(p) = D(D(u*t*p, u), t)`, `g(t)` is `D(D(u*t*t, u), t)`. An inner
+ * operator alone would take the `t` of the caller for a constant.
  *
  * `valueOf` gives the value of a parameter, read where the outer operator is
- * written. An inner operator whose values have no name of `variables` is kept:
- * it reads them itself. The result is `formula` when nothing changes.
+ * written. An inner operator whose values have no variable of `operator` is
+ * kept: it reads them itself. The result is the operand when nothing changes.
  */
 export function spliceNestedFormulas(
-  formula: Expression,
-  variables: ReadonlySet<string>,
+  operator: string,
+  operands: readonly Expression[],
   valueOf: (symbol: Expression) => Expression | undefined
 ): Expression {
-  if (!holdsFormulaHead(formula)) return formula;
+  const formula = formulaLiteral(operator, operands)?.body ?? operands[0];
+  if (!holdsFormulaHead(formula)) return operands[0];
   // `outer`: the variables of the operators around a node. `hidden`: the
   // indexes around it, which hide a parameter of the same name.
   type Context = {
@@ -893,7 +987,7 @@ export function spliceNestedFormulas(
         ? node.ops
         : undefined);
     if (raw && isFormulaHead(head)) {
-      const all = new Set([...outer, ...formulaVariableNames(head, raw)]);
+      const all = new Set([...outer, ...formulaReadNames(head, raw)]);
       let reads = false;
       const read = (symbol: Expression): Expression | undefined => {
         if (!isSymbol(symbol)) return undefined;
@@ -914,7 +1008,9 @@ export function spliceNestedFormulas(
               ? (read(quotationArgument(request)) ?? request)
               : request
           ).next().value as Expression);
-      const inner = visit(body, { outer: all, hidden, memo: new Map() });
+      const inner = rewriteFormula(head, [body, ...raw.slice(1)], (x) =>
+        visit(x, { outer: all, hidden, memo: new Map() })
+      );
       // A bound or a point is a value outside the operator.
       const specs = new Set(formulaSpecs(head, raw));
       const rest = raw.slice(1).map((op, i) => {
@@ -945,11 +1041,13 @@ export function spliceNestedFormulas(
       node.ops.map((op) => visit(op, below))
     );
   };
-  return visit(formula, {
-    outer: variables,
-    hidden: new Set(),
-    memo: new Map(),
-  });
+  return rewriteFormula(operator, operands, (x) =>
+    visit(x, {
+      outer: formulaReadNames(operator, operands),
+      hidden: new Set(),
+      memo: new Map(),
+    })
+  );
 }
 
 /** Give the calculus node `call` its formula as written: an operator below it
@@ -974,7 +1072,7 @@ export function canonicalParameterFormula(
     isSolverHead(head) ||
     head === 'JacobianMatrix' ||
     hasVariableRequests(head, raw) ||
-    ![...formulaVariableNames(head, raw)].some((v) => raw[0].has(v))
+    ![...formulaReadNames(head, raw)].some((v) => raw[0].has(v))
   )
     return undefined;
   const symbols: Expression[] = [];
@@ -1307,9 +1405,8 @@ export function requestComputedNames(
   ops: Expression[],
   isParameter: (symbol: Expression & { symbol: string }) => boolean
 ): Expression[] {
-  const formula = ops[0];
-  if (!formula) return ops;
-  const ce = formula.engine;
+  if (!ops[0]) return ops;
+  const ce = ops[0].engine;
 
   // `x` as a request when it is a `Symbol` call that computes its name. The
   // request reads the name, not the value of the symbol (`syntaxRequests()`).
@@ -1374,6 +1471,11 @@ export function requestComputedNames(
         : variable(spec);
     }
   }
+  // The body of a function literal whose parameters are the variables is the
+  // formula, and is walked as one.
+  const literal = formulaLiteral(head, args);
+  const formula = literal?.body ?? ops[0];
+  for (const name of literal?.variables ?? []) variables.add(name);
 
   // Whether a symbol of `x` is one of `names`. An explicit stack, as in the
   // walk below, also handles a deep operand.
@@ -1394,7 +1496,7 @@ export function requestComputedNames(
     bound: ReadonlySet<string>
   ): Expression | { bound: ReadonlySet<string> } => {
     if (
-      node !== formula &&
+      node !== ops[0] &&
       isSymbol(node) &&
       !bound.has(node.symbol) &&
       isParameter(node)
@@ -1412,8 +1514,8 @@ export function requestComputedNames(
       return symbol;
     }
     if (!isFunction(node) || constructed.has(node)) return node;
-    // A function literal has its own lexical environment and is applied
-    // by the operator. Its free variables keep their original bindings.
+    // A function literal below the formula has its own lexical environment.
+    // Its free variables keep their original bindings.
     if (node.operator === 'Function') return node;
     // EvaluateAt reads a stored formula before its surrounding operator
     // shields the coefficients. Its point stays in the mathematical scope.
@@ -1534,6 +1636,9 @@ export function requestComputedNames(
     if (frame.changed?.some((child) => parameterPaths.has(child)))
       parameterPaths.add(result);
   }
-  if (result !== undefined) args[0] = result;
+  if (result !== undefined) {
+    const walked = result;
+    args[0] = rewriteFormula(head, args, () => walked);
+  }
   return args.every((x, i) => x === ops[i]) ? ops : args;
 }

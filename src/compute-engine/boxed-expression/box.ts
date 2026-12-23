@@ -5179,7 +5179,7 @@ function makeCanonicalFunctionCore(
           isParameter
         )
       : undefined;
-  const nested = raw?.[0] && markNestedFormulas(raw[0], isParameter);
+  const nested = raw && markNestedFormulas(name, raw, isParameter);
   if (raw && nested) raw[0] = nested;
   // Makes the canonical call on prepared operands, in the scope `caller` where
   // it was written, or in `written` for a copy of the call.
@@ -5187,18 +5187,20 @@ function makeCanonicalFunctionCore(
     (caller: Scope) =>
     (args: readonly Expression[], written = caller) => {
       const parent = activationOnLinks(ce.context.lexicalScope, written);
-      if (!sites)
-        return ce._inScope(parent, () =>
-          applyOperatorDefinition(ce, name, args, metadata, undefined, opDef)
-        );
-      return canonicalizeBinder(
-        ce,
-        name,
-        args,
-        metadata,
-        { parent, bindings: new Map() },
-        opDef,
+      // A binder that names no variable, as `Integrate(j => i*j, (0, 1))`, is
+      // canonicalized in the current scope, so `parent` must be that scope.
+      return ce._inScope(parent, () =>
         sites
+          ? canonicalizeBinder(
+              ce,
+              name,
+              args,
+              metadata,
+              { parent, bindings: new Map() },
+              opDef,
+              sites
+            )
+          : applyOperatorDefinition(ce, name, args, metadata, undefined, opDef)
       );
     };
   if (raw && hasFormulaRequests(name, raw)) {

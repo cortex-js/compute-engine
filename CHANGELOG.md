@@ -151,6 +151,17 @@
 
 ### Resolved Issues
 
+- **A `limit`, a derivative or an integral of a function literal reads the
+  argument of the function around it in the parameter of the literal**
+  (CE-4204). With `function g(p) { limit(j => p*j, 2) }`, `g(j)` was `2j` and is
+  now 4, as with `limit(p*j, j, 2)`. In the same way, `D(j => p*j, j)` was `j`
+  and is now `2j`, and `integrate(j => p*j, (j, 0, 1))` was `1/2 * j` and is now
+  `1/3`. The index of a sum in the operand no longer captures an argument that
+  does not have the variable: with `function f(p) { D(sum(j*p, (x, 1, 2)), j) }`,
+  `f(x)` was 3 and is now `2x`. Not fixed: a literal with several statements
+  (CE-4407), and an argument that has both the variable and the index
+  (CE-4208).
+
 - **`nIntegrate`, `nLimit` and `nd` in a list or a function that a `hold`
   function returns read the argument in their written variable, also when that
   variable has a value in the caller** (CE-4200). With `let t = 5` and

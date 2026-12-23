@@ -43,6 +43,101 @@ describe('CE-4196: a limit in a returned value reads the formula in its variable
   });
 });
 
+describe('CE-4204: a formula is read in the parameter of a function literal', () => {
+  test('the witness', () => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      [
+        'function g(p) { limit(j => p*j, 2) }',
+        'let a = g(j)',
+        'function h(p) { limit(p*j, j, 2) }',
+        '[a, h(j)]',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value!.toString()).toBe('[4,4]');
+  });
+
+  // The value during the call, and in a list and a function that the call
+  // returns.
+  test.each([
+    ['limit(j => p*j, 2)', 'j', '4'],
+    ['limit(j => p*j, 2, 1)', 'j', '4'],
+    ['limit(j => p, 2)', 'j^2', '4'],
+    ['limit(j => { p*j }, 2)', 'j', '4'],
+    ['limit(j => p/j, 0)', 'sin(j)', '1'],
+    ['limit(j => [p, j], 2)', 'j^2', '[4,2]'],
+    ['limit(j => p*j, 2)', '[j, 2]', '[4,4]'],
+    ['D(j => p*j, j)', 'j', '2j'],
+    ['D(j => p*j, j, j)', 'j^2', '6j'],
+    ['integrate(j => p*j, (j, 0, 1))', 'j', '1/3'],
+    ['integrate(j => p*j, (0, 1))', 'j', '1/3'],
+    ['integrate(j => p*j, j)', 'j', '1/3 * j^3'],
+    ['integrate((j, t) => p*j*t, (j, 0, 1), (t, 0, 1))', 'j*t', '1/9'],
+    ['jacobianMatrix(j => p*j, [j])', 'j', '[2j]'],
+    // An operator inside the literal, and a literal inside an operator.
+    ['limit(j => D(u*j*p, u), 2)', 'j', '4'],
+    ['limit(u => limit(j => u*j*p, 2), 3)', 'u*j', '36'],
+    ['D(limit(j => t*j*p, 2), t)', 't*j', 'D(lim_(j -> 2) {j * j * t * t}, t)'],
+    ['integrate(limit(j => p*j, 2)*x, (x, 0, 1))', 'j', '2'],
+    // The argument does not have the variable.
+    ['limit(j => p*j, 2)', '5', '10'],
+    ['limit(j => p*j, 2)', 'm', '2m'],
+    ['limit(j => p*j, 2)', '[1, 2]', '[2,4]'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+    expect(
+      run(`function g(p) { [${body} for i in 1..1] }\ng(${argument})`)
+    ).toBe(`[${expected}]`);
+    expect(run(`function g(p) { z => ${body} }\ng(${argument})(1)`)).toBe(
+      expected
+    );
+  });
+
+  // `i` and `e` are constants outside the list and the function.
+  test.each([
+    ['[integrate(j => p*j*i, (0, 1)) for i in 1..2]', 'g(j)', '[1/3,2/3]'],
+    ['[integrate(j => p*j, (0, i)) for i in 1..2]', 'g(j)', '[1/3,8/3]'],
+    ['[limit(j => p*j*i, i) for i in 1..2]', 'g(j)', '[1,8]'],
+    ['i => integrate(j => p*j*i, (0, 1))', 'g(j)(3)', '1'],
+    ['e => integrate(j => p*j*e, (0, 1))', 'g(j)(3)', '1'],
+  ])('%s reads the names around it', (body, call, expected) => {
+    expect(run(`function g(p) { ${body} }\n${call}`)).toBe(expected);
+  });
+
+  test.each([
+    ['D(j => sum(j*p, (x, 1, 2)), j)', '2x'],
+    ['D(sum(j*p, (x, 1, 2)), j)', '2x'],
+    ['limit(j => sum(j*p, (x, 1, 2)), 3)', '6x'],
+    ['limit(j => sum(j*p*x, (x, 1, 2)), 3)', '9x'],
+    ['integrate(j => sum(j*p, (x, 1, 2)), (0, 1))', 'x'],
+    ['integrate(sum(j*p, (x, 1, 2)), (j, 0, 1))', 'x'],
+  ])(
+    'the index of a sum does not capture the argument x: %s',
+    (body, expected) => {
+      expect(run(`function g(p) { ${body} }\ng(x)`)).toBe(expected);
+      expect(run(`function g(p) { [${body} for k in 1..1] }\ng(x)`)).toBe(
+        `[${expected}]`
+      );
+    }
+  );
+
+  test('the parameter of the literal has the name of another parameter', () => {
+    expect(run('function g(p, j) { limit(j => p*j, 2) }\ng(j, 7)')).toBe('4');
+    expect(run('function g(j) { limit(j => j^2, 3) }\ng(5)')).toBe('9');
+  });
+
+  test('the point is a value of the caller', () => {
+    expect(run('function g(p, a) { limit(j => p*j, a) }\ng(j, m)')).toBe('m^2');
+  });
+
+  test('the names of a function argument are names of the caller', () => {
+    expect(run('function g(f) { limit(j => f(j)*j, 2) }\ng(t => t + j)')).toBe(
+      '2(j + 2)'
+    );
+  });
+});
+
 describe('CE-4188: the variable of a calculus operator has the name of a parameter', () => {
   // The value during the call, and in a list, a `map` and a function that the
   // call returns.

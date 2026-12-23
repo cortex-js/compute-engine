@@ -20,10 +20,12 @@ import {
 } from './computed-name.js';
 import {
   formulaBinder,
+  formulaIndexes,
   parameterFormula,
   isComputedNameCall,
   formulaNameRequest,
   formulaOrder,
+  formulaReadNames,
   formulaSpecs,
   isParameterRequest,
   isSolverHead,
@@ -300,7 +302,8 @@ function* formulaParts(
       : undefined;
   };
   if (template) {
-    const variables = formulaVariableNames(call.operator, template.raw);
+    const variables = formulaReadNames(call.operator, template.raw);
+    const indexes = [...formulaIndexes(template.raw[0])];
     let insert = false;
     for (const symbol of template.symbols) {
       const arg = requestOperand(call, symbol);
@@ -308,9 +311,12 @@ function* formulaParts(
       if (!value || isFunction(value, 'Function')) continue;
       // Insert even scalar coefficients before a surrounding Hold can
       // capture the result. A list independent of the variable stays
-      // paired with the point by the canonical evaluation path.
+      // paired with the point by the canonical evaluation path. A value that
+      // has the name of an index of the formula stays bound to the parameter:
+      // the index would capture that name.
       if (
         (isFunction(value, 'List') ||
+          indexes.some((name) => value.has(name)) ||
           (arg.valueDefinition &&
             isEnclosingCoefficient(arg.valueDefinition))) &&
         ![...variables].some((v) => value.has(v))
@@ -319,7 +325,7 @@ function* formulaParts(
       else insert = true;
     }
     insert ||=
-      spliceNestedFormulas(template.raw[0], variables, valueOfParameter) !==
+      spliceNestedFormulas(call.operator, template.raw, valueOfParameter) !==
       template.raw[0];
     if (!insert) return bounds ? yield* bounds(ops) : ops;
     ops = template.raw;
@@ -333,7 +339,7 @@ function* formulaParts(
   if (!named)
     args[0] = yield* syntaxRequests(ops[0], 'construct', call, parameters);
   const finish = function* (): Requests<Expression> {
-    const names = formulaVariableNames(call.operator, args);
+    const names = formulaReadNames(call.operator, args);
     if (named && isSymbol(ops[0]) && !names.has(ops[0].symbol)) {
       const value = yield* storedFormula(call, ops[0]);
       // A list coefficient is paired with list arguments at the point
@@ -364,7 +370,7 @@ function* formulaParts(
         (request) => parameters.get(request) ?? request
       ).next().value as Expression;
     }
-    args[0] = spliceNestedFormulas(args[0], names, valueOfParameter);
+    args[0] = spliceNestedFormulas(call.operator, args, valueOfParameter);
     // The variable was explicit before insertion. A stored list or
     // tuple need not mention it, so the positional Limit overload could
     // otherwise reinterpret the variable as the point.

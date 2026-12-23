@@ -194,6 +194,8 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
 | `D(2p, x)`                                      | `4x`                    | the variable of `D`              |
 | `integrate(p, (x, 0, 1))`                       | `1/3`                   | the variable of the integral     |
 | `limit(p, x, 3)`                                | `9`                     | the variable of the limit        |
+| `limit(x => p, 3)`                              | `9`                     | the written variable             |
+| `D(x => 2p, x)`                                 | `4x`                    | the variable of `D`              |
 | `solve(p == 4, x)`                              | `[2, -2]`               | the unknown                      |
 | `nIntegrate(x => p, 0, 1)`                      | `0.333…`                | the written variable             |
 | `[nIntegrate(x => k*p, 0, 1) for k in 1..2]`    | `[0.333…, 0.666…]`      | the written variable             |
@@ -207,9 +209,12 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
 - A name belongs to the nearest operator that binds it: in
   `nIntegrate(x => integrate(p, (x, 0, x)), 0, 1)`, the `x` of the formula is the
   variable of the inner integral.
-- The literal `x => …` is the operand of the numerical operator only when it is
-  written there. In `let f = x => p; nIntegrate(f, 0, 1)`, `f` is an ordinary
-  function, and the integral is `NaN`.
+- The literal `x => …` is the operand of the operator only when it is written
+  there. In `let f = x => p; nIntegrate(f, 0, 1)`, `f` is an ordinary function,
+  and the integral is `NaN`. A symbolic operator reads the formula in the
+  parameters of the literal when they are variables that it names, or when it
+  names none and the literal has one parameter (`formulaLiteral()`,
+  `boxed-expression/quotation.ts`).
 - The variable of the operator can have the name of another parameter. The
   formula is still read in it, and a value that is a function of the variable is
   taken at the argument: with `f(p, x) = D(p*x, x)`, `f(x, 7)` is 14, and with
@@ -251,11 +256,14 @@ of `a`. The scope of the body leaves such a name out, because library code makes
 symbols by name.
 
 Where the engine does not follow the rule, that is a defect, not an exception:
-CE-4204 and CE-4210 (`limit`), CE-4214 (a function literal applied in a
+CE-4210 (`limit`), CE-4214 (a function literal applied in a
 calculus operator), CE-4216 (the parameter of a local function), CE-4208 (the
 index of a `sum` in a calculus operator), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4202 (a formula and a
-function in one operand).
+function in one operand), CE-4407 (a literal with several statements in a
+symbolic operator), CE-4409 (a literal whose parameter is not the variable),
+CE-4411 (a list argument in a literal), CE-4413 (a `limit` that is a factor of
+an integrand), CE-4415 (a `limit` of a literal in a numerical operand).
 
 ## Macros
 
