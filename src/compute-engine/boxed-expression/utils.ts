@@ -78,10 +78,15 @@ import {
   boundVariableNamesInOperand,
   binderBindingOf,
   callableBindingInContext,
+  isBinderVariable,
   isBorrowedBindingScope,
   rewriteWithBinders,
   withCallableBinding,
 } from './binders.js';
+import {
+  isCallVariablesScope,
+  scopeActivationTemplate,
+} from './ambient-chain.js';
 import {
   declaredBinders,
   mapOwnIndexClause,
@@ -3385,7 +3390,11 @@ function assignedBindingOutsideBinders(
  * MUST be called after the scope has been popped, so `ce.symbol()` resolves
  * against the enclosing scope.
  */
-export function rebindEscaping(expr: Expression, scope: Scope): Expression {
+export function rebindEscaping(
+  expr: Expression,
+  scope: Scope,
+  outerSymbol: (name: string) => Expression = (name) => expr.engine.symbol(name)
+): Expression {
   if (scope.bindings.size === 0) return expr;
   return rewriteWithBinders(expr, (sym, shadowed) => {
     const name = sym.symbol;
@@ -3398,8 +3407,52 @@ export function rebindEscaping(expr: Expression, scope: Scope): Expression {
     // Only a symbol pointing at THIS scope's binding is re-bound.
     if (binding === undefined || !isValueDef(binding) || binding.value !== def)
       return sym;
-    return sym.engine.symbol(name);
+    return outerSymbol(name);
   });
+}
+
+/**
+ * The symbol `name` in the scope around the node whose activation is
+ * `activation`. Must be called in that scope.
+ *
+ * In the body of a function with a `bind` parameter, a name of the caller can
+ * be the variable of the call (`callVariablesScope()`). It is the one around a
+ * node of the body only when the node binds the `bind` parameter, which its
+ * static scope tells. With `hold h(e, bind v) = D(x^2, x) + D(e, v)`, the
+ * value of `h(x^3, x)` in a function with a parameter `x` holds the `x` of the
+ * scope of `h` in the first term, and the parameter in the second.
+ */
+export function symbolAround(
+  ce: ComputeEngine,
+  activation: Scope,
+  name: string
+): Expression {
+  const scopeOfName = (from: Scope | null | undefined): Scope | undefined => {
+    let s = from;
+    while (s && !s.bindings.has(name)) s = s.parent;
+    return s ?? undefined;
+  };
+  const template = scopeActivationTemplate(activation);
+  if (template === undefined) return ce.symbol(name);
+  const isBinderVariableIn = (scope: Scope | undefined): scope is Scope => {
+    const binding = scope?.bindings.get(name);
+    return isValueDef(binding) && isBinderVariable(binding.value);
+  };
+  const written = scopeOfName(template.parent);
+  let around = scopeOfName(ce.context.lexicalScope);
+  // A binder that is being evaluated around the node: `D(D(e, v), v)`.
+  const inBinder = isBinderVariableIn(around) && !isCallVariablesScope(around);
+  if (inBinder) return ce.symbol(name);
+  if (isBinderVariableIn(written))
+    return ce._bindingSymbol(name, written) ?? ce.symbol(name);
+  if (around === undefined || !isCallVariablesScope(around))
+    return ce.symbol(name);
+  let outside: Scope | null | undefined = around;
+  while (around !== undefined && isCallVariablesScope(around)) {
+    outside = around.parent;
+    around = scopeOfName(outside);
+  }
+  return ce._inScope(outside ?? undefined, () => ce.symbol(name));
 }
 
 /**
@@ -3430,7 +3483,7 @@ export function rebindEscapingCurrentScope(
   while (isBorrowedBindingScope(scope) && scope.parent) scope = scope.parent;
   if (scope.bindings.size === 0) return expr;
   return ce._inScope(scope.parent ?? undefined, () =>
-    rebindEscaping(expr, scope)
+    rebindEscaping(expr, scope, (name) => symbolAround(ce, scope, name))
   );
 }
 

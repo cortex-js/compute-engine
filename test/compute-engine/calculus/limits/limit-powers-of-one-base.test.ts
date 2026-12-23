@@ -25,7 +25,20 @@ describe('Limits that need more than four derivatives (CE-4074)', () => {
   });
 });
 
-describe('Roots near the negative real axis (CE-4195)', () => {
+describe('Limits near the negative real axis (CE-4195)', () => {
+  test.each([
+    ['(-1+i*x)^pi', Math.PI, 1],
+    ['(-1+i*x)^sqrt(2)', Math.SQRT2, -1],
+    ['(-sin(x)/x+i*x)^pi', Math.PI, -1],
+  ] as const)('%s has the phase of the approach', (body, exponent, dir) => {
+    const source = `limit(${body},x,0,${dir})`;
+    const result = executeEpsil(new ComputeEngine(), source).value;
+    expect(result.operator).not.toBe('Limit');
+    const z = result.N();
+    expect(z.re).toBeCloseTo(Math.cos(Math.PI * exponent), 12);
+    expect(z.im).toBeCloseTo(dir * Math.sin(Math.PI * exponent), 12);
+  });
+
   test.each([
     ['root(-1+i*x,3)', 1, '1/2 + sqrt(3)/2i'],
     ['root(-1+i*x,3)', -1, '1/2 - sqrt(3)/2i'],
@@ -34,6 +47,15 @@ describe('Roots near the negative real axis (CE-4195)', () => {
     ['root(-8+i*x,3)+1', 1, '2 + sqrt(3)i'],
     ['(-1+i*x)^(2/3)', 1, '-1/2 + sqrt(3)/2i'],
     ['sqrt(-1+i*x)', -1, '-i'],
+    ['ln(-1+i*x)', 1, 'i * pi'],
+    ['ln(-1+i*x)', -1, '-i * pi'],
+    ['ln(-1+i*x^2)', 0, 'i * pi'],
+    ['log(-1+i*x,2)', 1, '(i * pi) / ln(2)'],
+    ['log(2,-1+i*x)', -1, '(i * ln(2)) / pi'],
+    ['(ln(-1+i*x)-i*pi)/x', 1, '-i'],
+    ['root(-sin(x)/x+i*x,3)', -1, '1/2 - sqrt(3)/2i'],
+    ['ln(-sin(x)/x+i*x)', 1, 'i * pi'],
+    ['ln(-1+i*(1-cos(x))/x)', -1, '-i * pi'],
   ])('%s with direction %s', (body, dir, expected) => {
     const source = `limit(${body},x,0,${dir})`;
     expect(executeEpsil(new ComputeEngine(), source).value.toString()).toBe(
@@ -43,6 +65,10 @@ describe('Roots near the negative real axis (CE-4195)', () => {
 
   test.each([
     'limit(root(-1+i*x,3),x,0)',
+    'limit(ln(-1+i*x),x,0)',
+    'limit((-1+i*x)^pi,x,0)',
+    'limit(ln(-sin(x)/x+i*x),x,0)',
+    'limit(ln(-1+i*x*sin(1/x)),x,0,1)',
     'limit(root(-1+i*x*sin(1/x),3),x,0,1)',
   ])('%s has no unique approach', (source) => {
     expect(executeEpsil(new ComputeEngine(), source).value.operator).toBe('Limit');

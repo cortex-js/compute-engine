@@ -230,6 +230,21 @@ the values in the inner one (`spliceNestedFormulas()`,
 test a change, compare the element of a returned list, of a `map` and of a
 returned function with the same body evaluated during the call.
 
+**The variable of a `bind` parameter.** With `hold dd(e, bind v) = D(e, v)`, the
+call `dd(x^3, x)` binds `x` in its own scope, and its body runs with that `x` in
+place of `v`. The frame of the call chains to the scope of the definition of
+`dd`, not to the call, so the body gets a scope that holds the variables of the
+call (`callVariablesScope()`, `function-utils.ts`), and so does each binder of the
+body whose variable is a `bind` parameter. The value of such a `D` is then an
+expression in the variable of the call (`symbolAround()`,
+`boxed-expression/utils.ts`), and the end of the call replaces it with the value
+or the symbol of the caller (`leavingBindScope()`, `multi-clause.ts`). These
+scopes share the activation of the call, so a function that outlives the call
+reads the same value there. A name that the body holds itself keeps its own
+binding: with `hold a(e, bind v) = D(e, v) + x`, the `x` is the one of the scope
+of `a`. The scope of the body leaves such a name out, because library code makes
+symbols by name.
+
 Where the engine does not follow the rule, that is a defect, not an exception:
 CE-4188, CE-4204 and CE-4210 (`limit`), CE-4214 (a function literal applied in a
 calculus operator), CE-4216 (the parameter of a local function), CE-4208 (the

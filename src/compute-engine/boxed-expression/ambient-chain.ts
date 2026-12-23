@@ -369,6 +369,84 @@ export function scopeWithoutBindings(
   return result;
 }
 
+// The scopes that hold variables of a call for the body of the function that
+// it calls (`activationView()`), with the activation of the call.
+const callVariableScopes = new WeakMap<Scope, Scope>();
+
+/** The activation of the call whose variables `scope` holds
+ * (`isCallVariablesScope()`), or `undefined` for another scope. */
+export function callVariablesSource(scope: Scope): Scope | undefined {
+  return callVariableScopes.get(scope);
+}
+
+/** True when each binding of `scope` is a variable of the call of a function
+ * with `bind` parameters, or of a binder around that call, which `scope` makes
+ * visible to the body of the function. */
+export function isCallVariablesScope(scope: Scope): boolean {
+  return callVariableScopes.has(scope);
+}
+
+/**
+ * A scope with the parent `parent` that holds only the bindings `names` of
+ * the activation `scope` and shares its values: a value written in one is
+ * read in the other.
+ */
+export function activationView(
+  scope: Scope,
+  names: Iterable<string>,
+  parent: Scope | null
+): Scope {
+  const bindings = new Map<string, BoxedDefinition>();
+  for (const name of names) {
+    const binding = scope.bindings.get(name);
+    if (binding !== undefined) bindings.set(name, binding);
+  }
+  // A name that the boxing leaves free has its home outside the view.
+  const view: Scope = { parent, bindings, noAutoDeclare: true };
+  // The source can be a view: the function of a call can call another one.
+  callVariableScopes.set(view, callVariableScopes.get(scope) ?? scope);
+  const values = activationValues.get(scope);
+  if (values !== undefined)
+    registerScopeActivation(view, undefined, values, true);
+  return view;
+}
+
+// The values of the activations of the calls whose value has left them
+// (`endCallVariables()`).
+const endedCalls = new WeakSet<Map<object, unknown>>();
+
+/**
+ * Record that the value of the call whose activation is `scope` leaves the
+ * call, and what each variable that the call binds stands for from then on: a
+ * function that the call made can still read it, through a view of the
+ * activation (`activationView()`).
+ */
+export function endCallVariables(
+  scope: Scope,
+  meanings: ReadonlyMap<object, unknown>
+): void {
+  const values = activationValues.get(scope);
+  if (values === undefined) return;
+  for (const [def, value] of meanings) {
+    values.set(def, value);
+    (def as ActivatedDefinition)._activated = true;
+  }
+  endedCalls.add(values);
+}
+
+/** What the variable `def` of a call that has ended stands for
+ * (`endCallVariables()`), read from the scope `from`, or `undefined` when no
+ * activation on the links from `from` holds `def` as such a variable. */
+export function endedCallVariable(
+  def: object,
+  from: Scope | null | undefined
+): unknown {
+  const values = activationRecordOf(def, from);
+  return values !== undefined && endedCalls.has(values)
+    ? values.get(def)
+    : undefined;
+}
+
 /**
  * The scope that the boxing made for the activation `from` (the template of
  * an activation, the body scope of a call frame, or `from` itself), or

@@ -32,6 +32,10 @@
   As `x` approaches zero from the right, `root(-1+i*x,3)` tends to
   `1/2 + i*sqrt(3)/2`. From the left it tends to the conjugate. Both limits
   previously gave `-1`.
+- **Logarithms and non-rational powers also account for the direction of
+  approach.** At zero, `ln(-1+i*x)` tends to `i*pi` from the right and
+  `-i*pi` from the left. The same holds for `ln(-sin(x)/x+i*x)`, even though
+  the argument is undefined at zero.
 - **Limits that need more than four applications of L'Hôpital's rule work
   again** (CE-4074). For example, `limit(x^6*ln(x)/x^5,x,0,1)` gives `0`.
 
@@ -75,6 +79,16 @@
   unexpected-argument diagnostic on the last operand.
 
 ### Resolved Issues
+
+- **In a function, a `hold` function with a `bind` parameter gives the value
+  for the argument of the function** (CE-4120), when it differentiates or
+  integrates in that parameter, calls another `hold` function with it, or
+  returns a function or a collection. With `hold dd(e, bind v) = D(e, v)` and
+  `function g(x) { dd(x^3, x) }`, `g(3)` gave `3x^2` and now gives `27`. With
+  `hold h(e, bind v) = y => e + y` and `function k(x) { h(x^2, x) }`,
+  `k(3)(1)` gave `x^2 + 1` and now gives `10`. When a global `x` had a value,
+  `g(3)` could give a wrong number, computed with the global. An assignment
+  to a `bind` parameter in the body no longer changes the caller's variable.
 
 - **A derivative, an integral, a limit or a solution in a function or a list
   that a function returns has the values of the local variables** (CE-4194).
