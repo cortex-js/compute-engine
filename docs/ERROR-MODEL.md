@@ -1313,10 +1313,13 @@ first three in `_invalidValue()`,
   A `Map` cell whose argument is such a tuple is the tuple's error:
   `Map(u ↦ 1, [(2, err)])` is `[err]`, not the absence marker `NaN`.
   A lazy operator holds its operands as written: a held `List` or `Set`
-  literal with a failed cell is bound when the operator reads it (the
-  `canonical` getter binds such a literal, while it keeps any other invalid
-  tree as it is), so `ce.box(["Sum", ["List", 1, ["Error", "'oops'"], 3]])`
-  is the error on the box route as on the parse route.
+  literal with a failed cell is bound when the operator reads it, and so is an
+  application whose only errors sit in the cells of such literals
+  (`failedCellsAreIterable()`: `Reverse([1, err])`, `Sin([1, err])`,
+  `f([1, err])`). The `canonical` getter binds these, while it keeps any other
+  invalid tree as it is. So `ce.box(["Sum", ["List", 1, ["Error", "'oops'"], 3]])`
+  is the error on the box route as on the parse route, and
+  `Sum(Reverse([1, err]))` is the error too.
   Compilation is unchanged: a tree that holds a failed cell does not compile.
   The predicates are `isIterableWithFailedCells` and
   `isInvalidNonCollection` (`boxed-expression/error-value.ts`).
@@ -1387,7 +1390,12 @@ first three in `_invalidValue()`,
   `Or(err, Missing)` and `Implies(True, err)` are the error. An operand that
   is not a boolean is such a failed operand, since canonicalization replaces
   it with an `incompatible-type` error: `And(1, False)` and `And(False, 1)`
-  are `False`, and `And(1, True)` is the error. Evaluation still goes left
+  are `False`, and `And(1, True)` is the error. A value that only the
+  evaluation shows is not a boolean is refused in the same way, with the same
+  error: `And(A, g(5))` with `g: (any) -> any` that returns its argument
+  (`nonBooleanOperandError`, `src/compute-engine/boxed-expression/validate.ts`).
+  Beside a list operand, the cells are refused, not the list. The condition of
+  an `If` or a `Which` gives the same answer. Evaluation still goes left
   to right and stops at the first operand that decides, so the operands
   after it do not run; a failed operand does not stop it, so the operands
   after a failed one run, with their side effects. Symbolic operands keep

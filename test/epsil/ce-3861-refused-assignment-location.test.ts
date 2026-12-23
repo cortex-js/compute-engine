@@ -172,3 +172,122 @@ describe('CE-3861: the errors that keep their place', () => {
     expect(runtimeErrors(src)).toEqual([]);
   });
 });
+
+// `ln("a")`, with `v` holding `"a"`.
+const LN_ERROR = [
+  'Error',
+  ['ErrorCode', "'incompatible-type'", "'complex | infinity'", "'string'"],
+  "'a'",
+  ['ErrorTrace', ['ErrorFrame', "'Ln'", 1]],
+];
+
+describe('CE-4112: a refused value that is an error gives that error', () => {
+  const witness = (declaration: string) =>
+    `function f(v) {\n  ${declaration}\n  n = ln(v)\n  n\n}\nf("a")\n`;
+
+  test('the witness: the cause, as with `let n: any = 0`', async () => {
+    const src = witness('let n = 0');
+    const result = executeEpsil(new ComputeEngine(), src);
+    expect(result.value.json).toEqual(LN_ERROR);
+    const any = witness('let n: any = 0');
+    const expected = executeEpsil(new ComputeEngine(), any);
+    expect(expected.value.json).toEqual(LN_ERROR);
+    expect(valueReport(src, result)).toEqual(valueReport(any, expected));
+    const asynchronous = await executeEpsilAsync(new ComputeEngine(), src);
+    expect(asynchronous.value.json).toEqual(LN_ERROR);
+  });
+
+  test.each([
+    ['a call', 'let m = 0\n  m = h(v)\n  m'],
+    ['a declared type', 'let m: number = 0\n  m = h(v)\n  m'],
+    ['a declaration', 'let m: number = h(v)\n  m'],
+    ['a loop', 'let m = 0\n  for x in [1, v] { m = h(x) }\n  m'],
+    [
+      'a name of a pattern',
+      'let a = 0\n  let b = 0\n  (a, b) := (1, h(v))\n  a',
+    ],
+    ['a whole pattern', 'let a = 0\n  let b = 0\n  (a, b) := h(v)\n  a'],
+    ['a declared pattern', 'let (a, b) = h(v)\n  a'],
+  ])('%s', (_name, body) => {
+    const src = `function h(v) { ln(v) }\nfunction f(v) {\n  ${body}\n}\nf("a")`;
+    const { value } = executeEpsil(new ComputeEngine(), src);
+    expect(value.json).toEqual(LN_ERROR);
+  });
+
+  test('the diagnostic of a statement at the top level has the cause', () => {
+    const src = 'function h(v) { ln(v) }\nlet n = 7\nn = h("a")\nn';
+    const result = executeEpsil(new ComputeEngine(), src);
+    expect(result.value.json).toEqual(7);
+    expect(result.diagnostics.map((d) => d.message)).toEqual([
+      [
+        'runtime-error',
+        'expected `complex | infinity`, got `string` at `a`',
+        'in Ln argument 1',
+        'incompatible-type',
+      ],
+    ]);
+  });
+
+  test('a pattern of a loop or a comprehension', () => {
+    const h = 'function h(v) { ln(v) }\n';
+    const loop = `${h}for (p, q) in [(1, 2), h("a")] { p }\n1`;
+    // One diagnostic, at the failed element.
+    expect(runtimeErrors(loop).map((d) => d.at)).toEqual(['h("a")']);
+    const comprehension = `${h}[p for (p, q) in [(1, 2), h("a")]]`;
+    expect(executeEpsil(new ComputeEngine(), comprehension).value.json).toEqual(
+      ['List', 1, LN_ERROR]
+    );
+  });
+
+  test('each form of `Assign` and `Declare`; no variable changes', () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', {
+      signature: '(any) -> any',
+      evaluate: () => ce.error('failed'),
+    });
+    for (const name of ['n', 'x_1', 'a', 'b']) {
+      ce.declare(name, 'number');
+      ce.assign(name, 7);
+    }
+    const failed = ['Error', "'failed'"];
+    expect(ce.box(['Assign', 'n', ['h', 1]]).evaluate().json).toEqual(failed);
+    expect(
+      ce.box(['Assign', ['Subscript', 'x', 1], ['h', 1]]).evaluate().json
+    ).toEqual(failed);
+    expect(
+      ce.box(['Assign', ['Tuple', 'a', 'b'], ['Tuple', 1, ['h', 1]]]).evaluate()
+        .json
+    ).toEqual(failed);
+    expect(
+      ce
+        .box([
+          'Assign',
+          ['Tuple', 'a', ['Tuple', 'b', 'n']],
+          ['Tuple', 1, ['h', 1]],
+        ])
+        .evaluate().json
+    ).toEqual(failed);
+    expect(
+      ce
+        .box([
+          'Declare',
+          ['Tuple', 'q', 'r'],
+          "'number'",
+          ['Tuple', 1, ['h', 1]],
+        ])
+        .evaluate().json
+    ).toEqual(failed);
+    for (const name of ['n', 'x_1', 'a', 'b'])
+      expect(ce.box(name).evaluate().json).toEqual(7);
+    expect(ce.box('q').evaluate().json).toEqual('q');
+  });
+
+  test('a write to a constructor keeps its own error', () => {
+    const src =
+      'type P = object{x: number}\nfunction h(v) { ln(v) }\nP = h("a")\n1';
+    const [message] = executeEpsil(new ComputeEngine(), src).diagnostics.map(
+      (d) => d.message
+    );
+    expect(message[1]).toMatch(/at `P`$/);
+  });
+});

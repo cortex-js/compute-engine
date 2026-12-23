@@ -112,6 +112,14 @@ export function markHeldParameter(parameter: object, value: Expression): void {
   HELD_VALUES.add(value);
 }
 
+/** `isHeldParameter()` for the parameter whose definition is `parameter`. */
+export function holdsArgumentAsWritten(
+  parameter: object,
+  value: Expression
+): boolean {
+  return HELD_VALUES.has(value) && HELD_PARAMETERS.has(parameter);
+}
+
 /** The last held argument that a hold application bound to the parameter
  * `sym`, also after the body assigned another value to the parameter. */
 export function lastHeldArgument(sym: Expression): Expression | undefined {

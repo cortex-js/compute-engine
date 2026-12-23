@@ -6,6 +6,7 @@ import type { Expression } from '../global-types.js';
 import type { MathJsonExpression } from '../../math-json/types.js';
 import { isFunction, isNumber, sym } from '../boxed-expression/type-guards.js';
 import { asRational } from '../boxed-expression/numerics.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 import { bigint } from '../numerics/bigint.js';
 import {
   FieldPolynomials,
@@ -113,7 +114,7 @@ function definingPolynomial(g: Expression): RationalCoefficient[] | undefined {
     const square = rational(g.mul(g));
     if (square) return [Q.neg(square), Q.zero, Q.one];
   }
-  if (sym(g) === 'ImaginaryUnit') return [Q.one, Q.zero, Q.one];
+  if (isLibraryConstant(g, 'ImaginaryUnit')) return [Q.one, Q.zero, Q.one];
   if (!isFunction(g)) return undefined;
   let degree: number | undefined;
   if (g.operator === 'Sqrt') degree = 2;
@@ -336,7 +337,7 @@ export function factorNumberFieldExpressionDetailed(
       if (
         (e.operator === 'Sqrt' ||
           e.operator === 'Root' ||
-          sym(e) === 'ImaginaryUnit') &&
+          isLibraryConstant(e, 'ImaginaryUnit')) &&
         e.canonical.isSame(generator)
       )
         return [field.generator];

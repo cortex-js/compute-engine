@@ -692,6 +692,171 @@ g(3)`)
         ).toEqual(value('first(z^2, z, y)'));
       });
 
+      // CE-4227: a local keeps the value that it had when it was stored.
+      test('a value stored before the body assigns the `bind` parameter', () => {
+        expect(
+          lines(`hold function h(e, bind v) { let r = D(e, v); v = 5; r }
+function g(x) { h(x^2, x) }
+print(g(3))`)
+        ).toEqual(['6']);
+        expect(
+          lines(`hold function h(e, bind v) { let r = D(e, v); v = 5; r }
+print(h(w^2, w), sum(h(k^2, k), (k, 1, 3)))
+hold function a(e, bind v) {
+  let r = D(e, v)
+  v = v + 1
+  let s = D(e, v)
+  v = v + 1
+  [r, s, D(e, v)]
+}
+function a1(x) { a(x^2, x) }
+print(a1(3), a(w^2, w))
+hold function b(e, bind v) { let q = v; const r = [e, 1]; v = 5; [q, r, v, e] }
+function b1(x) { b(x^2, x) }
+print(b1(3), b(w^2, w))
+hold function c(e, bind v) { let r = D(e, v); let s = D(r, v); v = 5; [r, s] }
+function c1(x) { c(x^3, x) }
+print(c1(3), c(w^3, w))
+hold function d(e, bind u, bind v) {
+  let a = D(e, u)
+  let b = D(e, v)
+  (u, v) := (v, u)
+  [a, b, u, v, e]
+}
+function d1(x, y) { d(x^2 * y, x, y) }
+print(d1(3, 4), d(p^2 * q, p, q))
+hold function f(e, bind v) { let r = {a: D(e, v)}; v = 5; r.a }
+function f1(x) { f(x^2, x) }
+print(f1(3), f(w^2, w))`)
+        ).toEqual([
+          '2w 12',
+          '[6,8,10] [2w,2(w + 1),2(w + 2)]',
+          '[3,[9,1],5,25] [w,[w^2,1],5,25]',
+          '[27,18] [3w^2,6w]',
+          '[24,9,4,3,48] [2p * q,p^2,q,p,p * q^2]',
+          '6 2w',
+        ]);
+      });
+
+      test('a value that a block, a function or a loop holds when the body assigns the `bind` parameter', () => {
+        expect(
+          lines(`hold function a(e, bind v) {
+  let r = D(e, v)
+  do { let s = D(e, v) + 1; v = 5; r + s }
+}
+function a1(x) { a(x^2, x) }
+print(a1(3), a(w^2, w))
+hold function b(e, bind v) {
+  let f = do { let r = D(e, v); () => r }
+  v = 5
+  f()
+}
+function b1(x) { b(x^2, x) }
+print(b1(3), b(w^2, w))
+hold function c(e, bind v) { let f = t => { v = 5; t }; f(D(e, v)) }
+function c1(x) { c(x^2, x) }
+print(c1(3), c(w^2, w))
+hold function d(e, bind v) {
+  let z = 0
+  for t in [D(e, v)] { v = 5; z = t }
+  z
+}
+function d1(x) { d(x^2, x) }
+print(d1(3), d(w^2, w))
+hold function f(e, bind v) { let r = map(y => e + y, 0..oo); v = 5; r[1] }
+function f1(x) { f(x^2, x) }
+print(f1(3), f(w^2, w))
+hold function i(e, bind v) {
+  let r = map(y => D(e, v) + y, 0..oo)
+  v = 5
+  let s = map(y => D(e, v) + y, 0..oo)
+  v = 7
+  [r[1], s[1]]
+}
+function i1(x) { i(x^2, x) }
+print(i1(3))`)
+        ).toEqual(['13 4w + 1', '6 2w', '6 2w', '6 2w', '9 w^2', '[6,10]']);
+        // A function reads the variable when it is called, as a function that
+        // reads a parameter does.
+        expect(
+          lines(`hold function a(e, bind v) {
+  let f = y => D(e, v) + y
+  let r = [D(e, v), y => v + y]
+  v = 5
+  [f(0), r[1], r[2](0)]
+}
+function a1(x) { a(x^2, x) }
+print(a1(3), a(w^2, w))`)
+        ).toEqual(['[10,6,5] [10,2w,5]']);
+        expect(
+          lines(`type Box = tuple<item: any>
+hold function a(e, bind v) { let b = Box(y => v + y); v = 5; b.item(0) }
+function a1(x) { a(x^2, x) }
+print(a1(3))`)
+        ).toEqual(['5']);
+        const { ce, run } = fresh();
+        run(`hold function h(e, bind v) {
+  let r = if c > 0 { D(e, v) } else { 0 }
+  v = 5
+  r
+}
+function g(x) { h(x^2, x) }`);
+        const undecided = ce.box(['g', 3]).evaluate();
+        ce.assign('c', 1);
+        expect(undecided.evaluate().re).toBe(6);
+      });
+
+      test('a value that is held when a function of the body assigns the `bind` parameter', () => {
+        expect(
+          lines(`hold function a(e, bind v) {
+  let f = () => { v = 5; 0 }
+  do { let s = D(e, v); f(); s }
+}
+function a1(x) { a(x^2, x) }
+print(a1(3), a(w^2, w))
+hold function b(e, bind v) {
+  let f = () => { v = 5; 0 }
+  let z = 0
+  for t in [D(e, v)] { f(); z = t }
+  z
+}
+function b1(x) { b(x^2, x) }
+print(b1(3), b(w^2, w))
+hold function c(e, bind v) scope {
+  let out = 0
+  let bump = () => { v = v + 1; 0 }
+  for i in 1..3 { let s = D(e, v); bump(); out = out + s }
+  out
+}
+function c1(x) scope { c(x^2, x) }
+print(c1(3))
+function apply2(p, f) scope { f(); p }
+hold function d(e, bind v) scope { apply2(D(e, v), () => { v = 5; 0 }) }
+function d1(x) scope { d(x^2, x) }
+print(d1(3))`)
+        ).toEqual(['6 2w', '6 2w', '24', '6']);
+      });
+
+      test('a value that holds one node in many places is walked once', () => {
+        expect(
+          lines(`hold function h(e, bind v) {
+  let r: any = [D(e, v), 1]
+  for i in 1..60 { r = [r, r] }
+  v = 5
+  for i in 1..60 { r = r[1] }
+  r
+}
+print(h(w^2, w))`)
+        ).toEqual(['[2w,1]']);
+      });
+
+      test('a value stored before an assignment, on the asynchronous route', async () => {
+        const { ce, run } = fresh();
+        run(`hold function h(e, bind v) { let r = D(e, v); v = 5; r }
+function g(x) { h(x^2, x) }`);
+        expect((await ce.box(['g', 3]).evaluateAsync()).re).toBe(6);
+      });
+
       test('a function, a lazy collection or an undecided branch that differentiates later', () => {
         expect(
           lines(`hold h(e, bind v) = y => D(e, v) + y
@@ -2739,7 +2904,7 @@ describe('hold: a caller local below a node that is not a read', () => {
     // The variable of an order pair of `D`.
     expect(
       value(`${H}function f(x) { id(Expand(D(x^3, [x, 2]))) }; f(5)`)
-    ).toEqual(['D', ['Power', 'x', 3], 'x', 'x']);
+    ).toEqual(['Multiply', 6, 'x']);
   });
 
   test('a capture of a match case hides the name in its guard and body (CE-2547)', () => {

@@ -1256,8 +1256,8 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
       });
 
       test('a free name', () => {
-        expect(run('θ + $\\theta$')).toBe('2 * θ');
-        expect(run('D($\\theta^2$, θ)')).toBe('2 * θ');
+        expect(run('θ + $\\theta$')).toBe('2θ');
+        expect(run('D($\\theta^2$, θ)')).toBe('2θ');
         expect(run('$\\theta$ + 1')).toBe('theta + 1');
       });
 

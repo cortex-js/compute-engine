@@ -23,7 +23,11 @@ import type {
 import { asLatexString } from '../latex-syntax/utils.js';
 import { parse as parseLatex } from '../latex-syntax/latex-syntax.js';
 import { isNumber, isSymbol, isFunction } from './type-guards.js';
-import { isShadowedSymbol, shadowsLibraryName } from '../library-shadowing.js';
+import {
+  isLibraryConstant,
+  isShadowedSymbol,
+  shadowsLibraryName,
+} from '../library-shadowing.js';
 import { isMachineTrigPole } from '../numerics/numeric.js';
 import {
   arcothReal,
@@ -3027,7 +3031,7 @@ export function imaginaryArgumentValue(
   let imaginary: Expression | undefined;
   const rest: Expression[] = [];
   for (const op of operand.ops) {
-    const factor = isSymbol(op, 'ImaginaryUnit')
+    const factor = isLibraryConstant(op, 'ImaginaryUnit')
       ? ce.One
       : isNumber(op) && op.isFinite === true && op.re === 0 && op.im !== 0
         ? ce.number(op.im)

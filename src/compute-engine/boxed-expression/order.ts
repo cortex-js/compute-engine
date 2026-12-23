@@ -6,6 +6,7 @@ import { asRadical } from './arithmetic-power.js';
 import { isOperatorDef } from './utils.js';
 import { mayHaveOrderedArithmetic } from './arithmetic-order-override.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
+import { isLibraryConstant } from '../library-shadowing.js';
 import {
   isNumber,
   isFunction,
@@ -333,7 +334,7 @@ function rank(expr: Expression): Rank {
   }
 
   // Complex numbers
-  if (isSymbol(expr, 'ImaginaryUnit')) return 'complex';
+  if (isLibraryConstant(expr, 'ImaginaryUnit')) return 'complex';
 
   // Square root of a number
   if (asRadical(expr)) return 'radical';
@@ -780,7 +781,7 @@ function getLeafCount(expr: Expression): number {
 }
 
 function getComplex(a: Expression): [number, number] {
-  if (isSymbol(a, 'ImaginaryUnit')) return [0, 1];
+  if (isLibraryConstant(a, 'ImaginaryUnit')) return [0, 1];
   if (isNumber(a)) {
     if (typeof a.numericValue === 'number') return [a.numericValue, 0];
     const v = a.numericValue;

@@ -233,6 +233,7 @@ export class Serializer {
       readsBackAsPointList: undefined,
       readsAsCardinality: undefined,
       readsAsMatrixPowerBase: undefined,
+      readsAsMatrixProduct: undefined,
       readsAsFunctionSymbol: undefined,
       readsAsLibraryCall: undefined,
       declarationOf: undefined,

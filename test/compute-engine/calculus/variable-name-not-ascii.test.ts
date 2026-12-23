@@ -26,7 +26,7 @@ describe('a variable whose name is not ASCII', () => {
     // The partial fractions rebuild a polynomial from its coefficients.
     [
       'integrate(1 / (θ^3 - 1), θ)',
-      '1/3 * ln(|θ - 1|) - sqrt(3)/3 * arctan(sqrt(3)/3 * (2 * θ + 1)) - 1/6 * ln(|θ^2 + θ + 1|)',
+      '1/3 * ln(|θ - 1|) - sqrt(3)/3 * arctan(sqrt(3)/3 * (2θ + 1)) - 1/6 * ln(|θ^2 + θ + 1|)',
     ],
   ])('an integral: %s', (source, expected) => {
     expect(run(source)).toBe(expected);

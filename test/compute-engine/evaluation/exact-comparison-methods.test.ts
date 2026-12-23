@@ -281,6 +281,139 @@ describe('EXACT COMPARISON METHODS', () => {
     }
   );
 
+  test('the operators and the methods agree for 0.1 · 3√2 and 0.3 · √2 at machine precision (CE-4115)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    const a = ce.box(['Multiply', 0.1, ['Multiply', 3, ['Sqrt', 2]]]);
+    const b = ce.box(['Multiply', 0.3, ['Sqrt', 2]]);
+    expect([a.isLess(b), a.isEqual(b), a.isGreater(b)]).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(
+      ['Less', 'Equal', 'Greater'].map(
+        (op) => ce.box([op, a.json, b.json]).evaluate().symbol
+      )
+    ).toEqual(['False', 'True', 'False']);
+  });
+
+  // The last digit of a float product depends on the order of its factors.
+  test.each<[string, MathJsonExpression]>([
+    ['floats and an integer', ['Multiply', 0.1, 0.7, 3]],
+    ['a radical', ['Multiply', 0.1, 3, ['Sqrt', 2]]],
+    ['a rational', ['Multiply', 1.1, 0.7, ['Rational', 1, 10]]],
+    ['a complex number', ['Multiply', 0.1, 0.7, ['Complex', 1, 2]]],
+    ['a constant', ['Multiply', 0.1, ['Sqrt', 2], 'Pi']],
+    ['a function of a constant', ['Multiply', 0.7, 2, 0.3, ['Ln', 2]]],
+    ['a variable that holds a radical', ['Multiply', 0.1, 3, 'u']],
+    ['a variable that holds a rational', ['Multiply', 0.7, 3, 't']],
+    ['a free symbol', ['Multiply', 0.1, 3, ['Sqrt', 2], 'x']],
+    ['a list', ['Multiply', ['List', 0.1, 0.7], 3, ['Sqrt', 2]]],
+    ['a constant and a function', ['Multiply', 1.1, 0.7, 'Pi', ['Ln', 2]]],
+    ['a repeated constant', ['Multiply', 1.1, 0.7, 'Pi', 'Pi']],
+    ['a partial product out of range', ['Multiply', 1e200, 1e-200, 1e-123, 3]],
+  ])(
+    'evaluate() and N() of a float product give one float at machine precision: %s (CE-4115)',
+    (_name, product) => {
+      const ce = new ComputeEngine();
+      ce.precision = 'machine';
+      ce.assign('u', ce.box(['Multiply', 3, ['Sqrt', 2]]));
+      ce.assign('t', ce.box(['Rational', 1, 3]));
+      const x = ce.box(product);
+      expect(x.evaluate().json).toEqual(x.N().json);
+    }
+  );
+
+  test('floats are multiplied from the left at machine precision, as in compiled code (CE-4115)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    ce.assign({ p: 0.1, q: 0.7, r: 1.1 });
+    expect(0.1 * 0.7 * 1.1).not.toBe(0.1 * (0.7 * 1.1));
+    for (const x of [
+      ce.box(['Multiply', 0.1, 0.7, 1.1]),
+      ce.box(['Multiply', 'p', 'q', 'r']),
+    ]) {
+      expect(x.evaluate().re).toBe(0.1 * 0.7 * 1.1);
+      expect(x.N().re).toBe(0.1 * 0.7 * 1.1);
+    }
+    // A partial product that is infinite is not multiplied by a zero.
+    for (const [p, q, r] of [
+      [1e200, 1e200, 0],
+      [1e200, 0, 1e200],
+      [0, 1e200, 1e200],
+    ]) {
+      ce.assign({ p, q, r });
+      for (const free of [[], ['x']]) {
+        const zero = ce.box(['Multiply', 'p', 'q', 'r', ...free]);
+        expect([zero.evaluate().re, zero.N().re]).toEqual([0, 0]);
+      }
+    }
+  });
+
+  // A double cannot hold `√2/10⁴⁰⁰`, `√2·10⁴⁰⁰`, `√2·180!` or `e^{1000}`.
+  test.each<[MathJsonExpression[], number]>([
+    [[1e200, 1e200, ['Sqrt', 2], ['Power', 10, -400]], Math.SQRT2],
+    [[1e-200, 1e-200, ['Sqrt', 2], ['Power', 10, 400]], Math.SQRT2],
+    [[1e-100, ['Sqrt', 2], ['Factorial', 180]], 2.841099362136287e229],
+    [[0.5, ['Exp', 1000], ['Exp', -1000]], 0.5],
+  ])(
+    'evaluate() of a product with a factor out of the range of a double: %j (CE-4115)',
+    async (factors, value) => {
+      const ce = new ComputeEngine();
+      ce.precision = 'machine';
+      const withPi = ce.box(['Multiply', ...factors, 'Pi']);
+      const free = ce.box(['Multiply', ...factors, 'x']).evaluate();
+      ce.assign('x', 1);
+      for (const x of [withPi.evaluate(), await withPi.evaluateAsync()])
+        expect(x.re / (value * Math.PI)).toBeCloseTo(1, 13);
+      expect(free.evaluate().re / value).toBeCloseTo(1, 13);
+    }
+  );
+
+  test('a complex product with a factor out of the range of a double keeps its value (CE-4115)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    const big: MathJsonExpression = [
+      'Multiply',
+      ['Sqrt', 2],
+      ['Power', 10, 400],
+    ];
+    ce.assign('b', ce.box(big).evaluate());
+    ce.assign('y', 1);
+    const z: MathJsonExpression = ['Complex', 1, 2];
+    for (const x of [
+      ce.box(['Multiply', 1e-200, big, z]).evaluate(),
+      ce.box(['Multiply', 1e-200, big, z, 'y']).evaluate(),
+      ce
+        .box(['Multiply', 1e-200, big, z, 'Pi'])
+        .evaluate()
+        .div(ce.box(Math.PI)),
+      ce.box(['Multiply', 1e-200, 'b', z]).evaluate(),
+      ce.box(['Multiply', 1e-200, 'b', z]).N(),
+      ce
+        .box(['Multiply', 1e-200, 'b', z, ['Exp', 1]])
+        .N()
+        .div(ce.box(Math.E)),
+    ]) {
+      expect(x.re / (Math.SQRT2 * 1e200)).toBeCloseTo(1, 13);
+      expect(x.im / (Math.SQRT2 * 2e200)).toBeCloseTo(1, 13);
+    }
+  });
+
+  test('a product of exact factors stays exact at machine precision (CE-4115)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    ce.assign('t', ce.box(['Rational', 1, 3]));
+    expect(ce.box(['Multiply', 3, 't']).evaluate().isSame(1)).toBe(true);
+    expect(
+      ce
+        .box(['Multiply', 't', ['Sqrt', 2], 'Pi'])
+        .evaluate()
+        .toString()
+    ).toBe('sqrt(2)/3 * pi');
+  });
+
   test('the evaluated forms are compared with no tolerance (CE-4001)', () => {
     const ce = new ComputeEngine();
     const a = ce.parse('\\frac{5}{2}\\pi^{-1}');
@@ -310,6 +443,104 @@ describe('EXACT COMPARISON METHODS', () => {
     calls = 0;
     x.isEqual(ce.box(['Divide', 2.5, 'Pi']));
     expect(calls).toBe(1);
+  });
+
+  test('an impure call that returns 1 is less than 1 + 10^-30, not equal to it (CE-4103)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', {
+      signature: '(number) -> number',
+      pure: false,
+      evaluate: () => ce.number(1),
+    });
+    const h = ce.box(['h', 1]);
+    const y = ce.number([10n ** 30n + 1n, 10n ** 30n]); // 1 + 10^-30
+    expect([h.isLess(y), h.isEqual(y), h.isGreater(y)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  test.each(['machine', 16, 21, 40] as const)(
+    'an exact number that an impure call returns is compared exactly, at precision %s (CE-4103)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      const above = ce.number([10n ** 60n + 1n, 10n ** 60n]); // 1 + 10^-60
+      let calls = 0;
+      const host = (name: string, value: Expression) => {
+        ce.declare(name, {
+          signature: '() -> number',
+          pure: false,
+          evaluate: () => {
+            calls += 1;
+            return value;
+          },
+        });
+        return ce.box([name]);
+      };
+      const relations = (x: Expression, y: Expression) => [
+        x.isLess(y),
+        x.isEqual(y),
+        x.isGreater(y),
+      ];
+      const one = host('one', ce.One);
+      const next = host('next', above);
+      ce.assign('v', above);
+      for (const y of [above, ce.box('v'), next]) {
+        expect(relations(one, y)).toEqual([true, false, false]);
+        expect(relations(y, one)).toEqual([false, false, true]);
+      }
+      expect(relations(one, ce.One)).toEqual([false, true, false]);
+      expect(relations(next, above)).toEqual([false, true, false]);
+      // A float is still compared at the working precision
+      const float = host('float', ce.box({ num: '1.0' }));
+      expect(relations(float, above)).toEqual([false, true, false]);
+
+      calls = 0;
+      one.isEqual(above);
+      expect(calls).toBe(1);
+    }
+  );
+
+  test('a symbol is compared by the number it holds before an impure call assigns it (CE-4103)', () => {
+    const ce = new ComputeEngine();
+    const half = ce.number([1n, 2n]);
+    const near = ce.number([10n ** 60n + 2n, 2n * 10n ** 60n]); // 1/2 + 10^-60
+    ce.assign('v', half);
+    ce.declare('h', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        ce.assign('v', near);
+        return half;
+      },
+    });
+    const v = ce.box('v');
+    const h = ce.box(['h']);
+    const verdicts = [
+      () => v.isLess(h),
+      () => v.isEqual(h),
+      () => v.isGreater(h),
+    ].map((compare) => {
+      ce.assign('v', half);
+      return compare();
+    });
+    expect(verdicts).toEqual([false, true, false]);
+  });
+
+  test('two exact complex numbers are compared with no tolerance (CE-4103)', () => {
+    const ce = new ComputeEngine();
+    const z = ce.parse('1+i').evaluate();
+    for (const w of ['1+i+10^{-30}', '1+i+10^{-30}i', '1+i+10^{-12}i']) {
+      const y = ce.parse(w).evaluate();
+      expect(y.isExact).toBe(true);
+      expect(z.isEqual(y)).toBe(false);
+      expect(ce.box(['Equal', z, y]).evaluate().symbol).toBe('False');
+      expect(z.is(y)).toBe(true);
+    }
+    expect(z.isEqual(ce.parse('1+i').evaluate())).toBe(true);
+    expect(z.isEqual(z.N())).toBe(true);
   });
 
   test('a float keeps the tolerance', () => {
@@ -825,5 +1056,69 @@ describe('CE-3421: two points are compared by their exact coordinates', () => {
       const p = ce.box(['Tuple', x, threeY]);
       expect(p.isEqual(p)).toBe(false);
     }
+  });
+});
+
+// The value of `N` is a float, also when its operand is exact, so the engine
+// tolerance does not apply to an expression that calls it.
+describe('a call of N is not an exact operand (CE-4123)', () => {
+  test('the width and the upper endpoint of a numeric enclosure', () => {
+    const ce = new ComputeEngine();
+    const R = ce.box(['Rational', 14, 15]);
+    const w = ce.box(['EnclosureWidth', ['N', ['Enclosure', R]]]);
+    expect(w.evaluate().re).toBe(1.1102230246251565e-16);
+    expect([w.isEqual(0), w.isGreater(0)]).toEqual([false, true]);
+    expect(ce.function('Greater', [w, ce.Zero]).evaluate().symbol).toBe('True');
+    const h = ce.box(['EnclosureUpper', ['N', ['Enclosure', R]]]);
+    expect([h.isEqual(R), h.isGreater(R)]).toEqual([false, true]);
+    expect([R.isEqual(h), R.isLess(h)]).toEqual([false, true]);
+    expect(ce.function('Greater', [h, R]).evaluate().symbol).toBe('True');
+    expect(ce.function('Equal', [h, R]).evaluate().symbol).toBe('False');
+  });
+
+  test.each(['N', 'NumericApproximation'])(
+    '%s(1/3) + 10^-15 is greater than 1/3',
+    (head) => {
+      const ce = new ComputeEngine();
+      const third = ce.box(['Rational', 1, 3]);
+      const x = ce.box(['Add', [head, third], ['Power', 10, -15]]);
+      expect([x.isEqual(third), x.isGreater(third)]).toEqual([false, true]);
+      expect(ce.function('Equal', [x, third]).evaluate().symbol).toBe('False');
+    }
+  );
+
+  test('the operators under .N(), and a symbol that holds the call', () => {
+    const ce = new ComputeEngine();
+    const R = ce.box(['Rational', 14, 15]);
+    const h = ce.box(['EnclosureUpper', ['N', ['Enclosure', R]]]);
+    expect(ce.function('Equal', [h, R]).N().symbol).toBe('False');
+    expect(ce.function('Greater', [h, R]).N().symbol).toBe('True');
+    ce.assign('s', h);
+    const s = ce.symbol('s');
+    expect([s.isEqual(R), s.isGreater(R)]).toEqual([false, true]);
+  });
+
+  // The magnitude `N(30)` is multiplied by the exact factor `π/180`.
+  test('the sine of an angle whose magnitude calls N', () => {
+    const ce = new ComputeEngine();
+    const x = ce.box(['Sin', ['Quantity', ['N', 30], 'deg']]);
+    expect(x.evaluate().isSame(0.5)).toBe(true);
+  });
+
+  test('the float of an exact number is equal to that number', () => {
+    const ce = new ComputeEngine();
+    for (const x of [['Rational', 1, 7], 'Pi', ['Sqrt', 2], 3]) {
+      const exact = ce.box(x as MathJsonExpression);
+      const float = ce.box(['N', exact]);
+      expect([float.isEqual(exact), exact.isEqual(float)]).toEqual([
+        true,
+        true,
+      ]);
+      expect([float.isLess(exact), float.isGreater(exact)]).toEqual([
+        false,
+        false,
+      ]);
+    }
+    expect(ce.box(['Floor', ['N', ['Rational', 5, 2]]]).isEqual(2)).toBe(true);
   });
 });

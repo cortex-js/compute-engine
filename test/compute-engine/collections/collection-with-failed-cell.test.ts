@@ -68,9 +68,7 @@ describe('A LIST LITERAL WITH A FAILED CELL IS TYPED AS A COLLECTION', () => {
     // The failed cell is in the list, not in an operand of `Sin`: the
     // broadcast gives a list that keeps the failed cell in place
     // (`[sin(1), <error>]`), typed as the list over the valid cells (CE-450).
-    expect(ce.box(['Sin', ['List', 1, ERR]]).type.toString()).toBe(
-      'vector<2>'
-    );
+    expect(ce.box(['Sin', ['List', 1, ERR]]).type.toString()).toBe('vector<2>');
   });
 
   test('the value of the evaluation has the same type', () => {
@@ -261,10 +259,124 @@ describe('a tuple whose coordinate is a list with a failed cell', () => {
 
   test('a tuple with a failed coordinate stays frozen', () => {
     const ce = new ComputeEngine();
-    const inner = ce.box([
-      'List',
-      ['Tuple', ['Error', { str: 'x' }], 2],
-    ] as any).ops![0];
+    const inner = ce.box(['List', ['Tuple', ['Error', { str: 'x' }], 2]] as any)
+      .ops![0];
     expect(inner.isCanonical).toBe(false);
+  });
+});
+
+describe('an operator over an operand that holds a failed cell (CE-4175)', () => {
+  const E = ['Error', { str: 'no' }];
+  const L = ['List', 4, 2, 7, E];
+  const ADD = ['Function', ['Add', 'a', 'b'], 'a', 'b'];
+  const CASES: [string, (x: any) => any, string][] = [
+    ['Dedup', (x) => ['Dedup', x], 'Error("no")'],
+    ['Sum', (x) => ['Sum', x], 'Error("no")'],
+    [
+      'Scan',
+      (x) => ['Scan', x, ADD],
+      '[Error("no"),Error("no"),Error("no"),Error("no")]',
+    ],
+    ['ArgMax', (x) => ['ArgMax', x], 'Error("no")'],
+    ['Differences', (x) => ['Differences', x], '[Error("no"),-5,2]'],
+  ];
+
+  test.each(CASES)('%s of a view, on each route', (_name, call, expected) => {
+    const ce = new ComputeEngine();
+    const view = ['Reverse', L];
+    expect(ce.box(call(view)).evaluate().toString()).toBe(expected);
+    const [head, ...ops] = call(view);
+    expect(
+      ce
+        .function(
+          head,
+          ops.map((x: any) => ce.box(x))
+        )
+        .evaluate()
+        .toString()
+    ).toBe(expected);
+    // Held in a variable.
+    ce.assign('A', ce.box(view as any));
+    expect(ce.box(call('A')).evaluate().toString()).toBe(expected);
+    ce.assign('B', ce.box(L as any));
+    expect(
+      ce
+        .box(call(['Reverse', 'B']))
+        .evaluate()
+        .toString()
+    ).toBe(expected);
+  });
+
+  test('the operand that a lazy operator holds is bound', () => {
+    const ce = new ComputeEngine();
+    const sum = ce.box(['Sum', ['Reverse', L]] as any);
+    expect(sum.ops![0].isCanonical).toBe(true);
+    expect(sum.ops![0].isCollection).toBe(true);
+    expect(sum.isValid).toBe(false);
+  });
+
+  test('a literal under a view, with a variable that holds an error', () => {
+    const ce = new ComputeEngine();
+    ce.assign('s', ce.box(E as any));
+    expect(
+      ce
+        .box(['Dedup', ['Reverse', ['List', 1, 's', 2]]])
+        .evaluate()
+        .toString()
+    ).toBe('Error("no")');
+  });
+
+  test.each(['Sin', 'Reverse'])(
+    'a deep raw chain of %s is bound with no stack overflow',
+    (head) => {
+      const ce = new ComputeEngine();
+      const chain = (leaf: any) => {
+        let x = ce.box(leaf, { form: 'raw' });
+        for (let i = 0; i < 2000; i++)
+          x = ce._fn(head, [x], { canonical: false });
+        return x;
+      };
+      expect(chain(['List', 1, E]).canonical.isCanonical).toBe(true);
+      // An error that is not a cell of a list: the tree stays as it is.
+      const frozen = chain(E);
+      expect(frozen.canonical).toBe(frozen);
+    }
+  );
+
+  test('a deep operand that a lazy operator holds is bound and typed', () => {
+    const ce = new ComputeEngine();
+    let x: any = ['List', 1, E];
+    for (let i = 0; i < 300; i++) x = ['Sin', x];
+    const held = ce.box(['Sum', x]).ops![0];
+    expect(held.isCanonical).toBe(true);
+    expect(held.type.toString()).not.toBe('error');
+  });
+
+  test('an operand that a raw tree shares is visited once', () => {
+    // Visited once per path, 60 levels would be 2^60 visits.
+    const ce = new ComputeEngine();
+    let x = ce.box(['List', 1, E] as any, { form: 'raw' });
+    for (let i = 0; i < 60; i++)
+      x = ce._fn('Foo', [x, x], { canonical: false });
+    expect(x.canonical.isValid).toBe(false);
+    // Below this depth, the operands are boxed with a work stack.
+    for (let i = 0; i < 220; i++) x = ce._fn('Sin', [x], { canonical: false });
+    expect(x.canonical.isCanonical).toBe(true);
+  });
+
+  test('a raw program with a statement that fails runs the next one', () => {
+    const ce = new ComputeEngine();
+    const program = ce.box(['Program', E, ['Add', 2, 3]] as any, {
+      form: 'raw',
+    });
+    expect(program.canonical.isCanonical).toBe(true);
+    expect(program.evaluate().toString()).toBe('5');
+  });
+
+  test('a variable whose value reads another variable', () => {
+    const ce = new ComputeEngine();
+    ce.assign('C', ce.box(['Map', ['Function', 'w', 'w'], L] as any));
+    ce.assign('D', ce.box(['Take', 'C', 4]));
+    expect(ce.box(['Dedup', 'D']).evaluate().toString()).toBe('Error("no")');
   });
 });

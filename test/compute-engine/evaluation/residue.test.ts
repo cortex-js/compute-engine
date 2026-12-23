@@ -12,6 +12,170 @@ function resN(f: any, v: string, a: any) {
   return { re: r.re, im: r.im };
 }
 
+describe('An operator that the host defines again (CE-4118)', () => {
+  test('the residue of cot(z)^3, made before a definition of Divide', () => {
+    const ce = new ComputeEngine();
+    const r = ce.box(['Residue', ['Power', ['Cot', 'z'], 3], 'z', 0]);
+    ce.declare('Divide', {
+      signature: '(number, number) -> number',
+      evaluate: () => ce.One,
+    });
+    expect(r.evaluate().toString()).toBe('-1');
+  });
+
+  test.each([
+    'Add',
+    'Subtract',
+    'Negate',
+    'Multiply',
+    'Divide',
+    'Power',
+    'Sqrt',
+  ])('residues made before a definition of %s', (name) => {
+    const ce = new ComputeEngine();
+    const residues = [
+      ['Residue', ['Divide', ['Gamma', 'z'], ['Add', 'z', 3]], 'z', -1],
+      [
+        'Residue',
+        ['Divide', ['Exp', 'z'], ['Power', ['Subtract', 'z', 1], 2]],
+        'z',
+        1,
+      ],
+      ['Residue', ['Divide', 1, 'z'], 'z', 'PositiveInfinity'],
+    ].map((x) => ce.expr(x as any));
+    ce.declare(name, {
+      signature: '(number+) -> number',
+      evaluate: () => ce.number(7),
+    });
+    expect(residues.map((r) => r.evaluate().toString())).toEqual([
+      '-1/2',
+      'e',
+      '-1',
+    ]);
+  });
+
+  test('a call of a function literal of the host is replaced by its body', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Add', ce.box(['Function', ['Multiply', 'a', 'b'], 'a', 'b']));
+    const r = ce.box(['Residue', ['Divide', ['Add', 3, 2], 'z'], 'z', 0]);
+    expect(r.evaluate().toString()).toBe('6');
+  });
+
+  test('a function that calls the host leaves the residue unevaluated', () => {
+    const ce = new ComputeEngine();
+    const inverse = ce.box(['Divide', 1, ['Sin', 'z']]);
+    ce.declare('Power', {
+      signature: '(number, number) -> number',
+      evaluate: ([x]) => x.add(1),
+    });
+    const f = inverse.add(ce.box(['Power', 1, 2]));
+    expect(ce.box(['Residue', f, 'z', 0]).evaluate().operator).toBe('Residue');
+  });
+
+  // The function is 1/z, whose residue is 1. The residue of the library
+  // functions Gamma and Digamma at 0 is 1 and -1.
+  test.each(['Gamma', 'Digamma', 'Trigamma', 'PolyGamma', 'LogGamma'])(
+    'a call of a function of the host named %s is not read as the library function',
+    (name) => {
+      const ce = new ComputeEngine();
+      ce.declare(name, {
+        signature: '(number) -> number',
+        evaluate: ([x]) => ce.One.div(x),
+      });
+      for (const f of [
+        [name, 'z'],
+        ['Multiply', 2, [name, 'z']],
+      ])
+        expect(ce.box(['Residue', f, 'z', 0] as any).evaluate().operator).toBe(
+          'Residue'
+        );
+    }
+  );
+
+  // The Taylor code builds the calls of `Tan` by name. The call of `k` is a
+  // call of a handler of the host, so no name is bound to the library again.
+  test.each([
+    ['Tan', ['Divide', ['Tan', 'z'], ['Power', ['Subtract', 'z', 1], 2]], 1],
+    ['Csc', ['Csc', 'z'], 0],
+    ['Sec', ['Divide', ['Sec', 'z'], ['Power', 'z', 3]], 0],
+    ['Erf', ['Divide', ['Erf', 'z'], ['Power', ['Subtract', 'z', 1], 3]], 1],
+    [
+      'Factorial',
+      ['Divide', ['Beta', 'z', 2], ['Power', ['Subtract', 'z', 1], 3]],
+      1,
+    ],
+  ])(
+    'a formula made before a definition of %s, with a call of the host, has no wrong residue',
+    (name, f, point) => {
+      const ce = new ComputeEngine();
+      ce.declare('k', {
+        signature: '(number) -> number',
+        evaluate: ([x]) => x.add(1),
+      });
+      const product = ['Multiply', ['k', 2], f];
+      const r = ce.box(['Residue', product, 'z', point] as any);
+      ce.declare(name as string, {
+        signature: '(number) -> number',
+        evaluate: () => ce.number(7),
+      });
+      expect(r.evaluate().operator).toBe('Residue');
+    }
+  );
+
+  test('a library of the host that defines a new operator has no effect', () => {
+    const ce = new ComputeEngine({
+      libraries: [
+        ...ComputeEngine.getStandardLibrary(),
+        {
+          name: 'mine',
+          requires: ['arithmetic'],
+          definitions: {
+            Shift: {
+              signature: '(number) -> number',
+              evaluate: ([x]) => x.add(1),
+            },
+          },
+        },
+      ],
+    });
+    const f = ['Multiply', ['Shift', 2], ['Csc', 'z']];
+    const r = ce.box(['Residue', f, 'z', 0] as any);
+    expect(r.evaluate().toString()).toBe('3');
+  });
+
+  test('a definition of a special function that the formula does not hold has no effect', () => {
+    const ce = new ComputeEngine();
+    ce.declare('k', {
+      signature: '(number) -> number',
+      evaluate: ([x]) => x.add(1),
+    });
+    ce.declare('Zeta', {
+      signature: '(number) -> number',
+      evaluate: ([x]) => x,
+    });
+    const r = ce.box(['Residue', ['Divide', ['k', 2], 'z'], 'z', 0]);
+    expect(r.evaluate().toString()).toBe('3');
+  });
+
+  // The residue is ζ'(3), written with `Derivative`, which reads its
+  // function by name when it is evaluated.
+  test('a residue that holds the derivative of a hidden function stays unevaluated', () => {
+    const ce = new ComputeEngine();
+    const square = ['Power', ['Subtract', 'z', 3], 2];
+    const r = ce.expr([
+      'Residue',
+      ['Divide', ['Zeta', 'z'], square],
+      'z',
+      3,
+    ] as any);
+    ce.declare('Zeta', {
+      signature: '(number) -> number',
+      evaluate: () => ce.number(7),
+    });
+    expect(r.evaluate().operator).toBe('Residue');
+  });
+});
+
 describe('RESIDUE (ROADMAP item 7c)', () => {
   describe('rational functions — simple poles', () => {
     test('1/(x-1) at 1 → 1', () => {
@@ -35,9 +199,9 @@ describe('RESIDUE (ROADMAP item 7c)', () => {
 
   describe('higher-order poles', () => {
     test('1/(x-1)² at 1 → 0', () => {
-      expect(res(['Divide', 1, ['Power', ['Subtract', 'x', 1], 2]], 'x', 1).re).toBe(
-        0
-      );
+      expect(
+        res(['Divide', 1, ['Power', ['Subtract', 'x', 1], 2]], 'x', 1).re
+      ).toBe(0);
     });
     test('(3x+2)/(x-1)² at 1 → 3', () => {
       const f = [
@@ -59,10 +223,9 @@ describe('RESIDUE (ROADMAP item 7c)', () => {
 
   describe('transcendental and analytic', () => {
     test('cot x = cos/sin at 0 → 1', () => {
-      expect(res(['Divide', ['Cos', 'x'], ['Sin', 'x']], 'x', 0).re).toBeCloseTo(
-        1,
-        12
-      );
+      expect(
+        res(['Divide', ['Cos', 'x'], ['Sin', 'x']], 'x', 0).re
+      ).toBeCloseTo(1, 12);
     });
     test('an analytic function has residue 0', () => {
       expect(res(['Power', 'x', 2], 'x', 1).re).toBe(0);
@@ -97,7 +260,10 @@ describe('RESIDUE (ROADMAP item 7c)', () => {
 
   describe('composite special-function residues (h·s factorization)', () => {
     test('a constant multiple: 2·Gamma(x) at -2 → 1', () => {
-      expect(res(['Multiply', 2, ['Gamma', 'x']], 'x', -2).re).toBeCloseTo(1, 12);
+      expect(res(['Multiply', 2, ['Gamma', 'x']], 'x', -2).re).toBeCloseTo(
+        1,
+        12
+      );
     });
     test('an analytic cofactor: Gamma(x)/(x-5) at -2 → -1/14', () => {
       const r = res(
@@ -177,8 +343,11 @@ describe('RESIDUE (ROADMAP item 7c)', () => {
     });
     test('1/(x²+1) at ∞ → 0 (finite residues cancel)', () => {
       expect(
-        res(['Divide', 1, ['Add', ['Power', 'x', 2], 1]], 'x', 'ComplexInfinity')
-          .re
+        res(
+          ['Divide', 1, ['Add', ['Power', 'x', 2], 1]],
+          'x',
+          'ComplexInfinity'
+        ).re
       ).toBe(0);
     });
     test('(3x²+2)/(x³+x) at ∞ → −3 (= −Σ finite residues −(2+½+½))', () => {

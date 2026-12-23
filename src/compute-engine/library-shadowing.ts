@@ -1094,21 +1094,35 @@ export function isShadowedSymbol(sym: {
   return shadowsLibraryName(sym.engine, sym.symbol);
 }
 
+/**
+ * True when `x` is a symbol that denotes the library constant `name`
+ * (`ImaginaryUnit`, `NaN`), and not a parameter or a user variable of that
+ * name (`isShadowedSymbol()`). An expression that is not a symbol gives
+ * false. In an engine whose libraries do not define `name` (`libraries:
+ * ['core']`), the name is the constant unless it has a definition, which is
+ * then one of the user.
+ */
+export function isLibraryConstant(
+  x: {
+    readonly symbol?: string;
+    readonly valueDefinition: unknown;
+    readonly engine: Parameters<typeof shadowsLibraryName>[0];
+  },
+  name: string
+): boolean {
+  if (x.symbol !== name) return false;
+  const { engine, valueDefinition } = x;
+  if (!engine._evalContextStack[0]?.lexicalScope.bindings.get(name))
+    return valueDefinition === undefined;
+  return !isShadowedSymbol({ symbol: name, valueDefinition, engine });
+}
+
 /** True when `x` is the library value `Nothing`, not a user variable of that
  *  name. */
-export function isLibraryNothing(x: {
-  readonly symbol?: string;
-  readonly valueDefinition: unknown;
-  readonly engine: Parameters<typeof shadowsLibraryName>[0];
-}): boolean {
-  return (
-    x.symbol === 'Nothing' &&
-    !isShadowedSymbol({
-      symbol: 'Nothing',
-      valueDefinition: x.valueDefinition,
-      engine: x.engine,
-    })
-  );
+export function isLibraryNothing(
+  x: Parameters<typeof isLibraryConstant>[0]
+): boolean {
+  return isLibraryConstant(x, 'Nothing');
 }
 
 /**

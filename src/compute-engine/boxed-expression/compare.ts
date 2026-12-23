@@ -6,6 +6,8 @@ import { MachineNumericValue } from '../numeric-value/machine-numeric-value.js';
 import { MACHINE_PRECISION } from '../numerics/numeric.js';
 import {
   equalAtWorkingPrecision,
+  isSameValueTree,
+  keyAtWorkingPrecision,
   orderOfDoubleAndDecimal,
   orderOfParts,
   pairsUnequalNumbers,
@@ -22,6 +24,7 @@ import type {
 import { getInequalityBoundsFromAssumptions } from './inequality-bounds.js';
 import { beginStoreGuard } from './store-guard.js';
 import {
+  boundsBeside,
   compareBounds,
   contextAssumptions,
   exactCompareNumbers,
@@ -31,6 +34,7 @@ import {
   isExactRealLiteral,
   isNonRealComplex,
   mergeTightestBounds,
+  orderOfAssumedBound,
   readsRecordedParameter,
   relationFromChains,
   subjectOf,
@@ -1253,7 +1257,10 @@ function eqImpl(
   // below. `aExact` and `bExact` are the operands before `.N()`, with an
   // integral replaced by its exact value (`operandForComparison()`).
   const aWritten = a;
-  const { exact: aExact, value: aValue } = operandForComparison(a);
+  const { exact, value: aValue } = operandForComparison(a);
+  // The number that a symbol holds is read before `inputB` is evaluated,
+  // because the evaluation of an impure operand can assign the symbol.
+  const aExact = heldNumber(exact) ?? exact;
   a = aValue;
   let b: Expression;
   let bWritten: Expression;
@@ -1770,19 +1777,23 @@ function exactValuesDiffer(a: Expression, b: Expression): boolean {
  *   `x ≠ 0`, and a type such as `real<0..> & !0` that a range alone does
  *   not express (`positive` is the bound `x > 0`).
  *
- * The tightest bound of each side wins. These are the facts the sign
- * getters (`isPositive`, `isNonNegative`…) read, so a comparison with a
- * number and a sign getter agree: with `p: integer<0..>`, `p ≥ 0` is
- * `true`, as `p.isNonNegative` is.
+ * These are the facts the sign getters (`isPositive`, `isNonNegative`…)
+ * read, so a comparison with a number and a sign getter agree: with
+ * `p: integer<0..>`, `p ≥ 0` is `true`, as `p.isNonNegative` is.
+ *
+ * The bounds of the type are apart from the others, because a double beside a
+ * decimal bound is read in two ways: the double `0.1` is a member of
+ * `real<..0.1>`, but it is above the decimal `0.1` of an assumption
+ * (`exactCompareNumbers()` and `orderOfAssumedBound()`).
  */
-function symbolBounds(x: Expression & { symbol: string }): IntervalBounds {
+function symbolBounds(x: Expression & { symbol: string }): SymbolBounds {
   const ce = x.engine;
-  const bounds = factsAreAbout(x)
+  const fromFacts = factsAreAbout(x)
     ? getInequalityBoundsFromAssumptions(ce, x.symbol)
     : {};
+  const fromType: IntervalBounds = {};
   const range = intervalOfType(x.type.type);
   if (range !== undefined) {
-    const fromType: IntervalBounds = {};
     if (Number.isFinite(range.lo)) {
       fromType.lower = boundOfType(ce, range.lo);
       fromType.lowerStrict = range.loOpen === true;
@@ -1791,7 +1802,6 @@ function symbolBounds(x: Expression & { symbol: string }): IntervalBounds {
       fromType.upper = boundOfType(ce, range.hi);
       fromType.upperStrict = range.hiOpen === true;
     }
-    mergeTightestBounds(bounds, fromType);
   }
   const s = x.sgn;
   const fromSign: IntervalBounds = {};
@@ -1803,21 +1813,81 @@ function symbolBounds(x: Expression & { symbol: string }): IntervalBounds {
     fromSign.upper = ce.Zero;
     fromSign.upperStrict = s === 'negative';
   }
-  mergeTightestBounds(bounds, fromSign);
-  return bounds;
+  mergeTightestBounds(fromFacts, fromSign);
+  return { fromFacts, fromType };
 }
+
+/** The bounds of a symbol: see `symbolBounds()`. */
+type SymbolBounds = {
+  /** The bounds of the assumptions and of the sign. */
+  fromFacts: IntervalBounds;
+  /** The bounds of the range of the type. */
+  fromType: IntervalBounds;
+};
+
+type BoundRelation = '<' | '<=' | '=' | '>=' | '>';
 
 /**
  * Whether the bounds contradict each other (`x ≥ 0` and `x < 0`): no value
  * is within them, so they must not decide a comparison.
  */
-function admitsNoValue(bounds: IntervalBounds): boolean {
-  if (bounds.lower === undefined || bounds.upper === undefined) return false;
-  const width = exactCompareNumbers(bounds.lower, bounds.upper);
+function admitsNoValue({ fromFacts, fromType }: SymbolBounds): boolean {
+  const excludes = (
+    { lower, lowerStrict }: IntervalBounds,
+    { upper, upperStrict }: IntervalBounds,
+    orderOf = exactCompareNumbers
+  ): boolean => {
+    if (lower === undefined || upper === undefined) return false;
+    const width = orderOf(lower, upper);
+    return (
+      width === 1 ||
+      (width === 0 && (lowerStrict === true || upperStrict === true))
+    );
+  };
   return (
-    width === 1 ||
-    (width === 0 &&
-      (bounds.lowerStrict === true || bounds.upperStrict === true))
+    excludes(fromFacts, fromFacts, orderOfAssumedBound) ||
+    excludes(fromFacts, fromType) ||
+    excludes(fromType, fromFacts) ||
+    excludes(fromType, fromType)
+  );
+}
+
+/**
+ * The relation that two relations of the same operands prove together: a
+ * strict one or an equality is final, and `≥` with `≤` is an equality. The two
+ * must not contradict each other (`admitsNoValue()`).
+ */
+function bothRelations(
+  r: BoundRelation | undefined,
+  s: BoundRelation | undefined
+): BoundRelation | undefined {
+  if (r === undefined || r === s) return s;
+  if (s === undefined) return r;
+  if (r === '<' || r === '>' || r === '=') return r;
+  if (s === '<' || s === '>' || s === '=') return s;
+  return '=';
+}
+
+/**
+ * The relation of two symbols that their bounds entail (`compareBounds()`),
+ * or `undefined`. It is never an equality: with `x` and `y` of the type
+ * `real<..0.1>` and at least the decimal `0.1`, one can be the double `0.1` and
+ * the other the decimal.
+ */
+function relationOfSymbolBounds(
+  a: SymbolBounds,
+  b: SymbolBounds
+): BoundRelation | undefined {
+  if (admitsNoValue(a) || admitsNoValue(b)) return undefined;
+  const relations = [
+    compareBounds(a.fromFacts, b.fromFacts, orderOfAssumedBound),
+    compareBounds(a.fromFacts, b.fromType, exactCompareNumbers),
+    compareBounds(a.fromType, b.fromFacts, exactCompareNumbers),
+    compareBounds(a.fromType, b.fromType, exactCompareNumbers),
+  ];
+  return (
+    relations.find((r) => r === '<' || r === '>') ??
+    relations.find((r) => r !== undefined)
   );
 }
 
@@ -1846,18 +1916,37 @@ function boundOfType(ce: Expression['engine'], v: number): Expression {
 function relationFromSymbolBounds(
   x: Expression & { symbol: string },
   k: Expression | number
-): '<' | '<=' | '=' | '>=' | '>' | undefined {
+): BoundRelation | undefined {
   const bounds = symbolBounds(x);
   if (admitsNoValue(bounds)) return undefined;
-  const lower =
-    bounds.lower === undefined
-      ? undefined
-      : exactCompareNumbers(bounds.lower, k);
-  const upper =
-    bounds.upper === undefined
-      ? undefined
-      : exactCompareNumbers(bounds.upper, k);
-  return relationFromBoundOrders(bounds, lower, upper);
+  return relationWithinBounds(
+    { ...bounds, fromFacts: boundsBeside(bounds.fromFacts, k) },
+    (bound, source) =>
+      source === 'type'
+        ? exactCompareNumbers(bound, k)
+        : orderOfAssumedBound(bound, k)
+  );
+}
+
+/** The relation to a number of a value within `bounds`, where `orderOf` gives
+ * the order of a bound against that number. */
+function relationWithinBounds(
+  { fromFacts, fromType }: SymbolBounds,
+  orderOf: (
+    bound: Expression,
+    source: 'facts' | 'type'
+  ) => -1 | 0 | 1 | undefined
+): BoundRelation | undefined {
+  const relationFrom = (bounds: IntervalBounds, source: 'facts' | 'type') =>
+    relationFromBoundOrders(
+      bounds,
+      bounds.lower && orderOf(bounds.lower, source),
+      bounds.upper && orderOf(bounds.upper, source)
+    );
+  return bothRelations(
+    relationFrom(fromFacts, 'facts'),
+    relationFrom(fromType, 'type')
+  );
 }
 
 /** The relation to `k` of a value within `bounds`, where `lower` and `upper`
@@ -1866,7 +1955,7 @@ function relationFromBoundOrders(
   bounds: IntervalBounds,
   lower: -1 | 0 | 1 | undefined,
   upper: -1 | 0 | 1 | undefined
-): '<' | '<=' | '=' | '>=' | '>' | undefined {
+): BoundRelation | undefined {
   if (lower === 1 || (lower === 0 && bounds.lowerStrict === true)) return '>';
   if (upper === -1 || (upper === 0 && bounds.upperStrict === true)) return '<';
   if (lower === 0 && upper === 0) return '=';
@@ -1899,19 +1988,24 @@ function relationAcrossBound(
   x: Expression,
   written: Expression,
   value: Expression
-): { relation: '<' | '<=' | '=' | '>=' | '>' | undefined } | undefined {
+): { relation: BoundRelation | undefined } | undefined {
   if (!isNumber(value) || written === value) return undefined;
-  let bounds: IntervalBounds;
+  let bounds: SymbolBounds;
   if (isSymbol(x)) bounds = symbolBounds(x);
   else {
     const subject = subjectOf(x);
     if (subject === undefined || !factsAreAboutSubject(x)) return undefined;
-    bounds = getInequalityBoundsFromAssumptions(x.engine, subject);
+    bounds = {
+      fromFacts: getInequalityBoundsFromAssumptions(x.engine, subject),
+      fromType: {},
+    };
   }
   let crossed = false;
-  const orderOf = (bound: Expression | undefined) => {
-    if (bound === undefined) return undefined;
-    const rounded = exactCompareNumbers(bound, value);
+  const orderOf = (bound: Expression, source: 'facts' | 'type') => {
+    const rounded =
+      source === 'type'
+        ? exactCompareNumbers(bound, value)
+        : orderOfAssumedBound(bound, value);
     if (
       !isExactRealLiteral(bound) ||
       (!isExactRealLiteral(written) &&
@@ -1924,14 +2018,18 @@ function relationAcrossBound(
     crossed = true;
     return order;
   };
-  const lower = orderOf(bounds.lower);
-  const upper = orderOf(bounds.upper);
+  let relation = relationWithinBounds(bounds, orderOf);
   if (!crossed) return undefined;
-  return {
-    relation: admitsNoValue(bounds)
-      ? undefined
-      : relationFromBoundOrders(bounds, lower, upper),
-  };
+  // Beside the exact value of `written`, a float bound that is equal to it only
+  // once rounded proves less than beside `value`: with `y ≥ 0.1` and
+  // `y ≤ 1/10`, `y` can be an exact number just below `1/10`.
+  const exact = exactRealValueOf(written);
+  if (exact !== undefined) {
+    const fromFacts = boundsBeside(bounds.fromFacts, exact);
+    if (fromFacts !== bounds.fromFacts)
+      relation = relationWithinBounds({ ...bounds, fromFacts }, orderOf);
+  }
+  return { relation: admitsNoValue(bounds) ? undefined : relation };
 }
 
 /** True when the number `value` computed for the constant `written` is not to
@@ -2475,11 +2573,9 @@ function cmpWithTolerance(
       if (o !== undefined) return o;
     }
 
-    let rel: '<' | '<=' | '=' | '>=' | '>' | undefined = undefined;
+    let rel: BoundRelation | undefined = undefined;
     if (typeof b !== 'number' && isSymbol(b)) {
-      const ba = symbolBounds(a);
-      const bb = symbolBounds(b);
-      if (!admitsNoValue(ba) && !admitsNoValue(bb)) rel = compareBounds(ba, bb);
+      rel = relationOfSymbolBounds(symbolBounds(a), symbolBounds(b));
     } else if (isNumber(b) && !b.isComplex) {
       // Only compare against a provably real number (a complex value is
       // unordered and its bounds relationship is indeterminate).
@@ -2852,6 +2948,10 @@ const MAX_EXTRA_DIGITS = 100;
  * so a function that jumps at a point (`Floor`, `Sign`, `Less`) can decide
  * its result with `refineExactConstants`. A float literal anywhere makes the
  * expression inexact: its value is known only to the precision of the float.
+ *
+ * Only the leaves are read: `N(1/7)` gives `true`, although its value is a
+ * float. A caller that needs an exact value evaluates `x`
+ * (`exactFormOfConstant()`), and `isExactOperand()` refuses a call of `N`.
  */
 export function isExactConstantExpression(x: Expression): boolean {
   if (!isFunction(x) && !isSymbol(x)) return false;
@@ -3508,15 +3608,34 @@ function orderByValue(
   )
     return undefined;
 
-  const diff0 = a.sub(b);
+  let diff0 = a.sub(b);
   if (diff0.unknowns.length > 0) return undefined;
+  // `a.sub(b)` rounds a number beside a double to a double: the difference of
+  // `x + h` and `x + 14/15` is 0 for `h` the double nearest to `14/15`, which
+  // is above `14/15`. The difference is computed again with each double read
+  // by its exact value. Its unknowns may no longer cancel: `isSame()` matches
+  // `sin(x + h)` and `sin(x + 14/15)`. Two operands that `eq()` takes for one
+  // tree stay equal.
+  let [u, v] = [a, b];
+  if (
+    a.unknowns.length > 0 &&
+    b.unknowns.length > 0 &&
+    (strict || !isSameValueTree(a, b))
+  ) {
+    u = withExactDoubles(a.canonical);
+    v = withExactDoubles(b.canonical);
+    if (u !== a || v !== b) {
+      diff0 = u.sub(v);
+      if (diff0.unknowns.length > 0) return undefined;
+    }
+  }
   // `a.sub(b)` folds two exact radicals into one float: `√(2 + 10⁻³⁰) − √2`
   // is `−1.7·10⁻²¹` at 21 digits, with the wrong sign. The error of that
   // float is not the error of its rounding, so its sign is not used.
   const roundedDifference =
     containsInexactLiteral(diff0) &&
-    !containsInexactLiteral(a) &&
-    !containsInexactLiteral(b);
+    !containsInexactLiteral(u) &&
+    !containsInexactLiteral(v);
 
   // An exact difference has an exact sign (`(x + 1) − (x + 2)` is `−1`).
   if (strict && isNumber(diff0) && diff0.isExact && !diff0.isComplex) {
@@ -3538,6 +3657,9 @@ function orderByValue(
     return orderFromDifference(diff0.N(), tolerance);
   }
 
+  // The number that the symbol `a` holds is read before `b` is evaluated,
+  // because the evaluation of an impure operand can assign the symbol.
+  a = heldNumber(a) ?? a;
   const aN = a.N();
   const bN = b.N();
   if (!isNumber(aN) || !isNumber(bN)) return undefined;
@@ -3605,11 +3727,16 @@ function orderByValue(
 }
 
 /** True when a number literal of `x`, at any depth, is not exact (a
- *  float). The value of a symbol is not read. */
-function containsInexactLiteral(x: Expression): boolean {
+ *  float). The value of a symbol is not read. `seen` holds the nodes that the
+ *  walk met, because an expression can hold one node at many places. */
+function containsInexactLiteral(
+  x: Expression,
+  seen: Set<Expression> = new Set()
+): boolean {
   if (isNumber(x)) return !x.isExact;
-  if (isFunction(x)) return x.ops.some((op) => containsInexactLiteral(op));
-  return false;
+  if (!isFunction(x) || seen.has(x)) return false;
+  seen.add(x);
+  return x.ops.some((op) => containsInexactLiteral(op, seen));
 }
 
 /**
@@ -4423,29 +4550,31 @@ function containsNaNLeaf(
  * pure constant (`x + 1`) are not: their values are compared with no
  * tolerance (`cmp()`, `eq()`). Nor is a call of an operator that a standard
  * library did not define (`h(3)` with `h := t ↦ 0.5t`): its operands do not
- * show the numbers of its body or of its handler.
+ * show the numbers of its body or of its handler. Nor is a call of `N`, whose
+ * value is a float although its operand is exact (`N(1/7)`).
  */
 function isExactOperand(x: number | Expression): boolean {
   if (typeof x === 'number') return Number.isSafeInteger(x);
   if (isNumber(x)) return x.isExact;
-  if (isSymbol(x)) return isExactSymbol(x) && callsOnlyLibraryOperators(x);
+  if (isSymbol(x)) return isExactSymbol(x) && callsOnlyExactLibraryOperators(x);
   // A constant declared with a float value (`g := 9.81`) makes `g + 1` a
   // float.
   return (
     isExactConstantExpression(x) &&
     hasOnlyExactValues(x) &&
-    callsOnlyLibraryOperators(x)
+    callsOnlyExactLibraryOperators(x)
   );
 }
 
 /**
  * True when the operator of each function expression in `x`, and in the
  * values of its symbols followed to any depth, has a definition that a
- * standard library made (`_standardLibrary`). A symbol whose value is `h(3)`,
- * also inside `c + 1`, gives `false`. `seen` holds the values that the walk
- * read.
+ * standard library made (`_standardLibrary`), and is not `N` or
+ * `NumericApproximation` (the engine-internal form of `.N()`), which make a
+ * float of an exact operand. A symbol whose value is `h(3)`, also inside
+ * `c + 1`, gives `false`. `seen` holds the values that the walk read.
  */
-function callsOnlyLibraryOperators(
+function callsOnlyExactLibraryOperators(
   x: Expression,
   seen: Set<Expression> = new Set()
 ): boolean {
@@ -4453,13 +4582,14 @@ function callsOnlyLibraryOperators(
     const v = x.value;
     if (v === undefined || isNumber(v) || seen.has(v)) return true;
     seen.add(v);
-    return callsOnlyLibraryOperators(v, seen);
+    return callsOnlyExactLibraryOperators(v, seen);
   }
   if (!isFunction(x)) return true;
   const def = x.operatorDefinition as
     { _standardLibrary?: boolean } | undefined;
   if (def?._standardLibrary !== true) return false;
-  return x.ops.every((op) => callsOnlyLibraryOperators(op, seen));
+  if (x.operator === 'N' || x.operator === 'NumericApproximation') return false;
+  return x.ops.every((op) => callsOnlyExactLibraryOperators(op, seen));
 }
 
 /**
@@ -4537,8 +4667,9 @@ const activeNearPairs: [Expression, Expression][] = [];
  *
  * When `x` and `y` are equal, the methods answer "equal" with no evaluation,
  * so that `a` is always equal to `a.N()`. The operators can then give another
- * answer: at machine precision, `0.1 · 3√2` and `0.3 · √2` have one `.N()`
- * value, but evaluate to two floats.
+ * answer when an evaluation rounds in another order than `.N()`: at 60
+ * digits, with `t := 1/3`, `0.1 · 2 · √7 · t` and `0.2 · √7 · t` have one
+ * `.N()` value, but evaluate to two floats.
  */
 function orderOfEvaluatedPair(
   a: Expression,
@@ -4680,9 +4811,9 @@ function hasOnlyExactValues(x: Expression): boolean {
  * expression. A constant declared with a float value (`g := 9.81`) is not.
  * The definition of a function expression of `isExactOperand()` is the
  * same, see `hasOnlyExactValues()`. `isExactOperand()` also requires that the
- * value of the symbol calls only library operators
- * (`callsOnlyLibraryOperators()`); a caller that evaluates the value exactly,
- * body of a user function included, does not need that test.
+ * value of the symbol calls only library operators, and not `N`
+ * (`callsOnlyExactLibraryOperators()`); a caller that evaluates the value
+ * exactly, body of a user function included, does not need that test.
  */
 export function isExactSymbol(x: Expression): boolean {
   if (!isSymbol(x)) return false;
@@ -4719,6 +4850,10 @@ function orderOfDoubles(
  * True when the values `x` and `y` (the operands `a` and `b` after `.N()`)
  * are equal.
  *
+ * - Two exact numbers, real or complex, with no tolerance: their exact values
+ *   are equal, as `orderOfNumbers()` orders two real ones. The value of a call
+ *   of an impure function can be an exact number, and the call is not
+ *   evaluated again to examine a tie.
  * - Two exact operands (`isExactOperand()`), and a caller that compares
  *   within the tolerance (`eqWithinTolerance()`): the difference is zero
  *   within the engine tolerance. `eq()` reaches this test for two exact
@@ -4739,6 +4874,10 @@ function equalValues(
   withinTolerance: boolean
 ): boolean {
   const ce = x.engine;
+  const p = numberBeforeN(a, x);
+  const q = numberBeforeN(b, y);
+  if (!withinTolerance && isNumber(p) && isNumber(q) && p.isExact && q.isExact)
+    return p.isSame(q) || exactCompareNumbers(p, q) === 0;
   if (withinTolerance || (isExactOperand(a) && isExactOperand(b))) {
     const diff = x.sub(y).N();
     if (!isNumber(diff)) return false;
@@ -4747,10 +4886,7 @@ function equalValues(
     // The exact big-decimal tolerance: see `cmpWithTolerance`.
     return n.isZeroWithTolerance(ce._bignumTolerance);
   }
-  const equal = equalAtWorkingPrecision(
-    numberBeforeN(a, x),
-    numberBeforeN(b, y)
-  );
+  const equal = equalAtWorkingPrecision(p, q);
   if (equal !== undefined) return equal;
   const diff = x.sub(y).N();
   if (!isNumber(diff)) return false;
@@ -4821,24 +4957,30 @@ function isSetLiteral(
  *
  * An element is compared first with the elements of the other set that have
  * its hash (`isSameValue()`, as the `eq` handler of `Set` does), and then,
- * when none is the same, with the others. Two literals (numbers or strings)
- * that are not the same are two values, so they are not compared again, also
- * with `withinTolerance`. `NaN` is the same element as `NaN`, in a set, as
- * it is for the `eq` handler.
+ * when none is the same, with the others. Two number literals that are not the
+ * same, and are not both exact, are equal when their values at the working
+ * precision are, as in `equalValues()`: at 16 digits, `1/7` and its `.N()`.
+ * Any other two literals (numbers or strings) that are not the same are two
+ * values, also with `withinTolerance`. `NaN` is the same element as `NaN`, in
+ * a set, as it is for the `eq` handler.
  *
  * An element that is not pure is not evaluated here, since each pair would
  * evaluate it again: its pairs are undecided.
  */
 function eqSetLiterals(
-  a: { readonly ops: ReadonlyArray<Expression> },
-  b: { readonly ops: ReadonlyArray<Expression> },
+  a: Expression & { readonly ops: ReadonlyArray<Expression> },
+  b: Expression & { readonly ops: ReadonlyArray<Expression> },
   prover: boolean,
   withinTolerance: boolean
 ): boolean | undefined {
   const isLiteral = (x: Expression): boolean => isNumber(x) || isString(x);
+  const hasOnePrecision = [b, ...a.ops, ...b.ops].every(
+    (x) => x.engine.precision === a.engine.precision
+  );
   // Two draws with one tree are two values (`isMergeable()`)
   let hasDraw = false;
-  /** The elements of `xs` that are not the same as an element of `ys`. */
+  /** The elements of `xs` that are not the same as an element of `ys`, and are
+   *  not a number equal to a number of `ys`. */
   const notIn = (
     xs: ReadonlyArray<Expression>,
     ys: ReadonlyArray<Expression>
@@ -4849,13 +4991,45 @@ function eqSetLiterals(
       if (bucket === undefined) byHash.set(y.hash, [y]);
       else bucket.push(y);
     }
-    return xs.filter((x) => {
+    const notSame = xs.filter((x) => {
       const same = byHash
         .get(x.hash)
         ?.find((y) => isSameValue(x, y, withinTolerance));
       if (same === undefined) return true;
       if (!isMergeable(x) || !isMergeable(same)) hasDraw = true;
       return false;
+    });
+    if (!notSame.some((x) => isNumber(x))) return notSame;
+
+    // Two exact numbers that are not the same are not equal, although they can
+    // have one value at the working precision.
+    if (!hasOnePrecision)
+      return notSame.filter(
+        (x) =>
+          !isNumber(x) ||
+          !ys.some(
+            (y) =>
+              isNumber(y) &&
+              !(x.isExact && y.isExact) &&
+              equalAtWorkingPrecision(x, y) === true
+          )
+      );
+
+    // The numbers of `ys` are looked up by their value, so that the cost is
+    // linear.
+    const values = new Set<string>();
+    const inexactValues = new Set<string>();
+    for (const y of ys) {
+      const key = keyAtWorkingPrecision(y);
+      if (key === undefined) continue;
+      values.add(key);
+      if (isNumber(y) && !y.isExact) inexactValues.add(key);
+    }
+    return notSame.filter((x) => {
+      if (!isNumber(x)) return true;
+      const key = keyAtWorkingPrecision(x);
+      if (key === undefined) return true;
+      return !(x.isExact ? inexactValues : values).has(key);
     });
   };
   const onlyInA = notIn(a.ops, b.ops);
@@ -4864,11 +5038,18 @@ function eqSetLiterals(
   // A literal of one set that is not in the other must be the value of an
   // element that is not a literal, and an element has one value: `{x, 1}` and
   // `{x, 2}` are not equal, since `x` is not both 1 and 2. A draw can have a
-  // different value in each set, so the count does not apply to it.
-  if (!hasDraw) {
-    const literals = [...onlyInA, ...onlyInB].filter(isLiteral).length;
+  // different value in each set, so the count does not apply to it. Numbers
+  // with one value at the working precision count as one: a float can be equal
+  // to each of them. With two precisions, whether two numbers have one value
+  // depends on the number they are compared with, so they are not counted.
+  if (!hasDraw && hasOnePrecision) {
+    const literals = new Set(
+      [...onlyInA, ...onlyInB]
+        .filter(isLiteral)
+        .map((x) => keyAtWorkingPrecision(x) ?? x)
+    );
     const others = [...a.ops, ...onlyInB].filter((x) => !isLiteral(x)).length;
-    if (literals > others) return false;
+    if (literals.size > others) return false;
   }
 
   // Once a pair is undecided, only an element that differs from every
@@ -5208,6 +5389,47 @@ function machineDouble(x: number | Expression): Expression | undefined {
   const nv = v.numericValue;
   if (!(nv instanceof MachineNumericValue) || nv.im !== 0) return undefined;
   return Number.isFinite(nv.re) ? v : undefined;
+}
+
+/**
+ * The canonical expression `x` with each finite machine number
+ * (`MachineNumericValue`, real or complex), a literal or the value of a
+ * symbol, replaced by its binary value, an exact rational, so that the
+ * arithmetic of the engine does not round the other numbers to doubles. `x`
+ * itself when it holds no machine number, and at machine precision, where
+ * every number is read as a double.
+ *
+ * `seen` keeps the result for each function expression: an expression can hold
+ * one node at many places, and the number of paths to it can grow as 2^depth.
+ */
+function withExactDoubles(
+  x: Expression,
+  seen: Map<Expression, Expression> = new Map()
+): Expression {
+  const ce = x.engine;
+  if (ce.precision <= MACHINE_PRECISION) return x;
+  if (!isFunction(x)) {
+    const v = heldNumber(x);
+    if (v === undefined || !isNumber(v)) return x;
+    const nv = v.numericValue;
+    if (!(nv instanceof MachineNumericValue)) return x;
+    if (!Number.isFinite(nv.re) || !Number.isFinite(nv.im)) return x;
+    const re = exactNumber(ce, nv.re);
+    return nv.im === 0 ? re : re.add(exactNumber(ce, nv.im).mul(ce.I));
+  }
+  const known = seen.get(x);
+  if (known !== undefined) return known;
+  const operands = new Map(x.ops.map((y) => [y, withExactDoubles(y, seen)]));
+  let result: Expression = x;
+  // `map()` calls the function for each operand, then for the rebuilt node,
+  // which is not an operand and is kept.
+  if ([...operands].some(([y, z]) => y !== z))
+    result = x.map((y) => operands.get(y) ?? y, {
+      canonical: x.isCanonical,
+      recursive: false,
+    });
+  seen.set(x, result);
+  return result;
 }
 
 /** The operand `x` as a number literal: `x` itself, or the value of a symbol.

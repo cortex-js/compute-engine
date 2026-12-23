@@ -76,6 +76,11 @@ export class UnitEnvironment {
   /** The number of writes that changed an entry. */
   private _counter = 0;
 
+  /** For the environment of an operation: for each entry, the type of its last
+   * write and the counter after that write (`writtenAt()`). */
+  private _writtenAt: Map<object, Map<string, WrittenAt>> | undefined =
+    undefined;
+
   /** While a journal is open, keep the location and previous value of each
    * write. An undefined value means a new entry. The type flag distinguishes
    * changes to type evidence from changes to scalar-use metadata. */
@@ -85,6 +90,9 @@ export class UnitEnvironment {
         name: string;
         previous: BoxedType | boolean | undefined;
         type: boolean;
+        /** For a write on a type entry, the record of the write that it
+         * replaced (`_writtenAt`). */
+        written?: { of: Map<string, WrittenAt>; previous?: WrittenAt };
       }[]
     | undefined = undefined;
 
@@ -115,6 +123,7 @@ export class UnitEnvironment {
    */
   static forOperation(input: unknown, startScope?: object): UnitEnvironment {
     const env = new UnitEnvironment();
+    env._writtenAt = new Map();
     env._startScope = startScope;
     if (input === undefined) {
       env._parents = [];
@@ -345,9 +354,16 @@ export class UnitEnvironment {
     this._types ??= new Map();
     let entries = this._types.get(scope);
     if (entries === undefined) this._types.set(scope, (entries = new Map()));
-    this._journalWrite(entries, name, true);
+    let written: Map<string, WrittenAt> | undefined;
+    if (this._writtenAt !== undefined) {
+      written = this._writtenAt.get(scope);
+      if (written === undefined)
+        this._writtenAt.set(scope, (written = new Map()));
+    }
+    this._journalWrite(entries, name, true, written);
     entries.set(name, type);
     this._counter += 1;
+    written?.set(name, { type, at: this._counter });
     if (cause !== undefined) {
       this._writes ??= new Map();
       let writes = this._writes.get(scope);
@@ -365,6 +381,15 @@ export class UnitEnvironment {
       // definition does (`recordTypeProvenance()`).
       if (list.length > 8) list.splice(1, 1);
     }
+  }
+
+  /** For the environment of an operation: the counter after the write that
+   * made the entry `type` for `name` under `key`, or `undefined` when `type`
+   * is not the entry of this environment. */
+  writtenAt(key: object, name: string, type: BoxedType): number | undefined {
+    if (this.get(key, name) !== type) return undefined;
+    const written = this._writtenAt?.get(key)?.get(name);
+    return written?.type === type ? written.at : undefined;
   }
 
   /** The writes that changed the entry for `name` under `key`, oldest
@@ -423,7 +448,11 @@ export class UnitEnvironment {
     if (journal === undefined || journal.length <= mark) return false;
     let typeChanged = false;
     for (let i = journal.length - 1; i >= mark; i--) {
-      const { entries, name, previous, type } = journal[i];
+      const { entries, name, previous, type, written } = journal[i];
+      if (written !== undefined) {
+        if (written.previous === undefined) written.of.delete(name);
+        else written.of.set(name, written.previous);
+      }
       if (entries instanceof Set || previous === undefined)
         entries.delete(name);
       else entries.set(name, previous);
@@ -435,13 +464,23 @@ export class UnitEnvironment {
   }
 
   /** While a journal is open, record the value of `name` in `entries` before
-   * a write. `type` is true for a write on a type entry. */
+   * a write. `type` is true for a write on a type entry, and `written` is
+   * then the record of the last writes of its key (`_writtenAt`). */
   private _journalWrite(
     entries: Map<string, BoxedType | boolean>,
     name: string,
-    type: boolean
+    type: boolean,
+    written?: Map<string, WrittenAt>
   ): void {
-    this._journal?.push({ entries, name, previous: entries.get(name), type });
+    this._journal?.push({
+      entries,
+      name,
+      previous: entries.get(name),
+      type,
+      ...(written !== undefined
+        ? { written: { of: written, previous: written.get(name) } }
+        : {}),
+    });
   }
 
   /**
@@ -539,6 +578,10 @@ export class UnitEnvironment {
     entries.set(name, value);
   }
 }
+
+/** The last write of an entry: the type written, and the counter of the
+ * environment after the write (`UnitEnvironment.writtenAt()`). */
+type WrittenAt = { type: BoxedType; at: number };
 
 /** Each name that an environment reads as a variable, or did
  * (`UnitEnvironment.setReadsAsVariable()`): the names of library operators
@@ -658,6 +701,26 @@ class UnitReadToken {
     return this;
   }
 
+  /** The counter of the environment `operation` after the write of the entry
+   * that the read finds now, or `undefined` when it finds no entry of that
+   * environment (`UnitEnvironment.writtenAt()`). */
+  writtenAt(operation: UnitEnvironment): number | undefined {
+    if (this.#variable) return undefined;
+    const found = unitEntryOf(this.#context, this.#env, this.#key, this.#name);
+    return found === undefined
+      ? undefined
+      : operation.writtenAt(this.#key, this.#name, found);
+  }
+
+  /** True when the read finds an entry of the trial in progress. */
+  findsTrialEntry(): boolean {
+    return (
+      !this.#variable &&
+      this.#context.trialEnvironment()?.lookup(this.#key, this.#name) !==
+        undefined
+    );
+  }
+
   get _version(): number {
     if (this.#variable)
       return readsAsVariableIn(this.#context, this.#env, this.#key, this.#name)
@@ -750,6 +813,71 @@ export function readsUnitVariable(
     result ? 1 : 0
   );
   return result;
+}
+
+/**
+ * The writes that the walk of a collection makes in the environment of the
+ * operation it runs in, for the record of its reads (`OwnWrites`,
+ * `object-deps.ts`): an element that evaluates `Integrate(x^2, …)` boxes
+ * `x^2`, which requires that `x` is a number, and then reads that type
+ * through other occurrences of `x`.
+ *
+ * The walk is suspended between two elements, and its reader can write in the
+ * same environment then. The caller runs each step with `step()`, so that the
+ * writes made between two steps are known: they are not writes of the walk.
+ */
+export class WalkUnitWrites {
+  private readonly _context: UnitReadContext;
+  private readonly _operation: UnitEnvironment | undefined;
+  /** True when a trial was in progress at the start of the current step. */
+  private _inTrial = false;
+  /** The counter of `_operation` when the walk started. */
+  private readonly _start: number;
+  /** The counter of `_operation` at the end of the last step. */
+  private _left: number;
+  /** The writes of the reader, in order: each pair is the counter before
+   * the first and after the last write made between two steps. */
+  private readonly _foreign: [number, number][] = [];
+
+  constructor(context: UnitReadContext) {
+    this._context = context;
+    this._operation = context.currentOperation();
+    this._start = this._left = this._operation?.counter ?? 0;
+  }
+
+  /** The test for `beginObjectDeps()`: true for a read that finds an entry
+   * that the walk wrote. A trial that was not in progress at the start of the
+   * step is one of the walk, and so are the entries of its environment. */
+  readonly owns = (obj: unknown): boolean => {
+    const operation = this._operation;
+    if (operation === undefined || !(obj instanceof UnitReadToken))
+      return false;
+    if (this._context.currentOperation() !== operation) return false;
+    if (!this._inTrial && obj.findsTrialEntry()) return true;
+    const at = obj.writtenAt(operation);
+    if (at === undefined || at <= this._start) return false;
+    // The last pair that starts before the write.
+    let low = 0;
+    let high = this._foreign.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (this._foreign[middle][0] < at) low = middle + 1;
+      else high = middle;
+    }
+    return low === 0 || this._foreign[low - 1][1] < at;
+  };
+
+  /** Run one step of the walk. */
+  step<T>(fn: () => T): T {
+    const counter = this._operation?.counter ?? 0;
+    if (counter !== this._left) this._foreign.push([this._left, counter]);
+    this._inTrial = this._context.trialEnvironment() !== undefined;
+    try {
+      return fn();
+    } finally {
+      this._left = this._operation?.counter ?? 0;
+    }
+  }
 }
 
 /** True when `obj` is the token of a read by an occurrence

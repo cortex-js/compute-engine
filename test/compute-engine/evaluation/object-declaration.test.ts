@@ -137,10 +137,7 @@ describe('OBJECT TYPE — the `object{…}` type form', () => {
 
   test('a RECORD value does not inhabit bare `object`', () => {
     expect(
-      epsilCodes(
-        'type D = record{a: integer}\nlet x: object = D(a: 1)\nx',
-        new ComputeEngine()
-      )
+      epsilCodes('let x: object = {a: 1}\nx', new ComputeEngine())
     ).toContain('incompatible-type');
   });
 

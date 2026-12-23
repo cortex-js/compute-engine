@@ -64,7 +64,8 @@ describe('PRODUCT OF POWERS OF ONE MATRIX', () => {
     ).toBe('MatrixPower(A, 5)');
     expect(
       str(
-        ce.function('Multiply', [ce.symbol('A'), ce.box(['Power', 'A', 2])])
+        ce
+          .function('Multiply', [ce.symbol('A'), ce.box(['Power', 'A', 2])])
           .evaluate()
       )
     ).toBe('MatrixPower(A, 3)');
@@ -202,6 +203,113 @@ describe('THE EVALUATED PRODUCT HAS THE VALUE OF THE WRITTEN PRODUCT', () => {
     ce.assign('A', ce.box(a as any));
     ce.assign('B', ce.box(b as any));
     expect(str(symbolic.evaluate())).toBe(str(direct));
+  });
+});
+
+describe('POWER OF A PRODUCT OR A QUOTIENT THAT CAN BE A MATRIX (CE-4076)', () => {
+  const y = ['List', ['List', 1, 2], ['List', 3, 4]];
+  const z = ['List', ['List', 0, 1], ['List', 1, 1]];
+  const z2 = ['List', ['List', 2, 1], ['List', 1, 1]];
+
+  test('3(Y·Z)^2 evaluated before Y and Z are matrices', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Y', 'any');
+    ce.declare('Z', 'any');
+    const e = ce.box(['Multiply', 3, ['Power', ['Multiply', 'Y', 'Z'], 2]]);
+    const s = { Y: ce.box(y as any), Z: ce.box(z as any) };
+    expect(str(e.subs(s).evaluate())).toBe('[[48,81],[108,183]]');
+    expect(str(e.evaluate())).toBe('3(Y * Z)^2');
+    expect(str(e.evaluate().subs(s).evaluate())).toBe('[[48,81],[108,183]]');
+  });
+
+  test('expand((2 / Z)^2 + 1) does not read the inverse of Z', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Z', 'any');
+    const e = ce.box(['Expand', ['Add', ['Power', ['Divide', 2, 'Z'], 2], 1]]);
+    const value = e.evaluate().subs({ Z: ce.box(z2 as any) });
+    expect(str(value.evaluate())).toBe('[[6,7],[7,9]]');
+  });
+
+  // Each result is computed while the symbols have no value, then with the
+  // matrices, and compared with the value of the expression as written.
+  const YZ = ['Multiply', 'Y', 'Z'];
+  const square = (x: unknown) => ['Power', x, 2];
+  const quotient = ['Divide', 'Y', 'Z'];
+  const inputs = [
+    ['Multiply', 'x', square(['Multiply', 2, 'x', 'Y', 'Z'])],
+    ['Multiply', 'Y', square(YZ)],
+    ['Multiply', 3, square(['Negate', YZ])],
+    ['Divide', 3, square(YZ)],
+    ['Divide', square(YZ), YZ],
+    square(quotient),
+    ['Multiply', 3, square(quotient)],
+    ['Multiply', 3, ['Power', quotient, -1]],
+    ['Multiply', ['Divide', 2, 'Z'], ['Divide', 2, 'Z']],
+    ['Power', ['Divide', 2, 'Z'], -2],
+    ['Divide', 3, square('Y')],
+    ['Divide', 3, ['Power', 'Y', -1]],
+    ['Divide', 3, ['Power', YZ, -2]],
+    ['Expand', ['Power', YZ, -1]],
+  ];
+  test.each(
+    ['any', 'number | matrix', 'tensor<number>'].flatMap((type) =>
+      inputs.map((input) => [type, input] as const)
+    )
+  )('with factors declared %s: %j', (type, input) => {
+    const ce = new ComputeEngine();
+    ce.declare('Y', type);
+    ce.declare('Z', type);
+    const literals = (x: unknown): unknown =>
+      x === 'Y' ? y : x === 'Z' ? z2 : Array.isArray(x) ? x.map(literals) : x;
+    ce.declare('x', 'number');
+    const e = ce.box(input as any);
+    const direct = ce.box(literals(input) as any).subs({ x: 5 });
+    // `Expand` returns its result unevaluated: evaluate it too
+    const expected = str(direct.evaluate().evaluate());
+    expect(expected).toMatch(/^\[\[.*\]\]$/);
+    const s = { Y: ce.box(y as any), Z: ce.box(z2 as any), x: ce.box(5) };
+    for (const form of [e.evaluate(), e.simplify()])
+      expect(str(form.subs(s).evaluate().evaluate())).toBe(expected);
+  });
+
+  test('calls of functions that are not declared', () => {
+    const gh = ['Multiply', ['g', 'x'], ['h', 'x']];
+    const f = (x: unknown) => str(new ComputeEngine().box(x as any).evaluate());
+    expect(f(['Multiply', 3, square(gh)])).toBe('3(h(x) * g(x))^2');
+    expect(f(square(gh))).toBe('(h(x) * g(x))^2');
+    expect(f(['Multiply', square(['g', 'x']), square(['h', 'x'])])).toBe(
+      'h(x)^2 * g(x)^2'
+    );
+    // In a product with no matrix, the powers of one term are combined
+    expect(f(['Divide', square(gh), gh])).toBe('h(x) * g(x)');
+    // A quotient by such a call is read as a quotient of numbers
+    const quotient = square(['Divide', 2, ['g', 'x']]);
+    const g2 = ['Divide', 4, square(['g', 'x'])];
+    expect(f(['Subtract', quotient, g2])).toBe('0');
+  });
+
+  test('simplify() does not invert a quotient that can be a matrix', () => {
+    const ce = new ComputeEngine();
+    ce.declare('Y', 'any');
+    ce.declare('d', 'real');
+    const s = { Y: ce.box(y as any), d: ce.box(2), n: ce.box(2) };
+    const power = ['Power', ['Divide', 'Y', 'd'], 'n'];
+    const e = ce.box(['Divide', 1, power] as any);
+    // The reciprocal of each entry of `(Y/2)^2`, which is
+    // `[[7/4,5/2],[15/4,11/2]]`: a quotient by a matrix is element-wise
+    expect(str(e.simplify().subs(s).evaluate())).toBe(
+      '[[4/7,2/5],[4/15,2/11]]'
+    );
+  });
+
+  test('the power of a product or a quotient of numbers is distributed', () => {
+    const f = (x: unknown) => str(new ComputeEngine().box(x as any).evaluate());
+    expect(f(['Multiply', 3, square(['Multiply', 'a', 'b'])])).toBe(
+      '3a^2 * b^2'
+    );
+    expect(f(['Multiply', 3, square(['Divide', 'a', 'b'])])).toBe(
+      '(3a^2) / b^2'
+    );
   });
 });
 

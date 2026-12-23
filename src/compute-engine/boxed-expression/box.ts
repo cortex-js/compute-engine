@@ -59,7 +59,7 @@ import {
 import { checkDeadline } from '../../common/interruptible.js';
 
 import { isOne } from '../numerics/rationals.js';
-import { asBigint, asSmallInteger } from './numerics.js';
+import { asBigint, asIndexInteger } from './numerics.js';
 
 import { canonicalAdd } from './arithmetic-add.js';
 import { canonicalMultiply } from './arithmetic-mul-div.js';
@@ -125,6 +125,7 @@ import {
 import { BoxedString } from './boxed-string.js';
 import { BoxedDictionary } from './boxed-dictionary.js';
 import { canonicalForm } from './canonical.js';
+import { isBoundWithFailedCells } from './error-value.js';
 import { sortOperands } from './order.js';
 import {
   validateArguments,
@@ -190,6 +191,7 @@ import {
   annotateFunctionLiteralParams,
   bindWrittenLiteral,
   lookupApplicable,
+  rebindWrittenFormulas,
   shadowsQualifiedName,
   writtenUntypedFunctionLiteral,
 } from '../function-utils.js';
@@ -208,6 +210,7 @@ import {
   isAbsentSymbol,
   adoptsForeignEngineObject,
   hasInferredType,
+  isFreeName,
   resolvedValueDefinition,
 } from './type-guards.js';
 import {
@@ -1031,6 +1034,15 @@ function boxFunctionInternal(
   //
   if (name === 'Number' && ops.length === 1) return box(ce, ops[0], options);
 
+  // Before the number constructors below, which read the number of operands:
+  // `Complex(...[3, 4])` is `Complex(3, 4)`.
+  if (
+    options.canonical === true &&
+    ops.some(isSpreadOperand) &&
+    !hasNamedArguments(ops)
+  )
+    ops = spliceLiteralSpreads(ce, name, ops);
+
   const canonicalNumber = structural === false && options.canonical === true;
 
   // If canonical, handle cases of various expression structures being able to
@@ -1387,7 +1399,8 @@ function numericRouteBoxesOperands(
  * canonical yet qualifies only for a fully canonical construction, where the
  * construction would ask it for `.canonical` — a rebuild from its operands —
  * and only when that getter's answer IS that plain rebuild: it answers with
- * the node itself for an invalid node, and rebuilds inside the scope the node
+ * the node itself for an invalid node that it does not bind
+ * (`isBoundWithFailedCells()`), and rebuilds inside the scope the node
  * was parsed in when it retained one.
  *
  * The MathJSON object form (`{ fn: […] }`) is deliberately not included: it
@@ -1405,7 +1418,8 @@ function preboxableNodeOperands(
   }
   if (!fullyCanonical || !(x instanceof _BoxedExpression)) return null;
   const node = x as _BoxedExpression & Expression;
-  if (!isFunction(node) || node.isCanonical || !node.isValid) return null;
+  if (!isFunction(node) || node.isCanonical) return null;
+  if (!node.isValid && !isBoundWithFailedCells(node)) return null;
   if (node._parseScope !== undefined || readsReplacedConstant(node))
     return null;
   return { name: node.operator, ops: node.ops };
@@ -1558,6 +1572,12 @@ function preboxDeepOperands(
     },
   ];
 
+  // The canonical form of each boxed node that the walk built. A node that the
+  // tree shares is built once, as the `canonical` getter does
+  // (`canonicalReadMemo()`): built once per path, the work doubles at each
+  // level of `Foo(x, x)`. The walk enters no scope, so one scope applies.
+  const built = new Map<ExpressionInput, Expression>();
+
   const previousCause = ce._inferenceCause;
   try {
     if (fullyCanonical) ce._inferenceCause = stack[0].cause;
@@ -1565,6 +1585,12 @@ function preboxDeepOperands(
       const frame = stack[stack.length - 1];
       if (frame.index < frame.ops.length) {
         const op = frame.ops[frame.index];
+        const known = built.get(op);
+        if (known !== undefined) {
+          frame.boxed.push(known);
+          frame.index += 1;
+          continue;
+        }
         const node = preboxableNodeOperands(op, fullyCanonical);
         if (
           node !== null &&
@@ -1641,9 +1667,15 @@ function preboxDeepOperands(
       if (stack.length === 0) return frame.boxed;
       const parent = stack[stack.length - 1];
       if (fullyCanonical) ce._inferenceCause = parent.cause;
-      parent.boxed.push(
-        buildPreboxedNode(ce, frame.source!, frame.boxed, parent.options)
+      const result = buildPreboxedNode(
+        ce,
+        frame.source!,
+        frame.boxed,
+        parent.options
       );
+      if (fullyCanonical && frame.source instanceof _BoxedExpression)
+        built.set(frame.source, result);
+      parent.boxed.push(result);
       parent.index += 1;
     }
   } finally {
@@ -2382,7 +2414,7 @@ function compoundSymbolPolicies(
   if (isSymbol(index)) return ['name', 'name'];
   if (
     isFunction(index, 'InvisibleOperator') &&
-    index.ops.every((x) => isSymbol(x) || (asSmallInteger(x) ?? -1) >= 0)
+    index.ops.every((x) => isSymbol(x) || (asIndexInteger(x) ?? -1n) >= 0n)
   )
     return ['name', 'names'];
   return undefined;
@@ -4017,6 +4049,74 @@ function selfCallSignature(
     : undefined;
 }
 
+/** The heads whose `Spread` operands are not the arguments of a call: a
+ * collection literal has its own rules (a tuple does not splice into a list),
+ * and in a `Function` literal a `Spread` is a rest parameter. */
+const HEADS_WITH_OWN_SPREAD: ReadonlySet<string> = new Set([
+  'List',
+  'Set',
+  'Dictionary',
+  'Function',
+  'Spread',
+]);
+
+/**
+ * `ops`, the operands of a call of `name` as written, where each spread of a
+ * literal tuple or list is replaced by its elements: `f(...[x, y])` is boxed
+ * as `f(x, y)`.
+ *
+ * The evaluation of a call splices the other spreads, but an operator that
+ * holds its formula (`D`, `Integrate`, `Solve`) reads the calls in it before
+ * they are evaluated. The elements are spliced before anything reads an
+ * operand by position, so that a lazy operator and a binder receive them as
+ * written, one operand each.
+ */
+function spliceLiteralSpreads(
+  ce: ComputeEngine,
+  name: string,
+  ops: ReadonlyArray<ExpressionInput>
+): ReadonlyArray<ExpressionInput> {
+  if (HEADS_WITH_OWN_SPREAD.has(name) || shadowsLibraryName(ce, 'Spread'))
+    return ops;
+  const result: ExpressionInput[] = [];
+  for (const op of ops) {
+    const elements = isSpreadOperand(op)
+      ? literalSpreadElements(ce, op)
+      : undefined;
+    if (elements === undefined) result.push(op);
+    else for (const x of elements) result.push(x);
+  }
+  return result;
+}
+
+/** The elements of the literal tuple or list that `spread`, a `Spread`
+ * operand, spreads, or `undefined` when its operand is not such a literal. */
+function literalSpreadElements(
+  ce: ComputeEngine,
+  spread: ExpressionInput
+): ReadonlyArray<Expression> | undefined {
+  const [x] = boxRawOperands(ce, [spread]);
+  if (!isFunction(x, 'Spread') || x.nops !== 1) return undefined;
+  const literal = x.op1;
+  if (!isFunction(literal, 'Tuple') && !isFunction(literal, 'List'))
+    return undefined;
+  if (shadowsLibraryName(ce, literal.operator)) return undefined;
+  // The canonical form of the literal can have other elements than the ones
+  // written when it holds one of these: `[...[x], y]` is `[x, y]`.
+  if (
+    !literal.isCanonical &&
+    literal.ops.some((el) =>
+      ['Spread', 'Sequence', 'Delimiter', 'Matrix'].includes(el.operator)
+    )
+  ) {
+    const canonicalLiteral = literal.canonical;
+    return isFunction(canonicalLiteral, literal.operator)
+      ? canonicalLiteral.ops
+      : undefined;
+  }
+  return literal.ops;
+}
+
 function makeCanonicalFunctionCore(
   ce: ComputeEngine,
   name: string,
@@ -5104,6 +5204,9 @@ function makeCanonicalFunctionCore(
   // A `Symbol` call that computes its name is such an escape
   // (`requestComputedNames()`).
   const isParameter = (op: Expression & { symbol: string }): boolean => {
+    // A value of the caller that is already in the formula can have a free name
+    // with the spelling of a parameter. A free name never denotes a parameter.
+    if (isFreeName(op)) return false;
     // A delayed operand (e.g. inside Hold(Evaluate(...))) can be
     // boxed after the parameter declaration frame has gone away.
     const binding = ce.lookupDefinition(op.symbol);
@@ -5128,7 +5231,7 @@ function makeCanonicalFunctionCore(
           isParameter
         )
       : undefined;
-  const nested = raw?.[0] && markNestedFormulas(raw[0], isParameter);
+  const nested = raw && markNestedFormulas(name, raw, isParameter);
   if (raw && nested) raw[0] = nested;
   // Makes the canonical call on prepared operands, in the scope `caller` where
   // it was written, or in `written` for a copy of the call.
@@ -5136,18 +5239,20 @@ function makeCanonicalFunctionCore(
     (caller: Scope) =>
     (args: readonly Expression[], written = caller) => {
       const parent = activationOnLinks(ce.context.lexicalScope, written);
-      if (!sites)
-        return ce._inScope(parent, () =>
-          applyOperatorDefinition(ce, name, args, metadata, undefined, opDef)
-        );
-      return canonicalizeBinder(
-        ce,
-        name,
-        args,
-        metadata,
-        { parent, bindings: new Map() },
-        opDef,
+      // A binder that names no variable, as `Integrate(j => i*j, (0, 1))`, is
+      // canonicalized in the current scope, so `parent` must be that scope.
+      return ce._inScope(parent, () =>
         sites
+          ? canonicalizeBinder(
+              ce,
+              name,
+              args,
+              metadata,
+              { parent, bindings: new Map() },
+              opDef,
+              sites
+            )
+          : applyOperatorDefinition(ce, name, args, metadata, undefined, opDef)
       );
     };
   if (raw && hasFormulaRequests(name, raw)) {
@@ -6669,7 +6774,10 @@ function bindBindingSites(
       m >= firstClause ? ownIndexClause(name, op, m, boundAt) : undefined;
     const rewritten =
       own === undefined
-        ? rebindToBindings(op, scope, bound, { accept })
+        ? rebindToBindings(op, scope, bound, {
+            accept,
+            copied: rebindWrittenFormulas(bound, accept),
+          })
         : withOwnBoundsUnbound(ce, op, own, scope, bound, accept);
     if (rewritten !== op) changed = true;
     return rewritten;
@@ -6751,22 +6859,42 @@ function withOwnBoundsUnbound(
   let changed = false;
   const ops = op.ops.map((b, j) => {
     if (!own.outside(j)) {
-      const rebound = rebindToBindings(b, scope, bound, { accept });
+      const rebound = rebindToBindings(b, scope, bound, {
+        accept,
+        copied: rebindWrittenFormulas(bound, accept),
+      });
       if (rebound !== b) changed = true;
       return rebound;
     }
+    const isEarlier = (n: string) => !names.includes(n) && accept(n);
     const rebound = rebindToBindings(b, scope, bound, {
-      accept: (n) => !names.includes(n) && accept(n),
+      accept: isEarlier,
+      copied: rebindWrittenFormulas(bound, isEarlier),
     });
-    const result = rewriteWithBinders(rebound, (s, shadowed) => {
-      const name = s.symbol;
-      if (shadowed?.has(name)) return s;
-      if (!names.includes(name)) return outsideBinder(s);
-      const def = s.valueDefinition;
-      if (def !== undefined && def !== bound.get(name)?.valueDefinition)
-        return outsideBinder(s);
-      return enclosingSymbol(name);
-    });
+    const result = rewriteWithBinders(
+      rebound,
+      (s, shadowed) => {
+        const name = s.symbol;
+        if (shadowed?.has(name)) return s;
+        if (!names.includes(name)) return outsideBinder(s);
+        const def = s.valueDefinition;
+        if (def !== undefined && def !== bound.get(name)?.valueDefinition)
+          return outsideBinder(s);
+        return enclosingSymbol(name);
+      },
+      undefined,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        copied: (node, copy, shadowed) =>
+          rebindWrittenFormulas(
+            new Map(names.map((name) => [name, enclosingSymbol(name)]))
+          )(node, copy, shadowed),
+      }
+    );
     if (result !== b) changed = true;
     return result;
   });

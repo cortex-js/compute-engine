@@ -82,11 +82,9 @@ describe('an error in the body of a called function', () => {
       'let v = y + h(1, g("a"))',
       'g("a")',
     ],
-    [
-      'function g(x) { Ln(x) + 1 }',
-      'let v = 0\nv = y + g("a")',
-      'v = y + g("a")',
-    ],
+    // The type of `v` refuses the error, and the assignment gives that error
+    // with its frames.
+    ['function g(x) { Ln(x) + 1 }', 'let v = 0\nv = y + g("a")', 'g("a")'],
   ])('%s, %s underlines %s', (fn, stmt, expected) => {
     expect(underlines(`${fn}\nlet y = 5\n${stmt}\n0`)).toEqual([expected]);
   });
@@ -206,7 +204,10 @@ describe('an error in an element of a written list or tuple', () => {
     // The frames select the element that calls the function, or no other
     // element calls a function.
     ['let u = [1, 2]\nlet v = [y + 1, Sqrt(g("a"))] + u', 'g("a")'],
-    ['let u = [1, 2]\nlet w: any = hidden("s")\nlet v = [1, y + Ln(w)] + u', 'w'],
+    [
+      'let u = [1, 2]\nlet w: any = hidden("s")\nlet v = [1, y + Ln(w)] + u',
+      'w',
+    ],
     ['let w: any = hidden("s")\nlet v = Ln(w) + Length([g(1), 2])', 'w'],
     // A set records no frame for its elements either.
     ['let v = Set(y + 1, g("a"))', 'let v = Set(y + 1, g("a"))'],

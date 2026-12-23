@@ -348,6 +348,18 @@ result of `g` as an integer gives an error when it runs. A plain
 assignment (`f = x => …`) still replaces the whole binding, clauses and
 all.
 
+When a declaration of the name states effects, they are a contract for every
+clause. A clause can have fewer effects, and a clause with an effect that the
+declaration does not state is an `incompatible-type` error:
+
+```epsil
+let w: (number) random -> number
+function w(0) { 1 }
+function w(n) { n * random() }
+w(0)
+// ➔ 1
+```
+
 A literal parameter behaves as an anonymous parameter constrained to that exact
 value — the clause is selected only when the argument *is* that value.
 
@@ -1220,7 +1232,8 @@ of 30 numbers matched with `Set(a, b, c, ...r)` can reach the limit: it has
 24,360 choices for `a`, `b` and `c`. A smaller set, or a pattern with fewer
 names, needs a shorter search.
 
-A type or a membership in a pattern (`n: integer`, `n in xs`) is a guard too.
+A type or a membership in a pattern (`n: integer`, `n in xs`) is a guard too,
+and so is one name used for an element and for a rest (`(p * ...r, r)`).
 
 A part of the subject that the pattern excludes is not an error, also when
 another part has many matches: with a set of 30 numbers `s`, the patterns
@@ -1312,6 +1325,9 @@ match {x: 1, y: 2} {
 }
 // ➔ "different"
 ```
+
+The name of a rest follows the same rule. `[r, ...r]` matches `[2, 2]`, where
+the rest is the one element `2`, and it does not match `[1, 2]`.
 
 ### Typed bindings
 

@@ -4,13 +4,14 @@ import { add } from '../boxed-expression/arithmetic-add.js';
 import { mul } from '../boxed-expression/arithmetic-mul-div.js';
 import { expand } from '../boxed-expression/expand.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
+import { mpolyGCD } from '../boxed-expression/multivariate-gcd.js';
+import { MPoly, igcd } from '../boxed-expression/multivariate-poly.js';
 import {
   asExactSmallInteger,
   asRational,
 } from '../boxed-expression/numerics.js';
 import { isValueDef } from '../boxed-expression/utils.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
-import { gcd } from '../numerics/numeric.js';
 import type { Rational } from '../numerics/types.js';
 import {
   add as addRational,
@@ -19,6 +20,8 @@ import {
   isZero,
   mul as mulRational,
   neg as negRational,
+  pow as powRational,
+  rationalGcd,
   reducedRational,
 } from '../numerics/rationals.js';
 
@@ -45,8 +48,8 @@ const SIN_COS_EXPONENTS: ReadonlyMap<string, [sin: number, cos: number]> =
 
 const HYPERBOLIC = new Set(['Sinh', 'Cosh', 'Tanh', 'Coth', 'Sech', 'Csch']);
 
-/** A limit on the monomials that one call of the rule computes. It bounds the
- * time of the rule: a sum that needs more is left as it is. */
+/** A limit on the monomials that one `TrigAlgebra` computes. It bounds the time
+ * of a rule: an expression that needs more is left as it is. */
 const MAX_MONOMIALS = 20_000;
 
 /** A limit on the number of terms of the sum. */
@@ -59,6 +62,16 @@ const MAX_DEGREE = 32;
 /** A limit on the numerator and the denominator of the coefficient of an
  * angle, so that the multiples of an angle are exact machine integers. */
 const MAX_ANGLE_COEFFICIENT = 1_000_000;
+
+/** The most terms and generators of a polynomial whose common factors with
+ * another one are computed. */
+const MAX_GCD_TERMS = 200;
+const MAX_GCD_GENERATORS = 12;
+
+/** The most work of one call of `withoutCommonFactors()`, and the least work of
+ * the comparison of two factors, in the units of `mpolyGCD()`. */
+const MAX_GCD_WORK = 100_000;
+const MIN_GCD_WORK = 200;
 
 /** Thrown when the sum is not a quotient of polynomials that this file can
  * compute (a decimal number, a list, too many products). */
@@ -74,15 +87,33 @@ type Polynomial = Map<string, { exponents: Exponents; coefficient: Rational }>;
 
 type Quotient = { num: Polynomial; den: Polynomial };
 
+/** `polynomial^exponent`, a factor of a quotient. The exponent is negative in
+ * the denominator. `written` is the expression that `polynomial` is read from. */
+type PolynomialFactor = {
+  polynomial: Polynomial;
+  exponent: number;
+  written?: Expression;
+};
+
+/** `poly^exponent`, where the coefficients of `poly` have no common divisor and
+ * the exponent is not negative. `written.expr` is `written.content·poly`. */
+type IntegerFactor = {
+  poly: MPoly;
+  exponent: number;
+  written?: { expr: Expression; content: Rational };
+};
+
 /** `u = Σ multiple·base`, where `base` has no numeric coefficient. */
 type AngleTerm = { base: Expression; multiple: Rational };
 
-/** The generators `sin(base/divisor)` at `index` and `cos(base/divisor)` at
- * `index + 1`, or the hyperbolic functions. */
+/** The generators `sin(unit·base)` at `index` and `cos(unit·base)` at
+ * `index + 1`, or the hyperbolic functions. `unit` is the largest positive
+ * number such that each multiple of `base` is an integer multiple of
+ * `unit·base`. */
 type AngleGenerators = {
   base: Expression;
   hyperbolic: boolean;
-  divisor: number;
+  unit: Rational;
   index: number;
 };
 
@@ -190,32 +221,47 @@ function angleTerms(angle: Expression): AngleTerm[] {
  * the Pythagorean and the angle-addition identities has no monomial. The other
  * direction needs no assumption: these identities hold for every complex
  * angle.
+ *
+ * With `reducedFunction` equal to `'cos'`, the squares of the cosines are
+ * reduced in place of those of the sines. The common factors of two reduced
+ * polynomials depend on this choice: `(1 − cos(2u))/sin(u)` is
+ * `(2 − 2cos(u)²)/sin(u)` or `2sin(u)²/sin(u)`.
  */
 class TrigAlgebra {
   private readonly angles: AngleGenerators[] = [];
   private readonly atoms: { expr: Expression; index: number }[] = [];
   /** For each index, the kind of the generator. Each sine is followed by the
-   * cosine of the same angle. */
-  private readonly kinds: ('sin' | 'sinh' | 'other')[] = [];
+   * cosine of the same angle, and the kind of the one whose square is not
+   * reduced is `'other'`. */
+  private readonly kinds: ('sin' | 'sinh' | 'cos' | 'cosh' | 'other')[] = [];
   private readonly termsOfAngle = new Map<Expression, AngleTerm[]>();
   private monomials = 0;
+  private readonly engine: Expression['engine'];
 
-  constructor(calls: ReadonlyArray<Expression>) {
+  /** `calls` holds at least one call. */
+  constructor(
+    calls: ReadonlyArray<Expression>,
+    reducedFunction: 'sin' | 'cos' = 'sin'
+  ) {
+    this.engine = calls[0].engine;
     for (const call of calls) {
       if (!isFunction(call)) continue;
       const hyperbolic = HYPERBOLIC.has(call.operator);
       const terms = angleTerms(call.op1);
       this.termsOfAngle.set(call.op1, terms);
       for (const { base, multiple } of terms) {
-        const divisor = Number(multiple[1]);
+        const unit: Rational = [
+          Math.abs(Number(multiple[0])),
+          Number(multiple[1]),
+        ];
         const known = this.findAngle(base, hyperbolic);
-        if (known !== undefined) {
-          const g = gcd(known.divisor, divisor);
-          known.divisor *= divisor / g;
-        } else {
+        if (known !== undefined) known.unit = rationalGcd(known.unit, unit);
+        else {
           const index = this.kinds.length;
-          this.kinds.push(hyperbolic ? 'sinh' : 'sin', 'other');
-          this.angles.push({ base, hyperbolic, divisor, index });
+          if (reducedFunction === 'sin')
+            this.kinds.push(hyperbolic ? 'sinh' : 'sin', 'other');
+          else this.kinds.push('other', hyperbolic ? 'cosh' : 'cos');
+          this.angles.push({ base, hyperbolic, unit, index });
         }
       }
     }
@@ -282,6 +328,253 @@ class TrigAlgebra {
     return [...groups.values()];
   }
 
+  /**
+   * The quotient `x` with the common factors of its numerator and its
+   * denominator cancelled, or `undefined` when no common factor is found.
+   *
+   * A common factor is found between two factors. `sin² = 1 − cos²` relates
+   * two factors that hold a sine, so the result depends on whether they are
+   * multiplied: `sin(2u)²/sin(u)` cancels factor by factor, and
+   * `sin(u)·sin(2u)/(1 − cos(2u))` cancels after the product of the two sines
+   * is reduced. With `multiplyReduced`, the factors that hold a function whose
+   * square is reduced (`kinds`) are multiplied.
+   */
+  withoutCommonFactors(
+    x: Expression,
+    multiplyReduced: boolean
+  ): Expression | undefined {
+    let factors = this.factors(x, 1);
+    if (multiplyReduced) {
+      const holdsReduced = (f: PolynomialFactor) =>
+        [...f.polynomial.values()].some(({ exponents }) =>
+          exponents.some((e, i) => e > 0 && this.kinds[i] !== 'other')
+        );
+      const reduced = factors.filter(holdsReduced);
+      factors = factors.filter((f) => !reduced.includes(f));
+      for (const sign of [1, -1]) {
+        let product = ONE;
+        for (const f of reduced)
+          if (Math.sign(f.exponent) === sign)
+            product = this.product(
+              product,
+              this.power({ num: f.polynomial, den: ONE }, Math.abs(f.exponent))
+                .num
+            );
+        factors.push({ polynomial: product, exponent: sign });
+      }
+    }
+
+    const { coefficient, num, den } = this.integerFactors(factors);
+    if (!den.every(({ poly }) => this.isNotZeroFunction(poly)))
+      throw new Unsupported();
+    if (!this.cancel(num, den)) return undefined;
+
+    let scale = coefficient;
+    const write = (list: ReadonlyArray<IntegerFactor>, sign: number) =>
+      list.map(({ poly, exponent, written }) => {
+        if (written === undefined) return this.write(poly).pow(exponent);
+        // `coefficient` counts the content of each factor.
+        scale = mulRational(
+          scale,
+          powRational(written.content, -sign * exponent)
+        );
+        return written.expr.pow(exponent);
+      });
+    const ce = this.engine;
+    const numerator = write(num, 1);
+    const denominator = write(den, -1);
+    const [p, q] = reducedRational(scale);
+    return ce
+      .function('Multiply', [ce.number(p), ...numerator])
+      .div(ce.function('Multiply', [ce.number(q), ...denominator]));
+  }
+
+  /** The factors of `expr` to the power `exponent`. */
+  private factors(expr: Expression, exponent: number): PolynomialFactor[] {
+    if (isFunction(expr)) {
+      switch (expr.operator) {
+        case 'Multiply':
+          return expr.ops.flatMap((x) => this.factors(x, exponent));
+        case 'Negate':
+          return [
+            { polynomial: constant([-1, 1]).num, exponent },
+            ...this.factors(expr.op1, exponent),
+          ];
+        case 'Divide':
+          return [
+            ...this.factors(expr.op1, exponent),
+            ...this.factors(expr.op2, -exponent),
+          ];
+        case 'Power': {
+          const n = asExactSmallInteger(expr.op2);
+          if (n === null) break;
+          if (n === 0 || Math.abs(n * exponent) > MAX_DEGREE)
+            throw new Unsupported();
+          return this.factors(expr.op1, n * exponent);
+        }
+      }
+    }
+    const { num, den } = this.quotient(expr);
+    if (num.size === 0) throw new Unsupported();
+    if (den === ONE) return [{ polynomial: num, exponent, written: expr }];
+    return [
+      { polynomial: num, exponent },
+      { polynomial: den, exponent: -exponent },
+    ];
+  }
+
+  /** `factors` with integer coefficients that have no common divisor, and the
+   * number that multiplies them. */
+  private integerFactors(factors: ReadonlyArray<PolynomialFactor>): {
+    coefficient: Rational;
+    num: IntegerFactor[];
+    den: IntegerFactor[];
+  } {
+    if (this.kinds.length > MAX_GCD_GENERATORS) throw new Unsupported();
+    const names = this.kinds.map((_, i) => `x${i}`);
+    const num: IntegerFactor[] = [];
+    const den: IntegerFactor[] = [];
+    let coefficient: Rational = [1, 1];
+    for (const { polynomial, exponent, written } of factors) {
+      if (polynomial.size > MAX_GCD_TERMS) throw new Unsupported();
+      let lcm = 1n;
+      for (const { coefficient: c } of polynomial.values()) {
+        const d = BigInt(c[1]);
+        lcm *= d / igcd(lcm, d);
+      }
+      const terms = new Map<string, bigint>();
+      for (const { exponents, coefficient: c } of polynomial.values())
+        terms.set(
+          MPoly.key(names.map((_, i) => exponents[i] ?? 0)),
+          BigInt(c[0]) * (lcm / BigInt(c[1]))
+        );
+      const scaled = new MPoly(names, terms);
+      const poly = scaled.primitivePartInteger();
+      const divisor = scaled.leadingLex()!.c / poly.leadingLex()!.c;
+      const content: Rational = reducedRational([divisor, lcm]);
+      coefficient = mulRational(coefficient, powRational(content, exponent));
+      if (poly.asConstant() !== undefined) continue;
+      (exponent > 0 ? num : den).push({
+        poly,
+        exponent: Math.abs(exponent),
+        written: written && { expr: written, content },
+      });
+    }
+    return { coefficient, num, den };
+  }
+
+  /** Remove the common factors of the products `num` and `den`, in place.
+   * Return false when there is none. */
+  private cancel(num: IntegerFactor[], den: IntegerFactor[]): boolean {
+    const work = { remaining: MAX_GCD_WORK };
+    let changed = false;
+    // A factor that is added to `num` is compared with each factor of `den`.
+    for (let i = 0; i < num.length; i++) {
+      for (let j = 0; j < den.length && num[i].exponent > 0; j++) {
+        const p = num[i];
+        const q = den[j];
+        if (q.exponent === 0) continue;
+        // `mpolyGCD()` does not count the work of a small comparison.
+        work.remaining -= MIN_GCD_WORK;
+        if (work.remaining < 0) throw new Unsupported();
+        const g = mpolyGCD(p.poly, q.poly, work);
+        if (g === null) throw new Unsupported();
+        if (g.asConstant() !== undefined) continue;
+        changed = true;
+        // p = gᵃ·(p/g)ᵃ and q = gᵇ·(q/g)ᵇ
+        const n = Math.min(p.exponent, q.exponent);
+        for (const [list, k, factor] of [
+          [num, i, p],
+          [den, j, q],
+        ] as const) {
+          const rest = MPoly.tryDivide(factor.poly, g);
+          if (rest === null) throw new Unsupported();
+          const exponent = factor.exponent - n;
+          if (rest.asConstant() !== undefined)
+            list[k] = { ...factor, exponent };
+          else {
+            list[k] = { poly: rest, exponent: factor.exponent };
+            if (exponent > 0) list.push({ poly: g, exponent });
+          }
+        }
+        // The factor at `i` or `j` can still have a common factor with the
+        // other one: `j` starts again.
+        j = -1;
+      }
+    }
+    for (const list of [num, den])
+      list.splice(0, list.length, ...list.filter((f) => f.exponent > 0));
+    return changed;
+  }
+
+  /**
+   * True when `p` is known not to be 0 for every value of the variables. A
+   * generator can be a constant of value 0, such as `cos(π/2)`, which comes
+   * from `cos(u + π/2)`. A quotient by `cos(u)·cos(π/2)` has no value, so
+   * nothing cancels in it.
+   *
+   * `p` is a polynomial in the variable generators whose coefficients are
+   * polynomials in the constant ones. One coefficient whose numeric value is
+   * not close to 0 is enough.
+   */
+  private isNotZeroFunction(p: MPoly): boolean {
+    // The value of each constant generator, `NaN` when it is not a real number
+    const constants = this.kinds.map((_, i) => {
+      const angle = this.angles.find((a) => a.index === i || a.index + 1 === i);
+      const expr = this.generatorExpression(i);
+      if (!isConstantAngle(angle?.base ?? expr)) return undefined;
+      const value = expr.N();
+      return isNumber(value) && value.im === 0 ? value.re : NaN;
+    });
+    // The value of each coefficient, and the sum of the absolute values of its
+    // terms, by the exponents of the variables
+    const coefficients = new Map<string, { value: number; size: number }>();
+    for (const [key, integer] of p.terms) {
+      const variables: number[] = [];
+      let term = Number(integer);
+      MPoly.exp(key).forEach((e, i) => {
+        const constant = constants[i];
+        if (constant === undefined) variables.push(e);
+        else if (e > 0) term *= constant ** e;
+      });
+      const known = coefficients.get(variables.join());
+      coefficients.set(variables.join(), {
+        value: (known?.value ?? 0) + term,
+        size: (known?.size ?? 0) + Math.abs(term),
+      });
+    }
+    return [...coefficients.values()].some(
+      ({ value, size }) => Math.abs(value) > 1e-10 * Math.max(1, size)
+    );
+  }
+
+  /** `p` as an expression. */
+  private write(p: MPoly): Expression {
+    return add(
+      ...[...p.terms].map(([key, coefficient]) =>
+        mul(
+          this.engine.number(coefficient),
+          ...MPoly.exp(key).flatMap((n, i) =>
+            n === 0 ? [] : [this.generatorExpression(i).pow(n)]
+          )
+        )
+      )
+    );
+  }
+
+  private generatorExpression(index: number): Expression {
+    const atom = this.atoms.find((a) => a.index === index);
+    if (atom !== undefined) return atom.expr;
+    const {
+      base,
+      hyperbolic,
+      unit,
+      index: sine,
+    } = this.angles.find((a) => a.index === index || a.index + 1 === index)!;
+    const name = (index === sine ? 'Sin' : 'Cos') + (hyperbolic ? 'h' : '');
+    return this.engine.function(name, [mul(this.engine.number(unit), base)]);
+  }
+
   private quotient(expr: Expression): Quotient {
     if (isNumber(expr)) return this.number(expr);
 
@@ -346,8 +639,11 @@ class TrigAlgebra {
     let C: Polynomial = ONE;
     // The constructor read the same nodes (`collectCalls()`).
     for (const { base, multiple } of this.termsOfAngle.get(angle)!) {
-      const { index, divisor } = this.findAngle(base, hyperbolic)!;
-      const n = (Number(multiple[0]) * divisor) / Number(multiple[1]);
+      const { index, unit } = this.findAngle(base, hyperbolic)!;
+      // Both quotients are integers.
+      const n =
+        (Number(multiple[0]) / Number(unit[0])) *
+        (Number(unit[1]) / Number(multiple[1]));
       if (Math.abs(n) > MAX_DEGREE) throw new Unsupported();
       const sinU = generator(index, Math.sign(n));
       const cosU = generator(index + 1, 1);
@@ -418,7 +714,7 @@ class TrigAlgebra {
   }
 
   /** Add a monomial to `p`, reduced by the Pythagorean identities. The factors
-   * are reduced, so a sine has at most the exponent 2 here. */
+   * are reduced, so a reduced function has at most the exponent 2 here. */
   private addReduced(
     p: Polynomial,
     exponents: number[],
@@ -435,14 +731,20 @@ class TrigAlgebra {
       return;
     }
     // sin² = 1 − cos², sinh² = −1 + cosh²
+    // cos² = 1 − sin², cosh² = 1 + sinh²
     const minus = negRational(coefficient);
-    const circular = this.kinds[i] === 'sin';
+    const kind = this.kinds[i];
     const one = [...exponents];
     one[i] -= 2;
-    const cos2 = [...one];
-    cos2[i + 1] = (cos2[i + 1] ?? 0) + 2;
-    this.addReduced(p, one, circular ? coefficient : minus);
-    this.addReduced(p, cos2, circular ? minus : coefficient);
+    const square = [...one];
+    const other = kind === 'sin' || kind === 'sinh' ? i + 1 : i - 1;
+    square[other] = (square[other] ?? 0) + 2;
+    this.addReduced(p, one, kind === 'sinh' ? minus : coefficient);
+    this.addReduced(
+      p,
+      square,
+      kind === 'sin' || kind === 'cos' ? minus : coefficient
+    );
   }
 }
 
@@ -585,4 +887,54 @@ export function simplifyTrigSum(x: Expression): RuleStep | undefined {
   // The other terms can cancel a value that is a quotient:
   // `cos(x)/(a + cos(x)) + a/(a + cos(x)) − 1`.
   return otherTerms.every((t) => isMergeable(t)) ? step(x.ops, []) : undefined;
+}
+
+/**
+ * Cancel the common factors of a quotient that holds circular or hyperbolic
+ * functions of two or more angles: `sin(2u)/sin(u)` is `2cos(u)`, and
+ * `(sin(u)·sin(2u)/2 + cos(u)³)/(c·cos(u))` is `1/c`.
+ *
+ * The numerator and the denominator are read as polynomials in the sines and
+ * the cosines of the largest common submultiples of the angles
+ * (`TrigAlgebra`), so a factor that shows only after `sin(2u)` is written
+ * `2sin(u)·cos(u)` cancels. The result is kept only when it costs less. A
+ * quotient of functions of one angle is left to the other rules.
+ *
+ * It does not find each quotient that can be reduced: the polynomials of
+ * `cos(2u)/(cos(u) − sin(u))` have no common factor, and the value is
+ * `cos(u) + sin(u)`.
+ */
+export function simplifyTrigQuotient(x: Expression): RuleStep | undefined {
+  if (!isFunction(x, 'Divide')) return undefined;
+
+  const denominatorCalls: Expression[] = [];
+  collectCalls(x.op2, denominatorCalls);
+  if (denominatorCalls.length === 0) return undefined;
+  const calls = [...denominatorCalls];
+  collectCalls(x.op1, calls);
+  const angle = (call: Expression) => (isFunction(call) ? call.op1 : call);
+  if (calls.every((call) => angle(call).isSame(angle(calls[0]))))
+    return undefined;
+  if (calls.length > MAX_TERMS) return undefined;
+  // Two draws of `Random()` are two independent values.
+  if (!isMergeable(x)) return undefined;
+
+  const cost = x.engine.costFunction;
+  let best: Expression | undefined;
+  for (const reducedFunction of ['sin', 'cos'] as const) {
+    const algebra = new TrigAlgebra(calls, reducedFunction);
+    for (const multiplyReduced of [false, true]) {
+      try {
+        const value = algebra.withoutCommonFactors(x, multiplyReduced);
+        if (value !== undefined && cost(value) < cost(best ?? x)) best = value;
+      } catch (e) {
+        if (!(e instanceof Unsupported)) throw e;
+      }
+    }
+  }
+  if (best === undefined) return undefined;
+  return {
+    value: best,
+    because: 'cancel common trigonometric factors',
+  };
 }

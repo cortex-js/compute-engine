@@ -13,7 +13,11 @@
 import type { Expr as Expression, Json } from './types.js';
 import type { IComputeEngine as ComputeEngine } from '../types-engine.js';
 import { isNumber } from '../boxed-expression/type-guards.js';
-import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
+import {
+  isLibraryConstant,
+  isLibraryOperator,
+  shadowsLibraryName,
+} from '../library-shadowing.js';
 import { throwIfCallerCancellation } from '../../common/interruptible.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
 
@@ -1466,7 +1470,7 @@ function nthRoot(u: Expression, n: number): Expression {
 
 /** True when `e` holds the imaginary unit or a number that is not real. */
 function hasNonRealNumber(e: Expression): boolean {
-  if (e.symbol === 'ImaginaryUnit') return true;
+  if (isLibraryConstant(e, 'ImaginaryUnit')) return true;
   if (isNumber(e)) return e.isComplex;
   return (e.ops ?? []).some(hasNonRealNumber);
 }

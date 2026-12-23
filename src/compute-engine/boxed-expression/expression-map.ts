@@ -1,5 +1,22 @@
 import type { Expression, ExpressionMapInterface } from '../global-types.js';
+import {
+  areInequalitiesApartByRounding,
+  isSameValueTree,
+} from './number-values.js';
 
+/** True when `a` and `b` are the same key: see `ExpressionMap`. */
+function isSameKey(a: Expression, b: Expression): boolean {
+  return isSameValueTree(a, b) && !areInequalitiesApartByRounding(a, b);
+}
+
+/**
+ * A map keyed by expression, which holds the assumptions. Two keys are the
+ * same when they are the same tree and hold no two numbers with different
+ * values (`isSameValueTree()`). `isSame()` alone matches a double and the
+ * decimal of its shortest digits, so `x ≥ h` would not be kept beside `x ≥ L`.
+ * Two inequalities whose constants are equal only once rounded, `y ≥ 0.1` and
+ * `y ≥ 1/10`, are two keys (`areInequalitiesApartByRounding()`).
+ */
 export class ExpressionMap<U> implements ExpressionMapInterface<U> {
   readonly _items: Map<Expression, U>;
 
@@ -41,13 +58,13 @@ export class ExpressionMap<U> implements ExpressionMapInterface<U> {
   }
 
   has(expr: Expression): boolean {
-    for (const x of this._items.keys()) if (x.isSame(expr)) return true;
+    for (const x of this._items.keys()) if (isSameKey(x, expr)) return true;
 
     return false;
   }
 
   get(expr: Expression): U | undefined {
-    for (const [x, v] of this._items) if (x.isSame(expr)) return v;
+    for (const [x, v] of this._items) if (isSameKey(x, expr)) return v;
 
     return undefined;
   }
@@ -60,7 +77,7 @@ export class ExpressionMap<U> implements ExpressionMapInterface<U> {
   set(expr: Expression, value: U): void {
     this._version += 1;
     for (const x of this._items.keys()) {
-      if (x.isSame(expr)) {
+      if (isSameKey(x, expr)) {
         this._items.set(x, value);
         return;
       }
@@ -70,12 +87,12 @@ export class ExpressionMap<U> implements ExpressionMapInterface<U> {
 
   delete(expr: Expression): void {
     this._version += 1;
-    // Delete by value (`isSame`), consistent with `has`/`get`/`set` (which all
-    // key on `isSame`, not object identity). An identity-based delete would
+    // Delete by value, consistent with `has`/`get`/`set` (which all key on
+    // `isSameKey()`, not object identity). An identity-based delete would
     // silently no-op when handed a structurally-equal but distinct instance
     // (e.g. a re-boxed assumption), leaving stale entries behind.
     for (const x of this._items.keys()) {
-      if (x.isSame(expr)) {
+      if (isSameKey(x, expr)) {
         this._items.delete(x);
         return;
       }

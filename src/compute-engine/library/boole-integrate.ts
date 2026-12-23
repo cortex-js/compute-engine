@@ -2,8 +2,9 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
-import { isFunction, sym } from '../boxed-expression/type-guards.js';
+import { isFunction, isSymbol, sym } from '../boxed-expression/type-guards.js';
 import { functionLiteralParameterName } from '../boxed-expression/function-literal.js';
+import { isShadowedSymbol } from '../library-shadowing.js';
 import { fromRadianConvention } from '../symbolic/angular-unit.js';
 import {
   type Bound,
@@ -286,7 +287,12 @@ const INFINITY: Record<string, 1 | -1> = {
 /** The most variables of a region this reduction handles (x outer, y inner). */
 const MAX_REGION_DIMENSION = 2;
 
-function parseBound(json: Json): Bound | undefined {
+function parseBound(bound: Expression): Bound | undefined {
+  // The MathJSON of a variable named `PositiveInfinity` is that of the
+  // constant. A bound that is not a constant is outside the reduction.
+  const base = isFunction(bound, 'Negate') ? bound.op1 : bound;
+  if (isSymbol(base) && isShadowedSymbol(base)) return undefined;
+  const json = bound.json;
   if (typeof json === 'string' && json in INFINITY)
     return { infinite: INFINITY[json]! };
   if (
@@ -420,10 +426,9 @@ export function integrateBooleRegion(
         levelNames.includes(name)
       )
         return undefined;
-      const [lo, hi] = [l.op2.json, l.op3.json];
-      const [a, b] = [parseBound(lo), parseBound(hi)];
+      const [a, b] = [parseBound(l.op2), parseBound(l.op3)];
       if (a === undefined || b === undefined) return undefined;
-      float ||= hasFloatLiteral(lo) || hasFloatLiteral(hi);
+      float ||= hasFloatLiteral(l.op2.json) || hasFloatLiteral(l.op3.json);
       levelNames.push(name);
       bounds.push([a, b]);
     }

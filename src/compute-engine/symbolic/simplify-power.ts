@@ -25,6 +25,7 @@ import {
 import {
   isProvablyScalar,
   isSquareMatrixTyped,
+  mayBeMatrixProduct,
   mayBeMatrixValued,
   typeMayHoldMatrix,
 } from '../boxed-expression/matrix-operand.js';
@@ -1280,7 +1281,7 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
     // order: `(A·B)^-1 = B^-1·A^-1`. Another exponent stays a power.
     const matrixFactors =
       isFunction(base, 'Multiply') && exp.isInteger === true
-        ? base.ops.some(mayBeMatrixValued)
+        ? base.ops.some(mayBeMatrixValued) || mayBeMatrixProduct(base.ops)
           ? base.ops.filter((f) => !isProvablyScalar(f))
           : []
         : [];
@@ -1433,7 +1434,13 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
     }
 
     // (a/b)^{-n} -> (b/a)^n
-    if (isFunction(base, 'Divide') && base.op2.isSame(0) === false) {
+    // Not for a quotient that can be a matrix: it is element-wise, and its
+    // negative power is the matrix inverse.
+    if (
+      isFunction(base, 'Divide') &&
+      base.op2.isSame(0) === false &&
+      !mayBeMatrixValued(base)
+    ) {
       const num = base.op1;
       const denom = base.op2;
 
@@ -1617,6 +1624,7 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
       isFunction(denom, 'Power') &&
       denom.op1.operator === 'Divide' &&
       isFunction(denom.op1) &&
+      !mayBeMatrixValued(denom.op1) &&
       denom.op1.op2.isSame(0) !== true
     ) {
       const fracNum = denom.op1.op1;

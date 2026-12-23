@@ -211,6 +211,9 @@ function expandPower(
 ): Expression | null {
   const ce = base.engine;
   if (exp < 0) {
+    // The negative power of a matrix is its inverse, not the element-wise
+    // quotient that `inv()` makes: `(p·q)^(-1)` is not `1/(p·q)`.
+    if (mayBeMatrixValued(base)) return null;
     const expr = expandPower(base, -exp, powersOfProducts);
     return expr ? expr.inv() : null;
   }
@@ -240,7 +243,8 @@ function expandPower(
     // A power of a power, as in the factors of `(x(y(n + 1))^2)^3`
     if (isFunction(base, 'Power') && !isFloatLiteral(base.op2)) {
       const inner = asSmallInteger(base.op2);
-      if (inner !== null && inner >= 2)
+      // A product of exponents that is not a safe integer would be rounded.
+      if (inner !== null && inner >= 2 && Number.isSafeInteger(inner * exp))
         return expandPower(base.op1, inner * exp, true);
     }
   }

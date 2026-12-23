@@ -393,7 +393,7 @@ import {
   resolveOverload,
   triStateSelect,
 } from './overload.js';
-import { typeMayHoldMatrix } from './matrix-operand.js';
+import { mayBeMatrixValued, typeMayHoldMatrix } from './matrix-operand.js';
 import { callCellsShape } from './call-cells.js';
 import {
   candidateShape,
@@ -578,6 +578,7 @@ import {
   failedCellError,
   failedCellsAreIterable,
   mayHoldFailedElement,
+  isBoundWithFailedCells,
   isCollectionHead,
   isErrorFramedByNode,
   isInvalidNonCollection,
@@ -3386,25 +3387,25 @@ export class BoxedFunction
    * version of the expression in the current lexical scope.
    */
   get canonical(): Expression {
-    // An invalid tree stays as it is, except a `List` or `Set` literal that
-    // holds a failed cell: it is a collection value that an operator reads
-    // cell by cell (`isIterableWithFailedCells()`), so it is bound like a
-    // valid literal. A lazy operator holds its operands raw and reads them
-    // through this getter: without it, `Sum([1, Error(…), 3])` boxed from
-    // MathJSON got an unbound list, which is not a collection, and an inner
-    // list of `[[1, Error(…)], 2] + 1` stayed raw in the broadcast.
-    // A `Tuple` whose only errors sit in the cells of such literals
-    // (`failedCellsAreIterable()`) is bound too: `([1, Error(…)], 2)` is a
-    // point whose first coordinate is a list with a failed cell. The box
-    // route binds it when it is boxed alone, so this getter must bind it
-    // when it is an element of a list literal. Otherwise its type is a tuple
-    // type in one place and `error` in the other.
+    // An invalid tree stays as it is, with two exceptions:
+    // - a `List` or `Set` literal that holds a failed cell: it is a
+    //   collection value that an operator reads cell by cell
+    //   (`isIterableWithFailedCells()`), so it is bound like a valid literal;
+    // - an application whose only errors sit in the cells of such literals
+    //   (`failedCellsAreIterable()`): `Reverse([1, Error(…)])`,
+    //   `Sin([1, Error(…)])`, `f([1, Error(…)])`, `([1, Error(…)], 2)`. It
+    //   has a value, which the evaluation finds with the rules for a failed
+    //   cell.
+    // A lazy operator holds its operands raw and reads them through this
+    // getter. An operand left unbound has no definition: it is not a
+    // collection, and nothing evaluates it. The box route binds the same
+    // operand when it is boxed alone, so its type and its value must not
+    // depend on where it is written.
     if (
       this.isCanonical ||
       (!this.isValid &&
         this._operator !== 'Program' &&
-        !isIterableWithFailedCells(this) &&
-        !(this._operator === 'Tuple' && failedCellsAreIterable(this)))
+        !isBoundWithFailedCells(this))
     )
       return this;
     // Thread the source position through (a raw statement's `.canonical` is
@@ -5215,6 +5216,12 @@ export class BoxedFunction
       return this.op1.inv().sqrt();
     if (this.operator === 'Divide') return this.op2.div(this.op1);
     if (this.operator === 'Power') {
+      // The reciprocal of a matrix is element-wise, and a negative integer
+      // power of a matrix is a power of its inverse: `1/A^2` is not `A^{-2}`
+      // when the value of `A` is a matrix. The call `g(x)` of a function that
+      // was not declared is read as a scalar here (`mayBeMatrixValued()`).
+      if (this.op2.isInteger !== false && mayBeMatrixValued(this.op1))
+        return reciprocal();
       const neg = this.op2.neg();
       if (neg.operator !== 'Negate') return this.op1.pow(neg);
       return libraryFunction(ce, 'Power', [this.op1, neg]);
@@ -10528,11 +10535,12 @@ export class BoxedFunction
    * that error and the broadcast would answer a list of error cells — a
    * frozen container hiding a decided failure of a DEMANDED operand, which
    * `docs/ERROR-MODEL.md` §3 makes the node's value instead. Only lifted
-   * operands are read (`bops[i] !== ops[i]`): a collection operand that
+   * operands are read (`bops[i] !== originals[i]`): a collection operand that
    * supplies cells keeps a failed cell in place, as the freeze rule says.
    */
   private _liftedOperandError(
-    bops: ReadonlyArray<Expression>
+    bops: ReadonlyArray<Expression>,
+    originals: ReadonlyArray<Expression> = this._ops
   ): Expression | undefined {
     if (!this._absorbsEvaluatedOperandError()) return undefined;
     // A scalar lift can reveal a collection only after evaluation. Refuse
@@ -10549,7 +10557,7 @@ export class BoxedFunction
     }
     for (let i = 0; i < bops.length; i++) {
       const lifted = bops[i];
-      if (lifted === this._ops[i] || lifted.isValid) continue;
+      if (lifted === originals[i] || lifted.isValid) continue;
       const err = errorValue(lifted, {
         operator: this._operator,
         index: i + 1,
@@ -11412,10 +11420,23 @@ export class BoxedFunction
       // they have dedicated tensor handling (addTensors/mulTensors). This reuses
       // the already-evaluated `tail`, so scalar calls (`Sin(x)`) pay only a
       // cheap collection test.
-      const mapped = this._evaluatedBroadcastStep(def, tail, options);
-      if (mapped !== undefined) {
+      const broadcastsTail = this._broadcastsEvaluatedOperands(def, tail);
+      if (typeof broadcastsTail !== 'boolean') return broadcastsTail;
+      if (broadcastsTail) {
+        // The operands of a lazy operator are not evaluated yet: those lifted
+        // into every cell are evaluated once, as in step 2.
+        const bops = def.lazy
+          ? evaluateBroadcastLiftsOnce(
+              tail,
+              options,
+              this.operator,
+              def.operandRoles(tail),
+              isBroadcastableCollection
+            )
+          : tail;
+        const mapped = this._evaluatedBroadcastStep(def, bops, tail, options);
         if (!('rows' in mapped)) return finishAnswer(mapped, options);
-        const list = this._evaluateCells(mapped.rows, options, tail);
+        const list = this._evaluateCells(mapped.rows, options, bops);
         if (list !== undefined) return list;
       }
 
@@ -11743,19 +11764,17 @@ export class BoxedFunction
   }
 
   /**
-   * Step 4b of the evaluation, the broadcast over the evaluated operands
-   * `tail`: the answer of this node, the rows of the cells to evaluate, or
-   * `undefined` when the step does not apply.
+   * Whether step 4b of the evaluation, the broadcast over the evaluated
+   * operands `tail`, applies, or the error that is the value of this node.
    *
    * An operator with only an `evaluateAsync` handler is broadcast here too:
    * the cells of `AsyncOnly([1, 2] {0<t})` with `t = 1` are the values of
    * `AsyncOnly(1)` and `AsyncOnly(2)`, as those of `AsyncOnly([1, 2])` are.
    */
-  private _evaluatedBroadcastStep(
+  private _broadcastsEvaluatedOperands(
     def: BoxedOperatorDefinition,
-    tail: ReadonlyArray<Expression>,
-    options: Partial<EvaluateOptions> | undefined
-  ): PreparedAnswer | { rows: BroadcastRows } | undefined {
+    tail: ReadonlyArray<Expression>
+  ): boolean | Expression {
     const postEvalBroadcast =
       // An `'evaluated-operands'` exemption means the operator's own
       // evaluate handler maps operands that only became collections at
@@ -11792,14 +11811,53 @@ export class BoxedFunction
     // have values already disagree in length, which no later assignment can
     // reconcile, and which is reported as the error it would be without the
     // unresolved operand.
-    const unresolvedTailOperand =
+    if (
       postEvalBroadcast &&
-      hasUnresolvedCollectionOperand(tail, isBroadcastableCollection);
-    if (unresolvedTailOperand) {
-      const mismatch = broadcastLengthMismatch(this.engine, tail);
-      if (mismatch) return { result: mismatch, evaluate: false };
+      hasUnresolvedCollectionOperand(tail, isBroadcastableCollection)
+    )
+      return broadcastLengthMismatch(this.engine, tail) ?? false;
+    return postEvalBroadcast;
+  }
+
+  /**
+   * Step 4b of the evaluation, once `_broadcastsEvaluatedOperands()` is true
+   * for the operands `original`: the answer of this node, or the rows of the
+   * cells to evaluate. `tail` are these operands with the lifts of a lazy
+   * operator evaluated, and `original` itself for another operator.
+   */
+  private _evaluatedBroadcastStep(
+    def: BoxedOperatorDefinition,
+    tail: ReadonlyArray<Expression>,
+    original: ReadonlyArray<Expression>,
+    options: Partial<EvaluateOptions> | undefined
+  ): PreparedAnswer | { rows: BroadcastRows } {
+    if (tail !== original) {
+      const liftError = this._liftedOperandError(tail, original);
+      if (liftError !== undefined)
+        return { result: liftError, evaluate: false };
+      // The value of a lift can end the broadcast: an infinite list compared
+      // with `Nothing` or with another list is one boolean. The operator is
+      // then applied to the values, and this step does not apply to them.
+      if (this._broadcastsEvaluatedOperands(def, tail) !== true)
+        return { result: this._withSameBinding(tail), evaluate: true };
+      // Under `.N()`, a comparison reads the exact form of its operands where
+      // their floats cannot decide it: `1 = 1 + 10⁻³⁰` is `False`. So a pure
+      // lift goes in the cells as written. An impure one keeps its value,
+      // because a cell would evaluate it again. A synchronous read of a cell
+      // cannot evaluate an operator with only an `evaluateAsync` handler: a
+      // lift that holds one goes in the cells as its exact value, or keeps its
+      // value when the exact one still holds such an operator.
+      if (
+        isExactComparisonLift(options, this.operator) &&
+        original.every((x) => isTransitivelyPure(x))
+      )
+        tail = tail.map((x, i) => {
+          if (isBroadcastableCollection(x)) return x;
+          if (!hasAsyncOnlyApplication(original[i], true)) return original[i];
+          const exact = original[i].evaluate();
+          return hasAsyncOnlyApplication(exact, true) ? x : exact;
+        });
     }
-    if (!postEvalBroadcast || unresolvedTailOperand) return undefined;
 
     const numericApproximation = options?.numericApproximation ?? false;
     // An operand that only became a square matrix at evaluation
@@ -13147,13 +13205,32 @@ export class BoxedFunction
       // `n` and gives `[False, True]`. The result is the answer of the step, or
       // `undefined` when the step does not apply.
       const postEvalAnswer = this.engine.withEvaluationContext(options, () => {
-        const mapped = this._evaluatedBroadcastStep(def, tail, options);
-        if (mapped === undefined) return undefined;
-        return 'rows' in mapped
-          ? this._evaluateCellsAsync(mapped.rows, options, tail)
-          : finishAnswerAsync(mapped, options);
+        const broadcastsTail = this._broadcastsEvaluatedOperands(def, tail);
+        if (typeof broadcastsTail !== 'boolean') return broadcastsTail;
+        if (!broadcastsTail) return undefined;
+        const mapOver = (bops: ReadonlyArray<Expression>) => {
+          const mapped = this._evaluatedBroadcastStep(def, bops, tail, options);
+          return 'rows' in mapped
+            ? this._evaluateCellsAsync(mapped.rows, options, bops)
+            : finishAnswerAsync(mapped, options);
+        };
+        if (!def.lazy) return mapOver(tail);
+        // The lifts of a lazy operator are evaluated once, as on the sync
+        // route.
+        return evaluateBroadcastLiftsOnceAsync(
+          tail,
+          options,
+          this.operator,
+          def.operandRoles(tail),
+          isBroadcastableCollection
+        ).then((bops) =>
+          this.engine.withEvaluationContext(options, () => mapOver(bops))
+        );
       });
-      if (postEvalAnswer !== undefined) return postEvalAnswer;
+      if (postEvalAnswer !== undefined) {
+        const answer = await postEvalAnswer;
+        if (answer !== undefined) return answer;
+      }
 
       //
       // 4t/ The refusal of a tuple operand — the async twin of the sync
@@ -14888,21 +14965,24 @@ export function isSquareMatrixPower(
  * other: its elements are not evaluated, and the condition of a restriction
  * is evaluated once, because it selects the cells and is not a part of an
  * element (step 1c, `liftWholeRestrictions()`, evaluates it too).
+ *
+ * `suppliesCells` tells which operands supply cells. Step 4b also takes the
+ * cells of an infinite collection, so it gives `isBroadcastableCollection`.
  */
 function evaluateBroadcastLiftsOnce(
   ops: ReadonlyArray<Expression>,
   options: Partial<EvaluateOptions> | undefined,
   operator: string,
-  roles: ReadonlyArray<string> | undefined
+  roles: ReadonlyArray<string> | undefined,
+  suppliesCells: (op: Expression) => boolean = isBroadcastParticipant
 ): ReadonlyArray<Expression> {
-  if (!ops.some((op) => !isBroadcastParticipant(op) || isRestriction(op)))
-    return ops;
+  if (!ops.some((op) => !suppliesCells(op) || isRestriction(op))) return ops;
   // A lift is an operand: evaluated without `materialization`
   // (`operandOptions`), or a lift that reveals a lazy collection (a user
   // function returning `Range(1, n)`) would broadcast over its display
   // preview, placeholder included.
   const lifted = ops.map((op, i) =>
-    isBroadcastParticipant(op)
+    suppliesCells(op)
       ? withEvaluatedRestriction(
           op,
           restrictionParts(op)?.condition.evaluate(operandOptions(options))
@@ -15682,15 +15762,15 @@ async function evaluateBroadcastLiftsOnceAsync(
   ops: ReadonlyArray<Expression>,
   options: Partial<EvaluateOptions> | undefined,
   operator: string,
-  roles: ReadonlyArray<string> | undefined
+  roles: ReadonlyArray<string> | undefined,
+  suppliesCells: (op: Expression) => boolean = isBroadcastParticipant
 ): Promise<ReadonlyArray<Expression>> {
-  if (!ops.some((op) => !isBroadcastParticipant(op) || isRestriction(op)))
-    return ops;
+  if (!ops.some((op) => !suppliesCells(op) || isRestriction(op))) return ops;
   // Awaited together, not in sequence: the lifts are independent, and the sync
   // mirror evaluates them without ordering either.
   const lifted = await Promise.all(
     ops.map(async (op, i) =>
-      isBroadcastParticipant(op)
+      suppliesCells(op)
         ? withEvaluatedRestriction(
             op,
             await restrictionParts(op)?.condition.evaluateAsync(
@@ -15775,8 +15855,9 @@ function normalizeLiftedAbsence(
  * (`skipBroadcastForVectorOpsOnViews()`), so its evaluation ends.
  *
  * The static type of the comparison is then a list, as for the values that
- * the type of the operand shows. An infinite list does not come here: it is
- * mapped with no evaluation of the other operand (CE-4111).
+ * the type of the operand shows. An infinite list does not come here: step 4b
+ * maps it, and decides again on the evaluated operands
+ * (`_evaluatedBroadcastStep()`).
  */
 function comparesWithNothing(
   def: BoxedOperatorDefinition | undefined,
@@ -20742,8 +20823,7 @@ function dictionaryWaitsAt(
  * (`unknowns`). A function, a set, `Missing` and `NaN` are values: no later
  * assignment decides them. */
 function hasNoValue(x: Expression): boolean {
-  // `unknowns` lists the absent markers too.
-  return x.unknowns.some((name) => name !== 'Missing' && name !== 'Nothing');
+  return x.unknowns.length > 0;
 }
 
 /** The type `t` with each component of a tuple, each element of a list and
@@ -28901,12 +28981,13 @@ type ElementStop = (x: Expression) => boolean | null;
 /** The readers that read every element of their one operand, each mapped
  * to the test of the element after which its handler stops, or to
  * `undefined` when it reads every element: a statistic stops at its first
- * failed or non-numeric datum (`statisticStopsAt()`), an extremum at its
+ * failed or non-numeric datum (`statisticStopsAt()`; `Mean`, which accepts
+ * points, does not stop at one, `meanStopsAt()`), an extremum at its
  * first element that is not ordered and is an error
  * (`extremumStopsAt()`). */
 const ALL_ELEMENT_READERS: ReadonlyMap<string, ElementStop | undefined> =
   new Map([
-    ['Mean', statisticStopsAt],
+    ['Mean', meanStopsAt],
     ['Median', statisticStopsAt],
     ['Mode', statisticStopsAt],
     ['Variance', statisticStopsAt],
@@ -28952,6 +29033,26 @@ function statisticStopsAt(v: Expression): boolean {
   if (isAbsentValue(v) || isNumber(v) || isFunction(v, 'Measurement'))
     return false;
   return !v.type.matches('error') && v.type.isDisjointFrom('number');
+}
+
+/**
+ * Whether `Mean` stops at the datum `v`: as the other statistics
+ * (`statisticStopsAt()`), except at a value that may be a point. The mean
+ * of a list of points reads every point (`pointMean()`,
+ * `library/statistics.ts`), and the mean of a shorter list is another point.
+ * A point with no value yet (a declared symbol, an `If` with an undecided
+ * condition) keeps the mean unevaluated, and the list that it keeps must
+ * hold every element. A coordinate that is not a number does not end the read
+ * either: the mean has an error for that coordinate only, and the means of
+ * the other coordinates read every point.
+ *
+ * When the elements are not all points of one dimension, the handler gives an
+ * `incompatible-type` error for the longer list too, and the callback of the
+ * view is applied to elements that `evaluate()` does not read.
+ */
+function meanStopsAt(v: Expression): boolean {
+  if (v.type.isDisjointFrom('tuple')) return statisticStopsAt(v);
+  return failedCellError(v) !== undefined;
 }
 
 /**
@@ -29018,9 +29119,10 @@ const EAGER_WINDOW_READERS: ReadonlySet<string> = new Set([
  * `iterationLimit`: the application then stays unevaluated.
  *
  * A statistic stops at its first failed or non-numeric datum
- * (`statisticStopsAt()`): the list stops after that element, so no later
- * callback runs, and the handler gives the same answer. The callback of
- * the view is applied to every element before the handler runs.
+ * (`statisticStopsAt()`, and `meanStopsAt()` for `Mean`, which reads on
+ * after a value that may be a point): the list stops after that element, so
+ * no later callback runs, and the handler gives the same answer. The callback
+ * of the view is applied to every element before the handler runs.
  */
 function listedReaderOperands(
   expr: BoxedFunction,

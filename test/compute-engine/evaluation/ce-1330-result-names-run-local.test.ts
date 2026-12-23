@@ -131,7 +131,7 @@ describe('a local named by the result of a call or a block', () => {
     [
       'a function in a local list',
       'function g(c) { let fs = [z => z + c, z => z * c]; if q > 0 { fs[2](7) } else { 0 } }\ng(5)',
-      'If(0 < q, {Apply(At([(z) => z + 5,(z) => 5z], 2), 7)}, {0})',
+      'If(0 < q, {Apply((z) => 5z, 7)}, {0})',
       '35',
     ],
     [
@@ -469,7 +469,7 @@ describe('a local named by the result of a call or a block', () => {
       'do { let k = 2; let fs = [() => 1]; if C { fs[1]() + k } else { 0 } }'
     );
     expect(String(result.value ?? result.result)).toBe(
-      'If(C, {2 + Apply(At([() => 1], 1))}, {0})'
+      'If(C, {2 + Apply(() => 1)}, {0})'
     );
     ce.assign('C', true);
     expect((result.value ?? result.result).evaluate().toString()).toBe('3');

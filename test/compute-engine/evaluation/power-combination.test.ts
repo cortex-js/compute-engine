@@ -700,3 +700,18 @@ describe('CE-3948: powers with a symbolic exponent in a sum or a quotient', () =
     });
   });
 });
+
+describe('CE-4216: two symbols with one spelling and two bindings', () => {
+  test('simplify() combines the powers of each one alone', () => {
+    const ce = new ComputeEngine();
+    const free = ce.box('k');
+    ce.pushScope();
+    ce.declare('k', 'real');
+    const local = ce.box('k');
+    const product = ce
+      .function('Multiply', [local.pow(2), local.pow(3), free])
+      .simplify();
+    expect(product.toString()).toBe('k * k^5');
+    expect(local.mul(local.pow(2)).simplify().toString()).toBe('k^3');
+  });
+});

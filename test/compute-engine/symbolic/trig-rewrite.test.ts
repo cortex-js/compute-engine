@@ -104,19 +104,33 @@ const BATTERY: { latex: string; vars: string[]; complex?: boolean }[] = [
 
 describe('TrigExpand', () => {
   test('addition formulas', () => {
-    expect(apply('TrigExpand', '\\sin(a+b)').toString()).toBe(`sin(b) * cos(a) + sin(a) * cos(b)`);
-    expect(apply('TrigExpand', '\\cos(a+b)').toString()).toBe(`cos(a) * cos(b) - sin(a) * sin(b)`);
-    expect(apply('TrigExpand', '\\tan(a+b)').toString()).toBe(`(tan(a) + tan(b)) / (1 - tan(a) * tan(b))`);
+    expect(apply('TrigExpand', '\\sin(a+b)').toString()).toBe(
+      `sin(b) * cos(a) + sin(a) * cos(b)`
+    );
+    expect(apply('TrigExpand', '\\cos(a+b)').toString()).toBe(
+      `cos(a) * cos(b) - sin(a) * sin(b)`
+    );
+    expect(apply('TrigExpand', '\\tan(a+b)').toString()).toBe(
+      `(tan(a) + tan(b)) / (1 - tan(a) * tan(b))`
+    );
   });
 
   test('multiple-angle formulas', () => {
-    expect(apply('TrigExpand', '\\sin(2x)').toString()).toBe(`2sin(x) * cos(x)`);
-    expect(apply('TrigExpand', '\\cos(3x)').toString()).toBe(`cos(x)^3 - 3cos(x) * sin(x)^2`);
+    expect(apply('TrigExpand', '\\sin(2x)').toString()).toBe(
+      `2sin(x) * cos(x)`
+    );
+    expect(apply('TrigExpand', '\\cos(3x)').toString()).toBe(
+      `cos(x)^3 - 3cos(x) * sin(x)^2`
+    );
   });
 
   test('hyperbolic', () => {
-    expect(apply('TrigExpand', '\\sinh(x+y)').toString()).toBe(`sinh(y) * cosh(x) + sinh(x) * cosh(y)`);
-    expect(apply('TrigExpand', '\\cosh(2x)').toString()).toBe(`sinh(x)^2 + cosh(x)^2`);
+    expect(apply('TrigExpand', '\\sinh(x+y)').toString()).toBe(
+      `sinh(y) * cosh(x) + sinh(x) * cosh(y)`
+    );
+    expect(apply('TrigExpand', '\\cosh(2x)').toString()).toBe(
+      `sinh(x)^2 + cosh(x)^2`
+    );
   });
 
   test('numeric equivalence', () => {
@@ -134,23 +148,30 @@ describe('TrigExpand', () => {
 
   test('passthrough when nothing to expand', () => {
     const sinx = ce.parse('\\sin(x)');
-    expect(
-      ce.function('TrigExpand', [sinx]).evaluate().isSame(sinx)
-    ).toBe(true);
+    expect(ce.function('TrigExpand', [sinx]).evaluate().isSame(sinx)).toBe(
+      true
+    );
 
     const poly = ce.parse('x+1');
-    expect(ce.function('TrigExpand', [poly]).evaluate().isSame(poly)).toBe(true);
+    expect(ce.function('TrigExpand', [poly]).evaluate().isSame(poly)).toBe(
+      true
+    );
   });
 
   test('pill-guard: sum argument is transformed', () => {
     const sinxy = ce.parse('\\sin(x+y)');
-    expect(
-      ce.function('TrigExpand', [sinxy]).evaluate().isSame(sinxy)
-    ).toBe(false);
+    expect(ce.function('TrigExpand', [sinxy]).evaluate().isSame(sinxy)).toBe(
+      false
+    );
   });
 
   test('idempotent', () => {
-    for (const latex of ['\\sin(x+y)', '\\tan(x+y)', '\\sin(2x)', '\\sec(x+y)']) {
+    for (const latex of [
+      '\\sin(x+y)',
+      '\\tan(x+y)',
+      '\\sin(2x)',
+      '\\sec(x+y)',
+    ]) {
       const once = apply('TrigExpand', latex);
       const twice = ce.function('TrigExpand', [once]).evaluate();
       expect(once.isSame(twice)).toBe(true);
@@ -160,12 +181,18 @@ describe('TrigExpand', () => {
 
 describe('TrigToExp', () => {
   test('circular functions', () => {
-    expect(apply('TrigToExp', '\\sin(x)').toString()).toBe(`-1/2i * e^(i * x) + 1/2i * e^(-i * x)`);
-    expect(apply('TrigToExp', '\\cos(x)').toString()).toBe(`1/2 * (e^(i * x) + e^(-i * x))`);
+    expect(apply('TrigToExp', '\\sin(x)').toString()).toBe(
+      `-1/2i * e^(i * x) + 1/2i * e^(-i * x)`
+    );
+    expect(apply('TrigToExp', '\\cos(x)').toString()).toBe(
+      `1/2 * (e^(i * x) + e^(-i * x))`
+    );
   });
 
   test('hyperbolic functions', () => {
-    expect(apply('TrigToExp', '\\sinh(x)').toString()).toBe(`1/2 * (-e^(-x) + e^x)`);
+    expect(apply('TrigToExp', '\\sinh(x)').toString()).toBe(
+      `1/2 * (-e^(-x) + e^x)`
+    );
   });
 
   test('numeric equivalence', () => {
@@ -201,22 +228,30 @@ describe('TrigToExp', () => {
 
 describe('TrigReduce', () => {
   test('power reduction', () => {
-    expect(apply('TrigReduce', '\\sin(x)^2').toString()).toBe(`-1/2 * cos(2x) + 1/2`);
-    expect(apply('TrigReduce', '\\cos(x)^2').toString()).toBe(`1/2 * cos(2x) + 1/2`);
-    expect(apply('TrigReduce', '\\sin(x)^3').toString()).toBe(`-1/4 * sin(3x) + 3/4 * sin(x)`);
+    expect(apply('TrigReduce', '\\sin(x)^2').toString()).toBe(
+      `-1/2 * cos(2x) + 1/2`
+    );
+    expect(apply('TrigReduce', '\\cos(x)^2').toString()).toBe(
+      `1/2 * cos(2x) + 1/2`
+    );
+    expect(apply('TrigReduce', '\\sin(x)^3').toString()).toBe(
+      `-1/4 * sin(3x) + 3/4 * sin(x)`
+    );
   });
 
   test('product to sum', () => {
-    expect(
-      apply('TrigReduce', '\\sin(x)\\cos(x)').toString()
-    ).toBe(`1/2 * sin(2x)`);
-    expect(
-      apply('TrigReduce', '\\sin(x)\\sin(y)').toString()
-    ).toBe(`-1/2 * cos(x + y) + 1/2 * cos(x - y)`);
+    expect(apply('TrigReduce', '\\sin(x)\\cos(x)').toString()).toBe(
+      `1/2 * sin(2x)`
+    );
+    expect(apply('TrigReduce', '\\sin(x)\\sin(y)').toString()).toBe(
+      `-1/2 * cos(x + y) + 1/2 * cos(x - y)`
+    );
   });
 
   test('hyperbolic', () => {
-    expect(apply('TrigReduce', '\\cosh(x)^2').toString()).toBe(`1/2 * cosh(2x) + 1/2`);
+    expect(apply('TrigReduce', '\\cosh(x)^2').toString()).toBe(
+      `1/2 * cosh(2x) + 1/2`
+    );
   });
 
   test('numeric equivalence', () => {
@@ -234,10 +269,14 @@ describe('TrigReduce', () => {
 
   test('passthrough', () => {
     const sinx = ce.parse('\\sin(x)');
-    expect(ce.function('TrigReduce', [sinx]).evaluate().isSame(sinx)).toBe(true);
+    expect(ce.function('TrigReduce', [sinx]).evaluate().isSame(sinx)).toBe(
+      true
+    );
 
     const poly = ce.parse('x+1');
-    expect(ce.function('TrigReduce', [poly]).evaluate().isSame(poly)).toBe(true);
+    expect(ce.function('TrigReduce', [poly]).evaluate().isSame(poly)).toBe(
+      true
+    );
   });
 
   test('idempotent', () => {
@@ -257,7 +296,9 @@ describe('TrigReduce', () => {
     for (const latex of ['\\sin(2x)', '\\cos(2x)', '\\sin(3x)']) {
       const expanded = ce.function('TrigExpand', [ce.parse(latex)]).evaluate();
       const reduced = ce.function('TrigReduce', [expanded]).evaluate();
-      assertNumericallyEqual(ce.parse(latex), reduced, ['x'], { complex: true });
+      assertNumericallyEqual(ce.parse(latex), reduced, ['x'], {
+        complex: true,
+      });
     }
   });
 });
@@ -360,7 +401,11 @@ describe('TrigReduce: quotients (CE-3814)', () => {
       ['Multiply', ['Sec', L], ['Cos', L]],
       'sec([x,y]) * cos([x,y])',
     ],
-    ['product of lists', ['Multiply', ['Sin', L], ['Cos', L]], '1/2 * sin([2x,2y])'],
+    [
+      'product of lists',
+      ['Multiply', ['Sin', L], ['Cos', L]],
+      '1/2 * sin([2x,2y])',
+    ],
     [
       'random draws',
       ['Multiply', ['Sec', ['Random']], ['Cos', ['Random']]],
@@ -373,10 +418,18 @@ describe('TrigReduce: quotients (CE-3814)', () => {
     ],
     [
       'decimal multiples',
-      ['Multiply', ['Cos', ['Multiply', 1.5, 'x']], ['Sec', ['Multiply', 0.5, 'x']]],
+      [
+        'Multiply',
+        ['Cos', ['Multiply', 1.5, 'x']],
+        ['Sec', ['Multiply', 0.5, 'x']],
+      ],
       '2cos(x) - 1',
     ],
-    ['name of an object member', ['Multiply', ['toString', 'x'], ['Tan', 'x']], 'tan(x) * toString(x)'],
+    [
+      'name of an object member',
+      ['Multiply', ['toString', 'x'], ['Tan', 'x']],
+      'tan(x) * toString(x)',
+    ],
   ])('%s', (_label, json, expected) => {
     const r = ce.function('TrigReduce', [ce.box(json)]).evaluate();
     expect(r.toString()).toBe(expected);
@@ -544,19 +597,413 @@ describe('TrigReduce: quotients (CE-3814)', () => {
   });
 });
 
+describe('TrigReduce: a term with a constant pole (CE-4178)', () => {
+  const run = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value!;
+
+  test.each([
+    'sec(pi/2) * cos(pi/2)^2',
+    'tan(pi/2) * cos(pi/2)^2',
+    'csc(pi) * sin(pi)^2',
+    'cos(pi/2)^3 / cos(pi/2)',
+    'coth(0) * sinh(0)^2',
+    'ln(0) * cos(pi/2)^2',
+    'x * sec(pi/2) * cos(pi/2)^2',
+    'sec(x - x + pi/2) * cos(pi/2)^2',
+    '(sin(x) + sec(pi/2)) * cos(pi/2)^2',
+    'sqrt(sec(pi/2) * cos(pi/2)^2)',
+    'sin(x)^2 + sec(pi/2) * cos(pi/2)^2',
+    'cos(pi/2)^2 / (x * cos(pi/2) + cos(pi/2))',
+    'cos(pi/2)^2 / (y * (x * cos(pi/2) + cos(pi/2)) + cos(pi/2))',
+    'cos(pi/2)^2 / sqrt(x * cos(pi/2))',
+    'abs(x * sec(pi/2)) * cos(pi/2)^2',
+    'ln(x * cos(pi/2)) * cos(pi/2)^2',
+  ])('trigReduce(%s) has no value', (source) => {
+    expect(run(source).isNaN).toBe(true);
+    expect(run(`trigReduce(${source})`).evaluate().isNaN).toBe(true);
+  });
+
+  test('the term stays as it is, and the other terms are reduced', () => {
+    expect(run('trigReduce(sec(pi/2) * cos(pi/2)^2)').toString()).toBe(
+      'sec(1/2 * pi) * cos(1/2 * pi)^2'
+    );
+    expect(
+      run('trigReduce(sin(x)^2 + sec(pi/2) * cos(pi/2)^2)').toString()
+    ).toBe('-1/2 * cos(2x) + 1/2 + sec(1/2 * pi) * cos(1/2 * pi)^2');
+  });
+
+  test.each([
+    ['\\int_0^\\infty e^{-xt^2} dt'],
+    ['\\sum_{n=1}^{\\infty} \\frac{x^n}{n^2}'],
+    ['\\lim_{n\\to\\infty} (1+\\frac{x}{n})^n'],
+  ])('the infinite bound of %s is not a pole', (factor) => {
+    const r = apply('TrigReduce', `\\sin(x)\\cos(x)${factor}`);
+    expect(r.toString()).toContain('1/2 * sin(2x)');
+  });
+
+  test('an integrand with an infinite bound is reduced', () => {
+    const r = apply('TrigReduce', '\\int_0^\\infty \\sin(t)^2 e^{-xt} dt');
+    expect(r.toString()).toContain('cos(2t)');
+  });
+
+  // With a cost that doubles at each level, this test does not end.
+  test('the cost of nested functions does not double at each level', () => {
+    let nested: any = 'x';
+    for (let i = 0; i < 40; i++) nested = ['Ln', ['Add', nested, 1]];
+    const e = ce.box(['Multiply', nested, ['Sin', 'x'], ['Cos', 'x']]);
+    const r = ce.function('TrigReduce', [e]).evaluate();
+    expect(r.toString()).toContain('1/2 * sin(2x)');
+  });
+
+  test('a constant with a finite value does not stop the reduction', () => {
+    expect(run('trigReduce(tan(1) * cos(pi/2)^2)').json).toBe(0);
+    expect(run('trigReduce(ln(2) * sin(x) * cos(x))').toString()).toBe(
+      '1/2 * sin(2x) * ln(2)'
+    );
+  });
+});
+
+describe('TrigReduce: products of an exponential and a circular function (CE-4124)', () => {
+  test('the witness programs', () => {
+    const run = (source: string) =>
+      executeEpsil(new ComputeEngine(), source).value!.toString();
+    expect(run('trigReduce(e^x * sin(x)^2)')).toBe(
+      '1/2 * sinh(x) + 1/2 * cosh(x) - 1/2 * cos(2x) * sinh(x) - 1/2 * cos(2x) * cosh(x)'
+    );
+    expect(run('trigReduce(sinh(x) * sin(x))')).toBe('sin(x) * sinh(x)');
+  });
+
+  // [input, result, variables]: no imaginary number in the result
+  test.each<[string, string, string[]]>([
+    ['e^{-x}\\cos x', 'cos(x) * cosh(x) - cos(x) * sinh(x)', ['x']],
+    ['\\cosh(x)\\cos(y)', 'cos(y) * cosh(x)', ['x', 'y']],
+    ['e^{x}\\sin(x)+e^{-x}\\sin(x)', '2sin(x) * cosh(x)', ['x']],
+    [
+      '\\cosh^2(x)\\sin^2(x)',
+      '-1/4 * cos(2x) + 1/4 * cosh(2x) - 1/4 * cos(2x) * cosh(2x) + 1/4',
+      ['x'],
+    ],
+    [
+      'e^{\\frac{x}{3}}\\sin(\\frac{x}{2})',
+      'sin(1/2 * x) * sinh(1/3 * x) + sin(1/2 * x) * cosh(1/3 * x)',
+      ['x'],
+    ],
+    [
+      'e^{\\sqrt{2}x}\\cos(\\sqrt{3}x)',
+      'cos(sqrt(3) * x) * sinh(sqrt(2) * x) + cos(sqrt(3) * x) * cosh(sqrt(2) * x)',
+      ['x'],
+    ],
+    [
+      'e^{\\frac{x}{\\pi}}\\sin(\\frac{x}{\\pi})',
+      'sin(x / pi) * sinh(x / pi) + sin(x / pi) * cosh(x / pi)',
+      ['x'],
+    ],
+    [
+      'e^{0.5x}\\sin(1.5x)',
+      'sin(1.5 * x) * sinh(0.5 * x) + sin(1.5 * x) * cosh(0.5 * x)',
+      ['x'],
+    ],
+    ['\\sinh(x)\\sin(x)\\sec(x)', 'tan(x) * sinh(x)', ['x']],
+  ])('%s', (latex, expected, vars) => {
+    const e = ce.parse(latex);
+    const r = ce.function('TrigReduce', [e]).evaluate();
+    expect(r.toString()).toBe(expected);
+    expect(JSON.stringify(r.json)).not.toMatch(/Complex|ImaginaryUnit/);
+    assertNumericallyEqual(e, r, vars, { complex: true });
+    expect(ce.function('TrigReduce', [r]).evaluate().isSame(r)).toBe(true);
+  });
+
+  test('a function of one complex angle stays as it is', () => {
+    const reduce = (e: any) => ce.box(['TrigReduce', e]).evaluate();
+    const z = ['Multiply', ['Complex', 1, 1], 'x'];
+    const w = ['Multiply', ['Complex', 1, -1], 'x'];
+    expect(reduce(['Sin', z]).toString()).toBe('sin((1 + i) * x)');
+    expect(reduce(['Power', ['Sin', z], 2]).toString()).toBe(
+      '-1/2 * cos((2 + 2i) * x) + 1/2'
+    );
+    // The imaginary parts of two conjugate angles cancel
+    expect(reduce(['Add', ['Sin', z], ['Sin', w]]).toString()).toBe(
+      '2sin(x) * cosh(x)'
+    );
+  });
+
+  test('an exponent that does not split keeps its value', () => {
+    const e = ce.box([
+      'Multiply',
+      ['Exp', ['Multiply', ['Ln', ['Complex', 1, 1]], 'x']],
+      ['Sin', 'x'],
+    ] as any);
+    const r = ce.function('TrigReduce', [e]).evaluate();
+    assertNumericallyEqual(e, r, ['x'], { complex: true });
+  });
+
+  test('one exponential of a complex exponent has real angles', () => {
+    expect(apply('TrigReduce', 'e^{(1+2i)x}').toString()).toBe(
+      'i * sin(2x) * sinh(x) + i * sin(2x) * cosh(x) + cos(2x) * sinh(x) + cos(2x) * cosh(x)'
+    );
+  });
+
+  test('lists are regrouped element by element', () => {
+    const ce = new ComputeEngine();
+    ce.declare('l', 'list<number>');
+    const reduce = (e: any) => ce.box(['TrigReduce', e]).evaluate().toString();
+    const L = ['List', 'x', 'y'];
+    const X = ['List', 'x', 'x'];
+    expect(reduce(['Multiply', ['Sinh', L], ['Sin', L]])).toBe(
+      'sinh([x,y]) * sin([x,y])'
+    );
+    // A scalar angle and a list angle
+    expect(reduce(['Multiply', ['Sinh', L], ['Sin', 'x']])).toBe(
+      'sin(x) * sinh([x,y])'
+    );
+    expect(reduce(['Multiply', ['Sinh', X], ['Sin', X]])).toBe(
+      'sin([x,x]) * sinh(x)'
+    );
+    // A symbol with a list type: no angle `0·l`
+    expect(reduce(['Multiply', ['Sin', 'l'], ['Cos', 'l']])).toBe(
+      '1/2 * sin(2l)'
+    );
+    expect(reduce(['Multiply', ['Sinh', 'x'], ['Sin', 'l']])).toBe(
+      'sin(l) * sinh(x)'
+    );
+  });
+
+  test('the sine of NaN does not cancel', () => {
+    const e = ce.box([
+      'TrigReduce',
+      ['Multiply', ['Sin', 'NaN'], ['Sinh', 'x']],
+    ]);
+    expect(e.evaluate().N().isSame(0)).toBe(false);
+  });
+});
+
+describe('TrigReduce: products of functions of a constant (CE-4176)', () => {
+  const run = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value!;
+
+  test('the witness programs', () => {
+    expect(run('trigReduce(tan(1) * cos(1)^2)').toString()).toBe(
+      '1/2 * sin(2)'
+    );
+    expect(run('trigReduce(sin(pi/7)^2)').toString()).toBe(
+      '1/2 - 1/2 * cos(2/7 * pi)'
+    );
+    expect(run('trigReduce(sinh(1)^2)').toString()).toBe(
+      '-1/2 + 1/2 * cosh(2)'
+    );
+  });
+
+  test.each([
+    ['sin(1) * cos(1) / x', 'sin(2) / (2x)'],
+    ['(sin(1) + cos(1))^2', '1 + sin(2)'],
+    ['sin(-1) * cos(1)', '-1/2 * sin(2)'],
+    ['cos(x) * cos(1)^2', '1/4 * cos(x - 2) + 1/4 * cos(x + 2) + 1/2 * cos(x)'],
+    // A multiple of one angle is the angle of another factor
+    ['sin(1)^2 * cos(2)', '-1/4 - 1/4 * cos(4) + 1/2 * cos(2)'],
+    ['sinh(1) * cosh(1)', '1/2 * sinh(2)'],
+    ['sinh(x) * sinh(1)', '-1/2 * cosh(x - 1) + 1/2 * cosh(x + 1)'],
+    ['sinh(2) * cosh(1)', '1/2 * sinh(1) + 1/2 * sinh(3)'],
+    ['e * sinh(1)', '-1/2 + 1/2 * sinh(2) + 1/2 * cosh(2)'],
+    // An imaginary angle changes a circular function to a hyperbolic one
+    ['sin(i)^2', '1/2 - 1/2 * cosh(2)'],
+    ['sinh(i)^2', '-1/2 + 1/2 * cos(2)'],
+    // The special values
+    ['sinh(i * pi/4)^2', '-1/2'],
+    ['cos(pi/3)^2', '1/4'],
+    ['sin(pi/8)^4', '3/8 - sqrt(2)/4'],
+    ['cos(x) * cos(pi/3)^2', '1/4 * cos(x)'],
+    // One function of a constant is not a product
+    ['cos(pi)', 'cos(pi)'],
+    ['x * sin(pi/2)', 'x * sin(1/2 * pi)'],
+    // The angles `x(6 - √2)` and `x(√2 - 6)` are opposite
+    [
+      'sin(6x) * cos(sqrt(2) * x)',
+      '1/2 * sin(x * (6 - sqrt(2))) + 1/2 * sin(x * (6 + sqrt(2)))',
+    ],
+    ['sin(x * (sqrt(2) - 1))', 'sin(x * (-1 + sqrt(2)))'],
+    ['cos(x * (1 - sqrt(2)))', 'cos(x * (-1 + sqrt(2)))'],
+    [
+      'sinh(x * (sqrt(2) - 1))^3',
+      '-3/4 * sinh(x * (-1 + sqrt(2))) + 1/4 * sinh(3x * (-1 + sqrt(2)))',
+    ],
+    // A negative power of `e` with nothing to pair with stays as it is
+    ['x * e^(-2)', 'x / e^2'],
+    ['cosh(x) * e^(-2)', 'cosh(x) / e^2'],
+  ])('trigReduce(%s)', (source, expected) => {
+    const e = run(source);
+    const r = run(`trigReduce(${source})`);
+    expect(r.toString()).toBe(expected);
+    expect(JSON.stringify(r.json)).not.toMatch(/Complex|ImaginaryUnit/);
+    const value = (x: Expression) => x.subs({ x: 0.7 }).N().re;
+    expect(value(r)).toBeCloseTo(value(e), 9);
+    expect(run(`trigReduce(${r.toString()})`).toString()).toBe(r.toString());
+  });
+
+  test.each([
+    ['1 / (4e^100)', Math.exp(-100) / 4],
+    ['e^(-100) * sin(1)', Math.exp(-100) * Math.sin(1)],
+    ['sin(1e-10)^2', 1e-20],
+    ['sinh(1e-10)^2', 1e-20],
+    // At x = 0, the other term of the sum is 0
+    ['cosh(x) / e^100 + x * sin(1)', Math.exp(-100)],
+    ['cosh(x) / e^100 + x * sinh(1)', Math.exp(-100)],
+    ['e^(-100) * sin(1) + x * e^100 * cos(1)', Math.exp(-100) * Math.sin(1)],
+  ])('the small value of %s keeps its digits', (source, expected) => {
+    const r = run(`trigReduce(${source})`).subs({ x: 0 }).N().re;
+    expect(r / expected).toBeCloseTo(1, 9);
+  });
+
+  test('equal angles with a constant sum as a factor are collected', () => {
+    const r = run('trigReduce(sin(sqrt(2) * x) * cos(6x) * cos(x))');
+    expect(r.nops).toBe(4);
+    expect(JSON.stringify(r.json)).not.toMatch(/Complex|ImaginaryUnit/);
+    const value = Math.sin(0.7 * Math.SQRT2) * Math.cos(4.2) * Math.cos(0.7);
+    expect(r.subs({ x: 0.7 }).N().re).toBeCloseTo(value, 9);
+    // The pole cancels when the coefficients are `i` and `-i`
+    expect(
+      run(
+        'trigReduce(tan(i * x * (sqrt(2) - 1)) * cos(-i * x * (sqrt(2) - 1)))'
+      ).toString()
+    ).toBe('i * sinh(x * (-1 + sqrt(2)))');
+  });
+
+  test('a high power has one term for each multiple of the angle', () => {
+    const r = run('trigReduce(sin(1)^100)');
+    expect(r.nops).toBe(51);
+    expect(r.N().re).toBeCloseTo(Math.sin(1) ** 100, 9);
+  });
+
+  test('the angles are in the unit of the engine', () => {
+    const ce = new ComputeEngine();
+    ce.angularUnit = 'deg';
+    const reduce = (e: any) => ce.box(['TrigReduce', e]).evaluate().toString();
+    expect(reduce(['Power', ['Sin', 1], 2])).toBe('1/2 - 1/2 * cos(2)');
+    expect(reduce(['Power', ['Sin', 45], 2])).toBe('1/2');
+    expect(reduce(['Multiply', ['Cos', 6], ['Cos', ['Sqrt', 2]]])).toBe(
+      '1/2 * cos(-6 - sqrt(2)) + 1/2 * cos(-6 + sqrt(2))'
+    );
+  });
+});
+
+describe('Trig rewrite: angular units', () => {
+  const Z = ['Multiply', ['Complex', 1, 1], 'x'];
+  const W = ['Multiply', ['Complex', 1, -1], 'x'];
+  const EXPRESSIONS: any[] = [
+    ['Power', ['Sin', 'x'], 2],
+    ['Add', ['Sin', Z], ['Sin', W]],
+    ['Cosh', Z],
+    ['Multiply', ['Exp', 'x'], ['Power', ['Sin', 'x'], 2]],
+    ['Exp', ['Multiply', ['Complex', 0, 1], 'x']],
+    ['Multiply', ['Sin', ['Multiply', ['Sqrt', -2], 'x']], ['Cos', 'x']],
+  ];
+  test.each(['deg', 'grad', 'turn'] as const)(
+    'the value does not change in %s',
+    (unit) => {
+      const ce = new ComputeEngine();
+      ce.angularUnit = unit;
+      for (const json of EXPRESSIONS)
+        for (const op of ['TrigReduce', 'TrigToExp']) {
+          const e = ce.box(json);
+          const r = ce.function(op, [e]).evaluate();
+          const a = e.subs({ x: 0.7 }).N();
+          const b = r.subs({ x: 0.7 }).N();
+          expect(b.re).toBeCloseTo(a.re, 9);
+          expect(b.im).toBeCloseTo(a.im, 9);
+        }
+    }
+  );
+
+  test('the angles are in the unit of the engine', () => {
+    const ce = new ComputeEngine();
+    ce.angularUnit = 'deg';
+    const reduce = (e: any) => ce.box(['TrigReduce', e]).evaluate().toString();
+    expect(reduce(EXPRESSIONS[0])).toBe('-1/2 * cos(2x) + 1/2');
+    expect(reduce(EXPRESSIONS[1])).toBe('2sin(x) * cosh(1/180 * pi * x)');
+    expect(reduce(['Sin', ['Add', 'x', ['Complex', 0, 1]]])).toBe('sin(x + i)');
+    expect(reduce(['Power', ['Cos', 60], 2])).toBe('1/4');
+    expect(reduce(['Multiply', 'x', ['Power', ['Cos', 45], 2]])).toBe(
+      '1/2 * x'
+    );
+    // 180 degrees has a special value, π degrees has none
+    expect(
+      ce
+        .box(['TrigReduce', ['Power', ['Cos', 'Pi'], 2]])
+        .evaluate()
+        .N().re
+    ).toBeCloseTo(0.99699, 4);
+  });
+
+  test('a matrix angle keeps the value in degrees', () => {
+    const ce = new ComputeEngine();
+    ce.angularUnit = 'deg';
+    ce.declare('A', 'matrix');
+    const e = ce.box(['Multiply', ['Exp', 'x'], ['Cos', 'A']]);
+    const r = ce.function('TrigReduce', [e]).evaluate();
+    ce.assign('A', ce.box(['List', ['List', 0, 30], ['List', 45, 60]]));
+    ce.assign('x', 1);
+    const cells = (m: Expression): number[] =>
+      [...m.N().each()].flatMap((row) => [...row.each()].map((c) => c.re));
+    const expected = [0, 30, 45, 60].map(
+      (d) => Math.E * Math.cos((d * Math.PI) / 180)
+    );
+    cells(r).forEach((c, i) => expect(c).toBeCloseTo(expected[i], 9));
+    expect(cells(r)).toHaveLength(4);
+  });
+
+  test('a sum with no imaginary number has the same form in each unit', () => {
+    const run = (unit: 'rad' | 'deg', json: any) => {
+      const ce = new ComputeEngine();
+      ce.angularUnit = unit;
+      return ce.box(['TrigReduce', json]).evaluate().toString();
+    };
+    const scaled = (k: number) => ['Multiply', k, 'x'];
+    for (const json of [
+      ['Multiply', ['Sin', ['Multiply', 'x', 'y']], ['Cos', ['Add', 'x', 'y']]],
+      [
+        'Multiply',
+        ['Sin', ['Subtract', 'x', 'y']],
+        ['Cosh', ['Add', 'x', 'y']],
+      ],
+      [
+        'Multiply',
+        ['Sin', scaled(1.5)],
+        ['Cos', scaled(0.5)],
+        ['Sinh', scaled(0.5)],
+      ],
+      ['Multiply', 'Pi', ['Sin', scaled(1.5)], ['Cos', scaled(0.5)]],
+    ])
+      expect(run('deg', json)).toBe(run('rad', json));
+  });
+});
+
 describe('TrigReduce: collections, relations and absence', () => {
   test('a list is reduced element by element', () => {
-    const r = ce.box(['TrigReduce', ['List', ['Multiply', ['Sin', 'x'], ['Cos', 'x']], 3]]).evaluate();
+    const r = ce
+      .box([
+        'TrigReduce',
+        ['List', ['Multiply', ['Sin', 'x'], ['Cos', 'x']], 3],
+      ])
+      .evaluate();
     expect(r.toString()).toBe('[1/2 * sin(2x),3]');
   });
   test('an equation is reduced on both sides', () => {
-    const r = ce.box(['TrigReduce', ['Equal', ['Multiply', ['Sin', 'x'], ['Cos', 'x']], 3]]).evaluate();
+    const r = ce
+      .box([
+        'TrigReduce',
+        ['Equal', ['Multiply', ['Sin', 'x'], ['Cos', 'x']], 3],
+      ])
+      .evaluate();
     expect(r.toString()).toBe('1/2 * sin(2x) == 3');
   });
   test('an absent operand is refused, as under TrigExpand', () => {
-    const refused = 'Error(ErrorCode("incompatible-type", "value", "missing"), "Missing")';
-    expect(ce.box(['TrigReduce', 'Missing']).evaluate().toString()).toBe(refused);
-    expect(ce.box(['TrigExpand', 'Missing']).evaluate().toString()).toBe(refused);
+    const refused =
+      'Error(ErrorCode("incompatible-type", "value", "missing"), "Missing")';
+    expect(ce.box(['TrigReduce', 'Missing']).evaluate().toString()).toBe(
+      refused
+    );
+    expect(ce.box(['TrigExpand', 'Missing']).evaluate().toString()).toBe(
+      refused
+    );
   });
   test('Nothing gives the same answer under both verbs', () => {
     expect(ce.box(['TrigReduce', 'Nothing']).evaluate().toString()).toBe(

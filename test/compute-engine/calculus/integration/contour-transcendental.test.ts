@@ -285,29 +285,166 @@ describe('Tangent, cotangent, secant and cosecant (CE-3774)', () => {
     });
     expect(report.status).toBe('unsupported');
   });
+});
 
-  // The poles and the residues are computed with library operators found by
-  // name, so the integral has no value when the host redefines one of them.
-  test.each(['Sin', 'Cos', 'Add', 'Multiply', 'Divide', 'Power'])(
-    'a user function named %s gives no wrong value',
-    (name) => {
-      const engine = new ComputeEngine();
-      const cot = engine.expr(['Cot', 'z']);
-      const constant = engine.expr(['Cot', 1]);
-      const cube = engine.expr(['Power', ['Cot', 'z'], 3]);
-      engine.declare(name, {
-        signature: '(number+) -> number',
-        evaluate: () => engine.One,
-      });
-      for (const f of [cot, cube, constant]) {
-        const report = engine.contourIntegrate(f, 'z', {
-          kind: 'circle',
-          center: 0,
-          radius: 1,
+// The poles and the residues are computed with operators found by name. They
+// are the library operators, also after the host defines one of them again.
+describe('An operator that the host defines again (CE-4118)', () => {
+  const circle = { kind: 'circle', center: 0, radius: 1 } as const;
+
+  test('1/sin(z), made before a definition of Power', () => {
+    const ce = new ComputeEngine();
+    const f = ce.box(['Divide', 1, ['Sin', 'z']]);
+    ce.declare('Power', {
+      signature: '(number, number) -> number',
+      evaluate: ([x]) => x.add(1),
+    });
+    const { value } = ce.contourIntegrate(f, 'z', circle);
+    expect(value?.toString()).toBe('2i * pi');
+  });
+
+  test.each([
+    ...['Add', 'Subtract', 'Negate', 'Multiply', 'Divide', 'Power', 'Sqrt'],
+    ...['Exp', 'Sin', 'Cos', 'ExpandAll'],
+  ])('integrals made before a definition of %s', (name) => {
+    const ce = new ComputeEngine();
+    const cot = ce.expr(['Cot', 'z']);
+    const constant = ce.expr(['Cot', 1]);
+    const cube = ce.expr(['Power', ['Cot', 'z'], 3]);
+    const exponential = ce.expr(['Divide', ['Exp', 'z'], ['Power', 'z', 3]]);
+    const quartic = ce.expr(['Divide', 1, ['Add', ['Power', 'z', 4], 1]]);
+    const contour = ['CircleContour', 0, 1];
+    const operators = [
+      ce.expr(['ContourIntegrate', cot, 'z', contour]),
+      ce.expr(['CircularIntegrate', cot, ['Limits', 'z', contour, 'Nothing']]),
+    ];
+    ce.declare(name, {
+      signature: '(number+) -> number',
+      evaluate: () => ce.number(7),
+    });
+    const values = [cot, cube, constant, exponential].map((f) =>
+      ce.contourIntegrate(f, 'z', circle).value?.toString()
+    );
+    expect(values).toEqual(['2i * pi', '-2i * pi', '0', 'i * pi']);
+    const line = ce.contourIntegrate(quartic, 'z', { kind: 'real-line' });
+    expect(line.value?.toString()).toBe('sqrt(2)/2 * pi');
+    for (const e of operators) {
+      expect(e.evaluate().toString()).toBe('2i * pi');
+      expect(e.N().im).toBeCloseTo(2 * Math.PI, 12);
+    }
+  });
+
+  test('an integrand or a contour that calls the function of the host has no value', () => {
+    const ce = new ComputeEngine();
+    const inverse = ce.box(['Divide', 1, ['Sin', 'z']]);
+    ce.declare('Power', {
+      signature: '(number, number) -> number',
+      evaluate: ([x]) => x.add(1),
+    });
+    const two = ce.box(['Power', 1, 2]);
+    const integrand = ce.contourIntegrate(two.mul(inverse), 'z', circle);
+    expect(integrand.status).toBe('unsupported');
+    expect(integrand.value).toBeUndefined();
+    const contour = ce.contourIntegrate(inverse, 'z', {
+      ...circle,
+      radius: two,
+    });
+    expect(contour.status).toBe('unsupported');
+    expect(contour.value).toBeUndefined();
+  });
+
+  test('a call of a function literal of the host is replaced by its body', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Add', ce.box(['Function', ['Multiply', 'a', 'b'], 'a', 'b']));
+    const f = ['Divide', ['Add', 3, 2], 'z'];
+    const contour = ['CircleContour', 0, 1];
+    expect(
+      ce.box(['ContourIntegrate', f, 'z', contour]).evaluate().toString()
+    ).toBe('12i * pi');
+  });
+
+  test('a variable with the name of an operator is not a definition of it', () => {
+    const ce = new ComputeEngine();
+    ce.assign('Gamma', 3);
+    const { value } = ce.contourIntegrate(
+      ['Divide', 'Gamma', 'z'],
+      'z',
+      circle
+    );
+    expect(value?.toString()).toBe('6i * pi');
+  });
+
+  // A call skips the variable and reads the function of the outer scope.
+  test('a variable does not hide a definition of an operator from a call', () => {
+    const integral = (redefine: boolean) => {
+      const ce = new ComputeEngine();
+      const f = ce.box(['Divide', 1, ['Sin', 'z']]);
+      if (redefine)
+        ce.declare('Power', {
+          signature: '(number, number) -> number',
+          evaluate: ([x]) => x.add(1),
         });
-        expect(report.status).toBe('unsupported');
-        expect(report.value).toBeUndefined();
-      }
+      ce.pushScope();
+      ce.declare('Power', { type: 'number', value: 1 });
+      const radius = ce.symbol('Power');
+      return ce.contourIntegrate(f, 'z', { ...circle, radius });
+    };
+    expect(integral(true).status).toBe('unsupported');
+    expect(integral(true).value).toBeUndefined();
+    expect(integral(false).value?.toString()).toBe('2i * pi');
+  });
+
+  // The function is 1/(z(z - 1/2)), whose integral is 0.
+  test.each(['Exp', 'Sin', 'Cos', 'Sinh', 'Cosh'])(
+    'a call of a function of the host named %s is not read as the library function',
+    (name) => {
+      const ce = new ComputeEngine();
+      ce.declare(name, {
+        signature: '(number) -> number',
+        evaluate: ([x]) => ce.One.div(x),
+      });
+      const f = ['Divide', [name, 'z'], ['Subtract', 'z', ['Rational', 1, 2]]];
+      const { status, value } = ce.contourIntegrate(f as any, 'z', circle);
+      expect(status).toBe('unsupported');
+      expect(value).toBeUndefined();
     }
   );
+
+  test('a definition of a special function that the integrand does not hold has no effect', () => {
+    const ce = new ComputeEngine();
+    ce.declare('k', {
+      signature: '(number) -> number',
+      evaluate: ([x]) => x.add(1),
+    });
+    ce.declare('Zeta', {
+      signature: '(number) -> number',
+      evaluate: ([x]) => x,
+    });
+    const body = ['Divide', ['k', 2], ['Add', ['Power', 'x', 4], 1]];
+    const limits = ['Limits', 'x', 'NegativeInfinity', 'PositiveInfinity'];
+    const integral = ce.box([
+      'Integrate',
+      ['Function', body, 'x'],
+      limits,
+    ] as any);
+    expect(integral.evaluate().toString()).toBe('3/2sqrt(2) * pi');
+  });
+
+  test('the orientation of a contour can be an inherited property', () => {
+    class Clockwise {
+      kind = 'circle' as const;
+      center = 0;
+      radius = 1;
+      get orientation() {
+        return 'clockwise' as const;
+      }
+    }
+    const ce = new ComputeEngine();
+    const { value } = ce.contourIntegrate(
+      ['Divide', 1, 'z'],
+      'z',
+      new Clockwise()
+    );
+    expect(value?.toString()).toBe('-2i * pi');
+  });
 });

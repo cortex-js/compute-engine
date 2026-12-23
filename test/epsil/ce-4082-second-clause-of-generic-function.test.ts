@@ -157,6 +157,15 @@ describe('CE-4082: A SECOND CLAUSE OF A GENERIC FUNCTION', () => {
     expect(run(source).errors).toEqual(expected);
   });
 
+  test('a call in an earlier function is checked against the first definition', () => {
+    const source =
+      'function g(x) { w(x, 1, 2) }\nfunction w<T>(x: T) -> T { x }\nfunction w<U>(x: U) -> U { x }\n2';
+    expect(check(source).map(([code, , line]) => [code, line])).toEqual([
+      ['unexpected-argument', 1],
+      [CODE, 3],
+    ]);
+  });
+
   test('the note shows the first definition that is accepted', () => {
     const source =
       'function f(x: integer) pure -> integer { print(1); 3 }\nfunction f(x: T) -> T where T { x }\nfunction f(x: string) { 4 }\n1';

@@ -3,8 +3,8 @@ import { ComputeEngine } from '../../../../src/compute-engine';
 //
 // `Spread` — the engine marker behind the Epsil spread syntax `f(...t)`.
 //
-// A `Spread` operand whose argument is a literal `Tuple` splices at
-// canonicalization (via `Sequence`); a symbolic argument defers — argument
+// A `Spread` operand whose argument is a literal `Tuple` or `List` splices
+// before the operands of the call are canonicalized; a symbolic argument defers — argument
 // validation and the operator's canonical handler are both skipped — until
 // the enclosing call's evaluation (step 0 of `_computeValue`) resolves the
 // tuple, splices its elements, and rebuilds the call through `ce.function`,
@@ -162,11 +162,7 @@ describe('Spread: non-tuple arguments', () => {
   test('a bare Spread of a finite List is a Sequence', () => {
     const ce = new ComputeEngine();
     ce.assign('l', ce.box(['List', 3, 4]));
-    expect(ce.box(['Spread', 'l']).evaluate().json).toEqual([
-      'Sequence',
-      3,
-      4,
-    ]);
+    expect(ce.box(['Spread', 'l']).evaluate().json).toEqual(['Sequence', 3, 4]);
   });
 
   test('the error of a spread number names a tuple or a list', () => {
@@ -230,5 +226,63 @@ describe('Spread: compilation', () => {
     ce.assign('a', ce.parse('(x, y) \\mapsto x + 2 y'));
     const r = compile(ce.box(['a', ['Spread', 'p']]));
     expect(r?.success).toBe(false);
+  });
+});
+
+// The elements of a literal tuple or list are the operands of the call, also
+// for an operator that holds or binds an operand (CE-4094).
+describe('Spread of a literal: the call has the elements as operands', () => {
+  test.each(['Tuple', 'List'])('a %s, before evaluation', (literal) => {
+    const ce = new ComputeEngine();
+    const spread = ['Spread', [literal, 'x', 'y']];
+    expect(ce.box(['f', spread]).json).toEqual(['f', 'x', 'y']);
+    expect(ce.box(['Multiply', spread]).json).toEqual(['Multiply', 'x', 'y']);
+    expect(ce.function('f', [ce.box(spread, { form: 'raw' })]).json).toEqual([
+      'f',
+      'x',
+      'y',
+    ]);
+  });
+
+  test.each(['Tuple', 'List'])('a %s in a lazy operator', (literal) => {
+    const spread = (...xs: unknown[]) => ['Spread', [literal, ...xs]];
+    const value = (json: unknown) =>
+      new ComputeEngine()
+        .box(json as never)
+        .evaluate()
+        .toString();
+    expect(value(['If', spread('True', 1, 2)])).toBe('1');
+    expect(value(['D', spread(['Power', 'x', 2], 'x')])).toBe('2x');
+    expect(value(['Integrate', ['Power', 'x', 2], spread('x')])).toBe(
+      '1/3 * x^3'
+    );
+    expect(value(['Limit', ['Power', 'x', 2], spread('x', 3)])).toBe('9');
+    expect(
+      value([
+        'Apply',
+        ['Function', ['Subtract', 'a', 'b'], 'a', 'b'],
+        spread(5, 3),
+      ])
+    ).toBe('2');
+  });
+
+  test('the number of arguments is checked when the call is boxed', () => {
+    const ce = new ComputeEngine();
+    expect(ce.box(['Sin', ['Spread', ['List', 1, 2]]]).isValid).toBe(false);
+  });
+
+  test('a tuple does not splice into a list or a set literal', () => {
+    const ce = new ComputeEngine();
+    for (const head of ['List', 'Set'])
+      expect(ce.box([head, ['Spread', ['Tuple', 1, 2]]]).isValid).toBe(false);
+  });
+});
+
+describe('Spread of a literal in a number constructor (CE-4094)', () => {
+  test.each(['Tuple', 'List'])('Complex of a %s', (literal) => {
+    const ce = new ComputeEngine();
+    const spread = ['Spread', [literal, 3, 4]];
+    expect(ce.box(['Complex', spread]).evaluate().toString()).toBe('(3 + 4i)');
+    expect(ce.box(['Rational', spread]).evaluate().toString()).toBe('3/4');
   });
 });

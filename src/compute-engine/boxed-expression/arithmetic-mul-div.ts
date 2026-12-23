@@ -119,7 +119,14 @@ import {
   isMatrixTyped,
   pow,
 } from './arithmetic-power.js';
-import { mayBeMatrixPowerBase, typeMayHoldMatrix } from './matrix-operand.js';
+import {
+  mayBeElementwiseMatrixQuotient,
+  mayBeMatrixPowerBase,
+  mayBeMatrixProduct,
+  mayBeMatrixValued,
+  mayBeProductWithMatrix,
+  typeMayHoldMatrix,
+} from './matrix-operand.js';
 import {
   flatten,
   flattenHoldingBarriers,
@@ -474,6 +481,26 @@ export class Product {
       ) {
         this.tally(term, e);
         return;
+      }
+      // Two factors that can be matrices do not commute: `(p·q)^2` is
+      // `p·q·p·q`, not `p^2·q^2`. Their product is tallied as one term with
+      // the exponent, and the power is distributed over the scalar factors
+      // only: `(2x·p·q)^2` is `4x^2·(p·q)^2`. The divisor `p·q` (the exponent
+      // -1 of a quotient) is not a power. It is split, unless `p·q` is
+      // already a term: `(g(x)·h(x))^2/(g(x)·h(x))` is `g(x)·h(x)`.
+      if (!isOne(e) && mayBeMatrixProduct(term.ops)) {
+        const factors = term.ops.filter(mayBeTensorProductOperand);
+        const product =
+          factors.length === term.ops.length
+            ? term
+            : libraryFn(this.engine, 'Multiply', factors);
+        const isDivisor = isOne(neg(e)) && !inversePower;
+        if (!isDivisor || this.findTerms(product).length > 0) {
+          for (const t of term.ops)
+            if (!factors.includes(t)) this.mul(t, exp, inversePower);
+          this.tallyInOrder(product, e, inversePower);
+          return;
+        }
       }
       for (const t of term.ops) this.mul(t, exp, inversePower);
       return;
@@ -874,8 +901,18 @@ export class Product {
         // `(A·A)/g(x)^2` is a different value.
         const product = rationalMul(exponent, r);
 
+        // A divisor that is a negative power of a base that can be a matrix
+        // is kept too: `3/M^{-1}` divides by each entry of the inverse of
+        // `M`, and it is not `3M`.
+        const isInverseDivisor =
+          isNeg(r) &&
+          isNeg(exponent) &&
+          !inversePower &&
+          mayBeMatrixValued(term.op1);
+
         if (
           foldIsSound &&
+          !isInverseDivisor &&
           (!baseIsNumeric || expIsInteger) &&
           (!collectionShaped || expIsInteger) &&
           !(isNeg(product) && this.isNoncommutingTerm(term.op1))
@@ -889,12 +926,15 @@ export class Product {
           }
 
           // A negative integer power of a base that can be a matrix is
-          // tallied as a power, not as a quotient (see `quotient`)
+          // tallied as a power, not as a quotient (see `quotient`). The
+          // divisor `M^2` is a quotient: `3/M^2` is not `3M^{-2}`. A call
+          // of a function that is not declared is read as a scalar there.
           this.mul(
             term.op1,
             product,
             inversePower ||
-              (isNeg(product) &&
+              ((isNeg(r) || !mayBeMatrixValued(term.op1)) &&
+                isNeg(product) &&
                 isIntegerRational(product) &&
                 mayBeMatrixPowerBase(term.op1))
           );
@@ -950,7 +990,8 @@ export class Product {
       // not split either. The quotient of two matrices is element-wise, and
       // so is `1/M`: it is not the inverse of `M`. So `A/M` is not `A·M^{-1}`,
       // and `(A/g(x))·A` is not `(A·A)/g(x)`. The quotient is tallied as one
-      // term, which keeps its position in the product.
+      // term, which keeps its position in the product. Nor is a power of a
+      // quotient that can be a matrix split: `(2/M)^2` is not `4/M^2`.
       //
       // A quotient by the number 0 is not split either. `canonicalDivide`
       // keeps `x/0` when `x` may be zero, and its value is `0/0` or a pole
@@ -960,7 +1001,10 @@ export class Product {
       if (
         (isIntegerRational(e) || term.op2.isNonNegative === true) &&
         !this.isNoncommutingTerm(term.op2) &&
-        !isLiteral(term.op2, 0)
+        !isLiteral(term.op2, 0) &&
+        (isOne(e) ||
+          (isOne(neg(e)) && !inversePower) ||
+          !mayBeElementwiseMatrixQuotient(term.op1, term.op2))
       ) {
         this.mul(term.op1, exponent);
         this.mul(term.op2, neg(exponent));
@@ -1373,7 +1417,14 @@ export class Product {
       // power of that term, which is the matrix inverse when the term is a
       // matrix (`asNumeratorDenominator()` keeps it in the numerator).
       const inversePower = isMatrixInversePower(t, exponent);
-      const shaped = this.isNoncommutingTerm(t.term) || inversePower;
+      // Any other power of a term that can be a matrix is not grouped either:
+      // `g(x)^2·h(x)^2` is not `(g(x)·h(x))^2`.
+      const matrixPower =
+        !isOne(exponent) &&
+        !isOne(neg(exponent)) &&
+        mayBeMatrixPowerBase(t.term);
+      const shaped =
+        this.isNoncommutingTerm(t.term) || inversePower || matrixPower;
       const mergeable =
         !shaped &&
         (isIntegerRational(exponent) || t.term.isNonNegative === true);
@@ -1743,15 +1794,30 @@ function libraryPower(
 function termsAsExpression(
   ce: ComputeEngine,
   matrixContext: boolean,
-  terms: { exponent: Rational; terms: ReadonlyArray<Expression> }[]
+  terms: {
+    exponent: Rational;
+    terms: ReadonlyArray<Expression>;
+    inversePower?: boolean;
+  }[]
 ): Expression {
-  let result = terms.map(({ terms, exponent }) => {
+  let result = terms.map(({ terms, exponent, inversePower }) => {
     const t = flatten(terms, 'Multiply');
     const base =
       t.length <= 1
         ? t[0]
         : libraryFn(ce, 'Multiply', sortProductOperands(t, matrixContext));
     if (isOne(exponent)) return base;
+    // The divisor of a quotient by an operand that can be a matrix stays a
+    // divisor: `1/M^2` is element-wise for a matrix, and `M^{-2}` is a power
+    // of its inverse. A call of a function that is not declared is read as a
+    // scalar here, as in `mul()`.
+    if (
+      isNeg(exponent) &&
+      isIntegerRational(exponent) &&
+      inversePower !== true &&
+      mayBeMatrixValued(base)
+    )
+      return canonicalDivide(ce.One, base.pow(ce.number(neg(exponent))));
     // Numeric rational powers may expose an exact coefficient plus a proper
     // radical (`2^(5/3) -> 2*2^(2/3)`). Route them through evaluation so
     // same-base tallying produces the canonical exact form, not an improper
@@ -1769,6 +1835,19 @@ function termsAsExpression(
   result = flatten(result, 'Multiply');
   if (result.length === 0) return ce.One;
   if (result.length === 1) return result[0];
+
+  // A number times the reciprocal of an operand that can be a matrix is
+  // written as one quotient: `3/M^2`, not `3·(1/M^2)`
+  if (result.length === 2 && isNumber(result[0])) {
+    const [coef, x] = result;
+    if (
+      isFunction(x, 'Divide') &&
+      isLibraryOperator(x, 'Divide') &&
+      isLiteral(x.op1, 1) &&
+      mayBeMatrixValued(x.op2)
+    )
+      return canonicalDivide(coef, x.op2);
+  }
 
   return libraryFn(ce, 'Multiply', sortProductOperands(result, matrixContext));
 }
@@ -2222,6 +2301,16 @@ export function canonicalDivide(op1: Expression, op2: Expression): Expression {
       ? op2
       : undefined;
   if (q2 && isLiteral(q2.op2, 0)) return libraryFn(ce, 'Divide', [op1, op2]);
+
+  // The rules below multiply an operand of one quotient by an operand of the
+  // other. The nested quotient is kept when that product can be a matrix
+  // product, because the quotient is element-wise: `(3/A)/B` is not
+  // `3/(A·B)`, and `B/(1/A)` is not `B·A`.
+  if (
+    (q1 && mayBeProductWithMatrix(q1.op2, q2 ? q2.op1 : op2)) ||
+    (q2 && mayBeProductWithMatrix(q1 ? q1.op1 : op1, q2.op2))
+  )
+    return libraryFn(ce, 'Divide', [op1, op2]);
 
   // (a/b)/(c/d) = (a*d)/(b*c)
   if (q1 && q2) {
@@ -3309,12 +3398,13 @@ function hasNonFiniteFactor(x: Expression): boolean {
 
 /**
  * Is the factor `x` a matrix (or another collection), or does it have one as
- * a term or a factor? A `Negate` and the numerator of a `Divide` are read, as
- * `hasDistributableSum()` reads them.
+ * a term or a factor? A `Negate` and the operands of a `Divide` are read. The
+ * quotient by a matrix is element-wise, so `(2/B)·(2/B)` is not `4/B^2`.
  */
 function hasMatrixPart(x: Expression): boolean {
   if (isFunction(x, 'Negate')) return hasMatrixPart(x.op1);
-  if (isFunction(x, 'Divide')) return hasMatrixPart(x.op1);
+  if (isFunction(x, 'Divide'))
+    return hasMatrixPart(x.op1) || hasMatrixPart(x.op2);
   if (hasCollectionShape(x) || typeMayHoldMatrix(x)) return true;
   return (
     (isFunction(x, 'Add') || isFunction(x, 'Multiply')) &&
@@ -3834,6 +3924,14 @@ function mulImpl(
       ]);
   }
 
+  // At machine precision, the evaluation of a product with a float factor
+  // gives the float that `.N()` gives. `mul()` keeps the order of its fold:
+  // it also builds canonical forms.
+  if (!expand && !bignumPreferred(ce)) {
+    xs = foldNumbersAsN(xs);
+    if (xs.length === 1) return xs[0];
+  }
+
   // `expandProducts` does two things: it distributes over sums, and — as a
   // side effect of walking the operands pairwise — it folds the product two at
   // a time. Only the DISTRIBUTION is what `mulFactored` declines, so the fold
@@ -3883,6 +3981,112 @@ function mulImpl(
   }
 
   return new Product(ce, xs).asRationalExpression();
+}
+
+/**
+ * The factors `xs` of a scalar product, with the number literals multiplied
+ * in the order that `mulNEvaluated()` uses, when one of them is a float. For
+ * an engine at machine precision.
+ *
+ * A float product is rounded at each step, so its last digit depends on the
+ * order: `(0.1·3)·√2` is `0.42426406871192857` and `0.1·(3√2)` is
+ * `0.4242640687119285`. With one order, `evaluate()` and `.N()` give the same
+ * float, and the operators `Equal`, `Less`…, which compare the evaluated
+ * operands, agree with `isEqual()`, `isLess()`…, which compare the `.N()`
+ * values. A big decimal product keeps digits below the working precision, so
+ * the comparison, which rounds to the working precision, does not see the
+ * order.
+ *
+ * `xs` is returned unchanged when the number literals are all exact (their
+ * product stays exact), and when one of them is not finite: the caller has its
+ * own rules for these. A zero goes after the other numbers: the caller folds
+ * from the right, and the product of the others can be infinite.
+ */
+function foldNumbersAsN(
+  xs: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  let count = 0;
+  let hasFloat = false;
+  let plain = true;
+  for (const x of xs) {
+    if (!isNumber(x)) continue;
+    if (x.isFinite !== true) return xs;
+    if (x.isSame(0)) {
+      const numbers = xs.filter((x) => isNumber(x));
+      if (numbers.length < 3 || !numbers.every((x) => x.isFinite === true))
+        return xs;
+      return [
+        ...numbers.filter((x) => !x.isSame(0)),
+        ...numbers.filter((x) => x.isSame(0)),
+        ...xs.filter((x) => !isNumber(x)),
+      ];
+    }
+    count += 1;
+    if (!x.isExact) hasFloat = true;
+    else if (!isPlainMachineNumber(x)) plain = false;
+  }
+  if (count < 2 || !hasFloat) return xs;
+  if (plain) {
+    // `Product` and `mulNEvaluated()` both fold these from the left.
+    if (count === 2 || count < xs.length) return xs;
+    const product = foldThroughOutOfRangePartialProduct(
+      xs[0].engine,
+      [...xs].reverse()
+    );
+    return product !== undefined ? [product] : xs;
+  }
+
+  // `mulNEvaluated()` folds the exact numbers first when one of them has a
+  // radical. Beside a symbolic factor, it then folds the numbers from the
+  // left when no rational is among them, as `Product` does, and from the
+  // right otherwise. Each number is rounded before the fold: the product of
+  // a float and an exact `3√2` multiplies by `3`, then by `√2`.
+  let numbers = xs.filter((x) => isNumber(x));
+  const exact = numbers.filter((x) => isNumber(x) && x.isExact);
+  if (exact.length >= 2 && exact.some(isExactIrrationalLiteral)) {
+    const folded = mul(...exact);
+    if (!isNumber(folded)) return xs;
+    numbers = [folded, ...numbers.filter((x) => !exact.includes(x))];
+  }
+  // `Product` keeps the magnitude of an exact number that a double cannot
+  // hold: `10²⁰⁰·10²⁰⁰·(√2/10⁴⁰⁰)·x` is `1.41…·x`.
+  if (
+    exact.some(isExactOutOfDoubleRange) ||
+    numbers.some(isExactOutOfDoubleRange)
+  )
+    return xs;
+  if (count === xs.length) return [mulNEvaluated(xs)];
+  const others = xs.filter((x) => !isNumber(x));
+  if (!numbers.some(isExactGaussianRationalLiteral))
+    return [...numbers.map((x) => x.N()), ...others];
+  return [mulNEvaluated(numbers.reverse()), ...others];
+}
+
+/**
+ * Whether `x` is an exact number literal, real or complex, that a double
+ * cannot hold: a part of its float is infinite, or the float is 0 or
+ * subnormal while `x` is not 0.
+ */
+export function isExactOutOfDoubleRange(x: Expression): boolean {
+  if (!isNumber(x) || !x.isExact || x.isSame(0)) return false;
+  const size = Math.max(Math.abs(x.re), Math.abs(x.im));
+  return isOutsideNormalDoubleRange(size);
+}
+
+/**
+ * Whether `x` is a finite number literal that is not 0 and needs no rounding
+ * at machine precision: a float, or an exact integer that a double holds
+ * exactly. At that precision, a product of such numbers is folded from the
+ * left, in the order that compiled code uses for `a * b * c`. A zero is
+ * excluded: `10²⁰⁰·10²⁰⁰·0` from the left is `∞·0`.
+ */
+function isPlainMachineNumber(x: Expression): boolean {
+  return (
+    isNumber(x) &&
+    x.isFinite === true &&
+    !x.isSame(0) &&
+    (!x.isExact || (Number.isSafeInteger(x.re) && x.isInteger === true))
+  );
 }
 
 /**
@@ -4544,12 +4748,17 @@ export function mulNEvaluated(
   // rounded `1/3`, `N((1/3)·√-2·x)` kept the error of that rounding in the
   // product with the big decimal of `√2` (CE-1747). The coefficient is a
   // float, so `expandProducts` cannot rebuild a `Divide` from it. The
-  // factors go in reverse order: that route folds from the right, so the
+  // factors go in reverse order when that route folds from the right, so the
   // floats are multiplied in the canonical order, as `Product` multiplies
   // them below. In the order of `xs`, `10²⁰⁰·10⁻²⁰⁰·10⁻¹²³·x` went through
   // the subnormal `10⁻³²³` at machine precision.
   if (exactFactors.some((x) => x !== undefined)) {
-    const numberAt = xs.flatMap((x, i) => (isNumber(x) ? [i] : [])).reverse();
+    const numberAt = xs.flatMap((x, i) => (isNumber(x) ? [i] : []));
+    if (
+      bignumPreferred(ce) ||
+      !numberAt.every((i) => isPlainMachineNumber(exactFactors[i] ?? xs[i]))
+    )
+      numberAt.reverse();
     if (numberAt.length >= 2 && numberAt.length < xs.length) {
       const coefficient = mulNEvaluated(
         numberAt.map((i) => exactFactors[i] ?? xs[i]),
@@ -4604,9 +4813,8 @@ export function mulNEvaluated(
   // on the coefficient as in `mulImpl`: for a zero, `NaN` or infinite
   // coefficient the fold gives a different answer, which is kept. A product
   // of number literals only keeps the fold: it has no terms to compare, so
-  // its fold is fast, and the order of its float products is kept (the
-  // fold multiplies from the right, `Product` from the left, and the last
-  // digit of a machine float can differ).
+  // its fold is fast. The fold multiplies from the right and `Product` from
+  // the left, so the last digit of a float can differ.
   if (!factors.every((x) => isNumber(x)) && !expandProductsChanges(factors)) {
     const product = new Product(ce, factors);
     const c = product.coefficient;
@@ -4622,6 +4830,19 @@ export function mulNEvaluated(
     }
   }
   if (factors.length >= 3 && !bignumPreferred(ce)) {
+    // The fold is from the right. Floats and integers are multiplied in the
+    // order as written, as `evaluate()` and compiled code multiply them.
+    // A zero among finite factors is multiplied first: the product of the
+    // others can be infinite, and `∞·0` is NaN.
+    if (factors.every(isPlainMachineNumber)) factors = [...factors].reverse();
+    else if (
+      factors.some((x) => x.isSame(0)) &&
+      factors.every((x) => x.isFinite === true)
+    )
+      factors = [
+        ...factors.filter((x) => !x.isSame(0)),
+        ...factors.filter((x) => x.isSame(0)),
+      ];
     const r = foldThroughOutOfRangePartialProduct(ce, factors);
     if (r !== undefined) return r;
   }

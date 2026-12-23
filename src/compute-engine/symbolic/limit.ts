@@ -59,7 +59,7 @@ import {
   isSymbol,
   sym,
 } from '../boxed-expression/type-guards.js';
-import { isLibraryOperator } from '../library-shadowing.js';
+import { isLibraryConstant, isLibraryOperator } from '../library-shadowing.js';
 import {
   type UnitEnvironment,
   sameUnitEnvironmentStamp,
@@ -1490,7 +1490,23 @@ function withoutAbs(
   depth: number
 ): Expression {
   if (!isFunction(e) || !e.has(x) || !e.has('Abs')) return e;
+  if (e.operator === 'Function' || e.operatorDefinition?.scoped) return e;
   if (isLibraryOperator(e, 'Abs')) {
+    // A real leading term does not make the whole operand real. Dropping
+    // the modulus of 1/x + i*x would expose a spurious imaginary term.
+    if (!a.type.matches('real')) return e;
+    if (!isRealNear(e.op1, x, a, dir, ce, depth)) {
+      if (
+        !hasNonRealConstant(e.op1) ||
+        (ce.angularUnit !== 'rad' && e.op1.has(['Exp', 'ExponentialE']))
+      )
+        return e;
+      const parts = realAndImaginaryParts(e.op1, x, ce, depth);
+      if (!parts || !parts.every((p) => isRealNear(p, x, a, dir, ce, depth)))
+        return e;
+      const [re, im] = parts;
+      return ce.function('Sqrt', [re.pow(2).add(im.pow(2))]);
+    }
     const sign = signNear(e.op1, x, a, dir, ce, depth);
     if (sign !== undefined) return sign === 1 ? e.op1 : e.op1.neg();
   }
@@ -1654,6 +1670,25 @@ function combinePowersNear(
   const f = ops.every((op, i) => op === e.ops[i])
     ? e
     : ce.function(e.operator, ops);
+  // At a real pole use atan(u) = +/- pi/2 - atan(1/u). Retaining the
+  // second term matters when atan(u) occurs in a base tending to one.
+  if (
+    f.operator === 'Arctan' &&
+    ops.length === 1 &&
+    a.type.matches('real') &&
+    isRealWherever(o1(f), x)
+  ) {
+    const u = o1(f);
+    const pole = laurentDataNear(u, x, a, dir, ce, 3);
+    if (pole && pole.v < 0) {
+      const sign = laurentSignNear(pole, dir);
+      if (sign) {
+        const end = sign === 1 ? ce.PositiveInfinity : ce.NegativeInfinity;
+        const angle = ce.function('Arctan', [end]).evaluate();
+        return angle.sub(ce.function('Arctan', [ce.One.div(u)]));
+      }
+    }
+  }
   // In an open half-plane ln(z) = ln(-z) +/- i*pi. Keep the variable
   // in -z so the identity also holds inside a difference quotient.
   const power = asPower(f, ce);
@@ -2142,6 +2177,22 @@ function replaceSubterm(
   return changed ? e.engine.function(e.operator, next) : e;
 }
 
+/** A sine or cosine with a real pole in its argument is bounded by one.
+ * A complex argument can give exponential growth instead. */
+function isBoundedTrig(
+  f: Expression,
+  x: string,
+  a: Expression,
+  dir: number,
+  ce: ComputeEngine
+): boolean {
+  if (!isFunction(f) || (f.operator !== 'Sin' && f.operator !== 'Cos'))
+    return false;
+  if (!a.type.matches('real') || !isRealWherever(f.op1, x)) return false;
+  const phase = laurentDataNear(f.op1, x, a, dir, ce, 3);
+  return phase !== null && phase.v < 0;
+}
+
 function limitAtFinite(
   e: Expression,
   x: string,
@@ -2192,10 +2243,12 @@ function limitAtFinite(
   // With x = 1/t or -1/t the expansion at infinity compares an exponential
   // with every power of t at once. Differentiating exp(-1/x)/x^k only
   // increases the pole order. The expansion also compares logarithmic
-  // factors in products and quotients such as ln(sin(x)*ln(1/x))/ln(x).
+  // terms in sums, products and quotients, including ln(x) + 1/x.
   if (
     a.isSame(0) &&
-    (e.operator === 'Divide' || e.operator === 'Multiply') &&
+    (e.operator === 'Divide' ||
+      e.operator === 'Multiply' ||
+      (e.operator === 'Add' && e.has('Ln'))) &&
     callsOnlyPureLibraryOperators(e) &&
     (e.has('Ln') || (e.has('ExponentialE') && hasEssentialSingularity(e, x, a)))
   ) {
@@ -2266,10 +2319,13 @@ function limitAtFinite(
   //     sides fall THROUGH to the remaining strategies (an `'unknown'`
   //     jump classification declines substitution too, and the later
   //     steps may still resolve such a limit; `sgn(x)` and `|x|/x` end
-  //     inert). The directional recursions carry `dir = ±1`, so they never
+  //     inert). For Abs, substitution may also give NaN or an infinity,
+  //     as in ln(|x|) at zero.
+  //     The directional recursions carry `dir = ±1`, so they never
   //     re-enter this combine. Gated on the presence of a jump head — the
   //     `SPECIAL_POLE_FNS` idiom — so ordinary limits skip it.
-  if (dir === 0 && direct === undefined && e.has([...JUMP_FNS, 'Abs'])) {
+  const hasAbs = e.has('Abs') && callsOnlyPureLibraryOperators(e);
+  if (dir === 0 && (hasAbs || (direct === undefined && e.has(JUMP_FNS)))) {
     const below = limitAtFinite(e, x, a, -1, ce, depth + 1);
     if (below !== undefined) {
       const above = limitAtFinite(e, x, a, 1, ce, depth + 1);
@@ -2279,7 +2335,7 @@ function limitAtFinite(
 
   //     From one side, `|u|` is `u` or `−u`, which has derivatives and an
   //     expansion at the point.
-  if (dir !== 0 && direct === undefined && e.has('Abs')) {
+  if (dir !== 0 && hasAbs) {
     const signed = withoutAbs(e, x, a, dir, ce, depth);
     if (signed !== e) return limitDispatch(signed, x, a, dir, ce, depth + 1);
   }
@@ -2290,6 +2346,17 @@ function limitAtFinite(
   if (!es.isSame(e)) {
     const direct2 = substituteAtFinitePoint(es, x, a, dir, ce);
     if (direct2 !== undefined && isDefiniteValue(direct2, x)) return direct2;
+  }
+
+  // Sine and cosine are continuous at every finite argument. In particular
+  // the inner limit may exist even when substitution gives 0^0 or 0*ln(0).
+  if (
+    (e.operator === 'Sin' || e.operator === 'Cos') &&
+    callsOnlyPureLibraryOperators(e)
+  ) {
+    const inner = limitDispatch(o1(e), x, a, dir, ce, depth + 1);
+    if (inner?.isValid && isDefiniteValue(inner, x))
+      return ce.function(e.operator, [inner]).evaluate();
   }
 
   // 1c. The opposite of an expression that has a limit.
@@ -2339,6 +2406,43 @@ function limitAtFinite(
   //     step 2b handles for a product) are left to the strategies below.
   const combined = combineLimitsOfParts(e, power, partLimits, x, ce);
   if (combined !== undefined) return combined;
+
+  // An even numerator over an odd denominator can turn opposite poles
+  // into a common limit, as in (1/x)^(2/3).
+  if (
+    power &&
+    dir === 0 &&
+    !partLimits[0] &&
+    callsOnlyPureLibraryOperators(e)
+  ) {
+    const r = exactRationalExponent(power.exponent);
+    if (
+      r &&
+      BigInt(r[1]) > 1n &&
+      BigInt(r[0]) % 2n === 0n &&
+      BigInt(r[1]) % 2n === 1n
+    ) {
+      const right = limitDispatch(e, x, a, 1, ce, depth + 1);
+      if (right && limitDispatch(e, x, a, -1, ce, depth + 1)?.isSame(right))
+        return right;
+    }
+  }
+
+  // A bounded oscillation times a vanishing product tends to zero.
+  // Keep all the other factors together: x*ln(x) tends to zero, even
+  // though the two limits cannot be multiplied.
+  if (
+    e.operator === 'Multiply' &&
+    partLimits.includes(undefined) &&
+    callsOnlyPureLibraryOperators(e)
+  ) {
+    const rest = parts.filter((t) => !isBoundedTrig(t, x, a, dir, ce));
+    if (rest.length && rest.length < parts.length) {
+      const factor = ce.function('Multiply', rest);
+      if (limitDispatch(factor, x, a, dir, ce, depth + 1)?.isSame(0))
+        return ce.Zero;
+    }
+  }
 
   // 2b. A product with a factor that tends to 0 and a factor that does not
   //     (`t·ln t` at 0⁺, where the substitution gives `0·(−∞)`): L'Hôpital
@@ -2412,12 +2516,45 @@ function limitAtFinite(
   //     The base must be positive near the point, on each side that `dir`
   //     names: `x^x` is not real below 0, so its two-sided limit at 0 stays
   //     unevaluated, as the one of `ln x` does.
+  if (
+    power?.base.isSame(0) &&
+    callsOnlyPureLibraryOperators(power.exponent) &&
+    isPositiveNear(power.exponent, partLimits[1], x, a, dir, ce, depth)
+  )
+    return ce.Zero;
   if (power && power.base.has(x) && power.exponent.has(x)) {
-    if (!isPositiveNear(power.base, partLimits[0], x, a, dir, ce, depth))
+    let base = power.base;
+    if (partLimits[1]?.isSame(0)) {
+      // A positive base bounded away from zero and infinity has bounded
+      // logarithm. The strict inequality excludes 1 + sin(1/x).
+      if (isFunction(base, 'Add') && callsOnlyPureLibraryOperators(base)) {
+        const rest = base.ops.filter((t) => !isBoundedTrig(t, x, a, dir, ce));
+        const count = base.ops.length - rest.length;
+        if (
+          count > 0 &&
+          rest.length === 1 &&
+          !rest[0].has(x) &&
+          rest[0].isFinite === true &&
+          rest[0].isGreater(count) === true
+        )
+          return ce.One;
+      }
+      // For real u tending to zero, sin(u)/u tends to a positive
+      // constant. Raising that ratio to a vanishing exponent gives 1.
+      const arg = base.operator === 'Negate' ? o1(base) : base;
+      if (
+        isFunction(arg, 'Sin') &&
+        callsOnlyPureLibraryOperators(arg) &&
+        isRealNear(arg.op1, x, a, dir, ce, depth) &&
+        limitDispatch(arg.op1, x, a, dir, ce, depth + 1)?.isSame(0)
+      )
+        base = arg === base ? arg.op1 : arg.op1.neg();
+    }
+    if (!isPositiveNear(base, partLimits[0], x, a, dir, ce, depth))
       return undefined;
     const g = ce.function('Multiply', [
       power.exponent,
-      ce.function('Ln', [power.base]),
+      ce.function('Ln', [base]),
     ]);
     return expOfLimit(limitDispatch(g, x, a, dir, ce, depth + 1), ce);
   }
@@ -2438,7 +2575,30 @@ function limitAtFinite(
   const op = e.operator;
   if (op === 'Ln' || op === 'Log') {
     const eOps = oo(e);
-    // Log(z, b): a constant base > 1 preserves the divergence direction.
+    // A base between zero and one reverses the sign. For a varying
+    // positive base, compare the two natural logarithms.
+    if (op === 'Log' && eOps.length === 2 && callsOnlyPureLibraryOperators(e)) {
+      const [arg, radix] = eOps;
+      if (radix.has(x)) {
+        if (
+          isPositiveNear(radix, undefined, x, a, dir, ce, depth) &&
+          isPositiveNear(arg, undefined, x, a, dir, ce, depth)
+        ) {
+          const ln = (v: Expression) => ce.function('Ln', [v]);
+          return limitDispatch(
+            ln(arg).div(ln(radix)),
+            x,
+            a,
+            dir,
+            ce,
+            depth + 1
+          );
+        }
+      } else if (radix.isPositive === true && radix.isLess(1) === true) {
+        const inverse = ce.function('Log', [arg, ce.One.div(radix)]);
+        return limitDispatch(inverse, x, a, dir, ce, depth + 1)?.neg();
+      }
+    }
     const baseOk =
       op === 'Ln' ||
       eOps.length < 2 ||
@@ -2557,11 +2717,11 @@ function withLeadingTerm(
  *   factor is infinite and the product of the finite factors has a decided
  *   nonzero sign (`−ln t / 2 → +∞`); `undefined` when that product is 0 or
  *   of unknown sign;
- * - a power `u^k` with a REAL number `k`: for `u → ±∞`, `0` when `k < 0`,
- *   and an infinity when `k > 0` — of the sign `(±1)^k` for an integer `k`
- *   (`ln²t → +∞`; the parity is read exactly, not from a double), `+∞` for
- *   `u → +∞` otherwise; `undefined` for a non-integer `k` and `u → −∞`. A
- *   complex `k` gives no limit here: `|u^k|` grows but its phase turns;
+ * - a power with a constant real exponent and an infinite base limit:
+ *   zero for a negative exponent. For a positive exponent, a positive
+ *   pole gives positive infinity. A negative pole of a real base needs
+ *   an exact rational exponent with odd denominator. The parity of the
+ *   numerator then determines the sign.
  * - a power whose base and exponent have definite limits `u` and `k`: `u^k`
  *   when `u` is positive, and 0 when `u` is 0 and `k` is positive.
  *
@@ -2630,21 +2790,15 @@ function combineLimitsOfParts(
       return k.isPositive === true ? ce.Zero : ce.PositiveInfinity;
     return undefined;
   }
-  if (
-    !isNumber(exponent) ||
-    exponent.has(x) ||
-    !exponent.isNumberLiteral ||
-    exponent.isComplex
-  )
+  if (u.isInfinity !== true || exponent.has(x) || k.isFinite !== true)
     return undefined;
-  if (u.isInfinity !== true || k.isInfinity === true) return undefined;
-  const kv = exponent.re;
-  if (kv < 0) return ce.Zero;
-  if (!(kv > 0)) return undefined;
+  if (k.isNegative === true) return ce.Zero;
+  if (k.isPositive !== true) return undefined;
   if (u.isPositive === true) return ce.PositiveInfinity;
-  if (exponent.isEven === true) return ce.PositiveInfinity;
-  if (exponent.isOdd === true) return ce.NegativeInfinity;
-  return undefined;
+  const r = exactRationalExponent(k);
+  if (!r || BigInt(r[1]) % 2n === 0n) return undefined;
+  if (BigInt(r[1]) !== 1n && !isRealWherever(base, x)) return undefined;
+  return BigInt(r[0]) % 2n === 0n ? ce.PositiveInfinity : ce.NegativeInfinity;
 }
 
 /**
@@ -2757,7 +2911,17 @@ function limitOfQuotientAtFinite(
   // `√t` has none (it is a Puiseux series), so it is decided here.
   if (n0 && d0 && d0.is(0) && isDefiniteValue(n0, x)) {
     const sn = n0.isPositive === true ? 1 : n0.isNegative === true ? -1 : 0;
-    const sd = rootSignNear(den, x, a, dir, ce);
+    let sd = rootSignNear(den, x, a, dir, ce);
+    // A product such as x*sqrt(x) can mix roots and regular factors.
+    if (
+      sd === undefined &&
+      dir !== 0 &&
+      d0.isSame(0) &&
+      den.operator === 'Multiply' &&
+      callsOnlyPureLibraryOperators(den) &&
+      isRealNear(den, x, a, dir, ce, depth)
+    )
+      sd = signNearFromParts(den, x, a, dir, ce, depth);
     if (sn !== 0 && sd !== undefined)
       return sn * sd > 0 ? ce.PositiveInfinity : ce.NegativeInfinity;
   }
@@ -3435,12 +3599,12 @@ function limitProductAtPosInf(
 
 /**
  * True when `e` contains a number literal with a non-zero imaginary part, or
- * the symbol `ImaginaryUnit`. Such an expression can take complex values for
+ * the constant `ImaginaryUnit`. Such an expression can take complex values for
  * a real argument, so the sign-based strategies do not apply to it.
  */
 export function hasNonRealConstant(e: Expression): boolean {
   if (isNumber(e)) return e.im !== 0;
-  if (isSymbol(e, 'ImaginaryUnit')) return true;
+  if (isLibraryConstant(e, 'ImaginaryUnit')) return true;
   return oo(e).some((op) => hasNonRealConstant(op));
 }
 

@@ -430,4 +430,49 @@ describe('Integration variable with the name of a constant', () => {
     expect(ce.box('i').evaluate().toString()).toBe('i');
     expect(ce.box(['Power', 'i', 2]).evaluate().toString()).toBe('-1');
   });
+
+  // CE-4087. The arithmetic and the antiderivatives read these names as the
+  // constant only when the symbol is bound to the library constant.
+  test('the witnesses of CE-4087, as written', () => {
+    const ce = new ComputeEngine();
+    const e = ce.box([
+      'Integrate',
+      ['Function', ['Multiply', 2, 'ImaginaryUnit'], 'ImaginaryUnit'],
+      ['Limits', 'ImaginaryUnit', 0, 2],
+    ]);
+    expect(e.evaluate().toString()).toBe('4');
+    expect(numeric(e)).toBe('4');
+    const square = ce.box([
+      'Integrate',
+      ['Function', ['Power', 'ImaginaryUnit', 2], 'ImaginaryUnit'],
+      ['Limits', 'ImaginaryUnit', 0, 2],
+    ]);
+    expect(square.evaluate().toString()).toBe('8/3');
+    expect(Number(numeric(square))).toBeCloseTo(8 / 3, 12);
+    const nested = ce.box([
+      'Integrate',
+      [
+        'Function',
+        [
+          'Integrate',
+          ['Function', ['Multiply', 'ImaginaryUnit', 'y'], 'y'],
+          ['Limits', 'y', 0, 'ImaginaryUnit'],
+        ],
+        'ImaginaryUnit',
+      ],
+      ['Limits', 'ImaginaryUnit', 0, 2],
+    ]);
+    expect(nested.evaluate().toString()).toBe('2');
+    expect(Number(numeric(nested))).toBeCloseTo(2, 12);
+  });
+
+  test.each(['ImaginaryUnit', 'NaN', 'PositiveInfinity', 'NegativeInfinity'])(
+    'the variable %s in the integrand',
+    (v) => {
+      const over = (body: unknown, upper: unknown) =>
+        value(['Integrate', ['Function', body, v], ['Limits', v, 0, upper]]);
+      expect(over(['Multiply', 2, v], 2)).toEqual(['4', '4']);
+      expect(over(['Multiply', v, ['Sin', v]], 'Pi')[0]).toBe('pi');
+    }
+  );
 });

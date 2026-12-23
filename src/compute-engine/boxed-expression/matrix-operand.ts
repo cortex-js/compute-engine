@@ -77,6 +77,41 @@ export function mayBeMatrixPowerBase(x: Expression): boolean {
 }
 
 /**
+ * Can the product of the factors `xs` be a product of matrices, so that an
+ * integer power of it is not the product of the powers of the factors?
+ * `(p·q)^2` is `p·q·p·q`, not `p^2·q^2`, when `p` and `q` are matrices.
+ *
+ * This is `true` when two factors or more can be a collection and one of them
+ * can be a matrix: the product of a matrix and a vector is a vector, whose
+ * power is element-wise. A scalar factor commutes with every factor, and the
+ * product of two lists of numbers is element-wise.
+ */
+export function mayBeMatrixProduct(xs: ReadonlyArray<Expression>): boolean {
+  const factors = xs.filter(mayBeTensorProductOperand);
+  return factors.length > 1 && factors.some(mayBeMatrixPowerBase);
+}
+
+/**
+ * Can the quotient `num/denom` be a matrix that is divided entry by entry, so
+ * that an integer power of it is not the quotient of the powers? The power of
+ * a matrix is not element-wise: `(2/q)^2` is not `4/q^2` when `q` is a matrix.
+ *
+ * This is `false` when the denominator is a scalar (`(p/2)^2` is `p^2/4`) and
+ * when no operand can be a matrix (the power of a list of numbers is
+ * element-wise). The call `g(x)` of a function that was not declared is read
+ * as a scalar here (`mayBeMatrixValued()`): `(2/g(x))^2` is `4/g(x)^2`.
+ */
+export function mayBeElementwiseMatrixQuotient(
+  num: Expression,
+  denom: Expression
+): boolean {
+  return (
+    mayBeMatrixValued(denom) ||
+    (mayBeTensorProductOperand(denom) && mayBeMatrixValued(num))
+  );
+}
+
+/**
  * Can the value of `x` be a matrix of numbers, by the type of `x`? This is
  * `true` for a symbol or a call typed `matrix`, `tensor<number>`,
  * `list<list<number>>`, a bare `list`, `list<unknown>`, `any`,
@@ -205,6 +240,21 @@ export function mayBeMatrixValued(x: Expression): boolean {
     isFunction(x, 'Matrix') ||
     x.type.facts.matrix === true ||
     typeMayHoldMatrix(x)
+  );
+}
+
+/**
+ * Can the product of `a` and `b` be a product with a matrix, where the type
+ * of one of them admits a matrix (`mayBeMatrixValued()`)? A quotient by a
+ * matrix is element-wise, so `(p/a)/b` is then not `p/(a·b)`, and `a/(p/b)`
+ * is not `(a·b)/p`. A scalar factor scales each entry, so a product with a
+ * scalar is `false`.
+ */
+export function mayBeProductWithMatrix(a: Expression, b: Expression): boolean {
+  return (
+    mayBeTensorProductOperand(a) &&
+    mayBeTensorProductOperand(b) &&
+    (mayBeMatrixValued(a) || mayBeMatrixValued(b))
   );
 }
 

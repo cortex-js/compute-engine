@@ -5,6 +5,7 @@ import {
   couldBeUnkeyedCollectionOperand,
   isFiniteIndexedCollection,
   MAX_SIZE_EAGER_COLLECTION,
+  isTuple,
   isTupleShapedType,
   isTupleWithListCoordinate,
   typeCouldBeCollection,
@@ -2635,6 +2636,42 @@ export function hasAbsentScalarOperand(
  */
 export function isAbsentScalarSymbol(x: Expression): boolean {
   return isAbsentSymbol(x);
+}
+
+/**
+ * The `incompatible-type` error for the evaluated operand `v` of a logical
+ * connective when `v` cannot be a boolean, or `undefined` when it is
+ * admitted. The canonical form refuses such an operand when its static type
+ * shows it. This function gives the same answer for a value that only the
+ * evaluation shows: `g(5)` with `g: (any) -> any`.
+ *
+ * An absent value is admitted, since a connective reads it as `False`. A
+ * value with no known type is admitted, since it can become a boolean, and so
+ * is a collection, whose cells are the operands. A tuple is refused: it is
+ * one value, and no connective maps over its components
+ * (`docs/plans/2026-12-10-tuple-is-a-point.md`).
+ *
+ * The error has the frame of `operator` at the 0-based position `index`. The
+ * lazy connectives (`library/logic.ts`) and the condition of a branch
+ * (`library/control-structures.ts`) evaluate their operands themselves, and
+ * both use this function so that they refuse the same values.
+ */
+export function nonBooleanOperandError(
+  v: Expression,
+  operator: string,
+  index: number
+): Expression | undefined {
+  if (isSymbol(v, 'True') || isSymbol(v, 'False')) return undefined;
+  if (!v.isValid || isAbsentSymbol(v)) return undefined;
+  if (!isTuple(v)) {
+    if (couldBeUnkeyedCollectionOperand(v)) return undefined;
+    // The type `missing` alone is stripped to `never`.
+    const t = stripMissingFromType(v.type.type);
+    if (t === 'never' || typesOverlap(t, 'boolean')) return undefined;
+  }
+  return withErrorFrames(v.engine.typeError('boolean', v.type, v), [
+    { operator, index: index + 1 },
+  ]);
 }
 
 /**

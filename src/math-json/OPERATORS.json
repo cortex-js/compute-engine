@@ -9799,7 +9799,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Spread(t): splice the elements of the tuple or finite list `t` into\n\nthe enclosing argument list (Epsil surface syntax: `f(...t)`).\n\nA literal tuple splices at canonicalization; a symbolic argument is\n\nspliced by the enclosing call at evaluation (step 0 of the evaluate\n\npath), which re-validates the resulting arity.",
+      "description": "Spread(t): splice the elements of the tuple or finite list `t` into\n\nthe enclosing argument list (Epsil surface syntax: `f(...t)`).\n\nA literal tuple or list splices at canonicalization; a symbolic argument is\n\nspliced by the enclosing call at evaluation (step 0 of the evaluate\n\npath), which re-validates the resulting arity.",
       "examples": [
         "Max(...(4, 9, 2))"
       ]

@@ -127,6 +127,21 @@ export function asBigint(
   return bigintValue(x as MathJsonExpression);
 }
 
+/**
+ * The integer that the number literal `x` gives as an index (a subscript), of
+ * any size, or `null`.
+ *
+ * The value of an index can be a big decimal whose exponent is too large to
+ * write out as digits (`10^600000000`): the answer is then `null`, where
+ * `asBigint()` throws. The limit is the one of a number literal
+ * (`canonicalNumber()`). An exact integer holds its digits already.
+ */
+export function asIndexInteger(x: Expression): bigint | null {
+  if (!isNumber(x)) return null;
+  if (!x.isExact && (x.bignumRe?.exponent ?? 0) > 1_000_000) return null;
+  return asBigint(x);
+}
+
 export function asBignum(expr: Expression | undefined): BigDecimal | null {
   if (expr === undefined || expr === null) return null;
   if (!isNumber(expr)) return null;

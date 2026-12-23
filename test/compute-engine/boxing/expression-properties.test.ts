@@ -297,6 +297,37 @@ describe('UNKNOWNS', () => {
     expect(unknowns).toContain('M');
     expect(unknowns).toContain('x');
   });
+
+  // CE-4109
+  it('should not list the absent values `Missing` and `Nothing`', () => {
+    const ce = new ComputeEngine();
+    expect(ce.box(['Add', 'x', 'Missing']).unknowns).toEqual(['x']);
+    expect(ce.box(['List', 1, 'Missing']).unknowns).toEqual([]);
+    expect(ce.box(['List', 1, 'Nothing']).unknowns).toEqual([]);
+    expect(ce.box(['Add', 'x', 'Missing']).freeVariables).toEqual(['x']);
+    expect(ce.box(['List', 1, 'Missing']).freeVariables).toEqual([]);
+    // An unbound occurrence
+    const raw = ce.box(['Add', 'x', 'Missing'], { form: 'raw' });
+    expect(raw.unknowns).toEqual(['x']);
+  });
+
+  it('should list a user variable named `Missing`', () => {
+    const ce = new ComputeEngine();
+    ce.pushScope();
+    ce.declare('Missing', 'real');
+    const expr = ce.box(['Add', 'x', 'Missing']);
+    expect(expr.unknowns).toEqual(['Missing', 'x']);
+    ce.popScope();
+  });
+
+  it('should fold a closed expression that holds `Missing`', () => {
+    const ce = new ComputeEngine();
+    const length = ce.box(['Length', ['List', 1, 'Missing']]);
+    expect(length.simplify().json).toEqual(2);
+    const index = ce.box(['IndexOf', ['List', 1, 'Missing'], 'Missing']);
+    expect(index.simplify().json).toEqual(2);
+    expect(index.evaluate().json).toEqual(2);
+  });
 });
 
 describe('FREE_VARIABLES', () => {
@@ -498,7 +529,11 @@ describe('SCOPED_UNKNOWNS', () => {
     ce.declare('a', 'real');
     const cases = [
       ['Block', ['Assign', 'a', ['Add', 'a', 1]], 'a'],
-      ['Block', ['Assign', ['Tuple', 'a', 'b'], ['Tuple', ['Add', 'a', 1], 2]], 'a'],
+      [
+        'Block',
+        ['Assign', ['Tuple', 'a', 'b'], ['Tuple', ['Add', 'a', 1], 2]],
+        'a',
+      ],
       ['Block', ['Typed', ['Assign', 'a', ['Add', 'a', 1]], "'real'"]],
       // A read in an earlier statement.
       [

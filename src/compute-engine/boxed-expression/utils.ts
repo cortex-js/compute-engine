@@ -62,7 +62,11 @@ import {
 import { isIterationLimitCancellation } from '../../common/interruptible.js';
 import { parse as parseLatex } from '../latex-syntax/latex-syntax.js';
 import { isTransitivelyPure } from './transitive-purity.js';
-import { isLibraryOperator, isShadowedSymbol } from '../library-shadowing.js';
+import {
+  isLibraryConstant,
+  isLibraryOperator,
+  isShadowedSymbol,
+} from '../library-shadowing.js';
 import {
   decidedInFormula,
   isUndecidedJuxtaposition,
@@ -91,6 +95,7 @@ import {
 } from './binders.js';
 import {
   isCallVariablesScope,
+  savedVariable,
   scopeActivationTemplate,
 } from './ambient-chain.js';
 import {
@@ -2150,11 +2155,34 @@ export function resolveBoundSymbols(
   // protect an earlier clause's collection or guard, where the name denotes
   // the enclosing binding.
   const ops = expr.ops;
+  // The variables of a derivative keep their names, also when they do not
+  // occur in the written formula and `D` binds nothing: a symbol of the
+  // formula can have a value that reads them. With
+  // `f(p, x) := Expand(D(p, x))`, `f(t³, 2)` is `D(t³, x)`, not `D(t³, 2)`.
+  // They are not binder names: a symbol whose value reads them is replaced.
+  const kept = withDerivativeVariables(expr, protect);
   const resolved = mapOperandsUnderBinders(expr, binderNames, (op, names) =>
-    resolveBoundSymbols(op, protect, seen, names, onlyReadingProtected)
+    resolveBoundSymbols(op, kept, seen, names, onlyReadingProtected)
   );
   if (resolved.every((op, i) => op === ops[i])) return expr;
   return rebuildCall(expr, resolved);
+}
+
+/**
+ * `names`, with the variables of `expr` when it is a call of the library `D`:
+ * the symbols after the formula, and the symbol of an order pair (`[x, 2]`).
+ */
+function withDerivativeVariables(
+  expr: Expression & FunctionInterface,
+  names: ReadonlySet<string>
+): ReadonlySet<string> {
+  if (expr.operator !== 'D' || !isLibraryOperator(expr)) return names;
+  const result = new Set(names);
+  for (const op of expr.ops.slice(1)) {
+    const variable = isFunction(op) ? op.op1 : op;
+    if (isSymbol(variable)) result.add(variable.symbol);
+  }
+  return result;
 }
 
 /**
@@ -2528,6 +2556,9 @@ const TRANSFORMER_OPERAND_HEADS = new Set([...TRANSFORMER_HEADS, 'ReplaceAll']);
  * (`reduceOrthogonalPolynomialCall()`): `Expand(x·HermiteH(2, x))` expands
  * `x·(4x² − 2)`.
  *
+ * A derivative is replaced by its closed form, when it has one:
+ * `Expand(D((x² − 1)², x))` expands `4x·(x² − 1)`.
+ *
  * The names of `protect` keep no value while the producers and the host calls
  * are evaluated (`withValueShield()`): with `x := 5`,
  * `Factor(Expand((x + 1)^2), x)` is `(x + 1)^2`, not `36`.
@@ -2677,13 +2708,13 @@ export function resolveToList(expr: Expression): Expression {
 /**
  * Evaluate each producer head of `expr` (`TRANSFORMER_OPERAND_HEADS`), each
  * closed-form call (`reduceClosedFormCall()`), each orthogonal polynomial of
- * a literal degree (`reduceOrthogonalPolynomialCall()`) and each host call
- * (`reduceHostCall()`). The symbols of the value of a host call are resolved
- * as those of the operand are (`resolveBoundSymbols()`), except the names of
- * `protect`: with `x := 5`, `Expand(x·Out(2))` reads the `x` of the value
- * `3x² − 2x − 4` as `5` too. A host call under a binder whose variable
- * would capture a symbol of its value stays as it is
- * (`hostCallValueUnder()`).
+ * a literal degree (`reduceOrthogonalPolynomialCall()`), each derivative (`D`)
+ * and each host call (`reduceHostCall()`). The symbols of the value of a
+ * derivative or of a host call are resolved as those of the operand are
+ * (`resolveBoundSymbols()`), except the names of `protect`: with `x := 5`,
+ * `Expand(x·Out(2))` reads the `x` of the value `3x² − 2x − 4` as `5` too. A
+ * host call under a binder whose variable would capture a symbol of its value
+ * stays as it is (`hostCallValueUnder()`).
  */
 function reduceProducerHeads(
   expr: Expression,
@@ -2692,12 +2723,24 @@ function reduceProducerHeads(
    * `expr`, as in `resolveBoundSymbols()`. */
   binderNames: ReadonlySet<string> = EMPTY_NAME_SET
 ): Expression {
+  // A quotation keeps its calls as written: no producer in it is evaluated
+  // here. An `Evaluate` escape in it is not run here either.
+  if (expr.operator === 'Hold' && isLibraryOperator(expr)) return expr;
   // The value of a producer can hold a symbol that it read from a value
   // (`Expand(p)` with `p := x²`): under a binder of `x`, the producer stays
   // as it is (`capturedUnder()`).
   if (TRANSFORMER_OPERAND_HEADS.has(expr.operator)) {
     const value = expr.evaluate();
     return capturedUnder(value, binderNames) ? expr : value;
+  }
+  // The derivative is a formula in its variables, also when they have a
+  // value: with `x := 5`, `D(x^3, x)` is `3x²`. Its symbols are resolved as
+  // the other symbols of the operand are. A derivative that stays a `D` call,
+  // or that a binder would capture, is read as any other call below.
+  if (expr.operator === 'D' && isLibraryOperator(expr)) {
+    const value = expr.evaluate();
+    if (value.operator !== 'D' && !capturedUnder(value, binderNames))
+      return resolveBoundSymbols(value, protect, new Set(), binderNames);
   }
   const closedForm =
     reduceClosedFormCall(expr, binderNames) ??
@@ -2870,7 +2913,7 @@ export function getImaginaryFactor(
 ): Expression | undefined {
   if (typeof expr === 'number') return undefined;
   const ce = expr.engine;
-  if (isSymbol(expr, 'ImaginaryUnit')) return ce.One;
+  if (isLibraryConstant(expr, 'ImaginaryUnit')) return ce.One;
 
   // The structure is read first, and the numeric value of the expression
   // only at the end: an exact factor (`π/3` in `e^{iπ/3}`) stays exact, and
@@ -2899,7 +2942,7 @@ export function getImaginaryFactor(
     let imaginary: Expression | undefined;
     const rest: Expression[] = [];
     for (const op of expr.ops) {
-      const im = isSymbol(op, 'ImaginaryUnit')
+      const im = isLibraryConstant(op, 'ImaginaryUnit')
         ? ce.One
         : isNumber(op) && isRealPartZero(op.numericValue) && op.isComplex
           ? imaginaryPart(op)
@@ -3514,6 +3557,9 @@ export function rebindEscaping(
  * static scope tells. With `hold h(e, bind v) = D(x^2, x) + D(e, v)`, the
  * value of `h(x^3, x)` in a function with a parameter `x` holds the `x` of the
  * scope of `h` in the first term, and the parameter in the second.
+ *
+ * In a stored lazy collection, it is the symbol that the variable held at the
+ * assignment (`savedVariablesScope()`).
  */
 export function symbolAround(
   ce: ComputeEngine,
@@ -3531,6 +3577,8 @@ export function symbolAround(
     const binding = scope?.bindings.get(name);
     return isValueDef(binding) && isBinderVariable(binding.value);
   };
+  const saved = savedVariable(template.parent, name);
+  if (saved !== undefined) return saved;
   const written = scopeOfName(template.parent);
   let around = scopeOfName(ce.context.lexicalScope);
   // A binder that is being evaluated around the node: `D(D(e, v), v)`.

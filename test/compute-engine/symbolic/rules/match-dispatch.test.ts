@@ -180,6 +180,40 @@ describe('MATCH ladder — segmentation preserves first-match-wins', () => {
   });
 });
 
+// ─── One name with several wildcard prefixes ─────────────────────────────────
+
+describe('MATCH ladder — `_r`, `__r` and `___r` are one name (CE-4219)', () => {
+  it.each([
+    [['List', 1, 2], ['List', '_r', '___r'], '"no"'],
+    [['List', 2, 2], ['List', '_r', '___r'], '2'],
+    [['List', 1, 2], ['List', '__r', '_r'], '"no"'],
+    [['List', 2, 2], ['List', '__r', '_r'], '2'],
+    [['List', 1, 2], ['List', ['List', '_r'], '___r'], '"no"'],
+    [['Range', 1, 2], ['List', '_r', '___r'], '"no"'],
+    [['List', ['Sqrt', 2], ['Sqrt', 2]], ['List', '_r', '___r'], 'sqrt(2)'],
+  ] as [MathJsonExpression, MathJsonExpression, string][])(
+    '%j with the pattern %j',
+    (subject, pattern, expected) => {
+      const expr: MathJsonExpression = [
+        'Match',
+        subject,
+        ['MatchCase', pattern, 'r'],
+        ['MatchCase', '_', { str: 'no' }],
+      ];
+      expect(ladder(expr)).toBe(expected);
+      expect(reference(expr)).toBe(expected);
+    }
+  );
+
+  it('they are separate wildcards for `match()`', () => {
+    const captures = ce
+      .box(['List', 1, 2])
+      .match(ce.box(['List', '_r', '___r'], { form: 'raw' }));
+    expect(captures?._r.toString()).toBe('1');
+    expect(captures?.___r.toString()).toBe('2');
+  });
+});
+
 // ─── Faithfulness of the fast tiers vs the tier-3 reference ──────────────────
 
 describe('MATCH ladder — number equality follows the matcher (isEqual)', () => {

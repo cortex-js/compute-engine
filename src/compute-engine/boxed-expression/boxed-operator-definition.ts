@@ -2796,9 +2796,10 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
       def.effects === undefined
         ? UNSTATED_EFFECTS
         : { stated: true, effects: normalizeStatedEffectSet(def.effects) };
-    // Whether the body inference below positively observed a draw. Only the
-    // inference sets it: an explicit declaration is authoritative on its own.
-    let inferredDraws = false;
+    // Whether the body inference below positively observed a draw. Only an
+    // inference sets it (that of a clause set runs before the definition is
+    // made): an explicit declaration is authoritative on its own.
+    let inferredDraws = def._observedDraws === true;
     // Annotation provenance (`docs/EFFECTS-MODEL.md`, "Annotation provenance").
     // The `effects:` field is one of the two spellings that make the effect set
     // a CONTRACT; the other — an effect-bearing specifier on the signature — is

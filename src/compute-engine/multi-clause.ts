@@ -371,6 +371,37 @@ function clauseExceedsRow(
   return !inferred.unresolvedHead && !isEffectSubset(inferred.effects, row);
 }
 
+/** Refuse `literal`, a clause of `id`, when it breaks the effects that the
+ * declaration of `id` states: `stated`, the effects of the clause's own
+ * specifier, and the effects of its body must be in `declared`. A body that
+ * is within `declared` but exceeds `stated` breaks the clause's own
+ * specifier. The effects of a body with an unresolved head are trusted.
+ *
+ * For `declared`, a call of `id` in the body adds nothing. For `stated`, it has
+ * the declared effects, because it can select another clause. */
+function assertClauseWithinDeclaredEffects(
+  ce: IComputeEngine,
+  id: string,
+  literal: Expression,
+  stated: EffectSet | undefined,
+  declared: EffectSet
+): void {
+  const walk = inferFunctionLiteralEffects(ce, literal, { selfName: id });
+  const effects = unionEffectSets(
+    stated,
+    walk.unresolvedHead ? undefined : walk.effects
+  );
+  if (!isEffectSubset(effects, declared))
+    throw new EffectContractError(id, declared, effects);
+  if (stated === undefined) return;
+  const own = inferFunctionLiteralEffects(ce, literal);
+  if (!own.unresolvedHead && !isEffectSubset(own.effects, stated))
+    throw new ClauseDefinitionError(
+      'incompatible-clause-effects',
+      clauseEffectsExceededMessage(id)
+    );
+}
+
 //
 // ─── Declare-then-define (§4.3a) ──────────────────────────────────────────
 //
@@ -443,9 +474,21 @@ export function declaredSignatureOf(
       !def.operator._derivedSignature &&
       (def.operator as { _lambdaLiteral?: Expression })._lambdaLiteral !==
         undefined
-    )
+    ) {
       t = def.operator._signatureSkeleton ?? def.operator.signature.type;
-    else return undefined;
+      // With no declared effects, the effects on the signature are those of the
+      // walk of the literal, or of a `pure` or `drawsRandom` flag. They
+      // describe that literal, and do not bound the effects of the clauses.
+      if (
+        !def.operator.effectsDeclared &&
+        typeof t === 'object' &&
+        t.kind === 'signature' &&
+        t.effects !== undefined
+      ) {
+        const { effects: _inferred, ...bare } = t;
+        t = bare;
+      }
+    } else return undefined;
   }
   if (typeof t !== 'object' || t.kind !== 'signature') return undefined;
   // G2 (generic-function-literals design §2.6, rule 4): a `typeParams`-carrying
@@ -1024,6 +1067,19 @@ export function defineFunctionClause(
       );
   }
 
+  // Effects that the declaration of `id` states bound each clause. A clause can
+  // have fewer effects, in its body and in its own specifier. This is checked
+  // before the single-clause install below, which does not compare the body
+  // with the specifier of the clause when the declaration states effects.
+  if (declared?.effects !== undefined)
+    assertClauseWithinDeclaredEffects(
+      ce,
+      id,
+      literal,
+      incomingExplicit,
+      declared.effects
+    );
+
   // §4.2: a SINGLE clause keeps today's single-function representation —
   // no behavior change until a second clause exists. Assignment installs
   // the ordinary user-function definition (operator slot, `_lambdaLiteral`),
@@ -1110,7 +1166,14 @@ export function defineFunctionClause(
   }
 
   // ── Effect-row state machine (D5) ──
-  if (incomingExplicit !== undefined) {
+  //
+  // When the declaration of `id` states effects, they are the row, whatever
+  // the clauses do: the installed signature is the declaration, so a row
+  // computed from the clauses would disagree with it. The clause was checked
+  // against it above.
+  if (declared?.effects !== undefined) {
+    effectRow.explicit = declared.effects;
+  } else if (incomingExplicit !== undefined) {
     if (effectRow.explicit === undefined) {
       effectRow.explicit = incomingExplicit; // establish (prospective)
     } else if (!sameEffectSet(effectRow.explicit, incomingExplicit)) {
@@ -1130,7 +1193,11 @@ export function defineFunctionClause(
   // boxed literal reads a recursive call to `id`, which has no definition
   // yet, as `any`. A body whose walk sees another unresolved head cannot
   // be checked, and its row is trusted, as on the plain route.
-  if (effectRow.explicit !== undefined)
+  //
+  // A row that the declaration states does not change, so each clause was
+  // checked against it when it was added. It is not checked again: a clause
+  // that was trusted because of an unresolved head stays trusted.
+  if (declared?.effects === undefined && effectRow.explicit !== undefined)
     for (const c of clauses)
       if (clauseExceedsRow(ce, id, c.literal, effectRow.explicit))
         throw new ClauseDefinitionError(
@@ -1164,7 +1231,7 @@ export function defineFunctionClause(
   // clause specifier or a symbol row established by an earlier clause (D5), or
   // an effect-carrying declared signature. Those are checked against every
   // clause by the subset test above instead.
-  if (effectRow.explicit === undefined && declared?.effects === undefined) {
+  if (effectRow.explicit === undefined) {
     const inferred = inferFunctionLiteralEffects(ce, incoming.literal, {
       selfName: id,
     });
@@ -1466,14 +1533,13 @@ function installClauseList(
   // With no stated row, the row is the union of the walks of the bodies, with
   // `id` as the self-name: a recursive call adds nothing (an unresolved head
   // still adds `any`).
+  const walks = clauses.map((c) =>
+    inferFunctionLiteralEffects(ce, c.literal, { selfName: id })
+  );
   const row =
     effectRow.explicit ??
-    clauses.reduce<EffectSet | undefined>(
-      (acc, c) =>
-        unionEffectSets(
-          acc,
-          inferFunctionLiteralEffects(ce, c.literal, { selfName: id }).effects
-        ),
+    walks.reduce<EffectSet | undefined>(
+      (acc, walk) => unionEffectSets(acc, walk.effects),
       undefined
     );
 
@@ -1640,6 +1706,11 @@ function installClauseList(
     // their parameter slots read the signatures of the clauses
     // (`wholeCollectionSlotArm()`, `effects-inference.ts`).
     _isMultiClause: true,
+    // The random frame of an unfinished call is kept when a body draws or
+    // reads the frame, also when the row is `any`, as for a function with one
+    // definition.
+    _observedDraws: walks.some((walk) => walk.draws),
+    readsRandomFrame: walks.some((walk) => walk.readsRandomFrame),
     // The clauses of one name bind a collection argument whole (an overload
     // set is the exception to P3 of the parameter-binding model): the
     // argument selects the clause, so the annotation of one clause does not

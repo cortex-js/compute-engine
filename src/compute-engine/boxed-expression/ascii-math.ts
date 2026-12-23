@@ -8,6 +8,7 @@ import type {
 import type { BigDecimal } from '../../big-decimal/index.js';
 
 import { isOffsetReadingJson, machineValue } from '../../math-json/utils.js';
+import { startsNameAfterNumber } from '../../math-json/symbols.js';
 import { isRational } from '../numerics/rationals.js';
 import { CHAINABLE_COMPARISONS } from '../latex-syntax/comparison-chain.js';
 import {
@@ -1457,9 +1458,13 @@ function joinMul(lhs: string, rhs: string) {
 
   if (rhs.startsWith('-') || rhs.startsWith('+')) rhs = `(${rhs})`;
 
-  // Is it a sequence of digits (integer) followed by a non-digit?
-  // e.g. 2x, 3y, 4z, etc.
-  if (lhs.match(/^[-+]?\d+$/) && rhs.match(/^[a-zA-Z(]/)) return lhs + rhs;
+  // Is it a sequence of digits (integer) followed by a name or a group?
+  // e.g. 2x, 3θ, 4(x + 1), etc.
+  if (
+    /^[-+]?\d+$/.test(lhs) &&
+    (rhs.startsWith('(') || startsNameAfterNumber(lhs, rhs))
+  )
+    return lhs + rhs;
   return `${lhs} * ${rhs}`;
 }
 

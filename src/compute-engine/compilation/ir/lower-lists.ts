@@ -53,7 +53,10 @@ import {
   signatureOf,
   type OperatorRow,
 } from './operators.js';
-import { isLibraryLowering } from '../../library-shadowing.js';
+import {
+  isLibraryConstant,
+  isLibraryLowering,
+} from '../../library-shadowing.js';
 import { isTupleOrTupleUnionShapedType } from '../../collection-utils.js';
 import {
   decline,
@@ -3199,7 +3202,7 @@ export function listLowering(
     const p =
       o === undefined
         ? 2
-        : isSymbol(o, 'PositiveInfinity')
+        : isLibraryConstant(o, 'PositiveInfinity')
           ? Infinity
           : isNumber(o) && o.im === 0
             ? o.re
@@ -3924,7 +3927,8 @@ export function listLowering(
       !l ||
       !literalList(cx, l) ||
       l.ops.some(
-        (x) => !isAbsentSymbol(x) && !isNumber(x) && !isSymbol(x, 'NaN')
+        (x) =>
+          !isAbsentSymbol(x) && !isNumber(x) && !isLibraryConstant(x, 'NaN')
       )
     )
       decline(e, 'an ordering with unresolved `Missing` positions');

@@ -728,9 +728,10 @@ In a call, a **tuple** or a finite **list** spreads, so a rest parameter,
 which holds a list, forwards its arguments: `(...args) => g(...args)`.
 Another value (a number, a string, a set, a dictionary) is an
 `incompatible-type` error: spread a set with `...listFrom(s)`. A
-literal tuple splices immediately; a symbolic argument is spliced when the call evaluates,
+literal tuple or list splices immediately: `f(...[x, y])` is the call `f(x, y)`,
+also in a formula, as in `D(f(...[x, y]), x)`. A symbolic argument is spliced when the call evaluates,
 and until then the call stays symbolic (the spread never binds positionally
-to a single parameter).
+to a single parameter). A call with a named argument does not accept a spread.
 
 In a **list literal** or the arguments of **`set(…)`**, `...` splices a
 collection — a list, a set, a range:

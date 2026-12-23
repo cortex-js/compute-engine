@@ -96,6 +96,18 @@ export function isValidSymbol(s: string): boolean {
   return /^[\p{XIDS}_]\p{XIDC}*$/u.test(s);
 }
 
+/**
+ * Whether `text`, written directly after the decimal number `num`, starts a
+ * name: `2x`, `2θ`. The number would take a first letter that reads as an
+ * exponent (`2e3`, `2p3`) or as a base prefix (`0x1`, `0b1`). A modifier
+ * letter is excluded because it reads as an exponent or a subscript (`2ⁿ`).
+ */
+export function startsNameAfterNumber(num: string, text: string): boolean {
+  if (!/^(?!\p{Lm})\p{XIDS}/u.test(text)) return false;
+  if (/^[eEpP]\p{Nd}/u.test(text)) return false;
+  return !(/^[-+]?0$/.test(num) && /^[bBxX]/.test(text));
+}
+
 const VS16 = '\\u{FE0F}'; // Variation Selector-16, forces emoji presentation
 const KEYCAP = '\\u{20E3}'; // Combining Enclosing Keycap
 const ZWJ = '\\u{200D}'; // Zero Width Joiner

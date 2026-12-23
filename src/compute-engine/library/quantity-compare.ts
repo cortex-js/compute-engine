@@ -92,6 +92,14 @@ export type QuantityCompareOptions = {
  * decide, the result is `undefined` (`2.5/π m` and `250/π cm`), except for
  * a tie within a tolerance above 0.
  *
+ * The conversion of a float between `rad` and `deg` has a power of π. A
+ * machine number in the coarser unit is compared by the doubles only, so
+ * `180 deg` and `3.141592653589793 rad` are equal. The rounding of the doubles
+ * can still separate an angle and its rounded value: `15 deg` is not equal to
+ * `0.2617993877991494 rad`. A big decimal with more digits than its double
+ * keeps them: `180 deg` is less than `3.14159265358979323849 rad`
+ * (`orderOfBigDecimal()`).
+ *
  * With `exact`, two exact magnitudes of logarithmic units with no exact
  * conversion (`dB` and `Np`, whose factor `ln(10)/20` is irrational) are
  * compared by their machine numbers with no tolerance, and a difference within the rounding
@@ -413,7 +421,9 @@ function isInexactConstant(x: Expression): boolean {
  * unit of `a` when `toUnitOfA`), with exact arithmetic. The factor of the
  * conversion is positive, so the order of the converted values is the order
  * of the quantities. Two values within `tolerance` of each other are a tie
- * (see `orderWithin()`).
+ * (see `orderWithin()`). A big decimal in the coarser unit, when the factor has
+ * a power of π, is ordered by `orderOfBigDecimal()`, which converts the other
+ * magnitude.
  */
 function orderByConversion(
   aMag: Expression,
@@ -428,36 +438,98 @@ function orderByConversion(
     : [aMag, aUnit, bMag, bUnit];
   const map = exactUnitConversion(fromUnit, toUnit);
   if (map === null) return undefined;
-  const ce = aMag.engine;
-  let converted = from;
-  if (
-    map.factor[0] !== map.factor[1] ||
-    map.piPower !== 0 ||
-    map.offset[0] !== 0n
-  ) {
-    // The canonical forms of `Multiply` and `Add` fold exact number
-    // literals, and keep an exact constant expression exact. A float is not
-    // folded at canonicalization: the evaluation computes it. The factor of
-    // a conversion between two angle units can have a power of π (`rad` to
-    // `deg` is `180·π⁻¹`): the converted value of an exact magnitude is
-    // then an exact constant expression (`180·π⁻¹·π` is `180`), which
-    // `orderWithin()` compares with enclosures at a raised precision.
-    const factor =
-      map.piPower === 0
-        ? [ce.number(map.factor)]
-        : [
-            ce.number(map.factor),
-            ce.function('Power', [ce.Pi, ce.number(map.piPower)]),
-          ];
-    converted = ce.function('Add', [
-      ce.function('Multiply', [...factor, from]),
-      ce.number(map.offset),
-    ]);
-    if (!isExactMagnitude(converted)) converted = converted.evaluate();
-  }
-  const order = orderWithin(converted, to, tolerance);
+  const converted = convertMagnitude(from, map);
+  let order: -1 | 0 | 1 | undefined;
+  if (map.piPower !== 0 && hasMoreDigitsThanDouble(from)) {
+    const inverse = exactUnitConversion(toUnit, fromUnit);
+    if (inverse === null) return undefined;
+    order = orderWithin(from, to, tolerance, (u, v) =>
+      orderOfBigDecimal(u, converted, v, inverse)
+    );
+  } else order = orderWithin(converted, to, tolerance);
   if (order === undefined || order === 0) return order;
   return toUnitOfA ? (-order as -1 | 1) : order;
+}
+
+/**
+ * The magnitude `x` converted to another unit by `map`, the result of
+ * `exactUnitConversion()`.
+ *
+ * The canonical forms of `Multiply` and `Add` fold exact number literals, and
+ * keep an exact constant expression exact. A float is not folded at
+ * canonicalization: the evaluation computes it. The factor of a conversion
+ * between two angle units can have a power of π (`rad` to `deg` is
+ * `180·π⁻¹`): the converted value of an exact magnitude is then an exact
+ * constant expression (`180·π⁻¹·π` is `180`), which `orderWithin()` compares
+ * with enclosures at a raised precision, and the converted value of a float is
+ * a constant expression with a float leaf.
+ */
+function convertMagnitude(
+  x: Expression,
+  map: NonNullable<ReturnType<typeof exactUnitConversion>>
+): Expression {
+  if (
+    map.factor[0] === map.factor[1] &&
+    map.piPower === 0 &&
+    map.offset[0] === 0n
+  )
+    return x;
+  const ce = x.engine;
+  const factor =
+    map.piPower === 0
+      ? [ce.number(map.factor)]
+      : [
+          ce.number(map.factor),
+          ce.function('Power', [ce.Pi, ce.number(map.piPower)]),
+        ];
+  const converted = ce.function('Add', [
+    ce.function('Multiply', [...factor, x]),
+    ce.number(map.offset),
+  ]);
+  return isExactMagnitude(converted) ? converted : converted.evaluate();
+}
+
+/**
+ * True when `x` is a big decimal with digits that its double does not have
+ * (`3.14159265358979323849`, `3.2·10⁴⁰⁰`). False for a machine number, also
+ * when a big decimal holds it: the engine reads the JavaScript number
+ * `3.141592653589793` as the decimal of these digits.
+ */
+function hasMoreDigitsThanDouble(x: Expression): boolean {
+  if (!isNumber(x) || x.isExact) return false;
+  const v = x.numericValue;
+  if (typeof v === 'number' || v.bignumRe === undefined) return false;
+  return !Number.isFinite(v.re) || !v.bignumRe.eq(v.re);
+}
+
+/**
+ * The order of the big decimal `u` and the magnitude `v`, whose units differ by
+ * a power of π (`rad` and `deg`). `converted` is `u` in the unit of `v`, and
+ * `inverse` converts `v` to the unit of `u`.
+ *
+ * An exact `v` is converted, not `u`: the converted value stays exact, so the
+ * only rounding is the one of `u`. So `180 deg` has the order of `π rad` beside
+ * a big decimal in `rad`.
+ *
+ * Both conversions round when `v` is a float too. The two values are then equal
+ * when either one, converted, is equal to the other at the working precision,
+ * and the order of the two conversions is the same otherwise.
+ *
+ * `undefined` when `v` is a constant expression with a float leaf (`2.5/π`).
+ */
+function orderOfBigDecimal(
+  u: Expression,
+  converted: Expression,
+  v: Expression,
+  inverse: NonNullable<ReturnType<typeof exactUnitConversion>>
+): -1 | 0 | 1 | undefined {
+  const w = convertMagnitude(v, inverse);
+  if (isExactMagnitude(v)) return orderOf(u, w);
+  if (!isNumber(v)) return undefined;
+  const order = orderOf(u, w.N());
+  const reverse = orderOf(converted.N(), v);
+  if (order === undefined || reverse === undefined) return undefined;
+  return order === reverse ? order : 0;
 }
 
 /**
@@ -469,20 +541,25 @@ function orderByConversion(
  * same two values without units (`cmp()`). Two values within `tolerance` of
  * each other are a tie: `v − tolerance ≤ u ≤ v + tolerance`, with
  * `tolerance` read as the exact decimal number it stands for.
+ *
+ * `compare` gives the order of `u` and `v`, and of `u` and `v ± tolerance`. A
+ * caller replaces it when `u` and `v` are in two units: `tolerance` is then in
+ * the unit of `v`.
  */
 function orderWithin(
   u: Expression,
   v: Expression,
-  tolerance: number
+  tolerance: number,
+  compare: (u: Expression, v: Expression) => -1 | 0 | 1 | undefined = orderOf
 ): -1 | 0 | 1 | undefined {
-  const order = orderOf(u, v);
+  const order = compare(u, v);
   if (order === undefined || order === 0 || tolerance === 0) return order;
   const t = decimalFraction(tolerance);
   if (t === null) return undefined;
   const ce = u.engine;
   let bound = ce.function('Add', [v, ce.number(order > 0 ? t : [-t[0], t[1]])]);
   if (!isExactMagnitude(bound)) bound = bound.evaluate();
-  const toBound = orderOf(u, bound);
+  const toBound = compare(u, bound);
   if (toBound === undefined) return undefined;
   const within = order > 0 ? toBound <= 0 : toBound >= 0;
   return within ? 0 : order;
@@ -495,10 +572,12 @@ function orderWithin(
  *  order of the same two values without units (`cmp()`).
  *
  *  A constant expression with a float leaf has no order here: it can be the
- *  result of a conversion between angle units (`3.141592653589793 rad` is
- *  `180·3.141592653589793/π deg`), which must stay equal to `180 deg`.
- *  So a tie is not transitive across angle units: `180 deg` is equal to that
- *  float and to `π rad`, and the float is less than `π rad`. */
+ *  result of a conversion between angle units of a machine number
+ *  (`3.141592653589793 rad` is `180·3.141592653589793/π deg`), which must stay
+ *  equal to `180 deg`. So a tie is not transitive across angle units:
+ *  `180 deg` is equal to that float and to `π rad`, and the float is less than
+ *  `π rad`. A big decimal with more digits than a double is ordered by
+ *  `orderOfBigDecimal()`. */
 function orderOf(u: Expression, v: Expression): -1 | 0 | 1 | undefined {
   if (isNumber(u) && isNumber(v)) return orderOfNumbers(u, v);
   if (isExactMagnitude(u) && isExactMagnitude(v))

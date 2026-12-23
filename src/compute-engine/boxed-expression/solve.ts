@@ -20,6 +20,7 @@ import {
   sym,
   hasInferredType,
 } from './type-guards.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 import { typeWithFacts } from './constraint-subject.js';
 import { conditionalValue, restrictionParts } from './conditional-value.js';
 import {
@@ -1391,8 +1392,26 @@ function floatRoot(root: Expression): Expression {
  * matcher can't invert). Symbolic denominators (`h`, `x+2`, `x`, …) keep the
  * original behavior exactly.
  */
-function clearDenominators(expr: Expression, _variable?: string): Expression {
+function clearDenominators(expr: Expression, x: string): Expression {
   if (!isFunction(expr, 'Add')) return expr;
+
+  // The numerator and the denominator of a term. `numeratorDenominator` does
+  // not split the quotient `1/x^2` when `x` is declared `any`, because its
+  // value can be a matrix. The unknown of an equation is a number, so a
+  // quotient by an expression of the unknown is split here.
+  const split = (term: Expression): [Expression, Expression] => {
+    if (isFunction(term, 'Negate')) {
+      const [num, denom] = split(term.op1);
+      return [num.neg(), denom];
+    }
+    if (
+      isFunction(term, 'Divide') &&
+      isLibraryOperator(term, 'Divide') &&
+      term.op2.has(x)
+    )
+      return [term.op1, term.op2];
+    return term.numeratorDenominator;
+  };
 
   const ops = expr.ops;
   if (ops.length === 0) return expr;
@@ -1403,7 +1422,7 @@ function clearDenominators(expr: Expression, _variable?: string): Expression {
   // would become `1^x e^x - 5·1^x`, which no root template matches).
   // Exact numeric-literal denominators are skipped (see the doc comment).
   const denominators = ops
-    .map((op) => op.denominator)
+    .map((op) => split(op)[1])
     .filter(
       (d) =>
         !d.isSame(1) &&
@@ -1454,7 +1473,16 @@ function clearDenominators(expr: Expression, _variable?: string): Expression {
   // numerator (e.g. `2x·(x+2)` → `2x²+4x`), which then fails to cancel against
   // the denominator during simplify. Per-term multiplication lets each
   // `p(x)/q(x) · lcm` cancel cleanly (e.g. `2x/(x+2) − 1` → `x − 2`).
-  const clearedOps = ops.map((op) => op.mul(lcm).simplify());
+  // The product of `1/x^2` and `x^2` does not cancel when `x` is declared
+  // `any`: such a term is its numerator times the other factors of the LCM.
+  const clearedOps = ops.map((op) => {
+    const [num, denom] = split(op);
+    if (denom.isSame(op.denominator)) return op.mul(lcm).simplify();
+    return lcmFactors
+      .filter((factor) => !factor.isSame(denom))
+      .reduce((product, factor) => product.mul(factor), num)
+      .simplify();
+  });
   return expr.engine.function('Add', clearedOps).simplify();
 }
 
@@ -5710,7 +5738,7 @@ function univariateRoots(
 
   // Clear denominators to enable matching of expressions like F - 3x/h = 0
   {
-    const cleared = clearDenominators(expr);
+    const cleared = clearDenominators(expr, x);
     if (trace && !cleared.isSame(expr))
       traceStep(trace, 'solve.clear-denominators', asEquation(cleared, x));
     expr = cleared;

@@ -219,7 +219,10 @@ export function bodyReadBeforeInstall(
  * no statement, so it reads the refusal here. A `function` statement of a
  * block or of a function body installs no clause: it is recorded here when
  * its literal states effects that its body breaks, which the evaluate route
- * refuses too. Weakly keyed on the canonical statement.
+ * refuses too. A clause whose install the canonical route skips (a generic
+ * clause, or a clause after a refused one) is recorded by the static checker
+ * (`installClauseForCheck()`, `library/core.ts`). Weakly keyed on the canonical
+ * statement.
  *
  * The contract that the body breaks is recorded with the error when the
  * refusal is an effect contract (not `incompatible-clause-effects`): the

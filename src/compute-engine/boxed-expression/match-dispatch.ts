@@ -27,6 +27,7 @@ import {
   isWildcard,
   NUMBER_LITERAL_SYMBOLS,
   numberPatternMatches,
+  sameNameKeys,
   wildcardName,
   wildcardType,
 } from './pattern-utils.js';
@@ -182,6 +183,7 @@ export interface CompiledCase {
   tier: Tier;
   captureKeys: string[]; // wildcard keys, in capture order
   captureNames: string[]; // bare parameter names, parallel to `captureKeys`
+  sameNameKeys: [string, string][]; // the pairs of `sameNameKeys()`
   hasGuard: boolean;
   // Raw (held) case operands. Both the interpreter (`caseClosure()`) and the
   // compiler (`buildCaseClosure()`) build their guard/body closures from
@@ -474,11 +476,16 @@ export function evaluateMatchReference(
     const names = captures.map((c) => c.name);
     const keys = captures.map((c) => c.key);
     const guard = vc.guard;
+    const sameName = sameNameKeys(vc.pattern);
     const sub =
-      guard === undefined
+      guard === undefined && sameName.length === 0
         ? matchPattern(ce, subject, vc.pattern)
         : firstAccepted(
-            guardTest(ce, () => buildCaseClosure(ce, guard, names), keys),
+            sameNameTest(
+              sameName,
+              guard &&
+                guardTest(ce, () => buildCaseClosure(ce, guard, names), keys)
+            ),
             (accept) =>
               matchPattern(ce, subject, vc.pattern, {
                 accept,
@@ -642,6 +649,24 @@ function guardTest(
   };
 }
 
+/** The test of a match of a pattern that uses one name for several keys
+ * (`sameNameKeys()`): the captures of each pair of keys must be the same, by the
+ * comparison that the matcher makes for a repeated key. `guard`, the test of the
+ * guard, is asked only when they are. */
+function sameNameTest(
+  pairs: ReadonlyArray<[string, string]>,
+  guard: ((sub: Substitution) => boolean) | undefined
+): (sub: Substitution) => boolean {
+  return (sub) =>
+    pairs.every(([first, key]) => {
+      const a = sub[first];
+      const b = sub[key];
+      if (a === undefined || b === undefined) return false;
+      return addCapture({ [first]: a }, first, b);
+    }) &&
+    (guard === undefined || guard(sub));
+}
+
 /**
  * The test of one capture by the type (`n: integer`) or the membership
  * (`n in xs`) that the pattern gives to its name. The parser writes these as
@@ -706,10 +731,10 @@ function captureTest(
 
 /** Run a compiled case of the `Match` operands `ops` against `subject`. The
  * result is the value of the body when the case is selected, the
- * `match-search-limit` error when the search for a match that the guard accepts
- * stops at its limit, or `undefined` to fall through to the next case. The body
- * is built with the narrowing that the type tests of the cases prove there
- * (`matchCaseNarrowing()`). */
+ * `match-search-limit` error when the search for a match that the guard and
+ * `sameNameTest()` accept stops at its limit, or `undefined` to fall through to
+ * the next case. The body is built with the narrowing that the type tests of the
+ * cases prove there (`matchCaseNarrowing()`). */
 function runCase(
   ce: ComputeEngine,
   cc: CompiledCase,
@@ -718,24 +743,34 @@ function runCase(
   options: HandlerOptions
 ): Expression | undefined {
   let stopped = false;
-  const sub = cc.hasGuard
-    ? firstAccepted(
-        guardTest(ce, () => caseClosure(ce, cc, ops, 'guard'), cc.captureKeys),
-        (accept) =>
-          matchCompiled(ce, cc, subject, options, {
-            accept,
-            onSearchLimit: () => (stopped = true),
-            captureTest: captureTest(
-              ce,
-              cc.guard,
-              cc.captureKeys.map((key, i) => ({
-                key,
-                name: cc.captureNames[i],
-              }))
-            ),
-          })
-      )
-    : matchCompiled(ce, cc, subject, options);
+  const sub =
+    cc.hasGuard || cc.sameNameKeys.length > 0
+      ? firstAccepted(
+          sameNameTest(
+            cc.sameNameKeys,
+            cc.hasGuard
+              ? guardTest(
+                  ce,
+                  () => caseClosure(ce, cc, ops, 'guard'),
+                  cc.captureKeys
+                )
+              : undefined
+          ),
+          (accept) =>
+            matchCompiled(ce, cc, subject, options, {
+              accept,
+              onSearchLimit: () => (stopped = true),
+              captureTest: captureTest(
+                ce,
+                cc.guard,
+                cc.captureKeys.map((key, i) => ({
+                  key,
+                  name: cc.captureNames[i],
+                }))
+              ),
+            })
+        )
+      : matchCompiled(ce, cc, subject, options);
   if (sub === null) return stopped ? searchLimitError(ce, subject) : undefined;
 
   const args = cc.captureKeys.map((k) => sub[k] ?? ce.Nothing);
@@ -1096,6 +1131,7 @@ function buildMatchPlan(
     const base: Omit<CompiledCase, 'tier'> = {
       captureKeys,
       captureNames: names,
+      sameNameKeys: sameNameKeys(patternRaw),
       hasGuard,
       guard,
       body,
@@ -1431,8 +1467,9 @@ function dictEntry(
   return undefined;
 }
 
-/** True if a shape binds the same name twice (a non-linear pattern — excluded
- * from tier 2). */
+/** True if a shape binds the same key twice (a non-linear pattern — excluded
+ * from tier 2). `_r` and `___r` are two keys: a shape captures both, and
+ * `sameNameTest()` compares them. */
 function hasRepeatedKeys(node: ShapeNode): boolean {
   const seen = new Set<string>();
   let dup = false;

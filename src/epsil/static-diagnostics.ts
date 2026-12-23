@@ -1770,7 +1770,7 @@ function canonicalizationDiagnostics(
       if (name !== undefined) lastFunctionStatement.set(name, index);
     });
 
-    const genericClauses = genericClauseDiagnostics(
+    const triedClauses = tryClausesOfSkippedNames(
       ce,
       statements,
       boxedStatements,
@@ -1897,7 +1897,7 @@ function canonicalizationDiagnostics(
         redefinition === undefined &&
         constantClause === undefined &&
         !importConflicts.byStatement.has(order[statementIndex])
-          ? genericClauses.get(statementIndex)
+          ? triedClauses.get(statementIndex)?.genericClause
           : undefined;
 
       // A clause refused because of a generic function is no redefinition, and
@@ -1909,7 +1909,8 @@ function canonicalizationDiagnostics(
               statement,
               boxed,
               source,
-              clausesInThisUnit
+              clausesInThisUnit,
+              triedClauses.get(statementIndex)?.installed
             )
           : undefined;
       if (clauseRedefinition !== undefined)
@@ -3904,7 +3905,7 @@ function forgetReplacedClauses(
  * - a GENERIC clause, or one landing on a generic definition. Rule G2 makes
  *   generic functions single-clause, so a second one is refused as
  *   `generic-clause-unsupported`, which names the real constraint:
- *   `genericClauseDiagnostics()` reports it.
+ *   `tryClausesOfSkippedNames()` finds it.
  * - anything whose canonical form is not the expected `DefineFunction(name,
  *   Function(…))` — a malformed definition the run diagnoses on its own terms.
  *
@@ -3920,6 +3921,10 @@ function forgetReplacedClauses(
  * the recording only, never on the report: a clause the discipline itself
  * refuses is marked skipped too, and that one is exactly what must be reported.
  *
+ * The marker is on the name, so it also covers the clauses that the run
+ * accepts. `installed` tells whether the run accepts this clause, for a name
+ * whose clauses `tryClausesOfSkippedNames()` tried; it replaces the marker.
+ *
  * See `docs/TYPE-SYSTEM.md`.
  */
 function clauseRedefinitionDiagnostic(
@@ -3927,7 +3932,8 @@ function clauseRedefinitionDiagnostic(
   statement: MathJsonExpression,
   boxed: ReturnType<ComputeEngine['box']> | undefined,
   source: string,
-  clauses: Map<string, ClauseSite[]>
+  clauses: Map<string, ClauseSite[]>,
+  installed: boolean | undefined
 ): ParsingDiagnostic | undefined {
   if (operator(statement) !== 'DefineFunction') return undefined;
   // The NAME and the RANGE come from the raw statement (the canonical tree
@@ -3948,7 +3954,7 @@ function clauseRedefinitionDiagnostic(
   );
 
   if (first === undefined) {
-    if (!canonInstallSkipped(ce.lookupDefinition(name))) {
+    if (installed ?? !canonInstallSkipped(ce.lookupDefinition(name))) {
       defined.push({ signature, range });
       clauses.set(name, defined);
     }
@@ -3972,31 +3978,43 @@ function clauseRedefinitionDiagnostic(
   };
 }
 
+/** What the run does with a clause that the static pass tried to install.
+ * `genericClause` is the diagnostic of a clause that the run refuses with
+ * `generic-clause-unsupported`. */
+type TriedClause = { installed: boolean; genericClause?: ParsingDiagnostic };
+
 /**
- * The top-level `function` statements that the run refuses with
- * `generic-clause-unsupported`, by their index in `statements`: a generic
- * function has one clause (rule G2, `defineFunctionClause()`), so a second
- * definition of a name is refused when one of the two is generic.
+ * Try the clauses that the canonical route of `DefineFunction` skips, and
+ * give the result of each one by its index in `statements`. The canonical
+ * route skips each clause of a generic function, and each clause of a name
+ * that follows a refused one, so it does not find their refusals. Here every
+ * top-level `function` statement of such a name is installed in the order of
+ * the run, in the scope of the pass, and the refusal is the one of the
+ * install.
  *
- * The canonical route of `DefineFunction` skips the install of each clause of
- * a generic function, so it does not find the refusal. Here the statements of
- * each such name are installed in the order of the run, in the scope of the
- * pass, and the refusal is the one of the install. So a first definition that
- * the run refuses for another reason (an attribute, its effects, a signature
- * that it does not fit) does not count as a definition. That other error is
- * not reported here.
+ * Two refusals are found:
+ * - `generic-clause-unsupported`: a generic function has one clause (rule G2,
+ *   `defineFunctionClause()`), so a second definition of a name is refused
+ *   when one of the two is generic. A first definition that the run refuses
+ *   for another reason (an attribute, its effects, a signature that it does
+ *   not fit) does not count as a definition.
+ * - The effects of the body, recorded on the canonical statement
+ *   (`installClauseForCheck()`). The caller reports it with those that the
+ *   canonical route recorded.
  *
- * Only the names that can have such a refusal are installed: those with two
- * definitions in the program, and those that an earlier program on the same
- * engine defined.
+ * A generic function that has another definition, in this program or in an
+ * earlier one on the same engine, stays installed: the second read of a body
+ * (`secondReadOfBody()`) checks a call of the function against it. The
+ * definitions of the other names are put back, so that the rest of the pass
+ * reads them as the canonical route left them.
  */
-function genericClauseDiagnostics(
+function tryClausesOfSkippedNames(
   ce: ComputeEngine,
   statements: readonly MathJsonExpression[],
   boxedStatements: readonly ReturnType<ComputeEngine['box']>[],
   source: string
-): Map<number, ParsingDiagnostic> {
-  const result = new Map<number, ParsingDiagnostic>();
+): Map<number, TriedClause> {
+  const result = new Map<number, TriedClause>();
   const byName = new Map<string, number[]>();
   boxedStatements.forEach((boxed, index) => {
     if (!isFunction(boxed, 'DefineFunction')) return;
@@ -4010,27 +4028,42 @@ function genericClauseDiagnostics(
     if (indices === undefined) byName.set(name, [index]);
     else indices.push(index);
   });
+  type Clause = { name: string; index: number };
+  const kept: Clause[] = [];
+  const putBack: Clause[] = [];
   for (const [name, indices] of byName) {
     // A definition of the library is shadowed, not extended.
     const found = ce.lookupDefinition(name);
     const def = isLibraryDefinition(ce, name, found) ? undefined : found;
-    if (indices.length === 1 && !holdsDefinition(def)) continue;
-    const generic = indices.some((index) => {
-      const boxed = boxedStatements[index];
-      return isFunction(boxed) && isGenericClauseLiteral(boxed.ops[1]);
-    });
-    if (!generic && !isGenericTarget(def)) continue;
+    const generic =
+      isGenericTarget(def) ||
+      indices.some((index) => {
+        const boxed = boxedStatements[index];
+        return isFunction(boxed) && isGenericClauseLiteral(boxed.ops[1]);
+      });
+    if (!generic && !canonInstallSkipped(def)) continue;
+    const keep = generic && (indices.length > 1 || holdsDefinition(def));
+    for (const index of indices) (keep ? kept : putBack).push({ name, index });
+  }
 
-    let first: [number, number] | undefined;
-    for (const index of indices) {
+  const firstRanges = new Map<string, [number, number]>();
+  const tryClauses = (clauses: Clause[]): void => {
+    // The order of the run: the effects of a body depend on the functions that
+    // it calls, which can be other names of the list.
+    clauses.sort((a, b) => a.index - b.index);
+    for (const { name, index } of clauses) {
       const statement = statements[index];
       const range = statementRange(statement, source);
       const install = installClauseForCheck(ce, boxedStatements[index]);
-      if (install.installed) first ??= range;
+      const tried: TriedClause = { installed: install.installed };
+      result.set(index, tried);
+      if (install.installed && !firstRanges.has(name))
+        firstRanges.set(name, range);
       const error = install.error?.json;
       if (error === undefined) continue;
       if (errorCode(error) !== 'generic-clause-unsupported') continue;
-      result.set(index, {
+      const first = firstRanges.get(name);
+      tried.genericClause = {
         severity: 'error',
         message: [
           'static-type-error',
@@ -4047,7 +4080,24 @@ function genericClauseDiagnostics(
                 { message: `\`${name}\` is first defined here`, range: first },
               ],
             }),
-      });
+      };
+    }
+  };
+
+  tryClauses(kept);
+  if (putBack.length === 0) return result;
+  const definitions = new DefinitionRestorePoint(ce);
+  const finishRegistry = provisionalRegistryRollbackPoint(ce);
+  definitions.open();
+  try {
+    tryClauses(putBack);
+  } finally {
+    const restored = definitions.recorded;
+    try {
+      definitions.restore();
+    } finally {
+      finishRegistry('restore');
+      if (restored) ce._noteStateEvent({ kind: 'binding-repair' });
     }
   }
   return result;

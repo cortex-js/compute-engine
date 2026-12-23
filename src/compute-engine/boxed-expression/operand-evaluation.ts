@@ -1,4 +1,4 @@
-import type { Expression, SymbolInterface } from '../global-types.js';
+import type { Expression, Scope, SymbolInterface } from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { isFunction, isSymbol } from './type-guards.js';
 
@@ -82,8 +82,10 @@ export function variableNames(
 }
 
 /** A pending formula has no binder scope yet. Its continuation creates a
- * fresh one after the caller has supplied the formula and variable names. */
-type BindFormula = (ops: readonly Expression[]) => Expression;
+ * fresh one after the caller has supplied the formula and variable names. The
+ * parent of that scope is `written`, by default the scope where the formula was
+ * written. */
+type BindFormula = (ops: readonly Expression[], written?: Scope) => Expression;
 const pending = new WeakMap<Expression, BindFormula>();
 
 export function deferFormula(call: Expression, bind: BindFormula): Expression {

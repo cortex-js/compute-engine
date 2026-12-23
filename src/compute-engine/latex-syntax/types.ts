@@ -2382,6 +2382,23 @@ export type SerializeLatexOptions = NumberSerializationFormat & {
   readsAsMatrixPowerBase?: (base: MathJsonExpression) => boolean | undefined;
 
   /**
+   * Whether the product of `a` and `b` can be a product with a matrix: the
+   * type of one of them admits a matrix (a symbol declared `matrix`, `any` or
+   * `number | matrix`), and the other is not a number. A quotient by a matrix
+   * is element-wise, so the product `B \cdot \frac{1}{A}` is then not written
+   * `\frac{B}{A}`. The compute engine supplies this function when it
+   * serializes an expression. A result of `undefined` means "unknown": the
+   * product is then written as one fraction, as when the function is not
+   * supplied.
+   *
+   * @internal
+   */
+  readsAsMatrixProduct?: (
+    a: MathJsonExpression,
+    b: MathJsonExpression
+  ) => boolean | undefined;
+
+  /**
    * Whether the symbol `name` is a function symbol: a symbol with an
    * operator definition, or a symbol declared with a function type. The
    * derivative `D(x ↦ f, x)` of the constant function `x ↦ f` is then
@@ -2451,6 +2468,7 @@ export type ResolvedSerializeLatexOptions = Omit<
   | 'readsBackAsPointList'
   | 'readsAsCardinality'
   | 'readsAsMatrixPowerBase'
+  | 'readsAsMatrixProduct'
   | 'readsAsFunctionSymbol'
   | 'readsAsLibraryCall'
   | 'declarationOf'
@@ -2465,6 +2483,9 @@ export type ResolvedSerializeLatexOptions = Omit<
     ((operand: MathJsonExpression) => boolean | undefined) | undefined;
   readsAsMatrixPowerBase:
     ((base: MathJsonExpression) => boolean | undefined) | undefined;
+  readsAsMatrixProduct:
+    | ((a: MathJsonExpression, b: MathJsonExpression) => boolean | undefined)
+    | undefined;
   readsAsFunctionSymbol: ((name: string) => boolean | undefined) | undefined;
   readsAsLibraryCall:
     ((expr: MathJsonExpression) => boolean | undefined) | undefined;

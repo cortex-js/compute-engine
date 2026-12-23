@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine/global-types';
+import { MachineNumericValue } from '../../../src/compute-engine/numeric-value/machine-numeric-value';
 import { executeEpsil } from '../../../src/epsil/execute-epsil';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
@@ -319,5 +320,353 @@ assume(y < 0.1)
     ce.assign('k', ce.box(['Rational', 2, 3]));
     ce.assume(ce.parse('y \\leq 2/3'));
     expect(ce.box(later).N().operator).toBe('Less');
+  });
+});
+
+// A float and an exact number can be equal for a comparison and have different
+// values: `1/10 = 0.1` is `True` at machine precision, where `0.1` is a double.
+describe('CE-4197: a bound and a constant that are equal only once rounded', () => {
+  test('the witness: y = 1/10 after assume(y >= 0.1) at machine precision', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    ce.assume(ce.parse('y \\ge 0.1'));
+    expect(ce.parse('y = 0.1').evaluate().toString()).toBe('y == 0.1');
+    expect(ce.parse('y = 1/10').evaluate().toString()).toBe('y == 1/10');
+    expect(ce.parse('1/10 = 0.1').evaluate().toString()).toBe('True');
+  });
+
+  // An exact number and a float with an equal value at the precision. The float
+  // is above the exact number in some pairs, and below it in the others.
+  const PAIRS: ['machine' | 21, string, string][] = [
+    ['machine', '1/10', '0.1'],
+    ['machine', '1/3', '0.3333333333333333'],
+    ['machine', '\\sqrt{2}', '1.4142135623730951'],
+    [21, '1/3', '0.333333333333333333333'],
+    [21, '2/3', '0.666666666666666666667'],
+  ];
+  const engine = (precision: 'machine' | 21, ...assumptions: string[]) => {
+    const ce = new ComputeEngine();
+    ce.precision = precision;
+    for (const s of assumptions) expect(ce.assume(ce.parse(s))).toBe('ok');
+    return ce;
+  };
+  /** The verdicts of `=`, `≠`, `<`, `≤`, `>`, `≥` for `y` and `k`. */
+  const verdicts = (ce: ComputeEngine, k: string) => {
+    const letter = (v: Expression) =>
+      v.isSame(true) ? 'T' : v.isSame(false) ? 'F' : '?';
+    const y = ce.symbol('y');
+    const c = ce.parse(k);
+    const result = ['=', '\\ne', '<', '\\le', '>', '\\ge']
+      .map((op) => letter(ce.parse(`y ${op} ${k}`).evaluate()))
+      .join('');
+    const answer = (v: boolean | undefined) =>
+      v === undefined ? '?' : v ? 'T' : 'F';
+    expect(
+      [y.isLess(c), y.isLessEqual(c), y.isGreater(c), y.isGreaterEqual(c)]
+        .map(answer)
+        .join('')
+    ).toBe(result.slice(2));
+    expect(answer(y.isEqual(c))).toBe(result[0]);
+    return result;
+  };
+
+  test.each(PAIRS)('precision %s, %s and %s', (precision, exact, float) => {
+    const given = (op: string, bound: string, k: string) =>
+      verdicts(engine(precision, `y ${op} ${bound}`), k);
+
+    // An exact `y` just past the bound can round to it: nothing is proved.
+    expect(given('\\ge', float, exact)).toBe('??????');
+    expect(given('\\le', float, exact)).toBe('??????');
+    // The rounded value of `y` is past the bound, so `y` is.
+    expect(given('>', float, exact)).toBe('FTFFTT');
+    expect(given('<', float, exact)).toBe('FTTTFF');
+    // The rounded value of `y` can be the float.
+    for (const op of ['\\ge', '>'])
+      expect(given(op, exact, float)).toBe('??F??T');
+    for (const op of ['\\le', '<'])
+      expect(given(op, exact, float)).toBe('???TF?');
+  });
+
+  test.each(PAIRS)(
+    'two assumptions, precision %s, %s and %s',
+    (precision, exact, float) => {
+      // Each of the two is kept, whatever their order.
+      for (const [r, s] of [
+        [`y \\ge ${float}`, `y \\ge ${exact}`],
+        [`y > ${exact}`, `y > ${float}`],
+        [`y \\ge ${exact}`, `y > ${float}`],
+      ]) {
+        const ce = engine(precision, r, s);
+        expect(ce.parse(r).evaluate().toString()).toBe('True');
+        expect(ce.parse(s).evaluate().toString()).toBe('True');
+      }
+      // `y` can be the exact number, or an exact number near it.
+      for (const pair of [
+        [`y \\ge ${float}`, `y \\le ${exact}`],
+        [`y \\le ${float}`, `y \\ge ${exact}`],
+      ]) {
+        const ce = engine(precision, ...pair);
+        const k = ce.parse(exact);
+        expect(ce.box(['Equal', 'y', k]).evaluate().operator).toBe('Equal');
+        expect(ce.box(['NotEqual', 'y', k]).evaluate().operator).toBe(
+          'NotEqual'
+        );
+      }
+      // No value of `y` satisfies the two.
+      const ce = engine(precision, `y < ${float}`);
+      expect(ce.assume(ce.parse(`y \\ge ${exact}`))).toBe('contradiction');
+      // The second follows from the first.
+      expect(ce.assume(ce.parse(`y \\le ${exact}`))).toBe('tautology');
+
+      const two = engine(precision, `a \\ge ${float}`, `b \\le ${exact}`);
+      const other = engine(precision, `a \\ge ${exact}`, `b \\le ${float}`);
+      for (const e of [two, other]) {
+        expect(e.symbol('a').isGreater(e.symbol('b'))).toBeUndefined();
+        expect(e.symbol('a').isGreaterEqual(e.symbol('b'))).toBeUndefined();
+      }
+      // A strict float bound separates the two.
+      for (const pair of [
+        [`a > ${float}`, `b \\le ${exact}`],
+        [`a \\ge ${exact}`, `b < ${float}`],
+      ]) {
+        const e = engine(precision, ...pair);
+        expect(e.symbol('a').isGreater(e.symbol('b'))).toBe(true);
+        expect(e.symbol('b').isLess(e.symbol('a'))).toBe(true);
+      }
+    }
+  );
+
+  test('a constant that is not reduced to a number', () => {
+    const ce = engine('machine', 'y \\ge 0.6666666666666666', 'y \\le 2/3');
+    const k = ce.parse('\\cos(0)\\cdot 2/3');
+    expect(ce.symbol('y').isEqual(k)).toBeUndefined();
+    expect(ce.symbol('y').isLess(k)).toBeUndefined();
+    expect(ce.symbol('y').isLessEqual(k)).toBe(true);
+  });
+
+  test('a part of a symbol', () => {
+    const ce = engine('machine', '|w| \\ge 0.1');
+    expect(ce.parse('|w| > 1/10').evaluate().toString()).toBe('1/10 < |w|');
+  });
+});
+
+// `h` is the double nearest to 14/15, `0.93333333333333334813…`. Its shortest
+// digits are the decimal `L`, which is below. The two numbers are written with
+// the same digits.
+describe('A DOUBLE BESIDE A DECIMAL BOUND IS READ BY ITS VALUE (CE-4125)', () => {
+  const L = { num: '0.9333333333333333' };
+  const setup = () => {
+    const ce = new ComputeEngine();
+    const h = ce.number(new MachineNumericValue(14 / 15));
+    return { ce, h, L: ce.box(L), y: ce.symbol('y') };
+  };
+
+  test('the witness: y ≥ L does not prove y ≥ h', () => {
+    const ce = new ComputeEngine();
+    const h = ce.number(new MachineNumericValue(14 / 15));
+    const L = ce.box({ num: '0.9333333333333333' });
+    const y = ce.symbol('y');
+    ce.assume(ce.function('GreaterEqual', [y, L]));
+    expect(y.isGreaterEqual(h)).toBeUndefined();
+    ce.assign('y', L);
+    expect(y.isGreaterEqual(h)).toBe(false);
+  });
+
+  test('the operators and the reversed operands', () => {
+    const { ce, h, L, y } = setup();
+    ce.assume(ce.function('GreaterEqual', [y, L]));
+    expect(h.isLessEqual(y)).toBeUndefined();
+    expect(ce.function('GreaterEqual', [y, h]).evaluate().operator).toBe(
+      'LessEqual'
+    );
+    expect(ce.function('Less', [y, h]).evaluate().operator).toBe('Less');
+    expect(ce.function('GreaterEqual', [y, L]).evaluate().toString()).toBe(
+      'True'
+    );
+    // A JavaScript number is the decimal of its shortest digits.
+    expect(y.isGreaterEqual(14 / 15)).toBe(true);
+  });
+
+  test('a bound of a part, Abs(y) ≥ L', () => {
+    const { ce, h, L, y } = setup();
+    const abs = ce.function('Abs', [y]);
+    ce.assume(ce.function('GreaterEqual', [abs, L]));
+    expect(ce.function('GreaterEqual', [abs, h]).evaluate().operator).toBe(
+      'LessEqual'
+    );
+    expect(ce.function('GreaterEqual', [abs, L]).evaluate().toString()).toBe(
+      'True'
+    );
+  });
+
+  test('a bound that is a double', () => {
+    const { ce, h, L, y } = setup();
+    ce.assume(ce.function('LessEqual', [y, h]));
+    expect(y.isLessEqual(h)).toBe(true);
+    expect(y.isLessEqual(L)).toBeUndefined();
+    const z = ce.symbol('z');
+    ce.assume(ce.function('GreaterEqual', [z, h]));
+    expect(z.isGreater(L)).toBe(true);
+  });
+
+  test('the bounds of two symbols', () => {
+    const { ce, h, L } = setup();
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((s) => ce.symbol(s));
+    ce.assume(ce.function('GreaterEqual', [a, L]));
+    ce.assume(ce.function('LessEqual', [b, h]));
+    expect(a.isGreaterEqual(b)).toBeUndefined();
+    ce.assume(ce.function('GreaterEqual', [c, h]));
+    ce.assume(ce.function('LessEqual', [d, L]));
+    expect(c.isGreater(d)).toBe(true);
+  });
+
+  test('two assumptions, one with the decimal and one with the double', () => {
+    const { ce, h, L } = setup();
+    const assume = (op: string, s: string, k: Expression) =>
+      ce.assume(ce.function(op, [ce.symbol(s), k]));
+    // Values between L and h exist.
+    expect(assume('Greater', 'a', L)).toBe('ok');
+    expect(assume('Less', 'a', h)).toBe('ok');
+    expect(ce.symbol('a').isGreater(L)).toBe(true);
+    expect(ce.symbol('a').isLess(h)).toBe(true);
+    expect(ce.symbol('a').isLess(ce.box({ num: '0.93333333333333334' }))).toBe(
+      undefined
+    );
+    // The second bound is tighter, and is kept.
+    expect(assume('GreaterEqual', 'b', L)).toBe('ok');
+    expect(assume('GreaterEqual', 'b', h)).toBe('ok');
+    expect(ce.symbol('b').isGreaterEqual(h)).toBe(true);
+    // No value is at least h and at most L.
+    expect(assume('LessEqual', 'c', L)).toBe('ok');
+    expect(assume('GreaterEqual', 'c', h)).toBe('contradiction');
+  });
+
+  test('a bound of a type still admits the double of its digits', () => {
+    const ce = new ComputeEngine();
+    const tenth = ce.number(new MachineNumericValue(0.1));
+    ce.declare('u', 'real<..0.1>');
+    const u = ce.symbol('u');
+    expect(u.isLessEqual(tenth)).toBe(true);
+    expect(u.isLess(tenth)).toBeUndefined();
+    // With an assumption too, each bound is read in its own way.
+    ce.assume(ce.function('Less', [u, tenth]));
+    expect(u.isLess(tenth)).toBe(true);
+    expect(u.isLess(ce.box({ num: '0.1' }))).toBeUndefined();
+  });
+
+  test.each([15, 16, 17, 21, 50])(
+    'at %d digits, the bounds agree with the comparison of the values',
+    (precision) => {
+      const { ce, h, L, y } = setup();
+      ce.precision = precision;
+      ce.assume(ce.function('GreaterEqual', [y, L]));
+      expect(y.isGreaterEqual(h)).toBe(
+        L.isGreaterEqual(h) === true ? true : undefined
+      );
+      const z = ce.symbol('z');
+      ce.assume(ce.function('LessEqual', [z, L]));
+      expect(z.isLess(h)).toBe(L.isLess(h) === true ? true : undefined);
+    }
+  );
+
+  // The first decimal has the shortest digits of `h`. The others can have more
+  // digits than the working precision, and are below or above `h`.
+  const DECIMALS = [
+    '0.9333333333333333',
+    '0.93333333333333334',
+    '0.93333333333333339',
+    '0.9333333333333333481362',
+    '0.9333333333333333481364',
+  ];
+  test.each(
+    [15, 16, 17, 21, 50].flatMap((p) => DECIMALS.map((d) => [p, d] as const))
+  )(
+    'at %d digits, a proof with h and %s holds for a value equal to the bound',
+    (precision, digits) => {
+      const { ce, h } = setup();
+      ce.precision = precision;
+      const D = ce.box({ num: digits });
+      let i = 0;
+      for (const [bound, k] of [
+        [h, D],
+        [D, h],
+      ]) {
+        for (const op of ['GreaterEqual', 'LessEqual']) {
+          const s = ce.symbol(`s${i++}`);
+          expect(ce.assume(ce.function(op, [s, bound]))).toBe('ok');
+          const proofs = [
+            [s.isLess(k), bound.isLess(k)],
+            [s.isLessEqual(k), bound.isLessEqual(k)],
+            [s.isGreater(k), bound.isGreater(k)],
+            [s.isGreaterEqual(k), bound.isGreaterEqual(k)],
+            [s.isEqual(k), bound.isEqual(k)],
+          ];
+          for (const [proof, value] of proofs)
+            if (proof !== undefined) expect(proof).toBe(value);
+        }
+        // `bound` is in both ranges when it compares so with `k`.
+        const s = ce.symbol(`s${i++}`);
+        ce.assume(ce.function('LessEqual', [s, bound]));
+        expect(ce.assume(ce.function('GreaterEqual', [s, k]))).toBe(
+          bound.isGreaterEqual(k) === true ? 'ok' : 'contradiction'
+        );
+        // Two lower bounds: each one is proved after the two assumptions,
+        // unless the decimal has more digits than the precision.
+        if (digits.length - 2 > Math.max(precision, 16)) continue;
+        for (const op of ['GreaterEqual', 'Greater']) {
+          const t = ce.symbol(`s${i++}`);
+          ce.assume(ce.function('GreaterEqual', [t, bound]));
+          expect(ce.assume(ce.function(op, [t, k]))).toBe(
+            (op === 'Greater' ? bound.isGreater(k) : bound.isGreaterEqual(k))
+              ? 'tautology'
+              : 'ok'
+          );
+          expect(t.isGreaterEqual(bound)).toBe(true);
+          expect(t.isGreaterEqual(k)).toBe(true);
+          if (op === 'Greater') expect(t.isGreater(k)).toBe(true);
+        }
+      }
+    }
+  );
+
+  test('a decimal with more digits than the precision, beside the integer 1', () => {
+    const { ce } = setup();
+    const D = ce.box({ num: '0.999999999999999999999999999999' });
+    const one = ce.number(new MachineNumericValue(1));
+    const [v, w] = [ce.symbol('v'), ce.symbol('w')];
+    ce.assume(ce.function('Greater', [v, D]));
+    expect(v.isGreater(one)).toBeUndefined();
+    ce.assume(ce.function('GreaterEqual', [w, one]));
+    expect(w.isGreater(D)).toBe(true);
+  });
+
+  test.each<MathJsonExpression>([
+    { num: '0.499999999999999999999999999999' },
+    [
+      'Rational',
+      { num: '499999999999999999999999999999' },
+      { num: '1000000000000000000000000000000' },
+    ],
+  ])('y > 1/2 − 10^(-30), as %j, does not exclude the double 0.5', (bound) => {
+    const { ce, y } = setup();
+    const half = ce.number(new MachineNumericValue(0.5));
+    ce.assume(ce.function('Greater', [y, ce.box(bound)]));
+    expect(y.isGreater(half)).toBeUndefined();
+    expect(y.isLessEqual(half)).toBeUndefined();
+    // 1/2 satisfies the two.
+    expect(ce.assume(ce.function('LessEqual', [y, half]))).toBe('ok');
+  });
+
+  test('bounds of types and of assumptions do not prove two symbols equal', () => {
+    const ce = new ComputeEngine();
+    const [x, y] = ['x', 'y'].map((name) => {
+      ce.declare(name, 'real<..0.1>');
+      const s = ce.symbol(name);
+      ce.assume(ce.function('GreaterEqual', [s, ce.box({ num: '0.1' })]));
+      return s;
+    });
+    // `x` can be the double 0.1, and `y` the decimal.
+    expect(x.isGreater(y)).toBeUndefined();
+    expect(x.isEqual(y)).toBeUndefined();
   });
 });

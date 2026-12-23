@@ -43,6 +43,287 @@ describe('CE-4196: a limit in a returned value reads the formula in its variable
   });
 });
 
+describe('CE-4204: a formula is read in the parameter of a function literal', () => {
+  test('the witness', () => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      [
+        'function g(p) { limit(j => p*j, 2) }',
+        'let a = g(j)',
+        'function h(p) { limit(p*j, j, 2) }',
+        '[a, h(j)]',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value!.toString()).toBe('[4,4]');
+  });
+
+  // The value during the call, and in a list and a function that the call
+  // returns.
+  test.each([
+    ['limit(j => p*j, 2)', 'j', '4'],
+    ['limit(j => p*j, 2, 1)', 'j', '4'],
+    ['limit(j => p, 2)', 'j^2', '4'],
+    ['limit(j => { p*j }, 2)', 'j', '4'],
+    ['limit(j => p/j, 0)', 'sin(j)', '1'],
+    ['limit(j => [p, j], 2)', 'j^2', '[4,2]'],
+    ['limit(j => p*j, 2)', '[j, 2]', '[4,4]'],
+    ['D(j => p*j, j)', 'j', '2j'],
+    ['D(j => p*j, j, j)', 'j^2', '6j'],
+    ['integrate(j => p*j, (j, 0, 1))', 'j', '1/3'],
+    ['integrate(j => p*j, (0, 1))', 'j', '1/3'],
+    ['integrate(j => p*j, j)', 'j', '1/3 * j^3'],
+    ['integrate((j, t) => p*j*t, (j, 0, 1), (t, 0, 1))', 'j*t', '1/9'],
+    ['jacobianMatrix(j => p*j, [j])', 'j', '[2j]'],
+    // An operator inside the literal, and a literal inside an operator.
+    ['limit(j => D(u*j*p, u), 2)', 'j', '4'],
+    ['limit(u => limit(j => u*j*p, 2), 3)', 'u*j', '36'],
+    ['D(limit(j => t*j*p, 2), t)', 't*j', 'D(lim_(j -> 2) {j * j * t * t}, t)'],
+    ['integrate(limit(j => p*j, 2)*x, (x, 0, 1))', 'j', '2'],
+    // The argument does not have the variable.
+    ['limit(j => p*j, 2)', '5', '10'],
+    ['limit(j => p*j, 2)', 'm', '2m'],
+    ['limit(j => p*j, 2)', '[1, 2]', '[2,4]'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+    expect(
+      run(`function g(p) { [${body} for i in 1..1] }\ng(${argument})`)
+    ).toBe(`[${expected}]`);
+    expect(run(`function g(p) { z => ${body} }\ng(${argument})(1)`)).toBe(
+      expected
+    );
+  });
+
+  // `i` and `e` are constants outside the list and the function.
+  test.each([
+    ['[integrate(j => p*j*i, (0, 1)) for i in 1..2]', 'g(j)', '[1/3,2/3]'],
+    ['[integrate(j => p*j, (0, i)) for i in 1..2]', 'g(j)', '[1/3,8/3]'],
+    ['[limit(j => p*j*i, i) for i in 1..2]', 'g(j)', '[1,8]'],
+    ['i => integrate(j => p*j*i, (0, 1))', 'g(j)(3)', '1'],
+    ['e => integrate(j => p*j*e, (0, 1))', 'g(j)(3)', '1'],
+  ])('%s reads the names around it', (body, call, expected) => {
+    expect(run(`function g(p) { ${body} }\n${call}`)).toBe(expected);
+  });
+
+  test.each([
+    ['D(j => sum(j*p, (x, 1, 2)), j)', '2x'],
+    ['D(sum(j*p, (x, 1, 2)), j)', '2x'],
+    ['limit(j => sum(j*p, (x, 1, 2)), 3)', '6x'],
+    ['limit(j => sum(j*p*x, (x, 1, 2)), 3)', '9x'],
+    ['integrate(j => sum(j*p, (x, 1, 2)), (0, 1))', 'x'],
+    ['integrate(sum(j*p, (x, 1, 2)), (j, 0, 1))', 'x'],
+  ])(
+    'the index of a sum does not capture the argument x: %s',
+    (body, expected) => {
+      expect(run(`function g(p) { ${body} }\ng(x)`)).toBe(expected);
+      expect(run(`function g(p) { [${body} for k in 1..1] }\ng(x)`)).toBe(
+        `[${expected}]`
+      );
+    }
+  );
+
+  test('the parameter of the literal has the name of another parameter', () => {
+    expect(run('function g(p, j) { limit(j => p*j, 2) }\ng(j, 7)')).toBe('4');
+    expect(run('function g(j) { limit(j => j^2, 3) }\ng(5)')).toBe('9');
+  });
+
+  test('the point is a value of the caller', () => {
+    expect(run('function g(p, a) { limit(j => p*j, a) }\ng(j, m)')).toBe('m^2');
+  });
+
+  test('the names of a function argument are names of the caller', () => {
+    expect(run('function g(f) { limit(j => f(j)*j, 2) }\ng(t => t + j)')).toBe(
+      '2(j + 2)'
+    );
+  });
+});
+
+describe('CE-4208: an index inside a calculus operator does not capture a name of a formula argument', () => {
+  // The programs of the issue, as written.
+  test.each([
+    [
+      'function g(p) { D(sum(t*p, (x, 1, 2)), t) }\nlet a = g(t*x)\nfunction h(p) { sum(t*p, (x, 1, 2)) }\n[a, h(t*x), g(x)]',
+      '[4t * x,2x * t^2,2x]',
+    ],
+    ['function g(p) { [D(sum(t*p, (x, 1, 2)), t)] }\ng(t*x)', '[4t * x]'],
+    [
+      'function g(p) { jacobianMatrix(j => sum(j*p, (x, 1, 2)), [j]) }\ng(x)',
+      '[2x]',
+    ],
+    ['function g(p) { limit(j => sum(j*p, (x, 1, 2)), 3) }\ng(x*j)', '18x'],
+    ['function g(p) { D(sum(1, (p, 1, D(v*p, v))), t) }\ng(v)', '0'],
+    [
+      'function g(p) { integrate(sum(p*q, (q, 1, 2)), (q, 0, 1)) }\ng(q)',
+      '3/2',
+    ],
+  ])('%s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  // The value during the call, and in a list and a function that the call
+  // returns.
+  test.each([
+    ['D(sum(t*p, x in 1..2), t)', 't*x', '4t * x'],
+    ['D(product(t*p, (x, 1, 2)), t)', 't*x', '4t^3 * x^2'],
+    ['D(sum(t*p, (x, 1, 2)), t, t)', 't*x', '4x'],
+    ['integrate(sum(t*p, (x, 1, 2)), t)', 't*x', '2/3 * x * t^3'],
+    ['jacobianMatrix([sum(j*p, (x, 1, 2))], [j])', 'x*j', '[[4j * x]]'],
+    // Several indexes, and an index that its body reads.
+    ['D(sum(x*t*p, (x, 1, 2), (y, 1, x)), t)', 't*x*y', '10t * x * y'],
+    ['D(sum(sum(t*p, (x, 1, 2)), (x, 1, 3)), t)', 't*x', '12t * x'],
+    ['D(sum(sum(t*p*x, (y, 1, x)), (x, 1, 3)), t)', 't*x*y', '28t * x * y'],
+    ['D(sum(t*p, (x, 1, 2)) + sum(p*x, (x, 1, 3)), t)', 't*x', '4t * x + 6x'],
+    ['D(sum(t*p*i, (i, 1, 2)), t)', 't*x', '6t * x'],
+    // An operator below the index.
+    ['D(sum(D(u*t*p, u), (x, 1, 2)), t)', 't*x', '4t * x'],
+    ['D(sum(D(u*t*p, u), (x, 1, 2)), t)', 'u*x', '4u * x'],
+    // The variable of the inner operator is the `x` of the argument, and its
+    // value is taken at the index.
+    ['D(sum(t*D(x^2*p, x), (x, 1, 2)), t)', 't*x', '30t'],
+    ['D(sum(p*D(x^2*p, x), (x, 1, 2)), t)', 't*x', '30t * x'],
+    ['D(sum(integrate(t*x*p, x), (x, 1, 2)), t)', 't*x', '6t'],
+    // The new name of an index is not a name of the formula.
+    ['D(sum(t*p*x_1, (x, 1, 2)), t)', 't*x', '4t * x * "x_1"'],
+    // An argument without the name of the index.
+    ['D(sum(t*p, (x, 1, 2)), t)', 't*y', '4t * y'],
+    ['D(sum(t*p*x, (x, 1, 2)), t)', '5', '15'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+    expect(
+      run(`function g(p) { [${body} for k in 1..1] }\ng(${argument})`)
+    ).toBe(`[${expected}]`);
+    expect(run(`function g(p) { z => ${body} }\ng(${argument})(1)`)).toBe(
+      expected
+    );
+  });
+
+  test('the new name of an index is not a name of another argument', () => {
+    expect(
+      run('function g(p, q) { D(sum(t*p*q, (x, 1, 2)), t) }\ng(t*x, t*x_1)')
+    ).toBe('6x * "x_1" * t^2');
+  });
+
+  // A request reads the index, also after the index gets another name.
+  test.each([
+    ['D(sum(p*evaluate(x), (x, 1, 2)), t)', 't*x', '3x'],
+    ['D(sum(p*evaluate(x^2), (x, 1, 2)), t)', 't*x', '5x'],
+    ['D(sum(p*ReleaseHold(Hold(x)), (x, 1, 2)), t)', 't*x', '3x'],
+    ['D(sum(p*std::ReleaseHold(Hold(x)), (x, 1, 2)), t)', 't*x', '3x'],
+    ['D(sum(p*ReleaseHold(std::Hold(x)), (x, 1, 2)), t)', 't*x', '3x'],
+    ['D(sum(D(u*p*evaluate(x), u), (x, 1, 2)), t)', 't*x', '3x'],
+    ['limit(j => sum(p*evaluate(x), (x, 1, 2)), 3)', 'x*j', '9x'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+    expect(
+      run(`function g(p) { [${body} for k in 1..1] }\ng(${argument})`)
+    ).toBe(`[${expected}]`);
+  });
+
+  test('stored syntax keeps the name of the index', () => {
+    expect(
+      run('function g(p) { D(sum(p*r(Hold(x)), (x, 1, n)), t) }\ng(t*x)')
+    ).toBe('sum_(x_1=1)^(n)(x * r(Hold(x)))');
+  });
+
+  test('an index written with Hold', () => {
+    const body = [
+      'Sum',
+      ['Multiply', 't', 'p'],
+      ['Tuple', ['Hold', 'x'], 1, 2],
+    ];
+    const g = ['Function', ['D', body, 't'], 'p'];
+    const call = ['Apply', g, ['Multiply', 't', 'x']];
+    expect(
+      new ComputeEngine()
+        .expr(call as any)
+        .evaluate()
+        .toString()
+    ).toBe('4t * x');
+  });
+
+  test('a deep formula whose indexes capture nothing', () => {
+    let body: any = ['Sum', ['Multiply', 't', 'p'], ['Limits', 'x', 1, 2]];
+    for (let i = 0; i < 2000; i++) body = ['Negate', body];
+    const g = ['Function', ['D', body, 't'], 'p'];
+    expect(
+      new ComputeEngine()
+        .expr(['Apply', g, 'y'] as any)
+        .evaluate()
+        .toString()
+    ).toBe('2y');
+  });
+
+  test('the equation of a solve', () => {
+    const equation = 'solve(sum(j*p, (x, 1, 2)) == 4, j)';
+    const expected = 'Solve(sum_(x_1=1)^(2)(j * x) == 4, j)';
+    expect(run(`function g(p) { ${equation} }\ng(x)`)).toBe(expected);
+    expect(run(`function g(p) { [${equation} for k in 1..1] }\ng(x)[1]`)).toBe(
+      expected
+    );
+  });
+
+  // The bounds of an index are outside its scope: `p` is the parameter there.
+  test.each([
+    ['D(sum(t, (p, 1, p)), t)', '3', '3'],
+    ['integrate(sum(t, (p, 1, p)), (t, 0, 1))', '3', '3/2'],
+    ['D(sum(t, (p, 1, p)), t)', 't', 'D(sum_(p=1)^(t)(t), t)'],
+    ['D(sum(t, (p, 1, D(v*p, v))), t)', 'v', 'sum_(p=1)^(D(v * v, v))(1)'],
+    ['D(sum(t*p, (p, 1, 2)), t)', 't*x', '3'],
+  ])('an index with the name of the parameter: %s with %s', (...args) => {
+    const [body, argument, expected] = args;
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+  });
+});
+
+describe('CE-4188: the variable of a calculus operator has the name of a parameter', () => {
+  // The value during the call, and in a list, a `map` and a function that the
+  // call returns.
+  test.each([
+    ['limit(p*j, j, 2)', '(j, 7)', '4'],
+    ['limit(p, j, 2)', '(j^2, 7)', '4'],
+    ['limit(p*j, j, j)', '(j, 7)', '49'],
+    ['limit(p*j, j, 2)', '(m, 7)', '2m'],
+    ['limit(p*j, j, 2)', '(j, j)', '4'],
+    ['integrate(p*j, (j, 0, 1))', '(j, 7)', '1/3'],
+    ['integrate(p*j, (j, 0, j))', '(j, 2)', '8/3'],
+    // The value is a function of the variable, taken at the argument.
+    ['integrate(p*j, j)', '(j, 7)', '343/3'],
+    ['D(p*j, j)', '(j, 7)', '14'],
+    ['D(p*j, j)', '(j, z)', '2z'],
+    ['D(p*j, j)', '(j, j^2)', '2j^2'],
+    ['D(p*j, j)', '(x, 7)', 'x'],
+    ['D(D(u*j*p, u), j)', '(j, 7)', '14'],
+    ['D(integrate(p*t, (t, 0, j)), j)', '(j, 5)', '75/2'],
+    ['series(p*j, j, 0, 3)', '(j, 7)', '49'],
+  ])('%s with %s', (body, args, expected) => {
+    expect(run(`function g(p, j) { ${body} }\ng${args}`)).toBe(expected);
+    expect(run(`function g(p, j) { [${body} for k in 1..2] }\ng${args}`)).toBe(
+      `[${expected},${expected}]`
+    );
+    expect(run(`function g(p, j) { map(k => ${body}, [1]) }\ng${args}`)).toBe(
+      `[${expected}]`
+    );
+    expect(run(`function g(p, j) { k => ${body} }\ng${args}(1)`)).toBe(
+      expected
+    );
+  });
+
+  test('a derivative in a branch that is chosen after the call', () => {
+    const ce = new ComputeEngine();
+    const branch = [
+      'If',
+      ['Greater', 'u', 0],
+      ['D', ['Multiply', 's', ['Power', 't', 2]], 't'],
+      0,
+    ];
+    const value = ce
+      .expr(['Apply', ['Function', branch, 't', 's'], 2, 't'] as any)
+      .evaluate();
+    ce.assign('u', 1);
+    expect(value.evaluate().toString()).toBe('12');
+  });
+});
+
 describe('CE-4190: an index does not capture a name of a formula in a calculus operator', () => {
   test.each([
     ['[D(k*t*p, t) for k in 1..2]', 'k*t', '[2k * t,4k * t]'],
@@ -94,10 +375,7 @@ describe('CE-4190: an index does not capture a name of a formula in a calculus o
       '[do { let j = 3; D(k*j*p, k) + p } for k in 1..2]',
       '[k * t + 6t,k * t + 12t]',
     ],
-    [
-      '[(j => D(k*j*p, k) + p)(3) for k in 1..2]',
-      '[k * t + 6t,k * t + 12t]',
-    ],
+    ['[(j => D(k*j*p, k) + p)(3) for k in 1..2]', '[k * t + 6t,k * t + 12t]'],
   ])('%s with k*t', (body, expected) => {
     expect(run(`function g(p) { ${body} }\ng(k*t)`)).toBe(expected);
   });
@@ -140,5 +418,331 @@ describe('a calculus operator in another one reads the formula in both variables
     expect(run(`function g(p) { k => x => ${body} }\ng(k*t)(2)(3)`)).toBe(
       expected
     );
+  });
+});
+
+describe('CE-4214: a function literal that the operand of a calculus operator applies', () => {
+  test('the witness', () => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function g(p) { D((j => j*t*p)(3), t) }',
+        'print(g(t))',
+        'print(D((j => j*t*t)(3), t))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual(['6t', '6t']);
+  });
+
+  test.each([
+    ['limit((j => j*t*p)(3), t, 2)', 't', '12'],
+    ['limit((j => { j*t*p })(3), t, 2)', 't', '12'],
+    ['integrate((j => j*t*p)(3), (t, 0, 1))', 't*j', 'j'],
+    ['D((j => j*t*p)(3), [t, 2])', 't^2', '18t'],
+    ['D(j => (k => k*j*p)(3), j)', 'j', '6j'],
+    ['nIntegrate(t => (j => j*t*p)(3), 0, 1)', 't', '1'],
+    // The literal is a stage of a pipe.
+    ['limit(3 |> (j => j*t*p), t, 2)', 't*j', '12j'],
+    ['limit(p |> (j => j*t*p), t, 2)', 't', '8'],
+    ['limit(3 |> (j => j*t) |> (k => k*p), t, 2)', 't*k', '12k'],
+    // A parameter of the literal does not capture a name of the argument.
+    ['D((j => j*t*p)(3), t)', 't*j', '6j * t'],
+    ['D((j => j*t*p)(3), t)', 'j', '3j'],
+    ['D((j => j*t*p)(j: 3), t)', 't*j', '6j * t'],
+    ['D((t => t*p)(3*t), t)', 't', '6t'],
+    ['D((j => (i => i*j*t*p)(2))(3), t)', 't*i*j', '12i * j * t'],
+    ['limit((((i, j)) => i*j*t*p)((3, 2)), t, 2)', 't*j', '24j'],
+    ['limit(((...j) => length(j)*t*p)(3, 2), t, 2)', 't*j', '8j'],
+    ['limit(((j, k = 2) => k*j*t*p)(3), t, 2)', 't*j*k', '24j * k'],
+    ['limit((j => sum(x*j*t*p, (x, 1, 2)))(3), t, 2)', 't*x*j', '36j * x'],
+    ['limit(sum((j => x*j*t*p)(3), (x, 1, 2)), t, 2)', 't*x*j', '36j * x'],
+    // A parameter of the literal hides a parameter of the function.
+    ['limit((p => p*t)(3), t, 2)', 't', '6'],
+    ['limit((p => p*t)(p), t, 2)', 't', '4'],
+    // An operator in the literal, and the literal in an inner operator.
+    ['D((j => D(j*u*t*p, u))(3), t)', 't*u', '12t * u'],
+    ['D((j => D(j^2*t*p, j))(3), t)', 't*j', '54t'],
+    ['D(D((j => j*u*t*p)(3), u), t)', 't*u', '12t * u'],
+    ['limit((j => j*integrate(u*t*p, (u, 0, j)))(3), t, 2)', 't*u*j', '108j'],
+    // The value leaves the call.
+    ['[limit((j => k*j*t*p)(3), t, 2) for k in 1..2]', 't*k', '[12k,24k]'],
+    ['[D((j => k*j*t*p)(3), t) for k in 1..2]', 't', '[6t,12t]'],
+    ['map(k => D((j => k*j*t*p)(3), t), [1, 2])', 't', '[6t,12t]'],
+    // A function argument is not a formula, and other values do not change.
+    ['D((j => p(j)*t)(3), t)', 'x => x*j', '3j'],
+    ['limit((j => j*t*p)(3), t, 2)', '[t, 1]', '[12,6]'],
+    ['limit((j => j*t*p)(3), t, 2)', '5', '30'],
+    // A renamed parameter that the literal calls.
+    ['D((f => f(t)*p)(x => x^2), t)', 'f(3)', '2t * f(3)'],
+    ['limit((f => f(t)*p)(sin), t, 2)', 'f', 'f * sin(2)'],
+    ['limit(sin |> (f => f(t)*p), t, 2)', 'f', 'f * sin(2)'],
+    // The argument of the literal reads the parameter of the function.
+    ['limit((j => j*t*p)(p), t, 2)', 't', '8'],
+    ['limit((j => j*t*p)(j: p), t, 2)', 't', '8'],
+    // The argument has only the variable of the inner operator.
+    ['D((j => integrate(j*u*p, (u, 0, t)))(3), t)', 'u', '3t^2'],
+    ['D((j => integrate(j*u*p, (u, 0, 1))*t)(3), t)', 'u', '1'],
+    ['D((() => integrate(u*p, (u, 0, t)))(), t)', 'u', 't^2'],
+    // A stage that calls a literal with a placeholder.
+    ['limit(3 |> ((i, j) => i*j*t*p)(_, 2), t, 2)', 't*i*j', '24i * j'],
+    // An escape in the literal can read its parameter.
+    ['limit((j => j*t*p*evaluate(j))(3), t, 2)', 't', '36'],
+    ['limit(3 |> (j => j*t*p*evaluate(j)), t, 2)', 't', '36'],
+    ['limit(3 |> (j => j*t*evaluate(p)), t, 2)', 't', '12'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+  });
+
+  test('in a returned function', () => {
+    expect(
+      run('function g(p) { k => limit((j => k*j*t*p)(3), t, 2) }\ng(t*j)(5)')
+    ).toBe('60j');
+  });
+});
+
+describe('CE-4210: an index with the name of a program variable', () => {
+  test('the witness', () => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      'let k = 11\nfunction g(p) { [limit(k*t*p, t, 2) for k in 1..2] }\nprint(g(t))\ng(t)'
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value!.toString()).toBe('[4,8]');
+  });
+
+  // The value does not depend on the variable `k` of the program.
+  test.each([
+    ['[limit(k*t*p, t, 2) for k in 1..2]', 't', '[4,8]'],
+    ['[limit(t => k*t*p, 2) for k in 1..2]', 't', '[4,8]'],
+    ['[limit(t*p, t, k) for k in 1..2]', 't', '[1,4]'],
+    ['[limit(k*t*p, t, 2) for k in 1..2]', '[t, 1]', '[[4,2],[8,4]]'],
+    ['[integrate(k*t*p, (t, 0, 1)) for k in 1..2]', 't', '[1/3,2/3]'],
+    ['[integrate(k*t*p, t) for k in 1..2]', 't', '[1/3 * t^3,2/3 * t^3]'],
+    ['[D(k*t*p, t) for k in 1..2]', 't', '[2t,4t]'],
+    ['sum(limit(k*t*p, t, 2), (k, 1, 2))', 't', '12'],
+    ['sum([limit(k*t*p, t, 2), 1], (k, 1, 2))', 't', '[12,2]'],
+    ['product(limit(k*t*p, t, 2), (k, 1, 2))', 't', '32'],
+    ['[limit(D(k*u*t*p, u), t, 2) for k in 1..2]', 't', '[4,8]'],
+    ['[limit(sum(k*t*p, (x, 1, 2)), t, 2) for k in 1..2]', 't*x', '[8x,16x]'],
+    // An index of the same name below the operator is not the outer one.
+    ['[limit(k*sum(k*t*p, (k, 1, 2)), t, 2) for k in 1..2]', 't', '[12,24]'],
+    ['x => [limit(k*x*t*p, t, 2) for k in 1..2]', 't', '[4,8]'],
+    [
+      '[[limit(k*m*t*p, t, 2) for k in 1..2] for m in 1..2]',
+      't',
+      '[[4,8],[8,16]]',
+    ],
+    [
+      '[integrate(k*t, (t, 0, limit(k*t*p, t, 1))) for k in 1..2]',
+      't',
+      '[1/2,4]',
+    ],
+  ])('%s with %s', (body, argument, expected) => {
+    const call = `g(${argument})${body.startsWith('x =>') ? '(1)' : ''}`;
+    const program = `function g(p) { ${body} }\n${call}`;
+    expect(run(program)).toBe(expected);
+    expect(run(`let k = 11\n${program}`)).toBe(expected);
+  });
+
+  // The value of an index or of a parameter is put in the formula, which still
+  // waits for the argument of `g`.
+  test.each([
+    ['sum(sum(m, (m, 1, limit(k*t*p, t, 2))), (k, 1, 2))', 't', '46'],
+    ['sum(m, (k, 1, 2), (m, 1, limit(k*t*p, t, 2)))', 't', '46'],
+    ['(m => [limit(k*m*t*p, t, 2) for k in 1..2])(3)', 't', '[12,24]'],
+    ['(m => [limit(k*m*t*p, t, 2) for k in 1..2])(z)', 't', '[4z,8z]'],
+    ['(m => [limit(k*t*p, t, m) for k in 1..2])(3)', 't', '[9,18]'],
+    ['(m => [integrate(6k*m*t*p, (t, 0, 1)) for k in 1..2])(3)', 't', '[6,12]'],
+    // The index `m` of the inner sum is not the parameter.
+    ['(m => [limit(m*sum(m*t*p, (m, 1, 2)), t, 2)])(3)', 't', '[36]'],
+    // The index `x` does not capture the value `x` of `m`.
+    ['(m => [limit(sum(m*t*p, (x, 1, 2)), t, 2)])(x)', 'y', '[4x * y]'],
+    [
+      'do { function h(c) { [limit(k*c*t*p, t, 2) for k in 1..2] }; h(3) }',
+      't',
+      '[12,24]',
+    ],
+    ['3 |> [limit(_*t*p*k, t, 2) for k in 1..2]', 't', '[12,24]'],
+    ['[1, 2] |> [limit(_*t*p*k, t, 2) for k in 1..2]', 't', '[[4,8],[8,16]]'],
+  ])('%s with %s', (body, argument, expected) => {
+    const program = `function g(p) { ${body} }\ng(${argument})`;
+    expect(run(program)).toBe(expected);
+    expect(run(`let k = 11\n${program}`)).toBe(expected);
+  });
+
+  // The index does not capture the argument `k`, and the local keeps its value.
+  test.each([
+    [
+      'let m = 3; [integrate(k*m*t*p, t) for k in 1..2]',
+      '[3/2 * k * t^2,3k * t^2]',
+    ],
+    [
+      'let m = 3; [integrate(k*m*t*p, (t, 0, 1)) for k in 1..2]',
+      '[3/2 * k,3k]',
+    ],
+    ['let m = 3; [limit(k*m*t*p, t, 2) for k in 1..2]', '[6k,12k]'],
+    [
+      'let r = (m => [integrate(k*m*t*p, t) for k in 1..2])(3); r',
+      '[3/2 * k * t^2,3k * t^2]',
+    ],
+    [
+      'let r = (m => [integrate(k*m*t*p, (t, 0, 1)) for k in 1..2])(3); r',
+      '[3/2 * k,3k]',
+    ],
+    ['let r = (m => [limit(k*m*t*p, t, 2) for k in 1..2])(3); r', '[6k,12k]'],
+  ])('%s with k', (body, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(k)`)).toBe(expected);
+  });
+
+  // The parameter `q` waits for its value after the call of the literal, and the
+  // index gets another name because of the argument `k`.
+  test.each([
+    ['(k, x)', '[3/2 * k * x,3k * x]'],
+    ['(k, t)', '[k,2k]'],
+    ['(x, t)', '[x,2x]'],
+  ])(
+    'a stored list of a literal, with a second parameter: %s',
+    (args, expected) => {
+      const list = '(a => [integrate(k*a*m*t*q, (t, 0, 1)) for k in 1..2])(p)';
+      expect(
+        run(`function g(p, q) { let m = 3; let s = ${list}; s }\ng${args}`)
+      ).toBe(expected);
+    }
+  );
+
+  test('a bound of the index reads the variable of the program', () => {
+    expect(
+      run(
+        'let k = 3\nfunction g(p) { sum(k, (k, 1, limit(k*t*p, t, 1))) }\ng(t)'
+      )
+    ).toBe('6');
+  });
+});
+
+describe('CE-4216: a parameter or a local does not capture a name of the formula', () => {
+  test('the witness', () => {
+    const { value, diagnostics } = executeEpsil(
+      new ComputeEngine(),
+      [
+        'function g(p) { let r = k => D(D(k*u*t*p, u), t); r(1) }',
+        '[g(k*t), g(m*t)]',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(value!.toString()).toBe('[2k * t,2m * t]');
+  });
+
+  // `k` is 3 in the body, and the `k` of the argument is the name of the caller.
+  test.each([
+    ['D(D(k*u*t*p, u), t)', 'k*t', '6k * t'],
+    ['D(D(k*u*t*p, t), u)', 'k*t', '6k * t'],
+    ['D(D(k^2*u*t*p, u), t)', 'k*t', '18k * t'],
+    ['D(D(D(k*u*t*w*p, w), u), t)', 'k*t', '6k * t'],
+    ['D(D(p*u/k, u), t)', 'k*t', '1/3 * k'],
+    ['D(D(k*u*t*p, [u, 1]), t)', 'k*t', '6k * t'],
+    ['D(sum(D(k*u*t*p, u), (x, 1, 2)), t)', 'k*t*x', '12k * t * x'],
+    ['D(D((i => i*k*u*t*p)(2), u), t)', 'k*t', '12k * t'],
+    ['integrate(D(k*u*t*p, u), t)', 'k*t', 'k * t^3'],
+    ['limit(integrate(k*u*t*p, u), t, 2)', 'k*t', '6k * u^2'],
+    ['integrate(p/k, t)', 'k*t', '1/6 * k * t^2'],
+    ['solve(p == k, t)', 'k*t', '[3 / k]'],
+    // The inner index is not the parameter.
+    ['D(sum(k*t*p, (k, 1, 2))*k, t)', 'k*t', '18k * t'],
+  ])('%s with %s', (body, argument, expected) => {
+    const call = `g(${argument})`;
+    expect(run(`function g(p) { let r = k => ${body}; r(3) }\n${call}`)).toBe(
+      expected
+    );
+    expect(run(`function g(p) { let k = 3; ${body} }\n${call}`)).toBe(expected);
+    expect(run(`function f(p, k) { ${body} }\nf(${argument}, 3)`)).toBe(
+      expected
+    );
+  });
+
+  // The local is read after the operator got the formula: in a list or a function
+  // that leaves the call.
+  test.each([
+    ['[D(D(k*u*t*p, u), t) for i in 1..2]', '', '[6k * t,6k * t]'],
+    ['map(i => D(D(i*k*u*t*p, u), t), [1, 2])', '', '[6k * t,12k * t]'],
+    ['i => D(D(i*k*u*t*p, u), t)', '(2)', '12k * t'],
+  ])('a local read in %s', (body, call, expected) => {
+    expect(run(`function g(p) { let k = 3; ${body} }\ng(k*t)${call}`)).toBe(
+      expected
+    );
+  });
+
+  // A local whose value has the variable is a constant for the operator.
+  test('a local whose value has the variable', () => {
+    expect(run('function g(p) { let k = t^2; D(k*t*p, t) }\ng(k*t)')).toBe(
+      '2k * t * t^2'
+    );
+  });
+
+  // A list stays paired with the list of points.
+  test.each([
+    ['function f(t, k, p) { D(k*p*t^2, t) }\nf([1, 2], [3, 4], k*s)'],
+    ['function f(p, t) { let k = [3, 4]; D(k*p*t^2, t) }\nf(k*s, [1, 2])'],
+  ])('a list: %s', (program) => {
+    expect(run(program)).toBe('[6k * s,16k * s]');
+  });
+
+  // The name that a block declares is not the local around the operator.
+  test.each([
+    ['p*(do { let k = 4; k*t })'],
+    ['p*(if t > 0 { let k = 4; k*t } else { 1 })'],
+  ])('a block that declares the name: %s', (operand) => {
+    const value = (name: string) =>
+      run(`function g(p) { let k = 3; D(${operand}, t) }\ng(${name}*t)`);
+    expect(value('k')).not.toContain('Error');
+    expect(value('k')).toContain('k * t');
+  });
+
+  test('a very deep operand', () => {
+    let body: any = ['Multiply', 'k', 't', 'p'];
+    for (let i = 0; i < 2000; i++) body = ['Negate', body];
+    const g = ['Function', ['D', body, 't'], 'p', 'k'];
+    expect(
+      new ComputeEngine()
+        .expr(['Apply', g, ['Multiply', 'k', 't'], 3] as any)
+        .evaluate()
+        .toString()
+    ).toBe('6k * t');
+  });
+
+  test('a local that is deep in the operand, with a parameter that is not', () => {
+    let deep: any = 'k';
+    for (let i = 0; i < 600; i++) deep = ['Negate', deep];
+    const inner = ['D', ['Divide', ['Multiply', 'u', 'p'], deep], 'u'];
+    const block = [
+      'Block',
+      ['Declare', 'k'],
+      ['Assign', 'k', 3],
+      ['D', inner, 't'],
+    ];
+    expect(
+      new ComputeEngine()
+        .expr([
+          'Apply',
+          ['Function', block, 'p'],
+          ['Multiply', 'k', 't'],
+        ] as any)
+        .evaluate()
+        .toString()
+    ).toBe('1/3 * k');
+  });
+
+  test('the argument of the local function is a formula', () => {
+    const local = 'let r = k => D(D(k*u*t*p, u), t)';
+    expect(run(`function g(p) { ${local}; r(q) }\ng(k*t)`)).toBe('2k * q * t');
+    expect(run(`function g(p) { ${local}; r(u) }\ng(k*t)`)).toBe('4k * t * u');
   });
 });

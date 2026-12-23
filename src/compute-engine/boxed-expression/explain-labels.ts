@@ -233,6 +233,8 @@ registerStepLabels({
   '1 + cot²(x) -> csc²(x)': 'Apply the Pythagorean identity: 1 + cot²x = csc²x',
   'sum of trigonometric functions without an angle':
     'Apply the angle-addition and Pythagorean identities: the trigonometric functions cancel',
+  'cancel common trigonometric factors':
+    'Expand the multiples of the angles and cancel the common factors',
   'sin(x)cos(y)+cos(x)sin(y) -> sin(x+y)':
     'Apply the angle-addition identity: sin x cos y + cos x sin y = sin(x + y)',
   'sin(x)cos(y)-cos(x)sin(y) -> sin(x-y)':

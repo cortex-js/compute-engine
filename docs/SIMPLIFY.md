@@ -215,6 +215,18 @@ a value. A type that only may hold a collection still folds to `0`:
 `sin(f(x)) − sin(f(x))` with `f` undeclared is `0`, and so is `0·S` with `S`
 declared `list<real> | real`.
 
+### Quotients of trigonometric functions
+
+A quotient that holds circular or hyperbolic functions of two or more angles is
+read as a quotient of polynomials in the sines and the cosines of the largest
+common submultiples of the angles, and its common factors cancel:
+`sin(2u)/sin(u)` is `2cos(u)` (`simplifyTrigQuotient()` in
+`symbolic/simplify-trig-sum.ts`). The square of a sine is replaced by
+`1 − cos²` (`sinh²` by `cosh² − 1`), then, in a second attempt, the square of a
+cosine by `1 − sin²` (`cosh²` by `1 + sinh²`), and the result that costs least is kept, when it costs less than the quotient.
+The rule does not find each reduction: `cos(2u)/(cos(u) − sin(u))` stays. The
+coefficients must be exact, and the size is limited.
+
 ### Testing an identity
 
 A sum of circular or hyperbolic functions whose value does not depend on the
@@ -244,8 +256,14 @@ call to the next.
 A sum of quotients is `0` when its numerator over one denominator is the zero
 polynomial: `(2m/r − 1)/(1 − 2m/r) + 1` is `0` (`simplifyZeroRationalSum()` in
 `symbolic/simplify-rational-sum.ts`). A function such as `cos(u)` is an unknown
-of the polynomial, so no identity of the function is used. The sum must have
-exact rational coefficients and a limited size.
+of the polynomial, so no identity of the function is used. A square root is the
+exception: the square of `√u` is `u`, and `u^(3/2)` is the cube of `√u`, so
+`1/(√(x + 1) − 1) − (√(x + 1) + 1)/x` is `0`. This applies to a sum
+with at most four square roots, whose radicands are sums, products, quotients
+and powers with exact rational coefficients; otherwise each square root is an
+unknown, as `cos(u)` is. With this replacement, a sum stays as it is when
+a denominator is 0 for one sign of a square root, as `√(x²) − x` is. The sum
+must have exact rational coefficients and a limited size.
 
 ### When a real-only rewrite must decline
 

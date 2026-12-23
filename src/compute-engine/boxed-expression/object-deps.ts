@@ -161,7 +161,27 @@ export type DepRef = { deref(): VersionedObject | undefined };
  * version at read time. For an object read again at the end of the
  * computation (`VersionedObject._readAgainAtEnd`), in a record that asks for
  * it ({@link stampObjectDepsAtEnd}), the third item is its version then. */
-export type ObjectDep = [DepRef, number] | [DepRef, number, number];
+export type ObjectDep = [
+  ref: DepRef,
+  version: number,
+  end?: number,
+  /** True for a read that found what the computation itself wrote before it
+   * (see {@link OwnWrites}): not a condition of the validity of the entry. */
+  own?: boolean,
+];
+
+/**
+ * True when a read of `obj` finds now a state that the computation of the
+ * collector wrote itself (`WalkUnitWrites`, `binding-unit.ts`).
+ *
+ * Such a read depends on nothing outside the computation: the write before
+ * it follows from the reads before the write, which are recorded. The
+ * computation, run again from the state of these reads, makes the same write
+ * and finds the same state. Recorded as a condition, it would make the entry
+ * outdated as soon as the written state is gone: the environment of an
+ * operation, and the types written in it, end with the operation.
+ */
+export type OwnWrites = (obj: VersionedObject) => boolean;
 
 /** The dependency set of one cache entry. An entry with no object reads
  * carries `undefined` rather than an empty array, so the overwhelmingly
@@ -182,6 +202,10 @@ const _collectors: ObjectDeps[] = [];
  * the first read that the collector records. The maps hold the objects
  * only while their collector is open. */
 const _collectorIndexes: (Map<VersionedObject, ObjectDep> | undefined)[] = [];
+
+/** For each open collector, the test of the reads that find a write of its
+ * own computation, when the caller gave one. */
+const _collectorOwnWrites: (OwnWrites | undefined)[] = [];
 
 /**
  * How many field reads have happened in this process, ever. Monotonic, and
@@ -250,9 +274,12 @@ export function engineHasObjects(engine: object): boolean {
 }
 
 /** Open a collector for the computation that is about to run. Every caller
- * MUST pair this with exactly one {@link endObjectDeps}, in a `finally`. */
-export function beginObjectDeps(): void {
+ * MUST pair this with exactly one {@link endObjectDeps}, in a `finally`.
+ * With `ownWrites`, a read that finds a write of the computation itself is
+ * not a condition of the validity of its entry ({@link OwnWrites}). */
+export function beginObjectDeps(ownWrites?: OwnWrites): void {
   _collectors.push([]);
+  _collectorOwnWrites.push(ownWrites);
   _collectorIndexes.push(undefined);
 }
 
@@ -266,6 +293,7 @@ export function beginObjectDeps(): void {
 export function endObjectDeps(): ObjectDeps | undefined {
   const deps = _collectors.pop();
   _collectorIndexes.pop();
+  _collectorOwnWrites.pop();
   return deps === undefined || deps.length === 0 ? undefined : deps;
 }
 
@@ -285,12 +313,22 @@ export function endObjectDeps(): ObjectDeps | undefined {
  * this state. A cache whose value must be the one that a new computation
  * gives from the current state does not call this function: it keeps the
  * first version only.
+ *
+ * `ownWrites` is the test that the collector had. A read of a write of the
+ * computation (`own`) gets its version now only when that is a write of the
+ * computation too: at the end of a trial, the read can find again what
+ * something else wrote, and that is not a state that the computation made.
  */
-export function stampObjectDepsAtEnd(deps: ObjectDeps | undefined): void {
+export function stampObjectDepsAtEnd(
+  deps: ObjectDeps | undefined,
+  ownWrites?: OwnWrites
+): void {
   if (deps === undefined) return;
   for (const dep of deps) {
     const obj = dep[0].deref();
-    if (obj?._readAgainAtEnd === true) dep[2] = obj._version;
+    if (obj?._readAgainAtEnd !== true) continue;
+    if (dep[3] === true && ownWrites?.(obj) !== true) continue;
+    dep[2] = obj._version;
   }
 }
 
@@ -325,10 +363,17 @@ function collect(i: number, obj: VersionedObject, version: number): void {
   if (index === undefined) _collectorIndexes[i] = index = new Map();
   const dep = index.get(obj);
   if (dep !== undefined) {
-    if (version < dep[1] && obj._readAgainAtEnd !== true) dep[1] = version;
+    if (dep[3] === true && _collectorOwnWrites[i]?.(obj) !== true) {
+      // This read finds something else than a write of the computation: it is
+      // the first one that the entry depends on.
+      dep[1] = version;
+      dep[3] = undefined;
+    } else if (version < dep[1] && obj._readAgainAtEnd !== true)
+      dep[1] = version;
     return;
   }
   const added: ObjectDep = [obj._ref ?? new WeakRef(obj), version];
+  if (_collectorOwnWrites[i]?.(obj) === true) added[3] = true;
   _collectors[i].push(added);
   index.set(obj, added);
 }
@@ -361,7 +406,9 @@ export function countObjectRead(): void {
 export function mergeObjectDeps(deps: ObjectDeps | undefined): void {
   if (deps === undefined || _collectors.length === 0) return;
   for (const dep of deps) {
-    const [ref, version] = dep;
+    const [ref, version, end, own] = dep;
+    // The reads before the write of the computation stand for this one.
+    if (own === true) continue;
     const obj = ref.deref();
     if (obj === undefined) {
       // A dead reference cannot be matched against anything, so it is pushed
@@ -374,7 +421,7 @@ export function mergeObjectDeps(deps: ObjectDeps | undefined): void {
     // because the read finds one of them now: that version is what the
     // enclosing computation read. An entry with one version was served
     // because the read finds that version (the caller validated it).
-    const read = dep.length > 2 ? obj._version : version;
+    const read = end !== undefined ? obj._version : version;
     for (let i = 0; i < _collectors.length; i++) collect(i, obj, read);
   }
 }
@@ -394,6 +441,10 @@ export function mergeObjectDeps(deps: ObjectDeps | undefined): void {
  * left, the union has the version that the later piece left. When it reads
  * another version, something else wrote the object between the two pieces:
  * they were computed from two states, so the union is valid for none.
+ *
+ * A read that found a write of the computation itself (`own`) stays one in the
+ * union, unless a piece reads the object as something else left it: that read
+ * is then the one that the union depends on.
  */
 export function accumulateObjectDeps(
   into: ObjectDeps | undefined,
@@ -401,7 +452,7 @@ export function accumulateObjectDeps(
 ): ObjectDeps | undefined {
   if (more === undefined) return into;
   if (into === undefined) return more;
-  for (const [ref, version, end] of more) {
+  for (const [ref, version, end, own] of more) {
     const obj = ref.deref();
     if (obj === undefined) {
       into.push([ref, version]);
@@ -409,6 +460,20 @@ export function accumulateObjectDeps(
     }
     const size = into.length;
     const dep = addDep(into, obj, version);
+    if (into.length > size) dep[3] = own;
+    else if (own === true) {
+      // Adds no condition: only the state that the piece wrote and left. A
+      // union that is valid for no state (`NaN`, below) stays so.
+      if (end !== undefined && !Number.isNaN(dep[1])) dep[2] = end;
+      continue;
+    } else if (dep[3] === true) {
+      // The first read that is not of a write of the computation, as in
+      // `collect()`.
+      dep[1] = version;
+      dep[2] = end;
+      dep[3] = undefined;
+      continue;
+    }
     if (end === undefined) continue;
     if (into.length > size) dep[2] = end;
     else if (dep[2] !== undefined) {
@@ -432,6 +497,7 @@ export function accumulateObjectDeps(
 export function objectDepsValid(deps: ObjectDeps | undefined): boolean {
   if (deps === undefined) return true;
   for (const dep of deps) {
+    if (dep[3] === true) continue;
     const obj = dep[0].deref();
     if (obj === undefined) return false;
     const now = obj._version;

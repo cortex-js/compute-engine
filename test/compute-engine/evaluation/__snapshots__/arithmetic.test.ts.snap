@@ -764,7 +764,6 @@ canonical = ["Multiply", 1.1, ["Rational", 50, 9], ["Sqrt", 2], "Pi"]
 simplify  = 27.1509512887455715095
 eval-auto = 27.1509512887455715095
 eval-mach = 27.15095128874557
-N-mach    = 27.150951288745574
 `;
 
 exports[`MULTIPLY with +Infinity 1`] = `

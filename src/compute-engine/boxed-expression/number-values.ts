@@ -6,7 +6,10 @@
 
 import { BigDecimal } from '../../big-decimal/index.js';
 import { fromRaw } from '../../big-decimal/big-decimal.js';
-import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
+import {
+  ExactNumericValue,
+  orderExactAgainstInexact,
+} from '../numeric-value/exact-numeric-value.js';
 import { MachineNumericValue } from '../numeric-value/machine-numeric-value.js';
 import type { NumericValue } from '../numeric-value/types.js';
 import { MACHINE_PRECISION } from '../numerics/numeric.js';
@@ -173,6 +176,64 @@ export function equalAtWorkingPrecision(
 }
 
 /**
+ * True when one of `a` and `b` is an exact real number and the other a float,
+ * with different values that are equal at the working precision, as `eq()` and
+ * `cmp()` compare them: `1/10` and the double `0.1` at machine precision.
+ *
+ * False when one of the two is a safe integer, which is ordered exactly beside
+ * any number (`provableOrderOfDoubleAndDecimal()`): `w ≥ 1` proves
+ * `w > 1 − 10⁻³⁰`.
+ */
+export function differByRounding(a: Expression, b: Expression): boolean {
+  if (!isNumber(a) || !isNumber(b) || a.isExact === b.isExact) return false;
+  if (a.isComplex || b.isComplex) return false;
+  if (isSafeInteger(a) || isSafeInteger(b)) return false;
+  if (equalAtWorkingPrecision(a, b) !== true) return false;
+  const [exact, float] = a.isExact ? [a, b] : [b, a];
+  const x = exact.numericValue;
+  if (!(x instanceof ExactNumericValue)) return false;
+  return orderExactAgainstInexact(x, decimalOf(float) ?? float.re) !== 0;
+}
+
+/** True when the value of `x`, not rounded, is an integer that a double holds
+ *  with no other integer near it. */
+function isSafeInteger(x: Expression): boolean {
+  return x.isInteger === true && Number.isSafeInteger(x.re);
+}
+
+/**
+ * True when `a` and `b` are two inequalities `… + k < 0` (or `≤`) that
+ * `isSame()` matches, with constant terms that `differByRounding()`. They are
+ * different facts: `y ≥ 0.1` does not prove `y ≥ 1/10`.
+ */
+export function areInequalitiesApartByRounding(
+  a: Expression,
+  b: Expression
+): boolean {
+  if (!isFunction(a) || !isFunction(b)) return false;
+  if (a.operator !== 'Less' && a.operator !== 'LessEqual') return false;
+  const [p, q] = [a.ops[0], b.ops[0]];
+  if (!isFunction(p, 'Add') || !isFunction(q, 'Add')) return false;
+  return p.ops.some((x, i) => q.ops[i] && differByRounding(x, q.ops[i]));
+}
+
+/**
+ * A text that is the same for two numbers of one working precision exactly
+ * when they are equal at that precision (`equalAtWorkingPrecision()`), to look
+ * up a number by its value. It does not tell whether two numbers of engines
+ * with different precisions are equal: the precision at which they are read
+ * then depends on the pair (`precisionOfPair()`). `undefined` when `x` is not
+ * a number, or has a part that is not finite.
+ */
+export function keyAtWorkingPrecision(x: Expression): string | undefined {
+  if (!isNumber(x)) return undefined;
+  const re = valueAtWorkingPrecision(x, 're');
+  const im = valueAtWorkingPrecision(x, 'im');
+  if (re === undefined || im === undefined) return undefined;
+  return `${re} ${im}`;
+}
+
+/**
  * True when `a` and `b`, two trees that `same()` matches, have a double at
  * the position of another number with a different value, at a precision where
  * a double is read by its binary value. `same()` compares a double with an
@@ -333,6 +394,40 @@ export function orderOfDoubleAndDecimal(
   const c = binaryValueOfDouble(d).cmp(decimal);
   if (c === 0) return 0;
   return c < 0 === (u !== undefined) ? -1 : 1;
+}
+
+/**
+ * The order of `x` and `y` that a proof can use, when one is a finite real
+ * double and the other a finite real big decimal. `undefined` for any other
+ * pair.
+ *
+ * It is the exact order (`orderOfDoubleAndDecimal()`), except for two numbers
+ * that are different but equal at the working precision, as `eq()` and `cmp()`
+ * compare them:
+ * - When the decimal is the value of the double at that precision, `order` is
+ *   `0`: every number between the two has this value too.
+ * - Otherwise the decimal has more digits than the precision, and `order` is
+ *   `undefined`. For a decimal `D` just below the double `h`, `y ≥ h` does not
+ *   prove `y > D`, because `h > D` is false at that precision, and `y > D` does
+ *   not prove `y > h`, because `y` can be between the two. A proof of `y ≥ D`
+ *   from `y ≥ h` is missed.
+ *
+ * A double that is a safe integer is ordered exactly, as an exact integer is:
+ * `w ≥ 1` proves `w > 1 − 10⁻³⁰`.
+ */
+export function provableOrderOfDoubleAndDecimal(
+  x: Expression,
+  y: Expression
+): { order: -1 | 0 | 1 | undefined } | undefined {
+  if (!isNumber(x) || !isNumber(y)) return undefined;
+  const order = orderOfDoubleAndDecimal(x, y);
+  if (order === undefined) return undefined;
+  const isInteger = !isDouble(x.numericValue) && !isDouble(y.numericValue);
+  if (isInteger || order === 0 || orderOfParts(x, y, 're') !== 0)
+    return { order };
+  const [double, decimal] = isDouble(x.numericValue) ? [x, y] : [y, x];
+  const value = valueAtWorkingPrecision(double, 're', precisionOfPair(x, y));
+  return { order: value?.cmp(decimalOf(decimal)!) === 0 ? 0 : undefined };
 }
 
 /** The value of the number literal `x` when it holds a finite real double,

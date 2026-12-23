@@ -741,6 +741,97 @@ describe('QUANTITY COMPARISON WITH NO ROUNDING', () => {
     ).toBe('[3.14159265358979323842 m,pi m,3.14159265358979323849 m]');
   });
 
+  // The conversion between `deg` and `rad` has a power of π. A big decimal in
+  // `rad` keeps its digits after the 16th beside an angle in `deg` (CE-4093)
+  test('an angle in degrees and a big decimal in radians', () => {
+    const n = { num: '3.14159265358979323849' }; // > π
+    const below = { num: '3.14159265358979323842' }; // < π
+    const deg = q(180, 'deg');
+    for (const above of [q(n, 'rad'), ce.box(n)]) {
+      expect(relation('Equal', deg, above)).toBe('False');
+      expect(relation('Less', deg, above)).toBe('True');
+      expect(relation('Equal', above, deg)).toBe('False');
+      expect(relation('Greater', above, deg)).toBe('True');
+      expect(relation('LessEqual', above, deg)).toBe('False');
+      // `.is()` keeps the tolerance
+      expect(deg.is(above)).toBe(true);
+      expect(above.is(deg)).toBe(true);
+    }
+    const lo = q(below, 'rad');
+    expect(relation('Greater', deg, lo)).toBe('True');
+    expect(relation('Less', q(-180, 'deg'), q(n, 'rad'))).toBe('True');
+    expect(relation('Greater', q(-180, 'deg'), q(['Negate', n], 'rad'))).toBe(
+      'True'
+    );
+    expect(nStr(['Less', Q(180, 'deg'), Q(n, 'rad')])).toBe('True');
+    expect(evalStr(['Max', Q(180, 'deg'), Q(n, 'rad')])).toBe(
+      '3.14159265358979323849 rad'
+    );
+    expect(
+      ce
+        .box(['Sort', ['List', q(n, 'rad'), q(180, 'deg'), lo]])
+        .evaluate()
+        .toString()
+    ).toBe('[3.14159265358979323842 rad,180 deg,3.14159265358979323849 rad]');
+    // Other units with a power of π, and a value too large for a double
+    expect(
+      relation(
+        'Less',
+        q(3, ['Divide', 'deg', 's']),
+        q(n, ['Divide', 'rad', 'min'])
+      )
+    ).toBe('True');
+    expect(
+      relation('Greater', q({ num: '0.50000000000000000001' }, 'turn'), ce.Pi)
+    ).toBe('True');
+    expect(
+      relation(
+        'Less',
+        q(['Multiply', 180, ['Power', 10, 400]], 'deg'),
+        q({ num: '3.14159265358979323849e400' }, 'rad')
+      )
+    ).toBe('True');
+  });
+
+  // The rounding of a conversion does not make two equal angles different
+  test('an angle in degrees and its rounded value in radians', () => {
+    const rounded = (x: MathJsonExpression) =>
+      q(
+        ce.box(['N', ['Divide', ['Multiply', x, 'Pi'], 180]]).evaluate().json,
+        'rad'
+      );
+    const different: MathJsonExpression[] = [];
+    const check = (x: MathJsonExpression) => {
+      if (relation('Equal', q(x, 'deg'), rounded(x)) !== 'True')
+        different.push(x);
+    };
+    for (let k = 1; k <= 360; k++) check(k);
+    for (let k = 1; k <= 60; k++) check({ num: `${k}.1234567890123456789` });
+    for (let k = 1; k <= 60; k++) check(k + 0.1);
+    check(['Sqrt', 2]);
+    expect(different).toEqual([]);
+    // Two floats that differ after the 16th digit
+    expect(
+      relation(
+        'Less',
+        q(180.5, 'deg'),
+        q(
+          ce
+            .box([
+              'N',
+              [
+                'Add',
+                ['Divide', ['Multiply', 180.5, 'Pi'], 180],
+                ['Power', 10, -18],
+              ],
+            ])
+            .evaluate().json,
+          'rad'
+        )
+      )
+    ).toBe('True');
+  });
+
   // `degC` and `K` have one scale: the conversion goes to the same unit for
   // both orders of the operands, so its rounding is the same
   test('two units with one scale and an offset', () => {

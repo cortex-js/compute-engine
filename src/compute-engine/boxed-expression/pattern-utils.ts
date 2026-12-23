@@ -142,14 +142,41 @@ export interface Capture {
  */
 export function collectCaptures(pattern: Expression): Capture[] {
   const seen = new Set<string>();
+  return namedWildcards(pattern).filter(({ name }) => {
+    if (seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  });
+}
+
+/**
+ * The pairs of keys of `pattern` that have the same bare name: `_r` and `___r`
+ * in `[_r, ___r]`. The first key of each pair is the one that
+ * `collectCaptures()` keeps.
+ *
+ * The matcher captures such keys separately, because `_a` and `__a` are two
+ * wildcards in a rule. In a `Match` they are one name, so the case applies only
+ * when their captures are the same.
+ */
+export function sameNameKeys(pattern: Expression): [string, string][] {
+  const firstKeys = new Map<string, string>();
+  const result = new Map<string, string>();
+  for (const { key, name } of namedWildcards(pattern)) {
+    const first = firstKeys.get(name);
+    if (first === undefined) firstKeys.set(name, key);
+    else if (first !== key) result.set(key, first);
+  }
+  return [...result].map(([key, first]) => [first, key]);
+}
+
+/** Every occurrence of a named wildcard in `pattern`, in order. */
+function namedWildcards(pattern: Expression): Capture[] {
   const result: Capture[] = [];
 
   const push = (key: string | null): void => {
     if (key === null) return;
     const name = key.replace(/^_+/, '');
-    if (name.length === 0 || seen.has(name)) return;
-    seen.add(name);
-    result.push({ key, name });
+    if (name.length > 0) result.push({ key, name });
   };
 
   const walk = (expr: Expression): void => {

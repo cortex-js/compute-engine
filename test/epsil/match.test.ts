@@ -417,6 +417,49 @@ describe('EPSIL MATCH — execute (end-to-end)', () => {
   });
 
   test.each([
+    ['match [1, 2] { [r, ...r] => [r]; _ => "no" }', '"no"'],
+    ['match [{k: 1}, 2] { [{k: r}, ...r] => [r]; _ => "no" }', '"no"'],
+    ['match [2] { [r, ...r] => [r]; _ => "no" }', '"no"'],
+    ['match [[2, 3], 2, 3] { [r, ...r] => [r]; _ => "no" }', '"no"'],
+    ['match 1..2 { [r, ...r] => [r]; _ => "no" }', '"no"'],
+    ['match [1, 2] { [r: integer, ...r] => [r]; _ => "no" }', '"no"'],
+    ['match [1, 2] { [r, ...r] if r == 1 => [r]; _ => "no" }', '"no"'],
+    ['if let [r, ...r] = [1, 2] { r } else { "no" }', '"no"'],
+    // The rest is one element, equal to the other one.
+    ['match [2, 2] { [r, ...r] => [r]; _ => "no" }', '[2]'],
+    ['match [2, 2] { [...r, r] => [r]; _ => "no" }', '[2]'],
+    ['match [2, 2] { [r, ...r] if r == 1 => [r]; _ => "no" }', '"no"'],
+    ['match [sqrt(2), sqrt(2)] { [r, ...r] => [r]; _ => "no" }', '[sqrt(2)]'],
+    [
+      'match [{k: sqrt(2)}, sqrt(2)] { [{k: r}, ...r] => [r]; _ => "no" }',
+      '[sqrt(2)]',
+    ],
+    // A constructor that contains a dictionary, and a computed list.
+    ...[
+      ['packet({k: 2}, [2])', '[2]'],
+      ['packet({k: 2}, [3])', '"no"'],
+      ['packet({k: 2}, rest([1, 2]))', '[2]'],
+    ].map(([value, expected]) => [
+      `type packet = tuple<data: dictionary<integer>, items: list<integer>>\nmatch ${value} { packet({k: r}, [...r]) => [r]; _ => "no" }`,
+      expected,
+    ]),
+    ['match rest([1, 2, 2]) { [r, ...r] => [r]; _ => "no" }', '[2]'],
+    // The name decides which factor of the product is the rest.
+    ['match (a * b, a) { (p * ...r, r) => [p, r]; _ => "no" }', '[b,a]'],
+    ['match (a * b, b) { (p * ...r, r) => [p, r]; _ => "no" }', '[a,b]'],
+    ['match (a * b, c) { (p * ...r, r) => [p, r]; _ => "no" }', '"no"'],
+    [
+      'match {x: a * b, y: a} { {x: p * ...r, y: r} => [p, r]; _ => "no" }',
+      '[b,a]',
+    ],
+  ])(
+    'CE-4219: an element and a rest with one name have one value: %s',
+    (program, expected) => {
+      expect(run(program).value.toString()).toBe(expected);
+    }
+  );
+
+  test.each([
     ['match {x: 3 * b * c} { {x: k * ...m} if k == b => m; _ => 0 }', '3c'],
     // The key that decides the repeated name is after the product.
     [

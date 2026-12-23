@@ -732,8 +732,11 @@ not change.
    and `0`. `listedReaderOperands()` lists the operand of the readers that
    read every element (`ALL_ELEMENT_READERS`: the statistics of
    `collectData()`, which stop after the first failed or non-numeric datum
-   (`statisticStopsAt()`), `Max`, `Min`, `Supremum` and `Infimum`, which
-   stop at a dictionary or `Nothing` (`extremumStopsAt()`, as
+   (`statisticStopsAt()`; `Mean`, which accepts points, reads on after a
+   value that may be a point, `meanStopsAt()`, so when its value is an error,
+   as for a list of points and numbers, it can make more calls than rule 2
+   gives), `Max`, `Min`, `Supremum` and `Infimum`, which stop at a
+   dictionary or `Nothing` (`extremumStopsAt()`, as
    `processMinMaxItem()` does), and `Sum`, `Product`, `Tally`, `Norm`,
    `GCD`, `LCM`, `Unique`, `ListFrom`, which read every element; the last
    two for an indexed view only), up to

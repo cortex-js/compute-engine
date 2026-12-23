@@ -1775,6 +1775,8 @@ export interface Expression {
   /**
    * All the symbols used in the expression that do not have a value
    * associated with them, i.e. they are declared but not defined.
+   *
+   * `Missing` and `Nothing` are values, not unknowns: they are not listed.
    */
   readonly unknowns: ReadonlyArray<string>;
 

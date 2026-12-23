@@ -19,6 +19,7 @@ import {
   isSymbol,
 } from '../../boxed-expression/type-guards.js';
 import type { Expression } from '../../global-types.js';
+import { isLibraryConstant } from '../../library-shadowing.js';
 import { isSubLane, scalarType, type Length, type V } from './ir.js';
 import { rowOfHead, rowOfOp } from './operators.js';
 import { decline, type Fn, type Lowering } from './lower-context.js';
@@ -761,7 +762,7 @@ export function matrixLowering(
   const flattenDepth = (e: Fn): number => {
     const depth =
       e.nops === 2
-        ? isSymbol(e.ops[1], 'PositiveInfinity')
+        ? isLibraryConstant(e.ops[1], 'PositiveInfinity')
           ? Infinity
           : cx.constant(cx.value(e.ops[1])!)
         : Infinity;

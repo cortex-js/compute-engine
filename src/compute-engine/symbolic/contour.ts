@@ -22,7 +22,124 @@ import {
 } from '../boxed-expression/compare.js';
 import { expandAll } from '../boxed-expression/expand.js';
 import { asExactSmallInteger } from '../boxed-expression/numerics.js';
+import {
+  isLibraryConstant,
+  isLibraryOperator,
+  isShadowOf,
+  shadowedLibraryNames,
+  shadowsLibraryName,
+  withLibraryBindings,
+} from '../library-shadowing.js';
+import { lookupApplicable } from '../function-utils.js';
 import { angularChainFactor } from './angular-unit.js';
+
+/** The operators that the contour, Laurent and residue code builds by name. */
+const RESIDUE_ARITHMETIC = [
+  'Add',
+  'Subtract',
+  'Negate',
+  'Multiply',
+  'Divide',
+  'Power',
+  'Sqrt',
+  'Root',
+  'Abs',
+  'Arg',
+  'Exp',
+  'Ln',
+  'Sin',
+  'Cos',
+  'Sinh',
+  'Cosh',
+  'Together',
+  'ExpandAll',
+];
+
+/** The special functions whose poles the Laurent and residue code expands,
+ * and which it builds by name only for an operand that holds one of them. */
+const SPECIAL_POLE_FUNCTIONS = [
+  'Gamma',
+  'GammaLn',
+  'LogGamma',
+  'Digamma',
+  'Trigamma',
+  'PolyGamma',
+  'Zeta',
+  'Beta',
+  'Factorial',
+];
+
+/**
+ * Run `fn`, the computation of a contour integral or of a residue from
+ * `operands`, with the names of the library operators that the program
+ * defines again bound to the library (`withLibraryBindings()`): this code
+ * builds its arithmetic by name.
+ *
+ * `withLibraryBindings()` does not bind a name again when `operands` reach the
+ * definition of the program, nor a name that a library passed to the
+ * constructor defines. When such a name is an operator of
+ * `RESIDUE_ARITHMETIC`, or of `SPECIAL_POLE_FUNCTIONS` for operands that hold
+ * one of them, the computation would call that definition for its own
+ * arithmetic, so `fn` does not run and the result is `undefined`.
+ *
+ * The Taylor code also builds by name the calls of any other library function
+ * of the operands (`Tan`, `Erf`) and of its derivatives. For such operands,
+ * `fn` does not run when the program defines any library operator again and
+ * the name is not bound to the library.
+ */
+export function withLibraryArithmetic<T>(
+  ce: IComputeEngine,
+  operands: ReadonlyArray<Expression>,
+  fn: () => T
+): T | undefined {
+  return withLibraryBindings(ce, operands, () => {
+    const special = operands.some((x) => x.has(SPECIAL_POLE_FUNCTIONS));
+    const replaced =
+      RESIDUE_ARITHMETIC.some((name) => callsReplacement(ce, name)) ||
+      (special &&
+        SPECIAL_POLE_FUNCTIONS.some((name) => callsReplacement(ce, name))) ||
+      // `_customLibraryOperators` also holds the new names of a library of the
+      // caller, which replace nothing.
+      ([...shadowedLibraryNames(ce)].some(
+        (name) =>
+          !ce._customLibraryOperators.has(name) && callsReplacement(ce, name)
+      ) &&
+        operands.some((x) => holdsOtherLibraryFunction(x, new Set())));
+    return replaced ? undefined : fn();
+  });
+}
+
+/** True when `x` holds a call of a library function that is not an operator of
+ * `RESIDUE_ARITHMETIC`. A call that is not a number (`CircleContour`) is not
+ * a function to expand. */
+function holdsOtherLibraryFunction(
+  x: Expression,
+  visited: Set<Expression>
+): boolean {
+  if (!isFunction(x) || visited.has(x)) return false;
+  visited.add(x);
+  return (
+    (!RESIDUE_ARITHMETIC.includes(x.operator) &&
+      isLibraryOperator(x, x.operator, { calculus: true }) &&
+      x.type.matches('number')) ||
+    x.ops.some((op) => holdsOtherLibraryFunction(op, visited))
+  );
+}
+
+/** True when a call of `name` built in the current scope is not a call of
+ * the standard library operator. A variable whose value is not a function
+ * (`Gamma := 3`) is not the head of a call: the call reads the next
+ * definition of the scope chain (`lookupApplicable()`). */
+function callsReplacement(ce: IComputeEngine, name: string): boolean {
+  if (!shadowsLibraryName(ce, name, { calculus: true })) return false;
+  if (ce._customLibraryOperators.has(name) || ce._isShadowedParameter(name))
+    return true;
+  const library = ce._evalContextStack[0]?.lexicalScope.bindings.get(name);
+  const called = lookupApplicable(name, ce.context.lexicalScope);
+  return (
+    called === undefined || isShadowOf(called, library, { calculus: true })
+  );
+}
 
 type Point = { x: Expression; y: Expression };
 type Location = ContourPole['location'];
@@ -396,7 +513,7 @@ export function genericZeroVerdict(c: Expression): boolean | undefined {
  */
 export function hasIrrationalAlgebraic(e: Expression): boolean {
   if (isNumber(e)) return e.isExact && e.isRational !== true;
-  if (isSymbol(e)) return e.symbol === 'ImaginaryUnit';
+  if (isSymbol(e)) return isLibraryConstant(e, 'ImaginaryUnit');
   if (!isFunction(e)) return false;
   const op = e.operator;
   if (op === 'Sqrt' || op === 'Root') return true;

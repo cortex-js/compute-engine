@@ -24,7 +24,11 @@ import {
   genericZeroVerdict,
 } from './contour.js';
 import { BigDecimal } from '../../big-decimal/index.js';
-import { isLibraryOperator, shadowsLibraryName } from '../library-shadowing.js';
+import {
+  isLibraryConstant,
+  isLibraryOperator,
+  shadowsLibraryName,
+} from '../library-shadowing.js';
 import { expandOrthogonalPolynomials } from './orthogonal-expansion.js';
 import {
   isExactConstantExpression,
@@ -3186,7 +3190,7 @@ function isSmoothAt(f: Expression, x: string, x0: Expression): boolean {
 /** Whether `e` holds a number literal that is not real, or `i`. */
 function holdsNonRealNumber(e: Expression): boolean {
   if (isNumber(e)) return e.im !== 0;
-  if (isSymbol(e)) return e.symbol === 'ImaginaryUnit';
+  if (isSymbol(e)) return isLibraryConstant(e, 'ImaginaryUnit');
   return isFunction(e) && e.ops.some(holdsNonRealNumber);
 }
 

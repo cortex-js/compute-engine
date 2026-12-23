@@ -49,7 +49,7 @@ import { sameBasePowers } from '../boxed-expression/same-base-powers.js';
 import { canAddExponents } from '../boxed-expression/branch-exponents.js';
 import { negatedArgument, oddEvenStep, simplifyTrig } from './simplify-trig.js';
 import { simplifyHyperbolic } from './simplify-hyperbolic.js';
-import { simplifyTrigSum } from './simplify-trig-sum.js';
+import { simplifyTrigQuotient, simplifyTrigSum } from './simplify-trig-sum.js';
 import { simplifyOperandFacts } from './simplify-operand-facts.js';
 import { simplifyErfcSum } from './simplify-error-function.js';
 import { simplifyZeroRationalSum } from './simplify-rational-sum.js';
@@ -358,6 +358,27 @@ function collectConstantCofactors(
   return result;
 }
 
+/**
+ * A function that gives the same key to two bases of powers when they are the
+ * same expression. The key of a base is its MathJSON text, with a suffix when
+ * another base has the same text and is not the same: two symbols with one
+ * spelling and two bindings, as a parameter and a name of the caller.
+ */
+function baseKeys(): (base: Expression) => string {
+  const known = new Map<string, Expression[]>();
+  return (base) => {
+    const text = JSON.stringify(base.json);
+    const bases = known.get(text);
+    if (bases === undefined) {
+      known.set(text, [base]);
+      return text;
+    }
+    let i = bases.findIndex((x) => x.isSame(base));
+    if (i < 0) i = bases.push(base) - 1;
+    return i === 0 ? text : `${text}#${i}`;
+  };
+}
+
 export const SIMPLIFY_RULES: Rule[] = [
   // The Golden Ratio, a constant that can be simplified
   {
@@ -397,6 +418,11 @@ export const SIMPLIFY_RULES: Rule[] = [
 
     return { value: result, because: 'cancel common polynomial factors' };
   },
+
+  // A common factor of a quotient that shows after the multiples of an angle
+  // are expanded, such as sin(2x)/sin(x) -> 2cos(x). As the rule above, it
+  // must run before expand.
+  simplifyTrigQuotient,
 
   //
   // Auto partial fraction decomposition for Divide with factored denominator
@@ -626,13 +652,14 @@ export const SIMPLIFY_RULES: Rule[] = [
     // Also handle bare symbols (a = a^1) as having an implicit power
     if (isFunction(x, 'Multiply')) {
       const powerBases = new Map<string, number>();
+      const keyOf = baseKeys();
       for (const op of x.ops) {
         // Get the base: for Power it's op1, for symbols it's the symbol itself
         let baseKey: string | null = null;
         if (isFunction(op, 'Power')) {
-          baseKey = JSON.stringify(op.op1.json);
+          baseKey = keyOf(op.op1);
         } else if (isSymbol(op)) {
-          baseKey = JSON.stringify(op.json);
+          baseKey = keyOf(op);
         }
         if (baseKey) {
           powerBases.set(baseKey, (powerBases.get(baseKey) || 0) + 1);
@@ -712,15 +739,16 @@ export const SIMPLIFY_RULES: Rule[] = [
     // Also handle bare symbols (a = a^1) as having an implicit power
     const ops = x.ops;
     const powerBases = new Map<string, Expression[]>();
+    const keyOf = baseKeys();
     for (const op of ops) {
       // Get the base: for Power it's op1, for symbols it's the symbol itself
       let baseKey: string | null = null;
       let baseOp: Expression | null = null;
       if (isFunction(op, 'Power')) {
-        baseKey = JSON.stringify(op.op1.json);
+        baseKey = keyOf(op.op1);
         baseOp = op;
       } else if (isSymbol(op)) {
-        baseKey = JSON.stringify(op.json);
+        baseKey = keyOf(op);
         baseOp = op;
       }
       if (baseKey && baseOp) {
@@ -1308,6 +1336,7 @@ export const SIMPLIFY_RULES: Rule[] = [
     };
     // Group ALL scalar terms by base (including unknown symbols)
     const baseGroups = new Map<string, Group>();
+    const keyOf = baseKeys();
     const otherTerms: Expression[] = [];
     // The non-scalar terms (matrices and other collections), in the order of
     // the product. The matrix product is not commutative, so these terms keep
@@ -1370,7 +1399,7 @@ export const SIMPLIFY_RULES: Rule[] = [
       // what `evaluate()` does (`tallyInOrder()` in `arithmetic-mul-div.ts`).
       if (mayBeMatrix(term) || mayBeMatrix(base)) {
         const sign = exactIntegerSign(exp);
-        const baseKey = `${JSON.stringify(base.json)}${sign}`;
+        const baseKey = `${keyOf(base)}${sign}`;
         if (sign !== '' && run?.key === baseKey)
           run.group.terms.push({ term, exp });
         else if (sign !== '') {
@@ -1422,7 +1451,7 @@ export const SIMPLIFY_RULES: Rule[] = [
         continue;
       }
 
-      const baseKey = JSON.stringify(base.json);
+      const baseKey = keyOf(base);
       if (nonScalar && !scalarPowerOfPossibleMatrix) {
         if (run?.key === baseKey) run.group.terms.push({ term, exp });
         else {

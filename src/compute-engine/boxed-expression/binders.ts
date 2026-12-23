@@ -939,62 +939,6 @@ export function calledParameterValue(
 }
 
 /**
- * Can `value`, the value of a parameter of a running function call, vary
- * with the variable `name` of the binder that is being evaluated (the
- * variable of a `D` or of an `Integrate`)?
- *
- * When the variable of the binder is a parameter of a running call too
- * (`(x, y) ↦ D(x·y, x)`), the parameters are independent variables: the
- * derivative is `y`, and the call then puts each argument in place of its
- * parameter. The value of another parameter does not vary with that
- * variable, even if it holds a symbol with the same name: in the
- * application at `(3, x)`, the `x` that `y` receives is the `x` of the
- * caller, not the parameter `x`. Put in place of `y` before the
- * differentiation, it gave the derivative `x + 3`, which is neither
- * reading; the value of the application is `x`. Only an occurrence bound to
- * that same parameter, or one with no binding, varies with the variable.
- *
- * In other cases (`g(f) = D(f, x)` with `x` a global), the name decides:
- * the value `x^2` of `f` in `g(x^2)` varies with `x`.
- *
- * Call this inside the evaluation of the binder: the binding of `name`
- * outside the binder is the first binding on the scope chain that is not the
- * variable of a binder.
- */
-export function parameterValueVariesWith(
-  ce: ComputeEngine,
-  value: Expression,
-  name: string
-): boolean {
-  if (!value.has(name)) return false;
-  let outer: BoxedValueDefinition | undefined;
-  for (
-    let scope: Scope | null = ce.context.lexicalScope;
-    scope;
-    scope = scope.parent
-  ) {
-    const found = scope.bindings.get(name);
-    if (found === undefined) continue;
-    if (!('value' in found)) break;
-    if (isBinderVariable(found.value)) continue;
-    outer = found.value;
-    break;
-  }
-  if (outer === undefined || !isActivation(outer)) return true;
-  let varies = false;
-  rewriteWithBinders(value, (s, shadowed) => {
-    if (s.symbol !== name || shadowed?.has(name)) return s;
-    const def = s.valueDefinition;
-    // A free name (`isFreeName()`) was boxed outside the call: it is not the
-    // parameter.
-    if ((def === undefined && !isFreeName(s)) || sameBindingDef(def, outer))
-      varies = true;
-    return s;
-  });
-  return varies;
-}
-
-/**
  * The binding a BINDER holds for `name`, looked up from `scope` outward, or
  * `undefined` when the innermost binding of the name is not a binder's
  * variable.
@@ -1123,6 +1067,15 @@ function isLiftedPipeStage(stage: Expression): boolean {
   return !isSymbol(stage) && !isFunction(stage, 'Function');
 }
 
+/** Called by `rewriteWithBinders()` with each function node that the walk
+ * copied, its copy, and the names shadowed at the node. It is not called for a
+ * node that `visitBinder` replaced. */
+export type CopiedNode = (
+  node: Expression,
+  copy: Expression,
+  shadowed: ReadonlySet<string> | undefined
+) => void;
+
 /**
  * Rewrite the symbols of `expr`, tracking which names are shadowed by binders
  * along the way — the shared skeleton of every "re-point some symbols at a
@@ -1218,14 +1171,7 @@ export function rewriteWithBinders(
     // Closing a value over a frame substitutes only active reads in
     // quotations. Structural rewrites still reach all syntax.
     capture?: boolean;
-    // Called with each function node that the walk copied, its copy, and the
-    // names shadowed at the node. It is not called for a node that
-    // `visitBinder` replaced.
-    copied?: (
-      node: Expression,
-      copy: Expression,
-      shadowed: ReadonlySet<string> | undefined
-    ) => void;
+    copied?: CopiedNode;
   }
 ): Expression {
   if (isSymbol(expr)) return visit(expr, shadowed);
@@ -1623,6 +1569,8 @@ export function shadowedKey(shadowed: ReadonlySet<string> | undefined): string {
  * With `calls`, a canonical application whose operator is a name of
  * `replacements` is boxed again in the current scope, which must be `scope`,
  * so that its operator is bound to the definition of that name in `scope`.
+ * `copied` is the option of `rewriteWithBinders`: `rebindWrittenFormulas()`
+ * (`function-utils.ts`), so that a copy of a calculus node keeps its formula.
  */
 export function rebindToBindings(
   expr: Expression,
@@ -1632,6 +1580,7 @@ export function rebindToBindings(
     skipRootBinds?: boolean;
     accept?: (name: string) => boolean;
     calls?: boolean;
+    copied?: CopiedNode;
   }
 ): Expression {
   if (replacements.size === 0) return expr;
@@ -1673,7 +1622,10 @@ export function rebindToBindings(
             scope: app.localScope,
           });
         }
-      : undefined
+      : undefined,
+    undefined,
+    undefined,
+    { copied: options?.copied }
   );
 }
 

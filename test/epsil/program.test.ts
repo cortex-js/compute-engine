@@ -79,9 +79,11 @@ describe('Program uses one sequence on every execution route', () => {
     expect(list.value.toString()).toBe('[2,Error(ErrorCode("incompatible-type", "number", "string"), "a"),4]');
     const total = executeEpsil(new ComputeEngine(), prefix + 'let t=0; for x in xs {t=t+x}; t');
     expect(total.value.json).toBe(1);
-    expect(total.diagnostics.map((d) => [d.message[0], d.message[3]])).toEqual([
-      ['runtime-error', 'incompatible-type'],
-      ['runtime-error', 'incompatible-type'],
+    // The refused value is the error of the failed cell, so the second
+    // diagnostic is that of `t+x` with no assignment: it depends on `xs`.
+    expect(total.diagnostics.map((d) => d.message)).toEqual([
+      ['runtime-error', 'expected `number`, got `string` at `a`', '', 'incompatible-type'],
+      ['depends-on-failed', 'xs', '', 'in Add argument 2'],
     ]);
     expect(executeEpsil(new ComputeEngine(), 'let t:integer=0; t="a"; t').value.json).toBe(0);
   });

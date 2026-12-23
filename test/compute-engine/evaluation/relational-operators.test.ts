@@ -1038,6 +1038,145 @@ let y = f(-1)
     ).toBe('(False, True, False, [False,True])');
   });
 
+  test('an infinite list and an operand whose value is Nothing (CE-4111)', async () => {
+    const nce = new ComputeEngine();
+    nce.declare('q', 'integer | nothing');
+    nce.assign('q', nce.Nothing);
+    nce.declare('r', 'real');
+    nce.assign('r', -1);
+    const infinite: MathJsonExpression = ['Range', 1, 'PositiveInfinity'];
+    const operands: MathJsonExpression[] = [
+      'q',
+      'Nothing',
+      ['If', ['Greater', 'r', 0], 3, 'Nothing'],
+    ];
+    for (const x of operands) {
+      for (const [op, expected] of [
+        ['Equal', 'False'],
+        ['NotEqual', 'True'],
+      ]) {
+        for (const expr of [
+          nce.box([op, infinite, x]),
+          nce.box([op, x, infinite]),
+        ]) {
+          expect(expr.evaluate().json).toBe(expected);
+          expect(expr.N().json).toBe(expected);
+          expect((await expr.evaluateAsync()).json).toBe(expected);
+        }
+      }
+    }
+    // A number is compared with each element.
+    const equal = nce.box(['Equal', infinite, 'q']);
+    nce.assign('q', 2);
+    expect(equal.evaluate().toString()).toBe(
+      '[False,True,False,False,False,...]'
+    );
+    expect((await equal.evaluateAsync()).toString()).toBe(
+      '[False,True,False,False,False,...]'
+    );
+  });
+
+  test('the operand beside an infinite list is evaluated once (CE-4111)', async () => {
+    const nce = new ComputeEngine();
+    let calls = 0;
+    nce.declare('next', {
+      signature: '() -> integer',
+      pure: false,
+      evaluate: () => nce.number(++calls),
+    });
+    const infinite: MathJsonExpression = ['Range', 1, 'PositiveInfinity'];
+    const first4 = (x: ReturnType<typeof nce.box>) =>
+      [1, 2, 3, 4].map((i) => x.at(i)!.evaluate().json);
+
+    expect(first4(nce.box(['Equal', infinite, ['next']]).evaluate())).toEqual([
+      'True',
+      'False',
+      'False',
+      'False',
+    ]);
+    expect(calls).toBe(1);
+    expect(
+      first4(await nce.box(['Less', infinite, ['next']]).evaluateAsync())
+    ).toEqual(['True', 'False', 'False', 'False']);
+    expect(calls).toBe(2);
+  });
+
+  test('N() of an infinite list and a computed number compares exactly (CE-4111)', async () => {
+    const nce = new ComputeEngine();
+    // The float of `1 + 10⁻³⁰` at the working precision is 1.
+    const x: MathJsonExpression = ['Add', 1, ['Power', 10, -30]];
+    const ones: MathJsonExpression = ['Cycle', ['List', 1]];
+    for (const [op, expected] of [
+      ['Equal', 'False'],
+      ['Less', 'True'],
+    ]) {
+      expect(nce.box([op, 1, x]).N().json).toBe(expected);
+      const expr = nce.box([op, ones, x]);
+      const asynchronous = await expr.evaluateAsync({
+        numericApproximation: true,
+      });
+      for (const v of [expr.N(), asynchronous])
+        expect(v.at(1)!.evaluate().json).toBe(expected);
+    }
+  });
+
+  test('an operand with only an asynchronous handler beside an infinite list (CE-4111)', async () => {
+    const nce = new ComputeEngine();
+    nce.declare('two', {
+      signature: '() -> integer',
+      evaluateAsync: async () => nce.number(2),
+    });
+    const expr = nce.box(['Less', ['Cycle', ['List', 1]], ['two']]);
+    for (const numericApproximation of [false, true]) {
+      const v = await expr.evaluateAsync({ numericApproximation });
+      // The element is read synchronously.
+      expect(v.at(1)!.evaluate().json).toBe('True');
+    }
+    // A call in the branch that is not taken does not make the comparison
+    // inexact: the float of `1 + 10⁻³⁰` is 1.
+    const x: MathJsonExpression = ['Add', 1, ['Power', 10, -30]];
+    const branch = nce.box([
+      'Less',
+      ['Cycle', ['List', 1]],
+      ['If', 'True', x, ['two']],
+    ]);
+    const asynchronous = await branch.evaluateAsync({
+      numericApproximation: true,
+    });
+    for (const v of [branch.N(), asynchronous])
+      expect(v.at(1)!.evaluate().json).toBe('True');
+  });
+
+  test('an operand whose value is a list is paired with an infinite list (CE-4111)', async () => {
+    const nce = new ComputeEngine();
+    nce.declare('g', {
+      signature: '() -> any',
+      evaluate: () => nce.box(['List', 1, 2, 3]),
+    });
+    const expr = nce.box(['Less', ['Range', 1, 'PositiveInfinity'], ['g']]);
+    for (const v of [expr.evaluate(), expr.N(), await expr.evaluateAsync()])
+      expect(v.toString()).toMatch(/^Error\(.*incompatible-dimensions/);
+  });
+
+  test('an error beside an infinite list is the value, as beside a finite list', async () => {
+    const nce = new ComputeEngine();
+    nce.declare('fails', {
+      signature: '() -> integer',
+      evaluate: () => nce.error('failed'),
+    });
+    const infinite = nce.box([
+      'Equal',
+      ['Range', 1, 'PositiveInfinity'],
+      ['fails'],
+    ]);
+    const finite = nce.box(['Equal', ['List', 1, 2], ['fails']]);
+    expect(finite.evaluate().operator).toBe('Error');
+    expect(infinite.evaluate().json).toEqual(finite.evaluate().json);
+    expect((await infinite.evaluateAsync()).json).toEqual(
+      finite.evaluate().json
+    );
+  });
+
   test('the type beside an operand that can be Nothing', () => {
     const nce = new ComputeEngine();
     nce.declare('u', 'integer | nothing');
