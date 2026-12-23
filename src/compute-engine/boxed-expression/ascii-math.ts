@@ -184,7 +184,9 @@ function canFollowNumber(unit: Expression): boolean {
 /** A quantity as an Epsil call. The unit `in` is written `inch`, because `in`
  * is an operator of Epsil. */
 function quantityCall(magnitude: string, unit: string): string {
-  const name = unit.replace(/(?<![\p{L}\p{N}_])in(?![\p{L}\p{N}_])/gu, 'inch');
+  const name = unit.replace(/[\p{L}\p{N}_]+/gu, (word) =>
+    word === 'in' ? 'inch' : word
+  );
   return `quantity(${magnitude}, ${name})`;
 }
 
