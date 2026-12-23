@@ -228,6 +228,13 @@ export interface PreparedDocumentRevision {
   readonly definitions: readonly PreparedDocumentDefinition[];
   /** Additional type annotations accepted from the policy, by row ID. */
   readonly promotedContracts?: ReadonlyMap<string, DocumentRowTypeContract>;
+  /** The type annotations that the policy proposed and that are left out, by
+   * row ID: a type that makes a valid row an error, a type of a row that is an
+   * error with it, also when the row was an error before, and an accepted type
+   * that was withdrawn because it refuses a call typed later. Only the
+   * parameter, result or value with the type is listed, with the last type
+   * left out for it. One that has an accepted type is not listed. */
+  readonly rejectedContracts?: ReadonlyMap<string, DocumentRowTypeContract>;
   /** Start after input writes. Use this pass only for the current redraw. */
   createValuePass(names: ReadonlySet<string>): PreparedDocumentValuePass;
   collectionWriteError(name: string, value: Expression): string | undefined;
@@ -804,6 +811,16 @@ function hasOnlyRefusedArguments(
   return true;
 }
 
+/** What the type policy reads of a draft, beside its revision. */
+export type DraftChecks = {
+  /** The formula rows that are valid and whose type is not `error`. */
+  readonly validFormulaRows: Set<string>;
+  /** The parameters that refuse an argument in each row that is an error, by
+   * row ID: the name of the function and the position. A row reused from an
+   * earlier revision is not listed. */
+  readonly refusals: Map<string, (readonly [name: string, index: number])[]>;
+};
+
 /**
  * Add to `evidence` the argument types of the calls of the functions in
  * `arities`, from one walk over the canonical `bodies`. The walk reads the
@@ -819,7 +836,8 @@ function hasOnlyRefusedArguments(
  * With `calls` set to `'refused'`, for the body of a row that is an error,
  * only the calls that refuse an argument for its type are read
  * (`refusedArgument()`): such an argument gives its own type, not `error`.
- * A read of a function as a value is then ignored.
+ * A read of a function as a value is then ignored. `onRefusal` gets each
+ * position that refuses its argument.
  */
 function readCallSites(
   ce: IComputeEngine,
@@ -827,7 +845,8 @@ function readCallSites(
   arities: ReadonlyMap<string, number>,
   evidence: CallSiteEvidence,
   calls: 'all' | 'refused',
-  isOpen?: (arg: Expression, bound: ReadonlySet<string>) => boolean
+  isOpen?: (arg: Expression, bound: ReadonlySet<string>) => boolean,
+  onRefusal?: (name: string, index: number) => void
 ): void {
   const pending: {
     expr: Expression;
@@ -880,6 +899,10 @@ function readCallSites(
     // `evidence` can start empty: the entry of a function is made at its
     // first call.
     const arity = arities.get(expr.operator);
+    if (onRefusal !== undefined && arity !== undefined && isRead)
+      expr.ops.forEach((op, i) => {
+        if (refusedArgument(op) !== undefined) onRefusal(expr.operator, i);
+      });
     if (slots === undefined && arity !== undefined && isRead) {
       slots = Array.from({ length: arity }, () => []);
       evidence.set(expr.operator, slots);
@@ -965,7 +988,7 @@ export function prepareDocument(
   input: readonly DocumentSourceRow[],
   syntax: DocumentSyntax,
   writableNames?: ReadonlySet<string>,
-  validFormulaRows?: Set<string>,
+  checks?: DraftChecks,
   previous?: DocumentReuse
 ): PreparedDocumentRevision {
   const ids = new Set<string>();
@@ -2489,6 +2512,11 @@ export function prepareDocument(
       // that reuses the row reuses it too. It holds the functions that the
       // body calls.
       const bodyEvidence = new Map<string, CallSiteEvidence>();
+      const refusalsOf = (id: string) => (name: string, index: number) => {
+        const known = checks?.refusals.get(id);
+        if (known === undefined) checks?.refusals.set(id, [[name, index]]);
+        else known.push([name, index]);
+      };
       for (const [name, { row }] of declarations) {
         if (fieldBodies.has(name)) continue;
         const isRejected = rowErrors.has(row.id);
@@ -2512,7 +2540,9 @@ export function prepareDocument(
             [body],
             arities,
             read,
-            isRejected ? 'refused' : 'all'
+            isRejected ? 'refused' : 'all',
+            undefined,
+            refusalsOf(row.id)
           );
         }
         bodyEvidence.set(name, read);
@@ -2580,7 +2610,8 @@ export function prepareDocument(
       // A field definition gives evidence as a formula row does: an argument
       // that reads an axis or a field value is open, and the others are read.
       for (const [name, body] of fieldBodies) {
-        const isRejected = rowErrors.has(declarations.get(name)!.row.id);
+        const { id } = declarations.get(name)!.row;
+        const isRejected = rowErrors.has(id);
         if (isRejected && !hasOnlyRefusedArguments(body, arities)) continue;
         const read: CallSiteEvidence = new Map();
         readCallSites(
@@ -2589,7 +2620,8 @@ export function prepareDocument(
           arities,
           read,
           isRejected ? 'refused' : 'all',
-          isOpenArgument
+          isOpenArgument,
+          refusalsOf(id)
         );
         mergeCallSiteEvidence(isRejected ? refusedEvidence : evidence, read);
       }
@@ -2599,8 +2631,7 @@ export function prepareDocument(
         const readsCallable = refs.some((ref) => names.functions.has(ref));
         if (
           !readsCallable &&
-          (validFormulaRows === undefined ||
-            !refs.some((ref) => declarations.has(ref)))
+          (checks === undefined || !refs.some((ref) => declarations.has(ref)))
         )
           continue;
         checkDeadline(ce._deadlineFrame);
@@ -2610,12 +2641,8 @@ export function prepareDocument(
             const expr = ce.box(parsed.get(row.id)!);
             const isValid = expr.isValid;
             if (!isValid && !hasOnlyRefusedArguments(expr, arities)) return;
-            if (
-              isValid &&
-              validFormulaRows !== undefined &&
-              expr.type.type !== 'error'
-            )
-              validFormulaRows.add(row.id);
+            if (isValid && checks !== undefined && expr.type.type !== 'error')
+              checks.validFormulaRows.add(row.id);
             if (!readsCallable) return;
             // A row adds its evidence only when its walk finishes.
             const read: CallSiteEvidence = new Map();
@@ -2625,7 +2652,8 @@ export function prepareDocument(
               arities,
               read,
               isValid ? 'all' : 'refused',
-              isOpenArgument
+              isOpenArgument,
+              refusalsOf(row.id)
             );
             mergeCallSiteEvidence(isValid ? evidence : refusedEvidence, read);
           });

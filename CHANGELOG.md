@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+- **A Document `typePolicy` settles the types of the calls in fewer steps, and
+  the revision lists the types that it left out** (CE-4226). When a proposed
+  type makes a valid row an error, CE finds it from the refused argument or from
+  the rows that the failed row reads, before it tries smaller groups. A document
+  of 113 rows is checked 7 times in one `prepare()`; it was 14. The new field
+  `rejectedContracts` of the revision holds each type that was left out. The
+  policy receives it too, with `promotedContracts`, and can propose another type
+  for the same parameter.
+
 - **Limits of quotients of high powers are faster.** For example,
   `limit((exp(2*x)-1)^20/x^20,x,0)` gives `1048576` by comparing the
   leading terms of the two bases, saving repeated differentiation.
@@ -17,6 +26,14 @@
 
 ### Behavior Changes
 
+- **A Document accepts or rejects each type of a `typePolicy` alone**
+  (CE-4226). When a policy proposed `real` for a parameter and `string` for the
+  result of a row, and only `string` made the row an error, both were left out.
+  The parameter now keeps `real`. An accepted type is also withdrawn, at most
+  once, when it refuses the argument of a call that got its type later in the
+  same `prepare()`: with `w=b(2)`, `a(p)=b(p)`, `z(p)=a(p)` and `v=z((3,4))`, the
+  type `real` of `b` no longer keeps `a` without a type, and the policy can
+  propose `real | tuple<real, real>` for `b`.
 - **`match()` of a dictionary gives `{}` when it matches a pattern with no
   wildcard** (CE-4217), as for the other expressions; it gave `null`. For
   example, `ce.expr({dict: {x: 1, y: 2}}).match(ce.expr({dict: {x: 1}}))` is
