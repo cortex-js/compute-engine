@@ -4808,6 +4808,20 @@ definition later does not change an artifact that is already compiled. The
 public `compile()` keeps no cache: each call compiles again and reads the
 current definitions.
 
+A call through a variable of a program is compiled with the function that the
+interpreter calls, also when a later program declared the variable again
+(CE-4225). After `let f = (x: real) => x + 1` and
+`function g(u: real) { f(u) }`, a later `let f = (x: real) => x + 100` makes a
+new definition, and the call in `g` stays bound to the first one. For the time
+of one compilation, the first definition holds the function of the new one
+(`withCurrentCallees()`, `compilation/replaced-callees.ts`), so the call is
+compiled as after the assignment `f = (x: real) => x + 100`. The compilation
+declines when the new definition is not one function (`let f = 3`, a function of
+several clauses), or has another declared type than the first
+(`let f: (real) -> real = …` after a `let f` with no annotation): the types of
+an annotated variable are not in its function literal. A constant that holds a
+function is kept (`docs/SCOPING-MODEL.md`).
+
 A recursive or mutually recursive user function compiles to real recursion on
 the JavaScript target, with no depth guard: a runaway recursion throws a
 `RangeError` from the JavaScript stack, as an unbounded `Loop` already runs

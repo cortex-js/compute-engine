@@ -42,6 +42,15 @@
 
 ### Resolved Issues
 
+- **Compiled code calls the current function of a variable that a later program
+  declared again** (CE-4225), as evaluation does. After
+  `let f = (x: real) => x + 1` and `function g(u: real) { f(u) }`, a later
+  program with `let f = (x: real) => x + 100` left the compiled `g(1)` at `2`;
+  it is now `101`. An expression that calls `f`, made before the new
+  declaration, is compiled with the new `f` too. When the new `f` is not a
+  function, has more than one clause, or has another type annotation than the
+  earlier `f`, the compilation declines, and the fallback evaluates the
+  expression.
 - **The guard of a `match` case is asked for each match of a pattern that
   contains a dictionary** (CE-4170), as for the other patterns. It was asked for
   the first match only, so

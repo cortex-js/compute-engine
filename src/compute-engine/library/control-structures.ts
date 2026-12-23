@@ -37,6 +37,7 @@ import { isLiteralUnitOperand } from '../boxed-expression/operand-evaluation.js'
 import {
   isBinderVariable,
   markCallableHome,
+  noteReplacedVariable,
   sameBindingDef,
 } from '../boxed-expression/binders.js';
 import {
@@ -6550,6 +6551,7 @@ function canonicalSequence(
     if (program && existing !== undefined) {
       previousBindings!.set(name, existing);
       initializerOuters!.set(name, existing);
+      noteReplacedVariable(ce);
     }
     // A view left by an earlier program is replaced as any binding of an
     // earlier program: its initializer reads it, and a failed declaration
