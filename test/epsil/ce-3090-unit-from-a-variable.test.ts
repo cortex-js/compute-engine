@@ -57,6 +57,20 @@ describe('CE-3090: A UNIT OPERAND THAT IS A VARIABLE', () => {
     ['let t = "m"; unitDimension(t)', '[0,1,0,0,0,0,0,0,0]'],
   ])('%s', (source, expected) => expect(run(source)).toBe(expected));
 
+  // The parameter of the function of a `map` has the name of the unit.
+  test.each([
+    ['[1, 2] |> map(m => 3 m)', '[3 m,3 m]'],
+    ['map(m => 3 m, [1, 2])', '[3 m,3 m]'],
+    ['[1,2] |> map(m => unitConvert(3 km, m))', '[3000 m,3000 m]'],
+    ['["m","s"] |> map(u => quantity(2, u))', '[2 u,2 u]'],
+    ['[1,2] |> map(m => isCompatibleUnit(m, km))', '[true,true]'],
+    ['[1,2] |> map(m => N(3 m))', '[3 m,3 m]'],
+    ['(m => 3 m)(1)', '3 m'],
+    ['[3 m for m in [1,2]]', '[3 m,3 m]'],
+    ['function f(m) { 3 m }\n[1,2] |> map(f)', '[3 m,3 m]'],
+    ['[1,2] |> map((m) => { let q = 3 m; q })', '[3 m,3 m]'],
+  ])('CE-4247: %s', (source, expected) => expect(run(source)).toBe(expected));
+
   test('a computed number does not fall back to its spelling', () => {
     const ce = new ComputeEngine();
     const unit = ['Evaluate', 3];

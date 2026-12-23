@@ -16,6 +16,12 @@
 - **A double factorial after a function call written with a space is no longer an
   error** (CE-4245). With `q` declared a function, `q (5)!!` is `q(5)!!`.
 
+- **In the function of a `map`, a unit keeps its meaning when the parameter has
+  the same name** (CE-4247). `[1, 2] |> map(m => 3 m)` was `[3 1,3 2]` and is
+  now `[3 m,3 m]`. `[1, 2] |> map(m => unitConvert(3 km, m))` stayed
+  unevaluated and is now `[3000 m,3000 m]`. The same applies to the units of
+  `isCompatibleUnit` and `unitDimension`.
+
 ### Behavior Changes
 
 - **`a(3)!!` with `a` not declared is the double factorial of the call `a(3)`**
