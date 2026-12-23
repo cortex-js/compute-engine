@@ -20719,8 +20719,7 @@ function dictionaryWaitsAt(
  * (`unknowns`). A function, a set, `Missing` and `NaN` are values: no later
  * assignment decides them. */
 function hasNoValue(x: Expression): boolean {
-  // `unknowns` lists the absent markers too.
-  return x.unknowns.some((name) => name !== 'Missing' && name !== 'Nothing');
+  return x.unknowns.length > 0;
 }
 
 /** The type `t` with each component of a tuple, each element of a list and

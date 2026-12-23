@@ -2245,6 +2245,10 @@ function collectReferences(
     if (def !== undefined && 'value' in def) {
       if (def.value.isConstant) return;
       if (def.value.value !== undefined) return;
+      // The library symbol `Missing` holds no value because it is itself a
+      // value, the absent one: no assignment gives it another. A user
+      // declaration of the same name is a variable.
+      if (s === 'Missing' && isLibraryDefinition(expr.engine, s, def)) return;
     }
     freeVars.add(s);
     return;

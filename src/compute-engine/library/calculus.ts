@@ -7334,11 +7334,11 @@ function nIntegrateMultiple(
  * `seen` (shared across the whole walk, keyed on the definition) terminates
  * recursive definitions and self-referential bindings.
  *
- * The absence symbols `Missing` and `Nothing` are not reported: `unknowns`
- * lists them, as they have no value, but they are values here, not free
- * variables waiting for one. Arithmetic with `Missing` is `Missing`, an
- * integrand value with no number, so `∫₀¹ t·Missing dt` is `NaN` under
- * `.N()`, as an integrand with no value is (`sawOnlyUndefinedValues`).
+ * The absence symbols `Missing` and `Nothing` are not reported, as `unknowns`
+ * does not list them: they are values, not free variables waiting for one.
+ * Arithmetic with `Missing` is `Missing`, an integrand value with no number,
+ * so `∫₀¹ t·Missing dt` is `NaN` under `.N()`, as an integrand with no value
+ * is (`sawOnlyUndefinedValues`).
  */
 function transitiveUnknowns(
   expr: Expression,
@@ -7347,8 +7347,7 @@ function transitiveUnknowns(
   const out = new Set<string>();
   const seen = new Set<object>();
   const collect = (root: Expression, names: ReadonlySet<string>): void => {
-    for (const s of root.unknowns)
-      if (!names.has(s) && s !== 'Missing' && s !== 'Nothing') out.add(s);
+    for (const s of root.unknowns) if (!names.has(s)) out.add(s);
     const visit = (node: Expression): void => {
       // An ASSIGNED value can itself hold a free symbol (`c` in `b = c + 1`):
       // `b` is known, so neither `unknowns` nor the compiler's fold reports

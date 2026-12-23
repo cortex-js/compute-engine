@@ -16,6 +16,16 @@
 
 ### Behavior Changes
 
+- **`unknowns` and `freeVariables` no longer list `Missing`** (CE-4109), as they
+  do not list `Nothing`. `ce.box(["Add", "x", "Missing"]).unknowns` was
+  `["Missing", "x"]` and is now `["x"]`. An expression that holds `Missing` and
+  no variable is now a closed expression for the other methods: `simplify()` of
+  `Length([1, Missing])` stayed unevaluated and is now `2`, and `isEqual()` of
+  `Missing + 1` and `1` was `undefined` and is now `false`. `assume()` of
+  `x * Missing = 1` is now a contradiction. With no argument, `solve()`,
+  `polynomialRoots()` and `polynomialCoefficients()` no longer count `Missing`
+  as a second variable.
+
 - **`Equal` and `isEqual()` compare two exact complex numbers with no
   tolerance** (CE-4103), as they compare two exact real numbers. `1 + i` was
   equal to `1 + i + 10^-12 i`, and is not equal to it now. For a comparison

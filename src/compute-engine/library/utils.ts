@@ -5681,19 +5681,18 @@ export function* reduceBigOp<T>(
     // `UnindexedBody`, so that the caller keeps it (see that class). (User
     // decision 2026-11-06, CE-961.)
     //
-    // The library symbol `Missing` has no value, so `unknowns` lists it, but
-    // it is the absent value, not a variable that can be an index. It does
-    // not count as a free variable: the fold below gives `Missing` for
-    // `Sum(Missing)` and `Product(Missing)`, as an aggregate over an absent
-    // value is absent (`docs/ERROR-MODEL.md`, "`Missing` is a result only").
+    // The library symbol `Missing` is the absent value, not a variable that
+    // can be an index, and `unknowns` does not list it. The fold below gives
+    // `Missing` for `Sum(Missing)` and `Product(Missing)`, as an aggregate
+    // over an absent value is absent (`docs/ERROR-MODEL.md`, "`Missing` is a
+    // result only").
     if (
       isValuelessCollectionTyped(value) ||
       isPossiblyCollectionTyped(value) ||
       unionMayHoldACollection(value.type.type)
     )
       return NON_ENUMERABLE_DOMAIN;
-    if (value.unknowns.some((name) => name !== 'Missing'))
-      return new UnindexedBody(value);
+    if (value.unknowns.length > 0) return new UnindexedBody(value);
     // A term that cannot be a number is not its own sum:
     // `Sum(Subset(5, [1, 3, 4]))` answered the `Subset`. `Missing` folds to itself.
     // `Nothing` is folded too, and the fold gives the `incompatible-type`
