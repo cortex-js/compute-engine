@@ -479,6 +479,23 @@ g(7)`;
 });
 
 describe('CE-4533: a call of a function with a rest parameter', () => {
+  test.each(['(...r) => r[1]', '(a, b) => a'])(
+    'CE-4783: %s propagates a dimension error in the unused argument',
+    (f) => {
+      const call = (arg: string) =>
+        executeEpsil(
+          new ComputeEngine(),
+          `let F = ${f}\nexpand(F(2, ${arg}))`
+        ).value.evaluate().toString();
+      expect(call('[[1,2]] * [[1,2]]')).toBe(
+        'Error("incompatible-dimensions", "2 vs 1")'
+      );
+      for (const arg of ['[1,2] < [1,2,3]', 'log([1,2],[1,2,3])'])
+        expect(call(arg)).toBe('Error("incompatible-dimensions", "2 vs 3")');
+      expect(call('[[1,2]] * [[1],[2]]')).toBe('2');
+    }
+  );
+
   const run = (src: string) =>
     executeEpsil(new ComputeEngine(), src).value.toString();
   const AT = 'h(t, ...r) = t*r[1]\n';
@@ -486,6 +503,7 @@ describe('CE-4533: a call of a function with a rest parameter', () => {
 
   test.each([
     [`${AT}integrate(h(x, 2), x)`, 'x^2'],
+    [`${AT}integrate(h(x, 2, [[1,2]] * [[1],[2]]), x)`, 'x^2'],
     [`${AT}solve(h(x, 2) == 8, x)`, '[4]'],
     [`${AT}D(h(x, 2), x)`, '2'],
     [`${PRODUCT}integrate(h(x, x), x)`, '1/3 * x^3'],

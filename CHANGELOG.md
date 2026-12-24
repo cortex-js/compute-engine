@@ -13,6 +13,16 @@
 
 ### Behavior Changes
 
+- **A sum inside a derivative distinguishes a name from the caller from
+  the same name in a stored formula** (CE-4773). With `let a = x` and
+  `function g(p) { D(sum(t*evaluate(p + a), (x, 1, 2)), t) }`, `g(x)` now
+  gives `2x + 3` instead of `4x`.
+
+- **Expanding a call preserves a matrix dimension error even when the
+  function ignores the product** (CE-4783). With `let F = (...r) => r[1]`,
+  `expand(F(2, [[1,2]] * [[1,2]]))` now keeps the call so that evaluating
+  it reports the error. It used to give `2`.
+
 - **`ApproxEqual` compares lists, tuples and absent values.** Each of these
   cases stayed unevaluated before.
   - `ApproxEqual([1, 2], [1, 2 + 1e-12])` is `True`: two lists or two tuples

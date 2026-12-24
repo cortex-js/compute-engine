@@ -299,10 +299,7 @@ import {
 import { isTestedAtRead } from './boxed-expression/store-admission.js';
 import { effectsOf } from './boxed-expression/effects-of.js';
 import { readsOtherBindings } from './boxed-expression/names-read.js';
-import {
-  isOperatorDef,
-  isValueDef,
-} from './boxed-expression/definition-guards.js';
+import { isOperatorDef } from './boxed-expression/definition-guards.js';
 import { releaseKeptEagerSourceValues } from './boxed-expression/eager-source-values.js';
 import {
   asyncEvaluationOf,
@@ -9610,20 +9607,6 @@ function formulaNameSymbol(
   );
 }
 
-/** Whether `name`, written in the formula of the calculus node `node`, has a
- * value: as a parameter or a local (`formulaNameSymbol()`), or as a variable of
- * the program. */
-function formulaNameHasValue(node: Expression, name: string): boolean {
-  const symbol = formulaNameSymbol(node, name);
-  if (symbol) return symbol.value !== undefined;
-  const from = writtenScope(node) ?? node.engine.context.lexicalScope;
-  for (let scope: Scope | null = from; scope; scope = scope.parent) {
-    const found = scope.bindings.get(name);
-    if (found) return isValueDef(found) && found.value.value !== undefined;
-  }
-  return false;
-}
-
 /** The parameter, the local or the variable of a binder that `name` denotes
  * in the scope `from`, as a symbol bound to it; `undefined` when the name
  * denotes anything else. */
@@ -9711,13 +9694,7 @@ function closeFormula(
       (param) =>
         isSymbol(param) && own.has(param.symbol)
           ? undefined
-          : nestedValue(param),
-      undefined,
-      {
-        localValue: (name) =>
-          nestedValue(ce.symbol(name, { canonical: false })),
-        hasValue: (name) => formulaNameHasValue(node, name),
-      }
+          : nestedValue(param)
     );
   };
   const template = parameterFormula(node);

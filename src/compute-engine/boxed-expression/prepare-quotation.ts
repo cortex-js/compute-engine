@@ -27,7 +27,8 @@ import {
   symbolOfNameCall,
 } from './computed-name.js';
 import {
-  callerNamesOfRequest,
+  prepareFormulaRequest,
+  requestIndexes,
   formulaBinder,
   insertedSyntax,
   parameterFormula,
@@ -49,7 +50,6 @@ import {
   variableItems,
   quotationArgument,
   quotationRequests,
-  type RequestScope,
 } from './quotation.js';
 
 type Requests<T> = Generator<
@@ -144,25 +144,24 @@ function requestOperand(call: Expression, raw: Expression): Expression {
 }
 
 /** The values of requests that are in a formula, each with the names of it that
- * are names of the caller (`callerNamesOfRequest()`). */
+ * are names of the caller (`prepareFormulaRequest()`). */
 type InsertedValues = Map<Expression, ReadonlySet<string>>;
 
-/** How the requests in the formula of `call` read a name. */
-function requestScope(call: Expression): RequestScope {
-  const read = (name: string) =>
-    requestOperand(call, call.engine.symbol(name, { canonical: false }));
-  return {
-    localValue: (name) => {
-      const symbol = read(name);
-      const def = isSymbol(symbol) ? symbol.valueDefinition : undefined;
-      if (!isSymbol(symbol) || !def || isFreeName(symbol)) return undefined;
-      return (
-        parameterActivationValue(call.engine, symbol) ??
-        (readsActivation({ value: def }) ? symbol.value : undefined)
-      );
-    },
-    hasValue: (name) => read(name).value !== undefined,
-  };
+function localRequestValue(
+  call: Expression,
+  name: string
+): Expression | undefined {
+  const symbol = requestOperand(
+    call,
+    call.engine.symbol(name, { canonical: false })
+  );
+  if (!isSymbol(symbol) || isFreeName(symbol)) return undefined;
+  const def = symbol.valueDefinition;
+  if (!def) return undefined;
+  return (
+    parameterActivationValue(call.engine, symbol) ??
+    (readsActivation({ value: def }) ? symbol.value : undefined)
+  );
 }
 
 /** Record in `inserted` the value `value` of `request`, whose names `callerNames`
@@ -170,7 +169,7 @@ function requestScope(call: Expression): RequestScope {
  * symbol is a copy, because the formula can hold the same symbol as a name of its
  * own. */
 function noteInserted(
-  request: Parameters<typeof callerNamesOfRequest>[0],
+  request: Parameters<typeof prepareFormulaRequest>[0],
   value: Expression,
   callerNames: ReadonlySet<string>,
   inserted: InsertedValues
@@ -191,12 +190,14 @@ function noteInserted(
   )
     return value;
   const names = [...callerNames].filter((name) => syntax.has(name));
-  const other = inserted.get(syntax);
-  inserted.set(
-    syntax,
-    new Set(other ? names.filter((name) => other.has(name)) : names)
-  );
-  return value;
+  if (!names.length) return value;
+  // A program variable can supply the very same expression to another
+  // request. Only this occurrence belongs to the caller.
+  const copy = syntax.engine.function(syntax.operator, syntax.ops, {
+    form: 'raw',
+  });
+  inserted.set(copy, new Set(names));
+  return syntax === value ? copy : value.engine._fn('Hold', [copy]);
 }
 
 /**
@@ -216,7 +217,8 @@ function* syntaxRequests(
   mode: 'construct' | 'store',
   call?: Expression,
   parameters?: Map<Expression, Expression>,
-  inserted?: InsertedValues
+  inserted?: InsertedValues,
+  indexes?: ReadonlySet<string>
 ): Requests<Expression> {
   const walk = quotationRequests(body, mode, undefined, call !== undefined);
   let step = walk.next();
@@ -228,7 +230,18 @@ function* syntaxRequests(
       step = walk.next();
       continue;
     }
-    const raw = quotationArgument(step.value);
+    const request = step.value;
+    const prepared =
+      call && inserted && indexes && request !== body
+        ? yield* prepareFormulaRequest(
+            request,
+            indexes,
+            (name) => localRequestValue(call, name),
+            inserted,
+            (expr) => requestOperand(call, expr)
+          )
+        : undefined;
+    const raw = prepared?.operand ?? quotationArgument(request);
     const operand = call ? requestOperand(call, raw) : raw.canonical;
     const parts =
       call && isComputedNameCall(raw) ? nameCallParts(operand) : undefined;
@@ -236,17 +249,11 @@ function* syntaxRequests(
       // A compound request can also compute names, including in a function
       // that it calls. Keep those symbols throughout the request, while
       // ordinary operands still supply their values.
-      const request = step.value;
-      // Read the names first: the request can assign a variable.
-      const callerNames =
-        call && inserted && request !== body
-          ? callerNamesOfRequest(request, requestScope(call))
-          : undefined;
       const value = yield call ? { formula: operand } : operand;
       step = walk.next(
-        inserted && callerNames?.size
-          ? noteInserted(request, value, callerNames, inserted)
-          : value
+        inserted && prepared?.names.size
+          ? noteInserted(request, value, prepared.names, inserted)
+          : prepared?.restore?.(value) ?? value
       );
       continue;
     }
@@ -489,19 +496,12 @@ function* formulaParts(
   const parameters = new Map<Expression, Expression>();
   if (!named)
     args[0] = yield* syntaxRequests(
-      // An index that a request reads together with a value of the same name
-      // gets another name before the request runs.
-      renameCapturingIndexes(
-        call.operator,
-        ops,
-        () => undefined,
-        undefined,
-        requestScope(call)
-      ),
+      ops[0],
       'construct',
       call,
       parameters,
-      inserted
+      inserted,
+      requestIndexes(call.operator, ops)
     );
   const finish = function* (): Requests<Expression> {
     const names = formulaReadNames(call.operator, args);

@@ -1282,10 +1282,9 @@ function alwaysReads(body: Expression, name: string): boolean {
   return body.ops.some((op) => alwaysReads(op, name));
 }
 
-/** The library operators whose evaluation gives no error for valid operands:
- * outside its domain, the value is `NaN`, `~oo` or `Missing`. `Root` is not in
- * the list, because `Root(2, 0)` is an error. */
-const ERROR_FREE_HEADS: ReadonlySet<string> = new Set([
+/** These operations can be discarded for scalar numeric arguments. Root
+ * is absent because even Root(2, 0) is an error. */
+const NUMERIC_HEADS: ReadonlySet<string> = new Set([
   ...['Add', 'Subtract', 'Negate', 'Multiply', 'Divide', 'Power', 'Sqrt'],
   ...['Sin', 'Cos', 'Tan', 'Cot', 'Sec', 'Csc', 'Arcsin', 'Arccos', 'Arctan'],
   ...['Sinh', 'Cosh', 'Tanh', 'Arsinh', 'Arcosh', 'Artanh'],
@@ -1303,15 +1302,33 @@ const ERROR_FREE_HEADS: ReadonlySet<string> = new Set([
   ],
   ...['Gamma', 'GammaLn', 'Factorial', 'Erf'],
   ...['Less', 'LessEqual', 'Greater', 'GreaterEqual', 'Equal', 'NotEqual'],
-  ...['Block', 'Function', 'If', 'List', 'Tuple'],
 ]);
+
+const ERROR_FREE_HEADS = new Set(['Block', 'Function', 'If', 'List', 'Tuple']);
+
+/** Two valid arrays can have incompatible dimensions. A product of two
+ * numeric matrices is safe to discard when their inner dimensions match. */
+function compatibleArithmetic(expr: Expression & FunctionInterface): boolean {
+  if (!NUMERIC_HEADS.has(expr.operator)) return false;
+  if (expr.nops === 1 || expr.ops.every((op) => op.type.matches('number')))
+    return true;
+  if (expr.operator !== 'Multiply' || expr.nops !== 2) return false;
+  const [left, right] = expr.ops;
+  return (
+    left.shape[1] > 0 &&
+    left.shape[1] === right.shape[0] &&
+    expr.ops.every(
+      (op) => op.shape.length === 2 && op.type.matches('matrix<number>')
+    )
+  );
+}
 
 /**
  * Whether the evaluation of `expr`, now or with other values of its symbols,
  * can give an error. The static type does not tell: `NumberFrom(s)` has the
  * type `number`. So the answer is `false` only for symbols, literals, the
- * operators of `ERROR_FREE_HEADS`, the access `xs[i]` with one index, and the
- * calls of user functions with such a body.
+ * operators of `ERROR_FREE_HEADS`, compatible arithmetic, the access `xs[i]`
+ * with one index, and the calls of user functions with such a body.
  *
  * Nothing is evaluated: `expr` can be in a branch that is never taken, and it
  * can depend on a parameter that has no value yet.
@@ -1333,6 +1350,7 @@ function canGiveError(
       ? !canGiveError(literal, known)
       : isLibraryOperator(expr) &&
         (ERROR_FREE_HEADS.has(expr.operator) ||
+          compatibleArithmetic(expr) ||
           // A second index of a list of numbers is an error.
           (expr.operator === 'At' && expr.nops === 2));
   const result = !isErrorFree || expr.ops.some((op) => canGiveError(op, known));

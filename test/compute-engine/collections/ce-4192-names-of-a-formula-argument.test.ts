@@ -510,6 +510,47 @@ describe('CE-4214: a function literal that the operand of a calculus operator ap
 });
 
 describe('CE-4417: a written evaluate below an index in a calculus operator', () => {
+  test.each([
+    ['let a = x', 'p', 'evaluate(a + p)', 'x', '2x + 3'],
+    ['let a = x', 'p', 'evaluate(p - a)', 'x', '2x - 3'],
+    ['let a = x', 'p', 'evaluate(p.a + a)', '{a: x}', '2x + 3'],
+    ['', 'p', 'evaluate(p + Symbol("x_tmp1"))', 'x', '2x + 2 * "x_tmp1"'],
+    ['let q = Hold(x)', 'p', 'evaluate(p + ReleaseHold(q))', 'x', '2x + 3'],
+    ['', 'p', 'evaluate(p + Symbol("x"))', 'x', '2x + 3'],
+    ['let a = x', 'p', 'evaluate(p + x) + evaluate(a)', 'x', '2x + 6'],
+    ['let b = t*x', 'p', 'evaluate(p) + evaluate(b)', 'b', '4t * x + 6t'],
+    ['', 'x', 'evaluate(x)', 'x', '2x'],
+    ['', 'p', 'evaluate(p.a*ReleaseHold(Hold(t*x)))', '{a: 2, b: x}', '12t'],
+  ])('CE-4773: %s, %s in %s', (pre, param, term, arg, expected) => {
+    const body = `D(sum(t*(${term}), (x, 1, 2)), t)`;
+    const call = (expr: string) =>
+      `${pre}\nfunction g(${param}) { ${expr} }\ng(${arg})`;
+    expect(run(call(body))).toBe(expected);
+    expect(run(call(`[${body} for i in 1..1]`))).toBe(`[${expected}]`);
+    expect(run(call(`z => ${body}`) + '(1)')).toBe(expected);
+  });
+
+  test.each(['h(p) + x', 'h(p) + a', 'p + h(x)'])(
+    'CE-4773: %s stores the original symbol once',
+    (term) => {
+      const pre = 'let a = x\nlet b = 0\nlet n = 0\n' +
+        'function h(z) scope { n = n + 1; b = z; z }\n';
+      const body = `D(sum(t*evaluate(${term}), (x, 1, 2)), t)`;
+      for (const [expr, call] of [[body, 'g(x)'], [`z => ${body}`, 'g(x)(1)']])
+        expect(
+          run(`${pre}function g(p) scope { ${expr} }\n[${call}, b, n]`)
+        ).toBe('[2x + 3,x,1]');
+    }
+  );
+
+  test('CE-4773: an asynchronous request preserves both bindings', async () => {
+    const { value } = await executeEpsilAsync(
+      new ComputeEngine(),
+      'let a = x\nfunction g(p) { D(sum(t*evaluate(a + p), (x, 1, 2)), t) }\ng(x)'
+    );
+    expect(value!.toString()).toBe('2x + 3');
+  });
+
   test('the witnesses', () => {
     const lines: string[] = [];
     const ce = new ComputeEngine();

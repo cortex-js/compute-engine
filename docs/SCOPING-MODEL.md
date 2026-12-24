@@ -267,13 +267,17 @@ the block gets another name in the same way: with
 `g(p) = limit(j => { let u = 3; u*p*j }, 2)`, `g(u*j)` is `12u`. The value of a
 written `evaluate(...)` is put in the formula before that. The names that the value
 of a parameter or of a local gives to it are names of the caller too
-(`callerNamesOfRequest()`, same file): with
+(`prepareFormulaRequest()`, same file): with
 `g(p) = D(sum(t*evaluate(p), (x, 1, 2)), t)`, `g(t*x)` is `4t*x`, and with
 `evaluate(p + x)`, `g(x)` is `2x + 3`. Every other name in such a value is a name
 of the formula, so an index binds it: a name that the operand of the `evaluate`
 writes (`evaluate(x)`), a name in the value of a variable of the program (with
 `a = x`, `D(sum(t*evaluate(a), (x, 1, 2)), t)` is 3), a name that a `Symbol` call
-computes, and a name of a quotation that `ReleaseHold` releases. An `evaluate` in
+computes, and a name of a quotation that `ReleaseHold` releases. With `a = x`,
+`evaluate(p + a)` in that sum gives the same result as `evaluate(p + x)`.
+The caller's `x` has a temporary name during evaluation so the two terms
+cannot combine. Only occurrences that survive evaluation keep the caller's
+binding when the index is renamed. An `evaluate` in
 an applied literal runs before the literal is applied, except when it reads a name
 that the literal binds or assigns, and except below a pattern of a `match`. A parameter that
 the formula assigns is not read as a formula. A parameter or a
@@ -319,8 +323,7 @@ at a list of points with a parameter that is a list), CE-4765 (a written
 `evaluate` in a calculus operator inside another one), CE-4767 (a written
 `evaluate` that reads the parameter of an applied literal and a formula of the
 caller), CE-4769 (a written `evaluate` in an applied literal in a numerical
-operand), CE-4771 (a written `evaluate` that calls a local function), CE-4773 (a
-written `evaluate` that gets one name from the caller and from the formula),
+operand), CE-4771 (a written `evaluate` that calls a local function),
 CE-4775 (a written `evaluate` that reads a local of a block), CE-4198 (a numerical operand whose
 variable has a type, or with several statements), CE-4202 (a formula and a
 function in one operand), CE-4743 (a record in the operand of a symbolic
