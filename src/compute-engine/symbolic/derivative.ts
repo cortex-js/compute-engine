@@ -88,6 +88,7 @@ import {
   libraryFunction,
   libraryRuleBlocked,
   shadowsLibraryOperator,
+  isLibraryOperator,
 } from '../library-shadowing.js';
 import { isFoldingConstant } from '../boxed-expression/simplify.js';
 import {
@@ -4484,6 +4485,27 @@ function differentiateNode(
     return isFunction(integral, 'Integrate')
       ? differentiateIntegral(integral, v, depth, trace)
       : undefined;
+  }
+
+  // Limit - the value of the limit is a function of the other names of its
+  // formula: `D(Limit(q·x, q, 2), x)` is the derivative of `2x`. With no closed
+  // form, the derivative stays unevaluated: the limit of the derivatives can be
+  // another value.
+  if (isLibraryOperator(expr, 'Limit')) {
+    const closed = inFormulaCaller(() =>
+      withValueShield(expr.engine, [v], () => expr.evaluate())
+    );
+    noteStateReads(symbolDependencies(expr, closed));
+    if (
+      !closed.isValid ||
+      containsOperator(closed, 'Limit') ||
+      hasNonFiniteNumber(closed)
+    )
+      return undefined;
+    recordD(trace, expr, v, 'derivative.rewrite', () =>
+      dPlaceholder(closed, v)
+    );
+    return differentiate(closed, v, depth + 1, trace);
   }
 
   // D - evaluate the derivative first, then differentiate the result

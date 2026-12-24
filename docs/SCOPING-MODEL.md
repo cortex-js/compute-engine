@@ -759,8 +759,14 @@ same `G`, `ND(x ↦ G, 1)` gives `cos(1)`. In [calculus.ts](../src/compute-engin
 `numericalCallback()` resolves a lone symbol at evaluation and infers
 the parameter from its stored formula. For a unary callback,
 `withFormulaValues()` follows formulas that depend on that parameter.
-It stops at a cycle. In symbolic calculus a function parameter used as a
-callee can supply a closure.
+It stops at a cycle. `withCallerFormulas()` then puts in the formulas of the
+caller. A variable of a calculus operator in the callback keeps its name there,
+also when a parameter has the same name (`rewriteOverVariables()`): with
+`g(p, q) = NIntegrate(t ↦ D(p, q), 0, 1)`, `g(q^2·t, 5)` is 5. When the value of
+that parameter holds the callback variable, the operator is taken at that value:
+`g(q^2·t, t)` is the integral of `2t·t`. A `JacobianMatrix` cannot be taken at
+such a value, and the integral is then `NaN`.
+In symbolic calculus a function parameter used as a callee can supply a closure.
 A free name of that closure is the one of the caller: with
 `f(g) = D(g(x)*x, x)`, the `x` of `t => t + x` in `f(t => t + x)` is not the
 variable, and the derivative is `x + 2x` (`apartFromCallees()`).

@@ -1343,14 +1343,22 @@ export function rewriteWithBinders(
     // quotations. Structural rewrites still reach all syntax.
     capture?: boolean;
     copied?: CopiedNode;
-    // True for a function node that the walk returns as it is.
-    keep?: (node: Expression) => boolean;
+    // True for a function node that the walk returns as it is, where the names
+    // `shadowed` are shadowed.
+    keep?: (
+      node: Expression,
+      shadowed: ReadonlySet<string> | undefined
+    ) => boolean;
   }
 ): Expression {
   if (isSymbol(expr)) return visit(expr, shadowed);
 
   if (!isFunction(expr) && !isDictionary(expr)) return expr;
-  if (options?.keep !== undefined && isFunction(expr) && options.keep(expr))
+  if (
+    options?.keep !== undefined &&
+    isFunction(expr) &&
+    options.keep(expr, shadowed)
+  )
     return expr;
 
   // Written-out data (`_isLiteralData()`, decided once per node) holds no

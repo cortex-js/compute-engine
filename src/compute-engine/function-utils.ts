@@ -5626,9 +5626,10 @@ export function snapshotRunVariables(
     // A solver holds raw calls. closeFormula inserts their functions before
     // the operand walk reaches them. A name left in place by the formula
     // belongs to the solver and must not cause it to rename the unknown.
-    const callerNames = isCalculus && isSolverHead(e.operator)
-      ? new Map<Expression, ReadonlySet<string>>()
-      : undefined;
+    const callerNames =
+      isCalculus && isSolverHead(e.operator)
+        ? new Map<Expression, ReadonlySet<string>>()
+        : undefined;
     const over = (held: Expression): Expression => {
       const next = overScope(held);
       if (ownVariables.size === 0 || next === held) return next;
@@ -9440,9 +9441,25 @@ function keepPendingFormulas(
   seen.add(after);
   visit?.(before, after);
   const bind = formulaBinder(before);
-  if (bind && !pendingFormula(after)) deferFormula(after, bind);
+  if (bind && !pendingFormula(after) && !isBoundCopy(before, after))
+    deferFormula(after, bind);
   after.ops.forEach((op, i) =>
     keepPendingFormulas(before.ops[i], op, visit, seen)
+  );
+}
+
+/** Whether `after`, a copy of the pending formula `before`, binds its variable:
+ * `closeFormula()` put the last value in the formula and bound it. A second
+ * binding would give the formula a variable inside the first one: with
+ * `g(p, q) = [D(D(p, q), t) for k in 1..1]`, the inner derivative of
+ * `g(q^2*t^2, 5)` would not be taken at 5. */
+function isBoundCopy(
+  before: Expression & FunctionInterface,
+  after: Expression & FunctionInterface
+): boolean {
+  return (
+    boundVariableNames(after).length > boundVariableNames(before).length ||
+    (isFunction(after.op1, 'Function') && !isFunction(before.op1, 'Function'))
   );
 }
 
@@ -9598,8 +9615,14 @@ function closeFormula(
         bind
       );
       return (
-        closeFormula(copy, shadowed, valueAt, callValueAt, closed, callerNames) ??
-        copy
+        closeFormula(
+          copy,
+          shadowed,
+          valueAt,
+          callValueAt,
+          closed,
+          callerNames
+        ) ?? copy
       );
     }
   }
@@ -9718,7 +9741,12 @@ function closeFormula(
       },
       (inner, here) => {
         const closing = closeFormula(
-          inner, here, valueAt, callValueAt, closed, callerNames
+          inner,
+          here,
+          valueAt,
+          callValueAt,
+          closed,
+          callerNames
         );
         if (closing === 'captured') {
           captured = true;
@@ -9937,7 +9965,12 @@ export function atCapturingPoint(
 ): Expression | undefined {
   if (!node.isCanonical) return undefined;
   const closing = closeFormula(
-    node, shadowed, valueAt, callValueAt, closed, callerNames
+    node,
+    shadowed,
+    valueAt,
+    callValueAt,
+    closed,
+    callerNames
   );
   // The names stay when the variable of the formula cannot be renamed.
   if (closing === 'captured') return undefined;
@@ -9979,7 +10012,7 @@ function atWrittenPoint(node: Expression, renamed: Expression): Expression {
  * scope of the literal: around the node, a name of `names` is the parameter of
  * the literal, not that binding. The value of a `D` is bound again on that
  * chain (`symbolAround()`, `boxed-expression/utils.ts`). */
-function atPoint(
+export function atPoint(
   node: Expression,
   names: readonly string[],
   points: readonly Expression[],

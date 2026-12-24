@@ -417,6 +417,109 @@ print(f(t^2))`
     });
   });
 
+  describe('CE-4351: the variable of the inner operator has the name of a parameter', () => {
+    test('the program of the issue', () => {
+      expectNumbers(
+        'function g(q, w) { [nIntegrate(t => integrate(t*w, (q, 0, 1)), 0, 1) for k in 1..1] }\ng(5, q)',
+        [0.25]
+      );
+      expect(
+        run(
+          'function h(q, w) { nIntegrate(t => integrate(t*w, (q, 0, 1)), 0, 1) }\nh(5, q)'
+        ).N().re
+      ).toBeCloseTo(0.25, 7);
+    });
+
+    const inList: [string, string, string, number][] = [
+      ['p, q', 'D(D(p, q), t)', 'q^2*t^2, 5', 10],
+      ['p, q', 'jacobianMatrix([p, q], [q])[1,1]', 'q^2*t, 5', 5],
+      ['p, q, v', 'D(p, evaluate(v))', 'q^2*t, 5, q', 5],
+      ['p, q', 'At(solve(p == t, q), 1)', '2*q, 5', 0.25],
+    ];
+    test.each(inList)('g(%s): %s with %s', (names, body, args, expected) => {
+      const operand = `nIntegrate(t => ${body}, 0, 1)`;
+      expectNumbers(
+        `function g(${names}) { [${operand} for k in 1..1] }\ng(${args})`,
+        [expected]
+      );
+      expect(
+        run(`function g(${names}) { ${operand} }\ng(${args})`).N().re
+      ).toBeCloseTo(expected, 7);
+    });
+
+    test.each([
+      // The formula is read in the variable, then taken at the argument `t`.
+      ['p, q', 'D(p, q)', 'q^2*t, t', 2 / 3],
+      ['p, q', 'D(p, q)', 'q^2, t', 1],
+      ['p, q', 'D(p, q)*t', 'q^2, 2*t', 4 / 3],
+      ['p, q, r', 'D(p*r, q)', 'q^2, t, 3', 3],
+      ['p, q, v', 'D(p, evaluate(v))', 'q^2*t, t, q', 2 / 3],
+      ['p, q', 'D(D(p, u), q)', 'q^2*u, t', 1],
+      ['p, q', 'D(D(p, q), t)', 'q^2*t^2, t', 2],
+      // A parameter gives the order.
+      ['p, q, n', 'D(p, [q, n])', 'q^3, t, 2', 3],
+      ['p, q, n', 'D(p, [q, n + 1])', 'q^3*t, t, 1', 2],
+      ['p, q, n', 'D(D(p, [q, n]), q)', 'q^4, t, 2', 12],
+      // The variable of the integral is not the parameter `t`: the order is not
+      // read before the samples, and the value is not the one of the order 4.
+      ['p, q, t', 'D(p, [q, floor(t) + 1])', 'q^3, t, 3', NaN],
+      // The index of a sum does not capture the `k` of the caller.
+      ['p, q', 'sum(D(p*k, q), (k, 1, 2))', 'q^2, t', 3],
+      ['p, q', 'sum(D(p, q), (k, 1, 2))', 'q^2*k, t', NaN],
+      ['p, q', 'integrate(p, (q, 0, q))', 'q*t, t', 1 / 8],
+      ['p, q', 'limit(p, q, q)', 'q*t, t', 1 / 3],
+      // The derivative of a limit.
+      ['p, q, v', 'D(limit(p, q, 2), evaluate(v))', 'q*t*x, 5, x', 1],
+    ])('during the call, g(%s): %s with %s', (names, body, args, expected) => {
+      const value = run(
+        `function g(${names}) { nIntegrate(t => ${body}, 0, 1) }\ng(${args})`
+      ).N().re;
+      if (Number.isNaN(expected)) expect(value).toBeNaN();
+      else expect(value).toBeCloseTo(expected, 7);
+    });
+
+    test.each([
+      [
+        'function g(p, q) { let u = p*2; nIntegrate(t => D(u, q), 0, 1) }\ng(q^2, t)',
+        2,
+      ],
+      [
+        'let F = q^2\nfunction g(q) { nIntegrate(t => D(F, q), 0, 1) }\ng(t)',
+        1,
+      ],
+      [
+        'let G = t^2\nlet F = G*q^2\nfunction g(q) { nIntegrate(t => D(F, q), 0, 1) }\ng(t)',
+        1 / 2,
+      ],
+      // The index of the sum does not capture the `k` of `G`.
+      [
+        'let G = q^2*k\nlet F = t*G\nfunction g(q) { nIntegrate(t => sum(D(F, q), (k, 1, 2)), 0, 1) }\ng(t)',
+        NaN,
+      ],
+      // The index of the sum gives the order, not the outer `k`.
+      [
+        'let k = 3\nfunction g(p, q) { nIntegrate(t => sum(D(p, [q, k]), (k, 1, 2)), 0, 1) }\ng(q^3, t)',
+        4,
+      ],
+      [
+        'function g(p, q, n) { nIntegrate(t => sum(D(p, [q, n]), (n, 1, 2)), 0, 1) }\ng(q^3, t, 3)',
+        4,
+      ],
+    ])('a name of another definition: %s', (source, expected) => {
+      const value = run(source).N().re;
+      if (Number.isNaN(expected)) expect(value).toBeNaN();
+      else expect(value).toBeCloseTo(expected, 7);
+    });
+
+    test('a derivative of a derivative in a list', () => {
+      expect(
+        run(
+          'function g(p, q) { [D(D(p, q), t) for k in 1..1] }\ng(q^2*t^2, 5)'
+        ).toString()
+      ).toBe('[20t]');
+    });
+  });
+
   test('the parameter of an ordinary function is not the name of the formula', () => {
     expect(run('function g(p) { t => p + t }\ng(t^2)(3)').toString()).toBe(
       't^2 + 3'

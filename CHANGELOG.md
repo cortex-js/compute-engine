@@ -135,6 +135,23 @@
   arguments depend on the variable** (CE-4531). With `f(a, b) = a * b`,
   `D(f(...filter([x, 2, 7, 8], t => t > 4)), x)` was `0`, although `x` is an
   argument when it is greater than 4.
+- **A numeric integral of a symbolic derivative or integral has the right value
+  when the variable of the inner operator has the name of a parameter**
+  (CE-4351). With
+  `g(q, w) = [nIntegrate(t => integrate(t*w, (q, 0, 1)), 0, 1) for k in 1..1]`,
+  `g(5, q)` was `[NaN]` and is now `[0.25]`. With
+  `g(p, q) = nIntegrate(t => D(p, q), 0, 1)`, `g(q^2*t, t)` was `NaN` and is now
+  `2/3`, and `g(q^2, t)` was `0` and is now `1`. The same applies to `nd` and
+  `nLimit`. In a list, a derivative of a derivative also had a wrong value: with
+  `g(p, q) = [D(D(p, q), t) for k in 1..1]`, `g(q^2*t^2, 5)` was `[4q * t]` and
+  is now `[20t]`. Not fixed, when the argument for the variable of the inner
+  operator holds the variable of the integral, as in `g(q^2*t, t)`: the integral
+  of a `jacobianMatrix` is `NaN`, and a call that returns the integral of a
+  derivative in a list stays unevaluated.
+- **The derivative of a limit is the derivative of its value** (CE-4351).
+  `D(limit(q*x^2, q, 2), x)` stayed unevaluated and is now `4x`. It stays
+  unevaluated when the limit has no finite closed form.
+
 - **A common factor of a quotient is not cancelled when the denominator can be a
   matrix** (CE-4317). With `Y` declared `any` or `number | matrix`, `simplify()`
   of `Y^2 / Y` was `Y`, which has another value when `Y` is a matrix: `Y^2` is

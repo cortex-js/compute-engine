@@ -78,7 +78,7 @@ describe('CE-4204: a formula is read in the parameter of a function literal', ()
     // An operator inside the literal, and a literal inside an operator.
     ['limit(j => D(u*j*p, u), 2)', 'j', '4'],
     ['limit(u => limit(j => u*j*p, 2), 3)', 'u*j', '36'],
-    ['D(limit(j => t*j*p, 2), t)', 't*j', 'D(lim_(j -> 2) {j * j * t * t}, t)'],
+    ['D(limit(j => t*j*p, 2), t)', 't*j', '8t'],
     ['integrate(limit(j => p*j, 2)*x, (x, 0, 1))', 'j', '2'],
     // The argument does not have the variable.
     ['limit(j => p*j, 2)', '5', '10'],
