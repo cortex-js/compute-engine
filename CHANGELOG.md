@@ -501,6 +501,15 @@
   `[sqrt(c),-sqrt(c)]`. The `solve()` method, `explain("solve")` and `assume()`
   read such an exponent in the same way.
 
+- **`Solve` gives the condition of a root of a sum or a difference of two square
+  roots with a parameter** (CE-4469). `Solve(sqrt(x) + sqrt(x + c) == c, x)` was
+  `[1/4 * c^2 - 1/2 * c + 1/4]`, which is a root for `c >= 1` only, and is now
+  `[If(0 < c && 0 <= 1/2 * c^2 - 1/2, 1/4 * c^2 - 1/2 * c + 1/4)]`. With
+  `let c = 0.5` and `let r = Solve(sqrt(x) + sqrt(x + c) == c, x)`, `r` was
+  `[0.0625]`, which is not a root, and is now `[NaN]`. An equation whose right
+  side is known to be negative, such as `sqrt(x) + sqrt(x + c) == -1`, gave a
+  root and stays unevaluated.
+
 ## 0.236.0 _2026-12-23_
 
 - **Limits of fractional powers at a pole keep the real sign.** At zero,

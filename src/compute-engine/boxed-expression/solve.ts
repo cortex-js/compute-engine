@@ -1979,6 +1979,61 @@ function solveTwoSqrtEquation(
 }
 
 /**
+ * The condition for a root of the twice-squared equation of
+ * `√f + s·√g = e` (`s` is `sign`, 1 or -1) to be a real root of that
+ * equation. `f` and `g` are the values of the radicands at the root.
+ *
+ * The squared equation is also `(e² - f - g)² = 4·f·g`, thus
+ * `e² - f - g = ±2·√f·√g`, and the sign must be `s`:
+ * - `s = 1`: `f + g ≤ e²`. Then `√f + √g = ±e`, and `e` is not negative.
+ * - `s = -1`: `e² ≤ f + g`. Then `√f - √g = ±e`, and `f - g` has the sign of
+ *   `e`.
+ *
+ * For `s = 1`, `e = 0` satisfies the two conditions when `f = g` is negative,
+ * and `√f + √g` is then not 0. Thus `e` can be 0 only when `f + g` is then 0:
+ * its value there is read when `e` is a symbol. When it is not known, `f + g`
+ * must also be non-negative.
+ *
+ * The conditions do not divide by `e`: `√x - √(1 - x) = c` has the root `1/2`
+ * when `c` is 0.
+ */
+function twoSqrtRootGuard(
+  f: Expression,
+  g: Expression,
+  e: Expression,
+  sign: 1 | -1
+): Expression {
+  const ce = f.engine;
+  const sum = f.add(g).simplify();
+  const excess = e.mul(e).sub(sum).simplify();
+  if (sign === 1) {
+    let order = 'LessEqual';
+    const conditions: Expression[] = [];
+    if (e.isPositive !== true && sum.isNonNegative !== true) {
+      const sumAtZero = isSymbol(e)
+        ? sum.subs({ [e.symbol]: 0 }).canonical.evaluate()
+        : sum;
+      if (!isNumber(sumAtZero))
+        conditions.push(ce.function('LessEqual', [ce.Zero, sum]));
+      else if (!sumAtZero.isSame(0)) order = 'Less';
+    }
+    return ce.function('And', [
+      ce.function(order, [ce.Zero, e]),
+      ...conditions,
+      ce.function('LessEqual', [ce.Zero, excess]),
+    ]);
+  }
+
+  let difference = f.sub(g);
+  if (e.isNegative === true) difference = difference.neg();
+  else if (e.isPositive !== true) difference = difference.mul(e);
+  return ce.function('And', [
+    ce.function('LessEqual', [ce.Zero, excess.neg().simplify()]),
+    ce.function('LessEqual', [ce.Zero, difference.simplify()]),
+  ]);
+}
+
+/**
  * Core solver for √f = e - sign·√g (after isolating one sqrt)
  */
 function solveTwoSqrtEquationCore(
@@ -1986,7 +2041,7 @@ function solveTwoSqrtEquationCore(
   fExpr: Expression,
   gExpr: Expression,
   eExpr: Expression,
-  gSign: number,
+  gSign: 1 | -1,
   variable: string,
   trace?: RuleSteps,
   stats?: RootStats
@@ -2038,38 +2093,60 @@ function solveTwoSqrtEquationCore(
   // 2. g(x) ≥ 0 (for √g to be real)
   // 3. e - gSign·√g ≥ 0 (for √f = e - gSign·√g, the RHS must be non-negative)
   // 4. The actual equation √f + gSign·√g = e holds
+  // When the difference of the two sides is not a number (the equation has a
+  // parameter), the root is given with the condition of `twoSqrtRootGuard()`.
 
   const validSolutions: Expression[] = [];
+  const rejected: Expression[] = [];
 
   for (const sol of solutions) {
-    // Substitute into f and g
-    const at = { [variable]: withConstantValues(sol) };
-    const fVal = withConstantValues(fExpr).subs(at).N();
-    const gVal = withConstantValues(gExpr).subs(at).N();
+    // Substitute into f and g. A candidate can have a condition of its own.
+    const restriction = restrictionParts(sol);
+    const root = restriction?.value ?? sol;
+    const at = { [variable]: withConstantValues(root) };
+    const fAt = withConstantValues(fExpr).subs(at).canonical;
+    const gAt = withConstantValues(gExpr).subs(at).canonical;
+    const fVal = fAt.N();
+    const gVal = gAt.N();
 
     // Check f ≥ 0 and g ≥ 0
-    if (fVal.isNegative || gVal.isNegative) continue;
+    if (fVal.isNegative || gVal.isNegative) {
+      rejected.push(sol);
+      continue;
+    }
 
     // Check the original equation: √f + gSign·√g = e
     const sqrtF = fVal.sqrt();
     const sqrtG = gVal.sqrt();
     const lhs = gSign === 1 ? sqrtF.add(sqrtG) : sqrtF.sub(sqrtG);
-    const eVal = withConstantValues(eExpr).N();
+    const eAt = withConstantValues(eExpr);
 
     // Check if lhs ≈ e
-    const diff = lhs.sub(eVal).abs().N();
-    const diffNum = numericValue(diff);
-    const diffReal = numericApproximation(diffNum) ?? 0;
-
-    if (diffReal < 1e-9) {
-      validSolutions.push(sol);
+    const diff = lhs.sub(eAt.N()).abs().N();
+    const diffReal = numericApproximation(numericValue(diff));
+    if (diffReal !== undefined) {
+      if (diffReal < 1e-9) validSolutions.push(sol);
+      else rejected.push(sol);
+      continue;
     }
+
+    // The condition orders real numbers: it does not apply to an `e` that is
+    // known not to be real.
+    if (eAt.isExtendedReal === false) {
+      rejected.push(sol);
+      child.undecided = true;
+      continue;
+    }
+
+    let guard = twoSqrtRootGuard(fAt, gAt, eAt, gSign);
+    if (restriction !== undefined)
+      guard = ce.function('And', [restriction.condition, guard]);
+    const guarded = conditionalRoot(ce, root, guard);
+    if (guarded !== null) validSolutions.push(guarded);
+    else rejected.push(sol);
   }
 
-  if (trace && validSolutions.length < solutions.length) {
-    const rejected = solutions.filter(
-      (s) => !validSolutions.some((v) => v.isSame(s))
-    );
+  if (trace && rejected.length > 0) {
     traceStep(
       trace,
       'solve.validate-roots',

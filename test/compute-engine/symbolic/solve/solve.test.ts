@@ -4121,6 +4121,105 @@ describe('CE-4283: a constant of the program as a coefficient', () => {
   });
 });
 
+// Squaring twice gives a candidate for each choice of the signs of the two
+// roots. A candidate with a parameter has the condition of its root.
+describe('CE-4469: a sum of two square roots with a parameter', () => {
+  const run = (source: string) => {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics).toEqual([]);
+    return value!;
+  };
+
+  const equation = 'Solve(sqrt(x) + sqrt(x + c) == c, x)';
+  const root = '[If(0 < c && 0 <= 1/2 * c^2 - 1/2, 1/4 * c^2 - 1/2 * c + 1/4)]';
+
+  test('the root has its condition', () => {
+    expect(run(`let c = 0.5\n${equation}`).toString()).toBe(root);
+    expect(run(equation).toString()).toBe(root);
+  });
+
+  test.each([
+    ['0.5', '[NaN]'],
+    ['-2', '[NaN]'],
+    ['1', '[0]'],
+    ['2', '[1/4]'],
+  ])('the value of the list with `let c = %s`', (c, value) => {
+    const program = `let c = ${c}\nlet r = ${equation}\nr`;
+    expect(run(program).toString()).toBe(value);
+  });
+
+  test('a right side that is known to be negative has no root', () => {
+    expect(run('Solve(sqrt(x) + sqrt(x + c) + 1 == 0, x)').operator).toBe(
+      'Solve'
+    );
+  });
+
+  // Each root of the list is compared with the equation at values of `c`.
+  // `count` is the number of (value, root) pairs that satisfy the equation.
+  const values = [-3, -2, -1, -0.5, 0, 0.5, 0.8, 1, 1.2, 1.3, 2, 3, 12];
+  test.each<
+    [
+      string,
+      (x: number, c: number) => number,
+      (x: number, c: number) => number,
+      1 | -1,
+      (c: number) => number,
+      number,
+    ]
+  >([
+    ['\\sqrt{x}+\\sqrt{x+c}=c', (x) => x, (x, c) => x + c, 1, (c) => c, 6],
+    ['\\sqrt{x}-\\sqrt{x+c}=1', (x) => x, (x, c) => x + c, -1, () => 1, 3],
+    ['\\sqrt{x+c}-\\sqrt{x}=1', (x, c) => x + c, (x) => x, -1, () => 1, 6],
+    ['\\sqrt{x}+\\sqrt{x+c}=3', (x) => x, (x, c) => x + c, 1, () => 3, 12],
+    ['\\sqrt{x}+\\sqrt{2x+1}=c', (x) => x, (x) => 2 * x + 1, 1, (c) => c, 6],
+    ['\\sqrt{x}-\\sqrt{2x+1}=c', (x) => x, (x) => 2 * x + 1, -1, (c) => c, 4],
+    ['\\sqrt{x}-\\sqrt{1-x}=c', (x) => x, (x) => 1 - x, -1, (c) => c, 7],
+    ['\\sqrt{x}+\\sqrt{2x}=c', (x) => x, (x) => 2 * x, 1, (c) => c, 9],
+    // At `c = 0`, the two sides and the two radicands are 0.
+    ['\\sqrt{x}+\\sqrt{2x+c}=c', (x) => x, (x, c) => 2 * x + c, 1, (c) => c, 8],
+    ['\\sqrt{x}+\\sqrt{c-x}=c', (x) => x, (x, c) => c - x, 1, (c) => c, 10],
+    // The right side is not a symbol.
+    [
+      '\\sqrt{x}+\\sqrt{x+c}=c+1',
+      (x) => x,
+      (x, c) => x + c,
+      1,
+      (c) => c + 1,
+      9,
+    ],
+  ])(
+    '%s: a root has a value where it is one',
+    (latex, f, g, sign, e, count) => {
+      const ce = new ComputeEngine();
+      const roots = ce.parse(latex).solve('x') as ReadonlyArray<Expression>;
+      let kept = 0;
+      for (const c of values) {
+        for (const r of roots) {
+          const bare = r.operator === 'If' ? (r as any).op2 : r;
+          const x = bare.subs({ c }).canonical.N();
+          const u = f(x.re, c);
+          const v = g(x.re, c);
+          const isRoot =
+            x.im === 0 &&
+            u >= -1e-12 &&
+            v >= -1e-12 &&
+            Math.abs(
+              Math.sqrt(Math.max(u, 0)) +
+                sign * Math.sqrt(Math.max(v, 0)) -
+                e(c)
+            ) < 1e-6;
+          const value = r.subs({ c }).canonical.N();
+          // A root that is not real is not in the scope of this test.
+          if (x.im === 0)
+            expect([c, Number.isFinite(value.re)]).toEqual([c, isRoot]);
+          if (isRoot) kept += 1;
+        }
+      }
+      expect(kept).toBe(count);
+    }
+  );
+});
+
 // The solver reads the degree of an equation from its literals, so a constant
 // in the exponent of a power of the unknown is replaced by its value.
 describe('CE-4467: a constant of the program as an exponent', () => {
