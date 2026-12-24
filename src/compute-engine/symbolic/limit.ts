@@ -174,7 +174,7 @@ function symbolicLimitUncached(
     // `Simplify` operator evaluates its argument, so a value-bound limit
     // variable (`x := 5`) would fold `Simplify(x²)` to `25` before the limit
     // is taken. It is a bound variable — its assigned value must not apply.
-    b = withValueShield(ce, [x], () => reduceTransformerHead(b));
+    b = withValueShield(ce, [x], () => reduceTransformerHead(b, [x]));
 
     // Soundness guard for special-function poles. The structural strategies
     // (notably direct substitution) don't model the poles of Gamma/Digamma/…,

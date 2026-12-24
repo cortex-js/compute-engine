@@ -5929,6 +5929,9 @@ type ScopeClosing = {
   /** `undefined` at an assignment: no scope ends. */
   scope: Scope | undefined;
   names: ReadonlyArray<string>;
+  /** The names to replace of another activation than `scope`. By default, the
+   * ones that no code can write any more (`fixedVariablesOf()`). */
+  namesOf?: (scope: Scope) => ReadonlyArray<string>;
   full: Map<Expression, Expression | undefined>;
   withoutFormulas: Map<Expression, Expression | undefined>;
   /** `writtenSize()` of each node. */
@@ -6175,13 +6178,108 @@ function functionOverScope(
       : closedOverVariables(
           result,
           s,
-          fixedVariablesOf(ce, s, scope === undefined),
+          closing.namesOf?.(s) ?? fixedVariablesOf(ce, s, scope === undefined),
           closing,
           formulas
         );
   }
   done.set(value, result);
   return result;
+}
+
+/**
+ * The function literal `fn` as its body can be written in the place of a call:
+ * each variable of an activation that the current scope does not reach is
+ * replaced with the value that it holds now. With
+ * `function mk(a) { let v = a; z => z * v }`, the name `v` in the body of
+ * `mk(2)` means nothing to the caller, or is another variable of the caller. A
+ * variable that the current scope reaches keeps its name, and is read there.
+ *
+ * `variables` are the names that stay names: the variables of the operator
+ * that holds the call, when the operand applies the literal itself. The end of
+ * a call leaves such a name in the literal on purpose
+ * (`snapshotRunVariables()`). A function called by its name has none.
+ *
+ * `undefined` when a variable to replace is still in the body: it has no value,
+ * it holds a function that calls itself, a binder would capture a name of its
+ * value, or the function would be too large. The call must then be evaluated.
+ */
+export function functionWithReachableNames(
+  fn: Expression,
+  variables: ReadonlySet<string> = NO_NAMES
+): Expression | undefined {
+  if (!isFunction(fn, 'Function') || !keepsActivation(fn)) return fn;
+  const current = fn.engine.context.lexicalScope;
+  const known = new Map<Scope, ReadonlyArray<string>>();
+  const namesOf = (scope: Scope): ReadonlyArray<string> => {
+    let names = known.get(scope);
+    if (names === undefined) {
+      names = unreachableVariables(current, scope);
+      known.set(scope, names);
+    }
+    return names;
+  };
+  const unreachable = new Set<string>();
+  for (let s = fn.op1.localScope?.parent; s; s = s.parent)
+    for (const name of namesOf(s))
+      if (!variables.has(name)) unreachable.add(name);
+  if (unreachable.size === 0 || !hasReferencedName(fn, [...unreachable]))
+    return fn;
+  const result = functionOverScope(fn, {
+    variables,
+    scope: undefined,
+    names: [],
+    namesOf,
+    full: new Map(),
+    withoutFormulas: new Map(),
+    sizes: new Map(),
+  });
+  // A name in the value of a variable is a name of the caller, also when it is
+  // spelled as a variable: only an occurrence bound to the variable is left.
+  let isComplete = true;
+  const isLeft = (name: string, def: BoxedValueDefinition | undefined) => {
+    if (def === undefined || !unreachable.has(name)) return;
+    for (let s = fn.op1.localScope?.parent; s; s = s.parent) {
+      const binding = s.bindings.get(name);
+      if (
+        binding !== undefined &&
+        'value' in binding &&
+        namesOf(s).includes(name) &&
+        sameBindingDef(binding.value, def)
+      )
+        isComplete = false;
+    }
+  };
+  rewriteWithBinders(
+    result,
+    (sym) => {
+      isLeft(sym.symbol, sym.valueDefinition);
+      return sym;
+    },
+    undefined,
+    false,
+    undefined,
+    (app) => {
+      isLeft(app.operator, app.valueDefinition);
+      return undefined;
+    }
+  );
+  return isComplete ? result : undefined;
+}
+
+/** The names of the variables of the activation `scope`, when the links from
+ * the scope `current` do not reach it. */
+function unreachableVariables(
+  current: Scope | null | undefined,
+  scope: Scope
+): string[] {
+  const values = activationValuesOf(scope);
+  if (values === undefined || isCallVariablesScope(scope)) return [];
+  if (chainContains(current, scope)) return [];
+  const names: string[] = [];
+  for (const [name, binding] of scope.bindings)
+    if ('value' in binding && values.has(binding.value)) names.push(name);
+  return names;
 }
 
 /** The function value `value` with each read of the variables `names` of the

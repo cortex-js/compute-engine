@@ -1358,3 +1358,189 @@ describe('CE-2794: a called function reads the variable through a formula', () =
       expect(expr.evaluate().isSame(expr)).toBe(true);
   });
 });
+
+// A function keeps the activation of the function that made it. Outside that
+// activation, the name of a local means nothing, or is the variable of the
+// operator, so the body is read with the value of the local.
+describe('CE-4559: a called function reads a local of the function that made it', () => {
+  const run = (src: string, after?: (ce: ComputeEngine) => void): string => {
+    const ce = new ComputeEngine();
+    const { value, diagnostics } = executeEpsil(ce, src);
+    expect(diagnostics ?? []).toEqual([]);
+    if (after === undefined) return value!.toString();
+    after(ce);
+    return value!.evaluate().toString();
+  };
+
+  test('the derivative and the expansion read the value of the local', () => {
+    expect(
+      run(`function mk(a) { let v = a; z => z * v + 5 }
+let f = mk(2)
+(D(f(x), x), expand(f(x)), f(x))`)
+    ).toBe('(2, 2x + 5, 2x + 5)');
+  });
+
+  test('a local is not the variable of the operator with its name', () => {
+    expect(
+      run(`function mk(a) { let x = a; z => z * x }
+let f = mk(2)
+(solve(f(x) == 8, x), integrate(f(x), (x, 0, 1)), expand(f(x)), f(x))`)
+    ).toBe('([4], 1, 2x, 2x)');
+  });
+
+  test.each([
+    ['solve(f(x) == 9, x)', '[2]'],
+    ['nSolve(f(x) == 9, x)', '[2]'],
+    ['integrate(f(x), (x, 0, 1))', '6'],
+    ['limit(f(x), x, 3)', '11'],
+    ['factor(f(x))', '2x + 5'],
+    ['together(f(x))', '2x + 5'],
+    ['coefficientList(f(x), x)', '[2,5]'],
+    ['polynomialDegree(f(x), x)', '1'],
+    ['D(f, x)', '2'],
+    ['D(f(f(x)), x)', '4'],
+    ['D(f(y), x)', '0'],
+    ['D(f(x * y), x, y)', '2'],
+  ])('%s, with a local of another name and of the same name', (expr, value) => {
+    for (const local of ['v', 'x', 'y'])
+      expect(
+        run(`function mk(a) { let ${local} = a; z => z * ${local} + 5 }
+let f = mk(2)
+${expr}`)
+      ).toBe(value);
+  });
+
+  test('a local that another function writes has its current value', () => {
+    expect(
+      run(`function mk() { let c = 1; (() => { c = c + 1; c }, z => z * c) }
+let (inc, f) = mk()
+let before = D(f(x), x)
+inc()
+(before, D(f(x), x), expand(f(x)), integrate(f(x), (x, 0, 2)))`)
+    ).toBe('(1, 2, 2x, 4)');
+  });
+
+  test('a local that holds a formula in the variable is differentiated', () => {
+    expect(
+      run(`function mk(a) { let v = a; z => z * v }
+let f = mk(x)
+(D(f(3), x), integrate(f(1), (x, 0, 1)), solve(f(x) == 4, x))`)
+    ).toBe('(3, 1/2, [2,-2])');
+  });
+
+  test('a local function is read with the locals that it reads', () => {
+    expect(
+      run(`function mk(a) { let x = a; let h = t => t * x; z => h(z) + x }
+let f = mk(3)
+(D(f(x), x), expand(f(x)), solve(f(x) == 9, x), integrate(f(x), (x, 0, 1)))`)
+    ).toBe('(3, 3x + 3, [2], 9/2)');
+  });
+
+  test('a local function that calls itself is evaluated', () => {
+    expect(
+      run(`function mk(a) { let v = a; let r = n => if n <= 0 { v } else { n * r(n - 1) }; r }
+let f = mk(2)
+(D(f(3) * x, x), expand(f(3) * x), solve(f(3) * x == 24, x))`)
+    ).toBe('(12, 12x, [2])');
+  });
+
+  test('the variable of a loop that has ended has its value', () => {
+    expect(
+      run(`let f = z => z
+for d in [3, 6] { if d == 3 { f = (z => z * d) } }
+(D(f(x), x), expand(f(x)), solve(f(x) == 9, x))`)
+    ).toBe('(3, 3x, [3])');
+  });
+
+  // The function that made the argument is running, but its variables are not
+  // in the scope of `use`.
+  test.each([
+    ['a local', 'function mk(a) { let x = a; use(z => z * x) }'],
+    ['a parameter', 'function mk(x) { use(z => z * x) }'],
+  ])('a function given as an argument reads %s of the caller', (_, mk) => {
+    expect(
+      run(`function use(h) { (D(h(x), x), solve(h(x) == 8, x), limit(h(x), x, 3), expand(h(x))) }
+${mk}
+mk(2)`)
+    ).toBe('(2, [4], 6, 2x)');
+  });
+
+  test('a function reads the local of its own call, not of a later one', () => {
+    expect(
+      run(`function mk(a, h) { let v = a; if a == 0 { (D(h(x), x), expand(h(x)), h(x)) } else { mk(0, z => z * v) } }
+mk(3, z => z)`)
+    ).toBe('(3, 3x, 3x)');
+  });
+
+  // The branch holds the literal of `f` in place of its name, and the name `x`
+  // that the literal keeps is the variable of the operator.
+  test.each([
+    ['D(f(1), x)', '1'],
+    ['solve(f(1) == 3, x)', '[2]'],
+    ['limit(f(1), x, 2)', '3'],
+    ['D(expand(f(1) * x), x)', '15'],
+  ])('%s in an undecided if keeps its variable', (expr, value) => {
+    expect(
+      run(
+        `function g(x) { let f = z => z + x; if q > 0 { ${expr} } else { 0 } }
+g(7)`,
+        (ce) => ce.assign('q', 1)
+      )
+    ).toBe(value);
+  });
+
+  // Each call of `f` in its own body reads the local again.
+  test('a function that calls itself by a global name', () => {
+    const f = `let f = z => z
+function mk(a) { let v = a; n => if n <= 0 { v } else { n * f(n - 1) } }
+f = mk(2)
+`;
+    expect(run(`${f}D(f(3) * x, x)`)).toBe('12');
+    expect(run(`${f}D(f(3), x)`)).toBe('0');
+    expect(run(`${f}solve(f(3) * x == 24, x)`)).toBe('[2]');
+    expect(
+      run(`let od = z => z
+function mkE(a) { let v = a; n => if n <= 0 { v } else { od(n - 1) } }
+function mkO(a) { let v = a; n => if n <= 0 { v } else { ev(n - 1) } }
+let ev = mkE(1)
+od = mkO(0)
+(ev(4), D(ev(4) * x, x))`)
+    ).toBe('(1, 1)');
+  });
+
+  test('the operator Derivative reads the current value of a local', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      `function mk() { let x = 1; (() => { x = x + 1; x }, z => z^2 * x + 5) }
+let (inc, f) = mk()
+function mk2(a) { let v = a; (z, w) => z * w * v }
+let h = mk2(3)
+function mk3(a) { let x = a; z => z^2 * x }
+let k = mk3(x^2)`
+    );
+    const value = (fn: string, orders: number[], ...args: string[]) =>
+      ce
+        .box(['Apply', ['Derivative', fn, ...orders], ...args])
+        .evaluate()
+        .toString();
+    expect(value('f', [1], 'x')).toBe('2x');
+    executeEpsil(ce, 'inc()');
+    expect(value('f', [1], 'x')).toBe('4x');
+    expect(value('f', [2], 'x')).toBe('4');
+    expect(value('h', [1, 0], 'x', 'y')).toBe('3y');
+    // The `x` in the value of the local is the one of the caller.
+    expect(value('k', [1], 'y')).toBe('2y * x^2');
+  });
+
+  test('a function of another call in an undecided if reads its local', () => {
+    expect(
+      run(
+        `function mk(a) { let x = a; z => z * x }
+function g(h) { if q > 0 { solve(h(x) == 8, x) } else { 0 } }
+g(mk(2))`,
+        (ce) => ce.assign('q', 1)
+      )
+    ).toBe('[4]');
+  });
+});

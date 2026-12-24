@@ -1540,6 +1540,17 @@ would rename the variable of a calculus operator that also holds the argument
 a hold function with a `bind` parameter substitutes each held argument, as
 the caller boxed it, into the body: `mySum(k^2, k, 3)` is `14`.
 
+An operator that reads the body of a called function (`D`, `Solve`, `Expand`, …)
+reads it outside the activation of the function that made it. Each variable of
+an activation that the current scope does not reach is first replaced with the
+value it holds then (`functionWithReachableNames()`). With
+`function mk(a) { let x = a; z => z * x }` and `f = mk(2)`, `D(f(x), x)` is `2`:
+the local `x` is not the variable of `D`. A variable that the current scope
+reaches keeps its name and is read there. When the operand applies a function
+literal itself, a name that is the variable of the operator stays, as rule 3 of
+"The arguments of a call" says. A local function that calls itself has no form
+without its name, so the call is evaluated or stays as it is written.
+
 The guard and the body of a case of a `Match` are raw until the case is
 selected. They are then boxed as function literals in the static scope of the
 activation in progress (`staticScopeOf()`), not in the activation, so the

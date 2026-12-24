@@ -167,6 +167,18 @@
   `[integrate(sin(r)^k, r) for k in 1..2]` gave an internal error, and now gives
   the two integrals unevaluated.
 
+- **A calculus or algebra operator reads the local variables of the function that
+  made the function it is applied to** (CE-4559). With
+  `function mk(a) { let v = a; z => z * v + 5 }` and `let f = mk(2)`,
+  `D(f(x), x)` was a `read-before-initialization` error and is now `2`, and
+  `expand(f(x))` was `v * x + 5` and is now `2x + 5`. A local with the name of
+  the variable is no longer taken for the variable: with
+  `function mk(a) { let x = a; z => z * x }` and `let f = mk(2)`,
+  `solve(f(x) == 8, x)` was `[2sqrt(2),-2sqrt(2)]` and is now `[4]`, and
+  `integrate(f(x), (x, 0, 1))` was `1/3` and is now `1`. The same applies to
+  `limit`, `factor`, `Derivative` and the other operators that read the body of a
+  function.
+
 - **A calculus operator in a list reads the formula of the caller when a function
   literal around the list gets a formula, a name or a function** (CE-4423). With
   `function g(p) { (m => [limit(k*m*t*p, t, 2) for k in 1..2])(t) }`, `g(t)` was

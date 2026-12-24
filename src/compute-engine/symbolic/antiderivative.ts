@@ -4067,7 +4067,7 @@ function establishedAntiderivativeInRadians(
   // pipeline `f |> Simplify |> Integrate`): the transformation is a
   // computation step — integrate the transformed expression, not an opaque
   // `Simplify` node.
-  const reduced = reduceTransformerHead(fn);
+  const reduced = reduceTransformerHead(fn, [index]);
   if (reduced !== fn) return antiderivative(reduced, index);
 
   // The rules read the arguments of a call by position, so a spread argument

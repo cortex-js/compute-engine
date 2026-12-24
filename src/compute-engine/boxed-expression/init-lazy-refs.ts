@@ -29,12 +29,14 @@ import {
   _setDeclaredArgumentUndecided,
   _setFoldReplacedValue,
   _setValidateArguments,
+  functionWithReachableNames,
   namesReadIn,
   renameCapturingBinder,
 } from '../function-utils.js';
 import { repairProvisionalDependents } from './provisional-repair.js';
 import {
   _setFreeNames,
+  _setFunctionWithReachableNames,
   _setMemberLiterals,
   _setRenameBinder,
 } from './utils.js';
@@ -66,6 +68,7 @@ _setFoldReplacedValue(foldReplacedValue);
 _setFieldAddN(add);
 _setProvisionalRepair(repairProvisionalDependents);
 _setFreeNames(namesReadIn);
+_setFunctionWithReachableNames(functionWithReachableNames);
 _setMemberLiterals(memberImplementationLiterals);
 _setRenameBinder((node, names, values = []) =>
   renameCapturingBinder(node, names, values, false)
