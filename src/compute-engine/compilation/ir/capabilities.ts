@@ -41,8 +41,9 @@ export type Capabilities = {
   /** A quadrature at run time: it runs where the closed form of an integral
    *  is NaN. Without it, the closed form is the value alone. */
   readonly quadrature: boolean;
-  /** The whole JavaScript runtime, on doubles. A test that needs only a part
-   *  of it should have a field of its own. */
+  /** The whole JavaScript runtime, on doubles: what the `bigint` mode does not
+   *  have, for reasons of each test (README, "The `bigint` mode"). A new test
+   *  that needs a part of it that has a name should have a field of its own. */
   readonly fullRuntime: boolean;
   /** The name of the target that a compile handler of the host receives. It
    *  is not a test of what the target can do. */

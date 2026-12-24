@@ -1638,6 +1638,19 @@ is the exact value of `evaluate()` (`N()` of `2^70 + 1` is rounded); a closed
 node whose value is not an integer (`Mod(5, 0)`, `(−1)!`) is lowered as written,
 so its helper throws the pole where it is evaluated.
 
+What the mode does not have is tested by `fullRuntime` (`capabilities.ts`). It
+is one field, not one for each reason, because the tests have no shared reasons.
+Each of the 189 tests was turned on alone in this mode, on the programs of the
+compiler and Epsil tests and on 180 Epsil corpus and application programs. No
+program of the corpus or of the applications compiled because of one test, or of
+a chain of them. 43 tests let a test program compile, most of them one to six
+programs each; 5 make programs decline that compile today; and some give wrong
+code: a `TypeError` from a mix of `bigint` and double, and, for three tests
+together, `Sum(do { q(v) = v + x; q(1) }, x = 1..3)` is 6, not 9. So remove one
+of these tests only for a program that needs it, with its own values checked.
+Lengths and indices are not JavaScript numbers in this mode: a missed conversion
+gives a wrong boolean (`5 === 5n` is false), not an error.
+
 Every number is an integer, also a loop index, a list index and a length, and
 the code converts with `Number()` where JavaScript reads a number (an element at
 an index, `$0[Number($1)]`, the length of a build) and with `BigInt()` where it
