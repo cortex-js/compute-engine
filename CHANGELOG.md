@@ -73,6 +73,14 @@
 
 ### Resolved Issues
 
+- **A definite integral over a point where the function is infinite diverges
+  also when the position of that point is a constant of the program**
+  (CE-4465). With `const c = 7/2`, `Integrate(1/(x - c)^2, Limits(x, 3, 5))`
+  gave a formula in `c` whose value is `-8/3`, and is now `+oo`, as with the
+  number `7/2`. `Integrate(1/(x - c), Limits(x, 3, 5))` is `NaN`. An integral
+  that converges still keeps the name of the constant. Not fixed: a constant
+  whose value is a list, such as `const c = [1, 9]`.
+
 - **An error value ends the body of a function in a structured Epsil program**
   (CE-4480), as it does in the interpreter. With
   `function f(n) { let r = RuntimeError("no"); if n > 0 { r = 1 }; r }`, `f(1)`
