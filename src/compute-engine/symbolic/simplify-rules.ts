@@ -71,6 +71,7 @@ import {
   mayBeTensorProductOperand,
 } from '../boxed-expression/order.js';
 import {
+  mayHoldNonNumber,
   typeMayHoldMatrix,
   typeMayHoldNumber,
 } from '../boxed-expression/matrix-operand.js';
@@ -1807,11 +1808,16 @@ function simplifyRelationalOperator(expr: Expression): RuleStep | undefined {
     // (or matrices, or quantities) is a point, which is never equal to the
     // number 0, and the difference of two strings is `NaN`. A side typed
     // `scalar` or `expression` is also kept as written: its value may be a
-    // string or a point.
+    // string or a point. So are the sides that compute with an operand whose
+    // declared type also admits another value than a number: `3p = 2p` with
+    // `p` declared `any` is true when `p` is the point (0, 0), and `p = 0` is
+    // false.
     if (
       !expr.op2.isSame(0) &&
       typeMayHoldNumber(expr.op1) &&
-      typeMayHoldNumber(expr.op2)
+      typeMayHoldNumber(expr.op2) &&
+      !mayHoldNonNumber(expr.op1) &&
+      !mayHoldNonNumber(expr.op2)
     ) {
       const difference = expr.op1.sub(expr.op2);
       // Two sides that cancel (`f(a) = f(a)`) are kept as they are, as

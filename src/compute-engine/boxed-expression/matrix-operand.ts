@@ -2,7 +2,8 @@ import type { Expression } from '../global-types.js';
 import type { Type } from '../../common/type/types.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import { isSubtype } from '../../common/type/subtype.js';
-import { resolveTypeAlias } from '../../common/type/utils.js';
+import { functionResult, resolveTypeAlias } from '../../common/type/utils.js';
+import { isLibraryOperator } from '../library-shadowing.js';
 import { isFunction, isSymbol } from './type-guards.js';
 import { isFunctionLiteralParameter } from './function-literal.js';
 import { isWildcard } from './pattern-utils.js';
@@ -227,6 +228,200 @@ export function isProvablyScalar(x: Expression): boolean {
  */
 export function typeMayHoldNumber(x: Expression): boolean {
   return mayHoldNumericArray(x.type.type, 0, 0);
+}
+
+/**
+ * Does `x` compute with a name whose declared type admits a number and also
+ * another value: a name declared `any`, `value`,
+ * `number | tuple<number, number>`, `broadcastable<number>` or `list<any>`,
+ * or a call of a function whose declared result is such a type?
+ *
+ * The declared types of the names are read, at any depth, not the types of
+ * the library operators that hold them: `3p` and `Integrate(p, …)` are typed
+ * `number` with `p` declared `any`, and are points when `p` is. A list of
+ * numbers does not count: its sum and its length are numbers. The answer is
+ * also true for a call such as `If(c, q, 2)` with `q` a point, whose value is
+ * a point or a number.
+ *
+ * A name with no declared type is read as a number (`docs/TYPE-SYSTEM.md`,
+ * "Lists, tensors and `broadcastable`"). A call of a function that is not
+ * declared, or that is declared `function`, can be a point, but it is read as
+ * a number here too: without that, `h(x) + y = y + 2` would not simplify.
+ */
+export function mayHoldNonNumber(x: Expression): boolean {
+  // A node that several operands share is read once.
+  const seen = new Set<Expression>([x]);
+  for (const operand of seen) {
+    // A held operand (`Hold(p)`, `Expand(p)`) is not bound yet.
+    const node =
+      isSymbol(operand) && !operand.isCanonical ? operand.canonical : operand;
+    const t = node.type.type;
+    if (isSymbol(node)) {
+      if (isFixedUnknownSymbol(node)) return true;
+      const def = node.valueDefinition;
+      if (def === undefined) {
+        // A name with no declaration, or the name of a function.
+        if (
+          node.operatorDefinition === undefined ||
+          isLibraryOperator({
+            operator: node.symbol,
+            operatorDefinition: node.operatorDefinition,
+            valueDefinition: def,
+            engine: node.engine,
+          })
+        )
+          continue;
+      } else if (def.inferredType && def.value === undefined) {
+        // The type that the uses give to a name (`collection` for the `s` of
+        // `Sum(s)`) is not a declaration.
+        continue;
+      }
+      if (admitsNumberAndOther(t, 0)) return true;
+    } else if (isFunction(node)) {
+      if (!isLibraryOperator(node)) {
+        if (admitsNumberAndOther(t, 0)) return true;
+        // The type of a call can say less than the declared result: a
+        // declared result `unknown` promises no number.
+        const declared = declaredSignature(node);
+        if (declared && admitsNumberAndOther(declared, 0)) return true;
+      } else if (NUMBER_RESULT_OPERATORS.has(node.operator)) continue;
+      else if (mayGiveOperandShape(node)) return true;
+      for (const op of node.ops) seen.add(op);
+    }
+  }
+  return false;
+}
+
+/** Library operators whose value is a number (or an error) for every
+ * operand: a name in their operands does not give its shape to the value.
+ * `Norm` is not one: the norm of a list of points is a list. */
+const NUMBER_RESULT_OPERATORS: ReadonlySet<string> = new Set([
+  'Count',
+  'Length',
+]);
+
+/**
+ * Can the value of the library call `x` be a point or a list, taken from an
+ * operand, although the type of `x` admits a number: a branch of `If` or
+ * `Which`, the body of a limit (a limit is typed `number` whatever its body
+ * is), or an element of a collection (`Sum(ps)`, `Reduce([p, q], f)`)?
+ */
+function mayGiveOperandShape(
+  x: Expression & { readonly ops: ReadonlyArray<Expression> }
+): boolean {
+  const isPointOrList = (op: Expression | undefined) =>
+    op !== undefined && isTupleOrListType(op.type.type);
+  if (x.operator === 'If') return x.ops.slice(1).some(isPointOrList);
+  if (x.operator === 'Which')
+    return x.ops.some((op, i) => i % 2 === 1 && isPointOrList(op));
+  if (x.operator === 'Limit') {
+    const body = x.ops[0];
+    return isPointOrList(isFunction(body, 'Function') ? body.op1 : body);
+  }
+  if (x.operatorDefinition?._mapsEveryOperand === true) return false;
+  if (x.type.matches(new BoxedType('number'))) return false;
+  return x.ops.some((op) => {
+    const element = listElementType(op.type.type);
+    return element !== undefined && isTupleOrListType(element);
+  });
+}
+
+function isTupleOrListType(t: Type): boolean {
+  const r = resolveTypeAlias(t);
+  if (typeof r === 'string')
+    return r === 'tuple' || r === 'list' || r === 'indexed_collection';
+  return (
+    r.kind === 'tuple' || r.kind === 'list' || r.kind === 'indexed_collection'
+  );
+}
+
+/** The signature that a declaration gives to the function that `x` calls;
+ * `undefined` when it is inferred from the body or from the uses. */
+function declaredSignature(x: Expression): Type | undefined {
+  const op = x.operatorDefinition;
+  if (op) return op.inferredSignature ? undefined : op.signature.type;
+  const v = x.valueDefinition;
+  return v === undefined || v.inferredType ? undefined : v.type.type;
+}
+
+/** The type of an element of a value of type `t`, when `t` is a list, a set
+ * or another collection with an element type: a row for a matrix. */
+function listElementType(t: Type): Type | undefined {
+  const r = resolveTypeAlias(t);
+  if (typeof r === 'string') return undefined;
+  if (r.kind === 'list')
+    return r.dimensions && r.dimensions.length > 1
+      ? { ...r, dimensions: r.dimensions.slice(1) }
+      : r.elements;
+  return r.kind === 'collection' ||
+    r.kind === 'indexed_collection' ||
+    r.kind === 'set'
+    ? r.elements
+    : undefined;
+}
+
+/** Does the type `t` admit a number and another value, or is it a collection
+ * or a function whose elements or result have such a type? */
+function admitsNumberAndOther(t: Type, depth: number): boolean {
+  // The depth limit stops a self-referential alias.
+  if (depth > 16) return true;
+  const r = resolveTypeAlias(t);
+  if (typeof r === 'string')
+    return (
+      r === 'any' ||
+      r === 'value' ||
+      r === 'scalar' ||
+      r === 'list' ||
+      r === 'collection' ||
+      r === 'indexed_collection' ||
+      r === 'set' ||
+      r === 'tuple' ||
+      r === 'record' ||
+      r === 'dictionary' ||
+      r === 'expression' ||
+      // The elements of a `list<unknown>` can be points.
+      (r === 'unknown' && depth > 0)
+    );
+  const next = (u: Type) => admitsNumberAndOther(u, depth + 1);
+  switch (r.kind) {
+    case 'union': {
+      const numbers = r.types.filter((arm) => isSubtype(arm, 'number'));
+      if (numbers.length > 0 && numbers.length < r.types.length) return true;
+      if (r.types.some(next)) return true;
+      // The first element of a `list<number> | list<tuple<number, number>>`
+      // is a number or a point.
+      const elements = r.types
+        .map(listElementType)
+        .filter((e) => e !== undefined);
+      return elements.length > 1 && next({ kind: 'union', types: elements });
+    }
+    case 'intersection':
+      return r.types.every(next);
+    case 'broadcastable':
+      return true;
+    case 'list':
+      // A tensor of unknown rank (`tensor<U>`) reduces to a number or a list.
+      return r.dimensions === null || next(r.elements);
+    case 'collection':
+    case 'indexed_collection':
+    case 'set':
+      return next(r.elements);
+    case 'tuple':
+      return r.elements.some((e) => next(e.type));
+    case 'record':
+      return Object.values(r.elements).some(next);
+    case 'dictionary':
+      return next(r.values);
+    case 'signature': {
+      const result = functionResult(r);
+      return result === undefined || next(result);
+    }
+    case 'expression':
+      return true;
+    default:
+      // A number, a string, a symbol, a nominal type.
+      return false;
+  }
 }
 
 /**

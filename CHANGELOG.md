@@ -617,6 +617,16 @@
   and to the order relations, and to matrices, lists, quantities and strings:
   `"a" == "a"` was simplified to `False`.
 
+- **`simplify()` keeps the two sides of an equation in a name whose declared
+  type admits a number and another value** (CE-4489), such as `any`,
+  `number | tuple<number, number>` or `broadcastable<number>`. With `p` declared
+  `any`, `3p == 2p` was simplified to `p == 0`, which is `False` when `p` is
+  then given the value `(0, 0)`. It now stays as it is, and is `True`. The same
+  applies to a call of a function whose declared result is such a type or
+  `unknown`. Not fixed: a name with no declared type, and a call of a function
+  that is not declared, are read as numbers, so `3p == 2p` is still simplified
+  to `p == 0`.
+
 - **With `materialization: true`, a view of a call gives its elements also when
   the type of the call is `any`, `unknown` or a union such as
   `integer | list<integer>`** (CE-4262). With `q` a function that gives a list
