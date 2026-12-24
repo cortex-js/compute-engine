@@ -1283,6 +1283,18 @@
   a zero and large floats held by variables, such as `0 * 1e200 * 1e200`, was
   `NaN` when the zero came first, and is now `0`.
 
+- **At machine precision, a product with an integer above the largest double is
+  finite when its value is** (CE-4363). `N()` of `1e-100 * Factorial(180) * pi`
+  was `+oo` and is now `6.311335940823962e+229`, as `evaluate()` gives. The same
+  applies to `Binomial` and `Fibonacci`. `evaluate()` of
+  `1e-200 * 1e-200 * 1e-10 * Factorial(180)` was `+oo` too, and is now
+  `2.008960624991343e-81`. The last digit of `evaluate()` can change for a
+  product of a float and a number that a double cannot hold. Not fixed: `N()` of
+  a quotient whose numerator is above the largest double, such as
+  `(pi * Factorial(180)) / 1e100`, is still `+oo` (CE-4731), and so are some
+  products where the large number is in a quotient with a symbol, such as
+  `evaluate()` of `1e-100 * 0.1 * (Factorial(180) / x)` (CE-4733).
+
 - **An infinite list compared with an operand whose value is `nothing` is one
   boolean** (CE-4111), as a finite list is. With `q` declared
   `integer | nothing` and holding `nothing`, `Range(1, oo) == q` was the

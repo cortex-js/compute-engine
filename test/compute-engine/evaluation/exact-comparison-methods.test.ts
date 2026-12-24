@@ -401,6 +401,171 @@ describe('EXACT COMPARISON METHODS', () => {
     }
   });
 
+  test('N() of a product with 180! is finite at machine precision (CE-4363)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    const x = ce.box(['Multiply', 1e-100, ['Factorial', 180], 'Pi']);
+    expect(x.evaluate().toString()).toBe('6.311335940823962e+229');
+    expect(x.N().toString()).toBe('6.311335940823962e+229');
+  });
+
+  // The numeric value of each large factor is an exact integer whose double
+  // is infinite.
+  test.each<[MathJsonExpression[], number, number]>([
+    [[1e-100, ['Sqrt', 2], ['Factorial', 180]], 2.841099362136287e229, 0],
+    [[1e-100, ['Negate', ['Factorial', 180]], 'Pi'], -6.311335940823962e229, 0],
+    [[1e-300, ['Fibonacci', 2000], 'Pi'], 1.3272274964633e118, 0],
+    [
+      [1e-100, ['Factorial', 180], ['Complex', 1, 2], 'Pi'],
+      6.311335940823962e229,
+      1.2622671881647925e230,
+    ],
+  ])(
+    'N() of a product with a large exact integer at machine precision: %j (CE-4363)',
+    (factors, re, im) => {
+      const ce = new ComputeEngine();
+      ce.precision = 'machine';
+      const r = ce.box(['Multiply', ...factors]).N();
+      expect(r.re / re).toBeCloseTo(1, 12);
+      expect(r.im / re).toBeCloseTo(im / re, 12);
+    }
+  );
+
+  // The double of the partial product `1e-10 · 180!` is infinite.
+  test.each<[MathJsonExpression[], number]>([
+    [[], 2.008960624991343e-81],
+    [['Pi'], 6.3113359408239625e-81],
+    // `x` is 2 when the results are read.
+    [['x'], 4.017921249982686e-81],
+  ])(
+    'evaluate() and N() of 1e-200 · 1e-200 · 1e-10 · 180! with the factors %j at machine precision (CE-4363)',
+    (factors, value) => {
+      const ce = new ComputeEngine();
+      ce.precision = 'machine';
+      const product = ce.box([
+        'Multiply',
+        1e-200,
+        1e-200,
+        1e-10,
+        ['Factorial', 180],
+        ...factors,
+      ]);
+      const results = [product.evaluate(), product.N()];
+      ce.assign('x', 2);
+      for (const r of results)
+        expect(r.evaluate().re / value).toBeCloseTo(1, 13);
+    }
+  );
+
+  // The product of the numbers alone is outside the double range, or a part of
+  // it is, and the factor with `x` brings the product back in the range.
+  test.each<[MathJsonExpression[], number, number]>([
+    [
+      [2.5, ['Factorial', 180], ['Divide', 1e-30, 'x']],
+      5.0224015624783575e299,
+      0,
+    ],
+    [[3, ['Factorial', 180], ['Divide', 'x', 1e100]], 6.026881874974029e229, 0],
+    [
+      [
+        1e-100,
+        ['Factorial', 180],
+        ['Divide', 1e-300, 'x'],
+        ['Divide', 1e-200, 'y'],
+      ],
+      2.008960624991343e-271,
+      0,
+    ],
+    [
+      ['Pi', ['Fibonacci', 2000], ['Divide', 'x', 1e200]],
+      1.3272274964633e218,
+      0,
+    ],
+    [
+      [
+        ['Complex', 1.5, 2.5],
+        ['Factorial', 180],
+        ['Divide', 1e-30, 'x'],
+      ],
+      3.0134409374870148e299,
+      5.0224015624783575e299,
+    ],
+    [
+      [
+        ['Complex', 1.5, 2.5],
+        1e8,
+        ['Divide', 1, ['Factorial', 180]],
+        ['Divide', ['Factorial', 180], 'x'],
+      ],
+      1.5e8,
+      2.5e8,
+    ],
+  ])(
+    'evaluate() and N() when a factor with a symbol brings the product in the double range: %j (CE-4363)',
+    (factors, re, im) => {
+      const ce = new ComputeEngine();
+      ce.precision = 'machine';
+      const product = ce.box(['Multiply', ...factors]);
+      const results = [product.evaluate(), product.N()];
+      ce.assign({ x: 1, y: 1 });
+      for (const r of results) {
+        const value = r.N();
+        expect(value.re / re).toBeCloseTo(1, 12);
+        expect(value.im / re).toBeCloseTo(im / re, 12);
+      }
+    }
+  );
+
+  test('N() folds 3 · 1e-200 · 180! before it multiplies by quotients of a symbol (CE-4363)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    const r = ce
+      .box([
+        'Multiply',
+        3,
+        1e-200,
+        ['Factorial', 180],
+        ['Divide', 1e300, 'x'],
+        ['Divide', 1e-200, 'y'],
+      ])
+      .N();
+    ce.assign({ x: 1, y: 1 });
+    expect(r.N().re / 6.026881874974029e229).toBeCloseTo(1, 12);
+  });
+
+  test('N() multiplies 180! by a complex number whose modulus is above the largest double (CE-4363)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    const r = ce
+      .box([
+        'Multiply',
+        1e-200,
+        1e-200,
+        ['Complex', 1.4e308, 1.4e308],
+        ['Factorial', 180],
+      ])
+      .N();
+    expect(r.re / 2.8125448749878804e237).toBeCloseTo(1, 12);
+    expect(r.im / 2.8125448749878804e237).toBeCloseTo(1, 12);
+  });
+
+  test('N() of a product with 180! keeps an infinite, zero or NaN value at machine precision (CE-4363)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 'machine';
+    const n = (...factors: MathJsonExpression[]) =>
+      ce
+        .box(['Multiply', ...factors, ['Factorial', 180], 'Pi'])
+        .N()
+        .toString();
+    expect(n(1e-10)).toBe('+oo');
+    expect(n(-1e-10)).toBe('-oo');
+    expect(n(1e-100, 'PositiveInfinity')).toBe('+oo');
+    expect(n(0)).toBe('0');
+    expect(n(0, 'x')).toBe('0');
+    expect(n(0, 2.5, 'x')).toBe('0');
+    expect(n(1e-100, 'NaN')).toBe('NaN');
+  });
+
   test('a product of exact factors stays exact at machine precision (CE-4115)', () => {
     const ce = new ComputeEngine();
     ce.precision = 'machine';
