@@ -1,3 +1,5 @@
+import { ComputeEngine } from '../../../../src/compute-engine';
+import { executeEpsil } from '../../../../src/epsil/execute-epsil';
 import { engine as ce } from '../../../utils';
 
 /**
@@ -114,4 +116,67 @@ describe('Integrals of powers of sin and cos', () => {
       expect(integral(f).evaluate().has('Integrate')).toBe(true);
     });
   }
+});
+
+// `isInteger` is true for a symbol of type `integer`, but the exponent has no
+// value to expand with.
+describe('CE-4359: an integer symbol as the exponent of sin or cos', () => {
+  const run = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value;
+
+  const programs: [string, string][] = [
+    [
+      '[integrate(sin(r)^k, r) for k in 1..2]',
+      '[int(sin(r) dr),int(sin(r)^2 dr)]',
+    ],
+    ['[integrate(cos(r)^k, r) for k in 2..2]', '[int(cos(r)^2 dr)]'],
+    [
+      '[integrate(sin(r)^k*cos(r), (r,0,1)) for k in 1..3]',
+      '[1/2 * sin(1)^2,1/3 * sin(1)^3,1/4 * sin(1)^4]',
+    ],
+    [
+      '[integrate(cos(r)^k*sin(r), r) for k in 1..3]',
+      '[-1/2 * cos(r)^2,-1/3 * cos(r)^3,-1/4 * cos(r)^4]',
+    ],
+    [
+      'sum(integrate(sin(r)^k, (r,0,1)), (k,1,2))',
+      '3/2 - 1/4 * sin(2) - cos(1)',
+    ],
+    ['let k: integer = 2; integrate(sin(r)^k, r)', 'int(sin(r)^k dr)'],
+    [
+      'f(k) = integrate(sin(r)^k, r); [f(1),f(2)]',
+      '[-cos(r),1/2 * r - 1/4 * sin(2r)]',
+    ],
+  ];
+  for (const [source, expected] of programs) {
+    test(source, () => {
+      expect(String(run(source))).toBe(expected);
+    });
+  }
+
+  test('[integrate(sin(r)^k*cos(r)^2, (r,0,1)) for k in 1..2]', () => {
+    const value: any = run(
+      'N([integrate(sin(r)^k*cos(r)^2, (r,0,1)) for k in 1..2])'
+    );
+    // (1 − cos³1)/3 and 1/8 − sin(4)/32
+    const expected = [(1 - Math.cos(1) ** 3) / 3, 1 / 8 - Math.sin(4) / 32];
+    const elements = [...value.each()];
+    expect(elements).toHaveLength(2);
+    elements.forEach((x: any, i) =>
+      expect(x.N().re ?? NaN).toBeCloseTo(expected[i], 8)
+    );
+  });
+
+  test('a declared integer with no value keeps the factor 1/(k + 1)', () => {
+    const engine = new ComputeEngine();
+    engine.declare('k', 'integer');
+    const integrand: any = [
+      'Multiply',
+      ['Power', ['Sin', 'r'], 'k'],
+      ['Cos', 'r'],
+    ];
+    expect(
+      engine.box(['Integrate', integrand, 'r']).evaluate().toString()
+    ).toBe('sin(r)^(k + 1) / (k + 1)');
+  });
 });

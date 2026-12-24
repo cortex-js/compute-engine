@@ -133,6 +133,14 @@
 
 ### Resolved Issues
 
+- **The integral of a power of `sin` or `cos` whose exponent is an integer symbol
+  no longer gives a wrong value or an internal error** (CE-4359).
+  `[integrate(sin(r)^k*cos(r), (r,0,1)) for k in 1..3]` was
+  `[sin(1)^2,sin(1)^3,sin(1)^4]` and is now
+  `[1/2 * sin(1)^2,1/3 * sin(1)^3,1/4 * sin(1)^4]`.
+  `[integrate(sin(r)^k, r) for k in 1..2]` gave an internal error, and now gives
+  the two integrals unevaluated.
+
 - **A calculus operator in a list reads the formula of the caller when a function
   literal around the list gets a formula, a name or a function** (CE-4423). With
   `function g(p) { (m => [limit(k*m*t*p, t, 2) for k in 1..2])(t) }`, `g(t)` was

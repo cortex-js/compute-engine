@@ -3151,9 +3151,12 @@ function integrateSinCosPower(
     let base = f;
     let power = 1;
     if (isFunction(f, 'Power')) {
+      // Only a number literal: for a symbol of type `integer`, `isInteger` is
+      // true but `re` is `NaN` when its value is absent or hidden by
+      // `Integrate`.
+      if (!isNumber(f.op2) || f.op2.isInteger !== true) return false;
       const e = f.op2.re;
-      if (f.op2.isInteger !== true || e < 1 || e > SIN_COS_POWER_LIMIT)
-        return false;
+      if (e < 1 || e > SIN_COS_POWER_LIMIT) return false;
       base = f.op1;
       power = e;
     }
