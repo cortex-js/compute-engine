@@ -130,6 +130,12 @@ function rawParts(
   return { name, ops: operands(x as MathJsonExpression) };
 }
 
+/** Whether the operand `x`, boxed or not, is a spread argument (`...xs`). */
+function isSpreadInput(x: ExpressionInput | Expression): boolean {
+  if (isExpression(x)) return x.operator === 'Spread';
+  return rawParts(x)?.name === 'Spread';
+}
+
 const NESTED_PRODUCT_OPERATORS = new Set([
   'Multiply',
   'InvisibleOperator',
@@ -181,7 +187,13 @@ function nestedProductNode(
     parts = rawParts(parts.ops[0]);
   }
   if (parts === undefined) return undefined;
-  if (parts.name === 'Multiply' && !shadowsLibraryNameInOperand(ce, 'Multiply'))
+  // A product with a spread argument (`Multiply(...xs)`) is one factor, and
+  // the product around it is not spliced (see `isSpreadArithmetic()`).
+  if (
+    parts.name === 'Multiply' &&
+    !parts.ops.some(isSpreadInput) &&
+    !shadowsLibraryNameInOperand(ce, 'Multiply')
+  )
     return {
       kind: 'product',
       children: parts.ops.map((op) => factorNode(ce, op, scope)),

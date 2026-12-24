@@ -14,6 +14,7 @@ import {
   hasAccessibleComponents,
   isTupleWithListCoordinate,
 } from '../collection-utils.js';
+import { isSpread, isSpreadArithmetic } from './spread-argument.js';
 
 /**
  * Negate a literal tuple (a point/vector in ℝⁿ, or a Desmos-style point-list
@@ -144,7 +145,13 @@ export function negate(expr: Expression): Expression {
 
     // Distribute over addition
     // Negate(Add(a, b)) -> Add(Negate(a), Negate(b))
-    if (expr.operator === 'Add' && !callsLibraryReplacement(expr, 'Add')) {
+    // A sum with a spread argument is negated whole: `-Add(...xs)` is not
+    // `Add(-(...xs))`, because the spread stands for any number of terms.
+    if (
+      expr.operator === 'Add' &&
+      !callsLibraryReplacement(expr, 'Add') &&
+      !isSpreadArithmetic(expr)
+    ) {
       const negated = expr.ops.map((x) => withSourceOffsetsOf(negate(x), x));
       // A sum with a continuation operand (`1 + 2 + … + n`) is notational:
       // the order of its terms is the order of the pattern, so the negated
@@ -208,7 +215,13 @@ export function negateProduct(
   args: ReadonlyArray<Expression>
 ): Expression {
   if (args.length === 0) return ce.NegativeOne;
-  if (args.length === 1) return negate(args[0]);
+  if (args.length === 1) {
+    // `Multiply(...xs)` is a product of any number of factors, not its operand.
+    const factor: Expression = args[0];
+    if (isSpread(factor))
+      return libraryFn(ce, 'Negate', [libraryFn(ce, 'Multiply', args)]);
+    return negate(factor);
+  }
 
   let result: Expression[] = [];
 

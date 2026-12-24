@@ -588,6 +588,7 @@ import type { ErrorFrame } from './error-value.js';
 import { match } from './match.js';
 import { factor } from './factor.js';
 import { holdMap, holdMapAsync, isValueRole } from './hold.js';
+import { holdsSpreadArgument, isSpreadArithmetic } from './spread-argument.js';
 import {
   positiveSign,
   nonNegativeSign,
@@ -3658,12 +3659,14 @@ export class BoxedFunction
         // operand of this node, not its structural form, which can be bound
         // again by its name. An operand with another operator whose
         // structural form is a call of this operator (the exact number
-        // `50/9·√2`, whose structural form is a `Multiply`) is spliced.
+        // `50/9·√2`, whose structural form is a `Multiply`) is spliced. A call
+        // with a spread argument is kept whole, as `flatten()` keeps it.
         for (const [i, x] of xs.entries()) {
           const op = this.ops[i];
           if (
             isFunction(x, this.operator) &&
-            (op.operator !== this.operator || sameOperator(op, this))
+            (op.operator !== this.operator || sameOperator(op, this)) &&
+            !holdsSpreadArgument(op)
           )
             ys.push(...x.ops);
           else ys.push(x);
@@ -3859,7 +3862,9 @@ export class BoxedFunction
     // a user definition of a library name (`shadowsLibraryOperator()`), such
     // as a user function `Sqrt`, is a value with no coefficient: reading it
     // as a square root gave `2·Sqrt(4)` the value `4`.
-    if (shadowsLibraryOperator(this)) return [ce._numericValue(1), this];
+    // A sum or a product with a spread argument has no coefficient either.
+    if (shadowsLibraryOperator(this) || isSpreadArithmetic(this))
+      return [ce._numericValue(1), this];
 
     if (this.operator === 'Complex') {
       const [real, imaginary] = this.ops;
@@ -5126,8 +5131,13 @@ export class BoxedFunction
       return [num.abs(), denom.abs()];
     }
 
-    // A call of a user function `Multiply` is not a product
-    if (operator === 'Multiply' && !callsLibraryReplacement(this, 'Multiply'))
+    // A call of a user function `Multiply` is not a product, and the factors
+    // of a product with a spread argument are not known.
+    if (
+      operator === 'Multiply' &&
+      !callsLibraryReplacement(this, 'Multiply') &&
+      !isSpreadArithmetic(this)
+    )
       return new Product(this.engine, this.ops!).asNumeratorDenominator();
 
     if (operator === 'Add') {
@@ -5143,7 +5153,7 @@ export class BoxedFunction
 
   factors(): ReadonlyArray<Expression> {
     const op = this.operator;
-    if (op === 'Multiply') {
+    if (op === 'Multiply' && !isSpreadArithmetic(this)) {
       const result: Expression[] = [];
       for (const arg of this.ops) result.push(...arg.factors());
       return result;
@@ -5431,6 +5441,7 @@ export class BoxedFunction
     if (
       this.operator === 'Multiply' &&
       !callsLibraryReplacement(this, 'Multiply') &&
+      !isSpreadArithmetic(this) &&
       (indexIsOdd ||
         this.ops.filter((x) => x.isNonNegative !== true).length <= 1)
     ) {

@@ -14,6 +14,7 @@ import { expand, expandAll } from '../boxed-expression/expand.js';
 import { mul } from '../boxed-expression/arithmetic-mul-div.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
+import { isSpreadArithmetic } from '../boxed-expression/spread-argument.js';
 import {
   mayBeMatrixPowerBase,
   mayBeTensorProductOperand,
@@ -205,12 +206,13 @@ type Atom = { base: Expression; neg: boolean };
  * Decompose the angle `arg` into a flat list of unit atoms. Sums are split,
  * rational multiples of sums are distributed (`(a+b)/2 → a/2 + b/2`), and an
  * integer multiple `n·base` becomes `|n|` copies of `base` (negated when
- * `n < 0`).
+ * `n < 0`). A sum or a product with a spread argument (`Add(...xs)`) is one
+ * atom.
  */
 function argAtoms(arg: Expression): Atom[] {
   const ce = arg.engine;
   const e = expand(arg); // distribute sums and rational-multiples-of-sums
-  const terms = isFunction(e, 'Add') ? e.ops : [e];
+  const terms = isFunction(e, 'Add') && !isSpreadArithmetic(e) ? e.ops : [e];
 
   const atoms: Atom[] = [];
   for (const t of terms) {
@@ -225,7 +227,11 @@ function argAtoms(arg: Expression): Atom[] {
     // Extract a leading integer literal factor (e.g. `2` in `2·x·y`). A
     // non-integer numeric factor (`1/2`, `√2`) is left as part of the base so
     // that `sin(x/2)` stays a single atom.
-    if (isFunction(base, 'Multiply') && isNumber(base.op1)) {
+    if (
+      isFunction(base, 'Multiply') &&
+      isNumber(base.op1) &&
+      !isSpreadArithmetic(base)
+    ) {
       const k = asSmallInteger(base.op1);
       if (k !== null) {
         coeff *= k;
@@ -434,7 +440,9 @@ function trigExpandRec(expr: Expression): Expression {
   const ops = expr.ops.map(trigExpandRec);
 
   // Multiply distributes over the sums produced by trig expansion (`mul` is the
-  // distributing helper). Add stays flat.
+  // distributing helper). Add stays flat. The factors of `Multiply(...xs)` are
+  // not known, so it stays a call.
+  if (isSpreadArithmetic(expr)) return ce.function(op, ops);
   if (op === 'Multiply') return mul(...ops);
   if (op === 'Add') return add(...ops);
 
@@ -510,7 +518,7 @@ function containsImaginaryExp(expr: Expression): boolean {
 
 /** Flatten a (possibly nested) product into a flat list of factors. */
 function collectFactors(e: Expression, out: Expression[]): void {
-  if (isFunction(e, 'Multiply')) {
+  if (isFunction(e, 'Multiply') && !isSpreadArithmetic(e)) {
     for (const op of e.ops) collectFactors(op, out);
   } else if (isFunction(e, 'Negate')) {
     out.push(e.engine.NegativeOne);
@@ -574,6 +582,7 @@ function isNegativeLeaning(e: Expression): boolean {
 /** Remove a coefficient 1 or -1 written as a decimal number (`1.0·x`, `-1.0·x`)
  * and a zero term (`x + 0.0·y`), so that equal angles get the same key. */
 function normalizeAngle(angle: Expression): Expression {
+  if (isSpreadArithmetic(angle)) return angle;
   if (isFunction(angle, 'List')) return mapOperands(angle, normalizeAngle);
   if (isFunction(angle, 'Negate')) {
     const op = normalizeAngle(angle.op1);

@@ -41,6 +41,7 @@ import {
   complexNumericValueRoute,
 } from './apply.js';
 import { isNumber, isFunction, isSymbol, numericValue } from './type-guards.js';
+import { isSpreadArithmetic } from './spread-argument.js';
 import { staticFact, staticallyTrue } from './static-fact.js';
 import {
   isConstantThatMayBeZero,
@@ -2239,8 +2240,13 @@ export function pow(
     return pow(ce.E, x.op1.mul(exp), { numericApproximation });
 
   // (a*b)^c -> a^c * b^c — only valid when c is integer. A call of a user
-  // function `Multiply` is not a product: its power is not distributed.
-  if (isFunction(x, 'Multiply') && !callsLibraryReplacement(x, 'Multiply')) {
+  // function `Multiply` is not a product: its power is not distributed. Nor is
+  // the power of a product with a spread argument, `Multiply(...xs)`.
+  if (
+    isFunction(x, 'Multiply') &&
+    !callsLibraryReplacement(x, 'Multiply') &&
+    !isSpreadArithmetic(x)
+  ) {
     const expIsInteger =
       typeof exp === 'number' ? Number.isInteger(exp) : exp.isInteger === true;
     // The factors of the product that may be matrices do not commute (the

@@ -89,6 +89,17 @@
 
 ### Resolved Issues
 
+- **A product or a sum of the elements of a list, `Multiply(...xs)` or
+  `Add(...xs)`, can be an operand of another product, sum or negation**
+  (CE-4529). With `let xs = [3, 4]`, `2 * Multiply(...xs)` was `2 * 3 4` and is
+  now `24`, and `-Multiply(...xs)` was an `unexpected-argument` error and is now
+  `-12`. `Add(...xs) - Add(...xs)` was an error too, and
+  `Multiply(...xs) / Multiply(...xs)` was `1/16`. `simplify()` of
+  `Multiply(...xs)`, `Add(...xs)`, `And(...xs)` or `Or(...xs)` gave `...xs`,
+  and now keeps the call. `Expand`, `Factor`, `Together`, `Cancel`,
+  `Distribute`, `TrigExpand` and `TrigReduce` keep it too when `xs` has no value
+  yet: `Together(Add(...xs) / d)` was `...xs / d`.
+
 - **A definite integral over a point where the function is infinite diverges
   also when the position of that point is a constant of the program**
   (CE-4465). With `const c = 7/2`, `Integrate(1/(x - c)^2, Limits(x, 3, 5))`

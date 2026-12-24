@@ -3,6 +3,7 @@ import type { Expression } from '../global-types.js';
 
 import { isRelationalOperator } from '../latex-syntax/utils.js';
 import { isNumber, isFunction, isSymbol } from './type-guards.js';
+import { isSpreadArithmetic } from './spread-argument.js';
 import { isTensorValue } from './tensor-view.js';
 import { NumericValue } from '../numeric-value/types.js';
 
@@ -73,6 +74,9 @@ export function together(op: Expression): Expression {
     // An operator that the host declared with its own definition is another
     // operation (`isLibraryOperator()`): it is kept, with its operands.
     if (!isLibraryOperator(op)) return op;
+
+    // The operands of a sum or a product with a spread argument are not known.
+    if (isSpreadArithmetic(op)) return op;
 
     if (h === 'Divide') {
       // A compound quotient, whose numerator or denominator is a quotient once
@@ -798,6 +802,9 @@ function factorPolynomialWith(
   useRationalRoots: boolean,
   useSquareFree = true
 ): Expression {
+  // The terms or factors of `Add(...xs)` or `Multiply(...xs)` are not known.
+  if (isSpreadArithmetic(expr)) return expr;
+
   // If no variable was specified, try to infer it. Most factoring
   // strategies (content extraction, quadratic, rational roots) require a
   // variable; for a univariate polynomial the single unknown is the
@@ -1092,7 +1099,8 @@ function mergeEqualFactors(
   const flat: Expression[] = [];
   const numbers: Expression[] = [];
   const flatten = (f: Expression) => {
-    if (isFunction(f, 'Multiply')) for (const op of f.ops) flatten(op);
+    if (isFunction(f, 'Multiply') && !isSpreadArithmetic(f))
+      for (const op of f.ops) flatten(op);
     else if (isFunction(f, 'Negate')) {
       numbers.push(ce.NegativeOne);
       flatten(f.op1);
@@ -1209,7 +1217,8 @@ function termAsPowers(term: Expression): {
       numbers.push(ce.NegativeOne);
       return visit(f.op1, sign);
     }
-    if (isFunction(f, 'Multiply')) return f.ops.every((op) => visit(op, sign));
+    if (isFunction(f, 'Multiply') && !isSpreadArithmetic(f))
+      return f.ops.every((op) => visit(op, sign));
     if (isFunction(f, 'Divide')) {
       if (isNumber(f.op2) && f.op2.isSame(0)) return false;
       return visit(f.op1, sign) && visit(f.op2, sign === 1 ? -1 : 1);
@@ -1327,10 +1336,11 @@ function extractCommonFactor(expr: Expression): Expression | null {
 
 /**
  * Is `expr` a sum, a product, a quotient, a negation or an integer power,
- * the operators that `collectLikeTerms()` walks through?
+ * the operators that `collectLikeTerms()` walks through? A sum or a product
+ * with a spread argument (`Add(...xs)`) is not: it is one term or one factor.
  */
 function isArithmeticNode(expr: Expression): boolean {
-  if (!isFunction(expr)) return false;
+  if (!isFunction(expr) || isSpreadArithmetic(expr)) return false;
   const h = expr.operator;
   return (
     h === 'Add' ||
@@ -1401,7 +1411,10 @@ export function collectLikeTerms(expr: Expression): Expression {
 function polynomialAtoms(expr: Expression, atoms: AtomTable): void {
   if (isNumber(expr) || isSymbol(expr) || !isFunction(expr)) return;
   const h = expr.operator;
-  if (h === 'Add' || h === 'Multiply' || h === 'Divide' || h === 'Negate') {
+  if (
+    (h === 'Add' || h === 'Multiply' || h === 'Divide' || h === 'Negate') &&
+    !isSpreadArithmetic(expr)
+  ) {
     for (const op of expr.ops) polynomialAtoms(op, atoms);
     return;
   }
@@ -1739,6 +1752,9 @@ function factorUncached(expr: Expression): Expression {
   }
 
   if (isFunction(expr, 'Negate')) return negateTerm(factor(expr.op1));
+
+  // The operands of a sum or a product with a spread argument are not known.
+  if (isSpreadArithmetic(expr)) return expr;
 
   if (isFunction(expr, 'Add')) {
     const ce = expr.engine;

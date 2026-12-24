@@ -180,7 +180,7 @@ import {
 } from '../../common/type/instantiate.js';
 import type { FunctionSignature, Type } from '../../common/type/types.js';
 import { flatten } from './flatten.js';
-import { HEADS_WITH_OWN_SPREAD } from './computed-spread.js';
+import { HEADS_WITH_OWN_SPREAD } from './spread-argument.js';
 import {
   fillParameterDefaults,
   parameterDefaultOperands,

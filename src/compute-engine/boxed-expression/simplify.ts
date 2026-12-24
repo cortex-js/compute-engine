@@ -21,6 +21,7 @@ import {
 } from './operand-evaluation.js';
 import { sameSyntactic } from './compare.js';
 import { holdMap } from './hold.js';
+import { holdsSpreadArgument } from './spread-argument.js';
 import { expToTrig } from './exp-to-trig.js';
 import { add } from './arithmetic-add.js';
 import { expand } from './expand.js';
@@ -2028,6 +2029,9 @@ function libraryDefinition(ce: Expression['engine'], name: string) {
  * binding when its MathJSON is boxed again. For a node with no definition
  * and another name, the current scope decides (the fallback of
  * `isLibraryOperator()` and `isShadowedSymbol()`).
+ *
+ * A call of the library operator with a spread argument is an occurrence too
+ * (`isOpaqueSpreadCall()`).
  */
 function isShadowedOccurrence(
   x: Expression,
@@ -2042,8 +2046,35 @@ function isShadowedOccurrence(
   if (!isFunction(x)) return false;
   if (!isOperatorDef(libraryDefinition(x.engine, x.operator))) return false;
   if (locals.has(x.operator)) return true;
-  return !isLibraryOperator(x);
+  return !isLibraryOperator(x) || isOpaqueSpreadCall(x);
 }
+
+/**
+ * True when no rule can read the operands of the call `x`, because one of them
+ * is a spread argument, which stands for any number of operands: read as one
+ * operand, `Multiply(...xs)` is `...xs`, and its square is `Power(...xs, 2)`.
+ * A call of a lazy operator is excluded, because it can hold its operands as
+ * written (`Hold`), but not one of `LAZY_OPERATORS_OF_VALUES`. A `Sequence` is
+ * not a call: its operands are operands of the call around it.
+ */
+function isOpaqueSpreadCall(x: Expression): boolean {
+  if (x.operator === 'Sequence' || !holdsSpreadArgument(x)) return false;
+  return (
+    x.operatorDefinition?.lazy !== true ||
+    LAZY_OPERATORS_OF_VALUES.has(x.operator)
+  );
+}
+
+/** The lazy operators whose operands are values, and that have a rule which
+ * replaces a call with one operand by this operand, or by its negation. */
+const LAZY_OPERATORS_OF_VALUES: ReadonlySet<string> = new Set([
+  'Add',
+  'Multiply',
+  'And',
+  'Or',
+  'Nand',
+  'Nor',
+]);
 
 /**
  * True when `expr` can have an occurrence of a shadowed library name (see
@@ -2051,8 +2082,8 @@ function isShadowedOccurrence(
  * library one, or a node with a library name and no definition, which only
  * `mapShadowedOccurrences()` can decide, because it reads the local scopes
  * of `expr`, or a function literal or a local scope that binds a library
- * name. This search makes no allocation, and it is done on each call of
- * `simplify()`, where the usual answer is false.
+ * name, or a call with a spread argument. This search makes no allocation, and
+ * it is done on each call of `simplify()`, where the usual answer is false.
  */
 function mayHaveShadowedOccurrence(expr: Expression): boolean {
   if (isSymbol(expr)) {
@@ -2069,6 +2100,7 @@ function mayHaveShadowedOccurrence(expr: Expression): boolean {
     )
       return true;
     if (!isLibraryOperator(expr)) return true;
+    if (isOpaqueSpreadCall(expr)) return true;
   }
   const ce = expr.engine;
   if (expr.operator === 'Function')

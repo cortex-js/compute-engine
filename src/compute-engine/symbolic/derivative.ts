@@ -14,11 +14,13 @@ import {
 import { restrictionParts } from '../boxed-expression/conditional-value.js';
 import { inFormulaCaller } from '../boxed-expression/hidden-values.js';
 import {
-  holdsSpreadArgument,
   holdsSpreadInBinder,
-  isSpreadArithmetic,
   withSpreadsWrittenOut,
 } from '../boxed-expression/computed-spread.js';
+import {
+  holdsSpreadArgument,
+  isSpreadArithmetic,
+} from '../boxed-expression/spread-argument.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { asSmallInteger } from '../boxed-expression/numerics.js';
 import { expandOrthogonalPolynomial } from './orthogonal-expansion.js';

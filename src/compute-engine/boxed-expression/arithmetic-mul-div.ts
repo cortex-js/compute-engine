@@ -5,6 +5,7 @@ import { BigDecimal } from '../../big-decimal/index.js';
 
 import type {
   Expression,
+  FunctionInterface,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
 import {
@@ -132,6 +133,7 @@ import {
   flattenHoldingBarriers,
   flattenKeepingNotationalProducts,
 } from './flatten.js';
+import { isSpread, isSpreadArithmetic } from './spread-argument.js';
 import {
   asRational,
   asSmallInteger,
@@ -484,10 +486,12 @@ export class Product {
     // as a user function `Sqrt`, is an opaque factor: read as a square root,
     // `2·Sqrt(4)` was `4`. A call of the library operator is an opaque factor
     // too when the product would build it again by a name that the current
-    // scope shadows (`rebuildsByShadowedName()`).
+    // scope shadows (`rebuildsByShadowedName()`), and so is a product with a
+    // spread argument, `Multiply(...xs)`.
     if (
       isFunction(term) &&
       (shadowsLibraryOperator(term) ||
+        isSpreadArithmetic(term) ||
         (SPLIT_INTO_RADICAL.has(term.operator) &&
           this.rebuildsByShadowedName()))
     ) {
@@ -3063,7 +3067,8 @@ export function canonicalMultiply(
   // flattened one while `isSame`/`hash` disagree about them (Tycho item 170).
   // Re-enter the lifted operands so the sign channel and the flattening stay
   // in lockstep, at any depth. A nested product that is an ellipsis-fold
-  // barrier is left alone, as in the pass above. A call of a user function
+  // barrier, or that has a spread argument, is left alone, as in the pass
+  // above. A call of a user function
   // named `Multiply` or `Negate` is a value, not a product or a negation
   // (`isLibraryOperator()`): it can be an operand of a library product made
   // in another scope, or of the qualified call `std::multiply(…)`.
@@ -3076,7 +3081,8 @@ export function canonicalMultiply(
       if (
         isFunction(o, 'Multiply') &&
         isLibraryOperator(o, 'Multiply') &&
-        !containsContinuationOperand(o)
+        !containsContinuationOperand(o) &&
+        !isSpreadArithmetic(o)
       )
         for (const x of o.ops) unnegateInto(x);
       else xs.push(o);
@@ -3372,10 +3378,14 @@ export function canonicalMultiply(
     ys.push(x);
   }
 
+  // A lone spread argument stands for any number of factors, so its product
+  // stays: `Multiply(1, ...xs)` is `Multiply(...xs)`.
+  const isLoneSpread = ys.length === 1 && isSpread(ys[0]);
+
   // Account for the sign (if negative)
   if (sign < 0) {
     if (ys.length === 0) return ce.number(-1);
-    if (ys.length === 1) {
+    if (ys.length === 1 && !isLoneSpread) {
       // Same wrong-kind rejection as the unsigned unary return below.
       if (heldNonNumericScalar(ys[0]))
         return ce.typeError('number', ys[0].type, ys[0]);
@@ -3385,7 +3395,7 @@ export function canonicalMultiply(
   }
 
   if (ys.length === 0) return ce.number(1);
-  if (ys.length === 1) {
+  if (ys.length === 1 && !isLoneSpread) {
     // The unary fold erases the `Multiply` operator, so the arithmetic
     // evaluate guard never sees this operand — a symbol holding a string
     // or boolean would flow through as-is (`Multiply(s)` with `s := "str"`
@@ -3482,14 +3492,15 @@ function expandProduct(
   // independent values, so it is not distributed: `r(t)·(x + 1)` stays as
   // it is, and `(r(t) + 1)·(x + 1)` is `r(t)·(x + 1) + x + 1`.
   // A factor that is not finite is not distributed either (see
-  // `hasNonFiniteFactor()`).
-  if (isFunction(lhs, 'Add') && isMergeable(rhs) && !hasNonFiniteFactor(rhs)) {
+  // `hasNonFiniteFactor()`), nor over a sum with a spread argument, whose terms
+  // are not known.
+  if (isDistributableSum(lhs) && isMergeable(rhs) && !hasNonFiniteFactor(rhs)) {
     const terms: Expression[] = lhs.ops.map((x) =>
       expandProduct(x, rhs, matrixContext)
     );
     return addArray(terms);
   }
-  if (isFunction(rhs, 'Add') && isMergeable(lhs) && !hasNonFiniteFactor(lhs)) {
+  if (isDistributableSum(rhs) && isMergeable(lhs) && !hasNonFiniteFactor(lhs)) {
     const terms: Expression[] = rhs.ops.map((x) =>
       expandProduct(lhs, x, matrixContext)
     );
@@ -3641,7 +3652,14 @@ function expandMatrixProduct(
 function hasDistributableSum(x: Expression): boolean {
   if (isFunction(x, 'Negate')) return hasDistributableSum(x.op1);
   if (isFunction(x, 'Divide')) return hasDistributableSum(x.op1);
-  return isFunction(x, 'Add');
+  return isDistributableSum(x);
+}
+
+/** Is `x` a sum with known terms? The terms of `Add(...xs)` are not known. */
+function isDistributableSum(
+  x: Expression
+): x is Expression & FunctionInterface {
+  return isFunction(x, 'Add') && !isSpreadArithmetic(x);
 }
 
 /**
@@ -4104,7 +4122,7 @@ function mulImpl(
     }
     const exp = expandProducts(ce, xs);
     if (exp) {
-      if (exp.operator !== 'Multiply') return exp;
+      if (exp.operator !== 'Multiply' || isSpreadArithmetic(exp)) return exp;
       if (isFunction(exp)) xs = exp.ops;
     }
   }

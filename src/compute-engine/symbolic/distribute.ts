@@ -1,4 +1,5 @@
 import type { Expression } from '../global-types.js';
+import { holdsSpreadArgument } from '../boxed-expression/spread-argument.js';
 import { isFunction } from '../boxed-expression/type-guards.js';
 
 function distribute2(
@@ -13,9 +14,10 @@ function distribute2(
   // with `f`: `(a + b)·c` is `a·c + b·c`. Recombining with `f` built
   // `(a·c)·(b·c)` — turning every sum into a product, so `Distribute` was
   // value-destroying on every input it acted on.
-  if (isFunction(lhs, g))
+  // A sum with a spread argument (`Add(...xs)`) is one term.
+  if (isFunction(lhs, g) && !holdsSpreadArgument(lhs))
     return ce.expr([g, ...lhs.ops.map((x) => distribute2(x, rhs, g, f))]);
-  if (isFunction(rhs, g))
+  if (isFunction(rhs, g) && !holdsSpreadArgument(rhs))
     return ce.expr([g, ...rhs.ops.map((x) => distribute2(lhs, x, g, f))]);
 
   return ce.expr([f, lhs, rhs]);
