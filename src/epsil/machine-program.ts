@@ -463,6 +463,8 @@ export function lowerMachineProgram(
     let code = asStatement
       ? '{const ' + v + '=' + expr(subject, env) + ';'
       : '((' + v + ')=>{';
+    const captures = materialized?.patterns.size ? fresh() : undefined;
+    if (captures) code += 'let ' + captures + ';';
     for (const c of cases) {
       if (operator(c) !== 'MatchCase') return fail(c);
       const [pattern, ...parts] = operands(c);
@@ -473,14 +475,18 @@ export function lowerMachineProgram(
           : [pattern];
       for (const p of arms) {
         const local = new Map(env);
-        const conditions = lowerPattern(
-          p,
-          v,
-          local,
-          sequences,
-          layouts,
-          (n) => expr(n, env),
-          key
+        let conditions: string[];
+        if (captures && materialized?.patterns.has(p)) {
+          const names = operands(p).map((x) => symbol(x)!);
+          for (const part of operands(p)) {
+            const k = symbol(part)!;
+            const name = k.replace(/^_+/, '');
+            if (name) local.set(key(part,name), captures + '[' + quote(k) + ']');
+          }
+          conditions = ['(' + captures + '=R.sym.match(' + v + ',' +
+            JSON.stringify([operator(p), ...names]) + '))!==null'];
+        } else conditions = lowerPattern(
+          p, v, local, sequences, layouts, (n) => expr(n, env), key
         );
         if (parts.length === 2)
           conditions.push('(' + expr(parts[0], local) + ')===true');
@@ -551,14 +557,37 @@ export function lowerMachineProgram(
       if (operation.kind === 'variable') return provider + '.variables[' + operation.id + ']';
       const head = operator(node);
       selection?.record(node, 'injected-core', { name: head });
-      const read = (x: Node) => expr(x, env);
+      const read = (x: Node) => expr(
+        operation.kind === 'apply' && !operation.numeric && operator(x) === 'Evaluate' ? operands(x)[0] : x, env
+      );
+      if (operation.kind === 'rule' || operation.kind === 'replace') {
+        const args = operands(node);
+        if (operation.kind === 'rule' && operation.quoted)
+          return provider + '.pattern(' + JSON.stringify(node) + ')';
+        const first = operator(args[0]) === 'Evaluate' ? operands(args[0])[0] : args[0];
+        const fn = operation.kind === 'rule' ? '.rule(' : '.replace(' + operation.closed + ',';
+        return provider + fn + [first,...args.slice(1)].map(read).join(',') + ')';
+      }
+      if (operation.kind === 'structure') {
+        const args = operands(node);
+        if (head === 'Same') {
+          const names = args.map((arg) =>
+            symbol(arg) && plan.bindings[plan.kernels.id(arg)]?.kind === 'library'
+              ? 'R.sym.name(' + quote(symbol(arg)!) + ')' : read(arg));
+          return 'R.same(' + names.join(',') + ')';
+        }
+        return 'R.sym.' + head + '(' + args.map((arg) =>
+          operator(arg) === 'Spread' ? '...' + read(operands(arg)[0]) : read(arg)
+        ).join(',') + ')';
+      }
       if (operation.kind === 'substitute')
         return provider + '.substitute(' + read(operation.args[0]) + ',' +
           JSON.stringify(operation.order) + ',' +
           operation.args.slice(1).map(read).join(',') + ')';
       const numeric = operation.numeric ? reference(node) : 'null';
-      return provider + '.apply(' + operation.held + ',' + quote(head) + ',' +
+      const code = provider + '.apply(' + operation.held + ',' + quote(head) + ',' +
         numeric + ',' + operands(node).map(read).join(',') + ')';
+      return operation.number ? 'R.sym.native(' + code + ')' : code;
     }
     const vector = core?.vectors.get(node);
     if (vector) {

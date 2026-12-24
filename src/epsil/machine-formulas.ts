@@ -1,3 +1,4 @@
+import { symbolicRules } from './machine-symbolic-rules.js';
 import { symbolicPlan } from './machine-symbolic-plan.js';
 import { closedIdentities } from './machine-identities.js';
 import { recurrencePlans } from './machine-recurrences.js';
@@ -85,6 +86,7 @@ export function planFormulas(
   // A program can contain independent symbolic models. The binding IDs
   // name the union of their variables. Each use has its own rule order.
   const variables: number[] = [];
+  const live = symbolicRules(facts);
   const signatures = new Map<Node, number[]>();
   for (const n of candidates) {
     if (op(n) !== 'ReplaceAll' || recurrences.points.has(n)) continue;
@@ -113,6 +115,7 @@ export function planFormulas(
       continue;
     }
     const pairs = op(rules) === 'List' ? operands(rules) : [rules, ...more];
+    if (live.register(n,pairs)) continue;
     const names = pairs.map((pair) => {
       const [name] = operands(pair);
       if (
@@ -133,6 +136,7 @@ export function planFormulas(
       ...pairs.map((p) => operands(p)[1]),
     ]);
   }
+  live.verify();
   records.verify();
   const ruleVariables = new Set(variables);
   // Definite integrals can close a table without any ReplaceAll.
@@ -203,7 +207,7 @@ export function planFormulas(
   const materialized = symbolicPlan(
     facts, engine,
     new Set([...derivatives.values()].map(({ other }) => other)),
-    replacements, signatures
+    replacements, signatures, live
   );
   result.materialized = materialized;
   if (materialized) {

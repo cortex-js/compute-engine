@@ -91,7 +91,7 @@ accepts(
 accepts(1, 2, 'TrimStart TrimEnd Correlation');
 accepts(1, 2, 'N Covariance');
 accepts(1, Infinity, 'Variance StandardDeviation Mode');
-accepts(2, 2, 'LinearRegression LegendreP');
+accepts(2, 2, 'LinearRegression LegendreP ChebyshevT ChebyshevU HermiteH LaguerreL');
 accepts(3, 3, 'PolynomialFit Insert');
 accepts(2, 3, 'SlidingWindow Tabulate');
 accepts(3, 3, '_IndexSpan Fold BitRotateLeft BitRotateRight');

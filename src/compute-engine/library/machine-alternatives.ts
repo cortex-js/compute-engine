@@ -223,13 +223,23 @@ export function registerNumericServices(
 // A transform takes a whole symbolic value. The operator definition
 // decides how it acts on a collection. Only the input and output
 // boundaries need distinct contracts for native coefficient lists.
-export type SymbolicService = 'construct' | 'coefficients' | 'transform';
+export type SymbolicService =
+  | 'construct' | 'coefficients' | 'transform'
+  | Readonly<{
+      arity: 2 | 3;
+      coordinate?: 1 | 2;
+      result: 'scalar' | 'number' | 'list' | 'general';
+      eliminatesCoordinate?: true;
+      threadable?: true;
+      boundedOrder?: true;
+      orderOptions?: true;
+    }>;
 
 export function registerSymbolicServices(
   tables: readonly SymbolDefinitions[],
   entries: Record<string, SymbolicService>
 ) {
-  registerServices(tables, entries, (symbolic) => ({ symbolic }));
+  registerServices(tables, entries, (symbolic) => ({ symbolic: Object.freeze(symbolic) }));
 }
 
 export function symbolicService(definition: object) {
