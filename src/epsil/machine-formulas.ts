@@ -1,3 +1,4 @@
+import { closedIdentities } from './machine-identities.js';
 import { recurrencePlans } from './machine-recurrences.js';
 import {
   formulaRecords,
@@ -31,6 +32,7 @@ import {
   simpleInitializer,
   type KernelFacts,
   finiteLiteral,
+  integerLiteral,
 } from './machine-kernels.js';
 import {
   indexedRules,
@@ -182,7 +184,8 @@ export function planFormulas(
       derivatives.set(n, { other: arg, index: i, name: 'epsilDerivative' + i });
     }
   }
-  if (!variables.length && !derivatives.size) return result;
+  const equalities = closedIdentities(facts);
+  if (!variables.length && !derivatives.size && !equalities.size) return result;
   const modelFunctions = new Set<number>();
   const partialSubstitutions = new Set<Node>();
   // A helper that solves coefficients and returns a partially substituted
@@ -494,6 +497,38 @@ export function planFormulas(
         return reject(a);
       return ce.function(head, [x]);
     }
+    if (
+      head === 'Simplify' && args.length === 1 &&
+      op(a) === 'Sum' && operands(a).length === 2
+    ) {
+      const [body, range] = operands(a);
+      const [index, lo, hi] = operands(range);
+      const [base, degree] = operands(body);
+      if (
+        op(range) !== 'Tuple' || operands(range).length !== 3 ||
+        !symbol(index) || bindings[id(index)]?.kind !== 'local' ||
+        !symbol(hi) || bindings[id(hi)]?.kind !== 'unresolved' ||
+        !integerLiteral(lo) || ![0, 1].includes(machineValue(lo)!) ||
+        op(body) !== 'Power' || operands(body).length !== 2 ||
+        !symbol(base) || id(base) !== id(index) ||
+        !integerLiteral(degree) || ![1, 2, 3, 4, 5, 6].includes(machineValue(degree)!)
+      )
+        return reject(n);
+      // Core simplifies a sum with a free upper bound before the IR
+      // declares the substitution coordinate real. A residual Sum would
+      // introduce a runtime loop with a different domain.
+      const scratch = new ComputeEngine({ precision: 'machine' });
+      scratch.jit = 'off';
+      const name = variable(hi);
+      const sum = scratch.box([
+        'Sum',
+        ['Power', 'epsilIndex', machineValue(degree)!],
+        ['Tuple', 'epsilIndex', machineValue(lo)!, name],
+      ]);
+      const answer = sum.evaluate().simplify();
+      if (!getPolynomialCoefficients(answer, name)) return reject(n);
+      return ce.box(answer.json);
+    }
     if (head === 'Simplify' && args.length === 1) {
       const simplify = (x: Formula): Formula =>
         Array.isArray(x) ? mapFormula(x, simplify) : x.evaluate().simplify();
@@ -707,6 +742,14 @@ export function planFormulas(
   // a bare coefficient need not have its assigned numeric value here.
   // Keep this coordinate out of unrelated substitution signatures.
   const comparisons = new Set<Node>();
+  for (const [call, [left, right]] of equalities) {
+    // One private identity per proven pair. The use check below
+    // rejects an escape, including a print outside the failure arm.
+    const token = { kernel: kernels.push('Symbol()') - 1 };
+    slices.set(left, token);
+    slices.set(right, token);
+    comparisons.add(call);
+  }
   for (const [n, { other, index, name }] of derivatives) {
     if (!vars[name]) {
       ce.declare(name, 'real');
@@ -843,7 +886,11 @@ export function planFormulas(
     if (numericData(init)) {
       literal.add(id(name));
       values.set(id(name), lower(init));
-    } else if (formulaRoot(init)) {
+    } else if (
+      formulaRoot(init) ||
+      (op(init) === 'Simplify' && operands(init).length === 1 &&
+        op(operands(init)[0]) === 'Sum' && depends(init))
+    ) {
       const x = lower(init);
       values.set(id(name), x);
       slices.set(init, emit(x, init));
