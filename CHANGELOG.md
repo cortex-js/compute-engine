@@ -493,6 +493,16 @@
   inequality (`x = 2 ∧ x > 0`) and to a system of congruences. For these
   inputs, `explain("solve")` gave no solution and now gives the same roots.
 
+- **Solving alternatives in several unknowns gives no answer when one
+  alternative cannot be solved** (CE-4477). The list of solutions left out that
+  alternative, with no message. Solving
+  `(x = 1 ∧ y = 2) ∨ (x = 3 ∧ e^y = y + 2)` for `x` and `y` gave `[(1, 2)]`; now
+  `solve()` gives `null` and `Solve` stays unevaluated, as for one unknown. This
+  includes an alternative whose only candidate does not satisfy an inequality:
+  `(x = 1 ∧ y = 2) ∨ (x = 3 ∧ y = 1 ∧ x < 2)` gave `[(1, 2)]` and now has no
+  answer. When each alternative is shown to have no solution, the result is an
+  empty list. It was `null`.
+
 - **In the function of a `map`, a unit keeps its meaning when the parameter has
   the same name** (CE-4247). `[1, 2] |> map(m => 3 m)` was `[3 1,3 2]` and is
   now `[3 m,3 m]`. `[1, 2] |> map(m => unitConvert(3 km, m))` stayed

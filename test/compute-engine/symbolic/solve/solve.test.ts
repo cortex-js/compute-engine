@@ -1764,6 +1764,69 @@ describe('SOLVING WITH Or', () => {
     );
     expect(String(value)).toBe('[1,2]');
   });
+
+  describe('CE-4477: alternatives in two unknowns', () => {
+    const answers = (latex: string, assumption?: string) => {
+      const ce = new ComputeEngine();
+      if (assumption) ce.assume(ce.parse(assumption));
+      const e = ce.parse(latex);
+      const solutions = e.solve(['x', 'y']) as Array<
+        Record<string, Expression>
+      > | null;
+      return [
+        solutions?.map((s) => [String(s.x), String(s.y)]) ?? null,
+        ce.box(['Solve', e, 'x', 'y']).evaluate(),
+      ] as const;
+    };
+
+    test('an alternative with no answer gives no answer', () => {
+      for (const latex of [
+        '(x=1\\land y=2)\\lor(x=3\\land e^y=y+2)',
+        '(x=3\\land e^y=y+2)\\lor(x=1\\land y=2)',
+        // A nested alternative
+        '(x=1\\land y=2)\\lor((x=2\\land y=3)\\lor(x=3\\land e^y=y+2))',
+        // The witness of CE-4458
+        '(x+y=5\\land x-y=1)\\lor(x+y=2\\land \\sin(x)+e^y=1)',
+      ]) {
+        const [solutions, solve] = answers(latex);
+        expect(solutions).toBeNull();
+        expect(solve.operator).toBe('Solve');
+      }
+      expect(answers('x=3\\land e^y=y+2')[0]).toBeNull();
+    });
+
+    test('an alternative with no solution adds nothing', () => {
+      for (const latex of [
+        '(x=1\\land y=2)\\lor(x=3\\land x=4\\land y=1)',
+        '(x=1\\land y=2)\\lor(x^2+y^2=-1\\land x=y)',
+      ]) {
+        const [solutions, solve] = answers(latex);
+        expect(solutions).toEqual([['1', '2']]);
+        expect(String(solve)).toBe('[(1, 2)]');
+      }
+    });
+
+    test('alternatives that all have no solution give an empty list', () => {
+      const [solutions, solve] = answers(
+        '(x=3\\land x=4\\land y=1)\\lor(x+y=3\\land x+y=4)'
+      );
+      expect(solutions).toEqual([]);
+      expect(solve.json).toEqual(['List']);
+      // An assumption removes the solution of each alternative.
+      expect(answers('(x=1\\land y=2)\\lor(x=0\\land y=3)', 'x>1')[0]).toEqual(
+        []
+      );
+    });
+
+    test('the solutions of the alternatives are listed once', () => {
+      expect(
+        answers('(x=1\\land y=2)\\lor(x=3\\land y=4)\\lor(x=1\\land 2y=4)')[0]
+      ).toEqual([
+        ['1', '2'],
+        ['3', '4'],
+      ]);
+    });
+  });
 });
 
 describe('DOMAIN-CONSTRAINED SOLVE', () => {
