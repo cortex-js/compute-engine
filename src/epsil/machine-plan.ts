@@ -1403,7 +1403,7 @@ export function verifyMachinePlan(
     cycles,
     kernels,
     analytic: planDerivatives(kernels, layouts),
-    formulas: planFormulas(replacements, statements, kernels, layouts),
+    formulas: planFormulas(replacements, statements, kernels, layouts, program.engine),
     layouts,
     erased,
     predicates,

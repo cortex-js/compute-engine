@@ -1,3 +1,5 @@
+import type { Expression } from '../compute-engine.js';
+import { symbolicService, type SymbolicService } from '../compute-engine/library/machine-alternatives.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
   machineValue,
@@ -14,20 +16,29 @@ import { UnsupportedProgram } from './machine-patterns.js';
 export function polynomialPlan(
   statements: Node[],
   facts: KernelFacts,
-  prepared: ReadonlySet<Node>
+  engine: Expression['engine'],
+  prepared: ReadonlySet<Node>,
+  replacements: ReadonlyMap<Node, Node[]>
 ) {
   const { id, op, parents, bindings, immutable, references } = facts;
+  function service(node: Node) {
+    if (!facts.library(node)) return;
+    const binding = engine.lookupDefinition(operator(node));
+    if (binding && 'operator' in binding && binding.operator)
+      return symbolicService(binding.operator);
+  }
   const variables = new Set<number>();
   for (const node of references.keys()) {
-    if (op(node) !== 'CoefficientList' && op(node) !== 'Polynomial') continue;
     const args = operands(node);
     if (args.length !== 2 || !symbol(args[1])) continue;
+    const mode = service(node);
+    if (mode !== 'coefficients' && mode !== 'construct') continue;
     const index = id(args[1]);
     if (bindings[index]?.kind === 'unresolved') variables.add(index);
     // A coordinate written in the operand itself can be local to this
     // binder. Never reclassify a parameter or local from outside the call.
     if (
-      op(node) === 'CoefficientList' &&
+      mode === 'coefficients' &&
       bindings[index]?.kind === 'local' &&
       facts.matched(index).every((x) => {
         let p: Node | undefined = x;
@@ -40,6 +51,22 @@ export function polynomialPlan(
   if (variables.size !== 1) return;
   const [variable] = variables;
   if (bindings[variable].name === 'i') return;
+  const services = new Map<string, SymbolicService>();
+  const substitutions = new Map<Node, [Node, Node]>();
+  const keys = new Set<Node>();
+  for (const [call, values] of replacements) {
+    if (values.length !== 2) return;
+    const point = values[1];
+    const rules = operands(call)[1];
+    const pair = op(rules) === 'List' ? operands(rules)[0] : rules;
+    const key = operands(pair)[0];
+    if (
+      id(key) !== variable ||
+      !facts.passiveRule(point) ||
+      (machineValue(point) === null && facts.shape(point) !== 'real')
+    ) return;
+    keys.add(key);
+  }
   const sites = new Set<Node>();
   const inputs = new Set<Node>();
   const declarations = new Map<Node, Node>();
@@ -60,6 +87,7 @@ export function polynomialPlan(
     pending.push(...uses);
   }
   for (const x of facts.matched(variable)) {
+    if (keys.has(x)) continue;
     let p: Node | undefined = x;
     while (p && !prepared.has(p)) p = parents.get(p);
     if (p) continue;
@@ -93,16 +121,29 @@ export function polynomialPlan(
       reads(operands(fn)[args.indexOf(x) + 1]);
       continue;
     }
-    switch (head) {
-      case 'CoefficientList':
+    const mode = service(p);
+    if (mode) {
+      services.set(head, mode);
+      if (mode === 'coefficients') {
         if (args.length !== 2 || id(args[1]) !== variable) reject(p);
         sites.add(p);
         continue;
-      case 'Polynomial':
+      }
+      if (mode === 'construct') {
         if (args.length !== 2 || args[1] !== x || id(x) !== variable) reject(p);
-        break;
-      case 'Expand':
-      case 'ExpandAll':
+      } else if (args.length !== 1) reject(p);
+      sites.add(p);
+      pending.push(p);
+      continue;
+    }
+    switch (head) {
+      case 'Evaluate': {
+        const call = parents.get(p) ?? reject(p);
+        const pair = replacements.get(call) ?? reject(p);
+        if (pair[0] !== x) reject(p);
+        substitutions.set(call, [x, pair[1]]);
+        continue;
+      }
       case 'Negate':
       case 'Sum':
       case 'Product':
@@ -186,6 +227,7 @@ export function polynomialPlan(
     sites.add(p);
     pending.push(p);
   }
+  if (substitutions.size !== replacements.size) return;
   // Reject oversized literal products and powers before program entry.
   // A reduction over runtime data also checks the accumulated degree.
   const bounds = new Map<Node, number>();
@@ -202,7 +244,7 @@ export function polynomialPlan(
         ? left * (machineValue(b) ?? 0)
         : head === 'Multiply'
           ? left + right
-          : head === 'CoefficientList'
+          : typeof head === 'string' && services.get(head) === 'coefficients'
             ? 0
             : Math.max(left, right);
     if (bound > 128) reject(x);
@@ -225,6 +267,9 @@ export function polynomialPlan(
     operands(x).forEach(hold);
   }
   for (const site of sites)
-    if (op(site) === 'CoefficientList') hold(operands(site)[0]);
-  return { variable, inputs, sites, held, name: bindings[variable].name };
+    if (services.get(operator(site)) === 'coefficients') hold(operands(site)[0]);
+  return {
+    variable, inputs, sites, held, services, substitutions,
+    name: bindings[variable].name,
+  };
 }

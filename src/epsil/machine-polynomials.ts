@@ -1,3 +1,5 @@
+import { symbolicService, type SymbolicService } from '../compute-engine/library/machine-alternatives.js';
+import { symbolicStore } from './symbolic-store.js';
 import { Complex } from 'complex.js';
 import { textualForm } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
 import { LITERAL_CONSTANT_WORDS } from '../compute-engine/boxed-expression/ascii-math.js';
@@ -30,15 +32,25 @@ function degree(x: unknown) {
 
 // Only the provider owns Core expressions. Import machine coefficients
 // at the operation using them, after lexical evaluation.
-export function polynomialProvider(name: string) {
+export function polynomialProvider(
+  name: string,
+  services: ReadonlyMap<string, SymbolicService>
+) {
   const ce = new ComputeEngine({ precision: 'machine' });
   ce.jit = 'off';
-  const values = new WeakMap<MachinePolynomial, Expression>();
+  // The runtime engine can be linked after the library tables changed.
+  for (const [head, mode] of services) {
+    const binding = ce.lookupDefinition(head);
+    const definition = binding && 'operator' in binding && binding.operator;
+    if (!definition || symbolicService(definition) !== mode)
+      throw new TypeError('Missing symbolic service ' + head);
+  }
+  const values = symbolicStore<MachinePolynomial>();
   const coordinate = ce.symbol(name);
   const variable = handle(coordinate, 1);
 
   function box(x: unknown) {
-    if (x instanceof MachinePolynomial && values.has(x)) return values.get(x)!;
+    if (values.owns(x)) return values.unwrap(x);
     if (x instanceof Complex && Number.isFinite(x.re) && Number.isFinite(x.im))
       return ce.number(x);
     if (typeof x === 'number' && Number.isFinite(x)) return ce.number(x);
@@ -64,8 +76,7 @@ export function polynomialProvider(name: string) {
           bareSymbols: true,
         })
     );
-    values.set(token, value);
-    return token;
+    return values.wrap(token, value);
   }
 
   function result(value: Expression, bound: number, held = false) {
@@ -75,6 +86,18 @@ export function polynomialProvider(name: string) {
     if (!value.isValid || value.unknowns.some((x) => x !== name))
       throw new TypeError('Invalid polynomial result.');
     return handle(value, bound);
+  }
+
+  // Only a proved single-coordinate rule reaches this boundary. Neither
+  // the held program tree nor a user-provided rule enters the engine.
+  function substitute(value: unknown, point: unknown): unknown {
+    if (list(value)) return value.map((item) => substitute(item, point));
+    if (typeof point !== 'number' || !Number.isFinite(point))
+      throw new TypeError('Expected a finite substitution point.');
+    const answer = box(value).subs({ [name]: ce.number(point) }).evaluate();
+    if (!isNumber(answer))
+      throw new TypeError('Expected a numerical substitution result.');
+    return answer.im === 0 ? answer.re : new Complex(answer.re, answer.im);
   }
 
   function bounded(n: number) {
@@ -89,7 +112,8 @@ export function polynomialProvider(name: string) {
     a: unknown,
     b?: unknown
   ): unknown {
-    if (head === 'Polynomial') {
+    const mode = services.get(head);
+    if (mode === 'construct') {
       if (!list(a) || !a.length || b !== variable || formal(a))
         throw new TypeError('Expected a coefficient list and a variable.');
       const bound = bounded(a.length - 1);
@@ -98,17 +122,17 @@ export function polynomialProvider(name: string) {
         bound
       );
     }
-    if (head === 'CoefficientList') {
+    if (mode === 'coefficients') {
       if (b !== variable)
         throw new TypeError('Expected a polynomial variable.');
       return coefficients(a);
     }
-    if (head === 'Expand' || head === 'ExpandAll') {
+    if (mode) {
       // Expand stops at the outer list. ExpandAll descends into it.
       if (list(a))
-        return head === 'Expand'
+        return mode === 'outer'
           ? a
-          : a.map((x) => apply(false, head, null, x));
+          : a.map((x) => apply(false, head, numeric, x));
       return result(ce.function(head, [box(a)]), degree(a));
     }
     if (!numeric) throw new TypeError('Missing numerical operation.');
@@ -146,5 +170,5 @@ export function polynomialProvider(name: string) {
       held
     );
   }
-  return { variable, apply };
+  return { variable, apply, substitute };
 }

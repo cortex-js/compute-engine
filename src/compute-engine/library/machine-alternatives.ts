@@ -54,6 +54,7 @@ type ResultStorage = 'boolean' | 'string' | 'list<string>' | 'subsequence' | 'ma
 
 type Registration = {
   numeric?: NumericService;
+  symbolic?: SymbolicService;
   binaryIR?: boolean;
   storage?: ResultStorage;
   name: string;
@@ -216,14 +217,37 @@ export function registerNumericServices(
   tables: readonly SymbolDefinitions[],
   entries: Record<string, NumericService>
 ) {
-  for (const [name, bounds] of Object.entries(entries)) {
+  registerServices(tables, entries, (bounds) => ({ numeric: Object.freeze(bounds) }));
+}
+
+// These services operate on materialized values in a closed symbolic
+// domain. The mode specifies how the provider handles an outer collection.
+export type SymbolicService = 'construct' | 'coefficients' | 'outer' | 'recursive';
+
+export function registerSymbolicServices(
+  tables: readonly SymbolDefinitions[],
+  entries: Record<string, SymbolicService>
+) {
+  registerServices(tables, entries, (symbolic) => ({ symbolic }));
+}
+
+export function symbolicService(definition: object) {
+  return installed.get(definition)?.symbolic;
+}
+
+function registerServices<T>(
+  tables: readonly SymbolDefinitions[],
+  entries: Record<string, T>,
+  service: (value: T) => Pick<Registration, 'numeric' | 'symbolic'>
+) {
+  for (const [name, value] of Object.entries(entries)) {
     const entry = tables.find((t) => Object.hasOwn(t, name))?.[name];
     if (!entry || registrations.has(entry))
-      throw new Error('Invalid numerical service registration for ' + name);
+      throw new Error('Invalid machine service registration for ' + name);
     registrations.set(entry, {
       name,
       snapshot: { ...entry },
-      numeric: Object.freeze(bounds),
+      ...service(value),
       alternatives: Object.freeze([]),
     });
   }

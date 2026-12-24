@@ -498,10 +498,14 @@ export function lowerMachineProgram(
 
   function expr(node: Node, env: Scope, selector = false): string {
     if (poly?.inputs.has(node)) return 'R.poly.variable';
+    const substitution = poly?.substitutions.get(node);
+    if (substitution) {
+      selection?.record(node, 'injected-core', { name: 'ReplaceAll' });
+      return 'R.poly.substitute(' + substitution.map((x) => expr(x, env)).join(',') + ')';
+    }
     if (poly?.sites.has(node)) {
       const head = operator(node);
-      const numeric = ['Expand', 'ExpandAll', 'Polynomial', 'CoefficientList'].includes(head)
-        ? 'null' : reference(node);
+      const numeric = poly.services.has(head) ? 'null' : reference(node);
       selection?.record(node, 'injected-core', { name: head });
       return 'R.poly.apply(' + poly.held.has(node) + ',' + quote(head) + ',' + numeric + ',' +
         operands(node).map((x) => expr(x, env)).join(',') + ')';
@@ -1476,7 +1480,7 @@ export function lowerMachineProgram(
     scalarSites,
     runtime: (services?: EquationServices, scalars?: readonly unknown[]) => ({
       scalars,
-      poly: poly && polynomialProvider(poly.name),
+      poly: poly && polynomialProvider(poly.name, poly.services),
       equations: core?.calls,
       services,
       ...runtime,

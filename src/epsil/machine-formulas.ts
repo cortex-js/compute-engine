@@ -53,7 +53,8 @@ export function planFormulas(
   candidates: Node[],
   statements: Node[],
   facts: KernelFacts,
-  layouts: PointLayouts
+  layouts: PointLayouts,
+  engine: Expression['engine']
 ) {
   const slices = new Map<Node, Slice>();
   const replacements = new Map<Node, Node[]>();
@@ -197,11 +198,20 @@ export function planFormulas(
     }
   }
   const equalities = closedIdentities(facts);
-  if (!candidates.length)
-    result.polynomials = polynomialPlan(statements, facts, new Set(
-      [...derivatives.values()].map(({ other }) => other)
-    ));
+  // Keep scalar formula kernels unless a polynomial service explicitly
+  // needs the materialized coordinate. Claim only complete single rules.
+  if (!candidates.length || (
+    candidates.length === signatures.size && variables.length === 1 &&
+    !derivatives.size && !equalities.size
+  ))
+    result.polynomials = polynomialPlan(
+      statements, facts, engine,
+      new Set([...derivatives.values()].map(({ other }) => other)),
+      replacements
+    );
   if (result.polynomials) {
+    for (const site of result.polynomials.substitutions.keys())
+      replacements.delete(site);
     const i = variables.indexOf(result.polynomials.variable);
     if (i >= 0) variables.splice(i, 1);
   }
