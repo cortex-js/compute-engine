@@ -95,13 +95,16 @@ describe('Private bounded word selection', () => {
       seed = next;
       return value;
     });
+    // The call computes each element once. The interpreter computes an element
+    // of an operand of `==` again, so that program declines (CE-4473).
     const source =
       generator +
       `let sm=SplitMix(state:1234567)
-      [next64(sm) for k in 1..5]==`;
-    check(source + '[' + words.join() + ']', true);
+      function same(a,b) {a==b}
+      same([next64(sm) for k in 1..5],[`;
+    check(source + words.join() + '])', true);
     words[4] += 1n;
-    check(source + '[' + words.join() + ']', false);
+    check(source + words.join() + '])', false);
   });
 
   test('all stream seeds are reduced before conversion', () => {

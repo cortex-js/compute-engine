@@ -249,6 +249,12 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - structured Epsil program (plausible?): `let u = "km"; print(quantity(3, u))`
   prints `3 km`, and the interpreter, which reads `u` as the name of a unit,
   prints `3 u`. Write `quantity(3, Evaluate(u))`.
+- structured Epsil program (plausible?): `print(map(t, 1..k))`, with `t` a
+  function that changes a variable and `k` a variable that is assigned 20000
+  while the program runs, calls `t` 20000 times. The interpreter does not list
+  more than `ce.maxCollectionSize` elements (10000) for `print` or for a call of
+  a function, so it never calls `t`. A length that the program writes as a
+  number or as a constant declines. Write `listFrom(map(t, 1..k))`.
 - structured Epsil program (crafted): `print(["\u{7}"])` prints the escape
   `\u0007`, and the interpreter prints the character.
 - structured Epsil program (crafted): `print(regExp("a"))` prints
@@ -2481,6 +2487,16 @@ interpreter's effects and evaluation count. Unsupported heads,
 representations, guards, or numeric lanes decline with a structured
 diagnostic. They never emit code that gives a wrong finite value or a wrong
 shape for a program with inputs of their declared types.
+
+A structured Epsil program computes the elements of a `map`, a `filter` or a
+comprehension at once. The interpreter computes them when they are read: after
+the other operands of a list or a call, and never when nothing reads them.
+`checkViewEffects()` (`src/epsil/machine-view-effects.ts`) declines the program
+when that difference can change a result: an element changes a variable or an
+object, prints, or draws a seeded random number, and something else reads or
+changes the same state in the meantime. With `t` a function that counts its
+calls, `[map(t, [1, 2]), t(9)]` declines, and
+`[listFrom(map(t, [1, 2])), t(9)]` compiles.
 
 With fallback enabled, a decline returns an interpreted runner. With fallback
 disabled, the decline is visible to the caller. Runtime exceptions from

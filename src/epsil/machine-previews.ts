@@ -218,7 +218,9 @@ export type MachinePreviews = ReturnType<typeof planPreviews>;
  * - `lists`: the expressions whose `long` view the interpreter replaces with
  *   the list of its elements: each view in a list literal (`listed`), and a
  *   view that keeps a name in an assignment (`stored`);
- * - `recordsRange`: tells whether a `Range` records its bounds at run time.
+ * - `recordsRange`: tells whether a `Range` records its bounds at run time;
+ * - `received`: what each call of its function gives to a parameter;
+ * - `isScalar`: tells whether no value of an expression holds a list.
  */
 export function planPreviews({
   facts,
@@ -1244,5 +1246,13 @@ export function planPreviews({
   for (const [n, index] of printed)
     shown.set(n, unknown.has(index) ? 'unknown' : 'marked');
   if ([...marks.values()].every((x) => x?.length === 0)) marks.clear();
-  return { arguments: shown, marks, origins: longOrigins, lists, recordsRange };
+  return {
+    arguments: shown,
+    marks,
+    origins: longOrigins,
+    lists,
+    recordsRange,
+    received,
+    isScalar: isScalarValue,
+  };
 }

@@ -51,6 +51,16 @@
   and `print((1..11, 2))` did not compile, and now do. Not fixed: a `map` or a
   `reverse` that comes from a function in a record still prints every element.
 
+- **A structured Epsil program does not compile when it computes the elements of
+  a list at another time than the interpreter** (CE-4473). With
+  `function t(k) scope { n = n + 1; n }` and `n = 0`,
+  `[map(t, [1, 2]), t(9)]` gave `[[1, 2], 3]` in a program compiled with
+  `structured: true`, and the interpreter gives `[[2, 3], 1]`. A statement
+  `map(t, [1, 2])` whose value is not used changed `n`, and the interpreter
+  never calls `t`. `compileEpsil()` now declines these programs, so the
+  interpreter runs them. Write `listFrom(map(t, [1, 2]))` to compute the
+  elements at once: that program compiles, and gives the same value in both.
+
 - **`toString()` writes some quantities in another form** (CE-4257). The
   reciprocal of a product of units has negative powers: `0.25 m^-1⋅s^-1`, not
   `0.25 1/(m⋅s)`. A quantity whose unit has a root, or a power that is not an

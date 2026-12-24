@@ -16,7 +16,9 @@ import { mathHeads } from './machine-math.js';
 import { standardListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
 import type { ScalarCatalog } from './machine-catalog.js';
 import { planPipes } from './machine-pipes.js';
+import { machineEffects } from './machine-effects.js';
 import { planPreviews } from './machine-previews.js';
+import { checkViewEffects } from './machine-view-effects.js';
 import { planServices } from './machine-services.js';
 import type { Expression } from '../compute-engine.js';
 import {
@@ -1397,6 +1399,33 @@ export function verifyMachinePlan(
       return undefined;
     }
   }
+  const previews = planPreviews({
+    facts,
+    bindings,
+    pipes,
+    checked: sites.checked,
+    origins: sites.origins,
+    layouts,
+    prints: logSites.keys(),
+  });
+  checkViewEffects({
+    statements,
+    facts,
+    bindings,
+    layouts,
+    pipes,
+    received: previews.received,
+    effects: machineEffects({
+      facts,
+      bindings,
+      layouts,
+      methods,
+      getters,
+      received: previews.received,
+      isScalar: previews.isScalar,
+      seeded,
+    }),
+  });
   return {
     arrayType,
     listProviders,
@@ -1413,15 +1442,7 @@ export function verifyMachinePlan(
     predicates,
     distinguishCharacters,
     logSites,
-    previews: planPreviews({
-      facts,
-      bindings,
-      pipes,
-      checked: sites.checked,
-      origins: sites.origins,
-      layouts,
-      prints: logSites.keys(),
-    }),
+    previews,
     propositions,
     symbolic,
     rationals,

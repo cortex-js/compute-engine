@@ -30,7 +30,7 @@ function machine(x: unknown): unknown {
   return [shape, ...x.map(machine)];
 }
 
-function compare(source: string) {
+function interpret(source: string): { expected: unknown; lines: string[] } {
   const ce = new ComputeEngine({ precision: 'machine' });
   ce.jit = 'off';
   const lines: string[] = [];
@@ -42,7 +42,11 @@ function compare(source: string) {
   };
   const result = executeEpsil(ce, source, { mode: 'interpret' });
   expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-  const expected = reference(result.value!);
+  return { expected: reference(result.value!), lines };
+}
+
+function compare(source: string) {
+  const { expected, lines } = interpret(source);
   const compiled = compileEpsil(source, { structured: true });
   if (compiled.kind !== 'compiled') throw Error(compiled.message);
   const actual: string[] = [];
@@ -442,4 +446,217 @@ test.each([
   ['a sequence pattern', 'match [1,2,3] { [a,...b] => b |> x => 7\n_ => 0 }'],
 ])('a pipe with an unknown call declines: %s', (_name, source) => {
   expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});
+
+// The interpreter computes the elements of a view when they are read, and a
+// compiled program computes them at once (CE-4473).
+describe('A list whose elements change a variable', () => {
+  const tick = 'let n = 0\nfunction t(k) scope { n = n + 1\nn }\n';
+  const counter =
+    'type C = object { n: integer }\n' +
+    'function adv(c: C) { c.n = c.n + 1\nc.n }\nlet a = C(n: 1)\n';
+
+  function list(...items: unknown[]): unknown[] {
+    return ['List', ...items];
+  }
+
+  test.each<[string, string, unknown, string[]]>([
+    [
+      'a map that nothing reads',
+      'let n = 0\nfunction f(x) scope { n = n + x }\nmap(f, [1, 2])\nprint(n)',
+      null,
+      ['0'],
+    ],
+    [
+      'a pipe that nothing reads',
+      'let n = 0\nfunction f(x) scope { n = n + x }\nlet xs = [1, 2]\nxs |> f\nprint(n)',
+      null,
+      ['0'],
+    ],
+    [
+      'a call after the map in a list',
+      'let n = 0\nfunction t(k) scope { n = n + 1\nn }\nlet r = [map(t, [1, 2]), t(9)]\nr',
+      list(list(2, 3), 1),
+      [],
+    ],
+    [
+      'two maps that run in step',
+      tick + 'map(t, [1, 2]) + map(t, [1, 2])',
+      list(3, 7),
+      [],
+    ],
+    [
+      'a function that gives the view back',
+      tick + 'function g() scope { map(t, [1, 2]) }\ng()\nn',
+      0,
+      [],
+    ],
+    [
+      'a loop that reads the variable',
+      tick + 'let s = 0\nfor x in map(t, [1, 2]) { s = s + 10 * x + n }\ns',
+      33,
+      [],
+    ],
+    [
+      'a variable that changes after the view is made',
+      tick + '[map(x => x + n, [1, 2]), t(9)]',
+      list(list(2, 3), 1),
+      [],
+    ],
+    [
+      'an object that changes',
+      counter + '[[adv(a) for i in 1..2], adv(a)]',
+      list(list(3, 4), 2),
+      [],
+    ],
+    [
+      'an object with two names',
+      counter + 'let b = a\n[[adv(a) for i in 1..2], adv(b)]',
+      list(list(3, 4), 2),
+      [],
+    ],
+    [
+      'a closure that keeps a counter',
+      'function acc() { let s = 0\nk => do { s = s + k\ns } }\nlet g = acc()\n[map(g, [1, 2]), g(5)]',
+      list(list(6, 8), 5),
+      [],
+    ],
+    [
+      'a function that is made for each element',
+      'function acc() { let s = 0\nk => do { s = s + k\ns } }\nmap(acc(), [1, 2])',
+      list(1, 2),
+      [],
+    ],
+    [
+      'two parameters that hold one object',
+      counter +
+        'function g(p: C, q: C) { [[adv(p) for i in 1..2], adv(q)] }\ng(a, a)',
+      list(list(3, 4), 2),
+      [],
+    ],
+    [
+      'a function that gives back a view of its argument',
+      counter +
+        'function readings(c: C) state { [adv(c) for i in 1..2] }\nreadings(a)\na.n',
+      1,
+      [],
+    ],
+    [
+      'a count of the elements',
+      tick + '[count(map(t, [1, 2, 3])), n]',
+      list(3, 0),
+      [],
+    ],
+    [
+      'a list literal that a map reads',
+      tick + 'map(x => x, [t(1), t(2)])\nn',
+      0,
+      [],
+    ],
+    [
+      'a function held in a dictionary',
+      tick + 'let fs = {a: t}\n[map(fs.a, [1, 2]), t(9)]',
+      list(list(2, 3), 1),
+      [],
+    ],
+    [
+      'a list that is too long to print',
+      tick + 'const N = 20000\nprint(map(t, 1..N))\nn',
+      0,
+      ['Map(t, 1..N)'],
+    ],
+    [
+      'a list that is too long, from a function',
+      tick +
+        'function samples() scope { tabulate(t, 20000) }\nprint(samples())\nn',
+      0,
+      ['Tabulate(t, 20000)'],
+    ],
+    [
+      'a list that is too long in a list literal',
+      tick + 'print([map(t, 1..20000), 1])\nn',
+      0,
+      ['[Map(t, 1..20000),1]'],
+    ],
+    [
+      'a length that is an argument',
+      tick +
+        'function samples(k) scope { tabulate(t, k) }\nprint(samples(20000))\nn',
+      0,
+      ['Tabulate(t, 20000)'],
+    ],
+    [
+      'two lists that are too long together',
+      tick + '[map(t, 1..6000), map(t, 1..6000)]\nn',
+      6000,
+      [],
+    ],
+    [
+      'two sources that are too long together',
+      tick + 'length([map(t, join(1..6000, 1..6000))])\nn',
+      0,
+      [],
+    ],
+    [
+      'a count whose predicate changes the variable',
+      tick + 'count(map(t, [1, 2]), x => t(x) == 2)',
+      1,
+      [],
+    ],
+  ])('declines for %s', (_name, source, expected, lines) => {
+    expect(interpret(source)).toEqual({ expected, lines });
+    const compiled = compileEpsil(source, { structured: true });
+    expect(compiled.kind).toBe('declined');
+    expect('message' in compiled && compiled.message).toContain(
+      '`listFrom(…)`'
+    );
+  });
+
+  test.each([
+    // The workaround of the message.
+    tick + 'let r = [listFrom(map(t, [1, 2])), t(9)]\n[r, n]',
+    'let n = 0\nfunction f(x) scope { n = n + x }\nlistFrom(map(f, [1, 2]))\nprint(n)',
+    // Nothing else reads or changes the variable before the elements exist.
+    tick + 'let ys = map(t, [1, 2])\nt(1)\n[ys, n]',
+    tick + '[t(9), map(t, [1, 2])]',
+    tick + '[map(t, [1, 2]), map(t, [1, 2])]',
+    tick + 'print(map(t, [1, 2]))\nn',
+    tick + '[sum(map(t, [1, 2])), t(9)]',
+    tick + 'function g(xs) { [xs, xs] }\n[g(map(t, [1, 2]))]',
+    // The elements have no effect that another operand can observe.
+    'let k = 3\nmap(x => x + k, [1, 2])\n[map(x => x + k, [1, 2]), k]',
+    'let r = [map(x => do { let s = x\ns = s + 1\ns }, [1, 2]), 5]\nr',
+    counter + 'let b = C(n: 7)\n[[adv(a) for i in 1..2], adv(b)]',
+    counter +
+      'let b = C(n: 5)\nfunction g(p: C, q: C) { [[adv(p) for i in 1..2], adv(q)] }\ng(a, b)',
+    // The source of the outer map is computed when the map is made.
+    tick + '[map(x => x + 1, listFrom(map(t, [1, 2]))), n]',
+    tick + '[count(map(t, [1, 2, 1]), 1), n]',
+    tick + 'let r = map(t, 1..20000)\nn',
+    tick + 'let r = [map(t, 1..20000), 1]\nn',
+    // Two calls that each give a view, computed in order.
+    tick + 'function g() scope { map(t, [1, 2]) }\n[g(), g()]',
+    counter +
+      'function sample(c: C, k) state { [adv(c) for i in 1..k] }\n[sample(a, 2), sample(a, 2)]',
+    // A recursive call as an argument of a function that gives it back.
+    'function bigger(a, b) { if a > b { a } else { b } }\nfunction best(k) { if k <= 0 { 0 } else { bigger(best(k - 1), best(k - 2) + k) } }\nbest(6)',
+    // A function whose callee is not known, in a program with no effect.
+    'let compose = (f, g) => x => f(g(x))\nmap(compose(x => x + 1, x => 2 * x), 1..3)[2]',
+  ])('compiles %s', compare);
+
+  test('functions that call each other compile in a short time', () => {
+    // A search along each path of the calls takes minutes for this program.
+    const size = 30;
+    const states = Array.from({ length: size }, (_, a) => {
+      const calls = [1, 2, 5]
+        .map((d) => (a + d) % size)
+        .map((b) => `else if i % ${size} == ${b} { s${b}(i - 1, k) }`);
+      return `function s${a}(i, k) { if i <= 0 { map(t, 1..k) } ${calls.join(' ')} else { [k] } }`;
+    });
+    const source =
+      tick + states.join('\n') + '\nfunction p(a) { sum(a) }\np(s0(20, 3))';
+    const start = Date.now();
+    compileEpsil(source, { structured: true });
+    expect(Date.now() - start).toBeLessThan(10_000);
+  });
 });
