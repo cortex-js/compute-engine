@@ -1,8 +1,13 @@
 import type {
   Expression,
+  FunctionInterface,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
+import {
+  GROUP_POSTFIX_LATEX,
+  isGroupPostfixOperator,
+} from '../group-postfixes.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { holdsFunction, isOperatorDef } from './definition-guards.js';
 import { isFunction, isSymbol } from './type-guards.js';
@@ -13,6 +18,26 @@ import { isFunction, isSymbol } from './type-guards.js';
 // (`invisible-operator.ts`) makes it.
 
 const FUNCTION_TYPE = new BoxedType('function');
+
+/** The operator that the symbol `postfix` names, or `undefined` when `postfix`
+ * is an exponent. */
+function postfixOperator(postfix: Expression): string | undefined {
+  return isSymbol(postfix) && GROUP_POSTFIX_LATEX.has(postfix.symbol)
+    ? postfix.symbol
+    : undefined;
+}
+
+/** Is `x` a power, or the application of a postfix operator: `(3)^2`, `(3)!`,
+ * `(A)^T`? */
+export function isGroupPostfix(
+  x: Expression
+): x is Expression & FunctionInterface {
+  return (
+    isFunction(x) &&
+    isGroupPostfixOperator(x.operator) &&
+    (x.operator === 'Power' || x.nops === 1)
+  );
+}
 
 /** Whether an undecided juxtaposition was made since the module was loaded.
  * Until then, no expression has to be searched for one. */
@@ -67,13 +92,12 @@ export function decidedJuxtaposition(
 ): Expression {
   const [head, arg, ...postfixes] = ops;
   const withPostfixes = (x: Expression): Expression =>
-    postfixes.reduce(
-      (y, postfix) =>
-        isSymbol(postfix, 'Factorial')
-          ? ce.function('Factorial', [y])
-          : ce.function('Power', [y, postfix]),
-      x
-    );
+    postfixes.reduce((y, postfix) => {
+      const name = postfixOperator(postfix);
+      return name === undefined
+        ? ce.function('Power', [y, postfix])
+        : ce.function(name, [y]);
+    }, x);
   if (!isCall) return ce.function('Multiply', [head, withPostfixes(arg)]);
   return withPostfixes(
     isSymbol(head)
@@ -100,6 +124,16 @@ function isUndecidedValue(head: Expression): boolean {
     !type.matches(FUNCTION_TYPE) &&
     type.couldMatch(FUNCTION_TYPE)
   );
+}
+
+/** What an argument list after the computed head `head` makes: a call when the
+ * type of the head is a function type, a product when it admits no function,
+ * and `undecided` when only the evaluation can tell. */
+export function computedHeadReading(
+  head: Expression
+): 'call' | 'product' | 'undecided' {
+  if (isUndecidedValue(head)) return 'undecided';
+  return isFunctionNow(head) ? 'call' : 'product';
 }
 
 /** The decision for a formula, which is not evaluated: a computed head whose

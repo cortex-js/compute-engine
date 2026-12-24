@@ -14,6 +14,7 @@ import { INDEXED_COLLECTION_SHAPE_TYPE } from '../common/type/primitive.js';
 // passes, and imports no LaTeX parser itself.
 import type { ComputeEngine } from '../compute-engine.js';
 import type { Scope } from '../compute-engine/global-types.js';
+import { isGroupPostfixOperator } from '../compute-engine/group-postfixes.js';
 
 import {
   bindingsAt,
@@ -243,6 +244,21 @@ function readSubscripts(
     ![...names.values()].some((x) => x.isDefined === true || x.type === 'list')
   )
     return expr;
+  /** Whether the call `callee`, read from `subscript`, gives a function or
+   * another value. `undefined` when `callee` is not a call of the base. */
+  const resultOf = (
+    subscript: MathJsonExpression,
+    callee: MathJsonExpression
+  ): 'function' | 'value' | undefined => {
+    const name = operator(callee);
+    if (name === '' || name !== symbol(operand(subscript, 1))) return undefined;
+    const args = operands(callee);
+    const count =
+      operator(args[0]) === 'Sequence' ? nops(args[0]) : args.length;
+    return count > (names.get(name)?.curriedArguments ?? 0)
+      ? 'value'
+      : 'function';
+  };
   const visit = (node: MathJsonExpression): MathJsonExpression => {
     const head = operator(node);
     if (head === '') return node;
@@ -270,21 +286,31 @@ function readSubscripts(
     // `f(1)(2)`, unless `f(1)` is a function.
     if (head === 'Apply' && operator(ops[0]) === 'Subscript') {
       const callee = visit(ops[0]);
-      const name = operator(callee);
-      const args = operands(callee);
-      const count =
-        operator(args[0]) === 'Sequence' ? nops(args[0]) : args.length;
-      if (
-        name !== '' &&
-        name === symbol(operand(ops[0], 1)) &&
-        count > (names.get(name)?.curriedArguments ?? 0)
-      )
+      if (resultOf(ops[0], callee) === 'value')
         return [
           'InvisibleOperator',
-          name,
-          group(args),
+          operator(callee),
+          group(operands(callee)),
           group(ops.slice(1).map(visit)),
         ];
+    }
+    // The parser reads `f_1(2)^3` as the juxtaposition of `f_1` and `(2)^3`. It
+    // is the power of a call when `f(1)` is a function.
+    if (head === 'InvisibleOperator') {
+      const i = ops.findIndex(
+        (op, i) =>
+          operator(op) === 'Subscript' &&
+          resultOf(op, visit(op)) === 'function' &&
+          isArgumentGroup(ops[i + 1] ?? null)
+      );
+      if (i >= 0) {
+        const applied = applyToGroup(ops[i], ops[i + 1]);
+        return visit(
+          ops.length === 2
+            ? applied
+            : [head, ...ops.slice(0, i), applied, ...ops.slice(i + 2)]
+        );
+      }
     }
     const fn = [
       head,
@@ -309,6 +335,33 @@ function argumentOf(index: MathJsonExpression): MathJsonExpression {
   return (
     (operator(index) === 'Delimiter' ? operand(index, 1) : index) ?? 'Nothing'
   );
+}
+
+/** Whether `expr` is a group in parentheses, or a postfix of one: `(3)`,
+ * `(3)^2`, `(A)^T`. A group in square brackets is an index. */
+function isArgumentGroup(expr: MathJsonExpression | null): boolean {
+  const head = operator(expr);
+  if (isGroupPostfixOperator(head)) return isArgumentGroup(operand(expr, 1));
+  return (
+    head === 'Delimiter' && !stringValue(operand(expr, 2))?.startsWith('[')
+  );
+}
+
+/** The application of `callee` to the arguments of `list`, an argument group.
+ * A postfix applies to the result: `P_2(3)^2` is `(P_2(3))^2`. */
+function applyToGroup(
+  callee: MathJsonExpression,
+  list: MathJsonExpression
+): MathJsonExpression {
+  const [first, ...rest] = operands(list);
+  if (operator(list) !== 'Delimiter')
+    return [operator(list), applyToGroup(callee, first), ...rest];
+  if (first === undefined) return ['Apply', callee];
+  return [
+    'Apply',
+    callee,
+    ...(operator(first) === 'Sequence' ? operands(first) : [first]),
+  ];
 }
 
 /** The arguments `args` in parentheses, as the LaTeX parser gives them. */

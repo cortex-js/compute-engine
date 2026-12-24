@@ -7,6 +7,7 @@ import {
   declarationScope,
   withProgramTypeNames,
 } from '../engine-type-resolver.js';
+import { hasAsyncOnlyApplication } from '../boxed-expression/async-only-descendants.js';
 import { initializationType } from '../boxed-expression/proved-absent-domain.js';
 import {
   isStandInScope,
@@ -36,7 +37,10 @@ import {
 import { isLiteralUnitOperand } from '../boxed-expression/operand-evaluation.js';
 import {
   isBinderVariable,
+  detachedDefinition,
   markCallableHome,
+  notePrecedingDefinition,
+  noteReplacedFunction,
   noteReplacedVariable,
   sameBindingDef,
   withCallableBinding,
@@ -50,6 +54,7 @@ import {
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
   applicable,
+  capturedActivationOf,
   evaluateStatements,
   evaluateStatementsAsync,
   resolveEscapingLambda,
@@ -4257,13 +4262,19 @@ function elementwiseResultType(
   return { kind: 'list', elements };
 }
 
-/** Evaluate an `If` expression. */
+/** The held restriction `If(c, expr)` over `value`, the value of `expr`. With
+ * `always`, a value that is not a finite collection is held too, in place of
+ * `expr` as written (`evaluateRestriction()`). */
+type HoldArm = (value: Expression, always?: boolean) => Expression;
+
+/** Evaluate an `If` expression. For `deferArm`, see `evaluateRestriction()`. */
 function evaluateIf(
   ops: ReadonlyArray<Expression>,
   options: Partial<EvaluateOptions> & {
     engine: ComputeEngine;
     expression?: Expression;
-  }
+  },
+  deferArm?: (hold: HoldArm) => void
 ): Expression | undefined {
   const [cond, ifTrue, ifFalse] = ops;
   const engine = options.engine;
@@ -4341,7 +4352,7 @@ function evaluateIf(
   // of the mask and a list value), and an undecided condition is held.
   // Decision of 2026-11-02, `docs/plans/2026-11-02-restriction-binding.md`.
   if (ops.length === 2 && ifTrue !== undefined && !isStatementArm(ifTrue))
-    return evaluateRestriction(engine, ifTrue, evaluated, options);
+    return evaluateRestriction(engine, ifTrue, evaluated, options, deferArm);
   // A LIST-VALUED condition selects element-wise: `If(c, a, b)` is the
   // two-clause `Which(c, a, True, b)` (see
   // `evaluateElementwiseSelection`). Without an else branch the
@@ -4492,13 +4503,20 @@ function distributeOverListArms(
  *   copy forgot that its cells came from one restriction. A condition that
  *   is collection-typed but has no value yet (a valueless `B:
  *   list<boolean>`) is a mask that cannot be read yet, and the collection is
- *   not evaluated (Tycho item 221).
+ *   not evaluated (Tycho item 221). A collection whose value is not a finite
+ *   collection (an error, an infinite range) is held as it was written.
+ *
+ * `deferArm` is for the asynchronous route. When it is given, the collection
+ * under an undecided condition is not evaluated here: `deferArm` receives
+ * the function that gives the held restriction from the value of `expr`, and
+ * the caller awaits that value.
  */
 function evaluateRestriction(
   ce: ComputeEngine,
   expr: Expression,
   c: Expression,
-  options: Partial<EvaluateOptions> & { engine: ComputeEngine }
+  options: Partial<EvaluateOptions> & { engine: ComputeEngine },
+  deferArm?: (hold: HoldArm) => void
 ): Expression {
   const held = (value: Expression) => ce._fn('If', [c, value]);
   if (c.isCollection && isWalkableFiniteCollection(c)) {
@@ -4568,8 +4586,10 @@ function evaluateRestriction(
     !expr.type.matches('string') &&
     !isUnresolvedCollectionOperand(c)
   ) {
-    const ev = expr.evaluate(options);
-    if (isFiniteBroadcastParticipant(ev)) return held(ev);
+    const hold: HoldArm = (ev, always = false) =>
+      held(always || isFiniteBroadcastParticipant(ev) ? ev : expr);
+    if (deferArm === undefined) return hold(expr.evaluate(options));
+    deferArm(hold);
   }
   return held(expr);
 }
@@ -4579,9 +4599,12 @@ function evaluateRestriction(
  * the asynchronous route — where a relation awaits an asynchronous-only
  * operand of its own before it compares — and the selected arm is awaited
  * the same way, so an operator with only an `evaluateAsync` handler works in
- * either position. Everything else — the error, `NaN` and absent-condition
- * verdicts, the element-wise selection, the hold of an undecided condition —
- * is `evaluateIf` on the evaluated condition, so the two cannot diverge.
+ * either position. The collection that a restriction holds under an undecided
+ * condition is awaited too (`deferArm` of `evaluateRestriction()`):
+ * `If(0 < t, AsyncOnly([1, 2]))` is `If(0 < t, [6, 7])`. Everything else — the
+ * error, `NaN` and absent-condition verdicts, the element-wise selection, the
+ * hold of an undecided condition — is `evaluateIf` on the evaluated
+ * condition, so the two cannot diverge.
  */
 async function evaluateIfAsync(
   ops: ReadonlyArray<Expression>,
@@ -4599,20 +4622,20 @@ async function evaluateIfAsync(
   };
   const evaluated =
     cond === undefined ? undefined : await cond.evaluateAsync(evalOptions);
-  // The synchronous fallbacks below run after the `await` above, so the
-  // arms they evaluate must be given this evaluation's host capability
-  // registry and context stack explicitly (`runWithEvaluationEffects`).
-  const fallback = (ops: ReadonlyArray<Expression>) =>
+  // The synchronous steps below run after an `await`, so they must be given
+  // this evaluation's host capability registry and context stack explicitly
+  // (`runWithEvaluationEffects`).
+  const inContext = <T>(f: () => T): T =>
     options._effects === undefined
-      ? evaluateIf(ops, options)
+      ? f()
       : runWithEvaluationEffects(
           engine,
           options._effects,
-          () => evaluateIf(ops, options),
+          f,
           options._contextStack,
           options._precisionWindow
         );
-  if (evaluated === undefined) return fallback(ops);
+  if (evaluated === undefined) return inContext(() => evaluateIf(ops, options));
   const value = evaluateCondition(evaluated);
   if (errorValue(value) === undefined) {
     const decided = sym(value);
@@ -4627,7 +4650,17 @@ async function evaluateIfAsync(
           : maskedValue(engine, ifTrue)
         : ifFalse.evaluateAsync(evalOptions);
   }
-  return fallback([evaluated, ...ops.slice(1)]);
+  let hold: HoldArm | undefined;
+  const result = inContext(() =>
+    evaluateIf([evaluated, ...ops.slice(1)], options, (f) => {
+      hold = f;
+    })
+  );
+  if (hold === undefined) return result;
+  const arm = await ifTrue.evaluateAsync(evalOptions);
+  // The value of an arm that applies an operator with only an `evaluateAsync`
+  // handler is always held: the arm as written would run the handler again.
+  return inContext(() => hold!(arm, hasAsyncOnlyApplication(ifTrue)));
 }
 
 /**
@@ -6581,10 +6614,12 @@ function canonicalSequence(
     const earlier = parent.bindings.get(name);
     if (earlier === undefined || earlier === hoisted) return;
     if (isValueDef(earlier) && earlier.value.isConstant) return;
-    initializerOuters!.set(name, earlier);
+    initializerOuters!.set(name, detachedDefinition(earlier));
     standInNames.add(name);
+    const isView = isImportView(parent, name);
     beforeScopeWrite(ce, parent, name);
     parent.bindings.set(name, hoisted);
+    if (!isView) noteReplacedFunction(ce, earlier, parent, name, hoisted);
     noteScopeDeclaration(parent);
     ce._noteStateEvent({
       kind: 'declare',
@@ -6627,9 +6662,13 @@ function canonicalSequence(
       }
       return;
     }
+    // An import view holds the binding record of the module, whose own calls
+    // read it: they must not follow a declaration of this scope.
+    const replaced =
+      program && !isImportView(scope, name) ? existing : undefined;
     if (program && existing !== undefined) {
       previousBindings!.set(name, existing);
-      initializerOuters!.set(name, existing);
+      initializerOuters!.set(name, detachedDefinition(existing));
       noteReplacedVariable(ce);
     }
     // A view left by an earlier program is replaced as any binding of an
@@ -6660,6 +6699,10 @@ function canonicalSequence(
     const hoisted = isConstant
       ? withConstantDeclaration(ce, name, declare)
       : declare();
+    if (program && existing !== undefined && existing !== hoisted)
+      notePrecedingDefinition(hoisted, existing);
+    if (replaced !== undefined && replaced !== hoisted)
+      noteReplacedFunction(ce, replaced, scope, name, hoisted);
     standInDeclared(scope, name, hoisted);
     // A block local, not a free symbol: see `_blockLocal`.
     if (isValueDef(hoisted)) {
@@ -9253,7 +9296,9 @@ function* comprehensionStream(
       // has left the ambient chain by this point.
       let subs: Record<string, Expression> | undefined;
       if (scope)
-        ce._pushEvalContext(scopeActivation(ce.context.lexicalScope, scope));
+        ce._pushEvalContext(
+          scopeActivation(ce.context.lexicalScope, scope, expr)
+        );
       frame.install();
       try {
         r = inner.next();
@@ -10226,6 +10271,44 @@ function clauseIndexNames(elem: Expression): string[] {
 }
 
 /**
+ * The values that the indexes of `earlier`, the clauses before the current
+ * one, have in the current activation, or `undefined` when there is none.
+ */
+function earlierIndexValues(
+  ce: ComputeEngine,
+  earlier: ReadonlyArray<Expression>
+): Record<string, Expression> | undefined {
+  const scope = ce.context.lexicalScope;
+  let values: Record<string, Expression> | undefined;
+  for (const elem of earlier)
+    for (const name of clauseIndexNames(elem)) {
+      const def = scope.bindings.get(name);
+      if (!isValueDef(def) || def.value.isConstant) continue;
+      const value = def.value.value;
+      if (value !== undefined)
+        (values ??= { __proto__: null } as unknown as Record<
+          string,
+          Expression
+        >)[name] = value;
+    }
+  return values;
+}
+
+/**
+ * Whether `node`, in an element of a clause, reads the earlier indexes in the
+ * activation that it keeps, and must keep their names: a function value, or a
+ * lazy collection that assigns a variable. It can assign an index, as in
+ * `[m(5) for s in [0, 100], m in [x => { s += x; s }]]`, or share the index
+ * with a function that does.
+ */
+function readsIndexesInActivation(node: Expression): boolean {
+  return (
+    capturedActivationOf(node) !== undefined ||
+    (node.isLazyCollection && containsAssignment(node))
+  );
+}
+
+/**
  * Recursive nested iteration over Element clauses. At each leaf, the body is
  * evaluated and handed to `onLeaf`, which may stop the walk by setting
  * `state.stopped`. `yield`s once per body evaluation for interruptibility.
@@ -10359,10 +10442,32 @@ function* runNested(
   const incompleteBefore = incompleteWalkCount();
   // The passes of a parallel loop are the elements of its FIRST clause.
   const passes = index === 0 && state.parallel === true;
-  for (const value of passes
+  // An element can still hold the name of an earlier index: the value of `D`,
+  // `Integrate`, `Limit` or `Solve` keeps the coefficients of its formula as
+  // symbols. The index of this clause gets the element with the values of the
+  // earlier indexes in it. Otherwise the name `k` would stay in the elements of
+  // `[m for k in 1..2, m in [D(k*z^2, z)]]`: `comprehensionStream()` replaces
+  // `m` by its value, and does not replace the names in that value. The values
+  // are read before the walk, because this clause can bind the same name again.
+  // A function value keeps the names (`readsIndexesInActivation()`).
+  const earlierValues =
+    index > 0 ? earlierIndexValues(ce, elements.slice(0, index)) : undefined;
+  const earlierNames = earlierValues ? Object.keys(earlierValues) : [];
+  const loopScope = ce.context.lexicalScope;
+  for (const element of passes
     ? parallelPassValues(ce, collection.each())
     : collection.each()) {
     walked = true;
+    let value = element;
+    if (earlierValues !== undefined && element.has(earlierNames)) {
+      value = substituteBinderValues(
+        element,
+        earlierValues,
+        () => loopScope,
+        readsIndexesInActivation
+      );
+      carryLazyViewContexts(element, value);
+    }
     if (pattern !== undefined) {
       // A DESTRUCTURING loop variable (`for (p, q) in pairs { … }`): match the
       // element against the pattern and bind one leaf at a time. An element

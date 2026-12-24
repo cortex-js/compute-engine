@@ -152,6 +152,7 @@ import { staticFact, staticallyTrue } from './static-fact.js';
 import { combinedExponents, nestedExponents } from './branch-exponents.js';
 import {
   isConstantThatMayBeZero,
+  isNeverFinite,
   isProvablyNonZeroNumerator,
 } from './maybe-zero.js';
 
@@ -285,6 +286,16 @@ type ProductTerm = {
   exponent: Rational;
   quotient?: boolean;
 };
+
+/**
+ * Does the term have no finite value for any value of its variables
+ * (`isNeverFinite()`)? With a zero coefficient, the product is then the
+ * indeterminate form `0·∞`: `0·ln(∞·x)` is `NaN`. A term with a negative
+ * exponent is a divisor, and `0/∞` is `0`.
+ */
+function isNonFiniteTerm(t: ProductTerm): boolean {
+  return !isNeg(t.exponent) && isNeverFinite(t.term);
+}
 
 /** The radicals that a `Product` builds again by name when it writes a term
  * with a fractional exponent (`termsAsExpression()`, `pow()`). */
@@ -1515,6 +1526,7 @@ export class Product {
         return ce.typeError('number', nonNumeric.term.type, nonNumeric.term);
       const zeroList = this.zeroTimesLists();
       if (zeroList !== undefined) return zeroList;
+      if (this.terms.some(isNonFiniteTerm)) return ce.NaN;
       // A float `0` coefficient gives a float `0` (`0.0·x`)
       return coef.isExact ? ce.Zero : ce.number(coef);
     }
@@ -1571,16 +1583,26 @@ export class Product {
    * The product with a zero coefficient, when a term is a list with no value
    * yet (`L: list<real>`); `undefined` otherwise. `0·L` and `0·(L + 1)` are
    * lists of zeros of the length of `L`, not the scalar `0`, and the length is
-   * known only when `L` has a value.
+   * known only when `L` has a value. A term that has no finite value is kept
+   * too: `0·L·ln(∞·x)` is a list of `NaN`.
    */
   private zeroTimesLists(): Expression | undefined {
     const lists = this.terms.map((t) => t.term).filter(isUnresolvedList);
     if (lists.length === 0) return undefined;
     const ce = this.engine;
     const coef = this.coefficient;
+    const nonFinite = this.terms
+      .filter((t) => !isUnresolvedList(t.term) && isNonFiniteTerm(t))
+      .map((t) =>
+        isOne(t.exponent) ? t.term : t.term.pow(ce.number(t.exponent))
+      );
     return ce._fn(
       'Multiply',
-      sortProductOperands([coef.isExact ? ce.Zero : ce.number(coef), ...lists])
+      sortProductOperands([
+        coef.isExact ? ce.Zero : ce.number(coef),
+        ...lists,
+        ...nonFinite,
+      ])
     );
   }
 
@@ -1631,7 +1653,11 @@ export class Product {
       return [
         this.zeroTimesUnresolvedPoint() ??
           this.zeroTimesLists() ??
-          (coef.isExact ? ce.Zero : ce.number(coef)),
+          (this.terms.some(isNonFiniteTerm)
+            ? ce.NaN
+            : coef.isExact
+              ? ce.Zero
+              : ce.number(coef)),
         ce.One,
       ];
     if (coef.isPositiveInfinity || coef.isNegativeInfinity) {
@@ -3165,9 +3191,16 @@ export function canonicalMultiply(
         // A factor typed `error` always evaluates to an error (such as
         // `Sin((A, B))` with `A`, `B` lists). The zero must not erase it:
         // keep the product as `0` times the other factors, so that
-        // evaluation reports that error.
-        if (!nonNumeric.some((x) => x.type.type === 'error'))
+        // evaluation reports that error. The same holds for a factor typed
+        // `missing` (`ln(∞·Missing)`), whose product is `Missing`.
+        if (
+          !nonNumeric.some(
+            (x) => x.type.type === 'error' || x.type.type === 'missing'
+          )
+        ) {
+          if (nonNumeric.some((x) => isNeverFinite(x))) return ce.NaN;
           return product.isExact ? ce.Zero : ce.number(product);
+        }
       }
       // The fold can produce a NEGATIVE real coefficient even though the sign
       // pass above normalized every literal positive — only a product with
@@ -3676,6 +3709,12 @@ export function expandProducts(
   // expanded. Its scalar factors are distributed by `expandProduct()`,
   // which makes the test.
   const matrixContext = ops.some(hasMatrixPart);
+  // With a factor 0 and a list with no value yet, the product is built from
+  // all its factors (`Product.zeroTimesLists()`). The fold by pairs would
+  // give the scalar `NaN` for the part `0·ln(∞·x)` of `L·0·ln(∞·x)`, and the
+  // product would lose the shape of `L`.
+  if (ops.some((x) => isLiteral(x, 0)) && ops.some(isUnresolvedList))
+    return new Product(ce, ops, { matrixContext }).asExpression();
   if (matrixContext && ops.some(hasDistributableSum)) {
     if (!ops.every((x) => isScalarFactor(x) || isMergeable(x)))
       return new Product(ce, ops, { matrixContext }).asExpression();

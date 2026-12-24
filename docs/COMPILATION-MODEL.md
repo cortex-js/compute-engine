@@ -239,6 +239,20 @@ once, or an issue file.
 One line each: the target, the program, the compiled value, the
 interpreter's value. A line is removed when the case declines or is fixed.
 
+- structured Epsil program (`compileEpsil(source, { structured: true })`)
+  (crafted): `print(quantity(4, "m")^0.5)` prints `quantity(2, sqrt(m))`, and
+  the interpreter prints `quantity(2, m^0.5)`: the program holds the exponents
+  `1/2` and `0.5` as the same number. A fraction with a denominator above 12
+  prints as a decimal: `quantity(1, "m")^(5/17)` prints
+  `quantity(1, m^0.29411764705882354)`, and the interpreter prints
+  `quantity(1, m^(5/17))`.
+- structured Epsil program (plausible?): `let u = "km"; print(quantity(3, u))`
+  prints `3 km`, and the interpreter, which reads `u` as the name of a unit,
+  prints `3 u`. Write `quantity(3, Evaluate(u))`.
+- structured Epsil program (crafted): `print(["\u{7}"])` prints the escape
+  `\u0007`, and the interpreter prints the character.
+- structured Epsil program (crafted): `print(regExp("a"))` prints
+  `{"source":"a","flags":"u"}`, and the interpreter prints `RegExp("a")`.
 - `javascript` (crafted): the option `inputs` with a name that the program
   declares: `let k = 2; function p(x: real) = x + k; p(u) * k` with
   `inputs: { u: 'real', k: 'real' }`, run with `u = 4` and `k = 100`, gives
@@ -247,6 +261,10 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - `javascript` (crafted): `At(s, 10) == At(s, 11)` at `s = "ab"` compares two absent characters. JavaScript gives `true` for two `undefined` values and the interpreter gives `False`. Use `IsMissing` to test absence.
 - `javascript` (crafted): `function idle(t: integer) { let y = modularInverse(t, 6); if t == 2 { 42 } else { y } }` at 2 throws on the eager binding where the interpreter gives 42.
 - `javascript` (crafted): `do { let t = dropWhile(1..oo, n => n % 7 < 9); if k > 0 { first(t) } else { 5 } }` at `k = 0` does not end (a time limit stops it): the search of a `Drop` or a `DropWhile` of an endless list runs at the declaration. The interpreter gives 5.
+- `javascript` (crafted): the derivative, with no closed form, of a function
+  whose parameter is named `e`: `Apply(Derivative(e ↦ e·D(e^3, e)), 2)` gives
+  `-1.9e-14`. The numerical derivative reads `e` as the constant. The `N()` of
+  the interpreter gives 36.
 - `javascript`, `bigint` mode (crafted): an integer past the engine's BigInt
   size limit (V8: about 2^30 bits). Every operation there throws a
   `RangeError`, also `+`, `*` and `Lcm`, which the passes treat as unable to
@@ -4842,6 +4860,16 @@ several clauses), or has another declared type than the first
 (`let f: (real) -> real = …` after a `let f` with no annotation): the types of
 an annotated variable are not in its function literal. A constant that holds a
 function is kept (`docs/SCOPING-MODEL.md`).
+
+After a `function` definition of `f`, a later `let` or `const` of `f` needs no
+such step: a call boxed with the first definition has the new one
+(`currentDefinition()`, `boxed-expression/binders.ts`), and is compiled with it.
+The compilation declines when the operands of the call were put in order for
+the first definition and the new one needs others (another default, named
+arguments in another order): with `function f(x: real, k: real = 2) { x * k }`
+and `function g(u: real) { f(u) }`, a later `let f = (x: real) => x + 100`
+declines `g(t)`. The same holds after a second `function` definition. Define
+`g` again to compile it.
 
 A recursive or mutually recursive user function compiles to real recursion on
 the JavaScript target, with no depth guard: a runaway recursion throws a

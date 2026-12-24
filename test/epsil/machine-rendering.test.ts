@@ -106,12 +106,21 @@ test.each([
   ['a range', 'print(1..11)'],
   ['library views', `print(map(x => x + 1, ${literal}), reverse(${literal}))`],
   ['a filter in a pipe', 'print(1..30 |> filter(x => x > 5))'],
+  // CE-4293
+  ['a function stage', 'function f(x) { 7 }\nprint([1,2] |> f)'],
+  ['a long function stage', 'function f(x) { 7 }\nprint(1..30 |> f)'],
+  ['a long literal stage', 'print(1..30 |> x => x > 5)'],
+  [
+    'a stage with a missing argument',
+    'function show(s, xs) { print(s, xs) }\n"a" |> show(1..11)',
+  ],
   ['pairs', 'print(zip(1..11, 1..11), [(x, x^2) for x in 1..12])'],
   ['views of views', 'print([[i * j for j in 1..12] for i in 1..12])'],
   ['a row of a view', 'print([[j for j in 1..11] for i in 1..2][1])'],
   ['an appended view', 'print(append(1..11, 1), join([1], 2..12))'],
   // A literal, an assignment and an effect can turn a view into a list.
   ['a view in a literal', 'print([[i for i in 1..11]], {a: reverse(1..11)})'],
+  ['a range in a literal', 'print((1..11, 2), listFrom([1..11]))'],
   ['a variable', 'let xs = [i for i in 1..11]\nprint(xs)'],
   [
     'a variable, from a view that reads a variable',
@@ -185,17 +194,300 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// The interpreter keeps these results as views when they come from more than
+// 100 elements (CE-4295).
+const long = 'let xs = listFrom(1..110)\n';
+const ends = '[1,5,2,3,4,...,106,107,108,109,110]';
+test('a list computed from a long list prints its two ends', () => {
+  expect(printed(long + 'print(insert(xs, 2, 5))\n42')).toEqual({
+    interpreted: [ends],
+    compiled: [ends],
+    value: 42,
+  });
+});
+
+test.each([
+  ['arithmetic on a range', 'print((1..110) + 1)'],
+  ['a comparison', 'print(xs > 3)'],
+  ['deleteAt', 'print(deleteAt(xs, 2))'],
+  ['replaceAt', 'print(replaceAt(xs, 2, 7))'],
+  ['partition', 'print(partition(1..110, 10))'],
+  ['slidingWindow', 'print(slidingWindow(xs, 2))'],
+  ['chunkBy', 'print(chunkBy(xs, x => x))'],
+  // The number of elements of the source decides, not of the result.
+  [
+    'a source of 100 elements',
+    'print(insert(1..100, 2, 5), deleteAt(1..100, 2), (1..100) + 1)\n' +
+      'print(slidingWindow(1..100, 2, 2), chunkBy(1..100, x => x))',
+  ],
+  [
+    'a source of 101 elements',
+    'print(insert(1..101, 2, 5), deleteAt(1..101, 2), (1..101) + 1)\n' +
+      'print(slidingWindow(1..101, 2, 2), chunkBy(1..101, x => x))',
+  ],
+  ['arithmetic on a list of numbers', 'print(xs + 1, xs * 0.5, -xs)'],
+  ['other operators', 'print(!(xs > 3), 3 < xs < 5, bitAnd(xs, 1), "{xs}")'],
+  ['an operand that is a view', 'print(insert(xs, 1, 2) + 1, xs + (1..110))'],
+  ['a list of points', 'print(listFrom([[i, i] for i in 1..110]) + 1)'],
+  ['a pipe', 'print(xs |> insert(_, 2, 5))\nprint(xs |> partition(_, 10))'],
+  [
+    'an appended view',
+    'print(append(insert(xs, 1, 2), 3), join([3], xs > 4), append(xs, 3))',
+  ],
+  [
+    'a list of the elements',
+    'print(listFrom(insert(xs, 2, 5)), sort(insert(xs, 2, 5)))',
+  ],
+  ['a computed operand', 'let a = -xs > -3\nprint(a)'],
+  ['a comparison printed directly', 'print(xs * 2 > xs)'],
+  [
+    'a computed source and a variable read by the callback',
+    'let a = map(x => x + 1, xs + 1)\nlet b = (xs * 2) |> filter(x => x > 1)\n' +
+      'let k = 3\nlet c = filter(xs + 1, x => x > k)\nprint(a, b, c)',
+  ],
+  // An assignment lists a view that names a list.
+  [
+    'a variable',
+    'let a = xs > 3\nlet b = insert(xs, 2, 5)\nlet c = (1..110) + 1\n' +
+      'let d = b + 1\nprint(a, b, c, d)\nprint(insert(a, 1, true))',
+  ],
+  [
+    'a scalar variable',
+    'let n = 3\nlet a = (1..110) > n\nprint(a)\n' +
+      'function f(k) { let b = (1..110) > k\nprint(b) }\nf(3)',
+  ],
+  ['a literal', 'let a = insert(xs, 2, 5)\nprint([a, 1], (a, 1), {a: a})'],
+  ['an assigned element', 'xs[2] = 7\nprint(xs)'],
+  ['assigned elements', 'xs[1..2] = [7, 8]\nprint(xs)'],
+  // The interpreter lists a view of more than 32 changes.
+  ['32 changes', 'for i in 1..32 { xs[i] = 0 }\nprint(xs)'],
+  ['33 changes', 'for i in 1..33 { xs[i] = 0 }\nprint(xs)'],
+  [
+    'a list that grows',
+    'let a = [1]\nfor i in 1..105 { a = insert(a, 1, i)\n' +
+      'if i % 35 == 0 { print(a) } }',
+  ],
+  [
+    'views in a view',
+    'print([insert(xs, 2, k) for k in 1..2], [xs > k for k in 1..2])',
+  ],
+  [
+    'a branch',
+    'print(if xs[1] > 0 { insert(xs, 2, 5) } else { xs })\n' +
+      'print(if xs[1] > 1 { insert(xs, 2, 5) } else { xs })',
+  ],
+  [
+    'a printed parameter',
+    'function show(s, z) { print(s, z) }\nlet a = xs > 3\n' +
+      'show("a", insert(xs, 2, 5))\nshow("b", xs)\nshow("c", a)\n' +
+      'show("d", xs > 3)\nshow("e", 1..110)\nshow("f", [insert(xs, 2, 5)])',
+  ],
+  [
+    'the result of a function',
+    'function f(z) { let q = insert(z, 1, 2)\nprint(q)\nq }\n' +
+      'let a = f(xs)\nprint(a)\nprint(f([1]))',
+  ],
+  // The length of the result decides for arithmetic on a view.
+  [
+    'arithmetic on a view of 100 elements',
+    'let a = deleteAt(1..101, 2)\nprint(a + 1)',
+  ],
+  // Only the run time knows whether the view keeps the name of a list.
+  [
+    'a variable with a value from two branches',
+    'let a = if xs[1] > 0 { xs > 3 } else { (1..110) > 3 }\nprint(a)\n' +
+      'let b = if xs[1] > 1 { xs > 3 } else { (1..110) > 3 }\nprint(b)',
+  ],
+  [
+    'a parameter with two kinds of view',
+    'function g(z) { let q = insert(z, 1, true)\nprint(q)\nlet w = z\n' +
+      'print(z, w) }\ng(xs > 3)\ng((1..110) > 3)',
+  ],
+  [
+    'a loop variable that holds a list',
+    'for r in [listFrom(1..110), listFrom(2..111)] { let a = r > 2\n' +
+      'print(a, r > 3) }\nfor k in 1..2 { let a = (1..110) > k\nprint(a) }',
+  ],
+  [
+    'a short row in a callback',
+    'print([[1, 2], [3, 4]] |> map(r => { let a = r > 2\na }))',
+  ],
+  [
+    'an incremented element',
+    'xs[3] += xs[4]\nprint(xs)\nlet m = listFrom([listFrom([0, 0]) for i in 1..120])\n' +
+      'm[2, 1] += 5\nprint(m)\nlet s = [1, 2]\ns[1] += 1\nprint(s)',
+  ],
+  [
+    'an index with an effect',
+    'let k = 0\nfunction next() scope { k = k + 1\nk }\nxs[next()] += 5\n' +
+      'print(k, xs)',
+  ],
+  [
+    'a list increased by a view that names a list',
+    'let a = zeros(110)\na += xs |> map(x => x * 2)\na += xs + (1..110)\n' +
+      'let b = xs\nb += xs\nprint(a, b)',
+  ],
+  [
+    'arithmetic on arithmetic on a list that can be a view',
+    'if xs[1] > 5 { xs[1] += 1 }\nprint(xs * 2 + 1)\n' +
+      'let b = insert(1..100, 1, 0)\nprint(2 * b + 1, insert(1..100, 1, 0) + 1)\n' +
+      'xs[1] += 1\nprint(xs * 2 + 1, insert(xs, 1, 1) * 2 + 1)',
+  ],
+  [
+    'a short variable that is increased',
+    'let a = deleteAt(1..101, 2)\na += 1\nlet t = 0\nfor k in 1..3 { t += k }\n' +
+      'let v = [1, 2, 3]\nv += 1..3\nprint(a, t, v, v + 1)',
+  ],
+  [
+    'a function called with two kinds of view',
+    'function g(z) { let q = insert(z, 1, true)\nq }\n' +
+      'print(g((1..110) > 3), g(xs > 3))\nprint(g(xs > 3), g((1..110) > 3))',
+  ],
+  [
+    'a changed list in the branch of a nested list',
+    'let a = [1, 2]\nlet b = [3, 4]\na[1] += 1\n(a[1], a[2]) := (a[2], a[1])\n' +
+      'print(if a[1] > 0 { [a for i in 1..2] } else { [b for i in 1..2] })',
+  ],
+  [
+    'a pipe into the name of a function',
+    'let a = insert(xs, 2, 5)\nprint(a |> abs, xs |> abs)',
+  ],
+  [
+    'swapped elements',
+    'for i in 1..16 { (xs[i], xs[i + 1]) := (xs[i + 1], xs[i]) }\nprint(xs)\n' +
+      'xs[1] += 1\nprint(xs)',
+  ],
+])('a long computed list matches the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(long + source + '\n42');
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
+// The text of a list, a tuple or a record writes a range that it holds as
+// `1..11` (CE-4297).
+test('a function prints the ranges of its argument as ranges', () => {
+  const source = `function show(xs) { print(xs) }
+let z = 1..11
+show([z, z])
+42`;
+  expect(printed(source)).toEqual({
+    interpreted: ['[1..11,1..11]'],
+    compiled: ['[1..11,1..11]'],
+    value: 42,
+  });
+});
+
+const show = 'function show(xs) { print(xs) }\n';
+test.each([
+  ['a printed literal', 'let z = 1..11\nprint([z, z], (z, 2), {a: z}, z)'],
+  ['nested literals', 'print([[1..11, 1..2], [1..3]], {b: {c: [2..5]}})'],
+  [
+    'the bounds',
+    'let n = 11\nprint([1..n, n..1, 1..n + 1, -3..3, 2..-3, 1.5..4, 0..0])',
+  ],
+  ['a list of ranges', 'let r = [1..11, 2..12]\nprint(r, r[1], [r[1]], [r])'],
+  [
+    'a field',
+    show + 'let r = {a: 1..11, b: 2}\nshow(r)\nshow(r.a)\nshow([r.a])',
+  ],
+  ['a function result', show + 'function f(n) { [1..n, 2..n] }\nshow(f(11))'],
+  [
+    'a failed check',
+    'function check(name, actual, expected) {\n' +
+      'if actual != expected { print(name, actual, expected) } }\n' +
+      'check("a", [1..3], [1..14])\ncheck("b", 1..3, 1..14)\n' +
+      'check("c", {a: 1..3}, {a: 1..14})',
+  ],
+  // An operator that gives a list keeps the ranges that it holds.
+  [
+    'a list that keeps its ranges',
+    'let r = [1..12, 1..11]\nprint(append(r, 1..3), insert(r, 1, 1..3))\n' +
+      'print(listFrom(r), [...r, 3..4], values({a: 1..3}), fill(1..3, 2))',
+  ],
+  [
+    'a list that grows',
+    'let r = []\nfor i in 1..3 { r = append(r, 1..i) }\nprint(r, r[2])',
+  ],
+  // A lazy view computes the ranges that it holds, at each level.
+  [
+    'ranges in a view',
+    'let r = [1..12, 1..11]\nprint(reverse(r), map(x => x, r), [x for x in r])\n' +
+      'print([[1..n] for n in 1..2], map(x => (x, 1..x), [2, 12]))',
+  ],
+  [
+    'ranges in a view that a list holds',
+    'let r = [1..12, 1..11]\nprint([reverse(r), map(x => 1..x, [3, 12])])\n' +
+      'let n = 12\nlet s = [1..k for k in 11..n]\nprint(s, s[1], [s])',
+  ],
+  // The elements of a range are not a range.
+  [
+    'a list computed from a range',
+    'print([takeWhile(1..11, x => true), take(1..11, 11), listFrom(1..11), (1..11) + 1])',
+  ],
+  [
+    'arithmetic on a range from a list',
+    'let r = [1..110, listFrom(1..110)]\nprint(r[1] + 1, r[1] * 2 + 1)\n' +
+      'print(r[2] + 1, r[1] > 3)\nlet a = r[1] + 1\nprint(a)',
+  ],
+  [
+    'a range with a step',
+    show +
+      'let z = Range(1, 21, 2)\nshow([z, z])\nshow(z)\n' +
+      'print([Range(1, 5), Range(5, 1), Range(4), Range(5, 1, -2), Range(1, 3, 1)])',
+  ],
+  ['a selection', 'let r = [1..12, 1..11, 3..4]\nprint(r[1..2], [r[1..1]])'],
+  // The argument can be a view, so its ranges show their elements.
+  [
+    'an argument that is not known',
+    show +
+      'let r = {f: xs => map(k => 1..k, xs), g: n => 1..n}\nshow(r.f([2, 13]))\n' +
+      'show(r.g(13))\nshow(permutations([1..2, 1..3]))\nlet c = 1\n' +
+      'show(if c > 0 { map(k => 1..k, [2, 3]) } else { [[1, 2]] })',
+  ],
+  [
+    'a literal with a view that a variable holds',
+    show + 'let r = [i for i in 1..11]\nshow([r, 1..11])',
+  ],
+  ['a loop', 'for r in [1..3, 2..12] { print(r, [r], (r, 1)) }'],
+  ['destructuring', 'let (a, b) = (1..12, 5)\nprint(a, [a])'],
+  ['branches', 'let c = 1\nprint(if c > 0 { [1..11] } else { [[1, 2]] })'],
+  [
+    'a function in a parameter',
+    show +
+      'function app(f, x) { f(x) }\nshow(app(x => map(y => y, x), 1..11))\n' +
+      'show(app(x => map(y => y + 1, x), 1..12))',
+  ],
+])('the text of a range matches the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(source + '\n42');
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
 test.each([
   // One variable holds a list and a view at different times.
   `let xs = ${literal}\nprint(xs)\nxs = reverse(xs)`,
-  // The interpreter writes a range inside a literal as `1..11`.
-  'print((1..11, 2))',
-  'print(listFrom([1..11]))',
   // The canonical form of the sum is the range.
   'print((1..11) + 0)',
+  // CE-4295: arithmetic that disappears can leave the original view.
+  long + 'let a = insert(xs, 1, 5) + 0\nprint(a)',
+  long + 'let a = deleteAt(xs, 1) * 1\nprint(a)',
+  long + 'let a = xs * 2 > xs\nprint(a)',
+  // A view inserted as a single element has its own display rules.
+  long + 'let a = insert(xs, 2, reverse(xs))\nprint(a)',
+  long + 'let a = replaceAt(xs, 2, insert(xs, 1, 5))\nprint(a)',
+  // The element can be a range, and then the result is a view.
+  'let r = [1..12, 1..3]\nfunction g(i) { append(r[i], 4) }\nprint(g(1))',
+  // The program cannot compute the elements.
+  'print([1..oo])',
   // The calls of a function value, or of a pipe stage, are not known.
   'let f = xs => print(xs)\nf(1..11)',
   'function show(xs) { print(xs) }\n1..11 |> show(_)',
+  // Only the value tells whether the pipe gives a list.
+  'function f(x) { 7 }\nfunction g(v) { print(v |> f |> f) }\ng(1..11)',
+  'function f(x) { 7 }\nfunction g(v) { print(v |> f) }\ng(1..11)',
+  'function f(x) { 7 }\nfunction g(v) { let w = v |> f\nprint(w) }\ng(1..11)',
+  'function f(x) { 7 }\nfunction g(v) { v |> f }\nprint(g(1..11))',
+  'function f(x) { 7 }\nfunction g(v) { if true { v |> f } else { 1 } }\nprint(g(1..11))',
   // An effect in the elements of the function result lists the view.
   'function roll(n) { [floor(random()) for i in 1..n] }\nprint(reverse(roll(12)))',
   // A recursive call with another argument has another result.
@@ -207,6 +499,122 @@ test.each([
     kind: 'declined',
     message: expect.stringContaining('Cannot tell whether `print` shows'),
   });
+});
+
+// CE-4299
+test('a quantity and a typed array print as in the interpreter', () => {
+  const text = ['3 m', 'arrayFrom([1, 2, 3], "number")'];
+  expect(
+    printed('print(quantity(3, "m"))\nprint(arrayFrom([1,2,3]))\n42')
+  ).toEqual({ interpreted: text, compiled: text, value: 42 });
+});
+
+test.each([
+  // The unit is canonical, and its order is not the order of the source.
+  ['units', 'print(quantity(3, "J/(kg*K)"), quantity(2, "1/s"), 5 km/h)'],
+  [
+    'computed units',
+    'print(quantity(3, "m") * quantity(2, "s"), quantity(3, "m")^2, unitConvert(3 km, "m"))',
+  ],
+  [
+    'roots of a unit',
+    'print(sqrt(quantity(9, "m/s")), quantity(4, "m")^(3/2), quantity(8, "m")^(1/3))',
+  ],
+  [
+    'a number divided by a quantity',
+    'print(4 / quantity(2, "s"), 6 / quantity(2, "m/s"))',
+  ],
+  // CE-4257
+  [
+    'a reciprocal of a product of units',
+    'print(0.5 / (quantity(2, "m") * quantity(1, "s")), quantity(-2, "1/(m*s^2)"))',
+  ],
+  [
+    'a fractional power of a unit',
+    'print(quantity(-2.5, "m^(3/2)"), 2 / sqrt(quantity(1, "Hz")), quantity(1 + i, "m^(1/2)"))',
+  ],
+  ['a complex magnitude', 'print(quantity(1 + i, "m"))'],
+  [
+    'quantities in a collection',
+    'print([quantity(3, "m")], (quantity(3, "m"), 1), {a: quantity(3, "m")})',
+  ],
+  ['a view of quantities', 'print([quantity(k, "m") for k in 1..12])'],
+  [
+    'an interpolation',
+    'let s = "{quantity(3, "m")} {arrayFrom([1])}"\nprint(s)',
+  ],
+  ['the keys of `counts`', 'print(counts([quantity(3, "m")]))'],
+  ['infinity', 'print(-infinity, "{infinity}")'],
+  // The interpreter reads the type of the cells from the static type.
+  [
+    'the types of cells',
+    'print(arrayFrom(["a"]), arrayFrom([]), arrayFrom([(1, 2)]), arrayFrom([1, "a"]), arrayFrom([1], "real|string"))',
+  ],
+  ['a string type', 'print(arrayFrom(["a"], "\\"a\\"|\\"b\\""))'],
+  [
+    'a type of the program',
+    'type P = tuple<x: real, y: real>\nprint(arrayFrom([P(1, 2)]))',
+  ],
+  ['a long array', 'print(arrayFrom(1..16), arrayFrom(1..17))'],
+  ['a stored cell', 'let a = arrayFrom([1, 2])\na[1] = 7\nprint([a], (a, 1))'],
+  [
+    'an array that holds itself',
+    'let a = arrayFrom([1, 2], "any")\na[1] = a\nprint(a)\na[1] = [a]\nprint(a)',
+  ],
+  [
+    'an array made from a parameter',
+    'function f(xs) { print(arrayFrom(xs)) }\nf([1, 2])',
+  ],
+  [
+    'a copy of an array with no cell type',
+    'function f(xs: array) { print(arrayFrom(xs)) }\nf(arrayFrom([1, 2], "integer"))',
+  ],
+  [
+    'an array made in a pipe',
+    'print([1, 2] |> arrayFrom(_), [1, 2] |> arrayFrom(_, "real"))',
+  ],
+  [
+    'swapped arrays',
+    'let a = arrayFrom([1])\nlet b = arrayFrom([2], "number")\nswap(a, b)\nprint(a, b)',
+  ],
+  [
+    'an object and a record',
+    'type R = record{n: integer, m: string}\ntype S = object{r: R, n: integer}\n' +
+      'let s = S(r: R(1, "b"), n: 2)\nprint(s, [s])',
+  ],
+  [
+    'an empty dictionary',
+    'type S = object{data: any}\nprint({}, {a: {}}, S(data: {}))',
+  ],
+  [
+    'an object that holds itself',
+    'type S = object{n: any}\nlet s = S(n: 1)\ns.n = s\nprint("{s}")',
+  ],
+])('the text of a value matches the interpreter: %s', (_name, source) => {
+  const { interpreted, compiled } = printed(source + '\n42');
+  expect(interpreted.length).toBeGreaterThan(0);
+  expect(compiled).toEqual(interpreted);
+});
+
+test.each([
+  'print([1, 2] |> arrayFrom)',
+  'print(arrayFrom([1, 2]) |> x => x)',
+  'let make = arrayFrom\nprint(make([1, 2]))',
+])('an array with an undetermined cell type declines: %s', (source) => {
+  expect(
+    compileEpsil('print(1)\n' + source, { structured: true })
+  ).toMatchObject({
+    kind: 'declined',
+    message: expect.stringContaining('Cannot tell the type of the cells'),
+  });
+});
+
+test('an undetermined cell type compiles when no text shows it', () => {
+  const result = compileEpsil('let a = [1, 2] |> arrayFrom\na[2]', {
+    structured: true,
+  });
+  if (result.kind !== 'compiled') throw Error(result.message);
+  expect(result.program.link({}).run()).toBe(2);
 });
 
 test('parallel passes may execute in clause order, with fresh reductions', () => {

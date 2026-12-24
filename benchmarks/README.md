@@ -527,6 +527,18 @@ milliseconds include parsing, evaluation and formatting in a single pass
 without warmup. Engine initialization and JSON output are excluded. Repeat
 in separate processes to check timing variation.
 
+## Definition lookup after a redeclaration
+
+Run `node --import tsx benchmarks/definition-lookup.mjs <baseline-checkout>`
+under the box lock. Use a baseline that includes CE-4249. Add `--smoke` to
+check results without reporting times. Each checkout runs in its own process.
+The processes alternate for nine warmups and 21 measured rounds per case.
+The output gives median milliseconds for four million definition reads and
+1,000 assignments and evaluations of `x² + 3x + 2` with alternating inputs.
+Compare checkouts within each case. The first case starts with fresh engines,
+the second replaces a function in another engine, and the third replaces
+one in the engine being measured.
+
 ## Caches of evaluated values (`evaluation-caches.ts`)
 
 A **self-comparison** harness: twelve workloads, each aimed at one or more of

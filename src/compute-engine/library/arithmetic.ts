@@ -19,7 +19,6 @@ import {
   checkOperandType,
   checkTypes,
   checkNumericArgs,
-  absentableCollectionOperandValue,
   absentScalarMarker,
   checkArity,
   hasAbsentScalarOperand,
@@ -8979,17 +8978,31 @@ function evaluateDirichletBeta(
  * operand computes, and a lazy view over such an operand is not finite
  * before its source is evaluated, so the fold stayed unevaluated:
  * `Sum(Map(f, At(x, 7)))` for a list `x` with no seventh row, and
- * `Product(xs{c})` with `c` false. The operand is read with
- * `absentableCollectionOperandValue` (`validate.ts`).
+ * `Product(xs{c})` with `c` false.
  */
 function withAbsentableOperandResolved(
   ops: ReadonlyArray<Expression>
 ): ReadonlyArray<Expression> | undefined {
   if (ops.length !== 1 || ops[0] === undefined) return ops;
-  const value = absentableCollectionOperandValue(ops[0]);
-  if (value === undefined) return ops;
-  if (isAbsentScalarSymbol(value)) return undefined;
-  return [value];
+  if (!isAbsentableCollectionOperand(ops[0])) return ops;
+  return absentableOperandReplaced(ops, ops[0].evaluate());
+}
+
+/**
+ * The result of `withAbsentableOperandResolved` for `x`, the evaluated
+ * operand. An operand whose value is a restriction with a condition that is
+ * not decided, `If(c, xs)`, is replaced by that value: `Sum` then reads the
+ * condition (`Sum(If(c, [1, 2]) + 1)` is `If(c, 5, Missing)`), and an
+ * asynchronous handler in `xs` does not run a second time.
+ */
+function absentableOperandReplaced(
+  ops: ReadonlyArray<Expression>,
+  x: Expression
+): ReadonlyArray<Expression> | undefined {
+  if (isAbsentScalarSymbol(x)) return undefined;
+  return isRestriction(x) || settledAbsentableValue(x) !== undefined
+    ? [x]
+    : ops;
 }
 
 /**
@@ -9014,11 +9027,13 @@ function withAbsentableOperandResolvedAsync(
 ): Promise<ReadonlyArray<Expression> | undefined> | undefined {
   if (ops.length !== 1 || ops[0] === undefined) return undefined;
   if (!isAbsentableCollectionOperand(ops[0])) return undefined;
+  // The value of an operand that applies an operator with only an
+  // `evaluateAsync` handler is always kept (an error, for example), so that
+  // the handler does not run again.
+  const awaited = hasAsyncOnlyApplication(ops[0]);
   return evaluate(ops[0]).then((x) => {
-    const value = settledAbsentableValue(x);
-    if (value === undefined) return ops;
-    if (isAbsentScalarSymbol(value)) return undefined;
-    return [value];
+    const resolved = absentableOperandReplaced(ops, x);
+    return awaited && resolved === ops ? [x] : resolved;
   });
 }
 
@@ -18105,6 +18120,8 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           const resolved = await pending;
           if (resolved === undefined) return ce.Missing;
           ops = resolved;
+          const refusal = errorValue(ops[0], { operator: 'Product', index: 1 });
+          if (refusal !== undefined) return refusal;
         }
         if (ops.length === 1) {
           const refusal = heldTupleReduction(ops[0]);
@@ -18677,10 +18694,47 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
           const resolved = await pending;
           if (resolved === undefined) return engine.Missing;
           first = resolved[0];
+          const refusal = errorValue(first, { operator: 'Sum', index: 1 });
+          if (refusal !== undefined) return refusal;
         }
         if (rest.length === 0) {
           const refusal = heldTupleReduction(first);
           if (refusal !== undefined) return refusal;
+        }
+        // A restricted list whose condition is not decided is summed under its
+        // condition, with `Missing` as its else branch: as in the synchronous
+        // handler.
+        if (rest.length === 0 && first !== undefined && isRestriction(first)) {
+          const exact = awaitedOperandOptions(options, {
+            numericApproximation: false,
+          });
+          const awaited = hasAsyncOnlyApplication(first);
+          const value = await first.evaluateAsync(exact);
+          const held = restrictionParts(value);
+          // Each step after an `await` runs in the context of this evaluation.
+          const pendingSum = engine.withEvaluationContext(exact, () =>
+            held?.value.isCollection
+              ? engine
+                  ._fn('Sum', [held.value])
+                  .evaluateAsync(awaitedOperandOptions(options))
+              : undefined
+          );
+          if (held !== undefined && pendingSum !== undefined) {
+            const sum = await pendingSum;
+            return engine.withEvaluationContext(exact, () =>
+              engine
+                ._fn('If', [held.condition, sum, engine.Missing])
+                .evaluateAsync(exact)
+            );
+          }
+          // The condition was decided. The value is kept, so that a handler
+          // that is only asynchronous does not run again.
+          if (awaited) {
+            if (isAbsentScalarSymbol(value)) return engine.Missing;
+            const refusal = errorValue(value, { operator: 'Sum', index: 1 });
+            if (refusal !== undefined) return refusal;
+            first = value;
+          }
         }
         // A view over a source that is not a collection value yet: as in the
         // synchronous handler. (CE-97.1)

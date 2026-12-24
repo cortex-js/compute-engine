@@ -172,6 +172,87 @@ function scalar(t: number) -> number | tuple<number, number> { t^2 }
     expect(at3.nops).toBe(2);
   });
 
+  // The derivative of a value of a declared point type is a plain point, with
+  // and without compilation.
+  describe.each(['auto', 'off'] as const)(
+    'a function that returns a value of a declared point type (CE-4333), jit %s',
+    (jit) => {
+      const run = (source: string) => {
+        const ce = new ComputeEngine();
+        if (jit === 'off') ce.jit = 'off';
+        const r = executeEpsil(ce, source);
+        expect(r.diagnostics).toEqual([]);
+        return r.value;
+      };
+      const derivative = ['Tuple', expect.closeTo(1, 9), expect.closeTo(6, 9)];
+
+      test('the derivative is a point, and the value keeps its type', () => {
+        const value = run(`type P = tuple<number, number>
+function f(t: number) -> P { P(t, t^2) }
+(nd(f, 3), f(3))`);
+        expect(value.json).toEqual(['Tuple', derivative, ['P', 3, 9]]);
+      });
+
+      test.each([
+        [
+          'named fields',
+          `type P = tuple<x: number, y: number>
+function f(t: number) -> P { P(t, t^2) }`,
+        ],
+        [
+          'fields with the names of the parts of a complex number',
+          `type P = tuple<re: number, im: number>
+function f(t: number) -> P { P(t, t^2) }`,
+        ],
+        [
+          'a result declared any',
+          `type P = tuple<x: number, y: number>
+function f(t: number) -> any { P(t, t^2) }`,
+        ],
+        [
+          'no declared result',
+          `type P = tuple<number, number>
+function f(t: number) { P(t, t^2) }`,
+        ],
+        [
+          'a type defined by another type',
+          `type P = tuple<number, number>
+type Q = P
+function f(t: number) -> Q { Q(P(t, t^2)) }`,
+        ],
+        [
+          'a type defined by an alias',
+          `type alias A = tuple<number, number>
+type P = A
+function f(t: number) -> P { P((t, t^2)) }`,
+        ],
+        [
+          'a type with a parameter',
+          `type P<T> = tuple<T, T>
+function f(t: number) -> P<number> { P(t, t^2) }`,
+        ],
+      ])('%s', (_, source) => {
+        expect(run(source + '\nnd(f, 3)').json).toEqual(derivative);
+      });
+
+      test('a function that returns a record stays unevaluated', () => {
+        const value = run(`function f(t: number) -> any { {x: t, y: t^2} }
+nd(f, 3)`);
+        expect(value.json).toEqual(['ND', 'f', 3]);
+      });
+
+      test('the derivative of a literal is an operand of a sum of points', () => {
+        const value = run(`type P = tuple<number, number>
+nd(t => P(t, t^2), 3) + (1, 1)`);
+        expect(value.operator).toBe('Tuple');
+        expect(value.ops!.map((x) => x.re)).toEqual([
+          expect.closeTo(2, 9),
+          expect.closeTo(7, 9),
+        ]);
+      });
+    }
+  );
+
   test('a function with no clause for a number stays unevaluated', () => {
     const r = executeEpsil(
       new ComputeEngine(),

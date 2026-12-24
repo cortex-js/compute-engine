@@ -39,6 +39,7 @@ import {
   isFreeCallHead,
   freeBinding,
 } from './type-guards.js';
+import { holdsFunction } from './definition-guards.js';
 import {
   ANONYMOUS_SLOT_NAMES,
   functionLiteralParameterNames,
@@ -65,7 +66,11 @@ import {
   isQualifiedName,
   shadowedLibraryNames,
 } from '../library-shadowing.js';
-import { staticBindingIn, staticParentOf } from '../static-typing-view.js';
+import {
+  inStaticTypingView,
+  staticBindingIn,
+  staticParentOf,
+} from '../static-typing-view.js';
 import {
   beforeDefinitionWrite,
   registerDefinitionSideTable,
@@ -186,6 +191,148 @@ export function markCallableHome(def: BoxedDefinition, scope: Scope): void {
   if (callableHomes.has(half)) return;
   beforeDefinitionWrite(half);
   callableHomes.set(half, scope);
+}
+
+/** The binding record of a function that a program declared again: the name,
+ * the scope that held the record, and the record that took its place there. */
+type ReplacedFunctionRecord = BoxedDefinition & {
+  _replacedIn?: { scope: Scope; name: string; by: BoxedDefinition };
+};
+
+/**
+ * Record that a program replaced `def`, the binding record that `scope` held
+ * for `name`, by the record `by`. Does nothing unless `def` is an operator
+ * definition (a function made with `function`). A call or a callback that was
+ * boxed with `def` then has the definition that `scope` holds
+ * (`currentDefinition()`).
+ *
+ * The definition loses its callable home: `detachedDefinition()` shares it,
+ * and must not lead to the new definition.
+ */
+export function noteReplacedFunction(
+  ce: ComputeEngine,
+  def: BoxedDefinition,
+  scope: Scope,
+  name: string,
+  by: BoxedDefinition
+): void {
+  if (!('operator' in def)) return;
+  beforeDefinitionWrite(def.operator);
+  callableHomes.delete(def.operator);
+  (def as ReplacedFunctionRecord)._replacedIn = { scope, name, by };
+  ce._hasReplacedFunction = true;
+}
+
+/**
+ * The definition of an occurrence that was boxed with the record `def`. It is
+ * `def`, unless a program declared the name of a function again
+ * (`noteReplacedFunction()`): then it is the definition that the scope holds
+ * now. After `function f(x) { x + 1 }` and `function g() { f(1) }`, a later
+ * `let f = (x) => x + 100` changes the function that `g` calls.
+ *
+ * Until the declaration gives the new variable its value, an evaluation reads
+ * the definition before it (`definitionBeforeValue()`): `let f = g(1)` calls
+ * the earlier function.
+ */
+export function currentDefinition(
+  ce: ComputeEngine,
+  def: BoxedDefinition
+): BoxedDefinition {
+  const replaced = (def as ReplacedFunctionRecord)._replacedIn;
+  // A refused declaration put `def` back in the scope, and `ce.undeclare()`
+  // can then remove it: it leaves a value definition in the record.
+  if (replaced === undefined || !('operator' in def)) return def;
+  const found = replaced.scope.bindings.get(replaced.name) ?? replaced.by;
+  if (found === def) return def;
+  return definitionBeforeValue(ce, found) ?? currentDefinition(ce, found);
+}
+
+/** For the record of a variable that a program declared again, the record
+ * that it replaced (`notePrecedingDefinition()`). */
+const precedingDefinitions = new WeakMap<BoxedDefinition, BoxedDefinition>();
+
+/** Whether `def` is a variable whose declaration has not given its value. */
+function awaitsDeclaredValue(def: BoxedDefinition): boolean {
+  return (
+    'value' in def &&
+    def.value._initializedByDeclaration === true &&
+    def.value.storedValue === undefined
+  );
+}
+
+/** Record that a program replaced `earlier` by `def`, the record of a new
+ * variable that has no value yet. Only the last record that has a value is
+ * kept, so the records of a session do not form a chain. */
+export function notePrecedingDefinition(
+  def: BoxedDefinition,
+  earlier: BoxedDefinition
+): void {
+  const preceding = awaitsDeclaredValue(earlier)
+    ? precedingDefinitions.get(earlier)
+    : earlier;
+  precedingDefinitions.delete(earlier);
+  if (preceding !== undefined) precedingDefinitions.set(def, preceding);
+}
+
+/**
+ * Run `fn` before the variable `def` gets its first value, when its
+ * declaration replaced a function. In `fn`, a call of the name reads that
+ * function, also when the declaration gives no value (`let f`).
+ */
+export function beforeFunctionIsReplaced(
+  def: BoxedDefinition,
+  fn: () => void
+): void {
+  const earlier = precedingDefinitions.get(def);
+  if (
+    earlier === undefined ||
+    !('value' in def) ||
+    def.value.storedValue !== undefined ||
+    !('operator' in earlier || holdsFunction(earlier))
+  )
+    return;
+  const initialized = def.value._initializedByDeclaration;
+  def.value._initializedByDeclaration = true;
+  try {
+    fn();
+  } finally {
+    def.value._initializedByDeclaration = initialized;
+  }
+}
+
+/**
+ * The definition that `def` replaced, while `def` is a variable that a program
+ * declared again and that has no value yet. `undefined` otherwise. In
+ * `let r = g(1)`, before a `let f = …` of the same program, the call of `f` in
+ * the body of `g` reads the earlier `f`.
+ *
+ * A type computation reads the new definition, because the statements of the
+ * program are typed before any of them runs.
+ */
+export function definitionBeforeValue(
+  ce: ComputeEngine,
+  def: BoxedDefinition
+): BoxedDefinition | undefined {
+  const preceding = precedingDefinitions.get(def);
+  if (
+    preceding === undefined ||
+    !awaitsDeclaredValue(def) ||
+    inStaticTypingView(ce)
+  )
+    return undefined;
+  return preceding;
+}
+
+/**
+ * A record with the definition of `def`, for the initializer that declares
+ * its name again. `noteReplacedFunction()` does not mark this record, so a
+ * name in the initializer keeps the earlier function after the declaration:
+ * after `let f = f`, `f(1)` calls the earlier `f`, and not itself. A value
+ * definition is returned as it is: the value of the variable is read when the
+ * initializer runs.
+ */
+export function detachedDefinition(def: BoxedDefinition): BoxedDefinition {
+  return 'operator' in def ? { operator: def.operator } : def;
 }
 
 // The binding records of the declarations of a program that were refused,
@@ -510,7 +657,9 @@ export function callableBindingInContext(
       candidate === half ||
       (home !== undefined && scopeStandsFor(scope, home))
     )
-      return found;
+      return candidate === half
+        ? found
+        : (definitionBeforeValue(ce, found) ?? found);
   }
   if ('value' in own) {
     // A fact that a `resolveSymbol` callback of `ce.parse()` gave (`f` of
@@ -1172,11 +1321,15 @@ export function rewriteWithBinders(
     // quotations. Structural rewrites still reach all syntax.
     capture?: boolean;
     copied?: CopiedNode;
+    // True for a function node that the walk returns as it is.
+    keep?: (node: Expression) => boolean;
   }
 ): Expression {
   if (isSymbol(expr)) return visit(expr, shadowed);
 
   if (!isFunction(expr) && !isDictionary(expr)) return expr;
+  if (options?.keep !== undefined && isFunction(expr) && options.keep(expr))
+    return expr;
 
   // Written-out data (`_isLiteralData()`, decided once per node) holds no
   // symbol and binds nothing, so only `visitApplication` could change it.

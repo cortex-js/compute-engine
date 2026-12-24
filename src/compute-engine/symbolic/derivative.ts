@@ -1,4 +1,6 @@
 import { bindNestedIntegral } from '../boxed-expression/prepare-quotation.js';
+import { isFormulaHead } from '../boxed-expression/quotation.js';
+import { pointVariableNames } from '../boxed-expression/binding-sites.js';
 import { apply, isApplicableDef } from '../function-utils.js';
 import {
   checkDeadlineEvery,
@@ -11,6 +13,12 @@ import {
 } from '../boxed-expression/matrix-operand.js';
 import { restrictionParts } from '../boxed-expression/conditional-value.js';
 import { inFormulaCaller } from '../boxed-expression/hidden-values.js';
+import {
+  holdsSpreadArgument,
+  holdsSpreadInBinder,
+  isSpreadArithmetic,
+  withSpreadsWrittenOut,
+} from '../boxed-expression/computed-spread.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { asSmallInteger } from '../boxed-expression/numerics.js';
 import { expandOrthogonalPolynomial } from './orthogonal-expansion.js';
@@ -49,11 +57,14 @@ import {
   collectBinderNames,
   namesReadByCalledFunctions,
   isOperatorDef,
+  isValueDef,
   liftIntegrand,
   rebindEscaping,
   isClosedFormCandidate,
   isTransformerCall,
   reduceClosedFormCall,
+  ownBoundNames,
+  renameBinderCapturingCalls,
   withValueShield,
   functionLiteralOfSymbol,
   isImpureHostDefinition,
@@ -1141,6 +1152,154 @@ function userFunctionBody(
     map[sym(w)!] = args[i];
   });
   return body.subs(map);
+}
+
+/**
+ * `expr` with each call of a user function that reads one of the `names`
+ * replaced by its value, with the `names` shielded. The value holds the values
+ * of the parameters and the locals that the function reads, also when its body
+ * has several statements and cannot be written in place of the call: with
+ * `g(c) = { let f = z => { let w = z; w*c }; D(f(x), x) }`, the `f(x)` of
+ * `g(x)` is `x*x`.
+ *
+ * The variable of a derivative inside `expr` is shielded too, and does not
+ * capture a name of the value: the `x` of the value is that variable, as in
+ * `D(D(f(x), x), x)`.
+ *
+ * `enclosing` holds the names bound around `expr`.
+ *
+ * A call is kept when its function is recursive, not pure or has no function
+ * literal, and when its value holds a function: that function reads the
+ * locals of the call. It is also kept when a name of an argument is the
+ * variable of a derivative or an indefinite integral of the function, as in
+ * `dd(x)` with `dd(a) = D(a*x^3, x)`: the two variables cannot be told apart.
+ */
+export function withEvaluatedCalls(
+  expr: Expression,
+  names: ReadonlyArray<string>,
+  enclosing?: ReadonlySet<string>
+): Expression {
+  const ce = expr.engine;
+  const inner = innerPointVariables(expr);
+  const shielded = [...new Set([...names, ...inner])];
+  return rewriteWithBinders(
+    expr,
+    (s) => s,
+    enclosing,
+    false,
+    undefined,
+    (app, args, shadowed) => {
+      const read = namesReadByCalledFunctions(app);
+      if (!shielded.some((name) => read.has(name))) return undefined;
+      // A binder that was not renamed would capture a name of the value.
+      if (
+        shadowed &&
+        [...read].some((name) => shadowed.has(name) && !inner.has(name))
+      )
+        return undefined;
+      return withCallableBinding(app, () => {
+        const fn = ce.symbol(app.operator);
+        if (!isUserFunction(fn) || isRecursiveUserFunction(fn))
+          return undefined;
+        // A protocol member and a host function have no literal.
+        if (userFunctionLiteral(fn) === undefined) return undefined;
+        const clashes = (e: Expression) =>
+          [...(pointVariableNames(e) ?? [])].some((name) =>
+            args.some((arg) => arg.has(name))
+          );
+        if (reaches(fn, clashes)) return undefined;
+        const call = ce.function(app.operator, [...args]);
+        if (!call.isPure) return undefined;
+        const value = withValueShield(ce, shielded, () => call.evaluate());
+        return value.operator === app.operator ||
+          holdsFunctionValue(value) ||
+          reaches(value, clashes)
+          ? undefined
+          : value;
+      });
+    },
+    renamedCapturingBinder
+  );
+}
+
+/** `node` with new names for the variables that would capture a name read by a
+ * call below it, or `undefined` when there is none. The variable of a calculus
+ * operator is not renamed: it is the name that the call reads. */
+function renamedCapturingBinder(node: Expression): Expression | undefined {
+  if (isFormulaHead(node.operator)) return undefined;
+  const renamed = renameBinderCapturingCalls(node);
+  return renamed === node ? undefined : renamed;
+}
+
+/**
+ * `expr` with {@link withEvaluatedCalls} applied to each `D` inside it, as in
+ * `integrate(D(f(x), x), (x, 0, 1))`.
+ */
+export function withEvaluatedCallsInDerivatives(
+  expr: Expression,
+  names: ReadonlyArray<string>
+): Expression {
+  return rewriteWithBinders(
+    expr,
+    (s) => s,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    (node, shadowed) => {
+      if (node.operator !== 'D') return renamedCapturingBinder(node);
+      const evaluated = withEvaluatedCalls(node, names, shadowed);
+      return evaluated === node ? undefined : evaluated;
+    }
+  );
+}
+
+/** The variables of the derivatives and the indefinite integrals written in
+ * `expr`, without a name that another binder of `expr` (a `Sum`, a function
+ * literal) binds too: that binder can capture the name. */
+function innerPointVariables(expr: Expression): ReadonlySet<string> {
+  const points = new Set<string>();
+  const others = new Set<string>();
+  const visited = new Set<Expression>();
+  const formulas = new Set<Expression>();
+  const pending: Expression[] = [expr];
+  while (pending.length > 0) {
+    const e = pending.pop()!;
+    if (visited.has(e)) continue;
+    visited.add(e);
+    if (!isFunction(e) || e._numericStore !== undefined) continue;
+    const point = pointVariableNames(e);
+    for (const name of point ?? []) points.add(name);
+    if (point !== undefined && isFunction(e.op1, 'Function'))
+      formulas.add(e.op1).add(e.op1.op1);
+    if (!formulas.has(e))
+      for (const name of ownBoundNames(e))
+        if (!point?.has(name)) others.add(name);
+    pending.push(...e.ops);
+  }
+  for (const name of others) points.delete(name);
+  return points;
+}
+
+/** Whether `expr` holds a function literal that is not the formula of a
+ * calculus operator. */
+function holdsFunctionValue(expr: Expression): boolean {
+  const visited = new Set<Expression>();
+  const pending: Expression[] = [expr];
+  while (pending.length > 0) {
+    const e = pending.pop()!;
+    if (visited.has(e)) continue;
+    visited.add(e);
+    if (isDictionary(e)) pending.push(...e.values);
+    if (!isFunction(e) || e._numericStore !== undefined) continue;
+    if (e.operator === 'Function') return true;
+    const [first, ...rest] = e.ops;
+    pending.push(...rest);
+    if (isFormulaHead(e.operator) && isFunction(first, 'Function'))
+      pending.push(first.op1);
+    else if (first !== undefined) pending.push(first);
+  }
+  return false;
 }
 
 /**
@@ -3482,6 +3641,15 @@ function accessorOfContainerDerivative(
   return accessed.isValid ? accessed : undefined;
 }
 
+/** The operators whose derivative rule multiplies their operands, and so merges
+ * the factors of a product among them. */
+const MERGES_FACTORS: ReadonlySet<string> = new Set([
+  'Multiply',
+  'Divide',
+  'Negate',
+  'Power',
+]);
+
 /** The differentiation rules themselves. Always reached through
  * `differentiate()`, which applies the depth and size guards. */
 function differentiateNode(
@@ -3544,6 +3712,39 @@ function differentiateNode(
   // test the rules below took `f(x)` as a constant and returned 0: `D(f(x),
   // f)` was 0, and `Derivative(Apply, 1, 0)` was `(x_1, x_2) ↦ 0`.
   if (expr.operator === v) return undefined;
+
+  // The rules read the arguments of a call by position, so a spread argument is
+  // written out first. The elements can depend on values that the
+  // dependencies of `expr` do not record (the count of `take(xs, n)`).
+  // An operand is read too, because a product merges the factors of a product
+  // in it.
+  const inBinder = holdsSpreadInBinder(expr);
+  if (
+    inBinder ||
+    holdsSpreadArgument(expr) ||
+    expr.ops.some(holdsSpreadArgument)
+  ) {
+    noteHiddenValueRead();
+    noteStateReads(undefined);
+    const written = withSpreadsWrittenOut(expr, [v]);
+    if (written !== expr) {
+      recordD(trace, expr, v, 'derivative.rewrite', () =>
+        dPlaceholder(written, v)
+      );
+      return differentiate(written, v, depth + 1, trace);
+    }
+    if (
+      inBinder ||
+      holdsSpreadArgument(expr) ||
+      (MERGES_FACTORS.has(expr.operator) && expr.ops.some(isSpreadArithmetic))
+    )
+      // The derivative of a point has as many components as the point.
+      return expr.operator === 'Tuple' ||
+        expr.operator === 'PointList' ||
+        dependsOnVariable(expr, v)
+        ? undefined
+        : ce.Zero;
+  }
 
   // The rules below select an operator by its NAME. A user definition that
   // shadows a library operator (`Sinh(x) := 3x`), or a caller library that
@@ -5161,13 +5362,28 @@ function containsOperator(expr: Expression, op: string): boolean {
  * walked once.
  */
 function reachesUserFunction(expr: Expression, name: string): boolean {
+  return reaches(
+    expr,
+    (e) => (isFunction(e) ? e.operator : sym(e)) === name,
+    (callee) => callee.symbol === name
+  );
+}
+
+/** Whether `test` accepts a node of `expr`, or of the literal of a user function
+ * that `expr` names, at any depth, or whether `testCallee` accepts the symbol of
+ * a function that is called there. */
+function reaches(
+  expr: Expression,
+  test: (node: Expression) => boolean,
+  testCallee?: (callee: Expression & SymbolInterface) => boolean
+): boolean {
   const ce = expr.engine;
   // The functions whose body is walked already, keyed by their definition:
   // two calls of one name can denote two different functions (a call made
   // before a scope that declares another function of that name was pushed,
-  // and a call made in that scope). A call of `name` itself is a recursion
-  // whatever its definition: the test is by name, which can only answer
-  // `true` more often.
+  // and a call made in that scope). For a recursion, a call of the function
+  // itself counts whatever its definition: the test is by name, which can only
+  // answer `true` more often.
   const followed = new Set<unknown>();
   const visited = new Set<Expression>();
   const pending: Expression[] = [expr];
@@ -5175,17 +5391,19 @@ function reachesUserFunction(expr: Expression, name: string): boolean {
     const e = pending.pop()!;
     if (visited.has(e)) continue;
     visited.add(e);
+    if (test(e)) return true;
     let callee: Expression | undefined;
     if (isSymbol(e)) callee = e;
     else if (isFunction(e)) {
-      if (e.operator === name) return true;
       if (e._numericStore === undefined) pending.push(...e.ops);
       // The callee is the binding the call was made with, not the binding
       // of the name in the current scope (`withCallableBinding()`).
       callee = withCallableBinding(e, () => ce.symbol(e.operator));
     }
+    // The attributes of a `Declare` hold the initial value of a local function.
+    else if (isDictionary(e)) pending.push(...e.values);
     if (callee === undefined || !isSymbol(callee)) continue;
-    if (callee.symbol === name) return true;
+    if (testCallee?.(callee)) return true;
     const definition =
       callee.operatorDefinition ?? callee.valueDefinition ?? callee.symbol;
     if (followed.has(definition)) continue;
@@ -6933,10 +7151,24 @@ function partialFromFunctionLiteral(
 }
 
 /**
+ * True when `name` is, in the current scope, a constant that boxing replaces by
+ * its value (`holdUntil: 'never'`), such as `i` or `e`: `ce.symbol(name)` is
+ * then the value, not a symbol.
+ */
+function isReplacedConstantName(
+  ce: Expression['engine'],
+  name: string
+): boolean {
+  const def = ce.lookupDefinition(name);
+  return isValueDef(def) && def.value.holdUntil === 'never';
+}
+
+/**
  * The body of the function literal `literal`, with the symbol named `holes[i]`
  * in place of its parameter `i`, when a function that the body calls reads a
- * free name equal to the name of a parameter. Otherwise `undefined`. The holes
- * must be declared in the current scope.
+ * free name equal to the name of a parameter, or when the name of a parameter
+ * is a constant in the current scope (`isReplacedConstantName()`). Otherwise
+ * `undefined`. The holes must be declared in the current scope.
  *
  * `differentiate()` expands the body of a called function and finds the
  * variable by its name. A parameter of a literal is another variable than a
@@ -6949,20 +7181,29 @@ function partialFromFunctionLiteral(
  * and a parameter other than the variable would bind a free `a` of its result
  * too.
  *
+ * `differentiate()` also makes the symbol of the variable by its name. For the
+ * parameter of `i ↦ i^3`, that gives the imaginary unit, and the derivative
+ * would be 0.
+ *
  * The variable of `D` is not replaced: `D(h(k), x)` follows the name `x` into
  * the body of `h` (`userFunctionBody()`).
  *
  * Also `undefined`, so that the caller differentiates in the parameter names,
  * when a parameter is not a symbol or a typed symbol, or when the body cannot
- * be reduced to one expression (`partialFromFunctionLiteral()`).
+ * be reduced to one expression (`partialFromFunctionLiteral()`). The result is
+ * `'decline'` instead when the name of a parameter is a constant in the current
+ * scope: differentiated in that name, the body would have the derivative 0.
  *
  * The name of a parameter can still be written in the body after the
  * replacement, because the body binds that name itself: the index of a `Sum`,
  * or the variable of a nested `D`, which `subs()` keeps in
- * `EvaluateAt(Function(D(…, a), a), _)`. Such a body is not differentiated in
- * terms of holes. The result is `undefined` when no called function reads the
- * name, and otherwise `'decline'`: no name separates the three variables, and
- * the caller leaves the derivative unevaluated.
+ * `EvaluateAt(Function(D(…, a), a), _)`. When a called function reads the name
+ * too, the result is `'decline'`: no name separates the three variables, and
+ * the caller leaves the derivative unevaluated. Otherwise such a body is
+ * differentiated in terms of holes only when the name of a parameter is a
+ * constant in the current scope. Declaring that name as a variable instead
+ * would capture the constant where a called function gives it when the
+ * derivative is computed (a `derivative` key that holds `i`).
  */
 export function literalBodyOverHoles(
   literal: Expression,
@@ -6971,20 +7212,28 @@ export function literalBodyOverHoles(
   if (!isFunction(literal, 'Function')) return undefined;
   const ce = literal.engine;
   const params = literal.ops.slice(1);
+  const names = params.map((p) => functionLiteralParameterName(p));
+  // A parameter that is a tuple pattern has no name.
+  const hasReplacedName = names.some(
+    (name) => name !== '' && isReplacedConstantName(ce, name)
+  );
+  const noHoles = hasReplacedName ? 'decline' : undefined;
   if (params.some((p) => !isSymbol(p) && !isFunction(p, 'Typed')))
-    return undefined;
+    return noHoles;
   const body = partialFromFunctionLiteral(
     ce,
     literal,
     holes.map((hole) => ce.symbol(hole))
   );
-  if (body === undefined) return undefined;
-  const names = params.map((p) => functionLiteralParameterName(p));
-  if (names.some((name) => body.has(name)))
-    return names.some((name) => dependsOnVariable(body, name, true))
-      ? 'decline'
-      : undefined;
-  return names.some((name) => dependsOnVariable(body, name)) ? body : undefined;
+  if (body === undefined) return noHoles;
+  if (names.some((name) => body.has(name))) {
+    if (names.some((name) => dependsOnVariable(body, name, true)))
+      return 'decline';
+    return hasReplacedName ? body : undefined;
+  }
+  return hasReplacedName || names.some((name) => dependsOnVariable(body, name))
+    ? body
+    : undefined;
 }
 
 /**
@@ -7218,7 +7467,10 @@ function valueHasDeclaredType(
  * Only the BOUND occurrences are renamed (the binding site and the uses that
  * the binder shadows): a free occurrence of the same name keeps its meaning.
  * The renamed expression is boxed again from its MathJSON form, so that each
- * binder gets a scope that binds the new name.
+ * binder gets a scope that binds the new name. A free symbol whose name is a
+ * constant in the current scope (`isReplacedConstantName()`), such as the
+ * parameter `i` of the function whose body is renamed, would be boxed as the
+ * value of the constant: a temporary name stands for it meanwhile.
  */
 function renameCapturingBinders(
   ce: Expression['engine'],
@@ -7246,5 +7498,35 @@ function renameCapturingBinders(
       : s
   );
   if (renamed === body) return body;
-  return ce.box(renamed.json);
+
+  const temporary = new Map<string, string>();
+  const originals: Record<string, Expression> = Object.create(null);
+  const keepFree = (s: Expression & { symbol: string }): Expression => {
+    let name = temporary.get(s.symbol);
+    if (name === undefined) {
+      let i = 1;
+      while (used.has(`${s.symbol}_${i}`)) i += 1;
+      name = `${s.symbol}_${i}`;
+      used.add(name);
+      temporary.set(s.symbol, name);
+      originals[name] = s;
+    }
+    return ce.symbol(name, { canonical: false });
+  };
+  const boxable = rewriteWithBinders(renamed, (s, shadowed) =>
+    !shadowed?.has(s.symbol) && isReplacedConstantName(ce, s.symbol)
+      ? keepFree(s)
+      : s
+  );
+  if (temporary.size === 0) return ce.box(renamed.json);
+  // The temporary names are declared in a scope that is discarded. Any other
+  // name that boxing declares goes to the scope around it.
+  ce.pushScope();
+  try {
+    for (const name of temporary.values()) ce.declare(name, 'unknown');
+    ce.context.lexicalScope.noAutoDeclare = true;
+    return ce.box(boxable.json).subs(originals);
+  } finally {
+    ce.popScope();
+  }
 }

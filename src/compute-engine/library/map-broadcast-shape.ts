@@ -13,6 +13,7 @@ import {
   sym,
 } from '../boxed-expression/type-guards.js';
 import { functionLiteralDefiningScope } from '../function-utils.js';
+import { isLiteralUnitOperand } from '../boxed-expression/operand-evaluation.js';
 import { isQuotationPosition } from '../boxed-expression/quotation.js';
 import { isValueDef } from '../boxed-expression/definition-guards.js';
 import { functionLiteralParameterType } from '../boxed-expression/function-literal.js';
@@ -420,6 +421,13 @@ export function lowerLevel(expr: Expression): LoweredLevel | undefined {
 
   const slots: Slot[] = [];
   for (const o of body.ops) {
+    // A name in a unit operand is the unit, also when a parameter has the same
+    // name: the element does not replace the `m` of `m => 3 m`. The operand is
+    // passed as written, and reads no variable of an enclosing scope.
+    if (isLiteralUnitOperand(body, slots.length, o)) {
+      slots.push(o);
+      continue;
+    }
     if (isSymbol(o)) {
       const index = names.indexOf(sym(o) ?? '');
       if (index >= 0) {

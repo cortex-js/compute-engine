@@ -15,6 +15,7 @@ import { planFormulas } from './machine-formulas.js';
 import { mathHeads } from './machine-math.js';
 import { standardListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
 import type { ScalarCatalog } from './machine-catalog.js';
+import { planPipes } from './machine-pipes.js';
 import { planPreviews } from './machine-previews.js';
 import { planServices } from './machine-services.js';
 import type { Expression } from '../compute-engine.js';
@@ -86,6 +87,7 @@ type Sites = {
   stableReads: Set<Node>;
   constantReads: Set<Node>;
   libraryDivide: boolean;
+  /** The runtime helper that applies the stage of a pipe. */
   pipeRoutes: Map<Node, string>;
   projections: Set<Node>;
   frameReads: Set<Node>;
@@ -244,34 +246,6 @@ function checkOperation(
     )
       return checkOperation(node.op1, statement, sites, raw);
     if (raw && operator(raw) === node.operator) sites.checked.set(raw, node);
-    if (
-      node.operator === 'Pipe' &&
-      raw &&
-      operator(raw) === 'Pipe' &&
-      (isSymbol(node.op2) || isFunction(node.op2, 'Function'))
-    ) {
-      const route = node.engine._pipeFunctionStageAsCall(node.op1, node.op2);
-      if (route?.call.operator === 'N' && isSymbol(node.op2, 'N'))
-        sites.pipeRoutes.set(raw, 'whole');
-      if (
-        !route &&
-        node.op1.type.matches('list') &&
-        isFunction(node.op2, 'Function')
-      ) {
-        const [body, param] = operands(operands(raw)[1]);
-        if (
-          operator(body) === 'Field' &&
-          symbol(param) &&
-          sites.projections.has(raw)
-        )
-          sites.pipeRoutes.set(raw, 'project');
-      }
-      if (
-        route?.stageAt !== undefined &&
-        ['Filter', 'Map'].includes(route.call.operator)
-      )
-        sites.pipeRoutes.set(raw, route.call.operator);
-    }
     // A negated equality with pure middle terms canonicalizes to And. With
     // scalar leaves there is no intervening effect or hidden call.
     if (
@@ -1157,6 +1131,19 @@ export function verifyMachinePlan(
       );
     checkOperation(node, statements[i], sites);
   }
+  const facts = machineFacts(resolution, parents, references);
+  const pipes = planPipes(program, {
+    facts,
+    origin: (x) => origin(x, sites),
+    binding: (n) => bindings[references.get(n) ?? -1],
+  });
+  for (const [n, route] of pipes.routes) {
+    const [, stage] = operands(n);
+    if (route !== 'whole' || (symbol(stage) === 'N' && key(stage, 'N') === 'N'))
+      sites.pipeRoutes.set(n, route);
+  }
+  for (const n of sites.projections)
+    if (!pipes.routes.has(n)) sites.pipeRoutes.set(n, 'project');
   // Function declarations have a fixed checked signature. Resolve the
   // type comparison before erasure. A local's inferred type, by contrast,
   // can depend on the current value of its binding.
@@ -1367,7 +1354,6 @@ export function verifyMachinePlan(
     }
     return id;
   }
-  const facts = machineFacts(resolution, parents, references);
   const kernels = kernelFacts(
     facts,
     bindings,
@@ -1395,9 +1381,27 @@ export function verifyMachinePlan(
     standard,
     callArity,
   });
+  /** The type of the array that a call of `arrayFrom` makes. A call that is
+   * an operand of a pipe has no checked type: its second argument names the
+   * type of the cells, and the interpreter gives the type `any` to the cells
+   * of `arrayFrom(_)`. */
+  function arrayType(n: Node): Type | undefined {
+    const checked = sites.checked.get(n);
+    if (checked) return checked.type.type;
+    const [source, type] = operands(n);
+    const cells = type ? stringValue(type) : symbol(source) === '_' && 'any';
+    if (!cells) return undefined;
+    try {
+      return program.engine.type(`array<${cells}>`).type;
+    } catch {
+      return undefined;
+    }
+  }
   return {
+    arrayType,
     listProviders,
     fanout,
+    pipes,
     typeTests,
     selectors,
     cycles,
@@ -1412,6 +1416,7 @@ export function verifyMachinePlan(
     previews: planPreviews({
       facts,
       bindings,
+      pipes,
       checked: sites.checked,
       origins: sites.origins,
       layouts,

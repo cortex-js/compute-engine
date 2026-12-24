@@ -7,6 +7,7 @@ import {
   MAX_DERIVATIVE_ORDER,
   canonicalParameterFormula,
   hasFormulaRequests,
+  bindsSlot,
   isFormulaHead,
   isConstructedQuotation,
   isConstructedRule,
@@ -75,6 +76,7 @@ import {
 import { numericCanonicalHandlerName } from './numeric-canonical-registry.js';
 
 import { noteHeldConstants, readsReplacedConstant } from './held-constants.js';
+import { computedHeadReading } from './undecided-juxtaposition.js';
 import {
   declaredNamesUnavailable,
   firstParameterArgument,
@@ -87,6 +89,7 @@ import {
   moduleQualifiedCallee,
   moduleQualifiedName,
   splitNamedArguments,
+  subscriptedCalleeName,
   valueCalleeSignature,
   withoutParentheses,
   writtenArgumentSlots,
@@ -177,6 +180,7 @@ import {
 } from '../../common/type/instantiate.js';
 import type { FunctionSignature, Type } from '../../common/type/types.js';
 import { flatten } from './flatten.js';
+import { HEADS_WITH_OWN_SPREAD } from './computed-spread.js';
 import {
   fillParameterDefaults,
   parameterDefaultOperands,
@@ -4049,17 +4053,6 @@ function selfCallSignature(
     : undefined;
 }
 
-/** The heads whose `Spread` operands are not the arguments of a call: a
- * collection literal has its own rules (a tuple does not splice into a list),
- * and in a `Function` literal a `Spread` is a rest parameter. */
-const HEADS_WITH_OWN_SPREAD: ReadonlySet<string> = new Set([
-  'List',
-  'Set',
-  'Dictionary',
-  'Function',
-  'Spread',
-]);
-
 /**
  * `ops`, the operands of a call of `name` as written, where each spread of a
  * literal tuple or list is replaced by its elements: `f(...[x, y])` is boxed
@@ -4414,6 +4407,39 @@ function makeCanonicalFunctionCore(
   // assignment to the receiver (see below).
   let fieldReceiver: BoxedValueDefinition | undefined = undefined;
   if (name === 'Apply') {
+    // `Apply(Subscript(f, 1), x)` is the form that the LaTeX parser gives to
+    // `f_1(x)`. When `f` is a defined function, the subscript is the call
+    // `f(1)`. A result that is not a function makes a product, as the
+    // juxtaposition `f(1)(x)` does.
+    const subscripted = named ? undefined : subscriptedCalleeName(ops[0]);
+    if (subscripted !== undefined && ops.length > 1) {
+      const head = ce.box(ops[0], { scope });
+      if (isFunction(head) && head.operator === subscripted) {
+        const reading = computedHeadReading(head);
+        const args = ops.slice(1);
+        if (reading === 'product')
+          return ce.function(
+            'InvisibleOperator',
+            [
+              head,
+              ce.function(
+                'Delimiter',
+                args.length === 1
+                  ? args
+                  : [ce.function('Sequence', args, { form: 'raw' }), '(,)'],
+                { form: 'raw' }
+              ),
+            ],
+            { metadata, scope }
+          );
+        if (reading === 'undecided' && args.length === 1)
+          return ce.function('CallOrMultiply', [head, args[0]], {
+            metadata,
+            scope,
+          });
+        ops = [head, ...args];
+      }
+    }
     // A qualified callee, `Apply(Module(Floor), …)` (the Epsil
     // `std::floor(…)`), whose name the system scope defines as an operator,
     // is the plain call `Floor(…)`, boxed before any argument is
@@ -5203,7 +5229,14 @@ function makeCanonicalFunctionCore(
   // phases. Limit binds in its function literal and has no sites itself.
   // A `Symbol` call that computes its name is such an escape
   // (`requestComputedNames()`).
-  const isParameter = (op: Expression & { symbol: string }): boolean => {
+  const head = opDef.lazy && isFormulaHead(name) ? name : undefined;
+  const formula = head && noteHeldConstants(ce, boxRawOperands(ce, ops));
+  const slotIsVariable = formula !== undefined && bindsSlot(name, formula);
+  // `inSlotFormula`: a formula below this one binds the slots (`bindsSlot()`).
+  const isParameter = (
+    op: Expression & { symbol: string },
+    inSlotFormula = false
+  ): boolean => {
     // A value of the caller that is already in the formula can have a free name
     // with the spelling of a parameter. A free name never denotes a parameter.
     if (isFreeName(op)) return false;
@@ -5218,19 +5251,16 @@ function makeCanonicalFunctionCore(
       return false;
     if (ce._isShadowedParameter(op.symbol))
       return (
-        ce._isFunctionLiteralParameter(op.symbol) &&
-        !ce._isLiftedBodyParameter(op.symbol)
+        ce._isArgumentParameter(op.symbol) &&
+        !(
+          (slotIsVariable || inSlotFormula) &&
+          ce._isLiftedBodyParameter(op.symbol)
+        )
       );
     return isFunctionLiteralParameter(op.valueDefinition ?? local);
   };
   const raw =
-    opDef.lazy && isFormulaHead(name)
-      ? requestComputedNames(
-          name,
-          noteHeldConstants(ce, boxRawOperands(ce, ops)),
-          isParameter
-        )
-      : undefined;
+    head && formula && requestComputedNames(head, formula, isParameter);
   const nested = raw && markNestedFormulas(name, raw, isParameter);
   if (raw && nested) raw[0] = nested;
   // Makes the canonical call on prepared operands, in the scope `caller` where

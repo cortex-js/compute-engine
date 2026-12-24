@@ -84,10 +84,6 @@ export function bindHeldNames(
 ): Expression | undefined {
   if (isSymbol(op))
     return keepHeld?.(op.symbol) ? undefined : bindHeldName(ce, op);
-  if (!isFunction(op) || op.isCanonical) return undefined;
-  const def = ce.lookupDefinition(op.operator);
-  if (def === undefined || !('operator' in def)) return undefined;
-  if (def.operator.lazy) return undefined;
   return bindArguments(ce, op, keepHeld);
 }
 
@@ -113,7 +109,7 @@ export function bindHeldArguments(
   ce: ComputeEngine,
   op: Expression
 ): Expression | undefined {
-  return bindArguments(ce, op, (name) => /^_[0-9]*$/.test(name));
+  return bindArguments(ce, op, (name) => /^_[0-9]*$/.test(name), true);
 }
 
 /** The arguments of the held call `op` bound by {@link bindHeldNames}, a
@@ -122,20 +118,41 @@ export function bindHeldArguments(
 function bindArguments(
   ce: ComputeEngine,
   op: Expression,
-  keepHeld: ((name: string) => boolean) | undefined
+  keepHeld: ((name: string) => boolean) | undefined,
+  allowLazyRoot = false
 ): Expression | undefined {
   if (!isFunction(op) || op.isCanonical) return undefined;
-  const def = ce.lookupDefinition(op.operator);
-  if (def === undefined || !('operator' in def)) return undefined;
-  if (def.operator.scoped) return undefined;
-  let changed = false;
-  const ops = op.ops.map((x) => {
-    const bound = bindHeldNames(ce, x, keepHeld);
-    if (bound === undefined) return x;
-    changed = true;
-    return bound;
-  });
-  return changed ? ce._fn(op.operator, ops, { canonical: false }) : undefined;
+  // Bind names in source order. Rebuild each call after its children so
+  // a deep held operand needs no JavaScript stack and shared calls stay shared.
+  const bound = new Map<Expression, Expression | undefined>();
+  const pending: (Expression | undefined)[] = [op];
+  while (pending.length > 0) {
+    const x = pending.pop();
+    if (x === undefined) {
+      // Only function nodes are pushed with a marker.
+      const call = pending.pop() as typeof op;
+      let result: Expression | undefined;
+      if (call.ops.some((arg) => bound.get(arg) !== undefined)) {
+        const args = call.ops.map((arg) => bound.get(arg) ?? arg);
+        result = ce._fn(call.operator, args, { canonical: false });
+      }
+      bound.set(call, result);
+      continue;
+    }
+    if (x.isCanonical || bound.has(x)) continue;
+    if (isSymbol(x)) {
+      if (!keepHeld?.(x.symbol)) bound.set(x, bindHeldName(ce, x));
+      continue;
+    }
+    if (!isFunction(x)) continue;
+    const def = ce.lookupDefinition(x.operator);
+    if (def === undefined || !('operator' in def) || def.operator.scoped)
+      continue;
+    if (def.operator.lazy && !(allowLazyRoot && x === op)) continue;
+    pending.push(x, undefined);
+    for (let i = x.ops.length - 1; i >= 0; i--) pending.push(x.ops[i]);
+  }
+  return bound.get(op);
 }
 
 /**

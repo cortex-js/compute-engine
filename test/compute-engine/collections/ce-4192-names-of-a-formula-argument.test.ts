@@ -1,5 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
-import { executeEpsil } from '../../../src/epsil';
+import { executeEpsil, executeEpsilAsync } from '../../../src/epsil';
 
 function run(source: string): string {
   const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
@@ -628,6 +628,134 @@ describe('CE-4210: an index with the name of a program variable', () => {
   });
 });
 
+describe('CE-4269: a local function that reads a parameter, in a calculus operator', () => {
+  test('the witness', () => {
+    expect(
+      run(
+        'function g(c) { let f = z => z + c; integrate(f(x), (x, 0, 1)) }\ng(x)'
+      )
+    ).toBe('1');
+  });
+
+  const F = 'let f = z => z + c';
+  const PIECEWISE = 'let f = z => if z > 0 { z*c } else { c }';
+  const STEPS = 'let f = z => { let w = z; w*c }';
+
+  // A parameter gives the value that a local with the same value gives.
+  test.each([
+    [`${F}; integrate(f(x), (x, 0, 1))`, 'x', '1'],
+    [`${F}; integrate(f(x), (x, 0, 1))`, 'x^2', '5/6'],
+    [`${F}; integrate(f(x), (x, 0, 1))`, 'y', 'y + 1/2'],
+    [`${F}; integrate(f(x), (x, 0, 1))`, '3', '7/2'],
+    [`${F}; integrate(f(t), (t, 0, f(1)))`, 't', '(t + 1)^2'],
+    [`${F}; integrate(f(x), x)`, 'x', 'x^2'],
+    [`${F}; D(f(x), x)`, 'x^2', '2x + 1'],
+    [`${F}; limit(f(x), x, 3)`, 'x^2', '12'],
+    [`${F}; [integrate(k*f(x), (x, 0, 1)) for k in 1..2]`, 'x', '[1,2]'],
+    [`${F}; let h = z => f(z); integrate(h(x), (x, 0, 1))`, 'x', '1'],
+    [`${F}; f(1) + integrate(f(x), (x, 0, 1))`, 'x', 'x + 2'],
+    [
+      'let f = z => sum(k*c*z, (k, 1, 2)); integrate(f(x), (x, 0, 1))',
+      'k*x',
+      'k',
+    ],
+    // A branch in braces is a block of its own.
+    [`${PIECEWISE}; integrate(f(x), (x, 1, 2))`, 'x', '7/3'],
+    [`${PIECEWISE}; limit(f(x), x, 2)`, 'x', '4'],
+    [`${PIECEWISE}; D(f(x), x)`, 'x', 'If(0 < x, x + x, 1)'],
+    // A body of several statements is not written in place of the call.
+    [`${STEPS}; D(f(x), x)`, 'x', 'x + x'],
+    [`${STEPS}; D(f(x), x)`, 'y', 'y'],
+    [`let f = z => { let w = z; w + c }; D(f(x), x)`, 'x^2', '2x + 1'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(c) { ${body} }\ng(${argument})`)).toBe(expected);
+    expect(run(`function g(a) { let c = a; ${body} }\ng(${argument})`)).toBe(
+      expected
+    );
+  });
+
+  test('the operand reads the parameter too', () => {
+    const g = `function g(c) { ${F}; integrate(f(x) + c, (x, 0, 1)) }`;
+    expect(run(`${g}\ng(x)`)).toBe('3/2');
+  });
+
+  test('two parameters, and a name of the argument that is a parameter', () => {
+    const g =
+      'function g(c, d) { let f = z => z + c*d; integrate(f(x), (x, 0, 1)) }';
+    expect(run(`${g}\ng(x, 2)`)).toBe('3/2');
+    expect(run(`${g}\ng(d*x, 3)`)).toBe('3/2 * d + 1/2');
+  });
+
+  // `D` of a local function of several statements.
+  test.each([
+    // The branch is chosen for the argument of the call.
+    [
+      'let f = z => { let w = z; if isSame(evaluate(w), 0) { c } else { 2c } }; D(f(0), x)',
+      'x',
+      '1',
+    ],
+    // The variable of an operator in the body is not the variable of `D`.
+    [
+      'let f = z => { let w = z^2; integrate(t*w, (t, 0, 1)) + c }; D(f(x), x)',
+      'x',
+      'x + 1',
+    ],
+    ['let f = z => { let s = D(z^2, z); s*c }; D(f(x), x)', 'x', '2x + 2x'],
+    // The index of the sum is not the `k` of the caller.
+    [`${STEPS}; D(sum(f(k*x), (k, 1, 2)), x)`, 'k*x', '3k * x + 3k * x'],
+    [`${F}; integrate(if x > 0 { f(x) } else { 0 }, (x, 1, 2))`, 'x', '3'],
+    // The variable of the inner `D` is the `x` of the caller's formula.
+    [`${STEPS}; D(D(f(x), x), x)`, 'x', '2'],
+    [`${STEPS}; integrate(D(f(x), x), (x, 0, 1))`, 'x', '1'],
+    [`${STEPS}; limit(D(f(x), x), x, 2)`, 'x', '4'],
+    [
+      `${STEPS}; integrate(sum(D(f(k*x), x), (k, 1, 2)), (x, 0, 1))`,
+      'k*x',
+      '3k',
+    ],
+    [`${STEPS}; D(D(f(x), x), x)`, 'x^2', '6x'],
+    [
+      'let f = (u, v) => { let w = u*v; w*c }; D(D(f(x, y), x), y)',
+      'x*y',
+      '2x * y + 2x * y',
+    ],
+    [
+      'let f = z => { let w = z; let s = D(x^3, x); s*w*c }; D(f(2), x)',
+      'x',
+      '18x^2',
+    ],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(c) { ${body} }\ng(${argument})`)).toBe(expected);
+  });
+
+  // These stay unevaluated: the function that is returned reads the local `w`,
+  // and the variable of the inner `D` cannot be told from the argument.
+  test.each([
+    ['let f = z => { let w = z; t => t*w*c }; D(f(x)(3), x)'],
+    ['let f = z => { let w = z; D(w*x^3*c, x) }; D(f(x), x)'],
+  ])('unevaluated: %s', (body) => {
+    expect(run(`function g(c) { ${body} }\ng(x)`)).toMatch(/^D\(/);
+  });
+
+  test('a recursive call in the argument keeps the chain rule', () => {
+    const program = [
+      'function r(t) { t*r(t - 1) }',
+      'function g(c) { let f = z => { let w = z; w + c }; D(f(r(x)), x) }',
+      'g(x)',
+    ].join('\n');
+    expect(run(program)).toBe('Apply(Derivative(r, 1), x) + 1');
+  });
+
+  test('a bound that calls the local function', () => {
+    const local = 'let f = z => z*x';
+    expect(
+      run(
+        `function g(x) { ${local}; integrate(x*t, (x, 0, 1), (t, 0, f(2))) }\ng(3)`
+      )
+    ).toBe('9');
+  });
+});
+
 describe('CE-4216: a parameter or a local does not capture a name of the formula', () => {
   test('the witness', () => {
     const { value, diagnostics } = executeEpsil(
@@ -744,5 +872,118 @@ describe('CE-4216: a parameter or a local does not capture a name of the formula
     const local = 'let r = k => D(D(k*u*t*p, u), t)';
     expect(run(`function g(p) { ${local}; r(q) }\ng(k*t)`)).toBe('2k * q * t');
     expect(run(`function g(p) { ${local}; r(u) }\ng(k*t)`)).toBe('4k * t * u');
+  });
+});
+
+describe('CE-4419: an element of a later clause has the values of the earlier indexes', () => {
+  test('the witness', () => {
+    const printed: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: { log: (line) => void printed.push(line), readLine: () => '' },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'print([m for k in 1..2, m in [D(k*z^2, z)]])',
+        'print([m for k in 1..2, m in [integrate(k*z, (z, 0, 1))]])',
+        'print([m for k in 1..2, m in [limit(k*z, z, 2)]])',
+        'print([m for k in 1..2, m in [solve(z == k, z)]])',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(printed).toEqual(['[2z,4z]', '[1/2,1]', '[2,4]', '[[1],[2]]']);
+  });
+
+  const lists: [list: string, expected: string][] = [
+    ['[m for k in 1..2, m in [D(k*z^2, z)]]', '[2z,4z]'],
+    ['[m + k for k in 1..2, m in [D(k*z^2, z)]]', '[2z + 1,4z + 2]'],
+    [
+      '[(a, b) for k in 1..2, (a, b) in [(D(k*z^2, z), k)]]',
+      '[(2z, 1),(4z, 2)]',
+    ],
+    ['[m for (k, j) in [(1, 2), (3, 4)], m in [D(k*z^j, z)]]', '[2z,12z^3]'],
+    ['[m for k in 1..2, m in {a: D(k*z^2, z)}]', '[("a", 2z),("a", 4z)]'],
+    [
+      '[m for k in 1..2, m in map(t => D(k*t*z^2, z), [1, 2])]',
+      '[2z,4z,4z,8z]',
+    ],
+    // The guard and a third clause read the element.
+    ['[m for k in 1..2, m in [limit(k*z, z, 2)] if m > 2]', '[4]'],
+    ['[n for k in 1..2, m in [D(k*z^2, z)], n in [m, m*k]]', '[2z,2z,4z,8z]'],
+    // The later clause binds the name of the earlier index again.
+    ['[k for k in 1..2, k in [D(k*z^2, z), D(k*z^3, z)]]', '[2z,3z^2,4z,6z^2]'],
+    // The value of the index has the variable of the operator.
+    ['[m for k in [z, 2z], m in [D(k*z^2, z)]]', '[2z^2,4z^2]'],
+    // A function keeps the value of the index.
+    ['[m(3) for k in 1..2, m in [x => D(k*t^2, t) + x]]', '[2t + 3,4t + 3]'],
+  ];
+  test.each(lists)('%s', (list, expected) => {
+    expect(run(list)).toBe(expected);
+    expect(run(`let k = 11\n${list}`)).toBe(expected);
+  });
+
+  test('the asynchronous route', async () => {
+    const { value } = await executeEpsilAsync(new ComputeEngine(), lists[0][0]);
+    expect(value!.toString()).toBe(lists[0][1]);
+  });
+
+  test('a `k` of the caller is not the index', () => {
+    expect(run('function g(p) { [m for k in 1..2, m in [p]] }\ng(k)')).toBe(
+      '[k,k]'
+    );
+    expect(
+      run('function g(p) { [m for k in 1..2, m in [D(k*p, z)]] }\ng(k*z)')
+    ).toBe('[k,2k]');
+  });
+
+  // A function of a later clause shares the index with the body, and can
+  // assign it.
+  test.each([
+    ['[m(5) for s in [0, 100], m in [x => { s += x; s }]]', '[5,105]'],
+    [
+      '[(m(), m(), k) for k in 1..2, m in [() => { k = k + 1; k }]]',
+      '[(2, 3, 1),(3, 4, 2)]',
+    ],
+    ['[m[1](5) for s in [0, 100], m in [[x => { s += x; s }]]]', '[5,105]'],
+    [
+      '[(m[1](0), m[2](0)) for k in 1..2, m in [(x => { k = k + 1; k }, x => k)]]',
+      '[(2, 2),(3, 3)]',
+    ],
+    [
+      '[(m[1](0), m[2]) for k in 1..2, m in [(x => { k = k + 1; k }, D(k*z^2, z))]]',
+      '[(2, 2z),(3, 4z)]',
+    ],
+  ])('%s', (list, expected) => {
+    expect(run(`listFrom(${list})`)).toBe(expected);
+  });
+
+  test('a loop and a parallel comprehension', () => {
+    const ce = new ComputeEngine();
+    const clauses = [
+      ['Element', 'k', ['Range', 1, 2]],
+      [
+        'Element',
+        'm',
+        ['List', ['D', ['Multiply', 'k', ['Square', 'z']], 'z']],
+      ],
+    ];
+    expect(
+      ce
+        .expr(['ParallelComprehension', 'm', ...clauses] as any)
+        .evaluate()
+        .toString()
+    ).toBe('[2z,4z]');
+    const isLast = ['Equal', 'm', ['Multiply', 4, 'z']];
+    expect(
+      ce
+        .expr([
+          'Loop',
+          ['If', isLast, ['Break', 'm'], 'Nothing'],
+          ...clauses,
+        ] as any)
+        .evaluate()
+        .toString()
+    ).toBe('4z');
   });
 });

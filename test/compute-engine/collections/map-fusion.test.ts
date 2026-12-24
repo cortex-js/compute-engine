@@ -1507,3 +1507,62 @@ describe('Map fusion: a held operand of a lazy head is passed as written (CE-197
     expect(map.evaluate().at(1)?.json).toEqual(['Hold', ['Add', 1, 2]]);
   });
 });
+
+describe('Map fusion: a unit operand is not a slot (CE-4247)', () => {
+  const ce = new ComputeEngine();
+  const lambda = (body: unknown, ...params: string[]) => [
+    'Function',
+    body,
+    ...params,
+  ];
+
+  test.each([
+    [
+      'the unit of a quantity',
+      ['Map', lambda(['Quantity', 3, 'm'], 'm'), ['List', 1, 2]],
+      '[3 m,3 m]',
+    ],
+    [
+      'the magnitude and the unit',
+      ['Map', lambda(['Quantity', 'm', 'm'], 'm'), ['List', 1, 2]],
+      '[1 m,2 m]',
+    ],
+    [
+      'the parameter of another source',
+      [
+        'Map',
+        lambda(['Quantity', 'm', 's'], 'm', 's'),
+        ['List', 1, 2],
+        ['List', 3, 4],
+      ],
+      '[1 s,2 s]',
+    ],
+    [
+      'two levels',
+      [
+        'Map',
+        lambda(['UnitConvert', 'q', 'm'], 'q'),
+        ['Map', lambda(['Quantity', 'km', 'km'], 'km'), ['List', 1, 2]],
+      ],
+      '[1000 m,2000 m]',
+    ],
+  ])('%s', async (_, json, expected) => {
+    const map = ce.box(json as any);
+    expect(lowerMapSpine(map)).toBeDefined();
+    expect(map.evaluate().toString()).toBe(expected);
+    expect(map.N().toString()).toBe(expected);
+    expect((await map.evaluateAsync()).toString()).toBe(expected);
+    expect(`[${[1, 2].map((i) => map.at(i)?.toString()).join(',')}]`).toBe(
+      expected
+    );
+  });
+
+  test('a computed unit reads the element', () => {
+    const map = ce.box([
+      'Map',
+      lambda(['Quantity', 2, ['Evaluate', 'u']], 'u'),
+      ['List', "'m'", "'s'"],
+    ] as any);
+    expect(map.evaluate().toString()).toBe('[2 m,2 s]');
+  });
+});

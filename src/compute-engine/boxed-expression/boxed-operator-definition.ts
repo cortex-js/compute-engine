@@ -1621,6 +1621,36 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
     return typeToString(this._signature.type) !== typeToString(before.type);
   }
 
+  /**
+   * Derive the inferred effects of this definition from its function literal
+   * at each read from now on ({@link _deriveEffects}), after a later program
+   * declared again a name that the body reads. The set inferred at the
+   * install describes the earlier function, and the new name is a variable,
+   * whose function an assignment can replace. Effects that the definition
+   * states are not changed.
+   *
+   * Returns `true` when the definition did not derive its effects before: its
+   * callers then need the same.
+   * @internal
+   */
+  _followEffectsOfLiteral(): boolean {
+    const literal = this._lambdaLiteral;
+    if (
+      this._deriveEffects !== undefined ||
+      this.effectsDeclared ||
+      this._purityStated ||
+      !this._isLambda ||
+      !isFunction(literal, 'Function')
+    )
+      return false;
+    beforeDefinitionWrite(this);
+    this._deriveEffects = this._makeLiteralEffectsDeriver(
+      literal,
+      this.readsRandomFrame !== true
+    );
+    return true;
+  }
+
   /** The signature that {@link _clearRecursiveResult} replaced, until the
    * next {@link _rederiveLambdaResult} reads it. Transient, not state. */
   private _clearedSignature: BoxedType | undefined = undefined;

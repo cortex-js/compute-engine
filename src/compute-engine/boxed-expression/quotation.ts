@@ -106,15 +106,18 @@ export type FormulaHead =
   | 'Solve'
   | 'NSolve';
 
+const FORMULA_HEADS: readonly FormulaHead[] = [
+  'D',
+  'Integrate',
+  'Limit',
+  'Series',
+  'JacobianMatrix',
+  'Solve',
+  'NSolve',
+];
+
 export function isFormulaHead(head: string): head is FormulaHead {
-  return (
-    head === 'D' ||
-    head === 'Integrate' ||
-    head === 'Limit' ||
-    head === 'Series' ||
-    head === 'JacobianMatrix' ||
-    isSolverHead(head)
-  );
+  return (FORMULA_HEADS as readonly string[]).includes(head);
 }
 
 export function isSolverHead(head: string): head is 'Solve' | 'NSolve' {
@@ -844,6 +847,14 @@ function rewriteFormula(
   return result;
 }
 
+/** Whether a slot (`_`, `_1`, …) in the formula of the operator `head` is the
+ * variable of the operator: the operator names no variable, and its formula is
+ * more than a name. The `_` of `limit(_^2, 2)` is the variable, also in a
+ * callback; the `_` of `limit(_, 2)` receives a formula. */
+export function bindsSlot(head: string, ops: readonly Expression[]): boolean {
+  return !isSymbol(ops[0]) && formulaVariableNames(head, ops).size === 0;
+}
+
 /** A named formula reads its value in the caller. A written variable
  * belongs to the operator, and a named function uses its own call path. */
 export function readsFormulaName(
@@ -863,7 +874,8 @@ export function readsFormulaName(
   )
     return false;
   const ce = body.engine;
-  if (ce._isShadowedParameter(name)) return !ce._isLiftedBodyParameter(name);
+  if (ce._isShadowedParameter(name))
+    return !ce._isLiftedBodyParameter(name) || ce._isArgumentParameter(name);
   const def = ce.lookupDefinition(name);
   return !def || (!isOperatorDef(def) && !def.value.type.matches('function'));
 }
@@ -1522,7 +1534,10 @@ function isFormulaAtPoint(node: Expression): node is Call {
 export function markNestedFormulas(
   operator: string,
   operands: readonly Expression[],
-  isParameter: (symbol: Expression & { symbol: string }) => boolean
+  isParameter: (
+    symbol: Expression & { symbol: string },
+    inSlotFormula: boolean
+  ) => boolean
 ): Expression | undefined {
   const formula = formulaLiteral(operator, operands)?.body ?? operands[0];
   if (!formula || !holdsFormulaHead(formula)) return undefined;
@@ -1549,8 +1564,9 @@ export function markNestedFormulas(
     let ops: readonly Expression[] = node.ops;
     const isFormula = isFormulaHead(head) && isLibraryOperator(node);
     if (isFormula) {
+      const inSlotFormula = bindsSlot(head, ops);
       const visible = (x: Expression & { symbol: string }) =>
-        !hidden.has(x.symbol) && isParameter(x);
+        !hidden.has(x.symbol) && isParameter(x, inSlotFormula);
       ops = requestComputedNames(head, [...ops], visible);
       const root = ops[0];
       if (
@@ -1829,6 +1845,7 @@ const BINDS_NO_NAME: ReadonlySet<string> = new Set([
   'Or',
   'Not',
   'NamedArgument',
+  'Spread',
 ]);
 
 /**

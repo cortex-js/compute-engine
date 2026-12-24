@@ -181,6 +181,87 @@ describe('A SET HELD BY A VARIABLE OF TYPE COLLECTION', () => {
   });
 });
 
+// CE-4281: an `Append` keeps the kind of the collection that it extends, and
+// its type (`collection<integer>`) does not show that it has no positions.
+describe('A SET WITH ONE MORE ELEMENT', () => {
+  const C = 'let c: collection<integer> = set(3, 1, 2)\n';
+  const M = 'map((a, b) => a + b, append(c, 4), [10, 20, 30])';
+  const ERROR = refused('collection<integer>', 'Append(c, 4)');
+
+  // The value was [11,22,33].
+  test('the witness', () => {
+    expect(
+      run(`let c: collection<integer> = set(3, 1, 2)
+map((a, b) => a + b, append(c, 4), [10, 20, 30])`)
+    ).toBe(ERROR);
+  });
+
+  test('zip and take give the same error', () => {
+    expect(run(C + 'zip(append(c, 4), [1, 2])')).toBe(ERROR);
+    expect(run(C + 'take(append(c, 4), 2)')).toBe(ERROR);
+  });
+
+  // The values were 33 and 66. A sum stays unevaluated, as over `c` alone.
+  test('a reader of the map', () => {
+    expect(run(C + `max(${M})`)).toBe(ERROR);
+    expect(run(C + `sum(${M})`)).toBe(
+      'sum(Map((a, b) => a + b, Append(c, 4), [10,20,30]))'
+    );
+  });
+
+  test.each([
+    'append(append(c, 4), 5)',
+    'append(filter(c, (x) => x > 1), 4)',
+    'filter(append(c, 4), (x) => x > 1)',
+    'join(append(c, 4), [7])',
+  ])('a source that is the view %s', (view) => {
+    const program = `map((a, b) => a + b, ${view}, [10, 20, 30])`;
+    expect(run(C + program)).toMatch(
+      /^Error\(ErrorCode\("incompatible-type", "indexed_collection"/
+    );
+    expect(run(C + `(${view})[1]`)).toMatch(
+      /^Error\(ErrorCode\("incompatible-type"/
+    );
+  });
+
+  test('the workaround, and the uses that read no position', () => {
+    expect(
+      run(C + 'map((a, b) => a + b, append(listFrom(c), 4), [10, 20, 30])')
+    ).toBe('[11,22,33]');
+    expect(run(C + 'length(append(c, 4))')).toBe('4');
+    expect(run(C + 'map((x) => x + 1, append(c, 4))')).toBe('Set(2, 3, 4, 5)');
+  });
+
+  test('a list keeps its value, also with a set as the added element', () => {
+    const L = 'let c: collection<integer> = [3, 1, 2]\n';
+    expect(run(L + M)).toBe('[13,21,32]');
+    expect(run(L + `sum(${M})`)).toBe('66');
+    expect(run(L + '(append(c, 4))[4]')).toBe('4');
+    expect(
+      run(
+        'let c: collection = [3, 1]\nmap((a, b) => b, append(c, set(1, 2)), [10, 20, 30])'
+      )
+    ).toBe('[10,20,30]');
+  });
+
+  test('the value follows the variable', () => {
+    const ce = new ComputeEngine();
+    ce.declare('c', 'collection<integer>');
+    ce.assign('c', ce.box(['Set', 3, 1, 2]));
+    const m = ce.box([
+      'Map',
+      ['Function', ['Add', 'a', 'b'], 'a', 'b'],
+      ['Append', 'c', 4],
+      ['List', 10, 20, 30],
+    ]);
+    expect(m.count).toBeUndefined();
+    expect([...m.each()]).toEqual([]);
+    expect(m.evaluate().toString()).toBe(ERROR);
+    ce.assign('c', ce.box(['List', 3, 1, 2]));
+    expect(m.evaluate().toString()).toBe('[13,21,32]');
+  });
+});
+
 // CE-4083: the source is a call or an element read, so it is known to be a set
 // only when it is evaluated. `Sum` walks the unevaluated `Map`, and the walk
 // read the set in the order that it stores its elements.

@@ -199,6 +199,34 @@ describe.each(['sync', 'async'])('Quotation construction (%s)', (mode) => {
     expect(await run('isSame(1+ReleaseHold(p),1+3)')).toBe('False');
   });
 
+  test.each([
+    'isSame(evaluate(x), x)',
+    'isSame(evaluate(2x), 2x)',
+    'isSame(evaluate(sin(x)), sin(x))',
+    'isSame(evaluate(pi), pi)',
+    'isSame(x, evaluate(x))',
+    'isSame(1 + evaluate(x), 1 + x)',
+    'isSame(evaluate([x, y]), [x, y])',
+    'let p = Hold(x + 2)\nisSame(evaluate(p), Hold(x + 2))',
+  ])('CE-4379: an inserted value is compared by name: %s', async (source) => {
+    expect(await epsil(source)).toBe('True');
+  });
+
+  test('CE-4379: IsSame in MathJSON compares an inserted symbol by name', async () => {
+    const same = new ComputeEngine().box(['IsSame', ['Evaluate', 'x'], 'x']);
+    expect((await evaluate(same)).json).toBe('True');
+  });
+
+  test.each([
+    'isSame(evaluate(x), y)',
+    'isSame(evaluate(sin(x)), cos(x))',
+    'let a = 1\nisSame(evaluate(a), a)',
+    // Two values of one literal that read different locals.
+    'let f = (k) => do { let y = k; x => x + y }\nisSame(evaluate(f(1)), evaluate(f(2)))',
+  ])('CE-4379: different operands stay different: %s', async (source) => {
+    expect(await epsil(source)).toBe('False');
+  });
+
   test('only library escape calls read the enclosing scope', async () => {
     expect(await epsil('function f(v) { Hold(evaluate(v)+x) }\nf(7)')).toEqual([
       'Hold',

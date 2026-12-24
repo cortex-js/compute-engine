@@ -23,8 +23,8 @@ function checkSimplify(
     typeof expected === 'number'
       ? ce.expr(expected)
       : typeof expected === 'string'
-      ? ce.parse(expected)
-      : ce.expr(expected);
+        ? ce.parse(expected)
+        : ce.expr(expected);
 
   const result = a.simplify();
   if (!result.isSame(b)) {
@@ -236,8 +236,7 @@ describe('Canonicalization: Operations Involving 0', () => {
   test('0*pi = 0', () => checkSimplify('0*\\pi', 0));
   test('x-0 = x', () => checkSimplify('x-0', 'x'));
   test('sin(x)+0 = sin(x)', () => checkSimplify('\\sin(x)+0', '\\sin(x)'));
-  test('0/0 = NaN', () =>
-    checkSimplify('0/0', '\\operatorname{NaN}'));
+  test('0/0 = NaN', () => checkSimplify('0/0', '\\operatorname{NaN}'));
   test('2/0 = ComplexInfinity', () => checkSimplify('2/0', '\\tilde\\infty'));
   test('0^pi = 0', () => checkSimplify('0^\\pi', 0));
   test('0^{-2} = complex infinity', () =>
@@ -743,8 +742,7 @@ describe('Rules: Log', () => {
   // (it used to rewrite to NaN).
   test('log_c(0) declines for a symbolic base', () =>
     checkSimplify('\\log_c(0)', '\\log_{c}(0)'));
-  test('log_1(3) = ~oo', () =>
-    checkSimplify('\\log_1(3)', '\\tilde\\infty'));
+  test('log_1(3) = ~oo', () => checkSimplify('\\log_1(3)', '\\tilde\\infty'));
   test('log_2(x)-log_2(xy) stays: x, y not known non-negative', () =>
     checkSimplify('\\log_2(x)-\\log_2(xy)', '\\log_2(x)-\\log_2(xy)'));
   test('3^{log_3(x)+2} = 9x', () => checkSimplify('3^{\\log_3(x)+2}', '9x'));
@@ -1204,7 +1202,14 @@ describe('SIMPLIFY a call of a shadowed library function', () => {
         ['Subtract', 1, ['Power', ['Cos', X], 2]],
       ],
     ],
-    [['Tan'], 't \\mapsto t+1', [['Tan', 0], ['Tan', ['Divide', 'Pi', 4]]]],
+    [
+      ['Tan'],
+      't \\mapsto t+1',
+      [
+        ['Tan', 0],
+        ['Tan', ['Divide', 'Pi', 4]],
+      ],
+    ],
     [
       ['Csc', 'Cot'],
       't \\mapsto t+1',
@@ -1213,7 +1218,14 @@ describe('SIMPLIFY a call of a shadowed library function', () => {
         ['Cot', ['Divide', 'Pi', 4]],
       ],
     ],
-    [['Sinh', 'Tanh'], 't \\mapsto t+1', [['Sinh', 0], ['Tanh', 0]]],
+    [
+      ['Sinh', 'Tanh'],
+      't \\mapsto t+1',
+      [
+        ['Sinh', 0],
+        ['Tanh', 0],
+      ],
+    ],
     [['Arsinh'], 't \\mapsto t+1', [['Arsinh', 0]]],
     [
       ['Ln'],
@@ -1386,10 +1398,7 @@ describe('SIMPLIFY a call of a shadowed library function', () => {
       'Sin(x)^2 + Cos(x)^2'
     );
     expect(
-      engine
-        .parse('e^{ix}')
-        .simplify({ strategy: 'trig' })
-        .toString()
+      engine.parse('e^{ix}').simplify({ strategy: 'trig' }).toString()
     ).toBe('e^(i * x)');
   });
 
@@ -1399,11 +1408,7 @@ describe('SIMPLIFY a call of a shadowed library function', () => {
   const locals: [string, Expression][] = [
     [
       'a parameter Sin',
-      [
-        'Apply',
-        ['Function', ['Add', ['Sin', 0], ['Sin', 'x']], 'Sin'],
-        user,
-      ],
+      ['Apply', ['Function', ['Add', ['Sin', 0], ['Sin', 'x']], 'Sin'], user],
     ],
     [
       'the parameters Sin and Cos',
@@ -1845,17 +1850,19 @@ describe('root-to-abs reduction (SYMBOLIC_FINDINGS P2-1)', () => {
 
 describe('binder bodies are simplified at the fixpoint', () => {
   test('integrand: sin^2+cos^2 collapses', () =>
-    expect(ce.parse('\\int (\\sin^2 x + \\cos^2 x) dx').simplify().toString()).toBe(
-      'int(1 dx)'
-    ));
+    expect(
+      ce.parse('\\int (\\sin^2 x + \\cos^2 x) dx').simplify().toString()
+    ).toBe('int(1 dx)'));
 
   test('integrand: x+x folds (the body is a Block inside a lambda)', () =>
-    expect(ce.parse('\\int (x+x) dx').simplify().toString()).toBe('int(2x dx)'));
+    expect(ce.parse('\\int (x+x) dx').simplify().toString()).toBe(
+      'int(2x dx)'
+    ));
 
   test('integrand: a rational cancels', () =>
-    expect(
-      ce.parse('\\int \\frac{x^2-1}{x-1} dx').simplify().toString()
-    ).toBe('int(x + 1 dx)'));
+    expect(ce.parse('\\int \\frac{x^2-1}{x-1} dx').simplify().toString()).toBe(
+      'int(x + 1 dx)'
+    ));
 
   test('Sum body reduces, then the closed form applies', () =>
     expect(ce.parse('\\sum_{n=1}^{b}(n+n)').simplify().toString()).toBe(
@@ -2076,7 +2083,10 @@ describe('an odd root of a complex value keeps the value (CE-2012)', () => {
     ['Divide', -1, ['Root', ['Negate', 'z'], 3]],
     ['Root', ['Power', 'z', 6], 3],
   ])('%j', (...input) => {
-    const raw = ce.box(input as any, { form: 'raw' }).subs(at).N();
+    const raw = ce
+      .box(input as any, { form: 'raw' })
+      .subs(at)
+      .N();
     const e = ce.box(input as any);
     for (const expr of [e, e.simplify()]) {
       const v = expr.subs(at).N();
@@ -2342,39 +2352,25 @@ describe('LOGARITHM COMBINATION RULES', () => {
 
 describe('INDETERMINATE FORMS', () => {
   test('0 * infinity = NaN', () =>
-    expect(simplify('0 \\times \\infty')).toMatchInlineSnapshot(
-      `NaN`
-    ));
+    expect(simplify('0 \\times \\infty')).toMatchInlineSnapshot(`NaN`));
 
   test('0 * (-infinity) = NaN', () =>
-    expect(simplify('0 \\times (-\\infty)')).toMatchInlineSnapshot(
-      `NaN`
-    ));
+    expect(simplify('0 \\times (-\\infty)')).toMatchInlineSnapshot(`NaN`));
 
   test('infinity * 0 = NaN', () =>
-    expect(simplify('\\infty \\times 0')).toMatchInlineSnapshot(
-      `NaN`
-    ));
+    expect(simplify('\\infty \\times 0')).toMatchInlineSnapshot(`NaN`));
 
   test('(-infinity) * 0 = NaN', () =>
-    expect(simplify('(-\\infty) \\times 0')).toMatchInlineSnapshot(
-      `NaN`
-    ));
+    expect(simplify('(-\\infty) \\times 0')).toMatchInlineSnapshot(`NaN`));
 
   test('infinity / infinity = NaN', () =>
-    expect(simplify('\\frac{\\infty}{\\infty}')).toMatchInlineSnapshot(
-      `NaN`
-    ));
+    expect(simplify('\\frac{\\infty}{\\infty}')).toMatchInlineSnapshot(`NaN`));
 
   test('(-infinity) / infinity = NaN', () =>
-    expect(simplify('\\frac{-\\infty}{\\infty}')).toMatchInlineSnapshot(
-      `NaN`
-    ));
+    expect(simplify('\\frac{-\\infty}{\\infty}')).toMatchInlineSnapshot(`NaN`));
 
   test('infinity / (-infinity) = NaN', () =>
-    expect(simplify('\\frac{\\infty}{-\\infty}')).toMatchInlineSnapshot(
-      `NaN`
-    ));
+    expect(simplify('\\frac{\\infty}{-\\infty}')).toMatchInlineSnapshot(`NaN`));
 
   test('(-infinity) / (-infinity) = NaN', () =>
     expect(simplify('\\frac{-\\infty}{-\\infty}')).toMatchInlineSnapshot(
@@ -2955,9 +2951,15 @@ describe('simplify() METHOD leaves structural operators unchanged', () => {
 
   test.each([
     ['\\det\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix}', 'Determinant'],
-    ['\\mathrm{Trace}(\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix})', 'Trace'],
+    [
+      '\\mathrm{Trace}(\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix})',
+      'Trace',
+    ],
     ['\\mathrm{Length}(\\lbrack a, b, c\\rbrack)', 'Length'],
-    ['\\mathrm{Transpose}(\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix})', 'Transpose'],
+    [
+      '\\mathrm{Transpose}(\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix})',
+      'Transpose',
+    ],
   ])('%s stays as %s under the method', (latex, head) => {
     expect(ce9.parse(latex).simplify().operator).toBe(head);
   });
@@ -2986,15 +2988,23 @@ describe('Simplify OPERATOR evaluates then simplifies', () => {
   const ce9 = new ComputeEngine();
 
   test('Simplify(Max(3, 5)) → 5', () => {
-    expect(ce9.box(['Simplify', ['Max', 3, 5]]).evaluate().toString()).toBe('5');
-    expect(ce9.parse('\\mathrm{Simplify}(\\max(3, 5))').evaluate().toString()).toBe(
-      '5'
-    );
+    expect(
+      ce9
+        .box(['Simplify', ['Max', 3, 5]])
+        .evaluate()
+        .toString()
+    ).toBe('5');
+    expect(
+      ce9.parse('\\mathrm{Simplify}(\\max(3, 5))').evaluate().toString()
+    ).toBe('5');
   });
 
   test('Simplify(D(x^2 + a x, x)) → a + 2x', () => {
     const box = ce9
-      .box(['Simplify', ['D', ['Add', ['Power', 'x', 2], ['Multiply', 'a', 'x']], 'x']])
+      .box([
+        'Simplify',
+        ['D', ['Add', ['Power', 'x', 2], ['Multiply', 'a', 'x']], 'x'],
+      ])
       .evaluate();
     expect(box.isSame(ce9.parse('a + 2x'))).toBe(true);
     const parsed = ce9
@@ -3004,20 +3014,27 @@ describe('Simplify OPERATOR evaluates then simplifies', () => {
   });
 
   test('Simplify(Integrate(x^2, x)) → x^3/3', () => {
-    const box = ce9.box(['Simplify', ['Integrate', ['Power', 'x', 2], 'x']]).evaluate();
+    const box = ce9
+      .box(['Simplify', ['Integrate', ['Power', 'x', 2], 'x']])
+      .evaluate();
     expect(box.isSame(ce9.parse('\\frac{x^3}{3}'))).toBe(true);
     const parsed = ce9.parse('\\mathrm{Simplify}(\\int x^2 \\, dx)').evaluate();
     expect(parsed.isSame(ce9.parse('\\frac{x^3}{3}'))).toBe(true);
   });
 
   test('Simplify(Determinant([[a,b],[c,d]])) → ad − bc (unassigned)', () => {
-    const det = ['Determinant', ['List', ['List', 'a', 'b'], ['List', 'c', 'd']]];
-    expect(ce9.box(['Simplify', det]).evaluate().isSame(ce9.parse('a d - b c'))).toBe(
-      true
-    );
+    const det = [
+      'Determinant',
+      ['List', ['List', 'a', 'b'], ['List', 'c', 'd']],
+    ];
+    expect(
+      ce9.box(['Simplify', det]).evaluate().isSame(ce9.parse('a d - b c'))
+    ).toBe(true);
     expect(
       ce9
-        .parse('\\mathrm{Simplify}(\\det\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix})')
+        .parse(
+          '\\mathrm{Simplify}(\\det\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix})'
+        )
         .evaluate()
         .isSame(ce9.parse('a d - b c'))
     ).toBe(true);
@@ -3029,13 +3046,18 @@ describe('Simplify OPERATOR evaluates then simplifies', () => {
   test('Simplify(Determinant([[a,b],[c,d]])) → 5d − bc with a := 5', () => {
     const ce11 = new ComputeEngine();
     ce11.assign('a', 5);
-    const det = ['Determinant', ['List', ['List', 'a', 'b'], ['List', 'c', 'd']]];
-    expect(ce11.box(['Simplify', det]).evaluate().isSame(ce11.parse('5 d - b c'))).toBe(
-      true
-    );
+    const det = [
+      'Determinant',
+      ['List', ['List', 'a', 'b'], ['List', 'c', 'd']],
+    ];
+    expect(
+      ce11.box(['Simplify', det]).evaluate().isSame(ce11.parse('5 d - b c'))
+    ).toBe(true);
     expect(
       ce11
-        .parse('\\mathrm{Simplify}(\\det\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix})')
+        .parse(
+          '\\mathrm{Simplify}(\\det\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix})'
+        )
         .evaluate()
         .isSame(ce11.parse('5 d - b c'))
     ).toBe(true);
@@ -3052,9 +3074,14 @@ describe('Simplify OPERATOR evaluates then simplifies', () => {
       ['x', 'y', 'z'].map((v) => ce10.parse(`D_${v}{${fi}}`).evaluate().latex)
     );
     const m =
-      '\\begin{bmatrix}' + rows.map((r) => r.join(' & ')).join(' \\\\ ') + '\\end{bmatrix}';
+      '\\begin{bmatrix}' +
+      rows.map((r) => r.join(' & ')).join(' \\\\ ') +
+      '\\end{bmatrix}';
     expect(
-      ce10.box(['Simplify', ce10.parse(`\\det${m}`)]).evaluate().isSame(-2)
+      ce10
+        .box(['Simplify', ce10.parse(`\\det${m}`)])
+        .evaluate()
+        .isSame(-2)
     ).toBe(true);
   });
 });
@@ -3169,7 +3196,12 @@ describe('simplify() METHOD does not run operator handlers', () => {
     const ce = new ComputeEngine();
     ce.assign('a', 5);
     // Operator: evaluates its argument (documented) → 7.
-    expect(ce.box(['Simplify', ['Add', 'a', 2]]).evaluate().toString()).toBe('7');
+    expect(
+      ce
+        .box(['Simplify', ['Add', 'a', 2]])
+        .evaluate()
+        .toString()
+    ).toBe('7');
     // Method: value-blind → a + 2.
     expect(ce.parse('a + 2').simplify().toString()).toBe('a + 2');
   });
@@ -3190,10 +3222,7 @@ describe('simplify() METHOD does not run operator handlers', () => {
   test('a plain Determinant is returned unchanged by the method', () => {
     const ce = new ComputeEngine();
     const r = ce
-      .box([
-        'Determinant',
-        ['List', ['List', 'a', 'b'], ['List', 'c', 'd']],
-      ])
+      .box(['Determinant', ['List', ['List', 'a', 'b'], ['List', 'c', 'd']]])
       .simplify();
     expect(r.operator).toBe('Determinant');
   });
@@ -3209,7 +3238,10 @@ describe('simplify() is value-blind across a binder', () => {
     ce.assign('x', 5);
     // `x` here is the lambda parameter, not the global 5.
     expect(
-      ce.box(['Function', ['Add', 'x', 1], 'x']).simplify().toString()
+      ce
+        .box(['Function', ['Add', 'x', 1], 'x'])
+        .simplify()
+        .toString()
     ).toBe('(x) => x + 1');
   });
 
@@ -3217,7 +3249,10 @@ describe('simplify() is value-blind across a binder', () => {
     const ce = new ComputeEngine();
     ce.assign('x', 5);
     expect(
-      ce.box(['Function', ['Add', 'x', 1], 'x']).evaluate().toString()
+      ce
+        .box(['Function', ['Add', 'x', 1], 'x'])
+        .evaluate()
+        .toString()
     ).toBe('(x) => x + 1');
   });
 
@@ -3226,7 +3261,10 @@ describe('simplify() is value-blind across a binder', () => {
     ce.assign('x', 5);
     // `x^2` would fold to 25 if the bound `x` were resolved to the global.
     expect(
-      ce.box(['Function', ['Add', ['Power', 'x', 2], 1], 'x']).simplify().toString()
+      ce
+        .box(['Function', ['Add', ['Power', 'x', 2], 1], 'x'])
+        .simplify()
+        .toString()
     ).toBe('(x) => x^2 + 1');
   });
 
@@ -3314,7 +3352,12 @@ describe('simplify() does not fold a value-bound compound subexpression', () => 
     const ce = new ComputeEngine();
     ce.assign('w', 5);
     // The operator (unlike the method) evaluates its argument: 9 - 25 = -16.
-    expect(ce.box(['Simplify', ['Subtract', 9, ['Power', 'w', 2]]]).evaluate().toString()).toBe('-16');
+    expect(
+      ce
+        .box(['Simplify', ['Subtract', 9, ['Power', 'w', 2]]])
+        .evaluate()
+        .toString()
+    ).toBe('-16');
   });
 });
 
@@ -3434,14 +3477,17 @@ describe('simplify() folds constants whatever the rule list (issue #306)', () =>
 
   test.each(modes)('3!, sin(π) and ln(e) fold under %s', (_label, options) => {
     expect(
-      ce306.parse('\\ln{e} + 3! + 2 \\cdot 3 + \\sin(\\pi)').simplify(options).toString()
+      ce306
+        .parse('\\ln{e} + 3! + 2 \\cdot 3 + \\sin(\\pi)')
+        .simplify(options)
+        .toString()
     ).toBe('13');
   });
 
   test.each(modes)('10!/(3!·7!) folds under %s', (_label, options) => {
-    expect(ce306.parse('\\frac{10!}{3!\\,7!}').simplify(options).toString()).toBe(
-      '120'
-    );
+    expect(
+      ce306.parse('\\frac{10!}{3!\\,7!}').simplify(options).toString()
+    ).toBe('120');
   });
 
   test('a constant folds at the top level too', () => {
@@ -3457,7 +3503,9 @@ describe('simplify() folds constants whatever the rule list (issue #306)', () =>
 
   test('a Sum is never folded: its value comes from its closed-form rule', () => {
     // The closed-form rule of the default set gives the value.
-    expect(ce306.parse('\\sum_{k=1}^{10} k^2').simplify().toString()).toBe('385');
+    expect(ce306.parse('\\sum_{k=1}^{10} k^2').simplify().toString()).toBe(
+      '385'
+    );
     // With no rules the sum is kept: constant folding does not iterate.
     expect(
       ce306.parse('\\sum_{k=1}^{10} k^2').simplify({ rules: null }).operator
@@ -3476,15 +3524,21 @@ describe('simplify() folds constants whatever the rule list (issue #306)', () =>
   });
 
   test('the fold rebuilds the ancestor canonically (y·ln(e) is y, not y·1)', () => {
-    const r = ce306.parse('2 \\cdot 3 \\cdot x + \\ln(e) \\cdot y').simplify({ rules: null });
+    const r = ce306
+      .parse('2 \\cdot 3 \\cdot x + \\ln(e) \\cdot y')
+      .simplify({ rules: null });
     expect(r.json).toEqual(['Add', ['Multiply', 6, 'x'], 'y']);
   });
 
   test('an exact constant that evaluate() keeps symbolic is not folded', () => {
     expect(ce306.parse('\\ln 2 + \\ln 2').simplify().toString()).toBe('2ln(2)');
-    expect(ce306.parse('2^{3/5} + x').simplify().toString()).toBe('x + 2^(3/5)');
+    expect(ce306.parse('2^{3/5} + x').simplify().toString()).toBe(
+      'x + 2^(3/5)'
+    );
     // `e^2` stays a power, so the power combination rule still sees it.
-    expect(ce306.parse('e^2 \\cdot e^x').simplify().toString()).toBe('e^(x + 2)');
+    expect(ce306.parse('e^2 \\cdot e^x').simplify().toString()).toBe(
+      'e^(x + 2)'
+    );
   });
 
   test('an inexact constant folds to a float, as under evaluate()', () => {
@@ -3492,32 +3546,50 @@ describe('simplify() folds constants whatever the rule list (issue #306)', () =>
   });
 
   test('an impure subexpression is not folded', () => {
-    expect(ce306.box(['Add', ['Random'], 1]).simplify().toString()).toBe(
-      '1 + Random()'
-    );
+    expect(
+      ce306
+        .box(['Add', ['Random'], 1])
+        .simplify()
+        .toString()
+    ).toBe('1 + Random()');
   });
 
   test('the method stays value-blind with no rules', () => {
     const ce = new ComputeEngine();
     ce.assign('w', 5);
-    expect(ce.parse('9 - w^2').simplify({ rules: null }).toString()).toBe('9 - w^2');
+    expect(ce.parse('9 - w^2').simplify({ rules: null }).toString()).toBe(
+      '9 - w^2'
+    );
   });
 
   test('a Hold or an Annotated wrapper is kept; the operand of Annotated folds', () => {
     expect(
-      ce306.box(['Add', ['Hold', ['Add', 2, 3]], 1]).simplify().toString()
+      ce306
+        .box(['Add', ['Hold', ['Add', 2, 3]], 1])
+        .simplify()
+        .toString()
     ).toBe('1 + Hold(2 + 3)');
     expect(
-      ce306.box(['Hold', ['Factorial', 3]]).simplify({ rules: null }).toString()
+      ce306
+        .box(['Hold', ['Factorial', 3]])
+        .simplify({ rules: null })
+        .toString()
     ).toBe('Hold(3!)');
     // The fold of an enclosing node would drop the wrapper: it is declined.
     expect(
       ce306
-        .box(['Abs', ['Annotated', ['Factorial', 3], { dict: { mathStyle: 'normal' } }]])
+        .box([
+          'Abs',
+          ['Annotated', ['Factorial', 3], { dict: { mathStyle: 'normal' } }],
+        ])
         .simplify().json
     ).toEqual(['Abs', ['Annotated', 6, { dict: { mathStyle: 'normal' } }]]);
     const annotated = ce306
-      .box(['Equal', 'a', ['Annotated', ['Factorial', 3], { dict: { mathStyle: 'normal' } }]])
+      .box([
+        'Equal',
+        'a',
+        ['Annotated', ['Factorial', 3], { dict: { mathStyle: 'normal' } }],
+      ])
       .simplify();
     expect(annotated.json).toEqual([
       'Equal',
@@ -3568,7 +3640,12 @@ describe('simplify() folds constants whatever the rule list (issue #306)', () =>
       'f',
       ce.box([
         'Function',
-        ['If', ['LessEqual', 'n', 0], 0, ['Add', ['f', ['Subtract', 'n', 1]], 1]],
+        [
+          'If',
+          ['LessEqual', 'n', 0],
+          0,
+          ['Add', ['f', ['Subtract', 'n', 1]], 1],
+        ],
         'n',
       ])
     );
@@ -3600,9 +3677,78 @@ describe('simplify() folds constants whatever the rule list (issue #306)', () =>
     expect(ce306.parse(input).simplify().toString()).toBe(expected);
   });
 
+  // CE-4349: `f == g` is replaced by `f - g == 0` only when the two sides can
+  // be numbers. The difference of two points is a point, never the number 0.
+  describe('a relation whose sides are not numbers keeps its two sides', () => {
+    test('two equal points', () => {
+      const ce = new ComputeEngine();
+      const e = ce.box(['Equal', ['Tuple', 1, 2], ['Tuple', 1, 2]]);
+      expect(e.evaluate().symbol).toBe('True');
+      expect(e.simplify().toString()).toBe('(1, 2) == (1, 2)');
+      expect(e.simplify().evaluate().symbol).toBe('True');
+
+      const ne = ce.box(['NotEqual', ['Tuple', 1, 2], ['Tuple', 1, 2]]);
+      expect(ne.evaluate().symbol).toBe('False');
+      expect(ne.simplify().evaluate().symbol).toBe('False');
+    });
+
+    test('two points with a variable, which gets its value later', () => {
+      const ce = new ComputeEngine();
+      const e = ce.box(['Equal', ['Tuple', 2, 'x'], ['Tuple', 'x', 2]]);
+      const simplified = e.simplify();
+      expect(simplified.toString()).toBe('(2, x) == (x, 2)');
+      ce.assign('x', 2);
+      expect(e.evaluate().symbol).toBe('True');
+      expect(simplified.evaluate().symbol).toBe('True');
+      ce.assign('x', 3);
+      expect(simplified.evaluate().symbol).toBe('False');
+    });
+
+    test('the sides are still simplified', () => {
+      const ce = new ComputeEngine();
+      const e = ce.box([
+        'Equal',
+        ['Multiply', 2, ['Tuple', 1, 2]],
+        ['Tuple', 2, 4],
+      ]);
+      expect(e.simplify().toString()).toBe('(2, 4) == (2, 4)');
+    });
+
+    test('matrices, lists, quantities and strings', () => {
+      const ce = new ComputeEngine();
+      ce.declare('M', 'matrix');
+      ce.declare('L', 'list<number>');
+      for (const side of [
+        ['Add', 'M', 1],
+        ['Add', 'L', 1],
+        ['Quantity', 1, 'm'],
+        "'a'",
+      ])
+        expect(ce.box(['Equal', side, side]).simplify().evaluate().symbol).toBe(
+          'True'
+        );
+      expect(
+        ce
+          .box(['Equal', ['Multiply', 3, 'M'], ['Multiply', 2, 'M']])
+          .simplify()
+          .toString()
+      ).toBe('3M == 2M');
+    });
+
+    test('terms of numbers still move to one side', () => {
+      const ce = new ComputeEngine();
+      expect(ce.parse('x + y = y + 2').simplify().toString()).toBe(
+        'x - 2 == 0'
+      );
+    });
+  });
+
   test('Factor of a relation between two zeros keeps the zeros', () => {
     expect(
-      ce306.box(['Factor', ['Equal', 0, 0]]).evaluate().toString()
+      ce306
+        .box(['Factor', ['Equal', 0, 0]])
+        .evaluate()
+        .toString()
     ).toBe('0 == 0');
   });
 
@@ -3645,11 +3791,17 @@ describe('The numerator of a quotient is simplified like a term of a sum', () =>
   // the sign of a negated argument stayed inside it (CE-155.1).
   test('an odd function of a negated argument in a numerator', () => {
     const num = ['Subtract', ['SinIntegral', 1], ['SinIntegral', -1]];
-    expect(ce.box(['Divide', num, 'y'] as Expression).simplify().toString()).toBe(
-      '(2SinIntegral(1)) / y'
-    );
     expect(
-      ce.box(['Divide', num, ['Add', 'y', 'z']] as Expression).simplify().toString()
+      ce
+        .box(['Divide', num, 'y'] as Expression)
+        .simplify()
+        .toString()
+    ).toBe('(2SinIntegral(1)) / y');
+    expect(
+      ce
+        .box(['Divide', num, ['Add', 'y', 'z']] as Expression)
+        .simplify()
+        .toString()
     ).toBe('(2SinIntegral(1)) / (y + z)');
   });
 });
@@ -3659,7 +3811,10 @@ describe('An odd or even function of a pure imaginary negative literal', () => {
   // odd and even functions (CE-154.1).
   test.each<[Expression, string]>([
     [['Add', ['Sin', ['Complex', 0, -1]], ['Sin', ['Complex', 0, 1]]], '0'],
-    [['Subtract', ['Cos', ['Complex', 0, -1]], ['Cos', ['Complex', 0, 1]]], '0'],
+    [
+      ['Subtract', ['Cos', ['Complex', 0, -1]], ['Cos', ['Complex', 0, 1]]],
+      '0',
+    ],
     [['Add', ['Sin', ['Complex', 0, -2]], ['Sin', ['Complex', 0, 2]]], '0'],
   ])('%j', (input, expected) => {
     expect(ce.box(input).simplify().toString()).toBe(expected);
@@ -3671,7 +3826,10 @@ describe('A quotient by a constant inside a sum or a product', () => {
   // (CE-154.2, CE-141.1).
   test('1/(2−√2) − 1/(2+√2)', () => {
     expect(
-      ce.parse('\\frac{1}{2-\\sqrt2}-\\frac{1}{2+\\sqrt2}').simplify().toString()
+      ce
+        .parse('\\frac{1}{2-\\sqrt2}-\\frac{1}{2+\\sqrt2}')
+        .simplify()
+        .toString()
     ).toBe('sqrt(2)');
   });
 
@@ -3746,8 +3904,9 @@ describe('A subexpression is simplified once', () => {
     engine.declare('k', 'complex');
     const root: Expression = ['Sqrt', ['Power', 'k', 2]];
     expect(
-      engine.expr(['List', root, ['Sum', root, ['Limits', 'k', 1, 'n']]]).simplify()
-        .json
+      engine
+        .expr(['List', root, ['Sum', root, ['Limits', 'k', 1, 'n']]])
+        .simplify().json
     ).toEqual(['List', root, ['Sum', ['Abs', 'k'], ['Limits', 'k', 1, 'n']]]);
   });
 
@@ -3777,12 +3936,12 @@ describe('A subexpression is simplified once', () => {
     const b = engine.expr(ofCharacter);
     expect(a.isSame(b)).toBe(true);
     expect(a.digest).toBe(b.digest);
-    expect(engine.expr(['List', ofString, ofCharacter]).simplify().json).toEqual(
-      ['List', 1, b.json]
-    );
-    expect(engine.expr(['List', ofCharacter, ofString]).simplify().json).toEqual(
-      ['List', b.json, 1]
-    );
+    expect(
+      engine.expr(['List', ofString, ofCharacter]).simplify().json
+    ).toEqual(['List', 1, b.json]);
+    expect(
+      engine.expr(['List', ofCharacter, ofString]).simplify().json
+    ).toEqual(['List', b.json, 1]);
   });
 
   test('two constants with the same name and the same value in two scopes', () => {

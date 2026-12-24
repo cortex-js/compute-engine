@@ -843,6 +843,128 @@ describe('MATCH ladder — a pin of a dictionary agrees with the reference path'
   );
 });
 
+describe('MATCH ladder — a pin compares a value that holds a `_` symbol', () => {
+  type Json = MathJsonExpression;
+  const dict = (key: string, value: Json): Json => [
+    'Dictionary',
+    ['KeyValuePair', { str: key }, value],
+  ];
+  const matchExpr = (subject: Json, pattern: Json, guard?: Json): Json => [
+    'Match',
+    subject,
+    guard === undefined
+      ? ['MatchCase', pattern, "'yes'"]
+      : ['MatchCase', pattern, guard, "'yes'"],
+    ['MatchCase', '_', "'no'"],
+  ];
+
+  it('CE-4241: the pin of `[_]` does not match `[1]`', () => {
+    const witness: Json = [
+      'Match',
+      ['List', 1],
+      ['MatchCase', ['Pin', ['List', '_']], "'yes'"],
+      ['MatchCase', '_', "'no'"],
+    ];
+    expect(ladder(witness)).toBe('"no"');
+    expect(reference(witness)).toBe('"no"');
+  });
+
+  const sinPin: Json = ['Sin', ['Pin', '_a']];
+  it.each([
+    ['a named wildcard', ['List', 1], ['Pin', ['List', '_a']]],
+    ['a symbol and a number', 5, ['Pin', '_a']],
+    ['a symbol and a string', "'s'", ['Pin', '_a']],
+    ['a sequence', ['List', 1, 2], ['Pin', ['List', '__']]],
+    ['an empty list', ['List'], ['Pin', ['List', '___']]],
+    ['a head', ['Sin', 'x'], ['Pin', ['_f', 'x']]],
+    ['a call of Wildcard', 5, ['Pin', ['Wildcard', 'a']]],
+    ['a sum', ['Add', 'x', 'y'], ['Pin', ['Add', '_a', 'y']]],
+    ['a set', ['Set', 1, 2], ['Pin', ['Set', 2, '_a']]],
+    [
+      'an alternative',
+      ['List', 1],
+      ['Alternatives', 7, ['Pin', ['List', '_']]],
+    ],
+    ['an element', ['List', 5, 2], ['List', ['Pin', '_a'], '_k']],
+    ['an operand', ['Add', ['Sin', 'x'], 1], ['Add', sinPin, '_k']],
+    ['a value in a dictionary', dict('u', 5), ['Pin', dict('u', '_a')]],
+    ['an entry', dict('u', ['Sin', 'x']), dict('u', sinPin)],
+  ] as [string, Json, Json][])(
+    'a wildcard in the value is a plain symbol: %s',
+    (_name, subject, pattern) => {
+      for (const guard of [undefined, 'True']) {
+        const expr = matchExpr(subject, pattern, guard);
+        expect(ladder(expr)).toBe('"no"');
+        expect(reference(expr)).toBe('"no"');
+      }
+    }
+  );
+
+  it.each([
+    ['a symbol', '_a', ['Pin', '_a']],
+    [
+      'a number with a decimal point',
+      ['List', '_', 1],
+      ['Pin', ['List', '_', { num: '1.0' }]],
+    ],
+    [
+      'the same number in a dictionary',
+      dict('u', ['List', '_', 1]),
+      ['Pin', dict('u', ['List', '_', { num: '1.0' }])],
+    ],
+    ['a sum in another order', ['Add', '_a', 'y'], ['Pin', ['Add', 'y', '_a']]],
+    ['a set in another order', ['Set', '_a', 2], ['Pin', ['Set', 2, '_a']]],
+    ['an operand', ['Add', ['Sin', '_a'], 1], ['Add', sinPin, '_k']],
+    [
+      'an entry',
+      dict('u', ['Multiply', ['Sin', '_a'], 'x', 'y']),
+      dict('u', ['Multiply', '_p', '_q', sinPin]),
+    ],
+    [
+      'a value that holds a call of Pin, in another order',
+      ['Set', 1, ['Hold', ['Pin', 2]]],
+      ['Set', ['Pin', ['Hold', ['Pin', 2]]], '_k'],
+    ],
+    [
+      'a subtracted sum',
+      ['Subtract', 'x', ['Add', '_a', 'c']],
+      ['Subtract', '_k', ['Pin', ['Add', '_a', 'c']]],
+    ],
+    [
+      'a subtracted opposite',
+      ['Add', 'x', '_a'],
+      ['Subtract', '_k', ['Pin', ['Negate', '_a']]],
+    ],
+    [
+      'a subtracted product',
+      ['Subtract', 'x', ['Multiply', 2, '_a']],
+      ['Subtract', '_k', ['Pin', ['Multiply', 2, '_a']]],
+    ],
+    [
+      'a name that a factor of another entry decides',
+      [
+        'Dictionary',
+        ['KeyValuePair', "'u'", ['Multiply', 'm', 'n']],
+        ['KeyValuePair', "'w'", ['Multiply', '_a', 'n']],
+      ],
+      [
+        'Dictionary',
+        ['KeyValuePair', "'u'", ['Multiply', '_p', '_q']],
+        ['KeyValuePair', "'w'", ['Multiply', '_p', ['Pin', '_a']]],
+      ],
+    ],
+  ] as [string, Json, Json][])(
+    'the value matches an equal subject: %s',
+    (_name, subject, pattern) => {
+      for (const guard of [undefined, 'True']) {
+        const expr = matchExpr(subject, pattern, guard);
+        expect(ladder(expr)).toBe('"yes"');
+        expect(reference(expr)).toBe('"yes"');
+      }
+    }
+  );
+});
+
 describe('MATCH ladder — lazy list subjects agree with the reference path', () => {
   // A fixed-shape pattern over a lazy list value runs the same `matchShape`
   // on both paths, so they cannot disagree; a nested lazy list is read the

@@ -70,7 +70,10 @@ import {
   hasCollectionShape,
   mayBeTensorProductOperand,
 } from '../boxed-expression/order.js';
-import { typeMayHoldMatrix } from '../boxed-expression/matrix-operand.js';
+import {
+  typeMayHoldMatrix,
+  typeMayHoldNumber,
+} from '../boxed-expression/matrix-operand.js';
 
 // The most terms of a sum that the rule "put quotients over one denominator"
 // combines: the denominator of the result is the product of the denominators
@@ -1800,7 +1803,16 @@ function simplifyRelationalOperator(expr: Expression): RuleStep | undefined {
     return { value: expr, because: 'simplify-relational-operator' };
   if (isFunction(expr) && expr.nops === 2) {
     // Try f(x) < g(x) -> f(x) - g(x) < 0
-    if (!expr.op2.isSame(0)) {
+    // Only for two sides that can be numbers: the difference of two points
+    // (or matrices, or quantities) is a point, which is never equal to the
+    // number 0, and the difference of two strings is `NaN`. A side typed
+    // `scalar` or `expression` is also kept as written: its value may be a
+    // string or a point.
+    if (
+      !expr.op2.isSame(0) &&
+      typeMayHoldNumber(expr.op1) &&
+      typeMayHoldNumber(expr.op2)
+    ) {
       const difference = expr.op1.sub(expr.op2);
       // Two sides that cancel (`f(a) = f(a)`) are kept as they are, as
       // `x = x` is: the relation is not replaced by `0 = 0`.

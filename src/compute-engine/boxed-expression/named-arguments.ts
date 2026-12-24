@@ -252,6 +252,16 @@ export function qualifiedFieldParts(
   return { base, member, receiver: ops[0] };
 }
 
+/** The name of the base of a raw callee spelled `Subscript(⟨symbol⟩, index)`,
+ * in any input spelling, or `undefined` for any other callee. */
+export function subscriptedCalleeName(
+  x: ExpressionInput | undefined
+): string | undefined {
+  if (x === undefined) return undefined;
+  const ops = rawOperands(x, 'Subscript');
+  return ops?.length === 2 ? rawSymbolName(ops[0]) : undefined;
+}
+
 /** The name of a raw callee spelled as the qualified name
  * `Module(⟨symbol⟩)` (the Epsil `std::floor`), in any input spelling, or
  * `undefined` for any other callee. */

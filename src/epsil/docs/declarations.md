@@ -581,6 +581,15 @@ new binding, and its result type follows the new type, unless the
 function states its result type: after `let x = 3` and `function g() { x }`, a
 later `let x = [1, 2]` gives `g` the type `() -> list<number>`.
 
+The same applies to a function that is declared again: after
+`function f(x: real) { x + 1 }` and `function g(u: real) { f(u) }`, a later
+`let f = (x: real) => x + 100` makes `g(1)` return `101`. A value stored
+before keeps the earlier function: after `let h = f` and
+`let ys = [f(x) for x in 1..3]`, the new `f` changes neither `h(1)`, which is
+`2`, nor `ys`, which is `[2, 3, 4]`. A closure that captured `ys` also keeps
+those elements. A recursive call in the body of the
+earlier function is a call of the name, and calls the new one.
+
 This also works when the function copies the variable into a local with
 an inferred type. Suppose one cell defines `let x = 3` and
 `function g() { let a = x; a }`. A later `const x = [1, 2]` makes `g()`

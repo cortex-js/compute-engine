@@ -32,6 +32,7 @@ import {
 } from '../binding-unit.js';
 import {
   callableBindingInContext,
+  currentDefinition,
   markCallableHome,
   hasCallableHome,
   sameBindingDef,
@@ -1437,9 +1438,22 @@ export class BoxedFunction
   // environment are `#private`, behind an accessor, as `engine` is
   // (`_BoxedExpression`).
   #def: BoxedDefinition | undefined | null;
+  // The definition of a function that a later program declared again is the
+  // new one (`currentDefinition()`). This getter is read many times for each
+  // evaluation, so it tests one flag in the usual case.
   private get _def(): BoxedDefinition | undefined | null {
-    return this.#def;
+    const def = this.#def;
+    if (!this.engine._hasReplacedFunction || !def || this._callsFunctionValue)
+      return def;
+    return currentDefinition(this.engine, def);
   }
+
+  /** `true` for a call whose callee is a function value: in the function that
+   * `w(f)` gives with `function w(k) { (x) => k(x) }`, the call `f(x)` is a
+   * call of the value of `k`. It keeps that function when a program declares
+   * the name again (`BoxedSymbol._asFunctionValue()`).
+   * @internal */
+  _callsFunctionValue = false;
   private set _def(def: BoxedDefinition | undefined | null) {
     this.#def = def;
   }
@@ -5563,18 +5577,21 @@ export class BoxedFunction
   }
 
   get baseDefinition(): BoxedBaseDefinition | undefined {
-    if (!this._def) return undefined;
-    return isOperatorDef(this._def) ? this._def.operator : this._def.value;
+    const def = this._def;
+    if (!def) return undefined;
+    return isOperatorDef(def) ? def.operator : def.value;
   }
 
   get operatorDefinition(): BoxedOperatorDefinition | undefined {
-    if (!this._def) return undefined;
-    return isOperatorDef(this._def) ? this._def.operator : undefined;
+    const def = this._def;
+    if (!def) return undefined;
+    return isOperatorDef(def) ? def.operator : undefined;
   }
 
   get valueDefinition(): BoxedValueDefinition | undefined {
-    if (!this._def) return undefined;
-    return isValueDef(this._def) ? this._def.value : undefined;
+    const def = this._def;
+    if (!def) return undefined;
+    return isValueDef(def) ? def.value : undefined;
   }
 
   /** Derive a refinement from these operands in the current proof. Scoped
@@ -12237,7 +12254,11 @@ export class BoxedFunction
     // scope (`scopeActivation()`).
     if (isScoped)
       this.engine._pushEvalContext(
-        scopeActivation(this.engine.context?.lexicalScope, this._localScope!)
+        scopeActivation(
+          this.engine.context?.lexicalScope,
+          this._localScope!,
+          this
+        )
       );
 
     //
@@ -12646,33 +12667,8 @@ export class BoxedFunction
           return this.engine.withEvaluationContext(options, () =>
             compute(true)
           );
-        // When the guard is not decided, the `If` handler holds the
-        // restriction over its arm, which it evaluates synchronously: an
-        // operator with only an `evaluateAsync` handler would stay
-        // unevaluated in the held arm (`If(0 < t, AsyncOnly([1, 2]))`). So
-        // the lifted call is evaluated here, on the asynchronous route, and
-        // the `If` holds its value (`If(0 < t, [6, 7])`). A guard that the
-        // `If` handler decides (`True`, `False`, an error, `Missing`)
-        // is left to that handler, as on the synchronous route:
-        // it gives the error or the absent value without evaluating the call.
-        // Two differences from the synchronous route remain: the held form
-        // holds the evaluated call where the synchronous `If` can hold the
-        // call unevaluated (a lazy or infinite value); and a joined guard
-        // that is false only as a whole (`And(c, Not(c))`) is decided after
-        // the call is evaluated. Both give the same value once the guard is
-        // decided; they differ in when an effect inside the call runs.
-        if (
-          isFunction(lifted, 'If') &&
-          lifted.nops === 2 &&
-          PLANNED_RESTRICTION_CALLS.has(lifted.op2) &&
-          errorValue(lifted.op1) === undefined &&
-          !['True', 'False', 'Missing'].some((s) => isSymbol(lifted.op1, s))
-        ) {
-          const value = await lifted.op2.evaluateAsync(options);
-          return this.engine
-            ._fn('If', [lifted.op1, value])
-            .evaluateAsync(options);
-        }
+        // When the guard is not decided, the `If` handler awaits the lifted
+        // call and holds its value (`evaluateIfAsync()`).
         return lifted.evaluateAsync(options);
       }
 
@@ -13261,7 +13257,11 @@ export class BoxedFunction
           effects,
           () =>
             engine._pushEvalContext(
-              scopeActivation(engine.context?.lexicalScope, this._localScope!),
+              scopeActivation(
+                engine.context?.lexicalScope,
+                this._localScope!,
+                this
+              ),
               undefined
             ),
           contextStack,
@@ -25159,7 +25159,7 @@ function unindexedCollectionOperandError(
  * the scalar parameter types of the declaration are checked by
  * `declaredScalarConformance`.
  */
-function genericRuntimeConformance(
+export function genericRuntimeConformance(
   ce: ComputeEngine,
   def: BoxedOperatorDefinition | undefined,
   ops: ReadonlyArray<Expression>
@@ -25795,9 +25795,20 @@ function absentableLazyOperandPositions(
 type AbsentableLazyOperands =
   { ops: ReadonlyArray<Expression>; absent: boolean } | { error: Expression };
 
+/** The values that `settleAbsentableLazyOperands` put in the place of a
+ * restriction that applies an operator with only an `evaluateAsync` handler. */
+const AWAITED_RESTRICTIONS = new WeakSet<Expression>();
+
 /** The operands with each evaluated operand whose value settles the question
  * (`settledAbsentableValue`) replaced by that value, or the first error
- * among the values; see `resolveAbsentableLazyOperands`. */
+ * among the values; see `resolveAbsentableLazyOperands`.
+ *
+ * A restriction whose condition is not decided settles nothing. When the
+ * operand applies an operator that has only an `evaluateAsync` handler, it is
+ * replaced by its value all the same, so that the handler does not run a
+ * second time. The value can still hold such an application (in an arm that is
+ * not selected yet), so an operand that is already such a value is not
+ * replaced again (`AWAITED_RESTRICTIONS`). */
 function settleAbsentableLazyOperands(
   operator: string,
   ops: ReadonlyArray<Expression>,
@@ -25814,7 +25825,12 @@ function settleAbsentableLazyOperands(
   let resolved: Expression[] | undefined;
   let absent = false;
   positions.forEach((i, k) => {
-    const value = settledAbsentableValue(values[k]);
+    const held =
+      isRestriction(values[k]) &&
+      hasAsyncOnlyApplication(ops[i]) &&
+      !AWAITED_RESTRICTIONS.has(ops[i]);
+    if (held) AWAITED_RESTRICTIONS.add(values[k]);
+    const value = held ? values[k] : settledAbsentableValue(values[k]);
     if (value === undefined) return;
     // An operand that evaluates to itself (`Range(0, Length(At(u, i)) - 1)`
     // with a length that is not known) has nothing to replace. The caller
@@ -26799,8 +26815,8 @@ function callsIndex(expr: Expression, name: string): boolean {
 /**
  * Whether the materialization of the lazy view `expr` must wait until its
  * operands are evaluated: the operator evaluates its operands (it is not
- * `lazy`), and an operand that is typed as a collection is not a collection
- * value yet (`isHeldEagerSource`).
+ * `lazy`), and an operand that can be a collection is not a collection value
+ * yet (`hasUnsettledSource()`).
  *
  * The materialization step (step 3) runs before the operands are evaluated,
  * and the walk of such an operand cannot start, so `materialize()` returned
@@ -26819,10 +26835,44 @@ function materializesAfterOperands(
 ): boolean {
   if (def.lazy === true) return false;
   if (isDisplayPreviewOf(expr, options)) return false;
-  return expr.ops.some(
-    (x) =>
-      (isTypedAsCollection(x) && isHeldEagerSource(x)) ||
-      isViewOverSequenceLiteral(x)
+  return hasUnsettledSource(expr);
+}
+
+/**
+ * Whether the lazy view `view`, or a view nested in its operands, has an
+ * operand that is not a collection value yet (`isHeldEagerSource()`) and
+ * that can be a collection: its type admits one, or it is at a source slot
+ * of the view (`isHeldSourceOfView()`).
+ *
+ * The type does not have to be a collection type. With `q` a function that
+ * gives a list or a number, `q(1)` is typed `integer | vector<integer^3>`, and
+ * the walk of `Reverse(q(1))` cannot start. With `h` declared `() -> any`,
+ * `Join(h(), [9])`, whose operand is not known to be indexed, would be listed
+ * as a set.
+ *
+ * An `If` with an else branch counts whatever its type:
+ * `isHeldEagerSource()` accepts it only when it is typed as a collection, and
+ * `If(c, h(), [4, 5])` is not.
+ *
+ * `visited` holds the views already read, so that a view shared by several
+ * operands is read once.
+ */
+function hasUnsettledSource(
+  view: Expression & FunctionInterface,
+  visited: Set<Expression> = new Set()
+): boolean {
+  if (visited.has(view)) return false;
+  visited.add(view);
+  return view.ops.some(
+    (x, index) =>
+      ((isHeldEagerSource(x) ||
+        (isFunction(x, 'If') && x.nops === 3 && !x.isCollection)) &&
+        (x.type.isUnknown ||
+          typeCouldBeCollection(x.type.type) ||
+          isHeldSourceOfView(view, x, index))) ||
+      (isFunction(x) &&
+        x.isLazyCollection === true &&
+        hasUnsettledSource(x, visited))
   );
 }
 

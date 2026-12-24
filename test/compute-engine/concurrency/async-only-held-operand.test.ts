@@ -39,6 +39,90 @@ describe('an asynchronous-only operator inside a held operand', () => {
     ).toBe('True');
   });
 
+  test('a list under a condition that is not decided', async () => {
+    const ce = withAsyncOnly();
+    const undecided = ['Less', 0, 't'];
+    const list = ['List', ['AsyncOnly', 1], ['AsyncOnly', 2]];
+    const value = async (json: unknown) =>
+      (await ce.box(json as never).evaluateAsync()).json;
+    expect(await value(['If', undecided, list])).toEqual([
+      'If',
+      undecided,
+      ['List', 6, 7],
+    ]);
+    expect(ce.calls).toBe(2);
+    expect(await value(['Sum', ['If', undecided, list]])).toEqual([
+      'If',
+      undecided,
+      13,
+      'Missing',
+    ]);
+    // Each element is awaited once.
+    expect(ce.calls).toBe(4);
+    expect(await value(['Product', ['If', undecided, list]])).toEqual([
+      'If',
+      undecided,
+      42,
+      'Missing',
+    ]);
+    expect(ce.calls).toBe(6);
+    // A value that is not an indexed finite collection is held too: a set,
+    // an infinite list.
+    ce.calls = 0;
+    const set = ['Set', ['AsyncOnly', 1], ['AsyncOnly', 2]];
+    expect(await value(['Sum', ['If', undecided, set]])).toEqual([
+      'If',
+      undecided,
+      13,
+      'Missing',
+    ]);
+    expect(ce.calls).toBe(2);
+    const infinite = ['If', undecided, ['Range', 1, 'PositiveInfinity']];
+    const taken = await ce
+      .box(['Take', ['Add', infinite, ['AsyncOnly', 1]], 2] as never)
+      .evaluateAsync();
+    expect(ce.calls).toBe(3);
+    ce.assign('t', 1);
+    expect([...taken.evaluate().each()].map((x) => x.json)).toEqual([7, 8]);
+    expect(ce.calls).toBe(3);
+  });
+
+  test('the sum of a list under a true condition, whose value is an error', async () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('AsyncFail', {
+      signature: '(number) -> list<number>',
+      evaluateAsync: async () => {
+        calls += 1;
+        return ce.error('boom');
+      },
+    } as never);
+    ce.assign('t', 1);
+    const sum = await ce
+      .box(['Sum', ['If', ['Less', 0, 't'], ['AsyncFail', 1]]] as never)
+      .evaluateAsync();
+    expect(sum.operator).toBe('Error');
+    expect(calls).toBe(1);
+  });
+
+  test('a list with an element whose condition is not decided', async () => {
+    const ce = withAsyncOnly();
+    const list = [
+      'List',
+      ['AsyncOnly', 1],
+      ['If', ['Less', 0, 'd'], ['AsyncOnly', 2]],
+    ];
+    const sorted = await ce
+      .box(['Sort', ['If', ['Less', 0, 't'], list]] as never)
+      .evaluateAsync();
+    expect(sorted.json).toEqual([
+      'If',
+      ['Less', 0, 't'],
+      ['Sort', ['List', 6, list[2]]],
+    ]);
+    expect(ce.calls).toBe(1);
+  });
+
   test('a conditional and a logic connective', async () => {
     const ce = withAsyncOnly();
     expect(
@@ -366,11 +450,7 @@ describe('an asynchronous-only application under a list operand runs once', () =
     const ce = withCounter();
     ce.declare('c', 'real');
     const sum = await ce
-      .box([
-        'Add',
-        ['List', ['NextCount'], 2],
-        ['If', ['Greater', 'c', 0], 3],
-      ])
+      .box(['Add', ['List', ['NextCount'], 2], ['If', ['Greater', 'c', 0], 3]])
       .evaluateAsync();
     expect(sum.json).toEqual([
       'List',

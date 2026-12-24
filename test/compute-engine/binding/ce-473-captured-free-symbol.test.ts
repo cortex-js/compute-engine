@@ -20,7 +20,12 @@
  * Each case checks that the value of the expression is of its static type,
  * or that the value is the error.
  */
-import { ComputeEngine } from '../../../src/compute-engine.js';
+import {
+  ComputeEngine,
+  isDictionary,
+  isFunction,
+  isSymbol,
+} from '../../../src/compute-engine.js';
 import type { Expression } from '../../../src/compute-engine/global-types.js';
 import { executeEpsil } from '../../../src/epsil/execute-epsil.js';
 import { checkEpsil } from '../../../src/epsil/check-epsil.js';
@@ -1559,6 +1564,79 @@ function s() { Simplify(x + sum(c, c in 1..3)) }`
     expect(values(calls)).toEqual(['x + 210', 'x + 210', 'x + 30']);
     run(ce, 'const a = 100');
     expect(values(calls)).toEqual(['x + 300', 'x + 210', 'x + 30']);
+  });
+
+  test.each(['const', 'let'])(
+    'CE-4459: wrapping a call preserves its %s binding',
+    (declaration) => {
+      const ce = new ComputeEngine();
+      run(ce, `${declaration} c = 1`);
+      const raw = ce.box(['Add', 'x', 'c'], { canonical: false });
+      const saved = ce.function('Simplify', [raw]);
+      run(ce, 'const c = 10');
+      const wrapper = ce.function('Simplify', [saved]);
+      run(ce, 'const c = 100');
+      const expected = declaration === 'const' ? 'x + 1' : 'x + 100';
+      expect(saved.evaluate().toString()).toBe(expected);
+      expect(wrapper.evaluate().toString()).toBe(expected);
+    }
+  );
+
+  test('CE-4461: a deep held operand is copied without recursion', () => {
+    const ce = new ComputeEngine();
+    run(ce, 'const c = 1');
+    let x: Expression = ce.symbol('c', { canonical: false });
+    for (let i = 0; i < 6000; i++)
+      x = ce.function('Sin', [x], { canonical: false });
+    const call = ce.function('Simplify', [x]);
+    if (!isFunction(call, 'Simplify')) throw new Error('Expected Simplify');
+    expect(call.isCanonical).toBe(true);
+    expect(call.op1 === x).toBe(false);
+    let child: Expression = call.op1;
+    for (let i = 0; i < 6000; i++) {
+      if (!isFunction(child, 'Sin')) throw new Error(`Expected Sin at ${i}`);
+      child = child.op1;
+    }
+    expect(isSymbol(child) && child.symbol).toBe('c');
+  });
+
+  test('CE-4461: two parents share the copy of a raw operand', () => {
+    const ce = new ComputeEngine();
+    run(ce, 'const c = 1');
+    const raw = ce.box(['Add', 'x', 'c'], { canonical: false });
+    const body = ce.function('List', [raw, raw], { canonical: false });
+    const call = ce.function('Simplify', [body]);
+    if (!isFunction(call, 'Simplify') || !isFunction(call.op1, 'List'))
+      throw new Error('Expected a held list');
+    expect(call.op1.op1 === raw).toBe(false);
+    expect(call.op1.op1 === call.op1.op2).toBe(true);
+  });
+
+  test('CE-4459: a call shared through a dictionary keeps its constant', () => {
+    const ce = new ComputeEngine();
+    run(ce, 'const c = 1');
+    const saved = ce.function('Simplify', [ce.symbol('c', { canonical: false })]);
+    const dict = ce.box(['Dictionary', ['Tuple', { str: 'a' }, saved]]);
+    expect(isDictionary(dict) && dict.get('a') === saved).toBe(true);
+    run(ce, 'const c = 10');
+    ce.function('Simplify', [dict]);
+    expect(saved.evaluate().toString()).toBe('1');
+  });
+
+  test('CE-4459: two calls share a dictionary with a raw value', () => {
+    const ce = new ComputeEngine();
+    const dict = ce.box(
+      { dict: { a: { fn: ['Add', 'x', 'c'] } } },
+      { canonical: false }
+    );
+    run(ce, 'const c = 1');
+    const first = ce.function('Simplify', [dict]);
+    run(ce, 'const c = 10');
+    const second = ce.function('Simplify', [dict]);
+    run(ce, 'const c = 100');
+    expect(first.evaluate().toString()).toBe('{"a" -> x + 1}');
+    expect(second.evaluate().toString()).toBe('{"a" -> x + 10}');
+    expect(dict.evaluate().toString()).toBe('{"a" -> x + 100}');
   });
 
   test('a call that holds an operand of another call is independent', () => {

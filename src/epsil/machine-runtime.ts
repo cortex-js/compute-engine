@@ -2,6 +2,9 @@ import { MachinePolynomial } from './machine-polynomials.js';
 import { Complex } from 'complex.js';
 import { besselI, sinc } from '../compute-engine/numerics/special-functions.js';
 import { DISPLAY_MATERIALIZATION } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
+import { MAX_SIZE_EAGER_COLLECTION } from '../compute-engine/collection-utils.js';
+import { MAX_REBUILD_VIEW_DEPTH } from '../compute-engine/library/collections.js';
+import { MAX_DISPLAYED_ARRAY_CELLS } from '../compute-engine/boxed-expression/object-walk.js';
 import { Proposition } from '../compute-engine/symbolic/logic-utils.js';
 import { machineRendering } from './machine-rendering.js';
 import { machineColors, MachineColor, colorMatches } from './machine-colors.js';
@@ -28,7 +31,9 @@ import {
   orthogonalPolynomial,
   orthogonalPolynomialComplex,
 } from '../compute-engine/numerics/orthogonal-polynomials.js';
+import type { Origin } from './machine-previews.js';
 import { machineText } from './machine-text.js';
+import { quantityText } from './machine-unit-text.js';
 import {
   type UnitExpression,
   cancelUnitFactors,
@@ -278,9 +283,67 @@ function project(x: unknown, part: 'Re' | 'Im' | 'Conjugate'): unknown {
   return part === 'Conjugate' ? x.conjugate() : part === 'Im' ? x.im : x.re;
 }
 
-function text(x: unknown): string {
+// The arrays and objects whose text is in progress. Each can hold itself.
+const open = new Set<object>();
+
+function reference(x: object, elided: string, write: () => string): string {
+  if (open.has(x)) return elided;
+  open.add(x);
+  try {
+    return write();
+  } finally {
+    open.delete(x);
+  }
+}
+
+function arrayText(
+  x: unknown[] & { _cellType?: string },
+  nested: (v: unknown) => string
+): string {
+  const type = x._cellType ?? 'any';
+  const summary = 'array<' + type + '> of ' + x.length;
+  if (x.length > MAX_DISPLAYED_ARRAY_CELLS) return summary;
+  return reference(
+    x,
+    summary,
+    () =>
+      'arrayFrom([' +
+      x.map(nested).join(', ') +
+      '], ' +
+      JSON.stringify(type) +
+      ')'
+  );
+}
+
+/** The text of a value of a record or an object type of the program. */
+function nominalText(
+  x: object,
+  name: string,
+  nested: (v: unknown) => string
+): string {
+  if (!(mutable in x))
+    return name + '(' + Object.values(x).map(nested).join(', ') + ')';
+  return reference(
+    x,
+    name + '(...)',
+    () =>
+      name +
+      '(' +
+      Object.entries(x)
+        .map(([k, v]) => k + ': ' + nested(v))
+        .join(', ') +
+      ')'
+  );
+}
+
+/** The text of a value. `inView` tells that a lazy view holds the value. */
+function text(x: unknown, inView = false): string {
+  const nested = (v: unknown) => nestedText(v, inView);
+  if (x === Infinity) return '+oo';
+  if (x === -Infinity) return '-oo';
   if (x instanceof MachinePolynomial) return x.toString();
   if (x instanceof MachineColor) return x.toString();
+  if (x instanceof Quantity) return quantityText(text(x.value), x.unit);
   if (x instanceof MachineCharacter) return x.value;
   if (x instanceof Complex) {
     // Complex.toString drops small components. Keep every binary64 digit.
@@ -291,9 +354,10 @@ function text(x: unknown): string {
       : '(' + x.re + (x.im < 0 ? ' - ' : ' + ') + imag + ')';
   }
   if (Array.isArray(x) && kind(x))
-    return String(kind(x)) + '(' + x.map(nestedText).join(', ') + ')';
+    return String(kind(x)) + '(' + x.map(nested).join(', ') + ')';
+  if (isMutableArray(x)) return arrayText(x, nested);
   if (Array.isArray(x)) {
-    const values = x.map(nestedText);
+    const values = x.map(nested);
     if (isSet(x)) return 'Set(' + values.join(', ') + ')';
     return isTuple(x)
       ? '(' + values.join(', ') + ')'
@@ -301,46 +365,114 @@ function text(x: unknown): string {
   }
   if (x === null) return 'nothing';
   if (x === undefined) return 'missing';
-  if (typeof x === 'object' && Object.getPrototypeOf(x) === null)
+  const name = kind(x);
+  if (typeof x === 'object' && typeof name === 'string')
+    return nominalText(x, name, nested);
+  if (typeof x === 'object' && Object.getPrototypeOf(x) === null) {
+    const entries = Object.entries(x);
+    if (!entries.length) return '{->}';
     return (
       '{' +
-      Object.entries(x)
-        .map(([k, v]) => JSON.stringify(k) + ' -> ' + nestedText(v))
+      entries
+        .map(([k, v]) => JSON.stringify(k) + ' -> ' + nested(v))
         .join(', ') +
       '}'
     );
+  }
   if (x instanceof MachineDistribution) return x.toString();
   if (typeof x === 'object' && x) return JSON.stringify(x);
   return String(x);
 }
 
-function nestedText(x: unknown) {
+function nestedText(x: unknown, inView: boolean): string {
   x = plain(x);
-  return typeof x === 'string' ? JSON.stringify(x) : text(x);
+  if (typeof x === 'string') return JSON.stringify(x);
+  const bounds = Array.isArray(x) && ranges.get(x);
+  if (!bounds) return text(x, inView);
+  if (inView) return preview(x, [true]);
+  const [start, end, step] = bounds;
+  if (step !== 1) return 'Range(' + bounds.map((v) => text(v)).join(', ') + ')';
+  return text(start) + '..' + (end < 0 ? '(' + text(end) + ')' : text(end));
 }
 
-// The number of nested views in a list that a function prints
-// (`planPreviews()`). Only the copy that the call passes has an entry.
-const viewDepths = new WeakMap<unknown[], number>();
+// The arrays that are ranges in the interpreter, with the two bounds and the
+// step that the program gives. The text of a list, a tuple or a record that
+// holds a range shows `1..11`. A lazy view computes the elements of a range
+// that it holds.
+const ranges = new WeakMap<unknown[], readonly number[]>();
 
-function markViews(x: unknown, depth: number): unknown {
-  if (!list(x) || (!depth && !viewDepths.has(x))) return x;
+/** The array of a range, recorded as a range. */
+function rangeOf(...args: number[]): unknown[] {
+  if (args.length === 1) args.unshift(1);
+  const [start, end, step] = args;
+  const xs = ordinaryCollections.machineLists.Range(start, end, step);
+  ranges.set(xs, args);
+  return xs;
+}
+
+// The arrays that are lazy views in the interpreter because their source is
+// long. `rebuilds` is the number of nested rebuilds (`insert`, `deleteAt`,
+// `replaceAt`) at the start of the view. A view that keeps the name of a
+// variable with a list is `named`: an assignment makes it a list.
+const longViews = new WeakMap<
+  unknown[],
+  { rebuilds: number; named: boolean }
+>();
+
+/** Record that an array is a long view when an operator maps over more
+ * elements than the interpreter computes at once. */
+function longCells(x: unknown, named: boolean): unknown {
+  if (list(x) && x.length > MAX_SIZE_EAGER_COLLECTION)
+    longViews.set(x, { rebuilds: 0, named });
+  return x;
+}
+
+/** The array of a value that the interpreter keeps as a list. A copy, because
+ * another name can hold the same array as a view. */
+function listed(x: unknown): unknown {
+  return list(x) && longViews.has(x) ? x.slice() : x;
+}
+
+/** The array that a variable holds after an assignment. */
+function stored(x: unknown): unknown {
+  return list(x) && longViews.get(x)?.named ? x.slice() : x;
+}
+
+// The nested views of a list that a function prints (`planPreviews()`). Only
+// the copy that the call passes has an entry. The entry is null when the program
+// does not know whether the list is a view.
+const viewLevels = new WeakMap<unknown[], readonly boolean[] | null>();
+
+function markViews(x: unknown, levels: readonly boolean[] | null): unknown {
+  if (!list(x) || (levels?.length === 0 && !viewLevels.has(x))) return x;
   const copy = x.slice();
-  if (depth) viewDepths.set(copy, depth);
+  if (levels?.length !== 0) viewLevels.set(copy, levels);
+  const view = longViews.get(x);
+  if (view) longViews.set(copy, view);
+  const bounds = ranges.get(x);
+  if (bounds) ranges.set(copy, bounds);
   return copy;
 }
 
-/** The text of a value whose `depth` outer lists are lazy views in the
- * interpreter, which shows the two ends of a long view. */
+/** The text of a value whose outer lists are lazy views in the interpreter,
+ * which shows the two ends of a long view. A level that is false is a view
+ * only when `longViews` or `ranges` holds the array. With no levels, the list
+ * can be a view, so the ranges that it holds show their elements. */
 function preview(
   x: unknown,
-  depth = Array.isArray(x) ? viewDepths.get(x) : undefined
+  levels: readonly boolean[] | null | undefined = Array.isArray(x)
+    ? viewLevels.get(x)
+    : [],
+  inView = levels === null
 ): string {
-  if (!depth || !list(x)) return text(x);
+  if (!list(x)) return text(x, inView);
+  const [always, ...inner] = levels ?? [];
+  const isLong = always === false && longViews.has(x);
+  if (!always && !isLong && !ranges.has(x)) return text(x, inView);
   const [head, tail] = DISPLAY_MATERIALIZATION;
   const cells = (xs: unknown[]) =>
     xs.map((v) =>
-      depth > 1 && list(v) ? preview(v, depth - 1) : nestedText(v)
+      inner.length && list(v) ? preview(v, inner, true) : nestedText(v, true)
     );
   const shown =
     x.length > head + tail
@@ -501,6 +633,38 @@ export function machineRuntime(
           );
     return typeof xs === 'string' ? rows.map((row) => row.join('')) : rows;
   }
+  /** Call `fn`, and record that its result is a long view. */
+  function viewOf(
+    origin: Exclude<Origin, 'cells'>,
+    named: boolean,
+    fn: (...args: unknown[]) => unknown,
+    ...args: unknown[]
+  ) {
+    const result = fn(...args);
+    if (!list(result)) return result;
+    const views = args.map((x) => (list(x) ? longViews.get(x) : undefined));
+    named ||= views.some((v) => v?.named);
+    if (origin === 'mapped' || origin === 'parts') {
+      // `r[1] + 1` is a view when `r[1]` is a range.
+      const onRange =
+        origin === 'mapped' && args.some((x) => list(x) && ranges.has(x));
+      if (onRange || views.some((v) => v))
+        if (origin === 'parts') longViews.set(result, { rebuilds: 0, named });
+        else longCells(result, named);
+      return result;
+    }
+    const [source, index] = args as [string | unknown[], unknown];
+    if (elements(source).length <= MAX_SIZE_EAGER_COLLECTION) return result;
+    // The interpreter computes a list when several positions change at once,
+    // and when the source already has the maximum number of nested rebuilds.
+    const rebuilds = origin === 'windows' ? 0 : (views[0]?.rebuilds ?? 0) + 1;
+    if (
+      origin === 'windows' ||
+      (typeof index === 'number' && rebuilds <= MAX_REBUILD_VIEW_DEPTH)
+    )
+      longViews.set(result, { rebuilds, named });
+    return result;
+  }
   const add = (x: unknown, y: unknown) =>
     x instanceof Quantity && y instanceof Quantity
       ? new Quantity(x.value + y.as(x.unit).value, x.unit)
@@ -523,6 +687,7 @@ export function machineRuntime(
     pipe(route: string, xs: unknown[], fn: (v: unknown) => unknown) {
       if (route === 'whole') return fn(xs);
       if (route === 'project') {
+        if (!list(xs)) return fn(xs);
         const fields = xs.map((v) => fn(v));
         return fields.every((x) => typeof x === 'boolean')
           ? xs.filter((_, i) => fields[i])
@@ -833,7 +998,7 @@ export function machineRuntime(
           ])
         : x instanceof Quantity && typeof y === 'number'
           ? new Quantity(x.value / y, x.unit)
-          : typeof x === 'number' && y instanceof Quantity
+          : y instanceof Quantity && typeof x === 'number'
             ? measured(x / y.value, ['Power', unitOf(y.unit), -1])
             : math.Divide(x, y),
     Element: (x: unknown, xs: unknown[] | string) =>
@@ -872,9 +1037,14 @@ export function machineRuntime(
       const old = machineLists.At(xs, ...indices);
       return assignAt(xs, ...indices, math.Add(old, rhs()));
     },
+    longCells,
+    viewOf,
+    listed,
+    stored,
     markViews,
     preview,
-    line: (...args: unknown[]) => args.map(text).join(' '),
+    rangeOf,
+    line: (...args: unknown[]) => args.map((x) => preview(x, [])).join(' '),
     String: (...args: unknown[]) => args.reduce(concatenate, ''),
     // Apply a verified tree of scalar kernels. No boxed operations.
     substitute(x: unknown, ...args: number[]) {
@@ -909,7 +1079,9 @@ export function machineRuntime(
       let point: boolean | undefined;
       const sample = (t: number) => {
         const value = f(t);
-        if (t === x) point ??= isTuple(value) && kind(value) === undefined;
+        // A value of a declared type (`P(3, 9)`) is a point too: the
+        // derivative is a plain tuple, without the name of the type.
+        if (t === x) point ??= isTuple(value);
         return value;
       };
       const value = SYS_HELPERS.nd(sample, 1, shape)(x);

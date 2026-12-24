@@ -5391,11 +5391,14 @@ function substituteIndexBindings(
  * operands bound to the old scope while the node advertises a new one (a
  * `Sum` whose body no longer resolves its index). Returns `expr` itself when
  * nothing was replaced.
+ *
+ * A function node for which `keep` is true is not changed.
  */
 export function substituteBinderValues(
   expr: Expression,
   subs: Readonly<Record<string, Expression>>,
-  scopeOf?: (name: string) => Scope | undefined
+  scopeOf?: (name: string) => Scope | undefined,
+  keep?: (node: Expression) => boolean
 ): Expression {
   const ce = expr.engine;
   // The binder binding of each substituted name, resolved once.
@@ -5532,6 +5535,7 @@ export function substituteBinderValues(
     undefined,
     {
       capture: true,
+      keep,
       copied: keepWrittenFormulas(Object.keys(subs), (sym) => {
         const value = replace(sym, undefined);
         return value === sym ? undefined : value;

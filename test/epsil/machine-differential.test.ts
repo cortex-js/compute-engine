@@ -1,4 +1,12 @@
-import { ComputeEngine, isCharacter, isFunction, isNumber, isString, isSymbol, type Expression } from '../../src/compute-engine.js';
+import {
+  ComputeEngine,
+  isCharacter,
+  isFunction,
+  isNumber,
+  isString,
+  isSymbol,
+  type Expression,
+} from '../../src/compute-engine.js';
 import { compileEpsil } from '../../src/epsil/compile-program.js';
 import { executeEpsil } from '../../src/epsil/execute-epsil.js';
 
@@ -27,7 +35,10 @@ function compare(source: string) {
   ce.jit = 'off';
   const lines: string[] = [];
   ce.effects = {
-    console: { log: (line) => void lines.push(line), readLine: () => undefined },
+    console: {
+      log: (line) => void lines.push(line),
+      readLine: () => undefined,
+    },
   };
   const result = executeEpsil(ce, source, { mode: 'interpret' });
   expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
@@ -105,6 +116,35 @@ describe('Structured execution against the interpreter', () => {
     '[[1,2,3] |> filter(x=>x>1),[3,2,1] |> by((a,b)=>a-b),["1","3"] |> numberFrom, any([1,2],isMissing)]',
     'let a=[{x:1},{x:2}]\n[a |> (o=>o.x>1) |> length, a |> (o=>o.x) |> sum]',
     '1..3 |> x => x+1',
+    // CE-4293: the types of the value and of the stage select the call.
+    'function f(x){7}\n[[1,2] |> f,1..3 |> f,[] |> f,[1,2] |> f(_),3 |> f,(1,2) |> f,"ab" |> f]',
+    'function f(x: integer){7}\nfunction g(x: list<number>){8}\n[[1,2] |> f,[1,2] |> g,[[1,2],[3]] |> g]',
+    'function f(x){7}\n[1,2] |> f |> f',
+    'function f(x){7}\nsort([2,1] |> f) |> f',
+    'function f(x){7}\n[1,2] |> map(y => [y,y] |> f, _)',
+    'function f(x){x>1}\n[[1,2,3] |> f,[1,2,3] |> _ > 1,[1,2,3] |> x => 7]',
+    'let f=x=>7\n[1,2] |> f',
+    'function g(){[1,2] |> f}\nlet f=x=>7\ng()',
+    // Only the value tells whether it is a list.
+    'function f(x){7}\nfunction g(v){v |> f}\n[g([1,2]),g(3),g((1,2)),g("ab")]',
+    'function g(v){v |> _ / 2}\n[g(4),g([2,4])]',
+    // A chain reads the value of the inner pipe, not its static type.
+    'function f(x){7}\nfunction g(v){v |> f |> f}\n[g([1,2]),g(3)]',
+    'function g(v){v |> sqrt |> x => [x]}\ng([1,4])',
+    'function f(x){7}\nfunction g(v: any){v |> f |> f}\ng([1,2])',
+    'function f(x){7}\nfunction g(v: number | list<number>){v |> f |> f}\ng([1,2])',
+    'function f(x){7}\nlet xs: any=[1,2]\nxs |> f |> f',
+    'type alias tree = list<tree>\nfunction f(x){7}\nfunction g(v: tree){v |> f |> f}\ng([[],[]])',
+    'function f(x,y){x-y}\n10 |> f(3) |> f(1)',
+    'function g(v){v |> x => x>1}\n[g(4),g(0),g([4,0]),g([[4,0],[1,2]])]',
+    'function g(x){function f(y){7}\nx |> f}\n[g([1,2]),g(3)]',
+    'match [1,2] { [a,b] => [a,b] |> x => 7\n_ => 0 }',
+    'protocol Show {function show(self: Self) -> any}\nfunction f(x){7}\ntype P=object{v:list<number>}\ntype P is Show {function show(self){self.v |> f}}\nshow(P(v:[1,2]))',
+    // The piped value is the missing argument, and is evaluated in its place.
+    'function f(x,y){x-y}\nlet n=0\nfunction tick(k) scope {n=10*n+k\nk}\nlet r=tick(1) |> f(tick(2))\n[r,n]',
+    'function f(x: list<number>,y: integer){x[1]-y}\n[5,6] |> f(3)',
+    'function f(x: string,y: integer){[x,y]}\n["a" |> f(3),3 |> f("a")]',
+    'function f(x,y){x-y}\nmatch [1,2] { [a,b] => a |> f(10)\n_ => 0 }',
     'correlation([(1,2),(2,4),(3,6)]) ~> N',
     'protocol P { readonly v: real }\nprotocol Q extends P { readonly depth: integer }\ntype real is Q { get v(self) -> real { self }\nget depth(self) -> integer { 0 } }\ntype Pair<T> = tuple<a:T,b:T>\ntype Pair<T> is Q where T is Q { get v(self: Pair<T>) -> real {self.a.v}\nget depth(self: Pair<T>) -> integer {1+self.a.depth} }\nlet x=Pair(Pair(1,2),Pair(3,4))\n[x is P,x is Q,Pair("a","b") is Q,x.v,x.depth]',
     'protocol Show { function show(self: Self) -> string }\ntype real is Show { function show(self) -> string {"{self}"} }\ntype list<T> is Show where T is Show { function show(self: Self) -> string {stringJoin(map(show,self),",")} }\nshow([[1,2],[3,4]])',
@@ -116,13 +156,17 @@ describe('Structured execution against the interpreter', () => {
     'function f(t: number) -> number | tuple<number, number> {(t,t*t)}\n(nd(f,2),f(2))',
     'function f(t: number) -> any {[t,t*t]}\n(nd(f,2),f(2))',
     'function f(t: number) -> any {if t>0 {(t,t*t)} else {[t,t*t]}}\n(nd(f,0.05),nd(f,-0.05))',
+    // The derivative of a value of a declared type is a plain tuple (CE-4333).
+    'type P=tuple<x: number,y: number>\nfunction f(t: number) -> P {P(t,t*t)}\nnd(f,2)',
+    'type P=tuple<x: number,y: number>\nfunction f(t: number) -> any {P(t,t*t)}\nnd(f,2)',
+    'type P=tuple<x: number,y: number>\nlet n=0\nfunction f(t: number) scope -> P {n=n+1\nP(t,t*t)}\nlet y=nd(f,2)\n(n,y)',
     'let n=0\nfunction f(x) scope {n=n+1\nx*x}\nlet y=nd(f,2)\n[n,y]',
     'tanh(0.5)',
     'real(conjugate([1+2i,3-4i]))',
     'print([1+3i,2i])\n[abs(3+4i),real((2+3i)*(1-i)),real(exp(0i))]',
     'real([(2+4i)/2,-(1+i),sum([i,-i])])',
-    ...['+', '-', '*', '/'].map((op) =>
-      'let xs = [-4, 0, 7]\n[x ' + op + ' 3 for x in xs]'
+    ...['+', '-', '*', '/'].map(
+      (op) => 'let xs = [-4, 0, 7]\n[x ' + op + ' 3 for x in xs]'
     ),
     ...['1', '-1', '[3,1]', '1..2'].map((index) => '[3,5,7][' + index + ']'),
     'type alias Distance = real\nfunction twice(n: Distance) -> Distance {2*n}\ntwice(4)',
@@ -216,8 +260,8 @@ describe('Structured execution against the interpreter', () => {
     'function bad() {RuntimeError("bad")}\nisError(bad())',
     '[[1,2],[3,4]]*2',
     ...['<', '<=', '>', '>=', '==', '!='].flatMap((op) =>
-      ['xs @ 2', '2 @ xs', 'xs @ [2,2,1]'].map((s) =>
-        'let xs=[1,2,3]\n' + s.replace('@', op)
+      ['xs @ 2', '2 @ xs', 'xs @ [2,2,1]'].map(
+        (s) => 'let xs=[1,2,3]\n' + s.replace('@', op)
       )
     ),
     '[[1,2],[3,4]] == 2',
@@ -225,9 +269,11 @@ describe('Structured execution against the interpreter', () => {
     '[1 m,2 m] != 1 m',
     '[1 m,2 m] < 2 m',
     'f(3)\nfunction f(x) { x+1 }',
-    ...['+', '-', '*', '/', '<', '>', '<=', '>=', '==', '!='].map((op) =>
-      'let n=0\nfunction tick(x) scope { n=n*10+x\nx }\nlet ok=tick(3)' +
-      op + 'tick(2)\n[n,ok]'
+    ...['+', '-', '*', '/', '<', '>', '<=', '>=', '==', '!='].map(
+      (op) =>
+        'let n=0\nfunction tick(x) scope { n=n*10+x\nx }\nlet ok=tick(3)' +
+        op +
+        'tick(2)\n[n,ok]'
     ),
     'if [1,2] == [1,2] {1} else {0}',
     'not [true,false]',
@@ -241,19 +287,32 @@ describe('Unsupported semantics decline before entry', () => {
   // the compiler must refuse to produce a callable artifact.
   test.each([
     ['print("before")\nround(17,5)', 15, ['before'], false],
-    ['let n=0\nfunction tick(x) scope {n=n*10+x\nx}\nlet v=tick(3)-tick(1)+tick(2)\n[n,v]', ['List', 123, 4], [], false],
-    ['function parse(s){numberFrom(s)}\nprint("before")\nparse("bad")\nprint("after")\n42', 42, ['before','after'], true],
+    [
+      'let n=0\nfunction tick(x) scope {n=n*10+x\nx}\nlet v=tick(3)-tick(1)+tick(2)\n[n,v]',
+      ['List', 123, 4],
+      [],
+      false,
+    ],
+    [
+      'function parse(s){numberFrom(s)}\nprint("before")\nparse("bad")\nprint("after")\n42',
+      42,
+      ['before', 'after'],
+      true,
+    ],
   ] as const)('observable reference for %s', (source, value, logs, error) => {
     const ce = new ComputeEngine({ precision: 'machine' });
     ce.jit = 'off';
     const lines: string[] = [];
     ce.effects = {
-      console: { log: (line) => void lines.push(line), readLine: () => undefined },
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
     };
     const result = executeEpsil(ce, source, { mode: 'interpret' });
     expect(reference(result.value!)).toStrictEqual(value);
     expect(lines).toEqual(logs);
-    const errors = result.diagnostics.filter(d => d.severity === 'error');
+    const errors = result.diagnostics.filter((d) => d.severity === 'error');
     expect(errors).toHaveLength(error ? 1 : 0);
     if (error) expect(errors[0].message).toContain('invalid-number');
     expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
@@ -305,7 +364,9 @@ describe('Unsupported semantics decline before entry', () => {
     'let flags=[true,false]\ntrue or flags',
     'RuntimeError("bad")\nprint("after")',
   ])('%s', (source) => {
-    const result = compileEpsil('print("before")\n' + source, { structured: true });
+    const result = compileEpsil('print("before")\n' + source, {
+      structured: true,
+    });
     expect(result.kind).toBe('declined');
   });
 });
@@ -332,8 +393,9 @@ describe('integer matrix powers', () => {
     '[[1,2],[0,1]]^2',
     'matrixPower([[4,0],[0,9]],2)\nmatrixPower([[4,0],[0,9]],1/2)',
   ])('declines before prior effects for %s', (source) => {
-    expect(compileEpsil('print(1)\n' + source, { structured: true }).kind)
-      .toBe('declined');
+    expect(compileEpsil('print(1)\n' + source, { structured: true }).kind).toBe(
+      'declined'
+    );
   });
 });
 
@@ -344,4 +406,40 @@ function sample(e,t) scope console {
   N(replaceAll(evaluate(e),Rule(x,t)))
 }
 [sample(D(evaluate(g),x),3),sample(D(evaluate(g),x),4)]`);
+});
+
+// The interpreter reads the value or the function when the pipe runs (CE-4293).
+test.each([
+  [
+    'a parameter that holds the stage',
+    'function g(f,v){v |> f}\ng(x=>7,[1,2])',
+  ],
+  ['a variable that changes', 'let f=x=>7\nf=(l: list<number>)=>8\n[1,2] |> f'],
+  [
+    'a missing argument of a parameter',
+    'function g(k,v){v |> k(3)}\ng((x,y)=>[x,y],1)',
+  ],
+  [
+    'a missing argument of a local',
+    'function g(v){let k=(x,y)=>[x,y]\nv |> k(3)}\ng(1)',
+  ],
+  [
+    'a list parameter and an unknown value',
+    'function f(l: list<number>){7}\nfunction g(v){v |> f}\ng([[1,2],[3]])',
+  ],
+  [
+    'an unknown place for the value',
+    'function f(x: number,y: integer){[x,y]}\nfunction g(v: number){v |> f(3)}\ng(1)',
+  ],
+  [
+    'a chain with an effect in a written argument',
+    'let n=0\nfunction t(k) scope {n=n+1\nn}\nfunction p(x,y){[x,y]}\n[1,2] |> t |> p(t(9))',
+  ],
+  [
+    'a chain that a written argument can observe',
+    'let n=0\nfunction t(k) scope {n=n+1\nn}\nfunction p(x,y){[x,y]}\n[1,2] |> t |> p(n)',
+  ],
+  ['a sequence pattern', 'match [1,2,3] { [a,...b] => b |> x => 7\n_ => 0 }'],
+])('a pipe with an unknown call declines: %s', (_name, source) => {
+  expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
 });

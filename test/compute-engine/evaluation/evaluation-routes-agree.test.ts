@@ -46,6 +46,9 @@ const OPERANDS: MathJsonExpression[] = [
   'xs',
   's',
   'm',
+  ['If', ['Greater', 'x', 0], ['List', 1, 2]],
+  ['If', ['Greater', 'x', 0], ['List']],
+  ['If', ['Greater', 'x', 0], ['Range', 1, 'PositiveInfinity']],
 ];
 
 const UNARY = [
@@ -247,22 +250,89 @@ describe('evaluate() and evaluateAsync() give the same value', () => {
     expect((await boxed().evaluateAsync(options)).json).toEqual(expected);
   });
 
-  // Known differences. A test here fails when the two values become equal:
-  // move its expression to the tests above.
+  // A list under a condition that is not decided (CE-4240): the held value, then
+  // its value when the condition is true and when it is false.
   const restricted: MathJsonExpression = [
     'If',
     ['Greater', 'x', 0],
     ['List', 1, 2],
   ];
+  const lengths: MathJsonExpression = [
+    'Error',
+    "'incompatible-dimensions'",
+    "'2 vs 3'",
+    ['ErrorTrace', ['ErrorFrame', "'If'", 2]],
+  ];
+  test.each<
+    [
+      string,
+      MathJsonExpression,
+      { held: unknown; whenTrue: unknown; whenFalse: unknown },
+    ]
+  >([
+    [
+      'Sum',
+      ['Sum', restricted],
+      {
+        held: ['If', ['Less', 0, 'x'], 3, 'Missing'],
+        whenTrue: 3,
+        whenFalse: 'Missing',
+      },
+    ],
+    [
+      'Sum of a computed list',
+      ['Sum', ['Add', restricted, 1]],
+      {
+        held: ['If', ['Less', 0, 'x'], 5, 'Missing'],
+        whenTrue: 5,
+        whenFalse: 'Missing',
+      },
+    ],
+    [
+      'Sum of an empty list',
+      ['Sum', ['If', ['Greater', 'x', 0], ['List']]],
+      {
+        held: ['If', ['Less', 0, 'x'], 0, 'Missing'],
+        whenTrue: 0,
+        whenFalse: 'Missing',
+      },
+    ],
+    ...['Add', 'Multiply', 'Divide', 'Power', 'Root', 'Log', 'Binomial'].map(
+      (op): [string, MathJsonExpression, any] => [
+        `${op} of lists of different lengths`,
+        [op, restricted, ['List', 1, 2, 3]],
+        {
+          held: [
+            'If',
+            ['Less', 0, 'x'],
+            [op, ['List', 1, 2], ['List', 1, 2, 3]],
+          ],
+          whenTrue: lengths,
+          whenFalse: 'Missing',
+        },
+      ]
+    ),
+  ])(
+    '%s under an undecided condition',
+    async (_, json, { held, whenTrue, whenFalse }) => {
+      for (const route of ['evaluate', 'evaluateAsync'] as const) {
+        const ce = new ComputeEngine();
+        const value = await ce.box(json)[route]();
+        expect(value.json).toEqual(held);
+        ce.assign('x', 1);
+        expect((await value[route]()).json).toEqual(whenTrue);
+        ce.assign('x', -1);
+        expect((await value[route]()).json).toEqual(whenFalse);
+      }
+    }
+  );
+
+  // Known differences. A test here fails when the two values become equal:
+  // move its expression to the tests above.
   test.failing.each<[string, MathJsonExpression]>([
     [
       'Factorial of a half-integer (CE-4238)',
       ['Factorial', ['Rational', 1, 2]],
-    ],
-    ['Sum of an undecided If (CE-4240)', ['Sum', restricted]],
-    [
-      'lengths that differ in an undecided If (CE-4240)',
-      ['Add', restricted, ['List', 1, 2, 3]],
     ],
   ])('%s', async (_, expression) => {
     expect(await differences([expression])).toEqual([]);

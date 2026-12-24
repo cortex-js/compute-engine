@@ -168,7 +168,11 @@ import {
   type ApplyOptions,
   type SavedView,
 } from '../function-utils.js';
-import { assignedToCallVariable } from '../call-variables.js';
+import {
+  assignedToCallVariable,
+  replaceStoredValue,
+  visitStoredActivations,
+} from '../call-variables.js';
 import {
   activationRecordOf,
   markValueFreeScope,
@@ -389,7 +393,9 @@ import {
 } from '../boxed-expression/pattern-utils.js';
 import { canonical } from '../boxed-expression/canonical-utils.js';
 import {
+  beforeFunctionIsReplaced,
   callableBindingInContext,
+  definitionBeforeValue,
   evaluateInOwnBindings,
   markBlockInitializerFrame,
   markRefusedDeclaration,
@@ -3070,6 +3076,22 @@ function* pipeContainerSteps(
     : ce._fn('Tuple', results);
 }
 
+/** Whether `expr` holds a call of a calculus operator or a solver with a free
+ * slot (`_`, `_1`, …) in its operands. A list stored as numbers holds none,
+ * and reading its `ops` would box every element. */
+function hasSlotInFormula(expr: Expression): boolean {
+  const seen = new Set<Expression>();
+  const visit = (e: Expression): boolean => {
+    if (!isFunction(e) || e._numericStore !== undefined || seen.has(e))
+      return false;
+    seen.add(e);
+    if (isFormulaHead(e.operator) && freeAnonymousSlots(e).size > 0)
+      return true;
+    return e.ops.some(visit);
+  };
+  return visit(expr);
+}
+
 function pipeStep(
   ce: ComputeEngine,
   x: Expression,
@@ -3169,12 +3191,29 @@ function pipeStep(
   // Canonicalization can lift a bare formula to a Function, hiding
   // the placeholder. Place the request while the slot is still visible.
   let f = canonicalWithFreshPlaceholders(stageForMap);
+  let directSlot = false;
   if (isFormulaHead(f.operator) && isFunction(stageForMap)) {
     const index = stageForMap.operator === 'Apply' ? 1 : 0;
     const slot = stageForMap.ops[index];
-    if (isSymbol(slot, '_') || isSymbol(slot, '_1'))
+    directSlot = isSymbol(slot, '_') || isSymbol(slot, '_1');
+    if (directSlot)
       f = pipeCompletedCall(ce, index, { call: f, written: stageForMap });
   }
+  // A slot inside the formula of a calculus operator or a solver, as in
+  // `t^2 |> D(_*t, t)`: the stage is `_ ↦ D(_*t, t)`, made from the stage as
+  // written. The variable of the operator is then also the variable of the
+  // piped formula. A literal made below from the canonical stage would
+  // substitute the piped value without that rule.
+  // A direct slot of `ReplaceAll` or `IsSame` is prepared below, and must
+  // still be visible there.
+  if (
+    !directSlot &&
+    f.operator !== 'ReplaceAll' &&
+    f.operator !== 'IsSame' &&
+    freeAnonymousSlots(f).size > 0 &&
+    hasSlotInFormula(f)
+  )
+    f = canonicalFunctionLiteral(stageForMap) ?? f;
   // A direct pipe slot supplies the topic value just as an implicit slot
   // does. Make that request here before the slot becomes a parameter.
   if (isFunction(f, 'ReplaceAll') || isFunction(f, 'IsSame')) {
@@ -3547,7 +3586,7 @@ function pipeRoute(
  * text. `undefined` when the type does not decide (`unknown`, a union of a
  * number and a list).
  */
-function isPipeMappableType(t: Type): boolean | undefined {
+export function isPipeMappableType(t: Type): boolean | undefined {
   if (t === 'never' || t === 'nothing' || t === 'error') return false;
   if (isTupleShapedType(t)) return false;
   if (t !== 'unknown' && t !== 'any' && isSubtype(t, 'string')) return false;
@@ -6090,7 +6129,99 @@ type AssignTargets = {
   /** The names that have no definition yet: `ce.assign()` declares them when
    * it stores the value. */
   undeclared: Set<string>;
+  /** The name of the function that a declaration is replacing: only the
+   * collections that call it are listed (`listCollectionsOfReplacedFunction()`). */
+  replaced?: string;
 };
+
+/**
+ * List the lazy collections that the variables of the program scope `scope`
+ * hold and that call the function `name`, directly or through another
+ * function, before a declaration replaces it. Such a collection was stored
+ * lazy, because a program cannot define a function twice (`readsVariable()`),
+ * but a later program of the session can. An assignment stores what its value
+ * is worth at the statement: after `let ys = [f(x) for x in 1..3]`, a new `f`
+ * does not change `ys`.
+ *
+ * A collection that is infinite, or whose source has more than
+ * `ce.maxCollectionSize` elements, stays lazy, and so does one with an element that reaches the
+ * recursion limit: it does not stop the declaration.
+ */
+function listCollectionsOfReplacedFunction(
+  ce: ComputeEngine,
+  scope: Scope,
+  name: string
+): void {
+  const replacing = scope.bindings.get(name);
+  if (replacing === undefined) return;
+  beforeFunctionIsReplaced(replacing, () =>
+    listCollectionsThatCall(ce, scope, name)
+  );
+}
+
+/** The walk of `listCollectionsOfReplacedFunction()`. */
+function listCollectionsThatCall(
+  ce: ComputeEngine,
+  scope: Scope,
+  name: string
+): void {
+  const targets: AssignTargets = {
+    uninitialized: new Set(),
+    undeclared: new Set(),
+    replaced: name,
+  };
+  const memo = new Map<Expression, Expression>();
+  const preserve = (def: BoxedValueDefinition, stored: Expression): void => {
+    let listed: Expression;
+    try {
+      listed = listedAssignedValue(ce, stored, targets, memo);
+    } catch (e) {
+      if ((e as { cause?: unknown }).cause === 'recursion-depth-exceeded')
+        return;
+      throw e;
+    }
+    if (listed !== stored) replaceStoredValue(def, listed);
+  };
+  const roots: Expression[] = [];
+  for (const binding of [...scope.bindings.values()]) {
+    // A variable that the same program declares again has no value yet: its
+    // initializer reads the one before it (`let ys = ys[1]`).
+    const held = definitionBeforeValue(ce, binding) ?? binding;
+    if (!isValueDef(held) || !held.value._programVariable) continue;
+    const def = held.value;
+    const stored = def.storedValue;
+    if (stored === undefined) continue;
+    roots.push(stored);
+    preserve(def, stored);
+  }
+  visitStoredActivations(ce, [], roots, preserve);
+}
+
+/** Whether the lazy collection `value` names `name`, itself or in the body of
+ * a user function that it names, at any depth. */
+function reachesName(
+  ce: ComputeEngine,
+  value: Expression,
+  name: string
+): boolean {
+  const seen = new Set<string>();
+  const stack: Expression[] = [value];
+  while (stack.length > 0) {
+    for (const x of namesIn(stack.pop()!)) {
+      if (x === name) return true;
+      if (seen.has(x)) continue;
+      seen.add(x);
+      const found = ce.lookupDefinition(x);
+      if (found === undefined) continue;
+      const def = definitionBeforeValue(ce, found) ?? found;
+      const body = isValueDef(def)
+        ? def.value.storedValue
+        : def.operator._lambdaLiteral;
+      if (isFunction(body, 'Function')) stack.push(body);
+    }
+  }
+  return false;
+}
 
 /**
  * Declare each name of `targets.undeclared` that the lazy collection `value`
@@ -6243,7 +6374,17 @@ function listedAssignedValueUncached(
   const { uninitialized } = targets;
   // A collection that has an effect is listed too, so that the effect
   // happens once, here, and not again at each read (CE-3190).
-  if (!readsVariable(ce, value, uninitialized) && !hasListingEffect(value))
+  if (targets.replaced !== undefined) {
+    if (!reachesName(ce, value, targets.replaced)) return value;
+    if (
+      !isWalkableFiniteCollection(value) ||
+      (listingCountUpperBound(value) ?? 0) > ce.maxCollectionSize
+    )
+      return withOperandValues(ce, value);
+  } else if (
+    !readsVariable(ce, value, uninitialized) &&
+    !hasListingEffect(value)
+  )
     return value;
   // A collection that stays lazy holds the values of its variable operands
   // and of the variables that its functions read.
@@ -6328,6 +6469,10 @@ function withOperandValues(
       e.localScope?.bindings.has(op.symbol)
     )
       return op;
+    // The function that the name holds now, also while a declaration
+    // replaces it.
+    if (op.operatorDefinition !== undefined)
+      return letFunctionLiteral(ce, op.symbol) ?? op.evaluate();
     // A free name (boxed before its declaration) reads the binding it has
     // now.
     let def = op.valueDefinition;
@@ -6374,7 +6519,8 @@ function letFunctionLiteral(
  *
  * A user function defined with `function` does not count either. A program
  * cannot define it twice (the second definition is a `function-redefinition`
- * error), so it cannot change under the collection. And counting it would
+ * error). A later program can replace it, at which point
+ * `listCollectionsOfReplacedFunction()` saves the elements. Counting it here would
  * list every lazy collection whose callback is a user function, also over a
  * literal source: the callback then runs for every element at the
  * assignment, where the documented contract is that it runs only for the
@@ -8585,7 +8731,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         { description: 'The argument, or the other factor.', sample: '2' },
         {
           description:
-            'An exponent or the symbol `Factorial`, which applies to the call or to the other factor.',
+            'An exponent, or the symbol of a postfix operator such as `Factorial` or `Transpose`, which applies to the call or to the other factor.',
           sample: '3',
         },
       ],
@@ -10287,9 +10433,31 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
                 ) ?? ce._fn('Apply', args)
               );
           }
-          // The callee keeps the constant that a later program declared again.
-          const kept = replacedProgramConstant(callee);
-          const call = (): Expression => ce.function(s, args.slice(1));
+          // The callee keeps the constant that a later program declared again,
+          // and a function value keeps its function: the name can be the one
+          // that the statement declares (`let f = wrap(f)`).
+          const own =
+            isSymbol(callee) &&
+            (callee as { _isFunctionValue?: boolean })._isFunctionValue === true
+              ? callee.operatorDefinition
+              : undefined;
+          const named = own === undefined ? undefined : ce.lookupDefinition(s);
+          const kept =
+            replacedProgramConstant(callee) ??
+            (own === undefined ||
+            (named !== undefined &&
+              'operator' in named &&
+              named.operator === own)
+              ? undefined
+              : { operator: own });
+          const call = (): Expression => {
+            const result = ce.function(s, args.slice(1));
+            if (own !== undefined && isFunction(result, s))
+              (
+                result as { _callsFunctionValue?: boolean }
+              )._callsFunctionValue = true;
+            return result;
+          };
           return kept === undefined
             ? call()
             : withBorrowedBinding(ce, s, kept, call);
@@ -19626,6 +19794,11 @@ function* assignSteps(
         held
       );
   }
+  // The first value of a variable that a `let f` with no value declared can
+  // replace a function.
+  let scope: Scope | null = ce.context.lexicalScope;
+  while (scope && !scope.bindings.has(symbolName)) scope = scope.parent;
+  if (scope) listCollectionsOfReplacedFunction(ce, scope, symbolName);
   // `c = "a"` where `c` was declared `character` — see
   // `narrowDeclaredCharacter`. The narrowed character IS the assigned
   // value, so it replaces the evaluation of the operand. The `isString`
@@ -20502,6 +20675,7 @@ function* declareValueSteps(
         activationRecordOf(existing.value, currentScope) !== undefined)
     ) {
       const local = existing.value;
+      listCollectionsOfReplacedFunction(ce, currentScope, symbolName);
       if (hasType) {
         const before = effectsContractStateOf(local);
         local.effectsDeclared = effectsDeclared;
@@ -21047,6 +21221,6 @@ function solvePrepared(
         ? ce._fn('NSolve', result.ops)
         : result.N();
     },
-    'formula'
+    'equation'
   );
 }

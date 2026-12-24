@@ -142,7 +142,10 @@ to `[3, 1, 2]`, and `ArgMax(At(t, 1))` evaluates to `1`. The rule applies to:
 - a view whose operands are evaluated (`Reverse`, `Join`, `Take`, ...) under
   an explicit `materialization` option: the view is materialized after its
   operands are evaluated, so `Reverse(At(t, 1)).evaluate({ materialization:
-  true })` is `[2, 1, 3]`.
+  true })` is `[2, 1, 3]`. The type of the operand does not have to be a
+  collection type: a call typed `any`, `unknown` or a union with a collection
+  member (`integer | list<integer>`) is evaluated first too, also in a nested
+  view (`Reverse(Rest(q(1)))`).
 
 If the value of the source is an error, the error is the value of the node,
 with a breadcrumb that names the operator and the operand. If the value cannot

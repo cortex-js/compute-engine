@@ -1761,6 +1761,9 @@ export class ComputeEngine implements IComputeEngine {
   _qualifiedHead: { name: string; definition: BoxedDefinition } | undefined =
     undefined;
 
+  /** @internal */
+  _hasReplacedFunction = false;
+
   /** See `IComputeEngine._macroCount`.
    * @internal */
   _macroCount = 0;
@@ -3933,6 +3936,9 @@ export class ComputeEngine implements IComputeEngine {
      * (`headHasNoTypeInformation()`, `boxed-expression/invisible-operator.ts`).
      */
     liftedBody: boolean;
+    /** True when the parameters of a lifted body are the slots of a shorthand
+     * function, which receive the arguments of a call. */
+    argumentSlots: boolean;
     /** For a function literal: what the uses of its parameters require,
      * recorded while the literal is boxed (`ParameterRecord`). */
     record: ParameterRecord | undefined;
@@ -3961,7 +3967,8 @@ export class ComputeEngine implements IComputeEngine {
     boundary?: Scope,
     functionLiteral = false,
     liftedBody = false,
-    declaredTypes?: ReadonlyMap<string, Type>
+    declaredTypes?: ReadonlyMap<string, Type>,
+    argumentSlots = false
   ): void {
     this._shadowedParameterStack.push({
       declaredTypes,
@@ -3972,6 +3979,7 @@ export class ComputeEngine implements IComputeEngine {
       boundary: boundary ?? this.context.lexicalScope,
       functionLiteral,
       liftedBody,
+      argumentSlots,
       record: functionLiteral
         ? {
             requirements: new Map(),
@@ -4058,6 +4066,15 @@ export class ComputeEngine implements IComputeEngine {
   /** See `IComputeEngine._isLiftedBodyParameter`. @internal */
   _isLiftedBodyParameter(name: string): boolean {
     return this._shadowFrame(name)?.liftedBody === true;
+  }
+
+  /** See `IComputeEngine._isArgumentParameter`. @internal */
+  _isArgumentParameter(name: string): boolean {
+    const frame = this._shadowFrame(name);
+    return (
+      frame?.functionLiteral === true &&
+      (!frame.liftedBody || frame.argumentSlots)
+    );
   }
 
   /** See `IComputeEngine._hasShadowedParameterFrame`. @internal */

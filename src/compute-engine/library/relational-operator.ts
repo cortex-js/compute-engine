@@ -47,6 +47,7 @@ import {
   isExactSymbol,
   roundingCrossesBound,
   sameValue,
+  sameWritten,
 } from '../boxed-expression/compare.js';
 import { holdsDoubles } from '../boxed-expression/machine-broadcast.js';
 import {
@@ -1652,7 +1653,7 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
       if ('error' in lhs) return lhs.error;
       const rhs = prepareQuotation(ops[1], options);
       if ('error' in rhs) return rhs.error;
-      return lhs.value.isSame(rhs.value)
+      return sameWritten(lhs.value, rhs.value)
         ? options.engine.True
         : options.engine.False;
     },
@@ -1663,7 +1664,9 @@ export const RELOP_LIBRARY: SymbolDefinitions = {
       const rhs = await prepareQuotationAsync(ops[1], options);
       if ('error' in rhs) return rhs.error;
       return options.engine.withEvaluationContext(options, () =>
-        lhs.value.isSame(rhs.value) ? options.engine.True : options.engine.False
+        sameWritten(lhs.value, rhs.value)
+          ? options.engine.True
+          : options.engine.False
       );
     },
   },

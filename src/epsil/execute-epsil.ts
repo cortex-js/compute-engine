@@ -92,6 +92,7 @@ import { AssignmentFailures } from './assignment-failures.js';
 import { signatureNotes } from './signature-notes.js';
 import {
   calleeSlotNamesResolver,
+  declarationFailure,
   describeError,
   describeErrorWithoutSite,
   errorCode,
@@ -2335,9 +2336,21 @@ function repeatsStaticError(
   // `xs.push(3)`: the check recognizes the call as written and has no engine
   // code; the run refuses the same call.
   if (checked.message[0] === 'list-changed-in-place' && sameRange) return true;
+  // `let n: number = h("a")`, where `h("a")` can give only an error. When the
+  // check does not know that error, the run is the one that tells it.
+  // Otherwise the run repeats it, at the declaration or at a part of its value.
+  const failure = declarationFailure(checked);
+  if (failure !== undefined && failure.description === undefined) return false;
   // The same engine code on the same range.
   if (checked.code !== runtime.message[3]) return false;
   if (sameRange) return true;
+  if (
+    failure !== undefined &&
+    failure.description === runtime.message[1] &&
+    checked.range[0] <= runtime.range[0] &&
+    runtime.range[1] <= checked.range[1]
+  )
+    return true;
   // `while n { … }`: the check reports the condition `n`, and the run reports
   // the error with the range of the whole loop. The error is the same when
   // the operand that the error value names is the operand at the range of

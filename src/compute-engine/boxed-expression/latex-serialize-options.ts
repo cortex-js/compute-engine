@@ -218,7 +218,8 @@ export function latexSerializeOptions(
         userCalls ??= ce._resolveOnly(() =>
           userCallSpellings(source, sourceJson)
         );
-        if (!userCalls.names.has(name)) return undefined;
+        if (!userCalls.names.has(name))
+          return ce._isLibraryFunction(name) ? true : undefined;
         return userCalls.calls.get(JSON.stringify(expr)) === true
           ? false
           : undefined;

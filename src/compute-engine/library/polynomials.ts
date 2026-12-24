@@ -44,6 +44,7 @@ import {
   absentTransformerOperandError,
   defaultUnknown,
   hasShieldableValue,
+  holdsCalculusCallNaming,
   holdsComputedName,
   namesReadByCalledFunctions,
   reduceTransformerOperand,
@@ -853,6 +854,13 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         if ('refused' in resolved) return resolved.refused;
         const [left, right] = resolved.targets;
         const { variable } = resolved;
+        // With an integral, a limit or a derivative that has no closed form
+        // and names the variable, the common divisor is not known: the
+        // algorithm would answer `1`.
+        if (
+          resolved.targets.some((op) => holdsCalculusCallNaming(op, variable))
+        )
+          return undefined;
         // The variable keeps no value during the computation: the
         // multivariate pass expands with `Expand(…).evaluate()` and counts
         // the unknowns, and a value of `x` would make `x` a number there.

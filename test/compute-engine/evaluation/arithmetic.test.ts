@@ -515,6 +515,100 @@ describe('MULTIPLY', () => {
       ).toBe('NaN');
     });
   });
+
+  describe('0 times a function of an infinite value (CE-4345)', () => {
+    const c = new ComputeEngine();
+    const pole: any = ['Multiply', 'x', ['Sec', ['Divide', 'Pi', 2]]];
+    const zero: any = ['Power', ['Cos', ['Divide', 'Pi', 2]], 2];
+    const infinite: any = ['Multiply', 'x', 'PositiveInfinity'];
+
+    test.each<[string, any]>([
+      ['log(x·sec(π/2), 3)', ['Log', pole, 3]],
+      ['∛(x·sec(π/2))', ['Root', pole, 3]],
+    ])('%s · cos(π/2)^2 has no value', (_, factor) => {
+      const p = c.box(['Multiply', factor, zero]);
+      expect(p.evaluate().isNaN).toBe(true);
+      expect(p.N().isNaN).toBe(true);
+      expect(p.simplify().isNaN).toBe(true);
+      expect(p.subs({ x: 2 }).evaluate().isNaN).toBe(true);
+      expect(c.function('TrigReduce', [p]).evaluate().isSame(p)).toBe(true);
+    });
+
+    test.each<[string, any]>([
+      ['ln(∞·x)', ['Ln', infinite]],
+      ['√(∞·x)', ['Sqrt', infinite]],
+      ['|∞·x|', ['Abs', infinite]],
+      ['∞·x + 1', ['Add', infinite, 1]],
+      ['ln(∞·x)^2', ['Power', ['Ln', infinite], 2]],
+      ['ln(∞·x)/y', ['Divide', ['Ln', infinite], 'y']],
+    ])('0 · %s = NaN, in each order of the factors', (_, factor) => {
+      const f = c.box(factor);
+      for (const ops of [
+        [0, factor],
+        [factor, 0],
+        [0, 2, factor],
+        ['y', 0, factor],
+        [{ num: '0.0' }, factor],
+      ])
+        expect(c.box(['Multiply', ...ops] as any).evaluate().isNaN).toBe(true);
+      expect(f.mul(c.Zero).isNaN).toBe(true);
+      expect(c.Zero.mul(f).isNaN).toBe(true);
+      const p = c.box(['Multiply', 0, factor]);
+      expect(c.function('Expand', [p]).evaluate().isNaN).toBe(true);
+    });
+
+    // The value of the factor is finite for `x = 2`
+    test.each<[string, any]>([
+      ['ln(x)', ['Ln', 'x']],
+      ['1/ln(∞·x)', ['Divide', 1, ['Ln', infinite]]],
+      ['log(3, ∞·x)', ['Log', 3, infinite]],
+      ['arctan(∞·x)', ['Arctan', infinite]],
+      ['(∞·x)^(-1/3)', ['Root', infinite, -3]],
+    ])('0 · %s = 0', (_, factor) => {
+      const p = c.box(['Multiply', 0, factor]);
+      expect(p.evaluate().isSame(0)).toBe(true);
+      expect(p.subs({ x: 2 }).evaluate().isSame(0)).toBe(true);
+    });
+
+    test('a list factor keeps the shape', () => {
+      const p = c.box(['Multiply', 0, ['Ln', infinite], ['List', 'a', 1]]);
+      expect(p.evaluate().toString()).toBe('[NaN,NaN]');
+    });
+
+    test('a list with no value yet keeps the shape of the product', () => {
+      const cosine: any = ['Cos', ['Divide', 'Pi', 2]];
+      for (const ops of [
+        [0, 'L', ['Ln', infinite]],
+        ['L', cosine, ['Ln', infinite]],
+        ['L', cosine, ['Add', infinite, 1]],
+        ['L', cosine, ['Divide', 'x', cosine]],
+      ]) {
+        const c2 = new ComputeEngine();
+        c2.declare('L', 'list<real>');
+        const p = c2.box(['Multiply', ...ops] as any);
+        const values = [p.evaluate(), p.N(), p.simplify()];
+        c2.assign('L', c2.box(['List', 1, 2]));
+        for (const v of [p, ...values])
+          expect(v.evaluate().toString()).toBe('[NaN,NaN]');
+      }
+    });
+
+    test('an error or an absent factor is not hidden by the NaN', () => {
+      const c2 = new ComputeEngine();
+      c2.declare('A', 'list<real>');
+      c2.declare('B', 'list<real>');
+      const sum: any = ['Add', ['Tuple', 1, 1], ['Tuple', 'A', 'B']];
+      const p = c2.box(['Multiply', 0, 2, ['Ln', infinite], sum]);
+      expect(p.evaluate().toString()).toContain('Error');
+      const q = c2.box([
+        'Multiply',
+        0,
+        2,
+        ['Ln', ['Multiply', 'PositiveInfinity', 'Missing']],
+      ]);
+      expect(q.evaluate().json).toBe('Missing');
+    });
+  });
 });
 
 describe('DIVIDE', () => {

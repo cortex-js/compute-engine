@@ -873,6 +873,17 @@ describe('EPSIL LATEX ISLANDS (the LaTeX syntax of the engine)', () => {
             'function a(n) { if n < 2 { 1 } else { $a_{n-1}(n+1)$ } }\n[a(1), a(2), a(3)]'
           )
         ).toBe('[1,3,12]');
+        // CE-4245: a power belongs to the factor.
+        expect(run(`${f}[$f_1(2)^2$, $-f_1(3)!$]`)).toBe('[44,-66]');
+        expect(run(`${f}$f_1([[1,2],[3,4]])^T$`)).toBe('[[11,33],[22,44]]');
+        expect(run('function P(n) { x => n*x }\n$P_2([[0,1],[0,0]])^T$')).toBe(
+          '[[0,0],[2,0]]'
+        );
+        expect(
+          run('function M(n) { [[n,2],[3,4]] }\n$M_1([[0,1],[0,0]])^T$')
+        ).toBe('[[2,0],[4,0]]');
+        expect(run('function P(n) { x => n*x }\n$-P_2(3)^2$')).toBe('-36');
+        expect(run('function P(n, x) { n*x }\n$1 + 2P_2(3)^2$')).toBe('73');
         // It is a function: the group is its argument.
         expect(run('function P(n) { x => n*x }\n$2P_2(3)$')).toBe('12');
         expect(run('function P(n, x) { x^n }\n$P_3(2)$')).toBe('8');

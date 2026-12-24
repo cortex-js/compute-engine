@@ -6980,7 +6980,7 @@ export function isUnindexedCollectionOperand(x: Expression): boolean {
  * Whether `x` is a collection without positions by its value: a set or a
  * dictionary, written or held by a symbol of a wider declared type
  * (`collection<integer>`, `unknown`), or a view over such a collection: a
- * `Map`, a `Filter`, a `Dedup` or a `Join`.
+ * `Map`, a `Filter`, a `Dedup`, a `Join` or an `Append`.
  *
  * The test reads the type of the VALUE: a restricted list (`If(c, L)`, typed
  * as the list `L` and an indexed collection) is not such a collection. Its
@@ -6998,7 +6998,9 @@ export function isUnindexedCollectionOperand(x: Expression): boolean {
  * `Filter` does (`Take(Dedup(Map(f, d)), 1)` was `[1]`). A `Join` with one
  * operand without positions is a set, a dictionary, or a collection that can
  * repeat elements (`Join(Map(f, d), [1])`), so it has no positions either:
- * `Take(Join(Map(f, d), Map(f, d)), 2)` was `[1, 6]`.
+ * `Take(Join(Map(f, d), Map(f, d)), 2)` was `[1, 6]`. An `Append` keeps the
+ * kind of the collection that it extends, its first operand. The other
+ * operands are elements: a set among them does not decide.
  *
  * `seen` holds the views already read: two symbols can hold views of each
  * other (`a := Filter(b, p)`, `b := Filter(a, p)`), and such a cycle has no
@@ -7024,7 +7026,9 @@ export function hasNoPositionsByValue(
       ? value.ops.slice(1)
       : value.operator === 'Join'
         ? value.ops
-        : value.operator === 'Filter' || value.operator === 'Dedup'
+        : value.operator === 'Filter' ||
+            value.operator === 'Dedup' ||
+            value.operator === 'Append'
           ? value.ops.slice(0, 1)
           : [];
   return sources.some((s) => hasNoPositionsByValue(s, seen));

@@ -3962,11 +3962,10 @@ describe('INDEX SEARCH OVER A SOURCE THAT CANNOT BE SEARCHED (issue #368)', () =
     // an element of the range. The grid answered 1 and 3.
     const R = engine.box(['Range', 1, 'PositiveInfinity']);
     const rational = engine.number([9007199254740993n, 9007199254740992n]);
-    // Its walk is capped at the iteration limit, so it stays symbolic.
-    expect(engine.function('IndexOf', [R, rational]).evaluate().operator).toBe(
-      'IndexOf'
-    );
+    // An exact rational is compared exactly: the range does not contain it.
+    expect(engine.function('IndexOf', [R, rational]).evaluate().json).toBe(0);
     const decimal = engine.parse('3.00000000000000000001');
+    // The walk is capped at the iteration limit, so the search stays symbolic.
     expect(engine.function('IndexOf', [R, decimal]).evaluate().operator).toBe(
       'IndexOf'
     );

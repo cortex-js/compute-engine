@@ -385,7 +385,14 @@ function collections(elements: (value: unknown) => unknown[]) {
     ArrayFrom: (xs: Sequence, type?: string) =>
       Object.defineProperties(elements(xs).slice(), {
         _array: { value: true },
-        _cellType: { value: type },
+        _cellType: {
+          // A copy of an array of any type keeps the type of its cells.
+          value:
+            type ??
+            (isMutableArray(xs) && '_cellType' in xs
+              ? xs._cellType
+              : undefined),
+        },
       }),
     Swap(a: unknown[], b: unknown[]) {
       if (!(
@@ -499,7 +506,7 @@ function collections(elements: (value: unknown) => unknown[]) {
     TakeWhile(xs: Sequence, fn: Callback) {
       const items = elements(xs);
       const i = items.findIndex((x) => fn(x) !== true);
-      return rebuild(xs, i < 0 ? items : items.slice(0, i));
+      return rebuild(xs, items.slice(0, i < 0 ? items.length : i));
     },
     MinBy: (xs: Sequence, key: Callback) => extremeBy(xs, key, false),
     ArgMin: (xs: Sequence, key: Callback = identity) =>

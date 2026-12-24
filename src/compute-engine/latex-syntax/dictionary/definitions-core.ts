@@ -52,6 +52,7 @@ import {
   OPEN_DELIMITER_PREFIX,
   OPENING_PARENTHESIS,
 } from '../delimiter-tables.js';
+import { GROUP_POSTFIX_LATEX } from '../../group-postfixes.js';
 import { reducedRationalFromDecimal } from '../../numerics/rationals.js';
 import { parseQuantifier } from './definitions-logic.js';
 import { absorbSymbolSubscripts } from '../parse-symbol.js';
@@ -2348,8 +2349,8 @@ export const DEFINITIONS_CORE: LatexDictionary = [
   },
 
   // `CallOrMultiply(f, x, …postfixes)` (engine-internal, `library/core.ts`) is
-  // the juxtaposition `f(x)` that it was read from, with its powers and its
-  // factorials: `f(x)^{2}`.
+  // the juxtaposition `f(x)` that it was read from, with its postfixes:
+  // `f(x)^{2}`.
   {
     name: 'CallOrMultiply',
     kind: 'function',
@@ -2357,13 +2358,36 @@ export const DEFINITIONS_CORE: LatexDictionary = [
       const [head, arg, ...postfixes] = operands(expr);
       if (head === undefined || arg === undefined)
         return serializer.serializeFunction(expr);
+      // The call `f(1)` of a function that is not in the library was read from
+      // `f_1`. As `f(1)(x)` it would read back as a product.
+      const base = operator(head);
+      const index = operands(head);
+      const isSubscripted =
+        base !== '' &&
+        index.length > 0 &&
+        !(
+          serializer.options.readsAsLibraryCall?.(head) ??
+          serializer.dictionary.ids.has(base)
+        );
       return postfixes.reduce<string>(
-        (latex, postfix) =>
-          symbol(postfix) === 'Factorial'
-            ? `${latex}!`
-            : supsub('^', latex, serializer.serialize(postfix)),
+        (latex, postfix) => {
+          const script =
+            GROUP_POSTFIX_LATEX.get(symbol(postfix) ?? '') ??
+            supsub('^', '', serializer.serialize(postfix));
+          // Only a second superscript needs braces. Around the first one, they
+          // would apply it to the product.
+          return script.startsWith('^') && endsWithSuperscript(latex)
+            ? `{${latex}}${script}`
+            : latex + script;
+        },
         joinLatex([
-          serializer.wrap(head, POSTFIX_PRECEDENCE),
+          isSubscripted
+            ? serializer.serialize([
+                'Subscript',
+                base,
+                index.length === 1 ? index[0] : ['Sequence', ...index],
+              ])
+            : serializer.wrap(head, POSTFIX_PRECEDENCE),
           serializer.serialize(['Delimiter', arg]),
         ])
       );

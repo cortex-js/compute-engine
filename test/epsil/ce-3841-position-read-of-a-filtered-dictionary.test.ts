@@ -48,6 +48,32 @@ filter(d, (e) => e[2] > 1)[1]`)
       ).toBe('("b", 6)');
   });
 
+  // CE-4281: an `Append` keeps the kind of its source, as a `Filter` does.
+  test.each([
+    ['append(d, ("z", 3))[1]', '("a", 1)'],
+    ['append(filter(d, (e) => e[2] > 1), ("z", 3))[1]', '("b", 6)'],
+    ['filter(append(d, ("z", 3)), (e) => e[2] > 1)[1]', '("b", 6)'],
+  ])('an entry added to a dictionary of type any: %s', (program, expected) => {
+    expect(run(`let d: any = {a: 1, b: 6, e: 8}\n${program}`)).toBe(expected);
+  });
+
+  test('a dictionary held by a name that another name holds', () => {
+    const ce = new ComputeEngine();
+    ce.declare('u', 'collection');
+    ce.assign('u', ce.box({ dict: { a: 1, b: 6 } }));
+    ce.declare('t', 'collection');
+    ce.assign('t', ce.box('u'));
+    const greater = ['Function', ['Greater', ['At', 'e', 2], 1], 'e'];
+    const filter = ['Filter', 't', greater];
+    const entry = ['Tuple', "'z'", 3];
+    for (const [view, expected] of [
+      [filter, '("b", 6)'],
+      [['Append', filter, entry], '("b", 6)'],
+      [['Filter', ['Append', 't', entry], greater], '("b", 6)'],
+    ] as any[])
+      expect(ce.box(['At', view, 1]).evaluate().toString()).toBe(expected);
+  });
+
   test('the workaround gives the same entry', () => {
     expect(run(D + 'listFrom(filter(d, (e) => e[2] > 1))[1]')).toBe('("b", 6)');
   });

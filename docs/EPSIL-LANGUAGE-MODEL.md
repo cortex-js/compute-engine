@@ -272,6 +272,10 @@ a sequence rule.
   canonicalization. As in `Hold`, `evaluate` inserts a value and
   `ReleaseHold` splices one quotation layer without running the contents.
   These escapes also work inside a larger expression.
+  Symbols and function names are compared by name, not by definition
+  (`sameWritten()`): when `x` has no value, `isSame(evaluate(x), x)` is true.
+  Two function values that read different locals of the calls that made them
+  are different.
   Only this comparison warns about a variable with a value
   (`same-of-variable`). For example, `isSame(a, 1)` compares the name `a`
   to a number, even inside a function with parameter `a`.

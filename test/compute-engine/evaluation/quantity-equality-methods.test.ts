@@ -1,5 +1,6 @@
 import { ComputeEngine } from '../../../src/compute-engine';
 import type { Expression } from '../../../src/compute-engine';
+import { executeEpsil } from '../../../src/epsil';
 import type { MathJsonExpression } from '../../../src/math-json/types';
 
 const ce = new ComputeEngine();
@@ -830,6 +831,135 @@ describe('QUANTITY COMPARISON WITH NO ROUNDING', () => {
         )
       )
     ).toBe('True');
+  });
+
+  // The magnitudes are machine numbers here. In the test above, the value in
+  // radians has all the digits of the working precision (CE-4309)
+  test('CE-4309: the witness as written', () => {
+    const result = executeEpsil(
+      new ComputeEngine(),
+      `[
+  15.1 deg == (15.1 deg |> rad),
+  15.2 deg == (15.2 deg |> rad),
+  15 deg == quantity(0.2617993877991494, rad),
+]`
+    );
+    expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual(
+      []
+    );
+    expect(result.value.json).toEqual(['List', 'True', 'True', 'True']);
+  });
+
+  test('a machine number and its rounded conversion between angle units', () => {
+    // `15` is the machine precision
+    for (const precision of [15, 21]) {
+      const engine = new ComputeEngine();
+      engine.precision = precision;
+      const different: string[] = [];
+      const check = (a: MathJsonExpression, b: MathJsonExpression) => {
+        for (const [op, expected] of [
+          ['Equal', 'True'],
+          ['LessEqual', 'True'],
+          ['Less', 'False'],
+          ['Greater', 'False'],
+        ])
+          for (const operands of [
+            [a, b],
+            [b, a],
+          ])
+            if (engine.box([op, ...operands]).evaluate().symbol !== expected)
+              different.push(`${op} ${JSON.stringify(operands)}`);
+      };
+      for (let k = 1; k <= 120; k++) {
+        // The usual ways to convert an angle in a program
+        check(Q(k, 'deg'), Q((k * Math.PI) / 180, 'rad'));
+        check(Q(k, 'deg'), Q(k * (Math.PI / 180), 'rad'));
+        check(
+          Q(k, 'deg'),
+          Q(engine.box(['Divide', ['Multiply', k, 'Pi'], 180]).N().json, 'rad')
+        );
+        const x = k + 0.1;
+        for (const [from, to] of [
+          ['deg', 'rad'],
+          ['rad', 'deg'],
+          ['turn', 'rad'],
+          ['rad', 'turn'],
+          ['arcmin', 'rad'],
+          ['dB', 'Np'],
+          ['Np', 'dB'],
+        ])
+          check(Q(x, from), ['UnitConvert', Q(x, from), to]);
+      }
+      check(Q(30, 'deg'), Q(engine.box(['Divide', 'Pi', 6]).N().json, 'rad'));
+      check(Q(-15, 'deg'), Q(-0.2617993877991494, 'rad'));
+      check(Q(15, 'deg'), 0.2617993877991494);
+      check(Q(['Rational', 1, 2], 'turn'), Q(Math.PI, 'rad'));
+      check(Q(1.1, ['Divide', 'deg', 's']), [
+        'UnitConvert',
+        Q(1.1, ['Divide', 'deg', 's']),
+        ['Divide', 'rad', 'min'],
+      ]);
+      expect(different).toEqual([]);
+    }
+  });
+
+  test('the machine numbers next to a rounded conversion are different', () => {
+    const above = 3.1415926535897936;
+    const below = 3.1415926535897927;
+    for (const angle of [q(180, 'deg'), q(['Rational', 1, 2], 'turn')]) {
+      expect(relation('Equal', angle, q(above, 'rad'))).toBe('False');
+      expect(relation('Less', angle, q(above, 'rad'))).toBe('True');
+      expect(relation('Equal', angle, q(below, 'rad'))).toBe('False');
+      expect(relation('Greater', angle, q(below, 'rad'))).toBe('True');
+    }
+    // A big decimal keeps its digits beside a machine number in a coarser unit
+    expect(
+      relation(
+        'Less',
+        q(0.5, 'turn'),
+        q({ num: '3.14159265358979323849' }, 'rad')
+      )
+    ).toBe('True');
+    // An intermediate value of the conversion overflows (`180^140`)
+    const deg140 = q(1.5, ['Power', 'deg', 140]);
+    const rad140 = ['Power', 'rad', 140];
+    const converted = ce.box(['UnitConvert', deg140.json, rad140]).evaluate()
+      .op1.re;
+    expect(converted).toBeGreaterThan(0);
+    const smaller = q(converted * (1 - 2e-14), rad140);
+    expect(relation('Greater', deg140, smaller)).toBe('True');
+    expect(relation('Less', smaller, deg140)).toBe('True');
+    // A big decimal in `dB` is equal to its converted value in `Np`. Two big
+    // decimals whose doubles do not decide have no known order
+    const long = [
+      q({ num: '6.70000000000000001' }, 'dB'),
+      q({ num: '0.77136600615300534' }, 'Np'),
+    ] as const;
+    for (const op of ['Equal', 'Less'])
+      expect(relation(op, ...long)).toBe('inert');
+    expect(long[0].isGreater(long[1])).toBe(undefined);
+    expect(long[0].is(long[1])).toBe(true);
+    for (let k = 1; k <= 40; k++) {
+      const db = q({ num: `${k}.1234567890123456789` }, 'dB');
+      const np = ce.box(['UnitConvert', db.json, 'Np']).evaluate();
+      expect(relation('Equal', db, np)).toBe('True');
+    }
+    // 15 degrees has several rounded conversions: the values equal to it have
+    // no gap, and the order changes once
+    const bits = new Float64Array([0.2617993877991494]);
+    const word = new BigInt64Array(bits.buffer);
+    word[0] -= 8n;
+    let orders = '';
+    for (let i = 0; i < 16; i++, word[0]++) {
+      const other = q(bits[0], 'rad');
+      orders +=
+        relation('Equal', q(15, 'deg'), other) === 'True'
+          ? '='
+          : relation('Greater', q(15, 'deg'), other) === 'True'
+            ? '>'
+            : '<';
+    }
+    expect(orders).toMatch(/^>+=+<+$/);
   });
 
   // `degC` and `K` have one scale: the conversion goes to the same unit for

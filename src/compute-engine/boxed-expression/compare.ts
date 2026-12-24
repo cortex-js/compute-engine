@@ -461,6 +461,20 @@ export function sameNamesAndCallHeads(a: Expression, b: Expression): boolean {
 }
 
 /**
+ * Structural equality of two operands of `IsSame`, after their escapes.
+ *
+ * An operand as written is raw: its symbols and call heads have no
+ * definition. A value that `Evaluate` inserts is canonical, and its symbols
+ * and call heads have one. Both are compared by NAME, as `sameSyntactic()`
+ * does. A function value also carries the locals of the call that made it,
+ * which its tree does not show: two function values are the same only when
+ * they read the same ones (`sameActivationRecords()`).
+ */
+export function sameWritten(a: Expression, b: Expression): boolean {
+  return same(a, b, undefined, undefined, 'written');
+}
+
+/**
  * The bindings that `same()` compares, in addition to the structure and the
  * names:
  *
@@ -468,9 +482,16 @@ export function sameNamesAndCallHeads(a: Expression, b: Expression): boolean {
  * - `'value'`: as for `false`, except inside a library quotation;
  * - `'heads'`: the binding of each call head only; symbols are compared by
  *   name (`sameNamesAndCallHeads()`);
+ * - `'written'`: no binding, but the locals that a function value reads
+ *   (`sameWritten()`);
  * - `true`: no binding (`sameSyntactic()`).
  */
-type SameMode = boolean | 'heads' | 'value';
+type SameMode = boolean | 'heads' | 'value' | 'written';
+
+/** Does `mode` compare the head of a call by its name only? */
+function headsByName(mode: SameMode): boolean {
+  return mode === true || mode === 'written';
+}
 
 /** Compare evaluated values, including quotations nested in collections.
  * Keep binding-sensitive host identity for internal keys and deduplication.
@@ -646,7 +667,7 @@ export function same(
       // The elements first: most comparisons with a range fail there, and
       // the head test reads definitions.
       if (!sameIntegerSequence(a, ra, b, rb)) return false;
-      return syntactic === true || sameRangeHead(a, b, boundA, boundB);
+      return headsByName(syntactic) || sameRangeHead(a, b, boundA, boundB);
     }
   }
 
@@ -666,7 +687,8 @@ export function same(
       const known = knownPairResult(a, b, syntactic);
       if (known !== undefined) return known;
     }
-    if (syntactic !== true && !sameCallHead(a, b, boundA, boundB)) return false;
+    if (!headsByName(syntactic) && !sameCallHead(a, b, boundA, boundB))
+      return false;
     // A quotation compares the syntax it contains. MathJSON can bind the
     // leaves of Hold while a computed quotation carries raw leaves. Compare
     // both by name, keeping the binding check on Hold itself above.
@@ -680,9 +702,10 @@ export function same(
       return sameSyntactic(a.op1, b.op1);
     // Two function values of one literal are the same only when they read
     // the same activation records (`sameActivationRecords()`). The modes
-    // that compare symbols by name do not compare them.
+    // `true` and `'heads'` do not compare them.
     if (
-      (syntactic === false || syntactic === 'value') &&
+      syntactic !== true &&
+      syntactic !== 'heads' &&
       a.operator === 'Function' &&
       !sameActivationRecords(a, b)
     )
@@ -774,7 +797,7 @@ export function same(
       b,
       boundA,
       boundB,
-      syntactic === true || syntactic === 'heads'
+      headsByName(syntactic) || syntactic === 'heads'
     );
   }
 
@@ -848,7 +871,7 @@ let walkVisits = 0;
 let pairResults: Map<Expression, Map<Expression, PairResult[]>> | undefined;
 
 /** The answer kept for `a` and `b` in the mode `syntactic`, if any. Each
- * pair has at most one entry per mode, so at most three. */
+ * pair has at most one entry per mode. */
 function knownPairResult(
   a: Expression,
   b: Expression,

@@ -1,6 +1,6 @@
 import { assertKindHeadWritable } from './value-kinds.js';
 import { assertWritableImport } from './prepared-import-binding.js';
-import { withHiddenValues } from './hidden-values.js';
+import { withHiddenValues, type ShieldMode } from './hidden-values.js';
 import {
   isInertTagConstructor,
   isOperatorDef,
@@ -62,6 +62,7 @@ import {
 import { isIterationLimitCancellation } from '../../common/interruptible.js';
 import { parse as parseLatex } from '../latex-syntax/latex-syntax.js';
 import { isTransitivelyPure } from './transitive-purity.js';
+import { hasDefinedEffect } from './effects-of.js';
 import {
   isLibraryConstant,
   isLibraryOperator,
@@ -73,7 +74,13 @@ import {
   mayHoldUndecidedJuxtaposition,
 } from './undecided-juxtaposition.js';
 import { isImaginaryUnitValue, isRealPartZero } from './imaginary-part.js';
-import { functionLiteralParameterName } from './function-literal.js';
+import {
+  functionLiteralArity,
+  functionLiteralParameterName,
+  isFunctionLiteralParameter,
+  literalBroadcastElements,
+  literalMappedParameters,
+} from './function-literal.js';
 import { heldConstantDefinition } from './held-constants.js';
 import {
   hasProvisionalDependents,
@@ -1033,16 +1040,24 @@ function reduceTransformerHeads(
  * with `x` assigned `5`, `g(x).evaluate()` is `21`, which would turn
  * `Solve(g(x) = 0, x)` into `Solve(21 = 0, x)`. Beta-reduction substitutes the
  * function *body*, so it never touches the unknown.
+ *
+ * The application of a function literal, `Apply(z ↦ z + 5, x)`, is reduced as
+ * the call of a function with that literal. A call of a local function has
+ * this form when the call is held after the function that declares the local
+ * has ended (in a branch of an `If` whose condition is not decided).
  */
 function betaReduceLambda(
   call: Expression,
   enclosing: ReadonlySet<string> = EMPTY_NAME_SET,
-  avoid: ReadonlySet<string> = EMPTY_NAME_SET
+  avoid: ReadonlySet<string> = EMPTY_NAME_SET,
+  integrandParameter?: BoxedValueDefinition
 ): Expression | undefined {
   if (!isFunction(call)) return undefined;
 
-  const literal = userFunctionLiteral(call);
+  const applied = appliedLiteral(call);
+  const literal = applied ?? userFunctionLiteral(call);
   if (!literal || !isFunction(literal, 'Function')) return undefined;
+  const args = applied === undefined ? call.ops : call.ops.slice(1);
 
   // A free symbol of the body denotes the binding that the body was written
   // against, and a binder that encloses the call in `expr` (the index of a
@@ -1052,8 +1067,9 @@ function betaReduceLambda(
   // which would bind the symbol to the binder: with `g := a ↦ a·k·x` and
   // `k := 2`, `Σ_{k=1}^{3} g(k)` would be `Σ k²·x`. Such a binder is renamed
   // before the walk reaches the call (`renameBinderCapturingCalls()`); when
-  // it is not, the call stays opaque.
-  if (enclosing.size > 0) {
+  // it is not, the call stays opaque. The body of an applied literal is
+  // written under that binder: its free symbol is the variable of the binder.
+  if (applied === undefined && enclosing.size > 0) {
     for (const name of freeSymbolNames(literal))
       if (enclosing.has(name)) return undefined;
   }
@@ -1063,15 +1079,39 @@ function betaReduceLambda(
   // the budget of `inlineLambdaApplications()` is spent (an integral of
   // `r(3)` ran for 11 s and ended with a stack overflow). The call stays
   // opaque, and the algorithm that holds it evaluates it, which stops at the
-  // recursion limit with an error.
-  if (callsFunction(literal.op1, call.operator)) return undefined;
+  // recursion limit with an error. An applied literal has no name to call.
+  if (applied === undefined && callsFunction(literal.op1, call.operator))
+    return undefined;
 
   // `Function(body, param₁, …)`. Decline on an arity mismatch: that is the
   // broadcast/partial-application path, which has its own semantics. A
   // function with no parameter called with no argument (`f := () ↦ 3x²`,
   // `f()`) is inlined as its body.
   const params = literal.ops.slice(1);
-  if (params.length !== call.nops) return undefined;
+  if (params.length !== args.length) return undefined;
+  // A rest parameter holds the list of its arguments: with `g := (...r) ↦ r`,
+  // `g(3)` is `[3]`.
+  if (functionLiteralArity(literal).variadic) return undefined;
+  // The error of an argument is the value of the call, also when the body does
+  // not read the parameter.
+  if (args.some((arg) => !arg.isValid)) return undefined;
+  // A call maps a parameter declared `broadcastable<T>` over a list: with
+  // `g := (z: broadcastable<real>) ↦ 7`, `g([1, 2])` is `[7, 7]`. The call is
+  // inlined only for an argument that is read as a scalar: a call of type
+  // `number | list<number>` can give a list, and so can the parameter of an
+  // enclosing function.
+  const maps = literalMappedParameters(literal.type.type);
+  if (
+    maps !== undefined &&
+    args.some(
+      (arg, i) =>
+        maps(i) &&
+        !arg.type.matches('scalar') &&
+        !isScalarFormulaVariable(arg, avoid, enclosing, integrandParameter) &&
+        (!isScalarArithmetic(arg) || capturedUnder(arg, enclosing))
+    )
+  )
+    return undefined;
 
   const substitution: Record<string, Expression> = {};
   for (let i = 0; i < params.length; i++) {
@@ -1079,7 +1119,7 @@ function betaReduceLambda(
     // a typed function literal (`(x: real) ↦ …`) inlines like a bare one.
     const name = functionLiteralParameterName(params[i]);
     if (!name) return undefined;
-    substitution[name] = call.ops[i];
+    substitution[name] = args[i];
   }
 
   // Canonicalization wraps a lambda body in a `Block`. A single-statement
@@ -1096,9 +1136,29 @@ function betaReduceLambda(
   // in `symbolic/derivative.ts`).
   if (isFunction(body, 'Typed')) body = body.op1;
 
+  // A call evaluates each argument once. An argument with an effect is
+  // inlined only when the body also evaluates it once: with
+  // `g := z ↦ z·(z + 1)`, the body inlined for `g(Random())` would take two
+  // random numbers.
+  // Even a single read can move a draw past another argument or a draw
+  // in the body, as in ((a, b) => b / a)(random(), random()).
+  let hasEffectfulArgument = false;
+  for (const [name, arg] of Object.entries(substitution)) {
+    if (!hasDefinedEffect(arg)) continue;
+    if (hasEffectfulArgument || hasDefinedEffect(body) || !readsOnce(body, name))
+      return undefined;
+    hasEffectfulArgument = true;
+  }
+
   // A parameter name that a binder inside the body binds again: decline
   // (leave the application opaque).
-  const binders = collectBinderNames(body);
+  // A returned literal keeps the outer parameters in its block scope.
+  // Other scoped bodies, including nested integrals, still need their
+  // parameter bindings when they run at each sample.
+  const returned = isFunction(body, 'Function') ? bodyBinderNames(body) : undefined;
+  const binders = returned
+    ? new Set([...returned.renamable, ...returned.points])
+    : collectBinderNames(body);
   if (Object.keys(substitution).some((name) => binders.has(name)))
     return undefined;
 
@@ -1118,7 +1178,7 @@ function betaReduceLambda(
   // with `dd := a ↦ D(a·x³, x)`, `dd(x)` written in place is `D(x·x³, x)`,
   // and the substitution gives the derivative at `a = x`.
   if (binders.size > 0) {
-    const { renamable, points } = bodyBinderNames(body);
+    const { renamable, points } = returned ?? bodyBinderNames(body);
     const clash = new Set<string>();
     for (const name of avoid) if (renamable.has(name)) clash.add(name);
     for (const arg of Object.values(substitution))
@@ -1147,8 +1207,63 @@ function betaReduceLambda(
   return subsIfCaptureFree(body, substitution);
 }
 
+/** A scalar formula variable can infer a broadcastable type from its use
+ * as an argument. A numerical integral still supplies a single number at
+ * each sample. Keeping the call opaque there can repeat a nested quadrature
+ * at every sample. An ordinary function parameter can receive a list. */
+function isScalarFormulaVariable(
+  arg: Expression,
+  variables: ReadonlySet<string>,
+  enclosing: ReadonlySet<string>,
+  integrandParameter?: BoxedValueDefinition
+): boolean {
+  if (!isSymbol(arg) || literalBroadcastElements(arg.type.type) === undefined)
+    return false;
+  const def = arg.valueDefinition;
+  return (
+    def !== undefined &&
+    (def === integrandParameter ||
+      (isBinderVariable(def) &&
+        variables.has(arg.symbol) &&
+        !enclosing.has(arg.symbol)))
+  );
+}
+
+/** Whether `body` reads the name `name` at one place, outside an operator that
+ * can evaluate its operand several times: one that binds names (a `Sum`, a
+ * function literal), a lazy collection (`Repeat`), or a lazy operator that is
+ * not arithmetic. A lazy operator can also never evaluate it (`If`). */
+function readsOnce(body: Expression, name: string): boolean {
+  let count = 0;
+  const visit = (e: Expression): void => {
+    if (count > 1) return;
+    if (isSymbol(e, name)) count += 1;
+    else if (isFunction(e) && e._numericStore === undefined) {
+      const def = e.operatorDefinition;
+      const repeats =
+        boundVariableNames(e).length > 0 ||
+        def?.collection?.isLazy !== undefined ||
+        (def?.lazy === true && !SCALAR_ARITHMETIC_HEADS.has(e.operator));
+      if (repeats && e.has(name)) count = 2;
+      else e.ops.forEach(visit);
+    } else if (isDictionaryNode(e) && e.has(name)) count = 2;
+  };
+  visit(body);
+  return count === 1;
+}
+
+/** The function literal that `call` applies when `call` is the library
+ * `Apply` of a literal (`Apply(z ↦ z + 5, x)`), or `undefined`. */
+function appliedLiteral(call: Expression): Expression | undefined {
+  return isFunction(call, 'Apply') &&
+    isFunction(call.op1, 'Function') &&
+    isLibraryOperator(call)
+    ? call.op1
+    : undefined;
+}
+
 /**
- * The names that the binders of `body` bind (`collectBinderNames()`), split
+ * The names that the binders of `body` bind themselves, split
  * into the variables of a `D`, a `Series` or an indefinite `Integrate`
  * (`points`, `pointVariableNames()`) and the others (`renamable`).
  */
@@ -1161,7 +1276,7 @@ function bodyBinderNames(body: Expression): {
   const visit = (e: Expression): void => {
     if (!isFunction(e)) return;
     const point = pointVariableNames(e);
-    for (const name of boundVariableNames(e))
+    for (const name of ownBoundNames(e))
       (point?.has(name) ? points : renamable).add(name);
     if (e._numericStore === undefined) for (const op of e.ops) visit(op);
   };
@@ -1192,7 +1307,7 @@ function renameBodyBinders(
       undefined,
       (node) => {
         const point = pointVariableNames(node);
-        const bound = boundVariableNames(node).filter(
+        const bound = ownBoundNames(node).filter(
           (n) => names.has(n) && !point?.has(n)
         );
         if (bound.length === 0) return undefined;
@@ -1409,7 +1524,7 @@ function callsFunction(expr: Expression, name: string): boolean {
   return false;
 }
 
-// Lazy reference to break a circular dependency: `freeNamesForSubs()` is in
+// Lazy reference to break a circular dependency: `namesReadIn()` is in
 // `function-utils.ts`, which imports this module
 // (`utils.ts → boxed-operator-definition.ts → function-utils.ts`).
 type FreeNamesFn = (
@@ -1469,8 +1584,8 @@ function protocolMemberLiterals(call: Expression): Expression[] {
  *
  * A name that the body binds where it reads it (a parameter, a local of a
  * `Block`, the index of a `Sum` in its summand, the parameter of a nested
- * function literal) is not read (`freeNamesForSubs()`,
- * `function-utils.ts`). The variable of a `D` or of an indefinite
+ * function literal) is not read. A parameter of an enclosing function literal
+ * is read (`namesReadIn()`, `function-utils.ts`). The variable of a `D` or of an indefinite
  * `Integrate` in the body is read: the value of the node is a function of
  * it. With `binders` set, the names that the bodies bind are in the set
  * too. With `indirect`, count only names reached through a stored value
@@ -1845,6 +1960,7 @@ const MAX_LAMBDA_INLINE = 1000;
  * whole expression binds (the index of a `Sum`). */
 type InlineBudget = {
   n: number;
+  integrandParameter?: BoxedValueDefinition;
   avoid?: ReadonlySet<string>;
   only?: (call: Expression) => boolean;
   indexes?: ReadonlySet<string>;
@@ -1935,7 +2051,12 @@ export function inlineLambdaApplications(
   }
 
   if (budget.n > 0 && budget.only?.(expr) !== false) {
-    const reduced = betaReduceLambda(expr, enclosing, budget.avoid);
+    const reduced = betaReduceLambda(
+      expr,
+      enclosing,
+      budget.avoid,
+      budget.integrandParameter
+    );
     if (reduced !== undefined) {
       budget.n -= 1;
       return inlineLambdaApplications(reduced, budget, enclosing);
@@ -1958,14 +2079,24 @@ export function inlineLambdaApplications(
   const inlined = FORMULA_VARIABLE_OPERATORS.has(expr.operator)
     ? ops.map((op, i) =>
         i === 0 && isFunction(op, 'Function')
-          ? inlineInFunctionBody(op, budget, enclosing)
+          ? inlineInFunctionBody(
+              op,
+              budget,
+              enclosing,
+              isFunction(expr, 'Integrate') && isLibraryOperator(expr)
+            )
           : inlineLambdaApplications(op, budget, enclosing)
       )
     : mapOperandsUnderBinders(expr, enclosing, (op, names) =>
         inlineLambdaApplications(op, budget, names)
       );
   if (inlined.every((op, i) => op === ops[i])) return expr;
-  return rebuildCall(expr, inlined);
+  const rebuilt = rebuildCall(expr, inlined);
+  // The function that the call applies was itself a call, now replaced by a
+  // literal: with `pick := () ↦ (z ↦ z²)`, `pick()(x)` is `Apply(z ↦ z², x)`.
+  return inlined[0] !== ops[0] && appliedLiteral(rebuilt) !== undefined
+    ? inlineLambdaApplications(rebuilt, budget, enclosing)
+    : rebuilt;
 }
 
 /**
@@ -1979,8 +2110,8 @@ export function inlineLambdaApplications(
  * calls inline to `k_1·k·x`. A binder that is not renamed keeps its calls
  * opaque (`betaReduceLambda()`).
  */
-function renameBinderCapturingCalls(expr: Expression): Expression {
-  const bound = boundVariableNames(expr);
+export function renameBinderCapturingCalls(expr: Expression): Expression {
+  const bound = ownBoundNames(expr);
   if (bound.length === 0) return expr;
   const read = namesReadByCalledFunctions(expr);
   const captured = bound.filter((name) => read.has(name));
@@ -2012,7 +2143,8 @@ const FORMULA_VARIABLE_OPERATORS: ReadonlySet<string> = new Set([
 function inlineInFunctionBody(
   literal: Expression,
   budget: InlineBudget,
-  enclosing: ReadonlySet<string>
+  enclosing: ReadonlySet<string>,
+  integral: boolean
 ): Expression {
   if (!isFunction(literal)) return literal;
   const body = literal.ops[0];
@@ -2023,7 +2155,17 @@ function inlineInFunctionBody(
     const inner =
       locals.length === 0 ? enclosing : new Set([...enclosing, ...locals]);
     const ops = body.ops;
-    const next = ops.map((op) => inlineLambdaApplications(op, budget, inner));
+    const parameter =
+      integral && params.size === 1
+        ? body.localScope?.bindings.get([...params][0])
+        : undefined;
+    // Only this body reads the parameter as the integration variable.
+    // Every inlined call still counts against the same budget.
+    const nested = isValueDef(parameter)
+      ? { ...budget, integrandParameter: parameter.value }
+      : budget;
+    const next = ops.map((op) => inlineLambdaApplications(op, nested, inner));
+    budget.n = nested.n;
     inlined = next.every((op, i) => op === ops[i])
       ? body
       : rebuildCall(body, next);
@@ -2155,12 +2297,12 @@ export function resolveBoundSymbols(
   // protect an earlier clause's collection or guard, where the name denotes
   // the enclosing binding.
   const ops = expr.ops;
-  // The variables of a derivative keep their names, also when they do not
-  // occur in the written formula and `D` binds nothing: a symbol of the
-  // formula can have a value that reads them. With
+  // The variables of a derivative, an integral or a limit keep their names,
+  // also when they do not occur in the written formula and the operator binds
+  // nothing: a symbol of the formula can have a value that reads them. With
   // `f(p, x) := Expand(D(p, x))`, `f(t³, 2)` is `D(t³, x)`, not `D(t³, 2)`.
   // They are not binder names: a symbol whose value reads them is replaced.
-  const kept = withDerivativeVariables(expr, protect);
+  const kept = withCalculusVariables(expr, protect);
   const resolved = mapOperandsUnderBinders(expr, binderNames, (op, names) =>
     resolveBoundSymbols(op, kept, seen, names, onlyReadingProtected)
   );
@@ -2169,20 +2311,55 @@ export function resolveBoundSymbols(
 }
 
 /**
- * `names`, with the variables of `expr` when it is a call of the library `D`:
- * the symbols after the formula, and the symbol of an order pair (`[x, 2]`).
+ * `names`, with the variables of `expr` when it is a call of the library `D`,
+ * `Integrate` or `Limit`: the symbols after the formula, and the symbol of an
+ * order pair (`[x, 2]`) or of a clause with bounds (`(x, 0, 1)`). A `Limit`
+ * names its variable only in the form `Limit(p, x, a)`, where `p` is not a
+ * function literal: otherwise the second operand is the point. In the form
+ * `Limit(p, a)`, the variable is one of the symbols of the value of `p`, so all
+ * of them keep their names.
  */
-function withDerivativeVariables(
+function withCalculusVariables(
   expr: Expression & FunctionInterface,
   names: ReadonlySet<string>
 ): ReadonlySet<string> {
-  if (expr.operator !== 'D' || !isLibraryOperator(expr)) return names;
+  const isLimit = expr.operator === 'Limit';
+  if (!isLimit && expr.operator !== 'D' && expr.operator !== 'Integrate')
+    return names;
+  if (!isLibraryOperator(expr)) return names;
+  if (isLimit && isFunction(expr.op1, 'Function')) return names;
   const result = new Set(names);
-  for (const op of expr.ops.slice(1)) {
+  if (isLimit && (expr.nops === 2 || !isSymbol(expr.op2))) {
+    const value = isSymbol(expr.op1)
+      ? valueDefinitionOfOccurrence(expr.op1)?.value
+      : undefined;
+    if (value !== undefined) freeSymbolNames(value, result);
+    return result;
+  }
+  const variables = isLimit ? [expr.op2] : expr.ops.slice(1);
+  for (const op of variables) {
     const variable = isFunction(op) ? op.op1 : op;
     if (isSymbol(variable)) result.add(variable.symbol);
   }
   return result;
+}
+
+/**
+ * The names that `expr` binds (`boundVariableNames()`). The scope of a `Block`
+ * can also hold the binding of a parameter of an enclosing function literal,
+ * which the block does not bind: with
+ * `g(c) = { let f = z => if z > 0 { z*c } else { c }; … }`, the `c` of each
+ * branch is the parameter of `g`, and its value can be read there.
+ */
+export function ownBoundNames(expr: Expression): readonly string[] {
+  const names = boundVariableNames(expr);
+  const bindings = expr.localScope?.bindings;
+  if (names.length === 0 || !bindings || expr.operator === 'Function')
+    return names;
+  return names.filter((name) => {
+    const def = bindings.get(name);
+    return !isValueDef(def) || !isFunctionLiteralParameter(def.value);
+  });
 }
 
 /**
@@ -2196,7 +2373,7 @@ function mapOperandsUnderBinders(
   binderNames: ReadonlySet<string>,
   f: (op: Expression, binderNames: ReadonlySet<string>) => Expression
 ): Expression[] {
-  const bound = boundVariableNames(expr);
+  const bound = ownBoundNames(expr);
   // The clause ordering is read once per node, not once per operand.
   const binders = bound.length ? declaredBinders(expr, 'post') : undefined;
   const bindersIn = (i: number): ReadonlySet<string> => {
@@ -2204,7 +2381,9 @@ function mapOperandsUnderBinders(
     const here =
       binders === undefined
         ? bound
-        : boundVariableNamesInOperand(expr, i, binders);
+        : boundVariableNamesInOperand(expr, i, binders).filter((name) =>
+            bound.includes(name)
+          );
     return here.length ? new Set([...binderNames, ...here]) : binderNames;
   };
 
@@ -2556,8 +2735,9 @@ const TRANSFORMER_OPERAND_HEADS = new Set([...TRANSFORMER_HEADS, 'ReplaceAll']);
  * (`reduceOrthogonalPolynomialCall()`): `Expand(x·HermiteH(2, x))` expands
  * `x·(4x² − 2)`.
  *
- * A derivative is replaced by its closed form, when it has one:
- * `Expand(D((x² − 1)², x))` expands `4x·(x² − 1)`.
+ * A derivative, an integral or a limit is replaced by its closed form, when it
+ * has one (`calculusCallValueUnder()`): `Expand(D((x² − 1)², x))` expands
+ * `4x·(x² − 1)`.
  *
  * The names of `protect` keep no value while the producers and the host calls
  * are evaluated (`withValueShield()`): with `x := 5`,
@@ -2706,11 +2886,89 @@ export function resolveToList(expr: Expression): Expression {
 }
 
 /**
+ * Whether `expr` is a call of the library that stands for a derivative, an
+ * integral or a limit: `D`, `Integrate`, `Limit`, or the application of a
+ * `Derivative` (`h'(x)`, which is `Apply(Derivative(h, 1), x)`).
+ */
+function isCalculusCall(expr: Expression): boolean {
+  if (!isFunction(expr)) return false;
+  if (expr.operator === 'Apply')
+    return (
+      isFunction(expr.op1, 'Derivative') &&
+      isLibraryOperator(expr.op1) &&
+      isLibraryOperator(expr)
+    );
+  return (
+    (expr.operator === 'D' ||
+      expr.operator === 'Integrate' ||
+      expr.operator === 'Limit') &&
+    isLibraryOperator(expr)
+  );
+}
+
+/**
+ * The closed form of `expr` when it is a derivative, an integral or a limit
+ * (`isCalculusCall()`); `undefined` for any other expression, when the
+ * evaluation keeps the call, and when a variable of an enclosing binder
+ * (`binderNames`) would capture a symbol of the closed form.
+ *
+ * `D`, `Integrate` and `Limit` give a formula in their variable, also when the
+ * variable has a value: with `x := 5`, `D(x^3, x)` is `3x²`. The caller
+ * resolves the symbols of that formula. `h'(x)` reads the value of `x`, so a
+ * caller that must keep `x` shields it (`withValueShield()`).
+ *
+ * An integral, a limit or `h'(x)` that reads a variable of an enclosing binder
+ * is not evaluated: outside the binder, the evaluation could read the value
+ * of another symbol with the same name (`Limit` replaces a coefficient by its
+ * value when it finds no closed form in the symbols). Neither is one that has
+ * an effect, for example in a bound or in the point: the preparation of an
+ * operand does not run an effect, as in `reduceHostCall()`.
+ */
+function calculusCallValueUnder(
+  expr: Expression,
+  binderNames: ReadonlySet<string>
+): Expression | undefined {
+  if (!isFunction(expr) || !isCalculusCall(expr)) return undefined;
+  if (expr.operator !== 'D') {
+    if (capturedUnder(expr, binderNames)) return undefined;
+    // `isPure` is false for a call of a function that is not declared, which
+    // has no effect to run: `h'(w(y))` has a closed form. The derivative of a
+    // function does not run the effects of the function, so only the arguments
+    // of `h'(x)` are tested.
+    const evaluated = expr.operator === 'Apply' ? expr.ops.slice(1) : [expr];
+    if (evaluated.some((op) => hasDefinedEffect(op))) return undefined;
+  }
+  const value = expr.evaluate();
+  // With `h(x) = w(x)`, `h'(y)` is `w'(y)`, which is an `Apply` too.
+  const isKept =
+    expr.operator === 'Apply'
+      ? value.isSame(expr)
+      : value.operator === expr.operator;
+  return isKept || capturedUnder(value, binderNames) ? undefined : value;
+}
+
+/**
+ * Whether `expr` holds a derivative, an integral or a limit in which the name
+ * `variable` occurs, free or bound. After `reduceTransformerOperand()`, such a
+ * call has no closed form, and `polynomialDegree()`, which tests names, does
+ * not read an expression that holds it as a polynomial in `variable`.
+ */
+export function holdsCalculusCallNaming(
+  expr: Expression,
+  variable: string
+): boolean {
+  if (!isFunction(expr) || expr._numericStore !== undefined) return false;
+  if (isCalculusCall(expr)) return expr.has(variable);
+  return expr.ops.some((op) => holdsCalculusCallNaming(op, variable));
+}
+
+/**
  * Evaluate each producer head of `expr` (`TRANSFORMER_OPERAND_HEADS`), each
  * closed-form call (`reduceClosedFormCall()`), each orthogonal polynomial of
- * a literal degree (`reduceOrthogonalPolynomialCall()`), each derivative (`D`)
- * and each host call (`reduceHostCall()`). The symbols of the value of a
- * derivative or of a host call are resolved as those of the operand are
+ * a literal degree (`reduceOrthogonalPolynomialCall()`), each derivative,
+ * integral and limit (`calculusCallValueUnder()`) and each host call
+ * (`reduceHostCall()`). The symbols of the value of a calculus call or of a
+ * host call are resolved as those of the operand are
  * (`resolveBoundSymbols()`), except the names of `protect`: with `x := 5`,
  * `Expand(x·Out(2))` reads the `x` of the value `3x² − 2x − 4` as `5` too. A
  * host call under a binder whose variable would capture a symbol of its value
@@ -2733,15 +2991,9 @@ function reduceProducerHeads(
     const value = expr.evaluate();
     return capturedUnder(value, binderNames) ? expr : value;
   }
-  // The derivative is a formula in its variables, also when they have a
-  // value: with `x := 5`, `D(x^3, x)` is `3x²`. Its symbols are resolved as
-  // the other symbols of the operand are. A derivative that stays a `D` call,
-  // or that a binder would capture, is read as any other call below.
-  if (expr.operator === 'D' && isLibraryOperator(expr)) {
-    const value = expr.evaluate();
-    if (value.operator !== 'D' && !capturedUnder(value, binderNames))
-      return resolveBoundSymbols(value, protect, new Set(), binderNames);
-  }
+  const calculusValue = calculusCallValueUnder(expr, binderNames);
+  if (calculusValue !== undefined)
+    return resolveBoundSymbols(calculusValue, protect, new Set(), binderNames);
   const closedForm =
     reduceClosedFormCall(expr, binderNames) ??
     reduceOrthogonalPolynomialCall(expr, binderNames);
@@ -3411,7 +3663,7 @@ export function withValueShield<T>(
   ce: ComputeEngine,
   names: Iterable<string>,
   fn: () => T,
-  mode?: 'formula'
+  mode?: ShieldMode
 ): T {
   const found = new Map<string, object>();
   for (const name of names) {
@@ -3439,7 +3691,7 @@ export function withValueShield<T>(
 export function shieldedNumericValues(
   ce: ComputeEngine,
   names: Iterable<string>,
-  mode?: 'formula'
+  mode?: ShieldMode
 ): Map<string, Expression> | undefined {
   const values = new Map<string, Expression>();
   for (const name of names) {
@@ -3461,7 +3713,7 @@ export function shieldedNumericValues(
 export function shieldsValue(
   ce: ComputeEngine,
   names: Iterable<string>,
-  mode?: 'formula'
+  mode?: ShieldMode
 ): boolean {
   for (const name of names) {
     const def = assignedBindingOutsideBinders(ce, name, mode);
@@ -3476,7 +3728,7 @@ export function shieldsValue(
 function assignedBindingOutsideBinders(
   ce: ComputeEngine,
   name: string,
-  mode?: 'formula'
+  mode?: ShieldMode
 ): BoxedDefinition | undefined {
   for (let s: Scope | null = ce.context.lexicalScope; s; s = s.parent) {
     const found = s.bindings.get(name);
@@ -3485,19 +3737,19 @@ function assignedBindingOutsideBinders(
     // A constant provider can run after a precision change. Deciding
     // whether to hide it must not itself request a fresh value.
     if (found.value.isConstant && found.value._hasValueProvider)
-      return mode === 'formula' && s !== ce.contextStack[0]?.lexicalScope
+      return mode !== undefined && s !== ce.contextStack[0]?.lexicalScope
         ? found
         : undefined;
     const value = found.value.value;
     if (
-      mode === 'formula' &&
+      mode !== undefined &&
       (isFunction(value, 'Function') ||
         (isSymbol(value) && value.type.matches('function')))
     )
       return undefined;
     if (value !== undefined && value !== null)
       return found.value.isConstant === true &&
-        (mode !== 'formula' || s === ce.contextStack[0]?.lexicalScope)
+        (mode === undefined || s === ce.contextStack[0]?.lexicalScope)
         ? undefined
         : found;
     if (binderBindingOf(ce, name, s) === undefined) return undefined;

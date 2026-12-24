@@ -21,7 +21,10 @@ import {
 } from './solve-method.js';
 import { solveSystem } from './solve-system.js';
 import { withArbitraryIndexes } from './arbitrary-constants.js';
-import { normalizedUnknownsForSolve, liftIntegrand } from './utils.js';
+import {
+  normalizedUnknownsForSolve,
+  liftIntegrand,
+} from './utils.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
 import { labelFor } from './explain-labels.js';
 

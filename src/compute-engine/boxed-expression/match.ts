@@ -57,12 +57,23 @@ import { parse as parseLatex } from '../latex-syntax/latex-syntax.js';
  *
  * `captureTest`: a condition on one capture that `accept` requires, such as the
  * type of a name. Only `cannotMatch()` reads it, to exclude a subject.
+ *
+ * `literal`: the pattern is a value. A symbol or a head whose name starts with
+ * `_`, and a call of `Wildcard`, `WildcardSequence` or
+ * `WildcardOptionalSequence`, is compared as any other one, and the match
+ * captures nothing.
+ *
+ * `pins`: a call `Pin(v)` in the pattern stands for the value `v`, which is
+ * compared with `matchesValue()`. A `match` case sets it for the values that
+ * hold a wildcard. Without it, `Pin` is a head like any other.
  */
 export type InternalMatchOptions = PatternMatchOptions & {
   calculus?: boolean;
   accept?: (captures: BoxedSubstitution) => boolean;
   onSearchLimit?: () => void;
   captureTest?: (name: string, value: Expression) => boolean;
+  literal?: boolean;
+  pins?: boolean;
 };
 
 /**
@@ -244,10 +255,21 @@ function acceptOnce(
   };
 }
 
-/** True when `expr` is a call of `Negate` or holds one at any depth. */
-function holdsNegate(expr: Expression): boolean {
+/** True when `expr` is a call of `operator` or holds one at any depth. */
+function holdsCall(expr: Expression, operator: string): boolean {
   if (!isFunction(expr)) return false;
-  return expr.operator === 'Negate' || expr.ops.some(holdsNegate);
+  return (
+    expr.operator === operator || expr.ops.some((op) => holdsCall(op, operator))
+  );
+}
+
+/** The type of the wildcard `pattern`, or `null` when it is not one: with the
+ * option `literal`, no part of a pattern is a wildcard. */
+function patternWildcardType(
+  pattern: Expression,
+  options: MatchOptions
+): ReturnType<typeof wildcardType> {
+  return options.literal ? null : wildcardType(pattern);
 }
 
 export function hasWildcards(expr: string | Expression): boolean {
@@ -402,10 +424,22 @@ export function addCapture(
 }
 
 /**
+ * True when `subject` is equal to `value`, by the comparison of the matcher:
+ * numbers compare by value (`numberPatternMatches()`) and the operands of a sum
+ * in any order. `value` is a value and not a pattern, such as the value of a
+ * pin: a wildcard in it is a plain symbol, which equals only itself.
+ */
+export function matchesValue(subject: Expression, value: Expression): boolean {
+  if (isDictionary(value)) return matchesDictionaryValue(subject, value);
+  if (isSymbol(value) || isFunction(value))
+    return match(subject, value, { literal: true }) !== null;
+  return subject.match(value) !== null;
+}
+
+/**
  * True when `subject` is a dictionary equal to the dictionary `value`: they
  * are the same (`isSame()`), or they have the same keys, in any order, and
- * each value is the same or matches. A wildcard in a value of `value` is a
- * plain symbol: it equals only itself.
+ * each value is the same or matches (`matchesValue()`).
  *
  * `match()` of a dictionary ignores the keys of the subject that the pattern
  * does not have. This comparison does not: it is for a dictionary that is a
@@ -414,7 +448,7 @@ export function addCapture(
  * `isSame()` does not: `{x: 1.0}` equals `{x: 1}` here, as `[1.0]` matches
  * `[1]`.
  */
-export function matchesDictionaryValue(
+function matchesDictionaryValue(
   subject: Expression,
   value: Expression
 ): boolean {
@@ -426,9 +460,7 @@ export function matchesDictionaryValue(
     const a = subject.get(key);
     const b = value.get(key);
     if (a === undefined || b === undefined) return false;
-    if (isDictionary(b)) return matchesDictionaryValue(a, b);
-    if (a.isSame(b)) return true;
-    return !hasWildcards(b) && a.match(b) !== null;
+    return a.isSame(b) || matchesValue(a, b);
   });
 }
 
@@ -592,10 +624,18 @@ function matchOnce(
   //
   // Match a wildcard
   //
-  if (isWildcard(pattern)) {
+  if (!options.literal && isWildcard(pattern)) {
     const sub = captureWildcard(wildcardName(pattern)!, expr, substitution);
     return sub === null ? null : accepted(sub, options);
   }
+
+  //
+  // Match a value that holds a wildcard, which is a plain symbol there
+  //
+  if (options.pins && isFunction(pattern, 'Pin'))
+    return matchesValue(expr, pattern.op1)
+      ? accepted(substitution, options)
+      : null;
 
   //
   // Match an object
@@ -790,7 +830,7 @@ function matchOnce(
       if (result !== null) return result;
     }
 
-    if (operator.startsWith('_')) {
+    if (!options.literal && operator.startsWith('_')) {
       //
       // 1. The pattern operator is a wildcard
       //
@@ -939,6 +979,18 @@ function signedTerms(
   negative: boolean,
   options: MatchOptions
 ): Expression[] {
+  // The terms of a pinned value are values too. The sign stays outside, where
+  // `matchOnce()` reads it: `Negate(Pin(v))`.
+  if (options.pins && isFunction(pattern, 'Pin')) {
+    const raw = (operator: string, op: Expression) =>
+      pattern.engine.function(operator, [op], { form: 'raw' });
+    const valueOptions = { ...options, pins: false, literal: true };
+    return signedTerms(pattern.op1, negative, valueOptions).map((term) =>
+      isFunction(term, 'Negate')
+        ? raw('Negate', raw('Pin', term.op1))
+        : raw('Pin', term)
+    );
+  }
   if (isFunction(pattern, 'Add'))
     return pattern.ops.flatMap((op) => signedTerms(op, negative, options));
   if (isFunction(pattern, 'Subtract') && pattern.nops === 2)
@@ -1244,7 +1296,7 @@ function matchPermutation(
   let anchorCount = 0;
 
   for (const op of patternOps) {
-    const wType = wildcardType(op);
+    const wType = patternWildcardType(op, options);
     if (wType === null) {
       anchorCount++;
     } else if (wType === 'Wildcard') {
@@ -1271,9 +1323,12 @@ function matchPermutation(
   // Verify all anchors exist in expression (handles multiplicity)
   // An operand that holds a `Negate` is left out: the subject can write the
   // opposite in another syntax (`-3` for `Negate(3)`, `-2y` for
-  // `Negate(2y)`), which `matchOnce()` reads.
+  // `Negate(2y)`), which `matchOnce()` reads. So is an operand that holds a
+  // pinned value (the option `pins`): `Pin(v)` is not the syntax of `v`.
   const isLiteralAnchor = (op: Expression) =>
-    !hasWildcards(op) && !holdsNegate(op);
+    (options.literal || !hasWildcards(op)) &&
+    !holdsCall(op, 'Negate') &&
+    !(options.pins && holdsCall(op, 'Pin'));
   if (anchorCount > 0) {
     // Phase 3: Use hash bucketing for patterns with many anchors (4+)
     // against large expressions (6+) to reduce O(n*m) to O(n+m) average case
@@ -1353,14 +1408,13 @@ function matchPermutation(
   // because the single-element wildcard provides an anchor point.
   const cond = (xs: ReadonlyArray<Expression> /* , generated: Set<string> */) =>
     !xs.some((x, index) => {
-      if (!isWildcard(x)) return false;
-      const xType = wildcardType(x);
+      const xType = patternWildcardType(x, options);
       if (xType !== 'Sequence' && xType !== 'OptionalSequence') return false;
 
       const next = xs[index + 1];
-      if (!next || !isWildcard(next)) return false;
+      if (!next) return false;
 
-      const nextType = wildcardType(next);
+      const nextType = patternWildcardType(next, options);
       // Only exclude consecutive multi-element wildcards
       return nextType === 'Sequence' || nextType === 'OptionalSequence';
     });
@@ -1442,7 +1496,7 @@ function matchCommutativeWithAnchors(
   const optionalSeqWildcards: Expression[] = [];
 
   for (const op of patternOps) {
-    const wType = wildcardType(op);
+    const wType = patternWildcardType(op, options);
     if (wType === null) {
       anchors.push(op);
     } else if (wType === 'Wildcard') {
@@ -1755,7 +1809,9 @@ function matchCommutative(
   // wildcard of `_k·__v` takes the first factor of `a·b·c` or the last one.
   // The last search tries each operand. For a pattern with an operand that is
   // not a wildcard, `matchPermutation()` made it.
-  const onlyWildcards = pattern.ops.every((op) => wildcardType(op) !== null);
+  const onlyWildcards = pattern.ops.every(
+    (op) => patternWildcardType(op, options) !== null
+  );
   const inAnyOrder = (options: MatchOptions) =>
     matchPermutation(expr, pattern, substitution, options) ??
     matchArguments(expr, pattern.ops, substitution, options) ??
@@ -1847,7 +1903,7 @@ function matchOrderedProduct(
   const tensors = ops.filter((_, i) => ordered[i]);
 
   const isSequence = patterns.map((p) => {
-    const type = wildcardType(p);
+    const type = patternWildcardType(p, options);
     return type === 'Sequence' || type === 'OptionalSequence';
   });
   if (!isSequence.some(Boolean) && patterns.length !== ops.length) return null;
@@ -2030,7 +2086,7 @@ function matchArguments(
 
     while (i < patterns.length) {
       const pat = patterns[i];
-      const argName = wildcardName(pat);
+      const argName = options.literal ? null : wildcardName(pat);
 
       if (argName !== null) {
         if (argName.startsWith('__')) {
@@ -2665,6 +2721,8 @@ export function match(
     matchPermutations: options?.matchPermutations ?? true,
     matchMissingTerms: options?.matchMissingTerms ?? autoWildcard,
     calculus: options?.calculus,
+    literal: options?.literal,
+    pins: options?.pins,
   };
   if (options?.accept !== undefined) {
     opts.search = newSearch(ce);

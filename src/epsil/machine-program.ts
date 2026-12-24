@@ -10,6 +10,8 @@ import { initializer } from './machine-facts.js';
 import { machineTensors } from './machine-tensors.js';
 import { ComputeEngine, isFunction, isNumber } from '../compute-engine.js';
 import { relations, type verifyMachinePlan } from './machine-plan.js';
+import { arrayCellType } from '../common/type/array-storage.js';
+import { typeToString } from '../common/type/serialize.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import {
   machineValue,
@@ -86,6 +88,20 @@ export function lowerMachineProgram(
     throw new UnsupportedProgram(node, reason);
   };
   const id = (node: Node) => symbol(node) || fail(node);
+  // The text of an array shows the type of its cells, which the interpreter
+  // reads from the static type of the call of `arrayFrom`.
+  const writesText =
+    plan.logSites.size > 0 ||
+    [...plan.calls.values()].some(({ name }) =>
+      ['String', 'Counts'].includes(name)
+    );
+  const unknownCells = (node: Node) =>
+    writesText &&
+    fail(
+      node,
+      'Cannot tell the type of the cells, which the text of an array shows. ' +
+        'Write it as the second argument: `arrayFrom(_, "number")`.'
+    );
   const prelude: string[] = [];
   const { formulas, analytic } = plan;
   const poly = formulas.polynomials;
@@ -207,6 +223,7 @@ export function lowerMachineProgram(
       // Host results, observations and snapshots cannot carry live functions.
       if (host && !operator(node))
         return fail(node, 'A runtime function cannot escape the activation.');
+      if (name === 'ArrayFrom' && !operator(node)) unknownCells(node);
       return reference(node);
     }
     if (
@@ -497,6 +514,22 @@ export function lowerMachineProgram(
   }
 
   function expr(node: Node, env: Scope, selector = false): string {
+    let code = value(node, env, selector);
+    const view = plan.previews.origins.get(node);
+    if (view?.origin === 'cells')
+      code = 'R.longCells(' + code + ',' + named(view.named, env) + ')';
+    const list = plan.previews.lists.get(node);
+    return list ? 'R.' + list + '(' + code + ')' : code;
+  }
+
+  /** Whether a long view keeps the name of a variable that holds a list. */
+  function named(names: boolean | readonly Node[], env: Scope): string {
+    return typeof names === 'boolean'
+      ? String(names)
+      : names.map((x) => 'R.isList(' + expr(x, env) + ')').join('||');
+  }
+
+  function value(node: Node, env: Scope, selector: boolean): string {
     if (poly?.inputs.has(node)) return 'R.poly.variable';
     const substitution = poly?.substitutions.get(node);
     if (substitution) {
@@ -622,7 +655,7 @@ export function lowerMachineProgram(
         return '[' + read(x) + ',derivatives[' + derivative.index + ']]';
       const views = plan.previews.marks.get(x);
       if (views !== undefined)
-        return 'R.markViews(' + read(x) + ',' + views + ')';
+        return 'R.markViews(' + read(x) + ',' + JSON.stringify(views) + ')';
       return operator(x) === 'Spread' ? '...' + read(operands(x)[0]) : read(x);
     };
     if (env.has(key(node, head)) && !layouts.has(head) && head !== 'Function') {
@@ -974,6 +1007,17 @@ export function lowerMachineProgram(
           ')'
         );
       }
+      case 'ArrayFrom': {
+        // A copy of an `array` with no cell type takes the type of its source
+        // at run time.
+        const type = plan.arrayType(node);
+        if (type === undefined) unknownCells(node);
+        const cells = type && arrayCellType(type);
+        const values = cells
+          ? [read(a), quote(typeToString(cells))]
+          : args.map(argument);
+        return resolve(node, head, env) + '(' + values.join(',') + ')';
+      }
       case 'Timing':
         selection?.record(node, 'helper', { helper: 'Timing' });
         return 'R.Timing(()=>' + read(a) + ')';
@@ -1011,11 +1055,20 @@ export function lowerMachineProgram(
       case 'Pipe': {
         const route = sites.pipeRoutes.get(node);
         if (route) {
+          // The name of a sequence pattern stands for several values.
+          if (
+            route !== 'whole' &&
+            symbol(a) &&
+            sequences.has(env.get(key(a, symbol(a)!)) ?? '')
+          )
+            return fail(a, 'Write a list, `[…]`, around the matched elements.');
           selection?.record(node, 'helper', { helper: 'pipe', name: route });
           const stage = route === 'Sort' ? operands(b)[0] : b;
-          return (
-            'R.pipe(' + quote(route) + ',' + read(a) + ',' + read(stage) + ')'
-          );
+          const values = read(a) + ',' + read(stage);
+          const view = plan.previews.origins.get(node);
+          return view && view.origin !== 'cells'
+            ? call(node, env, `(x,f)=>R.pipe(${quote(route)},x,f)`, values)
+            : 'R.pipe(' + quote(route) + ',' + values + ')';
         }
         const cycle = plan.cycles.get(node);
         if (cycle) return 'R.cyclePrefix(' + cycle.map(read).join(',') + ')';
@@ -1069,13 +1122,42 @@ export function lowerMachineProgram(
             read(a) +
             ')'
           );
+        if (
+          (symbol(b) || operator(b) === 'Function') &&
+          !plan.pipes.routes.has(node)
+        )
+          return fail(
+            b,
+            'Cannot tell whether the pipe calls this function with the whole ' +
+              'value or with each element. Declare the type of the value, or ' +
+              'write `f(_)`, `map(f)` or `filter(f)`.'
+          );
+        if (
+          plan.pipes.completed.has(node) &&
+          env.has(key(b, operator(b))) &&
+          !layouts.has(operator(b))
+        ) {
+          const all = plan.pipes.completed.get(node);
+          if (!all)
+            return fail(
+              b,
+              'Cannot tell which argument the piped value is, or when it is ' +
+                'computed. Write `_` in its place.'
+            );
+          return (
+            env.get(key(b, operator(b))) +
+            '(' +
+            all.map(argument).join(',') +
+            ')'
+          );
+        }
         const stage = operands(b).some(
           (x) =>
             symbol(x) === '_' ||
             (operator(x) === 'Spread' && symbol(operands(x)[0]) === '_')
         )
           ? expr(b, local)
-          : '(' + read(b) + ')(' + input + ')';
+          : call(node, env, '(' + read(b) + ')', input);
         return '((' + input + ')=>' + stage + ')(' + read(a) + ')';
       }
       case 'WithRandomSeed':
@@ -1100,8 +1182,9 @@ export function lowerMachineProgram(
                   'Cannot tell whether `print` shows every element of this ' +
                     'list. Print `listFrom(…)` to show them all.'
                 );
-              const depth = views === 'marked' ? '' : ',' + views;
-              return 'R.preview(' + value + depth + ')';
+              const levels =
+                views === 'marked' ? '' : ',' + JSON.stringify(views);
+              return 'R.preview(' + value + levels + ')';
             })
             .join(',') +
           ')),null)'
@@ -1157,7 +1240,15 @@ export function lowerMachineProgram(
     if (sites.evaluation.get(node) === 'reverse') {
       // Evaluate right first but preserve argument positions for subtraction
       // and ordered comparisons. Each operand is evaluated exactly once.
-      return '((r,l)=>' + callee + '(l,r))(' + read(b) + ',' + read(a) + ')';
+      return (
+        '((r,l)=>' +
+        call(node, env, callee, 'l,r') +
+        ')(' +
+        read(b) +
+        ',' +
+        read(a) +
+        ')'
+      );
     }
     if (args.some((x) => operator(x) === 'NamedArgument')) {
       const layout = layouts.get(head);
@@ -1180,7 +1271,17 @@ export function lowerMachineProgram(
         '])'
       );
     }
-    return callee + '(' + args.map(argument).join(',') + ')';
+    return call(node, env, callee, args.map(argument).join(','));
+  }
+
+  /** A call that can record that its result is a range or a long lazy view in
+   * the interpreter (`planPreviews()`). */
+  function call(node: Node, env: Scope, callee: string, args: string): string {
+    if (plan.previews.recordsRange(node)) return 'R.rangeOf(' + args + ')';
+    const view = plan.previews.origins.get(node);
+    if (!view || view.origin === 'cells') return callee + '(' + args + ')';
+    const first = [quote(view.origin), named(view.named, env), callee];
+    return 'R.viewOf(' + first.join(',') + ',' + args + ')';
   }
 
   function statement(
@@ -1254,17 +1355,9 @@ export function lowerMachineProgram(
               return pattern(target, env, false) + '=' + rhs + '[' + i + '];';
             selection?.record(target, 'helper', { helper: 'store' });
             const [root, ...ix] = operands(target);
-            const call =
-              'R.store(' +
-              read(root) +
-              ',' +
-              ix.map(read).join(',') +
-              ',' +
-              rhs +
-              '[' +
-              i +
-              ']);';
-            return symbol(root) ? pattern(root, env, false) + '=' + call : call;
+            const values = [read(root), ...ix.map(read), rhs + '[' + i + ']'];
+            const code = call(target, env, 'R.store', values.join(',')) + ';';
+            return symbol(root) ? pattern(root, env, false) + '=' + code : code;
           });
           return (
             '{const ' + rhs + '=' + read(b) + ';' + writes.join('') + '}' + done
@@ -1287,7 +1380,7 @@ export function lowerMachineProgram(
           symbol(a) === symbol(operands(b)[0]);
         if (store) selection?.record(b, 'helper', { helper: 'store' });
         const rhs = store
-          ? 'R.store(' + operands(b).map(read).join(',') + ')'
+          ? call(b, env, 'R.store', operands(b).map(read).join(','))
           : read(b);
         return (
           written('(' + pattern(a, env, false) + '=' + rhs + ')') + ';' + done
@@ -1297,16 +1390,16 @@ export function lowerMachineProgram(
         if (operator(a) === 'At') {
           helper(node, 'increment');
           const [root, ...indices] = operands(a);
+          const target = prefix + pattern(root, env, false) + '=';
+          const cells = indices.map(read).join(',');
+          if (!plan.previews.origins.has(node))
+            return (
+              target + `R.increment(${read(root)},[${cells}],()=>${read(b)});`
+            );
+          const [xs, ix] = [fresh(), fresh()];
+          const callee = `(${xs},...${ix})=>R.increment(${xs},${ix},()=>${read(b)})`;
           return (
-            prefix +
-            pattern(root, env, false) +
-            '=R.increment(' +
-            read(root) +
-            ',[' +
-            indices.map(read).join(',') +
-            '],()=>' +
-            read(b) +
-            ');'
+            target + call(node, env, callee, read(root) + ',' + cells) + ';'
           );
         }
         helper(node, 'Add');

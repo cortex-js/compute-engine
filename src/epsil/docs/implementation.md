@@ -2449,7 +2449,9 @@ island, or give the parameter a type: `x: list<number>`.
 A group in parentheses after the subscript is a factor when the value of the
 function is a number, and an argument when it is a function: `$f_1(2)$` is
 `f(1) * 2`, which is 22, and `$P_2(3)$` is 6 after
-`function P(n) { x => n * x }` or `function P(n, x) { n * x }`.
+`function P(n) { x => n * x }` or `function P(n, x) { n * x }`. A power after the
+group applies to the factor (`$f_1(2)^2$` is `f(1) * 2^2`, which is 44) or to
+the call (`$P_2(3)^2$` is 36).
 
 Two subscripts are a part of the name on a list and on a function too:
 

@@ -397,6 +397,34 @@ lazy view. Declaring another binding with the same name does not redirect them.
 Parameters, block locals and iterator variables read the activation belonging
 to their invocation; an unrelated invocation cannot intercept the call.
 
+A `let` or a `const` of a later program that declares a function again, in the
+same scope, replaces its binding. A call or a callback that was boxed with a
+`function` definition then has the definition that the scope holds
+(`noteReplacedFunction()`, `currentDefinition()`, `binders.ts`): after
+`function f(x) { x + 1 }` and `function g() { f(1) }`, a later
+`let f = (x) => x + 100` makes `g()` give 101. Until a declaration gives the
+variable its value, an evaluation reads the definition just before it, a
+function or a variable (`definitionBeforeValue()`): in place of that program,
+`let f = g()` stores 2.
+
+A value that was stored before keeps the earlier function. The value of the
+name of a function is the name with its definition
+(`BoxedSymbol._asFunctionValue()`), so after `let h = f`, `h(1)` is 2 and
+`let f = (x) => h(x) + 10` is not recursive. A lazy collection that calls the
+function is listed before the declaration writes its value
+(`listCollectionsOfReplacedFunction()`, `library/core.ts`): after
+`let ys = [f(x) for x in 1..3]`, `ys` stays `[2, 3, 4]`. This includes the
+parameters and locals that a stored closure keeps. With
+`function make(xs) { () => xs[1] }` and `let h = make(ys)`, the closure reads
+`xs` in the activation of `make`, and `h()` stays 2. An infinite collection,
+or one whose source has more than `ce.maxCollectionSize` elements, is not listed:
+`map(f, 1..oo)` keeps the earlier function, and `map(x => f(x), 1..oo)` calls
+the new one. The stored function keeps its own body only: a call in that body, also a recursive
+call, reads the definition that the name has now. The initializer reads
+a record of its own (`detachedDefinition()`): after `let f = f`, `f(1)` is 2.
+When the name is an import view, the record belongs to the module, and the
+calls made with it keep the function of the module.
+
 Assigning a closure to a name that its body reads as another binding does not
 redirect that read. With `h = n ↦ Block(g := z ↦ 0, z ↦ g(z) + n)` and
 `k = n ↦ Block(g := h(n), z ↦ g(z) + n)`, the closure that `h(1)` returns reads
@@ -748,7 +776,14 @@ A name that the body binds (a parameter, a `Block` local, the index of a
 same way: with `f := () ↦ 3x²`, `∫ f() dx` is `x³`. The variable of a `D`, an
 `Integrate` or a `Limit` in the operand reads the body by name too:
 `∫_0^1 ∫_0^1 g(2)·y dx dy` with `g(2)·y` written as a call of
-`a ↦ a·x·y` is `1/2`.
+`a ↦ a·x·y` is `1/2`. The body of a local function also gives the value of a
+parameter of the function around it: with
+`g(c) = { let f = z => z + c; integrate(f(x), (x, 0, 1)) }`, `g(x)` is the
+integral of `x + x`. The scope of the body of `f`, and of each block in it, can
+hold the binding of `c`, but does not bind it (`namesReadIn()`,
+`function-utils.ts`, and `ownBoundNames()`, `boxed-expression/utils.ts`). `D`
+uses the value of the called function when its body has several statements
+(`withEvaluatedCalls()`, `symbolic/derivative.ts`).
 
 `Integrate`, `Limit` and `Solve` read a body by inlining it
 (`inlineCallsReadingNames()` and `reduceTransformerHead()`,
@@ -963,6 +998,11 @@ is a value in a scope that binds the name: `(i ↦ D(i^3, i))(2)` is `12`. A cal
 of a function with a `bind` parameter follows the same rule
 (`leavingBindScope()` in `multi-clause.ts`): with `hold h(e, bind v) = D(e, v)`,
 `h(i^3, i)` stays unevaluated.
+
+The value of `Derivative` is a function literal, which binds its parameters, so
+it has a value for these names too: `Derivative(i ↦ i^3)` is `i ↦ 3i^2`. The body
+is differentiated in terms of holes (`literalBodyOverHoles()` in
+`symbolic/derivative.ts`).
 
 - `Limit`, `NLimit`, `NIntegrate` and `ND` take the first candidate in sorted
   order (code-unit order: `y` for `y·z`, `a` for `a·x`). For `NLimit`,
@@ -1375,7 +1415,19 @@ and the locals in place of their names (`functionOverScope()`), except for a
 variable that a function writes, which the two functions share. With
 `function g(c) { let f = z => z + c; if q > 0 { f(1) } else { 0 } }`, `g(5)`
 holds `Apply(z ↦ z + 5, 1)`. A function that is the value itself
-(`if q > 0 { f } else { 0 }`) keeps the activation, and its names. A closure made in an iteration keeps that iteration:
+(`if q > 0 { f } else { 0 }`) keeps the activation, and its names. The function
+of a call that was not made can keep the activation of another scope that has
+ended: with `function mk(c) { let k = c; z => z + k }` and
+`function g(h) { if q > 0 { h(1) } else { 0 } }`, `g(mk(5))` holds
+`Apply(z ↦ z + 5, 1)`. A variable of that scope is replaced when no function in
+the code of the scope writes it (`fixedVariablesOf()`): such a writer can be
+anywhere, also in a variable of the caller. An assignment does the same, also for
+a scope that is still running when its code never assigns the variable (the index
+of a loop). The name of a function stays under an operator that reads its operand
+as it is written (`acceptsFunctionLiteral()`). The name of a variable stays when the
+code of its scope holds `Parse`, which can write any variable, and when its formula
+would rename the variable of a calculus operator that also holds the argument
+(`renamesReadVariable()`). A closure made in an iteration keeps that iteration:
 `for d in [3, 6] { if d == 3 { h = (x => x + d) } }; h(1)` is `4`. A call of
 a hold function with a `bind` parameter substitutes each held argument, as
 the caller boxed it, into the body: `mySum(k^2, k, 3)` is `14`.

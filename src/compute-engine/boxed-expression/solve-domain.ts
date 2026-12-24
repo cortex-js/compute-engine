@@ -49,6 +49,7 @@ import {
   rootsAsEquations,
   temporaryUnknownName,
   unknownType,
+  withConstantValues,
   withExactIntegerExponents,
 } from './solve.js';
 import { getPolynomialCoefficients, polynomialDegree } from './polynomials.js';
@@ -160,7 +161,7 @@ function passesSideConditions(
   subs: Record<string, Expression>
 ): boolean {
   for (const cond of sideConditions) {
-    const v = cond.subs(subs).evaluate();
+    const v = withConstantValues(cond.subs(subs)).evaluate();
     noteUninitializedRead(v, subs);
     if (sym(v) === 'False') return false;
   }
@@ -5918,6 +5919,8 @@ function domainMembership(
   domain: Expression,
   value: Expression
 ): boolean | undefined {
+  domain = withConstantValues(domain);
+  value = withConstantValues(value).evaluate();
   const contained = domain.contains(value);
   if (contained !== undefined) return contained;
   // A concrete-valued root that the (exact) membership test cannot decide —
@@ -6229,8 +6232,13 @@ function confirmExact(
   isEquation: boolean,
   subs: Record<string, Expression>
 ): boolean | undefined {
-  const v = predBody.subs(subs).evaluate();
+  const written = predBody.subs(subs);
+  const checked = withConstantValues(written);
+  const v = checked.evaluate();
   noteUninitializedRead(v, subs);
+  // The name of a constant can also be the unknown of a nested `Solve`, where
+  // its value is an error.
+  if (checked !== written && !v.isValid) return undefined;
   if (isEquation) {
     if (v.isIdenticallyEqual(0) === true) return true;
     return v.unknowns.length > 0 || hasArbitraryConstant(v) ? undefined : false;
@@ -6256,7 +6264,7 @@ function conditionValue(
   value: Expression,
   candidate: Candidate = { [unknown]: value }
 ): boolean | undefined {
-  const c = condition.subs({ [unknown]: value }).evaluate();
+  const c = withConstantValues(condition.subs({ [unknown]: value })).evaluate();
   noteUninitializedRead(c, candidate);
   const s = sym(c);
   if (s === 'True') return true;

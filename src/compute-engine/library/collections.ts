@@ -113,6 +113,7 @@ import type { OverloadResolution } from '../boxed-expression/overload.js';
 import { arityBounds } from '../boxed-expression/overload.js';
 import {
   asBigint,
+  asRational,
   toInteger,
   toIntegerOperand,
 } from '../boxed-expression/numerics.js';
@@ -2228,8 +2229,9 @@ function hasUnindexedOperand(expr: Expression): boolean {
 
 /**
  * Whether the value of `x` is a dictionary or a record: its type says so, or
- * it is a `Filter` or a `Dedup`, which keep the kind of their source, of such
- * a value (`Filter(d, p)` with `d` declared `any` and holding a dictionary).
+ * it is a `Filter`, a `Dedup` or an `Append`, which keep the kind of their
+ * source, of such a value (`Filter(d, p)` with `d` declared `any` and holding a
+ * dictionary).
  * `At` with an index reads the entries of such a view in the order of its
  * walk, and does not refuse it as it refuses a `Map` of a dictionary.
  *
@@ -2245,8 +2247,12 @@ function isDictionaryByValue(
   if (t !== 'never' && isSubtype(t, DICTIONARY_SHAPE_TYPE)) return true;
   if (seen.has(value)) return false;
   seen.add(value);
+  // A symbol can hold another symbol (`t := u`), whose value is read in turn.
+  if (value !== x && isSymbol(value)) return isDictionaryByValue(value, seen);
   if (
-    (isFunction(value, 'Filter') || isFunction(value, 'Dedup')) &&
+    (isFunction(value, 'Filter') ||
+      isFunction(value, 'Dedup') ||
+      isFunction(value, 'Append')) &&
     value.nops >= 1
   )
     return isDictionaryByValue(value.op1, seen);
@@ -5544,7 +5550,7 @@ function eagerElementsOf(xs: Expression): Expression[] | undefined {
  * uses about ten JavaScript frames for each level, so this depth uses a
  * small part of the call stack.
  */
-const MAX_REBUILD_VIEW_DEPTH = 32;
+export const MAX_REBUILD_VIEW_DEPTH = 32;
 
 /** True when `node` is a lazy view of `Insert`, `DeleteAt` or `ReplaceAt`
  * (with one position) of the library. A node of a user operator with one of
@@ -16325,41 +16331,42 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // intersection treats incomparable numeric primitives — e.g.
         // `integer` vs `real` — as disjoint, which would unsoundly
         // refute symbols of extended numeric type.)
-        if (Number.isNaN(t))
-          return typeMembership(target, 'number') === false ? false : undefined;
-        // A non-real number (imaginary part ≠ 0) is never in a Range
-        if (target.im !== 0) return false;
-        if (!isFinite(t)) return false;
+        const exact = exactRationalLiteral(target);
+        if (exact === undefined) {
+          if (Number.isNaN(t))
+            return typeMembership(target, 'number') === false
+              ? false
+              : undefined;
+          // A non-real number (imaginary part ≠ 0) is never in a Range
+          if (target.im !== 0) return false;
+          if (!isFinite(t)) return false;
+        }
         // Symbolic bounds (e.g. Range(1, n)) cannot be decided structurally
         if (hasSymbolicRangeBounds(expr)) return undefined;
         const [lower, upper, step] = range(expr);
-        if (step === 0) return false;
-        // An exact integer target on an integer grid is decided in `bigint`
-        // arithmetic, from the exact operands (`exactIntegerGrid`). Past the
-        // safe integers the machine grid index `(t − lower) / step` below
-        // keeps no fractional digit, so the tolerance test cannot tell a
-        // grid point from its neighbors, and the answer was `undefined` for
-        // `2⁵⁴ + 4` in `Range(0, +oo, 1)` (which the `Element` operator
-        // decided through its own route). A finite `upper` is a bound, not a
-        // grid point: `Range(1, 5, 3)` ends at 4. A step that runs away from
-        // `upper` (`Range(1, +oo, -1)`, `Range(1, -oo)`) is left to the
-        // count below, which makes such a range empty.
-        const exact = exactIntegerLiteral(target);
-        const grid =
-          exact === undefined
-            ? undefined
-            : exactIntegerGrid(expr, lower, upper, step);
-        if (exact !== undefined && grid !== undefined) {
-          const offset = exact - grid.lower;
-          if (offset % grid.step !== 0n || offset / grid.step < 0n)
-            return false;
-          if (
-            grid.upper !== undefined &&
-            (step > 0 ? exact > grid.upper : exact < grid.upper)
-          )
-            return false;
-          return true;
+        // An exact target on an exact grid has no rounding error to absorb,
+        // so it is decided in `bigint` arithmetic. The tolerance below is a
+        // fraction of a step: `1 + 1/10²⁰` is within it of an element of
+        // `Range(1, 5)`, and so is 1 of the element 0 of
+        // `Range(0, 1.0e20, 10¹²)`.
+        if (exact !== undefined) {
+          const grid = exactMembershipGrid(expr, upper, step);
+          if (grid !== undefined) return isOnExactGrid(exact, grid);
+          // The elements of any other range that has a first element are
+          // machine numbers.
+          if (!isFinite(t) && !hasInfiniteRangeOrigin(expr)) return false;
         }
+        if (step === 0) return false;
+        // Whether `t` is the target itself, not a rounding of it: `1 + 1/10²⁰`
+        // and `2⁶⁰ + 1` are not machine numbers. The number expression of a
+        // float has the value of its shortest decimal, so `10²³` is the float
+        // `1.0e23`, whose binary value is 8388608 less: the target is `t` when
+        // it is equal to either value.
+        const isMachineTarget =
+          exact === undefined ||
+          (exact[1] === 1n &&
+            Number.isInteger(t) &&
+            (exact[0] === BigInt(t) || expr.engine.number(t).isSame(target)));
         // The element count of the `count` handler (`rangeElementCount()`):
         // the exact count for exact rational operands, which never counts
         // an element past `upper`, and otherwise the machine count. A count
@@ -16373,7 +16380,11 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // `(t − lower) / step` is 0 for every finite target, and the last
         // element `lower + step·0` is NaN.
         if (!Number.isFinite(step) && Number.isFinite(lower))
-          return t === lower && count > 0;
+          return (
+            t === lower &&
+            count > 0 &&
+            (isMachineTarget || !Number.isInteger(t))
+          );
         const tol = expr.engine.tolerance;
         // Directional bounds check: t must lie between lower and upper in
         // the direction implied by step's sign. Both sides allow a slack of
@@ -16426,7 +16437,34 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         // Step-grid check: t must be reachable as `lower + k*step` for some
         // non-negative integer k, within engine tolerance.
         const k = (t - lower) / step;
+        // The elements are machine integers when the lower bound and the step
+        // are integers, and also past the safe integers. There, an exact target
+        // is an element only when it is equal to one. (Elsewhere the tolerance
+        // stays: the multiples of a step such as `0.1` are rounded.)
         const kRounded = Math.round(k);
+        if (
+          exact !== undefined &&
+          ((Number.isInteger(lower) && Number.isInteger(step)) ||
+            Math.abs(t) > Number.MAX_SAFE_INTEGER)
+        ) {
+          if (!isMachineTarget) return false;
+          const isElement = rangeProducesMachineElement(
+            expr,
+            lower,
+            step,
+            count,
+            t,
+            k
+          );
+          if (isElement !== undefined) return isElement;
+          // Too many elements are near `t` to compare them all: only the
+          // element at the rounded index can decide.
+          return kRounded >= 0 &&
+            kRounded < count &&
+            lower + step * kRounded === t
+            ? true
+            : undefined;
+        }
         if (kRounded >= 0 && kRounded < count && Math.abs(k - kRounded) < tol)
           return true;
         // The grid check reads `k` in machine arithmetic, so it can miss an
@@ -21630,8 +21668,8 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
           // `Set(3, 1, 5)`, `At(Map(x ↦ x, c), 1)` was `1`, an element of an
           // order the user did not choose. An absent or infinite index and a
           // filter selector were handled above: they read no position.
-          // A view whose value is a dictionary or a record (a `Filter` or a
-          // `Dedup` of a dictionary, a `Join` of dictionaries,
+          // A view whose value is a dictionary or a record (a `Filter`, a
+          // `Dedup` or an `Append` of a dictionary, a `Join` of dictionaries,
           // `isDictionaryByValue()`) is not refused: `AT_BASE_TYPE` admits a
           // dictionary, and an index reads the entries of the view in the
           // order of its walk, so `At(Filter(d, p), 1)` is the first kept
@@ -28673,67 +28711,77 @@ export function literalCollectionEmptiness(
   return undefined;
 }
 
-/** The value of an exact integer number literal as a `bigint`, read from
- * the exact value (`asBigint` on the expression; its big decimal is rounded
- * to the working precision, and `10⁴⁰ + 1` read through it is `10⁴⁰`), or
- * `undefined` for any other expression (a float, a rational, a complex
- * number, a symbol). For the exact grid test of `Range.contains`. */
-function exactIntegerLiteral(x: Expression): bigint | undefined {
+/** An exact rational `num/den` with `den > 0`. */
+type BigRational = ArithmeticRange['a'];
+
+/** The value of an exact rational number literal (an integer included), or
+ * `undefined` for any other expression (a float, a radical, a complex number,
+ * an infinity, a symbol). */
+function exactRationalLiteral(x: Expression): BigRational | undefined {
   if (!isNumber(x) || !x.isExact || x.isComplex) return undefined;
-  if (x.isInteger !== true) return undefined;
-  const n = asBigint(x);
-  return n === null ? undefined : n;
+  const r = asRational(x);
+  return r === undefined ? undefined : [BigInt(r[0]), BigInt(r[1])];
 }
 
 /**
- * The integer grid of a `Range` as `bigint`s, for the exact grid test of
- * `Range.contains`, or `undefined` when the grid is not known exactly.
+ * The first element `a`, the step `d` and the element count `n` of a `Range`
+ * whose operands are all exact, for the exact test of `Range.contains`, or
+ * `undefined` for any other range. `n` is `undefined` for an endless range.
+ * `upper` and `step` are the values of `range()`.
  *
- * Each bound and the step is read from its operand when that is an exact
- * integer literal (`2⁵⁴ + 1`, whose double is `2⁵⁴`), and otherwise from
- * its machine value when that is a safe integer (the default lower bound
- * 1, the default step ±1, a small float bound `5.0`). A float bound past
- * the safe integers (`Range(1e20, +oo)`) gives no exact grid: the elements
- * of such a range are the machine sums `lower + step·i`
- * (`rangeProducesMachineElement`), not the exact grid. `upper` is
- * `undefined` for an infinite upper bound. A step that runs away from the
- * upper bound gives no grid (the range is empty, which the count decides).
+ * To `exactArithmeticRange()`, it adds the ranges with an infinite upper
+ * bound, and the ranges with an infinite step, whose only element is the
+ * lower bound. The elements of a range with a float operand are the machine
+ * sums `lower + step·i`, which are not all on the exact grid: the second
+ * element of `Range(1 − 2⁵³, −1.0e20, −2)` is `−2⁵³`.
  */
-function exactIntegerGrid(
+function exactMembershipGrid(
   expr: Expression,
-  lower: number,
   upper: number,
   step: number
-): { lower: bigint; step: bigint; upper: bigint | undefined } | undefined {
+): { a: BigRational; d: BigRational; n: bigint | undefined } | undefined {
+  const exact = exactArithmeticRange(expr);
+  if (exact !== undefined) return exact;
   if (!isFunction(expr)) return undefined;
-  const ops = expr.ops;
-  const [lowerOp, upperOp, stepOp] =
-    ops.length === 1
-      ? [undefined, ops[0], undefined]
-      : ops.length === 2
-        ? [ops[0], ops[1], undefined]
-        : [ops[0], ops[1], ops[2]];
-  const exactOf = (
-    op: Expression | undefined,
-    machine: number
-  ): bigint | undefined => {
-    if (op !== undefined) {
-      const n = exactIntegerLiteral(op);
-      if (n !== undefined) return n;
-    }
-    return Number.isSafeInteger(machine) ? BigInt(machine) : undefined;
-  };
-  const lo = exactOf(lowerOp, lower);
-  const st = exactOf(stepOp, step);
-  if (lo === undefined || st === undefined || st === 0n) return undefined;
-  if (!Number.isFinite(upper)) {
-    if (st > 0n !== upper > 0) return undefined;
-    return { lower: lo, step: st, upper: undefined };
-  }
-  const up = exactOf(upperOp, upper);
-  if (up === undefined) return undefined;
-  if (st > 0n ? up < lo : up > lo) return undefined;
-  return { lower: lo, step: st, upper: up };
+  if (Number.isFinite(upper) && Number.isFinite(step)) return undefined;
+
+  const valueOf = (op: Expression): Expression =>
+    isNumber(op) ? op : evaluateRangeBound(op, 'evaluate');
+  const a: BigRational | undefined =
+    expr.nops === 1 ? [1n, 1n] : exactRationalLiteral(valueOf(expr.op1));
+  if (a === undefined) return undefined;
+
+  // A finite operand can be larger than the largest machine number, so an
+  // infinite value in `upper` or `step` does not say that the operand is
+  // infinite.
+  const last = valueOf(expr.nops === 1 ? expr.op1 : expr.op2);
+  const isEndless = last.isFinite === false;
+  if (!isEndless && exactRationalLiteral(last) === undefined) return undefined;
+
+  // The implicit step is 1 or −1
+  const stepValue = expr.nops === 3 ? valueOf(expr.op3) : undefined;
+  if (stepValue?.isFinite === false) return { a, d: [1n, 1n], n: 1n };
+  const d: BigRational | undefined =
+    stepValue === undefined
+      ? [BigInt(step), 1n]
+      : exactRationalLiteral(stepValue);
+  if (!isEndless || d === undefined || d[0] === 0n) return undefined;
+  // A step that goes away from the upper bound makes the range empty.
+  return { a, d, n: d[0] > 0n === upper > 0 ? undefined : 0n };
+}
+
+/** Whether the exact rational `p/q` is one of the `n` numbers `a`, `a + d`,
+ * `a + 2d`, … (without an end when `n` is `undefined`). */
+function isOnExactGrid(
+  [p, q]: BigRational,
+  { a, d, n }: { a: BigRational; d: BigRational; n: bigint | undefined }
+): boolean {
+  // The index (p/q − a) / d, as a fraction
+  const num = (p * a[1] - a[0] * q) * d[1];
+  const den = q * a[1] * d[0];
+  if (num % den !== 0n) return false;
+  const k = num / den;
+  return k >= 0n && (n === undefined || k < n);
 }
 
 export function range(

@@ -142,6 +142,54 @@ function reorderAsciiSeriesTerms(
   return [...terms, ...bigOTerms];
 }
 
+/** The value of an exponent that is an integer or a real float; `undefined`
+ * for another exponent (`3/2`, `n + 1`, `oo`, `i`). */
+function unitExponent(exponent: Expression): number | undefined {
+  if (!isNumber(exponent) || exponent.im !== 0) return undefined;
+  const value = exponent.re;
+  if (!Number.isFinite(value)) return undefined;
+  return Number.isInteger(value) || !exponent.isExact ? value : undefined;
+}
+
+/** The reciprocal of `m` or `m^2` as `m^-1` or `m^-2`; `undefined` when the
+ * factor is not a unit symbol with an integer or float exponent. */
+function reciprocalUnitFactor(factor: Expression): string | undefined {
+  if (isSymbol(factor)) return `${factor.symbol}^-1`;
+  if (!isFunction(factor, 'Power') || !isSymbol(factor.op1)) return undefined;
+  const exponent = unitExponent(factor.op2);
+  return exponent === undefined
+    ? undefined
+    : `${factor.op1.symbol}^${-exponent}`;
+}
+
+/** `true` when the text of the unit can follow a number in Epsil: a product
+ * of unit symbols with integer powers, or a quotient of two of them. The unit
+ * `m^(3/2)` cannot: the quantity is written `quantity(2, m^(3/2))`. */
+function canFollowNumber(unit: Expression): boolean {
+  if (!isFunction(unit)) return true;
+  const isFactor = (x: Expression) =>
+    isSymbol(x) ||
+    (isFunction(x, 'Power') &&
+      isSymbol(x.op1) &&
+      Number.isInteger(unitExponent(x.op2)));
+  const isProduct = (x: Expression) =>
+    isFunction(x, 'Multiply') ? x.ops.every(isFactor) : isFactor(x);
+  if (!isFunction(unit, 'Divide')) return isProduct(unit);
+  return (
+    (isProduct(unit.op1) || (isNumber(unit.op1) && unit.op1.isSame(1))) &&
+    isProduct(unit.op2)
+  );
+}
+
+/** A quantity as an Epsil call. The unit `in` is written `inch`, because `in`
+ * is an operator of Epsil. */
+function quantityCall(magnitude: string, unit: string): string {
+  const name = unit.replace(/[\p{L}\p{N}_]+/gu, (word) =>
+    word === 'in' ? 'inch' : word
+  );
+  return `quantity(${magnitude}, ${name})`;
+}
+
 /** Serialize a unit expression to a human-readable string like "m/s^2". */
 export function unitToString(
   expr: Expression,
@@ -159,21 +207,17 @@ export function unitToString(
   };
   const op = expr.operator;
   if (op === 'Divide') {
-    // The canonical form of a reciprocal unit is `Divide(1, s)`. The unit of
-    // one factor with an integer or float exponent is written with a
-    // negative exponent, `s^-1` and `m^-2`: after a magnitude, `1/3 1/s`
-    // reads as a product of two fractions.
+    // The canonical form of a reciprocal unit is `Divide(1, s)` or
+    // `Divide(1, Multiply(m, s))`. When each factor has an integer or float
+    // exponent, it is written with negative exponents, `s^-1` and
+    // `m^-1⋅s^-2`: after a magnitude, `1/3 1/s` reads as a product of two
+    // fractions, and a unit literal of Epsil starts with a name.
     if (isNumber(expr.op1) && expr.op1.isSame(1)) {
       const den = expr.op2;
-      if (isSymbol(den)) return `${den.symbol}^-1`;
-      if (
-        isFunction(den, 'Power') &&
-        isSymbol(den.op1) &&
-        isNumber(den.op2) &&
-        Number.isFinite(den.op2.re) &&
-        (Number.isInteger(den.op2.re) || !den.op2.isExact)
-      )
-        return `${den.op1.symbol}^${-den.op2.re}`;
+      const factors = (isFunction(den, 'Multiply') ? den.ops : [den]).map(
+        reciprocalUnitFactor
+      );
+      if (!factors.includes(undefined)) return factors.join('\u22C5');
     }
     return `${unitToString(expr.op1, serialize)}/${group(expr.op2)}`;
   }
@@ -184,12 +228,8 @@ export function unitToString(
     // An integer exponent or a float exponent is written as its value. Any
     // other exponent (`3/2`, `n + 1`, `oo`) is written with the serializer:
     // the `.re` of `n + 1` is `NaN`, and `m^NaN` loses the exponent.
-    if (
-      isNumber(expr.op2) &&
-      Number.isFinite(expr.op2.re) &&
-      (Number.isInteger(expr.op2.re) || !expr.op2.isExact)
-    )
-      return `${base}^${expr.op2.re}`;
+    const exponent = unitExponent(expr.op2);
+    if (exponent !== undefined) return `${base}^${exponent}`;
     const exp = serialize(expr.op2);
     return isSymbol(expr.op2) ? `${base}^${exp}` : `${base}^(${exp})`;
   }
@@ -198,7 +238,7 @@ export function unitToString(
   // not `sqrt("Hz")`.
   if (op === 'Sqrt') return `sqrt(${unitToString(expr.op1, serialize)})`;
   if (op === 'Root')
-    return `root(${serialize(expr.op2)})(${unitToString(expr.op1, serialize)})`;
+    return `root(${unitToString(expr.op1, serialize)}, ${serialize(expr.op2)})`;
   // Another unit operator is written with the serializer, not dropped.
   return serialize(expr);
 }
@@ -629,6 +669,11 @@ const FUNCTIONS: Record<
 
   Quantity: (expr_, serialize) => {
     const expr = expr_ as FnExpr;
+    const unit = unitToString(expr.op2, serialize);
+    // A unit with a root or a fractional power cannot follow a number in
+    // Epsil, so the quantity is written as a call.
+    if (!canFollowNumber(expr.op2))
+      return quantityCall(serialize(expr.op1), unit);
     // A Measurement magnitude is parenthesised so the unit applies to the whole
     // measurement: `(5.1 ± 0.2) cm`. A sum is parenthesised for the same
     // reason: `(1 + pi) m`, not `1 + pi m`.
@@ -638,12 +683,10 @@ const FUNCTIONS: Record<
       isFunction(expr.op1, 'Subtract')
         ? `(${serialize(expr.op1)})`
         : serialize(expr.op1);
-    const unit = unitToString(expr.op2, serialize);
     // A unit applies to the number just before it: Epsil reads `205/9 degC`
     // as 205 divided by `9 degC`. A magnitude that ends with a numeric
     // divisor is written as a call.
-    if (/\/ ?-?\d[\d.]*(e[+-]?\d+)?$/.test(mag))
-      return `quantity(${mag}, ${unit})`;
+    if (/\/ ?-?\d[\d.]*(e[+-]?\d+)?$/.test(mag)) return quantityCall(mag, unit);
     return `${mag} ${unit}`;
   },
 

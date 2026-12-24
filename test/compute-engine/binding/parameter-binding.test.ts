@@ -2100,12 +2100,9 @@ describe('A RESTRICTION AT A broadcastable<T> PARAMETER', () => {
         calls[i],
         head === 'h' ? 'incompatible-dimensions' : head === 'm' ? 'm' : 'Apply',
       ]);
+      // `evaluateAsync()` holds the same form (CE-4240).
       const a = await ce.box(calls[i] as never).evaluateAsync();
-      expect([calls[i], a.operator, errorCode(a.op2)]).toEqual([
-        calls[i],
-        'If',
-        'incompatible-dimensions',
-      ]);
+      expect([calls[i], a.json]).toEqual([calls[i], r.json]);
     }
     ce.assign('t', -1);
     for (const [i, r] of held.entries())

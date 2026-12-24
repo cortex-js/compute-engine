@@ -1885,6 +1885,11 @@ export interface IComputeEngine {
    * current scope reads. The set of an engine with no macro is empty. */
   readonly macroNames: ReadonlySet<string>;
 
+  /** Once a program replaces a function, earlier calls in this engine
+   * may need to follow its binding to the new definition.
+   * @internal */
+  _hasReplacedFunction: boolean;
+
   /** The number of macro definitions declared on this engine
    * (`ce.declare(name, { macro })`, `boxed-expression/macro.ts`). Zero means
    * that no name can resolve to a macro, and boxing skips every macro test.
@@ -3081,6 +3086,8 @@ export interface IComputeEngine {
    * Optional `declaredTypes` are the types that the declared signature of
    * the name a literal is assigned to gives its bare parameters
    * (`markListReceivingParameter()`).
+   * Optional `argumentSlots` is true when the parameters of a lifted body are
+   * the slots of a shorthand function (`_isArgumentParameter`).
    * @internal */
   _pushShadowedParameters(
     names: ReadonlyArray<string>,
@@ -3089,7 +3096,8 @@ export interface IComputeEngine {
     boundary?: Scope,
     functionLiteral?: boolean,
     liftedBody?: boolean,
-    declaredTypes?: ReadonlyMap<string, Type>
+    declaredTypes?: ReadonlyMap<string, Type>,
+    argumentSlots?: boolean
   ): void;
   /** The inferred type a caller supplied for an active bare shadowed
    * parameter, if any. @internal */
@@ -3121,6 +3129,12 @@ export interface IComputeEngine {
    * (the integrand of `Integrate`, the body of a `Limit`), not a literal
    * written with `Function` or `\mapsto`. @internal */
   _isLiftedBodyParameter(name: string): boolean;
+  /** True when the innermost construct that shadows `name` in the current
+   * scope is a function literal whose parameter `name` receives the argument
+   * of a call: a parameter that the user wrote, or a slot of a shorthand
+   * function (the `_` of `map(limit(_*t, t, 2), xs)`). False for a bound
+   * variable (the `_` of `ND(_^2, 1)`). @internal */
+  _isArgumentParameter(name: string): boolean;
   /** True while any construct has pushed names with
    * `_pushShadowedParameters`, even no name: a function literal or a `Block`
    * is being canonicalized. False at the top level of a canonicalization.

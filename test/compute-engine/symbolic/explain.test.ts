@@ -1201,6 +1201,43 @@ describe('explain: solve Or (alternatives)', () => {
       expect(ex.result.ops!.map(String)).toEqual(roots.map(String));
     }
   });
+
+  test('CE-4308: an alternative that is a system, as in solve()', () => {
+    const ce = new ComputeEngine();
+    const e = ce.parse('x=1\\lor(x=2\\land 2x=4)');
+    const ex = e.explain('solve', { variable: 'x' });
+    expect(ex.result.ops!.map(String)).toEqual(
+      (e.solve('x') as any[]).map(String)
+    );
+    expect(ex.steps.map((s) => `${s.id}: ${s.value}`)).toMatchInlineSnapshot(`
+      [
+        "solve.case: x == 1",
+        "solve.move-terms: x - 1 == 0",
+        "solve.linear: x == 1",
+        "solve.case: x == 2 && 2x == 4",
+        "solve.system.eliminate: [2x == 4,0 == 0]",
+        "solve.system.back-substitute: [x == 2]",
+        "solve.roots: [x == 1,x == 2]",
+      ]
+    `);
+  });
+
+  test('CE-4308: a system reads the values that hold the unknown, as in solve()', () => {
+    const ce = new ComputeEngine();
+    ce.assign('G', ce.parse('2x^2'));
+    ce.parse('g(a):=a+x').evaluate();
+    const called = ce.parse('x=5\\lor(g(x)=4\\land x=2)');
+    expect((called.solve('x') as any[]).map(String)).toEqual(['5', '2']);
+    expect(
+      called.explain('solve', { variable: 'x' }).result.ops!.map(String)
+    ).toEqual(['5', '2']);
+    // `3 - G` is not a root: `G` holds the unknown.
+    const assigned = ce.parse('x=5\\lor(x+G=3\\land 2x+2G=6)');
+    expect(assigned.solve('x')).toBeNull();
+    expect(assigned.explain('solve', { variable: 'x' }).result.operator).toBe(
+      'Solve'
+    );
+  });
 });
 
 // ============================================================
