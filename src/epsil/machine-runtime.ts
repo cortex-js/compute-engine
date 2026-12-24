@@ -787,7 +787,7 @@ export function machineRuntime(
       const result = thunk();
       return tuple(1000 * (globalThis.performance.now() - start), result);
     },
-    quantity: (x: number, u: string) => new Quantity(x, u),
+    quantity: (x: number, u: UnitExpression) => new Quantity(x, u),
     Negate: (x: unknown) =>
       x instanceof Quantity ? new Quantity(-x.value, x.unit) : math.Negate(x),
     Abs: (x: unknown) =>
@@ -800,7 +800,7 @@ export function machineRuntime(
       x instanceof Quantity && y instanceof Quantity
         ? new Quantity(x.value - y.as(x.unit).value, x.unit)
         : math.Subtract(x, y),
-    UnitConvert: (x: Quantity, u: string) => x.as(u),
+    UnitConvert: (x: Quantity, u: UnitExpression) => x.as(u),
     Multiply(...args: unknown[]) {
       return args.reduce((x, y) => {
         if (x instanceof Quantity && y instanceof Quantity)
@@ -833,7 +833,9 @@ export function machineRuntime(
           ])
         : x instanceof Quantity && typeof y === 'number'
           ? new Quantity(x.value / y, x.unit)
-          : math.Divide(x, y),
+          : typeof x === 'number' && y instanceof Quantity
+            ? measured(x / y.value, ['Power', unitOf(y.unit), -1])
+            : math.Divide(x, y),
     Element: (x: unknown, xs: unknown[] | string) =>
       typeof xs === 'string'
         ? machineText.Characters(xs).includes(String(x))
