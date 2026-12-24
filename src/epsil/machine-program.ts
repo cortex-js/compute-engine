@@ -105,7 +105,7 @@ export function lowerMachineProgram(
   const prelude: string[] = [];
   const { formulas, analytic } = plan;
   const poly = formulas.polynomials;
-  if (host && poly) fail(poly.inputs.values().next().value!);
+  if (host && poly) fail(poly.firstInput);
   const core = host ? undefined : prepareCoreCalls(plan.kernels, engine);
   if (analytic.sites.size) {
     if (host) fail(analytic.sites.keys().next().value!);
@@ -530,18 +530,18 @@ export function lowerMachineProgram(
   }
 
   function value(node: Node, env: Scope, selector: boolean): string {
-    if (poly?.inputs.has(node)) return 'R.poly.variable';
-    const substitution = poly?.substitutions.get(node);
-    if (substitution) {
-      selection?.record(node, 'injected-core', { name: 'ReplaceAll' });
-      return 'R.poly.substitute(' + substitution.map((x) => expr(x, env)).join(',') + ')';
-    }
-    if (poly?.sites.has(node)) {
+    const operation = poly?.operation(node);
+    if (operation) {
+      const provider = 'R.poly[' + operation.owner + ']';
+      if (operation.kind === 'variable') return provider + '.variable';
       const head = operator(node);
-      const numeric = poly.services.has(head) ? 'null' : reference(node);
       selection?.record(node, 'injected-core', { name: head });
-      return 'R.poly.apply(' + poly.held.has(node) + ',' + quote(head) + ',' + numeric + ',' +
-        operands(node).map((x) => expr(x, env)).join(',') + ')';
+      const read = (x: Node) => expr(x, env);
+      if (operation.kind === 'substitute')
+        return provider + '.substitute(' + operation.args.map(read).join(',') + ')';
+      const numeric = operation.numeric ? reference(node) : 'null';
+      return provider + '.apply(' + operation.held + ',' + quote(head) + ',' +
+        numeric + ',' + operands(node).map(read).join(',') + ')';
     }
     const vector = core?.vectors.get(node);
     if (vector) {
@@ -1573,7 +1573,7 @@ export function lowerMachineProgram(
     scalarSites,
     runtime: (services?: EquationServices, scalars?: readonly unknown[]) => ({
       scalars,
-      poly: poly && polynomialProvider(poly.name, poly.services),
+      poly: poly && polynomialProvider(poly.coordinates, poly.services),
       equations: core?.calls,
       services,
       ...runtime,

@@ -198,22 +198,30 @@ export function planFormulas(
     }
   }
   const equalities = closedIdentities(facts);
-  // Keep scalar formula kernels unless a polynomial service explicitly
-  // needs the materialized coordinate. Claim only complete single rules.
-  if (!candidates.length || (
-    candidates.length === signatures.size && variables.length === 1 &&
-    !derivatives.size && !equalities.size
-  ))
-    result.polynomials = polynomialPlan(
-      statements, facts, engine,
-      new Set([...derivatives.values()].map(({ other }) => other)),
-      replacements
-    );
-  if (result.polynomials) {
-    for (const site of result.polynomials.substitutions.keys())
+  // A materialized value owns only the substitutions reached through
+  // its uses. The remaining signatures retain their numerical IR kernels.
+  const poly = polynomialPlan(
+    statements, facts, engine,
+    new Set([...derivatives.values()].map(({ other }) => other)),
+    replacements, signatures
+  );
+  result.polynomials = poly;
+  if (poly) {
+    for (const site of poly.substitutions.keys()) {
       replacements.delete(site);
-    const i = variables.indexOf(result.polynomials.variable);
-    if (i >= 0) variables.splice(i, 1);
+      signatures.delete(site);
+    }
+    for (const [call, order] of signatures)
+      if (order.some((i) => poly.coordinates.has(i)))
+        throw new UnsupportedProgram(
+          call,
+          'Cannot separate this rule from a polynomial coordinate.'
+        );
+    for (const variable of poly.coordinates.keys()) {
+      ruleVariables.delete(variable);
+      const i = variables.indexOf(variable);
+      if (i >= 0) variables.splice(i, 1);
+    }
   }
   if (!variables.length && !derivatives.size && !equalities.size) return result;
   const modelFunctions = new Set<number>();
