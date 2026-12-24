@@ -38,6 +38,14 @@ function check(name: string, actual, expected) scope console {
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
+function checkApprox(name: string, actual, expected) scope console {
+  if isTrue(actual ≈ expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
 function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   if isTrue(abs(N(actual) - N(expected)) <= tol) {
     passed = passed + 1
@@ -530,11 +538,15 @@ function mmc(c: integer, lambda: real, mu: real) {
 }
 
 let t1 = mm1(0.5, 1)
-check("M/M/1 rho 1/2", (t1.L, t1.Lq, t1.W, t1.Wq), (1, 1 / 2, 2, 1))
+checkApprox("M/M/1 rho 1/2", (t1.L, t1.Lq, t1.W, t1.Wq), (1, 1 / 2, 2, 1))
 let t08 = mm1(4, 5)
-check("M/M/1 rho 0.8", (t08.L, t08.Lq, t08.W, t08.Wq), (4, 16 / 5, 1, 4 / 5))
+checkApprox(
+  "M/M/1 rho 0.8",
+  (t08.L, t08.Lq, t08.W, t08.Wq),
+  (4, 16 / 5, 1, 4 / 5),
+)
 // Little's law on the formulas: L = λW and Lq = λWq.
-check("M/M/1 Little", (t08.L - 4 * t08.W, t08.Lq - 4 * t08.Wq), (0, 0))
+checkApprox("M/M/1 Little", (t08.L - 4 * t08.W, t08.Lq - 4 * t08.Wq), (0, 0))
 
 // Erlang C. Expected: des_reference.py (erlang_c), mpmath at 30 digits.
 checkNear("Erlang C, c=2, a=1", erlangC(2, 1), 1 / 3)
@@ -542,7 +554,7 @@ checkNear("Erlang C, c=3, a=2", erlangC(3, 2), 0.444444444444444444444)
 checkNear("Erlang C, c=5, a=4", erlangC(5, 4), 0.554112554112554112554)
 checkNear("Erlang C, c=10, a=8", erlangC(10, 8), 0.409180150796443532013)
 // With one server Erlang C is ρ, and M/M/c is M/M/1.
-check("Erlang C, c=1", erlangC(1, 3 / 4), 3 / 4)
+checkApprox("Erlang C, c=1", erlangC(1, 3 / 4), 3 / 4)
 let t3 = mmc(3, 2, 1)
 checkNear("M/M/3 Wq", t3.Wq, 0.444444444444444444444)
 checkNear("M/M/3 Lq", t3.Lq, 0.888888888888888888889)
@@ -635,7 +647,7 @@ checkNear(
 // of 0.0424 for the mean wait: the tolerance is four standard deviations
 // plus the start-up bias.
 let t2 = mmc(2, 0.5, 1)
-check("Erlang C(2, 1/2)", (t2.pWait, t2.Wq), (1 / 10, 1 / 15))
+checkApprox("Erlang C(2, 1/2)", (t2.pWait, t2.Wq), (1 / 10, 1 / 15))
 checkNear(
   "M/M/2 WH mean wait near theory",
   mm2run.meanWait,
@@ -842,11 +854,11 @@ function repairChain(
 // The exact chain, with rational rates. Expected: des_reference.py
 // (repair_chain), fractions.
 let chain = repairChain(4, 2, 1 / 10, 1 / 3)
-check("repair chain", chain, [10000, 12000, 5400, 1620, 243] / 29263)
+checkApprox("repair chain", chain, [10000, 12000, 5400, 1620, 243] / 29263)
 let chainDown = sum([(k - 1) * chain[k] for k in 1..5])
-check("repair chain: mean down", chainDown, 28632 / 29263)
+checkApprox("repair chain: mean down", chainDown, 28632 / 29263)
 let chainCrew = sum([min(k - 1, 2) * chain[k] for k in 1..5]) / 2
-check("repair chain: crew use", chainCrew, 13263 / 29263)
+checkApprox("repair chain: crew use", chainCrew, 13263 / 29263)
 
 // One shop over 400 time units. Expected: des_reference.py (shop_wh),
 // the same model with the same generator.

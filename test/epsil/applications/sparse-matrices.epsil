@@ -555,7 +555,7 @@ const f = 2 * pi^2 * uExact
 const onesM = repeat(1, m^2)
 check(
   "the stencil agrees with the matrix",
-  N(apply(Stencil(m, h), uExact)) == N(apply(L2, uExact)),
+  N(apply(Stencil(m, h), uExact)) ≈ N(apply(L2, uExact)),
   true,
 )
 

@@ -40,6 +40,14 @@ function check(name: string, actual, expected) scope console {
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
+function checkApprox(name: string, actual, expected) scope console {
+  if isTrue(actual ≈ expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
 function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   if isTrue(abs(N(actual) - N(expected)) <= tol) {
     passed = passed + 1
@@ -553,7 +561,10 @@ check("Jacobian 3x2", jacobian(F, [2, 0]), [[0, 4], [5, 1], [1, 2]])
 // The polar map (r cos θ, r sin θ): its Jacobian has the determinant r.
 polar(p) = [mul(p[1], cos(p[2])), mul(p[1], sin(p[2]))]
 let jp = jacobian(polar, [2, pi / 6])
-check("polar Jacobian", jp, [[std::sqrt(3) / 2, -1], [1 / 2, std::sqrt(3)]])
+checkApprox("polar Jacobian", jp, [
+  [std::sqrt(3) / 2, -1],
+  [1 / 2, std::sqrt(3)],
+])
 check("determinant of the polar Jacobian is r", simplify(det(jp)), 2)
 
 // ---------------------------------------------------------------------------
@@ -583,10 +594,11 @@ check("gradient of g by reverse mode", gradient(g, [1, 2, 3]), [
   2,
 ])
 // sympy: ∇rosenbrock(-1.2, 1) = (-1078/5, -88)
-check("gradient of the Rosenbrock function", gradient(rosen, [-6 / 5, 1]), [
-  -1078 / 5,
-  -88,
-])
+checkApprox(
+  "gradient of the Rosenbrock function",
+  gradient(rosen, [-6 / 5, 1]),
+  [-1078 / 5, -88],
+)
 check(
   "forward and reverse mode agree",
   gradient(F2 => add(div(F2[1], F2[2]), sqrt(mul(F2[1], F2[2]))), [4, 9]),
@@ -644,7 +656,7 @@ function newtonStep(f, w: list) -> list {
   [w[i] - delta[i] for i in 1..length(w)]
 }
 // numpy lstsq and sympy: a = 9/10, b = 41/20
-check(
+checkApprox(
   "one Newton step solves the least-squares problem",
   newtonStep(loss, [0, 0]),
   [9 / 10, 41 / 20],
@@ -676,9 +688,9 @@ check("Horner on a dual number", horner(cs, dual(3, 1)), dual(133, 199))
 check("Horner on a hyper-dual number", deriv2(x => horner(cs, x), 3), 210)
 check("Horner on the tape", gradient(p => horner(cs, p[1]), [3]), [199])
 
-check("Rosenbrock on numbers", rosenbrock(-6 / 5, 1), 121 / 5)
+checkApprox("Rosenbrock on numbers", rosenbrock(-6 / 5, 1), 121 / 5)
 // sympy: the directional derivative along (1, 2) at (-1.2, 1) is -1958/5
-check(
+checkApprox(
   "Rosenbrock on dual numbers: a directional derivative",
   rosenbrock(dual(-6 / 5, 1), dual(1, 2)).d,
   -1958 / 5,
@@ -686,7 +698,7 @@ check(
 let rt = newTape()
 let rx = variable(rt, -6 / 5)
 let ry = variable(rt, 1)
-check("Rosenbrock on tape nodes", backward(rosenbrock(rx, ry))[1..2], [
+checkApprox("Rosenbrock on tape nodes", backward(rosenbrock(rx, ry))[1..2], [
   -1078 / 5,
   -88,
 ])

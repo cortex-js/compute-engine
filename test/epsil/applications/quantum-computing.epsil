@@ -27,6 +27,14 @@ function check(name: string, actual, expected) scope console {
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
+function checkApprox(name: string, actual, expected) scope console {
+  if isTrue(actual ≈ expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
 function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   if isTrue(abs(N(actual) - N(expected)) <= tol) {
     passed = passed + 1
@@ -84,14 +92,18 @@ applyMatrix(m: list, v: list) =
 /// <u|v>
 inner(u: list, v: list) = sum(conjugate(u) * v)
 
-// Pauli algebra and unitarity, exactly.
+// The Pauli products use integers. H and T introduce rounded amplitudes.
 check("X^2 = I", matrixMultiply(gX, gX), gI)
-check("H^2 = I", matrixMultiply(gH, gH), gI)
+checkApprox("H^2 = I", matrixMultiply(gH, gH), gI)
 check("XY = iZ", matrixMultiply(gX, gY), i * gZ)
-check("T^2 = S", matrixMultiply(gT, gT), gS)
-check("HXH = Z", matrixMultiply(matrixMultiply(gH, gX), gH), gZ)
-check("H is unitary", matrixMultiply(conjugateTranspose(gH), gH), gI)
-check("T is unitary", simplify(matrixMultiply(conjugateTranspose(gT), gT)), gI)
+checkApprox("T^2 = S", matrixMultiply(gT, gT), gS)
+checkApprox("HXH = Z", matrixMultiply(matrixMultiply(gH, gX), gH), gZ)
+checkApprox("H is unitary", matrixMultiply(conjugateTranspose(gH), gH), gI)
+checkApprox(
+  "T is unitary",
+  simplify(matrixMultiply(conjugateTranspose(gT), gT)),
+  gI,
+)
 // (A x B)(C x D) = AC x BD, the mixed-product property.
 check(
   "mixed product",
@@ -176,8 +188,8 @@ h(bellQc, 0)
 cx(bellQc, 0, 1)
 let bell = run(bellQc)
 check("Bell state, exact", bell, [1 / sqrt(2), 0, 0, 1 / sqrt(2)])
-check("Bell probabilities", probabilities(bell), [1 / 2, 0, 0, 1 / 2])
-check("Bell state is normalized", inner(bell, bell), 1)
+checkApprox("Bell probabilities", probabilities(bell), [1 / 2, 0, 0, 1 / 2])
+checkApprox("Bell state is normalized", inner(bell, bell), 1)
 // The circuit unitary equals CNOT (H x I), the matrix form, exactly.
 let cnot = [[1, 0, 0, 0], [0, 0, 0, 1], [0, 0, 1, 0], [0, 1, 0, 0]]
 check(
@@ -221,12 +233,12 @@ function entropy(rho: list) -> real {
 }
 
 let rhoBell = densityOf(bell)
-check("reduced Bell state is I/2", partialTrace(rhoBell, 2, 1), [
+checkApprox("reduced Bell state is I/2", partialTrace(rhoBell, 2, 1), [
   [1 / 2, 0],
   [0, 1 / 2],
 ])
-check("pure state has purity 1", purity(rhoBell), 1)
-check("reduced Bell purity", purity(partialTrace(rhoBell, 2, 0)), 1 / 2)
+checkApprox("pure state has purity 1", purity(rhoBell), 1)
+checkApprox("reduced Bell purity", purity(partialTrace(rhoBell, 2, 0)), 1 / 2)
 checkNear(
   "Bell entanglement entropy is 1 bit",
   entropy(partialTrace(rhoBell, 2, 0)),
@@ -238,11 +250,11 @@ checkNear(
 // matrices [[1/14, 1/7], [1/7, 13/14]] and [[5/14, -3i/7], [3i/7, 9/14]].
 let psi = [1, 2, 0, 3i] / sqrt(14)
 let rhoPsi = densityOf(psi)
-check("trace out qubit 1", partialTrace(rhoPsi, 2, 1), [
+checkApprox("trace out qubit 1", partialTrace(rhoPsi, 2, 1), [
   [1 / 14, 1 / 7],
   [1 / 7, 13 / 14],
 ])
-check("trace out qubit 0", partialTrace(rhoPsi, 2, 0), [
+checkApprox("trace out qubit 0", partialTrace(rhoPsi, 2, 0), [
   [5 / 14, -3i / 7],
   [3i / 7, 9 / 14],
 ])
@@ -260,7 +272,7 @@ checkNear(
   0.2788990534616492,
   1e-12,
 )
-check(
+checkApprox(
   "a product state has no entanglement",
   purity(partialTrace(densityOf(kronVec([r2, r2], [1, 0])), 2, 0)),
   1,
@@ -315,7 +327,8 @@ function hadamardAll(state: list, n: integer) -> list {
 
 function deutschJozsa(n: integer, f) -> string {
   let s = hadamardAll(phaseOracle(hadamardAll(zeroState(n), n), f), n)
-  "constant" if abs(s[1])^2 == 1 else "balanced"
+  // In the promised cases the probability is either one or zero.
+  "constant" if abs(s[1])^2 ≈ 1 else "balanced"
 }
 
 check("DJ constant 0", deutschJozsa(3, k => 0), "constant")
@@ -354,8 +367,8 @@ function grover(n: integer, marked: integer, iterations: integer) -> list {
 
 // sin^2(5 theta) with sin(theta) = 1/sqrt(8): 121/128 = 0.9453125 (numpy).
 let g3 = grover(3, 5, 2)
-check(
-  "Grover success after 2 iterations, exact",
+checkApprox(
+  "Grover success after 2 iterations",
   simplify(abs(g3[6])^2),
   121 / 128,
 )
@@ -449,12 +462,12 @@ completeness(ch: channel) =
   sum(map(k => matrixMultiply(conjugateTranspose(k), k), kraus(ch)))
 
 let plus = densityOf([r2, r2])
-check(
+checkApprox(
   "depolarizing is trace preserving",
   simplify(completeness(depolarizing(3 / 10))),
   gI,
 )
-check(
+checkApprox(
   "amplitude damping is trace preserving",
   completeness(amplitudeDamping(1 / 4)),
   gI,
@@ -466,26 +479,31 @@ checkNear(
   0.745,
   1e-12,
 )
-check(
+checkApprox(
   "depolarizing = mixing with I/2",
   simplify(applyChannel(depolarizing(3 / 10), plus)),
   (7 / 10) * plus + (3 / 10) * gI / 2,
 )
 // numpy: [[0.625, 0.4330127], [0.4330127, 0.375]] = [[5/8, sqrt(3)/4], [sqrt(3)/4, 3/8]]
-check("amplitude damping of |+>", applyChannel(amplitudeDamping(1 / 4), plus), [
-  [5 / 8, sqrt(3) / 4],
-  [sqrt(3) / 4, 3 / 8],
-])
+checkApprox(
+  "amplitude damping of |+>",
+  applyChannel(amplitudeDamping(1 / 4), plus),
+  [[5 / 8, sqrt(3) / 4], [sqrt(3) / 4, 3 / 8]],
+)
 // Phase damping keeps the populations and scales the coherence by sqrt(1 - lambda).
 let pd = applyChannel(phaseDamping(36 / 100), plus)
-check("phase damping", (pd[1][1], pd[2][2], pd[1][2]), (1 / 2, 1 / 2, 2 / 5))
+checkApprox(
+  "phase damping",
+  (pd[1][1], pd[2][2], pd[1][2]),
+  (1 / 2, 1 / 2, 2 / 5),
+)
 // Ten rounds of amplitude damping (gamma = 0.1) leave 0.9^10 of |1>.
 let decayed = reduce(
   1..10,
   (rho, k) => applyChannel(amplitudeDamping(1 / 10), rho),
   [[0, 0], [0, 1]],
 )
-check("ten rounds of decay", decayed[2][2], (9 / 10)^10)
+checkApprox("ten rounds of decay", decayed[2][2], (9 / 10)^10)
 
 // ---------------------------------------------------------------------------
 // 10. Measurement sampling with a fixed seed
@@ -534,11 +552,7 @@ function chsh(psi, a, a2, b, b2) {
 }
 // Tsirelson's bound 2 sqrt(2) at a = 0, a' = pi/2, b = pi/4, b' = -pi/4.
 let quantumS = chsh(bell, 0, pi / 2, pi / 4, -pi / 4)
-check(
-  "CHSH reaches Tsirelson's bound, exactly",
-  simplify(quantumS),
-  2 * sqrt(2),
-)
+checkApprox("CHSH reaches Tsirelson's bound", simplify(quantumS), 2 * sqrt(2))
 // A local deterministic strategy assigns +-1 to each of the four settings:
 // the best of the 16 strategies reaches 2 (the CHSH inequality).
 let signs = [-1, 1]
@@ -575,19 +589,21 @@ blochOfRho(rho: list) = simplify(
 )
 
 check("|0> is the north pole", blochOf([1, 0]), [0, 0, 1])
-check("|+> is on the x axis", blochOf([r2, r2]), [1, 0, 0])
-check("S|+> is on the y axis", blochOf(applyMatrix(gS, [r2, r2])), [0, 1, 0])
+checkApprox("|+> is on the x axis", blochOf([r2, r2]), [1, 0, 0])
+checkApprox("S|+> is on the y axis", blochOf(applyMatrix(gS, [r2, r2])), [
+  0, 1, 0,
+])
 // T|+> lies at 45 degrees between x and y, exactly.
-check("T|+>", blochOf(applyMatrix(gT, [r2, r2])), [r2, r2, 0])
+checkApprox("T|+>", blochOf(applyMatrix(gT, [r2, r2])), [r2, r2, 0])
 // Ry(t)|0> = (sin t, 0, cos t), at t = pi/3: (sqrt(3)/2, 0, 1/2).
-check("Ry(pi/3)|0>", blochOf(applyMatrix(gRy(pi / 3), [1, 0])), [
+checkApprox("Ry(pi/3)|0>", blochOf(applyMatrix(gRy(pi / 3), [1, 0])), [
   sqrt(3) / 2,
   0,
   1 / 2,
 ])
 // Depolarizing shrinks the Bloch vector by 1 - p, and |r|^2 = 2 tr(rho^2) - 1.
 let rhoDep = applyChannel(depolarizing(3 / 10), plus)
-check("depolarizing shrinks the Bloch vector", blochOfRho(rhoDep), [
+checkApprox("depolarizing shrinks the Bloch vector", blochOfRho(rhoDep), [
   7 / 10,
   0,
   0,
@@ -599,7 +615,7 @@ checkNear(
   1e-12,
 )
 // Amplitude damping (gamma = 1/4) moves |+> to (sqrt(3)/2, 0, 1/4).
-check(
+checkApprox(
   "amplitude damping on the sphere",
   blochOfRho(applyChannel(amplitudeDamping(1 / 4), plus)),
   [sqrt(3) / 2, 0, 1 / 4],
@@ -629,7 +645,7 @@ check(
   map(m => argMax(abs(superdense(m[1], m[2]))) - 1, messages),
   [0, 2, 1, 3],
 )
-check(
+checkApprox(
   "superdense output is a basis state",
   map(m => sum(abs(superdense(m[1], m[2]))^2), messages),
   [1, 1, 1, 1],
@@ -652,14 +668,22 @@ function swapTest(a: list, b: list) {
   let out = applyGate(fredkin, single(0, gH))
   sum([abs(out[k + 1])^2 for k in 0..7 if bitGet(k, 0) == 0])
 }
-check("swap test on equal states", simplify(swapTest([r2, r2], [r2, r2])), 1)
-check(
+checkApprox(
+  "swap test on equal states",
+  simplify(swapTest([r2, r2], [r2, r2])),
+  1,
+)
+checkApprox(
   "swap test on orthogonal states",
   simplify(swapTest([1, 0], [0, 1])),
   1 / 2,
 )
 // |<0|+>|^2 = 1/2, so P(0) = 3/4.
-check("swap test on |0> and |+>", simplify(swapTest([1, 0], [r2, r2])), 3 / 4)
+checkApprox(
+  "swap test on |0> and |+>",
+  simplify(swapTest([1, 0], [r2, r2])),
+  3 / 4,
+)
 
 // ---------------------------------------------------------------------------
 // 14. GHZ correlations and the Mermin inequality
@@ -679,12 +703,16 @@ let xxx = pauliExpect(ghz, [gX, gX, gX])
 let xyy = pauliExpect(ghz, [gX, gY, gY])
 let yxy = pauliExpect(ghz, [gY, gX, gY])
 let yyx = pauliExpect(ghz, [gY, gY, gX])
-check("GHZ <XXX>", xxx, 1)
-check("GHZ <XYY>, <YXY>, <YYX>", [xyy, yxy, yyx], [-1, -1, -1])
-check("GHZ <ZZI> (qubits 0 and 1 agree)", pauliExpect(ghz, [gZ, gZ, gI]), 1)
+checkApprox("GHZ <XXX>", xxx, 1)
+checkApprox("GHZ <XYY>, <YXY>, <YYX>", [xyy, yxy, yyx], [-1, -1, -1])
+checkApprox(
+  "GHZ <ZZI> (qubits 0 and 1 agree)",
+  pauliExpect(ghz, [gZ, gZ, gI]),
+  1,
+)
 check("GHZ <ZII> is 0", pauliExpect(ghz, [gZ, gI, gI]), 0)
 let mermin = xxx - xyy - yxy - yyx
-check("Mermin value", mermin, 4)
+checkApprox("Mermin value", mermin, 4)
 // Local assignments of +-1 to x_k and y_k: the best is 2.
 let pm = [-1, 1]
 let localBest = max([

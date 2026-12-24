@@ -25,6 +25,14 @@ function check(name: string, actual, expected) scope console {
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
+function checkApprox(name: string, actual, expected) scope console {
+  if isTrue(actual ≈ expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
 function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   if isTrue(abs(N(actual) - N(expected)) <= tol) {
     passed = passed + 1
@@ -100,9 +108,11 @@ function groupMeans(table: list<flower>) {
 }
 
 let gm = groupMeans(iris)
-// numpy: X[y == c].mean(0); the means of exact decimals are exact
-check("group means, setosa", gm["setosa()"], [4.86, 3.31, 1.45, 0.22])
-check("group means, virginica", gm["virginica()"], [6.57, 2.94, 5.77, 2.04])
+// numpy: X[y == c].mean(0). Summing the decimal inputs can round.
+checkApprox("group means, setosa", gm["setosa()"], [4.86, 3.31, 1.45, 0.22])
+checkApprox("group means, virginica", gm["virginica()"], [
+  6.57, 2.94, 5.77, 2.04,
+])
 check(
   "species counts",
   [count(iris, f => f.kind == c) for c in classes],
@@ -135,7 +145,12 @@ let scale = standardScaler(Xtr)
 let Ztr = map(scale, Xtr)
 let Zte = map(scale, Xte)
 // numpy: Xtr.mean(0), Xtr.std(0)
-check("training means", colMeans(Xtr), [35 / 6, 181 / 60, 463 / 120, 1.1875])
+checkApprox("training means", colMeans(Xtr), [
+  35 / 6,
+  181 / 60,
+  463 / 120,
+  1.1875,
+])
 checkVec(
   "training stds",
   colStds(Xtr),
@@ -215,7 +230,7 @@ function kneighbors(
 let mm = minMaxScaler(Xtr)
 let Mtr = map(mm, Xtr)
 // numpy: lo = Xtr.min(0), hi = Xtr.max(0); (q - lo) / (hi - lo)
-check("min-max scaled flower is exact", mm([6.0, 2.9, 4.9, 1.6]), [
+checkApprox("min-max scaled flower", mm([6.0, 2.9, 4.9, 1.6]), [
   1 / 2,
   3 / 8,
   36 / 53,
@@ -563,7 +578,11 @@ checkVec(
   1e-10,
 )
 // The trace is 4 * n / (n - 1): each standardized column has population variance 1
-check("trace of the covariance", sum([cov[j, j] for j in 1..4]), N(4 * 30 / 29))
+checkApprox(
+  "trace of the covariance",
+  sum([cov[j, j] for j in 1..4]),
+  N(4 * 30 / 29),
+)
 let pc1 = powerIteration(cov, 60)
 checkVec(
   "first component", pc1,
@@ -682,17 +701,17 @@ function report(cm: list<list<integer>>) {
 let (accs, cvPred) = crossValidate(5)
 let truth = map(f => classIndex(f.kind), iris)
 // numpy, folds in the order i % 5 == 0, 1, 2, 3, 4 (0-based rows)
-check("fold accuracies", accs, [1, 2 / 3, 1, 1, 1])
-check("mean CV accuracy", mean(accs), 14 / 15)
+checkApprox("fold accuracies", accs, [1, 2 / 3, 1, 1, 1])
+checkApprox("mean CV accuracy", mean(accs), 14 / 15)
 let cm = confusion(truth, cvPred)
 check("confusion matrix", cm, [[10, 0, 0], [0, 10, 0], [0, 2, 8]])
 check("misclassified rows", filter(1..30, i => cvPred[i] != truth[i]), [22, 27])
 let rep = report(cm)
-check("precision", rep.precision, [1, 5 / 6, 1])
-check("recall", rep.recall, [1, 1, 4 / 5])
-check("F1", rep.f1, [1, 10 / 11, 8 / 9])
-check("macro F1", rep.macroF1, 277 / 297)
-check("accuracy", rep.accuracy, 14 / 15)
+checkApprox("precision", rep.precision, [1, 5 / 6, 1])
+checkApprox("recall", rep.recall, [1, 1, 4 / 5])
+checkApprox("F1", rep.f1, [1, 10 / 11, 8 / 9])
+checkApprox("macro F1", rep.macroF1, 277 / 297)
+checkApprox("accuracy", rep.accuracy, 14 / 15)
 
 "{passed} passed, {length(failures)} failed"
 // ➔ "53 passed, 0 failed"

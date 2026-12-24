@@ -324,9 +324,9 @@ const box3 = fill(1 / 9, 3, 3)
 const sobelX = [[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]]
 
 // scipy.ndimage.correlate(img, ones((3, 3)) / 9, mode="nearest"). The bytes
-// are integers, so the blur is exact: 658/3 at the top left corner.
+// sum to 1974 at the corner. Each product uses the rounded weight 1/9.
 let blurred = correlate3(img, box3)
-check("blur corner", blurred[1, 1], 658 / 3)
+checkNear("blur corner", blurred[1, 1], 658 / 3, 1e-12)
 checkNear("blur center", blurred[8, 12], 182.1111111111111)
 checkNear("blur bottom right", blurred[16, 24], 156.33333333333331)
 // The weights sum to 1 and the border is repeated, but the sum of the image

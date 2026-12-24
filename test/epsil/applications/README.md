@@ -14,6 +14,11 @@ results of the first run are in
 - A check compares with `isTrue(actual == expected)`. A comparison that stays
   unevaluated is then a failed check. With `if actual == expected`, it is an
   `incompatible-type` error, which ends the call of the check.
+- For numerical results where the engine's absolute tolerance fits the scale,
+  use `isTrue(actual ≈ expected)` in a separate `checkApprox` helper. Use a
+  stated absolute or relative bound for other scales. Keep exact comparisons
+  for identities that demonstrate exact arithmetic, counts and discrete
+  answers. See the [numerical comparison examples](../../../docs/epsil/machine-numerical-portability-2026-12-23.md).
 - A list of failures uses `if not isTrue(a == b)` for the same reason.
 - An expected value comes from another source: numpy, scipy, sympy, a published
   table or an exact identity. A comment names the source.

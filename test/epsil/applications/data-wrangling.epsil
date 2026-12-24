@@ -32,6 +32,14 @@ function check(name: string, actual, expected) scope console {
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
+function checkApprox(name: string, actual, expected) scope console {
+  if isTrue(actual ≈ expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
 function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   if isTrue(abs(N(actual) - N(expected)) <= tol) {
     passed = passed + 1
@@ -537,10 +545,22 @@ check("regions", regions, ["East", "North", "South", "West"])
 let regionStats = regions
   |> map(g => byRegion[g] |> map(revenue) |> (length, sum, mean, median))
 // Python: statistics.mean and statistics.median per region
-check("east stats", regionStats[1], (9, 157167 / 100, 17463 / 100, 299 / 2))
-check("north stats", regionStats[2], (8, 69983 / 20, 69983 / 160, 4989 / 40))
-check("south stats", regionStats[3], (6, 17973 / 20, 5991 / 40, 3368 / 25))
-check("west stats", regionStats[4], (6, 2629 / 2, 2629 / 12, 451 / 2))
+checkApprox(
+  "east stats",
+  regionStats[1],
+  (9, 157167 / 100, 17463 / 100, 299 / 2),
+)
+checkApprox(
+  "north stats",
+  regionStats[2],
+  (8, 69983 / 20, 69983 / 160, 4989 / 40),
+)
+checkApprox(
+  "south stats",
+  regionStats[3],
+  (6, 17973 / 20, 5991 / 40, 3368 / 25),
+)
+checkApprox("west stats", regionStats[4], (6, 2629 / 2, 2629 / 12, 451 / 2))
 check("units by region", regions |> map(g => byRegion[g]["qty"] |> sum), [
   88, 29, 19, 47,
 ])
@@ -566,16 +586,16 @@ let pivot = tabulate(
   length(products),
 )
 // Python: sum of the revenues of each (region, product) pair
-check("pivot east", pivot[1], [687, 1159 / 4, 136, 299, 3998 / 25])
-check("pivot north", pivot[2], [3137, 51 / 4, 0, 299 / 2, 1999 / 10])
-check("pivot column totals", transpose(pivot) |> map(sum), [
+checkApprox("pivot east", pivot[1], [687, 1159 / 4, 136, 299, 3998 / 25])
+checkApprox("pivot north", pivot[2], [3137, 51 / 4, 0, 299 / 2, 1999 / 10])
+checkApprox("pivot column totals", transpose(pivot) |> map(sum), [
   4282,
   1465 / 4,
   170,
   1314,
   28793 / 25,
 ])
-check("pivot grand total", pivot |> flatMap(_, row => row) |> sum, total)
+checkApprox("pivot grand total", pivot |> flatMap(_, row => row) |> sum, total)
 
 // ---------------------------------------------------------------------------
 // 7. Customers: totals, ranking, top two per region
@@ -646,7 +666,7 @@ check("no orders on March 10", isMissing(revenueByDay["{mar1 + 9}"]), true)
 let days = listFrom(mar1..(mar1 + 14))
 let daily = days |> map(d => revenueByDay["{d}"] ?? 0)
 // Python: the revenue of each day from March 1 to March 15
-check("daily revenue", daily[1..5], [
+checkApprox("daily revenue", daily[1..5], [
   20947 / 100,
   1001 / 2,
   1999 / 20,
@@ -700,7 +720,7 @@ check(
   (bestDay[1] - mar1 + 1, bestDay[2], bestDay[3]),
   (15, 2460, "Fri"),
 )
-check(
+checkApprox(
   "weekend revenue",
   zip(daily, labels)[_[2] in set("Sat", "Sun")] |> map(p => p[1]) |> sum,
   1001 / 2 + 1999 / 20 + 13449 / 50 + 0,

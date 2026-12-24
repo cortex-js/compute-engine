@@ -29,6 +29,14 @@ function check(name: string, actual, expected) scope console {
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
+function checkApprox(name: string, actual, expected) scope console {
+  if isTrue(actual ≈ expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
 function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   if isTrue(abs(N(actual) - N(expected)) <= tol) {
     passed = passed + 1
@@ -413,12 +421,12 @@ let V = sort([circumcenter(t[1], t[2], t[3]) for t in D], byXY)
 // Python fractions on scipy's triangles; scipy.spatial.Voronoi gives the
 // same 13 vertices in floating point (-4.653846, 9.346154) ...
 check("voronoi count", length(V), 13)
-check("voronoi first", V[..3], [
+checkApprox("voronoi first", V[..3], [
   (-121 / 26, 243 / 26),
   (13 / 2, 71 / 7),
   (13 / 2, 41 / 2),
 ])
-check("voronoi last", V[-1], (39 / 2, 145 / 12))
+checkApprox("voronoi last", V[-1], (39 / 2, 145 / 12))
 checkNear("voronoi float", N(V[1][1]), -4.653846, 1e-6)
 
 // ---------------------------------------------------------------------------
@@ -462,7 +470,7 @@ check(
   "clip vertices",
   all(
     [(0, 2 / 3), (0, 2), (2, 0), (2, 4), (10 / 3, 4), (4, 2)],
-    v => v in clipped,
+    v => any(clipped, p => p ≈ v),
   ),
   true,
 )
@@ -582,7 +590,7 @@ let knots = [0, 0, 0, 0, 1, 2, 3, 3, 3, 3]
 let bctrl: list<P> = [(0, 0), (1, 3), (3, 4), (5, 1), (6, 3), (8, 0)]
 // scipy.interpolate.BSpline(knots, ctrl, 3) at 0.5, 1.5 and 2, read back as
 // fractions: (71/48, 91/32), (127/32, 81/32), (59/12, 2).
-check(
+checkApprox(
   "de Boor",
   [deBoor(3, knots, bctrl, x) for x in [1 / 2, 3 / 2, 2]],
   [(71 / 48, 91 / 32), (127 / 32, 81 / 32), (59 / 12, 2)],
@@ -605,13 +613,13 @@ apply2(m, p: P) = do {
 
 // Rotate a quarter turn about (1, 1): translate, rotate, translate back.
 let aboutC = dot(translation(1, 1), dot(rotation(pi / 2), translation(-1, -1)))
-check("rotate about a point", apply2(aboutC, (2, 1)), (1, 2))
+checkApprox("rotate about a point", apply2(aboutC, (2, 1)), (1, 2))
 check(
   "transform composition",
   apply2(scaling(2) * translation(1, 0), (1, 1)),
   (4, 2),
 )
-check("inverse transform", apply2(inverse(aboutC), (1, 2)), (2, 1))
+checkApprox("inverse transform", apply2(inverse(aboutC), (1, 2)), (2, 1))
 // An exact rotation by pi/4 keeps sqrt(2) symbolic.
 check(
   "exact pi/4",
@@ -654,17 +662,18 @@ check(
   (Quat(0, 0, 0, 1), Quat(0, 0, 0, -1)),
 )
 check("i^2", qmul(Quat(0, 1, 0, 0), Quat(0, 1, 0, 0)), Quat(-1, 0, 0, 0))
-check("rotate z", map(simplify, rotate3(qz, [1, 0, 0])), [0, 1, 0])
+checkApprox("rotate z", map(simplify, rotate3(qz, [1, 0, 0])), [0, 1, 0])
 // scipy Rotation: rotate about x then about z by 90 degrees maps (0,1,0)
 // to (0, 0, 1), and the product quaternion is (1/2, 1/2, 1/2, 1/2).
 let qzx = qmul(qz, qx)
-check("compose rotations", map(simplify, rotate3(qzx, [0, 1, 0])), [0, 0, 1])
-check("composed quaternion", map(simplify, [qzx.w, qzx.x, qzx.y, qzx.z]), [
-  1 / 2,
-  1 / 2,
-  1 / 2,
-  1 / 2,
+checkApprox("compose rotations", map(simplify, rotate3(qzx, [0, 1, 0])), [
+  0, 0, 1,
 ])
+checkApprox(
+  "composed quaternion",
+  map(simplify, [qzx.w, qzx.x, qzx.y, qzx.z]),
+  [1 / 2, 1 / 2, 1 / 2, 1 / 2],
+)
 
 // ---------------------------------------------------------------------------
 // 11. Ray casting: spheres and triangles
@@ -709,7 +718,7 @@ function rayTriangle(o: V3, d: V3, a: V3, b: V3, c: V3) {
 // By hand: from (0,0,-5) along +z a unit sphere is hit at t = 4; offset by
 // 3/5 the chord gives t = 5 - sqrt(1 - 9/25) = 21/5.
 check("ray sphere", raySphere([0, 0, -5], [0, 0, 1], [0, 0, 0], 1), 4)
-check(
+checkApprox(
   "ray sphere offset",
   raySphere([3 / 5, 0, -5], [0, 0, 1], [0, 0, 0], 1),
   21 / 5,

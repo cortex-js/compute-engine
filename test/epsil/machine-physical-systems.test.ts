@@ -55,10 +55,18 @@ test.each([false, true])(
       'utf8'
     );
     const logs: string[] = [];
-    const entry = compile(source, words).link({
+    const services = {
       monicSolve: coreMonicSolve,
-      log: (line) => void logs.push(line),
-    });
+      log: (line: string) => void logs.push(line),
+    };
+    const application = compile(source, words).link(services);
+    expect(application.run()).toBe('57 passed, 0 failed');
+    expect(application.run()).toBe('57 passed, 0 failed');
+    expect(logs).toEqual([]);
+
+    // Keep the two sub-1e-13 mass residuals visible in a strict control.
+    const strict = source.replace('actual ≈ expected', 'actual == expected');
+    const entry = compile(strict, words).link(services);
     expect(entry.run()).toBe('55 passed, 2 failed');
     const first = logs.splice(0);
     expect(first.map((line) => line.split(':')[0])).toEqual([
