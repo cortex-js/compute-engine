@@ -18701,7 +18701,7 @@ export const ARITHMETIC_LIBRARY: SymbolDefinitions[] = [
             held?.value.isCollection
               ? engine
                   ._fn('Sum', [held.value])
-                  .evaluateAsync({ ...exact, numericApproximation })
+                  .evaluateAsync(awaitedOperandOptions(options))
               : undefined
           );
           if (held !== undefined && pendingSum !== undefined) {

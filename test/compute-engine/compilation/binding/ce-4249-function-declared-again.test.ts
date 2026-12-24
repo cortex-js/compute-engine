@@ -156,6 +156,40 @@ describe('CE-4249: A FUNCTION IS DECLARED AGAIN AS A VARIABLE', () => {
     expect(run(ce, F + 'let h = f', F100, program)).toBe(value);
   });
 
+  test.each(['let', 'const'])('a captured map survives a new %s', (kind) => {
+    const ce = new ComputeEngine();
+    const store =
+      F +
+      'let ys = map(f, 1..3)\nfunction make(xs) { () => xs[1] }\n' +
+      'let h = make(ys)\nlet before = h()';
+    expect(
+      run(
+        ce,
+        store,
+        kind + ' f = (x: real) => x + 100',
+        '[before, h(), ys[1], f(1)]'
+      )
+    ).toBe('[2,2,2,101]');
+  });
+
+  test('a captured local keeps its comprehension through another closure', () => {
+    const ce = new ComputeEngine();
+    const store =
+      F +
+      'function make() { let ys = [f(x) for x in 1..3]; () => ys[1] }\n' +
+      'function wrap(k) { () => k() }\nlet h = wrap(make())';
+    expect(run(ce, store, F100, 'h()')).toBe('2');
+  });
+
+  test('closures in a list share the captured map', () => {
+    const ce = new ComputeEngine();
+    const store =
+      F +
+      'function make(xs) { [() => xs[1], () => xs[2]] }\n' +
+      'let pair = make(map(f, 1..3))';
+    expect(run(ce, store, F100, '[pair[1](), pair[2]()]')).toBe('[2,3]');
+  });
+
   test('a stored collection that the same program declares again', () => {
     const ce = new ComputeEngine();
     const ys = 'let ys = [f(x) for x in 1..3]';

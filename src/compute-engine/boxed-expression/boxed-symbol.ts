@@ -161,7 +161,6 @@ import { sameBinding } from './compare.js';
 import {
   evaluateInOwnBindings,
   evaluateInOwnBindingsAsync,
-  anyFunctionReplaced,
   bindingInContext,
   currentDefinition,
   freeNameBindingAndScope,
@@ -405,7 +404,8 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
   // evaluation, so it tests one flag in the usual case.
   private get _def(): BoxedDefinition | undefined {
     const def = this.#def;
-    if (!anyFunctionReplaced || !def || this._isFunctionValue) return def;
+    if (!this.engine._hasReplacedFunction || !def || this._isFunctionValue)
+      return def;
     return currentDefinition(this.engine, def);
   }
 
@@ -1035,12 +1035,14 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
   }
 
   get valueDefinition(): BoxedValueDefinition | undefined {
-    if (isValueDef(this._def)) return this._def.value;
+    const def = this._def;
+    if (isValueDef(def)) return def.value;
     return undefined;
   }
 
   get operatorDefinition(): BoxedOperatorDefinition | undefined {
-    if (isOperatorDef(this._def)) return this._def.operator;
+    const def = this._def;
+    if (isOperatorDef(def)) return def.operator;
     return undefined;
   }
 
@@ -2135,17 +2137,17 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
   }
 
   private _readValue(skipProvider = false): Expression | undefined {
-    if (!this._def || isOperatorDef(this._def)) return undefined;
+    const def = this._def;
+    if (!def || isOperatorDef(def)) return undefined;
 
     // If the symbol is a constant, the definition has the value
-    if (this._def.value.isConstant)
-      return valueOfBinding(this._def, skipProvider);
+    if (def.value.isConstant) return valueOfBinding(def, skipProvider);
 
     // Guard (static): a value that mentions this symbol by name (`a := a + 1`)
     // forms a cycle — following it would re-resolve this symbol forever.
     // Treat it as unbound so resolution stays symbolic instead of overflowing
     // the stack. Detected once, when the value is assigned.
-    if (this._def.value.isSelfReferential) return undefined;
+    if (def.value.isSelfReferential) return undefined;
 
     // Lookup the value by walking the scope chain
     return this._guardedValueOf(this._contextBinding(), skipProvider);

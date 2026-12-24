@@ -179,13 +179,41 @@ function keepStoredValues(
 ): void {
   for (const { definition, value } of variables) definition.value = value;
   const names = variables.map((v) => v.name);
-  const seen = new Set<unknown>();
   const pending: Scope[] = [];
   const frames = ce.contextStack;
   for (let i = frames.length - 1; i >= 0 && calls.size > 0; i--) {
     pending.push(frames[i].lexicalScope);
     calls.delete(frames[i].lexicalScope);
   }
+  visitStoredActivations(
+    ce,
+    pending,
+    [],
+    (def, held) => {
+      if (!names.some((name) => held.has(name))) return;
+      let kept = stored(held);
+      // A calculus operator that is not evaluated yet still names its
+      // variable: the `D(e, v)` of `let r = if c > 0 { D(e, v) } else { 0 }`.
+      if (!holdsFunctionElement(kept))
+        kept = withVariableValues(kept, variables);
+      kept = evaluatedWithoutNames(held, kept);
+      if (kept !== held) replaceStoredValue(def, kept);
+    },
+    variables
+  );
+}
+
+/** Visit the values kept alive by closures and lazy views, in the activation
+ * that holds each value. Several closures can share an activation, and a
+ * variable can hold a closure over itself. */
+export function visitStoredActivations(
+  ce: ComputeEngine,
+  pending: Scope[],
+  roots: Iterable<Expression>,
+  visit: (def: BoxedValueDefinition, held: Expression) => void,
+  skip: ReadonlyArray<AssignedVariable> = []
+): void {
+  const seen = new Set<unknown>();
   // The activations that the functions and the collections of `held` keep.
   const addKept = (held: Expression): void => {
     if (seen.has(held) || isData(held)) return;
@@ -196,6 +224,7 @@ function keepStoredValues(
     if (kept !== undefined) pending.push(kept);
     if (held.operator !== 'Function') held.ops.forEach(addKept);
   };
+  for (const root of roots) addKept(root);
   for (let from = pending.pop(); from !== undefined; from = pending.pop()) {
     for (let s: Scope | null = from; s; s = s.parent) {
       const scope = s;
@@ -206,19 +235,11 @@ function keepStoredValues(
         for (const binding of scope.bindings.values()) {
           if (!isValueDef(binding)) continue;
           const def = binding.value;
-          if (variables.some((v) => v.definition === def)) continue;
+          if (skip.some((v) => v.definition === def)) continue;
           const held = def.storedValue;
           if (held === undefined || isData(held)) continue;
           addKept(held);
-          if (!names.some((name) => held.has(name))) continue;
-          if (holdsArgumentAsWritten(def, held)) continue;
-          let kept = stored(held);
-          // A calculus operator that is not evaluated yet still names its
-          // variable: the `D(e, v)` of `let r = if c > 0 { D(e, v) } else { 0 }`.
-          if (!holdsFunctionElement(kept))
-            kept = withVariableValues(kept, variables);
-          kept = evaluatedWithoutNames(held, kept);
-          if (kept !== held) replaceStoredValue(def, kept);
+          if (!holdsArgumentAsWritten(def, held)) visit(def, held);
         }
       });
     }
@@ -254,8 +275,8 @@ function holdsFunctionElement(
 }
 
 /** Write `value` in `def`, also when `def` is a constant (`const r = …`): the
- * value is the one that `def` holds, written without the names of a call. */
-function replaceStoredValue(
+ * value is the one that `def` holds, with its earlier bindings preserved. */
+export function replaceStoredValue(
   def: BoxedValueDefinition,
   value: Expression
 ): void {

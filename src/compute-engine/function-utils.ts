@@ -7485,11 +7485,27 @@ function latexOfWrittenArguments(
 function bindingKeyedSubs(
   expr: Expression,
   subs: ReadonlyArray<ParameterSub>,
-  kept?: ReadonlySet<Expression>
+  kept?: ReadonlySet<Expression>,
+  leavingCall = false
 ): Expression {
   if (isConstructedQuotation(expr)) return expr;
   const substituted = subs.filter((sub) => {
     const writes = parameterWrites(expr, sub, kept);
+    // A closure reads the collection from its call frame. A second copy in
+    // its body would miss the value saved when a later program replaces a
+    // function that the collection calls.
+    if (
+      leavingCall &&
+      writes === READ_IN_CLOSURE &&
+      sub[2].isLazyCollection &&
+      !isPlainRange(sub[2])
+    ) {
+      // Substitution also protects a name of the caller from a calculus
+      // variable, as for the t of map(x => x*t, xs) under nIntegrate(t => …).
+      const { calculus } = boundVariablesIn(expr);
+      if (calculus.size === 0 || !hasReferencedName(sub[2], [...calculus]))
+        return false;
+    }
     if ((writes & (WRITE_OUTSIDE_LITERAL | WRITE_IN_LITERAL)) === 0)
       return true;
     if (
@@ -8163,11 +8179,14 @@ const READ_OUTSIDE_LITERAL = 4;
 /** A bit of `parameterWrites`: a read or a write that denotes the parameter
  * only by its name. A `Function` literal that encloses it does not clear it. */
 const MATCHED_BY_NAME = 8;
+/** A read in a function value that keeps the activation of the call. */
+const READ_IN_CLOSURE = 16;
 
 /**
  * Where `expr` writes and reads the parameter of `sub`, as a set of bits:
  * `WRITE_OUTSIDE_LITERAL` for a write that no `Function` literal of `expr`
  * encloses, `WRITE_IN_LITERAL` for a write in a `Function` literal,
+ * `READ_IN_CLOSURE` for a read in a closure,
  * `READ_OUTSIDE_LITERAL` for a read (a symbol occurrence, or a call whose
  * operator is the parameter) that no `Function` literal encloses, and
  * `MATCHED_BY_NAME` for a read or a write that denotes the parameter only by
@@ -8344,7 +8363,10 @@ function parameterWrites(
       // call did not evaluate: a branch of an undecided `If`, a held
       // literal) keeps no activation, so a write in it stays a write
       // outside every function value.
-      if (keepsActivation(e) || lazyViewActivationOf(e) !== undefined) {
+      const closure = keepsActivation(e);
+      if (closure || lazyViewActivationOf(e) !== undefined) {
+        if (closure && (result & READ_OUTSIDE_LITERAL) !== 0)
+          result |= READ_IN_CLOSURE;
         if ((result & WRITE_OUTSIDE_LITERAL) !== 0) result |= WRITE_IN_LITERAL;
         result &= ~(WRITE_OUTSIDE_LITERAL | READ_OUTSIDE_LITERAL);
       }
@@ -15403,7 +15425,7 @@ function makeLambda(
           const keptNodes = new Set<Expression>();
           recordNodesOfOtherCalls(result, freshScope, bodyScope, keptNodes);
           const unsubstituted = result;
-          result = bindingKeyedSubs(result, subs, keptNodes);
+          result = bindingKeyedSubs(result, subs, keptNodes, true);
           // The substituted result keeps the creation context of each lazy
           // callback view. It is walked only when a view was made during
           // the call.

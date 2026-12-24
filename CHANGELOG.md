@@ -89,7 +89,8 @@
   applies to a callback, `map(f, [1])`, and to an expression made before the new
   declaration. A value stored before keeps the earlier function: after
   `let h = f`, `h(1)` is `2`, so `let f = (x: real) => h(x) + 10` extends the
-  earlier `f`, and `let ys = [f(x) for x in 1..3]` stays `[2, 3, 4]`. Before the
+  earlier `f`, and `let ys = [f(x) for x in 1..3]` stays `[2, 3, 4]`. A closure
+  that captured the same collection also keeps its elements. Before the
   declaration gives the new value, a call reads the definition just before it,
   also when `f` was a variable: `let f = g(1)` was an error in that case. And
   `let f = wrap(f)`, with `function wrap(k) { (x: real) => k(x) * 10 }`, gives a

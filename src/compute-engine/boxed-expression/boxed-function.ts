@@ -21,7 +21,6 @@ import {
   unitCounterOfOperands,
 } from '../binding-unit.js';
 import {
-  anyFunctionReplaced,
   callableBindingInContext,
   currentDefinition,
   markCallableHome,
@@ -1449,7 +1448,8 @@ export class BoxedFunction
   // evaluation, so it tests one flag in the usual case.
   private get _def(): BoxedDefinition | undefined | null {
     const def = this.#def;
-    if (!anyFunctionReplaced || !def || this._callsFunctionValue) return def;
+    if (!this.engine._hasReplacedFunction || !def || this._callsFunctionValue)
+      return def;
     return currentDefinition(this.engine, def);
   }
 
@@ -5582,18 +5582,21 @@ export class BoxedFunction
   }
 
   get baseDefinition(): BoxedBaseDefinition | undefined {
-    if (!this._def) return undefined;
-    return isOperatorDef(this._def) ? this._def.operator : this._def.value;
+    const def = this._def;
+    if (!def) return undefined;
+    return isOperatorDef(def) ? def.operator : def.value;
   }
 
   get operatorDefinition(): BoxedOperatorDefinition | undefined {
-    if (!this._def) return undefined;
-    return isOperatorDef(this._def) ? this._def.operator : undefined;
+    const def = this._def;
+    if (!def) return undefined;
+    return isOperatorDef(def) ? def.operator : undefined;
   }
 
   get valueDefinition(): BoxedValueDefinition | undefined {
-    if (!this._def) return undefined;
-    return isValueDef(this._def) ? this._def.value : undefined;
+    const def = this._def;
+    if (!def) return undefined;
+    return isValueDef(def) ? def.value : undefined;
   }
 
   /** Derive a refinement from these operands in the current proof. Scoped

@@ -6617,7 +6617,7 @@ function canonicalSequence(
     const isView = isImportView(parent, name);
     beforeScopeWrite(ce, parent, name);
     parent.bindings.set(name, hoisted);
-    if (!isView) noteReplacedFunction(earlier, parent, name, hoisted);
+    if (!isView) noteReplacedFunction(ce, earlier, parent, name, hoisted);
     noteScopeDeclaration(parent);
     ce._noteStateEvent({
       kind: 'declare',
@@ -6700,7 +6700,7 @@ function canonicalSequence(
     if (program && existing !== undefined && existing !== hoisted)
       notePrecedingDefinition(hoisted, existing);
     if (replaced !== undefined && replaced !== hoisted)
-      noteReplacedFunction(replaced, scope, name, hoisted);
+      noteReplacedFunction(ce, replaced, scope, name, hoisted);
     standInDeclared(scope, name, hoisted);
     // A block local, not a free symbol: see `_blockLocal`.
     if (isValueDef(hoisted)) {

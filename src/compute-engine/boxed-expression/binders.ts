@@ -199,13 +199,6 @@ type ReplacedFunctionRecord = BoxedDefinition & {
   _replacedIn?: { scope: Scope; name: string; by: BoxedDefinition };
 };
 
-/** Whether a program of any engine replaced a function
- * (`noteReplacedFunction()`). While it is `false`, no record can lead to
- * another one, and the readers of a definition do not call
- * `currentDefinition()`: the test of each record costs about 6 % of an
- * evaluation. */
-export let anyFunctionReplaced = false;
-
 /**
  * Record that a program replaced `def`, the binding record that `scope` held
  * for `name`, by the record `by`. Does nothing unless `def` is an operator
@@ -217,6 +210,7 @@ export let anyFunctionReplaced = false;
  * and must not lead to the new definition.
  */
 export function noteReplacedFunction(
+  ce: ComputeEngine,
   def: BoxedDefinition,
   scope: Scope,
   name: string,
@@ -226,7 +220,7 @@ export function noteReplacedFunction(
   beforeDefinitionWrite(def.operator);
   callableHomes.delete(def.operator);
   (def as ReplacedFunctionRecord)._replacedIn = { scope, name, by };
-  anyFunctionReplaced = true;
+  ce._hasReplacedFunction = true;
 }
 
 /**

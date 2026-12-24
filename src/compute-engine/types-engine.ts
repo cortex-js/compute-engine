@@ -1885,6 +1885,11 @@ export interface IComputeEngine {
    * current scope reads. The set of an engine with no macro is empty. */
   readonly macroNames: ReadonlySet<string>;
 
+  /** Once a program replaces a function, earlier calls in this engine
+   * may need to follow its binding to the new definition.
+   * @internal */
+  _hasReplacedFunction: boolean;
+
   /** The number of macro definitions declared on this engine
    * (`ce.declare(name, { macro })`, `boxed-expression/macro.ts`). Zero means
    * that no name can resolve to a macro, and boxing skips every macro test.

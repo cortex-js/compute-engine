@@ -586,7 +586,8 @@ The same applies to a function that is declared again: after
 `let f = (x: real) => x + 100` makes `g(1)` return `101`. A value stored
 before keeps the earlier function: after `let h = f` and
 `let ys = [f(x) for x in 1..3]`, the new `f` changes neither `h(1)`, which is
-`2`, nor `ys`, which is `[2, 3, 4]`. A recursive call in the body of the
+`2`, nor `ys`, which is `[2, 3, 4]`. A closure that captured `ys` also keeps
+those elements. A recursive call in the body of the
 earlier function is a call of the name, and calls the new one.
 
 This also works when the function copies the variable into a local with

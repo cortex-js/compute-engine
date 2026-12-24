@@ -413,7 +413,10 @@ name of a function is the name with its definition
 `let f = (x) => h(x) + 10` is not recursive. A lazy collection that calls the
 function is listed before the declaration writes its value
 (`listCollectionsOfReplacedFunction()`, `library/core.ts`): after
-`let ys = [f(x) for x in 1..3]`, `ys` stays `[2, 3, 4]`. An infinite collection,
+`let ys = [f(x) for x in 1..3]`, `ys` stays `[2, 3, 4]`. This includes the
+parameters and locals that a stored closure keeps. With
+`function make(xs) { () => xs[1] }` and `let h = make(ys)`, the closure reads
+`xs` in the activation of `make`, and `h()` stays 2. An infinite collection,
 or one whose source has more than `ce.maxCollectionSize` elements, is not listed:
 `map(f, 1..oo)` keeps the earlier function, and `map(x => f(x), 1..oo)` calls
 the new one. The stored function keeps its own body only: a call in that body, also a recursive

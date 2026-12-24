@@ -168,7 +168,11 @@ import {
   type ApplyOptions,
   type SavedView,
 } from '../function-utils.js';
-import { assignedToCallVariable } from '../call-variables.js';
+import {
+  assignedToCallVariable,
+  replaceStoredValue,
+  visitStoredActivations,
+} from '../call-variables.js';
 import {
   activationRecordOf,
   markValueFreeScope,
@@ -6167,6 +6171,18 @@ function listCollectionsThatCall(
     replaced: name,
   };
   const memo = new Map<Expression, Expression>();
+  const preserve = (def: BoxedValueDefinition, stored: Expression): void => {
+    let listed: Expression;
+    try {
+      listed = listedAssignedValue(ce, stored, targets, memo);
+    } catch (e) {
+      if ((e as { cause?: unknown }).cause === 'recursion-depth-exceeded')
+        return;
+      throw e;
+    }
+    if (listed !== stored) replaceStoredValue(def, listed);
+  };
+  const roots: Expression[] = [];
   for (const binding of [...scope.bindings.values()]) {
     // A variable that the same program declares again has no value yet: its
     // initializer reads the one before it (`let ys = ys[1]`).
@@ -6175,24 +6191,10 @@ function listCollectionsThatCall(
     const def = held.value;
     const stored = def.storedValue;
     if (stored === undefined) continue;
-    let listed: Expression;
-    try {
-      listed = listedAssignedValue(ce, stored, targets, memo);
-    } catch (e) {
-      if ((e as { cause?: unknown }).cause === 'recursion-depth-exceeded')
-        continue;
-      throw e;
-    }
-    if (listed === stored) continue;
-    const flags = def as unknown as { _isConstant: boolean };
-    const constant = flags._isConstant;
-    flags._isConstant = false;
-    try {
-      def.value = listed;
-    } finally {
-      flags._isConstant = constant;
-    }
+    roots.push(stored);
+    preserve(def, stored);
   }
+  visitStoredActivations(ce, [], roots, preserve);
 }
 
 /** Whether the lazy collection `value` names `name`, itself or in the body of
@@ -6517,7 +6519,8 @@ function letFunctionLiteral(
  *
  * A user function defined with `function` does not count either. A program
  * cannot define it twice (the second definition is a `function-redefinition`
- * error), so it cannot change under the collection. And counting it would
+ * error). A later program can replace it, at which point
+ * `listCollectionsOfReplacedFunction()` saves the elements. Counting it here would
  * list every lazy collection whose callback is a user function, also over a
  * literal source: the callback then runs for every element at the
  * assignment, where the documented contract is that it runs only for the

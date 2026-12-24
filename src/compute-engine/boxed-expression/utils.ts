@@ -78,6 +78,7 @@ import {
   functionLiteralArity,
   functionLiteralParameterName,
   isFunctionLiteralParameter,
+  literalBroadcastElements,
   literalMappedParameters,
 } from './function-literal.js';
 import { heldConstantDefinition } from './held-constants.js';
@@ -1048,7 +1049,8 @@ function reduceTransformerHeads(
 function betaReduceLambda(
   call: Expression,
   enclosing: ReadonlySet<string> = EMPTY_NAME_SET,
-  avoid: ReadonlySet<string> = EMPTY_NAME_SET
+  avoid: ReadonlySet<string> = EMPTY_NAME_SET,
+  integrandParameter?: BoxedValueDefinition
 ): Expression | undefined {
   if (!isFunction(call)) return undefined;
 
@@ -1105,6 +1107,7 @@ function betaReduceLambda(
       (arg, i) =>
         maps(i) &&
         !arg.type.matches('scalar') &&
+        !isScalarFormulaVariable(arg, avoid, enclosing, integrandParameter) &&
         (!isScalarArithmetic(arg) || capturedUnder(arg, enclosing))
     )
   )
@@ -1189,6 +1192,28 @@ function betaReduceLambda(
   if (callsAnyOf(body, new Set(Object.keys(substitution)))) return undefined;
 
   return subsIfCaptureFree(body, substitution);
+}
+
+/** A scalar formula variable can infer a broadcastable type from its use
+ * as an argument. A numerical integral still supplies a single number at
+ * each sample. Keeping the call opaque there can repeat a nested quadrature
+ * at every sample. An ordinary function parameter can receive a list. */
+function isScalarFormulaVariable(
+  arg: Expression,
+  variables: ReadonlySet<string>,
+  enclosing: ReadonlySet<string>,
+  integrandParameter?: BoxedValueDefinition
+): boolean {
+  if (!isSymbol(arg) || literalBroadcastElements(arg.type.type) === undefined)
+    return false;
+  const def = arg.valueDefinition;
+  return (
+    def !== undefined &&
+    (def === integrandParameter ||
+      (isBinderVariable(def) &&
+        variables.has(arg.symbol) &&
+        !enclosing.has(arg.symbol)))
+  );
 }
 
 /** Whether `body` reads the name `name` at one place, outside an operator that
@@ -1922,6 +1947,7 @@ const MAX_LAMBDA_INLINE = 1000;
  * whole expression binds (the index of a `Sum`). */
 type InlineBudget = {
   n: number;
+  integrandParameter?: BoxedValueDefinition;
   avoid?: ReadonlySet<string>;
   only?: (call: Expression) => boolean;
   indexes?: ReadonlySet<string>;
@@ -2012,7 +2038,12 @@ export function inlineLambdaApplications(
   }
 
   if (budget.n > 0 && budget.only?.(expr) !== false) {
-    const reduced = betaReduceLambda(expr, enclosing, budget.avoid);
+    const reduced = betaReduceLambda(
+      expr,
+      enclosing,
+      budget.avoid,
+      budget.integrandParameter
+    );
     if (reduced !== undefined) {
       budget.n -= 1;
       return inlineLambdaApplications(reduced, budget, enclosing);
@@ -2035,7 +2066,12 @@ export function inlineLambdaApplications(
   const inlined = FORMULA_VARIABLE_OPERATORS.has(expr.operator)
     ? ops.map((op, i) =>
         i === 0 && isFunction(op, 'Function')
-          ? inlineInFunctionBody(op, budget, enclosing)
+          ? inlineInFunctionBody(
+              op,
+              budget,
+              enclosing,
+              isFunction(expr, 'Integrate') && isLibraryOperator(expr)
+            )
           : inlineLambdaApplications(op, budget, enclosing)
       )
     : mapOperandsUnderBinders(expr, enclosing, (op, names) =>
@@ -2094,7 +2130,8 @@ const FORMULA_VARIABLE_OPERATORS: ReadonlySet<string> = new Set([
 function inlineInFunctionBody(
   literal: Expression,
   budget: InlineBudget,
-  enclosing: ReadonlySet<string>
+  enclosing: ReadonlySet<string>,
+  integral: boolean
 ): Expression {
   if (!isFunction(literal)) return literal;
   const body = literal.ops[0];
@@ -2105,7 +2142,17 @@ function inlineInFunctionBody(
     const inner =
       locals.length === 0 ? enclosing : new Set([...enclosing, ...locals]);
     const ops = body.ops;
-    const next = ops.map((op) => inlineLambdaApplications(op, budget, inner));
+    const parameter =
+      integral && params.size === 1
+        ? body.localScope?.bindings.get([...params][0])
+        : undefined;
+    // Only this body reads the parameter as the integration variable.
+    // Every inlined call still counts against the same budget.
+    const nested = isValueDef(parameter)
+      ? { ...budget, integrandParameter: parameter.value }
+      : budget;
+    const next = ops.map((op) => inlineLambdaApplications(op, nested, inner));
+    budget.n = nested.n;
     inlined = next.every((op, i) => op === ops[i])
       ? body
       : rebuildCall(body, next);
