@@ -1248,6 +1248,12 @@ export function carryParameterFormula(
   parameterFormulas.set(copy, raw ? { ...formula, raw } : formula);
 }
 
+/** Whether `symbol`, in the operands as written of a calculus operator, reads a
+ * parameter, so that its value is a part of the formula. */
+export function isParameterRead(symbol: Expression): boolean {
+  return parameterReads.has(symbol);
+}
+
 /** Mark `copy`, a copy of `node`, as a path to the read of a parameter when
  * `node` is one. */
 export function carryParameterPath(node: Expression, copy: Expression): void {

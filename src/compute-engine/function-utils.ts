@@ -5,6 +5,7 @@ import {
   deferFormula,
   formulaBinder,
   parameterFormula,
+  isParameterRead,
   requestedParameters,
   formulaReadNames,
   formulaVariableNames,
@@ -9289,29 +9290,36 @@ export function renameBinderCapturingValues(
  * each name of `names` replaced by its symbol: an index around the call that gets
  * another name. The variable of the call and the names bound below it keep their
  * name, except the variable of a nested `D`, `Series` or indefinite `Integrate`,
- * whose value is a function of it.
+ * whose value is a function of it. `isOther`, when given, tells that a symbol or
+ * a call does not denote the name that it is written with.
  */
 function renameInFormula(
   head: string,
   raw: readonly Expression[],
-  names: ReadonlyMap<string, Expression>
+  names: ReadonlyMap<string, Expression>,
+  isOther?: (occurrence: Expression) => boolean
 ): readonly Expression[] {
   if (names.size === 0) return raw;
-  const own = formulaVariableNames(head, raw);
-  const specs = new Set(formulaSpecs(head, raw));
   const memo = new Map<Expression, Map<string, Expression>>();
   const rename = (part: Expression, shadowed?: ReadonlySet<string>) =>
     rewriteWithBinders(
       part,
-      (sym, here) =>
-        here?.has(sym.symbol) ? sym : (names.get(sym.symbol) ?? sym),
+      (sym, here) => {
+        const value = here?.has(sym.symbol) ? undefined : names.get(sym.symbol);
+        return value === undefined || isOther?.(sym) ? sym : value;
+      },
       shadowed,
       false,
       memo,
       (app, ops, here) => {
-        const symbol = names.get(app.operator);
-        if (!isSymbol(symbol) || here?.has(app.operator)) return undefined;
-        return app.engine.function(symbol.symbol, [...ops], { form: 'raw' });
+        const value = names.get(app.operator);
+        if (value === undefined || here?.has(app.operator) || isOther?.(app))
+          return undefined;
+        if (isSymbol(value))
+          return app.engine.function(value.symbol, [...ops], { form: 'raw' });
+        return value.type.matches('function')
+          ? app.engine.function('Apply', [value, ...ops], { form: 'raw' })
+          : undefined;
       },
       undefined,
       (inner, bound) => {
@@ -9322,16 +9330,88 @@ function renameInFormula(
       },
       { copied: carryParameterPath }
     );
+  return mapWrittenOperands(head, raw, rename);
+}
+
+/** The operands `raw` of the calculus operator `head`, as written, with each part
+ * outside the names of its variables replaced by `rewrite`. `shadowed` holds the
+ * variables for the formula, and is `undefined` for a bound, a point or an order,
+ * which are outside the formula. */
+function mapWrittenOperands(
+  head: string,
+  raw: readonly Expression[],
+  rewrite: (part: Expression, shadowed?: ReadonlySet<string>) => Expression
+): readonly Expression[] {
+  const own = formulaVariableNames(head, raw);
+  const specs = new Set(formulaSpecs(head, raw));
   return raw.map((op, i) => {
-    if (i === 0) return rename(op, own);
-    if (!specs.has(i)) return rename(op);
-    // The bounds and the order in a clause are outside the formula.
+    if (i === 0) return rewrite(op, own);
+    if (!specs.has(i)) return rewrite(op);
     if (!isFormulaClause(head, op)) return op;
-    const ops = op.ops.map((x, j) => (j === 0 ? x : rename(x)));
+    const ops = op.ops.map((x, j) => (j === 0 ? x : rewrite(x)));
     return ops.every((x, j) => x === op.ops[j])
       ? op
       : op.engine._fn(op.operator, ops, { canonical: op.isCanonical });
   });
+}
+
+/** Whether a variable or an index of the operands `raw` of the calculus operator
+ * `head`, as written, would capture a name of a value that `renameInFormula()`
+ * puts in them in place of the names of `values`. The variable of an operator
+ * inside the formula does not capture a name of the value of a parameter, which is
+ * read in that variable: with `m` replaced by `u`, `D(u*m, u)` is `D(u*u, u)`. The
+ * names of a function are always names of the caller. */
+function capturesInFormula(
+  head: string,
+  raw: readonly Expression[],
+  values: ReadonlyMap<string, Expression>
+): boolean {
+  const free = new Map(
+    [...values].map(([name, value]) => [name, freeNamesOf(value)])
+  );
+  const isInVariable = (sym: Expression & { symbol: string }): boolean =>
+    isParameterRead(sym) &&
+    values.get(sym.symbol)?.type.matches('function') !== true;
+  const captures = (
+    binds: typeof formulaBinds,
+    accept: (sym: Expression & { symbol: string }) => boolean
+  ): boolean => {
+    let captured = false;
+    const note = (name: string, here: ReadonlySet<string> | undefined) => {
+      if (here === undefined || here.has(name)) return;
+      if ([...(free.get(name) ?? [])].some((x) => here.has(x))) captured = true;
+    };
+    const memo = new Map<Expression, Map<string, Expression>>();
+    mapWrittenOperands(head, raw, (part, shadowed) =>
+      rewriteWithBinders(
+        part,
+        (sym, here) => {
+          if (accept(sym)) note(sym.symbol, here);
+          return sym;
+        },
+        shadowed,
+        false,
+        memo,
+        (app, _ops, here) => {
+          note(app.operator, here);
+          return undefined;
+        },
+        undefined,
+        binds
+      )
+    );
+    return captured;
+  };
+  return (
+    captures(formulaBinds, (sym) => !isInVariable(sym)) ||
+    captures(
+      (inner, names) =>
+        isFormulaHead(inner.operator) && isLibraryOperator(inner)
+          ? []
+          : formulaBinds(inner, names),
+      isInVariable
+    )
+  );
 }
 
 /**
@@ -9367,9 +9447,11 @@ export function rebindWrittenFormulas(
  * the call of the literal puts 3 in the formula, which still waits for `p`.
  *
  * The copy gets no formula when every parameter of the formula has its value,
- * when the formula has a free name of a value, which a variable or an index of the
- * formula could capture, when a value is a function,
- * and when the value of a name of the formula is not known. The value of an
+ * when a variable of the formula, or an index around the node, would capture a name
+ * of a value (`capturesInFormula()`; an index of the formula gets another name),
+ * and when the value of a name of the formula is not
+ * known. A name of a value that is already in the formula can have the spelling
+ * of a name of `names`: it is a name of the caller, and stays. The value of an
  * indefinite integral is a function of its variable: the copy gets no formula,
  * because the index of a stored list would then capture a name of an argument
  * (CE-4425).
@@ -9381,9 +9463,27 @@ export function keepWrittenFormulas(
   return (node, copy, shadowed) => {
     const formula = parameterFormula(node);
     if (!formula || pointVariableNames(node) !== undefined) return;
-    const written = namesIn(formula.raw);
-    const waiting = new Set(
-      names.filter((name) => written.has(name) && !shadowed?.has(name))
+    const head = node.operator;
+    const isCallerName = (occurrence: Expression): boolean =>
+      isSymbol(occurrence)
+        ? isFreeName(occurrence) && valueOf(occurrence) === undefined
+        : isFreeCallHead(occurrence);
+    // The names of `names` that the formula reads. Nothing is replaced here: the
+    // walk only calls the test with each occurrence.
+    const waiting = new Set<string>();
+    renameInFormula(
+      head,
+      formula.raw,
+      new Map(
+        names.filter((name) => !shadowed?.has(name)).map((name) => [name, node])
+      ),
+      (occurrence) => {
+        if (!isCallerName(occurrence))
+          waiting.add(
+            isSymbol(occurrence) ? occurrence.symbol : occurrence.operator
+          );
+        return true;
+      }
     );
     // The free symbols of the node have the bindings that the rewrite replaces.
     const values = new Map<string, Expression>();
@@ -9401,15 +9501,23 @@ export function keepWrittenFormulas(
       if (value === undefined) return;
       values.set(name, value);
     }
-    for (const value of values.values()) {
-      if (value.type.matches('function')) return;
-      for (const free of freeNamesOf(value, false))
-        if (written.has(free)) return;
-    }
     // With no parameter left to wait for, the copy is complete.
     if ([...requestedParameters(formula.raw)].every((x) => values.has(x)))
       return;
-    const raw = renameInFormula(node.operator, formula.raw, values);
+    if (shadowed !== undefined)
+      for (const value of values.values())
+        for (const name of freeNamesOf(value)) if (shadowed.has(name)) return;
+    const variables = formulaReadNames(head, formula.raw);
+    const opened = [
+      renameCapturingIndexes(head, formula.raw, (sym) =>
+        isSymbol(sym) && !variables.has(sym.symbol)
+          ? values.get(sym.symbol)
+          : undefined
+      ),
+      ...formula.raw.slice(1),
+    ];
+    if (capturesInFormula(head, opened, values)) return;
+    const raw = renameInFormula(head, opened, values, isCallerName);
     carryParameterFormula(node, copy, raw, writtenScope(copy));
   };
 }
@@ -9630,8 +9738,14 @@ function closeFormula(
       .value as Expression;
     const rest = template.raw.slice(1);
     const spliced = spliceNestedFormulas(head, [body, ...rest], nestedValue);
-    if (changed || spliced !== body)
-      return template.bind([spliced, ...rest], writtenScope(node));
+    if (changed || spliced !== body) {
+      const operands = [spliced, ...rest];
+      const written = writtenScope(node);
+      const result = template.bind(operands, written);
+      if (requestedParameters(operands).size > 0)
+        carryParameterFormula(node, result, operands, written);
+      return result;
+    }
   }
   // A pending formula: the values go in the operators below it first. The walk
   // of the caller puts the other values in it by name, so an index that would

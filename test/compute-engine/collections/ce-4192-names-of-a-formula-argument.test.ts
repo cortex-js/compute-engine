@@ -1225,6 +1225,112 @@ describe('CE-4210: an index with the name of a program variable', () => {
   });
 });
 
+describe('CE-4423: a function literal around a list gets a formula or a function', () => {
+  test.each([
+    [
+      'function g(p) { (m => [limit(k*m*t*p, t, 2) for k in 1..2])(t) }\nprint(g(t))\ng(t)',
+      '[8,16]',
+    ],
+    [
+      'function f(p) { (m => [limit(k*m*x*t*p, t, 2) for k in 1..2])(x) }\nprint(f(t))\nf(t)',
+      '[4x^2,8x^2]',
+    ],
+    [
+      'function h(p) { (f => [limit(f(k*t*p), t, 2) for k in 1..2])(z => 2z) }\nprint(h(t))\nh(t)',
+      '[8,16]',
+    ],
+  ])('the witness %s', (program, expected) => {
+    const lines: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void lines.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { value, diagnostics } = executeEpsil(ce, program);
+    expect(diagnostics).toEqual([]);
+    expect(lines).toEqual([expected]);
+    expect(value!.toString()).toBe(expected);
+  });
+
+  // The argument of the literal has the variable of the operator.
+  test.each([
+    ['(m => [limit(k*m*t*p, t, 2) for k in 1..2])(t^2)', 't', '[16,32]'],
+    ['(m => [limit(k*m*t*p, t, 2) for k in 1..2])(k*t)', 'k*t', '[8k^2,16k^2]'],
+    ['(m => [limit(k*m*t*p, t, 2) for k in 1..2])(t)', 'm*t', '[8m,16m]'],
+    ['(m => [limit(k*m*t*p, t, 2) for k in 1..2])(p + t)', 't', '[16,32]'],
+    ['(m => [limit(k*m*t*p, t, 2) for k in 1..2])(t)', 'x', '[4x,8x]'],
+    [
+      '(m => [limit(k*m*t*p, t, 2) for k in 1..2])(t)',
+      '[t, 1]',
+      '[[8,4],[16,8]]',
+    ],
+    ['(m => [limit(t => k*m*t*p, 2) for k in 1..2])(t)', 't', '[8,16]'],
+    ['(m => [D(k*m*t*p, t) for k in 1..2])(t)', 't', '[3t^2,6t^2]'],
+    [
+      '(m => [integrate(k*m*t*p, (t, 0, 1)) for k in 1..2])(t)',
+      't',
+      '[1/4,1/2]',
+    ],
+    [
+      '(n => (m => [limit(k*m*n*t*p, t, 2) for k in 1..2])(t))(t)',
+      't',
+      '[16,32]',
+    ],
+    ['t |> [limit(_*t*p*k, t, 2) for k in 1..2]', 't', '[8,16]'],
+    [
+      'let s = (m => [limit(k*m*t*p, t, 2) for k in 1..2])(t); s',
+      't',
+      '[8,16]',
+    ],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(p) { ${body} }\ng(${argument})`)).toBe(expected);
+  });
+
+  // The argument is a function, or a name that the formula has too.
+  test.each([
+    ['limit(D(u*k*m*t*p, u), t, 2)', 'm', '[4m,8m]'],
+    ['limit(D(u*k*m*x*t*p, u), t, 2)', 'x', '[4x^2,8x^2]'],
+    // The variable of the inner operator reads the name `u`.
+    ['limit(D(u*k*m*t*p, u), t, 2)', 'u', '[8u,16u]'],
+    // The index `x` does not.
+    ['limit(D(sum(u*x*k*m*t*p, (x, 1, 2)), u), t, 2)', 'x', '[12x,24x]'],
+    ['limit(D(u*m(k*t*p), u), t, 2)', 'z => 2z', '[8,16]'],
+    ['limit(D(u*m(k*t*p), u), t, 2)', 'z => x*z', '[4x,8x]'],
+    ['limit(D(u*m(k*t*p), u), t, 2)', 'sin', '[sin(4),sin(8)]'],
+  ])('%s with %s', (body, argument, expected) => {
+    const program = `function g(p) { (m => [${body} for k in 1..2])(${argument}) }\ng(t)`;
+    expect(run(program)).toBe(expected);
+  });
+
+  // The value 3 of a local or a parameter does not take the place of the same
+  // name in an argument that is already in the formula.
+  test.each([
+    ['limit(k*m*n*t*p, t, 2)', 'q*t', '[24n,48n]'],
+    ['limit(D(u*k*m*n*t*p, u), t, 2)', 'q*t', '[24n,48n]'],
+    ['limit(D(u*k*m*n*t*p, u), t, 2)', 'q', '[12n,24n]'],
+    ['integrate(4k*m*n*t*p, (t, 0, 1))', 'q*t', '[3n,6n]'],
+    ['D(k*m*n*t*p, t)', 'q*t', '[9n * t^2,18n * t^2]'],
+  ])('%s with %s and the name n', (body, argument, expected) => {
+    const list = `(m => [${body} for k in 1..2])(${argument})`;
+    for (const around of [
+      `(n => ${list})(3)`,
+      `do { let n = 3; ${list} }`,
+      `let n = 3; ${list}`,
+    ])
+      expect(run(`function g(p, q) { ${around} }\ng(t, n)`)).toBe(expected);
+  });
+
+  test('a caller name with the spelling of a parameter of the same literal', () => {
+    const list =
+      '((m, n) => [limit(D(u*(k + m)*n*t*p, u), t, 2) for k in 1..2])(m*p, x)';
+    expect(run(`function g(p) { ${list} }\ng(t)`)).toBe(
+      '[8m * x + 4x,8m * x + 8x]'
+    );
+  });
+});
+
 describe('CE-4269: a local function that reads a parameter, in a calculus operator', () => {
   test('the witness', () => {
     expect(

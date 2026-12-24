@@ -245,7 +245,10 @@ first group: `closeFormula()` does this for the symbolic operators, and
 index that has the name of a variable of the program, or to put a value of an
 index or of a parameter in it (`keepWrittenFormulas()`), must keep
 the formula as written (`carryParameterFormula()`,
-`boxed-expression/quotation.ts`): `closeFormula()` reads it. An operator inside
+`boxed-expression/quotation.ts`): `closeFormula()` reads it. So must the node that
+`closeFormula()` makes when the formula still waits for a parameter. A name of a
+caller that is already in the formula keeps its meaning when a parameter or a local
+with its spelling gets its value. An operator inside
 another one reads the formula in the variables of both: the outer operator puts
 the values in the inner one (`spliceNestedFormulas()`,
 `boxed-expression/quotation.ts`), during the call and when a value leaves it. The
@@ -304,8 +307,11 @@ scope of the body leaves such a name out, because library code makes symbols by
 name.
 
 Where the engine does not follow the rule, that is a defect, not an exception:
-CE-4423 (a `limit` in a list of a function literal whose argument has a name of
-the operand, or is a function), CE-4425 (an indefinite integral in a stored list,
+CE-4777 (an operator in a list of a function literal whose argument is a function
+that reads a name of the caller with the spelling of its variable), CE-4779
+(a function literal around a list whose parameter is the variable of an inner
+derivative), CE-4781 (a function literal around a list that gives a formula to a
+bound or a point), CE-4425 (an indefinite integral in a stored list,
 or in a list of a function literal), CE-4427 (the function given to `map`, `reduce`
 or another literal in a calculus operator, or declared in a block there), CE-4429 (a derivative of an applied
 literal and the parameter of a function given to `map`), CE-4431 (an integral

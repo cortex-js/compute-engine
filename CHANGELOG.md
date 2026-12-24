@@ -126,6 +126,14 @@
 
 ### Resolved Issues
 
+- **A calculus operator in a list reads the formula of the caller when a function
+  literal around the list gets a formula, a name or a function** (CE-4423). With
+  `function g(p) { (m => [limit(k*m*t*p, t, 2) for k in 1..2])(t) }`, `g(t)` was
+  `[4t,8t]` and is now `[8,16]`, the limits of `k * t * t * t`. The same applies
+  to `D`, to an integral whose bounds do not read `m`, and to an operator inside
+  another one: with `[limit(D(u*k*m*t*p, u), t, 2) for k in 1..2]` and `m` for the
+  argument of the literal, `g(t)` was `[2m * t,4m * t]` and is now `[4m,8m]`.
+
 - **The index of a `sum`, and the parameter of a function literal, no longer
   capture a name of the value of a written `evaluate(...)` in a calculus
   operator** (CE-4417). With
