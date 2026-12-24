@@ -1,7 +1,7 @@
+import { complexCall } from './machine-numeric-service.js';
 import { Complex } from 'complex.js';
 import { tuple } from './machine-lists.js';
 import {
-  realSpectrum,
   reduceResidues,
   modularNullSpaceBasis,
 } from '../compute-engine/library/linear-algebra.js';
@@ -151,6 +151,11 @@ export function machineTensors(
         ? (transpose ??= kernel('Transpose', matrix))
         : kernel(op, left, right);
     services[op] = (x, y, ...rest) => {
+      // The real IR kernel accepts a vector right-hand side. Core also
+      // handles a matrix right-hand side and complex systems.
+      if (op === 'LinearSolve' && !rest.length &&
+          (Array.isArray(y?.[0]) || hasComplex(x) || hasComplex(y)))
+        return complexCall(engine(), op, [x,y]);
       if (!right && left === matrix && hasComplex(x)) {
         const re = plane(x, false),
           im = plane(x, true);
@@ -238,37 +243,6 @@ export const rowOperations = {
     return Array.from({ length: n }, (_, i) =>
       Array.from({ length: n }, (_, j) => Number(i === j))
     );
-  },
-  Eigenvalues(matrix: number[][]) {
-    // A Hermitian pair is unitarily similar to the real symmetric
-    // matrix obtained by removing the phase of its off-diagonal entry.
-    if (hasComplex(matrix)) {
-      const r = square(plane(matrix, false) as number[][]);
-      const i = plane(matrix, true) as number[][];
-      if (
-        r.length !== 2 ||
-        i[0][0] !== 0 ||
-        i[1][1] !== 0 ||
-        r[0][1] !== r[1][0] ||
-        i[0][1] !== -i[1][0]
-      )
-        throw new TypeError('Expected a two by two Hermitian matrix.');
-      const b = Math.hypot(r[0][1], i[0][1]);
-      matrix = [
-        [r[0][0], b],
-        [b, r[1][1]],
-      ];
-    }
-    if (
-      rank(matrix) !== 2 ||
-      matrix.length !== matrix[0].length ||
-      matrix.some((row) => !row.every(Number.isFinite))
-    )
-      throw new TypeError('Expected a finite square matrix.');
-    const values = realSpectrum(matrix.map((row) => row.slice()));
-    if (!values || values.some(Array.isArray))
-      throw new RangeError('Expected real eigenvalues.');
-    return values;
   },
   MatrixRank: (matrix: number[][], options?: { modulus: number }) =>
     options === undefined

@@ -212,7 +212,7 @@ export function hasBinaryIR(definition: object) {
 
 // These definitions accept a closed call on machine numbers and lists.
 // An integer sequence can also project a residue before conversion.
-type NumericService = readonly [min: number, max: number, projection?: 'mod' | 'basis'];
+type NumericService = readonly [min: number, max: number, projection?: 'mod' | 'basis' | 'complex'];
 export function registerNumericServices(
   tables: readonly SymbolDefinitions[],
   entries: Record<string, NumericService>
@@ -224,7 +224,7 @@ export function registerNumericServices(
 // decides how it acts on a collection. Only the input and output
 // boundaries need distinct contracts for native coefficient lists.
 export type SymbolicService =
-  | 'construct' | 'coefficients' | 'transform'
+  | 'construct' | 'coefficients' | 'transform' | 'equation' | 'linear'
   | Readonly<{
       arity: 2 | 3;
       coordinate?: 1 | 2;

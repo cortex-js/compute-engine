@@ -99,6 +99,11 @@ export function planFormulas(
       !rules
     )
       throw new UnsupportedProgram(n);
+    // Inline views can still be lazy when Core applies a rule. A stored
+    // collection has already evaluated the callback in its lexical scope.
+    const subject = op(operands(target)[0]);
+    if (subject === 'Map' || subject === 'Comprehension')
+      throw new UnsupportedProgram(target);
     if (!more.length && op(rules) === 'Comprehension') {
       const input = operands(target)[0];
       const plan = indexedRules(n, input, rules, facts, records);
@@ -207,7 +212,7 @@ export function planFormulas(
   const materialized = symbolicPlan(
     facts, engine,
     new Set([...derivatives.values()].map(({ other }) => other)),
-    replacements, signatures, live
+    replacements, signatures, live, layouts
   );
   result.materialized = materialized;
   if (materialized) {

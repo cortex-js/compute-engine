@@ -108,9 +108,9 @@ export function symbolicProvider(
     for (const [i, id] of ids.entries()) {
       const name = names.get(id);
       const point = points[i];
-      if (!name || typeof point !== 'number' || !Number.isFinite(point))
+      if (!name || (typeof point !== 'number' && !(point instanceof Complex)))
         throw new TypeError('Expected a finite substitution point.');
-      rules[name] = ce.number(point);
+      rules[name] = box(point);
     }
     function sample(x: unknown): unknown {
       if (list(x)) return x.map(sample);
@@ -138,12 +138,23 @@ export function symbolicProvider(
     c?: unknown
   ): unknown {
     const mode = services.get(head);
-    if (numeric && !mode && !formal(a) && !formal(b)) {
+    if (numeric && (!mode || mode === 'linear') && !formal(a) && !formal(b)) {
       return b === undefined ? numeric(a) : numeric(a, b);
     }
     // Core sees the whole list for library services and reductions.
     // Ordinary broadcast operations keep native arithmetic on native lanes.
     let bound = boundOf(a);
+    if (mode === 'linear') {
+      const answer = ce.function(head, [box(a), box(b)]).evaluate();
+      if (!isFunction(answer, 'List'))
+        throw new TypeError('Expected a solution vector.');
+      function cell(v: Expression): unknown {
+        return isFunction(v, 'List')
+          ? v.ops.map(cell)
+          : result(v, bounded(totalDegree(v)), true);
+      }
+      return answer.ops.map(cell);
+    }
     if (typeof mode === 'object') {
       if (mode.threadable && (list(a) || list(b)))
         return thread((x, y) => apply(held, head, numeric, x, y), a, b);
@@ -300,6 +311,16 @@ export function symbolicProvider(
     if (typeof x === 'number' || x instanceof Complex) return x;
     return number(box(x).simplify());
   }
+  function solve(input: unknown, variable: number, rhs: number) {
+    const eq = ce.function('Equal', [box(input), box(rhs)]);
+    const roots = ce
+      .function('Solve', [eq, box(variables[variable])])
+      .evaluate();
+    if (!isFunction(roots, 'List'))
+      throw new TypeError('Expected a finite root list.');
+    return roots.ops.map((x) => number(x.N()));
+  }
+
   function rule(key: unknown, value: unknown) {
     return handle(
       ce.function('Rule', [box(key), box(value)]).evaluate(),
@@ -322,6 +343,7 @@ export function symbolicProvider(
   }
   return {
     variables,
+    solve,
     rule,
     pattern,
     replace,

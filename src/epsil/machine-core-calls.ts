@@ -87,7 +87,8 @@ function copyRoots(roots: readonly Root[]) {
 
 export function prepareCoreCalls(
   facts: KernelFacts,
-  engine: () => ComputeEngine
+  engine: () => ComputeEngine,
+  materialized?: ReadonlySet<Node>
 ) {
   const { bindings, id, op, parents, references } = facts;
   const constants = new Map<Node, number>();
@@ -194,6 +195,7 @@ export function prepareCoreCalls(
       }
     }
     if (head !== 'Solve' && head !== 'NSolve') continue;
+    if (materialized?.has(n)) continue;
     const [eq, variable] = operands(n);
     // Systems and domain specifications have their own contracts.
     if (!eq || !variable || !symbol(variable) || op(eq) !== 'Equal') continue;

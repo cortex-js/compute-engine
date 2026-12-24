@@ -1,3 +1,4 @@
+import { Complex } from 'complex.js';
 import {
   ComputeEngine,
   isFunction,
@@ -52,6 +53,7 @@ export function numericProvider() {
       if (name === 'GCD' && args.length === 2 &&
           typeof args[0] === 'number' && typeof args[1] === 'number')
         return realGcd(args[0],args[1]);
+      if (bounds[2] === 'complex') return complexCall(ce, name, args);
       const call = ce.function(name, args.map(operand));
       if (name === 'Kernel') {
         const basis = call.evaluate();
@@ -83,4 +85,22 @@ export function numericProvider() {
       mod: (modulus: number, ...args: unknown[]) => invoke(args, modulus),
     });
   };
+}
+
+// The same conversion serves complex tensor kernels and scalar services.
+// Evaluate the entire call in Core before exporting machine components.
+export function complexCall(ce: ComputeEngine, name: string, args: unknown[]) {
+  function input(x: unknown): Expression {
+    if (list(x)) return ce.function('List', x.map(input));
+    if (x instanceof Complex && Number.isFinite(x.re) && Number.isFinite(x.im))
+      return ce.number(x);
+    if (typeof x === 'number' && Number.isFinite(x)) return ce.number(x);
+    throw new TypeError('Expected a finite number.');
+  }
+  function output(x: Expression): unknown {
+    if (isFunction(x, 'List')) return x.ops.map(output);
+    if (isNumber(x)) return x.im === 0 ? x.re : new Complex(x.re,x.im);
+    throw new TypeError('Expected a numerical result.');
+  }
+  return output(ce.function(name, args.map(input)).N());
 }

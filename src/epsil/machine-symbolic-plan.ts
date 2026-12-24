@@ -1,3 +1,4 @@
+import type { PointLayouts } from './machine-point.js';
 import type { symbolicRules } from './machine-symbolic-rules.js';
 import type { Expression } from '../compute-engine.js';
 import {
@@ -25,7 +26,8 @@ export function symbolicPlan(
   prepared: ReadonlySet<Node>,
   replacements: ReadonlyMap<Node, Node[]>,
   signatures: ReadonlyMap<Node, number[]>,
-  live: ReturnType<typeof symbolicRules>
+  live: ReturnType<typeof symbolicRules>,
+  layouts: PointLayouts
 ) {
   const { id, op, parents, bindings, immutable, references } = facts;
   function service(node: Node) {
@@ -41,12 +43,39 @@ export function symbolicPlan(
     }
     return machineValue(n);
   }
+  function constantPoint(n: Node): boolean {
+    if (literal(n) !== null) return true;
+    if (symbol(n) === 'i' && bindings[id(n)]?.kind === 'library') return true;
+    return (
+      ['Multiply', 'Divide', 'Power'].includes(op(n) as string) &&
+      operands(n).length === 2 &&
+      operands(n).every(constantPoint)
+    );
+  }
   const coordinates = new Map<number, string>();
+  const equations = new Map<
+    Node,
+    { input: Node; variable: number; rhs: Node }
+  >();
   const residual = new Set<Node>();
   let structural = live.calls.size > 0;
   for (const node of references.keys()) {
     const args = operands(node);
     const mode = service(node);
+    if (mode === 'equation' && args.length === 2 && op(args[0]) === 'Equal') {
+      const [lhs, rhs] = operands(args[0]);
+      const variable = id(args[1]);
+      if (
+        operands(args[0]).length === 2 &&
+        op(lhs) === 'Evaluate' &&
+        operands(lhs).length === 1 &&
+        literal(rhs) !== null &&
+        symbol(args[1]) &&
+        bindings[variable]?.kind === 'unresolved'
+      ) {
+        equations.set(node, { input: operands(lhs)[0], variable, rhs });
+      }
+    }
     if (
       mode ||
       ['Head', 'Tail', 'Same'].includes(operator(node)) ||
@@ -103,14 +132,6 @@ export function symbolicPlan(
   const inputs = new Set<Node>();
   const lists = new Set<Node>();
   const scalars = new Set<Node>();
-  const declarations = new Map<Node, Node>();
-  for (const [index, binding] of bindings.entries()) {
-    if (binding.kind !== 'local' && binding.kind !== 'program') continue;
-    const decl = facts.definition(index);
-    if (!decl || operator(decl) !== 'Declare') continue;
-    const init = initializer(decl);
-    if (init !== undefined) declarations.set(init, operands(decl)[0]);
-  }
   const reject = (x: Node): never => {
     throw new UnsupportedProgram(x, 'Cannot prove a closed symbolic use.');
   };
@@ -118,12 +139,33 @@ export function symbolicPlan(
   // A dependency can widen from scalar to vector, or lose evidence
   // that a coefficient consumer will see a polynomial.
   function trace(variable: number) {
-    type Flow = { vector: boolean; general: boolean };
+    // Keep a path to the symbolic cell. A read of a sibling field
+    // carries no dependency, even when the record is itself in a list.
+    type Flow = {
+      vector: boolean;
+      general: boolean;
+      member?: { tag: string; key: string | number; value: Flow };
+    };
+    function wrap(value: Flow, tag: string, key: string | number): Flow {
+      return {
+        vector: tag === 'List',
+        general: value.general,
+        member: { tag, key, value },
+      };
+    }
+    function item(flow: Flow): Flow {
+      return flow.member?.value ?? { vector: false, general: flow.general };
+    }
+    function collection(flow: Flow): Flow {
+      return flow.member || flow.vector
+        ? wrap(flow, 'List', 0)
+        : { vector: true, general: flow.general };
+    }
     type Frame = {
       mapped?: number;
       call?: Node;
       parent?: Frame;
-      seen: Map<Node, Flow>;
+      seen: Map<Node, Set<string>>;
     };
     let frame: Frame = { seen: new Map() };
     const pending: [Node, Flow, Frame][] = [];
@@ -142,11 +184,23 @@ export function symbolicPlan(
     let transform = false;
     let observed = false;
     function reads(name: Node, flow: Flow) {
+      if (operator(name) === 'Typed') name = operands(name)[0];
+      if (operator(name) === 'Tuple' && flow.member?.tag === 'Tuple') {
+        const field =
+          operands(name)[Number(flow.member.key) - 1] ?? reject(name);
+        reads(field, flow.member.value);
+        return;
+      }
       if (!symbol(name)) reject(name);
       if (!immutable(name)) {
         if (bindings[id(name)]?.kind !== 'local') reject(name);
         for (const use of facts.completeUses(name) ?? reject(name)) {
-          const parent = parents.get(use)!;
+          const parent = parents.get(use) ?? reject(use);
+          if (operator(parent) === 'Tuple' && parents.has(parent)) {
+            const write = parents.get(parent)!;
+            if (operator(write) === 'Assign' && operands(write)[0] === parent)
+              continue;
+          }
           if (
             operator(parent) === 'Declare' ||
             (operator(parent) === 'Assign' && operands(parent)[0] === use)
@@ -169,6 +223,8 @@ export function symbolicPlan(
         }
         continue;
       }
+      if (parent && equations.has(parent) && operands(parent)[1] === x)
+        continue;
       let p: Node | undefined = x;
       while (p && !prepared.has(p)) p = parents.get(p);
       if (p) continue;
@@ -180,23 +236,45 @@ export function symbolicPlan(
       const [x, next, context] = pending.pop()!;
       if (--budget < 0) reject(x);
       frame = context;
-      const prior = frame.seen.get(x);
-      const vector = next.vector || !!prior?.vector;
-      const general = next.general || !!prior?.general;
-      if (prior && prior.vector === vector && prior.general === general)
-        continue;
-      const flow = { vector, general };
-      frame.seen.set(x, flow);
+      const flow = next;
+      const { vector, general, member } = flow;
+      const prior = frame.seen.get(x) ?? new Set<string>();
+      const path = member
+        ? JSON.stringify(flow)
+        : String(+vector + 2 * +general);
+      if (prior.has(path)) continue;
+      // A loop can keep nesting a value. Stop when the dependency
+      // path keeps growing instead of converging on a storage shape.
+      if (path.length > 2048) reject(x);
+      prior.add(path);
+      frame.seen.set(x, prior);
       if (!vector) leaves.add(x);
-      if (op(x) === 'List') vectors.add(x);
-      const name = declarations.get(x);
-      if (name !== undefined) {
-        reads(name, flow);
-        continue;
-      }
+      if (op(x) === 'List' && !member) vectors.add(x);
       const p = parents.get(x) ?? reject(x);
+      if (
+        operator(p) === 'KeyValuePair' &&
+        symbol(operands(p)[0]) === 'value'
+      ) {
+        const dict = parents.get(p) ?? reject(p);
+        const decl = parents.get(dict) ?? reject(dict);
+        if (operator(decl) === 'Declare' && initializer(decl) === x) {
+          reads(operands(decl)[0], flow);
+          continue;
+        }
+      }
       const head = op(p);
       const args = operands(p);
+      const layout = layouts.get(operator(p));
+      if (layout && typeof head !== 'number') {
+        if (
+          args.length !== layout.fields.length ||
+          args.some((a) => ['NamedArgument', 'Spread'].includes(operator(a)))
+        )
+          reject(p);
+        needed = true;
+        follow(p, wrap(flow, operator(p), layout.fields[args.indexOf(x)]));
+        continue;
+      }
       if (typeof head === 'number') {
         const def = facts.definition(head) ?? reject(p);
         const fn = operands(def)[1];
@@ -218,6 +296,7 @@ export function symbolicPlan(
       }
       const mode = service(p);
       if (mode) {
+        if (member && mode !== 'linear') reject(p);
         // Expand and Simplify can disappear into a closed IR kernel.
         // Keep them live when a structural observation also needs them.
         transform = true;
@@ -234,6 +313,13 @@ export function symbolicPlan(
               'Expected the same polynomial coordinate.'
             );
           operations.add(p);
+          continue;
+        }
+        if (mode === 'equation') reject(p);
+        if (mode === 'linear') {
+          if (args.length !== 2 || !vector) reject(p);
+          operations.add(p);
+          follow(p, { vector: true, general: true });
           continue;
         }
         if (typeof mode === 'object') {
@@ -286,6 +372,16 @@ export function symbolicPlan(
         }
         case 'Evaluate': {
           const call = parents.get(p) ?? reject(p);
+          if (member && !vector) reject(p);
+          const solver = parents.get(call);
+          const eq = solver && equations.get(solver);
+          if (solver && eq) {
+            if (eq.input !== x || eq.variable !== variable || vector || member)
+              reject(solver);
+            needed = true;
+            operations.add(solver);
+            continue;
+          }
           if (live.consumers.has(call)) {
             needed = true;
             continue;
@@ -325,7 +421,7 @@ export function symbolicPlan(
             );
           for (const point of pair.slice(1))
             if (
-              literal(point) === null &&
+              !constantPoint(point) &&
               (!facts.passiveRule(point) || facts.shape(point) !== 'real')
             )
               reject(point);
@@ -357,8 +453,59 @@ export function symbolicPlan(
           nativeStores.add(x);
           continue;
         }
+        case 'Typed':
+          if (x !== args[0]) reject(p);
+          follow(p, flow);
+          continue;
+        case 'KeyValuePair': {
+          const dict = parents.get(p) ?? reject(p);
+          const key = stringValue(args[0]);
+          if (!key || x !== args[1] || op(dict) !== 'Dictionary') reject(p);
+          needed = true;
+          follow(dict, wrap(flow, 'Dictionary', key!));
+          continue;
+        }
+        case 'Field':
+          if (!member || args[0] !== x || args.length !== 2) reject(p);
+          if (member!.key === stringValue(args[1])) follow(p, member!.value);
+          continue;
+        case 'Tuple':
+          needed = true;
+          if (args.some((a) => operator(a) === 'Spread')) reject(p);
+          follow(p, wrap(flow, 'Tuple', args.indexOf(x) + 1));
+          continue;
+        case 'MatchesType':
+          if (!member || args[0] !== x) reject(p);
+          continue;
+        case 'Flatten':
+          if (
+            args[0] !== x ||
+            args.length !== 2 ||
+            literal(args[1]) !== 1 ||
+            !vector ||
+            !item(flow).vector
+          )
+            reject(p);
+          follow(p, item(flow));
+          continue;
+        case 'Pipe': {
+          const stage = args[1];
+          if (
+            args[0] !== x ||
+            !vector ||
+            op(stage) !== 'Filter' ||
+            operands(stage).length !== 1
+          )
+            reject(p);
+          const fn = operands(stage)[0];
+          if (operator(fn) !== 'Function' || operands(fn).length !== 2)
+            reject(p);
+          reads(operands(fn)[1], item(flow));
+          follow(p, flow);
+          continue;
+        }
         case 'Assign':
-          if (x !== args[1] || !symbol(args[0])) reject(p);
+          if (x !== args[1]) reject(p);
           reads(args[0], flow);
           continue;
         case 'Spread':
@@ -367,12 +514,12 @@ export function symbolicPlan(
             !['Apply', 'List'].includes(operator(parents.get(p) ?? reject(p)))
           )
             reject(p);
-          follow(p, { vector: false, general });
+          follow(p, item(flow));
           continue;
         case 'Head':
         case 'Tail':
           // Core observes a call as written and a name by value.
-          if (args.length !== 1 || !symbol(x) || vector) reject(p);
+          if (args.length !== 1 || !symbol(x) || vector || member) reject(p);
           operations.add(p);
           needed = true;
           if (head === 'Tail') {
@@ -396,7 +543,7 @@ export function symbolicPlan(
         case 'Last':
         case 'Rest':
           if (args.length !== 1 || !vector) reject(p);
-          follow(p, { vector: head === 'Rest', general });
+          follow(p, head === 'Rest' ? flow : item(flow));
           continue;
         case 'MatchCase':
           if (args.at(-1) !== x) reject(p);
@@ -407,6 +554,27 @@ export function symbolicPlan(
           needed = true;
           for (const arm of args.slice(1)) {
             const [pattern] = operands(arm);
+            if (member) {
+              if (symbol(pattern) === '_') continue;
+              const variants =
+                operator(pattern) === 'Alternatives'
+                  ? operands(pattern)
+                  : [pattern];
+              for (const variant of variants) {
+                const fields =
+                  layouts.get(operator(variant))?.fields ?? reject(variant);
+                if (operator(variant) !== member.tag) continue;
+                const part =
+                  operands(variant)[fields.indexOf(String(member.key))] ??
+                  reject(variant);
+                if (symbol(part) === '_') continue;
+                if (!symbol(part)?.startsWith('_') || id(part) < 0)
+                  reject(part);
+                for (const use of facts.matched(id(part)))
+                  if (use !== part) follow(use, member.value);
+              }
+              continue;
+            }
             if (symbol(pattern) === '_') continue;
             if (
               operands(arm).length !== 2 ||
@@ -427,7 +595,7 @@ export function symbolicPlan(
           continue;
         case 'Element':
           if (
-            args.length !== 2 ||
+            ![2, 3].includes(args.length) ||
             args[1] !== x ||
             !vector ||
             !['Loop', 'Comprehension'].includes(
@@ -435,22 +603,41 @@ export function symbolicPlan(
             )
           )
             reject(p);
-          reads(args[0], { vector: false, general });
+          reads(args[0], item(flow));
           continue;
         case 'Length':
           if (!vector || args.length !== 1) reject(p);
           continue;
-        case 'At':
+        case 'At': {
+          if (args[0] !== x || args.length !== 2) reject(p);
+          if (member && !vector) {
+            const key =
+              member.tag === 'Tuple' ? literal(args[1]) : stringValue(args[1]);
+            if (
+              key === null ||
+              key === undefined ||
+              (typeof key === 'number' &&
+                (!Number.isSafeInteger(key) || key <= 0))
+            )
+              reject(p);
+            if (member.key === key) follow(p, member.value);
+            continue;
+          }
+          const index = args[1];
           if (
             !vector ||
-            args[0] !== x ||
-            args.length !== 2 ||
-            (!Number.isSafeInteger(machineValue(args[1])) &&
-              bindings[id(args[1])]?.form !== 'loop')
+            (!Number.isSafeInteger(literal(index)) &&
+              bindings[id(index)]?.form !== 'loop' &&
+              !(
+                op(index) === 'Add' &&
+                bindings[id(operands(index)[0])]?.form === 'loop' &&
+                literal(operands(index)[1]) !== null
+              ))
           )
             reject(p);
-          follow(p, { vector: false, general });
+          follow(p, item(flow));
           continue;
+        }
         case 'Sin':
         case 'Cos':
         case 'Exp':
@@ -524,8 +711,7 @@ export function symbolicPlan(
           observed = true;
           continue;
         case 'List':
-          if (vector) reject(p);
-          follow(p, { vector: true, general });
+          follow(p, collection(flow));
           continue;
         case 'Map': {
           // The source feeds the lexical parameter. Only a symbolic result
@@ -547,7 +733,7 @@ export function symbolicPlan(
               reject(p);
             frame = { mapped: id(fn), call: p, parent: frame, seen: new Map() };
             needed = true;
-            reads(operands(literal)[1], { vector: false, general });
+            reads(operands(literal)[1], item(flow));
             continue;
           }
           if (
@@ -559,12 +745,12 @@ export function symbolicPlan(
           )
             reject(p);
           needed = true;
-          reads(operands(fn)[1], { vector: false, general });
+          reads(operands(fn)[1], item(flow));
           continue;
         }
         case 'Comprehension':
-          if (args[0] !== x || vector) reject(p);
-          follow(p, { vector: true, general });
+          if (args[0] !== x) reject(p);
+          follow(p, collection(flow));
           continue;
         case 'Block':
           if (args.at(-1) !== x) reject(p);
@@ -581,9 +767,8 @@ export function symbolicPlan(
             operands(def).length === 2 &&
             args.length === 2
           ) {
-            if (vector) reject(def);
             needed = true;
-            follow(def, { vector: true, general });
+            follow(def, collection(flow));
             continue;
           }
           if (
@@ -599,8 +784,7 @@ export function symbolicPlan(
           if (operator(def) !== 'DefineFunction') reject(p);
           const target = operands(def)[0];
           if (frame.mapped === id(target)) {
-            if (vector) reject(p);
-            follow(frame.call!, { vector: true, general }, frame.parent);
+            follow(frame.call!, collection(flow), frame.parent);
             continue;
           }
           const uses = facts.completeUses(target) ?? reject(p);
@@ -620,7 +804,7 @@ export function symbolicPlan(
             for (const use of uses) {
               if (op(use) === id(target)) follow(use, flow);
               else if (operands(parents.get(use)!)[0] === use && !vector)
-                follow(parents.get(use)!, { vector: true, general });
+                follow(parents.get(use)!, collection(flow));
               else reject(use);
             }
           continue;
@@ -628,7 +812,7 @@ export function symbolicPlan(
         default:
           reject(p);
       }
-      if (!facts.library(p)) reject(p);
+      if (!facts.library(p) || member) reject(p);
       operations.add(p);
       const reduced = head === 'Sum' || head === 'Product';
       const broadcast = args.some(
@@ -644,6 +828,15 @@ export function symbolicPlan(
       });
     }
 
+    // A periodic solution family cannot cross the numeric root boundary.
+    // Conservatively keep a coordinate with transcendental uses out of it.
+    if (
+      [...operations].some((n) => equations.has(n)) &&
+      [...operations].some((n) =>
+        ['Sin', 'Cos', 'Erf', 'Exp', 'Apply'].includes(operator(n))
+      )
+    )
+      reject([...operations].find((n) => equations.has(n))!);
     return {
       vectors,
       leaves,
@@ -702,6 +895,11 @@ export function symbolicPlan(
       if (
         machineValue(item) === null &&
         !scalars.has(item) &&
+        !(
+          op(item) === 'Spread' &&
+          op(operands(item)[0]) === 'Repeat' &&
+          literal(operands(operands(item)[0])[0]) !== null
+        ) &&
         facts.shape(item) !== 'real'
       )
         reject(item);
@@ -754,12 +952,15 @@ export function symbolicPlan(
     services,
     substitutions,
     patterns,
+    equations: new Set([...equations.keys()].filter((node) => sites.has(node))),
     firstInput: inputs.values().next().value!,
     // Only these sites emit a call. Lists, aliases and functions keep
     // their ordinary lexical representation.
     operation(node: Node) {
       if (inputs.has(node))
         return { id: coordinate(id(node)), kind: 'variable' } as const;
+      const eq = equations.get(node);
+      if (eq && sites.has(node)) return { kind: 'equation', ...eq } as const;
       if (live.calls.has(node))
         return { kind: 'replace', closed: !residual.has(node) } as const;
       if (live.consumers.has(node))
@@ -776,7 +977,9 @@ export function symbolicPlan(
           kind: 'apply',
           held: held.has(node),
           number: nativeStores.has(node),
-          numeric: !services.has(operator(node)),
+          numeric:
+            !services.has(operator(node)) ||
+            services.get(operator(node)) === 'linear',
         } as const;
       return;
     },

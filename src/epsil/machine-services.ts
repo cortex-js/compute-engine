@@ -58,7 +58,7 @@ accepts(
   1,
   1,
   `ListFrom Length IsEmpty Rest Most Reverse Utf8 UnicodeScalars Characters
-  ToUpperCase ToLowerCase Tally IdentityMatrix Eigenvalues GraphemeClusters
+  ToUpperCase ToLowerCase Tally IdentityMatrix GraphemeClusters
   BitCount BitLength NthPrime ChiSquareDistribution _ScalarIndex DictionaryFrom
   Keys Values AssertPresent IsError Timing QuantityMagnitude
   Shape Trace Det Determinant Inverse ConjugateTranspose Re Im Simplify Conjugate Real Sinc Zeros IsTrue IsMissing Not Counts SetFrom

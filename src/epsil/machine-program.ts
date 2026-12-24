@@ -116,7 +116,7 @@ export function lowerMachineProgram(
   const { formulas, analytic } = plan;
   const materialized = formulas.materialized;
   if (host && materialized) fail(materialized.firstInput);
-  const core = host ? undefined : prepareCoreCalls(plan.kernels, engine);
+  const core = host ? undefined : prepareCoreCalls(plan.kernels, engine, materialized?.equations);
   if (analytic.sites.size) {
     if (host) fail(analytic.sites.keys().next().value!);
     prelude.push('const derivatives=[' + analytic.kernels.join(',') + '];');
@@ -560,6 +560,9 @@ export function lowerMachineProgram(
       const read = (x: Node) => expr(
         operation.kind === 'apply' && !operation.numeric && operator(x) === 'Evaluate' ? operands(x)[0] : x, env
       );
+      if (operation.kind === 'equation')
+        return provider + '.solve(' + read(operation.input) + ',' +
+          operation.variable + ',' + read(operation.rhs) + ')';
       if (operation.kind === 'rule' || operation.kind === 'replace') {
         const args = operands(node);
         if (operation.kind === 'rule' && operation.quoted)

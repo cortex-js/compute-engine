@@ -1,3 +1,4 @@
+import { registerNumericServices } from './machine-alternatives.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import type { MathJsonExpression } from '../../math-json/types.js';
 // complex-cartesian (constructor) = re + i * im
@@ -1091,3 +1092,5 @@ export const COMPLEX_LIBRARY: SymbolDefinitions[] = [
     },
   },
 ];
+
+registerNumericServices(COMPLEX_LIBRARY, { Argument: [1, 1, 'complex'] });
