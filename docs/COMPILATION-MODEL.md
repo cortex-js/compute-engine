@@ -249,6 +249,9 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - structured Epsil program (plausible?): `let u = "km"; print(quantity(3, u))`
   prints `3 km`, and the interpreter, which reads `u` as the name of a unit,
   prints `3 u`. Write `quantity(3, Evaluate(u))`.
+- structured Epsil program (crafted): a sum of two units of the same scale has
+  the unit of the first term: `print(1 kg*m/s^2 + 1 N)` prints `2 kg⋅m/s^2`, and
+  the interpreter, which orders the terms, prints `2 N`.
 - structured Epsil program (plausible?): `print(map(t, 1..k))`, with `t` a
   function that changes a variable and `k` a variable that is assigned 20000
   while the program runs, calls `t` 20000 times. The interpreter does not list

@@ -46,10 +46,15 @@ function oneUnitText(unit: UnitExpression): string {
   return text;
 }
 
-/** The text of a quantity whose magnitude has the text `magnitude`. */
-export function quantityText(magnitude: string, unit: UnitExpression): string {
-  return oneUnitText(unit).replace(
-    /^(quantity\()?1/,
-    (_, call = '') => call + magnitude
-  );
+/** The text of a quantity whose magnitude has the text `magnitude`. No unit can
+ * follow a magnitude that is not real: `quantity((1 + i), m)`. */
+export function quantityText(
+  magnitude: string,
+  unit: UnitExpression,
+  isReal: boolean
+): string {
+  const text = oneUnitText(unit);
+  if (!isReal && text.startsWith('1 '))
+    return `quantity(${magnitude}, ${text.slice(2)})`;
+  return text.replace(/^(quantity\()?1/, (_, call = '') => call + magnitude);
 }

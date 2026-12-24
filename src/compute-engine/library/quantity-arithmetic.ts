@@ -54,6 +54,7 @@ import {
   unitExpressionFromFactors,
   type UnitExpression,
 } from './unit-data.js';
+import { gcd } from '../numerics/numeric-bigint.js';
 import {
   isMeasurement,
   measurementAdd,
@@ -251,29 +252,13 @@ export function quantityAdd(
   }
   if (quantities.length === 0) return undefined;
 
-  // A sum of differences with a compound one (`deltaK⋅kW⋅s/J`) has no
-  // reading and no offset: it takes the ordinary path, which keeps the
-  // compound unit and accepts a scale with no exact value.
-  const compoundDifferences =
-    unitExprs.every(isTemperatureInterval) &&
-    unitExprs.some((ue) => typeof ue !== 'string');
-  if (
-    !compoundDifferences &&
-    unitExprs.some(
-      (ue) => isTemperatureInterval(ue) || isTemperatureReading(ue)
-    )
-  ) {
+  if (holdsTemperature(unitExprs)) {
     const negated = negatedTemperatures(
       quantities,
       unitExprs,
       rawOps?.length === ops.length ? rawOps : undefined
     );
-    if (
-      negated.some(Boolean) ||
-      unitExprs.some(
-        (u) => isTemperatureInterval(u) || u === 'degC' || u === 'degF'
-      )
-    )
+    if (isTemperatureSum(unitExprs, negated))
       return temperatureSum(ce, quantities, unitExprs, negated);
   }
 
@@ -452,6 +437,48 @@ export function isNegatedOperand(
 }
 
 /**
+ * True when a unit of a sum is a temperature reading or a difference, so
+ * that the sum can need `temperatureSumMap()`.
+ *
+ * A sum of differences with a compound one (`deltaK⋅kW⋅s/J`) has no reading
+ * and no offset: it is an ordinary sum, which keeps the compound unit and
+ * accepts a scale with no exact value.
+ */
+export function holdsTemperature(
+  unitExprs: ReadonlyArray<UnitExpression>
+): boolean {
+  return (
+    unitExprs.some(
+      (ue) => isTemperatureInterval(ue) || isTemperatureReading(ue)
+    ) &&
+    !(
+      unitExprs.every(isTemperatureInterval) &&
+      unitExprs.some((ue) => typeof ue !== 'string')
+    )
+  );
+}
+
+/**
+ * True when a sum whose units satisfy `holdsTemperature()` follows
+ * `temperatureSumMap()`. A sum of readings on scales with no offset, none of
+ * them negated (`300 K + 1 mK`), is an ordinary sum.
+ */
+export function isTemperatureSum(
+  unitExprs: ReadonlyArray<UnitExpression>,
+  negated: ReadonlyArray<boolean>
+): boolean {
+  return (
+    negated.some(Boolean) ||
+    unitExprs.some(
+      (u) => isTemperatureInterval(u) || u === 'degC' || u === 'degF'
+    )
+  );
+}
+
+/**
+ * The unit of a sum of temperatures, the factor that converts each term to
+ * that unit, and the offset to add to the sum of the converted terms.
+ *
  * Add readings in kelvin, except when shifting a single reading by
  * intervals. Then keep its scale. A difference of readings uses the
  * positive term's interval scale. Count signs before applying offsets
@@ -459,26 +486,24 @@ export function isNegatedOperand(
  *
  * The magnitudes already carry their signs. Apply those signs to the
  * offsets too, and sum the offsets exactly before rounding once.
+ *
+ * The result is `null` when a reading is subtracted from differences only,
+ * and `undefined` when a unit has no exact conversion. The runtime of a
+ * structured Epsil program uses the same map.
  */
-function temperatureSum(
-  ce: ComputeEngine,
-  quantities: ReadonlyArray<QuantityExpr>,
+export function temperatureSumMap(
   unitExprs: ReadonlyArray<UnitExpression>,
   negated: ReadonlyArray<boolean>
-): Expression | undefined {
+):
+  | { unit: string; factors: [bigint, bigint][]; offset: [bigint, bigint] }
+  | null
+  | undefined {
   const readings = unitExprs.filter((ue) => !isTemperatureInterval(ue));
   const positive = unitExprs.filter(
     (ue, i) => !isTemperatureInterval(ue) && !negated[i]
   );
-  if (readings.length === 1 && positive.length === 0 && quantities.length > 1) {
-    const reading = unitExprs.indexOf(readings[0]);
-    const interval = unitExprs.findIndex(isTemperatureInterval);
-    return incompatibleUnits(
-      ce,
-      quantities[reading].op2,
-      quantities[interval].op2
-    );
-  }
+  if (readings.length === 1 && positive.length === 0 && unitExprs.length > 1)
+    return null;
   let result = 'K';
   if (readings.length === 0) {
     result = unitExprs.includes('deltaK') ? 'deltaK' : 'deltaF';
@@ -492,12 +517,11 @@ function temperatureSum(
     result === 'deltaF' ? 'degF' : result === 'deltaK' ? 'K' : result;
   const intervalTarget =
     target === 'degF' ? 'deltaF' : target === 'degC' ? 'deltaK' : target;
-  const unit = ce.symbol(result, { autoDeclare: false });
 
   // For intervals use only the slope of the target scale.
   const factors: [bigint, bigint][] = [];
   let offset: [bigint, bigint] = [0n, 1n];
-  for (let i = 0; i < quantities.length; i++) {
+  for (let i = 0; i < unitExprs.length; i++) {
     const ue = unitExprs[i];
     const map = exactUnitConversion(
       ue,
@@ -506,11 +530,37 @@ function temperatureSum(
     if (map === null || map.piPower !== 0) return undefined;
     factors.push(map.factor);
     const [on, od] = map.offset;
-    offset = [
-      offset[0] * od + (negated[i] ? -on : on) * offset[1],
-      offset[1] * od,
-    ];
+    const n = offset[0] * od + (negated[i] ? -on : on) * offset[1];
+    const d = offset[1] * od;
+    // Reduce the fraction at each term: in a long sum, the numerator and the
+    // denominator would each be infinite as a double.
+    const g = gcd(n < 0n ? -n : n, d);
+    offset = [n / g, d / g];
   }
+  return { unit: result, factors, offset };
+}
+
+/** The sum of `quantities`, some of them temperatures or differences, by
+ * `temperatureSumMap()`. */
+function temperatureSum(
+  ce: ComputeEngine,
+  quantities: ReadonlyArray<QuantityExpr>,
+  unitExprs: ReadonlyArray<UnitExpression>,
+  negated: ReadonlyArray<boolean>
+): Expression | undefined {
+  const map = temperatureSumMap(unitExprs, negated);
+  if (map === undefined) return undefined;
+  if (map === null) {
+    const reading = unitExprs.findIndex((ue) => !isTemperatureInterval(ue));
+    const interval = unitExprs.findIndex(isTemperatureInterval);
+    return incompatibleUnits(
+      ce,
+      quantities[reading].op2,
+      quantities[interval].op2
+    );
+  }
+  const { factors, offset } = map;
+  const unit = ce.symbol(map.unit, { autoDeclare: false });
   const hasOffset = offset[0] !== 0n;
 
   if (usesExpressionArithmetic(quantities.map((q) => q.op1))) {

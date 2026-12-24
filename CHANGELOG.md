@@ -105,6 +105,23 @@
   the program itself, outside a function, throws the error when another
   statement follows it.
 
+- **A structured compiled program adds quantities and temperatures as the
+  interpreter does** (CE-4483). In a program compiled with `structured: true`:
+  - A sum has the unit with the largest scale: `3 m + 2 km` gave `2003 m`, and
+    now gives `2.003 km`.
+  - A difference of two temperatures is an interval, and a sum of two readings
+    is in kelvin: `20 degC - 15 degC` gave `5 degC`, and now gives `5 deltaK`;
+    `3 degC + 2 degC` gave `5 degC`, and now gives `551.3 K`.
+  - A product, a quotient, a power, a negation, `abs` and an order comparison
+    read a temperature in kelvin: `2 * 100 degC` gave `200 degC`, and now gives
+    `746.3 K`; `5 degC > 100 K` was `false`, and is now `true`.
+  - A dimensionless quantity scales a temperature: `300 K * 50 percent` gave
+    `15000 K⋅percent`, and now gives `150 K`. A dimensionless product or quotient
+    is a number: `50 percent * 50 percent` is `0.25`.
+
+- **A sum of about 250 or more decimal readings in `degC` or `degF` is no longer
+  `NaN`.** `sum([quantity(k * 1.5, "degC") for k in 1..250])` is `115350 K`.
+
 - **`groupBy` and `counts` give the same keys in a structured compiled program
   as in the interpreter** (CE-4513). In a program compiled with
   `structured: true`, `groupBy([1, 5], x => x > 3)` gave

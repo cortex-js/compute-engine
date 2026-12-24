@@ -653,6 +653,163 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// CE-4483. The program holds the exact 5513/10 as a decimal number.
+test('a sum of quantities has the unit and the value of the interpreter', () => {
+  const source =
+    'print(quantityMagnitude(quantity(3, "m") + quantity(2, "km")))\n' +
+    'print(quantity(20, "degC") - quantity(15, "degC"))\n' +
+    'print(quantity(3, "degC") + quantity(2, "degC"))\n42';
+  expect(printed(source)).toEqual({
+    interpreted: ['2.003', '5 deltaK', 'quantity(5513/10, K)'],
+    compiled: ['2.003', '5 deltaK', '551.3 K'],
+    value: 42,
+  });
+});
+
+// CE-4483. An exact magnitude is a fraction in the interpreter and a decimal
+// number in the program, so these cases have magnitudes that print the same.
+test.each([
+  ['a sum of a list', 'sum([quantity(3, "m"), quantity(2, "km")])', '2.003 km'],
+  ['three units', '3 cm + 2 m - 1 km', '-0.99797 km'],
+  ['compound units', '3 km/h + 1 m/s', '1.8333333333333335 m/s'],
+  ['kelvins', '300 K - 280 K', '20 deltaK'],
+  ['kelvins with no subtraction', '300 K + 1 mK', '300.001 K'],
+  ['a negative number of kelvins', 'sum([300 K, -280 K])', '20 deltaK'],
+  ['two scales', '68 degF - 10 degC', '18 deltaF'],
+  ['a reading and a difference', '5 deltaK + 20 degC', '25 degC'],
+  ['a computed temperature', '8 J / (4 J/K) - 1 K', '1 deltaK'],
+  ['a negated reading', '-(5 degC) + 20 degC', '15 deltaK'],
+  // The terms of nested sums are added at once.
+  ['a nested sum', '20 degC - (5 degC + 3 deltaK)', '12 deltaK'],
+  ['a difference first', '5 deltaK - 20 degC + 30 degC', '15 deltaK'],
+  ['a negated sum', '-(5 degC - 3 degC)', '-2 deltaK'],
+  // An added negation is evaluated before the sum.
+  ['a negated sum in a sum', '-(5 degC - 3 degC) + 20 degC', '18 degC'],
+  ['a product of a sum', '20 degC + 2 * (10 degC - 5 degC)', '30 degC'],
+  ['a quotient of a sum', '(20 degC - 5 degC) / 3 + 10 degC', '15 degC'],
+  ['a degree in a compound unit', '3 degC/m * 2 m', '6 deltaK'],
+  ['an order', '5 degC > 100 K', 'true'],
+  // A dimensionless quantity scales a temperature as a number does.
+  ['a percentage of a temperature', '300 K * 50 percent', '150 K'],
+  ['a quotient by a percentage', '300 K / (50 percent)', '600 K'],
+  [
+    'a difference of percentages',
+    '300 K * 20 percent - 300 K * 10 percent',
+    '30 deltaK',
+  ],
+  ['a percentage of a length', '10 m * 50 percent', '500 m⋅percent'],
+  ['a product of a list', 'product([2 K, 3 K])', '6 K^2'],
+  [
+    'a product of a list, from left to right',
+    'product([300 K, 50 percent, 2 m])',
+    '300 K⋅m',
+  ],
+  // The factors of nested products are multiplied at once.
+  [
+    'percentages of a power',
+    'quantityMagnitude(50 percent * 80 percent * 100 W)',
+    '400000',
+  ],
+  [
+    'a grouped product',
+    '100 W * (50 percent * 80 percent)',
+    '400000 W⋅percent^2',
+  ],
+  [
+    'a percentage of a temperature and a length',
+    '300 K * 50 percent * 2 m',
+    '30000 K⋅m⋅percent',
+  ],
+  ['a dimensionless product', '50 percent * 50 percent', '0.25'],
+  ['a dimensionless product of a list', 'product([2 rad, 3 rad])', '6'],
+  ['a dimensionless quotient', '1 J / (1 N*m)', '1'],
+  ['a level', '3 dB * 2 dB', '6 dB^2'],
+  [
+    'a long sum of decimal readings',
+    'sum([quantity(k * 1.5, "degC") for k in 1..250])',
+    '115350 K',
+  ],
+])('a sum of quantities: %s (CE-4483)', (_name, expression, text) => {
+  expect(printed(`print(${expression})\n42`)).toEqual({
+    interpreted: [text],
+    compiled: [text],
+    value: 42,
+  });
+});
+
+test.each([
+  ['20 degC + 5 degC - 3 degC', '295.15 K'],
+  ['20 degC - 5 degC - 3 degC', '-261.15 K'],
+  ['20 degC - (5 degC - 3 degC)', '291.15 K'],
+  ['20 degC - (5 degC + 3 degC)', '-261.15 K'],
+  ['20 degC + -(5 degC + 3 degC)', '-261.15 deltaK'],
+  ['20 degC - 5 K', '288.15 deltaK'],
+  ['sum([20 degC, 10 degC, 5 deltaK])', '581.3 K'],
+  ['2 * 100 degC', '746.3 K'],
+  ['100 degC / 2', '186.575 K'],
+  ['2 J/K * 100 degC', '746.3 J'],
+  ['abs(-5 degC)', '268.15 K'],
+  ['product([20 degC])', '293.15 K'],
+])('a temperature as a decimal number: %s (CE-4483)', (expression, text) => {
+  const { interpreted, compiled } = printed(`print(N(${expression}))\n42`);
+  expect(interpreted).toEqual([text]);
+  expect(compiled).toEqual([text]);
+});
+
+test('a sum of quantities in variables and cells (CE-4483)', () => {
+  const source =
+    'let s = 3 m\ns += 2 km\nprint(s)\n' +
+    'let t = 20 degC\nt += 5 deltaK\nprint(t)\nt -= 10 degC\nprint(t)\n' +
+    'let xs = [1 m, 2 m]\nxs[1] += 2 km\nprint(xs)\n' +
+    'function f(a, b, c) { a - b + c }\n' +
+    'print(f(20 degC, 5 degC, 3 deltaK), f(1, 2, 3))\n42';
+  const text = [
+    '2.003 km',
+    '25 degC',
+    '15 deltaK',
+    '[2.001 km,2 m]',
+    '18 deltaK 2',
+  ];
+  expect(printed(source)).toEqual({
+    interpreted: text,
+    compiled: text,
+    value: 42,
+  });
+});
+
+test('a nested sum of temperatures with a computed unit (CE-4483)', () => {
+  const source =
+    'let u = stringJoin(["deg", "C"])\n' +
+    'let t = quantity(10, Evaluate(u))\nprint(N(t + t - t))\n42';
+  const { interpreted, compiled } = printed(source);
+  expect(interpreted).toEqual(['283.15 K']);
+  expect(compiled).toEqual(['283.15 K']);
+});
+
+// The code that adds all the terms at once is only for a program that can hold
+// a temperature.
+test.each([
+  ['function f(a, b, c) { a - b + c }\nprint("K", f(3 m, 2 m, 1 m))', false],
+  ['let K = 1\nfunction f(a, b, c) { a - b + c }\nprint(f(K, 2, 3))', false],
+  ['function f(a, b, c) { a - b + c }\nprint(f(3 K, 2 K, 1 K))', true],
+  ['function f(a, b) { a - b + gasConstant }\nprint(f(1, 2))', true],
+])('the terms of a nested sum: %s (CE-4483)', (source, together) => {
+  const compilation = compileEpsil(source, { structured: true });
+  if (compilation.kind !== 'compiled') throw Error(compilation.message);
+  expect(compilation.program.code.includes('R.temperatures')).toBe(together);
+});
+
+test.each([
+  // The interpreter has an error for the first one.
+  'print(5 deltaK - 20 degC)',
+  'print(quantity(1 + i, "m") + quantity(1, "m"))',
+])('a sum of quantities that has no value throws: %s', (source) => {
+  const compilation = compileEpsil(source, { structured: true });
+  if (compilation.kind !== 'compiled') throw Error(compilation.message);
+  const entry = compilation.program.link({ log: () => {} });
+  expect(() => entry.run()).toThrow(TypeError);
+});
+
 test('a condition names the groups `True` and `False` (CE-4513)', () => {
   const text = ['{"False" -> [1], "True" -> [5]}'];
   expect(printed('print(groupBy([1, 5], x => x > 3))\n42')).toEqual({

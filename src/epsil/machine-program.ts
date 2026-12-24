@@ -36,7 +36,17 @@ import { machineRuntime } from './machine-runtime.js';
 
 import { lowerPattern, UnsupportedProgram } from './machine-patterns.js';
 import { shadowsLibraryName } from '../compute-engine/library-shadowing.js';
-import { getUnitScale, type UnitExpression } from '../compute-engine/numerics/unit-data.js';
+import {
+  flattenUnitFactors,
+  getExpressionDimension,
+  getExpressionScale,
+  getUnitScale,
+  isDimensionless,
+  isTemperatureInterval,
+  parseUnitDSL,
+  type UnitExpression,
+} from '../compute-engine/numerics/unit-data.js';
+import { isTemperatureReading } from '../compute-engine/library/quantity-arithmetic.js';
 export { UnsupportedProgram };
 
 type Scope = Map<string | number, string>;
@@ -1237,6 +1247,8 @@ export function lowerMachineProgram(
         );
       return '(' + read(a) + relation + read(b) + ')';
     }
+    const nested = nestedOperands(node, env);
+    if (nested) return nested;
     const callee = resolve(node, head, env);
     if (sites.evaluation.get(node) === 'reverse') {
       // Evaluate right first but preserve argument positions for subtraction
@@ -1273,6 +1285,139 @@ export function lowerMachineProgram(
       );
     }
     return call(node, env, callee, args.map(argument).join(','));
+  }
+
+  const holdsTemperature = (unit: UnitExpression) =>
+    [...(flattenUnitFactors(unit)?.keys() ?? [])].some(
+      (u) => isTemperatureReading(u) || isTemperatureInterval(u)
+    );
+  const isPlain = (unit: UnitExpression) => {
+    const dimension = getExpressionDimension(unit);
+    return dimension !== null && isDimensionless(dimension);
+  };
+
+  /** True when a quantity of the program can have a unit that satisfies
+   * `inUnit`: the program names one, computes the name of a unit, or reads a
+   * constant with one (`gasConstant`). */
+  const unitsNamed = new Map<(unit: UnitExpression) => boolean, boolean>();
+  function namesUnit(inUnit: (unit: UnitExpression) => boolean): boolean {
+    const known = unitsNamed.get(inUnit);
+    if (known !== undefined) return known;
+    const seen = new Set<string>();
+    /** `undefined` when `n` is not the text or the name of a unit. */
+    const unitHolds = (n: Node): boolean | undefined => {
+      const text = stringValue(n);
+      const unit = text ? parseUnitDSL(text) : staticUnit(n);
+      return unit && getExpressionScale(unit) ? inUnit(unit) : undefined;
+    };
+    const isQuantityName = (n: Node) =>
+      operator(n) === 'Module' && symbol(operands(n)[0]) === 'Quantity';
+    const named = (n: Node): boolean => {
+      const name = symbol(n);
+      if (name) {
+        if (seen.has(name)) return false;
+        seen.add(name);
+        const def = engine().lookupDefinition(name);
+        const value = def && 'value' in def ? def.value?.value : undefined;
+        return (
+          isFunction(value, 'Quantity') && unitHolds(value.op2.json) === true
+        );
+      }
+      const args = operands(n);
+      switch (operator(n)) {
+        // A call of `quantity` or `unitConvert` that computes its unit can
+        // give any unit, and so can `quantity` as a value.
+        case 'Quantity':
+        case 'UnitConvert':
+          return (
+            args.length !== 2 || (unitHolds(args[1]) ?? true) || named(args[0])
+          );
+        case 'Apply':
+          if (!isQuantityName(args[0])) break;
+          return (
+            args.length !== 3 || (unitHolds(args[2]) ?? true) || named(args[1])
+          );
+        case 'Module':
+          return isQuantityName(n);
+        case 'Pipe':
+          if (args[1] && unitHolds(args[1])) return true;
+      }
+      return args.some(named);
+    };
+    const result = statements.some(named);
+    unitsNamed.set(inUnit, result);
+    return result;
+  }
+
+  /** The code of a sum whose terms hold another sum or a negation, in a
+   * program that names a temperature, and of a product of a product, in a
+   * program that names a dimensionless unit. The interpreter adds the terms,
+   * or multiplies the factors, at once. The number of temperatures decides
+   * the unit of the result: `20 degC + 5 degC - 3 degC` is a temperature in
+   * kelvin. Other operands are computed as written. */
+  function nestedOperands(node: Node, env: Scope): string | undefined {
+    const isProduct = operator(node) === 'Multiply';
+    const arities: Record<string, number> = isProduct
+      ? { Multiply: 2 }
+      : { Add: 2, Subtract: 2, Negate: 1 };
+    const isSum = (n: Node) =>
+      Object.hasOwn(arities, operator(n)) &&
+      arities[operator(n)] === operands(n).length &&
+      plan.kernels.library(n) &&
+      !operands(n).some((x) => operator(x) === 'Spread');
+    const leaves = (n: Node): Node[] =>
+      isSum(n) ? operands(n).flatMap(leaves) : [n];
+    // The interpreter evaluates a sum before it negates the result, except in
+    // another sum.
+    if (operator(node) === 'Negate') return;
+    if (!isSum(node) || !operands(node).some(isSum)) return;
+    // A sum with a number has no temperature, and a product needs two
+    // quantities.
+    const numeric = leaves(node).filter(
+      (n) =>
+        machineValue(n) !== null ||
+        sites.checked.get(n)?.type.matches('number') === true
+    ).length;
+    if (isProduct ? leaves(node).length - numeric < 2 : numeric > 0) return;
+    if (!namesUnit(isProduct ? isPlain : holdsTemperature)) return;
+    const terms: string[] = [];
+    const negated: boolean[] = [];
+    const values: string[] = [];
+    // Visit the terms in the order of their evaluation.
+    function visit(n: Node, negative: boolean): string {
+      // `a - (b + c)` has the terms `-b` and `-c`, but `a + -(b + c)` adds the
+      // value of `-(b + c)`.
+      const [first] = operands(n);
+      const whole =
+        operator(n) === 'Negate' &&
+        !negative &&
+        isSum(first) &&
+        operator(first) !== 'Negate';
+      if (whole || !isSum(n)) {
+        const term = fresh();
+        terms.push(term);
+        negated.push(negative);
+        values.push(expr(n, env));
+        return term;
+      }
+      const args = operands(n);
+      const signs = args.map(
+        (_, i) =>
+          negative !==
+          (operator(n) === 'Negate' || (operator(n) === 'Subtract' && i === 1))
+      );
+      const code: string[] = [];
+      const order = args.map((_, i) => i);
+      if (sites.evaluation.get(n) === 'reverse') order.reverse();
+      for (const i of order) code[i] = visit(args[i], signs[i]);
+      return call(n, env, resolve(n, operator(n), env), code.join(','));
+    }
+    const code = visit(node, false);
+    const names = terms.join(',');
+    const together = isProduct
+      ? `R.factors([${names}])`
+      : `R.temperatures([${names}],${JSON.stringify(negated)})`;
+    return `((${names})=>${together}??${code})(${values.join(',')})`;
   }
 
   /** A call that can record that its result is a range or a long lazy view in
