@@ -1,6 +1,6 @@
-import { ComputeEngine } from '../../src/compute-engine';
-import { executeEpsil } from '../../src/epsil/execute-epsil';
-import { checkSource } from '../../src/cli/check';
+import { ComputeEngine } from '../../src/compute-engine.js';
+import { executeEpsil } from '../../src/epsil/execute-epsil.js';
+import { checkSource } from '../../src/cli/check.js';
 
 //
 // The per-statement declared-type check of the static pass
@@ -288,6 +288,33 @@ describe('EPSIL STATIC DECLARED-TYPE CHECK — a value that always fails (CE-436
       'The evaluation of `f12("a")` can give only an error'
     );
   });
+
+  test.each([
+    'if flag { h("a") }',
+    'if flag { h("a") } else { if flag { h("b") } }',
+  ])(
+    'CE-4493: %s can skip the failure and give Missing',
+    (value) => {
+      const source = (flag: boolean) =>
+        'function h(v) { ln(v) }\n' +
+        `let flag = ${flag}\nlet n: number = ${value}\nn`;
+      const checked = checkSource(source(false), 'probe.epsil');
+      expect(checked.diagnostics.filter((d) => d.severity === 'error')).toEqual(
+        []
+      );
+      const skipped = executeEpsil(new ComputeEngine(), source(false));
+      expect(skipped.diagnostics.filter((d) => d.severity === 'error')).toEqual(
+        []
+      );
+      expect(skipped.value?.json).toBe('Missing');
+      const taken = executeEpsil(new ComputeEngine(), source(true));
+      expect(
+        taken.diagnostics
+          .filter((d) => d.severity === 'error')
+          .map((d) => d.message[1])
+      ).toEqual([CAUSE]);
+    }
+  );
 
   test('a declared type that admits an error is not reported', () => {
     expect(

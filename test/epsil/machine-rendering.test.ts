@@ -239,6 +239,12 @@ test.each([
     'print(listFrom(insert(xs, 2, 5)), sort(insert(xs, 2, 5)))',
   ],
   ['a computed operand', 'let a = -xs > -3\nprint(a)'],
+  ['a comparison printed directly', 'print(xs * 2 > xs)'],
+  [
+    'a computed source and a variable read by the callback',
+    'let a = map(x => x + 1, xs + 1)\nlet b = (xs * 2) |> filter(x => x > 1)\n' +
+      'let k = 3\nlet c = filter(xs + 1, x => x > k)\nprint(a, b, c)',
+  ],
   // An assignment lists a view that names a list.
   [
     'a variable',
@@ -462,6 +468,13 @@ test.each([
   `let xs = ${literal}\nprint(xs)\nxs = reverse(xs)`,
   // The canonical form of the sum is the range.
   'print((1..11) + 0)',
+  // CE-4295: arithmetic that disappears can leave the original view.
+  long + 'let a = insert(xs, 1, 5) + 0\nprint(a)',
+  long + 'let a = deleteAt(xs, 1) * 1\nprint(a)',
+  long + 'let a = xs * 2 > xs\nprint(a)',
+  // A view inserted as a single element has its own display rules.
+  long + 'let a = insert(xs, 2, reverse(xs))\nprint(a)',
+  long + 'let a = replaceAt(xs, 2, insert(xs, 1, 5))\nprint(a)',
   // The element can be a range, and then the result is a view.
   'let r = [1..12, 1..3]\nfunction g(i) { append(r[i], 4) }\nprint(g(1))',
   // The program cannot compute the elements.

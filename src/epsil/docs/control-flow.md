@@ -776,6 +776,10 @@ The `else` branch is optional:
 if x > 0 { 1 }
 ```
 
+When the condition is false and there is no `else`, the result is
+`missing`. A typed declaration accepts this result. If the branch would
+fail, the run reports that failure only when it takes the branch.
+
 `else if` chains nest, so an `if` in `else` position is just another
 conditional:
 

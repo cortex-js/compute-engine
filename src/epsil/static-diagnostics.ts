@@ -5743,6 +5743,9 @@ function declaredTypeMismatch(
   // The type `error` says nothing about the failure. A name typed `error` is
   // not a failure of this statement: the statement that sets it fails.
   if (valueType.type === 'error' && isFunction(value)) {
+    // An If without an else has the type of its branch, but can also
+    // give Missing, which a declaration accepts (CE-4493).
+    if (canSkipBranch(value)) return undefined;
     const cause = failureCause(ce, value, describeError);
     return {
       message:
@@ -5763,6 +5766,16 @@ function declaredTypeMismatch(
     value,
     declared: declared.type,
   };
+}
+
+/** Only a conditional that supplies the result can skip the failure. */
+function canSkipBranch(value: ReturnType<ComputeEngine['box']>): boolean {
+  if (isFunction(value, 'Block'))
+    return value.nops > 0 && canSkipBranch(value.ops[value.nops - 1]);
+  return (
+    isFunction(value, 'If') &&
+    (value.nops === 2 || value.ops.slice(1).some(canSkipBranch))
+  );
 }
 
 /** Whether the `nan` arm of `value` can be a `NaN` that passes through from

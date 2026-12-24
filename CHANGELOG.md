@@ -2,6 +2,17 @@
 
 ### Resolved Issues
 
+- **A typed declaration accepts a skipped `if` branch** (CE-4493). With
+  `function h(v) { ln(v) }`, the check of
+  `let n: number = if flag { h("a") }` reported that the evaluation could
+  only fail. When `flag` is false, `n` is `Missing`. When it is true, the
+  run reports the error of `ln`.
+
+- **A structured program prints the ends of a long list mapped or filtered
+  from an arithmetic result** (CE-4295). A stored `map(x => x + 1, xs + 1)`
+  printed all the elements. When the compiler cannot tell how to display a
+  nested view or a comparison of computed lists, it declines before printing.
+
 - **`Solve` finds the roots of an equation that applies a function written in
   place, or a local function in an `if` that is not decided** (CE-4267).
   `solve((z => z + 5)(x) == 2, x)` stayed unevaluated and is now `[-3]`. With
@@ -489,9 +500,8 @@
   `complex | infinity`, got `string` at `a`". The variable keeps its value. The
   same holds for a declaration with a type (`let n: number = ln(v)`) and for a
   tuple pattern, also in a loop or a comprehension (`(a, b) := ln(v)`,
-  `for (a, b) in [(1, 2), ln(v)] { … }`). Not fixed: a declaration at the top
-  level that is refused before the program runs, `let n: number = h("a")` with
-  `function h(v) { ln(v) }`, still names the type `error` (CE-4365).
+  `for (a, b) in [(1, 2), ln(v)] { … }`). See CE-4365 for declarations that
+  fail the static check.
 
 ### Performance
 

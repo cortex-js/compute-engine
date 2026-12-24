@@ -343,6 +343,13 @@ export function planPreviews({
     const [{ reads, long }] = views;
     if (reads === false) return views;
     if (long) {
+      // Comparing two lists can compute both before it builds the view.
+      // Their names then disappear and a store preserves the view.
+      if (COMPARISONS.has(operator(n))) {
+        const inputs = operands(n).filter((x) => !isScalarValue(x));
+        if (inputs.length > 1 && inputs.some((x) => mathHeads.has(operator(x))))
+          return;
+      }
       lists.set(n, 'stored');
       return reads ? listOf(views) : [{ ...views[0], reads: false }];
     }
@@ -373,11 +380,16 @@ export function planPreviews({
   /** Whether the names in a view include a variable that is bound outside
    * it. The value of a local that is only the source of the view has already
    * replaced its name (`replaced`). */
-  function readsVariable(view: Node, replaced?: Node): boolean {
+  function readsVariable(
+    view: Node,
+    replaced?: Node,
+    computed = false
+  ): boolean {
     const inside = new Set<Node>();
     const own = new Set<number>();
     const names = new Set<string>();
     const collect = (n: Node, source: boolean): void => {
+      if (computed && n === replaced) return;
       source ||= n === replaced;
       if (source) inside.add(n);
       const index = references.get(n);
@@ -400,6 +412,7 @@ export function planPreviews({
     collect(view, false);
     let result = false;
     const visit = (n: Node): void => {
+      if (computed && n === replaced) return;
       const index = references.get(n);
       if (index !== undefined && !own.has(index)) {
         const { kind, form } = bindings[index];
@@ -744,7 +757,9 @@ export function planPreviews({
       const node = boxed(n);
       // `xs + 0` and `1 * xs` have the canonical form `xs`.
       if (
-        !values.every(isListOrLong) &&
+        (!values.every(isListOrLong) ||
+          ((head === 'Add' || head === 'Multiply') &&
+            values.some((v) => v?.[0]?.long))) &&
         !(
           node &&
           (TENSORS.has(node.operator) || COMPARISONS.has(node.operator))
@@ -824,7 +839,12 @@ export function planPreviews({
   function sourceReads(n: Node, sources: readonly Node[], env: Environment) {
     const values = sources.map((s) => valueOf(s, env));
     if (values.some((v) => v?.[0]?.reads)) return true;
-    const reads = readsVariable(n, sources[0]);
+    // A fully computed arithmetic source no longer refers to its operands.
+    const computed =
+      isFull(values[0]) &&
+      mathHeads.has(operator(sources[0])) &&
+      isLibrary(sources[0]);
+    const reads = readsVariable(n, sources[0], computed);
     return reads === false &&
       values.some((v) => !v || (v[0] && v[0].reads !== false))
       ? undefined
@@ -951,6 +971,16 @@ export function planPreviews({
         const views = valueOf(x, env);
         // `insert(xs, 1, 1..3)` puts the range in the list.
         const isCell = REBUILDS.has(head) && i > 0;
+        // An inserted view can keep its own preview inside the outer list.
+        // The levels of the source do not describe that element.
+        if (
+          isCell &&
+          i === 2 &&
+          views?.length &&
+          !isRange(views) &&
+          !isArrayVariable(x)
+        )
+          return;
         const items =
           isCell && (canHoldRange(views) || isRange(views))
             ? HOLDS
@@ -974,6 +1004,16 @@ export function planPreviews({
     const named = reads === true && !(held?.long && head !== 'ChunkBy');
     const origin = windows ? 'windows' : 'rebuilt';
     return longView(n, origin, reads, named, list === HOLDS);
+  }
+
+  // A cell assignment also uses ReplaceAt. Arrays have their own display
+  // rules, even when a cell holds the array itself.
+  function isArrayVariable(n: Node): boolean {
+    const index = references.get(n);
+    if (index === undefined || operator(n)) return false;
+    const declaration = facts.definition(index);
+    const initial = declaration && initializer(declaration);
+    return !!initial && operator(initial) === 'ArrayFrom' && isLibrary(initial);
   }
 
   function piped(n: Node, env: Environment): Views | undefined {
