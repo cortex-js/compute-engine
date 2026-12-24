@@ -1,5 +1,6 @@
 import { activeQuotationOperands } from './quotation-operands.js';
 import type { FormulaHead } from './quotation.js';
+import { isHiddenCoefficient } from './hidden-values.js';
 import { ruleWildcardNames } from './pattern-utils.js';
 import { isLiteralUnitOperand } from './operand-evaluation.js';
 import { BigDecimal } from '../../big-decimal/index.js';
@@ -2145,7 +2146,12 @@ function collectReferences(
     const s = expr.symbol;
     if (s === 'Unknown' || s === 'Nothing') return;
 
-    if (expr.valueDefinition?.isConstant) return;
+    const constant = expr.valueDefinition;
+    if (constant?.isConstant) {
+      // A constant is an unknown while the solver hides its value.
+      if (mode === 'unknowns' && isHiddenCoefficient(constant)) freeVars.add(s);
+      return;
+    }
 
     // Every user name read is a reference, with a value or not, a function
     // or not (`ReferenceMode`). Only a name of the standard library is left

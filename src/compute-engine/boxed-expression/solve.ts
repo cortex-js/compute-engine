@@ -40,6 +40,7 @@ import {
   realPolynomialRoots,
 } from '../numerics/polynomial-roots.js';
 import { halfTurnAngle } from './trigonometry.js';
+import { isHiddenCoefficient } from './hidden-values.js';
 import { noteUninitializedRead } from './uninitialized-read.js';
 import { parseType } from '../../common/type/parse.js';
 import type { NumericType, Type } from '../../common/type/types.js';
@@ -1920,32 +1921,24 @@ function solveTwoSqrtEquation(
 
   // Check that the sqrt terms are simple (coefficient 1 or -1)
   // For now, handle: √f + √g = e or √f - √g = e or -√f + √g = e
-  let fSign = 1;
-  let gSign = 1;
-
-  if (sqrtTerms[0].term.operator === 'Negate') fSign = -1;
-  if (isFunction(sqrtTerms[0].term, 'Multiply')) {
-    // Check if coefficient is negative
-    const coef = sqrtTerms[0].term.ops.find((o) => o.operator !== 'Sqrt');
-    if (coef?.isNegative) fSign = -1;
-    // For now, only handle coefficient ±1
-    const absCoefExpr = coef?.abs().N();
-    const absCoef = isNumber(absCoefExpr)
-      ? absCoefExpr.numericValue
-      : undefined;
-    if (absCoef !== 1 && absCoef !== undefined) return null;
-  }
-
-  if (sqrtTerms[1].term.operator === 'Negate') gSign = -1;
-  if (isFunction(sqrtTerms[1].term, 'Multiply')) {
-    const coef = sqrtTerms[1].term.ops.find((o) => o.operator !== 'Sqrt');
-    if (coef?.isNegative) gSign = -1;
-    const absCoefExpr = coef?.abs().N();
-    const absCoef = isNumber(absCoefExpr)
-      ? absCoefExpr.numericValue
-      : undefined;
-    if (absCoef !== 1 && absCoef !== undefined) return null;
-  }
+  // The sign of a term `±√u`, or `undefined` when its coefficient is not known
+  // to be 1 or -1: the squared equation is then not that of this equation.
+  const signOf = (term: Expression): 1 | -1 | undefined => {
+    if (!isFunction(term, 'Multiply'))
+      return term.operator === 'Negate' ? -1 : 1;
+    const root = term.ops.findIndex((o) => isFunction(o, 'Sqrt'));
+    const coef = withConstantValues(
+      ce.function(
+        'Multiply',
+        term.ops.filter((_, i) => i !== root)
+      )
+    ).N();
+    if (coef.isSame(1)) return 1;
+    return coef.isSame(-1) ? -1 : undefined;
+  };
+  const fSign = signOf(sqrtTerms[0].term);
+  const gSign = signOf(sqrtTerms[1].term);
+  if (fSign === undefined || gSign === undefined) return null;
 
   // We have: fSign·√f + gSign·√g = e
   // Rearrange to isolate one sqrt: fSign·√f = e - gSign·√g
@@ -2049,8 +2042,9 @@ function solveTwoSqrtEquationCore(
 
   for (const sol of solutions) {
     // Substitute into f and g
-    const fVal = fExpr.subs({ [variable]: sol }).N();
-    const gVal = gExpr.subs({ [variable]: sol }).N();
+    const at = { [variable]: withConstantValues(sol) };
+    const fVal = withConstantValues(fExpr).subs(at).N();
+    const gVal = withConstantValues(gExpr).subs(at).N();
 
     // Check f ≥ 0 and g ≥ 0
     if (fVal.isNegative || gVal.isNegative) continue;
@@ -2059,7 +2053,7 @@ function solveTwoSqrtEquationCore(
     const sqrtF = fVal.sqrt();
     const sqrtG = gVal.sqrt();
     const lhs = gSign === 1 ? sqrtF.add(sqrtG) : sqrtF.sub(sqrtG);
-    const eVal = eExpr.N();
+    const eVal = withConstantValues(eExpr).N();
 
     // Check if lhs ≈ e
     const diff = lhs.sub(eVal).abs().N();
@@ -4151,7 +4145,7 @@ function isComplexUnknown(ce: ComputeEngine, x: string): boolean {
  * complex: `arcsin(2)` and `ln(-1)` are, `ln(0)` is not.
  */
 function isFiniteNumericValue(root: Expression): boolean {
-  const n = root.N();
+  const n = withConstantValues(root).N();
   return isNumber(n) && Number.isFinite(n.re) && Number.isFinite(n.im);
 }
 
@@ -4826,7 +4820,9 @@ function solveScaledRealPower(
   if (!base.has(x) || !isNumber(n) || n.im !== 0 || Number.isInteger(n.re))
     return null;
   const r = ce.function('Divide', [ce.function('Negate', [c]), k]);
-  if (r.unknowns.length > 0) return null;
+  // With a hidden constant in `r`, the root templates give one root only.
+  if (r.unknowns.length > 0)
+    return withConstantValues(r).unknowns.length === 0 ? undefined : null;
   const uRoots = rootsOfRealPower(n, r);
   if (uRoots === null || uRoots === undefined) return uRoots;
   if (isSymbol(base, x)) return uRoots;
@@ -6480,7 +6476,7 @@ function solveAbsoluteValueSplit(
     // (`|x| = x` holds for each `x ≥ 0`), and none when it is not 0.
     const constant = expand(branch);
     if (!constant.has(x)) {
-      if (constant.isEqual(0) === false) continue;
+      if (withConstantValues(constant).isEqual(0) === false) continue;
       // The roots are an interval, or this is not known: the list is not
       // an answer, also when it is empty.
       stats.partial = true;
@@ -7463,6 +7459,30 @@ function residualScale(
 }
 
 /**
+ * `expr` with the value of each constant whose value is hidden
+ * (`isHiddenCoefficient()`), to check a root.
+ *
+ * `Solve` hides the values of the coefficients, so that a root is written with
+ * their names: `c·x + c = 1` has the root `1/c - 1`. The value of a constant
+ * does not change, so a root is checked with it, as for an equation written
+ * with the number: `√(x + c) = x` with `c = 2` has the root `2`, and the
+ * candidate `-1` is not a root. A variable is not replaced: its value can
+ * change. Nor is a constant whose value is not a number or has a free symbol.
+ * @internal exported for the domains and the conditions (solve-domain.ts)
+ */
+export function withConstantValues(expr: Expression): Expression {
+  const values: Record<string, Expression> = {};
+  for (const name of expr.unknowns) {
+    const def = expr.engine.symbol(name).valueDefinition;
+    if (!def?.isConstant || !isHiddenCoefficient(def)) continue;
+    const value = def.storedValue;
+    if (value?.type.matches('number') && value.unknowns.length === 0)
+      values[name] = value;
+  }
+  return Object.keys(values).length === 0 ? expr : expr.subs(values).canonical;
+}
+
+/**
  * The roots that satisfy `expr` (or `expr = 0`), deduplicated. When `stats`
  * is given, `stats.undecided` is set to `true` when a root is dropped without
  * a decided check: its residual still has the unknown, or it has a free
@@ -7489,6 +7509,7 @@ function validateRoots(
   formulaRoots = false
 ): Expression[] {
   const ce = expr.engine;
+  const checked = withConstantValues(expr);
   const validRoots = roots.filter((root) => {
     // A validity-guarded root `If(guard, v)` is verified by its *value* `v`
     // (the guard already restricts the domain, decision 8): substituting the
@@ -7504,10 +7525,23 @@ function validateRoots(
     if (formulaRoots && !isRestricted && probe.isValid && isExactTree(probe))
       return probe.isNaN !== true;
     // Evaluate the expression at the root
-    const value = expr.subs({ [x]: probe }).canonical.evaluate();
+    const checkedRoot = withConstantValues(probe);
+    // The root divides by a constant whose value is 0: the equation is then
+    // another one, which can hold for each `x` (`sin(c·x) = c`).
+    if (checkedRoot !== probe) {
+      const n = checkedRoot.N();
+      if (n.isNaN === true || n.isInfinity === true) {
+        if (stats) stats.undecided = true;
+        return false;
+      }
+    }
+    const value = checked.subs({ [x]: checkedRoot }).canonical.evaluate();
     if (value === null) return false;
     if (!value.isValid) {
       noteUninitializedRead(value, { [x]: probe });
+      // The name of a constant can also be the unknown of a nested `Solve`,
+      // where its value is an error: the root is not decided.
+      if (checked !== expr && stats) stats.undecided = true;
       return false;
     }
     if (value.isNaN) return false;
@@ -7524,7 +7558,7 @@ function validateRoots(
     // `4`, and the residual `2·10^{-30}` of the extraneous candidate `1` was
     // read as zero.
     if (isNumber(value) && !value.isExact) {
-      const scale = residualScale(expr, x, probe);
+      const scale = residualScale(checked, x, checkedRoot);
       if (scale !== undefined)
         return Math.hypot(value.re, value.im) <= ce.tolerance * scale;
     }

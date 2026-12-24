@@ -199,6 +199,22 @@
   `quantity(2, sqrt(Hz))` printed `2 sqrt(Hz)` and now prints
   `quantity(2, sqrt(Hz))`.
 
+- **`Solve` and `NSolve` find the roots of an equation that reads a constant of
+  the program more than once** (CE-4283). With `const c = 2`,
+  `Solve(x*c + c == 1, x)` was `[]`, which states that there is no solution, and
+  is now `[-1 + 1 / c]`. `Solve(sqrt(x + c) == x, x)` was `[]` and is now
+  `[1/2 + 1/2 * sqrt(1 + 4c)]`. `Solve(sin(x) == c/4, x)` gave one of the two
+  families of roots and now gives both. A domain and a condition also read the
+  constant: `Solve(x*c == 4, Element(x, 0..5))` was `[]` and is now `[2]`, and
+  `Solve(x + c == 4, Element(x, NegativeNumbers))` was `[4 - c]` and is now
+  `[]`. An equation that `Solve` cannot decide with the name of the constant
+  stays unevaluated, where it gave `[]`: `Solve(x + c == x + 2, x)`.
+
+- **`Solve` does not read a parameter that multiplies a square root as 1**
+  (CE-4283). In a sum of two square roots, such as
+  `Solve(a*sqrt(x) + sqrt(x + 5) == 5, x)`, the roots were those of the equation
+  with no `a`. The equation now stays unevaluated.
+
 ### Behavior Changes
 
 - **A structured compiled program prints a list computed from more than 100

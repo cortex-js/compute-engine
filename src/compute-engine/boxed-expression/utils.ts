@@ -1,6 +1,6 @@
 import { assertKindHeadWritable } from './value-kinds.js';
 import { assertWritableImport } from './prepared-import-binding.js';
-import { withHiddenValues } from './hidden-values.js';
+import { withHiddenValues, type ShieldMode } from './hidden-values.js';
 import {
   isInertTagConstructor,
   isOperatorDef,
@@ -3434,7 +3434,7 @@ export function withValueShield<T>(
   ce: ComputeEngine,
   names: Iterable<string>,
   fn: () => T,
-  mode?: 'formula'
+  mode?: ShieldMode
 ): T {
   const found = new Map<string, object>();
   for (const name of names) {
@@ -3462,7 +3462,7 @@ export function withValueShield<T>(
 export function shieldedNumericValues(
   ce: ComputeEngine,
   names: Iterable<string>,
-  mode?: 'formula'
+  mode?: ShieldMode
 ): Map<string, Expression> | undefined {
   const values = new Map<string, Expression>();
   for (const name of names) {
@@ -3484,7 +3484,7 @@ export function shieldedNumericValues(
 export function shieldsValue(
   ce: ComputeEngine,
   names: Iterable<string>,
-  mode?: 'formula'
+  mode?: ShieldMode
 ): boolean {
   for (const name of names) {
     const def = assignedBindingOutsideBinders(ce, name, mode);
@@ -3499,7 +3499,7 @@ export function shieldsValue(
 function assignedBindingOutsideBinders(
   ce: ComputeEngine,
   name: string,
-  mode?: 'formula'
+  mode?: ShieldMode
 ): BoxedDefinition | undefined {
   for (let s: Scope | null = ce.context.lexicalScope; s; s = s.parent) {
     const found = s.bindings.get(name);
@@ -3508,19 +3508,19 @@ function assignedBindingOutsideBinders(
     // A constant provider can run after a precision change. Deciding
     // whether to hide it must not itself request a fresh value.
     if (found.value.isConstant && found.value._hasValueProvider)
-      return mode === 'formula' && s !== ce.contextStack[0]?.lexicalScope
+      return mode !== undefined && s !== ce.contextStack[0]?.lexicalScope
         ? found
         : undefined;
     const value = found.value.value;
     if (
-      mode === 'formula' &&
+      mode !== undefined &&
       (isFunction(value, 'Function') ||
         (isSymbol(value) && value.type.matches('function')))
     )
       return undefined;
     if (value !== undefined && value !== null)
       return found.value.isConstant === true &&
-        (mode !== 'formula' || s === ce.contextStack[0]?.lexicalScope)
+        (mode === undefined || s === ce.contextStack[0]?.lexicalScope)
         ? undefined
         : found;
     if (binderBindingOf(ce, name, s) === undefined) return undefined;

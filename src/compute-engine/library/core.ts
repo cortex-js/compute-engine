@@ -21185,6 +21185,6 @@ function solvePrepared(
         ? ce._fn('NSolve', result.ops)
         : result.N();
     },
-    'formula'
+    'equation'
   );
 }

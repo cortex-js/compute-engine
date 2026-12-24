@@ -6,8 +6,18 @@
  * derivation. The innermost call is on top. A definition belongs to one
  * engine, so one stack serves every engine.
  */
-type Shield = { defs: readonly object[]; formula: boolean };
+type Shield = {
+  defs: readonly object[];
+  /** The values are coefficients of a formula (`inFormulaCaller()`). */
+  formula: boolean;
+  /** The formula is an equation that is solved (`isHiddenCoefficient()`). */
+  equation: boolean;
+};
 const hidden: Shield[] = [];
+
+/** What a shield hides the values for: the coefficients of a formula, or
+ * the coefficients of an equation, which is a formula that is solved. */
+export type ShieldMode = 'formula' | 'equation';
 
 /** True when the value of the definition `def` is hidden. */
 export function valueIsHidden(def: object): boolean {
@@ -15,6 +25,18 @@ export function valueIsHidden(def: object): boolean {
   for (let i = hidden.length - 1; i >= 0; i--)
     if (hidden[i].defs.includes(def)) return true;
   return false;
+}
+
+/**
+ * True when `def` is a coefficient of the equation that is being solved and
+ * its value is hidden. A constant is then an unknown (`unknowns`), as a
+ * variable with a hidden value is: the solver reads an expression with no
+ * unknowns as decided, and a residual that holds a constant with no value,
+ * such as `c·(1/c - 1) + c - 1`, is not decided.
+ */
+export function isHiddenCoefficient(def: object): boolean {
+  if (hidden.length === 0) return false;
+  return hidden.some((shield) => shield.equation && shield.defs.includes(def));
 }
 
 /** The record of the innermost call of `withHiddenValues()`, `undefined`
@@ -27,9 +49,13 @@ export function hiddenValuesKey(): object | undefined {
 export function withHiddenValues<T>(
   defs: ReadonlyArray<object>,
   fn: () => T,
-  mode?: 'formula'
+  mode?: ShieldMode
 ): T {
-  hidden.push({ defs, formula: mode === 'formula' });
+  hidden.push({
+    defs,
+    formula: mode !== undefined,
+    equation: mode === 'equation',
+  });
   try {
     return fn();
   } finally {
