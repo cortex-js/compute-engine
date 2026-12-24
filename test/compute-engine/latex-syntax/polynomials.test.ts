@@ -146,6 +146,37 @@ describe('POLYNOMIAL GCD', () => {
     expect(
       evaluate('\\operatorname{PolynomialGCD}(0, (x+1)((x+1)x+x+1)+x+1, x)')
     ).toMatchInlineSnapshot(`x^3 + 3x^2 + 4x + 2`));
+
+  describe('an operand that is not a polynomial in the variable (CE-4487)', () => {
+    const run = (source: string) => {
+      const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+      expect(diagnostics).toEqual([]);
+      return value.toString();
+    };
+
+    test('the call stays unevaluated, as PolynomialDegree does', () =>
+      expect(
+        run(
+          '[polynomialGCD(x * sin(x), x^2 + x, x), polynomialGCD(f(x) * x, x^2 + x, x), polynomialDegree(x * sin(x), x)]'
+        )
+      ).toBe(
+        '[PolynomialGCD(x * sin(x), x^2 + x, x),PolynomialGCD(f(x) * x, x^2 + x, x),PolynomialDegree(x * sin(x), x)]'
+      ));
+
+    test.each([
+      'polynomialGCD(x^2 + x, x * sin(x), x)',
+      'polynomialGCD(x * sin(x), x^2 + x)',
+      'polynomialGCD(sin(x), x^2 + x, x)',
+      'polynomialGCD(1 / x, x, x)',
+      'polynomialGCD(x * 2^x, x, x)',
+      'polynomialGCD(x * sqrt(x), x, x)',
+    ])('%s', (source) => expect(run(source)).toMatch(/^PolynomialGCD\(/));
+
+    test('a function of another variable is a coefficient', () => {
+      expect(run('polynomialGCD(x * sin(y), x^2 + x, x)')).toBe('x');
+      expect(run('polynomialGCD(x * f(y), x + 1, x)')).toBe('1');
+    });
+  });
 });
 
 describe('RESULTANT', () => {

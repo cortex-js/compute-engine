@@ -33,6 +33,12 @@
   With `c := x - 2`, `ce.symbol('c').solve('x')` is `[2]`. A symbol with no
   value still gives `null`. With no argument, `ce.symbol('x').solve()` is `[0]`.
 
+- **`PolynomialGCD` stays unevaluated when an operand is not a polynomial in the
+  variable** (CE-4487), as `PolynomialDegree` does.
+  `polynomialGCD(x * sin(x), x^2 + x, x)` was `1`, although both operands have
+  the factor `x`. `polynomialGCD(sin(x), x^2 + x, x)` was also `1`, and now stays
+  unevaluated too.
+
 - **A structured compiled program prints a list computed from more than 100
   elements as the interpreter does** (CE-4295): the first five elements, `...`,
   and the last five. With `xs` a list of the integers from 1 to 110,

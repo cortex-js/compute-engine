@@ -2982,21 +2982,6 @@ function calculusCallValueUnder(
 }
 
 /**
- * Whether `expr` holds a derivative, an integral or a limit in which the name
- * `variable` occurs, free or bound. After `reduceTransformerOperand()`, such a
- * call has no closed form, and `polynomialDegree()`, which tests names, does
- * not read an expression that holds it as a polynomial in `variable`.
- */
-export function holdsCalculusCallNaming(
-  expr: Expression,
-  variable: string
-): boolean {
-  if (!isFunction(expr) || expr._numericStore !== undefined) return false;
-  if (isCalculusCall(expr)) return expr.has(variable);
-  return expr.ops.some((op) => holdsCalculusCallNaming(op, variable));
-}
-
-/**
  * The value of `expr` when it is a call of a user function that
  * `inlineLambdaApplications()` left in place (a body of several statements, a
  * recursive function); `undefined` for any other expression. With
