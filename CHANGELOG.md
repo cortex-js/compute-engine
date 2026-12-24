@@ -126,6 +126,12 @@
 
 ### Resolved Issues
 
+- **A product of 0, another number and a function at its pole is `NaN`, not 0**
+  (CE-4371), as the product of 0 and the function is. `2 * 0 * cot(0)` was `0`
+  and is now `NaN`. With `k` a function declared by the host that returns `1/z`,
+  the limit of `2 * z * k(z)` at 0 and the residue of `2 * k(z)` at 0 were `0`,
+  although both are 2. They now stay unevaluated, and `N()` of the limit gives
+  `2`.
 - **The range of a type no longer proves a comparison that a machine number at
   the end of the range makes false** (CE-4369). A symbol `u` declared
   `real<..0.1>` can hold the machine number nearest to `0.1`,

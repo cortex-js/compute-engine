@@ -161,6 +161,7 @@ import {
   isConstantThatMayBeZero,
   isNeverFinite,
   isProvablyNonZeroNumerator,
+  mayEvaluateToNonFinite,
 } from './maybe-zero.js';
 
 /** The operand types a product accepts: a number, an indexed collection of
@@ -3234,6 +3235,16 @@ export function canonicalMultiply(
           )
         ) {
           if (nonNumeric.some((x) => isNeverFinite(x))) return ce.NaN;
+          // A factor whose evaluation can give an infinity keeps the product,
+          // as `Multiply(0, k(0))` with one exact factor does: with `k(z)` a
+          // function of the host that returns `1/z`, `2·0·k(0)` is `NaN`, and
+          // a limit that substitutes 0 in `2·z·k(z)` reads that value.
+          if (nonNumeric.some(mayEvaluateToNonFinite))
+            return libraryFn(
+              ce,
+              'Multiply',
+              sortProductOperands([ce.Zero, ...nonNumeric])
+            );
           return product.isExact ? ce.Zero : ce.number(product);
         }
       }

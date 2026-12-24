@@ -3,6 +3,7 @@ import { isLibraryOperator } from '../library-shadowing.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
 import { sgn } from './sgn.js';
 import { hasAssignedVariable } from './utils.js';
+import { callsUserFunction } from './opens-scope.js';
 import { staticFact } from './static-fact.js';
 
 /**
@@ -222,4 +223,86 @@ export function isNeverFinite(
       );
   }
   return false;
+}
+
+/**
+ * Whether the evaluation of the factor `x` can give an infinity or `NaN` that
+ * its canonical form does not show, so that a product of 0 and `x` must not
+ * fold to 0 before `x` is evaluated:
+ *
+ * - `x` calls a function that is not of the library (`k(0)`, `k(a·0)`,
+ *   `k(0) + 1`), whose value only its evaluation tells. The declared result
+ *   type is not read: a function declared with the result `real` can return
+ *   an infinity;
+ * - `x` is or holds an expression whose value depends on no free variable and
+ *   that is not known to be finite (`cot(0)`, `a/sin(0)`, `cot(0·a)`).
+ *
+ * The answer is `false` for a library function of a free variable (`cot(x)`):
+ * the canonical form may remove the points where such a factor has no value.
+ * It is also `false` for a collection, whose value is not a number.
+ */
+export function mayEvaluateToNonFinite(x: Expression): boolean {
+  if (!isFunction(x) || x.type.matches('collection')) return false;
+  return callsUserFunction(x) || holdsNonFiniteConstant(x);
+}
+
+/**
+ * Whether `x` is or holds a number expression whose value depends on no free
+ * variable (`dependsOnVariable()`) and that is not known to be finite, or a
+ * quotient whose divisor is such an expression and may be 0 (`a/sin(0)`).
+ *
+ * `depends` holds the answers of `dependsOnVariable()` for the whole walk, so
+ * that the cost is linear in the size of a graph with shared operands.
+ */
+function holdsNonFiniteConstant(
+  x: Expression,
+  seen: Set<Expression> = new Set(),
+  depends: Map<Expression, boolean> = new Map()
+): boolean {
+  // Literal data holds no call. The operands of a list that holds its numbers
+  // unboxed are costly to read.
+  if (!isFunction(x) || seen.has(x) || x._isLiteralData()) return false;
+  seen.add(x);
+  // A type that only may be a number counts: `Which(c, cot(0))` has the type
+  // `missing | number`.
+  if (!dependsOnVariable(x, depends))
+    return x.isFinite !== true && !x.type.isDisjointFrom('number');
+  if (
+    isLibraryOperator(x, 'Divide') &&
+    !dependsOnVariable(x.op2, depends) &&
+    !isProvablyNonZeroNumerator(x.op2)
+  )
+    return true;
+  return x.ops.some((op) => holdsNonFiniteConstant(op, seen, depends));
+}
+
+/**
+ * Whether the value of `x` depends on a free variable. A product with the
+ * factor 0, which the canonical form keeps (`0·a`), does not depend on the
+ * other factors: its value is 0 for every finite value of them.
+ */
+function dependsOnVariable(
+  x: Expression,
+  depends: Map<Expression, boolean>
+): boolean {
+  if (!isFunction(x)) return x.unknowns.length > 0;
+  if (x._isLiteralData()) return false;
+  const known = depends.get(x);
+  if (known !== undefined) return known;
+  let result: boolean;
+  if (
+    isLibraryOperator(x, 'Multiply') &&
+    x.ops.some((op) => isNumber(op) && op.isSame(0))
+  )
+    result = false;
+  // A parameter of a function literal and the variable of a sum or an integral
+  // are not free.
+  else if (
+    (x.operator === 'Function' || x.operatorDefinition?.scoped === true) &&
+    x.unknowns.length === 0
+  )
+    result = false;
+  else result = x.ops.some((op) => dependsOnVariable(op, depends));
+  depends.set(x, result);
+  return result;
 }
