@@ -76,6 +76,7 @@ import {
   shadowsLibraryOperator,
 } from '../library-shadowing.js';
 import { halfTurnAngle } from './trigonometry.js';
+import { searchMayStillMatch } from '../collection-utils.js';
 import { isFiniteCount, smallCount } from './collection-count.js';
 import { solverDomain, variableItems } from './quotation.js';
 import {
@@ -168,31 +169,74 @@ function passesSideConditions(
   subs: Record<string, Expression>
 ): boolean {
   for (const cond of sideConditions) {
-    const v = withConstantValues(cond.subs(subs)).evaluate();
-    noteUninitializedRead(v, subs);
-    if (sym(v) === 'False') return false;
+    if (sym(evaluateCondition(cond, subs)) === 'False') return false;
   }
   return true;
 }
 
 /**
- * Keep a candidate tuple `values` (aligned with `specs`) unless a per-spec
- * `condition` or a shared side condition reduces to a definite `False`. Same
- * conservative posture as `passesSideConditions`.
+ * The conditions that are not decided at the candidate `values` (aligned with
+ * `specs`), or `undefined` when a domain, a condition or a side condition is
+ * decided false there, so that the candidate is not a solution.
+ *
+ * A candidate can hold a parameter: whether the root `c` of `x = c` satisfies
+ * `x > 1` depends on `c`. The caller gives such a solution with the conditions
+ * that are not decided (`solutionUnderConditions()`), because a solution with
+ * no condition states that it holds for each value of the parameter.
+ *
+ * The value of a restriction `If(g, v)` is tested at `v`: the condition `g`
+ * stays on the solution.
  */
-function keepUnderConditions(
+function undecidedConditions(
   specs: ReadonlyArray<SolveSpec>,
   sideConditions: ReadonlyArray<Expression>,
   values: ReadonlyArray<Expression>
-): boolean {
-  const subs: Record<string, Expression> = {};
-  for (let i = 0; i < specs.length; i++) subs[specs[i].unknown] = values[i];
-  for (let i = 0; i < specs.length; i++) {
-    const c = specs[i].condition;
-    if (c && conditionValue(c, specs[i].unknown, values[i], subs) === false)
-      return false;
+): Expression[] | undefined {
+  const candidate: Record<string, Expression> = {};
+  specs.forEach(({ unknown }, i) => {
+    const value = values[i].evaluate();
+    candidate[unknown] = restrictionParts(value)?.value ?? value;
+  });
+
+  const undecided: Expression[] = [];
+  for (const { unknown, domain } of specs) {
+    if (domain === undefined) continue;
+    const membership = domainMembership(domain, candidate[unknown]);
+    if (membership === false) return undefined;
+    if (membership === undefined)
+      undecided.push(...membershipConditions(domain, candidate[unknown]));
   }
-  return passesSideConditions(sideConditions, subs);
+  const conditions = specs.flatMap(({ condition }) => condition ?? []);
+  for (const condition of [...conditions, ...sideConditions]) {
+    const value = evaluateCondition(condition, candidate);
+    if (sym(value) === 'False') return undefined;
+    if (sym(value) !== 'True') undecided.push(value);
+  }
+  return undecided;
+}
+
+/**
+ * The solution `solution` where each of `conditions` holds: the solution
+ * itself when there is no condition, else `If(conditions, solution)`. The
+ * condition of a solution that is already a restriction is kept with them.
+ * Returns `null` when the conditions exclude each other, so that there is no
+ * solution.
+ */
+function solutionUnderConditions(
+  ce: ComputeEngine,
+  solution: Expression,
+  conditions: ReadonlyArray<Expression>
+): Expression | null {
+  if (conditions.length === 0) return solution;
+  const restriction = restrictionParts(solution);
+  const all = restriction
+    ? [restriction.condition, ...conditions]
+    : [...conditions];
+  return conditionalValue(
+    ce,
+    restriction?.value ?? solution,
+    all.length === 1 ? all[0] : ce.function('And', all)
+  );
 }
 
 /**
@@ -1312,14 +1356,18 @@ function solveForSpecs(
       // that there is no solution.
       if (roots === null) return undefined;
       // Apply any spec condition (a single-unknown side condition merged onto
-      // the spec) and shared side conditions: drop a root only on a definite
-      // `False` (keep `True`/undecidable). An empty result AFTER filtering is a
-      // decision — roots were found and all excluded — not an inert solve.
-      const kept = conditioned
-        ? [...roots].filter((r) =>
-            keepUnderConditions([specs[0]], sideConditions, [r.evaluate()])
-          )
-        : [...roots];
+      // the spec) and shared side conditions: drop a root on a definite
+      // `False`, and give a root that is not decided with its condition. An
+      // empty result AFTER filtering is a decision — roots were found and all
+      // excluded — not an inert solve.
+      if (!conditioned) return ce.function('List', [...roots]);
+      const kept: Expression[] = [];
+      for (const root of roots) {
+        const conditions = undecidedConditions(specs, sideConditions, [root]);
+        if (conditions === undefined) continue;
+        const solution = solutionUnderConditions(ce, root, conditions);
+        if (solution !== null) kept.push(solution);
+      }
       return ce.function('List', kept);
     }
     // Phase 3: a single integer equation in several unknowns that are ALL
@@ -1364,11 +1412,17 @@ function solveForSpecs(
       // (`{x: 5 − y}` for `x + y = 5`): a missing name IS the free variable,
       // so the parametric tuple is `(5 − y, y)`.
       const values = names.map((nm) => rec[nm] ?? ce.symbol(nm));
-      // Drop a tuple only when a spec condition or shared side condition
-      // reduces to a definite `False` (a parametric tuple stays undecidable and
-      // is kept — the conservative posture).
-      if (!keepUnderConditions(specs, sideConditions, values)) continue;
-      tuples.push(ce.tuple(...values));
+      // Drop a tuple when a spec condition or shared side condition reduces to
+      // a definite `False`. A parametric tuple that is not decided is given
+      // with its condition: `If(1 < 5 - y, (5 - y, y))`.
+      const conditions = undecidedConditions(specs, sideConditions, values);
+      if (conditions === undefined) continue;
+      const solution = solutionUnderConditions(
+        ce,
+        ce.tuple(...values),
+        conditions
+      );
+      if (solution !== null) tuples.push(solution);
     }
     return ce.function('List', tuples);
   }
@@ -1601,23 +1655,33 @@ export function solveOverDomain(
   const { unknown, domain, condition } = spec;
   if (domain === undefined) return undefined;
 
-  // A shared side condition (usually empty for a single spec — single-unknown
-  // conditions merge into `spec.condition`) drops a value only on a definite
-  // `False`.
-  const filterSide = (values: Expression[]): Expression[] =>
-    sideConditions.length === 0
-      ? values
-      : values.filter((v) =>
-          passesSideConditions(sideConditions, { [unknown]: v.evaluate() })
-        );
-  // The values that satisfy the side conditions and the assumptions on the
-  // unknown. An assumption that is not decided at a value that the side
-  // conditions keep gives no answer (`filterRootsByAssumptions()`).
-  const filterAssumedAndSide = (
-    values: ReadonlyArray<Expression>
+  // The values that satisfy the constraints `constraints` on the unknown, the
+  // side conditions and the assumptions on the unknown. A value at which a
+  // constraint or a side condition is not decided is given with that condition.
+  // An assumption that is not decided at a value that the conditions do not
+  // remove gives no answer (`filterRootsByAssumptions()`).
+  const constrained = (
+    values: ReadonlyArray<Expression>,
+    constraints: SolveSpec
   ): Expression[] | undefined => {
-    const kept = filterRootsByAssumptions(ce, filterSide([...values]), unknown);
-    return kept === undefined ? undefined : [...kept];
+    const candidates: { root: Expression; conditions: Expression[] }[] = [];
+    let steps = 0;
+    for (const root of values) {
+      if ((++steps & 0x3ff) === 0) checkDeadline(ce._deadlineFrame);
+      const conditions = undecidedConditions([constraints], sideConditions, [
+        root,
+      ]);
+      if (conditions !== undefined) candidates.push({ root, conditions });
+    }
+    const roots = candidates.map(({ root }) => root);
+    const assumed = filterRootsByAssumptions(ce, roots, unknown);
+    if (assumed === undefined) return undefined;
+    const kept = new Set(assumed);
+    return candidates.flatMap(({ root, conditions }) =>
+      kept.has(root)
+        ? (solutionUnderConditions(ce, root, conditions) ?? [])
+        : []
+    );
   };
 
   // `ceq` is the canonical equation/predicate. Classify it: an `Equal` (or a
@@ -1701,10 +1765,7 @@ export function solveOverDomain(
         (condition !== undefined || sideConditions.length > 0)
       )
         return undefined;
-      const inDomain = result.roots.filter((r) =>
-        keepInDomain(ce, domain, unknown, r, condition)
-      );
-      return filterAssumedAndSide(inDomain);
+      return constrained(result.roots, spec);
     }
     const stats = {
       candidates: false,
@@ -1794,15 +1855,12 @@ export function solveOverDomain(
 
     if (finalRoots.length > 0 || Array.isArray(expanded)) {
       // At least one root, or a list that is known to hold all the roots:
-      // return the domain-filtered list and do NOT enumerate. Undecidable
-      // membership (`undefined`) keeps the root.
-      const inDomain = finalRoots.filter((r) =>
-        keepInDomain(ce, domain, unknown, r, condition)
-      );
+      // return the domain-filtered list and do NOT enumerate. A root whose
+      // membership is not decided is given with its condition.
       // Assumptions and the explicit domain restrict conjunctively: also drop
       // roots ruled out by an in-scope bound assumption on the unknown (e.g.
       // `assume(n > 3)` alongside `n ∈ -10..10`).
-      return filterAssumedAndSide(inDomain);
+      return constrained(finalRoots, spec);
     }
 
     // The type-refined solve found no roots in the domain's element type. For
@@ -1838,7 +1896,8 @@ export function solveOverDomain(
           sideConditions.length > 0
         );
         if (inDomain === undefined) return undefined;
-        return filterAssumedAndSide(inDomain);
+        // The membership is decided, or it is in the condition of the root.
+        return constrained(inDomain, { unknown, condition });
       }
     }
 
@@ -1929,20 +1988,16 @@ export function solveOverDomain(
     if (confirmed === undefined) return undefined;
     if (!confirmed) continue;
 
-    // Optional condition (3rd `Element` operand): drop only on a definite
-    // `False`, mirroring the symbolic membership filter.
-    if (condition && conditionValue(condition, unknown, item) === false)
-      continue;
-
     results.push(item);
   }
-  // Apply any in-scope bound assumptions on the unknown conjunctively. This is a
+  // Apply the optional condition (3rd `Element` operand), the side conditions
+  // and any in-scope bound assumptions on the unknown conjunctively. This is a
   // post-pass over the (small) result set, NOT a per-candidate cost in the hot
   // enumeration loop: `filterRootsByAssumptions` no-ops when nothing constrains
   // the unknown, so the sweep above is unaffected. (Enumeration candidates are
   // concrete domain members, so an assumption like `n > 3` is usually already
   // implied by the domain — but not always, e.g. `n > 3` with `n ∈ 1..10`.)
-  return filterAssumedAndSide(results);
+  return constrained(results, { unknown, condition });
 }
 
 /**
@@ -1972,7 +2027,8 @@ export function solveOverDomain(
  * - `solveOverDomain()` gives no answer for it: the link has no unknown, it
  *   is an identity (`x = x`), or it has infinitely many roots (`x = |x|`).
  *   `Solve(x = |x| = 2, x ∈ [-10, 10])` gives `[2]` from the link `|x| = 2`;
- * - a root has a symbol that is not a free symbol of the link. Such a
+ * - the value of a root has a symbol that is not a free symbol of the link
+ *   (the condition of a root can name a symbol of the domain). Such a
  *   symbol is a parameter that the solver made for a family of roots (`πt`
  *   for `sin(x) = 0`), and its name is chosen from the link only. It can
  *   thus have the name of a symbol of another link: for
@@ -2027,11 +2083,11 @@ function rootsCheckedByChain(
   const roots = solveOverDomain(ce, link, spec, sideConditions);
   if (roots === undefined) return undefined;
   const linkSymbols = new Set(link.unknowns);
-  if (roots.some((root) => root.unknowns.some((s) => !linkSymbols.has(s))))
-    return undefined;
   const kept: Expression[] = [];
   for (const root of roots) {
-    const value = sym(chain.subs({ [spec.unknown]: root }).evaluate());
+    const rootValue = restrictionParts(root)?.value ?? root;
+    if (rootValue.unknowns.some((s) => !linkSymbols.has(s))) return undefined;
+    const value = sym(chain.subs({ [spec.unknown]: rootValue }).evaluate());
     if (value === 'True') kept.push(root);
     else if (value !== 'False') return undefined;
   }
@@ -2101,14 +2157,11 @@ export function solveOverMultipleDomains(
   const { predBody, isEquation } = classifyPredicate(ceq);
   const unknowns = specs.map((s) => s.unknown);
 
-  // Filter a candidate tuple (spec order) by the shared side conditions: drop
-  // only on a definite `False`.
-  const passesSide = (tuple: ReadonlyArray<Expression>): boolean => {
-    if (sideConditions.length === 0) return true;
-    const subs: Record<string, Expression> = {};
-    for (let d = 0; d < unknowns.length; d++) subs[unknowns[d]] = tuple[d];
-    return passesSideConditions(sideConditions, subs);
-  };
+  // The elements of a domain need no membership test.
+  const constraints = specs.map(({ unknown, condition }) => ({
+    unknown,
+    condition,
+  }));
 
   // Phase 3: symbolic diophantine dispatch. Before the enumeration budget check,
   // when the equation is an integer equation and every domain is integer-valued
@@ -2224,21 +2277,18 @@ export function solveOverMultipleDomains(
       const confirmed = confirmExact(predBody, isEquation, subs);
       if (confirmed === undefined) return undefined;
       if (confirmed) {
-        // Per-spec conditions (3rd `Element` operand) apply to their OWN
-        // variable; drop only on a definite `False`.
-        let keep = true;
-        for (let d = 0; d < n; d++) {
-          const cond = specs[d].condition;
-          if (
-            cond &&
-            conditionValue(cond, unknowns[d], tuple[d], subs) === false
-          ) {
-            keep = false;
-            break;
-          }
-        }
-        // Shared (multi-unknown) side conditions apply across the whole tuple.
-        if (keep && passesSide(tuple)) results.push(ce.tuple(...tuple));
+        // The per-spec conditions (3rd `Element` operand) and the shared side
+        // conditions apply to the whole tuple: drop it on a definite `False`,
+        // and give it with each condition that is not decided.
+        const conditions = undecidedConditions(
+          constraints,
+          sideConditions,
+          tuple
+        );
+        const solution =
+          conditions &&
+          solutionUnderConditions(ce, ce.tuple(...tuple), conditions);
+        if (solution) results.push(solution);
       }
     }
 
@@ -6005,22 +6055,46 @@ export function filterPeriodicRootsByAssumptions(
 }
 
 /**
- * Keep a symbolic root if the domain membership is `True` or undecidable
- * (`undefined`); drop it only on a definite `False`. Same conservative posture
- * as `validateRoots`. If a condition is present, apply it the same way.
+ * The conditions under which `value` is an element of `domain`, for a
+ * membership that is not decided (`domainMembership()`).
+ *
+ * For an `Interval`, they are the comparisons with its bounds that are not
+ * decided: `2 ∈ Interval(0, a)` is `2 ≤ a`, and it has no condition when
+ * `a > 3` is assumed. Each comparison is false for a value that is not real. A
+ * lower bound of -∞ or an upper bound of +∞ gives no comparison, because a root
+ * is finite. For another domain, the condition is the membership itself.
+ *
+ * There is no condition for the real line and for the complex numbers
+ * (`isPrincipalValueDomain()`): the root finder gives a root of a real unknown
+ * only when it is real for real parameters, or with the condition where it is
+ * real, and it reads a parameter with no declared type as real
+ * (`filterRootsByType()`).
  */
-function keepInDomain(
-  ce: ComputeEngine,
+function membershipConditions(
   domain: Expression,
-  unknown: string,
-  root: Expression,
-  condition: Expression | undefined
-): boolean {
-  const value = root.evaluate();
-  if (domainMembership(domain, value) === false) return false;
-  if (condition && conditionValue(condition, unknown, value) === false)
-    return false;
-  return true;
+  value: Expression
+): Expression[] {
+  const ce = domain.engine;
+  if (isPrincipalValueDomain(domain)) return [];
+  domain = withConstantValues(domain);
+  value = withConstantValues(value).evaluate();
+  if (isFunction(domain, 'Interval') && domain.nops === 2) {
+    const [lower, upper] = domain.ops;
+    const compare = (bound: Expression, isLower: boolean): Expression[] => {
+      const open = isFunction(bound, 'Open');
+      const end = open || isFunction(bound, 'Closed') ? bound.op1 : bound;
+      if (end.isSame(isLower ? -Infinity : Infinity)) return [];
+      const c = ce
+        .function(
+          open ? 'Less' : 'LessEqual',
+          isLower ? [end, value] : [value, end]
+        )
+        .evaluate();
+      return sym(c) === 'True' ? [] : [c];
+    };
+    return [...compare(lower, true), ...compare(upper, false)];
+  }
+  return [ce.function('Element', [value, domain]).evaluate()];
 }
 
 /**
@@ -6036,19 +6110,18 @@ function domainMembership(
 ): boolean | undefined {
   domain = withConstantValues(domain);
   value = withConstantValues(value).evaluate();
-  const contained = domain.contains(value);
-  if (contained !== undefined) return contained;
+  let contained = domain.contains(value);
   // A concrete-valued root that the (exact) membership test cannot decide —
   // e.g. an expanded periodic root `2π` against an integer `Range`'s step grid,
   // which `contains` leaves `undefined` for a symbolic target — is decided
   // numerically. The numeric fallback only flips an `undefined` when the value
   // is a finite real number; a truly symbolic value (with free variables) still
   // yields `NaN` and is not decided.
-  const n = value.N();
-  if (Number.isFinite(n.re) && n.im === 0) {
-    const numeric = domain.contains(n);
-    if (numeric !== undefined) return numeric;
+  if (contained === undefined) {
+    const n = value.N();
+    if (Number.isFinite(n.re) && n.im === 0) contained = domain.contains(n);
   }
+  if (contained === true) return true;
   // The `Element` operator decides more than `contains()`: it compares the
   // value with each bound of an `Interval` or a `Range` on its own, so `-2`
   // is not in `Interval(0, a)` for each value of `a`, as it is below the
@@ -6056,6 +6129,17 @@ function domainMembership(
   const element = sym(value.engine._fn('Element', [value, domain]).evaluate());
   if (element === 'True') return true;
   if (element === 'False') return false;
+  // `contains()` is false for a value that is not found as written, although a
+  // parameter can make it an element: `2 ∈ [1, a]`, `c ∈ [1, 3]`.
+  const elements = isSymbol(domain) ? domain.evaluate() : domain;
+  if (contained === false && !searchMayStillMatch(elements, value))
+    return false;
+  // A `Filter` holds only elements of its source, whatever its predicate is.
+  if (
+    isFunction(domain, 'Filter') &&
+    domainMembership(domain.op1, value) === false
+  )
+    return false;
   return undefined;
 }
 
@@ -6369,19 +6453,28 @@ function confirmExact(
 }
 
 /**
- * Evaluate a condition predicate at a concrete value. Returns `true`/`false`
- * for a decided boolean, `undefined` when it does not reduce to a boolean.
- * With several unknowns, `candidate` holds the values of all of them.
+ * Evaluate a condition predicate where `candidate` gives the values of the
+ * unknowns.
+ */
+function evaluateCondition(
+  condition: Expression,
+  candidate: Record<string, Expression>
+): Expression {
+  const c = withConstantValues(condition.subs(candidate)).evaluate();
+  noteUninitializedRead(c, candidate);
+  return c;
+}
+
+/**
+ * The value of a condition predicate at `value`: `true`/`false` for a decided
+ * boolean, `undefined` when it does not reduce to a boolean.
  */
 function conditionValue(
   condition: Expression,
   unknown: string,
-  value: Expression,
-  candidate: Candidate = { [unknown]: value }
+  value: Expression
 ): boolean | undefined {
-  const c = withConstantValues(condition.subs({ [unknown]: value })).evaluate();
-  noteUninitializedRead(c, candidate);
-  const s = sym(c);
+  const s = sym(evaluateCondition(condition, { [unknown]: value }));
   if (s === 'True') return true;
   if (s === 'False') return false;
   return undefined;

@@ -53,6 +53,22 @@
   With `c := x - 2`, `ce.symbol('c').solve('x')` is `[2]`. A symbol with no
   value still gives `null`. With no argument, `ce.symbol('x').solve()` is `[0]`.
 
+- **`Solve` gives a solution with the condition that a parameter must satisfy**
+  (CE-4607). When a condition or a domain is not decided at a solution, the
+  solution is `If(condition, value)`, as it is for `Solve(sqrt(x + c) == c, x)`.
+  - `Solve([x == c, x > 1], x)` was `[c]` and is now `[If(1 < c, c)]`. With
+    `c = 0`, its value was `[0]`, which is not a solution, and is now `[NaN]`.
+  - `Solve(u^2 == 4, Element(u, Interval(0, a)))` was `[2]` and is now
+    `[If(2 <= a, 2)]`.
+  - A solution of a system, `(c/2, c/2)`, has the condition too, and so does each
+    element of a range: `Solve(x^2 < 5, Element(x, 0..5, x > a))` is
+    `[If(a < 0, 0), If(a < 1, 1), If(a < 2, 2)]`.
+  - A condition in the domain of one unknown can name another unknown.
+    `Solve(x + y == 5, Element(x, 1..5, x > y), Element(y, 1..5))` gave also
+    `(1, 4)` and `(2, 3)`, and is now `[(3, 2), (4, 1)]`.
+  - `Solve(x == 2, Element(x, [1, a]))` was `[]`, although `a` can be 2. It is
+    now `[If(Element(2, [1, a]), 2)]`.
+
 - **`PolynomialGCD` stays unevaluated when an operand is not a polynomial in the
   variable** (CE-4487), as `PolynomialDegree` does.
   `polynomialGCD(x * sin(x), x^2 + x, x)` was `1`, although both operands have

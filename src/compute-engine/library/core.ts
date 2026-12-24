@@ -14048,6 +14048,8 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
         'A solution outside the declared range of an unknown',
         '(`u: real<0..>`) or outside an assumption on it (`u > 0`) is removed,',
         'also for a system. When this is not decided, Solve stays unevaluated.',
+        'A solution whose domain or condition depends on a parameter is given',
+        'with that condition: `Solve([x == c, x > 1], x)` → `[If(1 < c, c)]`.',
         'The Lambert forms `p(x)·b^q(x) = c`, with `p` and `q` linear in `x` or',
         '`p = a·x^m` and `q = g·x^n + d` (`m` divides `n`), are solved with',
         '`LambertW`: `Solve(x·e^x == 2, x)` → `[LambertW(2)]`. For an unknown',

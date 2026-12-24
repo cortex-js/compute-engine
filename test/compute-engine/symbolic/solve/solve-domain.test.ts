@@ -714,11 +714,7 @@ describe('SOLVE OVER A DOMAIN — periodic root families are complete', () => {
     // take the common factor `sin x` out of a sum that has no multiple angle.
     [
       'sin x + 2 sin x cos x = 0',
-      [
-        'Add',
-        ['Sin', 'x'],
-        ['Multiply', 2, ['Sin', 'x'], ['Cos', 'x']],
-      ],
+      ['Add', ['Sin', 'x'], ['Multiply', 2, ['Sin', 'x'], ['Cos', 'x']]],
       0.1,
       7,
     ],
@@ -970,7 +966,12 @@ describe('SOLVE OVER A DOMAIN — the numeric scan that checks a root list', () 
 
     // The upper end of the domain and the roots, in half turns
     const cases: Array<
-      [lhs: MathJsonExpression, rhs: MathJsonExpression, hi: number, expected: number[]]
+      [
+        lhs: MathJsonExpression,
+        rhs: MathJsonExpression,
+        hi: number,
+        expected: number[],
+      ]
     > = [
       [['Sin', 'x'], ['Rational', 1, 2], 4, [1, 5, 13, 17].map((k) => k / 6)],
       [['Sin', ['Multiply', 2, 'x']], 0, 2, [0, 0.5, 1, 1.5, 2]],
@@ -1160,9 +1161,12 @@ describe('SOLVE OVER A DOMAIN — a root list is given only when it is complete'
     expect(isUnevaluated(ce.box(['Solve', f, 'x']))).toBe(true);
     expect(isUnevaluated(solveIn(f, 'RealNumbers'))).toBe(true);
     // A trig function gives its family of roots `πt`
-    expect(ce.box(['Solve', ['Sin', 'x'], 'x']).evaluate().toString()).toBe(
-      '[pi * ArbitraryInteger(1)]'
-    );
+    expect(
+      ce
+        .box(['Solve', ['Sin', 'x'], 'x'])
+        .evaluate()
+        .toString()
+    ).toBe('[pi * ArbitraryInteger(1)]');
   });
 
   // `x + e^x = 0` has the root -W(1) ≈ -0.567143, which the root finder does
@@ -1383,9 +1387,12 @@ describe('SOLVE OVER A DOMAIN — a root list is given only when it is complete'
     expect(roots.json).toEqual(['List', 0, ['Module', 'Pi']]);
     const values = engine.expr(roots.json).N();
     expect(values.ops.map((r) => r.re)).toEqual([0, Math.PI]);
-    expect(solveIn(['Sin', 'x'], 'RealNumbers', engine).evaluate().json).toEqual(
-      ['List', ['Multiply', ['Module', 'Pi'], ['ArbitraryInteger', 1]]]
-    );
+    expect(
+      solveIn(['Sin', 'x'], 'RealNumbers', engine).evaluate().json
+    ).toEqual([
+      'List',
+      ['Multiply', ['Module', 'Pi'], ['ArbitraryInteger', 1]],
+    ]);
     // The root π is not in the domain
     expect(
       solutions(
@@ -1597,7 +1604,11 @@ describe('SOLVE — assumption bounds routed through root filtering', () => {
     ).toBe('Solve');
     expect(
       e
-        .box(['Solve', ['Or', ['Equal', ['Cos', 'x'], 1], ['Equal', 'x', 3]], 'x'])
+        .box([
+          'Solve',
+          ['Or', ['Equal', ['Cos', 'x'], 1], ['Equal', 'x', 3]],
+          'x',
+        ])
         .evaluate().operator
     ).toBe('Solve');
     // `sin(x) = 0`: the family of `0` is lost when only `π` is kept.
@@ -1639,7 +1650,10 @@ describe('SOLVE — assumption bounds routed through root filtering', () => {
     expect(e.box(['Equal', ['Cos', 'x'], 2]).solve('x')).toEqual([]);
     // A polynomial equation is still filtered.
     expect(
-      e.box(['Equal', ['Power', 'x', 2], 4]).solve('x')!.map(String)
+      e
+        .box(['Equal', ['Power', 'x', 2], 4])
+        .solve('x')!
+        .map(String)
     ).toEqual(['2']);
   });
 
@@ -1756,7 +1770,11 @@ describe('SOLVE — collection-shaped first argument (lifted constraints)', () =
   test('duplicate domain merges conjunctively (intersection honored)', () => {
     // 2a = a + 5 → a = 5. The lifted domain 1..9 and the arg-position domain
     // 1..5 both hold at a = 5.
-    const eq: MathJsonExpression = ['Equal', ['Multiply', 2, 'a'], ['Add', 'a', 5]];
+    const eq: MathJsonExpression = [
+      'Equal',
+      ['Multiply', 2, 'a'],
+      ['Add', 'a', 5],
+    ];
     // A single unknown → Phase 1 univariate pipeline → a List of scalar values.
     const inBoth = ce.box([
       'Solve',
@@ -1767,7 +1785,11 @@ describe('SOLVE — collection-shaped first argument (lifted constraints)', () =
 
     // 2a = a + 7 → a = 7: inside the lifted 1..9 but outside the arg 1..5, so
     // the intersection rules it out (decided empty).
-    const eqOut: MathJsonExpression = ['Equal', ['Multiply', 2, 'a'], ['Add', 'a', 7]];
+    const eqOut: MathJsonExpression = [
+      'Equal',
+      ['Multiply', 2, 'a'],
+      ['Add', 'a', 7],
+    ];
     const outside = ce.box([
       'Solve',
       ['Set', eqOut, ['Element', 'a', ['Range', 1, 9]]],
@@ -2451,7 +2473,18 @@ describe('SOLVE AN EQUALITY CHAIN OVER A DOMAIN', () => {
         1,
         ['Multiply', 'a', 'x'],
       ]).evaluate().json
-    ).toEqual(['List', ['Divide', 1, 'a']]);
+    ).toEqual([
+      'List',
+      [
+        'If',
+        [
+          'And',
+          ['LessEqual', -10, ['Divide', 1, 'a']],
+          ['LessEqual', ['Divide', 1, 'a'], 10],
+        ],
+        ['Divide', 1, 'a'],
+      ],
+    ]);
   });
 
   test('a chain over each domain is decided with the exact comparison of the interpreter', () => {
@@ -2461,9 +2494,7 @@ describe('SOLVE AN EQUALITY CHAIN OVER A DOMAIN', () => {
     // when the domain cannot be enumerated.
     const chain: MathJsonExpression = ['Equal', 'x', 2, 2.0000000000001];
     expect(
-      solutions(
-        ce.box(['Solve', chain, ['Element', 'x', ['Range', -10, 10]]])
-      )
+      solutions(ce.box(['Solve', chain, ['Element', 'x', ['Range', -10, 10]]]))
     ).toEqual([]);
     for (const domain of [
       ['Interval', -10, 10],
@@ -2572,14 +2603,15 @@ describe('SOLVE AN EQUALITY CHAIN OVER A DOMAIN', () => {
     // The root 2.0000000000001 of the first link is not an integer, and the
     // chain is `False` at x = 2: 2 and 2.0000000000001 are different.
     const chain: MathJsonExpression = ['Equal', 'x', 2.0000000000001, 2];
-    for (const domain of ['Integers', ['Range', -1e9, 1e9]] as MathJsonExpression[])
+    for (const domain of [
+      'Integers',
+      ['Range', -1e9, 1e9],
+    ] as MathJsonExpression[])
       expect(
         isUnevaluated(ce.box(['Solve', chain, ['Element', 'x', domain]]))
       ).toBe(true);
     expect(
-      solutions(
-        ce.box(['Solve', chain, ['Element', 'x', ['Range', -10, 10]]])
-      )
+      solutions(ce.box(['Solve', chain, ['Element', 'x', ['Range', -10, 10]]]))
     ).toEqual([]);
   });
 
@@ -2649,10 +2681,9 @@ describe('SOLVE AN EQUATION WITH A FLOAT OVER A DOMAIN', () => {
 
   test('the solutions are elements of the domain, not the root', () => {
     expect(solve(eq, ['Range', 0, 10, 0.5]).evaluate().json).toEqual(['List']);
-    expect(solve(['Equal', 'x', 2.5], ['Range', 0, 10, 0.5]).evaluate().json).toEqual([
-      'List',
-      2.5,
-    ]);
+    expect(
+      solve(['Equal', 'x', 2.5], ['Range', 0, 10, 0.5]).evaluate().json
+    ).toEqual(['List', 2.5]);
   });
 
   test('a product with a float factor', () => {
@@ -2704,9 +2735,9 @@ describe('SOLVE AN EQUATION WITH A FLOAT OVER A DOMAIN', () => {
 
   test('a small range is enumerated with the exact comparison', () => {
     expect(solutions(solve(eq, ['Range', -10, 10]))).toEqual([]);
-    expect(solutions(solve(['Equal', 'x', 2.5], ['Range', -10, 10, 0.5]))).toEqual([
-      2.5,
-    ]);
+    expect(
+      solutions(solve(['Equal', 'x', 2.5], ['Range', -10, 10, 0.5]))
+    ).toEqual([2.5]);
   });
 
   test('a root that the domain keeps is listed as it is', () => {
@@ -2829,10 +2860,7 @@ describe('SOLVE AN EQUATION WITH A FLOAT OVER A DOMAIN', () => {
 describe('SOLVE A SYSTEM WITH A COMPARISON CHAIN', () => {
   test('an equality chain in a linear system is two equations', () => {
     const r = ce
-      .box([
-        'List',
-        ['Equal', ['Add', 'x', 'y'], 1, ['Subtract', 'x', 'y']],
-      ])
+      .box(['List', ['Equal', ['Add', 'x', 'y'], 1, ['Subtract', 'x', 'y']]])
       .solve(['x', 'y']) as Record<string, Expression>;
     expect(r.x.json).toBe(1);
     expect(r.y.json).toBe(0);
@@ -2868,23 +2896,162 @@ describe('SOLVE A SYSTEM WITH A COMPARISON CHAIN', () => {
   });
 });
 
+// A root with a parameter can satisfy a condition for some values of the
+// parameter only: it is given with that condition.
+describe('SOLVE — a condition that is not decided at a root (CE-4607)', () => {
+  const run = (source: string) =>
+    executeEpsil(new ComputeEngine(), source).value.toString();
+
+  test('the value of the parameter decides the condition', () => {
+    expect(run('let c = 0\nlet r = Solve([x == c, x > 1], x)\nr')).toBe(
+      '[NaN]'
+    );
+    expect(run('let c = 3\nlet r = Solve([x == c, x > 1], x)\nr')).toBe('[3]');
+  });
+
+  test.each([
+    ['Solve([x == c, x > 1], x)', '[If(1 < c, c)]'],
+    ['Solve(x == c and x > 1, x)', '[If(1 < c, c)]'],
+    [
+      'Solve([x^2 == c, x > 1], x)',
+      '[If(1 < sqrt(c), sqrt(c)),If(1 < -sqrt(c), -sqrt(c))]',
+    ],
+    ['Solve(x == c, Element(x, Interval(1, 5)))', '[If(1 <= c && c <= 5, c)]'],
+    ['Solve(x == c, Element(x, Interval(Open(0), oo)))', '[If(0 < c, c)]'],
+    // Only the root with the parameter has a condition.
+    ['Solve([(x - c)*(x - 3) == 0, x > 1], x)', '[3,If(1 < c, c)]'],
+    ['Solve([(x - c)*(x + 3) == 0, x > 1], x)', '[If(1 < c, c)]'],
+  ])('%s', (source, expected) => {
+    expect(run(source)).toBe(expected);
+  });
+
+  test('the condition of a root is kept with that of the solver', () => {
+    expect(run('Solve([sqrt(x + c) == c, x > 1], x)')).toBe(
+      '[If(0 <= c && 1 < c^2 - c, c^2 - c)]'
+    );
+  });
+
+  test('over the real line, a parameter with no type is real', () => {
+    expect(run('Solve(x == c, x, RealNumbers)')).toBe('[c]');
+  });
+
+  test('a condition that names a parameter, over an enumerated domain', () => {
+    expect(run('Solve(x^2 < 5, Element(x, 0..5, x > a))')).toBe(
+      '[If(a < 0, 0),If(a < 1, 1),If(a < 2, 2)]'
+    );
+    expect(
+      run('Solve(x + y == 3, Element(x, 1..5, x > a), Element(y, 1..5))')
+    ).toBe('[If(a < 1, (1, 2)),If(a < 2, (2, 1))]');
+  });
+
+  test('a condition of one unknown can name another unknown', () => {
+    expect(
+      run('Solve(x + y == 5, Element(x, 1..5, x > y), Element(y, 1..5))')
+    ).toBe('[(3, 2),(4, 1)]');
+  });
+
+  test('a solution of a system has the condition', () => {
+    const system = 'Solve(x + y == c and x - y == 0 and x > 1, [x, y])';
+    expect(run(system)).toBe('[If(1 < 1/2 * c, (1/2 * c, 1/2 * c))]');
+    expect(run(`let c = 6\nlet r = ${system}\nr`)).toBe('[(3, 3)]');
+  });
+
+  test('a chain of equalities over a domain with a symbolic bound', () => {
+    expect(run('Solve(x^2 == 4 == x + 2, Element(x, Interval(0, a)))')).toBe(
+      '[If(2 <= a, 2)]'
+    );
+  });
+});
+
 describe('SOLVE OVER A DOMAIN WITH A SYMBOLIC BOUND', () => {
   const run = (source: string) =>
     executeEpsil(new ComputeEngine(), source).value.toString();
 
   test('a root below the numeric lower bound is removed', () => {
     // -2 is not in Interval(0, a) for any value of a. Whether 2 is in it
-    // depends on a, and a root with an undecided membership is kept.
-    expect(run('Solve(u^2 == 4, Element(u, Interval(0, a)))')).toBe('[2]');
-    expect(run('Solve(u^2 == 4, Element(u, 0..a))')).toBe('[2]');
+    // depends on a, and the root is given with that condition.
+    expect(run('Solve(u^2 == 4, Element(u, Interval(0, a)))')).toBe(
+      '[If(2 <= a, 2)]'
+    );
+    expect(run('Solve(u^2 == 4, Element(u, 0..a))')).toBe(
+      '[If(Element(2, 0..a), 2)]'
+    );
   });
 
   test('a root above the numeric upper bound is removed', () => {
-    expect(run('Solve(u^2 == 9, Element(u, Interval(a, 0)))')).toBe('[-3]');
+    expect(run('Solve(u^2 == 9, Element(u, Interval(a, 0)))')).toBe(
+      '[If(a <= -3, -3)]'
+    );
   });
 
-  test('a root whose membership depends on each bound is kept', () => {
-    expect(run('Solve(u^2 == 4, Element(u, Interval(-a, a)))')).toBe('[2,-2]');
+  test('a root whose membership depends on each bound has both conditions', () => {
+    expect(run('Solve(u^2 == 4, Element(u, Interval(-a, a)))')).toBe(
+      '[If(-a <= 2 && 2 <= a, 2),If(-a <= -2 && -2 <= a, -2)]'
+    );
+  });
+
+  test('the condition is decided by the value of the bound', () => {
+    const solve = (domain: string, a: number) =>
+      run(`let a = ${a}\nlet r = Solve(u^2 == 4, Element(u, ${domain}))\nr`);
+    for (const domain of ['Interval(0, a)', '0..a', '[1, a]']) {
+      expect(solve(domain, 2)).toBe('[2]');
+      expect(solve(domain, 1)).toBe('[]');
+    }
+  });
+
+  test('an element of a list domain that has no value can be the root', () => {
+    expect(run('Solve(x == 2, Element(x, [1, a]))')).toBe(
+      '[If(Element(2, [1,a]), 2)]'
+    );
+    expect(run('Solve(x == 1, Element(x, [1, a]))')).toBe('[1]');
+    expect(run('Solve(x == 2, Element(x, [1, 3]))')).toBe('[]');
+    expect(run('const a = 2\nSolve(x == 2, Element(x, [1, a]))')).toBe('[2]');
+    expect(run('let L = [1, a]\nlet r = Solve(x == 2, Element(x, L))\nr')).toBe(
+      '[If(Element(2, [1,a]), 2)]'
+    );
+  });
+
+  test('a root with a parameter can be an element of a list of numbers', () => {
+    const engine = new ComputeEngine();
+    engine.declare('c', 'integer');
+    expect(
+      engine
+        .box(['Solve', ['Equal', 'x', 'c'], ['Element', 'x', ['List', 1, 3]]])
+        .evaluate()
+        .toString()
+    ).toBe('[If(Element(c, [1,3]), c)]');
+  });
+
+  test('an assumption on the bound decides the membership', () => {
+    const engine = new ComputeEngine();
+    engine.assume(engine.box(['Greater', 'a', 3]));
+    expect(
+      engine
+        .box([
+          'Solve',
+          ['Equal', ['Square', 'u'], 4],
+          ['Element', 'u', ['Interval', 0, 'a']],
+        ])
+        .evaluate()
+        .toString()
+    ).toBe('[2]');
+  });
+
+  test('an interval that starts at +∞ or ends at -∞ has no root', () => {
+    expect(run('Solve(x == 2, Element(x, Interval(oo, a)))')).toBe('[]');
+    expect(run('Solve(x == 2, Element(x, Interval(a, -oo)))')).toBe('[]');
+    expect(run('Solve(x == 2, Element(x, Interval(a, oo)))')).toBe(
+      '[If(a <= 2, 2)]'
+    );
+  });
+
+  test('a value outside the source of a filter is not a root', () => {
+    const solve = (equation: string) =>
+      run(`Solve(${equation}, Element(x, filter(1..10, i => i > a)))`);
+    expect(solve('2x == 5')).toBe('[]');
+    expect(solve('x == 3')).toBe(
+      '[If(Element(3, Filter(1..10, (i) => a < i)), 3)]'
+    );
   });
 
   test('a range with no step can count down, so each root is kept', () => {
@@ -2894,7 +3061,9 @@ describe('SOLVE OVER A DOMAIN WITH A SYMBOLIC BOUND', () => {
         .box(['Solve', ['Equal', ['Square', 'u'], 4], ['Element', 'u', domain]])
         .evaluate()
         .toString();
-    expect(solve(['Range', 0, 'a'])).toBe('[2,-2]');
+    expect(solve(['Range', 0, 'a'])).toBe(
+      '[If(Element(2, Range(0, a)), 2),If(Element(-2, Range(0, a)), -2)]'
+    );
     expect(ce.box(['Element', -2, ['Range', 0, 'a']]).evaluate().operator).toBe(
       'Element'
     );
@@ -2945,7 +3114,7 @@ describe('SOLVE OVER A DOMAIN WITH A SYMBOLIC BOUND', () => {
         ])
         .evaluate()
         .toString()
-    ).toBe('[-2]');
+    ).toBe('[If(Element(-2, Range(0, q)), -2)]');
   });
 
   test('an integer between the bounds of a range that starts at a non-integer is not decided an element', () => {
