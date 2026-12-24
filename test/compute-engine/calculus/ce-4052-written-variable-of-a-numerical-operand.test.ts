@@ -520,6 +520,152 @@ print(f(t^2))`
     });
   });
 
+  // The argument of a parameter that is not `hold` is evaluated in the caller: a
+  // name that a lazy collection still reads is the one of the caller.
+  describe('CE-4403: a lazy collection reads a name of the caller', () => {
+    test('the witness', () => {
+      const printed: number[] = [];
+      const ce = new ComputeEngine();
+      ce.effects = {
+        console: {
+          log: (line) => void printed.push(Number(line)),
+          readLine: () => '',
+        },
+      } as typeof ce.effects;
+      const { diagnostics } = executeEpsil(
+        ce,
+        `let t = 5
+function f(p) { nIntegrate(t => 2*sum(p), 0, 1) }
+print(f([1, 2] |> map(x => x*t)))
+function c(p) { nLimit(t => 2*sum(p), 1) }
+print(c([1, 2] |> map(x => x*t)))
+print(f([i*t for i in 1..3]))`
+      );
+      expect(diagnostics).toEqual([]);
+      expect(printed).toHaveLength(3);
+      [30, 30, 60].forEach((x, i) => expect(printed[i]).toBeCloseTo(x, 7));
+    });
+
+    // `t` is 5 in the caller, and the argument is the list `[5, 10]`.
+    test.each<[string, number]>([
+      ['nIntegrate(t => t*sum(p), 0, 1)', 7.5],
+      ['nIntegrate(t => 2*p[1], 0, 1)', 10],
+      ['nLimit(t => t*sum(p), 2)', 30],
+      ['nd(t => t*sum(p), 1)', 15],
+      ['nIntegrate(t => nIntegrate(u => t*sum(p), 0, 1), 0, 1)', 7.5],
+      ['nIntegrate(u => nIntegrate(t => t*sum(p), 0, 1), 0, 1)', 7.5],
+      ['nIntegrate(t => integrate(u*sum(p), (u, 0, 1)), 0, 1)', 7.5],
+      // The variable is not written.
+      ['nIntegrate(t*sum(p), 0, 1)', 7.5],
+      ['nLimit(t*sum(p), 2)', 30],
+      ['nd(t*sum(p), 1)', 15],
+      // The operand does not read `t`, so its variable is `p`.
+      ['nIntegrate(2*sum(p), 0, 1)', 1],
+    ])('%s', (body, expected) => {
+      const argument = '[1, 2] |> map(x => x*t)';
+      const list = `function g(p) { [${body} for k in 1..1] }`;
+      const during = `function g(p) { ${body} }`;
+      for (const definition of [during, list]) {
+        const wrap = (call: string) =>
+          definition === list ? call : `[${call}]`;
+        // A global, a local, a parameter and an index of the caller.
+        expectNumbers(`let t = 5\n${definition}\n${wrap(`g(${argument})`)}`, [
+          expected,
+        ]);
+        expectNumbers(
+          `${definition}\nfunction caller() { let t = 5; g(${argument}) }\n${wrap('caller()')}`,
+          [expected]
+        );
+        expectNumbers(
+          `${definition}\nfunction caller(t) { g(${argument}) }\n${wrap('caller(5)')}`,
+          [expected]
+        );
+      }
+      expectNumbers(`${during}\n[g(${argument}) for t in 5..5]`, [expected]);
+      expectNumbers(`${during}\n[g([5, 10])]`, [expected]);
+    });
+
+    test.each<[string, string, number]>([
+      ['a filter', 'g([1, 2, 7] |> filter(x => x < t))', 3],
+      ['a collection in a list', 'h([[1, 2] |> map(x => x*t), 1])', 15],
+      ['a collection in a dictionary', 'd({a: [1, 2] |> map(x => x*t)})', 15],
+      ['a collection in a tuple', 'h(([1, 2] |> map(x => x*t), 1))', 15],
+      ['a function in a list', 'a([x => x*t])', 5],
+    ])('%s', (_, call, expected) => {
+      const functions = `function g(p) { nIntegrate(t => sum(p), 0, 1) }
+function h(p) { nIntegrate(t => sum(p[1]), 0, 1) }
+function d(p) { nIntegrate(t => sum(p.a), 0, 1) }
+function a(p) { nIntegrate(t => p[1](1), 0, 1) }`;
+      expectNumbers(`let t = 5\n${functions}\n[${call}]`, [expected]);
+      expectNumbers(
+        `${functions}\nfunction caller(t) { ${call} }\n[caller(5)]`,
+        [expected]
+      );
+    });
+
+    test('a name that has no value in the caller is the variable', () => {
+      const body = 'nIntegrate(t => sum(p), 0, 1)';
+      const call = '[g([1, 2] |> map(x => x*t))]';
+      expectNumbers(`function g(p) { ${body} }\n${call}`, [1.5]);
+      // The argument of a `hold` parameter is as written.
+      expectNumbers(`let t = 5\nhold g(p) = ${body}\n${call}`, [1.5]);
+    });
+
+    test.each([
+      ['[1, 2] |> map(x => x*t) |> map(y => 2y)', 30],
+      ['take([1, 2, 3] |> map(x => x*t), 2)', 15],
+      ['append([1, 2] |> map(x => x*t), t)', 20],
+    ])('a lazy collection of a lazy collection: %s', (argument, expected) => {
+      expectNumbers(
+        `let t = 5\nfunction g(p) { nIntegrate(t => sum(p), 0, 1) }\n[g(${argument})]`,
+        [expected]
+      );
+    });
+
+    // The inner collection reads the `t` of another call than the outer one.
+    test.each<[string, number]>([
+      ['g(take(xs, 2))', 15],
+      ['g(xs |> map(y => y*s))', 60],
+      ['g([y*s for y in xs])', 60],
+      ['g([take(xs, 2), 1][1])', 15],
+      ['sum([nIntegrate(t => k*sum(take(xs, 2)), 0, 1) for k in 1..2])', 45],
+      ['sum(l(take(xs, 2)))', 45],
+      ['i(take(xs, 2))', 7.5],
+    ])('collections made in different calls: %s', (body, expected) => {
+      expectNumbers(
+        `function g(p) { nIntegrate(t => sum(p), 0, 1) }
+function i(p) { nIntegrate(t*sum(p), 0, 1) }
+function l(p) { [nIntegrate(t => k*sum(p), 0, 1) for k in 1..2] }
+function wrap(xs, s) { ${body} }
+function caller(t) { wrap([1, 2, 3] |> map(x => x*t), 2) }
+function made() { let t = 5; [1, 2, 3] |> map(x => x*t) }
+[caller(5), wrap(made(), 2)]`,
+        [expected, expected]
+      );
+    });
+
+    test('a collection with a name that has no value, made in another call', () => {
+      expectNumbers(
+        'function g(p) { nIntegrate(t => sum(p), 0, 1) }\nfunction wrap(xs, s) { g(xs |> map(y => y*s)) }\n[wrap([1, 2] |> map(x => x*t), 2)]',
+        [3]
+      );
+    });
+
+    test('the names of a quotation are as written', () => {
+      expectNumbers(
+        'let t = 5\nfunction g(p) { [nIntegrate(t => k*ReleaseHold(p), 0, 1) for k in 1..2] }\ng(Hold(t^2))',
+        [1 / 3, 2 / 3]
+      );
+    });
+
+    test('a held argument and an evaluated one', () => {
+      expectNumbers(
+        'let t = 5\nfunction g(hold e, p) { nIntegrate(t => e + sum(p), 0, 1) }\n[g(t^2, [1, 2] |> map(x => x*t))]',
+        [15 + 1 / 3]
+      );
+    });
+  });
+
   test('the parameter of an ordinary function is not the name of the formula', () => {
     expect(run('function g(p) { t => p + t }\ng(t^2)(3)').toString()).toBe(
       't^2 + 3'

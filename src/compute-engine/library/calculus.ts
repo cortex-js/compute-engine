@@ -140,6 +140,7 @@ import {
   isWrittenOperand,
   noteWrittenOperand,
   capturedNames,
+  formulaNames,
   freeNamesIn,
   implicitLiteralRecord,
   isFormulaValue,
@@ -164,11 +165,13 @@ import {
   withBorrowedBinding,
   markBinderVariable,
   ownBindingRewriteCount,
+  parameterActivation,
   parameterActivationValue,
   rewriteWithBinders,
   sameBindingDef,
   withCallableBinding,
 } from '../boxed-expression/binders.js';
+import { holdsArgumentAsWritten } from '../boxed-expression/held-argument-reads.js';
 import {
   endedCallVariable,
   isActivatedDefinition,
@@ -1337,8 +1340,13 @@ function formulaValueOf(
     read.cycleAt = Math.min(read.cycleAt, reached);
     return undefined;
   }
-  const param = parameterActivationValue(ce, s);
-  if (param !== undefined) return param.has(variables) ? param : undefined;
+  const parameter = parameterActivation(ce, s);
+  const param = parameter?.value;
+  if (parameter !== undefined && param !== undefined) {
+    if (!param.has(variables)) return undefined;
+    const names = formulaNames(param, holdsArgumentAsWritten(parameter, param));
+    return variables.some((x) => names.has(x)) ? param : undefined;
+  }
   const value = storedFormulaOf(ce, s);
   if (value === undefined) return undefined;
   const depth = read.visiting.size;
@@ -9534,15 +9542,8 @@ function openNumericalOperands(
             valueOf(name, scopeOf(literal, name)?.bindings.get(name))
           )
           .filter((value) => value !== undefined)
-          // The argument of a `hold` parameter is as written: the variable can
-          // have a value in the caller, also a list, and is then not an
-          // unknown. Any other argument was evaluated in the caller: the `t`
-          // that a lazy `map(x => x*t, L)` still reads is the one of the
-          // caller.
-          .filter(
-            (value) =>
-              value.unknowns.includes(variable) ||
-              (heldValues.has(value) && value.references.includes(variable))
+          .filter((value) =>
+            formulaNames(value, heldValues.has(value)).has(variable)
           );
         if (capturing.length === 0 || capturing.some(holdsFunction)) continue;
         writtenLiterals.add(literal);
@@ -9593,7 +9594,10 @@ function openNumericalOperands(
         : valueOf(name, scopeOf(literal, name)?.bindings.get(name));
     const formulas = [...written.unknowns, ...written.references]
       .map(parameterValue)
-      .filter((value) => value !== undefined && isFormulaValue(value));
+      .filter(
+        (value) =>
+          value !== undefined && isFormulaValue(value, heldValues.has(value))
+      );
     if (formulas.length === 0) return undefined;
     // A local of the function with the name of a variable of the caller gets its
     // value: the variable is chosen by its name.
@@ -9656,7 +9660,11 @@ function openNumericalOperands(
           def === undefined || shadowed?.has(operand.symbol)
             ? undefined
             : valueOf(operand.symbol, { value: def });
-        if (value === undefined || !isFormulaValue(value)) return undefined;
+        if (
+          value === undefined ||
+          !isFormulaValue(value, heldValues.has(value))
+        )
+          return undefined;
         const literal = canonicalFunctionLiteralArguments(
           ce,
           [operand, placeholder(new Set())],

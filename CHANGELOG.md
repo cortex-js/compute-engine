@@ -126,6 +126,13 @@
 
 ### Resolved Issues
 
+- **`nIntegrate`, `nLimit` and `nd` in a function no longer read a variable of the
+  caller as their own variable when the argument is a `map`, a `filter` or a
+  comprehension** (CE-4403). With `let t = 5` and
+  `function f(p) { nIntegrate(t => 2*sum(p), 0, 1) }`,
+  `f([1, 2] |> map(x => x*t))` is now 30; it was 3. In the same way, with
+  `function g(p) { nIntegrate(t*sum(p), 0, 1) }`, where the variable is not
+  written, `g([1, 2] |> map(x => x*t))` is now 7.5; it was 1.
 - **A product of 0, another number and a function at its pole is `NaN`, not 0**
   (CE-4371), as the product of 0 and the function is. `2 * 0 * cot(0)` was `0`
   and is now `NaN`. With `k` a function declared by the host that returns `1/z`,

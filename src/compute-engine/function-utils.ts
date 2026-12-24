@@ -7410,7 +7410,7 @@ function openedNumericalOperands(
   );
   if (
     heldValues.size === 0 &&
-    !subs.some(([, , value]) => isFormulaValue(value))
+    !subs.some(([, , value]) => isFormulaValue(value, false))
   )
     return undefined;
   return _openNumericalOperands(

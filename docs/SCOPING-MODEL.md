@@ -208,6 +208,12 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
 | `let x = 3; p + x`                              | `x^2 + 3`               | the name of the caller           |
 
 - With `x = 5`, the argument is 25 before the call, and `D(2p, x)` is 0.
+- An evaluated argument can still read a name that has a value in the caller: a
+  lazy collection computes its elements later. That name is not the variable:
+  with `x = 5` and `g(p) = nIntegrate(x => sum(p), 0, 1)`,
+  `g([1, 2] |> map(y => y*x))` is 15. The argument of a `hold` parameter is as
+  written, and its `x` is the variable (`formulaNames()`,
+  `boxed-expression/implicit-variable-rule.ts`).
 - A name belongs to the nearest operator that binds it: in
   `nIntegrate(x => integrate(p, (x, 0, x)), 0, 1)`, the `x` of the formula is the
   variable of the inner integral.
