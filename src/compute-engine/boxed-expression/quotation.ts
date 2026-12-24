@@ -1848,6 +1848,13 @@ const BINDS_NO_NAME: ReadonlySet<string> = new Set([
   'Spread',
 ]);
 
+/** Whether `x` is a block of one statement, as the branch of
+ * `if x > 0 { x*c }`: its value is that statement. A block of several
+ * statements can declare or assign a name that the next ones read. */
+function isSingleStatementBlock(x: Expression): boolean {
+  return isFunction(x, 'Block') && x.nops === 1 && isLibraryOperator(x);
+}
+
 /**
  * Whether `x` is a `Symbol` call that computes its name, also when it is
  * qualified (`std::symbol(nm)` is `Apply(Module(Symbol), nm)`). A call whose
@@ -1979,7 +1986,7 @@ function substituteIndices(
     if (binders) {
       for (const name of binders.visibleFrom.keys())
         if (values.has(name)) return undefined;
-    } else {
+    } else if (!isSingleStatementBlock(x)) {
       const def = x.engine.lookupDefinition(x.operator);
       if (
         isOperatorDef(def) &&
@@ -2087,7 +2094,8 @@ function expandedFiniteSum(
  * product with integer literal bounds is written out first, so that each
  * term has its name (`expandedFiniteSum()`). A bound, a point
  * or an order is a value of the caller, not a variable. A call in a scoped
- * operator that declares no binding site (a `Block` with locals) stays too.
+ * operator that declares no binding site (a `Block` of several statements)
+ * stays too.
  * A call whose name is written out with strings and integers is the symbol
  * itself (the canonical form of `Symbol`), and needs no request.
  */
@@ -2182,10 +2190,9 @@ export function requestComputedNames(
   // The replacement of `node` when it is a leaf of the walk: a request, or
   // `node` itself when the walk does not go into it. When the walk visits
   // its operands, the names bound around it and those that it binds.
-  // `entered` is true for a function literal that the formula applies, and for
-  // the block of one statement that is its body. In such a literal
-  // (`inLiteral`), only the reads of parameters are requests: a computed name
-  // can read a parameter of the literal.
+  // `entered` is true for a function literal that the formula applies. In such a
+  // literal (`inLiteral`), only the reads of parameters are requests: a computed
+  // name can read a parameter of the literal.
   const leaf = (
     node: Expression,
     bound: ReadonlySet<string>,
@@ -2244,6 +2251,7 @@ export function requestComputedNames(
     if (quotationOperator(node) !== undefined) return node;
     const binders = declaredBinders(node);
     if (binders) return { bound, binders };
+    if (isSingleStatementBlock(node)) return { bound };
     const def = ce.lookupDefinition(node.operator);
     if (isOperatorDef(def) && def.operator.scoped) return node;
     // A qualified call (`std::sum(…)` is `Apply(Module(Sum), …)`) has no
@@ -2361,12 +2369,8 @@ export function requestComputedNames(
     if (frame.next < frame.node.nops) {
       const i = frame.next++;
       const node = frame.node.ops[i];
-      // The walk goes into a `Function` only when it is an applied literal, and
-      // into a `Block` only when it is the body of one, with one statement.
-      const entered =
-        node === appliedLiteral(frame.node) ||
-        (isFunction(node, 'Block') &&
-          ['Function', 'Block'].includes(frame.node.operator));
+      // The walk goes into a `Function` only when it is an applied literal.
+      const entered = node === appliedLiteral(frame.node);
       start = {
         node,
         bound: frame.boundIn(i),

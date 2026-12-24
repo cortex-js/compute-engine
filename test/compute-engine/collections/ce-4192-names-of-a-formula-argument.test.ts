@@ -756,6 +756,75 @@ describe('CE-4269: a local function that reads a parameter, in a calculus operat
   });
 });
 
+describe('CE-4535: a branch with braces reads the formula of the caller', () => {
+  test('the witness', () => {
+    const printed: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void printed.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function g(c) { D(if x > 0 { x*c } else { c }, x) }',
+        'print(g(x))',
+        'function h(c) { integrate(if x > 0 { x*c } else { c }, (x, 1, 2)) }',
+        'print(h(x))',
+        'function k(c) { limit(if x > 0 { x*c } else { c }, x, 2) }',
+        'print(k(x))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(printed).toEqual(['If(0 < x, 2x, 1)', '7/3', '4']);
+  });
+
+  const IF = 'if x > 0 { x*c } else { c }';
+
+  test.each([
+    [`D(${IF}, x)`, 'x^2', 'If(0 < x, 3x^2, 2x)'],
+    [`D(${IF}, x)`, 'y', 'If(0 < x, y, 0)'],
+    [`D(${IF}, x)`, '[x, 1]', 'If(0 < x, [2x,1], [1,0])'],
+    [`D(D(${IF}, x), x)`, 'x', 'If(0 < x, 2, 0)'],
+    [`limit(x => ${IF}, 2)`, 'x', '4'],
+    [`limit(D(${IF}, x), x, 2)`, 'x', '4'],
+    ['D(do { x*c }, x)', 'x', '2x'],
+    [
+      'D(if x > 0 { x*c } else if x < -1 { c } else { 2c }, x)',
+      'x',
+      'If(0 < x, 2x, If(x < -1, 1, 2))',
+    ],
+    [
+      'D(if x > 0 { if x > 1 { x*c } else { c } } else { c }, x)',
+      'x',
+      'If(0 < x, If(1 < x, 2x, 1), 1)',
+    ],
+    // An index or a parameter in a branch does not capture a name of the
+    // formula.
+    [
+      'D(if x > 0 { sum(k*c, (k, 1, 2)) } else { c }, x)',
+      'k*x',
+      'If(0 < x, 3k, k)',
+    ],
+    [
+      'D((j => { if j > 0 { j*c } else { c } })(3), x)',
+      'j*x',
+      'If(0 < 3, 3j, j)',
+    ],
+    // The value is in a list or a function that the call returns.
+    [`[integrate(k * (${IF}), (x, 1, 2)) for k in 1..2]`, 'x', '[7/3,14/3]'],
+    [`map(k => limit(k * (${IF}), x, 2), [1, 2])`, 'x', '[4,8]'],
+  ])('%s with %s', (body, argument, expected) => {
+    expect(run(`function g(c) { ${body} }\ng(${argument})`)).toBe(expected);
+  });
+
+  test('in a returned function', () => {
+    expect(run(`function g(c) { x => D(${IF}, x) }\ng(x)(3)`)).toBe('6');
+  });
+});
+
 describe('CE-4216: a parameter or a local does not capture a name of the formula', () => {
   test('the witness', () => {
     const { value, diagnostics } = executeEpsil(

@@ -452,6 +452,15 @@
   `function g(a) { let c = a; let f = z => { let w = z; w + c }; D(f(x), x) }`,
   `g(x)` stayed unevaluated and is now `2`.
 
+- **A calculus operator reads the formula of the caller in the branches of an
+  `if` with braces** (CE-4535). With
+  `function g(c) { limit(if x > 0 { x*c } else { c }, x, 2) }`, `g(x)` was `2x`
+  and is now `4`, the limit of `x * x`. The same applies to `D` and
+  `integrate`, and to a `do` block of one statement. A computed name in such a
+  block has a value too: with `nm = "x"`, `D(do { symbol(nm)^2 }, x)` stayed
+  unevaluated and is now `2x`. A branch of several statements, as
+  `{ let w = x*c; w }`, still does not read the formula.
+
 - **A calculus operator reads the arguments of a call that spreads a computed
   list, or a parameter that holds a list** (CE-4313).
   `D(max(...take([x, y], 2)), x)` was `0` and is now

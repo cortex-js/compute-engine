@@ -197,6 +197,7 @@ gives the cases. In each row, the caller passes `x^2` and `x` has no value.
 | `limit(x => p, 3)`                              | `9`                     | the written variable             |
 | `D((j => j*p)(3), x)`                           | `6x`                    | the variable of `D`              |
 | `D(x => 2p, x)`                                 | `4x`                    | the variable of `D`              |
+| `limit(if x > 0 { p } else { 0 }, x, 3)`        | `9`                     | the variable of the limit        |
 | `solve(p == 4, x)`                              | `[2, -2]`               | the unknown                      |
 | `nIntegrate(x => p, 0, 1)`                      | `0.333…`                | the written variable             |
 | `[nIntegrate(x => k*p, 0, 1) for k in 1..2]`    | `[0.333…, 0.666…]`      | the written variable             |
