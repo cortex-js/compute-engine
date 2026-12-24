@@ -1,4 +1,8 @@
-import type { Expression, SymbolInterface } from '../global-types.js';
+import type {
+  Expression,
+  FunctionInterface,
+  SymbolInterface,
+} from '../global-types.js';
 import { isLibraryOperator } from '../library-shadowing.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
 import { sgn } from './sgn.js';
@@ -235,7 +239,9 @@ export function isNeverFinite(
  *   type is not read: a function declared with the result `real` can return
  *   an infinity;
  * - `x` is or holds an expression whose value depends on no free variable and
- *   that is not known to be finite (`cot(0)`, `a/sin(0)`, `cot(0·a)`).
+ *   that is not known to be finite (`cot(0)`, `a/sin(0)`, `cot(0·a)`). A sum,
+ *   a product or a power that holds `0·a` is finite when its other operands
+ *   are: `2·0·(b + 0·a)` folds to 0, as `2·0·a` does.
  *
  * The answer is `false` for a library function of a free variable (`cot(x)`):
  * the canonical form may remove the points where such a factor has no value.
@@ -250,6 +256,8 @@ export function mayEvaluateToNonFinite(x: Expression): boolean {
  * Whether `x` is or holds a number expression whose value depends on no free
  * variable (`dependsOnVariable()`) and that is not known to be finite, or a
  * quotient whose divisor is such an expression and may be 0 (`a/sin(0)`).
+ * The operands decide for a function that is finite at all finite operands
+ * (`isFiniteAtFiniteOperands()`) and whose own finiteness is not known.
  *
  * `depends` holds the answers of `dependsOnVariable()` for the whole walk, so
  * that the cost is linear in the size of a graph with shared operands.
@@ -265,15 +273,61 @@ function holdsNonFiniteConstant(
   seen.add(x);
   // A type that only may be a number counts: `Which(c, cot(0))` has the type
   // `missing | number`.
-  if (!dependsOnVariable(x, depends))
-    return x.isFinite !== true && !x.type.isDisjointFrom('number');
-  if (
+  if (!dependsOnVariable(x, depends)) {
+    if (x.isFinite === true || x.type.isDisjointFrom('number')) return false;
+    if (x.isFinite === false || !isFiniteAtFiniteOperands(x)) return true;
+    // The operands decide. The free variable of `0·b` counts as finite, as it
+    // does in `2·0·b`, unless its type excludes a finite value (`nan`).
+    if (
+      x.ops.some(
+        (op) =>
+          op.isFinite === false ||
+          (!isFunction(op) &&
+            op.isFinite !== true &&
+            !dependsOnVariable(op, depends))
+      )
+    )
+      return true;
+  } else if (
     isLibraryOperator(x, 'Divide') &&
     !dependsOnVariable(x.op2, depends) &&
     !isProvablyNonZeroNumerator(x.op2)
   )
     return true;
   return x.ops.some((op) => holdsNonFiniteConstant(op, seen, depends));
+}
+
+/**
+ * Whether the library function call `x` has a finite value whenever its
+ * operands are finite numbers: `1 + 0·b`, `(1 + 0·b)^2` and `sin(0·b)`, but
+ * not `cot(0·b)` or `ln(0·b)`. The answer is `false` when an operand is not a
+ * number: the norm `|(∞, 3)|` is infinite, and the walk of the operands does
+ * not read the components of a tuple.
+ */
+function isFiniteAtFiniteOperands(x: Expression & FunctionInterface): boolean {
+  if (!isLibraryOperator(x)) return false;
+  if (x.ops.some((op) => op.type.isDisjointFrom('number'))) return false;
+  switch (x.operator) {
+    case 'Add':
+    case 'Multiply':
+    case 'Negate':
+    case 'Abs':
+    case 'Sqrt':
+    case 'Exp':
+    case 'Sin':
+    case 'Cos':
+      return true;
+    case 'Divide':
+      return isProvablyNonZeroNumerator(x.op2);
+    case 'Power':
+      return (
+        (isNumber(x.op2) && x.op2.isPositive === true) ||
+        (isSymbol(x.op1) && x.op1.symbol === 'ExponentialE')
+      );
+    case 'Root':
+      return isNumber(x.op2) && x.op2.isPositive === true;
+  }
+  return false;
 }
 
 /**

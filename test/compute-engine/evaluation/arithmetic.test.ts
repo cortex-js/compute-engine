@@ -674,6 +674,49 @@ describe('MULTIPLY', () => {
       for (const factor of ['x', 'Pi', ['Ln', 3], ['Sin', 'x'], ['Cot', 'x']])
         expect(c.box(['Multiply', 0, 2, factor] as any).json).toBe(0);
     });
+
+    test('a kept product 0·b in the factor does not keep the outer product', () => {
+      const zero = ['Multiply', 0, 'b'];
+      for (const factor of [
+        zero,
+        ['Add', 'a', zero],
+        ['Add', 1, zero],
+        ['Add', 'a', ['Negate', zero], ['Multiply', 0, 'c']],
+        ['Sin', ['Add', 'a', zero]],
+        ['Power', ['Add', 1, zero], 2],
+        ['Add', 'a', ['Power', ['Add', 1, zero], 2]],
+        ['Sqrt', ['Add', 1, zero]],
+        ['Root', ['Add', 1, zero], 3],
+        ['Divide', ['Add', 1, zero], 'Pi'],
+        ['Sin', zero],
+        ['Exp', zero],
+        ['Abs', zero],
+      ])
+        expect(c.box(['Multiply', 0, 2, factor] as any).json).toBe(0);
+      // A pole beside the kept product still keeps the outer product
+      for (const factor of [
+        ['Add', 'a', zero, ['Cot', 0]],
+        ['Add', 'a', ['Multiply', 0, 'b', ['Cot', 0]]],
+        ['Add', 1, ['Cot', zero]],
+        ['Power', ['Add', 1, zero, ['Cot', 0]], 2],
+        ['Power', zero, -1],
+        ['Ln', zero],
+        ['Abs', ['Tuple', 'ComplexInfinity', 3]],
+      ])
+        expect(
+          c.box(['Multiply', 0, 2, factor] as any).evaluate().isNaN
+        ).toBe(true);
+    });
+
+    test('a symbol whose type has no finite value keeps the product', () => {
+      const e = new ComputeEngine();
+      e.declare('b', 'nan');
+      for (const factor of ['b', ['Abs', 'b']]) {
+        const sum = ['Add', 1, ['Multiply', 0, factor]];
+        const p = e.box(['Multiply', 0, 2, sum] as any);
+        expect(p.isSame(0)).toBe(false);
+      }
+    });
   });
 });
 
