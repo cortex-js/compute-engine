@@ -328,7 +328,12 @@ export function machineEffects({
     if (index !== undefined && !layouts.has(head)) {
       if (!callees) result.add('*');
       for (const f of callees ?? []) {
-        if (seen.has(f)) continue;
+        // A second call, as in [pick(a), pick(b)], or a recursive one: its
+        // result can hold any object of its own arguments.
+        if (seen.has(f)) {
+          args.forEach(add);
+          continue;
+        }
         seen.add(f);
         for (const root of resultRoots(f, seen)) {
           const position = root === '*' ? undefined : positions(f).get(root);
@@ -363,23 +368,32 @@ export function machineEffects({
           if (root === '*' || !positions(f).has(root)) result.add(root);
       }
     }
-    if (head !== 'Map' || !callback || !ignoresArguments(callback))
+    if (head !== 'Map' || !callback || !givesConstant(callback))
       args.forEach(add);
     return result;
   }
 
-  /** Whether `n` is a function literal whose body uses no parameter. */
-  function ignoresArguments(n: Node): boolean {
+  /** Whether `n` is a function literal whose body holds only numbers,
+   * strings, variables, and lists or dictionaries of them. Any other body can
+   * give an object of an argument: through a parameter that has no binding
+   * (`_`), a name in a pattern, or a call. */
+  function givesConstant(n: Node): boolean {
     if (operator(n) !== 'Function') return false;
-    const parameters = positions(n);
-    const usesOne = (x: Node): boolean => {
-      const index = references.get(x);
+    const isConstant = (x: Node): boolean => {
+      const head = operator(x);
+      if (!head && symbol(x)) {
+        const index = ownName(x);
+        return index !== undefined && bindings[index].form === 'variable';
+      }
       return (
-        (index !== undefined && parameters.has(index)) ||
-        operands(x).some(usesOne)
+        (!head ||
+          ['Block', 'List', 'Tuple', 'Dictionary', 'KeyValuePair'].includes(
+            head
+          )) &&
+        operands(x).every(isConstant)
       );
     };
-    return !usesOne(operands(n)[0]);
+    return isConstant(operands(n)[0]);
   }
 
   /** A fresh numeric array shares no cells with its source. Updating a

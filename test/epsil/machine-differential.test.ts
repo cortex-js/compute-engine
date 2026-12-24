@@ -720,6 +720,53 @@ describe('A list whose elements change a variable', () => {
       [],
     ],
     [
+      'an array that a map takes through the parameter _ (CE-4793)',
+      'let rows = [arrayFrom([1, 2], "number")]\n' +
+        'let same = map(_ => _, rows)\n' +
+        'function bump(w) { w[1][1] = 9\nw[1][1] }\n' +
+        '[map(k => rows[1][k], [1, 2]), bump(same)]',
+      list(list(9, 2), 9),
+      [],
+    ],
+    [
+      'an array that a map takes from a tuple of its source (CE-4793)',
+      'let pairs = [(arrayFrom([1, 2], "number"), 0)]\n' +
+        'function firsts(v) { map(((p, q)) => p, v) }\n' +
+        'function bump(w) { w[1][1] = 9\nw[1][1] }\n' +
+        '[map(k => pairs[1][1][k], [1, 2]), bump(firsts(pairs))]',
+      list(list(9, 2), 9),
+      [],
+    ],
+    [
+      'an array from the second call of a function (CE-4793)',
+      'let rows = [arrayFrom([1, 2], "number")]\n' +
+        'let other = [arrayFrom([3, 4], "number")]\nfunction pick(xs) { xs[1] }\n' +
+        'let same = [pick(other), pick(rows)]\n' +
+        'function bump(w) { w[2][1] = 9\nw[2][1] }\n' +
+        '[map(k => rows[1][k], [1, 2]), bump(same)]',
+      list(list(9, 2), 9),
+      [],
+    ],
+    [
+      'an array from the second call of a function in a map (CE-4793)',
+      'let rows = [arrayFrom([1, 2], "number")]\n' +
+        'let other = [arrayFrom([3, 4], "number")]\nfunction pick(xs) { xs[1] }\n' +
+        'let same = map(_ => [pick(other), pick(rows)], rows)\n' +
+        'function bump(w) { w[1][2][1] = 9\nw[1][2][1] }\n' +
+        '[map(k => rows[1][k], [1, 2]), bump(same)]',
+      list(list(9, 2), 9),
+      [],
+    ],
+    [
+      'an array that a map takes from a variable (CE-4793)',
+      'let rows = [arrayFrom([1, 2], "number")]\n' +
+        'let a = rows[1]\nlet same = map(_ => a, [1, 2])\n' +
+        'function bump(w) { w[1][1] = 9\nw[1][1] }\n' +
+        '[map(k => rows[1][k], [1, 2]), bump(same)]',
+      list(list(9, 2), 9),
+      [],
+    ],
+    [
       'a long sample grid (CE-4787)',
       tick + 'print(map(t, linspace(0, 1, 10001)))\nn',
       0,
