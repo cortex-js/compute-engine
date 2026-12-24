@@ -8590,10 +8590,25 @@ interface LoopState {
    * the bound of the count walk of a comprehension in a bounded preview
    * (`comprehensionEnumeratedCount()`). */
   countLimit?: number;
-  /** True for the count walk of a comprehension
-   * (`comprehensionEnumeratedCount()`): an element of a clause for which
-   * the later clauses give nothing counts as an iteration (`runNested`). */
+  /** True for a walk of the domains of a comprehension
+   * (`walkComprehensionDomains()`) and for the walk of its elements in a
+   * bounded preview (`comprehensionStream()`): an element of a clause for
+   * which the later clauses give nothing counts as an iteration
+   * (`runNested`). */
   countsEmpty?: boolean;
+  /** For a walk of the domains of a comprehension with no body
+   * (`walkComprehensionDomains()`): what the walk looks for.
+   * - `'count'`: the walk stops when it reaches a domain known to be
+   *   infinite, because it would not end (`infiniteDomain`).
+   * - `'first'`: the caller reads one cell. The walk stops at a domain that
+   *   is not resolved (`unresolvedDomain`), because the absence of a cell
+   *   then proves nothing. */
+  domainWalk?: 'count' | 'first';
+  /** The domain known to be infinite that stopped a `'count'` walk:
+   * `'last'` when it is the domain of the last clause and that clause has no
+   * guard, so that each of its elements gives a cell; `'other'` when the
+   * number of cells is not known. */
+  infiniteDomain?: 'last' | 'other';
   /** The walk limit of a `Comprehension` in a bounded preview
    * (`_walkIterationLimit()`, CE-3796): the number of elements in a row
    * that its guards reject (`rejected`) before the walk stops. `count`
@@ -9269,6 +9284,11 @@ function* comprehensionStream(
   // Read when the walk is made: a guard or a body that the walk evaluates
   // runs with no bound of a preview (`runNested`).
   if (ce._boundsWalk) state.limit ??= ce._walkIterationLimit(expr);
+  // An element of an endless clause for which the later clauses give nothing
+  // counts against that bound, as a rejected element does. Otherwise the
+  // preview of `[m for k in 1..oo, m in Range(1, 2 - k, 1)]`, which has one
+  // element, does not end.
+  if (state.limit !== undefined) state.countsEmpty = true;
   const inner = runNestedElements(body, elements, ce, state, () => {});
   // The walk is advanced by hand, so it is closed here when this stream
   // ends or is closed by its consumer (`return()`, or a throw in the
@@ -9374,11 +9394,60 @@ function comprehensionIsDependent(clauses: ReadonlyArray<Expression>): boolean {
  * so this count never evaluates (or re-runs the side effects of) the real
  * comprehension body. A comprehension whose domain or guard is not pure is
  * counted here only when its count cannot be read from the elements that its
- * element memo keeps (see `comprehensionCount()`). Returns `undefined` if the domain is unbounded (the
- * iteration-limit cancellation); a genuine time-budget cancellation propagates.
+ * element memo keeps (see `comprehensionCount()`).
+ *
+ * The walk stops at the first domain that is known to be infinite, because it
+ * would not end on an engine with no iteration limit. The count is then
+ * `Infinity` when that domain is the one of the last clause and has no guard
+ * (`[m for k in 1..3, m in k..oo]`), and `undefined` otherwise: the later
+ * clauses of `[m for k in 1..oo, m in f(k)]` can give elements for some `k`
+ * only. Returns `undefined` also at the iteration limit; a genuine time-budget
+ * cancellation propagates.
  */
 function comprehensionEnumeratedCount(
   expr: Expression,
+  unguarded = false
+): number | undefined {
+  const state: LoopState = {
+    stopped: false,
+    count: 0,
+    countsEmpty: true,
+    domainWalk: 'count',
+  };
+  const n = walkComprehensionDomains(expr, state, unguarded);
+  if (n === undefined || state.infiniteDomain === undefined) return n;
+  return state.infiniteDomain === 'last' ? Infinity : undefined;
+}
+
+/**
+ * Whether a dependent comprehension whose count is not known is empty, read
+ * from a walk of its domains and guards that stops at the first cell. The
+ * body is not evaluated. `undefined` when the walk reaches a domain that is
+ * not resolved, or stops at the iteration limit. On an engine with no
+ * iteration limit, the walk of an infinite domain whose later clauses never
+ * give an element ends only with the time budget.
+ */
+function dependentComprehensionIsEmpty(expr: Expression): boolean | undefined {
+  const state: LoopState = {
+    stopped: false,
+    count: 0,
+    countsEmpty: true,
+    domainWalk: 'first',
+  };
+  const n = walkComprehensionDomains(expr, state);
+  if (n === undefined) return undefined;
+  if (n > 0) return false;
+  return state.unresolvedDomain === true ? undefined : true;
+}
+
+/**
+ * Walk the domains of a comprehension with a `Nothing` body, and return the
+ * number of cells: at most one for a `'first'` walk (`LoopState.domainWalk`).
+ * `undefined` when a domain is an error value, or at the iteration limit.
+ */
+function walkComprehensionDomains(
+  expr: Expression,
+  state: LoopState,
   unguarded = false
 ): number | undefined {
   if (!isFunction(expr)) return undefined;
@@ -9393,12 +9462,11 @@ function comprehensionEnumeratedCount(
         ? ce._fn('Element', clause.ops.slice(0, 2))
         : clause
     );
-  const state: LoopState = { stopped: false, count: 0, countsEmpty: true };
   // With no iteration limit (the engine of an Epsil program), the walk of an
-  // infinite comprehension does not end, and the display preview of a
-  // comprehension reads its count (`[p + q for p in 1..oo, q in 1..f(p)]`,
-  // CE-3847). In a bounded preview (`_withBoundedWalk()`, which a listing of
-  // the value of a program uses too), the walk is then bounded at
+  // infinite comprehension that is not known to be infinite does not end, and
+  // the display preview of a comprehension reads its count (CE-3847). In a
+  // bounded preview (`_withBoundedWalk()`, which a listing of the value of a
+  // program uses too), the walk is then bounded at
   // `unboundedCountWalkLimit()` iterations, and past that bound the count is
   // not known. The bound applies to a finite comprehension too: a preview or
   // a listing holds no more elements than the bound, and the walk of
@@ -9416,7 +9484,7 @@ function comprehensionEnumeratedCount(
     ce._pushEvalContext(scopeActivation(ce.context.lexicalScope, scope));
   try {
     let n = 0;
-    // Synchronous full drive under one push/pop — no external yield, so the
+    // Synchronous drive under one push/pop — no external yield, so the
     // scope is balanced; the `Nothing` body makes each leaf side-effect-free.
     for (const _ of runNestedElements(
       ce.Nothing,
@@ -9424,8 +9492,10 @@ function comprehensionEnumeratedCount(
       ce,
       state,
       () => {}
-    ))
+    )) {
       n += 1;
+      if (state.domainWalk === 'first') break;
+    }
     // A clause domain that is an error value: the count is not known, and
     // the error is the value of the comprehension (see `comprehensionStream`).
     if (state.domainError !== undefined) {
@@ -9885,7 +9955,11 @@ function comprehensionIsFinite(expr: Expression): boolean | undefined {
   }
   // The walk pushes the scope of the comprehension itself.
   const c = comprehensionEnumeratedCount(expr, true);
-  return c === undefined ? undefined : Number.isFinite(c);
+  if (c === undefined) return undefined;
+  if (Number.isFinite(c)) return true;
+  // The walk had no guards, so an infinite count is only an upper bound when
+  // the comprehension has a guard.
+  return comprehensionHasGuard(clauses) ? undefined : false;
 }
 
 /** Whether every element of the finite collection `coll` is a finite real
@@ -10097,6 +10171,13 @@ function comprehensionCollectionHandlers(): CollectionHandlers {
       // whose emptiness is unknown.
       if (!isFunction(expr)) return undefined;
       const clauses = expr.ops.slice(1);
+      // The count of a dependent comprehension over an infinite domain is not
+      // known (`comprehensionEnumeratedCount()`), but its first element
+      // decides its emptiness too.
+      if (comprehensionIsDependent(clauses))
+        return comprehensionIsEnumerable(expr) === false
+          ? undefined
+          : dependentComprehensionIsEmpty(expr);
       if (!comprehensionHasGuard(clauses)) return undefined;
       if (comprehensionIsEnumerable(expr) !== true) return undefined;
       try {
@@ -10429,6 +10510,15 @@ function* runNested(
   if (!collection?.isCollection) {
     // Not a collection — nothing to iterate.
     state.unresolvedDomain = true;
+    if (state.domainWalk === 'first') state.stopped = true;
+    return;
+  }
+  if (state.domainWalk === 'count' && collection.isFiniteCollection === false) {
+    state.stopped = true;
+    state.infiniteDomain =
+      index === elements.length - 1 && !comprehensionHasGuard([elem])
+        ? 'last'
+        : 'other';
     return;
   }
 
@@ -10540,7 +10630,7 @@ function* runNested(
     const before = state.count;
     yield* runNested(body, elements, index + 1, ce, state, onLeaf);
     if (state.stopped) return;
-    // In a count walk, an element for which the later clauses gave no leaf
+    // With `countsEmpty`, an element for which the later clauses gave no leaf
     // and no rejected element (a later domain that is empty, or that is not
     // a collection) is an iteration too. Otherwise a walk over an infinite
     // domain whose later domains give nothing never reaches the limit and
@@ -10570,6 +10660,8 @@ function* runNested(
     ) &&
     collection.isEmptyCollection !== true &&
     collection.count !== 0
-  )
+  ) {
     state.unresolvedDomain = true;
+    if (state.domainWalk === 'first') state.stopped = true;
+  }
 }

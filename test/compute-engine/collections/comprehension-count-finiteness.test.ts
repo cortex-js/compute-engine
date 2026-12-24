@@ -299,3 +299,79 @@ describe('COMPREHENSION FINITENESS — an impure independent domain', () => {
     expect(counter.calls).toBe(0);
   });
 });
+
+// CE-4541: an Epsil program removes the iteration limit of its engine, so a
+// walk of the domains of an endless comprehension does not end. The count walk
+// stops at the first domain known to be infinite, and the emptiness is read
+// from the first cell. The iteration budget makes a walk that does not stop
+// fail in place of hanging the test.
+describe('COMPREHENSION COUNT — a dependent clause and an endless domain', () => {
+  const ENDLESS = (from: MathJsonExpression): MathJsonExpression => [
+    'Range',
+    from,
+    'PositiveInfinity',
+  ];
+
+  function facets(...clauses: MathJsonExpression[]): unknown[] {
+    const engine = new ComputeEngine();
+    engine.iterationLimit = Infinity;
+    engine.timeLimit = 5000;
+    const c = engine.box(['Comprehension', 'm', ...clauses]);
+    return [c.count, c.isEmptyCollection, c.isFiniteCollection];
+  }
+
+  test('an endless first clause', () => {
+    // The elements of `[k]` are not read, so the count is not known.
+    expect(
+      facets(['Element', 'k', ENDLESS(1)], ['Element', 'm', ['List', 'k']])
+    ).toEqual([undefined, false, undefined]);
+  });
+
+  test('a guard before or after the endless clause', () => {
+    expect(
+      facets(
+        ['Element', 'k', ENDLESS(1), ['Greater', 'k', 2]],
+        ['Element', 'm', ['List', 'k']]
+      )
+    ).toEqual([undefined, false, undefined]);
+    expect(
+      facets(
+        ['Element', 'k', ENDLESS(1)],
+        ['Element', 'm', ['List', 'k'], ['Greater', 'm', 2]]
+      )
+    ).toEqual([undefined, false, undefined]);
+  });
+
+  test('an endless last clause that reads an earlier index', () => {
+    expect(
+      facets(['Element', 'k', ['Range', 1, 3]], ['Element', 'm', ENDLESS('k')])
+    ).toEqual([Infinity, false, false]);
+    // With a guard, the number of elements is not known.
+    expect(
+      facets(
+        ['Element', 'k', ['Range', 1, 3]],
+        ['Element', 'm', ENDLESS('k'), ['Less', 'm', 5]]
+      )
+    ).toEqual([undefined, false, undefined]);
+  });
+
+  test('an endless clause that the walk does not reach', () => {
+    expect(
+      facets(
+        ['Element', 'k', ['Range', 1, 2]],
+        ['Element', 'j', ['Range', 1, ['Subtract', 'k', 5], 1]],
+        ['Element', 'm', ENDLESS('j')]
+      )
+    ).toEqual([0, true, true]);
+  });
+
+  test('a domain that is not resolved', () => {
+    // `x` has no value: the emptiness is not known.
+    expect(
+      facets(
+        ['Element', 'k', ENDLESS(1)],
+        ['Element', 'm', ['Range', 1, ['Subtract', 'k', 'x']]]
+      )
+    ).toEqual([undefined, undefined, undefined]);
+  });
+});

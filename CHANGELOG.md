@@ -281,6 +281,14 @@
   is now `[2,4]`. The same applies to `ParallelComprehension` and to a `Loop`
   with several `Element` clauses.
 
+- **The first elements of an endless list with several `for` clauses can be
+  taken when a clause uses the index of an earlier one** (CE-4541).
+  `take([m for k in 1..oo, m in [k]], 3)` ran until the time limit and is now
+  `[1,2,3]`. The same applies to an endless later clause:
+  `take([m for k in 1..3, m in k..oo], 3)` is `[1,2,3]`. Such a list now prints
+  its first elements: `[p + q for p in 1..oo, q in 1..p]` printed as written and
+  now prints `[2,3,4,4,5,...]`.
+
 - **A calculus operator reads the value of a parameter that a local function
   uses** (CE-4269). With
   `function g(c) { let f = z => z + c; integrate(f(x), (x, 0, 1)) }`, `g(x)` was
