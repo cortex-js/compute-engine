@@ -1,3 +1,4 @@
+import { registerSymbolicServices } from './machine-alternatives.js';
 import {
   computedSymbol,
   isForcedOperand,
@@ -1358,3 +1359,10 @@ function writtenFormPredicate(
     },
   };
 }
+
+registerSymbolicServices(POLYNOMIALS_LIBRARY, {
+  Polynomial: 'construct',
+  CoefficientList: 'coefficients',
+  Expand: 'outer',
+  ExpandAll: 'recursive',
+});

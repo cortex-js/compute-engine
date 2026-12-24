@@ -1,17 +1,24 @@
 /** Closed machine programs only. Run the corpus under the shared box lock.
  * Pass --words after --json or --compare to select the private integer pilot.
  * --selection [--words] emits compile-only JSON lines with a parity check.
+ * --barriers [--words] inventories library and unresolved reads, every
+ * island barrier, the first whole-program refusal or the selected routes.
+ * Ranges are half-open UTF-16 offsets. A read alone is not a refusal.
  * For execution with explicit names require every application to pass. */
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { ComputeEngine, isString } from '../src/compute-engine.js';
 import { executeEpsil } from '../src/epsil/execute-epsil.js';
+import type { Island } from '../src/epsil/latex-islands.js';
+import { islandBarrier } from '../src/epsil/program-islands.js';
+import { parseEngineProgram, programTreeSites } from '../src/epsil/program-sites.js';
 import { compileEpsil } from '../src/epsil/compile-program.js';
 import { coreMonicSolve, coreNSolve } from '../src/epsil/machine-core-calls.js';
 
 const root = 'test/epsil/applications/';
 const args = process.argv.slice(2);
-const inspectSelection = args[0] === '--selection';
+const barriers = args[0] === '--barriers';
+const inspectSelection = barriers || args[0] === '--selection';
 const json = inspectSelection || args[0] === '--json';
 if (json) args.shift();
 const compare = !json && args[0] === '--compare';
@@ -28,6 +35,32 @@ const selected = args.length
           name.endsWith('.epsil') || existsSync(root + name + '/main.epsil')
       )
       .sort();
+
+// Use the standalone resolver, including its lexical shadowing and
+// separate island bindings. Do not delete statements to bypass a refusal.
+function inventory(source: string) {
+  const ce = new ComputeEngine({ precision: 'machine' });
+  const islands: Island[] = [];
+  const [tree, diagnostics] = parseEngineProgram(ce, source, {}, islands);
+  const errors = diagnostics.filter((d) => d.severity === 'error');
+  if (errors.length) return { errors };
+  const facts = programTreeSites(ce, tree, source, true, islands);
+  const reads = facts.sites.flatMap(({ binding, start, end, role }) => {
+    const { kind, name } = facts.bindings[binding];
+    if (role !== 'read' || (kind !== 'library' && kind !== 'unresolved'))
+      return [];
+    return [{ kind, name, binding, range: [start, end] }];
+  });
+  const latex = facts.islands?.records.map((i) => ({
+    range: i.range,
+    reads: i.reads.map((binding) => {
+      const { name, kind } = facts.bindings[binding];
+      return { binding, name, kind };
+    }),
+    reason: islandBarrier(i, facts.bindings),
+  })) ?? [];
+  return { reads, latex };
+}
 
 let passed = 0;
 let differences = 0;
@@ -51,6 +84,13 @@ for (const file of selected) {
       experimentalWords,
       inspectSelection,
     });
+    if (barriers) {
+      const report = result.kind === 'compiled'
+        ? { kind: result.kind, selection: result.program.selection }
+        : { kind: result.kind, reason: result.message, range: result.range };
+      console.log(JSON.stringify({ name, ...report, ...inventory(source) }));
+      continue;
+    }
     if (inspectSelection) {
       const baseline = compileEpsil(source, { structured: true, experimentalWords });
       if (result.kind === 'compiled') {

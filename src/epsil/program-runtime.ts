@@ -1,3 +1,4 @@
+import { symbolicStore } from './symbolic-store.js';
 import type { ComputeEngine, Expression } from '../compute-engine.js';
 import { mulFactoredArray } from '../compute-engine/boxed-expression/arithmetic-mul-div.js';
 import { expand } from '../compute-engine/boxed-expression/expand.js';
@@ -21,12 +22,10 @@ export interface SymbolicServices {
 export function createProgramRuntime(ce: ComputeEngine): SymbolicServices & {
   unwrap(handle: SymbolicHandle): Expression;
 } {
-  const expressions = new WeakMap<SymbolicHandle, Expression>();
+  const store = symbolicStore<SymbolicHandle>();
 
   function wrap(expr: Expression): SymbolicHandle {
-    const handle = Object.freeze({}) as SymbolicHandle;
-    expressions.set(handle, expr);
-    return handle;
+    return store.wrap({} as SymbolicHandle, expr);
   }
 
   function requireFree(name: string): void {
@@ -35,8 +34,7 @@ export function createProgramRuntime(ce: ComputeEngine): SymbolicServices & {
   }
 
   function unwrap(handle: SymbolicHandle): Expression {
-    const expr = expressions.get(handle);
-    if (!expr) throw new TypeError('Unknown symbolic handle');
+    const expr = store.unwrap(handle);
     // The caller may have assigned a value since the handle was created.
     for (const name of expr.symbols) requireFree(name);
     return expr;
@@ -47,9 +45,7 @@ export function createProgramRuntime(ce: ComputeEngine): SymbolicServices & {
   }
 
   return {
-    owns(value): value is SymbolicHandle {
-      return expressions.has(value as SymbolicHandle);
-    },
+    owns: store.owns,
     unwrap,
     requireFree,
     symbol(name) {

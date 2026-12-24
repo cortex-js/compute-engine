@@ -19,6 +19,24 @@ export type BoundIsland = Island & {
   unsupported?: string;
 };
 
+// Both compilation and the compile-only survey use this admission test.
+// A successful island can still fail later machine verification.
+export function islandBarrier(
+  island: BoundIsland,
+  bindings: readonly EpsilSiteBinding[]
+): string | undefined {
+  if (island.error) return island.error;
+  if (island.unsupported) return island.unsupported;
+  if (island.writes.length) return 'write';
+  for (const id of island.reads) {
+    const binding = bindings[id];
+    if (!binding || binding.kind === 'unresolved') return 'unresolved';
+    if (binding.kind === 'library' && binding.name !== 'Pi') return 'library';
+    if (binding.form === 'function') return 'function';
+  }
+  return undefined;
+}
+
 // Raw LaTeX heads can denote arbitrary calls, including effects. Admit only
 // these forms to ordinary machine verification. In particular juxtaposition
 // has not yet been resolved to multiplication or a call at this point.

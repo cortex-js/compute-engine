@@ -48,6 +48,7 @@ import {
 import { staticDiagnostics, type EffectSummary } from './static-diagnostics.js';
 import { FatalParsingError } from './diagnostics.js';
 import { epsilDiagnosticMessage } from './diagnostic-message.js';
+import { islandBarrier } from './program-islands.js';
 import type { Island } from './latex-islands.js';
 import {
   parseEngineProgram,
@@ -332,20 +333,7 @@ function compileUnit(
           message: invalid.error!,
           range: invalid.range,
         };
-      const unsupported = records.find(
-        (i) =>
-          i.unsupported ||
-          i.writes.length ||
-          i.reads.some((id) => {
-            const binding = sites.bindings[id];
-            return (
-              !binding ||
-              binding.kind === 'unresolved' ||
-              (binding.kind === 'library' && binding.name !== 'Pi') ||
-              binding.form === 'function'
-            );
-          })
-      );
+      const unsupported = records.find((i) => islandBarrier(i, sites.bindings));
       if (unsupported)
         return {
           kind: 'declined',

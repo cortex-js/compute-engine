@@ -1,4 +1,4 @@
-import { registerResultStorage, registerValueFamily } from './machine-alternatives.js';
+import { registerResultStorage, registerSymbolicServices, registerValueFamily } from './machine-alternatives.js';
 import { rederiveReadersOfRedeclared } from './redeclaration.js';
 import {
   isMultiPosition,
@@ -17178,6 +17178,7 @@ export const CORE_LIBRARY: SymbolDefinitions[] = [
   },
 ];
 
+registerSymbolicServices(CORE_LIBRARY, { Simplify: 'recursive' });
 registerResultStorage(CORE_LIBRARY, {
   IsMissing: 'boolean',
   IsError: 'boolean',
