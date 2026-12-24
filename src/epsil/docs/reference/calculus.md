@@ -512,7 +512,7 @@ Residue of a function at a point (the coefficient of (x-a)⁻¹ in its Laurent e
 
 ```epsil
 residue(1/(z^2 + 1), z, i)
-// ➔ -1/2 * i
+// ➔ -i/2
 ```
 
 ```epsil

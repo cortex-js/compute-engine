@@ -588,7 +588,12 @@ before keeps the earlier function: after `let h = f` and
 `let ys = [f(x) for x in 1..3]`, the new `f` changes neither `h(1)`, which is
 `2`, nor `ys`, which is `[2, 3, 4]`. A closure that captured `ys` also keeps
 those elements. A recursive call in the body of the
-earlier function is a call of the name, and calls the new one.
+earlier function is a call of the name, and calls the new one. The list `ys`
+also stays the same after a later `function f(x: real) { x + 100 }`, and after
+an assignment `f = (x: real) => x + 100`; `h(1)` then calls the new function
+and is `101`. An endless list, or a list whose elements need too much work at
+that moment, is not computed: `map(f, 1..oo)` keeps the earlier function, and
+`map(x => f(x), 1..oo)` uses the new one.
 
 This also works when the function copies the variable into a local with
 an inferred type. Suppose one cell defines `let x = 3` and

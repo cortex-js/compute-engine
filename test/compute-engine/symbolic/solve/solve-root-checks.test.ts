@@ -221,7 +221,11 @@ describe('Solve of a pure power with a large degree', () => {
   });
 
   test('the small degrees keep their exact roots', () => {
-    expect(roots('x^3 = 8')).toEqual(['2', '-1 + sqrt(3)i', '-1 - sqrt(3)i']);
+    expect(roots('x^3 = 8')).toEqual([
+      '2',
+      '-1 + sqrt(3) * i',
+      '-1 - sqrt(3) * i',
+    ]);
     expect(roots('x^4 = 16')).toEqual(['-2', '2', '2i', '-2i']);
   });
 
@@ -254,8 +258,8 @@ describe('Solve of a pure power with a large degree', () => {
     expect(engine.parse('x^3 = a').solve('x')?.map(String)).toEqual(['0']);
     expect(engine.parse('x^3 = b').solve('x')?.map(String)).toEqual([
       '2',
-      '-1 + sqrt(3)i',
-      '-1 - sqrt(3)i',
+      '-1 + sqrt(3) * i',
+      '-1 - sqrt(3) * i',
     ]);
     expect(engine.parse('x^3 = \\infty').solve('x')).toEqual([]);
   });

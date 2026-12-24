@@ -99,17 +99,17 @@ describe('NUMBERS', () => {
     expect(check('\\sqrt{2}')).toMatchInlineSnapshot(`sqrt(2)`);
     expect(check('-\\sqrt{2}')).toMatchInlineSnapshot(`-sqrt(2)`);
     expect(check('2\\sqrt{2}')).toMatchInlineSnapshot(`2sqrt(2)`);
-    expect(check('\\frac34 \\sqrt{3}')).toMatchInlineSnapshot(`3/4sqrt(3)`);
+    expect(check('\\frac34 \\sqrt{3}')).toMatchInlineSnapshot(`3sqrt(3)/4`);
     expect(check('\\frac34 \\sqrt{3} + i')).toMatchInlineSnapshot(
-      `3/4sqrt(3) + i`
+      `3sqrt(3)/4 + i`
     );
     // This should be an exact NumericValue
     expect(check('\\frac34 \\sqrt{3} - 2i')).toMatchInlineSnapshot(
-      `3/4sqrt(3) - 2i`
+      `3sqrt(3)/4 - 2i`
     );
     // This is not an exact NumericValue (non-gaussian imaginary part)
     expect(check('\\frac34 \\sqrt{3} - 2.12i')).toMatchInlineSnapshot(
-      `3/4sqrt(3) - 2.12i`
+      `3sqrt(3)/4 - 2.12i`
     );
   });
 });
@@ -571,6 +571,66 @@ describe('BOOLEANS', () => {
     expect(ce.box(['List', 'zz', 'Nothing']).toString()).toBe(
       '["zz","Nothing"]'
     );
+  });
+});
+
+// CE-4527. An implicit product binds tighter than `/`, so `1/10i` reads as
+// `1/(10i)` and `3/2sqrt(2)` as `3/(2sqrt(2))`.
+describe('A number with a fraction reads back as the same value', () => {
+  const ce = new ComputeEngine();
+
+  test.each([
+    // The witnesses of the issue
+    ['i/10', 'i/10'],
+    ['sqrt(-1/2)', 'sqrt(2)/2 * i'],
+    ['sqrt(-3)/2', 'sqrt(3)/2 * i'],
+    ['quantity(sqrt(27815)/10 * i, sqrt(K))', undefined],
+
+    ['-3i/10', '-3i/10'],
+    ['1/3 - 2i/5', '(1/3 - 2i/5)'],
+    ['3/sqrt(2)', '3sqrt(2)/2'],
+    ['-3/sqrt(2)', '-3sqrt(2)/2'],
+    ['3/sqrt(2) * i', '3sqrt(2)/2 * i'],
+    ['1 + sqrt(-2)', '1 + sqrt(2) * i'],
+    ['2sqrt(-2)', '2sqrt(2) * i'],
+    ['sqrt(2) * (1 - i/3)', '(sqrt(2) - sqrt(2)/3 * i)'],
+    ['10^25 * i / 7', '1e+25i/7'],
+    ['x * i / 2', 'i/2 * x'],
+    ['x - i / 2', 'x - i/2'],
+    ['x^(i / 2)', 'x^(i/2)'],
+    ['(i / 2)^x', '(i/2)^x'],
+    ['quantity(2i, m)', 'quantity(2i, m)'],
+    ['quantity(1 + i/2, m)', undefined],
+    ['quantity(1 + sqrt(-2), m)', undefined],
+    ['quantity(i * pi, m)', 'quantity(i * pi, m)'],
+  ])('%s', (source, expected) => {
+    const value = executeEpsil(ce, source).value;
+    const text = value.toString();
+    if (expected !== undefined) expect(text).toBe(expected);
+    const again = executeEpsil(ce, text);
+    expect(again.diagnostics).toEqual([]);
+    expect(again.value.json).toEqual(value.json);
+  });
+
+  test('it is in parentheses as an operand of a quotient', () => {
+    const quotient = (n: Expression) =>
+      ce
+        .function('Divide', ['x', ce.box(n).evaluate()], { form: 'raw' })
+        .toString();
+    expect(quotient(['Rational', 1, 2])).toBe('x / (1/2)');
+    expect(quotient(['Complex', 0, ['Rational', 3, 2]])).toBe('x / (3i/2)');
+    expect(quotient(['Complex', 0, ['Sqrt', 2]])).toBe('x / (sqrt(2) * i)');
+    expect(quotient(['Divide', 3, ['Sqrt', 2]])).toBe('x / (3sqrt(2)/2)');
+    expect(quotient(['Complex', 0, 2])).toBe('x / 2i');
+  });
+
+  test('the imaginary unit `j`', () => {
+    const ce = new ComputeEngine({ latexOptions: { imaginaryUnit: 'j' } });
+    const text = (n: Expression) => ce.box(n).evaluate().toString();
+    expect(text(['Complex', 0, 2])).toBe('2j');
+    expect(text(['Complex', 0, ['Rational', 3, 10]])).toBe('3j/10');
+    expect(text(['Complex', 1, ['Rational', -1, 2]])).toBe('(1 - j/2)');
+    expect(text(['Divide', ['Sqrt', -3], 2])).toBe('sqrt(3)/2 * j');
   });
 });
 

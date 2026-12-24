@@ -305,7 +305,7 @@ describe('PARSING OF NUMBER', () => {
     expect(parseVal('\\sqrt{2}')).toMatchInlineSnapshot(`sqrt(2)`);
     expect(parseVal('3\\sqrt{2}')).toMatchInlineSnapshot(`3sqrt(2)`);
     expect(parseVal('\\frac{3}{4}\\sqrt{2}')).toMatchInlineSnapshot(
-      `3/4sqrt(2)`
+      `3sqrt(2)/4`
     );
     // This is an expression, not a number, should be NaN
     expect(parseVal('\\sqrt{2.1}')).toMatchInlineSnapshot(`NaN`);
@@ -777,7 +777,9 @@ describe('Round trip of an imaginary part outside the double range', () => {
 });
 
 test('CE-2822: auto notation applies the exponent range to plain floats', () => {
-  const options: Partial<SerializeLatexOptions> = { avoidExponentsInRange: [-4, 5] };
+  const options: Partial<SerializeLatexOptions> = {
+    avoidExponentsInRange: [-4, 5],
+  };
   for (const n of [12345678.9, -12345678.9, 0.00001234, -0.00001234]) {
     const latex = ce.number(n).toLatex(options);
     expect(latex).toContain('10^{');
@@ -785,6 +787,10 @@ test('CE-2822: auto notation applies the exponent range to plain floats', () => 
   }
   for (const n of [0.0001234, 123456.7, 12345678])
     expect(ce.number(n).toLatex(options)).not.toContain('10^{');
-  expect(ce.box(['Multiply', 12345678.9, 'x']).toLatex(options)).toContain('10^{7}');
-  expect(ce.number('12345678.912345678901').toLatex(options)).toContain('10^{7}');
+  expect(ce.box(['Multiply', 12345678.9, 'x']).toLatex(options)).toContain(
+    '10^{7}'
+  );
+  expect(ce.number('12345678.912345678901').toLatex(options)).toContain(
+    '10^{7}'
+  );
 });

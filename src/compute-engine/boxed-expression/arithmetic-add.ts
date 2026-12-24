@@ -2,6 +2,7 @@ import type { BigDecimal } from '../../big-decimal/index.js';
 import { getImaginaryFactor } from './utils.js';
 
 import { flatten } from './flatten.js';
+import { isSpread, isSpreadArithmetic } from './spread-argument.js';
 import { isInvalidNonCollection } from './error-value.js';
 import { order, sortAddTerms } from './order.js';
 import { holdsKindValue } from './residue-class.js';
@@ -101,14 +102,15 @@ function hasAdditiveContinuation(x: Expression): boolean {
  * `Negate` structure WITHOUT folding numeric literals, so a notational sum's
  * visible samples are preserved. `negate` tracks the accumulated sign from
  * enclosing `Subtract`/`Negate`. Leaves are canonicalized individually (e.g.
- * `Negate(2)` → `-2`) but never combined with one another.
+ * `Negate(2)` → `-2`) but never combined with one another. A sum with a spread
+ * argument (`Add(...xs)`) is one term.
  */
 function additiveTerms(
   x: Expression,
   negate: boolean,
   out: Expression[]
 ): void {
-  if (isFunction(x, 'Add')) {
+  if (isFunction(x, 'Add') && !isSpreadArithmetic(x)) {
     for (const op of x.ops) additiveTerms(op, negate, out);
     return;
   }
@@ -232,9 +234,12 @@ export function canonicalAdd(
   // a result only, and an operator over it gives `Missing`
   // (`docs/ERROR-MODEL.md`). `Add(Missing, x)` is not folded here: it
   // stays a sum, and its evaluation answers `Missing`.
+  // A lone spread argument stands for any number of terms, so its sum stays.
   const severalTerms = ops.length > 1;
-  const lone = (x: Expression): Expression =>
-    severalTerms && isAbsentSymbol(x) ? ce.Missing : x;
+  const lone = (x: Expression): Expression => {
+    if (isSpread(x)) return libraryFn<Expression>(ce, 'Add', [x]);
+    return severalTerms && isAbsentSymbol(x) ? ce.Missing : x;
+  };
 
   // Remove an exact literal 0. A float `0.0` is kept: a float operand makes
   // the sum numeric, so `0.0 + x` stays `0.0 + x`, as it does in Mathematica.
@@ -1294,10 +1299,15 @@ function addTensors(
 /**
  * True when `x` is a sum whose terms the sum of `Terms` can read: a call
  * `Add(…)` that is not a call of a user function `Add`
- * (`callsLibraryReplacement()`). A call of a user `Add` is one term.
+ * (`callsLibraryReplacement()`). A call of a user `Add` is one term, and so is
+ * a sum with a spread argument, `Add(...xs)`.
  */
 function isLibrarySum(x: Expression): x is Expression & { ops: Expression[] } {
-  return isFunction(x, 'Add') && !callsLibraryReplacement(x, 'Add');
+  return (
+    isFunction(x, 'Add') &&
+    !callsLibraryReplacement(x, 'Add') &&
+    !isSpreadArithmetic(x)
+  );
 }
 
 //

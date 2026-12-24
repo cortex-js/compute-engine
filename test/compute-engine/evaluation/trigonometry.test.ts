@@ -509,8 +509,8 @@ describe('Hyperbolic functions at 0', () => {
   test('Arcosh(0) and Arcoth(0) are iπ/2 under evaluate, N and simplify', () => {
     for (const op of ['Arcosh', 'Arcoth']) {
       const e = engine.expr([op, 0]);
-      expect(e.evaluate().toString()).toBe('1/2i * pi');
-      expect(e.simplify().toString()).toBe('1/2i * pi');
+      expect(e.evaluate().toString()).toBe('i/2 * pi');
+      expect(e.simplify().toString()).toBe('i/2 * pi');
       const v = e.N();
       expect(v.re).toBeCloseTo(0, 12);
       expect(v.im).toBeCloseTo(Math.PI / 2, 12);
@@ -526,12 +526,12 @@ describe('Hyperbolic functions at 0', () => {
   // On [−1, 1] the principal branch is arcosh(x) = i·arccos(x), so every
   // special angle of arccos gives an exact value.
   test.each([
-    [['Rational', 1, 2], '1/3i * pi'],
-    [['Rational', -1, 2], '2/3i * pi'],
+    [['Rational', 1, 2], 'i/3 * pi'],
+    [['Rational', -1, 2], '2i/3 * pi'],
     [-1, 'i * pi'],
-    [['Divide', ['Sqrt', 3], 2], '1/6i * pi'],
-    [['Negate', ['Divide', ['Sqrt', 2], 2]], '3/4i * pi'],
-    [['Divide', ['Add', 1, ['Sqrt', 5]], 4], '1/5i * pi'],
+    [['Divide', ['Sqrt', 3], 2], 'i/6 * pi'],
+    [['Negate', ['Divide', ['Sqrt', 2], 2]], '3i/4 * pi'],
+    [['Divide', ['Add', 1, ['Sqrt', 5]], 4], 'i/5 * pi'],
   ])('Arcosh(%j) = %s, and agrees with N', (x, expected) => {
     const e = engine.expr(['Arcosh', x as any]);
     const v = e.evaluate();

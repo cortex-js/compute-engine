@@ -178,7 +178,7 @@ describe('EulerE(n, x)', () => {
     expect(num(['EulerE', 3, ['Complex', 1, 2]])).toBe('(-6.25 - 8i)');
     expect(
       ev(['EulerE', 4, ['Complex', ['Rational', 1, 3], ['Rational', -2, 5]]])
-    ).toBe('(25846/50625 - 794/3375i)');
+    ).toBe('(25846/50625 - 794i/3375)');
     expect(ev(['EulerE', 0, ['Complex', 1, 2]])).toBe('1');
   });
 
@@ -222,9 +222,9 @@ describe('EulerE(n, x)', () => {
 
   test('an exact complex x with a radical gives the polynomial at x', () => {
     // E₂(x) = x² − x
-    expect(
-      ev(['EulerE', 2, ['Multiply', ['Sqrt', 2], 'ImaginaryUnit']])
-    ).toBe('-2 - sqrt(2)i');
+    expect(ev(['EulerE', 2, ['Multiply', ['Sqrt', 2], 'ImaginaryUnit']])).toBe(
+      '-2 - sqrt(2) * i'
+    );
   });
 
   test('an infinite or NaN x stays unevaluated', () => {

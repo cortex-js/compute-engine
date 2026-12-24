@@ -30,7 +30,7 @@ function machine(x: unknown): unknown {
   return [shape, ...x.map(machine)];
 }
 
-function compare(source: string) {
+function interpret(source: string): { expected: unknown; lines: string[] } {
   const ce = new ComputeEngine({ precision: 'machine' });
   ce.jit = 'off';
   const lines: string[] = [];
@@ -42,7 +42,11 @@ function compare(source: string) {
   };
   const result = executeEpsil(ce, source, { mode: 'interpret' });
   expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-  const expected = reference(result.value!);
+  return { expected: reference(result.value!), lines };
+}
+
+function compare(source: string) {
+  const { expected, lines } = interpret(source);
   const compiled = compileEpsil(source, { structured: true });
   if (compiled.kind !== 'compiled') throw Error(compiled.message);
   const actual: string[] = [];
@@ -371,6 +375,73 @@ describe('Unsupported semantics decline before entry', () => {
   });
 });
 
+describe('partition with a condition (CE-4511)', () => {
+  const tick = 'let n = 0\nfunction t(k) scope { n = n + 1\nn }\n';
+  const odd =
+    'function p(x) { if x > 5 { RuntimeError("bad") } else { x > 3 } }\n';
+
+  test('gives the elements that pass, then the others', () => {
+    const source = 'print(partition([1, 5, 7], x => x > 3))\n42';
+    const compiled = compileEpsil(source, { structured: true });
+    if (compiled.kind !== 'compiled') throw Error(compiled.message);
+    const lines: string[] = [];
+    const entry = compiled.program.link({ log: (x) => lines.push(x) });
+    expect(entry.run()).toBe(42);
+    expect(lines).toEqual(['[[5,7],[1]]']);
+    compare(source);
+  });
+
+  test.each([
+    'partition([], x => x > 3)',
+    '[partition("a1b2", c => c in ["1", "2"]), partition("", c => c == "a")]',
+    'partition("ab", c => c is character)',
+    'partition(1..10, isPrime)',
+    'function big(x) { x > 3 }\nlet f = big\n[partition([1, 5], big), partition([1, 5], f)]',
+    'function split(xs, p) { partition(xs, p) }\n[split([1, 5, 7], x => x > 3), split([1, 5, 7], 2)]',
+    '[1, 5, 7] |> partition(_, x => x > 3)',
+    // The step has no meaning with a condition.
+    'partition([1, 5, 7], x => x > 3, 1)',
+    // An element whose answer is absent does not pass.
+    'print(partition([1, missing, 7], x => if x > 3 { true } else { missing }))\n1',
+    odd + '[partition([1, 5], p), partition([1, 5, 7], p) is error]',
+    // Every element of the two groups is printed, also of a long list.
+    'print(partition(1..110, x => x > 3))\nprint(partition(listFrom(1..110), {f: x => x > 3}.f))\n1',
+    tick + '[partition([1, 2, 3], x => t(x) > 2), n]',
+    // A size is not a function that can change `n`.
+    tick + 'const m = 1\n[map(t, [1, 2]), partition([1, 2, 3, 4], 2 * m)]',
+    tick + 'let m = 1 + 1\n[map(t, [1, 2]), partition([1, 2, 3, 4], m)]',
+    tick +
+      'function split(xs, k: integer) { partition(xs, k) }\n[map(t, [1, 2]), split([1, 2, 3, 4], 1 + 1)]',
+    tick +
+      'function split(xs, k) { partition(xs, k) }\n[map(t, [1, 2]), split([1, 2, 3, 4], 1 + 1)]',
+    // Every element of the source is computed when no error ends the call.
+    tick + '[partition(map(t, [1, 2, 3]), x => x > 1), n]',
+    tick + odd + '[partition(listFrom(map(t, [5, 5])), p), p(7) is error, n]',
+  ])('matches the interpreter for %s', compare);
+
+  test('a condition that is not a boolean stops the program', () => {
+    const source = 'function p(x) { x }\npartition([1, 5], p)';
+    const compiled = compileEpsil(source, { structured: true });
+    if (compiled.kind !== 'compiled') throw Error(compiled.message);
+    const entry = compiled.program.link();
+    expect(() => entry.run()).toThrow('Expected a boolean');
+  });
+
+  // The interpreter computes the elements of a map when they are read.
+  test.each([
+    '[map(t, [1, 2]), partition([1, 2, 3], x => t(x) > 2)]',
+    'function above(k) { x => t(x) > k }\n[map(t, [1, 2]), partition([1, 2, 3], above(2))]',
+    'partition(map(t, [1, 2, 3]), x => t(x) > 3)',
+    // An error ends the call, and the interpreter computes no more elements.
+    odd + '[partition(map(t, [1, 2, 3]), x => p(6 * x)) is error, n]',
+    odd + '[groupBy(map(t, [1, 2, 3]), x => p(6 * x)) is error, n]',
+    '[groupBy(map(k => "{t(k)}", [1, 2, 3]), numberFrom), n]',
+  ])('declines when a view has an effect at another time: %s', (source) => {
+    const compiled = compileEpsil(tick + source, { structured: true });
+    expect(compiled.kind).toBe('declined');
+  });
+});
+
 describe('integer matrix powers', () => {
   test.each([
     'let a=[[1,1],[1,0]]\n[matrixPower(a,k) for k in 0..7]',
@@ -442,4 +513,217 @@ test.each([
   ['a sequence pattern', 'match [1,2,3] { [a,...b] => b |> x => 7\n_ => 0 }'],
 ])('a pipe with an unknown call declines: %s', (_name, source) => {
   expect(compileEpsil(source, { structured: true }).kind).toBe('declined');
+});
+
+// The interpreter computes the elements of a view when they are read, and a
+// compiled program computes them at once (CE-4473).
+describe('A list whose elements change a variable', () => {
+  const tick = 'let n = 0\nfunction t(k) scope { n = n + 1\nn }\n';
+  const counter =
+    'type C = object { n: integer }\n' +
+    'function adv(c: C) { c.n = c.n + 1\nc.n }\nlet a = C(n: 1)\n';
+
+  function list(...items: unknown[]): unknown[] {
+    return ['List', ...items];
+  }
+
+  test.each<[string, string, unknown, string[]]>([
+    [
+      'a map that nothing reads',
+      'let n = 0\nfunction f(x) scope { n = n + x }\nmap(f, [1, 2])\nprint(n)',
+      null,
+      ['0'],
+    ],
+    [
+      'a pipe that nothing reads',
+      'let n = 0\nfunction f(x) scope { n = n + x }\nlet xs = [1, 2]\nxs |> f\nprint(n)',
+      null,
+      ['0'],
+    ],
+    [
+      'a call after the map in a list',
+      'let n = 0\nfunction t(k) scope { n = n + 1\nn }\nlet r = [map(t, [1, 2]), t(9)]\nr',
+      list(list(2, 3), 1),
+      [],
+    ],
+    [
+      'two maps that run in step',
+      tick + 'map(t, [1, 2]) + map(t, [1, 2])',
+      list(3, 7),
+      [],
+    ],
+    [
+      'a function that gives the view back',
+      tick + 'function g() scope { map(t, [1, 2]) }\ng()\nn',
+      0,
+      [],
+    ],
+    [
+      'a loop that reads the variable',
+      tick + 'let s = 0\nfor x in map(t, [1, 2]) { s = s + 10 * x + n }\ns',
+      33,
+      [],
+    ],
+    [
+      'a variable that changes after the view is made',
+      tick + '[map(x => x + n, [1, 2]), t(9)]',
+      list(list(2, 3), 1),
+      [],
+    ],
+    [
+      'an object that changes',
+      counter + '[[adv(a) for i in 1..2], adv(a)]',
+      list(list(3, 4), 2),
+      [],
+    ],
+    [
+      'an object with two names',
+      counter + 'let b = a\n[[adv(a) for i in 1..2], adv(b)]',
+      list(list(3, 4), 2),
+      [],
+    ],
+    [
+      'a closure that keeps a counter',
+      'function acc() { let s = 0\nk => do { s = s + k\ns } }\nlet g = acc()\n[map(g, [1, 2]), g(5)]',
+      list(list(6, 8), 5),
+      [],
+    ],
+    [
+      'a function that is made for each element',
+      'function acc() { let s = 0\nk => do { s = s + k\ns } }\nmap(acc(), [1, 2])',
+      list(1, 2),
+      [],
+    ],
+    [
+      'two parameters that hold one object',
+      counter +
+        'function g(p: C, q: C) { [[adv(p) for i in 1..2], adv(q)] }\ng(a, a)',
+      list(list(3, 4), 2),
+      [],
+    ],
+    [
+      'a function that gives back a view of its argument',
+      counter +
+        'function readings(c: C) state { [adv(c) for i in 1..2] }\nreadings(a)\na.n',
+      1,
+      [],
+    ],
+    [
+      'a count of the elements',
+      tick + '[count(map(t, [1, 2, 3])), n]',
+      list(3, 0),
+      [],
+    ],
+    [
+      'a list literal that a map reads',
+      tick + 'map(x => x, [t(1), t(2)])\nn',
+      0,
+      [],
+    ],
+    [
+      'a function held in a dictionary',
+      tick + 'let fs = {a: t}\n[map(fs.a, [1, 2]), t(9)]',
+      list(list(2, 3), 1),
+      [],
+    ],
+    [
+      'a list that is too long to print',
+      tick + 'const N = 20000\nprint(map(t, 1..N))\nn',
+      0,
+      ['Map(t, 1..N)'],
+    ],
+    [
+      'a list that is too long, from a function',
+      tick +
+        'function samples() scope { tabulate(t, 20000) }\nprint(samples())\nn',
+      0,
+      ['Tabulate(t, 20000)'],
+    ],
+    [
+      'a list that is too long in a list literal',
+      tick + 'print([map(t, 1..20000), 1])\nn',
+      0,
+      ['[Map(t, 1..20000),1]'],
+    ],
+    [
+      'a length that is an argument',
+      tick +
+        'function samples(k) scope { tabulate(t, k) }\nprint(samples(20000))\nn',
+      0,
+      ['Tabulate(t, 20000)'],
+    ],
+    [
+      'two lists that are too long together',
+      tick + '[map(t, 1..6000), map(t, 1..6000)]\nn',
+      6000,
+      [],
+    ],
+    [
+      'two sources that are too long together',
+      tick + 'length([map(t, join(1..6000, 1..6000))])\nn',
+      0,
+      [],
+    ],
+    [
+      'a count whose predicate changes the variable',
+      tick + 'count(map(t, [1, 2]), x => t(x) == 2)',
+      1,
+      [],
+    ],
+  ])('declines for %s', (_name, source, expected, lines) => {
+    expect(interpret(source)).toEqual({ expected, lines });
+    const compiled = compileEpsil(source, { structured: true });
+    expect(compiled.kind).toBe('declined');
+    expect('message' in compiled && compiled.message).toContain(
+      '`listFrom(…)`'
+    );
+  });
+
+  test.each([
+    // The workaround of the message.
+    tick + 'let r = [listFrom(map(t, [1, 2])), t(9)]\n[r, n]',
+    'let n = 0\nfunction f(x) scope { n = n + x }\nlistFrom(map(f, [1, 2]))\nprint(n)',
+    // Nothing else reads or changes the variable before the elements exist.
+    tick + 'let ys = map(t, [1, 2])\nt(1)\n[ys, n]',
+    tick + '[t(9), map(t, [1, 2])]',
+    tick + '[map(t, [1, 2]), map(t, [1, 2])]',
+    tick + 'print(map(t, [1, 2]))\nn',
+    tick + '[sum(map(t, [1, 2])), t(9)]',
+    tick + 'function g(xs) { [xs, xs] }\n[g(map(t, [1, 2]))]',
+    // The elements have no effect that another operand can observe.
+    'let k = 3\nmap(x => x + k, [1, 2])\n[map(x => x + k, [1, 2]), k]',
+    'let r = [map(x => do { let s = x\ns = s + 1\ns }, [1, 2]), 5]\nr',
+    counter + 'let b = C(n: 7)\n[[adv(a) for i in 1..2], adv(b)]',
+    counter +
+      'let b = C(n: 5)\nfunction g(p: C, q: C) { [[adv(p) for i in 1..2], adv(q)] }\ng(a, b)',
+    // The source of the outer map is computed when the map is made.
+    tick + '[map(x => x + 1, listFrom(map(t, [1, 2]))), n]',
+    tick + '[count(map(t, [1, 2, 1]), 1), n]',
+    tick + 'let r = map(t, 1..20000)\nn',
+    tick + 'let r = [map(t, 1..20000), 1]\nn',
+    // Two calls that each give a view, computed in order.
+    tick + 'function g() scope { map(t, [1, 2]) }\n[g(), g()]',
+    counter +
+      'function sample(c: C, k) state { [adv(c) for i in 1..k] }\n[sample(a, 2), sample(a, 2)]',
+    // A recursive call as an argument of a function that gives it back.
+    'function bigger(a, b) { if a > b { a } else { b } }\nfunction best(k) { if k <= 0 { 0 } else { bigger(best(k - 1), best(k - 2) + k) } }\nbest(6)',
+    // A function whose callee is not known, in a program with no effect.
+    'let compose = (f, g) => x => f(g(x))\nmap(compose(x => x + 1, x => 2 * x), 1..3)[2]',
+  ])('compiles %s', compare);
+
+  test('functions that call each other compile in a short time', () => {
+    // A search along each path of the calls takes minutes for this program.
+    const size = 30;
+    const states = Array.from({ length: size }, (_, a) => {
+      const calls = [1, 2, 5]
+        .map((d) => (a + d) % size)
+        .map((b) => `else if i % ${size} == ${b} { s${b}(i - 1, k) }`);
+      return `function s${a}(i, k) { if i <= 0 { map(t, 1..k) } ${calls.join(' ')} else { [k] } }`;
+    });
+    const source =
+      tick + states.join('\n') + '\nfunction p(a) { sum(a) }\np(s0(20, 3))';
+    const start = Date.now();
+    compileEpsil(source, { structured: true });
+    expect(Date.now() - start).toBeLessThan(10_000);
+  });
 });

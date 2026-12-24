@@ -427,7 +427,7 @@ describe('An operator that the host defines again (CE-4118)', () => {
       ['Function', body, 'x'],
       limits,
     ] as any);
-    expect(integral.evaluate().toString()).toBe('3/2sqrt(2) * pi');
+    expect(integral.evaluate().toString()).toBe('3sqrt(2)/2 * pi');
   });
 
   test('the orientation of a contour can be an inherited property', () => {

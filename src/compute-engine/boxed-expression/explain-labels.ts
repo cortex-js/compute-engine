@@ -246,7 +246,7 @@ registerStepLabels({
 //
 registerStepLabels({
   'solve.read-values':
-    'Write the values of the symbols and functions that depend on the unknown',
+    'Write the values of the symbols and functions that depend on the unknown, and of the constants in its exponents',
   'solve.congruence': 'Reduce the congruence to one residue of the unknown',
   'solve.congruence-none':
     'No solution: a common factor of the coefficient and the modulus does not divide the constant',

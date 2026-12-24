@@ -1694,6 +1694,7 @@ function installClauseList(
         : {}),
     ...flags,
     signature,
+    _hasInferredSignatureParts: true,
     ...(validationSignature !== undefined
       ? { _validationSignature: validationSignature }
       : {}),

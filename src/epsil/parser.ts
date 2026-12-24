@@ -10331,13 +10331,14 @@ export class Parser {
       } else if (
         t.type === 'OPERATOR' &&
         t.text === '.' &&
-        !isNumberNode(expr)
+        (!isNumberNode(expr) || this.parenthesizedSpans.has(expr as object))
       ) {
         // A field clause `.name` — the dot must abut the base, exactly like
-        // the call and index clauses (`p .x` ends the expression). A number
-        // base never takes a field: the lexer folds a first trailing dot into
-        // the numeric literal (`2.x` is `2. * x`), and a second dot
-        // (`1.2.3`) keeps its historical unexpected-symbol diagnostic.
+        // the call and index clauses (`p .x` ends the expression). A bare
+        // number never takes a field: the lexer folds a first trailing dot
+        // into the numeric literal (`2.x` is `2. * x`), and a second dot
+        // (`1.2.3`) keeps its historical unexpected-symbol diagnostic. A
+        // number in parentheses, `(5).x`, takes one as any other group does.
         const field = this.parseField(expr);
         // A field clause immediately followed by an argument list is a MEMBER
         // CALL, `c.area(2)`: the member `area` called with `c` as its first

@@ -1045,7 +1045,7 @@ describe('SOLVING CUBIC AND QUARTIC EQUATIONS', () => {
         .parse('x^3=8')
         .solve('x')!
         .map((r) => r.toString())
-    ).toEqual(['2', '-1 + sqrt(3)i', '-1 - sqrt(3)i']);
+    ).toEqual(['2', '-1 + sqrt(3) * i', '-1 - sqrt(3) * i']);
     expect(
       ce
         .parse('x^3-2x+1=0')
@@ -1059,10 +1059,10 @@ describe('SOLVING CUBIC AND QUARTIC EQUATIONS', () => {
         .map((r) => r.toString())
         .sort()
     ).toEqual([
-      '(-sqrt(2)/2 + sqrt(2)/2i)',
-      '(-sqrt(2)/2 - sqrt(2)/2i)',
-      '(sqrt(2)/2 + sqrt(2)/2i)',
-      '(sqrt(2)/2 - sqrt(2)/2i)',
+      '(-sqrt(2)/2 + sqrt(2)/2 * i)',
+      '(-sqrt(2)/2 - sqrt(2)/2 * i)',
+      '(sqrt(2)/2 + sqrt(2)/2 * i)',
+      '(sqrt(2)/2 - sqrt(2)/2 * i)',
     ]);
     // The roots of the quadratic factor are exact; the three roots of the
     // cubic factor are floats.
@@ -1072,7 +1072,7 @@ describe('SOLVING CUBIC AND QUARTIC EQUATIONS', () => {
         .solve('x')!
         .map((r) => r.toString())
         .filter((s) => !/\d\.\d/.test(s))
-    ).toEqual(['-1/2 + sqrt(3)/2i', '-1/2 - sqrt(3)/2i']);
+    ).toEqual(['-1/2 + sqrt(3)/2 * i', '-1/2 - sqrt(3)/2 * i']);
   });
 
   test('a real unknown, or a real domain, keeps the real roots only', () => {
@@ -1101,10 +1101,10 @@ describe('SOLVING CUBIC AND QUARTIC EQUATIONS', () => {
     const op = (latex: string) => ce.parse(latex).evaluate().toString();
     expect(op('\\operatorname{Solve}(x^3=8, x, \\mathbb{R})')).toBe('[2]');
     expect(op('\\operatorname{Solve}(x^3=8, x, \\mathbb{C})')).toBe(
-      '[2,-1 + sqrt(3)i,-1 - sqrt(3)i]'
+      '[2,-1 + sqrt(3) * i,-1 - sqrt(3) * i]'
     );
     expect(op('\\operatorname{Solve}(x^3=8, x)')).toBe(
-      '[2,-1 + sqrt(3)i,-1 - sqrt(3)i]'
+      '[2,-1 + sqrt(3) * i,-1 - sqrt(3) * i]'
     );
   });
 
@@ -1116,8 +1116,8 @@ describe('SOLVING CUBIC AND QUARTIC EQUATIONS', () => {
         .map((r) => r.toString())
     ).toEqual([
       'root(3)(a)',
-      '(-1/2 + sqrt(3)/2i) * root(3)(a)',
-      '(-1/2 - sqrt(3)/2i) * root(3)(a)',
+      '(-1/2 + sqrt(3)/2 * i) * root(3)(a)',
+      '(-1/2 - sqrt(3)/2 * i) * root(3)(a)',
     ]);
     // A biquadratic with a symbolic coefficient: four exact roots.
     expect(ce.parse('x^4+ax^2+1=0').solve('x')!.length).toBe(4);
@@ -1133,7 +1133,7 @@ describe('SOLVING CUBIC AND QUARTIC EQUATIONS', () => {
         .parse('x^3=8')
         .solve('x')!
         .map((r) => r.toString())
-    ).toEqual(['2', '-1 + sqrt(3)i', '-1 - sqrt(3)i']);
+    ).toEqual(['2', '-1 + sqrt(3) * i', '-1 - sqrt(3) * i']);
   });
 
   test('a substitution u = √x whose polynomial has complex roots only gives no answer', () => {
@@ -1763,6 +1763,69 @@ describe('SOLVING WITH Or', () => {
       'solve(x == 1 || (x == 2 && 2x == 4), x)'
     );
     expect(String(value)).toBe('[1,2]');
+  });
+
+  describe('CE-4477: alternatives in two unknowns', () => {
+    const answers = (latex: string, assumption?: string) => {
+      const ce = new ComputeEngine();
+      if (assumption) ce.assume(ce.parse(assumption));
+      const e = ce.parse(latex);
+      const solutions = e.solve(['x', 'y']) as Array<
+        Record<string, Expression>
+      > | null;
+      return [
+        solutions?.map((s) => [String(s.x), String(s.y)]) ?? null,
+        ce.box(['Solve', e, 'x', 'y']).evaluate(),
+      ] as const;
+    };
+
+    test('an alternative with no answer gives no answer', () => {
+      for (const latex of [
+        '(x=1\\land y=2)\\lor(x=3\\land e^y=y+2)',
+        '(x=3\\land e^y=y+2)\\lor(x=1\\land y=2)',
+        // A nested alternative
+        '(x=1\\land y=2)\\lor((x=2\\land y=3)\\lor(x=3\\land e^y=y+2))',
+        // The witness of CE-4458
+        '(x+y=5\\land x-y=1)\\lor(x+y=2\\land \\sin(x)+e^y=1)',
+      ]) {
+        const [solutions, solve] = answers(latex);
+        expect(solutions).toBeNull();
+        expect(solve.operator).toBe('Solve');
+      }
+      expect(answers('x=3\\land e^y=y+2')[0]).toBeNull();
+    });
+
+    test('an alternative with no solution adds nothing', () => {
+      for (const latex of [
+        '(x=1\\land y=2)\\lor(x=3\\land x=4\\land y=1)',
+        '(x=1\\land y=2)\\lor(x^2+y^2=-1\\land x=y)',
+      ]) {
+        const [solutions, solve] = answers(latex);
+        expect(solutions).toEqual([['1', '2']]);
+        expect(String(solve)).toBe('[(1, 2)]');
+      }
+    });
+
+    test('alternatives that all have no solution give an empty list', () => {
+      const [solutions, solve] = answers(
+        '(x=3\\land x=4\\land y=1)\\lor(x+y=3\\land x+y=4)'
+      );
+      expect(solutions).toEqual([]);
+      expect(solve.json).toEqual(['List']);
+      // An assumption removes the solution of each alternative.
+      expect(answers('(x=1\\land y=2)\\lor(x=0\\land y=3)', 'x>1')[0]).toEqual(
+        []
+      );
+    });
+
+    test('the solutions of the alternatives are listed once', () => {
+      expect(
+        answers('(x=1\\land y=2)\\lor(x=3\\land y=4)\\lor(x=1\\land 2y=4)')[0]
+      ).toEqual([
+        ['1', '2'],
+        ['3', '4'],
+      ]);
+    });
   });
 });
 
@@ -4118,5 +4181,208 @@ describe('CE-4283: a constant of the program as a coefficient', () => {
     const equation = 'Solve(sqrt(x) + sqrt(x + c) == c, x)';
     expect(run(`const c = 2\n${equation}`)!.op1.N().re).toBeCloseTo(1 / 4, 12);
     expect(run(`const c = 0.5\n${equation}`)!.operator).toBe('Solve');
+  });
+});
+
+// Squaring twice gives a candidate for each choice of the signs of the two
+// roots. A candidate with a parameter has the condition of its root.
+describe('CE-4469: a sum of two square roots with a parameter', () => {
+  const run = (source: string) => {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics).toEqual([]);
+    return value!;
+  };
+
+  const equation = 'Solve(sqrt(x) + sqrt(x + c) == c, x)';
+  const root = '[If(0 < c && 0 <= 1/2 * c^2 - 1/2, 1/4 * c^2 - 1/2 * c + 1/4)]';
+
+  test('the root has its condition', () => {
+    expect(run(`let c = 0.5\n${equation}`).toString()).toBe(root);
+    expect(run(equation).toString()).toBe(root);
+  });
+
+  test.each([
+    ['0.5', '[NaN]'],
+    ['-2', '[NaN]'],
+    ['1', '[0]'],
+    ['2', '[1/4]'],
+  ])('the value of the list with `let c = %s`', (c, value) => {
+    const program = `let c = ${c}\nlet r = ${equation}\nr`;
+    expect(run(program).toString()).toBe(value);
+  });
+
+  test('a right side that is known to be negative has no root', () => {
+    expect(run('Solve(sqrt(x) + sqrt(x + c) + 1 == 0, x)').operator).toBe(
+      'Solve'
+    );
+  });
+
+  // Each root of the list is compared with the equation at values of `c`.
+  // `count` is the number of (value, root) pairs that satisfy the equation.
+  const values = [-3, -2, -1, -0.5, 0, 0.5, 0.8, 1, 1.2, 1.3, 2, 3, 12];
+  test.each<
+    [
+      string,
+      (x: number, c: number) => number,
+      (x: number, c: number) => number,
+      1 | -1,
+      (c: number) => number,
+      number,
+    ]
+  >([
+    ['\\sqrt{x}+\\sqrt{x+c}=c', (x) => x, (x, c) => x + c, 1, (c) => c, 6],
+    ['\\sqrt{x}-\\sqrt{x+c}=1', (x) => x, (x, c) => x + c, -1, () => 1, 3],
+    ['\\sqrt{x+c}-\\sqrt{x}=1', (x, c) => x + c, (x) => x, -1, () => 1, 6],
+    ['\\sqrt{x}+\\sqrt{x+c}=3', (x) => x, (x, c) => x + c, 1, () => 3, 12],
+    ['\\sqrt{x}+\\sqrt{2x+1}=c', (x) => x, (x) => 2 * x + 1, 1, (c) => c, 6],
+    ['\\sqrt{x}-\\sqrt{2x+1}=c', (x) => x, (x) => 2 * x + 1, -1, (c) => c, 4],
+    ['\\sqrt{x}-\\sqrt{1-x}=c', (x) => x, (x) => 1 - x, -1, (c) => c, 7],
+    ['\\sqrt{x}+\\sqrt{2x}=c', (x) => x, (x) => 2 * x, 1, (c) => c, 9],
+    // At `c = 0`, the two sides and the two radicands are 0.
+    ['\\sqrt{x}+\\sqrt{2x+c}=c', (x) => x, (x, c) => 2 * x + c, 1, (c) => c, 8],
+    ['\\sqrt{x}+\\sqrt{c-x}=c', (x) => x, (x, c) => c - x, 1, (c) => c, 10],
+    // The right side is not a symbol.
+    [
+      '\\sqrt{x}+\\sqrt{x+c}=c+1',
+      (x) => x,
+      (x, c) => x + c,
+      1,
+      (c) => c + 1,
+      9,
+    ],
+  ])(
+    '%s: a root has a value where it is one',
+    (latex, f, g, sign, e, count) => {
+      const ce = new ComputeEngine();
+      const roots = ce.parse(latex).solve('x') as ReadonlyArray<Expression>;
+      let kept = 0;
+      for (const c of values) {
+        for (const r of roots) {
+          const bare = r.operator === 'If' ? (r as any).op2 : r;
+          const x = bare.subs({ c }).canonical.N();
+          const u = f(x.re, c);
+          const v = g(x.re, c);
+          const isRoot =
+            x.im === 0 &&
+            u >= -1e-12 &&
+            v >= -1e-12 &&
+            Math.abs(
+              Math.sqrt(Math.max(u, 0)) +
+                sign * Math.sqrt(Math.max(v, 0)) -
+                e(c)
+            ) < 1e-6;
+          const value = r.subs({ c }).canonical.N();
+          // A root that is not real is not in the scope of this test.
+          if (x.im === 0)
+            expect([c, Number.isFinite(value.re)]).toEqual([c, isRoot]);
+          if (isRoot) kept += 1;
+        }
+      }
+      expect(kept).toBe(count);
+    }
+  );
+});
+
+// The solver reads the degree of an equation from its literals, so a constant
+// in the exponent of a power of the unknown is replaced by its value.
+describe('CE-4467: a constant of the program as an exponent', () => {
+  const run = (source: string) => {
+    const { value, diagnostics } = executeEpsil(new ComputeEngine(), source);
+    expect(diagnostics).toEqual([]);
+    return value!.toString();
+  };
+
+  test.each([
+    ['const c = 2\nSolve(x^c == 9, x)', '[3,-3]'],
+    ['const c = 2\nNSolve(x^c == 9, x)', '[3,-3]'],
+    [
+      'const c = 3\nSolve(x^c == 8, x)',
+      '[2,-1 + sqrt(3) * i,-1 - sqrt(3) * i]',
+    ],
+    ['let c = 2\nSolve(x^c == 9, x)', 'Solve(x^c == 9, x)'],
+  ])('the programs of the issue: %s', (program, roots) => {
+    expect(run(program)).toBe(roots);
+  });
+
+  // The same roots as for the equation written with the number.
+  test.each([
+    ['const c = 3', 'NSolve(x^c == 8, x)', 'NSolve(x^3 == 8, x)'],
+    ['const c = 2', 'Solve(x^(c + 1) == 8, x)', 'Solve(x^3 == 8, x)'],
+    [
+      'const c = 2',
+      'Solve((x + 1)^(2c) == 16, x)',
+      'Solve((x + 1)^4 == 16, x)',
+    ],
+    ['const c = 2', 'Solve(1/x^c == 9, x)', 'Solve(1/x^2 == 9, x)'],
+    ['const c = 2', 'Solve(root(x, c) == 3, x)', 'Solve(root(x, 2) == 3, x)'],
+    ['const c = 2.5', 'Solve(x^c == 9, x)', 'Solve(x^2.5 == 9, x)'],
+    ['const c = 2/3', 'Solve(x^c == 4, x)', 'Solve(x^(2/3) == 4, x)'],
+    ['const c = 0', 'Solve(x^c == 9, x)', 'Solve(x^0 == 9, x)'],
+    ['const c = 2', 'Solve(sin(x)^c == 1/4, x)', 'Solve(sin(x)^2 == 1/4, x)'],
+    [
+      'const c = 2',
+      'Solve(x^c == 9, Element(x, RealNumbers))',
+      'Solve(x^2 == 9, Element(x, RealNumbers))',
+    ],
+    [
+      'const c = 2',
+      'Solve([x^c + y == 9, x - y == 3], [x, y])',
+      'Solve([x^2 + y == 9, x - y == 3], [x, y])',
+    ],
+  ])('with `%s`, %s', (declaration, equation, literal) => {
+    const roots = run(`${declaration}\n${equation}`);
+    expect(roots).not.toContain('olve');
+    expect(roots).toBe(run(literal));
+  });
+
+  test('a constant that is not an exponent keeps its name', () => {
+    expect(run('const c = 2\nSolve(x^c == c, x)')).toBe('[sqrt(c),-sqrt(c)]');
+  });
+
+  test('an exponent with no degree keeps its name', () => {
+    expect(run('const c = pi\nSolve(x^c == 9, x)')).toBe('[9^(1 / c)]');
+    expect(run('const c = sqrt(2)\nSolve(x^c == 9, x)')).toBe('[9^(1 / c)]');
+  });
+
+  test('an equation with no answer keeps the name of the constant', () => {
+    expect(run('const c = 2\nSolve(x^c + sin(x) == 9, x)')).toBe(
+      'Solve(sin(x) + x^c == 9, x)'
+    );
+  });
+
+  test('the index of a sum with the name of the constant is not read', () => {
+    expect(
+      run('const c = 5\nSolve(sum(x^c, c in 1..2) == 6, Element(x, 0..5))')
+    ).toBe('[2]');
+  });
+
+  // `i` is the index of the outer sum, not the imaginary unit.
+  test('an exponent in nested sums', () => {
+    expect(
+      run(
+        'const c = 2\nSolve(sum(sum(x^c + i*j, j in 1..i), i in 1..2) == 34, Element(x, 0..5))'
+      )
+    ).toBe('[3]');
+  });
+
+  test('a constant whose value is computed at each read is not read', () => {
+    const ce = new ComputeEngine();
+    const value = ce.box(['Add', 2, ['Random']]);
+    ce.declare('c', { value, isConstant: true });
+    // No root of one random sample.
+    expect(ce.parse('x^c = 9').solve('x') ?? []).toHaveLength(0);
+  });
+
+  test('`solve()`, `explain()` and `assume()`', () => {
+    const ce = new ComputeEngine();
+    ce.declare('c', { value: 3, isConstant: true });
+    const equation = ce.parse('x^c = 8');
+    const roots = ce.parse('x^3 = 8').solve('x')!.toString();
+    expect(equation.solve('x')!.toString()).toBe(roots);
+    const { steps } = equation.explain('solve', { variable: 'x' });
+    expect(steps[0].value.toString()).toBe('x^3 == 8');
+    // One of three roots is not the value of `x`.
+    ce.assume(equation);
+    expect(ce.symbol('x').evaluate().toString()).toBe('x');
   });
 });

@@ -158,12 +158,18 @@ export function assertNoParameterDefault(subject: string, t: Type): void {
  * variable, or anywhere else in `t` (a parameter type, the result type, an
  * element type, a union arm) is refused.
  *
- * Returns the signature when it has at least one default, so the caller can
- * box them, and `undefined` otherwise.
+ * With `allowNested`, a default in a nested position is accepted. It is for a
+ * signature that the engine derived from a function literal: a body that
+ * returns `(t, d = 0) => t + d` puts that default in the result type. The
+ * default belongs to the returned literal, which fills it when it is called.
+ *
+ * Returns the signature when it has at least one default of its own, so the
+ * caller can box them, and `undefined` otherwise.
  */
 export function topLevelSignatureWithDefaults(
   subject: string,
-  t: Type
+  t: Type,
+  allowNested = false
 ): FunctionSignature | undefined {
   if (!typeHasParameterDefault(t)) return undefined;
   if (typeof t === 'object' && t.kind === 'intersection') {
@@ -177,8 +183,10 @@ export function topLevelSignatureWithDefaults(
     )
       throw new Error(`${subject}: ${OVERLOADED_DEFAULT_MESSAGE}`);
   }
-  if (typeof t !== 'object' || t.kind !== 'signature')
+  if (typeof t !== 'object' || t.kind !== 'signature') {
+    if (allowNested) return undefined;
     throw new Error(`${subject}: ${NESTED_DEFAULT_MESSAGE}`);
+  }
   // The defaults of the signature itself are allowed; a default in the type
   // of a parameter or of the result is nested.
   const nested =
@@ -189,7 +197,8 @@ export function topLevelSignatureWithDefaults(
       typeHasParameterDefault(t.variadicArg.type)) ||
     typeHasParameterDefault(t.result) ||
     (t.typeParams?.some((p) => typeHasParameterDefault(p.bound)) ?? false);
-  if (nested) throw new Error(`${subject}: ${NESTED_DEFAULT_MESSAGE}`);
+  if (nested && !allowNested)
+    throw new Error(`${subject}: ${NESTED_DEFAULT_MESSAGE}`);
   // The type parser refuses a default outside the optional parameters and a
   // defaulted optional parameter after an optional parameter without a
   // default. A signature given as a `Type` object is not parsed, so the same
@@ -775,13 +784,16 @@ function remember(
  * A setter that removes state before it installs a type (the assumptions
  * that the `type` setter of a symbol forgets) runs these checks first, so
  * that a refused type leaves that state as it was.
+ *
+ * For `allowNested`, see {@link topLevelSignatureWithDefaults}.
  */
 export function checkParameterDefaultsUnboxed(
   ce: ComputeEngine,
   subject: string,
-  t: Type
+  t: Type,
+  allowNested = false
 ): FunctionSignature | undefined {
-  const sig = topLevelSignatureWithDefaults(subject, t);
+  const sig = topLevelSignatureWithDefaults(subject, t, allowNested);
   if (sig === undefined) return undefined;
   const index = (i: number) => (sig.args?.length ?? 0) + i;
   sig.optArgs!.forEach((param, i) => {
@@ -804,16 +816,18 @@ export function checkParameterDefaultsUnboxed(
  * name, else in the current scope.
  *
  * `subject` starts the error messages (``Operator Definition `F` ``,
- * ``Symbol `g` ``).
+ * ``Symbol `g` ``). For `allowNested`, see
+ * {@link topLevelSignatureWithDefaults}.
  */
 export function installParameterDefaults(
   ce: ComputeEngine,
   def: BoxedOperatorDefinition | BoxedValueDefinition,
   subject: string,
-  t: Type
+  t: Type,
+  allowNested = false
 ): void {
   const install = () => {
-    const sig = checkParameterDefaultsUnboxed(ce, subject, t);
+    const sig = checkParameterDefaultsUnboxed(ce, subject, t, allowNested);
     if (sig === undefined) return;
     remember(def, sig, boxDefaults(ce, sig));
   };

@@ -34128,7 +34128,8 @@ function* groupByWalk(
   const f = applicable(fn);
   if (!f) return undefined;
 
-  const groups: Record<string, Expression[]> = {};
+  // No prototype: `constructor` and `__proto__` are ordinary keys.
+  const groups: Record<string, Expression[]> = Object.create(null);
 
   // The groups hold every element: the source is walked with the bound
   // of an eager operator (`eagerElementWalk()`).

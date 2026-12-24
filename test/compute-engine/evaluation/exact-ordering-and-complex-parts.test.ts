@@ -369,7 +369,11 @@ describe('N() OF A COMPLEX NUMBER LITERAL IS INEXACT', () => {
 describe('DISTANCE BETWEEN COMPLEX POINTS', () => {
   test('is the modulus of the difference', () => {
     const ce = new ComputeEngine();
-    const e = ce.box(['Distance', ['Tuple', 2, 'ImaginaryUnit'], ['Tuple', 1, 1]]);
+    const e = ce.box([
+      'Distance',
+      ['Tuple', 2, 'ImaginaryUnit'],
+      ['Tuple', 1, 1],
+    ]);
     expect(e.evaluate().toString()).toBe('sqrt(3)');
     expect(e.N().re).toBeCloseTo(Math.sqrt(3), 12);
     expect(e.N().im).toBe(0);
@@ -377,7 +381,10 @@ describe('DISTANCE BETWEEN COMPLEX POINTS', () => {
   test('real points are unchanged', () => {
     const ce = new ComputeEngine();
     expect(
-      ce.box(['Distance', ['Tuple', 0, 0], ['Tuple', 3, 4]]).evaluate().toString()
+      ce
+        .box(['Distance', ['Tuple', 0, 0], ['Tuple', 3, 4]])
+        .evaluate()
+        .toString()
     ).toBe('5');
   });
 });
@@ -615,7 +622,7 @@ describe('CONJUGATE DISTRIBUTES OVER THE STRUCTURE', () => {
     ];
     const result = evaluate(['Conjugate', x]);
     expect(result.toString()).not.toMatch(/-\s*i\s*\*\s*\(-/);
-    expect(result.toString()).toBe('1 / (-sqrt(2)i + pi)');
+    expect(result.toString()).toBe('1 / (-sqrt(2) * i + pi)');
     const v = ce.box(x).N();
     expect(result.N().re).toBeCloseTo(v.re, 12);
     expect(result.N().im).toBeCloseTo(-v.im, 12);
@@ -898,7 +905,7 @@ describe('A SPECIAL ANGLE IS RECOGNIZED FROM ITS STRUCTURE', () => {
       ['\\tan(\\frac{\\pi}{2})', '~oo'],
       ['\\arcsin(\\frac12)', '1/6 * pi'],
       ['\\arccos(-\\frac{\\sqrt3}{2})', '5/6 * pi'],
-      ['e^{i\\pi/3}', '1/2 + sqrt(3)/2i'],
+      ['e^{i\\pi/3}', '1/2 + sqrt(3)/2 * i'],
       ['e^{i\\pi}', '-1'],
     ];
     for (const [input, expected] of cases)
@@ -1018,7 +1025,7 @@ describe('EULER FORM IN EVERY ANGULAR UNIT', () => {
       e.angularUnit = unit;
       expect(e.parse('e^{i\\pi}').evaluate().toString()).toBe('-1');
       expect(e.parse('e^{i\\pi/3}').evaluate().toString()).toBe(
-        '1/2 + sqrt(3)/2i'
+        '1/2 + sqrt(3)/2 * i'
       );
       const v = e.parse('e^{i}').evaluate().N();
       expect(v.re).toBeCloseTo(Math.cos(1), 14);
@@ -1032,7 +1039,10 @@ describe('EXACT ORDER: LAST REVIEW ROUND', () => {
     const ce = new ComputeEngine();
     // 0.3333333333333333333333 (22 digits) < 1/3
     expect(
-      exactOrder(ce.box(['Rational', 1, 3]), ce.parse('0.3333333333333333333333'))
+      exactOrder(
+        ce.box(['Rational', 1, 3]),
+        ce.parse('0.3333333333333333333333')
+      )
     ).toBe(1);
     // the double 0.33333333333333331483… < 1/3
     expect(exactOrder(ce.box(['Rational', 1, 3]), ce.number(1 / 3))).toBe(1);
@@ -1056,7 +1066,7 @@ describe('EXACT ORDER: LAST REVIEW ROUND', () => {
   test('e^{i·0.5·π·…} keeps an exact product factor', () => {
     const ce = new ComputeEngine();
     expect(ce.parse('e^{\\frac{i\\pi}{3}}').evaluate().toString()).toBe(
-      '1/2 + sqrt(3)/2i'
+      '1/2 + sqrt(3)/2 * i'
     );
     expect(ce.parse('e^{i\\pi}').evaluate().toString()).toBe('-1');
   });

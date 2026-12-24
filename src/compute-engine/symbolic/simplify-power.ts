@@ -5,6 +5,7 @@ import {
   canAddExponents,
   canMultiplyExponents,
   canNestRoots,
+  mayBeNonReal,
 } from '../boxed-expression/branch-exponents.js';
 import {
   factorPerfectSquare,
@@ -14,6 +15,7 @@ import { isFunction, isNumber } from '../boxed-expression/type-guards.js';
 import { asFloat, hasFloatOperand } from '../boxed-expression/float-result.js';
 import { ExactNumericValue } from '../numeric-value/exact-numeric-value.js';
 import { isEligibleRealRewrite } from '../function-properties/index.js';
+import { staticallyTrue } from '../boxed-expression/static-fact.js';
 import { isCollectionShaped } from '../collection-utils.js';
 import { add } from '../boxed-expression/arithmetic-add.js';
 import { isMergeable } from '../boxed-expression/effects-of.js';
@@ -904,8 +906,15 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
       if (n !== undefined && Number.isInteger(n) && n >= 2) {
         const insideRoot: Expression[] = [];
         const outsideRoot: Expression[] = [];
+        // When a factor can be non-real, only a factor that is not negative
+        // is taken out: for x = -1, ∛(i·x³) is not x·∛i.
+        const allReal = !arg.ops.some((f) => mayBeNonReal(f));
 
         for (const factor of arg.ops) {
+          if (!allReal && !staticallyTrue(factor, (f) => f.isNonNegative)) {
+            insideRoot.push(factor);
+            continue;
+          }
           // Try to simplify root(factor, n) individually
           const rootOfFactor = ce._fn('Root', [factor, rootIndex]);
           const simplified = simplifyPower(rootOfFactor);
@@ -1239,11 +1248,7 @@ export function simplifyPower(x: Expression): RuleStep | undefined {
 
         // Only for real factors: for a declared-complex `z`, `(-2z)^{1/3}`
         // is the principal value, not `-(2z)^{1/3}`
-        if (
-          numIsOdd &&
-          denomIsOdd &&
-          base.ops.every((f) => isEligibleRealRewrite(f))
-        ) {
+        if (numIsOdd && denomIsOdd && !base.ops.some((f) => mayBeNonReal(f))) {
           // Find if there's a negative numeric coefficient
           let negativeIndex = -1;
           for (let i = 0; i < base.ops.length; i++) {

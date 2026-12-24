@@ -45,6 +45,21 @@ export function hiddenValuesKey(): object | undefined {
   return hidden.length === 0 ? undefined : hidden[hidden.length - 1];
 }
 
+/** The names of the variables of the engine `ce` whose values are hidden. The
+ * coefficients of a formula (`ShieldMode`) are not included: another variable
+ * with the name of one keeps its value. */
+export function hiddenVariableNames(ce: object): Set<string> {
+  const names = new Set<string>();
+  for (const shield of hidden) {
+    if (shield.formula) continue;
+    for (const def of shield.defs) {
+      const { name, _engine } = def as { name?: string; _engine?: object };
+      if (name !== undefined && _engine === ce) names.add(name);
+    }
+  }
+  return names;
+}
+
 /** Run `fn` with the values of the definitions `defs` hidden. */
 export function withHiddenValues<T>(
   defs: ReadonlyArray<object>,

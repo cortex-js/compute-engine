@@ -77,7 +77,7 @@ describe('a non-integer coefficient stays inexact', () => {
 describe('exact arithmetic follows from the exact literal', () => {
   test('√(4i) is √2(1 + i)', () => {
     expect(ce.parse('\\sqrt{4i}').evaluate().toString()).toBe(
-      '(sqrt(2) + sqrt(2)i)'
+      '(sqrt(2) + sqrt(2) * i)'
     );
     // The same as the spelling that was already exact.
     expect(

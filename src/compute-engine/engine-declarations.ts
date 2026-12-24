@@ -173,6 +173,7 @@ import {
   assertNoParameterDefault,
   forgetConstantDeclaration,
   inDeclaringScope,
+  topLevelSignatureWithDefaults,
 } from './boxed-expression/parameter-defaults.js';
 import { markRetiredBinding } from './boxed-expression/forward-call-reference.js';
 import { _removePendingSequence } from './sequence.js';
@@ -2510,7 +2511,13 @@ function extendedOperatorDefinition(
         ...armsOf(toType(addSignature)),
       ],
     };
+    for (const arm of armsOf(toType(addSignature)))
+      topLevelSignatureWithDefaults(`Operator Definition \`${id}\``, arm);
   }
+  // The signature of the old definition was checked when it was installed,
+  // and an added arm is checked above. A signature that replaces the old one
+  // is checked when the new definition is made.
+  def._hasInferredSignatureParts = fields.signature === undefined;
 
   // The effect deriver of a protocol dispatcher does not depend on the
   // definition object, so the new definition can use it. The deriver of a
@@ -4239,6 +4246,9 @@ function assignNamedValue(
             // def must not launder an assign-derived signature into a
             // declaration (nor a declaration into a derived one).
             _derivedSignature: def.operator._derivedSignature,
+            // The declared type was checked when it was declared; the rest
+            // of this signature is refined from the literal.
+            _hasInferredSignatureParts: true,
             // A DERIVED signature keeps enforcing only the slots the literal
             // annotates (`validationSignatureOf`), read off the literal as
             // written, before the declared types were ascribed onto its bare
@@ -5445,6 +5455,7 @@ export function assignValueAsOperatorDef(
       // declared on the NAME. A later UNTYPED assign full-replaces it (D6)
       // instead of checking the new body against the old annotation.
       _derivedSignature: true,
+      _hasInferredSignatureParts: true,
       // Only the ANNOTATED slots are the author's contract: a bare slot
       // admits any argument at the call (`validationSignatureOf`).
       _validationSignature: validationSignatureOf(body, stripped),

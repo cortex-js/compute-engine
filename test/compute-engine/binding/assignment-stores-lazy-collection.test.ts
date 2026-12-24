@@ -15,6 +15,7 @@ import { ComputeEngine } from '../../../src/compute-engine';
 import { compile } from '../../../src/compile';
 import { CancellationError } from '../../../src/common/interruptible';
 import {
+  checkEpsil,
   executeEpsil,
   executeEpsilAsync,
   parseEpsil,
@@ -36,6 +37,285 @@ function compiled(src: string): unknown {
   if (!result.success) throw new Error(result.error);
   return result.run!({});
 }
+
+// CE-4555: the function is written in place, by a `function` statement when it
+// is canonicalized, or by an assignment when it runs.
+describe('a stored collection and a new definition of its function', () => {
+  /** The value of the last program, each run on one engine. */
+  function session(ce: ComputeEngine, ...programs: string[]): string {
+    let last = '';
+    for (const program of programs) {
+      const { value, diagnostics } = executeEpsil(ce, program);
+      expect(diagnostics).toEqual([]);
+      last = String(value);
+    }
+    return last;
+  }
+  const F = 'function f(x: real) { x + 1 }\n';
+  const F100 = 'function f(x: real) { x + 100 }\n';
+
+  test('the witness', () => {
+    const ce = new ComputeEngine();
+    executeEpsil(
+      ce,
+      'function f(x: real) { x + 1 }\nlet ys = [f(x) for x in 1..3]     // [2, 3, 4]'
+    );
+    const { value } = executeEpsil(
+      ce,
+      'function f(x: real) { x + 100 }\nys     // [101, 102, 103]; must be [2, 3, 4]'
+    );
+    expect(value.toString()).toBe('[2,3,4]');
+  });
+
+  test.each([
+    ['a map', 'let ys = map(f, [1, 2])', 'ys', '[2,3]'],
+    ['a filter', 'let ys = filter([1, 2, 3], x => f(x) > 3)', 'ys', '[3]'],
+    ['a constant', 'const ys = map(f, [1, 2])', 'ys', '[2,3]'],
+    ['a set', 'let ys = map(f, Set(1, 2))', 'ys', 'Set(2, 3)'],
+    ['a tuple', 'let ys = (1, map(f, [1, 2]))', 'ys', '(1, [2,3])'],
+    [
+      'a map through another function',
+      'function g(x: real) { f(x) }\nlet ys = map(g, [1, 2])',
+      'ys',
+      '[2,3]',
+    ],
+    [
+      'a map through a function with two clauses',
+      'function g(0) { 0 }\nfunction g(n: integer) { f(n) }\nlet ys = map(g, [0, 1])',
+      'ys',
+      '[0,2]',
+    ],
+    [
+      'a map that a closure keeps',
+      'function make(xs) { () => xs[1] }\nlet h = make(map(f, 1..3))',
+      'h()',
+      '2',
+    ],
+    ['a long map', 'let ys = map(f, 1..10^9)', 'ys[1]', '2'],
+    ['an infinite map', 'let ys = map(f, 1..oo)', 'ys[1]', '2'],
+  ])('%s keeps its elements', (_name, store, read, expected) => {
+    expect(session(new ComputeEngine(), F + store, F100 + read)).toBe(expected);
+    const assign = 'f = (x: real) => x + 100\n';
+    expect(session(new ComputeEngine(), F + store, assign + read)).toBe(
+      expected
+    );
+  });
+
+  test.each([
+    [
+      'a new clause',
+      'function f(n: integer) { n + 1 }\nlet ys = map(f, [0, 1])',
+      'function f(0) { 100 }\nys',
+      '[1,2]',
+    ],
+    [
+      'one clause of two',
+      'function f(0) { 1 }\nfunction f(n: integer) { n + 1 }\nlet ys = map(f, [0, 1])',
+      'function f(0) { 100 }\nys',
+      '[1,2]',
+    ],
+    [
+      'a declaration of the type first',
+      F + 'let ys = map(f, [1, 2])',
+      'let f: (real) -> real\n' + F100 + 'ys',
+      '[2,3]',
+    ],
+    [
+      'a read before the new definition',
+      F + 'let ys = map(f, [1, 2])',
+      'let zs = ys\n' + F100 + '(ys, zs, f(1))',
+      '([2,3], [2,3], 101)',
+    ],
+    [
+      'a list declared again from itself',
+      F + 'let ys = map(f, [1, 2])',
+      'let ys = map(y => 10y, ys)\n' + F100 + 'ys',
+      '[20,30]',
+    ],
+    [
+      'a new function that reads the list',
+      F + 'let ys = map(f, [1, 2])',
+      'function f(x: real) { ys[1] + x }\n[f(1), ys[1]]',
+      '[3,2]',
+    ],
+  ])('%s', (_name, before, after, expected) => {
+    expect(session(new ComputeEngine(), before, after)).toBe(expected);
+  });
+
+  test('each list keeps the function of its program', () => {
+    expect(
+      session(
+        new ComputeEngine(),
+        F + 'let ys = map(f, [1, 2])',
+        F100 + 'let zs = map(f, [1, 2])',
+        'function f(x: real) { x + 1000 }\n(ys, zs, map(f, [1, 2]))'
+      )
+    ).toBe('([2,3], [101,102], [1001,1002])');
+  });
+
+  test('an assignment in the same program, or in a function', () => {
+    const ys = 'let ys = map(f, [1, 2])\n';
+    const assign = 'f = (x: real) => x + 100';
+    expect(run(`${F}${ys}${assign}\n(ys, f(1))`)).toBe('([2,3], 101)');
+    expect(
+      run(`${F}${ys}function r() scope { ${assign} }\nr()\n(ys, f(1))`)
+    ).toBe('([2,3], 101)');
+    expect(
+      run(`${F}function r() scope { ${ys} ${assign}; ys }\n(r(), f(1))`)
+    ).toBe('([2,3], 101)');
+  });
+
+  const CLAUSES = 'function f(1) { 7 }\nfunction f(n: integer) { n + 1 }\n';
+  const G = 'function g(x: real) { f(x) }\nlet ys = map(g, [1, 2])\n';
+  const ASSIGN = 'f = (x: real) => x + 100';
+  const C = 'let c = 1\nfunction f(x: real) { x + c }\n';
+  test.each([
+    [
+      'an infinite map of a function with two clauses',
+      CLAUSES + 'let ys = map(f, 1..oo)',
+      'function f(1) { 100 }\nys[1]',
+      '7',
+    ],
+    [
+      'a long map of a function with two clauses',
+      CLAUSES + 'let ys = map(f, 1..10^9)',
+      'f = (n: integer) => n + 100\nys[2]',
+      '3',
+    ],
+    [
+      'a parameter with the name of the callback',
+      `${F}${G}function r(g: real) scope { ${ASSIGN} }`,
+      'r(0)\nys',
+      '[2,3]',
+    ],
+    [
+      'a list that the assigned value stores',
+      `${F}let ys: any = 0\nfunction mk() scope { ys = map(f, [1, 2]); (x: real) => x + 100 }`,
+      'f = mk()\nys',
+      '[2,3]',
+    ],
+    [
+      'an assignment to a tuple',
+      F + 'let ys = map(f, [1, 2])\nlet zs: any = 0',
+      '(f, zs) := ((x: real) => x + 100, map(f, [1, 2]))\n(ys, zs, f(1))',
+      '([2,3], [2,3], 101)',
+    ],
+    [
+      'a closure that the assigned value makes',
+      F + 'function make(xs) { () => xs[1] }\nlet h: any = 0',
+      '(f, h) := ((x: real) => x + 100, make(map(f, 1..3)))\n(h(), f(1))',
+      '(2, 101)',
+    ],
+    [
+      'a closure with a parameter that hides the callback',
+      F +
+        'function g(x: real) { f(x) }\nfunction make(xs, g: real) { () => xs[1] + g }\nlet h = make(map(g, 1..3), 0)',
+      `${F100}(h(), f(1))`,
+      '(2, 101)',
+    ],
+    [
+      'a long function beside a short list',
+      `function f(n: integer) { if n > 2 { while true { n } }; n + 1 }
+let aa = map(x => f(x), 1..3)
+let ys = map(x => f(x), [1, 2])`,
+      'function f(n: integer) { n + 100 }\nys',
+      '[2,3]',
+    ],
+    ['the name of the function', F, 'f = map(f, [1, 2])\nf', '[2,3]'],
+    [
+      'a variable of the function that is declared again',
+      C + 'let ys = [f(x) for x in 1..2]',
+      `let c = 10\n${F100}(ys, c, f(1))`,
+      '([2,3], 10, 101)',
+    ],
+    [
+      'the same, after a let of the function',
+      C + 'let ys = map(f, [1, 2])',
+      'let f = (x: real) => x + 100\nlet c = 10\n(ys, c)',
+      '([2,3], 10)',
+    ],
+    [
+      'a let of a function that a let made, through another function',
+      'let f = (x: real) => x + 1\nfunction g(x) { f(x) }\nlet ys = map(g, [1, 2])',
+      'let f = (x: real) => x + 100\n(ys, g(1))',
+      '([2,3], 101)',
+    ],
+    [
+      'a view of a dictionary',
+      F + 'let d = {a: 1, b: 2}\nlet ys = filter(d, x => f(x[2]) > 2)',
+      F100 + 'ys',
+      '{"b" -> 2}',
+    ],
+  ])('%s', (_name, before, after, expected) => {
+    expect(session(new ComputeEngine(), before, after)).toBe(expected);
+  });
+
+  test.each([
+    ['a function statement', 'function f(n: integer) { n + 100 }\n'],
+    ['an assignment', 'f = (n: integer) => n + 100\n'],
+  ])('a function with two clauses, called before %s', (_name, again) => {
+    const ce = new ComputeEngine();
+    session(ce, CLAUSES + 'let ys = map(f, 1..oo)', '(f(2), ys[2])');
+    expect(session(ce, again + '(ys[2], f(2), ys[1])')).toBe('(3, 102, 7)');
+  });
+
+  test.each([
+    ['a function statement', 'function f(n: integer) { n + 1 }\n'],
+    ['an assignment', 'f = (n: integer) => n + 1\n'],
+  ])('%s replaces a function that has no end', (_name, repair) => {
+    const loop = 'function f(n: integer) { while true { n } }\n';
+    const ce = new ComputeEngine();
+    expect(session(ce, loop + 'let ys = map(f, 1..3)', repair + 'f(1)')).toBe(
+      '2'
+    );
+  });
+
+  test('an asynchronous run', async () => {
+    const ce = new ComputeEngine();
+    await executeEpsilAsync(ce, F + 'let ys = [f(x) for x in 1..3]');
+    const { value } = await executeEpsilAsync(ce, F100 + 'ys');
+    expect(String(value)).toBe('[2,3,4]');
+  });
+
+  test('the callback runs only when its function changes', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('tick', {
+      signature: '(real) -> real',
+      evaluate: ([x]) => {
+        calls += 1;
+        return x;
+      },
+    });
+    const f = 'function f(x: real) { tick(x) + 1 }\n';
+    session(ce, f + 'let ys = map(f, 1..100)', 'function g(x) { x }');
+    // A parameter or a loop variable is not the function that has its name,
+    // also when that function calls the one that is replaced.
+    session(
+      ce,
+      'function e(x) { 1 }\nfunction g(x) { e(x) }\nfunction h(g: real) { tick(g) }\nlet zs = map(h, 1..9)\nlet us = map(g => tick(g), 1..9)\nlet vs = [tick(g) for g in 1..9]',
+      'function e(x) { 2 }',
+      'function g(x) { 2 }'
+    );
+    checkEpsil(ce, F100);
+    expect(calls).toBe(0);
+    session(ce, F100);
+    expect(calls).toBe(100);
+    expect(session(ce, 'ys[1]')).toBe('2');
+  });
+
+  test('an element that reaches the recursion limit', () => {
+    const deep =
+      'function f(n: integer) { if n < 1 { 0 } else { f(n - 1) + 1 } }\n';
+    expect(
+      session(
+        new ComputeEngine(),
+        deep + 'let ys = map(f, [1, 100000])',
+        'function f(n: integer) { n + 7 }\nf(1)'
+      )
+    ).toBe('8');
+  });
+});
 
 describe('a variable assigned a lazy collection over itself', () => {
   test.each([

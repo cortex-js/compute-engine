@@ -40,12 +40,12 @@ describe('Limits near the negative real axis (CE-4195)', () => {
   });
 
   test.each([
-    ['root(-1+i*x,3)', 1, '1/2 + sqrt(3)/2i'],
-    ['root(-1+i*x,3)', -1, '1/2 - sqrt(3)/2i'],
-    ['root(-1+i*x^2,3)', 0, '1/2 + sqrt(3)/2i'],
+    ['root(-1+i*x,3)', 1, '1/2 + sqrt(3)/2 * i'],
+    ['root(-1+i*x,3)', -1, '1/2 - sqrt(3)/2 * i'],
+    ['root(-1+i*x^2,3)', 0, '1/2 + sqrt(3)/2 * i'],
     ['root(-1+x,3)', 0, '-1'],
-    ['root(-8+i*x,3)+1', 1, '2 + sqrt(3)i'],
-    ['(-1+i*x)^(2/3)', 1, '-1/2 + sqrt(3)/2i'],
+    ['root(-8+i*x,3)+1', 1, '2 + sqrt(3) * i'],
+    ['(-1+i*x)^(2/3)', 1, '-1/2 + sqrt(3)/2 * i'],
     ['sqrt(-1+i*x)', -1, '-i'],
     ['ln(-1+i*x)', 1, 'i * pi'],
     ['ln(-1+i*x)', -1, '-i * pi'],
@@ -53,7 +53,7 @@ describe('Limits near the negative real axis (CE-4195)', () => {
     ['log(-1+i*x,2)', 1, '(i * pi) / ln(2)'],
     ['log(2,-1+i*x)', -1, '(i * ln(2)) / pi'],
     ['(ln(-1+i*x)-i*pi)/x', 1, '-i'],
-    ['root(-sin(x)/x+i*x,3)', -1, '1/2 - sqrt(3)/2i'],
+    ['root(-sin(x)/x+i*x,3)', -1, '1/2 - sqrt(3)/2 * i'],
     ['ln(-sin(x)/x+i*x)', 1, 'i * pi'],
     ['ln(-1+i*(1-cos(x))/x)', -1, '-i * pi'],
   ])('%s with direction %s', (body, dir, expected) => {
@@ -71,7 +71,9 @@ describe('Limits near the negative real axis (CE-4195)', () => {
     'limit(ln(-1+i*x*sin(1/x)),x,0,1)',
     'limit(root(-1+i*x*sin(1/x),3),x,0,1)',
   ])('%s has no unique approach', (source) => {
-    expect(executeEpsil(new ComputeEngine(), source).value.operator).toBe('Limit');
+    expect(executeEpsil(new ComputeEngine(), source).value.operator).toBe(
+      'Limit'
+    );
   });
 });
 

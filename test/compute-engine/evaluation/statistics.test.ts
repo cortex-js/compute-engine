@@ -24,7 +24,10 @@ describe('Covariance / PopulationCovariance', () => {
   test('exact rational result on exact data (two-list form)', () => {
     // xs=[1,2,3,4], ys=[2,4,6,8]: sample cov = 10/3, pop cov = 5/2
     expect(
-      ce.box(['Covariance', L([1, 2, 3, 4]), L([2, 4, 6, 8])]).evaluate().toString()
+      ce
+        .box(['Covariance', L([1, 2, 3, 4]), L([2, 4, 6, 8])])
+        .evaluate()
+        .toString()
     ).toBe('10/3');
     expect(
       ce
@@ -38,10 +41,16 @@ describe('Covariance / PopulationCovariance', () => {
     // Harmonized 2026-07-27 (`docs/BROADCAST-MODEL.md` audit): was
     // `unexpected-argument: "... collections differ in length"`.
     expect(
-      ce.box(['Covariance', L([1, 2, 3]), L([2, 4])]).evaluate().toString()
+      ce
+        .box(['Covariance', L([1, 2, 3]), L([2, 4])])
+        .evaluate()
+        .toString()
     ).toMatch(/incompatible-dimensions.*3 vs 2/);
     expect(
-      ce.box(['Correlation', L([1, 2, 3]), L([2, 4])]).evaluate().toString()
+      ce
+        .box(['Correlation', L([1, 2, 3]), L([2, 4])])
+        .evaluate()
+        .toString()
     ).toMatch(/incompatible-dimensions.*3 vs 2/);
   });
 
@@ -49,7 +58,13 @@ describe('Covariance / PopulationCovariance', () => {
     const pairs = ce
       .box([
         'Covariance',
-        ['List', ['Pair', 1, 2], ['Pair', 2, 4], ['Pair', 3, 6], ['Pair', 4, 8]],
+        [
+          'List',
+          ['Pair', 1, 2],
+          ['Pair', 2, 4],
+          ['Pair', 3, 6],
+          ['Pair', 4, 8],
+        ],
       ])
       .evaluate();
     expect(pairs.toString()).toBe('10/3');
@@ -58,7 +73,13 @@ describe('Covariance / PopulationCovariance', () => {
       ce
         .box([
           'Covariance',
-          ['List', ['Tuple', 1, 2], ['Tuple', 2, 4], ['Tuple', 3, 6], ['Tuple', 4, 8]],
+          [
+            'List',
+            ['Tuple', 1, 2],
+            ['Tuple', 2, 4],
+            ['Tuple', 3, 6],
+            ['Tuple', 4, 8],
+          ],
         ])
         .evaluate()
         .toString()
@@ -81,7 +102,10 @@ describe('Covariance / PopulationCovariance', () => {
   });
 
   test('numeric path matches numpy goldens', () => {
-    expect(ce.box(['Covariance', L(NX), L(NY)]).N().re).toBeCloseTo(COV_SAMPLE, 12);
+    expect(ce.box(['Covariance', L(NX), L(NY)]).N().re).toBeCloseTo(
+      COV_SAMPLE,
+      12
+    );
     expect(ce.box(['PopulationCovariance', L(NX), L(NY)]).N().re).toBeCloseTo(
       COV_POP,
       12
@@ -93,15 +117,20 @@ describe('Covariance / PopulationCovariance', () => {
     hce.precision = 50;
     // 10/3 to 50 digits.
     expect(
-      hce.box(['Covariance', L([1, 2, 3, 4]), L([2, 4, 6, 8])]).N().toString()
+      hce
+        .box(['Covariance', L([1, 2, 3, 4]), L([2, 4, 6, 8])])
+        .N()
+        .toString()
     ).toBe('3.3333333333333333333333333333333333333333333333333');
   });
 
   test('length mismatch and n < 2 produce error nodes', () => {
-    expect(ce.box(['Covariance', L([1, 2, 3]), L([1, 2])]).evaluate().isValid).toBe(
+    expect(
+      ce.box(['Covariance', L([1, 2, 3]), L([1, 2])]).evaluate().isValid
+    ).toBe(false);
+    expect(ce.box(['Covariance', L([1]), L([1])]).evaluate().isValid).toBe(
       false
     );
-    expect(ce.box(['Covariance', L([1]), L([1])]).evaluate().isValid).toBe(false);
     expect(
       ce.box(['PopulationCovariance', L([1, 2]), L([1])]).evaluate().isValid
     ).toBe(false);
@@ -111,22 +140,25 @@ describe('Covariance / PopulationCovariance', () => {
 describe('Correlation', () => {
   test('Correlation(xs, xs) = 1 exactly', () => {
     expect(
-      ce.box(['Correlation', L([1, 2, 3, 5]), L([1, 2, 3, 5])]).evaluate().toString()
+      ce
+        .box(['Correlation', L([1, 2, 3, 5]), L([1, 2, 3, 5])])
+        .evaluate()
+        .toString()
     ).toBe('1');
   });
 
   test('exact result on perfectly linear data', () => {
     expect(
-      ce.box(['Correlation', L([1, 2, 3, 4]), L([2, 4, 6, 8])]).evaluate().toString()
+      ce
+        .box(['Correlation', L([1, 2, 3, 4]), L([2, 4, 6, 8])])
+        .evaluate()
+        .toString()
     ).toBe('1');
   });
 
   test('pairs form equals two-list form', () => {
     const a = ce.box(['Correlation', L(NX), L(NY)]).N().re;
-    const pairsExpr = [
-      'List',
-      ...NX.map((x, i) => ['Tuple', x, NY[i]]),
-    ] as any;
+    const pairsExpr = ['List', ...NX.map((x, i) => ['Tuple', x, NY[i]])] as any;
     const b = ce.box(['Correlation', pairsExpr]).N().re;
     expect(a).toBeCloseTo(b, 14);
   });
@@ -140,7 +172,8 @@ describe('Correlation', () => {
       ce.box(['Correlation', L([1, 1, 1]), L([1, 2, 3])]).evaluate().isValid
     ).toBe(false);
     expect(
-      ce.box(['Correlation', L([1.0, 1.0, 1.0]), L([1.0, 2.0, 3.0])]).N().isValid
+      ce.box(['Correlation', L([1.0, 1.0, 1.0]), L([1.0, 2.0, 3.0])]).N()
+        .isValid
     ).toBe(false);
   });
 });
@@ -394,7 +427,13 @@ describe('LinearRegression', () => {
       .box([
         'LinearRegression',
         L([0, 1, 2, 3]),
-        ['List', ['Rational', 1, 3], ['Rational', 7, 3], ['Rational', 13, 3], ['Rational', 19, 3]],
+        [
+          'List',
+          ['Rational', 1, 3],
+          ['Rational', 7, 3],
+          ['Rational', 13, 3],
+          ['Rational', 19, 3],
+        ],
       ])
       .evaluate();
     expect(r.toString()).toBe('(1/3, 2)');
@@ -418,7 +457,13 @@ describe('LinearRegression', () => {
       .box([
         'LinearRegression',
         L([0, 1, 2, 3]),
-        ['List', ['Rational', 1, 3], ['Rational', 7, 3], ['Rational', 13, 3], ['Rational', 19, 3]],
+        [
+          'List',
+          ['Rational', 1, 3],
+          ['Rational', 7, 3],
+          ['Rational', 13, 3],
+          ['Rational', 19, 3],
+        ],
         'x',
       ])
       .evaluate();
@@ -434,13 +479,19 @@ describe('LinearRegression', () => {
   });
 
   test('pairs form supported', () => {
-    const pairs = ['List', ...[0, 1, 2, 3].map((x) => ['Tuple', x, 1 + 2 * x])] as any;
-    expect(ce.box(['LinearRegression', pairs]).evaluate().toString()).toBe('(1, 2)');
+    const pairs = [
+      'List',
+      ...[0, 1, 2, 3].map((x) => ['Tuple', x, 1 + 2 * x]),
+    ] as any;
+    expect(ce.box(['LinearRegression', pairs]).evaluate().toString()).toBe(
+      '(1, 2)'
+    );
   });
 
   test('degenerate data (constant xs) errors', () => {
     expect(
-      ce.box(['LinearRegression', L([2, 2, 2]), L([1, 2, 3])]).evaluate().isValid
+      ce.box(['LinearRegression', L([2, 2, 2]), L([1, 2, 3])]).evaluate()
+        .isValid
     ).toBe(false);
   });
 });
@@ -458,7 +509,9 @@ describe('PolynomialFit', () => {
   test('trailing-variable form returns the fitted expression', () => {
     const px = [-2, -1, 0, 1, 2, 3];
     const py = px.map((x) => ['Add', ['Square', x], ['Rational', -x, 2], 1]);
-    const expr = ce.box(['PolynomialFit', L(px), ['List', ...py], 2, 'x']).evaluate();
+    const expr = ce
+      .box(['PolynomialFit', L(px), ['List', ...py], 2, 'x'])
+      .evaluate();
     // reproduces exact y at a data point x=2 → 4 − 1 + 1 = 4
     expect(expr.subs({ x: 2 }).evaluate().toString()).toBe('4');
   });
@@ -495,16 +548,18 @@ describe('PolynomialFit', () => {
 
   test('degenerate / out-of-range inputs error cleanly', () => {
     // n ≤ deg
-    expect(ce.box(['PolynomialFit', L([1, 2]), L([1, 2]), 2]).evaluate().isValid).toBe(
-      false
-    );
+    expect(
+      ce.box(['PolynomialFit', L([1, 2]), L([1, 2]), 2]).evaluate().isValid
+    ).toBe(false);
     // deg > 12
     expect(
-      ce.box(['PolynomialFit', L([1, 2, 3]), L([1, 2, 3]), 13]).evaluate().isValid
+      ce.box(['PolynomialFit', L([1, 2, 3]), L([1, 2, 3]), 13]).evaluate()
+        .isValid
     ).toBe(false);
     // constant xs (singular normal matrix)
     expect(
-      ce.box(['PolynomialFit', L([2, 2, 2]), L([1, 2, 3]), 1]).evaluate().isValid
+      ce.box(['PolynomialFit', L([2, 2, 2]), L([1, 2, 3]), 1]).evaluate()
+        .isValid
     ).toBe(false);
   });
 });
@@ -581,9 +636,9 @@ describe('paired data that holds a real constant', () => {
     const sy = Math.sqrt(ys.reduce((s, y) => s + (y - mean) ** 2, 0) / 2);
     const r = run('correlation([1, 2, 3], [ln(2), ln(3), ln(5)])');
     expect(r.N().re).toBeCloseTo(slope / sy, 14);
-    expect(
-      run('correlation([1, 2, 3], [ln(2), ln(2), ln(2)])').isValid
-    ).toBe(false);
+    expect(run('correlation([1, 2, 3], [ln(2), ln(2), ln(2)])').isValid).toBe(
+      false
+    );
   });
 
   test('a symbol with no value is not data', () => {
@@ -615,10 +670,16 @@ describe('empirical Quantile', () => {
   test('is the median at 1/2, and differs from Quartiles at 1/4 and 3/4', () => {
     for (const xs of [L([1, 2, 3, 4, 5]), L([1, 2, 3, 4, 5, 6])])
       expect(
-        ce.box(['Quantile', xs, ['Rational', 1, 2]]).evaluate().toString()
+        ce
+          .box(['Quantile', xs, ['Rational', 1, 2]])
+          .evaluate()
+          .toString()
       ).toBe(ce.box(['Median', xs]).evaluate().toString());
     const quartile = (xs: any, n: number) =>
-      ce.box(['Quantile', xs, ['Rational', n, 4]]).evaluate().toString();
+      ce
+        .box(['Quantile', xs, ['Rational', n, 4]])
+        .evaluate()
+        .toString();
     // `Quartiles` (Moore–McCabe) gives (3/2, 3, 9/2) and (2, 7/2, 5).
     expect([1, 3].map((n) => quartile(L([1, 2, 3, 4, 5]), n))).toEqual([
       '2',
@@ -640,7 +701,10 @@ describe('empirical Quantile', () => {
       { num: '300000000000000000000' },
     ];
     expect(
-      ce.box(['Quantile', L([1, 2, 3, 10]), p]).evaluate().toString()
+      ce
+        .box(['Quantile', L([1, 2, 3, 10]), p])
+        .evaluate()
+        .toString()
     ).toBe('299999999999999999999/1e+20');
     // p = 1 − 10⁻³⁰ is not 1: 10 − 7·10⁻³⁰, not the greatest datum.
     const q = ce
@@ -655,7 +719,10 @@ describe('empirical Quantile', () => {
     const ninf = 'NegativeInfinity';
     const half = ['Rational', 1, 2];
     const q = (xs: any[], p: any) =>
-      ce.box(['Quantile', L(xs), p]).evaluate().toString();
+      ce
+        .box(['Quantile', L(xs), p])
+        .evaluate()
+        .toString();
     // At an order statistic the datum is the answer, as for `Median`.
     expect(q([1, 2, inf], half)).toBe('2');
     expect(q([ninf, 2, 3], half)).toBe('2');
@@ -675,7 +742,10 @@ describe('empirical Quantile', () => {
     // the exact values.
     const big = (k: number) => ['Multiply', k, ['Power', 10, 400]];
     const q = (xs: any[], p: any) =>
-      ce.box(['Quantile', L(xs), p]).evaluate().toString();
+      ce
+        .box(['Quantile', L(xs), p])
+        .evaluate()
+        .toString();
     expect(q([big(3), big(1), big(2)], ['Rational', 1, 4])).toBe('15e+399');
     expect(q([big(2), big(1)], ['Rational', 1, 2])).toBe('15e+399');
   });
@@ -691,7 +761,9 @@ describe('empirical Quantile', () => {
     expect(q.evaluate().json).toEqual(['List', 1, 3, 9]);
     const u = ce.box(['Quantile', ['UniformDistribution', 0, 10], L([0, 1])]);
     expect(u.evaluate().json).toEqual(['List', 0, 10]);
-    expect(ce.box(['Quantile', L([1, 3]), L([])]).evaluate().json).toEqual(['List']);
+    expect(ce.box(['Quantile', L([1, 3]), L([])]).evaluate().json).toEqual([
+      'List',
+    ]);
   });
 
   test('p = 0 → min, p = 1 → max', () => {
@@ -726,7 +798,9 @@ describe('empirical Quantile', () => {
   });
 
   test('distribution branch still works (Poisson regression check)', () => {
-    expect(ce.box(['Quantile', ['PoissonDistribution', 9], 0.95]).N().re).toBe(14);
+    expect(ce.box(['Quantile', ['PoissonDistribution', 9], 0.95]).N().re).toBe(
+      14
+    );
     // A float probability: `evaluate()` gives the float, as `.N()` does.
     const q = ce.box(['Quantile', ['PoissonDistribution', 9], 0.95]).evaluate();
     expect([q.re, q.isExact]).toEqual([14, false]);
@@ -768,7 +842,10 @@ describe('Histogram/BinCounts bin spec', () => {
     // `.re`-based comparison would wrongly bin it.
     const eng = new ComputeEngine();
     expect(
-      eng.box(['BinCounts', L([1, 2, 2, 3]), 3]).evaluate().toString()
+      eng
+        .box(['BinCounts', L([1, 2, 2, 3]), 3])
+        .evaluate()
+        .toString()
     ).toBe('[1,2,1]');
     for (const bad of [
       2.5,
@@ -800,16 +877,28 @@ describe('One-sample statistics on complex data', () => {
   test('Mean returns the COMPLEX mean, exactly, on exact data', () => {
     // The mean is linear over the complex numbers, so there is no convention
     // to choose. Σx/n by hand: (1 + i)/2, and (1 + (1+2i) + 5)/3 = (7 + 2i)/3.
-    expect(ce.box(['Mean', L([1, 'ImaginaryUnit'])]).evaluate().toString()).toBe(
-      '(1/2 + 1/2i)'
-    );
-    expect(ce.box(['Mean', L([1, I, 5])]).evaluate().toString()).toBe(
-      '(7/3 + 2/3i)'
-    );
+    expect(
+      ce
+        .box(['Mean', L([1, 'ImaginaryUnit'])])
+        .evaluate()
+        .toString()
+    ).toBe('(1/2 + i/2)');
+    expect(
+      ce
+        .box(['Mean', L([1, I, 5])])
+        .evaluate()
+        .toString()
+    ).toBe('(7/3 + 2i/3)');
     // A two-datum mean with an exact integer answer stays an integer.
     expect(
       ce
-        .box(['Mean', L([['Complex', 1, 1], ['Complex', 1, -1]])])
+        .box([
+          'Mean',
+          L([
+            ['Complex', 1, 1],
+            ['Complex', 1, -1],
+          ]),
+        ])
         .evaluate()
         .toString()
     ).toBe('1');
@@ -820,10 +909,7 @@ describe('One-sample statistics on complex data', () => {
   test('Mean of float complex data matches the component-wise average', () => {
     // (1.5 + (2.5+0.5i) + (−3.25−1.75i))/3 = 0.25 − (5/12)i
     const r = ce
-      .box([
-        'Mean',
-        L([1.5, ['Complex', 2.5, 0.5], ['Complex', -3.25, -1.75]]),
-      ])
+      .box(['Mean', L([1.5, ['Complex', 2.5, 0.5], ['Complex', -3.25, -1.75]])])
       .N();
     expect(r.re).toBeCloseTo(0.25, 12);
     expect(r.im).toBeCloseTo(-5 / 12, 12);
@@ -855,7 +941,9 @@ describe('One-sample statistics on complex data', () => {
     // Σ = 120/9 = 40/3 ⇒ sample 40/3 / 2 = 20/3, population 40/3 / 3 = 40/9.
     const D = L([1, I, 5]);
     expect(ce.box(['Variance', D]).evaluate().toString()).toBe('20/3');
-    expect(ce.box(['PopulationVariance', D]).evaluate().toString()).toBe('40/9');
+    expect(ce.box(['PopulationVariance', D]).evaluate().toString()).toBe(
+      '40/9'
+    );
     expect(ce.box(['StandardDeviation', D]).N().re).toBeCloseTo(
       Math.sqrt(20 / 3),
       12
@@ -934,9 +1022,12 @@ describe('One-sample statistics on complex data', () => {
       expect(r.toString()).toMatch(NON_REAL);
     }
     // Real data and the distribution form are untouched.
-    expect(ce.box(['Quantile', L([1, 3, 5]), half]).evaluate().toString()).toBe(
-      '3'
-    );
+    expect(
+      ce
+        .box(['Quantile', L([1, 3, 5]), half])
+        .evaluate()
+        .toString()
+    ).toBe('3');
     expect(
       ce
         .box(['Quantile', ['NormalDistribution', 0, 1], half])
@@ -975,44 +1066,87 @@ describe('One-sample statistics on complex data', () => {
       expect(n.toString()).toMatch(/incompatible-type.*real/);
       // A non-literal bin EDGE declines the same way.
       expect(
-        ce
-          .box([op, L([1, 2, 3]), L([0, ['Sqrt', -2], 4])] as any)
-          .evaluate().operator
+        ce.box([op, L([1, 2, 3]), L([0, ['Sqrt', -2], 4])] as any).evaluate()
+          .operator
       ).toBe(op);
     }
     // A real `Sqrt(2)` is an exact number literal, so it bins on both routes.
     expect(
-      ce.box(['BinCounts', L([1, ['Sqrt', 2], 5]), 2] as any).evaluate().toString()
+      ce
+        .box(['BinCounts', L([1, ['Sqrt', 2], 5]), 2] as any)
+        .evaluate()
+        .toString()
     ).toBe('[2,1]');
     expect(
-      ce.box(['BinCounts', L([1, ['Sqrt', 2], 5]), 2] as any).N().toString()
+      ce
+        .box(['BinCounts', L([1, ['Sqrt', 2], 5]), 2] as any)
+        .N()
+        .toString()
     ).toBe('[2,1]');
   });
 
   test('real data is untouched: exact results and the median still stand', () => {
-    expect(ce.box(['Mean', L([1, 1, 5])]).evaluate().toString()).toBe('7/3');
-    expect(ce.box(['Mean', L([1, 2, 3, 4])]).evaluate().toString()).toBe('5/2');
-    expect(ce.box(['Median', L([1, 1, 5])]).evaluate().toString()).toBe('1');
-    expect(ce.box(['Median', L([1, 2, 3, 4])]).evaluate().toString()).toBe(
-      '5/2'
-    );
-    expect(ce.box(['Variance', L([1, 1, 5])]).evaluate().toString()).toBe(
-      '16/3'
-    );
-    expect(ce.box(['Quartiles', L([1, 2, 3, 4, 5])]).evaluate().toString()).toBe(
-      '(3/2, 3, 9/2)'
-    );
-    expect(ce.box(['Mode', L([1, 2, 2, 3])]).evaluate().toString()).toBe('2');
     expect(
-      ce.box(['BinCounts', L([1, 2, 2, 3]), 3]).evaluate().toString()
+      ce
+        .box(['Mean', L([1, 1, 5])])
+        .evaluate()
+        .toString()
+    ).toBe('7/3');
+    expect(
+      ce
+        .box(['Mean', L([1, 2, 3, 4])])
+        .evaluate()
+        .toString()
+    ).toBe('5/2');
+    expect(
+      ce
+        .box(['Median', L([1, 1, 5])])
+        .evaluate()
+        .toString()
+    ).toBe('1');
+    expect(
+      ce
+        .box(['Median', L([1, 2, 3, 4])])
+        .evaluate()
+        .toString()
+    ).toBe('5/2');
+    expect(
+      ce
+        .box(['Variance', L([1, 1, 5])])
+        .evaluate()
+        .toString()
+    ).toBe('16/3');
+    expect(
+      ce
+        .box(['Quartiles', L([1, 2, 3, 4, 5])])
+        .evaluate()
+        .toString()
+    ).toBe('(3/2, 3, 9/2)');
+    expect(
+      ce
+        .box(['Mode', L([1, 2, 2, 3])])
+        .evaluate()
+        .toString()
+    ).toBe('2');
+    expect(
+      ce
+        .box(['BinCounts', L([1, 2, 2, 3]), 3])
+        .evaluate()
+        .toString()
     ).toBe('[1,2,1]');
     // `Complex(2, 0)` canonicalizes to the real `2`, so it is real data and
     // must not trip the gate on either side of the split.
     expect(
-      ce.box(['Mean', L([1, ['Complex', 2, 0], 5])]).evaluate().toString()
+      ce
+        .box(['Mean', L([1, ['Complex', 2, 0], 5])])
+        .evaluate()
+        .toString()
     ).toBe('8/3');
     expect(
-      ce.box(['Median', L([1, ['Complex', 2, 0], 5])]).evaluate().toString()
+      ce
+        .box(['Median', L([1, ['Complex', 2, 0], 5])])
+        .evaluate()
+        .toString()
     ).toBe('2');
   });
 
@@ -1034,20 +1168,44 @@ describe('One-sample statistics on complex data', () => {
       'InterquartileRange',
     ])
       expect(ce.box([op, L([1, 'NaN', 5])]).evaluate().isNaN).toBe(true);
-    expect(ce.box(['Quartiles', L([1, 'NaN', 5])]).evaluate().toString()).toBe(
-      '(NaN, NaN, NaN)'
-    );
+    expect(
+      ce
+        .box(['Quartiles', L([1, 'NaN', 5])])
+        .evaluate()
+        .toString()
+    ).toBe('(NaN, NaN, NaN)');
     // A real `±∞` has a real value: `Mean` carries it, `Median`/`Mode` order
     // around it, and the variance family cancels it to `NaN`.
-    expect(ce.box(['Mean', L([1, inf, 5])]).evaluate().toString()).toBe('+oo');
-    expect(ce.box(['Median', L([1, inf, 5])]).evaluate().toString()).toBe('5');
-    expect(ce.box(['Mode', L([1, inf, 5])]).evaluate().toString()).toBe('1');
+    expect(
+      ce
+        .box(['Mean', L([1, inf, 5])])
+        .evaluate()
+        .toString()
+    ).toBe('+oo');
+    expect(
+      ce
+        .box(['Median', L([1, inf, 5])])
+        .evaluate()
+        .toString()
+    ).toBe('5');
+    expect(
+      ce
+        .box(['Mode', L([1, inf, 5])])
+        .evaluate()
+        .toString()
+    ).toBe('1');
     expect(ce.box(['Variance', L([1, inf, 5])]).evaluate().isNaN).toBe(true);
     expect(
-      ce.box(['Quartiles', L([1, inf, 5])]).evaluate().toString()
+      ce
+        .box(['Quartiles', L([1, inf, 5])])
+        .evaluate()
+        .toString()
     ).toBe('(1, 5, +oo)');
     expect(
-      ce.box(['InterquartileRange', L([1, inf, 5])]).evaluate().toString()
+      ce
+        .box(['InterquartileRange', L([1, inf, 5])])
+        .evaluate()
+        .toString()
     ).toBe('+oo');
     // At 1/2 the quantile is the median.
     expect(
@@ -1083,7 +1241,10 @@ describe('One-sample statistics on complex data', () => {
       ])
         expect(ce.box([op, L([1, oo as any, 5])]).evaluate().isNaN).toBe(true);
       expect(
-        ce.box(['Quartiles', L([1, oo as any, 5])]).evaluate().toString()
+        ce
+          .box(['Quartiles', L([1, oo as any, 5])])
+          .evaluate()
+          .toString()
       ).toBe('(NaN, NaN, NaN)');
       expect(
         ce
@@ -1122,11 +1283,19 @@ describe('One-sample statistics on complex data', () => {
     // The mean of a complex datum and `+∞` is the mean `Add` gives for their
     // sum: `(1 + 2i) + ∞` is `+∞`, because a finite imaginary part beside an
     // infinite real part gives the real infinity (user decision 2026-10-17).
-    expect(ce.box(['Mean', L([z as any, inf])]).evaluate().toString()).toBe(
-      '+oo'
-    );
+    expect(
+      ce
+        .box(['Mean', L([z as any, inf])])
+        .evaluate()
+        .toString()
+    ).toBe('+oo');
     // The real-only path is untouched: the mean of `[1, +∞]` is still `+oo`.
-    expect(ce.box(['Mean', L([1, inf])]).evaluate().toString()).toBe('+oo');
+    expect(
+      ce
+        .box(['Mean', L([1, inf])])
+        .evaluate()
+        .toString()
+    ).toBe('+oo');
     expect(ce.box(['Variance', L([1, inf])]).evaluate().isNaN).toBe(true);
   });
 
@@ -1176,17 +1345,18 @@ describe('Histogram/BinCounts reject values they cannot bin', () => {
     }
     // The behavior this replaces: the value was filtered out and the head
     // reported the counts of the two-point dataset `[1, 5]`.
-    expect(ce.box(['BinCounts', L([1, 5]), 2]).evaluate().toString()).toBe(
-      '[1,1]'
-    );
+    expect(
+      ce
+        .box(['BinCounts', L([1, 5]), 2])
+        .evaluate()
+        .toString()
+    ).toBe('[1,1]');
   });
 
   test('a non-finite explicit bin EDGE errors instead of fabricating zeros', () => {
     for (const op of ['Histogram', 'BinCounts']) {
       for (const bad of [inf, nan, ...spellings]) {
-        const r = ce
-          .box([op, L([1, 2, 3]), L([0, bad, 10])] as any)
-          .evaluate();
+        const r = ce.box([op, L([1, 2, 3]), L([0, bad, 10])] as any).evaluate();
         expect(r.isValid).toBe(false);
         expect(r.toString()).toMatch(NON_FINITE);
       }
@@ -1221,7 +1391,9 @@ describe('Histogram/BinCounts reject values they cannot bin', () => {
     for (const op of ['Histogram', 'BinCounts']) {
       const r = ce.box([op, L([1, big, 5]), 2] as any).evaluate();
       expect(r.isValid).toBe(false);
-      expect(r.toString()).toMatch(/out-of-range.*machine floating-point range/);
+      expect(r.toString()).toMatch(
+        /out-of-range.*machine floating-point range/
+      );
       expect(r.toString()).not.toMatch(/incompatible-type/);
       expect(r.toString()).toContain(op);
     }
@@ -1233,20 +1405,26 @@ describe('Histogram/BinCounts reject values they cannot bin', () => {
     expect(edge.toString()).toMatch(/out-of-range/);
     // The limit belongs to the binning kernel alone: the statistics that sum
     // their data exactly accept the same sample.
-    expect(
-      ce.box(['Mean', L([1, big, 5])] as any).evaluate().isValid
-    ).toBe(true);
+    expect(ce.box(['Mean', L([1, big, 5])] as any).evaluate().isValid).toBe(
+      true
+    );
   });
 
   test('finite real data and finite explicit edges are untouched', () => {
-    expect(ce.box(['BinCounts', L([1, 2, 2, 3]), 3]).evaluate().toString()).toBe(
-      '[1,2,1]'
-    );
+    expect(
+      ce
+        .box(['BinCounts', L([1, 2, 2, 3]), 3])
+        .evaluate()
+        .toString()
+    ).toBe('[1,2,1]');
     expect(
       ce.box(['Histogram', L([1, 2, 2, 3]), 3]).evaluate().ops!.length
     ).toBe(3);
     expect(
-      ce.box(['BinCounts', L([1, 2, 3, 9]), L([0, 2, 10])]).evaluate().toString()
+      ce
+        .box(['BinCounts', L([1, 2, 3, 9]), L([0, 2, 10])])
+        .evaluate()
+        .toString()
     ).toBe('[1,3]');
   });
 });
@@ -1255,14 +1433,17 @@ describe('Histogram/BinCounts reject values they cannot bin', () => {
 // rounded sum that can fall below the maximum, so the maximum was in no bin.
 describe('Histogram/BinCounts with a number of bins count the maximum', () => {
   const data = [
-    3.2, 5.8, 7.1, 2.4, 9.6, 4.4, 6.3, 12.8, 5.1, 3.9, 8.2, 6.7, 4.8, 15.2,
-    5.5, 7.7, 3.1, 6.0, 10.4, 4.6,
+    3.2, 5.8, 7.1, 2.4, 9.6, 4.4, 6.3, 12.8, 5.1, 3.9, 8.2, 6.7, 4.8, 15.2, 5.5,
+    7.7, 3.1, 6.0, 10.4, 4.6,
   ];
 
   test('the counts add up to the number of values', () => {
-    expect(ce.box(['BinCounts', L(data), 5]).evaluate().toString()).toBe(
-      '[7,7,3,1,2]'
-    );
+    expect(
+      ce
+        .box(['BinCounts', L(data), 5])
+        .evaluate()
+        .toString()
+    ).toBe('[7,7,3,1,2]');
     const h = ce.box(['Histogram', L(data), 5]).evaluate();
     expect(h.ops!.map((t) => t.ops![1].re)).toEqual([7, 7, 3, 1, 2]);
   });
@@ -1298,15 +1479,22 @@ describe('LinearRegression/PolynomialFit propagate NaN for non-finite data', () 
   test('LinearRegression answers the all-NaN PAIR its signature declares', () => {
     for (const b of bad) {
       // In the X column (this is the case that used to error) …
-      const x = ce.box(['LinearRegression', L([1, b, 5]), L([2, 3, 9])]).evaluate();
+      const x = ce
+        .box(['LinearRegression', L([1, b, 5]), L([2, 3, 9])])
+        .evaluate();
       expect(x.toString()).toBe('(NaN, NaN)');
       // … and in the Y column, which already answered this way.
-      const y = ce.box(['LinearRegression', L([1, 2, 5]), L([2, b, 9])]).evaluate();
+      const y = ce
+        .box(['LinearRegression', L([1, 2, 5]), L([2, b, 9])])
+        .evaluate();
       expect(y.toString()).toBe('(NaN, NaN)');
     }
     // `.N()` agrees — the old `(NaN, 0)` artifact survived numericization.
     expect(
-      ce.box(['LinearRegression', L([1, inf, 5]), L([2, 3, 9])]).N().toString()
+      ce
+        .box(['LinearRegression', L([1, inf, 5]), L([2, 3, 9])])
+        .N()
+        .toString()
     ).toBe('(NaN, NaN)');
     // The pairs form takes the same route.
     expect(
@@ -1379,10 +1567,16 @@ describe('LinearRegression/PolynomialFit propagate NaN for non-finite data', () 
 
   test('finite real data is untouched', () => {
     expect(
-      ce.box(['LinearRegression', L([1, 2, 3]), L([2, 4, 6])]).evaluate().toString()
+      ce
+        .box(['LinearRegression', L([1, 2, 3]), L([2, 4, 6])])
+        .evaluate()
+        .toString()
     ).toBe('(0, 2)');
     expect(
-      ce.box(['PolynomialFit', L([1, 2, 3]), L([2, 4, 6]), 1]).evaluate().toString()
+      ce
+        .box(['PolynomialFit', L([1, 2, 3]), L([2, 4, 6]), 1])
+        .evaluate()
+        .toString()
     ).toBe('[0,2]');
   });
 
@@ -1427,7 +1621,10 @@ describe('LinearRegression/PolynomialFit propagate NaN for non-finite data', () 
       expect(r.toString()).not.toMatch(/degenerate/);
     }
     expect(
-      ce.box(['PolynomialFit', L([nan]), L([2]), 1]).evaluate().toString()
+      ce
+        .box(['PolynomialFit', L([nan]), L([2]), 1])
+        .evaluate()
+        .toString()
     ).toMatch(/not enough data points/);
   });
 
@@ -1492,7 +1689,11 @@ describe('two-pass kernels: no cancellation on data far from zero', () => {
     ).toBe(-1);
     expect(
       machine
-        .box(['Correlation', ['List', big(1), big(7)], ['List', big(3), big(5)]])
+        .box([
+          'Correlation',
+          ['List', big(1), big(7)],
+          ['List', big(3), big(5)],
+        ])
         .N().re
     ).toBe(1);
   });
@@ -1517,15 +1718,19 @@ describe('two-pass kernels: no cancellation on data far from zero', () => {
   });
 
   test('a lazy source is consumed once by the variance', () => {
-    expect(
-      machine.box(['Variance', ['Range', 1, 100000]]).N().re
-    ).toBeCloseTo((100000 * (100000 + 1)) / 12, 6);
+    expect(machine.box(['Variance', ['Range', 1, 100000]]).N().re).toBeCloseTo(
+      (100000 * (100000 + 1)) / 12,
+      6
+    );
   });
 
   test('the exact route agrees', () => {
     const ce = new ComputeEngine();
     expect(
-      ce.box(['Variance', ['List', big(1), big(2), big(3)]]).evaluate().toString()
+      ce
+        .box(['Variance', ['List', big(1), big(2), big(3)]])
+        .evaluate()
+        .toString()
     ).toBe('1');
     // r = Σdx·dy / √(Σdx²·Σdy²) = 5 / √(2 · 114/9) = 15 / √228.
     expect(

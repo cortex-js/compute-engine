@@ -657,3 +657,32 @@ describe('EPSIL COMPREHENSIONS — serialization', () => {
     );
   });
 });
+
+describe('EPSIL COMPREHENSIONS — an endless clause and a dependent clause (CE-4541)', () => {
+  /** What the program prints. The time limit stops a walk that does not end. */
+  function printed(source: string): string {
+    const ce = new ComputeEngine();
+    const lines: string[] = [];
+    const log = jest
+      .spyOn(console, 'log')
+      .mockImplementation((...args) => void lines.push(args.join(' ')));
+    try {
+      const { diagnostics } = executeEpsil(ce, source, { timeLimitMs: 30_000 });
+      expect(diagnostics).toEqual([]);
+    } finally {
+      log.mockRestore();
+    }
+    return lines.join('\n');
+  }
+
+  test.each([
+    ['print(take([m for k in 1..oo, m in [k]], 3))', '[1,2,3]'],
+    ['print(take([m for k in 1..oo, m in [k, 2k]], 3))', '[1,2,2]'],
+    ['print(listFrom(take([m for k in 1..oo, m in [k, 2k]], 3)))', '[1,2,2]'],
+    ['print(take([m for k in 1..3, m in k..oo], 3))', '[1,2,3]'],
+    ['print(take([m for k in 1..oo, m in [k] if m > 2], 3))', '[3,4,5]'],
+    ['print([m for k in 1..oo, m in [k]])', '[1,2,3,4,5,...]'],
+  ])('%s', (source, expected) => {
+    expect(printed(source)).toBe(expected);
+  });
+});

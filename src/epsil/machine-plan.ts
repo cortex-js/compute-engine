@@ -2,6 +2,7 @@ import { verifyRanks } from './machine-point.js';
 import { planDerivatives } from './machine-derivative.js';
 import { COLLECTION_SHAPE_TYPE } from '../common/type/primitive.js';
 import { kernelFacts, type KernelShape } from './machine-kernels.js';
+import { machineErrors } from './machine-errors.js';
 import { initializer, machineFacts } from './machine-facts.js';
 import { functionResult, isPointElementType } from '../common/type/utils.js';
 import { derivativeValueShape } from '../compute-engine/library/calculus.js';
@@ -16,7 +17,9 @@ import { mathHeads } from './machine-math.js';
 import { standardListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
 import type { ScalarCatalog } from './machine-catalog.js';
 import { planPipes } from './machine-pipes.js';
+import { machineEffects } from './machine-effects.js';
 import { planPreviews } from './machine-previews.js';
+import { checkViewEffects } from './machine-view-effects.js';
 import { planServices } from './machine-services.js';
 import type { Expression } from '../compute-engine.js';
 import {
@@ -1309,6 +1312,7 @@ export function verifyMachinePlan(
           'CountIf',
           'GroupBy',
           'Filter',
+          'Partition',
         ].includes(op)
       )
         return 1;
@@ -1397,6 +1401,35 @@ export function verifyMachinePlan(
       return undefined;
     }
   }
+  const previews = planPreviews({
+    facts,
+    bindings,
+    pipes,
+    checked: sites.checked,
+    origins: sites.origins,
+    layouts,
+    prints: logSites.keys(),
+  });
+  const canBeError = machineErrors(statements, facts, bindings, layouts);
+  checkViewEffects({
+    statements,
+    facts,
+    bindings,
+    layouts,
+    pipes,
+    received: previews.received,
+    canBeError,
+    effects: machineEffects({
+      facts,
+      bindings,
+      layouts,
+      methods,
+      getters,
+      received: previews.received,
+      isScalar: previews.isScalar,
+      seeded,
+    }),
+  });
   return {
     arrayType,
     listProviders,
@@ -1413,19 +1446,12 @@ export function verifyMachinePlan(
     predicates,
     distinguishCharacters,
     logSites,
-    previews: planPreviews({
-      facts,
-      bindings,
-      pipes,
-      checked: sites.checked,
-      origins: sites.origins,
-      layouts,
-      prints: logSites.keys(),
-    }),
+    previews,
     propositions,
     symbolic,
     rationals,
     facts,
+    canBeError,
     rationalTests: planRationalTests(
       rationalQueries,
       sites.checked,

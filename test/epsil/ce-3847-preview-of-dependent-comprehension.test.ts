@@ -3,13 +3,12 @@ import { executeEpsil } from '../../src/epsil';
 
 //
 // CE-3847: an Epsil program removes the iteration limit of its engine. The
-// display preview of a comprehension reads its emptiness, and for a
-// comprehension whose second clause reads the first index, that is a count
-// walk of every element. Over an infinite first clause the walk did not end.
-// The listing of the value of a program read the same count, and the
-// finiteness of the comprehension, with no bound either. These walks are now
-// bounded at `maxCollectionSize` iterations when the comprehension is not
-// known to be finite.
+// display preview of a comprehension reads its emptiness, and the listing of
+// the value of a program reads its count and its finiteness. For a
+// comprehension whose second clause reads the first index, the count is a
+// walk of the domains. It stops at a domain known to be infinite, and the
+// emptiness is then read from the first element (CE-4541). In a preview, a
+// walk of the other domains is bounded at `maxCollectionSize` iterations.
 //
 
 const F = [
@@ -37,11 +36,8 @@ describe('CE-3847: PREVIEW OF A DEPENDENT COMPREHENSION', () => {
       ['Element', 'p', ['Range', 1, 'PositiveInfinity']],
       ['Element', 'q', ['Range', 1, F]],
     ]);
-    // The bound stops the count walk: the preview is the comprehension as
-    // written.
-    expect(expr.toString()).toBe(
-      'Comprehension(p + q, Element(p, Range(1, +oo)), Element(q, Range(1, First(Filter(Range(1, +oo), (k) => p + 2000 < k)))))'
-    );
+    // The first elements, as for a comprehension with independent clauses.
+    expect(expr.toString()).toBe('[2,3,4,5,6,...]');
     expect(ce.iterationLimit).toBe(Number.POSITIVE_INFINITY);
   });
 
@@ -76,14 +72,20 @@ describe('CE-3847: PREVIEW OF A DEPENDENT COMPREHENSION', () => {
       text(
         'let c = [p + q for p in 1..oo, q in 1..first(filter(1..oo, k => k > p + 2000))]\nc'
       )
-    ).toBe(
-      'Comprehension(p + q, Element(p, 1..oo), Element(q, 1..First(Filter(1..oo, (k) => p + 2000 < k))))'
+    ).toBe('[2,3,4,5,6,...]');
+    expect(text('[p + q for p in 1..oo, q in 1..p]')).toBe('[2,3,4,4,5,...]');
+    expect(text('[j for i in 1..3, j in i..oo]')).toBe('[1,2,3,4,5,...]');
+    // Only the first index gives an element: the bound stops the walk that
+    // looks for the next one, and the value prints as written (CE-4541).
+    expect(text('[m for k in 1..oo, m in Range(1, 2 - k, 1)]')).toBe(
+      'Comprehension(m, Element(k, 1..oo), Element(m, 1..2 - k))'
     );
-    expect(text('[p + q for p in 1..oo, q in 1..p]')).toBe(
-      'Comprehension(p + q, Element(p, 1..oo), Element(q, 1..p))'
+    expect(text('2 * [m for k in 1..oo, m in Range(1, 2 - k, 1)]')).toBe(
+      'Map((_) => 2 * _, Comprehension(m, Element(k, 1..oo), Element(m, 1..2 - k)))'
     );
-    expect(text('[j for i in 1..3, j in i..oo]')).toBe(
-      'Comprehension(j, Element(i, 1..3), Element(j, i..oo))'
+    // Some empty passes before the first elements.
+    expect(text('[m for k in 1..oo, m in Range(1, k - 20, 1)]')).toBe(
+      '[1,1,2,1,2,...]'
     );
     // A finite comprehension whose finiteness is known only from a walk is
     // listed, with all its elements.

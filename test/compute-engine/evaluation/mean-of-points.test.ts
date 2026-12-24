@@ -58,7 +58,7 @@ describe('Mean of points', () => {
   test('each coordinate follows the rules of `Mean`', () => {
     expect(mean(pts([1.5, 2], ['NaN', 6])).value).toBe('(NaN, 4)');
     expect(mean(pts([1, 2], [['Complex', 1, 1], 6])).value).toBe(
-      '((1 + 1/2i), 4)'
+      '((1 + i/2), 4)'
     );
     expect(mean(pts([1, 2], ['x', 6])).value).toBe('(Mean([1,x]), 4)');
     expect(mean(pts(['a', 'b'], ['c', 'd']))).toMatchObject({

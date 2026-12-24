@@ -499,9 +499,9 @@ definitions above, `c |> scale(2)` is `c.scale(2)`, and
 Two details follow from the rest of the language. A field the receiver's
 type declares wins over a protocol function of the same name, so on a
 record or object whose field `f` holds a function, `v.f(2)` still calls the
-stored function. And a number literal never takes a dot (`5.name()` reads as
-`5.` followed by `name()`, the same rule that makes `2.x` a multiplication):
-bind the number to a name first.
+stored function. And a bare number literal never takes a dot (`5.name()`
+reads as `5.` followed by `name()`, the same rule that makes `2.x` a
+multiplication): write the number in parentheses, `(5).name()`.
 
 A `color` has built-in members: the fields `r`, `g`, `b`, `l`, `c`, `h`,
 `alpha` and `hex`, and the functions `matches` and `update`

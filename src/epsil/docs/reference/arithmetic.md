@@ -1785,7 +1785,7 @@ Sign of a number: -1, 0, or 1 for a real; `z/|z|`, the point of the unit circle 
 
 ```epsil
 [sign(-3), sign(0), sign(3 + 4i)]
-// ➔ [-1,0,(3/5 + 4/5 * i)]
+// ➔ [-1,0,(3/5 + 4i/5)]
 ```
 
 ### smoothstep

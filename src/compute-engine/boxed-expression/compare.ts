@@ -4576,43 +4576,48 @@ function containsNaNLeaf(
  * show the numbers of its body or of its handler. Nor is a call of `N`, whose
  * value is a float although its operand is exact (`N(1/7)`).
  */
-function isExactOperand(x: number | Expression): boolean {
+export function isExactOperand(x: number | Expression): boolean {
   if (typeof x === 'number') return Number.isSafeInteger(x);
   if (isNumber(x)) return x.isExact;
-  if (isSymbol(x)) return isExactSymbol(x) && callsOnlyExactLibraryOperators(x);
+  if (isSymbol(x)) return isExactSymbol(x) && hasOnlyExactParts(x);
   // A constant declared with a float value (`g := 9.81`) makes `g + 1` a
   // float.
   return (
     isExactConstantExpression(x) &&
     hasOnlyExactValues(x) &&
-    callsOnlyExactLibraryOperators(x)
+    hasOnlyExactParts(x)
   );
 }
 
 /**
- * True when the operator of each function expression in `x`, and in the
- * values of its symbols followed to any depth, has a definition that a
- * standard library made (`_standardLibrary`), and is not `N` or
- * `NumericApproximation` (the engine-internal form of `.N()`), which make a
- * float of an exact operand. A symbol whose value is `h(3)`, also inside
- * `c + 1`, gives `false`. `seen` holds the values that the walk read.
+ * True when `x`, and the values of its symbols followed to any depth, have no
+ * float and call only exact library operators. The operator of each function
+ * expression has a definition that a standard library made
+ * (`_standardLibrary`), and is not `N` or `NumericApproximation` (the
+ * engine-internal form of `.N()`), which make a float of an exact operand. A
+ * symbol whose value is `h(3)`, also inside `c + 1`, gives `false`, and so does
+ * a constant whose value is a constant with a float value. A constant held
+ * until `.N()` (`π`) is exact. `seen` holds the values that the walk read.
  */
-function callsOnlyExactLibraryOperators(
+function hasOnlyExactParts(
   x: Expression,
   seen: Set<Expression> = new Set()
 ): boolean {
   if (isSymbol(x)) {
+    if (x.isConstant === true && x.valueDefinition?.holdUntil === 'N')
+      return true;
     const v = x.value;
-    if (v === undefined || isNumber(v) || seen.has(v)) return true;
+    if (v === undefined || seen.has(v)) return true;
     seen.add(v);
-    return callsOnlyExactLibraryOperators(v, seen);
+    return hasOnlyExactParts(v, seen);
   }
+  if (isNumber(x)) return x.isExact;
   if (!isFunction(x)) return true;
   const def = x.operatorDefinition as
     { _standardLibrary?: boolean } | undefined;
   if (def?._standardLibrary !== true) return false;
   if (x.operator === 'N' || x.operator === 'NumericApproximation') return false;
-  return x.ops.every((op) => callsOnlyExactLibraryOperators(op, seen));
+  return x.ops.every((op) => hasOnlyExactParts(op, seen));
 }
 
 /**
@@ -4834,9 +4839,10 @@ function hasOnlyExactValues(x: Expression): boolean {
  * expression. A constant declared with a float value (`g := 9.81`) is not.
  * The definition of a function expression of `isExactOperand()` is the
  * same, see `hasOnlyExactValues()`. `isExactOperand()` also requires that the
- * value of the symbol calls only library operators, and not `N`
- * (`callsOnlyExactLibraryOperators()`); a caller that evaluates the value
- * exactly, body of a user function included, does not need that test.
+ * value of the symbol, followed to any depth, has no float and calls only
+ * library operators other than `N` (`hasOnlyExactParts()`); a caller that
+ * evaluates the value exactly, body of a user function included, does not
+ * need that test.
  */
 export function isExactSymbol(x: Expression): boolean {
   if (!isSymbol(x)) return false;

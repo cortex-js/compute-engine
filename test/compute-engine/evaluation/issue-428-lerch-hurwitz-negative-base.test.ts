@@ -89,7 +89,7 @@ describe('LerchPhi with a negative base point and a float order', () => {
         .expr(['LerchPhi', 0, ['Rational', 1, 2], -4])
         .evaluate()
         .toString()
-    ).toBe('-1/2i');
+    ).toBe('-i/2');
   });
 
   test('LerchPhi(0, 1/3, −8): the exact route is the principal power too', () => {

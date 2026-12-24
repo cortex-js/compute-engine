@@ -174,15 +174,26 @@ describe('a call that is not inlined and reads the variable', () => {
     expect(executeEpsil(ce, H + call).value.operator).toBe(operator);
   });
 
-  // CE-2758. As a constant in `x`, the call would give the degree `1` and
-  // the coefficients `[h(1), 0]`. In `y`, the call is a constant.
+  // CE-2758, CE-3600. The polynomial operators read the value of the call. As a
+  // constant in `x`, the call would give the degree `1` and the coefficients
+  // `[h(1), 0]`. In `y`, the call is a constant.
   test.each([
-    ['PolynomialDegree(h(1) * x, x)', 'PolynomialDegree'],
-    ['PolynomialDegree(h(1) * x)', 'PolynomialDegree'],
-    ['CoefficientList(h(1) * x, x)', 'CoefficientList'],
-  ])('%s stays unevaluated', (call, operator) => {
+    ['PolynomialDegree(h(1) * x, x)', '2'],
+    ['PolynomialDegree(h(1) * x)', '2'],
+    ['CoefficientList(h(1) * x, x)', '[2,-2,0]'],
+  ])('%s is %s', (call, expected) => {
     const ce = new ComputeEngine();
-    expect(executeEpsil(ce, H + call).value.operator).toBe(operator);
+    expect(executeEpsil(ce, H + call).value.toString()).toBe(expected);
+  });
+
+  // A call with an effect is not evaluated.
+  test.each([
+    ['PolynomialDegree(r(1) * x, x)', 'PolynomialDegree'],
+    ['CoefficientList(r(1) * x, x)', 'CoefficientList'],
+  ])('%s with a random value stays unevaluated', (call, operator) => {
+    const ce = new ComputeEngine();
+    const R = 'function r(a) { let b = random(); b*x - 2 }\n';
+    expect(executeEpsil(ce, R + call).value.operator).toBe(operator);
   });
 
   test('a polynomial operator in another variable', () => {
@@ -557,17 +568,31 @@ describe('a call under a binder of the name of a free symbol of the body', () =>
 });
 
 // A call in the held operand of a transformer that reads the variable and is
-// not inlined: the algorithm reduces the transformer to the call, and would
-// take it for a constant (`∫₀¹ h(1) dx = 2x − 2`).
+// not inlined: the transformer reads the value of the call, `2x − 2`. When the
+// call has an effect, the transformer keeps it, and the algorithm would take it
+// for a constant.
 describe('a call in the operand of a transformer', () => {
   const H = 'function h(a) { let b = a + 1; b*x - 2 }\n';
   test.each([
-    ['integrate(expand(h(1)), x, 0, 1)', 'Integrate'],
-    ['integrate(expand(h(1) * x), x)', 'Integrate'],
-    ['limit(factor(h(1)), x, 3)', 'Limit'],
+    ['integrate(expand(h(1)), x, 0, 1)', '-1'],
+    ['integrate(expand(h(1) * x), x)', '2/3 * x^3 - x^2'],
+    ['limit(factor(h(1)), x, 3)', '4'],
+  ])('%s is %s', (call, expected) => {
+    for (const before of ['', 'let x = 5\n']) {
+      const ce = new ComputeEngine();
+      expect(executeEpsil(ce, before + H + call).value.toString()).toBe(
+        expected
+      );
+    }
+  });
+
+  const R = 'function r(a) { let b = random(); b*x - 2 }\n';
+  test.each([
+    ['integrate(expand(r(1)), x, 0, 1)', 'Integrate'],
+    ['limit(factor(r(1)), x, 3)', 'Limit'],
   ])('%s stays unevaluated', (call, operator) => {
     const ce = new ComputeEngine();
-    expect(executeEpsil(ce, H + call).value.operator).toBe(operator);
+    expect(executeEpsil(ce, R + call).value.operator).toBe(operator);
   });
 });
 

@@ -1776,7 +1776,7 @@ describe('t, chi-square, F, gamma, beta, geometric, negative binomial and hyperg
     );
     expect(moments(['ChiSquareDistribution', 4])).toBe('4 | 8 | 2sqrt(2)');
     expect(moments(['FRatioDistribution', 3, 20])).toBe(
-      '10/9 | 175/162 | 5/18sqrt(14)'
+      '10/9 | 175/162 | 5sqrt(14)/18'
     );
     expect(moments(['FRatioDistribution', 3, 3])).toBe('3 | +oo | +oo');
     expect(moments(['GammaDistribution', 2, 3])).toBe('6 | 18 | 3sqrt(2)');

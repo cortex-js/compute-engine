@@ -182,7 +182,7 @@ describe('TrigExpand', () => {
 describe('TrigToExp', () => {
   test('circular functions', () => {
     expect(apply('TrigToExp', '\\sin(x)').toString()).toBe(
-      `-1/2i * e^(i * x) + 1/2i * e^(-i * x)`
+      `-i/2 * e^(i * x) + i/2 * e^(-i * x)`
     );
     expect(apply('TrigToExp', '\\cos(x)').toString()).toBe(
       `1/2 * (e^(i * x) + e^(-i * x))`
@@ -896,6 +896,116 @@ describe('TrigReduce: products of functions of a constant (CE-4176)', () => {
   });
 });
 
+describe('TrigReduce: a coefficient with a constant sum (CE-4397)', () => {
+  const run = (source: string, unit: 'rad' | 'deg' = 'rad') => {
+    const engine = new ComputeEngine();
+    engine.angularUnit = unit;
+    return executeEpsil(engine, source).value!;
+  };
+
+  test('the witness program', () => {
+    expect(
+      run('trigReduce(x * (sqrt(5) - 1) * sinh(x) * cosh(y))').toString()
+    ).toBe(
+      '1/2 * x * (-1 + sqrt(5)) * sinh(x + y) + 1/2 * x * (-1 + sqrt(5)) * sinh(x - y)'
+    );
+  });
+
+  test.each([
+    // The expansion distributes `i/2` over the sum
+    [
+      'x * (sqrt(5) - 1) * sin(x) * cos(y)',
+      '1/2 * x * (-1 + sqrt(5)) * sin(x + y) + 1/2 * x * (-1 + sqrt(5)) * sin(x - y)',
+    ],
+    ['x * (sqrt(5) - 1) * sin(x)', 'x * (-1 + sqrt(5)) * sin(x)'],
+    ['x * (1 - sqrt(5)) * sinh(x)', '-(x * (-1 + sqrt(5)) * sinh(x))'],
+    ['x * (sqrt(5) - 1) * tan(x) * cos(x)', 'x * (-1 + sqrt(5)) * sin(x)'],
+    [
+      'x * (sqrt(5) - 1) * sin(x)^2 + x * (sqrt(5) - 1) * cos(x)^2',
+      'x * (-1 + sqrt(5))',
+    ],
+    // The coefficients of one function differ by a rational factor
+    [
+      'x * (sqrt(5) - 2) * sin(x) * cos(y) + x * (sqrt(5) - 2) * sin(x + y)',
+      '1/2 * x * (-2 + sqrt(5)) * sin(x - y) + 3/2 * x * (-2 + sqrt(5)) * sin(x + y)',
+    ],
+    // `add()` makes the constant sum
+    ['sqrt(5) * x * sinh(x) - x * sinh(x)', 'x * (-1 + sqrt(5)) * sinh(x)'],
+    ['sqrt(2) * x * sin(x) + x * sin(x)', 'x * (1 + sqrt(2)) * sin(x)'],
+    ['x * (sqrt(5) - 1) * sin(x) - x * sqrt(5) * sin(x) + x * sin(x)', '0'],
+    // A complex constant sum
+    [
+      'x * (sqrt(5) - i) * sin(x) * cos(y)',
+      '1/2 * x * (sqrt(5) - i) * sin(x + y) + 1/2 * x * (sqrt(5) - i) * sin(x - y)',
+    ],
+    // The passes for a quotient do not change the coefficient
+    [
+      'x * (sqrt(5) - i) * sin(x) + tan(y)',
+      'x * (sqrt(5) - i) * sin(x) + tan(y)',
+    ],
+    // A constant sum in a denominator
+    [
+      'x * sin(x) * cos(y) / (1 - sqrt(5)) + x * cos(x) * sin(y) / (sqrt(5) - 1)',
+      '-(x * sin(x - y)) / (-1 + sqrt(5))',
+    ],
+    // `add()` collects a coefficient that is only a constant sum
+    [
+      '(1 - sqrt(5)) * sin(x) * cos(y)',
+      '1/2 * (1 - sqrt(5)) * sin(x + y) + 1/2 * (1 - sqrt(5)) * sin(x - y)',
+    ],
+  ])('trigReduce(%s)', (source, expected) => {
+    for (const unit of ['rad', 'deg'] as const) {
+      const r = run(`trigReduce(${source})`, unit);
+      expect(r.toString()).toBe(expected);
+      const value = (x: Expression) => x.subs({ x: 0.7, y: -0.4 }).N();
+      const e = value(run(source, unit));
+      expect(value(r).re).toBeCloseTo(e.re, 9);
+      expect(value(r).im).toBeCloseTo(e.im, 9);
+      expect(run(`trigReduce(${r.toString()})`, unit).toString()).toBe(
+        r.toString()
+      );
+    }
+  });
+});
+
+describe('TrigReduce: a constant sum beside a list or a matrix (CE-4397)', () => {
+  test('a list literal', () => {
+    const run = (s: string) => executeEpsil(new ComputeEngine(), s).value!;
+    const source = '[x, y] * (sqrt(5) - 1) * sin(x)';
+    const r = run(`trigReduce(${source})`);
+    expect(JSON.stringify(r.json)).not.toMatch(/Complex|ImaginaryUnit|Cos/);
+    const value = (x: Expression) => x.subs({ x: 0.7, y: -0.4 }).N();
+    const [actual, expected] = [value(r), value(run(source))];
+    for (const i of [1, 2])
+      expect(actual.at(i)!.re).toBeCloseTo(expected.at(i)!.re, 9);
+  });
+
+  test('a sum with a spread argument is one factor', () => {
+    const r = executeEpsil(
+      new ComputeEngine(),
+      'trigReduce(Add(...zs, 1 - sqrt(5)) * x * sin(x))'
+    ).value!;
+    expect(r.toString()).toBe('x * (Spread("zs") + 1 - sqrt(5)) * sin(x)');
+  });
+
+  test('a matrix symbol', () => {
+    const engine = new ComputeEngine();
+    engine.declare('M', 'matrix<2x2>');
+    const product = [
+      'Multiply',
+      'M',
+      ['Subtract', ['Sqrt', 5], 1],
+      ['Sin', 'x'],
+    ];
+    expect(
+      engine
+        .box(['TrigReduce', product] as any)
+        .evaluate()
+        .toString()
+    ).toBe('M * (-1 + sqrt(5)) * sin(x)');
+  });
+});
+
 describe('Trig rewrite: angular units', () => {
   const Z = ['Multiply', ['Complex', 1, 1], 'x'];
   const W = ['Multiply', ['Complex', 1, -1], 'x'];
@@ -1048,7 +1158,7 @@ describe('Trig rewrite: the operand denotes a value', () => {
         .toString()
     ).toBe('4sin(x) * cos(x)');
     expect(ce.box(['TrigToExp', 'y']).evaluate().toString()).toBe(
-      '-1/2i * e^(2i * x) + 1/2i * e^(-2i * x)'
+      '-i/2 * e^(2i * x) + i/2 * e^(-2i * x)'
     );
     expect(
       ce
@@ -1113,6 +1223,6 @@ describe('Trig rewrite: the operand denotes a value', () => {
         .box(['Expand', ['TrigToExp', ['Sin', 'x']]])
         .evaluate()
         .toString()
-    ).toBe('-1/2i * e^(i * x) + 1/2i * e^(-i * x)');
+    ).toBe('-i/2 * e^(i * x) + i/2 * e^(-i * x)');
   });
 });

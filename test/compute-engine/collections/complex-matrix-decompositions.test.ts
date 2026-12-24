@@ -309,12 +309,15 @@ describe('COMPLEX MATRIX — SingularValues', () => {
 
 describe('Conjugate of an exact expression that is not a number literal', () => {
   const cases: [string, string][] = [
-    ['1+\\sqrt2 i', '1 - sqrt(2)i'],
-    ['1-\\frac12\\sqrt3 i', '1 + sqrt(3)/2i'],
+    ['1+\\sqrt2 i', '1 - sqrt(2) * i'],
+    ['1-\\frac12\\sqrt3 i', '1 + sqrt(3)/2 * i'],
     ['\\pi i', '-i * pi'],
-    ['\\sin(1)+\\sqrt5 i', '-sqrt(5)i + sin(1)'],
+    ['\\sin(1)+\\sqrt5 i', '-sqrt(5) * i + sin(1)'],
     // The conjugate goes into the quotient: conj(u/v) = conj(u)/conj(v).
-    ['\\frac{2+\\sqrt3 i}{1+\\sqrt2 i}', '(2 - sqrt(3)i) / (1 - sqrt(2)i)'],
+    [
+      '\\frac{2+\\sqrt3 i}{1+\\sqrt2 i}',
+      '(2 - sqrt(3) * i) / (1 - sqrt(2) * i)',
+    ],
   ];
   for (const [tex, expected] of cases)
     it(`Conjugate(${tex})`, () => {
@@ -346,7 +349,7 @@ describe('Conjugate of an exact expression that is not a number literal', () => 
       ['List', 1, ['Add', 1, ['Multiply', ['Sqrt', 2], 'ImaginaryUnit']]],
       ['List', 0, 1],
     ];
-    const expected = '[[1,0],[1 - sqrt(2)i,1]]';
+    const expected = '[[1,0],[1 - sqrt(2) * i,1]]';
     expect(ce.box(['ConjugateTranspose', M]).evaluate().toString()).toBe(
       expected
     );
@@ -403,7 +406,7 @@ describe('Real, Imaginary, Argument and Abs of an exact complex sum', () => {
     [
       '(1+\\sqrt2 i)^{-2}',
       '-1/9',
-      '-2/9sqrt(2)',
+      '-2sqrt(2)/9',
       '-pi + arctan(2sqrt(2))',
       undefined,
     ],

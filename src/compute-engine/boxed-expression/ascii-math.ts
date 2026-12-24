@@ -282,13 +282,6 @@ export type AsciiMathOptions = {
   >;
   /** Controls how many digits numbers are displayed with. See `DisplayDigits`. */
   digits?: DisplayDigits;
-  /** Writes a number literal, or returns `undefined` to keep the default
-   * form. The result is put in parentheses where a product would be:
-   * `x / (3/2 * i)`. */
-  numbers?: (
-    expr: Expression,
-    serialize: AsciiMathSerializer
-  ) => string | undefined;
 };
 
 /**
@@ -671,8 +664,11 @@ const FUNCTIONS: Record<
     const expr = expr_ as FnExpr;
     const unit = unitToString(expr.op2, serialize);
     // A unit with a root or a fractional power cannot follow a number in
-    // Epsil, so the quantity is written as a call.
-    if (!canFollowNumber(expr.op2))
+    // Epsil, and no unit can follow a magnitude that is not real (`2i m`,
+    // `(1 + sqrt(2) * i) m`), so the quantity is written as a call.
+    const type = expr.op1.type;
+    const isNotReal = type.matches('complex') && !type.matches('real');
+    if (isNotReal || !canFollowNumber(expr.op2))
       return quantityCall(serialize(expr.op1), unit);
     // A Measurement magnitude is parenthesised so the unit applies to the whole
     // measurement: `(5.1 ± 0.2) cm`. A sum is parenthesised for the same
@@ -1260,7 +1256,7 @@ function escapeStringLiteral(s: string, epsil = false): string {
   return epsil ? escaped.replace(/[{}]/g, '\\$&') : escaped;
 }
 
-function serializeSymbol(
+export function serializeSymbol(
   symbol: string,
   options: Partial<AsciiMathOptions> = {}
 ): string {
@@ -1377,8 +1373,6 @@ export function toAsciiMath(
   //
   if (isNumber(expr)) {
     const num = expr.numericValue;
-    const custom = options.numbers?.(expr, serialize);
-    if (custom !== undefined) return wrap(custom, precedence, 12);
     if (expr.isNaN) return serializeSymbol('NaN', options);
     if (expr.isFinite === false) {
       if (expr.isNegative !== true && expr.isPositive !== true)
@@ -1402,10 +1396,13 @@ export function toAsciiMath(
         );
     }
     if (typeof num === 'number') return num.toString();
-    const text = num.toString(expr.engine.precision);
-    return num.isComplex && expr.engine.latexOptions.imaginaryUnit === 'j'
-      ? text.replace(/i(?=\)?$)/, 'j')
-      : text;
+    let text = num.toString(expr.engine.precision);
+    // The `i` of `2i`, `3i/2` and `sqrt(2)/2 * i`
+    if (num.isComplex && expr.engine.latexOptions.imaginaryUnit === 'j')
+      text = text.replace(/i(?=(\/[\de+]+)?\)?$)/, 'j');
+    // A literal with an operator in its text (`3/4`, `3i/2`, `sqrt(2) * i`) is
+    // a product: `x / (3i/2)`.
+    return /[/*]/.test(text) ? wrap(text, precedence, 12) : text;
   }
 
   //

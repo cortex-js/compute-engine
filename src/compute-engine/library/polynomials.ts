@@ -44,7 +44,6 @@ import {
   absentTransformerOperandError,
   defaultUnknown,
   hasShieldableValue,
-  holdsCalculusCallNaming,
   holdsComputedName,
   namesReadByCalledFunctions,
   reduceTransformerOperand,
@@ -98,11 +97,11 @@ import { CancellationError } from '../../common/interruptible.js';
  * `3x² − 2x − 4`, `PolynomialDegree(Out(2), x)` is `2`.
  *
  * `undefined` when a variable is given but is not a symbol, when no variable
- * can be found, or when an operand calls a user function that is not inlined
- * and whose body reads the variable (`namesReadByCalledFunctions()`): the
- * algorithms would take the call for a constant in the variable. With
- * `h := a ↦ {b := a + 1; b·x − 2}`, `PolynomialDegree(h(1)·x, x)` would be
- * `1`, not `2`.
+ * can be found, or when the reduced operand still calls a user function whose
+ * body reads the variable (`namesReadByCalledFunctions()`), for example a
+ * function with an effect: the algorithms would take the call for a constant
+ * in the variable. With `h := a ↦ {b := Random(); b·x − 2}`,
+ * `PolynomialDegree(h(1)·x, x)` would be `1`, not `2`.
  *
  * A `Symbol` call that computes its name is its symbol (`computedNames()`):
  * in `[PolynomialDegree(Symbol("x{i}")^3, x1) for i in 1..2]`, the degrees
@@ -834,7 +833,8 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
 
     PolynomialGCD: {
       description:
-        'Return the greatest common divisor of two polynomials, with leading coefficient 1.',
+        'Return the greatest common divisor of two polynomials, with leading coefficient 1. ' +
+        'The call stays unevaluated when an operand is not a polynomial in the variable.',
       examples: ['PolynomialGCD(x^2 - 1, x^2 + 2x + 1, x)'],
       parameters: {
         a: { description: 'The first polynomial.', sample: 'x^2 - 1' },
@@ -854,12 +854,11 @@ export const POLYNOMIALS_LIBRARY: SymbolDefinitions[] = [
         if ('refused' in resolved) return resolved.refused;
         const [left, right] = resolved.targets;
         const { variable } = resolved;
-        // With an integral, a limit or a derivative that has no closed form
-        // and names the variable, the common divisor is not known: the
-        // algorithm would answer `1`.
-        if (
-          resolved.targets.some((op) => holdsCalculusCallNaming(op, variable))
-        )
+        // `polynomialGCDWithParameters()` gives `1` for an operand that is not
+        // a polynomial in the variable: for its callers, `1` means that no
+        // common factor is known. As the answer of this operator, `1` would
+        // state that there is none, which is false for `x·sin(x)` and `x²+x`.
+        if (resolved.targets.some((op) => polynomialDegree(op, variable) < 0))
           return undefined;
         // The variable keeps no value during the computation: the
         // multivariate pass expands with `Expand(…).evaluate()` and counts

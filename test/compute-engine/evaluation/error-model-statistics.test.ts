@@ -197,7 +197,7 @@ describe('the variance family', () => {
     );
     expect(
       evaluated(ce, ['StandardDeviation', ['List', 1, ['Complex', 1, 2], 3]])
-    ).toBe('2/3sqrt(6)');
+    ).toBe('2sqrt(6)/3');
   });
 
   test('infinite data has no variance — the `nan` arm, not an infinite one', () => {
@@ -345,7 +345,10 @@ describe('the variance family', () => {
     // the high-precision kernel sees `[0, 1, 2]`.
     const big = new ComputeEngine();
     big.precision = 50;
-    const data = ['List', ...[1, 2, 3].map((k) => ['Add', ['Power', 10, 50], k])];
+    const data = [
+      'List',
+      ...[1, 2, 3].map((k) => ['Add', ['Power', 10, 50], k]),
+    ];
     expect(big.box(['Skewness', data]).N().toString()).toBe('0');
     expect(big.box(['Kurtosis', data]).N().toString()).toBe('1.5');
   });
@@ -692,7 +695,9 @@ describe('the bivariate statistics', () => {
       '1'
     );
     expect(
-      ce.box(['Correlation', ['List', 1, 2, 3], ['List', 2, 4, 7]]).type.toString()
+      ce
+        .box(['Correlation', ['List', 1, 2, 3], ['List', 2, 4, 7]])
+        .type.toString()
     ).toBe('real<-1..1>');
     const machine = new ComputeEngine();
     machine.precision = 'machine';

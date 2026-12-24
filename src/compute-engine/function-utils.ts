@@ -1,4 +1,5 @@
 import { ruleWildcardNames } from './boxed-expression/pattern-utils.js';
+import { valueIsHidden } from './boxed-expression/hidden-values.js';
 import {
   isConstructedQuotation,
   deferFormula,
@@ -536,6 +537,19 @@ type ArgumentUndecidedFn = (
 let _declaredArgumentUndecided: ArgumentUndecidedFn | undefined;
 export function _setDeclaredArgumentUndecided(fn: ArgumentUndecidedFn): void {
   _declaredArgumentUndecided = fn;
+}
+
+// Lazy reference to `foldReplacedValue` (from
+// `boxed-expression/replaced-formula.ts`, which imports `utils.ts`, which
+// imports this module). Injected by `boxed-expression/init-lazy-refs.ts`.
+type FoldReplacedValueFn = (
+  before: Expression,
+  after: Expression
+) => Expression;
+
+let _foldReplacedValue: FoldReplacedValueFn | undefined;
+export function _setFoldReplacedValue(fn: FoldReplacedValueFn): void {
+  _foldReplacedValue = fn;
 }
 
 /**
@@ -5361,6 +5375,10 @@ export function snapshotRunVariables(
   ): Expression | undefined => {
     if (binding === undefined || !('value' in binding)) return undefined;
     const def = binding.value;
+    // `storedValue` does not test the value shield. The name stays a symbol, as
+    // its evaluation gives: with `x := 5` hidden, `let a = u` for `u = x` holds
+    // `x`.
+    if (only === undefined && valueIsHidden(def)) return undefined;
     if (only !== undefined) {
       if (
         !only.locals.includes(name) ||
@@ -6698,6 +6716,10 @@ function isCalculusNodeWithVariable(e: Expression): boolean {
  *   writes `k`. Replacing the reads and not the write would give the old
  *   value of the local after the write.
  *
+ * A part that the replacement changed is evaluated again, with the names it
+ * still has kept as symbols (`foldReplacedValue()`): with
+ * `function f() { let k = 0; D(k*sin(r), r) }`, `f()` is `0`, not `0cos(r)`.
+ *
  * Must be called while the scope of the call or of the block is the current
  * lexical scope.
  */
@@ -6756,7 +6778,12 @@ export function resultOverRunLocals(
   const captured = read.filter((name) => !written.has(name));
   if (locals.length === 0 && captured.length === 0)
     return overEndedScopes(ce, result, scope);
-  return snapshotRunVariables(ce, result, { scope, locals, captured });
+  const replaced = snapshotRunVariables(ce, result, {
+    scope,
+    locals,
+    captured,
+  });
+  return _foldReplacedValue?.(result, replaced) ?? replaced;
 }
 
 /** The value `result` with the variables of the calls, the blocks and the
@@ -6898,13 +6925,18 @@ export function resultOverKeptLocals(
     const running = isRunning(ce, scope);
     const readable = running && isReadByCaller(ce, scope, isElement);
     if (readable && !isElement) continue;
+    // A variable whose value is hidden (`withHiddenValues()`) is the variable
+    // of an operator that the running call evaluates, and stays a symbol: with
+    // `ap(f, v) = f(v)`, the operand of `PolynomialDegree(ap(t ↦ t, x³), x)` in
+    // a function with a parameter `x` is `x³`, not the cube of the argument.
     const kept: string[] = [];
     for (const [name, binding] of scope.bindings)
       if (
         'value' in binding &&
         ((isFunctionLiteralParameter(binding.value) &&
           (readable || !running)) ||
-          (isBinderVariable(binding.value) && readable))
+          (isBinderVariable(binding.value) && readable) ||
+          (running && valueIsHidden(binding.value)))
       )
         kept.push(name);
     // The parameters of a call that has ended have no later replacement.

@@ -514,10 +514,11 @@ a.b.c
 p.x(2)
 ```
 
-A number literal never takes a field: the lexer folds a trailing dot into
-the number, so `2.x` is the multiplication `2. * x`, and `1..5` stays a
-range. See [Types](/epsil/types/#values-of-a-new-type-are-opaque) for what
-`p.x` means on values of declared types, records and dictionaries.
+A bare number literal never takes a field: the lexer folds a trailing dot
+into the number, so `2.x` is the multiplication `2. * x`, and `1..5` stays a
+range. A number in parentheses does: `(2).x` reads the member `x` of 2. See
+[Types](/epsil/types/#values-of-a-new-type-are-opaque) for what `p.x` means on
+values of declared types, records and dictionaries.
 
 A field clause immediately followed — again with no whitespace — by a
 parenthesized argument list is a **member call**: `c.area()` calls the

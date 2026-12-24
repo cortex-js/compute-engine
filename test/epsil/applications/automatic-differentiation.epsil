@@ -497,15 +497,12 @@ check("(x^4)''' at 2 with three levels", deriv3(x => pow(x, 4), 2), 48)
 // ---------------------------------------------------------------------------
 
 let h2 = dual(dual(2, 1), dual(1, 0))
-// workaround (CE-3888): `(5).primal` is a parse error, "Expected closing
-// bracket"; the number is bound to a name first.
-let five = 5
-check("primal of a real", five.primal, 5)
+check("primal of a real", (5).primal, 5)
 check("primal of a dual number", dual(3, 1).primal, 3)
 check("primal of a hyper-dual number", h2.primal, 2)
 check(
   "order of a real, a dual and a hyper-dual number",
-  (five.order, dual(1, 0).order, h2.order),
+  ((5).order, dual(1, 0).order, h2.order),
   (0, 1, 2),
 )
 check(

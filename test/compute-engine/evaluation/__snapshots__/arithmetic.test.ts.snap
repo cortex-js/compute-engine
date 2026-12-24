@@ -743,8 +743,8 @@ box       = [
   "Pi"
 ]
 canonical = ["Multiply", ["Rational", 50, 9], ["Sqrt", 2], "Pi"]
-eval-auto = 50/9sqrt(2) * pi
-eval-mach = 50/9sqrt(2) * pi
+eval-auto = 50sqrt(2)/9 * pi
+eval-mach = 50sqrt(2)/9 * pi
 N-auto    = 24.6826829897687013723
 N-mach    = 24.6826829897687
 `;

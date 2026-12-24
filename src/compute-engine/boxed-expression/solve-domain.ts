@@ -49,6 +49,7 @@ import {
   rootsAsEquations,
   temporaryUnknownName,
   unknownType,
+  withConstantExponents,
   withConstantValues,
   withExactIntegerExponents,
 } from './solve.js';
@@ -954,6 +955,9 @@ function solveReducedOperands(
   // Indexing into a computed list hides the unknown the same way: project
   // `At(List(…), k)` structurally so the solver can see through `roots[1]`.
   ceq = reduceStructuralIndex(ceq);
+
+  // The solver reads the degree of an equation from its literals.
+  ceq = withConstantExponents(ceq, unknownNames);
 
   const { result, error } = recordUninitializedReads(
     (candidate) => admitsCandidate(ce, specs, sideConditions, candidate),

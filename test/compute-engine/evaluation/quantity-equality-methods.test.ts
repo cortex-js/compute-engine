@@ -962,6 +962,132 @@ describe('QUANTITY COMPARISON WITH NO ROUNDING', () => {
     expect(orders).toMatch(/^>+=+<+$/);
   });
 
+  test('CE-4479: the witness as written', () => {
+    const engine = new ComputeEngine();
+    for (const source of [
+      '1.1 m == (1.1 m |> ft)          // false, must be true',
+      '3.1 ft == (3.1 ft |> m)         // false, must be true',
+      '1.1 degC == (1.1 degC |> degF)  // false, must be true',
+      '36.1 km/h == (36.1 km/h |> m/s) // false, must be true',
+    ]) {
+      const result = executeEpsil(engine, source);
+      expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual(
+        []
+      );
+      expect([source, result.value.symbol]).toEqual([source, 'True']);
+    }
+  });
+
+  test('a machine number and its rounded conversion by a rational factor', () => {
+    const kmh = ['Divide', 'km', 'h'];
+    const ms = ['Divide', 'm', 's'];
+    const pairs: [MathJsonExpression, MathJsonExpression][] = [
+      ['m', 'ft'],
+      ['degC', 'degF'],
+      ['K', 'degC'],
+      ['K', 'degF'],
+      [ms, 'kn'],
+      [kmh, ms],
+      ['deg', 'turn'],
+      ['J', 'eV'],
+    ];
+    for (const precision of [15, 21]) {
+      const engine = new ComputeEngine();
+      engine.precision = precision;
+      const different: string[] = [];
+      const check = (from: MathJsonExpression, to: MathJsonExpression) => {
+        // `0.013 K` and `-273.137 degC`: the offset cancels the value
+        for (const x of [0.013, -17.7, 1.1, 32.1, 36.1, 99.9, 273.17]) {
+          const a = engine.box(Q(x, from)).evaluate();
+          const b = engine.function('UnitConvert', [a, engine.box(to)]);
+          for (const [op, expected] of [
+            ['Equal', 'True'],
+            ['LessEqual', 'True'],
+            ['Less', 'False'],
+            ['Greater', 'False'],
+          ])
+            for (const operands of [
+              [a, b.evaluate()],
+              [b.evaluate(), a],
+            ])
+              if (engine.function(op, operands).evaluate().symbol !== expected)
+                different.push(`${op} ${operands.join(' ')}`);
+        }
+      };
+      for (const [from, to] of pairs) {
+        check(from, to);
+        check(to, from);
+      }
+      // The converted value is a subnormal double, with fewer digits
+      const tiny = engine.box(Q(1.1e-305, 'm')).evaluate();
+      const mega = engine
+        .function('UnitConvert', [tiny, engine.box('Mm')])
+        .evaluate();
+      expect(engine.function('Equal', [tiny, mega]).evaluate().symbol).toBe(
+        'True'
+      );
+      expect(engine.function('Less', [mega, tiny]).evaluate().symbol).toBe(
+        'False'
+      );
+      expect(different).toEqual([]);
+    }
+  });
+
+  test('a tie by a rational factor needs a rounded conversion', () => {
+    // An exact magnitude is not a rounded value, although the float
+    // `1000.0000000000001 m` converts to the float 1 in `km`
+    expect(relation('Equal', q(1, 'km'), q(1000.0000000000001, 'm'))).toBe(
+      'False'
+    );
+    expect(relation('Less', q(1, 'km'), q(1000.0000000000001, 'm'))).toBe(
+      'True'
+    );
+    expect(relation('Equal', q(3, 'dm'), q(0.3, 'm'))).toBe('True');
+    expect(relation('Equal', q(3, 'dm'), q(0.30000000000000004, 'm'))).toBe(
+      'False'
+    );
+    // No rounding: the magnitudes compare as two numbers without units
+    const double = 3.141592653589793;
+    const dm3 = ['Power', 'dm', 3];
+    expect(relation('Equal', q('Pi', 'L'), q(double, 'L'))).toBe('False');
+    expect(relation('Equal', q('Pi', 'L'), q(double, dm3))).toBe('False');
+    // A big decimal keeps its digits
+    const long = q({ num: '1.10000000000000000001' }, 'm');
+    expect(relation('Greater', long, q(110, 'cm'))).toBe('True');
+    // The order changes once over consecutive doubles
+    for (const [a, unit] of [
+      [q(1.1, 'm'), 'ft'],
+      [q(1.1, 'degC'), 'degF'],
+      [q(273.17, 'K'), 'degC'],
+    ] as const) {
+      const bits = new Float64Array([
+        ce.function('UnitConvert', [a, ce.box(unit)]).evaluate().op1.re,
+      ]);
+      const word = new BigInt64Array(bits.buffer);
+      // One unit in the last place of `273.17` is 16,384 of `0.02`
+      const step = unit === 'degC' ? 4096n : 1n;
+      word[0] -= 12n * step;
+      let orders = '';
+      for (let i = 0; i < 25; i++, word[0] += step) {
+        const other = q(bits[0], unit);
+        orders +=
+          relation('Equal', a, other) === 'True'
+            ? '='
+            : relation('Greater', a, other) === 'True'
+              ? '>'
+              : '<';
+      }
+      expect(orders).toMatch(/^>+=+<+$/);
+    }
+  });
+
+  // The factor `6241509074460762607.8…` has no exact machine number
+  test('the conversion of joules to electronvolts is a rounded value', () => {
+    const converted = ce.box(['UnitConvert', Q(1.1, 'J'), 'eV']).evaluate();
+    expect(converted.op1.re).toBe((1.1 * 1e28) / 1602176634);
+    expect(converted.op1.toString()).toBe('6865659981906840000');
+  });
+
   // `degC` and `K` have one scale: the conversion goes to the same unit for
   // both orders of the operands, so its rounding is the same
   test('two units with one scale and an offset', () => {
@@ -1456,6 +1582,95 @@ describe('A QUANTITY WHOSE MAGNITUDE IS AN EXPRESSION', () => {
 
   test('a magnitude with an unknown is not decided', () => {
     expect(q(['Add', 3, 'x'], 'm').isEqual(q(2, 'm'))).toBe(undefined);
+  });
+
+  test('CE-4367: the witness as written', () => {
+    const ce = new ComputeEngine(); // 21 digits
+    const third: MathJsonExpression = ['N', ['Rational', 1, 3]];
+    const q = ce.box(['Quantity', ['Multiply', 3, third], 'm']);
+    const m = ce.box(['Quantity', 1, 'm']);
+    expect(q.evaluate().toString()).toBe('0.999999999999999999999 m');
+    expect([q.isEqual(m), q.isLess(m)]).toEqual([false, true]);
+    expect(ce.function('Equal', [q, m]).evaluate().symbol).toBe('False');
+    expect(ce.function('Less', [q, m]).evaluate().symbol).toBe('True');
+  });
+
+  // The leaves of these magnitudes are exact, and their values are floats: the
+  // methods compare the values, as the operators do.
+  describe('CE-4367: a float value from exact leaves', () => {
+    const ce = new ComputeEngine();
+    const below: MathJsonExpression = [
+      'Multiply',
+      3,
+      ['N', ['Rational', 1, 3]],
+    ];
+    ce.declare('floatConstant', {
+      type: 'real',
+      isConstant: true,
+      value: ce.number({ num: '0.999999999999999999999' }),
+    });
+    ce.declare('floatAlias', {
+      type: 'real',
+      isConstant: true,
+      value: ce.symbol('floatConstant'),
+    });
+    ce.assign(
+      'timesThird',
+      ce.box([
+        'Function',
+        ['Multiply', 'x', { num: '0.333333333333333333333' }],
+        'x',
+      ])
+    );
+
+    const methods = (a: MathJsonExpression, b: MathJsonExpression) => {
+      const [x, y] = [ce.box(a), ce.box(b)];
+      return [x.isEqual(y), x.isLess(y), x.isGreater(y)];
+    };
+    const operators = (a: MathJsonExpression, b: MathJsonExpression) =>
+      ['Equal', 'Less', 'Greater'].map(
+        (op) => ce.box([op, a, b]).evaluate().symbol === 'True'
+      );
+
+    test.each<[string, MathJsonExpression, MathJsonExpression]>([
+      ['two units', Q(below, 'm'), Q(100, 'cm')],
+      ['a constant with a float value', Q('floatConstant', 'm'), Q(1, 'm')],
+      ['a constant that names it', Q('floatAlias', 'm'), Q(1, 'm')],
+      ['a user function', Q(['timesThird', 3], 'm'), Q(1, 'm')],
+      ['a measurement', Q(['Measurement', below, 0.1], 'm'), Q(1, 'm')],
+      ['percent', Q(below, 'percent'), ['Rational', 1, 100]],
+      ['a number', ['Divide', below, 100], Q(1, 'percent')],
+    ])('%s: less', (_name, a, b) => {
+      expect(methods(a, b)).toEqual([false, true, false]);
+      expect(operators(a, b)).toEqual([false, true, false]);
+      expect(methods(b, a)).toEqual([false, false, true]);
+      // `.is()` keeps the tolerance
+      expect(ce.box(a).is(ce.box(b))).toBe(true);
+    });
+
+    test.each<[string, MathJsonExpression, MathJsonExpression]>([
+      [
+        'a rounded conversion',
+        Q(['N', ['Rational', 1, 3]], 'm'),
+        Q(['Rational', 100, 3], 'cm'),
+      ],
+      ['the float of π', Q(['N', 'Pi'], 'rad'), Q(180, 'deg')],
+      ['an exact constant', Q('Pi', 'm'), Q(['Multiply', 100, 'Pi'], 'cm')],
+    ])('%s: equal', (_name, a, b) => {
+      expect(methods(a, b)).toEqual([true, false, false]);
+      expect(operators(a, b)).toEqual([true, false, false]);
+      expect(methods(b, a)).toEqual([true, false, false]);
+    });
+
+    // The value of `N(5/2)/π` is `2.5/π`, a constant with a float leaf: its
+    // order is not known when the doubles do not separate the values.
+    test('a value that keeps a float beside π is not decided', () => {
+      const a = Q(['Divide', ['N', ['Rational', 5, 2]], 'Pi'], 'm');
+      const b = Q(['Divide', 5, ['Multiply', 2, 'Pi']], 'm');
+      expect(methods(a, b)).toEqual([undefined, undefined, undefined]);
+      expect(ce.box(['Equal', a, b]).evaluate().operator).toBe('Equal');
+      expect(methods(a, Q(1, 'm'))).toEqual([false, true, false]);
+    });
   });
 });
 

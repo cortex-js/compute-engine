@@ -1,37 +1,18 @@
 import type { Expression, FunctionInterface } from '../global-types.js';
 import { isWalkableFiniteCollection } from '../collection-utils.js';
-import { isLibraryOperator, libraryFunction } from '../library-shadowing.js';
+import { libraryFunction } from '../library-shadowing.js';
 import { rewriteWithBinders, withCallableBinding } from './binders.js';
 import { scopeForRebuild } from './binding-sites.js';
+import {
+  holdsSpreadArgument,
+  isSpread,
+  isSpreadArithmetic,
+} from './spread-argument.js';
 import { repeatsWithoutEffect } from './transitive-purity.js';
 import { isFunction } from './type-guards.js';
 import { withValueShield } from './utils.js';
 
-/** The heads whose `Spread` operands are not the arguments of a call: a
- * collection literal has its own rules (a tuple does not splice into a list),
- * and in a `Function` literal a `Spread` is a rest parameter. */
-export const HEADS_WITH_OWN_SPREAD: ReadonlySet<string> = new Set([
-  'List',
-  'Set',
-  'Dictionary',
-  'Function',
-  'Spread',
-]);
-
 type Call = Expression & FunctionInterface;
-
-function isSpread(x: Expression): x is Call {
-  return isFunction(x, 'Spread') && x.nops === 1 && isLibraryOperator(x);
-}
-
-/** Whether `expr` is a call with a spread among its arguments. */
-export function holdsSpreadArgument(expr: Expression): boolean {
-  return (
-    isFunction(expr) &&
-    !HEADS_WITH_OWN_SPREAD.has(expr.operator) &&
-    expr.ops.some(isSpread)
-  );
-}
 
 /** The free names in `expr` that have a value, which is not a function: those
  * whose value holds one of the `variables`, directly or through the value of
@@ -190,16 +171,6 @@ export function withSpreadsWrittenOut(
       isFunction(app) && holdsSpreadArgument(app)
         ? withSpreadWrittenOut(app, [...names, ...(shadowed ?? [])], ops)
         : undefined
-  );
-}
-
-/** Whether `expr` is a sum or a product with a spread argument. The arithmetic
- * of a sum or a product around it reads its operands one by one, and would take
- * the spread for a term or a factor. */
-export function isSpreadArithmetic(expr: Expression): boolean {
-  return (
-    (expr.operator === 'Add' || expr.operator === 'Multiply') &&
-    holdsSpreadArgument(expr)
   );
 }
 

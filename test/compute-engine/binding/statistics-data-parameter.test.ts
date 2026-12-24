@@ -165,7 +165,7 @@ let ys = map(r => r[3], rows)
       `let rows = [["a", 1, 2], ["b", 2, 4], ["c", 3, 7]]
 correlation(map(r => r[2], rows), map(r => r[3], rows))`
     );
-    expect(String(result.value ?? result.result)).toBe('5/38sqrt(57)');
+    expect(String(result.value ?? result.result)).toBe('5sqrt(57)/38');
   });
 
   test('a string element is an error of that element', () => {

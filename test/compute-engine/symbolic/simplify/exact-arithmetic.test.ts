@@ -30,7 +30,7 @@ describe('quotients with a denominator in a quadratic field', () => {
   test.each([
     // A power of a + b√c in the denominator.
     ['\\frac{12-7\\sqrt3}{(3-2\\sqrt3)^2}', '-sqrt(3)/3'],
-    ['\\frac{1}{(3-2\\sqrt3)^2}', '7/3 + 4/3sqrt(3)'],
+    ['\\frac{1}{(3-2\\sqrt3)^2}', '7/3 + 4sqrt(3)/3'],
     // A rational factor times a + b√c in the denominator.
     ['\\frac{12-7\\sqrt3}{21-12\\sqrt3}', '-sqrt(3)/3'],
     // Factors outside the field are kept: ∫₀^π dx/(2 + cos x) = π/√3.
@@ -206,9 +206,7 @@ describe('simplify-power exactness (Multiply-side exponent combination)', () => 
     expect(result.operator).toBe('Power');
     expect(result.op1.json).toEqual('x');
     expect(
-      result.op2.isSame(
-        ce.box(['Add', ['Sqrt', 2], ['Sqrt', 3], ['Sqrt', 5]])
-      )
+      result.op2.isSame(ce.box(['Add', ['Sqrt', 2], ['Sqrt', 3], ['Sqrt', 5]]))
     ).toBe(true);
   });
 
@@ -253,10 +251,7 @@ describe('CE-1060: the Log rules leave out a base of 10', () => {
     ['\\log(x^2)', ['Multiply', 2, ['Log', ['Abs', 'x']]]],
     ['\\log_{10}(x^2)', ['Multiply', 2, ['Log', ['Abs', 'x']]]],
     ['\\log(x^3)', ['Multiply', 3, ['Log', 'x']]],
-    [
-      '\\log(x^{2/3})',
-      ['Multiply', ['Rational', 2, 3], ['Log', ['Abs', 'x']]],
-    ],
+    ['\\log(x^{2/3})', ['Multiply', ['Rational', 2, 3], ['Log', ['Abs', 'x']]]],
     ['\\log(10^x y)', ['Add', 'x', ['Log', 'y']]],
     ['\\log(\\frac{10^x}{y})', ['Add', 'x', ['Negate', ['Log', 'y']]]],
     ['\\log(\\frac{y}{10^x})', ['Add', ['Negate', 'x'], ['Log', 'y']]],
@@ -266,14 +261,18 @@ describe('CE-1060: the Log rules leave out a base of 10', () => {
 
   test('the simplified forms of `\\log(x^2)` and `2\\log(|x|)` are the same', () => {
     expect(
-      ce.parse('\\log(x^2)').simplify().isSame(ce.parse('2\\log(|x|)').simplify())
+      ce
+        .parse('\\log(x^2)')
+        .simplify()
+        .isSame(ce.parse('2\\log(|x|)').simplify())
     ).toBe(true);
   });
 
   test('the base 1/10 gives -log(a) with no base', () => {
-    expect(ce.box(['Log', 'x', ['Rational', 1, 10]]).simplify().json).toEqual(
-      ['Negate', ['Log', 'x']]
-    );
+    expect(ce.box(['Log', 'x', ['Rational', 1, 10]]).simplify().json).toEqual([
+      'Negate',
+      ['Log', 'x'],
+    ]);
   });
 
   test('a base other than 10 stays', () => {
@@ -282,9 +281,10 @@ describe('CE-1060: the Log rules leave out a base of 10', () => {
       2,
       ['Log', ['Abs', 'x'], 2],
     ]);
-    expect(ce.box(['Log', 'x', ['Rational', 1, 2]]).simplify().json).toEqual(
-      ['Negate', ['Log', 'x', 2]]
-    );
+    expect(ce.box(['Log', 'x', ['Rational', 1, 2]]).simplify().json).toEqual([
+      'Negate',
+      ['Log', 'x', 2],
+    ]);
   });
 
   test('a float base 10.0 stays, and the value stays numeric', () => {

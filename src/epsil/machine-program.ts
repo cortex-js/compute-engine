@@ -36,7 +36,17 @@ import { machineRuntime } from './machine-runtime.js';
 
 import { lowerPattern, UnsupportedProgram } from './machine-patterns.js';
 import { shadowsLibraryName } from '../compute-engine/library-shadowing.js';
-import { getUnitScale, type UnitExpression } from '../compute-engine/numerics/unit-data.js';
+import {
+  flattenUnitFactors,
+  getExpressionDimension,
+  getExpressionScale,
+  getUnitScale,
+  isDimensionless,
+  isTemperatureInterval,
+  parseUnitDSL,
+  type UnitExpression,
+} from '../compute-engine/numerics/unit-data.js';
+import { isTemperatureReading } from '../compute-engine/library/quantity-arithmetic.js';
 export { UnsupportedProgram };
 
 type Scope = Map<string | number, string>;
@@ -93,7 +103,7 @@ export function lowerMachineProgram(
   const writesText =
     plan.logSites.size > 0 ||
     [...plan.calls.values()].some(({ name }) =>
-      ['String', 'Counts'].includes(name)
+      ['String', 'Counts', 'GroupBy'].includes(name)
     );
   const unknownCells = (node: Node) =>
     writesText &&
@@ -286,12 +296,17 @@ export function lowerMachineProgram(
     return local;
   }
 
-  function field(node: Node, env: Scope): string {
-    const [object, key] = operands(node);
-    const name = stringValue(key);
+  /** The quoted name of the field that a `Field` node reads or writes. */
+  function fieldKey(node: Node): string {
+    const name = stringValue(operands(node)[1]);
     if (!name || Object.hasOwn(Object.prototype, name) || name === 'prototype')
       return fail(node);
-    return '(' + expr(object, env) + ')[' + quote(name) + ']';
+    return quote(name);
+  }
+
+  function field(node: Node, env: Scope): string {
+    const key = fieldKey(node);
+    return '(' + expr(operands(node)[0], env) + ')[' + key + ']';
   }
 
   function hasPlaceholder(n: Node): boolean {
@@ -1236,6 +1251,8 @@ export function lowerMachineProgram(
         );
       return '(' + read(a) + relation + read(b) + ')';
     }
+    const nested = nestedOperands(node, env);
+    if (nested) return nested;
     const callee = resolve(node, head, env);
     if (sites.evaluation.get(node) === 'reverse') {
       // Evaluate right first but preserve argument positions for subtraction
@@ -1274,6 +1291,139 @@ export function lowerMachineProgram(
     return call(node, env, callee, args.map(argument).join(','));
   }
 
+  const holdsTemperature = (unit: UnitExpression) =>
+    [...(flattenUnitFactors(unit)?.keys() ?? [])].some(
+      (u) => isTemperatureReading(u) || isTemperatureInterval(u)
+    );
+  const isPlain = (unit: UnitExpression) => {
+    const dimension = getExpressionDimension(unit);
+    return dimension !== null && isDimensionless(dimension);
+  };
+
+  /** True when a quantity of the program can have a unit that satisfies
+   * `inUnit`: the program names one, computes the name of a unit, or reads a
+   * constant with one (`gasConstant`). */
+  const unitsNamed = new Map<(unit: UnitExpression) => boolean, boolean>();
+  function namesUnit(inUnit: (unit: UnitExpression) => boolean): boolean {
+    const known = unitsNamed.get(inUnit);
+    if (known !== undefined) return known;
+    const seen = new Set<string>();
+    /** `undefined` when `n` is not the text or the name of a unit. */
+    const unitHolds = (n: Node): boolean | undefined => {
+      const text = stringValue(n);
+      const unit = text ? parseUnitDSL(text) : staticUnit(n);
+      return unit && getExpressionScale(unit) ? inUnit(unit) : undefined;
+    };
+    const isQuantityName = (n: Node) =>
+      operator(n) === 'Module' && symbol(operands(n)[0]) === 'Quantity';
+    const named = (n: Node): boolean => {
+      const name = symbol(n);
+      if (name) {
+        if (seen.has(name)) return false;
+        seen.add(name);
+        const def = engine().lookupDefinition(name);
+        const value = def && 'value' in def ? def.value?.value : undefined;
+        return (
+          isFunction(value, 'Quantity') && unitHolds(value.op2.json) === true
+        );
+      }
+      const args = operands(n);
+      switch (operator(n)) {
+        // A call of `quantity` or `unitConvert` that computes its unit can
+        // give any unit, and so can `quantity` as a value.
+        case 'Quantity':
+        case 'UnitConvert':
+          return (
+            args.length !== 2 || (unitHolds(args[1]) ?? true) || named(args[0])
+          );
+        case 'Apply':
+          if (!isQuantityName(args[0])) break;
+          return (
+            args.length !== 3 || (unitHolds(args[2]) ?? true) || named(args[1])
+          );
+        case 'Module':
+          return isQuantityName(n);
+        case 'Pipe':
+          if (args[1] && unitHolds(args[1])) return true;
+      }
+      return args.some(named);
+    };
+    const result = statements.some(named);
+    unitsNamed.set(inUnit, result);
+    return result;
+  }
+
+  /** The code of a sum whose terms hold another sum or a negation, in a
+   * program that names a temperature, and of a product of a product, in a
+   * program that names a dimensionless unit. The interpreter adds the terms,
+   * or multiplies the factors, at once. The number of temperatures decides
+   * the unit of the result: `20 degC + 5 degC - 3 degC` is a temperature in
+   * kelvin. Other operands are computed as written. */
+  function nestedOperands(node: Node, env: Scope): string | undefined {
+    const isProduct = operator(node) === 'Multiply';
+    const arities: Record<string, number> = isProduct
+      ? { Multiply: 2 }
+      : { Add: 2, Subtract: 2, Negate: 1 };
+    const isSum = (n: Node) =>
+      Object.hasOwn(arities, operator(n)) &&
+      arities[operator(n)] === operands(n).length &&
+      plan.kernels.library(n) &&
+      !operands(n).some((x) => operator(x) === 'Spread');
+    const leaves = (n: Node): Node[] =>
+      isSum(n) ? operands(n).flatMap(leaves) : [n];
+    // The interpreter evaluates a sum before it negates the result, except in
+    // another sum.
+    if (operator(node) === 'Negate') return;
+    if (!isSum(node) || !operands(node).some(isSum)) return;
+    // A sum with a number has no temperature, and a product needs two
+    // quantities.
+    const numeric = leaves(node).filter(
+      (n) =>
+        machineValue(n) !== null ||
+        sites.checked.get(n)?.type.matches('number') === true
+    ).length;
+    if (isProduct ? leaves(node).length - numeric < 2 : numeric > 0) return;
+    if (!namesUnit(isProduct ? isPlain : holdsTemperature)) return;
+    const terms: string[] = [];
+    const negated: boolean[] = [];
+    const values: string[] = [];
+    // Visit the terms in the order of their evaluation.
+    function visit(n: Node, negative: boolean): string {
+      // `a - (b + c)` has the terms `-b` and `-c`, but `a + -(b + c)` adds the
+      // value of `-(b + c)`.
+      const [first] = operands(n);
+      const whole =
+        operator(n) === 'Negate' &&
+        !negative &&
+        isSum(first) &&
+        operator(first) !== 'Negate';
+      if (whole || !isSum(n)) {
+        const term = fresh();
+        terms.push(term);
+        negated.push(negative);
+        values.push(expr(n, env));
+        return term;
+      }
+      const args = operands(n);
+      const signs = args.map(
+        (_, i) =>
+          negative !==
+          (operator(n) === 'Negate' || (operator(n) === 'Subtract' && i === 1))
+      );
+      const code: string[] = [];
+      const order = args.map((_, i) => i);
+      if (sites.evaluation.get(n) === 'reverse') order.reverse();
+      for (const i of order) code[i] = visit(args[i], signs[i]);
+      return call(n, env, resolve(n, operator(n), env), code.join(','));
+    }
+    const code = visit(node, false);
+    const names = terms.join(',');
+    const together = isProduct
+      ? `R.factors([${names}])`
+      : `R.temperatures([${names}],${JSON.stringify(negated)})`;
+    return `((${names})=>${together}??${code})(${values.join(',')})`;
+  }
+
   /** A call that can record that its result is a range or a long lazy view in
    * the interpreter (`planPreviews()`). */
   function call(node: Node, env: Scope, callee: string, args: string): string {
@@ -1283,6 +1433,13 @@ export function lowerMachineProgram(
     const first = [quote(view.origin), named(view.named, env), callee];
     return 'R.viewOf(' + first.join(',') + ',' + args + ')';
   }
+
+  // An error value ends the body of a function. A statement of the program
+  // that has one is not the end of the program, which an entry cannot
+  // report: it throws the error.
+  let leave: 'return ' | 'throw ' = 'return ';
+  const guard = (value: string) =>
+    'if(' + value + ' instanceof Error)' + leave + value + ';';
 
   function statement(
     node: Node,
@@ -1311,16 +1468,20 @@ export function lowerMachineProgram(
         const scope = new Map(env);
         if (outer && name && outer.has(name) && operator(init) !== 'Function')
           scope.set(name, outer.get(name)!);
-        const value =
-          init !== undefined ? '=' + written(expr(init, scope)) : '';
-        return (
-          (constant && !plan.bindings[plan.references.get(a) ?? -1]?.mutable
+        const value = init !== undefined ? written(expr(init, scope)) : '';
+        const keyword =
+          constant && !plan.bindings[plan.references.get(a) ?? -1]?.mutable
             ? 'const '
-            : 'let ') +
-          pattern(a, env, false) +
-          value +
-          ';' +
-          done
+            : 'let ';
+        const target = pattern(a, env, false);
+        const declare = (x: string) =>
+          keyword + target + (x && '=' + x) + ';';
+        if (!plan.canBeError(node)) return declare(value) + done;
+        if (name) return declare(value) + guard(target) + done;
+        const checked = fresh();
+        return (
+          'const ' + checked + '=' + value + ';' +
+          guard(checked) + declare(checked) + done
         );
       }
       case 'Block':
@@ -1345,6 +1506,16 @@ export function lowerMachineProgram(
       case 'Continue':
         return 'continue;';
       case 'Assign': {
+        // An assignment stores nothing when its value is an error.
+        const mayFail = plan.canBeError(node);
+        const guards = (rhs: string, target = a): string => {
+          if (!mayFail || (symbol(target) === '_' && target !== a)) return '';
+          const parts = operator(target) === 'Tuple' ? operands(target) : [];
+          return (
+            guard(rhs) +
+            parts.map((x, i) => guards(rhs + '[' + i + ']', x)).join('')
+          );
+        };
         if (
           operator(a) === 'Tuple' &&
           operands(a).some((x) => operator(x) === 'At')
@@ -1360,11 +1531,25 @@ export function lowerMachineProgram(
             return symbol(root) ? pattern(root, env, false) + '=' + code : code;
           });
           return (
-            '{const ' + rhs + '=' + read(b) + ';' + writes.join('') + '}' + done
+            '{const ' + rhs + '=' + read(b) + ';' + guards(rhs) +
+            writes.join('') + '}' + done
           );
         }
+        // The operands of a store, computed in order before the check.
+        const operandsOf = (nodes: readonly Node[]) => {
+          const names = nodes.map(() => fresh());
+          const values = nodes.map((x, i) => names[i] + '=' + read(x));
+          return { names, code: '{const ' + values.join(',') + ';' };
+        };
         if (operator(a) === 'At') {
           selection?.record(a, 'helper', { helper: 'store' });
+          if (mayFail) {
+            const { names, code } = operandsOf([...operands(a), b]);
+            return (
+              code + guard(names.at(-1)!) + 'R.store(' + names.join(',') +
+              ');}' + done
+            );
+          }
           return (
             'R.store(' +
             operands(a).map(read).join(',') +
@@ -1379,9 +1564,45 @@ export function lowerMachineProgram(
           symbol(a) &&
           symbol(a) === symbol(operands(b)[0]);
         if (store) selection?.record(b, 'helper', { helper: 'store' });
+        if (store && mayFail) {
+          const { names, code } = operandsOf(operands(b));
+          const [root, index] = names;
+          const rhs = names.at(-1)!;
+          const write =
+            pattern(a, env, false) + '=' +
+            call(b, env, 'R.store', names.join(',')) + ';';
+          if (names.length !== 3) return code + guard(rhs) + write + '}' + done;
+          // One element of a list or a dictionary keeps its value, and the
+          // next statement runs. An array, a range and an index that selects
+          // no element end the body.
+          const element =
+            `Number.isInteger(${index})&&${index}!==0&&` +
+            `Math.abs(${index})<=${root}.length`;
+          return (
+            code + 'if(!(' + rhs + ' instanceof Error))' + write +
+            'else if(Array.isArray(' + root + ')&&("_array" in ' + root +
+            '||!(' + element + ')))' + leave + rhs + ';}' + done
+          );
+        }
+        if (mayFail && operator(a) === 'Field') {
+          // The object is computed before the value.
+          const key = fieldKey(a);
+          const { names, code } = operandsOf([operands(a)[0], b]);
+          return (
+            code + guard(names[1]) + names[0] + '[' + key + ']=' + names[1] +
+            ';}' + done
+          );
+        }
         const rhs = store
           ? call(b, env, 'R.store', operands(b).map(read).join(','))
           : read(b);
+        if (mayFail) {
+          const checked = fresh();
+          return (
+            '{const ' + checked + '=' + rhs + ';' + guards(checked) +
+            pattern(a, env, false) + '=' + checked + ';}' + done
+          );
+        }
         return (
           written('(' + pattern(a, env, false) + '=' + rhs + ')') + ';' + done
         );
@@ -1408,8 +1629,14 @@ export function lowerMachineProgram(
           prefix + written(name + '=R.Add(' + name + ',' + read(b) + ')') + ';'
         );
       }
-      default:
-        return prefix + read(node) + ';';
+      default: {
+        if (tail || !plan.canBeError(node))
+          return prefix + read(node) + ';';
+        const checked = fresh();
+        return (
+          '{const ' + checked + '=' + read(node) + ';' + guard(checked) + '}'
+        );
+      }
     }
   }
 
@@ -1547,9 +1774,11 @@ export function lowerMachineProgram(
     }
     for (const [i, node] of values.entries()) {
       const tail = result && i === values.length - 1;
-      if (operator(node) === 'RuntimeError' && (!tail || nodes === statements))
-        fail(node, 'Cannot report an unhandled error.');
+      const saved = leave;
+      if (nodes === statements) leave = tail ? 'return ' : 'throw ';
+      else if (result) leave = 'return ';
       code.push(statement(node, env, tail, outer));
+      leave = saved;
     }
     if (result && !values.length) code.push('return null;');
     return code.join('\n');

@@ -1,6 +1,7 @@
 import { MachinePolynomial } from './machine-polynomials.js';
 import { Complex } from 'complex.js';
 import { besselI, sinc } from '../compute-engine/numerics/special-functions.js';
+import { serializeSymbol } from '../compute-engine/boxed-expression/ascii-math.js';
 import { DISPLAY_MATERIALIZATION } from '../compute-engine/boxed-expression/abstract-boxed-expression.js';
 import { MAX_SIZE_EAGER_COLLECTION } from '../compute-engine/collection-utils.js';
 import { MAX_REBUILD_VIEW_DEPTH } from '../compute-engine/library/collections.js';
@@ -40,9 +41,18 @@ import {
   flattenUnitFactors,
   unitExpressionFromFactors,
   convertCompoundUnit,
+  getExpressionDimension,
   getExpressionScale,
+  isDimensionless,
+  logarithmicExponent,
   parseUnitDSL,
 } from '../compute-engine/numerics/unit-data.js';
+import {
+  holdsTemperature,
+  isTemperatureReading,
+  isTemperatureSum,
+  temperatureSumMap,
+} from '../compute-engine/library/quantity-arithmetic.js';
 import { machineMath } from './machine-math.js';
 import {
   assignAt,
@@ -237,7 +247,7 @@ function negate(value: unknown): unknown {
 }
 
 function construct(shape: string, name: string, fields: string[]) {
-  return (...args: unknown[]) => {
+  const make = (...args: unknown[]) => {
     if (args.length !== fields.length)
       throw new TypeError('Wrong constructor arity for ' + name);
     const value =
@@ -255,6 +265,7 @@ function construct(shape: string, name: string, fields: string[]) {
       });
     return value;
   };
+  return Object.defineProperty(make, tag, { value: name });
 }
 
 function named(
@@ -336,14 +347,22 @@ function nominalText(
   );
 }
 
-/** The text of a value. `inView` tells that a lazy view holds the value. */
-function text(x: unknown, inView = false): string {
-  const nested = (v: unknown) => nestedText(v, inView);
+/** The text of a value. `inView` tells that a lazy view holds the value.
+ * `asKey` gives the text of a dictionary key (`keyText()`). */
+function text(x: unknown, inView = false, asKey = false): string {
+  const nested = (v: unknown) => nestedText(v, inView, asKey);
+  if (asKey) {
+    const name = symbolName(x);
+    if (name !== undefined) return name;
+    // An error inside a key has no text that names it.
+    if (x instanceof Error) throw x;
+  }
   if (x === Infinity) return '+oo';
   if (x === -Infinity) return '-oo';
   if (x instanceof MachinePolynomial) return x.toString();
   if (x instanceof MachineColor) return x.toString();
-  if (x instanceof Quantity) return quantityText(text(x.value), x.unit);
+  if (x instanceof Quantity)
+    return quantityText(text(x.value), x.unit, typeof x.value === 'number');
   if (x instanceof MachineCharacter) return x.value;
   if (x instanceof Complex) {
     // Complex.toString drops small components. Keep every binary64 digit.
@@ -384,11 +403,34 @@ function text(x: unknown, inView = false): string {
   return String(x);
 }
 
-function nestedText(x: unknown, inView: boolean): string {
+/** The name of the symbol that the interpreter has for a value. */
+function symbolName(x: unknown): string | undefined {
+  if (x === true) return 'True';
+  if (x === false) return 'False';
+  if (x === null) return 'Nothing';
+  if (x === undefined) return 'Missing';
+  // A constructor that is not called (`red` in `type Color = red | green`).
+  if (typeof x === 'function' && tag in x) return String(x[tag]);
+  return undefined;
+}
+
+/** The key of the dictionary entry for a value, in the result of `GroupBy`
+ * and `Counts`. The interpreter writes the text of the MathJSON value there,
+ * not the Epsil text that `print` shows: a boolean is `True`, and most symbols
+ * in a list or a tuple have quotes (`serializeSymbol()`). */
+function keyText(x: unknown): string {
+  return typeof x === 'string' ? x : preview(x, [], false, true);
+}
+
+function nestedText(x: unknown, inView: boolean, asKey = false): string {
   x = plain(x);
   if (typeof x === 'string') return JSON.stringify(x);
+  if (asKey) {
+    const name = symbolName(x);
+    if (name !== undefined) return serializeSymbol(name);
+  }
   const bounds = Array.isArray(x) && ranges.get(x);
-  if (!bounds) return text(x, inView);
+  if (!bounds) return text(x, inView, asKey);
   if (inView) return preview(x, [true]);
   const [start, end, step] = bounds;
   if (step !== 1) return 'Range(' + bounds.map((v) => text(v)).join(', ') + ')';
@@ -463,16 +505,19 @@ function preview(
   levels: readonly boolean[] | null | undefined = Array.isArray(x)
     ? viewLevels.get(x)
     : [],
-  inView = levels === null
+  inView = levels === null,
+  asKey = false
 ): string {
-  if (!list(x)) return text(x, inView);
+  if (!list(x)) return text(x, inView, asKey);
   const [always, ...inner] = levels ?? [];
   const isLong = always === false && longViews.has(x);
-  if (!always && !isLong && !ranges.has(x)) return text(x, inView);
+  if (!always && !isLong && !ranges.has(x)) return text(x, inView, asKey);
   const [head, tail] = DISPLAY_MATERIALIZATION;
   const cells = (xs: unknown[]) =>
     xs.map((v) =>
-      inner.length && list(v) ? preview(v, inner, true) : nestedText(v, true)
+      inner.length && list(v)
+        ? preview(v, inner, true, asKey)
+        : nestedText(v, true, asKey)
     );
   const shown =
     x.length > head + tail
@@ -512,7 +557,10 @@ function measured(value: number, expr: UnitExpression) {
   const factors = flattenUnitFactors(expr);
   const reduced = factors && cancelUnitFactors(factors);
   if (!reduced) throw new TypeError('Unsupported unit product.');
-  const unit = unitExpressionFromFactors(reduced.factors);
+  let unit = unitExpressionFromFactors(reduced.factors);
+  // A degree left by a compound unit is a difference: `3 degC/m * 2 m`.
+  if (unit === 'degC') unit = 'deltaK';
+  if (unit === 'degF') unit = 'deltaF';
   const magnitude = value * reduced.magnitudeScale;
   return unit ? new Quantity(magnitude, unit) : magnitude;
 }
@@ -523,10 +571,8 @@ class Quantity {
     readonly unit: UnitExpression
   ) {}
   valueOf() {
-    const unit = unitOf(this.unit);
-    const scale = unit && getExpressionScale(unit);
-    if (!scale) throw new TypeError('Unknown unit.');
-    return this.value * scale;
+    const { value, unit } = kelvin(this);
+    return value * scaleOf(unit);
   }
   as(unit: UnitExpression) {
     if (unit === this.unit) return this;
@@ -537,6 +583,108 @@ class Quantity {
     if (converted == null) throw new TypeError('Incompatible units.');
     return new Quantity(converted, unit);
   }
+}
+
+const isQuantity = (x: unknown): x is Quantity => x instanceof Quantity;
+
+function scaleOf(unit: UnitExpression) {
+  const scale = getExpressionScale(unitOf(unit));
+  if (!scale) throw new TypeError('Unknown unit.');
+  return scale;
+}
+
+/** A reading in `degC` or `degF` in kelvin, and another value unchanged. A
+ * negation, a product, a quotient, a power and an order comparison read a
+ * temperature from absolute zero. */
+function kelvin<T>(x: T): T | Quantity {
+  return isQuantity(x) && (x.unit === 'degC' || x.unit === 'degF')
+    ? x.as('K')
+    : x;
+}
+
+/** The number of `x` when it is a dimensionless quantity, and `x` otherwise. A
+ * level (`dB`) is not a number. */
+function plainNumber(x: Quantity | number) {
+  if (!isQuantity(x)) return x;
+  const unit = unitOf(x.unit);
+  const dimension = getExpressionDimension(unit);
+  return dimension &&
+    isDimensionless(dimension) &&
+    logarithmicExponent(unit) === 0
+    ? x.as('rad').value
+    : x;
+}
+
+/** The product of all the factors of a product that holds a quantity, and
+ * `undefined` for other factors. The interpreter multiplies the factors at once
+ * (`quantityMultiply()`). When only one has a dimension and it is a
+ * temperature, the dimensionless factors are numbers: `300 K * 50 percent` is
+ * `150 K`, and `300 W * 50 percent` keeps its two units. */
+function factors(xs: unknown[]): Quantity | number | undefined {
+  if (!xs.some(isQuantity)) return undefined;
+  if (!xs.every((x) => typeof x === 'number' || isQuantity(x)))
+    return undefined;
+  let values = xs.map(kelvin) as (Quantity | number)[];
+  const dimensioned = values.filter((x) => {
+    const dimension = isQuantity(x) && getExpressionDimension(unitOf(x.unit));
+    return isQuantity(x) && (!dimension || !isDimensionless(dimension));
+  }) as Quantity[];
+  if (
+    dimensioned.length === 1 &&
+    isTemperatureReading(unitOf(dimensioned[0].unit))
+  )
+    values = values.map(plainNumber);
+  const value = values
+    .map((x) => (isQuantity(x) ? x.value : x))
+    .reduce((x, y) => x * y);
+  const units = values.filter(isQuantity).map((q) => q.unit);
+  return units.length === 1
+    ? new Quantity(value, units[0])
+    : plainNumber(measured(value, ['Multiply', ...units.map(unitOf)]));
+}
+
+/** The sum of `terms`, where a term with `negated` set is subtracted. The
+ * interpreter adds all the terms of a sum at once (`quantityAdd()`): the
+ * result has the unit with the largest scale, and the numbers of temperatures
+ * that are added and subtracted tell whether it is a temperature or a
+ * difference. */
+function total(terms: Quantity[], negated: boolean[]) {
+  if (terms.some((q) => typeof q.value !== 'number'))
+    throw new TypeError('Expected real magnitudes to add.');
+  const values = terms.map((q, i) => (negated[i] ? -q.value : q.value));
+  const units = terms.map((q) => unitOf(q.unit));
+  if (holdsTemperature(units)) {
+    // A negative number of kelvins is a subtracted temperature.
+    const signs = units.map((u, i) =>
+      values[i] && isTemperatureReading(u) && u !== 'degC' && u !== 'degF'
+        ? values[i] < 0
+        : negated[i]
+    );
+    if (isTemperatureSum(units, signs)) {
+      const map = temperatureSumMap(units, signs);
+      if (!map) throw new TypeError('Incompatible units.');
+      const sum = values.reduce((acc, x, i) => {
+        const [n, d] = map.factors[i];
+        return acc + (n === d ? x : (x * Number(n)) / Number(d));
+      }, 0);
+      const offset = Number(map.offset[0]) / Number(map.offset[1]);
+      return new Quantity(sum + offset, map.unit);
+    }
+  }
+  let { unit } = terms[0];
+  if (terms.some((q) => q.unit !== unit)) {
+    let largest = 0;
+    for (const q of terms) {
+      const scale = scaleOf(q.unit);
+      if (scale > largest) [largest, unit] = [scale, q.unit];
+    }
+  }
+  return new Quantity(
+    values
+      .map((x, i) => new Quantity(x, terms[i].unit).as(unit).value)
+      .reduce((x, y) => x + y),
+    unit
+  );
 }
 
 function store(root: unknown[], ...args: unknown[]) {
@@ -567,12 +715,6 @@ function extremum(largest: boolean, xs: (number | Quantity | number[])[]) {
   if (!values.every((x) => typeof x === 'number'))
     return values.reduce((x, y) => ((largest ? x >= y : x <= y) ? x : y));
   return largest ? Math.max(...values) : Math.min(...values);
-}
-
-function groupBy(xs: unknown[], key: (x: unknown) => string) {
-  const groups: Record<string, unknown[]> = Object.create(null);
-  for (const x of xs) (groups[key(x)] ??= []).push(x);
-  return groups;
 }
 
 function unary(fn: (x: number) => number) {
@@ -611,8 +753,26 @@ export function machineRuntime(
     ? (s: string) =>
         machineText.Characters(s).map((c) => new MachineCharacter(c))
     : machineText.Characters;
-  function partition(xs: string | unknown[], size: number, step?: number) {
+  function partition(
+    xs: string | unknown[],
+    size: number | ((x: unknown) => unknown),
+    step?: number
+  ) {
     const items = elements(xs);
+    if (typeof size === 'function') {
+      // The elements that pass, then the others.
+      const groups: [unknown[], unknown[]] = [[], []];
+      for (const x of items) {
+        const passes = size(x);
+        // An error that the predicate gives is the value of the call.
+        if (passes instanceof Error) return passes;
+        // An element whose answer is absent does not pass.
+        if (typeof passes !== 'boolean' && !missing(passes))
+          throw new TypeError('Expected a boolean from the predicate.');
+        groups[passes === true ? 0 : 1].push(x);
+      }
+      return typeof xs === 'string' ? groups.map((g) => g.join('')) : groups;
+    }
     if (!Number.isSafeInteger(size) || !Number.isSafeInteger(step ?? 1))
       throw new TypeError('Expected integer window parameters.');
     const n = SYS_HELPERS.partitionSize(size);
@@ -666,9 +826,11 @@ export function machineRuntime(
     return result;
   }
   const add = (x: unknown, y: unknown) =>
-    x instanceof Quantity && y instanceof Quantity
-      ? new Quantity(x.value + y.as(x.unit).value, x.unit)
+    isQuantity(x) && isQuantity(y)
+      ? total([x, y], [false, false])
       : math.Add(x, y);
+  const multiply = (x: unknown, y: unknown) =>
+    factors([x, y]) ?? math.Multiply(x, y);
   // Balanced reduction bounds the depth of multiplication for long lists.
   function product(xs: unknown[], start: number, end: number): unknown {
     if (start === end) return 1;
@@ -859,7 +1021,16 @@ export function machineRuntime(
       Object.assign(Object.create(null), Object.fromEntries(entries)),
     Keys: Object.keys,
     Values: Object.values,
-    GroupBy: groupBy,
+    GroupBy(xs: string | unknown[], key: (x: unknown) => unknown) {
+      const groups: Record<string, unknown[]> = Object.create(null);
+      for (const x of elements(xs)) {
+        const k = key(x);
+        // An error that the key function gives is the value of the call.
+        if (k instanceof Error) return k;
+        (groups[keyText(k)] ??= []).push(x);
+      }
+      return groups;
+    },
     CountIf: (xs: unknown[], f: (x: unknown) => boolean) =>
       xs.filter(matches(f)).length,
     Contains: (xs: unknown[], x: unknown) => xs.some(matches(x)),
@@ -953,54 +1124,68 @@ export function machineRuntime(
       return tuple(1000 * (globalThis.performance.now() - start), result);
     },
     quantity: (x: number, u: UnitExpression) => new Quantity(x, u),
-    Negate: (x: unknown) =>
-      x instanceof Quantity ? new Quantity(-x.value, x.unit) : math.Negate(x),
-    Abs: (x: unknown) =>
-      x instanceof Quantity
+    Negate(x: unknown) {
+      x = kelvin(x);
+      return isQuantity(x) ? new Quantity(-x.value, x.unit) : math.Negate(x);
+    },
+    Abs(x: unknown) {
+      x = kelvin(x);
+      return isQuantity(x)
         ? new Quantity(Math.abs(x.value), x.unit)
-        : math.Abs(x),
+        : math.Abs(x);
+    },
     QuantityMagnitude: (x: Quantity) => x.value,
     Add: add,
     Subtract: (x: unknown, y: unknown) =>
-      x instanceof Quantity && y instanceof Quantity
-        ? new Quantity(x.value - y.as(x.unit).value, x.unit)
+      isQuantity(x) && isQuantity(y)
+        ? total([x, y], [false, true])
         : math.Subtract(x, y),
+    /** The sum of all the terms of nested sums when they are quantities and
+     * one is a temperature, and `undefined` otherwise. */
+    temperatures: (terms: unknown[], negated: boolean[]) =>
+      terms.every(isQuantity) &&
+      holdsTemperature(terms.map((q) => unitOf(q.unit)))
+        ? total(terms, negated)
+        : undefined,
     UnitConvert: (x: Quantity, u: UnitExpression) => x.as(u),
-    Multiply(...args: unknown[]) {
-      return args.reduce((x, y) => {
-        if (x instanceof Quantity && y instanceof Quantity)
-          return measured(x.value * y.value, [
-            'Multiply',
-            unitOf(x.unit),
-            unitOf(y.unit),
-          ]);
-        if (x instanceof Quantity && typeof y === 'number')
-          return new Quantity(x.value * y, x.unit);
-        if (y instanceof Quantity && typeof x === 'number')
-          return new Quantity(x * y.value, y.unit);
-        return math.Multiply(x, y);
-      });
-    },
-    Power: (x: unknown, y: number) =>
-      x instanceof Quantity
+    factors,
+    Multiply: (...args: unknown[]) => args.reduce(multiply),
+    Power(x: unknown, y: number) {
+      if (y === 1 && isQuantity(x)) return x;
+      x = kelvin(x);
+      return isQuantity(x)
         ? measured(x.value ** y, ['Power', unitOf(x.unit), y])
-        : math.Power(x, y),
-    Sqrt: (x: unknown) =>
-      x instanceof Quantity
+        : math.Power(x, y);
+    },
+    Sqrt(x: unknown) {
+      x = kelvin(x);
+      return isQuantity(x)
         ? measured(Math.sqrt(x.value), ['Power', unitOf(x.unit), 0.5])
-        : math.Sqrt(x),
-    Divide: (x: unknown, y: unknown) =>
-      x instanceof Quantity && y instanceof Quantity
-        ? measured(x.value / y.value, [
+        : math.Sqrt(x);
+    },
+    Divide(x: unknown, y: unknown) {
+      [x, y] = [kelvin(x), kelvin(y)];
+      // A dimensionless divisor of a temperature is a number.
+      if (
+        isQuantity(x) &&
+        isQuantity(y) &&
+        isTemperatureReading(unitOf(x.unit))
+      )
+        y = plainNumber(y);
+      if (isQuantity(x) && isQuantity(y))
+        return plainNumber(
+          measured(x.value / y.value, [
             'Divide',
             unitOf(x.unit),
             unitOf(y.unit),
           ])
-        : x instanceof Quantity && typeof y === 'number'
-          ? new Quantity(x.value / y, x.unit)
-          : y instanceof Quantity && typeof x === 'number'
-            ? measured(x / y.value, ['Power', unitOf(y.unit), -1])
-            : math.Divide(x, y),
+        );
+      if (isQuantity(x) && typeof y === 'number')
+        return new Quantity(x.value / y, x.unit);
+      if (isQuantity(y) && typeof x === 'number')
+        return measured(x / y.value, ['Power', unitOf(y.unit), -1]);
+      return math.Divide(x, y);
+    },
     Element: (x: unknown, xs: unknown[] | string) =>
       typeof xs === 'string'
         ? machineText.Characters(xs).includes(String(x))
@@ -1035,7 +1220,7 @@ export function machineRuntime(
     store,
     increment(xs: unknown[], indices: number[], rhs: () => unknown) {
       const old = machineLists.At(xs, ...indices);
-      return assignAt(xs, ...indices, math.Add(old, rhs()));
+      return assignAt(xs, ...indices, add(old, rhs()));
     },
     longCells,
     viewOf,
@@ -1122,7 +1307,9 @@ export function machineRuntime(
       for (const item of typeof xs === 'string'
         ? machineText.Characters(xs)
         : xs) {
-        const key = text(item);
+        // An element that is an error is the value of the call.
+        if (item instanceof Error) return item;
+        const key = keyText(item);
         counts[key] = (counts[key] ?? 0) + 1;
       }
       return counts;
@@ -1135,8 +1322,17 @@ export function machineRuntime(
     ...machineSets(equal),
     ...machineLogic,
     Sum: (xs: unknown[]) =>
-      xs.every((x) => typeof x === 'number') ? sum(xs) : xs.reduce(add),
-    Product: (xs: unknown[]) => product(xs, 0, xs.length),
+      xs.every((x) => typeof x === 'number')
+        ? sum(xs)
+        : xs.every(isQuantity)
+          ? total(xs, Array(xs.length).fill(false))
+          : xs.reduce(add),
+    // The interpreter multiplies quantities from left to right, and the order
+    // decides which factors scale a temperature.
+    Product: (xs: unknown[]) =>
+      xs.some(isQuantity)
+        ? xs.map(kelvin).reduce(multiply)
+        : product(xs, 0, xs.length),
     Max: (...xs: (number | number[])[]) => extremum(true, xs),
     Min: (...xs: (number | number[])[]) => extremum(false, xs),
   };

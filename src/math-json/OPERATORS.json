@@ -8058,7 +8058,7 @@
       "idempotent": false,
       "lazy": true,
       "broadcastable": false,
-      "description": "Return the greatest common divisor of two polynomials, with leading coefficient 1.",
+      "description": "Return the greatest common divisor of two polynomials, with leading coefficient 1. The call stays unevaluated when an operand is not a polynomial in the variable.",
       "examples": [
         "PolynomialGCD(x^2 - 1, x^2 + 2x + 1, x)"
       ]

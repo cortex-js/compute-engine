@@ -49,10 +49,7 @@ describe('UNITS LIBRARY', () => {
   });
 
   test('QuantityMagnitude evaluates to the numeric part', () => {
-    const expr = engine.expr([
-      'QuantityMagnitude',
-      ['Quantity', 5, 'm'],
-    ]);
+    const expr = engine.expr(['QuantityMagnitude', ['Quantity', 5, 'm']]);
     const result = expr.evaluate();
     expect(result.re).toBe(5);
   });
@@ -132,9 +129,7 @@ describe('UNIT REGISTRY', () => {
 
 describe('QUANTITY ARITHMETIC', () => {
   test('Scalar multiplication', () => {
-    const expr = engine
-      .expr(['Multiply', 2, ['Quantity', 5, 'kg']])
-      .evaluate();
+    const expr = engine.expr(['Multiply', 2, ['Quantity', 5, 'kg']]).evaluate();
     expect(expr.operator).toBe('Quantity');
     expect(expr.op1.re).toBe(10);
     expect(expr.op2.symbol).toBe('kg');
@@ -186,9 +181,7 @@ describe('QUANTITY ARITHMETIC', () => {
   });
 
   test('Power of quantity', () => {
-    const expr = engine
-      .expr(['Power', ['Quantity', 3, 'm'], 2])
-      .evaluate();
+    const expr = engine.expr(['Power', ['Quantity', 3, 'm'], 2]).evaluate();
     expect(expr.operator).toBe('Quantity');
     expect(expr.op1.re).toBe(9);
   });
@@ -270,9 +263,7 @@ describe('compound unit cancellation', () => {
   });
 
   test('scalar / Quantity keeps negative Power unit form (6 / (2 in))', () => {
-    const expr = engine
-      .expr(['Divide', 6, ['Quantity', 2, 'in']])
-      .evaluate();
+    const expr = engine.expr(['Divide', 6, ['Quantity', 2, 'in']]).evaluate();
     expect(expr.operator).toBe('Quantity');
     expect(expr.op1.re).toBe(3);
     expect(boxedToUnitExpression(expr.op2)).toEqual(['Power', 'in', -1]);
@@ -304,13 +295,35 @@ describe('UnitConvert with the target omitted', () => {
   const ce = new ComputeEngine();
 
   test.each([
-    ['in', 'cm'], ['ft', 'm'], ['yd', 'm'], ['mi', 'km'], ['nmi', 'km'],
-    ['oz', 'g'], ['lb', 'kg'], ['gal', 'L'], ['galImp', 'L'], ['qt', 'L'],
-    ['pt', 'mL'], ['cup', 'mL'], ['flOzUS', 'mL'], ['tbsp', 'mL'],
-    ['tsp', 'mL'], ['acre', 'ha'], ['lbf', 'N'], ['kgf', 'N'],
-    ['psi', 'kPa'], ['mmHg', 'kPa'], ['atm', 'kPa'], ['hp', 'kW'],
-    ['cal', 'J'], ['kcal', 'kJ'], ['degF', 'degC'], ['kn', 'km/h'],
-    ['mi/h', 'km/h'], ['ft/s', 'm/s'], ['lb/ft^2', 'kg/m^2'],
+    ['in', 'cm'],
+    ['ft', 'm'],
+    ['yd', 'm'],
+    ['mi', 'km'],
+    ['nmi', 'km'],
+    ['oz', 'g'],
+    ['lb', 'kg'],
+    ['gal', 'L'],
+    ['galImp', 'L'],
+    ['qt', 'L'],
+    ['pt', 'mL'],
+    ['cup', 'mL'],
+    ['flOzUS', 'mL'],
+    ['tbsp', 'mL'],
+    ['tsp', 'mL'],
+    ['acre', 'ha'],
+    ['lbf', 'N'],
+    ['kgf', 'N'],
+    ['psi', 'kPa'],
+    ['mmHg', 'kPa'],
+    ['atm', 'kPa'],
+    ['hp', 'kW'],
+    ['cal', 'J'],
+    ['kcal', 'kJ'],
+    ['degF', 'degC'],
+    ['kn', 'km/h'],
+    ['mi/h', 'km/h'],
+    ['ft/s', 'm/s'],
+    ['lb/ft^2', 'kg/m^2'],
   ])('%s defaults to %s', async (source, target) => {
     const q = ce.box(['Quantity', 2, { str: source }]);
     const call = ce.box(['UnitConvert', q]);
@@ -322,11 +335,20 @@ describe('UnitConvert with the target omitted', () => {
   });
 
   test('the magnitude does not select the target', () => {
-    for (const mag of [0, 0.1, -500, 'x', 'PositiveInfinity', ['Measurement', 5, 0.1]]) {
+    for (const mag of [
+      0,
+      0.1,
+      -500,
+      'x',
+      'PositiveInfinity',
+      ['Measurement', 5, 0.1],
+    ]) {
       const q = ce.box(['Quantity', mag, 'mi']);
       const result = ce.box(['UnitConvert', q]).evaluate();
       expect(result.op2.symbol).toBe('km');
-      expect(result.json).toEqual(ce.box(['UnitConvert', q, 'km']).evaluate().json);
+      expect(result.json).toEqual(
+        ce.box(['UnitConvert', q, 'km']).evaluate().json
+      );
     }
   });
 
@@ -339,15 +361,17 @@ describe('UnitConvert with the target omitted', () => {
   test.each(['USD', 'cent', 'widget', 'degF/h', 'kn/s', 'ft/yd'])(
     '%s needs an explicit target',
     (unit) => {
-      expect(ce.box(['UnitConvert', ['Quantity', 1, { str: unit }]])
-        .evaluate().json).toEqual(['Error', "'missing'", "'unit'"]);
+      expect(
+        ce.box(['UnitConvert', ['Quantity', 1, { str: unit }]]).evaluate().json
+      ).toEqual(['Error', "'missing'", "'unit'"]);
     }
   );
 
   test('only one or two arguments are accepted', () => {
     expect(ce.box(['UnitConvert']).isValid).toBe(false);
-    expect(ce.box(['UnitConvert', ['Quantity', 1, 'mi'], 'm', 'ft']).isValid)
-      .toBe(false);
+    expect(
+      ce.box(['UnitConvert', ['Quantity', 1, 'mi'], 'm', 'ft']).isValid
+    ).toBe(false);
   });
 });
 
@@ -442,13 +466,22 @@ describe('COMMON NON-SI UNITS', () => {
       'True'
     );
     // 1 hp is 745.69987158227022 W; the machine number of its scale is
-    // 745.6998715822702.
+    // 745.6998715822702. It is the result of `1 hp |> W`, so it is equal to
+    // 1 hp (CE-4479). The exact number with these digits is not.
     expect(eq('1\\,\\mathrm{hp} = 745.69987158227022\\,\\mathrm{W}')).toBe(
       'True'
     );
     expect(eq('1\\,\\mathrm{hp} = 745.6998715822702\\,\\mathrm{W}')).toBe(
+      'True'
+    );
+    expect(eq('1\\,\\mathrm{hp} = 745.6998715822703\\,\\mathrm{W}')).toBe(
       'False'
     );
+    expect(
+      eq(
+        '1\\,\\mathrm{hp} = \\frac{7456998715822702}{10000000000000}\\,\\mathrm{W}'
+      )
+    ).toBe('False');
   });
 });
 
@@ -565,19 +598,19 @@ describe('A COMPLEX MAGNITUDE KEEPS ITS IMAGINARY PART', () => {
 
   test('a conversion by a float factor', () => {
     expect(ev(['UnitConvert', ['Quantity', z, 'm'], 'in'])).toBe(
-      '(39.37007874015748 + 39.37007874015748i) in'
+      'quantity((39.37007874015748 + 39.37007874015748i), inch)'
     );
     expect(
       ev(['UnitConvert', ['Quantity', ['Complex', 1.5, 1], 'm'], 'in'])
-    ).toBe('(59.05511811023622 + 39.37007874015748i) in');
+    ).toBe('quantity((59.05511811023622 + 39.37007874015748i), inch)');
     expect(ev(['UnitConvert', ['Quantity', z, 'Np'], 'dB'])).toBe(
-      '(8.685889638065037 + 8.685889638065037i) dB'
+      'quantity((8.685889638065037 + 8.685889638065037i), dB)'
     );
   });
 
   test('a conversion with an offset', () => {
     expect(ev(['UnitConvert', ['Quantity', z, 'degC'], 'degF'])).toBe(
-      '(33.8 + 1.8i) degF'
+      'quantity((33.8 + 1.8i), degF)'
     );
   });
 
@@ -588,7 +621,7 @@ describe('A COMPLEX MAGNITUDE KEEPS ITS IMAGINARY PART', () => {
         ['Quantity', z, ['Divide', 'm', 's']],
         ['Divide', 'km', 'h'],
       ])
-    ).toBe('(3.6 + 3.6i) km/h');
+    ).toBe('quantity((3.6 + 3.6i), km/h)');
   });
 
   test('UnitSimplify by a float scale', () => {
@@ -597,12 +630,12 @@ describe('A COMPLEX MAGNITUDE KEEPS ITS IMAGINARY PART', () => {
         'UnitSimplify',
         ['Quantity', z, ['Multiply', 'g', 'm', ['Power', 's', -2]]],
       ])
-    ).toBe('(0.001 + 0.001i) N');
+    ).toBe('quantity((0.001 + 0.001i), N)');
   });
 
   test('a sum that converts the complex operand', () => {
     expect(ev(['Add', ['Quantity', z, 'in'], ['Quantity', 1.5, 'm']])).toBe(
-      '(1.5254 + 0.0254i) m'
+      'quantity((1.5254 + 0.0254i), m)'
     );
     expect(
       ev([
@@ -610,7 +643,7 @@ describe('A COMPLEX MAGNITUDE KEEPS ITS IMAGINARY PART', () => {
         ['Quantity', 1, ['Divide', 'm', 's']],
         ['Quantity', z, ['Divide', 'km', 'h']],
       ])
-    ).toBe('(1.2777777777777778 + 0.2777777777777778i) m/s');
+    ).toBe('quantity((1.2777777777777778 + 0.2777777777777778i), m/s)');
   });
 });
 
@@ -622,19 +655,14 @@ describe('COMPOUND UNITS', () => {
   });
 
   test('Dimension of m/s^2', () => {
-    expect(
-      getExpressionDimension(['Divide', 'm', ['Power', 's', 2]])
-    ).toEqual([1, 0, -2, 0, 0, 0, 0, 0, 0]);
+    expect(getExpressionDimension(['Divide', 'm', ['Power', 's', 2]])).toEqual([
+      1, 0, -2, 0, 0, 0, 0, 0, 0,
+    ]);
   });
 
   test('Dimension of kg*m*s^-2 (newton)', () => {
     expect(
-      getExpressionDimension([
-        'Multiply',
-        'kg',
-        'm',
-        ['Power', 's', -2],
-      ])
+      getExpressionDimension(['Multiply', 'kg', 'm', ['Power', 's', -2]])
     ).toEqual([1, 1, -2, 0, 0, 0, 0, 0, 0]);
   });
 
@@ -881,7 +909,8 @@ describe('LATEX SERIALIZATION', () => {
 
   test('Compound unit', () => {
     const expr = engine.expr([
-      'Quantity', 9.8,
+      'Quantity',
+      9.8,
       ['Divide', 'm', ['Power', 's', 2]],
     ]);
     expect(expr.latex).toBe('9.8\\,\\mathrm{m/s^{2}}');
@@ -927,20 +956,21 @@ describe('SIUNITX PARSING', () => {
 
 describe('UNIT SIMPLIFY', () => {
   test('kg⋅m⋅s⁻² simplifies to N', () => {
-    const expr = engine.expr([
-      'UnitSimplify',
-      ['Quantity', 100, ['Multiply', 'kg', 'm', ['Power', 's', -2]]],
-    ]).evaluate();
+    const expr = engine
+      .expr([
+        'UnitSimplify',
+        ['Quantity', 100, ['Multiply', 'kg', 'm', ['Power', 's', -2]]],
+      ])
+      .evaluate();
     expect(expr.operator).toBe('Quantity');
     expect(expr.op1.re).toBe(100);
     expect(expr.op2.symbol).toBe('N');
   });
 
   test('No simpler form returns unchanged', () => {
-    const expr = engine.expr([
-      'UnitSimplify',
-      ['Quantity', 5, ['Divide', 'kg', 'L']],
-    ]).evaluate();
+    const expr = engine
+      .expr(['UnitSimplify', ['Quantity', 5, ['Divide', 'kg', 'L']]])
+      .evaluate();
     expect(expr.operator).toBe('Quantity');
     expect(expr.op1.re).toBe(5);
     // kg/L has dimension [0, 1, 0, 0, 0, 0, 0, 0, 0] - [3, 0, 0, 0, 0, 0, 0, 0, 0] = [-3, 1, 0, 0, 0, 0, 0, 0, 0]
@@ -970,16 +1000,12 @@ describe('UNIT DIMENSION', () => {
 
 describe('ANGULAR UNITS', () => {
   test('Sin of Quantity in degrees', () => {
-    const expr = engine
-      .expr(['Sin', ['Quantity', 90, 'deg']])
-      .evaluate();
+    const expr = engine.expr(['Sin', ['Quantity', 90, 'deg']]).evaluate();
     expect(expr.re).toBe(1);
   });
 
   test('Sin of Quantity in radians', () => {
-    const expr = engine
-      .expr(['Sin', ['Quantity', Math.PI / 2, 'rad']])
-      .N();
+    const expr = engine.expr(['Sin', ['Quantity', Math.PI / 2, 'rad']]).N();
     expect(expr.re).toBeCloseTo(1);
   });
 
@@ -1118,40 +1144,37 @@ describe('INCOMPATIBLE UNIT CONVERT', () => {
 
 describe('COMPOUND UNIT QUERIES', () => {
   test('IsCompatibleUnit with compound units: m/s vs km/h', () => {
-    const expr = engine.expr([
-      'IsCompatibleUnit',
-      ['Divide', 'm', 's'],
-      ['Divide', 'km', 'h'],
-    ]).evaluate();
+    const expr = engine
+      .expr(['IsCompatibleUnit', ['Divide', 'm', 's'], ['Divide', 'km', 'h']])
+      .evaluate();
     expect(expr.symbol).toBe('True');
   });
 
   test('IsCompatibleUnit compound vs simple: J vs kg*m^2/s^2', () => {
-    const expr = engine.expr([
-      'IsCompatibleUnit',
-      'J',
-      ['Divide', ['Multiply', 'kg', ['Power', 'm', 2]], ['Power', 's', 2]],
-    ]).evaluate();
+    const expr = engine
+      .expr([
+        'IsCompatibleUnit',
+        'J',
+        ['Divide', ['Multiply', 'kg', ['Power', 'm', 2]], ['Power', 's', 2]],
+      ])
+      .evaluate();
     expect(expr.symbol).toBe('True');
   });
 
   test('IsCompatibleUnit incompatible compounds: m/s vs kg*m', () => {
-    const expr = engine.expr([
-      'IsCompatibleUnit',
-      ['Divide', 'm', 's'],
-      ['Multiply', 'kg', 'm'],
-    ]).evaluate();
+    const expr = engine
+      .expr(['IsCompatibleUnit', ['Divide', 'm', 's'], ['Multiply', 'kg', 'm']])
+      .evaluate();
     expect(expr.symbol).toBe('False');
   });
 
   test('UnitDimension of compound unit m/s^2', () => {
-    const expr = engine.expr([
-      'UnitDimension',
-      ['Divide', 'm', ['Power', 's', 2]],
-    ]).evaluate();
+    const expr = engine
+      .expr(['UnitDimension', ['Divide', 'm', ['Power', 's', 2]]])
+      .evaluate();
     expect(expr.operator).toBe('List');
     // [1, 0, -2, 0, 0, 0, 0, 0, 0] = acceleration
-    expect(expr.op1.re).toBe(1);  // length
+    expect(expr.op1.re).toBe(1); // length
   });
 });
 
@@ -1182,7 +1205,7 @@ describe('ADDITIONAL PHYSICS CONSTANTS', () => {
   test('Gravitational constant', () => {
     const expr = engine.expr('GravitationalConstant').evaluate();
     expect(expr.operator).toBe('Quantity');
-    expect(expr.op1.re).toBeCloseTo(6.67430e-11);
+    expect(expr.op1.re).toBeCloseTo(6.6743e-11);
   });
 
   test('Stefan-Boltzmann constant', () => {
@@ -1237,9 +1260,7 @@ describe('INTEGRATION', () => {
 
 describe('NEGATE QUANTITIES', () => {
   test('Negate a simple quantity', () => {
-    const expr = engine
-      .expr(['Negate', ['Quantity', 5, 'm']])
-      .evaluate();
+    const expr = engine.expr(['Negate', ['Quantity', 5, 'm']]).evaluate();
     expect(expr.operator).toBe('Quantity');
     expect(expr.op1.re).toBe(-5);
     expect(expr.op2.symbol).toBe('m');
@@ -1312,9 +1333,7 @@ describe('FRACTIONAL POWERS ON QUANTITIES', () => {
   });
 
   test('Sqrt of non-power unit gives fractional exponent', () => {
-    const expr = engine
-      .expr(['Sqrt', ['Quantity', 4, 'm']])
-      .evaluate();
+    const expr = engine.expr(['Sqrt', ['Quantity', 4, 'm']]).evaluate();
     expect(expr.operator).toBe('Quantity');
     expect(expr.op1.re).toBe(2);
     // The unit is m^(1/2), whose canonical form is Sqrt(m): the tree that
@@ -1323,9 +1342,7 @@ describe('FRACTIONAL POWERS ON QUANTITIES', () => {
   });
 
   test('Power(quantity, 2) squares the unit', () => {
-    const expr = engine
-      .expr(['Power', ['Quantity', 3, 'm'], 2])
-      .evaluate();
+    const expr = engine.expr(['Power', ['Quantity', 3, 'm'], 2]).evaluate();
     expect(expr.operator).toBe('Quantity');
     expect(expr.op1.re).toBe(9);
     expect(expr.op2.operator).toBe('Power');
@@ -1334,18 +1351,14 @@ describe('FRACTIONAL POWERS ON QUANTITIES', () => {
 
 describe('MULTIPLY QUANTITY ORDERINGS', () => {
   test('scalar * quantity', () => {
-    const expr = engine
-      .expr(['Multiply', 2, ['Quantity', 5, 'm']])
-      .evaluate();
+    const expr = engine.expr(['Multiply', 2, ['Quantity', 5, 'm']]).evaluate();
     expect(expr.operator).toBe('Quantity');
     expect(expr.op1.re).toBe(10);
     expect(expr.op2.symbol).toBe('m');
   });
 
   test('quantity * scalar', () => {
-    const expr = engine
-      .expr(['Multiply', ['Quantity', 5, 'm'], 2])
-      .evaluate();
+    const expr = engine.expr(['Multiply', ['Quantity', 5, 'm'], 2]).evaluate();
     expect(expr.operator).toBe('Quantity');
     expect(expr.op1.re).toBe(10);
     expect(expr.op2.symbol).toBe('m');
@@ -1420,7 +1433,8 @@ describe('LATEX ROUND-TRIP COMPOUND UNITS', () => {
 
   test('m/s^2 serializes correctly', () => {
     const expr = engine.expr([
-      'Quantity', 9.8,
+      'Quantity',
+      9.8,
       ['Divide', 'm', ['Power', 's', 2]],
     ]);
     expect(expr.latex).toBe('9.8\\,\\mathrm{m/s^{2}}');
@@ -1428,7 +1442,8 @@ describe('LATEX ROUND-TRIP COMPOUND UNITS', () => {
 
   test('kg*m*s^-2 serializes with cdot', () => {
     const expr = engine.expr([
-      'Quantity', 100,
+      'Quantity',
+      100,
       ['Multiply', 'kg', 'm', ['Power', 's', -2]],
     ]);
     // Negative exponent in Multiply → converted to fraction form
@@ -1569,11 +1584,18 @@ describe('QUANTITY COMPARISON', () => {
 
 describe('DIMENSIONS EQUAL / IS DIMENSIONLESS', () => {
   test('Same dimension vectors are equal', () => {
-    expect(dimensionsEqual([1, 0, -2, 0, 0, 0, 0, 0, 0], [1, 0, -2, 0, 0, 0, 0, 0, 0])).toBe(true);
+    expect(
+      dimensionsEqual(
+        [1, 0, -2, 0, 0, 0, 0, 0, 0],
+        [1, 0, -2, 0, 0, 0, 0, 0, 0]
+      )
+    ).toBe(true);
   });
 
   test('Different dimension vectors are not equal', () => {
-    expect(dimensionsEqual([1, 0, 0, 0, 0, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0, 0, 0, 0])).toBe(false);
+    expect(
+      dimensionsEqual([1, 0, 0, 0, 0, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0, 0, 0, 0])
+    ).toBe(false);
   });
 
   test('Zero vector is dimensionless', () => {
@@ -1610,7 +1632,11 @@ describe('BOXED TO UNIT EXPRESSION', () => {
   });
 
   test('Nested compound expression', () => {
-    const expr = engine.expr(['Divide', ['Multiply', 'kg', 'm'], ['Power', 's', 2]]);
+    const expr = engine.expr([
+      'Divide',
+      ['Multiply', 'kg', 'm'],
+      ['Power', 's', 2],
+    ]);
     const ue = boxedToUnitExpression(expr);
     expect(ue).toEqual(['Divide', ['Multiply', 'kg', 'm'], ['Power', 's', 2]]);
   });
@@ -1729,8 +1755,10 @@ describe('ADDED UNITS (yd, qt, pt, cup, wk)', () => {
 
   test('regional volume definitions and the mass ounce stay distinct', () => {
     expect(exactUnitConversion('flOzUS', 'gal')?.factor).toEqual([1n, 128n]);
-    expect(exactUnitConversion('galImp', 'L')?.factor)
-      .toEqual([454609n, 100000n]);
+    expect(exactUnitConversion('galImp', 'L')?.factor).toEqual([
+      454609n,
+      100000n,
+    ]);
     expect(convertUnit(4.54609, 'L', 'galImp')).toBeCloseTo(1, 14);
     expect(convertUnit(1, 'flOzUS', 'oz')).toBeNull();
     expect(convertUnit(1, 'galImp', 'lb')).toBeNull();
@@ -1887,7 +1915,11 @@ describe('QUANTITY TIMES A SYMBOL', () => {
 
   test('quantity times an undeclared symbol', () => {
     const expr = ce.box(['Multiply', ['Quantity', 3, 'm'], 'x']);
-    expect(expr.evaluate().json).toEqual(['Quantity', ['Multiply', 3, 'x'], 'm']);
+    expect(expr.evaluate().json).toEqual([
+      'Quantity',
+      ['Multiply', 3, 'x'],
+      'm',
+    ]);
     expect(expr.N().json).toEqual(['Quantity', ['Multiply', 3, 'x'], 'm']);
   });
 
@@ -1945,9 +1977,11 @@ describe('QUANTITY TIMES A SYMBOL', () => {
       ['Negate', 'x'],
       'm',
     ]);
-    expect(evalJson(['Sqrt', ['Quantity', 'x', ['Power', 'm', 2]]])).toEqual(
-      ['Quantity', ['Sqrt', 'x'], 'm']
-    );
+    expect(evalJson(['Sqrt', ['Quantity', 'x', ['Power', 'm', 2]]])).toEqual([
+      'Quantity',
+      ['Sqrt', 'x'],
+      'm',
+    ]);
   });
 
   test('a symbolic exponent leaves the power unevaluated', () => {
@@ -2054,9 +2088,11 @@ describe('REPEATED UNIT FACTORS IN A PRODUCT', () => {
   });
 
   test('the cube root of an exact magnitude is exact', () => {
-    expect(
-      evalJson(['Root', ['Quantity', 8, ['Power', 'm', 3]], 3])
-    ).toEqual(['Quantity', 2, 'm']);
+    expect(evalJson(['Root', ['Quantity', 8, ['Power', 'm', 3]], 3])).toEqual([
+      'Quantity',
+      2,
+      'm',
+    ]);
     const expr = ce.box(['Root', ['Quantity', 2, ['Power', 'm', 3]], 3]);
     expect(expr.evaluate().json).toEqual(['Quantity', ['Root', 2, 3], 'm']);
     // `.N()` gives a float magnitude.
@@ -2069,9 +2105,9 @@ describe('REPEATED UNIT FACTORS IN A PRODUCT', () => {
 
   test('the cube root of a symbolic magnitude', () => {
     // `Root(x, 3)` alone evaluates to `["Root", "x", 3]`.
-    expect(
-      evalJson(['Root', ['Quantity', 'x', ['Power', 'm', 3]], 3])
-    ).toEqual(['Quantity', ['Root', 'x', 3], 'm']);
+    expect(evalJson(['Root', ['Quantity', 'x', ['Power', 'm', 3]], 3])).toEqual(
+      ['Quantity', ['Root', 'x', 3], 'm']
+    );
   });
 
   test('a unit takes its canonical form', () => {
@@ -2286,8 +2322,9 @@ describe('LOGARITHMIC UNITS (dB, Np)', () => {
 
 describe('Information and data rates', () => {
   test('information is independent of frequency, ratios and currency', () => {
-    expect(engine.expr(['UnitDimension', { str: 'MiB/s' }]).evaluate().json)
-      .toEqual(['List', 0, 0, -1, 0, 0, 0, 0, 0, 1]);
+    expect(
+      engine.expr(['UnitDimension', { str: 'MiB/s' }]).evaluate().json
+    ).toEqual(['List', 0, 0, -1, 0, 0, 0, 0, 0, 1]);
     expect(convertCompoundUnit(1, ['Divide', 'B', 's'], 'Hz')).toBeNull();
     expect(areCompatibleUnits('bit', 'percent')).toBe(false);
     expect(areCompatibleUnits('bit', 'USD')).toBe(false);
@@ -2307,7 +2344,11 @@ describe('Information and data rates', () => {
 
   test('large binary multiples keep every bit', () => {
     expect(exactUnitConversion('YiB', 'bit')?.factor).toEqual([2n ** 83n, 1n]);
-    expect(engine.expr(['UnitConvert', ['Quantity', 1, 'EiB'], 'B'])
-      .evaluate().toString()).toBe('1152921504606846976 B');
+    expect(
+      engine
+        .expr(['UnitConvert', ['Quantity', 1, 'EiB'], 'B'])
+        .evaluate()
+        .toString()
+    ).toBe('1152921504606846976 B');
   });
 });

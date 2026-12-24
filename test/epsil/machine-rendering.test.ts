@@ -363,6 +363,123 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// CE-4505: the type of `ys > 3` is a boolean, and `ys` can be a list.
+test('a parameter with no type maps over the long list it receives', () => {
+  const compared = '[false,false,false,true,true,...,true,true,true,true,true]';
+  expect(
+    printed('function f(ys) { ys > 3 }\nprint(f(listFrom(1..110)))\n42')
+  ).toEqual({ interpreted: [compared], compiled: [compared], value: 42 });
+  const sums = '[2,3,4,5,6,...,107,108,109,110,111]';
+  expect(
+    printed('function show(ys) { print(ys + 1) }\nshow(1..110)\n42')
+  ).toEqual({ interpreted: [sums], compiled: [sums], value: 42 });
+});
+
+test.each([
+  [
+    'other operators',
+    'function f(ys) { print(-ys, !(ys > 3), "{ys}", ys * 2 > 3) }\nf(1..110)\nf(4)',
+  ],
+  [
+    'a list of numbers and a range',
+    'function f(ys) { ys + 1 }\nfunction g(z) { print(f(z)) }\n' +
+      'print(f(5), f(1..110), f(xs))\ng(xs)\ng(1..110)\nprint(f(1..110))',
+  ],
+  [
+    'an assignment',
+    'function f(ys) { let a = ys > 3\nprint(a) }\nf(xs)\nf(1..110)\n' +
+      'function g(ys) { ys > 3 }\nlet b = g(xs)\nprint(b)',
+  ],
+  [
+    'a function that calls another one',
+    'function f(ys) { ys > 3 }\nfunction g(zs) { f(zs) }\nlet h = f\n' +
+      'print(g(xs), h(xs), g(1))',
+  ],
+  [
+    'a function given to a function',
+    'function twice(g, x) { g(g(x)) }\nfunction next(x) { x + 1 }\n' +
+      'print(twice(next, 1..110))',
+  ],
+  [
+    'a branch',
+    'function f(ys, k) { if k > 0 { ys > k } else { ys < 3 } }\n' +
+      'print(f(xs, 3), f(xs, 0), f(2, 1))',
+  ],
+  [
+    'a call that prints its argument',
+    'function show(z) { print(z) }\nfunction f(ys) { show(ys > 3) }\n' +
+      'f(1..110)\nf(4)',
+  ],
+  [
+    'views in a view',
+    'function t(ys) { [ys * k for k in 1..3] }\n' +
+      'function u(ys) { map(k => ys > k, 1..3) }\nprint(t(1..110), u(xs), t(2))',
+  ],
+  ['a default value', 'function f(ys = 3) { ys > 3 }\nprint(f(), f(1..110))'],
+  // The calls do not all give the same kind of value.
+  [
+    'a function called with a range and a number',
+    'function f(ys) { print(ys + 1) }\nf(1..110)\nf(3)',
+  ],
+  [
+    'other operators on a range and a number',
+    'function f(ys) { print(ys - 1, 2 - ys, floor(ys * 0.5), abs(ys - 5)) }\n' +
+      'f(1..110)\nf(3)\nf(1..5)',
+  ],
+  [
+    'a function that only a `map` or a pipe calls',
+    'function f(ys) { ys + 1 }\nfunction g(ys) { print(ys > 3) }\n' +
+      'function h(ys) { ys > 3 }\nlet rows = [1..110, 1..12]\n' +
+      'print(map(f, rows), rows |> map(h), rows |> h)\nprint(map(g, rows))',
+  ],
+  [
+    'a function literal over the rows of a parameter',
+    'function g(rows) { map(r => r > 3, rows) }\nprint(g([1..110, 1..4]))',
+  ],
+  [
+    'a pipe into the name of an operator',
+    'function f(ys) { abs(ys) |> abs }\nprint(f(1..110), f(xs), f(3))\n' +
+      'let r = f(1..4)\nfor x in r { print(x) }\nprint(1..110 |> abs)',
+  ],
+  [
+    'a list that a pipe gives to a function',
+    'function f(v) { v * 2 }\nprint(f(1..110 |> abs), f(xs |> abs), f(2))\n' +
+      'print(listFrom(f(1..110 |> abs)), f(listFrom(1..4 |> abs)))',
+  ],
+  [
+    'a piped list in the place of `_`',
+    'function show(row, k) { print(row > 3)\nk }\nlet rows = [1..110, 1..12]\n' +
+      'let r = listFrom(rows |> map(show, _, 1..2))',
+  ],
+  [
+    'a spread argument',
+    'function f(ys, k) { print(ys + k) }\nlet a = [1..110, 2]\nf(...a)\n' +
+      'f(...[1, 2])',
+  ],
+  [
+    'a function that a `map` also calls',
+    'function f(ys) { ys + 1 }\nprint(map(f, [1, 2]), f(1..110))\n' +
+      'function g(ys) { print(ys + 1) }\ng(1..110)\nprint(map(g, [1, 2]))',
+  ],
+  [
+    'a recursive call with another argument',
+    'function f(ys, n) { if n == 0 { ys } else { f(ys + 1, n - 1) } }\n' +
+      'print(f(1..110, 2), f(1, 2))',
+  ],
+  [
+    'an operator that gives one value',
+    'function f(ys) { max(ys) + 1 }\nfunction g(ys) { ys > max(ys, 3) }\n' +
+      'print(f(1..110), g(1..110))',
+  ],
+])(
+  'a parameter with no type prints as in the interpreter: %s',
+  (_name, source) => {
+    const { interpreted, compiled } = printed(long + source + '\n42');
+    expect(interpreted.length).toBeGreaterThan(0);
+    expect(compiled).toEqual(interpreted);
+  }
+);
+
 // The text of a list, a tuple or a record writes a range that it holds as
 // `1..11` (CE-4297).
 test('a function prints the ranges of its argument as ranges', () => {
@@ -544,6 +661,63 @@ test.each([
     'let s = "{quantity(3, "m")} {arrayFrom([1])}"\nprint(s)',
   ],
   ['the keys of `counts`', 'print(counts([quantity(3, "m")]))'],
+  // CE-4513: a key is the text of the MathJSON value, not the text that
+  // `print` writes.
+  ['a group named by a condition', 'print(groupBy([1, 5], x => x > 3))'],
+  [
+    'a read of a group named by a condition',
+    'let g = groupBy([1, 5], x => x > 3)\nprint(g["True"], g["False"], keys(g))',
+  ],
+  [
+    'the count of a condition, an absent value and a list',
+    'print(counts([1 > 0, 1 > 2, 1 > 0]), counts([missing, 1]), counts([[1 > 0, "a"]]))',
+  ],
+  [
+    'groups named by numbers',
+    'print(groupBy([1, -2, 0.5], x => x), groupBy([1, 2], x => (-oo)))',
+  ],
+  [
+    'groups named by strings and characters',
+    'print(groupBy(["ab", "ac"], x => x), groupBy(["ab", "ac"], x => x[1]))',
+  ],
+  [
+    'groups named by a tuple, a list or a set',
+    'print(groupBy([1, 2], x => (x > 1, "a", x)), groupBy([1, 2], x => [[x], ["a"]]), groupBy([1, 2], x => Set(x, 2)))',
+  ],
+  [
+    'groups named by sorted characters',
+    'print(groupBy(["listen", "silent", "abc"], w => sort(characters(w))))',
+  ],
+  [
+    'groups named by an absent value',
+    'print(groupBy([1, 5], x => if x > 3 {"a"}), groupBy([1, 2], x => nothing), groupBy([1, 2], x => (missing, nothing, x)))',
+  ],
+  [
+    'groups named by a record, a quantity or a complex number',
+    'print(groupBy([1, 2], x => ({a: x > 1})), groupBy([1, 2], x => quantity(x, "m")), groupBy([1, 2], x => x + 2i))',
+  ],
+  [
+    'groups named by a range',
+    'print(groupBy([1, 2], x => 1..12), groupBy([1, 2], x => (1..x, 1)))',
+  ],
+  [
+    'groups named by an array',
+    'print(groupBy([1, 2], x => arrayFrom([x > 1], "boolean")))',
+  ],
+  [
+    'groups named by a constructor',
+    'type C = red | green\ntype T = lit(b: boolean) | nil\n' +
+      'print(groupBy([1, 2], x => if x > 1 {green} else {red}), groupBy([1, 2], x => [green]), ' +
+      'groupBy([1, 2], x => lit(x > 1)), counts([red]))',
+  ],
+  [
+    'groups named by a list of a constructor with no quotes',
+    'type C = a | alpha\nprint(groupBy([1, 2], x => [a]), groupBy([1, 2], x => (alpha, a)), groupBy([1, 2], x => ({k: a})))',
+  ],
+  [
+    'groups named as a member of a JavaScript object',
+    'print(groupBy(["constructor", "__proto__"], x => x))',
+  ],
   ['infinity', 'print(-infinity, "{infinity}")'],
   // The interpreter reads the type of the cells from the static type.
   [
@@ -594,6 +768,192 @@ test.each([
   const { interpreted, compiled } = printed(source + '\n42');
   expect(interpreted.length).toBeGreaterThan(0);
   expect(compiled).toEqual(interpreted);
+});
+
+// CE-4483. The program holds the exact 5513/10 as a decimal number.
+test('a sum of quantities has the unit and the value of the interpreter', () => {
+  const source =
+    'print(quantityMagnitude(quantity(3, "m") + quantity(2, "km")))\n' +
+    'print(quantity(20, "degC") - quantity(15, "degC"))\n' +
+    'print(quantity(3, "degC") + quantity(2, "degC"))\n42';
+  expect(printed(source)).toEqual({
+    interpreted: ['2.003', '5 deltaK', 'quantity(5513/10, K)'],
+    compiled: ['2.003', '5 deltaK', '551.3 K'],
+    value: 42,
+  });
+});
+
+// CE-4483. An exact magnitude is a fraction in the interpreter and a decimal
+// number in the program, so these cases have magnitudes that print the same.
+test.each([
+  ['a sum of a list', 'sum([quantity(3, "m"), quantity(2, "km")])', '2.003 km'],
+  ['three units', '3 cm + 2 m - 1 km', '-0.99797 km'],
+  ['compound units', '3 km/h + 1 m/s', '1.8333333333333335 m/s'],
+  ['kelvins', '300 K - 280 K', '20 deltaK'],
+  ['kelvins with no subtraction', '300 K + 1 mK', '300.001 K'],
+  ['a negative number of kelvins', 'sum([300 K, -280 K])', '20 deltaK'],
+  ['two scales', '68 degF - 10 degC', '18 deltaF'],
+  ['a reading and a difference', '5 deltaK + 20 degC', '25 degC'],
+  ['a computed temperature', '8 J / (4 J/K) - 1 K', '1 deltaK'],
+  ['a negated reading', '-(5 degC) + 20 degC', '15 deltaK'],
+  // The terms of nested sums are added at once.
+  ['a nested sum', '20 degC - (5 degC + 3 deltaK)', '12 deltaK'],
+  ['a difference first', '5 deltaK - 20 degC + 30 degC', '15 deltaK'],
+  ['a negated sum', '-(5 degC - 3 degC)', '-2 deltaK'],
+  // An added negation is evaluated before the sum.
+  ['a negated sum in a sum', '-(5 degC - 3 degC) + 20 degC', '18 degC'],
+  ['a product of a sum', '20 degC + 2 * (10 degC - 5 degC)', '30 degC'],
+  ['a quotient of a sum', '(20 degC - 5 degC) / 3 + 10 degC', '15 degC'],
+  ['a degree in a compound unit', '3 degC/m * 2 m', '6 deltaK'],
+  ['an order', '5 degC > 100 K', 'true'],
+  // A dimensionless quantity scales a temperature as a number does.
+  ['a percentage of a temperature', '300 K * 50 percent', '150 K'],
+  ['a quotient by a percentage', '300 K / (50 percent)', '600 K'],
+  [
+    'a difference of percentages',
+    '300 K * 20 percent - 300 K * 10 percent',
+    '30 deltaK',
+  ],
+  ['a percentage of a length', '10 m * 50 percent', '500 m⋅percent'],
+  ['a product of a list', 'product([2 K, 3 K])', '6 K^2'],
+  [
+    'a product of a list, from left to right',
+    'product([300 K, 50 percent, 2 m])',
+    '300 K⋅m',
+  ],
+  // The factors of nested products are multiplied at once.
+  [
+    'percentages of a power',
+    'quantityMagnitude(50 percent * 80 percent * 100 W)',
+    '400000',
+  ],
+  [
+    'a grouped product',
+    '100 W * (50 percent * 80 percent)',
+    '400000 W⋅percent^2',
+  ],
+  [
+    'a percentage of a temperature and a length',
+    '300 K * 50 percent * 2 m',
+    '30000 K⋅m⋅percent',
+  ],
+  ['a dimensionless product', '50 percent * 50 percent', '0.25'],
+  ['a dimensionless product of a list', 'product([2 rad, 3 rad])', '6'],
+  ['a dimensionless quotient', '1 J / (1 N*m)', '1'],
+  ['a level', '3 dB * 2 dB', '6 dB^2'],
+  [
+    'a long sum of decimal readings',
+    'sum([quantity(k * 1.5, "degC") for k in 1..250])',
+    '115350 K',
+  ],
+])('a sum of quantities: %s (CE-4483)', (_name, expression, text) => {
+  expect(printed(`print(${expression})\n42`)).toEqual({
+    interpreted: [text],
+    compiled: [text],
+    value: 42,
+  });
+});
+
+test.each([
+  ['20 degC + 5 degC - 3 degC', '295.15 K'],
+  ['20 degC - 5 degC - 3 degC', '-261.15 K'],
+  ['20 degC - (5 degC - 3 degC)', '291.15 K'],
+  ['20 degC - (5 degC + 3 degC)', '-261.15 K'],
+  ['20 degC + -(5 degC + 3 degC)', '-261.15 deltaK'],
+  ['20 degC - 5 K', '288.15 deltaK'],
+  ['sum([20 degC, 10 degC, 5 deltaK])', '581.3 K'],
+  ['2 * 100 degC', '746.3 K'],
+  ['100 degC / 2', '186.575 K'],
+  ['2 J/K * 100 degC', '746.3 J'],
+  ['abs(-5 degC)', '268.15 K'],
+  ['product([20 degC])', '293.15 K'],
+])('a temperature as a decimal number: %s (CE-4483)', (expression, text) => {
+  const { interpreted, compiled } = printed(`print(N(${expression}))\n42`);
+  expect(interpreted).toEqual([text]);
+  expect(compiled).toEqual([text]);
+});
+
+test('a sum of quantities in variables and cells (CE-4483)', () => {
+  const source =
+    'let s = 3 m\ns += 2 km\nprint(s)\n' +
+    'let t = 20 degC\nt += 5 deltaK\nprint(t)\nt -= 10 degC\nprint(t)\n' +
+    'let xs = [1 m, 2 m]\nxs[1] += 2 km\nprint(xs)\n' +
+    'function f(a, b, c) { a - b + c }\n' +
+    'print(f(20 degC, 5 degC, 3 deltaK), f(1, 2, 3))\n42';
+  const text = [
+    '2.003 km',
+    '25 degC',
+    '15 deltaK',
+    '[2.001 km,2 m]',
+    '18 deltaK 2',
+  ];
+  expect(printed(source)).toEqual({
+    interpreted: text,
+    compiled: text,
+    value: 42,
+  });
+});
+
+test('a nested sum of temperatures with a computed unit (CE-4483)', () => {
+  const source =
+    'let u = stringJoin(["deg", "C"])\n' +
+    'let t = quantity(10, Evaluate(u))\nprint(N(t + t - t))\n42';
+  const { interpreted, compiled } = printed(source);
+  expect(interpreted).toEqual(['283.15 K']);
+  expect(compiled).toEqual(['283.15 K']);
+});
+
+// The code that adds all the terms at once is only for a program that can hold
+// a temperature.
+test.each([
+  ['function f(a, b, c) { a - b + c }\nprint("K", f(3 m, 2 m, 1 m))', false],
+  ['let K = 1\nfunction f(a, b, c) { a - b + c }\nprint(f(K, 2, 3))', false],
+  ['function f(a, b, c) { a - b + c }\nprint(f(3 K, 2 K, 1 K))', true],
+  ['function f(a, b) { a - b + gasConstant }\nprint(f(1, 2))', true],
+])('the terms of a nested sum: %s (CE-4483)', (source, together) => {
+  const compilation = compileEpsil(source, { structured: true });
+  if (compilation.kind !== 'compiled') throw Error(compilation.message);
+  expect(compilation.program.code.includes('R.temperatures')).toBe(together);
+});
+
+test.each([
+  // The interpreter has an error for the first one.
+  'print(5 deltaK - 20 degC)',
+  'print(quantity(1 + i, "m") + quantity(1, "m"))',
+])('a sum of quantities that has no value throws: %s', (source) => {
+  const compilation = compileEpsil(source, { structured: true });
+  if (compilation.kind !== 'compiled') throw Error(compilation.message);
+  const entry = compilation.program.link({ log: () => {} });
+  expect(() => entry.run()).toThrow(TypeError);
+});
+
+test('a condition names the groups `True` and `False` (CE-4513)', () => {
+  const text = ['{"False" -> [1], "True" -> [5]}'];
+  expect(printed('print(groupBy([1, 5], x => x > 3))\n42')).toEqual({
+    interpreted: text,
+    compiled: text,
+    value: 42,
+  });
+});
+
+test('groupBy() reads the characters of a string, not its code points', () => {
+  const { interpreted, compiled } = printed(
+    'print(groupBy("ae\\u{301}", x => x))\n42'
+  );
+  expect(compiled).toEqual(['{"a" -> ["a"], "e\u0301" -> ["e\u0301"]}']);
+  expect(compiled[0].normalize()).toBe(interpreted[0].normalize());
+});
+
+test.each([
+  'groupBy(["1", "b"], x => numberFrom(x))',
+  'groupBy(["1", "b"], x => [numberFrom(x)])',
+  'counts(map(x => numberFrom(x), ["1", "b"]))',
+])('an error is not the name of a group: %s', (call) => {
+  const source = 'let g = ' + call + '\nprint(g)\n42';
+  const compilation = compileEpsil(source, { structured: true });
+  if (compilation.kind !== 'compiled') throw Error(compilation.message);
+  const entry = compilation.program.link({ log: () => {} });
+  expect(() => entry.run()).toThrow(/not a numeral/);
 });
 
 test.each([

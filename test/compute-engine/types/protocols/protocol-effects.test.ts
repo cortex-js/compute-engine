@@ -199,6 +199,36 @@ describe('Phase 0a: the union WIDENS on the first drawing conformance', () => {
     expect(call.isPure).toBe(false);
   });
 
+  test('a copy made just after the registration keeps the inferred signature', () => {
+    // The signature has a parameter default in its result type, which only an
+    // inferred signature can have (CE-3148). The spread copies the stored
+    // signature before the read that derives the effects again.
+    const ce = new ComputeEngine();
+    ce.box(['Program', declareSpeaker()]).evaluate();
+    implement(ce, 'string', { speak: PURE_IMPL });
+    ce.assign(
+      'g',
+      ce.box([
+        'Function',
+        [
+          'Block',
+          ['speak', { str: 'x' }],
+          ['Function', ['Add', 't', 'd'], 't', ['Optional', 'd', 1]],
+        ],
+        ['Typed', 'k', "'integer'"],
+      ] as any)
+    );
+    implement(ce, 'number', { speak: DRAWING_IMPL });
+
+    const copy = { ...opDef(ce, 'g') } as any;
+    expect(copy.signature).not.toBe(copy._signature);
+    ce.pushScope();
+    ce.declare('g', copy);
+    expect(ce.symbol('g').type.toString()).toBe(
+      '(k: integer) random -> (t: unknown, d: unknown = 1) -> number'
+    );
+  });
+
   test('BOX ROUTE: a user function defined BEFORE the registration re-derives', () => {
     // A lambda-backed definition whose body inference consulted a derived
     // union does not FREEZE what it saw: it keeps a deriver that re-runs the

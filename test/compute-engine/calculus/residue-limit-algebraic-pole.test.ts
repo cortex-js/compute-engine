@@ -50,7 +50,7 @@ describe('RESIDUE AT AN ALGEBRAIC POLE', () => {
     const r = residue(['Divide', 1, CUBE_PLUS_ONE], A);
     expectValue(r, -1 / 6, -Math.sqrt(3) / 6);
     expectExact(r);
-    expect(r.toString()).toBe('-1/6 - sqrt(3)/6i');
+    expect(r.toString()).toBe('-1/6 - sqrt(3)/6 * i');
   });
 
   test('simple real pole of 1/(x² − (3 + 2√2))', () => {
@@ -126,7 +126,7 @@ describe('RESIDUE AT AN ALGEBRAIC POLE', () => {
     const r = ce
       .parse(`\\operatorname{Residue}(\\frac{1}{x^3+1}, x, ${A_TEX})`)
       .evaluate();
-    expect(r.toString()).toBe('-1/6 - sqrt(3)/6i');
+    expect(r.toString()).toBe('-1/6 - sqrt(3)/6 * i');
     const r2 = ce
       .parse(
         '\\operatorname{Residue}(\\frac{1}{x^2-(3+2\\sqrt2)}, x, 1+\\sqrt2)'

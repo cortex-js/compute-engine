@@ -406,7 +406,7 @@ dirichletCharacter(5, 2, 2)
 
 ```epsil
 dirichletCharacter(7, 3, 3)
-// ➔ e^(2/3 * i * pi)
+// ➔ e^(2i/3 * pi)
 ```
 
 ### dirichletL
@@ -431,7 +431,7 @@ dirichletL(3, 2, -2)
 
 ```epsil
 dirichletL(5, 2, 0)
-// ➔ (3/5 + 1/5 * i)
+// ➔ (3/5 + i/5)
 ```
 
 ### divides

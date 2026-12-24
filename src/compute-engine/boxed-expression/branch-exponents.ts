@@ -1,4 +1,4 @@
-import type { Expression } from '../global-types.js';
+import type { Expression, FunctionInterface } from '../global-types.js';
 import type { Rational } from '../numerics/types.js';
 import {
   add,
@@ -14,9 +14,11 @@ import {
   realPowerBranchTerms,
   realPowerReconstructionDigits,
 } from '../numerics/real-power.js';
+import type { NumericValue } from '../numeric-value/types.js';
 import { exactRationalExponent } from './numerics.js';
 import { staticallyTrue } from './static-fact.js';
-import { isNumber } from './type-guards.js';
+import { isFunction, isNumber } from './type-guards.js';
+import { isEligibleRealRewrite } from '../function-properties/index.js';
 
 // A power of a negative real base with a rational exponent has one of two
 // values, selected by the denominator of the reduced exponent:
@@ -181,6 +183,65 @@ export function canMultiplyExponents(
     m === undefined ||
     nestedExponents(inner, m)?.length === 1 ||
     staticallyTrue(base, (x) => x.isNonNegative)
+  );
+}
+
+/**
+ * Can `x` have a non-real value for real values of its variables? A symbol
+ * that is not declared stands for a real number, but `ln(x)`, `√x` and
+ * `x^(3/2)` are not real for a negative `x`, also when their type is
+ * `number`. An operand of a part that is real (`|ln(x)|`) does not count.
+ */
+export function mayBeNonReal(x: Expression): boolean {
+  if (!isEligibleRealRewrite(x)) return true;
+  const seen = new Set<Expression>();
+  const visit = (x: Expression): boolean => {
+    if (!isFunction(x) || x.isExtendedReal === true || seen.has(x))
+      return false;
+    seen.add(x);
+    return isNonRealBelowZero(x) || x.ops.some(visit);
+  };
+  return visit(x);
+}
+
+/** Is `x` a logarithm or a principal power whose first operand can be
+ * negative? */
+function isNonRealBelowZero(x: Expression & FunctionInterface): boolean {
+  if (x.nops === 0) return false;
+  if (x.operator === 'Power' || x.operator === 'Root') {
+    const r = branchExponent(x.op2);
+    if (r === undefined) {
+      // `x^s` is not real for `s = 1/2`
+      if (x.operator === 'Power' && staticallyTrue(x.op2, (y) => y.isInteger))
+        return false;
+    } else if (
+      isZero(r) ||
+      !isPrincipal(reducedRational(x.operator === 'Root' ? inverse(r) : r))
+    )
+      return false;
+  } else if (x.operator === 'Log')
+    // The second operand is the base: `log_b(x)` is `ln(x)/ln(b)`
+    return !x.ops.every((op) => staticallyTrue(op, (y) => y.isNonNegative));
+  else if (x.operator !== 'Sqrt' && x.operator !== 'Ln') return false;
+  return !staticallyTrue(x.op1, (y) => y.isNonNegative);
+}
+
+/**
+ * Is `(coef·rest)^e`, with `e` not an integer, a different value from
+ * `coef^e·rest^e` for some value of `rest`, because `coef` is not real? For
+ * `x = -1`, `√(i·x)` is `√(-i)`, and `√i·√x` is `-√(-i)`. The two are the same
+ * when `rest` is not negative. The sign of `rest` is read from what an
+ * assignment cannot change. The infinity `~oo` has no direction, so it is
+ * taken out for any `rest`.
+ */
+export function keepsComplexFactor(
+  coef: NumericValue,
+  rest: Expression
+): boolean {
+  return (
+    coef.isComplex &&
+    !coef.isComplexInfinity &&
+    !staticallyTrue(rest, (x) => x.isNonNegative)
   );
 }
 

@@ -179,7 +179,10 @@ import {
   type ObjectDeps,
 } from '../boxed-expression/object-deps.js';
 import { containsObject } from '../boxed-expression/object-walk.js';
-import { inFormulaCaller } from '../boxed-expression/hidden-values.js';
+import {
+  inFormulaCaller,
+  valueIsHidden,
+} from '../boxed-expression/hidden-values.js';
 import { negatedArgument } from '../boxed-expression/negated-argument.js';
 import { isTransitivelyPure } from '../boxed-expression/transitive-purity.js';
 import { beginStoreGuard } from '../boxed-expression/store-guard.js';
@@ -3809,7 +3812,16 @@ function infiniteConstantIntegral(
  * integrand reads the value of `q`, so the quadrature integrates the function
  * with the pole: the check must examine the same function. This is a numeric
  * evaluation, so reading the assigned values is correct here. A symbol with
- * no value, and a constant (`Pi`, `ExponentialE`), are left as they are.
+ * no value, and a constant whose value `N()` reads (`Pi`, `ExponentialE`),
+ * are left as they are.
+ *
+ * The exact route hides the values of the coefficients, so that the closed
+ * form keeps their names (`withSymbolicIntegrand()`). `N()` then has no value
+ * for a constant of the program, and the pole of `(x − c)⁻²` with
+ * `const c = 7/2` was not found. The value of a constant does not change, so
+ * a hidden constant is replaced by its value, and the check gives the answer
+ * for the integrand written with the number. A variable with a hidden value
+ * stays a symbol.
  */
 function withAssignedValues(
   ce: ComputeEngine,
@@ -3821,9 +3833,22 @@ function withAssignedValues(
   for (const name of body.symbols) {
     if (variables.includes(name)) continue;
     const def = ce.lookupDefinition(name);
-    if (!isValueDef(def) || def.value.isConstant === true) continue;
-    const value = def.value.value;
+    if (!isValueDef(def)) continue;
+    const isConstant = def.value.isConstant === true;
+    if (isConstant && !valueIsHidden(def.value)) continue;
+    let value = isConstant ? def.value.storedValue : def.value.value;
     if (value === undefined || value === null) continue;
+    if (isConstant) {
+      // The value of a constant can read another hidden constant, in the
+      // scope of its declaration: it is evaluated with the coefficients
+      // visible. A value with an effect (a stored `Random()`) is not read:
+      // the check would run the effect at each sample.
+      const stored = value;
+      value = inFormulaCaller(() =>
+        isTransitivelyPure(stored) ? stored.evaluate() : undefined
+      );
+      if (value === undefined) continue;
+    }
     values[name] = value;
     found = true;
   }

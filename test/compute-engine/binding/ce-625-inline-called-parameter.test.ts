@@ -73,13 +73,13 @@ describe('CE-625: a function that calls its parameter is not inlined', () => {
     ).toEqual(4);
   });
 
-  test('Expand keeps the call, and does not give p(x)', () => {
+  test('Expand reads the value of the call, and does not give p(x)', () => {
     const ce = engine();
     ce.assign('h', ce.expr(['Function', ['Add', ['p', 'a'], 1], 'p', 'a']));
     expect(ce.expr(['Expand', ['h', 'g', 'x']]).evaluate().json).toEqual([
-      'h',
-      'g',
-      'x',
+      'Add',
+      ['Power', 'x', 2],
+      1,
     ]);
   });
 

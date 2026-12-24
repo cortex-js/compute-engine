@@ -165,3 +165,188 @@ describe('a product of roots has the same form after every evaluation pass', () 
     expect(JSON.stringify(once.json)).toBe('["Root",10,3]');
   });
 });
+
+// `(c·x)^e` is `c^e·x^e` for a complex `c` only when `x` is not negative. Each
+// form is read at `r = -1` after it is computed.
+describe('a complex factor stays under the root (CE-4472)', () => {
+  const engine = () => {
+    const ce = new ComputeEngine();
+    ce.declare('r', 'real');
+    ce.declare('p', 'real<0..>');
+    ce.declare('z', 'complex');
+    ce.declare('h', 'real');
+    return ce;
+  };
+  const ir: MathJsonExpression = ['Multiply', 'ImaginaryUnit', 'r'];
+  const third: MathJsonExpression = ['Rational', 1, 3];
+  const S = Math.SQRT1_2;
+
+  // The values are the principal ones at `r = -1`, `z = -1 - i`
+  const cases: [string, MathJsonExpression, number, number][] = [
+    ['3∛(i·r)', ['Multiply', 3, ['Root', ir, 3]], 1.5 * Math.sqrt(3), -1.5],
+    [
+      '√r·√i - √(r·i)',
+      [
+        'Subtract',
+        ['Multiply', ['Sqrt', 'r'], ['Sqrt', 'ImaginaryUnit']],
+        ['Sqrt', ['Multiply', 'r', 'ImaginaryUnit']],
+      ],
+      -Math.SQRT2,
+      Math.SQRT2,
+    ],
+    ['√(i·r)', ['Sqrt', ir], S, -S],
+    ['3/√(i·r)', ['Divide', 3, ['Sqrt', ir]], 3 * S, 3 * S],
+    ['√(i·r)/√r', ['Divide', ['Sqrt', ir], ['Sqrt', 'r']], -S, -S],
+    [
+      '3·√((3+4i)·r)',
+      ['Multiply', 3, ['Sqrt', ['Multiply', ['Complex', 3, 4], 'r']]],
+      3,
+      -6,
+    ],
+    [
+      '3·√(i·r - i)',
+      ['Multiply', 3, ['Sqrt', ['Subtract', ir, 'ImaginaryUnit']]],
+      3,
+      -3,
+    ],
+    [
+      '3·∛(r·z)',
+      ['Multiply', 3, ['Root', ['Multiply', 'r', 'z'], 3]],
+      3 * 2 ** (1 / 6) * Math.cos(Math.PI / 12),
+      3 * 2 ** (1 / 6) * Math.sin(Math.PI / 12),
+    ],
+    // `simplify()` reads the factors of a root one by one
+    [
+      '∛((8+i)·r)',
+      ['Root', ['Multiply', ['Complex', 8, 1], 'r'], 3],
+      65 ** (1 / 6) * Math.cos((Math.atan2(1, 8) - Math.PI) / 3),
+      65 ** (1 / 6) * Math.sin((Math.atan2(1, 8) - Math.PI) / 3),
+    ],
+    [
+      '∛(i·r³)',
+      ['Power', ['Multiply', 'ImaginaryUnit', ['Power', 'r', 3]], third],
+      Math.sqrt(3) / 2,
+      -0.5,
+    ],
+    // `ln(r)` and `r^(3/2)` are not real for a negative `r`
+    [
+      '3·∛(r·ln(r))',
+      ['Multiply', 3, ['Root', ['Multiply', 'r', ['Ln', 'r']], 3]],
+      1.5 * Math.sqrt(3) * Math.cbrt(Math.PI),
+      -1.5 * Math.cbrt(Math.PI),
+    ],
+    [
+      '∛(r³·ln(r))',
+      ['Root', ['Multiply', ['Power', 'r', 3], ['Ln', 'r']], 3],
+      (Math.sqrt(3) / 2) * Math.cbrt(Math.PI),
+      -0.5 * Math.cbrt(Math.PI),
+    ],
+    [
+      '3·∛(-8·ln(r))',
+      ['Multiply', 3, ['Root', ['Multiply', -8, ['Ln', 'r']], 3]],
+      3 * Math.sqrt(3) * Math.cbrt(Math.PI),
+      -3 * Math.cbrt(Math.PI),
+    ],
+    [
+      '∛(-2·r^(3/2))',
+      ['Root', ['Multiply', -2, ['Power', 'r', ['Rational', 3, 2]]], 3],
+      (Math.cbrt(2) * Math.sqrt(3)) / 2,
+      Math.cbrt(2) / 2,
+    ],
+    // The exponent `h` is 1/2, assigned after the form is computed
+    [
+      '3·∛(-2.5·r^h)',
+      ['Multiply', 3, ['Root', ['Multiply', -2.5, ['Power', 'r', 'h']], 3]],
+      (3 * Math.cbrt(2.5) * Math.sqrt(3)) / 2,
+      -1.5 * Math.cbrt(2.5),
+    ],
+    // `log_r(2)` is `ln(2)/(iπ)`
+    [
+      '3·∛(r·log_r(2))',
+      ['Multiply', 3, ['Root', ['Multiply', 'r', ['Log', 2, 'r']], 3]],
+      (3 * Math.cbrt(Math.LN2 / Math.PI) * Math.sqrt(3)) / 2,
+      1.5 * Math.cbrt(Math.LN2 / Math.PI),
+    ],
+    // A negative float has a real cube root
+    [
+      '3·∛(-2.5r)',
+      ['Multiply', 3, ['Root', ['Multiply', -2.5, 'r'], 3]],
+      3 * Math.cbrt(2.5),
+      0,
+    ],
+    [
+      '3·(-2.5r)^(2/3)',
+      ['Multiply', 3, ['Power', ['Multiply', -2.5, 'r'], ['Rational', 2, 3]]],
+      3 * Math.cbrt(6.25),
+      0,
+    ],
+    // `N()` takes the numeric factor out of a square root
+    ['√(-2r)', ['Sqrt', ['Multiply', -2, 'r']], Math.SQRT2, 0],
+    ['√(-r)', ['Sqrt', ['Negate', 'r']], 1, 0],
+  ];
+
+  for (const [name, input, re, im] of cases)
+    for (const route of ['evaluate', 'N', 'simplify', 'Expand', 'Factor'])
+      test(`${name} has the same value after ${route}`, () => {
+        const ce = engine();
+        const e = ce.box(input);
+        const result =
+          route === 'evaluate'
+            ? e.evaluate()
+            : route === 'N'
+              ? e.N()
+              : route === 'simplify'
+                ? e.simplify()
+                : ce.box([route, input]).evaluate();
+        ce.assign('r', -1);
+        ce.assign('z', ce.box(['Complex', -1, -1]));
+        ce.assign('h', ce.box(['Rational', 1, 2]));
+        const value = result.N();
+        expect(value.re).toBeCloseTo(re, 10);
+        expect(value.im).toBeCloseTo(im, 10);
+      });
+
+  test('a complex factor is taken out when the other factor is not negative', () => {
+    const ce = engine();
+    const e = (x: MathJsonExpression) => ce.box(x).evaluate();
+    expect(
+      e(['Multiply', 3, ['Sqrt', ['Multiply', 'ImaginaryUnit', 'p']]]).isSame(
+        e(['Multiply', 3, ['Sqrt', 'ImaginaryUnit'], ['Sqrt', 'p']])
+      )
+    ).toBe(true);
+    expect(
+      e([
+        'Subtract',
+        ['Multiply', ['Sqrt', 'p'], ['Sqrt', 'ImaginaryUnit']],
+        ['Sqrt', ['Multiply', 'p', 'ImaginaryUnit']],
+      ]).json
+    ).toBe(0);
+  });
+
+  test('the sign of a negative float is exact for a large odd exponent', () => {
+    // As doubles, the numerator is even
+    const ce = engine();
+    const e = ce.box([
+      'Multiply',
+      3,
+      [
+        'Power',
+        ['Multiply', -2.5, 'r'],
+        ['Rational', { num: '9007199254740993' }, { num: '9007199254740991' }],
+      ],
+    ]);
+    ce.assign('r', 1);
+    expect(e.evaluate().N().re).toBeCloseTo(-7.5, 10);
+  });
+
+  test('the value held by a variable does not decide the split', () => {
+    const ce = engine();
+    ce.assign('r', 4);
+    // The canonical quotient takes the coefficient out of its divisor
+    const e = ce.box(['Divide', 3, ['Sqrt', ir]]);
+    ce.assign('r', -1);
+    const value = e.N();
+    expect(value.re).toBeCloseTo(3 * S, 10);
+    expect(value.im).toBeCloseTo(3 * S, 10);
+  });
+});

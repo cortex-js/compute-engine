@@ -165,6 +165,7 @@ import {
   currentDefinition,
   freeNameBindingAndScope,
   homeChainBinding,
+  keptDefinition,
   readsActivation,
   ownBindingRewriteCount,
   assertLiveRead,
@@ -430,6 +431,22 @@ export class BoxedSymbol extends _BoxedExpression implements SymbolInterface {
     )
       return this;
     const result = this._unshared();
+    result._isFunctionValue = true;
+    return result;
+  }
+
+  /** The name of a function, bound to a record of its own that holds the
+   * definition of now: a new definition written in the record of the scope
+   * (a `function` statement, an assignment) does not change it.
+   * @internal */
+  _withKeptDefinition(): BoxedSymbol {
+    const def = this._def;
+    if (def === undefined || !('operator' in def)) return this;
+    const result = new BoxedSymbol(this.engine, this._id, {
+      def: keptDefinition(def),
+      defHome: this._defHome,
+      env: this._env,
+    });
     result._isFunctionValue = true;
     return result;
   }

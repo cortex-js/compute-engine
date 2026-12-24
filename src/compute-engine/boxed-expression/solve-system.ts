@@ -360,6 +360,11 @@ function satisfiesInequalities(
  * Solve the alternatives of an `Or` in several unknowns: solve each operand
  * independently, and merge the records, each one once. The alternatives in
  * one unknown are solved by `rootsOfAlternatives()` (`solve-method.ts`).
+ *
+ * An alternative with no answer (`null`) can have solutions that are not in
+ * the other lists: the union is then not an answer, and the result is `null`.
+ * The union is an answer also when it is empty: each alternative is then
+ * decided to have no solution.
  */
 export function solveOr(
   operands: ReadonlyArray<Expression>,
@@ -369,7 +374,7 @@ export function solveOr(
   const results: Array<Record<string, Expression>> = [];
   for (const op of operands) {
     const sol = op.solve(varNames);
-    if (!sol) continue;
+    if (sol === null) return null;
     // Single Record result
     if (!Array.isArray(sol)) {
       const rec = sol as Record<string, Expression>;
@@ -393,7 +398,7 @@ export function solveOr(
       }
     }
   }
-  return results.length > 0 ? results : null;
+  return results;
 }
 
 /** Filter a multivariate solution by the declared types of the variables.

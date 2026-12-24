@@ -98,7 +98,7 @@ describe('QUANTITY ARITHMETIC KEEPS AN EXACT MAGNITUDE EXACT', () => {
   test('a complex factor keeps its imaginary part', () => {
     // The machine-number arithmetic read `.re` of `i`, which is 0.
     expect(evaluate(['Multiply', ['Quantity', 3, 'm'], 'ImaginaryUnit'])).toBe(
-      '3i m'
+      'quantity(3i, m)'
     );
   });
 

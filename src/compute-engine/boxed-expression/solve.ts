@@ -42,6 +42,7 @@ import {
 import { halfTurnAngle } from './trigonometry.js';
 import { isHiddenCoefficient } from './hidden-values.js';
 import { noteUninitializedRead } from './uninitialized-read.js';
+import { rebuildCall } from './utils.js';
 import { parseType } from '../../common/type/parse.js';
 import type { NumericType, Type } from '../../common/type/types.js';
 import { resolveTypeAlias } from '../../common/type/utils.js';
@@ -1978,6 +1979,61 @@ function solveTwoSqrtEquation(
 }
 
 /**
+ * The condition for a root of the twice-squared equation of
+ * `√f + s·√g = e` (`s` is `sign`, 1 or -1) to be a real root of that
+ * equation. `f` and `g` are the values of the radicands at the root.
+ *
+ * The squared equation is also `(e² - f - g)² = 4·f·g`, thus
+ * `e² - f - g = ±2·√f·√g`, and the sign must be `s`:
+ * - `s = 1`: `f + g ≤ e²`. Then `√f + √g = ±e`, and `e` is not negative.
+ * - `s = -1`: `e² ≤ f + g`. Then `√f - √g = ±e`, and `f - g` has the sign of
+ *   `e`.
+ *
+ * For `s = 1`, `e = 0` satisfies the two conditions when `f = g` is negative,
+ * and `√f + √g` is then not 0. Thus `e` can be 0 only when `f + g` is then 0:
+ * its value there is read when `e` is a symbol. When it is not known, `f + g`
+ * must also be non-negative.
+ *
+ * The conditions do not divide by `e`: `√x - √(1 - x) = c` has the root `1/2`
+ * when `c` is 0.
+ */
+function twoSqrtRootGuard(
+  f: Expression,
+  g: Expression,
+  e: Expression,
+  sign: 1 | -1
+): Expression {
+  const ce = f.engine;
+  const sum = f.add(g).simplify();
+  const excess = e.mul(e).sub(sum).simplify();
+  if (sign === 1) {
+    let order = 'LessEqual';
+    const conditions: Expression[] = [];
+    if (e.isPositive !== true && sum.isNonNegative !== true) {
+      const sumAtZero = isSymbol(e)
+        ? sum.subs({ [e.symbol]: 0 }).canonical.evaluate()
+        : sum;
+      if (!isNumber(sumAtZero))
+        conditions.push(ce.function('LessEqual', [ce.Zero, sum]));
+      else if (!sumAtZero.isSame(0)) order = 'Less';
+    }
+    return ce.function('And', [
+      ce.function(order, [ce.Zero, e]),
+      ...conditions,
+      ce.function('LessEqual', [ce.Zero, excess]),
+    ]);
+  }
+
+  let difference = f.sub(g);
+  if (e.isNegative === true) difference = difference.neg();
+  else if (e.isPositive !== true) difference = difference.mul(e);
+  return ce.function('And', [
+    ce.function('LessEqual', [ce.Zero, excess.neg().simplify()]),
+    ce.function('LessEqual', [ce.Zero, difference.simplify()]),
+  ]);
+}
+
+/**
  * Core solver for √f = e - sign·√g (after isolating one sqrt)
  */
 function solveTwoSqrtEquationCore(
@@ -1985,7 +2041,7 @@ function solveTwoSqrtEquationCore(
   fExpr: Expression,
   gExpr: Expression,
   eExpr: Expression,
-  gSign: number,
+  gSign: 1 | -1,
   variable: string,
   trace?: RuleSteps,
   stats?: RootStats
@@ -2037,38 +2093,60 @@ function solveTwoSqrtEquationCore(
   // 2. g(x) ≥ 0 (for √g to be real)
   // 3. e - gSign·√g ≥ 0 (for √f = e - gSign·√g, the RHS must be non-negative)
   // 4. The actual equation √f + gSign·√g = e holds
+  // When the difference of the two sides is not a number (the equation has a
+  // parameter), the root is given with the condition of `twoSqrtRootGuard()`.
 
   const validSolutions: Expression[] = [];
+  const rejected: Expression[] = [];
 
   for (const sol of solutions) {
-    // Substitute into f and g
-    const at = { [variable]: withConstantValues(sol) };
-    const fVal = withConstantValues(fExpr).subs(at).N();
-    const gVal = withConstantValues(gExpr).subs(at).N();
+    // Substitute into f and g. A candidate can have a condition of its own.
+    const restriction = restrictionParts(sol);
+    const root = restriction?.value ?? sol;
+    const at = { [variable]: withConstantValues(root) };
+    const fAt = withConstantValues(fExpr).subs(at).canonical;
+    const gAt = withConstantValues(gExpr).subs(at).canonical;
+    const fVal = fAt.N();
+    const gVal = gAt.N();
 
     // Check f ≥ 0 and g ≥ 0
-    if (fVal.isNegative || gVal.isNegative) continue;
+    if (fVal.isNegative || gVal.isNegative) {
+      rejected.push(sol);
+      continue;
+    }
 
     // Check the original equation: √f + gSign·√g = e
     const sqrtF = fVal.sqrt();
     const sqrtG = gVal.sqrt();
     const lhs = gSign === 1 ? sqrtF.add(sqrtG) : sqrtF.sub(sqrtG);
-    const eVal = withConstantValues(eExpr).N();
+    const eAt = withConstantValues(eExpr);
 
     // Check if lhs ≈ e
-    const diff = lhs.sub(eVal).abs().N();
-    const diffNum = numericValue(diff);
-    const diffReal = numericApproximation(diffNum) ?? 0;
-
-    if (diffReal < 1e-9) {
-      validSolutions.push(sol);
+    const diff = lhs.sub(eAt.N()).abs().N();
+    const diffReal = numericApproximation(numericValue(diff));
+    if (diffReal !== undefined) {
+      if (diffReal < 1e-9) validSolutions.push(sol);
+      else rejected.push(sol);
+      continue;
     }
+
+    // The condition orders real numbers: it does not apply to an `e` that is
+    // known not to be real.
+    if (eAt.isExtendedReal === false) {
+      rejected.push(sol);
+      child.undecided = true;
+      continue;
+    }
+
+    let guard = twoSqrtRootGuard(fAt, gAt, eAt, gSign);
+    if (restriction !== undefined)
+      guard = ce.function('And', [restriction.condition, guard]);
+    const guarded = conditionalRoot(ce, root, guard);
+    if (guarded !== null) validSolutions.push(guarded);
+    else rejected.push(sol);
   }
 
-  if (trace && validSolutions.length < solutions.length) {
-    const rejected = solutions.filter(
-      (s) => !validSolutions.some((v) => v.isSame(s))
-    );
+  if (trace && rejected.length > 0) {
     traceStep(
       trace,
       'solve.validate-roots',
@@ -7480,6 +7558,75 @@ export function withConstantValues(expr: Expression): Expression {
       values[name] = value;
   }
   return Object.keys(values).length === 0 ? expr : expr.subs(values).canonical;
+}
+
+/**
+ * `expr` with the value of each exponent that is computed from constants of
+ * the program, when the base of the power contains one of the `unknowns`:
+ * with `const c = 2`, `x^c = 9` is `x^2 = 9`, and `x^(c + 1)` is `x^3`. The
+ * index of a `Root` is read in the same way.
+ *
+ * The solver reads the degree of an equation from its number literals: it
+ * gives the two roots of `x^2 = 9`, and only the principal root `9^(1/n)` of
+ * a power with an exponent `n` that is not a literal. The value of a constant
+ * does not change, thus the roots are those of the equation written with the
+ * number. A constant that is not in such an exponent keeps its name in the
+ * roots (`withConstantValues()`), and so does an exponent whose value is not a
+ * finite rational or float literal (`const c = Pi`, `const c = √2`): it has no
+ * degree to read. A variable is not read: its value can change.
+ */
+export function withConstantExponents(
+  expr: Expression,
+  unknowns: ReadonlyArray<string>
+): Expression {
+  if (!isFunction(expr) || expr._numericStore !== undefined) return expr;
+  if (!unknowns.some((name) => expr.has(name))) return expr;
+  const ops = expr.ops.map((op) => withConstantExponents(op, unknowns));
+  if (
+    (isLibraryOperator(expr, 'Power') || isLibraryOperator(expr, 'Root')) &&
+    ops.length === 2 &&
+    unknowns.some((name) => ops[0].has(name)) &&
+    // A constant with the name of an unknown is the unknown.
+    !unknowns.some((name) => ops[1].has(name))
+  )
+    ops[1] = constantExponentValue(ops[1]) ?? ops[1];
+  if (ops.every((op, i) => op === expr.ops[i])) return expr;
+  return rebuildCall(expr, ops);
+}
+
+/**
+ * The value of the exponent `n` when each of its symbols is a constant of the
+ * program and the value is a finite rational or float literal, `undefined`
+ * otherwise, also for an exponent that is a literal already.
+ */
+function constantExponentValue(n: Expression): Expression | undefined {
+  if (isNumber(n) || !n.isPure) return undefined;
+  const values: Record<string, Expression> = {};
+  // The definition is read from each symbol, not by name: the index of a sum
+  // in the exponent can have the name of a constant.
+  const readSymbols = (e: Expression): boolean => {
+    if (isSymbol(e)) {
+      const def = e.valueDefinition;
+      // The engine keeps the name of `Pi` and of the other constants with
+      // `holdUntil: 'N'` in an exact result.
+      if (!def?.isConstant || def.holdUntil === 'N') return false;
+      const value = def.storedValue;
+      if (
+        !value?.type.matches('number') ||
+        !value.isPure ||
+        value.unknowns.length > 0
+      )
+        return false;
+      values[e.symbol] = value;
+      return true;
+    }
+    return isNumber(e) || (isFunction(e) && e.ops.every(readSymbols));
+  };
+  if (!readSymbols(n)) return undefined;
+  const value = n.subs(values).canonical.evaluate();
+  if (!isNumber(value) || value.im !== 0 || !Number.isFinite(value.re))
+    return undefined;
+  return value.isExact && value.isRational !== true ? undefined : value;
 }
 
 /**

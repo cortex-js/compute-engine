@@ -393,7 +393,7 @@ a bare callback, a function literal, and a callback in a lazy collection.
 
 Capturing a binding does not freeze its value. Assigning a different function
 to that original binding changes later calls, including reads from an existing
-lazy view. Declaring another binding with the same name does not redirect them.
+lazy view that no variable of a program holds. Declaring another binding with the same name does not redirect them.
 Parameters, block locals and iterator variables read the activation belonging
 to their invocation; an unrelated invocation cannot intercept the call.
 
@@ -417,13 +417,26 @@ function is listed before the declaration writes its value
 parameters and locals that a stored closure keeps. With
 `function make(xs) { () => xs[1] }` and `let h = make(ys)`, the closure reads
 `xs` in the activation of `make`, and `h()` stays 2. An infinite collection,
-or one whose source has more than `ce.maxCollectionSize` elements, is not listed:
+one whose source has more than `ce.maxCollectionSize` elements, or one whose
+elements reach the recursion limit, the time limit or a limit of steps
+(`REPLACED_FUNCTION_STEPS`), is not listed, so that a function that has no end
+can be replaced:
 `map(f, 1..oo)` keeps the earlier function, and `map(x => f(x), 1..oo)` calls
 the new one. The stored function keeps its own body only: a call in that body, also a recursive
 call, reads the definition that the name has now. The initializer reads
 a record of its own (`detachedDefinition()`): after `let f = f`, `f(1)` is 2.
 When the name is an import view, the record belongs to the module, and the
 calls made with it keep the function of the module.
+
+A `function` statement of a later program, and an assignment
+(`f = (x) => x + 100`), write the new function in the same record. The stored
+collections are listed before that write too, so `ys` stays `[2, 3, 4]`. A
+`function` statement writes when it is canonicalized, before any statement of
+its program runs, so the collections are listed then
+(`listCollectionsBeforeClause()`, `library/core.ts`). A host call
+(`ce.assign()`) lists nothing. The value of `let h = f` is bound to that
+record, so `h(1)` calls the new function in this case, which is a defect
+(CE-4599).
 
 Assigning a closure to a name that its body reads as another binding does not
 redirect that read. With `h = n ↦ Block(g := z ↦ 0, z ↦ g(z) + n)` and
@@ -708,6 +721,14 @@ position, the element takes the place of the selector and is not evaluated
 (`selectionOverValues()`, `boxed-expression/literal-selection.ts`): the element
 2 of `[D([1, r^2][i], r) for i in 1..2]` is `2r`, also when `r` has a value.
 
+When an index or a local leaves its scope, each part of the value that the
+replacement changed is evaluated again, with the values of its remaining names
+hidden (`foldReplacedValue()`, `boxed-expression/replaced-formula.ts`):
+`[D(k*sin(r), r) for k in 0..1]` is `[0, cos(r)]`, not `[0cos(r), cos(r)]`, and
+the derivative `2r` stays `2r` when `r` has a value. A function literal, a lazy
+collection, a part with an effect and a part that holds a calculus operator or a
+solver with no closed form are not evaluated again.
+
 The unknowns of `Solve` and `NSolve`, the variables of `JacobianMatrix` and the
 variable of a formula that still has a request to run have no scope that binds
 them. `closeFormula()` (`function-utils.ts`) applies the same rule to these
@@ -822,9 +843,13 @@ binder in its body, that cannot be renamed. When such a call can read the
 variable or an unknown (`namesReadByCalledFunctions()`: the bodies of the
 called functions, of the functions named as operands, and for a protocol
 member the body of each implementation and of the members it calls), these
-operators stay unevaluated, also when the call is in the operand of a
-transformer (`Expand(h(1))`) or in a body of several statements of the
-operand: they would otherwise take the call for a constant. The test reads
+operators stay unevaluated, also when the call is in a body of several
+statements of the operand: they would otherwise take the call for a constant.
+A transformer (`Expand`, `Factor`) and a polynomial operator
+(`PolynomialDegree`) evaluate such a call when it has no effect
+(`userCallValueUnder()`), with the value of the variable hidden: with
+`h := a ↦ {b := a + 1; b·x − 2}`, `CoefficientList(h(1), x)` is `[2, −2]` and
+`∫_0^1 Expand(h(1)) dx` is `−1`. The test reads
 the operand after the reduction of `reduceTransformerHead()`, which replaces
 a call of a host function or of a protocol member with no symbol in its
 operands by its value: `∫_0^1 area(Circle(2)) dk` is `2`. For a derivative,

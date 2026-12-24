@@ -1,6 +1,5 @@
 import {
   DIGITS,
-  FANCY_UNICODE,
   HEX_DIGITS,
   REVERSED_ESCAPED_CHARS,
   ROOT_SIGN_UNICODE,
@@ -14,6 +13,7 @@ import {
   isIdentifierStartProhibited,
   isIdentifierContinueProhibited,
   codePointLength,
+  fancySymbolAlias,
 } from './characters.js';
 import { isValidSymbol } from '../math-json/symbols.js';
 import { checkDeadline, type DeadlineFrame } from '../common/interruptible.js';
@@ -23,24 +23,6 @@ import {
   prefixOperatorForSymbol,
 } from './operators.js';
 
-/**
- * The canonical symbol a single-codepoint glyph aliases — the CAPITALIZED
- * identifier entries of {@link FANCY_UNICODE}: `π` → `Pi`, `∞` → `Infinity`,
- * `ℝ` → `RealNumbers`, `ⅈ` → `ImaginaryUnit`, … Canonicalizing at the lexer
- * makes every position — expression, parameter, binding, match pattern —
- * treat the glyph exactly like its ASCII spelling (so `∞` is the Infinity
- * LITERAL wherever `Infinity` is, and `f(π)` draws the same
- * shadows-constant diagnostic as `f(Pi)`); the verbatim `` `π` `` form
- * still names the raw symbol. The table's operator aliases (`×` → `*`,
- * word operators) are deliberately excluded — those resolve in operator
- * position (`fancyOperator` in the parser), and only the capitalized
- * entries are symbol names.
- */
-function fancySymbolAlias(text: string): string | undefined {
-  if ([...text].length !== 1) return undefined;
-  const alias = FANCY_UNICODE.get(text.codePointAt(0)!);
-  return alias !== undefined && /^[A-Z]/.test(alias) ? alias : undefined;
-}
 import { DiagnosticMessage } from './diagnostics.js';
 import {
   DocComment,
@@ -109,7 +91,7 @@ const RBRACE_ESCAPE = 0x7d; // }
 // as a single OPERATOR token; a bare `.` is the field-access clause (`p.x`,
 // claimed by the parser's postfix loop), and decimal literals are handled by
 // `scanNumber` before this set is consulted (so `2.x` is the number `2.`
-// followed by `x` — a number never takes a field).
+// followed by `x` — a bare number never takes a field).
 const OPERATOR_CHARS = new Set(
   [...'+-*/^=<>!&|~:?%.'].map((c) => c.codePointAt(0)!)
 );

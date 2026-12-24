@@ -249,10 +249,34 @@ interpreter's value. A line is removed when the case declines or is fixed.
 - structured Epsil program (plausible?): `let u = "km"; print(quantity(3, u))`
   prints `3 km`, and the interpreter, which reads `u` as the name of a unit,
   prints `3 u`. Write `quantity(3, Evaluate(u))`.
+- structured Epsil program (crafted): a sum of two units of the same scale has
+  the unit of the first term: `print(1 kg*m/s^2 + 1 N)` prints `2 kg⋅m/s^2`, and
+  the interpreter, which orders the terms, prints `2 N`.
+- structured Epsil program (plausible?): `print(map(t, 1..k))`, with `t` a
+  function that changes a variable and `k` a variable that is assigned 20000
+  while the program runs, calls `t` 20000 times. The interpreter does not list
+  more than `ce.maxCollectionSize` elements (10000) for `print` or for a call of
+  a function, so it never calls `t`. A length that the program writes as a
+  number or as a constant declines. Write `listFrom(map(t, 1..k))`.
 - structured Epsil program (crafted): `print(["\u{7}"])` prints the escape
   `\u0007`, and the interpreter prints the character.
 - structured Epsil program (crafted): `print(regExp("a"))` prints
   `{"source":"a","flags":"u"}`, and the interpreter prints `RegExp("a")`.
+- structured Epsil program (plausible?): `groupBy([1, 2], x => x / 4)` has the
+  keys `"0.25"` and `"0.5"`, and the interpreter has `"1/4"` and `"1/2"`: the
+  key of `groupBy` and `counts` is the text of the double. The same applies to
+  a root, to a multiple of `Pi` and to an integer above 2^53.
+- structured Epsil program (plausible?): `groupBy(["ab", ""], x => x[1])` names
+  the group of the empty string `"NaN"`, and the interpreter names it
+  `"Missing"`: a read out of range gives `NaN`. `x => first(x)` gives the
+  interpreter's name.
+- structured Epsil program (crafted): `groupBy(["1", "b"], x => [numberFrom(x)])`
+  throws the error of `numberFrom("b")`, and the interpreter writes the error in
+  the text of the key.
+- structured Epsil program (crafted): `groupBy([1, 2], x => [i for i in 1..12])`
+  has the key `"[1,2,3,4,5,6,7,8,9,10,11,12]"`, and the interpreter shortens the
+  key of a lazy list of more than ten elements:
+  `"[1,2,3,4,5,...,8,9,10,11,12]"`.
 - `javascript` (crafted): the option `inputs` with a name that the program
   declares: `let k = 2; function p(x: real) = x + k; p(u) * k` with
   `inputs: { u: 'real', k: 'real' }`, run with `u = 4` and `k = 100`, gives
@@ -2481,6 +2505,29 @@ interpreter's effects and evaluation count. Unsupported heads,
 representations, guards, or numeric lanes decline with a structured
 diagnostic. They never emit code that gives a wrong finite value or a wrong
 shape for a program with inputs of their declared types.
+
+A structured Epsil program computes the elements of a `map`, a `filter` or a
+comprehension at once. The interpreter computes them when they are read: after
+the other operands of a list or a call, and never when nothing reads them.
+`checkViewEffects()` (`src/epsil/machine-view-effects.ts`) declines the program
+when that difference can change a result: an element changes a variable or an
+object, prints, or draws a seeded random number, and something else reads or
+changes the same state in the meantime. With `t` a function that counts its
+calls, `[map(t, [1, 2]), t(9)]` declines, and
+`[listFrom(map(t, [1, 2])), t(9)]` compiles.
+
+In a structured Epsil program, a statement whose value is an error ends the
+body of its function, as in the interpreter: the compiled function returns the
+error, and an assignment stores nothing. As in the interpreter, a failed
+assignment of one element of a list or a dictionary (`xs[1] = numberFrom(s)`)
+does not end the body. Only `RuntimeError` and `numberFrom`
+make an error value, so `machineErrors()` (`src/epsil/machine-errors.ts`) finds
+the statements that can have one, and only those get a check. For a statement
+of the program, the interpreter reports the error and runs the next statement.
+A compiled program cannot report it: the program declines when the statement
+calls a function whose last expression can be an error, and otherwise throws
+the error when it occurs. The error of the last statement is the result of
+the program.
 
 With fallback enabled, a decline returns an interpreted runner. With fallback
 disabled, the decline is visible to the caller. Runtime exceptions from

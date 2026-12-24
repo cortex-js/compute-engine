@@ -7,6 +7,7 @@ import type {
 import { isRelationalOperator } from '../latex-syntax/utils.js';
 import { checkDeadline } from '../../common/interruptible.js';
 import { isContinuationOperand, isFunction, isNumber } from './type-guards.js';
+import { isSpreadArithmetic } from './spread-argument.js';
 
 import { asSmallInteger } from './numerics.js';
 import { mul, expandProducts, negateTerm } from './arithmetic-mul-div.js';
@@ -189,10 +190,14 @@ function expandPowerOfProduct(
 /**
  * Has `x` a direct `ContinuationPlaceholder` operand (`2 · 4 · … · 2n`)? Such
  * a sum or product is a notational object: an expansion would fold the samples
- * across the ellipsis.
+ * across the ellipsis. A sum or a product with a spread argument
+ * (`Add(...xs)`) is not expanded either: its operands are not known.
  */
 function isNotational(x: Expression): boolean {
-  return isFunction(x) && x.ops.some((op) => isContinuationOperand(op));
+  return (
+    isFunction(x) &&
+    (x.ops.some((op) => isContinuationOperand(op)) || isSpreadArithmetic(x))
+  );
 }
 
 /** Use the multinomial theorem (https://en.wikipedia.org/wiki/Multinomial_theorem) to expand the expression.
@@ -352,7 +357,11 @@ export function expandFunction(
     // `(x + 1)/r(t)` is not `x/r(t) + 1/r(t)`.
     // A term that is an invalid tree is not canonical, and `.div()` refuses
     // it: its quotient is kept as written.
-    if (isFunction(num, 'Add') && isMergeable(ops[1]))
+    if (
+      isFunction(num, 'Add') &&
+      !isSpreadArithmetic(num) &&
+      isMergeable(ops[1])
+    )
       return add(
         ...num.ops.map((x) =>
           isInvalidNonCanonical(x)

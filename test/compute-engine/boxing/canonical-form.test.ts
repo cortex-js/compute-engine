@@ -155,8 +155,8 @@ describe('CANONICAL FORMS', () => {
     expect(check('3 \\sqrt{5} \\frac{x}{7}')).toMatchInlineSnapshot(`
       box       = ["InvisibleOperator", 3, ["Sqrt", 5], ["Divide", "x", 7]]
       canonical = ["Multiply", ["Rational", 3, 7], ["Sqrt", 5], "x"]
-      eval-auto = 3/7sqrt(5) * x
-      eval-mach = 3/7sqrt(5) * x
+      eval-auto = 3sqrt(5)/7 * x
+      eval-mach = 3sqrt(5)/7 * x
       N-auto    = 0.95831484749990986989 * x
       N-mach    = 0.9583148474999099 * x
     `);
@@ -202,8 +202,8 @@ describe('CANONICAL FORMS', () => {
         ["Sqrt", 5]
       ]
       canonical = ["Multiply", ["Rational", 10, 49], ["Sqrt", 15]]
-      eval-auto = 10/49sqrt(15)
-      eval-mach = 10/49sqrt(15)
+      eval-auto = 10sqrt(15)/49
+      eval-mach = 10sqrt(15)/49
       N-auto    = 0.790404764532125894935
       N-mach    = 0.7904047645321259
     `);

@@ -422,7 +422,7 @@ describe('INDEFINITE INTEGRATION', () => {
 
   test('1/(x^2+x+1) (completing square)', () =>
     expect(evaluate('\\int \\frac{1}{x^2+x+1} dx')).toMatchInlineSnapshot(
-      `2/3sqrt(3) * arctan(sqrt(3)/3 * (2x + 1))`
+      `2sqrt(3)/3 * arctan(sqrt(3)/3 * (2x + 1))`
     ));
 
   // Irreducible quadratic powers (reduction formula)
@@ -573,7 +573,7 @@ describe('ROADMAP B2: fractional powers and exact partial-fraction coefficients'
   test('∫1/(x²−x+1) dx is exact (irreducible quadratic with Negate term)', () =>
     expect(
       noFloats(evaluate('\\int \\frac{1}{x^2-x+1} dx'))
-    ).toMatchInlineSnapshot(`2/3sqrt(3) * arctan(sqrt(3)/3 * (2x - 1))`));
+    ).toMatchInlineSnapshot(`2sqrt(3)/3 * arctan(sqrt(3)/3 * (2x - 1))`));
 
   test('∫1/(2−x) dx = −ln|2−x| (linear factor with Negate term)', () =>
     expect(evaluate('\\int \\frac{1}{2-x} dx')).toMatchInlineSnapshot(
@@ -879,7 +879,7 @@ describe('ROADMAP B2: non-elementary & radical integrals (leftovers)', () => {
   test('∫1/√(x²+x+1) dx → arsinh((2x+1)/√3)', () => {
     expect(
       evaluate('\\int \\frac{1}{\\sqrt{x^2+x+1}} dx')
-    ).toMatchInlineSnapshot(`arsinh(2/3sqrt(3) * (x + 1/2))`);
+    ).toMatchInlineSnapshot(`arsinh(2sqrt(3)/3 * (x + 1/2))`);
     checkDeriv(
       '\\frac{1}{\\sqrt{x^2+x+1}}',
       '\\operatorname{arsinh}(\\frac{2x+1}{\\sqrt3})'
@@ -890,7 +890,7 @@ describe('ROADMAP B2: non-elementary & radical integrals (leftovers)', () => {
     expect(
       evaluate('\\int \\frac{x}{\\sqrt{x^2+x+1}} dx')
     ).toMatchInlineSnapshot(
-      `-1/2 * arsinh(2/3sqrt(3) * (x + 1/2)) + sqrt(x^2 + x + 1)`
+      `-1/2 * arsinh(2sqrt(3)/3 * (x + 1/2)) + sqrt(x^2 + x + 1)`
     );
     checkDeriv(
       '\\frac{x}{\\sqrt{x^2+x+1}}',
@@ -1372,7 +1372,7 @@ describe('INTEGRATE: an even power of x times a half-integer power of c + d·x²
     ],
     [
       'x^2\\sqrt{2x^2+3}',
-      '1/4 * x^3 * sqrt(2x^2 + 3) + 3/16 * x * sqrt(2x^2 + 3) - 9/32sqrt(2) * arsinh(sqrt(6)/3 * x)',
+      '1/4 * x^3 * sqrt(2x^2 + 3) + 3/16 * x * sqrt(2x^2 + 3) - 9sqrt(2)/32 * arsinh(sqrt(6)/3 * x)',
       [-1, 0.4, 2],
     ],
     [

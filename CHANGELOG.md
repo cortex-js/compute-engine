@@ -3,8 +3,8 @@
 ### New Features
 
 - **Epsil has operators for approximate equality.** `a ~= b` (or `a ≈ b`) is
-  `ApproxEqual`, and `a !~= b` (or `a ≉ b`) is `NotApproxEqual`. `a ~= b` is true
-  when `chop(a - b)` is 0, with the tolerance of the engine (`1e-10` by
+  `ApproxEqual`, and `a !~= b` (or `a ≉ b`) is `NotApproxEqual`. `a ~= b` is
+  true when `chop(a - b)` is 0, with the tolerance of the engine (`1e-10` by
   default): `sqrt(3.5) * sqrt(3.5) ~= 3.5` is `true`, where `==` gives `false`.
   `==` and `!=` stay exact.
 - **`ApproxEqual` and `NotApproxEqual` compile** to JavaScript, GLSL, interval
@@ -15,20 +15,24 @@
 
 - **`ApproxEqual` compares lists, tuples and absent values.** Each of these
   cases stayed unevaluated before.
-  - `ApproxEqual([1, 2], [1, 2 + 1e-12])` is `True`: two lists or two tuples give
-    one boolean. A list and a number give a list of booleans, as `Equal` does.
+  - `ApproxEqual([1, 2], [1, 2 + 1e-12])` is `True`: two lists or two tuples
+    give one boolean. A list and a number give a list of booleans, as `Equal`
+    does.
   - `ApproxEqual(Missing, 1)` and `ApproxEqual(Nothing, 1)` are `False`.
 - **`NotApproxEqual` with three or more operands tests each adjacent pair**, as
   `NotEqual` does. `NotApproxEqual(1, 1, 2)` was `True` and is now `False`.
-- **`ApproxEqual` subtracts two exact numbers before it rounds.** Two integers of
-  200 digits that differ by 1 were approximately equal and are now different.
+- **`ApproxEqual` subtracts two exact numbers before it rounds.** Two integers
+  of 200 digits that differ by 1 were approximately equal and are now different.
 - `toString()` writes `ApproxEqual(x, y)` as `x ~= y`.
-- **A function that states its effects and calls a function with no definition is
-  still checked for its other effects.** The stated effects are trusted for the
-  unknown function only. With `g` not defined,
+- **A function that states its effects and calls a function with no definition
+  is still checked for its other effects.** The stated effects are trusted for
+  the unknown function only. With `g` not defined,
   `function f(n) pure -> integer { w = n; g(n) }` is refused on every route,
   because it writes `w`. `ce.assign()`, a clause added to a function, a local
   function and a member of a protocol implementation accepted it.
+- **`trigReduce` writes a constant sum in a coefficient or a denominator with a
+  positive value.** `trigReduce(x * (1 - sqrt(5)) * cos(2x))` was
+  `x * (1 - sqrt(5)) * cos(2x)` and is now `-(x * (-1 + sqrt(5)) * cos(2x))`.
 - **In a standalone compiled Epsil program, `[1, 2] == nothing` is `false`**, as
   in the interpreter. It was `[false, false]`. `!=` had the same defect.
 - **`solve()` of a number or a symbol `f` solves `f = 0`**, as the `Solve`
@@ -39,6 +43,12 @@
   With `c := x - 2`, `ce.symbol('c').solve('x')` is `[2]`. A symbol with no
   value still gives `null`. With no argument, `ce.symbol('x').solve()` is `[0]`.
 
+- **`PolynomialGCD` stays unevaluated when an operand is not a polynomial in the
+  variable** (CE-4487), as `PolynomialDegree` does.
+  `polynomialGCD(x * sin(x), x^2 + x, x)` was `1`, although both operands have
+  the factor `x`. `polynomialGCD(sin(x), x^2 + x, x)` was also `1`, and now
+  stays unevaluated too.
+
 - **A structured compiled program prints a list computed from more than 100
   elements as the interpreter does** (CE-4295): the first five elements, `...`,
   and the last five. With `xs` a list of the integers from 1 to 110,
@@ -47,6 +57,14 @@
   same applies to `deleteAt`, `replaceAt`, `partition`, `slidingWindow` and
   `chunkBy`, to `xs[1] += 1`, to a comparison (`xs > 3`), and to arithmetic on a
   range. Use `print(listFrom(…))` to write every element.
+
+- **In a structured compiled program, a function whose parameter has no type
+  prints a list computed from more than 100 elements as the interpreter does**
+  (CE-4505). With `function f(ys) { ys > 3 }`, `print(f(listFrom(1..110)))`
+  wrote every element in a program compiled with `structured: true`, and now
+  writes `[false,false,false,true,true,...,true,true,true,true,true]`. The
+  result of a pipe into an operator with one operand, such as
+  `print(1..110 |> abs)`, did not compile, and now does.
 
 - **A structured compiled program prints a range inside a list, a tuple or a
   record as `1..11`, as the interpreter does** (CE-4297). With
@@ -57,6 +75,16 @@
   and `print((1..11, 2))` did not compile, and now do. Not fixed: a `map` or a
   `reverse` that comes from a function in a record still prints every element.
 
+- **A structured Epsil program does not compile when it computes the elements of
+  a list at another time than the interpreter** (CE-4473). With
+  `function t(k) scope { n = n + 1; n }` and `n = 0`, `[map(t, [1, 2]), t(9)]`
+  gave `[[1, 2], 3]` in a program compiled with `structured: true`, and the
+  interpreter gives `[[2, 3], 1]`. A statement `map(t, [1, 2])` whose value is
+  not used changed `n`, and the interpreter never calls `t`. `compileEpsil()`
+  now declines these programs, so the interpreter runs them. Write
+  `listFrom(map(t, [1, 2]))` to compute the elements at once: that program
+  compiles, and gives the same value in both.
+
 - **`toString()` writes some quantities in another form** (CE-4257). The
   reciprocal of a product of units has negative powers: `0.25 m^-1⋅s^-1`, not
   `0.25 1/(m⋅s)`. A quantity whose unit has a root, or a power that is not an
@@ -64,18 +92,28 @@
   `2 sqrt(Hz)` and `2 m^(3/2)`. A root in a unit is `root(m, 3)`, not
   `root(3)(m)`, and the unit `in` in a call is `inch`: `quantity(1/2, inch)`.
 
+- **`toString()` writes an exact number with a fraction so that Epsil reads the
+  same value** (CE-4527). `i/10` was written `1/10i`, which reads as `1/(10i)`,
+  the number with the opposite sign, and is now `i/10`. `3/sqrt(2)` was
+  `3/2sqrt(2)`, which reads as `3/(2sqrt(2))`, and is now `3sqrt(2)/2`. The
+  product of a root and `i` has a `*`, because Epsil does not read `sqrt(2)i`:
+  `sqrt(-3)/2` is `sqrt(3)/2 * i`. A quantity with a complex magnitude is a
+  call: `quantity(2i, m)`, not `2i m`. A fraction that is an operand of a
+  quotient has parentheses: `x / (1/2)`, not `x / 1/2`. The `epsil` tool prints
+  the same forms: `i/2 * x`, not `1/2 * i * x`.
+
 - **`a(3)!!` with `a` not declared is the double factorial of the call `a(3)`**
   (CE-4245), as `a(3)!` is its factorial. It was the product of `a` and `3!!`.
 
 ### Resolved Issues
 
-- **The effects that a function states are checked in the same way on every route
-  that defines a function** (CE-3984).
+- **The effects that a function states are checked in the same way on every
+  route that defines a function** (CE-3984).
   - A function that states its effects and calls a function defined later, such
-    as `function f(n: integer) pure -> integer { g(n) }`, is accepted by an Epsil
-    `function`, an Epsil `let` with a type, `Declare`, `DefineFunction` and
-    `ce.declare()`, as the documentation says. They refused it with "expected
-    `pure effects`, got `any effects`".
+    as `function f(n: integer) pure -> integer { g(n) }`, is accepted by an
+    Epsil `function`, an Epsil `let` with a type, `Declare`, `DefineFunction`
+    and `ce.declare()`, as the documentation says. They refused it with
+    "expected `pure effects`, got `any effects`".
   - `ce.declare('f', { type: '(integer) pure -> integer', value })` accepts a
     recursive function.
   - `["Declare", "f", {"str": "function"}, literal]` reads the effects that the
@@ -83,6 +121,121 @@
     refused, and a literal that states `scope` can write.
   - A function that states `pure` and calls, inside `withRandomSeed`, a function
     whose effects are unknown is refused, as it is without `withRandomSeed`.
+- **`Integrate` and `Solve` read the body of a function with a rest parameter**
+  (CE-4533). With `h(t, ...r) = t*r[1]`, `integrate(h(x, 2), x)` and
+  `solve(h(x, 2) == 8, x)` were `incompatible-type` errors, and are now `x^2`
+  and `[4]`. With `h(t, ...r) = Multiply(t, ...r)`, `integrate(h(x, x), x)` is
+  now `1/3 * x^3`. The same applies to `Expand`, `Factor` and the polynomial
+  operators. With `g(t) = t^2` and `ys` with no value, `integrate(g(...ys), x)`
+  squared the spread, and is now `x * g(...ys)`. With `let F = z => 42`,
+  `expand(F(RuntimeError("bad")))` was `42`, and now stays as it is: the value
+  of the call is the error.
+
+- **A product or a sum of the elements of a list, `Multiply(...xs)` or
+  `Add(...xs)`, can be an operand of another product, sum or negation**
+  (CE-4529). With `let xs = [3, 4]`, `2 * Multiply(...xs)` was `2 * 3 4` and is
+  now `24`, and `-Multiply(...xs)` was an `unexpected-argument` error and is now
+  `-12`. `Add(...xs) - Add(...xs)` was an error too, and
+  `Multiply(...xs) / Multiply(...xs)` was `1/16`. `simplify()` of
+  `Multiply(...xs)`, `Add(...xs)`, `And(...xs)` or `Or(...xs)` gave `...xs`, and
+  now keeps the call. `Expand`, `Factor`, `Together`, `Cancel`, `Distribute`,
+  `TrigExpand` and `TrigReduce` keep it too when `xs` has no value yet:
+  `Together(Add(...xs) / d)` was `...xs / d`.
+
+- **A definite integral over a point where the function is infinite diverges
+  also when the position of that point is a constant of the program** (CE-4465).
+  With `const c = 7/2`, `Integrate(1/(x - c)^2, Limits(x, 3, 5))` gave a formula
+  in `c` whose value is `-8/3`, and is now `+oo`, as with the number `7/2`.
+  `Integrate(1/(x - c), Limits(x, 3, 5))` is `NaN`. An integral that converges
+  still keeps the name of the constant. Not fixed: a constant whose value is a
+  list, such as `const c = [1, 9]`.
+
+- **An error value ends the body of a function in a structured Epsil program**
+  (CE-4480), as it does in the interpreter. With
+  `function f(n) { let r = RuntimeError("no"); if n > 0 { r = 1 }; r }`, `f(1)`
+  gave `1` in a program compiled with `structured: true`, and now gives the
+  error. An assignment whose value is an error stores nothing. A statement of
+  the program itself, outside a function, throws the error when another
+  statement follows it.
+
+- **A structured compiled program adds quantities and temperatures as the
+  interpreter does** (CE-4483). In a program compiled with `structured: true`:
+  - A sum has the unit with the largest scale: `3 m + 2 km` gave `2003 m`, and
+    now gives `2.003 km`.
+  - A difference of two temperatures is an interval, and a sum of two readings
+    is in kelvin: `20 degC - 15 degC` gave `5 degC`, and now gives `5 deltaK`;
+    `3 degC + 2 degC` gave `5 degC`, and now gives `551.3 K`.
+  - A product, a quotient, a power, a negation, `abs` and an order comparison
+    read a temperature in kelvin: `2 * 100 degC` gave `200 degC`, and now gives
+    `746.3 K`; `5 degC > 100 K` was `false`, and is now `true`.
+  - A dimensionless quantity scales a temperature: `300 K * 50 percent` gave
+    `15000 K⋅percent`, and now gives `150 K`. A dimensionless product or
+    quotient is a number: `50 percent * 50 percent` is `0.25`.
+
+- **A sum of about 250 or more decimal readings in `degC` or `degF` is no longer
+  `NaN`.** `sum([quantity(k * 1.5, "degC") for k in 1..250])` is `115350 K`.
+
+- **`groupBy` and `counts` give the same keys in a structured compiled program
+  as in the interpreter** (CE-4513). In a program compiled with
+  `structured: true`, `groupBy([1, 5], x => x > 3)` gave
+  `{"false" -> [1], "true" -> [5]}`, so a read of the group `"True"` found
+  nothing. It now gives `{"False" -> [1], "True" -> [5]}`. The key of a tuple is
+  `(1, 2)`, not `1,2`, the key of a list is `[1,2]`, and the key of `missing` is
+  `Missing`, not `undefined`. `groupBy` of a string reads its characters, so an
+  accent stays with its letter. An error that the key function gives is the
+  value of the call. Not fixed: a key that is a fraction or a root is the text
+  of a machine number (`0.25`, not `1/4`), and the key of an element that a list
+  does not have (`["a"][2]`) is `NaN`, not `Missing`.
+
+- **`partition` with a condition works in a structured compiled program**
+  (CE-4511). In a program compiled with `structured: true`,
+  `partition([1, 5, 7], x => x > 3)` stopped with an error, and now gives
+  `[[5, 7], [1]]`, as in the interpreter. `partition(1..10, isPrime)` did not
+  compile, and now does. A `partition` or a `groupBy` of a list whose elements
+  change a variable does not compile when its function can give an error: the
+  error ends the call, and the interpreter then computes no more elements. Write
+  `listFrom(…)` around the list to compile the program.
+
+- **`GroupBy` accepts a key such as `"constructor"` or `"__proto__"`.** The
+  evaluation stopped with an internal error.
+
+- **A root of a product with a complex factor is split only when the other
+  factors are known not to be negative** (CE-4472). With `r` declared `real`,
+  `3 * root(i * r, 3)` evaluated to `3 * root(i, 3) * root(r, 3)`, which has
+  another value for `r = -1`, and now stays as written.
+  `sqrt(r) * sqrt(i) - sqrt(r * i)` was `0` and is no longer simplified. With
+  `r` declared `real<0..>`, the root is still split. In the same way, `N()` of
+  `sqrt(-2 * r)` was `1.414i * sqrt(r)`, which has the wrong sign for a negative
+  `r`, and is now `1.414 * sqrt(-r)`. The rule also applies to a factor that is
+  not real for a negative variable: `3 * root(r * ln(r), 3)` stays as written.
+
+- **A product with an odd root of a negative float factor is no longer `NaN`.**
+  With `r` declared `real`, `3 * root(-2.5 * r, 3)` was `NaN` and is now
+  `-4.0716 * root(r, 3)`.
+
+- **`Expand`, `Factor`, `CoefficientList`, `PolynomialDegree` and the other
+  operators that rewrite an expression read the value of a call of a function
+  whose body is a block, or of a recursive function** (CE-3600). With
+  `function g(u) { let a = u - 1; a * (u + 1) }`, `expand(g(x))` was `g(x)` and
+  is now `x^2 - 1`, and `coefficientList(g(x), x)` is `[1, 0, -1]`. A call with
+  an effect or a random value stays as written, and so does a call that reads
+  the index of a sum.
+- **The variable of `Solve`, `Integrate`, `Limit` and the polynomial operators
+  stays a symbol in the functions that their operand calls** (CE-3600). With
+  `x = 5` and the same `g`, `solve(simplify(g(x)) == 3, x)` was `[-1/4]` and is
+  now `[2, -2]`. With `x = 5`, `p(a) = a * x - 2` and
+  `q(x) = integrate(expand(p(2)), (x, 0, 1))`, `q(7)` was `8` and is now `-1`.
+- **In Epsil, a number in parentheses takes a member** (CE-3888, CE-3732). When
+  `integer` has the protocol property `norm`, `(-12).norm` and
+  `print((12).norm)` were syntax errors, and now read the property. The same
+  applies to a call, `(5).name()`. A bare number still takes no member: `5.x` is
+  `5 * x`. `serializeEpsil(["Field", 5, "'x'"])` was `5.x`, which reads as that
+  product, and is now `(5).x`.
+- **`serializeEpsil()` keeps the backticks of a name that is a glyph of a
+  library name, and the parentheses of a radical before a member or an index.**
+  The name `` `π` `` was written `π`, which reads as `Pi`. With
+  `fancySymbols: true`, the member `x` of `√y` was `√y.x`, the root of `y.x`,
+  and is now `(√y).x`.
 - **Solving the expression `x` reads the type of `x` and the assumptions on it**
   (CE-4310). With `x > 0` assumed, `ce.parse('x').solve('x')` gave `[0]` and now
   gives `[]`, as `x = 0` does.
@@ -90,17 +243,22 @@
   `explain('solve')` now reads the symbols and the functions whose value holds
   the unknown (CE-4098): with `G := 2x^2`, the explanation of `G + x = 3` gave
   `-2x^2 + 3` and now gives `1` and `-3/2`, with a step that shows
-  `2x^2 + x = 3`. It also explains congruences (CE-4100), and works
-  where the program defines a function with the name of a library function such
-  as `Divide`. An equation that holds a residue class gives the unevaluated
+  `2x^2 + x = 3`. It also explains congruences (CE-4100), and works where the
+  program defines a function with the name of a library function such as
+  `Divide`. An equation that holds a residue class gives the unevaluated
   `Solve`, not an empty list.
+- **A function with a typed parameter can return a function that has a default
+  value** (CE-3148). With
+  `function make(k: integer) { (t, d = 0) => k * t + d }`, `make(2)(3)` is now
+  `6`. It was the error "a default value is allowed only in a top-level function
+  signature", which appeared only when the program ran.
 - **Under `N()`, the mean, the variance and the standard deviation of a range
-  passed to a user function have every digit** (CE-4462). With
-  `f(p) = Mean(p)`, `f(Range(-17, 0, 1/3)).N()` gave `-8.50000000000000060577`
-  and now gives `-8.5`. `Congruent` in a function whose body is a block
-  also reads the exact argument: it stayed unevaluated for a large integer.
-- **Under `N()`, a matrix or a list passed to a user function gives the result of
-  the operation written without the function** (CE-4462). With
+  passed to a user function have every digit** (CE-4462). With `f(p) = Mean(p)`,
+  `f(Range(-17, 0, 1/3)).N()` gave `-8.50000000000000060577` and now gives
+  `-8.5`. `Congruent` in a function whose body is a block also reads the exact
+  argument: it stayed unevaluated for a large integer.
+- **Under `N()`, a matrix or a list passed to a user function gives the result
+  of the operation written without the function** (CE-4462). With
   `f(p) = Inverse(p)`, `f([[1/3, 2/3], [1/7, 2/7]]).N()` stayed unevaluated and
   now gives the error `singular-matrix`. `LinearSolve`, `PseudoInverse`,
   `Determinant`, `MatrixExp`, fractional powers with `MatrixPower`, and
@@ -118,13 +276,13 @@
   defect and now gives the terms of the first value, and `MatrixPower` with an
   exponent of 1/2 no longer gives the root of the assigned matrix. A host
   function declared `pure: false` can assign any variable, so a variable before
-  it in the same call is not read exactly: `LinearSolve(A, measure()).N()` with a
-  singular `A` stays unevaluated. A function that states its effects
+  it in the same call is not read exactly: `LinearSolve(A, measure()).N()` with
+  a singular `A` stays unevaluated. A function that states its effects
   (`() network -> list<number>`) does not have this limit.
-- **Under `N()`, a function reads its argument as it was before the body assigned
-  a variable of the argument.** With `f(p) = Block(Assign(a, 4), Floor(p))` and
-  `a = 3`, `f(a - 10^(-30)).N()` gave `3` and now gives `2`, as `evaluate()`
-  does.
+- **Under `N()`, a function reads its argument as it was before the body
+  assigned a variable of the argument.** With
+  `f(p) = Block(Assign(a, 4), Floor(p))` and `a = 3`, `f(a - 10^(-30)).N()` gave
+  `3` and now gives `2`, as `evaluate()` does.
 - **`digitGroup: 'lakh'` groups the digits of a number in twos after the last
   three** (#723, contributed by
   [basil-k-aji-dev](https://github.com/basil-k-aji-dev)). `12345678` was
@@ -148,63 +306,64 @@
   `∛(16y) - 2∛(2y)` stayed a sum and is now `0`, and `∛(2y)/∛2` is now `∛y`.
 
 - **A typed declaration accepts a skipped `if` branch** (CE-4493). With
-  `function h(v) { ln(v) }`, the check of
-  `let n: number = if flag { h("a") }` reported that the evaluation could
-  only fail. When `flag` is false, `n` is `Missing`. When it is true, the
-  run reports the error of `ln`.
+  `function h(v) { ln(v) }`, the check of `let n: number = if flag { h("a") }`
+  reported that the evaluation could only fail. When `flag` is false, `n` is
+  `Missing`. When it is true, the run reports the error of `ln`.
 
-- **A structured program prints the ends of a long list mapped or filtered
-  from an arithmetic result** (CE-4295). A stored `map(x => x + 1, xs + 1)`
-  printed all the elements. When the compiler cannot tell how to display a
-  nested view or a comparison of computed lists, it declines before printing.
+- **A structured program prints the ends of a long list mapped or filtered from
+  an arithmetic result** (CE-4295). A stored `map(x => x + 1, xs + 1)` printed
+  all the elements. When the compiler cannot tell how to display a nested view
+  or a comparison of computed lists, it declines before printing.
 
 - **`Solve` finds the roots of an equation that applies a function written in
   place, or a local function in an `if` that is not decided** (CE-4267).
   `solve((z => z + 5)(x) == 2, x)` stayed unevaluated and is now `[-3]`. With
   `function g(a) { let f = z => z + a; if q > 0 { solve(f(x) == 2, x) } else { [0] } }`,
-  `g(5)` also gives `[-3]` when `q` gets the value 1 after the call.
-  `NSolve`, `Limit`, `Expand`, `Factor` and the polynomial operators also apply
-  a function written in place. For example,
-  `polynomialGCD((z => z^2 - 1)(x), x - 1, x)` was `1` and is now `x - 1`. A
-  function of several statements still stays unevaluated.
+  `g(5)` also gives `[-3]` when `q` gets the value 1 after the call. `NSolve`,
+  `Limit`, `Expand`, `Factor` and the polynomial operators also apply a function
+  written in place. For example, `polynomialGCD((z => z^2 - 1)(x), x - 1, x)`
+  was `1` and is now `x - 1`. A function of several statements still stays
+  unevaluated.
 
 - **`Expand`, `Factor` and the polynomial operators do not copy a random number
   given to a function** (CE-4267). With `F(z) = z * (z + 1)`,
   `expand(F(random()))` was `(1 + Random()) * Random()`, which takes two random
   numbers. A call of a function that reads such an argument more than once now
-  stays as it is. So does a call that could change the order of the draws,
-  such as `expand(((a, b) => b / a)(random(), random()))`.
+  stays as it is. So does a call that could change the order of the draws, such
+  as `expand(((a, b) => b / a)(random(), random()))`.
 
-- **A local function in a deferred `Solve`, `Limit` or `D` keeps the variable
-  of the formula** (CE-4577). With
+- **A local function in a deferred `Solve`, `Limit` or `D` keeps the variable of
+  the formula** (CE-4577). With
   `function g(x) { let f = z => z + x; if q > 0 { solve(f(x) == 3, x) } else { [0] } }`,
   setting `q` to 1 after `g(7)` now gives `[3/2]` instead of `[-4]`.
 
 - **`Solve` and `Expand` apply a function returned by another function**
-  (CE-4579). With `let add = a => b => a + b`, `solve(add(5)(x) == 2, x)`
-  stayed unevaluated and now gives `[-3]`.
+  (CE-4579). With `let add = a => b => a + b`, `solve(add(5)(x) == 2, x)` stayed
+  unevaluated and now gives `[-3]`.
 
 - **`Expand`, `Factor`, `Limit` and `Solve` no longer give a wrong value for a
   call of a function with a rest parameter or a `broadcastable` parameter**
-  (CE-4267). With `let F = (...r) => length(r)`, `expand(F([1, 2]))` was `2`, and
-  with `let G = (z: broadcastable<real>) => 7`, `expand(G([1, 2]))` was `7`. The
-  calls now stay as they are, and their values are `1` and `[7, 7]`.
+  (CE-4267). With `let F = (...r) => length(r)`, `expand(F([1, 2]))` was `2`,
+  and with `let G = (z: broadcastable<real>) => 7`, `expand(G([1, 2]))` was `7`.
+  The first is now `1`. The second now stays as it is, and its value is
+  `[7, 7]`.
 
 - **A product of 0 and a logarithm, a root or a sum of an infinite value is
   `NaN` when the infinite value is multiplied by a variable** (CE-4345).
   `0 * ln(oo * x)`, `log(x * sec(pi/2), 3) * cos(pi/2)^2` and the same product
-  with `root(x * sec(pi/2), 3)` were `0`, and are now `NaN`, as they are when `x`
-  has a value. `trigReduce` of the last two was `0`, and now gives the product as
-  it is.
+  with `root(x * sec(pi/2), 3)` were `0`, and are now `NaN`, as they are when
+  `x` has a value. `trigReduce` of the last two was `0`, and now gives the
+  product as it is.
 
-- **`ND` of a function that returns a value of a declared point type is a point**
-  (CE-4333). With `type P = tuple<number, number>` and
+- **`ND` of a function that returns a value of a declared point type is a
+  point** (CE-4333). With `type P = tuple<number, number>` and
   `function f(t: number) -> P { P(t, t^2) }`, `nd(f, 3)` was a list of about `1`
-  and `6`, and stayed unevaluated with `ce.jit = "off"` or when the fields of `P`
-  have names. It is now the point with these coordinates in each case. The point
-  is a plain tuple, not a value of `P`, because the derivative of a position is
-  not a position. With `ce.jit = "off"`, `ND` of a function that returns a record
-  was a list of `NaN`, and now stays unevaluated, as with compilation.
+  and `6`, and stayed unevaluated with `ce.jit = "off"` or when the fields of
+  `P` have names. It is now the point with these coordinates in each case. The
+  point is a plain tuple, not a value of `P`, because the derivative of a
+  position is not a position. With `ce.jit = "off"`, `ND` of a function that
+  returns a record was a list of `NaN`, and now stays unevaluated, as with
+  compilation.
 
 - **A function mapped over a list and over a set with an added element is an
   error when a variable of a wider type holds the set** (CE-4281), as `zip` and
@@ -221,17 +380,17 @@
   function, a loop or a block that has ended** (CE-4265). With
   `function mk(c) { let k = c; z => z + k }` and
   `function g(h) { if q > 0 { h(1) } else { 0 } }`, `g(mk(5))` is now
-  `If(0 < q, {Apply((z) => z + 5, 1)}, {0})`; it named `k` in place of 5, also in
-  its MathJSON. The same holds for the index of a loop, when the loop adds such a
-  call to a variable, and for a local function that a derivative, an integral or
-  a limit in another local function calls. A derivative of the function of
-  another call has a value in such a branch: with `z => z * k` in `mk` and
-  `D(h(x), x)` in `g`, `g(mk(x^2))` gave a `read-before-initialization` error
-  once `q` was 1, and gives `3x^2`. A derivative of a product of the argument and
-  a local has the right value there too: with `let k = a` and
+  `If(0 < q, {Apply((z) => z + 5, 1)}, {0})`; it named `k` in place of 5, also
+  in its MathJSON. The same holds for the index of a loop, when the loop adds
+  such a call to a variable, and for a local function that a derivative, an
+  integral or a limit in another local function calls. A derivative of the
+  function of another call has a value in such a branch: with `z => z * k` in
+  `mk` and `D(h(x), x)` in `g`, `g(mk(x^2))` gave a `read-before-initialization`
+  error once `q` was 1, and gives `3x^2`. A derivative of a product of the
+  argument and a local has the right value there too: with `let k = a` and
   `let f = z => D(z * k * x, x)`, the call `f(x)` for `a = x` gave `x^2`, and
-  gives `2x^2`. The names stay when a function can still assign the variable, when
-  a function calls itself, when a derivative, an integral or a limit in the
+  gives `2x^2`. The names stay when a function can still assign the variable,
+  when a function calls itself, when a derivative, an integral or a limit in the
   function holds both the argument and a formula in its variable, and under an
   operator that reads its operand as it is written, such as `expand` or `solve`.
 
@@ -243,10 +402,10 @@
   `Element(10^400, Range(1, 10^401))` was `False` and is now `True`. When a
   bound is a float, the elements larger than 2^53 are floats, so
   `Element(2^60 + 1, Range(0, 1.0e20))` was `True` and is now `False`: write the
-  bound as an exact integer (`10^20`) to have the exact elements. The
-  tolerance stays for a float (`Element(0.3, Range(0, 1, 1/10))` is `True`), and
-  for a range that has a float operand and a lower bound or a step with a
-  fractional part (`Element(3/10, Range(0, 0.3, 0.1))` is `True`).
+  bound as an exact integer (`10^20`) to have the exact elements. The tolerance
+  stays for a float (`Element(0.3, Range(0, 1, 1/10))` is `True`), and for a
+  range that has a float operand and a lower bound or a step with a fractional
+  part (`Element(3/10, Range(0, 0.3, 0.1))` is `True`).
 
 - **After a function made with `function` is declared again with `let` or
   `const` in a later program, the functions that call it use the new
@@ -271,13 +430,25 @@
   where the interpreter gives `-2`. The compilation now declines: define `g`
   again to compile it.
 
+- **A stored list no longer changes when a later program defines again the
+  function that made its elements** (CE-4555). After
+  `function f(x: real) { x + 1 }` and `let ys = [f(x) for x in 1..3]`, a later
+  `function f(x: real) { x + 100 }` changed `ys` to `[101, 102, 103]`; it is now
+  still `[2, 3, 4]`. The same applies to `map(f, [1, 2])` and to
+  `filter([1, 2, 3], x => f(x) > 3)`, to a new clause of `f`, and to an
+  assignment `f = (x: real) => x + 100`, also in the same program. A list
+  `[f(x) for x in …]` whose elements need too much work when `f` is replaced
+  still uses the new `f`. And after `let f = (x: real) => x + 1`,
+  `function g(x) { f(x) }` and `let ys = map(g, [1, 2])`, a later
+  `let f = (x: real) => x + 100` made `ys` a list of errors; it is now `[2, 3]`.
+
 - **A value piped into an integral with a slot takes the place of the slot**
   (CE-4421). `3 |> integrate(_*t, t)` was `9/2 * _1` and is now `3/2 * t^2`, and
-  `3 |> integrate(_*t, (t, 0, 1))` was an error and is now `3/2`. A formula given
-  to a slot in `D`, `integrate`, `limit`, `series` or `solve` is also read in the
-  variable of the operator, as for a written function: `t^2 |> D(_*t, t)` was
-  `t^2` and is now `3t^2`, and `map(limit(_*t, t, 2), [t^2])` was `[2t^2]` and is
-  now `[8]`.
+  `3 |> integrate(_*t, (t, 0, 1))` was an error and is now `3/2`. A formula
+  given to a slot in `D`, `integrate`, `limit`, `series` or `solve` is also read
+  in the variable of the operator, as for a written function: `t^2 |> D(_*t, t)`
+  was `t^2` and is now `3t^2`, and `map(limit(_*t, t, 2), [t^2])` was `[2t^2]`
+  and is now `[8]`.
 
 - **A list with several `for` clauses puts the value of an earlier index in a
   derivative, an integral, a limit or a solution of a later clause** (CE-4419).
@@ -286,13 +457,21 @@
   is now `[2,4]`. The same applies to `ParallelComprehension` and to a `Loop`
   with several `Element` clauses.
 
+- **The first elements of an endless list with several `for` clauses can be
+  taken when a clause uses the index of an earlier one** (CE-4541).
+  `take([m for k in 1..oo, m in [k]], 3)` ran until the time limit and is now
+  `[1,2,3]`. The same applies to an endless later clause:
+  `take([m for k in 1..3, m in k..oo], 3)` is `[1,2,3]`. Such a list now prints
+  its first elements: `[p + q for p in 1..oo, q in 1..p]` printed as written and
+  now prints `[2,3,4,4,5,...]`.
+
 - **A calculus operator reads the value of a parameter that a local function
   uses** (CE-4269). With
   `function g(c) { let f = z => z + c; integrate(f(x), (x, 0, 1)) }`, `g(x)` was
   `3/2` and is now `1`, the integral of `x + x`. The same applies to `D` and
   `limit`: with `D(f(x), x)`, `g(x^2)` was `1` and is now `2x + 1`. `D` of a
-  local function of several statements that uses a local variable of the function
-  around it now has a value: with
+  local function of several statements that uses a local variable of the
+  function around it now has a value: with
   `function g(a) { let c = a; let f = z => { let w = z; w + c }; D(f(x), x) }`,
   `g(x)` stayed unevaluated and is now `2`.
 
@@ -304,15 +483,15 @@
   `g(p) = integrate(Multiply(...p), x)`, `g([x, 2])` was `2x * x` and is now
   `x^2`. The same applies to `Series`, `Solve` and `JacobianMatrix`. `D`,
   `Integrate` and `Series` stay unevaluated when the elements are not known:
-  `D(max(x, ...xs), x)` with no value for `xs` was a derivative of `max` with two
-  arguments.
+  `D(max(x, ...xs), x)` with no value for `xs` was a derivative of `max` with
+  two arguments.
 
-- **A `match` case that pins a value holding a symbol whose name starts with
-  `_` compares the value, and no longer reads the symbol as a wildcard**
-  (CE-4241). `["Match", ["List", 1], ["MatchCase", ["Pin", ["List", "_"]],
-  "'yes'"], ["MatchCase", "_", "'no'"]]` was `"yes"` and is now `"no"`. The pin
-  `["Pin", "_a"]` no longer matches `5`, and it now matches the symbol `_a`. The
-  same applies to a pin inside another pattern and to a pinned dictionary.
+- **A `match` case that pins a value holding a symbol whose name starts with `_`
+  compares the value, and no longer reads the symbol as a wildcard** (CE-4241).
+  `["Match", ["List", 1], ["MatchCase", ["Pin", ["List", "_"]], "'yes'"], ["MatchCase", "_", "'no'"]]`
+  was `"yes"` and is now `"no"`. The pin `["Pin", "_a"]` no longer matches `5`,
+  and it now matches the symbol `_a`. The same applies to a pin inside another
+  pattern and to a pinned dictionary.
 
 - **`simplify` no longer takes a derivative or an integral in `i` out of a sum
   over `i`** (CE-4305). The simplified form of the sum of `D(i^2, i)` for `i`
@@ -328,11 +507,10 @@
   `6 * 2^k + 3`, and is now the sum, whose value is 37.
 
 - **The derivative of a function whose parameter has the name of a constant
-  (`i`, `e`) is no longer 0** (CE-4301). `Derivative(i |-> i^3)` was
-  `(i) |-> 0` and is now `(i) |-> 3i^2`, so its value at 2 is 12. The same
-  applies to a higher order, to a function of several parameters and to a
-  partial derivative. The derivative stays unevaluated when the function also
-  has a rest parameter.
+  (`i`, `e`) is no longer 0** (CE-4301). `Derivative(i |-> i^3)` was `(i) |-> 0`
+  and is now `(i) |-> 3i^2`, so its value at 2 is 12. The same applies to a
+  higher order, to a function of several parameters and to a partial derivative.
+  The derivative stays unevaluated when the function also has a rest parameter.
 
 - **`isSame` compares a value that `evaluate` inserts with an expression as
   written by their names** (CE-4379). `isSame(evaluate(x), x)` was `False` when
@@ -361,6 +539,19 @@
   `==`. `180 deg` is still different from the machine numbers next to
   `3.141592653589793 rad`.
 
+- **A quantity with decimals is equal to the same quantity converted to another
+  unit** (CE-4479). `1.1 m == (1.1 m |> ft)` was `False` and is now `True`, and
+  so are `1.1 degC == (1.1 degC |> degF)` and `36.1 km/h == (36.1 km/h |> m/s)`.
+  The operators `<`, `<=`, `>` and `>=` agree with `==`. Two exact quantities
+  still compare exactly. A quantity with more digits than a machine number, such
+  as the computed `100 m / (9.58 s)`, can still be different from its converted
+  value, because `|>` rounds it to a machine number.
+
+- **The conversion of joules to electronvolts no longer shows wrong digits.**
+  `1.1 J |> eV` was `6865659981906839300 eV` and is now
+  `6865659981906840000 eV`: the result is a machine number, as for the other
+  units.
+
 - **`simplify()` keeps the two sides of an equation between two points**
   (CE-4349). `(1, 2) == (1, 2)` was simplified to `(0, 0) == 0`, which is
   `False`, and `(2, x) == (x, 2)` to `(2 - x, x - 2) == 0`. The two equations
@@ -380,28 +571,37 @@
 
 - **A factor in parentheses after a subscript on a function is no longer
   ignored** (CE-4245). With `f` defined as `n \mapsto n+10`, `f_1` is `f(1)`,
-  and `f_1(1+1)` was 11. It is now 22, as `f(1)(1+1)` is. A power, a
-  factorial or a transpose after the group belongs to the factor: `f_1(2)^2`
-  was 121 and is now 44, as `f(1)(2)^2` is. When the value of the call is a
-  function, the group is still its argument: with `P` defined as
-  `n \mapsto (x \mapsto nx)`, `P_2(3)` is 6. The same applies to
-  `["Apply", ["Subscript", "f", 1], 2]` in MathJSON. Not fixed: a group with
-  several arguments, `f_1(2, 3)`, when the type of `f(1)` does not tell whether
-  it is a function.
+  and `f_1(1+1)` was 11. It is now 22, as `f(1)(1+1)` is. A power, a factorial
+  or a transpose after the group belongs to the factor: `f_1(2)^2` was 121 and
+  is now 44, as `f(1)(2)^2` is. When the value of the call is a function, the
+  group is still its argument: with `P` defined as `n \mapsto (x \mapsto nx)`,
+  `P_2(3)` is 6. The same applies to `["Apply", ["Subscript", "f", 1], 2]` in
+  MathJSON. Not fixed: a group with several arguments, `f_1(2, 3)`, when the
+  type of `f(1)` does not tell whether it is a function.
 
-- **A double factorial after a function call written with a space is no longer an
-  error** (CE-4245). With `q` declared a function, `q (5)!!` is `q(5)!!`.
+- **A double factorial after a function call written with a space is no longer
+  an error** (CE-4245). With `q` declared a function, `q (5)!!` is `q(5)!!`.
 
 - **Solving alternatives keeps the solution of an alternative that is a system
   of equations** (CE-4308). Solving `x = 1 ∨ (x = 2 ∧ 2x = 4)` for `x` gave
   `[1]` and now gives `[1, 2]`. The same applies to an equation with an
-  inequality (`x = 2 ∧ x > 0`) and to a system of congruences. For these
-  inputs, `explain("solve")` gave no solution and now gives the same roots.
+  inequality (`x = 2 ∧ x > 0`) and to a system of congruences. For these inputs,
+  `explain("solve")` gave no solution and now gives the same roots.
+
+- **Solving alternatives in several unknowns gives no answer when one
+  alternative cannot be solved** (CE-4477). The list of solutions left out that
+  alternative, with no message. Solving
+  `(x = 1 ∧ y = 2) ∨ (x = 3 ∧ e^y = y + 2)` for `x` and `y` gave `[(1, 2)]`; now
+  `solve()` gives `null` and `Solve` stays unevaluated, as for one unknown. This
+  includes an alternative whose only candidate does not satisfy an inequality:
+  `(x = 1 ∧ y = 2) ∨ (x = 3 ∧ y = 1 ∧ x < 2)` gave `[(1, 2)]` and now has no
+  answer. When each alternative is shown to have no solution, the result is an
+  empty list. It was `null`.
 
 - **In the function of a `map`, a unit keeps its meaning when the parameter has
   the same name** (CE-4247). `[1, 2] |> map(m => 3 m)` was `[3 1,3 2]` and is
-  now `[3 m,3 m]`. `[1, 2] |> map(m => unitConvert(3 km, m))` stayed
-  unevaluated and is now `[3000 m,3000 m]`. The same applies to the units of
+  now `[3 m,3 m]`. `[1, 2] |> map(m => unitConvert(3 km, m))` stayed unevaluated
+  and is now `[3000 m,3000 m]`. The same applies to the units of
   `isCompatibleUnit` and `unitDimension`.
 
 - **An Epsil program reads the printed value of a quantity with a reciprocal of
@@ -454,17 +654,52 @@
   `Solve(a*sqrt(x) + sqrt(x + 5) == 5, x)`, the roots were those of the equation
   with no `a`. The equation now stays unevaluated.
 
+- **`Solve` and `NSolve` give all the roots of a power whose exponent is a
+  constant of the program** (CE-4467). With `const c = 2`, `Solve(x^c == 9, x)`
+  was `[9^(1 / c)]` and is now `[3,-3]`, and `Solve((x + 1)^c == 9, x)` stayed
+  unevaluated and is now `[2,-4]`. With `const c = 3`, `Solve(x^c == 8, x)` now
+  gives the two complex roots too. The exponent is read as its value; a constant
+  in another place keeps its name in the roots: `Solve(x^2 == c, x)` is
+  `[sqrt(c),-sqrt(c)]`. The `solve()` method, `explain("solve")` and `assume()`
+  read such an exponent in the same way.
+
+- **`isEqual()`, `isLess()` and `isGreater()` compare a quantity whose magnitude
+  calls `N` by the value of that magnitude** (CE-4367), as the operators `Equal`
+  and `Less` do. With `q` the quantity `3 * N(1/3)` in meters, whose value is
+  `0.999999999999999999999 m`, `q.isEqual()` of 1 m was `true` and `q.isLess()`
+  was `false`. They are now `false` and `true`. The same applies when the
+  magnitude is a constant with a float value, or calls a function that you
+  define with a float in its body. Numbers without units had the same error for
+  a constant whose value is another constant: with `c` the constant
+  `0.999999999999999999999` and `d` the constant `c`, `d.isEqual(1)` was `true`
+  and is now `false`.
+
+- **`Solve` gives the condition of a root of a sum or a difference of two square
+  roots with a parameter** (CE-4469). `Solve(sqrt(x) + sqrt(x + c) == c, x)` was
+  `[1/4 * c^2 - 1/2 * c + 1/4]`, which is a root for `c >= 1` only, and is now
+  `[If(0 < c && 0 <= 1/2 * c^2 - 1/2, 1/4 * c^2 - 1/2 * c + 1/4)]`. With
+  `let c = 0.5` and `let r = Solve(sqrt(x) + sqrt(x + c) == c, x)`, `r` was
+  `[0.0625]`, which is not a root, and is now `[NaN]`. An equation whose right
+  side is known to be negative, such as `sqrt(x) + sqrt(x + c) == -1`, gave a
+  root and stays unevaluated.
+
+- **`trigReduce` collects the terms of a product with a factor such as
+  `sqrt(5) - 1`** (CE-4397). `trigReduce(x * (sqrt(5) - 1) * sinh(x))` was a sum
+  of four terms, two of which cancel, and is now `x * (-1 + sqrt(5)) * sinh(x)`.
+  With `sin(x)` in place of `sinh(x)`, the result also had imaginary
+  coefficients, and is now `x * (-1 + sqrt(5)) * sin(x)`. The same applies to
+  `trigReduce(sqrt(5) * x * sinh(x) - x * sinh(x))`.
+
 ## 0.236.0 _2026-12-23_
 
 - **Limits of fractional powers at a pole keep the real sign.** At zero,
-  `(1/x)^(2/3)` tends to positive infinity from both sides, while the cube
-  root tends to negative infinity from the left and positive infinity from
-  the right. More nested functions and logarithmic limits also evaluate.
-  From the right, `sin(x^x)` tends to `sin(1)` and `(2+sin(1/x))^x` tends
-  to `1`.
-- **The modulus of a complex expression keeps its imaginary part when
-  computing limits.** From the right at zero, `(abs(1/x+i*x)-1/x)/x`
-  tends to `0`. It previously gave `i`.
+  `(1/x)^(2/3)` tends to positive infinity from both sides, while the cube root
+  tends to negative infinity from the left and positive infinity from the right.
+  More nested functions and logarithmic limits also evaluate. From the right,
+  `sin(x^x)` tends to `sin(1)` and `(2+sin(1/x))^x` tends to `1`.
+- **The modulus of a complex expression keeps its imaginary part when computing
+  limits.** From the right at zero, `(abs(1/x+i*x)-1/x)/x` tends to `0`. It
+  previously gave `i`.
 
 - **Limits keep the next term when the constant terms cancel.** At zero,
   `((1+x)^(1/x)-e)/x` tends to `-e/2`. From the right,
@@ -484,15 +719,15 @@
   subscript character is written in backticks: `` `θⁿ` ``, because `θⁿ` is a
   power.
 
-- **An operator over a computed list that holds an error evaluates**
-  (CE-4175). In Epsil, `dedup(reverse([4, 2, 7, Error("no")]))` gave the
-  reversed list, `sum(reverse([4, 2, 7, Error("no")]))` stayed unevaluated, and
-  both now give the error. `map(w => w * 2, reverse([4, 2, 7, Error("no")]))`
-  gave the reversed list and is now `[Error("no"), 14, 4, 8]`. The same applies
-  to `scan`, `filter`, `reduce`, `length` and `max`, to a list that `rest`,
-  `take`, `sin` or a function of the program gives, and in MathJSON to `Dedup`,
-  `Sum`, `ArgMax` and `Differences`. `Dedup` of a variable that holds such a
-  computed list is now the error too. Comparisons and loops change with it:
+- **An operator over a computed list that holds an error evaluates** (CE-4175).
+  In Epsil, `dedup(reverse([4, 2, 7, Error("no")]))` gave the reversed list,
+  `sum(reverse([4, 2, 7, Error("no")]))` stayed unevaluated, and both now give
+  the error. `map(w => w * 2, reverse([4, 2, 7, Error("no")]))` gave the
+  reversed list and is now `[Error("no"), 14, 4, 8]`. The same applies to
+  `scan`, `filter`, `reduce`, `length` and `max`, to a list that `rest`, `take`,
+  `sin` or a function of the program gives, and in MathJSON to `Dedup`, `Sum`,
+  `ArgMax` and `Differences`. `Dedup` of a variable that holds such a computed
+  list is now the error too. Comparisons and loops change with it:
   `reverse([1, Error("no")]) == reverse([1, Error("no")])` was `True` and is now
   the error, as for the list itself, and a `for` loop over such a reversed list
   ran no turn and now runs one for each element.
@@ -528,8 +763,8 @@
   condition of an `If` or a `Which` gives the same error:
   `If(And(p, g(5)), 1, 2)` stayed unevaluated.
 
-- **A wrong argument in a spread of a literal list is reported before the program
-  runs** (CE-4094), as for a literal tuple. `sin(...[1, 2])` gave the
+- **A wrong argument in a spread of a literal list is reported before the
+  program runs** (CE-4094), as for a literal tuple. `sin(...[1, 2])` gave the
   `unexpected-argument` error only as its value, and now also gives a
   diagnostic. A missing argument and an argument of the wrong type are reported
   in the same way.
@@ -596,18 +831,17 @@
   have the power distributed.
 
 - **`1 / A^2` stays a quotient when `A` can be a matrix** (CE-4084). With `A`
-  declared `any` or `number | matrix`, `1 / A^2` was `A^(-2)`, and
-  `3 / A^2 + 1` evaluated to `3A^(-2) + 1`. A quotient by a matrix divides by
-  each entry, and a negative power is the matrix inverse: with
-  `A = [[2, 1], [1, 3]]`, `1 / A^2` was `[[2/5, -1/5], [-1/5, 1/5]]` and is now
-  `[[1/5, 1/5], [1/5, 1/10]]`. So `ln(1 / A^2)` and `sqrt(1 / A^2)` are no
-  longer simplified for such an `A`: declare `A` as a number to simplify them. A
-  nested quotient is kept too: with `B` declared `any`, `B / (1 / A)` was the
-  matrix product `B * A`, and `(3 / A) / B` was `3 / (A * B)`. The LaTeX of
-  `B * (1 / A)` was `\frac{B}{A}`, a quotient, and is now `B\frac{1}{A}`; the
-  same applies when `B` is a vector. A quotient by the power of a call of a
-  function that is not declared is not changed: `3 / g(x)^2` still evaluates to
-  `3g(x)^(-2)`.
+  declared `any` or `number | matrix`, `1 / A^2` was `A^(-2)`, and `3 / A^2 + 1`
+  evaluated to `3A^(-2) + 1`. A quotient by a matrix divides by each entry, and
+  a negative power is the matrix inverse: with `A = [[2, 1], [1, 3]]`, `1 / A^2`
+  was `[[2/5, -1/5], [-1/5, 1/5]]` and is now `[[1/5, 1/5], [1/5, 1/10]]`. So
+  `ln(1 / A^2)` and `sqrt(1 / A^2)` are no longer simplified for such an `A`:
+  declare `A` as a number to simplify them. A nested quotient is kept too: with
+  `B` declared `any`, `B / (1 / A)` was the matrix product `B * A`, and
+  `(3 / A) / B` was `3 / (A * B)`. The LaTeX of `B * (1 / A)` was `\frac{B}{A}`,
+  a quotient, and is now `B\frac{1}{A}`; the same applies when `B` is a vector.
+  A quotient by the power of a call of a function that is not declared is not
+  changed: `3 / g(x)^2` still evaluates to `3g(x)^(-2)`.
 
 - **An assignment whose value fails gives the cause of the failure** (CE-4112).
   With `function f(v) { let n = 0; n = ln(v); n }`, `f("a")` gave "expected
@@ -615,8 +849,8 @@
   `complex | infinity`, got `string` at `a`". The variable keeps its value. The
   same holds for a declaration with a type (`let n: number = ln(v)`) and for a
   tuple pattern, also in a loop or a comprehension (`(a, b) := ln(v)`,
-  `for (a, b) in [(1, 2), ln(v)] { … }`). See CE-4365 for declarations that
-  fail the static check.
+  `for (a, b) in [(1, 2), ln(v)] { … }`). See CE-4365 for declarations that fail
+  the static check.
 
 ### Performance
 
@@ -625,8 +859,8 @@
   10 ms in place of 100 ms, and the list about 8 bytes for each number in place
   of 247. The parse, the boxed list and a document row share one array. The
   memory of a list made with `ce.list()` falls from 24 to 8 bytes for each
-  number, also when its `array` is read.
-  `ce.box()` of a MathJSON list from 64 numbers uses the same array of numbers.
+  number, also when its `array` is read. `ce.box()` of a MathJSON list from 64
+  numbers uses the same array of numbers.
 
 - **A document row can take its numbers from the host** (CE-4306).
   `DocumentSyntax.recognize()` can give `bodyNumbers`, an array of numbers, in
@@ -635,19 +869,21 @@
 ### Resolved Issues
 
 - **An argument is checked in the same way at a required, an optional and a
-  repeated parameter** (CE-4264). `function f(p) { let a = p[1] + 1; zip(p, [7, 8]) }`
-  is accepted, and `f([1, 2])` is `[(1, 7), (2, 8)]`; it was the error
-  ``expected `indexed_collection`, got `tuple<number>` ``. `drop(p, 1)` was already
-  accepted. A literal symbol that is also the name of a function or of a set is
-  accepted at every parameter: with `F` declared `(symbol<All>) -> number`, `F(All)`
-  was refused, and `(symbol<All>?) -> number` accepted it. A symbol that has a value
-  is refused at each of them when the expression is created, because the call
-  receives the value; at an optional parameter it was refused when it was evaluated.
-  The static check of Epsil now also reports a tuple at an optional parameter that
+  repeated parameter** (CE-4264).
+  `function f(p) { let a = p[1] + 1; zip(p, [7, 8]) }` is accepted, and
+  `f([1, 2])` is `[(1, 7), (2, 8)]`; it was the error
+  ``expected `indexed_collection`, got `tuple<number>` ``. `drop(p, 1)` was
+  already accepted. A literal symbol that is also the name of a function or of a
+  set is accepted at every parameter: with `F` declared
+  `(symbol<All>) -> number`, `F(All)` was refused, and
+  `(symbol<All>?) -> number` accepted it. A symbol that has a value is refused
+  at each of them when the expression is created, because the call receives the
+  value; at an optional parameter it was refused when it was evaluated. The
+  static check of Epsil now also reports a tuple at an optional parameter that
   takes one number: `function f(p) { [p[1] + 1, round(2.5, p)] }`.
 
-- **An endless list of derivatives or integrals that is stored keeps the value of
-  its variable when that value is a symbol with the name of the variable**
+- **An endless list of derivatives or integrals that is stored keeps the value
+  of its variable when that value is a symbol with the name of the variable**
   (CE-4236). With
   `function g(c) { let t = c; let L = map(j => D(t^2, t), 1..oo); t = 9; L[1] }`,
   `g(t)` is now `2t`; it was `18`. With `integrate(t, t)` in place of the
@@ -655,13 +891,12 @@
 
 - **A `Map` whose function draws a random number and holds an integral has one
   set of elements** (CE-4224). Each read of a list such as
-  `["Map", ["Function", ["Add", ["Random"], ["Integrate", "x", ["Limits", "x",
-  0, 1]]], "k"], ["Range", 1, 2]]` made new draws, so two readers of the list
-  could see different numbers. All the reads now give the same elements, until
-  a variable that the function reads changes. The same applies to a function
-  that draws and holds a `PolynomialDegree` or a `Match`. One case is not fixed
-  (CE-4437): with such a list in `L`, each `.N()` of `[L[2], sum(L)]` can make
-  new draws.
+  `["Map", ["Function", ["Add", ["Random"], ["Integrate", "x", ["Limits", "x", 0, 1]]], "k"], ["Range", 1, 2]]`
+  made new draws, so two readers of the list could see different numbers. All
+  the reads now give the same elements, until a variable that the function reads
+  changes. The same applies to a function that draws and holds a
+  `PolynomialDegree` or a `Match`. One case is not fixed (CE-4437): with such a
+  list in `L`, each `.N()` of `[L[2], sum(L)]` can make new draws.
 
 - **A `match` pattern that uses one name for an element and for a rest matches
   only when the two are the same** (CE-4219).
@@ -686,8 +921,8 @@
   argument of the function around it in the variable of the operator**
   (CE-4214). With `function g(p) { D((j => j*t*p)(3), t) }`, `g(t)` was `3t` and
   is now `6t`, as with `D(3*t*p, t)`. With
-  `function f(p) { limit(3 |> (j => j*t*p), t, 2) }`, `f(t)` was `6t` and is now
-  12. The parameter of the literal does not capture a name of the argument:
+  `function f(p) { limit(3 |> (j => j*t*p), t, 2) }`, `f(t)` was `6t` and is
+  now 12. The parameter of the literal does not capture a name of the argument:
   `g(t*j)` is `6j * t`. Not fixed: a literal with several statements (CE-4407),
   the function given to `map`, to `reduce` or to another literal (CE-4427), a
   derivative in a function given to `map` whose operand applies a literal and
@@ -701,18 +936,19 @@
   now 4, as with `limit(p*j, j, 2)`. In the same way, `D(j => p*j, j)` was `j`
   and is now `2j`, and `integrate(j => p*j, (j, 0, 1))` was `1/2 * j` and is now
   `1/3`. The index of a sum in the operand no longer captures an argument that
-  does not have the variable: with `function f(p) { D(sum(j*p, (x, 1, 2)), j) }`,
-  `f(x)` was 3 and is now `2x`. Not fixed: a literal with several statements
-  (CE-4407).
+  does not have the variable: with
+  `function f(p) { D(sum(j*p, (x, 1, 2)), j) }`, `f(x)` was 3 and is now `2x`.
+  Not fixed: a literal with several statements (CE-4407).
 
 - **A `limit` or an `integrate` in a list, a `sum` or a `product` reads the
-  argument of the function around it in its variable, also when the index has the
-  name of a variable of the program** (CE-4210). With `let k = 11` and
+  argument of the function around it in its variable, also when the index has
+  the name of a variable of the program** (CE-4210). With `let k = 11` and
   `function g(p) { [limit(k*t*p, t, 2) for k in 1..2] }`, `g(t)` was `[2t,4t]`
-  and is now `[4,8]`, as without `let k = 11`. With `integrate(k*t*p, (t, 0, 1))`
-  in the list, it was `[1/2 * t,t]` and is now `[1/3,2/3]`. The same holds for
-  a list in a function literal or a local function that the function calls, for a
-  list that is a stage of a pipe, and for a bound of an inner sum: with
+  and is now `[4,8]`, as without `let k = 11`. With
+  `integrate(k*t*p, (t, 0, 1))` in the list, it was `[1/2 * t,t]` and is now
+  `[1/3,2/3]`. The same holds for a list in a function literal or a local
+  function that the function calls, for a list that is a stage of a pipe, and
+  for a bound of an inner sum: with
   `function f(p) { (m => [limit(k*m*t*p, t, 2) for k in 1..2])(3) }`, `f(t)` was
   `[6t,12t]` and is now `[12,24]`. Not fixed: such a function literal whose own
   argument has a name of the operand, or is a function (CE-4423), and an
@@ -788,6 +1024,17 @@
   from residues can also stay unevaluated in these cases. A function that is a
   function literal is still replaced by its body.
 
+- **The result of a derivative, a limit or an integral is evaluated after a loop
+  index or a local variable in it gets its value** (CE-4357), in a list or a
+  function that a program gives as its result. `[D(k*sin(r), r) for k in 0..1]`
+  was `[0cos(r),cos(r)]` and is now `[0,cos(r)]`;
+  `[D(sin(k)*r, r) for k in 0..1]` was `[sin(0),sin(1)]` and is now
+  `[0,sin(1)]`. The form of other results changes too, with the same value: with
+  `function g(k) { let w = 2*k; D(w*u^2, u) }`, `g((1, 2))` was `2u * (2, 4)`
+  and is now `(4u, 8u)`. When the program gives `r` a value, the product
+  `0cos(r)` is still shown, and so is one in a branch that is not decided, as in
+  `If(0 < r, 0cos(r), 0)`.
+
 - **A derivative or a limit of an element of a list, in a list or a function
   that a program gives as its result, is the value of the element** (CE-4239).
   With `function f(g) { [D(g[i], r) for i in 1..2] }`, `f([1, r^2])` is now
@@ -803,16 +1050,16 @@
   `True`, and `x + h <= x + 14/15` was `True` and is now `False`, as for `h` and
   `14/15`. `sin(x + h) <= sin(x + 14/15)` was `True` and is now undecided. An
   order is also undecided when an evaluation rounds a machine coefficient of one
-  operand only: with `c` the machine number `0.7`, `sqrt(c * x) + 1 > sqrt(c * x)`
-  was `True`. A number written as `0.7` is not a machine number at the default
-  precision, and is not affected.
+  operand only: with `c` the machine number `0.7`,
+  `sqrt(c * x) + 1 > sqrt(c * x)` was `True`. A number written as `0.7` is not a
+  machine number at the default precision, and is not affected.
 
 - **A decimal bound from `assume()` no longer proves a comparison with a machine
   number that is slightly above it** (CE-4125). With `h` the machine number
-  nearest to `14/15`, `0.93333333333333334813…`, and
-  `y >= 0.9333333333333333` assumed, `y.isGreaterEqual(h)` was `true` and is now
-  `undefined`. After `y > 0.9333333333333333`, `assume()` of `y < h` was
-  `"contradiction"` and is now `"ok"`.
+  nearest to `14/15`, `0.93333333333333334813…`, and `y >= 0.9333333333333333`
+  assumed, `y.isGreaterEqual(h)` was `true` and is now `undefined`. After
+  `y > 0.9333333333333333`, `assume()` of `y < h` was `"contradiction"` and is
+  now `"ok"`.
 
 - **`isEqual()`, `isLess()` and `isGreater()` compare an expression that calls
   `N` with no tolerance** (CE-4123), because the value of `N` is a float. With
@@ -868,10 +1115,10 @@
   coefficients and is now `1/2 * sin(2)`, `trigReduce(sin(pi/7)^2)` is
   `1/2 - 1/2 * cos(2/7 * pi)`, and `trigReduce(sinh(1)^2)`, which kept the term
   `1 / (4e^2)`, is `-1/2 + 1/2 * cosh(2)`. In the same way,
-  `trigReduce(sin(6x) * cos(sqrt(2) * x))` no longer has imaginary
-  coefficients. A constant power of `e` with a negative exponent is no longer
-  written with `cosh` and `sinh`, whose difference loses digits:
-  `trigReduce(x * e^(-2))` was `x * cosh(2) - x * sinh(2)` and is now `x / e^2`.
+  `trigReduce(sin(6x) * cos(sqrt(2) * x))` no longer has imaginary coefficients.
+  A constant power of `e` with a negative exponent is no longer written with
+  `cosh` and `sinh`, whose difference loses digits: `trigReduce(x * e^(-2))` was
+  `x * cosh(2) - x * sinh(2)` and is now `x / e^2`.
 
 - **`trigReduce` keeps a term that has a constant with no finite value**
   (CE-4178). `trigReduce(sec(pi/2) * cos(pi/2)^2)` was `0`, but `sec(pi/2)` is a
@@ -883,10 +1130,11 @@
   definition `function w(0) { 1 }` gave an error about the fields of an operator
   definition, and `w(0)` did not use the clause. The clause is now accepted, and
   so is one with a narrower specifier, `function w(0) pure { 1 }`. A clause with
-  an effect that the declaration does not state, `function w(0) { print(1); 1 }`,
-  is an `incompatible-type` error, and `epsil check` reports it. A definition
-  that breaks its own specifier, `function w(n) pure { random() }`, was accepted
-  after the same declaration, and is now an `incompatible-clause-effects` error.
+  an effect that the declaration does not state,
+  `function w(0) { print(1); 1 }`, is an `incompatible-type` error, and
+  `epsil check` reports it. A definition that breaks its own specifier,
+  `function w(n) pure { random() }`, was accepted after the same declaration,
+  and is now an `incompatible-clause-effects` error.
 
 - **A variable named `ImaginaryUnit`, `NaN` or `PositiveInfinity` is no longer
   read as the constant** (CE-4087). The integral of
@@ -898,9 +1146,9 @@
   makes the name a variable, was `-3` and stays unevaluated, as `D(i^3, i)`
   does.
 
-- **`trigReduce` of a product of a real exponential or a hyperbolic function with
-  a sine or a cosine gives a real expression** (CE-4124). The result had cosines
-  and sines of complex angles. `trigReduce(sinh(x) * sin(x))` was
+- **`trigReduce` of a product of a real exponential or a hyperbolic function
+  with a sine or a cosine gives a real expression** (CE-4124). The result had
+  cosines and sines of complex angles. `trigReduce(sinh(x) * sin(x))` was
   `-1/2i * cos((1 - i) * x) + 1/2i * cos((1 + i) * x)` and is now
   `sin(x) * sinh(x)`. In `trigReduce(e^x * sin(x)^2)`, `e^x` is written
   `sinh(x) + cosh(x)`, as in `trigReduce(e^x)`: the result is
@@ -915,8 +1163,8 @@
   `i * sin(x) + cos(x)` and is now `i * sin((180x) / pi) + cos((180x) / pi)`.
   The value of `trigReduce(cos(60)^2)` was wrong and is now `1/4`.
 
-- **`ND` of a function that returns a point is a point when the declared result of
-  the function does not say so** (CE-4113). With
+- **`ND` of a function that returns a point is a point when the declared result
+  of the function does not say so** (CE-4113). With
   `function f(t: number) -> number | tuple<number, number> { (t, t^2) }`,
   `nd(f, 3)` was a list of about `1` and `6`, and is now the point with these
   coordinates. The same applies to a result declared `any`, and to the numeric
@@ -925,9 +1173,8 @@
 - **`simplify()` cancels the power of a product in a sum with the product of the
   powers** (CE-4078). `simplify((x * y)^2 - x^2 * y^2)` stayed
   `-x^2 * y^2 + (x * y)^2` and is now `0`, and `(x * y)^2 + x^2 * y^2` is now
-  `2x^2 * y^2`. The power is still kept when nothing combines:
-  `(x * y)^2 + 1` is not changed. A power with an exponent above 1000 is also
-  kept.
+  `2x^2 * y^2`. The power is still kept when nothing combines: `(x * y)^2 + 1`
+  is not changed. A power with an exponent above 1000 is also kept.
 
 - **`Expand` keeps the exact exponent of nested powers of products.** An
   exponent above `2^53` was rounded: in
@@ -958,13 +1205,12 @@
 
 - **`Expand`, `Factor` and the polynomial operators read a derivative written in
   the call** (CE-4072), as they read one that a variable holds.
-  `expand(D((x^2 - 1)^2, x))` stayed `D((x^2 - 1)^2, x)` and is now
-  `4x^3 - 4x`. `polynomialDegree(D(x^3, x), x)` stayed unevaluated and is now
-  `2`, also when `x` has a value. `polynomialGCD(D(x^3, x), x^2 + x, x)` was `1`
-  and is now `x`. A derivative with no closed form stays as it is. A
-  transformer written in a quotation stays as written too:
-  `expand(Hold(expand((x+1)^2)))` was `Hold(x^2 + 2x + 1)` and is now
-  `Hold(expand((x+1)^2))`.
+  `expand(D((x^2 - 1)^2, x))` stayed `D((x^2 - 1)^2, x)` and is now `4x^3 - 4x`.
+  `polynomialDegree(D(x^3, x), x)` stayed unevaluated and is now `2`, also when
+  `x` has a value. `polynomialGCD(D(x^3, x), x^2 + x, x)` was `1` and is now
+  `x`. A derivative with no closed form stays as it is. A transformer written in
+  a quotation stays as written too: `expand(Hold(expand((x+1)^2)))` was
+  `Hold(x^2 + 2x + 1)` and is now `Hold(expand((x+1)^2))`.
 
 - **Two sets that hold equal numbers are equal at a precision of 16 digits**
   (CE-4075). `1/7` is equal to `N(1/7)`, but `Set(1/7) == Set(N(1/7))` was
@@ -975,10 +1221,10 @@
 
 - **`evaluateAsync()` keeps the operator of an expression when an operand
   becomes a list.** The function that the expression was made with is applied to
-  each element, as `evaluate()` does. Before, its name was looked up again in the
-  current scope: an operator declared in a scope that is no longer current was
-  not applied, and another operator with the same name could be applied in its
-  place.
+  each element, as `evaluate()` does. Before, its name was looked up again in
+  the current scope: an operator declared in a scope that is no longer current
+  was not applied, and another operator with the same name could be applied in
+  its place.
 
 - **An angle in degrees and an angle in radians that differ only after the 16th
   digit are different** (CE-4093).
@@ -1028,9 +1274,9 @@
   comprehension in the branch, and a function given by name as in
   `integrate(f, (0, 1))`, still name the local variables. So does a call that a
   loop or an inner block stores in an outer variable, for the index and the
-  variables of that block. A call that leaves a branch undecided also leaves
-  a numeric array's pending `markStale()` fetch for the first access to its
-  cells (CE-4463).
+  variables of that block. A call that leaves a branch undecided also leaves a
+  numeric array's pending `markStale()` fetch for the first access to its cells
+  (CE-4463).
 
 - **A function also keeps the value of a constant that it reads in `Simplify`,
   `Expand`, `Factor` or another operator that holds its argument** (CE-4223).
@@ -1038,8 +1284,8 @@
   program with `const c = 100` made `g()` give `x + 101`; it now gives `x + 2`.
   The same holds for `Solve`, `NSolve`, `JacobianMatrix`, `NIntegrate`,
   `ReplaceAll` and the other operators of this kind, and when the constant holds
-  a function, as in `Simplify(f(x) + 1)`. Using a saved call in a second
-  call after declaring `c` again also leaves the first call's value unchanged,
+  a function, as in `Simplify(f(x) + 1)`. Using a saved call in a second call
+  after declaring `c` again also leaves the first call's value unchanged,
   including when the two calls share a dictionary (CE-4459). Building a call
   with a deeply nested operand that reads a constant no longer overflows the
   JavaScript stack while copying the operand (CE-4461).
@@ -1108,12 +1354,12 @@
 - **`epsil check` reports the effects that a generic function breaks**
   (CE-4102), as it does for a function with no type parameter. After
   `let d = 1`, the statement `function w<T>(x: T) -> T { d = 5; x }` is the
-  `scope-not-declared` error, and `function w<T>(x: T) pure -> T { print(1); x }`
-  is "expected `pure effects`, got `console effects`". The check gave no error,
-  and only the run refused the function. The check also reports each clause of a
-  function that breaks its effects; it could report the first one only. A run of
-  a generic function that writes a constant gives `constant-assignment` only,
-  with no second error.
+  `scope-not-declared` error, and
+  `function w<T>(x: T) pure -> T { print(1); x }` is "expected `pure effects`,
+  got `console effects`". The check gave no error, and only the run refused the
+  function. The check also reports each clause of a function that breaks its
+  effects; it could report the first one only. A run of a generic function that
+  writes a constant gives `constant-assignment` only, with no second error.
 
 - **`epsil check` reports at the `import` an error that the check of the
   imported module finds** (CE-4082). When `m.epsil` holds
@@ -1134,8 +1380,8 @@
   for the same parameter.
 
 - **Limits of quotients of high powers are faster.** For example,
-  `limit((exp(2*x)-1)^20/x^20,x,0)` gives `1048576` by comparing the
-  leading terms of the two bases, saving repeated differentiation.
+  `limit((exp(2*x)-1)^20/x^20,x,0)` gives `1048576` by comparing the leading
+  terms of the two bases, saving repeated differentiation.
 
 - **A `match` case with a guard gives an error when the search for a match is
   too long** (CE-4168). The case was skipped, and a later case gave its value,
@@ -1150,18 +1396,18 @@
 
 ### Behavior Changes
 
-- **A Document accepts or rejects each type of a `typePolicy` alone**
-  (CE-4226). When a policy proposed `real` for a parameter and `string` for the
-  result of a row, and only `string` made the row an error, both were left out.
-  The parameter now keeps `real`. An accepted type is also withdrawn, at most
-  once, when it refuses the argument of a call that got its type later in the
-  same `prepare()`: with `w=b(2)`, `a(p)=b(p)`, `z(p)=a(p)` and `v=z((3,4))`, the
+- **A Document accepts or rejects each type of a `typePolicy` alone** (CE-4226).
+  When a policy proposed `real` for a parameter and `string` for the result of a
+  row, and only `string` made the row an error, both were left out. The
+  parameter now keeps `real`. An accepted type is also withdrawn, at most once,
+  when it refuses the argument of a call that got its type later in the same
+  `prepare()`: with `w=b(2)`, `a(p)=b(p)`, `z(p)=a(p)` and `v=z((3,4))`, the
   type `real` of `b` no longer keeps `a` without a type, and the policy can
   propose `real | tuple<real, real>` for `b`.
 - **`match()` of a dictionary gives `{}` when it matches a pattern with no
   wildcard** (CE-4217), as for the other expressions; it gave `null`. For
-  example, `ce.expr({dict: {x: 1, y: 2}}).match(ce.expr({dict: {x: 1}}))` is
-  now `{}`. A dictionary that is an operand of the pattern, as in
+  example, `ce.expr({dict: {x: 1, y: 2}}).match(ce.expr({dict: {x: 1}}))` is now
+  `{}`. A dictionary that is an operand of the pattern, as in
   `["List", {dict: {x: 1}}, "_a"]`, never matched. It now matches an equal
   dictionary, with the same keys.
 - **In a `$…$` formula of an Epsil program, a subscript on a list or a function
@@ -1180,15 +1426,15 @@
   of a `match` that can give this error is `unknown`: with
   `function f(s) { match s { {x: k * ...m} if k == 2 => 1; _ => 0 } }`, the
   result of `f` was `integer`.
-- **A unit operand that is not a unit gives an `unknown-unit` error**
-  (CE-3702). With `let work = 3 kN * 2 m`, `isCompatibleUnit(work, "J")` and
+- **A unit operand that is not a unit gives an `unknown-unit` error** (CE-3702).
+  With `let work = 3 kN * 2 m`, `isCompatibleUnit(work, "J")` and
   `unitDimension(quantityUnit(work))` stayed unevaluated, with no message. The
   error now says what to write: `Evaluate(quantityUnit(work))`. A call in the
   unit operand of `unitConvert` and `quantity` gives the same error:
   `quantity(2, quantityUnit(work))` was `2 QuantityUnit(work)`. A unit operand
   is still not evaluated without `Evaluate`.
-- **The details of an `ErrorCode` are evaluated** (CE-3720), as its code is. In a
-  function with a parameter `x`,
+- **The details of an `ErrorCode` are evaluated** (CE-3720), as its code is. In
+  a function with a parameter `x`,
   `RuntimeError(ErrorCode("negative", "value {x}"))` called with `-2` is now the
   error "Negative: value -2"; it was `Negative: "value {-2}"`. After
   `let at = 7`, the detail of `ErrorCode("not-positive", at)` is `7`; it was the
@@ -1200,9 +1446,10 @@
 
 ### Resolved Issues
 
-- **A derivative with a coefficient that can be a number or a point is complete**
-  (CE-4232). With `function g(k) { let v = k; let w = v + 1; D(w*u, u) }`, `g(3)`
-  is now `4`; it was `u * D((u) => 4, u) + 4`. With
+- **A derivative with a coefficient that can be a number or a point is
+  complete** (CE-4232). With
+  `function g(k) { let v = k; let w = v + 1; D(w*u, u) }`, `g(3)` is now `4`; it
+  was `u * D((u) => 4, u) + 4`. With
   `function h(k) { let v = k; let w = 2*v; D(w + (sin(u), u^2), u) }`,
   `h((1, 2))` is now `(cos(u), 2u)`; it was an `incompatible-type` error.
 - **In a `$…$` formula of an Epsil program, a name declared `any` before a
@@ -1271,8 +1518,8 @@
   `\operatorname{Zeta}(3)` when `zeta` is declared, `KroneckerDelta(1)` is
   `\operatorname{KroneckerDelta}(1)` when `delta_1` is declared, and `Mean(x)`
   is `\operatorname{Mean}(x)` when `mean` is declared as a function. With no
-  such declaration the LaTeX is unchanged: `\varphi`, `\zeta(3)`,
-  `\delta_{1}`, `\operatorname{mean}(x)`.
+  such declaration the LaTeX is unchanged: `\varphi`, `\zeta(3)`, `\delta_{1}`,
+  `\operatorname{mean}(x)`.
 - **A `match` case that pins a dictionary applies when the dictionaries are
   equal** (CE-4217). With `let d = {x: 1}`,
   `match d { == d => "yes"; _ => "no" }` is now `"yes"`; it was `"no"`. The same

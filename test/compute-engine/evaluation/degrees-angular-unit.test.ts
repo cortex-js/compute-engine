@@ -57,10 +57,18 @@ describe('DEGREE LITERALS IN EVERY ANGULAR UNIT', () => {
 
   test.each(UNITS)('%s: DMS', (unit) => {
     const ce = engine(unit);
-    expect(ce.box(['Sin', ['DMS', 30]]).evaluate().toString()).toBe('1/2');
-    expect(ce.box(['Sin', ['DMS', 29, 60]]).evaluate().toString()).toBe(
-      '1/2'
-    );
+    expect(
+      ce
+        .box(['Sin', ['DMS', 30]])
+        .evaluate()
+        .toString()
+    ).toBe('1/2');
+    expect(
+      ce
+        .box(['Sin', ['DMS', 29, 60]])
+        .evaluate()
+        .toString()
+    ).toBe('1/2');
     expect(ce.parse("\\sin(29^\\circ 60')").evaluate().toString()).toBe('1/2');
   });
 
@@ -186,9 +194,9 @@ describe('ARGUMENT IN EVERY ANGULAR UNIT', () => {
     expect(ce.parse('\\arg(\\sqrt{2}-\\pi)').evaluate().toString()).toBe(
       HALF[unit]
     );
-    expect(
-      ce.box(['Argument', 'NegativeInfinity']).evaluate().toString()
-    ).toBe(HALF[unit]);
+    expect(ce.box(['Argument', 'NegativeInfinity']).evaluate().toString()).toBe(
+      HALF[unit]
+    );
     // The `Arg` alias and `AbsArg` give the same angle.
     expect(ce.box(['Arg', -1]).evaluate().toString()).toBe(HALF[unit]);
     expect(ce.box(['AbsArg', -2]).evaluate().toString()).toBe(
@@ -280,7 +288,7 @@ describe('ARGUMENT IN EVERY ANGULAR UNIT', () => {
       expect(ce.parse('\\ln(1+i)').N().im).toBeCloseTo(Math.PI / 4, 12);
       expect(ce.parse('\\sqrt{-4}').evaluate().toString()).toBe('2i');
       expect(ce.box(['ComplexRoots', -8, 3]).evaluate().toString()).toBe(
-        '[1 + sqrt(3)i,-2,1 - sqrt(3)i]'
+        '[1 + sqrt(3) * i,-2,1 - sqrt(3) * i]'
       );
     }
   );
@@ -363,17 +371,25 @@ describe('Sinc does not depend on the angular unit', () => {
     const v = ce.box(['Sinc', ['Multiply', 10, ['Floor', 'Pi']]]);
     expect(v.evaluate().N().re).toBeCloseTo(Math.sin(30) / 30, 12);
     expect(v.N().re).toBeCloseTo(Math.sin(30) / 30, 12);
-    expect(ce.box(['Sinc', ['Divide', 'Pi', 2]]).evaluate().N().re).toBeCloseTo(
-      2 / Math.PI,
-      12
-    );
+    expect(
+      ce
+        .box(['Sinc', ['Divide', 'Pi', 2]])
+        .evaluate()
+        .N().re
+    ).toBeCloseTo(2 / Math.PI, 12);
     expect(ce.box(['Sinc', 'Pi']).evaluate().toString()).toBe('0');
     expect(ce.box(['Sinc', 'Pi']).N().toString()).toBe('0');
-    expect(ce.box(['Sinc', ['Divide', 'Pi', 2]]).evaluate().toString()).toBe(
-      '2 / pi'
-    );
     expect(
-      ce.box(['Sinc', ['Divide', 'Pi', 3]]).evaluate().toString()
+      ce
+        .box(['Sinc', ['Divide', 'Pi', 2]])
+        .evaluate()
+        .toString()
+    ).toBe('2 / pi');
+    expect(
+      ce
+        .box(['Sinc', ['Divide', 'Pi', 3]])
+        .evaluate()
+        .toString()
     ).toBe('3sqrt(3) / (2pi)');
   });
 });

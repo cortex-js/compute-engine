@@ -138,7 +138,7 @@ describe('EXACT EVALUATION', () => {
     expect(ce.parse('\\frac12 + i').evaluate().toString()).toBe('(1/2 + i)');
     expect(ce.parse('\\sqrt3 + i').evaluate().toString()).toBe('sqrt(3) + i');
     expect(ce.parse('\\frac34\\sqrt3 + i').evaluate().toString()).toBe(
-      '3/4sqrt(3) + i'
+      '3sqrt(3)/4 + i'
     );
     // N() still numericizes; inexact reals + i are unaffected
     expect(ce.parse('\\frac12 + i').N().toString()).toBe('(0.5 + i)');

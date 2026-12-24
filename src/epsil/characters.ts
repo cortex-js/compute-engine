@@ -527,6 +527,25 @@ export const FANCY_UNICODE = new Map<number, string>([
   [0x240d, '\\r'], // SYMBOL FOR CARRIAGE RETURN ␍
 ]);
 
+/**
+ * The canonical symbol a single-codepoint glyph aliases — the CAPITALIZED
+ * identifier entries of {@link FANCY_UNICODE}: `π` → `Pi`, `∞` → `Infinity`,
+ * `ℝ` → `RealNumbers`, `ⅈ` → `ImaginaryUnit`, … Canonicalizing at the lexer
+ * makes every position — expression, parameter, binding, match pattern —
+ * treat the glyph exactly like its ASCII spelling (so `∞` is the Infinity
+ * LITERAL wherever `Infinity` is, and `f(π)` draws the same
+ * shadows-constant diagnostic as `f(Pi)`); the verbatim `` `π` `` form
+ * still names the raw symbol. The table's operator aliases (`×` → `*`,
+ * word operators) are deliberately excluded — those resolve in operator
+ * position (`fancyOperator` in the parser), and only the capitalized
+ * entries are symbol names.
+ */
+export function fancySymbolAlias(text: string): string | undefined {
+  if ([...text].length !== 1) return undefined;
+  const alias = FANCY_UNICODE.get(text.codePointAt(0)!);
+  return alias !== undefined && /^[A-Z]/.test(alias) ? alias : undefined;
+}
+
 export const REVERSE_FANCY_UNICODE = reverse(FANCY_UNICODE);
 
 /**

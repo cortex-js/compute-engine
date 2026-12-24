@@ -142,7 +142,7 @@ Pearson's correlation coefficient of paired data, given as two equal-length coll
 
 ```epsil
 correlation([1, 2, 3], [2, 4, 7])
-// ➔ 5/38 * sqrt(57)
+// ➔ 5sqrt(57)/38
 ```
 
 ```epsil
@@ -693,7 +693,7 @@ Skewness of a collection of numbers.
 
 ```epsil
 skewness([1, 2, 3, 10])
-// ➔ 18/25 * sqrt(2)
+// ➔ 18sqrt(2)/25
 ```
 
 ### slidingWindow

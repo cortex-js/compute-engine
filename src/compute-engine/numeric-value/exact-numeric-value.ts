@@ -282,9 +282,7 @@ export class ExactNumericValue extends NumericValue {
 
     if (this.isComplex) {
       // Complex exact value
-      const imPart = componentToString(this.imRational, this.imRadical);
-      const imStr =
-        imPart === '1' ? 'i' : imPart === '-1' ? '-i' : `${imPart}i`;
+      const imStr = componentToString(this.imRational, this.imRadical, true);
       if (isZero(this.rational)) return imStr;
       const rePart = componentToString(this.rational, this.radical);
       if (imStr.startsWith('-')) return `(${rePart} - ${imStr.slice(1)})`;
@@ -1940,34 +1938,37 @@ function componentsInSet(re: ExactComponent, im: ExactComponent): boolean {
   return re.rad === im.rad; // √c·(p + q·i)
 }
 
-/** String form of one exact component `rational · √radical` (the shapes
- * historically produced by `ExactNumericValue.toString()` for real values).
+/**
+ * String form of one exact component `rational · √radical`, times `i` when
+ * `imaginary` is true: `3/2`, `3sqrt(2)/2`, `3i/2`, `3sqrt(2)/2 * i`.
+ *
+ * Epsil reads each form as the value. An implicit product binds tighter than
+ * `/`, so the denominator is last: `3/2i` reads as `3/(2i)` and `3/2sqrt(2)`
+ * as `3/(2sqrt(2))`. Epsil does not read `sqrt(2)i`, so the product of a
+ * radical and `i` has a sign.
  */
-function componentToString(rational: Rational, radical: number): string {
-  const rationalStr = (r: Rational) => {
-    if (isInteger(r)) return numberToString(r[0]);
+function componentToString(
+  rational: Rational,
+  radical: number,
+  imaginary = false
+): string {
+  const numerator = numberToString(rational[0]);
+  const denominator = isInteger(rational)
+    ? ''
+    : `/${numberToString(rational[1])}`;
 
-    return `${numberToString(r[0])}/${numberToString(r[1])}`;
-  };
+  let factor = '';
+  if (radical !== 1) factor = `sqrt(${numberToString(radical)})`;
+  else if (imaginary) factor = 'i';
+  if (factor === '') return `${numerator}${denominator}`;
 
-  // Only have a rational
-  if (radical === 1) return rationalStr(rational);
+  // 1√b = √b, -1√b = -√b, 1i = i
+  let coefficient = numerator;
+  if (numerator === '1') coefficient = '';
+  else if (numerator === '-1') coefficient = '-';
 
-  const radicalStr = (r: number) => `sqrt(${numberToString(r)})`;
-
-  // Only have a radical
-  // 1√b = √b
-  if (isOne(rational)) return radicalStr(radical);
-  // -1√b = -√b
-  if (isNegativeOne(rational)) return `-${radicalStr(radical)}`;
-  // 1/a√b = √b/a
-  if (rational[0] == 1)
-    return `${radicalStr(radical)}/${numberToString(rational[1])}`;
-  if (rational[0] == -1)
-    return `-${radicalStr(radical)}/${numberToString(rational[1])}`;
-
-  // Have both a radical and a rational
-  return `${rationalStr(rational)}${radicalStr(radical)}`;
+  const sign = imaginary && radical !== 1 ? ' * i' : '';
+  return `${coefficient}${factor}${denominator}${sign}`;
 }
 
 /** Serialize one exact component `rational · √radical` to MathJSON (the

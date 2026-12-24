@@ -1,5 +1,6 @@
 import type { Expression } from '../global-types.js';
 import { isLibraryOperator, sameOperator } from '../library-shadowing.js';
+import { holdsSpreadArgument } from './spread-argument.js';
 import {
   isFoldBarrierProduct,
   isFunction,
@@ -48,10 +49,17 @@ function operatorName(operator: FlattenOperator): string {
 }
 
 /** True when `x` is a call of the operator `operator` (see
- * {@link FlattenOperator}), so that its operands are spliced. */
+ * {@link FlattenOperator}), so that its operands are spliced.
+ *
+ * A call with a spread argument is kept whole: the evaluation of a call
+ * replaces its own spreads by their elements before it flattens its operands,
+ * so a spread lifted from `Multiply(...xs)` into the product
+ * `2 * Multiply(...xs)` was evaluated as one factor, a `Sequence`. */
 function isCallOf(x: Expression, operator: FlattenOperator): boolean {
-  if (typeof operator !== 'string') return sameOperator(x, operator);
+  if (typeof operator !== 'string')
+    return sameOperator(x, operator) && !holdsSpreadArgument(x);
   if (x.operator !== operator) return false;
+  if (holdsSpreadArgument(x)) return false;
   if (x.operatorDefinition === undefined && x.valueDefinition === undefined)
     return true;
   return isLibraryOperator(x, operator, { customLibrary: false });

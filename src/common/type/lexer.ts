@@ -83,7 +83,7 @@ export function isDoubleStruckTypeGlyph(char: string): boolean {
 
 /**
  * The glyphs that an Epsil program reads as the name of a constant
- * (`fancySymbolAlias()` in `src/epsil/lexer.ts`), and that can name a
+ * (`fancySymbolAlias()` in `src/epsil/characters.ts`), and that can name a
  * parameter or a field. A type gives them the same name, so that `p.π` reads
  * the field that `tuple<π: real>` declares.
  */

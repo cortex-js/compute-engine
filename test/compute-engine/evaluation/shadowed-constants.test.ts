@@ -187,8 +187,8 @@ describe('A USER BINDING OF Pi', () => {
   test('without a user binding, the inverse functions keep their special values', () => {
     const ce = new ComputeEngine();
     expect(ce.expr(['Arcsin', 1]).evaluate().toString()).toBe('1/2 * pi');
-    expect(ce.expr(['Arcosh', 0]).evaluate().toString()).toBe('1/2i * pi');
-    expect(ce.expr(['Arcoth', 0]).evaluate().toString()).toBe('1/2i * pi');
+    expect(ce.expr(['Arcosh', 0]).evaluate().toString()).toBe('i/2 * pi');
+    expect(ce.expr(['Arcoth', 0]).evaluate().toString()).toBe('i/2 * pi');
   });
 
   // Other exact values built with the library constant (`ce.Pi`): the
@@ -328,7 +328,7 @@ describe('A USER BINDING OF Pi', () => {
       [['SinIntegral', 'PositiveInfinity'], '1/2 * pi'],
       [['CosIntegral', 'NegativeInfinity'], 'i * pi'],
       [['Arctan', 'PositiveInfinity'], '1/2 * pi'],
-      [['Artanh', 'PositiveInfinity'], '-1/2i * pi'],
+      [['Artanh', 'PositiveInfinity'], '-i/2 * pi'],
       [['Arccot', 'NegativeInfinity'], 'pi'],
       [['Arctan2', 1, -1], '3/4 * pi'],
       [['Arctan2', 'PositiveInfinity', 'PositiveInfinity'], '1/4 * pi'],
