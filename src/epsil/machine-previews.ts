@@ -58,6 +58,8 @@ const LISTS = new Set(
 const TENSORS = new Set([
   ...mathHeads,
   ...`Less LessEqual Greater GreaterEqual Equal NotEqual Not And Or`.split(' '),
+  'ApproxEqual',
+  'NotApproxEqual',
   'Transpose',
   'Flatten',
   'MatrixMultiply',

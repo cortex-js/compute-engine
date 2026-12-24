@@ -1008,6 +1008,8 @@ const NUMERICAL = new Set([
   'AddTo',
   'Equal',
   'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
   'LessEqual',
   'Greater',
   'GreaterEqual',

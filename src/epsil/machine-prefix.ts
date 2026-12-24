@@ -46,7 +46,7 @@ export function prefixPlans(statements: Node[], facts: KernelFacts) {
     if (operator(x) && ![
       'Function', 'Comprehension', 'Element', 'Range', 'Add', 'Subtract',
       'Multiply', 'Divide', 'Power', 'Mod', 'Negate', 'And', 'Or', 'Not',
-      'Equal', 'NotEqual', 'Less', 'LessEqual', 'Greater', 'GreaterEqual',
+      'Equal', 'NotEqual', 'ApproxEqual', 'NotApproxEqual', 'Less', 'LessEqual', 'Greater', 'GreaterEqual',
       'IsPrime', 'Fibonacci', 'DivisorSigma',
     ].includes(operator(x))) throw new UnsupportedProgram(x);
     operands(x).forEach(closed);

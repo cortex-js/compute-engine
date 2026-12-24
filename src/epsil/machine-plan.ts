@@ -69,6 +69,17 @@ export const relations = new Map([
   ['GreaterEqual', '>='],
   ['Equal', '==='],
   ['NotEqual', '!=='],
+  // `machine-program.ts` emits these two as a test of the difference.
+  ['ApproxEqual', '~='],
+  ['NotApproxEqual', '!~='],
+]);
+
+/** The relations that compare two collections as a whole. */
+const equalities = new Set([
+  'Equal',
+  'NotEqual',
+  'ApproxEqual',
+  'NotApproxEqual',
 ]);
 
 type Sites = {
@@ -156,7 +167,7 @@ function checkChain(raw: Node, node: Expression, sites: Sites) {
   )
     throw new UnsupportedProgram(raw, 'Cannot prove comparison chain order.');
 
-  const equality = head === 'Equal' || head === 'NotEqual';
+  const equality = equalities.has(head);
   const eager = node.ops.some(isCollectionShaped);
   // A list may be threaded before its elements are evaluated. Do
   // not move calls inside it ahead of a scalar comparison.
@@ -189,7 +200,12 @@ function checkChain(raw: Node, node: Expression, sites: Sites) {
 
 // Inspect types before erasure. A scalar short circuit would lose the
 // shape of an operand that it skips, and can skip effects of a vector If.
-function checkOperation(node: Expression, statement: Node, sites: Sites): void {
+function checkOperation(
+  node: Expression,
+  statement: Node,
+  sites: Sites,
+  raw = origin(node, sites)
+): void {
   if (isDictionary(node)) {
     for (const value of node.values) checkOperation(value, statement, sites);
     return;
@@ -203,7 +219,6 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
     node.nops > 2 &&
     ['Less', 'LessEqual', 'Greater', 'GreaterEqual'].includes(node.operator)
   ) {
-    const raw = origin(node, sites);
     if (
       raw &&
       operator(raw) === node.operator &&
@@ -218,7 +233,16 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
       });
   }
   if (node.isCanonical) {
-    const raw = origin(node, sites);
+    // The canonical form of `a !~= b` is the negation of one comparison,
+    // which has the operands of the source occurrence.
+    if (
+      raw &&
+      operator(raw) === 'NotApproxEqual' &&
+      isFunction(node, 'Not') &&
+      isLibraryOperator(node) &&
+      isFunction(node.op1, 'ApproxEqual')
+    )
+      return checkOperation(node.op1, statement, sites, raw);
     if (raw && operator(raw) === node.operator) sites.checked.set(raw, node);
     if (
       node.operator === 'Pipe' &&
@@ -248,11 +272,11 @@ function checkOperation(node: Expression, statement: Node, sites: Sites): void {
       )
         sites.pipeRoutes.set(raw, route.call.operator);
     }
-    // NotEqual with pure middle terms canonicalizes to And. With
+    // A negated equality with pure middle terms canonicalizes to And. With
     // scalar leaves there is no intervening effect or hidden call.
     if (
       raw &&
-      operator(raw) === 'NotEqual' &&
+      ['NotEqual', 'NotApproxEqual'].includes(operator(raw)) &&
       node.operator === 'And' &&
       isLibraryOperator(node)
     ) {
@@ -1418,6 +1442,7 @@ export function verifyMachinePlan(
     captures,
     logs,
     calls,
+    tolerance: program.engine.tolerance,
   };
 }
 

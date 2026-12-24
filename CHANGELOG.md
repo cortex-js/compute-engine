@@ -1,7 +1,30 @@
 ## [Unreleased]
 
+### New Features
+
+- **Epsil has operators for approximate equality.** `a ~= b` (or `a ≈ b`) is
+  `ApproxEqual`, and `a !~= b` (or `a ≉ b`) is `NotApproxEqual`. `a ~= b` is true
+  when `chop(a - b)` is 0, with the tolerance of the engine (`1e-10` by
+  default): `sqrt(3.5) * sqrt(3.5) ~= 3.5` is `true`, where `==` gives `false`.
+  `==` and `!=` stay exact.
+- **`ApproxEqual` and `NotApproxEqual` compile** to JavaScript, GLSL, interval
+  code and standalone Epsil programs. The compiled code uses the tolerance that
+  the engine has at the compilation.
+
 ### Behavior Changes
 
+- **`ApproxEqual` compares lists, tuples and absent values.** Each of these
+  cases stayed unevaluated before.
+  - `ApproxEqual([1, 2], [1, 2 + 1e-12])` is `True`: two lists or two tuples give
+    one boolean. A list and a number give a list of booleans, as `Equal` does.
+  - `ApproxEqual(Missing, 1)` and `ApproxEqual(Nothing, 1)` are `False`.
+- **`NotApproxEqual` with three or more operands tests each adjacent pair**, as
+  `NotEqual` does. `NotApproxEqual(1, 1, 2)` was `True` and is now `False`.
+- **`ApproxEqual` subtracts two exact numbers before it rounds.** Two integers of
+  200 digits that differ by 1 were approximately equal and are now different.
+- `toString()` writes `ApproxEqual(x, y)` as `x ~= y`.
+- **In a standalone compiled Epsil program, `[1, 2] == nothing` is `false`**, as
+  in the interpreter. It was `[false, false]`. `!=` had the same defect.
 - **`solve()` of a number or a symbol `f` solves `f = 0`**, as the `Solve`
   operator does. It was `null` for each expression other than the unknown.
   `ce.number(3).solve('x')` and `ce.symbol('Pi').solve('x')` are now `[]`,

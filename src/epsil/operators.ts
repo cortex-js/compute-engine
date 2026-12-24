@@ -26,7 +26,7 @@ import { MathJsonSymbol } from '../math-json/types.js';
 //   And and, &&       50   (infix, left)
 //   Not not           55   (prefix)
 //   relational        60   (infix, n-ary chainable — see parser)
-//     == === != < > <= >= in !in
+//     == === != ~= !~= < > <= >= in !in
 //   Add + / Subtract -  70 (infix, left, same precedence)
 //   Multiply * / Divide / / Mod %  80 (infix, left, same precedence)
 //   Negate - / Not !  90   (prefix)
@@ -312,6 +312,22 @@ export const OPERATORS: OperatorDef[] = [
     name: 'NotEqual',
     symbol: '!=',
     fancySymbol: '≠',
+    precedence: 60,
+    kind: 'infix',
+    relational: true,
+  },
+  {
+    name: 'ApproxEqual',
+    symbol: '~=',
+    fancySymbol: '≈',
+    precedence: 60,
+    kind: 'infix',
+    relational: true,
+  },
+  {
+    name: 'NotApproxEqual',
+    symbol: '!~=',
+    fancySymbol: '≉',
     precedence: 60,
     kind: 'infix',
     relational: true,

@@ -3476,6 +3476,21 @@ specified in compiled code (see "Caveats of compiled code"): with `x, y: real`,
 `x = y` compiles to `(_.x === _.y)`, which is `true` when the caller
 leaves out both, where the interpreter has no value.
 
+`ApproxEqual` compiles to `|a − b| ≤ t`, where `t` is the engine's tolerance
+when the code is compiled: a later change of `ce.tolerance` does not change the
+code. The test of a complex difference is the conjunction of the tests of its
+two parts. Two integers compare with `Equal` when `t` is less than 1, also in
+the `bigint` mode. Two lists or two tuples give one boolean, and matrices do
+too. A list and a scalar thread. Operands that are not numbers, a tuple with
+another value and two lists of different depths decline. Next to the boundary,
+rounding can give another answer than the interpreter. On GLSL, a `highp` float
+has about 7 digits, so for operands larger than about 0.001 the default
+tolerance is less than one rounding step, and the test is almost `==`. The
+standalone Epsil compiler makes the same test. It reads the values at run time,
+so untyped operands compile, and it throws a `TypeError` for the values that the
+interpreter leaves unevaluated (strings, sets, records, quantities and values of
+a nominal type).
+
 A comparison whose value is the result (not a branch condition) is the plain
 comparison, with no test for an input that the caller leaves out: with
 `x: real`, `x > 0` compiles to `0 < _.x`, which gives `false` for `run({})`.

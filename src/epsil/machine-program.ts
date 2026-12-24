@@ -73,7 +73,8 @@ export function lowerMachineProgram(
       catalog?.engine() ?? new ComputeEngine({ precision: 'machine' }));
   const math: ReturnType<typeof machineMath> = Object.create(null);
   const solvers: ReturnType<typeof prepareMachineSolver>[] = [];
-  const runtime = machineRuntime(math, distinguishCharacters);
+  const { tolerance } = plan;
+  const runtime = machineRuntime(math, distinguishCharacters, tolerance);
   const selection = inspect ? machineSelection() : undefined;
   const { reference, helper, required, tensorOps, link, scalarSites } =
     serviceSelection(plan.calls, sites.products, selection);
@@ -1079,6 +1080,11 @@ export function lowerMachineProgram(
       sites.evaluation.get(node) !== 'reverse'
     ) {
       selection?.record(node, 'native');
+      if (head === 'ApproxEqual' || head === 'NotApproxEqual')
+        return (
+          (head === 'NotApproxEqual' ? '!' : '') +
+          '(Math.abs((' + read(a) + ')-(' + read(b) + '))<=' + tolerance + ')'
+        );
       return '(' + read(a) + relation + read(b) + ')';
     }
     const callee = resolve(node, head, env);

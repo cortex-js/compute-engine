@@ -73,7 +73,7 @@ accepts(
   StringRepeat DecimalString RowReduce Kernel BitShiftLeft BitShiftRight
   BitGet ModularInverse NotElement BinCounts CDF GroupBy CountIf Contains
   ContainsSequence UnitConvert Element BesselI Equal NotEqual Less Greater
-  LessEqual GreaterEqual IndexOf Intersection SetMinus Complement
+  ApproxEqual NotApproxEqual LessEqual GreaterEqual IndexOf Intersection SetMinus Complement
   SymmetricDifference SubsetEqual Subset Combinations KroneckerDelta Implies
   Equivalent MatrixMultiply MatrixPower Dot Cross LinearSolve`
 );

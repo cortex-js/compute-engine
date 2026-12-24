@@ -563,7 +563,8 @@ export function variableFacts(
     // remove a level (a matrix by a vector): only the first level is proved.
     if (
       ARITHMETIC.has(name) ||
-      (mapsEveryOperand(operatorDef) && name !== 'Equal' && name !== 'NotEqual')
+      (mapsEveryOperand(operatorDef) &&
+        !operatorDef?.broadcastExemptions.includes('whole-collection-compare'))
     ) {
       const levels = operandShapes().map((shape) => shape[0]);
       if (levels.includes('list')) return ['list'];

@@ -589,7 +589,7 @@ regexp	RegExp	name:regExp	eager	service	untested	(pattern: string, flags: string
 regexp	StringMatch	name:stringMatch	eager	service	untested	(subject: character | string, pattern: regexp) -> nothing | record
 regexp	StringMatchAll	name:stringMatchAll	eager	service	untested	(subject: character | string, pattern: regexp) -> list<record>
 relop	Approx	relation	eager	unlisted	untested	(any, any*) -> boolean
-relop	ApproxEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	ApproxEqual	operator:~=	roles	service	untested	(any, any*) -> boolean
 relop	ApproxNotEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
 relop	Congruent	name:congruent	eager	unlisted	untested	(number, number, modulo: number) -> boolean
 relop	Equal	operator:==	roles	service	untested	(any, any, any*) -> boolean
@@ -600,7 +600,7 @@ relop	IsSame	name:isSame	lazy	unlisted	untested	(any, any) -> boolean
 relop	Less	operator:<	roles	service	untested	(any, any*) -> boolean
 relop	LessEqual	operator:<=	roles	service	untested	(any, any*) -> boolean
 relop	NotApprox	relation	eager	unlisted	untested	(any, any*) -> boolean
-relop	NotApproxEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
+relop	NotApproxEqual	operator:!~=	roles	service	untested	(any, any*) -> boolean
 relop	NotApproxNotEqual	relation	eager	unlisted	untested	(any, any*) -> boolean
 relop	NotEqual	operator:!=	roles	service	untested	(any, any*) -> boolean
 relop	NotGreater	relation	eager	unlisted	untested	(any, any*) -> boolean
