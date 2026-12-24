@@ -186,6 +186,12 @@
 - **A double factorial after a function call written with a space is no longer an
   error** (CE-4245). With `q` declared a function, `q (5)!!` is `q(5)!!`.
 
+- **Solving alternatives keeps the solution of an alternative that is a system
+  of equations** (CE-4308). Solving `x = 1 ∨ (x = 2 ∧ 2x = 4)` for `x` gave
+  `[1]` and now gives `[1, 2]`. The same applies to an equation with an
+  inequality (`x = 2 ∧ x > 0`) and to a system of congruences. For these
+  inputs, `explain("solve")` gave no solution and now gives the same roots.
+
 - **In the function of a `map`, a unit keeps its meaning when the parameter has
   the same name** (CE-4247). `[1, 2] |> map(m => 3 m)` was `[3 1,3 2]` and is
   now `[3 m,3 m]`. `[1, 2] |> map(m => unitConvert(3 km, m))` stayed

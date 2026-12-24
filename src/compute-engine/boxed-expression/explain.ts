@@ -17,11 +17,17 @@ import {
   filterRootsByAssumptions,
   guardedRealPolynomialRoots,
   partialRootListReason,
+  rootsOfSolution,
   withoutPeriodicDuplicates,
 } from './solve-domain.js';
 import { solveSystem } from './solve-system.js';
 import { withArbitraryIndexes } from './arbitrary-constants.js';
-import { normalizedUnknownsForSolve, liftIntegrand } from './utils.js';
+import {
+  normalizedUnknownsForSolve,
+  liftIntegrand,
+  readValuesAndCalls,
+  renameBindersOfUnknowns,
+} from './utils.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
 import { labelFor } from './explain-labels.js';
 
@@ -413,10 +419,44 @@ function incompleteSolveExplanation(
 }
 
 /**
- * Alternatives (`Or`) of univariate equations: solve each operand as a
- * single equation (`tracedRoots()`), then merge the roots with the same
- * JSON-key dedup as the plain `solveOr()`. A per-operand `'solve.case'` step
- * frames each branch; a final `'solve.roots'` step holds the merged union.
+ * The roots in `x` of `system`, an alternative that is an `And` or a `List` of
+ * equations, or the reason why there is no answer. The steps of the solver are
+ * added to `trace`.
+ *
+ * The symbols and the calls whose value holds `x` are read first, as in
+ * `solve()`: the system solver would take `G := 2x²` for a constant, and give
+ * the root `3 - G` for `x + G = 3`.
+ */
+function tracedSystemRoots(
+  ce: ComputeEngine,
+  system: Expression,
+  x: string,
+  trace: RuleSteps
+): ReadonlyArray<Expression> | IncompleteReason {
+  const read = readValuesAndCalls(
+    renameBindersOfUnknowns(system, [x]),
+    [x],
+    'method'
+  );
+  if (read === null) return 'undecided';
+  const prepared = renameBindersOfUnknowns(read, [x]);
+
+  const systemTrace: RuleSteps = [];
+  const solution = isFunction(prepared)
+    ? solveSystem(ce, prepared.ops, [x], systemTrace)
+    : null;
+  // `solve()` reads a system that has no answer as a single equation.
+  if (solution === null) return tracedRoots(ce, prepared, x, trace);
+  trace.push(...systemTrace);
+  return rootsOfSolution(solution, x) ?? 'undecided';
+}
+
+/**
+ * Alternatives (`Or`) in one unknown: solve each operand as a system
+ * (`tracedSystemRoots()`) or as a single equation (`tracedRoots()`), then
+ * merge the roots with the same JSON-key dedup as the plain `solveOr()`. A
+ * per-operand `'solve.case'` step frames each branch; a final `'solve.roots'`
+ * step holds the merged union.
  */
 function explainSolveOr(
   ce: ComputeEngine,
@@ -436,14 +476,20 @@ function explainSolveOr(
   const merged: Expression[] = [];
 
   for (const op of operands) {
+    const isSystem = isFunction(op, 'And') || isFunction(op, 'List');
     trace.push({
-      value: isFunction(op, 'Equal') ? op : ce.function('Equal', [op, ce.Zero]),
+      value:
+        isSystem || isFunction(op, 'Equal')
+          ? op
+          : ce.function('Equal', [op, ce.Zero]),
       because: 'solve.case',
     });
 
     // A case with no answer can have roots that are not in the other lists:
     // `solve()` returns `null` for the alternatives.
-    const roots = tracedRoots(ce, op, x, trace);
+    const roots = isSystem
+      ? tracedSystemRoots(ce, op, x, trace)
+      : tracedRoots(ce, op, x, trace);
     if (typeof roots === 'string')
       return incompleteSolveExplanation(
         ce,

@@ -1177,26 +1177,7 @@ function solveForSpecs(
         if (union === undefined) return undefined;
         roots = union;
       } else {
-        // For a `List` of equations, `ceq.solve()` uses the system solver,
-        // which can return a record (`{x: 1}` for `[x = 1, 2x = 2]`) or an
-        // array of records also for one unknown. Read the value of the
-        // unknown from each record. A record without the unknown leaves the
-        // unknown free, which a root list cannot show: stay inert.
-        const sol = ceq.solve(names[0]);
-        if (sol === null) roots = null;
-        else {
-          const items = Array.isArray(sol) ? sol : [sol];
-          const values: Expression[] = [];
-          for (const item of items) {
-            if (isExpression(item)) values.push(item);
-            else {
-              const value = (item as Record<string, Expression>)[names[0]];
-              if (value === undefined) return undefined;
-              values.push(value);
-            }
-          }
-          roots = values;
-        }
+        roots = rootsOfSolution(ceq.solve(names[0]), names[0]);
       }
       // `null`: the solver does not handle this input, which does not prove
       // that there is no solution.
@@ -1442,6 +1423,30 @@ function isExpression(x: unknown): x is Expression {
     x !== null &&
     typeof (x as any).operator === 'string'
   );
+}
+
+/**
+ * The list of the values of `unknown` in `solution`, the result of
+ * `expr.solve(unknown)`, or `null` when there is no answer.
+ *
+ * The system solver returns a record (`{x: 1}` for `[x = 1, 2x = 2]`) or an
+ * array of records also for one unknown. A record without the unknown leaves
+ * the unknown free, which a list of roots cannot show: there is no answer.
+ */
+export function rootsOfSolution(
+  solution: ReturnType<Expression['solve']>,
+  unknown: string
+): ReadonlyArray<Expression> | null {
+  if (solution === null) return null;
+  const roots: Expression[] = [];
+  for (const item of Array.isArray(solution) ? solution : [solution]) {
+    const root = isExpression(item)
+      ? item
+      : (item as Record<string, Expression>)[unknown];
+    if (root === undefined) return null;
+    roots.push(root);
+  }
+  return roots;
 }
 
 /** Convert canonical `Solve` spec operands into `SolveSpec`s. */

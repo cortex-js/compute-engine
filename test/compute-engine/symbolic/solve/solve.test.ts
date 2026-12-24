@@ -1723,6 +1723,47 @@ describe('SOLVING WITH Or', () => {
     expect(vals).toContain(3);
     expect(vals.length).toBe(3);
   });
+
+  test('CE-4308: an alternative that is a system gives its solution', () => {
+    const answers = (latex: string) => {
+      const ce = new ComputeEngine();
+      const e = ce.parse(latex);
+      const roots = e.solve('x') as ReadonlyArray<Expression> | null;
+      return [
+        roots === null ? null : roots.map(String),
+        ce.box(['Solve', e, 'x']).evaluate().toString(),
+      ];
+    };
+    expect(answers('x=1\\lor(x=2\\land 2x=4)')).toEqual([['1', '2'], '[1,2]']);
+    expect(answers('(x=2\\land 2x=4)\\lor(x=3\\land 2x=6)')).toEqual([
+      ['2', '3'],
+      '[2,3]',
+    ]);
+    expect(answers('x=1\\lor(x=2\\land x>0)')).toEqual([['1', '2'], '[1,2]']);
+    // The same root in two alternatives is listed once.
+    expect(answers('x=1\\lor(x=1\\land 2x=2)')).toEqual([['1'], '[1]']);
+    // A system of congruences gives a family.
+    expect(
+      answers('x=1\\lor(x\\equiv 2\\pmod 3\\land x\\equiv 3\\pmod 5)')[0]
+    ).toEqual(['1', '8 + 15ArbitraryInteger(1)']);
+    // The system solver does not solve this alternative: no answer.
+    expect(answers('x=1\\lor(x=2\\land 2x=5)')[0]).toBeNull();
+  });
+
+  test('CE-4308: assumptions apply to an alternative that is a system', () => {
+    const ce = new ComputeEngine();
+    ce.assume(ce.parse('x>1'));
+    const e = ce.parse('x=1\\lor(x=2\\land 2x=4)\\lor(x=0\\land 2x=0)');
+    expect((e.solve('x') as Expression[]).map(String)).toEqual(['2']);
+  });
+
+  test('CE-4308: the solution of a system in an alternative, in Epsil', () => {
+    const { value } = executeEpsil(
+      new ComputeEngine(),
+      'solve(x == 1 || (x == 2 && 2x == 4), x)'
+    );
+    expect(String(value)).toBe('[1,2]');
+  });
 });
 
 describe('DOMAIN-CONSTRAINED SOLVE', () => {

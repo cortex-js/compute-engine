@@ -18,6 +18,7 @@ import {
 import {
   filterRootsByAssumptions,
   jointAssumptions,
+  rootsOfSolution,
   unknownAssumptions,
 } from './solve-domain.js';
 import { getPolynomialCoefficients, polynomialDegree } from './polynomials.js';
@@ -368,12 +369,12 @@ export function solveOr(
     const seen = new Set<string>();
     const results: Expression[] = [];
     for (const op of operands) {
-      const sol = op.solve(varNames) as ReadonlyArray<Expression> | null;
+      // An alternative that is a system (`x = 2 ∧ 2x = 4`) gives a record.
+      const sol = rootsOfSolution(op.solve(varNames), varNames[0]);
       // An alternative with no answer (the solver cannot solve it, or finds
       // only a part of its roots) can have roots that are not in the other
       // lists: the union is not an answer.
       if (sol === null) return null;
-      if (!Array.isArray(sol)) continue;
       for (const s of sol) {
         const key = JSON.stringify(s.json);
         if (!seen.has(key)) {
