@@ -721,6 +721,14 @@ position, the element takes the place of the selector and is not evaluated
 (`selectionOverValues()`, `boxed-expression/literal-selection.ts`): the element
 2 of `[D([1, r^2][i], r) for i in 1..2]` is `2r`, also when `r` has a value.
 
+When an index or a local leaves its scope, each part of the value that the
+replacement changed is evaluated again, with the values of its remaining names
+hidden (`foldReplacedValue()`, `boxed-expression/replaced-formula.ts`):
+`[D(k*sin(r), r) for k in 0..1]` is `[0, cos(r)]`, not `[0cos(r), cos(r)]`, and
+the derivative `2r` stays `2r` when `r` has a value. A function literal, a lazy
+collection, a part with an effect and a part that holds a calculus operator or a
+solver with no closed form are not evaluated again.
+
 The unknowns of `Solve` and `NSolve`, the variables of `JacobianMatrix` and the
 variable of a formula that still has a request to run have no scope that binds
 them. `closeFormula()` (`function-utils.ts`) applies the same rule to these

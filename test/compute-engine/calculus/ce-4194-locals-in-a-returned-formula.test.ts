@@ -1,4 +1,5 @@
 import { ComputeEngine } from '../../../src/compute-engine';
+import { foldReplacedValue } from '../../../src/compute-engine/boxed-expression/replaced-formula';
 import { executeEpsil, executeEpsilAsync } from '../../../src/epsil';
 
 function run(source: string): string {
@@ -234,6 +235,82 @@ describe('CE-4194: a formula in a returned value reads the locals of the functio
     ],
   ])('CE-4239: the element of a list at an index: %s', (source, expected) => {
     expect(run(source)).toBe(expected);
+  });
+
+  test.each([
+    // The witnesses, as written.
+    ['[D(k*sin(r), r) for k in 0..1]', '[0,cos(r)]'],
+    ['[D(sin(k)*r, r) for k in 0..1]', '[0,sin(1)]'],
+    [
+      'function f(g) { [D(sin(g[i]), r) for i in 1..2] }\nf([1, r^2])',
+      '[0,2r * cos(r^2)]',
+    ],
+    // A local of a function.
+    ['function f() { let k = 0; D(k*sin(r), r) }\nf()', '0'],
+    [
+      'function f() { let k = 0; [D(k*sin(r), r) for j in 1..2] }\nf()',
+      '[0,0]',
+    ],
+    // The derivative is a part of the element.
+    ['[(D(k*sin(r), r), k) for k in 0..1]', '[(0, 0),(cos(r), 1)]'],
+    [
+      '[{a: D(k*sin(r), r), b: k} for k in 0..1]',
+      '[{"a" -> 0, "b" -> 0},{"a" -> cos(r), "b" -> 1}]',
+    ],
+    ['[[D(k*j*sin(r), r) for k in 0..1] for j in 0..1]', '[[0,0],[0,cos(r)]]'],
+    // The value of the index decides a condition of the formula.
+    ['[D(if k > 0 {r^2} else {r}, r) for k in 0..1]', '[1,2r]'],
+    ['[limit(sin(k)*r, r, a) for k in 0..1]', '[0,a * sin(1)]'],
+    // The derivative stays a formula: the values of `r` and `a` are not read.
+    ['let r = 3\n[D(k*r^2, r) for k in 1..2]', '[2r,4r]'],
+    ['let r = 3\nlet a = 5\n[D(a*k*r^2, r) for k in 1..2]', '[2a * r,4a * r]'],
+    ['let r = 3\nfunction f() { let k = 2; D(k*r^2, r) }\nf()', '4r'],
+    // A function and an integral with no closed form are not evaluated again.
+    ['[(x => k*x) for k in 0..1]', '[(x) => 0 * x,(x) => x]'],
+    [
+      '[integrate(exp(-k*r^3)*sin(r), r) for k in 1..1]',
+      '[int(sin(r) * e^(-(r^3)) dr)]',
+    ],
+  ])(
+    'CE-4357: a formula is computed with the value of the index: %s',
+    (source, expected) => {
+      expect(run(source)).toBe(expected);
+    }
+  );
+
+  test.each([
+    ['function f(r) { let k = 2; D(k*s^2, s) + h() }\nf(7)', '2r + 4s'],
+    [
+      'function f() { let r = 1; let k = 2; D(k*s^2, s) * h() + r }\nf()',
+      '8r * s + 1',
+    ],
+    ['[D(k*s^2, s) * h() for r in 1..1, k in 2..2]', '[8r * s]'],
+  ])(
+    'CE-4357: a global of a formula stays a symbol where a variable has its name: %s',
+    (source, expected) => {
+      const h = 'let r = 3\nfunction h() { D(r^2, r) }\n';
+      expect(run(h + source)).toBe(expected);
+    }
+  );
+
+  test('CE-4357: a part that occurs many times is computed once', () => {
+    const ce = new ComputeEngine();
+    const cos = ce.box(['Cos', 'r']);
+    let before = ce._fn('Multiply', [ce.symbol('k'), cos]);
+    let after = ce._fn('Multiply', [ce.Zero, cos]);
+    // 2^40 occurrences: a walk of each one does not end.
+    for (let i = 0; i < 40; i++) {
+      before = ce._fn('Tuple', [before, before]);
+      after = ce._fn('Tuple', [after, after]);
+    }
+    let folded = foldReplacedValue(before, after);
+    for (let i = 0; i < 40; i++)
+      folded = (folded as typeof cos & { op1: typeof cos }).op1;
+    expect(folded.json).toBe(0);
+  });
+
+  test('CE-4357: a random factor is not drawn again', () => {
+    expect(run('[D(random()*k*r, r) for k in 2..2]')).toBe('[2Random()]');
   });
 
   test('the asynchronous route gives the same values', async () => {

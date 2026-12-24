@@ -811,7 +811,7 @@ describe('CE-4216: a parameter or a local does not capture a name of the formula
   // A local whose value has the variable is a constant for the operator.
   test('a local whose value has the variable', () => {
     expect(run('function g(p) { let k = t^2; D(k*t*p, t) }\ng(k*t)')).toBe(
-      '2k * t * t^2'
+      '2k * t^3'
     );
   });
 

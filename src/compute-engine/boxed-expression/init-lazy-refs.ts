@@ -24,8 +24,10 @@ import { _setCompile } from './stochastic-equal.js';
 
 import { validateArguments } from './validate.js';
 import { declaredArgumentUndecided } from './boxed-function.js';
+import { foldReplacedValue } from './replaced-formula.js';
 import {
   _setDeclaredArgumentUndecided,
+  _setFoldReplacedValue,
   _setValidateArguments,
   namesReadIn,
   renameCapturingBinder,
@@ -60,6 +62,7 @@ _setGetPolynomialDegree(polynomialDegree);
 _setFindUnivariateRoots(findUnivariateRoots);
 _setValidateArguments(validateArguments);
 _setDeclaredArgumentUndecided(declaredArgumentUndecided);
+_setFoldReplacedValue(foldReplacedValue);
 _setFieldAddN(add);
 _setProvisionalRepair(repairProvisionalDependents);
 _setFreeNames(namesReadIn);

@@ -950,10 +950,10 @@ describe('CE-4232: a coefficient whose type allows a number and a point', () => 
     ['g(3)', '12u'],
     ['g(m)', '4m * u'],
     // The value of the coefficient is not differentiated.
-    ['g(u)', '4u * u'],
-    ['g((1, 2))', '2u * (2, 4)'],
-    ['g((m, 2))', '2u * (2m, 4)'],
-    ['g([(1, 2), (3, 4)])', '2u * [(2, 4),(6, 8)]'],
+    ['g(u)', '4u^2'],
+    ['g((1, 2))', '(4u, 8u)'],
+    ['g((m, 2))', '(4m * u, 8u)'],
+    ['g([(1, 2), (3, 4)])', '[(4u, 8u),(12u, 16u)]'],
   ])('D(w*u^2, u) with `w = 2k` in %s', (call, value) =>
     expect(
       run(`function g(k) { let v = k; let w = 2*v; D(w*u^2, u) }\n${call}`)
@@ -969,8 +969,8 @@ describe('CE-4232: a coefficient whose type allows a number and a point', () => 
   });
 
   test.each([
-    ['w/u', '-[(1, 2),(3, 4)] / u^2'],
-    ['w*u^2', '2u * [(1, 2),(3, 4)]'],
+    ['w/u', '[(-1 / u^2, -2 / u^2),(-3 / u^2, -4 / u^2)]'],
+    ['w*u^2', '[(2u, 4u),(6u, 8u)]'],
     ['w + u*w', '[(1, 2),(3, 4)]'],
   ])('a list of points in a local of type any: D(%s, u)', (body, value) =>
     expect(

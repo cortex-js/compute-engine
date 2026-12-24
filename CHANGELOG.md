@@ -878,6 +878,17 @@
   from residues can also stay unevaluated in these cases. A function that is a
   function literal is still replaced by its body.
 
+- **The result of a derivative, a limit or an integral is evaluated after a loop
+  index or a local variable in it gets its value** (CE-4357), in a list or a
+  function that a program gives as its result. `[D(k*sin(r), r) for k in 0..1]`
+  was `[0cos(r),cos(r)]` and is now `[0,cos(r)]`; `[D(sin(k)*r, r) for k in 0..1]`
+  was `[sin(0),sin(1)]` and is now `[0,sin(1)]`. The form of other results
+  changes too, with the same value: with
+  `function g(k) { let w = 2*k; D(w*u^2, u) }`, `g((1, 2))` was `2u * (2, 4)` and
+  is now `(4u, 8u)`. When the program gives `r` a value, the product `0cos(r)` is
+  still shown, and so is one in a branch that is not decided, as in
+  `If(0 < r, 0cos(r), 0)`.
+
 - **A derivative or a limit of an element of a list, in a list or a function
   that a program gives as its result, is the value of the element** (CE-4239).
   With `function f(g) { [D(g[i], r) for i in 1..2] }`, `f([1, r^2])` is now
