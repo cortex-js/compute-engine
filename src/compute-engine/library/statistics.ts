@@ -1796,14 +1796,17 @@ export const STATISTICS_LIBRARY: SymbolDefinitions[] = [
       // Lazy view: complete windows only (`keepPartial = false`), default
       // step 1. Invalid params (`size <= 0`, `step <= 0`, non-integer) make
       // `getParams` return `undefined`, leaving every facet inert.
-      collection: stringAwareWindowedCollectionOps((expr) => {
-        if (!isFunction(expr)) return undefined;
-        const winSize = toInteger(expr.op2);
-        if (winSize === null || winSize <= 0) return undefined;
-        const step = expr.nops >= 3 ? toInteger(expr.op3) : 1;
-        if (step === null || step <= 0) return undefined;
-        return { src: expr.op1, size: winSize, step, keepPartial: false };
-      }),
+      collection: {
+        ...stringAwareWindowedCollectionOps((expr) => {
+          if (!isFunction(expr)) return undefined;
+          const winSize = toInteger(expr.op2);
+          if (winSize === null || winSize <= 0) return undefined;
+          const step = expr.nops >= 3 ? toInteger(expr.op3) : 1;
+          if (step === null || step <= 0) return undefined;
+          return { src: expr.op1, size: winSize, step, keepPartial: false };
+        }),
+        view: { reads: 'position' },
+      },
     },
   },
   {

@@ -10168,6 +10168,7 @@ function comprehensionIsEnumerable(expr: Expression): boolean | undefined {
 
 function comprehensionCollectionHandlers(): CollectionHandlers {
   return {
+    view: { callback: true },
     isLazy: () => true,
     elementMemo: true,
 

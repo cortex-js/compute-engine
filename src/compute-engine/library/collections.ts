@@ -2295,6 +2295,7 @@ function refusingUnindexedSource(
   const { contains, subsetOf, walkSteps, atSteps } = handlers;
   return {
     ...handlers,
+    view: { ...handlers.view, refusesUnindexedSource: true },
     iterator: (expr) => (hasSource(expr) ? undefined : iterator(expr)),
     ...(walkSteps && {
       walkSteps: (expr, route) =>
@@ -16311,6 +16312,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
 
     collection: {
+      view: {},
       isEnumerable: (expr) =>
         !hasSymbolicRangeBounds(expr) && !hasInfiniteRangeOrigin(expr),
       isLazy: (_expr) => true,
@@ -16995,6 +16997,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // infinity or `NaN`. The compiled targets give `NaN` (JavaScript)
     // or `empty` (`interval-js`) for it. See `linspaceHasNoValue()`.
     collection: {
+      view: {},
       isEnumerable: (expr) =>
         isFunction(expr) &&
         !expr.ops.some((op) => isSymbolicOperand(op)) &&
@@ -18161,6 +18164,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
     collection: refusingUnindexedSource(
       {
+        view: { callback: true, sources: 'after-callback', mergesInSet: true },
         // The multi-source form advances every source in LOCKSTEP, so a single
         // unwalkable source stops the whole walk — mirror `isEmpty`/`count`,
         // which read the same `ops.slice(1)` (the first operand is the
@@ -18387,6 +18391,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       return engine._fn('Filter', [collection, fn]);
     },
     collection: {
+      view: {
+        callback: true,
+        count: 'walk',
+        atMostSource: true,
+        sources: 'first',
+      },
       isEnumerable: enumerableFromSource,
       isLazy: (_expr) => true,
       callsCallbackOnRead: true,
@@ -18951,6 +18961,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         return engine._fn('Scan', [collection, fn]);
       }),
     collection: refusingUnindexedSource({
+      view: { callback: true, sources: 'first' },
       isEnumerable: enumerableFromSource,
       isLazy: (_expr) => true,
       callsCallbackOnRead: true,
@@ -19061,6 +19072,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       return engine._fn('Differences', [collection]);
     },
     collection: refusingUnindexedSource({
+      view: { reads: 'position' },
       isEnumerable: enumerableFromSource,
       isLazy: (_expr) => true,
       count: (expr) => {
@@ -19153,6 +19165,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       return engine._fn('TakeWhile', [collection, fn]);
     },
     collection: refusingUnindexedSource({
+      view: { callback: true, count: 'walk', atMostSource: true },
       isEnumerable: enumerableFromSource,
       isLazy: (_expr) => true,
       callsCallbackOnRead: true,
@@ -19309,6 +19322,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       return engine._fn('DropWhile', [collection, fn]);
     },
     collection: refusingUnindexedSource({
+      view: { callback: true, count: 'walk', atMostSource: true },
       isEnumerable: enumerableFromSource,
       isLazy: (_expr) => true,
       callsCallbackOnRead: true,
@@ -19600,6 +19614,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       );
     },
     collection: {
+      view: { callback: true, count: 'walk' },
       isEnumerable: enumerableFromSource,
       isLazy: (_expr) => true,
       callsCallbackOnRead: true,
@@ -19760,7 +19775,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     canonical: (ops, { engine: ce }) => canonicalJoin(ce, 'Join', ops),
     type: (ops, context) =>
       BoxedType.forResult(joinResultTypeD(ops), context.engine._typeResolver),
-    collection: JOIN_COLLECTION_HANDLERS,
+    collection: { ...JOIN_COLLECTION_HANDLERS, view: { mergesInSet: true } },
   },
 
   // The canonical form of a list literal with a spread: `[...a, 0]` is
@@ -19828,7 +19843,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         context.engine._typeResolver
       );
     },
-    collection: JOIN_COLLECTION_HANDLERS,
+    collection: { ...JOIN_COLLECTION_HANDLERS, view: {} },
   },
 
   // Mathematica `Append[collection, element]`: the collection with the trailing
@@ -19940,6 +19955,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     type: (ops, context) =>
       BoxedType.forResult(appendResultTypeD(ops), context.engine._typeResolver),
     collection: {
+      view: { sources: 'first', mergesInSet: true },
       // An `Append` whose source can be absent is not a collection view
       // (`mayBeAbsentCollectionOperand`). See `Join`.
       isCollection: (expr) =>
@@ -22180,6 +22196,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // the taken characters can merge or split grapheme clusters, so the result
     // may hold a different number of characters than were taken.
     collection: refusingUnindexedSource({
+      view: { count: 'source', atMostSource: true, reads: 'position' },
       // A zero bound yields the empty collection whatever the source is, so
       // the walk is faithful even over an unwalkable one — without this
       // short-circuit `Any(Take(xs, 0), p)` would go inert for a valueless
@@ -22346,6 +22363,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         context.engine._typeResolver
       ),
     collection: refusingUnindexedSource({
+      view: { count: 'source', atMostSource: true, reads: 'position' },
       // A symbolic count walks nothing, and that empty walk does not mean an
       // empty result, so the answer is `false`: answering the source's
       // enumerability let `All(Drop([1, 2, 3], n), p)` answer `True`.
@@ -22754,6 +22772,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         context.engine._typeResolver
       ),
     collection: refusingUnindexedSource({
+      view: { count: 'source', atMostSource: true, reads: 'position' },
       isEnumerable: enumerableFromSource,
       isLazy: (_expr) => true,
       count: (expr) => {
@@ -22828,6 +22847,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         context.engine._typeResolver
       ),
     collection: refusingUnindexedSource({
+      view: { count: 'source', atMostSource: true, reads: 'from-count' },
       // The walk below reads the source by position up to its count, so it
       // yields nothing for a finite source with no count (see
       // `enumerableFromSmallSource()`), except a source that the walk can
@@ -22984,6 +23004,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       return fn;
     },
     collection: refusingUnindexedSource({
+      view: { count: 'source', atMostSource: true, reads: 'position' },
       // Without bounds (a symbolic bound, a source whose length is not known,
       // or a bound that cannot be placed in a source whose length is not a
       // safe integer) the walk yields nothing, so the view is not
@@ -23145,6 +23166,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
     ],
     collection: refusingUnindexedSource({
+      view: { count: 'source', atMostSource: true, reads: 'from-count' },
       isCollection: (expr) =>
         isFunction(expr) && !isOrderingType(expr.op1.type.type),
       isEnumerable: enumerableFromSmallSource,
@@ -23267,6 +23289,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       ]);
     },
     collection: refusingUnindexedSource({
+      view: { count: 'source', reads: 'from-count' },
       // The walk inserts or skips at the position the index names. When
       // there is no position (an index outside the source, a negative index
       // over a source whose length is not known, infinite or not a safe
@@ -23452,6 +23475,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // without the key (`withDictionaryDeletion()`), not by the positional walk.
     collection: withDictionaryDeletion(
       refusingUnindexedSource({
+        view: { count: 'source', atMostSource: true, reads: 'from-count' },
         // The walk inserts or skips at the position the index names. When
         // there is no position (an index outside the source, a negative index
         // over a source whose length is not known, infinite or not a safe
@@ -23674,6 +23698,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // over the source, with the rewritten element as the value
     // (`evaluateReplaceAtPath()`), and that form has these handlers.
     collection: readingValueOfPathWrite({
+      view: { count: 'source', atMostSource: true, reads: 'from-count' },
       // The walk inserts or skips at the position the index names. When
       // there is no position (an index outside the source, a negative index
       // over a source whose length is not known, infinite or not a safe
@@ -23795,6 +23820,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
     },
     collection: refusingUnindexedSource({
+      view: { count: 'source', atMostSource: true, reads: 'from-count' },
       isEnumerable: enumerableFromSmallSource,
       isLazy: (_expr) => true,
       // A rotation is a permutation, so length/emptiness/finiteness are
@@ -23879,6 +23905,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       },
     },
     collection: refusingUnindexedSource({
+      view: { count: 'source', atMostSource: true, reads: 'from-count' },
       isEnumerable: enumerableFromSmallSource,
       isLazy: (_expr) => true,
       // See `RotateLeft`: knowable, but suppressed while `at`/`iterator`
@@ -25061,6 +25088,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // `Tabulate(f, 1_000_000)` bound but unread costs O(1) instead of building
     // a million-element list.
     collection: {
+      view: { callback: true },
       isEnumerable: (expr) => tabulateCount(expr) !== undefined,
       isLazy: () => true,
       callsCallbackOnRead: true,
@@ -25502,6 +25530,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         : options.engine._fn('Dedup', [xs]);
     },
     collection: {
+      view: { count: 'walk', atMostSource: true },
       isEnumerable: enumerableFromSource,
       isLazy: (_expr) => true,
       // A deduplicated dictionary is a dictionary (`keyedViewElementType`).
@@ -25750,11 +25779,12 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // `partitionWindowParams` returns `undefined` for it, and its facets are
     // read from its value instead (`partitionPredicateFormHandlers`):
     // `Count(Partition(<inf>, <pred>))` remains symbolic.
-    collection: refusingUnindexedSource(
-      partitionPredicateFormHandlers(
+    collection: refusingUnindexedSource({
+      ...partitionPredicateFormHandlers(
         stringAwareWindowedCollectionOps(partitionWindowParams)
-      )
-    ),
+      ),
+      view: { reads: 'position' },
+    }),
   },
 
   Chunk: {
@@ -25934,6 +25964,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // unknowable, so `count`/`isFinite` mirror `Dedup`: known only for a finite
     // source.
     collection: refusingUnindexedSource({
+      view: { callback: true, count: 'walk', atMostSource: true },
       isEnumerable: enumerableFromSource,
       isLazy: (_expr) => true,
       elementMemo: true,
@@ -26098,6 +26129,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     },
     collection: refusingUnindexedSource(
       {
+        view: {},
         isEnumerable: enumerableFromAllSources,
         isLazy: (_expr) => true,
         count: zipCount,
@@ -26267,6 +26299,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
       { kind: 'value' },
     ],
     collection: {
+      view: { callback: true, count: 'walk' },
       isLazy: (_expr) => true,
       callsCallbackOnRead: true,
       elementMemo: true,
@@ -26421,6 +26454,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
     // more elements than can be walked, which is not enumerable but still
     // answers `count`, `contains` and `at`.
     collection: {
+      view: {},
       isEnumerable: (expr) => {
         if (!isFunction(expr)) return false;
         if (expr.ops.length < 2 || toIntegerOperand(expr.op2) !== null)
@@ -26548,6 +26582,7 @@ export const COLLECTIONS_LIBRARY: SymbolDefinitions = {
         elements,
       })),
     collection: {
+      view: { reads: 'position' },
       isEnumerable: enumerableFromSource,
       isLazy: (_expr) => true,
       // Cycling a non-empty collection is infinite; cycling an empty one is

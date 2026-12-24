@@ -627,6 +627,10 @@ export function withHostCollectionHandlers<T extends object>(
   // context of the call that created it (`lazy-view-context.ts`).
   if (source.callsCallbackOnRead !== undefined)
     result.callsCallbackOnRead = source.callsCallbackOnRead;
+  // An extension or a copy of a view of the library, also in a library that
+  // the caller supplies, has the collection handlers of the view, and so its
+  // facts.
+  if (source.view !== undefined) result.view = source.view;
   return result as T;
 }
 

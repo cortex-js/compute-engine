@@ -1,6 +1,6 @@
 # Each lazy view states its own facts
 
-Status: a plan; no code is written. The numbers are measured at
+Status: stages 0 and 1 are done; stage 2 waits for a decision. The numbers are measured at
 `e5d74e724fb09edd69a22c5ede5c6a0e39a02057`.
 
 ## The problem
@@ -112,6 +112,23 @@ Each stage ends with the full suite and a dual review.
    callback fact of `ChunkBy` and `Comprehension` and remove `callsCallbackOnRead`,
    if the tests of the view contexts give the same values; if not, keep both facts
    and document the difference.
+
+### Result of stages 0 and 1
+
+`viewFacts()` (`collection-utils.ts`) reads the facts, and the lists of
+`boxed-function.ts` and `collection-utils.ts` are removed. Differences from the
+proposal:
+
+- `POSITIONAL_VIEW_OPERATORS` stays. The facts give six more names than it has, so
+  replacing it is a change of stage 2.
+- The default of a fact is not written: a view that reads its sources in order has
+  no `reads`, and one whose every operand is a source has no `sources`.
+- Two exceptions keep today's answers: `WALKED_COUNT_NOT_LISTED`, and `FixedPoint`
+  in `facetsApplyAsyncOnlyOperator()`, which is not a view.
+
+4,437 combinations of a source, a view and a view over it give the same values
+and call their callback the same number of times before and after. The times to read
+long views do not differ by more than two runs of the same code do.
 
 ## Is it worth doing
 

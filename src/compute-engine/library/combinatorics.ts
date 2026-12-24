@@ -1240,6 +1240,7 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
       // first `i` ARRANGEMENTS (after reading the — typically small — base
       // collection once). Binding an unread `Permutations` is O(1).
       collection: {
+        view: { reads: 'position' },
         isEnumerable: (expr) =>
           isFunction(expr) && expr.op1.isInteger === true
             ? permutationBase(expr).isEnumerableCollection
@@ -1336,6 +1337,7 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
       // `iterator`, and `at(i)` yields only the first `i` combinations (after
       // reading the — typically small — base collection once).
       collection: {
+        view: { reads: 'position' },
         isEnumerable: enumerableFromSource,
         isLazy: () => true,
         count: (expr) => combinationsCount(expr),
@@ -1433,6 +1435,7 @@ export const COMBINATORICS_LIBRARY: SymbolDefinitions[] = [
       // the position from a table of counts (when the table is small enough)
       // instead of walking `i` partitions.
       collection: {
+        view: {},
         isEnumerable: (expr) =>
           partitionSpec(expr) === undefined ? undefined : true,
         isLazy: () => true,

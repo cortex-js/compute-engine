@@ -102,6 +102,17 @@ interface BaseCollectionHandlers {
   /** Set on a lazy operator that calls a function operand when it is read
    * (mirror of the flag in `types-definitions.ts`, where it is documented). */
   callsCallbackOnRead?: boolean;
+  /** The facts of a lazy view (mirror of the field in `types-definitions.ts`,
+   * where it is documented). */
+  view?: {
+    callback?: true;
+    count?: 'walk' | 'source';
+    atMostSource?: true;
+    reads?: 'position' | 'from-count';
+    sources?: 'first' | 'after-callback';
+    mergesInSet?: true;
+    refusesUnindexedSource?: true;
+  };
   contains?: (
     collection: Expression,
     target: Expression

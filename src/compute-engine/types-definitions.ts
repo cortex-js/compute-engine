@@ -1887,6 +1887,48 @@ export type Sign =
   | 'unsigned';
 
 /**
+ * What a lazy view is, stated in its definition (`collection.view`).
+ *
+ * @internal
+ */
+export interface ViewFacts {
+  /** The view applies a callback when it is read (`Map`, `Filter`). A
+   * comprehension does too: its body. */
+  callback?: true;
+
+  /** How the count of the view is found:
+   * - `'walk'`: only a walk of the view can count its elements (`Filter`,
+   *   `Dedup`). The count can still be unknown (`FlatMap`) or infinite
+   *   (`Iterate`);
+   * - `'source'`: from the count of its first operand, with at most one more
+   *   element (`Take`, `Insert`);
+   * - absent: in another way (`Map`, `Range`). */
+  count?: 'walk' | 'source';
+
+  /** The view has at most the elements of its first operand. */
+  atMostSource?: true;
+
+  /** The view reads its first operand by position, in its walk or in its
+   * `at()`. With `'from-count'`, the position is computed from the count of
+   * that operand (`Reverse` reads it from the end). Absent for a view that
+   * reads its sources in order. */
+  reads?: 'position' | 'from-count';
+
+  /** The operands that decide the kind of the view (a list, a set, a
+   * dictionary): the first one, or all but the first one, a callback. Absent
+   * for every operand. */
+  sources?: 'first' | 'after-callback';
+
+  /** The view keeps one copy of equal elements when it gives a set. */
+  mergesInSet?: true;
+
+  /** The handlers of the view refuse a source without positions (a set, a
+   * dictionary). `refusingUnindexedSource()` (`library/collections.ts`)
+   * records it: a definition does not state it. */
+  refusesUnindexedSource?: true;
+}
+
+/**
  * These handlers are the primitive operations that can be performed on
  * all collections, indexed or not.
  *
@@ -2061,6 +2103,16 @@ export interface BaseCollectionHandlers {
    * Default: `false`
    */
   callsCallbackOnRead?: boolean;
+
+  /**
+   * The facts of a lazy view that the engine reads without reading the view:
+   * see {@link ViewFacts}. Each lazy view of the library states them, `{}`
+   * when every fact has its default. A host collection has none: every fact
+   * then has its default.
+   *
+   * @internal
+   */
+  view?: ViewFacts;
 
   /**
    * Return `true` if the target expression is in the collection,
