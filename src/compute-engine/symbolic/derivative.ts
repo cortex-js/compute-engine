@@ -7003,7 +7003,8 @@ function differentiateWithDerivativeKey(
   depth: number,
   trace: DerivativeTrace | undefined
 ): Expression | undefined | null {
-  const key = opSym.operatorDefinition?.derivative;
+  const def = opSym.operatorDefinition;
+  const key = def?.derivative;
   if (key === undefined) return undefined;
   const args = expr.ops;
   if (args.length === 0) return undefined;
@@ -7015,13 +7016,22 @@ function differentiateWithDerivativeKey(
 
   const ce = expr.engine;
 
+  // An entry of the array form is bound in the scope of the definition, as a
+  // function-literal `evaluate` handler is. The current scope declares the
+  // variable of `D`: when that variable is named `i`, the `i` of an entry
+  // bound there is the variable, not the imaginary unit.
+  const boundEntry = (entry: ExpressionInput | Expression): Expression =>
+    ce._inScope(def?._derivativeScope, () =>
+      isExpression(entry) ? entry.canonical : ce.expr(entry)
+    );
+
   // The partial derivative with respect to argument `i`, at `args`.
   const partial = (i: number): Expression => {
     const value =
       typeof key === 'function'
         ? key(args, { engine: ce, argument: i })
         : usableArray
-          ? partialFromFunctionLiteral(ce, key[i], args)
+          ? partialFromFunctionLiteral(ce, boundEntry(key[i]), args)
           : undefined;
     // A handler may build its result in a non-canonical form, which the
     // product below cannot take.
@@ -7111,10 +7121,10 @@ function differentiateWithDerivativeKey(
  */
 function partialFromFunctionLiteral(
   ce: Expression['engine'],
-  entry: ExpressionInput | Expression,
+  entry: Expression,
   args: ReadonlyArray<Expression>
 ): Expression | undefined {
-  const literal = isExpression(entry) ? entry.canonical : ce.expr(entry);
+  const literal = entry.canonical;
   if (!isFunction(literal, 'Function')) return undefined;
   const params = literal.ops.slice(1);
   if (params.length !== args.length) return undefined;

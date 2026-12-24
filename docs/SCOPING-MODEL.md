@@ -1029,6 +1029,13 @@ it has a value for these names too: `Derivative(i ↦ i^3)` is `i ↦ 3i^2`. The
 is differentiated in terms of holes (`literalBodyOverHoles()` in
 `symbolic/derivative.ts`).
 
+A function literal that a host gives as MathJSON in the `evaluate` or the
+`derivative` key of a definition is bound in the scope where the operator is
+declared, not in the scope of the operator that reads it. With the key
+`t ↦ i·t`, `(i ↦ D(q(i^2), i))(2)` is `16i`: the `i` of the key is the imaginary
+unit. The literal of `evaluate` is bound at the declaration, and one of
+`derivative` each time it is used (`_derivativeScope`).
+
 - `Limit`, `NLimit`, `NIntegrate` and `ND` take the first candidate in sorted
   order (code-unit order: `y` for `y·z`, `a` for `a·x`). For `NLimit`,
   `NIntegrate` and `ND`, the names bound around the call (a function parameter,

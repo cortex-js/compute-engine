@@ -239,6 +239,7 @@ import {
   isSymbol,
 } from './boxed-expression/type-guards.js';
 import {
+  copyDefinitionCapturedTypes,
   functionLiteralArity,
   functionLiteralDeclaredEffects,
   functionLiteralDeclaredSignature,
@@ -2780,6 +2781,14 @@ function extendedOperatorDefinition(
       markLoweringExtension(installed, loweringLibrary);
     if (keepsPurityStatement) installed._purityStated = old._purityStated;
     if (copiesDeriver) installed._deriveEffects = old._deriveEffects;
+    // A `derivative` key that the patch does not give keeps its scope.
+    if (fields.derivative === undefined)
+      installed._derivativeScope = old._derivativeScope;
+    if (
+      keepsLambda &&
+      (old as { _writtenLiteral?: Expression })._writtenLiteral !== undefined
+    )
+      copyDefinitionCapturedTypes(old, installed);
     if (copiesSkeleton) installed._signatureSkeleton = old._signatureSkeleton;
     if (old._typeProvenance !== undefined)
       installed._typeProvenance = [

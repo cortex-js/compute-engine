@@ -711,6 +711,9 @@ interface BoxedOperatorDefinition
         ops: ReadonlyArray<Expression>,
         options: { engine: ComputeEngine; argument: number }
       ) => Expression | undefined);
+  /** The scope in which `derivative` was given — mirror of the member
+   * documented in `types-definitions.ts`. @internal */
+  _derivativeScope?: Scope;
   compile?: OperatorCompileHandler;
   _update(def: unknown): void;
   /** Re-attach the definition's effect set to its signature after the

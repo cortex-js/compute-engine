@@ -126,6 +126,19 @@
 
 ### Resolved Issues
 
+- **A function literal given as MathJSON in the `evaluate` or `derivative` key of
+  `ce.declare()` reads its names in the scope of the declaration** (CE-4497). A
+  derivative read them in the scope of the caller. With
+  `derivative: [['Function', ['Multiply', 'i', 't'], 't']]` for `q`,
+  `D(q(i^2), i)` in a function of a parameter `i` was 32 at 2, and is now `16i`:
+  the `i` of the key is the imaginary unit. With
+  `evaluate: ['Function', ['Multiply', 'a', 't'], 't']` and `a` equal to 3,
+  `D(q(x), x)` in a block with a local `a` equal to 7 was 7, and is now 3.
+  `Integrate`, `Limit`, `Series`, `Solve` and `Expand` had the same defect with
+  the `evaluate` key. A declaration in another scope (`ce.declare(id, def, scope)`)
+  reads the names in that scope, also for a call of the operator. A recursive
+  function given as MathJSON now compiles.
+
 - **`simplify()` of a function that multiplies two matrices keeps the matrix
   product** (CE-4337). With `m` the matrix `[[x, 1], [2, 3]]` and `x` a parameter
   with no type, `simplify()` of `(x => m * m)(7)` multiplied entry by entry and

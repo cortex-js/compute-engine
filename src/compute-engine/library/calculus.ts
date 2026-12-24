@@ -7739,8 +7739,8 @@ function shadowedCallsIn(
  * is a function literal that no host value provider computes. `visited` holds the definitions already read, so
  * that a recursive function is read once. It holds the definition, not the
  * literal: the literal of a function declared with a MathJSON `evaluate`
- * handler is stored raw, and each read of its canonical form is a new
- * expression.
+ * handler whose body is invalid is stored raw, and each read of its
+ * canonical form is a new expression.
  */
 function callsShadowingBody(
   ce: ComputeEngine,

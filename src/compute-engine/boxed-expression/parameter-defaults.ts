@@ -831,15 +831,26 @@ export function installParameterDefaults(
     if (sig === undefined) return;
     remember(def, sig, boxDefaults(ce, sig));
   };
+  ce._inScope(
+    otherDeclaringScope(ce, (def as { name?: unknown }).name),
+    install
+  );
+}
+
+/**
+ * The scope that receives the declaration of `name` in progress, when
+ * {@link inDeclaringScope} gives one that is not the current scope.
+ * `undefined` otherwise: the declaration is then made in the current scope.
+ */
+export function otherDeclaringScope(
+  ce: ComputeEngine,
+  name: unknown
+): Scope | undefined {
   const declaring = DECLARING_SCOPE.get(ce);
-  const name = (def as { name?: unknown }).name;
-  if (
-    declaring === undefined ||
-    declaring.name !== name ||
-    declaring.scope === ce.context.lexicalScope
-  )
-    return install();
-  ce._inScope(declaring.scope, install);
+  if (declaring === undefined || declaring.name !== name) return undefined;
+  return declaring.scope === ce.context.lexicalScope
+    ? undefined
+    : declaring.scope;
 }
 
 /** For each engine, the declaration in progress that `ce.declare()` runs in
@@ -853,7 +864,9 @@ const DECLARING_SCOPE = new WeakMap<object, { name: string; scope: Scope }>();
 /**
  * Run `f`, the declaration of `name` in the scope `scope`, so that the
  * parameter defaults of the definition of `name` that it installs are
- * checked and boxed in `scope`, not in the current scope. A symbol default
+ * checked and boxed in `scope`, not in the current scope, and the function
+ * literals of its `evaluate` and `derivative` keys are bound there
+ * ({@link otherDeclaringScope}). A symbol default
  * is a constant of the scope of the declaration: with a constant `W = 5` in
  * an outer scope and a constant `W = 7` in the current inner scope, a
  * declaration of `f: (k: real = W) -> real` in the outer scope gives `k`

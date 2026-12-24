@@ -877,6 +877,9 @@ export type OperatorDerivativeHandler = (
  *    ]
  *    ```
  *
+ *    A name of the body that is not a parameter is read in the scope where
+ *    the operator is declared, as in a function-literal `evaluate` handler.
+ *
  *    The array is used only for an application with as many arguments as
  *    the array has entries, and an entry is used only if its literal has
  *    one parameter for each argument. In any other case the partial
@@ -4201,6 +4204,11 @@ export interface BoxedOperatorDefinition
   /** The partial derivatives of the operator, as given by the `derivative`
    * key of its definition. See {@link OperatorDerivative}. */
   derivative?: OperatorDerivative;
+
+  /** The scope in which the `derivative` key was given. The function literals
+   * of the key are bound in it.
+   * @internal */
+  _derivativeScope?: Scope;
 
   compile?: OperatorCompileHandler;
 
