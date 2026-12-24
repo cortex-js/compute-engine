@@ -822,9 +822,13 @@ binder in its body, that cannot be renamed. When such a call can read the
 variable or an unknown (`namesReadByCalledFunctions()`: the bodies of the
 called functions, of the functions named as operands, and for a protocol
 member the body of each implementation and of the members it calls), these
-operators stay unevaluated, also when the call is in the operand of a
-transformer (`Expand(h(1))`) or in a body of several statements of the
-operand: they would otherwise take the call for a constant. The test reads
+operators stay unevaluated, also when the call is in a body of several
+statements of the operand: they would otherwise take the call for a constant.
+A transformer (`Expand`, `Factor`) and a polynomial operator
+(`PolynomialDegree`) evaluate such a call when it has no effect
+(`userCallValueUnder()`), with the value of the variable hidden: with
+`h := a ↦ {b := a + 1; b·x − 2}`, `CoefficientList(h(1), x)` is `[2, −2]` and
+`∫_0^1 Expand(h(1)) dx` is `−1`. The test reads
 the operand after the reduction of `reduceTransformerHead()`, which replaces
 a call of a host function or of a protocol member with no symbol in its
 operands by its value: `∫_0^1 area(Circle(2)) dk` is `2`. For a derivative,

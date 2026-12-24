@@ -97,11 +97,11 @@ import { CancellationError } from '../../common/interruptible.js';
  * `3x² − 2x − 4`, `PolynomialDegree(Out(2), x)` is `2`.
  *
  * `undefined` when a variable is given but is not a symbol, when no variable
- * can be found, or when an operand calls a user function that is not inlined
- * and whose body reads the variable (`namesReadByCalledFunctions()`): the
- * algorithms would take the call for a constant in the variable. With
- * `h := a ↦ {b := a + 1; b·x − 2}`, `PolynomialDegree(h(1)·x, x)` would be
- * `1`, not `2`.
+ * can be found, or when the reduced operand still calls a user function whose
+ * body reads the variable (`namesReadByCalledFunctions()`), for example a
+ * function with an effect: the algorithms would take the call for a constant
+ * in the variable. With `h := a ↦ {b := Random(); b·x − 2}`,
+ * `PolynomialDegree(h(1)·x, x)` would be `1`, not `2`.
  *
  * A `Symbol` call that computes its name is its symbol (`computedNames()`):
  * in `[PolynomialDegree(Symbol("x{i}")^3, x1) for i in 1..2]`, the degrees

@@ -63,6 +63,18 @@
 
 ### Resolved Issues
 
+- **`Expand`, `Factor`, `CoefficientList`, `PolynomialDegree` and the other
+  operators that rewrite an expression read the value of a call of a function
+  whose body is a block, or of a recursive function** (CE-3600). With
+  `function g(u) { let a = u - 1; a * (u + 1) }`, `expand(g(x))` was `g(x)` and is
+  now `x^2 - 1`, and `coefficientList(g(x), x)` is `[1, 0, -1]`. A call with an
+  effect or a random value stays as written, and so does a call that reads the
+  index of a sum.
+- **The variable of `Solve`, `Integrate`, `Limit` and the polynomial operators
+  stays a symbol in the functions that their operand calls** (CE-3600). With
+  `x = 5` and the same `g`, `solve(simplify(g(x)) == 3, x)` was `[-1/4]` and is
+  now `[2, -2]`. With `x = 5`, `p(a) = a * x - 2` and
+  `q(x) = integrate(expand(p(2)), (x, 0, 1))`, `q(7)` was `8` and is now `-1`.
 - **In Epsil, a number in parentheses takes a member** (CE-3888, CE-3732). When
   `integer` has the protocol property `norm`, `(-12).norm` and
   `print((12).norm)` were syntax errors, and now read the property. The same

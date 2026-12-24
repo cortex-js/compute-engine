@@ -145,8 +145,9 @@ describe('CE-2386: a held operand that reads an element', () => {
       ).toBe('x * At(Comprehension(k^2, Element(k, Range(1, 1000))), 999)');
     });
 
-    test('an element of a list that a host operator gives stays', () => {
-      // With `x := 5`, the value of the read is 25, a constant in `x`.
+    test('an element of a list that a host operator gives', () => {
+      // With `x := 5`, the value of the read is 25, a constant in `x`. The
+      // value of `x` is hidden while the handler runs: the element is `x²`.
       const ce = new ComputeEngine();
       ce.assign('x', 5);
       ce.declare('Out', {
@@ -156,7 +157,7 @@ describe('CE-2386: a held operand that reads an element', () => {
       const read = ['At', ['Out', 2], 1];
       expect(
         ce.box(['PolynomialDegree', read, 'x'] as any).evaluate().json
-      ).toEqual(['PolynomialDegree', read, 'x']);
+      ).toEqual(2);
     });
 
     test('a function that reads the variable is not evaluated', () => {

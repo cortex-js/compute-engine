@@ -466,3 +466,181 @@ g(7)`;
     expect(value!.isValid).toBe(false);
   });
 });
+
+describe('CE-3600: a call of a function whose body is a block', () => {
+  const run = (src: string) =>
+    executeEpsil(new ComputeEngine(), src).value.toString();
+  const G = 'function g(u) {\n  let a = u - 1\n  a * (u + 1)\n}\n';
+
+  test('the witness', () => {
+    expect(
+      run(`${G}function p(u) { (u - 1) * (u + 1) }
+(expand(g(x)), expand(p(x)), expand(g(2)), coefficientList(g(x), x), simplify(g(x)))`)
+    ).toBe('(x^2 - 1, x^2 - 1, 3, [1,0,-1], x^2 - 1)');
+    expect(run(`${G}factor(g(x) - 3)`)).toBe('(x - 2) * (x + 2)');
+    expect(run(`${G}polynomialDegree(g(x), x)`)).toBe('2');
+  });
+
+  test.each([
+    [
+      'a loop',
+      'function s(n, t) { let r = 0; for i in 1..n { r = r + t^i }; r }\nexpand(s(3, x + 1))',
+      'x^3 + 4x^2 + 6x + 3',
+    ],
+    [
+      'a recursive function',
+      'function f(n) { if n <= 1 { x } else { (x + n) * f(n - 1) } }\nexpand(f(3))',
+      'x^3 + 5x^2 + 6x',
+    ],
+    [
+      'a function that a call returns',
+      'function pick(n) { let m = n; k => { let z = k; (z + 1) * (z - m) } }\nexpand(pick(2)(x))',
+      'x^2 - x - 2',
+    ],
+    [
+      'an element of the list that the call gives',
+      'function l(u) { let a = u - 1; [a, u + 1] }\nexpand(l(x)[1] * l(x)[2])',
+      'x^2 - 1',
+    ],
+    [
+      'an argument that calls an unknown function',
+      `${G}expand(g(w(y)))`,
+      'w(y)^2 - 1',
+    ],
+  ])('%s', (_, src, expected) => {
+    expect(run(src)).toBe(expected);
+  });
+
+  test('a call with an effect stays as written', () => {
+    expect(
+      run('function w(u) { let a = random(); a * (u + 1) }\nexpand(w(x))')
+    ).toBe('w(x)');
+    expect(run(`${G}expand(g(random()))`)).toBe('g(Random())');
+  });
+
+  test('a call whose value is a lazy collection stays as written', () => {
+    const L = 'function l(u) { let a = u; [a * k * x for k in 1..3] }\n';
+    expect(run(`${L}expand(l(x)[2])`)).toBe('At(l(x), 2)');
+  });
+
+  test('a call that reads the index of a sum stays as written', () => {
+    expect(run(`${G}expand(sum(g(k) * x, (k, 1, n)))`)).toContain('g(k)');
+  });
+
+  // The variable of a polynomial operator is symbolic, also when it has a
+  // value. A local of the body does not hold that value either.
+  describe('with a value for the variable', () => {
+    test.each([
+      [`${G}coefficientList(g(x), x)`, '[1,0,-1]'],
+      [`${G}factor(g(x) - 3, x)`, '(x - 2) * (x + 2)'],
+      [`${G}expand(g(x))`, '24'],
+      [`${G}solve(simplify(g(x)) == 3, x)`, '[2,-2]'],
+      [
+        'function b(u) { let a = 0; a = u; a * u }\ncoefficientList(b(x), x)',
+        '[1,0,0]',
+      ],
+      // The `x` of the body is the variable of the operator, as in the body of
+      // one expression, also when the caller has another `x`.
+      [
+        'function h(a) { let b = a + 1; b*x - 2 }\nfunction q(x) { coefficientList(h(1) * x, x) }\nq(7)',
+        '[2,-2,0]',
+      ],
+    ])('%s', (src, expected) => {
+      expect(run(`let x = 5\n${src}`)).toBe(expected);
+    });
+
+    // The caller has its own `x`, and the operator evaluates a transformer
+    // whose operand calls a function that reads the global `x`.
+    test.each([
+      ['a block', '{ let b = a + 1; b*x - 2 }'],
+      ['one expression', '{ (a + 1)*x - 2 }'],
+    ])('a nested transformer, with a body that is %s', (_, body) => {
+      const calls = [
+        ['integrate(expand(h(1)), (x, 0, 1))', '-1'],
+        ['limit(factor(h(1)), x, 3)', '4'],
+        ['polynomialDegree(expand(h(1)) * x, x)', '2'],
+        ['solve(expand(h(1)) == 4, x)', '[3]'],
+      ];
+      for (const [call, expected] of calls)
+        expect(
+          run(
+            `let x = 5\nfunction h(a) ${body}\nfunction q(x) { ${call} }\nq(7)`
+          )
+        ).toBe(expected);
+    });
+
+    // A parameter, a local or an index `x` of the called function is not the
+    // variable of the operator.
+    test.each([
+      'a(x) { let d = coefficientList(x*t + 1, t); d[1] }',
+      'a(u) { let x = u; coefficientList(x*t + 1, t)[1] }',
+      'a(u) { let d = [coefficientList(x*t + 1, t)[1] for x in 1..2]; sum(d) }',
+      'a(u) { let r = 0; for x in 1..2 { r = r + coefficientList(x*t + 1, t)[1] }; r }',
+      'a(x) { let n = coefficientList(expand(x*t^2 + t), t); n[1] }',
+    ])('function %s', (definition) => {
+      const program = (expr: string) =>
+        run(`let x = 5\nfunction ${definition}\n${expr}`);
+      expect(program('a(3)')).toBe('3');
+      expect(program('coefficientList(a(3) + x, x)')).toBe('[1,3]');
+      expect(program('D((a(3) + 1) * x, x)')).toBe('4');
+      expect(program('solve(simplify((a(3) + 1) * x) == 6, x)')).toBe('[3/2]');
+    });
+
+    test('the variable of an operator of another engine', () => {
+      const other = new ComputeEngine();
+      other.assign('x', 3);
+      const coefficient = other.box([
+        'First',
+        ['CoefficientList', ['Add', ['Multiply', 'x', 'y'], 1], 'y'],
+      ]);
+      const engine = new ComputeEngine();
+      engine.assign('x', 5);
+      engine.declare('Out', {
+        signature: '(integer) -> integer',
+        evaluate: () => engine.number(coefficient.evaluate().re),
+      });
+      expect(
+        engine
+          .box(['CoefficientList', ['Add', ['Out', 1], 'x'], 'x'])
+          .evaluate().json
+      ).toEqual(['List', 1, 3]);
+    });
+
+    // A function literal keeps the variables of the caller: the value of the
+    // parameter `x` does not enter the result of the call.
+    test('a call that receives a function literal', () => {
+      const AP = 'function ap(f, v) { let r = f(v); r }\n';
+      for (const arg of ['7', 'y']) {
+        expect(
+          run(
+            `${AP}function q(x) { coefficientList(ap(t => t^2 + x, x), x) }\nq(${arg})`
+          )
+        ).toBe('[1,1,0]');
+        expect(
+          run(
+            `${AP}function q(x) { solve(simplify(ap(t => t^2 - 1, x)) == 3, x) }\nq(${arg})`
+          )
+        ).toBe('[2,-2]');
+      }
+    });
+
+    // The global `x` that `symbol(nm)` reads is 5: the call is not replaced by
+    // 125, which would give the degree 1.
+    test('a body that computes the name of the variable', () => {
+      expect(
+        run(
+          'let x = 5\nfunction h(nm: string) { let b = symbol(nm); b^3 }\nfunction q(x) { polynomialDegree(h("x") + x, x) }\nq(7)'
+        )
+      ).toContain('PolynomialDegree(h("x")');
+    });
+
+    // The inner `x` is `2x`: with its value hidden, the result would be `y`.
+    test('a recursive function that binds the variable again', () => {
+      const value = executeEpsil(
+        new ComputeEngine(),
+        'function f(n, x) { let m = n; if m == 0 { x } else { factor(f(m - 1, 2x), x) } }\nf(1, y)'
+      ).value;
+      expect(value.evaluate().toString()).toBe('2y');
+    });
+  });
+});

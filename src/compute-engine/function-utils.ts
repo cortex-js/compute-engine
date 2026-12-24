@@ -1,4 +1,5 @@
 import { ruleWildcardNames } from './boxed-expression/pattern-utils.js';
+import { valueIsHidden } from './boxed-expression/hidden-values.js';
 import {
   isConstructedQuotation,
   deferFormula,
@@ -5361,6 +5362,10 @@ export function snapshotRunVariables(
   ): Expression | undefined => {
     if (binding === undefined || !('value' in binding)) return undefined;
     const def = binding.value;
+    // `storedValue` does not test the value shield. The name stays a symbol, as
+    // its evaluation gives: with `x := 5` hidden, `let a = u` for `u = x` holds
+    // `x`.
+    if (only === undefined && valueIsHidden(def)) return undefined;
     if (only !== undefined) {
       if (
         !only.locals.includes(name) ||
@@ -6898,13 +6903,18 @@ export function resultOverKeptLocals(
     const running = isRunning(ce, scope);
     const readable = running && isReadByCaller(ce, scope, isElement);
     if (readable && !isElement) continue;
+    // A variable whose value is hidden (`withHiddenValues()`) is the variable
+    // of an operator that the running call evaluates, and stays a symbol: with
+    // `ap(f, v) = f(v)`, the operand of `PolynomialDegree(ap(t ↦ t, x³), x)` in
+    // a function with a parameter `x` is `x³`, not the cube of the argument.
     const kept: string[] = [];
     for (const [name, binding] of scope.bindings)
       if (
         'value' in binding &&
         ((isFunctionLiteralParameter(binding.value) &&
           (readable || !running)) ||
-          (isBinderVariable(binding.value) && readable))
+          (isBinderVariable(binding.value) && readable) ||
+          (running && valueIsHidden(binding.value)))
       )
         kept.push(name);
     // The parameters of a call that has ended have no later replacement.

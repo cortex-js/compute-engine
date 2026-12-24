@@ -1,6 +1,11 @@
 import { assertKindHeadWritable } from './value-kinds.js';
 import { assertWritableImport } from './prepared-import-binding.js';
-import { withHiddenValues, type ShieldMode } from './hidden-values.js';
+import {
+  hiddenVariableNames,
+  valueIsHidden,
+  withHiddenValues,
+  type ShieldMode,
+} from './hidden-values.js';
 import {
   isInertTagConstructor,
   isOperatorDef,
@@ -101,6 +106,7 @@ import {
   withCallableBinding,
 } from './binders.js';
 import {
+  isActivatedDefinition,
   isCallVariablesScope,
   savedVariable,
   scopeActivationTemplate,
@@ -2739,9 +2745,16 @@ const TRANSFORMER_OPERAND_HEADS = new Set([...TRANSFORMER_HEADS, 'ReplaceAll']);
  * has one (`calculusCallValueUnder()`): `Expand(D((x² − 1)², x))` expands
  * `4x·(x² − 1)`.
  *
- * The names of `protect` keep no value while the producers and the host calls
- * are evaluated (`withValueShield()`): with `x := 5`,
- * `Factor(Expand((x + 1)^2), x)` is `(x + 1)^2`, not `36`.
+ * A call of a user function that is not inlined (a body of several statements)
+ * is replaced by its value (`userCallValueUnder()`).
+ *
+ * The names of `protect` keep no value while the producers and the calls are
+ * evaluated (`withValueShield()`): with `x := 5`,
+ * `Factor(Expand((x + 1)^2), x)` is `(x + 1)^2`, not `36`. The same applies to
+ * the variables of an operator that is evaluating this one as its operand
+ * (`enclosingVariableNames()`): the `Expand` of `PolynomialDegree(Expand(h(1)), x)`
+ * keeps the `x` that the body of `h` reads, also when it is not the `x` of the
+ * caller.
  */
 export function reduceTransformerOperand(
   expr: Expression,
@@ -2750,6 +2763,8 @@ export function reduceTransformerOperand(
    * with `x := 5` is a question about `x`, not about `5`). */
   protect: ReadonlySet<string> = EMPTY_NAME_SET
 ): Expression {
+  const enclosing = enclosingVariableNames(expr.engine);
+  if (enclosing.size > 0) protect = new Set([...protect, ...enclosing]);
   const resolved = reduceStructuralIndex(
     resolveBoundSymbols(
       inlineLambdaApplications(
@@ -2762,6 +2777,25 @@ export function reduceTransformerOperand(
   return withValueShield(expr.engine, protect, () =>
     reduceProducerHeads(resolved, protect)
   );
+}
+
+/**
+ * The names whose values an enclosing operator hides (`hiddenVariableNames()`),
+ * without a name that the function, the block or the iteration being evaluated
+ * binds itself: with `h(x) = PolynomialDegree(x·y + 1, y)`, the `x` of `h(0)` is
+ * `0`, also in the operand of `CoefficientList(h(0) + x, x)`.
+ */
+function enclosingVariableNames(ce: ComputeEngine): ReadonlySet<string> {
+  const names = hiddenVariableNames(ce);
+  for (const name of names) {
+    const def = ce.lookupDefinition(name);
+    // A variable with no value is the one of the operator (the index of an
+    // integral): a hidden value reads as no value too.
+    if (!isValueDef(def) || def.value.value === undefined) continue;
+    if (isActivatedDefinition(def.value) || isBinderVariable(def.value))
+      names.delete(name);
+  }
+  return names;
 }
 
 /**
@@ -2963,11 +2997,92 @@ export function holdsCalculusCallNaming(
 }
 
 /**
+ * The value of `expr` when it is a call of a user function that
+ * `inlineLambdaApplications()` left in place (a body of several statements, a
+ * recursive function); `undefined` for any other expression. With
+ * `g(u) = { let a = u - 1; a*(u + 1) }`, `Expand(g(x))` expands
+ * `(x - 1)·(x + 1)`.
+ *
+ * These calls stay as they are:
+ * - a call with an effect or a random value: the preparation of an operand
+ *   does not run an effect, as in `reduceHostCall()`;
+ * - a call that reads a variable of an enclosing binder (`binderNames`):
+ *   outside the binder, the variable has no value;
+ * - a call that binds again a variable whose value is hidden: in a recursive
+ *   `f(n, x)` that computes `Factor(f(n - 1, 2x), x)`, the inner `x` has the
+ *   definition of the outer one, so its value `2x` would be hidden too;
+ * - a call that computes the name of a symbol (`symbol(nm)`), when a value is
+ *   hidden: the name can be the one of the variable of the operator;
+ * - a call whose value is not valid, is a lazy collection, or is the call
+ *   itself.
+ *
+ * The caller hides the values of the names of `protect` in its own scope. A
+ * body can read another variable with one of these names, which denotes the
+ * variable of the operator too (`docs/SCOPING-MODEL.md`, "The variable of a
+ * formula"): its value is hidden here.
+ */
+function userCallValueUnder(
+  expr: Expression,
+  protect: ReadonlySet<string>,
+  binderNames: ReadonlySet<string>
+): Expression | undefined {
+  if (!isFunction(expr) || !expr.isCanonical) return undefined;
+  // `pick(2)(x)`, where `pick` returns a function, is `Apply(pick(2), x)`.
+  const appliesUserFunction =
+    isFunction(expr, 'Apply') &&
+    isLibraryOperator(expr) &&
+    (isFunction(expr.op1, 'Function') ||
+      userFunctionLiteral(expr.op1) !== undefined);
+  if (!appliesUserFunction && userFunctionLiteral(expr) === undefined)
+    return undefined;
+  if (capturedUnder(expr, binderNames)) return undefined;
+  // `isPure` is false for a call of a function that is not declared, which has
+  // no effect to run, as in `calculusCallValueUnder()`.
+  if (hasDefinedEffect(expr)) return undefined;
+
+  const visible = new Set<object>();
+  if (protect.size > 0) {
+    const mustStay = formulaReaches(
+      expr,
+      EMPTY_NAME_SET,
+      (node) => {
+        if (isSymbol(node)) {
+          if (!protect.has(node.symbol)) return false;
+          const def = valueDefinitionOfOccurrence(node);
+          if (def?.value !== undefined && !def.isConstant) visible.add(def);
+          return false;
+        }
+        if (isComputedNameCall(node)) return true;
+        const bindings = node.localScope?.bindings;
+        if (bindings === undefined) return false;
+        return [...protect].some((name) => {
+          const def = bindings.get(name);
+          return isValueDef(def) && valueIsHidden(def.value);
+        });
+      },
+      { unknown: true, skipProviders: true }
+    );
+    if (mustStay) return undefined;
+  }
+  const value =
+    visible.size === 0
+      ? expr.evaluate()
+      : withHiddenValues([...visible], () =>
+          expr.engine._withValueShieldKey(() => expr.evaluate())
+        );
+  // The elements of a lazy collection name the locals of the call.
+  if (!value.isValid || value.isLazyCollection || value.isSame(expr))
+    return undefined;
+  return capturedUnder(value, binderNames) ? undefined : value;
+}
+
+/**
  * Evaluate each producer head of `expr` (`TRANSFORMER_OPERAND_HEADS`), each
  * closed-form call (`reduceClosedFormCall()`), each orthogonal polynomial of
  * a literal degree (`reduceOrthogonalPolynomialCall()`), each derivative,
- * integral and limit (`calculusCallValueUnder()`) and each host call
- * (`reduceHostCall()`). The symbols of the value of a calculus call or of a
+ * integral and limit (`calculusCallValueUnder()`), each host call
+ * (`reduceHostCall()`) and each call of a user function that was not inlined
+ * (`userCallValueUnder()`). The symbols of the value of a calculus call or of a
  * host call are resolved as those of the operand are
  * (`resolveBoundSymbols()`), except the names of `protect`: with `x := 5`,
  * `Expand(x·Out(2))` reads the `x` of the value `3x² − 2x − 4` as `5` too. A
@@ -3002,6 +3117,8 @@ function reduceProducerHeads(
   const hostValue = hostCallValueUnder(expr, binderNames);
   if (hostValue !== undefined)
     return resolveBoundSymbols(hostValue, protect, new Set(), binderNames);
+  const userValue = userCallValueUnder(expr, protect, binderNames);
+  if (userValue !== undefined) return userValue;
   if (!isFunction(expr)) return expr;
 
   const ops = expr.ops;
@@ -3009,7 +3126,9 @@ function reduceProducerHeads(
     reduceProducerHeads(op, protect, names)
   );
   if (reduced.every((op, i) => op === ops[i])) return expr;
-  return rebuildCall(expr, reduced);
+  const rebuilt = rebuildCall(expr, reduced);
+  // The value of a producer can be a list whose element is read: `g(x)[1]`.
+  return structuralRead(rebuilt, false, binderNames) ?? rebuilt;
 }
 
 /**
