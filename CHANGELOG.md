@@ -222,6 +222,24 @@
   `quantity(2, sqrt(Hz))` printed `2 sqrt(Hz)` and now prints
   `quantity(2, sqrt(Hz))`.
 
+- **`evaluateAsync()` gives the value of `evaluate()` for a list under a
+  condition that is not decided** (CE-4240). With `x` that has no value,
+  `["Sum", ["If", ["Greater", "x", 0], ["List", 1, 2]]]` was `If(0 < x, 3)`,
+  which is `NaN` when `x` is negative. It is now `If(0 < x, 3, Missing)`. The
+  sum of an empty list under such a condition was `0` and is now
+  `If(0 < x, 0, Missing)`. An operation on lists of different lengths, such as
+  `If(0 < x, [1, 2]) + [1, 2, 3]`, stays unevaluated under the condition, where
+  the result held an `incompatible-dimensions` error. An operator that has only
+  an `evaluateAsync` handler is now evaluated in such a list. Not fixed: the sum
+  of a `Map` of such an operator over a list under a condition, which is `NaN`.
+
+- **The sum of a list computed from a list under a condition is `Missing` when
+  the condition is false** (CE-4240). `["Sum", ["Add", r, 1]]`, with `r` the
+  list `If(0 < x, [1, 2])`, was `If(0 < x, 5)`, which is `NaN` when `x` is
+  negative. It is now `If(0 < x, 5, Missing)`, the same value as an evaluation
+  after `x` is assigned. Not fixed: the product of such a list, and a sum or a
+  product of a symbol that holds a list under a condition.
+
 - **`Expand`, `Factor` and the polynomial operators read an integral, a limit or
   a derivative `h'(x)` written in the call** (CE-4307), as they read one that a
   variable holds. `polynomialGCD(integrate(2x, x), x^2 + x, x)` was `1` and is

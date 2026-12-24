@@ -2855,20 +2855,6 @@ export function settledAbsentableValue(
 }
 
 /**
- * `settledAbsentableValue` of the evaluation of `op`, when `op` is admitted
- * by `isAbsentableCollectionOperand`; `undefined` otherwise. The synchronous
- * form; the asynchronous evaluation route evaluates the operand itself and
- * calls `settledAbsentableValue` on the result.
- */
-export function absentableCollectionOperandValue(
-  op: Expression,
-  evaluate: (x: Expression) => Expression = (x) => x.evaluate()
-): Expression | undefined {
-  if (!isAbsentableCollectionOperand(op)) return undefined;
-  return settledAbsentableValue(evaluate(op));
-}
-
-/**
  * `result`, a list computed by an element-wise application, with each `NaN`
  * cell replaced by `Missing` when the application's type says the cell is an
  * absent POINT: its cell type is `missing | tuple<…>` (every present arm a

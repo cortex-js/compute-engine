@@ -7,6 +7,7 @@ import {
   declarationScope,
   withProgramTypeNames,
 } from '../engine-type-resolver.js';
+import { hasAsyncOnlyApplication } from '../boxed-expression/async-only-descendants.js';
 import { initializationType } from '../boxed-expression/proved-absent-domain.js';
 import {
   isStandInScope,
@@ -4259,13 +4260,19 @@ function elementwiseResultType(
   return { kind: 'list', elements };
 }
 
-/** Evaluate an `If` expression. */
+/** The held restriction `If(c, expr)` over `value`, the value of `expr`. With
+ * `always`, a value that is not a finite collection is held too, in place of
+ * `expr` as written (`evaluateRestriction()`). */
+type HoldArm = (value: Expression, always?: boolean) => Expression;
+
+/** Evaluate an `If` expression. For `deferArm`, see `evaluateRestriction()`. */
 function evaluateIf(
   ops: ReadonlyArray<Expression>,
   options: Partial<EvaluateOptions> & {
     engine: ComputeEngine;
     expression?: Expression;
-  }
+  },
+  deferArm?: (hold: HoldArm) => void
 ): Expression | undefined {
   const [cond, ifTrue, ifFalse] = ops;
   const engine = options.engine;
@@ -4343,7 +4350,7 @@ function evaluateIf(
   // of the mask and a list value), and an undecided condition is held.
   // Decision of 2026-11-02, `docs/plans/2026-11-02-restriction-binding.md`.
   if (ops.length === 2 && ifTrue !== undefined && !isStatementArm(ifTrue))
-    return evaluateRestriction(engine, ifTrue, evaluated, options);
+    return evaluateRestriction(engine, ifTrue, evaluated, options, deferArm);
   // A LIST-VALUED condition selects element-wise: `If(c, a, b)` is the
   // two-clause `Which(c, a, True, b)` (see
   // `evaluateElementwiseSelection`). Without an else branch the
@@ -4494,13 +4501,20 @@ function distributeOverListArms(
  *   copy forgot that its cells came from one restriction. A condition that
  *   is collection-typed but has no value yet (a valueless `B:
  *   list<boolean>`) is a mask that cannot be read yet, and the collection is
- *   not evaluated (Tycho item 221).
+ *   not evaluated (Tycho item 221). A collection whose value is not a finite
+ *   collection (an error, an infinite range) is held as it was written.
+ *
+ * `deferArm` is for the asynchronous route. When it is given, the collection
+ * under an undecided condition is not evaluated here: `deferArm` receives
+ * the function that gives the held restriction from the value of `expr`, and
+ * the caller awaits that value.
  */
 function evaluateRestriction(
   ce: ComputeEngine,
   expr: Expression,
   c: Expression,
-  options: Partial<EvaluateOptions> & { engine: ComputeEngine }
+  options: Partial<EvaluateOptions> & { engine: ComputeEngine },
+  deferArm?: (hold: HoldArm) => void
 ): Expression {
   const held = (value: Expression) => ce._fn('If', [c, value]);
   if (c.isCollection && isWalkableFiniteCollection(c)) {
@@ -4570,8 +4584,10 @@ function evaluateRestriction(
     !expr.type.matches('string') &&
     !isUnresolvedCollectionOperand(c)
   ) {
-    const ev = expr.evaluate(options);
-    if (isFiniteBroadcastParticipant(ev)) return held(ev);
+    const hold: HoldArm = (ev, always = false) =>
+      held(always || isFiniteBroadcastParticipant(ev) ? ev : expr);
+    if (deferArm === undefined) return hold(expr.evaluate(options));
+    deferArm(hold);
   }
   return held(expr);
 }
@@ -4581,9 +4597,12 @@ function evaluateRestriction(
  * the asynchronous route — where a relation awaits an asynchronous-only
  * operand of its own before it compares — and the selected arm is awaited
  * the same way, so an operator with only an `evaluateAsync` handler works in
- * either position. Everything else — the error, `NaN` and absent-condition
- * verdicts, the element-wise selection, the hold of an undecided condition —
- * is `evaluateIf` on the evaluated condition, so the two cannot diverge.
+ * either position. The collection that a restriction holds under an undecided
+ * condition is awaited too (`deferArm` of `evaluateRestriction()`):
+ * `If(0 < t, AsyncOnly([1, 2]))` is `If(0 < t, [6, 7])`. Everything else — the
+ * error, `NaN` and absent-condition verdicts, the element-wise selection, the
+ * hold of an undecided condition — is `evaluateIf` on the evaluated
+ * condition, so the two cannot diverge.
  */
 async function evaluateIfAsync(
   ops: ReadonlyArray<Expression>,
@@ -4601,20 +4620,20 @@ async function evaluateIfAsync(
   };
   const evaluated =
     cond === undefined ? undefined : await cond.evaluateAsync(evalOptions);
-  // The synchronous fallbacks below run after the `await` above, so the
-  // arms they evaluate must be given this evaluation's host capability
-  // registry and context stack explicitly (`runWithEvaluationEffects`).
-  const fallback = (ops: ReadonlyArray<Expression>) =>
+  // The synchronous steps below run after an `await`, so they must be given
+  // this evaluation's host capability registry and context stack explicitly
+  // (`runWithEvaluationEffects`).
+  const inContext = <T>(f: () => T): T =>
     options._effects === undefined
-      ? evaluateIf(ops, options)
+      ? f()
       : runWithEvaluationEffects(
           engine,
           options._effects,
-          () => evaluateIf(ops, options),
+          f,
           options._contextStack,
           options._precisionWindow
         );
-  if (evaluated === undefined) return fallback(ops);
+  if (evaluated === undefined) return inContext(() => evaluateIf(ops, options));
   const value = evaluateCondition(evaluated);
   if (errorValue(value) === undefined) {
     const decided = sym(value);
@@ -4629,7 +4648,17 @@ async function evaluateIfAsync(
           : maskedValue(engine, ifTrue)
         : ifFalse.evaluateAsync(evalOptions);
   }
-  return fallback([evaluated, ...ops.slice(1)]);
+  let hold: HoldArm | undefined;
+  const result = inContext(() =>
+    evaluateIf([evaluated, ...ops.slice(1)], options, (f) => {
+      hold = f;
+    })
+  );
+  if (hold === undefined) return result;
+  const arm = await ifTrue.evaluateAsync(evalOptions);
+  // The value of an arm that applies an operator with only an `evaluateAsync`
+  // handler is always held: the arm as written would run the handler again.
+  return inContext(() => hold!(arm, hasAsyncOnlyApplication(ifTrue)));
 }
 
 /**

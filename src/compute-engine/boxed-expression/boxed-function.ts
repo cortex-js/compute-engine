@@ -12840,33 +12840,8 @@ export class BoxedFunction
           return this.engine.withEvaluationContext(options, () =>
             compute(true)
           );
-        // When the guard is not decided, the `If` handler holds the
-        // restriction over its arm, which it evaluates synchronously: an
-        // operator with only an `evaluateAsync` handler would stay
-        // unevaluated in the held arm (`If(0 < t, AsyncOnly([1, 2]))`). So
-        // the lifted call is evaluated here, on the asynchronous route, and
-        // the `If` holds its value (`If(0 < t, [6, 7])`). A guard that the
-        // `If` handler decides (`True`, `False`, an error, `Missing`)
-        // is left to that handler, as on the synchronous route:
-        // it gives the error or the absent value without evaluating the call.
-        // Two differences from the synchronous route remain: the held form
-        // holds the evaluated call where the synchronous `If` can hold the
-        // call unevaluated (a lazy or infinite value); and a joined guard
-        // that is false only as a whole (`And(c, Not(c))`) is decided after
-        // the call is evaluated. Both give the same value once the guard is
-        // decided; they differ in when an effect inside the call runs.
-        if (
-          isFunction(lifted, 'If') &&
-          lifted.nops === 2 &&
-          PLANNED_RESTRICTION_CALLS.has(lifted.op2) &&
-          errorValue(lifted.op1) === undefined &&
-          !['True', 'False', 'Missing'].some((s) => isSymbol(lifted.op1, s))
-        ) {
-          const value = await lifted.op2.evaluateAsync(options);
-          return this.engine
-            ._fn('If', [lifted.op1, value])
-            .evaluateAsync(options);
-        }
+        // When the guard is not decided, the `If` handler awaits the lifted
+        // call and holds its value (`evaluateIfAsync()`).
         return lifted.evaluateAsync(options);
       }
 
@@ -25932,9 +25907,20 @@ function absentableLazyOperandPositions(
 type AbsentableLazyOperands =
   { ops: ReadonlyArray<Expression>; absent: boolean } | { error: Expression };
 
+/** The values that `settleAbsentableLazyOperands` put in the place of a
+ * restriction that applies an operator with only an `evaluateAsync` handler. */
+const AWAITED_RESTRICTIONS = new WeakSet<Expression>();
+
 /** The operands with each evaluated operand whose value settles the question
  * (`settledAbsentableValue`) replaced by that value, or the first error
- * among the values; see `resolveAbsentableLazyOperands`. */
+ * among the values; see `resolveAbsentableLazyOperands`.
+ *
+ * A restriction whose condition is not decided settles nothing. When the
+ * operand applies an operator that has only an `evaluateAsync` handler, it is
+ * replaced by its value all the same, so that the handler does not run a
+ * second time. The value can still hold such an application (in an arm that is
+ * not selected yet), so an operand that is already such a value is not
+ * replaced again (`AWAITED_RESTRICTIONS`). */
 function settleAbsentableLazyOperands(
   operator: string,
   ops: ReadonlyArray<Expression>,
@@ -25951,7 +25937,12 @@ function settleAbsentableLazyOperands(
   let resolved: Expression[] | undefined;
   let absent = false;
   positions.forEach((i, k) => {
-    const value = settledAbsentableValue(values[k]);
+    const held =
+      isRestriction(values[k]) &&
+      hasAsyncOnlyApplication(ops[i]) &&
+      !AWAITED_RESTRICTIONS.has(ops[i]);
+    if (held) AWAITED_RESTRICTIONS.add(values[k]);
+    const value = held ? values[k] : settledAbsentableValue(values[k]);
     if (value === undefined) return;
     // An operand that evaluates to itself (`Range(0, Length(At(u, i)) - 1)`
     // with a length that is not known) has nothing to replace. The caller
