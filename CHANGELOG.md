@@ -77,8 +77,22 @@
   every element of both ranges in a program compiled with `structured: true`,
   and now writes `[1..11,1..11]`. A range that a function reads from a list or a
   record (`show(r[1])`) now prints its first and last elements. `print([z, z])`
-  and `print((1..11, 2))` did not compile, and now do. Not fixed: a `map` or a
-  `reverse` that comes from a function in a record still prints every element.
+  and `print((1..11, 2))` did not compile, and now do.
+
+- **A structured compiled program prints a list that comes from a function in a
+  record or in a parameter as the interpreter does** (CE-4545). With
+  `let g = {f: n => reverse(1..n)}` and `function show(xs) { print(xs) }`,
+  `show(g.f(11))` wrote every element in a program compiled with
+  `structured: true`, and now writes `[11,10,9,8,7,...,5,4,3,2,1]`. The same
+  applies to `show(app(reverse, 1..11))` with `function app(f, x) { f(x) }`, and
+  to a function with a default value for a parameter. `print(g.f(11))` did not
+  compile, and now does. `print(first([], reverse(1..11)))` wrote every element,
+  and now does not compile. A function that prints a parameter with a type of the
+  program, as `function show(b: B) { print(b) }` does, stopped `compileEpsil()`
+  with an error, and now compiles. Not fixed: these still print every element: a
+  function in a field that the program changes, a function that calls itself with
+  a list that it computed, and arithmetic on more than 100 elements in a library
+  function that a parameter receives, as in `show(app(abs, 1..110))`.
 
 - **A structured Epsil program does not compile when it computes the elements of
   a list at another time than the interpreter** (CE-4473). With

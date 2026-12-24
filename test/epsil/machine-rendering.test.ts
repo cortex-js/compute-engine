@@ -688,7 +688,161 @@ test.each([
   expect(compiled).toEqual(interpreted);
 });
 
+// CE-4545: the function comes from a value, not from a name.
+test('a function in a record gives a view that prints its two ends', () => {
+  const ends = '[11,10,9,8,7,...,5,4,3,2,1]';
+  expect(
+    printed(`let g = {f: n => reverse(1..n)}
+function show(xs) { print(xs) }
+show(g.f(11))
+42`)
+  ).toEqual({ interpreted: [ends], compiled: [ends], value: 42 });
+  expect(
+    printed(show + 'function app(f, x) { f(x) }\nshow(app(reverse, 1..11))\n42')
+  ).toEqual({ interpreted: [ends], compiled: [ends], value: 42 });
+  expect(printed(show + 'let r = {f: n => [1..n]}\nshow(r.f(3))\n42')).toEqual({
+    interpreted: ['[1..3]'],
+    compiled: ['[1..3]'],
+    value: 42,
+  });
+});
+
+const app = show + 'function app(f, x) { f(x) }\n';
+const record = show + 'let g = {f: n => reverse(1..n), k: 2}\n';
 test.each([
+  ['a printed call', record + 'print(g.f(11), [g.f(11)], g["f"](11))'],
+  ['a variable that holds the result', record + 'let y = g.f(11)\nshow(y)'],
+  [
+    'a nested record',
+    show + 'let g = {h: {f: n => reverse(1..n)}}\nshow(g.h.f(11))',
+  ],
+  [
+    'a name for the record',
+    record + 'let h = g\nlet f = h.f\nshow(h.f(11))\nshow(f(11))',
+  ],
+  [
+    'a copy of the record',
+    record + 'show({...g, k: 3}.f(11))\nshow({...g, f: n => [1, n]}.f(11))',
+  ],
+  ['a pipe', record + 'show(11 |> g.f)\nshow(11 |> g.f(_))'],
+  ['a function applied to each element', record + 'show(map(g.f, [11, 12]))'],
+  [
+    'a function in a list',
+    show +
+      'let g = [n => [1, n], n => reverse(1..n)]\nshow(g[2](11))\nshow(g[1](11))',
+  ],
+  [
+    'a record that a function receives',
+    record +
+      'function use(o, n) { o.f(n) }\nshow(use(g, 11))\nshow(use({f: n => [n, n]}, 11))',
+  ],
+  [
+    'a record that a function gives',
+    show +
+      'function wrap(f) { {go: f} }\nshow(wrap(n => reverse(1..n)).go(11))\n' +
+      'show(wrap(n => listFrom(1..n)).go(11))',
+  ],
+  [
+    'an object with a field that changes',
+    show +
+      'type Op = object{f: any, k: integer}\nlet g = Op(f: n => reverse(1..n), k: 2)\n' +
+      'g.k = 3\nshow(g.f(11))',
+  ],
+  [
+    'an object whose function changes',
+    show +
+      'type Op = object{f: any}\nlet g = Op(f: n => reverse(1..n))\nlet h = g\n' +
+      'h.f = n => listFrom(1..n)\nshow(g.f(11))',
+  ],
+  [
+    'a record that changes',
+    show +
+      'let g = {f: n => reverse(1..n)}\ng = {f: n => listFrom(1..n)}\nshow(g.f(11))',
+  ],
+  // Each call has the function that it receives.
+  [
+    'functions of the library',
+    app +
+      'show(app(reverse, 1..11))\nshow(app(sort, 1..11))\nshow(app(rest, 1..12))\n' +
+      'show(app(first, [1..11, 2..3]))\nshow(app(most, map(k => 1..k, 1..12)))',
+  ],
+  [
+    'other functions in other calls',
+    app + 'show(app(n => reverse(1..n), 11))\nshow(app(n => [1, n], 11))',
+  ],
+  [
+    'a composition',
+    show +
+      'function compose(a, b) { x => b(a(x)) }\n' +
+      'show(compose(n => 1..n, xs => reverse(xs))(11))\n' +
+      'show(compose(n => 1..n, xs => sort(xs))(11))',
+  ],
+  [
+    'a recursive call with another function',
+    show +
+      'function each(f, n) { if n == 0 { f(11) } else { each(k => f(k), n - 1) } }\n' +
+      'show(each(n => reverse(1..n), 2))\n' +
+      'function last(f, n) { if n == 0 { f(1..11) } else { last(sort, n - 1) } }\n' +
+      'show(last(reverse, 2))',
+  ],
+  [
+    'a recursive call that does not use the function',
+    'function skip(f, n) { if n == 0 { reverse(1..11) } else { skip(k => f(k), n - 1) } }\n' +
+      'print(skip(n => n, 2))',
+  ],
+  [
+    'a default value',
+    show +
+      'function h(n, m = 3) { reverse(m..n) }\nshow(h(14))\nshow(h(14, 2))',
+  ],
+  // The recursive call gives another record, whose function gives a list.
+  [
+    'a walk along linked records',
+    show +
+      'function get(r, n) { if n == 0 { r.f(11) } else { get(r.next, n - 1) } }\n' +
+      'show(get({f: n => reverse(1..n), next: {f: n => sort(1..n), next: 0}}, 1))\n' +
+      'type Op = object{f: any, next: any}\n' +
+      'function last(r, n) { if n == 0 { r.f(11) } else { last(r.next, n - 1) } }\n' +
+      'show(last(Op(f: n => reverse(1..n), next: Op(f: n => sort(1..n), next: 0)), 1))',
+  ],
+  // The search for the function `f` meets `r.g`, then `r.f` again.
+  [
+    'a record that exchanges its functions',
+    show +
+      'function get(r, n) { if n == 0 { r.f(11) } else { get({f: r.g, g: r.f}, n - 1) } }\n' +
+      'show(get({f: n => reverse(1..n), g: n => sort(1..n)}, 1))',
+  ],
+  // An assignment lists a view that reads a variable.
+  [
+    'the stored result of a function literal',
+    'let m = 3\nfunction app(f, x) { f(x) }\n' +
+      'let y = app(n => map(k => k + m, 1..n), 12)\nprint(y)\n' +
+      'function go(t) { let z = app(n => map(k => k + t, 1..n), t)\nz }\nprint(go(12))',
+  ],
+  [
+    'a parameter with a type of the program',
+    'type B = object{a: integer}\nfunction show(b: B) { print(b) }\nshow(B(a: 1))',
+  ],
+])(
+  'a view from a function that a value holds prints as in the interpreter: %s',
+  (_name, source) => {
+    const { interpreted, compiled } = printed(source + '\n42');
+    expect(interpreted.length).toBeGreaterThan(0);
+    expect(compiled).toEqual(interpreted);
+  }
+);
+
+test.each([
+  // The interpreter replaces `m` with its value in the first program only.
+  'function mk(m) { n => map(k => k + m, 1..n) }\nlet y = mk(3)(12)\nprint(y)',
+  'function mk(m) { n => map(k => k + n, 1..n) }\nlet y = mk(3)(12)\nprint(y)',
+  'function mk(m) { let h = n => map(k => k + m, 1..n)\nh }\nlet y = mk(3)(12)\nprint(y)',
+  'function mk(m) { let r = {f: n => map(k => k + m, 1..n)}\nr }\nlet y = mk(3).f(12)\nprint(y)',
+  // The value is an element or the second operand.
+  'print(first([], reverse(1..11)))',
+  'function app(f, x, y) { f(x, y) }\nprint(app(last, [], reverse(1..11)))',
+  // The object can have another function when the program calls it.
+  'type Op = object{f: any}\nlet g = Op(f: n => reverse(1..n))\ng.f = n => [n]\nprint(g.f(11))',
   // One variable holds a list and a view at different times.
   `let xs = ${literal}\nprint(xs)\nxs = reverse(xs)`,
   // The canonical form of the sum is the range.

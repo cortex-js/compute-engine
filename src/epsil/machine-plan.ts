@@ -1394,9 +1394,11 @@ export function verifyMachinePlan(
     if (checked) return checked.type.type;
     const [source, type] = operands(n);
     const cells = type ? stringValue(type) : symbol(source) === '_' && 'any';
-    if (!cells) return undefined;
+    return cells ? writtenType(`array<${cells}>`) : undefined;
+  }
+  function writtenType(text: string): Type | undefined {
     try {
-      return program.engine.type(`array<${cells}>`).type;
+      return program.engine.type(text).type;
     } catch {
       return undefined;
     }
@@ -1408,6 +1410,8 @@ export function verifyMachinePlan(
     checked: sites.checked,
     origins: sites.origins,
     layouts,
+    methods,
+    writtenType,
     prints: logSites.keys(),
   });
   const canBeError = machineErrors(statements, facts, bindings, layouts);
