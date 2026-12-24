@@ -1081,6 +1081,170 @@ describe('QUANTITY COMPARISON WITH NO ROUNDING', () => {
     }
   });
 
+  test('CE-4481: the witness as written', () => {
+    const engine = new ComputeEngine();
+    for (const [from, to] of [
+      ['deg', 'rad'],
+      ['m', 'ft'],
+      ['m', 'cm'],
+    ]) {
+      const equal = (magnitude: MathJsonExpression) => {
+        const quantity: MathJsonExpression = ['Quantity', magnitude, from];
+        return engine
+          .box(['Equal', quantity, ['UnitConvert', quantity, to]])
+          .evaluate().symbol;
+      };
+      expect(equal(['Complex', 15.1, 1])).toBe('True');
+      const different: number[] = [];
+      for (let k = 0; k < 40; k++)
+        if (equal(['Complex', k + 0.1, 1]) !== 'True') different.push(k);
+      expect(different).toEqual([]);
+    }
+  });
+
+  test('a complex magnitude and its conversion, for each kind of unit', () => {
+    const magnitudes: MathJsonExpression[] = [
+      ['Complex', 15.1, 1],
+      ['Complex', -3.7, 0.1],
+      ['Complex', 0, 1.1],
+      ['Complex', 1, 1],
+      ['Multiply', ['Sqrt', 2], 'ImaginaryUnit'],
+      ['Add', ['Rational', 1, 3], ['Divide', 'ImaginaryUnit', 7]],
+      // An imaginary part with more digits than a double
+      ['Add', 2.5, ['Multiply', 'Pi', 'ImaginaryUnit']],
+    ];
+    const pairs: [MathJsonExpression, MathJsonExpression][] = [
+      ['degC', 'degF'],
+      ['degC', 'K'],
+      ['deltaF', 'deltaK'],
+      ['Np', 'dB'],
+      ['J', 'eV'],
+      ['percent', 'rad'],
+      [
+        ['Divide', 'km', 'h'],
+        ['Divide', 'm', 's'],
+      ],
+    ];
+    for (const precision of [15, 21]) {
+      const engine = new ComputeEngine();
+      engine.precision = precision;
+      const different: string[] = [];
+      const check = (from: MathJsonExpression, to: MathJsonExpression) => {
+        for (const magnitude of magnitudes) {
+          const a = engine.box(Q(magnitude, from)).evaluate();
+          const b = engine
+            .function('UnitConvert', [a, engine.box(to)])
+            .evaluate();
+          for (const operands of [
+            [a, b],
+            [b, a],
+          ])
+            if (engine.function('Equal', operands).evaluate().symbol !== 'True')
+              different.push(operands.join(' '));
+        }
+      };
+      for (const [from, to] of pairs) {
+        check(from, to);
+        check(to, from);
+      }
+      expect(different).toEqual([]);
+    }
+  });
+
+  test('two complex magnitudes that differ in one part are not equal', () => {
+    const z = (re: number, im: number): MathJsonExpression => [
+      'Complex',
+      re,
+      im,
+    ];
+    const a = q(z(15.1, 1), 'm');
+    const [re, im] = [49.54068241469816, 3.2808398950131235];
+    expect(relation('Equal', a, q(z(re, im), 'ft'))).toBe('True');
+    expect(relation('Equal', a, q(z(49.5406824146982, im), 'ft'))).toBe(
+      'False'
+    );
+    expect(relation('Equal', a, q(z(re, 3.2808398950131243), 'ft'))).toBe(
+      'False'
+    );
+    expect(relation('Equal', a, q(re, 'ft'))).toBe('False');
+    // The offset of a temperature unit applies to the real part only
+    expect(relation('Equal', q(z(2, 1), 'degC'), q(z(275.15, 1), 'K'))).toBe(
+      'True'
+    );
+    expect(
+      relation('Equal', q(z(2, 1), 'degC'), q(z(275.15, 274.15), 'K'))
+    ).toBe('False');
+    // An infinite and an unknown magnitude
+    expect(
+      relation('Equal', q('ComplexInfinity', 'm'), q('ComplexInfinity', 'cm'))
+    ).toBe('True');
+    expect(relation('Equal', q('ComplexInfinity', 'm'), a)).toBe('False');
+  });
+
+  test('a sum converts a complex magnitude as a real one', () => {
+    for (const precision of [15, 21]) {
+      const engine = new ComputeEngine();
+      engine.precision = precision;
+      const different: string[] = [];
+      for (const [from, to] of [
+        ['deg', 'rad'],
+        ['ft', 'm'],
+      ])
+        for (let k = 0; k < 20; k++) {
+          const a = engine.box(Q(['Complex', k + 0.1, 1.7], from)).evaluate();
+          const sum = engine
+            .function('Add', [engine.box(Q(0, to)), a])
+            .evaluate();
+          if (engine.function('Equal', [sum, a]).evaluate().symbol !== 'True')
+            different.push(`${sum} ${a}`);
+        }
+      expect(different).toEqual([]);
+    }
+  });
+
+  test('a sum of angles does not call a user function named `Power`', () => {
+    const engine = new ComputeEngine();
+    const sum = (magnitude: MathJsonExpression) =>
+      engine
+        .box(['Add', Q(1, 'rad'), Q(magnitude, 'deg')])
+        .evaluate()
+        .toString();
+    const magnitudes: MathJsonExpression[] = [15.1, ['Complex', 15.1, 1]];
+    const expected = magnitudes.map(sum);
+    engine.pushScope();
+    engine.declare('Power', 'function');
+    engine.assign('Power', engine.expr(['Function', 7, 'a', 'b']));
+    expect(magnitudes.map(sum)).toEqual(expected);
+    engine.popScope();
+  });
+
+  test('a complex value out of the range of a double is not lost', () => {
+    const convert = (magnitude: MathJsonExpression, from: string, to: string) =>
+      ce.box(['UnitConvert', Q(magnitude, from), to]).evaluate();
+    expect(convert(['Complex', 1e-300, 1e-300], 'm', 'Qm').op1.toString()).toBe(
+      '(1e-330 + 1e-330i)'
+    );
+    expect(convert(['Complex', 1e300, 1e300], 'Qm', 'm').op1.toString()).toBe(
+      '(1e+330 + 1e+330i)'
+    );
+    // The factor of `dB` to `Np` has no exact value
+    const level = convert(
+      ['Add', { num: '3.2e400' }, ['Complex', 0, 1]],
+      'dB',
+      'Np'
+    );
+    expect(level.op1.isFinite).toBe(true);
+    const tiny = ['Add', { num: '1e-400' }, 'ImaginaryUnit'];
+    const sum = ce
+      .box(['Add', Q(0, 'Np'), Q(tiny as MathJsonExpression, 'dB')])
+      .evaluate();
+    expect(ce.function('Real', [sum.op1]).evaluate().isSame(0)).toBe(false);
+    // The zero of a temperature is a value: 32 degF is 0 degC
+    expect(convert(['Complex', 32, 9], 'degF', 'degC').op1.toString()).toBe(
+      '5i'
+    );
+  });
+
   // The factor `6241509074460762607.8…` has no exact machine number
   test('the conversion of joules to electronvolts is a rounded value', () => {
     const converted = ce.box(['UnitConvert', Q(1.1, 'J'), 'eV']).evaluate();

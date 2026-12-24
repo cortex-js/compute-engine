@@ -568,6 +568,20 @@
   still be different from its converted value, because `|>` rounds it to a
   machine number.
 
+- **A quantity with a complex value and decimals is equal to the same quantity
+  converted to another unit** (CE-4481). With `q` =
+  `Quantity(15.1 + i, "m")`, `Equal(q, UnitConvert(q, "ft"))` was `False` and
+  is now `True`. The converted value no longer shows wrong digits:
+  `UnitConvert(q, "ft")` was `49.54068241469816485 + 3.2808398950131235i` feet
+  and is now `49.54068241469816 + 3.2808398950131235i`. The two parts are
+  converted as two real magnitudes are, so the last digit can change:
+  `UnitConvert(Quantity(1.1i, "cm"), "m")` was `0.011i` and is now
+  `0.011000000000000001i`. A sum such as
+  `Quantity(0, "rad") + Quantity(15.1 + i, "deg")` no longer has wrong digits
+  either. Two complex levels in `dB` and `Np` now compare too: `Equal` stayed
+  unevaluated. Not fixed: a complex value with more digits than a machine number
+  can still be different from its converted value in the last digit.
+
 - **The conversion of joules to electronvolts no longer shows wrong digits.**
   `1.1 J |> eV` was `6865659981906839300 eV` and is now `6865659981906840000 eV`:
   the result is a machine number, as for the other units.

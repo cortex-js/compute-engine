@@ -1,4 +1,5 @@
 import { isForcedOperand } from '../boxed-expression/operand-evaluation.js';
+import { BigDecimal } from '../../big-decimal/index.js';
 import { INTERVAL_ALIASES } from '../numerics/unit-aliases.js';
 import type {
   SymbolDefinitions,
@@ -10,6 +11,7 @@ import {
   awaitedOperandOptions,
   bignumPreferred,
 } from '../boxed-expression/utils.js';
+import { isConstantExpression } from '../boxed-expression/compare.js';
 import { asFloat, hasFloatOperand } from '../boxed-expression/float-result.js';
 import {
   LITERAL_CONSTANT_WORDS,
@@ -30,6 +32,7 @@ import {
   convertUnit,
   exactUnitConversion,
   isTemperatureInterval,
+  differenceUnit,
   unitConversionCoefficients,
   convertCompoundUnit,
   dimensionsEqual,
@@ -1119,6 +1122,110 @@ export function scaleExactly(
 }
 
 /**
+ * The value of the magnitude `mag` as a number literal when it is a finite
+ * number that is not real: a literal (`15.1 + i`) or a constant expression
+ * (`π + i`). Otherwise `undefined`.
+ */
+function complexValue(mag: Expression): Expression | undefined {
+  const z = isNumber(mag) || !isConstantExpression(mag) ? mag : mag.N();
+  return isNumber(z) && z.isComplex && z.isFinite === true ? z : undefined;
+}
+
+/**
+ * True when `x` is a big decimal with digits that its double does not have
+ * (`3.14159265358979323849`, `3.2·10⁴⁰⁰`). False for a machine number, also
+ * when a big decimal holds it: the engine reads the JavaScript number
+ * `3.141592653589793` as the decimal of these digits. A large integer double
+ * has two such decimals: its shortest one (`6865659981906840000`, the value of
+ * `1.1 J` in `eV`), and its binary value (`6865659981906839552`), which
+ * `BigDecimal` reads from the JavaScript number.
+ */
+export function hasMoreDigitsThanDouble(x: Expression): boolean {
+  if (!isNumber(x) || x.isExact) return false;
+  const v = x.numericValue;
+  if (typeof v === 'number' || v.bignumRe === undefined) return false;
+  if (!Number.isFinite(v.re)) return true;
+  return (
+    !v.bignumRe.eq(v.re) && !v.bignumRe.eq(new BigDecimal(v.re.toString()))
+  );
+}
+
+/**
+ * The conversion from the unit `from` to the unit `to` of the real or the
+ * imaginary part `part` of a complex magnitude. It is the conversion of a real
+ * magnitude, except that a big decimal with more digits than its double keeps
+ * them, and that a value whose conversion is out of the range of a normal
+ * double (`1e-300 m` in `Qm`) is not lost: such a part is converted with the
+ * exact map, at the working precision.
+ */
+function convertPart(
+  ce: ComputeEngine,
+  part: Expression,
+  from: Expression,
+  to: Expression
+): Expression | undefined {
+  const converted = convertQuantity(
+    ce,
+    ce._fn('Quantity', [part, from]),
+    to,
+    false
+  );
+  if (!converted || !isFunction(converted, 'Quantity')) return converted;
+  const x = Math.abs(converted.op1.re);
+  const isOutOfRange = x === Infinity || (x < 2 ** -1022 && !part.isSame(0));
+  if (!hasMoreDigitsThanDouble(part) && !isOutOfRange) return converted;
+
+  const map = exactUnitConversion(
+    boxedToUnitExpression(from)!,
+    boxedToUnitExpression(to)!
+  );
+  if (map === null) return converted;
+  const magnitude = libraryFn<Expression>(ce, 'Add', [
+    scaleExactly(ce, part, map)!,
+    ce.number(map.offset),
+  ]).N();
+  return ce._fn('Quantity', [magnitude, to]);
+}
+
+/** The float `re + im·i`, where `re` and `im` are the converted parts of the
+ * number literal `source`. `undefined` when a part was lost because it is out
+ * of the range of a double: the result is not finite, or a part that is not 0
+ * and is below that range became 0 (`32 degF` is `0 degC`: not lost). */
+export function complexFromParts(
+  source: Expression,
+  re: Expression,
+  im: Expression
+): Expression | undefined {
+  const ce = source.engine;
+  const isLost = (converted: Expression, name: 'Real' | 'Imaginary') => {
+    if (!converted.isSame(0)) return false;
+    const part = partOf(source, name);
+    return Math.abs(part.re) < 2 ** -1022 && !part.isSame(0);
+  };
+  if (isLost(re, 'Real') || isLost(im, 'Imaginary')) return undefined;
+  const z = libraryFn<Expression>(ce, 'Add', [
+    re,
+    libraryFn<Expression>(ce, 'Multiply', [im, ce.I]),
+  ]).N();
+  return z.isFinite === true ? z : undefined;
+}
+
+/** The real or the imaginary part of the number literal `z`, with all its
+ * digits. An exact part stays exact. */
+export function partOf(z: Expression, part: 'Real' | 'Imaginary'): Expression {
+  return libraryFn<Expression>(z.engine, part, [z]).evaluate();
+}
+
+/** `differenceUnit()` of the boxed unit `unit`. */
+function differenceUnitOf(unit: Expression): Expression {
+  if (!isSymbol(unit)) return unit;
+  const difference = differenceUnit(unit.symbol) as string;
+  return difference === unit.symbol
+    ? unit
+    : unit.engine.symbol(difference, { autoDeclare: false });
+}
+
+/**
  * The conversion of the evaluated `quantity` to the unit `targetUnitExpr`,
  * shared by the synchronous and the asynchronous `UnitConvert` handlers.
  */
@@ -1152,9 +1259,8 @@ function convertQuantity(
   // (see `exactLinearFactor()`), so that `evaluate()` keeps `π m` as
   // `100π cm` and `185 min` as `37/12 h`. Otherwise the result is a float
   // (the conversion factor is a float), and an exact magnitude is converted
-  // numerically, as a float magnitude is. A magnitude that is not real is
-  // always converted with expression arithmetic: the numeric conversion
-  // reads `.re`, which drops the imaginary part.
+  // numerically, as a float magnitude is. The numeric conversion reads `.re`,
+  // so the two parts of a complex magnitude are converted separately.
   const magExpr = quantity.op1;
   const magIsExpression =
     isMeasurement(magExpr) || isSymbolicValue(magExpr) || magExpr.im !== 0;
@@ -1175,7 +1281,9 @@ function convertQuantity(
   const fromUE = boxedToUnitExpression(fromUnit);
   const toUE = boxedToUnitExpression(targetUnitExpr);
   if (!fromUE || !toUE) return undefined;
-  if (magIsExpression || magIsExact) {
+  const complex = complexValue(magExpr);
+  const isFloatComplex = complex !== undefined && hasFloatOperand([magExpr]);
+  if ((magIsExpression && !isFloatComplex) || magIsExact) {
     const factor = exactLinearFactor(magExpr, fromUE, toUE);
     if (factor) {
       const magnitude = scaleExactly(ce, magExpr, factor);
@@ -1183,6 +1291,27 @@ function convertQuantity(
       const result = ce._fn('Quantity', [magnitude, targetUnitExpr]);
       return numericApproximation ? result.N() : result;
     }
+  }
+
+  // The conversion is not exact here, so the result is a float
+  if (complex !== undefined) {
+    const re = convertPart(
+      ce,
+      partOf(complex, 'Real'),
+      fromUnit,
+      targetUnitExpr
+    );
+    if (!re || !isFunction(re, 'Quantity')) return re;
+    // The offset of a temperature unit applies to the real part only
+    const im = convertPart(
+      ce,
+      partOf(complex, 'Imaginary'),
+      differenceUnitOf(fromUnit),
+      differenceUnitOf(targetUnitExpr)
+    );
+    if (!im || !isFunction(im, 'Quantity')) return im;
+    const magnitude = complexFromParts(complex, re.op1, im.op1);
+    if (magnitude) return ce._fn('Quantity', [magnitude, re.op2]);
   }
 
   if (fromSymbol && toSymbol) {
