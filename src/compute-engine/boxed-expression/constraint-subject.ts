@@ -48,6 +48,8 @@ import { isTransitivelyPure } from './transitive-purity.js';
 import {
   exactArgumentSourceOf,
   exactArgumentValueOf,
+  exactValueOfNumber,
+  hasExactSource,
 } from './exact-argument-source.js';
 import { domainToType, SIGNED_NUMBER_SETS } from './number-set-types.js';
 
@@ -181,14 +183,20 @@ export function isExactRealLiteral(x: Expression): boolean {
  * value is then the value of that argument, evaluated here, exactly, for
  * this re-read only. `f((25! − 1)/24!).N()` for `f := x ↦ Floor(x)` is 24,
  * as `Floor((25! − 1)/24!).N()` is.
+ *
+ * A literal that a broadcast computed under `.N()` records the expression that
+ * it comes from (`numberWithExactSource()`): the exact value is the value of
+ * that expression.
  */
 export function exactRealValueOf(
   original: Expression | undefined
 ): Expression | undefined {
   if (original === undefined) return undefined;
-  if (isNumber(original))
+  if (isNumber(original) && !hasExactSource(original))
     return isExactRealLiteral(original) ? original : undefined;
-  const value = exactSourceOf(original)?.evaluate();
+  const value = isNumber(original)
+    ? exactValueOfNumber(original)
+    : exactSourceOf(original)?.evaluate();
   return value !== undefined && isExactRealLiteral(value) ? value : undefined;
 }
 

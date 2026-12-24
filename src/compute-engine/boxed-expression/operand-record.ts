@@ -14,9 +14,15 @@
 
 import type { Expression } from '../global-types.js';
 import { exactSourceOfComputed } from '../function-utils.js';
-import { exactSourceOf } from './constraint-subject.js';
+import { hasAsyncOnlyApplication } from './async-only-descendants.js';
+import { exactSourceOf, isExactRealLiteral } from './constraint-subject.js';
+import {
+  hasExactSource,
+  numberWithExactSource,
+} from './exact-argument-source.js';
+import { readsSameAgainTest } from './exact-operand.js';
 import { readsNoVariable } from './kind-compare.js';
-import { writesNoVariable } from './transitive-purity.js';
+import { isTransitivelyPure, writesNoVariable } from './transitive-purity.js';
 import { isFunction, isNumber, isSymbol } from './type-guards.js';
 
 /** True when an evaluation of `op` can write a variable. `isPure` comes first,
@@ -149,4 +155,64 @@ export function recordOperands(
   for (let i = written.length - 1; i > 0; i--)
     if (canWrite(written[i])) return new OperandRecord(written, i);
   return undefined;
+}
+
+/**
+ * The operands `values` of a comparison under `.N()` that is made for each
+ * element of a list, with their exact form where there is one. `written` holds
+ * the operands before their evaluation.
+ *
+ * - An exact real number literal, or a symbol that holds one, is put back as
+ *   that literal. A symbol is read again here, after all the operands are
+ *   evaluated, so it keeps its float when an operand has an effect, which can
+ *   have assigned the symbol.
+ * - The value of another expression stays a float, because its exact
+ *   evaluation can cost much more than the numeric one. The float records the
+ *   expression (`numberWithExactSource()`), and the comparison of a cell reads
+ *   it when the two numbers are too near each other to decide:
+ *   `[1] < 1 + 10⁻³⁰` is `[True]`. Far from a tie, it reads a constant
+ *   expression once, to check the float (`floatIsNearConstant()` in
+ *   `library/relational-operator.ts`).
+ */
+export function exactComparisonOperands(
+  values: ReadonlyArray<Expression>,
+  written: ReadonlyArray<Expression>
+): ReadonlyArray<Expression> {
+  const readsSame = readsSameAgainTest(written);
+  return values.map((x, i) => {
+    const original = written[i];
+    if (!isNumber(x) || original === undefined) return x;
+    if (isNumber(original))
+      return isExactRealLiteral(original) || hasExactSource(original)
+        ? original
+        : x;
+    if (isSymbol(original)) {
+      const exact = original.value;
+      if (
+        exact !== undefined &&
+        exact !== x &&
+        isExactRealLiteral(exact) &&
+        written.every((op) => isTransitivelyPure(op))
+      )
+        return exact;
+    }
+    if (x.isComplex || x.isFinite !== true || !readsSame(i)) return x;
+    const source = exactSourceOf(original);
+    if (source === undefined) return x;
+    // An operator with only an `evaluateAsync` handler can give an exact
+    // number under `.N()`. A cell cannot evaluate the operator again.
+    if (isExactRealLiteral(x) && hasAsyncOnlyApplication(source, true))
+      return x;
+    if (readsNoVariable(source))
+      return numberWithExactSource(x, source, {
+        isFixed: true,
+        constant: source,
+      });
+    // The value of each variable in its place, when that is possible
+    const fixed = exactSourceOfComputed(original.engine, original, false);
+    return numberWithExactSource(x, fixed ?? source, {
+      isFixed: fixed !== undefined,
+      constant: undefined,
+    });
+  });
 }

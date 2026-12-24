@@ -126,6 +126,12 @@
 
 ### Resolved Issues
 
+- **Under `N()`, a list compared with a computed number gives the result of the
+  exact comparison when the two are nearly equal** (CE-4353), as a number does.
+  `N([1] == 1 + 10^(-30))` was `[True]` and is now `[False]`, and
+  `N([1] < 1 + 10^(-30))` was `[False]` and is now `[True]`. After
+  `assume(y < 1)`, `N([y] < tanh(100))` was `[True]`, which the assumption does
+  not prove, and it now stays undecided.
 - **The derivative of a list with a computed part keeps the elements of that
   part** (CE-4531). `D([...take([x, y], 2)], x)` was `[]` and is now `[1, 0]`.
   `D(join([x], take([x, y], 2)), x)` was `[1]` and is now `[1, 1, 0]`. When the
