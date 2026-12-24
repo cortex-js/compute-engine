@@ -2,6 +2,7 @@ import { numericProvider } from './machine-numeric-service.js';
 import { hasBinaryIR, machineAlternatives, numericService } from '../compute-engine/library/machine-alternatives.js';
 import type { ListProviders } from '../compute-engine/compilation/javascript-list-providers.js';
 import { isLibraryOperator } from '../compute-engine/library-shadowing.js';
+import { basisRow } from './machine-basis.js';
 import type { KernelFacts } from './machine-kernels.js';
 import type { ScalarCatalog, ScalarSite } from './machine-catalog.js';
 import type { Expression } from '../compute-engine.js';
@@ -358,6 +359,9 @@ export function planServices(
     // A semantic refusal applies to every route. A missing general service
     // or arity says nothing about a definition's registered alternatives.
     let reason = known ? semanticRefusal(node, name, context) : undefined;
+    if (bounds && bounds[2] === 'basis' &&
+        (!context.kernels || arity !== 1 || !basisRow(operands(node)[0], context.kernels)))
+      reason = 'Cannot prove a kernel basis row.';
     const alternative =
       reason || module
         ? undefined

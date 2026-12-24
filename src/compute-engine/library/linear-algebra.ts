@@ -1,3 +1,4 @@
+import { registerNumericServices } from './machine-alternatives.js';
 import { BoxedType } from '../../common/type/boxed-type.js';
 import {
   EXTENDED_REAL_TYPE,
@@ -11771,3 +11772,5 @@ function canonicalMatrix(
   if (delims) return ce._fn(operator, [body, delims]);
   return ce._fn(operator, [body]);
 }
+
+registerNumericServices(LINEAR_ALGEBRA_LIBRARY, { Kernel: [1, 1] });
