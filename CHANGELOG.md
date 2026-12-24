@@ -159,6 +159,14 @@
 
 ### Resolved Issues
 
+- **Structured Epsil compilation preserves the order of updates in computed
+  lists** (CE-4787, CE-4789, CE-4791, CE-4793). The compiler declines when a
+  callback selected from a list, an object returned by a callback or an array
+  field can make an update visible at the wrong time. It also declines when
+  printing or passing a list might skip calls that change a variable.
+  With a function `t` that counts its calls, `print(map(t, linspace(0, 1, 10001)))`
+  used to call `t` 10,001 times. The interpreter never calls it.
+
 - **`Insert`, `ReplaceAt` and `Append` store the elements of a computed list, and
   not the call that computes it** (CE-4547), as a list literal does.
   `print(insert([[1],[2]], 2, reverse(1..3)))` printed `[[1],Reverse(1..3),[2]]`

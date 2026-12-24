@@ -3,7 +3,7 @@
  * A function has one summary, in terms of its parameters. Each call gives the
  * parameters the objects of its arguments. */
 import type { MathJsonExpression as Node } from '../math-json/types.js';
-import { operands, operator, stringValue } from '../math-json/utils.js';
+import { operands, operator, stringValue, symbol } from '../math-json/utils.js';
 import { initializer, type MachineFacts } from './machine-facts.js';
 import { mathHeads } from './machine-math.js';
 import type { EpsilSiteBinding } from './program-sites.js';
@@ -25,7 +25,13 @@ export type Touch = {
 
 /** A call of a function of the program. In a `callback`, a library operator
  * makes the call: each parameter can receive a part of any argument. */
-type Use = { callee: Node; args: readonly Node[]; callback?: boolean };
+type Use = {
+  callee: Node;
+  args: readonly Node[];
+  callback?: boolean;
+  /** The expression that selects the function before the library calls it. */
+  delayedBy?: Node;
+};
 
 type Summary = { reads: Set<State>; writes: Set<State>; uses: Set<Use> };
 
@@ -154,8 +160,10 @@ export function machineEffects({
     if (
       ['List', 'Tuple', 'Dictionary', 'KeyValuePair', 'Typed'].includes(head) ||
       layouts.has(head)
-    )
-      return operands(n).flatMap((x) => functionsIn(x, seen) ?? []);
+    ) {
+      const items = operands(n).map((x) => functionsIn(x, seen));
+      return items.includes(undefined) ? undefined : items.flatMap((x) => x ?? []);
+    }
     const index = ownName(n);
     const callees = index === undefined ? undefined : functionsOf(index, seen);
     if (!callees?.length) return undefined;
@@ -260,10 +268,22 @@ export function machineEffects({
     return values;
   }
 
+  /** The assignment w[i] = v is lowered to w = ReplaceAt(w, i, v). */
+  function storesElement(n: Node): boolean {
+    if (operator(n) !== 'Assign') return false;
+    const [target, value] = operands(n);
+    return (
+      operator(value) === 'ReplaceAt' &&
+      !!symbol(target) &&
+      symbol(target) === symbol(operands(value)[0])
+    );
+  }
+
   /** Whether the program changes a part of a value. */
   const writesParts = [...parents.keys()].some(
     (n) =>
       operator(n) === 'Swap' ||
+      storesElement(n) ||
       (['Assign', 'AddTo'].includes(operator(n)) &&
         targetsOf(n).some((x) => ['At', 'Field'].includes(operator(x))))
   );
@@ -310,8 +330,84 @@ export function machineEffects({
       }
       return result;
     }
+    // A callback can select an object from outside the source list, as in
+    // map(i => cs[i], indices). The arguments already cover its parameters.
+    const position =
+      head === 'Pipe' ? 1 : head === 'Apply' ? 0 : CALLBACK_POSITION.get(head);
+    const callback = position === undefined ? undefined : args[position];
+    if (
+      callback !== undefined &&
+      !isScalar(callback) &&
+      (head !== 'Pipe' || !operator(callback) || operator(callback) === 'Function')
+    ) {
+      const possible = functionsIn(callback);
+      if (!possible) result.add('*');
+      for (const f of possible ?? []) {
+        if (seen.has(f)) continue;
+        seen.add(f);
+        for (const root of resultRoots(f, seen))
+          if (root === '*' || !positions(f).has(root)) result.add(root);
+      }
+    }
     args.forEach(add);
     return result;
+  }
+
+  /** A fresh numeric array shares no cells with its source. Updating a
+   * list of scalars replaces the local list. In other cases a write can
+   * reach an array stored in an element, including by an earlier write. */
+  function arrayRoots(n: Node): Set<Root> {
+    const index = ownName(n);
+    if (index === undefined || operator(n)) return rootsOf(n);
+    const definition = facts.definition(index);
+    const initial = definition && initializer(definition);
+    if (
+      initial &&
+      operator(initial) === 'ArrayFrom' &&
+      ownName(initial) === undefined
+    ) {
+      const type = stringValue(operands(initial)[1]);
+      if (
+        type &&
+        /^(integer|number|real)(<[^<>|]+>)?$/.test(type) &&
+        onlyStores(index, initial)
+      )
+        return new Set([index]);
+    }
+    if (holdsScalars(index, new Set())) return new Set();
+    return rootsOf(n);
+  }
+
+  function onlyStores(index: number, initial: Node, scalarOnly = false): boolean {
+    return valuesOf(index).every(
+      (x) =>
+        x === initial ||
+        (storesElement(parents.get(x) ?? '') &&
+          (!scalarOnly || isScalar(operands(x).at(-1)!)))
+    );
+  }
+
+  /** A list or dictionary of scalars cannot hold a shared array. */
+  function holdsScalars(index: number, seen: Set<number>): boolean {
+    if (seen.has(index)) return false;
+    seen.add(index);
+    const plain = /^(list|dictionary)<(number|integer|real|string|boolean)>$/;
+    if (isParameter(index)) {
+      const f = bindings[index].owner;
+      const position = positions(f).get(index);
+      if (position === undefined) return false;
+      const p = operands(f)[position + 1];
+      const type = operator(p) === 'Typed' && stringValue(operands(p)[1]);
+      return !!type && plain.test(type);
+    }
+    const definition = facts.definition(index);
+    if (!definition || operator(definition) !== 'Declare') return false;
+    if (plain.test(stringValue(operands(definition)[1]) ?? '')) return true;
+    const x = initializer(definition);
+    // A local declared with a wider element type can later hold an array.
+    if (!x || operator(x) || !onlyStores(index, x, true)) return false;
+    const source = ownName(x);
+    return source !== undefined && holdsScalars(source, seen);
   }
 
   /** The objects in the result of a function. */
@@ -363,11 +459,12 @@ export function machineEffects({
     function call(
       callees: readonly Node[] | undefined,
       given: readonly Node[],
-      callback = false
+      callback = false,
+      delayedBy?: Node
     ): void {
       if (!callees) callAny();
       for (const callee of callees ?? [])
-        uses.add({ callee, args: given, callback });
+        uses.add({ callee, args: given, callback, delayedBy });
     }
     function touchPart(set: Set<State>, object: Node, field: string): void {
       for (const root of rootsOf(object)) set.add(`${root}.${field}`);
@@ -377,14 +474,28 @@ export function machineEffects({
       const isField = operator(target) === 'Field';
       const [object, name] = operands(target);
       if (operator(object) === 'Field' && !isField) writePart(object);
-      else touchPart(writes, object, (isField && stringValue(name)) || '[]');
+      touchPart(writes, object, (isField && stringValue(name)) || '[]');
     }
 
+    const parent = parents.get(n) ?? '';
+    const isStage = operator(parent) === 'Pipe' && operands(parent)[0] !== n;
+    const position = CALLBACK_POSITION.get(operator(parent));
+    const isCallback =
+      position !== undefined &&
+      operands(parent)[position] === n &&
+      ownName(parent) === undefined;
     const index = ownName(n);
+    // The delayed part of map(p[1], xs) is p[1]. Its summary must hold
+    // the call even when the function comes from an indexed expression.
+    if (isCallback && head && !isScalar(n))
+      call(
+        functionsIn(n) ?? functionValues(),
+        operands(parent).filter((x) => x !== n),
+        true,
+        n
+      );
     if (index !== undefined) {
       if (bindings[index].mutable) reads.add(index);
-      const parent = parents.get(n) ?? '';
-      const isStage = operator(parent) === 'Pipe' && operands(parent)[0] !== n;
       if (head) {
         if (layouts.has(head)) return;
         // The piped value can take the place of any parameter.
@@ -399,9 +510,18 @@ export function machineEffects({
         !['DefineFunction', 'Declare'].includes(operator(parent))
       ) {
         const others = operands(parent).filter((x) => x !== n);
-        call(functionsOf(index) ?? [], others, true);
+        call(
+          isCallback || isStage ? calleesOf(index) : functionsOf(index) ?? [],
+          others,
+          true
+        );
       }
-      if (writesParts && operator(parent) !== 'Field')
+      // A parameter declaration does not read any element of its argument.
+      if (
+        writesParts &&
+        operator(parent) !== 'Field' &&
+        (operator(parent) !== 'Function' || operands(parent)[0] === n)
+      )
         touchPart(reads, n, '[]');
       return;
     }
@@ -410,6 +530,8 @@ export function machineEffects({
         return;
       case 'Assign':
       case 'AddTo':
+        if (storesElement(n))
+          for (const root of arrayRoots(args[0])) writes.add(`${root}.[]`);
         for (let target of targetsOf(n)) {
           if (['At', 'Field'].includes(operator(target))) writePart(target);
           while (['At', 'Field', 'Typed'].includes(operator(target)))
@@ -431,7 +553,11 @@ export function machineEffects({
         call(functionsIn(args[0]) ?? functionValues(), args.slice(1));
         return;
       case 'Field':
-        if (writesParts) touchPart(reads, args[0], stringValue(args[1]) ?? '');
+        if (writesParts) {
+          touchPart(reads, args[0], stringValue(args[1]) ?? '');
+          // An array field can also be read or changed through a parameter.
+          if (!isScalar(n)) touchPart(reads, args[0], '[]');
+        }
         call(methodsOf(getters.get(n) ?? '') ?? [], args.slice(0, 1));
         return;
     }
@@ -439,15 +565,6 @@ export function machineEffects({
       if (seeded) writes.add('random');
       return;
     }
-    const position = CALLBACK_POSITION.get(head);
-    const callback = position === undefined ? undefined : args[position];
-    if (callback === undefined || isScalar(callback)) return;
-    const name = ownName(callback);
-    const others = args.filter((x) => x !== callback);
-    if (name !== undefined && !functionsOf(name))
-      call(calleesOf(name), others, true);
-    else if (operator(callback))
-      call(functionsIn(callback) ?? functionValues(), others, true);
   }
 
   function isInside(n: Node, outer: Node): boolean {
@@ -510,7 +627,7 @@ export function machineEffects({
    * in place of its parameters. */
   function applied({ callee, args, callback }: Use): Touch {
     const touch = functionTouches.get(callee) ?? NOTHING;
-    const given = (states: ReadonlySet<State>): Set<State> => {
+    const given = (states: ReadonlySet<State>, writing = false): Set<State> => {
       const result = new Set<State>();
       for (const x of states) {
         const parts = partsOf(x);
@@ -523,17 +640,25 @@ export function machineEffects({
           callback ||
           args.some((y) => ['Spread', 'NamedArgument'].includes(operator(y)));
         // With no argument, the parameter has its default value.
-        for (const arg of isAny ? args : args.slice(position, position + 1))
-          for (const root of rootsOf(arg)) result.add(`${root}.${parts[1]}`);
+        for (const arg of isAny ? args : args.slice(position, position + 1)) {
+          const roots =
+            writing && !isAny && parts[1] === '[]'
+              ? arrayRoots(arg)
+              : rootsOf(arg);
+          for (const root of roots) result.add(`${root}.${parts[1]}`);
+        }
       }
       return result;
     };
-    return { reads: given(touch.reads), writes: given(touch.writes) };
+    return { reads: given(touch.reads), writes: given(touch.writes, true) };
   }
 
-  function expanded(n: Node, keep?: Node): Touch {
+  function expanded(n: Node, keep?: Node, beforeCall = false): Touch {
     const own = summary(n);
-    const { reads, writes } = merge([own, ...[...own.uses].map(applied)]);
+    const calls: Touch[] = [];
+    for (const use of own.uses)
+      if (!beforeCall || use.delayedBy !== n) calls.push(applied(use));
+    const { reads, writes } = merge([own, ...calls]);
     return {
       reads: outside(reads, n, keep),
       writes: outside(writes, n, keep),
@@ -625,6 +750,9 @@ export function machineEffects({
     functions,
     touch,
     touchDuring,
+    isScalar,
+    // Selecting p[1] can have effects of its own, before any call of p[1].
+    beforeCall: (n: Node) => expanded(n, undefined, true),
     interferes,
     functionValues,
     functionsIn,

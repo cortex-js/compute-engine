@@ -627,6 +627,120 @@ describe('A list whose elements change a variable', () => {
       [],
     ],
     [
+      'a callback selected from a tuple by index (CE-4789)',
+      tick + 'let fs = [t]\nlet p = (fs[1], 9)\n[map(p[1], 1..2), t(9)]',
+      list(list(2, 3), 1),
+      [],
+    ],
+    [
+      'a callback selected from a list and unpacked (CE-4789)',
+      tick + 'let fs = [t]\nlet (g, k) = (fs[1], 9)\n[map(g, 1..2), t(k)]',
+      list(list(2, 3), 1),
+      [],
+    ],
+    [
+      'a callback selected in a loop (CE-4789)',
+      tick + 'let fs = [t]\nfor g in [fs[1]] { map(g, [1, 2]) }\nn',
+      0,
+      [],
+    ],
+    [
+      'an object selected by a callback (CE-4791)',
+      counter +
+        'let cs = [a, C(n: 2)]\nlet picked = map(i => cs[i], [2, 1])\n' +
+        '[[cs[i].n for i in 1..2], adv(picked[1])]',
+      list(list(1, 3), 3),
+      [],
+    ],
+    [
+      'an object selected through a pipe (CE-4791)',
+      counter +
+        'let cs = [a, C(n: 2)]\nfunction pick(i) { cs[i] }\nlet p = 2 |> pick\n' +
+        '[[cs[i].n for i in 1..2], adv(p)]',
+      list(list(1, 3), 3),
+      [],
+    ],
+    [
+      'an array field updated through a parameter (CE-4793)',
+      'type B = object { v: array<number> }\nlet a = B(v: arrayFrom([1, 2]))\n' +
+        'function bump(w) { w[1] = w[1] + 1\nw[1] }\n' +
+        '[map(k => a.v[k], [1, 2]), bump(a.v)]',
+      list(list(2, 2), 2),
+      [],
+    ],
+    [
+      'an array assigned to a list element (CE-4793)',
+      'let a = arrayFrom([1, 2], "number")\n' +
+        'let rows = [arrayFrom([3, 4], "number")]\nrows[1] = a\n' +
+        'function bump(w) { w[1][1] = 9\nw[1][1] }\n' +
+        '[map(k => a[k], [1, 2]), bump(rows)]',
+      list(list(9, 2), 9),
+      [],
+    ],
+    [
+      'a list that starts with numbers and then holds an array (CE-4793)',
+      'let a = arrayFrom([1, 2], "number")\n' +
+        'function bump(p) { p[1][1] = 9\np[1][1] }\n' +
+        'function g(v: list<number>) { let w: list = v\nw[1] = a\n' +
+        '[map(k => a[k], [1, 2]), bump(w)] }\ng([0, 0])',
+      list(list(9, 2), 9),
+      [],
+    ],
+    [
+      'an array inside a typed list parameter (CE-4793)',
+      'function bump(w) { w[1][1] = 9\nw[1][1] }\n' +
+        'function g(v: list<array<number>>) { [map(k => v[1][k], [1, 2]), bump(v)] }\n' +
+        'g([arrayFrom([1, 2], "number")])',
+      list(list(9, 2), 9),
+      [],
+    ],
+    [
+      'a parameter that can hold a list or an array (CE-4793)',
+      'let a = arrayFrom([1, 2], "number")\n' +
+        'function bump(w: list<number> | array<number>) { w[1] = 9\nw[1] }\n' +
+        '[map(k => a[k], [1, 2]), bump(a)]',
+      list(list(9, 2), 9),
+      [],
+    ],
+    [
+      'a long sample grid (CE-4787)',
+      tick + 'print(map(t, linspace(0, 1, 10001)))\nn',
+      0,
+      ['Map(t, Linspace(0, 1, 10001))'],
+    ],
+    [
+      'a long repeated value (CE-4787)',
+      tick + 'print(map(t, repeat(1, 10001)))\nn',
+      0,
+      ['Map(t, Repeat(1, 10001))'],
+    ],
+    [
+      'a long stored list (CE-4787)',
+      tick + 'const xs = listFrom(1..20000)\nprint(map(t, xs))\nn',
+      0,
+      ['Map(t, xs)'],
+    ],
+    [
+      'a spread in a list (CE-4787)',
+      tick + 'print(map(t, [...1..10001]))\nn',
+      0,
+      ['Map(t, ListJoin(1..10001))'],
+    ],
+    [
+      'a flatMap with a short source and a long result (CE-4787)',
+      tick + 'print(map(t, flatMap([1,2], k => 1..6000)))\nn',
+      0,
+      ['Map(t, FlatMap([1,2], (k) => 1..6000))'],
+    ],
+    [
+      'a known length and a variable length at two calls (CE-4787)',
+      tick +
+        'function samples(k) scope { map(t, 1..k) }\nlet k = 1\nk = 10001\n' +
+        'print(samples(2))\nprint(samples(k))\nn',
+      2,
+      ['[1,2]', 'Map(t, 1..10001)'],
+    ],
+    [
       'a list that is too long to print',
       tick + 'const N = 20000\nprint(map(t, 1..N))\nn',
       0,
@@ -651,6 +765,18 @@ describe('A list whose elements change a variable', () => {
         'function samples(k) scope { tabulate(t, k) }\nprint(samples(20000))\nn',
       0,
       ['Tabulate(t, 20000)'],
+    ],
+    [
+      'a pure view uses part of the shared limit first (CE-4787)',
+      tick + '[map(k => k, 1..6000), map(t, 1..6000)]\nn',
+      0,
+      [],
+    ],
+    [
+      'a named grid uses the shared limit (CE-4787)',
+      tick + 'const xs = linspace(0, 1, 6000)\n[xs, map(t, 1..6000)]\nn',
+      0,
+      [],
     ],
     [
       'two lists that are too long together',
@@ -688,11 +814,32 @@ describe('A list whose elements change a variable', () => {
     tick + '[t(9), map(t, [1, 2])]',
     tick + '[map(t, [1, 2]), map(t, [1, 2])]',
     tick + 'print(map(t, [1, 2]))\nn',
+    tick + 'let fs = [t]\nlet (g, k) = (fs[1], 9)\n[listFrom(map(g, 1..2)), t(k)]',
+    tick + 'let fs = [t]\nlet p = (fs[1], 9)\n[map(p[1], 1..2), map(p[1], 1..2)]',
+    tick +
+      'const xs = [1, 2]\nfunction samples(ys) scope { map(t, ys) }\n' +
+      'print(samples(xs))\nprint(samples(xs))',
+    tick +
+      'function samples(xs) scope { map(t, 1..length(xs)) }\n' +
+      'print(samples([1, 2]))\nprint(samples([3, 4, 5]))',
+    tick + 'print(map(t, take([1, 2, 3], 2)))\nn',
+    tick + 'print(map(t, drop([1, 2, 3], 1)))\nn',
+    tick + 'const xs = [1, 2]\nprint(map(t, zip(xs, xs)))\nn',
+    tick + 'print(map(t, linspace(0, 1, 3)))\nn',
+    tick + 'print(map(t, repeat(4, 3)))\nn',
+    tick + 'const xs = listFrom(1..3)\nprint(map(t, xs))\nn',
     tick + '[sum(map(t, [1, 2])), t(9)]',
     tick + 'function g(xs) { [xs, xs] }\n[g(map(t, [1, 2]))]',
     // The elements have no effect that another operand can observe.
     'let k = 3\nmap(x => x + k, [1, 2])\n[map(x => x + k, [1, 2]), k]',
     'let r = [map(x => do { let s = x\ns = s + 1\ns }, [1, 2]), 5]\nr',
+    'type B = object { v: array<number> }\nlet a = B(v: arrayFrom([1, 2]))\n' +
+      'let b = B(v: arrayFrom([3, 4]))\nfunction bump(w) { w[1] = w[1] + 1\nw[1] }\n' +
+      '[map(k => a.v[k], [1, 2]), bump(b.v)]',
+    'function inc(v: list<number>) { let w = v\nw[1] = w[1] + 1\nw }\n' +
+      'let rows = [[1, 2], [3, 4]]\n[map(inc, rows), rows]',
+    'function inc(v) { let w = arrayFrom(v, "number")\nw[1] = w[1] + 1\nw[1] }\n' +
+      'let rows = [[1, 2], [3, 4]]\n[map(inc, rows), rows]',
     counter + 'let b = C(n: 7)\n[[adv(a) for i in 1..2], adv(b)]',
     counter +
       'let b = C(n: 5)\nfunction g(p: C, q: C) { [[adv(p) for i in 1..2], adv(q)] }\ng(a, b)',
@@ -710,6 +857,15 @@ describe('A list whose elements change a variable', () => {
     // A function whose callee is not known, in a program with no effect.
     'let compose = (f, g) => x => f(g(x))\nmap(compose(x => x + 1, x => 2 * x), 1..3)[2]',
   ])('compiles %s', compare);
+
+  test('the limit includes 10000 and a later pure view can be skipped (CE-4787)', () => {
+    for (const body of [
+      'print(map(t, 1..10000))',
+      '[map(t, 1..6000), map(k => k, 1..6000)]',
+    ]) {
+      expect(compileEpsil(tick + body, { structured: true }).kind).toBe('compiled');
+    }
+  });
 
   test('functions that call each other compile in a short time', () => {
     // A search along each path of the calls takes minutes for this program.
