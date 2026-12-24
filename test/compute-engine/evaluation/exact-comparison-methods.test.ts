@@ -503,6 +503,229 @@ describe('EXACT COMPARISON METHODS', () => {
     }
   );
 
+  test('an impure call that returns 1 is less than Sqrt(1 + 10^-30), not equal to it (CE-4347)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', {
+      signature: '(number) -> number',
+      pure: false,
+      evaluate: () => ce.number(1),
+    });
+    const h = ce.box(['h', 1]);
+    const y = ce.box(['Sqrt', ce.number([10n ** 30n + 1n, 10n ** 30n])]);
+    expect([h.isLess(y), h.isEqual(y), h.isGreater(y)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+
+    ce.assign('v', ce.number([10n ** 30n + 1n, 10n ** 30n]));
+    const w = ce.box(['Add', 'v', ['Floor', 0.5]]);
+    expect([h.isLess(w), h.isEqual(w), h.isGreater(w)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  test.each(['machine', 16, 21, 40] as const)(
+    'an impure call is compared with an expression as the number it returns, at precision %s (CE-4347)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      let calls = 0;
+      const host = (name: string, value: Expression) => {
+        ce.declare(name, {
+          signature: '() -> number',
+          pure: false,
+          evaluate: () => {
+            calls += 1;
+            return value;
+          },
+        });
+        return ce.box([name]);
+      };
+      const relations = (x: Expression, y: Expression) =>
+        [() => x.isLess(y), () => x.isEqual(y), () => x.isGreater(y)].map(
+          (compare) => {
+            calls = 0;
+            const verdict = compare();
+            expect(calls).toBe(1);
+            return verdict;
+          }
+        );
+      const small = ce.number([1n, 10n ** 30n]);
+      const one = host('one', ce.One);
+      const third = host('third', ce.number([1, 3]));
+      ce.declare('held', { value: one });
+      const above = ce.box(['Sqrt', ['Add', 1, small]]);
+      for (const [x, y] of [
+        [one, above],
+        [ce.box('held'), above],
+        [third, ce.box(['Add', ['Rational', 1, 3], ['Multiply', small, 'Pi']])],
+      ]) {
+        expect(relations(x, y)).toEqual([true, false, false]);
+        expect(relations(y, x)).toEqual([false, false, true]);
+      }
+      // Two forms of one value are equal, whatever the rounding of each one
+      const ratio = ce.box([
+        'Divide',
+        ['Ln', 6],
+        ['Add', ['Ln', 2], ['Ln', 3]],
+      ]);
+      expect(relations(one, ratio)).toEqual([false, true, false]);
+    }
+  );
+
+  test.each(['machine', 21, 40] as const)(
+    'an impure expression whose value is rounded to 1 is not compared as the number 1, at precision %s (CE-4347)',
+    (precision) => {
+      const ce = new ComputeEngine();
+      ce.precision = precision;
+      ce.declare('same', {
+        signature: '(number) -> number',
+        pure: false,
+        evaluate: ([x]) => x,
+      });
+      const tanh = ce.box(['Tanh', 60]);
+      for (const x of [
+        ce.box(['Multiply', ['same', 1], tanh]),
+        ce.box(['same', tanh]),
+      ]) {
+        expect([x.isLess(tanh), x.isEqual(tanh), x.isGreater(tanh)]).toEqual([
+          false,
+          true,
+          false,
+        ]);
+        expect([tanh.isLess(x), tanh.isEqual(x), tanh.isGreater(x)]).toEqual([
+          false,
+          true,
+          false,
+        ]);
+      }
+    }
+  );
+
+  test('an impure call that assigns a symbol of its argument is not compared as an exact number (CE-4347)', () => {
+    const ce = new ComputeEngine();
+    ce.declare('h', {
+      signature: '(number) -> number',
+      pure: false,
+      evaluate: ([x]) => {
+        ce.assign('v', 0);
+        return x;
+      },
+    });
+    const tanh = ce.box(['Tanh', 60]);
+    ce.assign('v', 1);
+    const h = ce.box(['h', ['Multiply', 'v', tanh]]);
+    const verdicts = [
+      () => h.isLess(tanh),
+      () => h.isEqual(tanh),
+      () => h.isGreater(tanh),
+      () => tanh.isEqual(h),
+    ].map((compare) => {
+      ce.assign('v', 1);
+      return compare();
+    });
+    expect(verdicts).toEqual([false, true, false, true]);
+  });
+
+  test('an impure call that returns i is not equal to a complex value that the precision separates from i (CE-4347)', () => {
+    const ce = new ComputeEngine();
+    ce.precision = 40;
+    ce.declare('h', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => ce.I,
+    });
+    const h = ce.box(['h']);
+    const y = ce.box([
+      'Multiply',
+      'ImaginaryUnit',
+      ['Sqrt', ce.number([10n ** 30n + 1n, 10n ** 30n])],
+    ]);
+    expect(h.isEqual(y)).toBe(false);
+    expect(y.isEqual(h)).toBe(false);
+  });
+
+  test('the comparison of an impure call does not evaluate its operand exactly (CE-4347)', () => {
+    const ce = new ComputeEngine();
+    let exactCalls = 0;
+    ce.declare('slow', {
+      signature: '() -> number',
+      evaluate: (_ops, { numericApproximation }) => {
+        if (!numericApproximation) exactCalls += 1;
+        return ce.number(5);
+      },
+    });
+    ce.declare('h', {
+      signature: '(number) -> number',
+      pure: false,
+      evaluate: () => ce.One,
+    });
+    const h = ce.box(['h', ['slow']]);
+    const y = ce.box(['Sqrt', ce.number([10n ** 30n + 1n, 10n ** 30n])]);
+    exactCalls = 0;
+    for (const x of [ce.number(3), y]) {
+      h.isLess(x);
+      h.isEqual(x);
+      x.isGreater(h);
+    }
+    expect(exactCalls).toBe(0);
+  });
+
+  test('an impure call that assigns another symbol is compared exactly in both orders (CE-4347)', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('h', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        calls += 1;
+        ce.assign('count', calls);
+        return ce.One;
+      },
+    });
+    const h = ce.box(['h']);
+    const y = ce.box(['Sqrt', ce.number([10n ** 30n + 1n, 10n ** 30n])]);
+    expect([h.isLess(y), h.isEqual(y), h.isGreater(y)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect([y.isLess(h), y.isEqual(h), y.isGreater(h)]).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(calls).toBe(6);
+  });
+
+  test('an expression is compared by its value before an impure call assigns its symbol (CE-4347)', () => {
+    const ce = new ComputeEngine();
+    const half = ce.number([1n, 2n]);
+    const near = ce.number([10n ** 60n + 2n, 2n * 10n ** 60n]); // 1/2 + 10^-60
+    ce.declare('h', {
+      signature: '() -> number',
+      pure: false,
+      evaluate: () => {
+        ce.assign('v', near);
+        return half;
+      },
+    });
+    const w = ce.box(['Add', 'v', ['Floor', 0.5]]);
+    const h = ce.box(['h']);
+    const verdicts = [
+      () => w.isLess(h),
+      () => w.isEqual(h),
+      () => w.isGreater(h),
+    ].map((compare) => {
+      ce.assign('v', half);
+      return compare();
+    });
+    expect(verdicts).toEqual([false, true, false]);
+  });
+
   test('a symbol is compared by the number it holds before an impure call assigns it (CE-4103)', () => {
     const ce = new ComputeEngine();
     const half = ce.number([1n, 2n]);

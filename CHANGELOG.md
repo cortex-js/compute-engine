@@ -786,6 +786,15 @@
   coefficients, and is now `x * (-1 + sqrt(5)) * sin(x)`. The same applies to
   `trigReduce(sqrt(5) * x * sinh(x) - x * sinh(x))`.
 
+- **`isEqual()`, `isLess()` and `isGreater()` compare an impure function that
+  returns an exact number with an expression as they compare that number**
+  (CE-4347). With `h` declared `pure: false` and returning 1, and `y` the
+  expression `Sqrt(1 + 10^-30)`, `h(1).isEqual(y)` was `true` and `h(1).isLess(y)`
+  was `false`. They are now `false` and `true`, as the operators `Equal` and
+  `Less` say. The function is still called once. Not fixed: a call inside a
+  larger expression, such as `Floor(h(1))`, and a call whose argument is
+  computed, such as `h(n + 1)`, are still equal to `y` (CE-4685).
+
 ## 0.236.0 _2026-12-23_
 
 - **Limits of fractional powers at a pole keep the real sign.** At zero,

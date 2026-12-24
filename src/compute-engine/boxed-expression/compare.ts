@@ -39,6 +39,7 @@ import {
   relationFromChains,
   subjectOf,
 } from './constraint-subject.js';
+import { isHostFunctionDefinition } from './definition-guards.js';
 import { intervalOfType } from '../numerics/interval-arithmetic.js';
 import {
   isNumber,
@@ -1532,6 +1533,7 @@ function eqImpl(
   // below. `aExact` and `bExact` are the operands before `.N()`, with an
   // integral replaced by its exact value (`operandForComparison()`).
   const aWritten = a;
+  const state = a.engine._semanticVersion;
   const { exact, value: aValue } = operandForComparison(a);
   // The number that a symbol holds is read before `inputB` is evaluated,
   // because the evaluation of an impure operand can assign the symbol.
@@ -1547,6 +1549,10 @@ function eqImpl(
     bWritten = bExact;
     ({ exact: bExact, value: b } = operandForComparison(bExact));
   }
+
+  const numbers = withNumbersOfImpureOperands(aExact, bExact, a, b, state);
+  if (numbers !== undefined)
+    return eqImpl(numbers[0], numbers[1], prover, withinTolerance);
 
   //
   // The second half of the object rule: an operand that only BECAME an object
@@ -3935,10 +3941,20 @@ function orderByValue(
   // The number that the symbol `a` holds is read before `b` is evaluated,
   // because the evaluation of an impure operand can assign the symbol.
   a = heldNumber(a) ?? a;
+  const state = a.engine._semanticVersion;
   const aN = a.N();
   const bN = b.N();
   if (!isNumber(aN) || !isNumber(bN)) return undefined;
   if (aN.isNaN === true || bN.isNaN === true) return undefined;
+  // Only `cmp()` with no tolerance argument gives a `tolerance` of 0 without
+  // `strict`.
+  if (!strict && tolerance === 0) {
+    const numbers = withNumbersOfImpureOperands(a, b, aN, bN, state);
+    if (numbers !== undefined) {
+      const order = cmp(numbers[0], numbers[1]);
+      if (order === '<' || order === '=' || order === '>') return order;
+    }
+  }
   // An operand whose computed value is a machine double, beside an exact
   // operand (`EnclosureUpper(X)` and `14/15`): the exact operand is read as
   // written, not after `.N()`.
@@ -4886,6 +4902,83 @@ function exactValueOfExpression(x: Expression): Expression | undefined {
     return undefined;
   if (isExactConstantExpression(x) || !hasOnlyExactValues(x)) return undefined;
   return exactRealValueOf(x);
+}
+
+/**
+ * The operands `a` and `b`, with each one that is not pure replaced by its
+ * numeric value, `x` or `y` (from `.N()`). `undefined` when a value is not a
+ * finite real number, when the values are not close (`agreeWithinTolerance()`: they
+ * then decide the comparison), and when neither operand is an impure call of a
+ * host function that returned an exact number (`isHostCall()`).
+ *
+ * The exact order of two close values evaluates the operands again, and an
+ * impure call must run only once: with `h` impure, `h(1)` whose value is the
+ * exact number 1 is compared with `√(1 + 10⁻³⁰)` as the number 1 is. The value
+ * of another impure expression can be a rounding, also when it is an integer
+ * (`h(1) · tanh(60)` is 1), so it does not show that the value is exact.
+ *
+ * `state` is the `_semanticVersion` of the engine before the evaluation of `a`
+ * and `b`. When an evaluation changed it, a variable can have another value
+ * now. The result is then `undefined` for an `a` that would be evaluated
+ * again, unless it is an exact constant, and for a host call that does not
+ * have constant operands only.
+ */
+function withNumbersOfImpureOperands(
+  a: Expression,
+  b: Expression,
+  x: Expression,
+  y: Expression,
+  state: number
+): [Expression, Expression] | undefined {
+  if (!isNumber(x) || !isNumber(y)) return undefined;
+  if (!x.isFinite || !y.isFinite) return undefined;
+  if (x.isComplex || y.isComplex) return undefined;
+  const changed = a.engine._semanticVersion !== state;
+  const isExactCallA = x.isExact && isHostCall(a, changed);
+  const isExactCallB = y.isExact && isHostCall(b, changed);
+  if (!isExactCallA && !isExactCallB) return undefined;
+  if (!agreeWithinTolerance(x, y)) return undefined;
+  // The purity of an operand is a walk of the expression, so it is read last.
+  const isImpure = (operand: Expression) =>
+    !isNumber(operand) && !isTransitivelyPure(operand);
+  if (!(isExactCallA && isImpure(a)) && !(isExactCallB && isImpure(b)))
+    return undefined;
+  if (isImpure(a)) a = x;
+  else if (
+    changed &&
+    !isNumber(a) &&
+    !(isExactConstantExpression(a) && isExactOperand(a))
+  )
+    return undefined;
+  return [a, isImpure(b) ? y : b];
+}
+
+/**
+ * True when `x` is a call of a function of the host
+ * (`isHostFunctionDefinition()`), or a symbol that holds one, and `.N()` gives
+ * the function the exact values of its operands. A number that such a call
+ * returns is not rounded. `h(tanh(60))` is refused: under `.N()`, the operand
+ * is the rounded number 1. The operands are read and not evaluated, because an
+ * exact evaluation can be slow: each one is a string, a number that `.N()`
+ * keeps, a symbol that holds one, or such a call. With `changed`, a symbol can
+ * have another value than during the call, and is refused.
+ */
+function isHostCall(x: Expression, changed: boolean): boolean {
+  if (isSymbol(x)) {
+    const value = changed ? undefined : x.value;
+    return (
+      value !== undefined && isFunction(value) && isHostCall(value, changed)
+    );
+  }
+  return (
+    isFunction(x) &&
+    isHostFunctionDefinition(x.operatorDefinition) &&
+    x.ops.every((op) => {
+      if (isString(op) || isHostCall(op, changed)) return true;
+      const v = changed && isSymbol(op) ? undefined : heldNumber(op);
+      return v !== undefined && v.N().isSame(v);
+    })
+  );
 }
 
 /**
