@@ -36,6 +36,15 @@ quotations. Numerical callbacks retain their stored-formula lookup.
 See the [operand model](OPERAND-EVALUATION-MODEL.md) and
 [scoping model](SCOPING-MODEL.md#quotation-storage).
 
+### One check of the effects that a function states — complete
+
+In December 2026 the rule that compares the effects of a body with the stated ones
+moved from eleven copies to one function, `checkEffectContract()`
+(`src/compute-engine/boxed-expression/effects-inference.ts`). The rule is in
+[EFFECTS-MODEL.md](EFFECTS-MODEL.md), "Definition-annotation check", and
+`effect-contract-routes.test.ts` has the outcome of 680 cases: seventeen ways to
+define a function, five contracts and eight bodies.
+
 ### Compiler capability record — complete
 
 In December 2026 the lowering of the compiler stopped testing the names of modes

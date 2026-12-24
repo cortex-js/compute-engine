@@ -10,10 +10,9 @@ import {
   isQuotedOperand,
 } from '../compute-engine/boxed-expression/quotation.js';
 import {
-  inferFunctionLiteralEffects,
+  checkEffectContract,
   storeAdmission,
 } from '../compute-engine/boxed-expression/effects-inference.js';
-import { isEffectSubset } from '../common/type/effects.js';
 import { widenValueTypes } from '../common/type/widen-value.js';
 import {
   isDictionaryObject,
@@ -2992,9 +2991,7 @@ function nestedEffectRefusals(root: ReturnType<ComputeEngine['box']>): {
  * target and of its value, which are still evaluated; every other write,
  * also one to a binding of the same name or a store in an array that a
  * constant holds, stays. The effects of the literal are inferred again
- * (`inferFunctionLiteralEffects()`), with the rule of the refusal: a write
- * outside the function for a definition with no effect specifier
- * (`scopeDefault`), effects that the declared ones do not cover otherwise.
+ * and checked with the rule of the refusal (`checkEffectContract()`).
  *
  * The result is `undefined` when no node is replaced (a node with no source
  * range), and for a destructuring target, which can also write another name.
@@ -3047,15 +3044,17 @@ function effectsWithoutConstantWrites(
   };
   const stripped = strip(literal);
   if (!replaced) return undefined;
-  const inferred = inferFunctionLiteralEffects(
+  const { walk, refusal } = checkEffectContract(
     ce,
     ce.box(stripped, { form: 'raw' }),
-    { selfName: name }
+    {
+      stated: !contract.scopeDefault,
+      declared: contract.declared,
+      scopeDefault: contract.scopeDefault,
+      selfName: name,
+    }
   );
-  const kept = contract.scopeDefault
-    ? !inferred.escapingWrite
-    : isEffectSubset(inferred.effects, contract.declared);
-  return kept ? { effects: inferred.effects } : undefined;
+  return refusal === undefined ? { effects: walk.effects } : undefined;
 }
 
 /**

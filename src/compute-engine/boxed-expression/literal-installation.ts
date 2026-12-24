@@ -2,7 +2,6 @@ import type {
   Expression,
   IComputeEngine as ComputeEngine,
 } from '../global-types.js';
-import { isEffectSubset } from '../../common/type/effects.js';
 import { signatureEffects } from '../../common/type/utils.js';
 import { markLocalBinding } from './declared-local.js';
 import {
@@ -11,8 +10,8 @@ import {
   recordEffectsTransition,
 } from './effects-provenance.js';
 import {
-  EffectContractError,
-  inferFunctionLiteralEffects,
+  assertEffectContract,
+  isContractTrusted,
 } from './effects-inference.js';
 import {
   refreshResolvedSource,
@@ -72,26 +71,24 @@ export function installRebuiltLiteral(
     // pure (`x ↦ 2h(x)` with `h` not yet a function) can become an
     // effectful application when `h` gains a definition. The check throws
     // before the write, so the previous literal stays, and the caller keeps
-    // the definition registered and reports the error. A walk that saw an
-    // unresolved head cannot decide the check, and the literal is installed
-    // as for the operator branch.
+    // the definition registered and reports the error. A contract that was
+    // trusted at install stays trusted and is not checked, as for the operator
+    // branch.
     const declared = signatureEffects(def.type.type);
     const name = dependentName(def);
-    if (name !== undefined && (declared !== undefined || def.effectsDeclared)) {
-      const inferred = inferFunctionLiteralEffects(ce, rebuilt, {
-        selfName: name,
-      });
-      if (
-        !inferred.unresolvedHead &&
-        !isEffectSubset(inferred.effects, declared)
-      )
-        throw new EffectContractError(
-          name,
-          declared,
-          inferred.effects,
-          latestDeclaredEffectsSite(def)
-        );
-    }
+    const trusted = isContractTrusted(def);
+    if (
+      !trusted &&
+      name !== undefined &&
+      (declared !== undefined || def.effectsDeclared)
+    )
+      assertEffectContract(
+        ce,
+        name,
+        rebuilt,
+        { stated: true, declared, scopeDefault: false, selfName: name },
+        latestDeclaredEffectsSite(def)
+      );
     // A constant keeps its function: only the reading of the body changes. The
     // definition is writable for this write only.
     const flags = def as unknown as { _isConstant: boolean };
@@ -102,6 +99,10 @@ export function installRebuiltLiteral(
     } finally {
       flags._isConstant = constant;
     }
+    if (trusted)
+      (
+        def as unknown as { _noteContractTrust(trusted: boolean): void }
+      )._noteContractTrust(true);
     registerProvisionalDependents(ce, rebuilt, def);
     // No effects-provenance recording on this branch — deliberately. The
     // `value` setter writes the stored expression only; it never touches the

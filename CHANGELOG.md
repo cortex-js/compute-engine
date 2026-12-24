@@ -23,6 +23,12 @@
 - **`ApproxEqual` subtracts two exact numbers before it rounds.** Two integers of
   200 digits that differ by 1 were approximately equal and are now different.
 - `toString()` writes `ApproxEqual(x, y)` as `x ~= y`.
+- **A function that states its effects and calls a function with no definition is
+  still checked for its other effects.** The stated effects are trusted for the
+  unknown function only. With `g` not defined,
+  `function f(n) pure -> integer { w = n; g(n) }` is refused on every route,
+  because it writes `w`. `ce.assign()`, a clause added to a function, a local
+  function and a member of a protocol implementation accepted it.
 - **In a standalone compiled Epsil program, `[1, 2] == nothing` is `false`**, as
   in the interpreter. It was `[false, false]`. `!=` had the same defect.
 - **`solve()` of a number or a symbol `f` solves `f = 0`**, as the `Solve`
@@ -63,6 +69,20 @@
 
 ### Resolved Issues
 
+- **The effects that a function states are checked in the same way on every route
+  that defines a function** (CE-3984).
+  - A function that states its effects and calls a function defined later, such
+    as `function f(n: integer) pure -> integer { g(n) }`, is accepted by an Epsil
+    `function`, an Epsil `let` with a type, `Declare`, `DefineFunction` and
+    `ce.declare()`, as the documentation says. They refused it with "expected
+    `pure effects`, got `any effects`".
+  - `ce.declare('f', { type: '(integer) pure -> integer', value })` accepts a
+    recursive function.
+  - `["Declare", "f", {"str": "function"}, literal]` reads the effects that the
+    literal states: a literal that states `pure` and draws a random number is
+    refused, and a literal that states `scope` can write.
+  - A function that states `pure` and calls, inside `withRandomSeed`, a function
+    whose effects are unknown is refused, as it is without `withRandomSeed`.
 - **Solving the expression `x` reads the type of `x` and the assumptions on it**
   (CE-4310). With `x > 0` assumed, `ce.parse('x').solve('x')` gave `[0]` and now
   gives `[]`, as `x = 0` does.

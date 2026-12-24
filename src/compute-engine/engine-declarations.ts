@@ -102,8 +102,9 @@ import {
 } from './boxed-expression/declared-local.js';
 import {
   assertSingleArmPolytype,
+  assertEffectContract,
   EffectContractError,
-  inferFunctionLiteralEffects,
+  type EffectsAxis,
   isEffectContractError,
   matchesDeclaredTypeAxes,
   storeAdmission,
@@ -157,6 +158,7 @@ import { unmappedBroadcastPositions } from './boxed-expression/boxed-function.js
 
 import {
   _BoxedValueDefinition,
+  checkedEffectContract,
   prepareValueWhenBoxed,
   refineConstructorPlaceholder,
   widenLocalType,
@@ -2990,6 +2992,8 @@ export function declareFn(
     // routes. It is not enforced when the engine binds a local, such as the
     // argument of a function application (`markLocalBinding()`).
     const checksScope = !isLocalBinding(def);
+    const ownBinding = () =>
+      (scope ?? ce.context.lexicalScope).bindings.get(id) ?? null;
     // The declared-signature reconciliation and the effect checks of a
     // function literal `value`. They give the definition to install:
     // `prepared` with the reconciled literal and, when it is refined, the
@@ -2999,7 +3003,7 @@ export function declareFn(
       value: Expression
     ): Partial<ValueDefinition> => {
       let out = prepared;
-      let effectsChecked = false;
+      let checked: CheckedEffects | undefined;
       if (def.type !== undefined && isFunction(value, 'Function')) {
         // The resolver makes engine-local type names (`(meters) -> unknown`
         // with a `type meters = number` alias) parse here, exactly as the
@@ -3066,22 +3070,14 @@ export function declareFn(
               : withSignatureResult(declaredType, 'unknown'),
             id
           );
-          if (checksScope)
-            assertScopeCeiling(
-              ce,
-              id,
-              reconciled,
-              declaredType,
-              effectsDeclared
-            );
-          else
-            assertDeclaredEffects(
-              id,
-              reconciled,
-              declaredType,
-              effectsDeclared
-            );
-          effectsChecked = true;
+          checked = assertDeclaredEffects(
+            ce,
+            id,
+            reconciled,
+            declaredType,
+            effectsDeclared,
+            { scopeDefault: checksScope, binding: ownBinding() }
+          );
           // Second refinement pass — adopt the post-ascription result.
           declaredType = refineDeclaredPlaceholders(
             declaredType,
@@ -3107,12 +3103,15 @@ export function declareFn(
       // declared type is not read, so `unknown` stands for it.
       if (
         checksScope &&
-        !effectsChecked &&
+        checked === undefined &&
         !effectsDeclared &&
         isFunction(value, 'Function')
       )
-        assertScopeCeiling(ce, id, value, 'unknown', false);
-      return out;
+        checked = assertDeclaredEffects(ce, id, value, 'unknown', false, {
+          scopeDefault: true,
+          binding: ownBinding(),
+        });
+      return { ...out, ...checkedContractMark(checked) };
     };
     // A boxed value is prepared here. Any other value (LaTeX, MathJSON, or
     // a function that makes the value) is prepared by the value-definition
@@ -3389,10 +3388,11 @@ function mentionsName(
 
 /**
  * True when the name `id`, read in the body of the function literal `literal`,
- * denotes a binding outside the literal that is not the binding `id` denotes
- * here. Such a mention is not a call of the function being assigned: with
- * `h = n ↦ Block(g := z ↦ 0, z ↦ g(z) + n)`, the closure `h(1)` reads the `g`
- * of its own call of `h`, also after `g := h(1)` in another function.
+ * denotes a binding outside the literal that is not `binding`, the one `id`
+ * denotes here (`null` when the name is about to be declared). Such a
+ * mention is not a call of the function being assigned: with `h = n ↦
+ * Block(g := z ↦ 0, z ↦ g(z) + n)`, the closure `h(1)` reads the `g` of its
+ * own call of `h`, also after `g := h(1)` in another function.
  *
  * A binding that has no value and is not a local or a parameter does not count
  * (a forward reference, or a symbol that was declared when it was first read):
@@ -3404,7 +3404,8 @@ function mentionsName(
 function readsOtherBinding(
   ce: IComputeEngine,
   literal: Expression,
-  id: string
+  id: string,
+  binding: BoxedDefinition | null | undefined = ce.lookupDefinition(id)
 ): boolean {
   if (!isFunction(literal) || !isFunction(literal.op1)) return false;
   const bodyScope = literal.op1.localScope;
@@ -3421,7 +3422,7 @@ function readsOtherBinding(
       return false;
     // An outdated binding of a block that runs now stands for the binding of
     // this run (`callableBindingInContext()`): it is the same variable.
-    return callableBindingInContext(ce, id, found) !== ce.lookupDefinition(id);
+    return callableBindingInContext(ce, id, found) !== binding;
   }
   return false;
 }
@@ -3861,20 +3862,24 @@ function assignNamedValue(
       // the INFERRED track (the body's effects are simply re-stamped on every
       // assignment), a stated one is a contract.
       const effectsDeclared = def.value.effectsDeclared;
-      assertDeclaredEffects(
+      const checked = assertDeclaredEffects(
+        ce,
         id,
         reconciled,
         declaredType.type,
         effectsDeclared,
-        latestDeclaredEffectsSite(def.value),
-        options?.bindsLocal ? undefined : { ce }
+        {
+          scopeDefault: !options?.bindsLocal,
+          binding: def,
+          declaredAt: latestDeclaredEffectsSite(def.value),
+        }
       );
       if (
         !matchesDeclaredTypeAxes(
           ce,
           reconciledType,
           declaredType,
-          effectsDeclared,
+          checked.axis,
           reconciled,
           id
         )
@@ -3886,6 +3891,9 @@ function assignNamedValue(
       if (declaredType !== declaredType0 && skeleton === undefined)
         def.value._setType(() => declaredType);
       ce._setSymbolValue(id, reconciled);
+      (
+        def.value as unknown as { _noteContractTrust(trusted: boolean): void }
+      )._noteContractTrust(checked.trusted);
       return ce;
     }
   }
@@ -4156,22 +4164,27 @@ function assignNamedValue(
         // named.
         const effectsDeclared =
           contract?.declared ?? def.operator.effectsDeclared;
-        assertDeclaredEffects(
+        const checked = assertDeclaredEffects(
+          ce,
           id,
           reconciled,
           declaredType.type,
           effectsDeclared,
-          contract === undefined
-            ? latestDeclaredEffectsSite(def.operator)
-            : undefined,
-          { ce }
+          {
+            scopeDefault: true,
+            binding: def,
+            declaredAt:
+              contract === undefined
+                ? latestDeclaredEffectsSite(def.operator)
+                : undefined,
+          }
         );
         if (
           !matchesDeclaredTypeAxes(
             ce,
             reconciledType,
             declaredType,
-            effectsDeclared,
+            checked.axis,
             reconciled,
             id
           )
@@ -4281,6 +4294,7 @@ function assignNamedValue(
             value: reconciled,
             type: installedType,
             effectsDeclared,
+            ...checkedContractMark(checked),
           });
           return ce;
         }
@@ -4293,6 +4307,7 @@ function assignNamedValue(
             value: reconciled,
             type: installedType,
             effectsDeclared,
+            ...checkedContractMark(checked),
           });
           ce._noteStateEvent({
             kind: 'type-write',
@@ -5716,39 +5731,6 @@ function assertFunctionLiteralArity(
 }
 
 /**
- * The default-`!scope` ceiling of `ce.declare(id, { value: literal })`.
- *
- * A literal that states its own effects (a full-signature return marker,
- * `() scope -> integer`) is a contract when the declaration states none, as on
- * the `ce.assign()` route: the effects that the walk of its body infers must be
- * a subset of the stated ones, and the default ceiling does not apply.
- * Otherwise `assertDeclaredEffects()` checks the literal against the declared
- * type, and refuses a proven escaping write when no effects are stated.
- */
-function assertScopeCeiling(
-  ce: IComputeEngine,
-  id: MathJsonSymbol,
-  literal: Expression,
-  declaredType: Type,
-  effectsDeclared: boolean
-): void {
-  if (!effectsDeclared) {
-    const stated = functionLiteralDeclaredEffects(literal);
-    if (stated !== undefined) {
-      const inferred = inferFunctionLiteralEffects(ce, literal, {
-        selfName: id,
-      }).effects;
-      if (!isEffectSubset(inferred, stated))
-        throw new EffectContractError(id, stated, inferred);
-      return;
-    }
-  }
-  assertDeclaredEffects(id, literal, declaredType, effectsDeclared, undefined, {
-    ce,
-  });
-}
-
-/**
  * Whether a declaration's type STATES its arrow's effects — a non-empty
  * specifier, or the `pure` keyword, which builds the stated-empty `effects: []`
  * (ruled 2026-08-01). Either way the statement is IN the type, so this is just
@@ -5768,68 +5750,76 @@ function declaredTypeStatesEffects(
 }
 
 /**
- * The definition-annotation check on the declared-signature routes
- * (`docs/EFFECTS-MODEL.md`, "Definition-annotation check"): an explicit effect
- * annotation is a contract, accepted iff `inferred ⊆ declared` — over-declaring
- * allowed.
+ * The definition-annotation check (`checkEffectContract()`) of a literal that is
+ * given to a name with the declared type `declaredType`. It throws an
+ * {@link EffectContractError}, which the `Assign` and `Declare` operators give as
+ * an error value.
  *
- * "Explicit" is the per-axis provenance of "Annotation provenance": any effect
- * set on the declared arrow — a non-empty specifier, or the stated-empty `[]`
- * an author-written `pure` builds (equivalently the `effects: []` field),
- * which declares the EMPTY set as a contract — or `effectsDeclared` for a
- * declaration that stated it some other way. A **bare** specifier slot states
- * nothing: effects stay on the inferred track and every assigned body is
- * accepted and re-stamped.
- *
- * Raising {@link EffectContractError} (rather than letting the generic "not
- * compatible with the type" check below fire) routes the failure through the
- * same `incompatible-type` error-value channel the `Assign` / `Declare`
- * operators use for the object-form declaration.
+ * "Stated" is the per-axis provenance of `docs/EFFECTS-MODEL.md`, "Annotation
+ * provenance": any effect set on the declared arrow (also the empty set that
+ * `pure` states), or `effectsDeclared` for a declaration that stated it some
+ * other way.
  */
 function assertDeclaredEffects(
+  ce: IComputeEngine,
   id: MathJsonSymbol,
   literal: Expression,
   declaredType: Type,
   effectsDeclared: boolean,
-  /** Where the contract was STATED, per the effects-axis provenance of the
-   * PRIOR definition half the caller read `effectsDeclared` from —
-   * `latestDeclaredEffectsSite`. Absent for a construction-stated contract
-   * (which records no entry) and on the fresh-Declare path (no prior
-   * half). Rendering only. */
-  declaredAt?: Expression,
-  /** Enforce the default-`!scope` ceiling on the BARE track (`docs/
-   * EFFECTS-MODEL.md`, "Scope is opt-in"): with no stated contract, a body
-   * the walk PROVES to write outside itself is refused instead of being
-   * accepted-and-restamped. Passed by the declare-then-assign routes —
-   * which install a GLOBAL named definition, so the ruling applies — and
-   * by the declare-WITH-value route, except when the engine binds a local,
-   * such as a block-local `let` whose writer closure (a closure mutating its
-   * enclosing literal's local) must stay installable
-   * (`markLocalBinding()`). The trigger is
-   * the walk's proven-mutation bit, never the arrow's `scope` label, so
-   * `{any}` conservatism from unresolved forward references stays
-   * optimistic. Requires `ce`. */
-  scopeDefault?: { ce: IComputeEngine }
-): void {
-  const declared = signatureEffects(declaredType);
-  if (declared === undefined && !effectsDeclared) {
-    if (scopeDefault === undefined) return;
-    const inferred = inferFunctionLiteralEffects(scopeDefault.ce, literal, {
-      selfName: id,
-    });
-    if (inferred.escapingWrite)
-      throw new EffectContractError(
-        id,
-        undefined,
-        inferred.effects,
-        undefined,
-        /* scopeDefault */ true
-      );
-    return;
+  options: {
+    /** False when the engine binds a local, such as a block-local `let` whose
+     * closure writes a local of the enclosing function (`markLocalBinding()`). */
+    scopeDefault: boolean;
+    /** The definition that receives the literal, `null` when the declaration
+     * makes it. */
+    binding: BoxedDefinition | null;
+    /** Where the contract in force was stated, for the message. */
+    declaredAt?: Expression;
   }
-  const inferred = signatureEffects(literal.type.type);
-  if (!isEffectSubset(inferred, declared))
-    throw new EffectContractError(id, declared, inferred, declaredAt);
+): CheckedEffects {
+  const declared = signatureEffects(declaredType);
+  const stated = declared !== undefined || effectsDeclared;
+  // A function that is given by its name (`f := g`) has no body to read here:
+  // its type states its effects.
+  if (!isFunction(literal, 'Function')) {
+    const inferred = signatureEffects(literal.type.type);
+    if (stated && !isEffectSubset(inferred, declared))
+      throw new EffectContractError(id, declared, inferred, options.declaredAt);
+    return { trusted: false, axis: effectsDeclared };
+  }
+  const { trusted } = assertEffectContract(
+    ce,
+    id,
+    literal,
+    {
+      stated,
+      declared,
+      scopeDefault: options.scopeDefault,
+      // The body can read another function of the same name, of an enclosing
+      // scope: a call of it is not a recursive call.
+      selfName: readsOtherBinding(ce, literal, id, options.binding)
+        ? undefined
+        : id,
+    },
+    options.declaredAt
+  );
+  // The arms of an overload set can state different effects, and the check
+  // reads their union: the comparison of the types judges each arm.
+  const isArrow =
+    typeof declaredType === 'object' && declaredType.kind === 'signature';
+  return { trusted, axis: isArrow ? 'checked' : effectsDeclared };
+}
+
+/** The answer of {@link assertDeclaredEffects}: whether the stated effects were
+ * trusted, and how the comparison of the types that follows judges the
+ * effects. */
+type CheckedEffects = { trusted: boolean; axis: EffectsAxis };
+
+/** The mark of a checked literal on the definition that holds it. */
+function checkedContractMark(checked: CheckedEffects | undefined): object {
+  if (checked === undefined) return {};
+  if (!checked.trusted && checked.axis !== 'checked') return {};
+  return { [checkedEffectContract]: checked.trusted ? 'trusted' : 'checked' };
 }
 
 /**

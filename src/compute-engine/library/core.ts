@@ -519,9 +519,9 @@ import {
   typeHasParameterDefault,
 } from '../boxed-expression/parameter-defaults.js';
 import {
+  checkEffectContract,
   EffectContractError,
   effectContractErrorValue,
-  inferFunctionLiteralEffects,
   isEffectContractError,
   signatureEffects,
   storeAdmission,
@@ -542,7 +542,6 @@ import {
 } from '../boxed-expression/effects-of.js';
 import {
   hasDeclaredEffectLabel,
-  isEffectSubset,
   unionEffectSets,
 } from '../../common/type/effects.js';
 import {
@@ -6719,10 +6718,8 @@ function functionLocalOf(
  * whose literal states effects that its body breaks (`function bad() pure ->
  * real { random() }`): the error value and the contract, else `undefined`.
  * Such a statement installs no clause, so `defineFunctionClause()` does not
- * check the contract. The check is the one of `assertScopeCeiling()`
- * (`engine-declarations.ts`): the effects that the walk of the body infers
- * must be a subset of the stated ones. A literal that states no effects is
- * not checked: a local function can write a local of its block.
+ * check the contract. A literal that states no effects is not checked: a
+ * local function can write a local of its block.
  *
  * The walk is made again at each run of the statement (a call of the
  * enclosing function, a loop): the effects of a callee can change between
@@ -6734,22 +6731,20 @@ function localEffectContractRefusal(
   literal: Expression
 ): { error: Expression; contract: EffectContract } | undefined {
   if (!isFunction(literal, 'Function')) return undefined;
-  const stated = functionLiteralDeclaredEffects(literal);
-  if (stated === undefined) return undefined;
-  const inferred = inferFunctionLiteralEffects(ce, literal, {
+  if (functionLiteralDeclaredEffects(literal) === undefined) return undefined;
+  const { refusal } = checkEffectContract(ce, literal, {
+    stated: false,
+    scopeDefault: false,
     selfName: name,
   });
-  // A walk that met a callee with no definition yet cannot decide the
-  // check, and the stated contract is trusted, as for a literal that
-  // `installRebuiltLiteral()` installs.
-  if (inferred.unresolvedHead) return undefined;
-  if (isEffectSubset(inferred.effects, stated)) return undefined;
+  if (refusal === undefined) return undefined;
+  const { declared, inferred } = refusal;
   return {
     error: effectContractErrorValue(
       ce,
-      new EffectContractError(name, stated, inferred.effects)
+      new EffectContractError(name, declared, inferred)
     ),
-    contract: { declared: stated, scopeDefault: false },
+    contract: { declared, scopeDefault: false },
   };
 }
 

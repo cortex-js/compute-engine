@@ -30,7 +30,6 @@ import { BoxedType } from '../../common/type/boxed-type.js';
 import { noteArithmeticDefinition } from './arithmetic-order-override.js';
 import {
   hasDeclaredEffectLabel,
-  isEffectSubset,
   isPureEffectSet,
   normalizeEffectSet,
   normalizeStatedEffectSet,
@@ -38,7 +37,7 @@ import {
   sameEffectSetSpelling,
 } from '../../common/type/effects.js';
 import {
-  EffectContractError,
+  assertEffectContract,
   inferFunctionLiteralEffects,
   inferredParameterSlot,
   joinEarlyReturnTypes,
@@ -105,6 +104,7 @@ import {
 } from './type-guards.js';
 import {
   functionLiteralBody,
+  functionLiteralDeclaredEffects,
   functionLiteralParameters,
   signatureArgumentsOfSlots,
   restParameterIndex,
@@ -3168,41 +3168,45 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
         // body calling a stochastic ESTIMATOR (`Integrate`) depends on the
         // frame without consuming its indices, so a call that could not finish
         // must keep the frame too.
-        const inferred = inferFunctionLiteralEffects(this.engine, boxedFn, {
-          selfName: this.name,
-        });
-        // The definition-annotation CHECK. An explicit effect annotation is a
-        // contract, accepted iff `inferred ⊆ declared` (over-declaring
-        // weakens, and is allowed). The contract is the set the AUTHOR stated
-        // — this update's, or the one a previous update declared and this one
-        // says nothing about (re-`Assign`ing a body must not silently rewrite
-        // a declared contract into whatever the new body infers).
         //
-        // The trusted-annotation escape (v5): when the walk saw an UNRESOLVED
-        // named head the check cannot run — the head is opaque at this moment,
-        // the same residual trust class as an opaque host declaration — so the
-        // annotation installs as stated and is NOT revalidated when the head
-        // later resolves (no dependency tracking).
+        // The contract is the set the AUTHOR stated — this update's, or the
+        // one a previous update declared and this one says nothing about
+        // (re-`Assign`ing a body must not silently rewrite a declared contract
+        // into whatever the new body infers).
+        // When neither states any, the effects that the literal states are the
+        // contract.
+        const own =
+          this.effectsDeclared || effects.stated
+            ? undefined
+            : functionLiteralDeclaredEffects(boxedFn);
+        if (own !== undefined) {
+          effects = { stated: true, effects: own };
+          this.effectsDeclared = true;
+        }
         const declared: StatedEffects | undefined = this.effectsDeclared
           ? effects.stated
             ? effects
             : { stated: true, effects: this._effects }
           : undefined;
-        if (declared !== undefined) {
-          // A re-derivation of a contract that was trusted at install
-          // (`_contractTrusted`) is not checked either.
-          const trusted = this._rederiving && this._contractTrusted;
-          if (!this._rederiving)
-            this._contractTrusted = inferred.unresolvedHead;
-          if (
-            !inferred.unresolvedHead &&
-            !trusted &&
-            !isEffectSubset(inferred.effects, declared.effects)
-          )
-            throw new EffectContractError(
+        // Not checked: a set that a legacy flag (`pure`, `drawsRandom`) states,
+        // which is not a contract, and the re-derivation of a contract that
+        // was trusted at install (`_contractTrusted`).
+        const unchecked =
+          declared === undefined
+            ? effects.stated
+            : this._rederiving && this._contractTrusted;
+        const check = unchecked
+          ? undefined
+          : assertEffectContract(
+              this.engine,
               this.name,
-              declared.effects,
-              inferred.effects,
+              boxedFn,
+              {
+                stated: declared !== undefined,
+                declared: declared?.effects,
+                scopeDefault: !this._bindsLocal,
+                selfName: this.name,
+              },
               // This definition's OWN effects-axis history: correct for the
               // one in-place `_update()` (the provisional re-derivation
               // cascade, where `this` is the contract's prior holder), and
@@ -3211,6 +3215,14 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
               // a construction-stated contract.
               latestDeclaredEffectsSite(this)
             );
+        const inferred =
+          check?.walk ??
+          inferFunctionLiteralEffects(this.engine, boxedFn, {
+            selfName: this.name,
+          });
+        if (declared !== undefined) {
+          if (check !== undefined && !this._rederiving)
+            this._contractTrusted = check.trusted;
           effects = declared;
           // A declared contract is authoritative on frame participation too,
           // but a draw the walk positively SAW is retained: an `any` contract
@@ -3221,24 +3233,6 @@ export class _BoxedOperatorDefinition implements BoxedOperatorDefinition {
           // made it false is the widening guard's job, not this cache's.
           this._deriveEffects = undefined;
         } else if (!effects.stated) {
-          // The default-`!scope` ceiling (ruled 2026-08-15): a definition
-          // with NO effect annotation guarantees it does not mutate the
-          // world — escaping writes are opt-in via the `scope` label. The
-          // trigger is the walk's PROVEN-mutation bit, never the `scope`
-          // label of the inferred set: `{any}` from an unresolved
-          // forward-referenced head must stay optimistic (the v5
-          // dependency-order ruling), or mutual recursion breaks. Anonymous
-          // literals are not gated — they have no annotation surface (the
-          // lambda specifier slot is deferred) and are never installed here;
-          // their arrows still carry the inferred `scope` honestly.
-          if (inferred.escapingWrite && !this._bindsLocal)
-            throw new EffectContractError(
-              this.name,
-              undefined,
-              inferred.effects,
-              undefined,
-              /* scopeDefault */ true
-            );
           effects = { stated: true, effects: inferred.effects };
           inferredDraws = inferred.draws;
           // If the walk consulted an effect set that is itself derived from
