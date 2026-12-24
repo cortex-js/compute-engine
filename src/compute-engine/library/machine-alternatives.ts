@@ -211,7 +211,7 @@ export function hasBinaryIR(definition: object) {
 
 // These definitions accept a closed call on machine numbers and lists.
 // An integer sequence can also project a residue before conversion.
-type NumericService = readonly [min: number, max: number, projection?: 'mod'];
+type NumericService = readonly [min: number, max: number, projection?: 'mod' | 'basis'];
 export function registerNumericServices(
   tables: readonly SymbolDefinitions[],
   entries: Record<string, NumericService>

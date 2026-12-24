@@ -8,7 +8,7 @@ import { prepareCoreCalls, type EquationServices } from './machine-core-calls.js
 import { integerLiteral } from './machine-kernels.js';
 import { initializer } from './machine-facts.js';
 import { machineTensors } from './machine-tensors.js';
-import { ComputeEngine } from '../compute-engine.js';
+import { ComputeEngine, isFunction, isNumber } from '../compute-engine.js';
 import { relations, type verifyMachinePlan } from './machine-plan.js';
 import { arrayCellType } from '../common/type/array-storage.js';
 import { typeToString } from '../common/type/serialize.js';
@@ -35,7 +35,8 @@ import {
 import { machineRuntime } from './machine-runtime.js';
 
 import { lowerPattern, UnsupportedProgram } from './machine-patterns.js';
-import { getUnitScale } from '../compute-engine/numerics/unit-data.js';
+import { shadowsLibraryName } from '../compute-engine/library-shadowing.js';
+import { getUnitScale, type UnitExpression } from '../compute-engine/numerics/unit-data.js';
 export { UnsupportedProgram };
 
 type Scope = Map<string | number, string>;
@@ -46,7 +47,6 @@ const constants = new Map(
     False: 'false',
     Pi: 'Math.PI',
     i: 'R.imaginary()',
-    StandardGravity: 'R.quantity(9.80665,"m/s^2")',
     ExponentialE: 'Math.E',
     e: 'Math.E',
     Nothing: 'null',
@@ -183,6 +183,25 @@ export function lowerMachineProgram(
     return code;
   }
 
+  function staticUnit(n: Node, env?: Scope): UnitExpression | undefined {
+    const name = symbol(n);
+    if (name)
+      return !env?.has(key(n, name)) && getUnitScale(name) != null
+        ? name : undefined;
+    const head = operator(n);
+    if (env && !plan.kernels.library(n)) return;
+    const args = operands(n);
+    if (args.length !== 2 || !['Divide', 'Multiply', 'Power'].includes(head)) return;
+    const a = staticUnit(args[0], env);
+    if (head === 'Power') {
+      const power = machineValue(args[1]);
+      return a && Number.isSafeInteger(power) ? ['Power', a, power] : undefined;
+    }
+    const b = staticUnit(args[1], env);
+    if (head === 'Divide' && machineValue(args[0]) === 1 && b) return ['Power', b, -1];
+    return a && b ? [head, a, b] : undefined;
+  }
+
   function resolve(node: Node, name: string, env: Scope): string {
     const binding = key(node, name);
     if (typeof binding === 'number') return env.get(binding) ?? fail(node);
@@ -192,7 +211,7 @@ export function lowerMachineProgram(
     if (constant) {
       if (
         host &&
-        (['i', 'StandardGravity', 'EmptySet'].includes(name) ||
+        (['i', 'EmptySet'].includes(name) ||
           ((host.prelude || host.scalar) &&
             (name === 'Nothing' || name === 'Missing')))
       )
@@ -213,6 +232,23 @@ export function lowerMachineProgram(
       plan.propositions.has(plan.references.get(node) ?? -1)
     )
       return 'R.Symbol(' + quote(name) + ')';
+    if (
+      !host && symbol(node) &&
+      plan.bindings[plan.references.get(node) ?? -1]?.kind === 'library'
+    ) {
+      const def = engine().lookupDefinition(name);
+      if (def && 'value' in def && def.value?.isConstant && !shadowsLibraryName(engine(), name)) {
+        const value = engine().symbol(name).evaluate();
+        if (
+          isFunction(value, 'Quantity') && isNumber(value.op1) &&
+          value.op1.im === 0 && Number.isFinite(value.op1.re)
+        ) {
+          const unit = staticUnit(value.op2.json) ?? fail(node);
+          selection?.record(node, 'prepared-core');
+          return 'R.quantity(' + value.op1.re + ',' + JSON.stringify(unit) + ')';
+        }
+      }
+    }
     return fail(node, 'Unresolved machine binding `' + name + '`.');
   }
 
@@ -618,10 +654,33 @@ export function lowerMachineProgram(
         return 'R.markViews(' + read(x) + ',' + JSON.stringify(views) + ')';
       return operator(x) === 'Spread' ? '...' + read(operands(x)[0]) : read(x);
     };
-    if (env.has(key(node, head)) && !layouts.has(head) && head !== 'Function')
+    if (env.has(key(node, head)) && !layouts.has(head) && head !== 'Function') {
+      // A label in its declared position leaves the lexical argument
+      // order and defaults intact. Other arrangements still decline.
+      let actual = args;
+      if (args.some((x) => operator(x) === 'NamedArgument')) {
+        const def = plan.kernels.definition(plan.kernels.id(node));
+        if (
+          !def || operator(def) !== 'DefineFunction' ||
+          !plan.kernels.immutable(node) ||
+          args.some((x) => operator(x) === 'Spread')
+        ) return fail(node);
+        const params = operands(operands(def)[1]).slice(1);
+        actual = args.map((x, i) => {
+          if (operator(x) !== 'NamedArgument') return x;
+          let param = params[i] ?? fail(x);
+          if (operator(param) === 'Optional') param = operands(param)[0];
+          if (operator(param) === 'Typed') param = operands(param)[0];
+          const [label, value] = operands(x);
+          if (!symbol(param) || symbol(param) !== stringValue(label))
+            return fail(x);
+          return value;
+        });
+      }
       return (
-        env.get(key(node, head)) + '(' + args.map(argument).join(',') + ')'
+        env.get(key(node, head)) + '(' + actual.map(argument).join(',') + ')'
       );
+    }
     switch (head) {
       case 'Take':
       case 'TakeWhile':
@@ -969,12 +1028,13 @@ export function lowerMachineProgram(
       }
       case 'Quantity':
       case 'UnitConvert': {
+        const fixed = staticUnit(b, env);
         const unit = symbol(b);
         return (
           (head === 'Quantity' ? 'R.quantity(' : 'R.UnitConvert(') +
           read(a) +
           ',' +
-          (unit && !env.has(unit)
+          (fixed ? JSON.stringify(fixed) : unit && !env.has(unit)
             ? quote(unit)
             : operator(b) === 'Evaluate' && symbol(operands(b)[0])
               ? read(operands(b)[0])
@@ -1027,6 +1087,8 @@ export function lowerMachineProgram(
         const unit = literal ?? symbol(b);
         if (unit && (literal || !env.has(unit)) && getUnitScale(unit) != null)
           return 'R.UnitConvert(' + read(a) + ',' + quote(unit) + ')';
+        const compound = staticUnit(b, env);
+        if (compound) return 'R.UnitConvert(' + read(a) + ',' + JSON.stringify(compound) + ')';
         const input = fresh();
         local.set('_', input);
         const entries = plan.fanout.get(node);

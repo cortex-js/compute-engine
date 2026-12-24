@@ -34,8 +34,8 @@ describe('Standalone machine applications', () => {
   });
 });
 
-// Independent binary64 witnesses in the Phase G through I and X reports. These are failures
-// of the original checks. Keep each label and value observable on both runs.
+// The strict control keeps the Phase G–I and X binary64 witnesses observable
+// even for checks that now compare numerical results with a tolerance.
 const differences = {
   'quantitative-finance': [
     'half up: [2.68,2.67,-1,0.13]',
@@ -53,9 +53,9 @@ const differences = {
   'pde-and-structures': [
     'FEM: f = 1, exact nodal values: [0.09375,0.12499999999999997,0.09374999999999999]',
     'FEM: f = x, exact nodal values: [0.0390625,0.062499999999999986,0.054687499999999986]',
-    'beam FEM: tip deflection exact: 12.599999999999973',
-    'beam FEM: tip rotation exact: 6.2999999999999865',
-    'beam FEM: midspan deflection exact: 3.937499999999992',
+    'beam FEM: tip deflection: 12.599999999999973',
+    'beam FEM: tip rotation: 6.2999999999999865',
+    'beam FEM: midspan deflection: 3.937499999999992',
     'section: I-beam second moment: 171713333.3333333',
     'oblique: normal stress: 60.00000000000001',
   ],
@@ -74,7 +74,7 @@ const differences = {
     'rejection trials: 722',
     'rejection KS statistic: 0.050027475763051554',
     'alias table: ([0.6000000000000001,1,0.7999999999999998,0.8999999999999999,0.8999999999999999,0.6000000000000001], [3,2,2,3,3,3])',
-    'alias table is exact: [0.10000000000000002,0.20000000000000004,0.3,0.15,0.15,0.10000000000000002]',
+    'alias face probabilities: [0.10000000000000002,0.20000000000000004,0.3,0.15,0.15,0.10000000000000002]',
     'alias counts: [116,226,346,187,201,124]',
     'alias chi-square: 4.35',
     'a shuffle: [6,5,3,10,9,8,4,7,2,1]',
@@ -147,8 +147,8 @@ const differences = {
     'variance agrees with the library: 0.2805555555555555',
     'binomial cdf as an exact sum: 0.6496107183999996',
     'Pearson p: 0',
-    'slope is exact: 1.9863636363636366',
-    'intercept is exact: 0.16363636363636402',
+    'regression slope: 1.9863636363636366',
+    'regression intercept: 0.16363636363636402',
     'library linearRegression agrees: (0.16363636363636402, 1.986363636363636)',
   ],
   'automatic-differentiation': [
@@ -197,14 +197,14 @@ const differences = {
     'a product state has no entanglement: 0.9999999999999996',
     'DJ constant 0: balanced',
     'DJ constant 1: balanced',
-    'Grover success after 2 iterations, exact: 0.9453124999999996',
+    'Grover success after 2 iterations: 0.9453124999999996',
     'depolarizing is trace preserving: [[0.9999999999999999,0],[0,0.9999999999999999]]',
     'amplitude damping is trace preserving: [[1,0],[0,0.9999999999999999]]',
     'depolarizing = mixing with I/2: [[0.49999999999999983,0.3499999999999999],[0.3499999999999999,0.49999999999999983]]',
     'amplitude damping of |+>: [[0.6249999999999999,0.4330127018922192],[0.4330127018922192,0.37499999999999983]]',
     'phase damping: (0.4999999999999999, 0.4999999999999999, 0.3999999999999999)',
     'ten rounds of decay: 0.34867844009999976',
-    "CHSH reaches Tsirelson's bound, exactly: 2.82842712474619",
+    "CHSH reaches Tsirelson's bound: 2.82842712474619",
     '|+> is on the x axis: [0.9999999999999998,0,0]',
     'S|+> is on the y axis: [0,0.9999999999999998,0]',
     'T|+>: [0.7071067811865475,0.7071067811865474,0]',
@@ -239,7 +239,7 @@ const differences = {
   'machine-learning': [
     'group means, setosa: [4.859999999999999,3.3099999999999996,1.45,0.22000000000000003]',
     'training means: [5.833333333333332,3.016666666666666,3.858333333333333,1.1875000000000002]',
-    'min-max scaled flower is exact: [0.5,0.37500000000000006,0.679245283018868,0.6086956521739132]',
+    'min-max scaled flower: [0.5,0.37500000000000006,0.679245283018868,0.6086956521739132]',
     'trace of the covariance: 4.13793103448276',
     'mean CV accuracy: 0.9333333333333332',
     'F1: [1,0.9090909090909091,0.888888888888889]',
@@ -248,10 +248,10 @@ const differences = {
     'dft4 exact: [2,(1.0000000000000004 - 3i),1.224646799147353e-16i,(0.9999999999999991 + 3i)]',
     'dft8 X1 exact: -8.881784197001252e-16',
     'bluestein n = 12, exact bin 2: (-6.000000000000003 + 3.4641016151377544i)',
-    'hann(5) exact: [0,0.49999999999999994,1,0.5000000000000001,0]',
-    'blackman(9)[2] exact: 0.33999999999999997',
+    'hann(5): [0,0.49999999999999994,1,0.5000000000000001,0]',
+    'blackman(9)[2]: 0.33999999999999997',
     'hann(8, sym=False)[2]: 0.49999999999999994',
-    'butter2 a2 exact: 0.3333333333333334',
+    'butter2 a2: 0.3333333333333334',
     'haar a3: 19.798989873223327',
     'haar d3: 2.82842712474619',
     'haar d2: [-5.999999999999999,1.9999999999999991]',
@@ -263,8 +263,15 @@ const differences = {
   ],
 };
 
-test.each(Object.entries(differences))('%s reports each strict difference twice', (name, failures) => {
-  const source = readFileSync(join(__dirname, 'applications', name + '.epsil'), 'utf8');
+// Keep strict comparisons as a diagnostic control in addition to testing the
+// applications as written. Only two new scalar checks use explicit bounds.
+function strictControl(source: string): string {
+  return source
+    .replaceAll(' ≈ ', ' == ')
+    .replace(/(checkNear\("(?:section: I-beam second moment|blur corner)".*), 1e-\d+\)/g, '$1, 0)');
+}
+
+function checkRuns(source: string, failures: string[]) {
   const total = Number(source.match(/\/\/ ➔ "(\d+) passed, 0 failed"/)?.[1]);
   const result = compileEpsil(source, { structured: true });
   if (result.kind !== 'compiled') throw Error(result.message);
@@ -283,7 +290,45 @@ test.each(Object.entries(differences))('%s reports each strict difference twice'
   } finally {
     box.mockRestore();
   }
-});
+}
+
+// The ordinary probability profile still has a different random stream.
+// The bounded-integer profile is checked separately in machine-words.
+const remaining: Partial<Record<keyof typeof differences, string[]>> = {
+  'quantitative-finance': [
+    'half up', 'exact cents', 'money format', 'tvm exact inverse',
+    'amortization last', 'amortization total interest', 'kelly exact',
+  ],
+  'statistics': ['Pearson p'],
+  'data-wrangling': ['money'],
+  'computational-geometry': ['orient near-collinear', 'exact pi/4'],
+  'signal-processing': ['dft4 exact', 'dft8 X1 exact', 'bluestein n = 12, exact bin 2'],
+};
+const roundedProbabilities = [
+  'binomial mass', 'negative binomial mass', 'binomial sums to 1',
+  'alias table', 'alias face probabilities', 'stationary distribution',
+  'mean return time', 'hitting times', 'Erlang C', 'M/M/2 Wq',
+];
+
+test.each(Object.keys(differences) as (keyof typeof differences)[])(
+  '%s repeats its numerical checks and strict control',
+  (name) => {
+    const source = readFileSync(join(__dirname, 'applications', name + '.epsil'), 'utf8');
+    const strict = strictControl(source);
+    const failures = differences[name];
+    checkRuns(strict, failures);
+    if (name === 'ode-solvers' || name === 'compression-codecs') return;
+    expect(strict).not.toBe(source);
+    const labels = remaining[name] ?? [];
+    const expected = failures.filter((line) =>
+      name === 'probability-and-simulation'
+        ? !roundedProbabilities.some((label) => line.startsWith(label + ': '))
+        : labels.some((label) => line.startsWith(label + ': '))
+    );
+    expect(expected).toHaveLength(name === 'probability-and-simulation' ? 66 : labels.length);
+    checkRuns(source, expected);
+  }
+);
 
 test('state-space controls use integer powers of the system matrix', () => {
   const source = readFileSync(

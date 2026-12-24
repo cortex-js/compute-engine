@@ -95,7 +95,28 @@ test.each([false, true])(
   'replays interpolation and quadrature with words=%s',
   (words) => {
     const logs: string[] = [];
-    const entry = compile(app, words).link({
+    const actual = compile(app, words).link({
+      log: (line) => void logs.push(line),
+    });
+    for (let run = 0; run < 2; run++) {
+      expect(actual.run()).toBe('55 passed, 11 failed');
+      expect(logs.splice(0).map((s) => s.split(': ')[0])).toEqual([
+        'FAIL lagrange polynomial',
+        'FAIL newton = lagrange',
+        'FAIL newton reproduces data',
+        'FAIL fitted polynomial',
+        'FAIL integrate x e^-x',
+        'FAIL clenshaw-curtis weights exact',
+        'FAIL tanh-sinh ln(x)/(1+x)',
+        'FAIL tanh-sinh vs mpmath',
+        'FAIL tanh-sinh quarter circle',
+        'FAIL cf of a rational',
+        'FAIL pade order',
+      ]);
+    }
+    // Measure the original residuals even when the new checks accept them.
+    const strict = app.replace('actual ≈ expected', 'actual == expected');
+    const entry = compile(strict, words).link({
       log: (line) => void logs.push(line),
     });
     expect(entry.run()).toBe('44 passed, 22 failed');

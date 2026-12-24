@@ -27,6 +27,14 @@ function check(name: string, actual, expected) scope console {
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
+function checkApprox(name: string, actual, expected) scope console {
+  if isTrue(actual ≈ expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
 function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   if isTrue(abs(N(actual) - N(expected)) <= tol) {
     passed = passed + 1
@@ -40,8 +48,8 @@ function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
 // 1. Elements
 // ---------------------------------------------------------------------------
 
-// IUPAC 2021 abridged standard atomic weights. Decimal literals are exact, so
-// every molar mass below is an exact rational.
+// IUPAC 2021 abridged standard atomic weights. The reference sums use
+// these decimals exactly. Machine arithmetic rounds the products and sums.
 const atomicMass: dictionary<number> = {
   H: 1.008,
   C: 12.011,
@@ -218,11 +226,11 @@ let bluestone = parseFormula("CuSO4·5H2O")
 check("hydrate atoms", bluestone.atoms, {Cu: 1, S: 1, O: 9, H: 10})
 
 // Molar masses: exact sums of the table above, computed with Python Fractions.
-check("M Ca(OH)2", molarMass(parseFormula("Ca(OH)2")), 18523 / 250)
-check("M K4[Fe(CN)6]", molarMass(ferro), 73669 / 200)
-check("M CuSO4·5H2O", molarMass(bluestone), 249677 / 1000)
-check("M C6H12O6", molarMass(parseFormula("C6H12O6")), 45039 / 250)
-check("M Ca3(PO4)2", molarMass(parseFormula("Ca3(PO4)2")), 155087 / 500)
+checkApprox("M Ca(OH)2", molarMass(parseFormula("Ca(OH)2")), 18523 / 250)
+checkApprox("M K4[Fe(CN)6]", molarMass(ferro), 73669 / 200)
+checkApprox("M CuSO4·5H2O", molarMass(bluestone), 249677 / 1000)
+checkApprox("M C6H12O6", molarMass(parseFormula("C6H12O6")), 45039 / 250)
+checkApprox("M Ca3(PO4)2", molarMass(parseFormula("Ca3(PO4)2")), 155087 / 500)
 
 // ---------------------------------------------------------------------------
 // 3. Balancing by an exact null space

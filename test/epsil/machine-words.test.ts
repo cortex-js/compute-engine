@@ -125,9 +125,22 @@ describe('Private bounded word selection', () => {
     check(source, expected);
   });
 
-  test('the unchanged application repeats with fourteen strict failures', () => {
+  test('the bounded stream leaves only the two tight theory bounds', () => {
     const logs: string[] = [];
     const entry = prepare(app).link({ log: (s) => logs.push(s) });
+    for (let run = 0; run < 2; run++) {
+      expect(entry.run()).toBe('155 passed, 2 failed');
+      expect(logs.splice(0)).toEqual([
+        'FAIL theoretical correlation: -0.9676700714345171 expected -0.9676700714345184',
+        'FAIL variance reduction in theory: 30.93109216045873 expected 30.931092160460064',
+      ]);
+    }
+  });
+
+  test('the strict control repeats with fourteen failures', () => {
+    const logs: string[] = [];
+    const strict = app.replace('actual ≈ expected', 'actual == expected');
+    const entry = prepare(strict).link({ log: (s) => logs.push(s) });
     expect(entry.run()).toBe('143 passed, 14 failed');
     const first = logs.splice(0);
     expect(first.map((s) => s.split(':')[0].slice(5))).toEqual([
@@ -135,7 +148,7 @@ describe('Private bounded word selection', () => {
       'negative binomial mass',
       'binomial sums to 1',
       'alias table',
-      'alias table is exact',
+      'alias face probabilities',
       'theoretical correlation',
       'variance reduction in theory',
       'stationary distribution',

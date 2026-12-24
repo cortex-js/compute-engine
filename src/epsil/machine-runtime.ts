@@ -952,7 +952,7 @@ export function machineRuntime(
       const result = thunk();
       return tuple(1000 * (globalThis.performance.now() - start), result);
     },
-    quantity: (x: number, u: string) => new Quantity(x, u),
+    quantity: (x: number, u: UnitExpression) => new Quantity(x, u),
     Negate: (x: unknown) =>
       x instanceof Quantity ? new Quantity(-x.value, x.unit) : math.Negate(x),
     Abs: (x: unknown) =>
@@ -965,7 +965,7 @@ export function machineRuntime(
       x instanceof Quantity && y instanceof Quantity
         ? new Quantity(x.value - y.as(x.unit).value, x.unit)
         : math.Subtract(x, y),
-    UnitConvert: (x: Quantity, u: string) => x.as(u),
+    UnitConvert: (x: Quantity, u: UnitExpression) => x.as(u),
     Multiply(...args: unknown[]) {
       return args.reduce((x, y) => {
         if (x instanceof Quantity && y instanceof Quantity)

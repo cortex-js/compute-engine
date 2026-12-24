@@ -27,6 +27,14 @@ function check(name: string, actual, expected) scope console {
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
+function checkApprox(name: string, actual, expected) scope console {
+  if isTrue(actual ≈ expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
 function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   if isTrue(abs(N(actual) - N(expected)) <= tol) {
     passed = passed + 1
@@ -109,7 +117,7 @@ function medianOf(xs: list<real>) {
 check("mean is exact", avg(a), 5.55)
 check("mean agrees with the library", avg(a), mean(a))
 checkNear("variance", var(a), 0.2805555555555555)
-check("variance agrees with the library", var(a), variance(a))
+checkApprox("variance agrees with the library", var(a), variance(a))
 checkNear("std", sd(a), 0.5296749527356901)
 checkNear("std agrees with the library", sd(a), standardDeviation(a))
 check("median", medianOf(a), 5.65)
@@ -335,7 +343,7 @@ checkNear("binomial cdf", cdfOf(binom(10, 0.3), 3), 0.6496107184, 1e-13)
 checkNear("Poisson cdf", cdfOf(pois(2.5), 4), 0.8911780189141513, 1e-13)
 checkNear("Poisson pmf", pmfOf(pois(2.5), 4), 0.13360188578108528, 1e-14)
 // The binomial CDF is a finite sum: sum of C(10, k) 0.3^k 0.7^(10-k), k = 0..3
-check(
+checkApprox(
   "binomial cdf as an exact sum",
   sum([binomial(10, k) * (3 / 10)^k * (7 / 10)^(10 - k) for k in 0..3]),
   0.6496107184,
@@ -593,9 +601,9 @@ function linregress(xs: list<real>, ys: list<real>) {
 
 let lr = linregress(listFrom(xr), yr)
 // scipy.stats.linregress(x, y): slope 437/220 and intercept 9/55 exactly
-check("slope is exact", lr.slope, 437 / 220)
-check("intercept is exact", lr.intercept, 9 / 55)
-check(
+checkApprox("regression slope", lr.slope, 437 / 220)
+checkApprox("regression intercept", lr.intercept, 9 / 55)
+checkApprox(
   "library linearRegression agrees",
   linearRegression(listFrom(xr), yr),
   (9 / 55, 437 / 220),

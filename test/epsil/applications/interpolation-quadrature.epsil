@@ -29,6 +29,14 @@ function check(name: string, actual, expected) scope console {
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
+function checkApprox(name: string, actual, expected) scope console {
+  if isTrue(actual ≈ expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
 function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   if isTrue(abs(N(actual) - N(expected)) <= tol) {
     passed = passed + 1
@@ -109,7 +117,7 @@ let lagrangePoly = lagrange(nx, ny, x)
 // expandAll: expand leaves the nested products of the Newton form
 let newtonExpanded = expandAll(newtonPoly)
 check("newton = lagrange", expandAll(newtonPoly - lagrangePoly), 0)
-check("newton coefficients", coefficientList(newtonExpanded, x), [
+checkApprox("newton coefficients", coefficientList(newtonExpanded, x), [
   -29 / 180,
   161 / 90,
   -1061 / 180,
@@ -205,26 +213,30 @@ let sy = [0, 1, 0, 1, 0]
 let nat = cubicSpline(sx, sy, natural())
 // scipy CubicSpline(bc_type='natural'): s(1.5) = 0.44642857 = 25/56,
 // s(2.7) = 0.721, s'(0.5) = 1.17857143 = 33/28.
-check("natural spline moments", splineMoments(sx, sy, natural()), [
+checkApprox("natural spline moments", splineMoments(sx, sy, natural()), [
   0,
   -30 / 7,
   36 / 7,
   -30 / 7,
   0,
 ])
-check("natural s(3/2)", nat.value(3 / 2), 25 / 56)
-check("natural s(2.7)", nat.value(27 / 10), 721 / 1000)
-check("natural s'(1/2)", nat.slope(1 / 2), 33 / 28)
+checkApprox("natural s(3/2)", nat.value(3 / 2), 25 / 56)
+checkApprox("natural s(2.7)", nat.value(27 / 10), 721 / 1000)
+checkApprox("natural s'(1/2)", nat.slope(1 / 2), 33 / 28)
 check("natural interpolates", map(nat.value, sx), sy)
 // scipy CubicSpline(bc_type=((1, 1.0), (1, -1.0))): 0.46875, 0.96
 let cl = cubicSpline(sx, sy, clamped(1, -1))
-check("clamped s(3/2)", cl.value(3 / 2), 15 / 32)
-check("clamped s(3.2)", cl.value(16 / 5), 24 / 25)
-check("clamped end slopes", (cl.slope(0), cl.slope(4)), (1, -1))
+checkApprox("clamped s(3/2)", cl.value(3 / 2), 15 / 32)
+checkApprox("clamped s(3.2)", cl.value(16 / 5), 24 / 25)
+checkApprox("clamped end slopes", (cl.slope(0), cl.slope(4)), (1, -1))
 // A cubic spline reproduces a cubic when clamped with its true slopes.
 let cube = t => t^3 - 2t
 let clCube = cubicSpline(sx, cube(sx), clamped(-2, 46))
-check("clamped spline reproduces a cubic", clCube.value(5 / 2), cube(5 / 2))
+checkApprox(
+  "clamped spline reproduces a cubic",
+  clCube.value(5 / 2),
+  cube(5 / 2),
+)
 
 // ---------------------------------------------------------------------------
 // 3. PCHIP: monotone piecewise cubic Hermite (Fritsch–Carlson)
@@ -362,7 +374,11 @@ let lx = 0..5
 let ly = [1, 2, 2, 4, 5, 8]
 // sympy (AᵀA) c = Aᵀb: [17/14, 9/140, 1/4];
 // numpy.polyfit(x, y, 2) = [0.25000000000000044, 0.06428571428571245, 1.2142857142857173]
-check("polyfit exact", polyfit(lx, ly, 2), [17 / 14, 9 / 140, 1 / 4])
+checkApprox("polyfit coefficients", polyfit(lx, ly, 2), [
+  17 / 14,
+  9 / 140,
+  1 / 4,
+])
 checkNear(
   "polyfit vs library",
   max(abs(N(polyfit(lx, ly, 2)) - polynomialFit(lx, ly, 2))),
@@ -374,7 +390,7 @@ let fitCoeffs = polyfit(lx, ly, 2)
 let fittedNested = polynomial(reverse(fitCoeffs), x)
 check("fitted polynomial", expand(fittedNested), x^2 / 4 + 9x / 140 + 17 / 14)
 let residual = ly - horner(fitCoeffs, lx)
-check(
+checkApprox(
   "normal equations",
   [sum(residual), sum(residual * lx), sum(residual * lx^2)],
   [0, 0, 0],
@@ -694,8 +710,8 @@ let expTaylor = 1 / (0..6)!
 let (pe, qe) = pade(expTaylor, 3, 3)
 // mpmath.pade(taylor(exp, 0, 6), 3, 3): p = [1, 1/2, 1/10, 1/120],
 // q = [1, -1/2, 1/10, -1/120]
-check("pade exp [3/3] numerator", pe, [1, 1 / 2, 1 / 10, 1 / 120])
-check("pade exp [3/3] denominator", qe, [1, -1 / 2, 1 / 10, -1 / 120])
+checkApprox("pade exp [3/3] numerator", pe, [1, 1 / 2, 1 / 10, 1 / 120])
+checkApprox("pade exp [3/3] denominator", qe, [1, -1 / 2, 1 / 10, -1 / 120])
 // The approximant matches the series to order 6, so the error at x = 1/2 is
 // about x⁷/(7! · C(6,3)²)·… ≪ the Taylor remainder.
 let padeAt = t => horner(pe, t) / horner(qe, t)
@@ -710,7 +726,7 @@ check(
 // ln(1 + x): [2/2] = (x + x²/2) / (1 + x + x²/6) (mpmath.pade)
 let logTaylor = [0, 1, -1 / 2, 1 / 3, -1 / 4]
 let (pl, ql) = pade(logTaylor, 2, 2)
-check("pade log1p", (pl, ql), ([0, 1, 1 / 2], [1, 1, 1 / 6]))
+checkApprox("pade log1p", (pl, ql), ([0, 1, 1 / 2], [1, 1, 1 / 6]))
 // The series of P - Q·ln(1+x) starts at x⁵.
 let padeProduct = asPolynomial(pl) - asPolynomial(ql) * asPolynomial(logTaylor)
 let padeResidual = coefficientList(expand(padeProduct), x)

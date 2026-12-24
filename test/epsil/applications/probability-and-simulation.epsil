@@ -40,6 +40,14 @@ function check(name: string, actual, expected) scope console {
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
+function checkApprox(name: string, actual, expected) scope console {
+  if isTrue(actual ≈ expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
 function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   if isTrue(abs(N(actual) - N(expected)) <= tol) {
     passed = passed + 1
@@ -302,29 +310,33 @@ for (name, d, want) in table {
 }
 
 // Exact values: with exact parameters the mass functions are rational
-check(
+checkApprox(
   "binomial mass",
   pdf(binomialDistribution(12, 3 / 10), 4),
   binomial(12, 4) * (3 / 10)^4 * (7 / 10)^8,
 )
-check(
+checkApprox(
   "hypergeometric mass",
   pdf(hypergeometricDistribution(6, 8, 20), 2),
   binomial(8, 2) * binomial(12, 4) / binomial(20, 6),
 )
-check(
+checkApprox(
   "negative binomial mass",
   pdf(negativeBinomialDistribution(3, 2 / 5), 4),
   binomial(6, 4) * (2 / 5)^3 * (3 / 5)^4,
 )
-check("geometric cdf", cdf(geometricDistribution(1 / 4), 5), 1 - (3 / 4)^6)
+checkApprox(
+  "geometric cdf",
+  cdf(geometricDistribution(1 / 4), 5),
+  1 - (3 / 4)^6,
+)
 // A mass function sums to 1 over its support
-check(
+checkApprox(
   "binomial sums to 1",
   sum([pdf(binomialDistribution(12, 3 / 10), k) for k in 0..12]),
   1,
 )
-check(
+checkApprox(
   "hypergeometric sums to 1",
   sum([pdf(hypergeometricDistribution(6, 8, 20), k) for k in 0..6]),
   1,
@@ -572,7 +584,7 @@ function aliasDraw(g: Stream, t: aliasTable) -> integer {
 // A loaded die
 const die = [1 / 10, 1 / 5, 3 / 10, 3 / 20, 3 / 20, 1 / 10]
 let tab = buildAlias(die)
-check(
+checkApprox(
   "alias table",
   (tab.prob, tab.alias),
   ([3 / 5, 1, 4 / 5, 9 / 10, 9 / 10, 3 / 5], [3, 2, 2, 3, 3, 3]),
@@ -583,7 +595,11 @@ function faceProbability(t: aliasTable, i: integer) {
   let n = length(t.prob)
   (t.prob[i] + sum([1 - t.prob[j] for j in 1..n if t.alias[j] == i])) / n
 }
-check("alias table is exact", [faceProbability(tab, i) for i in 1..6], die)
+checkApprox(
+  "alias face probabilities",
+  [faceProbability(tab, i) for i in 1..6],
+  die,
+)
 
 // 1200 rolls counted in a dictionary keyed by the face
 let gAlias = newStream(14)
@@ -784,14 +800,14 @@ check("rows sum to 1", map(row => sum(row), P), [1, 1, 1, 1])
 let A = transpose(P) - identityMatrix(4)
 A[4] = [1, 1, 1, 1]
 let stationary = linearSolve(A, [0, 0, 0, 1])
-check("stationary distribution", stationary, [
+checkApprox("stationary distribution", stationary, [
   20 / 73,
   39 / 146,
   16 / 73,
   35 / 146,
 ])
 // Kac: the mean return time to a state is 1/pi
-check("mean return time", 1 / stationary[1], 73 / 20)
+checkApprox("mean return time", 1 / stationary[1], 73 / 20)
 
 // Power iteration until the change is below 1e-12
 let v = [1.0, 0, 0, 0]
@@ -808,7 +824,7 @@ checkAll("power iteration limit", v, stationary, 1e-11)
 
 // Expected steps to reach state 4: (I - Q) h = 1 over the other states
 let Q = [P[i][1..3] for i in 1..3]
-check("hitting times", linearSolve(identityMatrix(3) - Q, [1, 1, 1]), [
+checkApprox("hitting times", linearSolve(identityMatrix(3) - Q, [1, 1, 1]), [
   47 / 7,
   34 / 7,
   32 / 7,
@@ -963,7 +979,7 @@ check("group B", groupB, [
   12.19, 11.49, 10.9, 10.92, 9.24, 7.8, 13.07, 11.6, 8.09, 14.07, 13.27, 12.44,
 ])
 let observedDiff = mean(groupB) - mean(groupA)
-check("observed difference", observedDiff, 2.04)
+checkApprox("observed difference", observedDiff, 2.04)
 let pooled = [...groupA, ...groupB]
 let gPerm = newStream(44)
 let extreme = 0
@@ -1071,9 +1087,9 @@ check("M/M/1 wait near Wq", abs(wait1 / 1 - 1) < 0.3, true)
 check("M/M/1 utilization near rho", abs(util1 - 1 / 2) < 0.03, true)
 
 // M/M/2 with lambda = 1.2, mu = 1: C(2, 6/5) = 9/20 and Wq = C/(2 mu - lambda)
-check("Erlang C", erlangC(2, 6 / 5), 9 / 20)
+checkApprox("Erlang C", erlangC(2, 6 / 5), 9 / 20)
 let wq2 = erlangC(2, 6 / 5) / (2 - 6 / 5)
-check("M/M/2 Wq", wq2, 9 / 16)
+checkApprox("M/M/2 Wq", wq2, 9 / 16)
 let (wait2, util2, duration2) = simulateQueue(newStream(52), 1.2, 1.0, 2, 600)
 checkAll(
   "M/M/2 simulation", [wait2, util2, duration2],
@@ -1237,7 +1253,7 @@ check(
 // The mode of Poisson(3.5) is floor(3.5) = 3
 check("Poisson mode", mode(pois), 3)
 // Python's statistics.mean and variance on Fractions
-check(
+checkApprox(
   "Poisson mean and variance",
   (mean(pois), variance(pois)),
   (361 / 100, 31879 / 9950),

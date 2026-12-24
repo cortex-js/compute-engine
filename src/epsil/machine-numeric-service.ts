@@ -15,6 +15,9 @@ import { list } from './machine-lists.js';
 export function numericProvider() {
   const ce = new ComputeEngine({ precision: 'machine' });
   ce.jit = 'off';
+  // Project before conversion. A row can outlive the numerical call,
+  // but its metadata must not keep it or the Core expression alive.
+  const denominators = new WeakMap<unknown[], number[]>();
   function operand(x: unknown): Expression {
     if (list(x)) return ce.function('List', x.map(operand));
     if (typeof x !== 'number' || !Number.isFinite(x))
@@ -35,15 +38,31 @@ export function numericProvider() {
     const definition = binding && 'operator' in binding && binding.operator;
     const bounds = definition && numericService(definition);
     if (!bounds) throw new TypeError('Missing numerical service ' + name);
-    if (name === 'GCD')
-      return (a: unknown, b: unknown) =>
-        typeof a === 'number' && typeof b === 'number'
-          ? realGcd(a, b)
-          : result(ce.function(name, [operand(a), operand(b)]).evaluate());
     const invoke = (args: unknown[], modulus?: number) => {
       if (args.length < bounds[0] || args.length > bounds[1])
         throw new TypeError('Unexpected arity for ' + name);
+      if (bounds[2] === 'basis') {
+        const row = args[0];
+        const values = list(row) && denominators.get(row);
+        if (!values) throw new TypeError('Expected a kernel basis row.');
+        if (!values.every(Number.isSafeInteger))
+          throw new RangeError('Expected safe integer denominators.');
+        return values.slice();
+      }
+      if (name === 'GCD' && args.length === 2 &&
+          typeof args[0] === 'number' && typeof args[1] === 'number')
+        return realGcd(args[0],args[1]);
       const call = ce.function(name, args.map(operand));
+      if (name === 'Kernel') {
+        const basis = call.evaluate();
+        if (!isFunction(basis, 'List')) throw new TypeError('Expected a basis.');
+        return basis.ops.map((row) => {
+          if (!isFunction(row, 'List')) throw new TypeError('Expected a basis row.');
+          const vector = row.ops.map(result);
+          denominators.set(vector, row.ops.map((x) => x.denominator.re));
+          return vector;
+        });
+      }
       if (modulus !== undefined) {
         // Project the remainder while Core still owns the integer. An
         // intervening conversion to binary64 could discard the low bits.

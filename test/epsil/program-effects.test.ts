@@ -17,7 +17,7 @@ function fixture(file: string) {
     'utf8'
   );
   const start = text.indexOf('let passed = 0');
-  const end = text.indexOf('function checkNear(');
+  const end = text.search(/^function check(Approx|Near)\(/m);
   const summary = text.match(
     /^"\{passed\} passed, \{length\(failures\)\} failed"$/m
   )?.[0];

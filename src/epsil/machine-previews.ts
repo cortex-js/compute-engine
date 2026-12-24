@@ -552,6 +552,12 @@ export function planPreviews({
     });
   }
 
+  // Direct named arguments are admitted only in their declared
+  // position. Attach preview marks to the value emitted at the call.
+  function actual(x: Node) {
+    return operator(x) === 'NamedArgument' ? operands(x)[1] : x;
+  }
+
   /** The name of a parameter with a type or a default value. */
   function parameterName(param: Node): Node {
     while (['Typed', 'Optional'].includes(operator(param)))
@@ -600,7 +606,7 @@ export function planPreviews({
       if (!args) return;
       if (!operator(call) || args.some((x) => operator(x) === 'Spread')) return;
       const given = args[position] !== undefined;
-      const node = given ? args[position] : initial;
+      const node = given ? actual(args[position]) : initial;
       if (!node) return;
       result.push({ node, given });
     }
@@ -1053,7 +1059,7 @@ export function planPreviews({
     env: Environment
   ): Views | undefined {
     if (args.some((x) => operator(x) === 'Spread')) return;
-    const values = args.map((x) => valueOf(x, env));
+    const values = args.map((x) => valueOf(actual(x), env));
     return resultOf(references.get(n)!, values);
   }
 

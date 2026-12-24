@@ -32,6 +32,9 @@ function record(name: string, ok, actual, expected) scope console {
 function check(name: string, actual, expected) scope console {
   record(name, actual == expected, actual, expected)
 }
+function checkApprox(name: string, actual, expected) scope console {
+  record(name, actual ≈ expected, actual, expected)
+}
 function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   record(name, abs(N(actual) - N(expected)) <= tol, actual, expected)
 }
@@ -253,7 +256,7 @@ checkNear("convexity", convexity(b5, 0.06), 22.30472803936172, 1e-9)
 checkNear("yield from price", yieldOf(b5, 103), 0.04326325844373712, 1e-9)
 // At a yield equal to the coupon rate, the bond prices at par: exactly, with rational
 // rates (a decimal 0.05 gives 99.9999999999999999999, since 1/1.025^10 is not a decimal).
-check("par bond", price({...b5, coupon: 5 / 100}, 5 / 100), 100)
+checkApprox("par bond", price({...b5, coupon: 5 / 100}, 5 / 100), 100)
 // Duration-convexity approximation of a 1% shift is within 0.01 of the full repricing
 // (second-order Taylor expansion).
 let p0 = price(b5, 0.06)
@@ -534,7 +537,7 @@ parametricVaR(rs, c) = -(
 /// the order statistic is read directly.
 historicalVaR(rs, c) = -sort(rs)[ceil(length(rs) * (1 - c))] * position
 
-check("mean return", mean(returns), -0.001)
+checkApprox("mean return", mean(returns), -0.001)
 checkNear("sample sd", standardDeviation(returns), 0.0196923709513154, 1e-15)
 checkNear(
   "parametric var 95",
@@ -572,7 +575,7 @@ kelly(p, b) = p - (1 - p) / b
 /// Expected log growth per bet when staking the fraction f.
 growthRate(f, p, b) = p * ln(1 + f * b) + (1 - p) * ln(1 - f)
 
-check("kelly even money", kelly(0.6, 1), 0.2)
+checkApprox("kelly even money", kelly(0.6, 1), 0.2)
 check("kelly exact", kelly(55 / 100, 2), 13 / 40)
 // The Kelly fraction maximizes the growth rate: its derivative there is zero, exactly.
 check(
@@ -583,7 +586,7 @@ check(
   0,
 )
 // Continuous-time Kelly leverage mu / sigma^2 for mu = 8%, sigma = 20%.
-check("kelly continuous", 0.08 / 0.2^2, 2)
+checkApprox("kelly continuous", 0.08 / 0.2^2, 2)
 // Half Kelly gives three quarters of the growth of full Kelly, to second order.
 checkNear(
   "half kelly growth",

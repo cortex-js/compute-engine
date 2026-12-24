@@ -1,3 +1,4 @@
+import { prepareSystem } from './machine-ode.js';
 import { Complex } from 'complex.js';
 import { ComputeEngine, isFunction, isNumber } from '../compute-engine.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
@@ -90,7 +91,7 @@ export function prepareCoreCalls(
 ) {
   const { bindings, id, op, parents, references } = facts;
   const constants = new Map<Node, number>();
-  const vectors = new Map<Node, number[]>();
+  const vectors = new Map<Node, number[] | ReturnType<typeof prepareSystem>>();
   const sites = new Map<Node, { slot: number; inputs?: Node[] }>();
   const bound = new Set<Node>();
   const calls: ((services: EquationServices, ...args: number[]) => Root[])[] = [];
@@ -120,6 +121,10 @@ export function prepareCoreCalls(
   }
   for (const n of references.keys()) {
     const head = op(n);
+    if (head === 'NDSolve' && facts.library(n)) {
+      vectors.set(n, prepareSystem(n, facts));
+      continue;
+    }
     if (head === 'ContinuedFraction' && facts.library(n)) {
       // Rounding an irrational before expansion can change the length
       // and even the last term of the requested prefix.

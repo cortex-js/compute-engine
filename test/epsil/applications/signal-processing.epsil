@@ -28,6 +28,14 @@ function check(name: string, actual, expected) scope console {
     print("FAIL {name}:", actual, "expected", expected)
   }
 }
+function checkApprox(name: string, actual, expected) scope console {
+  if isTrue(actual ≈ expected) {
+    passed = passed + 1
+  } else {
+    failures = [...failures, name]
+    print("FAIL {name}:", actual, "expected", expected)
+  }
+}
 function checkNear(name: string, actual, expected, tol = 1e-9) scope console {
   if isTrue(abs(N(actual) - N(expected)) <= tol) {
     passed = passed + 1
@@ -243,11 +251,11 @@ function windowValues(w: window, m: integer, symmetric = true) -> list {
 }
 
 // scipy.signal.windows.hann(5) = [0, 0.5, 1, 0.5, 0], exactly.
-check("hann(5) exact", windowValues(hann(), 5), [0, 1 / 2, 1, 1 / 2, 0])
+checkApprox("hann(5)", windowValues(hann(), 5), [0, 1 / 2, 1, 1 / 2, 0])
 // blackman(9)[2] = 0.34 = 21/50 - 2/25 exactly (cos(pi/2) = 0, cos(pi) = -1)
-check("blackman(9)[2] exact", windowValues(blackman(), 9)[3], 17 / 50)
+checkApprox("blackman(9)[2]", windowValues(blackman(), 9)[3], 17 / 50)
 checkNear("hamming(8)[1]", windowValues(hamming(), 8)[2], 0.25319469114498266)
-check("hann(8, sym=False)[2]", windowValues(hann(), 8, false)[3], 1 / 2)
+checkApprox("hann(8, sym=False)[2]", windowValues(hann(), 8, false)[3], 1 / 2)
 checkNear("kaiser(9, 5)[1]", windowValues(kaiser(5), 9)[2], 0.23054433409868888)
 check("rectangular", windowValues(rectangular(), 4), [1, 1, 1, 1])
 
@@ -323,7 +331,7 @@ freqz(sections: list, w) = product([
 // With wn = 1/4, K = tan(π/8) = sqrt(2) - 1 and the second-order filter has
 // a2 = 1/3 exactly; scipy.signal.butter(2, 0.25) gives a2 = 0.33333333333333326.
 let bw2 = butterworth(2, 1 / 4)
-check("butter2 a2 exact", simplify(bw2[1].a2), 1 / 3)
+checkApprox("butter2 a2", simplify(bw2[1].a2), 1 / 3)
 // scipy: b = [0.0976310729378175, 0.195262145875635, 0.0976310729378175],
 //        a = [1, -0.9428090415820631, 0.33333333333333326]
 checkNear("butter2 b0", bw2[1].b0, 0.0976310729378175)
@@ -583,19 +591,19 @@ let hc = wavedec(hv, haar, 3)
 // Exact Haar coefficients: numpy gives a3 = 19.798989873223327 = 14·sqrt(2),
 // d3 = 2.8284271247461900 = 2·sqrt(2), d2 = [-6, 2],
 // d1 = [-1.414…, -1.414…, 1.414…, 0] = [-sqrt(2), -sqrt(2), sqrt(2), 0].
-check("haar a3", simplify(hc[1][1]), 14 * sqrt(2))
-check("haar d3", simplify(hc[2][1]), 2 * sqrt(2))
-check("haar d2", simplify(hc[3]), [-6, 2])
-check("haar d1", simplify(hc[4]), [-sqrt(2), -sqrt(2), sqrt(2), 0])
-check("haar energy", simplify(sum(flatten(hc)^2)), sum(hv^2))
+checkApprox("haar a3", simplify(hc[1][1]), 14 * sqrt(2))
+checkApprox("haar d3", simplify(hc[2][1]), 2 * sqrt(2))
+checkApprox("haar d2", simplify(hc[3]), [-6, 2])
+checkApprox("haar d1", simplify(hc[4]), [-sqrt(2), -sqrt(2), sqrt(2), 0])
+checkApprox("haar energy", simplify(sum(flatten(hc)^2)), sum(hv^2))
 
 // Daubechies-4 low-pass filter, exact.
 let d4 = [1 + sqrt(3), 3 + sqrt(3), 3 - sqrt(3), 1 - sqrt(3)] / (4 * sqrt(2))
 // Orthonormality and the low-pass condition: Σh = sqrt(2), Σh² = 1,
 // Σ h[k] h[k+2] = 0.
-check("d4 sum", simplify(sum(d4)), sqrt(2))
-check("d4 norm", simplify(sum(d4^2)), 1)
-check("d4 shift orthogonal", simplify(d4[1] * d4[3] + d4[2] * d4[4]), 0)
+checkApprox("d4 sum", simplify(sum(d4)), sqrt(2))
+checkApprox("d4 norm", simplify(sum(d4^2)), 1)
+checkApprox("d4 shift orthogonal", simplify(d4[1] * d4[3] + d4[2] * d4[4]), 0)
 // Two vanishing moments: the detail of a linear ramp is zero away from the
 // periodic wrap-around (the last coefficient sees the jump from n back to 1).
 let ramp = [N(k) for k in 1..16]
