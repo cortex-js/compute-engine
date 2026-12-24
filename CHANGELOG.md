@@ -126,6 +126,16 @@
 
 ### Resolved Issues
 
+- **A calculus operator reads the value of a variable in a called function when
+  the formula also contains that variable** (CE-4537). With
+  `function g(a) { let c = a; let f = z => z + c; D(f(x) + c, x) }`, `g(x)` was
+  `1` and is now `2`, because `f(x)` is `x + x`. With
+  `integrate(f(x) + c, (x, 0, 1))`, it was `2x + 1/2` and is now `x + 1`. The same
+  applies to `limit`, `solve` and `NSolve`: with `let c = x` and `f(z) = z + c`,
+  `solve(f(x) + c == 4, x)` was `[-2c + 4]` and is now `[-1/2 * c + 2]`. A
+  derivative or an integral inside another one in the same variable also reads the
+  value: `D(D(f(x)^2, x), x)` was `2` and is now `8`.
+
 - **A function literal given as MathJSON in the `evaluate` or `derivative` key of
   `ce.declare()` reads its names in the scope of the declaration** (CE-4497). A
   derivative read them in the scope of the caller. With

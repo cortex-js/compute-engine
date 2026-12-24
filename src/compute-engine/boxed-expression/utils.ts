@@ -2353,7 +2353,10 @@ export function resolveBoundSymbols(
    * name of `protect`, as a symbol or through the body of a called user
    * function (`namesReadByCalledFunctions()`). Another symbol keeps its
    * name. */
-  onlyReadingProtected = false
+  onlyReadingProtected = false,
+  /** The variables of the calculus operator whose formula is `expr`, when
+   * `expr` is the function literal of the formula or the block in it. */
+  formulaVariables: ReadonlySet<string> = EMPTY_NAME_SET
 ): Expression {
   if (isSymbol(expr)) {
     const name = expr.symbol;
@@ -2409,11 +2412,55 @@ export function resolveBoundSymbols(
   // `f(p, x) := Expand(D(p, x))`, `f(t³, 2)` is `D(t³, x)`, not `D(t³, 2)`.
   // They are not binder names: a symbol whose value reads them is replaced.
   const kept = withCalculusVariables(expr, protect);
-  const resolved = mapOperandsUnderBinders(expr, binderNames, (op, names) =>
-    resolveBoundSymbols(op, kept, seen, names, onlyReadingProtected)
-  );
+  let keptInFormula = kept;
+  if (onlyReadingProtected) {
+    const variables = calculusVariables(expr);
+    if (variables.size > 0) {
+      formulaVariables = variables;
+      // The point of a limit is outside the scope of its parameter.
+      keptInFormula = new Set([...kept, ...variables]);
+    }
+  }
+  const resolved = mapOperandsUnderBinders(expr, binderNames, (op, names) => {
+    const isFormula =
+      op === ops[0] && (isFunction(op, 'Function') || isFunction(op, 'Block'));
+    return resolveBoundSymbols(
+      op,
+      op === ops[0] ? keptInFormula : kept,
+      seen,
+      // A name that a binder around `expr` binds too stays bound.
+      withoutNames(names, formulaVariables, binderNames),
+      onlyReadingProtected,
+      isFormula ? formulaVariables : EMPTY_NAME_SET
+    );
+  });
   if (resolved.every((op, i) => op === ops[i])) return expr;
   return rebuildCall(expr, resolved);
+}
+
+/** `names` without the names of `removed` that are not in `kept`. */
+function withoutNames(
+  names: ReadonlySet<string>,
+  removed: ReadonlySet<string>,
+  kept: ReadonlySet<string>
+): ReadonlySet<string> {
+  if (removed.size === 0 || names === kept) return names;
+  return new Set([...names].filter((n) => !removed.has(n) || kept.has(n)));
+}
+
+/** The variables of the call `expr` of the library `D`, `Integrate` or `Limit`
+ * (`withCalculusVariables()`). The variable of a `Limit` of a function literal is
+ * the parameter of the literal. */
+function calculusVariables(
+  expr: Expression & FunctionInterface
+): ReadonlySet<string> {
+  if (
+    expr.operator === 'Limit' &&
+    isLibraryOperator(expr) &&
+    isFunction(expr.op1, 'Function')
+  )
+    return new Set(boundVariableNames(expr.op1));
+  return withCalculusVariables(expr, EMPTY_NAME_SET);
 }
 
 /**

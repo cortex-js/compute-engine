@@ -63,7 +63,6 @@ import {
   collectBinderNames,
   inlineCallsReadingNames,
   inlineLambdaApplications,
-  readValuesAndCalls,
   holdsLiteralReadingTwice,
   namesReadByCalledFunctions,
   userFunctionLiteral,
@@ -250,8 +249,8 @@ import {
   memoizedDerivativeResult,
   memoizedPartialDerivative,
   substituteParameters,
-  withEvaluatedCalls,
-  withEvaluatedCallsInDerivatives,
+  expandHiddenReads,
+  withCoefficientsApart,
   constantSymbolDerivativeType,
   stripNumericRangesThroughAliases,
 } from '../symbolic/derivative.js';
@@ -15009,30 +15008,20 @@ function expandFormulaCalls(
   names: readonly string[],
   derivative = false
 ): Expression | null | undefined {
-  const hidden = namesReadByCalledFunctions(
-    expr,
-    false,
-    derivative ? 'derivative' : 'values'
-  );
-  if (names.some((name) => hidden.has(name))) {
-    let expanded = readValuesAndCalls(expr, names, 'calculus');
-    // A body of several statements cannot be written in place of its call.
-    // For a derivative, the value of the call can.
-    if (expanded === null) {
-      const evaluated = derivative
-        ? withEvaluatedCalls(expr, names)
-        : withEvaluatedCallsInDerivatives(expr, names);
-      if (evaluated !== expr)
-        expanded = readValuesAndCalls(evaluated, names, 'calculus');
-    }
-    // A call that binds the point variable as a parameter can remain
-    // unchanged: fp(x) with fp := x ↦ D(x³, x). Renaming the inner x
-    // before the substitution would give the derivative zero.
-    if (derivative && expanded !== null) {
-      const left = namesReadByCalledFunctions(expanded, false, 'derivative');
-      if (names.some((name) => left.has(name))) return null;
-    }
-    return expanded === expr ? undefined : expanded;
+  // The bodies of the called functions read the coefficients of the formula.
+  // With no such body, no value is read: a constant can call host code.
+  const mode = derivative ? 'derivative' : 'values';
+  if (
+    namesReadByCalledFunctions(expr).size > 0 ||
+    namesReadByCalledFunctions(expr, false, mode).size > 0
+  ) {
+    const expanded = withCoefficientsApart(expr, (formula) => {
+      const hidden = namesReadByCalledFunctions(formula, false, mode);
+      return names.some((name) => hidden.has(name))
+        ? expandHiddenReads(formula, names, derivative)
+        : undefined;
+    });
+    if (expanded !== undefined) return expanded === expr ? undefined : expanded;
   }
   return derivative ? undefined : inlineCallsReadingNames(expr, names);
 }

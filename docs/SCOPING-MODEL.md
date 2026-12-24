@@ -806,6 +806,19 @@ hold the binding of `c`, but does not bind it (`namesReadIn()`,
 uses the value of the called function when its body has several statements
 (`withEvaluatedCalls()`, `symbolic/derivative.ts`).
 
+A name can be a coefficient of the formula and be read by a called body too. The
+one that is written in the formula stays a name, and the body reads the value:
+with `c := x` and `f := z ↦ z + c`, `D(f(x) + c, x)` is `2`,
+`∫_0^1 (f(x) + c) dx` is `c + 1`, and `Solve(f(x) + c = 4, x)` is `[2 − c/2]`.
+The written coefficients have temporary names while the bodies are read
+(`withCoefficientsApart()`, `symbolic/derivative.ts`). The formula stays
+unevaluated when a called body has a `D`, a `Series` or an indefinite `Integrate`
+in a variable with the name of such a coefficient, or when the value of a name of
+the body cannot be written in its place (`holdsUnreadValue()`). The variable of
+a nested `D`, `Integrate` or `Limit` is not a binder of the value
+(`resolveBoundSymbols()`): `D(D(f(x)^2, x), x)` is `8`, and `D(∫ f(x) dx, x)` is
+`2x`.
+
 `Integrate`, `Limit` and `Solve` read a body by inlining it
 (`inlineCallsReadingNames()` and `reduceTransformerHead()`,
 `boxed-expression/utils.ts`), and build the operator again on the result,

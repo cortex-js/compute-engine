@@ -12,7 +12,11 @@ import {
   typeMayHoldNumber,
 } from '../boxed-expression/matrix-operand.js';
 import { restrictionParts } from '../boxed-expression/conditional-value.js';
-import { inFormulaCaller } from '../boxed-expression/hidden-values.js';
+import {
+  inFormulaCaller,
+  isEnclosingCoefficient,
+  valueIsHidden,
+} from '../boxed-expression/hidden-values.js';
 import {
   holdsSpreadInBinder,
   withSpreadsWrittenOut,
@@ -66,9 +70,12 @@ import {
   isTransformerCall,
   reduceClosedFormCall,
   ownBoundNames,
+  readValuesAndCalls,
   renameBinderCapturingCalls,
+  resolveBoundSymbols,
   withValueShield,
   functionLiteralOfSymbol,
+  valueDefinitionOfOccurrence,
   isImpureHostDefinition,
   callsImpureHostOperator,
 } from '../boxed-expression/utils.js';
@@ -1222,6 +1229,147 @@ export function withEvaluatedCalls(
     },
     renamedCapturingBinder
   );
+}
+
+/**
+ * `read(expr)`, where `read` puts the bodies of the called functions in the
+ * formula `expr`, with the values of the coefficients of the formula visible to
+ * these bodies. The result of `read` is given back when it is `null` or
+ * `undefined`.
+ *
+ * A coefficient that is written in the formula stays a name, but a body that
+ * reads the same variable reads its value: with
+ * `g(a) = { let c = a; let f = z => z + c; D(f(x) + c, x) }`, the formula of
+ * `g(x)` is `x + x + c`. Both occurrences have one definition, so the written
+ * coefficients have temporary names while `read` runs.
+ *
+ * `null` when a called function has a derivative or an indefinite integral in a
+ * variable with the name of a coefficient: that variable cannot be told apart
+ * from the coefficient in an argument of the call.
+ */
+export function withCoefficientsApart(
+  expr: Expression,
+  read: (expr: Expression) => Expression | null | undefined
+): Expression | null | undefined {
+  const ce = expr.engine;
+  const written: Record<string, Expression> = {};
+  const result = inFormulaCaller(() => {
+    // The temporary name of each coefficient, by its definition.
+    const temporaries = new Map<object, string>();
+    const names = new Set<string>();
+    ce.pushScope();
+    try {
+      const apart = rewriteWithBinders(expr, (symbol) => {
+        const def = valueDefinitionOfOccurrence(symbol);
+        if (!def || !isEnclosingCoefficient(def) || valueIsHidden(def))
+          return symbol;
+        let name = temporaries.get(def);
+        if (name === undefined) {
+          name = ce.temporaryName('coefficient', expr);
+          ce.declare(name, def.type.type);
+          temporaries.set(def, name);
+          written[name] = symbol;
+          names.add(symbol.symbol);
+        }
+        return ce.symbol(name);
+      });
+      const result = read(apart);
+      if (!result) return result;
+      if (names.size > 0) {
+        const own = new Set(apart.subexpressions);
+        const clashes = (e: Expression) =>
+          !own.has(e) &&
+          [...(pointVariableNames(e) ?? [])].some((name) => names.has(name));
+        if (reaches(apart, clashes)) return null;
+      }
+      return result === apart ? expr : result;
+    } finally {
+      ce.popScope();
+    }
+  });
+  // The names are put back with the values of the coefficients hidden again.
+  if (!result || result === expr || Object.keys(written).length === 0)
+    return result;
+  return result.subs(written);
+}
+
+/**
+ * The equation `expr` with the calls that read one of the unknowns `names`
+ * replaced by their bodies, when a body reads one of the `coefficients` too
+ * (`withCoefficientsApart()`): with `c := x` and `f := z ↦ z + c`, the equation
+ * `f(x) + c = 4` is `x + x + c = 4`. `undefined` when there is no such call, and
+ * `null` when one cannot be replaced.
+ */
+export function readCoefficientsOfCalls(
+  expr: Expression,
+  names: ReadonlyArray<string>,
+  coefficients: ReadonlyArray<string>
+): Expression | null | undefined {
+  // Without a coefficient in a body, the solver reads the calls itself.
+  const read = namesReadByCalledFunctions(expr);
+  if (!coefficients.some((name) => read.has(name))) return undefined;
+  return withCoefficientsApart(expr, (formula) => {
+    const hidden = namesReadByCalledFunctions(formula, false, 'values');
+    return names.some((name) => hidden.has(name))
+      ? expandHiddenReads(formula, names, false)
+      : undefined;
+  });
+}
+
+/** `expr` with the calls that read one of the `names` through a stored formula
+ * replaced (`expandFormulaCalls()`, `library/calculus.ts`), or `null` when one cannot be. */
+export function expandHiddenReads(
+  expr: Expression,
+  names: readonly string[],
+  derivative: boolean
+): Expression | null {
+  const read = (formula: Expression): Expression | null => {
+    const result = readValuesAndCalls(formula, names, 'calculus');
+    return result && holdsUnreadValue(result, names) ? null : result;
+  };
+  let expanded = read(expr);
+  // A body of several statements cannot be written in place of its call, and a
+  // value cannot be read under a nested operator in its variable. For a
+  // derivative, the value of the call can.
+  if (expanded === null) {
+    const evaluated = derivative
+      ? withEvaluatedCalls(expr, names)
+      : withEvaluatedCallsInDerivatives(expr, names);
+    if (evaluated !== expr) expanded = read(evaluated);
+  }
+  // A call that binds the point variable as a parameter can remain
+  // unchanged: fp(x) with fp := x ↦ D(x³, x). Renaming the inner x
+  // before the substitution would give the derivative zero.
+  if (derivative && expanded !== null) {
+    const left = namesReadByCalledFunctions(expanded, false, 'derivative');
+    if (names.some((name) => left.has(name))) return null;
+  }
+  return expanded;
+}
+
+/**
+ * Whether `expr`, a formula whose written coefficients have temporary names
+ * (`withCoefficientsApart()`), holds the name of a coefficient that a called body
+ * brought in and whose value reads one of the `names` or the variable of a nested
+ * operator. Such a name is left under a binder of a name of the value: with
+ * `c := k*x` and `f := z ↦ Σ_{k=1}^{2} k·c·z`, the `c` of `f` stays under the sum.
+ * It would be taken for the written `c`.
+ */
+function holdsUnreadValue(
+  expr: Expression,
+  names: ReadonlyArray<string>
+): boolean {
+  const variables = new Set([...names, ...innerPointVariables(expr)]);
+  return expr.subexpressions.some((e) => {
+    if (!isSymbol(e)) return false;
+    const def = valueDefinitionOfOccurrence(e);
+    return (
+      def !== undefined &&
+      isEnclosingCoefficient(def) &&
+      !valueIsHidden(def) &&
+      resolveBoundSymbols(e, variables, undefined, undefined, true) !== e
+    );
+  });
 }
 
 /** `node` with new names for the variables that would capture a name read by a

@@ -825,6 +825,165 @@ describe('CE-4535: a branch with braces reads the formula of the caller', () => 
   });
 });
 
+describe('CE-4537: a coefficient of the formula that a called function reads too', () => {
+  test('the witness', () => {
+    const printed: string[] = [];
+    const ce = new ComputeEngine();
+    ce.effects = {
+      console: {
+        log: (line) => void printed.push(line),
+        readLine: () => undefined,
+      },
+    };
+    const { diagnostics } = executeEpsil(
+      ce,
+      [
+        'function g(a) { let c = a; let f = z => z + c; D(f(x) + c, x) }',
+        'print(g(x))',
+        'function h(a) { let c = a; let f = z => z + c; integrate(f(x) + c, (x, 0, 1)) }',
+        'print(h(x))',
+      ].join('\n')
+    );
+    expect(diagnostics).toEqual([]);
+    expect(printed).toEqual(['2', 'x + 1']);
+  });
+
+  // The written `c` stays a name, and `f` reads its value.
+  test.each([
+    ['D(f(x) + c, x)', '2'],
+    ['D(c*f(x), x)', '2c'],
+    ['D(f(c), x)', '1'],
+    ['D([f(x) + c, c*x], x)', '[2,c]'],
+    ['D(sum(f(x)*c*k, (k, 1, 3)), x)', '12c'],
+    ['integrate(f(x) + c, (x, 0, 1))', 'c + 1'],
+    ['integrate(f(x) + c, x)', 'x^2 + c * x'],
+    ['limit(f(x) + c, x, 2)', 'c + 4'],
+    // The call is under a nested operator in the same variable.
+    ['limit(D(f(x)*c, x)*f(x), x, 2)', '8c'],
+    ['integrate(D(f(x)*c, x)*f(x), (x, 0, 1))', '2c'],
+    ['D(D(f(x)*c, x)*f(x), x)', '4c'],
+    ['D(D(f(x)^2, x), x)', '8'],
+    ['integrate(D(f(x) + 1, x), (x, 0, 1))', '2'],
+    ['D(integrate(f(x) + c, x), x)', 'c + 2x'],
+    ['integrate(integrate(f(x), x), (x, 0, 1))', '1/3'],
+    ['integrate(limit(f(x)*x, x, 2)*f(x), (x, 0, 1))', '8'],
+    ['integrate(integrate(f(x)*c, (x, 0, 1))*x, (x, 0, 1))', '1/2 * c'],
+    ['solve(D(f(x)^2, x) + c == 4, x)', '[-1/8 * c + 1/2]'],
+    // The index of a sum is not the `x` of the value of `c`.
+    ['D(sum(f(x), (x, 1, 3)) + f(x), x)', '5'],
+    ['solve(f(x) + c == 4, x)', '[-1/2 * c + 2]'],
+    ['NSolve(f(x) + c == 4, x)', '[-0.5 * c + 2]'],
+    ['solve([f(x) + y == 4, c + y == 1], [x, y])', '[(1/2 * (c + 3), 1 - c)]'],
+  ])('a program variable: %s', (body, expected) => {
+    expect(run(`let c = x\nf(z) = z + c\n${body}`)).toBe(expected);
+  });
+
+  test.each([
+    ['z => z + c', 'D(f(x) + c, x)', 'x^2', '2x + 1'],
+    ['z => z + c', 'D(f(x) + c, x)', 'y', '1'],
+    ['z => z + c', 'limit(f(x) + c, x, 2)', 'x', 'x + 4'],
+    ['z => z*c', 'solve(f(x) + c == 4, x)', 'x', '[sqrt(4 - x),-sqrt(4 - x)]'],
+    ['z => { let w = z; w + c }', 'D(f(x) + c, x)', 'x', '2'],
+  ])('a local: f = %s, %s with %s', (f, body, argument, expected) => {
+    expect(
+      run(`function g(a) { let c = a; let f = ${f}; ${body} }\ng(${argument})`)
+    ).toBe(expected);
+  });
+
+  test('the value of a coefficient that does not hold the variable stays a name', () => {
+    expect(run('let c = 3\nf(z) = z + c\nintegrate(f(x) + c, (x, 0, 1))')).toBe(
+      '2c + 1/2'
+    );
+  });
+
+  test('the body reads the unknown and the coefficient', () => {
+    expect(run('let c = x\nf(z) = z*x + c\nsolve(f(1) + c == 4, x)')).toBe(
+      '[-1/2 * c + 2]'
+    );
+  });
+
+  test.each([
+    ['h(z) = z*D(c^2, c)\nf(z) = z*x\nsolve(f(x)*h(2) == c, x)', '[1/2,-1/2]'],
+    ['f(z) = D(c^2*z, c)*x\nsolve(f(2) + c == 4, x)', '[1 / c - 1/4]'],
+  ])('a derivative in the coefficient: %s', (program, expected) => {
+    expect(run(`let c = 3\n${program}`)).toBe(expected);
+  });
+
+  test('a coefficient with an emoji as its name', () => {
+    const ce = new ComputeEngine();
+    ce.assign('🍎', ce.symbol('x'));
+    ce.assign('f', ce.expr(['Function', ['Add', 'z', { sym: '🍎' }], 'z']));
+    const formula = ce.expr(['D', ['Add', ['f', 'x'], { sym: '🍎' }], 'x']);
+    expect(formula.evaluate().toString()).toBe('2');
+  });
+
+  test('a binder of the body does not capture the written coefficient', () => {
+    expect(
+      run('let c = x\nlet q = c\nf(z) = sum(c*z, (c, 1, n))*q\nD(f(c), x)')
+    ).toBe('sum_(c_1=1)^(n)(c * "c_1")');
+  });
+
+  test('the result has the bindings of the caller', () => {
+    const ce = new ComputeEngine();
+    const program = 'let c = x\nf(z) = z*x + c\nD(f(x^2) + c, x)';
+    const { value } = executeEpsil(ce, program);
+    expect(value!.simplify().isSame(ce.parse('3x^2+1'))).toBe(true);
+  });
+
+  test('a constant that calls host code is not requested', () => {
+    const ce = new ComputeEngine();
+    let calls = 0;
+    ce.declare('k', {
+      isConstant: true,
+      type: 'number',
+      value: (engine) => {
+        calls++;
+        return engine.number(5);
+      },
+    });
+    ce.declare('c', 'number');
+    ce.assign('c', ce.symbol('x'));
+    ce.assign('f', ce.expr(['Function', ['Add', 'z', 'c'], 'z']));
+    const formula = ce.expr([
+      'D',
+      ['Add', ['f', 'x'], ['Multiply', 'k', 'c']],
+      'x',
+    ]);
+    ce.precision += 1;
+    const before = calls;
+    expect(formula.evaluate().toString()).toBe('2');
+    expect(calls).toBe(before);
+  });
+
+  test('the point of a limit with the name of its parameter', () => {
+    expect(
+      run(
+        'let c = x\nf(z) = z + limit(c => c, c)\nintegrate(f(x) + c, (x, 0, 1))'
+      )
+    ).toBe('c + 1');
+  });
+
+  test('a function of several statements in a nested derivative', () => {
+    const f = 'let c = x\nfunction f(z) { let w = z; w*c }';
+    expect(run(`${f}\nsolve(D(f(x), x) + c == 4, x)`)).toBe('[-1/2 * c + 2]');
+    expect(run(`${f}\nlimit(D(f(x), x) + c, x, 2)`)).toBe('c + 4');
+  });
+
+  // The value of `c` has the name of the index of the sum.
+  test('unevaluated when a value cannot be written in the body', () => {
+    const f = 'let c = k*x\nf(z) = sum(k*c*z, (k, 1, 2))';
+    expect(run(`${f}\nintegrate(f(x), (x, 0, 1))`)).toBe('k');
+    expect(run(`${f}\nintegrate(f(x) + c, (x, 0, 1))`)).toMatch(/^int_/);
+  });
+
+  // The body has several statements, so it is not written in place.
+  test('unevaluated', () => {
+    const f = 'let c = x\nfunction f(z) { let w = z; w + c }';
+    expect(run(`${f}\nlimit(f(x) + c, x, 2)`)).toMatch(/^lim_/);
+    expect(run(`${f}\nsolve(f(x) + c == 4, x)`)).toMatch(/^Solve\(/);
+  });
+});
+
 describe('CE-4216: a parameter or a local does not capture a name of the formula', () => {
   test('the witness', () => {
     const { value, diagnostics } = executeEpsil(
