@@ -703,6 +703,23 @@ describe('A list whose elements change a variable', () => {
       [],
     ],
     [
+      'an array inside a list whose type is an alias (CE-4793)',
+      'type alias R = list<array<number>>\n' +
+        'function bump(w) { w[1][1] = 9\nw[1][1] }\n' +
+        'function g(v: R) { [map(k => v[1][k], [1, 2]), bump(v)] }\n' +
+        'g([arrayFrom([1, 2], "number")])',
+      list(list(9, 2), 9),
+      [],
+    ],
+    [
+      'an array that a map takes from its source (CE-4793)',
+      'let rows = [arrayFrom([1, 2], "number")]\nlet same = map(r => r, rows)\n' +
+        'function bump(w) { w[1][1] = 9\nw[1][1] }\n' +
+        '[map(k => rows[1][k], [1, 2]), bump(same)]',
+      list(list(9, 2), 9),
+      [],
+    ],
+    [
       'a long sample grid (CE-4787)',
       tick + 'print(map(t, linspace(0, 1, 10001)))\nn',
       0,
@@ -840,6 +857,17 @@ describe('A list whose elements change a variable', () => {
       'let rows = [[1, 2], [3, 4]]\n[map(inc, rows), rows]',
     'function inc(v) { let w = arrayFrom(v, "number")\nw[1] = w[1] + 1\nw[1] }\n' +
       'let rows = [[1, 2], [3, 4]]\n[map(inc, rows), rows]',
+    // These writes change a new list, not the list that the view reads.
+    'type alias D = dictionary<number>\n' +
+      'function put(p: D) { let r: D = p\nr["a"] = 9\nr["a"] }\n' +
+      'let rows = [{a: 1}, {a: 2}]\n[map(k => rows[k]["a"], [1, 2]), put(rows[1])]',
+    'function first5(v) { let w = map(_ => [0], v)\nw[1] = [5]\nw[1] }\n' +
+      'let rows = [[1], [2]]\nrows = [[3], [4]]\n' +
+      'first5([r for r in rows if r != [4]])',
+    // A derivative calls only its own function.
+    tick +
+      'let f = x => x^2\nlet g = () => map(k => k + n, [1, 2])\n' +
+      'function add(v) scope { n = n + v\nn }\nadd(derivative(f)(3))',
     counter + 'let b = C(n: 7)\n[[adv(a) for i in 1..2], adv(b)]',
     counter +
       'let b = C(n: 5)\nfunction g(p: C, q: C) { [[adv(p) for i in 1..2], adv(q)] }\ng(a, b)',

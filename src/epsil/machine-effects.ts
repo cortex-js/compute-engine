@@ -2,6 +2,9 @@
  * parts of the objects and arrays, the console and the seeded random numbers.
  * A function has one summary, in terms of its parameters. Each call gives the
  * parameters the objects of its arguments. */
+import { typeToString } from '../common/type/serialize.js';
+import type { Type } from '../common/type/types.js';
+import { resolveTypeAlias } from '../common/type/utils.js';
 import type { MathJsonExpression as Node } from '../math-json/types.js';
 import { operands, operator, stringValue, symbol } from '../math-json/utils.js';
 import { initializer, type MachineFacts } from './machine-facts.js';
@@ -45,6 +48,8 @@ type Plan = {
   received: (index: number) => { node: Node }[] | undefined;
   /** Whether no value of the expression holds a list or an object. */
   isScalar: (n: Node) => boolean;
+  /** The type that an annotation of the program denotes. */
+  writtenType: (text: string) => Type | undefined;
   /** Whether the program sets the seed of its random numbers. */
   seeded: boolean;
 };
@@ -98,6 +103,7 @@ export function machineEffects({
   getters,
   received,
   isScalar,
+  writtenType,
   seeded,
 }: Plan) {
   const { parents, references } = facts;
@@ -162,9 +168,14 @@ export function machineEffects({
       layouts.has(head)
     ) {
       const items = operands(n).map((x) => functionsIn(x, seen));
-      return items.includes(undefined) ? undefined : items.flatMap((x) => x ?? []);
+      return items.includes(undefined)
+        ? undefined
+        : items.flatMap((x) => x ?? []);
     }
     const index = ownName(n);
+    // A derivative runs only the function that it is the derivative of.
+    if (head === 'Derivative' && index === undefined)
+      return functionsIn(operands(n)[0], seen);
     const callees = index === undefined ? undefined : functionsOf(index, seen);
     if (!callees?.length) return undefined;
     // A call of a function that gives a function. A recursive call adds none.
@@ -332,13 +343,16 @@ export function machineEffects({
     }
     // A callback can select an object from outside the source list, as in
     // map(i => cs[i], indices). The arguments already cover its parameters.
+    // The elements of map(_ => x, xs) hold no object of xs.
     const position =
       head === 'Pipe' ? 1 : head === 'Apply' ? 0 : CALLBACK_POSITION.get(head);
     const callback = position === undefined ? undefined : args[position];
     if (
       callback !== undefined &&
       !isScalar(callback) &&
-      (head !== 'Pipe' || !operator(callback) || operator(callback) === 'Function')
+      (head !== 'Pipe' ||
+        !operator(callback) ||
+        operator(callback) === 'Function')
     ) {
       const possible = functionsIn(callback);
       if (!possible) result.add('*');
@@ -349,8 +363,23 @@ export function machineEffects({
           if (root === '*' || !positions(f).has(root)) result.add(root);
       }
     }
-    args.forEach(add);
+    if (head !== 'Map' || !callback || !ignoresArguments(callback))
+      args.forEach(add);
     return result;
+  }
+
+  /** Whether `n` is a function literal whose body uses no parameter. */
+  function ignoresArguments(n: Node): boolean {
+    if (operator(n) !== 'Function') return false;
+    const parameters = positions(n);
+    const usesOne = (x: Node): boolean => {
+      const index = references.get(x);
+      return (
+        (index !== undefined && parameters.has(index)) ||
+        operands(x).some(usesOne)
+      );
+    };
+    return !usesOne(operands(n)[0]);
   }
 
   /** A fresh numeric array shares no cells with its source. Updating a
@@ -378,7 +407,11 @@ export function machineEffects({
     return rootsOf(n);
   }
 
-  function onlyStores(index: number, initial: Node, scalarOnly = false): boolean {
+  function onlyStores(
+    index: number,
+    initial: Node,
+    scalarOnly = false
+  ): boolean {
     return valuesOf(index).every(
       (x) =>
         x === initial ||
@@ -391,18 +424,24 @@ export function machineEffects({
   function holdsScalars(index: number, seen: Set<number>): boolean {
     if (seen.has(index)) return false;
     seen.add(index);
-    const plain = /^(list|dictionary)<(number|integer|real|string|boolean)>$/;
+    const isPlain = (text: string): boolean => {
+      const plain = /^(list|dictionary)<(number|integer|real|string|boolean)>$/;
+      if (plain.test(text)) return true;
+      const type = writtenType(text);
+      return !!type && plain.test(typeToString(resolveTypeAlias(type)));
+    };
     if (isParameter(index)) {
       const f = bindings[index].owner;
       const position = positions(f).get(index);
       if (position === undefined) return false;
       const p = operands(f)[position + 1];
       const type = operator(p) === 'Typed' && stringValue(operands(p)[1]);
-      return !!type && plain.test(type);
+      return !!type && isPlain(type);
     }
     const definition = facts.definition(index);
     if (!definition || operator(definition) !== 'Declare') return false;
-    if (plain.test(stringValue(operands(definition)[1]) ?? '')) return true;
+    const written = stringValue(operands(definition)[1]);
+    if (written && isPlain(written)) return true;
     const x = initializer(definition);
     // A local declared with a wider element type can later hold an array.
     if (!x || operator(x) || !onlyStores(index, x, true)) return false;
@@ -511,7 +550,7 @@ export function machineEffects({
       ) {
         const others = operands(parent).filter((x) => x !== n);
         call(
-          isCallback || isStage ? calleesOf(index) : functionsOf(index) ?? [],
+          isCallback || isStage ? calleesOf(index) : (functionsOf(index) ?? []),
           others,
           true
         );
